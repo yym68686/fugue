@@ -19,3 +19,9 @@ var ObservationSampleRetentionSQL string
 //
 //go:embed observation_sample_retention_activate.sql
 var ObservationSampleRetentionActivateSQL string
+
+// ObservationSampleRetentionObserverSQL checks the source and reader through
+// PostgreSQL catalogs without opening the sample tables.
+//
+//go:embed observation_sample_retention_observer.sql
+var ObservationSampleRetentionObserverSQL string

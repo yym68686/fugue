@@ -1291,8 +1291,8 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 		t.Fatal("candidate workflow should not accept privileged or scheduled triggers")
 	}
 	jobs := yamlMappingValue(t, root, "jobs")
-	if !reflect.DeepEqual(yamlMappingKeys(t, jobs), []string{"candidate-binaries", "candidate-images"}) {
-		t.Fatal("candidate workflow must contain only the binary and OCI build jobs")
+	if !reflect.DeepEqual(yamlMappingKeys(t, jobs), []string{"candidate-binaries", "candidate-images", "observer-tests"}) {
+		t.Fatal("candidate workflow must contain only the binary build, OCI export, and isolated observer tests")
 	}
 	for _, fixture := range []struct {
 		job         string
@@ -1304,9 +1304,15 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 			[]string{"env", "name", "run"}, []string{"go build -mod=readonly", "sha256sum"}},
 		{"candidate-images", []string{"actions/checkout", "", "actions/upload-artifact"},
 			[]string{"name", "run"}, []string{"docker buildx build", "--platform linux/amd64", "--output \"type=oci,dest=$archive\"", "org.opencontainers.image.revision", "sha256sum"}},
+		{"observer-tests", []string{"actions/checkout", "actions/setup-go", ""},
+			[]string{"env", "name", "run"}, []string{"go test -mod=readonly", "./internal/productioncontrol ./cmd/fugue-production-control"}},
 	} {
 		job := yamlMappingValue(t, jobs, fixture.job)
-		if !reflect.DeepEqual(yamlMappingKeys(t, job), []string{"runs-on", "steps", "timeout-minutes"}) ||
+		jobKeys := []string{"runs-on", "steps", "timeout-minutes"}
+		if fixture.job == "observer-tests" {
+			jobKeys = []string{"runs-on", "services", "steps", "timeout-minutes"}
+		}
+		if !reflect.DeepEqual(yamlMappingKeys(t, job), jobKeys) ||
 			yamlMappingValue(t, job, "runs-on").Value != "ubuntu-latest" {
 			t.Fatalf("%s must use a GitHub-hosted runner without job-level authority or environment", fixture.job)
 		}
@@ -1337,6 +1343,33 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 			yamlMappingValue(t, checkout, "persist-credentials").Value != "false" {
 			t.Fatalf("%s checkout must not retain credentials", fixture.job)
 		}
+	}
+	observer := yamlMappingValue(t, jobs, "observer-tests")
+	services := yamlMappingValue(t, observer, "services")
+	if !reflect.DeepEqual(yamlMappingKeys(t, services), []string{"postgres"}) {
+		t.Fatal("observer tests must use one disposable PostgreSQL service")
+	}
+	postgres := yamlMappingValue(t, services, "postgres")
+	if !reflect.DeepEqual(yamlMappingKeys(t, postgres), []string{"env", "image", "options", "ports"}) ||
+		yamlMappingValue(t, postgres, "image").Value != "postgres:17" ||
+		yamlMappingValue(t, postgres, "options").Value != "--health-cmd \"pg_isready -U postgres\" --health-interval 5s --health-timeout 5s --health-retries 8" {
+		t.Fatal("observer tests must use an isolated PostgreSQL fixture")
+	}
+	ports := yamlMappingValue(t, postgres, "ports")
+	if ports.Kind != yaml.SequenceNode || len(ports.Content) != 1 || ports.Content[0].Value != "5432/tcp" {
+		t.Fatal("observer tests must connect to the assigned fixture port")
+	}
+	pgEnv := yamlMappingValue(t, postgres, "env")
+	if !reflect.DeepEqual(yamlMappingKeys(t, pgEnv), []string{"POSTGRES_DB", "POSTGRES_PASSWORD"}) ||
+		yamlMappingValue(t, pgEnv, "POSTGRES_DB").Value != "fugue_test" ||
+		yamlMappingValue(t, pgEnv, "POSTGRES_PASSWORD").Value != "fugue-ci-fixture" {
+		t.Fatal("observer tests must use only the fixture credentials")
+	}
+	observerEnv := yamlMappingValue(t, yamlMappingValue(t, observer, "steps").Content[2], "env")
+	if !reflect.DeepEqual(yamlMappingKeys(t, observerEnv), []string{"FUGUE_STORE_TEST_POSTGRES"}) ||
+		yamlMappingValue(t, observerEnv, "FUGUE_STORE_TEST_POSTGRES").Value !=
+			"postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test?sslmode=disable" {
+		t.Fatal("observer tests must use the loopback-only fixture DSN")
 	}
 	for _, forbidden := range []string{"secrets.", "github.token", "id-token:", "self-hosted", "kubectl", "ghcr.io", "--push", "type=registry", "docker push", "deploy-declarative-component"} {
 		if strings.Contains(string(raw), forbidden) {
