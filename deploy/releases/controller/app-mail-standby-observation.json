@@ -3,19 +3,19 @@
   "api": {
     "deployment": "fugue-fugue-api",
     "container": "api",
-    "image": "ghcr.io/yym68686/fugue-api@sha256:bb5eab7772ebdb29c2e649ae4dbbc7698d13ab92e91a39c123b4bf48503b6f6a",
-    "revision": "e6eaa5fbd576e763084a9e61e30d29ddd31d031c",
+    "image": "ghcr.io/yym68686/fugue-api@sha256:ec736d526faa840613c3531644aabcb69eb28562b017a09d4d687ea6b2c79e8d",
+    "revision": "b8128de02857c8068f803d1da75c97886676b349",
     "replicas": 2
   },
   "controller": {
     "deployment": "fugue-fugue-controller",
     "container": "controller",
-    "image": "ghcr.io/yym68686/fugue-controller@sha256:949a1418a8fd16b9dfa97f84cb6b47dd66790d3c39f94b7c434bfb786b9542ce",
-    "revision": "e6eaa5fbd576e763084a9e61e30d29ddd31d031c",
+    "image": "ghcr.io/yym68686/fugue-controller@sha256:98727330ed8a1869397e9bd12eae0168f3bda7d3ffb9f57416c4aebb7c92f504",
+    "revision": "b8128de02857c8068f803d1da75c97886676b349",
     "replicas": 2
   },
-  "apiForwardFloor": "c215eb92e3d69333e55a83b3d27183bfd7a2dc97",
-  "apiRollbackFloor": "c215eb92e3d69333e55a83b3d27183bfd7a2dc97",
-  "controllerForwardFloor": "c215eb92e3d69333e55a83b3d27183bfd7a2dc97",
-  "controllerRollbackFloor": "c215eb92e3d69333e55a83b3d27183bfd7a2dc97"
+  "apiForwardFloor": "485ca8cf0651c6fd140bca4a2e1be5adbdfe598a",
+  "apiRollbackFloor": "485ca8cf0651c6fd140bca4a2e1be5adbdfe598a",
+  "controllerForwardFloor": "f343d5eafaf31d6f0d488a8990eb7111d2d1c930",
+  "controllerRollbackFloor": "f343d5eafaf31d6f0d488a8990eb7111d2d1c930"
 }

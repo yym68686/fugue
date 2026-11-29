@@ -8,11 +8,11 @@ from scripts.verify_app_mail_provider_runtime import APP_LABEL, observe_provider
 
 
 DIGEST = "sha256:" + "a" * 64
-IMAGE = "registry.example.test/fixture/mail@" + DIGEST
+IMAGE = "registry.example.test:5000/fixture/mail@" + DIGEST
 SOURCE = {
     "id": "app_fixture", "tenant": "tenant_fixture", "image": IMAGE,
     "revision": "b" * 40, "repository": "https://github.com/example/fixture",
-    "sourceImage": "registry-build.example.test/fixture/mail@" + DIGEST,
+    "sourceImage": "registry-build.example.test:5000/fixture/mail@" + DIGEST,
 }
 
 
@@ -82,6 +82,8 @@ class ProviderRuntimeTests(unittest.TestCase):
     def test_rejects_mutable_mismatched_or_changed_source(self):
         for changes, expected_message in (
             ({"image": "registry.example.test/fixture/mail:latest"}, "workload has no immutable image"),
+            ({"image": "registry.example.test:5000/fixture/mail:latest"}, "workload has no immutable image"),
+            ({"image": "registry.example.test:bad/fixture/mail@" + DIGEST}, "workload has no immutable image"),
             ({"sourceImage": "registry.example.test/fixture/mail:latest"}, "build has no immutable image"),
             ({"revision": None}, "no full Git source revision"),
             ({"repository": None}, "no canonical GitHub source repository"),
