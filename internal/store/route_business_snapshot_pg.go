@@ -5,10 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/apprelease"
 )
 
 func (s *Store) pgCaptureRouteBusinessSnapshot(parent context.Context) (RouteBusinessSnapshot, error) {
@@ -72,11 +72,11 @@ WHERE o.type='deploy' AND o.status IN ('pending','running','waiting-agent','comp
 	if err != nil {
 		return out, fmt.Errorf("capture route policies: %w", err)
 	}
-	out.Releases, err = readRouteBusinessRows(ctx, tx, `SELECT `+routeBusinessReleaseSelectColumns+` FROM fugue_app_releases`, scanAppRelease)
+	out.Releases, err = apprelease.RouteReleases(ctx, tx)
 	if err != nil {
 		return out, fmt.Errorf("capture route releases: %w", err)
 	}
-	out.TrafficPolicies, err = readRouteBusinessRows(ctx, tx, `SELECT `+appTrafficPolicySelectColumns+` FROM fugue_app_traffic_policies`, scanAppTrafficPolicy)
+	out.TrafficPolicies, err = apprelease.RouteTrafficPolicies(ctx, tx)
 	if err != nil {
 		return out, fmt.Errorf("capture traffic policies: %w", err)
 	}
@@ -148,19 +148,3 @@ func readRouteBusinessRows[T any](ctx context.Context, tx *sql.Tx, query string,
 	}
 	return values, rows.Err()
 }
-
-// Project at the database boundary. Presence-only configuration (e.g. SSH)
-// must not cross this boundary.
-var routeBusinessReleaseSpecSQL = func() string {
-	var pairs []string
-	for _, key := range []string{"image", "runtime_id", "replicas", "ports", "network_mode", "workload_generation"} {
-		pairs = append(pairs, "'"+key+"', spec_snapshot_json->'"+key+"'")
-	}
-	for _, key := range []string{"workspace", "persistent_storage", "data", "postgres", "ssh", "failover", "volume_replication", "node_loss"} {
-		pairs = append(pairs, "'"+key+"', CASE WHEN NULLIF(spec_snapshot_json->'"+key+"','null'::jsonb) IS NOT NULL THEN '{}'::jsonb END")
-	}
-	pairs = append(pairs, `'continuity', CASE WHEN NULLIF(spec_snapshot_json#>'{continuity,zero_downtime}','null'::jsonb) IS NOT NULL THEN jsonb_build_object('zero_downtime',jsonb_build_object('enabled',spec_snapshot_json#>'{continuity,zero_downtime,enabled}','mode',spec_snapshot_json#>'{continuity,zero_downtime,mode}')) END`)
-	return "CASE WHEN jsonb_typeof(spec_snapshot_json)='object' THEN jsonb_strip_nulls(jsonb_build_object(" + strings.Join(pairs, ",") + ")) ELSE spec_snapshot_json END"
-}()
-
-var routeBusinessReleaseSelectColumns = strings.Replace(appReleaseSelectColumns, "spec_snapshot_json", routeBusinessReleaseSpecSQL+" AS spec_snapshot_json", 1)

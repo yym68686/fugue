@@ -2,13 +2,33 @@ package qualityrollup
 
 import (
 	"context"
+	"crypto/sha256"
+	"database/sql"
+	"fmt"
 	"testing"
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/qualityrollup/contract"
 	"fugue/internal/qualityrollup/rolluptest"
 	"fugue/internal/store"
+	"fugue/internal/testpostgres"
 )
+
+func fixtureBuilder(storage *store.Store, writer store.EdgeQualityRollupWriter) *Builder {
+	return New(func(ctx context.Context) (contract.BuildSession, error) {
+		session, err := storage.BeginEdgeQualityRollupBuild(ctx)
+		if err != nil {
+			return nil, err
+		}
+		acquired, err := session.AcquireWriter(writer)
+		if !acquired || err != nil {
+			session.Rollback()
+			return nil, err
+		}
+		return session, nil
+	}, nil)
+}
 
 func TestCompatibilityWriterHonorsPersistedOwner(t *testing.T) {
 	t.Parallel()
@@ -24,15 +44,23 @@ func TestCompatibilityWriterHonorsPersistedOwner(t *testing.T) {
 			ctx := context.Background()
 			const fixture = "writer-ownership"
 			storage := rolluptest.Store(t, fixture)
-			if tc.owner != "" {
-				ok, err := storage.UpdateObservationCheckpoint(ctx, store.EdgeQualityRollupWriterCheckpoint, func([]byte) ([]byte, error) {
-					return []byte(tc.owner), nil
-				})
-				if err != nil || !ok {
-					t.Fatalf("write owner: acquired=%t err=%v", ok, err)
+			switch tc.owner {
+			case string(store.EdgeQualityRollupWorkerWriter):
+				if ok, err := storage.TransferEdgeQualityRollupsToWorker(ctx); err != nil || !ok {
+					t.Fatalf("transfer owner: acquired=%t err=%v", ok, err)
+				}
+			case "invalid":
+				db, err := sql.Open("pgx", testpostgres.Database(t, fixture))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer db.Close()
+				key := fmt.Sprintf("observation/v1/%x", sha256.Sum256([]byte(store.EdgeQualityRollupWriterCheckpoint)))
+				if _, err := db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES ($1,$2)`, key, tc.owner); err != nil {
+					t.Fatal(err)
 				}
 			}
-			restarted := New(rolluptest.Store(t, fixture), nil)
+			restarted := fixtureBuilder(rolluptest.Store(t, fixture), store.EdgeQualityRollupAPIWriter)
 			restarted.runOnce(ctx, time.Now().UTC())
 			if restarted.runCount != tc.runs || restarted.errorCount != tc.failed {
 				t.Fatalf("runs=%d failures=%d, want %d/%d", restarted.runCount, restarted.errorCount, tc.runs, tc.failed)
@@ -49,7 +77,8 @@ func TestPostgresWriterHandoffFencesOldWriterAndResumes(t *testing.T) {
 		TTFBMS: 50, SampleCount: 6, SampledAt: now.Add(-4 * time.Minute),
 	}
 	storage := rolluptest.PostgresStore(t, []model.EdgePerformanceSample{raw})
-	api, worker := New(storage, nil), NewWorker(storage, nil)
+	api := fixtureBuilder(storage, store.EdgeQualityRollupAPIWriter)
+	worker := fixtureBuilder(storage, store.EdgeQualityRollupWorkerWriter)
 	if count, ran, err := worker.runOwnedPass(ctx, now); err != nil || ran || count != 0 {
 		t.Fatalf("standby wrote before handoff: count=%d ran=%t err=%v", count, ran, err)
 	}
@@ -109,7 +138,7 @@ func TestPostgresWriterHandoffFencesOldWriterAndResumes(t *testing.T) {
 		t.Fatalf("idempotent handoff failed: transferred=%t err=%v", ok, err)
 	}
 
-	if count, ran, err := NewWorker(storage, nil).runOwnedPass(ctx, now); err != nil || !ran || count != 0 {
+	if count, ran, err := fixtureBuilder(storage, store.EdgeQualityRollupWorkerWriter).runOwnedPass(ctx, now); err != nil || !ran || count != 0 {
 		t.Fatalf("restart did not reuse committed windows: count=%d ran=%t err=%v", count, ran, err)
 	}
 	raw.ID, raw.SampledAt = "second", now.Add(time.Minute)
@@ -117,13 +146,13 @@ func TestPostgresWriterHandoffFencesOldWriterAndResumes(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := now.Add(5 * time.Minute)
-	if count, ran, err := New(storage, nil).runOwnedPass(ctx, next); err != nil || ran || count != 0 {
+	if count, ran, err := fixtureBuilder(storage, store.EdgeQualityRollupAPIWriter).runOwnedPass(ctx, next); err != nil || ran || count != 0 {
 		t.Fatalf("API rollback reopened the fence: count=%d ran=%t err=%v", count, ran, err)
 	}
-	if count, ran, err := NewWorker(storage, nil).runOwnedPass(ctx, next); err != nil || !ran || count == 0 {
+	if count, ran, err := fixtureBuilder(storage, store.EdgeQualityRollupWorkerWriter).runOwnedPass(ctx, next); err != nil || !ran || count == 0 {
 		t.Fatalf("worker did not catch up after handoff: count=%d ran=%t err=%v", count, ran, err)
 	}
-	if count, ran, err := NewWorker(storage, nil).runOwnedPass(ctx, next); err != nil || !ran || count != 0 {
+	if count, ran, err := fixtureBuilder(storage, store.EdgeQualityRollupWorkerWriter).runOwnedPass(ctx, next); err != nil || !ran || count != 0 {
 		t.Fatalf("same window was replayed: count=%d ran=%t err=%v", count, ran, err)
 	}
 }

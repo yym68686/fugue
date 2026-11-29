@@ -2,15 +2,15 @@ package store
 
 import (
 	"context"
-	"encoding/json"
 	"sort"
 	"time"
 
 	"fugue/internal/model"
 	retirement "fugue/internal/releaseretirement/contract"
+	"fugue/internal/store/internal/apprelease"
 )
 
-type AppReleaseRetirementTarget struct{ TenantID, AppID string }
+type AppReleaseRetirementTarget = apprelease.RetirementTarget
 
 // Scheduling discovery never needs executable snapshots or every historical
 // release row. Return each app once; the retirement transaction still reloads
@@ -24,27 +24,7 @@ func (s *Store) ListAppReleaseRetirementTargets(ctx context.Context) ([]AppRelea
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT tenant_id, app_id FROM fugue_app_releases
-			WHERE (role='candidate' AND status='failed') OR (role='previous' AND status='draining')
-			OR (status='retired' AND revision_workload_json IS NOT NULL)
-			OR (role='stable' AND status='serving' AND deployment_name<>'' AND service_name<>''
-				AND COALESCE(revision_workload_json->>'deployment_name','')<>''
-				AND COALESCE(revision_workload_json->>'service_name','')<>''
-				AND deployment_name<>(revision_workload_json->>'deployment_name')
-				AND service_name<>(revision_workload_json->>'service_name')) ORDER BY tenant_id, app_id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var targets []AppReleaseRetirementTarget
-	for rows.Next() {
-		var target AppReleaseRetirementTarget
-		if err := rows.Scan(&target.TenantID, &target.AppID); err != nil {
-			return nil, err
-		}
-		targets = append(targets, target)
-	}
-	return targets, rows.Err()
+	return s.appReleases().RetirementTargets(ctx)
 }
 
 // retireStoppedHistoricalAppRelease records observed resource identity only in
@@ -92,7 +72,7 @@ func (s *Store) pgRetireDrainedAppRelease(ctx context.Context, previous, stable 
 	// Match completed-deploy sync: traffic row, then release rows. A stale
 	// legacy writer using reverse order is rejected by PostgreSQL deadlock
 	// detection and retried with fresh evidence, never treated as success.
-	currentPolicy, err := scanAppTrafficPolicy(tx.QueryRowContext(ctx, `SELECT `+appTrafficPolicySelectColumns+` FROM fugue_app_traffic_policies WHERE app_id=$1 FOR UPDATE`, policy.AppID))
+	currentPolicy, err := apprelease.TrafficPolicyForUpdate(ctx, tx, policy.AppID)
 	if err != nil {
 		return model.AppRelease{}, mapDBErr(err)
 	}
@@ -100,7 +80,7 @@ func (s *Store) pgRetireDrainedAppRelease(ctx context.Context, previous, stable 
 	sort.Strings(ids)
 	current := map[string]model.AppRelease{}
 	for _, id := range ids {
-		r, err := s.pgGetAppReleaseForUpdateTx(ctx, tx, id)
+		r, err := apprelease.ReleaseForUpdate(ctx, tx, id)
 		if err != nil {
 			return model.AppRelease{}, mapDBErr(err)
 		}
@@ -112,6 +92,7 @@ func (s *Store) pgRetireDrainedAppRelease(ctx context.Context, previous, stable 
 	if !ok {
 		return model.AppRelease{}, ErrConflict
 	}
+	repository := s.appReleases()
 	if source != nil {
 		events, err := pgReleaseWorkloadSourceEvents(ctx, tx, previous)
 		if err != nil {
@@ -123,15 +104,11 @@ func (s *Store) pgRetireDrainedAppRelease(ctx context.Context, previous, stable 
 		}
 		result.RevisionWorkload = bound.RevisionWorkload
 		result.StatusReason = "historical runtime verified stopped; original intent retained for audit"
-		raw, err := json.Marshal(bound.RevisionWorkload)
-		if err != nil {
+		if err := repository.WriteWorkloadBindingTx(ctx, tx, previous.ID, bound.RevisionWorkload, nil); err != nil {
 			return model.AppRelease{}, err
 		}
-		if _, err = tx.ExecContext(ctx, `UPDATE fugue_app_releases SET revision_workload_json=$2 WHERE id=$1`, previous.ID, raw); err != nil {
-			return model.AppRelease{}, mapDBErr(err)
-		}
 	}
-	result, err = s.pgUpdateAppReleaseTx(ctx, tx, result)
+	result, err = repository.UpdateTx(ctx, tx, result)
 	if err != nil {
 		return model.AppRelease{}, err
 	}
