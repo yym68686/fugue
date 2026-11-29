@@ -41,31 +41,39 @@ type RegistryRehomeRoute struct {
 }
 
 func (r RegistryRehomeRoute) Validate() error {
-	addr, err := netip.ParseAddrPort(r.Address)
 	if !componentPattern.MatchString(r.Service) || len(validation.IsValidPortName(r.ServicePort)) != 0 ||
-		err != nil || addr.Port() != 443 || !addr.Addr().IsGlobalUnicast() ||
-		addr.Addr().Zone() != "" || !strings.Contains(r.Host, ".") || len(validation.IsDNS1123Subdomain(r.Host)) != 0 ||
-		!validRehomeHTTPPath(r.Path) || !validRehomeHTTPMarker(r.Expected) {
+		!validRehomeHTTPSProbe(r.Address, r.Host, r.Path, r.Expected) {
 		return errors.New("invalid independent registry rehome public route enrollment")
 	}
 	return nil
+}
+
+func validRehomeHTTPSProbe(address, host, path, expected string) bool {
+	addr, err := netip.ParseAddrPort(address)
+	return err == nil && addr.Port() == 443 && addr.Addr().IsGlobalUnicast() && addr.Addr().Zone() == "" &&
+		strings.Contains(host, ".") && len(validation.IsDNS1123Subdomain(host)) == 0 &&
+		validRehomeHTTPPath(path) && validRehomeHTTPMarker(expected)
 }
 
 // RegistryRehomeServingObservation retains read-only health evidence against
 // the exact frozen claim and proposed baseline. It is not a terminal result,
 // does not attest provider drain, and cannot safely be used as a release seal.
 type RegistryRehomeServingObservation struct {
-	Cutover        RegistryRehomeCutoverReadback   `json:"cutover"`
+	Cutover RegistryRehomeCutoverReadback `json:"cutover"`
+	registryRehomeHealthEvidence
+	StartedAt      string `json:"startedAt"`
+	FinishedAt     string `json:"finishedAt"`
+	StateDigest    string `json:"stateDigest,omitempty"`
+	EvidenceDigest string `json:"evidenceDigest,omitempty"`
+}
+
+type registryRehomeHealthEvidence struct {
 	Route          RegistryRehomeRoute             `json:"route"`
 	Service        RecoveryRecordRef               `json:"service"`
 	EndpointSlices []RecoveryRecordRef             `json:"endpointSlices"`
 	Dependency     LayerHealth                     `json:"dependency"`
 	PodHTTP        []RegistryRehomeHTTPObservation `json:"podHTTP"`
 	PublicHTTP     []RegistryRehomeHTTPObservation `json:"publicHTTP"`
-	StartedAt      string                          `json:"startedAt"`
-	FinishedAt     string                          `json:"finishedAt"`
-	StateDigest    string                          `json:"stateDigest,omitempty"`
-	EvidenceDigest string                          `json:"evidenceDigest,omitempty"`
 }
 
 // MaxRegistryRehomeServingReportBytes bounds retained report inputs. Unlike
@@ -149,7 +157,7 @@ func observeRegistryRehomeServing(ctx context.Context, client kubernetes.Interfa
 	if readHTTP == nil {
 		return none, errors.New("registry rehome requires a health reader")
 	}
-	out := RegistryRehomeServingObservation{Route: route}
+	out := RegistryRehomeServingObservation{registryRehomeHealthEvidence: registryRehomeHealthEvidence{Route: route}}
 	combined, err := observeRegistryRehomeCutover(ctx, client, journal, cluster, intentDigest, cutover, provider, observer, recoveryRaw, recoveryPin, registry,
 		func(verified verifiedRegistryRehomeRecoveryBundle, baseline RegistryRehomeBaseline, before RegistryRehomePendingObservation) error {
 			// Scope health freshness independently of the potentially long OCI read.
@@ -157,7 +165,8 @@ func observeRegistryRehomeServing(ctx context.Context, client kubernetes.Interfa
 			defer cancel()
 			now := time.Now().UTC()
 			out.StartedAt = now.Format(time.RFC3339Nano)
-			return readRegistryRehomeServingHealth(healthCtx, client, verified.archive.forward.release, baseline, before, readHTTP, &out, now)
+			return readRegistryRehomeServingHealth(healthCtx, client, verified.archive.forward.release, baseline.Key, baseline.Workload,
+				before.ProviderReadback, readHTTP, &out.registryRehomeHealthEvidence, now)
 		})
 	if err != nil {
 		return none, err
@@ -199,46 +208,50 @@ func (observation *RegistryRehomeServingObservation) seal() error {
 	return nil
 }
 
-func readRegistryRehomeServingHealth(ctx context.Context, client kubernetes.Interface, release declarativerelease.PlanRelease,
-	baseline RegistryRehomeBaseline, before RegistryRehomePendingObservation, readHTTP registryRehomeHTTPReader,
-	out *RegistryRehomeServingObservation, now time.Time) error {
-	id := baseline.Workload
-	if release.Delivery == nil || release.Delivery.Writer != "guardian" || release.Delivery.Group != baseline.Key.Group ||
-		release.Delivery.DependencyService == "" || release.ComponentID != baseline.Key.Component ||
+func registryRehomeServingProbes(release declarativerelease.PlanRelease, key Key, id declarativerelease.ResourceIdentity) (podProbes, publicProbes []declarativerelease.HealthProbe, err error) {
+	if release.Delivery == nil || release.Delivery.Writer != "guardian" || release.Delivery.Group != key.Group ||
+		release.Delivery.DependencyService == "" || release.ComponentID != key.Component ||
 		recoveryWorkloadKey(release.Workload).resource != id {
-		return errors.New("registry rehome serving health requires the sealed Guardian workload and dependency")
+		return nil, nil, errors.New("registry rehome serving health requires the sealed Guardian workload and dependency")
 	}
-	var podProbes, publicProbes []declarativerelease.HealthProbe
 	primary := false
 	for _, probe := range release.Health {
 		switch probe.Type {
 		case "deployment":
 			if probe.Name != id.Name {
-				return errors.New("registry rehome serving health cannot attest an auxiliary Deployment")
+				return nil, nil, errors.New("registry rehome serving health cannot attest an auxiliary Deployment")
 			}
 			primary = true
 		case "pod-http":
 			if probe.Name != id.Name || !componentPattern.MatchString(probe.Port) || !validRehomeHTTPPath(probe.Path) ||
 				!validRehomeHTTPMarker(probe.Expected) {
-				return errors.New("registry rehome serving health requires a scoped Pod HTTP probe with an expected marker")
+				return nil, nil, errors.New("registry rehome serving health requires a scoped Pod HTTP probe with an expected marker")
 			}
 			podProbes = append(podProbes, probe)
 		case "public-route-http":
-			route := RegistryRehomeRoute{Service: out.Route.Service, ServicePort: out.Route.ServicePort,
-				Address: probe.Address, Host: probe.Host, Path: probe.Path, Expected: probe.Expected}
-			if err := route.Validate(); err != nil {
-				return err
+			if !validRehomeHTTPSProbe(probe.Address, probe.Host, probe.Path, probe.Expected) {
+				return nil, nil, errors.New("registry rehome serving health requires a pinned HTTPS route probe")
 			}
 			publicProbes = append(publicProbes, probe)
 		default:
-			return fmt.Errorf("registry rehome serving health does not implement sealed probe %q", probe.Type)
+			return nil, nil, fmt.Errorf("registry rehome serving health does not implement sealed probe %q", probe.Type)
 		}
 	}
 	if !primary || len(podProbes) < 1 || len(podProbes)+len(publicProbes) > 8 {
-		return errors.New("registry rehome serving health requires a bounded Deployment and Pod HTTP contract")
+		return nil, nil, errors.New("registry rehome serving health requires a bounded Deployment and Pod HTTP contract")
+	}
+	return podProbes, publicProbes, nil
+}
+
+func readRegistryRehomeServingHealth(ctx context.Context, client kubernetes.Interface, release declarativerelease.PlanRelease,
+	key Key, id declarativerelease.ResourceIdentity, before rehomePlacement, readHTTP registryRehomeHTTPReader,
+	out *registryRehomeHealthEvidence, now time.Time) error {
+	podProbes, publicProbes, err := registryRehomeServingProbes(release, key, id)
+	if err != nil {
+		return err
 	}
 	readPods := func() ([]corev1.Pod, error) {
-		return readRehomeHealthPods(ctx, client, id, before.ProviderReadback)
+		return readRehomeHealthPods(ctx, client, id, before)
 	}
 	pods, err := readPods()
 	if err != nil {
@@ -264,7 +277,7 @@ func readRegistryRehomeServingHealth(ctx context.Context, client kubernetes.Inte
 	if err != nil {
 		return err
 	}
-	target := TargetConfig{Key: baseline.Key, Namespace: id.Namespace, MonitorComponent: baseline.Key.Component, DependencyService: release.Delivery.DependencyService}
+	target := TargetConfig{Key: key, Namespace: id.Namespace, MonitorComponent: key.Component, DependencyService: release.Delivery.DependencyService}
 	if err := target.Validate(); err != nil {
 		return err
 	}

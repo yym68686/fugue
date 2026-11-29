@@ -431,9 +431,22 @@ retention. Apply the journal phase only after revocation and drainage.
 The dispatcher confirms the exact phase and both images, then reserves one
 launch. Only the enrolled Deployment can be changed. Services, Monitor
 ConfigMaps and the legacy Lease stay read-only. A verified or compensated
-response leaves the claim pending until the independent observer proves
-serving state and write closure. Submit that signed terminal witness through
-the standalone bootstrap's `settle` command with a `journal` cutover profile.
+response leaves the claim pending. Return the Deployment to the frozen phase
+and independently verify that all provider endpoints enforce it and that
+admitted requests have drained. Then collect serving evidence with the
+independently enrolled read-only client and journal profile. The reader
+needs SELECT on the release launch reservations.
+
+```bash
+fugue-production-control observe-release-registry-rehome-successor "$READ_ONLY_JOURNAL_CONFIG" "$READ_ONLY_KUBECONFIG" "$CONTEXT" "$BUNDLE" "$INDEPENDENTLY_PINNED_BUNDLE_SHA256" "$SUCCESSOR_INTENT_DIGEST" "$FROZEN_ENROLLMENT_CONFIG" "$REGISTRY_ENDPOINT_CONFIG" "$ROUTE_CONFIG"
+```
+
+Retain the returned report and the separate write-closure record. Use the
+report's `claim`, `serving`, `outcome` and `evidenceDigest` for the terminal
+witness. Use the retained write-closure digest as `authorityDigest` and the
+report's `finishedAt` as the observation time in Unix seconds. Submit the
+signed terminal witness through the independent bootstrap's `settle` command
+with a `journal` cutover profile after the observer has verified both records.
 
 Production enrollment still requires an independent serving and write-closure
 drill for this path, plus a retained successor baseline and rollback that

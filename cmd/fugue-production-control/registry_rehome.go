@@ -26,7 +26,8 @@ func pendingRegistryRehomeCommand(ctx context.Context, args []string, out io.Wri
 	settle := settleNoWrite || settleApplied
 	compare := mode == "compare-release-registry-rehome-serving"
 	serving := mode == "observe-release-registry-rehome-serving" || compare
-	routeReadback := serving || settleApplied
+	successorServing := mode == "observe-release-registry-rehome-successor"
+	routeReadback := serving || successorServing || settleApplied
 	successor := mode == "preflight-release-registry-rehome-successor"
 	cutoverReadback := routeReadback || successor || mode == "observe-release-registry-rehome-cutover"
 	count := 7
@@ -34,13 +35,13 @@ func pendingRegistryRehomeCommand(ctx context.Context, args []string, out io.Wri
 		count = 12
 	} else if compare {
 		count = 11
-	} else if settle || serving || successor {
+	} else if settle || routeReadback || successor {
 		count = 9
 	} else if cutoverReadback {
 		count = 8
 	}
 	if len(args) != count || !filepath.IsAbs(args[3]) || !filepath.IsAbs(args[6]) ||
-		((settle || serving || successor) && !filepath.IsAbs(args[8])) || (cutoverReadback && !filepath.IsAbs(args[7])) ||
+		((settle || routeReadback || successor) && !filepath.IsAbs(args[8])) || (cutoverReadback && !filepath.IsAbs(args[7])) ||
 		((compare || settleApplied) && !filepath.IsAbs(args[9])) || (settleApplied && !filepath.IsAbs(args[11])) {
 		return errors.New(usage)
 	}
@@ -163,6 +164,15 @@ func pendingRegistryRehomeCommand(ctx context.Context, args []string, out io.Wri
 				return err
 			}
 			return json.NewEncoder(out).Encode(result)
+		}
+		if successorServing {
+			enrollment := releaseguardian.RegistryRehomeSuccessorEnrollment{Cutover: cfg.Cutover, Provider: cfg.Provider}
+			observation, err := releaseguardian.ObserveRegistryRehomeSuccessorServing(ctx, client, j, cluster,
+				args[5], enrollment, cfg.Observer, archive, args[4], registry, route)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(out).Encode(observation)
 		}
 		if serving {
 			observation, err := releaseguardian.ObserveRegistryRehomeServing(ctx, client, j, cluster, args[5],

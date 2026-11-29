@@ -6,6 +6,26 @@ import (
 	"errors"
 )
 
+// VerifyReleaseLaunch confirms an existing launch without granting or
+// renewing dispatch authority. The caller separately checks the live fence.
+func (j *Journal) VerifyReleaseLaunch(ctx context.Context, claim Claim) error {
+	if !claim.Scope.valid() || claim.Fence < 1 || !digestPattern.MatchString(claim.IntentDigest) {
+		return ErrStaleFence
+	}
+	stored, err := readClaim(ctx, j.db, claim.IntentDigest)
+	if err != nil || stored != claim {
+		return errors.Join(ErrStaleFence, err)
+	}
+	var launched bool
+	if err := j.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM fugue_control.execution_launches WHERE intent_digest=$1)`, claim.IntentDigest).Scan(&launched); err != nil {
+		return err
+	}
+	if !launched {
+		return errors.New("production release has no launch reservation")
+	}
+	return nil
+}
+
 // ReserveReleaseLaunch authorizes at most one actual Guardian rollout, in
 // addition to the distinct reservation for publishing the desired pointer.
 // It requires byte-exact approved payload and the current pending fence. A

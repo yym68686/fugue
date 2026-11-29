@@ -50,6 +50,16 @@ func (e registryRehomeSuccessorTestEvidence) VerifyTerminal(_ context.Context, c
 	return nil
 }
 
+type registryRehomeWitnessFiles map[string][]byte
+
+func (f registryRehomeWitnessFiles) ReadExecutionWitness(_ context.Context, ref string) ([]byte, error) {
+	raw, ok := f[ref]
+	if !ok {
+		return nil, errors.New("missing isolated terminal witness")
+	}
+	return raw, nil
+}
+
 func registryRehomeTestProvider(t *testing.T, ctx context.Context, client kubernetes.Interface, config *rest.Config, namespace string) productioncontrol.ParticipationKubernetesBinding {
 	t.Helper()
 	ns, err := client.CoreV1().Namespaces().Get(ctx, namespace, metav1.GetOptions{})
@@ -70,6 +80,7 @@ func prepareRegistryRehomeSuccessorFixture(t *testing.T, raw []byte, baseline Re
 	}
 	previous := baseline.Current
 	release := guardianPlanRelease(baseline.Key, image.OCIRevision, previous.Target.ConfigSHA, previous.Artifact.RecoveryImage.IndexDigest, old.Delivery)
+	release.Health = old.Health
 	release.Artifact.Repository = image.Repository
 	plan := guardianPlan(t, previous.Target.ConfigSHA, image.OCIRevision, release)
 	receipt, err := declarativerelease.MaterializeArtifactReceipt(plan, baseline.Key.Component, declarativerelease.RegistryVerification{
@@ -85,10 +96,17 @@ func prepareRegistryRehomeSuccessorFixture(t *testing.T, raw []byte, baseline Re
 	if err != nil {
 		t.Fatal(err)
 	}
-	set.Items[0], err = declarativerelease.ResourceSetItem(manifest, baseline.Workload)
+	item, err := declarativerelease.ResourceSetItem(manifest, baseline.Workload)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Retain the approved Pod HTTP port when materializing the new image.
+	podSpec := func(item map[string]any) map[string]any {
+		return item["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
+	}
+	podSpec(item)["containers"].([]any)[0].(map[string]any)["ports"] =
+		podSpec(set.Items[0])["containers"].([]any)[0].(map[string]any)["ports"]
+	set.Items[0] = item
 	forward, err := declarativerelease.CanonicalJSON(set)
 	if err != nil {
 		t.Fatal(err)
@@ -615,7 +633,7 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 		GRANT USAGE ON SCHEMA fugue_control TO fugue_fixture_rehome_reader;
 		GRANT SELECT ON fugue_control.intents, fugue_control.approvals, fugue_control.execution_claims,
 			fugue_control.execution_results, fugue_control.resource_baselines, fugue_control.registry_rehome_admissions,
-			fugue_control.registry_rehome_applied
+			fugue_control.registry_rehome_applied, fugue_control.execution_launches
 		TO fugue_fixture_rehome_reader;
 		GRANT fugue_fixture_rehome_reader TO fugue_fixture_rehome_settler;
 		GRANT INSERT ON fugue_control.registry_rehome_applied, fugue_control.execution_results TO fugue_fixture_rehome_settler;
@@ -1230,6 +1248,71 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 				t.Fatalf("could dispatch while workload was still frozen: %+v, %v", got, err)
 			}
 			native := admissionClient(t, clients[guardian], "")
+			freezeSuccessor := func() {
+				t.Helper()
+				waitForCutover(t, ctx, admin, ct, func(ctx context.Context) (bool, error) {
+					workload, err := apps.Get(ctx, id.Name, metav1.GetOptions{})
+					if err != nil {
+						return false, err
+					}
+					opts := metav1.UpdateOptions{DryRun: []string{metav1.DryRunAll}}
+					_, err = native.AppsV1().Deployments(id.Namespace).Update(ctx, workload, opts)
+					return isCutoverDenial(err), nil
+				})
+			}
+			observeSuccessor := func(ref string, enrollment RegistryRehomeSuccessorEnrollment) (RegistryRehomeSuccessorObservation, error) {
+				return observeRegistryRehomeSuccessorServing(ctx, admin, readerLedger, scope.ClusterID, ref, enrollment,
+					observer, bundle, bundleReport.BundleDigest, registry, route, probe)
+			}
+			frozenEnrollment := RegistryRehomeSuccessorEnrollment{Cutover: ct, Provider: provider}
+			settleObserved := func(observed RegistryRehomeSuccessorObservation) {
+				t.Helper()
+				finished, err := time.Parse(time.RFC3339Nano, observed.FinishedAt)
+				if err != nil {
+					t.Fatal(err)
+				}
+				proof := productioncontrol.ExecutionWitness{Kind: productioncontrol.TerminalWitness, KeyID: "provider-observer",
+					ClusterID: scope.ClusterID, ResourceID: scope.ResourceID, IntentDigest: observed.Claim.IntentDigest,
+					ApprovalDigest: observed.Claim.ApprovalDigest, Fence: observed.Claim.Fence, Outcome: observed.Outcome,
+					Generation: observed.Serving.Generation, VerifiedDigest: observed.Serving.Digest,
+					ObservationDigest: observed.EvidenceDigest, AuthorityDigest: digest([]byte("fixture writer stopped and freeze verified")),
+					ObservedAt: finished.Unix(), ExpiresAt: finished.Add(time.Minute).Unix()}
+				msg, err := proof.SigningInput()
+				if err != nil {
+					t.Fatal(err)
+				}
+				proof.Signature = ed25519.Sign(witness, msg)
+				raw, ref, err := productioncontrol.EncodeExecutionWitness(proof)
+				if err != nil {
+					t.Fatal(err)
+				}
+				settler, err := productioncontrol.NewWitnessedExecutionJournal(settlerLedger, registryRehomeWitnessFiles{ref: raw},
+					map[string]productioncontrol.TrustedWitness{proof.KeyID: {Scope: scope, PublicKey: observer}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				verified := productioncontrol.ExecutionResult{Outcome: observed.Outcome, Verified: observed.Serving, EvidenceDigest: ref}
+				if created, err := settler.CompleteExecution(ctx, "fixture-successor-observer", observed.Claim, verified); err != nil || !created {
+					t.Fatalf("independent witness did not settle the isolated release: %v", err)
+				}
+			}
+			simulateRollout := func(previous *corev1.Pod) *corev1.Pod {
+				t.Helper()
+				pods := admin.CoreV1().Pods(id.Namespace)
+				if err := pods.Delete(ctx, previous.Name, metav1.DeleteOptions{GracePeriodSeconds: ptr.To[int64](0)}); err != nil {
+					t.Fatal(err)
+				}
+				ready := readyProviderRehomeFixture(t, ctx, admin, controller, id.Namespace, id.Name)
+				current, err := slicesClient.Get(ctx, endpoints.Name, metav1.GetOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				current.Endpoints[0].TargetRef = &corev1.ObjectReference{Kind: "Pod", Namespace: ready.Namespace, Name: ready.Name, UID: ready.UID}
+				if _, err := slicesClient.Update(ctx, current, metav1.UpdateOptions{}); err != nil {
+					t.Fatal(err)
+				}
+				return ready
+			}
 			waitForCutover(t, ctx, admin, journalCutover, func(ctx context.Context) (bool, error) {
 				workload, err := apps.Get(ctx, id.Name, metav1.GetOptions{})
 				if err != nil {
@@ -1258,8 +1341,22 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 				t.Fatalf("successor writer advanced the settled version: %+v, %v", head, err)
 			}
 			compensated := productioncontrol.Version{Generation: retry.Intent.Generation + 1, Digest: retry.Intent.RollbackDigest}
-			settleSuccessor(retry.Intent, got.Claim, productioncontrol.ExecutionResult{Outcome: productioncontrol.Restored, Verified: compensated,
-				EvidenceDigest: digest([]byte("fixture live compensation verified"))})
+			if _, err := observeSuccessor(retryRecord.Digest, frozenEnrollment); err == nil {
+				t.Fatal("observer accepted a Deployment with live Guardian write authority")
+			}
+			freezeSuccessor()
+			if _, err := observeSuccessor(retryRecord.Digest, frozenEnrollment); err == nil {
+				t.Fatal("observer accepted compensation before its rollout converged")
+			}
+			compensationPod := simulateRollout(pod)
+			compensationObservation, err := observeSuccessor(retryRecord.Digest, frozenEnrollment)
+			if err != nil || compensationObservation.Outcome != productioncontrol.Restored || compensationObservation.Serving != compensated ||
+				compensationObservation.LastVerified != restored || compensationObservation.Claim != got.Claim ||
+				len(compensationObservation.PodHTTP) != 1 || compensationObservation.PodHTTP[0].PodUID != string(compensationPod.UID) ||
+				!digestPattern.MatchString(compensationObservation.EvidenceDigest) {
+				t.Fatalf("independent compensation observation: %+v, %v", compensationObservation, err)
+			}
+			settleObserved(compensationObservation)
 			live, err := apps.Get(ctx, id.Name, metav1.GetOptions{})
 			if err != nil || live.Generation != cas.Generation+2 || live.Spec.Template.Spec.Containers[0].Image != proposed.Current.Target.ImageRef {
 				t.Fatalf("compensation did not restore the exact live image: %v", err)
@@ -1269,6 +1366,12 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 				t.Fatal(err)
 			}
 			newCAS := got.Result.Final
+			newCAS.ResourceVersion = live.ResourceVersion
+			for index := range newCAS.Resources {
+				if newCAS.Resources[index].Identity == id {
+					newCAS.Resources[index].ResourceVersion = live.ResourceVersion
+				}
+			}
 			finalBundle, err := postCompensation.PrepareSuccessor(ctx, &fixtureRehomeSuccessorReads{client: admin, cas: newCAS},
 				registry, fixture.Plan, fixture.Artifact, fixture.Forward)
 			if err != nil {
@@ -1288,6 +1391,15 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 				t.Fatal(err)
 			}
 			readyProof.PolicyScopeDigest, readyProof.ReleaseBindingDigest = finalBinding.PolicyScopeDigest, finalBinding.ReleaseBindingDigest
+			waitForCutover(t, ctx, admin, journalCutover, func(ctx context.Context) (bool, error) {
+				workload, err := apps.Get(ctx, id.Name, metav1.GetOptions{})
+				if err != nil {
+					return false, err
+				}
+				opts := metav1.UpdateOptions{DryRun: []string{metav1.DryRunAll}}
+				_, err = native.AppsV1().Deployments(id.Namespace).Update(ctx, workload, opts)
+				return err == nil, nil
+			})
 			finalDispatch, err := dispatchSuccessor(finalRecord.Digest, finalApproval, readyProof, newCAS, "")
 			if err != nil || finalDispatch.Result == nil || finalDispatch.Result.Status != "verified" || finalDispatch.Result.ForwardApplyCount != 1 {
 				t.Fatalf("successor dispatch after live compensation: %+v, %v", finalDispatch.Result, err)
@@ -1315,8 +1427,18 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 				t.Fatalf("stale CAS changed the serving candidate: %v", err)
 			}
 			next := productioncontrol.Version{Generation: final.Intent.Generation + 1, Digest: final.Intent.TargetDigest}
-			settleSuccessor(final.Intent, finalDispatch.Claim, productioncontrol.ExecutionResult{Outcome: productioncontrol.Applied, Verified: next,
-				EvidenceDigest: digest([]byte("fixture verified retry"))})
+			freezeSuccessor()
+			finalPod := simulateRollout(compensationPod)
+			applied, err := observeSuccessor(finalRecord.Digest, frozenEnrollment)
+			if err != nil || applied.Outcome != productioncontrol.Applied || applied.Serving != next || applied.Claim != finalDispatch.Claim ||
+				len(applied.PodHTTP) != 1 || applied.PodHTTP[0].PodUID != string(finalPod.UID) ||
+				applied.Artifact.Image != finalBundle.Artifact.ImmutableRef || !digestPattern.MatchString(applied.EvidenceDigest) {
+				t.Fatalf("independent candidate observation: %+v, %v", applied, err)
+			}
+			if head, err := readerLedger.ReadResource(ctx, scope); err != nil || head.LastVerified != compensated || head.Pending != finalRecord.Digest {
+				t.Fatalf("independent serving observation changed the journal: %+v, %v", head, err)
+			}
+			settleObserved(applied)
 			checkRollback(next)
 			if _, err := LoadVerifiedRegistryRehomeBaseline(ctx, readerLedger, scope, observer, bundle, bundleReport.BundleDigest); err == nil {
 				t.Fatal("historical rollback replaced the current verification baseline")
@@ -1376,7 +1498,7 @@ func readyProviderRehomeFixture(t *testing.T, ctx context.Context, admin, contro
 		t.Fatal(err)
 	}
 	set, err := admin.AppsV1().ReplicaSets(namespace).Create(ctx, &appsv1.ReplicaSet{
-		ObjectMeta: metav1.ObjectMeta{Name: deployment + "-moved", OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(d, appsv1.SchemeGroupVersion.WithKind("Deployment"))}},
+		ObjectMeta: metav1.ObjectMeta{GenerateName: deployment + "-rollout-", OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(d, appsv1.SchemeGroupVersion.WithKind("Deployment"))}},
 		Spec:       appsv1.ReplicaSetSpec{Replicas: d.Spec.Replicas, Selector: d.Spec.Selector, Template: d.Spec.Template},
 	}, metav1.CreateOptions{})
 	if err != nil {

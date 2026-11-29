@@ -54,6 +54,9 @@ func (v VerifiedRegistryRehomeBaseline) ReviewRegistryRehomeSuccessorBoundary(ct
 	if err := validateSuccessorSelector(bundle); err != nil {
 		return RegistryRehomeSuccessorBoundary{}, err
 	}
+	if err := v.validateSuccessorServingContracts(bundle); err != nil {
+		return RegistryRehomeSuccessorBoundary{}, err
+	}
 	return registryRehomeSuccessorBoundary(e, v, intent, bundle, intentDigest, approvalDigest)
 }
 
@@ -160,22 +163,7 @@ func DispatchRegistryRehomeSuccessor(ctx context.Context, j *productioncontrol.J
 		if err := proof.verifyDigests(boundary.PolicyScopeDigest, boundary.ReleaseBindingDigest); err != nil {
 			return err
 		}
-		ns, err := client.CoreV1().Namespaces().Get(ctx, e.Cutover.Namespace, metav1.GetOptions{})
-		if err != nil || ns.DeletionTimestamp != nil || ns.Name != e.Cutover.Namespace || string(ns.UID) != e.Provider.NamespaceUID {
-			return errors.Join(errors.New("successor namespace differs from the enrolled provider"), err)
-		}
-		pairs, err := DeploymentCutoverPolicies(e.Cutover)
-		if err != nil {
-			return err
-		}
-		if err := VerifyKubeCutoverPolicyPairs(ctx, client, pairs); err != nil {
-			return err
-		}
-		_, err = client.AdmissionregistrationV1().ValidatingWebhookConfigurations().Get(ctx, pairs[1].Policy.Name+"-rehome", metav1.GetOptions{})
-		if !apierrors.IsNotFound(err) {
-			return errors.Join(errors.New("temporary rehome admission has not been removed"), err)
-		}
-		return nil
+		return verifyJournalDeploymentProvider(ctx, client, e)
 	}
 	if err := checkProvider(ctx); err != nil {
 		return out, err
@@ -188,6 +176,9 @@ func DispatchRegistryRehomeSuccessor(ctx context.Context, j *productioncontrol.J
 		return out, err
 	}
 	if err := validateSuccessorSelector(bundle); err != nil {
+		return out, err
+	}
+	if err := v.validateSuccessorServingContracts(bundle); err != nil {
 		return out, err
 	}
 	forward, err := registry.VerifyRuntimeArtifact(ctx, bundle.Artifact)
@@ -250,6 +241,15 @@ func validateSuccessorSelector(bundle ExecutionBundle) error {
 	previous, _ := rollback["spec"].(map[string]any)
 	if !reflect.DeepEqual(next["selector"], previous["selector"]) {
 		return errors.New("approved successor and rollback must preserve the same Deployment selector")
+	}
+	return nil
+}
+
+func (v VerifiedRegistryRehomeBaseline) validateSuccessorServingContracts(bundle ExecutionBundle) error {
+	for _, release := range []declarativerelease.PlanRelease{v.verified.archive.forward.release, bundle.Release} {
+		if _, _, err := registryRehomeServingProbes(release, v.Baseline.Key, v.Baseline.Workload); err != nil {
+			return err
+		}
 	}
 	return nil
 }
