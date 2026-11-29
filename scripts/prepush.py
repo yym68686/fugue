@@ -507,8 +507,10 @@ def main() -> int:
 
 
 def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=False,
-              shadow_full_timeout=None) -> int:
-    if (shadow_build_first or shadow_full_timeout is not None) and (
+              shadow_full_timeout=None, shadow_test_first=False) -> int:
+    if shadow_build_first and shadow_test_first:
+        raise ValueError("shadow compile ordering is mutually exclusive")
+    if (shadow_build_first or shadow_test_first or shadow_full_timeout is not None) and (
         shadow_select is None or shadow_result is None
     ):
         raise ValueError("shadow scheduling requires a non-authorizing shadow result")
@@ -535,6 +537,7 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
 
     compile_task = ("compile-all", ["go", "build", "-p", "4", "./..."])
     build_before_tests = False
+    tests_before_build = False
     use_full_timeout = False
     if shadow_select is not None:
         if shadow_result is None:
@@ -544,6 +547,8 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
         compile_task = ("compile-all", selection["goBuilds"][0] if selection["goBuilds"] else None)
         build_before_tests = (shadow_build_first and selection.get("scope") == "dependency-closure"
                               and compile_task[1] is not None)
+        tests_before_build = (shadow_test_first and selection.get("scope") == "dependency-closure"
+                              and compile_task[1] is not None and bool(test_commands))
         if selection.get("scope") == "full" and shadow_full_timeout is not None:
             use_full_timeout = True
             deadline = started + shadow_full_timeout
@@ -772,7 +777,9 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
     phase_one_workers = 1 + len(non_go_tasks) + (1 if test_commands else 0)
     with concurrent.futures.ThreadPoolExecutor(max_workers=phase_one_workers) as phase_one:
         compile_name, compile_command = compile_task
-        compile_future = phase_one.submit(execute, compile_name, compile_command) if compile_command else None
+        compile_future = None
+        if compile_command and not tests_before_build:
+            compile_future = phase_one.submit(execute, compile_name, compile_command)
         affected_futures = {}
         if test_commands and not build_before_tests:
             affected_futures[phase_one.submit(execute, "affected-tests", None)] = "affected-tests"
@@ -790,6 +797,10 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
             status, output = check(remaining)
             record(name, before, status, output)
 
+        if tests_before_build:
+            test_future, = affected_futures
+            test_future.result()
+            compile_future = phase_one.submit(execute, compile_name, compile_command)
         if compile_future is None:
             checks[compile_name] = {"durationMs": 0, "status": "skipped"}
         else:
