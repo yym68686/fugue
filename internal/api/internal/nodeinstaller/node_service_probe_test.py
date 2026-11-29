@@ -1,10 +1,9 @@
-import copy
 import json
 from pathlib import Path
 import textwrap
 import unittest
 
-SOURCE = Path(__file__).with_name('node_updater.go').read_text()
+SOURCE = Path(__file__).with_name('updater.sh').read_text()
 SELECTOR = SOURCE[SOURCE.index('service_cache = {}\ndef first_same_namespace_service'):SOURCE.index('\ndef pod_context_evidence')]
 PROBE = textwrap.dedent(SOURCE[SOURCE.index('    if same_service:\n'):SOURCE.index('\ntry:\n    socket.getaddrinfo("cloudflare.com"')])
 
