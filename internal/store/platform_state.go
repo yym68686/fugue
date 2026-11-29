@@ -1,7 +1,6 @@
 package store
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -15,6 +14,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformsafety"
+	"fugue/internal/store/internal/artifactcontent"
 )
 
 const (
@@ -526,7 +526,7 @@ func normalizePlatformArtifactForStore(artifact model.PlatformArtifact) (model.P
 		return model.PlatformArtifact{}, err
 	}
 	artifact.Content = canonicalContent
-	contentHash, err := platformArtifactContentHash(artifact.Content)
+	contentHash, err := artifactcontent.Hash(artifact.Content)
 	if err != nil {
 		return model.PlatformArtifact{}, err
 	}
@@ -552,15 +552,6 @@ func normalizePlatformArtifactForStore(artifact model.PlatformArtifact) (model.P
 	return artifact, nil
 }
 
-func platformArtifactContentHash(content map[string]any) (string, error) {
-	raw, err := platformArtifactContentBytes(content)
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(raw)
-	return "sha256:" + hex.EncodeToString(sum[:]), nil
-}
-
 func canonicalPlatformArtifactContent(content map[string]any) (map[string]any, error) {
 	raw, err := json.Marshal(content)
 	if err != nil {
@@ -574,40 +565,6 @@ func canonicalPlatformArtifactContent(content map[string]any) (map[string]any, e
 		return nil, ErrInvalidInput
 	}
 	return canonical, nil
-}
-
-func platformArtifactContentBytes(content map[string]any) ([]byte, error) {
-	raw, err := json.Marshal(content)
-	if err != nil {
-		return nil, fmt.Errorf("marshal platform artifact content: %w", err)
-	}
-	return raw, nil
-}
-
-func buildPlatformArtifactContent(artifact model.PlatformArtifact) model.PlatformArtifactContent {
-	raw, _ := platformArtifactContentBytes(artifact.Content)
-	return model.PlatformArtifactContent{
-		ContentHash: artifact.ContentHash,
-		Content:     artifact.Content,
-		SizeBytes:   int64(len(raw)),
-		CreatedAt:   artifact.CreatedAt,
-		UpdatedAt:   artifact.UpdatedAt,
-	}
-}
-
-func verifyReusedPlatformArtifactContent(existing, candidate model.PlatformArtifactContent) error {
-	existingBytes, err := platformArtifactContentBytes(existing.Content)
-	if err != nil {
-		return err
-	}
-	candidateBytes, err := platformArtifactContentBytes(candidate.Content)
-	if err != nil {
-		return err
-	}
-	if existing.ContentHash != candidate.ContentHash || existing.SizeBytes != candidate.SizeBytes || !bytes.Equal(existingBytes, candidateBytes) {
-		return fmt.Errorf("%w: existing platform artifact content differs", ErrConflict)
-	}
-	return nil
 }
 
 func normalizePlatformArtifactValidationResults(results []model.PlatformArtifactValidationResult) []model.PlatformArtifactValidationResult {

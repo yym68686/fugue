@@ -1,4 +1,4 @@
-package store
+package edgenetwork
 
 import (
 	"strings"
@@ -9,10 +9,7 @@ import (
 )
 
 func TestPassiveEdgeNetworkReadIsCrossHostAndEdgeBounded(t *testing.T) {
-	store := newStoreTestDatabase(t, "")
-	if err := store.Init(); err != nil {
-		t.Fatal(err)
-	}
+	store := testRepository(t)
 	now := time.Now().UTC()
 	makeSample := func(id, host, edge string, at time.Time) model.EdgeNetworkSample {
 		rtt := 5.0

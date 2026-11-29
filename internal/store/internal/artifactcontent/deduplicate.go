@@ -1,23 +1,25 @@
-package store
+package artifactcontent
 
 import (
 	"context"
 	"database/sql"
 	"errors"
 	"time"
+
+	"fugue/internal/model"
 )
 
 // At most four bodies and 8MiB per tick; keyset cursor bounds metadata work
 // even after all old bodies have been converted. The cursor is durable/shared
 // across API/controller replicas. Reaching the end wraps on the next tick.
 // This removes only a verified duplicate, never an artifact or its CAS body.
-func (s *Store) deduplicatePlatformArtifactContent(parent context.Context) (int, error) {
-	if s.db == nil || !s.artifactContentReferencesEnabled() {
-		return 0, nil
-	}
+func (r Repository) Deduplicate(parent context.Context, db *sql.DB,
+	readArtifact func(context.Context, *sql.Tx, string) (model.PlatformArtifact, error),
+	verifyArtifact func(model.PlatformArtifact) error,
+) (int, error) {
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -84,23 +86,16 @@ func (s *Store) deduplicatePlatformArtifactContent(parent context.Context) (int,
 			cursor = previousCursor
 			break
 		}
-		a, err := pgGetPlatformArtifactForUpdate(ctx, tx, e.id, false)
+		a, err := readArtifact(ctx, tx, e.id)
 		if err != nil {
 			return 0, err
 		}
-		if err = s.VerifyPlatformArtifactIntegrity(a); err != nil {
+		if err = verifyArtifact(a); err != nil {
 			refused = true
 			continue
 		}
-		if _, err = pgUpsertPlatformArtifactContent(ctx, tx, buildPlatformArtifactContent(a)); err != nil {
-			if errors.Is(err, ErrConflict) {
-				refused = true
-				continue
-			}
-			return 0, err
-		}
-		if err = pgAdmitPlatformArtifactContentReference(ctx, tx, a.ContentHash); err != nil {
-			if errors.Is(err, ErrConflict) {
+		if _, err = r.Put(ctx, tx, a, true); err != nil {
+			if errors.Is(err, r.conflict) {
 				refused = true
 				continue
 			}
@@ -122,33 +117,7 @@ func (s *Store) deduplicatePlatformArtifactContent(parent context.Context) (int,
 		return 0, err
 	}
 	if refused {
-		return count, ErrConflict
+		return count, r.conflict
 	}
 	return count, nil
-}
-
-// Call ONLY after comparing the complete original content against CAS. Legacy
-// untyped content can then be classified without touching body/timestamps.
-func pgAdmitPlatformArtifactContentReference(ctx context.Context, db platformStateDB, digest string) error {
-	var kind string
-	if err := db.QueryRowContext(ctx, `SELECT content_kind FROM fugue_platform_artifact_contents WHERE content_hash=$1`, digest).Scan(&kind); err != nil {
-		return err
-	}
-	if kind == "platform-artifact-v1" {
-		return nil
-	}
-	if kind != "" {
-		return ErrConflict
-	}
-	_, err := db.ExecContext(ctx, `UPDATE fugue_platform_artifact_contents SET content_kind='platform-artifact-v1' WHERE content_hash=$1 AND content_kind=''`, digest)
-	if err != nil {
-		return err
-	}
-	if err = db.QueryRowContext(ctx, `SELECT content_kind FROM fugue_platform_artifact_contents WHERE content_hash=$1`, digest).Scan(&kind); err != nil {
-		return err
-	}
-	if kind != "platform-artifact-v1" {
-		return ErrConflict
-	}
-	return nil
 }

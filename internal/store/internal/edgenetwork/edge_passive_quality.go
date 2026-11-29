@@ -1,4 +1,4 @@
-package store
+package edgenetwork
 
 import (
 	"context"
@@ -10,9 +10,9 @@ import (
 
 // Read across domains in one database scan, bounded per physical edge so the
 // incumbent cannot occupy the entire batch. No recovery or service probes.
-func (s *Store) ListPassiveEdgeNetworkSamples(ctx context.Context, edgeIDs []string, since, before time.Time, limit int) ([]model.EdgeNetworkSample, error) {
+func (s Repository) ListPassiveEdgeNetworkSamples(ctx context.Context, edgeIDs []string, since, before time.Time, limit int) ([]model.EdgeNetworkSample, error) {
 	if len(edgeIDs) > 32 || since.IsZero() || !before.After(since) || limit < 1 || limit > 1024 {
-		return nil, ErrInvalidInput
+		return nil, s.invalidInput
 	}
 	samples := []model.EdgeNetworkSample{}
 	if len(edgeIDs) == 0 {
@@ -21,7 +21,7 @@ func (s *Store) ListPassiveEdgeNetworkSamples(ctx context.Context, edgeIDs []str
 	wanted := make(map[string]bool, len(edgeIDs))
 	for _, id := range edgeIDs {
 		if id == "" || wanted[id] {
-			return nil, ErrInvalidInput
+			return nil, s.invalidInput
 		}
 		wanted[id] = true
 	}

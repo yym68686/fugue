@@ -56,7 +56,8 @@ EDGE_GROUP_SOURCE_PREFIXES = ("internal/edge/", "internal/edgecontrol/", "intern
 APPLICATION_SOURCE_TEST_CONSUMERS = {
     "./internal/backupusage", "./internal/buildadmission",
     "./internal/imagetracking", "./internal/localpvsafety/inventory", "./internal/oomrightsizing",
-    "./internal/releaseretirement", "./internal/resourcesizing", "./internal/store/internal/imagecache",
+    "./internal/releaseretirement", "./internal/resourcesizing", "./internal/store/internal/edgenetwork",
+    "./internal/store/internal/imagecache",
 }
 # A source dependency can sit beneath a large composition-root test package.
 # Keep its domain contract tests as a first-class, name-scoped edge rather than

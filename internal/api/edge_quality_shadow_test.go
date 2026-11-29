@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/api/internal/networkwitness"
 	"fugue/internal/auth"
 	"fugue/internal/dnsserver"
 	"fugue/internal/edgequality"
@@ -216,7 +217,7 @@ func TestQualityClientNetworkBindingPreservesMissingMetricsAndScope(t *testing.T
 func TestQualityCapacityUsesWitnessDenominatorsAndOfflineBinding(t *testing.T) {
 	now := time.Now().UTC()
 	sample, proof := networkWitnessFixture(now)
-	witness, err := networkRouteWitnessSample(sample, "203.0.113.5", proof, now)
+	witness, err := networkwitness.FromProof(sample, "203.0.113.5", proof, now)
 	if err != nil {
 		t.Fatal(err)
 	}

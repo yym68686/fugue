@@ -1,4 +1,5 @@
-package releaseflow
+// Package releasetraffic plans edge traffic from release observations and policy.
+package releasetraffic
 
 import (
 	"strings"

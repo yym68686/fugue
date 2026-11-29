@@ -15,7 +15,7 @@ import (
 	"fugue/internal/api/internal/routeobservation"
 	"fugue/internal/edgetopology"
 	"fugue/internal/model"
-	"fugue/internal/releaseflow"
+	"fugue/internal/releasetraffic"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/sourceimport"
 	"fugue/internal/store"
@@ -347,15 +347,15 @@ func edgeRoutePolicyByHostname(policies []model.EdgeRoutePolicy) map[string]mode
 }
 
 func appReleaseByID(releases []model.AppRelease) map[string]model.AppRelease {
-	return releaseflow.AppReleaseByID(releases)
+	return releasetraffic.AppReleaseByID(releases)
 }
 
 func appTrafficPolicyByApp(policies []model.AppTrafficPolicy) map[string]model.AppTrafficPolicy {
-	return releaseflow.AppTrafficPolicyByApp(policies)
+	return releasetraffic.AppTrafficPolicyByApp(policies)
 }
 
 func applyAppReleaseTraffic(binding model.EdgeRouteBinding, policies map[string]model.AppTrafficPolicy, releases map[string]model.AppRelease) model.EdgeRouteBinding {
-	return releaseflow.ApplyAppReleaseTraffic(binding, policies, releases)
+	return releasetraffic.ApplyAppReleaseTraffic(binding, policies, releases)
 }
 
 func applyEdgeRoutePolicy(binding model.EdgeRouteBinding, policies map[string]model.EdgeRoutePolicy, healthyEdgeGroups map[string]bool, healthyEdgeNodeIDsByGroup map[string][]string, now time.Time) model.EdgeRouteBinding {

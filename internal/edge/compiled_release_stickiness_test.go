@@ -11,7 +11,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
-	"fugue/internal/releaseflow"
+	"fugue/internal/releasetraffic"
 	"fugue/internal/routeartifact"
 	"fugue/internal/routeprobe"
 	"fugue/internal/routeproof"
@@ -50,7 +50,7 @@ func TestCompiledDefaultCookieMatchesLegacyWeightedExecution(t *testing.T) {
 	route := bundle.Routes[0]
 	legacy := route
 	legacy.Upstreams = nil
-	legacy = releaseflow.ApplyAppReleaseTraffic(legacy, map[string]model.AppTrafficPolicy{"app": {AppID: "app", Mode: model.AppTrafficModeCanary, StableReleaseID: stable.ID, CandidateReleaseID: candidate.ID, StableWeight: 80, CandidateWeight: 20, StickyCookie: "Fugue-Release-Stickiness"}}, map[string]model.AppRelease{stable.ID: stable, candidate.ID: candidate})
+	legacy = releasetraffic.ApplyAppReleaseTraffic(legacy, map[string]model.AppTrafficPolicy{"app": {AppID: "app", Mode: model.AppTrafficModeCanary, StableReleaseID: stable.ID, CandidateReleaseID: candidate.ID, StableWeight: 80, CandidateWeight: 20, StickyCookie: "Fugue-Release-Stickiness"}}, map[string]model.AppRelease{stable.ID: stable, candidate.ID: candidate})
 	if !reflect.DeepEqual(route.Upstreams, legacy.Upstreams) {
 		t.Fatal("compiled release targets differ from legacy execution")
 	}
