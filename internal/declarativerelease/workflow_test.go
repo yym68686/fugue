@@ -1304,7 +1304,7 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 			[]string{"env", "name", "run"}, []string{"go build -mod=readonly", "sha256sum"}},
 		{"candidate-images", []string{"actions/checkout", "", "actions/upload-artifact"},
 			[]string{"env", "name", "run"}, []string{"docker buildx build", "--platform linux/amd64", "--output \"type=oci,dest=$archive\"", "org.opencontainers.image.revision", "sha256sum"}},
-		{"observer-tests", []string{"actions/checkout", "actions/setup-go", ""},
+		{"observer-tests", []string{"actions/checkout", "actions/setup-go", "", ""},
 			[]string{"env", "name", "run"}, []string{"go test -mod=readonly", "./internal/productioncontrol ./cmd/fugue-production-control"}},
 	} {
 		job := yamlMappingValue(t, jobs, fixture.job)
@@ -1329,7 +1329,12 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 				if !reflect.DeepEqual(yamlMappingKeys(t, step), fixture.buildKeys) {
 					t.Fatalf("%s has unexpected build step keys", fixture.job)
 				}
-				for _, check := range fixture.buildChecks {
+				checks := fixture.buildChecks
+				if fixture.job == "observer-tests" && i == 3 {
+					checks = []string{`docker exec "$POSTGRES_FIXTURE" psql -X -U postgres -d fugue_test`,
+						"CREATE DATABASE fugue_test_import_fence", "go test -mod=readonly", "^TestAppDatabaseImportActivationPostgres$", "./internal/dbimportworker"}
+				}
+				for _, check := range checks {
 					if !strings.Contains(yamlMappingValue(t, step, "run").Value, check) {
 						t.Fatalf("%s omits %s", fixture.job, check)
 					}
@@ -1355,7 +1360,7 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 	}
 	postgres := yamlMappingValue(t, services, "postgres")
 	if !reflect.DeepEqual(yamlMappingKeys(t, postgres), []string{"env", "image", "options", "ports"}) ||
-		yamlMappingValue(t, postgres, "image").Value != "postgres:17" ||
+		yamlMappingValue(t, postgres, "image").Value != "postgres:18" ||
 		yamlMappingValue(t, postgres, "options").Value != "--health-cmd \"pg_isready -U postgres\" --health-interval 5s --health-timeout 5s --health-retries 8" {
 		t.Fatal("observer tests must use an isolated PostgreSQL fixture")
 	}
@@ -1369,11 +1374,19 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 		yamlMappingValue(t, pgEnv, "POSTGRES_PASSWORD").Value != "fugue-ci-fixture" {
 		t.Fatal("observer tests must use only the fixture credentials")
 	}
-	observerEnv := yamlMappingValue(t, yamlMappingValue(t, observer, "steps").Content[2], "env")
+	observerSteps := yamlMappingValue(t, observer, "steps").Content
+	observerEnv := yamlMappingValue(t, observerSteps[2], "env")
 	if !reflect.DeepEqual(yamlMappingKeys(t, observerEnv), []string{"FUGUE_STORE_TEST_POSTGRES"}) ||
 		yamlMappingValue(t, observerEnv, "FUGUE_STORE_TEST_POSTGRES").Value !=
 			"postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test?sslmode=disable" {
 		t.Fatal("observer tests must use the loopback-only fixture DSN")
+	}
+	importEnv := yamlMappingValue(t, observerSteps[3], "env")
+	if !reflect.DeepEqual(yamlMappingKeys(t, importEnv), []string{"FUGUE_IMPORT_FENCE_TEST_DATABASE_URL", "POSTGRES_FIXTURE"}) ||
+		yamlMappingValue(t, importEnv, "FUGUE_IMPORT_FENCE_TEST_DATABASE_URL").Value !=
+			"postgresql://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test_import_fence?sslmode=disable" ||
+		yamlMappingValue(t, importEnv, "POSTGRES_FIXTURE").Value != "${{ job.services.postgres.id }}" {
+		t.Fatal("import fence tests must use only the job's disposable PostgreSQL container")
 	}
 	for _, forbidden := range []string{"secrets.", "github.token", "id-token:", "self-hosted", "kubectl", "ghcr.io", "--push", "type=registry", "docker push", "deploy-declarative-component"} {
 		if strings.Contains(string(raw), forbidden) {
@@ -1403,7 +1416,10 @@ func assertNativeCandidateImagesCoverRegisteredDockerfiles(t *testing.T, job *ya
 	if err != nil {
 		t.Fatal(err)
 	}
-	remaining := map[string]bool{"Dockerfile.release-bootstrap": true}
+	remaining := map[string]bool{
+		"Dockerfile.backup-inventory-worker": true, // Standby artifact, outside the legacy release registry.
+		"Dockerfile.release-bootstrap":       true,
+	}
 	for _, component := range registry.Components {
 		if component.Artifact.Context != "." {
 			t.Fatalf("candidate build context for %s must be reviewed", component.ID)
