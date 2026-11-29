@@ -4,9 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/url"
-	"sort"
-	"strings"
-	"sync"
 	"time"
 
 	"fugue/internal/model"
@@ -15,57 +12,12 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
-type rolloutCapacityDomainLock struct {
-	slot   chan struct{}
-	mu     sync.Mutex
-	holder string
-}
-
-func (s *Service) lockManagedRolloutCapacityDomain(scheduling runtime.SchedulingConstraints) func() {
-	unlock, _ := s.lockManagedRolloutCapacityDomainContext(context.Background(), scheduling, "")
-	return unlock
-}
-
 func (s *Service) lockManagedRolloutCapacityDomainContext(ctx context.Context, scheduling runtime.SchedulingConstraints, operationID string) (func(), error) {
-	key := managedRolloutCapacityDomainKey(scheduling)
-	value, _ := s.managedRolloutCapacityLocks.LoadOrStore(key, &rolloutCapacityDomainLock{slot: make(chan struct{}, 1)})
-	lock := value.(*rolloutCapacityDomainLock)
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	var logf func(string, ...any)
+	if s.Logger != nil {
+		logf = s.Logger.Printf
 	}
-	select {
-	case lock.slot <- struct{}{}:
-	default:
-		started := time.Now()
-		lock.mu.Lock()
-		holder := lock.holder
-		lock.mu.Unlock()
-		if s.Logger != nil {
-			s.Logger.Printf("rollout capacity lock waiting operation=%s observed_holder=%s", operationID, holder)
-		}
-		select {
-		case lock.slot <- struct{}{}:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-		if s.Logger != nil {
-			s.Logger.Printf("rollout capacity lock acquired operation=%s wait_ms=%d", operationID, time.Since(started).Milliseconds())
-		}
-	}
-	lock.mu.Lock()
-	if err := ctx.Err(); err != nil {
-		<-lock.slot
-		lock.mu.Unlock()
-		return nil, err
-	}
-	lock.holder = operationID
-	lock.mu.Unlock()
-	return sync.OnceFunc(func() {
-		lock.mu.Lock()
-		lock.holder = ""
-		<-lock.slot
-		lock.mu.Unlock()
-	}), nil
+	return s.managedRolloutCapacityLocks.Acquire(ctx, scheduling, operationID, logf)
 }
 
 type rolloutCapacityHandoffKey struct{}
@@ -169,24 +121,4 @@ func (h *rolloutCapacityHandoff) try(ctx context.Context, client *kubeClient, na
 	}
 	h.done = true
 	h.release("surge_accounted")
-}
-
-func managedRolloutCapacityDomainKey(scheduling runtime.SchedulingConstraints) string {
-	parts := make([]string, 0, len(scheduling.NodeSelector)+len(scheduling.Tolerations))
-	for key, value := range scheduling.NodeSelector {
-		parts = append(parts, "selector:"+strings.TrimSpace(key)+"="+strings.TrimSpace(value))
-	}
-	for _, toleration := range scheduling.Tolerations {
-		parts = append(parts, "toleration:"+strings.Join([]string{
-			strings.TrimSpace(toleration.Key),
-			strings.TrimSpace(toleration.Operator),
-			strings.TrimSpace(toleration.Value),
-			strings.TrimSpace(toleration.Effect),
-		}, "="))
-	}
-	if len(parts) == 0 {
-		return "cluster-default"
-	}
-	sort.Strings(parts)
-	return strings.Join(parts, "\x00")
 }

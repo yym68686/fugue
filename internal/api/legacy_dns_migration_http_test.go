@@ -10,7 +10,7 @@ import (
 
 // Historical compiler/migration fixtures may inspect standalone bundles.
 // This adapter is test-only and is never registered by the serving router.
-func (s *Server) handleMigrationDNSBundleForTest(w http.ResponseWriter, r *http.Request) {
+func (s *legacyDNSPublisherFixture) handleMigrationDNSBundleForTest(w http.ResponseWriter, r *http.Request) {
 	authContext, ok := s.authorizeEdgeRequest(w, r)
 	if !ok {
 		return

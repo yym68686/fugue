@@ -270,6 +270,7 @@ func TestLegacyDNSMigrationReadsPublishedArtifact(t *testing.T) {
 	t.Parallel()
 
 	storeState, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
+	publisher := &legacyDNSPublisherFixture{Server: server}
 	now := time.Now().UTC()
 	options := edgeDNSBundleOptions{
 		DNSNodeID:       "dns-us-1",
@@ -304,7 +305,7 @@ func TestLegacyDNSMigrationReadsPublishedArtifact(t *testing.T) {
 
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&dns_node_id=dns-us-1&zone=fugue.pro&edge_group_id=edge-group-country-us&answer_ip=203.0.113.10&route_a_answer_ip=136.112.185.40&ttl=60", nil)
-	server.handleMigrationDNSBundleForTest(recorder, req)
+	publisher.handleMigrationDNSBundleForTest(recorder, req)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
 	}
@@ -317,7 +318,7 @@ func TestLegacyDNSMigrationReadsPublishedArtifact(t *testing.T) {
 		t.Fatalf("expected artifact record, got %+v", got.Records)
 	}
 	var metrics strings.Builder
-	server.writeEdgeDNSArtifactMetrics(&metrics)
+	publisher.writeEdgeDNSArtifactMetrics(&metrics)
 	for _, sample := range []string{
 		`fugue_edge_dns_artifact_handler_lookups_total{outcome="hit"} 1.000000`,
 		`fugue_edge_dns_artifact_handler_lookups_total{outcome="miss"} 0.000000`,
@@ -339,9 +340,10 @@ func TestLegacyDNSMigrationRejectsArtifactMissWithoutDerive(t *testing.T) {
 	t.Parallel()
 
 	_, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
+	publisher := &legacyDNSPublisherFixture{Server: server}
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&zone=fugue.pro&answer_ip=203.0.113.10", nil)
-	server.handleMigrationDNSBundleForTest(recorder, req)
+	publisher.handleMigrationDNSBundleForTest(recorder, req)
 	if recorder.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected status %d, got %d body=%s", http.StatusServiceUnavailable, recorder.Code, recorder.Body.String())
 	}
@@ -350,7 +352,7 @@ func TestLegacyDNSMigrationRejectsArtifactMissWithoutDerive(t *testing.T) {
 	}
 
 	var metrics strings.Builder
-	server.writeEdgeDNSArtifactMetrics(&metrics)
+	publisher.writeEdgeDNSArtifactMetrics(&metrics)
 	for _, sample := range []string{
 		`fugue_edge_dns_artifact_handler_lookups_total{outcome="hit"} 0.000000`,
 		`fugue_edge_dns_artifact_handler_lookups_total{outcome="miss"} 1.000000`,
@@ -366,6 +368,7 @@ func TestEdgeDNSBundleRejectsInvalidSignedArtifact(t *testing.T) {
 	t.Parallel()
 
 	storeState, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
+	publisher := &legacyDNSPublisherFixture{Server: server}
 	now := time.Now().UTC()
 	options := edgeDNSBundleOptions{
 		DNSNodeID:   "dns-us-1",
@@ -395,12 +398,12 @@ func TestEdgeDNSBundleRejectsInvalidSignedArtifact(t *testing.T) {
 
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&dns_node_id=dns-us-1&zone=fugue.pro&edge_group_id=edge-group-country-us&answer_ip=203.0.113.10&ttl=60", nil)
-	server.handleMigrationDNSBundleForTest(recorder, req)
+	publisher.handleMigrationDNSBundleForTest(recorder, req)
 	if recorder.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected status %d, got %d body=%s", http.StatusServiceUnavailable, recorder.Code, recorder.Body.String())
 	}
 	var metrics strings.Builder
-	server.writeEdgeDNSArtifactMetrics(&metrics)
+	publisher.writeEdgeDNSArtifactMetrics(&metrics)
 	if !strings.Contains(metrics.String(), `fugue_edge_dns_artifact_handler_lookups_total{outcome="error"} 1.000000`) {
 		t.Fatalf("expected invalid artifact lookup error metric, got:\n%s", metrics.String())
 	}
@@ -526,6 +529,7 @@ func TestEdgeDNSArtifactPublisherProjectsMultipleNodesFromOneSnapshot(t *testing
 	t.Parallel()
 
 	storeState, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
+	publisher := &legacyDNSPublisherFixture{Server: server}
 	for _, node := range []model.DNSNode{
 		{
 			ID: "dns-us-1", EdgeGroupID: "edge-group-country-us", Zone: "fugue.pro",
@@ -542,16 +546,16 @@ func TestEdgeDNSArtifactPublisherProjectsMultipleNodesFromOneSnapshot(t *testing
 	}
 
 	now := time.Now().UTC()
-	server.runEdgeDNSArtifactController(context.Background(), now)
-	server.edgeDNSArtifactMu.Lock()
-	artifactCount := server.edgeDNSArtifactLastCount
-	snapshotCount := server.edgeDNSArtifactLastSourceSnapshots
-	projectionCount := server.edgeDNSArtifactLastNodeProjections
-	routeCompilationCount := server.edgeDNSArtifactLastRouteCompilations
-	immutableWriteCount := server.edgeDNSArtifactLastImmutableWrites
-	shadowActiveCount := server.edgeDNSArtifactLastShadowActive
-	lastError := server.edgeDNSArtifactLastError
-	server.edgeDNSArtifactMu.Unlock()
+	publisher.runEdgeDNSArtifactController(context.Background(), now)
+	publisher.edgeDNSArtifactMu.Lock()
+	artifactCount := publisher.edgeDNSArtifactLastCount
+	snapshotCount := publisher.edgeDNSArtifactLastSourceSnapshots
+	projectionCount := publisher.edgeDNSArtifactLastNodeProjections
+	routeCompilationCount := publisher.edgeDNSArtifactLastRouteCompilations
+	immutableWriteCount := publisher.edgeDNSArtifactLastImmutableWrites
+	shadowActiveCount := publisher.edgeDNSArtifactLastShadowActive
+	lastError := publisher.edgeDNSArtifactLastError
+	publisher.edgeDNSArtifactMu.Unlock()
 	if lastError != "" {
 		t.Fatalf("publish node projections: %s", lastError)
 	}
@@ -596,7 +600,7 @@ func TestEdgeDNSArtifactPublisherProjectsMultipleNodesFromOneSnapshot(t *testing
 	}
 
 	var metrics strings.Builder
-	server.writeEdgeDNSArtifactMetrics(&metrics)
+	publisher.writeEdgeDNSArtifactMetrics(&metrics)
 	for _, sample := range []string{
 		`fugue_edge_dns_artifact_last_source_snapshots 1.000000`,
 		`fugue_edge_dns_artifact_last_node_projections 2.000000`,
@@ -622,6 +626,7 @@ func TestEdgeDNSArtifactPublisherRejectsInvalidBundleBeforeReplacingImmutableCur
 	t.Parallel()
 
 	storeState, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
+	publisher := &legacyDNSPublisherFixture{Server: server}
 	node := model.DNSNode{
 		ID: "dns-us-1", EdgeGroupID: "edge-group-country-us", Zone: "fugue.pro",
 		PublicIPv4: "203.0.113.10", Status: model.EdgeHealthHealthy, Healthy: true,
@@ -630,7 +635,7 @@ func TestEdgeDNSArtifactPublisherRejectsInvalidBundleBeforeReplacingImmutableCur
 		t.Fatalf("record DNS heartbeat: %v", err)
 	}
 	now := time.Now().UTC()
-	server.runEdgeDNSArtifactController(context.Background(), now)
+	publisher.runEdgeDNSArtifactController(context.Background(), now)
 	options, ok := server.edgeDNSBundleOptionsForDNSNode(node)
 	if !ok {
 		t.Fatal("expected DNS node publication options")
@@ -691,6 +696,7 @@ func TestEdgeDNSArtifactPublisherRefreshesImmutableEnvelopeForStableBundleVersio
 	t.Parallel()
 
 	storeState, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
+	publisher := &legacyDNSPublisherFixture{Server: server}
 	node := model.DNSNode{
 		ID: "dns-us-1", EdgeGroupID: "edge-group-country-us", Zone: "fugue.pro",
 		PublicIPv4: "203.0.113.10", Status: model.EdgeHealthHealthy, Healthy: true,
@@ -704,7 +710,7 @@ func TestEdgeDNSArtifactPublisherRefreshesImmutableEnvelopeForStableBundleVersio
 	}
 	scopeKey := edgeDNSBundleArtifactScopeKey(options)
 	now := time.Now().UTC()
-	server.runEdgeDNSArtifactController(context.Background(), now)
+	publisher.runEdgeDNSArtifactController(context.Background(), now)
 	before, beforeRelease, found, err := storeState.GetActivePlatformArtifact(
 		model.PlatformArtifactKindDNSAnswerBundle,
 		scopeKey,
@@ -718,10 +724,10 @@ func TestEdgeDNSArtifactPublisherRefreshesImmutableEnvelopeForStableBundleVersio
 		t.Fatalf("decode first immutable envelope: %v", err)
 	}
 
-	server.runEdgeDNSArtifactController(context.Background(), now.Add(time.Minute))
-	server.edgeDNSArtifactMu.Lock()
-	lastError := server.edgeDNSArtifactLastError
-	server.edgeDNSArtifactMu.Unlock()
+	publisher.runEdgeDNSArtifactController(context.Background(), now.Add(time.Minute))
+	publisher.edgeDNSArtifactMu.Lock()
+	lastError := publisher.edgeDNSArtifactLastError
+	publisher.edgeDNSArtifactMu.Unlock()
 	if lastError != "" {
 		t.Fatalf("refresh stable semantic generation: %s", lastError)
 	}
@@ -752,6 +758,7 @@ func TestEdgeDNSArtifactPublisherPromotesObservedImmutableEnvelopeToFull(t *test
 	t.Parallel()
 
 	storeState, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
+	publisher := &legacyDNSPublisherFixture{Server: server}
 	node := model.DNSNode{
 		ID: "dns-us-1", EdgeGroupID: "edge-group-country-us", Zone: "fugue.pro",
 		PublicIPv4: "203.0.113.10", Status: model.EdgeHealthHealthy, Healthy: true,
@@ -761,7 +768,7 @@ func TestEdgeDNSArtifactPublisherPromotesObservedImmutableEnvelopeToFull(t *test
 		t.Fatalf("record initial DNS heartbeat: %v", err)
 	}
 	now := time.Now().UTC()
-	server.runEdgeDNSArtifactController(context.Background(), now)
+	publisher.runEdgeDNSArtifactController(context.Background(), now)
 	options, ok := server.edgeDNSBundleOptionsForDNSNode(node)
 	if !ok {
 		t.Fatal("expected DNS node publication options")
@@ -795,13 +802,13 @@ func TestEdgeDNSArtifactPublisherPromotesObservedImmutableEnvelopeToFull(t *test
 	if _, err := storeState.UpdateDNSHeartbeat(node); err != nil {
 		t.Fatalf("record converged DNS heartbeat: %v", err)
 	}
-	server.runEdgeDNSArtifactController(context.Background(), time.Now().UTC())
-	server.edgeDNSArtifactMu.Lock()
-	verifiedLKGCount := server.edgeDNSArtifactLastVerifiedLKG
-	fullActiveCount := server.edgeDNSArtifactLastFullActive
-	verificationDeferredCount := server.edgeDNSArtifactLastVerifyDeferred
-	lastError := server.edgeDNSArtifactLastError
-	server.edgeDNSArtifactMu.Unlock()
+	publisher.runEdgeDNSArtifactController(context.Background(), time.Now().UTC())
+	publisher.edgeDNSArtifactMu.Lock()
+	verifiedLKGCount := publisher.edgeDNSArtifactLastVerifiedLKG
+	fullActiveCount := publisher.edgeDNSArtifactLastFullActive
+	verificationDeferredCount := publisher.edgeDNSArtifactLastVerifyDeferred
+	lastError := publisher.edgeDNSArtifactLastError
+	publisher.edgeDNSArtifactMu.Unlock()
 	if lastError != "" {
 		t.Fatalf("promote observed immutable envelope: %s", lastError)
 	}
@@ -846,7 +853,7 @@ func TestEdgeDNSArtifactPublisherPromotesObservedImmutableEnvelopeToFull(t *test
 	if _, err := storeState.UpdateDNSHeartbeat(node); err != nil {
 		t.Fatalf("record full-current DNS heartbeat: %v", err)
 	}
-	server.runEdgeDNSArtifactController(context.Background(), time.Now().UTC())
+	publisher.runEdgeDNSArtifactController(context.Background(), time.Now().UTC())
 	advancedLKG, err := storeState.GetPlatformLKG(model.PlatformArtifactKindDNSAnswerBundle, scopeKey)
 	if err != nil || advancedLKG == nil {
 		t.Fatalf("load advanced immutable LKG: lkg=%+v err=%v", advancedLKG, err)
@@ -859,11 +866,12 @@ func TestEdgeDNSArtifactPublisherPromotesObservedImmutableEnvelopeToFull(t *test
 func TestEdgeDNSExpiredUnverifiedCandidateCanBeReplacedWithoutAdvancingLKG(t *testing.T) {
 	t.Parallel()
 	storeState, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
+	publisher := &legacyDNSPublisherFixture{Server: server}
 	node := model.DNSNode{ID: "dns-recovery", EdgeGroupID: "edge-group-country-us", Zone: "fugue.pro", PublicIPv4: "203.0.113.10", Status: model.EdgeHealthHealthy, Healthy: true, CacheStatus: "ready", UDPListen: true, TCPListen: true}
 	if _, err := storeState.UpdateDNSHeartbeat(node); err != nil {
 		t.Fatal(err)
 	}
-	server.runEdgeDNSArtifactController(context.Background(), time.Now().UTC())
+	publisher.runEdgeDNSArtifactController(context.Background(), time.Now().UTC())
 	options, ok := server.edgeDNSBundleOptionsForDNSNode(node)
 	if !ok {
 		t.Fatal("missing node options")
@@ -912,6 +920,7 @@ func TestEdgeDNSArtifactPublisherDoesNotSeedLKGFromAmbiguousLegacyGeneration(t *
 	t.Parallel()
 
 	storeState, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
+	publisher := &legacyDNSPublisherFixture{Server: server}
 	node := model.DNSNode{
 		ID: "dns-us-1", EdgeGroupID: "edge-group-country-us", Zone: "fugue.pro",
 		PublicIPv4: "203.0.113.10", Status: model.EdgeHealthHealthy, Healthy: true,
@@ -921,7 +930,7 @@ func TestEdgeDNSArtifactPublisherDoesNotSeedLKGFromAmbiguousLegacyGeneration(t *
 		t.Fatalf("record initial DNS heartbeat: %v", err)
 	}
 	now := time.Now().UTC()
-	server.runEdgeDNSArtifactController(context.Background(), now)
+	publisher.runEdgeDNSArtifactController(context.Background(), now)
 	options, ok := server.edgeDNSBundleOptionsForDNSNode(node)
 	if !ok {
 		t.Fatal("expected DNS node publication options")
@@ -968,6 +977,7 @@ func TestEdgeDNSArtifactPublisherSkipsWhenAdvisoryLockIsHeld(t *testing.T) {
 	t.Parallel()
 
 	storeState, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
+	publisher := &legacyDNSPublisherFixture{Server: server}
 	locked := make(chan struct{})
 	release := make(chan struct{})
 	done := make(chan error, 1)
@@ -981,11 +991,11 @@ func TestEdgeDNSArtifactPublisherSkipsWhenAdvisoryLockIsHeld(t *testing.T) {
 	}()
 	<-locked
 
-	server.runEdgeDNSArtifactController(context.Background(), time.Now().UTC())
-	server.edgeDNSArtifactMu.Lock()
-	skippedCount := server.edgeDNSArtifactSkippedCount
-	runCount := server.edgeDNSArtifactRunCount
-	server.edgeDNSArtifactMu.Unlock()
+	publisher.runEdgeDNSArtifactController(context.Background(), time.Now().UTC())
+	publisher.edgeDNSArtifactMu.Lock()
+	skippedCount := publisher.edgeDNSArtifactSkippedCount
+	runCount := publisher.edgeDNSArtifactRunCount
+	publisher.edgeDNSArtifactMu.Unlock()
 	close(release)
 	if err := <-done; err != nil {
 		t.Fatalf("hold advisory lock: %v", err)
@@ -3145,6 +3155,7 @@ func edgeDNSRecordByNameAndType(records []model.EdgeDNSRecord, name, recordType 
 
 func serveEdgeDNSBundleRequest(t *testing.T, server *Server, recorder *httptest.ResponseRecorder, req *http.Request) {
 	t.Helper()
+	publisher := &legacyDNSPublisherFixture{Server: server}
 	options, err := server.edgeDNSBundleOptionsFromRequest(req)
 	if err == nil {
 		bundle, deriveErr := server.deriveEdgeDNSBundle(req, options)
@@ -3153,5 +3164,5 @@ func serveEdgeDNSBundleRequest(t *testing.T, server *Server, recorder *httptest.
 			publishFullEdgeDNSArtifactForTest(t, server.store, server, newEdgeDNSBundleArtifact(options, bundle, now))
 		}
 	}
-	server.handleMigrationDNSBundleForTest(recorder, req)
+	publisher.handleMigrationDNSBundleForTest(recorder, req)
 }

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"fugue/internal/model"
@@ -16,6 +17,32 @@ import (
 
 // Historical standalone publication is retained solely for migration fixtures.
 // Production starts the observation loop and the unified traffic producer.
+type legacyDNSPublisherFixture struct {
+	*Server
+	edgeDNSArtifactMu                      sync.Mutex
+	edgeDNSArtifactLastRun                 time.Time
+	edgeDNSArtifactLastSuccess             time.Time
+	edgeDNSArtifactLastDuration            time.Duration
+	edgeDNSArtifactLastCount               int
+	edgeDNSArtifactLastDecisions           int
+	edgeDNSArtifactLastSourceSnapshots     int
+	edgeDNSArtifactLastNodeProjections     int
+	edgeDNSArtifactLastRouteCompilations   int
+	edgeDNSArtifactLastImmutableWrites     int
+	edgeDNSArtifactLastShadowActive        int
+	edgeDNSArtifactLastVerifiedLKG         int
+	edgeDNSArtifactLastFullActive          int
+	edgeDNSArtifactLastVerifyDeferred      int
+	edgeDNSArtifactRunCount                int64
+	edgeDNSArtifactSkippedCount            int64
+	edgeDNSArtifactErrorCount              int64
+	edgeDNSArtifactLastError               string
+	edgeDNSArtifactHandlerLookupHitCount   int64
+	edgeDNSArtifactHandlerLookupMissCount  int64
+	edgeDNSArtifactHandlerLookupErrorCount int64
+	edgeDNSArtifactHandlerFullCount        int64
+}
+
 type edgeDNSArtifactPublicationStats struct {
 	Artifacts            int
 	SourceSnapshots      int
@@ -28,7 +55,7 @@ type edgeDNSArtifactPublicationStats struct {
 	VerificationDeferred int
 }
 
-func (s *Server) runEdgeDNSArtifactController(ctx context.Context, now time.Time) {
+func (s *legacyDNSPublisherFixture) runEdgeDNSArtifactController(ctx context.Context, now time.Time) {
 	started := time.Now().UTC()
 	publication := edgeDNSArtifactPublicationStats{}
 	decisionCount := 0
@@ -87,7 +114,7 @@ func (s *Server) runEdgeDNSArtifactController(ctx context.Context, now time.Time
 	}
 }
 
-func (s *Server) rebuildEdgeDNSArtifacts(ctx context.Context, now time.Time) (edgeDNSArtifactPublicationStats, int, error) {
+func (s *legacyDNSPublisherFixture) rebuildEdgeDNSArtifacts(ctx context.Context, now time.Time) (edgeDNSArtifactPublicationStats, int, error) {
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
@@ -102,7 +129,7 @@ func (s *Server) rebuildEdgeDNSArtifacts(ctx context.Context, now time.Time) (ed
 	return publication, decisionCount, nil
 }
 
-func (s *Server) publishEdgeDNSBundleArtifacts(ctx context.Context, now time.Time) (edgeDNSArtifactPublicationStats, error) {
+func (s *legacyDNSPublisherFixture) publishEdgeDNSBundleArtifacts(ctx context.Context, now time.Time) (edgeDNSArtifactPublicationStats, error) {
 	stats := edgeDNSArtifactPublicationStats{}
 	if s == nil || s.store == nil {
 		return stats, nil
@@ -466,7 +493,7 @@ func (s *Server) releaseFullEdgeDNSBundleArtifact(artifact model.PlatformArtifac
 	}
 	return nil
 }
-func (s *Server) recordEdgeDNSArtifactHandlerLookup(hit bool, err error) {
+func (s *legacyDNSPublisherFixture) recordEdgeDNSArtifactHandlerLookup(hit bool, err error) {
 	if s == nil {
 		return
 	}
@@ -483,7 +510,7 @@ func (s *Server) recordEdgeDNSArtifactHandlerLookup(hit bool, err error) {
 	}
 }
 
-func (s *Server) writeEdgeDNSArtifactMetrics(w io.Writer) {
+func (s *legacyDNSPublisherFixture) writeEdgeDNSArtifactMetrics(w io.Writer) {
 	s.edgeDNSArtifactMu.Lock()
 	lastRun := s.edgeDNSArtifactLastRun
 	lastSuccess := s.edgeDNSArtifactLastSuccess

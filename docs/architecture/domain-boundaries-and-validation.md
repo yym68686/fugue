@@ -20,6 +20,8 @@ not authorize another writer, add a release lane, or prove fault isolation.
 | Node image-cache inventory and prune evidence | The inventory domain binds each report to the authenticated updater and determines snapshot completeness and usable evidence. HTTP authenticates the updater and interactive commands; Controller coordinates scheduled pruning. | The private repository owns node locks, batched manifest replacement, complete-snapshot absence marking and prune-plan projection. Node task history remains owned by the task store. | Domain tests cover report identity, chunk compatibility and incomplete graph evidence. PostgreSQL tests cover duplicate manifests and rollback after a later batch fails. A source guard restricts use of the writer methods, the private repository and its tables. |
 | Public Front and client probe admission | The observation domains own per-edge request spacing, per-observer probe cooldown, and the proof requirements for choosing probe targets. API owns authentication, route and Kubernetes I/O, and the wire response. | The domain budgets own their local locks and reservation maps. They do not change the route, persist evidence, or add a new writer. | Independent tests cover contention, capacity, release of expired entries, cancellation, and foreign or unavailable proof. API retains its authorization and delivery contracts. |
 | Edge route observation state | The API-private route observation package owns decision/intent deduplication and the fixed-label heartbeat, inventory fallback and publication timeout counters. API records diagnostics at the existing authenticated and publication boundaries. | Only diagnostic commands and metric rendering are exported; the package cannot change route intent, serving state or LKG. Its locks, bounded cache and counters are private. | Independent tests pin cache identity, capacity, concurrent deduplication and the metric series; API tests retain fail-closed authority selection and persistence for degraded routes. |
+| Signed DNS policy observation | The API-private monitor owns the polling loop, strict policy evaluation, counters and reporting state. API supplies the current verified policy read and existing lock adapter. | The monitor receives a policy reader and a callback-scoped advisory lock. It has no artifact publisher or routing writer. | Domain tests exercise lock contention, malformed policy, cancellation and metrics. API tests retain signed LKG and no-publication evidence. The historical publisher's metrics and locks belong to the migration fixture. |
+| Managed rollout capacity admission | The Controller-private capacity module serializes local access for equivalent scheduling constraints. Controller coordinates admission, handoff and worker lifecycle. | A local slot hands off only after Controller confirms the new cohort is present in fresh Kubernetes inventory. No Store or release state is written by the slot. | Domain tests verify canonical slot identity, contention, cancellation and idempotent release. Controller integration covers capacity accounting and terminating Pods. |
 | Builder admission | The domain owns build input identity, bounded memory history, permanent-failure reuse, OOM evidence and admission decisions. Controller supplies app-scoped evidence and coordinates build placement and source-sync status. | Only the Controller composition adapter acquires the builder checkpoint writer. The generic writer rejects the three historical namespaces, and there is no public generic page writer. The scoped adapter uses the original keys, PostgreSQL transaction and replica lock. | Domain tests run without API, Controller or Store. Store verifies namespace isolation; Controller integration verifies restart, concurrency, contention and old evidence replay. |
 | Runtime OOM right-sizing | The domain owns the periodic pass, workload-event interpretation, local claims, tenant commitment projection and growth decisions. API adapts the namespace-scoped Kubernetes observer and assembles the command; Controller continues executing ordinary deploy operations. | The scoped admission command fixes the operation kind and system actor, and keeps the existing app-row lock and durable per-tenant event index. The generic operation writer cannot impersonate the OOM actor. | Domain tests cover event identity, growth, retry and claim expiry. API contracts exercise observer lifecycle, cap checks and durable cross-replica deduplication. |
 
@@ -262,6 +264,20 @@ failed samples and a passing uncached oracle across 158 test packages. This
 establishes the isolated fixture-edit class only; it does not override failed
 runtime samples or authorize removal of the production warmup.
 
+At `0b585cf62`, the same hosted profile ran 20 incremental pairs for four
+additional runtime edits. Native and both artifact profiles agreed and the
+uncached oracle passed in every case. API assembly measured candidate P95
+47.106s with zero candidate failures (one legacy failure), and Controller
+assembly measured 17.322s with no failures on either path. All 20 Store
+assembly samples hit the budget on both paths. All 20 private artifact
+content samples hit the candidate budget, while the legacy runs passed
+with P95 20.034s. These timeouts do not qualify either Store case for
+activation. The Store full-read regression now advances a test clock through
+the same 31-second mocked database delay and separately checks a caller's
+earlier deadline. A temporary overlay restoring the old 30-second timeout
+confirmed that the full-read assertion fails. Repeat the paired hosted
+Store and artifact content runs before changing the production schedule.
+
 ## Production isolation decision
 
 The declarative registry already defines separate API, Controller, and SSH
@@ -277,9 +293,18 @@ The Controller reservation covers the interval between a Store claim and
 worker registration; the durable lifecycle then meets app configuration,
 runtime evidence, and finalization. Splitting queue arbitration from its
 executor would introduce another recovery boundary without a measured need.
-Edge quality rollup remains a separate candidate under the
-[worker handoff](api-worker-handoff.md): an API rollout is not an ownership
-handoff, and a standby worker is not a serving writer.
+The observation worker is an existing independent writer. The
+[handoff record](api-worker-handoff.md) records the rollup transfer at
+`55cfb6371` and continued committed progress across the following API
+rollout. The worker replacement observation at `29d824982` also measured the
+rollup watermark advancing from 11:20 to 11:25 UTC on November 28, 2026.
+Quality evidence and all three sample retention counters advanced with
+their database fences still enabled and ownership still assigned to the
+worker. The observation matched the live and rollback images. It did not
+execute a rollback or cover the Gate D dependency-timeout window.
+The [worker recovery run](https://github.com/yym68686/fugue/actions/runs/46139533580)
+retains this evidence. The independent database import worker still requires
+its own database writer transfer evidence.
 
 For a future candidate, record why fault isolation or autonomous release is
 needed and the concrete writes it would own, then use the
