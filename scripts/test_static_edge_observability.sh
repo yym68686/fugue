@@ -10,5 +10,6 @@ go test -race ./internal/staticedgeobserve ./internal/staticedgecontract ./inter
 (cd static-caddy && go test -race -tags nobadger,nomysql,nopgx github.com/caddyserver/caddy/v2/modules/caddyhttp/reverseproxy -run 'Test(Active|HealthMetrics|ActualProbe|DownstreamBody)' -timeout 120s)
 # Compile foreign platforms too: the remote Windows CLI must not inherit a
 # Unix-only collector implementation through the shared query types.
-GOOS=windows GOARCH=amd64 go build -o /tmp/fugue-observe-windows.exe ./cmd/fugue
-rm /tmp/fugue-observe-windows.exe
+windows_check_dir="$(mktemp -d "${GOTMPDIR:-${TMPDIR:-/tmp}}/fugue-observe-windows.XXXXXX")"
+trap 'rm -f "$windows_check_dir/fugue.exe"; rmdir "$windows_check_dir"' EXIT
+GOOS=windows GOARCH=amd64 go build -o "$windows_check_dir/fugue.exe" ./cmd/fugue

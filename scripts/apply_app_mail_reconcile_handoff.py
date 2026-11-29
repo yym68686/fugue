@@ -21,14 +21,15 @@ SCHEMA = "fugue.app-mail-reconcile-handoff/v1"
 ACTIVATION = Path("internal/schemamigrate/app_mail_reconcile_activate.sql")
 OWNER = "app-mail-reconcile/owner/v1"
 SEED = "app-mail-reconcile/seed/v1"
-COMMON = ("internal/appmail", "internal/store/app_mail.go",
-          "internal/store/app_mail_reconcile.go", "internal/store/postgres.go")
-API_PATHS = COMMON + ("cmd/fugue-api/main.go", "internal/api/app_mail.go", "deploy/releases/api/deployment.json")
+COMMON = ("internal/appmail", "internal/store/app_mail.go", "internal/store/app_mail_reconcile.go")
+API_WRITER_PATHS = COMMON + ("internal/api/app_mail.go",)
+SCHEMA_ENTRYPOINT = ("internal/store/postgres.go",)
+API_PATHS = API_WRITER_PATHS + SCHEMA_ENTRYPOINT + ("cmd/fugue-api/main.go", "deploy/releases/api/deployment.json")
 CONTROLLER_PATHS = COMMON + (
     "cmd/fugue-controller/main.go", "internal/config/config.go",
     "internal/controller/app_mail.go", "internal/controller/controller.go",
     "internal/controller/metrics.go", "deploy/releases/controller/resources.json",
-)
+) + SCHEMA_ENTRYPOINT
 
 
 def parse_release(value, *, standby=False):
@@ -104,7 +105,9 @@ def check_leader(provision, workload, pods, owner, now=None):
     return lease["metadata"]["uid"], holder, dict(pods)[holder]
 
 
-def read_progress(provision, primary):
+def read_progress(provision, primary, success_after=0):
+    if type(success_after) is not int or not 0 <= success_after < 2**32:
+        raise ProvisionError("invalid application mail observation timestamp")
     lines = provision.sql(primary, f"""
 BEGIN READ ONLY;
 SET LOCAL statement_timeout = '3s';
@@ -117,7 +120,7 @@ WITH marker AS (
     SELECT count(*) FILTER(WHERE binding.body->>'state'='active') AS active,
         count(*) FILTER(WHERE work.app_id IS NULL) AS missing,
         count(*) FILTER(WHERE binding.body->>'state'='active' AND work.last_result='synced'
-            AND work.last_success_at>=marker.activated) AS confirmed
+            AND work.last_success_at>=greatest(marker.activated,to_timestamp({success_after}))) AS confirmed
     FROM public.fugue_app_mail_bindings binding
     LEFT JOIN public.fugue_app_mail_reconcile work
         ON work.app_id=binding.app_id AND work.generation=binding.generation CROSS JOIN marker
