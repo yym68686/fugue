@@ -393,6 +393,12 @@ artifact content. The production priority and API warmup remain active.
 
 ## Production isolation decision
 
+Observation Worker deployment checks the exact worker registration, database
+and retention inputs, deployment action, and the shared workflow gates before
+each provisioning call and rollout. An unrelated deployment job or registry
+entry can change while the worker builds. Changes to shared gates, prepush,
+or the worker's own declaration still stop the old run before mutation.
+
 The declarative registry already defines separate API, Controller, and SSH
 Control artifacts. That is evidence of independent packaging, not of Gate B:
 API and Controller also share a Kubernetes ServiceAccount, and all three
