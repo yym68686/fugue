@@ -305,15 +305,33 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	}
 	expectedJobs = append(expectedJobs, "longhorn_cleanup_executor_release", "dns_observation_policy", "automatic_node_participation", "production_maintenance_plan", "edge_origin_relay_trust", "edge_origin_relay_policy")
 	expectedJobs = append(expectedJobs, "longhorn_cleanup_observer_release", "deploy_observation_worker", "observation_writer_handoff", "quality_evidence_retention_handoff")
-	expectedJobs = append(expectedJobs, "observation_sample_retention_handoff")
+	expectedJobs = append(expectedJobs, "observation_sample_retention_handoff", "app_mail_reconcile_handoff", "app_mail_standby_observation")
+	expectedJobs = append(expectedJobs, "observation_worker_recovery_observation")
 	expectedJobs = append(expectedJobs, "deploy_hosted_dns_worker", "hosted_dns_writer_handoff", "deploy_storage_audit_worker", "storage_audit_activation")
+	expectedJobs = append(expectedJobs, "deploy_database_import_worker")
 	expectedJobs = append(expectedJobs, "node_worker_handoff", "node_worker_handoff_plan", "front_hostport_retirement", "idle_front_standby_release")
 	sort.Strings(expectedJobs)
 	if !reflect.DeepEqual(jobKeys, expectedJobs) {
 		t.Fatalf("CI job inventory is not the single component pipeline: %v", jobKeys)
 	}
+	importWorker := yamlMappingValue(t, jobs, "deploy_database_import_worker")
+	importWorkerWhen := yamlMappingValue(t, importWorker, "if").Value
+	for _, gate := range []string{
+		"github.event_name == 'push' && github.ref == 'refs/heads/main'",
+		"needs.prepush.result == 'success'", "needs.prepush.outputs.database_import_worker_rehearsed == 'true'",
+		"needs.component-build.result == 'success'", "'database-import-worker')",
+	} {
+		if !strings.Contains(importWorkerWhen, gate) {
+			t.Fatalf("database import standby release is missing its admission gate: %s", gate)
+		}
+	}
+	importQueue := yamlMappingValue(t, importWorker, "concurrency")
+	if yamlMappingValue(t, importQueue, "group").Value != "fugue-production-database-import-worker" ||
+		yamlMappingValue(t, importQueue, "cancel-in-progress").Value != "false" || yamlMappingValue(t, importQueue, "queue").Value != "max" {
+		t.Fatal("database import standby must use its non-canceling release queue")
+	}
 	observationJobs := []string{"observation_writer_handoff", "quality_evidence_retention_handoff", "observation_sample_retention_handoff"}
-	for _, name := range observationJobs {
+	for _, name := range append(observationJobs, "app_mail_reconcile_handoff") {
 		job := yamlMappingValue(t, jobs, name)
 		for _, required := range []string{"github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.prepush.outputs." + name + " == 'true'"} {
 			if !strings.Contains(yamlMappingValue(t, job, "if").Value, required) {
@@ -521,7 +539,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	// Both lanes mutate the controller but are independent release intents.
 	// GitHub's default single pending slot lets a no-op configuration job
 	// cancel an already-built executable release before it gets a runner.
-	for _, name := range []string{"managed_postgres_cpu_policy", "deploy_controller"} {
+	for _, name := range []string{"managed_postgres_cpu_policy", "deploy_controller", "deploy_api", "app_mail_reconcile_handoff"} {
 		concurrency := yamlMappingValue(t, yamlMappingValue(t, jobs, name), "concurrency")
 		if yamlMappingValue(t, concurrency, "group").Value != "fugue-production-controller" ||
 			yamlMappingValue(t, concurrency, "cancel-in-progress").Value != "false" ||
@@ -1017,7 +1035,6 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		"\"${RELEASE_TOOL}\" plan",
 		"\"${RELEASE_TOOL}\" build",
 		"uses: ./.github/actions/deploy-declarative-component",
-		"group: fugue-production-api",
 		"group: fugue-production-controller",
 		"group: '${{ matrix.concurrency }}'",
 		"group: fugue-production-image-cache",
@@ -1159,8 +1176,10 @@ func TestDailyAuditHasNoProductionAccess(t *testing.T) {
 		gotCases = append(gotCases, choice.Value)
 	}
 	wantCases := []string{
-		"none", "queue-runtime", "queue-test", "host-policy-test", "backup-runtime", "retirement-test", "cross-domain",
-		"contract-backup-checkpoint", "contract-tracking-scope", "contract-generator-consumer", "contract-retirement-scope",
+		"none", "queue-runtime", "queue-test", "host-policy-test", "backup-runtime", "retirement-test", "builder-runtime", "builder-test",
+		"oom-runtime", "oom-test", "cross-domain",
+		"contract-backup-checkpoint", "contract-builder-checkpoint", "contract-oom-admission", "contract-tracking-scope",
+		"contract-generator-consumer", "contract-retirement-scope",
 	}
 	if !reflect.DeepEqual(gotCases, wantCases) {
 		t.Fatalf("daily audit shadow cases: %v", gotCases)

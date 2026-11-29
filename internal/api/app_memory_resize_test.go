@@ -41,11 +41,13 @@ func TestAppMemoryResizeAutoBypassesFullNodeSurgeWithoutChangingLimits(t *testin
 			if scenario == "recent-oom" || scenario == "failed-target" {
 				desired := app.Spec.DeepCopy()
 				desired.Resources.MemoryMebibytes = 768
-				actor := model.OperationRequestedByOOMRightSizing + "/event"
+				var op model.Operation
+				var err error
 				if scenario == "failed-target" {
-					actor = model.OperationRequestedByRightSizingDownscale
+					op, err = s.EnqueueAutomaticResourceSizingRequest(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeAppMemoryResize, RequestedByType: model.ActorTypeSystem, RequestedByID: model.OperationRequestedByRightSizingDownscale, DesiredSpec: &desired}, app.Spec)
+				} else {
+					op, err = s.EnqueueOOMRightSizingDeploy(app, model.OperationRequestedByOOMRightSizing+"/0123456789abcdef01234567", desired, nil)
 				}
-				op, err := s.CreateAppRequestResizeOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeAppMemoryResize, RequestedByType: model.ActorTypeSystem, RequestedByID: actor, DesiredSpec: &desired}, app.Spec)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -74,22 +76,5 @@ func TestAppMemoryResizeAutoBypassesFullNodeSurgeWithoutChangingLimits(t *testin
 				t.Fatal("parallel scan created a duplicate", duplicate, skipped, err)
 			}
 		})
-	}
-}
-
-func TestAutoAppMemoryRequestChangePreservesOtherDimensionsAndThreshold(t *testing.T) {
-	for _, tc := range []struct {
-		current, target, want int64
-		allowed               bool
-	}{{320, 304, 304, true}, {320, 305, 0, false}, {10, 9, 9, true}, {128, 64, 96, true}, {128, 136, 136, true}} {
-		current := &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: tc.current, MemoryLimitMebibytes: 2048}
-		target := &model.ResourceSpec{CPUMilliCores: 25, MemoryMebibytes: tc.target, MemoryLimitMebibytes: 256}
-		d := autoAppMemoryRequestChange(current, target)
-		if d.allowed != tc.allowed || (tc.allowed && (d.resources.MemoryMebibytes != tc.want || d.resources.MemoryLimitMebibytes != 2048 || d.resources.CPUMilliCores != 100)) {
-			t.Fatalf("%d -> %d: %+v", tc.current, tc.target, d)
-		}
-	}
-	if autoAppMemoryRequestChange(&model.ResourceSpec{MemoryMebibytes: 128, MemoryLimitMebibytes: 256}, &model.ResourceSpec{MemoryMebibytes: 512}).allowed {
-		t.Fatal("request-only resize raised a limit")
 	}
 }
