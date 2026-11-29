@@ -37,6 +37,12 @@ snapshot. Controller supplies lease changes and loop entry and exit; metrics
 and the migration ledger read the same synchronized state. The independent
 test covers the transition back to standby and retention of the last start.
 
+The API-private node installer package owns the updater script, embedded K3s
+upgrade and LocalPV helpers, and their host execution tests. API supplies the
+public origin and the shared discovery and resource-policy libraries. The
+template and moved executable inputs retain their original bytes, and API
+tests cover delivery and integration with the join installer.
+
 The API-private node diagnosis package owns bounded host evidence collection
 and interpretation. API authorizes each read, selects the Kubernetes janitor
 and supplies the execution port. Independent tests exercise the same host
@@ -44,6 +50,12 @@ scripts and parsers. The API-private runtime preview package owns compaction
 of exported evidence. Its tests pin the bounded representation, the replay
 digest and the rejection of malformed evidence. API tests retain the public
 response shape and authorization contract.
+
+The database image migration domain owns the SQL cutover observation window
+and first recovery evidence. Controller verifies the stable Service identity,
+provides a bounded read-only SQL probe, and writes evidence for the already
+claimed operation. Stopping the sampler cancels and joins any in-flight
+baseline before the one settlement record is written.
 
 The API-private edge credential package owns authorization, group scope and
 fixed-label counters. API supplies HTTP credentials and translates storage
@@ -371,9 +383,13 @@ The existing rule passed all samples with P95 45.052s for
 [Store assembly](https://github.com/yym68686/fugue/actions/runs/46295272446)
 and 23.382s for
 [artifact content](https://github.com/yym68686/fugue/actions/runs/46295272201).
-All 20 candidate samples in each case timed out during affected tests. The
-production priority and API warmup remain active. The next replay keeps the
-same selection and overlaps the dependency build and affected tests.
+All 20 candidate samples in each case timed out during affected tests.
+The parallel schedule on the same source still timed out in all 20 candidate
+samples for [Store assembly](https://github.com/yym68686/fugue/actions/runs/46299781081)
+and all 20 for [artifact content](https://github.com/yym68686/fugue/actions/runs/46299781022).
+All profiles agreed, with zero legacy omissions and a passing uncached oracle
+across 171 packages. The legacy P95 was 40.711s for Store and 23.088s for
+artifact content. The production priority and API warmup remain active.
 
 ## Production isolation decision
 
