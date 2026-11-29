@@ -103,6 +103,35 @@ func prepareRegistryRehomeSuccessorFixture(t *testing.T, raw []byte, baseline Re
 	return files
 }
 
+type fixtureRehomeSuccessorReads struct {
+	client kubernetes.Interface
+	cas    declarativerelease.Observation
+	reads  int
+	drift  bool
+}
+
+func (r *fixtureRehomeSuccessorReads) ObserveCAS(context.Context, declarativerelease.PlanRelease, []byte) (declarativerelease.Observation, error) {
+	r.reads++
+	got := r.cas
+	if r.reads > 1 && r.drift {
+		got.Resources = append([]declarativerelease.ResourceObservation(nil), got.Resources...)
+		got.Resources[1].ResourceVersion = "99999"
+	}
+	return got, nil
+}
+
+func (r *fixtureRehomeSuccessorReads) VerifyReferencedSecrets(context.Context, declarativerelease.PlanRelease, []byte) error {
+	return nil
+}
+
+func (r *fixtureRehomeSuccessorReads) ObservePredecessor(ctx context.Context, _ declarativerelease.PlanRelease,
+	target declarativerelease.TargetIdentity, image declarativerelease.RegistryVerification, manifest []byte, services []NativeStaticService) (declarativerelease.Observation, error) {
+	if target.ImageRef != image.Image || r.cas.ImageRef != image.Image || len(services) != 1 {
+		return declarativerelease.Observation{}, errors.New("invalid fixture predecessor")
+	}
+	return r.cas, VerifyNativeStaticServices(ctx, r.client.CoreV1(), manifest, services)
+}
+
 func TestRegistryRehomeKubernetesFenceAtProvider(t *testing.T) {
 	base := registryRehomeTestDeployment()
 	base.UID, base.ResourceVersion, base.Generation = "", "", 0
@@ -919,6 +948,43 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 		if _, err := LoadVerifiedRegistryRehomeBaseline(ctx, readerLedger, scope, observer, bundle, otherDigest); err == nil {
 			t.Fatal("verified loader accepted a different recovery pin")
 		}
+		t.Run("prepare successor from applied LKG and read-only provider", func(t *testing.T) {
+			files := prepareRegistryRehomeSuccessorFixture(t, bundle, proposed, terminal.Cutover.Placement.ProviderReadback, initial.forward.release, nextImage, nil)
+			fixture, err := DecodeExecutionBundle(files, proposed.Key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := loaded.CheckPreparationHead(ctx, readerLedger); err != nil {
+				t.Fatal(err)
+			}
+			cas := fixture.Prepared.Prewrite
+			reads := &fixtureRehomeSuccessorReads{client: admin, cas: cas}
+			prepared, err := loaded.PrepareSuccessor(ctx, reads, registry, fixture.Plan, fixture.Artifact, fixture.Forward)
+			if err != nil || prepared.Prepared.LKG != proposed.Current.Target || prepared.Prepared.LKG == proposed.Rollback.Target ||
+				!bytes.Equal(prepared.LKG, loaded.CurrentManifest) || reads.reads != 2 ||
+				loaded.RollbackAnchor().AppliedProof != got.Digest || loaded.RollbackAnchor().Version != proposed.Version() {
+				t.Fatalf("did not prepare from the read-only applied baseline: %s, reads=%d, %v", prepared.Prepared.PlanDigest, reads.reads, err)
+			}
+			replaced := cas
+			replaced.Resources = append([]declarativerelease.ResourceObservation(nil), cas.Resources...)
+			replaced.UID, replaced.Resources[0].UID = "new-instance", "new-instance"
+			for _, bad := range []*fixtureRehomeSuccessorReads{{client: admin, cas: replaced}, {client: admin, cas: cas, drift: true}} {
+				if _, err := loaded.PrepareSuccessor(ctx, bad, registry, fixture.Plan, fixture.Artifact, fixture.Forward); err == nil {
+					t.Fatal("accepted a replaced workload or changed Service snapshot")
+				}
+			}
+			config := "/v2/fixture/rehome/blobs/" + servingImage.ConfigDigest
+			previous := images[config]
+			delete(images, config)
+			_, err = loaded.PrepareSuccessor(ctx, reads, registry, fixture.Plan, fixture.Artifact, fixture.Forward)
+			images[config] = previous
+			if err == nil || !strings.Contains(err.Error(), "independent current image") {
+				t.Fatalf("prepared without the applied LKG artifact: %v", err)
+			}
+			if err := loaded.CheckPreparationHead(ctx, readerLedger); err != nil {
+				t.Fatal(err)
+			}
+		})
 		return
 	}
 	if _, err := joint(bundleReport.BundleDigest); err == nil || !strings.Contains(err.Error(), "has not reached the independent placement") {

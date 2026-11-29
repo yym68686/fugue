@@ -486,6 +486,63 @@ func PrepareExecution(ctx context.Context, cluster Cluster, releasePlan Plan, co
 		DegradedRoute: degradedPredecessor && degradedRoute,
 		PreparedAt:    now.UTC().Format(time.RFC3339Nano),
 	}
+	return sealExecutionPlan(plan)
+}
+
+// PrepareObservedGuardianSuccessor seals a healthy, exact prewrite
+// observation without issuing a provider dry-run. Its caller must separately
+// establish the artifact, convergence and health evidence using read-only
+// provider clients. The result is review input, not permission to write.
+func PrepareObservedGuardianSuccessor(releasePlan Plan, componentID string, artifact ArtifactReceipt, rendered RenderedManifests, prewrite Observation, now time.Time) (ExecutionPlan, error) {
+	var none ExecutionPlan
+	if err := releasePlan.ValidateBound(); err != nil {
+		return none, err
+	}
+	release, err := releaseByID(releasePlan, componentID)
+	if err != nil {
+		return none, err
+	}
+	if release.Delivery == nil || release.Delivery.Writer != "guardian" || !release.ExpectedPreviousPresent ||
+		release.Transition != nil || release.Workload.Kind != "Deployment" || release.Workload.APIVersion != "apps/v1" ||
+		release.Workload.NodeParticipation != "" || prewrite.Participation != nil || len(release.RuntimeResourcesFromForward) != 0 ||
+		release.RetrySameLKG || release.SupersedesFailedConfigSHA != "" {
+		return none, errors.New("observed Guardian successor requires a healthy predecessor and one non-delegated Deployment")
+	}
+	if _, err := DecodeArtifactReceipt(bytes.NewReader(mustCanonical(artifact))); err != nil {
+		return none, err
+	}
+	if artifact.Component != componentID || artifact.Repository != release.Artifact.Repository || artifact.ConfigSHA != releasePlan.HeadSHA ||
+		artifact.PlanDigest != releasePlan.PlanDigest || artifact.IntentDigest != release.IntentDigest {
+		return none, errors.New("observed Guardian successor artifact is not bound to its release")
+	}
+	workload := release.Workload
+	identity := ResourceIdentity{APIVersion: workload.APIVersion, Kind: workload.Kind, Namespace: workload.Namespace, Name: workload.Name}
+	lkg := TargetIdentity{Present: true, ImageRef: artifact.Repository + "@" + release.ExpectedPreviousImageDigest,
+		ConfigSHA: release.ExpectedPreviousConfigSHA, ManifestSHA: release.ExpectedPreviousManifestSHA,
+		OCIRevision: release.ExpectedPreviousOCIRevision, ManifestDigest: rendered.LKGDigest}
+	if prewrite.Primary != identity || prewrite.ImageRef != lkg.ImageRef || !prewrite.Matches(lkg, release, false) {
+		return none, errors.New("observed Guardian successor does not match the exact predecessor workload")
+	}
+	if err := prewrite.Validate(release); err != nil {
+		return none, err
+	}
+	forward := TargetIdentity{Present: true, ImageRef: artifact.ImmutableRef, ConfigSHA: artifact.ConfigSHA,
+		ManifestSHA: artifact.ConfigSHA, OCIRevision: artifact.OCIRevision, ManifestDigest: rendered.ForwardDigest}
+	plan, err := sealExecutionPlan(ExecutionPlan{
+		APIVersion: ExecutionPlanAPIVersion, Kind: ExecutionPlanKind, Component: componentID, ConfigSHA: releasePlan.HeadSHA,
+		ReleasePlanDigest: releasePlan.PlanDigest, IntentDigest: release.IntentDigest, ArtifactDigest: artifact.ReceiptDigest,
+		Forward: forward, LKG: lkg, Prewrite: prewrite, PreparedAt: now.UTC().Format(time.RFC3339Nano),
+	})
+	if err != nil {
+		return none, err
+	}
+	if err := plan.Validate(releasePlan, rendered.Forward, rendered.LKG); err != nil {
+		return none, err
+	}
+	return plan, nil
+}
+
+func sealExecutionPlan(plan ExecutionPlan) (ExecutionPlan, error) {
 	unsigned, err := CanonicalJSON(plan)
 	if err != nil {
 		return ExecutionPlan{}, err

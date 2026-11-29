@@ -6,7 +6,9 @@ import (
 	"errors"
 	"time"
 
+	"fugue/internal/declarativerelease"
 	"fugue/internal/productioncontrol"
+	"github.com/google/go-containerregistry/pkg/name"
 	"k8s.io/client-go/kubernetes"
 )
 
@@ -19,6 +21,63 @@ type VerifiedRegistryRehomeBaseline struct {
 	EvidenceDigest   string
 	CurrentManifest  []byte
 	RollbackManifest []byte
+	verified         verifiedRegistryRehomeRecoveryBundle
+	state            productioncontrol.ResourceState
+}
+
+// RegistryRehomeRollbackAnchor names the signed applied result and the
+// independently retained material needed to reproduce it. It is not a
+// legacy MonitorRecord digest or proof of current workload health.
+type RegistryRehomeRollbackAnchor struct {
+	Version      productioncontrol.Version `json:"version"`
+	IntentDigest string                    `json:"intentDigest"`
+	BundleDigest string                    `json:"bundleDigest"`
+	AppliedProof string                    `json:"appliedProofDigest"`
+}
+
+func (v VerifiedRegistryRehomeBaseline) RollbackAnchor() RegistryRehomeRollbackAnchor {
+	return RegistryRehomeRollbackAnchor{v.Baseline.Version(), v.Baseline.IntentDigest, v.Baseline.RecoveryBundle, v.EvidenceDigest}
+}
+
+// CheckPreparationHead brackets slow read-only preparation. Pending work,
+// including a claim that has settled back to the same digest, invalidates
+// the observation rather than letting it authorize a second attempt.
+func (v VerifiedRegistryRehomeBaseline) CheckPreparationHead(ctx context.Context, journal *productioncontrol.Journal) error {
+	if journal == nil || v.state.LastVerified != v.Baseline.Version() || v.state.Pending != "" {
+		return errors.New("verified registry rehome predecessor has pending work or lacks a settled head")
+	}
+	head, err := journal.ReadResource(ctx, v.Baseline.Scope)
+	if err != nil || head != v.state {
+		return errors.Join(errors.New("verified registry rehome head changed during successor preparation"), err)
+	}
+	return nil
+}
+
+// VerifyCurrentArtifact verifies the retained source receipt's exact mirror
+// in the enrolled runtime registry. It never synthesizes an ArtifactReceipt
+// for the relocated version or contacts its historical registry.
+func (v VerifiedRegistryRehomeBaseline) VerifyCurrentArtifact(ctx context.Context, registry *IndependentRegistry) (declarativerelease.RegistryVerification, error) {
+	var none declarativerelease.RegistryVerification
+	if registry == nil || registry.transport == nil || v.verified.report.BundleDigest == "" ||
+		v.verified.report.BundleDigest != v.Baseline.RecoveryBundle {
+		return none, errors.New("verified registry rehome root or independent registry is unavailable")
+	}
+	current := v.Baseline.Current
+	ref, err := name.NewDigest(current.Target.ImageRef, name.StrictValidation)
+	if err != nil || ref.Name() != current.Target.ImageRef {
+		return none, errors.New("verified registry rehome baseline has no exact current image")
+	}
+	ctx, cancel := context.WithTimeout(ctx, nativeRegistryDeadline)
+	defer cancel()
+	got, err := registry.verifyRecoveryMirror(ctx, RegistryRecoveryArtifact{
+		Source: v.verified.archive.forward.version.Receipt, SourceReceiptDigest: current.Artifact.SourceReceiptDigest,
+		DestinationRepository: ref.Context().Name(),
+	})
+	if err != nil || got != current.Artifact || got.RecoveryImage.Image != current.Target.ImageRef ||
+		got.RecoveryImage.OCIRevision != current.Target.OCIRevision {
+		return none, errors.Join(errors.New("independent current image differs from the signed registry rehome baseline"), err)
+	}
+	return got.RecoveryImage, nil
 }
 
 // VerifyRegistryRehomeAppliedReadback repeats the independently enrolled
@@ -107,5 +166,6 @@ func LoadVerifiedRegistryRehomeBaseline(ctx context.Context, journal *production
 	if err != nil || after != before {
 		return none, errors.Join(errors.New("registry rehome verified head changed during recovery"), err)
 	}
-	return VerifiedRegistryRehomeBaseline{Baseline: baseline, EvidenceDigest: result.EvidenceDigest, CurrentManifest: current, RollbackManifest: rollback}, nil
+	return VerifiedRegistryRehomeBaseline{Baseline: baseline, EvidenceDigest: result.EvidenceDigest, CurrentManifest: current, RollbackManifest: rollback,
+		verified: verified, state: before}, nil
 }

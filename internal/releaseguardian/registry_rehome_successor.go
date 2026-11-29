@@ -146,16 +146,12 @@ func shadowRegistryRehomeSuccessor(verified verifiedRegistryRehomeRecoveryBundle
 	}
 	release, prepared, artifact := bundle.Release, bundle.Prepared, bundle.Artifact
 	source := verified.archive.forward.release
-	if source.Delivery == nil || source.Delivery.Writer != "guardian" ||
-		source.Delivery.Group != baseline.Key.Group ||
-		!componentPattern.MatchString(source.Delivery.DependencyService) ||
-		recoveryWorkloadKey(release.Workload) != recoveryWorkloadKey(source.Workload) ||
-		release.Concurrency != source.Concurrency ||
-		release.Workload.NodeParticipation != "" || release.Transition != nil ||
-		len(release.RuntimeResourcesFromForward) != 0 || prepared.Prewrite.Participation != nil ||
+	if err := checkRegistryRehomeSuccessorRelease(baseline, source, release); err != nil {
+		return none, err
+	}
+	if prepared.Prewrite.Participation != nil ||
 		prepared.DegradedPredecessor || prepared.AlreadyConverged ||
-		!prepared.Prewrite.Present || prepared.Prewrite.Primary != baseline.Workload ||
-		release.Delivery.DependencyService != source.Delivery.DependencyService {
+		!prepared.Prewrite.Present || prepared.Prewrite.Primary != baseline.Workload {
 		return none, errors.New("registry rehome successor changes its enrolled workload or delegates a transition")
 	}
 	if artifact.PlanDigest != bundle.Plan.PlanDigest || artifact.IntentDigest != release.IntentDigest ||
@@ -244,4 +240,18 @@ func shadowRegistryRehomeSuccessor(verified verifiedRegistryRehomeRecoveryBundle
 		Forward: prepared.Forward, Rollback: prepared.LKG, ExecutionPlan: prepared.PlanDigest,
 		ArtifactReceipt: artifact.ReceiptDigest, StaticCompanions: input.Companions,
 	}, nil
+}
+
+func checkRegistryRehomeSuccessorRelease(baseline RegistryRehomeBaseline, source, release declarativerelease.PlanRelease) error {
+	if release.ComponentID != baseline.Key.Component || source.Delivery == nil || release.Delivery == nil ||
+		source.Delivery.Writer != "guardian" || release.Delivery.Writer != "guardian" ||
+		source.Delivery.Group != baseline.Key.Group || release.Delivery.Group != baseline.Key.Group ||
+		!componentPattern.MatchString(source.Delivery.DependencyService) || release.Delivery.DependencyService != source.Delivery.DependencyService ||
+		recoveryWorkloadKey(release.Workload) != recoveryWorkloadKey(source.Workload) ||
+		release.Concurrency != source.Concurrency || release.Workload.FieldManager != source.Workload.FieldManager ||
+		release.Workload.NodeParticipation != "" || release.Transition != nil || len(release.RuntimeResourcesFromForward) != 0 ||
+		release.RetrySameLKG || release.SupersedesFailedConfigSHA != "" {
+		return errors.New("registry rehome successor changes its enrolled workload or delegates a transition")
+	}
+	return nil
 }

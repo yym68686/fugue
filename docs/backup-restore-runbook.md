@@ -370,6 +370,24 @@ pending move, no-write settlement, or superseded baseline is rejected. The
 v4 journal fingerprint includes these receipts; verify a v1–v3 backup before
 running a schema migration on the restored database.
 
+After an applied settlement, prepare the first successor without using the
+historic Monitor pointer or a Git checkout:
+
+```bash
+fugue-declarative-release prepare-rehome-successor "$SUCCESSOR_READER_CONFIG" "$REVIEWED_PLAN" "$CANDIDATE_RECEIPT" "$FORWARD_MANIFEST" "$NEW_PRIVATE_EXECUTION_DIRECTORY"
+```
+
+The private reader configuration contains `journalConfig`, `resourceId`,
+`observerPublicKey`, `recoveryBundle`, `recoveryBundlePin`, `kubeconfig`,
+`kubeContext`, `provider` (the enrolled `endpoint`, `ca_digest` and
+`namespace_uid`), `registry`, and optional `registryAuthFile`. Use
+separately provisioned read-only credentials. The command verifies both exact
+runtime images, the recovered predecessor and its live health, and brackets
+the prewrite snapshot with resource and journal reads. It issues only GETs
+to Kubernetes and never reserves an intent, performs server-side dry-run,
+or authorizes a rollout. The emitted rollback anchor identifies the applied
+receipt and recovery bundle; it is not a MonitorRecord or a new artifact receipt.
+
 Do not grant the `registry_rehome_applied` append privilege in production
 until the normal Guardian publisher, runner and rollback path can consume
 this baseline without the old monitor. The isolated settlement path tests

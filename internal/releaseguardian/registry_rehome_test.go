@@ -147,6 +147,9 @@ func rehomeArchiveFixture(t *testing.T, rollbackImage, forwardImage declarativer
 			"metadata": map[string]any{"name": "test-tls", "namespace": release.Workload.Namespace,
 				"annotations": map[string]any{"fugue.pro/production-config-sha": image.OCIRevision, "fugue.pro/release-plan-digest": plan.PlanDigest, "fugue.pro/artifact-receipt-digest": receipt.ReceiptDigest}},
 			"spec": map[string]any{"ports": []any{map[string]any{"port": port}}}}
+		if mode == "serving" {
+			service["spec"].(map[string]any)["selector"] = map[string]any{"app": "rehome-fixture"}
+		}
 		if candidate && mode == "additional workload" {
 			service["kind"] = "ConfigMap"
 		}

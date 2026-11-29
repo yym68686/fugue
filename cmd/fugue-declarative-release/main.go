@@ -47,7 +47,7 @@ func run(args []string, output io.Writer) error {
 }
 
 func runContext(ctx context.Context, args []string, output io.Writer) error {
-	const usage = "usage: fugue-declarative-release <plan|emit-github-output|emit-delivery|build|receipt|prepare|execute|guardian-preview|guardian-native-shadow|guardian-native-draft|guardian-native-boundary|guardian-submit|render-native-cutover-policy|repair-monitor|restore-monitor|reconcile|install-monitor-record|adopt-committed-monitor> ..."
+	const usage = "usage: fugue-declarative-release <plan|emit-github-output|emit-delivery|build|receipt|prepare|prepare-rehome-successor|execute|guardian-preview|guardian-native-shadow|guardian-native-draft|guardian-native-boundary|guardian-submit|render-native-cutover-policy|repair-monitor|restore-monitor|reconcile|install-monitor-record|adopt-committed-monitor> ..."
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
@@ -72,6 +72,8 @@ func runContext(ctx context.Context, args []string, output io.Writer) error {
 		return runReceipt(args, output)
 	case "prepare":
 		return runPrepare(args, output)
+	case "prepare-rehome-successor":
+		return runPrepareRehomeSuccessor(ctx, args, output)
 	case "execute", "resume-worker-drain":
 		return runExecuteContext(ctx, args, output)
 	case "guardian-preview", "guardian-native-shadow", "guardian-native-draft", "guardian-native-boundary":
