@@ -309,7 +309,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	expectedJobs = append(expectedJobs, "observation_worker_recovery_observation")
 	expectedJobs = append(expectedJobs, "deploy_hosted_dns_worker", "hosted_dns_writer_handoff", "deploy_storage_audit_worker", "storage_audit_activation")
 	expectedJobs = append(expectedJobs, "deploy_database_import_worker", "database_import_handoff_observation", "database_import_writer_handoff")
-	expectedJobs = append(expectedJobs, "deploy_tls_issuer")
+	expectedJobs = append(expectedJobs, "deploy_tls_issuer", "tls_issuer_writer_handoff")
 	expectedJobs = append(expectedJobs, "node_worker_handoff", "node_worker_handoff_plan", "front_hostport_retirement", "idle_front_standby_release")
 	sort.Strings(expectedJobs)
 	if !reflect.DeepEqual(jobKeys, expectedJobs) {
@@ -330,6 +330,12 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	if yamlMappingValue(t, issuerQueue, "group").Value != "fugue-production-tls-issuer" ||
 		yamlMappingValue(t, issuerQueue, "cancel-in-progress").Value != "false" || yamlMappingValue(t, issuerQueue, "queue").Value != "max" {
 		t.Fatal("TLS issuer must use its non-canceling release queue")
+	}
+	issuerHandoff := yamlMappingValue(t, jobs, "tls_issuer_writer_handoff")
+	if yamlMappingValue(t, issuerHandoff, "needs").Value != "prepush" ||
+		!strings.Contains(yamlMappingValue(t, issuerHandoff, "if").Value, "needs.prepush.outputs.tls_issuer_writer_handoff == 'true'") ||
+		yamlMappingValue(t, yamlMappingValue(t, issuerHandoff, "concurrency"), "group").Value != "fugue-production-tls-issuer" {
+		t.Fatal("TLS handoff must require its own declaration and run on the TLS release queue")
 	}
 	importWorker := yamlMappingValue(t, jobs, "deploy_database_import_worker")
 	importWorkerWhen := yamlMappingValue(t, importWorker, "if").Value

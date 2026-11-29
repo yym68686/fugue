@@ -1177,6 +1177,7 @@ jobs:
       hosted_dns_writer_handoff: ${{ steps.hosted_dns_writer_handoff.outputs.selected }}
       database_import_worker_rehearsed: ${{ steps.database_import_worker_rehearsal.outputs.verified }}
       tls_issuer_rehearsed: ${{ steps.tls_issuer_rehearsal.outputs.verified }}
+      tls_issuer_writer_handoff: ${{ steps.tls_issuer_writer_handoff.outputs.selected }}
       database_import_handoff_observation: ${{ steps.database_import_handoff_observation.outputs.selected }}
       database_import_writer_handoff: ${{ steps.database_import_writer_handoff.outputs.selected }}
       app_mail_reconcile_handoff: ${{ steps.app_mail_reconcile_handoff.outputs.selected }}
@@ -1322,6 +1323,18 @@ jobs:
           test -f "$declaration" && test ! -L "$declaration"
           git diff --quiet "$BASE_SHA" HEAD -- "$dir/handoff-observation.json" ':(glob)deploy/releases/**/intent.json'
           echo 'selected=true' >> "$GITHUB_OUTPUT"
+      - name: Admit a standalone TLS issuer writer handoff
+        id: tls_issuer_writer_handoff
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        env: {BASE_SHA: '${{ github.event.before }}'}
+        run: |
+          set -euo pipefail
+          declaration=deploy/releases/tls-issuer/writer-handoff.json
+          if git diff --quiet "$BASE_SHA" HEAD -- "$declaration"; then exit 0; fi
+          test "$(git rev-parse HEAD^)" = "$BASE_SHA"
+          test -f "$declaration" && test ! -L "$declaration"
+          test "$(git diff --name-only "$BASE_SHA" HEAD --)" = "$declaration"
+          echo 'selected=true' >> "$GITHUB_OUTPUT"
       - name: Run store-backed regressions on disposable PostgreSQL
         timeout-minutes: 50
         env:
@@ -1369,7 +1382,8 @@ jobs:
           set -euo pipefail
           base="$BASE_SHA"
           if [[ ! "$base" =~ ^[0-9a-f]{40}$ || "$base" == 0000000000000000000000000000000000000000 ]]; then base="$(git rev-parse HEAD^)"; fi
-          if git diff --quiet "$base" HEAD -- Dockerfile.tls-issuer cmd/fugue-tls-issuer deploy/releases/tls-issuer internal/tlsissuer internal/tlsissuance internal/schemamigrate/tls_issuer_worker.sql scripts/provision_tls_issuer.py scripts/verify_tls_issuer.py .github/workflows/ci.yml; then exit 0; fi
+          if git diff --quiet "$base" HEAD -- Dockerfile.tls-issuer cmd/fugue-tls-issuer deploy/releases/tls-issuer internal/tlsissuer internal/tlsissuance internal/schemamigrate/tls_issuer_worker.sql internal/schemamigrate/tls_issuer_activate.sql scripts/apply_tls_issuer_handoff.py scripts/test_apply_tls_issuer_handoff.py scripts/provision_tls_issuer.py scripts/verify_tls_issuer.py .github/workflows/ci.yml; then exit 0; fi
+          python3 -B -m unittest scripts.test_apply_tls_issuer_handoff
           go test -count=1 ./internal/tlsissuer ./internal/tlsissuance ./cmd/fugue-tls-issuer
           docker build --platform linux/amd64 --file Dockerfile.tls-issuer --tag fugue-tls-issuer:ci .
           test "$(docker image inspect --format '{{.Config.User}}' fugue-tls-issuer:ci)" = '65532:65532'
@@ -4968,7 +4982,11 @@ jobs:
           dir=deploy/releases/tls-issuer
           installer=internal/schemamigrate/tls_issuer_worker.sql
           git fetch origin main
-          git diff --exit-code HEAD origin/main -- "$dir" "$installer" deploy/releases/components.json deploy/environments/production/cnpg-controller/release.json scripts/provision_tls_issuer.py scripts/provision_observation_worker_database.py scripts/verify_tls_issuer.py .github/workflows/ci.yml
+          git diff --exit-code HEAD origin/main -- "$dir" "$installer" deploy/environments/production/cnpg-controller/release.json scripts/provision_tls_issuer.py scripts/provision_observation_worker_database.py scripts/verify_tls_issuer.py .github/workflows/ci.yml
+          filter='[.components[] | select(.id == "tls-issuer")] | if length == 1 then .[0] else error("missing TLS issuer registration") end'
+          bound=$(jq -cSe "$filter" deploy/releases/components.json)
+          current=$(git show origin/main:deploy/releases/components.json | jq -cSe "$filter")
+          test "$bound" = "$current"
           if jq -e '.expectedPreviousPresent == false' "$dir/intent.json" >/dev/null; then
             python3 -B -m scripts.provision_tls_issuer "$dir/database.json" --apply
           else
@@ -4988,6 +5006,69 @@ jobs:
           name: fugue-tls-issuer-boundary-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fugue-tls-issuer-boundary.json
           if-no-files-found: error
+          retention-days: 30
+
+  tls_issuer_writer_handoff:
+    needs: prepush
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && needs.prepush.outputs.tls_issuer_writer_handoff == 'true' && needs.prepush.outputs.tls_issuer_rehearsed == 'true' }}
+    timeout-minutes: 12
+    runs-on: [self-hosted, linux, x64, fugue, control-plane]
+    environment: production
+    concurrency: {group: fugue-production-tls-issuer, cancel-in-progress: false, queue: max}
+    permissions: {actions: read, contents: read}
+    steps:
+      - name: Inspect generated metadata before checkout
+        working-directory: ${{ runner.temp }}
+        run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
+      - name: Resolve the exact issuer and rollback receipts
+        id: issuer_handoff
+        run: |
+          set -euo pipefail
+          dir=deploy/releases/tls-issuer
+          git fetch origin main
+          git diff --exit-code HEAD origin/main -- "$dir" deploy/releases/api internal/{tlsissuer,tlsissuance} internal/store/{tls_issuance,app_domain_certificates,dns_acme_challenges,dns_acme_challenges_pg}.go internal/schemamigrate/tls_issuer_{activate,worker}.sql scripts/{apply_tls_issuer_handoff,provision_tls_issuer,verify_tls_issuer,verify_observation_rollback_floor,provision_observation_worker_database,verify_observation_writer_handoff}.py .github/workflows/ci.yml
+          jq -er 'select(keys == ["apiFloor", "rollbackRevision", "rollbackRun", "schema", "workerRevision", "workerRun"]
+            and .schema == "fugue.tls-issuer-writer-handoff/v1"
+            and ([.workerRun, .rollbackRun] | all(type == "string" and test("^[1-9][0-9]{0,19}$")))
+            and ([.workerRevision, .rollbackRevision, .apiFloor] | all(type == "string" and test("^[a-f0-9]{40}$")))) |
+            "worker_run=\(.workerRun)", "worker_revision=\(.workerRevision)", "rollback_run=\(.rollbackRun)",
+            "rollback_revision=\(.rollbackRevision)", "api_floor=\(.apiFloor)"' "$dir/writer-handoff.json" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.issuer_handoff.outputs.worker_run }}
+          name: fugue-tls-issuer-artifact-${{ steps.issuer_handoff.outputs.worker_revision }}
+          path: ${{ runner.temp }}/tls-issuer-active-artifact
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.issuer_handoff.outputs.rollback_run }}
+          name: fugue-tls-issuer-artifact-${{ steps.issuer_handoff.outputs.rollback_revision }}
+          path: ${{ runner.temp }}/tls-issuer-rollback-artifact
+      - name: Fence the API issuer and verify an active pass from the isolated worker
+        env:
+          WORKER_REVISION: ${{ steps.issuer_handoff.outputs.worker_revision }}
+          ROLLBACK_REVISION: ${{ steps.issuer_handoff.outputs.rollback_revision }}
+          API_FLOOR: ${{ steps.issuer_handoff.outputs.api_floor }}
+        run: |
+          set -euo pipefail
+          python3 -B -m scripts.apply_tls_issuer_handoff deploy/releases/tls-issuer/database.json \
+            "$RUNNER_TEMP/tls-issuer-active-artifact/fugue-tls-issuer-artifact-receipt.json" \
+            "$RUNNER_TEMP/tls-issuer-rollback-artifact/fugue-tls-issuer-artifact-receipt.json" \
+            "$RUNNER_TEMP/fugue-tls-issuer-transfer-committed.json" \
+            "$WORKER_REVISION" "$ROLLBACK_REVISION" "$API_FLOOR" \
+            > "$RUNNER_TEMP/fugue-tls-issuer-transfer-result.json"
+      - name: Retain persisted transfer and independent execution evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fugue-tls-issuer-writer-handoff-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/fugue-tls-issuer-transfer-committed.json
+            ${{ runner.temp }}/fugue-tls-issuer-transfer-result.json
+          if-no-files-found: warn
           retention-days: 30
 
   database_import_handoff_observation:
