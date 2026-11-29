@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/bundleauth"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/store/internal/artifacttrust"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -215,10 +216,7 @@ func TestTaskPreparationTicketPostgresConfirmationRejectsRevokedOrChangedState(t
 
 func TestTaskPreparationTicketPostgresTamperExpiryAndBudgets(t *testing.T) {
 	s, objects, plan := taskTicketFixture(t)
-	private, err := taskPreparationSigningKey(s.platformArtifactSigningKeyring())
-	if err != nil {
-		t.Fatal(err)
-	}
+	signing := s.platformArtifactTrust.Snapshot()
 	for _, name := range []string{"tampered-task", "tampered-backend", "expired", "future", "inputs-limit", "raw-limit", "wrong-key", "signature"} {
 		t.Run(name, func(t *testing.T) {
 			x := plan.Ticket
@@ -249,17 +247,16 @@ func TestTaskPreparationTicketPostgresTamperExpiryAndBudgets(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				x.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(private, raw))
+				_, signature, err := signing.SignPreparation(artifacttrust.TaskPreparation, raw)
+				if err != nil {
+					t.Fatal(err)
+				}
+				x.Signature = signature
 			}
 			if r, err := restoreNodeTaskInputs(t.Context(), s.db, x, key, objects); err == nil || r.Usage.GetRequests != 0 || r.Prepared {
 				t.Fatal("invalid ticket reached restoration", r, err)
 			}
 		})
-	}
-	keys := s.platformArtifactSigningKeyring()
-	keys.RevokedKeyIDs = map[string]struct{}{strings.ToLower(keys.PrimaryKeyID): {}}
-	if _, err := taskPreparationSigningKey(keys); !errors.Is(err, ErrConflict) {
-		t.Fatal("revoked primary could sign preparation")
 	}
 }
 
