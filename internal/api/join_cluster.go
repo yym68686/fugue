@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"fugue/internal/api/internal/nodeinstaller"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
 	"fugue/internal/model/edgecohort"
@@ -3006,6 +3007,6 @@ host_zram_size_bytes=${FUGUE_HOST_ZRAM_SIZE_BYTES:-0}
 EOF
 `, strconv.Quote(apiBase))
 	script = strings.ReplaceAll(script, "__FUGUE_DISCOVERY_ENV_PYTHON__", discoveryEnvPythonPrelude)
-	script = strings.ReplaceAll(script, "__FUGUE_POD_CAPACITY_UID_PYTHON__", podCapacityUIDPython())
+	script = strings.ReplaceAll(script, "__FUGUE_POD_CAPACITY_UID_PYTHON__", nodeinstaller.PodCapacityUIDPython())
 	return strings.ReplaceAll(script, "__FUGUE_HOST_MEMORY_SAFETY_LIBRARY__", nodehostpolicy.MemorySafetyShell())
 }

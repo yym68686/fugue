@@ -8,12 +8,14 @@ import (
 	"time"
 
 	"fugue/internal/model"
-	"fugue/internal/store"
+	releasevalues "fugue/internal/releaseflow/contract"
+	storecontract "fugue/internal/store/contract"
 )
 
 type AppReleaseStore interface {
 	CreateAppRelease(model.AppRelease) (model.AppRelease, error)
-	UpdateAppRelease(model.AppRelease) (model.AppRelease, error)
+	PromoteAppRelease(context.Context, releasevalues.Promotion) (model.AppTrafficPolicy, error)
+	RestoreAppReleaseTraffic(context.Context, releasevalues.TrafficRestoration) (model.AppTrafficPolicy, error)
 	GetAppRelease(tenantID string, platformAdmin bool, releaseID string) (model.AppRelease, error)
 	ListAppReleases(model.AppReleaseFilter) ([]model.AppRelease, error)
 	GetAppTrafficPolicy(tenantID string, platformAdmin bool, appID string) (model.AppTrafficPolicy, error)
@@ -59,7 +61,7 @@ func (s AppReleaseService) EnsureStableTrafficPolicy(ctx context.Context, princi
 	}
 	if policy, err := s.Store.GetAppTrafficPolicy(principal.TenantID, principal.IsPlatformAdmin(), app.ID); err == nil {
 		return policy, nil
-	} else if !errors.Is(err, store.ErrNotFound) {
+	} else if !errors.Is(err, storecontract.ErrNotFound) {
 		return model.AppTrafficPolicy{}, err
 	}
 	stable, err := s.EnsureStableRelease(ctx, app)
@@ -123,11 +125,11 @@ func (s AppReleaseService) CreateRelease(ctx context.Context, app model.App, req
 	if s.Store == nil {
 		return model.AppRelease{}, fmt.Errorf("app release store is nil")
 	}
-	role := store.NormalizeAppReleaseRole(req.Role)
+	role := releasevalues.NormalizeRole(req.Role)
 	if role == "" {
 		role = model.AppReleaseRoleCandidate
 	}
-	status := store.NormalizeAppReleaseStatus(req.Status)
+	status := releasevalues.NormalizeStatus(req.Status)
 	upstreamURL := strings.TrimSpace(req.UpstreamURL)
 	if role == model.AppReleaseRoleStable && upstreamURL == "" {
 		upstreamURL = s.serviceURLForApp(ctx, app)
@@ -207,102 +209,36 @@ func (s AppReleaseService) PromoteRelease(ctx context.Context, principal model.P
 	if err != nil {
 		return model.AppTrafficPolicy{}, err
 	}
-	if current.AppID != app.ID || store.AppReleaseIsRetired(current) {
-		return model.AppTrafficPolicy{}, store.ErrConflict
+	if current.AppID != app.ID || releasevalues.IsRetired(current) {
+		return model.AppTrafficPolicy{}, storecontract.ErrConflict
 	}
-	policy, err := s.EnsureStableTrafficPolicy(ctx, principal, app)
-	if err != nil {
+	if _, err := s.EnsureStableTrafficPolicy(ctx, principal, app); err != nil {
 		return model.AppTrafficPolicy{}, err
-	}
-	// A controller may hold a stale candidate after an operator promoted it.
-	// Repeating that promotion must preserve its original rollback ancestry,
-	// and a later automatic canary step must not demote an already stable target.
-	release = current
-	if policy.StableReleaseID == current.ID && current.Role == model.AppReleaseRoleStable &&
-		current.Status == model.AppReleaseStatusServing && policy.Mode == model.AppTrafficModeSingle &&
-		policy.StableWeight == 100 && policy.CandidateWeight == 0 && policy.CandidateReleaseID == "" {
-		return policy, nil
-	}
-	if candidateWeight < 100 {
-		policy.Mode = model.AppTrafficModeCanary
-		policy.CandidateReleaseID = release.ID
-		policy.StableWeight = 100 - candidateWeight
-		policy.CandidateWeight = candidateWeight
-		policy.UpdatedByType = principal.ActorType
-		policy.UpdatedByID = principal.ActorID
-		return s.Store.UpsertAppTrafficPolicy(policy)
 	}
 	now := s.now()
-	oldStableID := policy.StableReleaseID
-
-	release.Role = model.AppReleaseRoleStable
-	release.Status = model.AppReleaseStatusServing
-	release.StatusReason = ""
-	release.RollbackTargetID = oldStableID
-	release.ReleaseMessage = "promoted to stable"
-	release.PromotedAt = &now
-	release.ReadyAt = FirstNonNilTime(release.ReadyAt, &now)
-	if _, err := s.Store.UpdateAppRelease(release); err != nil {
-		return model.AppTrafficPolicy{}, err
-	}
-	if oldStableID != "" && oldStableID != release.ID {
-		if oldStable, err := s.Store.GetAppRelease(app.TenantID, true, oldStableID); err == nil {
-			oldStable.Role = model.AppReleaseRolePrevious
-			oldStable.Status = model.AppReleaseStatusDraining
-			oldStable.StatusReason = "superseded by release " + release.ID
-			oldStable.ReleaseMessage = "previous stable kept draining as rollback target"
-			oldStable.RetentionUntil = releaseRetentionUntil(app, now)
-			_, _ = s.Store.UpdateAppRelease(oldStable)
-		}
-	}
-	policy.Mode = model.AppTrafficModeSingle
-	policy.StableReleaseID = release.ID
-	policy.CandidateReleaseID = ""
-	policy.StableWeight = 100
-	policy.CandidateWeight = 0
-	policy.UpdatedByType = principal.ActorType
-	policy.UpdatedByID = principal.ActorID
-	return s.Store.UpsertAppTrafficPolicy(policy)
+	return s.Store.PromoteAppRelease(ctx, releasevalues.Promotion{
+		TenantID: app.TenantID, AppID: app.ID, ReleaseID: current.ID,
+		ActorType: principal.ActorType, ActorID: principal.ActorID,
+		Weight: candidateWeight, At: now, RetentionUntil: releaseRetentionUntil(app, now),
+	})
 }
 
 func (s AppReleaseService) AbortRelease(ctx context.Context, principal model.Principal, app model.App, release model.AppRelease, markFailed bool, reason string) (model.AppTrafficPolicy, error) {
-	policy, err := s.EnsureStableTrafficPolicy(ctx, principal, app)
-	if err != nil {
-		return model.AppTrafficPolicy{}, err
-	}
-	policy.Mode = model.AppTrafficModeSingle
-	policy.CandidateReleaseID = ""
-	policy.StableWeight = 100
-	policy.CandidateWeight = 0
-	policy.UpdatedByType = principal.ActorType
-	policy.UpdatedByID = principal.ActorID
-	policy, err = s.Store.UpsertAppTrafficPolicy(policy)
-	if err != nil {
-		return model.AppTrafficPolicy{}, err
-	}
-	if markFailed {
-		release.Status = model.AppReleaseStatusFailed
-		release.StatusReason = strings.TrimSpace(reason)
-		release.ReleaseMessage = "aborted: " + strings.TrimSpace(reason)
-		if _, err := s.Store.UpdateAppRelease(release); err != nil {
-			return model.AppTrafficPolicy{}, err
-		}
-	}
-	return policy, nil
+	return s.restoreReleaseTraffic(ctx, principal, app, release.ID, markFailed, reason)
 }
 
 func (s AppReleaseService) RestoreStableTraffic(ctx context.Context, principal model.Principal, app model.App) (model.AppTrafficPolicy, error) {
-	policy, err := s.EnsureStableTrafficPolicy(ctx, principal, app)
-	if err != nil {
+	return s.restoreReleaseTraffic(ctx, principal, app, "", false, "")
+}
+
+func (s AppReleaseService) restoreReleaseTraffic(ctx context.Context, principal model.Principal, app model.App, releaseID string, markFailed bool, reason string) (model.AppTrafficPolicy, error) {
+	if _, err := s.EnsureStableTrafficPolicy(ctx, principal, app); err != nil {
 		return model.AppTrafficPolicy{}, err
 	}
-	policy.Mode = model.AppTrafficModeSingle
-	policy.CandidateReleaseID = ""
-	policy.StableWeight = 100
-	policy.CandidateWeight = 0
-	policy.UpdatedByType = principal.ActorType
-	policy.UpdatedByID = principal.ActorID
-	return s.Store.UpsertAppTrafficPolicy(policy)
+	return s.Store.RestoreAppReleaseTraffic(ctx, releasevalues.TrafficRestoration{
+		TenantID: app.TenantID, AppID: app.ID, AbortedReleaseID: releaseID,
+		ActorType: principal.ActorType, ActorID: principal.ActorID, MarkFailed: markFailed, Reason: reason,
+	})
 }
 
 func (s AppReleaseService) ValidateTrafficPolicyReferences(principal model.Principal, app model.App, policy model.AppTrafficPolicy) error {

@@ -9301,6 +9301,7 @@ paths:
     post:
       operationId: abortAppRelease
       summary: Abort App Release
+      description: Returns 409 if a different candidate is active or if the requested failure would change the status of the stable or a retired release. The conflicting request preserves the current traffic policy and release status.
       tags: [Apps]
       x-fugue-handler: handleAbortAppRelease
       security:
@@ -9325,6 +9326,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AppTrafficResponse"
+        '409':
+          $ref: "#/components/responses/ErrorResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
   /v1/apps/{id}/image-sync:
