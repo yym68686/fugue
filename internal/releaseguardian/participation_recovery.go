@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 
 	"fugue/internal/model/edgecohort"
 	"fugue/internal/productioncontrol"
@@ -32,6 +33,11 @@ type groupRecoveryCapture struct {
 // taking a mutation lease. A matching peer is Kubernetes code evidence only.
 func ObserveParticipationRecovery(ctx context.Context, kube kubernetes.Interface, namespace string,
 	member productioncontrol.ParticipationMember, baseline participation.MemberObservation) (participation.RecoveryObservation, error) {
+	return observeParticipationRecovery(ctx, kube, namespace, member, baseline, nil)
+}
+
+func observeParticipationRecovery(ctx context.Context, kube kubernetes.Interface, namespace string,
+	member productioncontrol.ParticipationMember, baseline participation.MemberObservation, probe participationFrontProbe) (participation.RecoveryObservation, error) {
 	store, err := NewAuthorityStore(kube, namespace)
 	if err != nil {
 		return participation.RecoveryObservation{}, err
@@ -39,22 +45,43 @@ func ObserveParticipationRecovery(ctx context.Context, kube kubernetes.Interface
 	if baseline.Node.Name != member.Node || baseline.Node.UID != member.NodeUID || baseline.Readiness != corev1.ConditionTrue {
 		return participation.RecoveryObservation{}, errors.New("recovery requires the exact Ready participation Node")
 	}
-	first, err := readGroupRecovery(ctx, store, member, baseline)
+	first, err := readGroupRecovery(ctx, store, member, baseline, probe)
 	if err != nil {
 		return participation.RecoveryObservation{}, err
 	}
-	second, err := readGroupRecovery(ctx, store, member, baseline)
+	second, err := readGroupRecovery(ctx, store, member, baseline, probe)
 	if err != nil {
 		return participation.RecoveryObservation{}, err
 	}
 	if !reflect.DeepEqual(first, second) {
 		return participation.RecoveryObservation{}, errors.New("group recovery objects changed during observation")
 	}
+	if probe != nil && second.report.GroupHead != nil {
+		for _, pair := range []*participation.RecoveryPodPair{second.report.Target, second.report.Reference} {
+			if pair != nil && pair.FrontSelection != "" {
+				if err := verifyProbedRecoveryPair(ctx, store, pair); err != nil {
+					return participation.RecoveryObservation{}, err
+				}
+			}
+		}
+		if err := store.CheckNodeWorkerShadowFence(ctx, member.Group); err != nil {
+			return participation.RecoveryObservation{}, errors.New("group recovery fence changed during the Front observation")
+		}
+		local, err := store.NodeWorkerMode(ctx, member.Group)
+		if err != nil || local {
+			return participation.RecoveryObservation{}, errors.New("group Worker mode changed during the Front observation")
+		}
+		head, uid, rv, err := store.LoadCurrent(ctx, member.Group)
+		owner := second.report.GroupHead.Owner
+		if err != nil || string(uid) != owner.UID || rv != owner.ResourceVersion || head.CurrentRecordDigest != second.report.GroupHead.Current.RecordDigest {
+			return participation.RecoveryObservation{}, errors.New("group recovery authority changed during the Front observation")
+		}
+	}
 	return second.report, nil
 }
 
 func readGroupRecovery(ctx context.Context, store *AuthorityStore, member productioncontrol.ParticipationMember,
-	baseline participation.MemberObservation) (groupRecoveryCapture, error) {
+	baseline participation.MemberObservation, probe participationFrontProbe) (groupRecoveryCapture, error) {
 	var capture groupRecoveryCapture
 	report := &capture.report
 	if err := store.CheckNodeWorkerShadowFence(ctx, member.Group); err != nil {
@@ -114,15 +141,33 @@ func readGroupRecovery(ctx context.Context, store *AuthorityStore, member produc
 	if err != nil || pods.Continue != "" || pods.ResourceVersion == "" || len(pods.Items) > maxRecoveryPods {
 		return capture, errors.New("group recovery Pod inventory is incomplete")
 	}
-	report.Target = recoveryPair(pods.Items, baseline.Node, store.namespace, member.Group, capture.workloads, report.GroupHead.Current)
+	target := recoveryPair(pods.Items, baseline.Node, store.namespace, member.Group, capture.workloads, report.GroupHead.Current)
+	if target != nil {
+		report.Target = &target.report
+	}
 	report.Status = "no_ready_unheld_reference"
 	if len(refs) > 0 {
 		report.Status = "no_reference_running_committed_worker"
 	}
 	for _, ref := range refs {
 		pair := recoveryPair(pods.Items, ref, store.namespace, member.Group, capture.workloads, report.GroupHead.Current)
-		if pair != nil && pair.WorkerCommitted {
-			report.Reference = pair
+		if pair != nil && pair.report.WorkerCommitted {
+			report.Reference = &pair.report
+			if probe != nil {
+				var checks sync.WaitGroup
+				checks.Go(func() {
+					pair.report.FrontSelection = probe(ctx, pair.front, pair.worker, report.GroupHead.Current)
+				})
+				if target != nil {
+					checks.Go(func() {
+						target.report.FrontSelection = probe(ctx, target.front, target.worker, report.GroupHead.Current)
+						if target.report.FrontSelection == frontMatchesCommitted && !target.report.WorkerCommitted {
+							target.report.FrontSelection = frontSelectionDiffers
+						}
+					})
+				}
+				checks.Wait()
+			}
 			report.Status = "target_pod_pair_unavailable"
 			if report.Target != nil {
 				report.Status = "target_worker_differs_from_committed_authority"
@@ -134,6 +179,22 @@ func readGroupRecovery(ctx context.Context, store *AuthorityStore, member produc
 		}
 	}
 	return capture, nil
+}
+
+func verifyProbedRecoveryPair(ctx context.Context, store *AuthorityStore, pair *participation.RecoveryPodPair) error {
+	core := store.client.CoreV1()
+	node, err := core.Nodes().Get(ctx, pair.Node.Name, metav1.GetOptions{})
+	if err != nil || !liveRecoveryObject(node, "", pair.Node.Name) || recoveryObjectVersion(node) != pair.Node {
+		return errors.New("group recovery Node changed during the Front observation")
+	}
+	for _, version := range []participation.ObjectVersion{pair.Front, pair.Worker} {
+		pod, err := core.Pods(store.namespace).Get(ctx, version.Name, metav1.GetOptions{})
+		if err != nil || !liveRecoveryObject(pod, store.namespace, version.Name) ||
+			recoveryObjectVersion(pod) != version || pod.Spec.NodeName != node.Name {
+			return errors.New("group recovery Pod changed during the Front observation")
+		}
+	}
+	return nil
 }
 
 func readRecoveryReferences(ctx context.Context, store *AuthorityStore, baseline participation.MemberObservation, group, selector string) ([]participation.ObjectVersion, error) {
@@ -191,7 +252,7 @@ func readyRecoveryNode(node *corev1.Node) bool {
 }
 
 func recoveryPair(pods []corev1.Pod, node participation.ObjectVersion, namespace, group string,
-	workloads [2]participation.ObjectVersion, current participation.RecoveryWorkerAuthority) *participation.RecoveryPodPair {
+	workloads [2]participation.ObjectVersion, current participation.RecoveryWorkerAuthority) *groupRecoveryPair {
 	var pair [2]*corev1.Pod
 	for i := range pods {
 		pod := &pods[i]
@@ -218,7 +279,7 @@ func recoveryPair(pods []corev1.Pod, node participation.ObjectVersion, namespace
 		worker.Status.Phase != corev1.PodRunning || !podReady(*front) || !podReady(*worker) {
 		return nil
 	}
-	result := &participation.RecoveryPodPair{Node: node, Front: recoveryObjectVersion(front), Worker: recoveryObjectVersion(worker)}
+	result := participation.RecoveryPodPair{Node: node, Front: recoveryObjectVersion(front), Worker: recoveryObjectVersion(worker)}
 	source := worker.Annotations["fugue.pro/source-commit"]
 	if shaPattern.MatchString(source) {
 		result.WorkerSource = source
@@ -233,7 +294,7 @@ func recoveryPair(pods []corev1.Pod, node participation.ObjectVersion, namespace
 		}
 	}
 	if worker.Labels["fugue.io/edge-slot"] != current.Slot || result.WorkerSource != current.Source {
-		return result
+		return &groupRecoveryPair{report: result, front: front, worker: worker}
 	}
 	for _, container := range worker.Spec.Containers {
 		if container.Name == "edge" {
@@ -243,7 +304,12 @@ func recoveryPair(pods []corev1.Pod, node participation.ObjectVersion, namespace
 			break
 		}
 	}
-	return result
+	return &groupRecoveryPair{report: result, front: front, worker: worker}
+}
+
+type groupRecoveryPair struct {
+	report        participation.RecoveryPodPair
+	front, worker *corev1.Pod
 }
 
 func hasOneRecoveryController(pod *corev1.Pod) bool {

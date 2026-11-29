@@ -86,7 +86,7 @@ const usage = `usage: fugue-production-control inspect SUBMISSION
        fugue-production-control shadow-participation-kubernetes JOURNAL_CONFIG KUBECONFIG CONTEXT NODE
        fugue-production-control issue-participation-observer JOURNAL_CONFIG NODE KEY_ID PRIVATE_SEED_FILE
        fugue-production-control shadow-participation-dns JOURNAL_CONFIG KUBECONFIG CONTEXT NODE PRIVATE_TOKEN_FILE
-       fugue-production-control shadow-participation-sweep JOURNAL_CONFIG KUBECONFIG CONTEXT once|INTERVAL [PRIVATE_TOKEN_DIRECTORY]
+       fugue-production-control shadow-participation-sweep JOURNAL_CONFIG KUBECONFIG CONTEXT once|INTERVAL [PRIVATE_TOKEN_DIRECTORY] [--front-pod-cidrs=CIDR[,CIDR...]]
        fugue-production-control draft-participation-hold JOURNAL_CONFIG KUBECONFIG CONTEXT NODE REQUEST [PRIVATE_TOKEN_FILE]
        fugue-production-control draft-participation-hold-rollback JOURNAL_CONFIG KUBECONFIG CONTEXT ORIGINAL_INTENT_DIGEST REQUEST
        fugue-production-control preflight-participation-hold JOURNAL_CONFIG KUBECONFIG CONTEXT SUBMISSION [PRIVATE_TOKEN_FILE]

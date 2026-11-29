@@ -67,6 +67,7 @@ type RecoveryPodPair struct {
 	WorkerSource        string        `json:"workerSource,omitempty"`
 	WorkerRuntimeDigest string        `json:"workerRuntimeDigest,omitempty"`
 	WorkerCommitted     bool          `json:"workerCommitted"`
+	FrontSelection      string        `json:"frontSelection,omitempty"`
 }
 
 // RecoveryObserver can only use the sweep's endpoint-bound, GET-only client.

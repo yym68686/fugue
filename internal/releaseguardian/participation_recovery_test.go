@@ -1,8 +1,10 @@
 package releaseguardian
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"fugue/internal/model/edgecohort"
@@ -10,6 +12,7 @@ import (
 	"fugue/internal/releaseguardian/participation"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -34,6 +37,9 @@ func TestObserveParticipationRecovery(t *testing.T) {
 		{name: "group mismatch", failure: "committed authority"},
 		{name: "Node drift", failure: "Node identity changed"},
 		{name: "authority drift", failure: "changed during observation"},
+		{name: "Front selection drift", failure: "changed during observation"},
+		{name: "Pod drift after Front observation", failure: "Pod changed during the Front observation"},
+		{name: "fence appears after Front observation", failure: "fence changed during the Front observation"},
 		{name: "truncated pods", failure: "Pod inventory is incomplete"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -154,7 +160,40 @@ func TestObserveParticipationRecovery(t *testing.T) {
 					return true, next, nil
 				})
 			}
-			got, err := ObserveParticipationRecovery(t.Context(), kube, ns, member, baseline)
+			if tc.name == "Pod drift after Front observation" {
+				kube.PrependReactor("get", "pods", func(action ktesting.Action) (bool, runtime.Object, error) {
+					if action.(ktesting.GetAction).GetName() != targetWorker.Name {
+						return false, nil, nil
+					}
+					next := targetWorker.DeepCopy()
+					next.ResourceVersion = "2"
+					return true, next, nil
+				})
+			}
+			if tc.name == "fence appears after Front observation" {
+				reads := 0
+				kube.PrependReactor("get", "configmaps", func(action ktesting.Action) (bool, runtime.Object, error) {
+					if action.(ktesting.GetAction).GetName() != FrontRepairFenceName(group) {
+						return false, nil, nil
+					}
+					reads++
+					if reads > 2 {
+						return true, &corev1.ConfigMap{ObjectMeta: meta(ns, FrontRepairFenceName(group))}, nil
+					}
+					return true, nil, apierrors.NewNotFound(corev1.Resource("configmaps"), FrontRepairFenceName(group))
+				})
+			}
+			var targetReads atomic.Int32
+			probe := func(_ context.Context, front, worker *corev1.Pod, current participation.RecoveryWorkerAuthority) string {
+				if front.Spec.NodeName != worker.Spec.NodeName || current.RecordDigest != head.CurrentRecordDigest {
+					t.Error("probe did not receive the physically bound peer and committed revision")
+				}
+				if front.Spec.NodeName == member.Node && targetReads.Add(1) > 1 && tc.name == "Front selection drift" {
+					return frontSelectionDiffers
+				}
+				return frontMatchesCommitted
+			}
+			got, err := observeParticipationRecovery(t.Context(), kube, ns, member, baseline, probe)
 			for _, action := range kube.Actions() {
 				if verb := action.GetVerb(); verb != "get" && verb != "list" {
 					t.Fatalf("unexpected recovery observation verb %q", verb)
@@ -173,10 +212,14 @@ func TestObserveParticipationRecovery(t *testing.T) {
 				t.Fatalf("unexpected whole-group results in node-local mode: %+v", got)
 			}
 			if tc.name == "stable" && (got.Target == nil || !got.Target.WorkerCommitted || got.Reference == nil ||
-				!got.Reference.WorkerCommitted || got.Reference.WorkerRuntimeDigest != head.CurrentWorkerImageDigest ||
+				got.Target.FrontSelection != frontMatchesCommitted || !got.Reference.WorkerCommitted ||
+				got.Reference.FrontSelection != frontMatchesCommitted || got.Reference.WorkerRuntimeDigest != head.CurrentWorkerImageDigest ||
 				got.Reference.Node.Name != "reference" || got.GroupHead == nil ||
 				got.GroupHead.Current.Slot != "b" || got.GroupHead.Previous == nil || got.GroupHead.Previous.Slot != "a") {
 				t.Fatalf("missing exact current, previous or physical results: %+v", got)
+			}
+			if tc.name == "target stale" && (got.Target == nil || got.Target.FrontSelection != frontSelectionDiffers) {
+				t.Fatalf("stale Worker must not be reported as the actual committed process: %+v", got)
 			}
 		})
 	}

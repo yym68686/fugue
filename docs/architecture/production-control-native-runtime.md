@@ -261,7 +261,7 @@ fails closed. A matching result is a phase preview only; it is not an
 independent readback from the DNS provider and cannot authorize any write.
 Stabilization still does not prove Front/Worker or network recovery.
 
-`shadow-participation-sweep JOURNAL_CONFIG KUBECONFIG CONTEXT once|INTERVAL [PRIVATE_TOKEN_DIRECTORY]`
+`shadow-participation-sweep JOURNAL_CONFIG KUBECONFIG CONTEXT once|INTERVAL [PRIVATE_TOKEN_DIRECTORY] [--front-pod-cidrs=CIDR[,CIDR...]]`
 runs the same native shadow for every member listed in the current approved
 topology. Run it locally or supervise it outside GitHub with a read-only
 journal login and the observation permissions above. Use `once` for one
@@ -291,9 +291,20 @@ requires ConfigMap GET for the exact group authority, shared journals and
 Worker mode marker. Grant only those reads. Node-local mode reports that
 separate recovery evidence is required.
 
-The member remains `waiting` even when its Kubernetes code observations
-match. Before readmission, the live Front activation, any retained rollback
-path and fresh network recovery still need independent verification.
+Run the sweep from a trusted observer on the private cluster network to add
+live Front selection checks. Pass the actual Front Pod CIDRs as the final
+`--front-pod-cidrs` argument and restrict the observer's network egress to the
+Front health endpoints. It reads `/healthz` directly on the enrolled Pods'
+named TCP health ports, using neither Kubernetes proxy nor credentials on
+those requests. It checks the live activation generation, slot, bundle,
+Worker source and image against the committed group authority. It also
+compares the address selected by the Front with the same-node Worker's
+declared Caddy HTTPS host listener. The report distinguishes a mismatch
+from an unavailable health response or unbound workload.
+
+The member remains `waiting`. Readmission still requires independent proof of
+the durable activation, actual serving and rollback path, and fresh network
+recovery under a serving fence.
 
 The API serves this projection at
 `GET /v1/edge/nodes/{edge_id}/participation-observation`. Leave it disabled

@@ -644,15 +644,7 @@ func (transaction *frontAuthorityTransaction) rollbackFront(ctx context.Context)
 	return nil
 }
 
-type observedFront struct {
-	Generation         uint64 `json:"activation_generation"`
-	ActiveSlot         string `json:"active_slot"`
-	BundleGeneration   string `json:"bundle_generation"`
-	WorkerSourceCommit string `json:"worker_source_commit"`
-	WorkerImageDigest  string `json:"worker_image_digest"`
-	RouteAuthority     string `json:"route_authority"`
-	Status             string `json:"status"`
-}
+type observedFront = edgegroupfront.ActivationHealth
 
 func (activator *frontAuthorityActivator) observeWorkers(ctx context.Context, target releaseguardian.FrontAuthorityTarget) (map[string]corev1.Pod, releaseguardian.CandidateWorkerCohort, error) {
 	selector := labels.Set{"fugue.io/edge-group-id": target.GroupID, "fugue.io/edge-slot": string(target.TargetSlot)}.AsSelector().String()

@@ -267,7 +267,6 @@ func frontRepairIdentity(value string) bool {
 
 func frontRepairLiveMatches(live observedFront, state edgegroupfront.ActivationState) bool {
 	return state.Schema == edgegroupfront.ActivationStateSchemaV1 && state.Authority == edgegroupfront.ActivationAuthority &&
-		!state.UpdatedAt.IsZero() && live.Status == "ok" && live.Generation == state.Generation &&
-		live.ActiveSlot == state.ActiveSlot && live.RouteAuthority == state.Authority && live.BundleGeneration == state.BundleGeneration &&
-		live.WorkerSourceCommit == state.WorkerSourceCommit && live.WorkerImageDigest == state.WorkerImageDigest
+		!state.UpdatedAt.IsZero() && live.Matches(state.Generation, state.ActiveSlot, state.BundleGeneration,
+		state.WorkerSourceCommit, state.WorkerImageDigest)
 }

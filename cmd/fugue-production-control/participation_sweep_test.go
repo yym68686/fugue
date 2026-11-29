@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -21,6 +22,15 @@ func TestParticipationSweepReportsAndRetriesUnavailableInputs(t *testing.T) {
 	if decodeErr := json.Unmarshal(out.Bytes(), &report); decodeErr != nil || err == nil ||
 		report.Status != "unavailable" || report.Reason == "" || report.ExecutionEvidence || len(report.Members) != 0 {
 		t.Fatalf("one unavailable sweep must return a diagnostic and an error: %+v, %v, %v", report, err, decodeErr)
+	}
+	out.Reset()
+	badCIDR := append(append([]string(nil), args...), "--front-pod-cidrs=0.0.0.0/0")
+	if err := run(t.Context(), badCIDR, &out, time.Now); err == nil || !strings.Contains(err.Error(), "private address space") || out.Len() != 0 {
+		t.Fatalf("unscoped Front probe must fail before reading configuration, got %v and %q", err, out.String())
+	}
+	if err := run(t.Context(), append(append([]string(nil), args...), "--front-pod-cidrs=10.44.0.0/16"),
+		&out, time.Now); err == nil || json.Unmarshal(out.Bytes(), &report) != nil || report.Status != "unavailable" {
+		t.Fatalf("scoped Front probe should reach the ordinary missing config diagnostic, got %v and %q", err, out.String())
 	}
 
 	synctest.Test(t, func(t *testing.T) {

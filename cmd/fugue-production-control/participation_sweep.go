@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"fugue/internal/productioncontrol"
@@ -12,6 +14,25 @@ import (
 )
 
 func runParticipationSweep(ctx context.Context, args []string, emit func(any) error, now func() time.Time) error {
+	recovery := participation.RecoveryObserver(releaseguardian.ObserveParticipationRecovery)
+	if len(args) >= 6 {
+		if cidrs, ok := strings.CutPrefix(args[len(args)-1], "--front-pod-cidrs="); ok {
+			networks := make([]netip.Prefix, 0, 8)
+			for raw := range strings.SplitSeq(cidrs, ",") {
+				prefix, err := netip.ParsePrefix(raw)
+				if err != nil || len(networks) == cap(networks) {
+					return errors.New("provide up to eight comma-separated Front Pod CIDRs")
+				}
+				networks = append(networks, prefix)
+			}
+			var err error
+			recovery, err = releaseguardian.NewParticipationFrontObserver(networks)
+			if err != nil {
+				return err
+			}
+			args = args[:len(args)-1]
+		}
+	}
 	if (len(args) != 5 && len(args) != 6) || !filepath.IsAbs(args[1]) || !filepath.IsAbs(args[2]) || args[3] == "" {
 		return errors.New(usage)
 	}
@@ -46,7 +67,7 @@ func runParticipationSweep(ctx context.Context, args []string, emit func(any) er
 			err = withJournalDeadline(ctx, args[1], true, 5*time.Minute, func(ctx context.Context, j *productioncontrol.Journal, cluster string) error {
 				var err error
 				clusterID = cluster
-				report, err = participation.SweepKubernetes(ctx, j, cluster, kube, dns, releaseguardian.ObserveParticipationRecovery, now)
+				report, err = participation.SweepKubernetes(ctx, j, cluster, kube, dns, recovery, now)
 				return err
 			})
 		}
