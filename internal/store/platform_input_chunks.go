@@ -18,6 +18,7 @@ import (
 	"fugue/internal/inputarchive"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/store/internal/compilerdnsindex"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -52,14 +53,7 @@ func compilerInputChunksTable(location string) (string, error) {
 	}
 }
 
-type inputManifest struct {
-	Digest           string
-	Format           string
-	Location         string
-	Size             int64
-	ChunkSize, Count int
-	Created          time.Time
-}
+type inputManifest = compilerdnsindex.Manifest
 type inputQueryer interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
@@ -222,21 +216,20 @@ func (r *inputChunkReader) Close() error {
 }
 
 type inputChunkWriter struct {
-	ctx               context.Context
-	tx                *sql.Tx
-	digest            string
-	location          string
-	hash              hash.Hash
-	chunk             []byte
-	count             int
-	size              int64
-	expected          [][sha256.Size]byte
-	storedSizes       []int
-	dnsRanges         []compilerDNSRange
-	dnsRangesOverflow bool
-	pending           []inputPendingChunk
-	batch             []byte
-	codec             *inputChunkEncoder
+	compilerdnsindex.Capture
+	ctx         context.Context
+	tx          *sql.Tx
+	digest      string
+	location    string
+	hash        hash.Hash
+	chunk       []byte
+	count       int
+	size        int64
+	expected    [][sha256.Size]byte
+	storedSizes []int
+	pending     []inputPendingChunk
+	batch       []byte
+	codec       *inputChunkEncoder
 }
 
 type inputPendingChunk struct {
@@ -404,7 +397,7 @@ func (s *Store) pgEnsureChunkedInputTx(ctx context.Context, tx *sql.Tx, snapshot
 			if actual != digest {
 				return ErrConflict
 			}
-			if cached := s.compilerDNSInputs.get(digest); !archiveRouted && cached != nil && cached.Manifest == m {
+			if cached := s.compilerDNSInputs.Get(digest); !archiveRouted && cached != nil && cached.Manifest() == m {
 				if _, e := readSeparatedDNSSelections(ctx, tx, m, cached, func(CompilerDNSSelectionSummary) bool { return false }); e == nil {
 					return observation.commit(tx)
 				}
@@ -428,7 +421,7 @@ func (s *Store) pgEnsureChunkedInputTx(ctx context.Context, tx *sql.Tx, snapshot
 			if actual != digest {
 				return ErrConflict
 			}
-			if cached := s.compilerDNSInputs.get(digest); !archiveRouted && cached != nil && cached.Manifest == m {
+			if cached := s.compilerDNSInputs.Get(digest); !archiveRouted && cached != nil && cached.Manifest() == m {
 				if _, err := readSharedDNSSelections(ctx, tx, m, cached, func(CompilerDNSSelectionSummary) bool { return false }); err != nil {
 					return err
 				}
@@ -458,8 +451,8 @@ func (s *Store) pgEnsureChunkedInputTx(ctx context.Context, tx *sql.Tx, snapshot
 				return ErrConflict
 			}
 			if m.Format == inputFormatCodecV2 {
-				if cached := s.compilerDNSInputs.get(digest); !archiveRouted && cached != nil && cached.Manifest.Format == m.Format && cached.Manifest.Size == m.Size && cached.Manifest.Count == m.Count && cached.Manifest.ChunkSize == m.ChunkSize {
-					if err := verifyInputChunkHashesInTable(ctx, tx, m, cached.Hashes, m.Location, cached.StoredSizes); err != nil {
+				if cached := s.compilerDNSInputs.Get(digest); !archiveRouted && cached != nil && cached.SameRepresentation(m) {
+					if err := verifyInputChunkWitness(ctx, tx, m, cached.ChunkWitness(), m.Location); err != nil {
 						return err
 					}
 					return observation.commit(tx)
@@ -633,19 +626,23 @@ func verifyInputChunkHashes(ctx context.Context, db inputQueryer, m inputManifes
 }
 
 func verifyInputChunkHashesInTable(ctx context.Context, db inputQueryer, m inputManifest, expected [][sha256.Size]byte, location string, storedSizes ...[]int) error {
-	if len(expected) != m.Count {
+	var sizes []int
+	if len(storedSizes) == 1 {
+		sizes = storedSizes[0]
+	}
+	return verifyInputChunkWitness(ctx, db, m, compilerdnsindex.ReadOnlyChunks(expected, sizes), location)
+}
+
+func verifyInputChunkWitness(ctx context.Context, db inputQueryer, m inputManifest, witness compilerdnsindex.ChunkWitness, location string) error {
+	if witness.HashCount() != m.Count {
 		return ErrConflict
 	}
 	table, err := compilerInputChunksTable(location)
 	if err != nil {
 		return err
 	}
-	var physicalSizes []int
-	if m.Format == inputFormatCodecV2 {
-		if len(storedSizes) != 1 || len(storedSizes[0]) != m.Count {
-			return ErrConflict
-		}
-		physicalSizes = storedSizes[0]
+	if m.Format == inputFormatCodecV2 && witness.StoredSizeCount() != m.Count {
+		return ErrConflict
 	}
 	rows, err := db.QueryContext(ctx, `SELECT ordinal,chunk_hash,octet_length(data),sha256(data) FROM `+table+` WHERE content_hash=$1 ORDER BY ordinal`, m.Digest)
 	if err != nil {
@@ -664,10 +661,14 @@ func verifyInputChunkHashesInTable(ctx context.Context, db inputQueryer, m input
 		if count == m.Count-1 {
 			want = int(m.Size - int64(count)*int64(m.ChunkSize))
 		}
-		if physicalSizes != nil && count < len(physicalSizes) {
-			want = physicalSizes[count]
+		if m.Format == inputFormatCodecV2 && count < witness.StoredSizeCount() {
+			want = witness.StoredSize(count)
 		}
-		if count >= m.Count || ordinal != count || size != want || !bytes.Equal(actual, expected[count][:]) || declared != "sha256:"+hex.EncodeToString(expected[count][:]) {
+		if count >= m.Count || ordinal != count || size != want {
+			return fmt.Errorf("compiler input chunk identity/size/hash differs: %w", ErrConflict)
+		}
+		expected := witness.Hash(count)
+		if !bytes.Equal(actual, expected[:]) || declared != "sha256:"+hex.EncodeToString(expected[:]) {
 			return fmt.Errorf("compiler input chunk identity/size/hash differs: %w", ErrConflict)
 		}
 		count++
