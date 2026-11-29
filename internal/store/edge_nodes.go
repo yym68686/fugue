@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/contract"
 	"fugue/internal/store/internal/edgecredentials"
 )
 
@@ -39,6 +40,23 @@ func (s *Store) CreateEdgeNodeToken(node model.EdgeNode) (model.EdgeNode, string
 		return model.EdgeNode{}, "", err
 	}
 	return s.pgCreateEdgeNodeToken(node)
+}
+
+func (s *Store) IssueNodeUpdaterEdgeToken(ctx context.Context, request contract.NodeUpdaterEdgeToken) (string, string, error) {
+	request.EdgeID = normalizeEdgeID(request.EdgeID)
+	request.GroupID = normalizeEdgeGroupID(request.GroupID)
+	if request.EdgeID == "" || request.GroupID == "" {
+		return "", "", ErrInvalidInput
+	}
+	request.Region = normalizeEdgeMetadataValue(request.Region)
+	request.Country = normalizeEdgeMetadataValue(request.Country)
+	request.PublicIPv4 = strings.TrimSpace(request.PublicIPv4)
+	request.PublicIPv6 = strings.TrimSpace(request.PublicIPv6)
+	request.ObservedTokenPrefix = strings.TrimSpace(request.ObservedTokenPrefix)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	prefix, token, err := edgecredentials.IssueForUpdater(ctx, s.db, request)
+	return prefix, token, mapDBErr(err)
 }
 
 func (s *Store) LookupEdgeNodeCredential(secret string) (edgeID, groupID string, found bool, err error) {

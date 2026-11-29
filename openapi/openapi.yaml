@@ -13234,6 +13234,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/NodeUpdaterDesiredStateResponse"
+        '409':
+          description: The Edge identity changed while issuing a node credential. Poll again to read the current identity and desired state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         '503':
           description: Verified discovery configuration is temporarily unavailable. Retain the previously verified desired state and retry later; no replacement configuration is returned.
           headers:

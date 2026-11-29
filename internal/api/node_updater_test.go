@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/api/internal/edgeidentity"
 	"fugue/internal/api/internal/nodeinstaller"
 	"fugue/internal/auth"
 	"fugue/internal/model"
@@ -361,7 +362,7 @@ func TestNodeUpdaterEdgeCredentialRequiresExplicitGroupIdentity(t *testing.T) {
 	if reissuedCredential == nil || reissuedCredential.Token == "" || reissuedCredential.TokenPrefix == credential.TokenPrefix {
 		t.Fatalf("expected missing token prefix to reissue credential, got %+v", reissuedCredential)
 	}
-	policy := nodeUpdaterPolicyWithEdgeCredentialLabels(&model.ClusterNodePolicyStatus{
+	policy := edgeidentity.PolicyWithCredentialLabels(&model.ClusterNodePolicyStatus{
 		NodeName: "dmit",
 		Policy: &model.ClusterNodePolicy{
 			AllowEdge:     true,
@@ -455,7 +456,7 @@ func TestNodeUpdaterEdgeCredentialDefaultsLegacyDNSNodeToStatic(t *testing.T) {
 		t.Fatalf("unexpected legacy credential location: %+v", credential)
 	}
 
-	policy := nodeUpdaterPolicyWithEdgeCredentialLabels(&model.ClusterNodePolicyStatus{
+	policy := edgeidentity.PolicyWithCredentialLabels(&model.ClusterNodePolicyStatus{
 		NodeName: "vps-591f4447",
 		Policy: &model.ClusterNodePolicy{
 			AllowAppRuntime: true,
