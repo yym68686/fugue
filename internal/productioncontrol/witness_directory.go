@@ -27,6 +27,21 @@ func OpenWitnessDirectory(path string) (*WitnessDirectory, error) {
 func (s *WitnessDirectory) Close() error { return s.root.Close() }
 
 func (s *WitnessDirectory) ReadExecutionWitness(ctx context.Context, ref string) ([]byte, error) {
+	return s.readRecord(ctx, ref, MaxWitnessBytes)
+}
+
+func (s *WitnessDirectory) verifyEvidenceRecord(ctx context.Context, ref string) error {
+	raw, err := s.readRecord(ctx, ref, MaxPayloadBytes)
+	if err != nil {
+		return err
+	}
+	if digest(raw) != ref {
+		return errors.New("retained production evidence differs from its digest")
+	}
+	return nil
+}
+
+func (s *WitnessDirectory) readRecord(ctx context.Context, ref string, limit int64) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -39,12 +54,12 @@ func (s *WitnessDirectory) ReadExecutionWitness(ctx context.Context, ref string)
 	}
 	defer file.Close()
 	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > MaxWitnessBytes {
-		return nil, errors.New("invalid provider witness file")
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > limit {
+		return nil, errors.New("invalid provider evidence file")
 	}
-	raw, err := io.ReadAll(io.LimitReader(file, MaxWitnessBytes+1))
-	if err != nil || len(raw) == 0 || len(raw) > MaxWitnessBytes {
-		return nil, errors.New("could not read bounded provider witness")
+	raw, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil || len(raw) == 0 || int64(len(raw)) > limit {
+		return nil, errors.New("could not read bounded provider evidence")
 	}
 	return raw, nil
 }

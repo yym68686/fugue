@@ -1,15 +1,49 @@
 package productioncontrol
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"fugue/internal/testpostgres"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
+
+func TestTLSIssuerBaselineRetainedEvidence(t *testing.T) {
+	dir := t.TempDir()
+	var refs []string
+	for _, report := range []string{"revocation", "drainage", "worker continuity", "rollback continuity"} {
+		raw := []byte(report)
+		ref := digest(raw)
+		if err := os.WriteFile(filepath.Join(dir, ref[7:]+".json"), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		refs = append(refs, ref)
+	}
+	source, err := OpenWitnessDirectory(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	evidence := TLSIssuerBaselineEvidence{refs[0], refs[1], refs[2], refs[3]}
+	if err := evidence.VerifyRetained(t.Context(), source); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, refs[3][7:]+".json"), []byte("substituted"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := evidence.VerifyRetained(t.Context(), source); err == nil {
+		t.Fatal("a modified rollback continuity record retained its original digest")
+	}
+}
 
 func TestPostgresTLSIssuerObserver(t *testing.T) {
 	address := testpostgres.Database(t, "")
@@ -112,9 +146,111 @@ func TestPostgresTLSIssuerObserver(t *testing.T) {
 	if after.Owner != "worker" || !after.Fenced || after.TransferUnix == nil || *after.TransferUnix <= 0 {
 		t.Fatalf("unexpected worker owner: %+v", after)
 	}
+	testTLSIssuerBaseline(t, db, reader, p, before, after)
 	exec(`ALTER TABLE public.fugue_meta DISABLE TRIGGER fugue_tls_issuer_writer_v1`)
 	reject(reader)
 	exec(`ALTER TABLE public.fugue_meta ENABLE ALWAYS TRIGGER fugue_tls_issuer_writer_v1`)
 	exec(`GRANT TRIGGER ON public.fugue_meta TO ` + api)
 	reject(reader)
+}
+
+func testTLSIssuerBaseline(t *testing.T, db, reader *sql.DB, provider TLSIssuerProvider, before, after TLSIssuerObservation) {
+	t.Helper()
+	ctx := t.Context()
+	if err := ApplySchema(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	ownerIntent, payload, ownerKey, owners, _ := approvalFixture(t)
+	j, err := NewJournal(db, owners)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, observer, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Truncate(time.Second).Add(time.Second)
+	j.now = func() time.Time { return now }
+	scope := Scope{ownerIntent.ClusterID, TLSIssuerResource}
+	evidence := TLSIssuerBaselineEvidence{
+		digest([]byte("revocation")), digest([]byte("drainage")), digest([]byte("continuity")), digest([]byte("rollback")),
+	}
+	if _, err := DraftTLSIssuerBaseline(scope, before, evidence, "observer-a", now); err == nil {
+		t.Fatal("the old API owner was accepted as the transferred Worker")
+	}
+	wrongEvidence := evidence
+	wrongEvidence.RollbackContinuityDigest = evidence.WorkerContinuityDigest
+	if _, err := DraftTLSIssuerBaseline(scope, after, wrongEvidence, "observer-a", now); err == nil {
+		t.Fatal("one report substituted for continuity and rollback")
+	}
+	draft, err := DraftTLSIssuerBaseline(scope, after, evidence, "observer-a", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft.ExpiresAt = draft.ObservedAt + 30
+	source := memoryWitnesses{}
+	baseline := Baseline{scope, draft.version(), fixtureWitness(t, observer, draft, source)}
+	importBaseline := func(e TLSIssuerBaselineEvidence, key ed25519.PublicKey) (bool, error) {
+		return j.ImportTLSIssuerBaseline(ctx, baseline, provider, reader, e, source, draft.KeyID, key)
+	}
+	wrongEvidence.RollbackContinuityDigest = digest([]byte("unreviewed rollback"))
+	if created, err := importBaseline(wrongEvidence, pub); err == nil || created {
+		t.Fatal("the witness permitted a different rollback continuity record")
+	}
+	if created, err := importBaseline(evidence, owners["owner-a"].PublicKey); err == nil || created {
+		t.Fatal("an owner key could authorize its own technical observation")
+	}
+	now = time.Unix(draft.ExpiresAt, 0)
+	if created, err := importBaseline(evidence, pub); err == nil || created {
+		t.Fatal("the import accepted an expired witness")
+	}
+	now = time.Unix(draft.ObservedAt, 0)
+	lock, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Rollback()
+	if _, err := lock.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('tls-issuance/v1/policy',0))`); err != nil {
+		t.Fatal(err)
+	}
+	if created, err := importBaseline(evidence, pub); !errors.Is(err, ErrResourceDrift) || created {
+		t.Fatalf("import raced a TLS policy update: %v, %v", created, err)
+	}
+	if err := lock.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if created, err := importBaseline(evidence, pub); err != nil || !created {
+		t.Fatalf("could not import the exact live baseline: %v, %v", created, err)
+	}
+	if created, err := importBaseline(evidence, pub); err != nil || created {
+		t.Fatalf("retry changed the durable baseline: %v, %v", created, err)
+	}
+	if state, err := j.ReadResource(ctx, scope); err != nil || state.Baseline != baseline || state.Pending != "" {
+		t.Fatalf("unexpected journal state: %+v, %v", state, err)
+	}
+	ownerIntent.ResourceID, ownerIntent.Operation = scope.ResourceID, Maintenance
+	ownerIntent.Generation, ownerIntent.CurrentDigest, ownerIntent.RollbackDigest = baseline.Verified.Generation,
+		baseline.Verified.Digest, baseline.Verified.Digest
+	intent, err := j.RecordIntent(ctx, "operator-a", ownerIntent, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := SignApproval(ownerIntent, "owner-a", ownerKey, now, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approval, err := j.RecordApproval(ctx, signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, created, err := j.ReserveExecution(ctx, "worker-a", intent.Digest, approval.Digest); err == nil || created {
+		t.Fatal("the adopted TLS issuer allowed a generic execution claim")
+	}
+	var pgError *pgconn.PgError
+	if _, err := db.ExecContext(ctx, `INSERT INTO fugue_control.execution_claims
+		(cluster_id,resource_id,fence,intent_digest,approval_digest,actor) VALUES ($1,$2,1,$3,$4,'worker-a')`,
+		scope.ClusterID, scope.ResourceID, intent.Digest, approval.Digest); !errors.As(err, &pgError) ||
+		pgError.ConstraintName != "tls_issuer_writer_no_claim" {
+		t.Fatalf("database did not reject a direct TLS issuer claim: %v", err)
+	}
 }

@@ -62,6 +62,8 @@ const usage = `usage: fugue-production-control inspect SUBMISSION
        fugue-production-control observe-sample-retention CONFIG
        fugue-production-control observe-tls-issuer-owner CONFIG
        fugue-production-control shadow-tls-issuer-owner CONFIG LEGACY_OBSERVATION
+       fugue-production-control tls-issuer-baseline-checkpoint CONFIG
+       fugue-production-control tls-issuer-baseline-import CONFIG WITNESS_DIGEST
        fugue-production-control sample-retention-baseline-checkpoint CONFIG
        fugue-production-control sample-retention-baseline-import CONFIG WITNESS_DIGEST
        fugue-production-control shadow-storage-audit CONFIG KUBECONFIG CONTEXT SPEC CANDIDATE
@@ -223,6 +225,19 @@ func run(ctx context.Context, args []string, out io.Writer, now func() time.Time
 			return errors.New(usage)
 		}
 		return observeTLSIssuer(ctx, args[1:], out)
+	case "tls-issuer-baseline-checkpoint":
+		if len(args) != 2 {
+			return errors.New(usage)
+		}
+		return runTLSIssuerBaseline(ctx, args[1], "", out, now)
+	case "tls-issuer-baseline-import":
+		if len(args) != 3 {
+			return errors.New(usage)
+		}
+		if !sampleRetentionWitnessDigest.MatchString(args[2]) {
+			return errors.New("TLS issuer import requires an exact witness digest")
+		}
+		return runTLSIssuerBaseline(ctx, args[1], args[2], out, now)
 	case "sample-retention-baseline-checkpoint", "sample-retention-baseline-import":
 		persist := args[0] == "sample-retention-baseline-import"
 		if (!persist && len(args) != 2) || (persist && len(args) != 3) {

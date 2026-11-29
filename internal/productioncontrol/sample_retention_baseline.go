@@ -118,6 +118,20 @@ func (j *Journal) ImportSampleRetentionBaseline(ctx context.Context, baseline Ba
 		!digestPattern.MatchString(authority) || !digestPattern.MatchString(baseline.EvidenceDigest) {
 		return false, errors.New("invalid sample retention baseline import")
 	}
+	return j.importObservedMaintenanceBaseline(ctx, "sample-retention-observer", baseline, source, witnessID, witnessKey,
+		func(ctx context.Context) (ExecutionWitness, []byte, int64, error) {
+			live, err := provider.Observe(ctx, db)
+			if err != nil {
+				return ExecutionWitness{}, nil, 0, err
+			}
+			current, raw, err := draftSampleRetentionBaseline(baseline.Scope, live, authority, witnessID, j.now())
+			return current, raw, live.TransferAt.Unix(), err
+		})
+}
+
+func (j *Journal) importObservedMaintenanceBaseline(ctx context.Context, actor string, baseline Baseline,
+	source WitnessReader, witnessID string, witnessKey ed25519.PublicKey,
+	observe func(context.Context) (ExecutionWitness, []byte, int64, error)) (bool, error) {
 	stored, err := j.ReadResource(ctx, baseline.Scope)
 	if err == nil {
 		if stored.Baseline != baseline {
@@ -133,18 +147,14 @@ func (j *Journal) ImportSampleRetentionBaseline(ctx context.Context, baseline Ba
 	e, err := NewObservedExecutionJournal(j, source,
 		map[string]TrustedWitness{witnessID: {Scope: baseline.Scope, PublicKey: witnessKey}},
 		func(ctx context.Context, signed ExecutionWitness) error {
-			live, err := provider.Observe(ctx, db)
-			if err != nil {
-				return err
-			}
-			current, raw, err := draftSampleRetentionBaseline(baseline.Scope, live, authority, witnessID, j.now())
+			current, raw, transferUnix, err := observe(ctx)
 			if err != nil {
 				return err
 			}
 			if signed.Kind != BaselineWitness || signed.version() != current.version() ||
-				signed.ObservationDigest != current.ObservationDigest || signed.AuthorityDigest != authority ||
-				signed.ObservedAt < live.TransferAt.Unix() {
-				return errors.New("sample retention witness differs from live transfer or reviewed legacy revocation")
+				signed.ObservationDigest != current.ObservationDigest || signed.AuthorityDigest != current.AuthorityDigest ||
+				signed.ObservedAt < transferUnix {
+				return errors.New("maintenance witness differs from the live transfer or reviewed authority")
 			}
 			snapshot = raw
 			return nil
@@ -152,5 +162,5 @@ func (j *Journal) ImportSampleRetentionBaseline(ctx context.Context, baseline Ba
 	if err != nil {
 		return false, err
 	}
-	return e.anchorResource(ctx, "sample-retention-observer", baseline, func() []byte { return snapshot })
+	return e.anchorResource(ctx, actor, baseline, func() []byte { return snapshot })
 }

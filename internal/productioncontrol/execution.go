@@ -103,8 +103,8 @@ func (e *ExecutionJournal) AnchorResource(ctx context.Context, actor string, bas
 	if baseline.ResourceID == StorageAuditPolicyResource {
 		return false, errors.New("storage audit enrollment requires the verified policy snapshot")
 	}
-	if baseline.ResourceID == ObservationSampleRetentionResource {
-		return false, errors.New("sample retention enrollment requires the observed worker transfer snapshot")
+	if observedMaintenanceOwner(baseline.ResourceID) {
+		return false, errors.New("maintenance enrollment requires the observed worker transfer snapshot")
 	}
 	return e.anchorResource(ctx, actor, baseline, nil)
 }
@@ -166,6 +166,11 @@ func (e *ExecutionJournal) anchorResource(ctx context.Context, actor string, bas
 				return false, err
 			}
 		}
+		if baseline.ResourceID == TLSIssuerResource {
+			if err := checkTLSIssuerBaselineAtAppend(ctx, tx, baseline.Scope, snapshot); err != nil {
+				return false, err
+			}
+		}
 		if isNode {
 			if err := lockResource(ctx, tx, Scope{baseline.ClusterID, ParticipationTopologyResource}); err != nil {
 				return false, err
@@ -217,7 +222,14 @@ func snapshotVersion(scope Scope, snapshot []byte) (Version, error) {
 	if scope.ResourceID == ObservationSampleRetentionResource {
 		return sampleRetentionBaselineVersion(scope, snapshot)
 	}
+	if scope.ResourceID == TLSIssuerResource {
+		return tlsIssuerBaselineVersion(scope, snapshot)
+	}
 	return FrontWorkerBaselineVersion(snapshot)
+}
+
+func observedMaintenanceOwner(resourceID string) bool {
+	return resourceID == ObservationSampleRetentionResource || resourceID == TLSIssuerResource
 }
 
 func readBaselineSnapshot(ctx context.Context, db queryRow, scope Scope, verified Version) ([]byte, error) {
@@ -418,8 +430,8 @@ func (j *Journal) reserveExecution(ctx context.Context, actor, intentDigest, app
 		if intent.ResourceID == StorageAuditPolicyResource {
 			return false, errors.New("storage audit policy requires a provider-fenced executor")
 		}
-		if intent.ResourceID == ObservationSampleRetentionResource {
-			return false, errors.New("sample retention ownership is observation-only and cannot be transferred through an execution claim")
+		if observedMaintenanceOwner(intent.ResourceID) {
+			return false, errors.New("the adopted maintenance owner cannot be transferred through an execution claim")
 		}
 		if intent.Operation == FrontWorker {
 			if _, err := InspectFrontWorker(Submission{intent, payload}); err != nil {

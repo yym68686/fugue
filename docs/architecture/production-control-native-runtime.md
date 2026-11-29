@@ -844,6 +844,32 @@ transfer timestamp. The comparison covers database ownership only.
 Worker pass metrics, compatibility of the actual rollback images, and
 revocation of the legacy operator still require separate evidence.
 
+After verifying the provider-side legacy revocation, drainage, current
+Worker continuity and the retained rollback with the Worker still owning TLS
+issuance, import the already active Worker into the native journal:
+
+```sh
+fugue-production-control tls-issuer-baseline-checkpoint CONFIG
+fugue-production-control sign-execution-witness DRAFT REVIEWED_FILE_DIGEST OBSERVER_PKCS8_PEM TTL
+fugue-production-control tls-issuer-baseline-import CONFIG WITNESS_DIGEST
+```
+
+Use `journalFile`, `observerFile`, `witnessDirectory`, `observerKeyId`,
+`observerPublicKey` and an `authority` object with four distinct SHA-256
+references: `credentialRevocationDigest`, `requestDrainageDigest`,
+`workerContinuityDigest` and `rollbackContinuityDigest`. Mount the reviewed
+records by digest (hex part plus `.json`) in the independent witness directory,
+alongside the signed witness. The technical signer reviews the content.
+Grant the checkpoint profile read access and grant the separate import
+principal the journal reads, baseline INSERT, SELECT on the TLS observation
+view and EXECUTE on `pg_control_system()` in the same provider database.
+The import rechecks the owner, writer fence, policy generation and transfer
+time inside the append transaction. It records the observed transfer, the
+four evidence references and the technical witness once. Normal execution
+and direct journal claims cannot transfer the adopted maintenance owner.
+Issuer policy updates and component
+rollbacks retain their separate boundaries.
+
 ## Single-Deployment release draft
 
 Before cutover, `guardian-native-shadow KUBECONFIG CONTEXT PLAN_DIR CLUSTER_ID REQUEST_ID`

@@ -286,6 +286,7 @@ release-file	deploy/releases/storage-audit-worker/resources.json	migrate	native 
 release-file	deploy/releases/tls-issuer/database.json	migrate	Fugue-enrolled scoped database capability and TLS owner fence
 release-file	deploy/releases/tls-issuer/intent.json	migrate	Guardian-owned TLS issuer release and verified predecessor
 release-file	deploy/releases/tls-issuer/resources.json	migrate	native release catalog keyed by stable issuer identity
+release-file	deploy/releases/tls-issuer/writer-handoff.json	migrate	retain the fenced ownership, worker continuity and verified rollback in the native journal
 
 release-lane	hosted-dns-worker	migrate	Guardian-owned worker release and DNS writer authority
 release-lane	observation-worker	migrate	Guardian-owned observer release and retention authority
@@ -331,6 +332,7 @@ script	scripts/verify_storage_audit_activation.py	migrate	port live observation 
 script	scripts/verify_storage_audit_api_rollout.py	migrate	port live observation to Guardian read-only shadow mode
 script	scripts/verify_storage_audit_worker.py	migrate	port live observation to Guardian read-only shadow mode
 script	scripts/verify_tls_issuer.py	migrate	port exact issuer runtime and database ownership observations to native read-only checks
+script	scripts/verify_tls_issuer_api_rollout.py	migrate	verify issuer continuity and the retained rollback outside Actions during native API releases
 script	scripts/verify_hosted_dns_api_rollout.py	migrate	port live rollout observation to Guardian read-only shadow mode
 
 workflow-job	.github/workflows/ci.yml#deploy_hosted_dns_worker	migrate	Guardian-owned build artifact verification and release
