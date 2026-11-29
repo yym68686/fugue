@@ -1,4 +1,4 @@
-package api
+package nodeinstaller
 
 import (
 	"context"
@@ -69,7 +69,7 @@ repair_record_failure() { :; }
 }
 
 func TestPodUIDCapacityHonorsKubeletNamespaceAllocation(t *testing.T) {
-	script := podCapacityUIDPython() + `
+	script := PodCapacityUIDPython() + `
 assert uid_capacity(65536, 2**32 - 65536, 65536) == 65535
 assert uid_capacity(131072, 128 * 65536, 65536) == 128
 assert uid_capacity(131072, 2**32 - 131072, 131072) == 32767

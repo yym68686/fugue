@@ -1,4 +1,4 @@
-package api
+package nodeinstaller
 
 import _ "embed"
 

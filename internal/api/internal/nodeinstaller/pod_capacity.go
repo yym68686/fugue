@@ -1,4 +1,4 @@
-package api
+package nodeinstaller
 
 // The policy is an explicit host task, not a side effect of installing a new
 // updater. The resulting kubelet configuration survives code release failures.
@@ -40,7 +40,7 @@ reconcile_pod_capacity_task() {
   fi
   staged="$(mktemp)"
   if ! python3 - "${config}" "${staged}" "${mode}" <<'FUGUE_POD_CAPACITY_PY'
-` + podCapacityUIDPython() + `
+` + PodCapacityUIDPython() + `
 import pathlib, re, sys
 config, staged, mode = map(str, sys.argv[1:])
 text = pathlib.Path(config).read_text()
@@ -107,7 +107,8 @@ FUGUE_POD_CAPACITY_PY
 // Mirrors Kubernetes userns allocation validation. The usable UID range is a
 // physical resource, not an administrative Pod quota. Reserving the first ID
 // block leaves 65,535 slots on a default host, rather than an invalid int32 max.
-func podCapacityUIDPython() string {
+// PodCapacityUIDPython is shared by the updater and initial join installers.
+func PodCapacityUIDPython() string {
 	return `import json, os, pathlib, pwd, shutil, subprocess
 
 def uid_capacity(first, length, per_pod):
