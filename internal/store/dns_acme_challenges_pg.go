@@ -71,7 +71,7 @@ func (s *Store) pgUpsertDNSACMEChallenge(parent context.Context, challenge model
 		return model.DNSACMEChallenge{}, err
 	}
 	defer tx.Rollback()
-	if err = effect.admit(ctx, tx); err != nil {
+	if err = admitTLSIssuanceEffect(ctx, tx, effect); err != nil {
 		return model.DNSACMEChallenge{}, err
 	}
 	if effect != nil {
@@ -125,7 +125,7 @@ func (s *Store) pgDeleteDNSACMEChallenge(parent context.Context, id string, doma
 		return model.DNSACMEChallenge{}, err
 	}
 	defer tx.Rollback()
-	if err = effect.admit(ctx, tx); err != nil {
+	if err = admitTLSIssuanceEffect(ctx, tx, effect); err != nil {
 		return model.DNSACMEChallenge{}, err
 	}
 	if effect != nil {

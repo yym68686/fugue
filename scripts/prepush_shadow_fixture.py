@@ -76,8 +76,8 @@ OOM_TEST = (
 
 API_ASSEMBLY_RUNTIME = (
     "internal/api/platform_producer_runtime_observation.go",
-    '"producer runtime setup is busy"',
-    f'"producer runtime setup is busy ({SAMPLE_MARKER})"',
+    '"platform producer participant remains unclosed: %v"',
+    f'"platform producer participant remains unclosed ({SAMPLE_MARKER}): %v"',
 )
 
 CONTROLLER_ASSEMBLY_RUNTIME = (

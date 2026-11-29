@@ -37,7 +37,7 @@ func (s *Store) importAppDomainCertificate(parent context.Context, cert model.Ed
 		return model.EdgeTLSCertificate{}, err
 	}
 	defer tx.Rollback()
-	if err = effect.admit(ctx, tx); err != nil {
+	if err = admitTLSIssuanceEffect(ctx, tx, effect); err != nil {
 		return model.EdgeTLSCertificate{}, err
 	}
 	var owner string

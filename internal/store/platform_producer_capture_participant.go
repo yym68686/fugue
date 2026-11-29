@@ -13,13 +13,7 @@ import (
 
 const producerCaptureParticipantProtocol = "fugue.producer.capture-participant/v1"
 
-// ProducerCaptureParticipant names one process boot and its registered capture
-// scopes. It is not a runtime identity attestation or proof that a rollout has
-// enrolled every producer. There is no lease or automatic stale-member removal.
-type ProducerCaptureParticipant struct {
-	ID     string
-	Scopes []string
-}
+type ProducerCaptureParticipant = platformproducer.CaptureParticipant
 
 func validCaptureParticipantID(id string) bool {
 	return id != "" && len(id) <= 128 && strings.TrimSpace(id) == id && !strings.ContainsAny(id, "\x00\r\n\t ")

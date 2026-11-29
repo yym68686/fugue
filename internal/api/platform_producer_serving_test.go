@@ -104,7 +104,7 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 	}()
 	seedInventory := func() {
 		if gated && !signedGate {
-			server.producerCaptureAdmission = func(ctx context.Context, scope string, policy model.PlatformPublicationPrecondition) (func(context.Context) error, bool, error) {
+			server.testProducerCaptureAdmission = func(ctx context.Context, scope string, policy model.PlatformPublicationPrecondition) (func(context.Context) error, bool, error) {
 				if scope != platformproducer.Scope || policy.ArtifactID == "" || policy.ContentHash == "" || policy.ReleaseID == "" || policy.FencingToken < 1 {
 					t.Fatal("capture gate lost exact signed authority")
 				}
@@ -212,7 +212,7 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 		}
 	}
 	if gated {
-		if finish, held, err := server.admitPlatformProducerCapture(ctx, platformproducer.Scope, model.PlatformPublicationPrecondition{}); err == nil || held || finish != nil {
+		if server.producerCapture.Admission() != nil {
 			t.Fatal("uninstalled durable bridge admitted work")
 		}
 		canceled, cancel := context.WithCancel(ctx)
