@@ -22,6 +22,7 @@ import (
 	"fugue/internal/store/internal/appsshidentity"
 	"fugue/internal/store/internal/artifactcontent"
 	"fugue/internal/store/internal/artifacttrust"
+	"fugue/internal/store/internal/compilerdnsindex"
 	"fugue/internal/store/internal/qualityevidence"
 
 	k8svalidation "k8s.io/apimachinery/pkg/util/validation"
@@ -38,7 +39,7 @@ var (
 
 type Store struct {
 	qualityEvidence        qualityevidence.Pool
-	compilerDNSInputs      compilerDNSInputCache
+	compilerDNSInputs      compilerdnsindex.Cache
 	readMetrics            [2]storeReadCounters
 	platformArtifactReader artifactcontent.Reader
 

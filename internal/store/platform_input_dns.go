@@ -2,126 +2,37 @@ package store
 
 import (
 	"bytes"
-	"container/list"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
-	"sync"
 	"time"
-	"unicode/utf8"
 
 	"fugue/internal/platformconfig"
+	"fugue/internal/store/internal/compilerdnsindex"
 )
-
-const compilerDNSCacheBytes = 4 << 20
-const compilerDNSCacheEntries = 8
-const compilerDNSRangeLimit = 20000
 
 // CompilerDNSSelectionSummary permits rejecting an irrelevant, expired or
 // already newer selection without transferring its replay evidence. It conveys
 // no serving authority; the caller still validates each returned receipt.
-type CompilerDNSSelectionSummary struct {
-	NodeID, Hostname, Type    string
-	HasSelection, HasEvidence bool
-	HasRetainedEvidence       bool
-	EvidenceBytes             int
-	CapturedAt                time.Time
-}
+type CompilerDNSSelectionSummary = compilerdnsindex.Summary
+
 type CompilerInputDNSSelections struct {
 	IntentGeneration, PolicyGeneration string
 	DNSSelections                      []platformconfig.DNSSelectionObservation
 	Omitted                            []CompilerDNSSelectionSummary
 }
-type compilerDNSRange struct {
-	Summary        CompilerDNSSelectionSummary
-	Offset, Length int64
-}
-type compilerDNSInput struct {
-	Manifest         inputManifest
-	Intent, Policy   string
-	Hashes           [][sha256.Size]byte
-	StoredSizes      []int
-	Ranges           []compilerDNSRange
-	Bytes            int
-	SharedRecipes    [][]byte
-	SharedClosure    [32]byte
-	SeparatedWitness [32]byte
-}
-type compilerDNSInputCache struct {
-	mu      sync.Mutex
-	entries map[string]*list.Element
-	lru     list.List
-	bytes   int
-}
 
-func (c *compilerDNSInputCache) get(digest string) *compilerDNSInput {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if e := c.entries[digest]; e != nil {
-		c.lru.MoveToFront(e)
-		return e.Value.(*compilerDNSInput)
-	}
-	return nil
-}
-func (c *compilerDNSInputCache) put(v *compilerDNSInput) {
-	if v.Bytes > compilerDNSCacheBytes {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.entries == nil {
-		c.entries = map[string]*list.Element{}
-	}
-	if e := c.entries[v.Manifest.Digest]; e != nil {
-		old := e.Value.(*compilerDNSInput)
-		c.bytes -= old.Bytes
-		c.lru.Remove(e)
-		delete(c.entries, v.Manifest.Digest)
-	}
-	for len(c.entries) >= compilerDNSCacheEntries || c.bytes+v.Bytes > compilerDNSCacheBytes {
-		e := c.lru.Back()
-		old := e.Value.(*compilerDNSInput)
-		delete(c.entries, old.Manifest.Digest)
-		c.bytes -= old.Bytes
-		c.lru.Remove(e)
-	}
-	c.entries[v.Manifest.Digest] = c.lru.PushFront(v)
-	c.bytes += v.Bytes
-}
-func compilerDNSSelectionSummary(f platformconfig.DNSSelectionObservation) CompilerDNSSelectionSummary {
-	s := CompilerDNSSelectionSummary{NodeID: f.NodeID, Hostname: f.Hostname, Type: f.Type, HasSelection: f.PhysicalSelection != nil, HasEvidence: len(f.PhysicalEvidence) > 0}
-	s.HasRetainedEvidence = len(f.RetainedPhysicalEvidence) > 0
-	s.EvidenceBytes = len(f.PhysicalEvidence) + len(f.RetainedPhysicalEvidence)
-	if f.PhysicalSelection != nil {
-		s.CapturedAt = f.PhysicalSelection.CapturedAt
-	}
-	return s
-}
-func (w *inputChunkWriter) ObserveRuntimeSnapshotDNSSelection(offset, length int64, f platformconfig.DNSSelectionObservation) {
-	if w.dnsRangesOverflow {
-		return
-	}
-	if len(w.dnsRanges) >= compilerDNSRangeLimit || !utf8.ValidString(f.NodeID) || !utf8.ValidString(f.Hostname) || !utf8.ValidString(f.Type) {
-		w.dnsRanges = nil
-		w.dnsRangesOverflow = true
-		return
-	}
-	w.dnsRanges = append(w.dnsRanges, compilerDNSRange{Summary: compilerDNSSelectionSummary(f), Offset: offset, Length: length})
-}
 func (s *Store) rememberCompilerDNSInput(snapshot platformconfig.RuntimeSnapshot, m inputManifest, w *inputChunkWriter) {
-	if !utf8.ValidString(snapshot.IntentGeneration) || !utf8.ValidString(snapshot.PolicyGeneration) || w.dnsRangesOverflow || w.count != m.Count || w.size != m.Size || "sha256:"+hex.EncodeToString(w.hash.Sum(nil)) != m.Digest {
+	if w.count != m.Count || w.size != m.Size || "sha256:"+hex.EncodeToString(w.hash.Sum(nil)) != m.Digest {
 		return
 	}
-	entry := &compilerDNSInput{Manifest: m, Intent: snapshot.IntentGeneration, Policy: snapshot.PolicyGeneration,
-		Hashes: append([][sha256.Size]byte(nil), w.expected...), StoredSizes: append([]int(nil), w.storedSizes...), Ranges: append([]compilerDNSRange(nil), w.dnsRanges...)}
-	entry.Bytes = 512 + len(entry.Intent) + len(entry.Policy) + 32*len(entry.Hashes) + 8*len(entry.StoredSizes)
-	for _, r := range entry.Ranges {
-		entry.Bytes += 256 + len(r.Summary.NodeID) + len(r.Summary.Hostname) + len(r.Summary.Type)
-	}
-	s.compilerDNSInputs.put(entry)
+	s.compilerDNSInputs.Remember(compilerdnsindex.Input{
+		Manifest: m, Intent: snapshot.IntentGeneration, Policy: snapshot.PolicyGeneration,
+		Hashes: w.expected, StoredSizes: w.storedSizes,
+	}, w.Capture)
 }
 
 // GetPlatformCompilerInputDNSSelections verifies every current database chunk,
@@ -161,7 +72,7 @@ func (s *Store) GetPlatformCompilerInputDNSSelectionsContext(ctx context.Context
 				return CompilerInputDNSSelections{}, routeErr
 			}
 			if !archiveRouted {
-				if cached := s.compilerDNSInputs.get(digest); cached != nil && cached.Manifest.Format == m.Format && cached.Manifest.Size == m.Size && cached.Manifest.Count == m.Count && cached.Manifest.ChunkSize == m.ChunkSize {
+				if cached := s.compilerDNSInputs.Get(digest); cached != nil && cached.SameRepresentation(m) {
 					if m.Format == inputFormatSeparatedV4 {
 						out, e := readSeparatedDNSSelections(ctx, tx, m, cached, needed)
 						if e == nil {
@@ -206,7 +117,7 @@ func (s *Store) GetPlatformCompilerInputDNSSelectionsContext(ctx context.Context
 func selectCompilerDNSObservations(snapshot platformconfig.RuntimeSnapshot, needed func(CompilerDNSSelectionSummary) bool) CompilerInputDNSSelections {
 	out := CompilerInputDNSSelections{IntentGeneration: snapshot.IntentGeneration, PolicyGeneration: snapshot.PolicyGeneration}
 	for _, f := range snapshot.DNSSelections {
-		summary := compilerDNSSelectionSummary(f)
+		summary := compilerdnsindex.Summarize(f)
 		if needed == nil || needed(summary) {
 			out.DNSSelections = append(out.DNSSelections, f)
 		} else {
@@ -224,15 +135,17 @@ func compilerDNSSelectiveReadSQL(location string) (string, error) {
 	return `SELECT ordinal,chunk_hash,octet_length(data),sha256(data),CASE WHEN ordinal = ANY($2::int[]) THEN data ELSE NULL END FROM ` + table + ` WHERE content_hash=$1 ORDER BY ordinal`, nil
 }
 
-func readCompilerDNSSelections(ctx context.Context, db inputQueryer, m inputManifest, c *compilerDNSInput, needed func(CompilerDNSSelectionSummary) bool) (CompilerInputDNSSelections, error) {
-	if len(c.Hashes) != m.Count || m.Format == inputFormatCodecV2 && len(c.StoredSizes) != m.Count {
+func readCompilerDNSSelections(ctx context.Context, db inputQueryer, m inputManifest, c *compilerdnsindex.Entry, needed func(CompilerDNSSelectionSummary) bool) (CompilerInputDNSSelections, error) {
+	witness := c.ChunkWitness()
+	if witness.HashCount() != m.Count || m.Format == inputFormatCodecV2 && witness.StoredSizeCount() != m.Count {
 		return CompilerInputDNSSelections{}, ErrConflict
 	}
-	out := CompilerInputDNSSelections{IntentGeneration: c.Intent, PolicyGeneration: c.Policy}
+	intent, policy := c.Generations()
+	out := CompilerInputDNSSelections{IntentGeneration: intent, PolicyGeneration: policy}
 	selected := make([]bool, m.Count)
 	ordinals := []int32{}
-	ranges := []compilerDNSRange{}
-	for _, r := range c.Ranges {
+	ranges := []compilerdnsindex.Range{}
+	for r := range c.Ranges() {
 		if needed != nil && !needed(r.Summary) {
 			out.Omitted = append(out.Omitted, r.Summary)
 			continue
@@ -271,15 +184,19 @@ func readCompilerDNSSelections(ctx context.Context, db inputQueryer, m inputMani
 			want = int(m.Size - int64(count)*int64(m.ChunkSize))
 		}
 		storedWant := want
-		if m.Format == inputFormatCodecV2 && count < len(c.StoredSizes) {
-			storedWant = c.StoredSizes[count]
+		if m.Format == inputFormatCodecV2 && count < witness.StoredSizeCount() {
+			storedWant = witness.StoredSize(count)
 		}
-		if count >= m.Count || ordinal != count || size != storedWant || !bytes.Equal(actual, c.Hashes[count][:]) || declared != "sha256:"+hex.EncodeToString(c.Hashes[count][:]) {
+		if count >= m.Count || ordinal != count || size != storedWant {
+			return CompilerInputDNSSelections{}, fmt.Errorf("compiler DNS input chunk identity/size/hash differs: %w", ErrConflict)
+		}
+		expected := witness.Hash(count)
+		if !bytes.Equal(actual, expected[:]) || declared != "sha256:"+hex.EncodeToString(expected[:]) {
 			return CompilerInputDNSSelections{}, fmt.Errorf("compiler DNS input chunk identity/size/hash differs: %w", ErrConflict)
 		}
 		if selected[count] {
 			h := sha256.Sum256(raw)
-			if len(raw) != storedWant || h != c.Hashes[count] {
+			if len(raw) != storedWant || h != expected {
 				return CompilerInputDNSSelections{}, ErrConflict
 			}
 			raw, err = decodeInputChunk(m.Format, raw, want)
@@ -301,7 +218,7 @@ func readCompilerDNSSelections(ctx context.Context, db inputQueryer, m inputMani
 	return decodeCompilerDNSRanges(out, m, chunks, ranges)
 }
 
-func decodeCompilerDNSRanges(out CompilerInputDNSSelections, m inputManifest, chunks [][]byte, ranges []compilerDNSRange) (CompilerInputDNSSelections, error) {
+func decodeCompilerDNSRanges(out CompilerInputDNSSelections, m inputManifest, chunks [][]byte, ranges []compilerdnsindex.Range) (CompilerInputDNSSelections, error) {
 	// Decode only after *all* selected and unselected bytes have been verified.
 	for _, r := range ranges {
 		raw := make([]byte, 0, r.Length)
@@ -318,14 +235,10 @@ func decodeCompilerDNSRanges(out CompilerInputDNSSelections, m inputManifest, ch
 		var f platformconfig.DNSSelectionObservation
 		decoder := json.NewDecoder(bytes.NewReader(raw))
 		decoder.DisallowUnknownFields()
-		if decoder.Decode(&f) != nil || decoder.Decode(new(any)) != io.EOF || !sameCompilerDNSSelectionSummary(compilerDNSSelectionSummary(f), r.Summary) {
+		if decoder.Decode(&f) != nil || decoder.Decode(new(any)) != io.EOF || !compilerdnsindex.Summarize(f).SameSelection(r.Summary) {
 			return CompilerInputDNSSelections{}, ErrConflict
 		}
 		out.DNSSelections = append(out.DNSSelections, f)
 	}
 	return out, nil
-}
-
-func sameCompilerDNSSelectionSummary(a, b CompilerDNSSelectionSummary) bool {
-	return a.NodeID == b.NodeID && a.Hostname == b.Hostname && a.Type == b.Type && a.HasSelection == b.HasSelection && a.HasEvidence == b.HasEvidence && a.CapturedAt.Equal(b.CapturedAt)
 }

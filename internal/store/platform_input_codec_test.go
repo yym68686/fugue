@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"fugue/internal/platformconfig"
+	"fugue/internal/store/internal/compilerdnsindex"
 
 	"github.com/DATA-DOG/go-sqlmock"
 )
@@ -167,7 +168,7 @@ func TestCompilerInputCodecPostgresReadersAndRecheck(t *testing.T) {
 				}
 			default:
 				if read == "selective_cold" {
-					s.compilerDNSInputs = compilerDNSInputCache{}
+					s.compilerDNSInputs = compilerdnsindex.Cache{}
 				}
 				got, err := s.GetPlatformCompilerInputDNSSelections(digest, func(f CompilerDNSSelectionSummary) bool { return f.Hostname == "service-2.example.test" })
 				if err != nil {
@@ -178,7 +179,7 @@ func TestCompilerInputCodecPostgresReadersAndRecheck(t *testing.T) {
 				if !bytes.Equal(a, b) || len(got.Omitted) != 4 {
 					t.Fatal("selection changed")
 				}
-				if s.compilerDNSInputs.get(digest) == nil {
+				if s.compilerDNSInputs.Get(digest) == nil {
 					t.Fatal("verified compressed index not warmed")
 				}
 			}

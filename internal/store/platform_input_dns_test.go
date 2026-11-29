@@ -12,6 +12,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/store/internal/compilerdnsindex"
 )
 
 func compilerDNSFixture(t testing.TB) (platformconfig.RuntimeSnapshot, string) {
@@ -44,7 +45,7 @@ func TestCompilerDNSInputSelectiveMatchesFullAndOwnsResults(t *testing.T) {
 	}
 	for _, cold := range []bool{false, true} {
 		if cold {
-			state.compilerDNSInputs = compilerDNSInputCache{}
+			state.compilerDNSInputs = compilerdnsindex.Cache{}
 		}
 		for _, wanted := range []int{-1, 0, 2, 4, 99} {
 			selectFact := func(s CompilerDNSSelectionSummary) bool {
@@ -56,7 +57,7 @@ func TestCompilerDNSInputSelectiveMatchesFullAndOwnsResults(t *testing.T) {
 			}
 			var expected []platformconfig.DNSSelectionObservation
 			for _, f := range full.DNSSelections {
-				if selectFact(compilerDNSSelectionSummary(f)) {
+				if selectFact(compilerdnsindex.Summarize(f)) {
 					expected = append(expected, f)
 				}
 			}
@@ -72,12 +73,12 @@ func TestCompilerDNSInputSelectiveMatchesFullAndOwnsResults(t *testing.T) {
 			}
 		}
 	}
-	c := state.compilerDNSInputs.get(digest)
+	c := state.compilerDNSInputs.Get(digest)
 	if c == nil {
 		t.Fatal("verified input did not warm the index")
 	}
 	// Force proof that a warm read uses the index even for omitted observations.
-	if len(c.Ranges) != 5 || len(c.Hashes) < 5 {
+	if c.RangeCount() != 5 || c.ChunkWitness().HashCount() < 5 {
 		t.Fatal("index lacks ranges/chunk witnesses")
 	}
 	var wg sync.WaitGroup
@@ -102,11 +103,11 @@ func TestCompilerDNSInputRejectsCorruptUnselectedChunks(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { state.db.Exec(`DELETE FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest) })
-			c := state.compilerDNSInputs.get(digest)
+			c := state.compilerDNSInputs.Get(digest)
 			if c == nil {
 				t.Fatal("index missing")
 			}
-			last := c.Manifest.Count - 1
+			last := c.Manifest().Count - 1
 			sql := `UPDATE fugue_platform_input_hot_chunks SET data=set_byte(data,0,33) WHERE content_hash=$1 AND ordinal=$2`
 			switch mutation {
 			case "data_and_claim":
@@ -121,7 +122,7 @@ func TestCompilerDNSInputRejectsCorruptUnselectedChunks(t *testing.T) {
 				sql = `INSERT INTO fugue_platform_input_hot_chunks(content_hash,ordinal,chunk_hash,data) SELECT content_hash,99999,chunk_hash,data FROM fugue_platform_input_hot_chunks WHERE content_hash=$1 AND ordinal=$2`
 			case "manifest":
 				sql = `UPDATE fugue_platform_input_manifests SET size_bytes=size_bytes-1 WHERE content_hash=$1 AND chunk_count=$2`
-				last = c.Manifest.Count
+				last = c.Manifest().Count
 			}
 			if _, err := state.db.Exec(sql, digest, last); err != nil {
 				t.Fatal(err)
@@ -131,20 +132,6 @@ func TestCompilerDNSInputRejectsCorruptUnselectedChunks(t *testing.T) {
 				t.Fatal("corrupt unused input authorized partial result", err)
 			}
 		})
-	}
-}
-func TestCompilerDNSCacheBounds(t *testing.T) {
-	c := compilerDNSInputCache{}
-	for i := 0; i < 20; i++ {
-		c.put(&compilerDNSInput{Manifest: inputManifest{Digest: fmt.Sprint(i)}, Bytes: 700000})
-	}
-	if c.bytes > compilerDNSCacheBytes || len(c.entries) > compilerDNSCacheEntries || c.get("0") != nil || c.get("19") == nil {
-		t.Fatal("cache bounds or eviction failed")
-	}
-	before := len(c.entries)
-	c.put(&compilerDNSInput{Manifest: inputManifest{Digest: "large"}, Bytes: compilerDNSCacheBytes + 1})
-	if len(c.entries) != before {
-		t.Fatal("oversized index retained")
 	}
 }
 func TestCompilerDNSInputFileCompatibility(t *testing.T) {
@@ -175,21 +162,21 @@ func BenchmarkCompilerDNSInputRestore(b *testing.B) {
 	b.Cleanup(func() { state.db.Exec(`DELETE FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest) })
 	for _, mode := range []string{"full_snapshot", "no_new_evidence", "one_selection"} {
 		b.Run(mode, func(b *testing.B) {
-			c := state.compilerDNSInputs.get(digest)
+			c := state.compilerDNSInputs.Get(digest)
 			var bodyBytes int64
 			if mode == "full_snapshot" {
-				bodyBytes = c.Manifest.Size
+				bodyBytes = c.Manifest().Size
 			} else if mode == "one_selection" {
 				selected := map[int]bool{}
-				for _, r := range c.Ranges {
+				for r := range c.Ranges() {
 					if r.Summary.Hostname == "service-2.example.test" {
-						for i := int(r.Offset / int64(c.Manifest.ChunkSize)); i <= int((r.Offset+r.Length-1)/int64(c.Manifest.ChunkSize)); i++ {
+						for i := int(r.Offset / int64(c.Manifest().ChunkSize)); i <= int((r.Offset+r.Length-1)/int64(c.Manifest().ChunkSize)); i++ {
 							selected[i] = true
 						}
 					}
 				}
 				for i := range selected {
-					bodyBytes += min(int64(c.Manifest.ChunkSize), c.Manifest.Size-int64(i)*int64(c.Manifest.ChunkSize))
+					bodyBytes += min(int64(c.Manifest().ChunkSize), c.Manifest().Size-int64(i)*int64(c.Manifest().ChunkSize))
 				}
 			}
 			b.ReportAllocs()
@@ -232,7 +219,7 @@ func TestCompilerDNSInputInvalidUTF8KeepsCanonicalFallback(t *testing.T) {
 			if err := state.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
 				t.Fatal(err)
 			}
-			if state.compilerDNSInputs.get(digest) != nil {
+			if state.compilerDNSInputs.Get(digest) != nil {
 				t.Fatal("noncanonical original strings indexed")
 			}
 			full, err := state.GetPlatformCompilerInput(digest)
