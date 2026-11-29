@@ -115,6 +115,7 @@ func RepositoryPrefix(artifact model.BackupArtifact, backend model.DataBackend) 
 type Pages struct {
 	Metadata []byte
 	Pages    map[string][]byte
+	Listed   bool // This update advances an object listing rather than recording a retry.
 }
 
 // Store commits paged or legacy checkpoints, never both.
@@ -413,7 +414,9 @@ func (s *Service) advance(parent context.Context, g *namespaceGroup) (time.Time,
 		if err != nil || !dirty {
 			return Pages{}, err
 		}
-		return encodePages(cp)
+		pages, err = encodePages(cp)
+		pages.Listed = err == nil && cp.Error == ""
+		return pages, err
 	}, legacy)
 	return next, err
 }

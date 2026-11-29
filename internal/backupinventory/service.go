@@ -82,13 +82,13 @@ func (s inventoryStore) Artifacts() ([]model.BackupArtifact, error) {
 
 func (s inventoryStore) ReadPages(ctx context.Context, key [sha256.Size]byte) (inventoryscan.Pages, []byte, error) {
 	pages, raw, err := s.checkpoints.Read(ctx, key)
-	return inventoryscan.Pages(pages), raw, err
+	return inventoryscan.Pages{Metadata: pages.Metadata, Pages: pages.Pages}, raw, err
 }
 
 func (s inventoryStore) UpdatePages(ctx context.Context, key [sha256.Size]byte, update func(inventoryscan.Pages, []byte) (inventoryscan.Pages, error), legacy func([]byte) ([]byte, error)) (bool, error) {
 	return s.checkpoints.Update(ctx, key, func(pages store.ObservationPages, raw []byte) (store.ObservationPages, error) {
-		result, err := update(inventoryscan.Pages(pages), raw)
-		return store.ObservationPages(result), err
+		result, err := update(inventoryscan.Pages{Metadata: pages.Metadata, Pages: pages.Pages}, raw)
+		return store.ObservationPages{Metadata: result.Metadata, Pages: result.Pages}, err
 	}, legacy)
 }
 
