@@ -4959,7 +4959,7 @@ jobs:
           git fetch origin main
           # Other runtime intents may advance while this read-only run waits. The observer
           # matches each running revision and its verified rollback record twice instead.
-          git diff --exit-code HEAD origin/main -- "$release" internal/store/postgres.go internal/store/app_database_import_indexes.go scripts/observe_database_import_handoff.py scripts/verify_database_import_standby.py scripts/verify_observation_rollback_floor.py scripts/provision_database_import_worker.py scripts/provision_observation_worker_database.py scripts/verify_observation_writer_handoff.py .github/workflows/ci.yml
+          git diff --exit-code HEAD origin/main -- "$release" internal/store/postgres.go internal/store/app_database_import_indexes.go scripts/apply_database_import_handoff.py scripts/observe_database_import_handoff.py scripts/verify_database_import_standby.py scripts/verify_observation_rollback_floor.py scripts/provision_database_import_worker.py scripts/provision_observation_worker_database.py scripts/verify_observation_writer_handoff.py .github/workflows/ci.yml
           jq -er 'select(keys == ["schema", "schemaReplayFloor", "workerReleaseRun", "workerRevision"]
             and .schema == "fugue.database-import-handoff-observation/v1"
             and (.workerReleaseRun | test("^[1-9][0-9]{0,15}$"))
@@ -4979,10 +4979,10 @@ jobs:
           SCHEMA_REPLAY_FLOOR: ${{ steps.select_observation.outputs.schema_replay_floor }}
         run: |
           set -euo pipefail
-          python3 -B -m unittest scripts.test_observe_database_import_handoff scripts.test_verify_database_import_standby scripts.test_verify_observation_rollback_floor
-          python3 -B -m scripts.observe_database_import_handoff deploy/releases/database-import-worker/database.json \
+          python3 -B -m unittest scripts.test_observe_database_import_handoff scripts.test_apply_database_import_handoff scripts.test_verify_database_import_standby scripts.test_verify_observation_rollback_floor
+          python3 -B -m scripts.apply_database_import_handoff deploy/releases/database-import-worker/database.json \
             "$RUNNER_TEMP/database-import-observed-artifact/fugue-database-import-worker-artifact-receipt.json" \
-            "$WORKER_REVISION" "$SCHEMA_REPLAY_FLOOR" > "$RUNNER_TEMP/fugue-database-import-handoff-observation.json"
+            "$WORKER_REVISION" --observe-network "$SCHEMA_REPLAY_FLOOR" > "$RUNNER_TEMP/fugue-database-import-handoff-observation.json"
       - name: Retain the independent database import observation
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:

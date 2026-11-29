@@ -37,11 +37,25 @@ class ApplyDatabaseImportHandoffTest(unittest.TestCase):
         with self.assertRaisesRegex(ProvisionError, "no import-worker policy"):
             handoff.check_target_network(provision, PRIMARY, "worker-pod")
         self.assertEqual(2, provision.kube.call_count)
-        provision.kube.side_effect = [json.dumps({"items": [cluster]}), json.dumps({"items": [policy]}), ""]
-        self.assertEqual({"managedPostgresPolicies": 1, "workerReachabilityProbes": 1},
+        services = json.dumps({"items": [{"metadata": {"name": "stable"}, "spec": {
+            "selector": {"cnpg.io/cluster": "current"}, "clusterIP": "10.11.12.13",
+            "ports": [{"port": 5432, "protocol": "TCP"}],
+        }}]})
+        admitted = [json.dumps({"items": [cluster]}), json.dumps({"items": [policy]}), services]
+        provision.kube.side_effect = [*admitted, "numeric_uid\naccepting\naccepting"]
+        self.assertEqual({"managedPostgresPolicies": 1, "workerReachabilityProbes": 1,
+                          "networkProbe": {"service": "bound", "workerIdentity": "numeric_uid",
+                                           "dnsProbe": "accepting", "clusterIPProbe": "accepting"}},
                          handoff.check_target_network(provision, PRIMARY, "worker-pod"))
-        provision.kube.assert_called_with("exec", "worker-pod", "-c", "database-import-worker", "--", "pg_isready",
-                                         "-q", "-t", "4", "-h", "stable.fg-tenant.svc.cluster.local", "-p", "5432")
+        provision.kube.assert_called_with("exec", "worker-pod", "-c", "database-import-worker", "--", "/bin/sh",
+                                         "-c", handoff.PROBE_SCRIPT, "probe", "stable.fg-tenant.svc.cluster.local", "10.11.12.13")
+        provision.kube.side_effect = [*admitted, "numeric_uid\nno_response\naccepting"]
+        self.assertEqual({"service": "bound", "workerIdentity": "numeric_uid", "dnsProbe": "no_response",
+                          "clusterIPProbe": "accepting"},
+                         handoff.check_target_network(provision, PRIMARY, "worker-pod", observe_only=True)["networkProbe"])
+        provision.kube.side_effect = [*admitted, "numeric_uid\nno_response\naccepting"]
+        with self.assertRaisesRegex(ProvisionError, "reachability check failed"):
+            handoff.check_target_network(provision, PRIMARY, "worker-pod")
 
     @patch.object(handoff.time, "time", return_value=106)
     @patch.object(handoff, "read_active_boundary", return_value=ACTIVE)
