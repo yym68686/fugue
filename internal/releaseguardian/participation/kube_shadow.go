@@ -34,10 +34,10 @@ func (o *KubernetesObserver) ShadowWithDNS(ctx context.Context, topology product
 	if dns == nil || dns.origin != topology.Origin {
 		return KubernetesShadow{}, errors.New("participation DNS observer is not bound to the approved origin")
 	}
-	return o.shadowKubernetes(ctx, topology, node, dns, now)
+	return o.shadowKubernetes(ctx, topology, node, func() (*DNSObserver, error) { return dns, nil }, now)
 }
 
-func (o *KubernetesObserver) shadowKubernetes(ctx context.Context, topology productioncontrol.ParticipationPolicy, node string, dns *DNSObserver, now func() time.Time) (KubernetesShadow, error) {
+func (o *KubernetesObserver) shadowKubernetes(ctx context.Context, topology productioncontrol.ParticipationPolicy, node string, dnsForMember func() (*DNSObserver, error), now func() time.Time) (KubernetesShadow, error) {
 	if now == nil {
 		return KubernetesShadow{}, errors.New("no participation observation clock")
 	}
@@ -51,7 +51,15 @@ func (o *KubernetesObserver) shadowKubernetes(ctx context.Context, topology prod
 	}
 	needDNS := requiresDNSObservation(before.report)
 	var first model.EdgeParticipationObservation
-	if needDNS && dns != nil {
+	var dns *DNSObserver
+	if needDNS && dnsForMember != nil {
+		dns, err = dnsForMember()
+		if err != nil {
+			return KubernetesShadow{}, err
+		}
+		if dns == nil || dns.client == nil || dns.origin != topology.Origin {
+			return KubernetesShadow{}, errors.New("participation DNS observer is not bound to the approved origin")
+		}
 		first, err = dns.Observe(ctx, node)
 		if err != nil {
 			return KubernetesShadow{}, err

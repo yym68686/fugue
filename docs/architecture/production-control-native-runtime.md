@@ -261,6 +261,28 @@ fails closed. A matching result is a phase preview only; it is not an
 independent readback from the DNS provider and cannot authorize any write.
 Stabilization still does not prove Front/Worker or network recovery.
 
+`shadow-participation-sweep JOURNAL_CONFIG KUBECONFIG CONTEXT once|INTERVAL [PRIVATE_TOKEN_DIRECTORY]`
+runs the same native shadow for every member listed in the current approved
+topology. Run it locally or supervise it outside GitHub with a read-only
+journal login and the observation permissions above. Use `once` for one
+report or an interval from `1m` to `1h` for a JSON-lines stream. Sweeps
+never overlap in one process. Each member has a bounded read deadline and
+a failed read does not stop the remaining members.
+
+If using DNS and heartbeat observations, supply a private directory with
+short-lived, node-scoped tokens as `<node>.token` (owner-only regular files).
+The sweep reads the current token only when that node needs it. The
+separate issuer must refresh the files atomically before expiration. Without
+this directory, a Ready serving node reports that DNS and heartbeat evidence
+is required. An expired or unavailable configured token fails that member.
+
+Reports identify the topology revision and approval and include exact
+owned annotation deltas for manual comparison, with missing annotation keys
+representing absence. A failed member makes the report `partial`. A namespace
+or topology change invalidates all results from the sweep. A `waiting`
+member still lacks required evidence, and no sweep is execution evidence
+or a substitute for production shadow parity and a verified rollback.
+
 The API serves this projection at
 `GET /v1/edge/nodes/{edge_id}/participation-observation`. Leave it disabled
 unless a dedicated seed is provisioned as

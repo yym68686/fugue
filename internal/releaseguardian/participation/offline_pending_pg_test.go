@@ -226,7 +226,6 @@ func TestPendingOfflineHoldReadsReopenedPostgresJournal(t *testing.T) {
 	}); err != nil || !created {
 		t.Fatal(err)
 	}
-	beforeUnclaimed := nodeReads.Load()
 	readerCfg := cfg.Copy()
 	readerCfg.RuntimeParams["default_transaction_read_only"] = "on"
 	readerDB := stdlib.OpenDB(*readerCfg)
@@ -239,6 +238,18 @@ func TestPendingOfflineHoldReadsReopenedPostgresJournal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sweep, err := SweepKubernetes(ctx, reopened, "fixture", restConfig, nil, time.Now)
+	if err != nil || sweep.Status != "complete" || sweep.ExecutionEvidence || sweep.Topology == nil ||
+		*sweep.Topology != topology.Version || sweep.TopologyApproval != topology.ApprovalDigest || len(sweep.Members) != 1 ||
+		sweep.Members[0].Shadow == nil || sweep.Members[0].Shadow.Preview == nil ||
+		sweep.Members[0].Shadow.Preview.Action != ParticipationHold || writes.Load() != 0 {
+		t.Fatalf("read-only sweep did not use the signed topology and preserve provider state: %+v, %v", sweep, err)
+	}
+	resource, err := reopened.ReadResource(ctx, scope)
+	if err != nil || resource.LastVerified != predecessor || resource.Pending != "" {
+		t.Fatalf("read-only sweep changed the journal's verified head: %+v, %v", resource, err)
+	}
+	beforeUnclaimed := nodeReads.Load()
 	if _, err := ObservePendingOfflineHold(ctx, reopened, restConfig, "fixture", hold); err == nil || nodeReads.Load() != beforeUnclaimed {
 		t.Fatal("unclaimed intent read provider state")
 	}

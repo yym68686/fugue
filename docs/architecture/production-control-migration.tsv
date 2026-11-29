@@ -160,6 +160,7 @@ release-file	deploy/releases/database-import-worker/database.json	migrate	native
 release-file	deploy/releases/database-import-worker/handoff-observation.json	migrate	bind schema compatibility and exact worker artifact to durable handoff evidence
 release-file	deploy/releases/database-import-worker/intent.json	migrate	import the verified standby release and rollback into Guardian
 release-file	deploy/releases/database-import-worker/resources.json	migrate	native release catalog keyed by stable worker identity
+release-file	deploy/releases/database-import-worker/writer-handoff.json	migrate	journal intent for the isolated queue writer and exact active and rollback compatibility
 release-file	deploy/releases/edge-client-de/intent.json	migrate	import live authority and predecessor; archive the Git intent history
 release-file	deploy/releases/edge-client-de/resources.json	migrate	native release catalog or runtime topology, resolved by stable identity
 release-file	deploy/releases/edge-client-dns-de-a/intent.json	migrate	import live authority and predecessor; archive the Git intent history
@@ -388,6 +389,7 @@ release-lane	schema	migrate	native digest-bound release keyed by stable resource
 release-lane	ssh-control	migrate	native digest-bound release keyed by stable resource identity
 release-lane	telemetry	migrate	native digest-bound release keyed by stable resource identity
 script	scripts/activate_agent_edge_policy.py	migrate	native platform policy and reconciliation
+script	scripts/apply_database_import_handoff.py	migrate	native import writer transfer using PostgreSQL admission and independently observed executor compatibility
 script	scripts/apply_fugue_traffic_safety.sh	migrate	native platform policy and reconciliation
 script	scripts/artifact_content_storage.py	migrate	native data and storage maintenance
 script	scripts/audit_dns_selector_retirement.py	migrate	native observation and evidence; assess any retained write side effects
@@ -566,6 +568,7 @@ workflow-job	.github/workflows/ci.yml#cnpg_candidate_artifact	migrate	build-only
 workflow-job	.github/workflows/ci.yml#compiler_input_storage	migrate	native data and storage maintenance
 workflow-job	.github/workflows/ci.yml#component-build	migrate	build-only evidence with no production authority
 workflow-job	.github/workflows/ci.yml#database_import_handoff_observation	migrate	move privileged reads and rollback evidence out of the production runner
+workflow-job	.github/workflows/ci.yml#database_import_writer_handoff	migrate	execute the independently approved import ownership transfer through Fugue
 workflow-job	.github/workflows/ci.yml#deploy_api	migrate	native digest-bound release
 workflow-job	.github/workflows/ci.yml#deploy_controller	migrate	native digest-bound release
 workflow-job	.github/workflows/ci.yml#deploy_database_import_worker	migrate	native database import worker provisioning and digest-bound release
