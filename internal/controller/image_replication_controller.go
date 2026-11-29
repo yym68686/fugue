@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/controller/internal/imagecacheprune"
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/store"
@@ -442,7 +443,7 @@ func (s *Service) loadImageReplicationEligibility() (imageReplicationEligibility
 	}
 	if nodes, err := s.Store.ListImageCacheNodeInventories(model.ImageCacheNodeInventoryFilter{}); err == nil {
 		for _, node := range nodes {
-			if !controllerImageCacheNodePressure(node) {
+			if !imagecacheprune.NodePressure(node) {
 				continue
 			}
 			for _, key := range imageReplicationTargetKeys(node.NodeID, node.RuntimeID, node.ClusterNodeName) {

@@ -388,7 +388,7 @@ func TestLocalPVInventoryAPIRecomputesEligibility(t *testing.T) {
 		t.Fatalf("expected unsafe LocalPV inventory, got %+v", response.Inventories)
 	}
 
-	if _, err := stateStore.UpsertLocalPVInventory(model.LocalPVInventory{
+	if _, err := stateStore.LocalPVInventoryReporter().Report(model.LocalPVInventory{
 		NodeID:          "machine-stale",
 		ClusterNodeName: "worker-stale",
 		VGName:          "fugue-vg",
@@ -396,7 +396,7 @@ func TestLocalPVInventoryAPIRecomputesEligibility(t *testing.T) {
 		LoopDevice:      "/dev/loop9",
 		LoopBackingFile: "/var/lib/fugue/lvm-localpv/fugue-vg.img",
 		ObservedAt:      time.Now().UTC().Add(-2 * localpvsafety.DefaultInventoryTTL),
-	}); err != nil {
+	}, model.NodeUpdater{}, nil, nil); err != nil {
 		t.Fatalf("upsert stale LocalPV inventory: %v", err)
 	}
 	staleList := performFormRequest(t, server, http.MethodGet, "/v1/admin/localpv/inventory?cluster_node_name=worker-stale", adminSecret, nil)
@@ -646,76 +646,6 @@ func TestImageCachePrunePlanProtectsAliasesSharingDigestAPI(t *testing.T) {
 	}
 	if len(candidates[1].MatchedWorkloadRefs) != 1 {
 		t.Fatalf("expected inherited workload evidence, got %+v", candidates[1])
-	}
-}
-
-func TestEvaluateLocalPVDecommissionSafetyGates(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name string
-		in   model.LocalPVInventory
-		safe bool
-	}{
-		{
-			name: "empty vg is eligible",
-			in: model.LocalPVInventory{
-				ImagePath:       "/var/lib/fugue/lvm-localpv/fugue-vg.img",
-				ImageSizeBytes:  1024,
-				LoopDevice:      "/dev/loop9",
-				LoopBackingFile: "/var/lib/fugue/lvm-localpv/fugue-vg.img",
-			},
-			safe: true,
-		},
-		{
-			name: "active lv refused",
-			in: model.LocalPVInventory{
-				ImagePath:       "/var/lib/fugue/lvm-localpv/fugue-vg.img",
-				ImageSizeBytes:  1024,
-				LoopDevice:      "/dev/loop9",
-				LoopBackingFile: "/var/lib/fugue/lvm-localpv/fugue-vg.img",
-				LVCount:         1,
-				ActiveLVCount:   1,
-			},
-		},
-		{
-			name: "missing loop refused",
-			in: model.LocalPVInventory{
-				ImagePath:      "/var/lib/fugue/lvm-localpv/fugue-vg.img",
-				ImageSizeBytes: 1024,
-			},
-		},
-		{
-			name: "path mismatch refused",
-			in: model.LocalPVInventory{
-				ImagePath:       "/var/lib/fugue/lvm-localpv/fugue-vg.img",
-				ImageSizeBytes:  1024,
-				LoopDevice:      "/dev/loop9",
-				LoopBackingFile: "/tmp/other.img",
-			},
-		},
-		{
-			name: "bound pv refused",
-			in: model.LocalPVInventory{
-				ImagePath:       "/var/lib/fugue/lvm-localpv/fugue-vg.img",
-				ImageSizeBytes:  1024,
-				LoopDevice:      "/dev/loop9",
-				LoopBackingFile: "/var/lib/fugue/lvm-localpv/fugue-vg.img",
-				BoundPVCount:    1,
-			},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			safe, reasons := evaluateLocalPVDecommissionSafety(tt.in)
-			if safe != tt.safe {
-				t.Fatalf("safe=%t want %t reasons=%v", safe, tt.safe, reasons)
-			}
-			if !tt.safe && len(reasons) == 0 {
-				t.Fatal("expected unsafe reasons")
-			}
-		})
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/config"
+	"fugue/internal/controller/internal/imagecacheprune"
 	"fugue/internal/model"
 	"fugue/internal/store"
 )
@@ -289,44 +290,6 @@ func TestScheduleOrphanImageCachePruneDeleteKeepsUnsafeManifestOutOfBlobOnlyTask
 	}
 }
 
-func TestControllerImageCacheAutomaticDeleteRequiresPositiveRemovalEvidence(t *testing.T) {
-	t.Parallel()
-
-	for _, reason := range []string{"missing_control_plane_image", "lost_image"} {
-		plan := model.ImageCachePrunePlan{Candidates: []model.ImageCachePruneCandidate{{Reason: reason}}}
-		if unsafe := controllerImageCacheAutomaticDeleteUnsafeReason(plan); unsafe == "" {
-			t.Fatalf("reason %q unexpectedly authorized automatic deletion", reason)
-		}
-	}
-	for _, reason := range []string{"deleted_image_generation", "stale_replica", "excess_replica"} {
-		plan := model.ImageCachePrunePlan{Candidates: []model.ImageCachePruneCandidate{{Reason: reason}}}
-		if unsafe := controllerImageCacheAutomaticDeleteUnsafeReason(plan); unsafe != "" {
-			t.Fatalf("explicit removal reason %q was rejected as %q", reason, unsafe)
-		}
-	}
-	mixed := controllerImageCacheAutomaticDeleteCandidates([]model.ImageCachePruneCandidate{
-		{Reason: "missing_control_plane_image", Target: "unsafe"},
-		{Reason: "deleted_image_generation", Target: "safe"},
-	})
-	if len(mixed) != 1 || mixed[0].Target != "safe" {
-		t.Fatalf("automatic delete filter did not preserve only the authorized target: %+v", mixed)
-	}
-}
-
-func TestControllerImageCacheNodePressureUsesAvailableCapacity(t *testing.T) {
-	t.Parallel()
-
-	node := model.ImageCacheNodeInventory{
-		FilesystemTotalBytes:  1_000,
-		FilesystemFreeBytes:   100,
-		FilesystemUsedPercent: 70,
-		Status:                "reported",
-	}
-	if !controllerImageCacheNodePressure(node) {
-		t.Fatal("expected 90% unavailable capacity to be treated as node pressure")
-	}
-}
-
 func TestScheduleOrphanImageCachePrunePrioritizesPressureAndDoesNotLetPendingStallGlobal(t *testing.T) {
 	t.Parallel()
 
@@ -522,7 +485,7 @@ func TestControllerImageCachePrunePlanProtectsAliasesSharingLiveDigest(t *testin
 	if digestAlias == nil || digestAlias.SkipReason != "shared_digest_protected_alias" || len(digestAlias.MatchedWorkloadRefs) != 1 {
 		t.Fatalf("expected digest alias to inherit live workload protection, got %+v", digestAlias)
 	}
-	if targets := controllerImageCachePruneTargets(plan.Candidates, 10); len(targets) != 0 {
+	if targets := imagecacheprune.Targets(plan.Candidates, 10); len(targets) != 0 {
 		t.Fatalf("protected digest group produced prune targets: %+v", targets)
 	}
 }
@@ -753,45 +716,6 @@ func TestControllerImageCachePruneDoesNotHaltAfterPreExecutionRefusal(t *testing
 	}
 	if len(failed) != 0 {
 		t.Fatalf("pre-execution refusal permanently halted automation: %+v", failed)
-	}
-}
-
-func TestControllerImageCachePruneRecoveryRequiresNodeEvidence(t *testing.T) {
-	now := time.Now().UTC()
-	old := now.Add(-time.Hour)
-	recent := now.Add(-time.Minute)
-	updater := model.NodeUpdater{ID: "updater-current"}
-	node := model.ImageCacheNodeInventory{NodeID: "machine-1", ClusterNodeName: "worker-1", ReportedByNodeUpdaterID: updater.ID, ObservedAt: now}
-	failure := model.NodeUpdateTask{ID: "failed", NodeUpdaterID: "updater-previous", ClusterNodeName: node.ClusterNodeName, CompletedAt: &old}
-	for _, tc := range []struct {
-		name   string
-		mutate func(*model.ImageCacheNodeInventory, *[]model.NodeUpdateTask)
-		want   string
-	}{
-		{name: "reenrolled node recovers with fresh evidence"},
-		{name: "old reporter cannot authorize recovery", mutate: func(n *model.ImageCacheNodeInventory, _ *[]model.NodeUpdateTask) {
-			n.ReportedByNodeUpdaterID = "updater-previous"
-		}, want: "awaiting_post_failure_inventory"},
-		{name: "inventory at failure is insufficient", mutate: func(n *model.ImageCacheNodeInventory, _ *[]model.NodeUpdateTask) { n.ObservedAt = old }, want: "awaiting_post_failure_inventory"},
-		{name: "future observation is insufficient", mutate: func(n *model.ImageCacheNodeInventory, _ *[]model.NodeUpdateTask) { n.ObservedAt = now.Add(time.Minute) }, want: "awaiting_post_failure_inventory"},
-		{name: "inventory error is insufficient", mutate: func(n *model.ImageCacheNodeInventory, _ *[]model.NodeUpdateTask) { n.LastError = "incomplete scan" }, want: "awaiting_post_failure_inventory"},
-		{name: "latest completion wins over creation order", mutate: func(_ *model.ImageCacheNodeInventory, fs *[]model.NodeUpdateTask) {
-			f := failure
-			f.ID = "new-failure"
-			f.CompletedAt = &recent
-			*fs = append(*fs, f)
-		}, want: "failure_cooldown"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			n, failures := node, []model.NodeUpdateTask{failure}
-			if tc.mutate != nil {
-				tc.mutate(&n, &failures)
-			}
-			_, reason := controllerImageCachePruneRecoveryBlock(n, updater, failures, now)
-			if reason != tc.want {
-				t.Fatalf("recovery reason=%q, want %q", reason, tc.want)
-			}
-		})
 	}
 }
 
