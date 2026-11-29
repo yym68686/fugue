@@ -1,74 +1,38 @@
 package api
 
 import (
-	"encoding/json"
 	"net/http"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
-	"fugue/internal/model"
+	"fugue/internal/api/internal/runtimepreview"
 	"fugue/internal/platformconfig"
-	"fugue/internal/platformproducer"
 )
 
-func TestRuntimeSummaryPreservesAdmissionAndConfigurationWhileBoundingExport(t *testing.T) {
-	now := time.Now().UTC()
-	raw := json.RawMessage(`{"captured":"` + strings.Repeat("x", 4<<20) + `"}`)
-	facts := []platformconfig.DNSSelectionObservation{}
-	for i := 0; i < 36; i++ {
-		facts = append(facts, platformconfig.DNSSelectionObservation{NodeID: "dns-a", Hostname: "app.example.test", Type: "A", ObservedAt: now, PhysicalEvidence: raw, PhysicalSelection: &model.DNSPhysicalSelection{}, Candidates: []platformconfig.DNSSelectionCandidate{{EdgeGroupID: "group-a"}}})
-	}
-	original := platformIntentProjectionResponse{PreviewMode: "runtime_summary", BusinessSnapshotRevision: "revision-a", BusinessSnapshotAt: now, CapturedAt: now, MigrationReady: false, Intent: platformconfig.PlatformIntent{Generation: "intent-a", Scope: "global"}, Policy: platformconfig.PolicySnapshot{Generation: "policy-a", Scope: "global"}, Issues: []platformProjectionIssue{{Code: "preserved-issue"}}, OmittedRuntimeFields: []string{"selected_edge_group", "decision_id", "exclusion_evidence"}, RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &now, DNSSelections: facts, Facts: map[string]any{platformproducer.OfflineRecoveryFact: map[string]any{"captured_at": now, "observations": []any{map[string]any{"edge_id": "edge-a", "admitted": false}}}, "release_readiness": map[string]any{"state": "unavailable"}}}}
-	original.OmittedRuntimeFields = append(make([]string, 0, 10), original.OmittedRuntimeFields...)
-	wantDigest, err := platformconfig.RuntimeSnapshotDigest(original.RuntimeSnapshot)
-	if err != nil {
-		t.Fatal(err)
+func TestRuntimeSummaryPreservesResponseMetadata(t *testing.T) {
+	now := time.Date(2026, 9, 5, 12, 0, 0, 0, time.UTC)
+	original := platformIntentProjectionResponse{
+		PreviewMode: "runtime_summary", BusinessSnapshotRevision: "revision-a", BusinessSnapshotAt: now, CapturedAt: now,
+		MigrationReady: true, Intent: platformconfig.PlatformIntent{Generation: "intent-a", Scope: "global"},
+		Policy: platformconfig.PolicySnapshot{Generation: "policy-a", Scope: "global"}, Issues: []platformProjectionIssue{{Code: "preserved-issue"}},
+		OmittedRuntimeFields: append(make([]string, 0, 10), "selected_edge_group", "decision_id", "exclusion_evidence"),
 	}
 	result := original
 	if err := summarizeRuntimePreview(&result); err != nil {
 		t.Fatal(err)
 	}
-	summary := result.RuntimeSummary
-	if summary == nil || summary.Schema != runtimePreviewSummarySchema || summary.FullSnapshotDigest != wantDigest || summary.OmittedPhysicalEvidenceCount != 36 || summary.OmittedPhysicalEvidenceBytes != 36*int64(len(raw)) || summary.OmittedPhysicalEvidenceBytes < 128<<20 {
-		t.Fatal("incorrect omission accounting", summary)
+	if result.RuntimeSummary == nil || result.MigrationReady || result.PreviewMode != original.PreviewMode ||
+		!reflect.DeepEqual(original.Intent, result.Intent) || !reflect.DeepEqual(original.Policy, result.Policy) ||
+		!reflect.DeepEqual(original.Issues, result.Issues) || original.BusinessSnapshotRevision != result.BusinessSnapshotRevision ||
+		original.BusinessSnapshotAt != result.BusinessSnapshotAt || original.CapturedAt != result.CapturedAt {
+		t.Fatal("summary changed response configuration or revision")
 	}
-	encoded, err := json.Marshal(result)
-	if err != nil || len(encoded) > 32<<10 {
-		t.Fatal("raw evidence expanded summary response", len(encoded), err)
-	}
-	if !reflect.DeepEqual(original.Intent, result.Intent) || !reflect.DeepEqual(original.Policy, result.Policy) || !reflect.DeepEqual(original.Issues, result.Issues) || !reflect.DeepEqual(original.RuntimeSnapshot.Facts, result.RuntimeSnapshot.Facts) || original.BusinessSnapshotRevision != result.BusinessSnapshotRevision || original.CapturedAt != result.CapturedAt || result.MigrationReady {
-		t.Fatal("summary changed configuration or authorization facts")
-	}
-	for i := range facts {
-		if len(facts[i].PhysicalEvidence) != len(raw) || result.RuntimeSnapshot.DNSSelections[i].PhysicalEvidence != nil {
-			t.Fatal("response mutation reached shared evidence")
-		}
-		restored := result.RuntimeSnapshot.DNSSelections[i]
-		restored.PhysicalEvidence = raw
-		if !reflect.DeepEqual(restored, facts[i]) {
-			t.Fatal("summary changed a selection, candidate or observation time")
-		}
-	}
-	if len(original.OmittedRuntimeFields) != 3 || len(result.OmittedRuntimeFields) != 4 || result.OmittedRuntimeFields[3] != runtimePreviewOmittedPhysicalEvidence {
+	result.OmittedRuntimeFields[0] = "replacement"
+	if len(original.OmittedRuntimeFields) != 3 || original.OmittedRuntimeFields[0] != "selected_edge_group" ||
+		len(result.OmittedRuntimeFields) != 4 || result.OmittedRuntimeFields[3] != runtimepreview.OmittedPhysicalEvidence {
 		t.Fatal("omission list not detached")
-	}
-	// Re-encoding the original capture still contains complete replay evidence.
-	digest, err := platformconfig.RuntimeSnapshotDigest(original.RuntimeSnapshot)
-	if err != nil || digest != wantDigest {
-		t.Fatal("summary rewrote immutable capture", err)
-	}
-}
-
-func TestRuntimeSummaryInvalidEvidenceCannotBecomeValidByOmission(t *testing.T) {
-	result := platformIntentProjectionResponse{RuntimeSnapshot: platformconfig.RuntimeSnapshot{DNSSelections: []platformconfig.DNSSelectionObservation{{PhysicalEvidence: json.RawMessage(`{"broken":`)}}}}
-	original := result
-	if err := summarizeRuntimePreview(&result); err == nil {
-		t.Fatal("invalid replay evidence hidden")
-	}
-	if !reflect.DeepEqual(result, original) {
-		t.Fatal("failed digest partially mutated response")
 	}
 }
 

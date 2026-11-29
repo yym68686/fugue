@@ -2,21 +2,21 @@ package artifactcontent
 
 import "sync"
 
-// Hints associate Store-local aliases with candidate wire digests. The
+// hints associate reader-local aliases with candidate wire digests. The
 // current database body must still confirm an alias on every read.
-type Hints struct {
+type hints struct {
 	mu     sync.Mutex
 	digest map[string][32]byte
 }
 
-func (h *Hints) Lookup(alias string) ([32]byte, bool) {
+func (h *hints) lookup(alias string) ([32]byte, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	digest, exists := h.digest[alias]
 	return digest, exists
 }
 
-func (h *Hints) Remember(alias string, body Body) {
+func (h *hints) remember(alias string, body Body) {
 	if !body.Present() {
 		return
 	}

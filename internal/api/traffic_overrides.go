@@ -67,11 +67,11 @@ func (s *Server) handleDNSTrafficOverrideFeed(w http.ResponseWriter, r *http.Req
 		return
 	}
 	requestedGroup := strings.TrimSpace(r.URL.Query().Get("edge_group_id"))
-	if authContext.Scoped {
+	if authContext.IsScoped() {
 		if requestedGroup == "" {
-			requestedGroup = authContext.EdgeGroupID
+			requestedGroup = authContext.GroupID()
 		}
-		if !strings.EqualFold(requestedGroup, authContext.EdgeGroupID) {
+		if !strings.EqualFold(requestedGroup, authContext.GroupID()) {
 			httpx.WriteError(w, http.StatusForbidden, "edge token cannot access another edge_group_id")
 			return
 		}

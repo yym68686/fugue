@@ -3,53 +3,26 @@ package store
 import (
 	"context"
 	"database/sql"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/qualityrollup/contract"
+	"fugue/internal/testpostgres"
 )
 
 func TestEdgeQualityPercentilesPostgresMatchGroupedReference(t *testing.T) {
-	databaseURL := strings.TrimSpace(os.Getenv("FUGUE_TEST_DATABASE_URL"))
-	if databaseURL == "" {
-		t.Skip("set FUGUE_TEST_DATABASE_URL to run edge-quality percentile Postgres integration test")
-	}
-	if !strings.Contains(databaseURL, "fugue-pgtest") && !strings.Contains(databaseURL, "fugue_test") {
-		t.Fatalf("refusing non-disposable Postgres integration target %q", databaseURL)
-	}
-	schemaName := model.NewID("edge_quality_percentile")
-	quotedSchema := quotePostgresIntegrationIdentifier(t, schemaName)
-	schemaURL := postgresIntegrationURLWithSearchPath(t, databaseURL, schemaName)
-	baseDB, err := sql.Open("pgx", databaseURL)
-	if err != nil {
-		t.Fatalf("open disposable Postgres database: %v", err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	dsn := testpostgres.Database(t, "edge-quality-percentile")
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	if _, err := baseDB.ExecContext(ctx, "CREATE SCHEMA "+quotedSchema); err != nil {
-		_ = baseDB.Close()
-		t.Fatalf("create disposable Postgres schema: %v", err)
-	}
-	t.Cleanup(func() {
-		_, _ = baseDB.ExecContext(context.Background(), "DROP SCHEMA IF EXISTS "+quotedSchema+" CASCADE")
-		_ = baseDB.Close()
-	})
-	schemaDB, err := sql.Open("pgx", schemaURL)
+	schemaDB, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open disposable Postgres schema: %v", err)
 	}
 	t.Cleanup(func() { _ = schemaDB.Close() })
-	for _, table := range []string{
-		"CREATE TABLE IF NOT EXISTS fugue_edge_performance_samples",
-		"CREATE TABLE IF NOT EXISTS fugue_edge_quality_rollups",
-		"CREATE TABLE IF NOT EXISTS fugue_edge_quality_rollup_watermarks",
-	} {
-		execPostgresSchemaStatementContaining(t, ctx, schemaDB, table)
-	}
-	stateStore := &Store{databaseURL: schemaURL, db: schemaDB, dbReady: true}
+	stateStore := &Store{databaseURL: dsn, db: schemaDB, dbReady: true}
 	now := time.Date(2026, 9, 5, 12, 0, 0, 0, time.UTC)
 	for index, ttfb := range []int64{100, 300, 200} {
 		if _, err := schemaDB.ExecContext(ctx, `
@@ -74,6 +47,12 @@ INSERT INTO fugue_edge_performance_samples (
 		t.Fatalf("begin Postgres build: %v", err)
 	}
 	defer session.Rollback()
+	if err := session.Commit(nil, nil, map[string]time.Time{"5m": now}); err == nil {
+		t.Fatal("unfenced session committed a watermark")
+	}
+	if owned, err := session.AcquireWriter(EdgeQualityRollupAPIWriter); !owned || err != nil {
+		t.Fatalf("acquire API writer: owned=%t err=%v", owned, err)
+	}
 	var chunkLengths []int
 	if err := session.ForEachSampleChunk(now.Add(-10*time.Minute), now, 2, func(samples []model.EdgePerformanceSample) error {
 		chunkLengths = append(chunkLengths, len(samples))
@@ -84,18 +63,18 @@ INSERT INTO fugue_edge_performance_samples (
 	if !reflect.DeepEqual(chunkLengths, []int{2, 2}) {
 		t.Fatalf("Postgres sample cursor chunks = %v, want [2 2]", chunkLengths)
 	}
-	session.SetPercentileWindows([]EdgeQualityPercentileWindow{{ID: 0, Window: "5m", StartedAt: now.Add(-5 * time.Minute), EndedAt: now}})
+	session.SetPercentileWindows([]contract.EdgeQualityPercentileWindow{{ID: 0, Window: "5m", StartedAt: now.Add(-5 * time.Minute), EndedAt: now}})
 	got, err := session.Percentiles()
 	if err != nil {
 		t.Fatalf("calculate Postgres percentiles: %v", err)
 	}
 	bucketKey := "0\x00" + strings.Join([]string{"service.example.test", "", "", "", "global", "global", "edge-group-a", ""}, "\x00")
-	want := EdgeQualityPercentiles{P10: 100, P50: 200, P95: 300, P99: 300}
-	if got := got[bucketKey][EdgeQualityPercentileTTFB]; got != want {
+	want := contract.EdgeQualityPercentiles{P10: 100, P50: 200, P95: 300, P99: 300}
+	if got := got[bucketKey][contract.EdgeQualityPercentileTTFB]; got != want {
 		t.Fatalf("Postgres weighted percentiles differ from reference: want=%+v got=%+v", want, got)
 	}
 	dimensionBucket := "0\x00" + strings.Join([]string{"mixed.example.test", "static_cacheable", "GET", "/assets/*", "region", "us:ca", "edge-group-b", ""}, "\x00")
-	if got := got[dimensionBucket][EdgeQualityPercentileTTFB]; got != (EdgeQualityPercentiles{P10: 444, P50: 444, P95: 444, P99: 444}) {
+	if got := got[dimensionBucket][contract.EdgeQualityPercentileTTFB]; got != (contract.EdgeQualityPercentiles{P10: 444, P50: 444, P95: 444, P99: 444}) {
 		t.Fatalf("Postgres dimension expansion changed rollup key or percentile: %+v", got)
 	}
 
@@ -113,21 +92,24 @@ INSERT INTO fugue_edge_performance_samples (
 	if err := session.Commit([]model.EdgeQualityRollup{oldRollup}, nil, map[string]time.Time{"5m": now}); err != nil {
 		t.Fatalf("seed Postgres rollup LKG: %v", err)
 	}
+	if _, err := schemaDB.ExecContext(ctx, `ALTER TABLE fugue_edge_quality_rollup_watermarks ADD CHECK (window_ended_at <= '2026-09-05T12:00:00Z')`); err != nil {
+		t.Fatalf("install test constraint for future watermarks: %v", err)
+	}
 
 	failed, err := stateStore.BeginEdgeQualityRollupBuild(ctx)
 	if err != nil {
 		t.Fatalf("begin failing Postgres build: %v", err)
 	}
 	defer failed.Rollback()
+	if owned, err := failed.AcquireWriter(EdgeQualityRollupAPIWriter); !owned || err != nil {
+		t.Fatalf("acquire failing API writer: owned=%t err=%v", owned, err)
+	}
 	fallbackWatermarks, err := failed.Watermarks()
 	if err != nil {
 		t.Fatalf("read Postgres fallback watermarks: %v", err)
 	}
 	if !fallbackWatermarks["5m"].Equal(now) {
 		t.Fatalf("Postgres watermark did not fall back to rollup LKG: %+v", fallbackWatermarks)
-	}
-	if _, err := failed.writeTx.ExecContext(ctx, `DROP TABLE fugue_edge_quality_rollup_watermarks`); err != nil {
-		t.Fatalf("stage failing schema change: %v", err)
 	}
 	newRollup := oldRollup
 	newRollup.Score = 999
@@ -142,19 +124,6 @@ INSERT INTO fugue_edge_performance_samples (
 	if len(rollups) != 1 || rollups[0].Score != 1 {
 		t.Fatalf("failed Postgres build changed rollup LKG: %+v", rollups)
 	}
-}
-
-func execPostgresSchemaStatementContaining(t *testing.T, ctx context.Context, db *sql.DB, marker string) {
-	t.Helper()
-	for _, statement := range postgresSchemaStatements {
-		if strings.Contains(statement, marker) {
-			if _, err := db.ExecContext(ctx, statement); err != nil {
-				t.Fatalf("execute schema statement %q: %v", marker, err)
-			}
-			return
-		}
-	}
-	t.Fatalf("schema statement %q not found", marker)
 }
 
 func TestPostgresSchemaSeedsWatermarksFromExistingRollupLKG(t *testing.T) {

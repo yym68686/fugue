@@ -37,6 +37,33 @@ snapshot. Controller supplies lease changes and loop entry and exit; metrics
 and the migration ledger read the same synchronized state. The independent
 test covers the transition back to standby and retention of the last start.
 
+The API-private node installer package owns the updater script, embedded K3s
+upgrade and LocalPV helpers, and their host execution tests. API supplies the
+public origin and the shared discovery and resource-policy libraries. The
+template and moved executable inputs retain their original bytes, and API
+tests cover delivery and integration with the join installer.
+
+The API-private node diagnosis package owns bounded host evidence collection
+and interpretation. API authorizes each read, selects the Kubernetes janitor
+and supplies the execution port. Independent tests exercise the same host
+scripts and parsers. The API-private runtime preview package owns compaction
+of exported evidence. Its tests pin the bounded representation, the replay
+digest and the rejection of malformed evidence. API tests retain the public
+response shape and authorization contract.
+
+The database image migration domain owns the SQL cutover observation window
+and first recovery evidence. Controller verifies the stable Service identity,
+provides a bounded read-only SQL probe, and writes evidence for the already
+claimed operation. Stopping the sampler cancels and joins any in-flight
+baseline before the one settlement record is written.
+
+The API-private edge credential package owns authorization, group scope and
+fixed-label counters. API supplies HTTP credentials and translates storage
+errors. The Store-private credential query returns only the bound edge ID and
+group. The scoped identity can be read by its consumers only after the
+credential resolves. Tests cover scope restrictions and fail-closed lookup,
+with PostgreSQL-backed HTTP coverage for edge and DNS requests.
+
 The API-private network witness observer owns slot limits, route rotation,
 probe execution and validation against exact route proof. The Store-private
 edge network repository owns sample and witness ingestion, passive queries and
@@ -52,6 +79,51 @@ legacy plan with compiled weights, sticky partitions and an actual proxy
 response. The comparison has no indirect dependency on Store or release
 commands. Pure tests cover fallback to the stable release when the candidate
 cannot serve.
+
+The Store-private edge quality repository owns performance sample access,
+rollup snapshots, and the writer lock and watermark transaction. A generic
+checkpoint write cannot change the rollup owner. A rollup session cannot
+commit aggregates, retention, or watermarks without acquiring the writer
+fence in that transaction. Only observation rollups, progress, and retention
+are exposed to the worker, which connects under its restricted database role.
+The builder depends on the rollup transaction contract. Retention admission
+for API sampling stays in the original read-committed transaction. PostgreSQL
+tests cover denied writes, weighted percentiles, and rollback when a
+watermark write fails.
+
+On November 29, 2026 a local PostgreSQL 14.18 rehearsal ran the Worker
+rebuilt from deployed source `fc5cfcf50`, then the scoped candidate `ec81e2e68`,
+then the prior binary again. The committed five-minute watermarks advanced
+from 18:55 to 19:00 to 19:05 UTC. Disabling the Worker login returned readiness
+503 and liveness 200 while the separate application reader and its application
+row remained available and unchanged. The prior binary became ready 0.373
+seconds after the outage was detected and committed the next window under the
+same writer fence. This rehearsal has a disposable database and scope limited
+to the rollup task. Production canary, retention and rollback evidence are
+tracked separately.
+
+The Store-private application release repository owns release, workload-binding
+and traffic-policy SQL. Completed deploys, recovery and retirement pass their
+existing transaction into the repository, preserving their lock and commit
+boundaries. Stable deploy settlement and storage normalization run in the
+repository. API and Controller release commands depend on the release values
+and storage outcome contracts. Promotion and abort serialize on the app row.
+They read current release and traffic state before committing release changes
+and routing weights together. An old abort cannot withdraw a different canary
+or mark the current stable release failed. Ordinary traffic edits preserve
+metadata for unchanged intent, and automatic deploy events retain their event
+time.
+Route compilation reads minimal release evidence from the original
+repeatable-read snapshot. Interactive release gates select and interpret
+request facts in the release domain. API supplies the query transport.
+PostgreSQL fixtures verify the projections and the lifecycle fences. A source
+test excludes direct table access from other runtime modules.
+
+The Controller-private release Secret module owns protection and restoration
+of retained workload inputs. Its workload reader stays tenant scoped and its
+Kubernetes port exposes only the reads and creates used in reconciliation.
+The module checks the immutable release binding and the fresh workload before
+creating a missing Secret. Controller still coordinates the prune pass.
 
 The Store-private artifact content package owns immutable PostgreSQL content,
 reference admission, bounded deduplication and its durable cursor, and the
@@ -311,11 +383,42 @@ The existing rule passed all samples with P95 45.052s for
 [Store assembly](https://github.com/yym68686/fugue/actions/runs/46295272446)
 and 23.382s for
 [artifact content](https://github.com/yym68686/fugue/actions/runs/46295272201).
-All 20 candidate samples in each case timed out during affected tests. The
-production priority and API warmup remain active. The next replay keeps the
-same selection and overlaps the dependency build and affected tests.
+All 20 candidate samples in each case timed out during affected tests.
+The parallel schedule on the same source still timed out in all 20 candidate
+samples for [Store assembly](https://github.com/yym68686/fugue/actions/runs/46299781081)
+and all 20 for [artifact content](https://github.com/yym68686/fugue/actions/runs/46299781022).
+All profiles agreed, with zero legacy omissions and a passing uncached oracle
+across 171 packages. The legacy P95 was 40.711s for Store and 23.088s for
+artifact content. The production priority and API warmup remain active.
+
+The next build-first comparison at `3dbe92574` used 20 distinct edits and
+separate warm caches for each case on four-core Linux amd64 runners with
+Go 1.25.7 and `GOFLAGS=-p=2`. The disagreement count and legacy omissions
+were both zero across native, Linux amd64, and Linux arm64 selection. The
+uncached full oracle passed across 178 packages for both cases. All 20
+candidate [artifact content](https://github.com/yym68686/fugue/actions/runs/46304364648)
+samples passed with P95 50.373s (legacy 19.803s). All 20 candidate
+[Store assembly](https://github.com/yym68686/fugue/actions/runs/46304368651)
+samples timed out during affected checks (legacy P95 44.280s). This
+comparison establishes the time budget for the artifact-content case.
+Store assembly keeps the existing production schedule.
+
+Running affected tests first at `963e2556b` caused all 20 candidate samples
+in each case to reach the 55s execution timeout. Artifact content exhausted
+its remaining budget in compilation. Store assembly exhausted it earlier in
+affected tests, and two of its 20 legacy samples also timed out. Both cases
+had zero legacy omissions, agreed across all three target profiles, and
+passed the uncached oracle across 178 test packages. The hosted runs retain
+the individual timings for [artifact content](https://github.com/yym68686/fugue/actions/runs/46306384471)
+and [Store assembly](https://github.com/yym68686/fugue/actions/runs/46306388367).
 
 ## Production isolation decision
+
+Observation Worker deployment checks the exact worker registration, database
+and retention inputs, deployment action, and the shared workflow gates before
+each provisioning call and rollout. An unrelated deployment job or registry
+entry can change while the worker builds. Changes to shared gates, prepush,
+or the worker's own declaration still stop the old run before mutation.
 
 The declarative registry already defines separate API, Controller, and SSH
 Control artifacts. That is evidence of independent packaging, not of Gate B:
@@ -340,7 +443,13 @@ their database fences still enabled and ownership still assigned to the
 worker. The observation matched the live and rollback images. It did not
 execute a rollback or cover the Gate D dependency-timeout window.
 The [worker recovery run](https://github.com/yym68686/fugue/actions/runs/46139533580)
-retains this evidence. The database import worker received the fenced queue
+retains this evidence. The observation image builds against the observation
+storage repository and Store contracts. Native, Linux amd64, and Linux
+arm64 dependency checks confirm that the control-plane Store implementation
+is outside the worker's build graph. Separate-role PostgreSQL tests cover
+the rollup writer, sample-retention owner, and signed heartbeat suffix.
+
+The database import worker received the fenced queue
 at `e9a116432` and kept the writer role and its Pod UID during the API
 executor retirement at `86b8de81a`. The same worker polled at 18:50:08 UTC
 on November 29, 2026, three seconds after both replaced API Pods passed
