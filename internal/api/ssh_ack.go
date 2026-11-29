@@ -52,7 +52,7 @@ func (server *Server) handleAcknowledgeEdgeSSHRoutes(writer http.ResponseWriter,
 		httpx.WriteError(writer, http.StatusBadRequest, "a persisted, timestamped instance acknowledgement is required")
 		return
 	}
-	if !authentication.Scoped || authentication.EdgeID != input.EdgeID || authentication.EdgeGroupID != input.EdgeGroupID {
+	if !authentication.IsScoped() || authentication.EdgeID() != input.EdgeID || authentication.GroupID() != input.EdgeGroupID {
 		httpx.WriteError(writer, http.StatusForbidden, "acknowledgement requires the exact node-scoped token")
 		return
 	}

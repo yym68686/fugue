@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/api/internal/edgeidentity"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
 	"fugue/internal/store"
@@ -150,7 +151,7 @@ func (s *Server) handleGetEdgeNodeDesiredState(w http.ResponseWriter, r *http.Re
 	}
 	edgeID := strings.TrimSpace(r.PathValue("edge_id"))
 	edgeGroupID := ""
-	if err := authContext.constrain(&edgeID, &edgeGroupID); err != nil {
+	if err := authContext.Constrain(&edgeID, &edgeGroupID); err != nil {
 		httpx.WriteError(w, http.StatusForbidden, err.Error())
 		return
 	}
@@ -507,11 +508,11 @@ func (s *Server) handleEdgeHeartbeat(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := authContext.constrain(&req.EdgeID, &req.EdgeGroupID); err != nil {
+	if err := authContext.Constrain(&req.EdgeID, &req.EdgeGroupID); err != nil {
 		httpx.WriteError(w, http.StatusForbidden, err.Error())
 		return
 	}
-	if authContext.Scoped && !strings.EqualFold(strings.TrimSpace(req.EdgeID), authContext.EdgeID) {
+	if authContext.IsScoped() && !strings.EqualFold(strings.TrimSpace(req.EdgeID), authContext.EdgeID()) {
 		httpx.WriteError(w, http.StatusForbidden, "edge token cannot access another edge_id")
 		return
 	}
@@ -522,7 +523,7 @@ func (s *Server) handleEdgeHeartbeat(w http.ResponseWriter, r *http.Request) {
 	}
 	req = s.enrichEdgeHeartbeatFromClusterNode(r.Context(), req)
 	controlNode, _, err := s.store.GetEdgeNode(req.EdgeID)
-	if errors.Is(err, store.ErrNotFound) && !authContext.Scoped {
+	if errors.Is(err, store.ErrNotFound) && !authContext.IsScoped() {
 		controlNode, _, err = s.store.UpdateEdgeHeartbeat(model.EdgeNode{
 			ID: req.EdgeID, EdgeGroupID: req.EdgeGroupID, WorkloadMode: req.WorkloadMode,
 			Region: req.Region, Country: req.Country, PublicHostname: req.PublicHostname,
@@ -1149,57 +1150,22 @@ func (s *Server) discoverClusterNodeEndpoint(ctx context.Context, nodeName strin
 	return discoveredClusterNodeEndpoint{}
 }
 
-type edgeAuthContext struct {
-	EdgeID      string
-	EdgeGroupID string
-	Scoped      bool
-}
-
-func (ctx edgeAuthContext) constrain(edgeID *string, edgeGroupID *string) error {
-	if !ctx.Scoped {
-		return nil
-	}
-	if strings.TrimSpace(*edgeID) == "" {
-		*edgeID = ctx.EdgeID
-	}
-	if strings.TrimSpace(*edgeGroupID) == "" {
-		*edgeGroupID = ctx.EdgeGroupID
-	}
-	if !strings.EqualFold(strings.TrimSpace(*edgeGroupID), ctx.EdgeGroupID) {
-		return errors.New("edge token cannot access another edge_group_id")
-	}
-	return nil
-}
+type edgeAuthContext = edgeidentity.Scope
 
 func (s *Server) authorizeEdgeRequest(w http.ResponseWriter, r *http.Request) (edgeAuthContext, bool) {
-	token := edgeTokenFromRequest(r)
-	if token == "" {
-		s.recordEdgeAuthMethod("denied")
-		httpx.WriteError(w, http.StatusForbidden, "forbidden")
+	var lookup func(string) (edgeID, groupID string, found bool, err error)
+	if s.store != nil {
+		lookup = s.store.LookupEdgeNodeCredential
+	}
+	scope, authenticated, err := s.edgeIdentity.Authenticate(edgeTokenFromRequest(r), s.testLegacyEdgeToken, lookup)
+	if err != nil {
+		s.writeStoreError(w, err)
 		return edgeAuthContext{}, false
 	}
-	if s.store != nil {
-		node, err := s.store.AuthenticateEdgeNode(token)
-		if err == nil {
-			s.recordEdgeAuthMethod("scoped")
-			return edgeAuthContext{
-				EdgeID:      node.ID,
-				EdgeGroupID: node.EdgeGroupID,
-				Scoped:      true,
-			}, true
-		}
-		if err != nil && !errors.Is(err, store.ErrNotFound) && !errors.Is(err, store.ErrInvalidInput) {
-			s.writeStoreError(w, err)
-			return edgeAuthContext{}, false
-		}
+	if !authenticated {
+		httpx.WriteError(w, http.StatusForbidden, "forbidden")
 	}
-	if strings.TrimSpace(s.testLegacyEdgeToken) != "" && subtleConstantCompare(token, s.testLegacyEdgeToken) {
-		s.recordEdgeAuthMethod("legacy")
-		return edgeAuthContext{}, true
-	}
-	s.recordEdgeAuthMethod("denied")
-	httpx.WriteError(w, http.StatusForbidden, "forbidden")
-	return edgeAuthContext{}, false
+	return scope, authenticated
 }
 
 func edgeTokenFromRequest(r *http.Request) string {
