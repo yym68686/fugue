@@ -3,6 +3,8 @@ package releaseguardian
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"math"
@@ -128,17 +130,27 @@ func (v VerifiedRegistryRehomeBaseline) successorIntentPayload(bundle ExecutionB
 }
 
 type RegistryRehomeSuccessorRollback struct {
-	Anchor   RegistryRehomeRollbackAnchor            `json:"anchor"`
-	Target   declarativerelease.TargetIdentity       `json:"target"`
-	Artifact declarativerelease.RegistryVerification `json:"artifact"`
-	Manifest []byte                                  `json:"-"`
+	Anchor              RegistryRehomeRollbackAnchor            `json:"anchor"`
+	LastVerifiedVersion productioncontrol.Version               `json:"lastVerifiedVersion"`
+	Target              declarativerelease.TargetIdentity       `json:"target"`
+	Artifact            declarativerelease.RegistryVerification `json:"artifact"`
+	Manifest            []byte                                  `json:"-"`
 }
 
-// ReadSuccessorRollback resolves a recorded release's rollback from the signed
-// settlement and independent registry. An open claim must belong to this
-// intent. Read access keeps recovery material inspectable after approval
-// expiry. Provider writes require a separate authority check.
-func (v VerifiedRegistryRehomeBaseline) ReadSuccessorRollback(ctx context.Context, journal *productioncontrol.Journal, intentDigest string,
+// ReadRegistryRehomeSuccessorRollback resolves a release's rollback from the
+// signed settlement and independent registry. A completed execution retains
+// access to its rollback even after the verified head advances. The returned
+// version describes an observation and confers no provider write authority.
+func ReadRegistryRehomeSuccessorRollback(ctx context.Context, journal *productioncontrol.Journal, scope productioncontrol.Scope,
+	observer ed25519.PublicKey, recoveryRaw []byte, bundlePin, intentDigest string, registry *IndependentRegistry) (RegistryRehomeSuccessorRollback, error) {
+	verified, err := loadAppliedRegistryRehomeBaseline(ctx, journal, scope, observer, recoveryRaw, bundlePin)
+	if err != nil {
+		return RegistryRehomeSuccessorRollback{}, err
+	}
+	return verified.readSuccessorRollback(ctx, journal, intentDigest, registry)
+}
+
+func (v VerifiedRegistryRehomeBaseline) readSuccessorRollback(ctx context.Context, journal *productioncontrol.Journal, intentDigest string,
 	registry *IndependentRegistry) (RegistryRehomeSuccessorRollback, error) {
 	var none RegistryRehomeSuccessorRollback
 	if journal == nil || !digestPattern.MatchString(intentDigest) {
@@ -167,18 +179,31 @@ func (v VerifiedRegistryRehomeBaseline) ReadSuccessorRollback(ctx context.Contex
 		return none, err
 	}
 	check := func() error {
-		if v.state.Pending != "" {
-			if v.state.Pending != intentDigest {
-				return productioncontrol.ErrResourceBusy
-			}
-			claim, result, err := journal.ReadExecution(ctx, scope, intentDigest)
-			if err != nil || result != nil || claim.Fence != v.state.LastFence {
-				return errors.Join(productioncontrol.ErrStaleFence, err)
-			}
+		claim, result, err := journal.ReadExecution(ctx, scope, intentDigest)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
 		}
 		state, err := journal.ReadResource(ctx, scope)
 		if err != nil || state != v.state {
 			return errors.Join(productioncontrol.ErrStaleFence, err)
+		}
+		if result != nil && claim.Fence <= state.LastFence && state.Pending != intentDigest {
+			return nil
+		}
+		if state.LastVerified != anchor.Version {
+			return productioncontrol.ErrStaleFence
+		}
+		switch state.Pending {
+		case "":
+			if claim.Fence != 0 {
+				return productioncontrol.ErrStaleFence
+			}
+		case intentDigest:
+			if result != nil || claim.Fence != state.LastFence {
+				return productioncontrol.ErrStaleFence
+			}
+		default:
+			return productioncontrol.ErrResourceBusy
 		}
 		return nil
 	}
@@ -192,6 +217,6 @@ func (v VerifiedRegistryRehomeBaseline) ReadSuccessorRollback(ctx context.Contex
 	if err := check(); err != nil {
 		return none, err
 	}
-	return RegistryRehomeSuccessorRollback{Anchor: anchor, Target: v.Baseline.Current.Target, Artifact: image,
+	return RegistryRehomeSuccessorRollback{Anchor: anchor, LastVerifiedVersion: v.state.LastVerified, Target: v.Baseline.Current.Target, Artifact: image,
 		Manifest: append([]byte(nil), bundle.LKG...)}, nil
 }

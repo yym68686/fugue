@@ -36,6 +36,20 @@ import (
 	"k8s.io/utils/ptr"
 )
 
+type registryRehomeSuccessorTestEvidence struct {
+	publicationTestEvidence
+	claim  productioncontrol.Claim
+	intent productioncontrol.Intent
+	result productioncontrol.ExecutionResult
+}
+
+func (e registryRehomeSuccessorTestEvidence) VerifyTerminal(_ context.Context, c productioncontrol.Claim, i productioncontrol.Intent, r productioncontrol.ExecutionResult) error {
+	if c != e.claim || i != e.intent || r != e.result {
+		return errors.New("successor settlement differs from the isolated fixture")
+	}
+	return nil
+}
+
 func registryRehomeTestProvider(t *testing.T, ctx context.Context, client kubernetes.Interface, config *rest.Config, namespace string) productioncontrol.ParticipationKubernetesBinding {
 	t.Helper()
 	ns, err := client.CoreV1().Namespaces().Get(ctx, namespace, metav1.GetOptions{})
@@ -1003,15 +1017,18 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 			if _, _, err := readNativeReleaseIntent(ctx, readerLedger.ReadIntent, scope.ClusterID, record.Digest); err == nil {
 				t.Fatal("legacy publisher accepted the new rollback contract")
 			}
-			checkRollback := func(v VerifiedRegistryRehomeBaseline) {
+			readRollback := func(intent string) (RegistryRehomeSuccessorRollback, error) {
+				return ReadRegistryRehomeSuccessorRollback(ctx, readerLedger, scope, observer, bundle, bundleReport.BundleDigest, intent, registry)
+			}
+			checkRollback := func(lastVerified productioncontrol.Version) {
 				t.Helper()
-				rollback, err := v.ReadSuccessorRollback(ctx, readerLedger, record.Digest, registry)
-				if err != nil || rollback.Anchor != v.RollbackAnchor() || rollback.Target != proposed.Current.Target ||
+				rollback, err := readRollback(record.Digest)
+				if err != nil || rollback.Anchor != loaded.RollbackAnchor() || rollback.LastVerifiedVersion != lastVerified || rollback.Target != proposed.Current.Target ||
 					rollback.Artifact.Image != proposed.Current.Target.ImageRef || !bytes.Equal(rollback.Manifest, prepared.LKG) {
 					t.Fatalf("independent bootstrap failed to recover release rollback: %v", err)
 				}
 			}
-			checkRollback(loaded)
+			checkRollback(proposed.Version())
 			var tampered registryRehomeReleaseIntent
 			if err := decodeStrict(submission.Payload, &tampered); err != nil {
 				t.Fatal(err)
@@ -1030,8 +1047,14 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := loaded.ReadSuccessorRollback(ctx, readerLedger, otherRecord.Digest, registry); err == nil {
+			if _, err := readRollback(otherRecord.Digest); err == nil {
 				t.Fatal("accepted a different applied proof")
+			}
+			unclaimedIntent := submission.Intent
+			unclaimedIntent.RequestID = "fixture-unclaimed"
+			unclaimed, err := ledger.RecordIntent(ctx, "fixture-owner", unclaimedIntent, submission.Payload)
+			if err != nil {
+				t.Fatal(err)
 			}
 			approval, err := productioncontrol.SignApproval(submission.Intent, "fixture-owner", key, time.Now(), time.Minute)
 			if err != nil {
@@ -1045,21 +1068,44 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 			// an observation spanning publication of a new claim.
 			var reserveErr error
 			var created bool
+			var successorClaim productioncontrol.Claim
 			changeHead := func() {
-				_, created, reserveErr = execution.ReserveExecution(ctx, "fixture-successor", record.Digest, approvalRecord.Digest)
+				successorClaim, created, reserveErr = execution.ReserveExecution(ctx, "fixture-successor", record.Digest, approvalRecord.Digest)
 			}
 			duringRegistryRead.Store(&changeHead)
-			if _, err := loaded.ReadSuccessorRollback(ctx, readerLedger, record.Digest, registry); !errors.Is(err, productioncontrol.ErrStaleFence) ||
+			if _, err := readRollback(record.Digest); !errors.Is(err, productioncontrol.ErrStaleFence) ||
 				reserveErr != nil || !created {
 				t.Fatalf("accepted rollback across a head change: %v (claim: %v %v)", err, created, reserveErr)
+			}
+			if _, err := readRollback(unclaimed.Digest); !errors.Is(err, productioncontrol.ErrResourceBusy) {
+				t.Fatalf("unclaimed intent used another intent's pending fence: %v", err)
 			}
 			pending, err := LoadVerifiedRegistryRehomeBaseline(ctx, readerLedger, scope, observer, bundle, bundleReport.BundleDigest)
 			if err != nil {
 				t.Fatal(err)
 			}
-			checkRollback(pending)
+			checkRollback(proposed.Version())
 			if _, err := pending.DraftSuccessor(ctx, readerLedger, "fixture-next", prepared.Files); err == nil {
 				t.Fatal("drafted another release with a pending claim")
+			}
+			next := productioncontrol.Version{Generation: submission.Intent.Generation + 1, Digest: submission.Intent.TargetDigest}
+			result := productioncontrol.ExecutionResult{Outcome: productioncontrol.Applied, Verified: next,
+				EvidenceDigest: digest([]byte("isolated successor release result"))}
+			settlement, err := productioncontrol.NewExecutionJournal(ledger, registryRehomeSuccessorTestEvidence{
+				claim: successorClaim, intent: submission.Intent, result: result,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if settled, err := settlement.CompleteExecution(ctx, "fixture-successor-observer", successorClaim, result); err != nil || !settled {
+				t.Fatalf("could not settle isolated successor: %v", err)
+			}
+			checkRollback(next)
+			if _, err := readRollback(unclaimed.Digest); !errors.Is(err, productioncontrol.ErrStaleFence) {
+				t.Fatalf("unclaimed intent resolved a superseded rollback: %v", err)
+			}
+			if _, err := LoadVerifiedRegistryRehomeBaseline(ctx, readerLedger, scope, observer, bundle, bundleReport.BundleDigest); err == nil {
+				t.Fatal("historical rollback replaced the current verification baseline")
 			}
 		})
 		return

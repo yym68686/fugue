@@ -133,6 +133,18 @@ func verifyRegistryRehomeAppliedReadback(ctx context.Context, client kubernetes.
 // head is an error; callers must not fall back to a Git/legacy monitor version.
 func LoadVerifiedRegistryRehomeBaseline(ctx context.Context, journal *productioncontrol.Journal, scope productioncontrol.Scope,
 	observer ed25519.PublicKey, recoveryRaw []byte, independentlyPinnedBundle string) (VerifiedRegistryRehomeBaseline, error) {
+	verified, err := loadAppliedRegistryRehomeBaseline(ctx, journal, scope, observer, recoveryRaw, independentlyPinnedBundle)
+	if err != nil {
+		return VerifiedRegistryRehomeBaseline{}, err
+	}
+	if verified.state.LastVerified != verified.Baseline.Version() {
+		return VerifiedRegistryRehomeBaseline{}, errors.New("registry rehome baseline is not the current verified journal version")
+	}
+	return verified, nil
+}
+
+func loadAppliedRegistryRehomeBaseline(ctx context.Context, journal *productioncontrol.Journal, scope productioncontrol.Scope,
+	observer ed25519.PublicKey, recoveryRaw []byte, independentlyPinnedBundle string) (VerifiedRegistryRehomeBaseline, error) {
 	var none VerifiedRegistryRehomeBaseline
 	reader, err := productioncontrol.NewRegistryRehomeAdmissionReader(journal, scope, observer)
 	if err != nil {
@@ -147,8 +159,8 @@ func LoadVerifiedRegistryRehomeBaseline(ctx context.Context, journal *production
 		return none, errors.Join(errors.New("registry rehome recovery bundle belongs to another scope"), err)
 	}
 	before, err := journal.ReadResource(ctx, scope)
-	if err != nil || before.LastVerified != baseline.Version() {
-		return none, errors.Join(errors.New("registry rehome baseline is not the current verified journal version"), err)
+	if err != nil {
+		return none, err
 	}
 	closure, result, err := reader.ReadApplied(ctx, baseline.IntentDigest)
 	if err != nil || result.Verified != baseline.Version() || closure.BundleDigest != baseline.RecoveryBundle {

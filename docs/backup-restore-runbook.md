@@ -402,10 +402,11 @@ fugue-release-bootstrap read-registry-rehome-successor-rollback "$READ_ONLY_JOUR
 ```
 
 This runs with SELECT-only access and uses the pinned bundle and independent
-registry without contacting the Fugue API, Kubernetes, or GitHub. During a
-claim it checks that the journal still names the exact successor intent. The
-output reports the rollback identity and verified image. Applying that image
-requires the Guardian's fenced execution path.
+registry without contacting the Fugue API, Kubernetes, or GitHub. It checks
+the exact open claim if the successor is pending. A completed successor can
+still read its sealed rollback after the verified journal version advances.
+The output reports `lastVerifiedVersion` separately from the rollback anchor
+and image. Applying that image requires the Guardian's fenced execution path.
 
 Do not grant the `registry_rehome_applied` append privilege in production
 until the normal Guardian publisher, runner and rollback path can consume

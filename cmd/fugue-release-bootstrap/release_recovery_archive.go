@@ -220,17 +220,17 @@ func readVerifiedRegistryRehomeBaseline(ctx context.Context, args []string, out 
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	verified, err := releaseguardian.LoadVerifiedRegistryRehomeBaseline(ctx, j,
-		productioncontrol.Scope{ClusterID: cluster, ResourceID: config.ResourceID}, config.Observer, bundle, args[3])
-	if err != nil {
-		return err
-	}
+	scope := productioncontrol.Scope{ClusterID: cluster, ResourceID: config.ResourceID}
 	if successor {
-		rollback, err := verified.ReadSuccessorRollback(ctx, j, args[4], registry)
+		rollback, err := releaseguardian.ReadRegistryRehomeSuccessorRollback(ctx, j, scope, config.Observer, bundle, args[3], args[4], registry)
 		if err != nil {
 			return err
 		}
 		return json.NewEncoder(out).Encode(rollback)
+	}
+	verified, err := releaseguardian.LoadVerifiedRegistryRehomeBaseline(ctx, j, scope, config.Observer, bundle, args[3])
+	if err != nil {
+		return err
 	}
 	return json.NewEncoder(out).Encode(struct {
 		Baseline releaseguardian.RegistryRehomeBaseline `json:"verifiedBaseline"`
