@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/backupworker"
 	"fugue/internal/kubelease"
 	"fugue/internal/model"
 
@@ -18,11 +19,7 @@ import (
 
 const controlPlaneBackupCoordinationTokenAnnotation = "fugue.pro/coordination-token"
 
-type controlPlaneBackupCoordinationLease interface {
-	TryAcquireOrRenew(ctx context.Context, now time.Time) (bool, error)
-	Release(ctx context.Context, now time.Time) (bool, error)
-	Close()
-}
+type controlPlaneBackupCoordinationLease = backupworker.CoordinationLease
 
 type controlPlaneBackupCoordinationLeaseFactory func(runID string) (controlPlaneBackupCoordinationLease, error)
 

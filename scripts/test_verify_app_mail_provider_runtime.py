@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import Mock
 
 from scripts.provision_observation_worker_database import ProvisionError
-from scripts.verify_app_mail_provider_runtime import APP_LABEL, observe_provider_runtime
+from scripts.verify_app_mail_provider_runtime import APP_LABEL, SELECT_BUILD_DIGESTS, observe_provider_runtime
 
 
 DIGEST = "sha256:" + "a" * 64
@@ -59,11 +59,37 @@ class ProviderRuntimeTests(unittest.TestCase):
     def test_binds_running_digest_without_returning_workload_details(self):
         evidence, witness = observe_provider_runtime(self.provision, "primary")
         self.assertEqual(evidence, dict(repository=SOURCE["repository"], revision=SOURCE["revision"],
-                                       imageDigest=DIGEST, readyPods=1))
+                                       imageDigest=DIGEST, imageEvidence="digest-pinned-reference", readyPods=1))
         self.assertEqual(witness["deployment-uid"][1], ["pod-uid"])
         for call in self.provision.sql.call_args_list:
             self.assertIn("BEGIN READ ONLY;", call.args[1])
             self.assertNotIn("spec_json,", call.args[1])
+
+    def test_observation_binds_a_tagged_workload_using_verified_build_receipt(self):
+        image = "registry.example.test:5000/fixture/mail:build"
+        source = dict(SOURCE, image=image, sourceImage="registry-build.example.test:5000/fixture/mail:build")
+        self.objects["pods"][0]["spec"]["containers"][0]["image"] = image
+        self.objects["pods"][0]["status"]["containerStatuses"][0]["imageID"] = "containerd://" + DIGEST
+
+        def postgres(_primary, query):
+            return "1\n" + json.dumps([DIGEST] if SELECT_BUILD_DIGESTS in query else source)
+
+        self.provision.sql.side_effect = postgres
+        result, _ = observe_provider_runtime(self.provision, "primary", allow_build_receipt=True)
+        self.assertEqual((result["imageDigest"], result["imageEvidence"]), (DIGEST, "verified-build-receipt"))
+        with self.assertRaisesRegex(ProvisionError, "no immutable image reference"):
+            observe_provider_runtime(self.provision, "primary")
+        self.objects["pods"][0]["status"]["containerStatuses"][0]["imageID"] = "containerd://sha256:" + "d" * 64
+        with self.assertRaisesRegex(ProvisionError, "bound image digest"):
+            observe_provider_runtime(self.provision, "primary", allow_build_receipt=True)
+
+    def test_observation_rejects_a_missing_or_conflicting_build_receipt(self):
+        source = dict(SOURCE, sourceImage="registry-build.example.test:5000/fixture/mail:build")
+        for receipts in ([], [DIGEST, "sha256:" + "e" * 64], ["sha256:" + "e" * 64]):
+            with self.subTest(receipts=receipts):
+                self.provision.sql.side_effect = ["1\n" + json.dumps(source), "1\n" + json.dumps(receipts)]
+                with self.assertRaisesRegex(ProvisionError, "no unambiguous verified build receipt"):
+                    observe_provider_runtime(self.provision, "primary", allow_build_receipt=True)
 
     def test_rejects_unbound_old_and_unready_pods(self):
         pristine = copy.deepcopy(self.objects)

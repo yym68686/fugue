@@ -420,6 +420,7 @@ func TestPGClaimBackupRunIsAtomicAndDueAware(t *testing.T) {
 		})
 		targetJSON, _ := json.Marshal(run.Target)
 		mock.ExpectBegin()
+		expectAPIBackupClaim(mock)
 		mock.ExpectQuery(`(?s)SELECT COALESCE\(NULLIF\(app_id, ''\), target_app_id, ''\), target_json.*FROM fugue_backup_runs.*WHERE id = \$1`).
 			WithArgs(run.ID).
 			WillReturnRows(sqlmock.NewRows([]string{"app_id", "target_json"}).AddRow(run.Target.AppID, targetJSON))
@@ -449,6 +450,7 @@ func TestPGClaimBackupRunIsAtomicAndDueAware(t *testing.T) {
 		target := model.BackupTarget{Type: model.BackupTargetAppDatabase, AppID: "app_claimed"}
 		targetJSON, _ := json.Marshal(target)
 		mock.ExpectBegin()
+		expectAPIBackupClaim(mock)
 		mock.ExpectQuery(`(?s)SELECT COALESCE\(NULLIF\(app_id, ''\), target_app_id, ''\), target_json.*FROM fugue_backup_runs.*WHERE id = \$1`).
 			WithArgs("backup_run_claimed").
 			WillReturnRows(sqlmock.NewRows([]string{"app_id", "target_json"}).AddRow(target.AppID, targetJSON))
@@ -534,6 +536,7 @@ func TestPGClaimDatabaseBackupRunPersistsTerminalFailureDuringSuspend(t *testing
 	targetJSON, _ := json.Marshal(pending.Target)
 
 	expectCandidateAndSuspend := func() {
+		expectAPIBackupClaim(mock)
 		mock.ExpectQuery(`(?s)SELECT COALESCE\(NULLIF\(app_id, ''\), target_app_id, ''\), target_json.*FROM fugue_backup_runs.*WHERE id = \$1`).
 			WithArgs(pending.ID).
 			WillReturnRows(sqlmock.NewRows([]string{"app_id", "target_json"}).AddRow(pending.AppID, targetJSON))
@@ -985,6 +988,13 @@ func newBackupSchedulePGTestStore(t *testing.T) (*Store, sqlmock.Sqlmock) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	return &Store{databaseURL: "postgres://example", db: db, dbReady: true}, mock
+}
+
+func expectAPIBackupClaim(mock sqlmock.Sqlmock) {
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1,0))`)).
+		WithArgs(backupExecutionOwnerKey).WillReturnRows(sqlmock.NewRows([]string{"locked"}).AddRow(true))
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT value FROM fugue_meta WHERE key = $1`)).
+		WithArgs(backupExecutionOwnerKey).WillReturnRows(sqlmock.NewRows([]string{"value"}))
 }
 
 func backupScheduleTestPolicy(id string) model.BackupPolicy {

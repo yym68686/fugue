@@ -593,6 +593,30 @@ func TestClaimBackupRunIsAtomicAndHonorsRetryDueTime(t *testing.T) {
 	})
 }
 
+func TestBackupExecutionOwnerFencesAPIClaimButAllowsIntent(t *testing.T) {
+	state, backend, policy := newBackupClaimTestStore(t)
+	ctx := t.Context()
+	if _, err := state.db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'worker')`, backupExecutionOwnerKey); err != nil {
+		t.Fatal(err)
+	}
+	if owns, err := state.APIOwnsBackupExecution(ctx); err != nil || owns {
+		t.Fatalf("read backup owner: owns=%v err=%v", owns, err)
+	}
+	intent, err := state.CreateBackupRun(model.BackupRun{
+		PolicyID: policy.ID, Target: policy.Target, BackendID: backend.ID,
+		Trigger: model.BackupRunTriggerManual, Status: model.BackupRunStatusPending,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = state.ClaimBackupRun(intent.ID, "api-executor", time.Now(), time.Minute); !errors.Is(err, ErrConflict) {
+		t.Fatalf("API claimed through worker ownership: %v", err)
+	}
+	if current, err := state.GetBackupRun(intent.ID, "", true); err != nil || current.Status != model.BackupRunStatusPending || current.LeaseOwner != "" {
+		t.Fatalf("intent changed after rejected API claim: status=%v lease=%q err=%v", current.Status, current.LeaseOwner, err)
+	}
+}
+
 func TestRecoverStaleLonghornBackupRunRequeuesWithoutFinishing(t *testing.T) {
 	stateStore, backend, policy := newBackupClaimTestStore(t)
 	policy.Engine = model.BackupEngineLonghornSnapshot
