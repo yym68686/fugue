@@ -157,6 +157,7 @@ release-file	deploy/releases/controller/intent.json	migrate	import live authorit
 release-file	deploy/releases/controller/lkg.json	migrate	native release catalog or runtime topology, resolved by stable identity
 release-file	deploy/releases/controller/resources.json	migrate	native release catalog or runtime topology, resolved by stable identity
 release-file	deploy/releases/database-import-worker/database.json	migrate	native provisioning intent and durable credential enrollment
+release-file	deploy/releases/database-import-worker/handoff-observation.json	migrate	bind schema compatibility and exact worker artifact to durable handoff evidence
 release-file	deploy/releases/database-import-worker/intent.json	migrate	import the verified standby release and rollback into Guardian
 release-file	deploy/releases/database-import-worker/resources.json	migrate	native release catalog keyed by stable worker identity
 release-file	deploy/releases/edge-client-de/intent.json	migrate	import live authority and predecessor; archive the Git intent history
@@ -444,6 +445,7 @@ script	scripts/longhorn_snapshot_map.py	migrate	native data and storage maintena
 script	scripts/migrate_fugue_registry_hostpath_to_pvc.sh	migrate	native data and storage maintenance
 script	scripts/node_worker_handoff.py	migrate	Guardian Front/Worker coordination
 script	scripts/observe_capacity_recovery.py	migrate	native observation and evidence; assess any retained write side effects
+script	scripts/observe_database_import_handoff.py	migrate	port live worker ownership and rollback compatibility verification to native observation
 script	scripts/observe_dns_failure_timeline.py	migrate	native observation and evidence; assess any retained write side effects
 script	scripts/observe_front_candidate.py	migrate	native observation and evidence; assess any retained write side effects
 script	scripts/observe_front_drain.py	migrate	native observation and evidence; assess any retained write side effects
@@ -563,6 +565,7 @@ workflow-job	.github/workflows/ci.yml#cnpg_backup_count_retention	migrate	native
 workflow-job	.github/workflows/ci.yml#cnpg_candidate_artifact	migrate	build-only evidence with no production authority
 workflow-job	.github/workflows/ci.yml#compiler_input_storage	migrate	native data and storage maintenance
 workflow-job	.github/workflows/ci.yml#component-build	migrate	build-only evidence with no production authority
+workflow-job	.github/workflows/ci.yml#database_import_handoff_observation	migrate	move privileged reads and rollback evidence out of the production runner
 workflow-job	.github/workflows/ci.yml#deploy_api	migrate	native digest-bound release
 workflow-job	.github/workflows/ci.yml#deploy_controller	migrate	native digest-bound release
 workflow-job	.github/workflows/ci.yml#deploy_database_import_worker	migrate	native database import worker provisioning and digest-bound release
