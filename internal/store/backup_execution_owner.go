@@ -35,7 +35,7 @@ func apiOwnsBackupExecution(ctx context.Context, db interface {
 	}
 }
 
-func admitAPIBackupClaim(ctx context.Context, tx *sql.Tx) error {
+func admitAPIBackupExecutionMutation(ctx context.Context, tx *sql.Tx) error {
 	var held bool
 	if err := tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1,0))`, backupExecutionOwnerKey).Scan(&held); err != nil {
 		return err

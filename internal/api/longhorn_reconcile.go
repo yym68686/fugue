@@ -118,7 +118,7 @@ func (s *Server) reconcileCompletedLonghornBackups(ctx context.Context, execute 
 			blocked[id] = err.Error()
 			continue
 		}
-		info, present, err := objects.headObjectInfo(ctx, configKey)
+		info, present, err := objects.HeadObjectInfo(ctx, configKey)
 		if err != nil {
 			return result, err
 		}
@@ -126,7 +126,7 @@ func (s *Server) reconcileCompletedLonghornBackups(ctx context.Context, execute 
 			blocked[id] = "config absent or outside supported bound"
 			continue
 		}
-		reader, _, err := objects.getObject(ctx, configKey)
+		reader, _, err := objects.GetObject(ctx, configKey)
 		if err != nil {
 			return result, err
 		}
@@ -149,16 +149,16 @@ func (s *Server) reconcileCompletedLonghornBackups(ctx context.Context, execute 
 		volume := m.Metadata["volume_name"]
 		sum := sha512.Sum512([]byte(volume))
 		hash := hex.EncodeToString(sum[:])
-		repository := backupRepositoryPrefix(model.BackupArtifact{Kind: m.Kind, Manifest: m}, objects.backend)
+		repository := backupRepositoryPrefix(model.BackupArtifact{Kind: m.Kind, Manifest: m}, objects.Configuration())
 		blockPrefix := path.Join(repository, "backupstore", "volumes", hash[:2], hash[2:4], volume, "blocks") + "/"
-		cacheKey := dataPhysicalBucket(objects.backend) + "/" + blockPrefix
+		cacheKey := dataPhysicalBucket(objects.Configuration()) + "/" + blockPrefix
 		inventory, ok := inventories[cacheKey]
 		if !ok {
-			logical, ok := objects.logicalObjectKey(strings.TrimSuffix(blockPrefix, "/"))
+			logical, ok := objects.LogicalObjectKey(strings.TrimSuffix(blockPrefix, "/"))
 			if !ok {
 				return result, errors.New("block prefix outside backend")
 			}
-			rows, e := objects.listObjects(ctx, logical+"/")
+			rows, e := objects.ListObjects(ctx, logical+"/")
 			if e != nil {
 				return result, e
 			}
@@ -190,7 +190,7 @@ func (s *Server) reconcileCompletedLonghornBackups(ctx context.Context, execute 
 		// Serialize registration with manual adoption and failed-run manifest GC.
 		acquired, err := s.store.WithAdvisoryLock(ctx, orphanManifestCleanupLock, func() error {
 			locked, e := waitLonghornRegistrationLock(ctx, s.store, func() error {
-				latest, present, e := objects.headObjectInfo(ctx, configKey)
+				latest, present, e := objects.HeadObjectInfo(ctx, configKey)
 				if e != nil {
 					return e
 				}
@@ -227,7 +227,7 @@ func (s *Server) reconcileCompletedLonghornBackups(ctx context.Context, execute 
 					keys = append(keys, path.Join("apps", "control-plane-postgres", id, "manifest.json"))
 				}
 				for _, key := range keys {
-					inf, yes, e := objects.headObjectInfo(ctx, key)
+					inf, yes, e := objects.HeadObjectInfo(ctx, key)
 					if e != nil {
 						return e
 					}
@@ -237,7 +237,7 @@ func (s *Server) reconcileCompletedLonghornBackups(ctx context.Context, execute 
 					if inf.Size > 1024*1024 {
 						return errors.New("oversized source manifest")
 					}
-					r, _, e := objects.getObject(ctx, key)
+					r, _, e := objects.GetObject(ctx, key)
 					if e != nil {
 						return e
 					}

@@ -16,9 +16,7 @@ import (
 
 	"fugue/internal/httpx"
 	"fugue/internal/model"
-
-	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"fugue/internal/objectstorage"
 )
 
 const orphanManifestCleanupLock = "fugue-backup-orphan-manifest-cleanup-v1"
@@ -188,14 +186,14 @@ func (s *Server) inspectUnregisteredManifest(ctx context.Context, req orphanMani
 		if e != nil {
 			return result, fmt.Errorf("open backup backend: %w", e)
 		}
-		logicalKey, ok := objectBackend.logicalObjectKey(physicalKey)
+		logicalKey, ok := objectBackend.LogicalObjectKey(physicalKey)
 		result.logicalKey = logicalKey
 		if !ok {
 			result.Blockers = append(result.Blockers, "object is outside the configured backup namespace")
 		} else if !orphanManifestLogicalKeyAllowed(run, logicalKey) {
 			result.Blockers = append(result.Blockers, "object key does not match the failed database backup target")
 		} else {
-			info, exists, e := objectBackend.headObjectInfo(ctx, logicalKey)
+			info, exists, e := objectBackend.HeadObjectInfo(ctx, logicalKey)
 			if e != nil {
 				return result, fmt.Errorf("inspect manifest: %w", e)
 			}
@@ -210,14 +208,12 @@ func (s *Server) inspectUnregisteredManifest(ctx context.Context, req orphanMani
 					result.Blockers = append(result.Blockers, "manifest size or version identity is invalid")
 					return result, nil
 				}
-				response, e := objectBackend.client.GetObject(ctx, &s3.GetObjectInput{
-					Bucket: aws.String(objectBackend.backend.Bucket), Key: aws.String(physicalKey), IfMatch: aws.String(`"` + info.ETag + `"`),
-				})
+				body, e := objectBackend.ReadPhysicalObjectVersion(ctx, physicalKey, `"`+info.ETag+`"`)
 				if e != nil {
 					return result, fmt.Errorf("read manifest: %w", e)
 				}
-				manifestBytes, readErr := io.ReadAll(io.LimitReader(response.Body, 1024*1024+1))
-				closeErr := response.Body.Close()
+				manifestBytes, readErr := io.ReadAll(io.LimitReader(body, 1024*1024+1))
+				closeErr := body.Close()
 				if readErr != nil {
 					return result, fmt.Errorf("read manifest: %w", readErr)
 				}
@@ -243,13 +239,11 @@ func (s *Server) inspectUnregisteredManifest(ctx context.Context, req orphanMani
 						result.Blockers = append(result.Blockers, "manifest describes persisted backup data; restore viability is not disproven")
 					}
 				}
-				objects, e := objectBackend.client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
-					Bucket: aws.String(objectBackend.backend.Bucket), Prefix: aws.String(strings.TrimSuffix(physicalKey, "manifest.json")), MaxKeys: aws.Int32(2),
-				})
+				onlyManifest, e := objectBackend.IsOnlyPhysicalObject(ctx, strings.TrimSuffix(physicalKey, "manifest.json"), physicalKey)
 				if e != nil {
 					return result, fmt.Errorf("inspect run objects: %w", e)
 				}
-				if aws.ToBool(objects.IsTruncated) || len(objects.Contents) != 1 || aws.ToString(objects.Contents[0].Key) != physicalKey {
+				if !onlyManifest {
 					result.Blockers = append(result.Blockers, "other objects remain in this backup run; refusing manifest-only cleanup")
 				}
 				references, e := s.store.ListBackupUsageArtifacts("", true)
@@ -264,9 +258,8 @@ func (s *Server) inspectUnregisteredManifest(ctx context.Context, req orphanMani
 						break
 					}
 					ownerBackend := model.BackupBackendAsDataBackend(owner)
-					ownerKeys := &dataObjectBackend{backend: ownerBackend}
 					for _, key := range []string{a.ManifestObjectKey, a.ObjectKey} {
-						if key != "" && backupUsagePhysicalObjectID(ownerBackend, ownerKeys.objectKey(key)) == backupUsagePhysicalObjectID(objectBackend.backend, physicalKey) {
+						if key != "" && backupUsagePhysicalObjectID(ownerBackend, objectstorage.PhysicalKey(ownerBackend.Prefix, key)) == backupUsagePhysicalObjectID(objectBackend.Configuration(), physicalKey) {
 							result.Blockers = append(result.Blockers, "manifest key is referenced by a backup artifact")
 						}
 					}
@@ -308,7 +301,7 @@ func verifyOrphanLonghornRepositoryAbsent(ctx context.Context, backend *dataObje
 	if !longhornResourceName.MatchString(volume) || !longhornResourceName.MatchString(name) || manifest.Kind != model.BackupArtifactKindLonghornSnapshot {
 		return errors.New("Longhorn manifest repository identity is invalid; refusing cleanup")
 	}
-	repository := backupRepositoryPrefix(model.BackupArtifact{Kind: manifest.Kind, Manifest: manifest}, backend.backend)
+	repository := backupRepositoryPrefix(model.BackupArtifact{Kind: manifest.Kind, Manifest: manifest}, backend.Configuration())
 	if repository == "" {
 		return errors.New("Longhorn repository does not belong to this backup backend; refusing cleanup")
 	}
@@ -323,18 +316,18 @@ func verifyOrphanLonghornRepositoryAbsent(ctx context.Context, backend *dataObje
 	sum := sha512.Sum512([]byte(volume))
 	checksum := hex.EncodeToString(sum[:])
 	base := path.Join(repository, "backupstore", "volumes", checksum[:2], checksum[2:4], volume)
-	volumeKey, ok := backend.logicalObjectKey(path.Join(base, "volume.cfg"))
+	volumeKey, ok := backend.LogicalObjectKey(path.Join(base, "volume.cfg"))
 	if !ok {
 		return errors.New("Longhorn volume configuration is outside the backup namespace")
 	}
-	if exists, err := backend.headObject(ctx, volumeKey); err != nil || !exists {
+	if exists, err := backend.HeadObject(ctx, volumeKey); err != nil || !exists {
 		return errors.New("Longhorn repository layout is unverified; refusing cleanup")
 	}
-	backupKey, ok := backend.logicalObjectKey(path.Join(base, "backups", "backup_"+name+".cfg"))
+	backupKey, ok := backend.LogicalObjectKey(path.Join(base, "backups", "backup_"+name+".cfg"))
 	if !ok {
 		return errors.New("Longhorn backup configuration is outside the backup namespace")
 	}
-	exists, err := backend.headObject(ctx, backupKey)
+	exists, err := backend.HeadObject(ctx, backupKey)
 	if err != nil {
 		return errors.New("Longhorn repository backup cannot be inspected; refusing cleanup")
 	}
@@ -462,8 +455,8 @@ func (s *Server) deleteOrphanManifest(ctx context.Context, backendID, physicalKe
 	if err != nil {
 		return err
 	}
-	if _, ok := objectBackend.logicalObjectKey(physicalKey); !ok {
+	if _, ok := objectBackend.LogicalObjectKey(physicalKey); !ok {
 		return errors.New("object is outside the configured backup namespace")
 	}
-	return objectBackend.deleteObjectIfMatch(ctx, physicalKey, etag)
+	return objectBackend.DeleteObjectIfMatch(ctx, physicalKey, etag)
 }

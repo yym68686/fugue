@@ -382,7 +382,16 @@ func (s *Store) ListDueBackupPolicies(now time.Time, limit int) ([]model.BackupP
 }
 
 func (s *Store) CreateBackupRun(run model.BackupRun) (model.BackupRun, error) {
-	return s.createBackupRun(run, "")
+	return s.createBackupRun(run, "", false)
+}
+
+// CreateScheduledBackupRun is the scheduler's operation. Explicit request
+// intent continues through CreateBackupRun even if it carries a custom trigger.
+func (s *Store) CreateScheduledBackupRun(run model.BackupRun) (model.BackupRun, error) {
+	if run.PolicyID == "" || run.Trigger != model.BackupRunTriggerScheduled {
+		return model.BackupRun{}, ErrInvalidInput
+	}
+	return s.createBackupRun(run, "", true)
 }
 
 // CreateBackupRetryRun fences retry creation against the policy's last run
@@ -392,28 +401,28 @@ func (s *Store) CreateBackupRetryRun(run model.BackupRun, failedRunID string) (m
 	if run.PolicyID == "" || failedRunID == "" || run.Trigger != model.BackupRunTriggerRetry || run.Status != model.BackupRunStatusPending || run.NextRetryAt == nil {
 		return model.BackupRun{}, ErrInvalidInput
 	}
-	return s.createBackupRun(run, failedRunID)
+	return s.createBackupRun(run, failedRunID, true)
 }
 
-func (s *Store) createBackupRun(run model.BackupRun, retryOf string) (model.BackupRun, error) {
+func (s *Store) createBackupRun(run model.BackupRun, retryOf string, scheduler bool) (model.BackupRun, error) {
 	target := model.NormalizeBackupTarget(run.Target)
 	if target.Type == model.BackupTargetDataWorkspace {
 		return dataReferenceMutation(s, func() (model.BackupRun, error) {
 			if err := s.checkDataBackupTargetActive(target, run.TenantID); err != nil {
 				return model.BackupRun{}, err
 			}
-			return s.createBackupRunUnchecked(run, retryOf)
+			return s.createBackupRunUnchecked(run, retryOf, scheduler)
 		})
 	}
-	return s.createBackupRunUnchecked(run, retryOf)
+	return s.createBackupRunUnchecked(run, retryOf, scheduler)
 }
 
-func (s *Store) createBackupRunUnchecked(run model.BackupRun, retryOf string) (model.BackupRun, error) {
+func (s *Store) createBackupRunUnchecked(run model.BackupRun, retryOf string, scheduler bool) (model.BackupRun, error) {
 	run = model.NormalizeBackupRun(run)
 	if run.Target.Type == "" {
 		return model.BackupRun{}, ErrInvalidInput
 	}
-	return s.pgCreateBackupRun(run, retryOf)
+	return s.pgCreateBackupRun(run, retryOf, scheduler)
 }
 
 func (s *Store) ClaimBackupRun(id, leaseOwner string, now time.Time, leaseTTL time.Duration) (model.BackupRun, error) {
@@ -1708,6 +1717,9 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 `, secret.ID, nullIfEmpty(secret.TenantID), secret.BackendID, secret.Ciphertext, secret.KeyID, secret.CreatedAt, secret.UpdatedAt, secret.LastRotated); err != nil {
 			return model.BackupBackend{}, mapDBErr(err)
 		}
+		if err := s.writeBackupWorkerCredential(ctx, tx, secret, credentials); err != nil {
+			return model.BackupBackend{}, err
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE fugue_backup_backends SET credential_secret_id = $2 WHERE id = $1`, backend.ID, secret.ID); err != nil {
 			return model.BackupBackend{}, mapDBErr(err)
 		}
@@ -1790,6 +1802,9 @@ ON CONFLICT (backend_id) DO UPDATE SET
 `, secret.ID, secret.BackendID, secret.Ciphertext, secret.KeyID, secret.CreatedAt, secret.UpdatedAt, secret.LastRotated); err != nil {
 			return mapDBErr(err)
 		}
+		if err := s.writeBackupWorkerCredential(ctx, tx, secret, credentials); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE fugue_backup_backends SET credential_secret_id = $2 WHERE id = $1`, backend.ID, secret.ID); err != nil {
 			return mapDBErr(err)
 		}
@@ -1870,7 +1885,18 @@ func (s *Store) pgRepairBackupPolicyScheduleCAS(ctx context.Context, policy mode
 	if !changed {
 		return false, nil
 	}
-	result, err := s.db.ExecContext(ctx, pgRepairBackupPolicyScheduleSQL,
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	if err := admitAPIBackupExecutionMutation(ctx, tx); err != nil {
+		if errors.Is(err, ErrConflict) {
+			return false, nil
+		}
+		return false, err
+	}
+	result, err := tx.ExecContext(ctx, pgRepairBackupPolicyScheduleSQL,
 		repaired.ID,
 		repaired.Schedule,
 		repaired.Status,
@@ -1888,7 +1914,7 @@ func (s *Store) pgRepairBackupPolicyScheduleCAS(ctx context.Context, policy mode
 	if err != nil {
 		return false, mapDBErr(err)
 	}
-	return rowsAffected == 1, nil
+	return rowsAffected == 1, tx.Commit()
 }
 
 func (s *Store) pgEnsureDefaultBackupPolicy() error {
@@ -2028,6 +2054,9 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 ON CONFLICT (backend_id) DO UPDATE SET ciphertext = EXCLUDED.ciphertext, key_id = EXCLUDED.key_id, updated_at = EXCLUDED.updated_at, last_rotated_at = EXCLUDED.last_rotated_at
 `, secret.ID, nullIfEmpty(secret.TenantID), secret.BackendID, secret.Ciphertext, secret.KeyID, secret.CreatedAt, secret.UpdatedAt, secret.LastRotated); err != nil {
 		return model.BackupBackend{}, mapDBErr(err)
+	}
+	if err := s.writeBackupWorkerCredential(ctx, tx, secret, credentials); err != nil {
+		return model.BackupBackend{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE fugue_backup_backends SET credential_secret_id = $2 WHERE id = $1`, backend.ID, secret.ID); err != nil {
 		return model.BackupBackend{}, mapDBErr(err)
@@ -2280,15 +2309,20 @@ func (s *Store) pgListDueBackupPolicies(now time.Time, limit int) ([]model.Backu
 	return policies, mapDBErr(rows.Err())
 }
 
-func (s *Store) pgCreateBackupRun(run model.BackupRun, retryOf string) (model.BackupRun, error) {
+func (s *Store) pgCreateBackupRun(run model.BackupRun, retryOf string, scheduler bool) (model.BackupRun, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	run = model.NormalizeBackupRun(run)
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return model.BackupRun{}, err
 	}
 	defer tx.Rollback()
+	if scheduler {
+		if err := admitAPIBackupExecutionMutation(ctx, tx); err != nil {
+			return model.BackupRun{}, err
+		}
+	}
 	policySchedule := model.BackupDefaultSchedule
 	policyTargetChanged := false
 	var now time.Time
@@ -2414,7 +2448,7 @@ func (s *Store) pgClaimBackupRun(id, leaseOwner string, now time.Time, leaseTTL 
 		return model.BackupRun{}, err
 	}
 	defer tx.Rollback()
-	if err := admitAPIBackupClaim(ctx, tx); err != nil {
+	if err := admitAPIBackupExecutionMutation(ctx, tx); err != nil {
 		return model.BackupRun{}, err
 	}
 
@@ -2520,6 +2554,14 @@ RETURNING `+backupRunReturningColumns(), id, leaseOwner, lockedUntil, now))
 func (s *Store) pgRecoverStaleBackupRun(observed model.BackupRun, now time.Time) (model.BackupRun, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return model.BackupRun{}, err
+	}
+	defer tx.Rollback()
+	if err := admitAPIBackupExecutionMutation(ctx, tx); err != nil {
+		return model.BackupRun{}, err
+	}
 	query := `
 UPDATE fugue_backup_runs
 SET status = 'failed', locked_until = NULL, heartbeat_at = $8, error_code = $9, error_message = $10, updated_at = $8, finished_at = $8
@@ -2550,11 +2592,14 @@ RETURNING ` + backupRunReturningColumns()
 	if model.NormalizeBackupTarget(observed.Target).Engine == model.BackupEngineLonghornSnapshot {
 		args = args[:8]
 	}
-	recovered, err := scanBackupRun(s.db.QueryRowContext(ctx, query, args...))
+	recovered, err := scanBackupRun(tx.QueryRowContext(ctx, query, args...))
 	if errors.Is(err, ErrNotFound) {
 		return model.BackupRun{}, ErrConflict
 	}
-	return recovered, err
+	if err != nil {
+		return model.BackupRun{}, err
+	}
+	return recovered, tx.Commit()
 }
 
 func (s *Store) pgFinishBackupRun(id, leaseOwner string, finish BackupRunFinish) (model.BackupRun, error) {

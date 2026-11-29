@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"fugue/internal/backupcredential"
 	"fugue/internal/bundleauth"
 	"fugue/internal/edgetopology"
 	"fugue/internal/inputarchive"
@@ -49,6 +50,7 @@ type Store struct {
 	lifecycle                            storageLifecycleState
 	compilerInputArchiveObjects          inputarchive.Objects
 	compilerInputArchiveReadLeaseEnabled bool
+	backupCredentialEnvelope             *backupcredential.Envelope
 
 	platformArtifactKeyringMu       sync.RWMutex
 	platformArtifactKeyring         bundleauth.Keyring

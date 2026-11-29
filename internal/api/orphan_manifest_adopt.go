@@ -19,9 +19,6 @@ import (
 
 	"fugue/internal/httpx"
 	"fugue/internal/model"
-
-	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
 type orphanManifestAdoptRequest struct {
@@ -86,7 +83,7 @@ func (s *Server) handleAdoptOrphanManifest(w http.ResponseWriter, r *http.Reques
 			return err
 		}
 		for key, etag := range map[string]string{result.artifact.ManifestObjectKey: result.ETag, result.configKey: result.ConfigETag} {
-			info, exists, err := objects.headObjectInfo(ctx, key)
+			info, exists, err := objects.HeadObjectInfo(ctx, key)
 			if err != nil || !exists || info.ETag != etag {
 				return errors.New("remote source changed before registration; preview again")
 			}
@@ -168,7 +165,7 @@ func (s *Server) inspectOrphanManifestAdoption(ctx context.Context, req orphanMa
 		return result, nil
 	}
 	result.configKey = configKey
-	info, exists, err := objects.headObjectInfo(ctx, configKey)
+	info, exists, err := objects.HeadObjectInfo(ctx, configKey)
 	if err != nil || !exists || info.ETag == "" || info.Size <= 0 || info.Size > 16*1024*1024 {
 		result.Blockers = append(result.Blockers, "Longhorn repository config is absent or cannot be verified")
 		return result, nil
@@ -178,12 +175,12 @@ func (s *Server) inspectOrphanManifestAdoption(ctx context.Context, req orphanMa
 		result.Blockers = append(result.Blockers, "repository config ETag changed since preview")
 		return result, nil
 	}
-	response, err := objects.client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(backend.Bucket), Key: aws.String(objects.objectKey(configKey)), IfMatch: aws.String(`"` + info.ETag + `"`)})
+	body, err := objects.ReadPhysicalObjectVersion(ctx, objects.ObjectKey(configKey), `"`+info.ETag+`"`)
 	if err != nil {
 		return result, fmt.Errorf("read Longhorn repository config: %w", err)
 	}
-	data, readErr := io.ReadAll(io.LimitReader(response.Body, 16*1024*1024+1))
-	closeErr := response.Body.Close()
+	data, readErr := io.ReadAll(io.LimitReader(body, 16*1024*1024+1))
+	closeErr := body.Close()
 	if readErr != nil || closeErr != nil || len(data) > 16*1024*1024 {
 		return result, errors.New("cannot read bounded Longhorn repository config")
 	}
@@ -274,7 +271,7 @@ func adoptionLonghornConfigKey(objects *dataObjectBackend, m model.BackupManifes
 	if !longhornResourceName.MatchString(volume) || !longhornResourceName.MatchString(name) {
 		return "", errors.New("invalid Longhorn repository identity")
 	}
-	repository := backupRepositoryPrefix(model.BackupArtifact{Kind: m.Kind, Manifest: m}, objects.backend)
+	repository := backupRepositoryPrefix(model.BackupArtifact{Kind: m.Kind, Manifest: m}, objects.Configuration())
 	u, err := url.Parse(m.Metadata["longhorn_backup_url"])
 	if err != nil || repository == "" || u.Query().Get("backup") != name || u.Query().Get("volume") != volume {
 		return "", errors.New("Longhorn repository is outside the configured backup backend")
@@ -285,7 +282,7 @@ func adoptionLonghornConfigKey(objects *dataObjectBackend, m model.BackupManifes
 	}
 	sum := sha512.Sum512([]byte(volume))
 	hash := hex.EncodeToString(sum[:])
-	key, ok := objects.logicalObjectKey(path.Join(repository, "backupstore", "volumes", hash[:2], hash[2:4], volume, "backups", "backup_"+name+".cfg"))
+	key, ok := objects.LogicalObjectKey(path.Join(repository, "backupstore", "volumes", hash[:2], hash[2:4], volume, "backups", "backup_"+name+".cfg"))
 	if !ok {
 		return "", errors.New("Longhorn repository config is outside the backup namespace")
 	}

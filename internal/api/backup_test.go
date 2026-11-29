@@ -2663,10 +2663,8 @@ func TestScheduleBackupRetryCreatesPendingRetryRun(t *testing.T) {
 	}
 
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	before := time.Now().UTC()
-	server.scheduleBackupRetry(ctx, failedRun)
+	server.backupScheduler().ScheduleRetry(failedRun)
 
 	runs, err := stateStore.ListBackupRuns(store.BackupRunFilter{Status: model.BackupRunStatusPending, PlatformAdmin: true})
 	if err != nil {
@@ -2716,8 +2714,8 @@ func TestRecoverableLonghornLockFailureGetsDurableRetryAfterRollout(t *testing.T
 		t.Fatalf("create exhausted legacy failure: %v", err)
 	}
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
-	server.enqueueRecoverableLonghornLockRetries(context.Background())
-	server.enqueueRecoverableLonghornLockRetries(context.Background())
+	server.backupScheduler().EnqueueRecoverableLonghornLockRetries()
+	server.backupScheduler().EnqueueRecoverableLonghornLockRetries()
 
 	runs, err := stateStore.ListBackupRuns(store.BackupRunFilter{PolicyID: policy.ID, Status: model.BackupRunStatusPending, PlatformAdmin: true})
 	if err != nil {
@@ -2730,7 +2728,7 @@ func TestRecoverableLonghornLockFailureGetsDurableRetryAfterRollout(t *testing.T
 	if retry.Trigger != model.BackupRunTriggerRetry || retry.RetryCount != failed.RetryCount+1 || retry.NextRetryAt == nil {
 		t.Fatalf("unexpected recovery retry: %+v", retry)
 	}
-	if !retry.NextRetryAt.Equal(finishedAt.Add(backupRunLonghornLockRetryDelay)) || retry.NextRetryAt.After(time.Now()) {
+	if !retry.NextRetryAt.Equal(finishedAt.Add(time.Hour)) || retry.NextRetryAt.After(time.Now()) {
 		t.Fatalf("overdue recovery retry must be due immediately, got %s", retry.NextRetryAt)
 	}
 }
@@ -2821,9 +2819,7 @@ func TestScheduleBackupRetryRebindsManagedPostgresPolicyTarget(t *testing.T) {
 	}
 
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	server.scheduleBackupRetry(ctx, failed)
+	server.backupScheduler().ScheduleRetry(failed)
 
 	runs, err := stateStore.ListBackupRuns(store.BackupRunFilter{Status: model.BackupRunStatusPending, PlatformAdmin: true})
 	if err != nil {
@@ -2935,7 +2931,7 @@ func TestPendingControlPlaneBackupRunRetriesAfterCoordinationLeaseBecomesAvailab
 	}
 
 	backend.setBlocked(false)
-	server.enqueuePendingCoordinatedBackupRuns(context.Background())
+	server.backupScheduler().EnqueuePendingCoordinatedRuns(context.Background())
 	select {
 	case <-runnerCalled:
 	case <-time.After(2 * time.Second):
@@ -3481,7 +3477,7 @@ func TestRecoverStaleBackupRunMarksFailedAndSchedulesRetry(t *testing.T) {
 	}
 
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
-	server.recoverStaleBackupRuns(context.Background())
+	server.backupScheduler().RecoverStaleRuns(context.Background())
 
 	recovered, err := stateStore.GetBackupRun(run.ID, "", true)
 	if err != nil {

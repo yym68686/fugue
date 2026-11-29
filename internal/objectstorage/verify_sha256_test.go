@@ -1,10 +1,11 @@
-package api
+package objectstorage
 
 import (
 	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"fugue/internal/model"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -67,9 +68,9 @@ func TestBackupRangeVerificationRetriesOnlyInterruptedSegment(t *testing.T) {
 				_, _ = w.Write(body)
 			}))
 			defer server.Close()
-			backend := newTestDataObjectBackend(t, server.URL)
+			backend := newVerificationBackend(t, server.URL)
 			digest := fmt.Sprintf("%x", sha256.Sum256(payload))
-			err := verifyBackupObjectSHA256Ranges(ctx, backend, "backup", int64(len(payload)), digest, 5)
+			err := verifySHA256Ranges(ctx, backend, "backup", int64(len(payload)), digest, 5)
 			mu.Lock()
 			defer mu.Unlock()
 			switch mode {
@@ -113,7 +114,7 @@ func TestBackupVerificationPreservesSmallAndUnknownSizeReads(t *testing.T) {
 				_, _ = w.Write([]byte(payload))
 			}))
 			defer server.Close()
-			err := verifyBackupObjectSHA256(context.Background(), newTestDataObjectBackend(t, server.URL), "backup", expected, fmt.Sprintf("%x", sha256.Sum256([]byte(payload))))
+			err := newVerificationBackend(t, server.URL).VerifySHA256(context.Background(), "backup", expected, fmt.Sprintf("%x", sha256.Sum256([]byte(payload))))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -130,7 +131,7 @@ func TestBackupVerificationLargeObjectChecksMetadataBeforeReading(t *testing.T) 
 		w.Header().Set("ETag", `"object-version"`)
 	}))
 	defer server.Close()
-	err := verifyBackupObjectSHA256(context.Background(), newTestDataObjectBackend(t, server.URL), "backup", dataMultipartPartSize+1, strings.Repeat("0", 64))
+	err := newVerificationBackend(t, server.URL).VerifySHA256(context.Background(), "backup", MultipartPartSize+1, strings.Repeat("0", 64))
 	if err == nil || !strings.Contains(err.Error(), "metadata size mismatch") {
 		t.Fatalf("must reject wrong object size: %v", err)
 	}
@@ -156,8 +157,29 @@ func TestBackupVerificationTruncatedSmallObjectFallsBackToBoundRanges(t *testing
 		_, _ = w.Write([]byte(payload))
 	}))
 	defer server.Close()
-	err := verifyBackupObjectSHA256(context.Background(), newTestDataObjectBackend(t, server.URL), "backup", int64(len(payload)), fmt.Sprintf("%x", sha256.Sum256([]byte(payload))))
+	err := newVerificationBackend(t, server.URL).VerifySHA256(context.Background(), "backup", int64(len(payload)), fmt.Sprintf("%x", sha256.Sum256([]byte(payload))))
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+func newVerificationBackend(t *testing.T, endpoint string) *S3Backend {
+	t.Helper()
+	backend, err := NewS3Backend(model.DataBackend{
+		Name:     "fake-s3",
+		Provider: model.DataBackendProviderS3,
+		Bucket:   "bucket",
+		Endpoint: endpoint,
+		Region:   "us-east-1",
+		Prefix:   "",
+		Credentials: model.DataBackendCredentials{
+			AccessKeyID:     "access",
+			SecretAccessKey: "secret",
+		},
+		Capabilities: model.DataBackendCapabilitiesForProvider(model.DataBackendProviderS3),
+	})
+	if err != nil {
+		t.Fatalf("create backend: %v", err)
+	}
+	return backend
 }

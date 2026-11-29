@@ -70,6 +70,7 @@ func TestPGBackupRetryRejectsSupersededFailureUnderPolicyLock(t *testing.T) {
 	policy.LastRunID = "newer-success"
 	query := regexp.QuoteMeta(backupPolicySelectSQL() + ` WHERE id = $1 FOR UPDATE`)
 	mock.ExpectBegin()
+	expectAPIBackupExecutionOwner(mock)
 	mock.ExpectQuery(query).WithArgs(policy.ID).WillReturnRows(backupSchedulePolicyRows(policy))
 	mock.ExpectRollback()
 	due := time.Now().UTC()

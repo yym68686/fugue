@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
+	"fugue/internal/objectstorage"
 	"fugue/internal/store"
 	"net/http"
 	"sort"
@@ -74,7 +75,7 @@ func (s *Server) retirementObjects(ctx context.Context, ws model.DataWorkspace) 
 			return nil, errors.New("backend does not support safe workspace reclamation")
 		}
 		if dataBackendSupportsDirectObjectStorage(b) {
-			key = (&dataObjectBackend{backend: b}).objectKey(logical)
+			key = objectstorage.PhysicalKey(b.Prefix, logical)
 			identity = dataPhysicalBucket(b) + "/" + key
 		}
 		if seen[identity] {
@@ -314,11 +315,11 @@ func (s *Server) runWorkspaceRetirement(ctx context.Context, j *model.StorageMai
 					}
 					clients[b.ID] = client
 				}
-				logical, ok := client.logicalObjectKey(v.key)
+				logical, ok := client.LogicalObjectKey(v.key)
 				if !ok {
 					return errors.New("retirement object outside backend namespace")
 				}
-				before, exists, e := client.headObjectInfo(ctx, logical)
+				before, exists, e := client.HeadObjectInfo(ctx, logical)
 				if e != nil {
 					return e
 				}
@@ -337,7 +338,7 @@ func (s *Server) runWorkspaceRetirement(ctx context.Context, j *model.StorageMai
 				if before.Size != v.size {
 					return errors.New("retirement blob size differs from immutable manifest; refusing deletion")
 				}
-				current, stillExists, e := client.headObjectInfo(ctx, logical)
+				current, stillExists, e := client.HeadObjectInfo(ctx, logical)
 				if e != nil {
 					return e
 				}
@@ -348,10 +349,10 @@ func (s *Server) runWorkspaceRetirement(ctx context.Context, j *model.StorageMai
 				if before.ETag == "" || !dataGCObjectIdentityMatches(before, current) {
 					return errors.New("retirement object identity changed before deletion; refusing reclamation")
 				}
-				if e = client.deleteObjects(ctx, []string{v.key}); e != nil {
+				if e = client.DeleteObjects(ctx, []string{v.key}); e != nil {
 					return e
 				}
-				_, exists, e = client.headObjectInfo(ctx, logical)
+				_, exists, e = client.HeadObjectInfo(ctx, logical)
 				if e != nil {
 					return e
 				}

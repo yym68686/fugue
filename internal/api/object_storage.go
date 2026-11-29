@@ -755,13 +755,13 @@ func (s *Server) handleMeasureObjectStoreUsage(w http.ResponseWriter, r *http.Re
 			return err
 		}
 		secret.Token = ""
-		b, err := newDataObjectBackend(model.DataBackend{Name: v.Name, Provider: v.Provider, Bucket: v.Bucket, Endpoint: v.Endpoint, Region: v.Region, Credentials: secret, Capabilities: model.DataBackendCapabilitiesForProvider(v.Provider)})
+		_, client, err := objectstorage.OpenS3(model.DataBackend{Name: v.Name, Provider: v.Provider, Bucket: v.Bucket, Endpoint: v.Endpoint, Region: v.Region, Credentials: secret, Capabilities: model.DataBackendCapabilitiesForProvider(v.Provider)})
 		if err != nil {
 			return err
 		}
 		var used, count int64
 		if v.Provider == model.DataBackendProviderBackblazeB2 {
-			pager := s3.NewListObjectVersionsPaginator(b.client, &s3.ListObjectVersionsInput{Bucket: aws.String(v.Bucket)}, func(o *s3.ListObjectVersionsPaginatorOptions) { o.StopOnDuplicateToken = true })
+			pager := s3.NewListObjectVersionsPaginator(client, &s3.ListObjectVersionsInput{Bucket: aws.String(v.Bucket)}, func(o *s3.ListObjectVersionsPaginatorOptions) { o.StopOnDuplicateToken = true })
 			for pager.HasMorePages() {
 				page, err := pager.NextPage(ctx)
 				if err != nil || (aws.ToBool(page.IsTruncated) && !pager.HasMorePages()) {
@@ -773,7 +773,7 @@ func (s *Server) handleMeasureObjectStoreUsage(w http.ResponseWriter, r *http.Re
 				}
 			}
 		} else {
-			pager := s3.NewListObjectsV2Paginator(b.client, &s3.ListObjectsV2Input{Bucket: aws.String(v.Bucket)})
+			pager := s3.NewListObjectsV2Paginator(client, &s3.ListObjectsV2Input{Bucket: aws.String(v.Bucket)})
 			for pager.HasMorePages() {
 				page, err := pager.NextPage(ctx)
 				if err != nil {

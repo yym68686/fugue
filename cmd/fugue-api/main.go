@@ -15,6 +15,7 @@ import (
 
 	"fugue/internal/api"
 	"fugue/internal/auth"
+	"fugue/internal/backupcredential"
 	"fugue/internal/config"
 	"fugue/internal/edgeauthkey"
 	"fugue/internal/inputhistory"
@@ -34,6 +35,16 @@ func main() {
 		return
 	}
 	cfg := config.APIFromEnv()
+	if len(os.Args) == 2 && os.Args[1] == "backfill-backup-credentials" {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		count, err := store.BackfillBackupCredentials(ctx, cfg.DatabaseURL, os.Getenv(backupcredential.EnvKey), 20)
+		if err != nil {
+			log.Fatal("backup credential backfill failed")
+		}
+		fmt.Println(count)
+		return
+	}
 	if len(os.Args) == 2 && (os.Args[1] == "sign-edge-activation" || os.Args[1] == "sign-edge-remediation") {
 		if err := runEdgeActivationSigner(os.Args[1], cfg.EdgeActivationPlanSigningProjectionDir); err != nil {
 			fmt.Fprintln(os.Stderr, "edge activation signing failed")
@@ -58,6 +69,9 @@ func main() {
 	}
 	store := store.New(cfg.DatabaseURL)
 	store.ConfigureDataBlobDir(os.Getenv("FUGUE_DATA_BLOB_DIR"))
+	if err := store.ConfigureBackupCredentials(os.Getenv(backupcredential.EnvKey)); err != nil {
+		logger.Fatalf("configure backup credentials: %v", err)
+	}
 	if err := store.Init(); err != nil {
 		logger.Fatalf("init store: %v", err)
 	}

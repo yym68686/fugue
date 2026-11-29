@@ -86,7 +86,7 @@ func TestPendingLonghornBackupResumesSameRunAfterCoordinationContention(t *testi
 			if _, err := stateStore.UpdateBackupRun(run.ID, store.BackupRunUpdate{HeartbeatAt: timePtrPtr(&old)}); err != nil {
 				t.Fatal(err)
 			}
-			first.recoverStaleBackupRuns(context.Background())
+			first.backupScheduler().RecoverStaleRuns(context.Background())
 			pending, err = stateStore.GetBackupRun(run.ID, "", true)
 			if err != nil || pending.Status != model.BackupRunStatusPending || pending.Attempt != run.Attempt {
 				t.Fatalf("waiting task was incorrectly recovered as a lost worker: %+v %v", pending, err)
@@ -98,8 +98,8 @@ func TestPendingLonghornBackupResumesSameRunAfterCoordinationContention(t *testi
 			configureTestControlPlaneBackupCoordination(second, backend)
 			second.backupRunner = runner
 			backend.setBlocked(false)
-			first.enqueueDueBackups(context.Background())
-			second.enqueueDueBackups(context.Background())
+			first.backupScheduler().Scan(context.Background())
+			second.backupScheduler().Scan(context.Background())
 			finished := waitPendingBackupStatus(t, stateStore, run.ID, model.BackupRunStatusSucceeded)
 			if calls.Load() != 1 || finished.Attempt != run.Attempt || finished.RetryCount != 0 {
 				t.Fatalf("duplicate execution or invented retry: calls=%d run=%+v", calls.Load(), finished)
@@ -124,7 +124,7 @@ func TestPendingLonghornBackupScannerHonorsDisabledPolicy(t *testing.T) {
 		calls.Add(1)
 		return nil, nil
 	}
-	server.enqueuePendingCoordinatedBackupRuns(context.Background())
+	server.backupScheduler().EnqueuePendingCoordinatedRuns(context.Background())
 	finished := waitPendingBackupStatus(t, stateStore, run.ID, model.BackupRunStatusFailed)
 	if calls.Load() != 0 || finished.ErrorCode != "backup_policy_disabled" {
 		t.Fatalf("scanner bypassed disabled policy: calls=%d run=%+v", calls.Load(), finished)
@@ -139,7 +139,7 @@ func TestPendingLonghornBackupScannerResumesRecoveredScheduledWorker(t *testing.
 	}
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	configureTestControlPlaneBackupCoordination(server, nil)
-	server.recoverStaleBackupRuns(context.Background())
+	server.backupScheduler().RecoverStaleRuns(context.Background())
 	recovered, err := stateStore.GetBackupRun(run.ID, "", true)
 	if err != nil || recovered.Status != model.BackupRunStatusPending || recovered.StartedAt == nil || recovered.NextRetryAt == nil {
 		t.Fatalf("Longhorn worker not requeued for observation: %+v %v", recovered, err)
@@ -150,7 +150,7 @@ func TestPendingLonghornBackupScannerResumesRecoveredScheduledWorker(t *testing.
 		}
 		return nil, nil
 	}
-	server.enqueuePendingCoordinatedBackupRuns(context.Background())
+	server.backupScheduler().EnqueuePendingCoordinatedRuns(context.Background())
 	waitPendingBackupStatus(t, stateStore, run.ID, model.BackupRunStatusSucceeded)
 }
 
@@ -174,7 +174,7 @@ func TestAcceptedOrdinaryBackupResumesWithoutRepeatingEffects(t *testing.T) {
 	}
 	first := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	replacement := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
-	first.recoverStaleBackupRuns(t.Context())
+	first.backupScheduler().RecoverStaleRuns(t.Context())
 	pending := waitPendingBackupStatus(t, stateStore, run.ID, model.BackupRunStatusPending)
 	if pending.StartedAt != nil || pending.Attempt != run.Attempt {
 		t.Fatalf("accepted backup was treated as an expired execution: %+v", pending)
@@ -200,7 +200,7 @@ func TestAcceptedOrdinaryBackupResumesWithoutRepeatingEffects(t *testing.T) {
 		}
 	}
 	first.backupRunner, replacement.backupRunner = runner, runner
-	replacement.enqueuePendingOrdinaryBackupRuns(t.Context())
+	replacement.backupScheduler().EnqueuePendingOrdinaryRuns(t.Context())
 	running := waitPendingBackupStatus(t, stateStore, run.ID, model.BackupRunStatusRunning)
 	first.executeBackupRun(t.Context(), run.ID)
 

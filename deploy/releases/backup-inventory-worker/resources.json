@@ -1,0 +1,44 @@
+{
+  "apiVersion": "release.fugue.dev/v2",
+  "kind": "ComponentResourceSet",
+  "items": [
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {"name": "fugue-backup-inventory-worker", "namespace": "fugue-system"},
+      "spec": {
+        "minReadySeconds": 5,
+        "progressDeadlineSeconds": 180,
+        "replicas": 1,
+        "revisionHistoryLimit": 3,
+        "selector": {"matchLabels": {"app.kubernetes.io/name": "fugue-backup-inventory-worker"}},
+        "strategy": {"type": "RollingUpdate", "rollingUpdate": {"maxUnavailable": 0, "maxSurge": 1}},
+        "template": {
+          "metadata": {"labels": {"app.kubernetes.io/name": "fugue-backup-inventory-worker", "app.kubernetes.io/component": "backup-inventory-worker"}},
+          "spec": {
+            "automountServiceAccountToken": false,
+            "terminationGracePeriodSeconds": 25,
+            "securityContext": {"runAsNonRoot": true, "runAsUser": 65532, "runAsGroup": 65532, "seccompProfile": {"type": "RuntimeDefault"}},
+            "containers": [
+              {
+                "name": "backup-inventory-worker",
+                "image": "placeholder",
+                "ports": [{"name": "metrics", "containerPort": 9090}],
+                "env": [
+                  {"name": "FUGUE_BACKUP_INVENTORY_DATABASE_URL", "valueFrom": {"secretKeyRef": {"name": "fugue-backup-inventory-worker-database", "key": "database-url"}}},
+                  {"name": "FUGUE_BACKUP_CREDENTIAL_ENCRYPTION_KEY", "valueFrom": {"secretKeyRef": {"name": "fugue-backup-credential-envelope", "key": "backup-key"}}},
+                  {"name": "GOMEMLIMIT", "value": "192MiB"}
+                ],
+                "securityContext": {"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": {"drop": ["ALL"]}},
+                "resources": {"requests": {"cpu": "25m", "memory": "48MiB"}, "limits": {"cpu": "250m", "memory": "256MiB"}},
+                "startupProbe": {"httpGet": {"path": "/healthz", "port": "metrics"}, "periodSeconds": 3, "failureThreshold": 14},
+                "livenessProbe": {"httpGet": {"path": "/healthz", "port": "metrics"}, "timeoutSeconds": 3, "periodSeconds": 15},
+                "readinessProbe": {"httpGet": {"path": "/readyz", "port": "metrics"}, "timeoutSeconds": 3, "periodSeconds": 5}
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

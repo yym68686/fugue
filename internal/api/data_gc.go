@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/objectstorage"
 	"fugue/internal/store"
 )
 
@@ -98,9 +99,7 @@ func (s *Server) dataNamespaceReferencesExcept(ctx context.Context, backend mode
 		if key == "" {
 			key = model.DataObjectKey(digest)
 		}
-		// objectKey only needs prefix metadata; avoid constructing SDK clients.
-		objects := &dataObjectBackend{backend: b}
-		out[objects.objectKey(key)] = true
+		out[objectstorage.PhysicalKey(b.Prefix, key)] = true
 	}
 	return out, nil
 }
@@ -149,7 +148,7 @@ func (s *Server) sweepDataNamespaceGC(ctx context.Context, workspace model.DataW
 			if err != nil {
 				return result, err
 			}
-			inventory, err = objects.listObjects(ctx, "blobs/sha256/")
+			inventory, err = objects.ListObjects(ctx, "blobs/sha256/")
 		} else {
 			var blobs []model.DataGCSweepCandidate
 			blobs, err = s.store.ListDataBlobDigests()
@@ -195,18 +194,18 @@ func (s *Server) sweepDataNamespaceGC(ctx context.Context, workspace model.DataW
 					candidate := model.DataGCSweepCandidate{Key: v.Key, Size: v.Size, LastModified: v.LastModified, Reason: reason}
 					if !dryRun {
 						if objects != nil {
-							logical, ok := objects.logicalObjectKey(v.Key)
+							logical, ok := objects.LogicalObjectKey(v.Key)
 							if !ok {
 								return errors.New("GC object outside backend namespace")
 							}
-							current, exists, e := objects.headObjectInfo(ctx, logical)
+							current, exists, e := objects.HeadObjectInfo(ctx, logical)
 							if e != nil {
 								return e
 							}
 							if !exists || !dataGCObjectIdentityMatches(v, current) {
 								continue
 							}
-							if e = objects.deleteObjects(ctx, []string{v.Key}); e != nil {
+							if e = objects.DeleteObjects(ctx, []string{v.Key}); e != nil {
 								return e
 							}
 						} else if e := s.store.DeleteDataBlobDigest(v.Key); e != nil {

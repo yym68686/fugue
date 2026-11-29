@@ -62,7 +62,7 @@ func (a backupUsageSource) ResolveNamespace(backendID, tenantID string, platform
 	if err != nil {
 		return backupusage.Namespace{}, err
 	}
-	return backupusage.NamespaceOf(backend.backend), nil
+	return backupusage.NamespaceOf(backend.Configuration()), nil
 }
 
 func (a backupUsageSource) ReadInventory(ctx context.Context, namespaceKey string) (backupusage.Inventory, error) {

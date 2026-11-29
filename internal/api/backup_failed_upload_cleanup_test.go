@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/backupworker"
 	"fugue/internal/model"
 	"fugue/internal/store"
 )
@@ -97,8 +98,8 @@ func TestBackupFailedRunObjectKeyAllowed(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := backupFailedRunObjectKeyAllowed(test.run, test.key); got != test.want {
-				t.Fatalf("backupFailedRunObjectKeyAllowed()=%t, want %t", got, test.want)
+			if got := backupworker.ObjectKeyAllowed(test.run, test.key); got != test.want {
+				t.Fatalf("backupworker.ObjectKeyAllowed()=%t, want %t", got, test.want)
 			}
 		})
 	}
@@ -106,8 +107,7 @@ func TestBackupFailedRunObjectKeyAllowed(t *testing.T) {
 
 func TestBackupObjectUploadTransactionCleansAttemptedPutAfterFailure(t *testing.T) {
 	fake := newFailedUploadS3(t)
-	backend := newTestDataObjectBackend(t, fake.URL)
-	backend.backend.Prefix = "backup-root"
+	backend := newTestDataObjectBackend(t, fake.URL, "backup-root")
 	stateStore := newStoreTestDatabase(t, "")
 	if err := stateStore.Init(); err != nil {
 		t.Fatalf("init store: %v", err)
@@ -115,12 +115,12 @@ func TestBackupObjectUploadTransactionCleansAttemptedPutAfterFailure(t *testing.
 	run := model.BackupRun{ID: "backup_run_cleanup", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}}
 	tx := newBackupObjectUploadTransaction(&Server{store: stateStore}, run, backend)
 	key := "control-plane/2026/07/29/21/backup_run_cleanup/control-plane.dump"
-	if err := tx.putObject(context.Background(), key, bytes.NewReader([]byte("dump")), 4); err != nil {
+	if err := tx.Put(context.Background(), key, bytes.NewReader([]byte("dump")), 4); err != nil {
 		t.Fatalf("put object: %v", err)
 	}
 	rootErr := errors.New("verify failed")
 	retErr := rootErr
-	tx.cleanupOnError(context.Background(), &retErr)
+	tx.CleanupOnError(context.Background(), &retErr)
 	if !errors.Is(retErr, rootErr) {
 		t.Fatalf("cleanup replaced root error: %v", retErr)
 	}
@@ -143,14 +143,14 @@ func TestBackupObjectUploadTransactionCleansAmbiguousFailedPut(t *testing.T) {
 	run := model.BackupRun{ID: "backup_run_ambiguous_put", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}}
 	tx := newBackupObjectUploadTransaction(&Server{store: stateStore}, run, backend)
 	key := "control-plane/2026/07/29/21/backup_run_ambiguous_put/control-plane.dump"
-	putErr := tx.putObject(context.Background(), key, bytes.NewReader([]byte("dump")), 4)
+	putErr := tx.Put(context.Background(), key, bytes.NewReader([]byte("dump")), 4)
 	if putErr == nil {
 		t.Fatal("expected ambiguous put to return an error")
 	}
 	if !fake.has(key) {
 		t.Fatal("ambiguous put fixture did not persist the object before returning an error")
 	}
-	tx.cleanupOnError(context.Background(), &putErr)
+	tx.CleanupOnError(context.Background(), &putErr)
 	if fake.has(key) {
 		t.Fatal("ambiguous failed put left its uploaded object behind")
 	}
@@ -172,7 +172,7 @@ func TestBackupObjectUploadTransactionPreservesCommittedArtifact(t *testing.T) {
 	}
 	key := "control-plane/2026/07/29/21/backup_run_committed/control-plane.dump"
 	tx := newBackupObjectUploadTransaction(&Server{store: stateStore}, run, backend)
-	if err := tx.putObject(context.Background(), key, bytes.NewReader([]byte("dump")), 4); err != nil {
+	if err := tx.Put(context.Background(), key, bytes.NewReader([]byte("dump")), 4); err != nil {
 		t.Fatalf("put object: %v", err)
 	}
 	if _, err := stateStore.CreateBackupArtifact(model.BackupArtifact{
@@ -185,7 +185,7 @@ func TestBackupObjectUploadTransactionPreservesCommittedArtifact(t *testing.T) {
 		t.Fatalf("create committed artifact: %v", err)
 	}
 	retErr := errors.New("ambiguous artifact commit")
-	tx.cleanupOnError(context.Background(), &retErr)
+	tx.CleanupOnError(context.Background(), &retErr)
 	if !fake.has(key) {
 		t.Fatal("cleanup deleted an object referenced by a committed artifact")
 	}
@@ -424,13 +424,12 @@ func TestBackupFailedRunProvesNoObjectUploadFailsClosed(t *testing.T) {
 }
 
 func TestBackupFailedRunObjectKeysFailsClosedOnUnexpectedSameRunKey(t *testing.T) {
-	backend := &dataObjectBackend{backend: model.DataBackend{Prefix: "backup-root"}}
 	run := model.BackupRun{ID: "backup_run_shape", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}}
 	objects := []dataObjectInfo{
 		{Key: "backup-root/control-plane/2026/07/29/20/backup_run_shape/control-plane.dump", Size: 10},
 		{Key: "backup-root/control-plane/2026/07/29/20/backup_run_shape/unknown.bin", Size: 20},
 	}
-	keys, bytes, err := backupFailedRunObjectKeys(run, backend, objects)
+	keys, bytes, err := backupFailedRunObjectKeys(run, "backup-root", objects)
 	if err == nil {
 		t.Fatal("expected unexpected same-run key to fail closed")
 	}
