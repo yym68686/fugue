@@ -114,7 +114,8 @@ SET LOCAL statement_timeout='3s';
 {provision.identity_sql()}
 SELECT json_build_object('namespace', 'fg-' || left(coalesce(nullif(trim(both '-' from
       regexp_replace(lower(b.tenant_id) COLLATE "C", '[^a-z0-9]+', '-', 'g')), ''), 'item'), 32),
-  'id', b.id, 'tenant', b.tenant_id, 'cluster', b.spec_json#>>'{{postgres,service_name}}',
+  'id', b.id, 'tenant', b.tenant_id, 'project', b.project_id, 'ownerApp', coalesce(b.owner_app_id, ''),
+  'cluster', b.spec_json#>>'{{postgres,service_name}}',
   'endpoint', coalesce(nullif(btrim(b.spec_json#>>'{{postgres,endpoint_service_name}}'),''),
                        btrim(b.spec_json#>>'{{postgres,service_name}}')))
 FROM public.fugue_backing_services b JOIN public.fugue_tenants t ON t.id=b.tenant_id
@@ -194,30 +195,50 @@ def probe_target(provision, pod, target):
 
 def check_target_network(provision, primary, pod, *, observe_only=False):
     targets = active_database_targets(provision, primary)
-    checked = 0
+    counts = dict.fromkeys(("admitted", "externalIngress", "platformPolicyMissing", "platformPolicyStale",
+                           "policyIdentityConflict", "clusterIdentityMismatch", "clusterUnavailable"), 0)
     probe = None
     for target in targets:
         namespace, cluster = (target[key] for key in ("namespace", "cluster"))
         workloads = json.loads(provision.kube("get", "--raw",
             f"/apis/postgresql.cnpg.io/v1/namespaces/{namespace}/clusters"))["items"]
-        if not any(item["metadata"]["name"] == cluster and not item["metadata"].get("deletionTimestamp")
-                   and item["metadata"].get("labels", {}).get("fugue.pro/backing-service-id") == target["id"]
-                   and item["metadata"].get("labels", {}).get("fugue.pro/tenant-id") == target["tenant"]
-                   and item["status"].get("readyInstances", 0) > 0 for item in workloads):
+        workload = next((item for item in workloads if item["metadata"]["name"] == cluster), None)
+        if (workload is None or workload["metadata"].get("deletionTimestamp")
+                or workload["status"].get("readyInstances", 0) < 1):
+            counts["clusterUnavailable"] += 1
+            continue
+        labels = workload["metadata"].get("labels", {})
+        required_labels = {"app.kubernetes.io/managed-by": "fugue", "fugue.pro/backing-service-id": target["id"],
+                           "fugue.pro/tenant-id": target["tenant"], "fugue.pro/project-id": target["project"],
+                           "fugue.pro/owner-app-id": target["ownerApp"]}
+        if any(labels.get(key, "") != value for key, value in required_labels.items()):
+            counts["clusterIdentityMismatch"] += 1
             continue
         policies = json.loads(provision.kube("get", "--raw",
             f"/apis/networking.k8s.io/v1/namespaces/{namespace}/networkpolicies"))["items"]
-        if not any(policy_allows_worker(policy, cluster, provision.config["namespace"]) for policy in policies):
-            raise ProvisionError("an active managed PostgreSQL cluster has no import-worker policy")
-        checked += 1
+        platform_name = "fugue-pg-ingress-" + cluster
+        platform = next((p for p in policies if p["metadata"]["name"] == platform_name), None)
+        external = [p for p in policies if p["metadata"]["name"] != platform_name
+                    and p["spec"]["podSelector"].get("matchLabels", {}).get("cnpg.io/cluster") == cluster
+                    and (not p["spec"].get("policyTypes") or "Ingress" in p["spec"]["policyTypes"])]
+        if platform and platform["metadata"].get("labels", {}).get("network.fugue.dev/postgres-service-id") != target["id"]:
+            counts["policyIdentityConflict"] += 1
+            continue
+        candidates = external if external else [platform] if platform else []
+        if not any(policy_allows_worker(policy, cluster, provision.config["namespace"]) for policy in candidates):
+            reason = "externalIngress" if external else "platformPolicyStale" if platform else "platformPolicyMissing"
+            counts[reason] += 1
+            continue
+        counts["admitted"] += 1
         if probe is None:
             probe = probe_target(provision, pod, target)
-    if probe is None:
-        raise ProvisionError("no ready managed PostgreSQL endpoint was available for an import-worker probe")
-    reached = probe.get("dnsProbe") == "accepting"
-    if not reached and not observe_only:
-        raise ProvisionError(f"managed PostgreSQL reachability check failed: {json.dumps(probe, sort_keys=True)}")
-    return {"managedPostgresPolicies": checked, "workerReachabilityProbes": int(reached), "networkProbe": probe}
+    reached = probe is not None and probe.get("dnsProbe") == "accepting"
+    report = {"managedPostgresPolicies": counts["admitted"], "workerReachabilityProbes": int(reached),
+              "networkProbe": probe, "networkPolicyCounts": counts}
+    blocked = len(targets) - counts["admitted"] - counts["clusterUnavailable"]
+    if not observe_only and (blocked or not reached):
+        raise ProvisionError(f"managed PostgreSQL reachability check failed: {json.dumps(report, sort_keys=True)}")
+    return report
 
 
 def wait_for_active_poll(provision, worker, primary, state, *, attempts=16):
