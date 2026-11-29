@@ -1303,7 +1303,7 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 		{"candidate-binaries", []string{"actions/checkout", "actions/setup-go", "", "actions/upload-artifact"},
 			[]string{"env", "name", "run"}, []string{"go build -mod=readonly", "sha256sum"}},
 		{"candidate-images", []string{"actions/checkout", "", "actions/upload-artifact"},
-			[]string{"name", "run"}, []string{"docker buildx build", "--platform linux/amd64", "--output \"type=oci,dest=$archive\"", "org.opencontainers.image.revision", "sha256sum"}},
+			[]string{"env", "name", "run"}, []string{"docker buildx build", "--platform linux/amd64", "--output \"type=oci,dest=$archive\"", "org.opencontainers.image.revision", "sha256sum"}},
 		{"observer-tests", []string{"actions/checkout", "actions/setup-go", ""},
 			[]string{"env", "name", "run"}, []string{"go test -mod=readonly", "./internal/productioncontrol ./cmd/fugue-production-control"}},
 	} {
@@ -1311,6 +1311,9 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 		jobKeys := []string{"runs-on", "steps", "timeout-minutes"}
 		if fixture.job == "observer-tests" {
 			jobKeys = []string{"runs-on", "services", "steps", "timeout-minutes"}
+		}
+		if fixture.job == "candidate-images" {
+			jobKeys = []string{"runs-on", "steps", "strategy", "timeout-minutes"}
 		}
 		if !reflect.DeepEqual(yamlMappingKeys(t, job), jobKeys) ||
 			yamlMappingValue(t, job, "runs-on").Value != "ubuntu-latest" {
@@ -1344,6 +1347,7 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 			t.Fatalf("%s checkout must not retain credentials", fixture.job)
 		}
 	}
+	assertNativeCandidateImagesCoverRegisteredDockerfiles(t, yamlMappingValue(t, jobs, "candidate-images"))
 	observer := yamlMappingValue(t, jobs, "observer-tests")
 	services := yamlMappingValue(t, observer, "services")
 	if !reflect.DeepEqual(yamlMappingKeys(t, services), []string{"postgres"}) {
@@ -1375,6 +1379,67 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 		if strings.Contains(string(raw), forbidden) {
 			t.Fatalf("candidate workflow crosses the production boundary: %s", forbidden)
 		}
+	}
+}
+
+func assertNativeCandidateImagesCoverRegisteredDockerfiles(t *testing.T, job *yaml.Node) {
+	t.Helper()
+	strategy := yamlMappingValue(t, job, "strategy")
+	matrix := yamlMappingValue(t, strategy, "matrix")
+	if !reflect.DeepEqual(yamlMappingKeys(t, strategy), []string{"fail-fast", "matrix"}) ||
+		!reflect.DeepEqual(yamlMappingKeys(t, matrix), []string{"include"}) {
+		t.Fatal("candidate images must use explicit build-only archive groups")
+	}
+	groups := yamlMappingValue(t, matrix, "include")
+	if groups.Kind != yaml.SequenceNode || len(groups.Content) == 0 {
+		t.Fatal("candidate image archive groups are unavailable")
+	}
+	file, err := os.Open("../../deploy/releases/components.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	registry, err := DecodeRegistry(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remaining := map[string]bool{"Dockerfile.release-bootstrap": true}
+	for _, component := range registry.Components {
+		if component.Artifact.Context != "." {
+			t.Fatalf("candidate build context for %s must be reviewed", component.ID)
+		}
+		remaining[component.Artifact.Dockerfile] = true
+	}
+	archiveName := regexp.MustCompile(`^native-[a-z-]+-linux-amd64-oci$`)
+	artifacts := make(map[string]bool)
+	for _, group := range groups.Content {
+		if !reflect.DeepEqual(yamlMappingKeys(t, group), []string{"artifact", "components"}) {
+			t.Fatal("unexpected archive group input")
+		}
+		artifact := yamlMappingValue(t, group, "artifact").Value
+		components := strings.Fields(yamlMappingValue(t, group, "components").Value)
+		if !archiveName.MatchString(artifact) || artifacts[artifact] || len(components) == 0 {
+			t.Fatalf("archive group has a duplicate or invalid name or no images: %q", artifact)
+		}
+		artifacts[artifact] = true
+		for _, component := range components {
+			dockerfile := "Dockerfile." + component
+			if !remaining[dockerfile] {
+				t.Fatalf("candidate archive repeats or names an unknown Dockerfile: %s", dockerfile)
+			}
+			delete(remaining, dockerfile)
+		}
+	}
+	if len(remaining) != 0 {
+		t.Fatalf("missing candidate builds for registered Dockerfiles: %v", remaining)
+	}
+	steps := yamlMappingValue(t, job, "steps").Content
+	env := yamlMappingValue(t, steps[1], "env")
+	upload := yamlMappingValue(t, steps[2], "with")
+	if !reflect.DeepEqual(yamlMappingKeys(t, env), []string{"FUGUE_CANDIDATE_COMPONENTS"}) ||
+		yamlMappingValue(t, env, "FUGUE_CANDIDATE_COMPONENTS").Value != "${{ matrix.components }}" ||
+		yamlMappingValue(t, upload, "name").Value != "${{ matrix.artifact }}" {
+		t.Fatal("candidate image build and upload must use the same reviewed archive group")
 	}
 }
 

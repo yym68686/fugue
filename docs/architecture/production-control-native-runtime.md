@@ -874,14 +874,18 @@ and does not record an intent or submit a release. Use the standalone
 
 The standalone `build-native-control` workflow builds Linux candidate binaries
 for the API, bootstrap, Guardian, declarative release executor,
-production-control CLI and Front. It also exports deployable Linux OCI archives
-for the API, Edge, bootstrap and Guardian. Both jobs use GitHub-hosted runners
-with source read permissions and upload to the run's artifact storage. The OCI
-archive includes the source revision, checksum and exact manifest and config
-digests for each component. GitHub has no credential to import or approve these
-images. Retain reviewed archives or immutable images independently of GitHub
-before a disconnected drill. The separate legacy release workflow remains in
-effect until provider-side cutover is proven.
+production-control CLI and Front. It exports Linux/amd64 OCI archives for
+every distinct Dockerfile in the declarative component registry and for
+the bootstrapper. Find the archives in four artifact groups:
+`native-control-linux-amd64-oci`, `native-workers-linux-amd64-oci`,
+`native-infrastructure-linux-amd64-oci`, and
+`native-node-services-linux-amd64-oci`. Shared images, including Edge
+images for DNS and Front, are archived once per revision. Each group contains
+the source revision, checksums, and exact manifest and config digests.
+Hosted runners upload to the run's artifact storage using source read
+permissions. Retain reviewed archives or immutable images in independent
+custody before a disconnected drill. Guardian verifies the imported image
+and requires separate Fugue approval before a release can proceed.
 
 From a host with separate registry intake credentials, `skopeo copy --all
 --preserve-digests oci-archive:api.oci.tar docker://REPOSITORY:candidate-REVISION`

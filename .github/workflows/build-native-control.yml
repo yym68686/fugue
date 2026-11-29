@@ -5,10 +5,7 @@ on:
     paths:
       - '.dockerignore'
       - '.github/workflows/build-native-control.yml'
-      - 'Dockerfile.api'
-      - 'Dockerfile.edge'
-      - 'Dockerfile.release-bootstrap'
-      - 'Dockerfile.release-guardian'
+      - 'Dockerfile.*'
       - 'assets/**'
       - 'cmd/**'
       - 'deploy/environments/production/node-participation/policy.json'
@@ -92,12 +89,26 @@ jobs:
   candidate-images:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - artifact: native-control-linux-amd64-oci
+            components: api edge release-bootstrap release-guardian
+          - artifact: native-workers-linux-amd64-oci
+            components: database-import-worker hosted-dns-worker observation-worker storage-audit-worker tls-issuer
+          - artifact: native-infrastructure-linux-amd64-oci
+            components: agent controller edge-control image-cache schema-migrate
+          - artifact: native-node-services-linux-amd64-oci
+            components: edge-image-gc ssh-control telemetry-agent
     steps:
       - name: Check out source without retaining credentials
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
       - name: Export Linux OCI archives without any registry destination
+        env:
+          FUGUE_CANDIDATE_COMPONENTS: ${{ matrix.components }}
         run: |
           set -euo pipefail
           stage="$(mktemp -d "${RUNNER_TEMP}/fugue-native-images.XXXXXX")"
@@ -105,8 +116,10 @@ jobs:
           revision="$(git rev-parse HEAD)"
           docker buildx create --driver docker-container --name "$builder" >/dev/null
           trap 'docker buildx rm "$builder" >/dev/null' EXIT
-          components=(api edge release-bootstrap release-guardian)
+          read -r -a components <<< "$FUGUE_CANDIDATE_COMPONENTS"
+          test "${#components[@]}" -gt 0
           for component in "${components[@]}"; do
+            [[ "$component" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]]
             archive="$stage/$component.oci.tar"
             docker buildx build --builder "$builder" --platform linux/amd64 \
               --file "Dockerfile.$component" \
@@ -137,7 +150,7 @@ jobs:
       - name: Upload archives to CI only
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: native-control-linux-amd64-oci
+          name: ${{ matrix.artifact }}
           path: ${{ env.FUGUE_CANDIDATE_IMAGE_DIRECTORY }}
           if-no-files-found: error
           compression-level: 0
