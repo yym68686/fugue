@@ -432,6 +432,9 @@ At `a1a537e2e`, the [artifact-content replay](https://github.com/yym68686/fugue/
 passed all 20 incremental samples with per-sample target checks and a P95
 of 45.485s. The paired legacy P95 was 19.260s. The Go oracle passed across 186
 packages. Promotion still requires acceptable timing for the other edit classes.
+The [paired Store assembly replay](https://github.com/yym68686/fugue/actions/runs/46319977618)
+passed the same oracle and target checks. All 20 candidate samples reached
+the execution deadline, against a legacy P95 of 41.931s with no failures.
 
 ## Production isolation decision
 
