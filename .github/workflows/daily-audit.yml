@@ -49,6 +49,13 @@ on:
         description: 'Count artifact target agreement checks inside each incremental candidate budget'
         type: boolean
         default: false
+      shadow_go_parallelism:
+        description: 'Go package parallelism shared by both arms of the report-only replay'
+        type: choice
+        options:
+          - '2'
+          - '4'
+        default: '2'
 
 permissions:
   contents: read
@@ -71,7 +78,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      GOFLAGS: -p=2
+      GOFLAGS: -p=${{ inputs.shadow_go_parallelism || '2' }}
       PYTHONDONTWRITEBYTECODE: '1'
       SHADOW_CASE: ${{ inputs.shadow_case }}
       SHADOW_INCREMENTAL: ${{ inputs.shadow_incremental }}
