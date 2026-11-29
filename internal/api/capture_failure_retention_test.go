@@ -54,3 +54,22 @@ func TestAgentFailureReceiptsDoNotClassifyOtherCaptureKindsAsRequests(t *testing
 		t.Fatal("preview, internal, DNS or successful reads were counted as Agent failures", failures)
 	}
 }
+
+func TestCaptureSnapshotCannotRewriteRetainedEvidence(t *testing.T) {
+	s := &Server{}
+	ctx, trace := s.beginCaptureTrace(context.Background(), "dns-runtime-facts")
+	observeCapture(ctx, captureEvent{Stage: "original", Mismatches: []string{"fence"},
+		DNSReplacement: &captureDNSReplacement{Base: "state_replaced"}})
+	finished := s.finishCaptureTrace(trace, "authority", errors.New("private-error"), 0, 1)
+	finished.Events[0].Mismatches[0] = "changed by request"
+	first := s.captures.Snapshot()
+	first.Captures.Receipts[0].Events[0].DNSReplacement.Base = "changed by snapshot"
+	first.DNSFailures.Receipts[0].Events[0].Stage = "changed by failure snapshot"
+	retained := s.captures.Snapshot()
+	for _, observed := range []captureReceipt{retained.Captures.Receipts[0], retained.DNSFailures.Receipts[0]} {
+		event := observed.Events[0]
+		if event.Stage != "original" || event.Mismatches[0] != "fence" || event.DNSReplacement.Base != "state_replaced" {
+			t.Fatalf("retained capture was rewritten: %+v", event)
+		}
+	}
+}
