@@ -19,14 +19,15 @@ import (
 	"fugue/internal/pgimage"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/sshidentity"
+	storecontract "fugue/internal/store/contract"
 	"fugue/internal/store/internal/artifactcontent"
 
 	k8svalidation "k8s.io/apimachinery/pkg/util/validation"
 )
 
 var (
-	ErrNotFound            = errors.New("not found")
-	ErrConflict            = errors.New("conflict")
+	ErrNotFound            = storecontract.ErrNotFound
+	ErrConflict            = storecontract.ErrConflict
 	ErrInvalidInput        = errors.New("invalid input")
 	ErrIdempotencyMismatch = errors.New("idempotency key mismatch")
 	ErrActiveDeployExists  = errors.New("active deploy exists")
