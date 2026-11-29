@@ -2,113 +2,43 @@ package store
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
-	"strings"
+	"database/sql"
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/edgenetwork"
 )
 
+func (s *Store) edgeNetwork() edgenetwork.Repository {
+	return edgenetwork.NewRepository(s.db, func(ctx context.Context, tx *sql.Tx, cutoff time.Time) (bool, error) {
+		return apiMayPruneDuringSampleIngestion(ctx, tx, networkSampleRetention, cutoff)
+	}, ErrInvalidInput)
+}
+
 func (s *Store) RecordEdgeNetworkSamples(ctx context.Context, samples []model.EdgeNetworkSample, pruneBefore time.Time) error {
-	return s.recordEdgeNetworkSamples(ctx, samples, pruneBefore, false)
+	return s.edgeNetwork().RecordEdgeNetworkSamples(ctx, samples, pruneBefore)
 }
 
 func (s *Store) RecordEdgeNetworkRouteWitnesses(ctx context.Context, samples []model.EdgeNetworkSample, pruneBefore time.Time) error {
-	return s.recordEdgeNetworkSamples(ctx, samples, pruneBefore, true)
-}
-
-func (s *Store) recordEdgeNetworkSamples(ctx context.Context, samples []model.EdgeNetworkSample, pruneBefore time.Time, witnesses bool) error {
-	if len(samples) > 128 {
-		return fmt.Errorf("network observation batch exceeds bound")
-	}
-	for _, sample := range samples {
-		if (sample.Source == "route_tls_witness_v1") != witnesses {
-			return fmt.Errorf("network evidence source differs from collection")
-		}
-		if err := model.ValidateEdgeNetworkSample(sample); err != nil {
-			return err
-		}
-	}
-	// A heartbeat may carry 128 observations. Send one bounded INSERT so
-	// the caller's deadline does not pay one database round trip per row.
-	// Preserve first-write wins and keep legacy in-line retention atomic
-	// until the worker owns deletion.
-	var query strings.Builder
-	query.WriteString("INSERT INTO fugue_edge_network_samples (edge_id, id, hostname, observed_at, sample_json) VALUES ")
-	args := make([]any, 0, len(samples)*5)
-	for i, sample := range samples {
-		raw, err := json.Marshal(sample)
-		if err != nil {
-			return err
-		}
-		if i > 0 {
-			query.WriteString(", ")
-		}
-		base := len(args)
-		fmt.Fprintf(&query, "($%d, $%d, $%d, $%d, $%d)", base+1, base+2, base+3, base+4, base+5)
-		args = append(args, sample.EdgeID, sample.ID, networkObservationHostnameKey(sample.Hostname, witnesses), sample.ObservedAt, raw)
-	}
-	query.WriteString(" ON CONFLICT (edge_id, id) DO NOTHING")
-	transaction, err := beginObservationSampleIngestion(ctx, s.db)
-	if err != nil {
-		return err
-	}
-	defer transaction.Rollback()
-	if !pruneBefore.IsZero() {
-		allowed, err := apiMayPruneDuringSampleIngestion(ctx, transaction, networkSampleRetention, pruneBefore)
-		if err != nil {
-			return err
-		}
-		if allowed {
-			if _, err := transaction.ExecContext(ctx, `DELETE FROM fugue_edge_network_samples WHERE observed_at < $1`, pruneBefore); err != nil {
-				return err
-			}
-		}
-	}
-	if len(samples) > 0 {
-		if _, err := transaction.ExecContext(ctx, query.String(), args...); err != nil {
-			return err
-		}
-	}
-	return transaction.Commit()
+	return s.edgeNetwork().RecordEdgeNetworkRouteWitnesses(ctx, samples, pruneBefore)
 }
 
 func (s *Store) ListEdgeNetworkSamples(ctx context.Context, hostname string, since time.Time, limit int) ([]model.EdgeNetworkSample, error) {
-	return s.listEdgeNetworkSamples(ctx, hostname, since, limit, false)
+	return s.edgeNetwork().ListEdgeNetworkSamples(ctx, hostname, since, limit)
 }
 
 func (s *Store) ListEdgeNetworkRouteWitnesses(ctx context.Context, hostname string, since time.Time, limit int) ([]model.EdgeNetworkSample, error) {
-	return s.listEdgeNetworkSamples(ctx, hostname, since, limit, true)
+	return s.edgeNetwork().ListEdgeNetworkRouteWitnesses(ctx, hostname, since, limit)
 }
 
-func networkObservationHostnameKey(hostname string, witnesses bool) string {
-	if witnesses {
-		return "route-witness:" + hostname
-	}
-	return hostname
+func (s *Store) ListPassiveEdgeNetworkSamples(ctx context.Context, edgeIDs []string, since, before time.Time, limit int) ([]model.EdgeNetworkSample, error) {
+	return s.edgeNetwork().ListPassiveEdgeNetworkSamples(ctx, edgeIDs, since, before, limit)
 }
 
-func (s *Store) listEdgeNetworkSamples(ctx context.Context, hostname string, since time.Time, limit int, witnesses bool) ([]model.EdgeNetworkSample, error) {
-	if hostname == "" || limit < 1 || limit > 4096 || since.IsZero() {
-		return nil, fmt.Errorf("bounded hostname network observation query required")
-	}
-	samples := []model.EdgeNetworkSample{}
-	rows, err := s.db.QueryContext(ctx, `SELECT sample_json FROM fugue_edge_network_samples WHERE hostname = $1 AND observed_at >= $2 ORDER BY observed_at DESC, edge_id, id LIMIT $3`, networkObservationHostnameKey(hostname, witnesses), since, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var raw []byte
-		var sample model.EdgeNetworkSample
-		if err := rows.Scan(&raw); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(raw, &sample); err != nil {
-			return nil, err
-		}
-		samples = append(samples, sample)
-	}
-	return samples, rows.Err()
+func (s *Store) RecordEdgeClientProbeReport(ctx context.Context, report model.EdgeClientProbeReport) error {
+	return s.edgeNetwork().RecordEdgeClientProbeReport(ctx, report)
+}
+
+func (s *Store) ListEdgeClientProbeReports(ctx context.Context, hostname string, since time.Time, limit int) ([]model.EdgeClientProbeReport, error) {
+	return s.edgeNetwork().ListEdgeClientProbeReports(ctx, hostname, since, limit)
 }

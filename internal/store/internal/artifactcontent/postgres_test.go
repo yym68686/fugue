@@ -1,30 +1,20 @@
-package store
+package artifactcontent
 
 import (
 	"database/sql"
 	"errors"
-	"net/url"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testpostgres"
 )
 
-// This test uses an existing disposable loopback database, rolls back the main
-// transaction and removes its one committed concurrency fixture. It installs
-// no schema and never touches compiler-input storage.
 func TestPlatformArtifactContentPostgresDoesNotRewriteExistingBytes(t *testing.T) {
-	dsn := os.Getenv("FUGUE_ARTIFACT_CONTENT_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("requires an existing disposable loopback PostgreSQL database")
-	}
-	u, err := url.Parse(dsn)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires an existing disposable loopback fugue_test database")
-	}
-	db, err := sql.Open("pgx", dsn)
+	conflict := errors.New("conflict")
+	repository := NewRepository(func(err error) error { return err }, conflict)
+	db, err := sql.Open("pgx", testpostgres.Database(t, "artifact-content"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,13 +34,12 @@ func TestPlatformArtifactContentPostgresDoesNotRewriteExistingBytes(t *testing.T
 		payload.WriteString(model.NewID("content"))
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	a := model.PlatformArtifact{Content: map[string]any{"payload": payload.String()}, CreatedAt: now, UpdatedAt: now}
-	a.ContentHash, err = platformArtifactContentHash(a.Content)
+	content := model.PlatformArtifact{Content: map[string]any{"payload": payload.String()}, CreatedAt: now, UpdatedAt: now}
+	content.ContentHash, err = Hash(content.Content)
 	if err != nil {
 		t.Fatal(err)
 	}
-	content := buildPlatformArtifactContent(a)
-	first, err := pgUpsertPlatformArtifactContent(t.Context(), tx, content)
+	first, err := repository.Put(t.Context(), tx, content, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +50,7 @@ func TestPlatformArtifactContentPostgresDoesNotRewriteExistingBytes(t *testing.T
 	content.UpdatedAt = now.Add(time.Hour)
 	content.CreatedAt = now.Add(time.Minute)
 	for range 8 {
-		got, err := pgUpsertPlatformArtifactContent(t.Context(), tx, content)
+		got, err := repository.Put(t.Context(), tx, content, false)
 		if err != nil || !got.CreatedAt.Equal(first.CreatedAt) || !got.UpdatedAt.Equal(first.UpdatedAt) {
 			t.Fatal("duplicate content changed original timestamps", err)
 		}
@@ -82,19 +71,14 @@ func TestPlatformArtifactContentPostgresDoesNotRewriteExistingBytes(t *testing.T
 	defer concurrent.Rollback()
 	other := content
 	other.Content = map[string]any{"concurrent": model.NewID("content")}
-	other.ContentHash, err = platformArtifactContentHash(other.Content)
+	other.ContentHash, err = Hash(other.Content)
 	if err != nil {
 		t.Fatal(err)
 	}
-	other = buildPlatformArtifactContent(model.PlatformArtifact{ContentHash: other.ContentHash, Content: other.Content, CreatedAt: now, UpdatedAt: now})
-	if _, err := pgUpsertPlatformArtifactContent(t.Context(), concurrent, other); err != nil {
+	other.CreatedAt, other.UpdatedAt = now, now
+	if _, err := repository.Put(t.Context(), concurrent, other, false); err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
-		if _, err := db.Exec(`DELETE FROM fugue_platform_artifact_contents WHERE content_hash=$1`, other.ContentHash); err != nil {
-			t.Error("remove exact owned test row", err)
-		}
-	}()
 	type result struct {
 		content model.PlatformArtifactContent
 		err     error
@@ -102,7 +86,7 @@ func TestPlatformArtifactContentPostgresDoesNotRewriteExistingBytes(t *testing.T
 	complete := make(chan result, 1)
 	other.UpdatedAt = now.Add(time.Hour)
 	go func() {
-		got, err := pgUpsertPlatformArtifactContent(t.Context(), tx, other)
+		got, err := repository.Put(t.Context(), tx, other, false)
 		complete <- result{got, err}
 	}()
 	waiting := false
@@ -138,7 +122,7 @@ func TestPlatformArtifactContentPostgresDoesNotRewriteExistingBytes(t *testing.T
 		if _, err := tx.Exec(statement, content.ContentHash); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := pgUpsertPlatformArtifactContent(t.Context(), tx, content); !errors.Is(err, ErrConflict) {
+		if _, err := repository.Put(t.Context(), tx, content, true); !errors.Is(err, conflict) {
 			t.Fatal("corrupt existing "+corrupt+" was overwritten", err)
 		}
 		if _, err := tx.Exec(`ROLLBACK TO SAVEPOINT content_corruption`); err != nil {

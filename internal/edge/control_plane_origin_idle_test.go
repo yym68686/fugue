@@ -61,6 +61,8 @@ func TestControlPlaneOriginReusesUnusedDialBeyondHeaderBudget(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+	const headerBudget = time.Second
+	const unusedDialDelay = headerBudget + 250*time.Millisecond
 	warmEntered, warmRelease := make(chan struct{}), make(chan struct{})
 	var posts atomic.Int32
 	var uses sync.Map
@@ -83,8 +85,9 @@ func TestControlPlaneOriginReusesUnusedDialBeyondHeaderBudget(t *testing.T) {
 		}
 		_, _ = io.WriteString(w, "ok")
 	}))
-	// Matches the API listener: idle waiting precedes its header-read budget.
-	backend.Config.ReadHeaderTimeout = 10 * time.Second
+	// Use a shorter header budget while keeping the actual listener, HTTP
+	// transport and the ordering of header and idle deadlines.
+	backend.Config.ReadHeaderTimeout = headerBudget
 	backend.Config.IdleTimeout = 2 * time.Minute
 	backend.Listener = httpserver.WithInitialIdleTimeout(backend.Listener, backend.Config.IdleTimeout)
 	backend.Start()
@@ -161,7 +164,7 @@ func TestControlPlaneOriginReusesUnusedDialBeyondHeaderBudget(t *testing.T) {
 		t.Fatal("unused connection retired before the API idle deadline")
 	case <-unused.eofSeen:
 		t.Fatal("API closed the unused connection at its header deadline")
-	case <-time.After(11 * time.Second):
+	case <-time.After(unusedDialDelay):
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}

@@ -50,10 +50,16 @@ token and uses its own health and reconciliation metrics. The release
 records the settled Pod image and a fresh standby poll. The old API remains
 the executor and keeps the persisted order format readable by API rollback.
 
-A transfer requires an independent issuer process, a compatible current and
-rollback API, and a drain of persisted attempts. Both processes must observe
-the same stored writer. The transfer path must keep the API's challenge
-serving and policy routes available during issuer restarts and rollbacks.
+The transfer is a separate declarative release. It checks the exact running
+and recorded rollback worker, the API and its recorded rollback, and the
+declared primary. PostgreSQL waits for a free writer lock and refuses the
+transfer while a persisted attempt is live or has only just expired. The
+transfer atomically protects the owner and private attempt records against
+writes using the API's login. The independent worker must then observe the
+new owner and start an active pass after the recorded transfer time. The
+receipt records these two facts separately because an ACME server or DNS
+authority may still be processing an individual order. API policy, challenge
+and certificate-serving routes continue to use their existing contracts.
 
 ### Backup inventory compatibility
 

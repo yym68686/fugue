@@ -60,13 +60,25 @@ BEGIN READ ONLY;
 SET LOCAL statement_timeout = '3s';
 {provision.identity_sql()}
 SELECT json_build_object('owner', fugue_tls_issuer.writer_v1(),
-    'policyGeneration', (fugue_tls_issuer.policy_v1()->>'generation')::bigint);
+    'policyGeneration', (fugue_tls_issuer.policy_v1()->>'generation')::bigint,
+    'transferUnix', EXTRACT(EPOCH FROM m.updated_at)::bigint,
+    'fenced', metadata.relowner = r.oid AND NOT pg_has_role(d.datdba, r.oid, 'MEMBER')
+        AND NOT has_table_privilege(d.datdba, metadata.oid, 'TRUNCATE,TRIGGER')
+        AND EXISTS (SELECT FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid
+            WHERE t.tgrelid=metadata.oid AND t.tgname='fugue_tls_issuer_writer_v1'
+                AND t.tgenabled='A' AND t.tgtype=31 AND p.proowner=r.oid AND NOT p.prosecdef
+                AND p.oid=to_regprocedure('fugue_tls_issuer.guard_legacy_state_v1()')))
+FROM pg_database d JOIN pg_roles r ON r.rolname=current_user AND r.rolsuper
+JOIN pg_class metadata ON metadata.oid='public.fugue_meta'::regclass
+LEFT JOIN public.fugue_meta m ON m.key='tls-issuance/v1/writer'
+WHERE d.datname=current_database();
 COMMIT;
 """).splitlines()
     if len(outcome) != 2 or outcome[0] != "1":
         raise ProvisionError("TLS issuer database identity could not be confirmed")
     result = json.loads(outcome[1])
-    if result["owner"] not in {"api", "worker"}:
+    if (result["owner"] not in {"api", "worker"}
+            or (result["owner"] == "worker") != bool(result["fenced"] and result["transferUnix"])):
         raise ProvisionError("invalid persisted TLS executor")
     return result
 

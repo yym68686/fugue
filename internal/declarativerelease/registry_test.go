@@ -475,6 +475,9 @@ func TestProductionTrafficEpochCompilerOwnersAreExplicit(t *testing.T) {
 			}
 		}
 	}
+	if !containsString(owners["api"].SourceRoots, "internal/releasetraffic") {
+		t.Fatal("API must declare the production release traffic planner")
+	}
 }
 
 func containsString(values []string, want string) bool {

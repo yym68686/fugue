@@ -23,6 +23,18 @@ type platformStateDB interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }
 
+var platformArtifactBodies = artifactcontent.NewRepository(mapDBErr, ErrConflict)
+
+func (s *Store) deduplicatePlatformArtifactContent(ctx context.Context) (int, error) {
+	if s.db == nil || !s.artifactContentReferencesEnabled() {
+		return 0, nil
+	}
+	return platformArtifactBodies.Deduplicate(ctx, s.db,
+		func(ctx context.Context, tx *sql.Tx, id string) (model.PlatformArtifact, error) {
+			return pgGetPlatformArtifactForUpdate(ctx, tx, id, false)
+		}, s.VerifyPlatformArtifactIntegrity)
+}
+
 // Publication verifies bounded signed member graphs and then rechecks fresh
 // convergence/admission before commit. Its budget must cover that CPU work as
 // well as SQL; the ordinary ten-second point-query budget can expire between
@@ -53,13 +65,8 @@ func (s *Store) pgCreatePlatformArtifact(artifact model.PlatformArtifact) (model
 	if err != nil {
 		return model.PlatformArtifact{}, err
 	}
-	if _, err := pgUpsertPlatformArtifactContent(ctx, tx, buildPlatformArtifactContent(artifact)); err != nil {
+	if _, err := platformArtifactBodies.Put(ctx, tx, artifact, reference); err != nil {
 		return model.PlatformArtifact{}, err
-	}
-	if reference {
-		if err := pgAdmitPlatformArtifactContentReference(ctx, tx, artifact.ContentHash); err != nil {
-			return model.PlatformArtifact{}, err
-		}
 	}
 	out, err := pgInsertPlatformArtifact(ctx, tx, artifact, reference)
 	if err != nil {
@@ -159,37 +166,6 @@ RETURNING last_sequence`,
 	return sequence, nil
 }
 
-func pgUpsertPlatformArtifactContent(ctx context.Context, db platformStateDB, content model.PlatformArtifactContent) (model.PlatformArtifactContent, error) {
-	contentJSON, err := marshalJSON(content.Content)
-	if err != nil {
-		return model.PlatformArtifactContent{}, err
-	}
-	out, err := scanPlatformArtifactContent(db.QueryRowContext(ctx, `
-INSERT INTO fugue_platform_artifact_contents (
-	content_hash, content_json, size_bytes, created_at, updated_at, content_kind
-) VALUES (
-	$1, $2::jsonb, $3, $4, $5, 'platform-artifact-v1'
-) ON CONFLICT (content_hash) DO NOTHING
-RETURNING content_hash, content_json, size_bytes, created_at, updated_at`,
-		content.ContentHash, contentJSON, content.SizeBytes, content.CreatedAt, content.UpdatedAt))
-	if errors.Is(err, ErrNotFound) {
-		// A separate statement sees an equivalent concurrent insert after its
-		// transaction commits. A CTE sharing the insert's snapshot can miss it.
-		// Content-addressed bytes are immutable: neither rewrite TOAST/index
-		// storage nor renew their timestamps when another generation reuses them.
-		out, err = scanPlatformArtifactContent(db.QueryRowContext(ctx, `
-SELECT content_hash, content_json, size_bytes, created_at, updated_at
-FROM fugue_platform_artifact_contents WHERE content_hash = $1`, content.ContentHash))
-	}
-	if err != nil {
-		return model.PlatformArtifactContent{}, mapDBErr(err)
-	}
-	if err := verifyReusedPlatformArtifactContent(out, content); err != nil {
-		return model.PlatformArtifactContent{}, err
-	}
-	return out, nil
-}
-
 func pgInsertPlatformArtifact(ctx context.Context, db platformStateDB, artifact model.PlatformArtifact, reference ...bool) (model.PlatformArtifact, error) {
 	scopeJSON, err := marshalJSON(artifact.Scope)
 	if err != nil {
@@ -244,10 +220,7 @@ func (s *Store) pgGetPlatformArtifactContent(contentHash string) (model.Platform
 func (s *Store) pgGetPlatformArtifactContentContext(parent context.Context, contentHash string) (model.PlatformArtifactContent, error) {
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
-	content, err := scanPlatformArtifactContent(s.db.QueryRowContext(ctx, `
-SELECT content_hash, content_json, size_bytes, created_at, updated_at
-FROM fugue_platform_artifact_contents
-WHERE content_hash = $1`, contentHash))
+	content, err := platformArtifactBodies.ReadInline(ctx, s.db, contentHash)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, ErrNotFound) {
 			chunked, chunkErr := s.pgReadChunkedContent(ctx, contentHash)
@@ -2487,26 +2460,6 @@ func scanPlatformArtifactWithDecoder(scanner sqlScanner, decodeContent func([]by
 	artifact.Metadata = metadata
 	artifact.Provenance = provenance
 	return artifact, nil
-}
-
-func scanPlatformArtifactContent(scanner sqlScanner) (model.PlatformArtifactContent, error) {
-	var content model.PlatformArtifactContent
-	var contentRaw []byte
-	if err := scanner.Scan(
-		&content.ContentHash,
-		&contentRaw,
-		&content.SizeBytes,
-		&content.CreatedAt,
-		&content.UpdatedAt,
-	); err != nil {
-		return model.PlatformArtifactContent{}, mapDBErr(err)
-	}
-	decoded, err := artifactcontent.Decode(contentRaw)
-	if err != nil {
-		return model.PlatformArtifactContent{}, err
-	}
-	content.Content = decoded
-	return content, nil
 }
 
 func scanPlatformArtifactRelease(scanner sqlScanner) (model.PlatformArtifactRelease, error) {

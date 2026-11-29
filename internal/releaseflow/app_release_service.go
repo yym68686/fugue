@@ -343,6 +343,15 @@ func FirstNonNilTime(values ...*time.Time) *time.Time {
 	return nil
 }
 
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
 func (s AppReleaseService) now() time.Time {
 	if s.Now != nil {
 		return s.Now().UTC()

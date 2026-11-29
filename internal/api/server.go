@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"fugue/internal/api/internal/dnsobservation"
+	"fugue/internal/api/internal/networkwitness"
 	"fugue/internal/api/internal/producerobservation"
 	"fugue/internal/api/internal/routeobservation"
 	"fugue/internal/appimages"
@@ -142,7 +143,7 @@ type Server struct {
 	newClusterNodeClient                   func() (*clusterNodeClient, error)
 	frontNetworkObservation                frontnetwork.ObservationBudget
 	dynamicQuality                         dynamicQualityState
-	networkRouteWitness                    networkRouteWitnessState
+	networkRouteWitness                    networkwitness.Observer
 	clientProbePlanBudget                  clientprobe.Budget
 	newManagedAppStatusClient              func() (*managedAppStatusClient, error)
 	managedAppStatusCache                  managedAppStatusCache

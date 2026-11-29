@@ -37,13 +37,32 @@ snapshot. Controller supplies lease changes and loop entry and exit; metrics
 and the migration ledger read the same synchronized state. The independent
 test covers the transition back to standby and retention of the last start.
 
-The Store-private artifact content package owns the bounded decoded body
-cache, request sessions and alias hints. Only fresh bytes or a PostgreSQL
-digest matching those bytes can select a cached body. Store reads status,
-provenance and current authority on each request and retains the SQL adapter
-and transaction. Domain tests cover isolation, eviction and digest mismatch.
-PostgreSQL regressions exercise authority changes, deletion and concurrent
-reads through the normal CI fixture.
+The API-private network witness observer owns slot limits, route rotation,
+probe execution and validation against exact route proof. The Store-private
+edge network repository owns sample and witness ingestion, passive queries and
+client measurement reports. Retention admission joins the original ingestion
+transaction. The worker still owns deletion after the durable transfer.
+Repository tests cover batch rollback and read limits. A source test limits
+access to the write ports and table, and a heartbeat test rejects forged
+independent witnesses.
+
+Release traffic planning operates on policy and observed releases. It has no
+Store dependency. API supplies those inputs, and Edge compares the same
+legacy plan with compiled weights, sticky partitions and an actual proxy
+response. The comparison has no indirect dependency on Store or release
+commands. Pure tests cover fallback to the stable release when the candidate
+cannot serve.
+
+The Store-private artifact content package owns immutable PostgreSQL content,
+reference admission, bounded deduplication and its durable cursor, and the
+decoded body cache, request sessions and alias hints. Publishing keeps the
+artifact row and its immutable body in the original transaction. Compaction
+uses the existing PostgreSQL lock and asks Store to verify the current
+signature before making a reference. Only fresh bytes or a PostgreSQL digest
+matching those bytes can select a cached body. Status, provenance and
+authority still come from the original queries. The normal PostgreSQL CI
+fixture exercises concurrent reuse, unchanged timestamps, corruption refusal,
+and cache behavior across authority changes and deletion.
 
 Application resource sizing owns recommendation sample selection, CPU/memory
 policy, recent-target backoff and the periodic scan. The scan filters by
@@ -278,6 +297,24 @@ earlier deadline. A temporary overlay restoring the old 30-second timeout
 confirmed that the full-read assertion fails. Repeat the paired hosted
 Store and artifact content runs before changing the production schedule.
 
+The next build-first runs at `f343d5eaf` and the parallel runs at
+`054f87f07` each hit the candidate budget in all 20 Store assembly and
+all 20 artifact content samples. Native and artifact profile agreement and
+the full uncached oracle passed. The parallel logs show that a Store edit
+still queued the entire Edge suite through the legacy traffic oracle's
+transitive test import. Moving the planner and its tests to the release
+traffic module removes that dependency while keeping the live proxy
+comparison. Hosted build-first replays at `5396c5c47` confirmed the narrower
+graph. Both cases had zero legacy omissions, agreed across the native and
+two artifact targets, and passed the uncached oracle across 171 test packages.
+The existing rule passed all samples with P95 45.052s for
+[Store assembly](https://github.com/yym68686/fugue/actions/runs/46295272446)
+and 23.382s for
+[artifact content](https://github.com/yym68686/fugue/actions/runs/46295272201).
+All 20 candidate samples in each case timed out during affected tests. The
+production priority and API warmup remain active. The next replay keeps the
+same selection and overlaps the dependency build and affected tests.
+
 ## Production isolation decision
 
 The declarative registry already defines separate API, Controller, and SSH
@@ -303,8 +340,14 @@ their database fences still enabled and ownership still assigned to the
 worker. The observation matched the live and rollback images. It did not
 execute a rollback or cover the Gate D dependency-timeout window.
 The [worker recovery run](https://github.com/yym68686/fugue/actions/runs/46139533580)
-retains this evidence. The independent database import worker still requires
-its own database writer transfer evidence.
+retains this evidence. The database import worker received the fenced queue
+at `e9a116432` and kept the writer role and its Pod UID during the API
+executor retirement at `86b8de81a`. The same worker polled at 18:50:08 UTC
+on November 29, 2026, three seconds after both replaced API Pods passed
+verification. The [handoff](https://github.com/yym68686/fugue/actions/runs/46291170902)
+and [API release](https://github.com/yym68686/fugue/actions/runs/46294155177)
+retain the receipts. Independent rollback and the full Gate D observation
+remain open for the database import worker.
 
 For a future candidate, record why fault isolation or autonomous release is
 needed and the concrete writes it would own, then use the
