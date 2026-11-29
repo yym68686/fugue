@@ -17,6 +17,7 @@ const (
 	NativeRuntimeBindingEnv  = "FUGUE_RELEASE_NATIVE_RUNTIME_BINDING"
 	NativeRuntimeRegistryEnv = "FUGUE_RELEASE_NATIVE_REGISTRY"
 	NativeRuntimeAuthFileEnv = "FUGUE_RELEASE_NATIVE_REGISTRY_AUTH_FILE"
+	NativeJournalFileEnv     = "FUGUE_RELEASE_NATIVE_JOURNAL_FILE"
 )
 
 // NativeRuntimeBinding carries the observed DesiredRelease CAS and exact

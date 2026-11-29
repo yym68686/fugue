@@ -51,6 +51,10 @@ func (j *publicationJournalFixture) VerifyOpenClaim(_ context.Context, claim pro
 	return nil
 }
 
+func (j *publicationJournalFixture) RequireDatabaseImportReleaseReady(context.Context, productioncontrol.Scope) error {
+	return errors.New("test journal does not have a database import release fence")
+}
+
 type publicationAdmissionFunc func(context.Context, NativePublicationBoundary) error
 
 func (check publicationAdmissionFunc) VerifyNativePublication(ctx context.Context, b NativePublicationBoundary) error {

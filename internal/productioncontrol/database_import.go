@@ -4,11 +4,61 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"regexp"
 	"time"
 )
 
 const DatabaseImportQueueResource = "maintenance/database-import-queue"
+const DatabaseImportReleaseComponent = "database-import-worker"
+
+func (j *Journal) RequireDatabaseImportReleaseReady(ctx context.Context, scope Scope) error {
+	var ready bool
+	err := j.db.QueryRowContext(ctx, `SELECT fugue_app_db_import_fence.native_import_release_ready_v1($1,$2)`,
+		scope.ClusterID, scope.ResourceID).Scan(&ready)
+	if err != nil {
+		return fmt.Errorf("read native database import release authority: %w", err)
+	}
+	if !ready {
+		return errors.New("database import release has no verified provider fence for this resource")
+	}
+	return nil
+}
+
+func (e *ExecutionJournal) RequireDatabaseImportReleaseReady(ctx context.Context, scope Scope) error {
+	return e.journal.RequireDatabaseImportReleaseReady(ctx, scope)
+}
+
+func (j *Journal) DatabaseImportReleaseDrained(ctx context.Context, scope Scope, intent string) (bool, error) {
+	var drained bool
+	err := j.db.QueryRowContext(ctx, `SELECT fugue_app_db_import_fence.native_import_release_drained_v1($1,$2,$3)`,
+		scope.ClusterID, scope.ResourceID, intent).Scan(&drained)
+	if err != nil {
+		return false, fmt.Errorf("read native database import drain: %w", err)
+	}
+	return drained, nil
+}
+
+func (j *Journal) WaitDatabaseImportReleaseDrained(ctx context.Context, claim Claim) error {
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	for {
+		drained, err := j.DatabaseImportReleaseDrained(ctx, claim.Scope, claim.IntentDigest)
+		if err != nil {
+			return err
+		}
+		if drained {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("database import release is awaiting queue drainage: %w", ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
 
 var importDrainReleaseID = regexp.MustCompile(`^[1-9][0-9]{0,19}:[1-9][0-9]{0,5}$`)
 
@@ -28,6 +78,8 @@ type DatabaseImportObservation struct {
 	ObservedAt        time.Time              `json:"observedAt"`
 	DrainRelease      string                 `json:"drainRelease,omitempty"`
 	DrainExpiresAt    *time.Time             `json:"drainExpiresAt,omitempty"`
+	NativeGate        bool                   `json:"nativeGate"`
+	PendingIntent     string                 `json:"pendingIntent,omitempty"`
 	ClaimsPaused      bool                   `json:"claimsPaused"`
 	HasRunning        bool                   `json:"hasRunning"`
 	ExecutionEvidence bool                   `json:"executionEvidence"`
@@ -53,12 +105,13 @@ SELECT NOT pg_catalog.pg_is_in_recovery()
   )
   AND NOT EXISTS (
     SELECT FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
-    WHERE n.nspname IN ('fugue_app_db_import_fence','fugue_app_db_import_worker')
+    WHERE n.nspname IN ('fugue_app_db_import_fence','fugue_app_db_import_worker','fugue_control')
       AND pg_catalog.has_function_privilege(r.oid,p.oid,'EXECUTE')
+      AND p.oid IS DISTINCT FROM pg_catalog.to_regprocedure('fugue_app_db_import_fence.native_import_release_observation_v1()')
   )
   AND NOT EXISTS (
     SELECT FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-    WHERE c.relkind IN ('r','p','v','m','f') AND (n.nspname IN ('fugue_app_db_import_fence','fugue_app_db_import_worker')
+    WHERE c.relkind IN ('r','p','v','m','f') AND (n.nspname IN ('fugue_app_db_import_fence','fugue_app_db_import_worker','fugue_control')
         OR (n.nspname='public' AND c.relname IN ('fugue_meta','fugue_app_database_import_jobs',
             'fugue_source_uploads','fugue_tenants','fugue_apps','fugue_service_bindings',
             'fugue_backing_services','fugue_operations')))
@@ -109,6 +162,23 @@ func (p DatabaseImportObserver) Observe(ctx context.Context, db *sql.DB) (Databa
 		report.DrainRelease, report.DrainExpiresAt = release.String, &until
 		report.ClaimsPaused = until.After(report.ObservedAt)
 	}
+	var hasNativeObservation bool
+	if err := tx.QueryRowContext(ctx, `SELECT pg_catalog.to_regprocedure('fugue_app_db_import_fence.native_import_release_observation_v1()') IS NOT NULL`).Scan(&hasNativeObservation); err != nil {
+		return DatabaseImportObservation{}, errors.New("database import native projection could not be checked")
+	}
+	if hasNativeObservation {
+		var pending sql.NullString
+		var healthy bool
+		if err := tx.QueryRowContext(ctx, `SELECT enabled,pending_intent,healthy
+			FROM fugue_app_db_import_fence.native_import_release_observation_v1()`).Scan(&report.NativeGate, &pending, &healthy); err != nil {
+			return DatabaseImportObservation{}, errors.New("database import native release projection was not readable")
+		}
+		if report.NativeGate && (!healthy || report.ClaimsPaused) || pending.Valid && (!report.NativeGate || !digestPattern.MatchString(pending.String)) {
+			return DatabaseImportObservation{}, errors.New("database import native release fence is inconsistent")
+		}
+		report.PendingIntent = pending.String
+		report.ClaimsPaused = report.ClaimsPaused || pending.Valid
+	}
 	if err := tx.Commit(); err != nil {
 		return DatabaseImportObservation{}, errors.New("database import observation did not finish")
 	}
@@ -119,7 +189,7 @@ func (o DatabaseImportObservation) RequireDrained(release string, minimum time.D
 	if !importDrainReleaseID.MatchString(release) || minimum < 0 || minimum > 20*time.Minute {
 		return errors.New("invalid expected database import drain window")
 	}
-	if !o.WriterFenced || !o.DrainFenced || o.DrainRelease != release || !o.ClaimsPaused || o.DrainExpiresAt == nil ||
+	if o.NativeGate || !o.WriterFenced || !o.DrainFenced || o.DrainRelease != release || !o.ClaimsPaused || o.DrainExpiresAt == nil ||
 		!o.DrainExpiresAt.After(o.ObservedAt.Add(minimum)) || o.HasRunning {
 		return errors.New("database import queue is not drained under the expected rollout")
 	}

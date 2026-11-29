@@ -129,10 +129,21 @@ func (e *registryRehomeDispatcher) dispatch(ctx context.Context, actor, intentDi
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return RegistryRehomeKubernetesDispatchResult{}, err
 	}
+	importWorker := e.gate.cutover.Key.Component == productioncontrol.DatabaseImportReleaseComponent
+	if importWorker {
+		if err := e.ledger.RequireDatabaseImportReleaseReady(ctx, e.scope); err != nil {
+			return RegistryRehomeKubernetesDispatchResult{}, err
+		}
+	}
 	claim, created, err := e.journal.Reserve(ctx, actor, intentDigest, approvalDigest, evidence)
 	result := RegistryRehomeKubernetesDispatchResult{Claim: claim}
 	if err != nil || !created {
 		return result, err
+	}
+	if importWorker {
+		if err := e.ledger.WaitDatabaseImportReleaseDrained(ctx, claim); err != nil {
+			return result, err
+		}
 	}
 	// Burn the claim even if preflight fails or the worker restarts. Neither
 	// a definitive rejection nor an uncertain response advances the LKG.

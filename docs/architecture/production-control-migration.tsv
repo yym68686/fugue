@@ -151,6 +151,8 @@ production-file	deploy/environments/production/worker-standby-observation/public
 production-file	deploy/environments/production/workload-memory/policy.json	migrate	native policy, observation or maintenance
 release-file	deploy/releases/api/deployment.json	migrate	native release catalog or runtime topology, resolved by stable identity
 release-file	deploy/releases/api/intent.json	migrate	import live authority and predecessor; archive the Git intent history
+release-file	deploy/releases/backup-inventory-worker/database.json	migrate	Fugue-owned PostgreSQL capability and scoped credential enrollment
+release-file	deploy/releases/backup-inventory-worker/resources.json	migrate	native release catalog and standby Worker identity
 release-file	deploy/releases/components.json	migrate	native release catalog or runtime topology, resolved by stable identity
 release-file	deploy/releases/controller/app-mail-standby-observation.json	migrate	retain application mail standby evidence in the native execution audit
 release-file	deploy/releases/controller/intent.json	migrate	import live authority and predecessor; archive the Git intent history
@@ -307,6 +309,8 @@ script	scripts/prepush_replay.py	migrate	retain only as unprivileged source vali
 script	scripts/prepush_shadow.py	migrate	retain only as unprivileged source validation; never production authority
 script	scripts/prepush_shadow_contract.py	migrate	retain only as unprivileged source validation; never production authority
 script	scripts/prepush_shadow_fixture.py	migrate	retain only as unprivileged source validation; never production authority
+script	scripts/prepare_backup_inventory_credentials.py	migrate	Fugue-owned scoped backup credential enrollment and audit
+script	scripts/provision_backup_inventory.py	migrate	Fugue-owned standby database capability and runtime credential provisioning
 script	scripts/provision_database_import_worker.py	migrate	move scoped database provisioning and credential enrollment into Fugue
 script	scripts/database_import_rollout_drain.py	migrate	native queue drain with independent release approval and provider write fencing
 script	scripts/provision_hosted_dns_worker.py	migrate	port provisioning into Guardian intent reconciliation
@@ -348,6 +352,7 @@ workflow-job	.github/workflows/ci.yml#quality_evidence_retention_handoff	migrate
 workflow-job	.github/workflows/ci.yml#storage_audit_activation	migrate	Guardian-owned activation; revoke runner writes before cutover
 workflow-job	.github/workflows/daily-audit.yml#shadow-replay	retire	move production observation to Fugue; GitHub schedule must not decide state
 release-lane	api	migrate	native digest-bound release keyed by stable resource identity
+release-lane	backup-inventory-worker	migrate	Guardian-owned digest-bound release with separately approved backup writer transfer
 release-lane	controller	migrate	native digest-bound release keyed by stable resource identity
 release-lane	database-import-worker	migrate	Guardian-owned digest-bound worker release and verified standby rollback
 release-lane	edge-client-de	migrate	native digest-bound release keyed by stable resource identity

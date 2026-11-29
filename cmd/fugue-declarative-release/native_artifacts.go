@@ -13,9 +13,11 @@ import (
 	"time"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/productioncontrol"
 	"fugue/internal/releaseguardian"
 
 	"github.com/google/go-containerregistry/pkg/authn"
+	"github.com/jackc/pgx/v5/stdlib"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 )
 
@@ -125,6 +127,7 @@ type nativeArtifactPair struct {
 // supplied via the legacy env variable can satisfy this verifier.
 type nativeKubectlArtifacts struct {
 	workload        declarativerelease.ResourceIdentity
+	binding         releaseguardian.NativeRuntimeBinding
 	pairs           []nativeArtifactPair
 	verify          func(context.Context, declarativerelease.ArtifactReceipt) (declarativerelease.RegistryVerification, error)
 	services        []releaseguardian.NativeStaticService
@@ -178,7 +181,7 @@ func (runtime *nativeExecutionRuntime) artifactSet(release declarativerelease.Pl
 			}
 		}
 	}
-	return &nativeKubectlArtifacts{workload: scope, pairs: pairs, verify: runtime.registry.VerifyRuntimeArtifact, services: services,
+	return &nativeKubectlArtifacts{workload: scope, binding: runtime.binding, pairs: pairs, verify: runtime.registry.VerifyRuntimeArtifact, services: services,
 		serviceManifest: lkgBytes}, nil
 }
 
@@ -243,7 +246,46 @@ func (cluster *kubectlCluster) applyNativeDeployment(ctx context.Context, releas
 	if err := releaseguardian.VerifyNativeStaticServices(ctx, cluster.nativeArtifacts.serviceReader, manifest, cluster.nativeArtifacts.services); err != nil {
 		return errors.Join(declarativerelease.ErrWriteRejected, err)
 	}
+	if release.ComponentID == productioncontrol.DatabaseImportReleaseComponent {
+		if err := cluster.nativeArtifacts.verifyDatabaseImportWrite(ctx); err != nil {
+			return errors.Join(declarativerelease.ErrWriteRejected, err)
+		}
+	}
 	return releaseguardian.ApplyNativeDeployment(ctx, cluster.nativeDeployment, cluster.nativeArtifacts.workload, release.Workload.FieldManager, manifest)
+}
+
+func (artifacts *nativeKubectlArtifacts) verifyDatabaseImportWrite(parent context.Context) error {
+	endpoint, trusted, cluster, err := productioncontrol.LoadJournalEndpoint(os.Getenv(releaseguardian.NativeJournalFileEnv))
+	if err != nil {
+		return err
+	}
+	db := stdlib.OpenDB(*endpoint)
+	defer db.Close()
+	journal, err := productioncontrol.NewJournal(db, trusted)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(parent, 4*time.Second)
+	defer cancel()
+	scope := productioncontrol.Scope{ClusterID: cluster, ResourceID: "kubernetes/" + artifacts.workload.Namespace + "/deployment/" + artifacts.workload.Name}
+	claim, result, err := journal.ReadExecution(ctx, scope, artifacts.binding.IntentDigest)
+	if err != nil || result != nil || claim.Fence != artifacts.binding.Fence {
+		return errors.Join(productioncontrol.ErrStaleFence, err)
+	}
+	if err := journal.VerifyOpenClaim(ctx, claim); err != nil {
+		return err
+	}
+	if err := journal.VerifyReleaseLaunch(ctx, claim); err != nil {
+		return err
+	}
+	drained, err := journal.DatabaseImportReleaseDrained(ctx, scope, claim.IntentDigest)
+	if err != nil {
+		return err
+	}
+	if !drained {
+		return errors.New("database import queue has not drained under the current native release claim")
+	}
+	return nil
 }
 
 func sameMonitorSnapshot(left, right monitorSnapshot) bool {

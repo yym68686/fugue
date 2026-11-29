@@ -20,7 +20,10 @@ type nativeLaunchLedger interface {
 	ReadIntent(context.Context, string) (productioncontrol.Intent, []byte, error)
 	ReadResource(context.Context, productioncontrol.Scope) (productioncontrol.ResourceState, error)
 	ReserveReleaseLaunch(context.Context, string, productioncontrol.Intent, []byte, int64) (bool, error)
+	DatabaseImportReleaseDrained(context.Context, productioncontrol.Scope, string) (bool, error)
 }
+
+var errNativeImportDrainPending = errors.New("native database import release is waiting for queued work to drain")
 
 func (gate *nativeLaunchGate) ReadReleaseState(ctx context.Context, s Snapshot) (productioncontrol.ResourceState, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -121,6 +124,16 @@ func (gate *nativeLaunchGate) ReserveRollout(ctx context.Context, s Snapshot) (b
 	if err != nil {
 		return false, err
 	}
+	if s.Key.Component == productioncontrol.DatabaseImportReleaseComponent {
+		drained, err := gate.ledger.DatabaseImportReleaseDrained(ctx,
+			productioncontrol.Scope{ClusterID: intent.ClusterID, ResourceID: intent.ResourceID}, s.NativeIntent)
+		if err != nil {
+			return false, err
+		}
+		if !drained {
+			return false, errNativeImportDrainPending
+		}
+	}
 	return gate.ledger.ReserveReleaseLaunch(ctx, "guardian", intent, raw, s.NativeFence)
 }
 
@@ -157,6 +170,8 @@ func (controller *Controller) reconcileNative(ctx context.Context, snapshot Snap
 	case decision.RolloutEligible:
 		permitted, err := controller.nativeGate.ReserveRollout(ctx, snapshot)
 		switch {
+		case errors.Is(err, errNativeImportDrainPending):
+			status.State, status.Reason = StateVerifying, err.Error()
 		case err != nil:
 			status.State, status.Reason = StateRecoveryRequired, "native launch authorization is unavailable or denied; workload unchanged by this reconciliation"
 		case !permitted:

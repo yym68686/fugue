@@ -2,6 +2,7 @@ package dbimportworker
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"database/sql"
 	"errors"
@@ -13,6 +14,7 @@ import (
 
 	"fugue/internal/appdbimport"
 	"fugue/internal/productioncontrol"
+	"fugue/internal/productioncontrol/providergate"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -270,7 +272,7 @@ SELECT EXISTS(SELECT FROM public.fugue_meta)
 	mustExec(`INSERT INTO fugue_app_db_import_fence.rollout_drain_v1
 VALUES (true, '123:1', clock_timestamp() + interval '5 minutes')`)
 	mustExec(string(drain))
-	checkDrainObservation := testRolloutObserver(t, db, u)
+	checkDrainObservation, observeDrain := testRolloutObserver(t, db, u)
 	checkDrainObservation(true, false)
 	mustExec(`UPDATE fugue_app_db_import_fence.rollout_drain_v1 SET expires_at=clock_timestamp()-interval '1 second'`)
 	checkWorker(claimSQL, "fresh:sql:false", "fresh", "lease-1")
@@ -505,6 +507,7 @@ FROM public.fugue_app_database_import_jobs WHERE id='ready'`).Scan(&readyStatus,
 		t.Fatal(err)
 	}
 	checkJob("adapter-job", "completed", "", false)
+	testNativeImportReleaseGate(t, db, u, adapter, observeDrain)
 	var denied *pgconn.PgError
 	if err := runAs("fugue_app_db_import_definer", "UPDATE public.fugue_meta SET value='api' WHERE key='app-database-import/v1/writer'"); !errors.As(err, &denied) || denied.Code != "42501" {
 		t.Fatalf("worker was allowed to reset ownership: %v", err)
@@ -523,7 +526,218 @@ FROM public.fugue_app_database_import_jobs WHERE id='ready'`).Scan(&readyStatus,
 	}
 }
 
-func testRolloutObserver(t *testing.T, db *sql.DB, address *url.URL) func(bool, bool) {
+func testNativeImportReleaseGate(t *testing.T, db *sql.DB, address *url.URL, worker *PostgresExecutor, observe func() (productioncontrol.DatabaseImportObservation, error)) {
+	t.Helper()
+	ctx := t.Context()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reject := func(err error, code string) {
+		t.Helper()
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != code {
+			t.Fatalf("expected SQLSTATE %s, got %v", code, err)
+		}
+	}
+	if err := productioncontrol.ApplySchema(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := providergate.ApplyDatabaseImportReleaseSchema(ctx, db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := observe(); err == nil {
+		t.Fatal("observer accepted a projection it could not read")
+	}
+	exec(`GRANT EXECUTE ON FUNCTION fugue_app_db_import_fence.native_import_release_observation_v1() TO fixture_import_observer`)
+	assertObservation := func(native bool, pending string, running bool) {
+		t.Helper()
+		report, err := observe()
+		if err != nil || report.NativeGate != native || report.PendingIntent != pending || report.ClaimsPaused != (pending != "") ||
+			report.HasRunning != running || report.ExecutionEvidence {
+			t.Fatalf("unexpected native drain observation: %+v, %v", report, err)
+		}
+	}
+	assertObservation(false, "", true)
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := productioncontrol.Scope{ClusterID: "cluster-a", ResourceID: "kubernetes/workloads/deployment/import-fixture"}
+	trusted := productioncontrol.Approvers{"owner-a": {ClusterID: scope.ClusterID, PublicKey: pub}}
+	intake, err := productioncontrol.NewJournal(db, trusted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connect := func(role string) (*sql.DB, *productioncontrol.Journal) {
+		t.Helper()
+		password := rand.Text()
+		exec("CREATE ROLE " + role + " LOGIN NOINHERIT PASSWORD '" + password + "'")
+		exec("GRANT USAGE ON SCHEMA fugue_control, fugue_app_db_import_fence TO " + role)
+		exec("GRANT SELECT ON ALL TABLES IN SCHEMA fugue_control TO " + role)
+		exec("GRANT EXECUTE ON FUNCTION fugue_app_db_import_fence.native_import_release_ready_v1(text,text), fugue_app_db_import_fence.native_import_release_drained_v1(text,text,text) TO " + role)
+		endpoint := *address
+		endpoint.User = url.UserPassword(role, password)
+		reader, err := sql.Open("pgx", endpoint.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { reader.Close() })
+		journal, err := productioncontrol.NewJournal(reader, trusted)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return reader, journal
+	}
+	dispatchDB, dispatch := connect("fixture_import_dispatch")
+	launchDB, launch := connect("fixture_import_launch")
+	_, settle := connect("fixture_import_settle")
+	exec("GRANT INSERT ON fugue_control.execution_claims TO fixture_import_dispatch")
+	exec("GRANT INSERT ON fugue_control.execution_launches TO fixture_import_launch")
+	exec("GRANT INSERT ON fugue_control.execution_results TO fixture_import_settle")
+	if err := dispatch.RequireDatabaseImportReleaseReady(ctx, scope); err == nil {
+		t.Fatal("unfrozen gate provided release authority")
+	}
+	base := "sha256:" + strings.Repeat("a", 64)
+	target := "sha256:" + strings.Repeat("b", 64)
+	revoked := "sha256:" + strings.Repeat("c", 64)
+	drained := "sha256:" + strings.Repeat("d", 64)
+	exec(`INSERT INTO fugue_control.resource_baselines(cluster_id,resource_id,generation,verified_digest,evidence_digest,actor)
+		VALUES ($1,$2,1,$3,$4,'fixture')`, scope.ClusterID, scope.ResourceID, base, revoked)
+	freeze := `SELECT fugue_app_db_import_fence.freeze_native_import_release_v1($1,$2,$3,$4,
+		'fixture_import_dispatch','fixture_import_launch','fixture_import_settle')`
+	exec(`UPDATE fugue_app_db_import_fence.rollout_drain_v1 SET expires_at=clock_timestamp()+interval '1 minute'`)
+	_, err = db.ExecContext(ctx, freeze, scope.ClusterID, scope.ResourceID, revoked, drained)
+	reject(err, "55000")
+	exec(`UPDATE fugue_app_db_import_fence.rollout_drain_v1 SET expires_at=clock_timestamp()-interval '1 minute'`)
+	exec(freeze, scope.ClusterID, scope.ResourceID, revoked, drained)
+	exec(freeze, scope.ClusterID, scope.ResourceID, revoked, drained)
+	assertObservation(true, "", true)
+	_, err = db.ExecContext(ctx, `DELETE FROM fugue_app_db_import_fence.rollout_drain_v1`)
+	reject(err, "42501")
+	_, err = db.ExecContext(ctx, `DELETE FROM fugue_app_db_import_fence.native_release_scope_v1`)
+	reject(err, "42501")
+	if err := dispatch.RequireDatabaseImportReleaseReady(ctx, scope); err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte(`{"fixture":"exact artifact and predecessor"}`)
+	intent, err := productioncontrol.NewIntent(scope.ClusterID, scope.ResourceID, "fixture-request",
+		productioncontrol.ComponentRelease, 1, base, target, base, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := intake.RecordIntent(ctx, "fixture", intent, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approval, err := productioncontrol.SignApproval(intent, "owner-a", key, time.Now(), time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approved, err := intake.RecordApproval(ctx, approval)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := intake.ReserveExecution(ctx, "wrong-login", record.Digest, approved.Digest); err == nil {
+		t.Fatal("unbound login reserved the queue")
+	}
+	claim, created, err := dispatch.ReserveExecution(ctx, "fixture", record.Digest, approved.Digest)
+	if err != nil || !created {
+		t.Fatalf("claim=%+v created=%t err=%v", claim, created, err)
+	}
+	assertObservation(true, claim.IntentDigest, true)
+	if recorded, created, err := dispatch.ReserveExecution(ctx, "fixture", record.Digest, approved.Digest); err != nil || created || recorded != claim {
+		t.Fatalf("duplicate claim changed the gate: %+v %t %v", recorded, created, err)
+	}
+	if _, err := worker.Claim(ctx, "ready", "during-native-drain"); !errors.Is(err, appdbimport.ErrUnclaimable) {
+		t.Fatalf("worker claimed through native drain: %v", err)
+	}
+	if started, err := launch.ReserveReleaseLaunch(ctx, "fixture", intent, payload, claim.Fence); err == nil || started {
+		t.Fatal("in-flight import allowed release launch")
+	}
+	var running string
+	if err := db.QueryRowContext(ctx, `SELECT id FROM public.fugue_app_database_import_jobs WHERE status='running'`).Scan(&running); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.Complete(ctx, running, running+"-lease", "failed", "", "fixture finished draining"); err != nil {
+		t.Fatalf("in-flight worker could not complete while claims were paused: %v", err)
+	}
+	if err := dispatch.WaitDatabaseImportReleaseDrained(ctx, claim); err != nil {
+		t.Fatal(err)
+	}
+	assertObservation(true, claim.IntentDigest, false)
+	if started, err := launch.ReserveReleaseLaunch(ctx, "fixture", intent, payload, claim.Fence); err != nil || !started {
+		t.Fatalf("drained release did not reserve its single launch: %t %v", started, err)
+	}
+	if started, err := launch.ReserveReleaseLaunch(ctx, "fixture", intent, payload, claim.Fence); err != nil || started {
+		t.Fatalf("launch replay changed the permit: %t %v", started, err)
+	}
+	exec(`ALTER TABLE public.fugue_app_database_import_jobs DISABLE TRIGGER fugue_native_import_claim`)
+	if err := dispatch.RequireDatabaseImportReleaseReady(ctx, scope); err == nil {
+		t.Fatal("disabled provider gate passed launch verification")
+	}
+	if _, err := observe(); err == nil {
+		t.Fatal("disabled provider gate passed read-only observation")
+	}
+	exec(`ALTER TABLE public.fugue_app_database_import_jobs ENABLE ALWAYS TRIGGER fugue_native_import_claim`)
+	resultSQL := `INSERT INTO fugue_control.execution_results(intent_digest,outcome,generation,verified_digest,evidence_digest,actor)
+		VALUES ($1,'restored',2,$2,$3,'fixture')`
+	_, err = dispatchDB.ExecContext(ctx, resultSQL, record.Digest, base, drained)
+	reject(err, "42501")
+	if err := dispatchDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := launchDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := worker.Claim(ctx, "ready", "after-guardian-disconnection"); !errors.Is(err, appdbimport.ErrUnclaimable) {
+		t.Fatalf("disconnected Guardian reopened claims: %v", err)
+	}
+	assertObservation(true, claim.IntentDigest, false)
+	evidence := &importReleaseEvidence{digest: drained}
+	execution, err := productioncontrol.NewExecutionJournal(settle, evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := productioncontrol.ExecutionResult{Outcome: productioncontrol.Restored,
+		Verified: productioncontrol.Version{Generation: 2, Digest: base}, EvidenceDigest: drained}
+	if created, err := execution.CompleteExecution(ctx, "fixture", claim, result); err == nil || created {
+		t.Fatal("release settled without independent closure evidence")
+	}
+	evidence.verified = true
+	if created, err := execution.CompleteExecution(ctx, "fixture", claim, result); err != nil || !created {
+		t.Fatalf("verified rollback did not settle: %t %v", created, err)
+	}
+	if created, err := execution.CompleteExecution(ctx, "fixture", claim, result); err != nil || created {
+		t.Fatalf("duplicate terminal observation changed the result: %t %v", created, err)
+	}
+	assertObservation(true, "", false)
+	if _, err := worker.Claim(ctx, "ready", "after-verified-restore"); err != nil {
+		t.Fatalf("worker did not resume after journal closure: %v", err)
+	}
+}
+
+type importReleaseEvidence struct {
+	digest   string
+	verified bool
+}
+
+func (*importReleaseEvidence) VerifyBaseline(context.Context, productioncontrol.Baseline) error {
+	return errors.New("fixture does not anchor baselines")
+}
+
+func (e *importReleaseEvidence) VerifyTerminal(_ context.Context, _ productioncontrol.Claim, _ productioncontrol.Intent, result productioncontrol.ExecutionResult) error {
+	if !e.verified || result.EvidenceDigest != e.digest {
+		return errors.New("fixture did not verify release closure")
+	}
+	return nil
+}
+
+func testRolloutObserver(t *testing.T, db *sql.DB, address *url.URL) (func(bool, bool), func() (productioncontrol.DatabaseImportObservation, error)) {
 	t.Helper()
 	ctx := t.Context()
 	exec := func(query string) {
@@ -585,9 +799,10 @@ func testRolloutObserver(t *testing.T, db *sql.DB, address *url.URL) func(bool, 
 		t.Fatal("a disabled claim drain fence passed")
 	}
 	exec(`ALTER TABLE public.fugue_app_database_import_jobs ENABLE ALWAYS TRIGGER fugue_app_db_import_rollout_drain_v1`)
+	observe := func() (productioncontrol.DatabaseImportObservation, error) { return p.Observe(ctx, reader) }
 	return func(paused, running bool) {
 		t.Helper()
-		report, err := p.Observe(ctx, reader)
+		report, err := observe()
 		if err != nil || report.ClaimsPaused != paused || report.HasRunning != running ||
 			report.DrainRelease != "123:1" || report.ExecutionEvidence {
 			t.Fatalf("unexpected database import observation: %+v, %v", report, err)
@@ -598,5 +813,5 @@ func testRolloutObserver(t *testing.T, db *sql.DB, address *url.URL) func(bool, 
 		if report.RequireDrained("123:2", time.Minute) == nil || report.RequireDrained("123:1", 10*time.Minute) == nil {
 			t.Fatal("a different release or an insufficient drain window passed the rollout check")
 		}
-	}
+	}, observe
 }

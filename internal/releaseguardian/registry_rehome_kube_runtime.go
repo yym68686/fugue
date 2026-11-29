@@ -107,6 +107,15 @@ func NewRegistryRehomeKubernetesAdmissionHandler(enrollment RegistryRehomeKubeEn
 		return nil, err
 	}
 	return registryRehomeAdmissionServer(gate, review, func(ctx context.Context, policy, write string) error {
+		if enrollment.Cutover.Key.Component == productioncontrol.DatabaseImportReleaseComponent {
+			drained, err := ledger.DatabaseImportReleaseDrained(ctx, scope, intentDigest)
+			if err != nil {
+				return err
+			}
+			if !drained {
+				return errNativeImportDrainPending
+			}
+		}
 		return reader.VerifyPendingIntentWrite(ctx, intentDigest, approvalDigest, policy, write)
 	})
 }

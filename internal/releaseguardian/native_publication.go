@@ -64,6 +64,7 @@ type nativeExecutionJournal interface {
 	Execution(context.Context, productioncontrol.Scope, string) (productioncontrol.Claim, *productioncontrol.ExecutionResult, error)
 	ReserveExecution(context.Context, string, string, string) (productioncontrol.Claim, bool, error)
 	VerifyOpenClaim(context.Context, productioncontrol.Claim) error
+	RequireDatabaseImportReleaseReady(context.Context, productioncontrol.Scope) error
 }
 
 type NativePublisher struct {
@@ -232,6 +233,11 @@ func bindNativePublication(intent productioncontrol.Intent, payload nativeReleas
 func (p *NativePublisher) verifyBoundary(ctx context.Context, boundary NativePublicationBoundary, rollback []byte) error {
 	if err := p.admission.VerifyNativePublication(ctx, boundary); err != nil {
 		return fmt.Errorf("native Guardian provider authority denied: %w", err)
+	}
+	if boundary.MonitorComponent == productioncontrol.DatabaseImportReleaseComponent {
+		if err := p.journal.RequireDatabaseImportReleaseReady(ctx, boundary.Scope); err != nil {
+			return err
+		}
 	}
 	live, err := p.store.client.AppsV1().Deployments(boundary.Workload.Namespace).Get(ctx, boundary.Workload.Name, metav1.GetOptions{})
 	if err != nil {

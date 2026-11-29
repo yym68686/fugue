@@ -269,7 +269,7 @@ func nativeGuardianConfigured(mode releaseguardian.Mode, targets int) (bool, err
 		return false, errors.New("native runtime binding is per-execution and must not be set on Guardian startup")
 	}
 	if host == "" {
-		if os.Getenv(releaseguardian.NativeRuntimeAuthFileEnv) != "" || os.Getenv(nativeJournalFileEnv) != "" {
+		if os.Getenv(releaseguardian.NativeRuntimeAuthFileEnv) != "" || os.Getenv(releaseguardian.NativeJournalFileEnv) != "" {
 			return false, errors.New("native registry credential or journal configuration requires dedicated native Guardian")
 		}
 		return false, nil

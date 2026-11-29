@@ -17,7 +17,7 @@ import (
 
 func TestDedicatedNativeGuardianDeclinesLegacyAuthorityRuntime(t *testing.T) {
 	for _, name := range []string{
-		releaseguardian.NativeRuntimeRegistryEnv, releaseguardian.NativeRuntimeAuthFileEnv, releaseguardian.NativeRuntimeBindingEnv, nativeJournalFileEnv,
+		releaseguardian.NativeRuntimeRegistryEnv, releaseguardian.NativeRuntimeAuthFileEnv, releaseguardian.NativeRuntimeBindingEnv, releaseguardian.NativeJournalFileEnv,
 		"FUGUE_RELEASE_GUARDIAN_AUTHORITY_PUBLIC_KEY_SOURCE", "FUGUE_RELEASE_GUARDIAN_CANDIDATE_IMPORTS",
 		"FUGUE_RELEASE_GUARDIAN_AUTHORITY_GROUPS", "FUGUE_RELEASE_GUARDIAN_AUTHORITY_ACTIVATORS",
 	} {
@@ -26,7 +26,7 @@ func TestDedicatedNativeGuardianDeclinesLegacyAuthorityRuntime(t *testing.T) {
 	if enabled, err := nativeGuardianConfigured(releaseguardian.ModeWrite, 2); enabled || err != nil {
 		t.Fatalf("legacy configuration: enabled=%v err=%v", enabled, err)
 	}
-	t.Setenv(nativeJournalFileEnv, "/native/journal.json")
+	t.Setenv(releaseguardian.NativeJournalFileEnv, "/native/journal.json")
 	if _, err := nativeGuardianConfigured(releaseguardian.ModeWrite, 1); err == nil {
 		t.Fatal("journal settings silently fell back into the legacy runtime")
 	}

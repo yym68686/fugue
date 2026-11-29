@@ -103,7 +103,8 @@ const usage = `usage: fugue-production-control inspect SUBMISSION
        fugue-production-control observe-participation-offline-readback JOURNAL_CONFIG KUBECONFIG CONTEXT SUBMISSION
        fugue-production-control observe-participation-pending JOURNAL_CONFIG KUBECONFIG CONTEXT INTENT_DIGEST
        fugue-production-control migrate-journal JOURNAL_OWNER_CONFIG
-       fugue-production-control migrate-storage-audit-provider PROVIDER_OWNER_CONFIG`
+       fugue-production-control migrate-storage-audit-provider PROVIDER_OWNER_CONFIG
+       fugue-production-control migrate-database-import-provider PROVIDER_OWNER_CONFIG`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -753,7 +754,7 @@ func run(ctx context.Context, args []string, out io.Writer, now func() time.Time
 			}
 			return emit(report)
 		})
-	case "migrate-journal", "migrate-storage-audit-provider":
+	case "migrate-journal", "migrate-storage-audit-provider", "migrate-database-import-provider":
 		if len(args) != 2 {
 			return errors.New(usage)
 		}
@@ -767,6 +768,9 @@ func run(ctx context.Context, args []string, out io.Writer, now func() time.Time
 		defer cancel()
 		if args[0] == "migrate-storage-audit-provider" {
 			return providergate.ApplyStorageAuditPolicySchema(ctx, db)
+		}
+		if args[0] == "migrate-database-import-provider" {
+			return providergate.ApplyDatabaseImportReleaseSchema(ctx, db)
 		}
 		return productioncontrol.ApplySchema(ctx, db)
 	case "inspect":

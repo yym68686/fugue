@@ -220,10 +220,21 @@ func DispatchRegistryRehomeSuccessor(ctx context.Context, j *productioncontrol.J
 	if err := v.CheckPreparationHead(ctx, j); err != nil {
 		return out, err
 	}
+	importWorker := e.Cutover.Key.Component == productioncontrol.DatabaseImportReleaseComponent
+	if importWorker {
+		if err := j.RequireDatabaseImportReleaseReady(ctx, scope); err != nil {
+			return out, err
+		}
+	}
 	claim, created, err := j.ReserveExecution(ctx, actor, intentDigest, approvalDigest)
 	out.Claim = claim
 	if err != nil || !created {
 		return out, err
+	}
+	if importWorker {
+		if err := j.WaitDatabaseImportReleaseDrained(ctx, claim); err != nil {
+			return out, err
+		}
 	}
 	launched, err := j.ReserveReleaseLaunch(ctx, actor, intent, release.raw, claim.Fence)
 	if err != nil || !launched {
@@ -364,6 +375,15 @@ func newRegistryRehomeSuccessorApply(client kubernetes.Interface, j *productionc
 		err = patchRegistryRehomeSuccessor(ctx, client.AppsV1().RESTClient(), live, id, previous, priorManifest, target, expected, bundle.Release, func(ctx context.Context) error {
 			if err := checkProvider(ctx); err != nil {
 				return err
+			}
+			if bundle.Release.ComponentID == productioncontrol.DatabaseImportReleaseComponent {
+				drained, err := j.DatabaseImportReleaseDrained(ctx, claim.Scope, claim.IntentDigest)
+				if err != nil {
+					return err
+				}
+				if !drained {
+					return errNativeImportDrainPending
+				}
 			}
 			return j.VerifyOpenClaim(ctx, claim)
 		})

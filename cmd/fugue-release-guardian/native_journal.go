@@ -12,13 +12,11 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 )
 
-const nativeJournalFileEnv = "FUGUE_RELEASE_NATIVE_JOURNAL_FILE"
-
 // The native Guardian's database principal only needs to read approvals,
 // releases and their fences and append execution_launches. It cannot publish
 // candidates or settle executions.
 func openNativeLaunchGate(ctx context.Context, store *releaseguardian.KubeStore) (releaseguardian.NativeRolloutGate, func(), error) {
-	cfg, trusted, cluster, err := loadNativeJournalConfig(os.Getenv(nativeJournalFileEnv))
+	cfg, trusted, cluster, err := loadNativeJournalConfig(os.Getenv(releaseguardian.NativeJournalFileEnv))
 	if err != nil {
 		return nil, nil, err
 	}

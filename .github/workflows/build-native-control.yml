@@ -105,7 +105,7 @@ jobs:
           - artifact: native-control-linux-amd64-oci
             components: api edge release-bootstrap release-guardian
           - artifact: native-workers-linux-amd64-oci
-            components: database-import-worker hosted-dns-worker observation-worker storage-audit-worker tls-issuer
+            components: backup-inventory-worker database-import-worker hosted-dns-worker observation-worker storage-audit-worker tls-issuer
           - artifact: native-infrastructure-linux-amd64-oci
             components: agent controller edge-control image-cache schema-migrate
           - artifact: native-node-services-linux-amd64-oci

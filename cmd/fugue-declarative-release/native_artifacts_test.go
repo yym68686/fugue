@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/productioncontrol"
 	"fugue/internal/releaseguardian"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -149,6 +150,12 @@ func TestNativeDeploymentSendsOneCASWithoutRetryOrForcedOwnership(t *testing.T) 
 			}
 			if err := cluster.applyNativeDeployment(context.Background(), release, []byte(strings.Replace(manifest, `,"resourceVersion":"42"`, "", 1))); err == nil || len(requests) != 1 {
 				t.Fatalf("missing CAS reached the provider: attempts=%d error=%v", len(requests), err)
+			}
+			importRelease := release
+			importRelease.ComponentID = productioncontrol.DatabaseImportReleaseComponent
+			t.Setenv(releaseguardian.NativeJournalFileEnv, "")
+			if err := cluster.applyNativeDeployment(context.Background(), importRelease, []byte(manifest)); !errors.Is(err, declarativerelease.ErrWriteRejected) || len(requests) != 1 {
+				t.Fatalf("import release without its journal reached the provider: attempts=%d error=%v", len(requests), err)
 			}
 		})
 	}

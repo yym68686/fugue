@@ -890,10 +890,49 @@ drain ID and minimum remaining duration (for example `16m`) requires the
 expected pause to be active with enough time remaining and no running jobs.
 The command takes a read-only PostgreSQL snapshot with no Kubernetes or
 GitHub credentials. It never pauses or resumes claims, and the report has
-`executionEvidence=false`. Approval, provider-side write closure, an exact
-replacement and its verified rollback, and a fresh Worker poll have their
-own evidence. Existing Actions writes require those dependencies to be
-migrated before retirement.
+`executionEvidence=false`. After the native gate is installed, also grant
+EXECUTE on `fugue_app_db_import_fence.native_import_release_observation_v1()`
+to the observer. Its report identifies the open native intent and whether
+claims are paused under it.
+
+Use the owner profile of the PostgreSQL database containing both the
+transferred queue and the production journal to install the gate.
+
+```sh
+fugue-production-control migrate-database-import-provider PROVIDER_OWNER_CONFIG
+```
+
+Keep the legacy release disabled while revoking its database and
+Kubernetes authority and draining previously admitted requests. After
+verifying revocation and drainage independently, the database owner
+invokes `fugue_app_db_import_fence.freeze_native_import_release_v1` with the
+exact journal cluster and Deployment resource ID, the two retained
+evidence digests, and the claim, launch and settlement logins.
+The freeze rejects active legacy drains and unresolved journal claims.
+Installation alone leaves existing production scheduling in place.
+
+Give read access to the relevant journal records and EXECUTE on
+`native_import_release_ready_v1(text,text)` and
+`native_import_release_drained_v1(text,text,text)` to the enrolled Guardian
+and the registry rehome admission reader as needed. Give the publisher
+claim insertion and Guardian launch insertion. The direct journal successor
+executor can enroll the same login for those two operations. Keep
+settlement distinct and give it terminal-result insertion and, for rehome,
+its required closure record insertion. These logins have no table
+ownership or history rewrite privileges. Keep the freeze record and
+the journal in the same database backup. On a logical restore, changed
+PostgreSQL role OIDs require the provider authority to be reverified
+before dispatch or settlement.
+
+The approval-backed claim pauses new imports atomically. The current
+Worker can finish in-flight jobs. The normal launch and the registry
+rehome paths require drainage before the Deployment write, and retain the
+pause while the outcome is unknown. Resume occurs when the independently
+verified terminal journal result commits. There is no pause timeout.
+Before signing the terminal evidence, confirm the exact live or rollback
+Worker is Ready, owns execution and reports a fresh queue poll on the
+same fenced primary. Before allowing a rollback that replaces another Pod,
+require the verified retained image and the same closed queue gate.
 
 ## Single-Deployment release draft
 
