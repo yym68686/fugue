@@ -549,11 +549,15 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 	if _, err := db.ExecContext(ctx, `
 		DO $$ BEGIN CREATE ROLE fugue_fixture_rehome_reader NOLOGIN;
 		EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+		DO $$ BEGIN CREATE ROLE fugue_fixture_rehome_settler NOLOGIN;
+		EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 		GRANT USAGE ON SCHEMA fugue_control TO fugue_fixture_rehome_reader;
 		GRANT SELECT ON fugue_control.intents, fugue_control.approvals, fugue_control.execution_claims,
 			fugue_control.execution_results, fugue_control.resource_baselines, fugue_control.registry_rehome_admissions,
 			fugue_control.registry_rehome_applied
 		TO fugue_fixture_rehome_reader;
+		GRANT fugue_fixture_rehome_reader TO fugue_fixture_rehome_settler;
+		GRANT INSERT ON fugue_control.registry_rehome_applied, fugue_control.execution_results TO fugue_fixture_rehome_settler;
 	`); err != nil {
 		t.Fatal(err)
 	}
@@ -567,6 +571,15 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 	}))
 	defer readerDB.Close()
 	readerLedger, err := productioncontrol.NewJournal(readerDB, productioncontrol.Approvers{"fixture-owner": {ClusterID: scope.ClusterID, PublicKey: owner}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settlerDB := stdlib.OpenDB(*dbConfig, stdlib.OptionAfterConnect(func(ctx context.Context, conn *pgx.Conn) error {
+		_, err := conn.Exec(ctx, `SET ROLE fugue_fixture_rehome_settler`)
+		return err
+	}))
+	defer settlerDB.Close()
+	settlerLedger, err := productioncontrol.NewJournal(settlerDB, productioncontrol.Approvers{"fixture-owner": {ClusterID: scope.ClusterID, PublicKey: owner}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -917,11 +930,7 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 			ServingEvent: terminal.EvidenceDigest, ServingState: terminal.StateDigest, ObservedAt: afterExpiry.Unix(), ExpiresAt: afterExpiry.Add(time.Minute).Unix(),
 			EndpointFreeze: digest([]byte("fixture post-expiry freeze")), WriterRevocation: digest([]byte("fixture post-expiry revocation")),
 			RequestDrain: digest([]byte("fixture post-expiry drain")), BackupReadback: digest([]byte("fixture post-expiry backup readback"))}
-		settler, err := productioncontrol.NewRegistryRehomeAdmissionReader(ledger, scope, observer)
-		if err != nil {
-			t.Fatal(err)
-		}
-		closeWith := func(p productioncontrol.RegistryRehomeAppliedEvidence, reader *productioncontrol.RegistryRehomeAdmissionReader) (productioncontrol.Recorded, error) {
+		closeWith := func(p productioncontrol.RegistryRehomeAppliedEvidence, j *productioncontrol.Journal) (productioncontrol.Recorded, error) {
 			msg, err := p.SigningInput()
 			if err != nil {
 				t.Fatal(err)
@@ -931,27 +940,22 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 			if err != nil {
 				t.Fatal(err)
 			}
-			return reader.CloseApplied(ctx, "fixture-applied-settler", claim.IntentDigest, wire, func(ctx context.Context, e productioncontrol.RegistryRehomeAppliedEvidence) error {
-				return verifyRegistryRehomeAppliedReadback(ctx, admin, readerLedger, ct, provider, observer, bundle, bundleReport.BundleDigest, registry, route, retained.Bytes(), e, probe)
-			})
+			return settleRegistryRehomeApplied(ctx, admin, j, scope.ClusterID, "fixture-applied-settler", claim.IntentDigest,
+				ct, provider, observer, bundle, bundleReport.BundleDigest, registry, route, retained.Bytes(), wire, probe)
 		}
 		bad := closure
 		bad.BaselineDigest = otherDigest
-		if got, err := closeWith(bad, settler); err == nil || got.Created {
+		if got, err := closeWith(bad, settlerLedger); err == nil || got.Created {
 			t.Fatalf("closed a mismatched baseline: %+v %v", got, err)
 		}
-		reader, err := productioncontrol.NewRegistryRehomeAdmissionReader(readerLedger, scope, observer)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got, err := closeWith(closure, reader); err == nil || got.Created {
+		if got, err := closeWith(closure, readerLedger); err == nil || got.Created {
 			t.Fatalf("read-only principal appended a result: %+v %v", got, err)
 		}
-		got, err := closeWith(closure, settler)
+		got, err := closeWith(closure, settlerLedger)
 		if err != nil || !got.Created {
 			t.Fatalf("could not record a verified relocated baseline: %+v %v", got, err)
 		}
-		if replay, err := closeWith(closure, reader); err != nil || replay.Created || replay.Digest != got.Digest {
+		if replay, err := closeWith(closure, readerLedger); err != nil || replay.Created || replay.Digest != got.Digest {
 			t.Fatalf("read-only restart did not replay the exact result: %+v %v", replay, err)
 		}
 		loaded, err := LoadVerifiedRegistryRehomeBaseline(ctx, readerLedger, scope, observer, bundle, bundleReport.BundleDigest)

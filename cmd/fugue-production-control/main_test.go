@@ -231,3 +231,69 @@ func TestSignRegistryRehomeNoWriteBindsReviewedDraft(t *testing.T) {
 		t.Fatal("ambiguous closure was signed")
 	}
 }
+
+func TestSignRegistryRehomeAppliedBindsReviewedServingAndCustody(t *testing.T) {
+	now := time.Unix(1760000000, 0)
+	d := func(s string) string { return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(s))) }
+	proof := productioncontrol.RegistryRehomeAppliedEvidence{
+		ClusterID: "fixture", ResourceID: "kubernetes/fixture/deployment/example", Fence: 1,
+		IntentDigest: d("intent"), ApprovalDigest: d("approval"), AdmissionDigest: d("admission"),
+		BaselineDigest: d("baseline"), BundleDigest: d("bundle"), ReadbackDigest: d("readback"),
+		ServingEvent: d("serving event"), ServingState: d("serving state"), EndpointFreeze: d("freeze"),
+		WriterRevocation: d("revocation"), RequestDrain: d("drain"), BackupReadback: d("backup"),
+		ObservedAt: now.Add(-time.Minute).Unix(),
+	}
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkcs8, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	draftPath, keyPath := filepath.Join(dir, "closure.json"), filepath.Join(dir, "observer.pem")
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeDraft := func(proof productioncontrol.RegistryRehomeAppliedEvidence) string {
+		t.Helper()
+		raw, err := json.Marshal(proof)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(draftPath, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return d(string(raw))
+	}
+	reviewed := writeDraft(proof)
+	var out bytes.Buffer
+	args := []string{"sign-registry-rehome-applied", draftPath, reviewed, keyPath, "2m"}
+	clock := func() time.Time { return now }
+	if err := run(t.Context(), args, &out, clock); err != nil {
+		t.Fatal(err)
+	}
+	var got productioncontrol.RegistryRehomeAppliedEvidence
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	input, err := got.SigningInput()
+	if err != nil || !ed25519.Verify(pub, input, got.Signature) {
+		t.Fatalf("invalid observer signature: %v", err)
+	}
+	canonical, _, err := productioncontrol.EncodeRegistryRehomeAppliedEvidence(got)
+	if err != nil || !bytes.Equal(canonical, out.Bytes()) || got.ObservedAt != proof.ObservedAt || got.ExpiresAt != now.Add(time.Minute).Unix() {
+		t.Fatalf("invalid applied closure output: %v", err)
+	}
+	out.Reset()
+	proof.BackupReadback = proof.WriterRevocation
+	bad := writeDraft(proof)
+	if err := run(t.Context(), args, &out, clock); err == nil || out.Len() != 0 {
+		t.Fatal("signed modified draft bytes")
+	}
+	args[2] = bad
+	if err := run(t.Context(), args, &out, clock); err == nil || out.Len() != 0 {
+		t.Fatal("signed applied closure without separate backup evidence")
+	}
+}

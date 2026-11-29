@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +19,7 @@ import (
 	"fugue/internal/declarativerelease"
 	"fugue/internal/productioncontrol"
 	"fugue/internal/releaseguardian"
+	"fugue/internal/releaseguardian/participation"
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/jackc/pgx/v5/stdlib"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -125,11 +125,15 @@ func runPrepareRehomeSuccessor(parent context.Context, args []string, output io.
 	if err != nil {
 		return errors.New("enrolled successor Kubernetes context is unavailable")
 	}
+	kube, err = participation.BindKubernetesConfig(kube, cfg.Provider)
+	if err != nil {
+		return err
+	}
 	reads, err := newRehomeSuccessorReads(kube)
 	if err != nil {
 		return err
 	}
-	if err := reads.checkEnrollment(ctx, kube, cfg.Provider, baseline.Baseline.Workload.Namespace); err != nil {
+	if err := reads.checkNamespace(ctx, baseline.Baseline.Workload.Namespace, cfg.Provider.NamespaceUID); err != nil {
 		return err
 	}
 	bundle, err := baseline.PrepareSuccessor(ctx, reads, registry, plan, receipt, manifest)
@@ -139,7 +143,7 @@ func runPrepareRehomeSuccessor(parent context.Context, args []string, output io.
 	if err := baseline.CheckPreparationHead(ctx, journal); err != nil {
 		return err
 	}
-	if err := reads.checkEnrollment(ctx, kube, cfg.Provider, baseline.Baseline.Workload.Namespace); err != nil {
+	if err := reads.checkNamespace(ctx, baseline.Baseline.Workload.Namespace, cfg.Provider.NamespaceUID); err != nil {
 		return err
 	}
 	var submission productioncontrol.Submission
@@ -203,7 +207,8 @@ func newRehomeSuccessorReads(config *rest.Config) (*rehomeSuccessorReads, error)
 	endpoint, err := url.Parse(config.Host)
 	if err != nil || endpoint.Scheme != "https" || endpoint.Host == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" ||
 		(endpoint.Path != "" && endpoint.Path != "/") || config.TLSClientConfig.Insecure ||
-		config.ExecProvider != nil || config.AuthProvider != nil {
+		config.ExecProvider != nil || config.AuthProvider != nil || config.Dial != nil ||
+		config.Impersonate.UserName != "" || config.Impersonate.UID != "" || len(config.Impersonate.Groups) != 0 || len(config.Impersonate.Extra) != 0 {
 		return nil, errors.New("successor reader requires one verified HTTPS endpoint with mounted credentials")
 	}
 	direct := rest.CopyConfig(config)
@@ -238,24 +243,9 @@ func newRehomeSuccessorReads(config *rest.Config) (*rehomeSuccessorReads, error)
 	return reads, nil
 }
 
-func (r *rehomeSuccessorReads) checkEnrollment(ctx context.Context, config *rest.Config, provider productioncontrol.ParticipationKubernetesBinding, namespace string) error {
-	if config.Host != provider.Endpoint {
-		return errors.New("successor Kubernetes endpoint differs from the independent enrollment")
-	}
-	ca := config.CAData
-	if len(ca) == 0 && config.CAFile != "" {
-		var err error
-		ca, err = readRehomePrepareFile(config.CAFile, 128<<10, false)
-		if err != nil {
-			return err
-		}
-	}
-	block, rest := pem.Decode(ca)
-	if block == nil || block.Type != "CERTIFICATE" || len(bytes.TrimSpace(rest)) != 0 || digestBytesLocal(block.Bytes) != provider.CADigest {
-		return errors.New("successor Kubernetes CA differs from the independent enrollment")
-	}
+func (r *rehomeSuccessorReads) checkNamespace(ctx context.Context, namespace, namespaceUID string) error {
 	ns, err := r.client.CoreV1().Namespaces().Get(ctx, namespace, metav1.GetOptions{})
-	if err != nil || ns.DeletionTimestamp != nil || string(ns.UID) != provider.NamespaceUID {
+	if err != nil || ns == nil || ns.Name != namespace || ns.DeletionTimestamp != nil || string(ns.UID) != namespaceUID {
 		return errors.New("successor Kubernetes namespace differs from the independent enrollment")
 	}
 	return nil

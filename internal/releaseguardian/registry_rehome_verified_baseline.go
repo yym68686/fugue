@@ -80,6 +80,36 @@ func (v VerifiedRegistryRehomeBaseline) VerifyCurrentArtifact(ctx context.Contex
 	return got.RecoveryImage, nil
 }
 
+// SettleRegistryRehomeApplied records an independently attested baseline after
+// the temporary writer closes. Provider credentials are read-only, and the
+// journal principal must be permitted to append applied receipts and results.
+func SettleRegistryRehomeApplied(ctx context.Context, client kubernetes.Interface, journal *productioncontrol.Journal,
+	cluster, actor, intentDigest string, cutover KubeDeploymentCutover, provider productioncontrol.ParticipationKubernetesBinding,
+	observer ed25519.PublicKey, recoveryRaw []byte, bundlePin string, registry *IndependentRegistry, route RegistryRehomeRoute, retained, evidence []byte) (productioncontrol.Recorded, error) {
+	return settleRegistryRehomeApplied(ctx, client, journal, cluster, actor, intentDigest, cutover, provider, observer,
+		recoveryRaw, bundlePin, registry, route, retained, evidence, readRegistryRehomeHTTP)
+}
+
+func settleRegistryRehomeApplied(ctx context.Context, client kubernetes.Interface, journal *productioncontrol.Journal,
+	cluster, actor, intentDigest string, cutover KubeDeploymentCutover, provider productioncontrol.ParticipationKubernetesBinding,
+	observer ed25519.PublicKey, recoveryRaw []byte, bundlePin string, registry *IndependentRegistry, route RegistryRehomeRoute,
+	retained, evidence []byte, httpReader registryRehomeHTTPReader) (productioncontrol.Recorded, error) {
+	if client == nil || cutover.Phase != KubeCutoverFrozen || cutover.validate() != nil ||
+		provider.Validate() != nil || route.Validate() != nil || registry == nil {
+		return productioncontrol.Recorded{}, errors.New("registry rehome applied settlement requires the enrolled frozen provider, route and independent registry")
+	}
+	scope := productioncontrol.Scope{ClusterID: cluster, ResourceID: nativeKubernetesResourceID(declarativerelease.ResourceIdentity{
+		APIVersion: "apps/v1", Kind: "Deployment", Namespace: cutover.Namespace, Name: cutover.Deployment,
+	})}
+	reader, err := productioncontrol.NewRegistryRehomeAdmissionReader(journal, scope, observer)
+	if err != nil {
+		return productioncontrol.Recorded{}, err
+	}
+	return reader.CloseApplied(ctx, actor, intentDigest, evidence, func(ctx context.Context, proof productioncontrol.RegistryRehomeAppliedEvidence) error {
+		return verifyRegistryRehomeAppliedReadback(ctx, client, journal, cutover, provider, observer, recoveryRaw, bundlePin, registry, route, retained, proof, httpReader)
+	})
+}
+
 // VerifyRegistryRehomeAppliedReadback repeats the independently enrolled
 // provider reads used by the dedicated applied-settlement journal. It does
 // not write a result. The signed custody and write-closure claims still

@@ -410,8 +410,25 @@ and image. Applying that image requires the Guardian's fenced execution path.
 
 Do not grant the `registry_rehome_applied` append privilege in production
 until the normal Guardian publisher, runner and rollback path can consume
-this baseline without the old monitor. The isolated settlement path tests
-the transaction but is not a production cutover command.
+this baseline without the old monitor.
+
+For settlement rehearsal, retain a serving observation started after the
+temporary admission expires. Prepare a private unsigned applied closure with
+the exact claim, admission, bundle, baseline, placement readback, serving
+event and serving state digests. Include separate retained proof of endpoint
+freeze, writer revocation, drained requests and independent backup readback.
+Use the dedicated append role for `registry_rehome_applied` and
+`execution_results` with SELECT on the claim and verification tables.
+
+```bash
+fugue-production-control sign-registry-rehome-applied "$DRAFT" "$REVIEWED_DRAFT_SHA256" "$OBSERVER_PKCS8_PEM" 2m
+fugue-production-control settle-registry-rehome-applied "$APPLIED_JOURNAL_CONFIG" "$READ_ONLY_KUBECONFIG" "$CONTEXT" "$BUNDLE" "$INDEPENDENTLY_PINNED_BUNDLE_SHA256" "$INTENT_DIGEST" "$FROZEN_ENROLLMENT_CONFIG" "$REGISTRY_ENDPOINT_CONFIG" "$ROUTE_CONFIG" "$RETAINED_REPORT" "$ACTOR" "$SIGNED_CLOSURE"
+```
+
+The settlement command rechecks the frozen Kubernetes boundary, both
+independent images, and the route before appending the receipt and result
+in one transaction. Replaying the exact signed result returns its original
+digest. The command keeps the provider boundary frozen.
 
 Only for `original_registry_observed`, a separately trusted observer may
 confirm the attempt **did not write** after the original admission expires.

@@ -20,13 +20,18 @@ import (
 const registryRehomeRecoveryFilename = "registry-rehome-recovery.json"
 
 func pendingRegistryRehomeCommand(ctx context.Context, args []string, out io.Writer, mode string) error {
-	settle := mode == "settle-registry-rehome-no-write"
+	settleNoWrite := mode == "settle-registry-rehome-no-write"
+	settleApplied := mode == "settle-registry-rehome-applied"
+	settle := settleNoWrite || settleApplied
 	compare := mode == "compare-release-registry-rehome-serving"
 	serving := mode == "observe-release-registry-rehome-serving" || compare
+	routeReadback := serving || settleApplied
 	successor := mode == "preflight-release-registry-rehome-successor"
-	cutoverReadback := serving || successor || mode == "observe-release-registry-rehome-cutover"
+	cutoverReadback := routeReadback || successor || mode == "observe-release-registry-rehome-cutover"
 	count := 7
-	if compare {
+	if settleApplied {
+		count = 12
+	} else if compare {
 		count = 11
 	} else if settle || serving || successor {
 		count = 9
@@ -35,7 +40,7 @@ func pendingRegistryRehomeCommand(ctx context.Context, args []string, out io.Wri
 	}
 	if len(args) != count || !filepath.IsAbs(args[3]) || !filepath.IsAbs(args[6]) ||
 		((settle || serving || successor) && !filepath.IsAbs(args[8])) || (cutoverReadback && !filepath.IsAbs(args[7])) ||
-		(compare && !filepath.IsAbs(args[9])) {
+		((compare || settleApplied) && !filepath.IsAbs(args[9])) || (settleApplied && !filepath.IsAbs(args[11])) {
 		return errors.New(usage)
 	}
 	var files map[string][]byte
@@ -48,7 +53,7 @@ func pendingRegistryRehomeCommand(ctx context.Context, args []string, out io.Wri
 		defer clearRegistryRehomeSuccessorFiles(files)
 	}
 	var retained []byte
-	if compare {
+	if compare || settleApplied {
 		var err error
 		retained, err = readFile(args[9], releaseguardian.MaxRegistryRehomeServingReportBytes, true)
 		if err != nil {
@@ -79,7 +84,7 @@ func pendingRegistryRehomeCommand(ctx context.Context, args []string, out io.Wri
 	defer clear(archive)
 	var registry *releaseguardian.IndependentRegistry
 	var route releaseguardian.RegistryRehomeRoute
-	if serving {
+	if routeReadback {
 		raw, err := readFile(args[8], 16<<10, false)
 		if err != nil {
 			return err
@@ -131,14 +136,26 @@ func pendingRegistryRehomeCommand(ctx context.Context, args []string, out io.Wri
 		if err != nil {
 			return err
 		}
-		evidence, err = readFile(args[8], productioncontrol.MaxWitnessBytes, true)
+		evidencePath := args[8]
+		if settleApplied {
+			evidencePath = args[11]
+		}
+		evidence, err = readFile(evidencePath, productioncontrol.MaxWitnessBytes, true)
 		if err != nil {
 			return err
 		}
 		defer clear(evidence)
 	}
 	return withJournalDeadline(ctx, args[0], !settle, timeout, func(ctx context.Context, j *productioncontrol.Journal, cluster string) error {
-		if settle {
+		if settleApplied {
+			result, err := releaseguardian.SettleRegistryRehomeApplied(ctx, client, j, cluster, args[10], args[5],
+				cfg.Cutover, cfg.Provider, cfg.Observer, archive, args[4], registry, route, retained, evidence)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(out).Encode(result)
+		}
+		if settleNoWrite {
 			result, err := releaseguardian.SettleRegistryRehomeWithoutWrite(ctx, client, j, cluster, args[7], args[5],
 				cfg.Cutover, cfg.Provider, cfg.Observer, archive, args[4], evidence)
 			if err != nil {
@@ -183,7 +200,7 @@ func pendingRegistryRehomeCommand(ctx context.Context, args []string, out io.Wri
 	})
 }
 
-func signRegistryRehomeNoWrite(args []string, out io.Writer, now func() time.Time) error {
+func signRegistryRehomeClosure(args []string, out io.Writer, now func() time.Time, applied bool) error {
 	if len(args) != 4 {
 		return errors.New(usage)
 	}
@@ -191,33 +208,50 @@ func signRegistryRehomeNoWrite(args []string, out io.Writer, now func() time.Tim
 	if err != nil {
 		return err
 	}
+	defer clear(raw)
 	if fmt.Sprintf("sha256:%x", sha256.Sum256(raw)) != args[1] {
 		return errors.New("registry rehome closure differs from the reviewed file digest")
-	}
-	var e productioncontrol.RegistryRehomeNoWriteEvidence
-	if strict, err := kubejson.UnmarshalStrict(raw, &e); err != nil || len(strict) != 0 || len(e.Signature) != 0 || e.ExpiresAt != 0 {
-		return errors.New("registry rehome closure draft must be a single unsigned observation")
 	}
 	ttl, err := time.ParseDuration(args[3])
 	if err != nil || ttl < time.Second || ttl > productioncontrol.MaxWitnessAge || ttl%time.Second != 0 {
 		return errors.New("invalid registry rehome closure lifetime in whole seconds")
 	}
-	at := now().Unix()
-	if e.ObservedAt <= 0 || e.ObservedAt > at || e.ObservedAt <= at-int64(ttl/time.Second) {
-		return errors.New("registry rehome closure observation falls outside the signing window")
+	sign := func(proof interface{ SigningInput() ([]byte, error) }, observed, expires *int64, signature *[]byte) error {
+		if strict, err := kubejson.UnmarshalStrict(raw, proof); err != nil || len(strict) != 0 || len(*signature) != 0 || *expires != 0 {
+			return errors.New("registry rehome closure draft must be a single unsigned observation")
+		}
+		at := now().Unix()
+		seconds := int64(ttl / time.Second)
+		if *observed <= 0 || *observed > at || *observed <= at-seconds {
+			return errors.New("registry rehome closure observation falls outside the signing window")
+		}
+		*expires = *observed + seconds
+		input, err := proof.SigningInput()
+		if err != nil {
+			return err
+		}
+		key, err := readSigningKey(args[2])
+		if err != nil {
+			return err
+		}
+		defer clear(key)
+		*signature = ed25519.Sign(key, input)
+		return nil
 	}
-	e.ExpiresAt = e.ObservedAt + int64(ttl/time.Second)
-	input, err := e.SigningInput()
-	if err != nil {
-		return err
+	var canonical []byte
+	if applied {
+		var e productioncontrol.RegistryRehomeAppliedEvidence
+		if err := sign(&e, &e.ObservedAt, &e.ExpiresAt, &e.Signature); err != nil {
+			return err
+		}
+		canonical, _, err = productioncontrol.EncodeRegistryRehomeAppliedEvidence(e)
+	} else {
+		var e productioncontrol.RegistryRehomeNoWriteEvidence
+		if err := sign(&e, &e.ObservedAt, &e.ExpiresAt, &e.Signature); err != nil {
+			return err
+		}
+		canonical, _, err = productioncontrol.EncodeRegistryRehomeNoWriteEvidence(e)
 	}
-	key, err := readSigningKey(args[2])
-	if err != nil {
-		return err
-	}
-	defer clear(key)
-	e.Signature = ed25519.Sign(key, input)
-	canonical, _, err := productioncontrol.EncodeRegistryRehomeNoWriteEvidence(e)
 	if err != nil {
 		return err
 	}
