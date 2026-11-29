@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/controller/internal/releaseinventory"
 	"fugue/internal/model"
 	"fugue/internal/releaseretirement"
 	retirement "fugue/internal/releaseretirement/contract"
@@ -631,20 +632,21 @@ func (s *Service) scanDrainingAppReleaseRetirements(ctx context.Context, app mod
 	if len(releases) == 0 {
 		return nil
 	}
-	var inventory *releaseDrainInventory
+	var inventory *releaseinventory.Inventory
+	namespace := runtime.NamespaceForTenant(app.TenantID)
 	if s.Config.KubectlApply {
 		client, err := s.kubeClient()
 		if err != nil {
 			return err
 		}
-		inventory, err = readReleaseDrainInventory(retirementInitialDiscoveryContext(ctx, runtime.NamespaceForTenant(app.TenantID)), client, runtime.NamespaceForTenant(app.TenantID))
+		inventory, err = releaseinventory.Read(releaseinventory.WithInitialDiscovery(ctx, namespace), releaseInventoryReader{client}, namespace)
 		if err != nil {
 			return err
 		}
 	}
-	ctx = context.WithValue(ctx, releaseRetirementDiscoveryKey{}, inventory)
+	ctx = releaseinventory.WithDiscovered(ctx, inventory)
 	startedAt := time.Now()
-	stats, err := sweep.Run(ctx, intent, releases, inventory.hasScheduledReleasePod, s.rolloutObservationTime, func(attempt context.Context, release model.AppRelease) {
+	stats, err := sweep.Run(ctx, intent, releases, inventory.HasScheduledReleasePod, s.rolloutObservationTime, func(attempt context.Context, release model.AppRelease) {
 		s.retryOneAppReleaseRetirement(attempt, app, release, stable, policy)
 	})
 	if stats.Queued > 0 && s.Logger != nil {
