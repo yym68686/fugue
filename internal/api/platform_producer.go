@@ -40,7 +40,7 @@ func (s *Server) StartBackgroundPlatformConfiguration(ctx context.Context) {
 		return
 	}
 	s.markPlatformProducerCaptureStarted()
-	defer s.platformProducerRuntime().manager()()
+	defer s.platformProducerRuntime().Manager()()
 	// Registered participants close only after scope workers have returned.
 	// Loss of the leader-lock connection is not evidence of that return.
 	defer s.closePlatformProducerCaptureParticipant(ctx)
@@ -57,7 +57,7 @@ func (s *Server) StartBackgroundPlatformConfiguration(ctx context.Context) {
 	start := func(scope string) {
 		workerCtx, cancel := context.WithCancel(ctx)
 		started[scope] = cancel
-		returned := s.platformProducerRuntime().worker(workerCtx, scope)
+		returned := s.platformProducerRuntime().Worker(workerCtx, scope)
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
@@ -274,7 +274,7 @@ func (s *Server) reconcilePlatformConfigurationScope(ctx context.Context, scope 
 		}
 		defer done()
 	}
-	defer s.platformProducerRuntime().input(scope)()
+	defer s.platformProducerRuntime().Input(scope)()
 	if s.producerCaptureAdmission != nil {
 		advance("admit_new_input")
 		finish, deferred, err := s.producerCaptureAdmission(ctx, scope, model.PlatformPublicationPrecondition{ArtifactID: policyArtifact.ID, ContentHash: policyArtifact.ContentHash, ReleaseID: authority.ID, FencingToken: authority.FencingToken})

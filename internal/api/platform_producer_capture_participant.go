@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"fugue/internal/api/internal/producerobservation"
 	"fugue/internal/model"
 	"fugue/internal/store"
 )
@@ -156,9 +157,9 @@ func (s *Server) configurePlatformProducerCaptureParticipant(ctx context.Context
 		return fmt.Errorf("capture enrollment must precede producer start")
 	}
 	if s.producerCaptureRuntime == nil {
-		s.producerCaptureRuntime = newProducerCaptureRuntime()
+		s.producerCaptureRuntime = producerobservation.New()
 	}
-	p, err := newPlatformProducerCaptureParticipantForBoot(ctx, s.store, s.producerCaptureRuntime.bootID, scopes)
+	p, err := newPlatformProducerCaptureParticipantForBoot(ctx, s.store, s.producerCaptureRuntime.BootID(), scopes)
 	if err != nil {
 		return err
 	}
@@ -171,6 +172,18 @@ func (s *Server) markPlatformProducerCaptureStarted() {
 	s.producerCaptureMu.Lock()
 	s.producerCaptureStarted = true
 	s.producerCaptureMu.Unlock()
+}
+
+func (p *platformProducerCaptureParticipant) observation() *producerobservation.Participant {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return &producerobservation.Participant{
+		ID: p.identity.ID, Scopes: slices.Clone(p.identity.Scopes), LocalAttempts: p.active,
+		Closing: p.closing, Closed: p.closed,
+	}
 }
 
 func (s *Server) closePlatformProducerCaptureParticipant(ctx context.Context) {

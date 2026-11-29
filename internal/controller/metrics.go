@@ -107,15 +107,15 @@ func (s *Service) collectMetrics(parent context.Context, w io.Writer) error {
 	} {
 		observability.WriteMetricSample(w, "fugue_managed_postgres_in_place_resize_capability_enabled", map[string]string{"capability": capability.name}, boolGauge(capability.enabled))
 	}
-	activeLoopRunning, activeLoopStartedAt, leaderActive, leaderIdentity := s.controllerHealthSnapshot()
-	observability.WriteGaugeMetric(w, "fugue_controller_active_loop_running", "Whether this controller process is currently running the active reconciliation loop.", nil, boolGauge(activeLoopRunning))
+	leadership := s.leadershipStatus.Snapshot()
+	observability.WriteGaugeMetric(w, "fugue_controller_active_loop_running", "Whether this controller process is currently running the active reconciliation loop.", nil, boolGauge(leadership.LoopRunning))
 	activeLoopStarted := float64(0)
-	if !activeLoopStartedAt.IsZero() {
-		activeLoopStarted = float64(activeLoopStartedAt.Unix())
+	if !leadership.LoopStartedAt.IsZero() {
+		activeLoopStarted = float64(leadership.LoopStartedAt.Unix())
 	}
 	observability.WriteGaugeMetric(w, "fugue_controller_active_loop_started_timestamp_seconds", "Unix timestamp for the current active controller loop start.", nil, activeLoopStarted)
 	observability.WriteMetricHeader(w, "fugue_controller_leader_active", "Whether this controller identity currently holds leadership.", "gauge")
-	observability.WriteMetricSample(w, "fugue_controller_leader_active", map[string]string{"identity": leaderIdentity}, boolGauge(leaderActive))
+	observability.WriteMetricSample(w, "fugue_controller_leader_active", map[string]string{"identity": leadership.Identity}, boolGauge(leadership.LeaderActive))
 	s.imageTrackingMetrics.Write(w)
 	s.writeOperationEvidenceMetrics(w)
 	s.writeReleaseAttemptMetrics(w, releaseSnapshot)
@@ -373,15 +373,6 @@ func sortedMetricKeys(values map[string]int) []string {
 	}
 	sort.Strings(keys)
 	return keys
-}
-
-func (s *Service) controllerHealthSnapshot() (bool, time.Time, bool, string) {
-	if s == nil {
-		return false, time.Time{}, false, ""
-	}
-	s.controllerHealthMu.RLock()
-	defer s.controllerHealthMu.RUnlock()
-	return s.activeLoopRunning, s.activeLoopStartedAt, s.leaderActive, strings.TrimSpace(s.leaderIdentity)
 }
 
 func boolGauge(value bool) float64 {

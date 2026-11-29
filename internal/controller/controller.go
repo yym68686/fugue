@@ -13,6 +13,7 @@ import (
 
 	"fugue/internal/appimages"
 	"fugue/internal/config"
+	"fugue/internal/controller/internal/leadership"
 	"fugue/internal/imagetracking"
 	"fugue/internal/localpvsafety"
 	"fugue/internal/model"
@@ -75,11 +76,7 @@ type Service struct {
 	metricsStartedAt               time.Time
 	metricsSnapshot                observability.MetricSnapshot
 	appMailObservation             atomic.Pointer[appMailSchedulerObservation]
-	controllerHealthMu             sync.RWMutex
-	activeLoopRunning              bool
-	activeLoopStartedAt            time.Time
-	leaderActive                   bool
-	leaderIdentity                 string
+	leadershipStatus               leadership.Status
 	imageTrackingMetrics           imagetracking.Metrics
 }
 
@@ -557,12 +554,7 @@ func (s *Service) markActiveLoopRunning(running bool) {
 	if s == nil {
 		return
 	}
-	s.controllerHealthMu.Lock()
-	defer s.controllerHealthMu.Unlock()
-	s.activeLoopRunning = running
-	if running {
-		s.activeLoopStartedAt = time.Now().UTC()
-	}
+	s.leadershipStatus.RecordLoop(running, time.Now())
 }
 
 func (s *Service) reconcileOnce(ctx context.Context) error {

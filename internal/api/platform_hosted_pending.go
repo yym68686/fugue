@@ -106,7 +106,7 @@ func (s *Server) pendingHostWorker(ctx context.Context, scope string) (func(plat
 		if !canCapturePendingHosts(scope, j.policy) {
 			return
 		}
-		defer s.platformProducerRuntime().worker(ctx, scope)()
+		defer s.platformProducerRuntime().Worker(ctx, scope)()
 		read, cancel := context.WithTimeout(ctx, 5*time.Second)
 		hint, e := s.store.HostedPathWakeHint(read)
 		cancel()
@@ -171,7 +171,7 @@ func (s *Server) captureHostOffersWhilePending(parent context.Context, scope str
 	if e != nil || deferred {
 		return e
 	}
-	defer s.platformProducerRuntime().input(scope)()
+	defer s.platformProducerRuntime().Input(scope)()
 	if s.producerCaptureAdmission != nil {
 		finish, deferred, e := s.producerCaptureAdmission(ctx, scope, pin)
 		if e != nil || deferred {

@@ -23,6 +23,18 @@ not authorize another writer, add a release lane, or prove fault isolation.
 | Builder admission | The domain owns build input identity, bounded memory history, permanent-failure reuse, OOM evidence and admission decisions. Controller supplies app-scoped evidence and coordinates build placement and source-sync status. | Only the Controller composition adapter acquires the builder checkpoint writer. The generic writer rejects the three historical namespaces, and there is no public generic page writer. The scoped adapter uses the original keys, PostgreSQL transaction and replica lock. | Domain tests run without API, Controller or Store. Store verifies namespace isolation; Controller integration verifies restart, concurrency, contention and old evidence replay. |
 | Runtime OOM right-sizing | The domain owns the periodic pass, workload-event interpretation, local claims, tenant commitment projection and growth decisions. API adapts the namespace-scoped Kubernetes observer and assembles the command; Controller continues executing ordinary deploy operations. | The scoped admission command fixes the operation kind and system actor, and keeps the existing app-row lock and durable per-tenant event index. The generic operation writer cannot impersonate the OOM actor. | Domain tests cover event identity, growth, retry and claim expiry. API contracts exercise observer lifecycle, cap checks and durable cross-replica deduplication. |
 
+The API-private producer observer owns process identity, bounded manager and
+worker lifetimes, input counters and synchronized snapshots. API still
+assembles the private Unix provider, joins background work and attaches the
+existing enrollment observation. The independent observer tests cover
+cancellation, overflow and detached snapshots; API tests cover real capture,
+enrollment and leader coordination.
+
+The Controller-private leadership status owns the lease and active-loop
+snapshot. Controller supplies lease changes and loop entry and exit; metrics
+and the migration ledger read the same synchronized state. The independent
+test covers the transition back to standby and retention of the last start.
+
 Application resource sizing owns recommendation sample selection, CPU/memory
 policy, recent-target backoff and the periodic scan. The scan filters by
 declared policy and runtime under the original PostgreSQL advisory lock. API
@@ -108,10 +120,11 @@ or source drift and is not counted in the local-edit P95.
   release-retirement, builder admission and runtime OOM composition guards
   also run uncached for non-test Go files under `internal` and `cmd`. Acquiring
   a write port from Store need not import the owning domain's implementation.
-- Compare the report to `legacyTestCommands`; a missing suite forces full Go
-  scope and is recorded in `omittedLegacyPackagesBeforeFallback`. This is a
-  package-level comparison, not measured regression coverage. Non-Go,
-  generation, lint, deploy and release checks are unchanged.
+- Compare the report to `legacyTestCommands`. A missing package or a
+  narrower test selection forces full Go scope and identifies the affected
+  packages in `omittedLegacyPackagesBeforeFallback`. A different test filter
+  is accepted only if the candidate also runs the package without a filter.
+  Use negative contract witnesses to verify detection of real regressions.
 - The report describes its current Go environment. Before activation, compare
   target platforms/build tags and fixture/dependency inputs the Go graph does
   not describe. Record paired legacy/candidate runs per representative edit

@@ -348,7 +348,7 @@ func (s *Service) verifyManagedAppMigrationCutover(ctx context.Context, op model
 		OldArtifactsProtected:  true,
 		EvidenceSource:         model.OperationEvidenceSourceKubernetesAPI,
 		OperatorType:           "controller",
-		OperatorID:             firstNonEmptyControllerString(s.leaderIdentity, "fugue-controller"),
+		OperatorID:             firstNonEmptyControllerString(s.leadershipStatus.Snapshot().Identity, "fugue-controller"),
 		ObservedAt:             time.Now().UTC(),
 	}
 	if err := store.ValidateAppMigrationCutover(ledger); err != nil {
