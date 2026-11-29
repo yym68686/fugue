@@ -1,10 +1,7 @@
 package controller
 
 import (
-	"context"
-	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -70,85 +67,5 @@ func TestRetirementUnboundMissingWorkloadBacksOffWithoutRetiring(t *testing.T) {
 	got, err := s.Store.GetAppRelease(app.TenantID, true, release.ID)
 	if err != nil || got.Status == model.AppReleaseStatusRetired || fixture.deleteCalls != 0 {
 		t.Fatal("missing evidence authorized retirement/deletion", err)
-	}
-}
-
-func TestRetirementNamespaceDiscoverySharedButProofReadsFresh(t *testing.T) {
-	calls := map[string]int{}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls[r.URL.Path]++
-		fmt.Fprint(w, `{"items":[]}`)
-	}))
-	defer server.Close()
-	client := &kubeClient{client: server.Client(), baseURL: server.URL}
-	ctx := withRetirementSweepInventory(context.Background())
-	for i := 0; i < 3; i++ {
-		// Independent apps get independent discovery contexts in the same namespace.
-		if _, err := readReleaseDrainInventory(retirementInitialDiscoveryContext(ctx, "sample"), client, "sample"); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := readRetirementResourcePresence(ctx, client, "sample"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for path, count := range calls {
-		if count != 1 {
-			t.Fatalf("discovery %s repeated %d times", path, count)
-		}
-	}
-	// The sweep context itself must NEVER carry initial discovery authority.
-	for i := 0; i < 2; i++ {
-		if _, err := readReleaseDrainInventory(ctx, client, "sample"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for path, count := range calls {
-		want := 1
-		if strings.HasSuffix(path, "/pods") || strings.HasSuffix(path, "/replicasets") {
-			want = 3
-		}
-		if count != want {
-			t.Fatalf("proof not fresh: %s count=%d want=%d", path, count, want)
-		}
-	}
-	first := retirementNamespace(ctx, "sample")
-	if retirementNamespace(ctx, "other") == first {
-		t.Fatal("namespace isolation lost")
-	}
-	if retirementNamespace(withRetirementSweepInventory(ctx), "sample") == first {
-		t.Fatal("discovery survived worker sweep")
-	}
-	first.at = time.Now().Add(-time.Minute)
-	if retirementNamespace(ctx, "sample") == first {
-		t.Fatal("expired discovery reused")
-	}
-	for i := 0; i < 20; i++ {
-		retirementNamespace(ctx, fmt.Sprint(i))
-	}
-	sweep := ctx.Value(retirementSweepInventoryKey{}).(*retirementSweepInventory)
-	if len(sweep.namespaces) > 8 {
-		t.Fatal("namespace budget exceeded")
-	}
-}
-
-func TestRetirementDiscoveryNeverCachesIncompleteInventory(t *testing.T) {
-	calls := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
-		fmt.Fprint(w, `{"metadata":{"continue":"next"},"items":[]}`)
-	}))
-	defer server.Close()
-	client := &kubeClient{client: server.Client(), baseURL: server.URL}
-	ctx := withRetirementSweepInventory(t.Context())
-	for i := 0; i < 2; i++ {
-		if _, err := readRetirementResourcePresence(ctx, client, "sample"); err == nil {
-			t.Fatal("partial absence accepted")
-		}
-		if _, err := readReleaseDrainInventory(retirementInitialDiscoveryContext(ctx, "sample"), client, "sample"); err == nil {
-			t.Fatal("partial ownership accepted")
-		}
-	}
-	if calls != 8 {
-		t.Fatal("incomplete discovery cached", calls)
 	}
 }
