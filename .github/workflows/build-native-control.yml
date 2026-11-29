@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:17
+        image: postgres:18
         env:
           POSTGRES_PASSWORD: fugue-ci-fixture
           POSTGRES_DB: fugue_test
@@ -49,6 +49,15 @@ jobs:
         run: |
           go test -mod=readonly -count=1 -run 'TestPostgres(TLSIssuerObserver|SampleRetentionObserver)|TestCompareTLSIssuerLegacyOwner' \
             ./internal/productioncontrol ./cmd/fugue-production-control
+      - name: Verify the import queue observer with the production PostgreSQL major
+        env:
+          POSTGRES_FIXTURE: ${{ job.services.postgres.id }}
+          FUGUE_IMPORT_FENCE_TEST_DATABASE_URL: postgresql://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test_import_fence?sslmode=disable
+        run: |
+          set -euo pipefail
+          docker exec "$POSTGRES_FIXTURE" psql -X -U postgres -d fugue_test -v ON_ERROR_STOP=1 \
+            -c 'CREATE DATABASE fugue_test_import_fence'
+          go test -mod=readonly -count=1 -v -run '^TestAppDatabaseImportActivationPostgres$' ./internal/dbimportworker
   candidate-binaries:
     runs-on: ubuntu-latest
     timeout-minutes: 20
