@@ -1177,6 +1177,7 @@ jobs:
       hosted_dns_writer_handoff: ${{ steps.hosted_dns_writer_handoff.outputs.selected }}
       database_import_worker_rehearsed: ${{ steps.database_import_worker_rehearsal.outputs.verified }}
       database_import_handoff_observation: ${{ steps.database_import_handoff_observation.outputs.selected }}
+      database_import_writer_handoff: ${{ steps.database_import_writer_handoff.outputs.selected }}
       app_mail_reconcile_handoff: ${{ steps.app_mail_reconcile_handoff.outputs.selected }}
       storage_audit_worker_rehearsed: ${{ steps.storage_audit_worker_rehearsal.outputs.verified }}
       storage_audit_activation: ${{ steps.storage_audit_activation.outputs.verified }}
@@ -1309,6 +1310,19 @@ jobs:
           test -f "$declaration" && test ! -L "$declaration"
           test -z "$(git diff --name-only "$BASE_SHA" HEAD -- ':(glob)deploy/releases/**/intent.json')"
           echo 'selected=true' >> "$GITHUB_OUTPUT"
+      - name: Admit a standalone database import writer handoff
+        id: database_import_writer_handoff
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        env: {BASE_SHA: '${{ github.event.before }}'}
+        run: |
+          set -euo pipefail
+          dir=deploy/releases/database-import-worker
+          declaration="$dir/writer-handoff.json"
+          if git diff --quiet "$BASE_SHA" HEAD -- "$declaration"; then exit 0; fi
+          test "$(git rev-parse HEAD^)" = "$BASE_SHA"
+          test -f "$declaration" && test ! -L "$declaration"
+          git diff --quiet "$BASE_SHA" HEAD -- "$dir/handoff-observation.json" ':(glob)deploy/releases/**/intent.json'
+          echo 'selected=true' >> "$GITHUB_OUTPUT"
       - name: Run store-backed regressions on disposable PostgreSQL
         timeout-minutes: 50
         env:
@@ -1336,9 +1350,9 @@ jobs:
           set -euo pipefail
           base="$BASE_SHA"
           if [[ ! "$base" =~ ^[0-9a-f]{40}$ || "$base" == 0000000000000000000000000000000000000000 ]]; then base="$(git rev-parse HEAD^)"; fi
-          if git diff --quiet "$base" HEAD -- internal/dbimportworker internal/appdbimport internal/appmanageddb cmd/fugue-database-import-worker Dockerfile.database-import-worker deploy/releases/database-import-worker scripts/provision_database_import_worker.py scripts/test_provision_database_import_worker.py scripts/verify_database_import_standby.py scripts/test_verify_database_import_standby.py .github/workflows/ci.yml; then exit 0; fi
+          if git diff --quiet "$base" HEAD -- internal/dbimportworker internal/appdbimport internal/appmanageddb cmd/fugue-database-import-worker Dockerfile.database-import-worker deploy/releases/database-import-worker scripts/apply_database_import_handoff.py scripts/test_apply_database_import_handoff.py scripts/provision_database_import_worker.py scripts/test_provision_database_import_worker.py scripts/verify_database_import_standby.py scripts/test_verify_database_import_standby.py .github/workflows/ci.yml; then exit 0; fi
           psql "$IMPORT_FIXTURE_ADMIN_URL" -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE fugue_test_import_standby'
-          python3 -B -m unittest scripts.test_provision_database_import_worker scripts.test_verify_database_import_standby
+          python3 -B -m unittest scripts.test_provision_database_import_worker scripts.test_verify_database_import_standby scripts.test_apply_database_import_handoff
           psql "$IMPORT_FIXTURE_ADMIN_URL" -X -v ON_ERROR_STOP=1 -c "DROP DATABASE fugue_test_import_standby"
           psql "$IMPORT_FIXTURE_ADMIN_URL" -X -v ON_ERROR_STOP=1 -c 'DROP ROLE fugue_app_db_import_worker, fugue_app_db_import_definer'
           psql "$IMPORT_FIXTURE_ADMIN_URL" -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE fugue_test_import_fence'
@@ -4899,7 +4913,7 @@ jobs:
           release=deploy/releases/database-import-worker
           installer=internal/dbimportworker/app_database_import_worker_reads.sql
           git fetch origin main
-          git diff --exit-code HEAD origin/main -- "$release" "$installer" deploy/releases/components.json deploy/environments/production/cnpg-controller/release.json scripts/provision_database_import_worker.py scripts/provision_observation_worker_database.py scripts/verify_database_import_standby.py scripts/verify_observation_writer_handoff.py .github/workflows/ci.yml
+          git diff --exit-code HEAD origin/main -- "$release" "$installer" deploy/releases/components.json deploy/environments/production/cnpg-controller/release.json scripts/apply_database_import_handoff.py scripts/observe_database_import_handoff.py scripts/provision_database_import_worker.py scripts/provision_observation_worker_database.py scripts/verify_database_import_standby.py scripts/verify_observation_rollback_floor.py scripts/verify_observation_writer_handoff.py .github/workflows/ci.yml
           if jq -e '.expectedPreviousPresent == false' "$release/intent.json" >/dev/null; then
             python3 -B -m scripts.provision_database_import_worker "$release/database.json" --apply
           else
@@ -4907,18 +4921,18 @@ jobs:
           fi
       - uses: ./.github/actions/deploy-declarative-component
         with: {component: database-import-worker, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
-      - name: Verify the exact database import worker Pod is in standby
+      - name: Verify the exact database import worker Pod and its persisted execution boundary
         run: |
           set -euo pipefail
           release=deploy/releases/database-import-worker
-          python3 -B -m scripts.verify_database_import_standby "$release/database.json" \
-            "$RUNNER_TEMP/fugue-component-artifact/fugue-database-import-worker-artifact-receipt.json" "$GITHUB_SHA" --require-queue-poll \
-            > "$RUNNER_TEMP/fugue-database-import-worker-standby.json"
-      - name: Retain the read-only standby evidence
+          python3 -B -m scripts.apply_database_import_handoff "$release/database.json" \
+            "$RUNNER_TEMP/fugue-component-artifact/fugue-database-import-worker-artifact-receipt.json" "$GITHUB_SHA" --verify-release \
+            > "$RUNNER_TEMP/fugue-database-import-worker-boundary.json"
+      - name: Retain the read-only import worker evidence
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: fugue-database-import-worker-standby-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/fugue-database-import-worker-standby.json
+          name: fugue-database-import-worker-boundary-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fugue-database-import-worker-boundary.json
           if-no-files-found: error
           retention-days: 30
 
@@ -4978,6 +4992,67 @@ jobs:
         with:
           name: fugue-database-import-handoff-observation-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fugue-database-import-handoff-observation.json
+          if-no-files-found: error
+          retention-days: 30
+
+  database_import_writer_handoff:
+    needs: prepush
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && needs.prepush.outputs.database_import_writer_handoff == 'true' && needs.prepush.outputs.database_import_worker_rehearsed == 'true' }}
+    timeout-minutes: 10
+    runs-on: [self-hosted, linux, x64, fugue, control-plane]
+    environment: production
+    concurrency: {group: fugue-production-controller, cancel-in-progress: false, queue: max}
+    permissions: {actions: read, contents: read}
+    steps:
+      - name: Inspect generated metadata before checkout
+        working-directory: ${{ runner.temp }}
+        run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
+      - name: Resolve the exact standby artifact and rehearsed rollback
+        id: import_handoff
+        env: {BASE_SHA: '${{ github.event.before }}'}
+        run: |
+          set -euo pipefail
+          dir=deploy/releases/database-import-worker
+          declaration="$dir/writer-handoff.json"
+          test "$(git rev-parse HEAD^)" = "$BASE_SHA"
+          ! git diff --quiet "$BASE_SHA" HEAD -- "$declaration"
+          git fetch origin main
+          git diff --exit-code HEAD origin/main -- "$dir" deploy/releases/{api,controller,ssh-control,schema} internal/{appdbimport,appmanageddb,dbimportworker} internal/controller/postgres_ingress.go internal/store/{postgres.go,app_database_import_indexes.go,app_database_import_execution.go,app_database_pg.go} cmd/fugue-database-import-worker scripts/{apply_database_import_handoff,observe_database_import_handoff,verify_database_import_standby,verify_observation_rollback_floor,verify_observation_writer_handoff,provision_database_import_worker,provision_observation_worker_database}.py .github/workflows/ci.yml
+          jq -er 'select(keys == ["controllerNetworkFloor", "schema", "schemaReplayFloor", "workerReleaseRun", "workerRevision", "workerRollback"]
+            and .schema == "fugue.database-import-writer-handoff/v1"
+            and (.workerReleaseRun | test("^[1-9][0-9]{0,15}$"))
+            and ([.workerRevision, .workerRollback, .schemaReplayFloor, .controllerNetworkFloor] | all(test("^[a-f0-9]{40}$")))) |
+            "worker_run=\(.workerReleaseRun)", "worker_revision=\(.workerRevision)", "worker_rollback=\(.workerRollback)", "schema_replay_floor=\(.schemaReplayFloor)", "controller_network_floor=\(.controllerNetworkFloor)"' \
+            "$declaration" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.import_handoff.outputs.worker_run }}
+          name: fugue-database-import-worker-artifact-${{ steps.import_handoff.outputs.worker_revision }}
+          path: ${{ runner.temp }}/database-import-handoff-artifact
+      - name: Fence the legacy import executor and verify active queue polls
+        env:
+          WORKER_REVISION: ${{ steps.import_handoff.outputs.worker_revision }}
+          WORKER_ROLLBACK: ${{ steps.import_handoff.outputs.worker_rollback }}
+          SCHEMA_REPLAY_FLOOR: ${{ steps.import_handoff.outputs.schema_replay_floor }}
+          CONTROLLER_NETWORK_FLOOR: ${{ steps.import_handoff.outputs.controller_network_floor }}
+        run: |
+          set -euo pipefail
+          python3 -B -m scripts.apply_database_import_handoff deploy/releases/database-import-worker/database.json \
+            "$RUNNER_TEMP/database-import-handoff-artifact/fugue-database-import-worker-artifact-receipt.json" \
+            "$WORKER_REVISION" --apply "$SCHEMA_REPLAY_FLOOR" "$WORKER_ROLLBACK" "$CONTROLLER_NETWORK_FLOOR" \
+            --boundary-receipt "$RUNNER_TEMP/fugue-database-import-writer-boundary.json" \
+            > "$RUNNER_TEMP/fugue-database-import-writer-handoff.json"
+      - name: Retain the import writer and active queue evidence
+        if: ${{ !cancelled() && steps.import_handoff.outcome == 'success' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: fugue-database-import-writer-handoff-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/fugue-database-import-writer-boundary.json
+            ${{ runner.temp }}/fugue-database-import-writer-handoff.json
           if-no-files-found: error
           retention-days: 30
 

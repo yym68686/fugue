@@ -1,0 +1,8 @@
+{
+  "schema": "fugue.database-import-writer-handoff/v1",
+  "schemaReplayFloor": "c15a169227a0f977bca90cf0171e4148ce69e6e3",
+  "controllerNetworkFloor": "b38f4948dfbe5b8209b40b926e69828463033a5c",
+  "workerReleaseRun": "46262926144",
+  "workerRevision": "7284fb6f0615bb931516fcdf67c60c81b78acbba",
+  "workerRollback": "9073700957fe32209eb478647b6d5e911a308c17"
+}
