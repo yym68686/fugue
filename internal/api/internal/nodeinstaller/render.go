@@ -1,9 +1,10 @@
-// Package nodeinstaller renders the node updater delivered by the API.
+// Package nodeinstaller renders the node join and updater scripts delivered by the API.
 package nodeinstaller
 
 import (
 	_ "embed"
 	"encoding/json"
+	"strconv"
 	"strings"
 
 	localpvhost "fugue/internal/localpvsafety/host"
@@ -16,8 +17,18 @@ const Version = noderesourcepolicy.UpdaterVersion
 //go:embed updater.sh
 var updaterShell string
 
+//go:embed join.sh
+var joinShell string
+
 //go:embed node_dns_probe.py
 var nodeDNSProbePython string
+
+func RenderJoin(apiBase, discoveryEnvPython string) string {
+	script := strings.ReplaceAll(joinShell, "__FUGUE_JOIN_API_BASE__", strconv.Quote(apiBase))
+	script = strings.ReplaceAll(script, "__FUGUE_DISCOVERY_ENV_PYTHON__", discoveryEnvPython)
+	script = strings.ReplaceAll(script, "__FUGUE_POD_CAPACITY_UID_PYTHON__", PodCapacityUIDPython())
+	return strings.ReplaceAll(script, "__FUGUE_HOST_MEMORY_SAFETY_LIBRARY__", nodehostpolicy.MemorySafetyShell())
+}
 
 func Render(apiBase, discoveryEnvPython, resourcePolicyPython string) string {
 	dnsProbe, _ := json.Marshal(nodeDNSProbePython)

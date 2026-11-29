@@ -1,13 +1,14 @@
-package store
+package machines
 
 import (
 	"encoding/json"
-	"fugue/internal/model"
-	"fugue/internal/model/edgecohort"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"fugue/internal/model"
+	"fugue/internal/model/edgecohort"
 )
 
 func TestEdgeAdmissionRequiresExactLiveIntentAndSurvivesRediscovery(t *testing.T) {
@@ -16,21 +17,21 @@ func TestEdgeAdmissionRequiresExactLiveIntentAndSurvivesRediscovery(t *testing.T
 	raw, _ := json.Marshal(intent)
 	m := model.Machine{ClusterNodeName: intent.NodeID, Policy: model.MachinePolicy{AllowEdge: true, AllowAppRuntime: true}, Labels: map[string]string{model.MachineEdgeEnrollmentLabel: string(raw), "fugue.io/edge-group-id": intent.EdgeGroupID, "fugue.io/edge-workload": "dynamic", edgecohort.PhaseLabel: edgecohort.Preparing}}
 	before := m
-	if applyEdgeAdmission(&m, "foreign") == nil || !reflect.DeepEqual(before, m) {
+	if ApplyEdgeAdmission(&m, "foreign") == nil || !reflect.DeepEqual(before, m) {
 		t.Fatal("foreign intent changed membership")
 	}
-	if err := applyEdgeAdmission(&m, intent.ID); err != nil {
+	if err := ApplyEdgeAdmission(&m, intent.ID); err != nil {
 		t.Fatal(err)
 	}
 	if m.Labels[edgecohort.PhaseLabel] != edgecohort.Admitted || !m.Policy.AllowAppRuntime || m.Policy.AllowSharedPool {
 		t.Fatal("admission changed roles")
 	}
 	next := model.Machine{}
-	preserveMachineEdgeEnrollment(&next, m)
+	PreserveEdgeEnrollment(&next, m)
 	if next.Labels[edgecohort.PhaseLabel] != edgecohort.Admitted {
 		t.Fatal("runtime discovery forgot admitted membership")
 	}
-	if err := applyMachineEdgeEnrollment(&m, intent.EdgeGroupID); err != nil || m.Labels[edgecohort.PhaseLabel] != edgecohort.Admitted {
+	if err := ApplyEdgeEnrollment(&m, intent.EdgeGroupID); err != nil || m.Labels[edgecohort.PhaseLabel] != edgecohort.Admitted {
 		t.Fatal("retry demoted admitted node")
 	}
 }

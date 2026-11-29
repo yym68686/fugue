@@ -2,12 +2,12 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"strings"
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/machines"
 )
 
 func (s *Store) SyncManagedOwnedClusterRuntimeStatuses(nodeReadyByName map[string]bool) (int, error) {
@@ -58,7 +58,7 @@ FOR UPDATE
 			}
 			count++
 		}
-		if err := s.pgSyncManagedOwnedMachineStatusTx(ctx, tx, runtimeObj); err != nil {
+		if err := machines.SyncManagedOwnedStatus(ctx, tx, runtimeObj); err != nil {
 			return 0, err
 		}
 	}
@@ -67,32 +67,6 @@ FOR UPDATE
 		return 0, fmt.Errorf("commit sync managed-owned cluster runtimes transaction: %w", err)
 	}
 	return count, nil
-}
-
-func (s *Store) pgSyncManagedOwnedMachineStatusTx(ctx context.Context, tx *sql.Tx, runtimeObj model.Runtime) error {
-	if runtimeObj.ID == "" || runtimeObj.Type != model.RuntimeTypeManagedOwned {
-		return nil
-	}
-	lastSeen := runtimeObj.LastSeenAt
-	if lastSeen == nil {
-		lastSeen = runtimeObj.LastHeartbeatAt
-	}
-	if lastSeen != nil {
-		_, err := tx.ExecContext(ctx, `
-UPDATE fugue_machines
-SET status = $2, last_seen_at = $3, updated_at = $4
-WHERE runtime_id = $1
-	AND (status IS DISTINCT FROM $2 OR last_seen_at IS DISTINCT FROM $3)
-`, runtimeObj.ID, runtimeObj.Status, lastSeen, time.Now().UTC())
-		return err
-	}
-	_, err := tx.ExecContext(ctx, `
-UPDATE fugue_machines
-SET status = $2, updated_at = $3
-WHERE runtime_id = $1
-	AND status IS DISTINCT FROM $2
-`, runtimeObj.ID, runtimeObj.Status, time.Now().UTC())
-	return err
 }
 
 func syncManagedOwnedClusterRuntimeStatus(runtimeObj *model.Runtime, nodeReadyByName map[string]bool, now time.Time) bool {

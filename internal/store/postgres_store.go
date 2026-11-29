@@ -15,6 +15,7 @@ import (
 	"fugue/internal/operationcancel"
 	"fugue/internal/pgimage"
 	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/store/internal/machines"
 )
 
 // Deleted app tombstones are filtered before JSON decoding. The read path
@@ -1933,17 +1934,8 @@ func (s *Store) pgDetachRuntimeOwnershipTx(ctx context.Context, tx *sql.Tx, runt
 	if err := s.pgDeleteRuntimeAccessGrantsTx(ctx, tx, runtime.ID); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `
-UPDATE fugue_machines
-SET status = $2,
-    node_key_id = NULL,
-    runtime_id = '',
-    runtime_name = '',
-    cluster_node_name = '',
-    updated_at = $3
-WHERE runtime_id = $1
-`, runtime.ID, model.RuntimeStatusOffline, now); err != nil {
-		return fmt.Errorf("detach machines for runtime %s: %w", runtime.ID, err)
+	if err := machines.DetachRuntime(ctx, tx, runtime.ID, now); err != nil {
+		return err
 	}
 	runtime.AccessMode = model.RuntimeAccessModePrivate
 	runtime.PublicOffer = nil
