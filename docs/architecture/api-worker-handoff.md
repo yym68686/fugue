@@ -28,6 +28,22 @@ connection preparation are not durable background operations.
 
 Record production ownership against an exact release receipt for each transfer.
 
+### Certificate issuance compatibility
+
+The issuer runner uses the existing HTTP-01 and DNS-01 contracts and the
+existing durable state. The API remains the configured executor during this
+release. Each attempt holds a persisted lease for longer than its bounded
+CA and challenge work. The independent issuer must be able to read back a
+known order and retain the private key used for its CSR. When the result of
+creating a CA order cannot be established, keep that domain on hold until
+the order is reconciled. Existing certificates must remain available and
+issuance for other domains must continue.
+
+A transfer requires an independent issuer process, a compatible current and
+rollback API, and a drain of persisted attempts. Both processes must observe
+the same stored writer. The transfer path must keep the API's challenge
+serving and policy routes available during issuer restarts and rollbacks.
+
 ### Hosted DNS flattened answers
 
 This handoff only moves the periodic refresh of derived hosted DNS answers.
