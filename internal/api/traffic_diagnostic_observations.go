@@ -1,6 +1,7 @@
 package api
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -42,6 +43,20 @@ type trafficDiagnosticAssessment struct {
 	ExpectedSet string    `json:"expected_set_hash,omitempty"`
 	Fence       int64     `json:"fencing_token"`
 	Generation  int64     `json:"generation_sequence"`
+}
+
+func (r trafficDiagnosticFailure) CloneReceipt() trafficDiagnosticFailure {
+	r.Publication = copyCaptureValue(r.Publication)
+	r.Assessments = slices.Clone(r.Assessments)
+	for i := range r.Assessments {
+		r.Assessments[i].Reasons = slices.Clone(r.Assessments[i].Reasons)
+	}
+	return r
+}
+
+func (r trafficDiagnosticFailure) WithObservation(sequence uint64, observedAt time.Time) trafficDiagnosticFailure {
+	r.Sequence, r.ObservedAt = sequence, observedAt
+	return r
 }
 
 func trafficDiagnosticState(value string) string {
@@ -100,9 +115,7 @@ func trafficDiagnosticReason(value string) string {
 }
 
 func (s *Server) retainTrafficDiagnosticFailure(receipt trafficDiagnosticFailure) uint64 {
-	return s.captures.RecordTrafficFailure(receipt, func(row *trafficDiagnosticFailure, sequence uint64, observedAt time.Time) {
-		row.Sequence, row.ObservedAt = sequence, observedAt
-	})
+	return s.captures.RecordTrafficFailure(receipt)
 }
 
 func trafficConvergenceObservation(set model.PlatformExpectedConsumerSet, binding *platformcontrol.ConsumerReleaseBinding, status model.PlatformConsumerConvergenceStatus) trafficDiagnosticFailure {

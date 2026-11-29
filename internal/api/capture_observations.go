@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"slices"
 	"sync"
 	"time"
 
@@ -53,6 +54,36 @@ type captureEvent struct {
 	DNSAuthority   *captureDNSAuthority    `json:"dns_authority,omitempty"`
 	DNSParent      *captureDNSParent       `json:"dns_parent,omitempty"`
 	DNSReplacement *captureDNSReplacement  `json:"dns_replacement,omitempty"`
+}
+
+func (r captureReceipt) CloneReceipt() captureReceipt {
+	r.Events = slices.Clone(r.Events)
+	for i, event := range r.Events {
+		r.Events[i] = event.clone()
+	}
+	r.DNSRead = slices.Clone(r.DNSRead)
+	return r
+}
+
+func copyCaptureValue[T any](value *T) *T {
+	if value == nil {
+		return nil
+	}
+	copy := *value
+	return &copy
+}
+
+func (event captureEvent) clone() captureEvent {
+	event.Capacity = copyCaptureValue(event.Capacity)
+	event.Mismatches = slices.Clone(event.Mismatches)
+	event.Publication = event.Publication.clone()
+	event.DNSAuthority = copyCaptureValue(event.DNSAuthority)
+	if event.DNSAuthority != nil {
+		event.DNSAuthority.Snapshot = copyCaptureValue(event.DNSAuthority.Snapshot)
+	}
+	event.DNSParent = copyCaptureValue(event.DNSParent)
+	event.DNSReplacement = copyCaptureValue(event.DNSReplacement)
+	return event
 }
 
 // Observe only the two inputs to the rejected comparison. A backend UID is
@@ -257,34 +288,19 @@ func observeCapture(ctx context.Context, event captureEvent) {
 	}
 	// Callers supply fixed stage/mismatch names and authenticated node metadata,
 	// never request values or err.Error(). Copy slices/pointers before retention.
+	event = event.clone()
 	if len(event.Node) > 253 {
 		event.Node = "identity_exceeds_budget"
 	}
 	if event.Capacity != nil {
-		copy := *event.Capacity
-		if len(copy.NodeUID) > 128 {
-			copy.NodeUID = "identity_exceeds_budget"
+		if len(event.Capacity.NodeUID) > 128 {
+			event.Capacity.NodeUID = "identity_exceeds_budget"
 		}
-		copy.NodeReady = captureConditionStatus(copy.NodeReady)
-		copy.MemoryPressure = captureConditionStatus(copy.MemoryPressure)
-		copy.DiskPressure = captureConditionStatus(copy.DiskPressure)
-		copy.PIDPressure = captureConditionStatus(copy.PIDPressure)
-		copy.NetworkUnavailable = captureConditionStatus(copy.NetworkUnavailable)
-		event.Capacity = &copy
-	}
-	event.Mismatches = append([]string(nil), event.Mismatches...)
-	event.Publication = event.Publication.clone()
-	if event.DNSAuthority != nil {
-		copy := *event.DNSAuthority
-		if copy.Snapshot != nil {
-			snapshot := *copy.Snapshot
-			copy.Snapshot = &snapshot
-		}
-		event.DNSAuthority = &copy
-	}
-	if event.DNSParent != nil {
-		copy := *event.DNSParent
-		event.DNSParent = &copy
+		event.Capacity.NodeReady = captureConditionStatus(event.Capacity.NodeReady)
+		event.Capacity.MemoryPressure = captureConditionStatus(event.Capacity.MemoryPressure)
+		event.Capacity.DiskPressure = captureConditionStatus(event.Capacity.DiskPressure)
+		event.Capacity.PIDPressure = captureConditionStatus(event.Capacity.PIDPressure)
+		event.Capacity.NetworkUnavailable = captureConditionStatus(event.Capacity.NetworkUnavailable)
 	}
 	trace.receipt.Events = append(trace.receipt.Events, event)
 }

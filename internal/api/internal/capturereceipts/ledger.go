@@ -15,7 +15,21 @@ const (
 	ConsumerLimit     = 24
 )
 
-type retained[T any] struct {
+type receipt[T any] interface {
+	CloneReceipt() T
+}
+
+type sequencedReceipt[T any] interface {
+	receipt[T]
+	WithSequence(uint64) T
+}
+
+type trafficReceipt[T any] interface {
+	receipt[T]
+	WithObservation(uint64, time.Time) T
+}
+
+type retained[T receipt[T]] struct {
 	receipts []T
 	total    uint64
 	evicted  uint64
@@ -32,9 +46,9 @@ func (r *retained[T]) add(receipt T, limit int) {
 	r.evicted++
 }
 
-// Ledger retains completed receipts. Callers supply immutable receipt values.
-// Its zero value starts an empty ledger.
-type Ledger[Capture, Traffic, DNSPreflight, Consumer any] struct {
+// Ledger retains detached copies of completed receipts. Its zero value starts
+// an empty ledger. Receipt types own how their nested values are copied.
+type Ledger[Capture receipt[Capture], Traffic trafficReceipt[Traffic], DNSPreflight sequencedReceipt[DNSPreflight], Consumer sequencedReceipt[Consumer]] struct {
 	mu                    sync.Mutex
 	started               uint64
 	captures              retained[Capture]
@@ -54,6 +68,7 @@ func (l *Ledger[C, T, D, F]) Start() uint64 {
 }
 
 func (l *Ledger[C, T, D, F]) Finish(receipt C, kind string, failed bool) {
+	receipt = receipt.CloneReceipt()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.captures.add(receipt, CaptureLimit)
@@ -69,31 +84,33 @@ func (l *Ledger[C, T, D, F]) Finish(receipt C, kind string, failed bool) {
 	}
 }
 
-func (l *Ledger[C, T, D, F]) RecordTrafficFailure(receipt T, stamp func(*T, uint64, time.Time)) uint64 {
+func (l *Ledger[C, T, D, F]) RecordTrafficFailure(receipt T) uint64 {
+	receipt = receipt.CloneReceipt()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	sequence := l.trafficFailures.total + 1
-	stamp(&receipt, sequence, time.Now().UTC())
-	l.trafficFailures.add(receipt, TrafficLimit)
+	l.trafficFailures.add(receipt.WithObservation(sequence, time.Now().UTC()), TrafficLimit)
 	return sequence
 }
 
-func (l *Ledger[C, T, D, F]) CompleteDNSPreflight(receipt D, passed bool, stamp func(*D, uint64)) {
+func (l *Ledger[C, T, D, F]) CompleteDNSPreflight(receipt D, passed bool) {
+	if !passed {
+		receipt = receipt.CloneReceipt()
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.dnsPreflightCompleted++
 	if passed {
 		return
 	}
-	stamp(&receipt, l.dnsPreflightCompleted)
-	l.dnsPreflightFailures.add(receipt, DNSPreflightLimit)
+	l.dnsPreflightFailures.add(receipt.WithSequence(l.dnsPreflightCompleted), DNSPreflightLimit)
 }
 
-func (l *Ledger[C, T, D, F]) RecordConsumerFailure(receipt F, stamp func(*F, uint64)) {
+func (l *Ledger[C, T, D, F]) RecordConsumerFailure(receipt F) {
+	receipt = receipt.CloneReceipt()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	stamp(&receipt, l.consumerFailures.total+1)
-	l.consumerFailures.add(receipt, ConsumerLimit)
+	l.consumerFailures.add(receipt.WithSequence(l.consumerFailures.total+1), ConsumerLimit)
 }
 
 type History[T any] struct {
@@ -104,6 +121,12 @@ type History[T any] struct {
 
 func (r *retained[T]) snapshot() History[T] {
 	return History[T]{Receipts: slices.Clone(r.receipts), Total: r.total, Evicted: r.evicted}
+}
+
+func copyReceipts[T receipt[T]](rows []T) {
+	for i, row := range rows {
+		rows[i] = row.CloneReceipt()
+	}
 }
 
 type Snapshot[Capture, Traffic, DNSPreflight, Consumer any] struct {
@@ -119,8 +142,7 @@ type Snapshot[Capture, Traffic, DNSPreflight, Consumer any] struct {
 
 func (l *Ledger[C, T, D, F]) Snapshot() Snapshot[C, T, D, F] {
 	l.mu.Lock()
-	defer l.mu.Unlock()
-	return Snapshot[C, T, D, F]{
+	state := Snapshot[C, T, D, F]{
 		Started:               l.started,
 		Captures:              l.captures.snapshot(),
 		AgentFailures:         l.agentFailures.snapshot(),
@@ -130,4 +152,12 @@ func (l *Ledger[C, T, D, F]) Snapshot() Snapshot[C, T, D, F] {
 		DNSPreflightFailures:  l.dnsPreflightFailures.snapshot(),
 		ConsumerFailures:      l.consumerFailures.snapshot(),
 	}
+	l.mu.Unlock()
+	copyReceipts(state.Captures.Receipts)
+	copyReceipts(state.AgentFailures.Receipts)
+	copyReceipts(state.DNSFailures.Receipts)
+	copyReceipts(state.TrafficFailures.Receipts)
+	copyReceipts(state.DNSPreflightFailures.Receipts)
+	copyReceipts(state.ConsumerFailures.Receipts)
+	return state
 }
