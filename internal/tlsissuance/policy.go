@@ -110,15 +110,29 @@ func (p Policy) Domain(host string) (DomainPolicy, bool) {
 // State is private issuance state, never a serving-authority artifact. The
 // lease exceeds a bounded issuance attempt; crash recovery retains backoff.
 type State struct {
-	Owner            string    `json:"owner,omitempty"`
-	LeaseUntil       time.Time `json:"lease_until,omitempty"`
-	NextAttempt      time.Time `json:"next_attempt,omitempty"`
-	Failures         int       `json:"failures,omitempty"`
-	Token            string    `json:"token,omitempty"`
-	KeyAuthorization string    `json:"key_authorization,omitempty"`
-	ChallengeExpires time.Time `json:"challenge_expires,omitempty"`
-	AccountKeyPEM    string    `json:"account_key_pem,omitempty"`
-	AccountURI       string    `json:"account_uri,omitempty"`
-	LastError        string    `json:"last_error,omitempty"`
-	LastSuccess      time.Time `json:"last_success,omitempty"`
+	Owner            string         `json:"owner,omitempty"`
+	LeaseUntil       time.Time      `json:"lease_until,omitempty"`
+	NextAttempt      time.Time      `json:"next_attempt,omitempty"`
+	Failures         int            `json:"failures,omitempty"`
+	Token            string         `json:"token,omitempty"`
+	KeyAuthorization string         `json:"key_authorization,omitempty"`
+	ChallengeExpires time.Time      `json:"challenge_expires,omitempty"`
+	AccountKeyPEM    string         `json:"account_key_pem,omitempty"`
+	AccountURI       string         `json:"account_uri,omitempty"`
+	LastError        string         `json:"last_error,omitempty"`
+	LastSuccess      time.Time      `json:"last_success,omitempty"`
+	Order            *OrderProgress `json:"order,omitempty"`
+}
+
+// OrderProgress allows a replacement issuer to read back a completed order
+// and publish its certificate using the private key that signed the CSR.
+type OrderProgress struct {
+	URI             string    `json:"uri,omitempty"`
+	CreationPending bool      `json:"creation_pending,omitempty"`
+	ExpiresAt       time.Time `json:"expires_at,omitempty"`
+	Generation      int64     `json:"generation"`
+	IssuerID        string    `json:"issuer_id"`
+	TenantID        string    `json:"tenant_id"`
+	AppID           string    `json:"app_id"`
+	CertificateKey  string    `json:"certificate_key_pem,omitempty"`
 }

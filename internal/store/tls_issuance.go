@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
+	"fugue/internal/model"
 	"fugue/internal/tlsissuance"
 )
 
@@ -123,18 +125,8 @@ func (s *Store) updateTLSIssuanceRecordForWriter(ctx context.Context, key string
 	defer tx.Rollback()
 	var locked bool
 	if writer != "" {
-		if err = tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1,0))`, tlsIssuanceWriterKey).Scan(&locked); err != nil {
+		if err = admitTLSIssuanceWriter(ctx, tx, writer); err != nil {
 			return err
-		}
-		if !locked {
-			return tlsissuance.ErrDeferred
-		}
-		owner, err := readTLSIssuanceWriter(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if writer != owner {
-			return tlsissuance.ErrDeferred
 		}
 	}
 	if err = tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`, key).Scan(&locked); err != nil {
@@ -164,8 +156,105 @@ func (s *Store) updateTLSIssuanceRecordForWriter(ctx context.Context, key string
 	return tx.Commit()
 }
 
+func admitTLSIssuanceWriter(ctx context.Context, tx *sql.Tx, writer TLSIssuanceWriter) error {
+	var locked bool
+	if err := tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1,0))`, tlsIssuanceWriterKey).Scan(&locked); err != nil {
+		return err
+	}
+	if !locked {
+		return tlsissuance.ErrDeferred
+	}
+	owner, err := readTLSIssuanceWriter(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if writer != owner {
+		return tlsissuance.ErrDeferred
+	}
+	return nil
+}
+
+// TLSIssuanceEffect identifies the lease that authorizes proof or certificate publication.
+type TLSIssuanceEffect struct {
+	Writer  TLSIssuanceWriter
+	Attempt string
+	Policy  tlsissuance.Policy
+	Domain  tlsissuance.DomainPolicy
+}
+
+func (e *TLSIssuanceEffect) admit(ctx context.Context, tx *sql.Tx) error {
+	if e == nil {
+		return nil
+	}
+	if err := admitTLSIssuanceWriter(ctx, tx, e.Writer); err != nil {
+		return err
+	}
+	stateKey := tlsIssuanceStateKey(e.Policy.IssuerID, e.Policy.DirectoryURL, e.Domain.Hostname)
+	for _, key := range []string{tlsIssuancePolicyKey, stateKey} {
+		var locked bool
+		if err := tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1,0))`, key).Scan(&locked); err != nil {
+			return err
+		}
+		if !locked {
+			return tlsissuance.ErrDeferred
+		}
+	}
+	var policy, state []byte
+	var now time.Time
+	err := tx.QueryRowContext(ctx, `SELECT p.value,s.value,clock_timestamp() FROM fugue_meta p, fugue_meta s
+WHERE p.key=$1 AND s.key=$2`, tlsIssuancePolicyKey, stateKey).Scan(&policy, &state, &now)
+	if errors.Is(err, sql.ErrNoRows) {
+		return tlsissuance.ErrLeaseLost
+	}
+	if err != nil {
+		return err
+	}
+	var current tlsissuance.Policy
+	var lease tlsissuance.State
+	if err = json.Unmarshal(policy, &current); err != nil {
+		return err
+	}
+	if err = json.Unmarshal(state, &lease); err != nil {
+		return err
+	}
+	domain, found := current.Domain(e.Domain.Hostname)
+	if !current.Enabled || current.Generation != e.Policy.Generation || current.IssuerID != e.Policy.IssuerID ||
+		current.DirectoryURL != e.Policy.DirectoryURL || !found || domain.AppID != e.Domain.AppID ||
+		domain.TenantID != e.Domain.TenantID || domain.Mode != e.Domain.Mode || domain.DNSZone != e.Domain.DNSZone ||
+		e.Attempt == "" || lease.Owner != e.Attempt || !lease.LeaseUntil.After(now) {
+		return tlsissuance.ErrLeaseLost
+	}
+	return nil
+}
+
 func (s *Store) ReadTLSIssuanceWriter(ctx context.Context) (TLSIssuanceWriter, error) {
 	return readTLSIssuanceWriter(ctx, s.db)
+}
+
+func (s *Store) ReadTLSIssuanceCertificate(ctx context.Context, d tlsissuance.DomainPolicy) (model.EdgeTLSCertificate, error) {
+	if err := ctx.Err(); err != nil {
+		return model.EdgeTLSCertificate{}, err
+	}
+	domain, err := s.GetAppDomain(d.Hostname)
+	if err != nil || domain.AppID != d.AppID || domain.TenantID != d.TenantID || domain.Status != model.AppDomainStatusVerified {
+		if err == nil {
+			err = tlsissuance.ErrLeaseLost
+		}
+		return model.EdgeTLSCertificate{}, err
+	}
+	cert, err := s.GetEdgeTLSCertificate(d.Hostname)
+	if errors.Is(err, ErrNotFound) {
+		return model.EdgeTLSCertificate{}, nil
+	}
+	return cert, err
+}
+
+func (s *Store) ReadTLSIssuanceProject(ctx context.Context, d tlsissuance.DomainPolicy) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	app, err := s.GetAppMetadata(d.AppID)
+	return app.ProjectID, err
 }
 
 func readTLSIssuanceWriter(ctx context.Context, db interface {

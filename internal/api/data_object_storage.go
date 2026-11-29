@@ -16,7 +16,6 @@ import (
 	"fugue/internal/objectstorage"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	smithy "github.com/aws/smithy-go"
@@ -51,29 +50,10 @@ type dataObjectInfo struct {
 }
 
 func newDataObjectBackend(backend model.DataBackend) (*dataObjectBackend, error) {
-	backend.Provider = model.NormalizeDataBackendProvider(backend.Provider)
-	if !backend.Capabilities.S3Compatible && backend.Provider != model.DataBackendProviderCloudflareR2 {
-		return nil, fmt.Errorf("data backend %s is not S3-compatible", backend.Name)
+	backend, client, err := objectstorage.OpenS3(backend)
+	if err != nil {
+		return nil, err
 	}
-	if strings.TrimSpace(backend.Bucket) == "" {
-		return nil, fmt.Errorf("data backend %s has no bucket configured", backend.Name)
-	}
-	if strings.TrimSpace(backend.Credentials.AccessKeyID) == "" || strings.TrimSpace(backend.Credentials.SecretAccessKey) == "" {
-		return nil, fmt.Errorf("data backend %s has no access key credentials configured", backend.Name)
-	}
-	region := strings.TrimSpace(backend.Region)
-	if region == "" {
-		region = "auto"
-	}
-	opts := s3.Options{
-		Region:       region,
-		Credentials:  credentials.NewStaticCredentialsProvider(backend.Credentials.AccessKeyID, backend.Credentials.SecretAccessKey, backend.Credentials.Token),
-		UsePathStyle: strings.TrimSpace(backend.Endpoint) != "",
-	}
-	if endpoint := strings.TrimRight(strings.TrimSpace(backend.Endpoint), "/"); endpoint != "" {
-		opts.BaseEndpoint = aws.String(endpoint)
-	}
-	client := s3.New(opts)
 	return &dataObjectBackend{backend: backend, client: client, presign: s3.NewPresignClient(client)}, nil
 }
 

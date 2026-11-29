@@ -31,18 +31,39 @@ Record production ownership against an exact release receipt for each transfer.
 ### Certificate issuance compatibility
 
 The issuer runner uses the existing HTTP-01 and DNS-01 contracts and the
-existing durable state. The API remains the configured executor during this
-release. Each attempt holds a persisted lease for longer than its bounded
-CA and challenge work. The independent issuer must be able to read back a
+existing durable state. While the API remains the configured executor, the
+certificate and DNS proof transactions verify the same writer, policy,
+domain and attempt lease before committing. DNS proof cleanup checks the
+specific persisted proof version so a delayed attempt cannot delete a newer
+proof. Each attempt holds a persisted lease for longer than its bounded CA
+and challenge work. The independent issuer must be able to read back a
 known order and retain the private key used for its CSR. When the result of
 creating a CA order cannot be established, keep that domain on hold until
 the order is reconciled. Existing certificates must remain available and
 issuance for other domains must continue.
 
+A first standalone release runs in standby using its own PostgreSQL login
+and the exact capability installer rehearsed in CI. It can read the active
+policy and owner. PostgreSQL refuses its attempt-state, certificate and DNS
+proof capabilities until ownership changes. The Pod has no service-account
+token and uses its own health and reconciliation metrics. The release
+records the settled Pod image and a fresh standby poll. The old API remains
+the executor and keeps the persisted order format readable by API rollback.
+
 A transfer requires an independent issuer process, a compatible current and
 rollback API, and a drain of persisted attempts. Both processes must observe
 the same stored writer. The transfer path must keep the API's challenge
 serving and policy routes available during issuer restarts and rollbacks.
+
+### Backup inventory compatibility
+
+The inventory runner is shared between process entrypoints. The API still
+reads the existing checkpoints when answering backup usage requests. It
+remains the inventory writer until a worker can list all configured backup
+namespaces with equivalent access and continue from the existing checkpoint.
+The writer switch waits for checkpoint transactions to drain. An inventory
+failure in one namespace preserves its retry deadline and allows other
+namespaces to advance.
 
 ### Hosted DNS flattened answers
 

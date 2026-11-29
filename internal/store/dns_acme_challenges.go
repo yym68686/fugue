@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"sort"
@@ -25,7 +26,30 @@ func (s *Store) UpsertDNSACMEChallenge(challenge model.DNSACMEChallenge, actors 
 	if err != nil {
 		return model.DNSACMEChallenge{}, err
 	}
-	return s.pgUpsertDNSACMEChallenge(challenge, actors)
+	return s.pgUpsertDNSACMEChallenge(context.Background(), challenge, actors, nil)
+}
+
+func (s *Store) PresentIssuerDNSChallenge(ctx context.Context, challenge model.DNSACMEChallenge, effect TLSIssuanceEffect) (model.DNSACMEChallenge, error) {
+	challenge, err := normalizeDNSACMEChallengeForStore(challenge)
+	if err != nil {
+		return model.DNSACMEChallenge{}, err
+	}
+	if !matchesIssuerDNSChallenge(challenge, effect) {
+		return model.DNSACMEChallenge{}, ErrInvalidInput
+	}
+	return s.pgUpsertDNSACMEChallenge(ctx, challenge, nil, &effect)
+}
+
+func (s *Store) RemoveIssuerDNSChallenge(ctx context.Context, challenge model.DNSACMEChallenge, effect TLSIssuanceEffect) (model.DNSACMEChallenge, error) {
+	if !matchesIssuerDNSChallenge(challenge, effect) || challenge.UpdatedAt.IsZero() {
+		return model.DNSACMEChallenge{}, ErrInvalidInput
+	}
+	return s.pgDeleteDNSACMEChallenge(ctx, challenge.ID, nil, nil, &effect, challenge.UpdatedAt)
+}
+
+func matchesIssuerDNSChallenge(challenge model.DNSACMEChallenge, effect TLSIssuanceEffect) bool {
+	return effect.Domain.Mode == "dns-01" && challenge.Zone == effect.Domain.DNSZone && challenge.Name == "_acme-challenge."+effect.Domain.Hostname &&
+		challenge.Owner == effect.Policy.IssuerID && challenge.CreatedBy == "tls-issuer" && challenge.ID == dnsACMEChallengeID(challenge.Zone, challenge.Name, challenge.Value)
 }
 
 func (s *Store) DeleteDNSACMEChallenge(id string) (model.DNSACMEChallenge, error) {
@@ -41,7 +65,7 @@ func (s *Store) deleteDNSACMEChallenge(id string, domains []string, actors []mod
 	if id == "" {
 		return model.DNSACMEChallenge{}, ErrInvalidInput
 	}
-	return s.pgDeleteDNSACMEChallenge(id, domains, actors)
+	return s.pgDeleteDNSACMEChallenge(context.Background(), id, domains, actors, nil, time.Time{})
 }
 
 func normalizeDNSACMEChallengeForStore(challenge model.DNSACMEChallenge) (model.DNSACMEChallenge, error) {
