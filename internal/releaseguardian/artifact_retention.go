@@ -77,10 +77,9 @@ type monitorRecoveryKey struct {
 	target    declarativerelease.TargetIdentity
 }
 
-type retainedMonitorRollback struct {
-	digest   string
-	current  monitorRecoveryKey
-	previous monitorRecoveryKey
+func monitorRecoveryIdentity(record sealedRecoveryRecord, target declarativerelease.TargetIdentity) monitorRecoveryKey {
+	target.ManifestDigest = ""
+	return monitorRecoveryKey{component: record.version.Monitor.Component, workload: recoveryWorkloadKey(record.workload), target: target}
 }
 
 func (pruner *ArtifactPruner) Prune(ctx context.Context, now time.Time) (ArtifactPruneResult, error) {
@@ -186,25 +185,19 @@ func (pruner *ArtifactPruner) Prune(ctx context.Context, now time.Time) (Artifac
 	}
 
 	currentMonitors := make(map[string]declarativerelease.MonitorState)
-	monitorTargets := make(map[string]retainedMonitorRollback)
+	monitorRecords := make(map[string]sealedRecoveryRecord)
 	monitorsByTarget := make(map[monitorRecoveryKey][]string)
 	for index := range monitorObjects {
 		object := &monitorObjects[index]
 		switch {
 		case strings.HasPrefix(object.Name, "fugue-release-record-"):
-			plan, _, prepared, record, _, _, recordErr := decodeStableRecord(object.Data)
-			if recordErr != nil || object.Immutable == nil || !*object.Immutable || object.Name != monitorRecordNameFromDigest(record.Component, record.RecordDigest) ||
-				object.Labels["fugue.pro/component"] != record.Component || object.Labels["fugue.pro/config-sha"] != record.ConfigSHA {
+			sealed, err := readSealedRecoveryRecord(object, pruner.namespace, object.Labels["fugue.pro/component"])
+			if err != nil {
 				return ArtifactPruneResult{}, fmt.Errorf("release artifact cleanup encountered invalid monitor record %s", object.Name)
 			}
-			release, ok := releaseForComponent(plan, record.Component)
-			if !ok {
-				return ArtifactPruneResult{}, fmt.Errorf("release artifact cleanup encountered a monitor without its workload %s", object.Name)
-			}
-			workload := recoveryWorkloadKey(release.Workload)
-			current := monitorRecoveryKey{component: record.Component, workload: workload, target: prepared.Forward}
-			previous := monitorRecoveryKey{component: record.Component, workload: workload, target: prepared.LKG}
-			monitorTargets[object.Name] = retainedMonitorRollback{digest: record.RecordDigest, current: current, previous: previous}
+			record := sealed.version.Monitor
+			current := monitorRecoveryIdentity(sealed, sealed.prepared.Forward)
+			monitorRecords[object.Name] = sealed
 			monitorsByTarget[current] = append(monitorsByTarget[current], object.Name)
 			artifacts = append(artifacts, retainedArtifact{object: *object, kind: "monitor-record", scope: record.Component, identity: record.RecordDigest, priority: 3})
 		case strings.HasPrefix(object.Name, "fugue-release-monitor-"):
@@ -219,18 +212,21 @@ func (pruner *ArtifactPruner) Prune(ctx context.Context, now time.Time) (Artifac
 		}
 	}
 	for name, state := range currentMonitors {
-		targets, ok := monitorTargets[name]
-		if !ok || targets.digest != state.RecordDigest || targets.current.component != state.Component || targets.current.target.ConfigSHA != state.ConfigSHA {
+		current, ok := monitorRecords[name]
+		monitor := current.version.Monitor
+		if !ok || monitor.RecordDigest != state.RecordDigest || monitor.Component != state.Component || monitor.ConfigSHA != state.ConfigSHA {
 			return ArtifactPruneResult{}, fmt.Errorf("release artifact cleanup cannot resolve current monitor record %s", name)
 		}
-		if targets.previous.target.Present {
+		if current.prepared.LKG.Present {
 			// Preserve every exact match, including ambiguous historical
 			// receipts. Garbage collection must not manufacture a unique
 			// recovery pair by deleting one of the matching records.
 			// Limit this pin to active roots; do not retain every ancestor
 			// of an ordinary historical release.
-			for _, predecessor := range monitorsByTarget[targets.previous] {
-				keep[predecessor] = true
+			for _, predecessor := range monitorsByTarget[monitorRecoveryIdentity(current, current.prepared.LKG)] {
+				if sealedRollbackBinding(current, monitorRecords[predecessor]) != "" {
+					keep[predecessor] = true
+				}
 			}
 		}
 	}

@@ -149,6 +149,101 @@ func TestObserveSealedRecoveryPair(t *testing.T) {
 	}
 }
 
+func TestObserveSealedLegacyRollbackPreservesVerifiedSource(t *testing.T) {
+	now := time.Unix(100, 0).UTC()
+	key := Key{Component: "worker", Group: "global"}
+	history, prior, priorReceipt, predecessor := guardianStableFixture(t, key, now)
+	stableForward := history["forward.json"]
+	currentSHA := strings.Repeat("2", 40)
+	release := guardianPlanRelease(key, currentSHA, predecessor.ConfigSHA, priorReceipt.TopDigest, nil)
+	plan := guardianPlan(t, predecessor.ConfigSHA, currentSHA, release)
+	artifact := guardianArtifact(t, plan, "sha256:"+strings.Repeat("c", 64))
+	forward, _ := guardianManifests(t, plan, artifact)
+
+	for _, tc := range []struct {
+		name, template string
+		wantBinding    bool
+	}{
+		{name: "same predecessor with direct release annotations", template: stableForward, wantBinding: true},
+		{name: "same image with altered pod configuration", template: strings.Replace(stableForward, `"containers":`, `"hostNetwork":true,"containers":`, 1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rendered, err := declarativerelease.RenderManifests(plan, key.Component, artifact,
+				bytes.NewReader(forward), strings.NewReader(tc.template))
+			if err != nil {
+				t.Fatal(err)
+			}
+			lkg := predecessor
+			lkg.ManifestDigest = rendered.LKGDigest
+			if lkg.ManifestDigest == predecessor.ManifestDigest {
+				t.Fatal("fixture did not reproduce the direct rollback re-render")
+			}
+			target := declarativerelease.TargetIdentity{Present: true, ImageRef: artifact.ImmutableRef, ConfigSHA: currentSHA,
+				ManifestSHA: currentSHA, OCIRevision: currentSHA, ManifestDigest: rendered.ForwardDigest}
+			prepared := guardianPrepared(t, plan, release, artifact, target, lkg, now)
+			files := map[string][]byte{"forward.json": rendered.Forward, "lkg.json": rendered.LKG}
+			for name, value := range map[string]any{"release-plan.json": plan, "artifact-receipt.json": artifact, "execution-plan.json": prepared} {
+				files[name], _ = declarativerelease.CanonicalJSON(value)
+			}
+			data, current, _ := sealedRecoverySuccessor(t, files)
+			state, _, err := declarativerelease.NewMonitorState(current, declarativerelease.MonitorState{}, true, "", now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stateRaw, _ := declarativerelease.CanonicalJSON(state)
+			currentName := monitorRecordNameFromDigest(key.Component, current.RecordDigest)
+			priorName := monitorRecordNameFromDigest(key.Component, prior.RecordDigest)
+			client := fake.NewSimpleClientset(
+				retentionConfigMap("fugue-release-monitor-"+key.Component, now, recoveryMonitorLabels(current), nil,
+					map[string]string{"recordName": currentName, "state.json": string(stateRaw)}, false),
+				retentionConfigMap(currentName, now, recoveryMonitorLabels(current), nil, data, true),
+				retentionConfigMap(priorName, now.Add(-72*time.Hour), recoveryMonitorLabels(prior), nil, history, true),
+			)
+			raw, report, err := CaptureReleaseRecoveryArchive(context.Background(), client.CoreV1(), release.Workload.Namespace, key.Component)
+			if !tc.wantBinding {
+				if err == nil || !strings.Contains(err.Error(), "no sealed record") {
+					t.Fatalf("rollback with an altered PodSpec yielded an archive: %v", err)
+				}
+				return
+			}
+			if err != nil || report.Pair.Rollback.Receipt != priorReceipt {
+				t.Fatalf("capture legacy rollback: %v", err)
+			}
+			var archive sealedRecoveryArchive
+			if err := decodeStrict(raw, &archive); err != nil || archive.Schema != recoveryArchiveLegacyRenderSchema ||
+				archive.Forward.Files["lkg.json"] != string(rendered.LKG) || archive.Rollback.Files["forward.json"] != stableForward {
+				t.Fatalf("legacy archive did not preserve both sealed manifests: %v", err)
+			}
+			archive.Schema = recoveryArchiveSchema
+			downgraded, _ := declarativerelease.CanonicalJSON(archive)
+			if _, err := VerifyReleaseRecoveryArchive(downgraded, digest(downgraded)); err == nil {
+				t.Fatal("direct rollback reconstruction was accepted under the exact-only archive schema")
+			}
+
+			for i := 0; i < 8; i++ {
+				at := now.Add(-time.Duration(24-i) * time.Hour)
+				data, monitor, _, _ := guardianStableFixtureWithImage(t, key, at, "sha256:"+strings.Repeat("7", 64))
+				name := monitorRecordNameFromDigest(key.Component, monitor.RecordDigest)
+				if err := client.Tracker().Add(retentionConfigMap(name, at, recoveryMonitorLabels(monitor), nil, data, true)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			pruner, err := NewArtifactPruner(client, release.Workload.Namespace, ArtifactRetentionPolicy{
+				MinimumAge: time.Hour, MinimumHistory: 8, MaximumDeletes: 10,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result, err := pruner.Prune(context.Background(), now); err != nil || result.Deleted == 0 {
+				t.Fatalf("prune older records: %+v, %v", result, err)
+			}
+			if _, err := client.CoreV1().ConfigMaps(release.Workload.Namespace).Get(context.Background(), priorName, metav1.GetOptions{}); err != nil {
+				t.Fatalf("active direct release lost its verified rollback: %v", err)
+			}
+		})
+	}
+}
+
 func checkReleaseRecoveryArchive(t *testing.T, client *fake.Clientset, pair SealedRecoveryPair, forward, rollback map[string]string) {
 	t.Helper()
 	raw, expected, err := CaptureReleaseRecoveryArchive(context.Background(), client.CoreV1(), pair.Namespace, pair.Component)

@@ -1085,7 +1085,13 @@ authority bound to pre-restore database role OIDs.
   `username` and `password`), and `forwardRepository` and
   `rollbackRepository`. The command obtains both receipts from the immutable
   records, matches the rollback by the complete execution identity and
-  byte-exact LKG manifest, and rejects missing or ambiguous history. It
+  byte-exact LKG manifest, and rejects missing or ambiguous history. For
+  a legacy direct Deployment, the verifier can reproduce the archived LKG
+  from the predecessor's independently verified forward record using the
+  original direct renderer. The renderer only changes the release stamps
+  for this comparison. The v2 archive retains both original manifests and
+  repeats the comparison offline. Native and Guardian releases still
+  require a byte-exact predecessor. The mirror check
   checks both deterministic tags before and after a full platform artifact
   readback against the independent origin, then rechecks the source objects.
   If the monitor is updated during the read, retry against a stable pointer.

@@ -69,7 +69,11 @@ fugue-production-control capture-release-recovery-archive "$NAMESPACE" "$COMPONE
 The command publishes `sealed-release.json` with mode `0600` only after
 checking the current pointer, both immutable records, and the rollback
 manifest. The archive contains the original execution plans, manifests,
-verified terminal results, and artifact receipts. Treat it as sensitive:
+verified terminal results, and artifact receipts. For a legacy direct
+Deployment, archive v2 also verifies that the recorded rollback is exactly
+the result of applying the direct renderer's release stamps to the original
+verified predecessor. Use a v2-capable bootstrapper to verify that archive.
+Treat it as sensitive:
 do not put it in Git, an Actions artifact, or a public bucket. The command's
 JSON output contains only the archive digest and release identities. Put
 the archive in independent custody and pin its digest, source cluster,

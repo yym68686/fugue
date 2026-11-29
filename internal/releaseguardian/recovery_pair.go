@@ -39,8 +39,9 @@ type SealedRecoveryPair struct {
 // ObserveSealedRecoveryPair reads verified monitor records, not desired
 // candidates. The current record seals its rollback manifest and execution
 // identity, but not the predecessor's receipt. Require a unique independent
-// immutable monitor record that proves that exact predecessor. This does not
-// prove which version is serving now, retention, or any authority to recover.
+// immutable monitor record that proves that exact predecessor, including
+// reproduction of the original renderer's rollback bytes for direct releases.
+// This does not prove serving placement, retention, or authority to recover.
 func ObserveSealedRecoveryPair(ctx context.Context, client coreclient.CoreV1Interface, namespace, component string) (SealedRecoveryPair, error) {
 	return observeSealedRecoveryPair(ctx, client, namespace, component, nil)
 }
@@ -91,6 +92,7 @@ func observeSealedRecoveryPair(ctx context.Context, client coreclient.CoreV1Inte
 		return SealedRecoveryPair{}, errors.New("rollback release history exceeds the recovery observation bound")
 	}
 	var rollback sealedRecoveryRecord
+	var binding string
 	for i := range history.Items {
 		item := &history.Items[i]
 		if !strings.HasPrefix(item.Name, "fugue-release-record-"+component+"-") || item.Name == currentName {
@@ -100,13 +102,15 @@ func observeSealedRecoveryPair(ctx context.Context, client coreclient.CoreV1Inte
 		if err != nil || candidate.prepared.ConfigSHA != current.prepared.LKG.ConfigSHA {
 			return SealedRecoveryPair{}, errors.New("invalid sealed record in rollback release history")
 		}
-		if !isSealedRollback(current, candidate) {
+		candidateBinding := sealedRollbackBinding(current, candidate)
+		if candidateBinding == "" {
 			continue
 		}
 		if rollback.version.Record.Name != "" {
 			return SealedRecoveryPair{}, errors.New("multiple sealed records match the exact rollback release")
 		}
 		rollback = candidate
+		binding = candidateBinding
 	}
 	if rollback.version.Record.Name == "" {
 		return SealedRecoveryPair{}, errors.New("no sealed record matches the exact rollback release")
@@ -127,6 +131,9 @@ func observeSealedRecoveryPair(ctx context.Context, client coreclient.CoreV1Inte
 			Namespace: namespace, Component: component, Pointer: pair.Pointer, State: state,
 			Forward:  archivedRecoveryRecord{Ref: pair.Forward.Record, Files: current.files},
 			Rollback: archivedRecoveryRecord{Ref: pair.Rollback.Record, Files: rollback.files}}
+		if binding == recoveryRollbackLegacyRender {
+			archive.Schema = recoveryArchiveLegacyRenderSchema
+		}
 	}
 	return pair, nil
 }
@@ -172,10 +179,29 @@ func decodeSealedRecoveryRecord(ref RecoveryRecordRef, data map[string]string, c
 	}, nil
 }
 
-func isSealedRollback(current, rollback sealedRecoveryRecord) bool {
-	return current.version.Record.Name != rollback.version.Record.Name && current.prepared.LKG.Present &&
-		rollback.prepared.Forward == current.prepared.LKG && bytes.Equal(rollback.forward, current.lkg) &&
-		recoveryWorkloadKey(rollback.workload) == recoveryWorkloadKey(current.workload)
+func sealedRollbackBinding(current, rollback sealedRecoveryRecord) string {
+	if current.version.Record.Name == rollback.version.Record.Name || !current.prepared.LKG.Present ||
+		recoveryWorkloadKey(rollback.workload) != recoveryWorkloadKey(current.workload) {
+		return ""
+	}
+	lkg, predecessor := current.prepared.LKG, rollback.prepared.Forward
+	if lkg == predecessor && bytes.Equal(rollback.forward, current.lkg) {
+		return recoveryRollbackExact
+	}
+	if current.version.Receipt.Verification == declarativerelease.VerificationIndependentOCI ||
+		rollback.version.Receipt.Verification == declarativerelease.VerificationIndependentOCI ||
+		rollback.release.Delivery != nil || len(rollback.release.ArtifactTargets) != 0 {
+		return ""
+	}
+	predecessor.ManifestDigest = lkg.ManifestDigest
+	if predecessor != lkg {
+		return ""
+	}
+	rendered, err := declarativerelease.RenderLegacyRollbackFromVerifiedForward(current.release, current.prepared, rollback.forward)
+	if err != nil || !bytes.Equal(rendered, current.lkg) {
+		return ""
+	}
+	return recoveryRollbackLegacyRender
 }
 
 func recoveryObjectIs(object *corev1.ConfigMap, namespace, name, component string) bool {

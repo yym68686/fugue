@@ -10,8 +10,11 @@ import (
 )
 
 const (
-	recoveryArchiveSchema  = "fugue.production.sealed-release-recovery.v1"
-	MaxReleaseArchiveBytes = 8 << 20
+	recoveryArchiveSchema             = "fugue.production.sealed-release-recovery.v1"
+	recoveryArchiveLegacyRenderSchema = "fugue.production.sealed-release-recovery.v2"
+	recoveryRollbackExact             = "exact"
+	recoveryRollbackLegacyRender      = "legacy-render"
+	MaxReleaseArchiveBytes            = 8 << 20
 )
 
 type archivedRecoveryRecord struct {
@@ -79,7 +82,7 @@ func readReleaseRecoveryArchive(raw []byte, expectedDigest string) (verifiedRele
 		return invalid("release recovery archive does not match its independently pinned digest or size bound")
 	}
 	var archive sealedRecoveryArchive
-	if decodeStrict(raw, &archive) != nil || archive.Schema != recoveryArchiveSchema ||
+	if decodeStrict(raw, &archive) != nil || (archive.Schema != recoveryArchiveSchema && archive.Schema != recoveryArchiveLegacyRenderSchema) ||
 		!componentPattern.MatchString(archive.Namespace) || !componentPattern.MatchString(archive.Component) ||
 		archive.Pointer.Name != "fugue-release-monitor-"+archive.Component || archive.Pointer.UID == "" || archive.Pointer.ResourceVersion == "" ||
 		archive.State.Validate() != nil || archive.State.RollbackStatus != "" || archive.State.Component != archive.Component ||
@@ -93,8 +96,14 @@ func readReleaseRecoveryArchive(raw []byte, expectedDigest string) (verifiedRele
 	forward, fErr := decodeSealedRecoveryRecord(archive.Forward.Ref, archive.Forward.Files, archive.Component)
 	rollback, rErr := decodeSealedRecoveryRecord(archive.Rollback.Ref, archive.Rollback.Files, archive.Component)
 	if fErr != nil || rErr != nil || forward.version.Monitor.RecordDigest != archive.State.RecordDigest ||
-		forward.version.Monitor.ConfigSHA != archive.State.ConfigSHA || forward.workload.Namespace != archive.Namespace ||
-		!isSealedRollback(forward, rollback) {
+		forward.version.Monitor.ConfigSHA != archive.State.ConfigSHA || forward.workload.Namespace != archive.Namespace {
+		return invalid("release recovery archive does not bind its exact verified forward and rollback records")
+	}
+	binding := recoveryRollbackExact
+	if archive.Schema == recoveryArchiveLegacyRenderSchema {
+		binding = recoveryRollbackLegacyRender
+	}
+	if sealedRollbackBinding(forward, rollback) != binding {
 		return invalid("release recovery archive does not bind its exact verified forward and rollback records")
 	}
 	report := ReleaseRecoveryArchiveReport{ArchiveDigest: expectedDigest, Pair: SealedRecoveryPair{

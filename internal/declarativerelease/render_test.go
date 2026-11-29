@@ -207,15 +207,15 @@ func TestEdgeGuardianLKGAllowsBootstrapTwinSlotsThenRequiresMixedCurrent(t *test
 	}
 	wantImage := release.Artifact.Repository + "@" + testDigest
 	set := ResourceSet{Items: []map[string]any{item("front", "edge-front", testSHA1, wantImage), item("worker-a", "edge", testSHA1, wantImage), item("worker-b", "edge", testSHA1, wantImage)}}
-	if err := validateGuardianLKGIdentity(set, release); err != nil {
+	if err := validateStampedLKGIdentity(set, release); err != nil {
 		t.Fatalf("bootstrap twin slots: %v", err)
 	}
 	set.Items[2] = item("worker-b", "edge", testSHA2, "ghcr.io/example/fugue-edge@sha256:"+strings.Repeat("d", 64))
-	if err := validateGuardianLKGIdentity(set, release); err != nil {
+	if err := validateStampedLKGIdentity(set, release); err != nil {
 		t.Fatalf("mixed current/previous slots: %v", err)
 	}
 	set.Items[1] = item("worker-a", "edge", testSHA2, "ghcr.io/example/fugue-edge@sha256:"+strings.Repeat("e", 64))
-	if err := validateGuardianLKGIdentity(set, release); err == nil {
+	if err := validateStampedLKGIdentity(set, release); err == nil {
 		t.Fatal("LKG without a current Worker slot was accepted")
 	}
 }

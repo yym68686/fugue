@@ -59,7 +59,7 @@ func BindGuardianLKG(plan Plan, componentID string, rendered RenderedManifests, 
 	if err := validateImmutableResourceSetImages(lkg); err != nil {
 		return RenderedManifests{}, fmt.Errorf("validate exact Guardian LKG images: %w", err)
 	}
-	if err := validateGuardianLKGIdentity(lkg, release); err != nil {
+	if err := validateStampedLKGIdentity(lkg, release); err != nil {
 		return RenderedManifests{}, err
 	}
 	bound, err := CanonicalJSON(lkg)
@@ -136,7 +136,7 @@ func BindEdgeCandidateForward(plan Plan, componentID, activeSlot string, rendere
 	return rendered, nil
 }
 
-func validateGuardianLKGIdentity(set ResourceSet, release PlanRelease) error {
+func validateStampedLKGIdentity(set ResourceSet, release PlanRelease) error {
 	edgeMixedLKG := release.Transition != nil && release.Transition.EdgeGroupAB != nil
 	for _, item := range set.Items {
 		metadata, err := objectField(item, "metadata")
@@ -438,6 +438,29 @@ func lkgResourceIdentitiesSubset(forward, lkg ResourceSet) bool {
 		}
 	}
 	return true
+}
+
+// RenderLegacyRollbackFromVerifiedForward reproduces the direct renderer's
+// rollback metadata from a sealed predecessor. It does not use a Git checkout
+// or carry runtime overrides from a new deployment into the predecessor.
+func RenderLegacyRollbackFromVerifiedForward(release PlanRelease, current ExecutionPlan, predecessor []byte) ([]byte, error) {
+	if !release.ExpectedPreviousPresent || release.Delivery != nil ||
+		release.Workload.Kind != "Deployment" || release.Workload.APIVersion != "apps/v1" || release.Transition != nil ||
+		len(release.ArtifactTargets) != 0 || len(release.RuntimeResourcesFromForward) != 0 || release.Workload.NodeParticipation != "" {
+		return nil, errors.New("cannot reconstruct rollback for this direct release")
+	}
+	lkg, err := DecodeResourceSet(bytes.NewReader(predecessor))
+	if err != nil {
+		return nil, err
+	}
+	if err := validateStampedLKGIdentity(lkg, release); err != nil {
+		return nil, err
+	}
+	if err := patchResourceSet(&lkg, release, current.LKG.ImageRef, current.LKG.ConfigSHA, current.LKG.ManifestSHA,
+		current.LKG.OCIRevision, current.ReleasePlanDigest, current.ArtifactDigest, false); err != nil {
+		return nil, err
+	}
+	return CanonicalJSON(lkg)
 }
 
 func mustCanonical(value any) []byte {
