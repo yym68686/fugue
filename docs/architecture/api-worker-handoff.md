@@ -395,12 +395,11 @@ must not reset the database owner or restore a pre-fence image.
 
 ## Application database import: API compatibility
 
-The API still validates, enqueues and reads imports on the existing routes.
-During compatibility it also remains the executor; the import domain takes
-an execution-only interface, not a server or a general store. A claim
-serializes imports per app and records a durable attempt before resolving
-credentials or loading the archive. The API adapter binds its identity and
-checks ownership, the attempt ID and freshness before execution writes.
+The API validates, enqueues and reads imports on the existing routes. The
+import worker owns execution after the database handoff. A claim serializes
+imports per app and records a durable attempt before resolving credentials or
+loading the archive. The execution adapter checks ownership, attempt identity,
+and lease freshness before state changes.
 
 An expired preparation attempt returns the existing job to pending. The
 runner records the execution phase before launching the PostgreSQL client.
@@ -440,3 +439,10 @@ metadata ownership while preserving the API's ability to submit and read
 jobs. A roll back to the admitted worker image preserves the database owner.
 The receipt records the persisted owner separately from the worker's first
 confirmed queue poll. A queue poll does not prove a tenant import completed.
+
+API cleanup removes the executor's startup entry point. Release verification
+records the worker Pod, transfer epoch, and current queue poll, then confirms
+that both API Pods were replaced while the same worker continued polling under
+the same ownership. Rolling back the API brings back an executor whose shared
+login is fenced at the database. The API still needs the PostgreSQL client
+package for backup operations that use `pg_dump`.
