@@ -887,6 +887,17 @@ permissions. Retain reviewed archives or immutable images in independent
 custody before a disconnected drill. Guardian verifies the imported image
 and requires separate Fugue approval before a release can proceed.
 
+Verify each archive using pins retained with the reviewed source revision.
+The archive SHA-256 comes from `SHA256SUMS`, and the manifest and config
+SHA-256 values come from `OCI_DIGESTS.tsv`. The bootstrapper checks the
+complete archive, architecture, revision label, config and each layer offline.
+Pass a file path or `-` to read the archive from standard input.
+
+```bash
+fugue-release-bootstrap verify-candidate-oci-archive ARCHIVE SOURCE_SHA \
+  ARCHIVE_SHA256 MANIFEST_SHA256 CONFIG_SHA256
+```
+
 From a host with separate registry intake credentials, `skopeo copy --all
 --preserve-digests oci-archive:api.oci.tar docker://REPOSITORY:candidate-REVISION`
 can import an archive after checking `SOURCE_REVISION` against the reviewed source

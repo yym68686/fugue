@@ -208,10 +208,7 @@ func (r *IndependentRegistry) verifyReceipt(ctx context.Context, receipt declara
 	if err := verifyNativeBlob(ctx, puller, ref.Context(), manifest.Config, &configBody); err != nil {
 		return fmt.Errorf("read OCI configuration: %w", err)
 	}
-	var config v1.ConfigFile
-	if err := json.Unmarshal([]byte(configBody.String()), &config); err != nil || config.OS != "linux" ||
-		config.Architecture != "amd64" || config.Variant != "" ||
-		config.Config.Labels["org.opencontainers.image.revision"] != receipt.OCIRevision {
+	if !matchesNativeOCIConfig([]byte(configBody.String()), receipt.OCIRevision) {
 		return errors.New("OCI configuration platform or source revision differs from the artifact receipt")
 	}
 	var total int64
@@ -240,6 +237,13 @@ func (r *IndependentRegistry) verifyReceipt(ctx context.Context, receipt declara
 
 func nativeImageMediaType(mediaType types.MediaType) bool {
 	return mediaType == types.OCIManifestSchema1 || mediaType == types.DockerManifestSchema2
+}
+
+func matchesNativeOCIConfig(raw []byte, revision string) bool {
+	var config v1.ConfigFile
+	return json.Unmarshal(raw, &config) == nil && config.OS == "linux" &&
+		config.Architecture == "amd64" && config.Variant == "" &&
+		config.Config.Labels["org.opencontainers.image.revision"] == revision
 }
 
 func verifyNativeBlob(ctx context.Context, puller *remote.Puller, repo name.Repository, d v1.Descriptor, dest io.Writer) error {
