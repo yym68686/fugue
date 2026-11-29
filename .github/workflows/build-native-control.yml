@@ -3,14 +3,17 @@ name: build-native-control
 on:
   push:
     paths:
+      - '.dockerignore'
       - '.github/workflows/build-native-control.yml'
-      - 'cmd/fugue-api/**'
-      - 'cmd/fugue-production-control/**'
-      - 'cmd/fugue-release-bootstrap/**'
-      - 'cmd/fugue-release-guardian/**'
-      - 'cmd/fugue-declarative-release/**'
-      - 'cmd/fugue-edge-front/**'
+      - 'Dockerfile.api'
+      - 'Dockerfile.edge'
+      - 'Dockerfile.release-bootstrap'
+      - 'Dockerfile.release-guardian'
+      - 'assets/**'
+      - 'cmd/**'
+      - 'deploy/environments/production/node-participation/policy.json'
       - 'internal/**'
+      - 'scripts/**'
       - 'go.mod'
       - 'go.sum'
 
@@ -54,4 +57,57 @@ jobs:
           name: native-control-linux-amd64-candidates
           path: ${{ env.FUGUE_CANDIDATE_DIRECTORY }}
           if-no-files-found: error
+          retention-days: 7
+  candidate-images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source without retaining credentials
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Export Linux OCI archives without any registry destination
+        run: |
+          set -euo pipefail
+          stage="$(mktemp -d "${RUNNER_TEMP}/fugue-native-images.XXXXXX")"
+          builder="fugue-native-candidates"
+          revision="$(git rev-parse HEAD)"
+          docker buildx create --driver docker-container --name "$builder" >/dev/null
+          trap 'docker buildx rm "$builder" >/dev/null' EXIT
+          components=(api edge release-bootstrap release-guardian)
+          for component in "${components[@]}"; do
+            archive="$stage/$component.oci.tar"
+            docker buildx build --builder "$builder" --platform linux/amd64 \
+              --file "Dockerfile.$component" \
+              --build-arg "SOURCE_COMMIT=$revision" \
+              --build-arg "SOURCE_URL=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.revision=$revision" \
+              --provenance=false --sbom=false \
+              --output "type=oci,dest=$archive" .
+            manifest="$(tar -xOf "$archive" index.json | jq -er '
+              select(.schemaVersion == 2 and (.manifests | length) == 1) |
+              .manifests[0] |
+              select(.mediaType == "application/vnd.oci.image.manifest.v1+json") |
+              .digest | select(test("^sha256:[a-f0-9]{64}$"))')"
+            config="$(tar -xOf "$archive" "blobs/sha256/${manifest#sha256:}" | jq -er '
+              select(.schemaVersion == 2 and (.layers | length) > 0) |
+              .config.digest | select(test("^sha256:[a-f0-9]{64}$"))')"
+            tar -xOf "$archive" "blobs/sha256/${config#sha256:}" | jq -e --arg revision "$revision" '
+              .os == "linux" and .architecture == "amd64" and
+              .config.Labels["org.opencontainers.image.revision"] == $revision' >/dev/null
+            printf '%s\t%s\t%s\n' "$component" "$manifest" "$config" >> "$stage/OCI_DIGESTS.tsv"
+          done
+          printf '%s\n' "$revision" > "$stage/SOURCE_REVISION"
+          (
+            cd "$stage"
+            sha256sum -- ./*.oci.tar OCI_DIGESTS.tsv SOURCE_REVISION > SHA256SUMS
+          )
+          printf 'FUGUE_CANDIDATE_IMAGE_DIRECTORY=%s\n' "$stage" >> "$GITHUB_ENV"
+      - name: Upload archives to CI only
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: native-control-linux-amd64-oci
+          path: ${{ env.FUGUE_CANDIDATE_IMAGE_DIRECTORY }}
+          if-no-files-found: error
+          compression-level: 0
           retention-days: 7

@@ -845,14 +845,24 @@ and does not record an intent or submit a release. Use the standalone
 ## API-independent bootstrap
 
 The standalone `build-native-control` workflow builds Linux candidate binaries
-for the bootstrap, Guardian, declarative release executor, production-control
-CLI and Front. It runs on a GitHub-hosted runner with source read permissions
-and uploads only to the run's artifact storage. The
-checksums and source revision help identify a candidate; they are not
-production approval or independent custody. There is no promotion step.
-Verify a candidate and retain the approved binary or image independently of
-GitHub before attempting a disconnected drill. The separate legacy release
-workflow remains in effect until provider-side cutover is proven.
+for the API, bootstrap, Guardian, declarative release executor,
+production-control CLI and Front. It also exports deployable Linux OCI archives
+for the API, Edge, bootstrap and Guardian. Both jobs use GitHub-hosted runners
+with source read permissions and upload to the run's artifact storage. The OCI
+archive includes the source revision, checksum and exact manifest and config
+digests for each component. GitHub has no credential to import or approve these
+images. Retain reviewed archives or immutable images independently of GitHub
+before a disconnected drill. The separate legacy release workflow remains in
+effect until provider-side cutover is proven.
+
+From a host with separate registry intake credentials, `skopeo copy --all
+--preserve-digests oci-archive:api.oci.tar docker://REPOSITORY:candidate-REVISION`
+can import an archive after checking `SOURCE_REVISION` against the reviewed source
+and matching the archive against `SHA256SUMS`. Compare the imported raw
+manifest digest with `OCI_DIGESTS.tsv` and use its immutable digest reference
+for the release draft. Guardian independently verifies the registry content
+and still requires a signed approval for the exact intent. Confirm the
+verified rollback image is independently retained before enabling a writer.
 
 Build the standalone image with `Dockerfile.release-bootstrap`. It does not
 contain the Fugue API, Python, or a provider administration client. Run it

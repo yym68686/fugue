@@ -1268,38 +1268,54 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 		t.Fatal("candidate workflow should not accept privileged or scheduled triggers")
 	}
 	jobs := yamlMappingValue(t, root, "jobs")
-	if !reflect.DeepEqual(yamlMappingKeys(t, jobs), []string{"candidate-binaries"}) {
-		t.Fatal("candidate workflow must have exactly one build job")
+	if !reflect.DeepEqual(yamlMappingKeys(t, jobs), []string{"candidate-binaries", "candidate-images"}) {
+		t.Fatal("candidate workflow must contain only the binary and OCI build jobs")
 	}
-	job := yamlMappingValue(t, jobs, "candidate-binaries")
-	if !reflect.DeepEqual(yamlMappingKeys(t, job), []string{"runs-on", "steps", "timeout-minutes"}) ||
-		yamlMappingValue(t, job, "runs-on").Value != "ubuntu-latest" {
-		t.Fatal("candidate build must use a GitHub-hosted runner without job-level authority or environment")
-	}
-	steps := yamlMappingValue(t, job, "steps")
-	if steps.Kind != yaml.SequenceNode || len(steps.Content) != 4 {
-		t.Fatal("candidate workflow must only check out, set up Go, compile, and upload")
-	}
-	for i, action := range []string{"actions/checkout", "actions/setup-go", "", "actions/upload-artifact"} {
-		if action == "" {
-			continue
+	for _, fixture := range []struct {
+		job         string
+		actions     []string
+		buildKeys   []string
+		buildChecks []string
+	}{
+		{"candidate-binaries", []string{"actions/checkout", "actions/setup-go", "", "actions/upload-artifact"},
+			[]string{"env", "name", "run"}, []string{"go build -mod=readonly", "sha256sum"}},
+		{"candidate-images", []string{"actions/checkout", "", "actions/upload-artifact"},
+			[]string{"name", "run"}, []string{"docker buildx build", "--platform linux/amd64", "--output \"type=oci,dest=$archive\"", "org.opencontainers.image.revision", "sha256sum"}},
+	} {
+		job := yamlMappingValue(t, jobs, fixture.job)
+		if !reflect.DeepEqual(yamlMappingKeys(t, job), []string{"runs-on", "steps", "timeout-minutes"}) ||
+			yamlMappingValue(t, job, "runs-on").Value != "ubuntu-latest" {
+			t.Fatalf("%s must use a GitHub-hosted runner without job-level authority or environment", fixture.job)
 		}
-		ref := yamlMappingValue(t, steps.Content[i], "uses").Value
-		if !regexp.MustCompile("^" + regexp.QuoteMeta(action) + "@[0-9a-f]{40}$").MatchString(ref) {
-			t.Fatalf("candidate step %d must use pinned %s", i, action)
+		steps := yamlMappingValue(t, job, "steps")
+		if steps.Kind != yaml.SequenceNode || len(steps.Content) != len(fixture.actions) {
+			t.Fatalf("%s has unexpected build steps", fixture.job)
+		}
+		for i, action := range fixture.actions {
+			step := steps.Content[i]
+			if action == "" {
+				if !reflect.DeepEqual(yamlMappingKeys(t, step), fixture.buildKeys) {
+					t.Fatalf("%s has unexpected build step keys", fixture.job)
+				}
+				for _, check := range fixture.buildChecks {
+					if !strings.Contains(yamlMappingValue(t, step, "run").Value, check) {
+						t.Fatalf("%s omits %s", fixture.job, check)
+					}
+				}
+				continue
+			}
+			ref := yamlMappingValue(t, step, "uses").Value
+			if !regexp.MustCompile("^" + regexp.QuoteMeta(action) + "@[0-9a-f]{40}$").MatchString(ref) {
+				t.Fatalf("%s step %d must use pinned %s", fixture.job, i, action)
+			}
+		}
+		checkout := yamlMappingValue(t, steps.Content[0], "with")
+		if !reflect.DeepEqual(yamlMappingKeys(t, checkout), []string{"persist-credentials"}) ||
+			yamlMappingValue(t, checkout, "persist-credentials").Value != "false" {
+			t.Fatalf("%s checkout must not retain credentials", fixture.job)
 		}
 	}
-	checkout := yamlMappingValue(t, steps.Content[0], "with")
-	if !reflect.DeepEqual(yamlMappingKeys(t, checkout), []string{"persist-credentials"}) ||
-		yamlMappingValue(t, checkout, "persist-credentials").Value != "false" {
-		t.Fatal("candidate checkout must not retain credentials")
-	}
-	if !reflect.DeepEqual(yamlMappingKeys(t, steps.Content[2]), []string{"env", "name", "run"}) ||
-		!strings.Contains(yamlMappingValue(t, steps.Content[2], "run").Value, "go build -mod=readonly") ||
-		!strings.Contains(yamlMappingValue(t, steps.Content[2], "run").Value, "sha256sum") {
-		t.Fatal("candidate build must compile and checksum candidates")
-	}
-	for _, forbidden := range []string{"secrets.", "github.token", "id-token:", "self-hosted", "kubectl", "ghcr.io", "docker push", "deploy-declarative-component"} {
+	for _, forbidden := range []string{"secrets.", "github.token", "id-token:", "self-hosted", "kubectl", "ghcr.io", "--push", "type=registry", "docker push", "deploy-declarative-component"} {
 		if strings.Contains(string(raw), forbidden) {
 			t.Fatalf("candidate workflow crosses the production boundary: %s", forbidden)
 		}
