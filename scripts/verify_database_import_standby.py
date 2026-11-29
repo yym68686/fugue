@@ -3,6 +3,8 @@
 import argparse
 import json
 from pathlib import Path
+import re
+import time
 
 from scripts.provision_database_import_worker import ImportProvision, SECRET
 from scripts.provision_observation_worker_database import NAME, ProvisionError
@@ -17,6 +19,7 @@ STANDBY_METRICS = {
     "fugue_database_import_worker_store_available 1",
     "fugue_database_import_worker_owns_execution 0",
 }
+QUEUE_POLL_METRIC = "fugue_database_import_worker_last_queue_poll_timestamp_seconds"
 
 
 def component_from_receipt(receipt, source):
@@ -58,15 +61,33 @@ def verify_template(template, component):
             raise ProvisionError("database import Pod is not running the admitted immutable image")
 
 
-def verify_standby(provision, component):
-    primary = provision.find_primary()
-    observed = verify_workload(provision, component, verify_template=verify_template)
-    pod = observed[2][0][0]
+def read_worker_metrics(provision, pod):
     if not matches(pod, NAME):
         raise ProvisionError("invalid database import worker Pod identity")
     path = f"/api/v1/namespaces/{provision.config['namespace']}/pods/{pod}:9090/proxy"
-    if (provision.kube("get", "--raw", path + "/readyz") != "ok"
-            or set(provision.kube("get", "--raw", path + "/metrics").splitlines()) != STANDBY_METRICS):
+    if provision.kube("get", "--raw", path + "/readyz") != "ok":
+        raise ProvisionError("database import worker readiness probe failed")
+    lines = provision.kube("get", "--raw", path + "/metrics").splitlines()
+    return set(lines)
+
+
+def queue_poll_time(metrics):
+    values = [line for line in metrics if line.startswith(QUEUE_POLL_METRIC + " ")]
+    if not values:
+        return None
+    if len(values) != 1 or not re.fullmatch(QUEUE_POLL_METRIC + r" (0|[1-9][0-9]{0,11})", values[0]):
+        raise ProvisionError("database import worker queue poll metric is malformed")
+    return int(values[0].split()[1])
+
+
+def verify_standby(provision, component):
+    primary = provision.find_primary()
+    observed = verify_workload(provision, component, verify_template=verify_template)
+    metrics = read_worker_metrics(provision, observed[2][0][0])
+    poll_time = queue_poll_time(metrics)
+    if poll_time is not None:
+        metrics.remove(f"{QUEUE_POLL_METRIC} {poll_time}")
+    if metrics != STANDBY_METRICS:
         raise ProvisionError("database import worker did not confirm healthy standby")
     result = provision.sql(primary[0], f"""
 BEGIN READ ONLY;
@@ -88,11 +109,26 @@ def main():
     parser.add_argument("database", type=Path)
     parser.add_argument("receipt", type=Path)
     parser.add_argument("source")
+    parser.add_argument("--require-queue-poll", action="store_true")
     args = parser.parse_args()
     try:
         provision = ImportProvision(json.loads(args.database.read_text()))
         component = component_from_receipt(json.loads(args.receipt.read_text()), args.source)
-        print(json.dumps(verify_standby(provision, component)))
+        standby = verify_standby(provision, component)
+        if args.require_queue_poll:
+            pod = standby["pods"][0][0]
+            for retry in range(6):
+                last_poll = queue_poll_time(read_worker_metrics(provision, pod))
+                if last_poll is not None and -3 <= time.time() - last_poll <= 20:
+                    break
+                if retry < 5:
+                    time.sleep(3)
+            else:
+                raise ProvisionError("database import worker did not poll the queue in standby")
+            if verify_standby(provision, component) != standby:
+                raise ProvisionError("database import worker changed during the queue poll check")
+            standby["lastQueuePoll"] = last_poll
+        print(json.dumps(standby))
     except ProvisionError as err:
         parser.exit(1, f"database import standby verification refused: {err}\n")
     except (KeyError, TypeError, ValueError, OSError):

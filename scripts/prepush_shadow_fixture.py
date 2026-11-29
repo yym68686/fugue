@@ -74,6 +74,30 @@ OOM_TEST = (
     f"func TestLocalClaimExpiresWithoutExposingState_{SAMPLE_MARKER}(t *testing.T) {{\n",
 )
 
+API_ASSEMBLY_RUNTIME = (
+    "internal/api/platform_producer_runtime_observation.go",
+    '"producer runtime setup is busy"',
+    f'"producer runtime setup is busy ({SAMPLE_MARKER})"',
+)
+
+CONTROLLER_ASSEMBLY_RUNTIME = (
+    "internal/controller/leader_election.go",
+    '"controller leadership acquired"',
+    f'"controller leadership acquired ({SAMPLE_MARKER})"',
+)
+
+STORE_ASSEMBLY_RUNTIME = (
+    "internal/store/platform_content_read_pg.go",
+    '"platform artifact conditional read omitted uncached content"',
+    f'"platform artifact conditional read omitted uncached content ({SAMPLE_MARKER})"',
+)
+
+ARTIFACT_CONTENT_RUNTIME = (
+    "internal/store/internal/artifactcontent/cache.go",
+    '"platform artifact content transport digest mismatch"',
+    f'"platform artifact content transport digest mismatch ({SAMPLE_MARKER})"',
+)
+
 TRACKING_SCOPE_REGRESSION = (
     "internal/controller/candidate_startup_budget.go",
     "s.Store.ReadImageTracking().GetAppImageTracking(",
@@ -128,6 +152,10 @@ CASES = {
     "builder-test": (BUILDER_TEST,),
     "oom-runtime": (OOM_RUNTIME,),
     "oom-test": (OOM_TEST,),
+    "api-assembly-runtime": (API_ASSEMBLY_RUNTIME,),
+    "controller-assembly-runtime": (CONTROLLER_ASSEMBLY_RUNTIME,),
+    "store-assembly-runtime": (STORE_ASSEMBLY_RUNTIME,),
+    "artifact-content-runtime": (ARTIFACT_CONTENT_RUNTIME,),
     "cross-domain": (QUEUE_RUNTIME, HOST_POLICY_TEST),
 }
 

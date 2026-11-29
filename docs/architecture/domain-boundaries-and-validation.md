@@ -35,6 +35,14 @@ snapshot. Controller supplies lease changes and loop entry and exit; metrics
 and the migration ledger read the same synchronized state. The independent
 test covers the transition back to standby and retention of the last start.
 
+The Store-private artifact content package owns the bounded decoded body
+cache, request sessions and alias hints. Only fresh bytes or a PostgreSQL
+digest matching those bytes can select a cached body. Store reads status,
+provenance and current authority on each request and retains the SQL adapter
+and transaction. Domain tests cover isolation, eviction and digest mismatch.
+PostgreSQL regressions exercise authority changes, deletion and concurrent
+reads through the normal CI fixture.
+
 Application resource sizing owns recommendation sample selection, CPU/memory
 policy, recent-target backoff and the periodic scan. The scan filters by
 declared policy and runtime under the original PostgreSQL advisory lock. API
@@ -165,7 +173,9 @@ The report records every input hash, the uncached Go oracle, and the native
 and Linux artifact target plans for the first sample. The manual daily audit
 exposes this profile through `shadow_incremental`. It offers operation queue,
 backup usage, retirement, installer policy, LocalPV's embedded Python test and
-cross-domain edit cases. The `contract-localpv-inventory` audit separately
+cross-domain edit cases. API, Controller and Store assembly cases measure a
+single edit in each root package. The artifact content case measures an edit
+in a private domain that Store imports. The `contract-localpv-inventory` audit separately
 requires the exact uncached domain guard to reject Controller acquisition of
 the API's snapshot writer on native and both artifact profiles.
 

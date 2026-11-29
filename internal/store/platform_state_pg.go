@@ -15,6 +15,7 @@ import (
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformsafety"
 	"fugue/internal/runtimeobservation"
+	"fugue/internal/store/internal/artifactcontent"
 )
 
 type platformStateDB interface {
@@ -2432,7 +2433,7 @@ LIMIT $3`, kind, scopeKey, limit)
 }
 
 func scanPlatformArtifact(scanner sqlScanner) (model.PlatformArtifact, error) {
-	return scanPlatformArtifactWithDecoder(scanner, platformContentDecodings.decode)
+	return scanPlatformArtifactWithDecoder(scanner, artifactcontent.Decode)
 }
 
 func scanPlatformArtifactWithDecoder(scanner sqlScanner, decodeContent func([]byte) (map[string]any, error)) (model.PlatformArtifact, error) {
@@ -2500,7 +2501,7 @@ func scanPlatformArtifactContent(scanner sqlScanner) (model.PlatformArtifactCont
 	); err != nil {
 		return model.PlatformArtifactContent{}, mapDBErr(err)
 	}
-	decoded, err := platformContentDecodings.decode(contentRaw)
+	decoded, err := artifactcontent.Decode(contentRaw)
 	if err != nil {
 		return model.PlatformArtifactContent{}, err
 	}

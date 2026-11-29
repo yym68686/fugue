@@ -1,8 +1,11 @@
-package store
+package artifactcontent
 
 import (
+	"bytes"
 	"container/list"
 	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"sync"
 
 	"fugue/internal/platformsafety"
@@ -16,6 +19,24 @@ import (
 // and checked by their existing paths on every request.
 var platformContentDecodings = newPlatformContentCache(64<<20, 64)
 
+func Decode(raw []byte) (map[string]any, error) {
+	return platformContentDecodings.decode(raw)
+}
+
+// DecodeBody keys the body by its actual bytes. When the database supplies a
+// transport digest, compare it before consulting or populating the cache.
+func DecodeBody(raw, transportDigest []byte) (Body, error) {
+	actual := sha256.Sum256(raw)
+	if transportDigest != nil && !bytes.Equal(actual[:], transportDigest) {
+		return Body{}, fmt.Errorf("platform artifact content transport digest mismatch")
+	}
+	return platformContentDecodings.decodeImmutable(raw, actual)
+}
+
+func Pin(digest [32]byte) (Body, bool) {
+	return platformContentDecodings.getEntry(digest)
+}
+
 type platformContentCache struct {
 	mu              sync.Mutex
 	entries         map[[32]byte]*list.Element
@@ -25,12 +46,29 @@ type platformContentCache struct {
 	flights         singleflight.Group
 }
 
-type platformContentEntry struct {
+type Body struct {
 	key           [32]byte
 	content       map[string]any
 	bytes         int
-	fingerprint   [32]byte
 	fingerprintOK bool
+}
+
+func (b Body) Present() bool { return b.content != nil }
+
+func (b Body) Digest() [32]byte { return b.key }
+
+func (b Body) Clone() map[string]any { return clonePlatformContent(b.content) }
+
+func decodeJSON(raw []byte) (map[string]any, error) {
+	var content map[string]any
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil, nil
+	}
+	if err := json.Unmarshal(trimmed, &content); err != nil {
+		return nil, fmt.Errorf("unmarshal json value: %w", err)
+	}
+	return content, nil
 }
 
 func newPlatformContentCache(maxBytes, maxEntries int) *platformContentCache {
@@ -39,7 +77,7 @@ func newPlatformContentCache(maxBytes, maxEntries int) *platformContentCache {
 
 func (c *platformContentCache) decode(raw []byte) (map[string]any, error) {
 	if len(raw) < 1024 || len(raw) > 8<<20 || c.maxBytes <= 0 || c.maxEntries <= 0 {
-		return decodeJSONValue[map[string]any](raw)
+		return decodeJSON(raw)
 	}
 	entry, err := c.decodeImmutable(raw, sha256.Sum256(raw))
 	if err != nil {
@@ -48,14 +86,14 @@ func (c *platformContentCache) decode(raw []byte) (map[string]any, error) {
 	return clonePlatformContent(entry.content), nil
 }
 
-// decodeImmutable is internal to the store: its containers must never escape
+// decodeImmutable is internal to the cache: its containers must never escape
 // to callers. Metadata belongs to these exact bytes and is calculated once.
 // The caller must hash the actual raw bytes, never a declared artifact hash.
-func (c *platformContentCache) decodeImmutable(raw []byte, key [32]byte) (platformContentEntry, error) {
+func (c *platformContentCache) decodeImmutable(raw []byte, key [32]byte) (Body, error) {
 	// Small documents cost less to decode than to clone and manage. Huge
 	// documents must not displace the entire working set or enter singleflight.
 	if len(raw) < 1024 || len(raw) > 8<<20 || c.maxBytes <= 0 || c.maxEntries <= 0 {
-		content, err := decodeJSONValue[map[string]any](raw)
+		content, err := decodeJSON(raw)
 		return newPlatformContentEntry(key, content), err
 	}
 	if entry, ok := c.getEntry(key); ok {
@@ -65,7 +103,7 @@ func (c *platformContentCache) decodeImmutable(raw []byte, key [32]byte) (platfo
 		if entry, ok := c.getEntry(key); ok {
 			return entry, nil
 		}
-		content, err := decodeJSONValue[map[string]any](raw)
+		content, err := decodeJSON(raw)
 		if err != nil {
 			return nil, err
 		}
@@ -76,34 +114,28 @@ func (c *platformContentCache) decodeImmutable(raw []byte, key [32]byte) (platfo
 		return entry, nil
 	})
 	if err != nil {
-		return platformContentEntry{}, err
+		return Body{}, err
 	}
-	// Only store-internal ownership boundaries may consume this entry.
-	return value.(platformContentEntry), nil
+	return value.(Body), nil
 }
 
-func newPlatformContentEntry(key [32]byte, content map[string]any) platformContentEntry {
-	fingerprint, ok := platformsafety.FingerprintArtifactContent(content)
-	return platformContentEntry{key: key, content: content, bytes: 256 + platformContentSize(content), fingerprint: fingerprint, fingerprintOK: ok}
+func newPlatformContentEntry(key [32]byte, content map[string]any) Body {
+	_, ok := platformsafety.FingerprintArtifactContent(content)
+	return Body{key: key, content: content, bytes: 256 + platformContentSize(content), fingerprintOK: ok}
 }
 
-func (c *platformContentCache) get(key [32]byte) (map[string]any, bool) {
-	entry, ok := c.getEntry(key)
-	return entry.content, ok
-}
-
-func (c *platformContentCache) getEntry(key [32]byte) (platformContentEntry, bool) {
+func (c *platformContentCache) getEntry(key [32]byte) (Body, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	entry, ok := c.entries[key]
 	if !ok {
-		return platformContentEntry{}, false
+		return Body{}, false
 	}
 	c.lru.MoveToFront(entry)
-	return entry.Value.(platformContentEntry), true
+	return entry.Value.(Body), true
 }
 
-func (c *platformContentCache) putEntry(candidate platformContentEntry) {
+func (c *platformContentCache) putEntry(candidate Body) {
 	key, size := candidate.key, candidate.bytes
 	if size > c.maxBytes {
 		return
@@ -115,7 +147,7 @@ func (c *platformContentCache) putEntry(candidate platformContentEntry) {
 	}
 	for c.bytes+size > c.maxBytes || len(c.entries) >= c.maxEntries {
 		last := c.lru.Back()
-		entry := last.Value.(platformContentEntry)
+		entry := last.Value.(Body)
 		delete(c.entries, entry.key)
 		c.bytes -= entry.bytes
 		c.lru.Remove(last)

@@ -20,6 +20,10 @@ on:
           - builder-test
           - oom-runtime
           - oom-test
+          - api-assembly-runtime
+          - controller-assembly-runtime
+          - store-assembly-runtime
+          - artifact-content-runtime
           - cross-domain
           - contract-backup-checkpoint
           - contract-builder-checkpoint

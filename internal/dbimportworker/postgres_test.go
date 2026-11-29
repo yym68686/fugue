@@ -53,7 +53,8 @@ SELECT NOT EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relname
 	mustExec(`
 CREATE ROLE fugue_app_db_import_definer NOLOGIN NOINHERIT;
 CREATE ROLE fugue_app_db_import_worker LOGIN NOINHERIT;
-CREATE ROLE fixture_old_api NOLOGIN NOINHERIT;
+CREATE ROLE fixture_old_api LOGIN NOINHERIT;
+ALTER DATABASE fugue_test_import_fence OWNER TO fixture_old_api;
 CREATE TABLE public.fugue_meta (key text PRIMARY KEY, value text NOT NULL, updated_at timestamptz NOT NULL);
 CREATE TABLE public.fugue_tenants (id text PRIMARY KEY, status text NOT NULL);
 CREATE TABLE public.fugue_source_uploads (id text PRIMARY KEY, tenant_id text NOT NULL, filename text NOT NULL, archive_bytes bytea NOT NULL);
@@ -71,6 +72,8 @@ CREATE TABLE public.fugue_app_database_import_jobs (
   logs_json jsonb NOT NULL DEFAULT '[]',
   format text NOT NULL DEFAULT 'sql', clean boolean NOT NULL DEFAULT false, updated_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE public.fugue_meta OWNER TO fixture_old_api;
+ALTER TABLE public.fugue_app_database_import_jobs OWNER TO fixture_old_api;
 GRANT USAGE ON SCHEMA public TO fixture_old_api, fugue_app_db_import_definer;
 GRANT SELECT, INSERT, UPDATE ON public.fugue_app_database_import_jobs TO fixture_old_api;
 GRANT SELECT, UPDATE ON public.fugue_app_database_import_jobs TO fugue_app_db_import_definer;
@@ -263,6 +266,10 @@ SELECT EXISTS(SELECT FROM public.fugue_meta)
 	for _, query := range []string{
 		"UPDATE public.fugue_app_database_import_jobs SET status='running' WHERE id='fresh'",
 		"UPDATE public.fugue_app_database_import_jobs SET result_message='legacy log' WHERE id='old'",
+		"ALTER TABLE public.fugue_app_database_import_jobs DISABLE TRIGGER fugue_app_db_import_writer_v1",
+		"ALTER TABLE public.fugue_meta DISABLE TRIGGER fugue_app_db_import_meta_v1",
+		"TRUNCATE public.fugue_app_database_import_jobs",
+		"TRUNCATE public.fugue_meta",
 		"INSERT INTO public.fugue_app_database_import_jobs(id,status) VALUES ('stale','running')",
 		"UPDATE public.fugue_meta SET value='api' WHERE key='app-database-import/v1/writer'",
 		"DELETE FROM public.fugue_meta WHERE key='app-database-import/v1/writer'",
@@ -349,11 +356,21 @@ SELECT EXISTS(SELECT FROM public.fugue_meta)
 	    WHERE key='app-database-import/v1/attempt/fresh'`); err != nil {
 		t.Fatal(err)
 	}
+	if err := adapter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	adapter, err = OpenPostgresExecutor(ctx, workerURL.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer adapter.Close()
 	checkWorker(archiveSQL, "", "fresh", "lease-1", 16)
 	checkWorker(connectionSQL, "", "fresh", "lease-1")
 	checkWorker(touchSQL, "false", "fresh", "lease-1", false)
 	checkWorker(touchSQL, "false", "fresh", "lease-1", true)
-	checkWorker(recoverSQL, "1")
+	if err := adapter.RecoverExpired(ctx, 5); err != nil {
+		t.Fatalf("replacement worker could not recover the expired preparation: %v", err)
+	}
 	checkJob := func(id, wantStatus, wantError string, wantAttempt bool) {
 		t.Helper()
 		var status, message string

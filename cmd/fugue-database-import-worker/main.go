@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -48,8 +49,9 @@ func run(ctx context.Context, addr, dsn string, logger *log.Logger) error {
 	}
 	workerCtx, stopWorker := context.WithCancel(ctx)
 	defer stopWorker()
+	executor := &pollingExecutor{ExecutionStore: worker}
 	server := &http.Server{
-		Handler: healthHandler(workerCtx, worker.Owner), ReadHeaderTimeout: 3 * time.Second,
+		Handler: healthHandler(workerCtx, worker.Owner, &executor.lastQueuePoll), ReadHeaderTimeout: 3 * time.Second,
 		WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8 << 10,
 	}
 	serving := make(chan error, 1)
@@ -57,7 +59,7 @@ func run(ctx context.Context, addr, dsn string, logger *log.Logger) error {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		appdbimport.Run(workerCtx, worker, nil, logger.Printf)
+		appdbimport.Run(workerCtx, executor, nil, logger.Printf)
 	}()
 	select {
 	case <-ctx.Done():
@@ -78,7 +80,20 @@ func run(ctx context.Context, addr, dsn string, logger *log.Logger) error {
 	}
 }
 
-func healthHandler(ctx context.Context, owner func(context.Context) (string, error)) http.Handler {
+type pollingExecutor struct {
+	appdbimport.ExecutionStore
+	lastQueuePoll atomic.Int64
+}
+
+func (w *pollingExecutor) ListPending(ctx context.Context, limit int) ([]string, error) {
+	ids, err := w.ExecutionStore.ListPending(ctx, limit)
+	if err == nil {
+		w.lastQueuePoll.Store(time.Now().Unix())
+	}
+	return ids, err
+}
+
+func healthHandler(ctx context.Context, owner func(context.Context) (string, error), lastQueuePoll *atomic.Int64) http.Handler {
 	check := func(r *http.Request) (string, bool) {
 		probe, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
@@ -110,6 +125,7 @@ func healthHandler(ctx context.Context, owner func(context.Context) (string, err
 			active = 1
 		}
 		_, _ = fmt.Fprintf(w, "fugue_database_import_worker_owns_execution %d\n", active)
+		_, _ = fmt.Fprintf(w, "fugue_database_import_worker_last_queue_poll_timestamp_seconds %d\n", lastQueuePoll.Load())
 	})
 	return mux
 }
