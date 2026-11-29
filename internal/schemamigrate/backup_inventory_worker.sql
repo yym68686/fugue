@@ -7,6 +7,14 @@ SET LOCAL lock_timeout = '250ms';
 CREATE SCHEMA IF NOT EXISTS fugue_backup_inventory;
 REVOKE ALL ON SCHEMA fugue_backup_inventory FROM PUBLIC;
 
+CREATE TABLE IF NOT EXISTS fugue_backup_inventory.progress (
+    id boolean PRIMARY KEY CHECK (id),
+    first_page_at timestamptz NOT NULL,
+    last_page_at timestamptz NOT NULL,
+    committed_pages bigint NOT NULL CHECK (committed_pages > 0)
+);
+REVOKE ALL ON TABLE fugue_backup_inventory.progress FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION fugue_backup_inventory.owner_v1()
 RETURNS text
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
@@ -96,6 +104,8 @@ DECLARE
     k text := fugue_backup_inventory.key_v1(p_digest);
     allowed boolean;
     previous bigint;
+    checkpoint jsonb;
+    observed_at timestamptz;
 BEGIN
     IF p_metadata IS NULL OR octet_length(p_metadata)>262144 OR p_revision IS NULL
         OR p_upserts IS NULL OR jsonb_typeof(p_upserts)<>'object' OR octet_length(p_upserts::text)>35651584
@@ -117,6 +127,15 @@ BEGIN
     IF (SELECT octet_length(p_metadata)+COALESCE(sum(octet_length(e.value)),0)
         FROM public.fugue_observation_checkpoint_entries e WHERE e.checkpoint_key=k AND e.bucket='pages')>16777216 THEN
         RAISE EXCEPTION 'backup inventory checkpoint exceeds byte budget';
+    END IF;
+    checkpoint := convert_from(p_metadata,'UTF8')::jsonb->'Checkpoint';
+    IF checkpoint->>'Error'='' AND
+       COALESCE(checkpoint->'Current'->>'Pages',checkpoint->'Complete'->>'Pages','0')::integer>0 THEN
+        observed_at := clock_timestamp();
+        INSERT INTO fugue_backup_inventory.progress AS progress(id,first_page_at,last_page_at,committed_pages)
+        VALUES(true,observed_at,observed_at,1)
+        ON CONFLICT(id) DO UPDATE SET last_page_at=GREATEST(progress.last_page_at,EXCLUDED.last_page_at),
+            committed_pages=progress.committed_pages+1;
     END IF;
     RETURN true;
 END

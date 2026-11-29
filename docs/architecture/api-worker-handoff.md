@@ -83,9 +83,13 @@ The inventory runner is shared between process entrypoints. The API still
 reads the existing checkpoints when answering backup usage requests. It
 remains the inventory writer until a worker can list all configured backup
 namespaces with equivalent access and continue from the existing checkpoint.
-The writer switch waits for checkpoint transactions to drain. An inventory
-failure in one namespace preserves its retry deadline and allows other
-namespaces to advance.
+Both live processes and their actual rollback images must pass the same
+checkpoint and credential checks. Only the standalone handoff declaration
+changes ownership in production. The writer switch takes the exclusive
+form of the API page lock, then the worker commits each successful listing
+and its progress in the same transaction. A retry checkpoint records the
+failure and its next attempt without counting a successful listing. The
+worker's next process reads the cursor and retry time from PostgreSQL.
 
 ### Backup execution compatibility
 
