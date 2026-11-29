@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"fugue/internal/api/internal/capturereceipts"
@@ -51,6 +52,20 @@ type consumerRequestFailure struct {
 	StoreAdmission    *store.PlatformInputReadFailure      `json:"store_admission,omitempty"`
 }
 
+func (r consumerRequestFailure) CloneReceipt() consumerRequestFailure {
+	r.InputRead = r.InputRead.clone()
+	r.StoreAdmission = copyCaptureValue(r.StoreAdmission)
+	if r.StoreAdmission != nil {
+		r.StoreAdmission.ChangedFields = slices.Clone(r.StoreAdmission.ChangedFields)
+	}
+	return r
+}
+
+func (r consumerRequestFailure) WithSequence(sequence uint64) consumerRequestFailure {
+	r.Sequence = sequence
+	return r
+}
+
 func (s *Server) retainConsumerRequestFailure(ctx context.Context, start time.Time, operation, stage string, err error, observed ...store.PlatformInputReadFailure) {
 	if err == nil {
 		return
@@ -91,7 +106,5 @@ func (s *Server) retainConsumerRequestFailure(ctx context.Context, start time.Ti
 			receipt.SQLState = "other"
 		}
 	}
-	s.captures.RecordConsumerFailure(receipt, func(row *consumerRequestFailure, sequence uint64) {
-		row.Sequence = sequence
-	})
+	s.captures.RecordConsumerFailure(receipt)
 }
