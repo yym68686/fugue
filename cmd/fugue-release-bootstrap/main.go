@@ -136,6 +136,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if cfg.DNSOrigin != "" {
 		return runDNSSettlement(ctx, journal, cluster, cfg, req, out)
 	}
+	if cfg.Cutover.Phase == releaseguardian.KubeCutoverJournal && req.command != "settle" {
+		return errors.New("journal-owned Deployment bootstrap supports only independent settlement")
+	}
 	scope, err := releaseguardian.DeploymentCutoverScope(cfg.Cutover, cluster)
 	if err != nil {
 		return err

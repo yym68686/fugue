@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"fugue/internal/declarativerelease"
 	"fugue/internal/productioncontrol"
 	"fugue/internal/releaseguardian"
 	"fugue/internal/releaseguardian/participation"
@@ -257,6 +258,51 @@ func signRegistryRehomeClosure(args []string, out io.Writer, now func() time.Tim
 	}
 	n, err := out.Write(canonical)
 	if err == nil && n != len(canonical) {
+		return io.ErrShortWrite
+	}
+	return err
+}
+
+func signDeploymentCutover(args []string, out io.Writer, now func() time.Time) error {
+	if len(args) != 4 {
+		return errors.New(usage)
+	}
+	raw, err := readFile(args[0], releaseguardian.MaxCutoverAttestationBytes, true)
+	if err != nil {
+		return err
+	}
+	if fmt.Sprintf("sha256:%x", sha256.Sum256(raw)) != args[1] {
+		return errors.New("deployment cutover draft differs from the reviewed file digest")
+	}
+	var draft releaseguardian.DeploymentCutoverAttestation
+	if strict, err := kubejson.UnmarshalStrict(raw, &draft); err != nil || len(strict) != 0 || len(draft.Signature) != 0 || draft.ExpiresAt != 0 {
+		return errors.New("deployment cutover draft must be a single unsigned observation")
+	}
+	ttl, err := time.ParseDuration(args[3])
+	if err != nil || ttl < time.Second || ttl > productioncontrol.MaxWitnessAge || ttl%time.Second != 0 {
+		return errors.New("invalid deployment cutover lifetime in whole seconds")
+	}
+	at, seconds := now().Unix(), int64(ttl/time.Second)
+	if draft.ObservedAt <= 0 || draft.ObservedAt > at || draft.ObservedAt <= at-seconds {
+		return errors.New("deployment cutover observation falls outside the signing window")
+	}
+	draft.ExpiresAt = draft.ObservedAt + seconds
+	message, err := draft.SigningInput()
+	if err != nil {
+		return err
+	}
+	key, err := readSigningKey(args[2])
+	if err != nil {
+		return err
+	}
+	defer clear(key)
+	draft.Signature = ed25519.Sign(key, message)
+	wire, err := declarativerelease.CanonicalJSON(draft)
+	if err != nil {
+		return err
+	}
+	n, err := out.Write(wire)
+	if err == nil && n != len(wire) {
 		return io.ErrShortWrite
 	}
 	return err

@@ -395,8 +395,8 @@ Append a `REQUEST_ID` to emit an unsigned submission on standard output.
 Keep it in a private file. The submission binds the durable baseline version,
 the applied evidence digest, the recovery bundle pin and the prepared files
 to the same intent. Use `fugue-production-control inspect` to review the exact
-intent and `record-intent` to retain the submission in the journal. The
-Guardian publisher currently supports monitor-backed releases only.
+intent and `record-intent` to retain the submission in the journal. Record the
+owner's separate approval for this exact intent.
 
 Read the recorded intent's rollback identity from the standalone bootstrap:
 
@@ -411,9 +411,34 @@ still read its sealed rollback after the verified journal version advances.
 The output reports `lastVerifiedVersion` separately from the rollback anchor
 and image. Applying that image requires the Guardian's fenced execution path.
 
-Do not grant the `registry_rehome_applied` append privilege in production
-until the normal Guardian publisher, runner and rollback path can consume
-this baseline without the old monitor.
+The standalone Guardian executor can rehearse a successor in a journal-owned
+Deployment scope. Its profile adds `cutover` with phase `journal`. Dispatch also
+requires a separate `readKubeconfig` and `readKubeContext`. The `kubeconfig` and
+`kubeContext` identify the enrolled Guardian writer. The journal principal
+needs SELECT of history and INSERT on claims and launches. Use the read-only
+journal profile for boundary review.
+
+```bash
+fugue-declarative-release rehome-successor-boundary "$REVIEWER_CONFIG" "$SUCCESSOR_INTENT_DIGEST" "$APPROVAL_DIGEST"
+fugue-production-control sign-deployment-cutover "$CUTOVER_DRAFT" "$REVIEWED_DRAFT_SHA256" "$OBSERVER_PKCS8_PEM" 5m
+fugue-declarative-release dispatch-rehome-successor "$WRITER_CONFIG" "$SUCCESSOR_INTENT_DIGEST" "$APPROVAL_DIGEST" "$ACTOR" "$SIGNED_CUTOVER"
+```
+
+The cutover draft binds the emitted digests to separately retained evidence
+of active endpoint admission, old credential revocation, drained requests,
+the enrolled Guardian identity, node pulls and independent artifact
+retention. Apply the journal phase only after revocation and drainage.
+The dispatcher confirms the exact phase and both images, then reserves one
+launch. Only the enrolled Deployment can be changed. Services, Monitor
+ConfigMaps and the legacy Lease stay read-only. A verified or compensated
+response leaves the claim pending until the independent observer proves
+serving state and write closure. Submit that signed terminal witness through
+the standalone bootstrap's `settle` command with a `journal` cutover profile.
+
+Production enrollment still requires an independent serving and write-closure
+drill for this path, plus a retained successor baseline and rollback that
+survive the next release. Keep the applied-settlement grant off production
+until those prerequisites pass.
 
 For settlement rehearsal, retain a serving observation started after the
 temporary admission expires. Prepare a private unsigned applied closure with

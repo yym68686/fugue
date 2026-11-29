@@ -6,12 +6,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net/http"
 	"reflect"
-	"time"
 
 	"fugue/internal/productioncontrol"
-	"fugue/internal/releaseguardian/participation"
 	authv1 "k8s.io/api/authentication/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -33,13 +30,10 @@ type registryRehomeDispatcher struct {
 func newRegistryRehomeDispatcher(config *rest.Config,
 	gate registryRehomeKubeFence, cluster string, ledger *productioncontrol.Journal, observer ed25519.PublicKey,
 	raw []byte, archiveDigest string) (*registryRehomeDispatcher, error) {
-	if config == nil || config.Insecure || config.ExecProvider != nil || config.AuthProvider != nil ||
-		config.Transport != nil || config.WrapTransport != nil || config.Proxy != nil || config.Dial != nil ||
-		config.Impersonate.UserName != "" || config.Impersonate.UID != "" || len(config.Impersonate.Groups) != 0 || len(config.Impersonate.Extra) != 0 ||
-		gate.hook == nil || ledger == nil {
+	if gate.hook == nil || ledger == nil {
 		return nil, errors.New("registry rehome requires an explicit provider fence, TLS and dedicated Kubernetes credentials")
 	}
-	cfg, err := participation.BindKubernetesConfig(config, gate.provider)
+	client, err := boundRegistryReleaseWriter(config, gate.provider)
 	if err != nil {
 		return nil, err
 	}
@@ -52,28 +46,6 @@ func newRegistryRehomeDispatcher(config *rest.Config,
 		id.Name != gate.cutover.Deployment || archive.report.Pair.Component != gate.cutover.Key.Component ||
 		gate.cutover.MonitorComponent != archive.report.Pair.Component {
 		return nil, errors.New("sealed registry rehome archive differs from the enrolled workload")
-	}
-	cfg.NextProtos = []string{"http/1.1"}
-	tls, err := rest.TLSConfigFor(cfg)
-	if err != nil {
-		return nil, err
-	}
-	protocols := new(http.Protocols)
-	protocols.SetHTTP1(true)
-	transport, err := rest.HTTPWrappersForConfig(cfg, &http.Transport{
-		Protocols: protocols, TLSClientConfig: tls, DisableKeepAlives: true,
-	})
-	if err != nil {
-		return nil, err
-	}
-	// New connections only: no HTTP/2 or reused-connection retries and
-	// no forwarding credentials or a pending PATCH to another endpoint.
-	client, err := kubernetes.NewForConfigAndClient(cfg, &http.Client{
-		Transport: transport, Timeout: 8 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	})
-	if err != nil {
-		return nil, err
 	}
 	scope := productioncontrol.Scope{ClusterID: cluster, ResourceID: nativeKubernetesResourceID(id)}
 	e := &registryRehomeDispatcher{client: client, gate: gate, scope: scope, ledger: ledger, archive: archive}

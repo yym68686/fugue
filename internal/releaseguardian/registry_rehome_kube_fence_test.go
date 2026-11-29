@@ -124,6 +124,66 @@ type fixtureRehomeSuccessorReads struct {
 	drift  bool
 }
 
+type fixtureRehomeSuccessorRuntime struct {
+	*fixtureRehomeSuccessorReads
+	declarativerelease.Cluster
+	failImage string
+}
+
+func (r *fixtureRehomeSuccessorRuntime) ObserveCAS(ctx context.Context, release declarativerelease.PlanRelease, raw []byte) (declarativerelease.Observation, error) {
+	cas, err := r.fixtureRehomeSuccessorReads.ObserveCAS(ctx, release, raw)
+	if err != nil {
+		return cas, err
+	}
+	live, err := r.client.AppsV1().Deployments(cas.Primary.Namespace).Get(ctx, cas.Primary.Name, metav1.GetOptions{})
+	if err != nil {
+		return cas, err
+	}
+	cas.Generation, cas.ResourceVersion = live.Generation, live.ResourceVersion
+	cas.Resources[0].Generation, cas.Resources[0].ResourceVersion = live.Generation, live.ResourceVersion
+	return cas, nil
+}
+
+func (r *fixtureRehomeSuccessorRuntime) WaitHealthy(ctx context.Context, release declarativerelease.PlanRelease,
+	target declarativerelease.TargetIdentity, raw []byte) (declarativerelease.Observation, error) {
+	observed, err := r.ObserveCAS(ctx, release, raw)
+	if err != nil {
+		return observed, err
+	}
+	live, err := r.client.AppsV1().Deployments(observed.Primary.Namespace).Get(ctx, observed.Primary.Name, metav1.GetOptions{})
+	if err != nil {
+		return observed, err
+	}
+	if err := nativeDeploymentConverged(live, observed.Primary, target, raw, release); err != nil {
+		return observed, err
+	}
+	if target.ImageRef == r.failImage {
+		return observed, errors.New("fixture candidate failed health")
+	}
+	observed.ImageRef, observed.ConfigSHA, observed.ManifestSHA, observed.OCIRevision = target.ImageRef, target.ConfigSHA, target.ManifestSHA, target.OCIRevision
+	observed.ObservedGeneration = observed.Generation
+	return observed, nil
+}
+
+func (*fixtureRehomeSuccessorRuntime) Converged(context.Context, declarativerelease.PlanRelease, []byte) error {
+	return nil
+}
+
+func (*fixtureRehomeSuccessorRuntime) VerifyOwnershipConverged(context.Context, declarativerelease.PlanRelease, []byte) error {
+	return nil
+}
+
+func (*fixtureRehomeSuccessorRuntime) BindManifestTransition(declarativerelease.PlanRelease, []byte, []byte) error {
+	return nil
+}
+
+func (*fixtureRehomeSuccessorRuntime) BindSuccessorArtifacts(p RegistryRehomeSuccessorArtifacts) error {
+	if p.Forward.Image == "" || p.Rollback.Image == "" || p.Forward.Image == p.Rollback.Image {
+		return errors.New("fixture runtime did not receive both independently verified images")
+	}
+	return nil
+}
+
 func (r *fixtureRehomeSuccessorReads) ObserveCAS(context.Context, declarativerelease.PlanRelease, []byte) (declarativerelease.Observation, error) {
 	r.reads++
 	got := r.cas
@@ -378,7 +438,8 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 	}
 	const writer = "system:serviceaccount:fixture-identities:rehome-dispatch"
 	const statusWriter = "system:serviceaccount:fixture-identities:deployment-status"
-	cfg, clients := kubeadmission.Start(t, writer, statusWriter)
+	guardian := cutoverFixture().Guardian
+	cfg, clients := kubeadmission.Start(t, writer, statusWriter, guardian)
 	admin, mover := admissionClient(t, cfg, ""), admissionClient(t, clients[writer], "")
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Second)
 	defer cancel()
@@ -439,7 +500,7 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 	x.Spec.Template.Labels = map[string]string{"app": "rehome-fixture"}
 	x.Spec.Selector = &metav1.LabelSelector{MatchLabels: x.Spec.Template.Labels}
 	apps := admin.AppsV1().Deployments(id.Namespace)
-	x, err = apps.Create(ctx, x, metav1.CreateOptions{})
+	x, err = apps.Create(ctx, x, metav1.CreateOptions{FieldManager: initial.forward.release.Workload.FieldManager})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1136,12 +1197,125 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 			if got, err := readRollback(retryRecord.Digest); err != nil || got.Anchor.Version != restored || got.Anchor.AppliedProof != loaded.EvidenceDigest {
 				t.Fatalf("retry lost the relocated rollback content or its original receipt: %+v %v", got.Anchor, err)
 			}
-			retryClaim, created, err := execution.ReserveExecution(ctx, "fixture-successor", retryRecord.Digest, approve(retry))
-			if err != nil || !created {
-				t.Fatalf("could not reserve a fresh reviewed successor: %v", err)
+			nextApproval := approve(retry)
+			journalCutover := ct
+			journalCutover.Phase = KubeCutoverJournal
+			enrolled := RegistryRehomeSuccessorEnrollment{Cutover: journalCutover, Provider: provider}
+			boundary, err := reloaded.ReviewRegistryRehomeSuccessorBoundary(ctx, readerLedger, enrolled, retryRecord.Digest, nextApproval)
+			if err != nil {
+				t.Fatal(err)
 			}
-			next := productioncontrol.Version{Generation: retry.Intent.Generation + 1, Digest: retry.Intent.TargetDigest}
-			settleSuccessor(retry.Intent, retryClaim, productioncontrol.ExecutionResult{Outcome: productioncontrol.Applied, Verified: next,
+			seen := time.Now()
+			readyProof := DeploymentCutoverAttestation{PolicyScopeDigest: boundary.PolicyScopeDigest, ReleaseBindingDigest: boundary.ReleaseBindingDigest,
+				EndpointAdmission: digest([]byte("fixture journal endpoint")), LegacyRevocation: digest([]byte("fixture legacy writer")),
+				LegacyRequestDrain: digest([]byte("fixture legacy drain")), NativeGuardian: digest([]byte("fixture native writer")),
+				NodeArtifactPulls: digest([]byte("fixture artifact pulls")), RegistryRetention: digest([]byte("fixture retention")),
+				ObservedAt: seen.Unix(), ExpiresAt: seen.Add(time.Minute).Unix()}
+			dispatchSuccessor := func(intent, approval string, proof DeploymentCutoverAttestation, prewrite declarativerelease.Observation, failImage string) (RegistryRehomeSuccessorDispatch, error) {
+				t.Helper()
+				message, err := proof.SigningInput()
+				if err != nil {
+					t.Fatal(err)
+				}
+				proof.Signature = ed25519.Sign(witness, message)
+				signed, err := declarativerelease.CanonicalJSON(proof)
+				if err != nil {
+					t.Fatal(err)
+				}
+				runtime := &fixtureRehomeSuccessorRuntime{fixtureRehomeSuccessorReads: &fixtureRehomeSuccessorReads{client: admin, cas: prewrite}, failImage: failImage}
+				return DispatchRegistryRehomeSuccessor(ctx, ledger, scope.ClusterID, enrolled, clients[guardian], registry, runtime, observer,
+					bundle, signed, bundleReport.BundleDigest, "fixture-successor", intent, approval)
+			}
+			if got, err := dispatchSuccessor(retryRecord.Digest, nextApproval, readyProof, cas, ""); err == nil || got.Claim.Fence != 0 {
+				t.Fatalf("could dispatch while workload was still frozen: %+v, %v", got, err)
+			}
+			native := admissionClient(t, clients[guardian], "")
+			waitForCutover(t, ctx, admin, journalCutover, func(ctx context.Context) (bool, error) {
+				workload, err := apps.Get(ctx, id.Name, metav1.GetOptions{})
+				if err != nil {
+					return false, err
+				}
+				opts := metav1.UpdateOptions{DryRun: []string{metav1.DryRunAll}}
+				_, err = native.AppsV1().Deployments(id.Namespace).Update(ctx, workload, opts)
+				return err == nil, nil
+			})
+			dry := metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}}
+			if _, err := native.CoreV1().ConfigMaps(id.Namespace).Create(ctx, &corev1.ConfigMap{
+				ObjectMeta: metav1.ObjectMeta{Name: statusName(journalCutover.Key)}}, dry); !isCutoverDenial(err) {
+				t.Fatalf("journal writer can mutate a legacy status ConfigMap: %v", err)
+			}
+			if got, err := dispatchSuccessor(retryRecord.Digest, otherDigest, readyProof, cas, ""); err == nil || got.Claim.Fence != 0 {
+				t.Fatalf("dispatch accepted an approval outside its technical proof: %+v, %v", got, err)
+			}
+			got, err := dispatchSuccessor(retryRecord.Digest, nextApproval, readyProof, cas, retryBundle.Prepared.Forward.ImageRef)
+			if err != nil || got.Result == nil || got.Result.Status != "compensated" || got.Result.ForwardApplyCount != 1 || got.Result.LKGApplyCount != 1 {
+				t.Fatalf("journal successor dispatch: %+v, result=%+v, %v", got.Claim, got.Result, err)
+			}
+			if replay, err := dispatchSuccessor(retryRecord.Digest, nextApproval, readyProof, cas, ""); err != nil || replay.Claim != got.Claim || replay.Result != nil {
+				t.Fatalf("successor replay was not inspection-only: %+v, %v", replay, err)
+			}
+			if head, err := ledger.ReadResource(ctx, scope); err != nil || head.LastVerified != restored || head.Pending != retryRecord.Digest {
+				t.Fatalf("successor writer advanced the settled version: %+v, %v", head, err)
+			}
+			compensated := productioncontrol.Version{Generation: retry.Intent.Generation + 1, Digest: retry.Intent.RollbackDigest}
+			settleSuccessor(retry.Intent, got.Claim, productioncontrol.ExecutionResult{Outcome: productioncontrol.Restored, Verified: compensated,
+				EvidenceDigest: digest([]byte("fixture live compensation verified"))})
+			live, err := apps.Get(ctx, id.Name, metav1.GetOptions{})
+			if err != nil || live.Generation != cas.Generation+2 || live.Spec.Template.Spec.Containers[0].Image != proposed.Current.Target.ImageRef {
+				t.Fatalf("compensation did not restore the exact live image: %v", err)
+			}
+			postCompensation, err := LoadVerifiedRegistryRehomeBaseline(ctx, readerLedger, scope, observer, bundle, bundleReport.BundleDigest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			newCAS := got.Result.Final
+			finalBundle, err := postCompensation.PrepareSuccessor(ctx, &fixtureRehomeSuccessorReads{client: admin, cas: newCAS},
+				registry, fixture.Plan, fixture.Artifact, fixture.Forward)
+			if err != nil {
+				t.Fatal(err)
+			}
+			final, err := postCompensation.DraftSuccessor(ctx, readerLedger, "fixture-after-live-compensation", finalBundle.Files)
+			if err != nil {
+				t.Fatal(err)
+			}
+			finalRecord, err := ledger.RecordIntent(ctx, "fixture-owner", final.Intent, final.Payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			finalApproval := approve(final)
+			finalBinding, err := postCompensation.ReviewRegistryRehomeSuccessorBoundary(ctx, readerLedger, enrolled, finalRecord.Digest, finalApproval)
+			if err != nil {
+				t.Fatal(err)
+			}
+			readyProof.PolicyScopeDigest, readyProof.ReleaseBindingDigest = finalBinding.PolicyScopeDigest, finalBinding.ReleaseBindingDigest
+			finalDispatch, err := dispatchSuccessor(finalRecord.Digest, finalApproval, readyProof, newCAS, "")
+			if err != nil || finalDispatch.Result == nil || finalDispatch.Result.Status != "verified" || finalDispatch.Result.ForwardApplyCount != 1 {
+				t.Fatalf("successor dispatch after live compensation: %+v, %v", finalDispatch.Result, err)
+			}
+			current, err := apps.Get(ctx, id.Name, metav1.GetOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// A controller write between the final read and the provider
+			// request must make the stale successor CAS harmless.
+			err = patchRegistryRehomeSuccessor(ctx, native.AppsV1().RESTClient(), current, id,
+				finalBundle.Prepared.Forward, finalBundle.Forward, finalBundle.Prepared.LKG, finalBundle.LKG, finalBundle.Release,
+				func(ctx context.Context) error {
+					update := current.DeepCopy()
+					update.Status.ObservedGeneration = current.Generation
+					_, err := controller.AppsV1().Deployments(id.Namespace).UpdateStatus(ctx, update, metav1.UpdateOptions{})
+					return err
+				})
+			if !errors.Is(err, declarativerelease.ErrWriteRejected) {
+				t.Fatalf("stale rollback CAS accepted by Kubernetes: %v", err)
+			}
+			afterCAS, err := apps.Get(ctx, id.Name, metav1.GetOptions{})
+			if err != nil || afterCAS.Generation != current.Generation ||
+				afterCAS.Spec.Template.Spec.Containers[0].Image != finalBundle.Prepared.Forward.ImageRef {
+				t.Fatalf("stale CAS changed the serving candidate: %v", err)
+			}
+			next := productioncontrol.Version{Generation: final.Intent.Generation + 1, Digest: final.Intent.TargetDigest}
+			settleSuccessor(final.Intent, finalDispatch.Claim, productioncontrol.ExecutionResult{Outcome: productioncontrol.Applied, Verified: next,
 				EvidenceDigest: digest([]byte("fixture verified retry"))})
 			checkRollback(next)
 			if _, err := LoadVerifiedRegistryRehomeBaseline(ctx, readerLedger, scope, observer, bundle, bundleReport.BundleDigest); err == nil {

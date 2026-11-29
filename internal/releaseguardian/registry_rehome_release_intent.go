@@ -153,32 +153,12 @@ func ReadRegistryRehomeSuccessorRollback(ctx context.Context, journal *productio
 func (v VerifiedRegistryRehomeBaseline) readSuccessorRollback(ctx context.Context, journal *productioncontrol.Journal, intentDigest string,
 	registry *IndependentRegistry) (RegistryRehomeSuccessorRollback, error) {
 	var none RegistryRehomeSuccessorRollback
-	if journal == nil || !digestPattern.MatchString(intentDigest) {
-		return none, errors.New("successor rollback requires a recorded release intent")
-	}
-	intent, raw, err := journal.ReadIntent(ctx, intentDigest)
+	intent, _, bundle, err := v.readSuccessor(ctx, journal, intentDigest)
 	if err != nil {
 		return none, err
 	}
 	scope := v.Baseline.Scope
-	version := productioncontrol.Version{Generation: intent.Generation, Digest: intent.CurrentDigest}
-	anchor := v.rollbackAnchor(version)
-	actualDigest, err := intent.Digest()
-	if err != nil || intentDigest != actualDigest || intent.VerifyPayload(raw) != nil || intent.Operation != productioncontrol.ComponentRelease ||
-		intent.ClusterID != scope.ClusterID || intent.ResourceID != scope.ResourceID || !v.matchesBaseline(version) ||
-		intent.RollbackDigest != version.Digest {
-		return none, errors.New("recorded release does not use the applied registry rehome baseline")
-	}
-	submitted, bundle, err := decodeRegistryRehomeReleaseIntent(productioncontrol.Submission{Intent: intent, Payload: raw})
-	if err != nil {
-		return none, err
-	}
-	if submitted.Rollback != anchor || submitted.Record.Key() != v.Baseline.Key {
-		return none, errors.New("recorded release does not bind the exact verified rollback")
-	}
-	if _, err := shadowRegistryRehomeSuccessor(v.verified, v.Baseline, bundle); err != nil {
-		return none, err
-	}
+	anchor := v.rollbackAnchor(productioncontrol.Version{Generation: intent.Generation, Digest: intent.CurrentDigest})
 	check := func() error {
 		claim, result, err := journal.ReadExecution(ctx, scope, intentDigest)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -220,4 +200,37 @@ func (v VerifiedRegistryRehomeBaseline) readSuccessorRollback(ctx context.Contex
 	}
 	return RegistryRehomeSuccessorRollback{Anchor: anchor, LastVerifiedVersion: v.state.LastVerified, Target: v.Baseline.Current.Target, Artifact: image,
 		Manifest: append([]byte(nil), bundle.LKG...)}, nil
+}
+
+func (v VerifiedRegistryRehomeBaseline) readSuccessor(ctx context.Context, journal *productioncontrol.Journal, intentDigest string) (productioncontrol.Intent, []byte, ExecutionBundle, error) {
+	fail := func(err error) (productioncontrol.Intent, []byte, ExecutionBundle, error) {
+		return productioncontrol.Intent{}, nil, ExecutionBundle{}, err
+	}
+	if journal == nil || !digestPattern.MatchString(intentDigest) {
+		return fail(errors.New("successor requires a recorded release intent"))
+	}
+	intent, raw, err := journal.ReadIntent(ctx, intentDigest)
+	if err != nil {
+		return fail(err)
+	}
+	scope := v.Baseline.Scope
+	version := productioncontrol.Version{Generation: intent.Generation, Digest: intent.CurrentDigest}
+	anchor := v.rollbackAnchor(version)
+	actualDigest, err := intent.Digest()
+	if err != nil || intentDigest != actualDigest || intent.VerifyPayload(raw) != nil || intent.Operation != productioncontrol.ComponentRelease ||
+		intent.ClusterID != scope.ClusterID || intent.ResourceID != scope.ResourceID || !v.matchesBaseline(version) ||
+		intent.RollbackDigest != version.Digest {
+		return fail(errors.New("recorded release does not use the applied registry rehome baseline"))
+	}
+	submitted, bundle, err := decodeRegistryRehomeReleaseIntent(productioncontrol.Submission{Intent: intent, Payload: raw})
+	if err != nil {
+		return fail(err)
+	}
+	if submitted.Rollback != anchor || submitted.Record.Key() != v.Baseline.Key {
+		return fail(errors.New("recorded release does not bind the exact verified rollback"))
+	}
+	if _, err := shadowRegistryRehomeSuccessor(v.verified, v.Baseline, bundle); err != nil {
+		return fail(err)
+	}
+	return intent, raw, bundle, nil
 }

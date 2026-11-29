@@ -17,8 +17,9 @@ import (
 type KubeCutoverPhase string
 
 const (
-	KubeCutoverFrozen KubeCutoverPhase = "frozen"
-	KubeCutoverNative KubeCutoverPhase = "native"
+	KubeCutoverFrozen  KubeCutoverPhase = "frozen"
+	KubeCutoverNative  KubeCutoverPhase = "native"
+	KubeCutoverJournal KubeCutoverPhase = "journal"
 )
 
 // KubeDeploymentCutover describes a single existing Deployment with no
@@ -110,9 +111,11 @@ func deploymentCutoverPolicies(config KubeDeploymentCutover, rehome *registryReh
 						joinCEL(" || ", "!variables.oldMarked", "(variables.oldValid && variables.newFence > variables.oldFence)")),
 					joinCEL(" && ", username(config.Guardian), "request.operation == 'UPDATE'", "variables.oldValid",
 						"variables.newFence == variables.oldFence", "variables.newIntent == variables.oldIntent"))))
+		leasePermit = joinCEL(" && ", mutating, username(config.Guardian))
+	}
+	if config.Phase == KubeCutoverNative || config.Phase == KubeCutoverJournal {
 		workloadPermit = joinCEL(" || ", workloadPermit,
 			joinCEL(" && ", "(!has(request.subResource) || request.subResource == '')", "request.operation == 'UPDATE'", username(config.Guardian)))
-		leasePermit = joinCEL(" && ", mutating, username(config.Guardian))
 	}
 	if rehome != nil {
 		// Only the dedicated bundle includes this exception. The exact
@@ -136,7 +139,7 @@ func (config KubeDeploymentCutover) validate() error {
 	if config.Key.Validate() != nil || !componentPattern.MatchString(config.MonitorComponent) ||
 		len(validation.IsDNS1123Label(config.Namespace)) != 0 || len(validation.IsDNS1123Subdomain(config.Deployment)) != 0 ||
 		len(validation.IsDNS1123Subdomain(config.ComponentLease)) != 0 ||
-		(config.Phase != KubeCutoverFrozen && config.Phase != KubeCutoverNative) ||
+		(config.Phase != KubeCutoverFrozen && config.Phase != KubeCutoverNative && config.Phase != KubeCutoverJournal) ||
 		len(validation.IsDNS1123Subdomain(executionSnapshotName(config.Key, 9223372036854775807))) != 0 ||
 		len(validation.IsDNS1123Subdomain(monitorRecordNameFromDigest(config.MonitorComponent, "sha256:"+strings.Repeat("0", 64)))) != 0 {
 		return errors.New("invalid Kubernetes Deployment cutover scope or phase")

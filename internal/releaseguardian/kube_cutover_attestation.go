@@ -87,6 +87,14 @@ type signedDeploymentCutoverEvidence struct {
 }
 
 func NewSignedDeploymentCutoverEvidence(raw []byte, observer ed25519.PublicKey) (DeploymentCutoverEvidence, error) {
+	proof, err := readSignedDeploymentCutoverEvidence(raw, observer)
+	if err != nil {
+		return nil, err
+	}
+	return proof, nil
+}
+
+func readSignedDeploymentCutoverEvidence(raw []byte, observer ed25519.PublicKey) (*signedDeploymentCutoverEvidence, error) {
 	var a DeploymentCutoverAttestation
 	raw = bytes.TrimSpace(raw)
 	if len(observer) != ed25519.PublicKeySize || len(raw) == 0 || len(raw) > MaxCutoverAttestationBytes ||
@@ -109,8 +117,15 @@ func (v *signedDeploymentCutoverEvidence) VerifyDeploymentCutoverEvidence(ctx co
 		return err
 	}
 	policy, boundary, err := DeploymentCutoverDigests(config, b)
+	if err != nil {
+		return err
+	}
+	return v.verifyDigests(policy, boundary)
+}
+
+func (v *signedDeploymentCutoverEvidence) verifyDigests(policy, boundary string) error {
 	a := v.attestation
-	if err != nil || a.PolicyScopeDigest != policy || a.ReleaseBindingDigest != boundary {
+	if a.PolicyScopeDigest != policy || a.ReleaseBindingDigest != boundary {
 		return errors.New("native cutover evidence does not cover the exact provider and release boundary")
 	}
 	at := v.now().Unix()

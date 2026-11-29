@@ -32,7 +32,7 @@ type kubeDeploymentAdmission struct {
 }
 
 func DeploymentCutoverScope(config KubeDeploymentCutover, clusterID string) (productioncontrol.Scope, error) {
-	if config.Phase != KubeCutoverNative || config.validate() != nil || !componentPattern.MatchString(clusterID) {
+	if (config.Phase != KubeCutoverNative && config.Phase != KubeCutoverJournal) || config.validate() != nil || !componentPattern.MatchString(clusterID) {
 		return productioncontrol.Scope{}, errors.New("invalid native Deployment enrollment")
 	}
 	workload := declarativerelease.ResourceIdentity{APIVersion: "apps/v1", Kind: "Deployment", Namespace: config.Namespace, Name: config.Deployment}
