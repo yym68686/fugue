@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/api/internal/edgeidentity"
 	"fugue/internal/appimages"
 	"fugue/internal/httpx"
 	"fugue/internal/imagecachegraph"
@@ -263,15 +264,15 @@ func (s *Server) nodeUpdaterEdgeCredential(r *http.Request, updater model.NodeUp
 	if edgeGroupID == "" || edgeGroupID == defaultEdgeGroupID {
 		if node, _, err := s.store.GetEdgeNode(edgeID); err == nil {
 			edgeGroupID = strings.TrimSpace(node.EdgeGroupID)
-			s.recordNodeUpdaterEdgeIdentityLookup(nodeUpdaterEdgeIdentityMatched)
+			s.edgeIdentity.RecordNodeLookup(edgeidentity.LookupMatched)
 			if edgeGroupID != "" {
 				warnings = append(warnings, "edge credential reused explicit edge group from identity")
 			}
 		} else if errors.Is(err, store.ErrNotFound) {
-			s.recordNodeUpdaterEdgeIdentityLookup(nodeUpdaterEdgeIdentityMissing)
+			s.edgeIdentity.RecordNodeLookup(edgeidentity.LookupMissing)
 			warnings = append(warnings, "edge credential identity not found")
 		} else {
-			s.recordNodeUpdaterEdgeIdentityLookup(nodeUpdaterEdgeIdentityError)
+			s.edgeIdentity.RecordNodeLookup(edgeidentity.LookupError)
 			warnings = append(warnings, "edge credential inventory lookup failed")
 		}
 	}

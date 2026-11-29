@@ -1,11 +1,13 @@
 package store
 
 import (
+	"context"
 	"sort"
 	"strings"
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/edgecredentials"
 )
 
 func (s *Store) ListEdgeNodes(edgeGroupID string) ([]model.EdgeNode, []model.EdgeGroup, error) {
@@ -39,12 +41,15 @@ func (s *Store) CreateEdgeNodeToken(node model.EdgeNode) (model.EdgeNode, string
 	return s.pgCreateEdgeNodeToken(node)
 }
 
-func (s *Store) AuthenticateEdgeNode(secret string) (model.EdgeNode, error) {
+func (s *Store) LookupEdgeNodeCredential(secret string) (edgeID, groupID string, found bool, err error) {
 	secret = strings.TrimSpace(secret)
 	if secret == "" {
-		return model.EdgeNode{}, ErrInvalidInput
+		return "", "", false, nil
 	}
-	return s.pgAuthenticateEdgeNode(secret)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	edgeID, groupID, found, err = edgecredentials.Lookup(ctx, s.db, secret)
+	return edgeID, groupID, found, mapDBErr(err)
 }
 
 // RecordEdgeRouteSync records freshness only after route-bundle validation.
