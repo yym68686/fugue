@@ -1,0 +1,5 @@
+{
+  "schema": "fugue.database-import-worker-recovery/v1",
+  "handoffRun": "46291170902",
+  "predecessorRun": "46262926144"
+}

@@ -494,3 +494,11 @@ that both API Pods were replaced while the same worker continued polling under
 the same ownership. Rolling back the API brings back an executor whose shared
 login is fenced at the database. The API still needs the PostgreSQL client
 package for backup operations that use `pg_dump`.
+
+The worker replacement verification pauses new claims for a bounded window
+using the existing database writer lock. API submissions remain durable and
+running attempts can complete or renew during the pause. The release checks
+that there are no running attempts and that the pause remains valid before
+replacing the worker. The exact replacement must poll under the same owner,
+and its recorded rollback must be the exact previous worker. The release
+clears its own pause after verification. An abandoned pause expires.

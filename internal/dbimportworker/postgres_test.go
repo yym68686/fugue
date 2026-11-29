@@ -263,6 +263,32 @@ SELECT EXISTS(SELECT FROM public.fugue_meta)
 	}
 	checkWorker(claimSQL, "fresh:sql:false", "fresh", "lease-1")
 	checkWorker(claimSQL, "", "fresh", "second-lease")
+	drain, err := os.ReadFile("app_database_import_rollout_drain.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(string(drain))
+	mustExec(`INSERT INTO fugue_app_db_import_fence.rollout_drain_v1
+VALUES (true, '123:1', clock_timestamp() + interval '5 minutes')`)
+	mustExec(string(drain))
+	if _, err := adapter.Claim(ctx, "ready", "paused-lease"); !errors.Is(err, appdbimport.ErrUnclaimable) {
+		t.Fatalf("claim during rollout drain: %v", err)
+	}
+	var readyStatus string
+	var orphan bool
+	if err := db.QueryRowContext(ctx, `SELECT status, EXISTS (SELECT FROM public.fugue_meta WHERE key='app-database-import/v1/attempt/ready')
+FROM public.fugue_app_database_import_jobs WHERE id='ready'`).Scan(&readyStatus, &orphan); err != nil || readyStatus != "pending" || orphan {
+		t.Fatalf("rejected claim left execution state behind: %q %v %v", readyStatus, orphan, err)
+	}
+	checkWorker(touchSQL, "true", "fresh", "lease-1", false)
+	checkWorker(pendingSQL, "ready")
+	if err := runAs("fixture_old_api", "INSERT INTO public.fugue_app_database_import_jobs(id,status,tenant_id,app_id,source_upload_id) VALUES ('ready-after-drain','pending','tenant','another-app','upload')"); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(`UPDATE fugue_app_db_import_fence.rollout_drain_v1 SET expires_at=clock_timestamp()-interval '1 second'`)
+	checkWorker(claimSQL, "ready-after-drain:sql:false", "ready-after-drain", "resumed-lease")
+	checkWorker(completeSQL, "true", "ready-after-drain", "resumed-lease", "failed", "", "fixture completed before applying SQL")
+	mustExec(`DELETE FROM public.fugue_app_database_import_jobs WHERE id='ready-after-drain'`)
 	for _, query := range []string{
 		"UPDATE public.fugue_app_database_import_jobs SET status='running' WHERE id='fresh'",
 		"UPDATE public.fugue_app_database_import_jobs SET result_message='legacy log' WHERE id='old'",
