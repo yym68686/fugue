@@ -57,7 +57,7 @@ APPLICATION_SOURCE_TEST_CONSUMERS = {
     "./internal/backupusage", "./internal/buildadmission",
     "./internal/imagetracking", "./internal/localpvsafety/inventory", "./internal/oomrightsizing",
     "./internal/releaseretirement", "./internal/resourcesizing", "./internal/store/internal/edgenetwork",
-    "./internal/store/internal/imagecache",
+    "./internal/store/internal/edgequality", "./internal/store/internal/imagecache",
 }
 # A source dependency can sit beneath a large composition-root test package.
 # Keep its domain contract tests as a first-class, name-scoped edge rather than

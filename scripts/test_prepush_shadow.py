@@ -269,7 +269,8 @@ class SelectionTest(unittest.TestCase):
         labels = ["./internal/backupusage", "./internal/buildadmission",
                   "./internal/imagetracking", "./internal/localpvsafety/inventory", "./internal/oomrightsizing",
                   "./internal/releaseretirement", "./internal/resourcesizing",
-                  "./internal/store/internal/edgenetwork", "./internal/store/internal/imagecache"]
+                  "./internal/store/internal/edgenetwork", "./internal/store/internal/edgequality",
+                  "./internal/store/internal/imagecache"]
         audits = [pkg(label.removeprefix("./")) for label in labels]
         options = {"application_source_tests": shadow.APPLICATION_SOURCE_TEST_CONSUMERS}
         for path in ("internal/unrelated", "cmd/unrelated"):
@@ -294,7 +295,8 @@ class SelectionTest(unittest.TestCase):
                 pkg("internal/buildadmission"), pkg("internal/imagetracking"),
                 pkg("internal/localpvsafety/inventory"), pkg("internal/oomrightsizing"),
                 pkg("internal/releaseretirement"), pkg("internal/resourcesizing"),
-                pkg("internal/store/internal/edgenetwork"), pkg("internal/store/internal/imagecache"),
+                pkg("internal/store/internal/edgenetwork"), pkg("internal/store/internal/edgequality"),
+                pkg("internal/store/internal/imagecache"),
                 *repository_consumers(),
             ]),
             patch.object(prepush, "ROOT", ROOT),

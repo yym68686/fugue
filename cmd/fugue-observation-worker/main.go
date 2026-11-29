@@ -38,7 +38,7 @@ func run(ctx context.Context, addr, dsn string, logger *log.Logger) error {
 		return errors.New("observation worker database prerequisites unavailable")
 	}
 	defer closePool()
-	rollups := qualityrollup.NewWorker(storage, logger)
+	rollups := qualityrollup.New(storage.BeginRollupPass, logger)
 	qualityRetention := os.Getenv("FUGUE_OBSERVATION_QUALITY_EVIDENCE_RETENTION") == "enabled"
 	samplePolicyPath := os.Getenv("FUGUE_OBSERVATION_SAMPLE_RETENTION_POLICY_FILE")
 	mux := http.NewServeMux()
