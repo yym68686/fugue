@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from scripts.provision_observation_worker_database import ProvisionError
 from scripts.verify_database_import_standby import (
-    COMPONENT, REPOSITORY, STANDBY_METRICS, component_from_receipt, verify_standby, verify_template,
+    COMPONENT, QUEUE_POLL_METRIC, REPOSITORY, STANDBY_METRICS, component_from_receipt, verify_standby, verify_template,
 )
 
 
@@ -67,7 +67,11 @@ class VerifyImportStandbyTest(unittest.TestCase):
         fixture = Fixture()
         expected = component_from_receipt(RECEIPT, SHA)
         self.assertFalse(verify_standby(fixture, expected)["writerTransferred"])
-        for field, value in (("owner", "worker"), ("fence", True), ("metrics", {"fugue_database_import_worker_owns_execution 1"})):
+        fixture.metrics = STANDBY_METRICS | {f"{QUEUE_POLL_METRIC} 1234"}
+        self.assertFalse(verify_standby(fixture, expected)["writerTransferred"])
+        for field, value in (("owner", "worker"), ("fence", True),
+                             ("metrics", {"fugue_database_import_worker_owns_execution 1"}),
+                             ("metrics", STANDBY_METRICS | {f"{QUEUE_POLL_METRIC} broken"})):
             with self.subTest(field=field), patch.object(fixture, field, value), self.assertRaises(ProvisionError):
                 verify_standby(fixture, expected)
 

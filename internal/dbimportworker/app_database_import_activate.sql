@@ -9,6 +9,8 @@ SET LOCAL search_path = pg_catalog;
 DO $activation$
 DECLARE
     owner text;
+    runtime_role name;
+    catalog_owner name;
     writer_key CONSTANT text := 'app-database-import/v1/writer';
 BEGIN
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = current_user AND rolsuper) THEN
@@ -26,10 +28,26 @@ BEGIN
     END IF;
     -- Old API versions do not take the advisory lock. Stop concurrent queue
     -- writes while checking that no import is running and installing the fence.
-    LOCK TABLE public.fugue_app_database_import_jobs IN SHARE ROW EXCLUSIVE MODE NOWAIT;
-    LOCK TABLE public.fugue_meta IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+    LOCK TABLE public.fugue_app_database_import_jobs IN ACCESS EXCLUSIVE MODE NOWAIT;
+    LOCK TABLE public.fugue_meta IN ACCESS EXCLUSIVE MODE NOWAIT;
     SELECT value INTO owner FROM public.fugue_meta WHERE key = writer_key FOR UPDATE;
+    SELECT pg_get_userbyid(datdba) INTO STRICT runtime_role FROM pg_database WHERE datname = current_database();
+    SELECT current_user INTO catalog_owner;
+    IF NOT EXISTS (SELECT FROM pg_roles r WHERE r.rolname = runtime_role
+                   AND r.rolcanlogin AND NOT (r.rolsuper OR r.rolcreaterole OR r.rolbypassrls)
+                   AND NOT pg_has_role(r.oid, catalog_owner, 'MEMBER')
+                   AND NOT pg_has_role(r.oid, 'fugue_app_db_import_definer', 'MEMBER')) THEN
+        RAISE EXCEPTION 'database import API identity is outside the ownership transition';
+    END IF;
     IF owner = 'worker' THEN
+        IF EXISTS (
+            SELECT FROM pg_class c WHERE c.oid IN ('public.fugue_app_database_import_jobs'::regclass, 'public.fugue_meta'::regclass)
+              AND pg_get_userbyid(c.relowner) <> catalog_owner
+        ) OR has_any_column_privilege(runtime_role, 'public.fugue_app_database_import_jobs', 'UPDATE')
+          OR has_table_privilege(runtime_role, 'public.fugue_app_database_import_jobs', 'DELETE,TRUNCATE,TRIGGER')
+          OR has_table_privilege(runtime_role, 'public.fugue_meta', 'TRUNCATE,TRIGGER') THEN
+            RAISE EXCEPTION 'database import worker owner exists without protected table ownership';
+        END IF;
         IF NOT EXISTS (SELECT FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid
             JOIN pg_roles r ON r.oid = p.proowner
             WHERE t.tgrelid = 'public.fugue_app_database_import_jobs'::regclass
@@ -50,6 +68,12 @@ BEGIN
     END IF;
     IF owner IS NOT NULL AND owner <> 'api' THEN
         RAISE EXCEPTION 'unexpected database import owner';
+    END IF;
+    IF EXISTS (
+        SELECT FROM pg_class c WHERE c.oid IN ('public.fugue_app_database_import_jobs'::regclass, 'public.fugue_meta'::regclass)
+          AND pg_get_userbyid(c.relowner) <> runtime_role
+    ) THEN
+        RAISE EXCEPTION 'database import tables do not share the expected runtime owner';
     END IF;
     IF EXISTS (SELECT FROM public.fugue_app_database_import_jobs WHERE status = 'running') THEN
         RAISE EXCEPTION 'database import queue still has a running attempt';
@@ -129,6 +153,19 @@ BEGIN
     BEFORE INSERT OR UPDATE OR DELETE ON public.fugue_meta
     FOR EACH ROW EXECUTE FUNCTION fugue_app_db_import_fence.guard_metadata_v1();
     ALTER TABLE public.fugue_meta ENABLE ALWAYS TRIGGER fugue_app_db_import_meta_v1;
+
+    -- Protect both fences from the old runtime login. Keep enqueue/read on
+    -- the queue and unrelated key operations on the shared metadata table.
+    EXECUTE format('ALTER TABLE public.fugue_app_database_import_jobs OWNER TO %I', catalog_owner);
+    EXECUTE format('ALTER TABLE public.fugue_meta OWNER TO %I', catalog_owner);
+    EXECUTE format('REVOKE ALL ON public.fugue_app_database_import_jobs, public.fugue_meta FROM %I', runtime_role);
+    EXECUTE format('GRANT SELECT, INSERT ON public.fugue_app_database_import_jobs TO %I', runtime_role);
+    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.fugue_meta TO %I', runtime_role);
+    IF has_any_column_privilege(runtime_role, 'public.fugue_app_database_import_jobs', 'UPDATE')
+       OR has_table_privilege(runtime_role, 'public.fugue_app_database_import_jobs', 'DELETE,TRUNCATE,TRIGGER')
+       OR has_table_privilege(runtime_role, 'public.fugue_meta', 'TRUNCATE,TRIGGER') THEN
+        RAISE EXCEPTION 'database import API identity retains forbidden write privileges';
+    END IF;
 END
 $activation$;
 COMMIT;

@@ -96,7 +96,9 @@ func TestPostgresSchemaReplayWithSeparateImportQueueOwner(t *testing.T) {
 
 	exec(`RESET ROLE;
 ALTER TABLE fugue_app_database_import_jobs OWNER TO ` + ddlRole + `;
+ALTER TABLE fugue_meta OWNER TO ` + ddlRole + `;
 GRANT SELECT, INSERT ON fugue_app_database_import_jobs TO ` + runtimeRole + `;
+GRANT SELECT, INSERT, UPDATE, DELETE ON fugue_meta TO ` + runtimeRole + `;
 SET LOCAL ROLE ` + runtimeRole)
 	if err := s.upsertMetaTx(ctx, tx, postgresSchemaFingerprintMetaKey, "prior-schema"); err != nil {
 		t.Fatal(err)

@@ -4908,7 +4908,7 @@ jobs:
           set -euo pipefail
           release=deploy/releases/database-import-worker
           python3 -B -m scripts.verify_database_import_standby "$release/database.json" \
-            "$RUNNER_TEMP/fugue-component-artifact/fugue-database-import-worker-artifact-receipt.json" "$GITHUB_SHA" \
+            "$RUNNER_TEMP/fugue-component-artifact/fugue-database-import-worker-artifact-receipt.json" "$GITHUB_SHA" --require-queue-poll \
             > "$RUNNER_TEMP/fugue-database-import-worker-standby.json"
       - name: Retain the read-only standby evidence
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
