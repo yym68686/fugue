@@ -8,6 +8,7 @@ import (
 	"fugue/internal/edgetopology"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
+	"fugue/internal/nodeplacement"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/store"
 )
@@ -361,7 +362,7 @@ func buildMachineNodeMergePatch(node kubeNode, machine model.Machine, runtimeObj
 
 func buildMachineNodeLabelsPatch(node kubeNode, machine model.Machine, runtimeObj *model.Runtime) (map[string]any, bool) {
 	current := node.Metadata.Labels
-	desired := machineJoinLabelMap(machine)
+	desired := nodeplacement.MachineLabels(machine)
 	if runtimeObj == nil && machine.Policy.AllowSharedPool {
 		desired[runtimepkg.SharedPoolLabelKey] = runtimepkg.SharedPoolLabelValue
 	}
@@ -383,7 +384,7 @@ func buildMachineNodeLabelsPatch(node kubeNode, machine model.Machine, runtimeOb
 		runtimepkg.NodeSchedulableLabelKey,
 		runtimepkg.NodeHealthLabelKey,
 	}
-	for _, key := range machineMetadataNodeLabelKeys() {
+	for _, key := range nodeplacement.MetadataLabelKeys() {
 		if _, ok := desired[key]; ok {
 			keys = append(keys, key)
 		}
@@ -461,21 +462,8 @@ func buildMachineNodeTaints(current []kubeNodeTaint, healthy bool, machine model
 	return next, !kubeNodeTaintSlicesEqual(normalizedCurrent, next)
 }
 
-func machineDedicatedTaintValue(policy model.MachinePolicy) (string, bool) {
-	switch model.MachinePolicyDedicatedMode(policy) {
-	case model.MachineDedicatedModeEdge:
-		return runtimepkg.DedicatedEdgeValue, true
-	case model.MachineDedicatedModeDNS:
-		return runtimepkg.DedicatedDNSValue, true
-	case model.MachineDedicatedModeInternal:
-		return runtimepkg.DedicatedInternalValue, true
-	default:
-		return "", false
-	}
-}
-
 func desiredMachineDedicatedTaint(policy model.MachinePolicy) (kubeNodeTaint, bool) {
-	value, ok := machineDedicatedTaintValue(policy)
+	value, ok := nodeplacement.DedicatedTaintValue(policy)
 	if !ok {
 		return kubeNodeTaint{}, false
 	}

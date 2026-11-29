@@ -10,22 +10,22 @@ import (
 	"testing"
 	"time"
 
-	"fugue/internal/store"
+	"fugue/internal/observationstorage"
 )
 
 const sampleRetentionFixturePolicy = `{"version":1,"enabled":true,"interval_seconds":30,"batch_rows":500,
 "heartbeat_days":7,"heartbeat_rows_per_chain":10000,"probe_days":7,"probe_rows_per_table":1000000}`
 
 type sampleRetentionFixture struct {
-	progress []store.ObservationSampleRetentionProgress
+	progress []observationstorage.ObservationSampleRetentionProgress
 	err      error
 }
 
-func (f sampleRetentionFixture) RunObservationSampleRetentionPass(context.Context, string, store.ObservationRetentionPolicy) (store.ObservationSampleRetentionPass, error) {
+func (f sampleRetentionFixture) RunObservationSampleRetentionPass(context.Context, string, observationstorage.ObservationRetentionPolicy) (observationstorage.ObservationSampleRetentionPass, error) {
 	panic("a health or metrics read must not run deletion")
 }
 
-func (f sampleRetentionFixture) ReadObservationSampleRetentionProgress(context.Context) ([]store.ObservationSampleRetentionProgress, error) {
+func (f sampleRetentionFixture) ReadObservationSampleRetentionProgress(context.Context) ([]observationstorage.ObservationSampleRetentionProgress, error) {
 	return f.progress, f.err
 }
 
@@ -34,7 +34,7 @@ func TestSampleRetentionMetricsAndReadinessAreReadOnly(t *testing.T) {
 	if err := os.WriteFile(path, []byte(sampleRetentionFixturePolicy), 0600); err != nil {
 		t.Fatal(err)
 	}
-	storage := sampleRetentionFixture{progress: []store.ObservationSampleRetentionProgress{
+	storage := sampleRetentionFixture{progress: []observationstorage.ObservationSampleRetentionProgress{
 		{Target: "network", Owner: "worker", CompletedAt: time.Unix(1700000000, 0), CompletedPasses: 2, TotalDeleted: 501},
 		{Target: "performance", Owner: "worker", CompletedPasses: 0},
 	}}
@@ -67,7 +67,7 @@ func TestSampleRetentionMetricsAndReadinessAreReadOnly(t *testing.T) {
 }
 
 func TestSampleRetentionRetryDrainsWithoutBusyLooping(t *testing.T) {
-	policy, err := store.ParseObservationRetentionPolicy([]byte(sampleRetentionFixturePolicy))
+	policy, err := observationstorage.ParseObservationRetentionPolicy([]byte(sampleRetentionFixturePolicy))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestSampleRetentionRetryDrainsWithoutBusyLooping(t *testing.T) {
 		{"standby", 0, nil, 30 * time.Second},
 		{"busy", 0, errors.New("database failed"), 30 * time.Second},
 	} {
-		got := sampleRetentionRetryDelay(policy, store.ObservationSampleRetentionPass{State: tc.state, Deleted: tc.count}, tc.err)
+		got := sampleRetentionRetryDelay(policy, observationstorage.ObservationSampleRetentionPass{State: tc.state, Deleted: tc.count}, tc.err)
 		if got != tc.want {
 			t.Fatalf("state=%q rows=%d err=%v: %v, want %v", tc.state, tc.count, tc.err, got, tc.want)
 		}
@@ -91,8 +91,8 @@ func TestSampleRetentionRetryDrainsWithoutBusyLooping(t *testing.T) {
 }
 
 func TestSampleRetentionStandbyChecksOwnershipDuringLongIntervals(t *testing.T) {
-	policy := store.ObservationRetentionPolicy{IntervalSeconds: 3600}
-	next := sampleRetentionRetryDelay(policy, store.ObservationSampleRetentionPass{State: "standby"}, nil)
+	policy := observationstorage.ObservationRetentionPolicy{IntervalSeconds: 3600}
+	next := sampleRetentionRetryDelay(policy, observationstorage.ObservationSampleRetentionPass{State: "standby"}, nil)
 	if next != 30*time.Second {
 		t.Fatalf("standby would wait %v to observe the writer handoff", next)
 	}

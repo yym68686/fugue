@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"crypto/ed25519"
-	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
@@ -12,11 +11,11 @@ import (
 	"errors"
 	"os"
 	"regexp"
-	"strings"
 	"time"
 
 	"fugue/internal/bundleauth"
 	"fugue/internal/inputarchive"
+	"fugue/internal/store/internal/artifacttrust"
 )
 
 const taskPreparationTicketMaxBytes = 512 << 10
@@ -73,22 +72,6 @@ type NodeTaskInputPreparationPlan struct {
 
 // A domain-separated Ed25519 seed exposes only a public verification key to
 // workers. It is not the bundle HMAC key and cannot sign platform artifacts.
-func taskPreparationSigningKey(keys bundleauth.Keyring) (ed25519.PrivateKey, error) {
-	return inputPreparationSigningKey(keys, "fugue.task-input-preparation.ed25519.v1")
-}
-
-func inputPreparationSigningKey(keys bundleauth.Keyring, domain string) (ed25519.PrivateKey, error) {
-	if keys.PrimaryKey == "" || keys.PrimaryKeyID == "" {
-		return nil, ErrConflict
-	}
-	if _, revoked := keys.RevokedKeyIDs[strings.ToLower(keys.PrimaryKeyID)]; revoked {
-		return nil, ErrConflict
-	}
-	h := hmac.New(sha256.New, []byte(keys.PrimaryKey))
-	_, _ = h.Write([]byte(domain + "\x00" + keys.PrimaryKeyID))
-	return ed25519.NewKeyFromSeed(h.Sum(nil)), nil
-}
-
 func taskPreparationTicketPayload(t NodeTaskInputPreparationTicket) ([]byte, error) {
 	t.Signature = ""
 	return json.Marshal(t)
@@ -138,30 +121,28 @@ func (s *Store) planNodeTaskInputPreparation(ctx context.Context, c NodeTaskInpu
 			t.Tuples = append(t.Tuples, taskPreparationTuple{v.table, v.key, v.xmin, v.ctid, v.relation, v.filenode})
 		}
 	}
-	s.platformArtifactKeyringMu.RLock()
-	defer s.platformArtifactKeyringMu.RUnlock()
-	if s.platformArtifactKeyringRevision != p.keyringRevision || !time.Now().Before(p.expires) {
-		return plan, ErrConflict
-	}
-	private, err := taskPreparationSigningKey(s.platformArtifactKeyring)
-	if err != nil {
-		return plan, err
-	}
-	key := base64.StdEncoding.EncodeToString(private.Public().(ed25519.PublicKey))
-	raw, err := taskPreparationTicketPayload(t)
-	if err != nil || len(raw) > taskPreparationTicketMaxBytes-128 {
-		return plan, ErrConflict
-	}
-	t.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(private, raw))
-	if err := t.Validate(key, time.Now()); err != nil {
-		return plan, err
-	}
-	// Recheck every physical witness including the task owner/status row.
-	// No pin or work is created by issuing a plan.
-	if err := checkTaskPreparationTicket(ctx, s.db, t, false, nil); err != nil {
-		return plan, err
-	}
-	return NodeTaskInputPreparationPlan{Ticket: t, VerificationKey: key}, nil
+	err = s.platformArtifactTrust.WithCurrent(p.keyringRevision, p.expires, func(signing artifacttrust.Snapshot) error {
+		raw, err := taskPreparationTicketPayload(t)
+		if err != nil || len(raw) > taskPreparationTicketMaxBytes-128 {
+			return ErrConflict
+		}
+		key, signature, err := signing.SignPreparation(artifacttrust.TaskPreparation, raw)
+		if err != nil {
+			return err
+		}
+		t.Signature = signature
+		if err := t.Validate(key, time.Now()); err != nil {
+			return err
+		}
+		// Recheck every physical witness including the task owner/status row.
+		// No pin or work is created by issuing a plan.
+		if err := checkTaskPreparationTicket(ctx, s.db, t, false, nil); err != nil {
+			return err
+		}
+		plan = NodeTaskInputPreparationPlan{Ticket: t, VerificationKey: key}
+		return nil
+	})
+	return plan, err
 }
 
 func (t NodeTaskInputPreparationTicket) Validate(verificationKey string, now time.Time) error {
@@ -267,11 +248,9 @@ func RunNodeTaskInputPreparationConfirmation(ctx context.Context, databaseURL st
 
 func (s *Store) confirmNodeTaskInputPreparation(ctx context.Context, t NodeTaskInputPreparationTicket) (NodeTaskInputPreparationReport, error) {
 	report := NodeTaskInputPreparationReport{Action: "task-input-confirm", TaskID: t.Contract.TaskID, PlanSHA256: t.Contract.ExpectedPlanSHA256, Pins: []CompilerInputLocalPinReport{}}
-	s.platformArtifactKeyringMu.RLock()
-	private, err := taskPreparationSigningKey(s.platformArtifactKeyring)
-	keyringRevision := s.platformArtifactKeyringRevision
-	s.platformArtifactKeyringMu.RUnlock()
-	if err != nil || t.Validate(base64.StdEncoding.EncodeToString(private.Public().(ed25519.PublicKey)), time.Now()) != nil {
+	signing := s.platformArtifactTrust.Snapshot()
+	key, err := signing.PreparationVerificationKey(artifacttrust.TaskPreparation)
+	if err != nil || t.Validate(key, time.Now()) != nil {
 		return report, ErrConflict
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
@@ -279,7 +258,7 @@ func (s *Store) confirmNodeTaskInputPreparation(ctx context.Context, t NodeTaskI
 	ctx, cancelExpiry := context.WithDeadline(ctx, t.ExpiresAt)
 	defer cancelExpiry()
 	p, pins, err := s.prepareNodeTaskInputAdmission(ctx, t.Contract.TaskID)
-	if err != nil || p.keyringRevision != keyringRevision || p.sourceEpoch != t.Epoch || taskPreparationClosureHash(p) != t.ClosureSHA256 || len(p.inputs) != len(t.Inputs) {
+	if err != nil || p.keyringRevision != signing.Revision || p.sourceEpoch != t.Epoch || taskPreparationClosureHash(p) != t.ClosureSHA256 || len(p.inputs) != len(t.Inputs) {
 		return report, errors.Join(err, ErrConflict)
 	}
 	for i, m := range t.Inputs {

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/qualityrollup/contract"
 	"fugue/internal/qualityrollup/rolluptest"
 	"fugue/internal/store"
 )
@@ -87,14 +88,14 @@ func TestRebuildEdgeQualityRollupsPersistsAndUsesWatermarks(t *testing.T) {
 	}}, time.Time{}); err != nil {
 		t.Fatalf("record initial sample: %v", err)
 	}
-	builder := New(stateStore, nil)
-	firstCount, err := builder.rebuild(context.Background(), now)
-	if err != nil || firstCount == 0 {
+	builder := fixtureBuilder(stateStore, store.EdgeQualityRollupAPIWriter)
+	firstCount, ran, err := builder.runOwnedPass(context.Background(), now)
+	if err != nil || !ran || firstCount == 0 {
 		t.Fatalf("first rebuild count=%d err=%v", firstCount, err)
 	}
 	restarted := rolluptest.Store(t, fixture)
-	secondCount, err := New(restarted, nil).rebuild(context.Background(), now)
-	if err != nil || secondCount != 0 {
+	secondCount, ran, err := fixtureBuilder(restarted, store.EdgeQualityRollupAPIWriter).runOwnedPass(context.Background(), now)
+	if err != nil || !ran || secondCount != 0 {
 		t.Fatalf("unchanged closed windows must not rebuild: count=%d err=%v", secondCount, err)
 	}
 
@@ -110,8 +111,8 @@ func TestRebuildEdgeQualityRollupsPersistsAndUsesWatermarks(t *testing.T) {
 	}}, time.Time{}); err != nil {
 		t.Fatalf("record next-window sample: %v", err)
 	}
-	thirdCount, err := builder.rebuild(context.Background(), nextNow)
-	if err != nil || thirdCount == 0 {
+	thirdCount, ran, err := builder.runOwnedPass(context.Background(), nextNow)
+	if err != nil || !ran || thirdCount == 0 {
 		t.Fatalf("newly closed 5m window was not built: count=%d err=%v", thirdCount, err)
 	}
 	rollups, err := stateStore.ListEdgeQualityRollups("service.example.test", "5m", now.Add(-10*time.Minute))
@@ -206,8 +207,8 @@ func buildChunkedEdgeQualityRollupsFromStore(b *testing.B, stateStore *store.Sto
 func buildChunkedCurrentEdgeQualityRollups(samples []model.EdgePerformanceSample, now time.Time, chunkSize int) []model.EdgeQualityRollup {
 	plans, _, _, _, _ := planEdgeQualityRollupWindows(now, nil)
 	builder := newEdgeQualityRollupBuildState(plans)
-	weights := map[store.EdgeQualityPercentileValueKey]int{}
-	batch := map[store.EdgeQualityPercentileValueKey]int{}
+	weights := map[contract.EdgeQualityPercentileValueKey]int{}
+	batch := map[contract.EdgeQualityPercentileValueKey]int{}
 	for start := 0; start < len(samples); start += chunkSize {
 		end := min(start+chunkSize, len(samples))
 		clear(batch)
@@ -276,17 +277,17 @@ func buildLegacyEdgeQualityRollupsForWindow(samples []model.EdgePerformanceSampl
 	}
 	out := make([]model.EdgeQualityRollup, 0, len(accumulators))
 	for _, accumulator := range accumulators {
-		percentiles := store.EdgeQualityPercentileSet{}
-		percentiles[store.EdgeQualityPercentileTTFB] = store.EdgeQualityPercentiles{
+		percentiles := contract.EdgeQualityPercentileSet{}
+		percentiles[contract.EdgeQualityPercentileTTFB] = contract.EdgeQualityPercentiles{
 			P50: legacyWeightedQuantile(accumulator.ttfb, 0.50),
 			P95: legacyWeightedQuantile(accumulator.ttfb, 0.95),
 			P99: legacyWeightedQuantile(accumulator.ttfb, 0.99),
 		}
-		percentiles[store.EdgeQualityPercentileUpload] = store.EdgeQualityPercentiles{P10: legacyWeightedQuantile(accumulator.upload, 0.10)}
-		percentiles[store.EdgeQualityPercentileMinWindow] = store.EdgeQualityPercentiles{P10: legacyWeightedQuantile(accumulator.minWindow, 0.10)}
-		percentiles[store.EdgeQualityPercentileMaxReadGap] = store.EdgeQualityPercentiles{P95: legacyWeightedQuantile(accumulator.maxReadGap, 0.95)}
-		percentiles[store.EdgeQualityPercentileResponseEgress] = store.EdgeQualityPercentiles{P10: legacyWeightedQuantile(accumulator.responseEgress, 0.10)}
-		percentiles[store.EdgeQualityPercentileResponseWrite] = store.EdgeQualityPercentiles{P95: legacyWeightedQuantile(accumulator.responseWrite, 0.95)}
+		percentiles[contract.EdgeQualityPercentileUpload] = contract.EdgeQualityPercentiles{P10: legacyWeightedQuantile(accumulator.upload, 0.10)}
+		percentiles[contract.EdgeQualityPercentileMinWindow] = contract.EdgeQualityPercentiles{P10: legacyWeightedQuantile(accumulator.minWindow, 0.10)}
+		percentiles[contract.EdgeQualityPercentileMaxReadGap] = contract.EdgeQualityPercentiles{P95: legacyWeightedQuantile(accumulator.maxReadGap, 0.95)}
+		percentiles[contract.EdgeQualityPercentileResponseEgress] = contract.EdgeQualityPercentiles{P10: legacyWeightedQuantile(accumulator.responseEgress, 0.10)}
+		percentiles[contract.EdgeQualityPercentileResponseWrite] = contract.EdgeQualityPercentiles{P95: legacyWeightedQuantile(accumulator.responseWrite, 0.95)}
 		out = append(out, accumulator.rollup.rollup(percentiles, now))
 	}
 	sortEdgeQualityRollupOutput(out)

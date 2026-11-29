@@ -1,7 +1,6 @@
 package store
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"database/sql/driver"
@@ -16,21 +15,11 @@ import (
 
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
+	"fugue/internal/observationstorage"
 	"fugue/internal/platformsafety"
 )
 
-// The closed allowlist is deliberately not configurable: configuration cannot
-// turn retention into deletion of intent, artifacts, uploads or business state.
-type ObservationRetentionPolicy struct {
-	Version               int  `json:"version"`
-	Enabled               bool `json:"enabled"`
-	IntervalSeconds       int  `json:"interval_seconds"`
-	BatchRows             int  `json:"batch_rows"`
-	HeartbeatDays         int  `json:"heartbeat_days"`
-	HeartbeatRowsPerChain int  `json:"heartbeat_rows_per_chain"`
-	ProbeDays             int  `json:"probe_days"`
-	ProbeRowsPerTable     int  `json:"probe_rows_per_table"`
-}
+type ObservationRetentionPolicy = observationstorage.ObservationRetentionPolicy
 
 type observationRetentionState struct {
 	mu                    sync.Mutex
@@ -46,16 +35,7 @@ type observationRetentionState struct {
 }
 
 func ParseObservationRetentionPolicy(raw []byte) (ObservationRetentionPolicy, error) {
-	var p ObservationRetentionPolicy
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if len(raw) > 4096 || d.Decode(&p) != nil || d.Decode(new(any)) != io.EOF || p.Version != 1 ||
-		p.IntervalSeconds < 30 || p.IntervalSeconds > 3600 || p.BatchRows < 1 || p.BatchRows > 1000 ||
-		p.HeartbeatDays < 1 || p.HeartbeatDays > 90 || p.HeartbeatRowsPerChain < 1000 || p.HeartbeatRowsPerChain > 100000 ||
-		p.ProbeDays < 7 || p.ProbeDays > 90 || p.ProbeRowsPerTable < 10000 || p.ProbeRowsPerTable > 10000000 {
-		return p, errors.New("invalid observation retention policy")
-	}
-	return p, nil
+	return observationstorage.ParseObservationRetentionPolicy(raw)
 }
 
 func (s *Store) RunObservationRetention(ctx context.Context, storagePolicyPath string, keys bundleauth.Keyring) {
@@ -146,9 +126,9 @@ const (
 	observationRetentionLockID         = int64(315609238744311)
 	observationSampleRetentionOwnerKey = "observation-sample-retention-writer/v1"
 	observationSampleRetentionDemand   = "observation-sample-retention-demand/v1/"
-	networkSampleRetention             = "network"
-	performanceSampleRetention         = "performance"
-	resourceUsageSampleRetention       = "resource-usage"
+	networkSampleRetention             = observationstorage.NetworkSampleRetention
+	performanceSampleRetention         = observationstorage.PerformanceSampleRetention
+	resourceUsageSampleRetention       = observationstorage.ResourceUsageSampleRetention
 )
 
 var errUnrecognizedSampleRetentionWriter = errors.New("unrecognized sample retention writer")
