@@ -52,7 +52,7 @@ func (s *Server) handleReadEdgePublicNetworkObservation(writer http.ResponseWrit
 		httpx.WriteError(writer, http.StatusBadRequest, "invalid bounded Front observation request")
 		return
 	}
-	if !authority.Scoped || query.EdgeID != authority.EdgeID || query.GroupID != authority.EdgeGroupID {
+	if !authority.IsScoped() || query.EdgeID != authority.EdgeID() || query.GroupID != authority.GroupID() {
 		httpx.WriteError(writer, http.StatusForbidden, "exact node-scoped Edge identity required")
 		return
 	}

@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/store/internal/apprelease"
 )
 
 func activeRecovery(records []model.AppRecoveryRecord, appID string) bool {
@@ -174,24 +175,12 @@ func (s *Store) mutateAppRecovery(appID string, traffic bool, fn func(*storeProj
 		return err
 	}
 	if traffic {
-		rows, err = tx.QueryContext(ctx, `SELECT `+appReleaseSelectColumns+` FROM fugue_app_releases WHERE app_id=$1 FOR UPDATE`, appID)
+		releases, err := apprelease.ReleasesForRecovery(ctx, tx, appID)
 		if err != nil {
 			return err
 		}
-		for rows.Next() {
-			r, e := scanAppRelease(rows)
-			if e != nil {
-				rows.Close()
-				return e
-			}
-			st.AppReleases = append(st.AppReleases, r)
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return err
-		}
-		p, e := scanAppTrafficPolicy(tx.QueryRowContext(ctx, `SELECT `+appTrafficPolicySelectColumns+` FROM fugue_app_traffic_policies WHERE app_id=$1 FOR UPDATE`, appID))
+		st.AppReleases = append(st.AppReleases, releases...)
+		p, e := apprelease.TrafficPolicyForUpdate(ctx, tx, appID)
 		if e == nil {
 			st.AppTrafficPolicies = append(st.AppTrafficPolicies, p)
 		} else if e != sql.ErrNoRows {
@@ -235,19 +224,20 @@ func (s *Store) mutateAppRecovery(appID string, traffic bool, fn func(*storeProj
 		}
 	}
 	if traffic {
+		repository := s.appReleases()
 		for _, r := range st.AppReleases {
 			i := findAppReleaseByID(before.AppReleases, r.ID)
 			if i < 0 {
-				_, err = s.pgCreateAppReleaseTx(ctx, tx, r)
+				_, err = repository.CreateTx(ctx, tx, r)
 			} else if !reflect.DeepEqual(before.AppReleases[i], r) {
-				_, err = s.pgUpdateAppReleaseTx(ctx, tx, r)
+				_, err = repository.UpdateTx(ctx, tx, r)
 			}
 			if err != nil {
 				return err
 			}
 		}
 		for _, p := range st.AppTrafficPolicies {
-			if _, err := s.pgUpsertAppTrafficPolicyTx(ctx, tx, p); err != nil {
+			if _, err := repository.SyncTrafficPolicyTx(ctx, tx, p, time.Time{}); err != nil {
 				return err
 			}
 		}
@@ -330,7 +320,7 @@ func (s *Store) SaveAppRecovery(previous, next model.AppRecoveryRecord, cutover 
 				app.Spec = *next.ReplacementSpec
 				app.UpdatedAt = now
 				st.Apps[ai] = app
-				release, ok := currentStableReleaseForApp(app, now)
+				release, ok := apprelease.StableReleaseForApp(app, now, cloneAppSpec)
 				if !ok {
 					return ErrInvalidInput
 				}
@@ -353,7 +343,7 @@ func (s *Store) SaveAppRecovery(previous, next model.AppRecoveryRecord, cutover 
 				if pi >= 0 {
 					p = st.AppTrafficPolicies[pi]
 				}
-				p = stableReleaseSyncedTrafficPolicy(p, release.ID, now)
+				p = apprelease.StableTraffic(p, release.ID, now)
 				p.CandidateReleaseID = ""
 				p.UpdatedByType = "system"
 				p.UpdatedByID = r.ID

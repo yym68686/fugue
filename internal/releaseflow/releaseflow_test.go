@@ -2,6 +2,8 @@ package releaseflow
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +11,8 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	storecontract "fugue/internal/store/contract"
+	"fugue/internal/testpostgres"
 )
 
 func TestAppReleaseServicePromoteReplacesStable(t *testing.T) {
@@ -132,6 +136,104 @@ func TestAppReleaseServiceAbortRestoresStableTraffic(t *testing.T) {
 	}
 	if updatedCandidate.Status != model.AppReleaseStatusFailed || !strings.Contains(updatedCandidate.StatusReason, "probe failed") {
 		t.Fatalf("expected failed candidate with reason, got %+v", updatedCandidate)
+	}
+}
+
+func TestAppReleasePromotionRollsBackWhenTrafficWriteFails(t *testing.T) {
+	t.Parallel()
+	const fixture = "atomic-promotion"
+	state := newStoreTestDatabase(t, fixture)
+	app := seedReleaseflowApp(t, state, releaseflowTestApp())
+	service := AppReleaseService{Store: state}
+	actor := model.Principal{TenantID: app.TenantID, ActorType: model.ActorTypeSystem, ActorID: "test"}
+	policy, err := service.EnsureStableTrafficPolicy(t.Context(), actor, app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate, err := service.CreateRelease(t.Context(), app, CreateReleaseRequest{
+		Role: model.AppReleaseRoleCandidate, UpstreamURL: "http://candidate.example.test", Status: model.AppReleaseStatusReady,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("pgx", testpostgres.Database(t, fixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// Establish a reject-only fixture after the first policy is persisted. The
+	// transition touches both releases before trying the policy write.
+	if _, err := db.ExecContext(t.Context(), `CREATE FUNCTION fail_traffic_update() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN RAISE EXCEPTION 'fixture rejects traffic update'; END; $$;
+CREATE TRIGGER fail_traffic_update BEFORE UPDATE ON fugue_app_traffic_policies FOR EACH ROW EXECUTE FUNCTION fail_traffic_update();`); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []struct {
+		name string
+		run  func() (model.AppTrafficPolicy, error)
+	}{
+		{"promote", func() (model.AppTrafficPolicy, error) {
+			return service.PromoteRelease(t.Context(), actor, app, candidate, 100)
+		}},
+		{"abort", func() (model.AppTrafficPolicy, error) {
+			return service.AbortRelease(t.Context(), actor, app, candidate, true, "test abort")
+		}},
+	} {
+		t.Run(command.name, func(t *testing.T) {
+			if _, err := command.run(); err == nil || !strings.Contains(err.Error(), "fixture rejects traffic update") {
+				t.Fatalf("traffic write must fail after release changes: %v", err)
+			}
+			gotPolicy, err := state.GetAppTrafficPolicy(app.TenantID, false, app.ID)
+			if err != nil || gotPolicy.StableReleaseID != policy.StableReleaseID || gotPolicy.CandidateReleaseID != "" {
+				t.Fatalf("traffic policy changed: %+v %v", gotPolicy, err)
+			}
+			gotCandidate, err := state.GetAppRelease(app.TenantID, false, candidate.ID)
+			if err != nil || gotCandidate.Role != model.AppReleaseRoleCandidate || gotCandidate.Status != model.AppReleaseStatusReady || gotCandidate.PromotedAt != nil || gotCandidate.RollbackTargetID != "" {
+				t.Fatalf("candidate changed after failed transaction: %+v %v", gotCandidate, err)
+			}
+			gotStable, err := state.GetAppRelease(app.TenantID, false, policy.StableReleaseID)
+			if err != nil || gotStable.Role != model.AppReleaseRoleStable {
+				t.Fatalf("stable demotion survived failed transaction: %+v %v", gotStable, err)
+			}
+		})
+	}
+}
+
+func TestReleaseAbortRejectsStaleCandidateAndPreservesActiveTraffic(t *testing.T) {
+	t.Parallel()
+	state := newStoreTestDatabase(t, "stale-abort")
+	app := seedReleaseflowApp(t, state, releaseflowTestApp())
+	service := AppReleaseService{Store: state}
+	actor := model.Principal{TenantID: app.TenantID, ActorType: model.ActorTypeSystem, ActorID: "test"}
+	create := func() model.AppRelease {
+		candidate, err := service.CreateRelease(t.Context(), app, CreateReleaseRequest{
+			Role: model.AppReleaseRoleCandidate, UpstreamURL: "http://candidate.example.test", Status: model.AppReleaseStatusReady,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return candidate
+	}
+	stale, active := create(), create()
+	if _, err := service.PromoteRelease(t.Context(), actor, app, active, 25); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.AbortRelease(t.Context(), actor, app, stale, true, "stale abort"); !errors.Is(err, storecontract.ErrConflict) {
+		t.Fatalf("unexpected stale abort outcome: %v", err)
+	}
+	got, err := state.GetAppTrafficPolicy(app.TenantID, false, app.ID)
+	if err != nil || got.CandidateReleaseID != active.ID || got.CandidateWeight != 25 {
+		t.Fatalf("stale abort changed active traffic: %+v %v", got, err)
+	}
+	if _, err := service.PromoteRelease(t.Context(), actor, app, active, 100); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.AbortRelease(t.Context(), actor, app, active, true, "late abort"); !errors.Is(err, storecontract.ErrConflict) {
+		t.Fatalf("unexpected abort outcome after promotion: %v", err)
+	}
+	stable, err := state.GetAppRelease(app.TenantID, false, active.ID)
+	if err != nil || stable.Role != model.AppReleaseRoleStable || stable.Status != model.AppReleaseStatusServing {
+		t.Fatalf("late abort changed stable release: %+v %v", stable, err)
 	}
 }
 

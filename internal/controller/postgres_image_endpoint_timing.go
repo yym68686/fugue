@@ -5,140 +5,34 @@ import (
 	"errors"
 	"net"
 	"net/url"
-	"sync"
 	"time"
 
 	"fugue/internal/model"
 	"fugue/internal/pgimage"
+	"fugue/internal/pgimage/migration"
 
 	"github.com/jackc/pgx/v5"
 )
 
 var errImageMigrationEndpointIdentity = errors.New("stable database Service identity is unavailable")
 
-type postgresImageEndpointSampler struct {
-	cancel   context.CancelFunc
-	done     chan struct{}
-	once     sync.Once
-	begin    chan struct{}
-	start    sync.Once
-	record   func(postgresImageEndpointTiming)
-	timing   postgresImageEndpointTiming
-	baseline func()
-}
-
-func (s *postgresImageEndpointSampler) MarkCutover() {
-	s.start.Do(func() {
-		if s.baseline != nil {
-			s.baseline()
+func (s *Service) observeImageEndpoint(ctx context.Context, op model.Operation, c *kubeClient, w postgresImageWitness, postgres model.AppPostgresSpec, resuming bool) migration.EndpointTiming {
+	var probe func(context.Context) bool
+	if !resuming {
+		// Resolve the stable endpoint before any Cluster mutation. The sampler
+		// takes a fresh baseline at cutover after the temporary policy loads.
+		if endpoint, err := imageMigrationEndpoint(ctx, c, w, postgres); err == nil {
+			probe = func(ctx context.Context) bool { return probeImageMigrationEndpoint(ctx, endpoint) }
 		}
-		close(s.begin)
+	}
+	return migration.ObserveEndpoint(ctx, resuming, probe, func(observation migration.EndpointObservation) {
+		status, fields := observation.Evidence()
+		_, _ = s.Store.RecordOperationEvidence(model.OperationEvidence{
+			TenantID: op.TenantID, AppID: op.AppID, OperationID: op.ID,
+			Type: pgimage.EndpointTimingEvidence, Summary: "Stable database Service SQL probe: " + status,
+			PayloadVersion: 1, Payload: fields,
+		})
 	})
-}
-
-type postgresImageEndpointTiming struct {
-	samples           int
-	lastSuccess       time.Time
-	lastBeforeFailure time.Time
-	firstFailure      time.Time
-	lastFailure       time.Time
-	firstRecovery     time.Time
-	unavailableReason string
-}
-
-func (t *postgresImageEndpointTiming) add(at time.Time, success bool) {
-	t.samples++
-	switch {
-	case t.firstFailure.IsZero() && success:
-		t.lastSuccess = at
-	case t.firstFailure.IsZero():
-		t.lastBeforeFailure, t.firstFailure, t.lastFailure = t.lastSuccess, at, at
-	case t.firstRecovery.IsZero() && success:
-		t.firstRecovery = at
-	case t.firstRecovery.IsZero():
-		t.lastFailure = at
-	}
-}
-
-func (s *postgresImageEndpointSampler) StopAndRecord() {
-	s.once.Do(func() {
-		s.cancel()
-		<-s.done
-		s.record(s.timing)
-	})
-}
-
-func (s *Service) observeImageEndpoint(ctx context.Context, op model.Operation, c *kubeClient, w postgresImageWitness, postgres model.AppPostgresSpec, resuming bool) *postgresImageEndpointSampler {
-	ctx, cancel := context.WithCancel(ctx)
-	sampler := &postgresImageEndpointSampler{cancel: cancel, done: make(chan struct{}), begin: make(chan struct{}), record: func(t postgresImageEndpointTiming) {
-		status := "not_observed"
-		fields := map[string]any{"samples": t.samples, "probe_interval_ms": 1000}
-		if !t.lastBeforeFailure.IsZero() {
-			fields["last_success_before_failure"] = t.lastBeforeFailure
-		}
-		if !t.firstFailure.IsZero() {
-			fields["first_failed_probe"], fields["last_failed_probe"] = t.firstFailure, t.lastFailure
-			status = "incomplete"
-		}
-		if !t.firstRecovery.IsZero() {
-			fields["first_recovered_probe"] = t.firstRecovery
-			if !t.lastBeforeFailure.IsZero() {
-				fields["observed_failure_to_recovery_ms"] = t.firstRecovery.Sub(t.firstFailure).Milliseconds()
-				status = "sampled"
-			}
-		}
-		if t.unavailableReason != "" {
-			fields["reason"] = t.unavailableReason
-		}
-		fields["status"] = status
-		_, _ = s.Store.RecordOperationEvidence(model.OperationEvidence{TenantID: op.TenantID, AppID: op.AppID, OperationID: op.ID,
-			Type: pgimage.EndpointTimingEvidence, Summary: "Stable database Service SQL probe: " + status, PayloadVersion: 1, Payload: fields})
-	}}
-	if resuming {
-		sampler.timing.unavailableReason = "controller resumed after an uncertain write; original probe window is unavailable"
-		close(sampler.done)
-		return sampler
-	}
-	// Resolve the stable endpoint before any Cluster mutation. Take a fresh
-	// baseline at cutover, after waiting for the temporary policy to load.
-	endpoint, err := imageMigrationEndpoint(ctx, c, w, postgres)
-	if err != nil {
-		sampler.timing.unavailableReason = "stable Service identity or address could not be verified"
-		close(sampler.done)
-		return sampler
-	}
-	sampler.baseline = func() {
-		if !probeImageMigrationEndpoint(ctx, endpoint) {
-			sampler.timing.unavailableReason = "stable Service SQL probe did not pass before image replacement"
-			return
-		}
-		sampler.timing.add(time.Now().UTC(), true)
-	}
-	go func() {
-		defer close(sampler.done)
-		select {
-		case <-ctx.Done():
-			return
-		case <-sampler.begin:
-		}
-		if sampler.timing.lastSuccess.IsZero() {
-			return
-		}
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-		for sampler.timing.firstRecovery.IsZero() {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				ok := probeImageMigrationEndpoint(ctx, endpoint)
-				if ctx.Err() == nil {
-					sampler.timing.add(time.Now().UTC(), ok)
-				}
-			}
-		}
-	}()
-	return sampler
 }
 
 func imageMigrationEndpoint(ctx context.Context, c *kubeClient, w postgresImageWitness, postgres model.AppPostgresSpec) (string, error) {
