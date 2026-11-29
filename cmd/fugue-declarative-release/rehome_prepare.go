@@ -41,6 +41,7 @@ type rehomePrepareConfig struct {
 	Provider          productioncontrol.ParticipationKubernetesBinding `json:"provider"`
 	Registry          string                                           `json:"registry"`
 	RegistryAuthFile  string                                           `json:"registryAuthFile,omitempty"`
+	WitnessDirectory  string                                           `json:"witnessDirectory,omitempty"`
 }
 
 func runPrepareRehomeSuccessor(parent context.Context, args []string, output io.Writer) error {
@@ -102,7 +103,16 @@ func runPrepareRehomeSuccessor(parent context.Context, args []string, output io.
 	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
 	defer cancel()
 	scope := productioncontrol.Scope{ClusterID: cluster, ResourceID: cfg.ResourceID}
-	baseline, err := releaseguardian.LoadVerifiedRegistryRehomeBaseline(ctx, journal, scope, cfg.Observer, backup, cfg.RecoveryBundlePin)
+	var witnesses productioncontrol.WitnessReader
+	if cfg.WitnessDirectory != "" {
+		source, err := productioncontrol.OpenWitnessDirectory(cfg.WitnessDirectory)
+		if err != nil {
+			return err
+		}
+		defer source.Close()
+		witnesses = source
+	}
+	baseline, err := releaseguardian.LoadRegistryRehomeReleaseHead(ctx, journal, scope, cfg.Observer, backup, cfg.RecoveryBundlePin, witnesses)
 	if err != nil {
 		return err
 	}

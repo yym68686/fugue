@@ -64,9 +64,10 @@ func pendingRegistryRehomeCommand(ctx context.Context, args []string, out io.Wri
 		defer clear(retained)
 	}
 	var cfg struct {
-		Cutover  releaseguardian.KubeDeploymentCutover            `json:"cutover"`
-		Provider productioncontrol.ParticipationKubernetesBinding `json:"provider"`
-		Observer ed25519.PublicKey                                `json:"observerPublicKey"`
+		Cutover          releaseguardian.KubeDeploymentCutover            `json:"cutover"`
+		Provider         productioncontrol.ParticipationKubernetesBinding `json:"provider"`
+		Observer         ed25519.PublicKey                                `json:"observerPublicKey"`
+		WitnessDirectory string                                           `json:"witnessDirectory,omitempty"`
 	}
 	config, err := readFile(args[6], 16<<10, false)
 	if err != nil {
@@ -74,6 +75,15 @@ func pendingRegistryRehomeCommand(ctx context.Context, args []string, out io.Wri
 	}
 	if decodeRecoveryMirrorJSON(config, &cfg) != nil || len(cfg.Observer) != ed25519.PublicKeySize || cfg.Cutover.Phase != releaseguardian.KubeCutoverFrozen {
 		return errors.New("invalid frozen registry rehome observation enrollment")
+	}
+	var witnesses productioncontrol.WitnessReader
+	if successorServing && cfg.WitnessDirectory != "" {
+		source, err := productioncontrol.OpenWitnessDirectory(cfg.WitnessDirectory)
+		if err != nil {
+			return err
+		}
+		defer source.Close()
+		witnesses = source
 	}
 	limit, timeout := int64(releaseguardian.MaxReleaseArchiveBytes), 30*time.Second
 	if cutoverReadback {
@@ -168,7 +178,7 @@ func pendingRegistryRehomeCommand(ctx context.Context, args []string, out io.Wri
 		if successorServing {
 			enrollment := releaseguardian.RegistryRehomeSuccessorEnrollment{Cutover: cfg.Cutover, Provider: cfg.Provider}
 			observation, err := releaseguardian.ObserveRegistryRehomeSuccessorServing(ctx, client, j, cluster,
-				args[5], enrollment, cfg.Observer, archive, args[4], registry, route)
+				args[5], enrollment, cfg.Observer, archive, args[4], registry, route, witnesses)
 			if err != nil {
 				return err
 			}

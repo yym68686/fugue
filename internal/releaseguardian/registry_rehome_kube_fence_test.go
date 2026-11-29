@@ -79,11 +79,21 @@ func prepareRegistryRehomeSuccessorFixture(t *testing.T, raw []byte, baseline Re
 		t.Fatal(err)
 	}
 	previous := baseline.Current
-	release := guardianPlanRelease(baseline.Key, image.OCIRevision, previous.Target.ConfigSHA, previous.Artifact.RecoveryImage.IndexDigest, old.Delivery)
+	return prepareJournalSuccessorFixture(t, baseline.Key, baseline.Workload, live, old, previous.Target,
+		previous.Artifact.RecoveryImage.IndexDigest, lkg, input.Companions, image, change)
+}
+
+func prepareJournalSuccessorFixture(t *testing.T, key Key, workload declarativerelease.ResourceIdentity, live rehomePlacement,
+	old declarativerelease.PlanRelease, previous declarativerelease.TargetIdentity, previousIndex string, lkg []byte,
+	companions []declarativerelease.ResourceIdentity, image declarativerelease.ArtifactReceipt,
+	change func(*declarativerelease.ExecutionPlan)) map[string][]byte {
+	t.Helper()
+	release := guardianPlanRelease(key, image.OCIRevision, previous.ConfigSHA, previousIndex, old.Delivery)
+	release.ExpectedPreviousManifestSHA, release.ExpectedPreviousOCIRevision = previous.ManifestSHA, previous.OCIRevision
 	release.Health = old.Health
 	release.Artifact.Repository = image.Repository
-	plan := guardianPlan(t, previous.Target.ConfigSHA, image.OCIRevision, release)
-	receipt, err := declarativerelease.MaterializeArtifactReceipt(plan, baseline.Key.Component, declarativerelease.RegistryVerification{
+	plan := guardianPlan(t, previous.ConfigSHA, image.OCIRevision, release)
+	receipt, err := declarativerelease.MaterializeArtifactReceipt(plan, key.Component, declarativerelease.RegistryVerification{
 		Image: image.ImmutableRef, IndexDigest: image.TopDigest, ManifestDigest: image.PlatformManifestDigest, ConfigDigest: image.ConfigDigest,
 		OCIRevision: image.OCIRevision, Platform: image.Platform, Verification: "registry_manifest_config_and_layer_get",
 		BlobCount: 2, LayerProbeCount: 1, RequestCount: 4, TotalLayerBytes: 10,
@@ -96,7 +106,7 @@ func prepareRegistryRehomeSuccessorFixture(t *testing.T, raw []byte, baseline Re
 	if err != nil {
 		t.Fatal(err)
 	}
-	item, err := declarativerelease.ResourceSetItem(manifest, baseline.Workload)
+	item, err := declarativerelease.ResourceSetItem(manifest, workload)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,11 +123,11 @@ func prepareRegistryRehomeSuccessorFixture(t *testing.T, raw []byte, baseline Re
 	}
 	target := declarativerelease.TargetIdentity{Present: true, ImageRef: image.ImmutableRef, ConfigSHA: image.OCIRevision,
 		ManifestSHA: image.OCIRevision, OCIRevision: image.OCIRevision, ManifestDigest: digest(forward)}
-	prepared := guardianPrepared(t, plan, plan.Releases[0], receipt, target, previous.Target, time.Now().UTC())
+	prepared := guardianPrepared(t, plan, plan.Releases[0], receipt, target, previous, time.Now().UTC())
 	p := &prepared.Prewrite
 	p.UID, p.ResourceVersion, p.Generation, p.ObservedGeneration = live.Deployment.UID, live.Deployment.ResourceVersion, live.Generation, live.Generation
 	p.Resources[0].UID, p.Resources[0].ResourceVersion, p.Resources[0].Generation = p.UID, p.ResourceVersion, p.Generation
-	for i, id := range input.Companions {
+	for i, id := range companions {
 		ref := live.Services[i]
 		p.Resources = append(p.Resources, declarativerelease.ResourceObservation{Identity: id, Present: true, UID: ref.UID,
 			ResourceVersion: ref.ResourceVersion, ObjectDigest: testDigest, FieldManagers: []string{release.Workload.FieldManager}})
@@ -477,6 +487,7 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 	oldImage, oldLayer := registryImageFixture(t, images, "fixture/rehome", strings.Repeat("2", 40), false)
 	servingImage, _ := registryImageFixture(t, images, "fixture/rehome", strings.Repeat("3", 40), true)
 	nextImage, nextLayer := registryImageFixture(t, images, "fixture/rehome", testSHA, true)
+	followupImage, _ := registryImageFixture(t, images, "fixture/rehome", strings.Repeat("5", 40), true)
 	const repoPath = "/v2/fixture/rehome/manifests/"
 	for _, d := range []string{oldImage.TopDigest, servingImage.TopDigest} {
 		images[repoPath+"fugue-recovery-sha256-"+strings.TrimPrefix(d, "sha256:")] = images[repoPath+d]
@@ -1101,7 +1112,7 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 				t.Fatal("legacy publisher accepted the new rollback contract")
 			}
 			readRollback := func(intent string) (RegistryRehomeSuccessorRollback, error) {
-				return ReadRegistryRehomeSuccessorRollback(ctx, readerLedger, scope, observer, bundle, bundleReport.BundleDigest, intent, registry)
+				return ReadRegistryRehomeSuccessorRollback(ctx, readerLedger, scope, observer, bundle, bundleReport.BundleDigest, intent, registry, nil)
 			}
 			checkRollback := func(lastVerified productioncontrol.Version) {
 				t.Helper()
@@ -1229,6 +1240,7 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 				LegacyRequestDrain: digest([]byte("fixture legacy drain")), NativeGuardian: digest([]byte("fixture native writer")),
 				NodeArtifactPulls: digest([]byte("fixture artifact pulls")), RegistryRetention: digest([]byte("fixture retention")),
 				ObservedAt: seen.Unix(), ExpiresAt: seen.Add(time.Minute).Unix()}
+			witnessFiles := make(registryRehomeWitnessFiles)
 			dispatchSuccessor := func(intent, approval string, proof DeploymentCutoverAttestation, prewrite declarativerelease.Observation, failImage string) (RegistryRehomeSuccessorDispatch, error) {
 				t.Helper()
 				message, err := proof.SigningInput()
@@ -1242,7 +1254,7 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 				}
 				runtime := &fixtureRehomeSuccessorRuntime{fixtureRehomeSuccessorReads: &fixtureRehomeSuccessorReads{client: admin, cas: prewrite}, failImage: failImage}
 				return DispatchRegistryRehomeSuccessor(ctx, ledger, scope.ClusterID, enrolled, clients[guardian], registry, runtime, observer,
-					bundle, signed, bundleReport.BundleDigest, "fixture-successor", intent, approval)
+					bundle, signed, bundleReport.BundleDigest, "fixture-successor", intent, approval, witnessFiles)
 			}
 			if got, err := dispatchSuccessor(retryRecord.Digest, nextApproval, readyProof, cas, ""); err == nil || got.Claim.Fence != 0 {
 				t.Fatalf("could dispatch while workload was still frozen: %+v, %v", got, err)
@@ -1262,10 +1274,9 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 			}
 			observeSuccessor := func(ref string, enrollment RegistryRehomeSuccessorEnrollment) (RegistryRehomeSuccessorObservation, error) {
 				return observeRegistryRehomeSuccessorServing(ctx, admin, readerLedger, scope.ClusterID, ref, enrollment,
-					observer, bundle, bundleReport.BundleDigest, registry, route, probe)
+					observer, bundle, bundleReport.BundleDigest, registry, route, probe, witnessFiles)
 			}
 			frozenEnrollment := RegistryRehomeSuccessorEnrollment{Cutover: ct, Provider: provider}
-			witnessFiles := make(registryRehomeWitnessFiles)
 			settleObserved := func(observed RegistryRehomeSuccessorObservation) {
 				t.Helper()
 				finished, err := time.Parse(time.RFC3339Nano, observed.FinishedAt)
@@ -1468,6 +1479,106 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 			}
 			if _, err := LoadVerifiedRegistryRehomeBaseline(ctx, readerLedger, scope, observer, bundle, bundleReport.BundleDigest); err == nil {
 				t.Fatal("historical rollback replaced the current verification baseline")
+			}
+			head, err := LoadRegistryRehomeReleaseHead(ctx, readerLedger, scope, observer, bundle, bundleReport.BundleDigest, witnessFiles)
+			if err != nil || head.RollbackAnchor().Version != next || head.RollbackAnchor().IntentDigest != finalRecord.Digest ||
+				head.RollbackAnchor().AppliedProof != recovered.TerminalWitness {
+				t.Fatalf("applied candidate is not the next journal predecessor: %v", err)
+			}
+			serviceIDs := []declarativerelease.ResourceIdentity{finalBundle.Prepared.Prewrite.Resources[1].Identity}
+			followupFiles := prepareJournalSuccessorFixture(t, proposed.Key, id, applied.Placement, finalBundle.Release, applied.Target,
+				applied.Artifact.IndexDigest, recovered.CurrentManifest, serviceIDs, followupImage, nil)
+			followupFixture, err := DecodeExecutionBundle(followupFiles, proposed.Key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			followupCAS := followupFixture.Prepared.Prewrite
+			followup, err := head.PrepareSuccessor(ctx, &fixtureRehomeSuccessorReads{client: admin, cas: followupCAS},
+				registry, followupFixture.Plan, followupFixture.Artifact, followupFixture.Forward)
+			if err != nil || followup.Prepared.LKG != applied.Target || !bytes.Equal(followup.LKG, finalBundle.Forward) {
+				t.Fatalf("follow-up release did not use the verified previous candidate as LKG: %v", err)
+			}
+			proposeFollowup := func(head VerifiedRegistryRehomeBaseline, prepared ExecutionBundle, request string) (productioncontrol.Submission, string, string) {
+				t.Helper()
+				submission, err := head.DraftSuccessor(ctx, readerLedger, request, prepared.Files)
+				if err != nil {
+					t.Fatal(err)
+				}
+				record, err := ledger.RecordIntent(ctx, "fixture-owner", submission.Intent, submission.Payload)
+				if err != nil {
+					t.Fatal(err)
+				}
+				approval := approve(submission)
+				binding, err := head.ReviewRegistryRehomeSuccessorBoundary(ctx, readerLedger, enrolled, record.Digest, approval)
+				if err != nil {
+					t.Fatal(err)
+				}
+				readyProof.PolicyScopeDigest, readyProof.ReleaseBindingDigest = binding.PolicyScopeDigest, binding.ReleaseBindingDigest
+				waitForCutover(t, ctx, admin, journalCutover, func(ctx context.Context) (bool, error) {
+					workload, err := apps.Get(ctx, id.Name, metav1.GetOptions{})
+					if err != nil {
+						return false, err
+					}
+					_, err = native.AppsV1().Deployments(id.Namespace).Update(ctx, workload, metav1.UpdateOptions{DryRun: []string{metav1.DryRunAll}})
+					return err == nil, nil
+				})
+				return submission, record.Digest, approval
+			}
+			submitted, ref, approval := proposeFollowup(head, followup, "fixture-from-verified-successor")
+			out, err := dispatchSuccessor(ref, approval, readyProof, followupCAS, followup.Prepared.Forward.ImageRef)
+			if err != nil || out.Result == nil || out.Result.Status != "compensated" || out.Result.LKGApplyCount != 1 {
+				t.Fatalf("follow-up release did not compensate to its immediate predecessor: %+v, %v", out.Result, err)
+			}
+			pendingHead, err := LoadRegistryRehomeReleaseHead(ctx, readerLedger, scope, observer, bundle, bundleReport.BundleDigest, witnessFiles)
+			if err != nil || pendingHead.RollbackAnchor() != head.RollbackAnchor() {
+				t.Fatalf("pending follow-up displaced its verified predecessor: %v", err)
+			}
+			if err := pendingHead.CheckPreparationHead(ctx, readerLedger); err == nil {
+				t.Fatal("allowed preparation while the follow-up was pending")
+			}
+			freezeSuccessor()
+			restoredPod := simulateRollout(finalPod)
+			restoring, err := observeSuccessor(ref, frozenEnrollment)
+			if err != nil || restoring.Outcome != productioncontrol.Restored || restoring.Serving.Digest != next.Digest ||
+				restoring.Target != applied.Target || restoring.Artifact.Image != nextImage.ImmutableRef {
+				t.Fatalf("independent readback did not verify the immediate predecessor: %v", err)
+			}
+			rollback, err := ReadRegistryRehomeSuccessorRollback(ctx, readerLedger, scope, observer, bundle, bundleReport.BundleDigest, ref, registry, witnessFiles)
+			if err != nil || rollback.Anchor != head.RollbackAnchor() || !bytes.Equal(rollback.Manifest, finalBundle.Forward) {
+				t.Fatalf("restart did not recover the pending follow-up rollback: %v", err)
+			}
+			settleObserved(restoring)
+			latest, err := LoadRegistryRehomeReleaseHead(ctx, readerLedger, scope, observer, bundle, bundleReport.BundleDigest, witnessFiles)
+			if err != nil || latest.RollbackAnchor().Version != restoring.Serving || restoring.Serving.Generation <= submitted.Intent.Generation {
+				t.Fatalf("compensation did not advance the verified generation: %v", err)
+			}
+			retryFiles := prepareJournalSuccessorFixture(t, proposed.Key, id, restoring.Placement, finalBundle.Release, applied.Target,
+				applied.Artifact.IndexDigest, recovered.CurrentManifest, serviceIDs, followupImage, nil)
+			retryFixture, err := DecodeExecutionBundle(retryFiles, proposed.Key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, appliedRef, appliedApproval := proposeFollowup(latest, retryFixture, "fixture-publish-followup")
+			again, err := dispatchSuccessor(appliedRef, appliedApproval, readyProof, retryFixture.Prepared.Prewrite, "")
+			if err != nil || again.Result == nil || again.Result.Status != "verified" {
+				t.Fatalf("follow-up publish after compensation: %+v, %v", again.Result, err)
+			}
+			freezeSuccessor()
+			simulateRollout(restoredPod)
+			observedAgain, err := observeSuccessor(appliedRef, frozenEnrollment)
+			if err != nil || observedAgain.Outcome != productioncontrol.Applied || observedAgain.Artifact.Image != followupImage.ImmutableRef {
+				t.Fatalf("follow-up serving verification: %v", err)
+			}
+			settleObserved(observedAgain)
+			pair, err := ReadRegistryRehomeSuccessorRecovery(ctx, readerLedger, scope, observer, bundle, bundleReport.BundleDigest, appliedRef, witnessFiles, registry)
+			if err != nil || pair.CurrentVersion != observedAgain.Serving || pair.RollbackTarget != applied.Target ||
+				pair.RollbackArtifact.Image != nextImage.ImmutableRef || !bytes.Equal(pair.RollbackManifest, finalBundle.Forward) {
+				t.Fatalf("recovery did not follow its latest two verified candidates: %v", err)
+			}
+			onlyCurrentWitness := registryRehomeWitnessFiles{pair.TerminalWitness: witnessFiles[pair.TerminalWitness]}
+			if _, err := ReadRegistryRehomeSuccessorRecovery(ctx, readerLedger, scope, observer, bundle, bundleReport.BundleDigest,
+				appliedRef, onlyCurrentWitness, registry); err == nil {
+				t.Fatal("recovered the follow-up without the independent witness for its rollback")
 			}
 		})
 		return

@@ -38,15 +38,16 @@ type RegistryRehomeSuccessorObservation struct {
 // independent registry, and the approved health endpoints.
 func ObserveRegistryRehomeSuccessorServing(ctx context.Context, client kubernetes.Interface, journal *productioncontrol.Journal,
 	cluster, intentDigest string, enrollment RegistryRehomeSuccessorEnrollment, observer ed25519.PublicKey,
-	recoveryRaw []byte, recoveryPin string, registry *IndependentRegistry, route RegistryRehomeRoute) (RegistryRehomeSuccessorObservation, error) {
+	recoveryRaw []byte, recoveryPin string, registry *IndependentRegistry, route RegistryRehomeRoute,
+	witnesses productioncontrol.WitnessReader) (RegistryRehomeSuccessorObservation, error) {
 	return observeRegistryRehomeSuccessorServing(ctx, client, journal, cluster, intentDigest, enrollment, observer,
-		recoveryRaw, recoveryPin, registry, route, readRegistryRehomeHTTP)
+		recoveryRaw, recoveryPin, registry, route, readRegistryRehomeHTTP, witnesses)
 }
 
 func observeRegistryRehomeSuccessorServing(ctx context.Context, client kubernetes.Interface, journal *productioncontrol.Journal,
 	cluster, intentDigest string, enrollment RegistryRehomeSuccessorEnrollment, observer ed25519.PublicKey,
 	recoveryRaw []byte, recoveryPin string, registry *IndependentRegistry, route RegistryRehomeRoute,
-	readHTTP registryRehomeHTTPReader) (RegistryRehomeSuccessorObservation, error) {
+	readHTTP registryRehomeHTTPReader, witnesses productioncontrol.WitnessReader) (RegistryRehomeSuccessorObservation, error) {
 	var none RegistryRehomeSuccessorObservation
 	frozen := enrollment.Cutover
 	id := declarativerelease.ResourceIdentity{APIVersion: "apps/v1", Kind: "Deployment", Namespace: frozen.Namespace, Name: frozen.Deployment}
@@ -55,7 +56,7 @@ func observeRegistryRehomeSuccessorServing(ctx context.Context, client kubernete
 		return none, errors.New("successor observation requires the frozen enrolled provider and independent health readers")
 	}
 	scope := productioncontrol.Scope{ClusterID: cluster, ResourceID: nativeKubernetesResourceID(id)}
-	v, err := loadAppliedRegistryRehomeBaseline(ctx, journal, scope, observer, recoveryRaw, recoveryPin)
+	v, err := LoadRegistryRehomeReleaseHead(ctx, journal, scope, observer, recoveryRaw, recoveryPin, witnesses)
 	if err != nil {
 		return none, err
 	}
@@ -97,7 +98,7 @@ func observeRegistryRehomeSuccessorServing(ctx context.Context, client kubernete
 	out := RegistryRehomeSuccessorObservation{Enrollment: enrollment, Claim: claim, LastVerified: v.state.LastVerified,
 		Serving: v.state.LastVerified, Target: bundle.Prepared.LKG, Outcome: productioncontrol.NotApplied,
 		registryRehomeHealthEvidence: registryRehomeHealthEvidence{Route: route}}
-	release, manifest := v.verified.archive.forward.release, bundle.LKG
+	release, _, manifest, _, _ := v.currentRelease()
 	switch live.Generation {
 	case pre.Generation:
 		out.Artifact, err = v.VerifyCurrentArtifact(ctx, registry)

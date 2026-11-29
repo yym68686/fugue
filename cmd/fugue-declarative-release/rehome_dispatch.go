@@ -63,10 +63,19 @@ func runRegistryRehomeSuccessor(parent context.Context, args []string, out io.Wr
 		return err
 	}
 	defer clear(backup)
+	var witnesses productioncontrol.WitnessReader
+	if cfg.WitnessDirectory != "" {
+		source, err := productioncontrol.OpenWitnessDirectory(cfg.WitnessDirectory)
+		if err != nil {
+			return err
+		}
+		defer source.Close()
+		witnesses = source
+	}
 	emit := json.NewEncoder(out).Encode
 	enrollment := releaseguardian.RegistryRehomeSuccessorEnrollment{Cutover: cfg.Cutover, Provider: cfg.Provider}
 	if !dispatch {
-		v, err := releaseguardian.LoadVerifiedRegistryRehomeBaseline(ctx, journal, scope, cfg.Observer, backup, cfg.RecoveryBundlePin)
+		v, err := releaseguardian.LoadRegistryRehomeReleaseHead(ctx, journal, scope, cfg.Observer, backup, cfg.RecoveryBundlePin, witnesses)
 		if err != nil {
 			return err
 		}
@@ -116,7 +125,7 @@ func runRegistryRehomeSuccessor(parent context.Context, args []string, out io.Wr
 		return err
 	}
 	result, err := releaseguardian.DispatchRegistryRehomeSuccessor(ctx, journal, cluster, enrollment, writer, registry,
-		&rehomeSuccessorRuntime{reads.cluster, reads}, cfg.Observer, backup, proof, cfg.RecoveryBundlePin, args[4], args[2], args[3])
+		&rehomeSuccessorRuntime{reads.cluster, reads}, cfg.Observer, backup, proof, cfg.RecoveryBundlePin, args[4], args[2], args[3], witnesses)
 	if result.Claim.Fence != 0 {
 		if emitErr := emit(result); emitErr != nil {
 			return errors.Join(err, emitErr)

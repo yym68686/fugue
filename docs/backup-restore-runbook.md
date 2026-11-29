@@ -384,8 +384,10 @@ The private reader configuration contains `journalConfig`, `resourceId`,
 `observerPublicKey`, `recoveryBundle`, `recoveryBundlePin`, `kubeconfig`,
 `kubeContext`, `provider` (the enrolled `endpoint`, `ca_digest` and
 `namespace_uid`), `registry`, and optional `registryAuthFile`. Use
-separately provisioned read-only credentials. The command verifies both exact
-runtime images, the recovered predecessor and its live health, and brackets
+separately provisioned read-only credentials. Once a successor has settled as
+applied, set `witnessDirectory` to the independently retained terminal
+witnesses. The command verifies both exact runtime images, the recovered
+predecessor and its live health, and brackets
 the prewrite snapshot with resource and journal reads. It issues only GETs
 to Kubernetes and never reserves an intent, performs server-side dry-run,
 or authorizes a rollout. The emitted rollback anchor identifies the applied
@@ -401,12 +403,13 @@ owner's separate approval for this exact intent.
 Read the recorded intent's rollback identity from the standalone bootstrap:
 
 ```bash
-fugue-release-bootstrap read-registry-rehome-successor-rollback "$READ_ONLY_JOURNAL_CONFIG" "$READER_ENROLLMENT" "$BUNDLE" "$INDEPENDENTLY_PINNED_BUNDLE_SHA256" "$SUCCESSOR_INTENT_DIGEST" "$REGISTRY_ENDPOINT_CONFIG"
+fugue-release-bootstrap read-registry-rehome-successor-rollback "$READ_ONLY_JOURNAL_CONFIG" "$READER_ENROLLMENT" "$BUNDLE" "$INDEPENDENTLY_PINNED_BUNDLE_SHA256" "$SUCCESSOR_INTENT_DIGEST" "$REGISTRY_ENDPOINT_CONFIG" "$INDEPENDENT_WITNESS_DIRECTORY"
 ```
 
 This runs with SELECT-only access and uses the pinned bundle and independent
-registry without contacting the Fugue API, Kubernetes, or GitHub. It checks
-the exact open claim if the successor is pending. A completed successor can
+registry without contacting the Fugue API, Kubernetes, or GitHub. The last
+argument can be omitted when the recorded rollback is the original rehome
+version. It checks the exact open claim if the successor is pending. A completed successor can
 still read its sealed rollback after the verified journal version advances.
 The output reports `lastVerifiedVersion` separately from the rollback anchor
 and image. Applying that image requires the Guardian's fenced execution path.
@@ -416,7 +419,9 @@ Deployment scope. Its profile adds `cutover` with phase `journal`. Dispatch also
 requires a separate `readKubeconfig` and `readKubeContext`. The `kubeconfig` and
 `kubeContext` identify the enrolled Guardian writer. The journal principal
 needs SELECT of history and INSERT on claims and launches. Use the read-only
-journal profile for boundary review.
+journal profile for boundary review. Include `witnessDirectory` in the
+reviewer, writer and frozen enrollment profiles after the first successor
+settles.
 
 ```bash
 fugue-declarative-release rehome-successor-boundary "$REVIEWER_CONFIG" "$SUCCESSOR_INTENT_DIGEST" "$APPROVAL_DIGEST"
@@ -448,9 +453,11 @@ report's `finishedAt` as the observation time in Unix seconds. Submit the
 signed terminal witness through the independent bootstrap's `settle` command
 with a `journal` cutover profile after the observer has verified both records.
 
-Recover the settled first successor and its rollback independently of the
-Fugue API and Kubernetes release Monitor. Use a read-only journal identity
-and keep the signed terminal witness in the independent evidence directory.
+Recover the latest settled successor and its immediate rollback independently
+of the Fugue API and Kubernetes release Monitor. Use a read-only journal
+identity and retain the signed terminal witnesses for both versions in the
+independent evidence directory. The original rehome version uses its
+dedicated applied receipt.
 
 ```bash
 fugue-release-bootstrap read-verified-registry-rehome-successor "$READ_ONLY_JOURNAL_CONFIG" "$READER_ENROLLMENT" "$BUNDLE" "$INDEPENDENTLY_PINNED_BUNDLE_SHA256" "$SUCCESSOR_INTENT_DIGEST" "$REGISTRY_ENDPOINT_CONFIG" "$INDEPENDENT_WITNESS_DIRECTORY"

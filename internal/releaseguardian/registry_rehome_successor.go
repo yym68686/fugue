@@ -144,8 +144,13 @@ func shadowRegistryRehomeSuccessor(verified verifiedRegistryRehomeRecoveryBundle
 	if err != nil {
 		return none, err
 	}
+	return checkRegistryRehomeSuccessorBundle(baseline, verified.archive.forward.release, current, input.Target, bundle)
+}
+
+func checkRegistryRehomeSuccessorBundle(baseline RegistryRehomeBaseline, source declarativerelease.PlanRelease,
+	current []byte, target declarativerelease.TargetIdentity, bundle ExecutionBundle) (RegistryRehomeSuccessorShadow, error) {
+	var none RegistryRehomeSuccessorShadow
 	release, prepared, artifact := bundle.Release, bundle.Prepared, bundle.Artifact
-	source := verified.archive.forward.release
 	if err := checkRegistryRehomeSuccessorRelease(baseline, source, release); err != nil {
 		return none, err
 	}
@@ -158,11 +163,11 @@ func shadowRegistryRehomeSuccessor(verified verifiedRegistryRehomeRecoveryBundle
 		prepared.IntentDigest != release.IntentDigest {
 		return none, errors.New("registry rehome successor artifact and execution do not bind the same candidate")
 	}
-	registry, err := name.NewDigest(input.Target.ImageRef, name.StrictValidation)
-	if err != nil || registry.Context().Name() != artifact.Repository || prepared.Forward.ImageRef == input.Target.ImageRef {
+	registry, err := name.NewDigest(target.ImageRef, name.StrictValidation)
+	if err != nil || registry.Context().Name() != artifact.Repository || prepared.Forward.ImageRef == target.ImageRef {
 		return none, errors.New("registry rehome successor must select a different immutable image in the same independent repository")
 	}
-	if prepared.LKG != baseline.Current.Target || !bytes.Equal(bundle.LKG, current) {
+	if prepared.LKG != target || !bytes.Equal(bundle.LKG, current) {
 		return none, errors.New("registry rehome successor rollback differs from the exact relocated current release")
 	}
 	if _, err := declarativerelease.BindGuardianLKG(bundle.Plan, baseline.Key.Component, declarativerelease.RenderedManifests{Forward: bundle.Forward}, current); err != nil {
@@ -191,6 +196,7 @@ func shadowRegistryRehomeSuccessor(verified verifiedRegistryRehomeRecoveryBundle
 	if len(a) != len(b) {
 		return none, errors.New("registry rehome successor changes the companion inventory")
 	}
+	var companions []declarativerelease.ResourceIdentity
 	for i, id := range a {
 		if id != b[i] {
 			return none, errors.New("registry rehome successor changes the companion inventory")
@@ -198,6 +204,7 @@ func shadowRegistryRehomeSuccessor(verified verifiedRegistryRehomeRecoveryBundle
 		if id == baseline.Workload {
 			continue
 		}
+		companions = append(companions, id)
 		previous, err := registryRehomeCompanionShape(before.Items[i], id, baseline.Workload.Namespace)
 		if err != nil {
 			return none, err
@@ -238,7 +245,7 @@ func shadowRegistryRehomeSuccessor(verified verifiedRegistryRehomeRecoveryBundle
 	return RegistryRehomeSuccessorShadow{
 		Baseline: baseline.Version(), Scope: baseline.Scope, Workload: baseline.Workload,
 		Forward: prepared.Forward, Rollback: prepared.LKG, ExecutionPlan: prepared.PlanDigest,
-		ArtifactReceipt: artifact.ReceiptDigest, StaticCompanions: input.Companions,
+		ArtifactReceipt: artifact.ReceiptDigest, StaticCompanions: companions,
 	}, nil
 }
 

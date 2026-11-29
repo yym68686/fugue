@@ -12,10 +12,10 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
-// VerifiedRegistryRehomeBaseline reconstructs the retained releases without
-// issuing synthetic legacy MonitorRecords or ArtifactReceipts. The manifests
-// are the exact bytes to use when comparing a successor or planning recovery.
-// This read does not re-observe live serving health or confer write authority.
+// VerifiedRegistryRehomeBaseline retains the original rehome evidence and,
+// when present, the journal's latest verified successor. The exported baseline
+// and manifests describe the original rehome. The rollback anchor resolves
+// to the current verified journal version.
 type VerifiedRegistryRehomeBaseline struct {
 	Baseline         RegistryRehomeBaseline
 	EvidenceDigest   string
@@ -23,12 +23,22 @@ type VerifiedRegistryRehomeBaseline struct {
 	RollbackManifest []byte
 	verified         verifiedRegistryRehomeRecoveryBundle
 	state            productioncontrol.ResourceState
+	observer         ed25519.PublicKey
+	witnesses        productioncontrol.WitnessReader
+	applied          *journalReleasePredecessor
 }
 
-// RegistryRehomeRollbackAnchor names the journal version to restore and
-// the signed registry rehome receipt that binds its independently retained
-// manifests. A confirmed compensation can advance Version while preserving
-// the same content digest and applied receipt.
+type journalReleasePredecessor struct {
+	claim   productioncontrol.Claim
+	result  productioncontrol.ExecutionResult
+	payload registryRehomeReleaseIntent
+	bundle  ExecutionBundle
+	witness productioncontrol.ExecutionWitness
+}
+
+// RegistryRehomeRollbackAnchor names the journal version to restore and the
+// independent applied evidence binding its retained manifest. Compensation
+// can advance Version while preserving the content and applied evidence.
 type RegistryRehomeRollbackAnchor struct {
 	Version      productioncontrol.Version `json:"version"`
 	IntentDigest string                    `json:"intentDigest"`
@@ -41,12 +51,27 @@ func (v VerifiedRegistryRehomeBaseline) RollbackAnchor() RegistryRehomeRollbackA
 }
 
 func (v VerifiedRegistryRehomeBaseline) rollbackAnchor(version productioncontrol.Version) RegistryRehomeRollbackAnchor {
+	if v.applied != nil {
+		return RegistryRehomeRollbackAnchor{version, v.applied.claim.IntentDigest, v.Baseline.RecoveryBundle, v.applied.result.EvidenceDigest}
+	}
 	return RegistryRehomeRollbackAnchor{version, v.Baseline.IntentDigest, v.Baseline.RecoveryBundle, v.EvidenceDigest}
 }
 
 func (v VerifiedRegistryRehomeBaseline) matchesBaseline(version productioncontrol.Version) bool {
 	root := v.Baseline.Version()
+	if v.applied != nil {
+		root = v.applied.result.Verified
+	}
 	return version.Digest == root.Digest && version.Generation >= root.Generation
+}
+
+func (v VerifiedRegistryRehomeBaseline) currentRelease() (declarativerelease.PlanRelease, declarativerelease.TargetIdentity, []byte, string, string) {
+	if v.applied != nil {
+		b := v.applied.bundle
+		return b.Release, b.Prepared.Forward, b.Forward, b.Artifact.TopDigest, b.Artifact.PlatformManifestDigest
+	}
+	current := v.Baseline.Current
+	return v.verified.archive.forward.release, current.Target, v.CurrentManifest, current.Artifact.RecoveryImage.IndexDigest, current.Artifact.RecoveryImage.ManifestDigest
 }
 
 // CheckPreparationHead brackets slow read-only preparation. Pending work,
@@ -63,14 +88,16 @@ func (v VerifiedRegistryRehomeBaseline) CheckPreparationHead(ctx context.Context
 	return nil
 }
 
-// VerifyCurrentArtifact verifies the retained source receipt's exact mirror
-// in the enrolled runtime registry. It never synthesizes an ArtifactReceipt
-// for the relocated version or contacts its historical registry.
+// VerifyCurrentArtifact checks the latest verified image against its retained
+// receipt in the enrolled runtime registry.
 func (v VerifiedRegistryRehomeBaseline) VerifyCurrentArtifact(ctx context.Context, registry *IndependentRegistry) (declarativerelease.RegistryVerification, error) {
 	var none declarativerelease.RegistryVerification
 	if registry == nil || registry.transport == nil || v.verified.report.BundleDigest == "" ||
 		v.verified.report.BundleDigest != v.Baseline.RecoveryBundle {
 		return none, errors.New("verified registry rehome root or independent registry is unavailable")
+	}
+	if v.applied != nil {
+		return registry.VerifyRuntimeArtifact(ctx, v.applied.bundle.Artifact)
 	}
 	current := v.Baseline.Current
 	ref, err := name.NewDigest(current.Target.ImageRef, name.StrictValidation)
@@ -173,14 +200,28 @@ func verifyRegistryRehomeAppliedReadback(ctx context.Context, client kubernetes.
 // head is an error; callers must not fall back to a Git/legacy monitor version.
 func LoadVerifiedRegistryRehomeBaseline(ctx context.Context, journal *productioncontrol.Journal, scope productioncontrol.Scope,
 	observer ed25519.PublicKey, recoveryRaw []byte, independentlyPinnedBundle string) (VerifiedRegistryRehomeBaseline, error) {
-	verified, err := loadAppliedRegistryRehomeBaseline(ctx, journal, scope, observer, recoveryRaw, independentlyPinnedBundle)
+	return LoadRegistryRehomeReleaseHead(ctx, journal, scope, observer, recoveryRaw, independentlyPinnedBundle, nil)
+}
+
+// LoadRegistryRehomeReleaseHead opens the authenticated latest release,
+// including a successor to the original registry rehome. It permits a
+// separate pending claim while retaining the verified content.
+func LoadRegistryRehomeReleaseHead(ctx context.Context, journal *productioncontrol.Journal, scope productioncontrol.Scope,
+	observer ed25519.PublicKey, raw []byte, pin string, witnesses productioncontrol.WitnessReader) (VerifiedRegistryRehomeBaseline, error) {
+	v, err := loadAppliedRegistryRehomeBaseline(ctx, journal, scope, observer, raw, pin)
 	if err != nil {
 		return VerifiedRegistryRehomeBaseline{}, err
 	}
-	if !verified.matchesBaseline(verified.state.LastVerified) {
-		return VerifiedRegistryRehomeBaseline{}, errors.New("registry rehome baseline is not the current verified journal version")
+	v.witnesses = witnesses
+	v, err = v.withVersion(ctx, journal, v.state.LastVerified)
+	if err != nil {
+		return VerifiedRegistryRehomeBaseline{}, err
 	}
-	return verified, nil
+	head, err := journal.ReadResource(ctx, scope)
+	if err != nil || head != v.state {
+		return VerifiedRegistryRehomeBaseline{}, errors.Join(errors.New("verified release head changed while resolving settlement evidence"), err)
+	}
+	return v, nil
 }
 
 func loadAppliedRegistryRehomeBaseline(ctx context.Context, journal *productioncontrol.Journal, scope productioncontrol.Scope,
@@ -219,5 +260,5 @@ func loadAppliedRegistryRehomeBaseline(ctx context.Context, journal *productionc
 		return none, errors.Join(errors.New("registry rehome verified head changed during recovery"), err)
 	}
 	return VerifiedRegistryRehomeBaseline{Baseline: baseline, EvidenceDigest: result.EvidenceDigest, CurrentManifest: current, RollbackManifest: rollback,
-		verified: verified, state: before}, nil
+		verified: verified, state: before, observer: append(ed25519.PublicKey(nil), observer...)}, nil
 }

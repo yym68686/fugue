@@ -169,6 +169,9 @@ func readVerifiedRegistryRehomeBaseline(ctx context.Context, args []string, out 
 	switch command {
 	case "read-registry-rehome-successor-rollback":
 		want = 6
+		if len(args) == 7 {
+			want = 7
+		}
 	case "read-verified-registry-rehome-successor":
 		want = 7
 	}
@@ -224,24 +227,25 @@ func readVerifiedRegistryRehomeBaseline(ctx context.Context, args []string, out 
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	scope := productioncontrol.Scope{ClusterID: cluster, ResourceID: config.ResourceID}
-	switch command {
-	case "read-verified-registry-rehome-successor":
-		if !filepath.IsAbs(args[6]) {
-			return errors.New("retained witness directory must be an absolute path")
-		}
-		source, err := os.OpenRoot(args[6])
+	var witnesses productioncontrol.WitnessReader
+	if want == 7 {
+		source, err := productioncontrol.OpenWitnessDirectory(args[6])
 		if err != nil {
-			return errors.New("independent witness directory is unavailable")
+			return err
 		}
 		defer source.Close()
+		witnesses = source
+	}
+	switch command {
+	case "read-verified-registry-rehome-successor":
 		recovery, err := releaseguardian.ReadRegistryRehomeSuccessorRecovery(ctx, j, scope, config.Observer,
-			bundle, args[3], args[4], directoryWitnesses{source}, registry)
+			bundle, args[3], args[4], witnesses, registry)
 		if err != nil {
 			return err
 		}
 		return json.NewEncoder(out).Encode(recovery)
 	case "read-registry-rehome-successor-rollback":
-		rollback, err := releaseguardian.ReadRegistryRehomeSuccessorRollback(ctx, j, scope, config.Observer, bundle, args[3], args[4], registry)
+		rollback, err := releaseguardian.ReadRegistryRehomeSuccessorRollback(ctx, j, scope, config.Observer, bundle, args[3], args[4], registry, witnesses)
 		if err != nil {
 			return err
 		}

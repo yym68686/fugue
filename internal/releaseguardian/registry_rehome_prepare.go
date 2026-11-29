@@ -26,30 +26,29 @@ func (v VerifiedRegistryRehomeBaseline) PrepareSuccessor(ctx context.Context, re
 	plan declarativerelease.Plan, artifact declarativerelease.ArtifactReceipt, manifest []byte) (ExecutionBundle, error) {
 	var none ExecutionBundle
 	baseline := v.Baseline
+	source, previous, current, index, platform := v.currentRelease()
 	if reads == nil || v.verified.report.BundleDigest == "" || v.verified.report.BundleDigest != baseline.RecoveryBundle || v.EvidenceDigest == "" ||
 		!v.matchesBaseline(v.state.LastVerified) || v.state.Pending != "" ||
-		digest(v.CurrentManifest) != baseline.Current.Target.ManifestDigest || len(plan.Releases) != 1 {
+		digest(current) != previous.ManifestDigest || len(plan.Releases) != 1 {
 		return none, errors.New("successor preparation requires one release and a verified registry rehome journal head")
 	}
 	release := plan.Releases[0]
-	source := v.verified.archive.forward.release
 	if err := checkRegistryRehomeSuccessorRelease(baseline, source, release); err != nil {
 		return none, err
 	}
-	cur := baseline.Current
-	if !release.ExpectedPreviousPresent || release.ExpectedPreviousConfigSHA != cur.Target.ConfigSHA ||
-		release.ExpectedPreviousManifestSHA != cur.Target.ManifestSHA || release.ExpectedPreviousOCIRevision != cur.Target.OCIRevision ||
-		release.ExpectedPreviousImageDigest != cur.Artifact.RecoveryImage.IndexDigest ||
-		release.Artifact.Repository+"@"+release.ExpectedPreviousImageDigest != cur.Target.ImageRef ||
-		release.Artifact.Repository != artifact.Repository || artifact.ImmutableRef == cur.Target.ImageRef {
+	if !release.ExpectedPreviousPresent || release.ExpectedPreviousConfigSHA != previous.ConfigSHA ||
+		release.ExpectedPreviousManifestSHA != previous.ManifestSHA || release.ExpectedPreviousOCIRevision != previous.OCIRevision ||
+		release.ExpectedPreviousImageDigest != index ||
+		release.Artifact.Repository+"@"+release.ExpectedPreviousImageDigest != previous.ImageRef ||
+		release.Artifact.Repository != artifact.Repository || artifact.ImmutableRef == previous.ImageRef {
 		return none, errors.New("successor release does not name the exact relocated current predecessor")
 	}
-	rendered, err := declarativerelease.RenderManifests(plan, baseline.Key.Component, artifact, bytes.NewReader(manifest), bytes.NewReader(v.CurrentManifest))
+	rendered, err := declarativerelease.RenderManifests(plan, baseline.Key.Component, artifact, bytes.NewReader(manifest), bytes.NewReader(current))
 	if err != nil {
 		return none, err
 	}
-	rendered, err = declarativerelease.BindGuardianLKG(plan, baseline.Key.Component, rendered, v.CurrentManifest)
-	if err != nil || !bytes.Equal(rendered.LKG, v.CurrentManifest) {
+	rendered, err = declarativerelease.BindGuardianLKG(plan, baseline.Key.Component, rendered, current)
+	if err != nil || !bytes.Equal(rendered.LKG, current) {
 		return none, errors.Join(errors.New("successor rendering changed the exact relocated predecessor"), err)
 	}
 	forward := declarativerelease.TargetIdentity{Present: true, ImageRef: artifact.ImmutableRef, ConfigSHA: artifact.ConfigSHA,
@@ -58,7 +57,7 @@ func (v VerifiedRegistryRehomeBaseline) PrepareSuccessor(ctx context.Context, re
 	if err != nil {
 		return none, err
 	}
-	b, err := VerifyNativeReleaseResourceSet(rendered.LKG, baseline.Workload, cur.Target)
+	b, err := VerifyNativeReleaseResourceSet(rendered.LKG, baseline.Workload, previous)
 	if err != nil || !slices.Equal(a, b) {
 		return none, errors.Join(errors.New("successor changes a read-only companion"), err)
 	}
@@ -87,7 +86,7 @@ func (v VerifiedRegistryRehomeBaseline) PrepareSuccessor(ctx context.Context, re
 		return none, errors.Join(errors.New("relocated predecessor Deployment has been replaced"), err)
 	}
 	services, err := BindNativeStaticServices(baseline.Workload, declarativerelease.ExecutionPlan{
-		Forward: forward, LKG: cur.Target, Prewrite: before,
+		Forward: forward, LKG: previous, Prewrite: before,
 	}, rendered.Forward, rendered.LKG)
 	if err != nil {
 		return none, err
@@ -100,9 +99,9 @@ func (v VerifiedRegistryRehomeBaseline) PrepareSuccessor(ctx context.Context, re
 			return none, errors.New("relocated predecessor Service has been replaced")
 		}
 	}
-	observed, err := reads.ObservePredecessor(ctx, source, cur.Target, currentImage, rendered.LKG, services)
+	observed, err := reads.ObservePredecessor(ctx, source, previous, currentImage, rendered.LKG, services)
 	if err != nil || !observed.SameResourceCAS(before) || observed.ImageID == "" ||
-		(observed.ImageID != cur.Artifact.RecoveryImage.IndexDigest && observed.ImageID != cur.Artifact.RecoveryImage.ManifestDigest) {
+		(observed.ImageID != index && observed.ImageID != platform) {
 		return none, errors.Join(errors.New("relocated predecessor workload or running image changed during preparation"), err)
 	}
 	after, err := readCAS()
@@ -124,7 +123,7 @@ func (v VerifiedRegistryRehomeBaseline) PrepareSuccessor(ctx context.Context, re
 	if err != nil {
 		return none, err
 	}
-	if _, err := shadowRegistryRehomeSuccessor(v.verified, baseline, bundle); err != nil {
+	if err := v.checkSuccessorBundle(bundle); err != nil {
 		return none, err
 	}
 	return bundle, nil

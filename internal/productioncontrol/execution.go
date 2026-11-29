@@ -352,6 +352,35 @@ func (j *Journal) ReadExecution(ctx context.Context, scope Scope, intentDigest s
 	return claim, &result, nil
 }
 
+// ReadAppliedReleaseIntent finds the settled release which introduced a
+// content digest. Restorations may advance the generation without publishing
+// a different version. Multiple matching releases are ambiguous.
+func (j *Journal) ReadAppliedReleaseIntent(ctx context.Context, scope Scope, version Version) (string, error) {
+	if !scope.valid() || !version.valid() {
+		return "", errors.New("invalid applied release version")
+	}
+	rows, err := j.db.QueryContext(ctx, `SELECT c.intent_digest FROM fugue_control.execution_claims c
+		JOIN fugue_control.execution_results r ON r.intent_digest=c.intent_digest
+		WHERE c.cluster_id=$1 AND c.resource_id=$2 AND r.outcome='applied'
+			AND r.verified_digest=$3 AND r.generation<=$4 LIMIT 2`,
+		scope.ClusterID, scope.ResourceID, version.Digest, version.Generation)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return "", errors.Join(ErrResourceDrift, rows.Err())
+	}
+	var ref string
+	if err := rows.Scan(&ref); err != nil {
+		return "", err
+	}
+	if rows.Next() || !digestPattern.MatchString(ref) {
+		return "", errors.New("ambiguous or invalid applied release history")
+	}
+	return ref, rows.Err()
+}
+
 // ReserveExecution records a durable one-time claim. Only created=true
 // permits attempting provider dispatch, after rechecking authority and CAS
 // at the provider boundary. A commit error, repeated call, or restart never

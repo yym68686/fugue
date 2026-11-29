@@ -112,7 +112,8 @@ type RegistryRehomeSuccessorDispatch struct {
 // delayed provider requests. On interruption the journal retains its LKG.
 func DispatchRegistryRehomeSuccessor(ctx context.Context, j *productioncontrol.Journal, cluster string,
 	e RegistryRehomeSuccessorEnrollment, kube *rest.Config, registry *IndependentRegistry, runtime RegistryRehomeSuccessorRuntime,
-	observer ed25519.PublicKey, recoveryRaw, evidence []byte, bundlePin, actor, intentDigest, approvalDigest string) (RegistryRehomeSuccessorDispatch, error) {
+	observer ed25519.PublicKey, recoveryRaw, evidence []byte, bundlePin, actor, intentDigest, approvalDigest string,
+	witnesses productioncontrol.WitnessReader) (RegistryRehomeSuccessorDispatch, error) {
 	var out RegistryRehomeSuccessorDispatch
 	if j == nil || runtime == nil || registry == nil {
 		return out, errors.New("successor dispatch requires an enrolled journal, registry, and runtime")
@@ -125,6 +126,7 @@ func DispatchRegistryRehomeSuccessor(ctx context.Context, j *productioncontrol.J
 	if err != nil {
 		return out, err
 	}
+	v.witnesses = witnesses
 	intent, raw, bundle, err := v.readSuccessor(ctx, j, intentDigest)
 	if err != nil {
 		return out, err
@@ -138,6 +140,10 @@ func DispatchRegistryRehomeSuccessor(ctx context.Context, j *productioncontrol.J
 		return out, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
+		return out, err
+	}
+	v, err = v.withVersion(ctx, j, v.state.LastVerified)
+	if err != nil {
 		return out, err
 	}
 	boundary, err := registryRehomeSuccessorBoundary(e, v, intent, bundle, intentDigest, approvalDigest)
@@ -189,7 +195,7 @@ func DispatchRegistryRehomeSuccessor(ctx context.Context, j *productioncontrol.J
 	if err != nil {
 		return out, err
 	}
-	source := v.verified.archive.forward.release
+	source, _, _, _, _ := v.currentRelease()
 	observed, err := runtime.ObservePredecessor(ctx, source, bundle.Prepared.LKG, rollback, bundle.LKG, services)
 	if err != nil || !observed.SameResourceCAS(bundle.Prepared.Prewrite) {
 		return out, errors.Join(errors.New("successor predecessor changed after the reviewed prewrite"), err)
@@ -246,7 +252,8 @@ func validateSuccessorSelector(bundle ExecutionBundle) error {
 }
 
 func (v VerifiedRegistryRehomeBaseline) validateSuccessorServingContracts(bundle ExecutionBundle) error {
-	for _, release := range []declarativerelease.PlanRelease{v.verified.archive.forward.release, bundle.Release} {
+	source, _, _, _, _ := v.currentRelease()
+	for _, release := range []declarativerelease.PlanRelease{source, bundle.Release} {
 		if _, _, err := registryRehomeServingProbes(release, v.Baseline.Key, v.Baseline.Workload); err != nil {
 			return err
 		}

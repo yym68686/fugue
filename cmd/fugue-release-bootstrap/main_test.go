@@ -48,12 +48,11 @@ func TestBootstrapUsesTamperEvidentWitnessPathsAndSeparateModes(t *testing.T) {
 	if _, err := parseRequest([]string{"settle", a, "unknown", "8", a, b}); err == nil {
 		t.Fatal("unknown outcome was treated as terminal")
 	}
-	root, err := os.OpenRoot(dir)
+	source, err := productioncontrol.OpenWitnessDirectory(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer root.Close()
-	source := directoryWitnesses{root}
+	defer source.Close()
 	witness := filepath.Join(dir, strings.TrimPrefix(a, "sha256:")+".json")
 	if err := os.WriteFile(witness, []byte("{}"), 0600); err != nil {
 		t.Fatal(err)

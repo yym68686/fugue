@@ -37,7 +37,7 @@ const usage = `usage: fugue-release-bootstrap verify-release-recovery-archive AR
        fugue-release-bootstrap verify-release-registry-rehome BUNDLE EXPECTED_SHA256 [REGISTRY_ENDPOINT_CONFIG]
        fugue-release-bootstrap verify-release-registry-rehome-baseline BASELINE BASELINE_PIN BUNDLE BUNDLE_PIN [REGISTRY_ENDPOINT_CONFIG]
        fugue-release-bootstrap read-verified-registry-rehome-baseline JOURNAL_CONFIG READER_CONFIG BUNDLE BUNDLE_PIN
-       fugue-release-bootstrap read-registry-rehome-successor-rollback JOURNAL_CONFIG READER_CONFIG BUNDLE BUNDLE_PIN INTENT_DIGEST REGISTRY_ENDPOINT_CONFIG
+       fugue-release-bootstrap read-registry-rehome-successor-rollback JOURNAL_CONFIG READER_CONFIG BUNDLE BUNDLE_PIN INTENT_DIGEST REGISTRY_ENDPOINT_CONFIG [WITNESS_DIRECTORY]
        fugue-release-bootstrap read-verified-registry-rehome-successor JOURNAL_CONFIG READER_CONFIG BUNDLE BUNDLE_PIN INTENT_DIGEST REGISTRY_ENDPOINT_CONFIG WITNESS_DIRECTORY
        fugue-release-bootstrap CONFIG publish INTENT_DIGEST APPROVAL_DIGEST ATTESTATION_FILE
        fugue-release-bootstrap CONFIG observe INTENT_DIGEST
@@ -144,12 +144,12 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	source, err := os.OpenRoot(cfg.WitnessDirectory)
+	source, err := productioncontrol.OpenWitnessDirectory(cfg.WitnessDirectory)
 	if err != nil {
 		return errors.New("independent witness directory is unavailable")
 	}
 	defer source.Close()
-	execution, err := productioncontrol.NewWitnessedExecutionJournal(journal, directoryWitnesses{source},
+	execution, err := productioncontrol.NewWitnessedExecutionJournal(journal, source,
 		map[string]productioncontrol.TrustedWitness{"provider-observer": {Scope: scope, PublicKey: cfg.ObserverPublicKey}})
 	if err != nil {
 		return err
@@ -380,20 +380,20 @@ func runDNSSettlement(ctx context.Context, j *productioncontrol.Journal, cluster
 		}
 		return emit(record)
 	}
-	root, err := os.OpenRoot(cfg.WitnessDirectory)
+	witnesses, err := productioncontrol.OpenWitnessDirectory(cfg.WitnessDirectory)
 	if err != nil {
 		return errors.New("independent DNS witness directory is unavailable")
 	}
-	defer root.Close()
+	defer witnesses.Close()
 	if req.command == "dns-activate" {
 		record, err := dnscontrol.ApplyCutover(ctx, j, r, cluster, cfg.Actor, req.intent, req.approval, productioncontrol.DNSActivate,
-			directoryWitnesses{root}, cfg.ObserverPublicKey)
+			witnesses, cfg.ObserverPublicKey)
 		if err != nil {
 			return err
 		}
 		return emit(record)
 	}
-	e, err := dnscontrol.NewSettlement(j, r, cluster, directoryWitnesses{root}, cfg.ObserverPublicKey)
+	e, err := dnscontrol.NewSettlement(j, r, cluster, witnesses, cfg.ObserverPublicKey)
 	if err != nil {
 		return err
 	}
@@ -441,12 +441,12 @@ func runParticipation(ctx context.Context, j *productioncontrol.Journal, cluster
 			ExecutionEvidence bool                                `json:"executionEvidence"`
 		}{digest, checkpoint, false})
 	}
-	witnesses, err := os.OpenRoot(cfg.WitnessDirectory)
+	witnesses, err := productioncontrol.OpenWitnessDirectory(cfg.WitnessDirectory)
 	if err != nil {
 		return errors.New("independent witness directory is unavailable")
 	}
 	defer witnesses.Close()
-	e, err := participation.NewOfflineHoldSettlement(j, kube, cluster, cfg.Node, directoryWitnesses{witnesses}, cfg.ObserverPublicKey)
+	e, err := participation.NewOfflineHoldSettlement(j, kube, cluster, cfg.Node, witnesses, cfg.ObserverPublicKey)
 	if err != nil {
 		return err
 	}
@@ -490,8 +490,6 @@ func openRegistry(host, authFile string) (*releaseguardian.IndependentRegistry, 
 	return releaseguardian.NewIndependentRegistry(host, auth, nil)
 }
 
-type directoryWitnesses struct{ root *os.Root }
-
 type observeTransport struct{ next http.RoundTripper }
 
 func (t observeTransport) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -499,21 +497,6 @@ func (t observeTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, errors.New("bootstrap observation only permits plain Kubernetes GET requests")
 	}
 	return t.next.RoundTrip(r)
-}
-
-func (s directoryWitnesses) ReadExecutionWitness(ctx context.Context, digest string) ([]byte, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if !allDigests(digest) {
-		return nil, errors.New("invalid provider witness digest")
-	}
-	file, err := s.root.OpenFile(digest[len("sha256:"):]+".json", os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return nil, errors.New("provider witness is unavailable")
-	}
-	defer file.Close()
-	return boundedRead(file, productioncontrol.MaxWitnessBytes)
 }
 
 func readFile(path string, limit int64) ([]byte, error) {
