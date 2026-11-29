@@ -984,6 +984,83 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 			if err := loaded.CheckPreparationHead(ctx, readerLedger); err != nil {
 				t.Fatal(err)
 			}
+			submission, err := loaded.DraftSuccessor(ctx, readerLedger, "fixture-successor", prepared.Files)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if submission.Intent.CurrentDigest != proposed.BaselineDigest || submission.Intent.RollbackDigest != proposed.BaselineDigest {
+				t.Fatal("release intent does not use the settled journal baseline")
+			}
+			review, err := InspectRegistryRehomeSuccessorSubmission(submission)
+			if err != nil || review == nil || review.Rollback != loaded.RollbackAnchor() || review.Forward != prepared.Prepared.Forward ||
+				review.RollbackTarget != proposed.Current.Target || review.ExecutionPlan != prepared.Prepared.PlanDigest {
+				t.Fatalf("owner review lost the release or rollback binding: %+v %v", review, err)
+			}
+			record, err := ledger.RecordIntent(ctx, "fixture-owner", submission.Intent, submission.Payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := readNativeReleaseIntent(ctx, readerLedger.ReadIntent, scope.ClusterID, record.Digest); err == nil {
+				t.Fatal("legacy publisher accepted the new rollback contract")
+			}
+			checkRollback := func(v VerifiedRegistryRehomeBaseline) {
+				t.Helper()
+				rollback, err := v.ReadSuccessorRollback(ctx, readerLedger, record.Digest, registry)
+				if err != nil || rollback.Anchor != v.RollbackAnchor() || rollback.Target != proposed.Current.Target ||
+					rollback.Artifact.Image != proposed.Current.Target.ImageRef || !bytes.Equal(rollback.Manifest, prepared.LKG) {
+					t.Fatalf("independent bootstrap failed to recover release rollback: %v", err)
+				}
+			}
+			checkRollback(loaded)
+			var tampered registryRehomeReleaseIntent
+			if err := decodeStrict(submission.Payload, &tampered); err != nil {
+				t.Fatal(err)
+			}
+			tampered.Rollback.AppliedProof = otherDigest
+			tamperedBytes, err := declarativerelease.CanonicalJSON(tampered)
+			if err != nil {
+				t.Fatal(err)
+			}
+			other, err := productioncontrol.NewIntent(scope.ClusterID, scope.ResourceID, "fixture-other", productioncontrol.ComponentRelease,
+				proposed.Version().Generation, proposed.BaselineDigest, submission.Intent.TargetDigest, proposed.BaselineDigest, tamperedBytes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			otherRecord, err := ledger.RecordIntent(ctx, "fixture-owner", other, tamperedBytes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := loaded.ReadSuccessorRollback(ctx, readerLedger, otherRecord.Digest, registry); err == nil {
+				t.Fatal("accepted a different applied proof")
+			}
+			approval, err := productioncontrol.SignApproval(submission.Intent, "fixture-owner", key, time.Now(), time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			approvalRecord, err := ledger.RecordApproval(ctx, approval)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Change the head during the registry read. The bootstrap must reject
+			// an observation spanning publication of a new claim.
+			var reserveErr error
+			var created bool
+			changeHead := func() {
+				_, created, reserveErr = execution.ReserveExecution(ctx, "fixture-successor", record.Digest, approvalRecord.Digest)
+			}
+			duringRegistryRead.Store(&changeHead)
+			if _, err := loaded.ReadSuccessorRollback(ctx, readerLedger, record.Digest, registry); !errors.Is(err, productioncontrol.ErrStaleFence) ||
+				reserveErr != nil || !created {
+				t.Fatalf("accepted rollback across a head change: %v (claim: %v %v)", err, created, reserveErr)
+			}
+			pending, err := LoadVerifiedRegistryRehomeBaseline(ctx, readerLedger, scope, observer, bundle, bundleReport.BundleDigest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkRollback(pending)
+			if _, err := pending.DraftSuccessor(ctx, readerLedger, "fixture-next", prepared.Files); err == nil {
+				t.Fatal("drafted another release with a pending claim")
+			}
 		})
 		return
 	}

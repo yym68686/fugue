@@ -743,6 +743,10 @@ func run(ctx context.Context, args []string, out io.Writer, now func() time.Time
 		var handoff *productioncontrol.FrontWorkerShadow
 		var storageAudit *productioncontrol.StorageAuditShadow
 		var registryRehome *releaseguardian.RegistryRehomeReview
+		registrySuccessor, err := releaseguardian.InspectRegistryRehomeSuccessorSubmission(s)
+		if err != nil {
+			return err
+		}
 		if s.Intent.Operation == productioncontrol.ComponentRegistryMove {
 			p, err := releaseguardian.InspectRegistryRehomeSubmission(s)
 			if err != nil {
@@ -778,14 +782,15 @@ func run(ctx context.Context, args []string, out io.Writer, now func() time.Time
 			storageAudit = &p
 		}
 		return emit(struct {
-			Digest         string                                `json:"digest"`
-			Intent         productioncontrol.Intent              `json:"intent"`
-			Hold           json.RawMessage                       `json:"hold,omitempty"`
-			DNS            *dnscontrol.Payload                   `json:"dns,omitempty"`
-			FrontWorker    *productioncontrol.FrontWorkerShadow  `json:"frontWorker,omitempty"`
-			StorageAudit   *productioncontrol.StorageAuditShadow `json:"storageAudit,omitempty"`
-			RegistryRehome *releaseguardian.RegistryRehomeReview `json:"registryRehome,omitempty"`
-		}{digest, s.Intent, hold, dns, handoff, storageAudit, registryRehome})
+			Digest            string                                         `json:"digest"`
+			Intent            productioncontrol.Intent                       `json:"intent"`
+			Hold              json.RawMessage                                `json:"hold,omitempty"`
+			DNS               *dnscontrol.Payload                            `json:"dns,omitempty"`
+			FrontWorker       *productioncontrol.FrontWorkerShadow           `json:"frontWorker,omitempty"`
+			StorageAudit      *productioncontrol.StorageAuditShadow          `json:"storageAudit,omitempty"`
+			RegistryRehome    *releaseguardian.RegistryRehomeReview          `json:"registryRehome,omitempty"`
+			RegistrySuccessor *releaseguardian.RegistryRehomeSuccessorReview `json:"registryRehomeSuccessor,omitempty"`
+		}{digest, s.Intent, hold, dns, handoff, storageAudit, registryRehome, registrySuccessor})
 	case "sign":
 		if len(args) != 6 {
 			return errors.New(usage)
@@ -797,6 +802,9 @@ func run(ctx context.Context, args []string, out io.Writer, now func() time.Time
 		digest, err := s.Intent.Digest()
 		if err != nil || digest != args[2] {
 			return errors.New("submission differs from the exact reviewed intent digest")
+		}
+		if _, err := releaseguardian.InspectRegistryRehomeSuccessorSubmission(s); err != nil {
+			return err
 		}
 		if s.Intent.Operation == productioncontrol.ComponentRegistryMove {
 			if _, err := releaseguardian.InspectRegistryRehomeSubmission(s); err != nil {

@@ -388,6 +388,25 @@ to Kubernetes and never reserves an intent, performs server-side dry-run,
 or authorizes a rollout. The emitted rollback anchor identifies the applied
 receipt and recovery bundle; it is not a MonitorRecord or a new artifact receipt.
 
+Append a `REQUEST_ID` to emit an unsigned submission on standard output.
+Keep it in a private file. The submission binds the durable baseline version,
+the applied evidence digest, the recovery bundle pin and the prepared files
+to the same intent. Use `fugue-production-control inspect` to review the exact
+intent and `record-intent` to retain the submission in the journal. The
+Guardian publisher currently supports monitor-backed releases only.
+
+Read the recorded intent's rollback identity from the standalone bootstrap:
+
+```bash
+fugue-release-bootstrap read-registry-rehome-successor-rollback "$READ_ONLY_JOURNAL_CONFIG" "$READER_ENROLLMENT" "$BUNDLE" "$INDEPENDENTLY_PINNED_BUNDLE_SHA256" "$SUCCESSOR_INTENT_DIGEST" "$REGISTRY_ENDPOINT_CONFIG"
+```
+
+This runs with SELECT-only access and uses the pinned bundle and independent
+registry without contacting the Fugue API, Kubernetes, or GitHub. During a
+claim it checks that the journal still names the exact successor intent. The
+output reports the rollback identity and verified image. Applying that image
+requires the Guardian's fenced execution path.
+
 Do not grant the `registry_rehome_applied` append privilege in production
 until the normal Guardian publisher, runner and rollback path can consume
 this baseline without the old monitor. The isolated settlement path tests

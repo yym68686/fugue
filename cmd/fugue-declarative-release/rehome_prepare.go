@@ -44,8 +44,8 @@ type rehomePrepareConfig struct {
 }
 
 func runPrepareRehomeSuccessor(parent context.Context, args []string, output io.Writer) error {
-	if len(args) != 6 {
-		return errors.New("usage: fugue-declarative-release prepare-rehome-successor READER_CONFIG PLAN ARTIFACT_RECEIPT MANIFEST PLAN_DIR")
+	if len(args) != 6 && len(args) != 7 {
+		return errors.New("usage: fugue-declarative-release prepare-rehome-successor READER_CONFIG PLAN ARTIFACT_RECEIPT MANIFEST PLAN_DIR [REQUEST_ID]")
 	}
 	if !filepath.IsAbs(args[1]) || !filepath.IsAbs(args[5]) {
 		return errors.New("successor reader configuration and output directory must be absolute paths")
@@ -142,9 +142,19 @@ func runPrepareRehomeSuccessor(parent context.Context, args []string, output io.
 	if err := reads.checkEnrollment(ctx, kube, cfg.Provider, baseline.Baseline.Workload.Namespace); err != nil {
 		return err
 	}
+	var submission productioncontrol.Submission
+	if len(args) == 7 {
+		submission, err = baseline.DraftSuccessor(ctx, journal, args[6], bundle.Files)
+		if err != nil {
+			return err
+		}
+	}
 	rendered := declarativerelease.RenderedManifests{Forward: bundle.Forward, LKG: bundle.LKG}
 	if err := writePlanDirectory(args[5], bundle.Plan, bundle.Artifact, rendered, bundle.Prepared); err != nil {
 		return err
+	}
+	if len(args) == 7 {
+		return json.NewEncoder(output).Encode(submission)
 	}
 	return json.NewEncoder(output).Encode(struct {
 		Rollback releaseguardian.RegistryRehomeRollbackAnchor `json:"verifiedRollbackAnchor"`

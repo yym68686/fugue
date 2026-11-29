@@ -164,9 +164,29 @@ func verifyRegistryRehomeBaseline(ctx context.Context, args []string, out io.Wri
 	}{baseline, registry != nil})
 }
 
-func readVerifiedRegistryRehomeBaseline(ctx context.Context, args []string, out io.Writer) error {
-	if len(args) != 4 || !allDigests(args[3]) || !filepath.IsAbs(args[0]) || !filepath.IsAbs(args[1]) {
+func readVerifiedRegistryRehomeBaseline(ctx context.Context, args []string, out io.Writer, successor bool) error {
+	want := 4
+	if successor {
+		want = 6
+	}
+	if len(args) != want || !allDigests(args[3]) || !filepath.IsAbs(args[0]) || !filepath.IsAbs(args[1]) {
 		return errors.New(usage)
+	}
+	var registry *releaseguardian.IndependentRegistry
+	timeout := 30 * time.Second
+	if successor {
+		if !allDigests(args[4]) {
+			return errors.New(usage)
+		}
+		profile, err := readRegistryEndpointConfig(args[5])
+		if err != nil {
+			return err
+		}
+		registry, err = openRegistry(profile.Registry, profile.RegistryAuthFile)
+		if err != nil {
+			return err
+		}
+		timeout = 4 * time.Minute
 	}
 	var config struct {
 		ResourceID string            `json:"resourceId"`
@@ -198,12 +218,19 @@ func readVerifiedRegistryRehomeBaseline(ctx context.Context, args []string, out 
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	verified, err := releaseguardian.LoadVerifiedRegistryRehomeBaseline(ctx, j,
 		productioncontrol.Scope{ClusterID: cluster, ResourceID: config.ResourceID}, config.Observer, bundle, args[3])
 	if err != nil {
 		return err
+	}
+	if successor {
+		rollback, err := verified.ReadSuccessorRollback(ctx, j, args[4], registry)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode(rollback)
 	}
 	return json.NewEncoder(out).Encode(struct {
 		Baseline releaseguardian.RegistryRehomeBaseline `json:"verifiedBaseline"`
