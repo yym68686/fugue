@@ -1,4 +1,4 @@
-package api
+package producerobservation
 
 import (
 	"context"
@@ -10,7 +10,6 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformproducer"
-	"fugue/internal/store"
 )
 
 // The fake models durable occupancy and disconnected clients, not the SQL CAS.
@@ -19,7 +18,7 @@ type captureParticipantTestStore struct {
 	mu               sync.Mutex
 	registered       string
 	registration     error
-	works            map[string]store.ProducerCaptureWork
+	works            map[string]platformproducer.CaptureWork
 	finishes         int
 	closeCalls       int
 	failedFinish     bool
@@ -33,18 +32,18 @@ type captureParticipantTestStore struct {
 	exitScopes       []string
 }
 
-func (db *captureParticipantTestStore) RegisterProducerCaptureParticipant(_ context.Context, p store.ProducerCaptureParticipant, _ model.Principal) error {
+func (db *captureParticipantTestStore) RegisterProducerCaptureParticipant(_ context.Context, p platformproducer.CaptureParticipant, _ model.Principal) error {
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	if db.registration != nil {
 		return db.registration
 	}
-	db.registered, db.works = p.ID, map[string]store.ProducerCaptureWork{}
+	db.registered, db.works = p.ID, map[string]platformproducer.CaptureWork{}
 	db.scopes = slices.Clone(p.Scopes)
 	return nil
 }
 
-func (db *captureParticipantTestStore) AddProducerCaptureParticipantScopes(_ context.Context, p store.ProducerCaptureParticipant, _ model.Principal) (store.ProducerCaptureParticipant, error) {
+func (db *captureParticipantTestStore) AddProducerCaptureParticipantScopes(_ context.Context, p platformproducer.CaptureParticipant, _ model.Principal) (platformproducer.CaptureParticipant, error) {
 	if db.extensionEntered != nil {
 		close(db.extensionEntered)
 		<-db.extensionRelease
@@ -53,7 +52,7 @@ func (db *captureParticipantTestStore) AddProducerCaptureParticipantScopes(_ con
 	defer db.mu.Unlock()
 	db.extensions++
 	if p.ID != db.registered {
-		return store.ProducerCaptureParticipant{}, fmt.Errorf("unknown boot")
+		return platformproducer.CaptureParticipant{}, fmt.Errorf("unknown boot")
 	}
 	for _, scope := range p.Scopes {
 		if !slices.Contains(db.scopes, scope) {
@@ -62,21 +61,21 @@ func (db *captureParticipantTestStore) AddProducerCaptureParticipantScopes(_ con
 	}
 	// A failure here represents commit succeeding before the reply is lost.
 	if db.extensionError != nil {
-		return store.ProducerCaptureParticipant{}, db.extensionError
+		return platformproducer.CaptureParticipant{}, db.extensionError
 	}
-	return store.ProducerCaptureParticipant{ID: p.ID, Scopes: slices.Clone(db.scopes)}, nil
+	return platformproducer.CaptureParticipant{ID: p.ID, Scopes: slices.Clone(db.scopes)}, nil
 }
 
-func (db *captureParticipantTestStore) GetProducerCaptureParticipant(_ context.Context, id string, _ model.Principal) (store.ProducerCaptureParticipant, error) {
+func (db *captureParticipantTestStore) GetProducerCaptureParticipant(_ context.Context, id string, _ model.Principal) (platformproducer.CaptureParticipant, error) {
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	if id != db.registered {
-		return store.ProducerCaptureParticipant{}, fmt.Errorf("unknown boot")
+		return platformproducer.CaptureParticipant{}, fmt.Errorf("unknown boot")
 	}
-	return store.ProducerCaptureParticipant{ID: id, Scopes: slices.Clone(db.scopes)}, nil
+	return platformproducer.CaptureParticipant{ID: id, Scopes: slices.Clone(db.scopes)}, nil
 }
 
-func (db *captureParticipantTestStore) BeginProducerCapture(_ context.Context, id, scope string, policy model.PlatformPublicationPrecondition, _ model.Principal) (store.ProducerCaptureWork, bool, error) {
+func (db *captureParticipantTestStore) BeginProducerCapture(_ context.Context, id, scope string, policy model.PlatformPublicationPrecondition, _ model.Principal) (platformproducer.CaptureWork, bool, error) {
 	if db.admissionEntered != nil {
 		close(db.admissionEntered)
 		<-db.admissionRelease
@@ -84,16 +83,16 @@ func (db *captureParticipantTestStore) BeginProducerCapture(_ context.Context, i
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	if id != db.registered || !slices.Contains(db.scopes, scope) {
-		return store.ProducerCaptureWork{}, false, fmt.Errorf("not enrolled")
+		return platformproducer.CaptureWork{}, false, fmt.Errorf("not enrolled")
 	}
-	w := store.ProducerCaptureWork{ID: model.NewID("capture"), ParticipantID: id, Scope: scope, Policy: policy}
+	w := platformproducer.CaptureWork{ID: model.NewID("capture"), ParticipantID: id, Scope: scope, Policy: policy}
 	db.works[w.ID] = w
 	return w, false, nil
 }
 
 func TestCaptureParticipantCloseDoesNotWaitBehindAdmissionIO(t *testing.T) {
 	db := &captureParticipantTestStore{admissionEntered: make(chan struct{}), admissionRelease: make(chan struct{})}
-	p, err := newPlatformProducerCaptureParticipant(t.Context(), db, []string{platformproducer.Scope})
+	p, err := newCaptureParticipant(t.Context(), db, "producer-boot-test", []string{platformproducer.Scope})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +134,7 @@ func TestCaptureParticipantCloseDoesNotWaitBehindAdmissionIO(t *testing.T) {
 	}
 }
 
-func (db *captureParticipantTestStore) FinishProducerCapture(_ context.Context, w store.ProducerCaptureWork, _ model.Principal) error {
+func (db *captureParticipantTestStore) FinishProducerCapture(_ context.Context, w platformproducer.CaptureWork, _ model.Principal) error {
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	db.finishes++
@@ -146,7 +145,7 @@ func (db *captureParticipantTestStore) FinishProducerCapture(_ context.Context, 
 	return nil
 }
 
-func (db *captureParticipantTestStore) CloseProducerCaptureParticipant(_ context.Context, p store.ProducerCaptureParticipant, _ model.Principal) error {
+func (db *captureParticipantTestStore) CloseProducerCaptureParticipant(_ context.Context, p platformproducer.CaptureParticipant, _ model.Principal) error {
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	db.closeCalls++
@@ -172,7 +171,7 @@ func TestCaptureParticipantDynamicScopesAndUncertainEnrollmentExit(t *testing.T)
 			if uncertain {
 				db.extensionError = fmt.Errorf("commit reply lost")
 			}
-			p, err := newPlatformProducerCaptureParticipant(t.Context(), db, []string{platformproducer.Scope})
+			p, err := newCaptureParticipant(t.Context(), db, "producer-boot-test", []string{platformproducer.Scope})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -202,7 +201,7 @@ func TestCaptureParticipantDynamicScopesAndUncertainEnrollmentExit(t *testing.T)
 
 func TestCaptureParticipantCloseJoinsPendingScopeEnrollment(t *testing.T) {
 	db := &captureParticipantTestStore{extensionEntered: make(chan struct{}), extensionRelease: make(chan struct{})}
-	p, err := newPlatformProducerCaptureParticipant(t.Context(), db, []string{platformproducer.Scope})
+	p, err := newCaptureParticipant(t.Context(), db, "producer-boot-test", []string{platformproducer.Scope})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +242,7 @@ func TestCaptureParticipantCloseJoinsPendingScopeEnrollment(t *testing.T) {
 
 func TestCaptureParticipantConcurrentDynamicScopes(t *testing.T) {
 	db := &captureParticipantTestStore{}
-	p, err := newPlatformProducerCaptureParticipant(t.Context(), db, []string{platformproducer.Scope})
+	p, err := newCaptureParticipant(t.Context(), db, "producer-boot-test", []string{platformproducer.Scope})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +272,7 @@ func TestCaptureParticipantJoinPreservesOccupiedWorkAndNoCancellation(t *testing
 	for _, failedFinish := range []bool{false, true} {
 		t.Run(fmt.Sprint(failedFinish), func(t *testing.T) {
 			db := &captureParticipantTestStore{failedFinish: failedFinish}
-			p, err := newPlatformProducerCaptureParticipant(t.Context(), db, []string{platformproducer.Scope})
+			p, err := newCaptureParticipant(t.Context(), db, "producer-boot-test", []string{platformproducer.Scope})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -325,15 +324,72 @@ func TestCaptureParticipantJoinPreservesOccupiedWorkAndNoCancellation(t *testing
 
 func TestCaptureParticipantRefusesUncertainRegistrationAndLateInstall(t *testing.T) {
 	db := &captureParticipantTestStore{registration: fmt.Errorf("uncertain registration")}
-	if p, err := newPlatformProducerCaptureParticipant(t.Context(), db, []string{platformproducer.Scope}); err == nil || p != nil {
+	if p, err := newCaptureParticipant(t.Context(), db, "producer-boot-test", []string{platformproducer.Scope}); err == nil || p != nil {
 		t.Fatal("uncertain registration granted capture")
 	}
-	s := &Server{store: &store.Store{}}
-	if err := s.configurePlatformProducerCaptureParticipant(t.Context(), []string{platformproducer.Scope}); err == nil || s.producerCaptureAdmission != nil || s.producerCaptureParticipant != nil {
-		t.Fatal("uninstalled schema silently installed capture boundary")
+	var s Capture
+	if err := s.Configure(t.Context(), db, []string{platformproducer.Scope}); err == nil || s.Admission() != nil {
+		t.Fatal("uncertain enrollment installed capture admission")
 	}
-	s.markPlatformProducerCaptureStarted()
-	if err := s.configurePlatformProducerCaptureParticipant(t.Context(), []string{platformproducer.Scope}); err == nil {
+	s.Start()
+	if err := s.Configure(t.Context(), &captureParticipantTestStore{}, []string{platformproducer.Scope}); err == nil {
 		t.Fatal("capture boundary retrofitted after work could have started")
+	}
+}
+
+func captureSnapshot(t *testing.T, capture *Capture) Observation {
+	t.Helper()
+	value, err := capture.Observe(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return value.(Observation)
+}
+
+func TestProducerRuntimeConcurrentSnapshotsAndEnrollmentBinding(t *testing.T) {
+	var s Capture
+	r := s.Runtime()
+	db := &captureParticipantTestStore{}
+	if err := s.Configure(t.Context(), db, []string{platformproducer.Scope}); err != nil {
+		t.Fatal(err)
+	}
+	finish, _, err := s.Admission()(t.Context(), platformproducer.Scope, model.PlatformPublicationPrecondition{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	observed := captureSnapshot(t, &s)
+	if observed.Participant.ID != observed.BootID || observed.Participant.LocalAttempts != 1 || observed.Participant.Closed || !observed.AdmissionInstalled {
+		t.Fatal("enrollment is not bound to the observed boot", observed)
+	}
+	observed.Participant.Scopes[0] = "mutated-copy"
+	if captureSnapshot(t, &s).Participant.Scopes[0] != platformproducer.Scope {
+		t.Fatal("caller mutated participant scopes")
+	}
+	var wg sync.WaitGroup
+	for range 24 {
+		wg.Go(func() {
+			returned := r.Input(platformproducer.Scope)
+			defer returned()
+			// Concurrent readers may receive the documented bounded refusal;
+			// refusal must not leak a function lifetime or stop business work.
+			_, _ = s.Observe(t.Context())
+		})
+	}
+	wg.Wait()
+	if err := finish(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	closed := captureSnapshot(t, &s)
+	if closed.NewInput != (Calls{Started: 24, Returned: 24}) || !closed.Participant.Closed || closed.Participant.LocalAttempts != 0 {
+		t.Fatal("concurrent lifetimes or close observation differ", closed)
+	}
+	s.setup.Lock()
+	_, err = s.Observe(t.Context())
+	s.setup.Unlock()
+	if err == nil {
+		t.Fatal("observation waited through private setup contention")
 	}
 }

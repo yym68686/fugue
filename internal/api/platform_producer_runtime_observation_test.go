@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log"
-	"sync"
 	"testing"
 	"time"
 
@@ -88,57 +87,6 @@ func TestProducerRuntimeRealCaptureCancellationAndPanic(t *testing.T) {
 	fresh := producerRuntimeSnapshot(t, restarted)
 	if fresh.BootID == returned.BootID || fresh.NewInput.Started != 0 {
 		t.Fatal("new boot inherited another process's evidence", fresh)
-	}
-}
-
-func TestProducerRuntimeConcurrentSnapshotsAndEnrollmentBinding(t *testing.T) {
-	s := &Server{producerCaptureRuntime: producerobservation.New()}
-	r := s.platformProducerRuntime()
-	db := &captureParticipantTestStore{}
-	p, err := newPlatformProducerCaptureParticipantForBoot(t.Context(), db, r.BootID(), []string{platformproducer.Scope})
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.producerCaptureParticipant = p
-	s.producerCaptureAdmission = s.admitPlatformProducerCapture
-	finish, _, err := p.admit(t.Context(), platformproducer.Scope, model.PlatformPublicationPrecondition{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	observed := producerRuntimeSnapshot(t, s)
-	if observed.Participant.ID != observed.BootID || observed.Participant.LocalAttempts != 1 || observed.Participant.Closed || !observed.AdmissionInstalled {
-		t.Fatal("enrollment is not bound to the observed boot", observed)
-	}
-	observed.Participant.Scopes[0] = "mutated-copy"
-	if producerRuntimeSnapshot(t, s).Participant.Scopes[0] != platformproducer.Scope {
-		t.Fatal("caller mutated participant scopes")
-	}
-	var wg sync.WaitGroup
-	for range 24 {
-		wg.Go(func() {
-			returned := r.Input(platformproducer.Scope)
-			defer returned()
-			// Concurrent readers may receive the documented bounded refusal;
-			// refusal must not leak a function lifetime or stop business work.
-			_, _ = s.ProducerRuntimeObservation(t.Context())
-		})
-	}
-	wg.Wait()
-	if err := finish(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err := p.close(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	closed := producerRuntimeSnapshot(t, s)
-	if closed.NewInput != (producerobservation.Calls{Started: 24, Returned: 24}) || !closed.Participant.Closed || closed.Participant.LocalAttempts != 0 {
-		t.Fatal("concurrent lifetimes or close observation differ", closed)
-	}
-	s.producerCaptureMu.Lock()
-	_, err = s.ProducerRuntimeObservation(t.Context())
-	s.producerCaptureMu.Unlock()
-	if err == nil {
-		t.Fatal("observation waited through private setup contention")
 	}
 }
 

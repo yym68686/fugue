@@ -18,8 +18,8 @@ import (
 	"fugue/internal/operationview/contract"
 	"fugue/internal/pgimage"
 	runtimepkg "fugue/internal/runtime"
-	"fugue/internal/sshidentity"
 	storecontract "fugue/internal/store/contract"
+	"fugue/internal/store/internal/appsshidentity"
 	"fugue/internal/store/internal/artifactcontent"
 	"fugue/internal/store/internal/artifacttrust"
 
@@ -53,9 +53,7 @@ type Store struct {
 	compilerInputArchiveReadLeaseEnabled bool
 
 	platformArtifactTrust artifacttrust.State
-	sshIdentityKeyringMu  sync.RWMutex
-	sshIdentityKeyring    sshidentity.Keyring
-	sshIdentityKeyFile    string
+	sshIdentity           appsshidentity.Repository
 }
 
 func (s *Store) ConfigurePlatformArtifactSigning(keyring bundleauth.Keyring) {
