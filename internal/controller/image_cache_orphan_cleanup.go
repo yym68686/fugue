@@ -10,24 +10,18 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/controller/internal/imagecacheprune"
 	"fugue/internal/imagecachegraph"
 	"fugue/internal/imagecachekeys"
 	"fugue/internal/imagecachepolicy"
-	"fugue/internal/imagecacheusage"
 	"fugue/internal/model"
 	"fugue/internal/store"
 )
 
 const (
 	defaultImageCachePruneGlobalConcurrency          = 1
-	defaultImageCachePruneNodeCooldown               = 30 * time.Minute
 	controllerImageCacheRefusedBeforeExecutionResult = "node update task refused before execution"
 )
-
-type nodeImageCachePrunePlan struct {
-	node model.ImageCacheNodeInventory
-	plan model.ImageCachePrunePlan
-}
 
 func (s *Service) runImageCacheStorageMaintenance(ctx context.Context) error {
 	if err := s.scheduleImageCacheInventoryReports(ctx); err != nil {
@@ -97,7 +91,7 @@ func (s *Service) scheduleOrphanImageCachePrune(ctx context.Context) error {
 	if s == nil || s.Store == nil {
 		return nil
 	}
-	mode := normalizeControllerImageCachePruneMode(s.Config.ImageStoreOrphanPruneMode)
+	mode := imagecacheprune.NormalizeMode(s.Config.ImageStoreOrphanPruneMode)
 	if mode == "" {
 		return nil
 	}
@@ -118,7 +112,7 @@ func (s *Service) scheduleOrphanImageCachePrune(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	plans := make([]nodeImageCachePrunePlan, 0, len(nodes))
+	plans := make([]imagecacheprune.NodePlan, 0, len(nodes))
 	for _, node := range nodes {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -127,17 +121,17 @@ func (s *Service) scheduleOrphanImageCachePrune(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		plans = append(plans, nodeImageCachePrunePlan{node: node, plan: plan})
+		plans = append(plans, imagecacheprune.NodePlan{Node: node, Plan: plan})
 	}
 	if mode == model.ImageCachePruneModeObserve {
 		for _, item := range plans {
-			if _, err := s.Store.UpsertImageCachePrunePlanSummary(item.plan); err != nil {
+			if _, err := s.Store.UpsertImageCachePrunePlanSummary(item.Plan); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
-	sortControllerImageCachePrunePlans(plans)
+	imagecacheprune.SortNodePlans(plans)
 	updaters, err := s.Store.ListNodeUpdaters("", true)
 	if err != nil {
 		return err
@@ -163,9 +157,9 @@ func (s *Service) scheduleOrphanImageCachePrune(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		node := item.node
-		plan := item.plan
-		updater, ok := controllerImageCacheUpdaterForNode(updaters, node)
+		node := item.Node
+		plan := item.Plan
+		updater, ok := imagecacheprune.UpdaterForNode(updaters, node)
 		if !ok {
 			continue
 		}
@@ -189,7 +183,7 @@ func (s *Service) scheduleOrphanImageCachePrune(ctx context.Context) error {
 			}
 			continue
 		}
-		failedTask, recoveryReason := controllerImageCachePruneRecoveryBlock(node, updater, failedTasks, time.Now().UTC())
+		failedTask, recoveryReason := imagecacheprune.RecoveryBlock(node, updater, failedTasks, time.Now().UTC())
 		if failedTask.ID != "" && recoveryReason == "" {
 			confirmed, err := s.controllerImageCacheHasCompletedInventory(node, updater.ID)
 			if err != nil {
@@ -226,16 +220,16 @@ func (s *Service) scheduleOrphanImageCachePrune(ctx context.Context) error {
 		}
 		candidates := plan.Candidates
 		if mode == model.ImageCachePruneModeDelete {
-			if reason := controllerImageCacheAutomaticDeleteUnsafeReason(plan); reason != "" && s.Logger != nil {
+			if reason := imagecacheprune.UnsafeDeleteReason(plan); reason != "" && s.Logger != nil {
 				s.Logger.Printf("exclude unsafe manifest candidates from image-cache orphan auto prune: reason=%s node=%s plan=%s", reason, plan.ClusterNodeName, plan.ID)
 			}
-			candidates = controllerImageCacheAutomaticDeleteCandidates(plan.Candidates)
+			candidates = imagecacheprune.DeleteCandidates(plan.Candidates)
 		}
 		targetLimit := s.Config.ImageStoreOrphanPruneMaxTargetsPerNode
 		if protected.orphanPolicy.Mode == "retire" && protected.orphanPolicy.MaxTargetsPerNode > 0 {
 			targetLimit = protected.orphanPolicy.MaxTargetsPerNode
 		}
-		targets := controllerImageCachePruneTargets(candidates, targetLimit)
+		targets := imagecacheprune.Targets(candidates, targetLimit)
 		if len(targets) == 0 && plan.CandidateBlobCount == 0 {
 			// Retain a compact explanation when candidates were classified but
 			// safety filters left nothing executable. Plans skipped by active-task,
@@ -310,68 +304,12 @@ func (s *Service) controllerImageCacheAutomaticPruneFailedTasks() ([]model.NodeU
 	return failed, nil
 }
 
-// A failed deletion leaves the node's cache contents uncertain. Keep that node
-// paused until a later inventory proves its current state, rather than letting
-// one historical failure permanently stop cleanup throughout the cluster.
-// The caller only supplies fresh inventories and recomputes the protected set
-// and delete plan; it never replays the failed task's targets.
-func controllerImageCachePruneRecoveryBlock(node model.ImageCacheNodeInventory, updater model.NodeUpdater, failures []model.NodeUpdateTask, now time.Time) (model.NodeUpdateTask, string) {
-	var latest model.NodeUpdateTask
-	var finished time.Time
-	for _, task := range failures {
-		matches := task.NodeUpdaterID != "" && task.NodeUpdaterID == updater.ID ||
-			task.ClusterNodeName != "" && task.ClusterNodeName == node.ClusterNodeName ||
-			task.MachineID != "" && task.MachineID == node.NodeID
-		if !matches {
-			continue
-		}
-		at := controllerImageCachePruneTaskFinishedAt(task)
-		if latest.ID == "" || at.After(finished) {
-			latest, finished = task, at
-		}
-	}
-	if latest.ID == "" {
-		return model.NodeUpdateTask{}, ""
-	}
-	if finished.IsZero() {
-		return latest, "missing_failure_timestamp"
-	}
-	if now.Before(finished.Add(defaultImageCachePruneNodeCooldown)) {
-		return latest, "failure_cooldown"
-	}
-	if node.LastError != "" || node.ReportedByNodeUpdaterID != updater.ID || !node.ObservedAt.After(finished) || node.ObservedAt.After(now) {
-		return latest, "awaiting_post_failure_inventory"
-	}
-	return latest, ""
-}
-
 func (s *Service) controllerImageCacheHasCompletedInventory(node model.ImageCacheNodeInventory, updaterID string) (bool, error) {
 	tasks, err := s.Store.ListNodeUpdateTasks("", true, updaterID, model.NodeUpdateTaskStatusCompleted)
 	if err != nil {
 		return false, err
 	}
-	// Inventories arrive in chunks and the node row is updated for each chunk.
-	// Only task completion proves all chunks were reported successfully; a newer
-	// partial report must not inherit an older task's successful acknowledgement.
-	for _, task := range tasks {
-		reportsInventory := task.Type == model.NodeUpdateTaskTypeReportImageCache ||
-			task.Type == model.NodeUpdateTaskTypePruneImageCache && task.Payload["allow_delete"] == "true" && task.Payload["dry_run"] == "false"
-		if reportsInventory && task.ErrorMessage == "" && task.CompletedAt != nil &&
-			!task.CreatedAt.After(node.ObservedAt) && !task.CompletedAt.Before(node.ObservedAt) {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-func controllerImageCachePruneTaskFinishedAt(task model.NodeUpdateTask) time.Time {
-	if task.CompletedAt != nil {
-		return task.CompletedAt.UTC()
-	}
-	if !task.UpdatedAt.IsZero() {
-		return task.UpdatedAt.UTC()
-	}
-	return task.CreatedAt.UTC()
+	return imagecacheprune.HasCompletedInventory(node.ObservedAt, tasks), nil
 }
 
 func (s *Service) controllerImageCacheHasActivePruneTask(updaterID string) (bool, error) {
@@ -413,40 +351,6 @@ func (s *Service) controllerImageCacheRunningPruneTaskCount() (int, error) {
 	return count, nil
 }
 
-func sortControllerImageCachePrunePlans(plans []nodeImageCachePrunePlan) {
-	sort.SliceStable(plans, func(i, j int) bool {
-		left := plans[i].plan
-		right := plans[j].plan
-		if left.NodePressure != right.NodePressure {
-			return left.NodePressure
-		}
-		leftBytes := controllerImageCachePruneCandidateBytes(left)
-		rightBytes := controllerImageCachePruneCandidateBytes(right)
-		if leftBytes != rightBytes {
-			return leftBytes > rightBytes
-		}
-		if left.CandidateBlobBytes != right.CandidateBlobBytes {
-			return left.CandidateBlobBytes > right.CandidateBlobBytes
-		}
-		leftCandidates := left.CandidateManifestCount + left.CandidateBlobCount
-		rightCandidates := right.CandidateManifestCount + right.CandidateBlobCount
-		if leftCandidates != rightCandidates {
-			return leftCandidates > rightCandidates
-		}
-		leftName := firstNonEmptyImageCacheControllerString(left.ClusterNodeName, left.NodeID, left.RuntimeID)
-		rightName := firstNonEmptyImageCacheControllerString(right.ClusterNodeName, right.NodeID, right.RuntimeID)
-		return leftName < rightName
-	})
-}
-
-func controllerImageCachePruneCandidateBytes(plan model.ImageCachePrunePlan) int64 {
-	total := plan.CandidateBlobBytes
-	for _, candidate := range plan.Candidates {
-		total += candidate.PlannedDeleteBytes
-	}
-	return total
-}
-
 func (s *Service) controllerImageCacheNodePruneCoolingDown(updaterID string) (bool, time.Time, error) {
 	if s == nil || s.Store == nil {
 		return false, time.Time{}, nil
@@ -465,8 +369,8 @@ func (s *Service) controllerImageCacheNodePruneCoolingDown(updaterID string) (bo
 			if !controllerImageCacheControllerPruneTask(task) {
 				continue
 			}
-			finished := controllerImageCachePruneTaskFinishedAt(task)
-			cooldown := defaultImageCachePruneNodeCooldown
+			finished := imagecacheprune.TaskFinishedAt(task)
+			cooldown := imagecacheprune.DefaultNodeCooldown
 			if status == model.NodeUpdateTaskStatusCompleted {
 				p, err := s.Store.GetImageOrphanPolicy()
 				if err != nil {
@@ -496,28 +400,6 @@ func controllerImageCacheControllerPruneTask(task model.NodeUpdateTask) bool {
 	return strings.TrimSpace(task.Payload["prune_reason"]) == "image-cache-orphan"
 }
 
-func controllerImageCacheUpdaterForNode(updaters []model.NodeUpdater, node model.ImageCacheNodeInventory) (model.NodeUpdater, bool) {
-	for _, updater := range updaters {
-		if !strings.EqualFold(strings.TrimSpace(updater.Status), model.NodeUpdaterStatusActive) {
-			continue
-		}
-		if node.ClusterNodeName != "" {
-			if strings.TrimSpace(updater.ClusterNodeName) != "" && strings.TrimSpace(updater.ClusterNodeName) != strings.TrimSpace(node.ClusterNodeName) {
-				continue
-			}
-			return updater, true
-		}
-		if node.RuntimeID != "" && strings.TrimSpace(updater.RuntimeID) != "" && strings.TrimSpace(updater.RuntimeID) != strings.TrimSpace(node.RuntimeID) {
-			continue
-		}
-		if node.NodeID != "" && strings.TrimSpace(updater.MachineID) != "" && strings.TrimSpace(updater.MachineID) != strings.TrimSpace(node.NodeID) {
-			continue
-		}
-		return updater, true
-	}
-	return model.NodeUpdater{}, false
-}
-
 func (s *Service) computeControllerImageCachePrunePlan(ctx context.Context, node model.ImageCacheNodeInventory, protected controllerImageCacheProtectedSet, mode string) (model.ImageCachePrunePlan, error) {
 	manifests, err := s.Store.ListImageCacheManifests(model.ImageCacheManifestFilter{
 		NodeID:          node.NodeID,
@@ -542,7 +424,7 @@ func (s *Service) computeControllerImageCachePrunePlan(ctx context.Context, node
 		CandidateSummary:  map[string]int{},
 		CreatedAt:         now,
 		Status:            model.ImageCachePrunePlanStatusPlanned,
-		NodePressure:      controllerImageCacheNodePressure(node),
+		NodePressure:      imagecacheprune.NodePressure(node),
 	}
 	for _, blob := range node.UnreferencedBlobs {
 		digest := store.CanonicalImageDigest(blob.Digest)
@@ -1033,67 +915,6 @@ func controllerImageCacheReplicaCandidateMatchesManifest(candidate controllerIma
 	return false
 }
 
-func controllerImageCachePruneTargets(candidates []model.ImageCachePruneCandidate, limit int) []map[string]string {
-	selected := imagecachegraph.SelectCandidatesWithGraphClosure(candidates, limit)
-	out := make([]map[string]string, 0, len(selected))
-	for _, candidate := range selected {
-		out = append(out, map[string]string{
-			"repo":   candidate.Repo,
-			"target": candidate.Target,
-			"digest": candidate.Digest,
-		})
-	}
-	return out
-}
-
-func controllerImageCacheAutomaticDeleteUnsafeReason(plan model.ImageCachePrunePlan) string {
-	for _, candidate := range plan.Candidates {
-		if reason := controllerImageCacheAutomaticDeleteUnsafeCandidateReason(candidate); reason != "" {
-			return reason
-		}
-	}
-	return ""
-}
-
-func controllerImageCacheAutomaticDeleteCandidates(candidates []model.ImageCachePruneCandidate) []model.ImageCachePruneCandidate {
-	out := make([]model.ImageCachePruneCandidate, 0, len(candidates))
-	for _, candidate := range candidates {
-		if controllerImageCacheAutomaticDeleteUnsafeCandidateReason(candidate) == "" {
-			out = append(out, candidate)
-		}
-	}
-	return out
-}
-
-func controllerImageCacheAutomaticDeleteUnsafeCandidateReason(candidate model.ImageCachePruneCandidate) string {
-	if candidate.Protected {
-		return "protected_candidate"
-	}
-	reason := strings.TrimSpace(candidate.Reason)
-	if imagecachegraph.AutomaticDeleteReasonSafe(reason) {
-		return ""
-	}
-	if reason == "" {
-		return "empty_candidate_reason"
-	}
-	return reason
-}
-
-func normalizeControllerImageCachePruneMode(raw string) string {
-	switch strings.TrimSpace(strings.ToLower(raw)) {
-	case "", "off", "disabled", "none":
-		return ""
-	case model.ImageCachePruneModeObserve:
-		return model.ImageCachePruneModeObserve
-	case model.ImageCachePruneModeDryRun, "dryrun":
-		return model.ImageCachePruneModeDryRun
-	case model.ImageCachePruneModeDelete:
-		return model.ImageCachePruneModeDelete
-	default:
-		return model.ImageCachePruneModeObserve
-	}
-}
-
 func (s *Service) controllerImageCacheInventorySeenAfter() time.Time {
 	ttl := s.Config.ImageCacheInventoryTTL
 	if ttl <= 0 {
@@ -1221,18 +1042,6 @@ func controllerKeySetContainsAny(set map[string]struct{}, keys ...string) bool {
 		}
 	}
 	return false
-}
-
-func controllerImageCacheNodePressure(node model.ImageCacheNodeInventory) bool {
-	usedPercent := imagecacheusage.ConservativeUsedPercent(
-		node.FilesystemUsedPercent,
-		node.FilesystemTotalBytes,
-		node.FilesystemFreeBytes,
-	)
-	if usedPercent >= 85 {
-		return true
-	}
-	return strings.Contains(strings.ToLower(strings.TrimSpace(node.Status)), "pressure")
 }
 
 func controllerNodeUpdateTaskObsolete(task model.NodeUpdateTask, imageByID map[string]model.Image) bool {

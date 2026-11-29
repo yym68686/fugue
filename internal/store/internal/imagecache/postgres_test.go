@@ -1,20 +1,20 @@
-package store
+package imagecache
 
 import (
+	"database/sql"
+	"errors"
 	"testing"
 	"time"
 
 	"fugue/internal/imagecacheevidence"
 	"fugue/internal/model"
+	"fugue/internal/testpostgres"
 )
 
 func TestImageCacheIncompleteGraphEvidenceIsOptInAndNeverCarriesBytes(t *testing.T) {
 	t.Parallel()
 
-	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
+	s := testRepository(t)
 	now := time.Now().UTC()
 	node := model.ImageCacheNodeInventory{
 		NodeID:           "machine-1",
@@ -76,10 +76,7 @@ func TestImageCacheIncompleteGraphEvidenceIsOptInAndNeverCarriesBytes(t *testing
 func TestImageCacheInventoryUpsertAndStaleFilters(t *testing.T) {
 	t.Parallel()
 
-	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
+	s := testRepository(t)
 	oldSeen := time.Now().UTC().Add(-3 * time.Hour)
 	newSeen := time.Now().UTC()
 	node := model.ImageCacheNodeInventory{
@@ -123,10 +120,7 @@ func TestImageCacheInventoryUpsertAndStaleFilters(t *testing.T) {
 func TestImageCacheInventoryCompleteSnapshotMarksMissingManifestsAbsent(t *testing.T) {
 	t.Parallel()
 
-	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
+	s := testRepository(t)
 	firstSeen := time.Now().UTC().Add(-time.Hour)
 	secondSeen := time.Now().UTC()
 	node := model.ImageCacheNodeInventory{
@@ -188,54 +182,12 @@ func TestImageCacheInventoryCompleteSnapshotMarksMissingManifestsAbsent(t *testi
 	}
 }
 
-func TestLocalPVInventoryUpsertReplacesNodeSnapshot(t *testing.T) {
-	t.Parallel()
-
-	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	first, err := s.UpsertLocalPVInventory(model.LocalPVInventory{
-		NodeID:             "machine-1",
-		ClusterNodeName:    "worker-1",
-		VGName:             "fugue-vg",
-		ImagePath:          "/var/lib/fugue/lvm-localpv/fugue-vg.img",
-		ImageSizeBytes:     10,
-		LVCount:            1,
-		ActiveLVCount:      1,
-		BoundPVCount:       1,
-		SafeToDecommission: false,
-		UnsafeReasons:      []string{"active_lvs_present"},
-		ObservedAt:         time.Now().UTC().Add(-time.Minute),
-	})
+func testRepository(t *testing.T) Repository {
+	t.Helper()
+	db, err := sql.Open("pgx", testpostgres.Database(t, ""))
 	if err != nil {
-		t.Fatalf("upsert first inventory: %v", err)
+		t.Fatal(err)
 	}
-	second, err := s.UpsertLocalPVInventory(model.LocalPVInventory{
-		NodeID:             "machine-1",
-		ClusterNodeName:    "worker-1",
-		VGName:             "fugue-vg",
-		ImagePath:          "/var/lib/fugue/lvm-localpv/fugue-vg.img",
-		ImageSizeBytes:     10,
-		LoopDevice:         "/dev/loop9",
-		LoopBackingFile:    "/var/lib/fugue/lvm-localpv/fugue-vg.img",
-		LVCount:            0,
-		ActiveLVCount:      0,
-		BoundPVCount:       0,
-		SafeToDecommission: true,
-		ObservedAt:         time.Now().UTC(),
-	})
-	if err != nil {
-		t.Fatalf("upsert second inventory: %v", err)
-	}
-	if first.ID != second.ID {
-		t.Fatalf("expected inventory row replacement, got first=%s second=%s", first.ID, second.ID)
-	}
-	inventories, err := s.ListLocalPVInventories(model.LocalPVInventoryFilter{ClusterNodeName: "worker-1"})
-	if err != nil {
-		t.Fatalf("list inventories: %v", err)
-	}
-	if len(inventories) != 1 || !inventories[0].SafeToDecommission || inventories[0].LVCount != 0 {
-		t.Fatalf("unexpected inventories: %+v", inventories)
-	}
+	t.Cleanup(func() { _ = db.Close() })
+	return NewPostgres(db, errors.New("invalid inventory"), errors.New("snapshot conflict"))
 }
