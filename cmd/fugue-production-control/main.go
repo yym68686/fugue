@@ -87,6 +87,7 @@ const usage = `usage: fugue-production-control inspect SUBMISSION
        fugue-production-control issue-participation-observer JOURNAL_CONFIG NODE KEY_ID PRIVATE_SEED_FILE
        fugue-production-control shadow-participation-dns JOURNAL_CONFIG KUBECONFIG CONTEXT NODE PRIVATE_TOKEN_FILE
        fugue-production-control shadow-participation-sweep JOURNAL_CONFIG KUBECONFIG CONTEXT once|INTERVAL [PRIVATE_TOKEN_DIRECTORY] [--front-pod-cidrs=CIDR[,CIDR...]]
+       fugue-production-control observe-capacity-recovery HTTPS_ORIGIN PRIVATE_TOKEN_FILE once|INTERVAL
        fugue-production-control draft-participation-hold JOURNAL_CONFIG KUBECONFIG CONTEXT NODE REQUEST [PRIVATE_TOKEN_FILE]
        fugue-production-control draft-participation-hold-rollback JOURNAL_CONFIG KUBECONFIG CONTEXT ORIGINAL_INTENT_DIGEST REQUEST
        fugue-production-control preflight-participation-hold JOURNAL_CONFIG KUBECONFIG CONTEXT SUBMISSION [PRIVATE_TOKEN_FILE]
@@ -114,6 +115,8 @@ func run(ctx context.Context, args []string, out io.Writer, now func() time.Time
 	}
 	emit := json.NewEncoder(out).Encode
 	switch args[0] {
+	case "observe-capacity-recovery":
+		return runCapacityRecoveryObserver(ctx, args[1:], emit)
 	case "sign-deployment-cutover":
 		return signDeploymentCutover(args[1:], out, now)
 	case "observe-release-registry-rehome", "draft-release-registry-rehome":

@@ -446,7 +446,7 @@ script	scripts/issue_fugue_app_wildcard_tls.sh	migrate	native policy, observatio
 script	scripts/longhorn_snapshot_map.py	migrate	native data and storage maintenance
 script	scripts/migrate_fugue_registry_hostpath_to_pvc.sh	migrate	native data and storage maintenance
 script	scripts/node_worker_handoff.py	migrate	Guardian Front/Worker coordination
-script	scripts/observe_capacity_recovery.py	migrate	native observation and evidence; assess any retained write side effects
+script	scripts/observe_capacity_recovery.py	migrate	observe-capacity-recovery in fugue-production-control; replay in isolation before granting the native identity
 script	scripts/observe_database_import_handoff.py	migrate	port live worker ownership and rollback compatibility verification to native observation
 script	scripts/observe_dns_failure_timeline.py	migrate	native observation and evidence; assess any retained write side effects
 script	scripts/observe_front_candidate.py	migrate	native observation and evidence; assess any retained write side effects
@@ -603,7 +603,7 @@ workflow-job	.github/workflows/ci.yml#drain_observation_access	migrate	native po
 workflow-job	.github/workflows/ci.yml#drain_observer_artifact	migrate	build-only evidence with no production authority
 workflow-job	.github/workflows/ci.yml#dynamic_quality_plan	retire	remove Git-diff trigger after porting validation
 workflow-job	.github/workflows/ci.yml#dynamic_quality_reconfiguration	migrate	native administrative operation or build interface
-workflow-job	.github/workflows/ci.yml#edge_capacity_external_observation	migrate	native policy, observation or maintenance
+workflow-job	.github/workflows/ci.yml#edge_capacity_external_observation	migrate	fugue-production-control external observer; freeze lane and revoke its observation authority before starting native scheduling
 workflow-job	.github/workflows/ci.yml#edge_member_recovery	migrate	native node participation
 workflow-job	.github/workflows/ci.yml#edge_member_recovery_plan	retire	remove Git-diff trigger after porting validation
 workflow-job	.github/workflows/ci.yml#edge_offline_configuration	migrate	native administrative operation or build interface

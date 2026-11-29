@@ -147,16 +147,39 @@ func VerifyAttestation(value model.EdgeClientProbeAttestation, permit model.Edge
 
 const ClientClockSkew = 2 * time.Second
 
-func ValidateReport(report model.EdgeClientProbeReport) (string, error) {
-	plan := report.Plan
-	if report.Schema != "fugue.client-probe-report/v1" || plan.Schema != "fugue.client-probe-plan/v1" || len(plan.Permits) < 2 || len(plan.Permits) > 8 || len(plan.Permits) != len(report.Outcomes) || plan.ObserverLabel == "" || len(plan.ObserverLabel) > 128 || strings.ContainsAny(plan.ObserverLabel, "\r\n\x00") {
-		return "", errors.New("complete bounded client probe round required")
+func ValidatePlan(plan model.EdgeClientProbePlan) error {
+	if plan.Schema != "fugue.client-probe-plan/v1" || len(plan.Permits) < 2 || len(plan.Permits) > 8 ||
+		plan.ObserverLabel == "" || len(plan.ObserverLabel) > 128 || strings.ContainsAny(plan.ObserverLabel, "\r\n\x00") {
+		return errors.New("complete bounded client probe plan required")
 	}
 	first := plan.Permits[0]
 	if len(first.TargetEdgeIDs) != len(plan.Permits) {
-		return "", errors.New("client report omits a signed physical target")
+		return errors.New("client plan omits a signed physical target")
 	}
-	seen := map[string]bool{}
+	edges, attempts := map[string]bool{}, map[string]bool{}
+	for _, permit := range plan.Permits {
+		if err := ValidatePermit(permit); err != nil {
+			return err
+		}
+		if edges[permit.EdgeID] || attempts[permit.AttemptID] || !slices.Equal(permit.TargetEdgeIDs, first.TargetEdgeIDs) ||
+			permit.RoundID != plan.RoundID || permit.ObserverID != first.ObserverID || permit.Hostname != first.Hostname ||
+			permit.Path != first.Path || permit.TrafficClass != first.TrafficClass || permit.BodySeed != first.BodySeed ||
+			permit.BodySHA256 != first.BodySHA256 || !permit.IssuedAt.Equal(first.IssuedAt) || !permit.ExpiresAt.Equal(first.ExpiresAt) {
+			return errors.New("cross-edge probes lack one identical payload and observer plan")
+		}
+		edges[permit.EdgeID], attempts[permit.AttemptID] = true, true
+	}
+	return nil
+}
+
+func ValidateReport(report model.EdgeClientProbeReport) (string, error) {
+	plan := report.Plan
+	if report.Schema != "fugue.client-probe-report/v1" || len(plan.Permits) != len(report.Outcomes) {
+		return "", errors.New("complete bounded client probe round required")
+	}
+	if err := ValidatePlan(plan); err != nil {
+		return "", err
+	}
 	outcomes := map[string]model.EdgeClientProbeOutcome{}
 	for _, outcome := range report.Outcomes {
 		if _, exists := outcomes[outcome.AttemptID]; exists {
@@ -166,13 +189,6 @@ func ValidateReport(report model.EdgeClientProbeReport) (string, error) {
 	}
 	cohort := ""
 	for _, permit := range plan.Permits {
-		if err := ValidatePermit(permit); err != nil {
-			return "", err
-		}
-		if seen[permit.EdgeID] || !slices.Equal(permit.TargetEdgeIDs, first.TargetEdgeIDs) || permit.RoundID != plan.RoundID || permit.ObserverID != first.ObserverID || permit.Hostname != first.Hostname || permit.Path != first.Path || permit.TrafficClass != first.TrafficClass || permit.BodySeed != first.BodySeed || permit.BodySHA256 != first.BodySHA256 || !permit.IssuedAt.Equal(first.IssuedAt) || !permit.ExpiresAt.Equal(first.ExpiresAt) {
-			return "", errors.New("cross-edge probes lack one identical payload and observer plan")
-		}
-		seen[permit.EdgeID] = true
 		outcome, found := outcomes[permit.AttemptID]
 		if !found || outcome.StartedAt.Before(permit.IssuedAt.Add(-ClientClockSkew)) || outcome.CompletedAt.Before(outcome.StartedAt) || outcome.CompletedAt.After(permit.ExpiresAt.Add(ClientClockSkew)) || outcome.CompletedAt.Sub(outcome.StartedAt) > 90*time.Second || outcome.BytesReceived < 0 || outcome.BytesReceived > BodyBytes || math.IsNaN(outcome.BodySeconds) || math.IsInf(outcome.BodySeconds, 0) || outcome.BodySeconds < 0 || outcome.BodySeconds > outcome.CompletedAt.Sub(outcome.StartedAt).Seconds()+0.01 || outcome.HTTPStatus != 0 && (outcome.HTTPStatus < 100 || outcome.HTTPStatus > 599) {
 			return "", errors.New("probe timing or attempt denominator is invalid")

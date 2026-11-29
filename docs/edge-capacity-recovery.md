@@ -115,6 +115,22 @@ Report retries complete the same persisted result without adding successes;
 changed reports, superseded claims and removed declarations cannot grant admission.
 The runner receives permits and API authorization, never a measurement signing key.
 
+The candidate native observer is `fugue-production-control
+observe-capacity-recovery HTTPS_ORIGIN PRIVATE_TOKEN_FILE once|INTERVAL`.
+It uses the same interval claim and report endpoints, with Go's signed
+measurement client. Run it from a verified public path outside the serving
+cluster with an independently provisioned observation identity. The absolute
+token file must be private and is read again before each cycle. An interval
+such as `5m` keeps the local observer running without GitHub. Each cycle logs
+only the disposition and, for an accepted report, the round ID and report
+digest. The full round stays in the existing production evidence store.
+
+`once` also claims an interval and can update recovery evidence. Use an
+isolated API and data store for migration replay. Production activation
+requires external-path validation, freezing the scheduled lane, and revoking its
+observation authority before starting the native observer. Confirm the prior
+identity cannot claim or submit a round after cutover.
+
 Each declaration retains its latest eight full rounds separately from the compact
 recovery checkpoint, bounded to 1 MiB. Full reports are not copied into DNS bundles.
 The signed parent pins compact successful evidence for historical membership;
