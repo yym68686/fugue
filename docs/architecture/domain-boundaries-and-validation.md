@@ -391,6 +391,18 @@ All profiles agreed, with zero legacy omissions and a passing uncached oracle
 across 171 packages. The legacy P95 was 40.711s for Store and 23.088s for
 artifact content. The production priority and API warmup remain active.
 
+The next build-first comparison at `3dbe92574` used 20 distinct edits and
+separate warm caches for each case on four-core Linux amd64 runners with
+Go 1.25.7 and `GOFLAGS=-p=2`. The disagreement count and legacy omissions
+were both zero across native, Linux amd64, and Linux arm64 selection. The
+uncached full oracle passed across 178 packages for both cases. All 20
+candidate [artifact content](https://github.com/yym68686/fugue/actions/runs/46304364648)
+samples passed with P95 50.373s (legacy 19.803s). All 20 candidate
+[Store assembly](https://github.com/yym68686/fugue/actions/runs/46304368651)
+samples timed out during affected checks (legacy P95 44.280s). This
+comparison establishes the time budget for the artifact-content case.
+Store assembly keeps the existing production schedule.
+
 ## Production isolation decision
 
 Observation Worker deployment checks the exact worker registration, database
