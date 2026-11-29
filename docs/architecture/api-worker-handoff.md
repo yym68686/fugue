@@ -61,6 +61,13 @@ receipt records these two facts separately because an ACME server or DNS
 authority may still be processing an individual order. API policy, challenge
 and certificate-serving routes continue to use their existing contracts.
 
+The API cleanup removes the issuance timer and runner from its binary. The
+release records the ready issuer Pod and active-pass timestamp, replaces both
+API Pods, then observes a later active pass from the same issuer under the
+same transfer record. The verified API rollback image retains the database
+fence around its legacy issuer. The worker continues to use the persisted
+lease and order state when its Pod is replaced.
+
 ### Backup inventory compatibility
 
 The inventory runner is shared between process entrypoints. The API still

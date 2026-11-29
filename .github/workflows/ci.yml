@@ -5519,9 +5519,55 @@ jobs:
           python3 -B -m scripts.verify_database_import_api_rollout "$dir/database.json" "$dir/writer-handoff.json" \
             "$RUNNER_TEMP/database-import-api-cleanup-handoff/fugue-database-import-writer-handoff.json" deploy/releases/api/intent.json \
             > "$RUNNER_TEMP/fugue-database-import-before-api-rollout.json"
+      - name: Detect retirement of the API certificate issuer
+        id: tls_issuer_cleanup
+        run: |
+          set -euo pipefail
+          entrypoint=cmd/fugue-api/main.go
+          marker='.StartBackgroundTLSIssuance('
+          if [[ $(< "$entrypoint") == *"$marker"* ]]; then exit 0; fi
+          previous=$(jq -er '.expectedPreviousOciRevision | strings | select(test("^[a-f0-9]{40}$"))' deploy/releases/api/intent.json)
+          source=$(git show "$previous:$entrypoint")
+          if [[ "$source" == *"$marker"* ]]; then echo 'selected=true' >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: steps.tls_issuer_cleanup.outputs.selected == 'true'
+        with:
+          github-token: ${{ github.token }}
+          run-id: '46313001724'
+          name: fugue-tls-issuer-writer-handoff-46313001724-1
+          path: ${{ runner.temp }}/tls-issuer-api-cleanup-handoff
+      - name: Verify the active TLS issuer before rolling the API
+        if: steps.tls_issuer_cleanup.outputs.selected == 'true'
+        run: |
+          set -euo pipefail
+          dir=deploy/releases/tls-issuer
+          python3 -B -m unittest scripts.test_verify_tls_issuer_api_rollout
+          python3 -B -m scripts.verify_tls_issuer_api_rollout "$dir/database.json" "$dir/writer-handoff.json" \
+            "$RUNNER_TEMP/tls-issuer-api-cleanup-handoff/fugue-tls-issuer-transfer-result.json" deploy/releases/api/intent.json \
+            > "$RUNNER_TEMP/fugue-tls-issuer-before-api-rollout.json"
       - uses: ./.github/actions/deploy-declarative-component
         id: deploy_api_component
         with: {component: api, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
+      - name: Verify the TLS worker advanced after both API Pods were replaced
+        if: ${{ !cancelled() && steps.tls_issuer_cleanup.outputs.selected == 'true' && steps.deploy_api_component.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          dir=deploy/releases/tls-issuer
+          python3 -B -m scripts.verify_tls_issuer_api_rollout "$dir/database.json" "$dir/writer-handoff.json" \
+            "$RUNNER_TEMP/tls-issuer-api-cleanup-handoff/fugue-tls-issuer-transfer-result.json" deploy/releases/api/intent.json \
+            --before "$RUNNER_TEMP/fugue-tls-issuer-before-api-rollout.json" \
+            --api-receipt "$RUNNER_TEMP/fugue-component-artifact/fugue-api-artifact-receipt.json" \
+            > "$RUNNER_TEMP/fugue-tls-issuer-after-api-rollout.json"
+      - name: Retain the TLS issuer API rollout evidence
+        if: ${{ !cancelled() && steps.tls_issuer_cleanup.outputs.selected == 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: fugue-tls-issuer-api-rollout-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/fugue-tls-issuer-before-api-rollout.json
+            ${{ runner.temp }}/fugue-tls-issuer-after-api-rollout.json
+          if-no-files-found: error
+          retention-days: 30
       - name: Verify the same import worker polled after both API Pods were replaced
         if: ${{ !cancelled() && steps.database_import_cleanup.outputs.selected == 'true' && steps.deploy_api_component.outcome == 'success' }}
         run: |
