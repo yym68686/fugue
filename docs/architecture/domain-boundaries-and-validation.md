@@ -37,6 +37,14 @@ snapshot. Controller supplies lease changes and loop entry and exit; metrics
 and the migration ledger read the same synchronized state. The independent
 test covers the transition back to standby and retention of the last start.
 
+The API-private node diagnosis package owns bounded host evidence collection
+and interpretation. API authorizes each read, selects the Kubernetes janitor
+and supplies the execution port. Independent tests exercise the same host
+scripts and parsers. The API-private runtime preview package owns compaction
+of exported evidence. Its tests pin the bounded representation, the replay
+digest and the rejection of malformed evidence. API tests retain the public
+response shape and authorization contract.
+
 The API-private network witness observer owns slot limits, route rotation,
 probe execution and validation against exact route proof. The Store-private
 edge network repository owns sample and witness ingestion, passive queries and
