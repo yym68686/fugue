@@ -4,11 +4,12 @@ import json
 import re
 
 from scripts.provision_observation_worker_database import NAME, ProvisionError
-from scripts.verify_observation_writer_handoff import COMMIT, IMAGE, controlled_by, matches
+from scripts.verify_observation_writer_handoff import COMMIT, controlled_by, matches
 
 
 APP_ID = r"[a-z0-9](?:[a-z0-9_.-]{0,61}[a-z0-9])?"
 REPO = r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
+APP_IMAGE = r"[a-z0-9.-]+(?::[0-9]+)?(?:/[a-z0-9._-]+)+@sha256:[a-f0-9]{64}"
 APP_LABEL = "fugue.pro/app-id"
 SELECT_PROVIDER = """
 WITH provider AS (
@@ -43,8 +44,8 @@ COMMIT;
     checks = (
         ("repository", REPO, "configured mail provider has no canonical GitHub source repository"),
         ("revision", COMMIT, "configured mail provider has no full Git source revision"),
-        ("sourceImage", IMAGE, "configured mail provider build has no immutable image reference"),
-        ("image", IMAGE, "configured mail provider workload has no immutable image reference"),
+        ("sourceImage", APP_IMAGE, "configured mail provider build has no immutable image reference"),
+        ("image", APP_IMAGE, "configured mail provider workload has no immutable image reference"),
     )
     missing = [reason for key, expression, reason in checks if not matches(value.get(key), expression)]
     if missing:
