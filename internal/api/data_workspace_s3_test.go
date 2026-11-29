@@ -13,6 +13,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/objectstorage"
 )
 
 func TestDataWorkspaceS3MultipartPlanRefreshAndComplete(t *testing.T) {
@@ -84,7 +85,7 @@ func TestDataWorkspaceS3MultipartPlanRefreshAndComplete(t *testing.T) {
 		AssetName:    "data",
 		RelativePath: "big.bin",
 		Kind:         model.DataManifestEntryKindFile,
-		Size:         dataMultipartPartSize + 1,
+		Size:         objectstorage.MultipartPartSize + 1,
 		SHA256:       strings.Repeat("a", 64),
 	}}})
 	planBody, _ := json.Marshal(map[string]any{"version": "v1", "manifest": manifest})
@@ -335,7 +336,7 @@ func TestDataWorkspaceIncompleteDirectBackendDoesNotFallbackToManagedBlobAPI(t *
 		AssetName:    "data",
 		RelativePath: "big.bin",
 		Kind:         model.DataManifestEntryKindFile,
-		Size:         dataMultipartPartSize + 1,
+		Size:         objectstorage.MultipartPartSize + 1,
 		SHA256:       strings.Repeat("b", 64),
 	}}})
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/data/workspaces/"+workspace.ID+"/transfers/plan-upload", secret, map[string]any{"manifest": manifest})
@@ -455,7 +456,7 @@ func TestDataWorkspaceS3UploadPlanUsesSnapshotIndexWithoutHEAD(t *testing.T) {
 		AssetName:    "data",
 		RelativePath: "cached.bin",
 		Kind:         model.DataManifestEntryKindFile,
-		Size:         dataMultipartPartSize + 1,
+		Size:         objectstorage.MultipartPartSize + 1,
 		SHA256:       digest,
 	}}})
 	if _, err := stateStore.CreateDataSnapshot(model.DataSnapshot{WorkspaceID: workspace.ID, Version: "v1", Manifest: manifest}); err != nil {
@@ -670,7 +671,7 @@ func TestDataWorkspaceS3MultipartAbort(t *testing.T) {
 		AssetName:    "data",
 		RelativePath: "big.bin",
 		Kind:         model.DataManifestEntryKindFile,
-		Size:         dataMultipartPartSize + 1,
+		Size:         objectstorage.MultipartPartSize + 1,
 		SHA256:       strings.Repeat("b", 64),
 	}}})
 	planBody, _ := json.Marshal(map[string]any{"version": "v1", "manifest": manifest})

@@ -27,19 +27,6 @@ const (
 
 var errLonghornBackupUnavailable = errors.New("longhorn snapshot backup is unavailable")
 
-// Longhorn returns this class of failure when a remote backup-store cleanup
-// holds the repository deletion lock.  It is safe to retry the Backup CR
-// creation after the cleanup finishes; it is not evidence that the database
-// or the remote backup target is corrupt.
-func isLonghornBackupLockConflictMessage(message string) bool {
-	value := strings.ToLower(strings.TrimSpace(message))
-	return strings.Contains(value, "failed to acquire lock") && strings.Contains(value, "backup create/restore")
-}
-
-func backupRunHasLonghornLockConflict(run model.BackupRun) bool {
-	return model.NormalizeBackupTarget(run.Target).Engine == model.BackupEngineLonghornSnapshot && isLonghornBackupLockConflictMessage(run.ErrorMessage)
-}
-
 type longhornBackupStatus struct {
 	State            string `json:"state"`
 	Error            string `json:"error"`
@@ -210,7 +197,7 @@ func (s *Server) runAppDatabaseLonghornBackup(ctx context.Context, run model.Bac
 	if err != nil {
 		return nil, err
 	}
-	if err := backendObject.putObject(ctx, manifestKey, strings.NewReader(string(manifestBytes)), int64(len(manifestBytes))); err != nil {
+	if err := backendObject.PutObject(ctx, manifestKey, strings.NewReader(string(manifestBytes)), int64(len(manifestBytes))); err != nil {
 		return nil, fmt.Errorf("upload Longhorn backup manifest: %w", err)
 	}
 	artifact, err := s.store.CreateBackupArtifactForRun(model.BackupArtifact{

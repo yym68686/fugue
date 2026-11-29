@@ -1486,6 +1486,8 @@ var postgresSchemaStatements = []string{
 		last_rotated_at TIMESTAMPTZ NOT NULL
 	)`,
 	`CREATE UNIQUE INDEX IF NOT EXISTS idx_fugue_backup_backend_secrets_backend ON fugue_backup_backend_secrets (backend_id)`,
+	`ALTER TABLE fugue_backup_backend_secrets ADD COLUMN IF NOT EXISTS worker_ciphertext TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE fugue_backup_backend_secrets ADD COLUMN IF NOT EXISTS worker_source_sha256 TEXT NOT NULL DEFAULT ''`,
 	`CREATE TABLE IF NOT EXISTS fugue_backup_policies (
 		id TEXT PRIMARY KEY,
 		tenant_id TEXT NULL REFERENCES fugue_tenants(id) ON DELETE CASCADE,

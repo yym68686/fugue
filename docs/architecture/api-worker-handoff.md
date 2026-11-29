@@ -70,6 +70,15 @@ lease and order state when its Pod is replaced.
 
 ### Backup inventory compatibility
 
+The API writes a backup-specific copy of each storage credential in the same
+transaction as the existing encrypted value. A bounded release backfill adds
+copies for existing backends. Each copy binds the backend, tenant, secret ID
+and exact original ciphertext revision. The inventory worker only receives
+the backup key and its database login. After a legacy rotation its credential
+read fails until that version is backfilled, so it never lists with a stale
+credential. A rollback-compatible API release must keep the dual write once
+the worker owns inventory.
+
 The inventory runner is shared between process entrypoints. The API still
 reads the existing checkpoints when answering backup usage requests. It
 remains the inventory writer until a worker can list all configured backup

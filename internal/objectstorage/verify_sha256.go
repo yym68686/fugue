@@ -1,4 +1,4 @@
-package api
+package objectstorage
 
 import (
 	"context"
@@ -19,14 +19,14 @@ const backupVerifyRangeSize int64 = 64 << 20
 // Small objects retain the existing single-GET contract. Large objects are
 // verified in bounded reads so a truncated connection does not discard hours
 // of export work. The final SHA256 remains mandatory on every path.
-func verifyBackupObjectSHA256(ctx context.Context, backend *dataObjectBackend, key string, expectedSize int64, expectedSHA256 string) error {
+func (backend *S3Backend) VerifySHA256(ctx context.Context, key string, expectedSize int64, expectedSHA256 string) error {
 	if backend == nil {
 		return fmt.Errorf("backup object backend is not configured")
 	}
-	if expectedSize > dataMultipartPartSize {
-		return verifyBackupObjectSHA256Ranges(ctx, backend, key, expectedSize, expectedSHA256, backupVerifyRangeSize)
+	if expectedSize > MultipartPartSize {
+		return verifySHA256Ranges(ctx, backend, key, expectedSize, expectedSHA256, backupVerifyRangeSize)
 	}
-	body, objectSize, err := backend.getObject(ctx, key)
+	body, objectSize, err := backend.GetObject(ctx, key)
 	if err != nil {
 		return err
 	}
@@ -42,7 +42,7 @@ func verifyBackupObjectSHA256(ctx context.Context, backend *dataObjectBackend, k
 			expectedSize = objectSize
 		}
 		if expectedSize > 0 {
-			return verifyBackupObjectSHA256Ranges(ctx, backend, key, expectedSize, expectedSHA256, backupVerifyRangeSize)
+			return verifySHA256Ranges(ctx, backend, key, expectedSize, expectedSHA256, backupVerifyRangeSize)
 		}
 		return fmt.Errorf("read backup after %d bytes: %w", size, err)
 	}
@@ -65,12 +65,12 @@ func checkBackupDigest(digest []byte, expected string) error {
 
 var errBackupRangeMetadata = errors.New("backup range metadata mismatch")
 
-func verifyBackupObjectSHA256Ranges(ctx context.Context, backend *dataObjectBackend, key string, expectedSize int64, expectedSHA256 string, rangeSize int64) error {
+func verifySHA256Ranges(ctx context.Context, backend *S3Backend, key string, expectedSize int64, expectedSHA256 string, rangeSize int64) error {
 	if expectedSize <= 0 || rangeSize <= 0 || rangeSize > backupVerifyRangeSize {
 		return fmt.Errorf("invalid backup verification size")
 	}
 	head, err := backend.client.HeadObject(ctx, &s3.HeadObjectInput{
-		Bucket: aws.String(backend.backend.Bucket), Key: aws.String(backend.objectKey(key)),
+		Bucket: aws.String(backend.backend.Bucket), Key: aws.String(backend.ObjectKey(key)),
 	})
 	if err != nil {
 		return fmt.Errorf("inspect backup for range verification: %w", err)
@@ -121,10 +121,10 @@ func verifyBackupObjectSHA256Ranges(ctx context.Context, backend *dataObjectBack
 	return checkBackupDigest(digest.Sum(nil), expectedSHA256)
 }
 
-func readBackupRange(ctx context.Context, backend *dataObjectBackend, key, etag string, offset, total int64, buffer []byte) (int, error) {
+func readBackupRange(ctx context.Context, backend *S3Backend, key, etag string, offset, total int64, buffer []byte) (int, error) {
 	end := offset + int64(len(buffer)) - 1
 	resp, err := backend.client.GetObject(ctx, &s3.GetObjectInput{
-		Bucket: aws.String(backend.backend.Bucket), Key: aws.String(backend.objectKey(key)),
+		Bucket: aws.String(backend.backend.Bucket), Key: aws.String(backend.ObjectKey(key)),
 		Range: aws.String(fmt.Sprintf("bytes=%d-%d", offset, end)), IfMatch: aws.String(etag),
 	})
 	if err != nil {

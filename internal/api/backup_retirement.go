@@ -88,7 +88,7 @@ func (s *Server) verifyRecoveredBackupRetirementRemote(ctx context.Context, id s
 	if err != nil {
 		return err
 	}
-	info, found, err := objects.headObjectInfo(ctx, key)
+	info, found, err := objects.HeadObjectInfo(ctx, key)
 	if err != nil {
 		return err
 	}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/objectstorage"
 )
 
 func TestCloudflareR2MultipartResumeIntegration(t *testing.T) {
@@ -53,23 +54,23 @@ func TestCloudflareR2MultipartResumeIntegration(t *testing.T) {
 		t.Fatalf("create R2 backend: %v", err)
 	}
 	ctx := context.Background()
-	sourcePath := filepathForR2IntegrationSource(t, dataMultipartPartSize+1024)
+	sourcePath := filepathForR2IntegrationSource(t, objectstorage.MultipartPartSize+1024)
 	digest, err := sha256FileForR2Integration(sourcePath)
 	if err != nil {
 		t.Fatalf("hash source: %v", err)
 	}
 	objectKey := model.DataObjectKey(digest)
 	defer func() {
-		_ = backend.deleteObjects(ctx, []string{backend.objectKey(objectKey)})
+		_ = backend.DeleteObjects(ctx, []string{backend.ObjectKey(objectKey)})
 	}()
-	uploadID, err := backend.createMultipartUpload(ctx, objectKey)
+	uploadID, err := backend.CreateMultipartUpload(ctx, objectKey)
 	if err != nil {
 		t.Fatalf("create multipart upload: %v", err)
 	}
 	defer func() {
-		_ = backend.abortMultipartUpload(ctx, objectKey, uploadID)
+		_ = backend.AbortMultipartUpload(ctx, objectKey, uploadID)
 	}()
-	parts, err := (&Server{}).presignDataUploadParts(ctx, backend, objectKey, uploadID, dataMultipartPartSize+1024, dataMultipartPartSize)
+	parts, err := (&Server{}).presignDataUploadParts(ctx, backend, objectKey, uploadID, objectstorage.MultipartPartSize+1024, objectstorage.MultipartPartSize)
 	if err != nil {
 		t.Fatalf("presign parts: %v", err)
 	}
@@ -80,7 +81,7 @@ func TestCloudflareR2MultipartResumeIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upload first part: %v", err)
 	}
-	listed, err := backend.listMultipartParts(ctx, objectKey, uploadID)
+	listed, err := backend.ListMultipartParts(ctx, objectKey, uploadID)
 	if err != nil {
 		t.Fatalf("list uploaded parts: %v", err)
 	}
@@ -95,17 +96,17 @@ func TestCloudflareR2MultipartResumeIntegration(t *testing.T) {
 	}
 	parts[1].ETag = secondETag
 	parts[1].Completed = true
-	if err := backend.completeMultipartUpload(ctx, objectKey, uploadID, parts); err != nil {
+	if err := backend.CompleteMultipartUpload(ctx, objectKey, uploadID, parts); err != nil {
 		t.Fatalf("complete multipart upload: %v", err)
 	}
-	exists, err := backend.headObject(ctx, objectKey)
+	exists, err := backend.HeadObject(ctx, objectKey)
 	if err != nil {
 		t.Fatalf("head completed object: %v", err)
 	}
 	if !exists {
 		t.Fatal("completed object does not exist")
 	}
-	body, _, err := backend.getObject(ctx, objectKey)
+	body, _, err := backend.GetObject(ctx, objectKey)
 	if err != nil {
 		t.Fatalf("get completed object: %v", err)
 	}

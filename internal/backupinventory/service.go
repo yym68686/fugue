@@ -20,6 +20,41 @@ func New(db *store.Store, cfg inventoryscan.Config, grace time.Duration) *invent
 	return inventoryscan.New(source, openBackupInventory, cfg, grace)
 }
 
+func NewWorker(db *WorkerStore, cfg inventoryscan.Config, grace time.Duration) *inventoryscan.Service {
+	return inventoryscan.New(db, openBackupInventory, cfg, grace)
+}
+
+// VerifyWorkerBackends observes one bounded page per backend during standby.
+// It neither initializes nor advances any checkpoint.
+func VerifyWorkerBackends(ctx context.Context, db *WorkerStore) (int, error) {
+	backends, err := db.Backends()
+	if err != nil {
+		return 0, err
+	}
+	for _, backend := range backends {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		backend, err = db.BackendForInventory(backend.ID)
+		if err != nil {
+			return 0, err
+		}
+		config, client, err := objectstorage.OpenS3(model.BackupBackendAsDataBackend(backend))
+		if err != nil {
+			return 0, err
+		}
+		probe, cancel := context.WithTimeout(ctx, 5*time.Second)
+		_, err = client.ListObjectsV2(probe, &s3.ListObjectsV2Input{
+			Bucket: aws.String(config.Bucket), Prefix: aws.String(objectstorage.PhysicalKey(config.Prefix, "")), MaxKeys: aws.Int32(1),
+		})
+		cancel()
+		if err != nil {
+			return 0, err
+		}
+	}
+	return len(backends), nil
+}
+
 type inventoryStore struct {
 	db          *store.Store
 	checkpoints store.BackupInventoryCheckpoints

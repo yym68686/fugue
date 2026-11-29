@@ -593,7 +593,7 @@ func TestClaimBackupRunIsAtomicAndHonorsRetryDueTime(t *testing.T) {
 	})
 }
 
-func TestBackupExecutionOwnerFencesAPIClaimButAllowsIntent(t *testing.T) {
+func TestBackupExecutionOwnerFencesAPIMutationsButAllowsIntent(t *testing.T) {
 	state, backend, policy := newBackupClaimTestStore(t)
 	ctx := t.Context()
 	if _, err := state.db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'worker')`, backupExecutionOwnerKey); err != nil {
@@ -602,15 +602,40 @@ func TestBackupExecutionOwnerFencesAPIClaimButAllowsIntent(t *testing.T) {
 	if owns, err := state.APIOwnsBackupExecution(ctx); err != nil || owns {
 		t.Fatalf("read backup owner: owns=%v err=%v", owns, err)
 	}
-	intent, err := state.CreateBackupRun(model.BackupRun{
+	requested := model.BackupRun{
 		PolicyID: policy.ID, Target: policy.Target, BackendID: backend.ID,
-		Trigger: model.BackupRunTriggerManual, Status: model.BackupRunStatusPending,
-	})
+		Trigger: model.BackupRunTriggerScheduled, Status: model.BackupRunStatusPending,
+	}
+	if _, err := state.CreateScheduledBackupRun(requested); !errors.Is(err, ErrConflict) {
+		t.Fatalf("API scheduler created a run through worker ownership: %v", err)
+	}
+	due := time.Now().UTC()
+	retry := requested
+	retry.Trigger, retry.NextRetryAt = model.BackupRunTriggerRetry, &due
+	if _, err := state.CreateBackupRetryRun(retry, "unavailable"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("API scheduler created a retry through worker ownership: %v", err)
+	}
+	if _, err := state.db.ExecContext(ctx, `UPDATE fugue_backup_policies SET next_run_at=$2 WHERE id=$1`, policy.ID, due.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	intent, err := state.CreateBackupRun(requested)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err = state.ClaimBackupRun(intent.ID, "api-executor", time.Now(), time.Minute); !errors.Is(err, ErrConflict) {
 		t.Fatalf("API claimed through worker ownership: %v", err)
+	}
+	if _, err = state.RecoverStaleBackupRun(intent, due.Add(time.Hour), time.Minute); !errors.Is(err, ErrConflict) {
+		t.Fatalf("API recovered a stale run through worker ownership: %v", err)
+	}
+	if _, err := state.db.ExecContext(ctx, `UPDATE fugue_backup_policies SET next_run_at = NULL WHERE id=$1`, policy.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := state.ListDueBackupPolicies(due.Add(time.Hour), 20); err != nil {
+		t.Fatal(err)
+	}
+	if progress, err := state.GetBackupPolicy(policy.ID, "", true); err != nil || progress.NextRunAt != nil {
+		t.Fatalf("API repaired the schedule through worker ownership: next=%v err=%v", progress.NextRunAt, err)
 	}
 	if current, err := state.GetBackupRun(intent.ID, "", true); err != nil || current.Status != model.BackupRunStatusPending || current.LeaseOwner != "" {
 		t.Fatalf("intent changed after rejected API claim: status=%v lease=%q err=%v", current.Status, current.LeaseOwner, err)

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/objectstorage"
 )
 
 type backupBrokenReader struct{ err error }
@@ -28,9 +29,9 @@ func TestBackupStreamPublishesOnlyCompleteProducerOutput(t *testing.T) {
 		broken bool
 	}{
 		{"small", 123, false},
-		{"exact-part", int(dataMultipartMinPartSize), false},
-		{"multiple-parts", int(dataMultipartMinPartSize)*2 + 13, false},
-		{"failure-after-full-part", int(dataMultipartMinPartSize), true},
+		{"exact-part", int(objectstorage.MultipartMinPartSize), false},
+		{"multiple-parts", int(objectstorage.MultipartMinPartSize)*2 + 13, false},
+		{"failure-after-full-part", int(objectstorage.MultipartMinPartSize), true},
 		{"failure-before-first-part", 123, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -67,12 +68,12 @@ func TestBackupStreamPublishesOnlyCompleteProducerOutput(t *testing.T) {
 			if test.broken {
 				reader = io.MultiReader(reader, backupBrokenReader{failure})
 			}
-			err := backend.putObjectStream(context.Background(), "backup", reader, dataMultipartMinPartSize)
+			err := backend.PutObjectStream(context.Background(), "backup", reader, objectstorage.MultipartMinPartSize)
 			if test.broken {
 				if !errors.Is(err, failure) || published {
 					t.Fatalf("incomplete backup published=%v err=%v", published, err)
 				}
-				if test.size >= int(dataMultipartMinPartSize) && !aborted {
+				if test.size >= int(objectstorage.MultipartMinPartSize) && !aborted {
 					t.Fatal("partial multipart upload was not aborted")
 				}
 			} else if err != nil || !published || !bytes.Equal(received.Bytes(), data) {
@@ -115,7 +116,7 @@ func TestPGDumpFailureAfterOutputDoesNotPublishBackup(t *testing.T) {
 	}
 	run := model.BackupRun{ID: "backup_run_producer_error", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}}
 	tx := newBackupObjectUploadTransaction(nil, run, backend)
-	_, _, err := tx.streamPGDump(context.Background(), script, "postgres://example.invalid/database", "control-plane/2026/01/01/00/backup_run_producer_error/control-plane.dump")
+	_, _, err := tx.StreamPGDump(context.Background(), script, "postgres://example.invalid/database", "control-plane/2026/01/01/00/backup_run_producer_error/control-plane.dump")
 	if err == nil || !strings.Contains(err.Error(), "source connection failed") {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -145,7 +146,7 @@ func TestBackupUploadFailureStopsStreamingProducer(t *testing.T) {
 	tx := newBackupObjectUploadTransaction(nil, run, newTestDataObjectBackend(t, fake.URL))
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_, _, err := tx.streamPGDump(ctx, script, "postgres://example.invalid/database", "control-plane/2026/01/01/00/backup_run_upload_error/control-plane.dump")
+	_, _, err := tx.StreamPGDump(ctx, script, "postgres://example.invalid/database", "control-plane/2026/01/01/00/backup_run_upload_error/control-plane.dump")
 	if err == nil || !strings.Contains(err.Error(), "503") {
 		t.Fatalf("unexpected upload result: %v", err)
 	}
@@ -178,7 +179,7 @@ func TestBackupProducerPreservesDeadlineCause(t *testing.T) {
 	tx := newBackupObjectUploadTransaction(nil, run, newTestDataObjectBackend(t, fake.URL))
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	_, _, err := tx.streamPGDump(ctx, script, "postgres://example.invalid/database", "control-plane/2026/01/01/00/backup_run_deadline/control-plane.dump")
+	_, _, err := tx.StreamPGDump(ctx, script, "postgres://example.invalid/database", "control-plane/2026/01/01/00/backup_run_deadline/control-plane.dump")
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("deadline was hidden behind process termination: %v", err)
 	}

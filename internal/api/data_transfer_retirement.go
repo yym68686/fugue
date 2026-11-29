@@ -53,7 +53,7 @@ func (s *Server) retireIdleDataTransfers(ctx context.Context, execute bool) (map
 				}
 				for _, blob := range t.PlanBlobs {
 					if blob.UploadID != "" {
-						if err := objects.abortMultipartUpload(ctx, blob.ObjectKey, blob.UploadID); err != nil {
+						if err := objects.AbortMultipartUpload(ctx, blob.ObjectKey, blob.UploadID); err != nil {
 							return result, err
 						}
 					}

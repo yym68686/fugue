@@ -25,40 +25,29 @@ import (
 	"fugue/internal/backupworker"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
+	"fugue/internal/objectstorage"
 	"fugue/internal/observability"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/store"
 )
 
 const (
-	backupSchedulerInterval = time.Minute
-	backupRunTimeout        = 30 * time.Minute
-	backupPendingScanLimit  = 8
-	// The lease is deliberately short so a replacement API worker can reclaim
-	// a run after a rollout. Longhorn CRs are labelled by run ID and are reused
-	// by the successor worker, so reclaiming never creates a second R2 copy.
-	backupRunLeaseTTL     = backupworker.LeaseTTL
-	backupBackendProbeTTL = 30 * time.Second
-	backupRunMaxRetries   = 3
-	// Longhorn backup-store lock conflicts are transient when a remote cleanup
-	// operation is still holding the repository deletion lock.  Keep retrying
-	// for roughly a day so a slow/asynchronous Longhorn cleanup can finish
-	// without waiting for the next daily schedule.
-	backupRunLonghornLockMaxRetries = 24
-	backupRunLonghornLockRetryDelay = time.Hour
-	backupArtifactGCGrace           = time.Hour
-	backupArtifactGCLimit           = 20
-	backupArtifactGCLockName        = "fugue-backup-artifact-physical-gc-v1"
-	backupArtifactGCTimeout         = 45 * time.Second
-	backupFailedRunGCGrace          = time.Hour
-	backupFailedRunGCLimit          = 100
-	backupFailedRunGCLock           = "fugue-backup-failed-run-object-gc-v1"
-	backupFailedRunGCTimeout        = 45 * time.Second
-	backupUploadCleanupTTL          = 45 * time.Second
-	backupLonghornErrorGCGrace      = 24 * time.Hour
-	backupLonghornErrorGCLimit      = 50
-	backupLonghornErrorGCLock       = "fugue-backup-longhorn-error-gc-v1"
-	backupLonghornErrorGCTimeout    = 45 * time.Second
+	backupSchedulerInterval      = time.Minute
+	backupRunTimeout             = 30 * time.Minute
+	backupRunLeaseTTL            = backupworker.LeaseTTL
+	backupBackendProbeTTL        = 30 * time.Second
+	backupArtifactGCGrace        = time.Hour
+	backupArtifactGCLimit        = 20
+	backupArtifactGCLockName     = "fugue-backup-artifact-physical-gc-v1"
+	backupArtifactGCTimeout      = 45 * time.Second
+	backupFailedRunGCGrace       = time.Hour
+	backupFailedRunGCLimit       = 100
+	backupFailedRunGCLock        = "fugue-backup-failed-run-object-gc-v1"
+	backupFailedRunGCTimeout     = 45 * time.Second
+	backupLonghornErrorGCGrace   = 24 * time.Hour
+	backupLonghornErrorGCLimit   = 50
+	backupLonghornErrorGCLock    = "fugue-backup-longhorn-error-gc-v1"
+	backupLonghornErrorGCTimeout = 45 * time.Second
 
 	managedPostgresSuspendedBackupMessage = "managed_postgres_suspended: resume before backup"
 )
@@ -128,7 +117,8 @@ func (s *Server) StartBackgroundBackups(ctx context.Context) {
 	}
 	ticker := time.NewTicker(backupSchedulerInterval)
 	defer ticker.Stop()
-	s.enqueueDueBackups(ctx)
+	scheduler := s.backupScheduler()
+	scheduler.Scan(ctx)
 	go s.sweepStorageMaintenance(ctx)
 	go s.sweepDeletedBackupArtifacts(ctx)
 	go s.sweepFailedBackupRunObjects(ctx)
@@ -139,7 +129,7 @@ func (s *Server) StartBackgroundBackups(ctx context.Context) {
 			return
 		case <-ticker.C:
 			go s.sweepStorageMaintenance(ctx)
-			s.enqueueDueBackups(ctx)
+			scheduler.Scan(ctx)
 			go s.sweepDeletedBackupArtifacts(ctx)
 			go s.sweepFailedBackupRunObjects(ctx)
 			go s.sweepLonghornErrorBackups(ctx)
@@ -267,7 +257,7 @@ func (s *Server) sweepFailedBackupRunObjects(parent context.Context) {
 				}
 				continue
 			}
-			objects, err := objectBackend.listObjects(ctx, "")
+			objects, err := objectBackend.ListObjects(ctx, "")
 			if err != nil {
 				for _, run := range backendRuns {
 					_ = s.store.RecordBackupRunObjectCleanupFailure(run.ID, time.Now().UTC(), "list backup objects failed")
@@ -278,7 +268,7 @@ func (s *Server) sweepFailedBackupRunObjects(parent context.Context) {
 				if err := ctx.Err(); err != nil {
 					return err
 				}
-				keys, bytes, matchErr := backupFailedRunObjectKeys(run, objectBackend, objects)
+				keys, bytes, matchErr := backupFailedRunObjectKeys(run, objectBackend.Configuration().Prefix, objects)
 				if matchErr != nil {
 					if recordErr := s.store.RecordBackupRunObjectCleanupFailure(run.ID, time.Now().UTC(), matchErr.Error()); recordErr != nil && s.log != nil && !errors.Is(recordErr, store.ErrConflict) {
 						s.log.Printf("failed backup run %s cleanup marker failed: %v", run.ID, recordErr)
@@ -294,7 +284,7 @@ func (s *Server) sweepFailedBackupRunObjects(parent context.Context) {
 					continue
 				}
 				if len(keys) > 0 {
-					if err := objectBackend.deleteLogicalObjects(ctx, keys); err != nil {
+					if err := objectBackend.DeleteLogicalObjects(ctx, keys); err != nil {
 						if recordErr := s.store.RecordBackupRunObjectCleanupFailure(run.ID, time.Now().UTC(), err.Error()); recordErr != nil && s.log != nil && !errors.Is(recordErr, store.ErrConflict) {
 							s.log.Printf("failed backup run %s cleanup marker failed: %v", run.ID, recordErr)
 						}
@@ -325,18 +315,15 @@ func (s *Server) sweepFailedBackupRunObjects(parent context.Context) {
 	}
 }
 
-func backupFailedRunObjectKeys(run model.BackupRun, backend *dataObjectBackend, objects []dataObjectInfo) ([]string, int64, error) {
-	if backend == nil {
-		return nil, 0, fmt.Errorf("backup backend is not configured")
-	}
+func backupFailedRunObjectKeys(run model.BackupRun, prefix string, objects []dataObjectInfo) ([]string, int64, error) {
 	keys := make([]string, 0, 2)
 	var bytes int64
 	for _, object := range objects {
-		logicalKey, ok := backend.logicalObjectKey(object.Key)
+		logicalKey, ok := objectstorage.LogicalKey(prefix, object.Key)
 		if !ok || !pathHasSegment(logicalKey, run.ID) {
 			continue
 		}
-		if !backupFailedRunObjectKeyAllowed(run, logicalKey) {
+		if !backupworker.ObjectKeyAllowed(run, logicalKey) {
 			return nil, 0, fmt.Errorf("backup run has an object with an unexpected key shape")
 		}
 		keys = append(keys, logicalKey)
@@ -360,142 +347,15 @@ func backupFailedRunProvesNoObjectUpload(run model.BackupRun) bool {
 		run.ArtifactCount == 0
 }
 
-func backupFailedRunObjectKeyAllowed(run model.BackupRun, key string) bool {
-	canonicalKey := strings.Trim(strings.TrimSpace(key), "/")
-	if key != canonicalKey || key == "" || strings.ContainsRune(key, '\x00') || path.Clean(key) != key {
-		return false
+func newBackupObjectUploadTransaction(server *Server, run model.BackupRun, backend *dataObjectBackend) *backupworker.Upload {
+	var uploadBackend backupworker.UploadBackend
+	if backend != nil {
+		uploadBackend = backend
 	}
-	parts := strings.Split(key, "/")
-	runID := strings.TrimSpace(run.ID)
-	if run.ID != runID || !backupObjectPathSegmentAllowed(runID) {
-		return false
+	if server == nil || server.store == nil {
+		return backupworker.NewUpload(run, uploadBackend, nil, nil)
 	}
-	allowedFilename := func(value string, names ...string) bool {
-		for _, name := range names {
-			if value == name {
-				return true
-			}
-		}
-		return false
-	}
-	target := model.NormalizeBackupTarget(run.Target)
-	switch model.NormalizeBackupTargetType(target.Type) {
-	case model.BackupTargetControlPlaneDatabase:
-		return len(parts) == 7 && parts[0] == "control-plane" && parts[5] == runID && allowedFilename(parts[6], "control-plane.dump", "manifest.json") && numericPathPart(parts[1], 4) && numericPathPart(parts[2], 2) && numericPathPart(parts[3], 2) && numericPathPart(parts[4], 2)
-	case model.BackupTargetAppDatabase:
-		tenantID := firstNonEmptyString(run.TenantID, target.TenantID)
-		projectID := firstNonEmptyString(run.ProjectID, target.ProjectID)
-		appID := firstNonEmptyString(run.AppID, target.AppID)
-		if !backupObjectPathSegmentAllowed(tenantID) || !backupObjectPathSegmentAllowed(projectID) || !backupObjectPathSegmentAllowed(appID) {
-			return false
-		}
-		base := path.Join("apps", tenantID, projectID, appID, runID)
-		return key == path.Join(base, "database.dump") || key == path.Join(base, "manifest.json")
-	case model.BackupTargetPersistentStorage:
-		tenantID := firstNonEmptyString(run.TenantID, target.TenantID)
-		projectID := firstNonEmptyString(run.ProjectID, target.ProjectID)
-		appID := firstNonEmptyString(run.AppID, target.AppID)
-		if !backupObjectPathSegmentAllowed(tenantID) || !backupObjectPathSegmentAllowed(projectID) || !backupObjectPathSegmentAllowed(appID) {
-			return false
-		}
-		base := path.Join("apps", tenantID, projectID, appID, runID, "persistent-storage")
-		return key == path.Join(base, "persistent-storage.tar.gz") || key == path.Join(base, "manifest.json")
-	case model.BackupTargetDataWorkspace:
-		workspaceID := firstNonEmptyString(target.WorkspaceID, target.Name)
-		tenantID := firstNonEmptyString(run.TenantID, target.TenantID)
-		projectID := firstNonEmptyString(run.ProjectID, target.ProjectID)
-		if !backupObjectPathSegmentAllowed(tenantID) || !backupObjectPathSegmentAllowed(projectID) || !backupObjectPathSegmentAllowed(workspaceID) {
-			return false
-		}
-		base := path.Join("data-workspaces", tenantID, projectID, workspaceID, runID)
-		return key == path.Join(base, "manifest.json")
-	case model.BackupTargetRegistry:
-		base := path.Join("platform", "registry", runID)
-		return key == path.Join(base, "registry.tar.gz") || key == path.Join(base, "manifest.json")
-	default:
-		return false
-	}
-}
-
-func backupObjectPathSegmentAllowed(value string) bool {
-	return value != "" && value == strings.TrimSpace(value) && value != "." && value != ".." && !strings.Contains(value, "/") && !strings.ContainsRune(value, '\x00')
-}
-
-func numericPathPart(value string, width int) bool {
-	if len(value) != width {
-		return false
-	}
-	for _, r := range value {
-		if r < '0' || r > '9' {
-			return false
-		}
-	}
-	return true
-}
-
-type backupObjectUploadTransaction struct {
-	server    *Server
-	run       model.BackupRun
-	backend   *dataObjectBackend
-	keys      []string
-	committed bool
-}
-
-func newBackupObjectUploadTransaction(server *Server, run model.BackupRun, backend *dataObjectBackend) *backupObjectUploadTransaction {
-	return &backupObjectUploadTransaction{server: server, run: run, backend: backend}
-}
-
-func (tx *backupObjectUploadTransaction) putObject(ctx context.Context, key string, body io.Reader, size int64) error {
-	if tx == nil || tx.backend == nil {
-		return fmt.Errorf("backup object backend is not configured")
-	}
-	key = strings.Trim(strings.TrimSpace(key), "/")
-	if !backupFailedRunObjectKeyAllowed(tx.run, key) {
-		return fmt.Errorf("backup upload object key is not scoped to its run")
-	}
-	tx.keys = append(tx.keys, key)
-	return tx.backend.putObject(ctx, key, body, size)
-}
-
-func (tx *backupObjectUploadTransaction) commit() {
-	if tx != nil {
-		tx.committed = true
-	}
-}
-
-func (tx *backupObjectUploadTransaction) cleanupOnError(ctx context.Context, retErr *error) {
-	if tx == nil || tx.committed || retErr == nil || *retErr == nil || len(tx.keys) == 0 {
-		return
-	}
-	for _, key := range tx.keys {
-		if !backupFailedRunObjectKeyAllowed(tx.run, key) {
-			*retErr = errors.Join(*retErr, fmt.Errorf("backup cleanup refused an unsafe object key"))
-			return
-		}
-	}
-	if tx.server != nil && tx.server.store != nil {
-		exists, err := tx.server.store.BackupArtifactExistsForRun(tx.run.ID)
-		if err != nil {
-			*retErr = errors.Join(*retErr, fmt.Errorf("check backup artifact before cleanup: %w", err))
-			return
-		}
-		if exists {
-			return
-		}
-	}
-	cleanupParent := contextWithoutCancel(ctx)
-	cleanupCtx, cancel := context.WithTimeout(cleanupParent, backupUploadCleanupTTL)
-	defer cancel()
-	if err := tx.backend.deleteLogicalObjects(cleanupCtx, tx.keys); err != nil {
-		if tx.server != nil && tx.server.log != nil {
-			tx.server.log.Printf("backup run %s uploaded-object cleanup failed: %v", tx.run.ID, err)
-		}
-		*retErr = errors.Join(*retErr, fmt.Errorf("cleanup uploaded backup objects: %w", err))
-		return
-	}
-	if tx.server != nil && tx.server.log != nil {
-		tx.server.log.Printf("backup run %s uploaded-object cleanup completed objects=%d", tx.run.ID, len(tx.keys))
-	}
+	return backupworker.NewUpload(run, uploadBackend, server.store, server.log)
 }
 
 func (s *Server) deleteBackupArtifactObjects(ctx context.Context, artifact model.BackupArtifact) error {
@@ -547,7 +407,7 @@ func (s *Server) deleteBackupArtifactObjects(ctx context.Context, artifact model
 	if err != nil {
 		return fmt.Errorf("open backup backend: %w", err)
 	}
-	if err := objectBackend.deleteLogicalObjects(ctx, logicalKeys); err != nil {
+	if err := objectBackend.DeleteLogicalObjects(ctx, logicalKeys); err != nil {
 		return fmt.Errorf("delete backup objects: %w", err)
 	}
 	return nil
@@ -562,156 +422,20 @@ func pathHasSegment(key, segment string) bool {
 	return false
 }
 
-func (s *Server) enqueueDueBackups(ctx context.Context) {
-	s.recoverStaleBackupRuns(ctx)
-	s.enqueueRecoverableLonghornLockRetries(ctx)
-	s.enqueueDueBackupRetries(ctx)
-	s.enqueuePendingCoordinatedBackupRuns(ctx)
-	s.enqueuePendingOrdinaryBackupRuns(ctx)
-	policies, err := s.store.ListDueBackupPolicies(time.Now().UTC(), 25)
-	if err != nil {
-		if s.log != nil {
-			s.log.Printf("backup scheduler list due policies failed: %v", err)
-		}
-		return
-	}
-	for _, policy := range policies {
-		candidate := model.BackupRun{
-			PolicyID:        policy.ID,
-			TenantID:        policy.TenantID,
-			ProjectID:       policy.ProjectID,
-			AppID:           policy.AppID,
-			Target:          policy.Target,
-			BackendID:       policy.BackendID,
-			Trigger:         model.BackupRunTriggerScheduled,
-			Version:         policy.Version,
-			Status:          model.BackupRunStatusPending,
-			RequestedByType: "system",
-			RequestedByID:   "backup-scheduler",
-		}
-		candidate, err = s.rebindAppDatabaseBackupTarget(candidate)
-		if err != nil {
-			if s.log != nil {
-				s.log.Printf("backup scheduler rebind policy=%s failed: %v", policy.ID, err)
-			}
-			continue
-		}
-		run, err := s.store.CreateBackupRun(candidate)
-		if errors.Is(err, store.ErrConflict) {
-			continue
-		}
-		if err != nil {
-			if s.log != nil {
-				s.log.Printf("backup scheduler enqueue policy=%s failed: %v", policy.ID, err)
-			}
-			continue
-		}
-		go s.executeBackupRun(contextWithoutCancel(ctx), run.ID)
-	}
-}
-
-// enqueueRecoverableLonghornLockRetries bridges deployments which happened
-// while the old three-attempt policy was active.  The newest failed run is
-// examined only when it has no newer pending/running/succeeded sibling, so a
-// retry is created once and then becomes visible to the normal due scanner.
-func (s *Server) enqueueRecoverableLonghornLockRetries(ctx context.Context) {
-	if s == nil || s.store == nil {
-		return
-	}
-	policies, err := s.store.ListBackupPolicies(store.BackupPolicyFilter{PlatformAdmin: true, Limit: 500})
-	if err != nil {
-		if s.log != nil {
-			s.log.Printf("backup scheduler list backup policies for Longhorn lock recovery failed: %v", err)
-		}
-		return
-	}
-	for _, policy := range policies {
-		if !policy.Enabled || policy.Status != model.BackupPolicyStatusActive || policy.Engine != model.BackupEngineLonghornSnapshot || policy.LastRunID == "" {
-			continue
-		}
-		run, err := s.store.GetBackupRun(policy.LastRunID, "", true)
-		if err != nil {
-			continue
-		}
-		if run.Status != model.BackupRunStatusFailed || run.Trigger == model.BackupRunTriggerManual || run.FinishedAt == nil ||
-			!backupRunHasLonghornLockConflict(run) || run.RetryCount >= backupRunLonghornLockMaxRetries {
-			continue
-		}
-		s.scheduleBackupRetry(contextWithoutCancel(ctx), run)
-	}
-}
-
-func (s *Server) recoverStaleBackupRuns(ctx context.Context) {
-	now := time.Now().UTC()
-	runs, err := s.store.ListExpiredBackupExecutions(ctx, now, backupRunLeaseTTL, 500)
-	if err != nil {
-		if s.log != nil {
-			s.log.Printf("backup scheduler list stale runs for recovery failed: %v", err)
-		}
-		return
-	}
-	for _, run := range runs {
-		updated, err := s.store.RecoverStaleBackupRun(run, now, backupRunLeaseTTL)
-		if errors.Is(err, store.ErrConflict) {
-			continue
-		}
-		if err != nil {
-			if s.log != nil {
-				s.log.Printf("backup scheduler recover stale run=%s failed: %v", run.ID, err)
-			}
-			continue
-		}
-		if s.log != nil {
-			s.log.Printf("backup scheduler recovered stale run=%s target=%s retry_count=%d", updated.ID, updated.Target.Type, updated.RetryCount)
-		}
-		s.scheduleBackupRetry(contextWithoutCancel(ctx), updated)
+func (s *Server) backupScheduler() backupworker.Scheduler {
+	return backupworker.Scheduler{
+		Store:         s.store,
+		Log:           s.log,
+		OwnsExecution: s.store.APIOwnsBackupExecution,
+		RebindTarget:  s.rebindAppDatabaseBackupTarget,
+		Execute: func(ctx context.Context, runID string) {
+			s.executeBackupRun(contextWithoutCancel(ctx), runID)
+		},
 	}
 }
 
 func backupRunIsStale(run model.BackupRun, now time.Time) bool {
 	return store.BackupRunIsStale(run, now, backupRunLeaseTTL)
-}
-
-func (s *Server) enqueueDueBackupRetries(ctx context.Context) {
-	now := time.Now().UTC()
-	runs, err := s.store.ListDueBackupRetryRuns(now, 100)
-	if err != nil {
-		if s.log != nil {
-			s.log.Printf("backup scheduler list pending retries failed: %v", err)
-		}
-		return
-	}
-	for _, run := range runs {
-		go s.executeBackupRun(contextWithoutCancel(ctx), run.ID)
-	}
-}
-
-func (s *Server) enqueuePendingOrdinaryBackupRuns(ctx context.Context) {
-	ids, err := s.store.ListUnclaimedBackupExecutionIDs(ctx, time.Now().UTC(), backupPendingScanLimit)
-	if err != nil {
-		if s.log != nil && ctx.Err() == nil {
-			s.log.Print("backup scheduler could not discover pending ordinary backups")
-		}
-		return
-	}
-	for _, id := range ids {
-		go s.executeBackupRun(contextWithoutCancel(ctx), id)
-	}
-}
-
-func (s *Server) enqueuePendingCoordinatedBackupRuns(ctx context.Context) {
-	runs, err := s.store.ListPendingCoordinatedBackupRuns(time.Now().UTC(), 500)
-	if err != nil {
-		if s.log != nil {
-			s.log.Printf("backup scheduler list pending coordinated runs failed: %v", err)
-		}
-		return
-	}
-	for _, run := range runs {
-		// Resume the durable run, not a replacement. Execution still acquires
-		// the coordination Lease and atomically claims the run before effects.
-		go s.executeBackupRun(contextWithoutCancel(ctx), run.ID)
-	}
 }
 
 func (s *Server) handleListBackupBackends(w http.ResponseWriter, r *http.Request) {
@@ -2343,9 +2067,9 @@ func (s *Server) executeBackupRun(ctx context.Context, runID string) {
 		NewCoordinationLease:    factory,
 		Check:                   s.checkClaimedBackupRun,
 		Backup:                  runner,
-		ScheduleRetry: func(ctx context.Context, finished model.BackupRun, err error) {
+		ScheduleRetry: func(_ context.Context, finished model.BackupRun, err error) {
 			if !errors.Is(err, errManagedPostgresSuspended) && !errors.Is(err, errBackupPolicyDisabled) {
-				s.scheduleBackupRetry(ctx, finished)
+				s.backupScheduler().ScheduleRetry(finished)
 			}
 		},
 	}
@@ -2376,77 +2100,6 @@ func backupLeaseOwner() string {
 
 func timePtrPtr(value *time.Time) **time.Time {
 	return &value
-}
-
-func (s *Server) scheduleBackupRetry(ctx context.Context, run model.BackupRun) {
-	// NextRetryAt is the durable wake-up contract. The scheduler's bounded
-	// due-run scan is the sole executor after this record is created; do not
-	// create one timer goroutine per failed run.
-	_ = ctx
-	if run.PolicyID == "" || run.RetryCount >= backupRunRetryLimit(run) || run.Trigger == model.BackupRunTriggerManual {
-		return
-	}
-	delay := backupRetryDelayFor(run, run.RetryCount+1)
-	nextRetryAt := time.Now().UTC().Add(delay)
-	if run.FinishedAt != nil {
-		nextRetryAt = run.FinishedAt.UTC().Add(delay)
-	}
-	candidate := model.BackupRun{
-		PolicyID:        run.PolicyID,
-		TenantID:        run.TenantID,
-		ProjectID:       run.ProjectID,
-		AppID:           run.AppID,
-		Target:          run.Target,
-		BackendID:       run.BackendID,
-		Trigger:         model.BackupRunTriggerRetry,
-		Version:         run.Version,
-		Status:          model.BackupRunStatusPending,
-		Attempt:         run.Attempt + 1,
-		RetryCount:      run.RetryCount + 1,
-		RequestedByType: "system",
-		RequestedByID:   "backup-retry",
-		NextRetryAt:     &nextRetryAt,
-	}
-	candidate, err := s.rebindAppDatabaseBackupTarget(candidate)
-	if err != nil {
-		if s.log != nil {
-			s.log.Printf("backup retry rebind for run %s failed: %v", run.ID, err)
-		}
-		return
-	}
-	retryRun, err := s.store.CreateBackupRetryRun(candidate, run.ID)
-	if err != nil {
-		if s.log != nil && !errors.Is(err, store.ErrConflict) {
-			s.log.Printf("backup retry enqueue for run %s failed: %v", run.ID, err)
-		}
-		return
-	}
-	_ = retryRun
-}
-
-func backupRunRetryLimit(run model.BackupRun) int {
-	if backupRunHasLonghornLockConflict(run) {
-		return backupRunLonghornLockMaxRetries
-	}
-	return backupRunMaxRetries
-}
-
-func backupRetryDelayFor(run model.BackupRun, retryCount int) time.Duration {
-	if backupRunHasLonghornLockConflict(run) && retryCount > 3 {
-		return backupRunLonghornLockRetryDelay
-	}
-	return backupRetryDelay(retryCount)
-}
-
-func backupRetryDelay(retryCount int) time.Duration {
-	switch {
-	case retryCount <= 1:
-		return 5 * time.Minute
-	case retryCount == 2:
-		return 15 * time.Minute
-	default:
-		return 30 * time.Minute
-	}
 }
 
 func (s *Server) runBackup(ctx context.Context, run model.BackupRun) ([]model.BackupArtifact, error) {
@@ -2549,7 +2202,7 @@ func (s *Server) rebindAppDatabaseBackupPolicyTarget(policy model.BackupPolicy) 
 	return model.NormalizeBackupPolicy(policy), nil
 }
 
-func (s *Server) runControlPlaneDatabaseBackup(ctx context.Context, run model.BackupRun) (artifacts []model.BackupArtifact, retErr error) {
+func (s *Server) runControlPlaneDatabaseBackup(ctx context.Context, run model.BackupRun) ([]model.BackupArtifact, error) {
 	if strings.TrimSpace(run.BackendID) == "" {
 		return nil, fmt.Errorf("backup_backend_missing: backup backend is not configured")
 	}
@@ -2565,98 +2218,39 @@ func (s *Server) runControlPlaneDatabaseBackup(ctx context.Context, run model.Ba
 	if databaseURL == "" {
 		return nil, fmt.Errorf("database_url_missing: control-plane database URL is not configured")
 	}
-	pgDump := strings.TrimSpace(os.Getenv("FUGUE_PG_DUMP_BIN"))
-	if pgDump == "" {
-		pgDump = "pg_dump"
-	}
-	version := strings.TrimSpace(run.Version)
-	if version == "" {
-		version = "v" + time.Now().UTC().Format("20060102-150405")
-	}
 	baseKey := path.Join("control-plane", time.Now().UTC().Format("2006/01/02/15"), run.ID)
-	dumpKey := baseKey + "/control-plane.dump"
-	manifestKey := baseKey + "/manifest.json"
-	upload := newBackupObjectUploadTransaction(s, run, objectBackend)
-	defer upload.cleanupOnError(ctx, &retErr)
-	size, sha256sum, err := upload.streamPGDump(ctx, pgDump, databaseURL, dumpKey)
-	if err != nil {
-		return nil, fmt.Errorf("upload control-plane dump: %w", err)
-	}
-	if err := verifyBackupObjectSHA256(ctx, objectBackend, dumpKey, size, sha256sum); err != nil {
-		return nil, fmt.Errorf("verify control-plane dump: %w", err)
-	}
-	storeStatus, statusErr := s.controlPlaneStoreStatus()
-	invariants := map[string]string{}
-	if statusErr == nil {
-		invariants["store_generation"] = storeStatus.StoreGeneration
-		invariants["restore_readiness"] = storeStatus.RestoreReadiness
-		invariants["permission_verification_status"] = storeStatus.PermissionVerificationStatus
-	}
-	manifest := model.NormalizeBackupManifest(model.BackupManifest{
-		RunID:             run.ID,
-		PolicyID:          run.PolicyID,
-		Target:            run.Target,
-		Kind:              model.BackupArtifactKindControlPlanePGDump,
-		Version:           version,
-		Format:            "pg_dump-custom",
-		ObjectKey:         dumpKey,
-		ManifestObjectKey: manifestKey,
-		SizeBytes:         size,
-		LogicalBytes:      size,
-		SHA256:            sha256sum,
-		StoreFingerprint:  storeStatus.SourceFingerprint,
-		Invariants:        invariants,
-		Metadata: map[string]string{
-			"backend_kind":      s.store.BackendKind(),
-			"pg_dump":           pgDump,
-			"status_error":      errorString(statusErr),
-			"cnpg_integration":  s.controlPlaneCNPGBackupIntegrationLabel(),
-			"cnpg_backup_name":  s.controlPlaneCNPGBackupName,
-			"restore_drill":     "plan-available",
-			"offline_restore":   "supported",
-			"online_restore":    "plan-only",
-			"retention_default": strconv.Itoa(model.BackupDefaultRetainCount),
+	dump := backupworker.PostgresDump{
+		SourceURL: databaseURL, Label: "control-plane", Backend: backend,
+		Manifest: model.BackupManifest{
+			Kind:      model.BackupArtifactKindControlPlanePGDump,
+			ObjectKey: baseKey + "/control-plane.dump", ManifestObjectKey: baseKey + "/manifest.json",
 		},
-		CreatedAt: time.Now().UTC(),
-	})
-	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
-	if err != nil {
-		return nil, err
+		Describe: func(manifest *model.BackupManifest) {
+			storeStatus, statusErr := s.controlPlaneStoreStatus()
+			manifest.StoreFingerprint = storeStatus.SourceFingerprint
+			if statusErr == nil {
+				manifest.Invariants = map[string]string{
+					"store_generation":               storeStatus.StoreGeneration,
+					"restore_readiness":              storeStatus.RestoreReadiness,
+					"permission_verification_status": storeStatus.PermissionVerificationStatus,
+				}
+			}
+			manifest.Metadata = map[string]string{
+				"backend_kind":      s.store.BackendKind(),
+				"status_error":      errorString(statusErr),
+				"cnpg_integration":  s.controlPlaneCNPGBackupIntegrationLabel(),
+				"cnpg_backup_name":  s.controlPlaneCNPGBackupName,
+				"restore_drill":     "plan-available",
+				"offline_restore":   "supported",
+				"online_restore":    "plan-only",
+				"retention_default": strconv.Itoa(model.BackupDefaultRetainCount),
+			}
+		},
 	}
-	if err := upload.putObject(ctx, manifestKey, bytes.NewReader(manifestBytes), int64(len(manifestBytes))); err != nil {
-		return nil, fmt.Errorf("upload control-plane manifest: %w", err)
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	artifact, err := s.store.CreateBackupArtifactForRun(model.BackupArtifact{
-		RunID:             run.ID,
-		PolicyID:          run.PolicyID,
-		TenantID:          run.TenantID,
-		ProjectID:         run.ProjectID,
-		AppID:             run.AppID,
-		Target:            run.Target,
-		BackendID:         backend.ID,
-		Kind:              model.BackupArtifactKindControlPlanePGDump,
-		Version:           version,
-		ObjectKey:         dumpKey,
-		ManifestObjectKey: manifestKey,
-		SHA256:            sha256sum,
-		SizeBytes:         size,
-		LogicalBytes:      size,
-		Status:            model.BackupArtifactStatusActive,
-		Billable:          backend.Billable,
-		BillingClass:      backupBillingClass(backend),
-		Manifest:          manifest,
-	}, run.LeaseOwner)
-	if err != nil {
-		return nil, err
-	}
-	upload.commit()
-	return []model.BackupArtifact{artifact}, nil
+	return dump.Run(ctx, run, newBackupObjectUploadTransaction(s, run, objectBackend), s.store)
 }
 
-func (s *Server) runAppDatabaseBackup(ctx context.Context, run model.BackupRun) (artifacts []model.BackupArtifact, retErr error) {
+func (s *Server) runAppDatabaseBackup(ctx context.Context, run model.BackupRun) ([]model.BackupArtifact, error) {
 	if strings.TrimSpace(run.BackendID) == "" {
 		return nil, fmt.Errorf("backup_backend_missing: backup backend is not configured")
 	}
@@ -2730,14 +2324,6 @@ func (s *Server) runAppDatabaseBackup(ctx context.Context, run model.BackupRun) 
 	if err != nil {
 		return nil, err
 	}
-	pgDump := strings.TrimSpace(os.Getenv("FUGUE_PG_DUMP_BIN"))
-	if pgDump == "" {
-		pgDump = "pg_dump"
-	}
-	version := strings.TrimSpace(run.Version)
-	if version == "" {
-		version = "v" + time.Now().UTC().Format("20060102-150405")
-	}
 	target := model.NormalizeBackupTarget(run.Target)
 	target.Type = model.BackupTargetAppDatabase
 	target.TenantID = app.TenantID
@@ -2748,84 +2334,27 @@ func (s *Server) runAppDatabaseBackup(ctx context.Context, run model.BackupRun) 
 	target.RuntimeID = runtimeID
 	target.ServiceName = serviceName
 	baseKey := path.Join("apps", app.TenantID, app.ProjectID, app.ID, run.ID)
-	dumpKey := baseKey + "/database.dump"
-	manifestKey := baseKey + "/manifest.json"
-	uploadRun := run
-	uploadRun.TenantID = app.TenantID
-	uploadRun.ProjectID = app.ProjectID
-	uploadRun.AppID = app.ID
-	uploadRun.Target = target
-	upload := newBackupObjectUploadTransaction(s, uploadRun, objectBackend)
-	defer upload.cleanupOnError(ctx, &retErr)
-	// App databases can be larger than the API node. Use the same bounded
-	// stream and failure cleanup as control-plane backups, retaining checksum
-	// verification before publishing the artifact.
-	size, sha256sum, err := upload.streamPGDump(ctx, pgDump, databaseURL, dumpKey)
-	if err != nil {
-		return nil, fmt.Errorf("upload app database dump: %w", err)
-	}
-	if err := verifyBackupObjectSHA256(ctx, objectBackend, dumpKey, size, sha256sum); err != nil {
-		return nil, fmt.Errorf("verify app database dump: %w", err)
-	}
-	manifest := model.NormalizeBackupManifest(model.BackupManifest{
-		RunID:             run.ID,
-		PolicyID:          run.PolicyID,
-		Target:            target,
-		Kind:              model.BackupArtifactKindAppPGDump,
-		Version:           version,
-		Format:            "pg_dump-custom",
-		ObjectKey:         dumpKey,
-		ManifestObjectKey: manifestKey,
-		SizeBytes:         size,
-		LogicalBytes:      size,
-		SHA256:            sha256sum,
-		Metadata: map[string]string{
-			"app_id":        app.ID,
-			"app_name":      app.Name,
-			"tenant_id":     app.TenantID,
-			"project_id":    app.ProjectID,
-			"runtime_id":    runtimeID,
-			"namespace":     namespace,
-			"service_name":  serviceName,
-			"database":      database,
-			"cnpg_cluster":  serviceName,
-			"pg_dump":       pgDump,
-			"restore_modes": "plan-only,clone,replace",
+	run.TenantID, run.ProjectID, run.AppID, run.Target = app.TenantID, app.ProjectID, app.ID, target
+	dump := backupworker.PostgresDump{
+		SourceURL: databaseURL, Label: "app database", Backend: backend,
+		Manifest: model.BackupManifest{
+			Kind:      model.BackupArtifactKindAppPGDump,
+			ObjectKey: baseKey + "/database.dump", ManifestObjectKey: baseKey + "/manifest.json",
+			Metadata: map[string]string{
+				"app_id":        app.ID,
+				"app_name":      app.Name,
+				"tenant_id":     app.TenantID,
+				"project_id":    app.ProjectID,
+				"runtime_id":    runtimeID,
+				"namespace":     namespace,
+				"service_name":  serviceName,
+				"database":      database,
+				"cnpg_cluster":  serviceName,
+				"restore_modes": "plan-only,clone,replace",
+			},
 		},
-		CreatedAt: time.Now().UTC(),
-	})
-	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
-	if err != nil {
-		return nil, err
 	}
-	if err := upload.putObject(ctx, manifestKey, bytes.NewReader(manifestBytes), int64(len(manifestBytes))); err != nil {
-		return nil, fmt.Errorf("upload app database manifest: %w", err)
-	}
-	artifact, err := s.store.CreateBackupArtifactForRun(model.BackupArtifact{
-		RunID:             run.ID,
-		PolicyID:          run.PolicyID,
-		TenantID:          app.TenantID,
-		ProjectID:         app.ProjectID,
-		AppID:             app.ID,
-		Target:            target,
-		BackendID:         backend.ID,
-		Kind:              model.BackupArtifactKindAppPGDump,
-		Version:           version,
-		ObjectKey:         dumpKey,
-		ManifestObjectKey: manifestKey,
-		SHA256:            sha256sum,
-		SizeBytes:         size,
-		LogicalBytes:      size,
-		Status:            model.BackupArtifactStatusActive,
-		Billable:          backend.Billable,
-		BillingClass:      backupBillingClass(backend),
-		Manifest:          manifest,
-	}, run.LeaseOwner)
-	if err != nil {
-		return nil, err
-	}
-	upload.commit()
-	return []model.BackupArtifact{artifact}, nil
+	return dump.Run(ctx, run, newBackupObjectUploadTransaction(s, run, objectBackend), s.store)
 }
 
 func (s *Server) runPersistentStorageBackup(ctx context.Context, run model.BackupRun) (artifacts []model.BackupArtifact, retErr error) {
@@ -2890,17 +2419,17 @@ func (s *Server) runPersistentStorageBackup(ctx context.Context, run model.Backu
 	uploadRun.AppID = app.ID
 	uploadRun.Target = target
 	upload := newBackupObjectUploadTransaction(s, uploadRun, objectBackend)
-	defer upload.cleanupOnError(ctx, &retErr)
+	defer upload.CleanupOnError(ctx, &retErr)
 	file, err := os.Open(archivePath)
 	if err != nil {
 		return nil, err
 	}
-	if err := upload.putObject(ctx, archiveKey, file, size); err != nil {
+	if err := upload.Put(ctx, archiveKey, file, size); err != nil {
 		_ = file.Close()
 		return nil, fmt.Errorf("upload persistent storage archive: %w", err)
 	}
 	_ = file.Close()
-	if err := verifyBackupObjectSHA256(ctx, objectBackend, archiveKey, size, sha256sum); err != nil {
+	if err := objectBackend.VerifySHA256(ctx, archiveKey, size, sha256sum); err != nil {
 		return nil, fmt.Errorf("verify persistent storage archive: %w", err)
 	}
 	manifest := model.NormalizeBackupManifest(model.BackupManifest{
@@ -2942,7 +2471,7 @@ func (s *Server) runPersistentStorageBackup(ctx context.Context, run model.Backu
 	if err != nil {
 		return nil, err
 	}
-	if err := upload.putObject(ctx, manifestKey, bytes.NewReader(manifestBytes), int64(len(manifestBytes))); err != nil {
+	if err := upload.Put(ctx, manifestKey, bytes.NewReader(manifestBytes), int64(len(manifestBytes))); err != nil {
 		return nil, fmt.Errorf("upload persistent storage manifest: %w", err)
 	}
 	artifact, err := s.store.CreateBackupArtifactForRun(model.BackupArtifact{
@@ -2968,7 +2497,7 @@ func (s *Server) runPersistentStorageBackup(ctx context.Context, run model.Backu
 	if err != nil {
 		return nil, err
 	}
-	upload.commit()
+	upload.Commit()
 	return []model.BackupArtifact{artifact}, nil
 }
 
@@ -3006,7 +2535,7 @@ func (s *Server) runDataWorkspaceBackup(ctx context.Context, run model.BackupRun
 	uploadRun.ProjectID = workspace.ProjectID
 	uploadRun.Target = target
 	upload := newBackupObjectUploadTransaction(s, uploadRun, objectBackend)
-	defer upload.cleanupOnError(ctx, &retErr)
+	defer upload.CleanupOnError(ctx, &retErr)
 	manifest := model.NormalizeBackupManifest(model.BackupManifest{
 		RunID:             run.ID,
 		PolicyID:          run.PolicyID,
@@ -3040,7 +2569,7 @@ func (s *Server) runDataWorkspaceBackup(ctx context.Context, run model.BackupRun
 	if err != nil {
 		return nil, err
 	}
-	if err := upload.putObject(ctx, manifestKey, bytes.NewReader(manifestBytes), int64(len(manifestBytes))); err != nil {
+	if err := upload.Put(ctx, manifestKey, bytes.NewReader(manifestBytes), int64(len(manifestBytes))); err != nil {
 		return nil, fmt.Errorf("upload data workspace backup manifest: %w", err)
 	}
 	artifact, err := s.store.CreateBackupArtifactForRun(model.BackupArtifact{
@@ -3067,7 +2596,7 @@ func (s *Server) runDataWorkspaceBackup(ctx context.Context, run model.BackupRun
 	if err != nil {
 		return nil, err
 	}
-	upload.commit()
+	upload.Commit()
 	return []model.BackupArtifact{artifact}, nil
 }
 
@@ -3087,7 +2616,7 @@ func (s *Server) runRegistryBackup(ctx context.Context, run model.BackupRun) (ar
 	uploadRun := run
 	uploadRun.Target = target
 	upload := newBackupObjectUploadTransaction(s, uploadRun, objectBackend)
-	defer upload.cleanupOnError(ctx, &retErr)
+	defer upload.CleanupOnError(ctx, &retErr)
 	if s.registryIsExternalized() {
 		manifestKey := baseKey + "/manifest.json"
 		manifest := model.NormalizeBackupManifest(model.BackupManifest{
@@ -3114,7 +2643,7 @@ func (s *Server) runRegistryBackup(ctx context.Context, run model.BackupRun) (ar
 		sum := sha256.Sum256(manifestBytes)
 		sha256sum := hex.EncodeToString(sum[:])
 		manifest.SHA256 = sha256sum
-		if err := upload.putObject(ctx, manifestKey, bytes.NewReader(manifestBytes), int64(len(manifestBytes))); err != nil {
+		if err := upload.Put(ctx, manifestKey, bytes.NewReader(manifestBytes), int64(len(manifestBytes))); err != nil {
 			return nil, fmt.Errorf("upload registry reference manifest: %w", err)
 		}
 		artifact, err := s.store.CreateBackupArtifactForRun(model.BackupArtifact{
@@ -3136,7 +2665,7 @@ func (s *Server) runRegistryBackup(ctx context.Context, run model.BackupRun) (ar
 		if err != nil {
 			return nil, err
 		}
-		upload.commit()
+		upload.Commit()
 		return []model.BackupArtifact{artifact}, nil
 	}
 	sourceRoot := strings.TrimSpace(os.Getenv("FUGUE_BACKUP_REGISTRY_ROOT"))
@@ -3166,12 +2695,12 @@ func (s *Server) runRegistryBackup(ctx context.Context, run model.BackupRun) (ar
 	if err != nil {
 		return nil, err
 	}
-	if err := upload.putObject(ctx, archiveKey, file, size); err != nil {
+	if err := upload.Put(ctx, archiveKey, file, size); err != nil {
 		_ = file.Close()
 		return nil, fmt.Errorf("upload registry archive: %w", err)
 	}
 	_ = file.Close()
-	if err := verifyBackupObjectSHA256(ctx, objectBackend, archiveKey, size, sha256sum); err != nil {
+	if err := objectBackend.VerifySHA256(ctx, archiveKey, size, sha256sum); err != nil {
 		return nil, fmt.Errorf("verify registry archive: %w", err)
 	}
 	manifest := model.NormalizeBackupManifest(model.BackupManifest{
@@ -3200,7 +2729,7 @@ func (s *Server) runRegistryBackup(ctx context.Context, run model.BackupRun) (ar
 	if err != nil {
 		return nil, err
 	}
-	if err := upload.putObject(ctx, manifestKey, bytes.NewReader(manifestBytes), int64(len(manifestBytes))); err != nil {
+	if err := upload.Put(ctx, manifestKey, bytes.NewReader(manifestBytes), int64(len(manifestBytes))); err != nil {
 		return nil, fmt.Errorf("upload registry manifest: %w", err)
 	}
 	artifact, err := s.store.CreateBackupArtifactForRun(model.BackupArtifact{
@@ -3223,7 +2752,7 @@ func (s *Server) runRegistryBackup(ctx context.Context, run model.BackupRun) (ar
 	if err != nil {
 		return nil, err
 	}
-	upload.commit()
+	upload.Commit()
 	return []model.BackupArtifact{artifact}, nil
 }
 
@@ -3473,15 +3002,15 @@ func (s *Server) testBackupBackend(ctx context.Context, backendID string, princi
 	}
 	key := path.Join(".fugue-backup-probe", model.NewID("probe")+".txt")
 	payload := []byte("fugue backup backend probe\n")
-	if err := objectBackend.putObject(ctx, key, bytes.NewReader(payload), int64(len(payload))); err != nil {
+	if err := objectBackend.PutObject(ctx, key, bytes.NewReader(payload), int64(len(payload))); err != nil {
 		return false, "write probe failed: " + err.Error()
 	}
-	if exists, err := objectBackend.headObject(ctx, key); err != nil {
+	if exists, err := objectBackend.HeadObject(ctx, key); err != nil {
 		return false, "head probe failed: " + err.Error()
 	} else if !exists {
 		return false, "head probe did not find written object"
 	}
-	objects, err := objectBackend.listObjects(ctx, ".fugue-backup-probe")
+	objects, err := objectBackend.ListObjects(ctx, ".fugue-backup-probe")
 	if err != nil {
 		return false, "list probe failed: " + err.Error()
 	}
@@ -3495,7 +3024,7 @@ func (s *Server) testBackupBackend(ctx context.Context, backendID string, princi
 	if !found {
 		return false, "list probe did not include written object"
 	}
-	body, _, err := objectBackend.getObject(ctx, key)
+	body, _, err := objectBackend.GetObject(ctx, key)
 	if err != nil {
 		return false, "read probe failed: " + err.Error()
 	}
@@ -3507,7 +3036,7 @@ func (s *Server) testBackupBackend(ctx context.Context, backendID string, princi
 	if string(readPayload) != string(payload) {
 		return false, "read probe returned different payload"
 	}
-	if err := objectBackend.deleteLogicalObjects(ctx, []string{key}); err != nil {
+	if err := objectBackend.DeleteLogicalObjects(ctx, []string{key}); err != nil {
 		return false, "delete probe failed: " + err.Error()
 	}
 	return true, "write/read/list/head/delete probe succeeded"
@@ -3538,10 +3067,7 @@ func fileSizeAndSHA256(path string) (int64, string, error) {
 }
 
 func backupBillingClass(backend model.BackupBackend) string {
-	if backend.Billable && model.NormalizeDataBackendProvider(backend.Provider) == model.DataBackendProviderCloudflareR2 {
-		return "cloudflare-r2-standard-storage-plus-5pct"
-	}
-	return ""
+	return backupworker.BillingClass(backend)
 }
 
 func errorString(err error) string {

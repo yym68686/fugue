@@ -17,6 +17,7 @@ import (
 	"fugue/internal/dataprewarm"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
+	"fugue/internal/objectstorage"
 	"fugue/internal/store"
 )
 
@@ -575,7 +576,7 @@ func (s *Server) handlePlanDataUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	manifest := model.NormalizeDataManifest(req.Manifest)
-	expiresAt := time.Now().UTC().Add(dataPresignTTL())
+	expiresAt := time.Now().UTC().Add(objectstorage.PresignTTL())
 	transfer, err := s.store.CreateDataTransfer(model.DataTransfer{
 		WorkspaceID: workspace.ID,
 		TenantID:    principal.TenantID,
@@ -588,7 +589,7 @@ func (s *Server) handlePlanDataUpload(w http.ResponseWriter, r *http.Request) {
 		Source:      "cli",
 		Target:      workspace.StorageBackendID,
 		Manifest:    manifest,
-		PartSize:    dataMultipartPartSize,
+		PartSize:    objectstorage.MultipartPartSize,
 		ExpiresAt:   &expiresAt,
 	})
 	if err != nil {
@@ -623,7 +624,7 @@ func (s *Server) handlePlanDataUpload(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreError(w, err)
 		return
 	}
-	expiresAt = time.Now().UTC().Add(dataPresignTTL())
+	expiresAt = time.Now().UTC().Add(objectstorage.PresignTTL())
 	transfer.PlanBlobs = s.storedDataTransferPlanBlobs(workspace, transfer.Direction, blobs)
 	transfer.ExpiresAt = &expiresAt
 	if transfer, err = s.store.UpdateDataTransfer(transfer); err != nil {
@@ -666,7 +667,7 @@ func (s *Server) handlePlanDataDownload(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	manifest := filterDataManifestAssets(snapshot.Manifest, req.Assets)
-	expiresAt := time.Now().UTC().Add(dataPresignTTL())
+	expiresAt := time.Now().UTC().Add(objectstorage.PresignTTL())
 	transfer, err := s.store.CreateDataTransfer(model.DataTransfer{
 		WorkspaceID: workspace.ID,
 		TenantID:    principal.TenantID,
@@ -680,7 +681,7 @@ func (s *Server) handlePlanDataDownload(w http.ResponseWriter, r *http.Request) 
 		Source:      workspace.StorageBackendID,
 		Target:      "cli",
 		Manifest:    manifest,
-		PartSize:    dataMultipartPartSize,
+		PartSize:    objectstorage.MultipartPartSize,
 		ExpiresAt:   &expiresAt,
 	})
 	if err != nil {
@@ -1085,7 +1086,7 @@ func (s *Server) handleRefreshDataTransferAuthorization(w http.ResponseWriter, r
 		s.writeStoreError(w, err)
 		return
 	}
-	expiresAt := time.Now().UTC().Add(dataPresignTTL())
+	expiresAt := time.Now().UTC().Add(objectstorage.PresignTTL())
 	transfer.PlanBlobs = s.storedDataTransferPlanBlobs(workspace, transfer.Direction, blobs)
 	transfer.ExpiresAt = &expiresAt
 	transfer.Status = model.DataTransferStatusRunning
@@ -1196,7 +1197,7 @@ func (s *Server) handleListDataMultipartParts(w http.ResponseWriter, r *http.Req
 		s.writeStoreError(w, err)
 		return
 	}
-	parts, err := objectBackend.listMultipartParts(r.Context(), blob.ObjectKey, blob.UploadID)
+	parts, err := objectBackend.ListMultipartParts(r.Context(), blob.ObjectKey, blob.UploadID)
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
@@ -1249,7 +1250,7 @@ func (s *Server) handleCompleteDataMultipartUpload(w http.ResponseWriter, r *htt
 		s.writeStoreError(w, err)
 		return
 	}
-	if err := objectBackend.completeMultipartUpload(r.Context(), req.ObjectKey, req.UploadID, req.Parts); err != nil {
+	if err := objectBackend.CompleteMultipartUpload(r.Context(), req.ObjectKey, req.UploadID, req.Parts); err != nil {
 		s.writeStoreError(w, err)
 		return
 	}
@@ -1299,7 +1300,7 @@ func (s *Server) handleAbortDataMultipartUpload(w http.ResponseWriter, r *http.R
 		s.writeStoreError(w, err)
 		return
 	}
-	if err := objectBackend.abortMultipartUpload(r.Context(), req.ObjectKey, req.UploadID); err != nil {
+	if err := objectBackend.AbortMultipartUpload(r.Context(), req.ObjectKey, req.UploadID); err != nil {
 		s.writeStoreError(w, err)
 		return
 	}
@@ -1786,13 +1787,13 @@ func (s *Server) enrichDirectDataPlanBlobs(ctx context.Context, objectBackend *d
 				if !blob.Exists {
 					if blob.UploadMode == model.DataBlobUploadModeMultipart && blob.UploadID != "" {
 						if len(blob.Parts) == 0 {
-							blob.Parts = planDataUploadParts(entry.Size, dataMultipartPartSize)
+							blob.Parts = planDataUploadParts(entry.Size, objectstorage.MultipartPartSize)
 						}
 						if blob.PartSize <= 0 {
-							blob.PartSize = dataMultipartPartSize
+							blob.PartSize = objectstorage.MultipartPartSize
 						}
-					} else if entry.Size > dataMultipartPartSize {
-						uploadID, err := objectBackend.createMultipartUpload(planCtx, entry.ObjectKey)
+					} else if entry.Size > objectstorage.MultipartPartSize {
+						uploadID, err := objectBackend.CreateMultipartUpload(planCtx, entry.ObjectKey)
 						if err != nil {
 							select {
 							case errCh <- err:
@@ -1803,8 +1804,8 @@ func (s *Server) enrichDirectDataPlanBlobs(ctx context.Context, objectBackend *d
 						}
 						blob.UploadMode = model.DataBlobUploadModeMultipart
 						blob.UploadID = uploadID
-						blob.PartSize = dataMultipartPartSize
-						blob.Parts = planDataUploadParts(entry.Size, dataMultipartPartSize)
+						blob.PartSize = objectstorage.MultipartPartSize
+						blob.Parts = planDataUploadParts(entry.Size, objectstorage.MultipartPartSize)
 					} else {
 						blob.UploadMode = model.DataBlobUploadModeSingle
 					}
@@ -1812,7 +1813,7 @@ func (s *Server) enrichDirectDataPlanBlobs(ctx context.Context, objectBackend *d
 				blobs[idx] = blob
 				continue
 			}
-			exists, err := objectBackend.headObject(planCtx, entry.ObjectKey)
+			exists, err := objectBackend.HeadObject(planCtx, entry.ObjectKey)
 			if err != nil {
 				select {
 				case errCh <- err:
@@ -1829,7 +1830,7 @@ func (s *Server) enrichDirectDataPlanBlobs(ctx context.Context, objectBackend *d
 				}
 				return
 			}
-			downloadURL, expiresAt, err := objectBackend.presignGet(planCtx, entry.ObjectKey, dataPresignTTL())
+			downloadURL, expiresAt, err := objectBackend.PresignGet(planCtx, entry.ObjectKey, objectstorage.PresignTTL())
 			if err != nil {
 				select {
 				case errCh <- err:
@@ -2095,16 +2096,16 @@ func copyDataWorkspaceObject(ctx context.Context, sourceObjectBackend, targetObj
 	if objectKey == "" {
 		objectKey = model.DataObjectKey(entry.SHA256)
 	}
-	exists, err := targetObjectBackend.headObject(ctx, objectKey)
+	exists, err := targetObjectBackend.HeadObject(ctx, objectKey)
 	if err != nil {
 		return err
 	}
 	if !exists {
-		body, size, err := sourceObjectBackend.getObject(ctx, objectKey)
+		body, size, err := sourceObjectBackend.GetObject(ctx, objectKey)
 		if err != nil {
 			return err
 		}
-		if err := targetObjectBackend.putObject(ctx, objectKey, body, size); err != nil {
+		if err := targetObjectBackend.PutObject(ctx, objectKey, body, size); err != nil {
 			body.Close()
 			return err
 		}
@@ -2112,7 +2113,7 @@ func copyDataWorkspaceObject(ctx context.Context, sourceObjectBackend, targetObj
 			return err
 		}
 	}
-	info, verified, err := targetObjectBackend.headObjectInfo(ctx, objectKey)
+	info, verified, err := targetObjectBackend.HeadObjectInfo(ctx, objectKey)
 	if err != nil {
 		return err
 	}
@@ -2188,10 +2189,10 @@ func failDataMigrationTransfer(dataStore *store.Store, transfer model.DataTransf
 
 func (s *Server) presignDataUploadParts(ctx context.Context, objectBackend *dataObjectBackend, objectKey, uploadID string, size, partSize int64) ([]model.DataTransferPart, error) {
 	if partSize <= 0 {
-		partSize = dataMultipartPartSize
+		partSize = objectstorage.MultipartPartSize
 	}
 	parts := planDataUploadParts(size, partSize)
-	if _, err := presignDataUploadPartURLs(ctx, objectBackend, objectKey, uploadID, parts, dataPresignTTL()); err != nil {
+	if _, err := presignDataUploadPartURLs(ctx, objectBackend, objectKey, uploadID, parts, objectstorage.PresignTTL()); err != nil {
 		return nil, err
 	}
 	return parts, nil
@@ -2221,7 +2222,7 @@ func presignDataUploadPartURLs(ctx context.Context, objectBackend *dataObjectBac
 			if parts[idx].Completed && strings.TrimSpace(parts[idx].ETag) != "" {
 				continue
 			}
-			uploadURL, partExpiresAt, err := objectBackend.presignUploadPart(planCtx, objectKey, uploadID, parts[idx].PartNumber, ttl)
+			uploadURL, partExpiresAt, err := objectBackend.PresignUploadPart(planCtx, objectKey, uploadID, parts[idx].PartNumber, ttl)
 			if err != nil {
 				select {
 				case errCh <- err:
@@ -2264,7 +2265,7 @@ func presignDataUploadPartURLs(ctx context.Context, objectBackend *dataObjectBac
 
 func planDataUploadParts(size, partSize int64) []model.DataTransferPart {
 	if partSize <= 0 {
-		partSize = dataMultipartPartSize
+		partSize = objectstorage.MultipartPartSize
 	}
 	var parts []model.DataTransferPart
 	var offset int64
@@ -2331,7 +2332,7 @@ func (s *Server) refreshDirectDataPlanBlobPage(ctx context.Context, objectBacken
 			blob := blobs[idx]
 			if upload {
 				if blob.UploadMode == model.DataBlobUploadModeMultipart && blob.UploadID != "" {
-					completed, err := objectBackend.listMultipartParts(planCtx, blob.ObjectKey, blob.UploadID)
+					completed, err := objectBackend.ListMultipartParts(planCtx, blob.ObjectKey, blob.UploadID)
 					if err != nil {
 						select {
 						case errCh <- err:
@@ -2350,7 +2351,7 @@ func (s *Server) refreshDirectDataPlanBlobPage(ctx context.Context, objectBacken
 							blob.Parts[partIdx].ETag = completedPart.ETag
 						}
 					}
-					expiresAt, err := presignDataUploadPartURLs(planCtx, objectBackend, blob.ObjectKey, blob.UploadID, blob.Parts, dataPresignTTL())
+					expiresAt, err := presignDataUploadPartURLs(planCtx, objectBackend, blob.ObjectKey, blob.UploadID, blob.Parts, objectstorage.PresignTTL())
 					if err != nil {
 						select {
 						case errCh <- err:
@@ -2366,7 +2367,7 @@ func (s *Server) refreshDirectDataPlanBlobPage(ctx context.Context, objectBacken
 					continue
 				}
 				if !blob.Exists && blob.UploadMode != model.DataBlobUploadModeMultipart {
-					uploadURL, expiresAt, err := objectBackend.presignPut(planCtx, blob.ObjectKey, dataPresignTTL())
+					uploadURL, expiresAt, err := objectBackend.PresignPut(planCtx, blob.ObjectKey, objectstorage.PresignTTL())
 					if err != nil {
 						select {
 						case errCh <- err:
@@ -2381,7 +2382,7 @@ func (s *Server) refreshDirectDataPlanBlobPage(ctx context.Context, objectBacken
 				}
 				continue
 			}
-			downloadURL, expiresAt, err := objectBackend.presignGet(planCtx, blob.ObjectKey, dataPresignTTL())
+			downloadURL, expiresAt, err := objectBackend.PresignGet(planCtx, blob.ObjectKey, objectstorage.PresignTTL())
 			if err != nil {
 				select {
 				case errCh <- err:

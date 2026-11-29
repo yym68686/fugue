@@ -74,9 +74,12 @@ func TestPGStartupRepairsSixHourPolicyWithCAS(t *testing.T) {
 
 	mock.ExpectQuery(regexp.QuoteMeta(backupPolicySelectSQL() + ` WHERE enabled = TRUE AND status = 'active'`)).
 		WillReturnRows(backupSchedulePolicyRows(policy))
+	mock.ExpectBegin()
+	expectAPIBackupExecutionOwner(mock)
 	mock.ExpectExec(regexp.QuoteMeta(pgRepairBackupPolicyScheduleSQL)).
 		WithArgs(policy.ID, policy.Schedule, model.BackupPolicyStatusActive, "", wantNext, sqlmock.AnyArg(), policy.Schedule, nil, nil).
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
 
 	if err := s.pgRepairBackupPolicySchedules(); err != nil {
 		t.Fatalf("repair startup backup policies: %v", err)
@@ -128,9 +131,12 @@ func TestPGListDueBackupPoliciesRepairsNullThenRequeriesAuthoritatively(t *testi
 		wantNext := time.Date(2026, time.July, 12, 18, 0, 0, 0, time.UTC)
 
 		expectNullBackupScheduleRepairQuery(mock, 25, policy)
+		mock.ExpectBegin()
+		expectAPIBackupExecutionOwner(mock)
 		mock.ExpectExec(regexp.QuoteMeta(pgRepairBackupPolicyScheduleSQL)).
 			WithArgs(policy.ID, policy.Schedule, model.BackupPolicyStatusActive, "", wantNext, now, policy.Schedule, nil, nil).
 			WillReturnResult(sqlmock.NewResult(0, 1))
+		mock.ExpectCommit()
 		expectDueBackupScheduleQuery(mock, now, 25, sqlmock.NewRows(backupSchedulePolicyColumns()))
 
 		policies, err := s.pgListDueBackupPolicies(now, 25)
@@ -152,9 +158,12 @@ func TestPGListDueBackupPoliciesRepairsNullThenRequeriesAuthoritatively(t *testi
 		wantNext := time.Date(2026, time.July, 12, 6, 0, 0, 0, time.UTC)
 
 		expectNullBackupScheduleRepairQuery(mock, 25, policy)
+		mock.ExpectBegin()
+		expectAPIBackupExecutionOwner(mock)
 		mock.ExpectExec(regexp.QuoteMeta(pgRepairBackupPolicyScheduleSQL)).
 			WithArgs(policy.ID, policy.Schedule, model.BackupPolicyStatusActive, "", wantNext, now, policy.Schedule, nil, nil).
 			WillReturnResult(sqlmock.NewResult(0, 1))
+		mock.ExpectCommit()
 		repaired := policy
 		repaired.NextRunAt = &wantNext
 		repaired.UpdatedAt = now
@@ -179,9 +188,12 @@ func TestPGListDueBackupPoliciesRepairsNullThenRequeriesAuthoritatively(t *testi
 		wantNext := time.Date(2026, time.July, 12, 6, 0, 0, 0, time.UTC)
 
 		expectNullBackupScheduleRepairQuery(mock, 25, policy)
+		mock.ExpectBegin()
+		expectAPIBackupExecutionOwner(mock)
 		mock.ExpectExec(regexp.QuoteMeta(pgRepairBackupPolicyScheduleSQL)).
 			WithArgs(policy.ID, policy.Schedule, model.BackupPolicyStatusActive, "", wantNext, now, policy.Schedule, nil, nil).
 			WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectCommit()
 		expectDueBackupScheduleQuery(mock, now, 25, sqlmock.NewRows(backupSchedulePolicyColumns()))
 
 		policies, err := s.pgListDueBackupPolicies(now, 25)
@@ -420,7 +432,7 @@ func TestPGClaimBackupRunIsAtomicAndDueAware(t *testing.T) {
 		})
 		targetJSON, _ := json.Marshal(run.Target)
 		mock.ExpectBegin()
-		expectAPIBackupClaim(mock)
+		expectAPIBackupExecutionOwner(mock)
 		mock.ExpectQuery(`(?s)SELECT COALESCE\(NULLIF\(app_id, ''\), target_app_id, ''\), target_json.*FROM fugue_backup_runs.*WHERE id = \$1`).
 			WithArgs(run.ID).
 			WillReturnRows(sqlmock.NewRows([]string{"app_id", "target_json"}).AddRow(run.Target.AppID, targetJSON))
@@ -450,7 +462,7 @@ func TestPGClaimBackupRunIsAtomicAndDueAware(t *testing.T) {
 		target := model.BackupTarget{Type: model.BackupTargetAppDatabase, AppID: "app_claimed"}
 		targetJSON, _ := json.Marshal(target)
 		mock.ExpectBegin()
-		expectAPIBackupClaim(mock)
+		expectAPIBackupExecutionOwner(mock)
 		mock.ExpectQuery(`(?s)SELECT COALESCE\(NULLIF\(app_id, ''\), target_app_id, ''\), target_json.*FROM fugue_backup_runs.*WHERE id = \$1`).
 			WithArgs("backup_run_claimed").
 			WillReturnRows(sqlmock.NewRows([]string{"app_id", "target_json"}).AddRow(target.AppID, targetJSON))
@@ -536,7 +548,7 @@ func TestPGClaimDatabaseBackupRunPersistsTerminalFailureDuringSuspend(t *testing
 	targetJSON, _ := json.Marshal(pending.Target)
 
 	expectCandidateAndSuspend := func() {
-		expectAPIBackupClaim(mock)
+		expectAPIBackupExecutionOwner(mock)
 		mock.ExpectQuery(`(?s)SELECT COALESCE\(NULLIF\(app_id, ''\), target_app_id, ''\), target_json.*FROM fugue_backup_runs.*WHERE id = \$1`).
 			WithArgs(pending.ID).
 			WillReturnRows(sqlmock.NewRows([]string{"app_id", "target_json"}).AddRow(pending.AppID, targetJSON))
@@ -763,9 +775,12 @@ func TestPGRecoverStaleBackupRunUsesObservedLeaseCAS(t *testing.T) {
 		recovered.ErrorMessage = backupRunLostErrorMessage
 		recovered.UpdatedAt = recoveredAt
 		recovered.FinishedAt = &recoveredAt
+		mock.ExpectBegin()
+		expectAPIBackupExecutionOwner(mock)
 		mock.ExpectQuery(recoveryPattern).
 			WithArgs(observed.ID, observed.Status, observed.LeaseOwner, observed.UpdatedAt, staleLock, staleHeartbeat, nil, recoveredAt, backupRunLostErrorCode, backupRunLostErrorMessage).
 			WillReturnRows(backupScheduleRunRows(recovered))
+		mock.ExpectCommit()
 
 		got, err := s.RecoverStaleBackupRun(observed, recoveredAt, 2*time.Minute)
 		if err != nil {
@@ -793,9 +808,12 @@ func TestPGRecoverStaleBackupRunUsesObservedLeaseCAS(t *testing.T) {
 			CreatedAt:   recoveredAt.Add(-time.Hour),
 			UpdatedAt:   staleHeartbeat,
 		})
+		mock.ExpectBegin()
+		expectAPIBackupExecutionOwner(mock)
 		mock.ExpectQuery(recoveryPattern).
 			WithArgs(observed.ID, observed.Status, observed.LeaseOwner, observed.UpdatedAt, staleLock, staleHeartbeat, nil, recoveredAt, backupRunLostErrorCode, backupRunLostErrorMessage).
 			WillReturnRows(sqlmock.NewRows(backupScheduleRunColumns()))
+		mock.ExpectRollback()
 
 		if _, err := s.RecoverStaleBackupRun(observed, recoveredAt, 2*time.Minute); !errors.Is(err, ErrConflict) {
 			t.Fatalf("expected heartbeat race to conflict, got %v", err)
@@ -814,9 +832,12 @@ func TestPGRecoverStaleBackupRunUsesObservedLeaseCAS(t *testing.T) {
 			CreatedAt: recoveredAt.Add(-time.Hour),
 			UpdatedAt: recoveredAt.Add(-10 * time.Minute),
 		})
+		mock.ExpectBegin()
+		expectAPIBackupExecutionOwner(mock)
 		mock.ExpectQuery(recoveryPattern).
 			WithArgs(observed.ID, observed.Status, "", observed.UpdatedAt, nil, nil, nil, recoveredAt, backupRunLostErrorCode, backupRunLostErrorMessage).
 			WillReturnRows(sqlmock.NewRows(backupScheduleRunColumns()))
+		mock.ExpectRollback()
 
 		if _, err := s.RecoverStaleBackupRun(observed, recoveredAt, 2*time.Minute); !errors.Is(err, ErrConflict) {
 			t.Fatalf("expected pending claim race to conflict, got %v", err)
@@ -990,7 +1011,7 @@ func newBackupSchedulePGTestStore(t *testing.T) (*Store, sqlmock.Sqlmock) {
 	return &Store{databaseURL: "postgres://example", db: db, dbReady: true}, mock
 }
 
-func expectAPIBackupClaim(mock sqlmock.Sqlmock) {
+func expectAPIBackupExecutionOwner(mock sqlmock.Sqlmock) {
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1,0))`)).
 		WithArgs(backupExecutionOwnerKey).WillReturnRows(sqlmock.NewRows([]string{"locked"}).AddRow(true))
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT value FROM fugue_meta WHERE key = $1`)).

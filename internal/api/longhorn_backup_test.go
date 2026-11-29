@@ -3,12 +3,14 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"fugue/internal/model"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"fugue/internal/backupworker"
+	"fugue/internal/model"
 )
 
 func TestLonghornBackupIsDisabledByDefault(t *testing.T) {
@@ -71,18 +73,18 @@ func TestLonghornBackupLockConflictIsRetryable(t *testing.T) {
 		"Longhorn backup failed: failed to acquire lock backupstore/volumes/aa/bb when performing backup create/restore, please try again later",
 		"proxy: failed to backup snapshot: failed to create backup: failed to acquire lock backupstore/volumes/aa/bb when performing backup create/restore",
 	} {
-		if !isLonghornBackupLockConflictMessage(message) {
+		if !backupworker.IsLonghornLockConflict(message) {
 			t.Fatalf("expected Longhorn lock conflict to be retryable: %q", message)
 		}
 	}
-	if isLonghornBackupLockConflictMessage("Longhorn backup failed: repository is unavailable") || isLonghornBackupLockConflictMessage("failed to acquire lock when listing backups") {
+	if backupworker.IsLonghornLockConflict("Longhorn backup failed: repository is unavailable") || backupworker.IsLonghornLockConflict("failed to acquire lock when listing backups") {
 		t.Fatal("unrelated backup failure must not use lock recovery")
 	}
 }
 
 func TestLonghornLockRetryPolicyKeepsOtherFailuresBounded(t *testing.T) {
 	lockFailure := model.BackupRun{Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase, Engine: model.BackupEngineLonghornSnapshot}, ErrorMessage: "failed to acquire lock when performing backup create/restore"}
-	if backupRunRetryLimit(lockFailure) != 24 || backupRetryDelayFor(lockFailure, 4) != time.Hour {
+	if backupworker.RetryLimit(lockFailure) != 24 || backupworker.RetryDelay(lockFailure, 4) != time.Hour {
 		t.Fatal("Longhorn create lock conflicts must keep a durable hourly recovery window")
 	}
 	for _, mutate := range []func(*model.BackupRun){
@@ -91,7 +93,7 @@ func TestLonghornLockRetryPolicyKeepsOtherFailuresBounded(t *testing.T) {
 	} {
 		run := lockFailure
 		mutate(&run)
-		if backupRunRetryLimit(run) != 3 || backupRetryDelayFor(run, 4) != 30*time.Minute {
+		if backupworker.RetryLimit(run) != 3 || backupworker.RetryDelay(run, 4) != 30*time.Minute {
 			t.Fatal("unrelated failure received extended retries")
 		}
 	}

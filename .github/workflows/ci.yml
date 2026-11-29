@@ -1352,6 +1352,17 @@ jobs:
             sudo apt-get install -y postgresql-client
           fi
           make test-postgres
+      - name: Rehearse backup inventory checkpoint recovery and verify credential migration
+        timeout-minutes: 8
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
+          FUGUE_STORE_TEST_POSTGRES: postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test?sslmode=disable
+        run: |
+          set -euo pipefail
+          base="$BASE_SHA"
+          if [[ ! "$base" =~ ^[0-9a-f]{40}$ || "$base" == 0000000000000000000000000000000000000000 ]]; then base="$(git rev-parse HEAD^)"; fi
+          if git diff --quiet "$base" HEAD -- Dockerfile.backup-inventory-worker cmd/fugue-backup-inventory-worker internal/backupcredential internal/backupinventory internal/backupusage/inventoryscan internal/schemamigrate/backup_inventory_worker.sql internal/store/backup_worker_credentials.go scripts/provision_backup_inventory.py scripts/prepare_backup_inventory_credentials.py; then exit 0; fi
+          go test -count=1 ./internal/backupinventory ./internal/backupcredential ./internal/store -run 'InventoryWorkerPreserves|CredentialEnvelope|BackupWorkerCredential'
       - name: Rehearse database import writer fencing and build the standalone worker
         id: database_import_worker_rehearsal
         timeout-minutes: 15
@@ -5629,9 +5640,42 @@ jobs:
           python3 -B -m scripts.verify_tls_issuer_api_rollout "$dir/database.json" "$dir/writer-handoff.json" \
             "$RUNNER_TEMP/tls-issuer-api-cleanup-handoff/fugue-tls-issuer-transfer-result.json" deploy/releases/api/intent.json \
             > "$RUNNER_TEMP/fugue-tls-issuer-before-api-rollout.json"
+      - name: Prepare a backup-only credential key for the first compatible API release
+        id: backup_credential_migration
+        run: |
+          set -euo pipefail
+          definition=deploy/releases/api/deployment.json
+          variable=FUGUE_BACKUP_CREDENTIAL_ENCRYPTION_KEY
+          has_key() {
+            jq -e --arg name "$variable" '[.items[] | select(.kind=="Deployment" and .metadata.name=="fugue-fugue-api")
+              | .spec.template.spec.containers[] | select(.name=="api") | .env[]? | select(.name==$name)] | length==1' >/dev/null
+          }
+          if ! has_key < "$definition"; then exit 0; fi
+          previous=$(jq -er '.expectedPreviousManifestSha | strings | select(test("^[a-f0-9]{40}$"))' deploy/releases/api/intent.json)
+          prior=$(git show "$previous:$definition")
+          if has_key <<< "$prior"; then exit 0; fi
+          git fetch origin main
+          git diff --exit-code HEAD origin/main -- "$definition" deploy/releases/api/intent.json \
+            deploy/releases/backup-inventory-worker/database.json scripts/{provision_backup_inventory,prepare_backup_inventory_credentials,provision_observation_worker_database}.py
+          python3 -B -m scripts.provision_backup_inventory deploy/releases/backup-inventory-worker/database.json --prepare-key
+          echo 'selected=true' >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/deploy-declarative-component
         id: deploy_api_component
         with: {component: api, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
+      - name: Convert persisted backup credentials through the exact API release
+        if: ${{ !cancelled() && steps.backup_credential_migration.outputs.selected == 'true' && steps.deploy_api_component.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          python3 -B -m scripts.prepare_backup_inventory_credentials deploy/releases/backup-inventory-worker/database.json deploy/releases/api/intent.json \
+            "$RUNNER_TEMP/fugue-component-artifact/fugue-api-artifact-receipt.json" > "$RUNNER_TEMP/fugue-backup-credential-migration.json"
+      - name: Retain the backup credential migration evidence
+        if: ${{ !cancelled() && steps.backup_credential_migration.outputs.selected == 'true' && steps.deploy_api_component.outcome == 'success' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: fugue-backup-credential-migration-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fugue-backup-credential-migration.json
+          if-no-files-found: error
+          retention-days: 30
       - name: Verify the TLS worker advanced after both API Pods were replaced
         if: ${{ !cancelled() && steps.tls_issuer_cleanup.outputs.selected == 'true' && steps.deploy_api_component.outcome == 'success' }}
         run: |

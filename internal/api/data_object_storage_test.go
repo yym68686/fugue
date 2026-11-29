@@ -15,24 +15,25 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/objectstorage"
 )
 
 func TestDataPresignTTLClamp(t *testing.T) {
 	t.Setenv("FUGUE_DATA_PRESIGN_TTL", "1m")
-	if got := dataPresignTTL(); got != minDataPresignTTL {
-		t.Fatalf("expected minimum TTL %s, got %s", minDataPresignTTL, got)
+	if got := objectstorage.PresignTTL(); got != objectstorage.MinPresignTTL {
+		t.Fatalf("expected minimum TTL %s, got %s", objectstorage.MinPresignTTL, got)
 	}
 	t.Setenv("FUGUE_DATA_PRESIGN_TTL", "72h")
-	if got := dataPresignTTL(); got != maxDataPresignTTL {
-		t.Fatalf("expected maximum TTL %s, got %s", maxDataPresignTTL, got)
+	if got := objectstorage.PresignTTL(); got != objectstorage.MaxPresignTTL {
+		t.Fatalf("expected maximum TTL %s, got %s", objectstorage.MaxPresignTTL, got)
 	}
 	t.Setenv("FUGUE_DATA_PRESIGN_TTL", "30m")
-	if got := dataPresignTTL(); got != 30*time.Minute {
+	if got := objectstorage.PresignTTL(); got != 30*time.Minute {
 		t.Fatalf("expected configured TTL 30m, got %s", got)
 	}
 	t.Setenv("FUGUE_DATA_PRESIGN_TTL", "not-a-duration")
-	if got := dataPresignTTL(); got != defaultDataPresignTTL {
-		t.Fatalf("expected default TTL %s, got %s", defaultDataPresignTTL, got)
+	if got := objectstorage.PresignTTL(); got != objectstorage.DefaultPresignTTL {
+		t.Fatalf("expected default TTL %s, got %s", objectstorage.DefaultPresignTTL, got)
 	}
 }
 
@@ -54,7 +55,7 @@ func TestPresignedURLScopesObjectAndMultipartPart(t *testing.T) {
 		t.Fatalf("create backend: %v", err)
 	}
 	objectKey := "blobs/sha256/aa/bb/" + strings.Repeat("a", 64)
-	putURL, _, err := backend.presignPut(context.Background(), objectKey, 15*time.Minute)
+	putURL, _, err := backend.PresignPut(context.Background(), objectKey, 15*time.Minute)
 	if err != nil {
 		t.Fatalf("presign put: %v", err)
 	}
@@ -65,7 +66,7 @@ func TestPresignedURLScopesObjectAndMultipartPart(t *testing.T) {
 	if !strings.Contains(parsed.Path, "/bucket/tenant-a/workspace-a/"+objectKey) {
 		t.Fatalf("presigned put path is not object scoped: %s", parsed.String())
 	}
-	partURL, _, err := backend.presignUploadPart(context.Background(), objectKey, "upload-1", 7, 15*time.Minute)
+	partURL, _, err := backend.PresignUploadPart(context.Background(), objectKey, "upload-1", 7, 15*time.Minute)
 	if err != nil {
 		t.Fatalf("presign part: %v", err)
 	}
@@ -82,9 +83,9 @@ func TestPutObjectMultipartUploadsPartsAndCompletes(t *testing.T) {
 	fake := newFakeS3MultipartServer(t, 0)
 	defer fake.Close()
 	backend := newTestDataObjectBackend(t, fake.URL)
-	payload := bytes.Repeat([]byte("a"), int(dataMultipartMinPartSize*2+17))
+	payload := bytes.Repeat([]byte("a"), int(objectstorage.MultipartMinPartSize*2+17))
 
-	if err := backend.putObjectMultipart(context.Background(), "backups/control-plane.dump", bytes.NewReader(payload), int64(len(payload)), dataMultipartMinPartSize); err != nil {
+	if err := backend.PutObjectMultipart(context.Background(), "backups/control-plane.dump", bytes.NewReader(payload), int64(len(payload)), objectstorage.MultipartMinPartSize); err != nil {
 		t.Fatalf("put multipart object: %v", err)
 	}
 
@@ -102,7 +103,7 @@ func TestPutObjectMultipartUploadsPartsAndCompletes(t *testing.T) {
 	if got := len(fake.parts); got != 3 {
 		t.Fatalf("expected 3 uploaded parts, got %d", got)
 	}
-	if int64(len(fake.parts[1])) != dataMultipartMinPartSize || int64(len(fake.parts[2])) != dataMultipartMinPartSize || len(fake.parts[3]) != 17 {
+	if int64(len(fake.parts[1])) != objectstorage.MultipartMinPartSize || int64(len(fake.parts[2])) != objectstorage.MultipartMinPartSize || len(fake.parts[3]) != 17 {
 		t.Fatalf("unexpected part sizes: part1=%d part2=%d part3=%d", len(fake.parts[1]), len(fake.parts[2]), len(fake.parts[3]))
 	}
 	for _, want := range []string{"<PartNumber>1</PartNumber>", "<ETag>etag-1</ETag>", "<PartNumber>2</PartNumber>", "<ETag>etag-2</ETag>", "<PartNumber>3</PartNumber>", "<ETag>etag-3</ETag>"} {
@@ -116,9 +117,9 @@ func TestPutObjectMultipartAbortsOnPartFailure(t *testing.T) {
 	fake := newFakeS3MultipartServer(t, 2)
 	defer fake.Close()
 	backend := newTestDataObjectBackend(t, fake.URL)
-	payload := bytes.Repeat([]byte("b"), int(dataMultipartMinPartSize*2+1))
+	payload := bytes.Repeat([]byte("b"), int(objectstorage.MultipartMinPartSize*2+1))
 
-	err := backend.putObjectMultipart(context.Background(), "backups/control-plane.dump", bytes.NewReader(payload), int64(len(payload)), dataMultipartMinPartSize)
+	err := backend.PutObjectMultipart(context.Background(), "backups/control-plane.dump", bytes.NewReader(payload), int64(len(payload)), objectstorage.MultipartMinPartSize)
 	if err == nil {
 		t.Fatal("expected multipart upload to fail")
 	}
@@ -140,20 +141,20 @@ func TestPutObjectMultipartAbortsOnPartFailure(t *testing.T) {
 }
 
 func TestDataMultipartPartSizeForObjectKeepsPartCountWithinS3Limit(t *testing.T) {
-	size := dataMultipartPartSize*dataMultipartMaxParts + 1
-	partSize, err := dataMultipartPartSizeForObject(size)
+	size := objectstorage.MultipartPartSize*objectstorage.MultipartMaxParts + 1
+	partSize, err := objectstorage.MultipartPartSizeForObject(size)
 	if err != nil {
 		t.Fatalf("part size for object: %v", err)
 	}
-	if partSize <= dataMultipartPartSize {
+	if partSize <= objectstorage.MultipartPartSize {
 		t.Fatalf("expected dynamic part size above default, got %d", partSize)
 	}
-	if partSize%dataMultipartMinPartSize != 0 {
+	if partSize%objectstorage.MultipartMinPartSize != 0 {
 		t.Fatalf("expected part size rounded to S3 minimum multiple, got %d", partSize)
 	}
 	parts := ((size - 1) / partSize) + 1
-	if parts > dataMultipartMaxParts {
-		t.Fatalf("expected at most %d parts, got %d with part size %d", dataMultipartMaxParts, parts, partSize)
+	if parts > objectstorage.MultipartMaxParts {
+		t.Fatalf("expected at most %d parts, got %d with part size %d", objectstorage.MultipartMaxParts, parts, partSize)
 	}
 }
 
@@ -176,10 +177,9 @@ func TestDeleteLogicalObjectsAppliesPrefixExactlyOnce(t *testing.T) {
 		_, _ = w.Write([]byte(`<DeleteResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"></DeleteResult>`))
 	}))
 	defer server.Close()
-	backend := newTestDataObjectBackend(t, server.URL)
-	backend.backend.Prefix = "backup-root"
+	backend := newTestDataObjectBackend(t, server.URL, "backup-root")
 
-	if err := backend.deleteLogicalObjects(context.Background(), []string{"apps/tenant/run/database.dump"}); err != nil {
+	if err := backend.DeleteLogicalObjects(context.Background(), []string{"apps/tenant/run/database.dump"}); err != nil {
 		t.Fatalf("delete logical object: %v", err)
 	}
 	if !strings.Contains(requestBody, "<Key>backup-root/apps/tenant/run/database.dump</Key>") {
@@ -190,8 +190,7 @@ func TestDeleteLogicalObjectsAppliesPrefixExactlyOnce(t *testing.T) {
 func TestLogicalObjectKeyRequiresExactBackendPrefix(t *testing.T) {
 	t.Parallel()
 
-	backend := &dataObjectBackend{backend: model.DataBackend{Prefix: "backup-root"}}
-	if got, ok := backend.logicalObjectKey("backup-root/apps/tenant/run/database.dump"); !ok || got != "apps/tenant/run/database.dump" {
+	if got, ok := objectstorage.LogicalKey("backup-root", "backup-root/apps/tenant/run/database.dump"); !ok || got != "apps/tenant/run/database.dump" {
 		t.Fatalf("expected exact logical key, got %q ok=%t", got, ok)
 	}
 	for _, key := range []string{
@@ -204,7 +203,7 @@ func TestLogicalObjectKeyRequiresExactBackendPrefix(t *testing.T) {
 		"backup-root/../other/object",
 		"backup-root/apps/tenant/run/database.dump\x00suffix",
 	} {
-		if got, ok := backend.logicalObjectKey(key); ok || got != "" {
+		if got, ok := objectstorage.LogicalKey("backup-root", key); ok || got != "" {
 			t.Fatalf("expected physical key %q to be rejected, got %q ok=%t", key, got, ok)
 		}
 	}
@@ -220,7 +219,7 @@ func TestDeleteObjectsReportsPerObjectS3Errors(t *testing.T) {
 	defer server.Close()
 	backend := newTestDataObjectBackend(t, server.URL)
 
-	err := backend.deleteObjects(context.Background(), []string{"backup-root/object"})
+	err := backend.DeleteObjects(context.Background(), []string{"backup-root/object"})
 	if err == nil || !strings.Contains(err.Error(), "AccessDenied") {
 		t.Fatalf("per-object delete error was not surfaced: %v", err)
 	}
@@ -299,15 +298,19 @@ func (f *fakeS3MultipartServer) handle(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func newTestDataObjectBackend(t *testing.T, endpoint string) *dataObjectBackend {
+func newTestDataObjectBackend(t *testing.T, endpoint string, prefixes ...string) *dataObjectBackend {
 	t.Helper()
+	prefix := ""
+	if len(prefixes) > 0 {
+		prefix = prefixes[0]
+	}
 	backend, err := newDataObjectBackend(model.DataBackend{
 		Name:     "fake-s3",
 		Provider: model.DataBackendProviderS3,
 		Bucket:   "bucket",
 		Endpoint: endpoint,
 		Region:   "us-east-1",
-		Prefix:   "",
+		Prefix:   prefix,
 		Credentials: model.DataBackendCredentials{
 			AccessKeyID:     "access",
 			SecretAccessKey: "secret",

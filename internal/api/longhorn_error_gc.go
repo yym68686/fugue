@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/backupworker"
 	"fugue/internal/model"
 )
 
@@ -65,7 +66,7 @@ func (s *Server) reconcileLonghornErrorBackups(ctx context.Context, client *kube
 			labels, _ := metadata["labels"].(map[string]any)
 			runID := longhornStringValue(labels["fugue.pro/backup-run"])
 			run, err := s.store.GetBackupRun(runID, "", true)
-			if err != nil || run.Status != model.BackupRunStatusFailed || !backupRunHasLonghornLockConflict(run) ||
+			if err != nil || run.Status != model.BackupRunStatusFailed || !backupworker.RunHasLonghornLockConflict(run) ||
 				run.FinishedAt == nil || run.FinishedAt.After(now.Add(-backupLonghornErrorGCGrace)) {
 				continue
 			}
@@ -125,7 +126,7 @@ func longhornErrorBackupEligible(backup map[string]any, now time.Time, grace tim
 		return false
 	}
 	status, _ := backup["status"].(map[string]any)
-	if !strings.EqualFold(longhornStringValue(status["state"]), "Error") || !isLonghornBackupLockConflictMessage(longhornStringValue(status["error"])) {
+	if !strings.EqualFold(longhornStringValue(status["state"]), "Error") || !backupworker.IsLonghornLockConflict(longhornStringValue(status["error"])) {
 		return false
 	}
 	for _, key := range []string{"url", "volumeName", "backupCreatedAt", "size", "newlyUploadDataSize", "reUploadedDataSize"} {
