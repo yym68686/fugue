@@ -448,6 +448,19 @@ report's `finishedAt` as the observation time in Unix seconds. Submit the
 signed terminal witness through the independent bootstrap's `settle` command
 with a `journal` cutover profile after the observer has verified both records.
 
+Recover the settled first successor and its rollback independently of the
+Fugue API and Kubernetes release Monitor. Use a read-only journal identity
+and keep the signed terminal witness in the independent evidence directory.
+
+```bash
+fugue-release-bootstrap read-verified-registry-rehome-successor "$READ_ONLY_JOURNAL_CONFIG" "$READER_ENROLLMENT" "$BUNDLE" "$INDEPENDENTLY_PINNED_BUNDLE_SHA256" "$SUCCESSOR_INTENT_DIGEST" "$REGISTRY_ENDPOINT_CONFIG" "$INDEPENDENT_WITNESS_DIRECTORY"
+```
+
+The read verifies the witness at its recorded settlement time and checks
+both artifacts in the independent Registry. The journal and retained
+witness remain the source for recovery after the witness's submission
+window expires.
+
 Production enrollment still requires an independent serving and write-closure
 drill for this path, plus a retained successor baseline and rollback that
 survive the next release. Keep the applied-settlement grant off production

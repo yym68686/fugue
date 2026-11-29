@@ -192,11 +192,15 @@ func (v *signedExecutionEvidence) VerifyTerminal(ctx context.Context, claim Clai
 	if err != nil {
 		return err
 	}
-	if w.Kind != TerminalWitness || w.version() != result.Verified || w.IntentDigest != claim.IntentDigest ||
-		w.ApprovalDigest != claim.ApprovalDigest || w.Fence != claim.Fence || w.Outcome != result.Outcome {
+	if !w.bindsTerminal(claim, result) {
 		return errors.New("production witness does not bind this terminal execution")
 	}
 	return v.verifyObservation(ctx, w)
+}
+
+func (w ExecutionWitness) bindsTerminal(claim Claim, result ExecutionResult) bool {
+	return w.Kind == TerminalWitness && w.version() == result.Verified && w.IntentDigest == claim.IntentDigest &&
+		w.ApprovalDigest == claim.ApprovalDigest && w.Fence == claim.Fence && w.Outcome == result.Outcome
 }
 
 func (v *signedExecutionEvidence) verifyObservation(ctx context.Context, w ExecutionWitness) error {
@@ -213,6 +217,10 @@ func (v *signedExecutionEvidence) verifyObservation(ctx context.Context, w Execu
 }
 
 func (v *signedExecutionEvidence) read(ctx context.Context, evidenceDigest string, scope Scope) (ExecutionWitness, error) {
+	return v.readAt(ctx, evidenceDigest, scope, func() int64 { return v.now().Unix() })
+}
+
+func (v *signedExecutionEvidence) readAt(ctx context.Context, evidenceDigest string, scope Scope, checkedAt func() int64) (ExecutionWitness, error) {
 	var w ExecutionWitness
 	if !digestPattern.MatchString(evidenceDigest) {
 		return w, errors.New("invalid production execution witness digest")
@@ -228,7 +236,7 @@ func (v *signedExecutionEvidence) read(ctx context.Context, evidenceDigest strin
 	if err != nil || !bytes.Equal(canonical, raw) || w.scope() != scope {
 		return w, errors.New("invalid canonical production execution witness")
 	}
-	at := v.now().Unix()
+	at := checkedAt()
 	if at < w.ObservedAt || at >= w.ExpiresAt {
 		return w, errors.New("production execution witness is outside its validity window")
 	}
@@ -236,6 +244,44 @@ func (v *signedExecutionEvidence) read(ctx context.Context, evidenceDigest strin
 	message, err := w.SigningInput()
 	if !ok || key.Scope != scope || err != nil || !ed25519.Verify(key.PublicKey, message, w.Signature) {
 		return w, errors.New("production execution witness lacks a trusted provider signature for this resource")
+	}
+	return w, nil
+}
+
+// VerifyRetainedReleaseWitness authenticates an already settled release using
+// its immutable database record time. It cannot approve a new settlement or
+// confer any provider permission.
+func (j *Journal) VerifyRetainedReleaseWitness(ctx context.Context, claim Claim, result ExecutionResult,
+	source WitnessReader, keyID string, key ed25519.PublicKey) (ExecutionWitness, error) {
+	var none ExecutionWitness
+	if source == nil || !claim.Scope.valid() || !tokenPattern.MatchString(keyID) {
+		return none, errors.New("invalid retained release witness configuration")
+	}
+	if err := j.VerifyIndependentObserverKey(key); err != nil {
+		return none, err
+	}
+	stored, err := readClaim(ctx, j.db, claim.IntentDigest)
+	if err != nil || stored != claim {
+		return none, errors.Join(ErrStaleFence, err)
+	}
+	intent, _, err := readIntent(ctx, j.db, claim.IntentDigest)
+	if err != nil || intent.Operation != ComponentRelease || result.matches(intent) != nil {
+		return none, errors.Join(errors.New("retained witness requires an exact settled release"), err)
+	}
+	var recordedAt time.Time
+	var recorded ExecutionResult
+	if err := j.db.QueryRowContext(ctx, `SELECT outcome,generation,verified_digest,evidence_digest,recorded_at
+		FROM fugue_control.execution_results WHERE intent_digest=$1`, claim.IntentDigest).
+		Scan(&recorded.Outcome, &recorded.Verified.Generation, &recorded.Verified.Digest, &recorded.EvidenceDigest, &recordedAt); err != nil {
+		return none, err
+	}
+	if recorded != result {
+		return none, ErrResultConflict
+	}
+	v := signedExecutionEvidence{source: source, trust: map[string]TrustedWitness{keyID: {Scope: claim.Scope, PublicKey: key}}}
+	w, err := v.readAt(ctx, result.EvidenceDigest, claim.Scope, recordedAt.Unix)
+	if err != nil || !w.bindsTerminal(claim, result) {
+		return none, errors.Join(errors.New("retained witness does not authenticate the recorded terminal result"), err)
 	}
 	return w, nil
 }

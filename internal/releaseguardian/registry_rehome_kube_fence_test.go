@@ -1265,6 +1265,7 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 					observer, bundle, bundleReport.BundleDigest, registry, route, probe)
 			}
 			frozenEnrollment := RegistryRehomeSuccessorEnrollment{Cutover: ct, Provider: provider}
+			witnessFiles := make(registryRehomeWitnessFiles)
 			settleObserved := func(observed RegistryRehomeSuccessorObservation) {
 				t.Helper()
 				finished, err := time.Parse(time.RFC3339Nano, observed.FinishedAt)
@@ -1286,7 +1287,8 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 				if err != nil {
 					t.Fatal(err)
 				}
-				settler, err := productioncontrol.NewWitnessedExecutionJournal(settlerLedger, registryRehomeWitnessFiles{ref: raw},
+				witnessFiles[ref] = raw
+				settler, err := productioncontrol.NewWitnessedExecutionJournal(settlerLedger, witnessFiles,
 					map[string]productioncontrol.TrustedWitness{proof.KeyID: {Scope: scope, PublicKey: observer}})
 				if err != nil {
 					t.Fatal(err)
@@ -1438,8 +1440,32 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 			if head, err := readerLedger.ReadResource(ctx, scope); err != nil || head.LastVerified != compensated || head.Pending != finalRecord.Digest {
 				t.Fatalf("independent serving observation changed the journal: %+v, %v", head, err)
 			}
+			recoverCurrent := func(witnesses productioncontrol.WitnessReader) (RegistryRehomeSuccessorRecovery, error) {
+				return ReadRegistryRehomeSuccessorRecovery(ctx, readerLedger, scope, observer, bundle, bundleReport.BundleDigest,
+					finalRecord.Digest, witnesses, registry)
+			}
+			if _, err := recoverCurrent(witnessFiles); err == nil {
+				t.Fatal("unsettled candidate was accepted as a verified recovery version")
+			}
 			settleObserved(applied)
 			checkRollback(next)
+			recovered, err := recoverCurrent(witnessFiles)
+			if err != nil || recovered.Claim != applied.Claim || recovered.CurrentVersion != next || recovered.CurrentArtifact.Image != finalBundle.Artifact.ImmutableRef ||
+				recovered.RollbackArtifact.Image != proposed.Current.Target.ImageRef || recovered.RollbackAnchor.Version != compensated ||
+				recovered.ServingEvidence != applied.EvidenceDigest || !bytes.Equal(recovered.CurrentManifest, finalBundle.Forward) ||
+				!bytes.Equal(recovered.RollbackManifest, loaded.CurrentManifest) {
+				t.Fatalf("did not recover both exact release manifests and artifacts: %v", err)
+			}
+			if _, err := recoverCurrent(registryRehomeWitnessFiles{}); err == nil {
+				t.Fatal("recovered an applied release without the independent terminal witness")
+			}
+			lostLayer := images[nextLayer]
+			delete(images, nextLayer)
+			_, err = recoverCurrent(witnessFiles)
+			images[nextLayer] = lostLayer
+			if err == nil {
+				t.Fatal("recovered a release with a missing candidate layer")
+			}
 			if _, err := LoadVerifiedRegistryRehomeBaseline(ctx, readerLedger, scope, observer, bundle, bundleReport.BundleDigest); err == nil {
 				t.Fatal("historical rollback replaced the current verification baseline")
 			}

@@ -38,6 +38,7 @@ const usage = `usage: fugue-release-bootstrap verify-release-recovery-archive AR
        fugue-release-bootstrap verify-release-registry-rehome-baseline BASELINE BASELINE_PIN BUNDLE BUNDLE_PIN [REGISTRY_ENDPOINT_CONFIG]
        fugue-release-bootstrap read-verified-registry-rehome-baseline JOURNAL_CONFIG READER_CONFIG BUNDLE BUNDLE_PIN
        fugue-release-bootstrap read-registry-rehome-successor-rollback JOURNAL_CONFIG READER_CONFIG BUNDLE BUNDLE_PIN INTENT_DIGEST REGISTRY_ENDPOINT_CONFIG
+       fugue-release-bootstrap read-verified-registry-rehome-successor JOURNAL_CONFIG READER_CONFIG BUNDLE BUNDLE_PIN INTENT_DIGEST REGISTRY_ENDPOINT_CONFIG WITNESS_DIRECTORY
        fugue-release-bootstrap CONFIG publish INTENT_DIGEST APPROVAL_DIGEST ATTESTATION_FILE
        fugue-release-bootstrap CONFIG observe INTENT_DIGEST
        fugue-release-bootstrap CONFIG anchor GENERATION VERSION_DIGEST WITNESS_DIGEST
@@ -97,11 +98,11 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) != 0 && args[0] == "verify-release-registry-rehome-baseline" {
 		return verifyRegistryRehomeBaseline(ctx, args[1:], out)
 	}
-	if len(args) != 0 && args[0] == "read-verified-registry-rehome-baseline" {
-		return readVerifiedRegistryRehomeBaseline(ctx, args[1:], out, false)
-	}
-	if len(args) != 0 && args[0] == "read-registry-rehome-successor-rollback" {
-		return readVerifiedRegistryRehomeBaseline(ctx, args[1:], out, true)
+	if len(args) != 0 {
+		switch args[0] {
+		case "read-verified-registry-rehome-baseline", "read-registry-rehome-successor-rollback", "read-verified-registry-rehome-successor":
+			return readVerifiedRegistryRehomeBaseline(ctx, args[1:], out, args[0])
+		}
 	}
 	if len(args) < 2 {
 		return errors.New(usage)

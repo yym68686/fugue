@@ -120,6 +120,16 @@ func TestExecutionWitnessAuthenticatesObservationAndWriteClosure(t *testing.T) {
 	if err := journal.evidence.VerifyTerminal(ctx, claim, intent, result); err != nil {
 		t.Fatal(err)
 	}
+	verifier := journal.evidence.(*signedExecutionEvidence)
+	currentTime = now.Add(24 * time.Hour)
+	if err := verifier.VerifyTerminal(ctx, claim, intent, result); err == nil {
+		t.Fatal("historical witness could still authorize a new settlement")
+	}
+	retained, err := verifier.readAt(ctx, result.EvidenceDigest, scope, now.Unix)
+	if err != nil || !retained.bindsTerminal(claim, result) {
+		t.Fatalf("witness was not verifiable at its historical settlement time: %v", err)
+	}
+	currentTime = now
 	for name, mutate := range map[string]func(*ExecutionWitness){
 		"fence":    func(w *ExecutionWitness) { w.Fence++ },
 		"intent":   func(w *ExecutionWitness) { w.IntentDigest = w.ApprovalDigest },
