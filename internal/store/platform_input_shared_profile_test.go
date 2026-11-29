@@ -197,6 +197,6 @@ func TestSharedInputProfileStream(t *testing.T) {
 		if err = s.db.QueryRow(`SELECT sum(pg_total_relation_size(t::regclass)) FROM unnest(ARRAY['fugue_platform_input_shared_packs','fugue_platform_input_shared_objects','fugue_platform_input_shared_recipes','fugue_platform_input_shared_refs','fugue_platform_input_chunks','fugue_platform_input_manifests']) t`).Scan(&relations); err != nil {
 			t.Fatal(err)
 		}
-		t.Logf("sample=%d logical=%d v2_envelope_bytes=%d cumulative_pack_bytes=%d cumulative_objects=%d cumulative_recipe_bytes=%d allocated_shared_relations=%d v2_encode=%s v3_write=%s full_read=%s omitted_all_read=%s cache_present=%t", sample, n, v2, packs, objects, recipes, relations, v2Time, writeTime, readTime, selectTime, s.compilerDNSInputs.get(digest) != nil)
+		t.Logf("sample=%d logical=%d v2_envelope_bytes=%d cumulative_pack_bytes=%d cumulative_objects=%d cumulative_recipe_bytes=%d allocated_shared_relations=%d v2_encode=%s v3_write=%s full_read=%s omitted_all_read=%s cache_present=%t", sample, n, v2, packs, objects, recipes, relations, v2Time, writeTime, readTime, selectTime, s.compilerDNSInputs.Get(digest) != nil)
 	}
 }

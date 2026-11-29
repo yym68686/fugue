@@ -155,7 +155,7 @@ func TestSharedInputPostgresRoundtripReuseAndCompatibility(t *testing.T) {
 	if err != nil || len(selected.DNSSelections) != 1 || len(selected.Omitted) != 23 {
 		t.Fatal("selective compatibility", err)
 	}
-	if reader.compilerDNSInputs.get(digest) == nil {
+	if reader.compilerDNSInputs.Get(digest) == nil {
 		t.Fatal("shared selective index absent")
 	}
 	var wg sync.WaitGroup
@@ -268,7 +268,7 @@ func TestSharedInputWarmOmissionVerifiesPhysicalBytes(t *testing.T) {
 	if _, err := s.GetPlatformCompilerInputDNSSelections(digest, nil); err != nil {
 		t.Fatal(err)
 	}
-	c := s.compilerDNSInputs.get(digest)
+	c := s.compilerDNSInputs.Get(digest)
 	if c == nil {
 		t.Fatal("missing cache")
 	}
@@ -286,7 +286,7 @@ func TestSharedInputWarmOmissionVerifiesPhysicalBytes(t *testing.T) {
 			tx.Rollback()
 			t.Fatal(err)
 		}
-		if _, err = readSharedDNSSelections(t.Context(), tx, c.Manifest, c, func(CompilerDNSSelectionSummary) bool { return false }); err == nil {
+		if _, err = readSharedDNSSelections(t.Context(), tx, c.Manifest(), c, func(CompilerDNSSelectionSummary) bool { return false }); err == nil {
 			tx.Rollback()
 			t.Fatal("omitted corruption accepted")
 		}
