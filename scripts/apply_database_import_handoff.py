@@ -167,7 +167,7 @@ for address do check "$address"; done
 '''
 
 
-def probe_target(provision, pod, target):
+def probe_target(provision, pod, target, container="database-import-worker"):
     namespace, cluster, endpoint = (target[key] for key in ("namespace", "cluster", "endpoint"))
     services = json.loads(provision.kube("get", "--raw", f"/api/v1/namespaces/{namespace}/services"))["items"]
     host = f"{endpoint}.{namespace}.svc.cluster.local"
@@ -181,7 +181,7 @@ def probe_target(provision, pod, target):
         return {"service": "unexpected_binding"}
     service_ip = str(ipaddress.ip_address(spec["clusterIP"]))
     try:
-        lines = provision.kube("exec", pod, "-c", "database-import-worker", "--", "/bin/sh", "-c", PROBE_SCRIPT,
+        lines = provision.kube("exec", pod, "-c", container, "--", "/bin/sh", "-c", PROBE_SCRIPT,
                                "probe", host, service_ip).splitlines()
     except ProvisionError:
         return {"service": "bound", "probe": "exec_unavailable"}
@@ -193,11 +193,37 @@ def probe_target(provision, pod, target):
     return {"service": "bound", "workerIdentity": lines[0], "dnsProbe": lines[1], "clusterIPProbe": lines[2]}
 
 
-def check_target_network(provision, primary, pod, *, observe_only=False):
+def external_policy_provenance(policies):
+    managers = set()
+    for policy in policies:
+        meta = policy["metadata"]
+        annotations = meta.get("annotations", {})
+        if "meta.helm.sh/release-name" in annotations:
+            managers.add("helm")
+        if "argocd.argoproj.io/tracking-id" in annotations:
+            managers.add("argocd")
+        if meta.get("ownerReferences"):
+            managers.add("ownedByResource")
+        if "kubectl.kubernetes.io/last-applied-configuration" in annotations:
+            managers.add("clientSideApply")
+        for field in meta.get("managedFields", []):
+            if field.get("fieldsV1", {}).get("f:spec") is not None:
+                manager = field.get("manager", "")
+                if manager.startswith("kubectl"):
+                    managers.add("kubectl")
+                elif manager in {"helm", "argocd-controller", "kustomize-controller", "fugue-controller"}:
+                    managers.add(manager)
+                else:
+                    managers.add("otherManager")
+    return sorted(managers)
+
+
+def check_target_network(provision, primary, pod, *, observe_only=False, legacy_pods=()):
     targets = active_database_targets(provision, primary)
     counts = dict.fromkeys(("admitted", "externalIngress", "platformPolicyMissing", "platformPolicyStale",
                            "policyIdentityConflict", "clusterIdentityMismatch", "clusterUnavailable"), 0)
     probe = None
+    external_probe = None
     for target in targets:
         namespace, cluster = (target[key] for key in ("namespace", "cluster"))
         workloads = json.loads(provision.kube("get", "--raw",
@@ -228,6 +254,11 @@ def check_target_network(provision, primary, pod, *, observe_only=False):
         if not any(policy_allows_worker(policy, cluster, provision.config["namespace"]) for policy in candidates):
             reason = "externalIngress" if external else "platformPolicyStale" if platform else "platformPolicyMissing"
             counts[reason] += 1
+            if external and observe_only and legacy_pods and external_probe is None:
+                external_probe = {"policyWriters": external_policy_provenance(external),
+                                  "policyCount": len(external),
+                                  "worker": probe_target(provision, pod, target),
+                                  "api": [probe_target(provision, name, target, "api") for name, _ in legacy_pods]}
             continue
         counts["admitted"] += 1
         if probe is None:
@@ -235,6 +266,8 @@ def check_target_network(provision, primary, pod, *, observe_only=False):
     reached = probe is not None and probe.get("dnsProbe") == "accepting"
     report = {"managedPostgresPolicies": counts["admitted"], "workerReachabilityProbes": int(reached),
               "networkProbe": probe, "networkPolicyCounts": counts}
+    if external_probe is not None:
+        report["externalPolicyProbe"] = external_probe
     blocked = len(targets) - counts["admitted"] - counts["clusterUnavailable"]
     if not observe_only and (blocked or not reached):
         raise ProvisionError(f"managed PostgreSQL reachability check failed: {json.dumps(report, sort_keys=True)}")
@@ -277,7 +310,8 @@ def verify_released_worker(provision, worker):
 def observe_network(provision, worker, floor):
     report = observe_handoff(provision, worker, floor)
     standby = report["standby"]
-    network = check_target_network(provision, tuple(standby["primary"]), standby["pods"][0][0], observe_only=True)
+    network = check_target_network(provision, tuple(standby["primary"]), standby["pods"][0][0], observe_only=True,
+                                   legacy_pods=report["runtimes"]["api"]["live"]["pods"])
     if observe_handoff(provision, worker, floor) != report:
         raise ProvisionError("the standby evidence changed during the network observation")
     return {**report, "network": network}

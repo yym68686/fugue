@@ -51,6 +51,15 @@ class ApplyDatabaseImportHandoffTest(unittest.TestCase):
             "ports": [{"port": 5432, "protocol": "TCP"}],
         }}]})
         admitted = [json.dumps({"items": [cluster]}), json.dumps({"items": [policy]}), services]
+        overridden["metadata"]["annotations"] = {"meta.helm.sh/release-name": "fixture-release"}
+        provision.kube.side_effect = [json.dumps({"items": [cluster]}), json.dumps({"items": [policy, overridden]}),
+                                      services, "numeric_uid\nno_response\nno_response", services,
+                                      "local_user\naccepting\naccepting"]
+        diagnostic = handoff.check_target_network(provision, PRIMARY, "worker-pod", observe_only=True,
+                                                   legacy_pods=[("api-pod", "api-uid")])["externalPolicyProbe"]
+        self.assertEqual(["helm"], diagnostic["policyWriters"])
+        self.assertEqual("no_response", diagnostic["worker"]["dnsProbe"])
+        self.assertEqual("accepting", diagnostic["api"][0]["dnsProbe"])
         provision.kube.side_effect = [*admitted, "numeric_uid\naccepting\naccepting"]
         evidence = handoff.check_target_network(provision, PRIMARY, "worker-pod")
         self.assertEqual((1, 1), (evidence["managedPostgresPolicies"], evidence["workerReachabilityProbes"]))
