@@ -5647,12 +5647,16 @@ jobs:
               | .spec.template.spec.containers[] | select(.name=="api") | .env[]? | select(.name==$name)] | length==1' >/dev/null
           }
           if ! has_key < "$definition"; then exit 0; fi
+          kubectl --request-timeout=10s -n fugue-system auth can-i \
+            get secrets/fugue-backup-credential-envelope \
+            --as=system:serviceaccount:fugue-system:fugue-release-guardian
           previous=$(jq -er '.expectedPreviousManifestSha | strings | select(test("^[a-f0-9]{40}$"))' deploy/releases/api/intent.json)
           prior=$(git show "$previous:$definition")
           if has_key <<< "$prior"; then exit 0; fi
           git fetch origin main
           git diff --exit-code HEAD origin/main -- "$definition" deploy/releases/api/intent.json \
-            deploy/releases/backup-inventory-worker/database.json scripts/{provision_backup_inventory,prepare_backup_inventory_credentials,provision_observation_worker_database}.py
+            deploy/releases/guardian/resources.json deploy/releases/backup-inventory-worker/database.json \
+            scripts/{provision_backup_inventory,prepare_backup_inventory_credentials,provision_observation_worker_database}.py
           python3 -B -m scripts.provision_backup_inventory deploy/releases/backup-inventory-worker/database.json --prepare-key
           echo 'selected=true' >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/deploy-declarative-component
