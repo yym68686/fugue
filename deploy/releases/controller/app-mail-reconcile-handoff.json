@@ -1,0 +1,27 @@
+{
+  "schema": "fugue.app-mail-reconcile-handoff/v1",
+  "api": {
+    "deployment": "fugue-fugue-api",
+    "container": "api",
+    "image": "ghcr.io/yym68686/fugue-api@sha256:7eb839ee8c7010406c430c16523ad36203ad1289fee69f65ec061c8aefe71b54",
+    "revision": "82e4f540ddc688e5845354a67a52474847fb4b94",
+    "replicas": 2
+  },
+  "controller": {
+    "deployment": "fugue-fugue-controller",
+    "container": "controller",
+    "image": "ghcr.io/yym68686/fugue-controller@sha256:98727330ed8a1869397e9bd12eae0168f3bda7d3ffb9f57416c4aebb7c92f504",
+    "revision": "b8128de02857c8068f803d1da75c97886676b349",
+    "replicas": 2
+  },
+  "apiForwardFloor": "82e4f540ddc688e5845354a67a52474847fb4b94",
+  "apiRollbackFloor": "274a183bb442a04e1b0917219b1e63e42e8f4f6a",
+  "controllerForwardFloor": "f343d5eafaf31d6f0d488a8990eb7111d2d1c930",
+  "controllerRollbackFloor": "f343d5eafaf31d6f0d488a8990eb7111d2d1c930",
+  "provider": {
+    "repository": "https://github.com/yym68686/mailflare",
+    "revision": "5973b1b30696525cf3985bdd667bfbd7ffe33222",
+    "imageDigest": "sha256:176f5ff7c9ab4756ad3f8f9df8f178c11a77053b7d0633933898016eb1eac9a4",
+    "imageEvidence": "verified-build-receipt"
+  }
+}
