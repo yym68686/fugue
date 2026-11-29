@@ -19,6 +19,7 @@ import (
 	"fugue/internal/pgimage"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/sshidentity"
+	"fugue/internal/store/internal/artifactcontent"
 
 	k8svalidation "k8s.io/apimachinery/pkg/util/validation"
 )
@@ -36,8 +37,7 @@ type Store struct {
 	qualityEvidenceMetrics qualityEvidenceCounters
 	compilerDNSInputs      compilerDNSInputCache
 	readMetrics            [2]storeReadCounters
-	platformContentHintMu  sync.Mutex
-	platformContentHints   map[string][32]byte
+	platformContentHints   artifactcontent.Hints
 
 	databaseURL                          string
 	dataBlobDir                          string

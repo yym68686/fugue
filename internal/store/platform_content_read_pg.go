@@ -3,11 +3,11 @@ package store
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/artifactcontent"
 )
 
 // Every call reads current authority metadata. Only the immutable content body
@@ -42,7 +42,7 @@ func (s *Store) pgReadPlatformArtifact(ctx context.Context, idOrGeneration strin
 	return s.pgReadPlatformArtifactSession(ctx, idOrGeneration, nil)
 }
 
-func (s *Store) pgReadPlatformArtifactSession(ctx context.Context, idOrGeneration string, session *platformContentSession) (artifact model.PlatformArtifact, err error) {
+func (s *Store) pgReadPlatformArtifactSession(ctx context.Context, idOrGeneration string, session *artifactcontent.Session) (artifact model.PlatformArtifact, err error) {
 	started := time.Now()
 	defer func() {
 		rows := 0
@@ -51,13 +51,11 @@ func (s *Store) pgReadPlatformArtifactSession(ctx context.Context, idOrGeneratio
 		}
 		s.recordRead(artifactReadMetric, started, rows, err)
 	}()
-	s.platformContentHintMu.Lock()
-	key, hinted := s.platformContentHints[idOrGeneration]
-	s.platformContentHintMu.Unlock()
+	key, hinted := s.platformContentHints.Lookup(idOrGeneration)
 	var validator []byte
-	var pinned platformContentEntry
+	var pinned artifactcontent.Body
 	if hinted {
-		if content, ok := platformContentDecodings.getEntry(key); ok {
+		if content, ok := artifactcontent.Pin(key); ok {
 			// Retain the immutable map until the query completes, even if the
 			// bounded LRU evicts its entry while this request is in flight.
 			pinned = content
@@ -67,41 +65,27 @@ func (s *Store) pgReadPlatformArtifactSession(ctx context.Context, idOrGeneratio
 	scanner := &platformContentDigestScanner{sqlScanner: s.db.QueryRowContext(ctx, platformArtifactConditionalReadSQL, idOrGeneration, validator)}
 	artifact, err = scanPlatformArtifactWithDecoder(scanner, func(raw []byte) (map[string]any, error) {
 		if raw == nil {
-			if pinned.content == nil || !bytes.Equal(scanner.digest, validator) {
+			if !pinned.Present() || !bytes.Equal(scanner.digest, validator) {
 				return nil, fmt.Errorf("platform artifact conditional read omitted uncached content")
 			}
 			s.readMetrics[artifactReadMetric].bodyElisions.Add(1)
 			if session != nil {
-				return session.ownedEntry(pinned), nil
+				return session.Owned(pinned), nil
 			}
-			return clonePlatformContent(pinned.content), nil
+			return pinned.Clone(), nil
 		}
 		s.readMetrics[artifactReadMetric].bodyBytes.Add(uint64(len(raw)))
-		actual := sha256.Sum256(raw)
-		if !bytes.Equal(actual[:], scanner.digest) {
+		if len(scanner.digest) == 0 {
 			return nil, fmt.Errorf("platform artifact content transport digest mismatch")
 		}
-		content, err := platformContentDecodings.decodeImmutable(raw, actual)
+		content, err := artifactcontent.DecodeBody(raw, scanner.digest)
 		if err == nil {
-			if _, cached := platformContentDecodings.get(actual); cached {
-				s.platformContentHintMu.Lock()
-				if s.platformContentHints == nil {
-					s.platformContentHints = make(map[string][32]byte)
-				}
-				if _, exists := s.platformContentHints[idOrGeneration]; !exists && len(s.platformContentHints) >= 128 {
-					for old := range s.platformContentHints {
-						delete(s.platformContentHints, old)
-						break
-					}
-				}
-				s.platformContentHints[idOrGeneration] = actual
-				s.platformContentHintMu.Unlock()
-			}
+			s.platformContentHints.Remember(idOrGeneration, content)
 			if session != nil {
-				return session.ownedEntry(content), nil
+				return session.Owned(content), nil
 			}
 		}
-		return clonePlatformContent(content.content), err
+		return content.Clone(), err
 	})
 	return artifact, err
 }

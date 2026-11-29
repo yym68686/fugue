@@ -2,10 +2,10 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/artifactcontent"
 )
 
 // Keys are hashes of the actual bytes freshly read from the transaction, not
@@ -18,11 +18,11 @@ func (sizes dnsRouteSourceContentSizes) readEncodedArtifact(ctx context.Context,
 	artifact, err := pgGetPlatformArtifactWithScanner(ctx, db, id, false, func(scanner sqlScanner) (model.PlatformArtifact, error) {
 		return scanPlatformArtifactWithDecoder(scanner, func(raw []byte) (map[string]any, error) {
 			if len(raw) < 1024 || len(raw) > 8<<20 {
-				return platformContentDecodings.decode(raw)
+				return artifactcontent.Decode(raw)
 			}
-			digest, reusable = sha256.Sum256(raw), true
-			entry, err := platformContentDecodings.decodeImmutable(raw, digest)
-			return clonePlatformContent(entry.content), err
+			body, err := artifactcontent.DecodeBody(raw, nil)
+			digest, reusable = body.Digest(), true
+			return body.Clone(), err
 		})
 	})
 	if err != nil {

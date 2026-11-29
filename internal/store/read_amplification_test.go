@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -10,12 +11,21 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/artifactcontent"
+	"fugue/internal/testpostgres"
 )
 
 func artifactReadTestStore(t *testing.T) *Store {
 	t.Helper()
-	s := metricsProjectionTestDB(t)
-	_, err := s.db.Exec(`CREATE TEMP TABLE fugue_platform_artifacts (
+	address := testpostgres.Database(t, "")
+	db, err := sql.Open("pgx", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = db.Close() })
+	s := &Store{db: db, databaseURL: address, dbReady: true}
+	_, err = s.db.Exec(`CREATE TEMP TABLE fugue_platform_artifacts (
  id text PRIMARY KEY, artifact_kind text DEFAULT 'dns-answer-bundle', scope_key text DEFAULT 'global', scope_json jsonb DEFAULT '{}', schema_version text DEFAULT '', generation text, generation_sequence bigint DEFAULT 1, status text DEFAULT 'validated', content_hash text DEFAULT 'unchanged-claimed-hash', content_json jsonb NOT NULL, validation_results_json jsonb DEFAULT '[]', compatibility_floor text DEFAULT '', metadata_json jsonb DEFAULT '{}', created_by_type text DEFAULT '', created_by_id text DEFAULT '', provenance_json jsonb DEFAULT '{}', created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now())`)
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +74,7 @@ func TestConditionalArtifactReadPostgresPreservesFreshAuthority(t *testing.T) {
 	// Eviction of all decoded content must trigger a complete read.
 	for i := 0; i < 70; i++ {
 		raw, _ := json.Marshal(map[string]any{"payload": strings.Repeat(fmt.Sprint(i), 2048)})
-		if _, err := platformContentDecodings.decode(raw); err != nil {
+		if _, err := artifactcontent.Decode(raw); err != nil {
 			t.Fatal(err)
 		}
 	}
