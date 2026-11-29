@@ -1756,9 +1756,9 @@ var postgresSchemaStatements = []string{
 		started_at TIMESTAMPTZ NULL,
 		completed_at TIMESTAMPTZ NULL
 	)`,
-	`CREATE INDEX IF NOT EXISTS idx_fugue_app_database_import_jobs_app_created ON fugue_app_database_import_jobs (app_id, created_at DESC)`,
-	`CREATE INDEX IF NOT EXISTS idx_fugue_app_database_import_jobs_status_created ON fugue_app_database_import_jobs (status, created_at ASC)`,
-	`CREATE INDEX IF NOT EXISTS idx_fugue_app_database_import_jobs_tenant_app_created ON fugue_app_database_import_jobs (tenant_id, app_id, created_at DESC)`,
+	appDatabaseImportAppCreatedIndexDDL,
+	appDatabaseImportStatusCreatedIndexDDL,
+	appDatabaseImportTenantAppCreatedIndexDDL,
 	`CREATE TABLE IF NOT EXISTS fugue_app_database_access_grants (
 		id TEXT PRIMARY KEY,
 		tenant_id TEXT NOT NULL REFERENCES fugue_tenants(id) ON DELETE CASCADE,
@@ -2608,6 +2608,14 @@ func (s *Store) applyPostgresSchemaTx(ctx context.Context, tx *sql.Tx) (bool, er
 func postgresSchemaBatch() string {
 	statements := make([]string, 0, len(postgresSchemaStatements)-1)
 	for _, statement := range postgresSchemaStatements[1:] {
+		// Preserve the existing schema fingerprint across a binary rollback.
+		// Only change how the three import indexes are applied on a DDL replay.
+		switch statement {
+		case appDatabaseImportAppCreatedIndexDDL:
+			statement = appDatabaseImportIndexesSQL
+		case appDatabaseImportStatusCreatedIndexDDL, appDatabaseImportTenantAppCreatedIndexDDL:
+			continue
+		}
 		statements = append(statements, strings.TrimSuffix(strings.TrimSpace(statement), ";"))
 	}
 	return strings.Join(statements, ";\n") + ";"
