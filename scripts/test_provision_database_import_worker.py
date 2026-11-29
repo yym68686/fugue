@@ -4,6 +4,7 @@ import subprocess
 import unittest
 from urllib.parse import urlsplit, urlunsplit
 
+from scripts.apply_database_import_handoff import activation_sql, read_active_boundary
 from scripts.provision_database_import_worker import DEFINER, ROLE, SCHEMA, SECRET, ImportProvision
 from scripts.provision_observation_worker_database import ProvisionError, scram_verifier
 
@@ -75,7 +76,25 @@ INSERT INTO public.fugue_app_database_import_jobs (id,status) VALUES ('fixture',
         sql(f"GRANT SELECT (id) ON public.fugue_app_database_import_jobs TO {ROLE}")
         sql(install, success=False)
         sql(f"REVOKE SELECT (id) ON public.fugue_app_database_import_jobs FROM {ROLE}")
-        sql("INSERT INTO public.fugue_meta (key,value) VALUES ('app-database-import/v1/writer','worker')")
+        sql("""
+CREATE ROLE fixture_import_runtime LOGIN;
+ALTER DATABASE fugue_test_import_standby OWNER TO fixture_import_runtime;
+ALTER TABLE public.fugue_meta OWNER TO fixture_import_runtime;
+ALTER TABLE public.fugue_app_database_import_jobs OWNER TO fixture_import_runtime;
+""")
+        class LiveFixture(ImportProvision):
+            def sql(self, _primary, body):
+                return sql(body)
+
+        live = LiveFixture(provision.config)
+        self.assertIsNone(read_active_boundary(live, ("fixture-primary",)))
+        sql(activation_sql(live, OTHER_UID), success=False)
+        self.assertIsNone(read_active_boundary(live, ("fixture-primary",)))
+        sql(activation_sql(live, SECRET_UID))
+        state = read_active_boundary(live, ("fixture-primary",))
+        self.assertEqual(("worker", True), (state["owner"], state["fenced"]))
+        sql(activation_sql(live, SECRET_UID))
+        self.assertEqual(state, read_active_boundary(live, ("fixture-primary",)))
         sql(install, success=False)
         self.assertEqual("worker", sql("SELECT value FROM public.fugue_meta WHERE key='app-database-import/v1/writer'"))
 

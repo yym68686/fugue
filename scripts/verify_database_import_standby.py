@@ -104,6 +104,19 @@ COMMIT;
     return {"worker": component, "pods": observed[2], "primary": primary, "writer": "api", "writerTransferred": False}
 
 
+def wait_for_standby_poll(provision, component, standby):
+    pod = standby["pods"][0][0]
+    for attempt in range(6):
+        last_poll = queue_poll_time(read_worker_metrics(provision, pod))
+        if last_poll is not None and -3 <= time.time() - last_poll <= 20:
+            if verify_standby(provision, component) != standby:
+                raise ProvisionError("database import worker changed during the queue poll check")
+            return last_poll
+        if attempt < 5:
+            time.sleep(3)
+    raise ProvisionError("database import worker did not poll the queue in standby")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("database", type=Path)
@@ -116,18 +129,7 @@ def main():
         component = component_from_receipt(json.loads(args.receipt.read_text()), args.source)
         standby = verify_standby(provision, component)
         if args.require_queue_poll:
-            pod = standby["pods"][0][0]
-            for retry in range(6):
-                last_poll = queue_poll_time(read_worker_metrics(provision, pod))
-                if last_poll is not None and -3 <= time.time() - last_poll <= 20:
-                    break
-                if retry < 5:
-                    time.sleep(3)
-            else:
-                raise ProvisionError("database import worker did not poll the queue in standby")
-            if verify_standby(provision, component) != standby:
-                raise ProvisionError("database import worker changed during the queue poll check")
-            standby["lastQueuePoll"] = last_poll
+            standby["lastQueuePoll"] = wait_for_standby_poll(provision, component, standby)
         print(json.dumps(standby))
     except ProvisionError as err:
         parser.exit(1, f"database import standby verification refused: {err}\n")

@@ -409,3 +409,13 @@ immutable running image, readiness and API ownership independently in the
 Pod and database. This bootstrap does not install the write fence or change
 the executor. Handoff still requires settled, compatible current and rollback
 artifacts and a separate database admission and recovery rehearsal.
+
+The standalone transfer checks the exact worker and its previous image, the
+running and rollback schema consumers, and the Controller network rule on
+both revisions. It checks active managed database policies and probes the
+PostgreSQL endpoint from the verified worker Pod before changing the owner.
+The transaction refuses an in-flight import. It protects the queue and
+metadata ownership while preserving the API's ability to submit and read
+jobs. A roll back to the admitted worker image preserves the database owner.
+The receipt records the persisted owner separately from the worker's first
+confirmed queue poll. A queue poll does not prove a tenant import completed.
