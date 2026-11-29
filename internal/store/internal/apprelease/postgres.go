@@ -1,4 +1,4 @@
-package store
+package apprelease
 
 import (
 	"context"
@@ -14,23 +14,44 @@ import (
 const appReleaseSelectColumns = `id, tenant_id, app_id, role, source_ref, resolved_image_ref, upstream_url, runtime_id, deployment_name, service_name, status, status_reason, rollback_target_release_id, release_message, spec_snapshot_json, ready_at, promoted_at, retired_at, retention_until, created_at, updated_at, revision_workload_json`
 const appTrafficPolicySelectColumns = `id, tenant_id, app_id, mode, stable_release_id, candidate_release_id, stable_weight, candidate_weight, sticky_header, sticky_cookie, updated_by_type, updated_by_id, created_at, updated_at`
 
-type appReleaseSpecProjection uint8
+type SpecProjection uint8
 
 const (
-	appReleaseFullSpec appReleaseSpecProjection = iota
-	appReleaseNoSpec
-	appReleaseDrainSpec
+	FullSpec SpecProjection = iota
+	NoSpec
+	DrainSpec
 )
 
-func (s *Store) pgCreateAppRelease(release model.AppRelease) (model.AppRelease, error) {
+type sqlScanner interface{ Scan(...any) error }
+
+type Repository struct {
+	db           *sql.DB
+	beginWrite   func(context.Context, string) (*sql.Tx, error)
+	mapDBErr     func(error) error
+	invalidInput error
+}
+
+func NewRepository(db *sql.DB, beginWrite func(context.Context, string) (*sql.Tx, error), mapDBErr func(error) error, invalidInput error) Repository {
+	return Repository{db: db, beginWrite: beginWrite, mapDBErr: mapDBErr, invalidInput: invalidInput}
+}
+
+func (s Repository) Create(release model.AppRelease) (model.AppRelease, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	tx, err := s.recoveryGuardedTx(ctx, release.AppID)
+	tx, err := s.beginWrite(ctx, release.AppID)
 	if err != nil {
 		return model.AppRelease{}, err
 	}
 	defer tx.Rollback()
+	out, err := s.CreateTx(ctx, tx, release)
+	if err != nil {
+		return out, err
+	}
+	return out, tx.Commit()
+}
 
+// CreateTx writes the release without committing the caller's transaction.
+func (s Repository) CreateTx(ctx context.Context, tx *sql.Tx, release model.AppRelease) (model.AppRelease, error) {
 	specJSON, err := marshalNullableAppSpec(release.SpecSnapshot)
 	if err != nil {
 		return model.AppRelease{}, err
@@ -52,20 +73,26 @@ RETURNING `+appReleaseSelectColumns,
 		release.DeploymentName, release.ServiceName, release.Status, release.StatusReason, specJSON,
 		release.RollbackTargetID, release.ReleaseMessage, release.ReadyAt, release.PromotedAt, release.RetiredAt, release.RetentionUntil,
 		release.CreatedAt, release.UpdatedAt))
-	if err != nil {
-		return out, mapDBErr(err)
-	}
-	return out, tx.Commit()
+	return out, s.mapDBErr(err)
 }
 
-func (s *Store) pgUpdateAppRelease(release model.AppRelease) (model.AppRelease, error) {
+func (s Repository) Update(release model.AppRelease) (model.AppRelease, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	tx, err := s.recoveryGuardedTx(ctx, release.AppID)
+	tx, err := s.beginWrite(ctx, release.AppID)
 	if err != nil {
 		return model.AppRelease{}, err
 	}
 	defer tx.Rollback()
+	out, err := s.UpdateTx(ctx, tx, release)
+	if err != nil {
+		return out, err
+	}
+	return out, tx.Commit()
+}
+
+// UpdateTx preserves the workload guard without owning the caller's commit.
+func (s Repository) UpdateTx(ctx context.Context, tx *sql.Tx, release model.AppRelease) (model.AppRelease, error) {
 	bindingJSON, err := marshalReleaseWorkload(release.RevisionWorkload)
 	if err != nil {
 		return model.AppRelease{}, err
@@ -101,13 +128,10 @@ RETURNING `+appReleaseSelectColumns,
 		release.ID, release.TenantID, release.AppID, release.Role, release.SourceRef, release.ResolvedImageRef, release.UpstreamURL, release.RuntimeID,
 		release.DeploymentName, release.ServiceName, release.Status, release.StatusReason, release.RollbackTargetID, release.ReleaseMessage, specJSON,
 		release.ReadyAt, release.PromotedAt, release.RetiredAt, release.RetentionUntil, release.UpdatedAt, bindingJSON))
-	if err != nil {
-		return out, mapDBErr(err)
-	}
-	return out, tx.Commit()
+	return out, s.mapDBErr(err)
 }
 
-func (s *Store) pgGetAppRelease(tenantID string, platformAdmin bool, releaseID string) (model.AppRelease, error) {
+func (s Repository) Get(tenantID string, platformAdmin bool, releaseID string) (model.AppRelease, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -118,39 +142,22 @@ func (s *Store) pgGetAppRelease(tenantID string, platformAdmin bool, releaseID s
 		query += fmt.Sprintf(" AND tenant_id = $%d", len(args))
 	}
 	out, err := scanAppRelease(s.db.QueryRowContext(ctx, query, args...))
-	return out, mapDBErr(err)
+	return out, s.mapDBErr(err)
 }
 
-func (s *Store) pgListAppReleases(filter model.AppReleaseFilter) ([]model.AppRelease, error) {
-	return s.pgListAppReleaseView(filter, true)
-}
-
-func (s *Store) pgListAppReleaseView(filter model.AppReleaseFilter, includeSpec bool) ([]model.AppRelease, error) {
-	return s.pgListAppReleaseViewContext(context.Background(), filter, includeSpec)
-}
-func (s *Store) pgListAppReleaseViewContext(ctx context.Context, filter model.AppReleaseFilter, includeSpec bool) ([]model.AppRelease, error) {
-	projection := appReleaseFullSpec
-	if !includeSpec {
-		projection = appReleaseNoSpec
-	}
-	return s.pgListAppReleaseProjectionContext(ctx, filter, projection)
-}
-
-func (s *Store) pgListAppReleaseProjectionContext(ctx context.Context, filter model.AppReleaseFilter, projection appReleaseSpecProjection) ([]model.AppRelease, error) {
-	return s.pgListAppReleaseProjectionIDsContext(ctx, filter, projection, nil)
-}
-
-func (s *Store) pgListAppReleaseProjectionIDsContext(ctx context.Context, filter model.AppReleaseFilter, projection appReleaseSpecProjection, releaseIDs []string) ([]model.AppRelease, error) {
+func (s Repository) List(ctx context.Context, filter model.AppReleaseFilter, projection SpecProjection, releaseIDs []string) ([]model.AppRelease, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
 	clauses := []string{}
 	args := []any{}
 	if len(releaseIDs) > 0 {
-		clauses = append(clauses, "id IN ("+sqlPlaceholderList(1, len(releaseIDs))+")")
+		placeholders := make([]string, 0, len(releaseIDs))
 		for _, id := range releaseIDs {
 			args = append(args, id)
+			placeholders = append(placeholders, fmt.Sprintf("$%d", len(args)))
 		}
+		clauses = append(clauses, "id IN ("+strings.Join(placeholders, ",")+")")
 	}
 	if !filter.PlatformAdmin {
 		args = append(args, strings.TrimSpace(filter.TenantID))
@@ -190,10 +197,10 @@ func (s *Store) pgListAppReleaseProjectionIDsContext(ctx context.Context, filter
 
 	columns := appReleaseSelectColumns
 	switch projection {
-	case appReleaseFullSpec:
-	case appReleaseNoSpec:
+	case FullSpec:
+	case NoSpec:
 		columns = strings.Replace(columns, "spec_snapshot_json", "NULL AS spec_snapshot_json", 1)
-	case appReleaseDrainSpec:
+	case DrainSpec:
 		// Same exact role/status predicate as retirement.AwaitingDrain. All rows,
 		// ordering, ownership filters and revision bindings remain unchanged.
 		expression := fmt.Sprintf(`CASE WHEN (role = '%s' AND status = '%s') OR (role = '%s' AND status = '%s') THEN spec_snapshot_json ELSE NULL END AS spec_snapshot_json`,
@@ -201,7 +208,7 @@ func (s *Store) pgListAppReleaseProjectionIDsContext(ctx context.Context, filter
 			model.AppReleaseRoleCandidate, model.AppReleaseStatusFailed)
 		columns = strings.Replace(columns, "spec_snapshot_json", expression, 1)
 	default:
-		return nil, ErrInvalidInput
+		return nil, s.invalidInput
 	}
 	query := `SELECT ` + columns + ` FROM fugue_app_releases`
 	if len(clauses) > 0 {
@@ -211,13 +218,13 @@ func (s *Store) pgListAppReleaseProjectionIDsContext(ctx context.Context, filter
 
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, mapDBErr(err)
+		return nil, s.mapDBErr(err)
 	}
 	defer rows.Close()
-	return scanAppReleaseRows(rows)
+	return s.scanAppReleaseRows(rows)
 }
 
-func (s *Store) pgGetAppTrafficPolicy(tenantID string, platformAdmin bool, appID string) (model.AppTrafficPolicy, error) {
+func (s Repository) GetTrafficPolicy(tenantID string, platformAdmin bool, appID string) (model.AppTrafficPolicy, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -228,13 +235,10 @@ func (s *Store) pgGetAppTrafficPolicy(tenantID string, platformAdmin bool, appID
 		query += fmt.Sprintf(" AND tenant_id = $%d", len(args))
 	}
 	out, err := scanAppTrafficPolicy(s.db.QueryRowContext(ctx, query, args...))
-	return out, mapDBErr(err)
+	return out, s.mapDBErr(err)
 }
 
-func (s *Store) pgListAppTrafficPolicies(tenantID string, platformAdmin bool) ([]model.AppTrafficPolicy, error) {
-	return s.pgListAppTrafficPoliciesContext(context.Background(), tenantID, platformAdmin)
-}
-func (s *Store) pgListAppTrafficPoliciesContext(ctx context.Context, tenantID string, platformAdmin bool) ([]model.AppTrafficPolicy, error) {
+func (s Repository) ListTrafficPolicies(ctx context.Context, tenantID string, platformAdmin bool) ([]model.AppTrafficPolicy, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
@@ -251,24 +255,48 @@ func (s *Store) pgListAppTrafficPoliciesContext(ctx context.Context, tenantID st
 
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, mapDBErr(err)
+		return nil, s.mapDBErr(err)
 	}
 	defer rows.Close()
-	return scanAppTrafficPolicyRows(rows)
+	return s.scanAppTrafficPolicyRows(rows)
 }
 
-func (s *Store) pgUpsertAppTrafficPolicy(policy model.AppTrafficPolicy) (model.AppTrafficPolicy, error) {
+func (s Repository) UpsertTrafficPolicy(policy model.AppTrafficPolicy) (model.AppTrafficPolicy, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	tx, err := s.recoveryGuardedTx(ctx, policy.AppID)
+	tx, err := s.beginWrite(ctx, policy.AppID)
 	if err != nil {
 		return model.AppTrafficPolicy{}, err
 	}
 	defer tx.Rollback()
+	out, err := s.upsertTrafficPolicyTx(ctx, tx, policy, true)
+	if err != nil {
+		return out, err
+	}
+	return out, tx.Commit()
+}
 
+// SyncTrafficPolicyTx applies a completed deploy or recovery event in its
+// existing transaction. Those events deliberately update the causal metadata.
+func (s Repository) SyncTrafficPolicyTx(ctx context.Context, tx *sql.Tx, policy model.AppTrafficPolicy, eventAt time.Time) (model.AppTrafficPolicy, error) {
+	policy, err := s.NormalizeTraffic(policy)
+	if err != nil {
+		return model.AppTrafficPolicy{}, err
+	}
+	// The deploy transaction's timestamp establishes causal order.
+	if !eventAt.IsZero() {
+		policy.UpdatedAt = eventAt
+	}
+	out, err := s.upsertTrafficPolicyTx(ctx, tx, policy, false)
+	if err != nil {
+		return model.AppTrafficPolicy{}, fmt.Errorf("upsert app traffic policy during stable release sync: %w", err)
+	}
+	return out, nil
+}
+
+func (s Repository) upsertTrafficPolicyTx(ctx context.Context, tx *sql.Tx, policy model.AppTrafficPolicy, preserveUnchangedIntent bool) (model.AppTrafficPolicy, error) {
 	// Compare under the ON CONFLICT row lock, rather than a read-before-write
 	// check that could overwrite a concurrent operator's routing change.
-	// Keep this predicate aligned with appTrafficPolicyIntentEqual.
 	const sameIntent = `ROW(fugue_app_traffic_policies.tenant_id, fugue_app_traffic_policies.app_id,
 		fugue_app_traffic_policies.mode, fugue_app_traffic_policies.stable_release_id,
 		fugue_app_traffic_policies.candidate_release_id, fugue_app_traffic_policies.stable_weight,
@@ -277,6 +305,18 @@ func (s *Store) pgUpsertAppTrafficPolicy(policy model.AppTrafficPolicy) (model.A
 		ROW(EXCLUDED.tenant_id, EXCLUDED.app_id, EXCLUDED.mode, EXCLUDED.stable_release_id,
 		EXCLUDED.candidate_release_id, EXCLUDED.stable_weight, EXCLUDED.candidate_weight,
 		EXCLUDED.sticky_header, EXCLUDED.sticky_cookie)`
+	const eventMetadata = `
+	updated_by_type = EXCLUDED.updated_by_type,
+	updated_by_id = EXCLUDED.updated_by_id,
+	updated_at = EXCLUDED.updated_at`
+	const operatorMetadata = `
+	updated_by_type = CASE WHEN ` + sameIntent + ` THEN fugue_app_traffic_policies.updated_by_type ELSE EXCLUDED.updated_by_type END,
+	updated_by_id = CASE WHEN ` + sameIntent + ` THEN fugue_app_traffic_policies.updated_by_id ELSE EXCLUDED.updated_by_id END,
+	updated_at = CASE WHEN ` + sameIntent + ` THEN fugue_app_traffic_policies.updated_at ELSE EXCLUDED.updated_at END`
+	metadata := eventMetadata
+	if preserveUnchangedIntent {
+		metadata = operatorMetadata
+	}
 	out, err := scanAppTrafficPolicy(tx.QueryRowContext(ctx, `
 INSERT INTO fugue_app_traffic_policies (
 	id, tenant_id, app_id, mode, stable_release_id, candidate_release_id,
@@ -295,33 +335,77 @@ ON CONFLICT (app_id) DO UPDATE SET
 	stable_weight = EXCLUDED.stable_weight,
 	candidate_weight = EXCLUDED.candidate_weight,
 	sticky_header = EXCLUDED.sticky_header,
-	sticky_cookie = EXCLUDED.sticky_cookie,
-	updated_by_type = CASE WHEN `+sameIntent+` THEN fugue_app_traffic_policies.updated_by_type ELSE EXCLUDED.updated_by_type END,
-	updated_by_id = CASE WHEN `+sameIntent+` THEN fugue_app_traffic_policies.updated_by_id ELSE EXCLUDED.updated_by_id END,
-	updated_at = CASE WHEN `+sameIntent+` THEN fugue_app_traffic_policies.updated_at ELSE EXCLUDED.updated_at END
+	sticky_cookie = EXCLUDED.sticky_cookie,`+metadata+`
 RETURNING `+appTrafficPolicySelectColumns,
 		policy.ID, policy.TenantID, policy.AppID, policy.Mode, policy.StableReleaseID, policy.CandidateReleaseID,
 		policy.StableWeight, policy.CandidateWeight, policy.StickyHeader, policy.StickyCookie,
 		policy.UpdatedByType, policy.UpdatedByID, policy.CreatedAt, policy.UpdatedAt))
-	if err != nil {
-		return out, mapDBErr(err)
-	}
-	return out, tx.Commit()
+	return out, s.mapDBErr(err)
 }
 
-func scanAppReleaseRows(rows *sql.Rows) ([]model.AppRelease, error) {
+func (s Repository) scanAppReleaseRows(rows *sql.Rows) ([]model.AppRelease, error) {
 	out := []model.AppRelease{}
 	for rows.Next() {
 		release, err := scanAppRelease(rows)
 		if err != nil {
-			return nil, mapDBErr(err)
+			return nil, s.mapDBErr(err)
 		}
 		out = append(out, release)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, mapDBErr(err)
+		return nil, s.mapDBErr(err)
 	}
 	return out, nil
+}
+
+// ReleaseForUpdate joins the caller's transaction and leaves lock order to it.
+func ReleaseForUpdate(ctx context.Context, tx *sql.Tx, releaseID string) (model.AppRelease, error) {
+	return scanAppRelease(tx.QueryRowContext(ctx, `SELECT `+appReleaseSelectColumns+` FROM fugue_app_releases WHERE id=$1 FOR UPDATE`, releaseID))
+}
+
+// TrafficPolicyForUpdate joins the caller's transaction without taking any other lock.
+func TrafficPolicyForUpdate(ctx context.Context, tx *sql.Tx, appID string) (model.AppTrafficPolicy, error) {
+	return scanAppTrafficPolicy(tx.QueryRowContext(ctx, `SELECT `+appTrafficPolicySelectColumns+` FROM fugue_app_traffic_policies WHERE app_id=$1 FOR UPDATE`, appID))
+}
+
+func ReleasesForRecovery(ctx context.Context, tx *sql.Tx, appID string) ([]model.AppRelease, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT `+appReleaseSelectColumns+` FROM fugue_app_releases WHERE app_id=$1 FOR UPDATE`, appID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.AppRelease
+	for rows.Next() {
+		release, err := scanAppRelease(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, release)
+	}
+	return out, rows.Err()
+}
+
+func (s Repository) findReusableStable(ctx context.Context, tx *sql.Tx, desired model.AppRelease) (model.AppRelease, bool, error) {
+	rows, err := tx.QueryContext(ctx, `
+SELECT `+appReleaseSelectColumns+`
+FROM fugue_app_releases
+WHERE tenant_id = $1 AND app_id = $2
+FOR UPDATE
+`, desired.TenantID, desired.AppID)
+	if err != nil {
+		return model.AppRelease{}, false, s.mapDBErr(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		release, err := scanAppRelease(rows)
+		if err != nil {
+			return model.AppRelease{}, false, err
+		}
+		if MatchesCurrentStable(release, desired) {
+			return release, true, nil
+		}
+	}
+	return model.AppRelease{}, false, rows.Err()
 }
 
 func scanAppRelease(scanner sqlScanner) (model.AppRelease, error) {
@@ -385,17 +469,17 @@ func scanAppRelease(scanner sqlScanner) (model.AppRelease, error) {
 	return release, nil
 }
 
-func scanAppTrafficPolicyRows(rows *sql.Rows) ([]model.AppTrafficPolicy, error) {
+func (s Repository) scanAppTrafficPolicyRows(rows *sql.Rows) ([]model.AppTrafficPolicy, error) {
 	out := []model.AppTrafficPolicy{}
 	for rows.Next() {
 		policy, err := scanAppTrafficPolicy(rows)
 		if err != nil {
-			return nil, mapDBErr(err)
+			return nil, s.mapDBErr(err)
 		}
 		out = append(out, policy)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, mapDBErr(err)
+		return nil, s.mapDBErr(err)
 	}
 	return out, nil
 }

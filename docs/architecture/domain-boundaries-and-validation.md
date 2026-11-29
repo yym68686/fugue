@@ -75,6 +75,29 @@ same writer fence. This rehearsal has a disposable database and scope limited
 to the rollup task. Production canary, retention and rollback evidence are
 tracked separately.
 
+The Store-private application release repository owns release, workload-binding
+and traffic-policy SQL. Completed deploys, recovery and retirement pass their
+existing transaction into the repository, preserving their lock and commit
+boundaries. Stable deploy settlement and storage normalization run in the
+repository. API and Controller release commands depend on the release values
+and storage outcome contracts. Promotion and abort serialize on the app row.
+They read current release and traffic state before committing release changes
+and routing weights together. An old abort cannot withdraw a different canary
+or mark the current stable release failed. Ordinary traffic edits preserve
+metadata for unchanged intent, and automatic deploy events retain their event
+time.
+Route compilation reads minimal release evidence from the original
+repeatable-read snapshot. Interactive release gates select and interpret
+request facts in the release domain. API supplies the query transport.
+PostgreSQL fixtures verify the projections and the lifecycle fences. A source
+test excludes direct table access from other runtime modules.
+
+The Controller-private release Secret module owns protection and restoration
+of retained workload inputs. Its workload reader stays tenant scoped and its
+Kubernetes port exposes only the reads and creates used in reconciliation.
+The module checks the immutable release binding and the fresh workload before
+creating a missing Secret. Controller still coordinates the prune pass.
+
 The Store-private artifact content package owns immutable PostgreSQL content,
 reference admission, bounded deduplication and its durable cursor, and the
 decoded body cache, request sessions and alias hints. Publishing keeps the
