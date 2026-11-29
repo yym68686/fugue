@@ -12,6 +12,7 @@ import (
 	"fugue/internal/model"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
 )
 
@@ -98,7 +99,8 @@ func (w *PostgresExecutor) Claim(ctx context.Context, id, attempt string) (model
 	var job model.AppDatabaseImportJob
 	err := w.db.QueryRowContext(ctx, `SELECT job_id, import_format, clean FROM fugue_app_db_import_worker.claim_v1($1,$2)`, id, attempt).
 		Scan(&job.ID, &job.Format, &job.Clean)
-	if errors.Is(err, sql.ErrNoRows) {
+	var pgErr *pgconn.PgError
+	if errors.Is(err, sql.ErrNoRows) || errors.As(err, &pgErr) && pgErr.Code == "55P03" {
 		return job, appdbimport.ErrUnclaimable
 	}
 	if err != nil {

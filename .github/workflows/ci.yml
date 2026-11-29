@@ -4943,13 +4943,66 @@ jobs:
           release=deploy/releases/database-import-worker
           installer=internal/dbimportworker/app_database_import_worker_reads.sql
           git fetch origin main
-          git diff --exit-code HEAD origin/main -- "$release" "$installer" deploy/releases/components.json deploy/environments/production/cnpg-controller/release.json scripts/apply_database_import_handoff.py scripts/observe_database_import_handoff.py scripts/provision_database_import_worker.py scripts/provision_observation_worker_database.py scripts/verify_database_import_standby.py scripts/verify_observation_rollback_floor.py scripts/verify_observation_writer_handoff.py .github/workflows/ci.yml
+          git diff --exit-code HEAD origin/main -- "$release" "$installer" internal/dbimportworker/app_database_import_rollout_drain.sql deploy/environments/production/cnpg-controller/release.json scripts/apply_database_import_handoff.py scripts/database_import_rollout_drain.py scripts/observe_database_import_handoff.py scripts/provision_database_import_worker.py scripts/provision_observation_worker_database.py scripts/verify_database_import_standby.py scripts/verify_database_import_worker_rollout.py scripts/verify_observation_rollback_floor.py scripts/verify_observation_writer_handoff.py .github/workflows/ci.yml
+          filter='[.components[] | select(.id == "database-import-worker")] | if length == 1 then .[0] else error("missing database import worker registration") end'
+          bound=$(jq -cSe "$filter" deploy/releases/components.json)
+          current=$(git show origin/main:deploy/releases/components.json | jq -cSe "$filter")
+          test "$bound" = "$current"
           if jq -e '.expectedPreviousPresent == false' "$release/intent.json" >/dev/null; then
             python3 -B -m scripts.provision_database_import_worker "$release/database.json" --apply
           else
             git diff --exit-code HEAD^ HEAD -- "$release/database.json" "$installer"
           fi
+      - name: Select the independent database import worker rollout observation
+        id: import_worker_recovery
+        env: {BASE_SHA: '${{ github.event.before }}'}
+        run: |
+          set -euo pipefail
+          dir=deploy/releases/database-import-worker
+          if git diff --quiet "$BASE_SHA" HEAD -- "$dir/intent.json"; then exit 0; fi
+          test -f "$dir/recovery-observation.json" || exit 0
+          if git diff --quiet "$BASE_SHA" HEAD -- "$dir/recovery-observation.json"; then exit 0; fi
+          jq -e 'keys == ["handoffRun", "predecessorRun", "schema"] and .schema == "fugue.database-import-worker-recovery/v1" and
+            ([.predecessorRun, .handoffRun] | all(strings and test("^[1-9][0-9]{5,19}$")))' "$dir/recovery-observation.json" >/dev/null
+          run=$(jq -er .predecessorRun "$dir/recovery-observation.json")
+          handoff=$(jq -er .handoffRun "$dir/recovery-observation.json")
+          revision=$(jq -er '.expectedPreviousOciRevision | strings | select(test("^[a-f0-9]{40}$"))' "$dir/intent.json")
+          test "$run" = "$(jq -er .workerReleaseRun "$dir/writer-handoff.json")"
+          test "$revision" = "$(jq -er .workerRevision "$dir/writer-handoff.json")"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "handoff=$handoff" >> "$GITHUB_OUTPUT"
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          echo 'selected=true' >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: steps.import_worker_recovery.outputs.selected == 'true'
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.import_worker_recovery.outputs.run }}
+          name: fugue-database-import-worker-artifact-${{ steps.import_worker_recovery.outputs.revision }}
+          path: ${{ runner.temp }}/database-import-recovery-artifact
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: steps.import_worker_recovery.outputs.selected == 'true'
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.import_worker_recovery.outputs.handoff }}
+          name: fugue-database-import-writer-handoff-${{ steps.import_worker_recovery.outputs.handoff }}-1
+          path: ${{ runner.temp }}/database-import-recovery-handoff
+      - name: Observe the active import worker before replacing it
+        if: steps.import_worker_recovery.outputs.selected == 'true'
+        env: {PREVIOUS_REVISION: '${{ steps.import_worker_recovery.outputs.revision }}'}
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest scripts.test_verify_database_import_worker_rollout
+          python3 -B -m scripts.database_import_rollout_drain deploy/releases/database-import-worker/database.json \
+            "$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" pause
+          python3 -B -m scripts.verify_database_import_worker_rollout deploy/releases/database-import-worker/database.json \
+            "$RUNNER_TEMP/database-import-recovery-handoff/fugue-database-import-writer-handoff.json" \
+            "$RUNNER_TEMP/database-import-recovery-artifact/fugue-database-import-worker-artifact-receipt.json" "$PREVIOUS_REVISION" \
+            > "$RUNNER_TEMP/fugue-database-import-before-worker-rollout.json"
+          python3 -B -m scripts.database_import_rollout_drain deploy/releases/database-import-worker/database.json \
+            "$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" check
       - uses: ./.github/actions/deploy-declarative-component
+        id: deploy_database_import_component
         with: {component: database-import-worker, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
       - name: Verify the exact database import worker Pod and its persisted execution boundary
         run: |
@@ -4958,6 +5011,33 @@ jobs:
           python3 -B -m scripts.apply_database_import_handoff "$release/database.json" \
             "$RUNNER_TEMP/fugue-component-artifact/fugue-database-import-worker-artifact-receipt.json" "$GITHUB_SHA" --verify-release \
             > "$RUNNER_TEMP/fugue-database-import-worker-boundary.json"
+      - name: Verify the replacement worker polls the same fenced import queue
+        if: ${{ !cancelled() && steps.import_worker_recovery.outputs.selected == 'true' && steps.deploy_database_import_component.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          python3 -B -m scripts.verify_database_import_worker_rollout deploy/releases/database-import-worker/database.json \
+            "$RUNNER_TEMP/database-import-recovery-handoff/fugue-database-import-writer-handoff.json" \
+            "$RUNNER_TEMP/fugue-component-artifact/fugue-database-import-worker-artifact-receipt.json" "$GITHUB_SHA" \
+            --before "$RUNNER_TEMP/fugue-database-import-before-worker-rollout.json" \
+            > "$RUNNER_TEMP/fugue-database-import-after-worker-rollout.json"
+      - name: Resume import claims after the replacement attempt
+        if: ${{ always() && steps.import_worker_recovery.outputs.selected == 'true' }}
+        run: |
+          set -euo pipefail
+          python3 -B -m scripts.database_import_rollout_drain deploy/releases/database-import-worker/database.json \
+            "$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" resume \
+            > "$RUNNER_TEMP/fugue-database-import-resume-claims.json"
+      - name: Retain the independent database import worker recovery evidence
+        if: ${{ !cancelled() && steps.import_worker_recovery.outputs.selected == 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fugue-database-import-worker-rollout-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/fugue-database-import-before-worker-rollout.json
+            ${{ runner.temp }}/fugue-database-import-after-worker-rollout.json
+            ${{ runner.temp }}/fugue-database-import-resume-claims.json
+          if-no-files-found: error
+          retention-days: 30
       - name: Retain the read-only import worker evidence
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
