@@ -2,42 +2,26 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"net/url"
-	"os"
-	"strings"
 	"testing"
 	"time"
 
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/testpostgres"
 )
 
 func TestEdgeQualityRollupWorkerRequiresSeparateDatabaseRole(t *testing.T) {
-	dsn := strings.TrimSpace(os.Getenv("FUGUE_TEST_DATABASE_URL"))
-	if dsn == "" {
-		t.Skip("set FUGUE_TEST_DATABASE_URL for disposable PostgreSQL")
-	}
-	if !strings.Contains(dsn, "fugue-pgtest") && !strings.Contains(dsn, "fugue_test") {
-		t.Fatal("refusing a non-disposable PostgreSQL target")
-	}
+	dsn := testpostgres.Database(t, "rollup-worker-writer")
 	ctx := t.Context()
-	schema := model.NewID("worker_schema")
 	role := model.NewID("rollup_writer")
-	quotedSchema := quotePostgresIntegrationIdentifier(t, schema)
 	quotedRole := quotePostgresIntegrationIdentifier(t, role)
-	schemaDSN := postgresIntegrationURLWithSearchPath(t, dsn, schema)
-	admin, err := sql.Open("pgx", schemaDSN)
+	admin, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = admin.Close() })
-	if _, err := admin.ExecContext(ctx, "CREATE SCHEMA "+quotedSchema); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _, _ = admin.Exec("DROP SCHEMA " + quotedSchema + " CASCADE") })
-	for _, table := range []string{"fugue_meta", "fugue_edge_performance_samples", "fugue_edge_quality_rollups", "fugue_edge_quality_rollup_watermarks"} {
-		execPostgresSchemaStatementContaining(t, ctx, admin, "CREATE TABLE IF NOT EXISTS "+table+" (")
-	}
 	if err := schemamigrate.EnsureEdgeQualityRollupOwnerProjection(ctx, admin); err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +34,7 @@ func TestEdgeQualityRollupWorkerRequiresSeparateDatabaseRole(t *testing.T) {
 		_, _ = admin.Exec("DROP ROLE " + quotedRole)
 	})
 	for _, statement := range []string{
-		"GRANT USAGE ON SCHEMA " + quotedSchema + " TO " + quotedRole,
+		"GRANT USAGE ON SCHEMA public TO " + quotedRole,
 		"GRANT SELECT ON fugue_edge_quality_rollup_owner, fugue_edge_performance_samples TO " + quotedRole,
 		"GRANT SELECT, INSERT, UPDATE, DELETE ON fugue_edge_quality_rollups TO " + quotedRole,
 		"GRANT SELECT, INSERT, UPDATE ON fugue_edge_quality_rollup_watermarks TO " + quotedRole,
@@ -59,11 +43,11 @@ func TestEdgeQualityRollupWorkerRequiresSeparateDatabaseRole(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, closeAdmin, err := OpenEdgeQualityRollupWorkerStore(ctx, schemaDSN); err == nil {
+	if _, closeAdmin, err := OpenEdgeQualityRollupWorkerStore(ctx, dsn); err == nil {
 		_ = closeAdmin()
 		t.Fatal("the owner credential passed worker readiness")
 	}
-	workerDSN, err := url.Parse(schemaDSN)
+	workerDSN, err := url.Parse(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,23 +60,34 @@ func TestEdgeQualityRollupWorkerRequiresSeparateDatabaseRole(t *testing.T) {
 	if progress, err := worker.ReadEdgeQualityRollupWorkerProgress(ctx); err != nil || progress.Owner != EdgeQualityRollupAPIWriter || len(progress.Watermarks) != 0 {
 		t.Fatalf("unexpected standby progress: %+v %v", progress, err)
 	}
-	if _, err := worker.TransferEdgeQualityRollupsToWorker(ctx); err == nil {
+	if pass, err := worker.BeginRollupPass(ctx); err != nil || pass != nil {
+		t.Fatalf("worker hold before handoff: pass=%t err=%v", pass != nil, err)
+	}
+	if _, err := worker.store.TransferEdgeQualityRollupsToWorker(ctx); err == nil {
 		t.Fatal("the worker credential could transfer authority")
 	}
-	if _, err := worker.ReadObservationCheckpoint(ctx, EdgeQualityRollupWriterCheckpoint); err == nil {
+	if _, err := worker.store.ReadObservationCheckpoint(ctx, EdgeQualityRollupWriterCheckpoint); err == nil {
 		t.Fatal("the worker can read shared metadata directly")
 	}
 	checkpoint := &Store{db: admin}
+	if ok, err := checkpoint.UpdateObservationCheckpoint(ctx, EdgeQualityRollupWriterCheckpoint, func([]byte) ([]byte, error) {
+		t.Fatal("generic checkpoint writer invoked for a rollup owner change")
+		return nil, nil
+	}); ok || !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("generic checkpoint writer accepted owner update: changed=%t err=%v", ok, err)
+	}
 	if ok, err := checkpoint.TransferEdgeQualityRollupsToWorker(ctx); err != nil || !ok {
 		t.Fatalf("transfer owner: activated=%t err=%v", ok, err)
 	}
-	pass, err := worker.BeginEdgeQualityRollupBuild(ctx)
-	if err != nil {
-		t.Fatal(err)
+	pass, err := worker.BeginRollupPass(ctx)
+	if err != nil || pass == nil {
+		t.Fatalf("worker could not acquire its writer fence through the projection: acquired=%t err=%v", pass != nil, err)
 	}
-	if ok, err := pass.AcquireWriter(EdgeQualityRollupWorkerWriter); err != nil || !ok {
-		pass.Rollback()
-		t.Fatalf("worker could not read its owner through the projection: acquired=%t err=%v", ok, err)
+	defer pass.Rollback()
+	if _, canChangeWriter := pass.(interface {
+		AcquireWriter(EdgeQualityRollupWriter) (bool, error)
+	}); canChangeWriter {
+		t.Fatal("worker session exposes writer selection")
 	}
 	end := time.Date(2026, 11, 27, 12, 45, 0, 0, time.UTC)
 	if err := pass.Commit(nil, nil, map[string]time.Time{"5m": end}); err != nil {

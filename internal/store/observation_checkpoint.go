@@ -33,6 +33,9 @@ func (s *Store) UpdateObservationCheckpoint(ctx context.Context, key string, fn 
 	if isBuilderAdmissionCheckpoint(key) {
 		return false, errBuilderAdmissionCheckpointScope
 	}
+	if key == EdgeQualityRollupWriterCheckpoint {
+		return false, fmt.Errorf("%w: edge quality rollups use the dedicated writer handoff", ErrInvalidInput)
+	}
 	return s.updateObservationCheckpoint(ctx, key, fn, nil)
 }
 

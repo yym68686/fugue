@@ -1,4 +1,4 @@
-package store
+package edgequality
 
 import (
 	"context"
@@ -11,41 +11,30 @@ import (
 	"fugue/internal/model"
 )
 
-func (s *Store) UpsertEdgeQualityRollups(rollups []model.EdgeQualityRollup, retentionBefore map[string]time.Time) error {
-	if len(rollups) == 0 && len(retentionBefore) == 0 {
-		return nil
-	}
-	return s.pgUpsertEdgeQualityRollups(rollups, retentionBefore)
-}
-
-func (s *Store) ListEdgeQualityRollups(hostname, window string, since time.Time) ([]model.EdgeQualityRollup, error) {
+func (s Repository) ListEdgeQualityRollups(hostname, window string, since time.Time) ([]model.EdgeQualityRollup, error) {
 	hostname = normalizeEdgePerformanceHostname(hostname)
 	window = strings.TrimSpace(strings.ToLower(window))
 	return s.pgListEdgeQualityRollups(hostname, window, since)
 }
 
-func (s *Store) RecordEdgePerformanceSamples(samples []model.EdgePerformanceSample, pruneBefore time.Time) error {
+func (s Repository) RecordEdgePerformanceSamples(samples []model.EdgePerformanceSample, pruneBefore time.Time) error {
 	if len(samples) == 0 && pruneBefore.IsZero() {
 		return nil
 	}
 	return s.pgRecordEdgePerformanceSamples(samples, pruneBefore)
 }
 
-func (s *Store) ListEdgePerformanceSamples(hostname string, since time.Time) ([]model.EdgePerformanceSample, error) {
+func (s Repository) ListEdgePerformanceSamples(hostname string, since time.Time) ([]model.EdgePerformanceSample, error) {
 	hostname = normalizeEdgePerformanceHostname(hostname)
-	return s.listEdgePerformanceSamples(hostname, "", since)
+	return s.pgListEdgePerformanceSamples(hostname, "", since)
 }
 
 // ListEdgePerformanceSamplesForEdge keeps node-specific diagnostics scoped to
 // the requested edge. The previous caller loaded every edge's raw sample into
 // one slice and filtered by edge ID in the API layer, which made a seven-day
 // table grow into multi-gigabyte allocation bursts.
-func (s *Store) ListEdgePerformanceSamplesForEdge(edgeID string, since time.Time) ([]model.EdgePerformanceSample, error) {
-	return s.listEdgePerformanceSamples("", strings.TrimSpace(strings.ToLower(edgeID)), since)
-}
-
-func (s *Store) listEdgePerformanceSamples(hostname, edgeID string, since time.Time) ([]model.EdgePerformanceSample, error) {
-	return s.pgListEdgePerformanceSamples(hostname, edgeID, since)
+func (s Repository) ListEdgePerformanceSamplesForEdge(edgeID string, since time.Time) ([]model.EdgePerformanceSample, error) {
+	return s.pgListEdgePerformanceSamples("", strings.TrimSpace(strings.ToLower(edgeID)), since)
 }
 
 const pgRecordEdgePerformanceSampleInsertSQL = `
@@ -142,19 +131,16 @@ ON CONFLICT (id) DO UPDATE SET
 	sampled_at = EXCLUDED.sampled_at
 `
 
-func (s *Store) pgRecordEdgePerformanceSamples(samples []model.EdgePerformanceSample, pruneBefore time.Time) error {
-	if err := s.ensureDatabaseReady(); err != nil {
-		return err
-	}
+func (s Repository) pgRecordEdgePerformanceSamples(samples []model.EdgePerformanceSample, pruneBefore time.Time) error {
 	ctx := context.Background()
-	tx, err := beginObservationSampleIngestion(ctx, s.db)
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return fmt.Errorf("begin edge performance sample transaction: %w", err)
 	}
 	defer tx.Rollback()
 
 	if !pruneBefore.IsZero() {
-		allowed, err := apiMayPruneDuringSampleIngestion(ctx, tx, performanceSampleRetention, pruneBefore)
+		allowed, err := s.requestPrune(ctx, tx, pruneBefore)
 		if err != nil {
 			return fmt.Errorf("prune edge performance samples: %w", err)
 		}
@@ -247,7 +233,7 @@ func (s *Store) pgRecordEdgePerformanceSamples(samples []model.EdgePerformanceSa
 	return nil
 }
 
-func (s *Store) pgListEdgePerformanceSamples(hostname, edgeID string, since time.Time) ([]model.EdgePerformanceSample, error) {
+func (s Repository) pgListEdgePerformanceSamples(hostname, edgeID string, since time.Time) ([]model.EdgePerformanceSample, error) {
 	var samples []model.EdgePerformanceSample
 	err := s.pgWalkEdgePerformanceSamples(context.Background(), hostname, edgeID, since, func(sample model.EdgePerformanceSample) error {
 		samples = append(samples, sample)
@@ -261,9 +247,9 @@ func (s *Store) pgListEdgePerformanceSamples(hostname, edgeID string, since time
 
 // WalkEdgePerformanceSamples visits the same ordered snapshot as List without
 // retaining its raw rows.
-func (s *Store) WalkEdgePerformanceSamples(ctx context.Context, hostname string, since time.Time, visit func(model.EdgePerformanceSample) error) error {
+func (s Repository) WalkEdgePerformanceSamples(ctx context.Context, hostname string, since time.Time, visit func(model.EdgePerformanceSample) error) error {
 	if ctx == nil || visit == nil {
-		return ErrInvalidInput
+		return s.invalidInput
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -272,11 +258,8 @@ func (s *Store) WalkEdgePerformanceSamples(ctx context.Context, hostname string,
 	return s.pgWalkEdgePerformanceSamples(ctx, hostname, "", since, visit)
 }
 
-func (s *Store) pgWalkEdgePerformanceSamples(ctx context.Context, hostname, edgeID string, since time.Time, visit func(model.EdgePerformanceSample) error) error {
+func (s Repository) pgWalkEdgePerformanceSamples(ctx context.Context, hostname, edgeID string, since time.Time, visit func(model.EdgePerformanceSample) error) error {
 	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := s.ensureDatabaseReady(); err != nil {
 		return err
 	}
 	query := `
@@ -588,25 +571,6 @@ DO UPDATE SET
 	updated_at = EXCLUDED.updated_at
 `
 
-func (s *Store) pgUpsertEdgeQualityRollups(rollups []model.EdgeQualityRollup, retentionBefore map[string]time.Time) error {
-	if err := s.ensureDatabaseReady(); err != nil {
-		return err
-	}
-	ctx := context.Background()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin edge quality rollup transaction: %w", err)
-	}
-	defer tx.Rollback()
-	if err := pgApplyEdgeQualityRollups(ctx, tx, rollups, retentionBefore, time.Now().UTC()); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit edge quality rollup transaction: %w", err)
-	}
-	return nil
-}
-
 func pgApplyEdgeQualityRollups(ctx context.Context, tx *sql.Tx, rollups []model.EdgeQualityRollup, retentionBefore map[string]time.Time, now time.Time) error {
 	for window, before := range retentionBefore {
 		window = strings.TrimSpace(strings.ToLower(window))
@@ -693,10 +657,7 @@ func pgApplyEdgeQualityRollups(ctx context.Context, tx *sql.Tx, rollups []model.
 	return nil
 }
 
-func (s *Store) pgListEdgeQualityRollups(hostname, window string, since time.Time) ([]model.EdgeQualityRollup, error) {
-	if err := s.ensureDatabaseReady(); err != nil {
-		return nil, err
-	}
+func (s Repository) pgListEdgeQualityRollups(hostname, window string, since time.Time) ([]model.EdgeQualityRollup, error) {
 	query := `
 SELECT window_name, window_started_at, window_ended_at, hostname, traffic_class, method, path_prefix_bucket,
 	client_scope_kind, client_scope_value, edge_group_id, edge_id,
@@ -813,16 +774,16 @@ WHERE 1=1
 
 func normalizeEdgePerformanceSampleForStore(sample model.EdgePerformanceSample, now time.Time) (model.EdgePerformanceSample, error) {
 	sample.ID = strings.TrimSpace(sample.ID)
-	sample.EdgeID = normalizeEdgeID(sample.EdgeID)
-	sample.EdgeGroupID = normalizeEdgeGroupID(sample.EdgeGroupID)
+	sample.EdgeID = strings.TrimSpace(strings.ToLower(sample.EdgeID))
+	sample.EdgeGroupID = strings.TrimSpace(strings.ToLower(sample.EdgeGroupID))
 	sample.Hostname = normalizeEdgePerformanceHostname(sample.Hostname)
 	sample.PathPrefix = model.NormalizeAppRoutePathPrefix(sample.PathPrefix)
 	sample.Method = strings.ToUpper(strings.TrimSpace(sample.Method))
 	sample.TrafficClass = strings.TrimSpace(strings.ToLower(sample.TrafficClass))
-	sample.ClientCountry = normalizeEdgeMetadataValue(sample.ClientCountry)
-	sample.ClientRegion = normalizeEdgeMetadataValue(sample.ClientRegion)
-	sample.ClientASN = normalizeEdgeMetadataValue(sample.ClientASN)
-	sample.RuntimeRegion = normalizeEdgeMetadataValue(sample.RuntimeRegion)
+	sample.ClientCountry = strings.TrimSpace(strings.ToLower(sample.ClientCountry))
+	sample.ClientRegion = strings.TrimSpace(strings.ToLower(sample.ClientRegion))
+	sample.ClientASN = strings.TrimSpace(strings.ToLower(sample.ClientASN))
+	sample.RuntimeRegion = strings.TrimSpace(strings.ToLower(sample.RuntimeRegion))
 	sample.RouteGeneration = strings.TrimSpace(sample.RouteGeneration)
 	sample.CacheStatus = strings.TrimSpace(strings.ToLower(sample.CacheStatus))
 	sample.DNSPolicy = strings.TrimSpace(strings.ToLower(sample.DNSPolicy))
@@ -831,7 +792,7 @@ func normalizeEdgePerformanceSampleForStore(sample model.EdgePerformanceSample, 
 		sample.SampledAt = now
 	}
 	if sample.EdgeGroupID == "" || sample.Hostname == "" {
-		return model.EdgePerformanceSample{}, ErrInvalidInput
+		return model.EdgePerformanceSample{}, errInvalidPerformanceSample
 	}
 	if sample.SampleCount <= 0 {
 		sample.SampleCount = 1
@@ -1010,8 +971,8 @@ func normalizeEdgeQualityRollupForStore(rollup model.EdgeQualityRollup, now time
 		rollup.ClientScopeKind = "global"
 	}
 	rollup.ClientScopeValue = normalizeEdgeQualityScopeValue(rollup.ClientScopeKind, rollup.ClientScopeValue)
-	rollup.EdgeGroupID = normalizeEdgeGroupID(rollup.EdgeGroupID)
-	rollup.EdgeID = normalizeEdgeID(rollup.EdgeID)
+	rollup.EdgeGroupID = strings.TrimSpace(strings.ToLower(rollup.EdgeGroupID))
+	rollup.EdgeID = strings.TrimSpace(strings.ToLower(rollup.EdgeID))
 	if rollup.WindowEndedAt.IsZero() && !rollup.WindowStartedAt.IsZero() {
 		rollup.WindowEndedAt = rollup.WindowStartedAt
 	}

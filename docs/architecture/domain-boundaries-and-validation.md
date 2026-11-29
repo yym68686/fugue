@@ -53,6 +53,28 @@ response. The comparison has no indirect dependency on Store or release
 commands. Pure tests cover fallback to the stable release when the candidate
 cannot serve.
 
+The Store-private edge quality repository owns performance sample access,
+rollup snapshots, and the writer lock and watermark transaction. A generic
+checkpoint write cannot change the rollup owner. A rollup session cannot
+commit aggregates, retention, or watermarks without acquiring the writer
+fence in that transaction. Only observation rollups, progress, and retention
+are exposed to the worker, which connects under its restricted database role.
+The builder depends on the rollup transaction contract. Retention admission
+for API sampling stays in the original read-committed transaction. PostgreSQL
+tests cover denied writes, weighted percentiles, and rollback when a
+watermark write fails.
+
+On November 29, 2026 a local PostgreSQL 14.18 rehearsal ran the Worker
+rebuilt from deployed source `fc5cfcf50`, then the scoped candidate `ec81e2e68`,
+then the prior binary again. The committed five-minute watermarks advanced
+from 18:55 to 19:00 to 19:05 UTC. Disabling the Worker login returned readiness
+503 and liveness 200 while the separate application reader and its application
+row remained available and unchanged. The prior binary became ready 0.373
+seconds after the outage was detected and committed the next window under the
+same writer fence. This rehearsal has a disposable database and scope limited
+to the rollup task. Production canary, retention and rollback evidence are
+tracked separately.
+
 The Store-private artifact content package owns immutable PostgreSQL content,
 reference admission, bounded deduplication and its durable cursor, and the
 decoded body cache, request sessions and alias hints. Publishing keeps the

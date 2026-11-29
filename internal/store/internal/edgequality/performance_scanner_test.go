@@ -1,13 +1,14 @@
-package store
+package edgequality
 
 import (
 	"database/sql"
 	"database/sql/driver"
 	"fmt"
-	"fugue/internal/model"
 	"reflect"
 	"testing"
 	"time"
+
+	"fugue/internal/model"
 
 	"github.com/DATA-DOG/go-sqlmock"
 )

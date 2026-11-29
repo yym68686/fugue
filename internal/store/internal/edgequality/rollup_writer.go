@@ -1,15 +1,15 @@
-package store
+package edgequality
 
 import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
-	"strings"
 	"time"
 
 	"fugue/internal/schemamigrate"
 )
+
+var errRollupWriterNotAcquired = errors.New("edge quality rollup writer fence was not acquired")
 
 const (
 	// Keep the same lock as the legacy session-scoped writer so mixed rollout
@@ -32,34 +32,9 @@ const (
 	EdgeQualityRollupWorkerWriter EdgeQualityRollupWriter = "worker"
 )
 
-// OpenEdgeQualityRollupWorkerStore opens only a bounded PostgreSQL pool. In
-// particular it does not bootstrap the schema, seed backup data or touch apps.
-func OpenEdgeQualityRollupWorkerStore(ctx context.Context, databaseURL string) (*Store, func() error, error) {
-	databaseURL = strings.TrimSpace(databaseURL)
-	if databaseURL == "" {
-		return nil, nil, errors.New("rollup worker requires PostgreSQL")
-	}
-	db, err := openPostgresDatabase(databaseURL)
-	if err != nil {
-		return nil, nil, fmt.Errorf("configure rollup database: %w", err)
-	}
-	db.SetMaxOpenConns(4)
-	db.SetMaxIdleConns(2)
-	db.SetConnMaxIdleTime(time.Minute)
-	s := &Store{databaseURL: databaseURL, db: db, dbReady: true}
-	if err := s.CheckEdgeQualityRollupWorker(ctx); err != nil {
-		_ = db.Close()
-		return nil, nil, err
-	}
-	return s, db.Close, nil
-}
-
 // CheckEdgeQualityRollupWorker checks the schema, effective privileges and
 // owner without acquiring the writer lock or running a work pass.
-func (s *Store) CheckEdgeQualityRollupWorker(ctx context.Context) error {
-	if s == nil || s.db == nil {
-		return ErrInvalidInput
-	}
+func (s Repository) CheckEdgeQualityRollupWorker(ctx context.Context) error {
 	for _, query := range []string{
 		`SELECT id FROM fugue_edge_performance_samples LIMIT 0`,
 		`SELECT window_name FROM fugue_edge_quality_rollup_watermarks LIMIT 0`,
@@ -89,14 +64,11 @@ SELECT has_table_privilege('fugue_edge_quality_rollups', 'INSERT')
 	if !permitted {
 		return errors.New("rollup worker database privileges do not match the writer contract")
 	}
-	_, err := readEdgeQualityRollupWriter(ctx, s.db, true)
+	_, err := readEdgeQualityRollupWriter(ctx, s.db, s.checkpointKey, true)
 	return err
 }
 
-func (s *Store) ReadEdgeQualityRollupWorkerProgress(ctx context.Context) (EdgeQualityRollupWorkerProgress, error) {
-	if s == nil || s.db == nil {
-		return EdgeQualityRollupWorkerProgress{}, ErrInvalidInput
-	}
+func (s Repository) ReadEdgeQualityRollupWorkerProgress(ctx context.Context) (EdgeQualityRollupWorkerProgress, error) {
 	// One read snapshot covers ownership and completed windows. The worker's
 	// restricted login reads only its owner projection and watermark table.
 	rows, err := s.db.QueryContext(ctx, `
@@ -139,24 +111,23 @@ func parseEdgeQualityRollupWriter(raw string) (EdgeQualityRollupWriter, error) {
 // connection. A handoff must take this same transaction lock.
 func (b *EdgeQualityRollupBuildSession) AcquireWriter(writer EdgeQualityRollupWriter) (bool, error) {
 	if b == nil || b.closed || b.writeTx == nil {
-		return false, ErrInvalidInput
+		return false, errors.New("edge quality rollup build session is closed")
 	}
-	return acquireEdgeQualityRollupWriter(b.ctx, b.writeTx, writer, false)
+	acquired, err := acquireEdgeQualityRollupWriter(b.ctx, b.writeTx, b.checkpointKey, writer, false)
+	b.writerAcquired = acquired && err == nil
+	return acquired, err
 }
 
 // TransferEdgeQualityRollupsToWorker performs the one-way writer handoff.
 // Callers must first verify the deployed API rollback floor and an independent
 // ready worker. Restarting a process never transfers ownership.
-func (s *Store) TransferEdgeQualityRollupsToWorker(ctx context.Context) (bool, error) {
-	if s == nil || s.db == nil {
-		return false, ErrInvalidInput
-	}
+func (s Repository) TransferEdgeQualityRollupsToWorker(ctx context.Context) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback()
-	ok, err := acquireEdgeQualityRollupWriter(ctx, tx, EdgeQualityRollupWorkerWriter, true)
+	ok, err := acquireEdgeQualityRollupWriter(ctx, tx, s.checkpointKey, EdgeQualityRollupWorkerWriter, true)
 	if err != nil || !ok {
 		return false, err
 	}
@@ -166,7 +137,7 @@ func (s *Store) TransferEdgeQualityRollupsToWorker(ctx context.Context) (bool, e
 	return true, nil
 }
 
-func acquireEdgeQualityRollupWriter(ctx context.Context, tx *sql.Tx, writer EdgeQualityRollupWriter, handoff bool) (bool, error) {
+func acquireEdgeQualityRollupWriter(ctx context.Context, tx *sql.Tx, checkpointKey string, writer EdgeQualityRollupWriter, handoff bool) (bool, error) {
 	if _, err := parseEdgeQualityRollupWriter(string(writer)); err != nil {
 		return false, err
 	}
@@ -174,7 +145,7 @@ func acquireEdgeQualityRollupWriter(ctx context.Context, tx *sql.Tx, writer Edge
 	if err := tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))`, EdgeQualityRollupWriterLock).Scan(&locked); err != nil || !locked {
 		return false, err
 	}
-	owner, err := readEdgeQualityRollupWriter(ctx, tx, writer == EdgeQualityRollupWorkerWriter && !handoff)
+	owner, err := readEdgeQualityRollupWriter(ctx, tx, checkpointKey, writer == EdgeQualityRollupWorkerWriter && !handoff)
 	if err != nil {
 		return false, err
 	}
@@ -185,7 +156,7 @@ func acquireEdgeQualityRollupWriter(ctx context.Context, tx *sql.Tx, writer Edge
 		return false, nil
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO fugue_meta (key, value) VALUES ($1, $2)
-ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`, observationCheckpointKey(EdgeQualityRollupWriterCheckpoint), string(writer))
+ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`, checkpointKey, string(writer))
 	return err == nil, err
 }
 
@@ -193,12 +164,12 @@ type edgeQualityRollupOwnerReader interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-func readEdgeQualityRollupWriter(ctx context.Context, reader edgeQualityRollupOwnerReader, useProjection bool) (EdgeQualityRollupWriter, error) {
+func readEdgeQualityRollupWriter(ctx context.Context, reader edgeQualityRollupOwnerReader, checkpointKey string, useProjection bool) (EdgeQualityRollupWriter, error) {
 	var row *sql.Row
 	if useProjection {
 		row = reader.QueryRowContext(ctx, `SELECT owner FROM fugue_edge_quality_rollup_owner`)
 	} else {
-		row = reader.QueryRowContext(ctx, `SELECT value FROM fugue_meta WHERE key = $1`, observationCheckpointKey(EdgeQualityRollupWriterCheckpoint))
+		row = reader.QueryRowContext(ctx, `SELECT value FROM fugue_meta WHERE key = $1`, checkpointKey)
 	}
 	var value string
 	if err := row.Scan(&value); err != nil && !errors.Is(err, sql.ErrNoRows) {
