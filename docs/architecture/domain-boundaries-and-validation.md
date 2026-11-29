@@ -412,6 +412,14 @@ passed the uncached oracle across 178 test packages. The hosted runs retain
 the individual timings for [artifact content](https://github.com/yym68686/fugue/actions/runs/46306384471)
 and [Store assembly](https://github.com/yym68686/fugue/actions/runs/46306388367).
 
+The [next artifact-content fixture](https://github.com/yym68686/fugue/actions/runs/46315679724)
+changed the conditional read in the extracted package at `de325452a`.
+The native, Linux amd64 and Linux arm64 plans agreed, selected every legacy
+test scope, and the uncached oracle passed across 184 packages. Candidate P95
+was 55.022s, with three of 20 samples reaching the execution deadline in
+affected tests. The legacy P95 was 23.038s with all samples passing. This
+sample set does not meet the incremental promotion criteria.
+
 ## Production isolation decision
 
 Observation Worker deployment checks the exact worker registration, database

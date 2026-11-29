@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
-	"fugue/internal/store"
+	storecontract "fugue/internal/store/contract"
 	"fugue/internal/tlsissuance"
 
 	"github.com/jackc/pgx/v5"
@@ -43,8 +43,8 @@ func OpenPostgresWorker(ctx context.Context, dsn string) (*PostgresWorker, error
 
 func (w *PostgresWorker) Close() error { return w.db.Close() }
 
-func (w *PostgresWorker) ReadTLSIssuanceWriter(ctx context.Context) (store.TLSIssuanceWriter, error) {
-	var owner store.TLSIssuanceWriter
+func (w *PostgresWorker) ReadTLSIssuanceWriter(ctx context.Context) (tlsissuance.Writer, error) {
+	var owner tlsissuance.Writer
 	err := w.db.QueryRowContext(ctx, `
 SELECT fugue_tls_issuer.writer_v1()
 WHERE session_user = 'fugue_tls_issuer_worker' AND current_user = session_user
@@ -64,7 +64,7 @@ WHERE session_user = 'fugue_tls_issuer_worker' AND current_user = session_user
       'proof_v1(text,bigint,text,text,text,text,text,text,text,timestamptz,timestamptz)'
     ]) AS capability(signature)
     WHERE NOT COALESCE(has_function_privilege(to_regprocedure('fugue_tls_issuer.' || capability.signature), 'EXECUTE'), false))`).Scan(&owner)
-	if err != nil || owner != store.TLSIssuanceAPIWriter && owner != store.TLSIssuanceWorkerWriter {
+	if err != nil || owner != tlsissuance.APIWriter && owner != tlsissuance.WorkerWriter {
 		return "", errors.New("TLS issuer PostgreSQL ownership or grants unavailable")
 	}
 	return owner, nil
@@ -86,8 +86,8 @@ func (w *PostgresWorker) ReadTLSIssuanceState(ctx context.Context, _ string, dir
 	return decodeState(readState(ctx, w.db, directory, host, false))
 }
 
-func (w *PostgresWorker) UpdateTLSIssuanceStateForWriter(ctx context.Context, writer store.TLSIssuanceWriter, _ string, directory, host string, update func(*tlsissuance.State) error) error {
-	if writer != store.TLSIssuanceWorkerWriter {
+func (w *PostgresWorker) UpdateTLSIssuanceStateForWriter(ctx context.Context, writer tlsissuance.Writer, _ string, directory, host string, update func(*tlsissuance.State) error) error {
+	if writer != tlsissuance.WorkerWriter {
 		return tlsissuance.ErrDeferred
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -163,9 +163,9 @@ func (w *PostgresWorker) ReadTLSIssuanceProject(ctx context.Context, d tlsissuan
 	return project, err
 }
 
-func (w *PostgresWorker) PublishIssuedAppDomainCertificate(ctx context.Context, cert model.EdgeTLSCertificate, project, expected string, e store.TLSIssuanceEffect) (model.EdgeTLSCertificate, error) {
-	if e.Writer != store.TLSIssuanceWorkerWriter || cert.Hostname != e.Domain.Hostname || cert.AppID != e.Domain.AppID || cert.TenantID != e.Domain.TenantID || project == "" || cert.NotAfter == nil {
-		return model.EdgeTLSCertificate{}, store.ErrInvalidInput
+func (w *PostgresWorker) PublishIssuedAppDomainCertificate(ctx context.Context, cert model.EdgeTLSCertificate, project, expected string, e tlsissuance.Effect) (model.EdgeTLSCertificate, error) {
+	if e.Writer != tlsissuance.WorkerWriter || cert.Hostname != e.Domain.Hostname || cert.AppID != e.Domain.AppID || cert.TenantID != e.Domain.TenantID || project == "" || cert.NotAfter == nil {
+		return model.EdgeTLSCertificate{}, storecontract.ErrInvalidInput
 	}
 	var saved bool
 	err := w.db.QueryRowContext(ctx, `SELECT fugue_tls_issuer.publish_v1($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
@@ -173,26 +173,26 @@ func (w *PostgresWorker) PublishIssuedAppDomainCertificate(ctx context.Context, 
 		e.Domain.TenantID, e.Domain.Mode, e.Domain.DNSZone, e.Attempt, project, strings.TrimSpace(expected),
 		strings.TrimSpace(cert.CertificatePEM), strings.TrimSpace(cert.PrivateKeyPEM), strings.ToLower(strings.TrimSpace(cert.CertificateSHA256)), cert.NotAfter).Scan(&saved)
 	if err == nil && !saved {
-		err = store.ErrConflict
+		err = storecontract.ErrConflict
 	}
 	return cert, err
 }
 
-func (w *PostgresWorker) PresentIssuerDNSChallenge(ctx context.Context, challenge model.DNSACMEChallenge, e store.TLSIssuanceEffect) (model.DNSACMEChallenge, error) {
+func (w *PostgresWorker) PresentIssuerDNSChallenge(ctx context.Context, challenge model.DNSACMEChallenge, e tlsissuance.Effect) (model.DNSACMEChallenge, error) {
 	return w.changeProof(ctx, challenge, e, nil)
 }
 
-func (w *PostgresWorker) RemoveIssuerDNSChallenge(ctx context.Context, challenge model.DNSACMEChallenge, e store.TLSIssuanceEffect) (model.DNSACMEChallenge, error) {
+func (w *PostgresWorker) RemoveIssuerDNSChallenge(ctx context.Context, challenge model.DNSACMEChallenge, e tlsissuance.Effect) (model.DNSACMEChallenge, error) {
 	if challenge.UpdatedAt.IsZero() {
-		return model.DNSACMEChallenge{}, store.ErrInvalidInput
+		return model.DNSACMEChallenge{}, storecontract.ErrInvalidInput
 	}
 	return w.changeProof(ctx, challenge, e, &challenge.UpdatedAt)
 }
 
-func (w *PostgresWorker) changeProof(ctx context.Context, challenge model.DNSACMEChallenge, e store.TLSIssuanceEffect, previous *time.Time) (model.DNSACMEChallenge, error) {
-	if e.Writer != store.TLSIssuanceWorkerWriter || e.Domain.Mode != "dns-01" || challenge.Zone != e.Domain.DNSZone ||
+func (w *PostgresWorker) changeProof(ctx context.Context, challenge model.DNSACMEChallenge, e tlsissuance.Effect, previous *time.Time) (model.DNSACMEChallenge, error) {
+	if e.Writer != tlsissuance.WorkerWriter || e.Domain.Mode != "dns-01" || challenge.Zone != e.Domain.DNSZone ||
 		challenge.Name != "_acme-challenge."+e.Domain.Hostname || challenge.Owner != e.Policy.IssuerID || challenge.CreatedBy != "tls-issuer" || challenge.TTL != 30 {
-		return model.DNSACMEChallenge{}, store.ErrInvalidInput
+		return model.DNSACMEChallenge{}, storecontract.ErrInvalidInput
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()

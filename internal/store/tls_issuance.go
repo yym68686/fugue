@@ -15,13 +15,14 @@ import (
 
 const tlsIssuancePolicyKey = "tls-issuance/v1/policy"
 
-type TLSIssuanceWriter string
+type TLSIssuanceWriter = tlsissuance.Writer
+type TLSIssuanceEffect = tlsissuance.Effect
 
 const (
-	TLSIssuanceAPIWriter    TLSIssuanceWriter = "api"
-	TLSIssuanceWorkerWriter TLSIssuanceWriter = "worker"
-	tlsIssuanceWriterKey                      = "tls-issuance/v1/writer"
-	tlsIssuanceStatePrefix                    = "tls-issuance/v1/state/"
+	TLSIssuanceAPIWriter    = tlsissuance.APIWriter
+	TLSIssuanceWorkerWriter = tlsissuance.WorkerWriter
+	tlsIssuanceWriterKey    = "tls-issuance/v1/writer"
+	tlsIssuanceStatePrefix  = "tls-issuance/v1/state/"
 )
 
 func (s *Store) ReadTLSIssuancePolicy(ctx context.Context) (tlsissuance.Policy, error) {
@@ -174,15 +175,7 @@ func admitTLSIssuanceWriter(ctx context.Context, tx *sql.Tx, writer TLSIssuanceW
 	return nil
 }
 
-// TLSIssuanceEffect identifies the lease that authorizes proof or certificate publication.
-type TLSIssuanceEffect struct {
-	Writer  TLSIssuanceWriter
-	Attempt string
-	Policy  tlsissuance.Policy
-	Domain  tlsissuance.DomainPolicy
-}
-
-func (e *TLSIssuanceEffect) admit(ctx context.Context, tx *sql.Tx) error {
+func admitTLSIssuanceEffect(ctx context.Context, tx *sql.Tx, e *TLSIssuanceEffect) error {
 	if e == nil {
 		return nil
 	}

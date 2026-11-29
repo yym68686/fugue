@@ -185,13 +185,8 @@ type Server struct {
 	offlineEdgeRecoveryProbe               agentEdgeProbeFunc
 	offlineCapacityCode                    func(context.Context, model.EdgeNode) (platformproducer.CapacityCodeIdentity, error)
 	offlineCapacityMeasure                 func(context.Context, model.EdgeClientProbePlan) (model.EdgeClientProbeReport, error)
-	// Nil by default. No HTTP, environment or startup path installs this gate.
-	// Enrollment/enablement requires the separate approved rollout protocol.
-	producerCaptureAdmission   func(context.Context, string, model.PlatformPublicationPrecondition) (func(context.Context) error, bool, error)
-	producerCaptureMu          sync.Mutex
-	producerCaptureStarted     bool
-	producerCaptureParticipant *platformProducerCaptureParticipant
-	producerCaptureRuntime     *producerobservation.Runtime
+	producerCapture                        producerobservation.Capture
+	testProducerCaptureAdmission           producerobservation.Admission
 }
 
 func NewServer(store *store.Store, authn *auth.Authenticator, logger *log.Logger, cfg ServerConfig) *Server {
@@ -225,7 +220,6 @@ func NewServer(store *store.Store, authn *auth.Authenticator, logger *log.Logger
 		auth:                            authn,
 		log:                             logger,
 		metricsStartedAt:                time.Now().UTC(),
-		producerCaptureRuntime:          producerobservation.New(),
 		backupInventory:                 backupInventory,
 		controlPlaneDatabaseURL:         strings.TrimSpace(cfg.DatabaseURL),
 		objectStorageUsageTimeout:       normalizeObjectStorageUsageTimeout(cfg.ObjectStorageUsageTimeout),
@@ -341,6 +335,7 @@ func NewServer(store *store.Store, authn *auth.Authenticator, logger *log.Logger
 	}
 	server.reservedAppHosts = reservedAppHosts(server.apiPublicDomain, server.registryPushBase, server.registryPullBase)
 	server.ready.Store(true)
+	server.producerCapture.Runtime()
 	return server
 }
 
