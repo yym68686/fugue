@@ -218,12 +218,27 @@ def external_policy_provenance(policies):
     return sorted(managers)
 
 
+def external_policy_parity(evidence, legacy_count):
+    if legacy_count < 1 or len(evidence["api"]) != legacy_count:
+        return "unverified"
+    probes = [evidence["worker"], *evidence["api"]]
+    if any(item.get("service") != "bound" for item in probes):
+        return "unverified"
+    results = {(item.get("dnsProbe"), item.get("clusterIPProbe")) for item in probes}
+    if results == {("accepting", "accepting")}:
+        return "reachable"
+    if results == {("no_response", "no_response")}:
+        return "unreachable"
+    return "unverified"
+
+
 def check_target_network(provision, primary, pod, *, observe_only=False, legacy_pods=()):
     targets = active_database_targets(provision, primary)
     counts = dict.fromkeys(("admitted", "externalIngress", "platformPolicyMissing", "platformPolicyStale",
                            "policyIdentityConflict", "clusterIdentityMismatch", "clusterUnavailable"), 0)
     probe = None
-    external_probe = None
+    external_probes = []
+    external_parity = dict.fromkeys(("reachable", "unreachable", "unverified"), 0)
     for target in targets:
         namespace, cluster = (target[key] for key in ("namespace", "cluster"))
         workloads = json.loads(provision.kube("get", "--raw",
@@ -254,21 +269,28 @@ def check_target_network(provision, primary, pod, *, observe_only=False, legacy_
         if not any(policy_allows_worker(policy, cluster, provision.config["namespace"]) for policy in candidates):
             reason = "externalIngress" if external else "platformPolicyStale" if platform else "platformPolicyMissing"
             counts[reason] += 1
-            if external and observe_only and legacy_pods and external_probe is None:
+            if reason == "externalIngress" and legacy_pods:
                 external_probe = {"policyWriters": external_policy_provenance(external),
                                   "policyCount": len(external),
                                   "worker": probe_target(provision, pod, target),
                                   "api": [probe_target(provision, name, target, "api") for name, _ in legacy_pods]}
+                parity = external_policy_parity(external_probe, len(legacy_pods))
+                external_parity[parity] += 1
+                external_probes.append({**external_probe, "parity": parity})
             continue
         counts["admitted"] += 1
         if probe is None:
             probe = probe_target(provision, pod, target)
-    reached = probe is not None and probe.get("dnsProbe") == "accepting"
+    reached = probe is not None and probe.get("dnsProbe") == probe.get("clusterIPProbe") == "accepting"
     report = {"managedPostgresPolicies": counts["admitted"], "workerReachabilityProbes": int(reached),
               "networkProbe": probe, "networkPolicyCounts": counts}
-    if external_probe is not None:
-        report["externalPolicyProbe"] = external_probe
-    blocked = len(targets) - counts["admitted"] - counts["clusterUnavailable"]
+    if external_probes:
+        report["externalPolicyProbes"] = external_probes
+        report["externalPolicyParity"] = external_parity
+    # Preserve operator-managed policies. Admit only when every legacy API
+    # replica and the worker agree at both entry points for each such target.
+    blocked = (len(targets) - counts["admitted"] - counts["clusterUnavailable"]
+               - external_parity["reachable"] - external_parity["unreachable"])
     if not observe_only and (blocked or not reached):
         raise ProvisionError(f"managed PostgreSQL reachability check failed: {json.dumps(report, sort_keys=True)}")
     return report
@@ -337,7 +359,7 @@ def apply(provision, worker, floor, worker_rollback, controller_network_floor, *
         poll = queue_poll_time(read_worker_metrics(provision, pod))
         if poll is None or not -3 <= time.time() - poll <= 20:
             raise ProvisionError("the standby worker is not polling its queue")
-        check_target_network(provision, primary, pod)
+        check_target_network(provision, primary, pod, legacy_pods=standby["runtimes"]["api"]["live"]["pods"])
         uid, _ = provision.credential(provision.get("secret", provision.config["secret"]))
         if (provision.find_primary() != primary
                 or verify_workload(provision, worker, verify_template=verify_template)[2] != standby["standby"]["pods"]
@@ -357,7 +379,10 @@ def apply(provision, worker, floor, worker_rollback, controller_network_floor, *
     check_runtime_boundaries(runtimes, observe_registry_gc(provision))
     check_controller_network_rollback(runtimes, controller_network_floor)
     verified = wait_for_active_poll(provision, worker, primary, active)
-    return {**verified, **check_target_network(provision, primary, verified["workerPod"])}
+    network = check_target_network(provision, primary, verified["workerPod"], legacy_pods=runtimes["api"]["live"]["pods"])
+    if observe_runtimes(provision, floor) != runtimes:
+        raise ProvisionError("a verified runtime changed during the active import network comparison")
+    return {**verified, **network}
 
 
 def main():

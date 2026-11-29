@@ -5020,8 +5020,9 @@ jobs:
           ! git diff --quiet "$BASE_SHA" HEAD -- "$declaration"
           git fetch origin main
           git diff --exit-code HEAD origin/main -- "$dir" deploy/releases/{api,controller,ssh-control,schema} internal/{appdbimport,appmanageddb,dbimportworker} internal/controller/postgres_ingress.go internal/store/{postgres.go,app_database_import_indexes.go,app_database_import_execution.go,app_database_pg.go} cmd/fugue-database-import-worker scripts/{apply_database_import_handoff,observe_database_import_handoff,verify_database_import_standby,verify_observation_rollback_floor,verify_observation_writer_handoff,provision_database_import_worker,provision_observation_worker_database}.py .github/workflows/ci.yml
-          jq -er 'select(keys == ["controllerNetworkFloor", "schema", "schemaReplayFloor", "workerReleaseRun", "workerRevision", "workerRollback"]
+          jq -er 'select(keys == ["controllerNetworkFloor", "networkVerification", "schema", "schemaReplayFloor", "workerReleaseRun", "workerRevision", "workerRollback"]
             and .schema == "fugue.database-import-writer-handoff/v1"
+            and .networkVerification == "compare-external-ingress-v1"
             and (.workerReleaseRun | test("^[1-9][0-9]{0,15}$"))
             and ([.workerRevision, .workerRollback, .schemaReplayFloor, .controllerNetworkFloor] | all(test("^[a-f0-9]{40}$")))) |
             "worker_run=\(.workerReleaseRun)", "worker_revision=\(.workerRevision)", "worker_rollback=\(.workerRollback)", "schema_replay_floor=\(.schemaReplayFloor)", "controller_network_floor=\(.controllerNetworkFloor)"' \

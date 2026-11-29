@@ -1,5 +1,6 @@
 {
   "schema": "fugue.database-import-writer-handoff/v1",
+  "networkVerification": "compare-external-ingress-v1",
   "schemaReplayFloor": "c15a169227a0f977bca90cf0171e4148ce69e6e3",
   "controllerNetworkFloor": "b38f4948dfbe5b8209b40b926e69828463033a5c",
   "workerReleaseRun": "46262926144",
