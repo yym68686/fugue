@@ -4,11 +4,12 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/api/internal/capturereceipts"
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
 )
 
-const trafficFailureLimit = 12
+const trafficFailureLimit = capturereceipts.TrafficLimit
 const trafficAssessmentLimit = 8
 
 // Local-only receipts preserve the assessment used by a failed read, not a
@@ -99,18 +100,9 @@ func trafficDiagnosticReason(value string) string {
 }
 
 func (s *Server) retainTrafficDiagnosticFailure(receipt trafficDiagnosticFailure) uint64 {
-	s.captures.mu.Lock()
-	defer s.captures.mu.Unlock()
-	s.captures.trafficFailureTotal++
-	receipt.Sequence = s.captures.trafficFailureTotal
-	receipt.ObservedAt = time.Now().UTC()
-	if len(s.captures.trafficFailures) == trafficFailureLimit {
-		copy(s.captures.trafficFailures, s.captures.trafficFailures[1:])
-		s.captures.trafficFailures = s.captures.trafficFailures[:trafficFailureLimit-1]
-		s.captures.trafficFailureEvicted++
-	}
-	s.captures.trafficFailures = append(s.captures.trafficFailures, receipt)
-	return receipt.Sequence
+	return s.captures.RecordTrafficFailure(receipt, func(row *trafficDiagnosticFailure, sequence uint64, observedAt time.Time) {
+		row.Sequence, row.ObservedAt = sequence, observedAt
+	})
 }
 
 func trafficConvergenceObservation(set model.PlatformExpectedConsumerSet, binding *platformcontrol.ConsumerReleaseBinding, status model.PlatformConsumerConvergenceStatus) trafficDiagnosticFailure {

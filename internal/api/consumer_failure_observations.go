@@ -8,13 +8,14 @@ import (
 	"net/http"
 	"time"
 
+	"fugue/internal/api/internal/capturereceipts"
 	"fugue/internal/model"
 	"fugue/internal/platformconsumer"
 	"fugue/internal/runtimeobservation"
 	"fugue/internal/store"
 )
 
-const consumerFailureLimit = 24
+const consumerFailureLimit = capturereceipts.ConsumerLimit
 
 type consumerFailureCorrelationKey struct{}
 
@@ -90,14 +91,7 @@ func (s *Server) retainConsumerRequestFailure(ctx context.Context, start time.Ti
 			receipt.SQLState = "other"
 		}
 	}
-	s.captures.mu.Lock()
-	defer s.captures.mu.Unlock()
-	s.captures.consumerFailureTotal++
-	receipt.Sequence = s.captures.consumerFailureTotal
-	if len(s.captures.consumerFailures) == consumerFailureLimit {
-		copy(s.captures.consumerFailures, s.captures.consumerFailures[1:])
-		s.captures.consumerFailures = s.captures.consumerFailures[:consumerFailureLimit-1]
-		s.captures.consumerFailureEvicted++
-	}
-	s.captures.consumerFailures = append(s.captures.consumerFailures, receipt)
+	s.captures.RecordConsumerFailure(receipt, func(row *consumerRequestFailure, sequence uint64) {
+		row.Sequence = sequence
+	})
 }
