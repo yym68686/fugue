@@ -407,10 +407,12 @@ class SelectionTest(unittest.TestCase):
             patch.object(prepush, "git_output", return_value=b"base\n"),
             patch.object(prepush, "run", return_value=(0, env)),
             patch.object(shadow, "snapshot", side_effect=["original", "changed"]),
-            patch.object(shadow, "report", return_value=unchanged_plan),
+            patch.object(shadow, "changed_sources", return_value={}) as sources,
+            patch.object(shadow, "report_from_sources", return_value=unchanged_plan),
         ):
             with self.assertRaisesRegex(RuntimeError, "source changed during target comparison"):
                 shadow.compare_targets("base", ["linux/amd64"])
+            sources.assert_called_once_with("base")
 
 
 if __name__ == "__main__":
