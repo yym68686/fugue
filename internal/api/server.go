@@ -26,8 +26,8 @@ import (
 	"fugue/internal/appimages"
 	appmailcontract "fugue/internal/appmail/contract"
 	"fugue/internal/auth"
+	"fugue/internal/backupinventory"
 	"fugue/internal/backupusage"
-	"fugue/internal/backupusage/inventoryscan"
 	"fugue/internal/bundleauth"
 	clientprobe "fugue/internal/clientmeasurement/planning"
 	"fugue/internal/failover"
@@ -68,7 +68,6 @@ type Server struct {
 	log                                    *log.Logger
 	metricsStartedAt                       time.Time
 	metricsSnapshot                        observability.MetricSnapshot
-	backupInventory                        *inventoryscan.Service
 	controlPlaneDatabaseURL                string
 	objectStorageUsageTimeout              time.Duration
 	controlPlaneNamespace                  string
@@ -213,7 +212,7 @@ func NewServer(store *store.Store, authn *auth.Authenticator, logger *log.Logger
 	if imageStoreMinReplicas <= 0 {
 		imageStoreMinReplicas = imageStoreMinimumReplicasFromEnv()
 	}
-	backupInventory := newBackupInventory(store, cfg.BackupInventory)
+	backupInventory := backupinventory.NewReader(store, cfg.BackupInventory)
 	server := &Server{
 		workerFrontBindings:             cfg.WorkerFrontBindings,
 		hostedDeclarationRestore:        cfg.HostedDeclarationRestore,
@@ -223,7 +222,6 @@ func NewServer(store *store.Store, authn *auth.Authenticator, logger *log.Logger
 		auth:                            authn,
 		log:                             logger,
 		metricsStartedAt:                time.Now().UTC(),
-		backupInventory:                 backupInventory,
 		controlPlaneDatabaseURL:         strings.TrimSpace(cfg.DatabaseURL),
 		objectStorageUsageTimeout:       normalizeObjectStorageUsageTimeout(cfg.ObjectStorageUsageTimeout),
 		controlPlaneNamespace:           strings.TrimSpace(cfg.ControlPlaneNamespace),

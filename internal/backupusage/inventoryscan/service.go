@@ -118,12 +118,16 @@ type Pages struct {
 	Listed   bool // This update advances an object listing rather than recording a retry.
 }
 
-// Store commits paged or legacy checkpoints, never both.
-type Store interface {
+type CheckpointReader interface {
 	Backends() ([]model.BackupBackend, error)
 	BackendForInventory(id string) (model.BackupBackend, error)
-	Artifacts() ([]model.BackupArtifact, error)
 	ReadPages(context.Context, [sha256.Size]byte) (Pages, []byte, error)
+}
+
+// Store commits paged or legacy checkpoints, never both.
+type Store interface {
+	CheckpointReader
+	Artifacts() ([]model.BackupArtifact, error)
 	UpdatePages(context.Context, [sha256.Size]byte, func(Pages, []byte) (Pages, error), func([]byte) ([]byte, error)) (bool, error)
 }
 type Page struct {
@@ -136,20 +140,29 @@ type ObjectReader struct {
 	ListPage  func(context.Context, string) (Page, error)
 }
 
-type Service struct {
-	store Store
-	open  func(model.BackupBackend) (ObjectReader, error)
+type Reader struct {
+	store CheckpointReader
 	cfg   Config
-	grace time.Duration
+}
+
+func NewReader(db CheckpointReader, cfg Config) *Reader {
+	return &Reader{store: db, cfg: cfg.withDefaults()}
+}
+
+type Service struct {
+	*Reader
+	writer Store
+	open   func(model.BackupBackend) (ObjectReader, error)
+	grace  time.Duration
 }
 
 func New(db Store, open func(model.BackupBackend) (ObjectReader, error), cfg Config, grace time.Duration) *Service {
-	return &Service{store: db, open: open, cfg: cfg.withDefaults(), grace: grace}
+	return &Service{Reader: NewReader(db, cfg), writer: db, open: open, grace: grace}
 }
 
-func (s *Service) RefreshInterval() time.Duration { return s.cfg.RefreshInterval }
+func (s *Reader) RefreshInterval() time.Duration { return s.cfg.RefreshInterval }
 
-func (s *Service) groups() (map[string]*namespaceGroup, error) {
+func (s *Reader) groups() (map[string]*namespaceGroup, error) {
 	backends, err := s.store.Backends()
 	if err != nil {
 		return nil, err
@@ -266,7 +279,7 @@ func (s *Service) advance(parent context.Context, g *namespaceGroup) (time.Time,
 				}
 			}
 			cp.Current.NamespaceOwner = owner
-			artifacts, err := s.store.Artifacts()
+			artifacts, err := s.writer.Artifacts()
 			if err != nil {
 				return false, err
 			}
@@ -405,7 +418,7 @@ func (s *Service) advance(parent context.Context, g *namespaceGroup) (time.Time,
 		}
 		return json.Marshal(cp)
 	}
-	_, err := s.store.UpdatePages(ctx, g.key, func(pages Pages, raw []byte) (Pages, error) {
+	_, err := s.writer.UpdatePages(ctx, g.key, func(pages Pages, raw []byte) (Pages, error) {
 		cp, err := decodePages(pages, raw)
 		if err != nil {
 			return Pages{}, err
@@ -423,7 +436,7 @@ func (s *Service) advance(parent context.Context, g *namespaceGroup) (time.Time,
 
 // Read returns a detached reconciliation view. It never opens object storage
 // or mutates the checkpoint, including when a scan is incomplete.
-func (s *Service) Read(ctx context.Context, namespaceKey string) (backupusage.Inventory, error) {
+func (s *Reader) Read(ctx context.Context, namespaceKey string) (backupusage.Inventory, error) {
 	groups, err := s.groups()
 	if err != nil {
 		return backupusage.Inventory{}, err

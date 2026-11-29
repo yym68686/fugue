@@ -9,8 +9,15 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/backupinventory"
+	"fugue/internal/backupusage/inventoryscan"
 	"fugue/internal/model"
+	"fugue/internal/store"
 )
+
+func newBackupInventoryTestWriter(db *store.Store, cfg BackupInventoryConfig) *inventoryscan.Service {
+	return backupinventory.New(db, cfg, backupFailedRunGCGrace)
+}
 
 func TestBackupInventoryResumesAcrossReplicasAndPreservesComplete(t *testing.T) {
 	fake := newBackupUsageS3(t)
@@ -30,7 +37,7 @@ func TestBackupInventoryResumesAcrossReplicasAndPreservesComplete(t *testing.T) 
 			fmt.Fprint(w, `<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>backup-root/apps/tenant_b/p/a/old</Key><Size>20</Size></Contents></ListBucketResult>`)
 		}
 	})
-	if err := a.backupInventory.Advance(t.Context()); err != nil {
+	if err := newBackupInventoryTestWriter(state, BackupInventoryConfig{}).Advance(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	usage, err := a.loadBackupUsage(t.Context(), "", true)
@@ -40,9 +47,10 @@ func TestBackupInventoryResumesAcrossReplicasAndPreservesComplete(t *testing.T) 
 	if usage.PhysicalBytes != nil || !usage.Reconciliation.Refreshing {
 		t.Fatalf("partial scan became complete: %+v", usage)
 	}
-	b := &Server{store: state, backupInventory: newBackupInventory(state, BackupInventoryConfig{RefreshInterval: time.Nanosecond})}
-	b.backupUsage = newBackupUsageService(b.store, b.backupInventory, 0)
-	if err = b.backupInventory.Advance(t.Context()); err != nil {
+	cfg := BackupInventoryConfig{RefreshInterval: time.Nanosecond}
+	b := &Server{store: state, backupUsage: newBackupUsageService(state, backupinventory.NewReader(state, cfg), 0)}
+	writer := newBackupInventoryTestWriter(state, cfg)
+	if err = writer.Advance(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	usage, err = b.loadBackupUsage(t.Context(), "tenant_a", false)
@@ -54,7 +62,7 @@ func TestBackupInventoryResumesAcrossReplicasAndPreservesComplete(t *testing.T) 
 	}
 	before := *usage.Reconciliation.LastSuccessAt
 	fail = true
-	if err = b.backupInventory.Advance(t.Context()); err != nil {
+	if err = writer.Advance(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	usage, err = b.loadBackupUsage(t.Context(), "tenant_a", false)
@@ -92,7 +100,7 @@ func TestInventorySeparatesDeclaredRepositoryBlocksFromArtifactObjects(t *testin
 	fake.put("backup-root/"+artifact.ManifestObjectKey, 123, old)
 	fake.put("backup-root/shared-repository/blocks/chunk", 456, old)
 	fake.put("backup-root/shared-repository-old/not-owned", 7, old)
-	if err := s.backupInventory.Advance(t.Context()); err != nil {
+	if err := newBackupInventoryTestWriter(state, BackupInventoryConfig{}).Advance(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	usage, err := s.loadBackupUsage(t.Context(), "", true)

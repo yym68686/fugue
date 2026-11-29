@@ -41,7 +41,11 @@ func (b BackupInventoryCheckpoints) OwnsExecution(ctx context.Context) (bool, er
 }
 
 func (b BackupInventoryCheckpoints) Read(ctx context.Context, namespace [sha256.Size]byte) (ObservationPages, []byte, error) {
-	return b.store.readObservationPages(ctx, backupInventoryKey(namespace))
+	return b.store.ReadBackupInventoryCheckpoint(ctx, namespace)
+}
+
+func (s *Store) ReadBackupInventoryCheckpoint(ctx context.Context, namespace [sha256.Size]byte) (ObservationPages, []byte, error) {
+	return s.readObservationPages(ctx, backupInventoryKey(namespace))
 }
 
 func (b BackupInventoryCheckpoints) Update(ctx context.Context, namespace [sha256.Size]byte, pages ObservationPageUpdate, legacy func([]byte) ([]byte, error)) (bool, error) {

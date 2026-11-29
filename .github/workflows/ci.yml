@@ -5998,6 +5998,38 @@ jobs:
             scripts/{provision_backup_inventory,prepare_backup_inventory_credentials,provision_observation_worker_database}.py
           python3 -B -m scripts.provision_backup_inventory deploy/releases/backup-inventory-worker/database.json --prepare-key
           echo 'selected=true' >> "$GITHUB_OUTPUT"
+      - name: Bind backup inventory API cleanup to the verified worker recovery
+        id: backup_inventory_cleanup
+        run: |
+          set -euo pipefail
+          entrypoint=cmd/fugue-api/main.go
+          marker='go server.StartBackgroundBackupInventory(ctx)'
+          if [[ $(< "$entrypoint") == *"$marker"* ]]; then exit 0; fi
+          previous=$(jq -er '.expectedPreviousConfigSha | strings | select(test("^[a-f0-9]{40}$"))' deploy/releases/api/intent.json)
+          source=$(git show "$previous:$entrypoint")
+          if [[ "$source" != *"$marker"* ]]; then exit 0; fi
+          declaration=deploy/releases/backup-inventory-worker/api-rollout-observation.json
+          test -f "$declaration" && test ! -L "$declaration"
+          run=$(jq -er 'select(keys == ["recoveryRun", "schema"] and .schema == "fugue.backup-inventory-api-rollout/v1") |
+            .recoveryRun | strings | select(test("^[1-9][0-9]{5,19}$"))' "$declaration")
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo 'selected=true' >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: steps.backup_inventory_cleanup.outputs.selected == 'true'
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.backup_inventory_cleanup.outputs.run }}
+          name: fugue-backup-inventory-worker-rollout-${{ steps.backup_inventory_cleanup.outputs.run }}-1
+          path: ${{ runner.temp }}/backup-inventory-worker-recovery
+      - name: Observe the inventory worker before removing the API background loop
+        if: steps.backup_inventory_cleanup.outputs.selected == 'true'
+        run: |
+          set -euo pipefail
+          dir=deploy/releases/backup-inventory-worker
+          python3 -B -m unittest scripts.test_verify_backup_inventory_api_rollout
+          python3 -B -m scripts.verify_backup_inventory_api_rollout "$dir/database.json" "$dir/writer-handoff.json" \
+            "$RUNNER_TEMP/backup-inventory-worker-recovery/fugue-backup-inventory-after-worker-rollout.json" deploy/releases/api/intent.json \
+            > "$RUNNER_TEMP/fugue-backup-inventory-before-api-rollout.json"
       - uses: ./.github/actions/deploy-declarative-component
         id: deploy_api_component
         with: {component: api, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
@@ -6074,6 +6106,26 @@ jobs:
         with:
           name: fugue-backup-credential-migration-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fugue-backup-credential-migration.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Verify inventory commits after both API Pods are replaced
+        if: ${{ !cancelled() && steps.backup_inventory_cleanup.outputs.selected == 'true' && steps.deploy_api_component.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          dir=deploy/releases/backup-inventory-worker
+          python3 -B -m scripts.verify_backup_inventory_api_rollout "$dir/database.json" "$dir/writer-handoff.json" \
+            "$RUNNER_TEMP/backup-inventory-worker-recovery/fugue-backup-inventory-after-worker-rollout.json" deploy/releases/api/intent.json \
+            --before "$RUNNER_TEMP/fugue-backup-inventory-before-api-rollout.json" \
+            --api-receipt "$RUNNER_TEMP/fugue-component-artifact/fugue-api-artifact-receipt.json" \
+            > "$RUNNER_TEMP/fugue-backup-inventory-after-api-rollout.json"
+      - name: Retain the backup inventory evidence through API rollout
+        if: ${{ !cancelled() && steps.backup_inventory_cleanup.outputs.selected == 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: fugue-backup-inventory-api-rollout-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/fugue-backup-inventory-before-api-rollout.json
+            ${{ runner.temp }}/fugue-backup-inventory-after-api-rollout.json
           if-no-files-found: error
           retention-days: 30
       - name: Verify the TLS worker advanced after both API Pods were replaced

@@ -79,11 +79,24 @@ def observe_recovery(provision, release, handoff, worker, before=None, wait_seco
                 or any(before["worker"][key] != value for key, value in release["worker"].items())):
             raise ProvisionError("backup inventory worker was not independently replaced")
         baseline_state = before["state"]
-    transfer, first, last, pages = durable_progress(baseline_state)
     if (baseline_state["transferAt"] != handoff["state"]["transferAt"]
             or baseline_state["progress"]["first_page_at"] != handoff["state"]["progress"]["first_page_at"]):
         raise ProvisionError("backup inventory recovery baseline has a different ownership epoch")
 
+    state, committed = observe_worker_page(provision, primary, workload, baseline_state,
+                                           require_new=before is not None, wait_seconds=wait_seconds)
+
+    if (provision.find_primary() != primary
+            or verify_workload(provision, worker, verify_template=verify_template) != workload
+            or checked_rollback(provision, COMPONENT, worker, verify_template=verify_template) != executors["worker"]["rollback"]
+            or check_executors(provision, release, names=("api",))["api"] != executors["api"]):
+        raise ProvisionError("backup inventory workloads or database changed during recovery verification")
+    return {"database": primary, "executors": executors, "state": state, "worker": worker, "api": release["api"],
+            "workerReplaced": before is not None, "lastCommit": committed}
+
+
+def observe_worker_page(provision, primary, workload, baseline, *, require_new, wait_seconds=990):
+    transfer, first, last, pages = durable_progress(baseline)
     path = pod_proxy(provision, workload)
     deadline = time.monotonic() + wait_seconds
     while True:
@@ -96,19 +109,11 @@ def observe_recovery(provision, release, handoff, worker, before=None, wait_seco
             committed = active_metrics(provision.kube("get", "--raw", path + "/metrics"), threshold, int(time.time()) + 3)
         except ProvisionError:
             committed = None
-        if committed is not None and (before is None or current_pages > pages and current_last > last):
-            break
+        if committed is not None and (not require_new or current_pages > pages and current_last > last):
+            return state, committed
         if time.monotonic() >= deadline:
             raise ProvisionError("backup inventory worker did not commit a new successful page")
         time.sleep(5)
-
-    if (provision.find_primary() != primary
-            or verify_workload(provision, worker, verify_template=verify_template) != workload
-            or checked_rollback(provision, COMPONENT, worker, verify_template=verify_template) != executors["worker"]["rollback"]
-            or check_executors(provision, release, names=("api",))["api"] != executors["api"]):
-        raise ProvisionError("backup inventory workloads or database changed during recovery verification")
-    return {"database": primary, "executors": executors, "state": state, "worker": worker, "api": release["api"],
-            "workerReplaced": before is not None, "lastCommit": committed}
 
 
 def normalize_executor(saved):

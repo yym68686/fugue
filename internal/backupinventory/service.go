@@ -16,8 +16,12 @@ import (
 )
 
 func New(db *store.Store, cfg inventoryscan.Config, grace time.Duration) *inventoryscan.Service {
-	source := inventoryStore{db: db, checkpoints: db.BackupInventoryCheckpointWriter()}
+	source := inventoryStore{inventoryReader: inventoryReader{db: db}, checkpoints: db.BackupInventoryCheckpointWriter()}
 	return inventoryscan.New(source, openBackupInventory, cfg, grace)
+}
+
+func NewReader(db *store.Store, cfg inventoryscan.Config) *inventoryscan.Reader {
+	return inventoryscan.NewReader(inventoryReader{db: db}, cfg)
 }
 
 func NewWorker(db *WorkerStore, cfg inventoryscan.Config, grace time.Duration) *inventoryscan.Service {
@@ -55,17 +59,26 @@ func VerifyWorkerBackends(ctx context.Context, db *WorkerStore) (int, error) {
 	return len(backends), nil
 }
 
-type inventoryStore struct {
-	db          *store.Store
-	checkpoints store.BackupInventoryCheckpoints
+type inventoryReader struct {
+	db *store.Store
 }
 
-func (s inventoryStore) Backends() ([]model.BackupBackend, error) {
+func (s inventoryReader) Backends() ([]model.BackupBackend, error) {
 	return s.db.ListBackupBackends("", true)
 }
 
-func (s inventoryStore) BackendForInventory(id string) (model.BackupBackend, error) {
+func (s inventoryReader) BackendForInventory(id string) (model.BackupBackend, error) {
 	return s.db.GetBackupBackendForUse(id, "", true)
+}
+
+func (s inventoryReader) ReadPages(ctx context.Context, key [sha256.Size]byte) (inventoryscan.Pages, []byte, error) {
+	pages, raw, err := s.db.ReadBackupInventoryCheckpoint(ctx, key)
+	return inventoryscan.Pages{Metadata: pages.Metadata, Pages: pages.Pages}, raw, err
+}
+
+type inventoryStore struct {
+	inventoryReader
+	checkpoints store.BackupInventoryCheckpoints
 }
 
 func (s inventoryStore) Artifacts() ([]model.BackupArtifact, error) {
@@ -78,11 +91,6 @@ func (s inventoryStore) Artifacts() ([]model.BackupArtifact, error) {
 		artifacts[i] = record.Artifact
 	}
 	return artifacts, nil
-}
-
-func (s inventoryStore) ReadPages(ctx context.Context, key [sha256.Size]byte) (inventoryscan.Pages, []byte, error) {
-	pages, raw, err := s.checkpoints.Read(ctx, key)
-	return inventoryscan.Pages{Metadata: pages.Metadata, Pages: pages.Pages}, raw, err
 }
 
 func (s inventoryStore) UpdatePages(ctx context.Context, key [sha256.Size]byte, update func(inventoryscan.Pages, []byte) (inventoryscan.Pages, error), legacy func([]byte) ([]byte, error)) (bool, error) {
