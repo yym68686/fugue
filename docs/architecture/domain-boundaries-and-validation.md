@@ -273,13 +273,14 @@ requires the exact uncached domain guard to reject Controller acquisition of
 the API's snapshot writer on native and both artifact profiles.
 
 For runtime edits, `--build-first` tries the selected dependency build before
-the selected tests so the two Go processes do not compete to compile the same
-changed packages. `--verify-targets` includes native and both Linux artifact
+the selected tests. `--test-first` tries the reverse ordering. Both experiments
+avoid having two Go processes compile the same changed package concurrently.
+`--verify-targets` includes native and both Linux artifact
 profiles in every measured candidate run. In that mode, a profile mismatch
 or incomplete graph executes the uncached whole-module Go checks rather than
 a narrower test set. The manual daily audit exposes these switches as
-`shadow_build_first` and `shadow_verify_targets`. Neither changes
-`make prepush` or emits a production receipt.
+`shadow_build_first`, `shadow_test_first`, and `shadow_verify_targets`.
+`make prepush` continues to use the existing production checks.
 
 For a source-owned writer capability or generator with an implicit downstream
 consumer, use the manual `contract-backup-checkpoint`,
@@ -419,6 +420,18 @@ test scope, and the uncached oracle passed across 184 packages. Candidate P95
 was 55.022s, with three of 20 samples reaching the execution deadline in
 affected tests. The legacy P95 was 23.038s with all samples passing. This
 sample set does not meet the incremental promotion criteria.
+
+The [parallel profile report](https://github.com/yym68686/fugue/actions/runs/46316160524)
+still timed out in 19 of 20 artifact-content samples. The revised
+[Store connection fixture](https://github.com/yym68686/fugue/actions/runs/46315679831)
+timed out in affected tests in all 20 candidate samples and in nine legacy
+samples. Both runs recorded zero legacy omissions, target agreement, and
+an uncached pass across 184 packages.
+
+At `a1a537e2e`, the [artifact-content replay](https://github.com/yym68686/fugue/actions/runs/46319973382)
+passed all 20 incremental samples with per-sample target checks and a P95
+of 45.485s. The paired legacy P95 was 19.260s. The Go oracle passed across 186
+packages. Promotion still requires acceptable timing for the other edit classes.
 
 ## Production isolation decision
 
