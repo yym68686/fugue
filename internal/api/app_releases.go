@@ -157,6 +157,19 @@ func (s *Server) handleCreateAppRelease(w http.ResponseWriter, r *http.Request) 
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if req.SpecSnapshot != nil && !canManageServiceResources(principal) {
+		baseline := app.Spec
+		if req.SpecSnapshot.Postgres != nil {
+			current, ok := s.loadAuthorizedApp(w, r, principal)
+			if !ok {
+				return
+			}
+			baseline = appResourceBaseline(current)
+		}
+		if !acceptTenantResourceSpec(w, req.SpecSnapshot, baseline) {
+			return
+		}
+	}
 	release, err := s.appReleaseService().CreateRelease(r.Context(), app, releaseflow.CreateReleaseRequest{
 		Role:             req.Role,
 		SourceRef:        req.SourceRef,

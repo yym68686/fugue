@@ -105,6 +105,13 @@ func (s *Service) reconcilePostgresIngress(ctx context.Context, client *kubeClie
 	for _, component := range []string{"api", "controller"} {
 		peers = append(peers, system(map[string]string{"app.kubernetes.io/name": "fugue", "app.kubernetes.io/component": component}))
 	}
+	if workspaceActive && db.Spec.Postgres != nil && !db.Spec.Postgres.Suspended &&
+		db.Spec.Postgres.ServiceName == cluster && db.Status != model.BackingServiceStatusDeleted {
+		peers = append(peers, system(map[string]string{
+			"app.kubernetes.io/name":      "fugue-database-import-worker",
+			"app.kubernetes.io/component": "database-import-worker",
+		}))
+	}
 	rule := func(port int, from []map[string]any) map[string]any {
 		return map[string]any{"ports": []map[string]any{{"protocol": "TCP", "port": port}}, "from": from}
 	}

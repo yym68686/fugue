@@ -45,6 +45,9 @@ func (s *Server) handleImportGitHubApp(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if !allowPostgresResourceOverrides(w, principal, req.Postgres) {
+		return
+	}
 	if strings.TrimSpace(req.ProjectID) != "" && req.Project != nil {
 		httpx.WriteError(w, http.StatusBadRequest, "project_id and project are mutually exclusive")
 		return

@@ -72,6 +72,9 @@ func (s *Server) handleCreateBackingService(w http.ResponseWriter, r *http.Reque
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if !allowPostgresResourceOverrides(w, principal, req.Spec.Postgres) {
+		return
+	}
 	req.Spec = s.applyManagedPostgresDefaultsToBackingServiceSpec(req.Spec)
 	tenantID, ok := s.resolveTenantID(principal, req.TenantID)
 	if !ok {

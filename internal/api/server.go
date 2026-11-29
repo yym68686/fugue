@@ -1357,6 +1357,9 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if !canManageServiceResources(principal) && !acceptTenantResourceSpec(w, &req.Spec, model.AppSpec{}) {
+		return
+	}
 	req.Spec = s.applyManagedPostgresDefaultsToAppSpec(req.Spec)
 	req.Spec = s.applyPersistentStorageDefaultsForDeploy(model.AppSpec{}, req.Spec)
 	tenantID, ok := s.resolveTenantID(principal, req.TenantID)
@@ -1436,6 +1439,9 @@ func (s *Server) handleDeployApp(w http.ResponseWriter, r *http.Request) {
 	}
 	spec := recoveredSpec
 	if req.Spec != nil {
+		if !canManageServiceResources(principal) && !acceptTenantResourceSpec(w, req.Spec, appResourceBaseline(app)) {
+			return
+		}
 		spec = cloneAppSpec(*req.Spec)
 		if strings.TrimSpace(spec.Image) == "" {
 			spec.Image = strings.TrimSpace(recoveredSpec.Image)
@@ -1475,7 +1481,7 @@ func (s *Server) handleDeployApp(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	op, err := s.store.CreateOperation(model.Operation{
+	intent := model.Operation{
 		TenantID:            app.TenantID,
 		Type:                model.OperationTypeDeploy,
 		RequestedByType:     principal.ActorType,
@@ -1484,7 +1490,13 @@ func (s *Server) handleDeployApp(w http.ResponseWriter, r *http.Request) {
 		DesiredSpec:         &spec,
 		DesiredSource:       source,
 		DesiredOriginSource: model.AppOriginSource(app),
-	})
+	}
+	var op model.Operation
+	if canManageServiceResources(principal) {
+		op, err = s.store.CreateOperation(intent)
+	} else {
+		op, err = s.store.CreateDeployOperationFromBaseline(intent, app.Spec)
+	}
 	if err != nil {
 		s.writeStoreError(w, err)
 		return

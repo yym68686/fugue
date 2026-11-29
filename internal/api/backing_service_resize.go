@@ -13,8 +13,8 @@ import (
 
 func (s *Server) handleResizeBackingService(w http.ResponseWriter, r *http.Request) {
 	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() && !principal.HasScope("app.write") && !principal.HasScope("project.write") {
-		httpx.WriteError(w, http.StatusForbidden, "missing app.write or project.write scope")
+	if !canManageServiceResources(principal) {
+		writeManagedResourceForbidden(w)
 		return
 	}
 

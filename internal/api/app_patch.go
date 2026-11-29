@@ -35,6 +35,10 @@ func (s *Server) handlePatchApp(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if req.RightSizing != nil && !canManageServiceResources(principal) {
+		writeManagedResourceForbidden(w)
+		return
+	}
 	if req.NodeLoss == nil && req.ImageMirrorLimit == nil && req.StartupCommand == nil && req.PersistentStorage == nil && req.VolumeReplication == nil && req.RightSizing == nil && req.TerminationGracePeriodSeconds == nil {
 		httpx.WriteError(w, http.StatusBadRequest, "image_mirror_limit, startup_command, persistent_storage, volume_replication, right_sizing, node_loss, or termination_grace_period_seconds is required")
 		return
