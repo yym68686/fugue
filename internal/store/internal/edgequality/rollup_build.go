@@ -1,4 +1,4 @@
-package store
+package edgequality
 
 import (
 	"context"
@@ -8,40 +8,8 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/qualityrollup/contract"
 )
-
-type EdgeQualityPercentileMetric int16
-
-const (
-	EdgeQualityPercentileTTFB EdgeQualityPercentileMetric = iota + 1
-	EdgeQualityPercentileUpload
-	EdgeQualityPercentileMinWindow
-	EdgeQualityPercentileMaxReadGap
-	EdgeQualityPercentileResponseEgress
-	EdgeQualityPercentileResponseWrite
-)
-
-type EdgeQualityPercentileValueKey struct {
-	BucketKey string
-	Metric    EdgeQualityPercentileMetric
-	Value     int64
-}
-
-type EdgeQualityPercentiles struct {
-	P10 float64
-	P50 float64
-	P95 float64
-	P99 float64
-}
-
-type EdgeQualityPercentileSet [EdgeQualityPercentileResponseWrite + 1]EdgeQualityPercentiles
-
-type EdgeQualityPercentileWindow struct {
-	ID        int64
-	Window    string
-	StartedAt time.Time
-	EndedAt   time.Time
-}
 
 // EdgeQualityRollupBuildSession keeps the raw-sample read snapshot, exact
 // percentile scratch data, rollup writes, and watermarks isolated from the
@@ -52,24 +20,21 @@ type EdgeQualityRollupBuildSession struct {
 	readTx  *sql.Tx
 	writeTx *sql.Tx
 
-	percentileWindows []EdgeQualityPercentileWindow
+	percentileWindows []contract.EdgeQualityPercentileWindow
 	closed            bool
+	writerAcquired    bool
+	checkpointKey     string
 }
 
-func (s *Store) BeginEdgeQualityRollupBuild(ctx context.Context) (*EdgeQualityRollupBuildSession, error) {
-	if s == nil {
-		return nil, ErrInvalidInput
-	}
+func (s Repository) BeginEdgeQualityRollupBuild(ctx context.Context) (*EdgeQualityRollupBuildSession, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	session := &EdgeQualityRollupBuildSession{
-		ctx: ctx,
+		ctx:           ctx,
+		checkpointKey: s.checkpointKey,
 	}
 
-	if err := s.ensureDatabaseReady(); err != nil {
-		return nil, err
-	}
 	readTx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return nil, fmt.Errorf("begin edge quality rollup read transaction: %w", err)
@@ -84,7 +49,7 @@ func (s *Store) BeginEdgeQualityRollupBuild(ctx context.Context) (*EdgeQualityRo
 	return session, nil
 }
 
-func (b *EdgeQualityRollupBuildSession) SetPercentileWindows(windows []EdgeQualityPercentileWindow) {
+func (b *EdgeQualityRollupBuildSession) SetPercentileWindows(windows []contract.EdgeQualityPercentileWindow) {
 	if b == nil || b.closed {
 		return
 	}
@@ -190,7 +155,7 @@ func (b *EdgeQualityRollupBuildSession) finishRead() error {
 	return nil
 }
 
-func (b *EdgeQualityRollupBuildSession) Percentiles() (map[string]EdgeQualityPercentileSet, error) {
+func (b *EdgeQualityRollupBuildSession) Percentiles() (map[string]contract.EdgeQualityPercentileSet, error) {
 	if b == nil || b.closed {
 		return nil, fmt.Errorf("edge quality rollup build session is closed")
 	}
@@ -205,13 +170,13 @@ func (b *EdgeQualityRollupBuildSession) Percentiles() (map[string]EdgeQualityPer
 		return nil, fmt.Errorf("calculate edge quality percentiles: %w", err)
 	}
 	defer rows.Close()
-	results := map[string]EdgeQualityPercentileSet{}
+	results := map[string]contract.EdgeQualityPercentileSet{}
 	for rows.Next() {
 		var targetID int64
 		var hostname, trafficClass, method, pathPrefixBucket string
 		var clientScopeKind, clientScopeValue, edgeGroupID, edgeID string
 		var metric int16
-		var values EdgeQualityPercentiles
+		var values contract.EdgeQualityPercentiles
 		if err := rows.Scan(
 			&targetID,
 			&hostname,
@@ -241,7 +206,7 @@ func (b *EdgeQualityRollupBuildSession) Percentiles() (map[string]EdgeQualityPer
 			edgeID,
 		}, "\x00"))
 		byMetric := results[bucketKey]
-		byMetric[EdgeQualityPercentileMetric(metric)] = values
+		byMetric[contract.EdgeQualityPercentileMetric(metric)] = values
 		results[bucketKey] = byMetric
 	}
 	if err := rows.Err(); err != nil {
@@ -253,6 +218,9 @@ func (b *EdgeQualityRollupBuildSession) Percentiles() (map[string]EdgeQualityPer
 func (b *EdgeQualityRollupBuildSession) Commit(rollups []model.EdgeQualityRollup, retentionBefore, watermarks map[string]time.Time) error {
 	if b == nil || b.closed {
 		return fmt.Errorf("edge quality rollup build session is closed")
+	}
+	if !b.writerAcquired {
+		return errRollupWriterNotAcquired
 	}
 	if err := b.finishRead(); err != nil {
 		return err
@@ -395,7 +363,7 @@ func scanEdgeQualityRollupSample(rows *sql.Rows) (model.EdgePerformanceSample, e
 	return sample, nil
 }
 
-func pgEdgeQualityPercentilesQueryForWindows(windows []EdgeQualityPercentileWindow) (string, []any) {
+func pgEdgeQualityPercentilesQueryForWindows(windows []contract.EdgeQualityPercentileWindow) (string, []any) {
 	var windowValues strings.Builder
 	args := make([]any, 0, len(windows)*4)
 	for index, window := range windows {
@@ -512,12 +480,12 @@ GROUP BY target_id, hostname, traffic_class, method, path_prefix_bucket,
 	client_scope_kind, client_scope_value, edge_group_id, edge_id, metric
 ORDER BY target_id, hostname, traffic_class, method, path_prefix_bucket,
 	client_scope_kind, client_scope_value, edge_group_id, edge_id, metric`, windowValues.String(),
-		EdgeQualityPercentileTTFB,
-		EdgeQualityPercentileUpload,
-		EdgeQualityPercentileMinWindow,
-		EdgeQualityPercentileMaxReadGap,
-		EdgeQualityPercentileResponseEgress,
-		EdgeQualityPercentileResponseWrite,
+		contract.EdgeQualityPercentileTTFB,
+		contract.EdgeQualityPercentileUpload,
+		contract.EdgeQualityPercentileMinWindow,
+		contract.EdgeQualityPercentileMaxReadGap,
+		contract.EdgeQualityPercentileResponseEgress,
+		contract.EdgeQualityPercentileResponseWrite,
 	)
 	return query, args
 }
