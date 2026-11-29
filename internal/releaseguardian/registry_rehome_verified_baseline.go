@@ -25,9 +25,10 @@ type VerifiedRegistryRehomeBaseline struct {
 	state            productioncontrol.ResourceState
 }
 
-// RegistryRehomeRollbackAnchor names the signed applied result and the
-// independently retained material needed to reproduce it. It is not a
-// legacy MonitorRecord digest or proof of current workload health.
+// RegistryRehomeRollbackAnchor names the journal version to restore and
+// the signed registry rehome receipt that binds its independently retained
+// manifests. A confirmed compensation can advance Version while preserving
+// the same content digest and applied receipt.
 type RegistryRehomeRollbackAnchor struct {
 	Version      productioncontrol.Version `json:"version"`
 	IntentDigest string                    `json:"intentDigest"`
@@ -36,14 +37,23 @@ type RegistryRehomeRollbackAnchor struct {
 }
 
 func (v VerifiedRegistryRehomeBaseline) RollbackAnchor() RegistryRehomeRollbackAnchor {
-	return RegistryRehomeRollbackAnchor{v.Baseline.Version(), v.Baseline.IntentDigest, v.Baseline.RecoveryBundle, v.EvidenceDigest}
+	return v.rollbackAnchor(v.state.LastVerified)
+}
+
+func (v VerifiedRegistryRehomeBaseline) rollbackAnchor(version productioncontrol.Version) RegistryRehomeRollbackAnchor {
+	return RegistryRehomeRollbackAnchor{version, v.Baseline.IntentDigest, v.Baseline.RecoveryBundle, v.EvidenceDigest}
+}
+
+func (v VerifiedRegistryRehomeBaseline) matchesBaseline(version productioncontrol.Version) bool {
+	root := v.Baseline.Version()
+	return version.Digest == root.Digest && version.Generation >= root.Generation
 }
 
 // CheckPreparationHead brackets slow read-only preparation. Pending work,
 // including a claim that has settled back to the same digest, invalidates
 // the observation rather than letting it authorize a second attempt.
 func (v VerifiedRegistryRehomeBaseline) CheckPreparationHead(ctx context.Context, journal *productioncontrol.Journal) error {
-	if journal == nil || v.state.LastVerified != v.Baseline.Version() || v.state.Pending != "" {
+	if journal == nil || !v.matchesBaseline(v.state.LastVerified) || v.state.Pending != "" {
 		return errors.New("verified registry rehome predecessor has pending work or lacks a settled head")
 	}
 	head, err := journal.ReadResource(ctx, v.Baseline.Scope)
@@ -167,7 +177,7 @@ func LoadVerifiedRegistryRehomeBaseline(ctx context.Context, journal *production
 	if err != nil {
 		return VerifiedRegistryRehomeBaseline{}, err
 	}
-	if verified.state.LastVerified != verified.Baseline.Version() {
+	if !verified.matchesBaseline(verified.state.LastVerified) {
 		return VerifiedRegistryRehomeBaseline{}, errors.New("registry rehome baseline is not the current verified journal version")
 	}
 	return verified, nil

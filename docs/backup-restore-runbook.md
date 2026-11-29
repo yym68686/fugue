@@ -366,7 +366,10 @@ read checks the signed applied receipt and its exact current journal head,
 reconstructs both manifests from the independently pinned bundle, and emits
 only identities. It works without Fugue API, Kubernetes, or GitHub, but does
 not prove live health or replace a separate registry readback. A proposal,
-pending move, no-write settlement, or superseded baseline is rejected. The
+pending move, no-write settlement, or superseded baseline is rejected.
+When a later release restores the same image and manifest, the output
+reports the advanced `lastVerifiedVersion` alongside the original receipt.
+Prepare and approve any new release against that advanced generation. The
 v4 journal fingerprint includes these receipts; verify a v1–v3 backup before
 running a schema migration on the restored database.
 

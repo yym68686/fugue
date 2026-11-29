@@ -1054,27 +1054,32 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 			if _, err := readRollback(otherRecord.Digest); err == nil {
 				t.Fatal("accepted a different applied proof")
 			}
-			unclaimedIntent := submission.Intent
-			unclaimedIntent.RequestID = "fixture-unclaimed"
-			unclaimed, err := ledger.RecordIntent(ctx, "fixture-owner", unclaimedIntent, submission.Payload)
-			if err != nil {
-				t.Fatal(err)
+			approve := func(s productioncontrol.Submission) string {
+				t.Helper()
+				approval, err := productioncontrol.SignApproval(s.Intent, "fixture-owner", key, time.Now(), time.Minute)
+				if err != nil {
+					t.Fatal(err)
+				}
+				recorded, err := ledger.RecordApproval(ctx, approval)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return recorded.Digest
 			}
-			approval, err := productioncontrol.SignApproval(submission.Intent, "fixture-owner", key, time.Now(), time.Minute)
-			if err != nil {
-				t.Fatal(err)
-			}
-			approvalRecord, err := ledger.RecordApproval(ctx, approval)
-			if err != nil {
-				t.Fatal(err)
-			}
+			approvalDigest := approve(submission)
 			// Change the head during the registry read. The bootstrap must reject
 			// an observation spanning publication of a new claim.
 			var reserveErr error
 			var created bool
 			var successorClaim productioncontrol.Claim
 			changeHead := func() {
-				successorClaim, created, reserveErr = execution.ReserveExecution(ctx, "fixture-successor", record.Digest, approvalRecord.Digest)
+				successorClaim, created, reserveErr = execution.ReserveExecution(ctx, "fixture-successor", record.Digest, approvalDigest)
+			}
+			unclaimedIntent := submission.Intent
+			unclaimedIntent.RequestID = "fixture-unclaimed"
+			unclaimed, err := ledger.RecordIntent(ctx, "fixture-owner", unclaimedIntent, submission.Payload)
+			if err != nil {
+				t.Fatal(err)
 			}
 			duringRegistryRead.Store(&changeHead)
 			if _, err := readRollback(record.Digest); !errors.Is(err, productioncontrol.ErrStaleFence) ||
@@ -1092,22 +1097,53 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 			if _, err := pending.DraftSuccessor(ctx, readerLedger, "fixture-next", prepared.Files); err == nil {
 				t.Fatal("drafted another release with a pending claim")
 			}
-			next := productioncontrol.Version{Generation: submission.Intent.Generation + 1, Digest: submission.Intent.TargetDigest}
-			result := productioncontrol.ExecutionResult{Outcome: productioncontrol.Applied, Verified: next,
-				EvidenceDigest: digest([]byte("isolated successor release result"))}
-			settlement, err := productioncontrol.NewExecutionJournal(ledger, registryRehomeSuccessorTestEvidence{
-				claim: successorClaim, intent: submission.Intent, result: result,
-			})
+			settleSuccessor := func(current productioncontrol.Intent, claim productioncontrol.Claim, out productioncontrol.ExecutionResult) {
+				t.Helper()
+				settlement, err := productioncontrol.NewExecutionJournal(ledger, registryRehomeSuccessorTestEvidence{
+					claim: claim, intent: current, result: out,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if settled, err := settlement.CompleteExecution(ctx, "fixture-successor-observer", claim, out); err != nil || !settled {
+					t.Fatalf("could not settle isolated successor: %v", err)
+				}
+			}
+			restored := productioncontrol.Version{Generation: submission.Intent.Generation + 1, Digest: submission.Intent.RollbackDigest}
+			settleSuccessor(submission.Intent, successorClaim, productioncontrol.ExecutionResult{Outcome: productioncontrol.Restored, Verified: restored,
+				EvidenceDigest: digest([]byte("fixture compensated successor"))})
+			checkRollback(restored)
+			if _, err := readRollback(unclaimed.Digest); !errors.Is(err, productioncontrol.ErrStaleFence) {
+				t.Fatalf("unclaimed intent used the old generation after compensation: %v", err)
+			}
+			reloaded, err := LoadVerifiedRegistryRehomeBaseline(ctx, readerLedger, scope, observer, bundle, bundleReport.BundleDigest)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if settled, err := settlement.CompleteExecution(ctx, "fixture-successor-observer", successorClaim, result); err != nil || !settled {
-				t.Fatalf("could not settle isolated successor: %v", err)
+			retryBundle, err := reloaded.PrepareSuccessor(ctx, &fixtureRehomeSuccessorReads{client: admin, cas: cas},
+				registry, fixture.Plan, fixture.Artifact, fixture.Forward)
+			if err != nil {
+				t.Fatal(err)
 			}
+			retry, err := reloaded.DraftSuccessor(ctx, readerLedger, "fixture-after-compensation", retryBundle.Files)
+			if err != nil || retry.Intent.Generation != restored.Generation || retry.Intent.RollbackDigest != restored.Digest {
+				t.Fatalf("retry did not adopt the verified compensation generation: %v", err)
+			}
+			retryRecord, err := ledger.RecordIntent(ctx, "fixture-owner", retry.Intent, retry.Payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := readRollback(retryRecord.Digest); err != nil || got.Anchor.Version != restored || got.Anchor.AppliedProof != loaded.EvidenceDigest {
+				t.Fatalf("retry lost the relocated rollback content or its original receipt: %+v %v", got.Anchor, err)
+			}
+			retryClaim, created, err := execution.ReserveExecution(ctx, "fixture-successor", retryRecord.Digest, approve(retry))
+			if err != nil || !created {
+				t.Fatalf("could not reserve a fresh reviewed successor: %v", err)
+			}
+			next := productioncontrol.Version{Generation: retry.Intent.Generation + 1, Digest: retry.Intent.TargetDigest}
+			settleSuccessor(retry.Intent, retryClaim, productioncontrol.ExecutionResult{Outcome: productioncontrol.Applied, Verified: next,
+				EvidenceDigest: digest([]byte("fixture verified retry"))})
 			checkRollback(next)
-			if _, err := readRollback(unclaimed.Digest); !errors.Is(err, productioncontrol.ErrStaleFence) {
-				t.Fatalf("unclaimed intent resolved a superseded rollback: %v", err)
-			}
 			if _, err := LoadVerifiedRegistryRehomeBaseline(ctx, readerLedger, scope, observer, bundle, bundleReport.BundleDigest); err == nil {
 				t.Fatal("historical rollback replaced the current verification baseline")
 			}

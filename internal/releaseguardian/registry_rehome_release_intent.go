@@ -116,7 +116,7 @@ func (v VerifiedRegistryRehomeBaseline) DraftSuccessor(ctx context.Context, jour
 
 func (v VerifiedRegistryRehomeBaseline) successorIntentPayload(bundle ExecutionBundle) (registryRehomeReleaseIntent, error) {
 	anchor := v.RollbackAnchor()
-	if !digestPattern.MatchString(anchor.AppliedProof) || v.state.LastVerified != anchor.Version || anchor.Version.Generation > math.MaxInt64-2 {
+	if !digestPattern.MatchString(anchor.AppliedProof) || !v.matchesBaseline(anchor.Version) || anchor.Version.Generation > math.MaxInt64-2 {
 		return registryRehomeReleaseIntent{}, errors.New("successor requires an applied registry rehome baseline")
 	}
 	if _, err := shadowRegistryRehomeSuccessor(v.verified, v.Baseline, bundle); err != nil {
@@ -161,11 +161,12 @@ func (v VerifiedRegistryRehomeBaseline) readSuccessorRollback(ctx context.Contex
 		return none, err
 	}
 	scope := v.Baseline.Scope
-	anchor := v.RollbackAnchor()
+	version := productioncontrol.Version{Generation: intent.Generation, Digest: intent.CurrentDigest}
+	anchor := v.rollbackAnchor(version)
 	actualDigest, err := intent.Digest()
 	if err != nil || intentDigest != actualDigest || intent.VerifyPayload(raw) != nil || intent.Operation != productioncontrol.ComponentRelease ||
-		intent.ClusterID != scope.ClusterID || intent.ResourceID != scope.ResourceID || intent.Generation != anchor.Version.Generation ||
-		intent.CurrentDigest != anchor.Version.Digest || intent.RollbackDigest != anchor.Version.Digest {
+		intent.ClusterID != scope.ClusterID || intent.ResourceID != scope.ResourceID || !v.matchesBaseline(version) ||
+		intent.RollbackDigest != version.Digest {
 		return none, errors.New("recorded release does not use the applied registry rehome baseline")
 	}
 	submitted, bundle, err := decodeRegistryRehomeReleaseIntent(productioncontrol.Submission{Intent: intent, Payload: raw})

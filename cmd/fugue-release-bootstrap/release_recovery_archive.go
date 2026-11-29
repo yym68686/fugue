@@ -233,9 +233,10 @@ func readVerifiedRegistryRehomeBaseline(ctx context.Context, args []string, out 
 		return err
 	}
 	return json.NewEncoder(out).Encode(struct {
-		Baseline releaseguardian.RegistryRehomeBaseline `json:"verifiedBaseline"`
-		Evidence string                                 `json:"evidenceDigest"`
-	}{verified.Baseline, verified.EvidenceDigest})
+		Baseline     releaseguardian.RegistryRehomeBaseline `json:"verifiedBaseline"`
+		Evidence     string                                 `json:"evidenceDigest"`
+		LastVerified productioncontrol.Version              `json:"lastVerifiedVersion"`
+	}{verified.Baseline, verified.EvidenceDigest, verified.RollbackAnchor().Version})
 }
 
 type registryEndpointConfig struct {

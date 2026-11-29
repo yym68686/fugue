@@ -27,7 +27,7 @@ func (v VerifiedRegistryRehomeBaseline) PrepareSuccessor(ctx context.Context, re
 	var none ExecutionBundle
 	baseline := v.Baseline
 	if reads == nil || v.verified.report.BundleDigest == "" || v.verified.report.BundleDigest != baseline.RecoveryBundle || v.EvidenceDigest == "" ||
-		v.state.LastVerified != baseline.Version() || v.state.Pending != "" ||
+		!v.matchesBaseline(v.state.LastVerified) || v.state.Pending != "" ||
 		digest(v.CurrentManifest) != baseline.Current.Target.ManifestDigest || len(plan.Releases) != 1 {
 		return none, errors.New("successor preparation requires one release and a verified registry rehome journal head")
 	}
