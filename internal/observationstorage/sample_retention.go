@@ -1,4 +1,4 @@
-package store
+package observationstorage
 
 import (
 	"context"
@@ -6,10 +6,12 @@ import (
 	"errors"
 	"slices"
 	"time"
+
+	"fugue/internal/store/contract"
 )
 
 func ObservationSampleRetentionTargets() [3]string {
-	return [3]string{networkSampleRetention, performanceSampleRetention, resourceUsageSampleRetention}
+	return [3]string{NetworkSampleRetention, PerformanceSampleRetention, ResourceUsageSampleRetention}
 }
 
 type ObservationSampleRetentionPass struct {
@@ -26,10 +28,10 @@ type ObservationSampleRetentionProgress struct {
 	TotalDeleted    int64
 }
 
-func (s *Store) RunObservationSampleRetentionPass(ctx context.Context, target string, policy ObservationRetentionPolicy) (ObservationSampleRetentionPass, error) {
+func (s *Worker) RunObservationSampleRetentionPass(ctx context.Context, target string, policy ObservationRetentionPolicy) (ObservationSampleRetentionPass, error) {
 	targets := ObservationSampleRetentionTargets()
 	if s == nil || s.db == nil || !slices.Contains(targets[:], target) {
-		return ObservationSampleRetentionPass{}, ErrInvalidInput
+		return ObservationSampleRetentionPass{}, contract.ErrInvalidInput
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
@@ -56,9 +58,9 @@ FROM fugue_observation_maintenance.prune_samples_v1($1,$2,$3,$4,$5)`,
 	return pass, nil
 }
 
-func (s *Store) ReadObservationSampleRetentionProgress(ctx context.Context) ([]ObservationSampleRetentionProgress, error) {
+func (s *Worker) ReadObservationSampleRetentionProgress(ctx context.Context) ([]ObservationSampleRetentionProgress, error) {
 	if s == nil || s.db == nil {
-		return nil, ErrInvalidInput
+		return nil, contract.ErrInvalidInput
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()

@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"fugue/internal/schemamigrate"
+	"fugue/internal/qualityrollup/contract"
 )
 
 var errRollupWriterNotAcquired = errors.New("edge quality rollup writer fence was not acquired")
@@ -15,7 +15,7 @@ const (
 	// Keep the same lock as the legacy session-scoped writer so mixed rollout
 	// revisions still contend. New writers hold it on the actual write tx.
 	EdgeQualityRollupWriterLock       = "edge-quality-rollup-builder"
-	EdgeQualityRollupWriterCheckpoint = schemamigrate.EdgeQualityRollupWriterCheckpoint
+	EdgeQualityRollupWriterCheckpoint = contract.EdgeQualityRollupWriterCheckpoint
 )
 
 type EdgeQualityRollupWriter string

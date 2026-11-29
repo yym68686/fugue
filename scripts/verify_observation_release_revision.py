@@ -17,6 +17,7 @@ FENCE_PATHS = (
     '.github/actions/deploy-declarative-component',
     'cmd/fugue-declarative-release', 'internal/declarativerelease', 'go.mod', 'go.sum',
     'deploy/releases/observation-worker', 'deploy/releases/schema',
+    'internal/observationstorage', 'internal/qualityrollup/contract',
     'deploy/environments/production/cnpg-controller/release.json',
     'deploy/environments/production/observability/scrape-policy.json',
     'deploy/environments/production/storage-policy/policy.json',

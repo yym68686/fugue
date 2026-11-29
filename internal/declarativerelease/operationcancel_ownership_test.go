@@ -26,7 +26,7 @@ func TestOperationCancellationReleaseSourceOwnership(t *testing.T) {
 		}
 	}
 	slices.Sort(got)
-	want := []string{"api", "controller", "observation-worker", "ssh-control"}
+	want := []string{"api", "controller", "ssh-control"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("operation cancellation source owners = %v, want %v", got, want)
 	}

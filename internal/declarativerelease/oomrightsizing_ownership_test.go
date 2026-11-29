@@ -21,7 +21,7 @@ func TestOOMRightSizingReleaseSourceOwnership(t *testing.T) {
 		want []string
 	}{
 		{"internal/oomrightsizing/sweep.go", []string{"api"}},
-		{"internal/store/oom_right_sizing.go", []string{"api", "controller", "observation-worker", "ssh-control"}},
+		{"internal/store/oom_right_sizing.go", []string{"api", "controller", "ssh-control"}},
 	} {
 		var got []string
 		for _, component := range registry.Components {

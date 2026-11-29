@@ -14,9 +14,11 @@ import (
 
 func TestEdgeQualityWritesStayOnTheirDomainPorts(t *testing.T) {
 	root := filepath.Join("..", "..", "..", "..")
-	const repository = "internal/store/internal/edgequality/"
+	const repository = "internal/observationstorage/internal/edgequality/"
 	const adapter = "internal/store/edge_quality.go"
+	const facade = "internal/observationstorage/worker.go"
 	ports := map[string]map[string]bool{
+		"NewControlPlaneQuality":             {"internal/store/edge_quality.go": true},
 		"RecordEdgePerformanceSamples":       {"internal/api/edge_nodes.go": true, "internal/qualityrollup/rolluptest/fixtures.go": true},
 		"BeginEdgeQualityRollupBuild":        {},
 		"BeginRollupPass":                    {"cmd/fugue-observation-worker/main.go": true},
@@ -38,18 +40,20 @@ func TestEdgeQualityWritesStayOnTheirDomainPorts(t *testing.T) {
 				return err
 			}
 			relative = filepath.ToSlash(relative)
-			if strings.HasPrefix(relative, repository) || relative == adapter {
+			if strings.HasPrefix(relative, repository) || relative == adapter || relative == facade {
 				return nil
 			}
 			content, err := os.ReadFile(path)
 			if err != nil {
 				return err
 			}
-			if bytes.Contains(content, []byte(`"fugue/internal/store/internal/edgequality"`)) {
-				t.Errorf("%s: only the Store adapter may open the edge quality repository", relative)
+			if bytes.Contains(content, []byte(`"fugue/internal/observationstorage/internal/edgequality"`)) {
+				t.Errorf("%s: only the observation storage facade may open the edge quality repository", relative)
 			}
-			if strings.HasPrefix(relative, "internal/qualityrollup/") && !strings.HasPrefix(relative, "internal/qualityrollup/rolluptest/") && bytes.Contains(content, []byte(`"fugue/internal/store"`)) {
-				t.Errorf("%s: rollup aggregation depends on its transaction contract", relative)
+			aggregation := strings.HasPrefix(relative, "internal/qualityrollup/") && !strings.HasPrefix(relative, "internal/qualityrollup/rolluptest/")
+			worker := strings.HasPrefix(relative, "cmd/fugue-observation-worker/") || strings.HasPrefix(relative, "internal/observationstorage/")
+			if (aggregation || worker) && bytes.Contains(content, []byte(`"fugue/internal/store"`)) {
+				t.Errorf("%s: observation code must use its own ports and transaction contract", relative)
 			}
 			if !strings.HasPrefix(relative, "internal/schemamigrate/") && relative != "internal/store/postgres.go" {
 				for _, table := range []string{"fugue_edge_performance_samples", "fugue_edge_quality_rollups", "fugue_edge_quality_rollup_watermarks"} {

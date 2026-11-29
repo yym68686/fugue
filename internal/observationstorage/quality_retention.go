@@ -1,10 +1,12 @@
-package store
+package observationstorage
 
 import (
 	"context"
 	"database/sql"
 	"errors"
 	"time"
+
+	"fugue/internal/store/contract"
 )
 
 const QualityEvidenceRetentionBatchRows = 256 // Keep in sync with prune_quality_evidence_v1.
@@ -22,16 +24,16 @@ type QualityEvidenceRetentionProgress struct {
 	TotalDeleted    int64
 }
 
-func (s *Store) ReadQualityEvidenceRetentionProgress(ctx context.Context) (QualityEvidenceRetentionProgress, error) {
+func (s *Worker) ReadQualityEvidenceRetentionProgress(ctx context.Context) (QualityEvidenceRetentionProgress, error) {
 	if s == nil || s.db == nil {
-		return QualityEvidenceRetentionProgress{}, ErrInvalidInput
+		return QualityEvidenceRetentionProgress{}, contract.ErrInvalidInput
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	return readQualityEvidenceRetentionProgress(ctx, s.db)
+	return ReadQualityEvidenceRetentionProgress(ctx, s.db)
 }
 
-func readQualityEvidenceRetentionProgress(ctx context.Context, db interface {
+func ReadQualityEvidenceRetentionProgress(ctx context.Context, db interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }) (QualityEvidenceRetentionProgress, error) {
 	var progress QualityEvidenceRetentionProgress
@@ -56,9 +58,9 @@ FROM fugue_observation_maintenance.quality_evidence_worker_progress`).
 // RunQualityEvidenceRetentionPass requires only execute access to the bounded
 // PostgreSQL operation. It does not accept a supplied timestamp, predicate or
 // limit, so a worker cannot broaden expiry or read retained evidence.
-func (s *Store) RunQualityEvidenceRetentionPass(ctx context.Context) (QualityEvidenceRetentionPass, error) {
+func (s *Worker) RunQualityEvidenceRetentionPass(ctx context.Context) (QualityEvidenceRetentionPass, error) {
 	if s == nil || s.db == nil {
-		return QualityEvidenceRetentionPass{}, ErrInvalidInput
+		return QualityEvidenceRetentionPass{}, contract.ErrInvalidInput
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()

@@ -29,7 +29,7 @@ import (
 var (
 	ErrNotFound            = storecontract.ErrNotFound
 	ErrConflict            = storecontract.ErrConflict
-	ErrInvalidInput        = errors.New("invalid input")
+	ErrInvalidInput        = storecontract.ErrInvalidInput
 	ErrIdempotencyMismatch = errors.New("idempotency key mismatch")
 	ErrActiveDeployExists  = errors.New("active deploy exists")
 	ErrAlreadyCurrent      = errors.New("already current")

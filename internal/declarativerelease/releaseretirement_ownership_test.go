@@ -21,7 +21,7 @@ func TestReleaseRetirementReleaseSourceOwnership(t *testing.T) {
 		want []string
 	}{
 		{"internal/releaseretirement/scheduler.go", []string{"controller"}},
-		{"internal/releaseretirement/contract/lifecycle.go", []string{"api", "controller", "observation-worker", "ssh-control"}},
+		{"internal/releaseretirement/contract/lifecycle.go", []string{"api", "controller", "ssh-control"}},
 	}
 	for _, tc := range cases {
 		var got []string

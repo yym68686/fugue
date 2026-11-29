@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/observationstorage"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testpostgres"
 )
@@ -43,7 +44,7 @@ func TestEdgeQualityRollupWorkerRequiresSeparateDatabaseRole(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, closeAdmin, err := OpenEdgeQualityRollupWorkerStore(ctx, dsn); err == nil {
+	if _, closeAdmin, err := observationstorage.OpenWorker(ctx, dsn); err == nil {
 		_ = closeAdmin()
 		t.Fatal("the owner credential passed worker readiness")
 	}
@@ -52,7 +53,7 @@ func TestEdgeQualityRollupWorkerRequiresSeparateDatabaseRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	workerDSN.User = url.UserPassword(role, password)
-	worker, closeWorker, err := OpenEdgeQualityRollupWorkerStore(ctx, workerDSN.String())
+	worker, closeWorker, err := observationstorage.OpenWorker(ctx, workerDSN.String())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,10 +64,16 @@ func TestEdgeQualityRollupWorkerRequiresSeparateDatabaseRole(t *testing.T) {
 	if pass, err := worker.BeginRollupPass(ctx); err != nil || pass != nil {
 		t.Fatalf("worker hold before handoff: pass=%t err=%v", pass != nil, err)
 	}
-	if _, err := worker.store.TransferEdgeQualityRollupsToWorker(ctx); err == nil {
+	restrictedDB, err := sql.Open("pgx", workerDSN.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = restrictedDB.Close() })
+	restricted := &Store{db: restrictedDB}
+	if _, err := restricted.TransferEdgeQualityRollupsToWorker(ctx); err == nil {
 		t.Fatal("the worker credential could transfer authority")
 	}
-	if _, err := worker.store.ReadObservationCheckpoint(ctx, EdgeQualityRollupWriterCheckpoint); err == nil {
+	if _, err := restricted.ReadObservationCheckpoint(ctx, EdgeQualityRollupWriterCheckpoint); err == nil {
 		t.Fatal("the worker can read shared metadata directly")
 	}
 	checkpoint := &Store{db: admin}
@@ -93,7 +100,7 @@ func TestEdgeQualityRollupWorkerRequiresSeparateDatabaseRole(t *testing.T) {
 	if err := pass.Commit(nil, nil, map[string]time.Time{"5m": end}); err != nil {
 		t.Fatal(err)
 	}
-	restarted, closeRestarted, err := OpenEdgeQualityRollupWorkerStore(ctx, workerDSN.String())
+	restarted, closeRestarted, err := observationstorage.OpenWorker(ctx, workerDSN.String())
 	if err != nil {
 		t.Fatal(err)
 	}
