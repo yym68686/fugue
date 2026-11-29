@@ -596,6 +596,12 @@ func (s *Server) importResolvedTopology(principal model.Principal, tenantID stri
 		app := model.App{}
 		if plan.Match != nil {
 			app = *plan.Match
+			if !canManageServiceResources(principal) && plan.Spec.Postgres != nil {
+				app, err = s.store.GetApp(app.ID)
+				if err != nil {
+					return importedGitHubTopology{}, rollback(err)
+				}
+			}
 		} else {
 			app, err = s.store.CreateImportedApp(tenantID, options.ProjectID, plan.AppName, appDescription, plan.Spec, plan.Source, route)
 			if err != nil {
@@ -619,6 +625,9 @@ func (s *Server) importResolvedTopology(principal model.Principal, tenantID stri
 			// baseline. The service-default zero-downtime contract is computed from
 			// the serving spec, but an explicit safe policy must survive updates.
 			specCopy.Continuity = model.CloneAppContinuityPolicy(app.Spec.Continuity)
+			if !canManageServiceResources(principal) {
+				preservePlatformResourceSpec(&specCopy, appResourceBaseline(app))
+			}
 		}
 		sourceCopy := plan.Source
 		desiredOriginSource := model.CloneAppSource(&sourceCopy)

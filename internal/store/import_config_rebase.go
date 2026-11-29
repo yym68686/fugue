@@ -26,7 +26,13 @@ func (s *Store) CreateDeployOperationAfterImport(importID string, deploy model.O
 		// rolling upgrades; only newly recorded baselines support a proven merge.
 		return s.CreateOperation(deploy)
 	}
-	created, _, err := s.createOperationWithPolicy(deploy, operationCreatePolicy{ImportConfigBase: parent.ConfigBaseSpec})
+	return s.CreateDeployOperationFromBaseline(deploy, *parent.ConfigBaseSpec)
+}
+
+// CreateDeployOperationFromBaseline rebases configuration under the app lock
+// so a deployment cannot undo a resize accepted since the configuration read.
+func (s *Store) CreateDeployOperationFromBaseline(op model.Operation, base model.AppSpec) (model.Operation, error) {
+	created, _, err := s.createOperationWithPolicy(op, operationCreatePolicy{ImportConfigBase: &base})
 	return created, err
 }
 

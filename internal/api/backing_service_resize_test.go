@@ -13,7 +13,8 @@ import (
 func TestResizeBackingServiceQueuesSecretSafeInPlaceOperationWithoutPersistingTargetEarly(t *testing.T) {
 	t.Parallel()
 
-	stateStore, server, apiKey, app, service := managedPostgresLifecycleFixture(t, 0)
+	stateStore, server, _, app, service := managedPostgresLifecycleFixture(t, 0)
+	apiKey := resourceAdministratorTestKey(t, stateStore)
 	target := model.ResourceSpec{
 		CPUMilliCores:        1000,
 		MemoryMebibytes:      1536,
@@ -66,7 +67,8 @@ func TestResizeBackingServiceQueuesSecretSafeInPlaceOperationWithoutPersistingTa
 func TestResizeBackingServiceRetryReusesExactOperationAndRejectsChangedTarget(t *testing.T) {
 	t.Parallel()
 
-	stateStore, server, apiKey, app, service := managedPostgresLifecycleFixture(t, 0)
+	stateStore, server, _, app, service := managedPostgresLifecycleFixture(t, 0)
+	apiKey := resourceAdministratorTestKey(t, stateStore)
 	target := model.ResourceSpec{
 		CPUMilliCores:        1000,
 		MemoryMebibytes:      1536,
@@ -123,15 +125,11 @@ func TestResizeBackingServiceRetryReusesExactOperationAndRejectsChangedTarget(t 
 	}
 }
 
-func TestResizeBackingServiceRequiresWriteScope(t *testing.T) {
+func TestResizeBackingServiceRequiresPlatformAdministrator(t *testing.T) {
 	t.Parallel()
 
-	stateStore, server, _, app, service := managedPostgresLifecycleFixture(t, 0)
-	_, readOnlyKey, err := stateStore.CreateAPIKey(app.TenantID, "database-reader", []string{"app.read"})
-	if err != nil {
-		t.Fatalf("create read-only api key: %v", err)
-	}
-	response := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/resize", readOnlyKey, map[string]any{
+	stateStore, server, tenantKey, app, service := managedPostgresLifecycleFixture(t, 0)
+	response := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/resize", tenantKey, map[string]any{
 		"runtime_resources": model.ResourceSpec{
 			CPUMilliCores:        1000,
 			MemoryMebibytes:      1536,
@@ -148,7 +146,7 @@ func TestResizeBackingServiceRequiresWriteScope(t *testing.T) {
 	}
 	for _, operation := range operations {
 		if operation.Type == model.OperationTypeDatabaseResize {
-			t.Fatalf("read-only credential queued resize operation: %+v", operation)
+			t.Fatalf("tenant credential queued resize operation: %+v", operation)
 		}
 	}
 }
@@ -185,7 +183,8 @@ func TestResizeBackingServiceRejectsIncompleteOrInvertedResourceEnvelope(t *test
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			stateStore, server, apiKey, app, service := managedPostgresLifecycleFixture(t, 0)
+			stateStore, server, _, app, service := managedPostgresLifecycleFixture(t, 0)
+			apiKey := resourceAdministratorTestKey(t, stateStore)
 			response := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/resize", apiKey, map[string]any{
 				"runtime_resources": test.resources,
 			})
@@ -250,7 +249,8 @@ func TestResizeBackingServiceReportsExactDatabaseMutationInterlocks(t *testing.T
 
 func TestResizeBackingServiceAcceptsExplicitUnlimitedCPU(t *testing.T) {
 	t.Parallel()
-	_, server, apiKey, _, service := managedPostgresLifecycleFixture(t, 0)
+	stateStore, server, _, _, service := managedPostgresLifecycleFixture(t, 0)
+	apiKey := resourceAdministratorTestKey(t, stateStore)
 	response := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/resize", apiKey, map[string]any{
 		"runtime_resources": map[string]int64{
 			"cpu_millicores": 750, "memory_mebibytes": 1536,

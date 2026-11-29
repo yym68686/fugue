@@ -589,7 +589,7 @@ func TestPatchAppImageMirrorLimitUpdatesAppWithoutDeployOperation(t *testing.T) 
 func TestPatchAppRightSizingUpdatesControlPlanePolicyWithoutDeployOperation(t *testing.T) {
 	t.Parallel()
 
-	s, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
+	s, server, _, app := setupAppConfigTestServer(t, model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
 		Replicas:  1,
@@ -600,6 +600,7 @@ func TestPatchAppRightSizingUpdatesControlPlanePolicyWithoutDeployOperation(t *t
 			MinSamples:  12,
 		},
 	})
+	apiKey := resourceAdministratorTestKey(t, s)
 
 	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, apiKey, map[string]any{
 		"right_sizing": map[string]any{

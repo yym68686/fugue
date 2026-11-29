@@ -52,8 +52,8 @@ func (s *Server) handleGetAppResourceRecommendation(w http.ResponseWriter, r *ht
 
 func (s *Server) handleApplyAppResourceRecommendation(w http.ResponseWriter, r *http.Request) {
 	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() && !principal.HasScope("app.deploy") {
-		httpx.WriteError(w, http.StatusForbidden, "missing app.deploy scope")
+	if !canManageServiceResources(principal) {
+		writeManagedResourceForbidden(w)
 		return
 	}
 	app, allowed := s.loadAuthorizedApp(w, r, principal)

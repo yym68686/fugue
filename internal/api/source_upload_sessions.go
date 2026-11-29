@@ -158,6 +158,9 @@ func (s *Server) handleSubmitSourceUploadSession(w http.ResponseWriter, r *http.
 		httpx.WriteError(w, 400, err.Error())
 		return
 	}
+	if !allowPostgresResourceOverrides(w, p, req.Postgres) {
+		return
+	}
 	if req.DryRun {
 		httpx.WriteError(w, 400, "session submit executes once; use deploy inspect for inspection")
 		return

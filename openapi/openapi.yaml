@@ -7802,6 +7802,7 @@ paths:
     post:
       operationId: createBackingService
       summary: Create Backing Service
+      description: Fugue allocates managed PostgreSQL CPU and memory by default. Explicit PostgreSQL resources or runtime_resources require a platform administrator credential.
       tags: [Backing Services]
       x-fugue-handler: handleCreateBackingService
       security:
@@ -8240,6 +8241,7 @@ paths:
     post:
       operationId: createApp
       summary: Create App
+      description: Fugue allocates application CPU and memory by default. Explicit application resources, workload class overrides, right-sizing policy, and managed PostgreSQL resource overrides require a platform administrator credential.
       tags: [Apps]
       x-fugue-handler: handleCreateApp
       security:
@@ -8263,7 +8265,7 @@ paths:
           $ref: "#/components/responses/ErrorResponse"
   /v1/apps/import-github:
     post:
-      description: Import a GitHub topology. Entrypoints without explicit domains use the allocated public service hostname for both runtime environment references and the persisted project route table. For a new managed database without an explicit storage class, an explicit physical runtime uses a platform-approved PostgreSQL class with observed capacity when the configured default is exhausted.
+      description: Import a GitHub topology. Entrypoints without explicit domains use the allocated public service hostname for both runtime environment references and the persisted project route table. For a new managed database without an explicit storage class, an explicit physical runtime uses a platform-approved PostgreSQL class with observed capacity when the configured default is exhausted. Explicit PostgreSQL resources or runtime_resources require a platform administrator credential.
       operationId: importGitHubApp
       summary: Import Git Hub App
       tags: [Apps]
@@ -8390,6 +8392,7 @@ paths:
     post:
       operationId: importImageApp
       summary: Import Image App
+      description: Explicit PostgreSQL resources or runtime_resources require a platform administrator credential.
       tags: [Apps]
       x-fugue-handler: handleImportImageApp
       security:
@@ -8419,6 +8422,7 @@ paths:
         at most 134217728 bytes (128 MiB), and the complete multipart request may be
         at most 167772160 bytes (160 MiB). Accepted archive formats are .zip, .tgz,
         and .tar.gz; the filename extension must match the uploaded bytes.
+        Explicit PostgreSQL resources or runtime_resources require a platform administrator credential.
       tags: [Apps]
       x-fugue-handler: handleImportUploadApp
       security:
@@ -8499,6 +8503,7 @@ paths:
     patch:
       operationId: patchApp
       summary: Patch App
+      description: Changing right_sizing requires a platform administrator credential.
       tags: [Apps]
       x-fugue-handler: handlePatchApp
       security:
@@ -8981,7 +8986,7 @@ paths:
     post:
       operationId: createAppRelease
       summary: Create App Release
-      description: Stable releases matching the current app identity, runtime, image and canonical service URL acquire canonical deployment/service names when both are omitted. Any provided spec snapshot must agree on image and runtime. This supplies workload identity only; runtime readiness must still be independently observed.
+      description: Stable releases matching the current app identity, runtime, image and canonical service URL acquire canonical deployment/service names when both are omitted. Any provided spec snapshot must agree on image and runtime. For tenant callers, resource values in the snapshot must match current allocation or be omitted. This supplies workload identity only; runtime readiness must still be independently observed.
       tags: [Apps]
       x-fugue-handler: handleCreateAppRelease
       security:
@@ -9827,7 +9832,7 @@ paths:
       operationId: resizeBackingService
       summary: Resize Managed Postgres Backing Service In Place
       description: >-
-        Queues a dedicated in-place CPU and memory resize for one app-owned
+        Requires a platform administrator credential. Queues a dedicated in-place CPU and memory resize for one app-owned
         managed PostgreSQL service. The request must provide the complete
         runtime request and limit envelope; existing requests or limits cannot
         be removed. The operation only uses the Kubernetes Pod resize
@@ -10201,7 +10206,7 @@ paths:
       operationId: applyAppResourceRecommendation
       summary: Apply App Resource Recommendation
       description: >-
-        Eligible in-place CPU request operations include verified app-owned candidate
+        Requires a platform administrator credential. Eligible in-place CPU request operations include verified app-owned candidate
         and retained revision Pods. Each Pod retains its identity, limits, memory,
         and immutable Deployment template. Unsafe or unobservable revision Pods are
         deferred with evidence; they do not prevent eligible Pods from adjusting.
@@ -11862,6 +11867,12 @@ paths:
     post:
       operationId: deployApp
       summary: Deploy App
+      description: >-
+        For tenant callers, omit application and managed PostgreSQL resources and
+        right-sizing fields, including workload_class, to use the current platform allocation and policy.
+        Echoing current values is allowed. Explicit overrides require a platform
+        administrator credential. Replica and placement changes remain subject
+        to tenant capacity and placement policies.
       tags: [Apps]
       x-fugue-handler: handleDeployApp
       security:
@@ -13651,6 +13662,7 @@ paths:
     post:
       operationId: submitSourceUploadSession
       summary: Submit a frozen import intent once; replay reads its durable receipt
+      description: Explicit PostgreSQL resources or runtime_resources require a platform administrator credential.
       tags: [Apps]
       x-fugue-handler: handleSubmitSourceUploadSession
       security:

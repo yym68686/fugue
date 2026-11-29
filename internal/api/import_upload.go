@@ -223,6 +223,9 @@ func (s *Server) handleImportUploadApp(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) importUploadDecoded(w http.ResponseWriter, r *http.Request, req importUploadRequest, archiveHeader *multipart.FileHeader, archiveBytes []byte, existingUpload *model.SourceUpload) {
 	principal := mustPrincipal(r)
+	if !allowPostgresResourceOverrides(w, principal, req.Postgres) {
+		return
+	}
 	var err error
 	createOperation := func(op model.Operation) (model.Operation, error) {
 		return s.store.CreateSourceSessionOperation(op, req.sourceSessionID)
