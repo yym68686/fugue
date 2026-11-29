@@ -45,6 +45,13 @@ of exported evidence. Its tests pin the bounded representation, the replay
 digest and the rejection of malformed evidence. API tests retain the public
 response shape and authorization contract.
 
+The API-private edge credential package owns authorization, group scope and
+fixed-label counters. API supplies HTTP credentials and translates storage
+errors. The Store-private credential query returns only the bound edge ID and
+group. The scoped identity can be read by its consumers only after the
+credential resolves. Tests cover scope restrictions and fail-closed lookup,
+with PostgreSQL-backed HTTP coverage for edge and DNS requests.
+
 The API-private network witness observer owns slot limits, route rotation,
 probe execution and validation against exact route proof. The Store-private
 edge network repository owns sample and witness ingestion, passive queries and
