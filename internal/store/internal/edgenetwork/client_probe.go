@@ -1,4 +1,4 @@
-package store
+package edgenetwork
 
 import (
 	"context"
@@ -11,7 +11,7 @@ import (
 	"fugue/internal/model"
 )
 
-func (s *Store) RecordEdgeClientProbeReport(ctx context.Context, report model.EdgeClientProbeReport) error {
+func (s Repository) RecordEdgeClientProbeReport(ctx context.Context, report model.EdgeClientProbeReport) error {
 	if _, err := clientmeasurement.ValidateReport(report); err != nil {
 		return err
 	}
@@ -31,7 +31,7 @@ func (s *Store) RecordEdgeClientProbeReport(ctx context.Context, report model.Ed
 	return nil
 }
 
-func (s *Store) ListEdgeClientProbeReports(ctx context.Context, hostname string, since time.Time, limit int) ([]model.EdgeClientProbeReport, error) {
+func (s Repository) ListEdgeClientProbeReports(ctx context.Context, hostname string, since time.Time, limit int) ([]model.EdgeClientProbeReport, error) {
 	if hostname == "" || since.IsZero() || limit < 1 || limit > 256 {
 		return nil, errors.New("bounded client measurement query required")
 	}

@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformsafety"
+	"fugue/internal/store/internal/artifactcontent"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -65,7 +66,7 @@ func TestCompilerOriginalSourcesAuthenticateExactTypedSources(t *testing.T) {
 	}
 	resign := func(a model.PlatformArtifact) model.PlatformArtifact {
 		var err error
-		a.ContentHash, err = platformArtifactContentHash(a.Content)
+		a.ContentHash, err = artifactcontent.Hash(a.Content)
 		if err != nil {
 			t.Fatal(err)
 		}

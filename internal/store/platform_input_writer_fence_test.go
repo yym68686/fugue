@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/store/internal/artifactcontent"
 )
 
 func TestCompilerInputJSONBQueuedWriterSeesCommittedFence(t *testing.T) {
@@ -197,13 +198,21 @@ func testCompilerInputCurrentWriterPolicies(t *testing.T, fenced bool) {
 			// The shared contents table also stores signed artifact bodies. Input
 			// isolation must not indiscriminately prohibit their normal writes.
 			now := time.Now().UTC()
-			artifact := buildPlatformArtifactContent(model.PlatformArtifact{Content: map[string]any{"normal_artifact": policy}, CreatedAt: now, UpdatedAt: now})
-			artifact.ContentHash, err = platformArtifactContentHash(artifact.Content)
+			artifact := model.PlatformArtifact{Content: map[string]any{"normal_artifact": policy}, CreatedAt: now, UpdatedAt: now}
+			artifact.ContentHash, err = artifactcontent.Hash(artifact.Content)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err = pgUpsertPlatformArtifactContent(t.Context(), db, artifact); err != nil {
+			artifactTx, err := db.BeginTx(t.Context(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer artifactTx.Rollback()
+			if _, err = platformArtifactBodies.Put(t.Context(), artifactTx, artifact, false); err != nil {
 				t.Fatal("input fence blocked normal artifact payloads", err)
+			}
+			if err = artifactTx.Commit(); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}

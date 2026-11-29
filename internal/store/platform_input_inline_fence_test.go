@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/store/internal/artifactcontent"
 )
 
 func requireInlineFenceRejection(t *testing.T, err error) {
@@ -116,15 +117,23 @@ func TestCompilerInputInlineFenceRejectsPreparedAndReconnectingOldCredentials(t 
 	// Deliberately use snapshot-looking keys. Explicit call-site typing, not
 	// a payload heuristic, permits ordinary artifacts with this content.
 	artifact := model.PlatformArtifact{Content: map[string]any{"intent_generation": "ordinary-artifact", "policy_generation": "neutral-policy"}, CreatedAt: now, UpdatedAt: now}
-	artifact.ContentHash, err = platformArtifactContentHash(artifact.Content)
+	artifact.ContentHash, err = artifactcontent.Hash(artifact.Content)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pgUpsertPlatformArtifactContent(t.Context(), s.db, buildPlatformArtifactContent(artifact)); err != nil {
+	artifactTx, err := s.db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer artifactTx.Rollback()
+	if _, err := platformArtifactBodies.Put(t.Context(), artifactTx, artifact, false); err != nil {
 		t.Fatal("modern immutable artifact writer was blocked", err)
 	}
-	if _, err := pgUpsertPlatformArtifactContent(t.Context(), s.db, buildPlatformArtifactContent(artifact)); err != nil {
+	if _, err := platformArtifactBodies.Put(t.Context(), artifactTx, artifact, false); err != nil {
 		t.Fatal("modern content reuse was blocked", err)
+	}
+	if err := artifactTx.Commit(); err != nil {
+		t.Fatal(err)
 	}
 	s.storagePolicy.value.CompilerInputChunks = false
 	snapshot.IntentGeneration += "-modern"

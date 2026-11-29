@@ -13,7 +13,7 @@ import (
 	"fugue/internal/edgecontrol"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
-	"fugue/internal/releaseflow"
+	"fugue/internal/releasetraffic"
 	"fugue/internal/routebinding"
 	"fugue/internal/routeproof"
 )
@@ -27,7 +27,7 @@ func TestPlacementReleaseProofMatchesLegacyEdgeControlOutput(t *testing.T) {
 			traffic := model.AppTrafficPolicy{ID: "traffic-a", AppID: binding.AppID, TenantID: binding.TenantID, Mode: model.AppTrafficModeSingle, StableReleaseID: "release-a", StableWeight: 100}
 			release := model.AppRelease{ID: "release-a", AppID: binding.AppID, TenantID: binding.TenantID, RuntimeID: binding.RuntimeID, Status: model.AppReleaseStatusServing, UpstreamURL: binding.UpstreamURL, ResolvedImageRef: "registry.example/app:stable"}
 			routePolicy := model.EdgeRoutePolicy{ID: "route-policy-a", Hostname: host, AppID: binding.AppID, TenantID: binding.TenantID, RoutePolicy: model.EdgeRoutePolicyEnabled, Enabled: true, MinHealthyEdgeNodes: minimum, ExcludedEdgeIDs: []string{"other-edge"}}
-			legacy := releaseflow.ApplyAppReleaseTraffic(binding, map[string]model.AppTrafficPolicy{binding.AppID: traffic}, map[string]model.AppRelease{release.ID: release})
+			legacy := releasetraffic.ApplyAppReleaseTraffic(binding, map[string]model.AppTrafficPolicy{binding.AppID: traffic}, map[string]model.AppRelease{release.ID: release})
 			source := model.EdgeRouteIntentSnapshot{SchemaVersion: model.EdgeRouteIntentSchemaVersionV1, GeneratedAt: now, Routes: []model.EdgeRouteIntent{edgeRouteIntentFromBinding(legacy, routePolicy, now)}}
 			source.Generation = edgeRouteIntentSnapshotGeneration(source)
 			ledger := edgecontrol.NewMemoryGroupShadowLedger()
