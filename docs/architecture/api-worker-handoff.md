@@ -430,6 +430,11 @@ The standalone transfer checks the exact worker and its previous image, the
 running and rollback schema consumers, and the Controller network rule on
 both revisions. It checks active managed database policies and probes the
 PostgreSQL endpoint from the verified worker Pod before changing the owner.
+For an external ingress policy without the dedicated worker rule, the check
+compares the exact worker and every live API Pod using both the existing
+service hostname and its ClusterIP. All probes must confirm the same access
+or the same lack of response. An ambiguous probe or a difference blocks the
+transfer. The ownership change leaves those ingress policies in place.
 The transaction refuses an in-flight import. It protects the queue and
 metadata ownership while preserving the API's ability to submit and read
 jobs. A roll back to the admitted worker image preserves the database owner.

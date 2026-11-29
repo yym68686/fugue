@@ -12,6 +12,7 @@ WORKER = {"revision": "a" * 40}
 ROLLBACK = ("b" * 40, "ghcr.io/example/worker@sha256:" + "a" * 64)
 FLOOR = "c" * 40
 ACTIVE = {"owner": "worker", "fenced": True, "transferUnix": 100}
+APIS = [("api-pod-1", "api-uid-1"), ("api-pod-2", "api-uid-2")]
 
 
 class ApplyDatabaseImportHandoffTest(unittest.TestCase):
@@ -56,10 +57,11 @@ class ApplyDatabaseImportHandoffTest(unittest.TestCase):
                                       services, "numeric_uid\nno_response\nno_response", services,
                                       "local_user\naccepting\naccepting"]
         diagnostic = handoff.check_target_network(provision, PRIMARY, "worker-pod", observe_only=True,
-                                                   legacy_pods=[("api-pod", "api-uid")])["externalPolicyProbe"]
+                                                   legacy_pods=APIS[:1])["externalPolicyProbes"][0]
         self.assertEqual(["helm"], diagnostic["policyWriters"])
         self.assertEqual("no_response", diagnostic["worker"]["dnsProbe"])
         self.assertEqual("accepting", diagnostic["api"][0]["dnsProbe"])
+        self.assertEqual("unverified", diagnostic["parity"])
         provision.kube.side_effect = [*admitted, "numeric_uid\naccepting\naccepting"]
         evidence = handoff.check_target_network(provision, PRIMARY, "worker-pod")
         self.assertEqual((1, 1), (evidence["managedPostgresPolicies"], evidence["workerReachabilityProbes"]))
@@ -74,6 +76,36 @@ class ApplyDatabaseImportHandoffTest(unittest.TestCase):
         provision.kube.side_effect = [*admitted, "numeric_uid\nno_response\naccepting"]
         with self.assertRaisesRegex(ProvisionError, "reachability check failed"):
             handoff.check_target_network(provision, PRIMARY, "worker-pod")
+
+    @patch.object(handoff, "probe_target")
+    @patch.object(handoff, "active_database_targets")
+    def test_all_external_targets_require_equivalent_access(self, targets, probe):
+        owned = {"namespace": "fg-tenant", "cluster": "current", "endpoint": "stable", "id": "db",
+                 "tenant": "tenant", "project": "project", "ownerApp": "app"}
+        targets.return_value = [owned, {**owned, "cluster": "external-a"}, {**owned, "cluster": "external-b"}]
+        labels = {"app.kubernetes.io/managed-by": "fugue", "fugue.pro/backing-service-id": "db",
+                  "fugue.pro/tenant-id": "tenant", "fugue.pro/project-id": "project", "fugue.pro/owner-app-id": "app"}
+        provision = Mock(config={"namespace": "fugue-system"})
+        workloads = {"items": [{"metadata": {"name": item["cluster"], "labels": labels},
+                                "status": {"readyInstances": 1}} for item in targets.return_value]}
+        policies = {"items": [
+            {"metadata": {"name": "fugue-pg-ingress-current", "labels": {"network.fugue.dev/postgres-service-id": "db"}},
+             "spec": {"podSelector": {"matchLabels": {"cnpg.io/cluster": "current"}}, "policyTypes": ["Ingress"],
+                      "ingress": [{"ports": [{"port": 5432, "protocol": "TCP"}], "from": [{
+                          "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "fugue-system"}},
+                          "podSelector": {"matchLabels": handoff.WORKER_LABELS}}]}]}},
+            *[{"metadata": {"name": item["cluster"]}, "spec": {"podSelector": {"matchLabels": {
+                "cnpg.io/cluster": item["cluster"]}}, "policyTypes": ["Ingress"]}} for item in targets.return_value[1:]],
+        ]}
+        provision.kube.side_effect = lambda *args: json.dumps(workloads if args[-1].endswith("/clusters") else policies)
+        accepting = {"service": "bound", "dnsProbe": "accepting", "clusterIPProbe": "accepting"}
+        denied = {"service": "bound", "dnsProbe": "no_response", "clusterIPProbe": "no_response"}
+        probe.side_effect = [accepting, denied, denied, denied, accepting, accepting, accepting]
+        report = handoff.check_target_network(provision, PRIMARY, "worker-pod", legacy_pods=APIS)
+        self.assertEqual({"reachable": 1, "unreachable": 1, "unverified": 0}, report["externalPolicyParity"])
+        probe.side_effect = [accepting, denied, denied, denied, accepting, accepting, denied]
+        with self.assertRaisesRegex(ProvisionError, "reachability check failed"):
+            handoff.check_target_network(provision, PRIMARY, "worker-pod", legacy_pods=APIS)
 
     @patch.object(handoff.time, "time", return_value=106)
     @patch.object(handoff, "read_active_boundary", return_value=ACTIVE)
@@ -92,18 +124,20 @@ class ApplyDatabaseImportHandoffTest(unittest.TestCase):
 
     @patch.object(handoff, "read_active_boundary", return_value=ACTIVE)
     @patch.object(handoff, "checked_rollback", return_value=ROLLBACK)
-    @patch.object(handoff, "observe_runtimes", return_value={})
+    @patch.object(handoff, "observe_runtimes", return_value={"api": {"live": {"pods": APIS}, "rollback": {}}})
     @patch.object(handoff, "observe_registry_gc", return_value={"present": False})
+    @patch.object(handoff, "check_runtime_boundaries")
     @patch.object(handoff, "check_controller_network_rollback")
     @patch.object(handoff, "check_target_network", return_value={"workerReachabilityProbes": 1})
     @patch.object(handoff, "wait_for_active_poll", return_value={**ACTIVE, "workerPod": "worker-pod"})
-    def test_retry_confirms_worker_without_reapplying_the_sql(self, _poll, _target, _controller, _registry, _live, _rollback, _active):
+    def test_retry_confirms_worker_without_reapplying_the_sql(self, _poll, target, _controller, _boundaries, _registry, _live, _rollback, _active):
         provision = Mock()
         provision.find_primary.return_value = PRIMARY
         receipt = Mock()
         self.assertEqual({**ACTIVE, "workerPod": "worker-pod", "workerReachabilityProbes": 1},
                          handoff.apply(provision, WORKER, FLOOR, ROLLBACK[0], FLOOR, record_boundary=receipt))
         provision.sql.assert_not_called()
+        target.assert_called_once_with(provision, PRIMARY, "worker-pod", legacy_pods=APIS)
         receipt.write_text.assert_called_once()
 
 
