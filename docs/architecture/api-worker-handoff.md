@@ -42,6 +42,14 @@ creating a CA order cannot be established, keep that domain on hold until
 the order is reconciled. Existing certificates must remain available and
 issuance for other domains must continue.
 
+A first standalone release runs in standby using its own PostgreSQL login
+and the exact capability installer rehearsed in CI. It can read the active
+policy and owner. PostgreSQL refuses its attempt-state, certificate and DNS
+proof capabilities until ownership changes. The Pod has no service-account
+token and uses its own health and reconciliation metrics. The release
+records the settled Pod image and a fresh standby poll. The old API remains
+the executor and keeps the persisted order format readable by API rollback.
+
 A transfer requires an independent issuer process, a compatible current and
 rollback API, and a drain of persisted attempts. Both processes must observe
 the same stored writer. The transfer path must keep the API's challenge

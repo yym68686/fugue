@@ -1176,6 +1176,7 @@ jobs:
       observation_sample_retention_handoff: ${{ steps.observation_sample_retention_handoff.outputs.selected }}
       hosted_dns_writer_handoff: ${{ steps.hosted_dns_writer_handoff.outputs.selected }}
       database_import_worker_rehearsed: ${{ steps.database_import_worker_rehearsal.outputs.verified }}
+      tls_issuer_rehearsed: ${{ steps.tls_issuer_rehearsal.outputs.verified }}
       database_import_handoff_observation: ${{ steps.database_import_handoff_observation.outputs.selected }}
       database_import_writer_handoff: ${{ steps.database_import_writer_handoff.outputs.selected }}
       app_mail_reconcile_handoff: ${{ steps.app_mail_reconcile_handoff.outputs.selected }}
@@ -1357,6 +1358,21 @@ jobs:
           go test -count=1 -v ./internal/dbimportworker ./internal/appdbimport ./cmd/fugue-database-import-worker
           docker build --platform linux/amd64 --file Dockerfile.database-import-worker --tag fugue-database-import-worker:ci .
           test "$(docker image inspect --format '{{.Config.User}}' fugue-database-import-worker:ci)" = '65532:65532'
+          echo 'verified=true' >> "$GITHUB_OUTPUT"
+      - name: Rehearse the isolated TLS issuer store and ACME recovery
+        id: tls_issuer_rehearsal
+        timeout-minutes: 15
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
+          FUGUE_STORE_TEST_POSTGRES: postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test?sslmode=disable
+        run: |
+          set -euo pipefail
+          base="$BASE_SHA"
+          if [[ ! "$base" =~ ^[0-9a-f]{40}$ || "$base" == 0000000000000000000000000000000000000000 ]]; then base="$(git rev-parse HEAD^)"; fi
+          if git diff --quiet "$base" HEAD -- Dockerfile.tls-issuer cmd/fugue-tls-issuer deploy/releases/tls-issuer internal/tlsissuer internal/tlsissuance internal/schemamigrate/tls_issuer_worker.sql scripts/provision_tls_issuer.py scripts/verify_tls_issuer.py .github/workflows/ci.yml; then exit 0; fi
+          go test -count=1 ./internal/tlsissuer ./internal/tlsissuance ./cmd/fugue-tls-issuer
+          docker build --platform linux/amd64 --file Dockerfile.tls-issuer --tag fugue-tls-issuer:ci .
+          test "$(docker image inspect --format '{{.Config.User}}' fugue-tls-issuer:ci)" = '65532:65532'
           echo 'verified=true' >> "$GITHUB_OUTPUT"
       - name: Admit a standalone application mail handoff
         id: app_mail_reconcile_handoff
@@ -4929,6 +4945,48 @@ jobs:
         with:
           name: fugue-database-import-worker-boundary-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fugue-database-import-worker-boundary.json
+          if-no-files-found: error
+          retention-days: 30
+
+  deploy_tls_issuer:
+    needs: [prepush, component-build, deploy_schema]
+    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && needs.prepush.outputs.tls_issuer_rehearsed == 'true' && needs.component-build.result == 'success' && (needs.deploy_schema.result == 'success' || needs.deploy_schema.result == 'skipped') && contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'tls-issuer') }}
+    timeout-minutes: 16
+    runs-on: [self-hosted, linux, x64, fugue, control-plane]
+    environment: production
+    concurrency: {group: fugue-production-tls-issuer, cancel-in-progress: false, queue: max}
+    permissions: {actions: read, contents: read, packages: read}
+    steps:
+      - name: Inspect generated metadata before checkout
+        working-directory: ${{ runner.temp }}
+        run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
+      - name: Install only the first standalone TLS issuer database capability
+        run: |
+          set -euo pipefail
+          dir=deploy/releases/tls-issuer
+          installer=internal/schemamigrate/tls_issuer_worker.sql
+          git fetch origin main
+          git diff --exit-code HEAD origin/main -- "$dir" "$installer" deploy/releases/components.json deploy/environments/production/cnpg-controller/release.json scripts/provision_tls_issuer.py scripts/provision_observation_worker_database.py scripts/verify_tls_issuer.py .github/workflows/ci.yml
+          if jq -e '.expectedPreviousPresent == false' "$dir/intent.json" >/dev/null; then
+            python3 -B -m scripts.provision_tls_issuer "$dir/database.json" --apply
+          else
+            git diff --exit-code HEAD^ HEAD -- "$dir/database.json" "$installer"
+          fi
+      - uses: ./.github/actions/deploy-declarative-component
+        with: {component: tls-issuer, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
+      - name: Verify the exact issuer Pod and the database owner it observes
+        run: |
+          set -euo pipefail
+          python3 -B -m scripts.verify_tls_issuer deploy/releases/tls-issuer/database.json \
+            "$RUNNER_TEMP/fugue-component-artifact/fugue-tls-issuer-artifact-receipt.json" "$GITHUB_SHA" \
+            > "$RUNNER_TEMP/fugue-tls-issuer-boundary.json"
+      - name: Retain the independent TLS issuer evidence
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fugue-tls-issuer-boundary-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fugue-tls-issuer-boundary.json
           if-no-files-found: error
           retention-days: 30
 

@@ -11,7 +11,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"golang.org/x/crypto/acme"
@@ -25,6 +27,7 @@ const LeaseDuration = 30 * time.Minute
 
 var ErrDeferred = errors.New("certificate issuance deferred")
 var ErrLeaseLost = errors.New("certificate issuance lease lost")
+var errOrderCreationUnknown = errors.New("ACME order creation outcome is unknown")
 
 type Certificate struct {
 	PEM      string
@@ -48,6 +51,9 @@ type Engine struct {
 	Owner      string
 	Now        func() time.Time
 	HTTPClient *http.Client
+	// LegacyOrderTracking keeps the persisted state compatible with API rollback
+	// while the API still owns issuance. The independent worker can resume orders.
+	LegacyOrderTracking bool
 	// Issue is injectable for deterministic failure/lease tests. Production uses ACME.
 	Issue func(context.Context, Policy, DomainPolicy, string) (Certificate, error)
 }
@@ -88,6 +94,10 @@ func (e *Engine) Reconcile(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		if awaitingOrderRecovery(state.Order, d) {
+			observationErrors = errors.Join(observationErrors, fmt.Errorf("%s: %w", d.Hostname, errOrderCreationUnknown))
+			continue
+		}
 		if state.NextAttempt.After(e.now()) || state.LeaseUntil.After(e.now()) {
 			continue
 		}
@@ -106,6 +116,9 @@ func (e *Engine) issueDomain(parent context.Context, p Policy, d DomainPolicy, p
 	err := e.Backend.UpdateState(ctx, p, d.Hostname, func(state *State) error {
 		if state.NextAttempt.After(now) || state.LeaseUntil.After(now) {
 			return ErrDeferred
+		}
+		if awaitingOrderRecovery(state.Order, d) {
+			return errOrderCreationUnknown
 		}
 		state.Owner = e.Owner
 		state.LeaseUntil = now.Add(LeaseDuration)
@@ -131,6 +144,7 @@ func (e *Engine) issueDomain(parent context.Context, p Policy, d DomainPolicy, p
 			state.KeyAuthorization = ""
 			state.ChallengeExpires = time.Time{}
 			if resultErr == nil {
+				state.Order = nil
 				state.Failures = 0
 				state.LastError = ""
 				state.LastSuccess = e.now()
@@ -207,6 +221,9 @@ func RetryAt(now time.Time, base time.Duration, failures int, err error) time.Ti
 }
 
 func FailureClass(err error) string {
+	if errors.Is(err, errOrderCreationUnknown) {
+		return "ca_order_creation_unknown"
+	}
 	var problem *acme.Error
 	if errors.As(err, &problem) {
 		if problem.StatusCode == 429 {
@@ -252,25 +269,26 @@ func (e *Engine) account(ctx context.Context, p Policy) (*acme.Client, error) {
 			return nil, err
 		}
 	}
-	block, _ := pem.Decode([]byte(keyState.AccountKeyPEM))
-	if block == nil {
-		return nil, errors.New("stored ACME account key is invalid")
-	}
-	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	client, err := e.accountClient(p, keyState)
 	if err != nil {
 		return nil, err
 	}
-	key, ok := parsed.(*ecdsa.PrivateKey)
-	if !ok {
-		return nil, errors.New("unsupported stored ACME account key")
-	}
-	client := &acme.Client{Key: key, DirectoryURL: p.DirectoryURL, HTTPClient: e.HTTPClient, UserAgent: "Fugue centralized certificate issuer", KID: acme.KeyID(keyState.AccountURI), RetryBackoff: func(int, *http.Request, *http.Response) time.Duration { return 0 }}
 	if client.KID == "" {
 		var contacts []string
 		if p.Contact != "" {
 			contacts = []string{p.Contact}
 		}
 		account, err := client.Register(ctx, &acme.Account{Contact: contacts}, acme.AcceptTOS)
+		if errors.Is(err, acme.ErrAccountAlreadyExists) && client.KID != "" {
+			// Register found the same persisted account key after an earlier
+			// registration response was lost. The ACME client keeps its URL.
+			err = nil
+		} else if err == nil {
+			client.KID = acme.KeyID(account.URI)
+		}
+		if err == nil && client.KID == "" {
+			err = errors.New("ACME authority returned no account URL")
+		}
 		if err != nil {
 			persistCtx, done := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			defer done()
@@ -287,12 +305,109 @@ func (e *Engine) account(ctx context.Context, p Policy) (*acme.Client, error) {
 			}
 			return nil, err
 		}
-		client.KID = acme.KeyID(account.URI)
-		if err = e.Backend.UpdateState(ctx, p, "account", func(state *State) error { state.AccountURI = account.URI; return nil }); err != nil {
+		if err = e.Backend.UpdateState(ctx, p, "account", func(state *State) error {
+			state.AccountURI = string(client.KID)
+			state.Failures = 0
+			state.LastError = ""
+			state.NextAttempt = time.Time{}
+			return nil
+		}); err != nil {
 			return nil, err
 		}
 	}
 	return client, nil
+}
+
+func (e *Engine) accountClient(p Policy, state State) (*acme.Client, error) {
+	block, _ := pem.Decode([]byte(state.AccountKeyPEM))
+	if block == nil {
+		return nil, errors.New("stored ACME account key is invalid")
+	}
+	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		return nil, err
+	}
+	key, ok := parsed.(*ecdsa.PrivateKey)
+	if !ok {
+		return nil, errors.New("unsupported stored ACME account key")
+	}
+	return &acme.Client{Key: key, DirectoryURL: p.DirectoryURL, HTTPClient: e.HTTPClient,
+		UserAgent: "Fugue centralized certificate issuer", KID: acme.KeyID(state.AccountURI),
+		RetryBackoff: func(int, *http.Request, *http.Response) time.Duration { return 0 }}, nil
+}
+
+// RecoverOrder binds an explicitly identified CA order to an existing hold.
+// The authority lookup uses the persisted account and performs no CA write.
+func (e *Engine) RecoverOrder(ctx context.Context, host, orderURI string) error {
+	p, err := e.Backend.ReadPolicy(ctx)
+	if err != nil {
+		return err
+	}
+	domain, found := p.Domain(host)
+	if !p.Enabled || !found || domain.Mode == "external" || p.Validate() != nil {
+		return ErrDeferred
+	}
+	if !sameAuthorityURL(p.DirectoryURL, orderURI) {
+		return errors.New("recovery order must use the configured HTTPS authority")
+	}
+	state, err := e.Backend.ReadState(ctx, p, host)
+	if err != nil {
+		return err
+	}
+	if !awaitingOrderRecovery(state.Order, domain) || state.LeaseUntil.After(e.now()) {
+		return ErrDeferred
+	}
+	account, err := e.Backend.ReadState(ctx, p, "account")
+	if err != nil {
+		return err
+	}
+	if account.AccountURI == "" || !sameAuthorityURL(p.DirectoryURL, account.AccountURI) {
+		return errors.New("recovery requires the existing ACME account")
+	}
+	client, err := e.accountClient(p, account)
+	if err != nil {
+		return err
+	}
+	order, err := client.GetOrder(ctx, orderURI)
+	if err != nil {
+		return err
+	}
+	if order.URI == "" {
+		order.URI = orderURI
+	}
+	if order.URI != orderURI || validateOrderIdentity(order, domain) != nil ||
+		(order.Status != acme.StatusPending && order.Status != acme.StatusReady) ||
+		(!order.Expires.IsZero() && !order.Expires.After(e.now())) {
+		return errors.New("recovery order does not establish a resumable issuance")
+	}
+	current, err := e.Backend.ReadPolicy(ctx)
+	if err != nil {
+		return err
+	}
+	if current.Generation != p.Generation {
+		return ErrLeaseLost
+	}
+	return e.Backend.UpdateState(ctx, p, host, func(saved *State) error {
+		if saved.Order == nil || *saved.Order != *state.Order || saved.LeaseUntil.After(e.now()) {
+			return ErrLeaseLost
+		}
+		saved.Order.URI = order.URI
+		saved.Order.ExpiresAt = order.Expires
+		saved.Order.CreationPending = false
+		saved.LastError = ""
+		saved.NextAttempt = time.Time{}
+		return nil
+	})
+}
+
+func sameAuthorityURL(directory, order string) bool {
+	base, err := url.Parse(directory)
+	if err != nil {
+		return false
+	}
+	target, err := url.Parse(order)
+	return err == nil && target.Scheme == "https" && target.User == nil && target.Fragment == "" &&
+		strings.EqualFold(target.Host, base.Host) && target.Path != ""
 }
 
 func (e *Engine) issueACME(ctx context.Context, p Policy, d DomainPolicy, _ string) (Certificate, error) {
@@ -303,9 +418,15 @@ func (e *Engine) issueACME(ctx context.Context, p Policy, d DomainPolicy, _ stri
 	if err = e.fence(ctx, p, d); err != nil {
 		return Certificate{}, err
 	}
-	order, err := client.AuthorizeOrder(ctx, acme.DomainIDs(d.Hostname))
+	order, progress, err := e.openOrder(ctx, client, p, d)
 	if err != nil {
 		return Certificate{}, err
+	}
+	if order.Status == acme.StatusProcessing || order.Status == acme.StatusValid {
+		return e.readFinalizedOrder(ctx, client, p, d, order, progress)
+	}
+	if order.Status != acme.StatusPending && order.Status != acme.StatusReady {
+		return Certificate{}, errors.New("unexpected ACME order state")
 	}
 	for _, authorizationURL := range order.AuthzURLs {
 		auth, err := client.GetAuthorization(ctx, authorizationURL)
@@ -369,13 +490,17 @@ func (e *Engine) issueACME(ctx context.Context, p Policy, d DomainPolicy, _ stri
 			return Certificate{}, err
 		}
 	}
-	if _, err = client.WaitOrder(ctx, order.URI); err != nil {
+	ready, err := client.WaitOrder(ctx, order.URI)
+	if err != nil {
 		return Certificate{}, err
+	}
+	if ready.Status == acme.StatusValid {
+		return e.readFinalizedOrder(ctx, client, p, d, ready, progress)
 	}
 	if err = e.fence(ctx, p, d); err != nil {
 		return Certificate{}, err
 	}
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := e.orderKey(ctx, p, d, progress)
 	if err != nil {
 		return Certificate{}, err
 	}
@@ -387,6 +512,185 @@ func (e *Engine) issueACME(ctx context.Context, p Policy, d DomainPolicy, _ stri
 	if err != nil {
 		return Certificate{}, err
 	}
+	return orderCertificate(chain, progress.CertificateKey)
+}
+
+func (e *Engine) openOrder(ctx context.Context, client *acme.Client, p Policy, d DomainPolicy) (*acme.Order, *OrderProgress, error) {
+	state, err := e.Backend.ReadState(ctx, p, d.Hostname)
+	if err != nil {
+		return nil, nil, err
+	}
+	progress := state.Order
+	if awaitingOrderRecovery(progress, d) {
+		return nil, nil, errOrderCreationUnknown
+	}
+	// The state key already binds the CA directory, account and hostname.
+	// Policy generation fences effects, but an edit must not discard an order
+	// and private key that are still owned by the same app and tenant.
+	if progress != nil && progress.AppID == d.AppID && progress.TenantID == d.TenantID {
+		if progress.URI == "" {
+			return nil, nil, errors.New("stored ACME order URI is missing")
+		}
+		order, err := client.GetOrder(ctx, progress.URI)
+		if err == nil {
+			// A read can omit Location. The persisted URI already identifies
+			// the order created by this account for this domain.
+			if order.URI == "" {
+				order.URI = progress.URI
+			} else if order.URI != progress.URI {
+				return nil, nil, errors.New("ACME order URI changed")
+			}
+			if err := validateOrderIdentity(order, d); err != nil {
+				return nil, nil, err
+			}
+			if order.Status != acme.StatusInvalid && (progress.ExpiresAt.IsZero() || progress.ExpiresAt.After(e.now()) ||
+				order.Status == acme.StatusValid || order.Status == acme.StatusProcessing) {
+				return order, progress, nil
+			}
+		}
+		if err != nil {
+			var problem *acme.Error
+			if !errors.As(err, &problem) || (problem.StatusCode != http.StatusNotFound && problem.StatusCode != http.StatusGone) {
+				return nil, nil, err
+			}
+		}
+	}
+	if _, err := client.Discover(ctx); err != nil {
+		return nil, nil, err
+	}
+	if err := e.fence(ctx, p, d); err != nil {
+		return nil, nil, err
+	}
+	if e.LegacyOrderTracking {
+		order, err := client.AuthorizeOrder(ctx, acme.DomainIDs(d.Hostname))
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := validateOrderIdentity(order, d); err != nil {
+			return nil, nil, err
+		}
+		return order, &OrderProgress{URI: order.URI, ExpiresAt: order.Expires}, nil
+	}
+	progress = &OrderProgress{CreationPending: true, Generation: p.Generation, IssuerID: p.IssuerID, TenantID: d.TenantID, AppID: d.AppID}
+	if err := e.updateOrder(ctx, p, d, progress); err != nil {
+		return nil, nil, err
+	}
+	order, err := client.AuthorizeOrder(ctx, acme.DomainIDs(d.Hostname))
+	if err != nil {
+		var problem *acme.Error
+		if errors.As(err, &problem) && problem.StatusCode >= 400 && problem.StatusCode < 500 &&
+			strings.HasPrefix(problem.ProblemType, "urn:ietf:params:acme:error:") {
+			if clearErr := e.updateOrder(ctx, p, d, nil); clearErr == nil {
+				return nil, nil, err
+			} else {
+				err = errors.Join(err, clearErr)
+			}
+		}
+		return nil, nil, errors.Join(errOrderCreationUnknown, err)
+	}
+	if err := validateOrderIdentity(order, d); err != nil {
+		return nil, nil, errors.Join(errOrderCreationUnknown, err)
+	}
+	progress.URI = order.URI
+	progress.ExpiresAt = order.Expires
+	progress.CreationPending = false
+	if err := e.updateOrder(ctx, p, d, progress); err != nil {
+		return nil, nil, errors.Join(errOrderCreationUnknown, err)
+	}
+	return order, progress, nil
+}
+
+func awaitingOrderRecovery(progress *OrderProgress, domain DomainPolicy) bool {
+	return progress != nil && progress.CreationPending && progress.AppID == domain.AppID && progress.TenantID == domain.TenantID
+}
+
+func validateOrderIdentity(order *acme.Order, d DomainPolicy) error {
+	if order.URI == "" || len(order.Identifiers) != 1 || order.Identifiers[0].Type != "dns" || order.Identifiers[0].Value != d.Hostname {
+		return errors.New("ACME order identity differs")
+	}
+	return nil
+}
+
+func (e *Engine) updateOrder(ctx context.Context, p Policy, d DomainPolicy, progress *OrderProgress) error {
+	return e.Backend.UpdateState(ctx, p, d.Hostname, func(state *State) error {
+		if state.Owner != e.Owner || !state.LeaseUntil.After(e.now().Add(time.Minute)) {
+			return ErrLeaseLost
+		}
+		state.Order = nil
+		if progress != nil {
+			copy := *progress
+			state.Order = &copy
+		}
+		return nil
+	})
+}
+
+func (e *Engine) orderKey(ctx context.Context, p Policy, d DomainPolicy, progress *OrderProgress) (*ecdsa.PrivateKey, error) {
+	if progress.CertificateKey != "" {
+		block, _ := pem.Decode([]byte(progress.CertificateKey))
+		if block == nil {
+			return nil, errors.New("stored ACME certificate key is invalid")
+		}
+		parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+		if err != nil {
+			return nil, err
+		}
+		key, ok := parsed.(*ecdsa.PrivateKey)
+		if !ok {
+			return nil, errors.New("unsupported stored ACME certificate key")
+		}
+		return key, nil
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return nil, err
+	}
+	progress.CertificateKey = string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+	if !e.LegacyOrderTracking {
+		if err := e.updateOrder(ctx, p, d, progress); err != nil {
+			return nil, err
+		}
+	}
+	return key, nil
+}
+
+func (e *Engine) readFinalizedOrder(ctx context.Context, client *acme.Client, p Policy, d DomainPolicy, order *acme.Order, progress *OrderProgress) (Certificate, error) {
+	if progress.CertificateKey == "" {
+		return Certificate{}, errors.New("ACME finalized order has no durable certificate key")
+	}
+	if order.Status == acme.StatusProcessing {
+		current, err := client.WaitOrder(ctx, order.URI)
+		if err != nil {
+			return Certificate{}, err
+		}
+		order = current
+	}
+	if order.Status != acme.StatusValid || order.CertURL == "" {
+		return Certificate{}, errors.New("ACME finalized certificate is unavailable")
+	}
+	if order.URI == "" {
+		order.URI = progress.URI
+	} else if order.URI != progress.URI {
+		return Certificate{}, errors.New("ACME order URI changed")
+	}
+	if err := validateOrderIdentity(order, d); err != nil {
+		return Certificate{}, err
+	}
+	if err := e.fence(ctx, p, d); err != nil {
+		return Certificate{}, err
+	}
+	chain, err := client.FetchCert(ctx, order.CertURL, true)
+	if err != nil {
+		return Certificate{}, err
+	}
+	return orderCertificate(chain, progress.CertificateKey)
+}
+
+func orderCertificate(chain [][]byte, keyPEM string) (Certificate, error) {
 	if len(chain) == 0 {
 		return Certificate{}, errors.New("CA returned empty certificate chain")
 	}
@@ -394,11 +698,7 @@ func (e *Engine) issueACME(ctx context.Context, p Policy, d DomainPolicy, _ stri
 	if err != nil {
 		return Certificate{}, err
 	}
-	der, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil {
-		return Certificate{}, err
-	}
-	cert := Certificate{KeyPEM: string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})), SHA256: fmt.Sprintf("%x", sha256.Sum256(leaf.Raw)), NotAfter: leaf.NotAfter}
+	cert := Certificate{KeyPEM: keyPEM, SHA256: fmt.Sprintf("%x", sha256.Sum256(leaf.Raw)), NotAfter: leaf.NotAfter}
 	for _, der := range chain {
 		cert.PEM += string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 	}

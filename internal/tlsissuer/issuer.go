@@ -24,9 +24,8 @@ type Store interface {
 	ReadTLSIssuanceWriter(context.Context) (store.TLSIssuanceWriter, error)
 	ReadTLSIssuanceState(context.Context, string, string, string) (tlsissuance.State, error)
 	UpdateTLSIssuanceStateForWriter(context.Context, store.TLSIssuanceWriter, string, string, string, func(*tlsissuance.State) error) error
-	GetAppDomain(string) (model.AppDomain, error)
-	GetEdgeTLSCertificate(string) (model.EdgeTLSCertificate, error)
-	GetAppMetadata(string) (model.App, error)
+	ReadTLSIssuanceCertificate(context.Context, tlsissuance.DomainPolicy) (model.EdgeTLSCertificate, error)
+	ReadTLSIssuanceProject(context.Context, tlsissuance.DomainPolicy) (string, error)
 	PublishIssuedAppDomainCertificate(context.Context, model.EdgeTLSCertificate, string, string, store.TLSIssuanceEffect) (model.EdgeTLSCertificate, error)
 	PresentIssuerDNSChallenge(context.Context, model.DNSACMEChallenge, store.TLSIssuanceEffect) (model.DNSACMEChallenge, error)
 	RemoveIssuerDNSChallenge(context.Context, model.DNSACMEChallenge, store.TLSIssuanceEffect) (model.DNSACMEChallenge, error)
@@ -53,22 +52,12 @@ func (b backend) UpdateState(ctx context.Context, p tlsissuance.Policy, host str
 }
 
 func (b backend) CurrentCertificate(ctx context.Context, d tlsissuance.DomainPolicy) (tlsissuance.Certificate, error) {
-	if err := ctx.Err(); err != nil {
-		return tlsissuance.Certificate{}, err
-	}
-	domain, err := b.store.GetAppDomain(d.Hostname)
+	c, err := b.store.ReadTLSIssuanceCertificate(ctx, d)
 	if err != nil {
 		return tlsissuance.Certificate{}, err
 	}
-	if domain.AppID != d.AppID || domain.TenantID != d.TenantID || domain.Status != model.AppDomainStatusVerified {
-		return tlsissuance.Certificate{}, errors.New("certificate owner changed")
-	}
-	c, err := b.store.GetEdgeTLSCertificate(d.Hostname)
-	if errors.Is(err, store.ErrNotFound) {
+	if c.Hostname == "" {
 		return tlsissuance.Certificate{}, nil
-	}
-	if err != nil {
-		return tlsissuance.Certificate{}, err
 	}
 	if c.AppID != d.AppID || c.TenantID != d.TenantID {
 		return tlsissuance.Certificate{}, errors.New("shared certificate belongs to different owner")
@@ -88,12 +77,12 @@ func (b backend) PublishCertificate(ctx context.Context, p tlsissuance.Policy, d
 	if err != nil {
 		return err
 	}
-	app, err := b.store.GetAppMetadata(d.AppID)
+	project, err := b.store.ReadTLSIssuanceProject(ctx, d)
 	if err != nil {
 		return err
 	}
 	_, err = b.store.PublishIssuedAppDomainCertificate(ctx, model.EdgeTLSCertificate{Hostname: d.Hostname, AppID: d.AppID, TenantID: d.TenantID,
-		CertificatePEM: c.PEM, PrivateKeyPEM: c.KeyPEM, CertificateSHA256: c.SHA256, NotAfter: &leaf.NotAfter, IssuerStorage: "fugue-central-acme", MetadataJSON: "{}"}, app.ProjectID, previous, b.effect(p, d))
+		CertificatePEM: c.PEM, PrivateKeyPEM: c.KeyPEM, CertificateSHA256: c.SHA256, NotAfter: &leaf.NotAfter, IssuerStorage: "fugue-central-acme", MetadataJSON: "{}"}, project, previous, b.effect(p, d))
 	return err
 }
 
@@ -223,14 +212,43 @@ func verifyChallengeTarget(ctx context.Context, d tlsissuance.DomainPolicy, targ
 }
 
 func Run(ctx context.Context, db Store, writer store.TLSIssuanceWriter, logf func(string, ...any)) {
+	run(ctx, db, writer, logf, nil, nil)
+}
+
+// RunWorker reports entry into an active pass separately from completion. DNS
+// propagation can take longer than the ownership handoff observation window.
+func RunWorker(ctx context.Context, db *PostgresWorker, logf func(string, ...any), entered, completed func()) {
+	run(ctx, db, store.TLSIssuanceWorkerWriter, logf, entered, completed)
+}
+
+func RecoverWorkerOrder(ctx context.Context, db *PostgresWorker, host, uri string) error {
+	return newEngine(db, store.TLSIssuanceWorkerWriter).RecoverOrder(ctx, host, uri)
+}
+
+func newEngine(db Store, writer store.TLSIssuanceWriter) *tlsissuance.Engine {
 	owner := model.NewID("issuer")
-	engine := &tlsissuance.Engine{Backend: backend{store: db, writer: writer, owner: owner}, Owner: owner, HTTPClient: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	return &tlsissuance.Engine{Backend: backend{store: db, writer: writer, owner: owner}, Owner: owner,
+		LegacyOrderTracking: writer == store.TLSIssuanceAPIWriter,
+		HTTPClient:          &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+}
+
+func run(ctx context.Context, db Store, writer store.TLSIssuanceWriter, logf func(string, ...any), entered, completed func()) {
+	engine := newEngine(db, writer)
 	for {
 		probe, cancel := context.WithTimeout(ctx, 3*time.Second)
 		owner, err := db.ReadTLSIssuanceWriter(probe)
+		if err == nil && completed != nil {
+			_, err = db.ReadTLSIssuancePolicy(probe)
+		}
 		cancel()
 		if err == nil && owner == writer {
+			if entered != nil {
+				entered()
+			}
 			err = engine.Reconcile(ctx)
+		}
+		if err == nil && completed != nil {
+			completed()
 		}
 		if err != nil && !errors.Is(err, tlsissuance.ErrDeferred) && !errors.Is(err, store.ErrConflict) && ctx.Err() == nil && logf != nil {
 			logf("certificate issuance pass failed class=%s", tlsissuance.FailureClass(err))

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	"fugue/internal/model"
 	"fugue/internal/tlsissuance"
 )
 
@@ -228,6 +229,32 @@ WHERE p.key=$1 AND s.key=$2`, tlsIssuancePolicyKey, stateKey).Scan(&policy, &sta
 
 func (s *Store) ReadTLSIssuanceWriter(ctx context.Context) (TLSIssuanceWriter, error) {
 	return readTLSIssuanceWriter(ctx, s.db)
+}
+
+func (s *Store) ReadTLSIssuanceCertificate(ctx context.Context, d tlsissuance.DomainPolicy) (model.EdgeTLSCertificate, error) {
+	if err := ctx.Err(); err != nil {
+		return model.EdgeTLSCertificate{}, err
+	}
+	domain, err := s.GetAppDomain(d.Hostname)
+	if err != nil || domain.AppID != d.AppID || domain.TenantID != d.TenantID || domain.Status != model.AppDomainStatusVerified {
+		if err == nil {
+			err = tlsissuance.ErrLeaseLost
+		}
+		return model.EdgeTLSCertificate{}, err
+	}
+	cert, err := s.GetEdgeTLSCertificate(d.Hostname)
+	if errors.Is(err, ErrNotFound) {
+		return model.EdgeTLSCertificate{}, nil
+	}
+	return cert, err
+}
+
+func (s *Store) ReadTLSIssuanceProject(ctx context.Context, d tlsissuance.DomainPolicy) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	app, err := s.GetAppMetadata(d.AppID)
+	return app.ProjectID, err
 }
 
 func readTLSIssuanceWriter(ctx context.Context, db interface {
