@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"fugue/internal/api/internal/capturereceipts"
 	"fugue/internal/dnsfacts"
 	"fugue/internal/model"
 
@@ -18,33 +19,11 @@ import (
 
 // These receipts are local-only, bounded, metadata-only evidence. They do not
 // authorize a candidate, renew a fact or store tenant identity, paths or errors.
-const captureReceiptLimit = 24
+const captureReceiptLimit = capturereceipts.CaptureLimit
 const captureEventLimit = 12
-const dnsCaptureFailureLimit = 8
+const dnsCaptureFailureLimit = capturereceipts.DNSFailureLimit
 
-type captureObservations struct {
-	mu                     sync.Mutex
-	sequence               uint64
-	completed              uint64
-	evicted                uint64
-	receipts               []captureReceipt
-	agentFailures          []captureReceipt
-	agentFailureTotal      uint64
-	agentFailureEvicted    uint64
-	dnsFailures            []captureReceipt
-	dnsFailureTotal        uint64
-	dnsFailureEvicted      uint64
-	trafficFailures        []trafficDiagnosticFailure
-	trafficFailureTotal    uint64
-	trafficFailureEvicted  uint64
-	dnsPreflightCompleted  uint64
-	dnsPreflightFailures   []dnsPreflightFailure
-	dnsPreflightTotal      uint64
-	dnsPreflightEvicted    uint64
-	consumerFailures       []consumerRequestFailure
-	consumerFailureTotal   uint64
-	consumerFailureEvicted uint64
-}
+type captureObservations = capturereceipts.Ledger[captureReceipt, trafficDiagnosticFailure, dnsPreflightFailure, consumerRequestFailure]
 
 type captureReceipt struct {
 	Sequence            uint64                    `json:"sequence"`
@@ -260,10 +239,7 @@ type captureTraceKey struct{}
 type capturePurposeKey struct{}
 
 func (s *Server) beginCaptureTrace(ctx context.Context, kind string) (context.Context, *captureTrace) {
-	s.captures.mu.Lock()
-	s.captures.sequence++
-	sequence := s.captures.sequence
-	s.captures.mu.Unlock()
+	sequence := s.captures.Start()
 	t := &captureTrace{receipt: captureReceipt{Sequence: sequence, Kind: kind, StartedAt: time.Now().UTC()}}
 	return context.WithValue(ctx, captureTraceKey{}, t), t
 }
@@ -331,37 +307,7 @@ func (s *Server) finishCaptureTrace(trace *captureTrace, outcome string, err err
 	receipt.FinishedAt = time.Now().UTC()
 	receipt.Candidates, receipt.Minimum = candidates, minimum
 	trace.mu.Unlock()
-	s.captures.mu.Lock()
-	defer s.captures.mu.Unlock()
-	s.captures.completed++
-	if len(s.captures.receipts) == captureReceiptLimit {
-		copy(s.captures.receipts, s.captures.receipts[1:])
-		s.captures.receipts = s.captures.receipts[:captureReceiptLimit-1]
-		s.captures.evicted++
-	}
-	s.captures.receipts = append(s.captures.receipts, receipt)
-	// Successful DNS/preview reads share the ordinary ring, but cannot evict
-	// evidence of a real Agent request failure from this independent budget.
-	if receipt.Kind == "agent-request" && err != nil {
-		s.captures.agentFailureTotal++
-		if len(s.captures.agentFailures) == captureReceiptLimit {
-			copy(s.captures.agentFailures, s.captures.agentFailures[1:])
-			s.captures.agentFailures = s.captures.agentFailures[:captureReceiptLimit-1]
-			s.captures.agentFailureEvicted++
-		}
-		s.captures.agentFailures = append(s.captures.agentFailures, receipt)
-	}
-	// Frequent successful management reads must not erase the failed comparison
-	// before an operator can correlate it with the exact release metadata.
-	if receipt.Kind == "dns-runtime-facts" && err != nil {
-		s.captures.dnsFailureTotal++
-		if len(s.captures.dnsFailures) == dnsCaptureFailureLimit {
-			copy(s.captures.dnsFailures, s.captures.dnsFailures[1:])
-			s.captures.dnsFailures = s.captures.dnsFailures[:dnsCaptureFailureLimit-1]
-			s.captures.dnsFailureEvicted++
-		}
-		s.captures.dnsFailures = append(s.captures.dnsFailures, receipt)
-	}
+	s.captures.Finish(receipt, receipt.Kind, err != nil)
 	return receipt
 }
 
@@ -507,27 +453,24 @@ func dnsObservationRejection(value string) string {
 }
 
 func (s *Server) captureSnapshot() any {
-	s.captures.mu.Lock()
-	defer s.captures.mu.Unlock()
-	// Completed receipts never mutate. The outer slice must be detached because
-	// subsequent eviction shifts the backing array.
-	return map[string]any{"schema": "fugue.capture-receipts/v1", "receipts": append([]captureReceipt(nil), s.captures.receipts...),
-		"started": s.captures.sequence, "evicted": s.captures.evicted, "limit": captureReceiptLimit,
-		"completed": s.captures.completed, "in_flight": s.captures.sequence - s.captures.completed,
-		"agent_failures": map[string]any{"receipts": append([]captureReceipt(nil), s.captures.agentFailures...),
-			"total": s.captures.agentFailureTotal, "evicted": s.captures.agentFailureEvicted, "limit": captureReceiptLimit,
+	snapshot := s.captures.Snapshot()
+	return map[string]any{"schema": "fugue.capture-receipts/v1", "receipts": snapshot.Captures.Receipts,
+		"started": snapshot.Started, "evicted": snapshot.Captures.Evicted, "limit": captureReceiptLimit,
+		"completed": snapshot.Captures.Total, "in_flight": snapshot.Started - snapshot.Captures.Total,
+		"agent_failures": map[string]any{"receipts": snapshot.AgentFailures.Receipts,
+			"total": snapshot.AgentFailures.Total, "evicted": snapshot.AgentFailures.Evicted, "limit": captureReceiptLimit,
 			"coverage": "completed_agent_request_capture_errors_not_all_http_response_failures"},
-		"dns_failures": map[string]any{"receipts": append([]captureReceipt(nil), s.captures.dnsFailures...),
-			"total": s.captures.dnsFailureTotal, "evicted": s.captures.dnsFailureEvicted, "limit": dnsCaptureFailureLimit,
+		"dns_failures": map[string]any{"receipts": snapshot.DNSFailures.Receipts,
+			"total": snapshot.DNSFailures.Total, "evicted": snapshot.DNSFailures.Evicted, "limit": dnsCaptureFailureLimit,
 			"coverage": "completed_dns_runtime_fact_read_errors_not_public_dns_query_failures"},
-		"traffic_failures": map[string]any{"receipts": append([]trafficDiagnosticFailure(nil), s.captures.trafficFailures...),
-			"total": s.captures.trafficFailureTotal, "evicted": s.captures.trafficFailureEvicted, "limit": trafficFailureLimit,
+		"traffic_failures": map[string]any{"receipts": snapshot.TrafficFailures.Receipts,
+			"total": snapshot.TrafficFailures.Total, "evicted": snapshot.TrafficFailures.Evicted, "limit": trafficFailureLimit,
 			"coverage": "failed_published_traffic_diagnostic_reads_not_all_dns_checks_or_request_causes"},
-		"dns_preflight_failures": map[string]any{"receipts": append([]dnsPreflightFailure(nil), s.captures.dnsPreflightFailures...),
-			"total": s.captures.dnsPreflightTotal, "completed": s.captures.dnsPreflightCompleted, "evicted": s.captures.dnsPreflightEvicted, "limit": dnsPreflightFailureLimit,
+		"dns_preflight_failures": map[string]any{"receipts": snapshot.DNSPreflightFailures.Receipts,
+			"total": snapshot.DNSPreflightFailures.Total, "completed": snapshot.DNSPreflightCompleted, "evicted": snapshot.DNSPreflightFailures.Evicted, "limit": dnsPreflightFailureLimit,
 			"coverage": "completed_preflight_builds_with_compact_failed_fact_read_witnesses_not_public_dns_queries"},
-		"consumer_failures": map[string]any{"receipts": append([]consumerRequestFailure(nil), s.captures.consumerFailures...),
-			"total": s.captures.consumerFailureTotal, "evicted": s.captures.consumerFailureEvicted, "limit": consumerFailureLimit,
+		"consumer_failures": map[string]any{"receipts": snapshot.ConsumerFailures.Receipts,
+			"total": snapshot.ConsumerFailures.Total, "evicted": snapshot.ConsumerFailures.Evicted, "limit": consumerFailureLimit,
 			"coverage": "assignment_attempt_and_heartbeat_read_or_admission_errors_including_recovered_rereads_not_http_failure_totals"},
 		"coverage": "bounded_completed_local_reads_not_full_request_tracing", "authorizes_traffic": false}
 }

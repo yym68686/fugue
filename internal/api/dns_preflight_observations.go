@@ -3,10 +3,11 @@ package api
 import (
 	"time"
 
+	"fugue/internal/api/internal/capturereceipts"
 	"fugue/internal/model"
 )
 
-const dnsPreflightFailureLimit = 8
+const dnsPreflightFailureLimit = capturereceipts.DNSPreflightLimit
 const dnsPreflightNodeLimit = 8
 
 // Preflight response time identifies the exact build. Child sequences refer
@@ -160,18 +161,7 @@ func (s *Server) retainDNSPreflightObservation(response model.DNSDelegationPrefl
 			r.Nodes = append(r.Nodes, dnsPreflightNodeReceipt(node, reads))
 		}
 	}
-	s.captures.mu.Lock()
-	defer s.captures.mu.Unlock()
-	s.captures.dnsPreflightCompleted++
-	if response.Pass {
-		return
-	}
-	r.Sequence = s.captures.dnsPreflightCompleted
-	s.captures.dnsPreflightTotal++
-	if len(s.captures.dnsPreflightFailures) == dnsPreflightFailureLimit {
-		copy(s.captures.dnsPreflightFailures, s.captures.dnsPreflightFailures[1:])
-		s.captures.dnsPreflightFailures = s.captures.dnsPreflightFailures[:dnsPreflightFailureLimit-1]
-		s.captures.dnsPreflightEvicted++
-	}
-	s.captures.dnsPreflightFailures = append(s.captures.dnsPreflightFailures, r)
+	s.captures.CompleteDNSPreflight(r, response.Pass, func(row *dnsPreflightFailure, sequence uint64) {
+		row.Sequence = sequence
+	})
 }
