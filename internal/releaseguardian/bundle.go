@@ -32,7 +32,17 @@ type ExecutionBundle struct {
 }
 
 func DecodeExecutionBundle(files map[string][]byte, key Key) (ExecutionBundle, error) {
-	if key.Validate() != nil || len(files) != len(executionFileNames) {
+	return decodeExecutionBundle(files, key, nil)
+}
+
+func decodeExecutionBundle(files map[string][]byte, key Key, retained *declarativerelease.TargetIdentity) (ExecutionBundle, error) {
+	// An imported registry baseline uses its original mirror proof in place
+	// of an artifact receipt issued for a normal native release.
+	names := executionFileNames
+	if retained != nil && len(files) == len(names)-1 {
+		names = names[1:]
+	}
+	if key.Validate() != nil || len(files) != len(names) {
 		return ExecutionBundle{}, errors.New("Guardian execution bundle inventory is invalid")
 	}
 	got := make([]string, 0, len(files))
@@ -46,7 +56,7 @@ func DecodeExecutionBundle(files map[string][]byte, key Key) (ExecutionBundle, e
 		canonical[name] = append([]byte(nil), trimmed...)
 	}
 	sort.Strings(got)
-	if strings.Join(got, "\n") != strings.Join(executionFileNames, "\n") {
+	if strings.Join(got, "\n") != strings.Join(names, "\n") {
 		return ExecutionBundle{}, errors.New("Guardian execution bundle file set is invalid")
 	}
 	plan, err := declarativerelease.DecodePlan(bytes.NewReader(canonical["release-plan.json"]))
@@ -57,16 +67,26 @@ func DecodeExecutionBundle(files map[string][]byte, key Key) (ExecutionBundle, e
 	if !found || release.Delivery == nil || release.Delivery.Writer != "guardian" || release.Delivery.Group != key.Group {
 		return ExecutionBundle{}, errors.New("Guardian execution plan delivery binding is invalid")
 	}
-	artifact, err := declarativerelease.DecodeArtifactReceipt(bytes.NewReader(canonical["artifact-receipt.json"]))
+	var artifact declarativerelease.ArtifactReceipt
+	if raw := canonical["artifact-receipt.json"]; raw != nil {
+		artifact, err = declarativerelease.DecodeArtifactReceipt(bytes.NewReader(raw))
+		if err != nil {
+			return ExecutionBundle{}, err
+		}
+	}
+	var prepared declarativerelease.ExecutionPlan
+	execution := bytes.NewReader(canonical["execution-plan.json"])
+	if retained == nil {
+		prepared, err = declarativerelease.DecodeRecordedExecutionPlan(execution, plan, canonical["forward.json"], canonical["lkg.json"])
+	} else {
+		prepared, err = declarativerelease.DecodeRetainedGuardianRollback(execution, plan, canonical["forward.json"], canonical["lkg.json"], *retained)
+	}
 	if err != nil {
 		return ExecutionBundle{}, err
 	}
-	prepared, err := declarativerelease.DecodeRecordedExecutionPlan(bytes.NewReader(canonical["execution-plan.json"]), plan, canonical["forward.json"], canonical["lkg.json"])
-	if err != nil {
-		return ExecutionBundle{}, err
-	}
-	if prepared.Component != release.ComponentID || prepared.ConfigSHA != plan.HeadSHA || artifact.Component != prepared.Component ||
-		artifact.ConfigSHA != prepared.ConfigSHA || artifact.ReceiptDigest != prepared.ArtifactDigest || artifact.ImmutableRef != prepared.Forward.ImageRef {
+	if prepared.Component != release.ComponentID || prepared.ConfigSHA != plan.HeadSHA ||
+		(artifact != (declarativerelease.ArtifactReceipt{}) && (artifact.Component != prepared.Component || artifact.ConfigSHA != prepared.ConfigSHA ||
+			artifact.ReceiptDigest != prepared.ArtifactDigest || artifact.ImmutableRef != prepared.Forward.ImageRef)) {
 		return ExecutionBundle{}, errors.New("Guardian execution bundle artifact binding is invalid")
 	}
 	return ExecutionBundle{
@@ -92,10 +112,11 @@ func (bundle ExecutionBundle) ReleaseRecord(key Key, lkgRecordDigest string) (Re
 	if err != nil {
 		return ReleaseRecord{}, err
 	}
+	_, image, _ := strings.Cut(bundle.Prepared.Forward.ImageRef, "@")
 	return NewReleaseRecord(
 		key,
 		bundle.Prepared.ConfigSHA,
-		bundle.Artifact.TopDigest,
+		image,
 		digest(bundle.Forward),
 		lkgRecordDigest,
 		digest(healthRaw),

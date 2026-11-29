@@ -60,10 +60,11 @@ func observeRegistryRehomeSuccessorServing(ctx context.Context, client kubernete
 	if err != nil {
 		return none, err
 	}
-	intent, _, bundle, err := v.readSuccessor(ctx, journal, intentDigest)
+	reviewed, err := v.readSuccessor(ctx, journal, intentDigest)
 	if err != nil {
 		return none, err
 	}
+	intent, bundle := reviewed.intent, reviewed.bundle
 	if v.Baseline.Key != frozen.Key || v.Baseline.Workload != id || bundle.Prepared.Prewrite.Generation > math.MaxInt64-2 {
 		return none, errors.New("successor observation does not match the frozen release scope")
 	}
@@ -106,7 +107,7 @@ func observeRegistryRehomeSuccessorServing(ctx context.Context, client kubernete
 		out.Outcome = productioncontrol.Applied
 		out.Serving = productioncontrol.Version{Generation: intent.Generation + 1, Digest: intent.TargetDigest}
 		out.Target, release, manifest = bundle.Prepared.Forward, bundle.Release, bundle.Forward
-		out.Artifact, err = registry.VerifyRuntimeArtifact(ctx, bundle.Artifact)
+		out.Artifact, err = v.verifyReleaseArtifact(ctx, journal, registry, reviewed.restore, bundle)
 	case pre.Generation + 2:
 		out.Outcome = productioncontrol.Restored
 		out.Serving.Generation++

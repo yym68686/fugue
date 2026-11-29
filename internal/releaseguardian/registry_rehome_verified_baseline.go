@@ -68,7 +68,11 @@ func (v VerifiedRegistryRehomeBaseline) matchesBaseline(version productioncontro
 func (v VerifiedRegistryRehomeBaseline) currentRelease() (declarativerelease.PlanRelease, declarativerelease.TargetIdentity, []byte, string, string) {
 	if v.applied != nil {
 		b := v.applied.bundle
-		return b.Release, b.Prepared.Forward, b.Forward, b.Artifact.TopDigest, b.Artifact.PlatformManifestDigest
+		if b.Artifact.ReceiptDigest != "" {
+			return b.Release, b.Prepared.Forward, b.Forward, b.Artifact.TopDigest, b.Artifact.PlatformManifestDigest
+		}
+		mirror := v.Baseline.Current.Artifact.RecoveryImage
+		return b.Release, b.Prepared.Forward, b.Forward, mirror.IndexDigest, mirror.ManifestDigest
 	}
 	current := v.Baseline.Current
 	return v.verified.archive.forward.release, current.Target, v.CurrentManifest, current.Artifact.RecoveryImage.IndexDigest, current.Artifact.RecoveryImage.ManifestDigest
@@ -96,8 +100,8 @@ func (v VerifiedRegistryRehomeBaseline) VerifyCurrentArtifact(ctx context.Contex
 		v.verified.report.BundleDigest != v.Baseline.RecoveryBundle {
 		return none, errors.New("verified registry rehome root or independent registry is unavailable")
 	}
-	if v.applied != nil {
-		return registry.VerifyRuntimeArtifact(ctx, v.applied.bundle.Artifact)
+	if artifact, ok := v.retainedArtifact(); ok {
+		return registry.VerifyRuntimeArtifact(ctx, artifact)
 	}
 	current := v.Baseline.Current
 	ref, err := name.NewDigest(current.Target.ImageRef, name.StrictValidation)

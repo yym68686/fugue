@@ -44,10 +44,11 @@ func (v VerifiedRegistryRehomeBaseline) ReviewRegistryRehomeSuccessorBoundary(ct
 	if err := v.CheckPreparationHead(ctx, j); err != nil {
 		return RegistryRehomeSuccessorBoundary{}, err
 	}
-	intent, _, bundle, err := v.readSuccessor(ctx, j, intentDigest)
+	release, err := v.readSuccessor(ctx, j, intentDigest)
 	if err != nil {
 		return RegistryRehomeSuccessorBoundary{}, err
 	}
+	intent, bundle := release.intent, release.bundle
 	if err := validateRegistryRehomeSuccessorFreshness(bundle); err != nil {
 		return RegistryRehomeSuccessorBoundary{}, err
 	}
@@ -127,10 +128,11 @@ func DispatchRegistryRehomeSuccessor(ctx context.Context, j *productioncontrol.J
 		return out, err
 	}
 	v.witnesses = witnesses
-	intent, raw, bundle, err := v.readSuccessor(ctx, j, intentDigest)
+	release, err := v.readSuccessor(ctx, j, intentDigest)
 	if err != nil {
 		return out, err
 	}
+	intent, bundle := release.intent, release.bundle
 	claim, _, err := j.ReadExecution(ctx, v.Baseline.Scope, intentDigest)
 	if err == nil {
 		if claim.ApprovalDigest != approvalDigest {
@@ -187,7 +189,7 @@ func DispatchRegistryRehomeSuccessor(ctx context.Context, j *productioncontrol.J
 	if err := v.validateSuccessorServingContracts(bundle); err != nil {
 		return out, err
 	}
-	forward, err := registry.VerifyRuntimeArtifact(ctx, bundle.Artifact)
+	forward, err := v.verifyReleaseArtifact(ctx, j, registry, release.restore, bundle)
 	if err != nil {
 		return out, err
 	}
@@ -223,12 +225,18 @@ func DispatchRegistryRehomeSuccessor(ctx context.Context, j *productioncontrol.J
 	if err != nil || !created {
 		return out, err
 	}
-	launched, err := j.ReserveReleaseLaunch(ctx, actor, intent, raw, claim.Fence)
+	launched, err := j.ReserveReleaseLaunch(ctx, actor, intent, release.raw, claim.Fence)
 	if err != nil || !launched {
 		return out, errors.Join(errors.New("successor could not acquire its one launch reservation"), err)
 	}
-	execution := &registryRehomeExecutionCluster{Cluster: runtime, apply: newRegistryRehomeSuccessorApply(client, j, claim, bundle, source, services, checkProvider, runtime.VerifyReferencedSecrets)}
-	result := declarativerelease.Execute(ctx, execution, bundle.Plan, bundle.Prepared, bundle.Forward, bundle.LKG)
+	execution := &registryRehomeExecutionCluster{Cluster: runtime, source: source, lkg: bundle.Prepared.LKG,
+		apply: newRegistryRehomeSuccessorApply(client, j, claim, bundle, source, services, checkProvider, runtime.VerifyReferencedSecrets)}
+	var result declarativerelease.ExecutionResult
+	if release.restore == nil {
+		result = declarativerelease.Execute(ctx, execution, bundle.Plan, bundle.Prepared, bundle.Forward, bundle.LKG)
+	} else {
+		result = declarativerelease.ExecuteRetainedGuardianRollback(ctx, execution, bundle.Plan, bundle.Prepared, bundle.Forward, bundle.LKG, release.restore.Target)
+	}
 	out.Result = &result
 	return out, nil
 }
@@ -263,7 +271,23 @@ func (v VerifiedRegistryRehomeBaseline) validateSuccessorServingContracts(bundle
 
 type registryRehomeExecutionCluster struct {
 	declarativerelease.Cluster
-	apply func(context.Context, declarativerelease.TargetIdentity, []byte) error
+	source declarativerelease.PlanRelease
+	lkg    declarativerelease.TargetIdentity
+	apply  func(context.Context, declarativerelease.TargetIdentity, []byte) error
+}
+
+func (c *registryRehomeExecutionCluster) Observe(ctx context.Context, release declarativerelease.PlanRelease, target declarativerelease.TargetIdentity, raw []byte) (declarativerelease.Observation, error) {
+	if target == c.lkg {
+		release = c.source
+	}
+	return c.Cluster.Observe(ctx, release, target, raw)
+}
+
+func (c *registryRehomeExecutionCluster) WaitHealthy(ctx context.Context, release declarativerelease.PlanRelease, target declarativerelease.TargetIdentity, raw []byte) (declarativerelease.Observation, error) {
+	if target == c.lkg {
+		release = c.source
+	}
+	return c.Cluster.WaitHealthy(ctx, release, target, raw)
 }
 
 func (c *registryRehomeExecutionCluster) Apply(ctx context.Context, _ declarativerelease.PlanRelease, target declarativerelease.TargetIdentity, raw []byte) error {
@@ -301,7 +325,11 @@ func newRegistryRehomeSuccessorApply(client kubernetes.Interface, j *productionc
 		default:
 			return reject(errors.New("successor write is outside the approved apply and compensation order"))
 		}
-		if err := checkSecrets(ctx, bundle.Release, expected); err != nil {
+		destination := bundle.Release
+		if target == bundle.Prepared.LKG {
+			destination = source
+		}
+		if err := checkSecrets(ctx, destination, expected); err != nil {
 			return reject(err)
 		}
 		if err := checkProvider(ctx); err != nil {

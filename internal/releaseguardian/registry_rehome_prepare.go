@@ -26,7 +26,7 @@ func (v VerifiedRegistryRehomeBaseline) PrepareSuccessor(ctx context.Context, re
 	plan declarativerelease.Plan, artifact declarativerelease.ArtifactReceipt, manifest []byte) (ExecutionBundle, error) {
 	var none ExecutionBundle
 	baseline := v.Baseline
-	source, previous, current, index, platform := v.currentRelease()
+	source, previous, current, index, _ := v.currentRelease()
 	if reads == nil || v.verified.report.BundleDigest == "" || v.verified.report.BundleDigest != baseline.RecoveryBundle || v.EvidenceDigest == "" ||
 		!v.matchesBaseline(v.state.LastVerified) || v.state.Pending != "" ||
 		digest(current) != previous.ManifestDigest || len(plan.Releases) != 1 {
@@ -68,45 +68,9 @@ func (v VerifiedRegistryRehomeBaseline) PrepareSuccessor(ctx context.Context, re
 	if err != nil {
 		return none, err
 	}
-	if err := reads.VerifyReferencedSecrets(ctx, release, rendered.Forward); err != nil {
-		return none, err
-	}
-	if err := reads.VerifyReferencedSecrets(ctx, source, rendered.LKG); err != nil {
-		return none, err
-	}
-	readCAS := func() (declarativerelease.Observation, error) {
-		return reads.ObserveCAS(ctx, source, rendered.LKG)
-	}
-	before, err := readCAS()
+	observed, err := v.observeTransitionPrewrite(ctx, reads, release, forward, rendered.Forward, currentImage)
 	if err != nil {
 		return none, err
-	}
-	review, err := InspectRegistryRehomeSubmission(v.verified.bundle.Review)
-	if err != nil || before.UID != review.Source.Deployment.UID {
-		return none, errors.Join(errors.New("relocated predecessor Deployment has been replaced"), err)
-	}
-	services, err := BindNativeStaticServices(baseline.Workload, declarativerelease.ExecutionPlan{
-		Forward: forward, LKG: previous, Prewrite: before,
-	}, rendered.Forward, rendered.LKG)
-	if err != nil {
-		return none, err
-	}
-	for _, service := range services {
-		matches := slices.ContainsFunc(review.Source.Services, func(s RegistryRehomeObservedService) bool {
-			return s.Declaration.Identity == service.Declaration.Identity && s.Live.UID == service.Prewrite.UID
-		})
-		if !matches {
-			return none, errors.New("relocated predecessor Service has been replaced")
-		}
-	}
-	observed, err := reads.ObservePredecessor(ctx, source, previous, currentImage, rendered.LKG, services)
-	if err != nil || !observed.SameResourceCAS(before) || observed.ImageID == "" ||
-		(observed.ImageID != index && observed.ImageID != platform) {
-		return none, errors.Join(errors.New("relocated predecessor workload or running image changed during preparation"), err)
-	}
-	after, err := readCAS()
-	if err != nil || !before.SameResourceCAS(after) {
-		return none, errors.Join(errors.New("relocated predecessor resourceVersion changed during preparation"), err)
 	}
 	prepared, err := declarativerelease.PrepareObservedGuardianSuccessor(plan, baseline.Key.Component, artifact, rendered, observed, time.Now())
 	if err != nil {
@@ -127,4 +91,52 @@ func (v VerifiedRegistryRehomeBaseline) PrepareSuccessor(ctx context.Context, re
 		return none, err
 	}
 	return bundle, nil
+}
+
+func (v VerifiedRegistryRehomeBaseline) observeTransitionPrewrite(ctx context.Context, reads RegistryRehomeSuccessorReads,
+	release declarativerelease.PlanRelease, forward declarativerelease.TargetIdentity, manifest []byte,
+	currentImage declarativerelease.RegistryVerification) (declarativerelease.Observation, error) {
+	var none declarativerelease.Observation
+	source, previous, current, index, platform := v.currentRelease()
+	if err := reads.VerifyReferencedSecrets(ctx, release, manifest); err != nil {
+		return none, err
+	}
+	if err := reads.VerifyReferencedSecrets(ctx, source, current); err != nil {
+		return none, err
+	}
+	readCAS := func() (declarativerelease.Observation, error) {
+		return reads.ObserveCAS(ctx, source, current)
+	}
+	before, err := readCAS()
+	if err != nil {
+		return none, err
+	}
+	review, err := InspectRegistryRehomeSubmission(v.verified.bundle.Review)
+	if err != nil || before.UID != review.Source.Deployment.UID {
+		return none, errors.Join(errors.New("relocated predecessor Deployment has been replaced"), err)
+	}
+	services, err := BindNativeStaticServices(v.Baseline.Workload, declarativerelease.ExecutionPlan{
+		Forward: forward, LKG: previous, Prewrite: before,
+	}, manifest, current)
+	if err != nil {
+		return none, err
+	}
+	for _, service := range services {
+		matches := slices.ContainsFunc(review.Source.Services, func(s RegistryRehomeObservedService) bool {
+			return s.Declaration.Identity == service.Declaration.Identity && s.Live.UID == service.Prewrite.UID
+		})
+		if !matches {
+			return none, errors.New("relocated predecessor Service has been replaced")
+		}
+	}
+	observed, err := reads.ObservePredecessor(ctx, source, previous, currentImage, current, services)
+	if err != nil || !observed.SameResourceCAS(before) || observed.ImageID == "" ||
+		(observed.ImageID != index && observed.ImageID != platform) {
+		return none, errors.Join(errors.New("relocated predecessor workload or running image changed during preparation"), err)
+	}
+	after, err := readCAS()
+	if err != nil || !before.SameResourceCAS(after) {
+		return none, errors.Join(errors.New("relocated predecessor resourceVersion changed during preparation"), err)
+	}
+	return observed, nil
 }

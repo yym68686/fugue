@@ -53,6 +53,10 @@ func (v VerifiedRegistryRehomeBaseline) withVersion(ctx context.Context, j *prod
 		payload.Record.Key() != root.Key || bundle.Prepared.Prewrite.Primary != root.Workload || intent.TargetDigest != version.Digest {
 		return VerifiedRegistryRehomeBaseline{}, errors.Join(errors.New("settled release does not descend from the enrolled registry rehome"), err)
 	}
+	if bundle.Artifact.ReceiptDigest == "" && (payload.Restore == nil || bundle.Prepared.Forward != root.Current.Target ||
+		bundle.Prepared.ArtifactDigest != root.Current.Artifact.SourceReceiptDigest) {
+		return VerifiedRegistryRehomeBaseline{}, errors.New("settled release does not match the independently imported artifact")
+	}
 	claim, result, err := j.ReadExecution(ctx, root.Scope, ref)
 	if err != nil || result == nil || result.Outcome != productioncontrol.Applied ||
 		result.Verified != (productioncontrol.Version{Generation: intent.Generation + 1, Digest: intent.TargetDigest}) ||
@@ -91,10 +95,10 @@ func ReadRegistryRehomeSuccessorRecovery(ctx context.Context, j *productioncontr
 	if err != nil {
 		return none, err
 	}
-	if err := prior.validateBoundSuccessor(submitted, bundle); err != nil {
+	if err := prior.validateBoundSuccessor(ctx, j, submitted, bundle); err != nil {
 		return none, err
 	}
-	forward, err := registry.VerifyRuntimeArtifact(ctx, bundle.Artifact)
+	forward, err := v.VerifyCurrentArtifact(ctx, registry)
 	if err != nil {
 		return none, err
 	}

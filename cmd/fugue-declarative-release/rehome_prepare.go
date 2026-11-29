@@ -45,10 +45,15 @@ type rehomePrepareConfig struct {
 }
 
 func runPrepareRehomeSuccessor(parent context.Context, args []string, output io.Writer) error {
-	if len(args) != 6 && len(args) != 7 {
+	restore := len(args) > 0 && args[0] == "draft-rehome-rollback"
+	if restore {
+		if len(args) != 3 {
+			return errors.New("usage: fugue-declarative-release draft-rehome-rollback READER_CONFIG REQUEST_ID")
+		}
+	} else if len(args) != 6 && len(args) != 7 {
 		return errors.New("usage: fugue-declarative-release prepare-rehome-successor READER_CONFIG PLAN ARTIFACT_RECEIPT MANIFEST PLAN_DIR [REQUEST_ID]")
 	}
-	if !filepath.IsAbs(args[1]) || !filepath.IsAbs(args[5]) {
+	if !filepath.IsAbs(args[1]) || (!restore && !filepath.IsAbs(args[5])) {
 		return errors.New("successor reader configuration and output directory must be absolute paths")
 	}
 	raw, err := readRehomePrepareFile(args[1], 16<<10, true)
@@ -58,30 +63,6 @@ func runPrepareRehomeSuccessor(parent context.Context, args []string, output io.
 		(cfg.RegistryAuthFile != "" && !filepath.IsAbs(cfg.RegistryAuthFile)) ||
 		(cfg.RecoveryBundle != "" && !filepath.IsAbs(cfg.RecoveryBundle)) || cfg.Provider.Validate() != nil {
 		return errors.New("invalid independently enrolled successor reader configuration")
-	}
-	planRaw, err := readRehomePrepareFile(args[2], 4<<20, false)
-	if err != nil {
-		return err
-	}
-	plan, err := declarativerelease.DecodePlan(bytes.NewReader(planRaw))
-	if err != nil || len(plan.Releases) != 1 {
-		return errors.Join(errors.New("successor preparation requires one bound release"), err)
-	}
-	receiptRaw, err := readRehomePrepareFile(args[3], 4<<20, false)
-	if err != nil {
-		return err
-	}
-	receipt, err := declarativerelease.DecodeArtifactReceipt(bytes.NewReader(receiptRaw))
-	if err != nil {
-		return err
-	}
-	manifest, err := readRehomePrepareFile(args[4], 4<<20, false)
-	if err != nil {
-		return err
-	}
-	manifest, err = declarativerelease.MaterializeManifestTemplate(manifest, plan.Releases[0].ManifestVariables)
-	if err != nil {
-		return err
 	}
 	backup, err := readRehomePrepareFile(cfg.RecoveryBundle, releaseguardian.MaxRegistryRehomeRecoveryBytes, true)
 	if err != nil {
@@ -144,6 +125,40 @@ func runPrepareRehomeSuccessor(parent context.Context, args []string, output io.
 		return err
 	}
 	if err := reads.checkNamespace(ctx, baseline.Baseline.Workload.Namespace, cfg.Provider.NamespaceUID); err != nil {
+		return err
+	}
+	if restore {
+		submission, err := baseline.DraftVerifiedRollback(ctx, journal, reads, registry, args[2])
+		if err != nil {
+			return err
+		}
+		if err := reads.checkNamespace(ctx, baseline.Baseline.Workload.Namespace, cfg.Provider.NamespaceUID); err != nil {
+			return err
+		}
+		return json.NewEncoder(output).Encode(submission)
+	}
+	planRaw, err := readRehomePrepareFile(args[2], 4<<20, false)
+	if err != nil {
+		return err
+	}
+	plan, err := declarativerelease.DecodePlan(bytes.NewReader(planRaw))
+	if err != nil || len(plan.Releases) != 1 {
+		return errors.Join(errors.New("successor preparation requires one bound release"), err)
+	}
+	receiptRaw, err := readRehomePrepareFile(args[3], 4<<20, false)
+	if err != nil {
+		return err
+	}
+	receipt, err := declarativerelease.DecodeArtifactReceipt(bytes.NewReader(receiptRaw))
+	if err != nil {
+		return err
+	}
+	manifest, err := readRehomePrepareFile(args[4], 4<<20, false)
+	if err != nil {
+		return err
+	}
+	manifest, err = declarativerelease.MaterializeManifestTemplate(manifest, plan.Releases[0].ManifestVariables)
+	if err != nil {
 		return err
 	}
 	bundle, err := baseline.PrepareSuccessor(ctx, reads, registry, plan, receipt, manifest)

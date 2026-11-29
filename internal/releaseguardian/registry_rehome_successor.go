@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"time"
 
 	"fugue/internal/declarativerelease"
 	"fugue/internal/productioncontrol"
@@ -78,8 +79,7 @@ func ObserveRegistryRehomeSuccessorPreflight(ctx context.Context, client kuberne
 }
 
 func validateRegistryRehomeSuccessorFreshness(bundle ExecutionBundle) error {
-	_, err := declarativerelease.DecodeExecutionPlan(bytes.NewReader(bundle.Files["execution-plan.json"]), bundle.Plan, bundle.Forward, bundle.LKG)
-	return err
+	return bundle.Prepared.ValidateFreshness(time.Now())
 }
 
 func checkRegistryRehomeSuccessorPrewrite(pre declarativerelease.Observation, baseline RegistryRehomeBaseline, live rehomePlacement, companions []declarativerelease.ResourceIdentity) error {

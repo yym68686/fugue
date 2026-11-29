@@ -468,6 +468,23 @@ both artifacts in the independent Registry. The journal and retained
 witness remain the source for recovery after the witness's submission
 window expires.
 
+To roll back a settled release, draft a new intent using the same read-only
+reader configuration. The draft resolves the immediate verified predecessor
+from the journal and verifies both artifacts in the independent registry.
+
+```bash
+fugue-declarative-release draft-rehome-rollback "$READER_CONFIG" "$REQUEST_ID"
+```
+
+Save the submission to a private file. In `fugue-production-control inspect`,
+`restoreVerified` identifies the historical target and its retained witness.
+`rollback` identifies the current version to return to if the rollback itself
+fails. Review and sign the new intent, then use the same boundary review,
+Guardian dispatch, freeze, observation and settlement procedure as a
+successor release. Guardian reuses the original manifest and immutable image.
+Successful settlement records a new journal version and preserves the
+replaced release for subsequent recovery.
+
 Production enrollment still requires an independent serving and write-closure
 drill for this path, plus a retained successor baseline and rollback that
 survive the next release. Keep the applied-settlement grant off production

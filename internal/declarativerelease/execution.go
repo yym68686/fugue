@@ -214,15 +214,21 @@ func DecodeExecutionPlan(reader io.Reader, releasePlan Plan, forwardManifest, lk
 	if err != nil {
 		return ExecutionPlan{}, err
 	}
-	preparedAt, err := time.Parse(time.RFC3339Nano, plan.PreparedAt)
-	if err != nil {
-		return ExecutionPlan{}, errors.New("execution plan preparedAt is invalid")
-	}
-	now := time.Now().UTC()
-	if preparedAt.After(now.Add(30*time.Second)) || now.Sub(preparedAt) > 15*time.Minute {
-		return ExecutionPlan{}, errors.New("execution plan is stale or from the future")
+	if err := plan.ValidateFreshness(time.Now()); err != nil {
+		return ExecutionPlan{}, err
 	}
 	return plan, nil
+}
+
+func (plan ExecutionPlan) ValidateFreshness(now time.Time) error {
+	preparedAt, err := time.Parse(time.RFC3339Nano, plan.PreparedAt)
+	if err != nil {
+		return errors.New("execution plan preparedAt is invalid")
+	}
+	if preparedAt.After(now.Add(30*time.Second)) || now.Sub(preparedAt) > 15*time.Minute {
+		return errors.New("execution plan is stale or from the future")
+	}
+	return nil
 }
 
 // DecodeRecordedExecutionPlan validates a plan that is already bound to a
@@ -234,11 +240,21 @@ func DecodeRecordedExecutionPlan(reader io.Reader, releasePlan Plan, forwardMani
 }
 
 func decodeExecutionPlan(reader io.Reader, releasePlan Plan, forwardManifest, lkgManifest []byte) (ExecutionPlan, error) {
+	return decodeGuardianExecutionPlan(reader, releasePlan, forwardManifest, lkgManifest, nil)
+}
+
+// DecodeRetainedGuardianRollback checks the execution binding against the
+// exact retained target. The caller must authenticate that target separately.
+func DecodeRetainedGuardianRollback(reader io.Reader, releasePlan Plan, forwardManifest, lkgManifest []byte, target TargetIdentity) (ExecutionPlan, error) {
+	return decodeGuardianExecutionPlan(reader, releasePlan, forwardManifest, lkgManifest, &target)
+}
+
+func decodeGuardianExecutionPlan(reader io.Reader, releasePlan Plan, forwardManifest, lkgManifest []byte, retained *TargetIdentity) (ExecutionPlan, error) {
 	var plan ExecutionPlan
 	if err := decodeStrict(reader, &plan); err != nil {
 		return ExecutionPlan{}, fmt.Errorf("decode execution plan: %w", err)
 	}
-	if err := plan.Validate(releasePlan, forwardManifest, lkgManifest); err != nil {
+	if err := plan.validate(releasePlan, forwardManifest, lkgManifest, retained); err != nil {
 		return ExecutionPlan{}, err
 	}
 	if _, err := time.Parse(time.RFC3339Nano, plan.PreparedAt); err != nil {
@@ -495,6 +511,32 @@ func PrepareExecution(ctx context.Context, cluster Cluster, releasePlan Plan, co
 // provider clients. The result is review input, not permission to write.
 func PrepareObservedGuardianSuccessor(releasePlan Plan, componentID string, artifact ArtifactReceipt, rendered RenderedManifests, prewrite Observation, now time.Time) (ExecutionPlan, error) {
 	var none ExecutionPlan
+	if _, err := DecodeArtifactReceipt(bytes.NewReader(mustCanonical(artifact))); err != nil {
+		return none, err
+	}
+	release, err := releaseByID(releasePlan, componentID)
+	if err != nil {
+		return none, err
+	}
+	if artifact.Component != componentID || artifact.Repository != release.Artifact.Repository || artifact.ConfigSHA != releasePlan.HeadSHA ||
+		artifact.PlanDigest != releasePlan.PlanDigest || artifact.IntentDigest != release.IntentDigest {
+		return none, errors.New("observed Guardian successor artifact is not bound to its release")
+	}
+	forward := TargetIdentity{Present: true, ImageRef: artifact.ImmutableRef, ConfigSHA: artifact.ConfigSHA,
+		ManifestSHA: artifact.ConfigSHA, OCIRevision: artifact.OCIRevision, ManifestDigest: rendered.ForwardDigest}
+	return prepareObservedGuardianTransition(releasePlan, componentID, forward, artifact.ReceiptDigest, rendered, prewrite, now, nil)
+}
+
+// PrepareObservedGuardianRollback seals an observation for a retained target.
+// Guardian verifies the historical receipt and its journal witness separately.
+func PrepareObservedGuardianRollback(releasePlan Plan, componentID string, target TargetIdentity, retainedReceiptDigest string,
+	rendered RenderedManifests, prewrite Observation, now time.Time) (ExecutionPlan, error) {
+	return prepareObservedGuardianTransition(releasePlan, componentID, target, retainedReceiptDigest, rendered, prewrite, now, &target)
+}
+
+func prepareObservedGuardianTransition(releasePlan Plan, componentID string, forward TargetIdentity, receiptDigest string,
+	rendered RenderedManifests, prewrite Observation, now time.Time, retained *TargetIdentity) (ExecutionPlan, error) {
+	var none ExecutionPlan
 	if err := releasePlan.ValidateBound(); err != nil {
 		return none, err
 	}
@@ -508,16 +550,9 @@ func PrepareObservedGuardianSuccessor(releasePlan Plan, componentID string, arti
 		release.RetrySameLKG || release.SupersedesFailedConfigSHA != "" {
 		return none, errors.New("observed Guardian successor requires a healthy predecessor and one non-delegated Deployment")
 	}
-	if _, err := DecodeArtifactReceipt(bytes.NewReader(mustCanonical(artifact))); err != nil {
-		return none, err
-	}
-	if artifact.Component != componentID || artifact.Repository != release.Artifact.Repository || artifact.ConfigSHA != releasePlan.HeadSHA ||
-		artifact.PlanDigest != releasePlan.PlanDigest || artifact.IntentDigest != release.IntentDigest {
-		return none, errors.New("observed Guardian successor artifact is not bound to its release")
-	}
 	workload := release.Workload
 	identity := ResourceIdentity{APIVersion: workload.APIVersion, Kind: workload.Kind, Namespace: workload.Namespace, Name: workload.Name}
-	lkg := TargetIdentity{Present: true, ImageRef: artifact.Repository + "@" + release.ExpectedPreviousImageDigest,
+	lkg := TargetIdentity{Present: true, ImageRef: release.Artifact.Repository + "@" + release.ExpectedPreviousImageDigest,
 		ConfigSHA: release.ExpectedPreviousConfigSHA, ManifestSHA: release.ExpectedPreviousManifestSHA,
 		OCIRevision: release.ExpectedPreviousOCIRevision, ManifestDigest: rendered.LKGDigest}
 	if prewrite.Primary != identity || prewrite.ImageRef != lkg.ImageRef || !prewrite.Matches(lkg, release, false) {
@@ -526,17 +561,15 @@ func PrepareObservedGuardianSuccessor(releasePlan Plan, componentID string, arti
 	if err := prewrite.Validate(release); err != nil {
 		return none, err
 	}
-	forward := TargetIdentity{Present: true, ImageRef: artifact.ImmutableRef, ConfigSHA: artifact.ConfigSHA,
-		ManifestSHA: artifact.ConfigSHA, OCIRevision: artifact.OCIRevision, ManifestDigest: rendered.ForwardDigest}
 	plan, err := sealExecutionPlan(ExecutionPlan{
 		APIVersion: ExecutionPlanAPIVersion, Kind: ExecutionPlanKind, Component: componentID, ConfigSHA: releasePlan.HeadSHA,
-		ReleasePlanDigest: releasePlan.PlanDigest, IntentDigest: release.IntentDigest, ArtifactDigest: artifact.ReceiptDigest,
+		ReleasePlanDigest: releasePlan.PlanDigest, IntentDigest: release.IntentDigest, ArtifactDigest: receiptDigest,
 		Forward: forward, LKG: lkg, Prewrite: prewrite, PreparedAt: now.UTC().Format(time.RFC3339Nano),
 	})
 	if err != nil {
 		return none, err
 	}
-	if err := plan.Validate(releasePlan, rendered.Forward, rendered.LKG); err != nil {
+	if err := plan.validate(releasePlan, rendered.Forward, rendered.LKG, retained); err != nil {
 		return none, err
 	}
 	return plan, nil
@@ -736,6 +769,17 @@ func prepareOwnedDegradedPredecessor(ctx context.Context, cluster Cluster, relea
 }
 
 func Execute(ctx context.Context, cluster Cluster, releasePlan Plan, prepared ExecutionPlan, forwardManifest, lkgManifest []byte) ExecutionResult {
+	return execute(ctx, cluster, releasePlan, prepared, forwardManifest, lkgManifest, nil)
+}
+
+// ExecuteRetainedGuardianRollback uses the normal execution and compensation
+// path after Guardian has authenticated the historical target and its fence.
+func ExecuteRetainedGuardianRollback(ctx context.Context, cluster Cluster, releasePlan Plan, prepared ExecutionPlan,
+	forwardManifest, lkgManifest []byte, target TargetIdentity) ExecutionResult {
+	return execute(ctx, cluster, releasePlan, prepared, forwardManifest, lkgManifest, &target)
+}
+
+func execute(ctx context.Context, cluster Cluster, releasePlan Plan, prepared ExecutionPlan, forwardManifest, lkgManifest []byte, retained *TargetIdentity) ExecutionResult {
 	result := ExecutionResult{
 		APIVersion: ExecutionPlanAPIVersion, Kind: ExecutionResultKind,
 		Component: prepared.Component, ConfigSHA: prepared.ConfigSHA,
@@ -743,7 +787,7 @@ func Execute(ctx context.Context, cluster Cluster, releasePlan Plan, prepared Ex
 		Status:              "recovery-required", Reason: "execution-not-started",
 	}
 	release, err := releaseByID(releasePlan, prepared.Component)
-	if err != nil || prepared.Validate(releasePlan, forwardManifest, lkgManifest) != nil {
+	if err != nil || prepared.validate(releasePlan, forwardManifest, lkgManifest, retained) != nil {
 		result.Reason = "execution-plan-invalid"
 		return sealResult(result)
 	}
@@ -1272,6 +1316,10 @@ func forwardOnlyResourcesRemain(before, current Observation) bool {
 }
 
 func (plan ExecutionPlan) Validate(releasePlan Plan, forwardManifest, lkgManifest []byte) error {
+	return plan.validate(releasePlan, forwardManifest, lkgManifest, nil)
+}
+
+func (plan ExecutionPlan) validate(releasePlan Plan, forwardManifest, lkgManifest []byte, retained *TargetIdentity) error {
 	if plan.APIVersion != ExecutionPlanAPIVersion || plan.Kind != ExecutionPlanKind ||
 		!componentIDPattern.MatchString(plan.Component) || plan.ConfigSHA != releasePlan.HeadSHA ||
 		plan.ReleasePlanDigest != releasePlan.PlanDigest || !digestPattern.MatchString(plan.IntentDigest) ||
@@ -1297,9 +1345,19 @@ func (plan ExecutionPlan) Validate(releasePlan Plan, forwardManifest, lkgManifes
 		return errors.New("execution lacks frozen node participation")
 	}
 	if !plan.Forward.Present || plan.Forward.ConfigSHA != releasePlan.HeadSHA ||
-		plan.Forward.ManifestSHA != releasePlan.HeadSHA || plan.Forward.OCIRevision != releasePlan.HeadSHA ||
 		!strings.HasPrefix(plan.Forward.ImageRef, release.Artifact.Repository+"@sha256:") {
 		return errors.New("execution forward identity is invalid")
+	}
+	if retained == nil {
+		if plan.Forward.ManifestSHA != releasePlan.HeadSHA || plan.Forward.OCIRevision != releasePlan.HeadSHA {
+			return errors.New("execution forward identity is invalid")
+		}
+	} else if plan.Forward != *retained || !shaPattern.MatchString(retained.ManifestSHA) || !shaPattern.MatchString(retained.OCIRevision) ||
+		plan.Forward == plan.LKG || !plan.LKG.Present || plan.AlreadyConverged || plan.DegradedPredecessor || plan.Prewrite.Participation != nil ||
+		release.Delivery == nil || release.Delivery.Writer != "guardian" || release.Transition != nil ||
+		release.Workload.Kind != "Deployment" || release.Workload.APIVersion != "apps/v1" || release.Workload.NodeParticipation != "" ||
+		release.RetrySameLKG || release.SupersedesFailedConfigSHA != "" || len(release.RuntimeResourcesFromForward) != 0 {
+		return errors.New("retained Guardian rollback does not bind an exact Deployment transition")
 	}
 	if plan.LKG.Present != release.ExpectedPreviousPresent {
 		return errors.New("execution LKG presence is invalid")

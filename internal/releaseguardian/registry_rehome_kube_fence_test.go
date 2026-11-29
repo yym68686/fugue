@@ -1493,6 +1493,16 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 				t.Fatal(err)
 			}
 			followupCAS := followupFixture.Prepared.Prewrite
+			rootRestore, err := head.DraftVerifiedRollback(ctx, readerLedger, &fixtureRehomeSuccessorReads{client: admin, cas: followupCAS},
+				registry, "fixture-draft-original-imported-release")
+			if err != nil {
+				t.Fatalf("draft the independently imported release without issuing a synthetic receipt: %v", err)
+			}
+			original, rootExecution, err := decodeRegistryRehomeReleaseIntent(rootRestore)
+			if err != nil || original.Restore == nil || original.Restore.Anchor != recovered.RollbackAnchor ||
+				rootExecution.Artifact.ReceiptDigest != "" || !bytes.Equal(rootExecution.Forward, loaded.CurrentManifest) {
+				t.Fatalf("rollback to the import did not preserve its exact manifest and original receipt: %v", err)
+			}
 			followup, err := head.PrepareSuccessor(ctx, &fixtureRehomeSuccessorReads{client: admin, cas: followupCAS},
 				registry, followupFixture.Plan, followupFixture.Artifact, followupFixture.Forward)
 			if err != nil || followup.Prepared.LKG != applied.Target || !bytes.Equal(followup.LKG, finalBundle.Forward) {
@@ -1564,7 +1574,7 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 				t.Fatalf("follow-up publish after compensation: %+v, %v", again.Result, err)
 			}
 			freezeSuccessor()
-			simulateRollout(restoredPod)
+			secondPod := simulateRollout(restoredPod)
 			observedAgain, err := observeSuccessor(appliedRef, frozenEnrollment)
 			if err != nil || observedAgain.Outcome != productioncontrol.Applied || observedAgain.Artifact.Image != followupImage.ImmutableRef {
 				t.Fatalf("follow-up serving verification: %v", err)
@@ -1579,6 +1589,142 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 			if _, err := ReadRegistryRehomeSuccessorRecovery(ctx, readerLedger, scope, observer, bundle, bundleReport.BundleDigest,
 				appliedRef, onlyCurrentWitness, registry); err == nil {
 				t.Fatal("recovered the follow-up without the independent witness for its rollback")
+			}
+
+			// A rollback of a healthy, already-settled release must use the
+			// independently retained predecessor with no build or rerender.
+			secondHead, err := LoadRegistryRehomeReleaseHead(ctx, readerLedger, scope, observer, bundle, bundleReport.BundleDigest, witnessFiles)
+			if err != nil {
+				t.Fatal(err)
+			}
+			revertFixture, err := DecodeExecutionBundle(prepareJournalSuccessorFixture(t, proposed.Key, id, observedAgain.Placement,
+				retryFixture.Release, observedAgain.Target, observedAgain.Artifact.IndexDigest, pair.CurrentManifest, serviceIDs, nextImage, nil), proposed.Key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rollbackCAS := revertFixture.Prepared.Prewrite
+			prepareRestore := func(current VerifiedRegistryRehomeBaseline, prewrite declarativerelease.Observation, request string) (productioncontrol.Submission, ExecutionBundle) {
+				t.Helper()
+				s, err := current.DraftVerifiedRollback(ctx, readerLedger, &fixtureRehomeSuccessorReads{client: admin, cas: prewrite}, registry, request)
+				if err != nil {
+					t.Fatal(err)
+				}
+				review, err := InspectRegistryRehomeSuccessorSubmission(s)
+				if err != nil || review == nil || review.Restore == nil || review.Rollback != current.RollbackAnchor() {
+					t.Fatalf("rollback approval does not expose both anchors: %+v, %v", review, err)
+				}
+				_, prepared, err := decodeRegistryRehomeReleaseIntent(s)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return s, prepared
+			}
+			authorizeRestore := func(current VerifiedRegistryRehomeBaseline, s productioncontrol.Submission) (string, string) {
+				t.Helper()
+				rec, err := ledger.RecordIntent(ctx, "fixture-owner", s.Intent, s.Payload)
+				if err != nil {
+					t.Fatal(err)
+				}
+				approval := approve(s)
+				binding, err := current.ReviewRegistryRehomeSuccessorBoundary(ctx, readerLedger, enrolled, rec.Digest, approval)
+				if err != nil {
+					t.Fatal(err)
+				}
+				readyProof.PolicyScopeDigest, readyProof.ReleaseBindingDigest = binding.PolicyScopeDigest, binding.ReleaseBindingDigest
+				seen := time.Now()
+				readyProof.ObservedAt, readyProof.ExpiresAt = seen.Unix(), seen.Add(time.Minute).Unix()
+				waitForCutover(t, ctx, admin, journalCutover, func(ctx context.Context) (bool, error) {
+					workload, err := apps.Get(ctx, id.Name, metav1.GetOptions{})
+					if err != nil {
+						return false, err
+					}
+					_, err = native.AppsV1().Deployments(id.Namespace).Update(ctx, workload, metav1.UpdateOptions{DryRun: []string{metav1.DryRunAll}})
+					return err == nil, nil
+				})
+				return rec.Digest, approval
+			}
+			revert, revertBundle := prepareRestore(secondHead, rollbackCAS, "fixture-restore-verified-prior")
+			if !bytes.Equal(revertBundle.Forward, pair.RollbackManifest) || !bytes.Equal(revertBundle.LKG, pair.CurrentManifest) ||
+				revertBundle.Artifact != finalBundle.Artifact || revert.Intent.TargetDigest == pair.RollbackAnchor.Version.Digest {
+				t.Fatal("rollback did not reuse exact artifact and manifest with a new journal transition")
+			}
+			rebuildRestore := func(payload registryRehomeReleaseIntent, request string) (productioncontrol.Submission, string) {
+				t.Helper()
+				raw, err := declarativerelease.CanonicalJSON(payload)
+				if err != nil {
+					t.Fatal(err)
+				}
+				i := revert.Intent
+				i, err = productioncontrol.NewIntent(i.ClusterID, i.ResourceID, request, i.Operation, i.Generation,
+					i.CurrentDigest, i.TargetDigest, i.RollbackDigest, raw)
+				if err != nil {
+					t.Fatal(err)
+				}
+				rec, err := ledger.RecordIntent(ctx, "fixture-owner", i, raw)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return productioncontrol.Submission{Intent: i, Payload: raw}, rec.Digest
+			}
+			restorePayload, _, err := decodeRegistryRehomeReleaseIntent(revert)
+			if err != nil {
+				t.Fatal(err)
+			}
+			changed := restorePayload
+			inexact := *changed.Restore
+			inexact.Anchor.AppliedProof = digest([]byte("an unrelated witness"))
+			changed.Restore = &inexact
+			wrong, wrongRef := rebuildRestore(changed, "fixture-restore-inexact-history")
+			if _, err = secondHead.ReviewRegistryRehomeSuccessorBoundary(ctx, readerLedger, enrolled, wrongRef, approve(wrong)); err == nil {
+				t.Fatal("rollback accepted an inexact historical witness")
+			}
+			stalePrewrite := revertBundle.Prepared
+			stalePrewrite.PreparedAt = time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)
+			stalePrewrite.PlanDigest = ""
+			unsigned, err := declarativerelease.CanonicalJSON(stalePrewrite)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stalePrewrite.PlanDigest = digest(unsigned)
+			stale := restorePayload
+			stale.Files = make(map[string][]byte, len(restorePayload.Files))
+			for name, raw := range restorePayload.Files {
+				stale.Files[name] = raw
+			}
+			stale.Files["execution-plan.json"], err = declarativerelease.CanonicalJSON(stalePrewrite)
+			if err != nil {
+				t.Fatal(err)
+			}
+			staleSubmission, staleRef := rebuildRestore(stale, "fixture-expired-rollback")
+			if _, err := secondHead.ReviewRegistryRehomeSuccessorBoundary(ctx, readerLedger, enrolled, staleRef,
+				approve(staleSubmission)); err == nil || !strings.Contains(err.Error(), "stale") {
+				t.Fatalf("expired rollback did not fail the prewrite window: %v", err)
+			}
+			revertRef, revertApproval := authorizeRestore(secondHead, revert)
+			if got, err := dispatchSuccessor(revertRef, staleRef, readyProof, rollbackCAS, ""); err == nil || got.Claim.Fence != 0 {
+				t.Fatalf("rollback admitted evidence bound to another approval: %+v, %v", got, err)
+			}
+			first, err := dispatchSuccessor(revertRef, revertApproval, readyProof, rollbackCAS, "")
+			if err != nil || first.Result == nil || first.Result.Status != "verified" || first.Result.ForwardApplyCount != 1 {
+				t.Fatalf("approved rollback did not apply exactly once: %+v, %v", first.Result, err)
+			}
+			replayed, err := dispatchSuccessor(revertRef, revertApproval, readyProof, rollbackCAS, "")
+			if err != nil || replayed.Claim != first.Claim || replayed.Result != nil {
+				t.Fatalf("rollback replay did not preserve the original claim: %+v, %v", replayed, err)
+			}
+			freezeSuccessor()
+			simulateRollout(secondPod)
+			rolledBack, err := observeSuccessor(revertRef, frozenEnrollment)
+			if err != nil || rolledBack.Outcome != productioncontrol.Applied || rolledBack.Artifact.Image != nextImage.ImmutableRef ||
+				rolledBack.Serving.Digest != revert.Intent.TargetDigest {
+				t.Fatalf("observer did not verify the historical image at the new journal generation: %v", err)
+			}
+			settleObserved(rolledBack)
+			reversePair, err := ReadRegistryRehomeSuccessorRecovery(ctx, readerLedger, scope, observer, bundle, bundleReport.BundleDigest,
+				revertRef, witnessFiles, registry)
+			if err != nil || reversePair.CurrentArtifact.Image != nextImage.ImmutableRef || reversePair.RollbackArtifact.Image != followupImage.ImmutableRef ||
+				!bytes.Equal(reversePair.CurrentManifest, pair.RollbackManifest) || !bytes.Equal(reversePair.RollbackManifest, pair.CurrentManifest) {
+				t.Fatalf("independent recovery did not retain the restored and replaced releases: %v", err)
 			}
 		})
 		return
