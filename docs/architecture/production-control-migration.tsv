@@ -159,6 +159,7 @@ release-file	deploy/releases/controller/resources.json	migrate	native release ca
 release-file	deploy/releases/database-import-worker/database.json	migrate	native provisioning intent and durable credential enrollment
 release-file	deploy/releases/database-import-worker/handoff-observation.json	migrate	bind schema compatibility and exact worker artifact to durable handoff evidence
 release-file	deploy/releases/database-import-worker/intent.json	migrate	import the verified standby release and rollback into Guardian
+release-file	deploy/releases/database-import-worker/recovery-observation.json	migrate	bind queue drain and post-replacement progress to the native release and rollback record
 release-file	deploy/releases/database-import-worker/resources.json	migrate	native release catalog keyed by stable worker identity
 release-file	deploy/releases/database-import-worker/writer-handoff.json	migrate	journal intent for the isolated queue writer and exact active and rollback compatibility
 release-file	deploy/releases/edge-client-de/intent.json	migrate	import live authority and predecessor; archive the Git intent history
@@ -307,6 +308,7 @@ script	scripts/prepush_shadow.py	migrate	retain only as unprivileged source vali
 script	scripts/prepush_shadow_contract.py	migrate	retain only as unprivileged source validation; never production authority
 script	scripts/prepush_shadow_fixture.py	migrate	retain only as unprivileged source validation; never production authority
 script	scripts/provision_database_import_worker.py	migrate	move scoped database provisioning and credential enrollment into Fugue
+script	scripts/database_import_rollout_drain.py	migrate	native queue drain with independent release approval and provider write fencing
 script	scripts/provision_hosted_dns_worker.py	migrate	port provisioning into Guardian intent reconciliation
 script	scripts/provision_observation_sample_retention.py	migrate	port provisioning into Guardian intent reconciliation
 script	scripts/provision_observation_worker_database.py	migrate	port provisioning into Guardian intent reconciliation
@@ -323,6 +325,7 @@ script	scripts/verify_app_mail_provider_runtime.py	migrate	move provider runtime
 script	scripts/verify_app_mail_standby.py	migrate	move standby readback into the native handoff observer
 script	scripts/verify_database_import_standby.py	migrate	move worker standby readback into the native release observer
 script	scripts/verify_database_import_api_rollout.py	migrate	verify the fenced worker and retained rollback while observing live API rollout with native Guardian
+script	scripts/verify_database_import_worker_rollout.py	migrate	verify the exact worker, retained rollback and scheduling continuity through native Guardian
 script	scripts/verify_hosted_dns_worker.py	migrate	port live observation to Guardian read-only shadow mode
 script	scripts/verify_observation_worker_recovery.py	migrate	move worker replacement and durable progress readback into the native release observer
 script	scripts/verify_observation_rollback_floor.py	migrate	port rollback-floor observation to Guardian

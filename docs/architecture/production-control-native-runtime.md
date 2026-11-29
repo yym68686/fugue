@@ -870,6 +870,31 @@ and direct journal claims cannot transfer the adopted maintenance owner.
 Issuer policy updates and component
 rollbacks retain their separate boundaries.
 
+## Database import Worker replacement
+
+After the queue owner and drain trigger have been installed, a PostgreSQL
+administrator can install
+`internal/dbimportworker/app_database_import_rollout_observation.sql`. The
+projection grants no access to raw queue rows, credentials, backups or
+execution functions. Give a dedicated observer USAGE on
+`fugue_app_db_import_fence`, SELECT on `rollout_observation_v1`, and EXECUTE on
+`pg_catalog.pg_control_system()`. The observer verifies a pinned primary
+and login over hostname-verified PostgreSQL TLS and rejects direct queue
+or metadata access and worker execution permissions.
+
+`observe-database-import CONFIG` reports the persisted Worker transfer,
+legacy API fence, rollout drain trigger, current deadline and whether any
+imports are still running. The private configuration contains the same
+`databaseUrl` and `provider` fields as the TLS observer. Passing a legacy
+drain ID and minimum remaining duration (for example `16m`) requires the
+expected pause to be active with enough time remaining and no running jobs.
+The command takes a read-only PostgreSQL snapshot with no Kubernetes or
+GitHub credentials. It never pauses or resumes claims, and the report has
+`executionEvidence=false`. Approval, provider-side write closure, an exact
+replacement and its verified rollback, and a fresh Worker poll have their
+own evidence. Existing Actions writes require those dependencies to be
+migrated before retirement.
+
 ## Single-Deployment release draft
 
 Before cutover, `guardian-native-shadow KUBECONFIG CONTEXT PLAN_DIR CLUSTER_ID REQUEST_ID`

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fugue/internal/appdbimport"
+	"fugue/internal/productioncontrol"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -261,8 +262,6 @@ SELECT EXISTS(SELECT FROM public.fugue_meta)
 	    UPDATE public.fugue_meta SET value='b' WHERE key='unrelated';`); err != nil {
 		t.Fatalf("unrelated metadata was blocked: %v", err)
 	}
-	checkWorker(claimSQL, "fresh:sql:false", "fresh", "lease-1")
-	checkWorker(claimSQL, "", "fresh", "second-lease")
 	drain, err := os.ReadFile("app_database_import_rollout_drain.sql")
 	if err != nil {
 		t.Fatal(err)
@@ -271,6 +270,13 @@ SELECT EXISTS(SELECT FROM public.fugue_meta)
 	mustExec(`INSERT INTO fugue_app_db_import_fence.rollout_drain_v1
 VALUES (true, '123:1', clock_timestamp() + interval '5 minutes')`)
 	mustExec(string(drain))
+	checkDrainObservation := testRolloutObserver(t, db, u)
+	checkDrainObservation(true, false)
+	mustExec(`UPDATE fugue_app_db_import_fence.rollout_drain_v1 SET expires_at=clock_timestamp()-interval '1 second'`)
+	checkWorker(claimSQL, "fresh:sql:false", "fresh", "lease-1")
+	checkWorker(claimSQL, "", "fresh", "second-lease")
+	mustExec(`UPDATE fugue_app_db_import_fence.rollout_drain_v1 SET expires_at=clock_timestamp()+interval '5 minutes'`)
+	checkDrainObservation(true, true)
 	if _, err := adapter.Claim(ctx, "ready", "paused-lease"); !errors.Is(err, appdbimport.ErrUnclaimable) {
 		t.Fatalf("claim during rollout drain: %v", err)
 	}
@@ -286,6 +292,7 @@ FROM public.fugue_app_database_import_jobs WHERE id='ready'`).Scan(&readyStatus,
 		t.Fatal(err)
 	}
 	mustExec(`UPDATE fugue_app_db_import_fence.rollout_drain_v1 SET expires_at=clock_timestamp()-interval '1 second'`)
+	checkDrainObservation(false, true)
 	checkWorker(claimSQL, "ready-after-drain:sql:false", "ready-after-drain", "resumed-lease")
 	checkWorker(completeSQL, "true", "ready-after-drain", "resumed-lease", "failed", "", "fixture completed before applying SQL")
 	mustExec(`DELETE FROM public.fugue_app_database_import_jobs WHERE id='ready-after-drain'`)
@@ -513,5 +520,83 @@ FROM public.fugue_app_database_import_jobs WHERE id='ready'`).Scan(&readyStatus,
 	}
 	if !readOwner().Equal(first) {
 		t.Fatal("invalid fence silently restored API ownership")
+	}
+}
+
+func testRolloutObserver(t *testing.T, db *sql.DB, address *url.URL) func(bool, bool) {
+	t.Helper()
+	ctx := t.Context()
+	exec := func(query string) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	projection, err := os.ReadFile("app_database_import_rollout_observation.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(string(projection))
+	exec(string(projection))
+	password := rand.Text()
+	exec(`CREATE ROLE fixture_import_observer LOGIN NOINHERIT PASSWORD '` + password + `';
+		REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+		GRANT USAGE ON SCHEMA fugue_app_db_import_fence TO fixture_import_observer;
+		GRANT SELECT ON fugue_app_db_import_fence.rollout_observation_v1 TO fixture_import_observer;
+		GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO fixture_import_observer`)
+	t.Cleanup(func() {
+		cleanup, err := sql.Open("pgx", address.String())
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer cleanup.Close()
+		if _, err := cleanup.Exec(`DROP OWNED BY fixture_import_observer; DROP ROLE fixture_import_observer`); err != nil {
+			t.Error(err)
+		}
+	})
+	var p productioncontrol.DatabaseImportObserver
+	if err := db.QueryRowContext(ctx, `SELECT system_identifier::text,current_database() FROM pg_control_system()`).Scan(&p.SystemID, &p.Database); err != nil {
+		t.Fatal(err)
+	}
+	p.Role = "fixture_import_observer"
+	readerURL := *address
+	readerURL.User = url.UserPassword(p.Role, password)
+	reader, err := sql.Open("pgx", readerURL.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { reader.Close() })
+	if _, err := p.Observe(ctx, db); err == nil {
+		t.Fatal("administrator passed the dedicated observer check")
+	}
+	wrong := p
+	wrong.SystemID = "1"
+	if _, err := wrong.Observe(ctx, reader); err == nil {
+		t.Fatal("a different PostgreSQL system passed")
+	}
+	exec(`GRANT SELECT (key) ON public.fugue_meta TO fixture_import_observer`)
+	if _, err := p.Observe(ctx, reader); err == nil {
+		t.Fatal("reader with raw metadata access passed")
+	}
+	exec(`REVOKE SELECT (key) ON public.fugue_meta FROM fixture_import_observer`)
+	exec(`ALTER TABLE public.fugue_app_database_import_jobs DISABLE TRIGGER fugue_app_db_import_rollout_drain_v1`)
+	if _, err := p.Observe(ctx, reader); err == nil {
+		t.Fatal("a disabled claim drain fence passed")
+	}
+	exec(`ALTER TABLE public.fugue_app_database_import_jobs ENABLE ALWAYS TRIGGER fugue_app_db_import_rollout_drain_v1`)
+	return func(paused, running bool) {
+		t.Helper()
+		report, err := p.Observe(ctx, reader)
+		if err != nil || report.ClaimsPaused != paused || report.HasRunning != running ||
+			report.DrainRelease != "123:1" || report.ExecutionEvidence {
+			t.Fatalf("unexpected database import observation: %+v, %v", report, err)
+		}
+		if err := report.RequireDrained("123:1", time.Minute); (err == nil) != (paused && !running) {
+			t.Fatalf("unexpected drain admission result: %v", err)
+		}
+		if report.RequireDrained("123:2", time.Minute) == nil || report.RequireDrained("123:1", 10*time.Minute) == nil {
+			t.Fatal("a different release or an insufficient drain window passed the rollout check")
+		}
 	}
 }
