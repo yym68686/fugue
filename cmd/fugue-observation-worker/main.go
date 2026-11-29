@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"fugue/internal/observability"
+	"fugue/internal/observationstorage"
 	"fugue/internal/qualityrollup"
-	"fugue/internal/store"
 )
 
 func main() {
@@ -32,13 +32,13 @@ func main() {
 
 func run(ctx context.Context, addr, dsn string, logger *log.Logger) error {
 	startup, cancelStartup := context.WithTimeout(ctx, 10*time.Second)
-	storage, closePool, err := store.OpenEdgeQualityRollupWorkerStore(startup, dsn)
+	storage, closePool, err := observationstorage.OpenWorker(startup, dsn)
 	cancelStartup()
 	if err != nil {
 		return errors.New("observation worker database prerequisites unavailable")
 	}
 	defer closePool()
-	rollups := qualityrollup.NewWorker(storage, logger)
+	rollups := qualityrollup.New(storage.BeginRollupPass, logger)
 	qualityRetention := os.Getenv("FUGUE_OBSERVATION_QUALITY_EVIDENCE_RETENTION") == "enabled"
 	samplePolicyPath := os.Getenv("FUGUE_OBSERVATION_SAMPLE_RETENTION_POLICY_FILE")
 	mux := http.NewServeMux()
@@ -143,7 +143,7 @@ func run(ctx context.Context, addr, dsn string, logger *log.Logger) error {
 	return errors.Join(err, shutdownErr)
 }
 
-func writeProgressMetrics(w io.Writer, progress store.EdgeQualityRollupWorkerProgress, err error) {
+func writeProgressMetrics(w io.Writer, progress observationstorage.EdgeQualityRollupWorkerProgress, err error) {
 	const storageMetric = "fugue_edge_quality_rollup_progress_storage_available"
 	if err != nil {
 		observability.WriteGaugeMetric(w, storageMetric, "Whether persisted observation worker progress can be read.", nil, 0)

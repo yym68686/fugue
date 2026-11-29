@@ -87,15 +87,15 @@ CONTROLLER_ASSEMBLY_RUNTIME = (
 )
 
 STORE_ASSEMBLY_RUNTIME = (
-    "internal/store/platform_content_read_pg.go",
-    '"platform artifact conditional read omitted uncached content"',
-    f'"platform artifact conditional read omitted uncached content ({SAMPLE_MARKER})"',
+    "internal/store/postgres.go",
+    '"ping postgres: %w"',
+    f'"ping postgres ({SAMPLE_MARKER}): %w"',
 )
 
 ARTIFACT_CONTENT_RUNTIME = (
-    "internal/store/internal/artifactcontent/cache.go",
-    '"platform artifact content transport digest mismatch"',
-    f'"platform artifact content transport digest mismatch ({SAMPLE_MARKER})"',
+    "internal/store/internal/artifactcontent/read.go",
+    '"platform artifact conditional read omitted uncached content"',
+    f'"platform artifact conditional read omitted uncached content ({SAMPLE_MARKER})"',
 )
 
 TRACKING_SCOPE_REGRESSION = (

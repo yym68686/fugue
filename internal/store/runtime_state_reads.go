@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/apprelease"
 )
 
 // ListActiveSourceOperationIDsByApp projects the membership used by runtime
@@ -60,5 +61,5 @@ func (s *Store) ListAppReleasesByIDs(ctx context.Context, filter model.AppReleas
 		return out, nil
 	}
 	filter = normalizeAppReleaseFilter(filter)
-	return s.pgListAppReleaseProjectionIDsContext(ctx, filter, appReleaseFullSpec, sortedTrimmedStringKeys(ids))
+	return s.appReleases().List(ctx, filter, apprelease.FullSpec, sortedTrimmedStringKeys(ids))
 }

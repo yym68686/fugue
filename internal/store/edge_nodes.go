@@ -1,11 +1,14 @@
 package store
 
 import (
+	"context"
 	"sort"
 	"strings"
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/contract"
+	"fugue/internal/store/internal/edgecredentials"
 )
 
 func (s *Store) ListEdgeNodes(edgeGroupID string) ([]model.EdgeNode, []model.EdgeGroup, error) {
@@ -39,12 +42,32 @@ func (s *Store) CreateEdgeNodeToken(node model.EdgeNode) (model.EdgeNode, string
 	return s.pgCreateEdgeNodeToken(node)
 }
 
-func (s *Store) AuthenticateEdgeNode(secret string) (model.EdgeNode, error) {
+func (s *Store) IssueNodeUpdaterEdgeToken(ctx context.Context, request contract.NodeUpdaterEdgeToken) (string, string, error) {
+	request.EdgeID = normalizeEdgeID(request.EdgeID)
+	request.GroupID = normalizeEdgeGroupID(request.GroupID)
+	if request.EdgeID == "" || request.GroupID == "" {
+		return "", "", ErrInvalidInput
+	}
+	request.Region = normalizeEdgeMetadataValue(request.Region)
+	request.Country = normalizeEdgeMetadataValue(request.Country)
+	request.PublicIPv4 = strings.TrimSpace(request.PublicIPv4)
+	request.PublicIPv6 = strings.TrimSpace(request.PublicIPv6)
+	request.ObservedTokenPrefix = strings.TrimSpace(request.ObservedTokenPrefix)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	prefix, token, err := edgecredentials.IssueForUpdater(ctx, s.db, request)
+	return prefix, token, mapDBErr(err)
+}
+
+func (s *Store) LookupEdgeNodeCredential(secret string) (edgeID, groupID string, found bool, err error) {
 	secret = strings.TrimSpace(secret)
 	if secret == "" {
-		return model.EdgeNode{}, ErrInvalidInput
+		return "", "", false, nil
 	}
-	return s.pgAuthenticateEdgeNode(secret)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	edgeID, groupID, found, err = edgecredentials.Lookup(ctx, s.db, secret)
+	return edgeID, groupID, found, mapDBErr(err)
 }
 
 // RecordEdgeRouteSync records freshness only after route-bundle validation.

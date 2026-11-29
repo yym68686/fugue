@@ -22,7 +22,7 @@ func TestQueueAndReadModelReleaseSourceOwnership(t *testing.T) {
 	}{
 		{"internal/operationqueue/selection.go", []string{"controller"}},
 		{"internal/operationview/repository.go", []string{"api"}},
-		{"internal/operationview/contract/contract.go", []string{"api", "controller", "observation-worker", "ssh-control"}},
+		{"internal/operationview/contract/contract.go", []string{"api", "controller", "ssh-control"}},
 	} {
 		var got []string
 		for _, component := range registry.Components {

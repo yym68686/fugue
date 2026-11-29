@@ -1,9 +1,6 @@
 package store
 
 import (
-	"regexp"
-	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -138,7 +135,19 @@ func TestUpsertEdgeQualityRollupsPrunesAndListsByHostname(t *testing.T) {
 		t.Fatalf("init store: %v", err)
 	}
 	now := time.Date(2026, 6, 23, 12, 0, 0, 0, time.UTC)
-	if err := s.UpsertEdgeQualityRollups([]model.EdgeQualityRollup{
+	writeRollups := func(rollups []model.EdgeQualityRollup, retention map[string]time.Time) error {
+		t.Helper()
+		session, err := s.BeginEdgeQualityRollupBuild(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer session.Rollback()
+		if owned, err := session.AcquireWriter(EdgeQualityRollupAPIWriter); !owned || err != nil {
+			t.Fatalf("acquire rollup writer: owned=%t err=%v", owned, err)
+		}
+		return session.Commit(rollups, retention, nil)
+	}
+	if err := writeRollups([]model.EdgeQualityRollup{
 		{
 			Window:                "5m",
 			WindowStartedAt:       now.Add(-10 * time.Minute),
@@ -173,7 +182,7 @@ func TestUpsertEdgeQualityRollupsPrunesAndListsByHostname(t *testing.T) {
 	}, nil); err != nil {
 		t.Fatalf("upsert rollups: %v", err)
 	}
-	if err := s.UpsertEdgeQualityRollups(nil, map[string]time.Time{"5m": now.Add(-2 * time.Minute)}); err != nil {
+	if err := writeRollups(nil, map[string]time.Time{"5m": now.Add(-2 * time.Minute)}); err != nil {
 		t.Fatalf("prune rollups: %v", err)
 	}
 
@@ -194,86 +203,4 @@ func TestUpsertEdgeQualityRollupsPrunesAndListsByHostname(t *testing.T) {
 		rollup.ScoreBreakdown["cache"] != 24 {
 		t.Fatalf("unexpected normalized rollup: %+v", rollup)
 	}
-}
-
-func TestPGRecordEdgePerformanceSampleInsertSQLColumnPlaceholderParity(t *testing.T) {
-	t.Parallel()
-
-	columns := splitSQLCSVSection(t, pgRecordEdgePerformanceSampleInsertSQL, "INSERT INTO fugue_edge_performance_samples (", ") VALUES (")
-	placeholderMatches := regexp.MustCompile(`\$(\d+)`).FindAllStringSubmatch(
-		sqlSection(t, pgRecordEdgePerformanceSampleInsertSQL, ") VALUES (", ")\nON CONFLICT"),
-		-1,
-	)
-	if len(columns) != len(placeholderMatches) {
-		t.Fatalf("insert column count %d does not match placeholder count %d", len(columns), len(placeholderMatches))
-	}
-	seen := make(map[int]bool, len(placeholderMatches))
-	for _, match := range placeholderMatches {
-		value, err := strconv.Atoi(match[1])
-		if err != nil {
-			t.Fatalf("parse placeholder %q: %v", match[0], err)
-		}
-		seen[value] = true
-	}
-	for index := 1; index <= len(columns); index++ {
-		if !seen[index] {
-			t.Fatalf("insert SQL missing placeholder $%d for %d columns", index, len(columns))
-		}
-	}
-}
-
-func TestPGUpsertEdgeQualityRollupSQLColumnPlaceholderParity(t *testing.T) {
-	t.Parallel()
-
-	columns := splitSQLCSVSection(t, pgUpsertEdgeQualityRollupSQL, "INSERT INTO fugue_edge_quality_rollups (", ") VALUES (")
-	placeholderMatches := regexp.MustCompile(`\$(\d+)`).FindAllStringSubmatch(
-		sqlSection(t, pgUpsertEdgeQualityRollupSQL, ") VALUES (", ")\nON CONFLICT"),
-		-1,
-	)
-	if len(columns) != len(placeholderMatches) {
-		t.Fatalf("rollup insert column count %d does not match placeholder count %d", len(columns), len(placeholderMatches))
-	}
-	seen := make(map[int]bool, len(placeholderMatches))
-	for _, match := range placeholderMatches {
-		value, err := strconv.Atoi(match[1])
-		if err != nil {
-			t.Fatalf("parse placeholder %q: %v", match[0], err)
-		}
-		seen[value] = true
-	}
-	for index := 1; index <= len(columns); index++ {
-		if !seen[index] {
-			t.Fatalf("rollup insert SQL missing placeholder $%d for %d columns", index, len(columns))
-		}
-	}
-}
-
-func sqlSection(t *testing.T, sql, startMarker, endMarker string) string {
-	t.Helper()
-
-	start := strings.Index(sql, startMarker)
-	if start < 0 {
-		t.Fatalf("SQL section start marker %q not found", startMarker)
-	}
-	start += len(startMarker)
-	end := strings.Index(sql[start:], endMarker)
-	if end < 0 {
-		t.Fatalf("SQL section end marker %q not found", endMarker)
-	}
-	return sql[start : start+end]
-}
-
-func splitSQLCSVSection(t *testing.T, sql, startMarker, endMarker string) []string {
-	t.Helper()
-
-	section := sqlSection(t, sql, startMarker, endMarker)
-	fields := strings.Split(section, ",")
-	out := make([]string, 0, len(fields))
-	for _, field := range fields {
-		field = strings.TrimSpace(field)
-		if field != "" {
-			out = append(out, field)
-		}
-	}
-	return out
 }

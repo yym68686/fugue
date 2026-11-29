@@ -11,7 +11,7 @@ import (
 )
 
 func (s *Store) ListEdgeDNSRoutingDecisions(hostname string) ([]model.EdgeDNSRoutingDecision, error) {
-	hostname = normalizeEdgePerformanceHostname(hostname)
+	hostname = normalizeEdgeHostname(hostname)
 	return s.pgListEdgeDNSRoutingDecisions(hostname)
 }
 
@@ -140,7 +140,7 @@ ON CONFLICT (hostname, scope_key) DO UPDATE SET
 }
 
 func normalizeEdgeDNSRoutingDecisionForStore(decision model.EdgeDNSRoutingDecision, now time.Time) (model.EdgeDNSRoutingDecision, bool) {
-	decision.Hostname = normalizeEdgePerformanceHostname(decision.Hostname)
+	decision.Hostname = normalizeEdgeHostname(decision.Hostname)
 	decision.ScopeKey = strings.TrimSpace(strings.ToLower(decision.ScopeKey))
 	decision.Country = normalizeEdgeMetadataValue(decision.Country)
 	decision.Region = normalizeEdgeMetadataValue(decision.Region)

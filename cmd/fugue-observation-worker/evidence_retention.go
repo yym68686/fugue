@@ -7,12 +7,12 @@ import (
 	"time"
 
 	"fugue/internal/observability"
-	"fugue/internal/store"
+	"fugue/internal/observationstorage"
 )
 
 type evidenceRetentionStore interface {
-	RunQualityEvidenceRetentionPass(context.Context) (store.QualityEvidenceRetentionPass, error)
-	ReadQualityEvidenceRetentionProgress(context.Context) (store.QualityEvidenceRetentionProgress, error)
+	RunQualityEvidenceRetentionPass(context.Context) (observationstorage.QualityEvidenceRetentionPass, error)
+	ReadQualityEvidenceRetentionProgress(context.Context) (observationstorage.QualityEvidenceRetentionProgress, error)
 }
 
 func runQualityEvidenceRetention(ctx context.Context, storage evidenceRetentionStore, logger *log.Logger) {
@@ -36,8 +36,8 @@ func runQualityEvidenceRetention(ctx context.Context, storage evidenceRetentionS
 	}
 }
 
-func evidenceRetentionRetryDelay(pass store.QualityEvidenceRetentionPass, err error) time.Duration {
-	if err == nil && (pass.State == "busy" || (pass.State == "completed" && pass.Deleted == store.QualityEvidenceRetentionBatchRows)) {
+func evidenceRetentionRetryDelay(pass observationstorage.QualityEvidenceRetentionPass, err error) time.Duration {
+	if err == nil && (pass.State == "busy" || (pass.State == "completed" && pass.Deleted == observationstorage.QualityEvidenceRetentionBatchRows)) {
 		// Drain bounded batches without holding a connection between attempts.
 		return 10 * time.Second
 	}

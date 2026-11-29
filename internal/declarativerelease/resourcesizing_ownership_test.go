@@ -22,7 +22,7 @@ func TestResourceSizingReleaseSourceOwnership(t *testing.T) {
 	}{
 		{"internal/resourcesizing/recommendation.go", []string{"api"}},
 		{"internal/resourcesizing/periodic.go", []string{"api"}},
-		{"internal/store/resource_sizing.go", []string{"api", "controller", "observation-worker", "ssh-control"}},
+		{"internal/store/resource_sizing.go", []string{"api", "controller", "ssh-control"}},
 	} {
 		var got []string
 		for _, component := range registry.Components {

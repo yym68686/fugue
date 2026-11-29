@@ -14,10 +14,6 @@ import (
 	"fugue/internal/store"
 )
 
-const (
-	defaultAppReleaseGateMinRequests = 1
-)
-
 type appReleaseCreateRequest struct {
 	Role             string         `json:"role,omitempty"`
 	SourceRef        string         `json:"source_ref,omitempty"`
@@ -100,21 +96,8 @@ func (s *Server) appReleaseService() releaseflow.AppReleaseService {
 
 func (s *Server) appReleaseGateEvaluator() releaseflow.ReleaseGateEvaluator {
 	return releaseflow.ReleaseGateEvaluator{
-		MetricsQuerier: apiReleaseGateMetricsQuerier{server: s},
+		MetricsQuerier: releaseflow.RawGateMetrics{Query: s.queryAppObservabilityClickHouse},
 	}
-}
-
-type apiReleaseGateMetricsQuerier struct {
-	server *Server
-}
-
-func (q apiReleaseGateMetricsQuerier) QueryReleaseGateMetrics(ctx context.Context, appID, releaseID, releaseRole string, window time.Duration) (map[string]any, error) {
-	if q.server == nil {
-		return nil, fmt.Errorf("api server is nil")
-	}
-	until := time.Now().UTC()
-	obsWindow := appObservabilityWindow{Since: until.Add(-window).Format(time.RFC3339), Until: until.Format(time.RFC3339)}
-	return q.server.queryAppReleaseGateMetrics(ctx, appID, releaseID, releaseRole, obsWindow)
 }
 
 func (s *Server) handleListAppReleases(w http.ResponseWriter, r *http.Request) {
@@ -275,7 +258,7 @@ func (s *Server) handleProbeAppRelease(w http.ResponseWriter, r *http.Request) {
 	}
 	probes := req.Probes
 	if len(probes) == 0 {
-		probes = defaultAppReleaseProbes()
+		probes = releaseflow.DefaultReleaseProbes()
 	}
 	results := s.appReleaseGateEvaluator().RunProbes(r.Context(), release, probes)
 	status := model.AppReleaseGateStatusPass
@@ -309,8 +292,9 @@ func (s *Server) handleEvaluateAppReleaseGate(w http.ResponseWriter, r *http.Req
 			return
 		}
 	}
-	policy := normalizeAppReleaseGatePolicy(req.Policy)
-	gate := s.appReleaseGateEvaluator().Evaluate(r.Context(), app, release, policy)
+	evaluator := s.appReleaseGateEvaluator()
+	policy := evaluator.NormalizePolicy(req.Policy)
+	gate := evaluator.Evaluate(r.Context(), app, release, policy)
 	s.appendAudit(principal, "app.release.gate.evaluate", "app_release", release.ID, app.TenantID, map[string]string{
 		"app_id": app.ID,
 		"status": gate.Status,
@@ -402,65 +386,4 @@ func (s *Server) loadAuthorizedAppRelease(w http.ResponseWriter, r *http.Request
 
 func (s *Server) ensureAppStableTrafficPolicy(ctx context.Context, principal model.Principal, app model.App) (model.AppTrafficPolicy, error) {
 	return s.appReleaseService().EnsureStableTrafficPolicy(ctx, principal, app)
-}
-
-func (s *Server) queryAppReleaseGateMetrics(ctx context.Context, appID, releaseID, releaseRole string, window appObservabilityWindow) (map[string]any, error) {
-	since, until, err := parseAppObservabilityWindowTimes(window)
-	if err != nil {
-		return nil, err
-	}
-	releaseCondition := appReleaseGateMetricReleaseCondition(releaseID, releaseRole)
-	queryText := "SELECT " +
-		"count() AS request_count, " +
-		"countIf(status_code >= 500) AS error_5xx_count, " +
-		"countIf(error_type = 'upstream_error') AS edge_upstream_error_count, " +
-		"quantileTDigest(0.95)(toFloat64(ttfb_ms)) AS p95_ttfb_ms, " +
-		"quantileTDigestIf(0.99)(toFloat64(duration_ms), NOT " + appObservabilityStreamingSummaryPredicate() + ") AS p99_duration_ms " +
-		"FROM request_facts WHERE app_id = " + quoteClickHouseString(appID) +
-		" AND ts >= " + clickHouseDateTime64Literal(since) +
-		" AND ts <= " + clickHouseDateTime64Literal(until) +
-		" AND " + releaseCondition +
-		" FORMAT JSONEachRow"
-	rows, err := s.queryAppObservabilityClickHouse(ctx, queryText)
-	if err != nil {
-		return nil, err
-	}
-	if len(rows) == 0 {
-		return map[string]any{}, nil
-	}
-	row := rows[0]
-	requestCount := finiteFloatField(row, "request_count")
-	error5xxCount := finiteFloatField(row, "error_5xx_count")
-	upstreamErrorCount := finiteFloatField(row, "edge_upstream_error_count")
-	error5xxRate := 0.0
-	upstreamErrorRate := 0.0
-	if requestCount > 0 {
-		error5xxRate = error5xxCount / requestCount
-		upstreamErrorRate = upstreamErrorCount / requestCount
-	}
-	return map[string]any{
-		"request_count":             requestCount,
-		"error_5xx_count":           error5xxCount,
-		"edge_upstream_error_count": upstreamErrorCount,
-		"error_5xx_rate":            error5xxRate,
-		"edge_upstream_error_rate":  upstreamErrorRate,
-		"p95_ttfb_ms":               finiteFloatField(row, "p95_ttfb_ms"),
-		"p99_duration_ms":           finiteFloatField(row, "p99_duration_ms"),
-	}, nil
-}
-
-func appReleaseGateMetricReleaseCondition(releaseID, releaseRole string) string {
-	releaseID = strings.TrimSpace(releaseID)
-	if releaseID != "" {
-		return "JSONExtractString(summary_json, 'release_id') = " + quoteClickHouseString(releaseID)
-	}
-	return "JSONExtractString(summary_json, 'release_role') = " + quoteClickHouseString(strings.TrimSpace(releaseRole))
-}
-
-func normalizeAppReleaseGatePolicy(raw *model.AppReleaseGatePolicy) model.AppReleaseGatePolicy {
-	return releaseflow.ReleaseGateEvaluator{}.NormalizePolicy(raw)
-}
-
-func defaultAppReleaseProbes() []model.AppReleaseProbe {
-	return releaseflow.DefaultReleaseProbes()
 }

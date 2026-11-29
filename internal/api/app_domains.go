@@ -1335,8 +1335,8 @@ func (s *Server) validateEdgeTLSCertificateBundle(hostname string, domain model.
 		IssuerStorage:         strings.Trim(strings.TrimSpace(req.IssuerStorage), "/"),
 		CertificateSHA256:     hex.EncodeToString(sum[:]),
 		NotAfter:              &notAfter,
-		UploadedByEdgeID:      authContext.EdgeID,
-		UploadedByEdgeGroupID: authContext.EdgeGroupID,
+		UploadedByEdgeID:      authContext.EdgeID(),
+		UploadedByEdgeGroupID: authContext.GroupID(),
 	}
 	return cert, nil
 }
@@ -1622,19 +1622,6 @@ func (s *Server) authorizeEdgeToken(w http.ResponseWriter, r *http.Request) bool
 	}
 	_, ok := s.authorizeEdgeRequest(w, r)
 	return ok
-}
-
-func subtleConstantCompare(left, right string) bool {
-	left = strings.TrimSpace(left)
-	right = strings.TrimSpace(right)
-	if len(left) != len(right) {
-		return false
-	}
-	var out byte
-	for index := 0; index < len(left); index++ {
-		out |= left[index] ^ right[index]
-	}
-	return out == 0
 }
 
 func strconvFormatBool(value bool) string {

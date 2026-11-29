@@ -191,5 +191,6 @@ func clickHouseDateTime64Literal(value time.Time) string {
 }
 
 func quoteClickHouseString(value string) string {
+	value = strings.ReplaceAll(value, `\`, `\\`)
 	return "'" + strings.ReplaceAll(value, "'", "\\'") + "'"
 }
