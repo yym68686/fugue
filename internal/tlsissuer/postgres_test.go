@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/schemamigrate"
 	"fugue/internal/store"
 	"fugue/internal/testpostgres"
 	"fugue/internal/tlsissuance"
@@ -24,6 +25,12 @@ func TestPostgresTLSWorkerResumesFencedIssuance(t *testing.T) {
 	api := store.New(dsn)
 	t.Cleanup(func() { _ = api.Close() })
 	api.ConfigureDataBlobDir(t.TempDir())
+	if err := api.BootstrapSchema(); err != nil {
+		t.Fatal(err)
+	}
+	if err := schemamigrate.MigrateEdgeInstanceFencing(ctx, dsn); err != nil {
+		t.Fatal(err)
+	}
 	if err := api.Init(); err != nil {
 		t.Fatal(err)
 	}
