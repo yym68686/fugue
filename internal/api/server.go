@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"fugue/internal/api/internal/dnsobservation"
 	"fugue/internal/api/internal/producerobservation"
 	"fugue/internal/api/internal/routeobservation"
 	"fugue/internal/appimages"
@@ -178,29 +179,7 @@ type Server struct {
 	logStreamTuning                        logStreamTuning
 	oomRightSizing                         oomrightsizing.Service
 	passiveASN                             passiveASNState
-	dnsObservation                         dnsObservationState
-	edgeDNSArtifactMu                      sync.Mutex
-	edgeDNSArtifactLastRun                 time.Time
-	edgeDNSArtifactLastSuccess             time.Time
-	edgeDNSArtifactLastDuration            time.Duration
-	edgeDNSArtifactLastCount               int
-	edgeDNSArtifactLastDecisions           int
-	edgeDNSArtifactLastSourceSnapshots     int
-	edgeDNSArtifactLastNodeProjections     int
-	edgeDNSArtifactLastRouteCompilations   int
-	edgeDNSArtifactLastImmutableWrites     int
-	edgeDNSArtifactLastShadowActive        int
-	edgeDNSArtifactLastVerifiedLKG         int
-	edgeDNSArtifactLastFullActive          int
-	edgeDNSArtifactLastVerifyDeferred      int
-	edgeDNSArtifactRunCount                int64
-	edgeDNSArtifactSkippedCount            int64
-	edgeDNSArtifactErrorCount              int64
-	edgeDNSArtifactLastError               string
-	edgeDNSArtifactHandlerLookupHitCount   int64
-	edgeDNSArtifactHandlerLookupMissCount  int64
-	edgeDNSArtifactHandlerLookupErrorCount int64
-	edgeDNSArtifactHandlerFullCount        int64
+	dnsObservation                         dnsobservation.Observer
 	ready                                  atomic.Bool
 	trafficOverrideRouteProbe              trafficOverrideRouteProbeFunc
 	agentEdgeSigningKeyFile                string

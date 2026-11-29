@@ -14,6 +14,7 @@ import (
 	"fugue/internal/appimages"
 	"fugue/internal/config"
 	"fugue/internal/controller/internal/leadership"
+	"fugue/internal/controller/internal/rolloutcapacity"
 	"fugue/internal/imagetracking"
 	"fugue/internal/localpvsafety"
 	"fugue/internal/model"
@@ -65,7 +66,7 @@ type Service struct {
 	postgresSourceRetirementProbe  func(context.Context, *kubeClient, model.PostgresSourceRetirementPlan, model.PostgresSourceRetirementPod) error
 	kubeClientMu                   sync.Mutex
 	kubeClients                    map[string]*kubeClient
-	managedRolloutCapacityLocks    sync.Map
+	managedRolloutCapacityLocks    rolloutcapacity.Slots
 	releaseRetirement              releaseretirement.Scheduler
 	retirementWorkerRunning        atomic.Bool
 	managedPostgresStorageNoticeMu sync.Mutex

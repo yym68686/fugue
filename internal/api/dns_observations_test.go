@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,7 +34,10 @@ func TestDNSObservationsUseVerifiedPolicyAndNeverPublishArtifacts(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := server.reconcileDNSObservations(context.Background(), now); err == nil {
+	observe := func() error {
+		return server.dnsObservation.Observe(t.Context(), server.readVerifiedDNSObservationPolicy)
+	}
+	if err := observe(); err == nil {
 		t.Fatal("ambient settings replaced missing verified policy")
 	}
 	unchanged, _ := state.ListEdgeDNSRoutingDecisions("")
@@ -64,7 +68,7 @@ func TestDNSObservationsUseVerifiedPolicyAndNeverPublishArtifacts(t *testing.T) 
 		return a
 	}
 	makePolicy("draft", "active", 0, false)
-	if err := server.reconcileDNSObservations(context.Background(), now); err == nil {
+	if err := observe(); err == nil {
 		t.Fatal("unverified draft authorized observations")
 	}
 	makePolicy("active", "active", 180, true)
@@ -72,7 +76,7 @@ func TestDNSObservationsUseVerifiedPolicyAndNeverPublishArtifacts(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := server.reconcileDNSObservations(context.Background(), now); err == nil {
+	if err := observe(); err == nil {
 		t.Fatal("retired legacy ranking reactivated")
 	}
 	decisions, _ := state.ListEdgeDNSRoutingDecisions("")
@@ -90,7 +94,7 @@ func TestDNSObservationsUseVerifiedPolicyAndNeverPublishArtifacts(t *testing.T) 
 		}
 	}
 	makePolicy("shorter", "active", 60, true)
-	if err := server.reconcileDNSObservations(context.Background(), now); err == nil {
+	if err := observe(); err == nil {
 		t.Fatal("new generation reactivated retired ranking")
 	}
 	decisions, _ = state.ListEdgeDNSRoutingDecisions("")
@@ -100,7 +104,7 @@ func TestDNSObservationsUseVerifiedPolicyAndNeverPublishArtifacts(t *testing.T) 
 	makePolicy("disabled", "disabled", 0, true)
 	beforeDecisions, _ := state.ListEdgeDNSRoutingDecisions("")
 	server.edgeQualityRankingMode = "active"
-	if err := server.reconcileDNSObservations(context.Background(), now.Add(time.Second)); err != nil {
+	if err := observe(); err != nil {
 		t.Fatal(err)
 	}
 	afterDecisions, _ := state.ListEdgeDNSRoutingDecisions("")
@@ -108,7 +112,7 @@ func TestDNSObservationsUseVerifiedPolicyAndNeverPublishArtifacts(t *testing.T) 
 		t.Fatal("ambient ranking activated disabled policy")
 	}
 	server.bundleSigningKey = "wrong-key"
-	if _, _, err := server.verifiedDNSObservationPolicy(); err == nil {
+	if err := observe(); err == nil {
 		t.Fatal("invalid policy/LKG signature accepted")
 	}
 	// Serving endpoint remains retired after observation refreshes.
@@ -129,7 +133,10 @@ func TestDNSObservationLoopHonorsCancellation(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("canceled observation loop blocked")
 	}
-	if s.dnsObservation.runs != 0 {
+	var metrics strings.Builder
+	s.dnsObservation.WriteMetrics(&metrics)
+	if strings.Contains(metrics.String(), "fugue_dns_observation_last_success_timestamp_seconds") ||
+		!strings.Contains(metrics.String(), "fugue_dns_observation_runs_total 0.000000") {
 		t.Fatal("canceled observer wrote facts")
 	}
 }

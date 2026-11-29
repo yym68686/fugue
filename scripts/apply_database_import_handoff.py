@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import ipaddress
 import json
 from pathlib import Path
 import subprocess
@@ -142,12 +143,61 @@ def policy_allows_worker(policy, cluster, namespace):
                for rule in spec.get("ingress", []))
 
 
-def check_target_network(provision, primary, pod):
+PROBE_SCRIPT = '''
+if ! command -v pg_isready >/dev/null 2>&1; then
+  printf 'client_missing\\n'
+  exit 0
+fi
+check() {
+  # The worker uses a numeric UID and need not have a local passwd entry.
+  # This identity tests server readiness without a tenant credential.
+  PGPASSFILE=/dev/null pg_isready -q -t 4 -U fugue_probe -d postgres -h "$1" -p 5432
+  case $? in
+    0) printf 'accepting\\n' ;;
+    1) printf 'rejecting\\n' ;;
+    2) printf 'no_response\\n' ;;
+    3) printf 'invalid_probe\\n' ;;
+    *) printf 'client_error\\n' ;;
+  esac
+}
+unset PGPASSWORD
+if id -un >/dev/null 2>&1; then printf 'local_user\\n'; else printf 'numeric_uid\\n'; fi
+for address do check "$address"; done
+'''
+
+
+def probe_target(provision, pod, target):
+    namespace, cluster, endpoint = (target[key] for key in ("namespace", "cluster", "endpoint"))
+    services = json.loads(provision.kube("get", "--raw", f"/api/v1/namespaces/{namespace}/services"))["items"]
+    host = f"{endpoint}.{namespace}.svc.cluster.local"
+    service = next((item for item in services if item["metadata"]["name"] == endpoint), None)
+    if service is None:
+        return {"service": "absent"}
+    spec = service["spec"]
+    if (service["metadata"].get("deletionTimestamp") or spec.get("selector", {}).get("cnpg.io/cluster") != cluster
+            or spec.get("clusterIP") in (None, "None")
+            or not any(port.get("port") == 5432 and port.get("protocol") == "TCP" for port in spec.get("ports", []))):
+        return {"service": "unexpected_binding"}
+    service_ip = str(ipaddress.ip_address(spec["clusterIP"]))
+    try:
+        lines = provision.kube("exec", pod, "-c", "database-import-worker", "--", "/bin/sh", "-c", PROBE_SCRIPT,
+                               "probe", host, service_ip).splitlines()
+    except ProvisionError:
+        return {"service": "bound", "probe": "exec_unavailable"}
+    status = {"accepting", "rejecting", "no_response", "invalid_probe", "client_error"}
+    if lines == ["client_missing"]:
+        return {"service": "bound", "probe": "client_missing"}
+    if len(lines) != 3 or lines[0] not in {"local_user", "numeric_uid"} or not set(lines[1:]) <= status:
+        raise ProvisionError("worker returned an invalid PostgreSQL reachability observation")
+    return {"service": "bound", "workerIdentity": lines[0], "dnsProbe": lines[1], "clusterIPProbe": lines[2]}
+
+
+def check_target_network(provision, primary, pod, *, observe_only=False):
     targets = active_database_targets(provision, primary)
     checked = 0
-    reached = 0
+    probe = None
     for target in targets:
-        namespace, cluster, endpoint = (target[key] for key in ("namespace", "cluster", "endpoint"))
+        namespace, cluster = (target[key] for key in ("namespace", "cluster"))
         workloads = json.loads(provision.kube("get", "--raw",
             f"/apis/postgresql.cnpg.io/v1/namespaces/{namespace}/clusters"))["items"]
         if not any(item["metadata"]["name"] == cluster and not item["metadata"].get("deletionTimestamp")
@@ -160,15 +210,14 @@ def check_target_network(provision, primary, pod):
         if not any(policy_allows_worker(policy, cluster, provision.config["namespace"]) for policy in policies):
             raise ProvisionError("an active managed PostgreSQL cluster has no import-worker policy")
         checked += 1
-        if reached == 0:
-            # Probe PostgreSQL startup from the exact Pod without a tenant credential.
-            host = f"{endpoint}.{namespace}.svc.cluster.local"
-            provision.kube("exec", pod, "-c", "database-import-worker", "--", "pg_isready", "-q",
-                           "-t", "4", "-h", host, "-p", "5432")
-            reached += 1
-    if not reached:
+        if probe is None:
+            probe = probe_target(provision, pod, target)
+    if probe is None:
         raise ProvisionError("no ready managed PostgreSQL endpoint was available for an import-worker probe")
-    return {"managedPostgresPolicies": checked, "workerReachabilityProbes": reached}
+    reached = probe.get("dnsProbe") == "accepting"
+    if not reached and not observe_only:
+        raise ProvisionError(f"managed PostgreSQL reachability check failed: {json.dumps(probe, sort_keys=True)}")
+    return {"managedPostgresPolicies": checked, "workerReachabilityProbes": int(reached), "networkProbe": probe}
 
 
 def wait_for_active_poll(provision, worker, primary, state, *, attempts=16):
@@ -202,6 +251,15 @@ def verify_released_worker(provision, worker):
     standby = verify_standby(provision, worker)
     standby["lastQueuePoll"] = wait_for_standby_poll(provision, worker, standby)
     return standby
+
+
+def observe_network(provision, worker, floor):
+    report = observe_handoff(provision, worker, floor)
+    standby = report["standby"]
+    network = check_target_network(provision, tuple(standby["primary"]), standby["pods"][0][0], observe_only=True)
+    if observe_handoff(provision, worker, floor) != report:
+        raise ProvisionError("the standby evidence changed during the network observation")
+    return {**report, "network": network}
 
 
 def apply(provision, worker, floor, worker_rollback, controller_network_floor, *, record_boundary=None):
@@ -255,6 +313,7 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--apply", nargs=3, metavar=("SCHEMA_REPLAY_FLOOR", "WORKER_ROLLBACK", "CONTROLLER_NETWORK_FLOOR"))
     mode.add_argument("--verify-release", action="store_true")
+    mode.add_argument("--observe-network", metavar="SCHEMA_REPLAY_FLOOR")
     parser.add_argument("--boundary-receipt", type=Path)
     args = parser.parse_args()
     try:
@@ -267,7 +326,8 @@ def main():
         else:
             if args.boundary_receipt is not None:
                 raise ProvisionError("boundary receipts require a database import transfer")
-            result = verify_released_worker(provision, worker)
+            result = (observe_network(provision, worker, args.observe_network) if args.observe_network
+                      else verify_released_worker(provision, worker))
         print(json.dumps(result, sort_keys=True))
     except ProvisionError as err:
         parser.exit(1, f"database import transfer stopped: {err}\n")

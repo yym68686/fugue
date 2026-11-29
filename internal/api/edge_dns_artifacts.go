@@ -15,7 +15,6 @@ import (
 )
 
 const (
-	edgeDNSArtifactControllerInterval = time.Minute
 	edgeDNSArtifactControllerLockName = "edge-dns-artifact-controller"
 	edgeDNSArtifactFreshMargin        = 30 * time.Second
 )
