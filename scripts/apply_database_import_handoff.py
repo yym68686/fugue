@@ -296,7 +296,7 @@ def check_target_network(provision, primary, pod, *, observe_only=False, legacy_
     return report
 
 
-def wait_for_active_poll(provision, worker, primary, state, *, attempts=16):
+def wait_for_active_poll(provision, worker, primary, state, *, after_poll=0, attempts=16):
     live = verify_workload(provision, worker, verify_template=verify_template)
     pod, uid = live[2][0]
     lkg_revision, lkg_image = checked_rollback(provision, "database-import-worker", worker,
@@ -306,7 +306,8 @@ def wait_for_active_poll(provision, worker, primary, state, *, attempts=16):
         last_poll = queue_poll_time(metrics)
         if last_poll is not None:
             metrics.remove(f"{QUEUE_POLL_METRIC} {last_poll}")
-        fresh_poll = last_poll is not None and last_poll > state["transferUnix"] and -3 <= time.time() - last_poll <= 20
+        fresh_poll = (last_poll is not None and last_poll > max(state["transferUnix"], after_poll)
+                      and -3 <= time.time() - last_poll <= 20)
         if metrics == ACTIVE_METRICS and fresh_poll:
             if (provision.find_primary() != primary or read_active_boundary(provision, primary) != state
                     or verify_workload(provision, worker, verify_template=verify_template) != live):

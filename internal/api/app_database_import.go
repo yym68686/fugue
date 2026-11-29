@@ -2,7 +2,6 @@ package api
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -444,16 +443,6 @@ func (s *Server) handleAppDatabaseAccessTunnel(w http.ResponseWriter, r *http.Re
 				return
 			}
 		}
-	}
-}
-
-func (s *Server) StartBackgroundAppDatabaseImports(ctx context.Context) {
-	appdbimport.Run(ctx, s.store.APIDatabaseImportExecution(), s.appDatabaseImportRunner, s.appDatabaseImportLog)
-}
-
-func (s *Server) appDatabaseImportLog(format string, args ...any) {
-	if s.log != nil {
-		s.log.Printf(format, args...)
 	}
 }
 

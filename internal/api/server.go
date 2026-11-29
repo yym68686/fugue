@@ -166,7 +166,6 @@ type Server struct {
 	appRequestHTTPClient                   *http.Client
 	appPublicRequestHTTPClient             *http.Client
 	openAppDatabase                        func(driverName, dsn string) (*sql.DB, error)
-	appDatabaseImportRunner                func(context.Context, model.AppDatabaseImportJob) (string, error)
 	backupRunner                           func(context.Context, model.BackupRun) ([]model.BackupArtifact, error)
 	newBackupLonghornClient                func(string) (*kubeLogsClient, error)
 	newBackupCoordinationLease             controlPlaneBackupCoordinationLeaseFactory

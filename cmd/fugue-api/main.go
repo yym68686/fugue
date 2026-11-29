@@ -170,7 +170,6 @@ func main() {
 	go server.StartBackgroundPlatformConfiguration(ctx)
 	go server.StartBackgroundNodeParticipation(ctx, os.Getenv("FUGUE_AUTOMATIC_NODE_PARTICIPATION_POLICY"), cfg.BindAddr, cfg.BootstrapAdminKey)
 	go server.StartBackgroundTLSIssuance(ctx)
-	go server.StartBackgroundAppDatabaseImports(ctx)
 	go server.StartBackgroundBackups(ctx)
 	go server.StartBackgroundBackupInventory(ctx)
 	go server.StartBackgroundMetrics(ctx)
