@@ -41,13 +41,13 @@ def verify_standby(provision, release):
     controller = release["controller"]
     leader = check_leader(provision, controller, live["controller"][2], "api")
     try:
-        provider, provider_witness = observe_provider_runtime(provision, primary[0])
+        provider, provider_witness = observe_provider_runtime(provision, primary[0], allow_build_receipt=True)
     except ProvisionError as err:
         # A missing provider artifact does not erase the independent rollback
         # and standby evidence. It remains explicitly unsatisfied.
         provider = {"verified": False, "reason": str(err)}
     else:
-        if observe_provider_runtime(provision, primary[0]) != (provider, provider_witness):
+        if observe_provider_runtime(provision, primary[0], allow_build_receipt=True) != (provider, provider_witness):
             raise ProvisionError("provider changed during mail standby verification")
         provider["verified"] = True
     for component, _ in targets:
