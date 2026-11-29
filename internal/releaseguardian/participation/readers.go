@@ -17,6 +17,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/client-go/kubernetes"
 	admissionclient "k8s.io/client-go/kubernetes/typed/admissionregistration/v1"
 	appsclient "k8s.io/client-go/kubernetes/typed/apps/v1"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
@@ -39,6 +40,7 @@ var (
 // KubernetesObserver is a GET-only collector. It does not implement Node
 // hold/recovery, read a serving transport, or accept a caller's baseline.
 type KubernetesObserver struct {
+	client       kubernetes.Interface
 	apps         appsclient.AppsV1Interface
 	core         coreclient.CoreV1Interface
 	admission    admissionclient.AdmissionregistrationV1Interface
@@ -74,25 +76,18 @@ func NewKubernetesObserver(config *rest.Config) (*KubernetesObserver, error) {
 	observing.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
-	apps, err := appsclient.NewForConfigAndClient(cfg, &observing)
+	kube, err := kubernetes.NewForConfigAndClient(cfg, &observing)
 	if err != nil {
 		return nil, err
 	}
-	core, err := coreclient.NewForConfigAndClient(cfg, &observing)
-	if err != nil {
-		return nil, err
-	}
-	admission, err := admissionclient.NewForConfigAndClient(cfg, &observing)
-	if err != nil {
-		return nil, err
-	}
-	return &KubernetesObserver{apps: apps, core: core, admission: admission}, nil
+	return &KubernetesObserver{client: kube, apps: kube.AppsV1(), core: kube.CoreV1(), admission: kube.AdmissionregistrationV1()}, nil
 }
 
 type getOnlyTransport struct{ next http.RoundTripper }
 
 func (t getOnlyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.Method != http.MethodGet || req.Body != nil || req.URL.Query().Has("watch") {
+	if req.Method != http.MethodGet || req.Body != nil || req.URL.Query().Has("watch") ||
+		req.Header.Get("Upgrade") != "" || slices.Contains(strings.Split(req.URL.Path, "/"), "proxy") {
 		return nil, errors.New("participation observation is restricted to finite Kubernetes GET/LIST reads")
 	}
 	return t.next.RoundTrip(req)

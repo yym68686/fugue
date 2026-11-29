@@ -305,12 +305,13 @@ func (store *AuthorityStore) LoadCurrent(ctx context.Context, groupID string) (C
 	if err != nil {
 		return CurrentAuthority{}, "", "", err
 	}
-	if object.Immutable != nil && *object.Immutable || object.UID == "" || strings.TrimSpace(object.ResourceVersion) == "" ||
+	if object.Name != currentAuthorityName(groupID) || object.Namespace != store.namespace || object.DeletionTimestamp != nil ||
+		object.Immutable != nil && *object.Immutable || object.UID == "" || strings.TrimSpace(object.ResourceVersion) == "" ||
 		object.Labels["fugue.pro/group"] != groupID || object.Labels["fugue.pro/authority-store"] != "true" || len(object.Data) < 1 || len(object.Data) > 3 {
 		return CurrentAuthority{}, "", "", errors.New("mutable authority object metadata is invalid")
 	}
 	var authority CurrentAuthority
-	if decodeStrict([]byte(object.Data["authority.json"]), &authority) != nil || authority.Validate() != nil {
+	if decodeStrict([]byte(object.Data["authority.json"]), &authority) != nil || authority.Validate() != nil || authority.GroupID != groupID {
 		return CurrentAuthority{}, "", "", errors.New("mutable authority payload is invalid")
 	}
 	if raw, exists := object.Data["baseline-receipt.json"]; exists {

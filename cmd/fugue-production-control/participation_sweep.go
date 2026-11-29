@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/productioncontrol"
+	"fugue/internal/releaseguardian"
 	"fugue/internal/releaseguardian/participation"
 )
 
@@ -45,7 +46,7 @@ func runParticipationSweep(ctx context.Context, args []string, emit func(any) er
 			err = withJournalDeadline(ctx, args[1], true, 5*time.Minute, func(ctx context.Context, j *productioncontrol.Journal, cluster string) error {
 				var err error
 				clusterID = cluster
-				report, err = participation.SweepKubernetes(ctx, j, cluster, kube, dns, now)
+				report, err = participation.SweepKubernetes(ctx, j, cluster, kube, dns, releaseguardian.ObserveParticipationRecovery, now)
 				return err
 			})
 		}

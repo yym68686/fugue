@@ -1,0 +1,183 @@
+package releaseguardian
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"fugue/internal/model/edgecohort"
+	"fugue/internal/productioncontrol"
+	"fugue/internal/releaseguardian/participation"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
+)
+
+func TestObserveParticipationRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name, status, failure string
+	}{
+		{name: "stable", status: "group_worker_code_matches"},
+		{name: "target stale", status: "target_worker_differs_from_committed_authority"},
+		{name: "target ambiguous", status: "target_pod_pair_unavailable"},
+		{name: "reference held", status: "no_ready_unheld_reference"},
+		{name: "reference preparing", status: "no_ready_unheld_reference"},
+		{name: "reference wrong owner", status: "no_reference_running_committed_worker"},
+		{name: "reference wrong slot", status: "no_reference_running_committed_worker"},
+		{name: "reference wrong runtime", status: "no_reference_running_committed_worker"},
+		{name: "node mode", status: "node_local_recovery_evidence_required"},
+		{name: "in flight", failure: "fence"},
+		{name: "group mismatch", failure: "committed authority"},
+		{name: "Node drift", failure: "Node identity changed"},
+		{name: "authority drift", failure: "changed during observation"},
+		{name: "truncated pods", failure: "Pod inventory is incomplete"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const ns, group = "fixture", "group-a"
+			member := productioncontrol.ParticipationMember{Node: "target", NodeUID: "target-uid", Group: group,
+				Front: "front", Workers: productioncontrol.ParticipationWorkers{A: "worker-a", B: "worker-b"}}
+			meta := func(namespace, name string) metav1.ObjectMeta {
+				return metav1.ObjectMeta{Name: name, Namespace: namespace, UID: types.UID(name + "-uid"), ResourceVersion: "1"}
+			}
+			ds := func(name string) *appsv1.DaemonSet {
+				return &appsv1.DaemonSet{ObjectMeta: meta(ns, name), Spec: appsv1.DaemonSetSpec{
+					UpdateStrategy: appsv1.DaemonSetUpdateStrategy{Type: appsv1.OnDeleteDaemonSetStrategyType},
+					Template:       corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{recoveryGroupLabel: group}}},
+				}}
+			}
+			node := func(name string) *corev1.Node {
+				n := &corev1.Node{ObjectMeta: meta("", name)}
+				n.Labels = map[string]string{recoveryGroupLabel: group, recoveryEdgeRole: "true"}
+				n.Status.Conditions = []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}
+				return n
+			}
+			target, reference := node(member.Node), node("reference")
+			baseline := participation.MemberObservation{Node: recoveryObjectVersion(target), Readiness: corev1.ConditionTrue,
+				Nodes: []participation.ObjectVersion{recoveryObjectVersion(target), recoveryObjectVersion(reference)}}
+			head := CurrentAuthority{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: group, AuthorityEpoch: 2,
+				CurrentRecordDigest: testDigest, CurrentWorkerSlot: AuthoritySlotB, CurrentFrontGeneration: 7,
+				CurrentBundleGeneration: "serving.p2.r0", CurrentWorkerSourceSHA: testSHA, CurrentWorkerImageDigest: otherDigest,
+				PreviousRecordDigest: otherDigest, PreviousWorkerSlot: AuthoritySlotA, PreviousFrontGeneration: 6,
+				PreviousBundleGeneration: "serving.p1.r0", PreviousWorkerSourceSHA: strings.Repeat("f", 40), PreviousWorkerImageDigest: testDigest}
+			if tc.name == "group mismatch" {
+				head.GroupID = "group-other"
+			}
+			raw, err := json.Marshal(head)
+			if err != nil {
+				t.Fatal(err)
+			}
+			authority := &corev1.ConfigMap{ObjectMeta: meta(ns, currentAuthorityName(group)), Data: map[string]string{"authority.json": string(raw)}}
+			authority.Labels = map[string]string{"fugue.pro/authority-store": "true", "fugue.pro/group": group}
+			front, worker := ds(member.Front), ds(member.Workers.B)
+			pod := func(node string, owner *appsv1.DaemonSet) *corev1.Pod {
+				isController := true
+				p := &corev1.Pod{ObjectMeta: meta(ns, node+"-"+owner.Name)}
+				p.OwnerReferences = []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "DaemonSet", Name: owner.Name, UID: owner.UID, Controller: &isController}}
+				p.Labels = map[string]string{recoveryGroupLabel: group, "fugue.io/edge-slot": "b"}
+				p.Spec.NodeName = node
+				p.Status.Phase = corev1.PodRunning
+				p.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
+				if owner == worker {
+					image := "registry.example/edge@" + head.CurrentWorkerImageDigest
+					p.Annotations = map[string]string{"fugue.pro/source-commit": head.CurrentWorkerSourceSHA}
+					p.Spec.Containers = []corev1.Container{{Name: "edge", Image: image}}
+					p.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "edge", ImageID: image, Ready: true,
+						State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}
+				}
+				return p
+			}
+			targetWorker, refWorker := pod("target", worker), pod("reference", worker)
+			objects := []runtime.Object{authority, target, reference, front, worker, pod("target", front), pod("reference", front), targetWorker, refWorker}
+			switch tc.name {
+			case "target stale":
+				targetWorker.Annotations["fugue.pro/source-commit"] = head.PreviousWorkerSourceSHA
+			case "target ambiguous":
+				extra := targetWorker.DeepCopy()
+				extra.Name, extra.UID = "target-extra", "target-extra-uid"
+				objects = append(objects, extra)
+			case "reference held":
+				reference.Annotations = map[string]string{edgecohort.ReleaseHoldAnnotation: ""}
+			case "reference preparing":
+				reference.Labels["fugue.io/edge-enrollment-phase"] = "preparing"
+			case "reference wrong owner":
+				refWorker.OwnerReferences[0].UID = "foreign-uid"
+			case "reference wrong slot":
+				refWorker.Labels["fugue.io/edge-slot"] = "a"
+			case "reference wrong runtime":
+				refWorker.Status.ContainerStatuses[0].ImageID = "registry.example/edge@" + head.PreviousWorkerImageDigest
+			case "node mode":
+				objects = append(objects, &corev1.ConfigMap{ObjectMeta: meta(ns, NodeWorkerModeName(group))})
+			case "in flight":
+				objects = append(objects, &corev1.ConfigMap{ObjectMeta: meta(ns, FrontRepairFenceName(group))})
+			case "Node drift":
+				reference.ResourceVersion = "2"
+			}
+			kube := fake.NewSimpleClientset(objects...)
+			// The fake tracker does not set collection resourceVersions.
+			for _, resource := range []string{"nodes", "pods"} {
+				kube.PrependReactor("list", resource, func(action ktesting.Action) (bool, runtime.Object, error) {
+					gvk := corev1.SchemeGroupVersion.WithKind("Node")
+					if resource == "pods" {
+						gvk.Kind = "Pod"
+					}
+					result, err := kube.Tracker().List(action.GetResource(), gvk, action.GetNamespace())
+					if err != nil {
+						return true, nil, err
+					}
+					switch list := result.(type) {
+					case *corev1.NodeList:
+						list.ResourceVersion = "10"
+					case *corev1.PodList:
+						list.ResourceVersion = "11"
+						if tc.name == "truncated pods" {
+							list.Continue = "next"
+						}
+					}
+					return true, result, nil
+				})
+			}
+			if tc.name == "authority drift" {
+				reads := 0
+				kube.PrependReactor("get", "configmaps", func(action ktesting.Action) (bool, runtime.Object, error) {
+					if action.(ktesting.GetAction).GetName() != authority.Name {
+						return false, nil, nil
+					}
+					reads++
+					next := authority.DeepCopy()
+					if reads > 1 {
+						next.ResourceVersion = "2"
+					}
+					return true, next, nil
+				})
+			}
+			got, err := ObserveParticipationRecovery(t.Context(), kube, ns, member, baseline)
+			for _, action := range kube.Actions() {
+				if verb := action.GetVerb(); verb != "get" && verb != "list" {
+					t.Fatalf("unexpected recovery observation verb %q", verb)
+				}
+			}
+			if tc.failure != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.failure) || got.Status != "" || got.GroupHead != nil {
+					t.Fatalf("expected diagnostic failure %q and no evidence, got %+v, %v", tc.failure, got, err)
+				}
+				return
+			}
+			if err != nil || got.Status != tc.status {
+				t.Fatalf("expected %q, got %+v, %v", tc.status, got, err)
+			}
+			if tc.name == "node mode" && (got.GroupHead != nil || got.Target != nil || got.Reference != nil) {
+				t.Fatalf("unexpected whole-group results in node-local mode: %+v", got)
+			}
+			if tc.name == "stable" && (got.Target == nil || !got.Target.WorkerCommitted || got.Reference == nil ||
+				!got.Reference.WorkerCommitted || got.Reference.WorkerRuntimeDigest != head.CurrentWorkerImageDigest ||
+				got.Reference.Node.Name != "reference" || got.GroupHead == nil ||
+				got.GroupHead.Current.Slot != "b" || got.GroupHead.Previous == nil || got.GroupHead.Previous.Slot != "a") {
+				t.Fatalf("missing exact current, previous or physical results: %+v", got)
+			}
+		})
+	}
+}

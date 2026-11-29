@@ -19,6 +19,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
 
@@ -31,7 +32,8 @@ func TestSweepKubernetesIsolatesMemberFailureAndDiscardsDrift(t *testing.T) {
 		Members: []productioncontrol.ParticipationMember{
 			{Node: "node-a", NodeUID: "uid-a", Group: "cell-a", Component: "release-a", AdoptHold: &adopt, Reason: "network_unavailable"},
 			{Node: "unavailable-node", NodeUID: "unavailable-uid", Group: "cell-b"},
-			{Node: "node-c", NodeUID: "uid-c", Group: "cell-a", AdoptHold: &adopt},
+			{Node: "node-c", NodeUID: "uid-c", Group: "cell-a", AdoptHold: &adopt,
+				Reason: "network_unavailable", StableSeconds: 300},
 		},
 	}
 	snapshot := participationFixtureSnapshot(t, policy, now, "", 0)
@@ -39,6 +41,20 @@ func TestSweepKubernetesIsolatesMemberFailureAndDiscardsDrift(t *testing.T) {
 	ready := snapshot.Node.DeepCopy()
 	ready.Name, ready.UID = "node-c", "uid-c"
 	ready.Status.Conditions[0].Status = corev1.ConditionTrue
+	recovering := ready.DeepCopy()
+	identity, err := json.Marshal(map[string]string{"node": "node-c", "node_uid": "uid-c", "group": "cell-a", "component": ""})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := json.Marshal(memberParticipationState{participationStateSchema, digest(identity), ParticipationRecovering, now.Add(-time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovering.Annotations[participationAnnotation] = string(state)
+	recovering.Annotations[edgecohort.ReleaseHoldAnnotation] = `{"schema":"` + edgecohort.ReleaseHoldSchema + `","node_uid":"uid-c","edge_group_id":"cell-a","reason":"network_unavailable"}`
+	peer := ready.DeepCopy()
+	peer.Name, peer.UID = "admitted-peer", "uid-admitted-peer"
+	peer.Labels[participationEnrollment] = "admitted"
 	// The Ready member is screened for phase evidence without reading the
 	// reader rollouts until its DNS/heartbeat observation is available.
 	projection := func(node string) []byte {
@@ -61,6 +77,8 @@ func TestSweepKubernetesIsolatesMemberFailureAndDiscardsDrift(t *testing.T) {
 	namespaceUID := atomic.Value{}
 	namespaceUID.Store("ns-a")
 	var namespaceReads atomic.Int32
+	var recoverNode atomic.Bool
+	var recoveryReads atomic.Int32
 	handler := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.Method != http.MethodGet || req.URL.Query().Has("watch") {
 			t.Errorf("unexpected provider request: %s %s", req.Method, req.URL)
@@ -81,9 +99,16 @@ func TestSweepKubernetesIsolatesMemberFailureAndDiscardsDrift(t *testing.T) {
 			body = snapshot.Node
 		case "/api/v1/nodes/node-c":
 			body = ready
+			if recoverNode.Load() {
+				body = recovering
+			}
 		case "/api/v1/nodes":
+			nodes := []corev1.Node{snapshot.Node, *ready}
+			if recoverNode.Load() {
+				nodes = []corev1.Node{snapshot.Node, *recovering, *peer}
+			}
 			body = corev1.NodeList{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "NodeList"},
-				ListMeta: metav1.ListMeta{ResourceVersion: "14"}, Items: []corev1.Node{snapshot.Node, *ready}}
+				ListMeta: metav1.ListMeta{ResourceVersion: "14"}, Items: nodes}
 		case "/api/v1/namespaces/fixture/services":
 			body = corev1.ServiceList{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "ServiceList"},
 				ListMeta: metav1.ListMeta{ResourceVersion: "21"}, Items: services}
@@ -106,6 +131,10 @@ func TestSweepKubernetesIsolatesMemberFailureAndDiscardsDrift(t *testing.T) {
 			}
 			body = corev1.PodList{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "PodList"},
 				ListMeta: metav1.ListMeta{ResourceVersion: "22"}, Items: []corev1.Pod{pod}}
+		case "/api/v1/namespaces/fixture/configmaps/recovery-fixture":
+			recoveryReads.Add(1)
+			body = corev1.ConfigMap{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "ConfigMap"},
+				ObjectMeta: metav1.ObjectMeta{Name: "recovery-fixture", Namespace: "fixture"}}
 		case "/api/v1/nodes/unavailable-node":
 			http.NotFound(w, req)
 			return
@@ -131,8 +160,11 @@ func TestSweepKubernetesIsolatesMemberFailureAndDiscardsDrift(t *testing.T) {
 			return
 		}
 		reply := map[string]any{"node": "node-c", "group": "cell-a", "public_ipv4": "192.0.2.8",
-			"evaluated_at": time.Now().UTC(), "heartbeat_fresh": false, "dns_state": "allowed",
+			"evaluated_at": time.Now().UTC(), "heartbeat_fresh": recoverNode.Load(), "dns_state": "allowed",
 			"dns_reason": "", "dns_serving_evidence": "not_evaluated"}
+		if recoverNode.Load() {
+			reply["fresh_until"] = now.Add(time.Hour)
+		}
 		_ = json.NewEncoder(w).Encode(reply)
 	}))
 	defer dnsServer.Close()
@@ -146,11 +178,15 @@ func TestSweepKubernetesIsolatesMemberFailureAndDiscardsDrift(t *testing.T) {
 		Version:      productioncontrol.Version{Generation: 1, Digest: digest([]byte("topology"))},
 		IntentDigest: digest([]byte("intent")), ApprovalDigest: digest([]byte("approval")), Policy: policy,
 	}
-	for _, mode := range []string{"partial", "verified DNS", "token unavailable", "topology changed", "namespace changed"} {
+	for _, mode := range []string{"partial", "verified DNS", "token unavailable", "topology changed", "namespace changed",
+		"recovery waiting", "recovery unavailable"} {
 		t.Run(mode, func(t *testing.T) {
 			namespaceUID.Store("ns-a")
 			namespaceReads.Store(0)
 			dnsRequests.Store(0)
+			recoveryReads.Store(0)
+			wantsRecovery := strings.HasPrefix(mode, "recovery ")
+			recoverNode.Store(wantsRecovery)
 			topologyReads, tokenRequests := 0, 0
 			readTopology := func(context.Context) (productioncontrol.VerifiedParticipationTopology, error) {
 				topologyReads++
@@ -170,7 +206,7 @@ func TestSweepKubernetesIsolatesMemberFailureAndDiscardsDrift(t *testing.T) {
 					if mode == "namespace changed" {
 						namespaceUID.Store("replacement-namespace")
 					}
-					if mode == "verified DNS" {
+					if mode == "verified DNS" || wantsRecovery {
 						observer, err := NewDNSObserver(origin, "fugue_pc_v1.fixture-node-c")
 						if err != nil {
 							t.Fatal(err)
@@ -183,7 +219,24 @@ func TestSweepKubernetesIsolatesMemberFailureAndDiscardsDrift(t *testing.T) {
 					return nil, errors.New("token unavailable")
 				}
 			}
-			report, err := sweepKubernetes(t.Context(), readTopology, "fixture", config, dns, time.Now)
+			recovery := func(ctx context.Context, kube kubernetes.Interface, namespace string, m productioncontrol.ParticipationMember,
+				baseline MemberObservation) (RecoveryObservation, error) {
+				if !wantsRecovery || m.Node != "node-c" || baseline.Node.UID != m.NodeUID || namespace != "fixture" {
+					t.Fatalf("unexpected recovery invocation: %+v, %+v", m, baseline)
+				}
+				maps := kube.CoreV1().ConfigMaps(namespace)
+				if _, err := maps.Get(ctx, "recovery-fixture", metav1.GetOptions{}); err != nil {
+					t.Fatalf("recovery could not use the bound read client: %v", err)
+				}
+				if _, err := maps.Create(ctx, &corev1.ConfigMap{}, metav1.CreateOptions{}); err == nil {
+					t.Fatal("recovery callback unexpectedly gained outbound write access")
+				}
+				if mode == "recovery unavailable" {
+					return RecoveryObservation{}, errors.New("recovery fence unavailable")
+				}
+				return RecoveryObservation{Status: "group_worker_code_matches"}, nil
+			}
+			report, err := sweepKubernetes(t.Context(), readTopology, "fixture", config, dns, recovery, time.Now)
 			if mode == "topology changed" || mode == "namespace changed" {
 				if err == nil || report.Topology != nil || len(report.Members) != 0 || tokenRequests != 1 {
 					t.Fatalf("drift must discard the report: %+v, %v", report, err)
@@ -215,6 +268,19 @@ func TestSweepKubernetesIsolatesMemberFailureAndDiscardsDrift(t *testing.T) {
 			if mode == "verified DNS" && (c.Status != "observed" || c.Shadow == nil || !c.Shadow.Member.DNSObserved ||
 				c.Shadow.Preview == nil || c.Shadow.Preview.Phase != ParticipationActive || tokenRequests != 1 || dnsRequests.Load() != 2) {
 				t.Fatalf("expected two matching DNS reads with the exact member token: %+v", c)
+			}
+			if wantsRecovery {
+				if c.Shadow == nil || c.Shadow.Preview == nil || c.Shadow.Preview.Action != ParticipationReviewRecovery ||
+					c.Shadow.Preview.HoldPlan != nil || c.Shadow.Waiting == "" || recoveryReads.Load() != 1 {
+					t.Fatalf("elapsed stabilization must report diagnostics without authorizing readmission: %+v", c)
+				}
+				if mode == "recovery unavailable" {
+					if c.Status != "unavailable" || c.Recovery != nil || c.Reason != "recovery fence unavailable" {
+						t.Fatalf("failed recovery read must stay unavailable: %+v", c)
+					}
+				} else if c.Status != "waiting" || c.Recovery == nil || c.Recovery.Status != "group_worker_code_matches" {
+					t.Fatalf("matching code still waits for independent readmission evidence: %+v", c)
+				}
 			}
 		})
 	}

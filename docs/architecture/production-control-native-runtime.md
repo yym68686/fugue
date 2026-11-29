@@ -279,9 +279,21 @@ is required. An expired or unavailable configured token fails that member.
 Reports identify the topology revision and approval and include exact
 owned annotation deltas for manual comparison, with missing annotation keys
 representing absence. A failed member makes the report `partial`. A namespace
-or topology change invalidates all results from the sweep. A `waiting`
-member still lacks required evidence, and no sweep is execution evidence
-or a substitute for production shadow parity and a verified rollback.
+or topology change invalidates all results from the sweep.
+
+For a member whose stabilization window has elapsed, the sweep also checks
+the Guardian's shared mutation fence and Worker mode. In group mode, it
+compares two reads of the committed authority, physical Nodes, DaemonSets and
+Pods. The report includes the current and recorded previous Worker authority,
+the target Pod pair, and a Ready unheld peer whose Worker matches the committed
+source and runtime image digest, if one exists. The recovery check additionally
+requires ConfigMap GET for the exact group authority, shared journals and
+Worker mode marker. Grant only those reads. Node-local mode reports that
+separate recovery evidence is required.
+
+The member remains `waiting` even when its Kubernetes code observations
+match. Before readmission, the live Front activation, any retained rollback
+path and fresh network recovery still need independent verification.
 
 The API serves this projection at
 `GET /v1/edge/nodes/{edge_id}/participation-observation`. Leave it disabled

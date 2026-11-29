@@ -238,7 +238,7 @@ func TestPendingOfflineHoldReadsReopenedPostgresJournal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sweep, err := SweepKubernetes(ctx, reopened, "fixture", restConfig, nil, time.Now)
+	sweep, err := SweepKubernetes(ctx, reopened, "fixture", restConfig, nil, nil, time.Now)
 	if err != nil || sweep.Status != "complete" || sweep.ExecutionEvidence || sweep.Topology == nil ||
 		*sweep.Topology != topology.Version || sweep.TopologyApproval != topology.ApprovalDigest || len(sweep.Members) != 1 ||
 		sweep.Members[0].Shadow == nil || sweep.Members[0].Shadow.Preview == nil ||
