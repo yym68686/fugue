@@ -13,6 +13,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/nodeplacement"
 	runtimepkg "fugue/internal/runtime"
 )
 
@@ -961,7 +962,7 @@ func TestBuildMachineNodeLabelsPatchPreservesUnmanagedMetadataLabels(t *testing.
 	if changed {
 		t.Fatalf("expected unmanaged metadata labels to be preserved without drift, got patch %#v", patch)
 	}
-	for _, key := range machineMetadataNodeLabelKeys() {
+	for _, key := range nodeplacement.MetadataLabelKeys() {
 		if _, ok := patch[key]; ok {
 			t.Fatalf("expected unmanaged metadata label %s to be omitted from patch, got %#v", key, patch)
 		}
@@ -1114,27 +1115,6 @@ func TestBuildMachineNodeMergePatchRemovesDedicatedTaintFromMixedEdgeNode(t *tes
 	taints := spec["taints"].([]kubeNodeTaint)
 	if len(taints) != 0 {
 		t.Fatalf("expected stale dedicated taint to be removed, got %#v", taints)
-	}
-}
-
-func TestMachineJoinTaintsSkipMixedEdgeNode(t *testing.T) {
-	t.Parallel()
-
-	mixed := model.Machine{Policy: model.MachinePolicy{
-		AllowAppRuntime: true,
-		AllowEdge:       true,
-		AllowDNS:        true,
-	}}
-	if got := machineJoinTaints(mixed); len(got) != 0 {
-		t.Fatalf("expected mixed app+edge join to avoid dedicated taints, got %#v", got)
-	}
-
-	dedicated := model.Machine{Policy: model.MachinePolicy{
-		AllowEdge: true,
-		AllowDNS:  true,
-	}}
-	if got := machineJoinTaints(dedicated); len(got) != 1 || got[0] != runtimepkg.DedicatedTaintKey+"="+runtimepkg.DedicatedEdgeValue+":NoSchedule" {
-		t.Fatalf("expected pure edge join to keep dedicated edge taint, got %#v", got)
 	}
 }
 

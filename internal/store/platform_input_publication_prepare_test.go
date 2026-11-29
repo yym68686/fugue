@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
+	"fugue/internal/store/internal/artifacttrust"
 )
 
 func publicationPreparationFixture(t *testing.T, mode string) (*Store, *archiveTestObjects, PublicationInputPreparationPlan, model.PlatformArtifactRelease) {
@@ -190,12 +191,13 @@ func TestPublicationPreparationPostgresTicketBindsRequestPurposeAndBudgets(t *te
 			}
 		})
 	}
-	taskKey, err := taskPreparationSigningKey(s.platformArtifactSigningKeyring())
+	signing := s.platformArtifactTrust.Snapshot()
+	taskKey, err := signing.PreparationVerificationKey(artifacttrust.TaskPreparation)
 	if err != nil {
 		t.Fatal(err)
 	}
-	publicationKey, err := publicationPreparationKey(s.platformArtifactSigningKeyring())
-	if err != nil || string(taskKey) == string(publicationKey) {
+	publicationKey, err := signing.PreparationVerificationKey(artifacttrust.PublicationPreparation)
+	if err != nil || taskKey == publicationKey {
 		t.Fatal("task signing domain reused", err)
 	}
 }

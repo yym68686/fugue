@@ -24,7 +24,7 @@ API_PATHS = ("cmd/fugue-api/main.go",) + tuple("internal/store/" + path + ".go" 
 ))
 WORKER_PATHS = (
     "cmd/fugue-observation-worker/main.go", "cmd/fugue-observation-worker/sample_retention.go",
-    "internal/store/observation_sample_retention_worker.go", "deploy/releases/observation-worker/resources.json",
+    "internal/store/observation_sample_retention_worker.go", "internal/observationstorage", "deploy/releases/observation-worker/resources.json",
 )
 TARGETS = {"network", "performance", "resource-usage"}
 ACTIVATION_RETRY_DELAYS = (2, 3, 5, 8, 13)

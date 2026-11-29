@@ -11,6 +11,7 @@ import (
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/store/internal/artifacttrust"
 )
 
 func consumerPreparationFixture(t *testing.T, mode string) (*Store, *archiveTestObjects, ConsumerInputPreparationPlan, platformcontrol.PlatformComponentIdentityClaims) {
@@ -174,11 +175,11 @@ func TestConsumerPreparationPostgresTicketBindsRequestPurposeAndBudget(t *testin
 			t.Fatal("tampered ticket", change)
 		}
 	}
-	publicationKey, err := publicationPreparationKey(s.platformArtifactSigningKeyring())
+	publicationKey, err := s.platformArtifactTrust.Snapshot().PreparationVerificationKey(artifacttrust.PublicationPreparation)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Ticket.Validate(base64.StdEncoding.EncodeToString(publicationKey[32:]), time.Now()) == nil {
+	if p.Ticket.Validate(publicationKey, time.Now()) == nil {
 		t.Fatal("cross-purpose key accepted")
 	}
 	bad := p.Ticket.Contract

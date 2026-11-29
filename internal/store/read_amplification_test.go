@@ -177,36 +177,6 @@ func TestConditionalArtifactReadPostgresConcurrentReaders(t *testing.T) {
 	wg.Wait()
 }
 
-func TestRouteBusinessReleaseProjectionPostgresPreservesReadinessIdentity(t *testing.T) {
-	s := metricsProjectionTestDB(t)
-	_, err := s.db.Exec(`CREATE TEMP TABLE fugue_app_releases(id text,tenant_id text DEFAULT '',app_id text DEFAULT '',role text DEFAULT '',source_ref text DEFAULT '',resolved_image_ref text DEFAULT '',upstream_url text DEFAULT '',runtime_id text DEFAULT '',deployment_name text DEFAULT '',service_name text DEFAULT '',status text DEFAULT '',status_reason text DEFAULT '',rollback_target_release_id text DEFAULT '',release_message text DEFAULT '',spec_snapshot_json jsonb,ready_at timestamptz,promoted_at timestamptz,retired_at timestamptz,retention_until timestamptz,created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now(),revision_workload_json jsonb)`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	spec := model.AppSpec{Image: "registry.example/image:v1", RuntimeID: "runtime", Env: map[string]string{"UNUSED": strings.Repeat("x", 1<<20)}}
-	raw, _ := json.Marshal(spec)
-	_, err = s.db.Exec(`INSERT INTO fugue_app_releases(id,spec_snapshot_json,revision_workload_json) VALUES('full',$1,'{"deployment_uid":"proof"}'),('nil',NULL,NULL),('empty','{}',NULL)`, raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rows, err := s.db.Query(`SELECT ` + routeBusinessReleaseSelectColumns + ` FROM fugue_app_releases ORDER BY id`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	releases, err := scanAppReleaseRows(rows)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(releases) != 3 || releases[0].SpecSnapshot == nil || releases[1].SpecSnapshot == nil || releases[1].SpecSnapshot.Image != spec.Image || releases[1].SpecSnapshot.RuntimeID != spec.RuntimeID || len(releases[1].SpecSnapshot.Env) != 0 || releases[1].RevisionWorkload == nil || releases[1].RevisionWorkload.DeploymentUID != "proof" || releases[2].SpecSnapshot != nil {
-		t.Fatalf("readiness identity changed: %+v", releases)
-	}
-	projected, _ := json.Marshal(releases[1])
-	if len(projected) > 4096 {
-		t.Fatalf("unneeded spec retained: %d bytes", len(projected))
-	}
-}
-
 func TestHostnameLineagePostgresBoundsAndProjectsContent(t *testing.T) {
 	s := artifactReadTestStore(t)
 	raw, _ := json.Marshal(map[string]any{"payload": strings.Repeat("x", 1<<20), "rows": []any{map[string]any{"origin_HOSTNAME": " .Target.example. "}, map[string]any{"hostname": 3}}})

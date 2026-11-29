@@ -13,6 +13,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformsafety"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/store/internal/artifacttrust"
 )
 
 // This is an internal server-created proof, never an HTTP/operator assertion.
@@ -121,10 +122,9 @@ func (s *Store) prepareCompilerInputProof(ctx context.Context, roots []inputarch
 			return nil, ErrConflict
 		}
 	}
-	s.platformArtifactKeyringMu.RLock()
-	keyring := s.platformArtifactKeyring
-	proof.keyringRevision = s.platformArtifactKeyringRevision
-	s.platformArtifactKeyringMu.RUnlock()
+	signing := s.platformArtifactTrust.Snapshot()
+	keyring := signing.Keyring()
+	proof.keyringRevision = signing.Revision
 	check = "begin_snapshot"
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
@@ -757,10 +757,7 @@ func (s *Store) consumePreparedCompilerInput(ctx context.Context, proof *compile
 	// read lock across apply: its ordinary signature checks take the same lock
 	// and a queued writer would make a recursive read lock deadlock.
 	check = "entry_keyring_revision"
-	s.platformArtifactKeyringMu.RLock()
-	currentRevision := s.platformArtifactKeyringRevision
-	s.platformArtifactKeyringMu.RUnlock()
-	if currentRevision != proof.keyringRevision {
+	if s.platformArtifactTrust.Snapshot().Revision != proof.keyringRevision {
 		return ErrConflict
 	}
 	check = "begin_transaction"
@@ -879,13 +876,10 @@ func (s *Store) consumePreparedCompilerInput(ctx context.Context, proof *compile
 	// lock only through commit, after the callback's own signature checks.
 	check = "commit_keyring_or_expiry"
 	advancePlatformMutationTrace(ctx, "admission-commit-keyring")
-	s.platformArtifactKeyringMu.RLock()
-	defer s.platformArtifactKeyringMu.RUnlock()
-	if s.platformArtifactKeyringRevision != proof.keyringRevision || !time.Now().Before(proof.expires) {
-		return ErrConflict
-	}
-	check = "commit"
-	advancePlatformMutationTrace(ctx, "admission-commit")
-	trace, _ := ctx.Value(platformMutationTraceKey{}).(*platformMutationTrace)
-	return trace.observePublicationCommit(tx.Commit)
+	return s.platformArtifactTrust.WithCurrent(proof.keyringRevision, proof.expires, func(artifacttrust.Snapshot) error {
+		check = "commit"
+		advancePlatformMutationTrace(ctx, "admission-commit")
+		trace, _ := ctx.Value(platformMutationTraceKey{}).(*platformMutationTrace)
+		return trace.observePublicationCommit(tx.Commit)
+	})
 }

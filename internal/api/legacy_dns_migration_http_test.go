@@ -21,7 +21,7 @@ func (s *legacyDNSPublisherFixture) handleMigrationDNSBundleForTest(w http.Respo
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := authContext.constrain(&options.DNSNodeID, &options.EdgeGroupID); err != nil {
+	if err := authContext.Constrain(&options.DNSNodeID, &options.EdgeGroupID); err != nil {
 		httpx.WriteError(w, http.StatusForbidden, err.Error())
 		return
 	}

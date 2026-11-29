@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/api/internal/edgeidentity"
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/store"
@@ -101,7 +102,7 @@ func (s *Server) managedEdgeCredentialInstalled(machine model.Machine) (bool, er
 		return false, err
 	}
 	for _, u := range updaters {
-		if u.MachineID == machine.ID && u.ClusterNodeName == machine.ClusterNodeName && nodeUpdaterEdgeEnvGenerationTokenPrefix(u.EdgeEnvGeneration) == node.TokenPrefix {
+		if u.MachineID == machine.ID && u.ClusterNodeName == machine.ClusterNodeName && edgeidentity.NodeUpdaterTokenPrefix(u.EdgeEnvGeneration) == node.TokenPrefix {
 			return true, nil
 		}
 	}
