@@ -1,5 +1,5 @@
 {
-  "schema": "fugue.database-import-handoff-observation/v1",
+  "schema": "fugue.database-import-handoff-observation/v2",
   "schemaReplayFloor": "c15a169227a0f977bca90cf0171e4148ce69e6e3",
   "workerReleaseRun": "46262926144",
   "workerRevision": "7284fb6f0615bb931516fcdf67c60c81b78acbba"

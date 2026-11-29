@@ -21,32 +21,41 @@ class ApplyDatabaseImportHandoffTest(unittest.TestCase):
             handoff.check_runtime_boundaries({"api": runtime}, {"present": False})
 
     @patch.object(handoff, "active_database_targets", return_value=[
-        {"namespace": "fg-tenant", "cluster": "current", "endpoint": "stable", "id": "db-id", "tenant": "tenant"},
+        {"namespace": "fg-tenant", "cluster": "current", "endpoint": "stable", "id": "db-id", "tenant": "tenant",
+         "project": "project", "ownerApp": ""},
     ])
     def test_probes_the_bound_endpoint_from_the_exact_worker_after_policy_admission(self, _targets):
         provision = Mock()
         provision.config = {"namespace": "fugue-system"}
-        cluster = {"metadata": {"name": "current", "labels": {"fugue.pro/backing-service-id": "db-id",
-                                                            "fugue.pro/tenant-id": "tenant"}},
+        cluster = {"metadata": {"name": "current", "labels": {"app.kubernetes.io/managed-by": "fugue",
+                                                            "fugue.pro/backing-service-id": "db-id",
+                                                            "fugue.pro/tenant-id": "tenant",
+                                                            "fugue.pro/project-id": "project"}},
                    "status": {"readyInstances": 1}}
-        policy = {"spec": {"policyTypes": ["Ingress"], "podSelector": {"matchLabels": {"cnpg.io/cluster": "current"}},
+        policy = {"metadata": {"name": "fugue-pg-ingress-current", "labels": {"network.fugue.dev/postgres-service-id": "db-id"}},
+                  "spec": {"policyTypes": ["Ingress"], "podSelector": {"matchLabels": {"cnpg.io/cluster": "current"}},
                            "ingress": [{"ports": [{"protocol": "TCP", "port": 5432}],
                                         "from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "fugue-system"}},
                                                   "podSelector": {"matchLabels": handoff.WORKER_LABELS}}]}]}}
         provision.kube.side_effect = [json.dumps({"items": [cluster]}), json.dumps({"items": []})]
-        with self.assertRaisesRegex(ProvisionError, "no import-worker policy"):
+        with self.assertRaisesRegex(ProvisionError, '"platformPolicyMissing": 1'):
             handoff.check_target_network(provision, PRIMARY, "worker-pod")
         self.assertEqual(2, provision.kube.call_count)
+        overridden = {"metadata": {"name": "incident"}, "spec": {"policyTypes": ["Ingress"],
+                      "podSelector": {"matchLabels": {"cnpg.io/cluster": "current"}}, "ingress": []}}
+        provision.kube.side_effect = [json.dumps({"items": [cluster]}), json.dumps({"items": [policy, overridden]})]
+        self.assertEqual(1, handoff.check_target_network(provision, PRIMARY, "worker-pod", observe_only=True)
+                         ["networkPolicyCounts"]["externalIngress"])
         services = json.dumps({"items": [{"metadata": {"name": "stable"}, "spec": {
             "selector": {"cnpg.io/cluster": "current"}, "clusterIP": "10.11.12.13",
             "ports": [{"port": 5432, "protocol": "TCP"}],
         }}]})
         admitted = [json.dumps({"items": [cluster]}), json.dumps({"items": [policy]}), services]
         provision.kube.side_effect = [*admitted, "numeric_uid\naccepting\naccepting"]
-        self.assertEqual({"managedPostgresPolicies": 1, "workerReachabilityProbes": 1,
-                          "networkProbe": {"service": "bound", "workerIdentity": "numeric_uid",
-                                           "dnsProbe": "accepting", "clusterIPProbe": "accepting"}},
-                         handoff.check_target_network(provision, PRIMARY, "worker-pod"))
+        evidence = handoff.check_target_network(provision, PRIMARY, "worker-pod")
+        self.assertEqual((1, 1), (evidence["managedPostgresPolicies"], evidence["workerReachabilityProbes"]))
+        self.assertEqual({"service": "bound", "workerIdentity": "numeric_uid", "dnsProbe": "accepting",
+                          "clusterIPProbe": "accepting"}, evidence["networkProbe"])
         provision.kube.assert_called_with("exec", "worker-pod", "-c", "database-import-worker", "--", "/bin/sh",
                                          "-c", handoff.PROBE_SCRIPT, "probe", "stable.fg-tenant.svc.cluster.local", "10.11.12.13")
         provision.kube.side_effect = [*admitted, "numeric_uid\nno_response\naccepting"]
