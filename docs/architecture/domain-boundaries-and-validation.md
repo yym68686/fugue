@@ -403,6 +403,15 @@ samples timed out during affected checks (legacy P95 44.280s). This
 comparison establishes the time budget for the artifact-content case.
 Store assembly keeps the existing production schedule.
 
+Running affected tests first at `963e2556b` caused all 20 candidate samples
+in each case to reach the 55s execution timeout. Artifact content exhausted
+its remaining budget in compilation. Store assembly exhausted it earlier in
+affected tests, and two of its 20 legacy samples also timed out. Both cases
+had zero legacy omissions, agreed across all three target profiles, and
+passed the uncached oracle across 178 test packages. The hosted runs retain
+the individual timings for [artifact content](https://github.com/yym68686/fugue/actions/runs/46306384471)
+and [Store assembly](https://github.com/yym68686/fugue/actions/runs/46306388367).
+
 ## Production isolation decision
 
 Observation Worker deployment checks the exact worker registration, database
@@ -434,7 +443,13 @@ their database fences still enabled and ownership still assigned to the
 worker. The observation matched the live and rollback images. It did not
 execute a rollback or cover the Gate D dependency-timeout window.
 The [worker recovery run](https://github.com/yym68686/fugue/actions/runs/46139533580)
-retains this evidence. The database import worker received the fenced queue
+retains this evidence. The observation image builds against the observation
+storage repository and Store contracts. Native, Linux amd64, and Linux
+arm64 dependency checks confirm that the control-plane Store implementation
+is outside the worker's build graph. Separate-role PostgreSQL tests cover
+the rollup writer, sample-retention owner, and signed heartbeat suffix.
+
+The database import worker received the fenced queue
 at `e9a116432` and kept the writer role and its Pod UID during the API
 executor retirement at `86b8de81a`. The same worker polled at 18:50:08 UTC
 on November 29, 2026, three seconds after both replaced API Pods passed
