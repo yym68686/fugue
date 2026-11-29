@@ -436,6 +436,15 @@ The [paired Store assembly replay](https://github.com/yym68686/fugue/actions/run
 passed the same oracle and target checks. All 20 candidate samples reached
 the execution deadline, against a legacy P95 of 41.931s with no failures.
 
+At `1ddecb9fa`, running affected tests before the selected build passed all 20
+[artifact-content samples](https://github.com/yym68686/fugue/actions/runs/46321513097)
+at 47.655s P95. The legacy P95 was 15.838s. All 20
+[Store assembly samples](https://github.com/yym68686/fugue/actions/runs/46321516991)
+exhausted the candidate execution budget in affected tests before compilation.
+Legacy passed every sample at 47.449s P95. Both cases had zero legacy omissions,
+agreement across native and both Linux artifact targets, and an uncached test
+pass across 187 packages. The existing production schedule remains in use.
+
 ## Production isolation decision
 
 Observation Worker deployment checks the exact worker registration, database
