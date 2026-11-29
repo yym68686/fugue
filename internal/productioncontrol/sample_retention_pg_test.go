@@ -52,7 +52,7 @@ func TestPostgresSampleRetentionObserver(t *testing.T) {
 	exec(legacyView)
 	role := fmt.Sprintf("fugue_sample_observer_%d", os.Getpid())
 	quoted := pgx.Identifier{role}.Sanitize()
-	exec(`CREATE ROLE ` + quoted + ` LOGIN`)
+	exec(`CREATE ROLE ` + quoted + ` LOGIN PASSWORD 'sample-observer-fixture'`)
 	t.Cleanup(func() {
 		if _, err := db.Exec(`DROP OWNED BY ` + quoted + `; DROP ROLE ` + quoted); err != nil {
 			t.Error(err)
@@ -66,7 +66,7 @@ func TestPostgresSampleRetentionObserver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	parsed.User = url.User(role)
+	parsed.User = url.UserPassword(role, "sample-observer-fixture")
 	reader, err := sql.Open("pgx", parsed.String())
 	if err != nil {
 		t.Fatal(err)
