@@ -71,7 +71,10 @@ func TestLivePostgresIngressIncludesRetainedGenerations(t *testing.T) {
 			name := policy.Spec.PodSelector.MatchLabels["cnpg.io/cluster"]
 			policies[name] = false
 			for _, peer := range policy.Spec.Ingress[0].From {
-				if peer.PodSelector != nil && peer.PodSelector.MatchLabels[runtime.FugueLabelAppID] == app.ID {
+				if peer.PodSelector != nil && peer.PodSelector.MatchLabels[runtime.FugueLabelTenantID] == app.TenantID {
+					if peer.NamespaceSelector != nil || len(peer.PodSelector.MatchExpressions) != 1 || peer.PodSelector.MatchExpressions[0].Key != runtime.FugueLabelAppID || peer.PodSelector.MatchExpressions[0].Operator != "Exists" {
+						t.Errorf("expected a grant for applications inside the workspace only, got %#v", peer)
+					}
 					policies[name] = true
 				}
 			}

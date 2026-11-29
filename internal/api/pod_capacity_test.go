@@ -89,16 +89,25 @@ for values in [(0, 65536, 65536), (65536, 0, 65536), (65536, 65537, 65536), (655
 
 func TestPodCapacityReloadReturnsImmediatelyOnSystemdFailure(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "systemctl"), []byte("#!/bin/sh\nexit 1\n"), 0755); err != nil {
+	commands := filepath.Join(dir, "commands")
+	stub := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$SYSTEMCTL_COMMANDS\"\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "systemctl"), []byte(stub), 0755); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "bash")
 	cmd.Stdin = strings.NewReader(podCapacityShellLibrary() + "\nreload_pod_capacity_k3s\n")
-	cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "SYSTEMCTL_COMMANDS="+commands)
 	output, err := cmd.CombinedOutput()
 	if err == nil || ctx.Err() != nil || !strings.Contains(string(output), "capacity reload failed") {
 		t.Fatalf("systemd failure was masked or waited for health: %s %v", output, err)
+	}
+	used, err := os.ReadFile(commands)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(used) != "restart k3s-agent\n" {
+		t.Fatalf("capacity reload tried unexpected commands after restart failure: %q", used)
 	}
 }

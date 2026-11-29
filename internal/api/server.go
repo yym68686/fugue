@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"fugue/internal/api/internal/producerobservation"
 	"fugue/internal/api/internal/routeobservation"
 	"fugue/internal/appimages"
 	"fugue/internal/auth"
@@ -213,7 +214,7 @@ type Server struct {
 	producerCaptureMu          sync.Mutex
 	producerCaptureStarted     bool
 	producerCaptureParticipant *platformProducerCaptureParticipant
-	producerCaptureRuntime     *producerCaptureRuntime
+	producerCaptureRuntime     *producerobservation.Runtime
 }
 
 func NewServer(store *store.Store, authn *auth.Authenticator, logger *log.Logger, cfg ServerConfig) *Server {
@@ -247,7 +248,7 @@ func NewServer(store *store.Store, authn *auth.Authenticator, logger *log.Logger
 		auth:                            authn,
 		log:                             logger,
 		metricsStartedAt:                time.Now().UTC(),
-		producerCaptureRuntime:          newProducerCaptureRuntime(),
+		producerCaptureRuntime:          producerobservation.New(),
 		backupInventory:                 backupInventory,
 		controlPlaneDatabaseURL:         strings.TrimSpace(cfg.DatabaseURL),
 		objectStorageUsageTimeout:       normalizeObjectStorageUsageTimeout(cfg.ObjectStorageUsageTimeout),

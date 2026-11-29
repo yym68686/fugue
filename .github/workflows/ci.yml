@@ -1176,6 +1176,7 @@ jobs:
       observation_sample_retention_handoff: ${{ steps.observation_sample_retention_handoff.outputs.selected }}
       hosted_dns_writer_handoff: ${{ steps.hosted_dns_writer_handoff.outputs.selected }}
       database_import_worker_rehearsed: ${{ steps.database_import_worker_rehearsal.outputs.verified }}
+      database_import_handoff_observation: ${{ steps.database_import_handoff_observation.outputs.selected }}
       app_mail_reconcile_handoff: ${{ steps.app_mail_reconcile_handoff.outputs.selected }}
       storage_audit_worker_rehearsed: ${{ steps.storage_audit_worker_rehearsal.outputs.verified }}
       storage_audit_activation: ${{ steps.storage_audit_activation.outputs.verified }}
@@ -1296,6 +1297,18 @@ jobs:
               -v "$GITHUB_WORKSPACE:/fugue:ro" -w /fugue "$pg_image" -B -m scripts.rehearse_hosted_dns_writer_handoff
             echo 'selected=true' >> "$GITHUB_OUTPUT"
           fi
+      - name: Admit a standalone database import handoff observation
+        id: database_import_handoff_observation
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        env: {BASE_SHA: '${{ github.event.before }}'}
+        run: |
+          set -euo pipefail
+          declaration=deploy/releases/database-import-worker/handoff-observation.json
+          if git diff --quiet "$BASE_SHA" HEAD -- "$declaration"; then exit 0; fi
+          test "$(git rev-parse HEAD^)" = "$BASE_SHA"
+          test -f "$declaration" && test ! -L "$declaration"
+          test -z "$(git diff --name-only "$BASE_SHA" HEAD -- ':(glob)deploy/releases/**/intent.json')"
+          echo 'selected=true' >> "$GITHUB_OUTPUT"
       - name: Run store-backed regressions on disposable PostgreSQL
         timeout-minutes: 50
         env:
@@ -4906,6 +4919,62 @@ jobs:
         with:
           name: fugue-database-import-worker-standby-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fugue-database-import-worker-standby.json
+          if-no-files-found: error
+          retention-days: 30
+
+  database_import_handoff_observation:
+    needs: prepush
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && needs.prepush.outputs.database_import_handoff_observation == 'true' }}
+    timeout-minutes: 8
+    runs-on: [self-hosted, linux, x64, fugue, control-plane]
+    environment: production
+    concurrency: {group: fugue-production-controller, cancel-in-progress: false, queue: max}
+    permissions: {actions: read, contents: read}
+    steps:
+      - name: Inspect generated metadata before checkout
+        working-directory: ${{ runner.temp }}
+        run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
+      - name: Select the explicitly changed database import observation declaration
+        id: select_observation
+        env: {BASE_SHA: '${{ github.event.before }}'}
+        run: |
+          set -euo pipefail
+          release=deploy/releases/database-import-worker
+          declaration="$release/handoff-observation.json"
+          test "$(git rev-parse HEAD^)" = "$BASE_SHA"
+          ! git diff --quiet "$BASE_SHA" HEAD -- "$declaration"
+          test -f "$declaration" && test ! -L "$declaration"
+          git fetch origin main
+          git diff --exit-code HEAD origin/main -- "$release" deploy/releases/{api,controller,ssh-control} internal/store/postgres.go internal/store/app_database_import_indexes.go scripts/observe_database_import_handoff.py scripts/verify_database_import_standby.py scripts/verify_observation_rollback_floor.py scripts/provision_database_import_worker.py scripts/provision_observation_worker_database.py scripts/verify_observation_writer_handoff.py .github/workflows/ci.yml
+          jq -er 'select(keys == ["schemaReplayFloor", "workerReleaseRun", "workerRevision"]
+            and (.workerReleaseRun | test("^[1-9][0-9]{0,15}$"))
+            and (.workerRevision | test("^[a-f0-9]{40}$"))
+            and (.schemaReplayFloor | test("^[a-f0-9]{40}$"))) |
+            "worker_run=\(.workerReleaseRun)", "worker_revision=\(.workerRevision)", "schema_replay_floor=\(.schemaReplayFloor)"' \
+            "$declaration" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.select_observation.outputs.worker_run }}
+          name: fugue-database-import-worker-artifact-${{ steps.select_observation.outputs.worker_revision }}
+          path: ${{ runner.temp }}/database-import-observed-artifact
+      - name: Observe database import standby, runtime rollback and schema consumers
+        env:
+          WORKER_REVISION: ${{ steps.select_observation.outputs.worker_revision }}
+          SCHEMA_REPLAY_FLOOR: ${{ steps.select_observation.outputs.schema_replay_floor }}
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest scripts.test_observe_database_import_handoff scripts.test_verify_database_import_standby scripts.test_verify_observation_rollback_floor
+          python3 -B -m scripts.observe_database_import_handoff deploy/releases/database-import-worker/database.json \
+            "$RUNNER_TEMP/database-import-observed-artifact/fugue-database-import-worker-artifact-receipt.json" \
+            "$WORKER_REVISION" "$SCHEMA_REPLAY_FLOOR" > "$RUNNER_TEMP/fugue-database-import-handoff-observation.json"
+      - name: Retain the independent database import observation
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: fugue-database-import-handoff-observation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fugue-database-import-handoff-observation.json
           if-no-files-found: error
           retention-days: 30
 

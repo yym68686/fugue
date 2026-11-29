@@ -236,10 +236,7 @@ func (s *Service) markLeadership(active bool, identity string) {
 	if s == nil {
 		return
 	}
-	s.controllerHealthMu.Lock()
-	defer s.controllerHealthMu.Unlock()
-	s.leaderActive = active
-	s.leaderIdentity = strings.TrimSpace(identity)
+	s.leadershipStatus.RecordLease(active, identity)
 }
 
 func (s *Service) runLeaderLoop(ctx context.Context, client *kubeClient) error {

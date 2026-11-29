@@ -308,7 +308,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	expectedJobs = append(expectedJobs, "observation_sample_retention_handoff", "app_mail_reconcile_handoff", "app_mail_standby_observation")
 	expectedJobs = append(expectedJobs, "observation_worker_recovery_observation")
 	expectedJobs = append(expectedJobs, "deploy_hosted_dns_worker", "hosted_dns_writer_handoff", "deploy_storage_audit_worker", "storage_audit_activation")
-	expectedJobs = append(expectedJobs, "deploy_database_import_worker")
+	expectedJobs = append(expectedJobs, "deploy_database_import_worker", "database_import_handoff_observation")
 	expectedJobs = append(expectedJobs, "node_worker_handoff", "node_worker_handoff_plan", "front_hostport_retirement", "idle_front_standby_release")
 	sort.Strings(expectedJobs)
 	if !reflect.DeepEqual(jobKeys, expectedJobs) {
@@ -329,6 +329,12 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	if yamlMappingValue(t, importQueue, "group").Value != "fugue-production-database-import-worker" ||
 		yamlMappingValue(t, importQueue, "cancel-in-progress").Value != "false" || yamlMappingValue(t, importQueue, "queue").Value != "max" {
 		t.Fatal("database import standby must use its non-canceling release queue")
+	}
+	importObservation := yamlMappingValue(t, jobs, "database_import_handoff_observation")
+	observationWhen := yamlMappingValue(t, importObservation, "if").Value
+	if yamlMappingValue(t, importObservation, "needs").Value != "prepush" ||
+		!strings.Contains(observationWhen, "needs.prepush.outputs.database_import_handoff_observation == 'true'") {
+		t.Fatal("database import observation must use standalone main-branch admission")
 	}
 	observationJobs := []string{"observation_writer_handoff", "quality_evidence_retention_handoff", "observation_sample_retention_handoff"}
 	for _, name := range append(observationJobs, "app_mail_reconcile_handoff") {

@@ -132,6 +132,17 @@ class SelectionTest(unittest.TestCase):
         self.assertEqual(result["omittedLegacyPackagesBeforeFallback"], ["./other"])
         self.assertEqual(result["gate"], "report-only")
 
+    def test_matching_package_does_not_hide_narrowed_legacy_tests(self):
+        full = ["go", "test", "./root"]
+        legacy_filtered = ["go", "test", "./root", "-run", "^TestExisting$"]
+        candidate_filtered = ["go", "test", "-run", "^TestExisting$", "./root"]
+        other_filter = ["go", "test", "-run", "^TestOther$", "./root"]
+        uncached = ["go", "test", "-count=1", "./leaf", "./root"]
+        self.assertEqual(shadow.omitted_legacy_packages([full], [candidate_filtered]), ["./root"])
+        self.assertEqual(shadow.omitted_legacy_packages([legacy_filtered], [other_filter]), ["./root"])
+        self.assertEqual(shadow.omitted_legacy_packages([legacy_filtered], [candidate_filtered]), [])
+        self.assertEqual(shadow.omitted_legacy_packages([full, legacy_filtered], [uncached]), [])
+
     def test_git_diffs_include_both_rename_sides_and_untracked_paths(self):
         with tempfile.TemporaryDirectory() as location:
             directory = Path(location)

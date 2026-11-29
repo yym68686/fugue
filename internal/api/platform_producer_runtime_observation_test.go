@@ -2,70 +2,34 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
 	"sync"
 	"testing"
 	"time"
 
+	"fugue/internal/api/internal/producerobservation"
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/platformproducer"
 )
 
-func producerRuntimeSnapshot(t *testing.T, s *Server) producerRuntimeObservation {
+func producerRuntimeSnapshot(t *testing.T, s *Server) producerobservation.Observation {
 	t.Helper()
 	value, err := s.ProducerRuntimeObservation(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := value.(producerRuntimeObservation)
-	if out.SchemaVersion != producerRuntimeObservationSchema || out.BootID == "" || out.PID <= 0 || out.StartedAt.IsZero() || out.FleetCoverageProven {
+	out := value.(producerobservation.Observation)
+	if out.SchemaVersion != producerobservation.Schema || out.BootID == "" || out.PID <= 0 || out.StartedAt.IsZero() || out.FleetCoverageProven {
 		t.Fatal("invalid process identity or self-certified fleet coverage", out)
 	}
-	for _, calls := range []producerRuntimeCalls{out.Managers, out.Workers, out.NewInput} {
+	for _, calls := range []producerobservation.Calls{out.Managers, out.Workers, out.NewInput} {
 		if calls.Started != calls.Active+calls.Returned {
 			t.Fatal("inconsistent function lifetime counters", calls)
 		}
 	}
 	return out
-}
-
-func TestProducerRuntimeCanceledWorkerRemainsUntilReturn(t *testing.T) {
-	s := &Server{producerCaptureRuntime: newProducerCaptureRuntime()}
-	r := s.platformProducerRuntime()
-	ctx, cancel := context.WithCancel(t.Context())
-	managerReturned := r.manager()
-	workerReturned := r.worker(ctx, platformproducer.Scope)
-	inputReturned := r.input(platformproducer.Scope)
-	before := producerRuntimeSnapshot(t, s)
-	if before.Workers.Active != 1 || before.NewInput.Active != 1 || len(before.ActiveWorkers) != 1 || before.ActiveWorkers[0].CancellationSeen {
-		t.Fatal("live worker is absent", before)
-	}
-	cancel()
-	during := producerRuntimeSnapshot(t, s)
-	if during.Workers.Active != 1 || during.NewInput.Active != 1 || !during.ActiveWorkers[0].CancellationSeen {
-		t.Fatal("cancellation was mistaken for exit", during)
-	}
-	secondReturned := r.worker(t.Context(), platformproducer.Scope)
-	if got := producerRuntimeSnapshot(t, s); got.Workers.Active != 2 || len(got.ActiveWorkers) != 2 || got.Scopes[0].Workers.Active != 2 {
-		t.Fatal("overlapping lifetimes collapsed", got)
-	}
-	inputReturned()
-	workerReturned()
-	workerReturned()
-	secondReturned()
-	managerReturned()
-	after := producerRuntimeSnapshot(t, s)
-	if !after.TrackingComplete || after.Workers.Active != 0 || after.Workers.Returned != 2 || after.NewInput.Returned != 1 || after.Managers.Returned != 1 || len(after.ActiveWorkers) != 0 {
-		t.Fatal("returned lifetimes were not joined", after)
-	}
-	after.Scopes[0].Scope = "mutated-copy"
-	if producerRuntimeSnapshot(t, s).Scopes[0].Scope != platformproducer.Scope {
-		t.Fatal("caller mutated retained observation state")
-	}
 }
 
 func TestProducerRuntimeRealCaptureCancellationAndPanic(t *testing.T) {
@@ -117,7 +81,7 @@ func TestProducerRuntimeRealCaptureCancellationAndPanic(t *testing.T) {
 		})
 	}()
 	returned := producerRuntimeSnapshot(t, server)
-	if returned.NewInput != (producerRuntimeCalls{Started: 2, Returned: 2}) || !returned.TrackingComplete {
+	if returned.NewInput != (producerobservation.Calls{Started: 2, Returned: 2}) || !returned.TrackingComplete {
 		t.Fatal("real capture error/panic lost its lifetime", returned)
 	}
 	restarted := NewServer(state, auth.New(state, ""), nil, ServerConfig{})
@@ -127,35 +91,11 @@ func TestProducerRuntimeRealCaptureCancellationAndPanic(t *testing.T) {
 	}
 }
 
-func TestProducerRuntimeBoundedOverflowNeverBecomesCompleteZero(t *testing.T) {
-	s := &Server{producerCaptureRuntime: newProducerCaptureRuntime()}
-	r := s.platformProducerRuntime()
-	for i := range 33 {
-		r.input(fmt.Sprintf("%s:cell-%d", platformproducer.Scope, i))()
-	}
-	returns := []func(){}
-	for range 129 {
-		returns = append(returns, r.worker(t.Context(), platformproducer.Scope+":cell-0"))
-	}
-	active := producerRuntimeSnapshot(t, s)
-	if active.TrackingComplete || len(active.Scopes) != 32 || len(active.ActiveWorkers) != 128 || active.Workers.Active != 129 {
-		t.Fatal("observation exceeded bounds or hid omitted work", active)
-	}
-	for _, returned := range returns {
-		returned()
-	}
-	zero := producerRuntimeSnapshot(t, s)
-	raw, err := json.Marshal(zero)
-	if err != nil || len(raw) > 65536 || zero.TrackingComplete || zero.NewInput.Active != 0 || zero.Workers.Active != 0 {
-		t.Fatal("overflow became a complete empty roster or unbounded response", len(raw), err, zero)
-	}
-}
-
 func TestProducerRuntimeConcurrentSnapshotsAndEnrollmentBinding(t *testing.T) {
-	s := &Server{producerCaptureRuntime: newProducerCaptureRuntime()}
+	s := &Server{producerCaptureRuntime: producerobservation.New()}
 	r := s.platformProducerRuntime()
 	db := &captureParticipantTestStore{}
-	p, err := newPlatformProducerCaptureParticipantForBoot(t.Context(), db, r.bootID, []string{platformproducer.Scope})
+	p, err := newPlatformProducerCaptureParticipantForBoot(t.Context(), db, r.BootID(), []string{platformproducer.Scope})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +116,7 @@ func TestProducerRuntimeConcurrentSnapshotsAndEnrollmentBinding(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 24 {
 		wg.Go(func() {
-			returned := r.input(platformproducer.Scope)
+			returned := r.Input(platformproducer.Scope)
 			defer returned()
 			// Concurrent readers may receive the documented bounded refusal;
 			// refusal must not leak a function lifetime or stop business work.
@@ -191,7 +131,7 @@ func TestProducerRuntimeConcurrentSnapshotsAndEnrollmentBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	closed := producerRuntimeSnapshot(t, s)
-	if closed.NewInput != (producerRuntimeCalls{Started: 24, Returned: 24}) || !closed.Participant.Closed || closed.Participant.LocalAttempts != 0 {
+	if closed.NewInput != (producerobservation.Calls{Started: 24, Returned: 24}) || !closed.Participant.Closed || closed.Participant.LocalAttempts != 0 {
 		t.Fatal("concurrent lifetimes or close observation differ", closed)
 	}
 	s.producerCaptureMu.Lock()
@@ -229,7 +169,7 @@ func TestProducerRuntimeRealBackgroundJoinsWorkers(t *testing.T) {
 		t.Fatal("background worker did not return")
 	}
 	exited := producerRuntimeSnapshot(t, server)
-	if exited.Managers != (producerRuntimeCalls{Started: 1, Returned: 1}) || exited.Workers != (producerRuntimeCalls{Started: 1, Returned: 1}) || len(exited.ActiveWorkers) != 0 || !exited.TrackingComplete {
+	if exited.Managers != (producerobservation.Calls{Started: 1, Returned: 1}) || exited.Workers != (producerobservation.Calls{Started: 1, Returned: 1}) || len(exited.ActiveWorkers) != 0 || !exited.TrackingComplete {
 		t.Fatal("background return did not join its workers", exited)
 	}
 }

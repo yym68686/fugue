@@ -120,6 +120,41 @@ def test_commands_for(packages, filters):
     return commands
 
 
+def test_scopes(commands):
+    """Index package coverage for the Go test forms emitted by both selectors."""
+    scopes = defaultdict(set)
+    for command in commands:
+        if command[:2] != ["go", "test"]:
+            raise ValueError("invalid Go test command")
+        packages = []
+        pattern = None
+        arguments = iter(command[2:])
+        for argument in arguments:
+            if argument == "-run":
+                pattern = next(arguments, None)
+                if not pattern:
+                    raise ValueError("missing Go test filter")
+            elif argument == "-count=1":
+                continue
+            elif argument.startswith("-"):
+                raise ValueError("unrecognized Go test flag")
+            else:
+                packages.append(argument)
+        for package in packages:
+            scopes[package].add(pattern)
+    return scopes
+
+
+def omitted_legacy_packages(legacy, candidate):
+    baseline = test_scopes(legacy)
+    planned = test_scopes(candidate)
+    # An unfiltered run covers every named test in the package. For two
+    # filtered runs require identical expressions instead of guessing whether
+    # different regular expressions select the same tests and subtests.
+    return sorted(package for package, filters in baseline.items()
+                  if None not in planned[package] and not filters <= planned[package])
+
+
 def full(reason):
     return {
         "scope": "full", "reason": reason,
@@ -258,11 +293,10 @@ def report(base, *, target=None):
             repository_tests=REPOSITORY_TEST_CONSUMERS,
             application_source_tests=APPLICATION_SOURCE_TEST_CONSUMERS,
         )
+        missing = omitted_legacy_packages(legacy, plan["goTests"]) if plan["scope"] != "full" else []
     except (OSError, TypeError, ValueError, KeyError):
         plan = full("Go package graph could not be read")
-    planned = {pkg for cmd in plan["goTests"] for pkg in cmd[2:] if not pkg.startswith("-")}
-    baseline = {pkg for cmd in legacy for pkg in cmd[2:cmd.index("-run") if "-run" in cmd else len(cmd)]}
-    missing = sorted(baseline - planned) if plan["scope"] != "full" else []
+        missing = []
     if missing:
         plan = full("candidate would omit existing Go tests")
     return {

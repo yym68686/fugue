@@ -27,7 +27,8 @@ def parse_target(raw, workload, expected, verify_template=None):
 
 
 def checked_rollback(provision, component, workload, *, verify_template=None, allow_absent=False):
-    if component not in {"api", "controller", "observation-worker", "storage-audit-worker", "hosted-dns-worker"}:
+    if component not in {"api", "controller", "observation-worker", "storage-audit-worker", "hosted-dns-worker",
+                         "database-import-worker", "ssh-control"}:
         raise ProvisionError("unsupported rollback component")
     name = f"fugue-release-monitor-{component}"
     try:

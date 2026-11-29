@@ -149,6 +149,17 @@ func (s *Service) reconcileManagedApps(ctx context.Context) error {
 
 	firstErr := s.reconcileLivePostgres(ctx, client)
 	for _, managed := range managedApps {
+		if managed.Metadata.DeletionTimestamp == "" {
+			app := runtime.AppFromManagedApp(managed)
+			if err := s.reconcileWorkspaceAppIngress(ctx, client, managed.Metadata.Namespace, managed, app); err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				if s.Logger != nil {
+					s.Logger.Printf("managed app %s/%s workspace ingress reconcile error: %v", managed.Metadata.Namespace, managed.Metadata.Name, err)
+				}
+			}
+		}
 		if err := s.reconcileManagedAppObject(ctx, client, managed); err != nil {
 			if firstErr == nil {
 				firstErr = err
@@ -380,6 +391,11 @@ func (s *Service) reconcileManagedAppResolvedObject(ctx context.Context, client 
 	}
 	if err := s.reconcilePublicIngressEgress(ctx, client, namespace, managed, app); err != nil {
 		return patchManagedAppPreApplyErrorStatus(ctx, client, namespace, managed, app, fmt.Errorf("reconcile public ingress egress: %w", err))
+	}
+	if rolloutPrepared || syncStoredManagedAppSnapshot {
+		if err := s.reconcileWorkspaceAppIngress(ctx, client, namespace, managed, app); err != nil {
+			return patchManagedAppPreApplyErrorStatus(ctx, client, namespace, managed, app, fmt.Errorf("reconcile workspace application ingress: %w", err))
+		}
 	}
 	var credentialErr error
 	app, credentialErr = s.reconcileManagedPostgresCredentials(ctx, client, namespace, app)
