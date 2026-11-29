@@ -42,7 +42,7 @@ func (s *Service) reconcileLivePostgres(ctx context.Context, client *kubeClient)
 	var failures []error
 	tenants, err := s.Store.ListTenants()
 	if err != nil {
-		failures = append(failures, fmt.Errorf("list postgres tenant holds: %w", err))
+		return fmt.Errorf("list postgres tenant holds: %w", err)
 	}
 	tenantStatus := make(map[string]string, len(tenants))
 	for _, tenant := range tenants {
@@ -65,7 +65,7 @@ func (s *Service) reconcileLivePostgres(ctx context.Context, client *kubeClient)
 				failures = append(failures, fmt.Errorf("managed postgres tenant hold %s/%s: %w", meta.Namespace, meta.Name, err))
 			}
 		}
-		if err := s.reconcilePostgresIngress(ctx, client, meta.Namespace, meta.Name, db); err != nil {
+		if err := s.reconcilePostgresIngress(ctx, client, meta.Namespace, meta.Name, db, tenantStatus[tenant] == "active"); err != nil {
 			failures = append(failures, fmt.Errorf("managed postgres ingress %s/%s: %w", meta.Namespace, meta.Name, err))
 		}
 	}
@@ -74,7 +74,7 @@ func (s *Service) reconcileLivePostgres(ctx context.Context, client *kubeClient)
 
 // Reconcile before application release gates so an old or failed release does
 // not leave a managed database exposed. The selector follows the CNPG instance pods.
-func (s *Service) reconcilePostgresIngress(ctx context.Context, client *kubeClient, ns, cluster string, db model.BackingService) error {
+func (s *Service) reconcilePostgresIngress(ctx context.Context, client *kubeClient, ns, cluster string, db model.BackingService, workspaceActive bool) error {
 	controlNS := s.Config.ControlPlaneNamespace
 	if controlNS == "" {
 		return nil
@@ -82,21 +82,22 @@ func (s *Service) reconcilePostgresIngress(ctx context.Context, client *kubeClie
 	if db.TenantID == "" || runtime.NamespaceForTenant(db.TenantID) != ns || db.ID == "" {
 		return errors.New("invalid managed database ownership")
 	}
-	var ids []string
-	// Restores may leave older generations alive under the same service ID.
-	// Bindings grant application access only to the current generation.
-	if db.Spec.Postgres != nil && (db.Spec.Postgres.ServiceName == "" || db.Spec.Postgres.ServiceName == cluster) {
-		var err error
-		ids, err = s.Store.PostgresConsumerIDs(ctx, db.TenantID, db.ID)
-		if err != nil {
-			return err
-		}
-	}
 	selector := func(labels map[string]string) map[string]any { return map[string]any{"matchLabels": labels} }
 	instances := selector(map[string]string{"cnpg.io/cluster": cluster})
 	peers := []map[string]any{{"podSelector": instances}}
-	for _, id := range ids {
-		peers = append(peers, map[string]any{"podSelector": selector(map[string]string{runtime.FugueLabelAppID: id, runtime.FugueLabelTenantID: db.TenantID})})
+	if workspaceActive && db.Spec.Postgres != nil {
+		switch db.Spec.Postgres.ServiceName {
+		case cluster:
+			peers = append(peers, workspaceApplicationPeer(db.TenantID))
+		case "":
+			ids, err := s.Store.PostgresConsumerIDs(ctx, db.TenantID, db.ID)
+			if err != nil {
+				return err
+			}
+			for _, id := range ids {
+				peers = append(peers, map[string]any{"podSelector": selector(map[string]string{runtime.FugueLabelAppID: id, runtime.FugueLabelTenantID: db.TenantID})})
+			}
+		}
 	}
 	system := func(labels map[string]string) map[string]any {
 		return map[string]any{"namespaceSelector": selector(map[string]string{"kubernetes.io/metadata.name": controlNS}), "podSelector": selector(labels)}

@@ -48,7 +48,11 @@ func (s *Service) reconcileManagedPostgresCredentials(ctx context.Context, clien
 			return app, fmt.Errorf("resource_ownership_conflict: managed postgres Cluster %s/%s belongs to another backing service", namespace, clusterName)
 		}
 		if !found {
-			if err := s.reconcilePostgresIngress(ctx, client, namespace, clusterName, service); err != nil {
+			tenant, err := s.Store.GetTenant(service.TenantID)
+			if err != nil {
+				return app, err
+			}
+			if err := s.reconcilePostgresIngress(ctx, client, namespace, clusterName, service, tenant.Status == "active"); err != nil {
 				return app, fmt.Errorf("reconcile managed database ingress: %w", err)
 			}
 		}

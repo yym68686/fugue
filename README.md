@@ -24,6 +24,12 @@ Fugue is a multi-tenant application control plane for k3s. It combines an OpenAP
 - Backing services and service bindings, including managed PostgreSQL flows.
 - Cluster inventory, current/resource-request capacity overlays, resource right-sizing, runtime sharing, and control-plane status inspection.
 
+## Workspace networking
+
+Managed applications can connect privately to other applications and active managed PostgreSQL databases in the same workspace, across projects. Private application traffic from other workspaces is blocked. Public routes remain the place to publish a service outside its workspace. Explicit application network restrictions still apply.
+
+PostgreSQL still requires valid database credentials. A service binding can supply the connection settings to an application.
+
 ## CLI quick start
 
 Install a released CLI:
