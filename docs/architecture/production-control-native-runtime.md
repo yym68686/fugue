@@ -860,8 +860,19 @@ From a host with separate registry intake credentials, `skopeo copy --all
 can import an archive after checking `SOURCE_REVISION` against the reviewed source
 and matching the archive against `SHA256SUMS`. Compare the imported raw
 manifest digest with `OCI_DIGESTS.tsv` and use its immutable digest reference
-for the release draft. Guardian independently verifies the registry content
-and still requires a signed approval for the exact intent. Confirm the
+for the release draft. Generate the receipt that preparation consumes from
+the reviewed plan and the imported image. For these single-manifest archives,
+pass the manifest digest as both the top and platform digest:
+
+```bash
+fugue-declarative-release receipt-independent "$REVIEWED_PLAN" api "$REGISTRY" \
+  "$MANIFEST_DIGEST" "$MANIFEST_DIGEST" "$CONFIG_DIGEST" "$READ_ONLY_REGISTRY_AUTH_FILE"
+```
+
+The command downloads and verifies the manifest, config and every layer
+from the reviewed plan's independent repository. The receipt is a
+preparation input. Guardian still requires a signed approval for the exact
+intent and checks the registry again before enabling a write. Confirm the
 verified rollback image is independently retained before enabling a writer.
 
 Build the standalone image with `Dockerfile.release-bootstrap`. It does not

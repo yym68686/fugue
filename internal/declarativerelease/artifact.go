@@ -9,8 +9,10 @@ import (
 )
 
 const (
-	ArtifactReceiptAPIVersion = "release.fugue.dev/v2"
-	ArtifactReceiptKind       = "ImmutableComponentArtifactReceipt"
+	ArtifactReceiptAPIVersion  = "release.fugue.dev/v2"
+	ArtifactReceiptKind        = "ImmutableComponentArtifactReceipt"
+	VerificationIndependentOCI = "independent_registry_full_readback"
+	verificationLegacyRegistry = "registry_manifest_config_and_layer_get"
 )
 
 type RegistryVerification struct {
@@ -127,6 +129,23 @@ func DecodeRegistryVerification(reader io.Reader) (RegistryVerification, error) 
 }
 
 func MaterializeArtifactReceipt(plan Plan, componentID string, verification RegistryVerification) (ArtifactReceipt, error) {
+	if verification.Verification != verificationLegacyRegistry || verification.BlobCount < 1 ||
+		verification.LayerProbeCount < 1 || verification.RequestCount < 1 || verification.TotalLayerBytes < 1 {
+		return ArtifactReceipt{}, errors.New("registry verification provenance or completeness is invalid")
+	}
+	return materializeArtifactReceipt(plan, componentID, verification)
+}
+
+// MaterializeIndependentArtifactReceipt binds a full registry readback to the
+// exact reviewed plan. The caller must use the independent registry verifier.
+func MaterializeIndependentArtifactReceipt(plan Plan, componentID string, verification RegistryVerification) (ArtifactReceipt, error) {
+	if verification.Verification != VerificationIndependentOCI || verification.IndexDigest == "" {
+		return ArtifactReceipt{}, errors.New("candidate requires a full independent registry readback")
+	}
+	return materializeArtifactReceipt(plan, componentID, verification)
+}
+
+func materializeArtifactReceipt(plan Plan, componentID string, verification RegistryVerification) (ArtifactReceipt, error) {
 	if err := plan.ValidateBound(); err != nil {
 		return ArtifactReceipt{}, err
 	}
@@ -157,10 +176,7 @@ func MaterializeArtifactReceipt(plan Plan, componentID string, verification Regi
 	if verification.IndexDigest != "" && verification.IndexDigest != topDigest {
 		return ArtifactReceipt{}, errors.New("registry verification index/top digest mismatch")
 	}
-	if verification.OCIRevision != plan.HeadSHA || verification.Platform != "linux/amd64" ||
-		verification.Verification != "registry_manifest_config_and_layer_get" ||
-		verification.BlobCount < 1 || verification.LayerProbeCount < 1 ||
-		verification.RequestCount < 1 || verification.TotalLayerBytes < 1 {
+	if verification.OCIRevision != plan.HeadSHA || verification.Platform != "linux/amd64" {
 		return ArtifactReceipt{}, errors.New("registry verification provenance or completeness is invalid")
 	}
 	receipt := ArtifactReceipt{
@@ -194,7 +210,8 @@ func DecodeArtifactReceipt(reader io.Reader) (ArtifactReceipt, error) {
 		!digestPattern.MatchString(receipt.TopDigest) || !digestPattern.MatchString(receipt.PlatformManifestDigest) ||
 		!digestPattern.MatchString(receipt.ConfigDigest) || !digestPattern.MatchString(receipt.PlanDigest) ||
 		!digestPattern.MatchString(receipt.IntentDigest) || !digestPattern.MatchString(receipt.ReceiptDigest) ||
-		receipt.Platform != "linux/amd64" || receipt.Verification != "registry_manifest_config_and_layer_get" {
+		receipt.Platform != "linux/amd64" ||
+		(receipt.Verification != verificationLegacyRegistry && receipt.Verification != VerificationIndependentOCI) {
 		return ArtifactReceipt{}, errors.New("artifact receipt identity is invalid")
 	}
 	copy := receipt

@@ -117,8 +117,29 @@ func (r *IndependentRegistry) VerifyRuntimeArtifact(ctx context.Context, receipt
 	return declarativerelease.RegistryVerification{
 		Image: receipt.ImmutableRef, IndexDigest: receipt.TopDigest, ManifestDigest: receipt.PlatformManifestDigest,
 		ConfigDigest: receipt.ConfigDigest, OCIRevision: receipt.OCIRevision, Platform: receipt.Platform,
-		Verification: "independent_registry_full_readback",
+		Verification: declarativerelease.VerificationIndependentOCI,
 	}, nil
+}
+
+// VerifyCandidateArtifact creates a receipt only after reading the complete
+// image pinned by the archive digests from the reviewed plan's repository.
+func (r *IndependentRegistry) VerifyCandidateArtifact(ctx context.Context, plan declarativerelease.Plan, component, topDigest, manifestDigest, configDigest string) (declarativerelease.ArtifactReceipt, error) {
+	if err := plan.ValidateBound(); err != nil {
+		return declarativerelease.ArtifactReceipt{}, err
+	}
+	release, found := releaseForComponent(plan, component)
+	if !found {
+		return declarativerelease.ArtifactReceipt{}, errors.New("candidate component is absent from the reviewed plan")
+	}
+	verification, err := r.VerifyRuntimeArtifact(ctx, declarativerelease.ArtifactReceipt{
+		ImmutableRef: release.Artifact.Repository + "@" + topDigest, TopDigest: topDigest,
+		PlatformManifestDigest: manifestDigest, ConfigDigest: configDigest,
+		OCIRevision: plan.HeadSHA, Platform: "linux/amd64",
+	})
+	if err != nil {
+		return declarativerelease.ArtifactReceipt{}, err
+	}
+	return declarativerelease.MaterializeIndependentArtifactReceipt(plan, component, verification)
 }
 
 func (r *IndependentRegistry) verifyReceipt(ctx context.Context, receipt declarativerelease.ArtifactReceipt) error {

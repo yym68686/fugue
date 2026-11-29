@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -21,6 +22,32 @@ import (
 type nativeExecutionRuntime struct {
 	binding  releaseguardian.NativeRuntimeBinding
 	registry *releaseguardian.IndependentRegistry
+}
+
+func runIndependentReceipt(ctx context.Context, args []string, out io.Writer) error {
+	if len(args) != 7 && len(args) != 8 {
+		return errors.New("usage: fugue-declarative-release receipt-independent PLAN COMPONENT REGISTRY TOP_DIGEST PLATFORM_MANIFEST_DIGEST CONFIG_DIGEST [READ_ONLY_REGISTRY_AUTH_FILE]")
+	}
+	plan, err := readPlan(args[1])
+	if err != nil {
+		return err
+	}
+	var auth authn.Authenticator
+	if len(args) == 8 {
+		auth, err = readNativeRegistryAuth(args[7])
+		if err != nil {
+			return err
+		}
+	}
+	registry, err := releaseguardian.NewIndependentRegistry(args[3], auth, nil)
+	if err != nil {
+		return err
+	}
+	receipt, err := registry.VerifyCandidateArtifact(ctx, plan, args[2], args[4], args[5], args[6])
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(out).Encode(receipt)
 }
 
 // Native Guardians run with independently provisioned registry settings. A

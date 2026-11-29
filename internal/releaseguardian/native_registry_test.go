@@ -1,6 +1,7 @@
 package releaseguardian
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -141,6 +142,35 @@ func TestIndependentRegistryReadbacksForwardAndRollback(t *testing.T) {
 					evidence.ManifestDigest != forward.PlatformManifestDigest || evidence.ConfigDigest != forward.ConfigDigest ||
 					evidence.OCIRevision != forward.OCIRevision || forwardReads.Load() != 2 {
 					t.Fatalf("Guardian runtime evidence=%+v err=%v layerReads=%d", evidence, err, forwardReads.Load())
+				}
+				release := guardianPlanRelease(Key{Component: "fixture-api", Group: "fixture"}, forward.OCIRevision,
+					rollback.OCIRevision, rollback.TopDigest, nil)
+				release.Artifact.Repository = forward.Repository
+				plan := guardianPlan(t, rollback.OCIRevision, forward.OCIRevision, release)
+				candidate, err := registry.VerifyCandidateArtifact(t.Context(), plan, release.ComponentID, forward.TopDigest,
+					forward.PlatformManifestDigest, forward.ConfigDigest)
+				if err != nil || candidate.PlanDigest != plan.PlanDigest || candidate.ImmutableRef != forward.ImmutableRef ||
+					candidate.Verification != declarativerelease.VerificationIndependentOCI || forwardReads.Load() != 3 {
+					t.Fatalf("independent candidate receipt=%+v err=%v layerReads=%d", candidate, err, forwardReads.Load())
+				}
+				raw, err := declarativerelease.CanonicalJSON(candidate)
+				if err != nil {
+					t.Fatal(err)
+				}
+				decoded, err := declarativerelease.DecodeArtifactReceipt(bytes.NewReader(raw))
+				if err != nil || decoded != candidate {
+					t.Fatalf("receipt failed round trip: %+v %v", decoded, err)
+				}
+				if _, err := registry.VerifyCandidateArtifact(t.Context(), plan, release.ComponentID, forward.TopDigest,
+					forward.PlatformManifestDigest, rollback.ConfigDigest); err == nil {
+					t.Fatal("candidate used a config digest from another image")
+				}
+				if _, err := registry.VerifyCandidateArtifact(t.Context(), plan, release.ComponentID, rollback.TopDigest,
+					rollback.PlatformManifestDigest, rollback.ConfigDigest); err == nil {
+					t.Fatal("candidate accepted an image built from another revision")
+				}
+				if _, err := declarativerelease.MaterializeArtifactReceipt(plan, release.ComponentID, evidence); err == nil {
+					t.Fatal("legacy receipt intake accepted independent verification evidence")
 				}
 			}
 		})

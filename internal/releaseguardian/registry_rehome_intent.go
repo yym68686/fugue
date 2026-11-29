@@ -351,7 +351,7 @@ func validRegistryRehomeProjection(p RegistryRehomeProjection, mirror RegistryRe
 		mirror.SourceImage != p.SourceImage || mirror.RecoveryImage.Image != p.IndependentImage ||
 		mirror.RecoveryImage.IndexDigest != src.DigestStr() ||
 		mirror.RecoveryPin != dst.Context().Tag("fugue-recovery-sha256-"+dst.DigestStr()[len("sha256:"):]).Name() ||
-		mirror.RecoveryImage.Verification != "independent_registry_full_readback" || mirror.RecoveryImage.Platform != "linux/amd64" ||
+		mirror.RecoveryImage.Verification != declarativerelease.VerificationIndependentOCI || mirror.RecoveryImage.Platform != "linux/amd64" ||
 		!shaPattern.MatchString(mirror.RecoveryImage.OCIRevision) || !digestPattern.MatchString(mirror.SourceReceiptDigest) ||
 		!digestPattern.MatchString(mirror.RecoveryImage.ManifestDigest) || !digestPattern.MatchString(mirror.RecoveryImage.ConfigDigest) ||
 		!digestPattern.MatchString(p.RecordDigest) || !digestPattern.MatchString(p.SourceManifestDigest) ||
