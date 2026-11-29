@@ -8,6 +8,7 @@ on:
       - 'cmd/fugue-release-bootstrap/**'
       - 'cmd/fugue-release-guardian/**'
       - 'cmd/fugue-declarative-release/**'
+      - 'cmd/fugue-edge-front/**'
       - 'internal/**'
       - 'go.mod'
       - 'go.sum'
@@ -36,13 +37,14 @@ jobs:
         run: |
           set -euo pipefail
           stage="$(mktemp -d "${RUNNER_TEMP}/fugue-native-control.XXXXXX")"
-          for tool in fugue-production-control fugue-release-bootstrap fugue-release-guardian fugue-declarative-release; do
+          tools=(fugue-production-control fugue-release-bootstrap fugue-release-guardian fugue-declarative-release fugue-edge-front)
+          for tool in "${tools[@]}"; do
             go build -mod=readonly -trimpath -ldflags='-s -w' -o "$stage/$tool" "./cmd/$tool"
           done
           git rev-parse HEAD > "$stage/SOURCE_REVISION"
           (
             cd "$stage"
-            sha256sum fugue-production-control fugue-release-bootstrap fugue-release-guardian fugue-declarative-release SOURCE_REVISION > SHA256SUMS
+            sha256sum "${tools[@]}" SOURCE_REVISION > SHA256SUMS
           )
           printf 'FUGUE_CANDIDATE_DIRECTORY=%s\n' "$stage" >> "$GITHUB_ENV"
       - name: Upload candidates to CI only

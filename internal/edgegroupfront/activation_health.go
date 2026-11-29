@@ -1,5 +1,38 @@
 package edgegroupfront
 
+import "time"
+
+const (
+	DurableActivationQuery       = "activation=durable"
+	DurableActivationMatched     = "matched"
+	DurableActivationUnavailable = "unavailable"
+	DurableActivationDiffers     = "differs"
+)
+
+// DurableActivationObservation binds a fresh disk read to the selection
+// returned with it. It omits record details unless the two observations match.
+type DurableActivationObservation struct {
+	Status    string    `json:"status"`
+	Group     string    `json:"group,omitempty"`
+	Digest    string    `json:"digest,omitempty"`
+	UpdatedAt time.Time `json:"updated_at,omitzero"`
+}
+
+func observeDurableActivation(path string, selected *ActivationState) DurableActivationObservation {
+	disk, raw, err := readActivationStateFile(path)
+	if err != nil || selected == nil {
+		return DurableActivationObservation{Status: DurableActivationUnavailable}
+	}
+	want := *selected
+	want.UpdatedAt = want.UpdatedAt.UTC()
+	disk.UpdatedAt = disk.UpdatedAt.UTC()
+	if disk != want {
+		return DurableActivationObservation{Status: DurableActivationDiffers}
+	}
+	return DurableActivationObservation{Status: DurableActivationMatched, Group: disk.GroupID,
+		Digest: activationFileDigest(raw), UpdatedAt: disk.UpdatedAt}
+}
+
 // ActivationHealth is the activation identity reported by the live Front
 // health and readiness endpoints.
 type ActivationHealth struct {

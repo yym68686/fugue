@@ -20,7 +20,7 @@ import (
 	kubejson "sigs.k8s.io/json"
 )
 
-type participationFrontProbe func(context.Context, *corev1.Pod, *corev1.Pod, participation.RecoveryWorkerAuthority) string
+type participationFrontProbe func(context.Context, *corev1.Pod, *corev1.Pod, participation.RecoveryWorkerAuthority) (string, edgegroupfront.DurableActivationObservation)
 
 const (
 	frontMatchesCommitted    = "committed_worker_selected"
@@ -60,7 +60,7 @@ func NewParticipationFrontObserver(networks []netip.Prefix) (participation.Recov
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	probe := func(ctx context.Context, front, worker *corev1.Pod, current participation.RecoveryWorkerAuthority) string {
+	probe := func(ctx context.Context, front, worker *corev1.Pod, current participation.RecoveryWorkerAuthority) (string, edgegroupfront.DurableActivationObservation) {
 		return observeParticipationFront(ctx, client, networks, front, worker, current)
 	}
 	return func(ctx context.Context, kube kubernetes.Interface, namespace string, member productioncontrol.ParticipationMember,
@@ -70,54 +70,75 @@ func NewParticipationFrontObserver(networks []netip.Prefix) (participation.Recov
 }
 
 func observeParticipationFront(ctx context.Context, client *http.Client, networks []netip.Prefix, front, worker *corev1.Pod,
-	current participation.RecoveryWorkerAuthority) string {
+	current participation.RecoveryWorkerAuthority) (string, edgegroupfront.DurableActivationObservation) {
+	var durable edgegroupfront.DurableActivationObservation
 	ip, err := netip.ParseAddr(front.Status.PodIP)
 	if err != nil || front.Spec.HostNetwork || ip.Zone() != "" || ip.String() == front.Status.HostIP ||
 		!slices.ContainsFunc(networks, func(scope netip.Prefix) bool { return scope.Contains(ip) }) ||
 		!runningRecoveryContainer(front, "edge-front") || !runningRecoveryContainer(worker, "caddy") {
-		return frontSelectionUnbound
+		return frontSelectionUnbound, durable
 	}
 	healthPort, err := registryRehomeNamedPort(*front, "edge-front", "health")
 	if err != nil || !declaredFrontHealth(front) {
-		return frontSelectionUnbound
+		return frontSelectionUnbound, durable
 	}
 	wantTarget, ok := participationWorkerListener(front, worker)
 	if !ok {
-		return frontSelectionUnbound
+		return frontSelectionUnbound, durable
 	}
-	endpoint := url.URL{Scheme: "http", Host: net.JoinHostPort(ip.String(), strconv.Itoa(int(healthPort))), Path: "/healthz"}
+	endpoint := url.URL{Scheme: "http", Host: net.JoinHostPort(ip.String(), strconv.Itoa(int(healthPort))),
+		Path: "/healthz", RawQuery: edgegroupfront.DurableActivationQuery}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
 	if err != nil {
-		return frontSelectionUnreadable
+		return frontSelectionUnreadable, durable
 	}
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Cache-Control", "no-cache")
 	res, err := client.Do(req)
 	if err != nil {
-		return frontSelectionUnreadable
+		return frontSelectionUnreadable, durable
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return frontSelectionUnreadable
+		return frontSelectionUnreadable, durable
 	}
 	const limit = 8192
 	raw, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	var live struct {
 		edgegroupfront.ActivationHealth
-		Target string `json:"https_target"`
+		Target  string                                       `json:"https_target"`
+		Durable *edgegroupfront.DurableActivationObservation `json:"durable_activation"`
 	}
 	if err != nil || len(raw) > limit {
-		return frontSelectionUnreadable
+		return frontSelectionUnreadable, durable
 	}
 	strict, err := kubejson.UnmarshalStrict(raw, &live)
 	if err != nil || len(strict) != 0 {
-		return frontSelectionUnreadable
+		return frontSelectionUnreadable, durable
 	}
 	target, err := netip.ParseAddrPort(live.Target)
 	if err != nil || target != wantTarget || !live.Matches(current.FrontGeneration, current.Slot, current.BundleGeneration,
 		current.Source, current.ImageDigest) {
-		return frontSelectionDiffers
+		return frontSelectionDiffers, durable
 	}
-	return frontMatchesCommitted
+	if live.Durable == nil {
+		return frontMatchesCommitted, durable
+	}
+	switch live.Durable.Status {
+	case edgegroupfront.DurableActivationMatched:
+		if group := front.Labels[recoveryGroupLabel]; group == "" || live.Durable.Group != group ||
+			!digestPattern.MatchString(live.Durable.Digest) || live.Durable.UpdatedAt.IsZero() ||
+			live.Durable.UpdatedAt.After(time.Now()) || res.Header.Get("Cache-Control") != "no-store" {
+			return frontMatchesCommitted, edgegroupfront.DurableActivationObservation{Status: edgegroupfront.DurableActivationDiffers}
+		}
+		durable = *live.Durable
+		durable.UpdatedAt = durable.UpdatedAt.UTC()
+	case edgegroupfront.DurableActivationDiffers, edgegroupfront.DurableActivationUnavailable:
+		durable.Status = live.Durable.Status
+	default:
+		durable.Status = edgegroupfront.DurableActivationUnavailable
+	}
+	return frontMatchesCommitted, durable
 }
 
 func declaredFrontHealth(front *corev1.Pod) bool {

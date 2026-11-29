@@ -24,6 +24,7 @@ const (
 	ActivationOperationInit     = "initialize"
 	ActivationOperationPromote  = "promote"
 	ActivationOperationRollback = "rollback"
+	maxActivationStateBytes     = 64 << 10
 )
 
 var (
@@ -174,10 +175,9 @@ func commitActivationStateGuarded(path string, previous ActivationState, exists 
 	if err := replaceActivationStateGuarded(path, encoded, beforeReplace); err != nil {
 		return ActivationReceipt{}, err
 	}
-	digest := sha256.Sum256(encoded)
 	receipt := ActivationReceipt{
 		Schema: ActivationReceiptSchemaV1, GroupID: next.GroupID, PreviousExists: exists,
-		Current: next, StateDigest: "sha256:" + hex.EncodeToString(digest[:]),
+		Current: next, StateDigest: activationFileDigest(encoded),
 	}
 	if exists {
 		copy := previous
@@ -187,21 +187,54 @@ func commitActivationStateGuarded(path string, previous ActivationState, exists 
 }
 
 func ReadActivationState(path string) (ActivationState, bool, error) {
+	state, _, err := readActivationStateFile(path)
+	return state, err == nil, err
+}
+
+func activationFileDigest(raw []byte) string {
+	digest := sha256.Sum256(raw)
+	return "sha256:" + hex.EncodeToString(digest[:])
+}
+
+func readActivationStateFile(path string) (ActivationState, []byte, error) {
 	if err := validateActivationPath(path); err != nil {
-		return ActivationState{}, false, err
+		return ActivationState{}, nil, err
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := readActivationFile(path)
 	if err != nil {
-		return ActivationState{}, false, err
+		return ActivationState{}, nil, err
 	}
 	state, err := DecodeActivationState(raw)
-	return state, err == nil, err
+	return state, raw, err
+}
+
+func readActivationFile(path string) ([]byte, error) {
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("edge front activation state is not a regular file")
+	}
+	raw, err := io.ReadAll(io.LimitReader(file, maxActivationStateBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxActivationStateBytes {
+		return nil, errors.New("edge front activation state size is invalid")
+	}
+	return raw, nil
 }
 
 // DecodeActivationState applies the same validation to a provider readback
 // as the Front applies when reading its local state.
 func DecodeActivationState(raw []byte) (ActivationState, error) {
-	if len(raw) == 0 || len(raw) > 64<<10 {
+	if len(raw) == 0 || len(raw) > maxActivationStateBytes {
 		return ActivationState{}, errors.New("edge front activation state size is invalid")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))

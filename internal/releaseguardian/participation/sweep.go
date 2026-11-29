@@ -6,6 +6,7 @@ import (
 	"maps"
 	"time"
 
+	"fugue/internal/edgegroupfront"
 	"fugue/internal/model/edgecohort"
 	"fugue/internal/productioncontrol"
 	"k8s.io/client-go/kubernetes"
@@ -61,13 +62,14 @@ type RecoveryWorkerAuthority struct {
 }
 
 type RecoveryPodPair struct {
-	Node                ObjectVersion `json:"node"`
-	Front               ObjectVersion `json:"front"`
-	Worker              ObjectVersion `json:"worker"`
-	WorkerSource        string        `json:"workerSource,omitempty"`
-	WorkerRuntimeDigest string        `json:"workerRuntimeDigest,omitempty"`
-	WorkerCommitted     bool          `json:"workerCommitted"`
-	FrontSelection      string        `json:"frontSelection,omitempty"`
+	Node                ObjectVersion                               `json:"node"`
+	Front               ObjectVersion                               `json:"front"`
+	Worker              ObjectVersion                               `json:"worker"`
+	WorkerSource        string                                      `json:"workerSource,omitempty"`
+	WorkerRuntimeDigest string                                      `json:"workerRuntimeDigest,omitempty"`
+	WorkerCommitted     bool                                        `json:"workerCommitted"`
+	FrontSelection      string                                      `json:"frontSelection,omitempty"`
+	DurableActivation   edgegroupfront.DurableActivationObservation `json:"durableActivation,omitzero"`
 }
 
 // RecoveryObserver can only use the sweep's endpoint-bound, GET-only client.

@@ -308,14 +308,7 @@ func validateConfig(cfg Config) error {
 
 func (s *Service) startHealthServer(cfg Config, wg *sync.WaitGroup) (func(context.Context) error, error) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
-		slot, activation, targets, ok := s.selectedWorker(cfg)
-		if !ok {
-			http.Error(w, "Worker transport not selected", http.StatusServiceUnavailable)
-			return
-		}
-		s.writeActivationHealthWithActivation(w, slot, targets.HTTPSAddress, activation)
-	})
+	mux.HandleFunc("/healthz", s.healthHandler(cfg))
 	mux.HandleFunc("/readyz", func(w http.ResponseWriter, r *http.Request) {
 		slot, activation, targets, ok := s.selectedWorker(cfg)
 		if !ok {
@@ -336,7 +329,7 @@ func (s *Service) startHealthServer(cfg Config, wg *sync.WaitGroup) (func(contex
 			return
 		}
 		_ = conn.Close()
-		s.writeActivationHealthWithActivation(w, slot, "", activation)
+		s.writeActivationHealthWithActivation(w, slot, "", activation, nil)
 	})
 	mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
 		s.handleMetrics(w, r, cfg)
@@ -364,11 +357,24 @@ func (s *Service) startHealthServer(cfg Config, wg *sync.WaitGroup) (func(contex
 	return server.Shutdown, nil
 }
 
-func (s *Service) writeActivationHealth(w http.ResponseWriter, slot, httpsTarget string) {
-	s.writeActivationHealthWithActivation(w, slot, httpsTarget, nil)
+func (s *Service) healthHandler(cfg Config) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		slot, activation, targets, ok := s.selectedWorker(cfg)
+		if !ok {
+			http.Error(w, "Worker transport not selected", http.StatusServiceUnavailable)
+			return
+		}
+		var durable *DurableActivationObservation
+		if r.Method == http.MethodGet && r.URL.RawQuery == DurableActivationQuery {
+			w.Header().Set("Cache-Control", "no-store")
+			observed := observeDurableActivation(cfg.ActiveSlotFile, activation)
+			durable = &observed
+		}
+		s.writeActivationHealthWithActivation(w, slot, targets.HTTPSAddress, activation, durable)
+	}
 }
 
-func (s *Service) writeActivationHealthWithActivation(w http.ResponseWriter, slot, httpsTarget string, activation *ActivationState) {
+func (s *Service) writeActivationHealthWithActivation(w http.ResponseWriter, slot, httpsTarget string, activation *ActivationState, durable *DurableActivationObservation) {
 	payload := map[string]any{"status": "ok", "active_slot": slot}
 	if httpsTarget != "" {
 		payload["https_target"] = httpsTarget
@@ -387,6 +393,9 @@ func (s *Service) writeActivationHealthWithActivation(w http.ResponseWriter, slo
 		payload["worker_source_commit"] = activation.WorkerSourceCommit
 		payload["worker_image_digest"] = activation.WorkerImageDigest
 		payload["route_authority"] = activation.Authority
+	}
+	if durable != nil {
+		payload["durable_activation"] = durable
 	}
 	writeJSON(w, http.StatusOK, payload)
 }
@@ -980,7 +989,7 @@ func (s *Service) activeSlotWithActivation(cfg Config) (string, *ActivationState
 }
 
 func readActiveSlot(path, expectedGroupID string) (string, *ActivationState, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := readActivationFile(path)
 	if err != nil {
 		return "", nil, err
 	}
@@ -992,11 +1001,11 @@ func readActiveSlot(path, expectedGroupID string) (string, *ActivationState, err
 		}
 		return slot, nil, nil
 	}
-	state, exists, err := ReadActivationState(path)
-	if err != nil || !exists {
-		if err == nil {
-			err = errors.New("edge front activation state is missing")
-		}
+	if err := validateActivationPath(path); err != nil {
+		return "", nil, err
+	}
+	state, err := DecodeActivationState(raw)
+	if err != nil {
 		return "", nil, err
 	}
 	if strings.TrimSpace(expectedGroupID) == "" || state.GroupID != strings.TrimSpace(expectedGroupID) {

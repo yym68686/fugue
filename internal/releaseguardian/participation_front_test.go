@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/releaseguardian/participation"
@@ -20,6 +21,12 @@ func TestObserveParticipationFrontBindsLiveActivationAndListener(t *testing.T) {
 		noRequest  bool
 	}{
 		{name: "live matches", want: frontMatchesCommitted},
+		{name: "older Front without disk evidence", want: frontMatchesCommitted},
+		{name: "cached version", want: frontMatchesCommitted},
+		{name: "wrong activation group", want: frontMatchesCommitted},
+		{name: "future activation time", want: frontMatchesCommitted},
+		{name: "malformed activation digest", want: frontMatchesCommitted},
+		{name: "cacheable response", want: frontMatchesCommitted},
 		{name: "stale activation", want: frontSelectionDiffers},
 		{name: "foreign backend", want: frontSelectionDiffers},
 		{name: "foreign port", want: frontSelectionDiffers},
@@ -48,6 +55,8 @@ func TestObserveParticipationFrontBindsLiveActivationAndListener(t *testing.T) {
 				}}},
 				Status: corev1.PodStatus{PodIP: "10.44.1.3", HostIP: "192.0.2.9", ContainerStatuses: ready("edge-front")},
 			}
+			const group = "edge-group-fixture"
+			front.Labels = map[string]string{recoveryGroupLabel: group}
 			worker := &corev1.Pod{
 				Spec: corev1.PodSpec{NodeName: "fixture", Containers: []corev1.Container{{Name: "caddy",
 					Ports: []corev1.ContainerPort{{Name: "https-slot", ContainerPort: 28443, HostPort: 28443, Protocol: corev1.ProtocolTCP}},
@@ -55,13 +64,39 @@ func TestObserveParticipationFrontBindsLiveActivationAndListener(t *testing.T) {
 				Status: corev1.PodStatus{HostIP: front.Status.HostIP, ContainerStatuses: ready("caddy")},
 			}
 			code := http.StatusOK
+			cache := "no-store"
+			when := time.Unix(1700000000, 0).UTC()
+			matched := edgegroupfront.DurableActivationObservation{
+				Status: edgegroupfront.DurableActivationMatched, Group: group, Digest: testDigest, UpdatedAt: when,
+			}
 			live := struct {
 				edgegroupfront.ActivationHealth
-				Target string `json:"https_target"`
+				Target  string                                       `json:"https_target"`
+				Durable *edgegroupfront.DurableActivationObservation `json:"durable_activation,omitempty"`
 			}{edgegroupfront.ActivationHealth{Generation: current.FrontGeneration, ActiveSlot: current.Slot,
 				BundleGeneration: current.BundleGeneration, WorkerSourceCommit: current.Source, WorkerImageDigest: current.ImageDigest,
-				RouteAuthority: edgegroupfront.ActivationAuthority, Status: "ok"}, "192.0.2.9:28443"}
+				RouteAuthority: edgegroupfront.ActivationAuthority, Status: "ok"}, "192.0.2.9:28443", &matched}
+			wantDurable := edgegroupfront.DurableActivationObservation{}
 			switch tc.name {
+			case "live matches":
+				wantDurable = matched
+			case "older Front without disk evidence":
+				live.Durable = nil
+			case "cached version":
+				live.Durable.Status = edgegroupfront.DurableActivationUnavailable
+				wantDurable.Status = edgegroupfront.DurableActivationUnavailable
+			case "wrong activation group":
+				live.Durable.Group = "edge-group-foreign"
+				wantDurable.Status = edgegroupfront.DurableActivationDiffers
+			case "future activation time":
+				live.Durable.UpdatedAt = time.Now().Add(time.Hour)
+				wantDurable.Status = edgegroupfront.DurableActivationDiffers
+			case "malformed activation digest":
+				live.Durable.Digest = "unbound"
+				wantDurable.Status = edgegroupfront.DurableActivationDiffers
+			case "cacheable response":
+				cache = "max-age=7200"
+				wantDurable.Status = edgegroupfront.DurableActivationDiffers
 			case "stale activation":
 				live.Generation--
 			case "foreign backend":
@@ -99,21 +134,23 @@ func TestObserveParticipationFrontBindsLiveActivationAndListener(t *testing.T) {
 				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 				Transport: registryRoundTrip(func(req *http.Request) (*http.Response, error) {
 					calls++
-					if req.URL.String() != "http://10.44.1.3:7831/healthz" || req.Method != http.MethodGet ||
+					if req.URL.String() != "http://10.44.1.3:7831/healthz?"+edgegroupfront.DurableActivationQuery ||
+						req.Method != http.MethodGet || req.Header.Get("Cache-Control") != "no-cache" ||
 						req.Header.Get("Authorization") != "" || req.Body != nil {
 						t.Fatalf("unexpected Front health request %s %s", req.Method, req.URL)
 					}
-					return &http.Response{StatusCode: code, Header: http.Header{"Location": {"/other"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+					return &http.Response{StatusCode: code, Header: http.Header{"Location": {"/other"}, "Cache-Control": {cache}},
+						Body: io.NopCloser(strings.NewReader(body))}, nil
 				}),
 			}
 			networks := []netip.Prefix{netip.MustParsePrefix("10.44.0.0/16")}
-			got := observeParticipationFront(t.Context(), client, networks, front, worker, current)
+			got, durable := observeParticipationFront(t.Context(), client, networks, front, worker, current)
 			wantCalls := 1
 			if tc.noRequest {
 				wantCalls = 0
 			}
-			if got != tc.want || calls != wantCalls {
-				t.Fatalf("observed %q with %d calls, want %q with %d", got, calls, tc.want, wantCalls)
+			if got != tc.want || durable != wantDurable || calls != wantCalls {
+				t.Fatalf("observed %q %+v with %d calls, want %q %+v with %d", got, durable, calls, tc.want, wantDurable, wantCalls)
 			}
 		})
 	}

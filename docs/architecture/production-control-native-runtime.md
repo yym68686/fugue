@@ -294,17 +294,25 @@ separate recovery evidence is required.
 Run the sweep from a trusted observer on the private cluster network to add
 live Front selection checks. Pass the actual Front Pod CIDRs as the final
 `--front-pod-cidrs` argument and restrict the observer's network egress to the
-Front health endpoints. It reads `/healthz` directly on the enrolled Pods'
-named TCP health ports, using neither Kubernetes proxy nor credentials on
-those requests. It checks the live activation generation, slot, bundle,
+Front health endpoints. It reads `/healthz?activation=durable` directly on the
+enrolled Pods' named TCP health ports, using neither Kubernetes proxy nor
+credentials on those requests. It checks the live activation generation, slot, bundle,
 Worker source and image against the committed group authority. It also
 compares the address selected by the Front with the same-node Worker's
 declared Caddy HTTPS host listener. The report distinguishes a mismatch
 from an unavailable health response or unbound workload.
 
-The member remains `waiting`. Readmission still requires independent proof of
-the durable activation, actual serving and rollback path, and fresh network
-recovery under a serving fence.
+A Front with durable readback support also reports the group, activation
+timestamp, and digest of the exact file bytes if a fresh file read matches the
+selected record. Cached selection after a disk failure can still be healthy
+but has no matching disk receipt. An older Front can report its live selection
+without a disk observation. The sweep requires both reads of any disk evidence
+to agree before retaining it. Ordinary health and readiness probes keep their
+existing response shape.
+
+The member remains `waiting`. Readmission still requires independently
+verified serving and rollback observations and fresh network recovery under a
+serving fence.
 
 The API serves this projection at
 `GET /v1/edge/nodes/{edge_id}/participation-observation`. Leave it disabled
@@ -836,10 +844,10 @@ and does not record an intent or submit a release. Use the standalone
 
 ## API-independent bootstrap
 
-The standalone `build-native-control` workflow can build Linux candidate
-binaries for the bootstrap, Guardian, the declarative release executor and
-the production-control CLI. It runs on a GitHub-hosted runner with source
-read permissions and uploads only to the run's artifact storage. The
+The standalone `build-native-control` workflow builds Linux candidate binaries
+for the bootstrap, Guardian, declarative release executor, production-control
+CLI and Front. It runs on a GitHub-hosted runner with source read permissions
+and uploads only to the run's artifact storage. The
 checksums and source revision help identify a candidate; they are not
 production approval or independent custody. There is no promotion step.
 Verify a candidate and retain the approved binary or image independently of

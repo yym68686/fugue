@@ -6,7 +6,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"fugue/internal/edgegroupfront"
 	"fugue/internal/model/edgecohort"
 	"fugue/internal/productioncontrol"
 	"fugue/internal/releaseguardian/participation"
@@ -38,6 +40,7 @@ func TestObserveParticipationRecovery(t *testing.T) {
 		{name: "Node drift", failure: "Node identity changed"},
 		{name: "authority drift", failure: "changed during observation"},
 		{name: "Front selection drift", failure: "changed during observation"},
+		{name: "durable activation drift", failure: "changed during observation"},
 		{name: "Pod drift after Front observation", failure: "Pod changed during the Front observation"},
 		{name: "fence appears after Front observation", failure: "fence changed during the Front observation"},
 		{name: "truncated pods", failure: "Pod inventory is incomplete"},
@@ -184,14 +187,24 @@ func TestObserveParticipationRecovery(t *testing.T) {
 				})
 			}
 			var targetReads atomic.Int32
-			probe := func(_ context.Context, front, worker *corev1.Pod, current participation.RecoveryWorkerAuthority) string {
+			stableActivation := edgegroupfront.DurableActivationObservation{
+				Status: edgegroupfront.DurableActivationMatched, Group: group, Digest: otherDigest, UpdatedAt: time.Unix(1700000000, 0).UTC(),
+			}
+			probe := func(_ context.Context, front, worker *corev1.Pod, current participation.RecoveryWorkerAuthority) (string, edgegroupfront.DurableActivationObservation) {
 				if front.Spec.NodeName != worker.Spec.NodeName || current.RecordDigest != head.CurrentRecordDigest {
 					t.Error("probe did not receive the physically bound peer and committed revision")
 				}
-				if front.Spec.NodeName == member.Node && targetReads.Add(1) > 1 && tc.name == "Front selection drift" {
-					return frontSelectionDiffers
+				if front.Spec.NodeName == member.Node && targetReads.Add(1) > 1 {
+					switch tc.name {
+					case "Front selection drift":
+						return frontSelectionDiffers, edgegroupfront.DurableActivationObservation{}
+					case "durable activation drift":
+						changed := stableActivation
+						changed.Digest = testDigest
+						return frontMatchesCommitted, changed
+					}
 				}
-				return frontMatchesCommitted
+				return frontMatchesCommitted, stableActivation
 			}
 			got, err := observeParticipationRecovery(t.Context(), kube, ns, member, baseline, probe)
 			for _, action := range kube.Actions() {
@@ -214,11 +227,13 @@ func TestObserveParticipationRecovery(t *testing.T) {
 			if tc.name == "stable" && (got.Target == nil || !got.Target.WorkerCommitted || got.Reference == nil ||
 				got.Target.FrontSelection != frontMatchesCommitted || !got.Reference.WorkerCommitted ||
 				got.Reference.FrontSelection != frontMatchesCommitted || got.Reference.WorkerRuntimeDigest != head.CurrentWorkerImageDigest ||
+				got.Target.DurableActivation != stableActivation || got.Reference.DurableActivation != stableActivation ||
 				got.Reference.Node.Name != "reference" || got.GroupHead == nil ||
 				got.GroupHead.Current.Slot != "b" || got.GroupHead.Previous == nil || got.GroupHead.Previous.Slot != "a") {
 				t.Fatalf("missing exact current, previous or physical results: %+v", got)
 			}
-			if tc.name == "target stale" && (got.Target == nil || got.Target.FrontSelection != frontSelectionDiffers) {
+			if tc.name == "target stale" && (got.Target == nil || got.Target.FrontSelection != frontSelectionDiffers ||
+				got.Target.DurableActivation != (edgegroupfront.DurableActivationObservation{})) {
 				t.Fatalf("stale Worker must not be reported as the actual committed process: %+v", got)
 			}
 		})

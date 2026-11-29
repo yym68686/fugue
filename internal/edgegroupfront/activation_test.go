@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -172,21 +174,62 @@ func TestReadActiveSlotRejectsAnotherGroupAndPreservesLastGoodActivation(t *test
 }
 
 func TestActivationHealthBindsFrontToExactWorkerAndBundle(t *testing.T) {
-	service := NewService(Config{}, nil)
-	service.lastActivation = &ActivationState{
-		Schema: ActivationStateSchemaV1, GroupID: testActivationGroup, Generation: 7, ActiveSlot: "b", PreviousSlot: "a",
-		BundleGeneration: "bundle-b", WorkerSourceCommit: testActivationCommit, WorkerImageDigest: testActivationDigest,
-		Authority: ActivationAuthority, Operation: ActivationOperationPromote, Reason: "promote tested group slot", UpdatedAt: time.Now().UTC(),
-	}
-	recorder := httptest.NewRecorder()
-	service.writeActivationHealth(recorder, "b", "127.0.0.1:28443")
-	var payload map[string]any
-	if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
+	path := filepath.Join(t.TempDir(), "activation.json")
+	now := time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
+	request := activationRequest(ActivationOperationInit, 0, "b", "b", "bundle-b", 0)
+	request.InitialGeneration = 7
+	initial, err := ApplyActivationCAS(path, request, now)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if payload["active_slot"] != "b" || payload["activation_generation"] != float64(7) || payload["bundle_generation"] != "bundle-b" ||
-		payload["worker_source_commit"] != testActivationCommit || payload["worker_image_digest"] != testActivationDigest || payload["route_authority"] != ActivationAuthority {
-		t.Fatalf("front health is not bound to activation state: %v", payload)
+	cfg := Config{EdgeGroupID: testActivationGroup, ActiveSlotFile: path, DefaultSlot: "a", RequireActivationState: true,
+		Slots: map[string]SlotTargets{"a": {}, "b": {HTTPSAddress: "127.0.0.1:28443"}}}
+	service := NewService(cfg, nil)
+	health := service.healthHandler(cfg)
+	observe := func(path string, expectNoStore bool) *DurableActivationObservation {
+		t.Helper()
+		recorder := httptest.NewRecorder()
+		health.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+		var payload struct {
+			ActivationHealth
+			Target  string                        `json:"https_target"`
+			Durable *DurableActivationObservation `json:"durable_activation"`
+		}
+		if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if recorder.Code != http.StatusOK || (recorder.Header().Get("Cache-Control") == "no-store") != expectNoStore ||
+			!payload.Matches(7, "b", "bundle-b", testActivationCommit, testActivationDigest) || payload.Target != "127.0.0.1:28443" {
+			t.Fatalf("front health is not bound to activation state: %v", payload)
+		}
+		return payload.Durable
+	}
+	if observed := observe("/healthz", false); observed != nil {
+		t.Fatalf("ordinary health got an unsolicited disk observation: %+v", observed)
+	}
+	if observed := observe("/healthz?"+DurableActivationQuery, true); observed == nil ||
+		*observed != (DurableActivationObservation{Status: DurableActivationMatched, Group: testActivationGroup, Digest: initial.StateDigest, UpdatedAt: now}) {
+		t.Fatalf("disk read did not match the CAS receipt: %+v", observed)
+	}
+	if _, err := ApplyActivationCAS(path, activationRequest(ActivationOperationPromote, 7, "b", "a", "bundle-a", 0), now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if observed := observeDurableActivation(path, &initial.Current); observed != (DurableActivationObservation{Status: DurableActivationDiffers}) {
+		t.Fatalf("rotation during observation supplied a matching receipt: %+v", observed)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if observed := observe("/healthz?"+DurableActivationQuery, true); observed == nil ||
+		*observed != (DurableActivationObservation{Status: DurableActivationUnavailable}) {
+		t.Fatalf("cached selection supplied a matching disk receipt: %+v", observed)
+	}
+	if err := os.WriteFile(path, []byte(strings.Repeat(" ", maxActivationStateBytes)+"a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if observed := observe("/healthz?"+DurableActivationQuery, true); observed == nil ||
+		*observed != (DurableActivationObservation{Status: DurableActivationUnavailable}) {
+		t.Fatalf("oversized activation supplied a matching disk receipt: %+v", observed)
 	}
 }
 

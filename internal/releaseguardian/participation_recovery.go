@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"fugue/internal/edgegroupfront"
 	"fugue/internal/model/edgecohort"
 	"fugue/internal/productioncontrol"
 	"fugue/internal/releaseguardian/participation"
@@ -156,13 +157,14 @@ func readGroupRecovery(ctx context.Context, store *AuthorityStore, member produc
 			if probe != nil {
 				var checks sync.WaitGroup
 				checks.Go(func() {
-					pair.report.FrontSelection = probe(ctx, pair.front, pair.worker, report.GroupHead.Current)
+					pair.report.FrontSelection, pair.report.DurableActivation = probe(ctx, pair.front, pair.worker, report.GroupHead.Current)
 				})
 				if target != nil {
 					checks.Go(func() {
-						target.report.FrontSelection = probe(ctx, target.front, target.worker, report.GroupHead.Current)
+						target.report.FrontSelection, target.report.DurableActivation = probe(ctx, target.front, target.worker, report.GroupHead.Current)
 						if target.report.FrontSelection == frontMatchesCommitted && !target.report.WorkerCommitted {
 							target.report.FrontSelection = frontSelectionDiffers
+							target.report.DurableActivation = edgegroupfront.DurableActivationObservation{}
 						}
 					})
 				}
