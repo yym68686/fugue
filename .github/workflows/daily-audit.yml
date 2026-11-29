@@ -41,6 +41,10 @@ on:
         description: 'Experiment with compiling the selected runtime closure before affected tests'
         type: boolean
         default: false
+      shadow_tests_first:
+        description: 'Experiment with running affected tests before building the selected runtime closure'
+        type: boolean
+        default: false
       shadow_verify_targets:
         description: 'Count artifact target agreement checks inside each incremental candidate budget'
         type: boolean
@@ -129,6 +133,7 @@ jobs:
         shell: bash
         env:
           SHADOW_BUILD_FIRST: ${{ inputs.shadow_build_first }}
+          SHADOW_TESTS_FIRST: ${{ inputs.shadow_tests_first }}
           SHADOW_VERIFY_TARGETS: ${{ inputs.shadow_verify_targets }}
         run: |
           set -euo pipefail
@@ -136,6 +141,9 @@ jobs:
           extra=()
           if [[ "$SHADOW_BUILD_FIRST" == "true" ]]; then
             extra+=(--build-first)
+          fi
+          if [[ "$SHADOW_TESTS_FIRST" == "true" ]]; then
+            extra+=(--tests-first)
           fi
           if [[ "$SHADOW_VERIFY_TARGETS" == "true" ]]; then
             extra+=(--verify-targets)
