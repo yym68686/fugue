@@ -2,19 +2,12 @@ package store
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/apprelease"
 )
-
-func marshalReleaseWorkload(workload *model.AppReleaseWorkload) ([]byte, error) {
-	if workload == nil {
-		return nil, nil
-	}
-	return json.Marshal(workload)
-}
 
 // BindAppReleaseWorkload compares the observed release under the same lock as
 // the write. General status/target writers cannot bind or erase this record.
@@ -83,7 +76,7 @@ func (s *Store) pgBindAppReleaseWorkload(ctx context.Context, expected model.App
 	if err != nil {
 		return model.AppRelease{}, mapDBErr(err)
 	}
-	current, err := s.pgGetAppReleaseForUpdateTx(ctx, tx, expected.ID)
+	current, err := apprelease.ReleaseForUpdate(ctx, tx, expected.ID)
 	if err != nil {
 		return model.AppRelease{}, mapDBErr(err)
 	}
@@ -99,12 +92,8 @@ func (s *Store) pgBindAppReleaseWorkload(ctx context.Context, expected model.App
 		return model.AppRelease{}, err
 	}
 	if current.RevisionWorkload == nil {
-		data, err := json.Marshal(bound.RevisionWorkload)
-		if err != nil {
+		if err = s.appReleases().WriteWorkloadBindingTx(ctx, tx, bound.ID, bound.RevisionWorkload, &bound.UpdatedAt); err != nil {
 			return model.AppRelease{}, err
-		}
-		if _, err = tx.ExecContext(ctx, `UPDATE fugue_app_releases SET revision_workload_json=$2,updated_at=$3 WHERE id=$1`, bound.ID, data, bound.UpdatedAt); err != nil {
-			return model.AppRelease{}, mapDBErr(err)
 		}
 	}
 	if err := tx.Commit(); err != nil {

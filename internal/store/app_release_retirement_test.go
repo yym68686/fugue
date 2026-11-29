@@ -12,6 +12,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/store/internal/apprelease"
 )
 
 func TestAppReleaseRetirementFence(t *testing.T) {
@@ -56,7 +57,7 @@ func testAppReleaseRetirementFence(t *testing.T, s *Store, app model.App) {
 	}
 	bad := stable
 	bad.Role, bad.Status = model.AppReleaseRoleRetired, model.AppReleaseStatusRetired
-	if _, err = s.pgUpdateAppRelease(bad); !errors.Is(err, ErrConflict) {
+	if _, err = s.appReleases().Update(bad); !errors.Is(err, ErrConflict) {
 		t.Fatalf("serving release retired: %v", err)
 	}
 	retire := previous
@@ -72,7 +73,7 @@ func testAppReleaseRetirementFence(t *testing.T, s *Store, app model.App) {
 	if _, err = s.UpdateAppRelease(previous); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale writer reactivated release: %v", err)
 	}
-	if appReleaseMatchesCurrentStable(retired, retired) {
+	if apprelease.MatchesCurrentStable(retired, retired) {
 		t.Fatal("automatic deploy sync can resurrect retired release")
 	}
 	for _, candidate := range []bool{false, true} {
@@ -102,7 +103,7 @@ func testAppReleaseRetirementFence(t *testing.T, s *Store, app model.App) {
 			defer wg.Done()
 			<-start
 			r.Role, r.Status = model.AppReleaseRoleRetired, model.AppReleaseStatusRetired
-			_, err := s.pgUpdateAppRelease(r)
+			_, err := s.appReleases().Update(r)
 			results <- err
 		}()
 		go func(id string) {

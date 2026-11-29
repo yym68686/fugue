@@ -1,0 +1,174 @@
+package apprelease
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+	"time"
+
+	"fugue/internal/model"
+	releasevalues "fugue/internal/releaseflow/contract"
+	storecontract "fugue/internal/store/contract"
+)
+
+// Promote reads current evidence and updates the previous release, candidate,
+// and routing weights under the same app lock used by other release writers.
+func (s Repository) Promote(ctx context.Context, req releasevalues.Promotion) (model.AppTrafficPolicy, error) {
+	if req.AppID == "" || req.TenantID == "" || req.ReleaseID == "" || req.At.IsZero() || req.Weight < 0 || req.Weight > 100 {
+		return model.AppTrafficPolicy{}, s.invalidInput
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	tx, err := s.beginWrite(ctx, req.AppID)
+	if err != nil {
+		return model.AppTrafficPolicy{}, err
+	}
+	defer tx.Rollback()
+	release, err := s.releaseForApp(ctx, tx, req.AppID, req.TenantID, req.ReleaseID)
+	if err != nil {
+		return model.AppTrafficPolicy{}, err
+	}
+	if releasevalues.IsRetired(release) || release.RetiredAt != nil {
+		return model.AppTrafficPolicy{}, storecontract.ErrConflict
+	}
+	policy, err := s.trafficForApp(ctx, tx, req.AppID, req.TenantID)
+	if err != nil {
+		return model.AppTrafficPolicy{}, err
+	}
+	// A stale Controller canary step must preserve the previously promoted
+	// release and its original rollback ancestry.
+	if policy.StableReleaseID == release.ID && release.Role == model.AppReleaseRoleStable &&
+		release.Status == model.AppReleaseStatusServing && policy.Mode == model.AppTrafficModeSingle &&
+		policy.StableWeight == 100 && policy.CandidateWeight == 0 && policy.CandidateReleaseID == "" {
+		return policy, nil
+	}
+	if req.Weight < 100 {
+		policy.Mode = model.AppTrafficModeCanary
+		policy.CandidateReleaseID = release.ID
+		policy.StableWeight, policy.CandidateWeight = 100-req.Weight, req.Weight
+	} else {
+		if err := s.promoteStableTx(ctx, tx, req, policy.StableReleaseID, release); err != nil {
+			return model.AppTrafficPolicy{}, err
+		}
+		policy.Mode = model.AppTrafficModeSingle
+		policy.StableReleaseID = release.ID
+		policy.CandidateReleaseID = ""
+		policy.StableWeight, policy.CandidateWeight = 100, 0
+	}
+	policy.UpdatedByType, policy.UpdatedByID = req.ActorType, req.ActorID
+	return s.commitTrafficChange(ctx, tx, policy)
+}
+
+func (s Repository) promoteStableTx(ctx context.Context, tx *sql.Tx, req releasevalues.Promotion, previousID string, release model.AppRelease) error {
+	release.Role = model.AppReleaseRoleStable
+	release.Status = model.AppReleaseStatusServing
+	release.StatusReason = ""
+	release.RollbackTargetID = previousID
+	release.ReleaseMessage = "promoted to stable"
+	release.PromotedAt = &req.At
+	if release.ReadyAt == nil {
+		release.ReadyAt = &req.At
+	}
+	if err := s.updateReleaseTransition(ctx, tx, release); err != nil {
+		return err
+	}
+	if previousID == "" || previousID == release.ID {
+		return nil
+	}
+	previous, err := s.releaseForApp(ctx, tx, req.AppID, req.TenantID, previousID)
+	if errors.Is(err, storecontract.ErrNotFound) {
+		// A disappeared historical target must not prevent a valid new stable.
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if releasevalues.IsRetired(previous) || previous.RetiredAt != nil {
+		return nil
+	}
+	previous.Role = model.AppReleaseRolePrevious
+	previous.Status = model.AppReleaseStatusDraining
+	previous.StatusReason = "superseded by release " + release.ID
+	previous.ReleaseMessage = "previous stable kept draining as rollback target"
+	previous.RetentionUntil = req.RetentionUntil
+	return s.updateReleaseTransition(ctx, tx, previous)
+}
+
+func (s Repository) RestoreTraffic(ctx context.Context, req releasevalues.TrafficRestoration) (model.AppTrafficPolicy, error) {
+	if req.AppID == "" || req.TenantID == "" || (req.MarkFailed && req.AbortedReleaseID == "") {
+		return model.AppTrafficPolicy{}, s.invalidInput
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	tx, err := s.beginWrite(ctx, req.AppID)
+	if err != nil {
+		return model.AppTrafficPolicy{}, err
+	}
+	defer tx.Rollback()
+	policy, err := s.trafficForApp(ctx, tx, req.AppID, req.TenantID)
+	if err != nil {
+		return model.AppTrafficPolicy{}, err
+	}
+	if req.AbortedReleaseID != "" {
+		if policy.CandidateReleaseID != "" && policy.CandidateReleaseID != req.AbortedReleaseID {
+			return model.AppTrafficPolicy{}, storecontract.ErrConflict
+		}
+		release, err := s.releaseForApp(ctx, tx, req.AppID, req.TenantID, req.AbortedReleaseID)
+		if err != nil {
+			return model.AppTrafficPolicy{}, err
+		}
+		if req.MarkFailed {
+			if release.ID == policy.StableReleaseID || releasevalues.IsRetired(release) || release.RetiredAt != nil {
+				return model.AppTrafficPolicy{}, storecontract.ErrConflict
+			}
+			release.Status = model.AppReleaseStatusFailed
+			release.StatusReason = strings.TrimSpace(req.Reason)
+			release.ReleaseMessage = "aborted: " + release.StatusReason
+			if err := s.updateReleaseTransition(ctx, tx, release); err != nil {
+				return model.AppTrafficPolicy{}, err
+			}
+		}
+	}
+	policy.Mode = model.AppTrafficModeSingle
+	policy.CandidateReleaseID = ""
+	policy.StableWeight, policy.CandidateWeight = 100, 0
+	policy.UpdatedByType, policy.UpdatedByID = req.ActorType, req.ActorID
+	return s.commitTrafficChange(ctx, tx, policy)
+}
+
+func (s Repository) releaseForApp(ctx context.Context, tx *sql.Tx, appID, tenantID, id string) (model.AppRelease, error) {
+	release, err := scanAppRelease(tx.QueryRowContext(ctx, `SELECT `+appReleaseSelectColumns+`
+FROM fugue_app_releases WHERE id=$1 AND tenant_id=$2 AND app_id=$3`, id, tenantID, appID))
+	return release, s.mapDBErr(err)
+}
+
+func (s Repository) trafficForApp(ctx context.Context, tx *sql.Tx, appID, tenantID string) (model.AppTrafficPolicy, error) {
+	policy, err := scanAppTrafficPolicy(tx.QueryRowContext(ctx, `SELECT `+appTrafficPolicySelectColumns+`
+FROM fugue_app_traffic_policies WHERE app_id=$1 AND tenant_id=$2`, appID, tenantID))
+	return policy, s.mapDBErr(err)
+}
+
+func (s Repository) updateReleaseTransition(ctx context.Context, tx *sql.Tx, release model.AppRelease) error {
+	release, err := s.NormalizeRelease(release)
+	if err != nil {
+		return err
+	}
+	_, err = s.UpdateTx(ctx, tx, release)
+	return err
+}
+
+func (s Repository) commitTrafficChange(ctx context.Context, tx *sql.Tx, policy model.AppTrafficPolicy) (model.AppTrafficPolicy, error) {
+	normalized, err := s.NormalizeTraffic(policy)
+	if err != nil {
+		return model.AppTrafficPolicy{}, err
+	}
+	updated, err := s.upsertTrafficPolicyTx(ctx, tx, normalized, true)
+	if err != nil {
+		return model.AppTrafficPolicy{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return model.AppTrafficPolicy{}, err
+	}
+	return updated, nil
+}

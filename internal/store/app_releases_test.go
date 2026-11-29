@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/apprelease"
 )
 
 func TestAppReleaseTrafficPolicyRoundTrip(t *testing.T) {
@@ -188,7 +189,7 @@ func TestCompletedDeploySyncsInactiveTrafficStableRelease(t *testing.T) {
 	if policy.StableReleaseID == "" || policy.StableReleaseID == oldStable.ID {
 		t.Fatalf("expected traffic policy to point at a new stable release, got %+v", policy)
 	}
-	if policy.UpdatedByType != model.ActorTypeSystem || policy.UpdatedByID != stableReleaseSyncActorID {
+	if policy.UpdatedByType != model.ActorTypeSystem || policy.UpdatedByID != apprelease.StableSyncActorID {
 		t.Fatalf("expected system sync actor, got %+v", policy)
 	}
 
@@ -212,7 +213,7 @@ func TestCompletedDeploySyncsInactiveTrafficStableRelease(t *testing.T) {
 	if syncedStable.Role != model.AppReleaseRoleStable || syncedStable.Status != model.AppReleaseStatusServing {
 		t.Fatalf("unexpected synced stable release: %+v", syncedStable)
 	}
-	if syncedStable.ResolvedImageRef != nextSpec.Image || syncedStable.UpstreamURL != currentAppServiceURL(updatedApp) {
+	if syncedStable.ResolvedImageRef != nextSpec.Image || syncedStable.UpstreamURL != apprelease.CurrentServiceURL(updatedApp) {
 		t.Fatalf("synced stable release does not match current app: %+v app=%+v", syncedStable, updatedApp)
 	}
 	if syncedStable.SpecSnapshot == nil || syncedStable.SpecSnapshot.Env["CORS_ALLOWED_ORIGINS"] != "https://example.test" {

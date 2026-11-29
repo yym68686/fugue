@@ -234,8 +234,8 @@ func TestAppReleaseGateFailsDefaultWhenCandidateHasNoObservedRequests(t *testing
 	}
 	var gateResponse appReleaseGateResponse
 	mustDecodeJSON(t, gateRecorder, &gateResponse)
-	if gateResponse.Policy.MinCandidateRequests != defaultAppReleaseGateMinRequests {
-		t.Fatalf("expected default min candidate requests %d, got %+v", defaultAppReleaseGateMinRequests, gateResponse.Policy)
+	if gateResponse.Policy.MinCandidateRequests != 1 {
+		t.Fatalf("expected the default minimum of one candidate request, got %+v", gateResponse.Policy)
 	}
 	if gateResponse.Gate.Status != model.AppReleaseGateStatusFail {
 		t.Fatalf("expected gate fail with zero observed requests, got %+v", gateResponse.Gate)
