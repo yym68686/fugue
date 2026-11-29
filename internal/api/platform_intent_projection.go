@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/api/internal/runtimepreview"
 	"fugue/internal/hosteddns"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
@@ -33,7 +34,7 @@ type platformIntentProjectionResponse struct {
 	// Internal output of the actual inventory/recovery selection, never an
 	// externally supplied preview field or a grant to publish.
 	hostedAddressHolds       []platformconfig.HostedAddressHold
-	RuntimeSummary           *platformRuntimePreviewSummary `json:"runtime_summary,omitempty"`
+	RuntimeSummary           *runtimepreview.Summary        `json:"runtime_summary,omitempty"`
 	PreviewMode              string                         `json:"preview_mode"`
 	DNSExclusions            []platformDNSExclusion         `json:"dns_exclusions"`
 	Intent                   platformconfig.PlatformIntent  `json:"intent"`

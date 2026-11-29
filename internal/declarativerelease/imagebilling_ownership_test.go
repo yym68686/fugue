@@ -21,7 +21,7 @@ func TestImageBillingReleaseSourceOwnership(t *testing.T) {
 		want []string
 	}{
 		{"internal/imagebilling/scheduler.go", []string{"api", "controller"}},
-		{"internal/imagebilling/contract/repository.go", []string{"api", "controller", "observation-worker", "ssh-control"}},
+		{"internal/imagebilling/contract/repository.go", []string{"api", "controller", "ssh-control"}},
 	}
 	for _, tc := range cases {
 		var got []string

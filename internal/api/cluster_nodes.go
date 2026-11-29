@@ -25,8 +25,8 @@ import (
 	"fugue/internal/httpx"
 	"fugue/internal/kubeauth"
 	"fugue/internal/model"
+	"fugue/internal/nodeplacement"
 	"fugue/internal/runtime"
-	"fugue/internal/store"
 
 	"golang.org/x/sync/errgroup"
 )
@@ -1555,7 +1555,7 @@ func needsLegacyBootstrapControlPlaneMachineBackfill(snapshot clusterNodeSnapsho
 	if !shouldSeedBootstrapControlPlaneMachine(snapshot) {
 		return false
 	}
-	return store.NeedsLegacyPlatformMachinePolicyBackfill(machine, snapshot.labels)
+	return nodeplacement.NeedsLegacyPlatformMachinePolicyBackfill(machine, snapshot.labels)
 }
 
 func needsLegacyBootstrapControlPlaneRoleBackfill(snapshot clusterNodeSnapshot, machine model.Machine) bool {

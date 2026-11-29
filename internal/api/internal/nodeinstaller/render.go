@@ -1,0 +1,48 @@
+// Package nodeinstaller renders the node join and updater scripts delivered by the API.
+package nodeinstaller
+
+import (
+	_ "embed"
+	"encoding/json"
+	"strconv"
+	"strings"
+
+	localpvhost "fugue/internal/localpvsafety/host"
+	"fugue/internal/nodehostpolicy"
+	"fugue/internal/noderesourcepolicy"
+)
+
+const Version = noderesourcepolicy.UpdaterVersion
+
+//go:embed updater.sh
+var updaterShell string
+
+//go:embed join.sh
+var joinShell string
+
+//go:embed node_dns_probe.py
+var nodeDNSProbePython string
+
+func RenderJoin(apiBase, discoveryEnvPython string) string {
+	script := strings.ReplaceAll(joinShell, "__FUGUE_JOIN_API_BASE__", strconv.Quote(apiBase))
+	script = strings.ReplaceAll(script, "__FUGUE_DISCOVERY_ENV_PYTHON__", discoveryEnvPython)
+	script = strings.ReplaceAll(script, "__FUGUE_POD_CAPACITY_UID_PYTHON__", PodCapacityUIDPython())
+	return strings.ReplaceAll(script, "__FUGUE_HOST_MEMORY_SAFETY_LIBRARY__", nodehostpolicy.MemorySafetyShell())
+}
+
+func Render(apiBase, discoveryEnvPython, resourcePolicyPython string) string {
+	dnsProbe, _ := json.Marshal(nodeDNSProbePython)
+	return strings.NewReplacer(
+		"__FUGUE_API_BASE__", apiBase,
+		"__FUGUE_DISCOVERY_ENV_PYTHON__", discoveryEnvPython,
+		"__FUGUE_NODE_UPDATER_SCRIPT_VERSION__", Version,
+		"__FUGUE_LOCALPV_EXPAND_PYTHON__", localPVExpandPython,
+		"__FUGUE_NODE_DNS_PROBE_PYTHON__", string(dnsProbe),
+		"__FUGUE_NODE_RESOURCE_POLICY_PYTHON__", resourcePolicyPython,
+		"__FUGUE_HOST_MEMORY_SAFETY_LIBRARY__", nodehostpolicy.MemorySafetyShell(),
+		"__FUGUE_POD_CAPACITY_LIBRARY__", podCapacityShellLibrary(),
+		"__FUGUE_HOST_JOURNALD_POLICY_LIBRARY__", nodehostpolicy.JournaldShell(),
+		"__FUGUE_LOCALPV_UNIT_LIBRARY__", localpvhost.BootUnitShellLibrary(),
+		"__FUGUE_K3S_UPGRADE_LIBRARY__", guardedK3SUpgradeShell,
+	).Replace(updaterShell)
+}

@@ -1,0 +1,72 @@
+"""Validate the Observation Worker's inputs before provisioning its database."""
+
+import json
+import subprocess
+import sys
+
+from scripts.verify_dns_configuration_revision import workflow_projection
+
+
+WORKFLOW = '.github/workflows/ci.yml'
+REGISTRY = 'deploy/releases/components.json'
+JOBS = (
+    'prepush', 'component-build', 'deploy_schema', 'observability_configuration',
+    'storage_policy', 'deploy_observation_worker',
+)
+FENCE_PATHS = (
+    '.github/actions/deploy-declarative-component',
+    'cmd/fugue-declarative-release', 'internal/declarativerelease', 'go.mod', 'go.sum',
+    'deploy/releases/observation-worker', 'deploy/releases/schema',
+    'deploy/environments/production/cnpg-controller/release.json',
+    'deploy/environments/production/observability/scrape-policy.json',
+    'deploy/environments/production/storage-policy/policy.json',
+    'internal/schemamigrate/platform_quality_evidence_retention.sql',
+    'internal/schemamigrate/platform_quality_evidence_retention_activate.sql',
+    'internal/schemamigrate/observation_sample_retention*.sql',
+    'scripts/rehearse_observation_writer_fence.sh',
+    'scripts/provision_observation_worker_database.py',
+    'scripts/test_provision_observation_worker_database.py',
+    'scripts/provision_quality_evidence_retention.py',
+    'scripts/test_provision_quality_evidence_retention.py',
+    'scripts/provision_observation_sample_retention.py',
+    'scripts/test_provision_observation_sample_retention.py',
+    'scripts/verify_observation_writer_handoff.py',
+    'scripts/verify_observation_release_revision.py',
+    'scripts/test_verify_observation_release_revision.py',
+    'scripts/verify_dns_configuration_revision.py',
+    'scripts/select_dns_configuration.py',
+)
+
+
+def registry_projection(raw):
+    registry = json.loads(raw)
+    components = registry.pop('components')
+    selected = [row for row in components if row['id'] == 'observation-worker']
+    if len(selected) != 1:
+        raise ValueError('observation-worker registration is missing or duplicated')
+    return registry, selected[0]
+
+
+def verify(before, after):
+    def git_file(revision, name):
+        return subprocess.check_output(['git', 'show', f'{revision}:{name}'], text=True)
+
+    if workflow_projection(git_file(before, WORKFLOW), JOBS) != workflow_projection(git_file(after, WORKFLOW), JOBS):
+        raise ValueError('Observation Worker workflow or a shared release job changed')
+    registration = registry_projection(git_file(before, REGISTRY))
+    if registration != registry_projection(git_file(after, REGISTRY)):
+        raise ValueError('Observation Worker registration or global registry metadata changed')
+    roots = registration[1]['sourceRoots']
+    if not isinstance(roots, list) or not roots or not all(isinstance(path, str) and path for path in roots):
+        raise ValueError('Observation Worker registration has no valid source roots')
+    paths = tuple(dict.fromkeys((*FENCE_PATHS, *roots)))
+    diff = subprocess.run(['git', 'diff', '--quiet', before, after, '--', *paths])
+    if diff.returncode:
+        raise ValueError('Observation Worker production inputs changed or cannot be verified')
+
+
+if __name__ == '__main__':
+    try:
+        verify(*sys.argv[1:])
+    except (KeyError, TypeError, ValueError, OSError, subprocess.CalledProcessError) as err:
+        raise SystemExit(str(err)) from err

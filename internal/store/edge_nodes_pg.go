@@ -123,24 +123,6 @@ func (s *Store) pgCreateEdgeNodeToken(node model.EdgeNode) (model.EdgeNode, stri
 	return redactEdgeNode(stored), secret, nil
 }
 
-func (s *Store) pgAuthenticateEdgeNode(secret string) (model.EdgeNode, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	node, err := scanEdgeNode(s.db.QueryRowContext(ctx, `
-SELECT id, edge_group_id, workload_mode, canary_state, canary_weight, public_probe_status, public_probe_last_error, public_probe_last_at,
-	region, country, public_hostname, public_ipv4, public_ipv6, mesh_ip,
-	status, healthy, draining, route_bundle_version, dns_bundle_version, caddy_route_count,
-	serving_generation, lkg_generation, caddy_applied_version, caddy_last_error, cache_status,
-	tls_status, tls_last_message, tls_ready_at, last_error, token_prefix, token_hash, last_seen_at, last_heartbeat_at, created_at, updated_at
-FROM fugue_edge_nodes
-WHERE token_hash = $1 AND token_hash <> ''
-`, model.HashSecret(secret)))
-	if err != nil {
-		return model.EdgeNode{}, mapDBErr(err)
-	}
-	return redactEdgeNode(node), nil
-}
-
 func (s *Store) pgRecordEdgeRouteSync(edgeID string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

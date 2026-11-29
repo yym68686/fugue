@@ -21,8 +21,8 @@ func TestBuildAdmissionReleaseSourceOwnership(t *testing.T) {
 		want []string
 	}{
 		{"internal/buildadmission/placement.go", []string{"controller"}},
-		{"internal/buildadmission/contract/checkpoints.go", []string{"api", "controller", "observation-worker", "ssh-control"}},
-		{"internal/store/builder_admission_checkpoint.go", []string{"api", "controller", "observation-worker", "ssh-control"}},
+		{"internal/buildadmission/contract/checkpoints.go", []string{"api", "controller", "ssh-control"}},
+		{"internal/store/builder_admission_checkpoint.go", []string{"api", "controller", "ssh-control"}},
 	}
 	for _, tc := range cases {
 		var got []string
