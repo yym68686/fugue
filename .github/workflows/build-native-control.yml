@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - '.github/workflows/build-native-control.yml'
+      - 'cmd/fugue-api/**'
       - 'cmd/fugue-production-control/**'
       - 'cmd/fugue-release-bootstrap/**'
       - 'cmd/fugue-release-guardian/**'
@@ -37,7 +38,7 @@ jobs:
         run: |
           set -euo pipefail
           stage="$(mktemp -d "${RUNNER_TEMP}/fugue-native-control.XXXXXX")"
-          tools=(fugue-production-control fugue-release-bootstrap fugue-release-guardian fugue-declarative-release fugue-edge-front)
+          tools=(fugue-production-control fugue-release-bootstrap fugue-release-guardian fugue-declarative-release fugue-edge-front fugue-api)
           for tool in "${tools[@]}"; do
             go build -mod=readonly -trimpath -ldflags='-s -w' -o "$stage/$tool" "./cmd/$tool"
           done

@@ -103,8 +103,8 @@ With `FUGUE_EDGE_CAPACITY_OBSERVER=external`, the background worker leaves capac
 interval claims to the external observer while continuing ordinary route recovery.
 The production CI workflow runs the observer on an external runner every five
 minutes. GitHub scheduling delays never relax freshness or stability requirements.
-`POST /v1/admin/edge-recovery/client-probes` requires a platform administrator with
-explicit `edge.quality.observe` scope. It resolves the current signed policy,
+In legacy external mode, `POST /v1/admin/edge-recovery/client-probes` requires a
+platform administrator with explicit `edge.quality.observe` scope. It resolves the current signed policy,
 claims one due interval atomically, checks physical code and fresh paired route
 proofs, then returns two short-lived signed permits, or 204 when nothing is due.
 The observer sends the bounded report to the corresponding `/report` endpoint.
@@ -128,8 +128,24 @@ digest. The full round stays in the existing production evidence store.
 `once` also claims an interval and can update recovery evidence. Use an
 isolated API and data store for migration replay. Production activation
 requires external-path validation, freezing the scheduled lane, and revoking its
-observation authority before starting the native observer. Confirm the prior
-identity cannot claim or submit a round after cutover.
+observation authority before starting the native observer. Use
+`FUGUE_EDGE_CAPACITY_OBSERVER=frozen` on every API replica to stop claim and report
+requests. Keep legacy scheduling stopped, revoke its provider credentials, and
+ensure in-flight requests have drained across all reachable API replicas.
+Ordinary route recovery continues, and the capacity worker leaves the verified
+checkpoint in place during the gap.
+
+Then configure `FUGUE_EDGE_CAPACITY_OBSERVER=external-native` and set
+`FUGUE_EDGE_CAPACITY_NATIVE_OBSERVER_KEY_ID` to the ID of the tenantless API key
+that holds only `edge.capacity.recovery.observe`. Set
+`FUGUE_EDGE_CAPACITY_NATIVE_OBSERVER_KEY_SHA256` to the lowercase SHA-256 of its
+raw bearer value, without a trailing newline. Keep the bearer and its enrollment
+configuration outside GitHub. Changing the bearer requires updating the pin even
+when the database key ID stays the same.
+The two external capacity endpoints accept only that API key in native mode.
+Confirm the old identity is denied on every serving API replica before enabling
+native scheduling. A transition or rollback of the serving API must preserve
+the frozen or native authority across all reachable replicas.
 
 Each declaration retains its latest eight full rounds separately from the compact
 recovery checkpoint, bounded to 1 MiB. Full reports are not copied into DNS bundles.

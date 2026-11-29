@@ -179,7 +179,7 @@ func inferAuthKind(doc *openapi3.T, operation *openapi3.Operation) (string, erro
 	for _, requirement := range security {
 		for scheme := range requirement {
 			switch scheme {
-			case "BearerAuth", "RuntimeBearerAuth", "NodeUpdaterBearerAuth", "PlatformComponentBearerAuth", "EdgeRouteIntentComponentBearerAuth", "ParticipationObserverBearerAuth":
+			case "BearerAuth", "RuntimeBearerAuth", "NodeUpdaterBearerAuth", "PlatformComponentBearerAuth", "EdgeRouteIntentComponentBearerAuth", "ParticipationObserverBearerAuth", "CapacityRecoveryObserverBearerAuth":
 			case "KubernetesServiceAccountBearerAuth", "EdgeToken", "DownloadToken":
 				// These purpose-specific tokens are validated by their handlers.
 			default:
@@ -197,6 +197,12 @@ func inferAuthKind(doc *openapi3.T, operation *openapi3.Operation) (string, erro
 				return "", errors.New("cannot combine bearer auth schemes on the same operation")
 			}
 			auth = "participation-observer"
+		}
+		if _, ok := requirement["CapacityRecoveryObserverBearerAuth"]; ok {
+			if auth != "none" {
+				return "", errors.New("cannot combine bearer auth schemes on the same operation")
+			}
+			auth = "capacity-recovery-observer"
 		}
 		if _, ok := requirement["PlatformComponentBearerAuth"]; ok {
 			if auth != "none" {
@@ -250,6 +256,8 @@ func renderRoutesFile(routes []routeDefinition) ([]byte, error) {
 			handlerExpr = "s.auth.RequireEdgeRouteIntentComponent(" + handlerExpr + ")"
 		case "participation-observer":
 			handlerExpr = "s.auth.RequireParticipationObserver(" + handlerExpr + ")"
+		case "capacity-recovery-observer":
+			handlerExpr = "s.auth.RequireCapacityRecoveryObserver(" + handlerExpr + ")"
 		}
 		fmt.Fprintf(&b, "\tmux.Handle(%q, %s)\n", route.Pattern, handlerExpr)
 	}

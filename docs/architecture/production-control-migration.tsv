@@ -603,7 +603,7 @@ workflow-job	.github/workflows/ci.yml#drain_observation_access	migrate	native po
 workflow-job	.github/workflows/ci.yml#drain_observer_artifact	migrate	build-only evidence with no production authority
 workflow-job	.github/workflows/ci.yml#dynamic_quality_plan	retire	remove Git-diff trigger after porting validation
 workflow-job	.github/workflows/ci.yml#dynamic_quality_reconfiguration	migrate	native administrative operation or build interface
-workflow-job	.github/workflows/ci.yml#edge_capacity_external_observation	migrate	fugue-production-control external observer; freeze lane and revoke its observation authority before starting native scheduling
+workflow-job	.github/workflows/ci.yml#edge_capacity_external_observation	migrate	fugue-production-control external observer; freeze lane and API capacity endpoints, revoke old identity, then enroll the native observer
 workflow-job	.github/workflows/ci.yml#edge_member_recovery	migrate	native node participation
 workflow-job	.github/workflows/ci.yml#edge_member_recovery_plan	retire	remove Git-diff trigger after porting validation
 workflow-job	.github/workflows/ci.yml#edge_offline_configuration	migrate	native administrative operation or build interface

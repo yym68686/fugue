@@ -1406,15 +1406,15 @@ paths:
       operationId: issueEdgeRecoveryClientProbePlan
       summary: Claim one due capacity recovery round for an external observer
       description: >-
-        Requires explicit edge.quality.observe authority and configured external
-        capacity observation. Uses only the active signed recovery policy, its
+        Requires the API key configured for native capacity observation, or explicit
+        edge.quality.observe authority in legacy mode. Uses only the active signed recovery policy, its
         exact held physical edge and a permitted healthy reference. Captures
         current code and route identities before issuing a single-use paired
         plan. One claim per configured probe interval; no request body or caller
         supplied target is accepted. Does not change serving authority.
       tags: [Edge]
       x-fugue-handler: handleIssueEdgeRecoveryClientProbePlan
-      security: [{BearerAuth: []}]
+      security: [{CapacityRecoveryObserverBearerAuth: []}]
       responses:
         '200':
           description: Signed paired measurement plan bound to the current policy and observer.
@@ -1438,7 +1438,7 @@ paths:
       operationId: reportEdgeRecoveryClientProbeRound
       summary: Verify and retain an external capacity recovery round
       description: >-
-        Requires the same explicit observer authority and exact unconsumed plan.
+        Requires the configured observer mode, the same observer authority and exact plan.
         Revalidates the active signed recovery policy, public Front attestations,
         identical payloads and physical code identity after measurement. Records
         at most one result for the claimed interval. Uses the measurement
@@ -1448,7 +1448,7 @@ paths:
         edge; this endpoint does not publish DNS or remove code release holds.
       tags: [Edge]
       x-fugue-handler: handleReportEdgeRecoveryClientProbeRound
-      security: [{BearerAuth: []}]
+      security: [{CapacityRecoveryObserverBearerAuth: []}]
       requestBody:
         required: true
         content:
@@ -16592,6 +16592,11 @@ components:
       scheme: bearer
       bearerFormat: fugue_pc_v1
       description: Short-lived node- and group-bound identity signed by the dedicated participation observer keyring.
+    CapacityRecoveryObserverBearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque
+      description: The native observer uses one pinned tenantless API key with only the edge.capacity.recovery.observe scope. Legacy external mode accepts existing platform administrator credentials with edge.quality.observe authority. Frozen mode denies both.
     EdgeToken:
       type: apiKey
       in: query

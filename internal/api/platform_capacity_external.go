@@ -11,6 +11,7 @@ import (
 	"sort"
 	"time"
 
+	"fugue/internal/auth"
 	"fugue/internal/clientmeasurement"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
@@ -18,8 +19,38 @@ import (
 	"fugue/internal/platformsafety"
 )
 
-func externalCapacityRecoveryEnabled() bool {
-	return os.Getenv("FUGUE_EDGE_CAPACITY_OBSERVER") == "external"
+const (
+	capacityObserverModeEnv      = "FUGUE_EDGE_CAPACITY_OBSERVER"
+	nativeCapacityObserverKeyEnv = "FUGUE_EDGE_CAPACITY_NATIVE_OBSERVER_KEY_ID"
+	nativeCapacityObserverSHAEnv = "FUGUE_EDGE_CAPACITY_NATIVE_OBSERVER_KEY_SHA256"
+	legacyCapacityObserver       = "external"
+	nativeCapacityObserver       = "external-native"
+)
+
+func useLocalCapacityRecoveryObserver() bool {
+	mode := os.Getenv(capacityObserverModeEnv)
+	return mode == "" || mode == "internal"
+}
+
+func capacityRecoveryObserverAuthorized(w http.ResponseWriter, r *http.Request, p model.Principal) bool {
+	_, scoped := p.Scopes[auth.CapacityRecoveryObserverScope]
+	switch os.Getenv(capacityObserverModeEnv) {
+	case legacyCapacityObserver:
+		if !scoped && p.IsPlatformAdmin() && p.HasExplicitScope("edge.quality.observe") {
+			return true
+		}
+	case nativeCapacityObserver:
+		keyID := os.Getenv(nativeCapacityObserverKeyEnv)
+		if scoped && keyID != "" && p.ActorID == keyID && p.ActorType == model.ActorTypeAPIKey && p.TenantID == "" && len(p.Scopes) == 1 &&
+			auth.MatchesAPIKeySHA256(r, os.Getenv(nativeCapacityObserverSHAEnv)) {
+			return true
+		}
+	default:
+		httpx.WriteError(w, http.StatusServiceUnavailable, "external capacity observation is not enabled")
+		return false
+	}
+	httpx.WriteError(w, http.StatusForbidden, "capacity recovery observer authority required")
+	return false
 }
 
 type externalCapacityRound struct {
@@ -35,9 +66,6 @@ type externalCapacityRound struct {
 // Resolve authority afresh on both sides of a round. A pending plan is an
 // observation capability, never a replacement for the current signed policy.
 func (s *Server) externalCapacityHolds(ctx context.Context) ([]platformproducer.OfflineEdge, error) {
-	if !externalCapacityRecoveryEnabled() {
-		return nil, errors.New("external capacity observation is not configured")
-	}
 	artifact, _, found, err := s.store.GetActivePlatformArtifact(model.PlatformArtifactKindPolicySnapshot, platformproducer.Scope, "shadow")
 	if err != nil || !found {
 		return nil, errors.New("active recovery policy unavailable")
@@ -215,8 +243,7 @@ func (s *Server) recordExternalCapacity(ctx context.Context, holds []platformpro
 
 func (s *Server) handleIssueEdgeRecoveryClientProbePlan(w http.ResponseWriter, r *http.Request) {
 	p := mustPrincipal(r)
-	if !p.IsPlatformAdmin() || !p.HasExplicitScope("edge.quality.observe") {
-		httpx.WriteError(w, http.StatusForbidden, "explicit edge.quality.observe authority required")
+	if !capacityRecoveryObserverAuthorized(w, r, p) {
 		return
 	}
 	if r.ContentLength > 0 {
@@ -279,8 +306,7 @@ func writeNoExternalCapacityPlan(w http.ResponseWriter, blocked string) {
 
 func (s *Server) handleReportEdgeRecoveryClientProbeRound(w http.ResponseWriter, r *http.Request) {
 	p := mustPrincipal(r)
-	if !p.IsPlatformAdmin() || !p.HasExplicitScope("edge.quality.observe") {
-		httpx.WriteError(w, http.StatusForbidden, "explicit edge.quality.observe authority required")
+	if !capacityRecoveryObserverAuthorized(w, r, p) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 128<<10)

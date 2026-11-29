@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
@@ -154,17 +155,83 @@ func TestCapacityExternalBlockedPreparationIsNotAnIdleInterval(t *testing.T) {
 }
 
 func TestCapacityExternalObserverOwnsOnlyCapacityIntervals(t *testing.T) {
-	t.Setenv("FUGUE_EDGE_CAPACITY_OBSERVER", "external")
 	s, policy, hold, _ := capacityRecoveryFixture(t)
 	s.offlineCapacityMeasure = func(context.Context, model.EdgeClientProbePlan) (model.EdgeClientProbeReport, error) {
 		t.Fatal("cluster-local probe reset external observation")
 		return model.EdgeClientProbeReport{}, nil
 	}
-	if err := s.reconcileOfflineEdgeRecovery(context.Background(), policy); err != nil {
+	for _, mode := range []string{legacyCapacityObserver, "frozen", nativeCapacityObserver} {
+		t.Setenv(capacityObserverModeEnv, mode)
+		if err := s.reconcileOfflineEdgeRecovery(t.Context(), policy); err != nil {
+			t.Fatal(err)
+		}
+		o, err := s.readOfflineRecovery(t.Context(), hold)
+		if err != nil || !o.LastAttempt.IsZero() {
+			t.Fatalf("cluster-local worker claimed interval in %q mode: %+v %v", mode, o, err)
+		}
+	}
+}
+
+func TestCapacityRecoveryObserverCutoverRestrictsBothEndpoints(t *testing.T) {
+	s, _, _, _ := capacityRecoveryFixture(t)
+	const adminSecret = "fixture-capacity-admin"
+	s.auth = auth.New(s.store, adminSecret)
+	key, token, err := s.store.CreateAPIKey("", "native capacity observer", []string{auth.CapacityRecoveryObserverScope})
+	if err != nil {
 		t.Fatal(err)
 	}
-	o, err := s.readOfflineRecovery(context.Background(), hold)
-	if err != nil || !o.LastAttempt.IsZero() {
-		t.Fatal("internal worker claimed external interval", o, err)
+	_, another, err := s.store.CreateAPIKey("", "another capacity observer", []string{auth.CapacityRecoveryObserverScope})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(nativeCapacityObserverSHAEnv, model.HashSecret(token))
+	h := s.Handler()
+	for _, tc := range []struct {
+		name, mode, keyID, credential string
+		status                        int
+	}{
+		{"legacy accepts old identity", legacyCapacityObserver, key.ID, adminSecret, http.StatusBadRequest},
+		{"legacy denies new identity", legacyCapacityObserver, key.ID, token, http.StatusForbidden},
+		{"freeze denies old identity", "frozen", key.ID, adminSecret, http.StatusServiceUnavailable},
+		{"freeze denies new identity", "frozen", key.ID, token, http.StatusServiceUnavailable},
+		{"native accepts enrolled key", nativeCapacityObserver, key.ID, token, http.StatusBadRequest},
+		{"native denies old identity", nativeCapacityObserver, key.ID, adminSecret, http.StatusForbidden},
+		{"native denies another scoped key", nativeCapacityObserver, key.ID, another, http.StatusForbidden},
+		{"native without enrollment is closed", nativeCapacityObserver, "", token, http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(capacityObserverModeEnv, tc.mode)
+			t.Setenv(nativeCapacityObserverKeyEnv, tc.keyID)
+			for _, path := range []string{"/v1/admin/edge-recovery/client-probes", "/v1/admin/edge-recovery/client-probes/report"} {
+				// An admitted identity reaches body validation, before touching any checkpoint.
+				r := httptest.NewRequest(http.MethodPost, path, strings.NewReader("[]"))
+				r.Header.Set("Authorization", "Bearer "+tc.credential)
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, r)
+				if w.Code != tc.status {
+					t.Fatalf("%s returned %d, want %d: %s", path, w.Code, tc.status, w.Body)
+				}
+			}
+		})
+	}
+	r := httptest.NewRequest(http.MethodGet, "/v1/api-keys", nil)
+	r.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("capacity observer accessed a non-observer API: %d", w.Code)
+	}
+	rotatedKey, rotatedToken, err := s.store.RotateAPIKey(key.ID, nil, nil)
+	if err != nil || rotatedKey.ID != key.ID || rotatedToken == token {
+		t.Fatalf("could not set up same-ID key rotation: %v", err)
+	}
+	t.Setenv(capacityObserverModeEnv, nativeCapacityObserver)
+	t.Setenv(nativeCapacityObserverKeyEnv, key.ID)
+	r = httptest.NewRequest(http.MethodPost, "/v1/admin/edge-recovery/client-probes", strings.NewReader("[]"))
+	r.Header.Set("Authorization", "Bearer "+rotatedToken)
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("unapproved replacement bearer inherited an enrolled database key ID: %d", w.Code)
 	}
 }

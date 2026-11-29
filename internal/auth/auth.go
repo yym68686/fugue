@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"net/http"
 	"strings"
@@ -19,6 +20,8 @@ type contextKey string
 const principalContextKey contextKey = "principal"
 
 const platformComponentIdentityContextKey contextKey = "platform-component-identity"
+
+const CapacityRecoveryObserverScope = "edge.capacity.recovery.observe"
 
 type requestTimingObserverKey struct{}
 
@@ -50,7 +53,7 @@ func New(store *store.Store, bootstrapAdminKey string) *Authenticator {
 func (a *Authenticator) Optional(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		principal, err := a.authenticateRequest(r)
-		if err == nil {
+		if err == nil && !isCapacityRecoveryCredential(principal) {
 			r = r.WithContext(context.WithValue(r.Context(), principalContextKey, principal))
 		}
 		next.ServeHTTP(w, r)
@@ -58,6 +61,21 @@ func (a *Authenticator) Optional(next http.Handler) http.Handler {
 }
 
 func (a *Authenticator) RequireAPI(next http.Handler) http.Handler {
+	return a.requireAPI(next, false)
+}
+
+// RequireCapacityRecoveryObserver admits the route-specific credential. The
+// handler still checks the active observer mode and the configured key ID.
+func (a *Authenticator) RequireCapacityRecoveryObserver(next http.Handler) http.Handler {
+	return a.requireAPI(next, true)
+}
+
+func isCapacityRecoveryCredential(principal model.Principal) bool {
+	_, found := principal.Scopes[CapacityRecoveryObserverScope]
+	return found
+}
+
+func (a *Authenticator) requireAPI(next http.Handler, capacityRecoveryRoute bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		principal, err := a.authenticateRequest(r)
 		if err != nil {
@@ -72,12 +90,26 @@ func (a *Authenticator) RequireAPI(next http.Handler) http.Handler {
 			http.Error(w, "node updater credentials cannot access this endpoint", http.StatusForbidden)
 			return
 		}
+		if !capacityRecoveryRoute && isCapacityRecoveryCredential(principal) {
+			http.Error(w, "capacity recovery credentials cannot access this endpoint", http.StatusForbidden)
+			return
+		}
 		if principal.ActorType == model.ActorTypeWorkload && !allowWorkloadAPIRequest(r) {
 			http.Error(w, "workload credentials cannot access this endpoint", http.StatusForbidden)
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalContextKey, principal)))
 	})
+}
+
+// MatchesAPIKeySHA256 pins the bearer independently of its database ID,
+// which is preserved when an API key is rotated.
+func MatchesAPIKeySHA256(r *http.Request, expected string) bool {
+	if len(expected) != 64 {
+		return false
+	}
+	secret, err := bearerTokenFromRequest(r)
+	return err == nil && subtle.ConstantTimeCompare([]byte(model.HashSecret(secret)), []byte(expected)) == 1
 }
 
 func (a *Authenticator) RequireRuntime(next http.Handler) http.Handler {

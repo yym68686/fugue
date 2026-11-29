@@ -111,9 +111,9 @@ func (s *Server) reconcileOfflineEdgeRecovery(ctx context.Context, policy platfo
 		if hold.Recovery == nil {
 			continue
 		}
-		// The external observer owns interval claims for capacity rounds. A
-		// cluster-local rejection must not reset its consecutive successes.
-		if hold.Recovery.Capacity != nil && externalCapacityRecoveryEnabled() {
+		// External and frozen modes do not give the cluster-local worker
+		// capacity authority. Ordinary route recovery continues independently.
+		if hold.Recovery.Capacity != nil && !useLocalCapacityRecoveryObserver() {
 			continue
 		}
 		authorized := false
