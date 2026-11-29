@@ -14,7 +14,7 @@ import (
 
 func TestOnlyBackupInventoryAssemblyAcquiresCheckpointWriter(t *testing.T) {
 	root := filepath.Join("..", "..")
-	adapter := filepath.Join(root, "internal", "api", "backup_inventory.go")
+	adapter := filepath.Join(root, "internal", "backupinventory", "service.go")
 	const method = "BackupInventoryCheckpointWriter"
 	for _, dir := range []string{"internal", "cmd"} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, entry fs.DirEntry, err error) error {

@@ -25,24 +25,38 @@ func TestGenericObservationWriterCannotModifyBackupInventory(t *testing.T) {
 func TestPostgresBackupInventoryFencePreservesCursor(t *testing.T) {
 	for _, profile := range []string{"legacy", "legacy-without-page-schema", "paged"} {
 		t.Run(profile, func(t *testing.T) {
-			s := newStoreTestDatabase(t, "")
+			fixture := filepath.Join(t.TempDir(), "inventory")
+			s := newStoreTestDatabase(t, fixture)
+			worker := newStoreTestDatabase(t, fixture)
 			ctx := t.Context()
 			s.storagePolicy.value.CheckpointPages = profile == "paged"
+			worker.storagePolicy.value.CheckpointPages = profile == "paged"
 			if profile == "legacy-without-page-schema" {
 				if _, err := s.db.ExecContext(ctx, `ALTER TABLE fugue_observation_checkpoint_heads RENAME TO fixture_checkpoint_heads`); err != nil {
 					t.Fatal(err)
 				}
 			}
 			checkpoint := s.BackupInventoryCheckpointWriter()
+			workerCheckpoint := worker.BackupInventoryWorkerCheckpoints()
 			namespace := sha256.Sum256([]byte("backup namespace"))
+			unexpectedPage := func(ObservationPages, []byte) (ObservationPages, error) {
+				t.Fatal("inactive writer entered paged callback")
+				return ObservationPages{}, nil
+			}
+			unexpectedLegacy := func([]byte) ([]byte, error) {
+				t.Fatal("inactive writer entered legacy callback")
+				return nil, nil
+			}
+			ok, err := workerCheckpoint.Update(ctx, namespace, unexpectedPage, unexpectedLegacy)
+			if ok || err != nil {
+				t.Fatalf("standby writer accepted=%t err=%v", ok, err)
+			}
 			verifyTransferBlocked := func() {
-				var held bool
-				err := s.db.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`, backupInventoryOwnerKey).Scan(&held)
-				if err != nil || held {
-					t.Fatalf("exclusive owner lock during page: held=%t err=%v", held, err)
+				if changed, err := worker.TransferBackupInventoryToWorker(ctx); err != nil || changed {
+					t.Fatalf("owner changed during page: changed=%t err=%v", changed, err)
 				}
 			}
-			ok, err := checkpoint.Update(ctx, namespace, func(ObservationPages, []byte) (ObservationPages, error) {
+			ok, err = checkpoint.Update(ctx, namespace, func(ObservationPages, []byte) (ObservationPages, error) {
 				verifyTransferBlocked()
 				return ObservationPages{Metadata: []byte("next")}, nil
 			}, func([]byte) ([]byte, error) {
@@ -52,38 +66,35 @@ func TestPostgresBackupInventoryFencePreservesCursor(t *testing.T) {
 			if !ok || err != nil {
 				t.Fatalf("initial API page: accepted=%t err=%v", ok, err)
 			}
-			func() {
-				tx, err := s.db.BeginTx(ctx, nil)
-				if err != nil {
-					t.Fatal(err)
+			for i := 0; i < 2; i++ {
+				if changed, err := worker.TransferBackupInventoryToWorker(ctx); err != nil || !changed {
+					t.Fatalf("owner transfer %d: changed=%t err=%v", i, changed, err)
 				}
-				defer tx.Rollback()
-				var held bool
-				if err := tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`, backupInventoryOwnerKey).Scan(&held); err != nil || !held {
-					t.Fatalf("owner fence did not release: held=%t err=%v", held, err)
-				}
-				if _, err := tx.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'worker')`, observationCheckpointKey(backupInventoryOwnerKey)); err != nil {
-					t.Fatal(err)
-				}
-				if err := tx.Commit(); err != nil {
-					t.Fatal(err)
-				}
-			}()
-			ok, err = checkpoint.Update(ctx, namespace, func(ObservationPages, []byte) (ObservationPages, error) {
-				t.Fatal("former writer entered paged callback")
-				return ObservationPages{}, nil
-			}, func([]byte) ([]byte, error) {
-				t.Fatal("former writer entered legacy callback")
-				return nil, nil
-			})
+			}
+			if owned, err := workerCheckpoint.OwnsExecution(ctx); err != nil || !owned {
+				t.Fatalf("worker owner: owned=%t err=%v", owned, err)
+			}
+			ok, err = checkpoint.Update(ctx, namespace, unexpectedPage, unexpectedLegacy)
 			if ok || err != nil {
 				t.Fatalf("former writer accepted=%t err=%v", ok, err)
+			}
+			checkCursor := func(raw []byte) []byte {
+				if string(raw) != "next" {
+					t.Fatalf("worker did not inherit the API cursor: %q", raw)
+				}
+				return []byte("worker next")
+			}
+			ok, err = workerCheckpoint.Update(ctx, namespace, func(pages ObservationPages, _ []byte) (ObservationPages, error) {
+				return ObservationPages{Metadata: checkCursor(pages.Metadata)}, nil
+			}, func(raw []byte) ([]byte, error) { return checkCursor(raw), nil })
+			if !ok || err != nil {
+				t.Fatalf("worker page: accepted=%t err=%v", ok, err)
 			}
 			pages, legacy, err := checkpoint.Read(ctx, namespace)
 			if profile == "paged" {
 				legacy = pages.Metadata
 			}
-			if err != nil || string(legacy) != "next" {
+			if err != nil || string(legacy) != "worker next" {
 				t.Fatalf("cursor after owner change: %q, err=%v", legacy, err)
 			}
 		})

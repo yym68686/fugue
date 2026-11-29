@@ -27,15 +27,19 @@ type Store interface {
 	GetAppDomain(string) (model.AppDomain, error)
 	GetEdgeTLSCertificate(string) (model.EdgeTLSCertificate, error)
 	GetAppMetadata(string) (model.App, error)
-	ImportAppDomainCertificate(model.EdgeTLSCertificate, string, string, []string) (model.EdgeTLSCertificate, error)
-	GetHostedZoneByName(string) (model.HostedZone, error)
-	UpsertDNSACMEChallenge(model.DNSACMEChallenge, ...model.Principal) (model.DNSACMEChallenge, error)
-	DeleteDNSACMEChallenge(string) (model.DNSACMEChallenge, error)
+	PublishIssuedAppDomainCertificate(context.Context, model.EdgeTLSCertificate, string, string, store.TLSIssuanceEffect) (model.EdgeTLSCertificate, error)
+	PresentIssuerDNSChallenge(context.Context, model.DNSACMEChallenge, store.TLSIssuanceEffect) (model.DNSACMEChallenge, error)
+	RemoveIssuerDNSChallenge(context.Context, model.DNSACMEChallenge, store.TLSIssuanceEffect) (model.DNSACMEChallenge, error)
 }
 
 type backend struct {
 	store  Store
 	writer store.TLSIssuanceWriter
+	owner  string
+}
+
+func (b backend) effect(p tlsissuance.Policy, d tlsissuance.DomainPolicy) store.TLSIssuanceEffect {
+	return store.TLSIssuanceEffect{Writer: b.writer, Attempt: b.owner, Policy: p, Domain: d}
 }
 
 func (b backend) ReadPolicy(ctx context.Context) (tlsissuance.Policy, error) {
@@ -80,13 +84,6 @@ func (b backend) PublishCertificate(ctx context.Context, p tlsissuance.Policy, d
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	current, err := b.ReadPolicy(ctx)
-	if err != nil {
-		return err
-	}
-	if !current.Enabled || current.Generation != p.Generation {
-		return tlsissuance.ErrLeaseLost
-	}
 	leaf, err := tlscertificate.ValidatePublic(d.Hostname, c.PEM, c.KeyPEM, time.Now(), nil)
 	if err != nil {
 		return err
@@ -95,8 +92,8 @@ func (b backend) PublishCertificate(ctx context.Context, p tlsissuance.Policy, d
 	if err != nil {
 		return err
 	}
-	_, err = b.store.ImportAppDomainCertificate(model.EdgeTLSCertificate{Hostname: d.Hostname, AppID: d.AppID, TenantID: d.TenantID,
-		CertificatePEM: c.PEM, PrivateKeyPEM: c.KeyPEM, CertificateSHA256: c.SHA256, NotAfter: &leaf.NotAfter, IssuerStorage: "fugue-central-acme", MetadataJSON: "{}"}, app.ProjectID, previous, []string{d.Hostname})
+	_, err = b.store.PublishIssuedAppDomainCertificate(ctx, model.EdgeTLSCertificate{Hostname: d.Hostname, AppID: d.AppID, TenantID: d.TenantID,
+		CertificatePEM: c.PEM, PrivateKeyPEM: c.KeyPEM, CertificateSHA256: c.SHA256, NotAfter: &leaf.NotAfter, IssuerStorage: "fugue-central-acme", MetadataJSON: "{}"}, app.ProjectID, previous, b.effect(p, d))
 	return err
 }
 
@@ -104,15 +101,12 @@ func (b backend) PresentDNS(ctx context.Context, p tlsissuance.Policy, d tlsissu
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	zone, err := b.store.GetHostedZoneByName(d.DNSZone)
-	if err != nil || zone.TenantID != d.TenantID || zone.Status != "active" || zone.DelegationStatus != "ready" {
-		return nil, errors.New("DNS challenge authority changed")
-	}
-	challenge, err := b.store.UpsertDNSACMEChallenge(model.DNSACMEChallenge{Zone: d.DNSZone, Name: "_acme-challenge." + d.Hostname, Value: value, TTL: 30, ExpiresAt: expires, Owner: p.IssuerID, CreatedBy: "tls-issuer"})
+	effect := b.effect(p, d)
+	challenge, err := b.store.PresentIssuerDNSChallenge(ctx, model.DNSACMEChallenge{Zone: d.DNSZone, Name: "_acme-challenge." + d.Hostname, Value: value, TTL: 30, ExpiresAt: expires, Owner: p.IssuerID, CreatedBy: "tls-issuer"}, effect)
 	if err != nil {
 		return nil, err
 	}
-	return func() { _, _ = b.store.DeleteDNSACMEChallenge(challenge.ID) }, nil
+	return func() { _, _ = b.store.RemoveIssuerDNSChallenge(context.WithoutCancel(ctx), challenge, effect) }, nil
 }
 
 func (b backend) VerifyChallenges(ctx context.Context, d tlsissuance.DomainPolicy, token, value string) error {
@@ -229,7 +223,8 @@ func verifyChallengeTarget(ctx context.Context, d tlsissuance.DomainPolicy, targ
 }
 
 func Run(ctx context.Context, db Store, writer store.TLSIssuanceWriter, logf func(string, ...any)) {
-	engine := &tlsissuance.Engine{Backend: backend{store: db, writer: writer}, Owner: model.NewID("issuer"), HTTPClient: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	owner := model.NewID("issuer")
+	engine := &tlsissuance.Engine{Backend: backend{store: db, writer: writer, owner: owner}, Owner: owner, HTTPClient: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	for {
 		probe, cancel := context.WithTimeout(ctx, 3*time.Second)
 		owner, err := db.ReadTLSIssuanceWriter(probe)

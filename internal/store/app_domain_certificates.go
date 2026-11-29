@@ -12,6 +12,17 @@ import (
 // ImportAppDomainCertificate rechecks domain ownership under the same write
 // boundary as the fingerprint CAS. It does not mutate DNS or readiness facts.
 func (s *Store) ImportAppDomainCertificate(cert model.EdgeTLSCertificate, projectID, expected string, names []string) (model.EdgeTLSCertificate, error) {
+	return s.importAppDomainCertificate(context.Background(), cert, projectID, expected, names, nil)
+}
+
+func (s *Store) PublishIssuedAppDomainCertificate(ctx context.Context, cert model.EdgeTLSCertificate, projectID, expected string, effect TLSIssuanceEffect) (model.EdgeTLSCertificate, error) {
+	if cert.Hostname != effect.Domain.Hostname || cert.AppID != effect.Domain.AppID || cert.TenantID != effect.Domain.TenantID {
+		return model.EdgeTLSCertificate{}, ErrInvalidInput
+	}
+	return s.importAppDomainCertificate(ctx, cert, projectID, expected, []string{cert.Hostname}, &effect)
+}
+
+func (s *Store) importAppDomainCertificate(parent context.Context, cert model.EdgeTLSCertificate, projectID, expected string, names []string, effect *TLSIssuanceEffect) (model.EdgeTLSCertificate, error) {
 	cert, err := normalizeEdgeTLSCertificateForStore(cert)
 	if err != nil {
 		return model.EdgeTLSCertificate{}, err
@@ -19,17 +30,16 @@ func (s *Store) ImportAppDomainCertificate(cert model.EdgeTLSCertificate, projec
 	if cert.CertificateSHA256 == "" || cert.NotAfter == nil || projectID == "" || len(names) == 0 || len(names) > 16 {
 		return model.EdgeTLSCertificate{}, ErrInvalidInput
 	}
-	return s.pgImportAppDomainCertificate(cert, projectID, expected, names)
-}
-
-func (s *Store) pgImportAppDomainCertificate(cert model.EdgeTLSCertificate, projectID, expected string, names []string) (model.EdgeTLSCertificate, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return model.EdgeTLSCertificate{}, err
 	}
 	defer tx.Rollback()
+	if err = effect.admit(ctx, tx); err != nil {
+		return model.EdgeTLSCertificate{}, err
+	}
 	var owner string
 	err = tx.QueryRowContext(ctx, `SELECT id FROM fugue_apps WHERE id=$1 AND tenant_id=$2 AND project_id=$3 FOR SHARE`, cert.AppID, cert.TenantID, projectID).Scan(&owner)
 	if err == sql.ErrNoRows {

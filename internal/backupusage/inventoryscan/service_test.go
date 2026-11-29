@@ -130,3 +130,37 @@ func TestInventoryFailsClosedOnInvalidPagination(t *testing.T) {
 		t.Fatal("pagination failure was not persisted")
 	}
 }
+
+func TestInventoryRetriesFailedNamespaceWithoutSkippingOthers(t *testing.T) {
+	store, namespace := fixtureStore()
+	listCalls := 0
+	service := New(store, func(model.BackupBackend) (ObjectReader, error) {
+		return ObjectReader{Namespace: namespace, ListPage: func(context.Context, string) (Page, error) {
+			listCalls++
+			return Page{}, nil
+		}}, nil
+	}, Config{}, 0)
+	groups, err := service.groups()
+	if err != nil {
+		t.Fatal(err)
+	}
+	failing := sha256.Sum256([]byte("database-error"))
+	backingOff := sha256.Sum256([]byte("backing-off"))
+	removed := sha256.Sum256([]byte("removed"))
+	groups["failing"] = &namespaceGroup{key: failing}
+	groups["backing-off"] = &namespaceGroup{key: backingOff}
+	deadline := time.Now().Add(time.Hour)
+	next := map[[sha256.Size]byte]time.Time{backingOff: deadline, removed: deadline}
+	if err := service.advanceDue(t.Context(), groups, next); err == nil || !strings.Contains(err.Error(), "unexpected checkpoint key") {
+		t.Fatalf("expected failed namespace, got %v", err)
+	}
+	if listCalls != 1 || store.updates != 1 || next[store.key].IsZero() {
+		t.Fatalf("healthy namespace did not advance: lists %d, updates %d, next %v", listCalls, store.updates, next[store.key])
+	}
+	if time.Until(next[failing]) <= 0 || next[backingOff] != deadline || !next[removed].IsZero() {
+		t.Fatalf("unexpected retry schedule: %v", next)
+	}
+	if err := service.advanceDue(t.Context(), groups, next); err != nil || listCalls != 1 {
+		t.Fatalf("namespace retried before its deadline: lists %d, error %v", listCalls, err)
+	}
+}

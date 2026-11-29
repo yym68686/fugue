@@ -184,25 +184,7 @@ func (s *Service) Run(ctx context.Context, onError func(error)) {
 		}
 		groups, err := s.groups()
 		if err == nil {
-			live := map[[sha256.Size]byte]bool{}
-			for _, g := range groups {
-				live[g.key] = true
-				if time.Now().Before(next[g.key]) {
-					continue
-				}
-				var due time.Time
-				due, err = s.advance(ctx, g)
-				if err != nil {
-					next[g.key] = time.Now().Add(s.cfg.RetryInterval)
-					break
-				}
-				next[g.key] = due
-			}
-			for key := range next {
-				if !live[key] {
-					delete(next, key)
-				}
-			}
+			err = s.advanceDue(ctx, groups, next)
 		}
 		if err != nil && ctx.Err() == nil && onError != nil {
 			onError(err)
@@ -214,6 +196,30 @@ func (s *Service) Run(ctx context.Context, onError func(error)) {
 		}
 	}
 }
+
+func (s *Service) advanceDue(ctx context.Context, groups map[string]*namespaceGroup, next map[[sha256.Size]byte]time.Time) error {
+	var failures error
+	live := make(map[[sha256.Size]byte]bool, len(groups))
+	for _, group := range groups {
+		live[group.key] = true
+		if ctx.Err() != nil || time.Now().Before(next[group.key]) {
+			continue
+		}
+		due, err := s.advance(ctx, group)
+		if err != nil {
+			due = time.Now().Add(s.cfg.RetryInterval)
+			failures = errors.Join(failures, err)
+		}
+		next[group.key] = due
+	}
+	for key := range next {
+		if !live[key] {
+			delete(next, key)
+		}
+	}
+	return failures
+}
+
 func (s *Service) Advance(ctx context.Context) error {
 	groups, err := s.groups()
 	if err != nil {
