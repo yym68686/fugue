@@ -45,24 +45,34 @@ type rehomePrepareConfig struct {
 }
 
 func runPrepareRehomeSuccessor(parent context.Context, args []string, output io.Writer) error {
-	restore := len(args) > 0 && args[0] == "draft-rehome-rollback"
-	if restore {
+	planOnly := args[0] == "plan-rehome-successor"
+	restore := args[0] == "draft-rehome-rollback"
+	switch {
+	case planOnly:
+		if len(args) != 3 {
+			return errors.New("usage: fugue-declarative-release plan-rehome-successor READER_CONFIG SOURCE_REVISION")
+		}
+	case restore:
 		if len(args) != 3 {
 			return errors.New("usage: fugue-declarative-release draft-rehome-rollback READER_CONFIG REQUEST_ID")
 		}
-	} else if len(args) != 6 && len(args) != 7 {
-		return errors.New("usage: fugue-declarative-release prepare-rehome-successor READER_CONFIG PLAN ARTIFACT_RECEIPT MANIFEST PLAN_DIR [REQUEST_ID]")
+	default:
+		if len(args) != 6 && len(args) != 7 {
+			return errors.New("usage: fugue-declarative-release prepare-rehome-successor READER_CONFIG PLAN ARTIFACT_RECEIPT MANIFEST PLAN_DIR [REQUEST_ID]")
+		}
 	}
-	if !filepath.IsAbs(args[1]) || (!restore && !filepath.IsAbs(args[5])) {
+	if !filepath.IsAbs(args[1]) || (!planOnly && !restore && !filepath.IsAbs(args[5])) {
 		return errors.New("successor reader configuration and output directory must be absolute paths")
 	}
 	raw, err := readRehomePrepareFile(args[1], 16<<10, true)
 	var cfg rehomePrepareConfig
 	if err != nil || decodeStrictJSON(raw, &cfg) != nil || len(cfg.Observer) != ed25519.PublicKeySize || cfg.ResourceID == "" ||
-		!filepath.IsAbs(cfg.JournalConfig) || !filepath.IsAbs(cfg.Kubeconfig) || cfg.KubeContext == "" || cfg.Registry == "" ||
-		(cfg.RegistryAuthFile != "" && !filepath.IsAbs(cfg.RegistryAuthFile)) ||
-		(cfg.RecoveryBundle != "" && !filepath.IsAbs(cfg.RecoveryBundle)) || cfg.Provider.Validate() != nil {
+		!filepath.IsAbs(cfg.JournalConfig) || !filepath.IsAbs(cfg.RecoveryBundle) || cfg.Registry == "" {
 		return errors.New("invalid independently enrolled successor reader configuration")
+	}
+	if !planOnly && (!filepath.IsAbs(cfg.Kubeconfig) || cfg.KubeContext == "" || cfg.Provider.Validate() != nil ||
+		(cfg.RegistryAuthFile != "" && !filepath.IsAbs(cfg.RegistryAuthFile))) {
+		return errors.New("invalid independently enrolled successor provider configuration")
 	}
 	backup, err := readRehomePrepareFile(cfg.RecoveryBundle, releaseguardian.MaxRegistryRehomeRecoveryBytes, true)
 	if err != nil {
@@ -96,6 +106,13 @@ func runPrepareRehomeSuccessor(parent context.Context, args []string, output io.
 	baseline, err := releaseguardian.LoadRegistryRehomeReleaseHead(ctx, journal, scope, cfg.Observer, backup, cfg.RecoveryBundlePin, witnesses)
 	if err != nil {
 		return err
+	}
+	if planOnly {
+		plan, err := baseline.PlanSuccessor(ctx, journal, args[2], cfg.Registry)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(output).Encode(plan)
 	}
 	if err := baseline.CheckPreparationHead(ctx, journal); err != nil {
 		return err

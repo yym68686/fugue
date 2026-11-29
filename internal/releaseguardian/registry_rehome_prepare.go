@@ -5,11 +5,68 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"time"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/productioncontrol"
+	"github.com/google/go-containerregistry/pkg/name"
 )
+
+// PlanSuccessor derives a candidate plan from the authenticated release head.
+// Preparation and approval still require independent artifact and provider evidence.
+func (v VerifiedRegistryRehomeBaseline) PlanSuccessor(ctx context.Context, journal *productioncontrol.Journal, revision, host string) (declarativerelease.Plan, error) {
+	if err := v.CheckPreparationHead(ctx, journal); err != nil {
+		return declarativerelease.Plan{}, err
+	}
+	release, current, _, index, _ := v.currentRelease()
+	anchor := v.RollbackAnchor()
+	if !shaPattern.MatchString(revision) || revision == current.ConfigSHA || revision == current.OCIRevision ||
+		!digestPattern.MatchString(anchor.AppliedProof) || anchor.Version.Generation >= int64(math.MaxInt)-2 {
+		return declarativerelease.Plan{}, errors.New("candidate plan requires a distinct source revision and a settled verified predecessor")
+	}
+	image, err := name.NewDigest(current.ImageRef, name.StrictValidation)
+	if err != nil || image.Name() != current.ImageRef || image.DigestStr() != index || image.Context().RegistryStr() != host {
+		return declarativerelease.Plan{}, errors.New("candidate repository differs from the verified current image")
+	}
+	if _, err := NewIndependentRegistry(host, nil, nil); err != nil {
+		return declarativerelease.Plan{}, err
+	}
+	if err := checkRegistryRehomeSuccessorRelease(v.Baseline, release, release); err != nil {
+		return declarativerelease.Plan{}, err
+	}
+	binding, err := declarativerelease.CanonicalJSON(struct {
+		Scope    productioncontrol.Scope      `json:"scope"`
+		Previous RegistryRehomeRollbackAnchor `json:"previous"`
+		Revision string                       `json:"revision"`
+	}{v.Baseline.Scope, anchor, revision})
+	if err != nil {
+		return declarativerelease.Plan{}, err
+	}
+	release.Artifact.Repository = image.Context().Name()
+	release.ExpectedPreviousPresent = true
+	release.ExpectedPreviousConfigSHA, release.ExpectedPreviousManifestSHA = current.ConfigSHA, current.ManifestSHA
+	release.ExpectedPreviousOCIRevision, release.ExpectedPreviousImageDigest = current.OCIRevision, index
+	release.IntentDigest = digest(append([]byte("fugue.registry-rehome.successor-plan.v1\x00"), binding...))
+	release.IntentGeneration = int(anchor.Version.Generation + 1)
+	release.ChangedPaths, release.IntentPath = nil, ""
+	release.ManifestPath, release.ManifestVariables = "", nil
+	plan := declarativerelease.Plan{APIVersion: declarativerelease.IntentAPIVersion, Kind: "ProductionReleasePlan",
+		BaseSHA: current.ConfigSHA, HeadSHA: revision, Releases: []declarativerelease.PlanRelease{release}}
+	raw, err := declarativerelease.CanonicalJSON(plan)
+	if err != nil {
+		return declarativerelease.Plan{}, err
+	}
+	plan.PlanDigest = digest(raw)
+	if err := plan.ValidateBound(); err != nil {
+		return declarativerelease.Plan{}, err
+	}
+	if err := v.CheckPreparationHead(ctx, journal); err != nil {
+		return declarativerelease.Plan{}, err
+	}
+	return plan, nil
+}
 
 // RegistryRehomeSuccessorReads exposes only the provider reads used to
 // prepare a successor. It cannot reserve an intent, dry-run or apply.

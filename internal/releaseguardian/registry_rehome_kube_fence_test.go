@@ -1065,9 +1065,32 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 			if err := loaded.CheckPreparationHead(ctx, readerLedger); err != nil {
 				t.Fatal(err)
 			}
+			plan, err := loaded.PlanSuccessor(ctx, readerLedger, nextImage.OCIRevision, registry.host)
+			if err != nil {
+				t.Fatal(err)
+			}
+			repeated, err := loaded.PlanSuccessor(ctx, readerLedger, nextImage.OCIRevision, registry.host)
+			if err != nil || plan.PlanDigest != repeated.PlanDigest || plan.HeadSHA != nextImage.OCIRevision ||
+				plan.BaseSHA != proposed.Current.Target.ConfigSHA || plan.Releases[0].Artifact.Repository != nextImage.Repository ||
+				int64(plan.Releases[0].IntentGeneration) != proposed.Version().Generation+1 {
+				t.Fatalf("could not reproduce plan from settled head: %+v %v", repeated, err)
+			}
+			for _, invalid := range []struct{ revision, host string }{
+				{proposed.Current.Target.OCIRevision, registry.host},
+				{nextImage.OCIRevision, "ghcr.io"},
+			} {
+				if _, err := loaded.PlanSuccessor(ctx, readerLedger, invalid.revision, invalid.host); err == nil {
+					t.Fatal("accepted a candidate from the active revision or another registry")
+				}
+			}
+			receipt, err := registry.VerifyCandidateArtifact(ctx, plan, proposed.Key.Component, nextImage.TopDigest,
+				nextImage.PlatformManifestDigest, nextImage.ConfigDigest)
+			if err != nil {
+				t.Fatal(err)
+			}
 			cas := fixture.Prepared.Prewrite
 			reads := &fixtureRehomeSuccessorReads{client: admin, cas: cas}
-			prepared, err := loaded.PrepareSuccessor(ctx, reads, registry, fixture.Plan, fixture.Artifact, fixture.Forward)
+			prepared, err := loaded.PrepareSuccessor(ctx, reads, registry, plan, receipt, fixture.Forward)
 			if err != nil || prepared.Prepared.LKG != proposed.Current.Target || prepared.Prepared.LKG == proposed.Rollback.Target ||
 				!bytes.Equal(prepared.LKG, loaded.CurrentManifest) || reads.reads != 2 ||
 				loaded.RollbackAnchor().AppliedProof != got.Digest || loaded.RollbackAnchor().Version != proposed.Version() {
@@ -1184,6 +1207,9 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 				t.Fatal(err)
 			}
 			checkRollback(proposed.Version())
+			if _, err := pending.PlanSuccessor(ctx, readerLedger, nextImage.OCIRevision, registry.host); err == nil {
+				t.Fatal("planned a release with a pending claim")
+			}
 			if _, err := pending.DraftSuccessor(ctx, readerLedger, "fixture-next", prepared.Files); err == nil {
 				t.Fatal("drafted another release with a pending claim")
 			}

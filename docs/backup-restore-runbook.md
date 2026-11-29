@@ -373,10 +373,15 @@ Prepare and approve any new release against that advanced generation. The
 v4 journal fingerprint includes these receipts; verify a v1–v3 backup before
 running a schema migration on the restored database.
 
-After an applied settlement, prepare the first successor without using the
-historic Monitor pointer or a Git checkout:
+After an applied settlement, derive the successor plan using the enrolled
+journal, the pinned recovery bundle and the audited candidate source revision.
+The planning command needs no Kubernetes or registry credentials. Review the
+plan before reading the candidate from the independent registry and preparing
+the execution bundle.
 
 ```bash
+fugue-declarative-release plan-rehome-successor "$SUCCESSOR_READER_CONFIG" "$SOURCE_REVISION" > "$REVIEWED_PLAN"
+fugue-declarative-release receipt-independent "$REVIEWED_PLAN" "$COMPONENT" "$INDEPENDENT_REGISTRY" "$TOP_DIGEST" "$PLATFORM_MANIFEST_DIGEST" "$CONFIG_DIGEST" "$READ_ONLY_REGISTRY_AUTH_FILE" > "$CANDIDATE_RECEIPT"
 fugue-declarative-release prepare-rehome-successor "$SUCCESSOR_READER_CONFIG" "$REVIEWED_PLAN" "$CANDIDATE_RECEIPT" "$FORWARD_MANIFEST" "$NEW_PRIVATE_EXECUTION_DIRECTORY"
 ```
 

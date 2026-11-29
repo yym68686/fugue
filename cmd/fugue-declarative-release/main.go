@@ -47,7 +47,7 @@ func run(args []string, output io.Writer) error {
 }
 
 func runContext(ctx context.Context, args []string, output io.Writer) error {
-	const usage = "usage: fugue-declarative-release <plan|emit-github-output|emit-delivery|build|receipt|receipt-independent|prepare|prepare-rehome-successor|draft-rehome-rollback|rehome-successor-boundary|dispatch-rehome-successor|execute|guardian-preview|guardian-native-shadow|guardian-native-draft|guardian-native-boundary|guardian-submit|render-native-cutover-policy|repair-monitor|restore-monitor|reconcile|install-monitor-record|adopt-committed-monitor> ..."
+	const usage = "usage: fugue-declarative-release <plan|emit-github-output|emit-delivery|build|receipt|receipt-independent|prepare|plan-rehome-successor|prepare-rehome-successor|draft-rehome-rollback|rehome-successor-boundary|dispatch-rehome-successor|execute|guardian-preview|guardian-native-shadow|guardian-native-draft|guardian-native-boundary|guardian-submit|render-native-cutover-policy|repair-monitor|restore-monitor|reconcile|install-monitor-record|adopt-committed-monitor> ..."
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
@@ -74,7 +74,7 @@ func runContext(ctx context.Context, args []string, output io.Writer) error {
 		return runIndependentReceipt(ctx, args, output)
 	case "prepare":
 		return runPrepare(args, output)
-	case "prepare-rehome-successor", "draft-rehome-rollback":
+	case "plan-rehome-successor", "prepare-rehome-successor", "draft-rehome-rollback":
 		return runPrepareRehomeSuccessor(ctx, args, output)
 	case "rehome-successor-boundary", "dispatch-rehome-successor":
 		return runRegistryRehomeSuccessor(ctx, args, output, args[0] == "dispatch-rehome-successor")
