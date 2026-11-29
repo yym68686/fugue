@@ -60,6 +60,8 @@ const usage = `usage: fugue-production-control inspect SUBMISSION
        fugue-production-control settle-registry-rehome-applied JOURNAL_CONFIG KUBECONFIG CONTEXT BUNDLE PIN INTENT_DIGEST ENROLLMENT_CONFIG REGISTRY_ENDPOINT_CONFIG ROUTE_CONFIG RETAINED_REPORT ACTOR SIGNED_CLOSURE
        fugue-production-control observe-storage-audit-owner CONFIG
        fugue-production-control observe-sample-retention CONFIG
+       fugue-production-control observe-tls-issuer-owner CONFIG
+       fugue-production-control shadow-tls-issuer-owner CONFIG LEGACY_OBSERVATION
        fugue-production-control sample-retention-baseline-checkpoint CONFIG
        fugue-production-control sample-retention-baseline-import CONFIG WITNESS_DIGEST
        fugue-production-control shadow-storage-audit CONFIG KUBECONFIG CONTEXT SPEC CANDIDATE
@@ -215,6 +217,12 @@ func run(ctx context.Context, args []string, out io.Writer, now func() time.Time
 			return errors.New(usage)
 		}
 		return observeSampleRetention(ctx, args[1], out)
+	case "observe-tls-issuer-owner", "shadow-tls-issuer-owner":
+		shadow := args[0] == "shadow-tls-issuer-owner"
+		if (!shadow && len(args) != 2) || (shadow && len(args) != 3) {
+			return errors.New(usage)
+		}
+		return observeTLSIssuer(ctx, args[1:], out)
 	case "sample-retention-baseline-checkpoint", "sample-retention-baseline-import":
 		persist := args[0] == "sample-retention-baseline-import"
 		if (!persist && len(args) != 2) || (persist && len(args) != 3) {

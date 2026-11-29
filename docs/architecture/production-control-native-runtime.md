@@ -816,6 +816,34 @@ retention or ingestion transaction held the lock. A read-only query after
 the attempt reported `owner=api`, no fence and zero worker passes on all
 three targets.
 
+## TLS issuer ownership shadow
+
+`fugue-production-control observe-tls-issuer-owner CONFIG` reads the
+persisted owner, policy generation and transfer checkpoint from the
+PostgreSQL primary. The report distinguishes API ownership with leases
+present, API ownership with those leases drained at the time of observation,
+and worker ownership with the legacy metadata trigger enforced. The lease
+snapshot uses the same one-minute grace as activation. It cannot replace
+the writer lock and the lease check inside the transfer transaction.
+
+The database administrator installs
+`internal/schemamigrate/tls_issuer_observation.sql` after the TLS issuer
+schema is present. The observer configuration uses the same private
+`databaseUrl` and `provider` fields as the sample retention observer.
+Use a dedicated login and grant `USAGE` on `fugue_tls_issuer`,
+`SELECT` on `fugue_tls_issuer.writer_observation_v1`, and
+`EXECUTE` on `pg_catalog.pg_control_system()`. The observer rejects direct
+access to TLS tables, membership in other roles, and execution rights on
+TLS issuer functions.
+
+`fugue-production-control shadow-tls-issuer-owner CONFIG LEGACY_OBSERVATION`
+compares the live read against a contemporaneous legacy observation of
+the same database. Extract `owner`, `policyGeneration`, `transferUnix` and
+`fenced` from the legacy owner report. Preserve JSON `null` for an absent
+transfer timestamp. The comparison covers database ownership only.
+Worker pass metrics, compatibility of the actual rollback images, and
+revocation of the legacy operator still require separate evidence.
+
 ## Single-Deployment release draft
 
 Before cutover, `guardian-native-shadow KUBECONFIG CONTEXT PLAN_DIR CLUSTER_ID REQUEST_ID`

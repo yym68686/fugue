@@ -30,14 +30,19 @@ func openSampleRetentionObserver(path string) (productioncontrol.SampleRetention
 		return settings.Provider, nil, err
 	}
 	defer clear(raw)
-	if decodeSampleRetentionConfig(raw, &settings) != nil || settings.Database == "" {
+	if decodePostgresObservationConfig(raw, &settings) != nil || settings.Database == "" {
 		return settings.Provider, nil, errors.New("invalid private sample retention observer configuration")
 	}
-	cfg, err := pgx.ParseConfig(settings.Database)
+	db, err := openReadOnlyPostgresObserver(settings.Database, settings.Provider.Database, settings.Provider.Role)
+	return settings.Provider, db, err
+}
+
+func openReadOnlyPostgresObserver(address, database, role string) (*sql.DB, error) {
+	cfg, err := pgx.ParseConfig(address)
 	if err != nil || cfg.Host == "" || cfg.TLSConfig == nil || cfg.TLSConfig.InsecureSkipVerify ||
 		cfg.TLSConfig.ServerName != cfg.Host || len(cfg.Fallbacks) != 0 ||
-		cfg.Database != settings.Provider.Database || cfg.User != settings.Provider.Role {
-		return settings.Provider, nil, errors.New("sample retention observer requires the exact database and role on one hostname-verified PostgreSQL endpoint")
+		cfg.Database != database || cfg.User != role {
+		return nil, errors.New("observer requires the exact database and role on one hostname-verified PostgreSQL endpoint")
 	}
 	cfg.ConnectTimeout = 5 * time.Second
 	if cfg.RuntimeParams == nil {
@@ -46,7 +51,7 @@ func openSampleRetentionObserver(path string) (productioncontrol.SampleRetention
 	cfg.RuntimeParams["default_transaction_read_only"] = "on"
 	db := stdlib.OpenDB(*cfg)
 	db.SetMaxOpenConns(1)
-	return settings.Provider, db, nil
+	return db, nil
 }
 
 func observeSampleRetention(ctx context.Context, path string, out io.Writer) error {
@@ -62,11 +67,11 @@ func observeSampleRetention(ctx context.Context, path string, out io.Writer) err
 	return json.NewEncoder(out).Encode(observation)
 }
 
-func decodeSampleRetentionConfig(raw []byte, v any) error {
+func decodePostgresObservationConfig(raw []byte, v any) error {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
 	if d.Decode(v) != nil || d.Decode(new(any)) != io.EOF {
-		return errors.New("invalid sample retention configuration")
+		return errors.New("invalid database observation configuration")
 	}
 	return nil
 }
@@ -109,7 +114,7 @@ func runSampleRetentionBaseline(ctx context.Context, path, evidence string, out 
 	if err != nil {
 		return err
 	}
-	if decodeSampleRetentionConfig(raw, &settings) != nil || !filepath.IsAbs(settings.ObserverFile) ||
+	if decodePostgresObservationConfig(raw, &settings) != nil || !filepath.IsAbs(settings.ObserverFile) ||
 		!filepath.IsAbs(settings.JournalFile) || !sampleRetentionWitnessDigest.MatchString(settings.LegacyRevocationEvidence) ||
 		(evidence != "" && (!sampleRetentionWitnessDigest.MatchString(evidence) || !filepath.IsAbs(settings.WitnessDirectory))) {
 		return errors.New("sample retention baseline requires a dedicated observer and reviewed legacy revocation evidence")
@@ -147,7 +152,7 @@ func runSampleRetentionBaseline(ctx context.Context, path, evidence string, out 
 				return err
 			}
 			var w productioncontrol.ExecutionWitness
-			if err := decodeSampleRetentionConfig(raw, &w); err != nil {
+			if err := decodePostgresObservationConfig(raw, &w); err != nil {
 				return err
 			}
 			baseline := productioncontrol.Baseline{Scope: scope,

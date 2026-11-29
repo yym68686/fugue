@@ -21,6 +21,37 @@ permissions:
   contents: read
 
 jobs:
+  observer-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fugue-ci-fixture
+          POSTGRES_DB: fugue_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 8
+    steps:
+      - name: Check out source without retaining credentials
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+      - name: Verify the PostgreSQL shadow observers
+        env:
+          FUGUE_STORE_TEST_POSTGRES: postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test?sslmode=disable
+        run: |
+          go test -mod=readonly -count=1 -run 'TestPostgres(TLSIssuerObserver|SampleRetentionObserver)|TestCompareTLSIssuerLegacyOwner' \
+            ./internal/productioncontrol ./cmd/fugue-production-control
   candidate-binaries:
     runs-on: ubuntu-latest
     timeout-minutes: 20

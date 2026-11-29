@@ -43,10 +43,14 @@ type SampleRetentionObservation struct {
 }
 
 func (p SampleRetentionProvider) valid() bool {
-	id, err := strconv.ParseUint(p.SystemID, 10, 64)
-	return err == nil && id != 0 && strconv.FormatUint(id, 10) == p.SystemID &&
-		tokenPattern.MatchString(p.Database) && len(p.Database) <= 63 &&
-		tokenPattern.MatchString(p.Role) && len(p.Role) <= 63
+	return validPostgresObservationIdentity(p.SystemID, p.Database, p.Role)
+}
+
+func validPostgresObservationIdentity(systemID, database, role string) bool {
+	id, err := strconv.ParseUint(systemID, 10, 64)
+	return err == nil && id != 0 && strconv.FormatUint(id, 10) == systemID &&
+		tokenPattern.MatchString(database) && len(database) <= 63 &&
+		tokenPattern.MatchString(role) && len(role) <= 63
 }
 
 const sampleRetentionObserverIdentity = `

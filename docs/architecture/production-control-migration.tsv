@@ -554,6 +554,7 @@ script	scripts/verify_ssh_front_transport.py	migrate	unprivileged build check or
 workflow-job	.github/workflows/build-cli.yml#package	migrate	unprivileged source checks or build
 workflow-job	.github/workflows/build-native-control.yml#candidate-binaries	migrate	unprivileged candidate binaries only; no production enrollment or approval
 workflow-job	.github/workflows/build-native-control.yml#candidate-images	migrate	unprivileged OCI archive export without registry or production access
+workflow-job	.github/workflows/build-native-control.yml#observer-tests	migrate	unprivileged observer tests on disposable PostgreSQL
 workflow-job	.github/workflows/ci.yml#agent_edge_activation	migrate	native platform policy and reconciliation
 workflow-job	.github/workflows/ci.yml#agent_edge_shadow_policy	migrate	native platform policy and reconciliation
 workflow-job	.github/workflows/ci.yml#agent_edge_trust	migrate	native platform policy and reconciliation
