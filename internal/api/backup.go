@@ -18,12 +18,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"fugue/internal/backupschedule"
 	"fugue/internal/backupusage"
+	"fugue/internal/backupworker"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
 	"fugue/internal/observability"
@@ -38,10 +37,9 @@ const (
 	// The lease is deliberately short so a replacement API worker can reclaim
 	// a run after a rollout. Longhorn CRs are labelled by run ID and are reused
 	// by the successor worker, so reclaiming never creates a second R2 copy.
-	backupRunLeaseTTL        = 2 * time.Minute
-	backupRunHeartbeatPeriod = 30 * time.Second
-	backupBackendProbeTTL    = 30 * time.Second
-	backupRunMaxRetries      = 3
+	backupRunLeaseTTL     = backupworker.LeaseTTL
+	backupBackendProbeTTL = 30 * time.Second
+	backupRunMaxRetries   = 3
 	// Longhorn backup-store lock conflicts are transient when a remote cleanup
 	// operation is still holding the repository deletion lock.  Keep retrying
 	// for roughly a day so a slow/asynchronous Longhorn cleanup can finish
@@ -1178,10 +1176,17 @@ func (s *Server) handleCreateBackupRun(w http.ResponseWriter, r *http.Request) {
 		finalRun, err := s.store.GetBackupRun(created.ID, principal.TenantID, principal.IsPlatformAdmin())
 		if err == nil {
 			created = finalRun
+			watch, cancel := context.WithDeadline(r.Context(), deadline)
+			defer cancel()
 			if !backupRunNeedsCoordinationLease(finalRun) && finalRun.Status == model.BackupRunStatusRunning {
-				watch, cancel := context.WithDeadline(r.Context(), deadline)
-				created = s.waitForRunningBackup(watch, principal, finalRun)
-				cancel()
+				created = s.waitForBackup(watch, principal, finalRun, false)
+			} else if !backupRunTerminalStatus(finalRun.Status) {
+				ownerCheck, stop := context.WithTimeout(watch, 2*time.Second)
+				apiOwns, err := s.store.APIOwnsBackupExecution(ownerCheck)
+				stop()
+				if err == nil && !apiOwns {
+					created = s.waitForBackup(watch, principal, finalRun, true)
+				}
 			}
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"run": created})
@@ -1191,10 +1196,10 @@ func (s *Server) handleCreateBackupRun(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"run": created})
 }
 
-func (s *Server) waitForRunningBackup(ctx context.Context, principal model.Principal, run model.BackupRun) model.BackupRun {
+func (s *Server) waitForBackup(ctx context.Context, principal model.Principal, run model.BackupRun, waitForClaim bool) model.BackupRun {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	for run.Status == model.BackupRunStatusRunning {
+	for run.Status == model.BackupRunStatusRunning || (waitForClaim && run.Status == model.BackupRunStatusPending) {
 		select {
 		case <-ctx.Done():
 			return run
@@ -2322,306 +2327,43 @@ func appReferencesManagedPostgresService(app model.App, service model.BackingSer
 	return false
 }
 
-func (s *Server) executeBackupRun(parent context.Context, runID string) {
-	if parent == nil {
-		parent = context.Background()
+func (s *Server) executeBackupRun(ctx context.Context, runID string) {
+	factory := s.newBackupCoordinationLease
+	if factory == nil {
+		factory = s.newKubernetesControlPlaneBackupCoordinationLease
 	}
-	runTimeout := configuredBackupRunTimeout()
-	ctx, cancel := context.WithTimeout(parent, runTimeout)
-	defer cancel()
-	candidate, err := s.store.GetBackupRun(runID, "", true)
-	if err != nil {
-		if !errors.Is(err, store.ErrNotFound) && s.log != nil {
-			s.log.Printf("read backup run %s before claim failed: %v", runID, err)
-		}
-		return
-	}
-	if candidate.Status != model.BackupRunStatusPending {
-		return
-	}
-
-	var (
-		coordinationLease         controlPlaneBackupCoordinationLease
-		coordinationLeaseLost     atomic.Bool
-		stopCoordinationHeartbeat func()
-	)
-	if backupRunNeedsCoordinationLease(candidate) {
-		factory := s.newBackupCoordinationLease
-		if factory == nil {
-			factory = s.newKubernetesControlPlaneBackupCoordinationLease
-		}
-		var leaseErr error
-		coordinationLease, leaseErr = factory(runID)
-		if leaseErr != nil {
-			if s.log != nil {
-				s.log.Printf("coordinated backup run %s remains pending: initialize coordination Lease: %v", runID, leaseErr)
-			}
-			return
-		}
-		if coordinationLease == nil {
-			if s.log != nil {
-				s.log.Printf("coordinated backup run %s remains pending: coordination Lease factory returned nil", runID)
-			}
-			return
-		}
-		held, leaseErr := coordinationLease.TryAcquireOrRenew(ctx, time.Now().UTC())
-		if leaseErr != nil || !held {
-			coordinationLease.Close()
-			if s.log != nil {
-				if leaseErr != nil {
-					s.log.Printf("coordinated backup run %s remains pending: acquire coordination Lease: %v", runID, leaseErr)
-				} else {
-					s.log.Printf("coordinated backup run %s remains pending: coordination Lease is held", runID)
-				}
-			}
-			return
-		}
-		defer func() {
-			if stopCoordinationHeartbeat != nil {
-				stopCoordinationHeartbeat()
-			}
-			releaseCtx, releaseCancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer releaseCancel()
-			released, releaseErr := coordinationLease.Release(releaseCtx, time.Now().UTC())
-			if releaseErr != nil && s.log != nil {
-				s.log.Printf("release backup coordination Lease for run %s failed: %v", runID, releaseErr)
-			} else if !released && s.log != nil {
-				s.log.Printf("backup coordination Lease for run %s was already transferred", runID)
-			}
-			coordinationLease.Close()
-		}()
-		stopCoordinationHeartbeat = s.startControlPlaneBackupCoordinationHeartbeat(ctx, cancel, coordinationLease, runID, &coordinationLeaseLost)
-	}
-
-	now := time.Now().UTC()
-	leaseOwner := backupLeaseOwner()
-	run, err := s.store.ClaimBackupRun(runID, leaseOwner, now, backupRunLeaseTTL)
-	if err != nil {
-		if errors.Is(err, store.ErrConflict) {
-			return
-		}
-		if s.log != nil {
-			s.log.Printf("claim backup run %s failed: %v", runID, err)
-		}
-		return
-	}
-	if s.log != nil {
-		s.log.Printf("backup run %s claimed with execution timeout %s", run.ID, runTimeout)
-	}
-	if coordinationLease != nil {
-		// The process may have stopped between the first Kubernetes Lease acquire
-		// and the durable DB claim long enough for the same pending run to be
-		// recovered with a new fencing token. Stop the asynchronous renewer, wait
-		// for it to quiesce, and synchronously prove that this exact token still
-		// owns the Lease before any backup side effect can start.
-		stopCoordinationHeartbeat()
-		if coordinationLeaseLost.Load() {
-			return
-		}
-		verifyCtx, verifyCancel := context.WithTimeout(context.Background(), 10*time.Second)
-		held, verifyErr := coordinationLease.TryAcquireOrRenew(verifyCtx, time.Now().UTC())
-		verifyCancel()
-		if verifyErr != nil || !held {
-			coordinationLeaseLost.Store(true)
-			cancel()
-			if s.log != nil {
-				if verifyErr != nil {
-					s.log.Printf("backup run %s stopped before runner start: verify coordination Lease after DB claim: %v", run.ID, verifyErr)
-				} else {
-					s.log.Printf("backup run %s stopped before runner start: coordination Lease changed after DB claim", run.ID)
-				}
-			}
-			return
-		}
-		stopCoordinationHeartbeat = s.startControlPlaneBackupCoordinationHeartbeat(ctx, cancel, coordinationLease, runID, &coordinationLeaseLost)
-	}
-	stopHeartbeat := s.startBackupRunHeartbeat(ctx, cancel, run.ID, leaseOwner)
 	runner := s.backupRunner
 	if runner == nil {
 		runner = s.runBackup
 	}
-	var artifacts []model.BackupArtifact
-	if policyErr := s.validateAutomaticBackupPolicy(run); policyErr != nil {
-		err = policyErr
-	} else if suspended, guardErr := s.backupRunTargetsSuspendedManagedPostgres(run); guardErr != nil {
-		err = guardErr
-	} else if suspended {
-		err = errManagedPostgresSuspended
-	} else {
-		artifacts, err = runner(ctx, run)
-	}
-	finishedAt := time.Now().UTC()
-	stopHeartbeat()
-	if coordinationLease != nil {
-		stopCoordinationHeartbeat()
-		if coordinationLeaseLost.Load() {
-			if s.log != nil {
-				s.log.Printf("backup run %s stopped without finalizing after coordination Lease loss", run.ID)
+	executor := backupworker.Executor{
+		Store: s.store, Log: s.log, Timeout: configuredBackupRunTimeout(), LeaseOwner: backupLeaseOwner(),
+		OwnsExecution:           s.store.APIOwnsBackupExecution,
+		CoordinationRenewPeriod: s.backupCoordination.RenewPeriod,
+		NewCoordinationLease:    factory,
+		Check:                   s.checkClaimedBackupRun,
+		Backup:                  runner,
+		ScheduleRetry: func(ctx context.Context, finished model.BackupRun, err error) {
+			if !errors.Is(err, errManagedPostgresSuspended) && !errors.Is(err, errBackupPolicyDisabled) {
+				s.scheduleBackupRetry(ctx, finished)
 			}
-			return
-		}
-		verifyCtx, verifyCancel := context.WithTimeout(context.Background(), 10*time.Second)
-		held, verifyErr := coordinationLease.TryAcquireOrRenew(verifyCtx, time.Now().UTC())
-		verifyCancel()
-		if verifyErr != nil || !held {
-			coordinationLeaseLost.Store(true)
-			cancel()
-			if s.log != nil {
-				if verifyErr != nil {
-					s.log.Printf("backup run %s stopped without finalizing: verify coordination Lease: %v", run.ID, verifyErr)
-				} else {
-					s.log.Printf("backup run %s stopped without finalizing: coordination Lease is no longer held", run.ID)
-				}
-			}
-			return
-		}
+		},
 	}
-	status := model.BackupRunStatusSucceeded
+	executor.Run(ctx, runID)
+}
+
+func (s *Server) checkClaimedBackupRun(run model.BackupRun) error {
+	if err := s.validateAutomaticBackupPolicy(run); err != nil {
+		return err
+	}
+	suspended, err := s.backupRunTargetsSuspendedManagedPostgres(run)
 	if err != nil {
-		status = model.BackupRunStatusFailed
-		code := backupErrorCode(err)
-		message := err.Error()
-		finished, finishErr := s.store.FinishBackupRun(run.ID, leaseOwner, store.BackupRunFinish{
-			Status:       status,
-			ErrorCode:    code,
-			ErrorMessage: message,
-			FinishedAt:   finishedAt,
-		})
-		if s.log != nil {
-			s.log.Printf("backup run %s failed: %v", run.ID, err)
-		}
-		if finishErr != nil {
-			if s.log != nil && !errors.Is(finishErr, store.ErrConflict) {
-				s.log.Printf("finish failed backup run %s failed: %v", run.ID, finishErr)
-			}
-			return
-		}
-		if !errors.Is(err, errManagedPostgresSuspended) && !errors.Is(err, errBackupPolicyDisabled) {
-			s.scheduleBackupRetry(contextWithoutCancel(parent), finished)
-		}
-		return
+		return err
 	}
-	var bytesWritten int64
-	for _, artifact := range artifacts {
-		bytesWritten += artifact.SizeBytes
+	if suspended {
+		return errManagedPostgresSuspended
 	}
-	count := len(artifacts)
-	_, finishErr := s.store.FinishBackupRun(run.ID, leaseOwner, store.BackupRunFinish{
-		Status:        status,
-		BytesWritten:  bytesWritten,
-		ArtifactCount: count,
-		FinishedAt:    finishedAt,
-	})
-	if finishErr != nil && s.log != nil && !errors.Is(finishErr, store.ErrConflict) {
-		s.log.Printf("finish successful backup run %s failed: %v", run.ID, finishErr)
-	}
-}
-
-func (s *Server) startControlPlaneBackupCoordinationHeartbeat(
-	ctx context.Context,
-	cancel context.CancelFunc,
-	lease controlPlaneBackupCoordinationLease,
-	runID string,
-	lost *atomic.Bool,
-) func() {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	period := s.backupCoordination.RenewPeriod
-	stop := make(chan struct{})
-	done := make(chan struct{})
-	var once sync.Once
-	go func() {
-		defer close(done)
-		if period <= 0 {
-			if lost != nil {
-				lost.Store(true)
-			}
-			if s.log != nil {
-				s.log.Printf("control-plane backup run %s lost coordination Lease: renew period is not configured", runID)
-			}
-			if cancel != nil {
-				cancel()
-			}
-			return
-		}
-		ticker := time.NewTicker(period)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-stop:
-				return
-			case <-ticker.C:
-				held, err := lease.TryAcquireOrRenew(ctx, time.Now().UTC())
-				if err == nil && held {
-					continue
-				}
-				if s.log != nil {
-					if err != nil {
-						s.log.Printf("control-plane backup run %s lost coordination Lease during renew: %v", runID, err)
-					} else {
-						s.log.Printf("control-plane backup run %s lost coordination Lease during renew", runID)
-					}
-				}
-				if lost != nil {
-					lost.Store(true)
-				}
-				if cancel != nil {
-					cancel()
-				}
-				return
-			}
-		}
-	}()
-	return func() {
-		once.Do(func() {
-			close(stop)
-			<-done
-		})
-	}
-}
-
-func (s *Server) startBackupRunHeartbeat(ctx context.Context, cancel context.CancelFunc, runID, leaseOwner string) func() {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	stop := make(chan struct{})
-	done := make(chan struct{})
-	var once sync.Once
-	go func() {
-		defer close(done)
-		ticker := time.NewTicker(backupRunHeartbeatPeriod)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-stop:
-				return
-			case <-ticker.C:
-				now := time.Now().UTC()
-				if _, err := s.store.HeartbeatBackupRun(runID, leaseOwner, now, backupRunLeaseTTL); err != nil {
-					if errors.Is(err, store.ErrConflict) {
-						if cancel != nil {
-							cancel()
-						}
-						return
-					}
-					if s.log != nil {
-						s.log.Printf("heartbeat backup run %s failed: %v", runID, err)
-					}
-				}
-			}
-		}
-	}()
-	return func() {
-		once.Do(func() {
-			close(stop)
-			<-done
-		})
-	}
+	return nil
 }
 
 func backupLeaseOwner() string {
@@ -3800,17 +3542,6 @@ func backupBillingClass(backend model.BackupBackend) string {
 		return "cloudflare-r2-standard-storage-plus-5pct"
 	}
 	return ""
-}
-
-func backupErrorCode(err error) string {
-	message := err.Error()
-	if idx := strings.Index(message, ":"); idx > 0 {
-		code := strings.TrimSpace(message[:idx])
-		if strings.Contains(code, "_") || strings.Contains(code, "-") {
-			return code
-		}
-	}
-	return "backup_failed"
 }
 
 func errorString(err error) string {

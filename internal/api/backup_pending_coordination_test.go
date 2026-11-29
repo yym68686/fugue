@@ -209,7 +209,7 @@ func TestAcceptedOrdinaryBackupResumesWithoutRepeatingEffects(t *testing.T) {
 	observed := make(chan model.BackupRun, 1)
 	owner := model.Principal{TenantID: app.TenantID}
 	go func() {
-		observed <- first.waitForRunningBackup(watch, owner, running)
+		observed <- first.waitForBackup(watch, owner, running, false)
 	}()
 	close(release)
 	released = true

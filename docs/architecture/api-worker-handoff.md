@@ -71,6 +71,20 @@ The writer switch waits for checkpoint transactions to drain. An inventory
 failure in one namespace preserves its retry deadline and allows other
 namespaces to advance.
 
+### Backup execution compatibility
+
+Backup submission still creates the same run and serves it through the same
+HTTP routes. The executor owns the Kubernetes coordination lease, when
+required, and the durable run claim and heartbeat. API claim admission takes
+a shared transaction lock on `backup-execution/owner/v1`. An absent owner
+means the API remains in charge. The future transfer must take the exclusive
+lock, confirm no API attempts or coordination holders remain, and prevent
+older releases from claiming new runs. The API's wait option can follow the
+same persisted run through the pending and running states after transfer.
+This compatibility release leaves the scheduler and recovery writers in the
+API. Their separate callbacks and cleanup mutations also need to move before
+the worker can become the sole executor.
+
 ### Hosted DNS flattened answers
 
 This handoff only moves the periodic refresh of derived hosted DNS answers.

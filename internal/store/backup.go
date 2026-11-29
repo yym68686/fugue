@@ -2409,11 +2409,14 @@ WHERE id = $1`, run.PolicyID, run.Target.Type, run.Target.TenantID, run.Target.P
 func (s *Store) pgClaimBackupRun(id, leaseOwner string, now time.Time, leaseTTL time.Duration) (model.BackupRun, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return model.BackupRun{}, err
 	}
 	defer tx.Rollback()
+	if err := admitAPIBackupClaim(ctx, tx); err != nil {
+		return model.BackupRun{}, err
+	}
 
 	var (
 		appID     string

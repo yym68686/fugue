@@ -218,6 +218,7 @@ func TestPGDatabaseBackupRejectsAndPersistsExactResizeConflict(t *testing.T) {
 		targetJSON, _ := json.Marshal(pending.Target)
 
 		mock.ExpectBegin()
+		expectAPIBackupClaim(mock)
 		mock.ExpectQuery(`(?s)SELECT COALESCE\(NULLIF\(app_id, ''\), target_app_id, ''\), target_json.*FROM fugue_backup_runs.*WHERE id = \$1`).
 			WithArgs(pending.ID).
 			WillReturnRows(sqlmock.NewRows([]string{"app_id", "target_json"}).AddRow(pending.AppID, targetJSON))
