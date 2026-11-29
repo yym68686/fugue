@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 
-from scripts.provision_observation_worker_database import Provision, ProvisionError
+from scripts.provision_observation_worker_database import Provision, ProvisionError, ProvisionLockBusy
 from scripts.verify_app_mail_provider_runtime import REPO, observe_provider_runtime
 from scripts.verify_observation_rollback_floor import checked_rollback
 from scripts.verify_observation_writer_handoff import (
@@ -44,10 +44,11 @@ def parse_release(value, *, standby=False):
         raise ProvisionError("application mail deployment roles do not match")
     if not standby:
         provider = value["provider"]
-        if (not isinstance(provider, dict) or provider.keys() != {"repository", "revision", "imageDigest"}
+        if (not isinstance(provider, dict) or provider.keys() != {"repository", "revision", "imageDigest", "imageEvidence"}
                 or not matches(provider["repository"], REPO) or not matches(provider["revision"], COMMIT)
-                or not matches(provider["imageDigest"], r"sha256:[a-f0-9]{64}")):
-            raise ProvisionError("application mail handoff requires a pinned, reviewed provider artifact")
+                or not matches(provider["imageDigest"], r"sha256:[a-f0-9]{64}")
+                or provider["imageEvidence"] not in ("digest-pinned-reference", "verified-build-receipt")):
+            raise ProvisionError("application mail handoff requires a reviewed provider artifact and digest evidence")
     return value
 
 
@@ -143,7 +144,9 @@ def activation_sql(provision, source):
 
 
 def verify_provider(provision, primary, expected):
-    observed, witness = observe_provider_runtime(provision, primary)
+    observed, witness = observe_provider_runtime(
+        provision, primary, allow_build_receipt=expected["imageEvidence"] == "verified-build-receipt",
+    )
     if any(observed[key] != value for key, value in expected.items()):
         raise ProvisionError("running mail provider does not match the reviewed artifact")
     return observed, witness
@@ -160,13 +163,23 @@ def handoff(provision, release, source, *, apply=False, wait_seconds=180):
     provider = verify_provider(provision, primary[0], release["provider"])
     if not apply:
         return {"database": before, "controllerLeader": leader[1], "applied": False}
-    if (runtime_snapshot(provision, release) != runtime or provision.find_primary() != primary
-            or check_leader(provision, release["controller"], runtime["controller"][0][2], before["owner"]) != leader
-            or verify_provider(provision, primary[0], release["provider"]) != provider):
-        raise ProvisionError("live, rollback, leader, primary or provider evidence changed before handoff")
-    if before["owner"] == "api":
-        provision.sql(primary[0], activation_sql(provision, source))
-        print("application mail ownership committed; waiting for actual provider results", file=sys.stderr, flush=True)
+    drain_deadline = time.monotonic() + 75
+    while True:
+        if (runtime_snapshot(provision, release) != runtime or provision.find_primary() != primary
+                or check_leader(provision, release["controller"], runtime["controller"][0][2], before["owner"]) != leader
+                or verify_provider(provision, primary[0], release["provider"]) != provider):
+            raise ProvisionError("live, rollback, leader, primary or provider evidence changed before handoff")
+        if before["owner"] == "controller":
+            break
+        try:
+            provision.sql(primary[0], activation_sql(provision, source), busy_messages=("application mail API writer has not drained",))
+        except ProvisionLockBusy:
+            if time.monotonic() >= drain_deadline:
+                raise ProvisionError("application mail API writer remained busy during handoff") from None
+            time.sleep(3)
+        else:
+            print("application mail ownership committed; waiting for actual provider results", file=sys.stderr, flush=True)
+            break
     deadline = time.monotonic() + wait_seconds
     while True:
         if provision.find_primary() != primary:
