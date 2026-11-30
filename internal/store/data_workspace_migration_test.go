@@ -71,6 +71,25 @@ func TestDataWorkspaceMigrationCommitsCutoverAndRollbackAtomically(t *testing.T)
 	if _, err := s.db.Exec(`UPDATE fugue_data_snapshots SET deleted_at=$2 WHERE id=$1`, uncovered.ID, now); err != nil {
 		t.Fatal(err)
 	}
+	activeUpload, err := s.CreateDataTransfer(model.DataTransfer{
+		WorkspaceID: workspace.ID, Direction: model.DataTransferDirectionUpload, Status: model.DataTransferStatusPlanned,
+		Target: source.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateDataWorkspace(workspace.ID, tenant.ID, false, DataWorkspaceUpdate{StorageBackendID: &target.ID}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("metadata update moved a workspace with an active transfer: %v", err)
+	}
+	if _, err := s.CompleteDataBackendMigration(workspace, transfer, true, []string{snapshot.ID}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("cutover moved a workspace with an active upload: %v", err)
+	}
+	if _, err := s.CancelDataTransfer(activeUpload.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`DELETE FROM fugue_data_transfers WHERE id=$1`, activeUpload.ID); err != nil {
+		t.Fatal(err)
+	}
 	assertState := func(backend, status string, transfers int) model.DataWorkspace {
 		t.Helper()
 		current, err := s.GetDataWorkspace(workspace.ID, tenant.ID, false)
@@ -114,6 +133,9 @@ func TestDataWorkspaceMigrationCommitsCutoverAndRollbackAtomically(t *testing.T)
 	}
 	if _, _, err := s.RollbackDataBackendMigration(cutover, transfer.ID); !errors.Is(err, ErrConflict) {
 		t.Fatalf("rollback lost a live target-only object: %v", err)
+	}
+	if _, err := s.UpdateDataWorkspace(workspace.ID, tenant.ID, false, DataWorkspaceUpdate{StorageBackendID: &source.ID}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("metadata update bypassed migration coverage: %v", err)
 	}
 	assertState(target.ID, model.DataTransferStatusCompleted, 1)
 	if _, err := s.DeleteDataSnapshot(workspace.ID, targetOnly.ID); err != nil {

@@ -1230,6 +1230,8 @@ func (s *Store) pgUpdateDataWorkspace(idOrName, tenantID string, platformAdmin b
 	if err != nil {
 		return model.DataWorkspace{}, err
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 	if update.Name != nil {
 		current.Name = strings.TrimSpace(*update.Name)
 		current.Slug = model.Slugify(current.Name)
@@ -1241,9 +1243,13 @@ func (s *Store) pgUpdateDataWorkspace(idOrName, tenantID string, platformAdmin b
 		current.DefaultRegion = strings.TrimSpace(*update.DefaultRegion)
 	}
 	if update.StorageBackendID != nil {
-		current.StorageBackendID = strings.TrimSpace(*update.StorageBackendID)
-		if current.StorageBackendID == "" {
-			current.StorageBackendID = defaultDataBackendID
+		requested := strings.TrimSpace(*update.StorageBackendID)
+		if requested == "" {
+			requested = defaultDataBackendID
+		}
+		current.StorageBackendID, err = workspacetransfer.ResolveEmptyWorkspaceBackend(ctx, s.db, current, requested)
+		if err != nil {
+			return model.DataWorkspace{}, err
 		}
 	}
 	if update.Assets != nil {
@@ -1257,8 +1263,6 @@ func (s *Store) pgUpdateDataWorkspace(idOrName, tenantID string, platformAdmin b
 	if err != nil {
 		return model.DataWorkspace{}, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
 	workspace, err := workspacetransfer.ScanWorkspace(s.db.QueryRowContext(ctx, `
 UPDATE fugue_data_workspaces
 SET project_id = $2, name = $3, slug = $4, default_region = $5, storage_backend_id = b.backend_id, quota_bytes = $7, assets_json = $8, updated_at = $9

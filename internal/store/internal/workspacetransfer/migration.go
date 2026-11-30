@@ -52,6 +52,9 @@ AND NOT (id=ANY(COALESCE($2::text[], ARRAY[]::text[])))
 		if err := requireCopiedObjectCoverage(ctx, tx, workspace.ID, current.ID); err != nil {
 			return model.DataTransfer{}, err
 		}
+		if err := requireNoActiveWorkspaceTransfers(ctx, tx, workspace.ID, current.ID); err != nil {
+			return model.DataTransfer{}, err
+		}
 		if _, err := swapDataWorkspaceBackend(ctx, tx, workspace, current.Target); err != nil {
 			return model.DataTransfer{}, err
 		}
@@ -102,6 +105,9 @@ func Rollback(db *sql.DB, workspace model.DataWorkspace, transferID string) (Rol
 	if err := requireCopiedObjectCoverage(ctx, tx, workspace.ID, migration.ID); err != nil {
 		return RollbackResult{}, err
 	}
+	if err := requireNoActiveWorkspaceTransfers(ctx, tx, workspace.ID, migration.ID); err != nil {
+		return RollbackResult{}, err
+	}
 	updated, err := swapDataWorkspaceBackend(ctx, tx, workspace, migration.Source)
 	if err != nil {
 		return RollbackResult{}, err
@@ -147,6 +153,47 @@ SELECT EXISTS (
 		return storecontract.ErrConflict
 	}
 	return nil
+}
+
+func requireNoActiveWorkspaceTransfers(ctx context.Context, tx *sql.Tx, workspaceID, migrationID string) error {
+	var occupied bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+SELECT 1 FROM fugue_data_transfers WHERE workspace_id=$1 AND id<>$2 AND status IN ('planned','running')
+)`, workspaceID, migrationID).Scan(&occupied)
+	if err != nil {
+		return mapDBErr(err)
+	}
+	if occupied {
+		return storecontract.ErrConflict
+	}
+	return nil
+}
+
+// ResolveEmptyWorkspaceBackend permits configuration of an empty workspace.
+// Existing data and active transfers require the migration transaction. The
+// caller holds the same reference fence used by snapshot and transfer inserts.
+func ResolveEmptyWorkspaceBackend(ctx context.Context, db Queryer, workspace model.DataWorkspace, requested string) (string, error) {
+	if requested == workspace.StorageBackendID {
+		return requested, nil
+	}
+	var canonical string
+	var occupied bool
+	err := db.QueryRowContext(ctx, `
+SELECT id, EXISTS (
+    SELECT 1 FROM fugue_data_snapshots WHERE workspace_id=$1 AND deleted_at IS NULL AND file_count>0
+    UNION ALL
+    SELECT 1 FROM fugue_data_transfers WHERE workspace_id=$1 AND status IN ('planned','running')
+)
+FROM fugue_data_backends
+WHERE (id=$2 OR name=$2 OR slug=$3) AND (tenant_id IS NULL OR tenant_id=$4)
+ORDER BY (id=$2) DESC,id LIMIT 1`, workspace.ID, requested, model.Slugify(requested), workspace.TenantID).Scan(&canonical, &occupied)
+	if err != nil {
+		return "", mapDBErr(err)
+	}
+	if canonical != workspace.StorageBackendID && occupied {
+		return "", storecontract.ErrConflict
+	}
+	return canonical, nil
 }
 
 func swapDataWorkspaceBackend(ctx context.Context, tx *sql.Tx, workspace model.DataWorkspace, targetID string) (model.DataWorkspace, error) {

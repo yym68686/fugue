@@ -1,8 +1,10 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"fugue/internal/dataworkspacemigration"
@@ -26,16 +28,16 @@ func openDataMigrationObjects(backend model.DataBackend) (dataworkspacemigration
 }
 
 func (o dataMigrationObjects) Head(ctx context.Context, key string) (int64, bool, error) {
-	info, exists, err := o.backend.headObjectInfo(ctx, key)
+	info, exists, err := o.backend.HeadObjectInfo(ctx, key)
 	return info.Size, exists, err
 }
 
 func (o dataMigrationObjects) Get(ctx context.Context, key string) (io.ReadCloser, int64, error) {
-	return o.backend.getObject(ctx, key)
+	return o.backend.GetObject(ctx, key)
 }
 
 func (o dataMigrationObjects) Put(ctx context.Context, key string, body io.Reader, size int64) error {
-	return o.backend.putObject(ctx, key, body, size)
+	return o.backend.PutObject(ctx, key, body, size)
 }
 
 func newDataObjectBackend(backend model.DataBackend) (*dataObjectBackend, error) {
