@@ -1,8 +1,9 @@
-name: daily-audit
+name: source-audit
 
 on:
-  schedule:
-    - cron: '23 18 * * *'
+  pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       shadow_case:

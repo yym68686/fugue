@@ -1193,7 +1193,7 @@ func TestCapacityRecoveryScheduleIsExternalObservationOnly(t *testing.T) {
 	}
 }
 
-func TestDailyAuditHasNoProductionAccess(t *testing.T) {
+func TestSourceAuditHasNoProductionAccess(t *testing.T) {
 	raw, err := os.ReadFile("../../.github/workflows/daily-audit.yml")
 	if err != nil {
 		t.Fatal(err)
@@ -1204,8 +1204,16 @@ func TestDailyAuditHasNoProductionAccess(t *testing.T) {
 	}
 	root := document.Content[0]
 	on := yamlMappingValue(t, root, "on")
-	if got := yamlMappingKeys(t, on); !reflect.DeepEqual(got, []string{"schedule", "workflow_dispatch"}) {
-		t.Fatalf("daily audit triggers: %v", got)
+	if got := yamlMappingKeys(t, on); !reflect.DeepEqual(got, []string{"pull_request", "push", "workflow_dispatch"}) {
+		t.Fatalf("source audit triggers: %v", got)
+	}
+	push := yamlMappingValue(t, on, "push")
+	if got := yamlMappingKeys(t, push); !reflect.DeepEqual(got, []string{"branches"}) {
+		t.Fatalf("source audit push filters: %v", got)
+	}
+	branches := yamlMappingValue(t, push, "branches")
+	if len(branches.Content) != 1 || branches.Content[0].Value != "main" {
+		t.Fatal("source audit must test pushes to main")
 	}
 	choices := yamlMappingValue(t, yamlMappingValue(t, on, "workflow_dispatch"), "inputs")
 	shadowCases := yamlMappingValue(t, choices, "shadow_case")
@@ -1227,10 +1235,6 @@ func TestDailyAuditHasNoProductionAccess(t *testing.T) {
 	if yamlMappingValue(t, incremental, "type").Value != "boolean" ||
 		yamlMappingValue(t, incremental, "default").Value != "false" {
 		t.Fatal("incremental replay must require explicit manual selection")
-	}
-	schedule := yamlMappingValue(t, on, "schedule").Content
-	if len(schedule) != 1 || yamlMappingValue(t, schedule[0], "cron").Value != "23 18 * * *" {
-		t.Fatal("daily audit cadence changed")
 	}
 	if got := yamlMappingKeys(t, yamlMappingValue(t, root, "permissions")); !reflect.DeepEqual(got, []string{"contents"}) ||
 		yamlMappingValue(t, yamlMappingValue(t, root, "permissions"), "contents").Value != "read" {

@@ -363,7 +363,7 @@ workflow-job	.github/workflows/ci.yml#observation_sample_retention_handoff	migra
 workflow-job	.github/workflows/ci.yml#observation_writer_handoff	migrate	Guardian-owned writer transition; revoke runner writes before cutover
 workflow-job	.github/workflows/ci.yml#quality_evidence_retention_handoff	migrate	Guardian-owned retention transition; revoke runner writes before cutover
 workflow-job	.github/workflows/ci.yml#storage_audit_activation	migrate	Guardian-owned activation; revoke runner writes before cutover
-workflow-job	.github/workflows/daily-audit.yml#shadow-replay	retire	move production observation to Fugue; GitHub schedule must not decide state
+workflow-job	.github/workflows/daily-audit.yml#shadow-replay	migrate	unprivileged manual prepush test replay
 release-lane	api	migrate	native digest-bound release keyed by stable resource identity
 release-lane	backup-inventory-worker	migrate	Guardian-owned digest-bound release with separately approved backup writer transfer
 release-lane	controller	migrate	native digest-bound release keyed by stable resource identity
@@ -707,4 +707,3 @@ workflow-job	.github/workflows/daily-audit.yml#test	migrate	unprivileged source 
 workflow-job	.github/workflows/release-cli.yml#release	migrate	unprivileged source checks or build
 workflow-schedule	.github/workflows/ci.yml#*/5 * * * *	migrate	move production work to the native scheduler; separate read-only observations
 workflow-schedule	.github/workflows/ci.yml#23 18 * * *	migrate	move production work to the native scheduler; separate read-only observations
-workflow-schedule	.github/workflows/daily-audit.yml#23 18 * * *	retire	replace redundant schedule with unprivileged source checks

@@ -284,7 +284,7 @@ clean disposable checkout. Each policy starts with a separate baseline cache.
 Each pair shares an edit that changes a Go test name or a runtime literal, so
 the compiler sees a different input and the edit can propagate to importers.
 The report records every input hash, the uncached Go oracle, and the native
-and Linux artifact target plans for the first sample. The manual daily audit
+and Linux artifact target plans for the first sample. The manual source audit
 exposes this profile through `shadow_incremental`. It offers operation queue,
 backup usage, retirement, installer policy, LocalPV's embedded Python test and
 cross-domain edit cases. API, Controller and Store assembly cases measure a
@@ -298,7 +298,7 @@ the selected tests so the two Go processes do not compete to compile the same
 changed packages. `--verify-targets` includes native and both Linux artifact
 profiles in every measured candidate run. In that mode, a profile mismatch
 or incomplete graph executes the uncached whole-module Go checks rather than
-a narrower test set. The manual daily audit exposes these switches as
+a narrower test set. The manual source audit exposes these switches as
 `shadow_build_first` and `shadow_verify_targets`. Neither changes
 `make prepush` or emits a production receipt.
 
