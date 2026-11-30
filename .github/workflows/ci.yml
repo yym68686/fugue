@@ -5709,8 +5709,8 @@ jobs:
           python3 -B -m scripts.verify_tls_issuer_api_rollout "$dir/database.json" "$dir/writer-handoff.json" \
             "$RUNNER_TEMP/tls-issuer-api-cleanup-handoff/fugue-tls-issuer-transfer-result.json" deploy/releases/api/intent.json \
             > "$RUNNER_TEMP/fugue-tls-issuer-before-api-rollout.json"
-      - name: Observe the active Controller before removing the API mail writer
-        id: app_mail_api_before
+      - name: Select the exact application mail handoff and Controller receipts
+        id: app_mail_api_receipts
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -5724,28 +5724,50 @@ jobs:
           declaration=deploy/releases/controller/app-mail-reconcile-handoff.json
           activation=$(git log -1 --format=%H -- "$declaration")
           test "$(git show "$activation:$declaration")" = "$(< "$declaration")"
-          run=$(gh run list --workflow ci.yml --commit "$activation" --branch main --event push --json databaseId,conclusion \
-            | jq -er 'map(select(.conclusion=="success")) | if length==1 then .[0].databaseId else error("application mail handoff has no unique successful run") end')
-          attempt=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.run_attempt')
-          mkdir -p "$RUNNER_TEMP/fugue-app-mail-api-handoff"
-          gh run download "$run" --name "fugue-app-mail-reconcile-handoff-$run-$attempt" --dir "$RUNNER_TEMP/fugue-app-mail-api-handoff"
-          controller_args=()
+          python3 -B -m unittest scripts.test_select_app_mail_receipt
+          provenance=$(python3 -B -m scripts.select_app_mail_receipt handoff "$activation")
+          read -r run attempt <<< "$provenance"
+          echo "handoff_run=$run" >> "$GITHUB_OUTPUT"
+          echo "handoff_artifact=fugue-app-mail-reconcile-handoff-$run-$attempt" >> "$GITHUB_OUTPUT"
           observation=deploy/releases/api/app-mail-rollout-observation.json
           if [[ -f "$observation" ]]; then
             jq -e 'keys == ["controllerRevision", "schema"] and .schema=="fugue.app-mail-api-rollout/v1"' "$observation" >/dev/null
             controller=$(jq -er '.controllerRevision | strings | select(test("^[a-f0-9]{40}$"))' "$observation")
-            controller_run=$(gh run list --workflow ci.yml --commit "$controller" --branch main --event push --json databaseId,conclusion \
-              | jq -er 'map(select(.conclusion != "cancelled")) | if length==1 then .[0].databaseId else error("Controller has no unique release run") end')
-            gh run view "$controller_run" --json jobs \
-              | jq -e 'any(.jobs[]; .name=="deploy_controller" and .conclusion=="success")' >/dev/null
-            path="$RUNNER_TEMP/fugue-app-mail-api-controller"
-            gh run download "$controller_run" --name "fugue-controller-artifact-$controller" --dir "$path"
-            controller_args=(--controller-revision "$controller" --controller-receipt "$path/fugue-controller-artifact-receipt.json")
+            provenance=$(python3 -B -m scripts.select_app_mail_receipt controller "$controller")
+            read -r controller_run _ <<< "$provenance"
+            echo "controller_run=$controller_run" >> "$GITHUB_OUTPUT"
             echo "controller=$controller" >> "$GITHUB_OUTPUT"
           fi
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: steps.app_mail_api_receipts.outputs.handoff_run != ''
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.app_mail_api_receipts.outputs.handoff_run }}
+          name: ${{ steps.app_mail_api_receipts.outputs.handoff_artifact }}
+          path: ${{ runner.temp }}/fugue-app-mail-api-handoff-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: steps.app_mail_api_receipts.outputs.controller_run != ''
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.app_mail_api_receipts.outputs.controller_run }}
+          name: fugue-controller-artifact-${{ steps.app_mail_api_receipts.outputs.controller }}
+          path: ${{ runner.temp }}/fugue-app-mail-api-controller-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Observe the active Controller before removing the API mail writer
+        id: app_mail_api_before
+        if: steps.app_mail_api_receipts.outputs.handoff_run != ''
+        env: {CONTROLLER_REVISION: '${{ steps.app_mail_api_receipts.outputs.controller }}'}
+        run: |
+          set -euo pipefail
+          suffix="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          controller_args=()
+          if [[ -n "$CONTROLLER_REVISION" ]]; then
+            controller_args=(--controller-revision "$CONTROLLER_REVISION" \
+              --controller-receipt "$RUNNER_TEMP/fugue-app-mail-api-controller-$suffix/fugue-controller-artifact-receipt.json")
+          fi
           python3 -B -m unittest scripts.test_verify_app_mail_api_rollout
-          python3 -B -m scripts.verify_app_mail_api_rollout deploy/releases/observation-worker/database.json "$declaration" \
-            "$RUNNER_TEMP/fugue-app-mail-api-handoff/fugue-app-mail-reconcile-handoff.json" "$intent" \
+          python3 -B -m scripts.verify_app_mail_api_rollout deploy/releases/observation-worker/database.json \
+            deploy/releases/controller/app-mail-reconcile-handoff.json \
+            "$RUNNER_TEMP/fugue-app-mail-api-handoff-$suffix/fugue-app-mail-reconcile-handoff.json" deploy/releases/api/intent.json \
             "${controller_args[@]}" \
             > "$RUNNER_TEMP/fugue-app-mail-before-api-rollout.json"
           echo 'selected=true' >> "$GITHUB_OUTPUT"
@@ -5777,17 +5799,18 @@ jobs:
         with: {component: api, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
       - name: Verify freshly persisted Controller mail results after both API Pods roll
         if: ${{ !cancelled() && steps.app_mail_api_before.outputs.selected == 'true' && steps.deploy_api_component.outcome == 'success' }}
-        env: {CONTROLLER_REVISION: '${{ steps.app_mail_api_before.outputs.controller }}'}
+        env: {CONTROLLER_REVISION: '${{ steps.app_mail_api_receipts.outputs.controller }}'}
         run: |
           set -euo pipefail
+          suffix="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           controller_args=()
           if [[ -n "$CONTROLLER_REVISION" ]]; then
             controller_args=(--controller-revision "$CONTROLLER_REVISION" \
-              --controller-receipt "$RUNNER_TEMP/fugue-app-mail-api-controller/fugue-controller-artifact-receipt.json")
+              --controller-receipt "$RUNNER_TEMP/fugue-app-mail-api-controller-$suffix/fugue-controller-artifact-receipt.json")
           fi
           python3 -B -m scripts.verify_app_mail_api_rollout deploy/releases/observation-worker/database.json \
             deploy/releases/controller/app-mail-reconcile-handoff.json \
-            "$RUNNER_TEMP/fugue-app-mail-api-handoff/fugue-app-mail-reconcile-handoff.json" deploy/releases/api/intent.json \
+            "$RUNNER_TEMP/fugue-app-mail-api-handoff-$suffix/fugue-app-mail-reconcile-handoff.json" deploy/releases/api/intent.json \
             --before "$RUNNER_TEMP/fugue-app-mail-before-api-rollout.json" \
             --api-receipt "$RUNNER_TEMP/fugue-component-artifact/fugue-api-artifact-receipt.json" \
             "${controller_args[@]}" \
