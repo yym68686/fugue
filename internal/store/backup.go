@@ -440,6 +440,10 @@ func (s *Store) ClaimBackupRun(id, leaseOwner string, now time.Time, leaseTTL ti
 }
 
 func (s *Store) HeartbeatBackupRun(id, leaseOwner string, now time.Time, leaseTTL time.Duration) (model.BackupRun, error) {
+	return s.HeartbeatBackupRunContext(context.Background(), id, leaseOwner, now, leaseTTL)
+}
+
+func (s *Store) HeartbeatBackupRunContext(ctx context.Context, id, leaseOwner string, now time.Time, leaseTTL time.Duration) (model.BackupRun, error) {
 	id = strings.TrimSpace(id)
 	leaseOwner = strings.TrimSpace(leaseOwner)
 	if id == "" || leaseOwner == "" || leaseTTL <= 0 {
@@ -450,7 +454,7 @@ func (s *Store) HeartbeatBackupRun(id, leaseOwner string, now time.Time, leaseTT
 	} else {
 		now = now.UTC()
 	}
-	return s.pgHeartbeatBackupRun(id, leaseOwner, now, leaseTTL)
+	return s.pgHeartbeatBackupRun(ctx, id, leaseOwner, now, leaseTTL)
 }
 
 // BackupRunIsStale reports whether an active backup run has exceeded its
@@ -2536,8 +2540,8 @@ RETURNING `+backupRunReturningColumns(), id, leaseOwner, lockedUntil, now))
 	return claimed, nil
 }
 
-func (s *Store) pgHeartbeatBackupRun(id, leaseOwner string, now time.Time, leaseTTL time.Duration) (model.BackupRun, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (s *Store) pgHeartbeatBackupRun(parent context.Context, id, leaseOwner string, now time.Time, leaseTTL time.Duration) (model.BackupRun, error) {
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

@@ -24,7 +24,7 @@ type ExecutionStore interface {
 	WithBackupExecutionAttempt(context.Context, string, func()) (bool, error)
 	GetBackupRun(id, tenantID string, platformAdmin bool) (model.BackupRun, error)
 	ClaimBackupRun(id, leaseOwner string, now time.Time, leaseTTL time.Duration) (model.BackupRun, error)
-	HeartbeatBackupRun(id, leaseOwner string, now time.Time, leaseTTL time.Duration) (model.BackupRun, error)
+	HeartbeatBackupRunContext(ctx context.Context, id, leaseOwner string, now time.Time, leaseTTL time.Duration) (model.BackupRun, error)
 	FinishBackupRun(id, leaseOwner string, finish store.BackupRunFinish) (model.BackupRun, error)
 }
 
@@ -121,9 +121,9 @@ func (e Executor) runAttempt(parent context.Context, runID string) {
 		stopCoordinationHeartbeat = e.startControlPlaneBackupCoordinationHeartbeat(ctx, cancel, coordinationLease, runID, &coordinationLeaseLost)
 	}
 
-	now := time.Now().UTC()
+	claimStartedAt := time.Now()
 	leaseOwner := model.NewID(e.LeaseOwner)
-	run, err := e.Store.ClaimBackupRun(runID, leaseOwner, now, LeaseTTL)
+	run, err := e.Store.ClaimBackupRun(runID, leaseOwner, claimStartedAt.UTC(), LeaseTTL)
 	if err != nil {
 		if errors.Is(err, store.ErrConflict) {
 			return
@@ -163,13 +163,19 @@ func (e Executor) runAttempt(parent context.Context, runID string) {
 		}
 		stopCoordinationHeartbeat = e.startControlPlaneBackupCoordinationHeartbeat(ctx, cancel, coordinationLease, runID, &coordinationLeaseLost)
 	}
-	stopHeartbeat := e.startBackupRunHeartbeat(ctx, cancel, run.ID, leaseOwner)
+	var claimLost atomic.Bool
+	stopHeartbeat := e.startBackupRunHeartbeat(ctx, cancel, run.ID, leaseOwner, claimStartedAt, &claimLost)
 	var artifacts []model.BackupArtifact
 	if err = e.Check(run); err == nil {
-		artifacts, err = e.Backup(ctx, run)
+		if err = ctx.Err(); err == nil {
+			artifacts, err = e.Backup(ctx, run)
+		}
 	}
 	finishedAt := time.Now().UTC()
 	stopHeartbeat()
+	if claimLost.Load() {
+		return
+	}
 	if coordinationLease != nil {
 		stopCoordinationHeartbeat()
 		if coordinationLeaseLost.Load() {
@@ -299,44 +305,63 @@ func (e Executor) startControlPlaneBackupCoordinationHeartbeat(
 	}
 }
 
-func (e Executor) startBackupRunHeartbeat(ctx context.Context, cancel context.CancelFunc, runID, leaseOwner string) func() {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	stop := make(chan struct{})
+func (e Executor) startBackupRunHeartbeat(ctx context.Context, cancel context.CancelFunc, runID, leaseOwner string, claimStartedAt time.Time, lost *atomic.Bool) func() {
+	heartbeatCtx, stop := context.WithCancel(ctx)
 	done := make(chan struct{})
-	var once sync.Once
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(backupRunHeartbeatPeriod)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-stop:
-				return
-			case <-ticker.C:
-				now := time.Now().UTC()
-				if _, err := e.Store.HeartbeatBackupRun(runID, leaseOwner, now, LeaseTTL); err != nil {
-					if errors.Is(err, store.ErrConflict) {
-						if cancel != nil {
-							cancel()
-						}
-						return
-					}
-					if e.Log != nil {
-						e.Log.Printf("heartbeat backup run %s failed: %v", runID, err)
-					}
-				}
+		ok := keepBackupRunLease(heartbeatCtx, claimStartedAt, LeaseTTL, backupRunHeartbeatPeriod, func(renewCtx context.Context, sentAt time.Time) error {
+			_, err := e.Store.HeartbeatBackupRunContext(renewCtx, runID, leaseOwner, sentAt.UTC(), LeaseTTL)
+			if err != nil && !errors.Is(err, store.ErrConflict) && renewCtx.Err() == nil && e.Log != nil {
+				e.Log.Printf("heartbeat backup run %s failed: %v", runID, err)
+			}
+			return err
+		})
+		if !ok {
+			lost.Store(true)
+			cancel()
+			if e.Log != nil {
+				e.Log.Printf("backup run %s stopped without finalizing after durable claim loss", runID)
 			}
 		}
 	}()
 	return func() {
-		once.Do(func() {
-			close(stop)
-			<-done
-		})
+		stop()
+		<-done
+	}
+}
+
+// keepBackupRunLease retries transient errors only while a confirmed lease is
+// still safe to use. The last heartbeat interval is reserved for cancellation
+// and unwinding before another process may recover the run.
+func keepBackupRunLease(ctx context.Context, confirmedAt time.Time, ttl, period time.Duration, renew func(context.Context, time.Time) error) bool {
+	ticker := time.NewTicker(period)
+	defer ticker.Stop()
+	safeUntil := confirmedAt.Add(ttl - period)
+	budget := time.NewTimer(time.Until(safeUntil))
+	defer budget.Stop()
+	for {
+		select {
+		case <-budget.C:
+			return false
+		case <-ctx.Done():
+			return time.Now().Before(safeUntil)
+		case <-ticker.C:
+			sentAt := time.Now()
+			if !sentAt.Before(safeUntil) {
+				return false
+			}
+			renewCtx, cancel := context.WithDeadline(ctx, safeUntil)
+			err := renew(renewCtx, sentAt)
+			cancel()
+			if errors.Is(err, store.ErrConflict) || !time.Now().Before(safeUntil) {
+				return false
+			}
+			if err == nil {
+				safeUntil = sentAt.Add(ttl - period)
+				budget.Reset(time.Until(safeUntil))
+			}
+		}
 	}
 }
 
