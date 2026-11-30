@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"fugue/internal/dataprewarm"
+	"fugue/internal/dataworkspacemigration"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
 	"fugue/internal/store"
@@ -23,7 +24,6 @@ import (
 type dataTransferPlanBlob = model.DataTransferPlanBlob
 
 const (
-	dataBackendMigrationConcurrency = 16
 	dataTransferPlanConcurrency     = 16
 	dataTransferPartPlanConcurrency = 16
 )
@@ -1943,247 +1943,13 @@ func (s *Server) sweepDataWorkspaceGC(ctx context.Context, workspace model.DataW
 }
 
 func (s *Server) migrateDataWorkspaceBackend(ctx context.Context, workspace model.DataWorkspace, targetBackendID string, dryRun, cutover bool) (model.DataTransfer, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	sourceBackend, err := s.store.GetDataBackendForUse(workspace.StorageBackendID, workspace.TenantID, true)
-	if err != nil {
-		return model.DataTransfer{}, err
-	}
-	targetBackend, err := s.store.GetDataBackendForUse(targetBackendID, workspace.TenantID, true)
-	if err != nil {
-		return model.DataTransfer{}, err
-	}
-	if sourceBackend.ID == targetBackend.ID {
-		return model.DataTransfer{}, store.ErrInvalidInput
-	}
-	sourceObjectBackend, err := newDataObjectBackend(sourceBackend)
-	if err != nil {
-		return model.DataTransfer{}, err
-	}
-	targetObjectBackend, err := newDataObjectBackend(targetBackend)
-	if err != nil {
-		return model.DataTransfer{}, err
-	}
-	snapshots, err := s.store.ListDataSnapshots(workspace.ID, false)
-	if err != nil {
-		return model.DataTransfer{}, err
-	}
-	manifest := model.DataManifest{}
-	seen := map[string]model.DataManifestEntry{}
-	for _, snapshot := range snapshots {
-		for _, entry := range snapshot.Manifest.Entries {
-			if entry.Kind != model.DataManifestEntryKindFile || strings.TrimSpace(entry.SHA256) == "" {
-				continue
-			}
-			if _, ok := seen[entry.SHA256]; ok {
-				continue
-			}
-			seen[entry.SHA256] = entry
-			manifest.Entries = append(manifest.Entries, entry)
-		}
-	}
-	manifest = model.NormalizeDataManifest(manifest)
-	transfer, err := s.store.CreateDataTransfer(model.DataTransfer{
-		WorkspaceID: workspace.ID,
-		Direction:   model.DataTransferDirectionMigrate,
-		Status:      model.DataTransferStatusRunning,
-		Source:      sourceBackend.ID,
-		Target:      targetBackend.ID,
-		Manifest:    manifest,
-		BytesTotal:  manifest.TotalBytes,
-		FilesTotal:  manifest.FileCount,
-	})
-	if err != nil {
-		return model.DataTransfer{}, err
-	}
-	now := time.Now().UTC()
-	transfer.StartedAt = &now
-	var copiedBytes int64
-	var copiedFiles int
-	if !dryRun {
-		migrationCtx, cancel := context.WithCancel(ctx)
-		workerCount := dataBackendMigrationConcurrency
-		if workerCount > len(manifest.Entries) {
-			workerCount = len(manifest.Entries)
-		}
-		if workerCount <= 0 {
-			workerCount = 1
-		}
-		jobs := make(chan model.DataManifestEntry)
-		errCh := make(chan error, 1)
-		var mu sync.Mutex
-		var wg sync.WaitGroup
-		recordProgress := func(size int64) error {
-			mu.Lock()
-			defer mu.Unlock()
-			copiedBytes += size
-			copiedFiles++
-			transfer.BytesDone = copiedBytes
-			transfer.FilesDone = copiedFiles
-			updated, err := s.store.UpdateDataTransfer(transfer)
-			if err != nil {
-				return err
-			}
-			transfer = updated
-			return nil
-		}
-		worker := func() {
-			defer wg.Done()
-			for entry := range jobs {
-				if err := copyDataWorkspaceObject(migrationCtx, sourceObjectBackend, targetObjectBackend, entry); err != nil {
-					select {
-					case errCh <- err:
-						cancel()
-					default:
-					}
-					return
-				}
-				if err := recordProgress(entry.Size); err != nil {
-					select {
-					case errCh <- err:
-						cancel()
-					default:
-					}
-					return
-				}
-			}
-		}
-		for i := 0; i < workerCount; i++ {
-			wg.Add(1)
-			go worker()
-		}
-		for _, entry := range manifest.Entries {
-			select {
-			case err := <-errCh:
-				close(jobs)
-				wg.Wait()
-				cancel()
-				return failDataMigrationTransfer(s.store, transfer, err)
-			case jobs <- entry:
-			}
-		}
-		close(jobs)
-		wg.Wait()
-		cancel()
-		select {
-		case err := <-errCh:
-			return failDataMigrationTransfer(s.store, transfer, err)
-		default:
-		}
-		if cutover {
-			backendID := targetBackend.ID
-			if _, err := s.store.UpdateDataWorkspace(workspace.ID, workspace.TenantID, true, store.DataWorkspaceUpdate{StorageBackendID: &backendID}); err != nil {
-				return failDataMigrationTransfer(s.store, transfer, err)
-			}
-		}
-	} else {
-		transfer.BytesDone = 0
-		transfer.FilesDone = 0
-	}
-	finished := time.Now().UTC()
-	transfer.Status = model.DataTransferStatusCompleted
-	transfer.FinishedAt = &finished
-	if dryRun {
-		transfer.Message = "dry-run"
-	}
-	return s.store.UpdateDataTransfer(transfer)
+	service := dataworkspacemigration.Service{Repository: s.store, Open: openDataMigrationObjects}
+	return service.Migrate(ctx, workspace, targetBackendID, dryRun, cutover)
 }
 
-func copyDataWorkspaceObject(ctx context.Context, sourceObjectBackend, targetObjectBackend *dataObjectBackend, entry model.DataManifestEntry) error {
-	objectKey := strings.TrimSpace(entry.ObjectKey)
-	if objectKey == "" {
-		objectKey = model.DataObjectKey(entry.SHA256)
-	}
-	exists, err := targetObjectBackend.headObject(ctx, objectKey)
-	if err != nil {
-		return err
-	}
-	if !exists {
-		body, size, err := sourceObjectBackend.getObject(ctx, objectKey)
-		if err != nil {
-			return err
-		}
-		if err := targetObjectBackend.putObject(ctx, objectKey, body, size); err != nil {
-			body.Close()
-			return err
-		}
-		if err := body.Close(); err != nil {
-			return err
-		}
-	}
-	info, verified, err := targetObjectBackend.headObjectInfo(ctx, objectKey)
-	if err != nil {
-		return err
-	}
-	if !verified {
-		return fmt.Errorf("target object missing after migration: %s", objectKey)
-	}
-	if entry.Size >= 0 && info.Size != entry.Size {
-		return fmt.Errorf("target object size mismatch after migration for %s: got %d expected %d", objectKey, info.Size, entry.Size)
-	}
-	return nil
-}
-
-func (s *Server) rollbackDataWorkspaceBackendMigration(ctx context.Context, workspace model.DataWorkspace, migrationTransferID string) (model.DataWorkspace, model.DataTransfer, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if strings.TrimSpace(migrationTransferID) == "" {
-		return model.DataWorkspace{}, model.DataTransfer{}, store.ErrInvalidInput
-	}
-	migration, err := s.store.GetDataTransfer(migrationTransferID)
-	if err != nil {
-		return model.DataWorkspace{}, model.DataTransfer{}, err
-	}
-	if migration.WorkspaceID != workspace.ID || migration.Direction != model.DataTransferDirectionMigrate {
-		return model.DataWorkspace{}, model.DataTransfer{}, store.ErrInvalidInput
-	}
-	if migration.Status != model.DataTransferStatusCompleted || strings.TrimSpace(migration.Source) == "" {
-		return model.DataWorkspace{}, model.DataTransfer{}, store.ErrInvalidInput
-	}
-	if _, err := s.store.GetDataBackendForUse(migration.Source, workspace.TenantID, true); err != nil {
-		return model.DataWorkspace{}, model.DataTransfer{}, err
-	}
-	now := time.Now().UTC()
-	previousBackendID := workspace.StorageBackendID
-	sourceBackendID := migration.Source
-	updatedWorkspace, err := s.store.UpdateDataWorkspace(workspace.ID, workspace.TenantID, true, store.DataWorkspaceUpdate{StorageBackendID: &sourceBackendID})
-	if err != nil {
-		return model.DataWorkspace{}, model.DataTransfer{}, err
-	}
-	rollbackTransfer, err := s.store.CreateDataTransfer(model.DataTransfer{
-		WorkspaceID: workspace.ID,
-		Direction:   model.DataTransferDirectionMigrate,
-		Status:      model.DataTransferStatusCompleted,
-		Source:      previousBackendID,
-		Target:      sourceBackendID,
-		Message:     "rollback of " + migration.ID,
-		Manifest:    migration.Manifest,
-		BytesTotal:  migration.BytesTotal,
-		BytesDone:   migration.BytesTotal,
-		FilesTotal:  migration.FilesTotal,
-		FilesDone:   migration.FilesTotal,
-		StartedAt:   &now,
-		FinishedAt:  &now,
-	})
-	if err != nil {
-		return model.DataWorkspace{}, model.DataTransfer{}, err
-	}
-	return updatedWorkspace, rollbackTransfer, nil
-}
-
-func failDataMigrationTransfer(dataStore *store.Store, transfer model.DataTransfer, cause error) (model.DataTransfer, error) {
-	finished := time.Now().UTC()
-	transfer.Status = model.DataTransferStatusFailed
-	transfer.ErrorCode = "backend_migration_failed"
-	transfer.ErrorMessage = cause.Error()
-	transfer.FinishedAt = &finished
-	updated, err := dataStore.UpdateDataTransfer(transfer)
-	if err != nil {
-		return model.DataTransfer{}, err
-	}
-	return updated, cause
+func (s *Server) rollbackDataWorkspaceBackendMigration(_ context.Context, workspace model.DataWorkspace, migrationTransferID string) (model.DataWorkspace, model.DataTransfer, error) {
+	service := dataworkspacemigration.Service{Repository: s.store}
+	return service.Rollback(workspace, migrationTransferID)
 }
 
 func (s *Server) presignDataUploadParts(ctx context.Context, objectBackend *dataObjectBackend, objectKey, uploadID string, size, partSize int64) ([]model.DataTransferPart, error) {

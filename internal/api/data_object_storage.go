@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"fugue/internal/dataworkspacemigration"
 	"fugue/internal/model"
 	"fugue/internal/objectstorage"
 
@@ -47,6 +48,29 @@ type dataObjectInfo struct {
 	Size         int64
 	LastModified time.Time
 	ETag         string
+}
+
+type dataMigrationObjects struct{ backend *dataObjectBackend }
+
+func openDataMigrationObjects(backend model.DataBackend) (dataworkspacemigration.Objects, error) {
+	objects, err := newDataObjectBackend(backend)
+	if err != nil {
+		return nil, err
+	}
+	return dataMigrationObjects{backend: objects}, nil
+}
+
+func (o dataMigrationObjects) Head(ctx context.Context, key string) (int64, bool, error) {
+	info, exists, err := o.backend.headObjectInfo(ctx, key)
+	return info.Size, exists, err
+}
+
+func (o dataMigrationObjects) Get(ctx context.Context, key string) (io.ReadCloser, int64, error) {
+	return o.backend.getObject(ctx, key)
+}
+
+func (o dataMigrationObjects) Put(ctx context.Context, key string, body io.Reader, size int64) error {
+	return o.backend.putObject(ctx, key, body, size)
 }
 
 func newDataObjectBackend(backend model.DataBackend) (*dataObjectBackend, error) {
