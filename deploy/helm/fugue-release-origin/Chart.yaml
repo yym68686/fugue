@@ -1,0 +1,5 @@
+apiVersion: v2
+name: fugue-release-origin
+description: Independent storage and distribution for Fugue release artifacts
+type: application
+version: 0.1.0

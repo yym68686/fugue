@@ -1240,7 +1240,8 @@ authority bound to pre-restore database role OIDs.
   A migration proposal cannot become a last verified release.
 - To check preservation of the current and rollback artifacts before that
   transition, provision an independent HTTPS registry and replicate the
-  original OCI content byte-for-byte. In each destination repository, retain
+  original OCI content byte-for-byte. The [release origin chart](../../deploy/helm/fugue-release-origin/README.md)
+  provides a TLS reader and a separate local intake for this purpose. In each destination repository, retain
   it under `fugue-recovery-sha256-<64 lowercase hex digits>`. Run
   `fugue-production-control verify-sealed-release-recovery-mirror CONFIG KUBECONFIG CONTEXT`
   from a host that can read the Kubernetes monitor records without GitHub or

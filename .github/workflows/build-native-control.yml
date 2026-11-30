@@ -8,6 +8,7 @@ on:
       - 'Dockerfile.*'
       - 'assets/**'
       - 'cmd/**'
+      - 'deploy/helm/fugue-release-origin/**'
       - 'internal/**'
       - 'scripts/**'
       - 'go.mod'
@@ -17,6 +18,20 @@ permissions:
   contents: read
 
 jobs:
+  release-origin-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out source without retaining credentials
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Set up Helm
+        uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+        with:
+          version: v4.2.0
+      - name: Verify write isolation and byte-exact release retention
+        run: bash deploy/helm/fugue-release-origin/smoke-test.sh
   observer-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 15

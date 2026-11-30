@@ -1292,8 +1292,8 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 		t.Fatal("candidate workflow should not accept privileged or scheduled triggers")
 	}
 	jobs := yamlMappingValue(t, root, "jobs")
-	if !reflect.DeepEqual(yamlMappingKeys(t, jobs), []string{"candidate-binaries", "candidate-images", "observer-tests"}) {
-		t.Fatal("candidate workflow must contain only the binary build, OCI export, and isolated observer tests")
+	if !reflect.DeepEqual(yamlMappingKeys(t, jobs), []string{"candidate-binaries", "candidate-images", "observer-tests", "release-origin-test"}) {
+		t.Fatal("candidate workflow must contain only the binary build, OCI export, and isolated tests")
 	}
 	for _, fixture := range []struct {
 		job         string
@@ -1307,6 +1307,8 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 			[]string{"env", "name", "run"}, []string{"docker buildx build", "--platform linux/amd64", "--output \"type=oci,dest=$archive\"", "org.opencontainers.image.revision", "sha256sum"}},
 		{"observer-tests", []string{"actions/checkout", "actions/setup-go", "", "", ""},
 			[]string{"env", "name", "run"}, []string{"go test -mod=readonly", "./internal/productioncontrol ./cmd/fugue-production-control"}},
+		{"release-origin-test", []string{"actions/checkout", "azure/setup-helm", ""},
+			[]string{"name", "run"}, []string{"bash deploy/helm/fugue-release-origin/smoke-test.sh"}},
 	} {
 		job := yamlMappingValue(t, jobs, fixture.job)
 		jobKeys := []string{"runs-on", "steps", "timeout-minutes"}

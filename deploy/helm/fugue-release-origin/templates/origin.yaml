@@ -1,0 +1,127 @@
+{{- $image := required "set image to a digest-pinned Distribution image" .Values.image -}}
+{{- if not (regexMatch "^[^@[:space:]]+@sha256:[a-f0-9]{64}$" $image) -}}
+{{- fail "image must be pinned by SHA-256 digest" -}}
+{{- end -}}
+{{- $tlsSecret := required "set tlsSecret to the release origin TLS secret" .Values.tlsSecret -}}
+{{- $claim := required "set existingClaim to the dedicated retained release origin PVC" .Values.existingClaim -}}
+{{- $labels := dict "app.kubernetes.io/name" .Chart.Name "app.kubernetes.io/instance" .Release.Name -}}
+{{- $reader := dict "addr" ":5000" "tls" (dict "certificate" "/etc/registry-tls/tls.crt" "key" "/etc/registry-tls/tls.key") -}}
+{{- $intake := dict "addr" "127.0.0.1:5001" -}}
+{{- $commonStorage := dict "delete" (dict "enabled" false) "filesystem" (dict "rootdirectory" "/var/lib/registry") "redirect" (dict "disable" true) -}}
+{{- $readStorage := merge (dict "maintenance" (dict "readonly" (dict "enabled" true) "uploadpurging" (dict "enabled" false))) $commonStorage -}}
+{{- $writeStorage := merge (dict "maintenance" (dict "uploadpurging" (dict "enabled" true "age" "168h" "interval" "24h" "dryrun" false))) $commonStorage -}}
+{{- $readConfig := dict "version" "0.1" "storage" $readStorage "http" $reader -}}
+{{- $writeConfig := dict "version" "0.1" "storage" $writeStorage "http" $intake -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-config
+data:
+  reader.yml: |
+    {{- toYaml $readConfig | nindent 4 }}
+  intake.yml: |
+    {{- toYaml $writeConfig | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- toYaml $labels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- toYaml $labels | nindent 8 }}
+      annotations:
+        checksum/config: {{ list $readConfig $writeConfig | toJson | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10000
+        runAsGroup: 10000
+        fsGroup: 10000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        {{- range $mode := list "reader" "intake" }}
+        - name: {{ $mode }}
+          image: {{ $image | quote }}
+          command: ["registry", "serve"]
+          args: [{{ printf "/etc/release-origin/%s.yml" $mode | quote }}]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml $.Values.resources | nindent 12 }}
+          {{- if eq $mode "reader" }}
+          ports:
+            - name: https
+              containerPort: 5000
+          readinessProbe:
+            httpGet:
+              scheme: HTTPS
+              path: /v2/
+              port: https
+          {{- end }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/release-origin
+              readOnly: true
+            - name: artifacts
+              mountPath: /var/lib/registry
+              readOnly: {{ eq $mode "reader" }}
+            {{- if eq $mode "reader" }}
+            - name: tls
+              mountPath: /etc/registry-tls
+              readOnly: true
+            {{- end }}
+        {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ .Release.Name }}-config
+        - name: tls
+          secret:
+            secretName: {{ $tlsSecret | quote }}
+            defaultMode: 0440
+        - name: artifacts
+          persistentVolumeClaim:
+            claimName: {{ $claim | quote }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  selector:
+    {{- toYaml $labels | nindent 4 }}
+  ports:
+    - name: https
+      port: 443
+      targetPort: https
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml $labels | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports:
+        - port: 5000
+          protocol: TCP
