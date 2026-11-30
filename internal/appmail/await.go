@@ -6,8 +6,9 @@ import (
 	"errors"
 	"time"
 
+	"fugue/internal/appmail/contract"
 	"fugue/internal/model"
-	"fugue/internal/store"
+	storecontract "fugue/internal/store/contract"
 )
 
 // AwaitReconciliation preserves the foreground response after the Controller
@@ -16,8 +17,8 @@ import (
 func AwaitReconciliation(
 	ctx context.Context,
 	binding model.AppMailBinding,
-	readStatus func(context.Context, string) (store.AppMailReconcileStatus, error),
-	observe func(context.Context) (json.RawMessage, error),
+	readStatus func(context.Context, string) (contract.AppMailReconcileStatus, error),
+	observe func(context.Context, model.AppMailBinding) (json.RawMessage, error),
 ) (json.RawMessage, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -28,7 +29,7 @@ func AwaitReconciliation(
 		if ctx.Err() != nil {
 			return nil, errors.New("mail reconciliation pending")
 		}
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
+		if err != nil && !errors.Is(err, storecontract.ErrNotFound) {
 			return nil, errors.New("mail reconciliation unavailable")
 		}
 		if status.Generation > binding.Generation {
@@ -36,8 +37,8 @@ func AwaitReconciliation(
 		}
 		if status.Generation == binding.Generation {
 			switch status.LastResult {
-			case store.AppMailReconcileSynced:
-				observation, err := observe(ctx)
+			case contract.AppMailReconcileSynced:
+				observation, err := observe(ctx, binding)
 				if err != nil {
 					return nil, err
 				}
@@ -45,11 +46,11 @@ func AwaitReconciliation(
 					return nil, err
 				}
 				return observation, nil
-			case store.AppMailReconcileProviderUnavailable:
+			case contract.AppMailReconcileProviderUnavailable:
 				return nil, errors.New("mail provider unavailable")
-			case store.AppMailReconcileMetadataUnavailable:
+			case contract.AppMailReconcileMetadataUnavailable:
 				return nil, errors.New("mail reconciliation unavailable")
-			case store.AppMailReconcileDesiredChanged:
+			case contract.AppMailReconcileDesiredChanged:
 				return nil, errors.New("mail binding changed")
 			}
 		}
