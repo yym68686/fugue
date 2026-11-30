@@ -72,6 +72,18 @@ jobs:
             ./internal/releaseguardian ./internal/releaseguardian/participation ./cmd/fugue-production-control
       - name: Verify registry rehome shadow and journal-backed draft parity
         run: go test -mod=readonly -count=1 -run '^TestRegistryRehomeApprovalReadyDraft$' ./internal/releaseguardian
+      - name: Verify registry rehome single-writer claims and settlement on disposable PostgreSQL
+        env:
+          POSTGRES_FIXTURE: ${{ job.services.postgres.id }}
+          FUGUE_TEST_PRODUCTION_CONTROL_DATABASE_URL: postgresql://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test_control?sslmode=disable
+        run: |
+          set -euo pipefail
+          docker exec "$POSTGRES_FIXTURE" psql -X -U postgres -d fugue_test -v ON_ERROR_STOP=1 \
+            -c 'CREATE DATABASE fugue_test_control'
+          go test -mod=readonly -count=1 -json -run '^TestPostgresJournalReplayAndAtomicAudit$' ./internal/productioncontrol \
+            | tee "$RUNNER_TEMP/fugue-control-journal-test.json"
+          jq -se 'any(.[]; .Action == "pass" and .Test == "TestPostgresJournalReplayAndAtomicAudit")' \
+            "$RUNNER_TEMP/fugue-control-journal-test.json"
       - name: Verify the import queue observer with the production PostgreSQL major
         env:
           POSTGRES_FIXTURE: ${{ job.services.postgres.id }}

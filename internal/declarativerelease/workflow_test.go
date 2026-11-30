@@ -1305,9 +1305,9 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 			[]string{"env", "name", "run"}, []string{"go build -mod=readonly", "sha256sum"}},
 		{"candidate-images", []string{"actions/checkout", "", "actions/upload-artifact"},
 			[]string{"env", "name", "run"}, []string{"docker buildx build", "--platform linux/amd64", "--output \"type=oci,dest=$archive\"", "org.opencontainers.image.revision", "sha256sum"}},
-		{"observer-tests", []string{"actions/checkout", "actions/setup-go", "", "", ""},
+		{"observer-tests", []string{"actions/checkout", "actions/setup-go", "", "", "", "", ""},
 			[]string{"env", "name", "run"}, []string{"go test -mod=readonly", "./internal/productioncontrol ./cmd/fugue-production-control"}},
-		{"release-origin-test", []string{"actions/checkout", "azure/setup-helm", ""},
+		{"release-origin-test", []string{"actions/checkout", "azure/setup-helm", "", ""},
 			[]string{"name", "run"}, []string{"bash deploy/helm/fugue-release-origin/smoke-test.sh"}},
 	} {
 		job := yamlMappingValue(t, jobs, fixture.job)
@@ -1330,12 +1330,22 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 			step := steps.Content[i]
 			if action == "" {
 				keys, checks := fixture.buildKeys, fixture.buildChecks
+				if fixture.job == "release-origin-test" && i == 3 {
+					checks = []string{"bash deploy/helm/fugue-release-rehome-admission/smoke-test.sh"}
+				}
 				if fixture.job == "observer-tests" {
 					switch i {
 					case 3:
 						keys = []string{"name", "run"}
 						checks = []string{"go test -mod=readonly", "ObserveParticipationRecovery", "./internal/releaseguardian/participation"}
 					case 4:
+						keys = []string{"name", "run"}
+						checks = []string{"go test -mod=readonly", "^TestRegistryRehomeApprovalReadyDraft$", "./internal/releaseguardian"}
+					case 5:
+						checks = []string{`docker exec "$POSTGRES_FIXTURE" psql -X -U postgres -d fugue_test`,
+							"CREATE DATABASE fugue_test_control", "go test -mod=readonly", "^TestPostgresJournalReplayAndAtomicAudit$",
+							"./internal/productioncontrol", `.Action == "pass" and .Test == "TestPostgresJournalReplayAndAtomicAudit"`}
+					case 6:
 						checks = []string{`docker exec "$POSTGRES_FIXTURE" psql -X -U postgres -d fugue_test`,
 							"CREATE DATABASE fugue_test_import_fence", "go test -mod=readonly", "^TestAppDatabaseImportActivationPostgres$", "./internal/dbimportworker"}
 					}
@@ -1390,12 +1400,21 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 			"postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test?sslmode=disable" {
 		t.Fatal("observer tests must use the loopback-only fixture DSN")
 	}
-	importEnv := yamlMappingValue(t, observerSteps[4], "env")
-	if !reflect.DeepEqual(yamlMappingKeys(t, importEnv), []string{"FUGUE_IMPORT_FENCE_TEST_DATABASE_URL", "POSTGRES_FIXTURE"}) ||
-		yamlMappingValue(t, importEnv, "FUGUE_IMPORT_FENCE_TEST_DATABASE_URL").Value !=
-			"postgresql://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test_import_fence?sslmode=disable" ||
-		yamlMappingValue(t, importEnv, "POSTGRES_FIXTURE").Value != "${{ job.services.postgres.id }}" {
-		t.Fatal("import fence tests must use only the job's disposable PostgreSQL container")
+	for _, fixture := range []struct {
+		step     int
+		variable string
+		database string
+	}{
+		{5, "FUGUE_TEST_PRODUCTION_CONTROL_DATABASE_URL", "fugue_test_control"},
+		{6, "FUGUE_IMPORT_FENCE_TEST_DATABASE_URL", "fugue_test_import_fence"},
+	} {
+		env := yamlMappingValue(t, observerSteps[fixture.step], "env")
+		dsn := "postgresql://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/" + fixture.database + "?sslmode=disable"
+		if !reflect.DeepEqual(yamlMappingKeys(t, env), []string{fixture.variable, "POSTGRES_FIXTURE"}) ||
+			yamlMappingValue(t, env, fixture.variable).Value != dsn ||
+			yamlMappingValue(t, env, "POSTGRES_FIXTURE").Value != "${{ job.services.postgres.id }}" {
+			t.Fatalf("%s must use only the job's disposable PostgreSQL container", fixture.variable)
+		}
 	}
 	for _, forbidden := range []string{"secrets.", "github.token", "id-token:", "self-hosted", "kubectl", "ghcr.io", "--push", "type=registry", "docker push", "deploy-declarative-component"} {
 		if strings.Contains(string(raw), forbidden) {
