@@ -1,4 +1,4 @@
-package operationqueue_test
+package integration_test
 
 import (
 	"strconv"
