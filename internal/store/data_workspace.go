@@ -1528,6 +1528,16 @@ func (s *Store) pgCreateDataTransfer(transfer model.DataTransfer) (model.DataTra
 	if err != nil {
 		return model.DataTransfer{}, err
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return insertDataTransfer(ctx, s.db, workspace.TenantID, transfer)
+}
+
+type dataTransferQueryer interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func insertDataTransfer(ctx context.Context, db dataTransferQueryer, tenantID string, transfer model.DataTransfer) (model.DataTransfer, error) {
 	transfer.Manifest = model.NormalizeDataManifest(transfer.Manifest)
 	if transfer.ID == "" {
 		transfer.ID = model.NewID("data_transfer")
@@ -1541,7 +1551,7 @@ func (s *Store) pgCreateDataTransfer(transfer model.DataTransfer) (model.DataTra
 		transfer.Status = model.DataTransferStatusPlanned
 	}
 	if strings.TrimSpace(transfer.TenantID) == "" {
-		transfer.TenantID = workspace.TenantID
+		transfer.TenantID = tenantID
 	}
 	if transfer.PartSize == 0 {
 		transfer.PartSize = defaultDataMultipartPartSize
@@ -1558,9 +1568,7 @@ func (s *Store) pgCreateDataTransfer(transfer model.DataTransfer) (model.DataTra
 	if err != nil {
 		return model.DataTransfer{}, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	return scanDataTransfer(s.db.QueryRowContext(ctx, `
+	return scanDataTransfer(db.QueryRowContext(ctx, `
 INSERT INTO fugue_data_transfers (id, tenant_id, workspace_id, snapshot_id, version, message, direction, status, source, target, manifest_json, plan_blobs_json, part_size, expires_at, bytes_total, bytes_done, files_total, files_done, error_code, error_message, created_at, updated_at, started_at, finished_at, prewarm_cache_json)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
 RETURNING id, COALESCE(tenant_id, ''), workspace_id, snapshot_id, version, message, direction, status, source, target, manifest_json, plan_blobs_json, part_size, expires_at, bytes_total, bytes_done, files_total, files_done, error_code, error_message, created_at, updated_at, started_at, finished_at, prewarm_cache_json
@@ -1570,6 +1578,10 @@ RETURNING id, COALESCE(tenant_id, ''), workspace_id, snapshot_id, version, messa
 func (s *Store) pgUpdateDataTransfer(transfer model.DataTransfer) (model.DataTransfer, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	return updateDataTransferRecord(ctx, s.db, transfer)
+}
+
+func updateDataTransferRecord(ctx context.Context, db dataTransferQueryer, transfer model.DataTransfer) (model.DataTransfer, error) {
 	expectedUpdatedAt := transfer.UpdatedAt
 	transfer.UpdatedAt = time.Now().UTC()
 	transfer.Manifest = model.NormalizeDataManifest(transfer.Manifest)
@@ -1585,7 +1597,7 @@ func (s *Store) pgUpdateDataTransfer(transfer model.DataTransfer) (model.DataTra
 	if err != nil {
 		return model.DataTransfer{}, err
 	}
-	updated, err := scanDataTransfer(s.db.QueryRowContext(ctx, `
+	updated, err := scanDataTransfer(db.QueryRowContext(ctx, `
 UPDATE fugue_data_transfers
 SET snapshot_id = $2, version = $3, message = $4, status = $5, manifest_json = $6, plan_blobs_json = $7, part_size = $8, expires_at = $9, bytes_total = $10, bytes_done = $11, files_total = $12, files_done = $13, error_code = $14, error_message = $15, updated_at = $16, started_at = $17, finished_at = $18, prewarm_cache_json=$19
 WHERE id = $1 AND ($20::timestamptz='0001-01-01T00:00:00Z' OR updated_at=$20) AND (status NOT IN ('completed','failed','canceled') OR status=$5)
@@ -1593,7 +1605,7 @@ RETURNING id, COALESCE(tenant_id, ''), workspace_id, snapshot_id, version, messa
 `, transfer.ID, transfer.SnapshotID, transfer.Version, transfer.Message, transfer.Status, manifestJSON, planBlobsJSON, transfer.PartSize, transfer.ExpiresAt, transfer.BytesTotal, transfer.BytesDone, transfer.FilesTotal, transfer.FilesDone, transfer.ErrorCode, transfer.ErrorMessage, transfer.UpdatedAt, transfer.StartedAt, transfer.FinishedAt, cacheJSON, expectedUpdatedAt))
 	if errors.Is(err, ErrNotFound) {
 		var exists bool
-		if checkErr := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM fugue_data_transfers WHERE id=$1)`, transfer.ID).Scan(&exists); checkErr != nil {
+		if checkErr := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM fugue_data_transfers WHERE id=$1)`, transfer.ID).Scan(&exists); checkErr != nil {
 			return model.DataTransfer{}, checkErr
 		}
 		if exists {
@@ -1606,10 +1618,18 @@ RETURNING id, COALESCE(tenant_id, ''), workspace_id, snapshot_id, version, messa
 func (s *Store) pgGetDataTransfer(id string) (model.DataTransfer, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return scanDataTransfer(s.db.QueryRowContext(ctx, `
+	return readDataTransfer(ctx, s.db, id, false)
+}
+
+func readDataTransfer(ctx context.Context, db dataTransferQueryer, id string, lock bool) (model.DataTransfer, error) {
+	query := `
 SELECT id, COALESCE(tenant_id, ''), workspace_id, snapshot_id, version, message, direction, status, source, target, manifest_json, plan_blobs_json, part_size, expires_at, bytes_total, bytes_done, files_total, files_done, error_code, error_message, created_at, updated_at, started_at, finished_at, prewarm_cache_json
 FROM fugue_data_transfers WHERE id = $1
-`, id))
+`
+	if lock {
+		query += " FOR UPDATE"
+	}
+	return scanDataTransfer(db.QueryRowContext(ctx, query, id))
 }
 
 func (s *Store) pgListDataTransfers(tenantID, workspaceID string, platformAdmin bool) ([]model.DataTransfer, error) {
