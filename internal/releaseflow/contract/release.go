@@ -1,0 +1,52 @@
+// Package contract defines release and traffic values shared by commands and storage.
+package contract
+
+import (
+	"strings"
+	"time"
+
+	"fugue/internal/model"
+)
+
+type Promotion struct {
+	TenantID       string
+	AppID          string
+	ReleaseID      string
+	ActorType      string
+	ActorID        string
+	Weight         int
+	At             time.Time
+	RetentionUntil *time.Time
+}
+
+type TrafficRestoration struct {
+	TenantID         string
+	AppID            string
+	ActorType        string
+	ActorID          string
+	AbortedReleaseID string
+	MarkFailed       bool
+	Reason           string
+}
+
+func IsRetired(release model.AppRelease) bool {
+	return release.Status == model.AppReleaseStatusRetired || release.Role == model.AppReleaseRoleRetired
+}
+
+func NormalizeRole(role string) string {
+	switch role = strings.ToLower(strings.TrimSpace(role)); role {
+	case model.AppReleaseRoleStable, model.AppReleaseRoleCandidate, model.AppReleaseRolePrevious, model.AppReleaseRoleRetired:
+		return role
+	default:
+		return ""
+	}
+}
+
+func NormalizeStatus(status string) string {
+	switch status = strings.ToLower(strings.TrimSpace(status)); status {
+	case model.AppReleaseStatusCreating, model.AppReleaseStatusReady, model.AppReleaseStatusServing, model.AppReleaseStatusDraining, model.AppReleaseStatusFailed, model.AppReleaseStatusRetired:
+		return status
+	default:
+		return model.AppReleaseStatusReady
+	}
+}

@@ -8,19 +8,19 @@ import (
 	"testing"
 	"time"
 
-	"fugue/internal/store"
+	"fugue/internal/observationstorage"
 )
 
 type evidenceRetentionFixture struct {
-	progress store.QualityEvidenceRetentionProgress
+	progress observationstorage.QualityEvidenceRetentionProgress
 	err      error
 }
 
-func (f evidenceRetentionFixture) RunQualityEvidenceRetentionPass(context.Context) (store.QualityEvidenceRetentionPass, error) {
-	return store.QualityEvidenceRetentionPass{}, errors.New("metrics must not prune")
+func (f evidenceRetentionFixture) RunQualityEvidenceRetentionPass(context.Context) (observationstorage.QualityEvidenceRetentionPass, error) {
+	return observationstorage.QualityEvidenceRetentionPass{}, errors.New("metrics must not prune")
 }
 
-func (f evidenceRetentionFixture) ReadQualityEvidenceRetentionProgress(context.Context) (store.QualityEvidenceRetentionProgress, error) {
+func (f evidenceRetentionFixture) ReadQualityEvidenceRetentionProgress(context.Context) (observationstorage.QualityEvidenceRetentionProgress, error) {
 	return f.progress, f.err
 }
 
@@ -33,10 +33,10 @@ func TestEvidenceRetentionMetricsDoNotManufactureProgress(t *testing.T) {
 	}{
 		{"unavailable", evidenceRetentionFixture{err: errors.New("DB failure")},
 			[]string{"fugue_quality_evidence_retention_storage_available 0"}, []string{"DB failure", "retention_completed_timestamp"}},
-		{"standby", evidenceRetentionFixture{progress: store.QualityEvidenceRetentionProgress{Owner: "api"}},
+		{"standby", evidenceRetentionFixture{progress: observationstorage.QualityEvidenceRetentionProgress{Owner: "api"}},
 			[]string{"retention_storage_available 1", `retention_writer_owner{owner="api"} 1`, "retention_completed_passes 0"},
 			[]string{"retention_completed_timestamp"}},
-		{"reopened", evidenceRetentionFixture{progress: store.QualityEvidenceRetentionProgress{
+		{"reopened", evidenceRetentionFixture{progress: observationstorage.QualityEvidenceRetentionProgress{
 			Owner: "worker", CompletedAt: time.Unix(1700000000, 0), CompletedPasses: 2, TotalDeleted: 257,
 		}}, []string{`retention_writer_owner{owner="worker"} 1`, "retention_completed_passes 2", "retention_deleted_objects 257",
 			"retention_completed_timestamp_seconds"}, nil},
@@ -67,12 +67,12 @@ func TestEvidenceRetentionRetryWaitsOutsideTheWriteTransaction(t *testing.T) {
 		want  time.Duration
 	}{
 		{"busy", 0, nil, 10 * time.Second},
-		{"completed", store.QualityEvidenceRetentionBatchRows, nil, 10 * time.Second},
+		{"completed", observationstorage.QualityEvidenceRetentionBatchRows, nil, 10 * time.Second},
 		{"completed", 255, nil, time.Minute},
 		{"standby", 0, nil, time.Minute},
 		{"", 0, errors.New("DB failure"), time.Minute},
 	} {
-		got := evidenceRetentionRetryDelay(store.QualityEvidenceRetentionPass{State: tc.state, Deleted: tc.count}, tc.err)
+		got := evidenceRetentionRetryDelay(observationstorage.QualityEvidenceRetentionPass{State: tc.state, Deleted: tc.count}, tc.err)
 		if got != tc.want {
 			t.Fatalf("state=%q count=%d err=%v: %v != %v", tc.state, tc.count, tc.err, got, tc.want)
 		}

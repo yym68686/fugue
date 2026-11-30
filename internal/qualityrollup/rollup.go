@@ -14,7 +14,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/observability"
-	"fugue/internal/store"
+	"fugue/internal/qualityrollup/contract"
 )
 
 const Interval = 5 * time.Minute
@@ -35,9 +35,8 @@ var edgeQualityRollupWindows = []struct {
 // Builder owns the rollup execution and its process-local metrics. Completed
 // windows are tracked in the store, not in the lifetime of the builder.
 type Builder struct {
-	store        *store.Store
+	begin        func(context.Context) (contract.BuildSession, error)
 	log          *log.Logger
-	writer       store.EdgeQualityRollupWriter
 	mu           sync.Mutex
 	lastRun      time.Time
 	lastSuccess  time.Time
@@ -48,16 +47,12 @@ type Builder struct {
 	lastError    string
 }
 
-func New(storage *store.Store, logger *log.Logger) *Builder {
-	return &Builder{store: storage, log: logger}
-}
-
-func NewWorker(storage *store.Store, logger *log.Logger) *Builder {
-	return &Builder{store: storage, log: logger, writer: store.EdgeQualityRollupWorkerWriter}
+func New(begin func(context.Context) (contract.BuildSession, error), logger *log.Logger) *Builder {
+	return &Builder{begin: begin, log: logger}
 }
 
 func (b *Builder) Run(ctx context.Context) {
-	if b == nil || b.store == nil || ctx.Err() != nil {
+	if b == nil || b.begin == nil || ctx.Err() != nil {
 		return
 	}
 	b.runOnce(ctx, time.Now().UTC())
@@ -105,29 +100,16 @@ func (b *Builder) runOnce(ctx context.Context, now time.Time) {
 }
 
 func (b *Builder) runOwnedPass(ctx context.Context, now time.Time) (int, bool, error) {
-	session, err := b.store.BeginEdgeQualityRollupBuild(ctx)
-	if err != nil {
+	session, err := b.begin(ctx)
+	if session == nil || err != nil {
 		return 0, false, err
 	}
 	defer session.Rollback()
-	acquired, err := session.AcquireWriter(b.writer)
-	if !acquired || err != nil {
-		return 0, false, err
-	}
 	count, err := b.rebuildSession(session, now)
 	return count, true, err
 }
 
-func (b *Builder) rebuild(ctx context.Context, now time.Time) (int, error) {
-	session, err := b.store.BeginEdgeQualityRollupBuild(ctx)
-	if err != nil {
-		return 0, err
-	}
-	defer session.Rollback()
-	return b.rebuildSession(session, now)
-}
-
-func (b *Builder) rebuildSession(session *store.EdgeQualityRollupBuildSession, now time.Time) (int, error) {
+func (b *Builder) rebuildSession(session contract.BuildSession, now time.Time) (int, error) {
 	now = now.UTC()
 	watermarks, err := session.Watermarks()
 	if err != nil {
@@ -348,11 +330,11 @@ func newEdgeQualityRollupBuildState(plans []edgeQualityRollupWindowPlan) *edgeQu
 	}
 }
 
-func (b *edgeQualityRollupBuildState) percentileWindows() []store.EdgeQualityPercentileWindow {
-	windows := make([]store.EdgeQualityPercentileWindow, 0)
+func (b *edgeQualityRollupBuildState) percentileWindows() []contract.EdgeQualityPercentileWindow {
+	windows := make([]contract.EdgeQualityPercentileWindow, 0)
 	for _, plan := range b.plans {
 		for _, target := range plan.Targets {
-			windows = append(windows, store.EdgeQualityPercentileWindow{
+			windows = append(windows, contract.EdgeQualityPercentileWindow{
 				ID:        target.ID,
 				Window:    target.Window,
 				StartedAt: target.StartedAt,
@@ -364,7 +346,7 @@ func (b *edgeQualityRollupBuildState) percentileWindows() []store.EdgeQualityPer
 	return windows
 }
 
-func (b *edgeQualityRollupBuildState) addSamples(samples []model.EdgePerformanceSample, percentileWeights map[store.EdgeQualityPercentileValueKey]int) {
+func (b *edgeQualityRollupBuildState) addSamples(samples []model.EdgePerformanceSample, percentileWeights map[contract.EdgeQualityPercentileValueKey]int) {
 	for _, sample := range samples {
 		hostname := normalizedHostname(sample.Hostname)
 		edgeGroupID := strings.TrimSpace(sample.EdgeGroupID)
@@ -432,7 +414,7 @@ func edgeQualityPercentileBucketKey(targetID int64, key edgeQualityRollupKey) st
 	}, "\x00"))
 }
 
-func (b *edgeQualityRollupBuildState) rollups(percentiles map[string]store.EdgeQualityPercentileSet, now time.Time) []model.EdgeQualityRollup {
+func (b *edgeQualityRollupBuildState) rollups(percentiles map[string]contract.EdgeQualityPercentileSet, now time.Time) []model.EdgeQualityRollup {
 	out := make([]model.EdgeQualityRollup, 0, len(b.accumulators))
 	for _, accumulator := range b.accumulators {
 		out = append(out, accumulator.rollup(percentiles[accumulator.PercentileBucketKey], now))
@@ -444,7 +426,7 @@ func (b *edgeQualityRollupBuildState) rollups(percentiles map[string]store.EdgeQ
 // WindowAccumulator aggregates an explicit window incrementally in memory.
 type WindowAccumulator struct {
 	builder *edgeQualityRollupBuildState
-	weights map[store.EdgeQualityPercentileValueKey]int
+	weights map[contract.EdgeQualityPercentileValueKey]int
 }
 
 func NewWindowAccumulator(window string, startedAt, endedAt time.Time) *WindowAccumulator {
@@ -453,7 +435,7 @@ func NewWindowAccumulator(window string, startedAt, endedAt time.Time) *WindowAc
 		Duration: target.Duration,
 		Targets:  map[int64]*edgeQualityRollupWindowTarget{endedAt.UnixNano(): target},
 	}})
-	return &WindowAccumulator{builder: builder, weights: map[store.EdgeQualityPercentileValueKey]int{}}
+	return &WindowAccumulator{builder: builder, weights: map[contract.EdgeQualityPercentileValueKey]int{}}
 }
 
 func (a *WindowAccumulator) AddSamples(samples []model.EdgePerformanceSample) {
@@ -464,12 +446,12 @@ func (a *WindowAccumulator) Rollups(now time.Time) []model.EdgeQualityRollup {
 	return a.builder.rollups(edgeQualityPercentilesFromWeights(a.weights), now)
 }
 
-func edgeQualityPercentilesFromWeights(weights map[store.EdgeQualityPercentileValueKey]int) map[string]store.EdgeQualityPercentileSet {
-	grouped := map[string]map[store.EdgeQualityPercentileMetric]map[int64]int{}
+func edgeQualityPercentilesFromWeights(weights map[contract.EdgeQualityPercentileValueKey]int) map[string]contract.EdgeQualityPercentileSet {
+	grouped := map[string]map[contract.EdgeQualityPercentileMetric]map[int64]int{}
 	for key, weight := range weights {
 		byMetric := grouped[key.BucketKey]
 		if byMetric == nil {
-			byMetric = map[store.EdgeQualityPercentileMetric]map[int64]int{}
+			byMetric = map[contract.EdgeQualityPercentileMetric]map[int64]int{}
 			grouped[key.BucketKey] = byMetric
 		}
 		values := byMetric[key.Metric]
@@ -479,11 +461,11 @@ func edgeQualityPercentilesFromWeights(weights map[store.EdgeQualityPercentileVa
 		}
 		values[key.Value] += weight
 	}
-	results := map[string]store.EdgeQualityPercentileSet{}
+	results := map[string]contract.EdgeQualityPercentileSet{}
 	for bucketKey, byMetric := range grouped {
-		percentileSet := store.EdgeQualityPercentileSet{}
+		percentileSet := contract.EdgeQualityPercentileSet{}
 		for metric, values := range byMetric {
-			percentileSet[metric] = store.EdgeQualityPercentiles{
+			percentileSet[metric] = contract.EdgeQualityPercentiles{
 				P10: groupedEdgeQualityWeightedQuantile(values, 0.10),
 				P50: groupedEdgeQualityWeightedQuantile(values, 0.50),
 				P95: groupedEdgeQualityWeightedQuantile(values, 0.95),
@@ -555,14 +537,14 @@ func sortEdgeQualityRollupOutput(out []model.EdgeQualityRollup) {
 	})
 }
 
-func accumulateEdgeQualityRollup(accumulator *edgeQualityRollupAccumulator, sample model.EdgePerformanceSample, percentileWeights map[store.EdgeQualityPercentileValueKey]int) {
+func accumulateEdgeQualityRollup(accumulator *edgeQualityRollupAccumulator, sample model.EdgePerformanceSample, percentileWeights map[contract.EdgeQualityPercentileValueKey]int) {
 	requestCount, uploadBPS := accumulateEdgeQualityRollupScalars(accumulator, sample)
-	addEdgeQualityPercentileWeight(percentileWeights, accumulator.PercentileBucketKey, store.EdgeQualityPercentileTTFB, sample.TTFBMS, requestCount)
-	addEdgeQualityPercentileWeight(percentileWeights, accumulator.PercentileBucketKey, store.EdgeQualityPercentileUpload, uploadBPS, requestCount)
-	addEdgeQualityPercentileWeight(percentileWeights, accumulator.PercentileBucketKey, store.EdgeQualityPercentileMinWindow, sample.MinWindowBPS, requestCount)
-	addEdgeQualityPercentileWeight(percentileWeights, accumulator.PercentileBucketKey, store.EdgeQualityPercentileMaxReadGap, sample.MaxReadGapMS, requestCount)
-	addEdgeQualityPercentileWeight(percentileWeights, accumulator.PercentileBucketKey, store.EdgeQualityPercentileResponseEgress, sample.ResponseEgressBPS, requestCount)
-	addEdgeQualityPercentileWeight(percentileWeights, accumulator.PercentileBucketKey, store.EdgeQualityPercentileResponseWrite, sample.ResponseWriteMS, requestCount)
+	addEdgeQualityPercentileWeight(percentileWeights, accumulator.PercentileBucketKey, contract.EdgeQualityPercentileTTFB, sample.TTFBMS, requestCount)
+	addEdgeQualityPercentileWeight(percentileWeights, accumulator.PercentileBucketKey, contract.EdgeQualityPercentileUpload, uploadBPS, requestCount)
+	addEdgeQualityPercentileWeight(percentileWeights, accumulator.PercentileBucketKey, contract.EdgeQualityPercentileMinWindow, sample.MinWindowBPS, requestCount)
+	addEdgeQualityPercentileWeight(percentileWeights, accumulator.PercentileBucketKey, contract.EdgeQualityPercentileMaxReadGap, sample.MaxReadGapMS, requestCount)
+	addEdgeQualityPercentileWeight(percentileWeights, accumulator.PercentileBucketKey, contract.EdgeQualityPercentileResponseEgress, sample.ResponseEgressBPS, requestCount)
+	addEdgeQualityPercentileWeight(percentileWeights, accumulator.PercentileBucketKey, contract.EdgeQualityPercentileResponseWrite, sample.ResponseWriteMS, requestCount)
 }
 
 func accumulateEdgeQualityRollupScalars(accumulator *edgeQualityRollupAccumulator, sample model.EdgePerformanceSample) (int, int64) {
@@ -640,14 +622,14 @@ func (a *edgeQualityRollupAccumulator) addAverage(value int64, weight int, weigh
 	*count += weight
 }
 
-func addEdgeQualityPercentileWeight(weights map[store.EdgeQualityPercentileValueKey]int, bucketKey string, metric store.EdgeQualityPercentileMetric, value int64, weight int) {
+func addEdgeQualityPercentileWeight(weights map[contract.EdgeQualityPercentileValueKey]int, bucketKey string, metric contract.EdgeQualityPercentileMetric, value int64, weight int) {
 	if weights == nil || value <= 0 || weight <= 0 {
 		return
 	}
-	weights[store.EdgeQualityPercentileValueKey{BucketKey: bucketKey, Metric: metric, Value: value}] += weight
+	weights[contract.EdgeQualityPercentileValueKey{BucketKey: bucketKey, Metric: metric, Value: value}] += weight
 }
 
-func (a *edgeQualityRollupAccumulator) rollup(percentiles store.EdgeQualityPercentileSet, now time.Time) model.EdgeQualityRollup {
+func (a *edgeQualityRollupAccumulator) rollup(percentiles contract.EdgeQualityPercentileSet, now time.Time) model.EdgeQualityRollup {
 	requestCount := a.RequestCount
 	if requestCount <= 0 {
 		requestCount = a.SampleRecords
@@ -669,9 +651,9 @@ func (a *edgeQualityRollupAccumulator) rollup(percentiles store.EdgeQualityPerce
 		ErrorCount:                a.ErrorCount,
 		CacheHitCount:             a.CacheHitCount,
 		CacheObservationCount:     a.CacheObservationCount,
-		P50TTFBMS:                 percentiles[store.EdgeQualityPercentileTTFB].P50,
-		P95TTFBMS:                 percentiles[store.EdgeQualityPercentileTTFB].P95,
-		P99TTFBMS:                 percentiles[store.EdgeQualityPercentileTTFB].P99,
+		P50TTFBMS:                 percentiles[contract.EdgeQualityPercentileTTFB].P50,
+		P95TTFBMS:                 percentiles[contract.EdgeQualityPercentileTTFB].P95,
+		P99TTFBMS:                 percentiles[contract.EdgeQualityPercentileTTFB].P99,
 		AvgUpstreamMS:             divideWeighted(a.UpstreamWeightedMS, requestCount),
 		AvgTotalMS:                divideWeighted(a.TotalWeightedMS, requestCount),
 		AvgOriginDNSMS:            divideWeighted(a.OriginDNSWeightedMS, a.OriginDNSSampleCount),
@@ -681,14 +663,14 @@ func (a *edgeQualityRollupAccumulator) rollup(percentiles store.EdgeQualityPerce
 		AvgOriginTTFBMS:           divideWeighted(a.OriginTTFBWeightedMS, a.OriginTTFBSampleCount),
 		AvgOriginTotalMS:          divideWeighted(a.OriginTotalWeightedMS, a.OriginTotalSampleCount),
 		AvgUploadEffectiveBPS:     divideWeighted(a.UploadWeightedBPS, a.UploadSampleCount),
-		P10UploadEffectiveBPS:     percentiles[store.EdgeQualityPercentileUpload].P10,
+		P10UploadEffectiveBPS:     percentiles[contract.EdgeQualityPercentileUpload].P10,
 		AvgMinWindowBPS:           divideWeighted(a.MinWindowWeightedBPS, a.MinWindowSampleCount),
-		P10MinWindowBPS:           percentiles[store.EdgeQualityPercentileMinWindow].P10,
-		P95MaxReadGapMS:           percentiles[store.EdgeQualityPercentileMaxReadGap].P95,
+		P10MinWindowBPS:           percentiles[contract.EdgeQualityPercentileMinWindow].P10,
+		P95MaxReadGapMS:           percentiles[contract.EdgeQualityPercentileMaxReadGap].P95,
 		AvgBodyReadBlockMS:        divideWeighted(a.BodyReadBlockWeightedMS, a.BodyReadBlockSampleCount),
 		AvgResponseEgressBPS:      divideWeighted(a.ResponseEgressWeightedBPS, a.ResponseEgressSampleCount),
-		P10ResponseEgressBPS:      percentiles[store.EdgeQualityPercentileResponseEgress].P10,
-		P95ResponseWriteMS:        percentiles[store.EdgeQualityPercentileResponseWrite].P95,
+		P10ResponseEgressBPS:      percentiles[contract.EdgeQualityPercentileResponseEgress].P10,
+		P95ResponseWriteMS:        percentiles[contract.EdgeQualityPercentileResponseWrite].P95,
 		AvgClientTCPRTTMS:         divideWeighted(a.ClientTCPRTTWeighted, a.ClientTCPMetricSampleCount),
 		AvgClientTCPMinRTTMS:      divideWeighted(a.ClientTCPMinRTTWeighted, a.ClientTCPMetricSampleCount),
 		AvgClientTCPRTTVarMS:      divideWeighted(a.ClientTCPRTTVarWeighted, a.ClientTCPMetricSampleCount),

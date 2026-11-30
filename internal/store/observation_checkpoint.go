@@ -2,12 +2,12 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
+
+	"fugue/internal/qualityrollup/contract"
 )
 
 var errBuilderAdmissionCheckpointScope = errors.New("builder admission checkpoint ownership does not match the writer")
@@ -32,6 +32,9 @@ func (s *Store) UpdateObservationCheckpoint(ctx context.Context, key string, fn 
 	}
 	if isBuilderAdmissionCheckpoint(key) {
 		return false, errBuilderAdmissionCheckpointScope
+	}
+	if key == EdgeQualityRollupWriterCheckpoint {
+		return false, fmt.Errorf("%w: edge quality rollups use the dedicated writer handoff", ErrInvalidInput)
 	}
 	return s.updateObservationCheckpoint(ctx, key, fn, nil)
 }
@@ -75,6 +78,5 @@ func (s *Store) updateObservationCheckpoint(ctx context.Context, key string, fn 
 	return true, tx.Commit()
 }
 func observationCheckpointKey(key string) string {
-	h := sha256.Sum256([]byte(key))
-	return "observation/v1/" + hex.EncodeToString(h[:])
+	return contract.ObservationCheckpointKey(key)
 }

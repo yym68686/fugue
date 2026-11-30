@@ -20,15 +20,17 @@ import (
 	"fugue/internal/pgimage"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/sshidentity"
+	storecontract "fugue/internal/store/contract"
 	"fugue/internal/store/internal/artifactcontent"
+	"fugue/internal/store/internal/artifacttrust"
 
 	k8svalidation "k8s.io/apimachinery/pkg/util/validation"
 )
 
 var (
-	ErrNotFound            = errors.New("not found")
-	ErrConflict            = errors.New("conflict")
-	ErrInvalidInput        = errors.New("invalid input")
+	ErrNotFound            = storecontract.ErrNotFound
+	ErrConflict            = storecontract.ErrConflict
+	ErrInvalidInput        = storecontract.ErrInvalidInput
 	ErrIdempotencyMismatch = errors.New("idempotency key mismatch")
 	ErrActiveDeployExists  = errors.New("active deploy exists")
 	ErrAlreadyCurrent      = errors.New("already current")
@@ -38,7 +40,7 @@ type Store struct {
 	qualityEvidenceMetrics qualityEvidenceCounters
 	compilerDNSInputs      compilerDNSInputCache
 	readMetrics            [2]storeReadCounters
-	platformContentHints   artifactcontent.Hints
+	platformArtifactReader artifactcontent.Reader
 
 	databaseURL                          string
 	dataBlobDir                          string
@@ -52,52 +54,24 @@ type Store struct {
 	compilerInputArchiveReadLeaseEnabled bool
 	backupCredentialEnvelope             *backupcredential.Envelope
 
-	platformArtifactKeyringMu       sync.RWMutex
-	platformArtifactKeyring         bundleauth.Keyring
-	platformArtifactKeyringRevision uint64
-	sshIdentityKeyringMu            sync.RWMutex
-	sshIdentityKeyring              sshidentity.Keyring
-	sshIdentityKeyFile              string
+	platformArtifactTrust artifacttrust.State
+	sshIdentityKeyringMu  sync.RWMutex
+	sshIdentityKeyring    sshidentity.Keyring
+	sshIdentityKeyFile    string
 }
 
 func (s *Store) ConfigurePlatformArtifactSigning(keyring bundleauth.Keyring) {
 	if s == nil {
 		return
 	}
-	s.platformArtifactKeyringMu.Lock()
-	defer s.platformArtifactKeyringMu.Unlock()
-	s.platformArtifactKeyring = bundleauth.NewKeyring(
-		keyring.PrimaryKey,
-		keyring.PrimaryKeyID,
-		keyring.PreviousKey,
-		keyring.PreviousKeyID,
-		platformArtifactRevokedKeyIDs(keyring),
-	)
-	s.platformArtifactKeyringRevision++
+	s.platformArtifactTrust.Configure(keyring)
 }
 
 func (s *Store) platformArtifactSigningKeyring() bundleauth.Keyring {
 	if s == nil {
 		return bundleauth.Keyring{}
 	}
-	s.platformArtifactKeyringMu.RLock()
-	defer s.platformArtifactKeyringMu.RUnlock()
-	keyring := s.platformArtifactKeyring
-	return bundleauth.NewKeyring(
-		keyring.PrimaryKey,
-		keyring.PrimaryKeyID,
-		keyring.PreviousKey,
-		keyring.PreviousKeyID,
-		platformArtifactRevokedKeyIDs(keyring),
-	)
-}
-
-func platformArtifactRevokedKeyIDs(keyring bundleauth.Keyring) []string {
-	values := make([]string, 0, len(keyring.RevokedKeyIDs))
-	for keyID := range keyring.RevokedKeyIDs {
-		values = append(values, keyID)
-	}
-	return values
+	return s.platformArtifactTrust.Snapshot().Keyring()
 }
 
 type ProjectUpdate struct {

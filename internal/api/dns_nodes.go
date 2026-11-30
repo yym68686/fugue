@@ -123,7 +123,7 @@ func (s *Server) handleDNSHeartbeat(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := authContext.constrain(&req.DNSNodeID, &req.EdgeGroupID); err != nil {
+	if err := authContext.Constrain(&req.DNSNodeID, &req.EdgeGroupID); err != nil {
 		httpx.WriteError(w, http.StatusForbidden, err.Error())
 		return
 	}
@@ -183,7 +183,7 @@ func (s *Server) handleDNSHeartbeat(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) enforceScopedDNSNode(authContext edgeAuthContext, dnsNodeID, edgeGroupID, zone string) (bool, error) {
-	if !authContext.Scoped || s.store == nil {
+	if !authContext.IsScoped() || s.store == nil {
 		return true, nil
 	}
 	dnsNodeID = strings.TrimSpace(dnsNodeID)
