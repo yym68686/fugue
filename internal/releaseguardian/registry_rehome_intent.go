@@ -69,22 +69,32 @@ func ObserveRegistryRehomeSource(ctx context.Context, client kubernetes.Interfac
 	return observeRegistryRehomeSource(ctx, client, archive, group)
 }
 
-func observeRegistryRehomeSource(ctx context.Context, client kubernetes.Interface, archive verifiedReleaseRecoveryArchive, group string) (RegistryRehomeSource, error) {
-	pair := archive.report.Pair
-	key := Key{Component: pair.Component, Group: group}
+func registryRehomeSourceIdentity(archive verifiedReleaseRecoveryArchive, group string) (Key, declarativerelease.ResourceIdentity, error) {
+	key := Key{Component: archive.report.Pair.Component, Group: group}
 	current := archive.forward
 	workload := recoveryWorkloadKey(current.workload).resource
-	if client == nil || key.Validate() != nil || workload.APIVersion != "apps/v1" || workload.Kind != "Deployment" {
-		return RegistryRehomeSource{}, errors.New("registry rehome source requires one scoped Kubernetes Deployment")
+	if key.Validate() != nil || workload.APIVersion != "apps/v1" || workload.Kind != "Deployment" {
+		return Key{}, declarativerelease.ResourceIdentity{}, errors.New("registry rehome source requires one scoped Kubernetes Deployment")
 	}
 	if current.release.Delivery != nil && (current.release.Delivery.Writer != "guardian" || current.release.Delivery.Group != group) {
-		return RegistryRehomeSource{}, errors.New("registry rehome group differs from the sealed release")
+		return Key{}, declarativerelease.ResourceIdentity{}, errors.New("registry rehome group differs from the sealed release")
 	}
 	if current.release.Transition != nil || len(current.release.RuntimeResourcesFromForward) != 0 || current.workload.NodeParticipation != "" {
-		return RegistryRehomeSource{}, errors.New("registry rehome cannot delegate other runtime transitions")
+		return Key{}, declarativerelease.ResourceIdentity{}, errors.New("registry rehome cannot delegate other runtime transitions")
 	}
-	latest, err := ObserveSealedRecoveryPair(ctx, client.CoreV1(), pair.Namespace, pair.Component)
-	if err != nil || latest.Pointer.UID != pair.Pointer.UID || latest.Forward != pair.Forward || latest.Rollback != pair.Rollback {
+	return key, workload, nil
+}
+
+func observeRegistryRehomeSource(ctx context.Context, client kubernetes.Interface, archive verifiedReleaseRecoveryArchive, group string) (RegistryRehomeSource, error) {
+	if client == nil {
+		return RegistryRehomeSource{}, errors.New("registry rehome source requires a Kubernetes observation client")
+	}
+	key, workload, err := registryRehomeSourceIdentity(archive, group)
+	if err != nil {
+		return RegistryRehomeSource{}, err
+	}
+	pair, current := archive.report.Pair, archive.forward
+	if err := revalidateSealedRecoveryPair(ctx, client.CoreV1(), pair); err != nil {
 		return RegistryRehomeSource{}, errors.Join(errors.New("verified recovery archive no longer matches the production monitor"), err)
 	}
 	stable, _, err := canonicalStableReleaseRecord(key, current.files)

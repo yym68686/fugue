@@ -117,8 +117,24 @@ treat the draft as a new baseline.
 
 For an approval-ready review, use the existing Deployment's canonical
 journal resource (`kubernetes/<namespace>/deployment/<name>`), not a
-separate registry lane. With the read-only Kubernetes context, check the
-live source first:
+separate registry lane. Build an exact Kubernetes GET access checklist
+offline before setting up the source observer:
+
+```bash
+fugue-production-control plan-registry-rehome-observer "$ARCHIVE" "$INDEPENDENTLY_PINNED_SHA256" "$GUARDIAN_GROUP"
+```
+
+This prints named reads, not bindings, and has no provider credentials.
+Scope each rule by resource name and namespace (an empty namespace is
+cluster scope). If the independently read legacy Guardian desired pointer
+references a retained record, pass its exact record digest as the optional
+final argument. The checklist adds alias and status reads only when that
+record differs from the verified stable Guardian record. Do not grant wildcards,
+ConfigMap listings, Secrets, or mutations to the source observer. Initial
+archive discovery requires a different reader that can search history;
+review of an already sealed archive revalidates only the exact pinned
+pointer and record names. With the dedicated source observer, check live
+state first:
 
 ```bash
 fugue-production-control observe-release-registry-rehome "$ARCHIVE" "$INDEPENDENTLY_PINNED_SHA256" "$GUARDIAN_GROUP" "$READ_ONLY_KUBECONFIG" "$CONTEXT"
@@ -129,8 +145,9 @@ The second command requires a pre-existing verified journal head with no
 pending claim. It compares the live Deployment and each named read-only
 companion to the archived declarations and repeats the source and journal
 reads after checking both mirror copies. For RBAC, the reader needs only
-`get` on the named ClusterRoles and ClusterRoleBindings. It checks exact rules,
-subjects and role references, plus stable UIDs and resource versions. Draft v2
+`get` on the named permission companions. It checks rules, bindings,
+ServiceAccount token automount and secret references, plus stable UIDs and
+resource versions. Draft v2
 with RBAC companions is shadow-only: do not sign or dispatch one. The current
 dispatcher and admission handler reject it until those companions have an
 enrolled write boundary. A Service-only v1 output is an intent for `inspect`, owner

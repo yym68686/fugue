@@ -220,8 +220,7 @@ func observeClosedRegistryRehomePlacement(ctx context.Context, client kubernetes
 		if _, err := client.AdmissionregistrationV1().ValidatingWebhookConfigurations().Get(ctx, webhookName, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 			return errors.Join(errors.New("temporary registry rehome webhook exception is still installed"), err)
 		}
-		live, err := ObserveSealedRecoveryPair(ctx, client.CoreV1(), sealed.Namespace, sealed.Component)
-		if err != nil || live.Pointer.UID != sealed.Pointer.UID || live.Forward != sealed.Forward || live.Rollback != sealed.Rollback {
+		if err := revalidateSealedRecoveryPair(ctx, client.CoreV1(), sealed); err != nil {
 			return errors.Join(errors.New("sealed release history changed during registry rehome"), err)
 		}
 		want := review.Source.Desired

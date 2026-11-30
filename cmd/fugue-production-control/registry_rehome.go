@@ -559,6 +559,29 @@ func clearRegistryRehomeSuccessorFiles(files map[string][]byte) {
 	}
 }
 
+func planRegistryRehomeObserver(args []string, emit func(any) error) error {
+	if (len(args) != 3 && len(args) != 4) || !filepath.IsAbs(args[0]) {
+		return errors.New(usage)
+	}
+	raw, err := readFile(args[0], releaseguardian.MaxReleaseArchiveBytes, true)
+	if err != nil {
+		return err
+	}
+	defer clear(raw)
+	var alias string
+	if len(args) == 4 {
+		alias = args[3]
+		if alias == "" {
+			return errors.New("empty legacy alias digest")
+		}
+	}
+	plan, err := releaseguardian.PlanRegistryRehomeSourceReads(raw, args[1], args[2], alias)
+	if err != nil {
+		return err
+	}
+	return emit(plan)
+}
+
 func registryRehomeReviewCommand(ctx context.Context, args []string, out io.Writer) error {
 	draft := args[0] == "draft-release-registry-rehome"
 	shadow := args[0] == "shadow-release-registry-rehome"

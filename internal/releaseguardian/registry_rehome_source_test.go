@@ -31,6 +31,85 @@ func (f rehomeResourceStub) ReadResource(ctx context.Context, scope productionco
 	return f(ctx, scope)
 }
 
+func TestRegistryRehomePinnedNamedRecoveryReads(t *testing.T) {
+	objects := map[string]registryTestContent{}
+	rollback, _ := registryImageFixture(t, objects, "fixture/rehome", strings.Repeat("2", 40), false)
+	forward, _ := registryImageFixture(t, objects, "fixture/rehome", strings.Repeat("3", 40), true)
+	raw, _, _ := rehomeArchiveFixture(t, rollback, forward, "rbac worker")
+	archive, err := readReleaseRecoveryArchive(raw, digest(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair := archive.report.Pair
+	for _, tc := range []struct {
+		mode, name, want string
+		secondRead       bool
+	}{
+		{mode: "only named reads"},
+		{mode: "pointer version already refreshed", name: pair.Pointer.Name},
+		{mode: "pointer replaced", name: pair.Pointer.Name, want: "no longer selects"},
+		{mode: "different forward selected", name: pair.Pointer.Name, want: "no longer selects"},
+		{mode: "rollback replaced", name: pair.Rollback.Record.Name, want: "differs from the archived identity"},
+		{mode: "pointer changes during read", name: pair.Pointer.Name, want: "changed during observation", secondRead: true},
+		{mode: "rollback changes during read", name: pair.Rollback.Record.Name, want: "changed during observation", secondRead: true},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			client := fakeRehomeProvider(t, raw, archive)
+			canRead := map[string]bool{pair.Pointer.Name: true, pair.Forward.Record.Name: true, pair.Rollback.Record.Name: true}
+			reads := map[string]int{}
+			client.PrependReactor("*", "*", func(action clienttesting.Action) (bool, runtime.Object, error) {
+				get, ok := action.(clienttesting.GetAction)
+				if !ok || action.GetResource().Resource != "configmaps" || action.GetNamespace() != pair.Namespace || !canRead[get.GetName()] {
+					t.Errorf("unexpected provider request: %v", action)
+					return true, nil, errors.New("credential only permits named GET")
+				}
+				reads[get.GetName()]++
+				if get.GetName() != tc.name || (tc.secondRead && reads[get.GetName()] != 2) {
+					return false, nil, nil
+				}
+				obj, err := client.Tracker().Get(get.GetResource(), get.GetNamespace(), get.GetName())
+				if err != nil {
+					return true, nil, err
+				}
+				live := obj.(*corev1.ConfigMap).DeepCopy()
+				switch tc.mode {
+				case "pointer version already refreshed", "pointer changes during read":
+					live.ResourceVersion += "-next"
+				case "different forward selected":
+					var state declarativerelease.MonitorState
+					if err := json.Unmarshal([]byte(live.Data["state.json"]), &state); err != nil {
+						return true, nil, err
+					}
+					state.RecordDigest, state.ConfigSHA = pair.Rollback.Monitor.RecordDigest, pair.Rollback.Monitor.ConfigSHA
+					value, err := json.Marshal(state)
+					if err != nil {
+						return true, nil, err
+					}
+					live.Data["state.json"], live.Data["recordName"] = string(value), pair.Rollback.Record.Name
+					live.Labels["fugue.pro/config-sha"] = state.ConfigSHA
+				default:
+					live.UID = "replacement-uid"
+				}
+				return true, live, nil
+			})
+			err := revalidateSealedRecoveryPair(t.Context(), client.CoreV1(), pair)
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("err = %v, want %q", err, tc.want)
+				}
+				if tc.mode == "different forward selected" && len(reads) != 1 {
+					t.Fatalf("followed a pointer away from the pinned forward record: %v", reads)
+				}
+				return
+			}
+			if err != nil || len(reads) != 3 || reads[pair.Pointer.Name] != 2 ||
+				reads[pair.Forward.Record.Name] != 2 || reads[pair.Rollback.Record.Name] != 2 {
+				t.Fatalf("observations = %v, err = %v", reads, err)
+			}
+		})
+	}
+}
+
 func TestRegistryRehomeApprovalReadyDraft(t *testing.T) {
 	ctx := context.Background()
 	for _, mode := range []string{"verified", "RBAC verified", "RBAC worker verified", "RBAC worker subject drift",
@@ -118,6 +197,18 @@ func TestRegistryRehomeApprovalReadyDraft(t *testing.T) {
 				}
 			}
 			client.ClearActions()
+			alias := ""
+			if mode == "pending legacy pointer" {
+				alias = otherDigest
+			}
+			readPlan, err := PlanRegistryRehomeSourceReads(raw, pin, "global", alias)
+			if err != nil || readPlan.ArchiveDigest != pin || readPlan.Key != source.Key {
+				t.Fatalf("observer read plan = %+v, err = %v", readPlan, err)
+			}
+			client.PrependReactor("list", "*", func(action clienttesting.Action) (bool, runtime.Object, error) {
+				t.Errorf("draft attempted to list instead of reading independently pinned names: %v", action)
+				return true, nil, errors.New("list denied")
+			})
 			if mode == "patch projection drift" {
 				deploymentReads := 0
 				client.PrependReactor("get", "deployments", func(clienttesting.Action) (bool, runtime.Object, error) {
@@ -277,9 +368,32 @@ func TestRegistryRehomeApprovalReadyDraft(t *testing.T) {
 					t.Fatalf("accepted drifted draft=%+v err=%v want=%q", s.Intent, err, want)
 				}
 			}
+			observed := make(map[RegistryRehomeObserverRead]bool)
 			for _, action := range client.Actions() {
-				if action.GetVerb() != "get" && action.GetVerb() != "list" {
-					t.Fatalf("draft attempted a provider write: %v", action)
+				get, ok := action.(clienttesting.GetAction)
+				if !ok || action.GetVerb() != "get" || action.GetSubresource() != "" {
+					t.Fatalf("draft requested a provider operation other than named GET: %v", action)
+				}
+				if mode == "verified" && get.GetResource().Resource == "namespaces" {
+					// The separate admission preview requires its own enrolled
+					// Namespace witness; source review does not.
+					continue
+				}
+				observed[RegistryRehomeObserverRead{get.GetNamespace(), get.GetResource().Group, get.GetResource().Resource, get.GetName(), get.GetVerb()}] = true
+			}
+			for _, read := range readPlan.Reads {
+				delete(observed, read)
+			}
+			if len(observed) != 0 {
+				t.Fatalf("source review requested reads missing from its privilege plan: %v", observed)
+			}
+			if mode == "RBAC worker verified" {
+				// Four ConfigMaps, one workload, one Service and seven RBAC companions.
+				if len(readPlan.Reads) != 13 {
+					t.Fatalf("source plan requested excess or missing privileges: %+v", readPlan)
+				}
+				if invalid, err := PlanRegistryRehomeSourceReads(raw, pin, "global", "*"); err == nil || len(invalid.Reads) != 0 {
+					t.Fatalf("invalid alias widened observer scope: %+v %v", invalid, err)
 				}
 			}
 		})

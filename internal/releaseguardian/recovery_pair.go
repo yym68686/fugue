@@ -57,16 +57,9 @@ func observeSealedRecoveryPair(ctx context.Context, client coreclient.CoreV1Inte
 	if err != nil {
 		return SealedRecoveryPair{}, fmt.Errorf("read recovery monitor pointer: %w", err)
 	}
-	var state declarativerelease.MonitorState
-	if !recoveryObjectIs(pointer, namespace, pointerName, component) ||
-		decodeStrict([]byte(pointer.Data["state.json"]), &state) != nil || state.Validate() != nil ||
-		state.Component != component || pointer.Labels["fugue.pro/config-sha"] != state.ConfigSHA ||
-		state.RollbackStatus != "" {
-		return SealedRecoveryPair{}, errors.New("recovery monitor pointer has invalid or rolled-back state")
-	}
-	currentName := monitorRecordNameFromDigest(component, state.RecordDigest)
-	if pointer.Data["recordName"] != currentName {
-		return SealedRecoveryPair{}, errors.New("recovery monitor pointer differs from its sealed record")
+	state, currentName, err := readRecoveryMonitorPointer(pointer, namespace, component)
+	if err != nil {
+		return SealedRecoveryPair{}, err
 	}
 	object, err := maps.Get(ctx, currentName, metav1.GetOptions{})
 	if err != nil {
@@ -117,13 +110,8 @@ func observeSealedRecoveryPair(ctx context.Context, client coreclient.CoreV1Inte
 		return SealedRecoveryPair{}, errors.New("no sealed record matches the exact rollback release")
 	}
 
-	// A pointer or immutable-object replacement during collection invalidates
-	// the observation, including deletion/recreation under the same name.
-	for _, ref := range []RecoveryRecordRef{current.version.Record, rollback.version.Record, recoveryRef(pointer)} {
-		latest, err := maps.Get(ctx, ref.Name, metav1.GetOptions{})
-		if err != nil || !recoveryObjectIs(latest, namespace, ref.Name, component) || recoveryRef(latest) != ref {
-			return SealedRecoveryPair{}, errors.New("verified recovery records changed during observation")
-		}
+	if err := recheckRecoveryRecords(ctx, maps, namespace, component, current.version.Record, rollback.version.Record, recoveryRef(pointer)); err != nil {
+		return SealedRecoveryPair{}, err
 	}
 	pair := SealedRecoveryPair{Namespace: namespace, Component: component, Pointer: recoveryRef(pointer),
 		Forward: current.version, Rollback: rollback.version}
@@ -137,6 +125,67 @@ func observeSealedRecoveryPair(ctx context.Context, client coreclient.CoreV1Inte
 		}
 	}
 	return pair, nil
+}
+
+func readRecoveryMonitorPointer(pointer *corev1.ConfigMap, namespace, component string) (declarativerelease.MonitorState, string, error) {
+	var state declarativerelease.MonitorState
+	if !recoveryObjectIs(pointer, namespace, "fugue-release-monitor-"+component, component) ||
+		decodeStrict([]byte(pointer.Data["state.json"]), &state) != nil || state.Validate() != nil ||
+		state.Component != component || pointer.Labels["fugue.pro/config-sha"] != state.ConfigSHA ||
+		state.RollbackStatus != "" {
+		return declarativerelease.MonitorState{}, "", errors.New("recovery monitor pointer has invalid or rolled-back state")
+	}
+	currentName := monitorRecordNameFromDigest(component, state.RecordDigest)
+	if pointer.Data["recordName"] != currentName {
+		return declarativerelease.MonitorState{}, "", errors.New("recovery monitor pointer differs from its sealed record")
+	}
+	return state, currentName, nil
+}
+
+// revalidateSealedRecoveryPair is for a pair already read and verified from an
+// independently pinned archive. Only initial discovery may list history.
+// Revalidation follows the exact archived identities, never a live pointer
+// to another record, and still rejects a concurrent change during collection.
+func revalidateSealedRecoveryPair(ctx context.Context, client coreclient.CoreV1Interface, pair SealedRecoveryPair) error {
+	if client == nil {
+		return errors.New("sealed recovery revalidation requires a Kubernetes observation client")
+	}
+	maps := client.ConfigMaps(pair.Namespace)
+	pointer, err := maps.Get(ctx, pair.Pointer.Name, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("read archived recovery monitor pointer: %w", err)
+	}
+	state, currentName, err := readRecoveryMonitorPointer(pointer, pair.Namespace, pair.Component)
+	if err != nil {
+		return err
+	}
+	if string(pointer.UID) != pair.Pointer.UID || currentName != pair.Forward.Record.Name ||
+		state.RecordDigest != pair.Forward.Monitor.RecordDigest || state.ConfigSHA != pair.Forward.Monitor.ConfigSHA {
+		return errors.New("live recovery monitor no longer selects the archived forward record")
+	}
+	for _, want := range []SealedRecoveryVersion{pair.Forward, pair.Rollback} {
+		object, err := maps.Get(ctx, want.Record.Name, metav1.GetOptions{})
+		if err != nil {
+			return fmt.Errorf("read archived recovery record %s: %w", want.Record.Name, err)
+		}
+		record, err := readSealedRecoveryRecord(object, pair.Namespace, pair.Component)
+		if err != nil || record.version != want {
+			return errors.Join(errors.New("live recovery record differs from the archived identity"), err)
+		}
+	}
+	return recheckRecoveryRecords(ctx, maps, pair.Namespace, pair.Component, pair.Forward.Record, pair.Rollback.Record, recoveryRef(pointer))
+}
+
+func recheckRecoveryRecords(ctx context.Context, maps coreclient.ConfigMapInterface, namespace, component string, refs ...RecoveryRecordRef) error {
+	// A pointer or immutable-object replacement during collection invalidates
+	// the observation, including deletion/recreation under the same name.
+	for _, ref := range refs {
+		latest, err := maps.Get(ctx, ref.Name, metav1.GetOptions{})
+		if err != nil || !recoveryObjectIs(latest, namespace, ref.Name, component) || recoveryRef(latest) != ref {
+			return errors.Join(errors.New("verified recovery records changed during observation"), err)
+		}
+	}
+	return nil
 }
 
 type sealedRecoveryRecord struct {
