@@ -26,7 +26,6 @@ import (
 	"fugue/internal/appimages"
 	appmailcontract "fugue/internal/appmail/contract"
 	"fugue/internal/auth"
-	"fugue/internal/backupinventory"
 	"fugue/internal/backupusage"
 	"fugue/internal/bundleauth"
 	clientprobe "fugue/internal/clientmeasurement/planning"
@@ -212,7 +211,7 @@ func NewServer(store *store.Store, authn *auth.Authenticator, logger *log.Logger
 	if imageStoreMinReplicas <= 0 {
 		imageStoreMinReplicas = imageStoreMinimumReplicasFromEnv()
 	}
-	backupInventory := backupinventory.NewReader(store, cfg.BackupInventory)
+	backupInventory := newBackupInventoryReader(store, cfg.BackupInventory)
 	server := &Server{
 		workerFrontBindings:             cfg.WorkerFrontBindings,
 		hostedDeclarationRestore:        cfg.HostedDeclarationRestore,

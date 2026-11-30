@@ -12,10 +12,10 @@ import (
 	"testing"
 )
 
-func TestOnlyBackupInventoryAssemblyAcquiresCheckpointWriter(t *testing.T) {
+func TestProductionDoesNotAcquireTheSharedStoreInventoryWriter(t *testing.T) {
 	root := filepath.Join("..", "..")
-	adapter := filepath.Join(root, "internal", "backupinventory", "service.go")
-	const method = "BackupInventoryCheckpointWriter"
+	const apiWriter = "BackupInventoryCheckpointWriter"
+	const workerWriter = "BackupInventoryWorkerCheckpoints"
 	for _, dir := range []string{"internal", "cmd"} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
@@ -27,11 +27,11 @@ func TestOnlyBackupInventoryAssemblyAcquiresCheckpointWriter(t *testing.T) {
 				}
 				return nil
 			}
-			if path == adapter || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 				return nil
 			}
 			source, err := os.ReadFile(path)
-			if err != nil || !bytes.Contains(source, []byte(method)) {
+			if err != nil || (!bytes.Contains(source, []byte(apiWriter)) && !bytes.Contains(source, []byte(workerWriter))) {
 				return err
 			}
 			set := token.NewFileSet()
@@ -40,8 +40,8 @@ func TestOnlyBackupInventoryAssemblyAcquiresCheckpointWriter(t *testing.T) {
 				return err
 			}
 			ast.Inspect(file, func(node ast.Node) bool {
-				if selector, ok := node.(*ast.SelectorExpr); ok && selector.Sel.Name == method {
-					t.Errorf("%s: acquire backup inventory checkpoint writer only in its assembly", set.Position(selector.Pos()))
+				if selector, ok := node.(*ast.SelectorExpr); ok && (selector.Sel.Name == apiWriter || selector.Sel.Name == workerWriter) {
+					t.Errorf("%s: production uses the dedicated backup inventory worker store", set.Position(selector.Pos()))
 				}
 				return true
 			})

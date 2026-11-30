@@ -2,30 +2,19 @@ package backupinventory
 
 import (
 	"context"
-	"crypto/sha256"
 	"time"
 
 	"fugue/internal/backupusage"
 	"fugue/internal/backupusage/inventoryscan"
 	"fugue/internal/model"
 	"fugue/internal/objectstorage"
-	"fugue/internal/store"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
-func New(db *store.Store, cfg inventoryscan.Config, grace time.Duration) *inventoryscan.Service {
-	source := inventoryStore{inventoryReader: inventoryReader{db: db}, checkpoints: db.BackupInventoryCheckpointWriter()}
-	return inventoryscan.New(source, openBackupInventory, cfg, grace)
-}
-
-func NewReader(db *store.Store, cfg inventoryscan.Config) *inventoryscan.Reader {
-	return inventoryscan.NewReader(inventoryReader{db: db}, cfg)
-}
-
 func NewWorker(db *WorkerStore, cfg inventoryscan.Config, grace time.Duration) *inventoryscan.Service {
-	return inventoryscan.New(db, openBackupInventory, cfg, grace)
+	return inventoryscan.New(db, OpenObjectReader, cfg, grace)
 }
 
 // VerifyWorkerBackends observes one bounded page per backend during standby.
@@ -59,48 +48,7 @@ func VerifyWorkerBackends(ctx context.Context, db *WorkerStore) (int, error) {
 	return len(backends), nil
 }
 
-type inventoryReader struct {
-	db *store.Store
-}
-
-func (s inventoryReader) Backends() ([]model.BackupBackend, error) {
-	return s.db.ListBackupBackends("", true)
-}
-
-func (s inventoryReader) BackendForInventory(id string) (model.BackupBackend, error) {
-	return s.db.GetBackupBackendForUse(id, "", true)
-}
-
-func (s inventoryReader) ReadPages(ctx context.Context, key [sha256.Size]byte) (inventoryscan.Pages, []byte, error) {
-	pages, raw, err := s.db.ReadBackupInventoryCheckpoint(ctx, key)
-	return inventoryscan.Pages{Metadata: pages.Metadata, Pages: pages.Pages}, raw, err
-}
-
-type inventoryStore struct {
-	inventoryReader
-	checkpoints store.BackupInventoryCheckpoints
-}
-
-func (s inventoryStore) Artifacts() ([]model.BackupArtifact, error) {
-	records, err := s.db.ListBackupUsageArtifacts("", true)
-	if err != nil {
-		return nil, err
-	}
-	artifacts := make([]model.BackupArtifact, len(records))
-	for i, record := range records {
-		artifacts[i] = record.Artifact
-	}
-	return artifacts, nil
-}
-
-func (s inventoryStore) UpdatePages(ctx context.Context, key [sha256.Size]byte, update func(inventoryscan.Pages, []byte) (inventoryscan.Pages, error), legacy func([]byte) ([]byte, error)) (bool, error) {
-	return s.checkpoints.Update(ctx, key, func(pages store.ObservationPages, raw []byte) (store.ObservationPages, error) {
-		result, err := update(inventoryscan.Pages{Metadata: pages.Metadata, Pages: pages.Pages}, raw)
-		return store.ObservationPages{Metadata: result.Metadata, Pages: result.Pages}, err
-	}, legacy)
-}
-
-func openBackupInventory(record model.BackupBackend) (inventoryscan.ObjectReader, error) {
+func OpenObjectReader(record model.BackupBackend) (inventoryscan.ObjectReader, error) {
 	backend, client, err := objectstorage.OpenS3(model.BackupBackendAsDataBackend(record))
 	if err != nil {
 		return inventoryscan.ObjectReader{}, err

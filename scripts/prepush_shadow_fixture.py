@@ -118,9 +118,9 @@ RETIREMENT_SCOPE_REGRESSION = (
 
 BACKUP_SCOPE_REGRESSION = (
     "internal/api/server.go",
-    "\tbackupInventory := newBackupInventory(store, cfg.BackupInventory)\n",
+    "\tbackupInventory := newBackupInventoryReader(store, cfg.BackupInventory)\n",
     "\t_ = store.BackupInventoryCheckpointWriter\n"
-    "\tbackupInventory := newBackupInventory(store, cfg.BackupInventory)\n",
+    "\tbackupInventory := newBackupInventoryReader(store, cfg.BackupInventory)\n",
 )
 
 BUILDER_SCOPE_REGRESSION = (
@@ -177,8 +177,8 @@ CONTRACTS = {
     ),
     "contract-backup-checkpoint": (
         BACKUP_SCOPE_REGRESSION, "./internal/backupusage",
-        "TestOnlyBackupInventoryAssemblyAcquiresCheckpointWriter",
-        "acquire backup inventory checkpoint writer only in its assembly",
+        "TestProductionDoesNotAcquireTheSharedStoreInventoryWriter",
+        "production uses the dedicated backup inventory worker store",
     ),
     "contract-tracking-scope": (
         TRACKING_SCOPE_REGRESSION, "./internal/imagetracking",

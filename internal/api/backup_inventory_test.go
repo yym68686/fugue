@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -16,7 +17,37 @@ import (
 )
 
 func newBackupInventoryTestWriter(db *store.Store, cfg BackupInventoryConfig) *inventoryscan.Service {
-	return backupinventory.New(db, cfg, backupFailedRunGCGrace)
+	return inventoryscan.New(legacyBackupInventoryFixture{
+		backupInventoryReader: backupInventoryReader{db: db},
+		db:                    db,
+		checkpoints:           db.BackupInventoryCheckpointWriter(),
+	}, backupinventory.OpenObjectReader, cfg, backupFailedRunGCGrace)
+}
+
+// The legacy fixture seeds the historical checkpoint format consumed by the API.
+type legacyBackupInventoryFixture struct {
+	backupInventoryReader
+	db          *store.Store
+	checkpoints store.BackupInventoryCheckpoints
+}
+
+func (s legacyBackupInventoryFixture) Artifacts() ([]model.BackupArtifact, error) {
+	records, err := s.db.ListBackupUsageArtifacts("", true)
+	if err != nil {
+		return nil, err
+	}
+	artifacts := make([]model.BackupArtifact, len(records))
+	for i, record := range records {
+		artifacts[i] = record.Artifact
+	}
+	return artifacts, nil
+}
+
+func (s legacyBackupInventoryFixture) UpdatePages(ctx context.Context, key [sha256.Size]byte, update func(inventoryscan.Pages, []byte) (inventoryscan.Pages, error), legacy func([]byte) ([]byte, error)) (bool, error) {
+	return s.checkpoints.Update(ctx, key, func(pages store.ObservationPages, raw []byte) (store.ObservationPages, error) {
+		result, err := update(inventoryscan.Pages{Metadata: pages.Metadata, Pages: pages.Pages}, raw)
+		return store.ObservationPages{Metadata: result.Metadata, Pages: result.Pages}, err
+	}, legacy)
 }
 
 func TestBackupInventoryResumesAcrossReplicasAndPreservesComplete(t *testing.T) {
@@ -48,7 +79,7 @@ func TestBackupInventoryResumesAcrossReplicasAndPreservesComplete(t *testing.T) 
 		t.Fatalf("partial scan became complete: %+v", usage)
 	}
 	cfg := BackupInventoryConfig{RefreshInterval: time.Nanosecond}
-	b := &Server{store: state, backupUsage: newBackupUsageService(state, backupinventory.NewReader(state, cfg), 0)}
+	b := &Server{store: state, backupUsage: newBackupUsageService(state, newBackupInventoryReader(state, cfg), 0)}
 	writer := newBackupInventoryTestWriter(state, cfg)
 	if err = writer.Advance(t.Context()); err != nil {
 		t.Fatal(err)
