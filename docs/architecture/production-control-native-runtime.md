@@ -318,13 +318,14 @@ to agree before retaining it. Ordinary health and readiness probes keep their
 existing response shape.
 
 With the same Front Pod CIDR configuration, node-local mode also checks the
-current Service selector and exact ready EndpointSlice target, then confirms
+current Service selector and exact Ready EndpointSlice target, rejects any
+other Service in the topology namespace claiming the public listener, then confirms
 the sealed handoff's Worker is still the process on its recorded host
 listener. It checks both declared and running Worker digests, the shared
 host activation mount, and the live Front's selected listener. The digest
 and timestamp from the Front's disk read must match the exact activation
 in the immutable terminal result. The final read rechecks the live binding
-and authority after the Front request. Grant Pod LIST and EndpointSlice
+and authority after the Front request. Grant Service, Pod and EndpointSlice
 LIST only in the topology namespace. A replaced Front may report the same
 verified disk state; a restarted or replaced Worker cannot use the prior
 process evidence. The latter remains waiting.

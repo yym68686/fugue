@@ -396,7 +396,7 @@ func (a *frontAuthorityActivator) readBaselineMember(ctx context.Context, member
 	var runtime nodeWorkerRuntime
 	ns, group := a.config.Namespace, a.config.GroupID
 	binding := edgegroupfront.NodeWorkerJournal{ServiceUID: member.ServiceUID, ProbeServiceUID: member.ProbeUID, NodeUID: member.NodeUID}
-	service, host, err := selectNodeWorkerService(services, binding, ns)
+	service, host, err := releaseguardian.SelectNodeWorkerService(services, binding.ServiceUID, ns)
 	if err != nil {
 		return observation, runtime, binding, err
 	}

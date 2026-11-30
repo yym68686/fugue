@@ -77,7 +77,7 @@ func (a *frontAuthorityActivator) readNodeWorkerRuntime(ctx context.Context, j e
 	if err != nil || services.Continue != "" || len(services.Items) > nodeWorkerListLimit {
 		return found, errors.Join(errors.New("node Worker Service inventory is incomplete"), err)
 	}
-	service, publicIP, err := selectNodeWorkerService(services.Items, j, ns)
+	service, publicIP, err := releaseguardian.SelectNodeWorkerService(services.Items, j.ServiceUID, ns)
 	if err != nil {
 		return found, err
 	}
@@ -186,69 +186,6 @@ func nodeWorkerFrontRunning(front corev1.Pod, namespace string) bool {
 		}
 	}
 	return false
-}
-
-func selectNodeWorkerService(services []corev1.Service, j edgegroupfront.NodeWorkerJournal, ns string) (corev1.Service, netip.Addr, error) {
-	var service corev1.Service
-	var ip netip.Addr
-	for _, s := range services {
-		if string(s.UID) != j.ServiceUID {
-			continue
-		}
-		if service.UID != "" || s.Namespace != ns || s.Name == "" || s.ResourceVersion == "" || s.DeletionTimestamp != nil ||
-			s.Labels["app.kubernetes.io/managed-by"] != "fugue-front-serving-transport" ||
-			s.Spec.Type != corev1.ServiceTypeClusterIP || s.Spec.ExternalTrafficPolicy != corev1.ServiceExternalTrafficPolicyLocal ||
-			len(s.Spec.ExternalIPs) != 1 || len(s.Spec.Selector) == 0 || s.Spec.PublishNotReadyAddresses ||
-			len(s.Spec.Ports) != 2 {
-			return service, ip, errors.New("node Worker public Service has unexpected identity, listener or policy")
-		}
-		if _, err := labels.ValidatedSelectorFromSet(labels.Set(s.Spec.Selector)); err != nil {
-			return service, ip, err
-		}
-		var err error
-		ip, err = netip.ParseAddr(s.Spec.ExternalIPs[0])
-		if err != nil || ip.Zone() != "" || ip.IsUnspecified() || ip.IsLoopback() || ip.IsMulticast() {
-			return service, ip, errors.New("invalid node Worker public address")
-		}
-		ports := map[string]int32{}
-		for _, p := range s.Spec.Ports {
-			if p.Protocol != corev1.ProtocolTCP || p.NodePort != 0 ||
-				(p.Name != "http" || p.Port != 80 || p.TargetPort.IntVal != 80 || p.TargetPort.StrVal != "") &&
-					(p.Name != "https" || p.Port != 443 || p.TargetPort.IntVal != 443 || p.TargetPort.StrVal != "") {
-				return service, ip, errors.New("unexpected node Worker public Service port")
-			}
-			ports[p.Name] = p.Port
-		}
-		if len(ports) != 2 {
-			return service, ip, errors.New("duplicate node Worker public Service port")
-		}
-		service = s
-	}
-	if service.UID == "" {
-		return service, ip, errors.New("exact node Worker public Service is absent")
-	}
-	for _, other := range services {
-		if other.UID == service.UID {
-			continue
-		}
-		addresses := append([]string{}, other.Spec.ExternalIPs...)
-		addresses = append(addresses, other.Spec.LoadBalancerIP)
-		for _, ingress := range other.Status.LoadBalancer.Ingress {
-			addresses = append(addresses, ingress.IP)
-		}
-		for _, address := range addresses {
-			parsed, _ := netip.ParseAddr(address)
-			if parsed.Unmap() != ip.Unmap() {
-				continue
-			}
-			for _, p := range other.Spec.Ports {
-				if (p.Port == 80 || p.Port == 443) && (p.Protocol == "" || p.Protocol == corev1.ProtocolTCP) {
-					return service, ip, errors.New("another Service claims the node Worker public address")
-				}
-			}
-		}
-	}
-	return service, ip, nil
 }
 
 func selectNodeWorkerProbe(services []corev1.Service, public corev1.Service, ip netip.Addr, uid string) (corev1.Service, error) {

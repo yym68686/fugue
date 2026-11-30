@@ -57,6 +57,7 @@ func TestObserveParticipationRecoveryNodeHistory(t *testing.T) {
 		{name: "live wrong image"},
 		{name: "live wrong mount"},
 		{name: "live competing listener"},
+		{name: "live competing Service", failure: "another Service claims"},
 		{name: "live wrong endpoint"},
 		{name: "live disk mismatch"},
 		{name: "live stale disk time"},
@@ -272,8 +273,12 @@ func newNodeLiveFixture(t *testing.T, name string, j edgegroupfront.NodeWorkerJo
 	service.Spec = corev1.ServiceSpec{
 		Type: corev1.ServiceTypeClusterIP, ExternalTrafficPolicy: corev1.ServiceExternalTrafficPolicyLocal,
 		ExternalIPs: []string{publicIP}, Selector: map[string]string{"app": "front", "fugue.io/edge-node": node},
-		Ports: []corev1.ServicePort{{Name: "https", Port: 443, TargetPort: intstr.FromInt(443), Protocol: corev1.ProtocolTCP}},
+		Ports: []corev1.ServicePort{
+			{Name: "http", Port: 80, TargetPort: intstr.FromInt(80), Protocol: corev1.ProtocolTCP},
+			{Name: "https", Port: 443, TargetPort: intstr.FromInt(443), Protocol: corev1.ProtocolTCP},
+		},
 	}
+	service.Labels = map[string]string{"app.kubernetes.io/managed-by": "fugue-front-serving-transport"}
 	front := local("front", j.Recipient.PodUID, "10.40.0.3")
 	if name == "live Front replaced" {
 		front.UID = "different-front"
@@ -295,13 +300,16 @@ func newNodeLiveFixture(t *testing.T, name string, j edgegroupfront.NodeWorkerJo
 	}
 	worker.Status.ContainerStatuses = []corev1.ContainerStatus{container("edge", prefix+"-edge"), container("caddy", prefix+"-caddy")}
 	worker.Status.ContainerStatuses[0].ImageID = image
-	portName, targetPort, tcp := "https", int32(443), corev1.ProtocolTCP
+	httpName, httpsName, httpPort, httpsPort, tcp := "http", "https", int32(80), int32(443), corev1.ProtocolTCP
 	endpoint := &discoveryv1.EndpointSlice{
 		ObjectMeta: metav1.ObjectMeta{Name: "serving-1", Namespace: ns, UID: "endpoint-uid", ResourceVersion: "7",
 			Labels:          map[string]string{discoveryv1.LabelServiceName: service.Name},
 			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(service, corev1.SchemeGroupVersion.WithKind("Service"))}},
 		AddressType: discoveryv1.AddressTypeIPv4,
-		Ports:       []discoveryv1.EndpointPort{{Name: &portName, Port: &targetPort, Protocol: &tcp}},
+		Ports: []discoveryv1.EndpointPort{
+			{Name: &httpName, Port: &httpPort, Protocol: &tcp},
+			{Name: &httpsName, Port: &httpsPort, Protocol: &tcp},
+		},
 		Endpoints: []discoveryv1.Endpoint{{Addresses: []string{front.Status.PodIP}, NodeName: &node,
 			Conditions: discoveryv1.EndpointConditions{Ready: boolPointer(true), Serving: boolPointer(true)},
 			TargetRef:  &corev1.ObjectReference{Kind: "Pod", UID: front.UID, Namespace: ns, Name: front.Name}}},
@@ -318,6 +326,10 @@ func newNodeLiveFixture(t *testing.T, name string, j edgegroupfront.NodeWorkerJo
 		extra := local("foreign", "foreign-uid", "10.40.0.5")
 		extra.Spec.Containers = []corev1.Container{{Name: "other", Ports: []corev1.ContainerPort{{HostPort: slotPort}}}}
 		objects = append(objects, extra)
+	case "live competing Service":
+		extra := service.DeepCopy()
+		extra.Name, extra.UID, extra.Labels = "foreign-service", "foreign-service-uid", nil
+		objects = append(objects, extra)
 	case "live wrong endpoint":
 		endpoint.Endpoints[0].TargetRef.UID = "different-front-uid"
 	}
@@ -327,6 +339,13 @@ func newNodeLiveFixture(t *testing.T, name string, j edgegroupfront.NodeWorkerJo
 func assertNodeLiveRecovery(t *testing.T, name, failure string, kube *fake.Clientset, member productioncontrol.ParticipationMember,
 	baseline participation.MemberObservation, j edgegroupfront.NodeWorkerJournal, terminal NodeWorkerResult, fixture nodeLiveFixture) {
 	t.Helper()
+	kube.PrependReactor("list", "services", func(action ktesting.Action) (bool, runtime.Object, error) {
+		list, err := kube.Tracker().List(action.GetResource(), corev1.SchemeGroupVersion.WithKind("Service"), action.GetNamespace())
+		if err == nil {
+			list.(*corev1.ServiceList).ResourceVersion = "19"
+		}
+		return true, list, err
+	})
 	kube.PrependReactor("list", "pods", func(action ktesting.Action) (bool, runtime.Object, error) {
 		list, err := kube.Tracker().List(action.GetResource(), corev1.SchemeGroupVersion.WithKind("Pod"), action.GetNamespace())
 		if err == nil {
@@ -392,8 +411,12 @@ func assertNodeLiveRecovery(t *testing.T, name, failure string, kube *fake.Clien
 		}
 	}
 	if failure != "" {
-		if err == nil || !strings.Contains(err.Error(), failure) || got.NodeHistory != nil || got.PublicRoutes != nil || routeReads.Load() != 2 {
-			t.Fatalf("late drift should drop all findings: %+v, %v", got, err)
+		wantRoutes := int32(2)
+		if name == "live competing Service" {
+			wantRoutes = 0
+		}
+		if err == nil || !strings.Contains(err.Error(), failure) || got.NodeHistory != nil || got.PublicRoutes != nil || routeReads.Load() != wantRoutes {
+			t.Fatalf("ambiguous or changing binding should drop all findings: %+v, %v", got, err)
 		}
 		return
 	}

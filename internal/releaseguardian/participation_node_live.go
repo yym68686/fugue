@@ -24,14 +24,17 @@ func (store *AuthorityStore) readNodeRecoveryPair(ctx context.Context, member pr
 	node participation.ObjectVersion, history *participation.RecoveryNodeHistory) (*groupRecoveryPair, error) {
 	core := store.client.CoreV1()
 	ns := store.namespace
-	service, err := core.Services(ns).Get(ctx, history.Service.Object.Name, metav1.GetOptions{})
-	if err != nil || !liveRecoveryObject(service, ns, history.Service.Object.Name) || recoveryObjectVersion(service) != history.Service.Object {
-		return nil, errors.New("node-local serving Service changed during live observation")
+	services, err := core.Services(ns).List(ctx, metav1.ListOptions{Limit: maxRecoveryPods + 1})
+	if err != nil || services.ResourceVersion == "" || services.Continue != "" || len(services.Items) > maxRecoveryPods {
+		return nil, errors.New("node-local public Service inventory is incomplete")
 	}
-	if service.Spec.Selector["fugue.io/edge-node"] != member.Node || service.Spec.Type != corev1.ServiceTypeClusterIP ||
-		service.Spec.ExternalTrafficPolicy != corev1.ServiceExternalTrafficPolicyLocal || service.Spec.PublishNotReadyAddresses ||
-		len(service.Spec.ExternalIPs) != 1 || service.Spec.ExternalIPs[0] != history.Service.Address {
-		return nil, errors.New("node-local serving Service has an unexpected live binding")
+	service, public, err := SelectNodeWorkerService(services.Items, history.Service.Object.UID, ns)
+	if err != nil {
+		return nil, err
+	}
+	if recoveryObjectVersion(&service) != history.Service.Object || service.Spec.Selector["fugue.io/edge-node"] != member.Node ||
+		public.String() != history.Service.Address {
+		return nil, errors.New("node-local serving Service changed during live observation")
 	}
 	selector, err := labels.ValidatedSelectorFromSet(labels.Set(service.Spec.Selector))
 	if err != nil {
@@ -60,7 +63,7 @@ func (store *AuthorityStore) readNodeRecoveryPair(ctx context.Context, member pr
 	if err != nil || endpoints.ResourceVersion == "" || endpoints.Continue != "" || len(endpoints.Items) > maxRecoveryPods {
 		return nil, errors.New("node-local EndpointSlice inventory is incomplete")
 	}
-	if !NodeWorkerEndpointsMatch(*service, *front, endpoints.Items, true) {
+	if !NodeWorkerEndpointsMatch(service, *front, endpoints.Items, true) {
 		return nil, nil
 	}
 	versions := make([]participation.ObjectVersion, 0, len(endpoints.Items))
