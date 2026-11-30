@@ -135,7 +135,8 @@ func projectionFixture(test *testing.T) (*Reconciler, *projectedRuntime, string,
 func TestProjectedAuthorizationWaitsAcrossReconcileAndRestart(test *testing.T) {
 	ctx := context.Background()
 	reconciler, delayed, tenantID, appID := projectionFixture(test)
-	runtime, stateStore := delayed.testRuntime, reconciler.Store
+	runtime := delayed.testRuntime
+	stateStore := runtime.store
 	// Refresh the old artifact's receipt while it is still the desired one.
 	runtime.now = runtime.now.Add(40 * time.Second)
 	if err := reconciler.Reconcile(ctx, tenantID, appID); err != nil {
@@ -164,8 +165,9 @@ func TestProjectedAuthorizationWaitsAcrossReconcileAndRestart(test *testing.T) {
 	}
 	deadline, desired := *state.Active.PendingApply, state.Active.Artifact.Digest
 	// Reload the persisted JSON through a fresh store/controller instance.
-	reconciler = &Reconciler{Store: delayed.restartStore(), Runtime: delayed, Namespace: reconciler.Namespace, SigningKeyFile: reconciler.SigningKeyFile, Now: reconciler.Now}
-	stateStore, runtime.store = reconciler.Store, reconciler.Store
+	stateStore = delayed.restartStore()
+	runtime.store = stateStore
+	reconciler.Store = stateStore
 	runtime.now = runtime.now.Add(10 * time.Second)
 	if err := reconciler.Reconcile(ctx, tenantID, appID); err != nil {
 		test.Fatal(err)
@@ -201,8 +203,8 @@ func TestProjectionDeadlinePersistsAndDoesNotChurnDesired(test *testing.T) {
 	if err := r.Reconcile(ctx, tenantID, appID); err != nil {
 		test.Fatal("old artifact inside deadline rejected", err)
 	}
-	r = &Reconciler{Store: runtime.restartStore(), Runtime: runtime, Namespace: r.Namespace, SigningKeyFile: r.SigningKeyFile, Now: r.Now}
-	runtime.store = r.Store
+	runtime.store = runtime.restartStore()
+	r.Store = runtime.store
 	runtime.now = deadline.Deadline
 	err := r.Reconcile(ctx, tenantID, appID)
 	if err == nil || !strings.Contains(err.Error(), "apply_deadline_exceeded") {
@@ -238,7 +240,7 @@ func TestProjectionRevocationAndUnknownDigestPreserveHistoryButRejectServing(tes
 			switch scenario {
 			case "revoke":
 				key := state.Active.Artifact.Configuration.Keys[0].ID
-				if _, err := r.Store.DeleteSSHKey(key); err != nil {
+				if _, err := runtime.store.DeleteSSHKey(key); err != nil {
 					test.Fatal(err)
 				}
 			case "unknown":
@@ -322,8 +324,8 @@ func TestProjectionRestartAfterAuthorizationExpiryCanRecoverExactly(test *testin
 	state, _ := r.Store.GetManagedSSHControl(tenantID, appID)
 	deadline, oldDesired := *state.Active.PendingApply, state.Active.Artifact.Digest
 	runtime.now = state.Active.Artifact.Configuration.ValidUntil.Add(time.Second)
-	r = &Reconciler{Store: runtime.restartStore(), Runtime: runtime, Namespace: r.Namespace, SigningKeyFile: r.SigningKeyFile, Now: r.Now}
-	runtime.store = r.Store
+	runtime.store = runtime.restartStore()
+	r.Store = runtime.store
 	if err := r.Reconcile(ctx, tenantID, appID); err == nil {
 		test.Fatal("expired old authorization accepted")
 	}

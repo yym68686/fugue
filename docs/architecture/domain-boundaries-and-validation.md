@@ -188,6 +188,13 @@ Store keeps SSH identity, compiler DNS indexes and foreground quality evidence
 in private repositories. Only the scoped observation retention worker can
 prune quality evidence after the durable ownership transfer.
 
+Managed SSH coordination receives only its reconciliation and persistence
+operations. The SSH domain owns revision, evidence, and retirement transition
+rules. The private Store repository locks the app, current intent and control
+row, persists immutable artifacts, and joins route publication in the original
+transaction. This extraction neither changes the public activation contract nor
+promotes another production writer.
+
 These are migrated boundaries, not a claim that the remaining API, Controller
 and Store files are composition-only. App release and reconciliation, billing,
 edge/DNS publication and operations still include root-owned logic. Migrate

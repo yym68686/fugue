@@ -16,6 +16,25 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
+func TestStoreStartupRequiresPostgres(t *testing.T) {
+	state := New("  ")
+	startup := []struct {
+		name string
+		run  func() error
+	}{
+		{"initialize", state.Init},
+		{"bootstrap schema", state.BootstrapSchema},
+		{"check readiness", func() error { return state.CheckReadiness(context.Background()) }},
+	}
+	for _, entry := range startup {
+		t.Run(entry.name, func(t *testing.T) {
+			if err := entry.run(); err == nil || !strings.Contains(err.Error(), "FUGUE_DATABASE_URL is required") {
+				t.Fatalf("startup without a PostgreSQL DSN returned %v", err)
+			}
+		})
+	}
+}
+
 type postgresServiceNameJSONArg string
 
 func (want postgresServiceNameJSONArg) Match(value driver.Value) bool {
