@@ -14,8 +14,11 @@ on:
       - 'deploy/capacity-recovery-observer/**'
       - 'deploy/helm/fugue-release-origin/**'
       - 'deploy/helm/fugue-release-rehome-admission/**'
+      - 'images/**'
       - 'internal/**'
       - 'scripts/**'
+      - 'third_party/cloudnative-pg/**'
+      - 'third_party/longhorn-engine/**'
       - 'go.mod'
       - 'go.sum'
 
@@ -36,6 +39,7 @@ jobs:
       - run: |
           go test -mod=readonly ./cmd/fugue-control-migration
           go run -mod=readonly ./cmd/fugue-control-migration check-source-ci .
+          go test -mod=readonly -count=1 -run '^TestNativeControlCandidateWorkflowHasNoProductionAuthority$' ./internal/declarativerelease
   release-origin-test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -115,11 +119,7 @@ jobs:
             | tee "$RUNNER_TEMP/fugue-control-journal-test.json"
           jq -se 'any(.[]; .Action == "pass" and .Test == "TestPostgresJournalReplayAndAtomicAudit")' \
             "$RUNNER_TEMP/fugue-control-journal-test.json"
-      - name: Verify the freeze, exact one-shot write and no-write closure against isolated providers
-        env:
-          POSTGRES_FIXTURE: ${{ job.services.postgres.id }}
-          FUGUE_TEST_REHOME_DISPATCH_DATABASE_URL: postgresql://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test_rehome_dispatch?sslmode=disable
-          FUGUE_TEST_REHOME_NO_WRITE_DATABASE_URL: postgresql://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test_rehome_no_write?sslmode=disable
+      - name: Rehearse native upgrade, rollback and writer fencing without external network access
         run: |
           set -euo pipefail
           stage="$(mktemp -d "$RUNNER_TEMP/fugue-rehome-fixture.XXXXXX")"
@@ -130,12 +130,25 @@ jobs:
           printf '%s  %s\n' 2cb7f5468ed7cea1492f971b715bcc27069e824cf7d5927b7f127f1e8c75cf086eea050543cdb5f79faee0a2bf775f160adf27443aa7ee845d962d04e9d43ac9 "$archive" \
             | sha512sum --check --strict
           tar -xzf "$archive" -C "$stage" controller-tools/envtest/kube-apiserver controller-tools/envtest/etcd
-          export FUGUE_TEST_ENVTEST_ASSETS="$stage/controller-tools/envtest"
-          docker exec "$POSTGRES_FIXTURE" psql -X -U postgres -d fugue_test -v ON_ERROR_STOP=1 \
-            -c 'CREATE DATABASE fugue_test_rehome_dispatch' -c 'CREATE DATABASE fugue_test_rehome_no_write'
-          go test -mod=readonly -count=1 -json ./internal/releaseguardian \
-            -run '^(TestDeploymentCutoverAdmissionAtProvider|TestRegistryRehomeKubernetes(FenceAtProvider|DispatchWithJournal|NoWriteSettlement))$' \
+          go test -mod=readonly -c -o "$stage/releaseguardian.test" ./internal/releaseguardian
+          docker run --rm -i --network none \
+            --mount "type=bind,source=$stage,target=/fixture,readonly" \
+            --entrypoint bash postgres:18 -es <<'OFFLINE' | go tool test2json -t -p fugue/internal/releaseguardian \
             | tee "$stage/test.json"
+          set -euo pipefail
+          test "$(ls -A /sys/class/net)" = lo
+          test "$(wc -l </proc/net/route)" -eq 1
+          install -d -m 0700 -o postgres -g postgres /pgdata
+          gosu postgres initdb -D /pgdata --auth=trust >/dev/null
+          gosu postgres pg_ctl -D /pgdata -l /pgdata/server.log -o '-h 127.0.0.1 -k /pgdata' -w start >/dev/null
+          psql -X -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            -c 'CREATE DATABASE fugue_test_rehome_dispatch' -c 'CREATE DATABASE fugue_test_rehome_no_write' >/dev/null
+          export FUGUE_TEST_ENVTEST_ASSETS=/fixture/controller-tools/envtest
+          export FUGUE_TEST_REHOME_DISPATCH_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/fugue_test_rehome_dispatch?sslmode=disable
+          export FUGUE_TEST_REHOME_NO_WRITE_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/fugue_test_rehome_no_write?sslmode=disable
+          /fixture/releaseguardian.test -test.v=test2json -test.count=1 \
+            -test.run '^(TestDeploymentCutoverAdmissionAtProvider|TestRegistryRehomeKubernetes(FenceAtProvider|DispatchWithJournal|NoWriteSettlement))$'
+          OFFLINE
           for test in TestDeploymentCutoverAdmissionAtProvider TestRegistryRehomeKubernetes{FenceAtProvider,DispatchWithJournal,NoWriteSettlement}; do
             jq -se --arg test "$test" 'any(.[]; .Action == "pass" and .Test == $test)' "$stage/test.json"
           done
@@ -196,19 +209,35 @@ jobs:
           retention-days: 7
   candidate-images:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
           - artifact: native-control-linux-amd64-oci
+            architecture: amd64
             components: api edge release-bootstrap release-guardian
           - artifact: native-workers-linux-amd64-oci
+            architecture: amd64
             components: backup-execution-worker backup-inventory-worker database-import-worker hosted-dns-worker observation-worker storage-audit-worker tls-issuer
           - artifact: native-infrastructure-linux-amd64-oci
+            architecture: amd64
             components: agent controller edge-control image-cache schema-migrate
           - artifact: native-node-services-linux-amd64-oci
+            architecture: amd64
             components: edge-image-gc ssh-control telemetry-agent
+          - artifact: native-host-tools-linux-amd64-oci
+            architecture: amd64
+            components: app-ssh diagnostics drain-agent managed-ssh ssh-front
+          - artifact: native-storage-maintenance-linux-amd64-oci
+            architecture: amd64
+            components: longhorn-gc
+          - artifact: native-postgres-linux-amd64-oci
+            architecture: amd64
+            components: cnpg-candidate postgres-baked-manager
+          - artifact: native-postgres-linux-arm64-oci
+            architecture: arm64
+            components: postgres-baked-manager
     steps:
       - name: Check out source without retaining credentials
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -216,9 +245,12 @@ jobs:
           persist-credentials: false
       - name: Export Linux OCI archives without any registry destination
         env:
+          FUGUE_CANDIDATE_ARCHITECTURE: ${{ matrix.architecture }}
           FUGUE_CANDIDATE_COMPONENTS: ${{ matrix.components }}
         run: |
           set -euo pipefail
+          architecture="$FUGUE_CANDIDATE_ARCHITECTURE"
+          [[ "$architecture" == amd64 || "$architecture" == arm64 ]]
           stage="$(mktemp -d "${RUNNER_TEMP}/fugue-native-images.XXXXXX")"
           builder="fugue-native-candidates"
           revision="$(git rev-parse HEAD)"
@@ -231,7 +263,7 @@ jobs:
             archive="$stage/$component.oci.tar"
             options=()
             if [[ "$component" == api || "$component" == release-guardian ]]; then options=(--target native); fi
-            docker buildx build --builder "$builder" --platform linux/amd64 \
+            docker buildx build --builder "$builder" --platform "linux/$architecture" \
               --file "Dockerfile.$component" "${options[@]}" \
               --build-arg "SOURCE_COMMIT=$revision" \
               --build-arg "SOURCE_URL=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
@@ -246,8 +278,8 @@ jobs:
             config="$(tar -xOf "$archive" "blobs/sha256/${manifest#sha256:}" | jq -er '
               select(.schemaVersion == 2 and (.layers | length) > 0) |
               .config.digest | select(test("^sha256:[a-f0-9]{64}$"))')"
-            tar -xOf "$archive" "blobs/sha256/${config#sha256:}" | jq -e --arg revision "$revision" '
-              .os == "linux" and .architecture == "amd64" and
+            tar -xOf "$archive" "blobs/sha256/${config#sha256:}" | jq -e --arg revision "$revision" --arg architecture "$architecture" '
+              .os == "linux" and .architecture == $architecture and
               .config.Labels["org.opencontainers.image.revision"] == $revision' >/dev/null
             printf '%s\t%s\t%s\n' "$component" "$manifest" "$config" >> "$stage/OCI_DIGESTS.tsv"
           done

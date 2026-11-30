@@ -1083,17 +1083,25 @@ and does not record an intent or submit a release. Use the standalone
 The standalone `build-native-control` workflow builds Linux candidate binaries
 for the API, bootstrap, Guardian, declarative release executor,
 production-control CLI and Front. It exports Linux/amd64 OCI archives for
-every distinct Dockerfile in the declarative component registry and for
-the bootstrapper. Find the archives in four artifact groups:
-`native-control-linux-amd64-oci`, `native-workers-linux-amd64-oci`,
-`native-infrastructure-linux-amd64-oci`, and
-`native-node-services-linux-amd64-oci`. Shared images, including Edge
-images for DNS and Front, are archived once per revision. Each group contains
-the source revision, checksums, and exact manifest and config digests.
+the root Dockerfiles, including diagnostic, SSH, storage-maintenance and
+operator images, plus a Linux/arm64 PostgreSQL operand archive. Candidate
+coverage is checked against Dockerfiles without reading the legacy release
+catalog. Each `native-*-linux-*-oci` artifact group contains the source
+revision, checksums, and exact manifest and config digests. Shared images,
+including Edge images for DNS and Front, are archived once per architecture
+and revision. The CloudNativePG build uses the source-tree catalog with no
+approved operands. Operands and operator candidates require independent
+compatibility review before they can be used together.
 Hosted runners upload to the run's artifact storage using source read
 permissions. Retain reviewed archives or immutable images in independent
 custody before a disconnected drill. Guardian verifies the imported image
 and requires separate Fugue approval before a release can proceed.
+
+The candidate workflow also runs Kubernetes admission and PostgreSQL journal
+integration tests in a loopback-only container. It stages the test binary and
+provider fixtures before isolation. The tests exercise an approved upgrade,
+rollback, replay and no-write settlement against the local providers.
+Production acceptance requires the separately observed live exercise.
 
 The API candidate uses the `native` image target and the
 `fugue_native_control` Go build tag. It has no bundled participation
