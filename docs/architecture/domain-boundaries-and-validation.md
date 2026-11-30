@@ -60,6 +60,14 @@ of exported evidence. Its tests pin the bounded representation, the replay
 digest and the rejection of malformed evidence. API tests retain the public
 response shape and authorization contract.
 
+The API-private volume usage package owns claim classification, host probe
+selection and interpretation, and its synchronized policy cache. API adapts
+managed Pod observations and Kubernetes transport, then consumes a read-only
+per-claim policy. Unclassified volumes fail closed and shared filesystem
+statistics cannot become per-claim usage. Domain tests exercise the cache and
+measurement rules independently; API tests cover janitor wiring and the usage
+overlay.
+
 The database image migration domain owns the SQL cutover observation window
 and first recovery evidence. Controller verifies the stable Service identity,
 provides a bounded read-only SQL probe, and writes evidence for the already
@@ -571,6 +579,19 @@ were unchanged. The replacement Worker committed a queue scan at
 pins `7499563a6` as the last-known-good image; the workflow did not apply it.
 This verifies an independent rollout with progress under the same fence, not
 fault isolation, an independent rollback, or completion of Gate D.
+
+The [API backup executor retirement](https://github.com/yym68686/fugue/actions/runs/46544064418)
+applied `a607e7c28`, but the Actions job lost its Kubernetes connection
+while reading Guardian status. Its first attempt retained the pre-rollout
+backup evidence. On December 1, 2026 the same continuity verifier joined
+that baseline with the immutable API receipt, the Worker rollout receipts,
+and the settled live workloads in a read-only replay. Both API Pods were
+replaced, the PostgreSQL primary and backup Worker identity and writer epoch
+stayed unchanged, and the Worker advanced its durable scan from 00:53:57 to
+01:21:57 UTC with API execution explicitly disabled. Guardian reported the
+target stable with healthy local, dependency, and route checks. The original
+Actions run remains failed. The replay did not apply any rollback or count as
+a Gate D canary.
 
 The database import worker received the fenced queue
 at `e9a116432` and kept the writer role and its Pod UID during the API

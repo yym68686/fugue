@@ -91,6 +91,68 @@ func TestWorkerWaitShellPreservesReceiptAndUnsuccessfulJob(t *testing.T) {
 	}
 }
 
+func TestGuardianFailureAdoptionUsesOnlyExactEdgeABPlan(t *testing.T) {
+	raw, err := os.ReadFile("../../.github/actions/deploy-declarative-component/action.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var action struct {
+		Runs struct{ Steps []struct{ ID, Run string } }
+	}
+	if err := yaml.Unmarshal(raw, &action); err != nil {
+		t.Fatal(err)
+	}
+	var resolve string
+	for _, step := range action.Runs.Steps {
+		if step.ID == "resolve_guardian_failure" {
+			resolve = step.Run
+		}
+	}
+	if resolve == "" {
+		t.Fatal("missing Guardian failure step")
+	}
+	const ordinary = `{"component":"api","delivery":{"writer":"guardian"}}`
+	const edge = `{"component":"edge-client-us","delivery":{"writer":"guardian"},"transition":{"type":"edge-group-ab","edgeGroupAB":{}}}`
+	for _, tc := range []struct {
+		name, component, releases string
+		wantsAdoption             bool
+	}{
+		{"ordinary API", "api", ordinary + "," + edge, false},
+		{"different Edge target", "edge-client-de", edge, false},
+		{"duplicate Edge entries", "edge-client-us", edge + "," + edge, false},
+		{"exact Edge transition", "edge-client-us", ordinary + "," + edge, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			write := func(name, content string) string {
+				t.Helper()
+				path := filepath.Join(dir, name)
+				if err := os.WriteFile(path, []byte(content), 0700); err != nil {
+					t.Fatal(err)
+				}
+				return path
+			}
+			write("release-plan.json", `{"releases":[`+tc.releases+`]}`)
+			result := write("result", "original\n")
+			tool := write("tool", "#!/bin/sh\n[ \"$1\" = adopt-committed-monitor ] || exit 2\nprintf 'adopted\\n'\n")
+			cmd := exec.Command("bash", "-c", resolve)
+			cmd.Env = append(os.Environ(), "COMPONENT="+tc.component, "EXECUTION="+dir, "RESULT="+result, "RELEASE_TOOL="+tool)
+			output, err := cmd.CombinedOutput()
+			if (err == nil) != tc.wantsAdoption {
+				t.Fatalf("resolution = %v, stdout/stderr %s", err, output)
+			}
+			want := "original\n"
+			if tc.wantsAdoption {
+				want = "adopted\n"
+			}
+			observed, err := os.ReadFile(result)
+			if err != nil || string(observed) != want {
+				t.Fatalf("receipt = %q, error = %v, want %q", observed, err, want)
+			}
+		})
+	}
+}
+
 // Exercise the actual shell in the composite action. No Kubernetes, network,
 // registry, or actual Go build: prepare's exit status is the injected input.
 func TestWorkerObservationCannotTurnFailedPrepareIntoRelease(t *testing.T) {

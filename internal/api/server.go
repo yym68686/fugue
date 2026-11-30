@@ -27,6 +27,7 @@ import (
 	"fugue/internal/api/internal/networkwitness"
 	"fugue/internal/api/internal/producerobservation"
 	"fugue/internal/api/internal/routeobservation"
+	"fugue/internal/api/internal/volumeusage"
 	"fugue/internal/appimages"
 	appmailcontract "fugue/internal/appmail/contract"
 	"fugue/internal/auth"
@@ -141,7 +142,7 @@ type Server struct {
 	backupUsage                            *backupusage.Service
 	readinessKubernetesAPICache            expiringResponseCache[readinessCheckResult]
 	clusterNodeInventoryCache              expiringResponseCache[[]clusterNodeSnapshot]
-	persistentVolumeUsageCache             expiringResponseCache[persistentVolumeUsagePolicies]
+	persistentVolumeUsage                  volumeusage.Loader
 	edgeLiveServingCache                   expiringResponseCache[map[string]edgeLiveServingState]
 	appProxy                               *appproxy.Proxy
 	managedSharedLocationSync              managedSharedLocationSyncState
@@ -295,7 +296,7 @@ func NewServer(store *store.Store, authn *auth.Authenticator, logger *log.Logger
 		backupUsage:                            newBackupUsageService(store, backupInventory, backupusage.DefaultCacheTTL),
 		readinessKubernetesAPICache:            newExpiringResponseCache[readinessCheckResult](readinessKubernetesAPICacheTTL),
 		clusterNodeInventoryCache:              newExpiringResponseCache[[]clusterNodeSnapshot](defaultClusterNodeInventoryCacheTTL),
-		persistentVolumeUsageCache:             newExpiringResponseCache[persistentVolumeUsagePolicies](persistentVolumeUsageCacheTTL),
+		persistentVolumeUsage:                  volumeusage.NewLoader(),
 		edgeLiveServingCache:                   newExpiringResponseCache[map[string]edgeLiveServingState](5 * time.Second),
 		newClusterNodeClient:                   newClusterNodeClient,
 		newManagedAppStatusClient:              newManagedAppStatusClient,

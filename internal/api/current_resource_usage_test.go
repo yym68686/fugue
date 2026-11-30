@@ -349,7 +349,7 @@ func persistentVolumeFixture(namespace, claimName, provisioner string) map[strin
 		"metadata": map[string]any{
 			"name": "pv-" + claimName,
 			"annotations": map[string]string{
-				persistentVolumeProvisionerAnnotation: provisioner,
+				"pv.kubernetes.io/provisioned-by": provisioner,
 			},
 		},
 		"spec": map[string]any{

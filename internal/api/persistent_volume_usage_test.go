@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
-	"time"
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
@@ -38,9 +36,9 @@ func TestLocalPathPersistentVolumeUsesDirectoryUsageWithoutCapacity(t *testing.T
 			CapacityBytes: &nodeCapacity,
 		},
 	)
-	policies := persistentVolumeUsagePolicies{
+	policies := fixtureVolumePolicies{
 		strict: true,
-		byClaim: map[string]persistentVolumeUsagePolicy{
+		byClaim: map[string]fixtureVolumePolicy{
 			claimKey: {usedBytes: int64Pointer(directoryBytes)},
 		},
 	}
@@ -80,7 +78,7 @@ func TestStrictPersistentVolumePoliciesSuppressUnclassifiedKubeletValues(t *test
 		[]clusterNodeSnapshot{snapshot},
 		[]model.App{app},
 		nil,
-		persistentVolumeUsagePolicies{strict: true, byClaim: map[string]persistentVolumeUsagePolicy{}},
+		fixtureVolumePolicies{strict: true, byClaim: map[string]fixtureVolumePolicy{}},
 	)
 	usage := overlay.apps[app.ID]
 	if usage.PersistentStorageUsedBytes != nil || usage.PersistentStorageCapacityBytes != nil {
@@ -107,9 +105,9 @@ func TestDedicatedPersistentVolumeKeepsKubeletUsageAndCapacity(t *testing.T) {
 			CapacityBytes:  &capacityBytes,
 		},
 	)
-	policies := persistentVolumeUsagePolicies{
+	policies := fixtureVolumePolicies{
 		strict: true,
-		byClaim: map[string]persistentVolumeUsagePolicy{
+		byClaim: map[string]fixtureVolumePolicy{
 			clusterNamespacedResourceKey("tenant", "demo-data"): {useKubelet: true},
 		},
 	}
@@ -147,9 +145,9 @@ func TestPersistentVolumeIsCountedOnceAcrossWorkloads(t *testing.T) {
 		resourceUsageSnapshot("node-a", "tenant", "app-pod", map[string]string{runtime.FugueLabelAppID: app.ID}, volume),
 		resourceUsageSnapshot("node-b", "tenant", "postgres-pod", map[string]string{runtime.FugueLabelBackingServiceID: service.ID}, volume),
 	}
-	policies := persistentVolumeUsagePolicies{
+	policies := fixtureVolumePolicies{
 		strict: true,
-		byClaim: map[string]persistentVolumeUsagePolicy{
+		byClaim: map[string]fixtureVolumePolicy{
 			clusterNamespacedResourceKey("tenant", "shared-data"): {useKubelet: true},
 		},
 	}
@@ -201,9 +199,9 @@ func TestPersistentVolumeObservationUsesConservativeDuplicatePodCapacity(t *test
 			},
 		),
 	}
-	policies := persistentVolumeUsagePolicies{
+	policies := fixtureVolumePolicies{
 		strict: true,
-		byClaim: map[string]persistentVolumeUsagePolicy{
+		byClaim: map[string]fixtureVolumePolicy{
 			clusterNamespacedResourceKey("tenant", "postgres-data"): {useKubelet: true},
 		},
 	}
@@ -219,158 +217,28 @@ func TestPersistentVolumeObservationUsesConservativeDuplicatePodCapacity(t *test
 	}
 }
 
-func TestPlanPersistentVolumeUsagePoliciesClassifiesLocalPath(t *testing.T) {
-	t.Parallel()
-
-	observed := map[string]observedPersistentVolumeClaim{
-		clusterNamespacedResourceKey("tenant", "local-data"): {
-			namespace: "tenant",
-			name:      "local-data",
-			nodes:     map[string]struct{}{"node-a": {}},
-		},
-		clusterNamespacedResourceKey("tenant", "lvm-data"): {
-			namespace: "tenant",
-			name:      "lvm-data",
-			nodes:     map[string]struct{}{"node-b": {}},
-		},
-	}
-	localVolume := persistentVolumeForClaim("tenant", "local-data", legacyLocalPathProvisioner)
-	localVolume.Metadata.Annotations[legacyLocalPathSelectedNodeAnnotation] = "node-a"
-	localVolume.Spec.Local = &struct {
-		Path string `json:"path,omitempty"`
-	}{Path: "/var/lib/rancher/k3s/storage/pvc-local"}
-	lvmVolume := persistentVolumeForClaim("tenant", "lvm-data", "local.csi.openebs.io")
-
-	policies, targets := planPersistentVolumeUsagePolicies(observed, []kubePersistentVolume{localVolume, lvmVolume})
-	if policy := policies[clusterNamespacedResourceKey("tenant", "local-data")]; policy.useKubelet || policy.usedBytes != nil {
-		t.Fatalf("expected local-path directory policy before measurement, got %#v", policy)
-	}
-	if policy := policies[clusterNamespacedResourceKey("tenant", "lvm-data")]; !policy.useKubelet {
-		t.Fatalf("expected dedicated LVM volume to use kubelet stats, got %#v", policy)
-	}
-	if len(targets["node-a"]) != 1 || targets["node-a"][0].hostPath != "/var/lib/rancher/k3s/storage/pvc-local" {
-		t.Fatalf("unexpected local-path measurement targets: %#v", targets)
-	}
+type fixtureVolumePolicy struct {
+	useKubelet bool
+	usedBytes  *int64
 }
 
-func TestLegacyLocalPathClassificationSupportsHistoricalMetadata(t *testing.T) {
-	t.Parallel()
-
-	for _, annotation := range []string{
-		persistentVolumeProvisionerAnnotation,
-		persistentVolumeStorageAnnotation,
-		persistentVolumeBetaStorageAnnotation,
-	} {
-		volume := kubePersistentVolume{}
-		volume.Metadata.Annotations = map[string]string{annotation: legacyLocalPathProvisioner}
-		if !isLegacyLocalPathPersistentVolume(volume) {
-			t.Fatalf("expected annotation %q to classify local-path volume", annotation)
-		}
-	}
-
-	volume := kubePersistentVolume{}
-	volume.Spec.StorageClassName = legacyLocalPathStorageClass
-	volume.Spec.HostPath = &struct {
-		Path string `json:"path,omitempty"`
-	}{Path: "/var/lib/rancher/k3s/storage/pvc-data"}
-	if !isLegacyLocalPathPersistentVolume(volume) {
-		t.Fatal("expected local-path storage class with a directory source to be classified")
-	}
+type fixtureVolumePolicies struct {
+	strict  bool
+	byClaim map[string]fixtureVolumePolicy
 }
 
-func TestPlanPersistentVolumeUsagePoliciesIgnoresReleasedVolume(t *testing.T) {
-	t.Parallel()
-
-	claimKey := clusterNamespacedResourceKey("tenant", "data")
-	observed := map[string]observedPersistentVolumeClaim{
-		claimKey: {namespace: "tenant", name: "data", nodes: map[string]struct{}{"node-a": {}}},
+func (p fixtureVolumePolicies) ForClaim(key string) (bool, *int64) {
+	if key == "" {
+		return false, nil
 	}
-	volume := persistentVolumeForClaim("tenant", "data", "local.csi.openebs.io")
-	volume.Status.Phase = "Released"
-
-	policies, targets := planPersistentVolumeUsagePolicies(observed, []kubePersistentVolume{volume})
-	if _, ok := policies[claimKey]; ok || len(targets) != 0 {
-		t.Fatalf("expected released PV to be ignored, policies=%#v targets=%#v", policies, targets)
+	value, ok := p.byClaim[key]
+	if !ok {
+		return !p.strict, nil
 	}
+	return value.useKubelet, cloneInt64Pointer(value.usedBytes)
 }
 
-func TestPlanPersistentVolumeUsagePoliciesSuppressesSharedNFSFilesystemStats(t *testing.T) {
-	t.Parallel()
-
-	claimKey := clusterNamespacedResourceKey("tenant", "shared-workspace")
-	observed := map[string]observedPersistentVolumeClaim{
-		claimKey: {namespace: "tenant", name: "shared-workspace", nodes: map[string]struct{}{"node-a": {}}},
-	}
-	volume := persistentVolumeForClaim("tenant", "shared-workspace", "fugue.pro/nfs-rwx")
-	volume.Spec.NFS = &struct {
-		Server string `json:"server,omitempty"`
-		Path   string `json:"path,omitempty"`
-	}{Server: "10.43.0.10", Path: "/tenant/shared-workspace"}
-
-	policies, targets := planPersistentVolumeUsagePolicies(observed, []kubePersistentVolume{volume})
-	policy, ok := policies[claimKey]
-	if !ok || policy.useKubelet || policy.usedBytes != nil {
-		t.Fatalf("expected shared NFS stats to be suppressed, got %#v", policy)
-	}
-	if len(targets) != 0 {
-		t.Fatalf("expected no host directory target for NFS volume, got %#v", targets)
-	}
-}
-
-func TestMergePersistentVolumeUsagePoliciesKeepsOnlyRecentAccurateValue(t *testing.T) {
-	t.Parallel()
-
-	now := time.Date(2026, 7, 25, 12, 0, 0, 0, time.UTC)
-	claimKey := clusterNamespacedResourceKey("tenant", "data")
-	usedBytes := int64(1234)
-	previous := persistentVolumeUsagePolicies{
-		fingerprint: "same",
-		strict:      true,
-		byClaim: map[string]persistentVolumeUsagePolicy{
-			claimKey: {usedBytes: &usedBytes, measuredAt: now.Add(-10 * time.Minute)},
-		},
-	}
-	current := persistentVolumeUsagePolicies{
-		fingerprint: "same",
-		strict:      true,
-		byClaim: map[string]persistentVolumeUsagePolicy{
-			claimKey: {},
-		},
-	}
-
-	merged := mergePersistentVolumeUsagePolicies(current, previous, now)
-	if merged.byClaim[claimKey].usedBytes == nil || *merged.byClaim[claimKey].usedBytes != usedBytes {
-		t.Fatalf("expected recent measured value to survive transient refresh failure, got %#v", merged.byClaim[claimKey])
-	}
-
-	current.byClaim[claimKey] = persistentVolumeUsagePolicy{}
-	expired := mergePersistentVolumeUsagePolicies(current, previous, now.Add(persistentVolumeUsageCacheMaxStale+time.Second))
-	if expired.byClaim[claimKey].usedBytes != nil {
-		t.Fatalf("expected stale measured value to expire, got %#v", expired.byClaim[claimKey])
-	}
-}
-
-func TestPersistentVolumeDirectoryUsageScriptAndParser(t *testing.T) {
-	t.Parallel()
-
-	targets := []persistentVolumeDirectoryTarget{
-		{claimKey: "tenant/one", hostPath: "/var/lib/rancher/k3s/storage/pvc-one"},
-		{claimKey: "tenant/two", hostPath: "/var/lib/rancher/k3s/storage/pvc-'two"},
-	}
-	script := buildPersistentVolumeDirectoryUsageScript(targets)
-	for _, required := range []string{"chroot /host /bin/sh -lc", "du -x -s -B1", "timeout --kill-after=5s"} {
-		if !strings.Contains(script, required) {
-			t.Fatalf("expected script to contain %q, got %q", required, script)
-		}
-	}
-
-	usage := parsePersistentVolumeDirectoryUsage([]byte("0\t123\n1\t456\n1\t400\ninvalid\n2\t999\n"), targets)
-	if usage["tenant/one"] != 123 || usage["tenant/two"] != 456 || len(usage) != 2 {
-		t.Fatalf("unexpected parsed directory usage: %#v", usage)
-	}
-}
-
-func TestMeasurePersistentVolumeDirectoriesUsesReadyNodeJanitor(t *testing.T) {
+func TestPersistentVolumeProbeUsesReadyNodeJanitor(t *testing.T) {
 	t.Parallel()
 
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -406,16 +274,14 @@ func TestMeasurePersistentVolumeDirectoriesUsesReadyNodeJanitor(t *testing.T) {
 	}
 	runner := &fakeFilesystemExecRunner{outputs: [][]byte{[]byte("0\t26900922368\n")}}
 	server := &Server{filesystemExecRunner: runner}
-	targets := []persistentVolumeDirectoryTarget{
-		{claimKey: clusterNamespacedResourceKey("tenant", "data"), hostPath: "/var/lib/rancher/k3s/storage/pvc-data"},
-	}
-
-	usage, err := server.measurePersistentVolumeDirectoriesOnNode(context.Background(), client, "node-a", targets)
+	source := persistentVolumeUsageSource{server: server, client: client}
+	const script = "chroot /host /bin/sh -lc example"
+	usage, err := source.RunDirectoryProbe(context.Background(), "node-a", script)
 	if err != nil {
 		t.Fatalf("measure persistent volume directory: %v", err)
 	}
-	if got := usage[targets[0].claimKey]; got != 26_900_922_368 {
-		t.Fatalf("expected measured usage 26900922368, got %d", got)
+	if string(usage) != "0\t26900922368\n" {
+		t.Fatalf("unexpected probe result: %q", usage)
 	}
 	if len(runner.calls) != 1 {
 		t.Fatalf("expected one node-janitor exec, got %d", len(runner.calls))
@@ -424,22 +290,8 @@ func TestMeasurePersistentVolumeDirectoriesUsesReadyNodeJanitor(t *testing.T) {
 	if call.namespace != "fugue-system" || call.podName != "node-janitor-a" || call.container != clusterNodeJanitorContainer {
 		t.Fatalf("unexpected node-janitor exec target: %#v", call)
 	}
-	if len(call.command) != 3 || call.command[0] != "/bin/bash" || call.command[1] != "-lc" || !strings.Contains(call.command[2], "chroot /host") {
+	if len(call.command) != 3 || call.command[0] != "/bin/bash" || call.command[1] != "-lc" || call.command[2] != script {
 		t.Fatalf("unexpected node-janitor command: %#v", call.command)
-	}
-}
-
-func TestPersistentVolumeDirectoryPathRejectsUnsafeRoots(t *testing.T) {
-	t.Parallel()
-
-	for _, raw := range []string{"", ".", "/", "relative/path", "/tmp/path\nnext"} {
-		volume := kubePersistentVolume{}
-		volume.Spec.Local = &struct {
-			Path string `json:"path,omitempty"`
-		}{Path: raw}
-		if path, ok := persistentVolumeDirectoryPath(volume); ok {
-			t.Fatalf("expected %q to be rejected, got %q", raw, path)
-		}
 	}
 }
 
@@ -468,16 +320,4 @@ func resourceUsageSnapshot(
 		pods:    []clusterNodePod{pod},
 		summary: summary,
 	}
-}
-
-func persistentVolumeForClaim(namespace, claimName, provisioner string) kubePersistentVolume {
-	volume := kubePersistentVolume{}
-	volume.Metadata.Name = "pv-" + claimName
-	volume.Metadata.Annotations = map[string]string{persistentVolumeProvisionerAnnotation: provisioner}
-	volume.Spec.ClaimRef = &struct {
-		Name      string `json:"name"`
-		Namespace string `json:"namespace"`
-	}{Name: claimName, Namespace: namespace}
-	volume.Status.Phase = "Bound"
-	return volume
 }
