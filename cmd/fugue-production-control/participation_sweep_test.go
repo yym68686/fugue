@@ -32,6 +32,12 @@ func TestParticipationSweepReportsAndRetriesUnavailableInputs(t *testing.T) {
 		&out, time.Now); err == nil || json.Unmarshal(out.Bytes(), &report) != nil || report.Status != "unavailable" {
 		t.Fatalf("scoped Front probe should reach the ordinary missing config diagnostic, got %v and %q", err, out.String())
 	}
+	out.Reset()
+	noTokenDirectory := append(append([]string(nil), args...), "--front-pod-cidrs=10.44.0.0/16", "--public-route-probes")
+	if err := run(t.Context(), noTokenDirectory, &out, time.Now); err == nil ||
+		!strings.Contains(err.Error(), "private DNS observation token directory") || out.Len() != 0 {
+		t.Fatalf("public probes without a token directory should fail before observation, got %v and %q", err, out.String())
+	}
 
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())

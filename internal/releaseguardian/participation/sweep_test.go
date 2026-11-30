@@ -16,6 +16,7 @@ import (
 
 	"fugue/internal/model/edgecohort"
 	"fugue/internal/productioncontrol"
+	"fugue/internal/routeprobe"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -79,6 +80,7 @@ func TestSweepKubernetesIsolatesMemberFailureAndDiscardsDrift(t *testing.T) {
 	var namespaceReads atomic.Int32
 	var recoverNode atomic.Bool
 	var recoveryReads atomic.Int32
+	var serviceChanged, heartbeatChanged atomic.Bool
 	handler := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.Method != http.MethodGet || req.URL.Query().Has("watch") {
 			t.Errorf("unexpected provider request: %s %s", req.Method, req.URL)
@@ -110,12 +112,20 @@ func TestSweepKubernetesIsolatesMemberFailureAndDiscardsDrift(t *testing.T) {
 			body = corev1.NodeList{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "NodeList"},
 				ListMeta: metav1.ListMeta{ResourceVersion: "14"}, Items: nodes}
 		case "/api/v1/namespaces/fixture/services":
+			items := append([]corev1.Service(nil), services...)
+			if serviceChanged.Load() {
+				items[1].ResourceVersion = "23"
+			}
 			body = corev1.ServiceList{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "ServiceList"},
-				ListMeta: metav1.ListMeta{ResourceVersion: "21"}, Items: services}
+				ListMeta: metav1.ListMeta{ResourceVersion: "21"}, Items: items}
 		case "/api/v1/namespaces/fixture/services/front-node-a":
 			body = services[0]
 		case "/api/v1/namespaces/fixture/services/front-node-c":
-			body = services[1]
+			item := services[1]
+			if serviceChanged.Load() {
+				item.ResourceVersion = "23"
+			}
+			body = item
 		case "/apis/apps/v1/namespaces/fixture/deployments/guardian":
 			body = guardian
 		case "/apis/apps/v1/namespaces/fixture/deployments/canary-prober":
@@ -160,7 +170,7 @@ func TestSweepKubernetesIsolatesMemberFailureAndDiscardsDrift(t *testing.T) {
 			return
 		}
 		reply := map[string]any{"node": "node-c", "group": "cell-a", "public_ipv4": "192.0.2.8",
-			"evaluated_at": time.Now().UTC(), "heartbeat_fresh": recoverNode.Load(), "dns_state": "allowed",
+			"evaluated_at": time.Now().UTC(), "heartbeat_fresh": recoverNode.Load() && !heartbeatChanged.Load(), "dns_state": "allowed",
 			"dns_reason": "", "dns_serving_evidence": "not_evaluated"}
 		if recoverNode.Load() {
 			reply["fresh_until"] = now.Add(time.Hour)
@@ -179,12 +189,14 @@ func TestSweepKubernetesIsolatesMemberFailureAndDiscardsDrift(t *testing.T) {
 		IntentDigest: digest([]byte("intent")), ApprovalDigest: digest([]byte("approval")), Policy: policy,
 	}
 	for _, mode := range []string{"partial", "verified DNS", "token unavailable", "topology changed", "namespace changed",
-		"recovery waiting", "recovery unavailable"} {
+		"recovery waiting", "recovery unavailable", "recovery routes", "recovery Service changed", "recovery heartbeat changed", "recovery expired proof"} {
 		t.Run(mode, func(t *testing.T) {
 			namespaceUID.Store("ns-a")
 			namespaceReads.Store(0)
 			dnsRequests.Store(0)
 			recoveryReads.Store(0)
+			serviceChanged.Store(false)
+			heartbeatChanged.Store(false)
 			wantsRecovery := strings.HasPrefix(mode, "recovery ")
 			recoverNode.Store(wantsRecovery)
 			topologyReads, tokenRequests := 0, 0
@@ -234,7 +246,18 @@ func TestSweepKubernetesIsolatesMemberFailureAndDiscardsDrift(t *testing.T) {
 				if mode == "recovery unavailable" {
 					return RecoveryObservation{}, errors.New("recovery fence unavailable")
 				}
-				return RecoveryObservation{Status: "group_worker_code_matches"}, nil
+				result := RecoveryObservation{Status: "group_worker_code_matches"}
+				if mode != "recovery waiting" {
+					expiry := time.Now().Add(time.Minute)
+					if mode == "recovery expired proof" {
+						expiry = time.Now().Add(time.Second)
+					}
+					serviceChanged.Store(mode == "recovery Service changed")
+					heartbeatChanged.Store(mode == "recovery heartbeat changed")
+					result.PublicRoutes = &RecoveryRouteObservations{Status: "public_routes_match_committed_bundle", Address: baseline.Service.Address,
+						Probes: []RecoveryRouteObservation{{Proof: routeprobe.Proof{ValidUntil: expiry}}}}
+				}
+				return result, nil
 			}
 			report, err := sweepKubernetes(t.Context(), readTopology, "fixture", config, dns, recovery, time.Now)
 			if mode == "topology changed" || mode == "namespace changed" {
@@ -274,12 +297,20 @@ func TestSweepKubernetesIsolatesMemberFailureAndDiscardsDrift(t *testing.T) {
 					c.Shadow.Preview.HoldPlan != nil || c.Shadow.Waiting == "" || recoveryReads.Load() != 1 {
 					t.Fatalf("elapsed stabilization must report diagnostics without authorizing readmission: %+v", c)
 				}
-				if mode == "recovery unavailable" {
-					if c.Status != "unavailable" || c.Recovery != nil || c.Reason != "recovery fence unavailable" {
+				failures := map[string]string{
+					"recovery unavailable":       "recovery fence unavailable",
+					"recovery Service changed":   "serving Front Service changed",
+					"recovery heartbeat changed": "DNS or heartbeat changed",
+					"recovery expired proof":     "expired during revalidation",
+				}
+				if reason, unavailable := failures[mode]; unavailable {
+					if c.Status != "unavailable" || c.Recovery != nil || !strings.Contains(c.Reason, reason) {
 						t.Fatalf("failed recovery read must stay unavailable: %+v", c)
 					}
 				} else if c.Status != "waiting" || c.Recovery == nil || c.Recovery.Status != "group_worker_code_matches" {
 					t.Fatalf("matching code still waits for independent readmission evidence: %+v", c)
+				} else if mode == "recovery routes" && (dnsRequests.Load() != 3 || c.Recovery.PublicRoutes == nil || len(c.Recovery.PublicRoutes.Probes) != 1) {
+					t.Fatalf("positive routes require the final bound DNS and Service checks: %+v", c)
 				}
 			}
 		})

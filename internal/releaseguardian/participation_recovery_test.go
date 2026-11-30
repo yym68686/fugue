@@ -3,15 +3,18 @@ package releaseguardian
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"fugue/internal/edgegroupfront"
+	"fugue/internal/model"
 	"fugue/internal/model/edgecohort"
 	"fugue/internal/productioncontrol"
 	"fugue/internal/releaseguardian/participation"
+	"fugue/internal/routeprobe"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -41,6 +44,13 @@ func TestObserveParticipationRecovery(t *testing.T) {
 		{name: "authority drift", failure: "changed during observation"},
 		{name: "Front selection drift", failure: "changed during observation"},
 		{name: "durable activation drift", failure: "changed during observation"},
+		{name: "public routes", status: "group_worker_code_matches"},
+		{name: "public route wrong node", status: "group_worker_code_matches"},
+		{name: "public route wrong bundle", status: "group_worker_code_matches"},
+		{name: "public route mixed publication", status: "group_worker_code_matches"},
+		{name: "public route expiring", status: "group_worker_code_matches"},
+		{name: "public route unavailable", status: "group_worker_code_matches"},
+		{name: "public probe before DNS observation", status: "group_worker_code_matches"},
 		{name: "Pod drift after Front observation", failure: "Pod changed during the Front observation"},
 		{name: "fence appears after Front observation", failure: "fence changed during the Front observation"},
 		{name: "truncated pods", failure: "Pod inventory is incomplete"},
@@ -48,7 +58,10 @@ func TestObserveParticipationRecovery(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			const ns, group = "fixture", "group-a"
 			member := productioncontrol.ParticipationMember{Node: "target", NodeUID: "target-uid", Group: group,
-				Front: "front", Workers: productioncontrol.ParticipationWorkers{A: "worker-a", B: "worker-b"}}
+				Front: "front", Workers: productioncontrol.ParticipationWorkers{A: "worker-a", B: "worker-b"},
+				Probes: []productioncontrol.ParticipationProbe{
+					{Host: "probe-a.example", Path: "/"}, {Host: "probe-b.example", Path: "/health"},
+				}}
 			meta := func(namespace, name string) metav1.ObjectMeta {
 				return metav1.ObjectMeta{Name: name, Namespace: namespace, UID: types.UID(name + "-uid"), ResourceVersion: "1"}
 			}
@@ -67,6 +80,10 @@ func TestObserveParticipationRecovery(t *testing.T) {
 			target, reference := node(member.Node), node("reference")
 			baseline := participation.MemberObservation{Node: recoveryObjectVersion(target), Readiness: corev1.ConditionTrue,
 				Nodes: []participation.ObjectVersion{recoveryObjectVersion(target), recoveryObjectVersion(reference)}}
+			if strings.HasPrefix(tc.name, "public") {
+				baseline.Service = &participation.ServingServiceObservation{Address: "192.0.2.42"}
+				baseline.DNSObserved = tc.name != "public probe before DNS observation"
+			}
 			head := CurrentAuthority{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: group, AuthorityEpoch: 2,
 				CurrentRecordDigest: testDigest, CurrentWorkerSlot: AuthoritySlotB, CurrentFrontGeneration: 7,
 				CurrentBundleGeneration: "serving.p2.r0", CurrentWorkerSourceSHA: testSHA, CurrentWorkerImageDigest: otherDigest,
@@ -206,7 +223,34 @@ func TestObserveParticipationRecovery(t *testing.T) {
 				}
 				return frontMatchesCommitted, stableActivation
 			}
-			got, err := observeParticipationRecovery(t.Context(), kube, ns, member, baseline, probe)
+			var routeReads atomic.Int32
+			at := time.Now()
+			publicProbe := func(_ context.Context, host, path, address, state string, timeout time.Duration) (routeprobe.Proof, error) {
+				routeReads.Add(1)
+				if address != baseline.Service.Address || state != "" || timeout != 5*time.Second ||
+					(host != "probe-a.example" || path != "/") && (host != "probe-b.example" || path != "/health") {
+					t.Errorf("probe escaped the approved target: %q %q %q %q %v", host, path, address, state, timeout)
+				}
+				result := routeprobe.Proof{EdgeID: member.Node, GroupID: member.Group, Version: head.CurrentBundleGeneration,
+					CheckedAt: at, ValidUntil: at.Add(time.Minute), Digest: testDigest,
+					TrafficRelease: &model.TrafficReleaseBinding{ReleaseID: "publication-a"}}
+				if host == "probe-b.example" {
+					switch tc.name {
+					case "public route wrong node":
+						result.EdgeID = "different-node"
+					case "public route wrong bundle":
+						result.Version = head.PreviousBundleGeneration
+					case "public route mixed publication":
+						result.TrafficRelease.ReleaseID = "publication-b"
+					case "public route expiring":
+						result.ValidUntil = at.Add(5 * time.Second)
+					case "public route unavailable":
+						return routeprobe.Proof{}, errors.New("network unavailable")
+					}
+				}
+				return result, nil
+			}
+			got, err := observeParticipationRecovery(t.Context(), kube, ns, member, baseline, probe, publicProbe)
 			for _, action := range kube.Actions() {
 				if verb := action.GetVerb(); verb != "get" && verb != "list" {
 					t.Fatalf("unexpected recovery observation verb %q", verb)
@@ -235,6 +279,23 @@ func TestObserveParticipationRecovery(t *testing.T) {
 			if tc.name == "target stale" && (got.Target == nil || got.Target.FrontSelection != frontSelectionDiffers ||
 				got.Target.DurableActivation != (edgegroupfront.DurableActivationObservation{})) {
 				t.Fatalf("stale Worker must not be reported as the actual committed process: %+v", got)
+			}
+			if !baseline.DNSObserved {
+				if routeReads.Load() != 0 || got.PublicRoutes != nil {
+					t.Fatalf("observed public routes without a bound DNS observation: %+v", got.PublicRoutes)
+				}
+				return
+			}
+			if routeReads.Load() != 2 || got.PublicRoutes == nil || got.PublicRoutes.Address != baseline.Service.Address {
+				t.Fatalf("missing route checks for the bound Service: %+v, calls %d", got.PublicRoutes, routeReads.Load())
+			}
+			if tc.name == "public routes" {
+				if got.PublicRoutes.Status != "public_routes_match_committed_bundle" || len(got.PublicRoutes.Probes) != 2 ||
+					got.PublicRoutes.Probes[0].Host != member.Probes[0].Host || got.PublicRoutes.Probes[1].Host != member.Probes[1].Host {
+					t.Fatalf("expected the complete approved probe set in topology order: %+v", got.PublicRoutes)
+				}
+			} else if got.PublicRoutes.Status != "public_route_proof_unavailable" || len(got.PublicRoutes.Probes) != 0 {
+				t.Fatalf("retained partial or invalid route observations: %+v", got.PublicRoutes)
 			}
 		})
 	}

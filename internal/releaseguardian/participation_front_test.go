@@ -158,11 +158,11 @@ func TestObserveParticipationFrontBindsLiveActivationAndListener(t *testing.T) {
 
 func TestParticipationFrontObserverRequiresPrivateCIDRs(t *testing.T) {
 	for _, value := range []string{"0.0.0.0/0", "10.0.0.0/7", "10.40.1.0/16", "127.0.0.0/8", "192.0.2.0/24", "fe80::/64", "fc00::/6"} {
-		if _, err := NewParticipationFrontObserver([]netip.Prefix{netip.MustParsePrefix(value)}); err == nil {
+		if _, err := NewParticipationFrontObserver([]netip.Prefix{netip.MustParsePrefix(value)}, false); err == nil {
 			t.Errorf("accepted unsafe or noncanonical Pod CIDR %s", value)
 		}
 	}
-	if _, err := NewParticipationFrontObserver([]netip.Prefix{netip.MustParsePrefix("10.44.0.0/16"), netip.MustParsePrefix("fd00:44::/64")}); err != nil {
+	if _, err := NewParticipationFrontObserver([]netip.Prefix{netip.MustParsePrefix("10.44.0.0/16"), netip.MustParsePrefix("fd00:44::/64")}, false); err != nil {
 		t.Fatal(err)
 	}
 }

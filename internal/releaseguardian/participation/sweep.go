@@ -9,11 +9,16 @@ import (
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/model/edgecohort"
 	"fugue/internal/productioncontrol"
+	"fugue/internal/routeprobe"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
 
 const sweepReadTimeout = 15 * time.Second
+
+// RecoveryRouteMinValidity is the minimum remaining route proof lease when
+// both the public endpoint and its Kubernetes Service have been rechecked.
+const RecoveryRouteMinValidity = 15 * time.Second
 
 type ParticipationSweep struct {
 	Kind              string                     `json:"kind"`
@@ -39,10 +44,23 @@ type ParticipationSweepMember struct {
 }
 
 type RecoveryObservation struct {
-	Status    string             `json:"status"`
-	GroupHead *RecoveryGroupHead `json:"groupHead,omitempty"`
-	Target    *RecoveryPodPair   `json:"target,omitempty"`
-	Reference *RecoveryPodPair   `json:"reference,omitempty"`
+	Status       string                     `json:"status"`
+	GroupHead    *RecoveryGroupHead         `json:"groupHead,omitempty"`
+	Target       *RecoveryPodPair           `json:"target,omitempty"`
+	Reference    *RecoveryPodPair           `json:"reference,omitempty"`
+	PublicRoutes *RecoveryRouteObservations `json:"publicRoutes,omitempty"`
+}
+
+type RecoveryRouteObservations struct {
+	Status  string                     `json:"status"`
+	Address string                     `json:"address"`
+	Probes  []RecoveryRouteObservation `json:"probes,omitempty"`
+}
+
+type RecoveryRouteObservation struct {
+	Host  string           `json:"host"`
+	Path  string           `json:"path"`
+	Proof routeprobe.Proof `json:"proof"`
 }
 
 type RecoveryGroupHead struct {
@@ -174,6 +192,9 @@ func (o *KubernetesObserver) sweepMember(ctx context.Context, policy productionc
 	}
 	if recovery != nil && shadow.Preview != nil && shadow.Preview.Action == ParticipationReviewRecovery {
 		recoveryReport, err := recovery(ctx, o.client, policy.Namespace, member, shadow.Member)
+		if err == nil && recoveryReport.PublicRoutes != nil && len(recoveryReport.PublicRoutes.Probes) != 0 {
+			err = o.recheckRecoveryRoutes(ctx, policy.Namespace, member, shadow, dnsObserver, recoveryReport.PublicRoutes, now)
+		}
 		if err != nil {
 			result.Status, result.Reason = "unavailable", err.Error()
 			return result
@@ -181,4 +202,32 @@ func (o *KubernetesObserver) sweepMember(ctx context.Context, policy productionc
 		result.Recovery = &recoveryReport
 	}
 	return result
+}
+
+func (o *KubernetesObserver) recheckRecoveryRoutes(ctx context.Context, namespace string, member productioncontrol.ParticipationMember, shadow KubernetesShadow,
+	dns *DNSObserver, routes *RecoveryRouteObservations, now func() time.Time) error {
+	if dns == nil || shadow.DNS == nil {
+		return errors.New("recovery route observation lacks the bound DNS observation")
+	}
+	defer dns.client.CloseIdleConnections()
+	fact, err := dns.Observe(ctx, member.Node)
+	if err != nil || fact.EvaluatedAt.Before(shadow.DNS.EvaluatedAt) || !sameDNSObservation(fact, *shadow.DNS) {
+		return errors.New("participation DNS or heartbeat changed during the recovery route observation")
+	}
+	service := shadow.Member.Service
+	latest, err := o.readServingService(ctx, namespace, member.Node)
+	if err != nil || latest == nil || service == nil || *latest != *service || routes.Address != latest.Address {
+		return errors.New("serving Front Service changed during the recovery route observation")
+	}
+	at := now()
+	if _, err := bindDNSObservation(fact, member.Node, member.Group, latest.Address, at); err != nil {
+		return err
+	}
+	validThrough := at.Add(RecoveryRouteMinValidity)
+	for _, route := range routes.Probes {
+		if !route.Proof.ValidUntil.After(validThrough) {
+			return errors.New("recovery route observation expired during revalidation")
+		}
+	}
+	return nil
 }

@@ -34,11 +34,12 @@ type groupRecoveryCapture struct {
 // taking a mutation lease. A matching peer is Kubernetes code evidence only.
 func ObserveParticipationRecovery(ctx context.Context, kube kubernetes.Interface, namespace string,
 	member productioncontrol.ParticipationMember, baseline participation.MemberObservation) (participation.RecoveryObservation, error) {
-	return observeParticipationRecovery(ctx, kube, namespace, member, baseline, nil)
+	return observeParticipationRecovery(ctx, kube, namespace, member, baseline, nil, nil)
 }
 
 func observeParticipationRecovery(ctx context.Context, kube kubernetes.Interface, namespace string,
-	member productioncontrol.ParticipationMember, baseline participation.MemberObservation, probe participationFrontProbe) (participation.RecoveryObservation, error) {
+	member productioncontrol.ParticipationMember, baseline participation.MemberObservation, probe participationFrontProbe,
+	routeProbe participationRouteProbe) (participation.RecoveryObservation, error) {
 	store, err := NewAuthorityStore(kube, namespace)
 	if err != nil {
 		return participation.RecoveryObservation{}, err
@@ -49,6 +50,10 @@ func observeParticipationRecovery(ctx context.Context, kube kubernetes.Interface
 	first, err := readGroupRecovery(ctx, store, member, baseline, probe)
 	if err != nil {
 		return participation.RecoveryObservation{}, err
+	}
+	var routes *participation.RecoveryRouteObservations
+	if routeProbe != nil && baseline.DNSObserved {
+		routes = observeParticipationRoutes(ctx, member, baseline.Service, first.report, routeProbe)
 	}
 	second, err := readGroupRecovery(ctx, store, member, baseline, probe)
 	if err != nil {
@@ -78,6 +83,7 @@ func observeParticipationRecovery(ctx context.Context, kube kubernetes.Interface
 			return participation.RecoveryObservation{}, errors.New("group recovery authority changed during the Front observation")
 		}
 	}
+	second.report.PublicRoutes = routes
 	return second.report, nil
 }
 

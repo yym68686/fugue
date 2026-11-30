@@ -261,7 +261,7 @@ fails closed. A matching result is a phase preview only; it is not an
 independent readback from the DNS provider and cannot authorize any write.
 Stabilization still does not prove Front/Worker or network recovery.
 
-`shadow-participation-sweep JOURNAL_CONFIG KUBECONFIG CONTEXT once|INTERVAL [PRIVATE_TOKEN_DIRECTORY] [--front-pod-cidrs=CIDR[,CIDR...]]`
+`shadow-participation-sweep JOURNAL_CONFIG KUBECONFIG CONTEXT once|INTERVAL [PRIVATE_TOKEN_DIRECTORY] [--front-pod-cidrs=CIDR[,CIDR...]] [--public-route-probes]`
 runs the same native shadow for every member listed in the current approved
 topology. Run it locally or supervise it outside GitHub with a read-only
 journal login and the observation permissions above. Use `once` for one
@@ -292,8 +292,8 @@ Worker mode marker. Grant only those reads. Node-local mode reports that
 separate recovery evidence is required.
 
 Run the sweep from a trusted observer on the private cluster network to add
-live Front selection checks. Pass the actual Front Pod CIDRs as the final
-`--front-pod-cidrs` argument and restrict the observer's network egress to the
+live Front selection checks. Pass the actual Front Pod CIDRs in
+`--front-pod-cidrs` and restrict the observer's private network egress to the
 Front health endpoints. It reads `/healthz?activation=durable` directly on the
 enrolled Pods' named TCP health ports, using neither Kubernetes proxy nor
 credentials on those requests. It checks the live activation generation, slot, bundle,
@@ -309,6 +309,18 @@ but has no matching disk receipt. An older Front can report its live selection
 without a disk observation. The sweep requires both reads of any disk evidence
 to agree before retaining it. Ordinary health and readiness probes keep their
 existing response shape.
+
+To check the legacy public-route prerequisite in group mode, pass the private
+DNS observation token directory, the Front Pod CIDRs, and the final
+`--public-route-probes` flag. After matching the target's durable activation
+and the target and reference Front selections to the committed Worker,
+the observer runs each approved topology probe over TLS to the exact
+node-bound serving Service's public IP on port 443. Every proof must name the
+same physical node, group, committed bundle, and traffic publication. The
+observer repeats the group observations around the probes, then rechecks
+DNS, heartbeat, Service identity and proof expiry. It reports the whole
+positive set or no positive proof. The route probes carry no provider
+credentials.
 
 The member remains `waiting`. Readmission still requires independently
 verified serving and rollback observations and fresh network recovery under a

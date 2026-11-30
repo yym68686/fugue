@@ -15,6 +15,7 @@ import (
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/productioncontrol"
 	"fugue/internal/releaseguardian/participation"
+	"fugue/internal/routeprobe"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/kubernetes"
 	kubejson "sigs.k8s.io/json"
@@ -36,10 +37,11 @@ var privatePodNetworks = []netip.Prefix{
 	netip.MustParsePrefix("fc00::/7"),
 }
 
-// NewParticipationFrontObserver adds direct, unauthenticated live Front
-// reads to a recovery shadow. The egress scope is separately provisioned
-// by the observation operator and never comes from a cluster response.
-func NewParticipationFrontObserver(networks []netip.Prefix) (participation.RecoveryObserver, error) {
+// NewParticipationFrontObserver adds direct live Front reads and public
+// route proofs to a recovery shadow. Private health reads stay in the
+// supplied Pod CIDRs. Public proof requests use the observed, node-bound
+// Service address and the approved topology's host and path.
+func NewParticipationFrontObserver(networks []netip.Prefix, publicRoutes bool) (participation.RecoveryObserver, error) {
 	if len(networks) == 0 || len(networks) > 8 {
 		return nil, errors.New("one to eight private Front Pod CIDRs are required")
 	}
@@ -63,9 +65,13 @@ func NewParticipationFrontObserver(networks []netip.Prefix) (participation.Recov
 	probe := func(ctx context.Context, front, worker *corev1.Pod, current participation.RecoveryWorkerAuthority) (string, edgegroupfront.DurableActivationObservation) {
 		return observeParticipationFront(ctx, client, networks, front, worker, current)
 	}
+	var observeRoute participationRouteProbe
+	if publicRoutes {
+		observeRoute = routeprobe.Probe
+	}
 	return func(ctx context.Context, kube kubernetes.Interface, namespace string, member productioncontrol.ParticipationMember,
 		baseline participation.MemberObservation) (participation.RecoveryObservation, error) {
-		return observeParticipationRecovery(ctx, kube, namespace, member, baseline, probe)
+		return observeParticipationRecovery(ctx, kube, namespace, member, baseline, probe, observeRoute)
 	}, nil
 }
 

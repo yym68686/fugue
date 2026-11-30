@@ -48,6 +48,10 @@ jobs:
         run: |
           go test -mod=readonly -count=1 -run 'TestPostgres(TLSIssuerObserver|SampleRetentionObserver)|TestCompareTLSIssuerLegacyOwner' \
             ./internal/productioncontrol ./cmd/fugue-production-control
+      - name: Verify the participation recovery observer
+        run: |
+          go test -mod=readonly -count=1 -run 'Test(ObserveParticipationRecovery|ParticipationFrontObserver|SweepKubernetes|ParticipationSweep|ObserveParticipationFront)' \
+            ./internal/releaseguardian ./internal/releaseguardian/participation ./cmd/fugue-production-control
       - name: Verify the import queue observer with the production PostgreSQL major
         env:
           POSTGRES_FIXTURE: ${{ job.services.postgres.id }}
