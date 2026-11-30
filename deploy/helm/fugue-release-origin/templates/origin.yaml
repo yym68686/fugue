@@ -109,6 +109,9 @@ kind: Service
 metadata:
   name: {{ .Release.Name }}
 spec:
+  {{- with .Values.clusterIP }}
+  clusterIP: {{ . | quote }}
+  {{- end }}
   selector:
     {{- toYaml $labels | nindent 4 }}
   ports:

@@ -1,6 +1,8 @@
 image: docker.io/library/registry@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c
 tlsSecret: ""
 existingClaim: ""
+# Set only when the site's independent DNS pins a reserved Service IP.
+clusterIP: ""
 nodeSelector: {}
 resources:
   requests:

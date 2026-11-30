@@ -4,7 +4,10 @@ This chart provisions an OCI origin for platform release images. It serves
 anonymous pulls over verified TLS. Publish only images eligible for all
 clients that can reach the reader. The chart provisions a ClusterIP Service.
 Configure the site's independent DNS and routing for the final hostname so
-both kubelets and Guardian can reach it.
+both kubelets and Guardian can reach it. Set `clusterIP` when that
+configuration pins a reserved Service IP. When adopting an existing
+Service, read back its assigned IP and use that same value. Runtime nodes
+must resolve the registry from their host network, where containerd runs.
 
 Use a dedicated namespace and retained `ReadWriteOncePod` CSI claim. Verify
 the bound volume uses reclaim policy `Retain` and keep an independent copy of

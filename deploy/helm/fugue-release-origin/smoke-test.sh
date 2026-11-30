@@ -15,7 +15,7 @@ trap cleanup EXIT
 
 chmod 755 "$fixture"
 helm lint --strict "$chart" --set existingClaim=fixture,tlsSecret=fixture
-helm template release-origin "$chart" --set existingClaim=fixture,tlsSecret=fixture > "$fixture/rendered.yaml"
+helm template release-origin "$chart" --set existingClaim=fixture,tlsSecret=fixture,clusterIP=10.43.0.42 > "$fixture/rendered.yaml"
 image="$(ruby -ryaml -e '
   records = YAML.load_stream(File.read(ARGV.fetch(0)))
   deployment = records.find { |r| r && r["kind"] == "Deployment" }
@@ -29,6 +29,7 @@ image="$(ruby -ryaml -e '
   reader, intake = containers.map { |c| c.fetch("volumeMounts").find { |m| m["name"] == "artifacts" } }
   abort "artifact volume must be read-only for the reader" unless reader["readOnly"] == true && intake["readOnly"] == false
   service = records.find { |r| r && r["kind"] == "Service" }.fetch("spec")
+  abort "Service must preserve its independently reserved IP" unless service["clusterIP"] == "10.43.0.42"
   abort "Service must expose only the HTTPS reader" unless service.fetch("ports").map { |p| p.fetch("targetPort") } == ["https"]
   abort "intake must bind only to loopback" unless YAML.safe_load(config.fetch("intake.yml")).dig("http", "addr") == "127.0.0.1:5001"
   config.each { |name, contents| File.write(File.join(ARGV.fetch(1), name), contents) }
