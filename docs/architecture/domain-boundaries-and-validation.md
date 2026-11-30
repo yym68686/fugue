@@ -174,6 +174,13 @@ public transfer writer cannot complete, checkpoint or refresh a server-owned
 migration; cancellation remains an authorized request. The protocol has
 independent tests and PostgreSQL tests for atomic cutover and rollback.
 
+Backup run scheduling and execution depend on scoped persistence operations
+and shared outcome types, not on the Store implementation. The Store still
+owns the durable lease and compare-and-swap; the worker controls the executor
+lifecycle and will not start or finalize a run after losing the claim. Its
+new lease-ordering tests run without API or PostgreSQL, and the API and
+Store regressions still exercise the original adapters and durable fences.
+
 Managed PostgreSQL placement has its own policy and unit tests. Store derives
 placement and admits a recovery operation while holding the app row lock;
 concurrent equivalent requests reuse the operation. API still authorizes and

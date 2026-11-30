@@ -13,6 +13,7 @@ import (
 
 	"fugue/internal/backupschedule"
 	"fugue/internal/model"
+	storecontract "fugue/internal/store/contract"
 )
 
 const (
@@ -59,15 +60,7 @@ WHERE id = $1
   AND last_run_at IS NOT DISTINCT FROM $9
 `
 
-type BackupPolicyFilter struct {
-	TenantID        string
-	ProjectID       string
-	AppID           string
-	TargetType      string
-	IncludeDisabled bool
-	PlatformAdmin   bool
-	Limit           int
-}
+type BackupPolicyFilter = storecontract.BackupPolicyFilter
 
 // BackupListCursor identifies the final item returned by a backup list page.
 // Lists are ordered by CreatedAt DESC, ID DESC, so the next page contains only
@@ -145,14 +138,7 @@ type BackupRunUpdate struct {
 	FinishedAt    **time.Time
 }
 
-type BackupRunFinish struct {
-	Status        string
-	BytesWritten  int64
-	ArtifactCount int
-	ErrorCode     string
-	ErrorMessage  string
-	FinishedAt    time.Time
-}
+type BackupRunFinish = storecontract.BackupRunFinish
 
 func (s *Store) DefaultBackupBackendID() string {
 	return defaultBackupBackendID
