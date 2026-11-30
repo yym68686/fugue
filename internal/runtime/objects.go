@@ -2119,7 +2119,7 @@ func networkPolicyName(appResourceName string) string {
 }
 
 func buildComposeServiceAliasObject(namespace string, app model.App) map[string]any {
-	if app.Source == nil || !model.AppHasClusterService(app.Spec) {
+	if app.Source == nil || !model.AppHasClusterService(app.Spec) || appUsesExistingGitHubServiceNames(app) {
 		return nil
 	}
 	composeService := strings.TrimSpace(app.Source.ComposeService)
@@ -2148,7 +2148,7 @@ func buildComposeServiceAliasObject(namespace string, app model.App) map[string]
 }
 
 func buildLegacyComposeAppNameAliasObject(namespace string, app model.App) map[string]any {
-	if app.Source == nil || !model.AppHasClusterService(app.Spec) {
+	if app.Source == nil || !model.AppHasClusterService(app.Spec) || appUsesExistingGitHubServiceNames(app) {
 		return nil
 	}
 	composeService := strings.TrimSpace(app.Source.ComposeService)
@@ -2180,6 +2180,10 @@ func buildLegacyComposeAppNameAliasObject(namespace string, app model.App) map[s
 			"ports":    servicePorts,
 		},
 	}
+}
+
+func appUsesExistingGitHubServiceNames(app model.App) bool {
+	return app.Spec.ComposeRuntime != nil && app.Spec.ComposeRuntime.GitHubCanonicalServiceOnly
 }
 
 func composeServiceAliasLabels(app model.App, composeService string) map[string]string {

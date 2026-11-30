@@ -3,11 +3,12 @@ package model
 import "maps"
 
 type AppComposeRuntime struct {
-	Readiness             *AppExecReadiness         `json:"readiness,omitempty"`
-	HealthyServices       []string                  `json:"healthy_services,omitempty"`
-	StartupEndpoints      []AppStartupTCPDependency `json:"startup_endpoints,omitempty"`
-	GitHubDependencyApps  map[string]string         `json:"github_dependency_apps,omitempty"`
-	GitHubTopologyManaged bool                      `json:"github_topology_managed,omitempty"`
+	Readiness                  *AppExecReadiness         `json:"readiness,omitempty"`
+	HealthyServices            []string                  `json:"healthy_services,omitempty"`
+	StartupEndpoints           []AppStartupTCPDependency `json:"startup_endpoints,omitempty"`
+	GitHubDependencyApps       map[string]string         `json:"github_dependency_apps,omitempty"`
+	GitHubTopologyManaged      bool                      `json:"github_topology_managed,omitempty"`
+	GitHubCanonicalServiceOnly bool                      `json:"github_canonical_service_only,omitempty"`
 }
 
 type AppSourceTopologyPreview struct {

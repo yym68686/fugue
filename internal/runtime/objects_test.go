@@ -372,6 +372,17 @@ func TestBuildAppObjectsIncludeComposeServiceAlias(t *testing.T) {
 	} else if got := selector[FugueLabelAppID]; got != app.ID {
 		t.Fatalf("expected legacy app-name alias selector app id %q, got %#v", app.ID, got)
 	}
+
+	app.Spec.ComposeRuntime = &model.AppComposeRuntime{GitHubTopologyManaged: true, GitHubCanonicalServiceOnly: true}
+	var serviceNames []string
+	for _, object := range buildAppObjects(app, SchedulingConstraints{}) {
+		if object["kind"] == "Service" {
+			serviceNames = append(serviceNames, object["metadata"].(map[string]any)["name"].(string))
+		}
+	}
+	if len(serviceNames) != 1 || serviceNames[0] != RuntimeAppServiceName(app) {
+		t.Fatalf("existing GitHub app should retain only its canonical service, got %v", serviceNames)
+	}
 }
 
 func TestNormalizeRuntimePostgresSpecDefaultsToAppScopedUser(t *testing.T) {

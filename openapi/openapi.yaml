@@ -25697,6 +25697,9 @@ components:
             github_topology_managed:
               type: boolean
               description: Existing-app topology was resolved against this release's Git commit.
+            github_canonical_service_only:
+              type: boolean
+              description: This existing application was matched without changing its live Kubernetes service names.
             readiness:
               type: object
               additionalProperties: false
