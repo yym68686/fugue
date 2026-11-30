@@ -25236,6 +25236,21 @@ components:
           format: date-time
         needs_user_action:
           type: boolean
+        topology:
+          type: object
+          additionalProperties: false
+          description: Read-only plan for matching existing applications to the repository topology. A plan never creates applications, databases, domains, or routes.
+          required: [commit_sha, phase]
+          properties:
+            commit_sha: {type: string}
+            phase:
+              type: string
+              enum: [ready, needs_confirmation, retrying, no_descriptor]
+            service: {type: string}
+            dependency_apps:
+              type: object
+              additionalProperties: {type: string}
+            message: {type: string}
     AppStatus:
       type: object
       additionalProperties: false
@@ -25675,6 +25690,13 @@ components:
             healthy_services:
               type: array
               items: {type: string}
+            github_dependency_apps:
+              type: object
+              description: Maps required service names to stable App IDs. GitHub automatic deploys require these apps to serve the same Git commit before activation.
+              additionalProperties: {type: string}
+            github_topology_managed:
+              type: boolean
+              description: Existing-app topology was resolved against this release's Git commit.
             readiness:
               type: object
               additionalProperties: false

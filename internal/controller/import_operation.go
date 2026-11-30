@@ -266,7 +266,9 @@ func (s *Service) executeManagedImportOperation(ctx context.Context, op model.Op
 	// An operation may use a different build source without transferring source
 	// ownership. It has no authority to refresh the queued topology settings.
 	// Explicit topology imports already carry their resolved settings in the op.
-	if op.DesiredOriginSource == nil || originSourceShouldAdoptImportedBuild(*op.DesiredOriginSource, *op.DesiredSource) {
+	plannedGitHubTopology := gitHubTrackedCommitRequestedByGitHubSync(op) && op.DesiredSpec.ComposeRuntime != nil &&
+		op.DesiredSpec.ComposeRuntime.GitHubTopologyManaged
+	if !plannedGitHubTopology && (op.DesiredOriginSource == nil || originSourceShouldAdoptImportedBuild(*op.DesiredOriginSource, *op.DesiredSource)) {
 		composeSuggestion, composeEnvErr = s.suggestComposeServiceEnv(importCtx, app, *op.DesiredSource, output.ImportResult.CommitSHA)
 	}
 	topologyBuild := op.DesiredSpec.ComposeRuntime != nil || isLegacyTopologyBuild(*op.DesiredSource)
@@ -327,7 +329,9 @@ func (s *Service) executeManagedImportOperation(ctx context.Context, op model.Op
 	if strings.TrimSpace(finalSpec.RuntimeID) == "" {
 		finalSpec.RuntimeID = "runtime_managed_shared"
 	}
-	if model.AppUsesBackgroundNetwork(finalSpec) {
+	if plannedGitHubTopology {
+		// Keep the currently authorized ports and startup settings.
+	} else if model.AppUsesBackgroundNetwork(finalSpec) {
 		finalSpec.Ports = nil
 		// An older staged GitHub app may carry the historic provisional port 80.
 		// Prefer a concrete source-detected port in that case; explicit non-default
@@ -341,8 +345,10 @@ func (s *Service) executeManagedImportOperation(ctx context.Context, op model.Op
 	} else if detectedPort := effectiveImportPort(output.ImportResult.DetectedPort, output.ImportResult.BuildStrategy); detectedPort > 0 {
 		finalSpec.Ports = []int{detectedPort}
 	}
-	finalSpec.Env = mergeImportEnv(finalSpec.Env, output.ImportResult.SuggestedEnv, composeSuggestion.SourceKind == sourceimport.TopologySourceKindFugue)
-	finalSpec.Command = mergeImportCommand(finalSpec.Command, finalSpec.Args, output.ImportResult.SuggestedStartupCommand)
+	if !plannedGitHubTopology {
+		finalSpec.Env = mergeImportEnv(finalSpec.Env, output.ImportResult.SuggestedEnv, composeSuggestion.SourceKind == sourceimport.TopologySourceKindFugue)
+		finalSpec.Command = mergeImportCommand(finalSpec.Command, finalSpec.Args, output.ImportResult.SuggestedStartupCommand)
+	}
 	finalSpec.RestartToken = model.NewID("restart")
 	// A shared runtime need not choose an application node before a build. In
 	// that case the builder's successful Pod identifies the local registry that

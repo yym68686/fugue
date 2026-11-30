@@ -2,6 +2,7 @@ package operationqueue
 
 import (
 	"fmt"
+	"path"
 	"slices"
 	"sort"
 	"strings"
@@ -11,6 +12,10 @@ import (
 )
 
 const deployImageReplicationOperationRetryInterval = 30 * time.Second
+
+// Pending dependency releases hold no runtime capacity. Bound the time
+// nevertheless so an abandoned revision cannot prevent later GitHub syncs.
+const gitHubDependencyWaitLimit = 90 * time.Minute
 
 func RetryReady(op model.Operation, now time.Time) bool {
 	if (!model.OperationWaitingForImageReplication(op) && !model.OperationWaitingForTrafficConfirmation(op) && !model.OperationWaitingForCanonicalHandoff(op)) || op.UpdatedAt.IsZero() {
@@ -126,6 +131,8 @@ func pendingOperationReadyForClaim(
 	hasApp bool,
 	activeOpsByApp map[string][]model.Operation,
 	composeAppsByProject map[string]map[string]model.App,
+	appsByID map[string]model.App,
+	now time.Time,
 ) (bool, string) {
 	if !pendingOperationHasClaimTurn(op, activeOpsByApp[op.AppID]) {
 		return false, ""
@@ -134,13 +141,17 @@ func pendingOperationReadyForClaim(
 		return true, ""
 	}
 
-	dependencies := composeDependenciesForOperation(op, app)
-	if len(dependencies) == 0 {
-		return true, ""
-	}
 	spec := app.Spec
 	if op.DesiredSpec != nil {
 		spec = *op.DesiredSpec
+	}
+	if checks := spec.ComposeRuntime; checks != nil && checks.GitHubTopologyManaged &&
+		op.RequestedByID == model.OperationRequestedByGitHubSyncController {
+		return pendingGitHubTopologyActivation(op, app, checks, activeOpsByApp, appsByID, now)
+	}
+	dependencies := composeDependenciesForOperation(op, app)
+	if len(dependencies) == 0 {
+		return true, ""
 	}
 	projectApps := composeAppsByProject[strings.TrimSpace(app.ProjectID)]
 	if len(projectApps) == 0 {
@@ -172,6 +183,78 @@ func pendingOperationReadyForClaim(
 		}
 	}
 	return true, ""
+}
+
+func pendingGitHubTopologyActivation(
+	op model.Operation, app model.App, checks *model.AppComposeRuntime,
+	active map[string][]model.Operation, apps map[string]model.App, now time.Time,
+) (bool, string) {
+	target := op.DesiredSource
+	origin := model.AppOriginSource(app)
+	repo := model.GitHubRepositoryKey(target)
+	if repo == "" || target.CommitSHA == "" || repo != model.GitHubRepositoryKey(origin) ||
+		!gitHubTrackedBranchMatches(origin, target) || !gitHubBuildRecipeMatches(origin, target) {
+		return false, "GitHub topology release no longer matches the application's tracked source"
+	}
+	dependencies := make(map[string]struct{}, len(checks.GitHubDependencyApps))
+	for name := range checks.GitHubDependencyApps {
+		dependencies[name] = struct{}{}
+	}
+	for _, name := range sortedStringKeys(dependencies) {
+		id := checks.GitHubDependencyApps[name]
+		provider, exists := apps[id]
+		source := model.AppOriginSource(provider)
+		if !exists || provider.ID == app.ID || provider.ProjectID != app.ProjectID || provider.TenantID != app.TenantID ||
+			model.GitHubRepositoryKey(source) != repo || !gitHubTrackedBranchMatches(source, target) || provider.Spec.Replicas <= 0 {
+			return false, fmt.Sprintf("GitHub topology dependency %q no longer tracks this project and branch", name)
+		}
+		if op.DesiredSpec != nil && op.DesiredSpec.RuntimeID != provider.Spec.RuntimeID {
+			return false, fmt.Sprintf("GitHub topology dependency %q moved to a different runtime", name)
+		}
+		published := model.AppBuildSource(provider)
+		upstreamChecks := provider.Spec.ComposeRuntime
+		serving := published != nil && model.GitHubRepositoryKey(published) == repo && gitHubTrackedBranchMatches(published, target) &&
+			gitHubBuildRecipeMatches(source, published) &&
+			published.CommitSHA == target.CommitSHA && published.ComposeService == name && upstreamChecks != nil &&
+			upstreamChecks.GitHubTopologyManaged && provider.Status.Phase == "deployed" && provider.Status.CurrentReplicas > 0
+		if serving && slices.Contains(checks.HealthyServices, name) {
+			serving = upstreamChecks.Readiness != nil && provider.Status.CurrentReleaseReadyAt != nil
+		}
+		if !serving || len(active[id]) != 0 {
+			if hasNewerGitHubActivation(op, target.CommitSHA, active[id]) {
+				return false, fmt.Sprintf("GitHub topology dependency %q is already releasing a different commit", name)
+			}
+			if !op.CreatedAt.IsZero() && !now.Before(op.CreatedAt.Add(gitHubDependencyWaitLimit)) {
+				return false, fmt.Sprintf("GitHub topology dependency %q did not become ready for commit %.12s within %s", name, target.CommitSHA, gitHubDependencyWaitLimit)
+			}
+			return false, ""
+		}
+	}
+	return true, ""
+}
+
+func gitHubBuildRecipeMatches(origin, desired *model.AppSource) bool {
+	return origin.BuildStrategy == "" || origin.BuildStrategy == model.AppBuildStrategyAuto ||
+		(origin.BuildStrategy == desired.BuildStrategy &&
+			path.Clean(origin.SourceDir) == path.Clean(desired.SourceDir) &&
+			path.Clean(origin.DockerfilePath) == path.Clean(desired.DockerfilePath) &&
+			path.Clean(origin.BuildContextDir) == path.Clean(desired.BuildContextDir))
+}
+
+func gitHubTrackedBranchMatches(source, target *model.AppSource) bool {
+	return source != nil && (model.GitHubBranchKey(source.RepoBranch) == "" ||
+		model.GitHubBranchKey(source.RepoBranch) == model.GitHubBranchKey(target.RepoBranch))
+}
+
+func hasNewerGitHubActivation(op model.Operation, commit string, active []model.Operation) bool {
+	for _, other := range active {
+		if other.RequestedByID == model.OperationRequestedByGitHubSyncController && other.DesiredSource != nil &&
+			other.DesiredSource.CommitSHA != "" && other.DesiredSource.CommitSHA != commit &&
+			other.CreatedAt.After(op.CreatedAt) {
+			return true
+		}
+	}
+	return false
 }
 
 func pendingOperationHasClaimTurn(op model.Operation, appOps []model.Operation) bool {

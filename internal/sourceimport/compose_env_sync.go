@@ -59,6 +59,20 @@ func (i *Importer) SuggestGitHubComposeServiceEnv(ctx context.Context, req GitHu
 	return suggestComposeServiceEnvFromRepo(repo, req.ComposeService, req.AppHosts, req.AppPublicHosts, req.ManagedPostgresByOwner, req.AppPorts)
 }
 
+// InspectGitHubTopologyAtCommit uses the same descriptor resolution as the
+// importer. A branch advancing during inspection invalidates the release plan.
+func (i *Importer) InspectGitHubTopologyAtCommit(ctx context.Context, repoURL, token, branch, commit string) (NormalizedTopology, error) {
+	repo, err := i.cloneGitHubRepo(ctx, repoURL, token, branch, "github-release-topology-*")
+	if err != nil {
+		return NormalizedTopology{}, err
+	}
+	defer releaseClonedRepo(repo)
+	if commit == "" || commit != repo.CommitSHA {
+		return NormalizedTopology{}, fmt.Errorf("source changed while reading the release topology")
+	}
+	return inspectImportableTopologyFromRepo(repo)
+}
+
 func (i *Importer) SuggestUploadedComposeServiceEnv(_ context.Context, req UploadComposeServiceEnvRequest) (ComposeServiceEnvSuggestion, error) {
 	if strings.TrimSpace(req.ComposeService) == "" || len(req.ArchiveData) == 0 {
 		return ComposeServiceEnvSuggestion{}, nil

@@ -3,6 +3,7 @@ package model
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path"
 	"strings"
 	"time"
@@ -2268,17 +2269,18 @@ type ServiceBinding struct {
 }
 
 type AppSourceSyncStatus struct {
-	Provider            string     `json:"provider,omitempty"`
-	Phase               string     `json:"phase,omitempty"`
-	ConsecutiveFailures int        `json:"consecutive_failures,omitempty"`
-	LastCheckedAt       *time.Time `json:"last_checked_at,omitempty"`
-	LastSuccessAt       *time.Time `json:"last_success_at,omitempty"`
-	LastErrorAt         *time.Time `json:"last_error_at,omitempty"`
-	LastErrorCode       string     `json:"last_error_code,omitempty"`
-	LastErrorMessage    string     `json:"last_error_message,omitempty"`
-	NextCheckAt         *time.Time `json:"next_check_at,omitempty"`
-	SuspendedAt         *time.Time `json:"suspended_at,omitempty"`
-	NeedsUserAction     bool       `json:"needs_user_action,omitempty"`
+	Provider            string                    `json:"provider,omitempty"`
+	Phase               string                    `json:"phase,omitempty"`
+	ConsecutiveFailures int                       `json:"consecutive_failures,omitempty"`
+	LastCheckedAt       *time.Time                `json:"last_checked_at,omitempty"`
+	LastSuccessAt       *time.Time                `json:"last_success_at,omitempty"`
+	LastErrorAt         *time.Time                `json:"last_error_at,omitempty"`
+	LastErrorCode       string                    `json:"last_error_code,omitempty"`
+	LastErrorMessage    string                    `json:"last_error_message,omitempty"`
+	NextCheckAt         *time.Time                `json:"next_check_at,omitempty"`
+	SuspendedAt         *time.Time                `json:"suspended_at,omitempty"`
+	NeedsUserAction     bool                      `json:"needs_user_action,omitempty"`
+	Topology            *AppSourceTopologyPreview `json:"topology,omitempty"`
 }
 
 func CloneAppSourceSyncStatus(in *AppSourceSyncStatus) *AppSourceSyncStatus {
@@ -2286,6 +2288,11 @@ func CloneAppSourceSyncStatus(in *AppSourceSyncStatus) *AppSourceSyncStatus {
 		return nil
 	}
 	out := *in
+	if in.Topology != nil {
+		preview := *in.Topology
+		preview.DependencyApps = maps.Clone(in.Topology.DependencyApps)
+		out.Topology = &preview
+	}
 	if in.LastCheckedAt != nil {
 		value := *in.LastCheckedAt
 		out.LastCheckedAt = &value

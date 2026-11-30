@@ -152,7 +152,7 @@ func (q *Queue) Claim(repo Repository, lane Lane, clock func() time.Time, observ
 				continue
 			}
 			app, ok := appsByID[op.AppID]
-			ready, terminalReason := pendingOperationReadyForClaim(op, app, ok, activeOpsByApp, composeAppsByProject)
+			ready, terminalReason := pendingOperationReadyForClaim(op, app, ok, activeOpsByApp, composeAppsByProject, appsByID, now)
 			if terminalReason != "" {
 				notify(observe, Event{Kind: Blocking, Lane: lane, Operation: op, App: app, Message: terminalReason})
 				failed, written, failErr := repo.FailBeforeClaim(op, terminalReason)

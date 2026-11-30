@@ -19,6 +19,25 @@ func (s *Service) syncGitHubApps(ctx context.Context) error {
 		return fmt.Errorf("list apps for github sync: %w", err)
 	}
 
+	type headKey struct {
+		family gitHubTopologyFamily
+		token  string
+	}
+	type headResult struct {
+		commit, branch string
+		err            error
+	}
+	families := make(map[gitHubTopologyFamily][]model.App)
+	heads := make(map[headKey]headResult)
+	topologies := make(map[gitHubTopologyInspection]map[string]gitHubTopologyRelease)
+	for _, app := range apps {
+		if source := model.AppOriginSource(app); source != nil {
+			family := topologyFamilyOf(app, source, source.RepoBranch)
+			if family.repository != "" {
+				families[family] = append(families[family], app)
+			}
+		}
+	}
 	for _, app := range apps {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -41,22 +60,55 @@ func (s *Service) syncGitHubApps(ctx context.Context) error {
 			continue
 		}
 
-		checkCtx, cancel := context.WithTimeout(ctx, s.Config.GitHubSyncTimeout)
-		latestCommit, resolvedBranch, err := s.resolveLatestGitHubCommit(checkCtx, *originSource)
-		cancel()
+		key := headKey{topologyFamilyOf(app, originSource, originSource.RepoBranch), originSource.RepoAuthToken}
+		head, checked := heads[key]
+		if !checked || key.family.repository == "" {
+			checkCtx, cancel := context.WithTimeout(ctx, s.Config.GitHubSyncTimeout)
+			head.commit, head.branch, head.err = s.resolveLatestGitHubCommit(checkCtx, *originSource)
+			cancel()
+			heads[key] = head
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		currentTime = s.gitHubSyncNow()
-		if err != nil {
-			s.recordGitHubSourceSyncFailure(ctx, app, *originSource, err, currentTime)
+		if head.err != nil {
+			s.recordGitHubSourceSyncFailure(ctx, app, *originSource, head.err, currentTime)
 			continue
 		}
-		if !s.recordGitHubSourceSyncSuccess(ctx, app, currentTime) {
+		latestCommit, resolvedBranch := strings.TrimSpace(head.commit), head.branch
+		if latestCommit == "" {
+			s.recordGitHubSourceSyncSuccess(ctx, app, currentTime)
 			continue
 		}
-		latestCommit = strings.TrimSpace(latestCommit)
-		if latestCommit == "" || latestCommit == strings.TrimSpace(originSource.CommitSHA) {
+		var release gitHubTopologyRelease
+		var planned bool
+		if previous := app.Status.SourceSync; previous != nil && previous.Topology != nil && previous.Topology.CommitSHA == latestCommit {
+			switch {
+			case previous.Topology.Phase == "no_descriptor" && (app.Spec.ComposeRuntime == nil || !app.Spec.ComposeRuntime.GitHubTopologyManaged):
+				release.preview = previous.Topology
+			case latestCommit == originSource.CommitSHA && previous.Topology.Phase == "ready" &&
+				app.Spec.ComposeRuntime != nil && app.Spec.ComposeRuntime.GitHubTopologyManaged:
+				s.recordGitHubSourceSyncSuccess(ctx, app, currentTime)
+				continue
+			}
+		}
+		if release.preview == nil {
+			release, planned = s.gitHubTopologyReleasePlans(ctx, app, originSource, resolvedBranch, latestCommit, families, topologies)
+			planned = planned && release.preview.Phase != "no_descriptor"
+		}
+		if !s.recordGitHubSourceSyncWithTopology(ctx, app, currentTime, release.preview) {
+			continue
+		}
+		if (planned && release.checks == nil) ||
+			(latestCommit == strings.TrimSpace(originSource.CommitSHA) && (!planned || gitHubTopologyAlreadyApplied(app, release))) {
+			continue
+		}
+		if build := model.AppBuildSource(app); latestCommit == originSource.CommitSHA && build != nil &&
+			(model.GitHubRepositoryKey(build) != model.GitHubRepositoryKey(originSource) ||
+				model.GitHubBranchKey(build.RepoBranch) != model.GitHubBranchKey(originSource.RepoBranch)) {
+			// Discover the topology, but preserve an explicitly selected build
+			// override until the tracked branch actually advances.
 			continue
 		}
 		// Resolve configuration again after the remote check. Never enqueue a
@@ -83,6 +135,13 @@ func (s *Service) syncGitHubApps(ctx context.Context) error {
 			}
 		}
 		buildSpec, buildSource := gitHubRetryInputs(app, retryBaseOperation)
+		if planned {
+			// Use the current service configuration when applying the topology.
+			buildSpec, buildSource = gitHubRetryInputs(app, nil)
+			buildSpec.ComposeRuntime = release.checks
+			buildSource.ComposeService = release.preview.Service
+			buildSource.ComposeDependsOn = release.dependencies
+		}
 		buildSource, err = queueableGitHubSource(buildSource, resolvedBranch, latestCommit)
 		if err != nil {
 			s.Logger.Printf("github sync invalid build source app=%s: %v", app.ID, err)
@@ -150,7 +209,7 @@ func (s *Service) syncGitHubApps(ctx context.Context) error {
 				DesiredSpec: reusable.DesiredSpec, DesiredSource: reusable.DesiredSource, DesiredOriginSource: reusable.DesiredOriginSource,
 			})
 		} else {
-			op, err = s.queueGitHubAutoRebuild(app, resolvedBranch, latestCommit, retryBaseOperation)
+			op, err = s.queueGitHubAutoRebuildWithInputs(app, buildSpec, buildSource)
 		}
 		if err != nil {
 			if errors.Is(err, store.ErrConflict) {
@@ -262,6 +321,10 @@ func (s *Service) queueGitHubAutoRebuild(app model.App, branch string, commit st
 		return model.Operation{}, err
 	}
 
+	return s.queueGitHubAutoRebuildWithInputs(app, spec, source)
+}
+
+func (s *Service) queueGitHubAutoRebuildWithInputs(app model.App, spec model.AppSpec, source model.AppSource) (model.Operation, error) {
 	return s.Store.CreateOperation(model.Operation{
 		TenantID:            app.TenantID,
 		Type:                model.OperationTypeImport,
