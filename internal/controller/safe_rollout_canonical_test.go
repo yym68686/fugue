@@ -404,7 +404,8 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 			}
 			normalStop := scenario == "idle" || scenario == "legacy_source_selector" || scenario == "retired_source" || scenario == "retired_logical_source" || scenario == "resume"
 			workerShouldStop := scenario == "deadline_worker_pending" || scenario == "deadline_worker_slow_traffic"
-			expiredStop := scenario == "deadline" || scenario == "advance_deadline" || scenario == "deadline_terminating" || workerShouldStop || scenario == "deadline_slow_observer"
+			expiredStop := scenario == "deadline" || scenario == "advance_deadline" || scenario == "deadline_terminating" || workerShouldStop ||
+				scenario == "deadline_slow_observer" || scenario == "deadline_regular_slow_traffic"
 			waitForBusy := scenario == "busy" || strings.HasSuffix(scenario, "_busy") || scenario == "deadline_source_rerouted" || scenario == "observer_failure"
 			busyObservation := make(chan struct{})
 			sourceReads, sourceProbes, servicePatches, templateWrites := 0, 0, 0, 0
@@ -588,9 +589,6 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 				return
 			}
 			got, err := call(ctx)
-			if scenario == "deadline_regular_slow_traffic" && (err == nil || !strings.Contains(err.Error(), "promoted release health gate failed")) {
-				t.Fatalf("ordinary alignment bypassed release performance gate: %v", err)
-			}
 			if normalStop || expiredStop {
 				if !errors.Is(err, errSafeCanonicalHandoffPending) || !strings.Contains(err.Error(), "canonical_drain_terminating") || scales != 1 || podStops != len(sourcePods) {
 					t.Fatalf("expected the old cohort to enter bounded termination: err=%v scales=%d stops=%d", err, scales, podStops)

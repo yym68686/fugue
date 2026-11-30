@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"fugue/internal/model"
 	"fugue/internal/store"
@@ -17,10 +18,17 @@ func safeRolloutCanonicalPending(ctx context.Context) error {
 	return errSafeRolloutCanonicalPending
 }
 
+func safeRolloutHandoffProbePending(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: promoted release health probe failed", errSafeRolloutCanonicalPending)
+}
+
 func safeRolloutPendingResult(err error) string {
 	switch {
 	case errors.Is(err, errSafeRolloutCanonicalPending):
-		return model.OperationResultCanonicalHandoffPending
+		return err.Error()
 	case errors.Is(err, errSafeRolloutTrafficPending):
 		return model.OperationResultTrafficConfirmationPending
 	default:
