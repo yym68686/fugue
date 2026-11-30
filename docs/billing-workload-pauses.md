@@ -6,12 +6,12 @@ transaction and compares the resulting balance with zero. The preview logs
 workload IDs and whether a Pod was Ready. A balance at or below zero is
 considered independently of the status label (including `over-cap`).
 
-The production default is report-only. `FUGUE_BILLING_PAUSE_TENANTS` is a
-comma-separated list of explicit tenant IDs for the Controller deployment. An
-empty list logs candidates and creates no holds. Change the list separately
-through the Controller deployment configuration and its release checks, without
-editing the policy implementation. Removing a tenant from the list stops
-creating new holds. It does not wake already paused workloads.
+The unset default is report-only. Set `FUGUE_BILLING_PAUSE_TENANTS` in the
+Controller deployment configuration: an empty value creates no holds, a
+comma-separated list enrolls specific tenant IDs, and a standalone `*` enrolls
+all eligible tenants, including new ones. A `*` mixed with tenant IDs never
+widens enrollment. Removing a tenant or going back to report-only stops new
+holds for that tenant. It does not wake already paused workloads.
 
 For an enrolled tenant, the Controller settles the ledger using the existing
 rules, then checks the current placement and Kubernetes resources. This covers

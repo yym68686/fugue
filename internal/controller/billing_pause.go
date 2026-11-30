@@ -16,6 +16,32 @@ import (
 
 const billingPausePostgresAnnotation = "fugue.pro/billing-pause-previous-hibernation"
 
+func billingPauseTenantPolicy(configured []string) (bool, map[string]bool) {
+	selected := make(map[string]bool)
+	for _, id := range configured {
+		if trimmed := strings.TrimSpace(id); trimmed != "" {
+			selected[trimmed] = true
+		}
+	}
+	all := len(selected) == 1 && selected["*"]
+	delete(selected, "*")
+	return all, selected
+}
+
+func billingPauseSettlementTenants(targets []store.BillingPauseTarget, existing map[string]bool, all bool, selected map[string]bool) []string {
+	var tenants []string
+	seen := make(map[string]bool)
+	for _, target := range targets {
+		id := target.TenantID
+		if existing[target.ID] || seen[id] || (!all && !selected[id]) {
+			continue
+		}
+		seen[id] = true
+		tenants = append(tenants, id)
+	}
+	return tenants
+}
+
 func (s *Service) reconcileBillingPausePolicy(ctx context.Context) error {
 	client, err := s.kubeClient()
 	if err != nil {
@@ -26,12 +52,7 @@ func (s *Service) reconcileBillingPausePolicy(ctx context.Context) error {
 		return err
 	}
 	ids := make([]string, 0, len(tenants))
-	enforce := make(map[string]bool)
-	for _, id := range s.Config.BillingPauseTenantIDs {
-		if trimmed := strings.TrimSpace(id); trimmed != "" {
-			enforce[trimmed] = true
-		}
-	}
+	enforceAll, enforce := billingPauseTenantPolicy(s.Config.BillingPauseTenantIDs)
 	for _, tenant := range tenants {
 		if tenant.Status == "active" {
 			ids = append(ids, tenant.ID)
@@ -54,12 +75,8 @@ func (s *Service) reconcileBillingPausePolicy(ctx context.Context) error {
 			failures = append(failures, err)
 			continue
 		}
-		var selected []string
-		for _, summary := range preview.Billings {
-			if enforce[summary.TenantID] {
-				selected = append(selected, summary.TenantID)
-			}
-		}
+		targets := preview.BillingPauseTargets()
+		selected := billingPauseSettlementTenants(targets, existing, enforceAll, enforce)
 		if len(selected) > 0 {
 			settled, err := s.Store.GetTenantBillingSnapshot(ctx, selected)
 			if err != nil {
@@ -92,7 +109,7 @@ func (s *Service) reconcileBillingPausePolicy(ctx context.Context) error {
 				}
 			}
 		}
-		for _, target := range preview.BillingPauseTargets() {
+		for _, target := range targets {
 			if existing[target.ID] {
 				continue
 			}
@@ -137,19 +154,14 @@ type billingPauseWorkloadObservation struct {
 
 func (s *Service) observeBillingPauseWorkload(ctx context.Context, client *kubeClient, target store.BillingPauseTarget) (billingPauseWorkloadObservation, error) {
 	namespace := runtime.NamespaceForTenant(target.TenantID)
-	selector := billingPauseAppSelector(target)
-	switch target.Kind {
-	case model.BillingWorkloadPostgres:
-		selector = runtime.FugueLabelBackingServiceID + "=" + target.ID
+	if target.Kind == model.BillingWorkloadPostgres {
+		return observeBillingPausePostgres(ctx, client, namespace, target)
 	}
-	pods, err := client.listPodsBySelector(ctx, namespace, selector)
+	pods, err := client.listPodsBySelector(ctx, namespace, billingPauseAppSelector(target))
 	if err != nil {
 		return billingPauseWorkloadObservation{}, err
 	}
 	observation := observeBillingPausePods(pods)
-	if target.Kind != model.BillingWorkloadApp {
-		return observation, nil
-	}
 	if !observation.running {
 		stopped, err := billingPauseAppDeploymentsStopped(ctx, client, namespace, target)
 		if err != nil {
@@ -174,6 +186,41 @@ func (s *Service) observeBillingPauseWorkload(ctx context.Context, client *kubeC
 	active, err := s.appHasActiveOperation(app)
 	observation.ambiguous = active
 	return observation, err
+}
+
+func observeBillingPausePostgres(ctx context.Context, client *kubeClient, namespace string, target store.BillingPauseTarget) (billingPauseWorkloadObservation, error) {
+	var observation billingPauseWorkloadObservation
+	names, err := client.listCloudNativePGClusterNamesByLabel(ctx, namespace, runtime.FugueLabelBackingServiceID+"="+target.ID)
+	if err != nil {
+		return observation, err
+	}
+	for _, name := range names {
+		cluster, found, err := client.getCloudNativePGCluster(ctx, namespace, name)
+		if err != nil {
+			return observation, err
+		}
+		if !found {
+			continue
+		}
+		labels := cluster.Metadata.Labels
+		if labels[runtime.FugueLabelTenantID] != target.TenantID ||
+			labels[runtime.FugueLabelProjectID] != target.ProjectID ||
+			labels[runtime.FugueLabelBackingServiceID] != target.ID {
+			observation.ambiguous = true
+			continue
+		}
+		// CNPG puts its cluster name on instance Pods. Fugue's backing service
+		// label belongs to the Cluster and is not inherited by those Pods.
+		pods, err := client.listPodsBySelector(ctx, namespace, "cnpg.io/cluster="+name)
+		if err != nil {
+			return observation, err
+		}
+		instances := observeBillingPausePods(pods)
+		observation.running = observation.running || instances.running || cluster.Status.ReadyInstances > 0
+		observation.ready = observation.ready || instances.ready
+		observation.nodes = mergeBillingPauseNodes(observation.nodes, instances.nodes)
+	}
+	return observation, nil
 }
 
 func billingPauseAppSelector(target store.BillingPauseTarget) string {
