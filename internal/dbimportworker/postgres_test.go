@@ -738,6 +738,11 @@ func testNativeImportReleaseGate(t *testing.T, db *sql.DB, address *url.URL, wor
 		t.Fatal("terminal settlement accepted a release without a recent poll on the primary")
 	}
 	assertPoll()
+	exec("UPDATE fugue_app_db_import_fence.native_release_poll_v1 SET polled_at=clock_timestamp()-interval '21 seconds'")
+	if created, err := execution.CompleteExecution(ctx, "fixture", claim, result); err == nil || created {
+		t.Fatal("terminal settlement accepted an expired poll")
+	}
+	assertPoll()
 	if created, err := execution.CompleteExecution(ctx, "fixture", claim, result); err != nil || !created {
 		t.Fatalf("verified rollback did not settle: %t %v", created, err)
 	}

@@ -215,7 +215,7 @@ func (p DatabaseImportObserver) observe(ctx context.Context, db *sql.DB, poll *D
 		if err == nil {
 			addr, addrErr := netip.ParseAddr(poll.ClientIP)
 			if addrErr != nil || addr.IsUnspecified() || addr.IsMulticast() || addr.Zone() != "" || poll.IntentDigest != report.PendingIntent ||
-				poll.PolledAt.Before(time.Unix(report.TransferUnix, 0)) || poll.PolledAt.After(report.ObservedAt) {
+				poll.PolledAt.IsZero() || poll.PolledAt.After(report.ObservedAt) {
 				return DatabaseImportObservation{}, errors.New("database import poll projection differs from the active queue authority")
 			}
 			poll.ClientIP, poll.PolledAt = addr.Unmap().String(), poll.PolledAt.UTC()
