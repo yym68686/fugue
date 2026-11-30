@@ -311,7 +311,7 @@ def replay_incremental(case, base, count, oracle_timeout, *, build_first=False, 
     if build_first:
         schedule = "dependency-build-first"
     elif test_first:
-        schedule = "dependency-tests-first"
+        schedule = "dependency-tests-first-with-openapi-parallel"
     return {
         "apiVersion": "prepush.fugue.dev/replay-v1",
         "kind": "ShadowExperiment",
