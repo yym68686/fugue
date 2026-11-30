@@ -28,6 +28,19 @@ def controller_target(previous, receipt, revision):
     return {**previous, "revision": revision, "image": image}
 
 
+def await_progress(provision, primary, activated, success_after, wait_seconds):
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        observed = read_progress(provision, primary, success_after)
+        if observed["owner"] != "controller" or observed["activated"] != activated:
+            raise ProvisionError("application mail writer or activation epoch changed")
+        if observed["active"] > 0 and observed["confirmed"] == observed["active"] and observed["missing"] == 0:
+            return observed
+        if time.monotonic() >= deadline:
+            raise ProvisionError("Controller results did not advance for all active generations")
+        time.sleep(5)
+
+
 def observe(provision, handoff, receipt, intent, *, observed_controller=None, api_receipt=None, before=None, wait_seconds=180):
     confirmed = receipt["database"]
     if (receipt["applied"] is not True or confirmed["owner"] != "controller" or not confirmed["activated"]
@@ -63,16 +76,7 @@ def observe(provision, handoff, receipt, intent, *, observed_controller=None, ap
         raise ProvisionError("API replacement, Controller, primary or rollback differs from the observed baseline")
 
     settled_after = int(time.time()) + 1 if before is not None else 0
-    deadline = time.monotonic() + wait_seconds
-    while True:
-        observed = read_progress(provision, primary[0], settled_after)
-        if observed["owner"] != "controller" or observed["activated"] != confirmed["activated"]:
-            raise ProvisionError("application mail writer or activation epoch changed during API replacement")
-        if observed["active"] > 0 and observed["confirmed"] == observed["active"] and observed["missing"] == 0:
-            break
-        if time.monotonic() >= deadline:
-            raise ProvisionError("Controller results did not advance for all active generations during API replacement")
-        time.sleep(5)
+    observed = await_progress(provision, primary[0], confirmed["activated"], settled_after, wait_seconds)
     leader = check_leader(provision, mail_controller, controller[2], "controller")
     provider, _ = verify_provider(provision, primary[0], handoff["provider"])
     if (provision.find_primary() != primary or verify_workload(provision, target) != api

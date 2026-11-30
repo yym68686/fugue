@@ -5994,8 +5994,80 @@ jobs:
             scripts/sync_managed_app_crd.sh scripts/validate_managed_app_crd_transition.py
           python3 scripts/test_validate_managed_app_crd_transition.py
           bash scripts/sync_managed_app_crd.sh
+      - name: Select the verified application mail API rollout receipt
+        id: app_mail_controller_receipt
+        env:
+          BASE_SHA: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMPONENTS: ${{ needs.prepush.outputs.release_components }}
+        run: |
+          set -euo pipefail
+          observation=deploy/releases/controller/app-mail-recovery-observation.json
+          if git diff --quiet "$BASE_SHA" HEAD -- "$observation"; then exit 0; fi
+          jq -e '.==["controller"]' <<< "$RELEASE_COMPONENTS" >/dev/null
+          dir=deploy/releases/controller
+          database=deploy/releases/observation-worker/database.json
+          git diff --exit-code HEAD origin/main -- "$dir" deploy/releases/api "$database" .github/workflows/ci.yml \
+            scripts/select_app_mail_receipt.py scripts/apply_app_mail_reconcile_handoff.py \
+            scripts/verify_app_mail_api_rollout.py scripts/verify_app_mail_controller_rollout.py
+          jq -e 'keys==["apiRolloutSha","schema"] and .schema=="fugue.app-mail-controller-recovery/v1"
+            and (.apiRolloutSha | strings | test("^[a-f0-9]{40}$"))' "$observation" >/dev/null
+          api_sha=$(jq -r .apiRolloutSha "$observation")
+          git merge-base --is-ancestor "$api_sha" HEAD^
+          provenance=$(python3 -B -m scripts.select_app_mail_receipt api "$api_sha")
+          read -r run attempt <<< "$provenance"
+          echo "api_sha=$api_sha" >> "$GITHUB_OUTPUT"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "artifact=fugue-app-mail-api-rollout-$run-$attempt" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: steps.app_mail_controller_receipt.outputs.run != ''
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.app_mail_controller_receipt.outputs.run }}
+          name: ${{ steps.app_mail_controller_receipt.outputs.artifact }}
+          path: ${{ runner.temp }}/fugue-mail-api-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Verify application mail before replacing its Controller
+        id: app_mail_controller_before
+        if: steps.app_mail_controller_receipt.outputs.run != ''
+        env: {API_SHA: '${{ steps.app_mail_controller_receipt.outputs.api_sha }}'}
+        run: |
+          set -euo pipefail
+          dir=deploy/releases/controller
+          database=deploy/releases/observation-worker/database.json
+          after="$RUNNER_TEMP/fugue-mail-api-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/fugue-app-mail-after-api-rollout.json"
+          jq -e --arg sha "$API_SHA" '.api.revision==$sha' "$after" >/dev/null
+          jq -e --slurpfile observed "$after" '
+            .expectedPreviousPresent and .expectedPreviousOciRevision==$observed[0].controller.revision
+            and .expectedPreviousImageDigest==($observed[0].controller.image | split("@")[1])' "$dir/intent.json" >/dev/null
+          python3 -B -m unittest scripts.test_verify_app_mail_api_rollout scripts.test_verify_app_mail_controller_rollout
+          python3 -B -m scripts.verify_app_mail_controller_rollout "$database" "$dir/app-mail-reconcile-handoff.json" \
+            "$after" "$GITHUB_SHA" > "$RUNNER_TEMP/fugue-app-mail-before-controller-rollout.json"
+          echo "api_evidence=$after" >> "$GITHUB_OUTPUT"
+          echo 'selected=true' >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/deploy-declarative-component
+        id: deploy_controller_component
         with: {component: controller, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
+      - name: Verify application mail continued after independent Controller replacement
+        if: ${{ !cancelled() && steps.app_mail_controller_before.outputs.selected == 'true' && steps.deploy_controller_component.outcome == 'success' }}
+        env:
+          API_EVIDENCE: ${{ steps.app_mail_controller_before.outputs.api_evidence }}
+        run: |
+          set -euo pipefail
+          python3 -B -m scripts.verify_app_mail_controller_rollout deploy/releases/observation-worker/database.json \
+            deploy/releases/controller/app-mail-reconcile-handoff.json "$API_EVIDENCE" "$GITHUB_SHA" \
+            --before "$RUNNER_TEMP/fugue-app-mail-before-controller-rollout.json" \
+            --receipt "$RUNNER_TEMP/fugue-component-artifact/fugue-controller-artifact-receipt.json" \
+            > "$RUNNER_TEMP/fugue-app-mail-after-controller-rollout.json"
+      - name: Retain the application mail Controller replacement evidence
+        if: always() && steps.app_mail_controller_before.outputs.selected == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fugue-app-mail-controller-rollout-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/fugue-app-mail-before-controller-rollout.json
+            ${{ runner.temp }}/fugue-app-mail-after-controller-rollout.json
+          if-no-files-found: error
+          retention-days: 30
 
   observation_worker_recovery_observation:
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
