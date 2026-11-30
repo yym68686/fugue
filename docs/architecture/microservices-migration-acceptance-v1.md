@@ -129,7 +129,7 @@ before any production rotation.
 Sources are the [K3s administrator kubeconfig reference](https://docs.k3s.io/cluster-access)
 and the [K3s certificate rotation reference](https://docs.k3s.io/cli/certificate).
 
-### Cold recovery before credential withdrawal
+### Recovery evidence for production cutover
 
 A read-only production observation on 2026-11-28 found one ready CNPG
 control-plane instance and a suspended CNPG physical backup schedule. The
@@ -150,14 +150,18 @@ establish that the app backup role will be able to read owner-installed
 journal tables, or that the WAL/archive range required by any physical
 recovery point is available.
 
-Before enabling a native production writer or replacing the only legacy
-administrative trust path, verify a fresh recovery point accessible
-independently of the serving API and GitHub. After provisioning the journal,
-prove the backup reader can capture it with the same snapshot as the database
-dump and restore it with the [native recovery drill](../backup-restore-runbook.md#native-production-journal-recovery).
-Reconcile pending claims and provider state before reconnecting a writer.
-Logical restore verification in disposable PostgreSQL does not satisfy live
-control-plane recovery or any disconnected acceptance criterion.
+Before replacing the only legacy administrative trust path, verify a fresh
+recovery point accessible independently of the serving API and GitHub.
+Cut over each resource once its shadow, credential revocation, drainage,
+replacement authority and rollback checks pass. A separate full-size
+production volume restore is optional before this transfer.
+
+After provisioning the journal, verify that the backup reader can capture it
+with the same snapshot as the database dump. Use the
+[native recovery drill](../backup-restore-runbook.md#native-production-journal-recovery)
+to exercise recovery, and reconcile pending claims and provider state before
+reconnecting a writer. The final acceptance still requires live scheduling,
+recovery, rollback and a verified upgrade with GitHub disconnected.
 
 ## Native intent journal (pre-cutover)
 
