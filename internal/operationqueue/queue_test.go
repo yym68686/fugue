@@ -55,6 +55,17 @@ func TestGitHubTopologyActivationRequiresInstalledAndReadyExactCommit(t *testing
 	if ready, reason := claim(now); !ready || reason != "" {
 		t.Fatalf("ready target commit should release the queue, got %v %q", ready, reason)
 	}
+	op.RequestedByID = "manual-rebuild"
+	op.DesiredSource.ComposeDependsOn = []string{"api"}
+	api.Source = source("api", "old")
+	if ready, reason := claim(now); !ready || reason != "" {
+		t.Fatalf("manual rebuild should use the bound healthy app without requiring the same commit, got %v %q", ready, reason)
+	}
+	api.Status.CurrentReleaseReadyAt = nil
+	if ready, reason := claim(now); ready || !strings.Contains(reason, "healthy replica") {
+		t.Fatalf("manual rebuild should require readiness on the bound app, got %v %q", ready, reason)
+	}
+	op.RequestedByID = model.OperationRequestedByGitHubSyncController
 	api.ProjectID = "not-the-same-project"
 	if ready, reason := claim(now); ready || !strings.Contains(reason, "project") {
 		t.Fatalf("an app moved to another project cannot satisfy the gate, got %v %q", ready, reason)

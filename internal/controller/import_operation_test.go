@@ -2652,6 +2652,70 @@ func TestExecuteManagedImportOperationRefreshesComposeEnvWithoutOverwritingCusto
 	}
 }
 
+func TestExecuteManagedImportOperationPreservesBoundTopologyOnManualRebuild(t *testing.T) {
+	t.Parallel()
+
+	db := newStoreTestDatabase(t, "")
+	if err := db.Init(); err != nil {
+		t.Fatal(err)
+	}
+	tenant, err := db.CreateTenant("Tenant")
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := db.CreateProject(tenant.ID, "site", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := githubTopologyApp("site", "Dockerfile", ".", 80)
+	fixture.Source.ComposeService = "frontend"
+	fixture.Source.ComposeDependsOn = []string{"backend"}
+	fixture.Spec.ComposeRuntime = &model.AppComposeRuntime{
+		GitHubTopologyManaged: true, GitHubCanonicalServiceOnly: true,
+		GitHubDependencyApps: map[string]string{"backend": "bound-backend-id"},
+		HealthyServices:      []string{"backend"},
+	}
+	app, err := db.CreateImportedApp(tenant.ID, project.ID, fixture.Name, "", fixture.Spec, *fixture.Source, model.AppRoute{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := *app.Source
+	source.CommitSHA = ""
+	op, err := db.CreateOperation(model.Operation{
+		TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeImport,
+		RequestedByType: model.ActorTypeAPIKey, RequestedByID: "test-key",
+		DesiredSpec: &app.Spec, DesiredSource: &source, DesiredOriginSource: &source,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	importer := &recordingImporter{}
+	svc := &Service{
+		Store: db, Logger: log.New(io.Discard, "", 0), importer: importer,
+		registryPushBase: "registry.push.example", inspectManagedImage: inspectManagedImageAlwaysExists,
+	}
+	if err := svc.executeManagedImportOperation(context.Background(), op, app); err != nil {
+		t.Fatal(err)
+	}
+	if importer.githubComposeEnvReq != nil {
+		t.Fatal("manual rebuild should retain the stored dependency bindings")
+	}
+	ops, err := db.ListOperationsByApp(tenant.ID, false, app.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, deploy := range ops {
+		if deploy.Type == model.OperationTypeDeploy {
+			if !reflect.DeepEqual(deploy.DesiredSpec.ComposeRuntime, app.Spec.ComposeRuntime) ||
+				!reflect.DeepEqual(deploy.DesiredSource.ComposeDependsOn, source.ComposeDependsOn) {
+				t.Fatal("deploy lost the bound Compose configuration")
+			}
+			return
+		}
+	}
+	t.Fatal("expected a deploy after the manual rebuild")
+}
+
 func TestExecuteManagedImportOperationAppliesSuggestedStartupCommandWhenMissing(t *testing.T) {
 	t.Parallel()
 

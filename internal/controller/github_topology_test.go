@@ -55,10 +55,13 @@ func TestExistingGitHubTopologyMatchesCurrentAppsAndPreservesPort(t *testing.T) 
 	web := githubTopologyApp("site-id", "./Dockerfile", "", 80)
 	api := githubTopologyApp("upstream-id", "server/Dockerfile", "./server", 8081)
 	existing := []model.App{web, api}
-	results := planExistingGitHubTopology(plan, existing, existing, "target")
+	results := planExistingGitHubTopology(plan, existing, "target")
 	upstream := results[api.ID]
 	if upstream.preview == nil || upstream.preview.Service != "upstream" || upstream.checks == nil || upstream.checks.Readiness == nil {
 		t.Fatalf("upstream readiness was not planned: %+v", upstream)
+	}
+	if !upstream.checks.GitHubCanonicalServiceOnly {
+		t.Fatal("an existing app with no Compose service must keep its Kubernetes service names")
 	}
 	site := results[web.ID]
 	if site.preview == nil || site.preview.Phase != "ready" || site.preview.DependencyApps["upstream"] != api.ID {
@@ -70,12 +73,18 @@ func TestExistingGitHubTopologyMatchesCurrentAppsAndPreservesPort(t *testing.T) 
 	}
 	duplicate := githubTopologyApp("other-id", "server/Dockerfile", "server", 8080)
 	existing = append(existing, duplicate)
-	results = planExistingGitHubTopology(plan, existing, existing, "target")
+	results = planExistingGitHubTopology(plan, existing, "target")
 	for _, app := range existing {
 		got := results[app.ID]
 		if got.preview == nil || got.preview.Phase != "needs_confirmation" || got.checks != nil {
 			t.Fatalf("ambiguous component member %s: %+v", app.ID, got)
 		}
+	}
+	existing[2].Spec.Replicas = 0
+	existing[2].Source.ComposeService = "upstream"
+	results = planExistingGitHubTopology(plan, existing, "target")
+	if got := results[web.ID]; got.checks == nil || got.preview.DependencyApps["upstream"] != api.ID {
+		t.Fatalf("disabled app should not be included in the GitHub release: %+v", got)
 	}
 }
 
@@ -93,12 +102,12 @@ func TestExistingGitHubTopologyDoesNotMatchAcrossFamilyOrCreateBacking(t *testin
 	}
 	site := githubTopologyApp("site-id", "Dockerfile", ".", 80)
 	api := githubTopologyApp("api-id", "server/Dockerfile", "server", 8080)
-	results := planExistingGitHubTopology(plan, []model.App{site}, []model.App{site, api}, "target")
+	results := planExistingGitHubTopology(plan, []model.App{site}, "target")
 	if got := results[site.ID]; got.preview == nil || got.checks != nil || !strings.Contains(got.preview.Message, "unambiguous") {
 		t.Fatalf("accepted an app outside this family: %+v", got)
 	}
 	existing := []model.App{site, api}
-	results = planExistingGitHubTopology(plan, existing, existing, "target")
+	results = planExistingGitHubTopology(plan, existing, "target")
 	if got := results[api.ID]; got.preview == nil || got.checks != nil || !strings.Contains(got.preview.Message, "database") {
 		t.Fatalf("accepted unbound database: %+v", got)
 	}
@@ -106,7 +115,7 @@ func TestExistingGitHubTopologyDoesNotMatchAcrossFamilyOrCreateBacking(t *testin
 		Postgres: &model.AppPostgresSpec{ServiceName: "existing-postgres"},
 	}}}
 	existing[1] = api
-	results = planExistingGitHubTopology(plan, existing, existing, "target")
+	results = planExistingGitHubTopology(plan, existing, "target")
 	want := []model.AppStartupTCPDependency{{Host: "existing-postgres", Port: 5432}}
 	if got := results[api.ID]; got.checks == nil || !reflect.DeepEqual(got.checks.StartupEndpoints, want) {
 		t.Fatalf("existing database endpoint not preserved: %+v", got)

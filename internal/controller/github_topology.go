@@ -136,7 +136,7 @@ func (s *Service) gitHubTopologyReleasePlans(
 					hydrated = append(hydrated, candidate)
 				}
 			}
-			plans = planExistingGitHubTopology(plan, hydrated, projectApps, commit)
+			plans = planExistingGitHubTopology(plan, hydrated, commit)
 		default:
 			plans = make(map[string]gitHubTopologyRelease)
 			for _, candidate := range members {
@@ -165,7 +165,7 @@ func blockedGitHubTopologyFamily(apps []model.App, commit, message string) map[s
 	return plans
 }
 
-func planExistingGitHubTopology(plan sourceimport.TopologyPlan, apps, projectApps []model.App, commit string) map[string]gitHubTopologyRelease {
+func planExistingGitHubTopology(plan sourceimport.TopologyPlan, apps []model.App, commit string) map[string]gitHubTopologyRelease {
 	results := make(map[string]gitHubTopologyRelease)
 	appCandidates := make(map[string][]string)
 	serviceCandidates := make(map[string][]model.App)
@@ -183,6 +183,9 @@ func planExistingGitHubTopology(plan sourceimport.TopologyPlan, apps, projectApp
 	}
 	for _, app := range apps {
 		source := model.AppOriginSource(app)
+		if !shouldAutoSyncGitHubApp(app) || strings.Contains(strings.ToLower(app.Status.Phase), "deleting") {
+			continue
+		}
 		names := githubComposeServiceCandidates(source, plan.Deployable)
 		appCandidates[app.ID] = names
 		for _, service := range names {
@@ -191,20 +194,6 @@ func planExistingGitHubTopology(plan sourceimport.TopologyPlan, apps, projectApp
 		if source != nil && len(names) == 0 && app.Spec.ComposeRuntime != nil &&
 			(app.Spec.ComposeRuntime.GitHubTopologyManaged || source.ComposeService != "") {
 			results[app.ID] = blockedGitHubTopology(commit, source.ComposeService, "The previously bound service no longer matches this repository topology.")
-		}
-	}
-	// Runtime aliases are project-wide, including older explicit imports.
-	aliasOwners := make(map[string][]string)
-	for _, app := range projectApps {
-		primary := runtime.RuntimeAppServiceName(app)
-		aliasOwners[primary] = append(aliasOwners[primary], app.ID)
-		legacy := runtime.RuntimeServiceName(app.Name)
-		aliasOwners[legacy] = append(aliasOwners[legacy], app.ID)
-		for _, source := range []*model.AppSource{model.AppOriginSource(app), model.AppBuildSource(app)} {
-			if source != nil && source.ComposeService != "" {
-				alias := runtime.ComposeServiceAliasName(app.ProjectID, source.ComposeService)
-				aliasOwners[alias] = append(aliasOwners[alias], app.ID)
-			}
 		}
 	}
 	visited := make(map[string]bool)
@@ -225,7 +214,7 @@ func planExistingGitHubTopology(plan sourceimport.TopologyPlan, apps, projectApp
 			}
 		}
 		slices.Sort(component)
-		planned, err := planExistingGitHubComponent(plan, component, services, dependencies, serviceCandidates, appCandidates, aliasOwners, commit)
+		planned, err := planExistingGitHubComponent(plan, component, services, dependencies, serviceCandidates, appCandidates, commit)
 		if err != nil {
 			for _, member := range component {
 				for _, candidate := range serviceCandidates[member] {
@@ -245,10 +234,9 @@ func planExistingGitHubTopology(plan sourceimport.TopologyPlan, apps, projectApp
 
 func planExistingGitHubComponent(
 	plan sourceimport.TopologyPlan, component []string, services map[string]sourceimport.ComposeService, deps map[string][]string,
-	candidates map[string][]model.App, names map[string][]string, aliasOwners map[string][]string, commit string,
+	candidates map[string][]model.App, names map[string][]string, commit string,
 ) (map[string]gitHubTopologyRelease, error) {
 	bound := make(map[string]model.App, len(component))
-	aliases := make(map[string]string, len(component))
 	deployment := sourceimport.TopologyDeployment{
 		ServiceHosts: map[string]string{}, ServicePorts: map[string]int{}, ManagedPostgresByOwner: map[string]model.AppPostgresSpec{},
 	}
@@ -258,19 +246,6 @@ func planExistingGitHubComponent(
 			return nil, fmt.Errorf("service %q requires an unambiguous match to one existing application", name)
 		}
 		app := apps[0]
-		if !shouldAutoSyncGitHubApp(app) || strings.Contains(strings.ToLower(app.Status.Phase), "deleting") {
-			return nil, fmt.Errorf("service %q requires an active application tracking this repository branch", name)
-		}
-		alias := runtime.ComposeServiceAliasName(app.ProjectID, name)
-		if other := aliases[alias]; other != "" && other != app.ID {
-			return nil, fmt.Errorf("service %q resolves to an alias already used by another service", name)
-		}
-		for _, other := range aliasOwners[alias] {
-			if other != app.ID {
-				return nil, fmt.Errorf("service %q resolves to an alias already used by another application", name)
-			}
-		}
-		aliases[alias] = app.ID
 		bound[name] = app
 		if port := model.AppServicePort(app.Spec); port > 0 {
 			deployment.ServiceHosts[name] = runtime.RuntimeAppServiceName(app)
@@ -318,6 +293,10 @@ func planExistingGitHubComponent(
 			return nil, err
 		}
 		checks.GitHubTopologyManaged = true
+		buildSource := model.AppBuildSource(bound[name])
+		previous := bound[name].Spec.ComposeRuntime
+		checks.GitHubCanonicalServiceOnly = buildSource == nil || buildSource.ComposeService == "" ||
+			(previous != nil && previous.GitHubCanonicalServiceOnly)
 		for _, dep := range checks.HealthyServices {
 			if deployment.ServicePorts[dep] == 0 && services[dep].InternalPort > 0 {
 				return nil, fmt.Errorf("service %q requires a service port on the existing application for %q", name, dep)

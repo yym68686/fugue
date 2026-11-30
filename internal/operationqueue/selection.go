@@ -145,8 +145,9 @@ func pendingOperationReadyForClaim(
 	if op.DesiredSpec != nil {
 		spec = *op.DesiredSpec
 	}
-	if checks := spec.ComposeRuntime; checks != nil && checks.GitHubTopologyManaged &&
-		op.RequestedByID == model.OperationRequestedByGitHubSyncController {
+	checks := spec.ComposeRuntime
+	boundGitHubTopology := checks != nil && checks.GitHubTopologyManaged
+	if boundGitHubTopology && op.RequestedByID == model.OperationRequestedByGitHubSyncController {
 		return pendingGitHubTopologyActivation(op, app, checks, activeOpsByApp, appsByID, now)
 	}
 	dependencies := composeDependenciesForOperation(op, app)
@@ -154,7 +155,7 @@ func pendingOperationReadyForClaim(
 		return true, ""
 	}
 	projectApps := composeAppsByProject[strings.TrimSpace(app.ProjectID)]
-	if len(projectApps) == 0 {
+	if !boundGitHubTopology && len(projectApps) == 0 {
 		return false, missingComposeDependencyMessage(op, app, strings.TrimSpace(dependencies[0]))
 	}
 	for _, dependency := range dependencies {
@@ -163,6 +164,11 @@ func pendingOperationReadyForClaim(
 			continue
 		}
 		dependencyApp, ok := projectApps[dependency]
+		if boundGitHubTopology {
+			dependencyApp, ok = appsByID[checks.GitHubDependencyApps[dependency]]
+			ok = ok && dependencyApp.ProjectID == app.ProjectID && dependencyApp.TenantID == app.TenantID &&
+				dependencyApp.Spec.RuntimeID == spec.RuntimeID && dependencyApp.Spec.Replicas > 0
+		}
 		if !ok {
 			return false, missingComposeDependencyMessage(op, app, dependency)
 		}
@@ -175,9 +181,10 @@ func pendingOperationReadyForClaim(
 		if !strings.EqualFold(strings.TrimSpace(dependencyApp.Status.Phase), "deployed") {
 			return false, unavailableComposeDependencyMessage(op, app, dependency, dependencyApp)
 		}
-		if checks := spec.ComposeRuntime; checks != nil && slices.Contains(checks.HealthyServices, dependency) {
+		if checks != nil && slices.Contains(checks.HealthyServices, dependency) {
 			upstreamChecks := dependencyApp.Spec.ComposeRuntime
-			if upstreamChecks == nil || upstreamChecks.Readiness == nil || dependencyApp.Status.CurrentReplicas <= 0 {
+			if upstreamChecks == nil || upstreamChecks.Readiness == nil || dependencyApp.Status.CurrentReplicas <= 0 ||
+				(boundGitHubTopology && dependencyApp.Status.CurrentReleaseReadyAt == nil) {
 				return false, fmt.Sprintf("compose dependency %q for service %q has no deployed healthy replica with a topology readiness check", dependency, composeServiceNameForOperation(op, app))
 			}
 		}

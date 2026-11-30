@@ -265,9 +265,9 @@ func (s *Service) executeManagedImportOperation(ctx context.Context, op model.Op
 	var composeEnvErr error
 	// An operation may use a different build source without transferring source
 	// ownership. It has no authority to refresh the queued topology settings.
-	// Explicit topology imports already carry their resolved settings in the op.
-	plannedGitHubTopology := gitHubTrackedCommitRequestedByGitHubSync(op) && op.DesiredSpec.ComposeRuntime != nil &&
-		op.DesiredSpec.ComposeRuntime.GitHubTopologyManaged
+	// GitHub topology operations and rebuilds of bound apps already carry the
+	// dependency IDs and checks that apply to their existing configuration.
+	plannedGitHubTopology := op.DesiredSpec.ComposeRuntime != nil && op.DesiredSpec.ComposeRuntime.GitHubTopologyManaged
 	if !plannedGitHubTopology && (op.DesiredOriginSource == nil || originSourceShouldAdoptImportedBuild(*op.DesiredOriginSource, *op.DesiredSource)) {
 		composeSuggestion, composeEnvErr = s.suggestComposeServiceEnv(importCtx, app, *op.DesiredSource, output.ImportResult.CommitSHA)
 	}
@@ -1397,6 +1397,7 @@ func (s *Service) projectComposeServiceState(app model.App) (map[string]string, 
 	appPorts := make(map[string]int)
 	appPublicHosts := make(map[string]string)
 	managedPostgresByOwner := make(map[string]model.AppPostgresSpec)
+	activeServices := make(map[string]bool)
 	for _, candidate := range apps {
 		if candidate.ProjectID != app.ProjectID || candidate.Source == nil {
 			continue
@@ -1405,9 +1406,23 @@ func (s *Service) projectComposeServiceState(app model.App) (map[string]string, 
 		if composeService == "" {
 			continue
 		}
+		if candidate.Spec.Replicas <= 0 && activeServices[composeService] {
+			continue
+		}
+		if candidate.Spec.Replicas > 0 && !activeServices[composeService] {
+			delete(appHosts, composeService)
+			delete(appPorts, composeService)
+			delete(appPublicHosts, composeService)
+			delete(managedPostgresByOwner, composeService)
+			activeServices[composeService] = true
+		}
 		if model.AppHasClusterService(candidate.Spec) {
-			if aliasName := runtime.ComposeServiceAliasName(candidate.ProjectID, composeService); aliasName != "" {
-				appHosts[composeService] = aliasName
+			serviceHost := runtime.ComposeServiceAliasName(candidate.ProjectID, composeService)
+			if checks := candidate.Spec.ComposeRuntime; checks != nil && checks.GitHubCanonicalServiceOnly {
+				serviceHost = runtime.RuntimeAppServiceName(candidate)
+			}
+			if serviceHost != "" {
+				appHosts[composeService] = serviceHost
 				appPorts[composeService] = model.AppServicePort(candidate.Spec)
 			}
 		}
