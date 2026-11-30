@@ -2193,7 +2193,7 @@ SELECT id, tenant_id, project_id, name, description, source_json, route_json, sp
 FROM fugue_apps WHERE ` + appVisiblePhasePredicate
 	if summary {
 		query = `SELECT id, tenant_id, project_id, name, description, source_json, route_json,
-CASE WHEN jsonb_typeof(spec_json)='object' THEN spec_json - ARRAY['env','generated_env','files','command','args'] ELSE spec_json END,
+CASE WHEN jsonb_typeof(spec_json)='object' THEN spec_json - ARRAY['env','generated_env','files','command','args','compose_runtime'] ELSE spec_json END,
 status_json, created_at, updated_at FROM fugue_apps WHERE ` + appVisiblePhasePredicate
 	}
 	args := make([]any, 0, 1)
@@ -4017,6 +4017,20 @@ WHERE app_id = $1
 		nextPublicHourlyRateMicroCents,
 	); err != nil {
 		return model.Operation{}, operationCreateOutcome{}, err
+	}
+	if operationWouldRunApp(app, op) || op.Type == model.OperationTypeAppCPUResize || op.Type == model.OperationTypeAppMemoryResize {
+		if held, err := billingWorkloadHeld(ctx, tx, app.TenantID, app.ID); err != nil {
+			return model.Operation{}, operationCreateOutcome{}, err
+		} else if held {
+			return model.Operation{}, operationCreateOutcome{}, ErrBillingWorkloadPaused
+		}
+	}
+	if op.ServiceID != "" && op.Type != model.OperationTypeDatabaseSuspend {
+		if held, err := billingWorkloadHeld(ctx, tx, app.TenantID, op.ServiceID); err != nil {
+			return model.Operation{}, operationCreateOutcome{}, err
+		} else if held {
+			return model.Operation{}, operationCreateOutcome{}, ErrBillingWorkloadPaused
+		}
 	}
 	// Still under the app row lock: reject a new mutation before persistence,
 	// without replacing the existing actionable database validation errors.

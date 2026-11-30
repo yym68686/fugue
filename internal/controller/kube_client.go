@@ -25,12 +25,13 @@ var (
 )
 
 type kubeClient struct {
-	client           *http.Client
-	baseURL          string
-	bearerToken      string
-	namespace        string
-	applyConcurrency int
-	writeStats       kubeWriteStats
+	client            *http.Client
+	drainDirectClient *http.Client
+	baseURL           string
+	bearerToken       string
+	namespace         string
+	applyConcurrency  int
+	writeStats        kubeWriteStats
 }
 
 type kubeLease struct {
@@ -364,7 +365,7 @@ func newKubeClient(namespace string) (*kubeClient, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &kubeClient{client: client, baseURL: cfg.BaseURL, bearerToken: cfg.Token, namespace: cfg.Namespace, applyConcurrency: 4}, nil
+	return &kubeClient{client: client, drainDirectClient: drainDirectHTTPClient, baseURL: cfg.BaseURL, bearerToken: cfg.Token, namespace: cfg.Namespace, applyConcurrency: 4}, nil
 }
 
 func (c *kubeClient) effectiveNamespace(namespace string) string {

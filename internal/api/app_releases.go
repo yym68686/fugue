@@ -153,6 +153,9 @@ func (s *Server) handleCreateAppRelease(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
+	if req.SpecSnapshot != nil {
+		req.SpecSnapshot.ComposeRuntime = app.Spec.ComposeRuntime.DeepCopy()
+	}
 	release, err := s.appReleaseService().CreateRelease(r.Context(), app, releaseflow.CreateReleaseRequest{
 		Role:             req.Role,
 		SourceRef:        req.SourceRef,

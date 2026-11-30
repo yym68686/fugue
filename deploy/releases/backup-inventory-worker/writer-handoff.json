@@ -14,6 +14,6 @@
     "revision": "7ef5807ea6f9691a5537beaf97f50a9ed0ea0af7",
     "image": "ghcr.io/yym68686/fugue-backup-inventory-worker@sha256:0767a15b1d340c60ad038d5a93d7a7dcfcab3d18e201f72a7df14f13ea6fb316"
   },
-  "apiFloor": "919dfd04baa61e0db8c29817686063b5427dc9ae",
+  "apiFloor": "3ced66e068a21419341f058994f7faf88b9eddfc",
   "workerFloor": "367cef03b03dd6982ae8bca5014b07b13b829011"
 }

@@ -34,6 +34,7 @@ type podDrainObservation struct {
 	BudgetMS          int64     `json:"budget_ms"`
 	RemainingMS       int64     `json:"remaining_ms"`
 	Context           string    `json:"context"`
+	Transport         string    `json:"transport"`
 	Stage             string    `json:"stage"`
 	Cause             string    `json:"cause,omitempty"`
 	StatusCode        int       `json:"status_code"`
@@ -80,8 +81,8 @@ type podDrainProxyError struct {
 
 func (e *podDrainProxyError) Error() string {
 	o := e.observation
-	return fmt.Sprintf("Pod drain proxy observation failed: namespace=%q pod=%q port=%d stage=%s cause=%s status=%d elapsed_ms=%d has_deadline=%t budget_ms=%d remaining_ms=%d context=%s",
-		o.Namespace, o.Pod, o.Port, o.Stage, o.Cause, o.StatusCode, o.ElapsedMS, o.HasDeadline, o.BudgetMS, o.RemainingMS, o.Context)
+	return fmt.Sprintf("Pod drain observation failed: namespace=%q pod=%q port=%d transport=%s stage=%s cause=%s status=%d elapsed_ms=%d has_deadline=%t budget_ms=%d remaining_ms=%d context=%s",
+		o.Namespace, o.Pod, o.Port, o.Transport, o.Stage, o.Cause, o.StatusCode, o.ElapsedMS, o.HasDeadline, o.BudgetMS, o.RemainingMS, o.Context)
 }
 
 func (e *podDrainProxyError) Unwrap() error { return e.err }

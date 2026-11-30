@@ -7,9 +7,10 @@ not authorize another writer, add a release lane, or prove fault isolation.
 
 | Domain | Command ownership | Persistence boundary | Verification |
 | --- | --- | --- | --- |
-| Backup inventory and usage | The backup domain owns inventory scheduling, pagination, physical reconciliation, directly owned object keys, and the tenant usage cache and locks. API authorizes reads and adapts the Store and object reader. The CLI depends only on the wire contract. | The Store port derives the existing key from the namespace digest and commits the cursor and pages under the API writer fence. The generic checkpoint writer cannot write an inventory checkpoint or its owner. Reconciliation receives a read view. | Domain tests cover old checkpoint resumption, page integrity, object ownership, tenant cache isolation and how the writer is wired. PostgreSQL tests verify that both checkpoint formats preserve the cursor when the owner changes and that an open page blocks an owner transfer. |
+| Backup inventory and usage | The backup domain owns inventory scheduling, pagination, physical reconciliation, directly owned object keys, and the tenant usage cache and locks. API authorizes reads and supplies the inventory read port. The worker binary builds without the API, Controller, or Store root package. The CLI depends only on the wire contract. | The dedicated worker login commits the cursor and pages under the worker fence. The shared Store supplies API checkpoint reads. The generic checkpoint writer cannot change an inventory checkpoint or its owner. | Domain tests cover old checkpoint resumption, page integrity, object ownership, tenant cache isolation, and the worker build boundary. PostgreSQL tests verify that both checkpoint formats preserve the cursor when the owner changes and that an open page blocks an owner transfer. |
 | Application image tracking | HTTP handles authorization, status translation, sanitization and audit. The image-tracking domain handles interactive commands, diagnosis and the Controller's leader-scoped polling, retry and metrics. The Controller still executes queued operations. | Store assembles the private PostgreSQL tracking repository. Configuration upsert/check retention keep their original SQL transactions; successful deployment joins the caller's existing transaction and deletions use foreign-key cascades. Evidence consumers receive a read-only view. | The image-tracking domain and repository run without importing the three composition roots. Root contract tests still exercise HTTP, authorization, leadership, and existing storage wiring. |
 | Application operations | The queue owns lane selection, claim order, dependency checks, retry delays, deletion precedence and the local claim/recovery reservation. Controller opens its existing leader scope and runs the operation. The operation view owns tenant/project read policy and projections; HTTP still owns request and response contracts. | Store exposes a separate read-only view and a queue transition port. The first-execution projection reads only its original release-step snapshot. Store applies queue writes through PostgreSQL transactions; the local reservation and response timestamps are not Store fences. | Queue and operation view logic runs without API, Controller or Store; queue integration tests also run against the real Store port. Root contract tests still exercise HTTP authorization, cancellation and stale execution behavior. |
+| Application mail | The mail domain owns the provider protocol, DNS observations, reconciliation scheduling, lease decisions and process-local metrics. API authorizes user intent and receives the intent port. Controller starts the scheduler in its existing leader scope with the executor port. | The private PostgreSQL repository owns policy, bindings, generations and provider DNS. The current reconciliation lease authorizes provider observation writes. The route reader uses the existing repeatable-read transaction. | Domain tests run independently of API, Controller and root Store. The source guard checks SQL write ownership and executor acquisition. Disposable PostgreSQL covers binding CAS, old-writer fences, generation enqueue, lease recovery and DNS replay. API and Store keep the HTTP and route snapshot contract tests. |
 | Node host policy (installer side) | The host policy module owns the Journald and ZRAM shell fragments; API embeds them in the existing updater and join contracts. | Host-side staging, verification and rollback remain in the original shell transaction. No Controller desired-state or Store mutation was moved by this extraction. | Shell behavior is verified from the host policy package; a small API contract test proves the installer renders the exact payload. |
 | LocalPV boot unit | The LocalPV host module owns the renderer and reconciliation fragment used by the standalone preparation script and the node updater. API retains the HTTP and assembled updater contracts. | Host image, loop device and unit changes still use the existing ordering and unit lock. The relocation does not change the generated updater or advance the node updater version. | Renderer and installer tests run outside API. API retains an embedding contract; prepush reruns host checks uncached for external script and Python inputs. Runtime renderer changes still require a node updater version bump. |
 | LocalPV inventory | The inventory domain owns report eligibility and ordering, preparation of authenticated reports and the evidence-based retirement verdict. Controller leads scheduling; API retains authentication and the Kubernetes observation adapter. | The authenticated API command can replace one inventory snapshot through the private PostgreSQL repository. The repository owns normalization, the existing row lock and the snapshot transaction. Other production consumers read through a filtered query. Store exposes only report and protocol-upgrade tasks for the automatic actor; both keep the existing task insertion and deduplication. | Domain tests cover capability filtering, retry ordering, cancellation and decommission rules. Repository tests use disposable PostgreSQL to verify replacement, unknown bindings and filter order. A source guard restricts acquisition of the write commands and access to the snapshot table; API and Controller keep their integration tests. |
@@ -185,6 +186,13 @@ view; its deployment policy cannot mutate Kubernetes through that view.
 Store keeps SSH identity, compiler DNS indexes and foreground quality evidence
 in private repositories. Only the scoped observation retention worker can
 prune quality evidence after the durable ownership transfer.
+
+Managed SSH coordination receives only its reconciliation and persistence
+operations. The SSH domain owns revision, evidence, and retirement transition
+rules. The private Store repository locks the app, current intent and control
+row, persists immutable artifacts, and joins route publication in the original
+transaction. This extraction neither changes the public activation contract nor
+promotes another production writer.
 
 These are migrated boundaries, not a claim that the remaining API, Controller
 and Store files are composition-only. App release and reconciliation, billing,
@@ -432,6 +440,35 @@ had zero legacy omissions, agreed across all three target profiles, and
 passed the uncached oracle across 178 test packages. The hosted runs retain
 the individual timings for [artifact content](https://github.com/yym68686/fugue/actions/runs/46306384471)
 and [Store assembly](https://github.com/yym68686/fugue/actions/runs/46306388367).
+
+Tests-first replays with `GOFLAGS=-p=4` at `87ad0c671` on four-core Linux
+amd64 passed all 20 candidate [API assembly](https://github.com/yym68686/fugue/actions/runs/46388403418)
+edits at P95 42.819s. Every candidate [Store assembly](https://github.com/yym68686/fugue/actions/runs/46388394772)
+edit timed out, even though the truncated P95 was only 55.068s. The Store
+assembly still reaches the API and Controller suites through real dependencies.
+Starting the independent OpenAPI check earlier passed all 20
+[API edits](https://github.com/yym68686/fugue/actions/runs/46391204083) at
+P95 41.738s with `GOFLAGS=-p=2`. Each replay found no legacy omissions, matched
+both Linux artifact targets, and passed the full uncached oracle. They do not
+authorize changing production test priority or API warmup.
+
+The [Store assembly replay](https://github.com/yym68686/fugue/actions/runs/46443721893)
+at `4986a5cfa` ran 20 incremental pairs with `GOFLAGS=-p=4` and compared both
+Linux artifact targets inside each sample. All candidate samples timed out
+in affected tests. Legacy passed at P95 39.482s. The three target profiles
+agreed, the candidate omitted no legacy suite, and the uncached full oracle
+passed across 199 packages. Store assembly still requires the current
+production verification schedule.
+
+The [backup inventory replay](https://github.com/yym68686/fugue/actions/runs/46475035194)
+at `5f5660056` ran 20 distinct inventory edits with independent warm caches
+on four-core Linux amd64 runners with Go 1.25.7 and `GOFLAGS=-p=4`. The
+candidate and existing checks passed every sample. Candidate P95 was 43.389s
+and existing P95 was 27.239s. Native and both Linux artifact plans agreed,
+no legacy suite was omitted, and the uncached module oracle passed with
+198 packages executing tests. The backup API contract and the dedicated
+worker integration test remain selected. This qualifies the backup edit case
+for the timing target. The Store assembly case must still pass separately.
 
 ## Production isolation decision
 

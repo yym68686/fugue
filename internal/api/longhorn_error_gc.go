@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/backupworker"
 	"fugue/internal/model"
+	"fugue/internal/store"
 )
 
 // Only failed metadata is collected here. Longhorn's finalizer retains control
@@ -24,7 +25,7 @@ func (s *Server) sweepLonghornErrorBackups(parent context.Context) {
 	}
 	ctx, cancel := context.WithTimeout(parent, backupLonghornErrorGCTimeout)
 	defer cancel()
-	_, err := s.store.WithAdvisoryLock(ctx, backupLonghornErrorGCLock, func() error {
+	_, err := s.store.WithAPIBackupCleanup(ctx, store.BackupLonghornErrorGCLock, func() error {
 		client, err := newKubeLogsClient("")
 		if err != nil {
 			return err

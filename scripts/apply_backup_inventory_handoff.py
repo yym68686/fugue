@@ -48,10 +48,12 @@ def require_compatible_api_launcher(revision):
         raise ProvisionError("admitted API or its rollback does not launch the fenced legacy inventory")
 
 
-def check_executors(provision, release):
+def check_executors(provision, release, names=("api", "worker")):
     targets = (("api", "api", API_PATHS, verify_api_key), ("worker", COMPONENT, WORKER_PATHS, verify_template))
     result = {}
     for name, component, paths, template in targets:
+        if name not in names:
+            continue
         target = release[name]
         workload = verify_workload(provision, target, verify_template=template)
         rollback = checked_rollback(provision, component, target, verify_template=template)

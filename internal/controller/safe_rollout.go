@@ -138,13 +138,10 @@ func (s *Service) completeSafeZeroDowntimeRollout(ctx context.Context, op model.
 		state.AlreadyPromoted = promoted
 	}
 	if state.AlreadyPromoted || state.PromotionPending {
-		if !s.recheckSafeRolloutCandidateBeforeRetire(ctx, op, state, "resume_promoted_gate") {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			return safeRolloutTrafficPending(ctx)
-		}
 		if state.PromotionPending {
+			if !s.recheckSafeRolloutCandidateBeforeRetire(ctx, op, state, "resume_promotion_gate", true) {
+				return safeRolloutTrafficPending(ctx)
+			}
 			principal := model.Principal{TenantID: state.CandidateApp.TenantID, ActorType: model.ActorTypeSystem, ActorID: "safe-rollout-controller"}
 			if _, err := s.appReleaseService().PromoteRelease(ctx, principal, state.CandidateApp, state.Candidate, 100); err != nil {
 				return err
@@ -157,6 +154,9 @@ func (s *Service) completeSafeZeroDowntimeRollout(ctx context.Context, op model.
 		}
 		if !s.waitSafeRolloutEdgeRouteBundleApplied(ctx, op, state) {
 			return safeRolloutTrafficPending(ctx)
+		}
+		if !s.recheckSafeRolloutCandidateBeforeRetire(ctx, op, state, "resume_promoted_gate", false) {
+			return safeRolloutHandoffProbePending(ctx)
 		}
 		state.ServingVerified = true
 		state.StableAlignmentAllowed = true
@@ -359,8 +359,8 @@ func (s *Service) completeSafeZeroDowntimeRollout(ctx context.Context, op model.
 	if !s.waitSafeRolloutEdgeRouteBundleApplied(ctx, op, state) {
 		return safeRolloutTrafficPending(ctx)
 	}
-	if !s.recheckSafeRolloutCandidateBeforeRetire(ctx, op, state, "pre_alignment_retire_gate") {
-		return safeRolloutTrafficPending(ctx)
+	if !s.recheckSafeRolloutCandidateBeforeRetire(ctx, op, state, "pre_alignment_retire_gate", false) {
+		return safeRolloutHandoffProbePending(ctx)
 	}
 	state.ServingVerified = true
 	state.StableAlignmentAllowed = true
@@ -740,11 +740,11 @@ func (s *Service) edgeBundleObserverForSafeRollout() safeRolloutEdgeBundleObserv
 	return storeSafeRolloutEdgeBundleObserver{Store: s.Store, Traffic: s.Store, Membership: s.Store, ServingEdges: s.Store, Sleep: sleep}
 }
 
-func (s *Service) recheckSafeRolloutCandidateBeforeRetire(ctx context.Context, op model.Operation, state *safeRolloutState, phase string) bool {
+func (s *Service) recheckSafeRolloutCandidateBeforeRetire(ctx context.Context, op model.Operation, state *safeRolloutState, phase string, includeTrafficMetrics bool) bool {
 	if state == nil || !state.Enabled {
 		return true
 	}
-	gate := s.evaluateSafeRolloutCandidateRetireGate(ctx, state.CandidateApp, state.Candidate, s.safeRolloutPlanForApp(state.CandidateApp).Gate)
+	gate := s.evaluateSafeRolloutHandoffGate(ctx, state.CandidateApp, state.Candidate, s.safeRolloutPlanForApp(state.CandidateApp).Gate, includeTrafficMetrics)
 	status := model.ReleaseStepStatusCompleted
 	summary := "candidate retire gate passed"
 	if gate.Status == model.AppReleaseGateStatusFail {
@@ -765,7 +765,9 @@ func (s *Service) recheckSafeRolloutCandidateBeforeRetire(ctx context.Context, o
 	return true
 }
 
-func (s *Service) evaluateSafeRolloutCandidateRetireGate(ctx context.Context, app model.App, release model.AppRelease, policy model.AppReleaseGatePolicy) model.AppReleaseGateResult {
+// Traffic quality gates promotion. After publication, handoff and retirement
+// still require active probes and their own traffic, readiness and drain proofs.
+func (s *Service) evaluateSafeRolloutHandoffGate(ctx context.Context, app model.App, release model.AppRelease, policy model.AppReleaseGatePolicy, includeTrafficMetrics bool) model.AppReleaseGateResult {
 	evaluator := s.releaseGateEvaluator()
 	window := time.Duration(policy.WindowSeconds) * time.Second
 	if window <= 0 || window > time.Minute {
@@ -790,7 +792,7 @@ func (s *Service) evaluateSafeRolloutCandidateRetireGate(ctx context.Context, ap
 			}
 		}
 	}
-	if s.releaseGateMetricsQuerier != nil {
+	if includeTrafficMetrics && s.releaseGateMetricsQuerier != nil {
 		if metrics, err := s.releaseGateMetricsQuerier.QueryReleaseGateMetrics(ctx, app.ID, release.ID, release.Role, window); err == nil {
 			passivePolicy := policy
 			passivePolicy.MinCandidateRequests = 0
@@ -800,7 +802,7 @@ func (s *Service) evaluateSafeRolloutCandidateRetireGate(ctx context.Context, ap
 		} else {
 			gate.Warnings = append(gate.Warnings, "short-window passive release metrics unavailable: "+err.Error())
 		}
-	} else {
+	} else if includeTrafficMetrics {
 		gate.Warnings = append(gate.Warnings, "short-window passive release metrics unavailable: metrics querier is not configured")
 	}
 	if len(gate.Failures) > 0 {
@@ -914,7 +916,7 @@ func (s *Service) finalizeSafeZeroDowntimePreviousRetire(ctx context.Context, op
 	if state == nil || !state.Enabled || !state.StableAlignmentAllowed {
 		return
 	}
-	if !s.recheckSafeRolloutCandidateBeforeRetire(ctx, op, state, "pre_previous_retire_gate") {
+	if !s.recheckSafeRolloutCandidateBeforeRetire(ctx, op, state, "pre_previous_retire_gate", false) {
 		return
 	}
 	s.retireWithdrawnSafeRolloutRelease(ctx, op, state)

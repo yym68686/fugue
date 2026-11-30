@@ -13,12 +13,13 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-const billingSnapshotLocksSQL = `
+const billingSnapshotReadSQL = `
 SELECT tenant_id, managed_cap_json, managed_image_storage_gibibytes, balance_microcents, price_book_json, last_accrued_at, created_at, updated_at
 FROM fugue_tenant_billing
 WHERE tenant_id = ANY($1::text[])
-ORDER BY tenant_id
-FOR UPDATE NOWAIT`
+ORDER BY tenant_id`
+
+const billingSnapshotLocksSQL = billingSnapshotReadSQL + " FOR UPDATE NOWAIT"
 
 const billingSnapshotPersistSQL = `
 INSERT INTO fugue_tenant_billing (tenant_id, managed_cap_json, managed_image_storage_gibibytes, balance_microcents, price_book_json, last_accrued_at, created_at, updated_at)
@@ -39,11 +40,11 @@ INSERT INTO fugue_billing_events (id, tenant_id, type, amount_microcents, balanc
 SELECT id, tenant_id, type, amount_microcents, balance_after_microcents, metadata, created_at
 FROM jsonb_to_recordset($1::jsonb) AS e(id text, tenant_id text, type text, amount_microcents bigint, balance_after_microcents bigint, metadata jsonb, created_at timestamptz)`
 
-func (s *Store) pgGetTenantBillingSnapshot(ctx context.Context, ids []string) (TenantBillingSnapshot, error) {
+func (s *Store) pgGetTenantBillingSnapshot(ctx context.Context, ids []string, preview bool) (TenantBillingSnapshot, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	for attempt := 0; ; attempt++ {
-		snapshot, err := s.pgBillingSummariesAttempt(ctx, ids)
+		snapshot, err := s.pgBillingSummariesAttempt(ctx, ids, preview)
 		var pgErr *pgconn.PgError
 		if !errors.As(err, &pgErr) || (pgErr.Code != "40001" && pgErr.Code != "40P01" && pgErr.Code != "55P03") {
 			return snapshot, err
@@ -57,9 +58,9 @@ func (s *Store) pgGetTenantBillingSnapshot(ctx context.Context, ids []string) (T
 	}
 }
 
-func (s *Store) pgBillingSummariesAttempt(ctx context.Context, ids []string) (TenantBillingSnapshot, error) {
+func (s *Store) pgBillingSummariesAttempt(ctx context.Context, ids []string, preview bool) (TenantBillingSnapshot, error) {
 	started := time.Now()
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: preview})
 	recordReadStage(ctx, "billing_begin", started)
 	if err != nil {
 		return TenantBillingSnapshot{}, err
@@ -101,7 +102,11 @@ func (s *Store) pgBillingSummariesAttempt(ctx context.Context, ids []string) (Te
 	// Do not wait while holding a subset of ledgers: existing single-tenant
 	// transactions may already hold the consumer and next acquire its owner.
 	started = time.Now()
-	rows, err := tx.QueryContext(withReadStageName(ctx, "billing_locks"), billingSnapshotLocksSQL, lockIDs)
+	query := billingSnapshotReadSQL
+	if !preview {
+		query = billingSnapshotLocksSQL
+	}
+	rows, err := tx.QueryContext(withReadStageName(ctx, "billing_locks"), query, lockIDs)
 	if err != nil {
 		recordReadStage(ctx, "billing_locks", started)
 		return TenantBillingSnapshot{}, err
@@ -125,6 +130,12 @@ func (s *Store) pgBillingSummariesAttempt(ctx context.Context, ids []string) (Te
 	started = time.Now()
 	previousEvents := len(state.BillingEvents)
 	summaries, missing := accrueBillingSummaries(&state, ids, time.Now().UTC())
+	if preview {
+		if err := tx.Commit(); err != nil {
+			return TenantBillingSnapshot{}, err
+		}
+		return completeTenantBillingSnapshot(&state, ids, summaries, missing), nil
+	}
 	changed := make([]model.TenantBilling, 0, len(state.TenantBilling))
 	for _, record := range state.TenantBilling {
 		if original, ok := before[record.TenantID]; !ok || !reflect.DeepEqual(original, record) {

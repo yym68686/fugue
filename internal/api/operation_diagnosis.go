@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -636,6 +637,22 @@ func (s *Server) diagnosePendingOperation(op model.Operation, app model.App, app
 				Service:  diagnosisComposeService(op, app, appFound),
 			}, nil
 		}
+		spec := app.Spec
+		if op.DesiredSpec != nil {
+			spec = *op.DesiredSpec
+		}
+		if checks := spec.ComposeRuntime; checks != nil && slices.Contains(checks.HealthyServices, dependency) {
+			upstreamChecks := dependencyApp.Spec.ComposeRuntime
+			if upstreamChecks == nil || upstreamChecks.Readiness == nil || dependencyApp.Status.CurrentReplicas <= 0 {
+				return model.OperationDiagnosis{
+					Category: "compose-dependency-unavailable",
+					Summary:  fmt.Sprintf("compose dependency %q does not have a deployed healthy replica with a topology readiness check", dependency),
+					Hint:     "Deploy the dependency with its declared healthcheck before retrying this service.",
+					AppName:  diagnosisAppName(app, appFound),
+					Service:  diagnosisComposeService(op, app, appFound),
+				}, nil
+			}
+		}
 	}
 
 	return diagnosis, nil
@@ -983,7 +1000,7 @@ func diagnosisOperationCreatedBefore(left, right model.Operation) bool {
 }
 
 func diagnosisComposeDependencies(op model.Operation, app model.App) []string {
-	if op.DesiredSource != nil && len(op.DesiredSource.ComposeDependsOn) > 0 {
+	if op.DesiredSource != nil {
 		return append([]string(nil), op.DesiredSource.ComposeDependsOn...)
 	}
 	if app.Source != nil && len(app.Source.ComposeDependsOn) > 0 {

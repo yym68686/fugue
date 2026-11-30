@@ -24,8 +24,16 @@ func importBuildReuseFingerprint(source model.AppSource, spec model.AppSpec, pol
 	raw, _ := json.Marshal(struct {
 		Base, Suffix string
 		Dependencies []string
-	}{base, source.ImageNameSuffix, source.ComposeDependsOn})
+		Topology     *model.AppComposeRuntime `json:",omitempty"`
+	}{base, source.ImageNameSuffix, source.ComposeDependsOn, githubBuildTopology(spec)})
 	return fmt.Sprintf("sha256:%x", sha256.Sum256(raw))
+}
+
+func githubBuildTopology(spec model.AppSpec) *model.AppComposeRuntime {
+	if spec.ComposeRuntime != nil && spec.ComposeRuntime.GitHubTopologyManaged {
+		return spec.ComposeRuntime
+	}
+	return nil
 }
 
 // Only hashes and an operation locator live here. Configuration remains in the

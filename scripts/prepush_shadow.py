@@ -43,6 +43,7 @@ SOURCE_READERS = {
     "internal/observability/pipeline.go": "./internal/platformsafety",
 }
 COMMAND_TEST_CONSUMERS = {
+    "./cmd/fugue-backup-inventory-worker": "./internal/backupinventory",
     "./cmd/fugue-openapi-gen": "./internal/apispec",
     "./cmd/fugue-ssh-helper": "./internal/sshkube",
 }
@@ -53,14 +54,25 @@ TEST_BINARY_CONSUMERS = {
 # with no import path to the checker. They do not affect runtime builds.
 REPOSITORY_TEST_CONSUMERS = {"./internal/platformsafety", "./internal/releasesourceaudit"}
 EDGE_GROUP_SOURCE_PREFIXES = ("internal/edge/", "internal/edgecontrol/", "internal/edgegroupfront/")
-# These composition guards scan non-test Go files under both source trees.
+# These named guards scan non-test Go files under both source trees. Other
+# tests in their packages still follow the Go dependency graph.
 APPLICATION_SOURCE_TEST_CONSUMERS = {
-    "./internal/backupusage", "./internal/buildadmission",
-    "./internal/imagetracking", "./internal/localpvsafety/inventory", "./internal/oomrightsizing",
-    "./internal/releaseretirement", "./internal/resourcesizing", "./internal/store/internal/apprelease",
-    "./internal/store/internal/appsshidentity",
-    "./internal/store/internal/edgenetwork", "./internal/observationstorage/internal/edgequality",
-    "./internal/store/internal/imagecache", "./internal/store/internal/machines", "./internal/store/internal/qualityevidence",
+    "./internal/backupusage": "TestProductionDoesNotAcquireTheSharedStoreInventoryWriter",
+    "./internal/buildadmission": "TestOnlyControllerAdapterAcquiresBuilderAdmissionCheckpoints",
+    "./internal/imagetracking": "TestTrackingWriteCapabilityIsWiredOnlyAtComposition",
+    "./internal/localpvsafety/inventory": "TestLocalPVInventoryWritesStayOnTheirDomainPorts",
+    "./internal/observationstorage/internal/edgequality": "TestEdgeQualityWritesStayOnTheirDomainPorts",
+    "./internal/oomrightsizing": "TestOnlyAPIAdapterUsesOOMRightSizingWritePort",
+    "./internal/releaseretirement": "TestOnlyControllerCompositionAcquiresReleaseRetirementWritePort",
+    "./internal/resourcesizing": "TestOnlyAPIResourceSizingAdapterAcquiresAutomaticSizingPorts",
+    "./internal/store/internal/appmailpg": "TestMailWritesHaveExplicitOwners",
+    "./internal/store/internal/apprelease": "TestReleaseTablesStayInRepository",
+    "./internal/store/internal/appsshidentity": "TestIdentityWritesHaveExplicitOwners",
+    "./internal/store/internal/edgenetwork": "TestEdgeNetworkWritesStayOnCollectionPorts",
+    "./internal/store/internal/imagecache": "TestImageCacheSnapshotAndPlanSQLStayWithTheirRepository",
+    "./internal/store/internal/machines": "TestMachineWritesStayOnDomainPorts",
+    "./internal/store/internal/managedsshpg": "TestManagedSSHControlWritesStayInRepository",
+    "./internal/store/internal/qualityevidence": "TestQualityEvidenceWritesStayWithinExplicitOwners",
 }
 # A source dependency can sit beneath a large composition-root test package.
 # Keep its domain contract tests as a first-class, name-scoped edge rather than
@@ -166,7 +178,7 @@ def full(reason):
     }
 
 
-def select(paths, packages, root, *, repository_tests=(), application_source_tests=()):
+def select(paths, packages, root, *, repository_tests=(), application_source_tests=None):
     if not paths:
         return full("no diff to classify")
     if not packages or any(p.get("Incomplete") or p.get("Error") or p.get("DepsErrors") for p in packages):
@@ -229,10 +241,11 @@ def select(paths, packages, root, *, repository_tests=(), application_source_tes
         tests.update(reverse_test[name])
     available_labels = set(labels.values())
     implicit_tests = set(repository_tests)
+    source_guards = {}
     if any(path.startswith(("internal/", "cmd/")) and path.endswith(".go")
            and not path.endswith("_test.go") and "testdata" not in path.split("/")[:-1]
            for path in paths):
-        implicit_tests.update(application_source_tests)
+        source_guards = application_source_tests or {}
     implicit_tests.update(SOURCE_READERS[path] for path in paths if path in SOURCE_READERS)
     if any(path.startswith(EDGE_GROUP_SOURCE_PREFIXES) and path.endswith(".go") and not path.endswith("_test.go")
            for path in paths):
@@ -247,9 +260,12 @@ def select(paths, packages, root, *, repository_tests=(), application_source_tes
         TEST_BINARY_CONSUMERS[labels[name]]
         for name in tests if labels[name] in TEST_BINARY_CONSUMERS
     )
-    if implicit_tests - available_labels:
+    if (implicit_tests | source_guards.keys()) - available_labels:
         return full("declared implicit test consumer is missing from the Go graph")
-    test_packages = {labels[name] for name in tests} - implicit_tests
+    test_packages = {labels[name] for name in tests}
+    # A normal dependency or a separate implicit edge retains the full suite.
+    uncached_suites = implicit_tests | (test_packages & source_guards.keys())
+    test_packages -= uncached_suites
     package_filters = {}
     if runtime_edits:
         source = labels[next(iter(runtime_edits))]
@@ -257,10 +273,15 @@ def select(paths, packages, root, *, repository_tests=(), application_source_tes
             if source == owner and dependent in test_packages:
                 package_filters[dependent] = pattern
     test_commands = test_commands_for(test_packages, package_filters)
-    if implicit_tests:
+    if uncached_suites:
         # In particular, inputs read by a child process are not a reliable
         # cache key for the Go test that invokes it.
-        test_commands.append(["go", "test", "-count=1", *sorted(implicit_tests)])
+        test_commands.append(["go", "test", "-count=1", *sorted(uncached_suites)])
+    guard_packages = source_guards.keys() - uncached_suites
+    if guard_packages:
+        names = sorted(re.escape(source_guards[package]) for package in guard_packages)
+        pattern = "^(" + "|".join(names) + ")$"
+        test_commands.append(["go", "test", "-count=1", "-run", pattern, *sorted(guard_packages)])
     return {
         "scope": "dependency-closure" if runtime_edits else "test-only",
         "reason": "one package owner; Go imports and declared test inputs resolved",

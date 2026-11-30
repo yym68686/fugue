@@ -3,6 +3,7 @@ package sourceimport
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"fugue/internal/model"
@@ -11,16 +12,20 @@ import (
 var ErrSourceTopologyNotFound = errors.New("source topology file not found")
 
 type ComposeServiceEnvSuggestion struct {
-	Env        map[string]string
-	SourceKind string
+	Env             map[string]string
+	SourceKind      string
+	Runtime         *model.AppComposeRuntime
+	DeployDependsOn []string
 }
 
 type GitHubComposeServiceEnvRequest struct {
 	RepoURL                string
 	RepoAuthToken          string
 	Branch                 string
+	CommitSHA              string
 	ComposeService         string
 	AppHosts               map[string]string
+	AppPorts               map[string]int
 	AppPublicHosts         map[string]string
 	ManagedPostgresByOwner map[string]model.AppPostgresSpec
 }
@@ -33,6 +38,7 @@ type UploadComposeServiceEnvRequest struct {
 	AppName                string
 	ComposeService         string
 	AppHosts               map[string]string
+	AppPorts               map[string]int
 	AppPublicHosts         map[string]string
 	ManagedPostgresByOwner map[string]model.AppPostgresSpec
 }
@@ -47,7 +53,24 @@ func (i *Importer) SuggestGitHubComposeServiceEnv(ctx context.Context, req GitHu
 	}
 	defer releaseClonedRepo(repo)
 
-	return suggestComposeServiceEnvFromRepo(repo, req.ComposeService, req.AppHosts, req.AppPublicHosts, req.ManagedPostgresByOwner)
+	if commit := strings.TrimSpace(req.CommitSHA); commit != "" && !strings.EqualFold(commit, repo.CommitSHA) {
+		return ComposeServiceEnvSuggestion{}, fmt.Errorf("source changed while reading configuration for the built commit")
+	}
+	return suggestComposeServiceEnvFromRepo(repo, req.ComposeService, req.AppHosts, req.AppPublicHosts, req.ManagedPostgresByOwner, req.AppPorts)
+}
+
+// InspectGitHubTopologyAtCommit uses the same descriptor resolution as the
+// importer. A branch advancing during inspection invalidates the release plan.
+func (i *Importer) InspectGitHubTopologyAtCommit(ctx context.Context, repoURL, token, branch, commit string) (NormalizedTopology, error) {
+	repo, err := i.cloneGitHubRepo(ctx, repoURL, token, branch, "github-release-topology-*")
+	if err != nil {
+		return NormalizedTopology{}, err
+	}
+	defer releaseClonedRepo(repo)
+	if commit == "" || commit != repo.CommitSHA {
+		return NormalizedTopology{}, fmt.Errorf("source changed while reading the release topology")
+	}
+	return inspectImportableTopologyFromRepo(repo)
 }
 
 func (i *Importer) SuggestUploadedComposeServiceEnv(_ context.Context, req UploadComposeServiceEnvRequest) (ComposeServiceEnvSuggestion, error) {
@@ -70,15 +93,15 @@ func (i *Importer) SuggestUploadedComposeServiceEnv(_ context.Context, req Uploa
 	return suggestComposeServiceEnvFromRepo(clonedGitHubRepo{
 		RepoDir:        src.RootDir,
 		DefaultAppName: src.DefaultAppName,
-	}, req.ComposeService, req.AppHosts, req.AppPublicHosts, req.ManagedPostgresByOwner)
+	}, req.ComposeService, req.AppHosts, req.AppPublicHosts, req.ManagedPostgresByOwner, req.AppPorts)
 }
 
-func suggestComposeServiceEnvFromRepo(repo clonedGitHubRepo, composeService string, appHosts, appPublicHosts map[string]string, managedPostgresByOwner map[string]model.AppPostgresSpec) (ComposeServiceEnvSuggestion, error) {
+func suggestComposeServiceEnvFromRepo(repo clonedGitHubRepo, composeService string, appHosts, appPublicHosts map[string]string, managedPostgresByOwner map[string]model.AppPostgresSpec, appPorts map[string]int) (ComposeServiceEnvSuggestion, error) {
 	topology, err := inspectImportableTopologyFromRepo(repo)
 	if err != nil {
 		return ComposeServiceEnvSuggestion{}, err
 	}
-	suggestion, err := suggestComposeServiceEnvForTopology(topology, composeService, appHosts, appPublicHosts, managedPostgresByOwner)
+	suggestion, err := suggestComposeServiceEnvForTopology(topology, composeService, appHosts, appPublicHosts, managedPostgresByOwner, appPorts)
 	suggestion.SourceKind = topology.SourceKind
 	return suggestion, err
 }
@@ -103,7 +126,7 @@ func inspectImportableTopologyFromRepo(repo clonedGitHubRepo) (NormalizedTopolog
 	}
 }
 
-func suggestComposeServiceEnvForTopology(topology NormalizedTopology, composeService string, appHosts, appPublicHosts map[string]string, managedPostgresByOwner map[string]model.AppPostgresSpec) (ComposeServiceEnvSuggestion, error) {
+func suggestComposeServiceEnvForTopology(topology NormalizedTopology, composeService string, appHosts, appPublicHosts map[string]string, managedPostgresByOwner map[string]model.AppPostgresSpec, appPorts map[string]int) (ComposeServiceEnvSuggestion, error) {
 	composeService = slugifyOptional(composeService)
 	if composeService == "" {
 		return ComposeServiceEnvSuggestion{}, nil
@@ -112,24 +135,23 @@ func suggestComposeServiceEnvForTopology(topology NormalizedTopology, composeSer
 	if err != nil {
 		return ComposeServiceEnvSuggestion{}, err
 	}
-	env, _, err := ResolveTopologyServiceEnvironment(plan, composeService, TopologyDeployment{
-		ServiceHosts:           cloneStringMapLocal(appHosts),
-		ServicePublicHosts:     cloneStringMapLocal(appPublicHosts),
-		ManagedPostgresByOwner: cloneManagedPostgresMap(managedPostgresByOwner),
-	})
+	deployment := TopologyDeployment{
+		ServiceHosts:           appHosts,
+		ServicePorts:           appPorts,
+		ServicePublicHosts:     appPublicHosts,
+		ManagedPostgresByOwner: managedPostgresByOwner,
+	}
+	env, _, err := ResolveTopologyServiceEnvironment(plan, composeService, deployment)
 	if err != nil {
 		return ComposeServiceEnvSuggestion{}, err
 	}
-	return ComposeServiceEnvSuggestion{Env: env}, nil
-}
-
-func cloneManagedPostgresMap(values map[string]model.AppPostgresSpec) map[string]model.AppPostgresSpec {
-	if len(values) == 0 {
-		return nil
+	service, found := findTopologyService(plan.Deployable, composeService)
+	if !found {
+		return ComposeServiceEnvSuggestion{}, fmt.Errorf("service %q is no longer a deployable topology workload", composeService)
 	}
-	out := make(map[string]model.AppPostgresSpec, len(values))
-	for key, value := range values {
-		out[key] = value
+	checks, err := ResolveTopologyServiceRuntime(plan, service, deployment)
+	if err != nil {
+		return ComposeServiceEnvSuggestion{}, err
 	}
-	return out
+	return ComposeServiceEnvSuggestion{Env: env, Runtime: checks, DeployDependsOn: TopologyDeployDependencies(plan, composeService)}, nil
 }

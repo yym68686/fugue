@@ -15,34 +15,29 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/appmail/contract"
 	"fugue/internal/model"
-	"fugue/internal/store"
+	storecontract "fugue/internal/store/contract"
 )
 
-type ProviderStore interface {
-	GetMailPlatformConfig() (model.MailPlatformConfig, error)
-	GetApp(string) (model.App, error)
-	SaveAppMailProviderDNS(model.AppMailBinding, []model.AppMailDNSRecord) error
-}
-
 type Provider struct {
-	store     ProviderStore
+	store     contract.ProviderStore
 	transport http.RoundTripper
 }
 
-func NewProvider(st ProviderStore) Provider { return Provider{store: st} }
+func NewProvider(st contract.ProviderStore) Provider { return Provider{store: st} }
 
 var appLabel = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 
 func Hostname(app model.App, base string) (string, error) {
 	base = normalizeDomain(base)
 	if app.Route == nil || base == "" {
-		return "", store.ErrInvalidInput
+		return "", storecontract.ErrInvalidInput
 	}
 	host := normalizeDomain(app.Route.Hostname)
 	label := strings.TrimSuffix(host, "."+base)
 	if !strings.HasSuffix(host, "."+base) || !appLabel.MatchString(label) {
-		return "", store.ErrInvalidInput
+		return "", storecontract.ErrInvalidInput
 	}
 	return host, nil
 }
@@ -85,7 +80,7 @@ func providerEndpoint(app model.App) (*url.URL, string, error) {
 	return base, token, nil
 }
 
-func (p Provider) Request(ctx context.Context, method, path string, input any) (json.RawMessage, error) {
+func (p Provider) request(ctx context.Context, method, path string, input any) (json.RawMessage, error) {
 	cfg, err := p.store.GetMailPlatformConfig()
 	if err != nil {
 		return nil, err
@@ -142,7 +137,7 @@ func (p Provider) Request(ctx context.Context, method, path string, input any) (
 // ObserveBinding is a read-only end-to-end check. Callers must not persist its
 // response as desired state or treat it as proof that mail was delivered.
 func (p Provider) ObserveBinding(ctx context.Context, binding model.AppMailBinding) (json.RawMessage, error) {
-	raw, err := p.Request(ctx, http.MethodGet, url.PathEscape(binding.AppID), nil)
+	raw, err := p.request(ctx, http.MethodGet, url.PathEscape(binding.AppID), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -152,14 +147,20 @@ func (p Provider) ObserveBinding(ctx context.Context, binding model.AppMailBindi
 	return raw, nil
 }
 
-func (p Provider) Sync(ctx context.Context, binding model.AppMailBinding) (json.RawMessage, error) {
-	return p.syncWithDNSWriter(ctx, binding, func(records []model.AppMailDNSRecord) error {
-		return p.store.SaveAppMailProviderDNS(binding, records)
-	})
+func (p Provider) CreateCredential(ctx context.Context, appID string, generation uint64, mailboxID string) (json.RawMessage, error) {
+	return p.request(ctx, http.MethodPost, url.PathEscape(appID)+"/credentials", map[string]any{"generation": generation, "mailboxId": mailboxID})
+}
+
+func (p Provider) SetMailboxLogin(ctx context.Context, appID string, generation uint64, mailboxID string, enabled bool) (json.RawMessage, error) {
+	return p.request(ctx, http.MethodPost, url.PathEscape(appID)+"/login", map[string]any{"generation": generation, "mailboxId": mailboxID, "enabled": enabled})
+}
+
+func (p Provider) RevokeCredential(ctx context.Context, appID, credentialID string) (json.RawMessage, error) {
+	return p.request(ctx, http.MethodDelete, url.PathEscape(appID)+"/credentials", map[string]string{"id": credentialID})
 }
 
 func (p Provider) syncWithDNSWriter(ctx context.Context, binding model.AppMailBinding, save func([]model.AppMailDNSRecord) error) (json.RawMessage, error) {
-	raw, err := p.Request(ctx, http.MethodPut, url.PathEscape(binding.AppID), map[string]any{"tenantId": binding.TenantID, "projectId": binding.ProjectID, "appId": binding.AppID, "hostname": binding.Hostname, "localPart": binding.LocalPart, "generation": binding.Generation, "state": binding.State})
+	raw, err := p.request(ctx, http.MethodPut, url.PathEscape(binding.AppID), map[string]any{"tenantId": binding.TenantID, "projectId": binding.ProjectID, "appId": binding.AppID, "hostname": binding.Hostname, "localPart": binding.LocalPart, "generation": binding.Generation, "state": binding.State})
 	if err != nil {
 		return nil, err
 	}

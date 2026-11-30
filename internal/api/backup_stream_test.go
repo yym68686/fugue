@@ -98,7 +98,7 @@ func TestControlPlaneBackupDoesNotRequireTemporaryDisk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	artifacts, err := server.runControlPlaneDatabaseBackup(context.Background(), run)
+	artifacts, err := server.backupDatabaseEngines().RunControlPlane(context.Background(), run)
 	if err != nil {
 		t.Fatal(err)
 	}

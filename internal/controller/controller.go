@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fugue/internal/appimages"
+	"fugue/internal/appmail"
 	"fugue/internal/config"
 	"fugue/internal/controller/internal/leadership"
 	"fugue/internal/controller/internal/postgresstorage"
@@ -60,6 +61,7 @@ type Service struct {
 	serviceURLForApp               func(context.Context, model.App) string
 	syncBillingImageStorage        bool
 	latestGitHubCommit             func(ctx context.Context, repoURL, repoAuthToken, branch string) (string, string, error)
+	inspectGitHubReleaseTopology   func(context.Context, string, string, string, string) (sourceimport.NormalizedTopology, error)
 	inspectBuilderOOMPlacement     func(context.Context, string, sourceimport.BuilderPodPolicy, string, bool, map[string]string, int64) (model.BuilderPlacementInspection, error)
 	newKubeClient                  func(namespace string) (*kubeClient, error)
 	postgresImageMigrationProbe    func(context.Context, *kubeClient, string, model.AppPostgresSpec, managedPostgresResizeSnapshot, map[string]any) error
@@ -76,7 +78,7 @@ type Service struct {
 	now                            func() time.Time
 	metricsStartedAt               time.Time
 	metricsSnapshot                observability.MetricSnapshot
-	appMailObservation             atomic.Pointer[appMailSchedulerObservation]
+	appMail                        appmail.Scheduler
 	leadershipStatus               leadership.Status
 	imageTrackingMetrics           imagetracking.Metrics
 }
@@ -100,6 +102,7 @@ const (
 )
 
 func New(store *store.Store, cfg config.ControllerConfig, logger *log.Logger) *Service {
+	importer := sourceimport.NewImporter(cfg.ImportWorkDir, logger, sourceimport.BuilderPodPolicy{})
 	s := &Service{
 		Store:  store,
 		Config: cfg,
@@ -128,7 +131,8 @@ func New(store *store.Store, cfg config.ControllerConfig, logger *log.Logger) *S
 			}.Normalize(),
 		},
 		Logger:                       logger,
-		importer:                     sourceimport.NewImporter(cfg.ImportWorkDir, logger, sourceimport.BuilderPodPolicy{}),
+		importer:                     importer,
+		inspectGitHubReleaseTopology: importer.InspectGitHubTopologyAtCommit,
 		registryPushBase:             strings.TrimSpace(cfg.RegistryPushBase),
 		registryPullBase:             strings.TrimSpace(cfg.RegistryPullBase),
 		builderRegistryPushBase:      strings.TrimSpace(cfg.BuilderRegistryPushBase),
@@ -319,6 +323,8 @@ func (s *Service) runActiveLoop(ctx context.Context) error {
 	stopRetirement := s.startAppReleaseRetirementWorker(ctx)
 	defer stopRetirement()
 	if s.Config.KubectlApply {
+		stopBilling := s.startPeriodicReconcile(ctx, time.Minute, "billing pause", s.reconcileBillingPausePolicy)
+		defer stopBilling()
 		stopCanonicalDrain := s.startPeriodicReconcile(ctx, 10*time.Second, "canonical drain deadline", s.reconcileCanonicalDrainDeadlines)
 		defer stopCanonicalDrain()
 	}
@@ -910,6 +916,16 @@ func (s *Service) executeManagedOperation(ctx context.Context, op model.Operatio
 		return fmt.Errorf("load app %s: %w", op.AppID, err)
 	}
 	currentApp := app
+	if billingOperationStartsWorkload(app, op) {
+		if err := s.authorizeBillingWorkloadStart(ctx, app.TenantID, app.ID); err != nil {
+			return err
+		}
+	}
+	if op.Type != model.OperationTypeDatabaseSuspend && op.ServiceID != "" {
+		if err := s.authorizeBillingWorkloadStart(ctx, app.TenantID, op.ServiceID); err != nil {
+			return err
+		}
+	}
 	timer.Mark("load_app")
 	var completionDesiredSpec *model.AppSpec
 	// A migration cutover may only be recorded after the same operation's

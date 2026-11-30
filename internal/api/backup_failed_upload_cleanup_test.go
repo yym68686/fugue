@@ -207,7 +207,7 @@ func TestControlPlaneBackupVerificationFailureDeletesUploadedDump(t *testing.T) 
 		BackendID: backend.ID,
 	}
 
-	if _, err := server.runControlPlaneDatabaseBackup(context.Background(), run); err == nil || !strings.Contains(err.Error(), "verify control-plane dump") {
+	if _, err := server.backupDatabaseEngines().RunControlPlane(context.Background(), run); err == nil || !strings.Contains(err.Error(), "verify control-plane dump") {
 		t.Fatalf("expected verification failure, got %v", err)
 	}
 	if fake.objectCount() != 0 {
@@ -231,7 +231,7 @@ func TestControlPlaneBackupLeaseConflictDeletesDumpAndManifest(t *testing.T) {
 		LeaseOwner: "worker-that-lost-its-lease",
 	}
 
-	if _, err := server.runControlPlaneDatabaseBackup(context.Background(), run); !errors.Is(err, store.ErrConflict) {
+	if _, err := server.backupDatabaseEngines().RunControlPlane(context.Background(), run); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("expected lease conflict, got %v", err)
 	}
 	if fake.objectCount() != 0 {
@@ -305,7 +305,7 @@ func TestAppDatabaseBackupVerificationFailureDeletesUploadedDump(t *testing.T) {
 		BackendID: backend.ID,
 	}
 
-	if _, err := server.runAppDatabaseBackup(context.Background(), run); err == nil || !strings.Contains(err.Error(), "verify app database dump") {
+	if _, err := server.backupDatabaseEngines().RunApp(context.Background(), run); err == nil || !strings.Contains(err.Error(), "verify app database dump") {
 		t.Fatalf("expected app verification failure, got %v", err)
 	}
 	if fake.objectCount() != 0 {

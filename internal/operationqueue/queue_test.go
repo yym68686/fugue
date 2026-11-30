@@ -3,11 +3,74 @@ package operationqueue
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"fugue/internal/model"
 )
+
+func TestGitHubTopologyActivationRequiresInstalledAndReadyExactCommit(t *testing.T) {
+	now := time.Now()
+	source := func(service, commit string) *model.AppSource {
+		return &model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/fixture",
+			RepoBranch: "main", CommitSHA: commit, ComposeService: service}
+	}
+	web := model.App{ID: "web", TenantID: "tenant", ProjectID: "project", Source: source("web", "old")}
+	api := model.App{ID: "api", TenantID: "tenant", ProjectID: "project", Source: source("api", "old"),
+		Spec: model.AppSpec{Replicas: 1, ComposeRuntime: &model.AppComposeRuntime{
+			GitHubTopologyManaged: true, Readiness: &model.AppExecReadiness{Command: []string{"true"}},
+		}},
+		Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 1, CurrentReleaseReadyAt: &now}}
+	op := model.Operation{ID: "deploy", AppID: web.ID, Type: model.OperationTypeDeploy,
+		RequestedByID: model.OperationRequestedByGitHubSyncController, CreatedAt: now,
+		DesiredSource: source("web", "target"), DesiredSpec: &model.AppSpec{ComposeRuntime: &model.AppComposeRuntime{
+			GitHubTopologyManaged: true, GitHubDependencyApps: map[string]string{"api": api.ID}, HealthyServices: []string{"api"},
+		}},
+	}
+	claim := func(at time.Time, pending ...model.Operation) (bool, string) {
+		return pendingOperationReadyForClaim(op, web, true, map[string][]model.Operation{api.ID: pending},
+			map[string]map[string]model.App{web.ProjectID: {"api": {ID: "another-app-with-the-same-service-name"}}},
+			map[string]model.App{api.ID: api}, at)
+	}
+	if ready, reason := claim(now); ready || reason != "" {
+		t.Fatalf("old healthy release should wait, got %v %q", ready, reason)
+	}
+	if ready, reason := claim(now.Add(gitHubDependencyWaitLimit)); ready || !strings.Contains(reason, "target") {
+		t.Fatalf("abandoned revision should fail without claiming, got %v %q", ready, reason)
+	}
+	if ready, reason := claim(now, model.Operation{RequestedByID: op.RequestedByID,
+		DesiredSource: source("api", "newer"), CreatedAt: now.Add(time.Second)}); ready || !strings.Contains(reason, "different commit") {
+		t.Fatalf("superseded dependency should fail the old operation, got %v %q", ready, reason)
+	}
+	api.Source = source("api", "target")
+	api.Status.CurrentReleaseReadyAt = nil
+	if ready, reason := claim(now); ready || reason != "" {
+		t.Fatalf("same commit without readiness proof should wait, got %v %q", ready, reason)
+	}
+	api.Status.CurrentReleaseReadyAt = &now
+	if ready, reason := claim(now, model.Operation{RequestedByID: op.RequestedByID, DesiredSource: source("api", "target")}); ready || reason != "" {
+		t.Fatalf("ongoing activation should wait, got %v %q", ready, reason)
+	}
+	if ready, reason := claim(now); !ready || reason != "" {
+		t.Fatalf("ready target commit should release the queue, got %v %q", ready, reason)
+	}
+	op.RequestedByID = "manual-rebuild"
+	op.DesiredSource.ComposeDependsOn = []string{"api"}
+	api.Source = source("api", "old")
+	if ready, reason := claim(now); !ready || reason != "" {
+		t.Fatalf("manual rebuild should use the bound healthy app without requiring the same commit, got %v %q", ready, reason)
+	}
+	api.Status.CurrentReleaseReadyAt = nil
+	if ready, reason := claim(now); ready || !strings.Contains(reason, "healthy replica") {
+		t.Fatalf("manual rebuild should require readiness on the bound app, got %v %q", ready, reason)
+	}
+	op.RequestedByID = model.OperationRequestedByGitHubSyncController
+	api.ProjectID = "not-the-same-project"
+	if ready, reason := claim(now); ready || !strings.Contains(reason, "project") {
+		t.Fatalf("an app moved to another project cannot satisfy the gate, got %v %q", ready, reason)
+	}
+}
 
 type testRepository struct {
 	ops          []model.Operation
@@ -131,6 +194,31 @@ func TestClaimCombinesDependencyAndDeletionRulesWithQueueWrites(t *testing.T) {
 	if !slices.Equal(r.writes, []string{"cancel:obsolete", "fail:blocked", "claim:delete"}) ||
 		!slices.Equal(kinds, []EventKind{Blocking, Failed, Claimed}) {
 		t.Fatalf("writes=%v, events=%v", r.writes, kinds)
+	}
+}
+
+func TestComposeHealthyDependencyRequiresCompletedReadinessDeployment(t *testing.T) {
+	consumer := model.App{ID: "consumer", ProjectID: "project", Source: &model.AppSource{ComposeService: "web", ComposeDependsOn: []string{"api"}}}
+	provider := model.App{ID: "provider", ProjectID: "project", Source: &model.AppSource{ComposeService: "api"}, Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 1}}
+	op := pending("activate", consumer.ID, model.OperationTypeDeploy)
+	op.DesiredSource = model.CloneAppSource(consumer.Source)
+	op.DesiredSpec = &model.AppSpec{ComposeRuntime: &model.AppComposeRuntime{HealthyServices: []string{"api"}}}
+	check := func(active map[string][]model.Operation) (bool, string) {
+		return pendingOperationReadyForClaim(op, consumer, true, active, map[string]map[string]model.App{"project": {"api": provider}}, nil, time.Now())
+	}
+	if ready, reason := check(nil); ready || reason == "" {
+		t.Fatalf("unverified TCP-only provider admitted: ready=%v reason=%q", ready, reason)
+	}
+	provider.Spec.ComposeRuntime = &model.AppComposeRuntime{Readiness: &model.AppExecReadiness{Command: []string{"check"}, PeriodSeconds: 1, TimeoutSeconds: 1, FailureThreshold: 1}}
+	if ready, reason := check(map[string][]model.Operation{provider.ID: {pending("rebuild", provider.ID, model.OperationTypeDeploy)}}); ready || reason != "" {
+		t.Fatalf("accepted dependency with a pending rollout: ready=%v reason=%q", ready, reason)
+	}
+	if ready, reason := check(nil); !ready || reason != "" {
+		t.Fatalf("healthy dependency not admitted: ready=%v reason=%q", ready, reason)
+	}
+	op.DesiredSource.ComposeDependsOn = nil
+	if ready, reason := pendingOperationReadyForClaim(op, consumer, true, nil, nil, nil, time.Now()); !ready || reason != "" {
+		t.Fatalf("removed dependency continued blocking: ready=%v reason=%q", ready, reason)
 	}
 }
 

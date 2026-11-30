@@ -642,6 +642,120 @@ func TestBackupExecutionOwnerFencesAPIMutationsButAllowsIntent(t *testing.T) {
 	}
 }
 
+func TestBackupCleanupHoldsLegacyLockAndRejectsOldOwnerAfterTransfer(t *testing.T) {
+	state := newStoreTestDatabase(t, "")
+	ctx := t.Context()
+	for _, lock := range []string{BackupArtifactGCLock, BackupFailedRunObjectGCLock, BackupLonghornErrorGCLock} {
+		executed, err := state.WithAPIBackupCleanup(ctx, lock, func() error {
+			var canTransfer bool
+			check := state.db.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`, lock)
+			if err := check.Scan(&canTransfer); err != nil {
+				return err
+			}
+			if canTransfer {
+				return errors.New("maintenance admitted an ownership transfer during an external operation")
+			}
+			return nil
+		})
+		if err != nil || !executed {
+			t.Fatalf("legacy cleanup %q did not run under its lock: executed=%v err=%v", lock, executed, err)
+		}
+	}
+	if _, err := state.db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'worker')`, backupExecutionOwnerKey); err != nil {
+		t.Fatal(err)
+	}
+	for _, lock := range []string{BackupArtifactGCLock, BackupFailedRunObjectGCLock, BackupLonghornErrorGCLock} {
+		executed, err := state.WithAPIBackupCleanup(ctx, lock, func() error { return errors.New("old writer was called") })
+		if err != nil || executed {
+			t.Fatalf("retired cleanup %q passed the owner gate: executed=%v err=%v", lock, executed, err)
+		}
+	}
+}
+
+func TestBackupExecutionTransferRejectsWritesFromAnOldClaim(t *testing.T) {
+	state, backend, policy := newBackupClaimTestStore(t)
+	run, err := state.CreateBackupRun(model.BackupRun{
+		PolicyID: policy.ID, Target: policy.Target, BackendID: backend.ID,
+		Trigger: model.BackupRunTriggerManual, Status: model.BackupRunStatusPending,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	claimed, err := state.ClaimBackupRun(run.ID, "old-api", now, 2*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate an obsolete process surviving activation with a still-valid
+	// per-run token. The role fence is authoritative even in this case.
+	if _, err := state.db.ExecContext(t.Context(), `INSERT INTO fugue_meta(key,value) VALUES($1,'worker')`, backupExecutionOwnerKey); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := state.HeartbeatBackupRun(run.ID, claimed.LeaseOwner, now.Add(time.Second), 2*time.Minute); !errors.Is(err, ErrConflict) {
+		t.Fatalf("old API renewed its claim: %v", err)
+	}
+	if _, err := state.CreateBackupArtifactForRun(model.BackupArtifact{
+		RunID: run.ID, PolicyID: policy.ID, Target: policy.Target, BackendID: backend.ID,
+		Kind: model.BackupArtifactKindControlPlanePGDump, ObjectKey: "old.dump", Status: model.BackupArtifactStatusActive,
+	}, claimed.LeaseOwner); !errors.Is(err, ErrConflict) {
+		t.Fatalf("old API persisted an artifact: %v", err)
+	}
+	if _, err := state.FinishBackupRun(run.ID, claimed.LeaseOwner, BackupRunFinish{
+		Status: model.BackupRunStatusSucceeded, FinishedAt: now.Add(time.Second),
+	}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("old API finished its claim: %v", err)
+	}
+	if observed, err := state.GetBackupRun(run.ID, "", true); err != nil || observed.Status != model.BackupRunStatusRunning || !observed.UpdatedAt.Equal(claimed.UpdatedAt) {
+		t.Fatalf("a rejected write changed the run: status=%s updated_at=%v err=%v", observed.Status, observed.UpdatedAt, err)
+	}
+	if exists, err := state.BackupArtifactExistsForRun(run.ID); err != nil || exists {
+		t.Fatalf("a rejected write changed the artifacts: exists=%v err=%v", exists, err)
+	}
+}
+
+func TestBackupExecutionAttemptExcludesHandoffAndRecoveryThroughSideEffects(t *testing.T) {
+	state, backend, policy := newBackupClaimTestStore(t)
+	ctx := t.Context()
+	started := time.Now().UTC().Add(-5 * time.Minute)
+	run, err := state.CreateBackupRun(model.BackupRun{
+		PolicyID: policy.ID, Target: policy.Target, BackendID: backend.ID,
+		Trigger: model.BackupRunTriggerManual, Status: model.BackupRunStatusPending,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var claim model.BackupRun
+	executed, err := state.WithBackupExecutionAttempt(ctx, run.ID, func() {
+		var handoffAdmitted bool
+		if err := state.db.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`, backupExecutionOwnerKey).Scan(&handoffAdmitted); err != nil || handoffAdmitted {
+			t.Fatalf("handoff during pre-claim coordination: admitted=%v err=%v", handoffAdmitted, err)
+		}
+		claimed, err := state.ClaimBackupRun(run.ID, "attempt-one", started, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		claim = claimed
+		if sameRun, err := state.WithBackupExecutionAttempt(ctx, run.ID, func() { t.Fatal("second attempt ran concurrently") }); err != nil || sameRun {
+			t.Fatalf("second attempt was admitted: %v %v", sameRun, err)
+		}
+		if _, err := state.RecoverStaleBackupRun(claim, time.Now(), time.Minute); !errors.Is(err, ErrConflict) {
+			t.Fatalf("expired claim was recovered while the engine can still write: %v", err)
+		}
+	})
+	if err != nil || !executed {
+		t.Fatalf("expected admitted attempt: %v %v", executed, err)
+	}
+	if recovered, err := state.RecoverStaleBackupRun(claim, time.Now(), time.Minute); err != nil || recovered.Status != model.BackupRunStatusFailed {
+		t.Fatalf("expired claim must be recoverable after exit: %s %v", recovered.Status, err)
+	}
+	if _, err := state.db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'worker')`, backupExecutionOwnerKey); err != nil {
+		t.Fatal(err)
+	}
+	if stopped, err := state.WithBackupExecutionAttempt(ctx, run.ID, func() { t.Fatal("retired API reached coordination") }); err != nil || stopped {
+		t.Fatalf("retired API passed attempt admission: %v %v", stopped, err)
+	}
+}
+
 func TestRecoverStaleLonghornBackupRunRequeuesWithoutFinishing(t *testing.T) {
 	stateStore, backend, policy := newBackupClaimTestStore(t)
 	policy.Engine = model.BackupEngineLonghornSnapshot

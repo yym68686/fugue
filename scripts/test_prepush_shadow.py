@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -270,23 +271,41 @@ class SelectionTest(unittest.TestCase):
                   "./internal/imagetracking", "./internal/localpvsafety/inventory",
                   "./internal/observationstorage/internal/edgequality", "./internal/oomrightsizing",
                   "./internal/releaseretirement", "./internal/resourcesizing",
-                  "./internal/store/internal/apprelease", "./internal/store/internal/appsshidentity",
+                  "./internal/store/internal/appmailpg", "./internal/store/internal/apprelease",
+                  "./internal/store/internal/appsshidentity",
                   "./internal/store/internal/edgenetwork",
                   "./internal/store/internal/imagecache", "./internal/store/internal/machines",
+                  "./internal/store/internal/managedsshpg",
                   "./internal/store/internal/qualityevidence"]
         audits = [pkg(label.removeprefix("./")) for label in labels]
-        options = {"application_source_tests": shadow.APPLICATION_SOURCE_TEST_CONSUMERS}
+        guards = shadow.APPLICATION_SOURCE_TEST_CONSUMERS
+        options = {"application_source_tests": guards}
         for path in ("internal/unrelated", "cmd/unrelated"):
             with self.subTest(path=path):
                 owner = pkg(path)
                 plan = shadow.select([path + "/impl.go"], [owner, *audits], ROOT, **options)
                 self.assertEqual(plan["goTests"], [
                     ["go", "test", "./" + path],
-                    ["go", "test", "-count=1", *labels],
+                    ["go", "test", "-count=1", "-run", plan["goTests"][-1][4], *labels],
                 ])
+                for guard in guards.values():
+                    self.assertRegex(guard, plan["goTests"][-1][4])
+                self.assertNotRegex("TestUnrelated", plan["goTests"][-1][4])
                 self.assertEqual(plan["goBuilds"], [["go", "build", "-o", os.devnull, "./" + path]])
                 self.assertEqual(shadow.select([path + "/impl.go"], [owner, audits[0]], ROOT, **options)["scope"], "full")
                 self.assertEqual(shadow.select([path + "/impl_test.go"], [owner], ROOT, **options)["scope"], "test-only")
+
+        audits[1]["XTestImports"] = [audits[0]["ImportPath"]]
+        plan = shadow.select(["internal/backupusage/impl.go"], audits, ROOT, **options)
+        self.assertEqual(plan["goTests"][0], ["go", "test", "-count=1", *labels[:2]])
+        self.assertEqual(plan["goTests"][-1][5:], labels[2:])
+
+    def test_declared_source_guards_exist_in_their_packages(self):
+        for label, guard in shadow.APPLICATION_SOURCE_TEST_CONSUMERS.items():
+            with self.subTest(package=label, guard=guard):
+                tests = (prepush.ROOT / label).glob("*_test.go")
+                declaration = re.compile(rf"^func {re.escape(guard)}\(\w+ \*testing\.T\)", re.MULTILINE)
+                self.assertTrue(any(declaration.search(file.read_text()) for file in tests))
 
     def test_report_installs_the_domain_source_edges(self):
         with (
@@ -298,10 +317,12 @@ class SelectionTest(unittest.TestCase):
                 pkg("internal/buildadmission"), pkg("internal/imagetracking"),
                 pkg("internal/localpvsafety/inventory"), pkg("internal/oomrightsizing"),
                 pkg("internal/releaseretirement"), pkg("internal/resourcesizing"),
-                pkg("internal/store/internal/apprelease"), pkg("internal/store/internal/appsshidentity"),
+                pkg("internal/store/internal/appmailpg"), pkg("internal/store/internal/apprelease"),
+                pkg("internal/store/internal/appsshidentity"),
                 pkg("internal/store/internal/edgenetwork"),
                 pkg("internal/observationstorage/internal/edgequality"), pkg("internal/store/internal/imagecache"),
-                pkg("internal/store/internal/machines"), pkg("internal/store/internal/qualityevidence"),
+                pkg("internal/store/internal/machines"), pkg("internal/store/internal/managedsshpg"),
+                pkg("internal/store/internal/qualityevidence"),
                 *repository_consumers(),
             ]),
             patch.object(prepush, "ROOT", ROOT),
@@ -309,9 +330,10 @@ class SelectionTest(unittest.TestCase):
         ):
             plan = shadow.report("HEAD")
         self.assertEqual(plan["scope"], "dependency-closure")
-        self.assertIn("-count=1", plan["goTests"][-1])
-        for audit in shadow.APPLICATION_SOURCE_TEST_CONSUMERS:
+        self.assertEqual(plan["goTests"][-1][:4], ["go", "test", "-count=1", "-run"])
+        for audit, guard in shadow.APPLICATION_SOURCE_TEST_CONSUMERS.items():
             self.assertIn(audit, plan["goTests"][-1])
+            self.assertRegex(guard, plan["goTests"][-1][4])
             self.assertNotIn(audit, plan["goBuilds"][0])
 
     def test_tool_dependency_reaches_the_command_contract_without_an_import(self):
@@ -325,6 +347,15 @@ class SelectionTest(unittest.TestCase):
         ])
         self.assertEqual(plan["goBuilds"], [["go", "build", "./cmd/fugue-openapi-gen", "./render"]])
         self.assertEqual(shadow.select(["render/impl.go"], [dep, tool], ROOT)["scope"], "full")
+
+    def test_inventory_worker_change_runs_the_independent_build_contract_uncached(self):
+        tool = pkg("cmd/fugue-backup-inventory-worker", Imports=["demo/internal/backupinventory"])
+        contract = pkg("internal/backupinventory")
+        plan = shadow.select(["cmd/fugue-backup-inventory-worker/impl.go"], [tool, contract], ROOT)
+        self.assertEqual(plan["goTests"], [
+            ["go", "test", "./cmd/fugue-backup-inventory-worker"],
+            ["go", "test", "-count=1", "./internal/backupinventory"],
+        ])
 
     def test_go_test_binary_contract_includes_fixture_test_sources_and_test_imports(self):
         probe = pkg("probe")

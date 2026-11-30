@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"fugue/internal/backupworker"
 	"fugue/internal/model"
 )
 
@@ -39,7 +40,7 @@ func TestLonghornSourceSurvivesEveryCreateWindow(t *testing.T) {
 					posts++
 					var body map[string]any
 					_ = json.NewDecoder(r.Body).Decode(&body)
-					if longhornObjectName(body) != longhornRunObjectName("run") {
+					if backupworker.LonghornObjectName(body) != backupworker.LonghornRunObjectName("run") {
 						t.Error("create must use deterministic run identity")
 					}
 					created = true
@@ -76,13 +77,13 @@ func TestLonghornSourceSurvivesEveryCreateWindow(t *testing.T) {
 			}))
 			defer server.Close()
 			client := &kubeLogsClient{baseURL: server.URL, client: server.Client()}
-			point, remote, err := ensureLonghornBackupSource(context.Background(), client, "storage", "run", "volume")
+			point, remote, err := backupworker.EnsureLonghornBackupSource(context.Background(), backupLonghornClient{client}, "storage", "run", "volume")
 			bad := mode == "duplicate" || mode == "wrong-volume" || mode == "pending-wrong-volume" || mode == "deleting" || mode == "truncated" || mode == "lost-create-response"
 			if (err != nil) != bad {
 				t.Fatalf("unexpected result: %s %s %v", point, remote, err)
 			}
 			if mode == "lost-create-response" {
-				point, _, err = ensureLonghornBackupSource(context.Background(), client, "storage", "run", "volume")
+				point, _, err = backupworker.EnsureLonghornBackupSource(context.Background(), backupLonghornClient{client}, "storage", "run", "volume")
 				if err != nil || point != "point" || posts != 1 {
 					t.Fatalf("restart duplicated accepted create: point=%s posts=%d err=%v", point, posts, err)
 				}

@@ -66,7 +66,7 @@ func TestSuggestComposeServiceEnvRewritesCurrentTopologyHosts(t *testing.T) {
 		},
 	}
 
-	workerSuggestion, err := suggestComposeServiceEnvForTopology(topology, "worker", appHosts, nil, managedPostgresByOwner)
+	workerSuggestion, err := suggestComposeServiceEnvForTopology(topology, "worker", appHosts, nil, managedPostgresByOwner, nil)
 	if err != nil {
 		t.Fatalf("suggest worker env: %v", err)
 	}
@@ -80,7 +80,7 @@ func TestSuggestComposeServiceEnvRewritesCurrentTopologyHosts(t *testing.T) {
 		t.Fatalf("expected logical compose service selector to be preserved, got %q", got)
 	}
 
-	apiSuggestion, err := suggestComposeServiceEnvForTopology(topology, "api", appHosts, nil, managedPostgresByOwner)
+	apiSuggestion, err := suggestComposeServiceEnvForTopology(topology, "api", appHosts, nil, managedPostgresByOwner, nil)
 	if err != nil {
 		t.Fatalf("suggest api env: %v", err)
 	}

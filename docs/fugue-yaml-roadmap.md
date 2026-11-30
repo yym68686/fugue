@@ -57,7 +57,12 @@ Fugue 现在的 `fugue.yaml` 更像“导入拓扑 manifest”，还不是完整
 - `env_file`
 - `generated_env`
 - `persistent_storage`
-- `depends_on`
+- `depends_on`：必选依赖按拓扑顺序部署。`service_healthy` 检查被依赖服务的就绪状态，有集群 Service 时也会在依赖方 Pod 每次启动时检查其就绪端点。托管 PostgreSQL 使用平台的就绪状态。`required: false` 仅提示，不阻塞部署。`service_completed_successfully` 需要一次性 Job，当前不支持作为必选依赖。
+- `healthcheck`：应用工作负载的 `CMD` 和 `CMD-SHELL` 会生成 Kubernetes readiness 探针。支持间隔、超时、重试和禁用。Docker 的 `start_period`、`start_interval` 及镜像内置检查不会移植到 Kubernetes。有 `service_healthy` 的非托管依赖需在拓扑中声明有效的检查。
+
+GitHub 跟踪的现有 App 在同一个项目、仓库和分支中，可以从仓库 Compose 文件识别出发布拓扑。已有 Compose 服务标识优先；否则用构建方式、Dockerfile 和构建上下文（或 source directory）作唯一匹配，不根据 App 名称或环境变量猜测。涉及多个应用的依赖组只有在成员全部能唯一匹配时才接入。App 的 `status.source_sync.topology` 给出目标提交、服务名、依赖的 App ID 或待确认原因。
+
+安全接入时，现有 App ID、端口、环境变量、域名、路由、数据库及存储保持原样。已停用的 App 不参与本次匹配。新识别的服务通过现有 App 的稳定集群地址检查就绪，既有的 Compose 网络别名保持原所有者。Compose 不会自动创建缺失资源。各 App 的构建照常并行；依赖方激活必须等到绑定的上游 App 部署了同一 Git 提交，且 `service_healthy` 所需的就绪证据已具备。等待发生在发布队列里，不占用工作负载发布容量。失配或等待超过 90 分钟会结束该次发布，并保留原来的服务版本。
 - `bindings`
 - `owner_service`
 - `type`
@@ -77,7 +82,6 @@ Fugue 现在的 `fugue.yaml` 更像“导入拓扑 manifest”，还不是完整
 
 - `command`
 - `entrypoint`
-- `healthcheck`
 - `profiles`
 - `labels`
 - `deploy`

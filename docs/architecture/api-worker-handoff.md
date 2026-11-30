@@ -95,15 +95,22 @@ worker's next process reads the cursor and retry time from PostgreSQL.
 
 Backup submission still creates the same run and serves it through the same
 HTTP routes. The executor owns the Kubernetes coordination lease, when
-required, and the durable run claim and heartbeat. API claim admission takes
-a shared transaction lock on `backup-execution/owner/v1`. An absent owner
-means the API remains in charge. The future transfer must take the exclusive
-lock, confirm no API attempts or coordination holders remain, and prevent
-older releases from claiming new runs. The API's wait option can follow the
-same persisted run through the pending and running states after transfer.
-This compatibility release leaves the scheduler and recovery writers in the
-API. Their separate callbacks and cleanup mutations also need to move before
-the worker can become the sole executor.
+required, and the durable run claim and heartbeat. Each run attempt takes a
+shared session lock on `backup-execution/owner/v1` before it can touch the
+Kubernetes Lease and holds it through release. A separate per-run lock blocks
+stale-run recovery while the attempt can still perform effects, and each
+claim gets a distinct token for heartbeat, artifact registration and finish.
+Those transactions also check the persistent owner. An absent owner means
+the API is the writer. The API's wait option follows an accepted ordinary run
+through queueing and execution, and can follow a coordinated run through the
+same states once the worker has taken ownership.
+
+The handoff must take the owner lock exclusively, drain the legacy cleanup
+locks, and verify that no running claims or Kubernetes backup Lease holders
+remain. The live and rollback API images must both implement these checks
+before activation. There is a separate compatibility rollout for this
+boundary. The scheduler and cleanup remain owned by the API until the
+worker's engines, access and recovery are verified.
 
 ### Hosted DNS flattened answers
 

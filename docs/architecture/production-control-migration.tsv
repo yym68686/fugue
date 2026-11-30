@@ -152,8 +152,10 @@ production-file	deploy/environments/production/workload-memory/policy.json	migra
 release-file	deploy/releases/api/app-mail-rollout-observation.json	migrate	bind the verified Controller version to the API mail handoff decision in the native journal
 release-file	deploy/releases/api/deployment.json	migrate	native release catalog or runtime topology, resolved by stable identity
 release-file	deploy/releases/api/intent.json	migrate	import live authority and predecessor; archive the Git intent history
+release-file	deploy/releases/backup-inventory-worker/api-rollout-observation.json	migrate	bind API cutover and backup inventory continuity to the exact native release
 release-file	deploy/releases/backup-inventory-worker/database.json	migrate	Fugue-owned PostgreSQL capability and scoped credential enrollment
 release-file	deploy/releases/backup-inventory-worker/intent.json	migrate	import the live standby release and its predecessor into the native catalog
+release-file	deploy/releases/backup-inventory-worker/recovery-observation.json	migrate	bind worker recovery, durable progress and rollback continuity to the exact native release
 release-file	deploy/releases/backup-inventory-worker/resources.json	migrate	native release catalog and standby Worker identity
 release-file	deploy/releases/backup-inventory-worker/writer-handoff.json	migrate	native journal baseline for the verified backup inventory Worker and its database ownership
 release-file	deploy/releases/components.json	migrate	native release catalog or runtime topology, resolved by stable identity
@@ -335,6 +337,7 @@ script	scripts/storage_audit_activation_transaction.py	migrate	port activation t
 script	scripts/verify_app_mail_api_rollout.py	migrate	verify Controller ownership and preserve the API mail handoff and rollback evidence in Guardian
 script	scripts/verify_app_mail_controller_rollout.py	migrate	verify Controller ownership, live recovery and retained rollback continuity in Guardian
 script	scripts/verify_app_mail_provider_runtime.py	migrate	move provider runtime readback into the native handoff observer
+script	scripts/verify_app_mail_runtime_rollout.py	migrate	verify the live mail writer and rollback evidence through the native handoff observer
 script	scripts/verify_app_mail_standby.py	migrate	move standby readback into the native handoff observer
 script	scripts/verify_database_import_standby.py	migrate	move worker standby readback into the native release observer
 script	scripts/verify_database_import_api_rollout.py	migrate	verify the fenced worker and retained rollback while observing live API rollout with native Guardian
@@ -353,7 +356,10 @@ script	scripts/verify_tls_issuer_api_rollout.py	migrate	verify issuer continuity
 script	scripts/verify_tls_issuer_worker_rollout.py	migrate	verify live issuer ownership, exact replacement and retained rollback through the native release observer
 script	scripts/verify_hosted_dns_api_rollout.py	migrate	port live rollout observation to Guardian read-only shadow mode
 script	scripts/apply_backup_inventory_handoff.py	migrate	move backup inventory ownership transfer into the native journal and provider fence
+script	scripts/verify_backup_inventory_active_rollout.py	migrate	verify workload ownership and durable inventory progress during a Guardian rollout
+script	scripts/verify_backup_inventory_api_rollout.py	migrate	verify API handoff and inventory continuity in the native release observer
 script	scripts/verify_backup_inventory_worker.py	migrate	verify current and retained backup inventory Worker releases outside Actions
+script	scripts/verify_backup_inventory_worker_recovery.py	migrate	verify worker recovery, retained rollback and inventory progress in the native release observer
 
 workflow-job	.github/workflows/ci.yml#deploy_hosted_dns_worker	migrate	Guardian-owned build artifact verification and release
 workflow-job	.github/workflows/ci.yml#deploy_observation_worker	migrate	Guardian-owned build artifact verification and release

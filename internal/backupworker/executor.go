@@ -21,6 +21,7 @@ const (
 )
 
 type ExecutionStore interface {
+	WithBackupExecutionAttempt(context.Context, string, func()) (bool, error)
 	GetBackupRun(id, tenantID string, platformAdmin bool) (model.BackupRun, error)
 	ClaimBackupRun(id, leaseOwner string, now time.Time, leaseTTL time.Duration) (model.BackupRun, error)
 	HeartbeatBackupRun(id, leaseOwner string, now time.Time, leaseTTL time.Duration) (model.BackupRun, error)
@@ -38,7 +39,6 @@ type Executor struct {
 	Log                              *log.Logger
 	Timeout, CoordinationRenewPeriod time.Duration
 	LeaseOwner                       string
-	OwnsExecution                    func(context.Context) (bool, error)
 	NewCoordinationLease             func(string) (CoordinationLease, error)
 	Check                            func(model.BackupRun) error
 	Backup                           func(context.Context, model.BackupRun) ([]model.BackupArtifact, error)
@@ -49,6 +49,15 @@ func (e Executor) Run(parent context.Context, runID string) {
 	if parent == nil {
 		parent = context.Background()
 	}
+	_, err := e.Store.WithBackupExecutionAttempt(parent, runID, func() {
+		e.runAttempt(parent, runID)
+	})
+	if err != nil && parent.Err() == nil && e.Log != nil {
+		e.Log.Printf("backup run %s remains pending: admit execution attempt: %v", runID, err)
+	}
+}
+
+func (e Executor) runAttempt(parent context.Context, runID string) {
 	runTimeout := e.Timeout
 	ctx, cancel := context.WithTimeout(parent, runTimeout)
 	defer cancel()
@@ -69,15 +78,6 @@ func (e Executor) Run(parent context.Context, runID string) {
 		stopCoordinationHeartbeat func()
 	)
 	if model.BackupRunNeedsCoordinationLease(candidate) {
-		ownerCheck, stop := context.WithTimeout(ctx, 2*time.Second)
-		owns, err := e.OwnsExecution(ownerCheck)
-		stop()
-		if err != nil || !owns {
-			if err != nil && e.Log != nil {
-				e.Log.Printf("read backup execution owner for run %s: %v", runID, err)
-			}
-			return
-		}
 		var leaseErr error
 		coordinationLease, leaseErr = e.NewCoordinationLease(runID)
 		if leaseErr != nil {
@@ -122,7 +122,7 @@ func (e Executor) Run(parent context.Context, runID string) {
 	}
 
 	now := time.Now().UTC()
-	leaseOwner := e.LeaseOwner
+	leaseOwner := model.NewID(e.LeaseOwner)
 	run, err := e.Store.ClaimBackupRun(runID, leaseOwner, now, LeaseTTL)
 	if err != nil {
 		if errors.Is(err, store.ErrConflict) {

@@ -232,6 +232,8 @@ func (s *WorkerStore) UpdatePages(ctx context.Context, key [sha256.Size]byte, up
 	if err := tx.Commit(); err != nil {
 		return true, err
 	}
-	s.lastCommit.Store(time.Now().Unix())
+	if next.Listed {
+		s.lastCommit.Store(time.Now().Unix())
+	}
 	return true, nil
 }

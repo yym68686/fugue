@@ -23,12 +23,19 @@ and, independently, the last 64 failures. Successful polling cannot evict rare
 failures. Process restart clears this in-memory evidence; ordinary operation
 steps and controller logs retain the corresponding safe error summary.
 
-Inspect `stage`, `cause`, HTTP status, `context`, elapsed time, `has_deadline`,
+Inspect `transport`, `stage`, `cause`, HTTP status, `context`, elapsed time, `has_deadline`,
 initial request budget and remaining budget. An expired context differs from a
 connection refusal, reset, DNS failure, transport timeout or invalid receipt.
 `active_connections=-1` means no validated observation, not zero connections.
 When `has_deadline=false`, budget and remaining time are -1. A deadline that was
 already expired can legitimately have a negative initial budget.
+
+When Kubernetes reports that its Pod proxy could not reach the target, the
+controller can read the agent at the private address captured from the verified Pod. This
+request carries no Kubernetes credentials and cannot follow redirects.
+Host-network Pods are ineligible for the fallback. Both transports require
+the same nonce-bound receipt, and the controller rechecks workload identity
+and traffic before retirement. A failed fallback leaves retirement pending.
 
 Canonical handoff wait messages also distinguish endpoint convergence from the
 last observed connection count. That count is historical, not a fresh proof.

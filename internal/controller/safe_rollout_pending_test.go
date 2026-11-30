@@ -99,12 +99,15 @@ func TestSafeRolloutChildDeadlineRemainsPendingAndResumesSameRelease(t *testing.
 		t.Fatal("reclaim", err)
 	}
 	restarted := newSafeRolloutIntegrationService(st, upstream.URL, safeRolloutDrainMetrics{})
+	restarted.releaseGateMetricsQuerier = releaseMetricsByIDQuerier{metrics: map[string]map[string]any{
+		state.Candidate.ID: {"request_count": 100, "error_5xx_rate": 0.5, "p95_ttfb_ms": 120000, "p99_duration_ms": 120000},
+	}}
 	resumed, err := restarted.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
 	if err != nil || resumed == nil || !resumed.AlreadyPromoted || resumed.Candidate.ID != state.Candidate.ID {
 		t.Fatal("retry did not preserve identity and phase", resumed, err)
 	}
 	if err = restarted.completeSafeZeroDowntimeRollout(context.Background(), op, resumed); err != nil || !resumed.ServingVerified || !resumed.StableAlignmentAllowed {
-		t.Fatal("positive proof did not recover", err)
+		t.Fatal("confirmed serving revision could not resume handoff during slow or failing business traffic", err)
 	}
 	releases, _ := st.ListAppReleases(model.AppReleaseFilter{AppID: candidate.ID, PlatformAdmin: true, IncludeRetired: true})
 	if len(releases) != 2 {

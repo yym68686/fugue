@@ -6596,6 +6596,22 @@ paths:
                 $ref: "#/components/schemas/BillingResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
+  /v1/billing/paused-workloads/{id}/resume:
+    post:
+      operationId: resumeBillingWorkload
+      summary: Release a verified billing pause after the workspace balance becomes positive
+      tags: [Billing]
+      x-fugue-handler: handleResumeBillingWorkload
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdPathParam"
+        - $ref: "#/components/parameters/TenantIdQueryParam"
+      responses:
+        '204':
+          description: Pause released. Normal reconciliation restores the saved workload configuration.
+        default:
+          $ref: "#/components/responses/ErrorResponse"
   /v1/billing/balance:
     patch:
       operationId: setBillingBalance
@@ -20101,6 +20117,24 @@ components:
         created_at:
           type: string
           format: date-time
+    BillingWorkloadPause:
+      type: object
+      additionalProperties: false
+      required: [id, kind, name, phase, paused_at]
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum: [app, postgres]
+        name:
+          type: string
+        phase:
+          type: string
+          enum: [pausing, paused]
+        paused_at:
+          type: string
+          format: date-time
     TenantBillingSummary:
       type: object
       additionalProperties: false
@@ -20142,6 +20176,11 @@ components:
           type: boolean
         balance_restricted:
           type: boolean
+        paused_workloads:
+          type: array
+          description: Current billing pauses. A positive balance permits manual recovery after shutdown is observed.
+          items:
+            $ref: "#/components/schemas/BillingWorkloadPause"
         managed_cap:
           $ref: "#/components/schemas/BillingResourceSpec"
         managed_committed:
@@ -25262,6 +25301,21 @@ components:
           format: date-time
         needs_user_action:
           type: boolean
+        topology:
+          type: object
+          additionalProperties: false
+          description: Read-only plan for matching existing applications to the repository topology. A plan never creates applications, databases, domains, or routes.
+          required: [commit_sha, phase]
+          properties:
+            commit_sha: {type: string}
+            phase:
+              type: string
+              enum: [ready, needs_confirmation, retrying, no_descriptor]
+            service: {type: string}
+            dependency_apps:
+              type: object
+              additionalProperties: {type: string}
+            message: {type: string}
     AppStatus:
       type: object
       additionalProperties: false
@@ -25692,6 +25746,45 @@ components:
                 type: integer
                 minimum: 1
                 maximum: 65535
+        compose_runtime:
+          type: object
+          readOnly: true
+          additionalProperties: false
+          description: Runtime checks derived from the imported Compose or Fugue topology.
+          properties:
+            healthy_services:
+              type: array
+              items: {type: string}
+            github_dependency_apps:
+              type: object
+              description: Maps required service names to stable App IDs. GitHub automatic deploys require these apps to serve the same Git commit before activation.
+              additionalProperties: {type: string}
+            github_topology_managed:
+              type: boolean
+              description: Existing-app topology was resolved against this release's Git commit.
+            github_canonical_service_only:
+              type: boolean
+              description: This existing application was matched without changing its live Kubernetes service names.
+            readiness:
+              type: object
+              additionalProperties: false
+              required: [command, period_seconds, timeout_seconds, failure_threshold]
+              properties:
+                command:
+                  type: array
+                  items: {type: string}
+                period_seconds: {type: integer, format: int32, minimum: 1}
+                timeout_seconds: {type: integer, format: int32, minimum: 1}
+                failure_threshold: {type: integer, format: int32, minimum: 1}
+            startup_endpoints:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [host, port]
+                properties:
+                  host: {type: string}
+                  port: {type: integer, minimum: 1, maximum: 65535}
         workload_class:
           $ref: "#/components/schemas/WorkloadClass"
         ports:

@@ -55,6 +55,7 @@ type Store struct {
 	compilerInputArchiveObjects          inputarchive.Objects
 	compilerInputArchiveReadLeaseEnabled bool
 	backupCredentialEnvelope             *backupcredential.Envelope
+	backupExecutionLocks                 *sql.DB
 
 	platformArtifactTrust artifacttrust.State
 	sshIdentity           appsshidentity.Repository
@@ -99,10 +100,14 @@ func (*Store) BackendKind() string {
 func (s *Store) Close() error {
 	s.dbInitMu.Lock()
 	defer s.dbInitMu.Unlock()
-	if s.db == nil {
-		return nil
+	var lockErr error
+	if s.backupExecutionLocks != nil {
+		lockErr = s.backupExecutionLocks.Close()
 	}
-	return s.db.Close()
+	if s.db == nil {
+		return lockErr
+	}
+	return errors.Join(s.db.Close(), lockErr)
 }
 
 func (s *Store) Init() error {
@@ -1379,6 +1384,7 @@ func cloneAppSpec(in *model.AppSpec) *model.AppSpec {
 		out.Ports = append([]int(nil), in.Ports...)
 	}
 	out.StartupTCPDependencies = append([]model.AppStartupTCPDependency(nil), in.StartupTCPDependencies...)
+	out.ComposeRuntime = in.ComposeRuntime.DeepCopy()
 	out.Env = cloneMap(in.Env)
 	out.GeneratedEnv = cloneAppGeneratedEnv(in.GeneratedEnv)
 	if len(in.Files) > 0 {

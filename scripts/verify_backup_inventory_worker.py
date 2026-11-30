@@ -1,4 +1,4 @@
-"""Observe the exact backup inventory standby and its read-only backend probes."""
+"""Observe the exact backup inventory worker and its backend progress."""
 
 import argparse
 import json
@@ -54,19 +54,41 @@ def verify_template(template, component):
             raise ProvisionError("backup inventory Pod is not running the admitted image")
 
 
-def standby_metrics(text, backends, now):
-    names = ("store_available", "owns_execution", "last_commit_timestamp_seconds", "standby_backends",
-             "last_standby_timestamp_seconds")
+def metric_samples(text, names):
     samples = []
     for name in names:
         values = re.findall(rf"(?m)^fugue_backup_inventory_{name} ([0-9]+)$", text)
         if len(values) != 1:
-            raise ProvisionError("backup inventory worker did not publish a complete standby sample")
+            raise ProvisionError("backup inventory worker did not publish a complete sample")
         samples.append(int(values[0]))
-    available, owns, written, verified, observed = samples
+    return samples
+
+
+def standby_metrics(text, backends, now):
+    available, owns, written, verified, observed = metric_samples(text, (
+        "store_available", "owns_execution", "last_commit_timestamp_seconds", "standby_backends",
+        "last_standby_timestamp_seconds"))
     if available != 1 or owns != 0 or written or verified != backends or not 0 <= now - observed <= 90:
         raise ProvisionError("backup inventory worker did not confirm recent read-only standby")
     return observed
+
+
+def active_metrics(text, after, now):
+    available, owns, written = metric_samples(text, (
+        "store_available", "owns_execution", "last_commit_timestamp_seconds"))
+    if available != 1 or owns != 1 or not after <= written <= now:
+        raise ProvisionError("backup inventory worker did not confirm an active checkpoint commit")
+    return written
+
+
+def pod_proxy(provision, workload):
+    pod = workload[2][0][0]
+    if not matches(pod, NAME):
+        raise ProvisionError("invalid backup inventory Pod identity")
+    path = f"/api/v1/namespaces/{provision.config['namespace']}/pods/{pod}:9090/proxy"
+    if provision.kube("get", "--raw", path + "/readyz") != "ok":
+        raise ProvisionError("backup inventory Pod is not ready")
+    return path
 
 
 def require_api_owner(provision, primary):
@@ -90,12 +112,7 @@ def verify_standby(provision, component):
     if credentials["outstanding"]:
         raise ProvisionError("backup inventory still needs migrated credentials")
     workload = verify_workload(provision, component, verify_template=verify_template)
-    pod = workload[2][0][0]
-    if not matches(pod, NAME):
-        raise ProvisionError("invalid backup inventory Pod identity")
-    path = f"/api/v1/namespaces/{provision.config['namespace']}/pods/{pod}:9090/proxy"
-    if provision.kube("get", "--raw", path + "/readyz") != "ok":
-        raise ProvisionError("backup inventory standby is not ready")
+    path = pod_proxy(provision, workload)
     deadline = time.monotonic() + 90
     while True:
         try:
@@ -118,11 +135,18 @@ def verify_standby(provision, component):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("database", type=Path)
-    parser.add_argument("receipt", type=Path)
-    parser.add_argument("source")
+    parser.add_argument("receipt", type=Path, nargs="?")
+    parser.add_argument("source", nargs="?")
+    parser.add_argument("--require-api-owner", action="store_true")
     args = parser.parse_args()
+    if (args.require_api_owner and (args.receipt or args.source)) or (
+            not args.require_api_owner and not (args.receipt and args.source)):
+        parser.error("use either --require-api-owner or the artifact receipt and source")
     try:
         provision = InventoryProvision(json.loads(args.database.read_text()))
+        if args.require_api_owner:
+            require_api_owner(provision, provision.find_primary())
+            return
         expected = component_from_receipt(json.loads(args.receipt.read_text()), args.source)
         print(json.dumps(verify_standby(provision, expected), sort_keys=True))
     except ProvisionError as err:

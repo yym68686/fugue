@@ -694,9 +694,12 @@ func TestPGBackupRunHeartbeatAndFinishAreLeaseFenced(t *testing.T) {
 		CreatedAt:       now.Add(-time.Minute),
 		UpdatedAt:       heartbeatAt,
 	})
+	mock.ExpectBegin()
+	expectAPIBackupExecutionOwner(mock)
 	mock.ExpectQuery(`(?s)UPDATE fugue_backup_runs.*SET locked_until = \$3, heartbeat_at = \$4, updated_at = \$4.*WHERE id = \$1 AND status = 'running' AND lease_owner = \$2 AND locked_until IS NOT NULL AND locked_until >= \$4.*RETURNING`).
 		WithArgs(run.ID, "worker-owner", lockedUntil, heartbeatAt).
 		WillReturnRows(backupScheduleRunRows(run))
+	mock.ExpectCommit()
 
 	heartbeat, err := s.HeartbeatBackupRun(run.ID, "worker-owner", heartbeatAt, leaseTTL)
 	if err != nil {
@@ -710,6 +713,7 @@ func TestPGBackupRunHeartbeatAndFinishAreLeaseFenced(t *testing.T) {
 	finish := BackupRunFinish{Status: model.BackupRunStatusSucceeded, BytesWritten: 42, ArtifactCount: 1, FinishedAt: finishedAt}
 	finishPattern := `(?s)UPDATE fugue_backup_runs.*SET status = \$3, locked_until = NULL.*WHERE id = \$1 AND status = 'running' AND lease_owner = \$2 AND locked_until IS NOT NULL AND locked_until >= \$4.*RETURNING`
 	mock.ExpectBegin()
+	expectAPIBackupExecutionOwner(mock)
 	mock.ExpectQuery(finishPattern).
 		WithArgs(run.ID, "worker-stale", finish.Status, finishedAt, finish.BytesWritten, finish.ArtifactCount, "", "").
 		WillReturnRows(sqlmock.NewRows(backupScheduleRunColumns()))
@@ -727,6 +731,7 @@ func TestPGBackupRunHeartbeatAndFinishAreLeaseFenced(t *testing.T) {
 	finishedRun.FinishedAt = &finishedAt
 	finishedRun.UpdatedAt = finishedAt
 	mock.ExpectBegin()
+	expectAPIBackupExecutionOwner(mock)
 	mock.ExpectQuery(finishPattern).
 		WithArgs(run.ID, "worker-owner", finish.Status, finishedAt, finish.BytesWritten, finish.ArtifactCount, "", "").
 		WillReturnRows(backupScheduleRunRows(finishedRun))
@@ -777,6 +782,7 @@ func TestPGRecoverStaleBackupRunUsesObservedLeaseCAS(t *testing.T) {
 		recovered.FinishedAt = &recoveredAt
 		mock.ExpectBegin()
 		expectAPIBackupExecutionOwner(mock)
+		expectBackupRecoveryAttemptLock(mock, observed.ID)
 		mock.ExpectQuery(recoveryPattern).
 			WithArgs(observed.ID, observed.Status, observed.LeaseOwner, observed.UpdatedAt, staleLock, staleHeartbeat, nil, recoveredAt, backupRunLostErrorCode, backupRunLostErrorMessage).
 			WillReturnRows(backupScheduleRunRows(recovered))
@@ -810,6 +816,7 @@ func TestPGRecoverStaleBackupRunUsesObservedLeaseCAS(t *testing.T) {
 		})
 		mock.ExpectBegin()
 		expectAPIBackupExecutionOwner(mock)
+		expectBackupRecoveryAttemptLock(mock, observed.ID)
 		mock.ExpectQuery(recoveryPattern).
 			WithArgs(observed.ID, observed.Status, observed.LeaseOwner, observed.UpdatedAt, staleLock, staleHeartbeat, nil, recoveredAt, backupRunLostErrorCode, backupRunLostErrorMessage).
 			WillReturnRows(sqlmock.NewRows(backupScheduleRunColumns()))
@@ -834,6 +841,7 @@ func TestPGRecoverStaleBackupRunUsesObservedLeaseCAS(t *testing.T) {
 		})
 		mock.ExpectBegin()
 		expectAPIBackupExecutionOwner(mock)
+		expectBackupRecoveryAttemptLock(mock, observed.ID)
 		mock.ExpectQuery(recoveryPattern).
 			WithArgs(observed.ID, observed.Status, "", observed.UpdatedAt, nil, nil, nil, recoveredAt, backupRunLostErrorCode, backupRunLostErrorMessage).
 			WillReturnRows(sqlmock.NewRows(backupScheduleRunColumns()))
@@ -866,6 +874,7 @@ func TestPGCreateBackupArtifactForRunFencesLeaseInTransaction(t *testing.T) {
 	t.Run("owner inserts and updates run under one lease lock", func(t *testing.T) {
 		s, mock := newBackupSchedulePGTestStore(t)
 		mock.ExpectBegin()
+		expectAPIBackupExecutionOwner(mock)
 		mock.ExpectQuery(`(?s)SELECT policy_id.*FROM fugue_backup_runs.*WHERE id = \$1 AND status = 'running' AND lease_owner = \$2 AND locked_until IS NOT NULL AND locked_until >= \$3.*FOR UPDATE`).
 			WithArgs(artifact.RunID, "worker-owner", sqlmock.AnyArg()).
 			WillReturnRows(sqlmock.NewRows([]string{"policy_id"}).AddRow(artifact.PolicyID))
@@ -889,6 +898,7 @@ func TestPGCreateBackupArtifactForRunFencesLeaseInTransaction(t *testing.T) {
 	t.Run("expired or lost owner cannot insert", func(t *testing.T) {
 		s, mock := newBackupSchedulePGTestStore(t)
 		mock.ExpectBegin()
+		expectAPIBackupExecutionOwner(mock)
 		mock.ExpectQuery(`(?s)SELECT policy_id.*FROM fugue_backup_runs.*WHERE id = \$1 AND status = 'running' AND lease_owner = \$2 AND locked_until IS NOT NULL AND locked_until >= \$3.*FOR UPDATE`).
 			WithArgs(artifact.RunID, "worker-stale", sqlmock.AnyArg()).
 			WillReturnRows(sqlmock.NewRows([]string{"policy_id"}))
@@ -924,6 +934,7 @@ func TestPGFinishBackupRunAdvancesPolicyAfterFencedSuccess(t *testing.T) {
 	})
 	finish := BackupRunFinish{Status: model.BackupRunStatusSucceeded, BytesWritten: 42, ArtifactCount: 1, FinishedAt: finishedAt}
 	mock.ExpectBegin()
+	expectAPIBackupExecutionOwner(mock)
 	mock.ExpectQuery(`(?s)UPDATE fugue_backup_runs.*WHERE id = \$1 AND status = 'running' AND lease_owner = \$2 AND locked_until IS NOT NULL AND locked_until >= \$4.*RETURNING`).
 		WithArgs(run.ID, run.LeaseOwner, finish.Status, finishedAt, finish.BytesWritten, finish.ArtifactCount, "", "").
 		WillReturnRows(backupScheduleRunRows(run))
@@ -1016,6 +1027,11 @@ func expectAPIBackupExecutionOwner(mock sqlmock.Sqlmock) {
 		WithArgs(backupExecutionOwnerKey).WillReturnRows(sqlmock.NewRows([]string{"locked"}).AddRow(true))
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT value FROM fugue_meta WHERE key = $1`)).
 		WithArgs(backupExecutionOwnerKey).WillReturnRows(sqlmock.NewRows([]string{"value"}))
+}
+
+func expectBackupRecoveryAttemptLock(mock sqlmock.Sqlmock, runID string) {
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`)).
+		WithArgs(backupAttemptLockPrefix + runID).WillReturnRows(sqlmock.NewRows([]string{"locked"}).AddRow(true))
 }
 
 func backupScheduleTestPolicy(id string) model.BackupPolicy {

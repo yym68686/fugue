@@ -24,9 +24,9 @@ import (
 	"fugue/internal/api/internal/producerobservation"
 	"fugue/internal/api/internal/routeobservation"
 	"fugue/internal/appimages"
+	appmailcontract "fugue/internal/appmail/contract"
 	"fugue/internal/auth"
 	"fugue/internal/backupusage"
-	"fugue/internal/backupusage/inventoryscan"
 	"fugue/internal/bundleauth"
 	clientprobe "fugue/internal/clientmeasurement/planning"
 	"fugue/internal/failover"
@@ -67,7 +67,6 @@ type Server struct {
 	log                                    *log.Logger
 	metricsStartedAt                       time.Time
 	metricsSnapshot                        observability.MetricSnapshot
-	backupInventory                        *inventoryscan.Service
 	controlPlaneDatabaseURL                string
 	objectStorageUsageTimeout              time.Duration
 	controlPlaneNamespace                  string
@@ -170,6 +169,7 @@ type Server struct {
 	newBackupCoordinationLease             controlPlaneBackupCoordinationLeaseFactory
 	dialAppDatabaseTunnel                  func(context.Context, string, string) (net.Conn, error)
 	dnsResolver                            appDomainDNSResolver
+	appMail                                func() appmailcontract.IntentStore
 	mailDNSLookup                          func(context.Context, string, string) ([]string, error)
 	dnsDelegationProbe                     dnsDelegationProbeFunc
 	dnsParentNSLookup                      dnsParentNSLookupFunc
@@ -211,16 +211,16 @@ func NewServer(store *store.Store, authn *auth.Authenticator, logger *log.Logger
 	if imageStoreMinReplicas <= 0 {
 		imageStoreMinReplicas = imageStoreMinimumReplicasFromEnv()
 	}
-	backupInventory := newBackupInventory(store, cfg.BackupInventory)
+	backupInventory := newBackupInventoryReader(store, cfg.BackupInventory)
 	server := &Server{
 		workerFrontBindings:             cfg.WorkerFrontBindings,
 		hostedDeclarationRestore:        cfg.HostedDeclarationRestore,
 		compilerInputOmitOriginal:       true,
 		store:                           store,
+		appMail:                         store.AppMailIntent,
 		auth:                            authn,
 		log:                             logger,
 		metricsStartedAt:                time.Now().UTC(),
-		backupInventory:                 backupInventory,
 		controlPlaneDatabaseURL:         strings.TrimSpace(cfg.DatabaseURL),
 		objectStorageUsageTimeout:       normalizeObjectStorageUsageTimeout(cfg.ObjectStorageUsageTimeout),
 		controlPlaneNamespace:           strings.TrimSpace(cfg.ControlPlaneNamespace),
@@ -1335,6 +1335,7 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	req.Spec.ComposeRuntime = nil
 	req.Spec = s.applyManagedPostgresDefaultsToAppSpec(req.Spec)
 	req.Spec = s.applyPersistentStorageDefaultsForDeploy(model.AppSpec{}, req.Spec)
 	tenantID, ok := s.resolveTenantID(principal, req.TenantID)
@@ -1422,6 +1423,7 @@ func (s *Server) handleDeployApp(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		spec = cloneAppSpec(*req.Spec)
+		spec.ComposeRuntime = recoveredSpec.ComposeRuntime.DeepCopy()
 		if strings.TrimSpace(spec.Image) == "" {
 			spec.Image = strings.TrimSpace(recoveredSpec.Image)
 		}
@@ -2373,7 +2375,7 @@ func (s *Server) writeStoreError(w http.ResponseWriter, err error) {
 		httpx.WriteError(w, http.StatusConflict, "idempotency key does not match the original request")
 	case errors.Is(err, store.ErrBillingCapExceeded):
 		httpx.WriteError(w, http.StatusConflict, err.Error())
-	case errors.Is(err, store.ErrBillingBalanceDepleted):
+	case errors.Is(err, store.ErrBillingBalanceDepleted), errors.Is(err, store.ErrBillingWorkloadPaused):
 		httpx.WriteError(w, http.StatusPaymentRequired, err.Error())
 	default:
 		httpx.WriteError(w, http.StatusInternalServerError, err.Error())

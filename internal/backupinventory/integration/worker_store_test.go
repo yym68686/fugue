@@ -1,4 +1,4 @@
-package backupinventory
+package integration_test
 
 import (
 	"bytes"
@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/backupinventory"
 	"fugue/internal/backupusage/inventoryscan"
 	"fugue/internal/model"
 	"fugue/internal/schemamigrate"
@@ -61,7 +62,7 @@ print(provision.role_sql(uid, scram_verifier(sys.argv[3])))
 print("-- fixture separates installation and activation --")
 print(activation_sql(provision, uid))
 `, systemID, database, password, fixtureUID)
-	builder.Dir = "../.."
+	builder.Dir = "../../.."
 	installer, err := builder.CombinedOutput()
 	if err != nil {
 		t.Fatalf("render inventory capability: %v\n%s", err, installer)
@@ -104,10 +105,10 @@ print(activation_sql(provision, uid))
 	if err != nil {
 		t.Fatal(err)
 	}
-	workerURL.User = url.UserPassword(inventoryRole, password)
-	open := func() *WorkerStore {
+	workerURL.User = url.UserPassword("fugue_backup_inventory_worker", password)
+	open := func() *backupinventory.WorkerStore {
 		t.Helper()
-		worker, err := OpenWorkerStore(ctx, workerURL.String(), key)
+		worker, err := backupinventory.OpenWorkerStore(ctx, workerURL.String(), key)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -115,13 +116,21 @@ print(activation_sql(provision, uid))
 	}
 	worker := open()
 	defer worker.Close()
-	if _, err := worker.db.Exec(`SELECT ciphertext FROM public.fugue_backup_backend_secrets`); err == nil {
+	workerDB, err := sql.Open("pgx", workerURL.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer workerDB.Close()
+	if err := workerDB.PingContext(ctx); err != nil {
+		t.Fatalf("open dedicated worker login: %v", err)
+	}
+	if _, err := workerDB.ExecContext(ctx, `SELECT ciphertext FROM public.fugue_backup_backend_secrets`); err == nil {
 		t.Fatal("worker can read shared credential storage")
 	}
-	if _, err := worker.db.Exec(`SELECT * FROM fugue_backup_inventory.progress`); err == nil {
+	if _, err := workerDB.ExecContext(ctx, `SELECT * FROM fugue_backup_inventory.progress`); err == nil {
 		t.Fatal("worker can access the durable progress ledger directly")
 	}
-	checkBackend := func(reader *WorkerStore) {
+	checkBackend := func(reader *backupinventory.WorkerStore) {
 		t.Helper()
 		prior, err := api.GetBackupBackendForUse(backend.ID, "", true)
 		if err != nil {
@@ -223,6 +232,9 @@ SELECT EXISTS (SELECT FROM pg_locks l CROSS JOIN k WHERE l.locktype='advisory' A
 	}, nil); !held || err != nil {
 		t.Fatalf("worker did not preserve the first page: %v", err)
 	}
+	if worker.LastCommit() != 0 {
+		t.Fatal("a retry checkpoint appeared as a successful listing in worker metrics")
+	}
 	if err := worker.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -236,9 +248,12 @@ SELECT EXISTS (SELECT FROM pg_locks l CROSS JOIN k WHERE l.locktype='advisory' A
 		if len(raw) != 0 || string(p.Metadata) != `{"cursor":"second","Checkpoint":{"Error":"list_failed","Current":{"Pages":1}}}` || string(p.Pages["leaf"]) != "object" {
 			t.Fatal("replacement did not resume the persisted worker cursor")
 		}
-		return inventoryscan.Pages{Metadata: []byte(`{"cursor":"done","Checkpoint":{"Error":"","Complete":{"Pages":2}}}`)}, nil
+		return inventoryscan.Pages{Metadata: []byte(`{"cursor":"done","Checkpoint":{"Error":"","Complete":{"Pages":2}}}`), Listed: true}, nil
 	}, nil); !held || err != nil {
 		t.Fatalf("replacement could not write the next page: %v", err)
+	}
+	if replacement.LastCommit() == 0 {
+		t.Fatal("the resumed listing did not update worker metrics")
 	}
 	pages, raw, err := legacy.Read(ctx, namespace)
 	if err != nil || len(raw) != 0 || len(pages.Pages) != 0 || string(pages.Metadata) != `{"cursor":"done","Checkpoint":{"Error":"","Complete":{"Pages":2}}}` {

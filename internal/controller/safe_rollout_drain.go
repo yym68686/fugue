@@ -8,13 +8,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"reflect"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"fugue/internal/controller/internal/releaseinventory"
 	"fugue/internal/drainprotocol"
@@ -25,9 +29,23 @@ import (
 
 type kubeSafeRolloutDrainObserver struct{ service *Service }
 
+var drainDirectHTTPClient = &http.Client{
+	Transport: &http.Transport{
+		DialContext:           (&net.Dialer{Timeout: 2 * time.Second}).DialContext,
+		ResponseHeaderTimeout: 2 * time.Second,
+		IdleConnTimeout:       15 * time.Second,
+		MaxIdleConns:          16,
+	},
+	CheckRedirect: refuseDrainRedirect,
+	Timeout:       3 * time.Second,
+}
+
+func refuseDrainRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
 type releaseDrainPod struct {
 	Name              string            `json:"name"`
 	IP                string            `json:"ip,omitempty"`
+	HostNetwork       bool              `json:"host_network,omitempty"`
 	UID               string            `json:"uid"`
 	ReplicaUID        string            `json:"replica_set_uid"`
 	AgentImage        string            `json:"agent_image"`
@@ -365,6 +383,7 @@ func (s *Service) captureDrainWorkloadState(ctx context.Context, client *kubeCli
 			return out, fmt.Errorf("drain Pod belongs to another executable revision")
 		}
 		p := releaseDrainPod{Name: objectStringField(pm, "name"), UID: objectStringField(pm, "uid"), IP: objectStringField(objectMapField(pod, "status"), "podIP")}
+		p.HostNetwork, _ = nestedObjectValue(pod, "spec", "hostNetwork").(bool)
 		appContainers := mapSlice(nestedObjectValue(pod, "spec", "containers"))
 		if len(appContainers) == 0 || !s.migrationImageRefsEquivalent(app, objectStringField(appContainers[0], "image"), release.ResolvedImageRef) {
 			return out, fmt.Errorf("release Pod application image differs")
@@ -480,8 +499,37 @@ func (s *Service) captureDrainWorkloadState(ctx context.Context, client *kubeCli
 	return out, nil
 }
 
-func (c *kubeClient) observeReleasePodDrain(ctx context.Context, namespace string, pod releaseDrainPod) (result drainprotocol.Snapshot, resultErr error) {
+func (c *kubeClient) observeReleasePodDrain(ctx context.Context, namespace string, pod releaseDrainPod) (drainprotocol.Snapshot, error) {
+	port := strconv.Itoa(pod.Port)
+	path := "/api/v1/namespaces/" + url.PathEscape(namespace) + "/pods/" + url.PathEscape(pod.Name+":"+port) + "/proxy/drain/observe"
+	proxy := *c.client
+	proxy.CheckRedirect = refuseDrainRedirect
+	result, err := requestReleasePodDrain(ctx, &proxy, c.baseURL+path, c.bearerToken, "kubernetes_pod_proxy", namespace, pod)
+
+	var failure *podDrainProxyError
+	if c.drainDirectClient == nil || ctx.Err() != nil || !errors.As(err, &failure) ||
+		failure.observation.Cause != "kubernetes_pod_proxy_unavailable" {
+		return result, err
+	}
+
+	// The Kubernetes host-side proxy can fail while controller-to-Pod traffic
+	// works. Only dial the private address captured from the verified Pod, and
+	// keep namespace, Pod, nonce and port validation identical on both paths.
+	ip, ipErr := netip.ParseAddr(pod.IP)
+	if ipErr != nil || !ip.IsPrivate() || ip.Zone() != "" || pod.HostNetwork || pod.UID == "" {
+		return result, err
+	}
+	endpoint := "http://" + net.JoinHostPort(ip.String(), port) + "/drain/observe"
+	result, directErr := requestReleasePodDrain(ctx, c.drainDirectClient, endpoint, "", "direct_pod_ip", namespace, pod)
+	if directErr != nil {
+		return result, errors.Join(err, directErr)
+	}
+	return result, nil
+}
+
+func requestReleasePodDrain(ctx context.Context, client *http.Client, endpoint, bearerToken, transport, namespace string, pod releaseDrainPod) (result drainprotocol.Snapshot, resultErr error) {
 	observation := newPodDrainObservation(ctx, namespace, pod)
+	observation.Transport = transport
 	fail := func(stage, cause string, err error) error {
 		observation.Stage, observation.Cause = stage, cause
 		return &podDrainProxyError{observation: observation.finish(ctx), err: err}
@@ -498,14 +546,13 @@ func (c *kubeClient) observeReleasePodDrain(ctx context.Context, namespace strin
 		return result, fail("nonce", "random_unavailable", err)
 	}
 	nonce := hex.EncodeToString(random[:])
-	path := "/api/v1/namespaces/" + url.PathEscape(namespace) + "/pods/" + url.PathEscape(pod.Name+":"+strconv.Itoa(pod.Port)) + "/proxy/drain/observe?nonce=" + nonce
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"?nonce="+nonce, nil)
 	if err != nil {
 		return result, fail("request", "invalid_request", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+c.bearerToken)
-	client := *c.client
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if bearerToken != "" {
+		req.Header.Set("Authorization", "Bearer "+bearerToken)
+	}
 	response, err := client.Do(req)
 	if err != nil {
 		return result, fail("request", podDrainFailureCause(err), err)
@@ -513,6 +560,17 @@ func (c *kubeClient) observeReleasePodDrain(ctx context.Context, namespace strin
 	defer response.Body.Close()
 	observation.StatusCode = response.StatusCode
 	if response.StatusCode != http.StatusOK {
+		if transport == "kubernetes_pod_proxy" && response.StatusCode == http.StatusServiceUnavailable {
+			var status metav1.Status
+			var extra any
+			decoder := json.NewDecoder(io.LimitReader(response.Body, 4096))
+			if err := decoder.Decode(&status); err == nil && decoder.Decode(&extra) == io.EOF &&
+				status.Kind == "Status" && status.APIVersion == "v1" && status.Status == metav1.StatusFailure &&
+				status.Code == http.StatusServiceUnavailable && status.Reason == metav1.StatusReasonServiceUnavailable &&
+				strings.HasPrefix(status.Message, "error trying to reach service: ") {
+				return result, fail("status", "kubernetes_pod_proxy_unavailable", nil)
+			}
+		}
 		return result, fail("status", "http_status", nil)
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, 4097))

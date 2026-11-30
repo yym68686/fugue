@@ -117,7 +117,27 @@ func (s *Service) recordGitHubSourceSyncFailure(ctx context.Context, app model.A
 }
 
 func (s *Service) recordGitHubSourceSyncSuccess(ctx context.Context, app model.App, now time.Time) bool {
+	var preview *model.AppSourceTopologyPreview
+	if app.Status.SourceSync != nil {
+		preview = app.Status.SourceSync.Topology
+	}
+	return s.recordGitHubSourceSyncWithTopology(ctx, app, now, preview)
+}
+
+func (s *Service) recordGitHubSourceSyncWithTopology(ctx context.Context, app model.App, now time.Time, preview *model.AppSourceTopologyPreview) bool {
 	status := &model.AppSourceSyncStatus{Provider: model.AppSourceSyncProviderGitHub, Phase: model.AppSourceSyncPhaseOK, LastCheckedAt: &now, LastSuccessAt: &now}
+	status.Topology = preview
+	if preview != nil && (preview.Phase == "needs_confirmation" || preview.Phase == "retrying") {
+		status.Phase = model.AppSourceSyncPhaseDegraded
+		status.LastErrorCode = "github_topology_blocked"
+		status.LastErrorMessage = preview.Message
+		status.NeedsUserAction = preview.Phase == "needs_confirmation"
+		status.LastErrorAt = &now
+		if !status.NeedsUserAction {
+			next := now.Add(gitHubSourceSyncRetryDelay(s.Config.GitHubSyncCheckRetryBaseDelay, s.Config.GitHubSyncCheckRetryMaxDelay, 1))
+			status.NextCheckAt = &next
+		}
+	}
 	recorded, err := s.Store.RecordAppSourceSyncCheck(ctx, app, status)
 	if err != nil {
 		if !errors.Is(err, store.ErrNotFound) && !errors.Is(err, context.Canceled) && s.Logger != nil {
@@ -125,7 +145,7 @@ func (s *Service) recordGitHubSourceSyncSuccess(ctx context.Context, app model.A
 		}
 		return false
 	}
-	if recorded && app.Status.SourceSync != nil && app.Status.SourceSync.Phase != model.AppSourceSyncPhaseOK && app.Status.SourceSync.LastErrorCode != "builder_memory_not_increased" && s.Logger != nil {
+	if recorded && status.Phase == model.AppSourceSyncPhaseOK && app.Status.SourceSync != nil && app.Status.SourceSync.Phase != model.AppSourceSyncPhaseOK && app.Status.SourceSync.LastErrorCode != "builder_memory_not_increased" && s.Logger != nil {
 		s.Logger.Printf("github sync source recovered for app=%s", app.ID)
 	}
 	return recorded

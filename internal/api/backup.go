@@ -1,21 +1,14 @@
 package api
 
 import (
-	"archive/tar"
 	"bytes"
-	"compress/gzip"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -27,7 +20,6 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/objectstorage"
 	"fugue/internal/observability"
-	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/store"
 )
 
@@ -38,25 +30,13 @@ const (
 	backupBackendProbeTTL        = 30 * time.Second
 	backupArtifactGCGrace        = time.Hour
 	backupArtifactGCLimit        = 20
-	backupArtifactGCLockName     = "fugue-backup-artifact-physical-gc-v1"
 	backupArtifactGCTimeout      = 45 * time.Second
 	backupFailedRunGCGrace       = time.Hour
 	backupFailedRunGCLimit       = 100
-	backupFailedRunGCLock        = "fugue-backup-failed-run-object-gc-v1"
 	backupFailedRunGCTimeout     = 45 * time.Second
 	backupLonghornErrorGCGrace   = 24 * time.Hour
 	backupLonghornErrorGCLimit   = 50
-	backupLonghornErrorGCLock    = "fugue-backup-longhorn-error-gc-v1"
 	backupLonghornErrorGCTimeout = 45 * time.Second
-
-	managedPostgresSuspendedBackupMessage = "managed_postgres_suspended: resume before backup"
-)
-
-var (
-	errBackupTargetNotAuthorized   = errors.New("tenant-scoped backup target does not belong to tenant")
-	errBackupTargetRuntimeMismatch = errors.New("backup_target_runtime_mismatch")
-	errBackupBackendNotAuthorized  = errors.New("tenant-scoped backup backend does not belong to tenant")
-	errManagedPostgresSuspended    = errors.New(managedPostgresSuspendedBackupMessage)
 )
 
 type backupBackendRequest struct {
@@ -146,7 +126,7 @@ func (s *Server) sweepDeletedBackupArtifacts(parent context.Context) {
 	}
 	ctx, cancel := context.WithTimeout(parent, backupArtifactGCTimeout)
 	defer cancel()
-	acquired, err := s.store.WithAdvisoryLock(ctx, backupArtifactGCLockName, func() error {
+	_, err := s.store.WithAPIBackupCleanup(ctx, store.BackupArtifactGCLock, func() error {
 		artifacts, err := s.store.ListBackupArtifactCleanupCandidates(store.BackupArtifactCleanupFilter{
 			Before: time.Now().UTC().Add(-backupArtifactGCGrace),
 			Limit:  backupArtifactGCLimit,
@@ -186,9 +166,6 @@ func (s *Server) sweepDeletedBackupArtifacts(parent context.Context) {
 	if err != nil && s.log != nil && !errors.Is(err, context.Canceled) {
 		s.log.Printf("backup artifact physical cleanup sweep failed: %v", err)
 	}
-	if !acquired {
-		return
-	}
 }
 
 // sweepFailedBackupRunObjects is the durable backstop for uploads that were
@@ -205,7 +182,7 @@ func (s *Server) sweepFailedBackupRunObjects(parent context.Context) {
 	}
 	ctx, cancel := context.WithTimeout(parent, backupFailedRunGCTimeout)
 	defer cancel()
-	acquired, err := s.store.WithAdvisoryLock(ctx, backupFailedRunGCLock, func() error {
+	_, err := s.store.WithAPIBackupCleanup(ctx, store.BackupFailedRunObjectGCLock, func() error {
 		runs, err := s.store.ListFailedBackupRunObjectCleanupCandidates(store.BackupRunObjectCleanupFilter{
 			Before: time.Now().UTC().Add(-backupFailedRunGCGrace),
 			Limit:  backupFailedRunGCLimit,
@@ -309,9 +286,6 @@ func (s *Server) sweepFailedBackupRunObjects(parent context.Context) {
 	})
 	if err != nil && s.log != nil && !errors.Is(err, context.Canceled) {
 		s.log.Printf("failed backup run object cleanup sweep failed: %v", err)
-	}
-	if !acquired {
-		return
 	}
 }
 
@@ -801,7 +775,7 @@ func (s *Server) handleCreateBackupRun(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteError(w, http.StatusBadRequest, "policy_id or target.type is required")
 			return
 		}
-		if run.PolicyID == "" && requestedTargetType != "" && backupTargetRequiresPlatformAdmin(run.Target.Type) {
+		if run.PolicyID == "" && requestedTargetType != "" && backupworker.TargetRequiresPlatformAdmin(run.Target.Type) {
 			httpx.WriteError(w, http.StatusForbidden, "platform backup targets require platform administrator access")
 			return
 		}
@@ -870,8 +844,8 @@ func (s *Server) handleCreateBackupRun(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if suspended, err := s.backupRunTargetsSuspendedManagedPostgres(run); err == nil && suspended {
-		httpx.WriteError(w, http.StatusConflict, managedPostgresSuspendedBackupMessage)
+	if suspended, err := s.backupClaimChecks().TargetDatabaseSuspended(run); err == nil && suspended {
+		httpx.WriteError(w, http.StatusConflict, backupworker.ManagedPostgresSuspendedMessage)
 		return
 	}
 	if run.BackendID != "" {
@@ -890,7 +864,7 @@ func (s *Server) handleCreateBackupRun(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreError(w, err)
 		return
 	}
-	if backupRunTerminalStatus(created.Status) {
+	if model.BackupRunTerminalStatus(created.Status) {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"run": created})
 		return
 	}
@@ -902,9 +876,9 @@ func (s *Server) handleCreateBackupRun(w http.ResponseWriter, r *http.Request) {
 			created = finalRun
 			watch, cancel := context.WithDeadline(r.Context(), deadline)
 			defer cancel()
-			if !backupRunNeedsCoordinationLease(finalRun) && finalRun.Status == model.BackupRunStatusRunning {
-				created = s.waitForBackup(watch, principal, finalRun, false)
-			} else if !backupRunTerminalStatus(finalRun.Status) {
+			if !backupRunNeedsCoordinationLease(finalRun) {
+				created = s.waitForBackup(watch, principal, finalRun, true)
+			} else if !model.BackupRunTerminalStatus(finalRun.Status) {
 				ownerCheck, stop := context.WithTimeout(watch, 2*time.Second)
 				apiOwns, err := s.store.APIOwnsBackupExecution(ownerCheck)
 				stop()
@@ -937,15 +911,6 @@ func (s *Server) waitForBackup(ctx context.Context, principal model.Principal, r
 		}
 	}
 	return run
-}
-
-func backupRunTerminalStatus(status string) bool {
-	switch strings.TrimSpace(strings.ToLower(status)) {
-	case model.BackupRunStatusSucceeded, model.BackupRunStatusFailed, model.BackupRunStatusCanceled, model.BackupRunStatusBlocked:
-		return true
-	default:
-		return false
-	}
 }
 
 func (s *Server) applyDefaultControlPlaneBackupPolicy(run model.BackupRun) (model.BackupRun, error) {
@@ -1375,7 +1340,7 @@ func resolveAppBackupTarget(w http.ResponseWriter, app model.App, target model.B
 	target.AppID = app.ID
 	target.Name = firstNonEmptyString(target.Name, app.Name)
 	if target.Type == model.BackupTargetPersistentStorage {
-		storage, _ := appPersistentStorageBackupSpec(app)
+		storage, _ := backupworker.PersistentStorageSpec(app)
 		if storage == nil {
 			httpx.WriteError(w, http.StatusBadRequest, "app has no persistent storage backup target")
 			return model.BackupTarget{}, false
@@ -1475,8 +1440,8 @@ func (s *Server) handleCreateAppBackupRun(w http.ResponseWriter, r *http.Request
 		s.writeBackupTargetAuthorizationError(w, err, "backup policy is not available to this tenant")
 		return
 	}
-	if managedPostgresBackupTargetSuspended(app, policy.Target) {
-		httpx.WriteError(w, http.StatusConflict, managedPostgresSuspendedBackupMessage)
+	if backupworker.ManagedPostgresTargetSuspended(app, policy.Target) {
+		httpx.WriteError(w, http.StatusConflict, backupworker.ManagedPostgresSuspendedMessage)
 		return
 	}
 	backendID := strings.TrimSpace(req.BackendID)
@@ -1627,7 +1592,7 @@ func (s *Server) backupPolicyFromRequest(w http.ResponseWriter, principal model.
 		httpx.WriteError(w, http.StatusBadRequest, "target.type is required")
 		return model.BackupPolicy{}, false
 	}
-	if !principal.IsPlatformAdmin() && backupTargetRequiresPlatformAdmin(policy.Target.Type) {
+	if !principal.IsPlatformAdmin() && backupworker.TargetRequiresPlatformAdmin(policy.Target.Type) {
 		httpx.WriteError(w, http.StatusForbidden, "platform backup targets require platform administrator access")
 		return model.BackupPolicy{}, false
 	}
@@ -1655,7 +1620,7 @@ func (s *Server) backupPolicyFromRequest(w http.ResponseWriter, principal model.
 		policy.RemoteSnapshotRequired = req.RemoteSnapshotRequired
 		policy.Target.RemoteSnapshotRequired = req.RemoteSnapshotRequired
 	}
-	resolvedTarget, resolvedEngine, err := resolveBackupEngine(policy.Target, policy.Engine, policy.RemoteSnapshotRequired)
+	resolvedTarget, resolvedEngine, err := backupworker.ResolveDatabaseEngine(policy.Target, policy.Engine, policy.RemoteSnapshotRequired)
 	if err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return model.BackupPolicy{}, false
@@ -1707,7 +1672,7 @@ func (s *Server) backupPolicyFromRequest(w http.ResponseWriter, principal model.
 		}
 		currentRuntimeID := strings.TrimSpace(rebound.Target.RuntimeID)
 		if requestedRuntimeID != "" && currentRuntimeID != "" && requestedRuntimeID != currentRuntimeID {
-			s.writeBackupTargetAuthorizationError(w, backupTargetRuntimeMismatchError(requestedRuntimeID, currentRuntimeID), "backup target is not available to this tenant")
+			s.writeBackupTargetAuthorizationError(w, backupworker.TargetRuntimeMismatchError(requestedRuntimeID, currentRuntimeID), "backup target is not available to this tenant")
 			return model.BackupPolicy{}, false
 		}
 		policy = rebound
@@ -1753,65 +1718,26 @@ func defaultBackupPolicyName(target model.BackupTarget) string {
 	}
 }
 
-func backupTargetRequiresPlatformAdmin(targetType string) bool {
-	switch model.NormalizeBackupTargetType(targetType) {
-	case model.BackupTargetControlPlaneDatabase, model.BackupTargetRegistry, model.BackupTargetPlatformComponent:
-		return true
-	default:
-		return false
-	}
-}
-
-func resolveBackupEngine(target model.BackupTarget, engine string, remoteSnapshotRequired bool) (model.BackupTarget, string, error) {
-	target = model.NormalizeBackupTarget(target)
-	engine = strings.TrimSpace(strings.ToLower(engine))
-	if engine == "" {
-		engine = target.Engine
-	}
-	if engine == "" {
-		engine = model.BackupEngineLogicalPGDump
-	}
-	switch engine {
-	case model.BackupEngineLogicalPGDump:
-		if remoteSnapshotRequired || target.RemoteSnapshotRequired {
-			return target, "", fmt.Errorf("remote_snapshot_required requires engine %q", model.BackupEngineLonghornSnapshot)
-		}
-	case model.BackupEngineLonghornSnapshot:
-		if target.Type != model.BackupTargetAppDatabase && target.Type != model.BackupTargetControlPlaneDatabase {
-			return target, "", fmt.Errorf("engine %q is supported only for %s targets", model.BackupEngineLonghornSnapshot, model.BackupTargetAppDatabase)
-		}
-		target.RemoteSnapshotRequired = true
-	default:
-		return target, "", fmt.Errorf("unsupported backup engine %q", engine)
-	}
-	target.Engine = engine
-	return target, engine, nil
-}
-
 func (s *Server) authorizeTenantBackupPolicy(principal model.Principal, policy model.BackupPolicy) error {
 	if principal.IsPlatformAdmin() {
 		return nil
 	}
 	tenantID := strings.TrimSpace(principal.TenantID)
 	if tenantID == "" || strings.TrimSpace(policy.TenantID) != tenantID {
-		return errBackupTargetNotAuthorized
+		return backupworker.ErrTargetNotAuthorized
 	}
 	return s.validateTenantBackupTarget(tenantID, policy.ProjectID, policy.AppID, policy.Target)
 }
 
 func (s *Server) writeBackupTargetAuthorizationError(w http.ResponseWriter, err error, forbiddenMessage string) {
 	switch {
-	case errors.Is(err, errBackupTargetRuntimeMismatch):
+	case errors.Is(err, backupworker.ErrTargetRuntimeMismatch):
 		httpx.WriteError(w, http.StatusConflict, err.Error())
-	case errors.Is(err, errBackupTargetNotAuthorized), errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, backupworker.ErrTargetNotAuthorized), errors.Is(err, store.ErrNotFound):
 		httpx.WriteError(w, http.StatusForbidden, forbiddenMessage)
 	default:
 		s.writeStoreError(w, err)
 	}
-}
-
-func backupTargetRuntimeMismatchError(targetRuntimeID, currentRuntimeID string) error {
-	return fmt.Errorf("%w: target runtime %q does not match current managed postgres runtime %q", errBackupTargetRuntimeMismatch, strings.TrimSpace(targetRuntimeID), strings.TrimSpace(currentRuntimeID))
 }
 
 func backupPolicyTargetsApp(policy model.BackupPolicy, app model.App) bool {
@@ -1860,195 +1786,15 @@ func (s *Server) backupBackendIDForScope(w http.ResponseWriter, principal model.
 }
 
 func (s *Server) validateTenantBackupBackend(tenantID, idOrName string) error {
-	tenantID = strings.TrimSpace(tenantID)
-	idOrName = strings.TrimSpace(idOrName)
-	if idOrName == "" {
-		return nil
-	}
-	if tenantID == "" {
-		return errBackupBackendNotAuthorized
-	}
-	backend, err := s.store.GetBackupBackend(idOrName, tenantID, false)
-	if err != nil || backend.TenantID != "" && backend.TenantID != tenantID {
-		return errBackupBackendNotAuthorized
-	}
-	return nil
+	return (backupworker.Targets{Store: s.store}).ValidateBackend(tenantID, idOrName)
 }
 
 func (s *Server) validateTenantBackupTarget(tenantID, projectID, appID string, target model.BackupTarget) error {
-	tenantID = strings.TrimSpace(tenantID)
-	projectID = strings.TrimSpace(projectID)
-	appID = strings.TrimSpace(appID)
-	target = model.NormalizeBackupTarget(target)
-	if tenantID == "" || backupTargetRequiresPlatformAdmin(target.Type) {
-		return errBackupTargetNotAuthorized
-	}
-	if target.TenantID != "" && target.TenantID != tenantID {
-		return errBackupTargetNotAuthorized
-	}
-	if projectID != "" && target.ProjectID != "" && projectID != target.ProjectID {
-		return errBackupTargetNotAuthorized
-	}
-	if appID != "" && target.AppID != "" && appID != target.AppID {
-		return errBackupTargetNotAuthorized
-	}
-
-	effectiveProjectID := firstNonEmptyString(projectID, target.ProjectID)
-	if effectiveProjectID != "" {
-		project, err := s.store.GetProject(effectiveProjectID)
-		if err != nil || project.TenantID != tenantID {
-			return errBackupTargetNotAuthorized
-		}
-	}
-
-	effectiveAppID := firstNonEmptyString(appID, target.AppID)
-	var effectiveApp *model.App
-	if effectiveAppID != "" {
-		app, err := s.store.GetApp(effectiveAppID)
-		if err != nil || app.TenantID != tenantID {
-			return errBackupTargetNotAuthorized
-		}
-		if effectiveProjectID != "" && app.ProjectID != effectiveProjectID {
-			return errBackupTargetNotAuthorized
-		}
-		effectiveApp = &app
-	}
-	if target.RuntimeID != "" {
-		if effectiveApp != nil && target.Type == model.BackupTargetAppDatabase && !backupTargetRuntimeMatchesApp(*effectiveApp, target) {
-			currentRuntimeID := ""
-			if postgres := store.OwnedManagedPostgresSpec(*effectiveApp); postgres != nil {
-				currentRuntimeID = firstNonEmptyString(postgres.RuntimeID, effectiveApp.Spec.RuntimeID)
-			}
-			if currentRuntimeID != "" {
-				return backupTargetRuntimeMismatchError(target.RuntimeID, currentRuntimeID)
-			}
-		}
-		visible, err := s.store.RuntimeVisibleToTenant(target.RuntimeID, tenantID, false)
-		appReferenced := effectiveApp != nil && backupTargetRuntimeMatchesApp(*effectiveApp, target)
-		if err != nil {
-			return errBackupTargetNotAuthorized
-		}
-		if effectiveApp != nil && backupTargetUsesAppRuntime(target.Type) && !appReferenced {
-			return errBackupTargetNotAuthorized
-		}
-		if !visible && appReferenced {
-			if _, err := s.store.GetRuntime(target.RuntimeID); err != nil {
-				return errBackupTargetNotAuthorized
-			}
-		}
-		if !visible && !appReferenced {
-			return errBackupTargetNotAuthorized
-		}
-	}
-
-	workspaceID := strings.TrimSpace(target.WorkspaceID)
-	if target.Type == model.BackupTargetDataWorkspace {
-		workspaceID = firstNonEmptyString(workspaceID, target.Name)
-	}
-	if workspaceID != "" {
-		workspace, err := s.store.GetDataWorkspace(workspaceID, tenantID, false)
-		if err != nil || workspace.TenantID != tenantID {
-			return errBackupTargetNotAuthorized
-		}
-		if effectiveProjectID != "" && workspace.ProjectID != effectiveProjectID {
-			return errBackupTargetNotAuthorized
-		}
-	}
-	return nil
+	return (backupworker.Targets{Store: s.store}).ValidateTarget(tenantID, projectID, appID, target)
 }
 
-func backupTargetUsesAppRuntime(targetType string) bool {
-	switch model.NormalizeBackupTargetType(targetType) {
-	case model.BackupTargetAppDatabase, model.BackupTargetPersistentStorage:
-		return true
-	default:
-		return false
-	}
-}
-
-func backupTargetRuntimeMatchesApp(app model.App, target model.BackupTarget) bool {
-	runtimeID := strings.TrimSpace(target.RuntimeID)
-	if runtimeID == "" {
-		return false
-	}
-	switch model.NormalizeBackupTargetType(target.Type) {
-	case model.BackupTargetAppDatabase:
-		postgres := store.OwnedManagedPostgresSpec(app)
-		return postgres != nil && runtimeID == firstNonEmptyString(postgres.RuntimeID, app.Spec.RuntimeID)
-	case model.BackupTargetPersistentStorage:
-		return runtimeID == strings.TrimSpace(app.Spec.RuntimeID) || runtimeID == strings.TrimSpace(app.Status.CurrentRuntimeID)
-	default:
-		return false
-	}
-}
-
-func (s *Server) backupRunTargetsSuspendedManagedPostgres(run model.BackupRun) (bool, error) {
-	target := model.NormalizeBackupTarget(run.Target)
-	if target.Type != model.BackupTargetAppDatabase {
-		return false, nil
-	}
-	appID := firstNonEmptyString(run.AppID, target.AppID)
-	if appID == "" {
-		return false, nil
-	}
-	app, err := s.store.GetApp(appID)
-	if err != nil {
-		return false, err
-	}
-	return managedPostgresBackupTargetSuspended(app, target), nil
-}
-
-func managedPostgresBackupTargetSuspended(app model.App, target model.BackupTarget) bool {
-	target = model.NormalizeBackupTarget(target)
-	if target.Type != model.BackupTargetAppDatabase {
-		return false
-	}
-	targetServiceName := strings.TrimSpace(target.ServiceName)
-	matchedService := false
-	for idx := range app.BackingServices {
-		service := app.BackingServices[idx]
-		if service.Type != model.BackingServiceTypePostgres ||
-			service.Provisioner != model.BackingServiceProvisionerManaged ||
-			service.Status == model.BackingServiceStatusDeleted ||
-			service.Spec.Postgres == nil {
-			continue
-		}
-		if targetServiceName != "" {
-			if targetServiceName != strings.TrimSpace(service.Name) &&
-				targetServiceName != strings.TrimSpace(service.Spec.Postgres.ServiceName) {
-				continue
-			}
-		} else if !appReferencesManagedPostgresService(app, service) {
-			continue
-		}
-		matchedService = true
-		if service.Spec.Postgres.Suspended {
-			return true
-		}
-		if service.RuntimeStatus != nil {
-			switch strings.TrimSpace(strings.ToLower(service.RuntimeStatus.Phase)) {
-			case model.ManagedPostgresRuntimePhaseSuspending, model.ManagedPostgresRuntimePhaseSuspended:
-				return true
-			}
-		}
-	}
-	if matchedService {
-		return false
-	}
-	return app.Spec.Postgres != nil && app.Spec.Postgres.Suspended
-}
-
-func appReferencesManagedPostgresService(app model.App, service model.BackingService) bool {
-	if strings.TrimSpace(service.OwnerAppID) == strings.TrimSpace(app.ID) {
-		return true
-	}
-	for _, binding := range app.Bindings {
-		if strings.TrimSpace(binding.AppID) == strings.TrimSpace(app.ID) &&
-			strings.TrimSpace(binding.ServiceID) == strings.TrimSpace(service.ID) {
-			return true
-		}
-	}
-	return false
+func (s *Server) backupClaimChecks() backupworker.ClaimChecks {
+	return backupworker.ClaimChecks{GetApp: s.store.GetApp, GetBackupPolicy: s.store.GetBackupPolicy}
 }
 
 func (s *Server) executeBackupRun(ctx context.Context, runID string) {
@@ -2062,32 +1808,17 @@ func (s *Server) executeBackupRun(ctx context.Context, runID string) {
 	}
 	executor := backupworker.Executor{
 		Store: s.store, Log: s.log, Timeout: configuredBackupRunTimeout(), LeaseOwner: backupLeaseOwner(),
-		OwnsExecution:           s.store.APIOwnsBackupExecution,
 		CoordinationRenewPeriod: s.backupCoordination.RenewPeriod,
 		NewCoordinationLease:    factory,
-		Check:                   s.checkClaimedBackupRun,
+		Check:                   s.backupClaimChecks().Check,
 		Backup:                  runner,
 		ScheduleRetry: func(_ context.Context, finished model.BackupRun, err error) {
-			if !errors.Is(err, errManagedPostgresSuspended) && !errors.Is(err, errBackupPolicyDisabled) {
+			if !errors.Is(err, backupworker.ErrManagedPostgresSuspended) && !errors.Is(err, backupworker.ErrPolicyDisabled) {
 				s.backupScheduler().ScheduleRetry(finished)
 			}
 		},
 	}
 	executor.Run(ctx, runID)
-}
-
-func (s *Server) checkClaimedBackupRun(run model.BackupRun) error {
-	if err := s.validateAutomaticBackupPolicy(run); err != nil {
-		return err
-	}
-	suspended, err := s.backupRunTargetsSuspendedManagedPostgres(run)
-	if err != nil {
-		return err
-	}
-	if suspended {
-		return errManagedPostgresSuspended
-	}
-	return nil
 }
 
 func backupLeaseOwner() string {
@@ -2102,88 +1833,28 @@ func timePtrPtr(value *time.Time) **time.Time {
 	return &value
 }
 
-func (s *Server) runBackup(ctx context.Context, run model.BackupRun) ([]model.BackupArtifact, error) {
-	var err error
-	run, err = s.rebindAppDatabaseBackupTarget(run)
-	if err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(run.TenantID) != "" {
-		if err := s.validateTenantBackupTarget(run.TenantID, run.ProjectID, run.AppID, run.Target); err != nil {
-			return nil, err
-		}
-		if err := s.validateTenantBackupBackend(run.TenantID, run.BackendID); err != nil {
-			return nil, errBackupBackendNotAuthorized
-		}
-	}
-	switch model.NormalizeBackupTargetType(run.Target.Type) {
-	case model.BackupTargetControlPlaneDatabase:
-		if run.Target.Engine == model.BackupEngineLonghornSnapshot {
-			return s.runControlPlaneLonghornBackup(ctx, run)
-		}
-		return s.runControlPlaneDatabaseBackup(ctx, run)
-	case model.BackupTargetAppDatabase:
-		return s.runAppDatabaseBackup(ctx, run)
-	case model.BackupTargetPersistentStorage:
-		return s.runPersistentStorageBackup(ctx, run)
-	case model.BackupTargetDataWorkspace:
-		return s.runDataWorkspaceBackup(ctx, run)
-	case model.BackupTargetRegistry:
-		return s.runRegistryBackup(ctx, run)
-	default:
-		return nil, fmt.Errorf("unsupported_target: %s", run.Target.Type)
+func (s *Server) backupDatabaseEngines() backupworker.DatabaseEngines {
+	return backupworker.DatabaseEngines{
+		Store: s.store, Log: s.log, ControlPlaneSource: s.controlPlaneBackupDatabaseURL,
+		DescribeControlPlane: s.describeControlPlaneBackup, AppSnapshot: s.runAppDatabaseLonghornBackup,
 	}
 }
 
-// rebindAppDatabaseBackupTarget treats the runtime placement of an app-owned
-// database as volatile execution state, not as part of the policy's stable
-// authorization identity. Policies and queued retries can outlive a database
-// switchover, so resolve the current managed Postgres placement before the
-// normal tenant/runtime authorization checks and before producing artifacts.
+func (s *Server) runBackup(ctx context.Context, run model.BackupRun) ([]model.BackupArtifact, error) {
+	database := s.backupDatabaseEngines()
+	return (backupworker.Engines{
+		Targets:              backupworker.Targets{Store: s.store},
+		ControlPlaneDatabase: database.RunControlPlane,
+		ControlPlaneSnapshot: s.runControlPlaneLonghornBackup,
+		AppDatabase:          database.RunApp,
+		PersistentStorage:    s.runPersistentStorageBackup,
+		DataWorkspace:        s.runDataWorkspaceBackup,
+		Registry:             s.runRegistryBackup,
+	}).Run(ctx, run)
+}
+
 func (s *Server) rebindAppDatabaseBackupTarget(run model.BackupRun) (model.BackupRun, error) {
-	target := model.NormalizeBackupTarget(run.Target)
-	if target.Type != model.BackupTargetAppDatabase {
-		return run, nil
-	}
-	appID := firstNonEmptyString(run.AppID, target.AppID)
-	if appID == "" {
-		return run, nil
-	}
-	app, err := s.store.GetApp(appID)
-	if err != nil {
-		return run, err
-	}
-	if run.TenantID != "" && strings.TrimSpace(run.TenantID) != strings.TrimSpace(app.TenantID) {
-		return run, errBackupTargetNotAuthorized
-	}
-	if run.ProjectID != "" && strings.TrimSpace(run.ProjectID) != strings.TrimSpace(app.ProjectID) {
-		return run, errBackupTargetNotAuthorized
-	}
-	if run.AppID != "" && strings.TrimSpace(run.AppID) != strings.TrimSpace(app.ID) {
-		return run, errBackupTargetNotAuthorized
-	}
-	if target.TenantID != "" && target.TenantID != app.TenantID {
-		return run, errBackupTargetNotAuthorized
-	}
-	if target.ProjectID != "" && target.ProjectID != app.ProjectID {
-		return run, errBackupTargetNotAuthorized
-	}
-	if target.AppID != "" && target.AppID != app.ID {
-		return run, errBackupTargetNotAuthorized
-	}
-	postgres := store.OwnedManagedPostgresSpec(app)
-	if postgres == nil {
-		return run, nil
-	}
-	target.TenantID = app.TenantID
-	target.ProjectID = app.ProjectID
-	target.AppID = app.ID
-	target.Name = firstNonEmptyString(target.Name, app.Name)
-	target.RuntimeID = firstNonEmptyString(postgres.RuntimeID, app.Spec.RuntimeID)
-	target.ServiceName = firstNonEmptyString(postgres.ServiceName, target.ServiceName)
-	target.Database = firstNonEmptyString(postgres.Database, target.Database)
-	run.Target = model.NormalizeBackupTarget(target)
-	return run, nil
+	return (backupworker.Targets{Store: s.store}).RebindAppDatabaseTarget(run)
 }
 
 func (s *Server) rebindAppDatabaseBackupPolicyTarget(policy model.BackupPolicy) (model.BackupPolicy, error) {
@@ -2202,791 +1873,45 @@ func (s *Server) rebindAppDatabaseBackupPolicyTarget(policy model.BackupPolicy) 
 	return model.NormalizeBackupPolicy(policy), nil
 }
 
-func (s *Server) runControlPlaneDatabaseBackup(ctx context.Context, run model.BackupRun) ([]model.BackupArtifact, error) {
-	if strings.TrimSpace(run.BackendID) == "" {
-		return nil, fmt.Errorf("backup_backend_missing: backup backend is not configured")
+func (s *Server) describeControlPlaneBackup(manifest *model.BackupManifest) {
+	storeStatus, statusErr := s.controlPlaneStoreStatus()
+	manifest.StoreFingerprint = storeStatus.SourceFingerprint
+	if statusErr == nil {
+		manifest.Invariants = map[string]string{
+			"store_generation":               storeStatus.StoreGeneration,
+			"restore_readiness":              storeStatus.RestoreReadiness,
+			"permission_verification_status": storeStatus.PermissionVerificationStatus,
+		}
 	}
-	backend, err := s.store.GetBackupBackendForUse(run.BackendID, "", true)
-	if err != nil {
-		return nil, err
+	manifest.Metadata = map[string]string{
+		"backend_kind":      s.store.BackendKind(),
+		"status_error":      errorString(statusErr),
+		"cnpg_integration":  s.controlPlaneCNPGBackupIntegrationLabel(),
+		"cnpg_backup_name":  s.controlPlaneCNPGBackupName,
+		"restore_drill":     "plan-available",
+		"offline_restore":   "supported",
+		"online_restore":    "plan-only",
+		"retention_default": strconv.Itoa(model.BackupDefaultRetainCount),
 	}
-	objectBackend, err := newDataObjectBackend(model.BackupBackendAsDataBackend(backend))
-	if err != nil {
-		return nil, err
-	}
-	databaseURL := s.controlPlaneBackupDatabaseURL()
-	if databaseURL == "" {
-		return nil, fmt.Errorf("database_url_missing: control-plane database URL is not configured")
-	}
-	baseKey := path.Join("control-plane", time.Now().UTC().Format("2006/01/02/15"), run.ID)
-	dump := backupworker.PostgresDump{
-		SourceURL: databaseURL, Label: "control-plane", Backend: backend,
-		Manifest: model.BackupManifest{
-			Kind:      model.BackupArtifactKindControlPlanePGDump,
-			ObjectKey: baseKey + "/control-plane.dump", ManifestObjectKey: baseKey + "/manifest.json",
-		},
-		Describe: func(manifest *model.BackupManifest) {
-			storeStatus, statusErr := s.controlPlaneStoreStatus()
-			manifest.StoreFingerprint = storeStatus.SourceFingerprint
-			if statusErr == nil {
-				manifest.Invariants = map[string]string{
-					"store_generation":               storeStatus.StoreGeneration,
-					"restore_readiness":              storeStatus.RestoreReadiness,
-					"permission_verification_status": storeStatus.PermissionVerificationStatus,
-				}
-			}
-			manifest.Metadata = map[string]string{
-				"backend_kind":      s.store.BackendKind(),
-				"status_error":      errorString(statusErr),
-				"cnpg_integration":  s.controlPlaneCNPGBackupIntegrationLabel(),
-				"cnpg_backup_name":  s.controlPlaneCNPGBackupName,
-				"restore_drill":     "plan-available",
-				"offline_restore":   "supported",
-				"online_restore":    "plan-only",
-				"retention_default": strconv.Itoa(model.BackupDefaultRetainCount),
-			}
-		},
-	}
-	return dump.Run(ctx, run, newBackupObjectUploadTransaction(s, run, objectBackend), s.store)
 }
 
-func (s *Server) runAppDatabaseBackup(ctx context.Context, run model.BackupRun) ([]model.BackupArtifact, error) {
-	if strings.TrimSpace(run.BackendID) == "" {
-		return nil, fmt.Errorf("backup_backend_missing: backup backend is not configured")
-	}
-	if strings.TrimSpace(run.AppID) == "" && strings.TrimSpace(run.Target.AppID) == "" {
-		return nil, fmt.Errorf("app_id_missing: app database backup requires an app id")
-	}
-	appID := firstNonEmptyString(run.AppID, run.Target.AppID)
-	app, err := s.store.GetApp(appID)
-	if err != nil {
-		return nil, err
-	}
-	if managedPostgresBackupTargetSuspended(app, run.Target) {
-		return nil, errManagedPostgresSuspended
-	}
-	postgres := store.OwnedManagedPostgresSpec(app)
-	if postgres == nil {
-		return nil, fmt.Errorf("managed_postgres_missing: app has no Fugue-managed PostgreSQL database")
-	}
-	serviceName := firstNonEmptyString(postgres.ServiceName, run.Target.ServiceName)
-	database := firstNonEmptyString(postgres.Database, run.Target.Database)
-	user := strings.TrimSpace(postgres.User)
-	password := strings.TrimSpace(postgres.Password)
-	runtimeID := firstNonEmptyString(postgres.RuntimeID, app.Spec.RuntimeID, run.Target.RuntimeID)
-	if serviceName == "" || database == "" || user == "" || password == "" {
-		return nil, fmt.Errorf("managed_postgres_incomplete: service, database, user, and password are required")
-	}
-	namespace := runtimepkg.NamespaceForTenant(app.TenantID)
-	host := model.PostgresRWServiceName(serviceName)
-	if host == "" {
-		return nil, fmt.Errorf("managed_postgres_incomplete: service name is required")
-	}
-	databaseURL := (&url.URL{
-		Scheme: "postgres",
-		User:   url.UserPassword(user, password),
-		Host:   host + "." + namespace + ".svc.cluster.local:5432",
-		Path:   "/" + database,
-		RawQuery: url.Values{
-			"sslmode": []string{"disable"},
-		}.Encode(),
-	}).String()
-
-	backendTenantID := app.TenantID
-	platformBackup := app.ID == "control-plane-postgres"
-	if platformBackup {
-		backendTenantID = ""
-	}
-	backend, err := s.store.GetBackupBackendForUse(run.BackendID, backendTenantID, platformBackup)
-	if err != nil {
-		return nil, err
-	}
-	policyEngine := strings.TrimSpace(run.Target.Engine)
-	remoteSnapshotRequired := run.Target.RemoteSnapshotRequired
-	if run.PolicyID != "" {
-		policy, policyErr := s.store.GetBackupPolicy(run.PolicyID, app.TenantID, false)
-		if policyErr != nil {
-			return nil, fmt.Errorf("backup_policy_unavailable: %w", policyErr)
-		}
-		policy = model.NormalizeBackupPolicy(policy)
-		policyEngine = policy.Engine
-		remoteSnapshotRequired = policy.RemoteSnapshotRequired
-	}
-	resolvedTarget, resolvedEngine, err := resolveBackupEngine(run.Target, policyEngine, remoteSnapshotRequired)
-	if err != nil {
-		return nil, err
-	}
-	run.Target = resolvedTarget
-	if resolvedEngine == model.BackupEngineLonghornSnapshot {
-		return s.runAppDatabaseLonghornBackup(ctx, run, app, backend)
-	}
-	objectBackend, err := newDataObjectBackend(model.BackupBackendAsDataBackend(backend))
-	if err != nil {
-		return nil, err
-	}
-	target := model.NormalizeBackupTarget(run.Target)
-	target.Type = model.BackupTargetAppDatabase
-	target.TenantID = app.TenantID
-	target.ProjectID = app.ProjectID
-	target.AppID = app.ID
-	target.Name = firstNonEmptyString(target.Name, app.Name)
-	target.Database = database
-	target.RuntimeID = runtimeID
-	target.ServiceName = serviceName
-	baseKey := path.Join("apps", app.TenantID, app.ProjectID, app.ID, run.ID)
-	run.TenantID, run.ProjectID, run.AppID, run.Target = app.TenantID, app.ProjectID, app.ID, target
-	dump := backupworker.PostgresDump{
-		SourceURL: databaseURL, Label: "app database", Backend: backend,
-		Manifest: model.BackupManifest{
-			Kind:      model.BackupArtifactKindAppPGDump,
-			ObjectKey: baseKey + "/database.dump", ManifestObjectKey: baseKey + "/manifest.json",
-			Metadata: map[string]string{
-				"app_id":        app.ID,
-				"app_name":      app.Name,
-				"tenant_id":     app.TenantID,
-				"project_id":    app.ProjectID,
-				"runtime_id":    runtimeID,
-				"namespace":     namespace,
-				"service_name":  serviceName,
-				"database":      database,
-				"cnpg_cluster":  serviceName,
-				"restore_modes": "plan-only,clone,replace",
-			},
-		},
-	}
-	return dump.Run(ctx, run, newBackupObjectUploadTransaction(s, run, objectBackend), s.store)
+func (s *Server) runPersistentStorageBackup(ctx context.Context, run model.BackupRun) ([]model.BackupArtifact, error) {
+	return (backupworker.FileEngines{Store: s.store, Log: s.log}).RunPersistentStorage(ctx, run)
 }
 
-func (s *Server) runPersistentStorageBackup(ctx context.Context, run model.BackupRun) (artifacts []model.BackupArtifact, retErr error) {
-	if strings.TrimSpace(run.BackendID) == "" {
-		return nil, fmt.Errorf("backup_backend_missing: backup backend is not configured")
-	}
-	appID := firstNonEmptyString(run.AppID, run.Target.AppID)
-	if appID == "" {
-		return nil, fmt.Errorf("app_id_missing: persistent storage backup requires an app id")
-	}
-	app, err := s.store.GetApp(appID)
-	if err != nil {
-		return nil, err
-	}
-	storage, storageKind := appPersistentStorageBackupSpec(app)
-	if storage == nil {
-		return nil, fmt.Errorf("persistent_storage_missing: app has no persistent storage or workspace backup target")
-	}
-	sourceRoot, ok := persistentStorageBackupSourceRoot(app)
-	if !ok {
-		return nil, fmt.Errorf("persistent_storage_source_unavailable: FUGUE_BACKUP_PERSISTENT_STORAGE_ROOT is not mounted for the file-level worker")
-	}
-	info, err := os.Stat(sourceRoot)
-	if err != nil {
-		return nil, fmt.Errorf("stat persistent storage source: %w", err)
-	}
-	if !info.IsDir() {
-		return nil, fmt.Errorf("persistent_storage_source_invalid: %s is not a directory", sourceRoot)
-	}
-	backend, objectBackend, err := s.backupObjectBackendForRun(run, app.TenantID, false)
-	if err != nil {
-		return nil, err
-	}
-	tmpDir, err := os.MkdirTemp("", "fugue-persistent-storage-backup-*")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(tmpDir)
-	archivePath := filepath.Join(tmpDir, "persistent-storage.tar.gz")
-	files, logicalBytes, err := writeFileArchive(sourceRoot, archivePath)
-	if err != nil {
-		return nil, err
-	}
-	size, sha256sum, err := fileSizeAndSHA256(archivePath)
-	if err != nil {
-		return nil, err
-	}
-	version := backupVersionLabel(run.Version)
-	target := model.NormalizeBackupTarget(run.Target)
-	target.Type = model.BackupTargetPersistentStorage
-	target.TenantID = app.TenantID
-	target.ProjectID = app.ProjectID
-	target.AppID = app.ID
-	target.Name = firstNonEmptyString(target.Name, app.Name)
-	target.RuntimeID = firstNonEmptyString(target.RuntimeID, app.Spec.RuntimeID)
-	baseKey := path.Join("apps", app.TenantID, app.ProjectID, app.ID, run.ID, "persistent-storage")
-	archiveKey := baseKey + "/persistent-storage.tar.gz"
-	manifestKey := baseKey + "/manifest.json"
-	uploadRun := run
-	uploadRun.TenantID = app.TenantID
-	uploadRun.ProjectID = app.ProjectID
-	uploadRun.AppID = app.ID
-	uploadRun.Target = target
-	upload := newBackupObjectUploadTransaction(s, uploadRun, objectBackend)
-	defer upload.CleanupOnError(ctx, &retErr)
-	file, err := os.Open(archivePath)
-	if err != nil {
-		return nil, err
-	}
-	if err := upload.Put(ctx, archiveKey, file, size); err != nil {
-		_ = file.Close()
-		return nil, fmt.Errorf("upload persistent storage archive: %w", err)
-	}
-	_ = file.Close()
-	if err := objectBackend.VerifySHA256(ctx, archiveKey, size, sha256sum); err != nil {
-		return nil, fmt.Errorf("verify persistent storage archive: %w", err)
-	}
-	manifest := model.NormalizeBackupManifest(model.BackupManifest{
-		RunID:             run.ID,
-		PolicyID:          run.PolicyID,
-		Target:            target,
-		Kind:              model.BackupArtifactKindFileArchive,
-		Version:           version,
-		Format:            "tar+gzip",
-		Compression:       "gzip",
-		ObjectKey:         archiveKey,
-		ManifestObjectKey: manifestKey,
-		SizeBytes:         size,
-		LogicalBytes:      logicalBytes,
-		SHA256:            sha256sum,
-		Metadata: map[string]string{
-			"app_id":                    app.ID,
-			"app_name":                  app.Name,
-			"tenant_id":                 app.TenantID,
-			"project_id":                app.ProjectID,
-			"runtime_id":                target.RuntimeID,
-			"storage_kind":              storageKind,
-			"storage_mode":              storage.Mode,
-			"storage_class":             storage.StorageClassName,
-			"claim_name":                storage.ClaimName,
-			"backup_strategy":           "file-archive",
-			"source_root":               sourceRoot,
-			"restore_target":            "new-pvc",
-			"restore_verification":      "manifest-checksum-tar-headers",
-			"cutover":                   "normal-deploy-operation",
-			"rollback":                  "retain-old-pvc-until-explicit-delete",
-			"volume_snapshot_supported": boolStringFromBool(detectCSIVolumeSnapshotSupport()),
-			"pvc_clone_supported":       boolStringFromBool(storageSupportsPVCClone(*storage)),
-		},
-		Files:     files,
-		CreatedAt: time.Now().UTC(),
-	})
-	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
-	if err != nil {
-		return nil, err
-	}
-	if err := upload.Put(ctx, manifestKey, bytes.NewReader(manifestBytes), int64(len(manifestBytes))); err != nil {
-		return nil, fmt.Errorf("upload persistent storage manifest: %w", err)
-	}
-	artifact, err := s.store.CreateBackupArtifactForRun(model.BackupArtifact{
-		RunID:             run.ID,
-		PolicyID:          run.PolicyID,
-		TenantID:          app.TenantID,
-		ProjectID:         app.ProjectID,
-		AppID:             app.ID,
-		Target:            target,
-		BackendID:         backend.ID,
-		Kind:              model.BackupArtifactKindFileArchive,
-		Version:           version,
-		ObjectKey:         archiveKey,
-		ManifestObjectKey: manifestKey,
-		SHA256:            sha256sum,
-		SizeBytes:         size,
-		LogicalBytes:      logicalBytes,
-		Status:            model.BackupArtifactStatusActive,
-		Billable:          backend.Billable,
-		BillingClass:      backupBillingClass(backend),
-		Manifest:          manifest,
-	}, run.LeaseOwner)
-	if err != nil {
-		return nil, err
-	}
-	upload.Commit()
-	return []model.BackupArtifact{artifact}, nil
+func (s *Server) runDataWorkspaceBackup(ctx context.Context, run model.BackupRun) ([]model.BackupArtifact, error) {
+	return (backupworker.WorkspaceEngine{Store: s.store, Log: s.log}).Run(ctx, run)
 }
 
-func (s *Server) runDataWorkspaceBackup(ctx context.Context, run model.BackupRun) (artifacts []model.BackupArtifact, retErr error) {
-	if strings.TrimSpace(run.BackendID) == "" {
-		return nil, fmt.Errorf("backup_backend_missing: backup backend is not configured")
-	}
-	workspaceID := firstNonEmptyString(run.Target.WorkspaceID, run.Target.Name)
-	if workspaceID == "" {
-		return nil, fmt.Errorf("workspace_id_missing: data workspace backup requires a workspace id")
-	}
-	workspace, err := s.store.GetDataWorkspace(workspaceID, run.TenantID, run.TenantID == "")
-	if err != nil {
-		return nil, err
-	}
-	snapshot, err := s.resolveDataWorkspaceBackupSnapshot(workspace, run)
-	if err != nil {
-		return nil, err
-	}
-	backend, objectBackend, err := s.backupObjectBackendForRun(run, workspace.TenantID, false)
-	if err != nil {
-		return nil, err
-	}
-	version := backupVersionLabel(firstNonEmptyString(run.Version, snapshot.Version))
-	target := model.NormalizeBackupTarget(run.Target)
-	target.Type = model.BackupTargetDataWorkspace
-	target.TenantID = workspace.TenantID
-	target.ProjectID = workspace.ProjectID
-	target.WorkspaceID = workspace.ID
-	target.Name = workspace.Name
-	baseKey := path.Join("data-workspaces", workspace.TenantID, workspace.ProjectID, workspace.ID, run.ID)
-	manifestKey := baseKey + "/manifest.json"
-	uploadRun := run
-	uploadRun.TenantID = workspace.TenantID
-	uploadRun.ProjectID = workspace.ProjectID
-	uploadRun.Target = target
-	upload := newBackupObjectUploadTransaction(s, uploadRun, objectBackend)
-	defer upload.CleanupOnError(ctx, &retErr)
-	manifest := model.NormalizeBackupManifest(model.BackupManifest{
-		RunID:             run.ID,
-		PolicyID:          run.PolicyID,
-		Target:            target,
-		Kind:              model.BackupArtifactKindDataSnapshot,
-		Version:           version,
-		Format:            "data-workspace-snapshot-reference",
-		ObjectKey:         snapshot.ID,
-		ManifestObjectKey: manifestKey,
-		SizeBytes:         snapshot.TotalBytes,
-		LogicalBytes:      snapshot.TotalBytes,
-		SHA256:            snapshot.ManifestDigest,
-		Metadata: map[string]string{
-			"workspace_id":           workspace.ID,
-			"workspace_name":         workspace.Name,
-			"snapshot_id":            snapshot.ID,
-			"snapshot_version":       snapshot.Version,
-			"manifest_digest":        snapshot.ManifestDigest,
-			"file_count":             strconv.Itoa(snapshot.FileCount),
-			"asset_count":            strconv.Itoa(snapshot.AssetCount),
-			"total_bytes":            strconv.FormatInt(snapshot.TotalBytes, 10),
-			"storage_backend_id":     workspace.StorageBackendID,
-			"retention_protection":   "protected-backup-artifacts-are-not-expired",
-			"restore_plan":           "data-workspace-snapshot-materialization",
-			"blob_retention_policy":  "do-not-delete-blobs-referenced-by-protected-snapshots",
-			"snapshot_creation_mode": dataWorkspaceSnapshotCreationMode(run, snapshot),
-		},
-		CreatedAt: time.Now().UTC(),
-	})
-	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
-	if err != nil {
-		return nil, err
-	}
-	if err := upload.Put(ctx, manifestKey, bytes.NewReader(manifestBytes), int64(len(manifestBytes))); err != nil {
-		return nil, fmt.Errorf("upload data workspace backup manifest: %w", err)
-	}
-	artifact, err := s.store.CreateBackupArtifactForRun(model.BackupArtifact{
-		RunID:             run.ID,
-		PolicyID:          run.PolicyID,
-		TenantID:          workspace.TenantID,
-		ProjectID:         workspace.ProjectID,
-		Target:            target,
-		BackendID:         backend.ID,
-		Kind:              model.BackupArtifactKindDataSnapshot,
-		Version:           version,
-		ObjectKey:         snapshot.ID,
-		ManifestObjectKey: manifestKey,
-		SHA256:            snapshot.ManifestDigest,
-		SizeBytes:         int64(len(manifestBytes)),
-		LogicalBytes:      snapshot.TotalBytes,
-		Status:            model.BackupArtifactStatusActive,
-		Protected:         true,
-		Billable:          backend.Billable,
-		BillingClass:      backupBillingClass(backend),
-		ManifestDigest:    snapshot.ManifestDigest,
-		Manifest:          manifest,
-	}, run.LeaseOwner)
-	if err != nil {
-		return nil, err
-	}
-	upload.Commit()
-	return []model.BackupArtifact{artifact}, nil
+func (s *Server) runRegistryBackup(ctx context.Context, run model.BackupRun) ([]model.BackupArtifact, error) {
+	return (backupworker.FileEngines{Store: s.store, Log: s.log, Registry: s.backupRegistryConfig()}).RunRegistry(ctx, run)
 }
 
-func (s *Server) runRegistryBackup(ctx context.Context, run model.BackupRun) (artifacts []model.BackupArtifact, retErr error) {
-	if strings.TrimSpace(run.BackendID) == "" {
-		return nil, fmt.Errorf("backup_backend_missing: backup backend is not configured")
+func (s *Server) backupRegistryConfig() backupworker.RegistryConfig {
+	return backupworker.RegistryConfig{
+		PushBase: s.registryPushBase, PullBase: s.registryPullBase,
+		Mirror: s.clusterJoinRegistryEndpoint, GCLeaseName: s.registryGCLeaseName,
 	}
-	backend, objectBackend, err := s.backupObjectBackendForRun(run, "", true)
-	if err != nil {
-		return nil, err
-	}
-	version := backupVersionLabel(run.Version)
-	target := model.NormalizeBackupTarget(run.Target)
-	target.Type = model.BackupTargetRegistry
-	target.Component = firstNonEmptyString(target.Component, "registry")
-	baseKey := path.Join("platform", "registry", run.ID)
-	uploadRun := run
-	uploadRun.Target = target
-	upload := newBackupObjectUploadTransaction(s, uploadRun, objectBackend)
-	defer upload.CleanupOnError(ctx, &retErr)
-	if s.registryIsExternalized() {
-		manifestKey := baseKey + "/manifest.json"
-		manifest := model.NormalizeBackupManifest(model.BackupManifest{
-			RunID:             run.ID,
-			PolicyID:          run.PolicyID,
-			Target:            target,
-			Kind:              model.BackupArtifactKindRegistryArchive,
-			Version:           version,
-			Format:            "externalized-registry-reference",
-			ManifestObjectKey: manifestKey,
-			Metadata: map[string]string{
-				"registry_push_base": s.registryPushBase,
-				"registry_pull_base": s.registryPullBase,
-				"registry_mirror":    s.clusterJoinRegistryEndpoint,
-				"externalized":       "true",
-				"backup_strategy":    "external-provider-backup",
-			},
-			CreatedAt: time.Now().UTC(),
-		})
-		manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
-		if err != nil {
-			return nil, err
-		}
-		sum := sha256.Sum256(manifestBytes)
-		sha256sum := hex.EncodeToString(sum[:])
-		manifest.SHA256 = sha256sum
-		if err := upload.Put(ctx, manifestKey, bytes.NewReader(manifestBytes), int64(len(manifestBytes))); err != nil {
-			return nil, fmt.Errorf("upload registry reference manifest: %w", err)
-		}
-		artifact, err := s.store.CreateBackupArtifactForRun(model.BackupArtifact{
-			RunID:             run.ID,
-			PolicyID:          run.PolicyID,
-			Target:            target,
-			BackendID:         backend.ID,
-			Kind:              model.BackupArtifactKindRegistryArchive,
-			Version:           version,
-			ManifestObjectKey: manifestKey,
-			SHA256:            sha256sum,
-			SizeBytes:         int64(len(manifestBytes)),
-			LogicalBytes:      0,
-			Status:            model.BackupArtifactStatusActive,
-			Billable:          backend.Billable,
-			BillingClass:      backupBillingClass(backend),
-			Manifest:          manifest,
-		}, run.LeaseOwner)
-		if err != nil {
-			return nil, err
-		}
-		upload.Commit()
-		return []model.BackupArtifact{artifact}, nil
-	}
-	sourceRoot := strings.TrimSpace(os.Getenv("FUGUE_BACKUP_REGISTRY_ROOT"))
-	if sourceRoot == "" {
-		return nil, fmt.Errorf("registry_source_unavailable: bundled registry backup requires FUGUE_BACKUP_REGISTRY_ROOT to be mounted")
-	}
-	if gcRunning := strings.TrimSpace(os.Getenv("FUGUE_BACKUP_REGISTRY_GC_RUNNING")); strings.EqualFold(gcRunning, "true") {
-		return nil, fmt.Errorf("registry_gc_running: registry backup is blocked while registry GC is running")
-	}
-	tmpDir, err := os.MkdirTemp("", "fugue-registry-backup-*")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(tmpDir)
-	archivePath := filepath.Join(tmpDir, "registry.tar.gz")
-	files, logicalBytes, err := writeFileArchive(sourceRoot, archivePath)
-	if err != nil {
-		return nil, err
-	}
-	size, sha256sum, err := fileSizeAndSHA256(archivePath)
-	if err != nil {
-		return nil, err
-	}
-	archiveKey := baseKey + "/registry.tar.gz"
-	manifestKey := baseKey + "/manifest.json"
-	file, err := os.Open(archivePath)
-	if err != nil {
-		return nil, err
-	}
-	if err := upload.Put(ctx, archiveKey, file, size); err != nil {
-		_ = file.Close()
-		return nil, fmt.Errorf("upload registry archive: %w", err)
-	}
-	_ = file.Close()
-	if err := objectBackend.VerifySHA256(ctx, archiveKey, size, sha256sum); err != nil {
-		return nil, fmt.Errorf("verify registry archive: %w", err)
-	}
-	manifest := model.NormalizeBackupManifest(model.BackupManifest{
-		RunID:             run.ID,
-		PolicyID:          run.PolicyID,
-		Target:            target,
-		Kind:              model.BackupArtifactKindRegistryArchive,
-		Version:           version,
-		Format:            "tar+gzip",
-		Compression:       "gzip",
-		ObjectKey:         archiveKey,
-		ManifestObjectKey: manifestKey,
-		SizeBytes:         size,
-		LogicalBytes:      logicalBytes,
-		SHA256:            sha256sum,
-		Metadata: map[string]string{
-			"backup_strategy":        "file-archive",
-			"registry_gc_lease_name": s.registryGCLeaseName,
-			"gc_coordination":        "blocked-when-FUGUE_BACKUP_REGISTRY_GC_RUNNING=true",
-			"source_root":            sourceRoot,
-		},
-		Files:     files,
-		CreatedAt: time.Now().UTC(),
-	})
-	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
-	if err != nil {
-		return nil, err
-	}
-	if err := upload.Put(ctx, manifestKey, bytes.NewReader(manifestBytes), int64(len(manifestBytes))); err != nil {
-		return nil, fmt.Errorf("upload registry manifest: %w", err)
-	}
-	artifact, err := s.store.CreateBackupArtifactForRun(model.BackupArtifact{
-		RunID:             run.ID,
-		PolicyID:          run.PolicyID,
-		Target:            target,
-		BackendID:         backend.ID,
-		Kind:              model.BackupArtifactKindRegistryArchive,
-		Version:           version,
-		ObjectKey:         archiveKey,
-		ManifestObjectKey: manifestKey,
-		SHA256:            sha256sum,
-		SizeBytes:         size,
-		LogicalBytes:      logicalBytes,
-		Status:            model.BackupArtifactStatusActive,
-		Billable:          backend.Billable,
-		BillingClass:      backupBillingClass(backend),
-		Manifest:          manifest,
-	}, run.LeaseOwner)
-	if err != nil {
-		return nil, err
-	}
-	upload.Commit()
-	return []model.BackupArtifact{artifact}, nil
-}
-
-func (s *Server) backupObjectBackendForRun(run model.BackupRun, tenantID string, platformAdmin bool) (model.BackupBackend, *dataObjectBackend, error) {
-	backend, err := s.store.GetBackupBackendForUse(run.BackendID, tenantID, platformAdmin)
-	if err != nil {
-		return model.BackupBackend{}, nil, err
-	}
-	objectBackend, err := newDataObjectBackend(model.BackupBackendAsDataBackend(backend))
-	if err != nil {
-		return model.BackupBackend{}, nil, err
-	}
-	return backend, objectBackend, nil
-}
-
-func backupVersionLabel(raw string) string {
-	version := strings.TrimSpace(raw)
-	if version == "" {
-		version = "v" + time.Now().UTC().Format("20060102-150405")
-	}
-	return version
-}
-
-func appPersistentStorageBackupSpec(app model.App) (*model.AppPersistentStorageSpec, string) {
-	if app.Spec.PersistentStorage != nil {
-		storage := *app.Spec.PersistentStorage
-		return &storage, "persistent_storage"
-	}
-	if app.Spec.Workspace != nil {
-		workspace := *app.Spec.Workspace
-		mountPath, err := model.NormalizeAppWorkspaceMountPath(workspace.MountPath)
-		if err != nil {
-			mountPath = model.DefaultAppWorkspaceMountPath
-		}
-		storage := model.AppPersistentStorageSpec{
-			Mode:             model.AppPersistentStorageModeMovableRWO,
-			StoragePath:      workspace.StoragePath,
-			StorageSize:      workspace.StorageSize,
-			StorageClassName: workspace.StorageClassName,
-			ResetToken:       workspace.ResetToken,
-			Mounts: []model.AppPersistentStorageMount{{
-				Kind: model.AppPersistentStorageMountKindDirectory,
-				Path: mountPath,
-				Mode: 0o755,
-			}},
-		}
-		return &storage, "workspace"
-	}
-	return nil, ""
-}
-
-func persistentStorageBackupSourceRoot(app model.App) (string, bool) {
-	root := strings.TrimSpace(os.Getenv("FUGUE_BACKUP_PERSISTENT_STORAGE_ROOT"))
-	if root == "" {
-		return "", false
-	}
-	replacements := map[string]string{
-		"{tenant_id}":  app.TenantID,
-		"{project_id}": app.ProjectID,
-		"{app_id}":     app.ID,
-		"{app_name}":   app.Name,
-	}
-	for key, value := range replacements {
-		root = strings.ReplaceAll(root, key, value)
-	}
-	return filepath.Clean(root), true
-}
-
-func writeFileArchive(sourceRoot, archivePath string) ([]model.BackupManifestFile, int64, error) {
-	sourceRoot = filepath.Clean(sourceRoot)
-	out, err := os.Create(archivePath)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer out.Close()
-	gw := gzip.NewWriter(out)
-	defer gw.Close()
-	tw := tar.NewWriter(gw)
-	defer tw.Close()
-	var files []model.BackupManifestFile
-	var logicalBytes int64
-	err = filepath.WalkDir(sourceRoot, func(current string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if current == sourceRoot {
-			return nil
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(sourceRoot, current)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-		if rel == "." || rel == "" {
-			return nil
-		}
-		linkTarget := ""
-		if info.Mode()&os.ModeSymlink != 0 {
-			linkTarget, _ = os.Readlink(current)
-		}
-		header, err := tar.FileInfoHeader(info, linkTarget)
-		if err != nil {
-			return err
-		}
-		header.Name = rel
-		if err := tw.WriteHeader(header); err != nil {
-			return err
-		}
-		manifestFile := model.BackupManifestFile{
-			Path:  rel,
-			Size:  info.Size(),
-			MTime: info.ModTime().UTC(),
-		}
-		switch {
-		case entry.Type().IsDir():
-			manifestFile.Kind = "directory"
-		case info.Mode()&os.ModeSymlink != 0:
-			manifestFile.Kind = "symlink"
-		case info.Mode().IsRegular():
-			manifestFile.Kind = "file"
-			file, err := os.Open(current)
-			if err != nil {
-				return err
-			}
-			hasher := sha256.New()
-			written, copyErr := io.Copy(io.MultiWriter(tw, hasher), file)
-			closeErr := file.Close()
-			if copyErr != nil {
-				return copyErr
-			}
-			if closeErr != nil {
-				return closeErr
-			}
-			if written != info.Size() {
-				return fmt.Errorf("archive file %s wrote %d bytes, expected %d", rel, written, info.Size())
-			}
-			logicalBytes += written
-			manifestFile.SHA256 = hex.EncodeToString(hasher.Sum(nil))
-		default:
-			manifestFile.Kind = "special"
-		}
-		files = append(files, manifestFile)
-		return nil
-	})
-	if err != nil {
-		return nil, 0, err
-	}
-	return files, logicalBytes, nil
-}
-
-func (s *Server) resolveDataWorkspaceBackupSnapshot(workspace model.DataWorkspace, run model.BackupRun) (model.DataSnapshot, error) {
-	version := strings.TrimSpace(run.Version)
-	if version != "" {
-		if snapshot, err := s.store.GetDataSnapshot(workspace.ID, version); err == nil {
-			return snapshot, nil
-		}
-	}
-	latest, err := s.store.LatestDataSnapshot(workspace.ID)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return s.store.CreateDataSnapshot(model.DataSnapshot{
-				WorkspaceID: workspace.ID,
-				Version:     firstNonEmptyString(version, backupVersionLabel("")),
-				Message:     "created by Fugue backup policy because no data workspace snapshot existed",
-				Manifest: model.DataManifest{
-					WorkspaceID: workspace.ID,
-					Entries:     []model.DataManifestEntry{},
-				},
-				CreatedBy: "backup-worker",
-			})
-		}
-		return model.DataSnapshot{}, err
-	}
-	if version == "" || version == latest.Version {
-		return latest, nil
-	}
-	return s.store.CreateDataSnapshot(model.DataSnapshot{
-		WorkspaceID: workspace.ID,
-		Version:     version,
-		Message:     "created by Fugue backup policy from latest data workspace snapshot " + latest.ID,
-		Manifest:    latest.Manifest,
-		CreatedBy:   "backup-worker",
-	})
-}
-
-func dataWorkspaceSnapshotCreationMode(run model.BackupRun, snapshot model.DataSnapshot) string {
-	if strings.TrimSpace(run.Version) == "" || strings.TrimSpace(run.Version) == snapshot.Version {
-		return "referenced-existing-snapshot"
-	}
-	return "created-versioned-snapshot-reference"
-}
-
-func detectCSIVolumeSnapshotSupport() bool {
-	value := strings.TrimSpace(strings.ToLower(os.Getenv("FUGUE_BACKUP_CSI_VOLUME_SNAPSHOT_SUPPORTED")))
-	return value == "1" || value == "true" || value == "yes"
-}
-
-func storageSupportsPVCClone(storage model.AppPersistentStorageSpec) bool {
-	mode := strings.TrimSpace(storage.Mode)
-	return mode == model.AppPersistentStorageModeDedicatedPVC || mode == model.AppPersistentStorageModeMovableRWO
-}
-
-func boolStringFromBool(value bool) string {
-	if value {
-		return "true"
-	}
-	return "false"
-}
-
-func (s *Server) registryIsExternalized() bool {
-	for _, value := range []string{s.registryPushBase, s.registryPullBase, s.clusterJoinRegistryEndpoint} {
-		if looksBundledRegistryEndpoint(value) {
-			return false
-		}
-	}
-	return strings.TrimSpace(s.registryPushBase) != "" || strings.TrimSpace(s.registryPullBase) != "" || strings.TrimSpace(s.clusterJoinRegistryEndpoint) != ""
-}
-
-func looksBundledRegistryEndpoint(raw string) bool {
-	value := strings.TrimSpace(strings.ToLower(raw))
-	if value == "" {
-		return false
-	}
-	return strings.Contains(value, "svc.cluster.local") ||
-		strings.Contains(value, "fugue-registry") ||
-		strings.Contains(value, "registry.fugue.internal") ||
-		strings.HasPrefix(value, "127.") ||
-		strings.HasPrefix(value, "localhost") ||
-		strings.HasPrefix(value, "10.") ||
-		strings.HasPrefix(value, "100.64.")
 }
 
 func (s *Server) testBackupBackend(ctx context.Context, backendID string, principal model.Principal) (bool, string) {
@@ -3050,20 +1975,6 @@ func (s *Server) controlPlaneBackupDatabaseURL() string {
 		return value
 	}
 	return strings.TrimSpace(os.Getenv("DATABASE_URL"))
-}
-
-func fileSizeAndSHA256(path string) (int64, string, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return 0, "", err
-	}
-	defer file.Close()
-	hash := sha256.New()
-	size, err := io.Copy(hash, file)
-	if err != nil {
-		return 0, "", err
-	}
-	return size, hex.EncodeToString(hash.Sum(nil)), nil
 }
 
 func backupBillingClass(backend model.BackupBackend) string {
@@ -3188,7 +2099,7 @@ func (s *Server) controlPlaneCNPGBackupIntegrationLabel() string {
 }
 
 func (s *Server) registryBackupPosture() model.BackupPosture {
-	externalized := s.registryIsExternalized()
+	externalized := s.backupRegistryConfig().Externalized()
 	status := "blocked"
 	message := "registry endpoint is not configured"
 	if strings.TrimSpace(s.registryPushBase) != "" || strings.TrimSpace(s.registryPullBase) != "" || strings.TrimSpace(s.clusterJoinRegistryEndpoint) != "" {
@@ -3417,7 +2328,7 @@ func boolLabel(value bool) string {
 }
 
 func (s *Server) persistentStoragePostureMessage(app model.App) (string, bool) {
-	storage, kind := appPersistentStorageBackupSpec(app)
+	storage, kind := backupworker.PersistentStorageSpec(app)
 	if storage == nil {
 		return "persistent storage is not configured", true
 	}
@@ -3432,16 +2343,16 @@ func (s *Server) persistentStoragePostureMessage(app model.App) (string, bool) {
 		return fmt.Sprintf("%s backup blocked: runtime %s does not support persistent workspaces", kind, runtimeType), true
 	}
 	strategy := "file-archive"
-	if detectCSIVolumeSnapshotSupport() {
+	if backupworker.CSIVolumeSnapshotSupported() {
 		strategy = "csi-snapshot"
-	} else if storageSupportsPVCClone(*storage) {
+	} else if backupworker.StorageSupportsPVCClone(*storage) {
 		strategy = "pvc-clone-or-file-archive"
 	}
 	workerRoot := "not-mounted"
-	if _, ok := persistentStorageBackupSourceRoot(app); ok {
+	if _, ok := backupworker.PersistentStorageSourceRoot(app); ok {
 		workerRoot = "mounted"
 	}
-	return fmt.Sprintf("%s backup strategy=%s csi_snapshot=%t pvc_clone=%t file_worker=%s", kind, strategy, detectCSIVolumeSnapshotSupport(), storageSupportsPVCClone(*storage), workerRoot), false
+	return fmt.Sprintf("%s backup strategy=%s csi_snapshot=%t pvc_clone=%t file_worker=%s", kind, strategy, backupworker.CSIVolumeSnapshotSupported(), backupworker.StorageSupportsPVCClone(*storage), workerRoot), false
 }
 
 func (s *Server) appBackupPosture(app model.App, policies []model.BackupPolicy, artifacts []model.BackupArtifact) []model.BackupPosture {

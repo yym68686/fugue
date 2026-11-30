@@ -91,7 +91,8 @@ func AnalyzeNormalizedTopology(topology NormalizedTopology, preferredPrimary str
 	if len(deployable) == 0 {
 		return TopologyPlan{}, fmt.Errorf("topology does not define any deployable application services")
 	}
-	if err := validateTopologyDependencies(deployable, servicesByName); err != nil {
+	dependencyWarnings, err := validateTopologyDependencies(deployable, servicesByName)
+	if err != nil {
 		return TopologyPlan{}, err
 	}
 
@@ -111,6 +112,7 @@ func AnalyzeNormalizedTopology(topology NormalizedTopology, preferredPrimary str
 
 	managedBackings := make(map[string]ManagedBackingPlan)
 	warnings := append([]string(nil), topology.Warnings...)
+	warnings = append(warnings, dependencyWarnings...)
 	for _, service := range topology.Services {
 		if !managedBackingService(service) {
 			continue
@@ -195,6 +197,62 @@ func ResolveTopologyServiceEnvironment(plan TopologyPlan, serviceName string, de
 		return nil, inferenceReport, nil
 	}
 	return rewritten, inferenceReport, nil
+}
+
+// ResolveTopologyServiceRuntime uses the same service identities as env
+// resolution. A Service only routes to ready Pods, so this also gates later
+// Pod replacements that are not started by a Fugue deploy operation.
+func ResolveTopologyServiceRuntime(plan TopologyPlan, service ComposeService, deployment TopologyDeployment) (*model.AppComposeRuntime, error) {
+	readiness, err := service.ExecReadiness()
+	if err != nil {
+		return nil, err
+	}
+	checks := &model.AppComposeRuntime{Readiness: readiness}
+	for _, name := range service.DependsOn {
+		rule := service.DependencyRule(name)
+		if !rule.Required || rule.Condition != ComposeDependencyHealthy {
+			continue
+		}
+		if backing, ok := plan.ManagedBackings[name]; ok {
+			if postgres, ok := deployment.ManagedPostgresByOwner[backing.OwnerService]; ok && strings.TrimSpace(postgres.ServiceName) != "" {
+				host := model.NormalizePostgresServiceName(postgres.ServiceName, "")
+				checks.StartupEndpoints = append(checks.StartupEndpoints, model.AppStartupTCPDependency{Host: host, Port: 5432})
+			}
+			continue
+		}
+		checks.HealthyServices = append(checks.HealthyServices, name)
+		host := deployment.ServiceHosts[name]
+		if port := deployment.ServicePorts[name]; host != "" && port > 0 {
+			checks.StartupEndpoints = append(checks.StartupEndpoints, model.AppStartupTCPDependency{Host: host, Port: port})
+		}
+	}
+	return checks, nil
+}
+
+func TopologyDeployDependencies(plan TopologyPlan, serviceName string) []string {
+	serviceName = strings.TrimSpace(serviceName)
+	seen := map[string]struct{}{}
+	var dependencies []string
+	for _, binding := range plan.BindingsBySource[serviceName] {
+		switch strings.TrimSpace(binding.Source) {
+		case "", BindingSourceExplicit, BindingSourceDependsOn:
+		default:
+			continue
+		}
+		dependency := strings.TrimSpace(binding.Service)
+		if dependency == "" || dependency == serviceName {
+			continue
+		}
+		if _, exists := findTopologyService(plan.Deployable, dependency); !exists {
+			continue
+		}
+		if _, exists := seen[dependency]; !exists {
+			seen[dependency] = struct{}{}
+			dependencies = append(dependencies, dependency)
+		}
+	}
+	sort.Strings(dependencies)
+	return dependencies
 }
 
 // resolveFugueManifestEnvironmentReferences expands the small, typed set of
@@ -356,16 +414,79 @@ func randomHex(numBytes int) (string, error) {
 	return fmt.Sprintf("%x", buf), nil
 }
 
-func validateTopologyDependencies(deployable []ComposeService, servicesByName map[string]ComposeService) error {
+func validateTopologyDependencies(deployable []ComposeService, servicesByName map[string]ComposeService) ([]string, error) {
+	var warnings []string
 	for _, service := range deployable {
+		if _, err := service.ExecReadiness(); err != nil {
+			return nil, err
+		}
+		if service.Healthcheck != nil && (service.Healthcheck.StartPeriod != "" || service.Healthcheck.StartInterval != "") {
+			warnings = append(warnings, fmt.Sprintf("compose service %q uses readiness checks from startup; Docker healthcheck start_period/start_interval are not applied", service.Name))
+		}
 		for _, dep := range service.DependsOn {
-			if _, ok := servicesByName[dep]; ok {
+			rule := service.DependencyRule(dep)
+			target, exists := servicesByName[dep]
+			if !rule.Required {
+				warnings = append(warnings, fmt.Sprintf("compose service %q has optional dependency %q; it does not block activation", service.Name, dep))
 				continue
 			}
-			return fmt.Errorf("compose service %q depends_on unsupported service %q", service.Name, dep)
+			if !exists {
+				return nil, fmt.Errorf("compose service %q depends_on unsupported service %q", service.Name, dep)
+			}
+			if rule.Condition == ComposeDependencyCompleted {
+				return nil, fmt.Errorf("compose service %q depends on %q with service_completed_successfully, which requires a one-shot job", service.Name, dep)
+			}
+			if rule.Condition == ComposeDependencyHealthy && !managedBackingService(target) {
+				readiness, err := target.ExecReadiness()
+				if err != nil {
+					return nil, err
+				}
+				if readiness == nil {
+					return nil, fmt.Errorf("compose service %q requires service_healthy for %q, which needs an enabled topology healthcheck", service.Name, dep)
+				}
+			}
 		}
 	}
-	return nil
+	// Include explicit workload bindings, which are also blocking deploy edges.
+	visiting, done := map[string]bool{}, map[string]bool{}
+	var visit func(string) error
+	visit = func(name string) error {
+		if visiting[name] {
+			return fmt.Errorf("cyclic compose deployment dependency at service %q", name)
+		}
+		if done[name] {
+			return nil
+		}
+		visiting[name] = true
+		service := servicesByName[name]
+		deps := make([]string, 0, len(service.DependsOn)+len(service.Bindings))
+		for _, dep := range service.DependsOn {
+			if service.DependencyRule(dep).Required {
+				deps = append(deps, dep)
+			}
+		}
+		for _, binding := range service.Bindings {
+			if binding.Service != name {
+				deps = append(deps, binding.Service)
+			}
+		}
+		for _, dep := range deps {
+			if servicesByName[dep].Kind == ComposeServiceKindApp {
+				if err := visit(dep); err != nil {
+					return err
+				}
+			}
+		}
+		delete(visiting, name)
+		done[name] = true
+		return nil
+	}
+	for _, service := range deployable {
+		if err := visit(service.Name); err != nil {
+			return nil, err
+		}
+	}
+	return warnings, nil
 }
 
 func findTopologyService(services []ComposeService, name string) (ComposeService, bool) {
@@ -407,7 +528,7 @@ func inferBindingsForService(service ComposeService, servicesByName map[string]C
 		inferenceReport = appendInference(inferenceReport, InferenceLevelInfo, "binding", service.Name, "kept explicit binding from %q to %q", service.Name, binding.Service)
 	}
 	for _, dep := range service.DependsOn {
-		if _, ok := servicesByName[dep]; !ok {
+		if _, ok := servicesByName[dep]; !ok || !service.DependencyRule(dep).Required {
 			continue
 		}
 		bindings = append(bindings, ServiceBinding{Service: dep, Source: BindingSourceDependsOn})

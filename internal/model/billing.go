@@ -79,28 +79,44 @@ type TenantBillingEvent struct {
 }
 
 type TenantBillingSummary struct {
-	TenantID                  string               `json:"tenant_id"`
-	AppCount                  int                  `json:"app_count"`
-	Status                    string               `json:"status"`
-	StatusReason              string               `json:"status_reason,omitempty"`
-	BYOVPSFree                bool                 `json:"byo_vps_free"`
-	OverCap                   bool                 `json:"over_cap"`
-	BalanceRestricted         bool                 `json:"balance_restricted"`
-	ManagedCap                BillingResourceSpec  `json:"managed_cap"`
-	ManagedCommitted          BillingResourceSpec  `json:"managed_committed"`
-	ManagedRecoveryReserved   BillingResourceSpec  `json:"managed_recovery_reserved"`
-	ManagedAvailable          BillingResourceSpec  `json:"managed_available"`
-	CurrentUsage              *ResourceUsage       `json:"current_usage,omitempty"`
-	DefaultAppResources       BillingResourceSpec  `json:"default_app_resources"`
-	DefaultPostgresResources  BillingResourceSpec  `json:"default_postgres_resources"`
-	PriceBook                 BillingPriceBook     `json:"price_book"`
-	HourlyRateMicroCents      int64                `json:"hourly_rate_microcents"`
-	MonthlyEstimateMicroCents int64                `json:"monthly_estimate_microcents"`
-	BalanceMicroCents         int64                `json:"balance_microcents"`
-	RunwayHours               *float64             `json:"runway_hours,omitempty"`
-	LastAccruedAt             time.Time            `json:"last_accrued_at"`
-	UpdatedAt                 time.Time            `json:"updated_at"`
-	Events                    []TenantBillingEvent `json:"events"`
+	TenantID                  string                 `json:"tenant_id"`
+	AppCount                  int                    `json:"app_count"`
+	Status                    string                 `json:"status"`
+	StatusReason              string                 `json:"status_reason,omitempty"`
+	BYOVPSFree                bool                   `json:"byo_vps_free"`
+	OverCap                   bool                   `json:"over_cap"`
+	BalanceRestricted         bool                   `json:"balance_restricted"`
+	PausedWorkloads           []BillingWorkloadPause `json:"paused_workloads,omitempty"`
+	ManagedCap                BillingResourceSpec    `json:"managed_cap"`
+	ManagedCommitted          BillingResourceSpec    `json:"managed_committed"`
+	ManagedRecoveryReserved   BillingResourceSpec    `json:"managed_recovery_reserved"`
+	ManagedAvailable          BillingResourceSpec    `json:"managed_available"`
+	CurrentUsage              *ResourceUsage         `json:"current_usage,omitempty"`
+	DefaultAppResources       BillingResourceSpec    `json:"default_app_resources"`
+	DefaultPostgresResources  BillingResourceSpec    `json:"default_postgres_resources"`
+	PriceBook                 BillingPriceBook       `json:"price_book"`
+	HourlyRateMicroCents      int64                  `json:"hourly_rate_microcents"`
+	MonthlyEstimateMicroCents int64                  `json:"monthly_estimate_microcents"`
+	BalanceMicroCents         int64                  `json:"balance_microcents"`
+	RunwayHours               *float64               `json:"runway_hours,omitempty"`
+	LastAccruedAt             time.Time              `json:"last_accrued_at"`
+	UpdatedAt                 time.Time              `json:"updated_at"`
+	Events                    []TenantBillingEvent   `json:"events"`
+}
+
+const (
+	BillingWorkloadApp      = "app"
+	BillingWorkloadPostgres = "postgres"
+	BillingWorkloadPausing  = "pausing"
+	BillingWorkloadPaused   = "paused"
+)
+
+type BillingWorkloadPause struct {
+	ID       string    `json:"id"`
+	Kind     string    `json:"kind"`
+	Name     string    `json:"name"`
+	Phase    string    `json:"phase"`
+	PausedAt time.Time `json:"paused_at"`
 }
 
 func DefaultManagedAppResources() ResourceSpec {

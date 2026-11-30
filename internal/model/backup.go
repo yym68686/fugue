@@ -340,6 +340,15 @@ func NormalizeBackupTarget(target BackupTarget) BackupTarget {
 	return target
 }
 
+func BackupRunTerminalStatus(status string) bool {
+	switch strings.TrimSpace(strings.ToLower(status)) {
+	case BackupRunStatusSucceeded, BackupRunStatusFailed, BackupRunStatusCanceled, BackupRunStatusBlocked:
+		return true
+	default:
+		return false
+	}
+}
+
 // BackupRunNeedsCoordinationLease defines the shared snapshot/release fencing
 // domain. Pending recovery and execution must agree on which runs use it.
 func BackupRunNeedsCoordinationLease(run BackupRun) bool {

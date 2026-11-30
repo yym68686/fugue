@@ -970,11 +970,12 @@ func TestSafeZeroDowntimeRolloutPausesAlignmentWhenCandidateFailsRetireGate(t *t
 		t.Fatalf("prepare safe rollout: %v", err)
 	}
 
-	if err := svc.completeSafeZeroDowntimeRollout(context.Background(), op, state); !errors.Is(err, errSafeRolloutTrafficPending) {
+	err = svc.completeSafeZeroDowntimeRollout(context.Background(), op, state)
+	if !errors.Is(err, errSafeRolloutCanonicalPending) || !strings.Contains(safeRolloutPendingResult(err), "promoted release health probe failed") {
 		t.Fatalf("complete safe rollout should remain pending instead of aborting promoted release: %v", err)
 	}
-	if state.StableAlignmentAllowed {
-		t.Fatal("expected stable alignment to stay paused after candidate retire gate failure")
+	if state.StableAlignmentAllowed || state.ServingVerified {
+		t.Fatal("failed active probe claimed stable alignment or serving proof")
 	}
 	steps, err := stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe")
 	if err != nil {

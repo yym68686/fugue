@@ -31,22 +31,15 @@ func TestLonghornBackupRequiresExplicitRemoteEngine(t *testing.T) {
 	}
 }
 
-func TestLonghornBackupStatusRejectsWrongTarget(t *testing.T) {
-	status := longhornBackupStatus{State: "Completed", BackupTargetName: "other"}
-	if status.BackupTargetName == "default" {
-		t.Fatal("fixture must exercise target mismatch")
-	}
-}
-
 func TestResolveBackupEngineRejectsRemoteRequirementOnLogicalDump(t *testing.T) {
-	_, _, err := resolveBackupEngine(model.BackupTarget{Type: model.BackupTargetAppDatabase}, model.BackupEngineLogicalPGDump, true)
+	_, _, err := backupworker.ResolveDatabaseEngine(model.BackupTarget{Type: model.BackupTargetAppDatabase}, model.BackupEngineLogicalPGDump, true)
 	if err == nil {
 		t.Fatal("expected remote snapshot requirement to reject logical pg_dump")
 	}
 }
 
 func TestResolveBackupEngineMakesLonghornRemoteExplicit(t *testing.T) {
-	target, engine, err := resolveBackupEngine(model.BackupTarget{Type: model.BackupTargetAppDatabase}, model.BackupEngineLonghornSnapshot, false)
+	target, engine, err := backupworker.ResolveDatabaseEngine(model.BackupTarget{Type: model.BackupTargetAppDatabase}, model.BackupEngineLonghornSnapshot, false)
 	if err != nil {
 		t.Fatalf("resolve Longhorn engine: %v", err)
 	}
@@ -56,14 +49,14 @@ func TestResolveBackupEngineMakesLonghornRemoteExplicit(t *testing.T) {
 }
 
 func TestResolveBackupEngineRejectsLonghornForNonDatabaseTarget(t *testing.T) {
-	_, _, err := resolveBackupEngine(model.BackupTarget{Type: model.BackupTargetPersistentStorage}, model.BackupEngineLonghornSnapshot, false)
+	_, _, err := backupworker.ResolveDatabaseEngine(model.BackupTarget{Type: model.BackupTargetPersistentStorage}, model.BackupEngineLonghornSnapshot, false)
 	if err == nil {
 		t.Fatal("expected Longhorn engine to reject non database target")
 	}
 }
 
 func TestLonghornObjectNameMalformedResponseDoesNotPanic(t *testing.T) {
-	if got := longhornObjectName(map[string]any{"metadata": "malformed"}); got != "" {
+	if got := backupworker.LonghornObjectName(map[string]any{"metadata": "malformed"}); got != "" {
 		t.Fatalf("expected empty name, got %q", got)
 	}
 }

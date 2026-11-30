@@ -328,10 +328,15 @@ ORDER BY created_at ASC
 	}
 
 	serviceRows, err := tx.QueryContext(ctx, `
-SELECT id, tenant_id, project_id, owner_app_id, name, description, type, provisioner, status, spec_json, current_runtime_started_at, current_runtime_ready_at, created_at, updated_at
-FROM fugue_backing_services
-WHERE `+predicate+`
-ORDER BY created_at ASC
+SELECT b.id, b.tenant_id, b.project_id, b.owner_app_id, b.name, b.description, b.type, b.provisioner, b.status,
+  CASE WHEN p.stopped_at IS NOT NULL AND b.spec_json ? 'postgres'
+    THEN jsonb_set(b.spec_json,'{postgres,suspended}','true'::jsonb)
+    ELSE b.spec_json END,
+  b.current_runtime_started_at, b.current_runtime_ready_at, b.created_at, b.updated_at
+FROM fugue_backing_services b
+LEFT JOIN fugue_billing_workload_pauses p ON p.workload_id=b.id AND p.tenant_id=b.tenant_id AND p.kind='postgres'
+WHERE b.`+predicate+`
+ORDER BY b.created_at ASC
 `, tenantArg)
 	if err != nil {
 		return storeProjection{}, fmt.Errorf("list billing services: %w", err)

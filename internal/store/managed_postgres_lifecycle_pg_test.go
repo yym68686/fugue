@@ -933,6 +933,12 @@ func expectPGLifecycleBackingServiceForUpdate(mock sqlmock.Sqlmock, now time.Tim
 		))
 }
 
+func expectPGNoBillingPause(mock sqlmock.Sqlmock, tenantID, workloadID string) {
+	mock.ExpectQuery(`SELECT EXISTS\(SELECT 1 FROM fugue_billing_workload_pauses`).
+		WithArgs(tenantID, workloadID).
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
+}
+
 func expectPGLifecycleBillingAccrual(mock sqlmock.Sqlmock, now time.Time, tenantID, projectID, appID, serviceID string) {
 	future := time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)
 	record := defaultTenantBilling(tenantID, future)
@@ -960,7 +966,7 @@ func expectPGLifecycleBillingAccrual(mock sqlmock.Sqlmock, now time.Time, tenant
 		Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres",
 		RuntimeID: "runtime_us", StorageSize: "1Gi", Instances: 1,
 	}})
-	mock.ExpectQuery(`(?s)FROM fugue_backing_services.*WHERE tenant_id = \$1`).
+	mock.ExpectQuery(`(?s)FROM fugue_backing_services.*WHERE b\.tenant_id = \$1`).
 		WithArgs(tenantID).
 		WillReturnRows(sqlmock.NewRows([]string{
 			"id", "tenant_id", "project_id", "owner_app_id", "name", "description", "type", "provisioner", "status", "spec_json", "current_runtime_started_at", "current_runtime_ready_at", "created_at", "updated_at",

@@ -426,18 +426,11 @@ func (s *Service) prepareSafeCanonicalHandoffMode(ctx context.Context, client *k
 	}
 
 	gatePolicy := s.safeRolloutPlanForApp(app).Gate
+	if gate := s.evaluateSafeRolloutHandoffGate(ctx, app, release, gatePolicy, false); gate.Status == model.AppReleaseGateStatusFail {
+		return nil, fmt.Errorf("%w: promoted release health probe failed", errSafeCanonicalHandoffPending)
+	}
 	edgeSince := time.Now().UTC()
 	if stopOnly {
-		// This worker can stop only the already-withdrawn source; it cannot
-		// publish traffic or the replacement. Passive release metrics gate
-		// those changes, not the lifetime of an already-draining cohort.
-		if len(gatePolicy.Probes) > 0 {
-			for _, result := range s.releaseGateEvaluator().RunProbes(ctx, release, gatePolicy.Probes) {
-				if result.Status != model.AppReleaseGateStatusPass {
-					return nil, fmt.Errorf("%w: promoted release active probe failed", errSafeCanonicalHandoffPending)
-				}
-			}
-		}
 		// The live Edge proof still checks the current route digest and
 		// heartbeat freshness. Do not require a new periodic heartbeat on
 		// every short stop attempt, after withdrawal was already proved.
@@ -445,8 +438,6 @@ func (s *Service) prepareSafeCanonicalHandoffMode(ctx context.Context, client *k
 		if release.PromotedAt != nil && release.PromotedAt.After(edgeSince) {
 			edgeSince = *release.PromotedAt
 		}
-	} else if gate := s.evaluateSafeRolloutCandidateRetireGate(ctx, app, release, gatePolicy); gate.Status == model.AppReleaseGateStatusFail {
-		return nil, fmt.Errorf("%w: promoted release health gate failed", errSafeCanonicalHandoffPending)
 	}
 	proof, err := s.edgeBundleObserverForSafeRollout().WaitForSafeRolloutEdgeRouteBundle(ctx, app, release, 0, edgeSince)
 	if err != nil || !proof.Ready {

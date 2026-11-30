@@ -45,6 +45,7 @@ func TestPGIndependentImageMigrationAdmissionPreservesConsumer(t *testing.T) {
 	expectPGNoActiveAppDatabaseRestore(mock, app.ID)
 	expectPGRuntimeReservationAvailable(mock, "runtime_us")
 	expectPGLifecycleBillingAccrual(mock, now, app.TenantID, app.ProjectID, app.ID, svc.ID)
+	expectPGNoBillingPause(mock, app.TenantID, svc.ID)
 	expectPGNoActiveAppCPUResize(mock, app.ID)
 	mock.ExpectExec(`(?s)INSERT INTO fugue_operations`).WithArgs(
 		sqlmock.AnyArg(), app.TenantID, pgimage.OperationType, model.OperationStatusPending, model.ExecutionModeManaged, model.ActorTypeAPIKey, "requester", app.ID, svc.ID, "runtime_us", "runtime_us", nil,

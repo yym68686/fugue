@@ -2539,8 +2539,16 @@ RETURNING `+backupRunReturningColumns(), id, leaseOwner, lockedUntil, now))
 func (s *Store) pgHeartbeatBackupRun(id, leaseOwner string, now time.Time, leaseTTL time.Duration) (model.BackupRun, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return model.BackupRun{}, err
+	}
+	defer tx.Rollback()
+	if err := admitAPIBackupExecutionMutation(ctx, tx); err != nil {
+		return model.BackupRun{}, err
+	}
 	lockedUntil := now.Add(leaseTTL)
-	heartbeat, err := scanBackupRun(s.db.QueryRowContext(ctx, `
+	heartbeat, err := scanBackupRun(tx.QueryRowContext(ctx, `
 UPDATE fugue_backup_runs
 SET locked_until = $3, heartbeat_at = $4, updated_at = $4
 WHERE id = $1 AND status = 'running' AND lease_owner = $2 AND locked_until IS NOT NULL AND locked_until >= $4
@@ -2548,7 +2556,10 @@ RETURNING `+backupRunReturningColumns(), id, leaseOwner, lockedUntil, now))
 	if errors.Is(err, ErrNotFound) {
 		return model.BackupRun{}, ErrConflict
 	}
-	return heartbeat, err
+	if err != nil {
+		return model.BackupRun{}, err
+	}
+	return heartbeat, tx.Commit()
 }
 
 func (s *Store) pgRecoverStaleBackupRun(observed model.BackupRun, now time.Time) (model.BackupRun, error) {
@@ -2561,6 +2572,13 @@ func (s *Store) pgRecoverStaleBackupRun(observed model.BackupRun, now time.Time)
 	defer tx.Rollback()
 	if err := admitAPIBackupExecutionMutation(ctx, tx); err != nil {
 		return model.BackupRun{}, err
+	}
+	var held bool
+	if err := tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`, backupAttemptLockPrefix+observed.ID).Scan(&held); err != nil {
+		return model.BackupRun{}, err
+	}
+	if !held {
+		return model.BackupRun{}, ErrConflict
 	}
 	query := `
 UPDATE fugue_backup_runs
@@ -2610,6 +2628,9 @@ func (s *Store) pgFinishBackupRun(id, leaseOwner string, finish BackupRunFinish)
 		return model.BackupRun{}, err
 	}
 	defer tx.Rollback()
+	if err := admitAPIBackupExecutionMutation(ctx, tx); err != nil {
+		return model.BackupRun{}, err
+	}
 	finished, err := scanBackupRun(tx.QueryRowContext(ctx, `
 UPDATE fugue_backup_runs
 SET status = $3, locked_until = NULL, heartbeat_at = $4, bytes_written = $5, artifact_count = $6, error_code = $7, error_message = $8, updated_at = $4, finished_at = $4
@@ -2802,6 +2823,9 @@ func (s *Store) pgCreateBackupArtifact(artifact model.BackupArtifact, leaseOwner
 		}
 	}
 	if leaseOwner != "" {
+		if err := admitAPIBackupExecutionMutation(ctx, tx); err != nil {
+			return model.BackupArtifact{}, err
+		}
 		var runPolicyID sql.NullString
 		err := tx.QueryRowContext(ctx, `
 SELECT policy_id

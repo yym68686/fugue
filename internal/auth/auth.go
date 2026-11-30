@@ -11,7 +11,7 @@ import (
 	"fugue/internal/httpx"
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
-	"fugue/internal/store"
+	storecontract "fugue/internal/store/contract"
 	"fugue/internal/workloadidentity"
 )
 
@@ -34,8 +34,15 @@ func WithRequestTimingObserver(ctx context.Context, observe func(time.Duration))
 	return context.WithValue(ctx, requestTimingObserverKey{}, observe)
 }
 
+type CredentialStore interface {
+	GetTenant(string) (model.Tenant, error)
+	AuthenticateAPIKey(string) (model.Principal, error)
+	AuthenticateRuntimeKey(string) (model.Runtime, model.Principal, error)
+	AuthenticateNodeUpdater(string) (model.NodeUpdater, model.Principal, error)
+}
+
 type Authenticator struct {
-	Store                            *store.Store
+	store                            CredentialStore
 	BootstrapAdminKey                string
 	WorkloadIdentitySigningKey       string
 	PlatformComponentIdentityKeyring platformcontrol.PlatformComponentIdentityKeyring
@@ -43,9 +50,9 @@ type Authenticator struct {
 	ParticipationObserverKeyring     platformcontrol.PlatformComponentIdentityKeyring
 }
 
-func New(store *store.Store, bootstrapAdminKey string) *Authenticator {
+func New(store CredentialStore, bootstrapAdminKey string) *Authenticator {
 	return &Authenticator{
-		Store:             store,
+		store:             store,
 		BootstrapAdminKey: bootstrapAdminKey,
 	}
 }
@@ -203,7 +210,7 @@ func (a *Authenticator) authenticateRequest(r *http.Request) (model.Principal, e
 	if err != nil || principal.TenantID == "" {
 		return principal, err
 	}
-	tenant, err := a.Store.GetTenant(principal.TenantID)
+	tenant, err := a.store.GetTenant(principal.TenantID)
 	if err != nil || tenant.Status == model.TenantStatusAccessHeld {
 		return model.Principal{}, errors.New("tenant access unavailable")
 	}
@@ -249,23 +256,23 @@ func (a *Authenticator) authenticateCredential(r *http.Request) (model.Principal
 		}, nil
 	}
 
-	principal, err := a.Store.AuthenticateAPIKey(secret)
+	principal, err := a.store.AuthenticateAPIKey(secret)
 	if err == nil {
 		return principal, nil
 	}
-	if !errors.Is(err, store.ErrNotFound) {
+	if !errors.Is(err, storecontract.ErrNotFound) {
 		return model.Principal{}, err
 	}
 
-	_, runtimePrincipal, err := a.Store.AuthenticateRuntimeKey(secret)
+	_, runtimePrincipal, err := a.store.AuthenticateRuntimeKey(secret)
 	if err == nil {
 		return runtimePrincipal, nil
 	}
-	if !errors.Is(err, store.ErrNotFound) {
+	if !errors.Is(err, storecontract.ErrNotFound) {
 		return model.Principal{}, err
 	}
 
-	_, nodeUpdaterPrincipal, err := a.Store.AuthenticateNodeUpdater(secret)
+	_, nodeUpdaterPrincipal, err := a.store.AuthenticateNodeUpdater(secret)
 	if err == nil {
 		return nodeUpdaterPrincipal, nil
 	}

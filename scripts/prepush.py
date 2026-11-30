@@ -559,6 +559,10 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
         ],
     }
     non_go_tasks: dict[str, list[str] | None] = {}
+    if tests_before_build:
+        # The generator reads the OpenAPI source and checked-in output. Its
+        # check does not use the artifact built from the selected Go packages.
+        non_go_tasks["openapi-generated"] = go_dependent_tasks.pop("openapi-generated")
     if LOCALPV_HOST_CONTRACT_INPUTS.intersection(paths):
         non_go_tasks["localpv-host-contract"] = [
             "go", "test", "-count=1", "./internal/localpvsafety/hostcontract",
@@ -810,7 +814,7 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
         if build_before_tests and test_commands:
             affected_futures[phase_one.submit(execute, "affected-tests", None)] = "affected-tests"
 
-        if not failures:
+        if not failures and go_dependent_tasks:
             with concurrent.futures.ThreadPoolExecutor(
                 max_workers=len(go_dependent_tasks)
             ) as go_phase:

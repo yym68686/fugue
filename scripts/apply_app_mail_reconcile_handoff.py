@@ -21,7 +21,8 @@ SCHEMA = "fugue.app-mail-reconcile-handoff/v1"
 ACTIVATION = Path("internal/schemamigrate/app_mail_reconcile_activate.sql")
 OWNER = "app-mail-reconcile/owner/v1"
 SEED = "app-mail-reconcile/seed/v1"
-COMMON = ("internal/appmail", "internal/store/app_mail.go", "internal/store/app_mail_reconcile.go")
+COMMON = ("internal/appmail", "internal/store/app_mail.go", "internal/store/app_mail_reconcile.go",
+          "internal/store/internal/appmailpg")
 API_WRITER_PATHS = COMMON + ("internal/api/app_mail.go",)
 SCHEMA_ENTRYPOINT = ("internal/store/postgres.go",)
 API_PATHS = API_WRITER_PATHS + SCHEMA_ENTRYPOINT + ("cmd/fugue-api/main.go", "deploy/releases/api/deployment.json")

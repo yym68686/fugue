@@ -411,6 +411,7 @@ func zeroDowntimeRestartInputsDiffer(currentSpec, desiredSpec model.AppSpec) boo
 	if !reflect.DeepEqual(currentSpec.Image, desiredSpec.Image) ||
 		!reflect.DeepEqual(currentSpec.Command, desiredSpec.Command) ||
 		!reflect.DeepEqual(currentSpec.Args, desiredSpec.Args) ||
+		!reflect.DeepEqual(currentSpec.ComposeRuntime, desiredSpec.ComposeRuntime) ||
 		!reflect.DeepEqual(currentSpec.Env, desiredSpec.Env) ||
 		!reflect.DeepEqual(currentSpec.GeneratedEnv, desiredSpec.GeneratedEnv) ||
 		!reflect.DeepEqual(currentSpec.SSH, desiredSpec.SSH) ||
@@ -435,6 +436,7 @@ func comparableZeroDowntimeRestartSpec(spec model.AppSpec) model.AppSpec {
 	normalized.Image = ""
 	normalized.Command = nil
 	normalized.Args = nil
+	normalized.ComposeRuntime = nil
 	normalized.Env = nil
 	normalized.GeneratedEnv = nil
 	normalized.SSH = nil

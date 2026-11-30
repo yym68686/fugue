@@ -19,6 +19,7 @@ import (
 
 	"fugue/internal/httpx"
 	"fugue/internal/model"
+	"fugue/internal/store"
 )
 
 type orphanManifestAdoptRequest struct {
@@ -100,7 +101,7 @@ func (s *Server) handleAdoptOrphanManifest(w http.ResponseWriter, r *http.Reques
 	if req.Execute {
 		// Serialize against exact-manifest deletion and failed-run object GC.
 		acquired, lockErr := s.store.WithAdvisoryLock(ctx, orphanManifestCleanupLock, func() error {
-			gcAcquired, gcErr := s.store.WithAdvisoryLock(ctx, backupFailedRunGCLock, inspect)
+			gcAcquired, gcErr := s.store.WithAdvisoryLock(ctx, store.BackupFailedRunObjectGCLock, inspect)
 			if gcErr != nil {
 				return gcErr
 			}
