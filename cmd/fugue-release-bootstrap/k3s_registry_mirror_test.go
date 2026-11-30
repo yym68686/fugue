@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,6 +38,34 @@ func TestRenderK3sRegistryMirror(t *testing.T) {
 	if err := run(t.Context(), []string{"render-k3s-registry-mirror", host, ca, "config", path}, &out); err != nil ||
 		out.String() != "disable-default-registry-endpoint: true\n" {
 		t.Fatalf("fallback is not disabled: %v %s", err, &out)
+	}
+}
+
+func TestRenderK3sRegistryMirrorPreservesReviewedMirrors(t *testing.T) {
+	raw := []byte("mirrors:\n  other.fixture.test:\n    endpoint: [https://second.fixture.test]\n")
+	path := filepath.Join(t.TempDir(), "registries.yaml")
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	base := []string{"render-k3s-registry-mirror", "registry.fixture.test", "/ca.crt", "registries", path}
+	var out bytes.Buffer
+	if err := run(t.Context(), append(base, fmt.Sprintf("sha256:%x", sha256.Sum256(raw))), &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, fragment := range []string{"other.fixture.test:", "https://second.fixture.test", "ghcr.io:"} {
+		if !strings.Contains(out.String(), fragment) {
+			t.Errorf("reviewed output missing %q", fragment)
+		}
+	}
+	out.Reset()
+	if err := run(t.Context(), append(base, "sha256:"+strings.Repeat("0", 64)), &out); err == nil || out.Len() != 0 {
+		t.Fatalf("stale review pin produced output: %v %s", err, &out)
+	}
+	out.Reset()
+	if err := run(t.Context(), []string{"render-k3s-registry-mirror", "registry.fixture.test", "/ca.crt", "trust", path}, &out); err != nil ||
+		!strings.Contains(out.String(), "https://second.fixture.test") ||
+		!strings.Contains(out.String(), "ca_file: /ca.crt") || strings.Contains(out.String(), "ghcr.io:") {
+		t.Fatalf("trust-only render changed mirror policy: %v %s", err, &out)
 	}
 }
 

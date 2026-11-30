@@ -71,9 +71,16 @@ fugue-release-bootstrap render-k3s-registry-mirror REGISTRY NODE_CA_FILE config
 Pass the independent TLS hostname, with a port if needed, as `REGISTRY`.
 `NODE_CA_FILE` is the absolute CA path on each enrolled node. Append the
 absolute path of that node's existing `registries.yaml` to both commands
-when present. The renderer preserves TLS entries outside this enrollment and
-rejects other explicit mirrors because K3s disables default endpoint fallback
-for every configured mirror. The first command renders `registries.yaml`.
+when present. For a direct pull from the origin using the reviewed digest,
+the `trust` mode renders only the TLS enrollment into `registries.yaml`
+while preserving all existing mirrors. The full renderer preserves TLS
+entries outside this enrollment and requires the exact `sha256:<hex>` of the
+existing file as a final argument if it already defines other mirrors.
+Review the effect on each first because
+K3s disables default endpoint fallback for every configured mirror.
+Wildcard mirrors require separate configuration. Save generated registry
+files with the same access restrictions as the input, which can contain
+registry credentials. The first command renders `registries.yaml`.
 The second renders the corresponding K3s configuration drop-in. The
 commands read local files and write to standard output.
 
