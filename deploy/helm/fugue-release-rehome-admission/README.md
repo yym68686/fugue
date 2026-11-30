@@ -1,0 +1,48 @@
+# Registry rehome admission
+
+This chart hosts Guardian's one-intent HTTPS admission service independently
+of the Fugue API. The service checks the exact Deployment update against the
+signed claim and owner approval using a dedicated read-only PostgreSQL login.
+The Pod has no Kubernetes credentials. The chart grants no provider role
+and does not register a webhook or alter the protected workload.
+
+Install the chart with `active=false` to reserve an internal Service address.
+Use a dedicated namespace with Restricted Pod Security admission. Read back
+the assigned ClusterIP and choose the TLS endpoint that the Kubernetes API
+server can actually reach. Pin that endpoint and its certificate identity
+in the existing Guardian enrollment. Keep `clusterIP` unset for dynamic
+allocation, or set it to the reserved address on later renders.
+
+Once an exact intent and approval are recorded, set `active=true` and populate
+the digest-pinned Guardian image, `intentDigest`, `approvalDigest` and
+`inputsSecret`. The values `apiServerPeers` and `databasePeers` are Kubernetes
+NetworkPolicy peers. Set them to the measured API-server source and the
+enrolled PostgreSQL endpoint. The service DNS egress rule is for K3s CoreDNS.
+Use the target node constraints when only some nodes trust the release origin.
+
+Prepare the existing Secret outside GitHub with these six keys. Never put
+the Secret or its contents in Git or Helm values.
+
+| Key | Purpose |
+| --- | --- |
+| `admission.json` | Existing `registry-rehome-admission` profile |
+| `journal.json` | Pinned PostgreSQL TLS profile and trusted owner public keys |
+| `admission-ca.crt` | Certificate authority for the admission listener |
+| `tls.crt` | Serving leaf and any required chain |
+| `tls.key` | Serving leaf private key |
+| `database-ca.crt` | TLS root referenced by the journal database connection |
+
+In `admission.json`, use `/private/journal.json`, `/private/admission-ca.crt`,
+`/private/tls.crt` and `/private/tls.key` for the file inputs. Use
+`0.0.0.0:8443` as the listener and the enrolled HTTPS URL as
+`admissionEndpoint`. Point the PostgreSQL connection's `sslrootcert` at
+`/private/database-ca.crt`. The Secret projection is read by a non-root
+init container and staged with mode 0600 into a memory-backed volume.
+Use a new Secret name for a new or rotated profile so that the Pod restarts
+with the intended inputs.
+
+Keep the plain freeze in force while verifying HTTPS reachability and
+webhook invocation by every API endpoint. Only after the existing cutover
+gate confirms revocation and drainage should the temporary writer exception
+be enabled. Remove the webhook and close the temporary writer's access
+before deactivating the service, and retain the settled receipt independently.

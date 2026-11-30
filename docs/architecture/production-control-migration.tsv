@@ -155,6 +155,7 @@ release-file	deploy/releases/api/intent.json	migrate	import live authority and p
 release-file	deploy/releases/backup-inventory-worker/database.json	migrate	Fugue-owned PostgreSQL capability and scoped credential enrollment
 release-file	deploy/releases/backup-inventory-worker/intent.json	migrate	import the live standby release and its predecessor into the native catalog
 release-file	deploy/releases/backup-inventory-worker/resources.json	migrate	native release catalog and standby Worker identity
+release-file	deploy/releases/backup-inventory-worker/writer-handoff.json	migrate	native journal baseline for the verified backup inventory Worker and its database ownership
 release-file	deploy/releases/components.json	migrate	native release catalog or runtime topology, resolved by stable identity
 release-file	deploy/releases/controller/app-mail-reconcile-handoff.json	migrate	retain scheduler ownership transfer, verified predecessor and observed first reconciliation in the native journal
 release-file	deploy/releases/controller/app-mail-recovery-observation.json	migrate	retain the live Controller successor and recovery evidence for the native rollback check

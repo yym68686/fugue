@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"fugue/internal/backupusage/inventoryscan"
 	"fugue/internal/model"
@@ -172,13 +173,40 @@ print(activation_sql(provision, uid))
 	if _, err := inFlight.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended('backup-inventory-writer/v1',0))`); err != nil {
 		t.Fatal(err)
 	}
-	if err := apply(activationSQL); err == nil || !strings.Contains(err.Error(), "backup inventory has an in-flight page") {
-		t.Fatalf("transfer did not refuse the in-flight page: %v", err)
+	activation := make(chan error, 1)
+	go func() { activation <- apply(activationSQL) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var waiting bool
+		if err := admin.QueryRowContext(ctx, `WITH k AS (SELECT hashtextextended('backup-inventory-writer/v1',0) id)
+SELECT EXISTS (SELECT FROM pg_locks l CROSS JOIN k WHERE l.locktype='advisory' AND l.objsubid=1
+    AND l.database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND NOT l.granted
+    AND l.mode='ExclusiveLock' AND l.classid=((k.id >> 32) & 4294967295)::oid AND l.objid=(k.id & 4294967295)::oid)`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case err := <-activation:
+			t.Fatalf("transfer completed before the in-flight page released its lock: %v", err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("handoff did not queue behind the current page")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if held, err := legacy.Update(ctx, namespace, nil, func([]byte) ([]byte, error) {
+		t.Fatal("a new API page overtook the pending handoff")
+		return nil, nil
+	}); held || err != nil {
+		t.Fatalf("new API page could not be fenced while handoff was queued: %v", err)
 	}
 	if err := inFlight.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	if err := apply(activationSQL); err != nil {
+	if err := <-activation; err != nil {
 		t.Fatal(err)
 	}
 	if held, err := legacy.Update(ctx, namespace, nil, func([]byte) ([]byte, error) {

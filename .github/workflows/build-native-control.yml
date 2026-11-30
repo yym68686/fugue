@@ -9,6 +9,7 @@ on:
       - 'assets/**'
       - 'cmd/**'
       - 'deploy/helm/fugue-release-origin/**'
+      - 'deploy/helm/fugue-release-rehome-admission/**'
       - 'internal/**'
       - 'scripts/**'
       - 'go.mod'
@@ -32,6 +33,8 @@ jobs:
           version: v4.2.0
       - name: Verify write isolation and byte-exact release retention
         run: bash deploy/helm/fugue-release-origin/smoke-test.sh
+      - name: Verify independent admission deployment renders without provider credentials
+        run: bash deploy/helm/fugue-release-rehome-admission/smoke-test.sh
   observer-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 15

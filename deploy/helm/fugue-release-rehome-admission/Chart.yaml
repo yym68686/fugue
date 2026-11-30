@@ -1,0 +1,5 @@
+apiVersion: v2
+name: fugue-release-rehome-admission
+description: Independent admission service for a Fugue registry rehome
+type: application
+version: 0.1.0

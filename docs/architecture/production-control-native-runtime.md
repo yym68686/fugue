@@ -1227,8 +1227,11 @@ authority bound to pre-restore database role OIDs.
   and namespace UID, live release source, and pending claim before sending
   the single request. While ordinary release writes stay frozen, the
   provider webhook compares the actual old/new Deployment and rechecks the
-  signed claim and owner approval using a SELECT-only identity. A lost
-  reply or webhook outage does not trigger another write. Install and
+  signed claim and owner approval using a SELECT-only identity. The
+  [admission chart](../../deploy/helm/fugue-release-rehome-admission/README.md)
+  reserves the internal endpoint before the service is activated with the
+  exact intent and approval. A lost reply or webhook outage does not
+  trigger another write. Install and
   positively verify the fail-closed webhook on every serving endpoint
   before enabling the temporary writer exception. A policy object's
   readback alone is not that verification. The standalone Guardian's

@@ -1,0 +1,10 @@
+active: false
+image: ""
+clusterIP: ""
+inputsSecret: ""
+intentDigest: ""
+approvalDigest: ""
+apiServerPeers: []
+databasePeers: []
+databasePort: 5432
+nodeSelector: {}

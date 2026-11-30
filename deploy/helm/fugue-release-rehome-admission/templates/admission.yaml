@@ -1,0 +1,152 @@
+{{- $labels := dict "app.kubernetes.io/name" .Chart.Name "app.kubernetes.io/instance" .Release.Name -}}
+{{- if and .Values.active (not .Values.apiServerPeers) -}}
+{{- fail "apiServerPeers are required for active admission" -}}
+{{- end -}}
+{{- if and .Values.active (not .Values.databasePeers) -}}
+{{- fail "databasePeers are required for active admission" -}}
+{{- end -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  {{- with .Values.clusterIP }}
+  clusterIP: {{ . | quote }}
+  {{- end }}
+  selector:
+    {{- toYaml $labels | nindent 4 }}
+  ports:
+    - name: https
+      port: 443
+      targetPort: https
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml $labels | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  {{- if .Values.active }}
+  ingress:
+    - from:
+        {{- toYaml .Values.apiServerPeers | nindent 8 }}
+      ports:
+        - port: 8443
+          protocol: TCP
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+    - to:
+        {{- toYaml .Values.databasePeers | nindent 8 }}
+      ports:
+        - port: {{ .Values.databasePort }}
+          protocol: TCP
+  {{- else }}
+  ingress: []
+  egress: []
+  {{- end }}
+{{- if .Values.active }}
+{{- $image := required "set the verified Guardian image" .Values.image -}}
+{{- if not (regexMatch "^[^@[:space:]]+@sha256:[a-f0-9]{64}$" $image) -}}
+{{- fail "image must be pinned by SHA-256 digest" -}}
+{{- end -}}
+{{- $secret := required "set inputsSecret to the private admission inputs" .Values.inputsSecret -}}
+{{- range $digest := list .Values.intentDigest .Values.approvalDigest -}}
+{{- if not (regexMatch "^sha256:[a-f0-9]{64}$" $digest) -}}
+{{- fail "intentDigest and approvalDigest must be SHA-256 digests" -}}
+{{- end -}}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- toYaml $labels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- toYaml $labels | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: stage-private-inputs
+          image: {{ $image | quote }}
+          command: [/bin/sh, -ec]
+          args:
+            - |
+              umask 077
+              for input in admission.json journal.json admission-ca.crt tls.crt tls.key database-ca.crt; do
+                cp "/input/$input" "/private/$input"
+                chmod 0600 "/private/$input"
+              done
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 10m, memory: 8Mi }
+            limits: { memory: 32Mi }
+          volumeMounts:
+            - { name: inputs, mountPath: /input, readOnly: true }
+            - { name: private, mountPath: /private }
+      containers:
+        - name: admission
+          image: {{ $image | quote }}
+          args:
+            - registry-rehome-admission
+            - /private/admission.json
+            - {{ .Values.intentDigest | quote }}
+            - {{ .Values.approvalDigest | quote }}
+          ports:
+            - { name: https, containerPort: 8443 }
+          readinessProbe:
+            httpGet: { scheme: HTTPS, path: /healthz, port: https }
+            timeoutSeconds: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 25m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          volumeMounts:
+            - { name: private, mountPath: /private, readOnly: true }
+      volumes:
+        - name: inputs
+          secret:
+            secretName: {{ $secret | quote }}
+            defaultMode: 0440
+        - name: private
+          emptyDir:
+            medium: Memory
+            sizeLimit: 2Mi
+{{- end }}
