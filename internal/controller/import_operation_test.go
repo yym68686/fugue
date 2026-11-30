@@ -1653,11 +1653,16 @@ func TestExecuteManagedImportOperationPreservesGitHubSourceAfterUploadOverride(t
 		"sha256:"+upload.SHA256,
 	)
 
+	composeRuntime := &model.AppComposeRuntime{
+		Readiness:       &model.AppExecReadiness{Command: []string{"check-health"}, PeriodSeconds: 5, TimeoutSeconds: 2, FailureThreshold: 3},
+		HealthyServices: []string{"runtime"},
+	}
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:        "registry.pull.example/fugue-apps/demo:git-current",
-		Replicas:     1,
-		RuntimeID:    "runtime_managed_shared",
-		RestartToken: "restart_old",
+		Image:          "registry.pull.example/fugue-apps/demo:git-current",
+		Replicas:       1,
+		RuntimeID:      "runtime_managed_shared",
+		RestartToken:   "restart_old",
+		ComposeRuntime: composeRuntime,
 	}, model.AppSource{
 		Type:             model.AppSourceTypeGitHubPublic,
 		RepoURL:          "https://github.com/example/demo",
@@ -1769,6 +1774,9 @@ func TestExecuteManagedImportOperationPreservesGitHubSourceAfterUploadOverride(t
 	}
 	if !reflect.DeepEqual(deployOp.DesiredSource.ComposeDependsOn, []string{"runtime"}) {
 		t.Fatalf("expected compose dependencies to be preserved, got %v", deployOp.DesiredSource.ComposeDependsOn)
+	}
+	if !reflect.DeepEqual(deployOp.DesiredSpec.ComposeRuntime, composeRuntime) {
+		t.Fatalf("expected the upload override to preserve the queued topology, got %+v", deployOp.DesiredSpec.ComposeRuntime)
 	}
 	if got := deployOp.DesiredSource.ResolvedImageRef; got != expectedManagedImageRef {
 		t.Fatalf("expected build managed image ref %q, got %q", expectedManagedImageRef, got)

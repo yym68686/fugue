@@ -261,8 +261,19 @@ func (s *Service) executeManagedImportOperation(ctx context.Context, op model.Op
 	timer.Mark("validate_import")
 	s.updateOperationProgress(op.ID, "import image built; preparing deploy spec")
 
-	composeSuggestion, composeEnvErr := s.suggestComposeServiceEnv(importCtx, app, *op.DesiredSource, output.ImportResult.CommitSHA)
-	if composeEnvErr != nil && (op.DesiredSpec.ComposeRuntime != nil || isLegacyTopologyBuild(*op.DesiredSource)) {
+	var composeSuggestion sourceimport.ComposeServiceEnvSuggestion
+	var composeEnvErr error
+	// An operation may use a different build source without transferring source
+	// ownership. It has no authority to refresh the queued topology settings.
+	// Explicit topology imports already carry their resolved settings in the op.
+	if op.DesiredOriginSource == nil || originSourceShouldAdoptImportedBuild(*op.DesiredOriginSource, *op.DesiredSource) {
+		composeSuggestion, composeEnvErr = s.suggestComposeServiceEnv(importCtx, app, *op.DesiredSource, output.ImportResult.CommitSHA)
+	}
+	topologyBuild := op.DesiredSpec.ComposeRuntime != nil || isLegacyTopologyBuild(*op.DesiredSource)
+	// An uploaded application archive can omit the project's topology even
+	// when it becomes the new build source. Keep the queued topology in that case.
+	missingUploadTopology := op.DesiredSource.Type == model.AppSourceTypeUpload && errors.Is(composeEnvErr, sourceimport.ErrSourceTopologyNotFound)
+	if composeEnvErr != nil && topologyBuild && !missingUploadTopology {
 		return fmt.Errorf("refresh topology configuration for built source: %w", composeEnvErr)
 	}
 	if composeEnvErr != nil && s.Logger != nil {
@@ -274,10 +285,11 @@ func (s *Service) executeManagedImportOperation(ctx context.Context, op model.Op
 	finalSpec := cloneImportSpec(*op.DesiredSpec)
 	finalSource := restoreQueuedSourceMetadata(output.Source, *op.DesiredSource)
 	deployOriginSource := persistedOriginSourceAfterImport(op.DesiredOriginSource, *op.DesiredSource, finalSource)
-	if composeSuggestion.Runtime != nil && (op.DesiredSpec.ComposeRuntime != nil || isLegacyTopologyBuild(*op.DesiredSource)) {
+	if composeSuggestion.Runtime != nil && topologyBuild {
 		// An explicit topology import has already planned the final endpoints,
 		// including desired ports which existing siblings have not applied yet.
-		if op.DesiredSpec.ComposeRuntime == nil || gitHubTrackedCommitRequestedByGitHubSync(op) || op.DesiredSource.CommitSHA == "" {
+		if op.DesiredSpec.ComposeRuntime == nil || gitHubTrackedCommitRequestedByGitHubSync(op) ||
+			(model.IsGitHubAppSourceType(op.DesiredSource.Type) && op.DesiredSource.CommitSHA == "") {
 			finalSpec.ComposeRuntime = composeSuggestion.Runtime
 		}
 		finalSource.ComposeDependsOn = composeSuggestion.DeployDependsOn
