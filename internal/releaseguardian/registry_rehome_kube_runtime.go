@@ -5,10 +5,13 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"net/http"
+	"reflect"
 
 	"fugue/internal/declarativerelease"
 	"fugue/internal/productioncontrol"
 	admission "k8s.io/api/admissionregistration/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
 
@@ -28,6 +31,14 @@ type RegistryRehomeFencePreview struct {
 	Policies []KubeCutoverPolicy                       `json:"policies"`
 }
 
+type RegistryRehomeAdmissionPreview struct {
+	IntentDigest          string `json:"intentDigest"`
+	PolicyScopeDigest     string `json:"policyScopeDigest"`
+	ProviderWriteDigest   string `json:"providerWriteDigest"`
+	DeploymentPatchDigest string `json:"deploymentPatchDigest"`
+	ResourceVersion       string `json:"deploymentResourceVersion"`
+}
+
 // RegistryRehomeKubeEnrollment binds the only Kubernetes object which a
 // one-shot registry rehome writer can update. The cutover must still be in
 // its frozen phase; this enrollment grants no permissions and installs no
@@ -41,6 +52,66 @@ type RegistryRehomeKubeEnrollment struct {
 	DeploymentGeneration      int64                                            `json:"deploymentGeneration"`
 	AdmissionEndpoint         string                                           `json:"admissionEndpoint"`
 	AdmissionCABundle         []byte                                           `json:"admissionCABundle,omitempty"`
+}
+
+// ObserveRegistryRehomeAdmissionPreview computes the same policy and write
+// digests used by dispatch from an exact submission and a pinned live read.
+// It neither checks installed admission nor certifies revocation or drainage.
+// The caller must bind a read-only client to enrollment.Provider.
+func ObserveRegistryRehomeAdmissionPreview(ctx context.Context, client kubernetes.Interface, enrollment RegistryRehomeKubeEnrollment,
+	submission productioncontrol.Submission, expectedIntent string, raw []byte, archiveDigest string) (RegistryRehomeAdmissionPreview, error) {
+	var none RegistryRehomeAdmissionPreview
+	if client == nil {
+		return none, errors.New("registry rehome admission preview requires read-only provider access")
+	}
+	gate, err := enrollment.render()
+	if err != nil {
+		return none, err
+	}
+	intent, err := submission.Intent.Digest()
+	if err != nil || intent != expectedIntent {
+		return none, errors.New("registry rehome admission preview differs from the reviewed intent")
+	}
+	review, err := InspectRegistryRehomeSubmission(submission)
+	id := review.Draft.Workload
+	if err != nil || review.Source.Key != enrollment.Cutover.Key || review.Draft.Component != enrollment.Cutover.MonitorComponent ||
+		id.Namespace != enrollment.Cutover.Namespace || id.Name != enrollment.Cutover.Deployment {
+		return none, errors.Join(errors.New("registry rehome admission preview differs from the exact workload enrollment"), err)
+	}
+	if err := review.requireExecutableCompanions(); err != nil {
+		return none, err
+	}
+	archive, err := readReleaseRecoveryArchive(raw, archiveDigest)
+	if err != nil {
+		return none, err
+	}
+	if _, _, err := deriveRegistryRehomeRecovery(archive, review); err != nil {
+		return none, err
+	}
+	ns, err := client.CoreV1().Namespaces().Get(ctx, id.Namespace, metav1.GetOptions{})
+	if err != nil || ns.DeletionTimestamp != nil || string(ns.UID) != enrollment.Provider.NamespaceUID {
+		return none, errors.Join(errors.New("registry rehome admission preview differs from enrolled namespace"), err)
+	}
+	observed, err := observeRegistryRehomeSource(ctx, client, archive, review.Source.Key.Group)
+	if err != nil || !reflect.DeepEqual(observed, review.Source) {
+		return none, errors.Join(errors.New("live release no longer matches the reviewed rehome source"), err)
+	}
+	live, err := client.AppsV1().Deployments(id.Namespace).Get(ctx, id.Name, metav1.GetOptions{})
+	if err != nil {
+		return none, err
+	}
+	cas, err := prepareRegistryRehomeDeploymentCAS(review, live)
+	if err != nil {
+		return none, err
+	}
+	policy, write, err := gate.digests(cas)
+	if err != nil {
+		return none, err
+	}
+	return RegistryRehomeAdmissionPreview{
+		IntentDigest: intent, PolicyScopeDigest: policy, ProviderWriteDigest: write,
+		DeploymentPatchDigest: digest(cas.patch), ResourceVersion: live.ResourceVersion,
+	}, nil
 }
 
 // RegistryRehomeKubernetesDispatchResult reports a durable claim and whether

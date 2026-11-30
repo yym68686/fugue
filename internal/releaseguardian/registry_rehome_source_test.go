@@ -3,9 +3,11 @@ package releaseguardian
 import (
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -169,6 +171,35 @@ func TestRegistryRehomeApprovalReadyDraft(t *testing.T) {
 				if err != nil || shadow.IntentDigest != wantIntent || !digestPattern.MatchString(shadow.DeploymentPatchDigest) ||
 					shadow.DeploymentResourceVersion != "100" || !reflect.DeepEqual(shadow.Review, review) {
 					t.Fatalf("unanchored shadow differs from the anchored draft: %v", err)
+				}
+				if mode == "verified" {
+					id := review.Source.Deployment.Identity
+					c := cutoverFixture()
+					c.Key, c.MonitorComponent, c.Namespace, c.Deployment = review.Source.Key, review.Draft.Component, id.Namespace, id.Name
+					tls := httptest.NewTLSServer(http.NotFoundHandler())
+					defer tls.Close()
+					ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: id.Namespace, UID: "fixture-namespace"}}
+					if err := client.Tracker().Add(ns); err != nil {
+						t.Fatal(err)
+					}
+					e := RegistryRehomeKubeEnrollment{
+						Cutover: c, Provider: productioncontrol.ParticipationKubernetesBinding{
+							Endpoint: "https://fixture.example.test", CADigest: testDigest, NamespaceUID: string(ns.UID),
+						},
+						Writer: "system:serviceaccount:isolated-identity:rehome-writer", DeploymentUID: review.Source.Deployment.UID,
+						DeploymentGeneration: review.Source.Deployment.Generation, DeploymentResourceVersion: shadow.DeploymentResourceVersion,
+						AdmissionEndpoint: tls.URL + registryRehomeAdmissionPath,
+						AdmissionCABundle: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tls.Certificate().Raw}),
+					}
+					p, err := ObserveRegistryRehomeAdmissionPreview(ctx, client, e, s, wantIntent, raw, pin)
+					if err != nil || p.IntentDigest != wantIntent || p.DeploymentPatchDigest != shadow.DeploymentPatchDigest ||
+						!digestPattern.MatchString(p.PolicyScopeDigest) || !digestPattern.MatchString(p.ProviderWriteDigest) {
+						t.Fatalf("admission preview disagrees with read-only shadow: %+v %v", p, err)
+					}
+					e.Provider.NamespaceUID = "a-recreated-namespace"
+					if _, err := ObserveRegistryRehomeAdmissionPreview(ctx, client, e, s, wantIntent, raw, pin); err == nil {
+						t.Fatal("admission preview accepted a different namespace identity")
+					}
 				}
 				if mode == "RBAC verified" {
 					if len(review.Source.RBAC) != 2 || len(review.Draft.RBAC) != 2 || review.Draft.Schema != registryRehomeDraftV2 {

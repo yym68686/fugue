@@ -20,6 +20,52 @@ import (
 
 const registryRehomeRecoveryFilename = "registry-rehome-recovery.json"
 
+func previewRegistryRehomeAdmission(ctx context.Context, args []string, out io.Writer) error {
+	if len(args) != 8 || !filepath.IsAbs(args[2]) || !filepath.IsAbs(args[6]) || !filepath.IsAbs(args[7]) {
+		return errors.New(usage)
+	}
+	var enrollment releaseguardian.RegistryRehomeKubeEnrollment
+	profile, err := readFile(args[6], 32<<10, true)
+	if err != nil {
+		return err
+	}
+	if strict, err := kubejson.UnmarshalStrict(profile, &enrollment); err != nil || len(strict) != 0 || len(enrollment.AdmissionCABundle) != 0 {
+		return errors.New("invalid registry rehome admission preview enrollment")
+	}
+	enrollment.AdmissionCABundle, err = readFile(args[7], 16<<10, false)
+	if err != nil {
+		return err
+	}
+	archive, err := readFile(args[2], releaseguardian.MaxReleaseArchiveBytes, true)
+	if err != nil {
+		return err
+	}
+	defer clear(archive)
+	submission, err := readSubmission(args[4])
+	if err != nil {
+		return err
+	}
+	kube, err := readKubeObservationConfig(args[0], args[1])
+	if err != nil {
+		return err
+	}
+	kube, err = participation.BindKubernetesConfig(kube, enrollment.Provider)
+	if err != nil {
+		return err
+	}
+	client, err := sealedRecoveryObserver(kube)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	preview, err := releaseguardian.ObserveRegistryRehomeAdmissionPreview(ctx, client, enrollment, submission, args[5], archive, args[3])
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(out).Encode(preview)
+}
+
 func pendingRegistryRehomeCommand(ctx context.Context, args []string, out io.Writer, mode string) error {
 	settleNoWrite := mode == "settle-registry-rehome-no-write"
 	settleApplied := mode == "settle-registry-rehome-applied"

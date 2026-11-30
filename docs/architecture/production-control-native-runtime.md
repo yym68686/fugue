@@ -1252,6 +1252,13 @@ authority bound to pre-restore database role OIDs.
   patch digest and the Deployment resourceVersion used to build that patch.
   The journal-backed draft uses the same checks and also verifies that the
   enrolled baseline matches the live release before and after the reads.
+  After pinning the exact Kubernetes endpoint and CA, protected namespace
+  and Deployment version, and the independent admission CA, use
+  `fugue-production-control preview-registry-rehome-admission KUBECONFIG CONTEXT ARCHIVE PIN SUBMISSION INTENT_DIGEST ENROLLMENT_CONFIG CA_FILE`
+  to calculate the policy scope and provider write digests for the reviewed
+  intent. The command reads the live Deployment through a GET-only transport.
+  It produces digest inputs for technical review; active admission, credential
+  revocation and request drainage each require separate evidence.
 - To check preservation of the current and rollback artifacts before that
   transition, provision an independent HTTPS registry and replicate the
   original OCI content byte-for-byte. The [release origin chart](../../deploy/helm/fugue-release-origin/README.md)

@@ -43,6 +43,7 @@ const usage = `usage: fugue-production-control inspect SUBMISSION
        fugue-production-control capture-release-recovery-archive NAMESPACE COMPONENT KUBECONFIG CONTEXT NEW_PRIVATE_DIRECTORY
        fugue-production-control observe-release-registry-rehome ARCHIVE PIN GROUP KUBECONFIG CONTEXT
        fugue-production-control shadow-release-registry-rehome KUBECONFIG CONTEXT ARCHIVE PIN GROUP CLUSTER REQUEST MIRROR_CONFIG
+       fugue-production-control preview-registry-rehome-admission KUBECONFIG CONTEXT ARCHIVE PIN SUBMISSION INTENT_DIGEST ENROLLMENT_CONFIG CA_FILE
        fugue-production-control draft-release-registry-rehome JOURNAL_CONFIG KUBECONFIG CONTEXT ARCHIVE PIN GROUP REQUEST MIRROR_CONFIG
        fugue-production-control pack-release-registry-rehome ARCHIVE PIN SUBMISSION NEW_PRIVATE_DIRECTORY
        fugue-production-control stage-release-registry-rehome-input BUNDLE PIN current|rollback NEW_PRIVATE_DIRECTORY
@@ -129,6 +130,8 @@ func run(ctx context.Context, args []string, out io.Writer, now func() time.Time
 		return signDeploymentCutover(args[1:], out, now)
 	case "observe-release-registry-rehome", "shadow-release-registry-rehome", "draft-release-registry-rehome":
 		return registryRehomeReviewCommand(ctx, args, out)
+	case "preview-registry-rehome-admission":
+		return previewRegistryRehomeAdmission(ctx, args[1:], out)
 	case "pack-release-registry-rehome":
 		return packRegistryRehomeRecovery(args[1:], out)
 	case "stage-release-registry-rehome-input":

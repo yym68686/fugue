@@ -720,6 +720,16 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 	if err != nil {
 		t.Fatal(err)
 	}
+	admissionPreview, err := ObserveRegistryRehomeAdmissionPreview(ctx, admin, enrollment, s, recorded.Digest, raw, archive.ArchiveDigest)
+	if err != nil || admissionPreview.PolicyScopeDigest != policy || admissionPreview.ProviderWriteDigest != write ||
+		admissionPreview.DeploymentPatchDigest != digest(cas.patch) || admissionPreview.ResourceVersion != x.ResourceVersion {
+		t.Fatalf("preview does not match dispatch preflight: %+v %v", admissionPreview, err)
+	}
+	stale := enrollment
+	stale.DeploymentResourceVersion = "stale-version"
+	if _, err := ObserveRegistryRehomeAdmissionPreview(ctx, admin, stale, s, recorded.Digest, raw, archive.ArchiveDigest); err == nil {
+		t.Fatal("preview accepted stale provider enrollment")
+	}
 	now := time.Now()
 	proof := productioncontrol.RegistryRehomeAdmission{ClusterID: scope.ClusterID, ResourceID: scope.ResourceID,
 		IntentDigest: claim.IntentDigest, ApprovalDigest: claim.ApprovalDigest, Fence: claim.Fence, PolicyScope: policy, ProviderWrite: write,
