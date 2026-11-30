@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"path"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -18,10 +20,6 @@ func TestRetiredDNSExecutorsCannotBeSelectedByActiveCodeReleases(t *testing.T) {
 		return raw
 	}
 	active, err := DecodeRegistry(bytes.NewReader(read("deploy/releases/components.json")))
-	if err != nil {
-		t.Fatal(err)
-	}
-	retired, err := DecodeRegistry(bytes.NewReader(read("deploy/releases/retired-dns-components.json")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,13 +62,21 @@ func TestRetiredDNSExecutorsCannotBeSelectedByActiveCodeReleases(t *testing.T) {
 			t.Fatal("retired executor is still an active release target", component.ID)
 		}
 	}
-	for _, component := range retired.Components {
-		if !stopped[component.Workload.Name] {
-			t.Fatal("retired catalog has no explicit retirement declaration", component.ID)
+	for workload := range stopped {
+		// The old topology-specific lane convention prefixed the DNS workload
+		// name with edge-client-. Standalone DNS workloads had no such lane.
+		if !strings.HasPrefix(workload, "fugue-dns-") {
+			continue
 		}
-		plan, err := BuildPlan(active, testSHA1, testSHA2, []string{component.IntentPath, component.ManifestPath})
+		lane := path.Join("deploy/releases", "edge-client-"+strings.TrimPrefix(workload, "fugue-"))
+		entries, err := os.ReadDir(filepath.Join("..", "..", filepath.FromSlash(lane)))
+		if err != nil && !os.IsNotExist(err) || len(entries) != 0 {
+			t.Fatal("retired topology lane still has files", lane, entries, err)
+		}
+		changed := []string{path.Join(lane, "intent.json"), path.Join(lane, "resources.json")}
+		plan, err := BuildPlan(active, testSHA1, testSHA2, changed)
 		if err != nil || len(plan.Releases) != 0 {
-			t.Fatal("historical template can reactivate a retired executor", component.ID, err)
+			t.Fatal("historical template can reactivate a retired executor", workload, err)
 		}
 	}
 }

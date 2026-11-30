@@ -92,9 +92,10 @@ record policy or public selector. Replays require the exact recorded stopped spe
 The lane shares the DNS transport concurrency fence and retains prewrite and result
 evidence independently of code compilation. Reactivation requires a fresh explicit
 release and compatible executor; retired slots leave the active component registry.
-Their retained templates and isolation tests use `retired-dns-components.json`,
-which the production planner does not load. Existing LKG/PVC data and internal
-Service objects are preserved.
+The retired executors' Git release lanes and separate catalog have been removed.
+Their retirement declarations and existing LKG/PVC data and internal Service
+objects remain available. Tests exercise the live candidate template boundary
+and private transport behavior without shipping deployable retired templates.
 
 Diagnostic DNS listeners can recover through the same signature-verified transport
 handoff as port 53. The listener port is explicitly declared; the backend still

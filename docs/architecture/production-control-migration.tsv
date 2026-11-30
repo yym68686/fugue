@@ -177,16 +177,6 @@ release-file	deploy/releases/database-import-worker/resources.json	migrate	nativ
 release-file	deploy/releases/database-import-worker/writer-handoff.json	migrate	journal intent for the isolated queue writer and exact active and rollback compatibility
 release-file	deploy/releases/edge-client-de/intent.json	migrate	import live authority and predecessor; archive the Git intent history
 release-file	deploy/releases/edge-client-de/resources.json	migrate	native release catalog or runtime topology, resolved by stable identity
-release-file	deploy/releases/edge-client-dns-de-a/intent.json	migrate	import live authority and predecessor; archive the Git intent history
-release-file	deploy/releases/edge-client-dns-de-a/resources.json	migrate	native release catalog or runtime topology, resolved by stable identity
-release-file	deploy/releases/edge-client-dns-de-b/intent.json	migrate	import live authority and predecessor; archive the Git intent history
-release-file	deploy/releases/edge-client-dns-de-b/resources.json	migrate	native release catalog or runtime topology, resolved by stable identity
-release-file	deploy/releases/edge-client-dns-de-c/intent.json	migrate	import live authority and predecessor; archive the Git intent history
-release-file	deploy/releases/edge-client-dns-de-c/resources.json	migrate	native release catalog or runtime topology, resolved by stable identity
-release-file	deploy/releases/edge-client-dns-de-d/intent.json	migrate	import live authority and predecessor; archive the Git intent history
-release-file	deploy/releases/edge-client-dns-de-d/resources.json	migrate	native release catalog or runtime topology, resolved by stable identity
-release-file	deploy/releases/edge-client-dns-de-e/intent.json	migrate	import live authority and predecessor; archive the Git intent history
-release-file	deploy/releases/edge-client-dns-de-e/resources.json	migrate	native release catalog or runtime topology, resolved by stable identity
 release-file	deploy/releases/edge-client-dns-de-f/intent.json	migrate	import live authority and predecessor; archive the Git intent history
 release-file	deploy/releases/edge-client-dns-de-f/resources.json	migrate	native release catalog or runtime topology, resolved by stable identity
 release-file	deploy/releases/edge-client-dns-de-g/intent.json	migrate	import live authority and predecessor; archive the Git intent history
@@ -197,20 +187,6 @@ release-file	deploy/releases/edge-client-dns-independent-a/intent.json	migrate	i
 release-file	deploy/releases/edge-client-dns-independent-a/resources.json	migrate	native release catalog or runtime topology, resolved by stable identity
 release-file	deploy/releases/edge-client-dns-independent-b/intent.json	migrate	import live authority and predecessor; archive the Git intent history
 release-file	deploy/releases/edge-client-dns-independent-b/resources.json	migrate	native release catalog or runtime topology, resolved by stable identity
-release-file	deploy/releases/edge-client-dns-neutral-a-candidate/intent.json	migrate	import live authority and predecessor; archive the Git intent history
-release-file	deploy/releases/edge-client-dns-neutral-a-candidate/resources.json	migrate	native release catalog or runtime topology, resolved by stable identity
-release-file	deploy/releases/edge-client-dns-neutral-b-candidate/intent.json	migrate	import live authority and predecessor; archive the Git intent history
-release-file	deploy/releases/edge-client-dns-neutral-b-candidate/resources.json	migrate	native release catalog or runtime topology, resolved by stable identity
-release-file	deploy/releases/edge-client-dns-public-a-candidate/intent.json	migrate	import live authority and predecessor; archive the Git intent history
-release-file	deploy/releases/edge-client-dns-public-a-candidate/resources.json	migrate	native release catalog or runtime topology, resolved by stable identity
-release-file	deploy/releases/edge-client-dns-us-a/intent.json	migrate	import live authority and predecessor; archive the Git intent history
-release-file	deploy/releases/edge-client-dns-us-a/resources.json	migrate	native release catalog or runtime topology, resolved by stable identity
-release-file	deploy/releases/edge-client-dns-us-b/intent.json	migrate	import live authority and predecessor; archive the Git intent history
-release-file	deploy/releases/edge-client-dns-us-b/resources.json	migrate	native release catalog or runtime topology, resolved by stable identity
-release-file	deploy/releases/edge-client-dns-us-c/intent.json	migrate	import live authority and predecessor; archive the Git intent history
-release-file	deploy/releases/edge-client-dns-us-c/resources.json	migrate	native release catalog or runtime topology, resolved by stable identity
-release-file	deploy/releases/edge-client-dns-us-d/intent.json	migrate	import live authority and predecessor; archive the Git intent history
-release-file	deploy/releases/edge-client-dns-us-d/resources.json	migrate	native release catalog or runtime topology, resolved by stable identity
 release-file	deploy/releases/edge-client-dns-us-e/intent.json	migrate	import live authority and predecessor; archive the Git intent history
 release-file	deploy/releases/edge-client-dns-us-e/resources.json	migrate	native release catalog or runtime topology, resolved by stable identity
 release-file	deploy/releases/edge-client-dns-us-f/intent.json	migrate	import live authority and predecessor; archive the Git intent history
@@ -272,7 +248,6 @@ release-file	deploy/releases/guardian/resources.json	migrate	native release cata
 release-file	deploy/releases/image-cache/daemonset.json	migrate	native release catalog or runtime topology, resolved by stable identity
 release-file	deploy/releases/image-cache/intent.json	migrate	import live authority and predecessor; archive the Git intent history
 release-file	deploy/releases/image-cache/lkg.json	migrate	native release catalog or runtime topology, resolved by stable identity
-release-file	deploy/releases/retired-dns-components.json	retire	archive tombstones and verify no live predecessor depends on the file
 release-file	deploy/releases/runtime-agent-canary/intent.json	migrate	import live authority and predecessor; archive the Git intent history
 release-file	deploy/releases/runtime-agent-canary/resources.json	migrate	native release catalog or runtime topology, resolved by stable identity
 release-file	deploy/releases/schema/deployment.json	migrate	native release catalog or runtime topology, resolved by stable identity
@@ -383,23 +358,11 @@ release-lane	backup-inventory-worker	migrate	Guardian-owned digest-bound release
 release-lane	controller	migrate	native digest-bound release keyed by stable resource identity
 release-lane	database-import-worker	migrate	Guardian-owned digest-bound worker release and verified standby rollback
 release-lane	edge-client-de	migrate	native digest-bound release keyed by stable resource identity
-release-lane	edge-client-dns-de-a	migrate	native digest-bound release keyed by stable resource identity
-release-lane	edge-client-dns-de-b	migrate	native digest-bound release keyed by stable resource identity
-release-lane	edge-client-dns-de-c	migrate	native digest-bound release keyed by stable resource identity
-release-lane	edge-client-dns-de-d	migrate	native digest-bound release keyed by stable resource identity
-release-lane	edge-client-dns-de-e	migrate	native digest-bound release keyed by stable resource identity
 release-lane	edge-client-dns-de-f	migrate	native digest-bound release keyed by stable resource identity
 release-lane	edge-client-dns-de-g	migrate	native digest-bound release keyed by stable resource identity
 release-lane	edge-client-dns-de-h	migrate	native digest-bound release keyed by stable resource identity
 release-lane	edge-client-dns-independent-a	migrate	native digest-bound release keyed by stable resource identity
 release-lane	edge-client-dns-independent-b	migrate	native digest-bound release keyed by stable resource identity
-release-lane	edge-client-dns-neutral-a-candidate	migrate	native digest-bound release keyed by stable resource identity
-release-lane	edge-client-dns-neutral-b-candidate	migrate	native digest-bound release keyed by stable resource identity
-release-lane	edge-client-dns-public-a-candidate	migrate	native digest-bound release keyed by stable resource identity
-release-lane	edge-client-dns-us-a	migrate	native digest-bound release keyed by stable resource identity
-release-lane	edge-client-dns-us-b	migrate	native digest-bound release keyed by stable resource identity
-release-lane	edge-client-dns-us-c	migrate	native digest-bound release keyed by stable resource identity
-release-lane	edge-client-dns-us-d	migrate	native digest-bound release keyed by stable resource identity
 release-lane	edge-client-dns-us-e	migrate	native digest-bound release keyed by stable resource identity
 release-lane	edge-client-dns-us-f	migrate	native digest-bound release keyed by stable resource identity
 release-lane	edge-client-front-public-a	migrate	native digest-bound release keyed by stable resource identity

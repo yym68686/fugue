@@ -10,17 +10,8 @@ import (
 	"fugue/internal/edgetopology"
 )
 
-func TestRetiredNeutralDNSCandidateTemplatesKeepIndependentState(t *testing.T) {
-	testIndependentDNSCandidateTemplates(t, "../../deploy/releases/retired-dns-components.json")
-}
-
 func TestIndependentDNSCandidateTemplatesDoNotOwnPublicTransport(t *testing.T) {
-	testIndependentDNSCandidateTemplates(t, "../../deploy/releases/components.json")
-}
-
-func testIndependentDNSCandidateTemplates(t *testing.T, registryPath string) {
-	t.Helper()
-	f, err := os.Open(registryPath)
+	f, err := os.Open("../../deploy/releases/components.json")
 	if err != nil {
 		t.Fatal(err)
 	}
