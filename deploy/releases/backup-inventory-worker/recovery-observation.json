@@ -1,1 +1,1 @@
-{"schema":"fugue.backup-inventory-worker-recovery/v1","predecessorRun":"46384516857","handoffRun":"46402911398","apiRun":"46427039767","apiRevision":"5d53e3fa4e214d891be78488b92022511c869df1"}
+{"schema":"fugue.backup-inventory-worker-recovery/v2","predecessorRun":"46434525179","apiRun":"46486167559","apiRevision":"ee4de04bf97aba9f2a746cce8553496c26bcfca8"}
