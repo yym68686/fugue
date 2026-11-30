@@ -256,9 +256,9 @@ func checkRegistryRehomeSuccessorRelease(baseline RegistryRehomeBaseline, source
 		release.RetrySameLKG || release.SupersedesFailedConfigSHA != "" {
 		return errors.New("registry rehome successor changes its enrolled workload or delegates a transition")
 	}
-	if baseline.Key.Component == productioncontrol.DatabaseImportReleaseComponent {
+	if privateRegistryRehomeWorker(baseline.Key.Component) {
 		if source.Delivery != nil || release.Delivery != nil || source.Workload.Replicas != 1 || release.Workload.Replicas != 1 {
-			return errors.New("database import successor must retain the standalone single Worker")
+			return errors.New("private Worker successor must retain the standalone single Worker")
 		}
 	} else if source.Delivery == nil || release.Delivery == nil ||
 		source.Delivery.Writer != "guardian" || release.Delivery.Writer != "guardian" ||

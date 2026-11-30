@@ -55,4 +55,16 @@ JOIN public.fugue_meta p ON p.key = 'tls-issuance/v1/policy'
 WHERE d.datname = current_database();
 
 REVOKE ALL ON fugue_tls_issuer.writer_observation_v1 FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION fugue_tls_issuer.worker_peer_observation_v1(p_address inet)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $peer$
+    SELECT EXISTS (
+        SELECT FROM pg_stat_activity
+        WHERE datname=current_database()
+          AND usename='fugue_tls_issuer_worker'
+          AND backend_type='client backend'
+          AND client_addr=p_address
+    )
+$peer$;
+REVOKE ALL ON FUNCTION fugue_tls_issuer.worker_peer_observation_v1(inet) FROM PUBLIC;
 COMMIT;

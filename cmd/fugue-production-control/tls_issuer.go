@@ -23,7 +23,7 @@ func openTLSIssuerObserver(path string) (productioncontrol.TLSIssuerProvider, *s
 		return settings.Provider, nil, err
 	}
 	defer clear(raw)
-	if decodePostgresObservationConfig(raw, &settings) != nil || settings.DatabaseURL == "" {
+	if decodePostgresObservationConfig(raw, &settings) != nil || settings.Provider.Validate() != nil || settings.DatabaseURL == "" {
 		return settings.Provider, nil, errors.New("invalid private TLS issuer observer configuration")
 	}
 	db, err := openReadOnlyPostgresObserver(settings.DatabaseURL, settings.Provider.Database, settings.Provider.Role)

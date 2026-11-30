@@ -14,11 +14,11 @@ import (
 func readRegistryRehomeImportHealth(ctx context.Context, release declarativerelease.PlanRelease, intent string,
 	pods []corev1.Pod, probe declarativerelease.HealthProbe, readHTTP registryRehomeHTTPReader,
 	out *registryRehomeHealthEvidence, now time.Time) error {
-	if len(pods) != 1 || out.Route.importDB == nil {
+	if len(pods) != 1 || out.Route.workerDB == nil {
 		return errors.New("database import health requires one exact Worker and an enrolled database reader")
 	}
 	provider := out.Route.ImportDatabase
-	initial, err := provider.Observe(ctx, out.Route.importDB)
+	initial, err := provider.Observe(ctx, out.Route.workerDB)
 	if err != nil {
 		return err
 	}
@@ -37,7 +37,7 @@ func readRegistryRehomeImportHealth(ctx context.Context, release declarativerele
 	defer ticker.Stop()
 	var poll productioncontrol.DatabaseImportPoll
 	for {
-		queue, sample, err := provider.ObservePoll(pollCtx, out.Route.importDB)
+		queue, sample, err := provider.ObservePoll(pollCtx, out.Route.workerDB)
 		if err != nil {
 			return err
 		}

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -146,12 +147,49 @@ func TestPostgresTLSIssuerObserver(t *testing.T) {
 	if after.Owner != "worker" || !after.Fenced || after.TransferUnix == nil || *after.TransferUnix <= 0 {
 		t.Fatalf("unexpected worker owner: %+v", after)
 	}
+	exec("GRANT EXECUTE ON FUNCTION fugue_tls_issuer.worker_peer_observation_v1(inet) TO " + p.Role)
+	state(TLSIssuerWorkerFenced)
+	testTLSIssuerPeer(t, db, reader, p, parsed)
 	testTLSIssuerBaseline(t, db, reader, p, before, after)
 	exec(`ALTER TABLE public.fugue_meta DISABLE TRIGGER fugue_tls_issuer_writer_v1`)
 	reject(reader)
 	exec(`ALTER TABLE public.fugue_meta ENABLE ALWAYS TRIGGER fugue_tls_issuer_writer_v1`)
 	exec(`GRANT TRIGGER ON public.fugue_meta TO ` + api)
 	reject(reader)
+}
+
+func testTLSIssuerPeer(t *testing.T, admin, reader *sql.DB, provider TLSIssuerProvider, endpoint *url.URL) {
+	t.Helper()
+	ctx := t.Context()
+	if _, err := admin.ExecContext(ctx, "CREATE ROLE fugue_tls_issuer_worker LOGIN PASSWORD 'tls-worker-fixture'"); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if _, err := admin.Exec("DROP ROLE fugue_tls_issuer_worker"); err != nil {
+			t.Error(err)
+		}
+	}()
+	workerURL := *endpoint
+	workerURL.User = url.UserPassword("fugue_tls_issuer_worker", "tls-worker-fixture")
+	worker, err := sql.Open("pgx", workerURL.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer worker.Close()
+	var own string
+	if err := worker.QueryRowContext(ctx, "SELECT host(inet_client_addr())").Scan(&own); err != nil {
+		t.Fatal(err)
+	}
+	addr, err := netip.ParseAddr(own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := provider.ObserveWorker(ctx, reader, addr); err != nil || got.State != TLSIssuerWorkerFenced {
+		t.Fatalf("the fenced primary did not confirm the dedicated Worker peer: %+v %v", got, err)
+	}
+	if _, err := provider.ObserveWorker(ctx, reader, netip.MustParseAddr("192.0.2.31")); err == nil {
+		t.Fatal("TLS observer accepted a different Worker peer")
+	}
 }
 
 func testTLSIssuerBaseline(t *testing.T, db, reader *sql.DB, provider TLSIssuerProvider, before, after TLSIssuerObservation) {

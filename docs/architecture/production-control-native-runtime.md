@@ -870,6 +870,19 @@ and direct journal claims cannot transfer the adopted maintenance owner.
 Issuer policy updates and component
 rollbacks retain their separate boundaries.
 
+For an issuer registry move or journal successor, enroll only
+`tlsIssuerDatabase` in the serving-route JSON as the pinned provider
+identity and set `tlsIssuerObserverProfile` in the observation enrollment
+to the private, absolute TLS issuer observer profile path. Apply the
+current observer SQL and grant this reader EXECUTE on
+`fugue_tls_issuer.worker_peer_observation_v1(inet)`. It returns only
+whether the dedicated issuer login is connected from an enrolled Pod IP.
+The serving check brackets the exact Ready Pod's readiness, active-pass
+and completed-pass reads with ownership and peer reads on that primary.
+A completed pass must follow the start of the observed container, and
+ownership, transfer time and policy generation must remain stable. The
+same check applies to the retained issuer on rollback.
+
 ## Database import Worker replacement
 
 After the queue owner and drain trigger have been installed, a PostgreSQL

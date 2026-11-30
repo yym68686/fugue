@@ -4,20 +4,29 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net/netip"
 	"time"
 )
 
 const (
-	TLSIssuerResource     = "maintenance/tls-issuer-writer"
-	TLSIssuerAPIDraining  = "api_writer_leases_present"
-	TLSIssuerAPIDrained   = "api_writer_leases_drained"
-	TLSIssuerWorkerFenced = "worker_writer_fenced"
+	TLSIssuerResource         = "maintenance/tls-issuer-writer"
+	TLSIssuerReleaseComponent = "tls-issuer"
+	TLSIssuerAPIDraining      = "api_writer_leases_present"
+	TLSIssuerAPIDrained       = "api_writer_leases_drained"
+	TLSIssuerWorkerFenced     = "worker_writer_fenced"
 )
 
 type TLSIssuerProvider struct {
 	SystemID string `json:"systemId"`
 	Database string `json:"database"`
 	Role     string `json:"role"`
+}
+
+func (p TLSIssuerProvider) Validate() error {
+	if !validPostgresObservationIdentity(p.SystemID, p.Database, p.Role) {
+		return errors.New("invalid TLS issuer observer")
+	}
+	return nil
 }
 
 type TLSIssuerObservation struct {
@@ -49,6 +58,8 @@ SELECT NOT pg_catalog.pg_is_in_recovery()
   AND NOT EXISTS (
     SELECT FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
     WHERE n.nspname='fugue_tls_issuer' AND pg_catalog.has_function_privilege(r.oid,p.oid,'EXECUTE')
+      AND NOT (p.oid IS NOT DISTINCT FROM pg_catalog.to_regprocedure('fugue_tls_issuer.worker_peer_observation_v1(inet)')
+        AND p.prosecdef AND p.proowner=n.nspowner AND p.prorettype='pg_catalog.bool'::pg_catalog.regtype)
   )
   AND NOT EXISTS (
     SELECT FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
@@ -66,7 +77,20 @@ FROM pg_catalog.pg_roles r CROSS JOIN pg_catalog.pg_control_system() control WHE
 // read-only snapshot. The transfer transaction must still acquire the writer
 // lock and verify the leases again, and the worker rollout needs its own proof.
 func (p TLSIssuerProvider) Observe(ctx context.Context, db *sql.DB) (TLSIssuerObservation, error) {
-	if db == nil || !validPostgresObservationIdentity(p.SystemID, p.Database, p.Role) {
+	return p.observe(ctx, db, netip.Addr{})
+}
+
+// ObserveWorker verifies the authority and the dedicated Worker's TCP peer
+// against the same PostgreSQL primary and read-only snapshot.
+func (p TLSIssuerProvider) ObserveWorker(ctx context.Context, db *sql.DB, peer netip.Addr) (TLSIssuerObservation, error) {
+	if !peer.IsValid() || peer.IsUnspecified() || peer.IsMulticast() || peer.Zone() != "" {
+		return TLSIssuerObservation{}, errors.New("TLS issuer observation requires a direct Worker IP")
+	}
+	return p.observe(ctx, db, peer.Unmap())
+}
+
+func (p TLSIssuerProvider) observe(ctx context.Context, db *sql.DB, peer netip.Addr) (TLSIssuerObservation, error) {
+	if db == nil || p.Validate() != nil {
 		return TLSIssuerObservation{}, errors.New("invalid TLS issuer observer")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -107,6 +131,16 @@ func (p TLSIssuerProvider) Observe(ctx context.Context, db *sql.DB) (TLSIssuerOb
 		result.State = TLSIssuerWorkerFenced
 	default:
 		return TLSIssuerObservation{}, errors.New("TLS issuer owner, transfer checkpoint or fences are inconsistent")
+	}
+	if peer.IsValid() {
+		if result.State != TLSIssuerWorkerFenced {
+			return TLSIssuerObservation{}, errors.New("TLS issuer is not the fenced PostgreSQL writer")
+		}
+		var connected bool
+		err := tx.QueryRowContext(ctx, `SELECT fugue_tls_issuer.worker_peer_observation_v1($1::text::inet)`, peer.String()).Scan(&connected)
+		if err != nil || !connected {
+			return TLSIssuerObservation{}, errors.New("the enrolled PostgreSQL primary cannot see the exact TLS issuer Worker peer")
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return TLSIssuerObservation{}, errors.New("TLS issuer observation did not finish")
