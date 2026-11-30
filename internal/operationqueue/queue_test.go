@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/topology"
 )
 
 func TestGitHubTopologyActivationRequiresInstalledAndReadyExactCommit(t *testing.T) {
@@ -36,7 +37,7 @@ func TestGitHubTopologyActivationRequiresInstalledAndReadyExactCommit(t *testing
 	if ready, reason := claim(now); ready || reason != "" {
 		t.Fatalf("old healthy release should wait, got %v %q", ready, reason)
 	}
-	if ready, reason := claim(now.Add(gitHubDependencyWaitLimit)); ready || !strings.Contains(reason, "target") {
+	if ready, reason := claim(now.Add(topology.GitHubDependencyWaitLimit)); ready || !strings.Contains(reason, "target") {
 		t.Fatalf("abandoned revision should fail without claiming, got %v %q", ready, reason)
 	}
 	if ready, reason := claim(now, model.Operation{RequestedByID: op.RequestedByID,
