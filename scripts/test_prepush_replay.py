@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from threading import Event
 from unittest import mock
 
 from scripts import prepush, prepush_replay
@@ -90,19 +91,30 @@ class ReplayTest(unittest.TestCase):
         self.assertNotIn("kind", results[0])
 
     def test_build_first_orders_only_shadow_execution_and_keeps_affected_tests(self):
+        self.assert_ordered_shadow("shadow_build_first", ["build", "test"])
+
+    def test_tests_first_orders_only_shadow_execution_and_keeps_builds(self):
+        self.assert_ordered_shadow("shadow_test_first", ["test", "build"])
+
+    def assert_ordered_shadow(self, option, expected_order):
         results = []
         seen = []
         compile_command = ["go", "build", "./internal/backupusage"]
         test_command = ["go", "test", "./internal/backupusage"]
+        vet_command = ["go", "vet", "./internal/backupusage"]
+        vet_started = Event()
 
         def command(args, _timeout):
-            seen.append(args)
-            if args == test_command:
-                self.assertIn(compile_command, seen)
+            if args == vet_command:
+                vet_started.set()
+            if args == test_command and option == "shadow_test_first":
+                self.assertTrue(vet_started.wait(timeout=2), "vet should start before affected tests finish")
+            if args in (compile_command, test_command):
+                seen.append(args[1])
             return 0, ""
 
         with self.assertRaisesRegex(ValueError, "non-authorizing shadow"):
-            prepush._run_gate(shadow_build_first=True)
+            prepush._run_gate(**{option: True})
         selection = {"scope": "dependency-closure", "goTests": [test_command], "goBuilds": [compile_command]}
         with (
             mock.patch.dict(os.environ, {"PREPUSH_TIMEOUT_SECONDS": "5"}),
@@ -116,10 +128,11 @@ class ReplayTest(unittest.TestCase):
             mock.patch.object(prepush, "write_receipt", side_effect=AssertionError("shadow must never issue a receipt")),
         ):
             code = prepush._run_gate(shadow_select=lambda _: selection, shadow_result=results.append,
-                                     shadow_build_first=True)
+                                     **{option: True})
         self.assertEqual(code, 0)
-        self.assertEqual(seen.count(compile_command), 1)
-        self.assertEqual(seen.count(test_command), 1)
+        self.assertEqual(seen, expected_order)
+        self.assertTrue(vet_started.is_set())
+        self.assertEqual(results[0]["checks"]["affected-vet"]["status"], "pass")
         self.assertEqual(results[0]["selection"], selection)
 
     def test_nearest_rank_and_failure_are_not_censored(self):

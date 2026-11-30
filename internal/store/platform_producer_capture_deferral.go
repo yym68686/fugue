@@ -46,16 +46,7 @@ CREATE INDEX fugue_producer_capture_work_participant ON fugue_producer_capture_w
 
 var ErrProducerCaptureDeferralUnavailable = errors.New("capture deferral requires installed PostgreSQL storage")
 
-// ProducerCaptureWork is an admission ticket, never proof of a successful
-// capture or commit. An abandoned ticket remains occupied after process/PG
-// restart: it cannot be declared complete by a lease timeout. A draining control
-// can expire without reaching active, with its original absolute deadline.
-type ProducerCaptureWork struct {
-	ID            string
-	ParticipantID string
-	Scope         string
-	Policy        model.PlatformPublicationPrecondition
-}
+type ProducerCaptureWork = platformproducer.CaptureWork
 
 func captureDeferralAdmin(p model.Principal) bool {
 	return p.ActorID != "" && p.HasScope("platform.admin")

@@ -10,6 +10,7 @@ import (
 	"sort"
 
 	"fugue/internal/platformconfig"
+	"fugue/internal/store/internal/compilerdnsindex"
 )
 
 // The witness covers layout, every component/recipe, object placement and the
@@ -198,21 +199,20 @@ func (s *Store) rememberSeparatedDNSInput(ctx context.Context, db inputQueryer, 
 		return
 	}
 	w := &inputChunkWriter{digest: m.Digest, hash: sha256.New(), chunk: make([]byte, 0, inputChunkBytes)}
-	if platformconfig.WriteRuntimeSnapshot(w, snapshot) != nil || w.flush() != nil || w.dnsRangesOverflow || w.size != m.Size || sharedHashBytes(w.hash.Sum(nil)) != m.Digest {
+	if platformconfig.WriteRuntimeSnapshot(w, snapshot) != nil || w.flush() != nil || w.Capture.Overflowed() || w.size != m.Size || sharedHashBytes(w.hash.Sum(nil)) != m.Digest {
 		return
 	}
 	witness, err := separatedClosureWitness(ctx, db, r)
 	if err != nil {
 		return
 	}
-	c := &compilerDNSInput{Manifest: m, Intent: snapshot.IntentGeneration, Policy: snapshot.PolicyGeneration, Ranges: w.dnsRanges, SeparatedWitness: witness, Bytes: 512 + len(snapshot.IntentGeneration) + len(snapshot.PolicyGeneration)}
-	for _, v := range c.Ranges {
-		c.Bytes += 256 + len(v.Summary.NodeID) + len(v.Summary.Hostname) + len(v.Summary.Type)
-	}
-	s.compilerDNSInputs.put(c)
+	s.compilerDNSInputs.Remember(compilerdnsindex.Input{
+		Manifest: m, Intent: snapshot.IntentGeneration, Policy: snapshot.PolicyGeneration,
+		SeparatedWitness: witness,
+	}, w.Capture)
 }
 
-func readSeparatedDNSSelections(ctx context.Context, db inputQueryer, m inputManifest, c *compilerDNSInput, needed func(CompilerDNSSelectionSummary) bool) (CompilerInputDNSSelections, error) {
+func readSeparatedDNSSelections(ctx context.Context, db inputQueryer, m inputManifest, c *compilerdnsindex.Entry, needed func(CompilerDNSSelectionSummary) bool) (CompilerInputDNSSelections, error) {
 	r, err := openSeparatedInput(ctx, db, m)
 	if err != nil {
 		return CompilerInputDNSSelections{}, err
@@ -221,10 +221,11 @@ func readSeparatedDNSSelections(ctx context.Context, db inputQueryer, m inputMan
 	if err != nil {
 		return CompilerInputDNSSelections{}, err
 	}
-	if witness != c.SeparatedWitness {
+	if !c.MatchesSeparated(witness) {
 		return CompilerInputDNSSelections{}, ErrConflict
 	}
-	out := CompilerInputDNSSelections{IntentGeneration: c.Intent, PolicyGeneration: c.Policy}
+	intent, policy := c.Generations()
+	out := CompilerInputDNSSelections{IntentGeneration: intent, PolicyGeneration: policy}
 	// Index once; a selection must not rescan all preceding layout parts.
 	ends := make([]int64, len(r.parts))
 	for i, part := range r.parts {
@@ -233,7 +234,7 @@ func readSeparatedDNSSelections(ctx context.Context, db inputQueryer, m inputMan
 			ends[i] += ends[i-1]
 		}
 	}
-	for _, v := range c.Ranges {
+	for v := range c.Ranges() {
 		if needed != nil && !needed(v.Summary) {
 			out.Omitted = append(out.Omitted, v.Summary)
 			continue
@@ -275,7 +276,7 @@ func readSeparatedDNSSelections(ctx context.Context, db inputQueryer, m inputMan
 		if err = json.Unmarshal(raw, &fact); err != nil {
 			return CompilerInputDNSSelections{}, err
 		}
-		if !sameCompilerDNSSelectionSummary(compilerDNSSelectionSummary(fact), v.Summary) {
+		if !compilerdnsindex.Summarize(fact).SameSelection(v.Summary) {
 			return CompilerInputDNSSelections{}, ErrConflict
 		}
 		out.DNSSelections = append(out.DNSSelections, fact)

@@ -6,6 +6,7 @@ import (
 	"sort"
 	"time"
 
+	"fugue/internal/controller/internal/releaseinventory"
 	"fugue/internal/model"
 	"fugue/internal/store"
 )
@@ -30,7 +31,7 @@ func (s *Service) reconcileAppReleaseRetirementInline(ctx context.Context, app m
 }
 
 func (s *Service) reconcileAppReleaseRetirements(ctx context.Context, lastApp *string) error {
-	ctx = withRetirementSweepInventory(ctx)
+	ctx = releaseinventory.WithSweep(ctx)
 	// Metadata discovery omits every executable snapshot. Load app state and
 	// full drain snapshots only for apps with a withdrawn lifecycle entry.
 	targets, err := s.Store.ListAppReleaseRetirementTargets(ctx)

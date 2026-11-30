@@ -165,6 +165,27 @@ The operation execution domain owns stage timing and persistence retry
 behavior. Controller supplies error classification and keeps guarded Store
 calls and the leader context in its execution adapters.
 
+Workspace backend migration uses a dedicated copy-and-cutover coordinator.
+API authorizes the request and supplies object-storage and persistence ports.
+The Store's private workspace transfer repository keeps scope, copy coverage,
+transfer exclusion and backend compare-and-swap in one transaction. The
+public transfer writer cannot complete, checkpoint or refresh a server-owned
+migration; cancellation remains an authorized request. The protocol has
+independent tests and PostgreSQL tests for atomic cutover and rollback.
+
+Managed PostgreSQL placement has its own policy and unit tests. Store derives
+placement and admits a recovery operation while holding the app row lock;
+concurrent equivalent requests reuse the operation. API still authorizes and
+Controller still coordinates Kubernetes changes. The database import Worker
+builds with the connection contract, without the placement or Store packages.
+
+The API capture observer and diagnostic receipt ledger own their private
+workers, locks and snapshots. Controller release inventory is a read-only
+view; its deployment policy cannot mutate Kubernetes through that view.
+Store keeps SSH identity, compiler DNS indexes and foreground quality evidence
+in private repositories. Only the scoped observation retention worker can
+prune quality evidence after the durable ownership transfer.
+
 These are migrated boundaries, not a claim that the remaining API, Controller
 and Store files are composition-only. App release and reconciliation, billing,
 edge/DNS publication and operations still include root-owned logic. Migrate

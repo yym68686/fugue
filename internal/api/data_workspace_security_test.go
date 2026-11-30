@@ -9,6 +9,61 @@ import (
 	"fugue/internal/model"
 )
 
+func TestDataBackendMigrationProgressRemainsServerOwned(t *testing.T) {
+	stateStore := newStoreTestDatabase(t, "")
+	if err := stateStore.Init(); err != nil {
+		t.Fatal(err)
+	}
+	tenant, err := stateStore.CreateTenant("migration owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, secret, err := stateStore.CreateAPIKey(tenant.ID, "data", []string{"data.read", "data.write"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newBackend := func(name string) model.DataBackend {
+		t.Helper()
+		backend, err := stateStore.CreateDataBackend(model.DataBackend{TenantID: tenant.ID, Name: name, Bucket: name, Provider: model.DataBackendProviderS3})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return backend
+	}
+	source, target := newBackend("migration-source"), newBackend("migration-target")
+	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "workspace", StorageBackendID: source.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	transfer, err := stateStore.StartDataBackendMigration(model.DataTransfer{
+		WorkspaceID: workspace.ID, Direction: model.DataTransferDirectionMigrate, Status: model.DataTransferStatusRunning,
+		Source: source.ID, Target: target.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
+	path := "/v1/data/transfers/" + transfer.ID
+	for _, action := range []string{"refresh", "checkpoint", "complete"} {
+		response := performJSONRequest(t, server, http.MethodPost, path+"/"+action, secret, map[string]any{})
+		if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "server managed") {
+			t.Fatalf("%s returned %d: %s", action, response.Code, response.Body.String())
+		}
+	}
+	stored, err := stateStore.GetDataTransfer(transfer.ID)
+	if err != nil || stored.Status != model.DataTransferStatusRunning || !stored.UpdatedAt.Equal(transfer.UpdatedAt) {
+		t.Fatalf("client request changed migration state: status=%q error=%v", stored.Status, err)
+	}
+	response := performJSONRequest(t, server, http.MethodPost, path+"/cancel", secret, map[string]any{})
+	if response.Code != http.StatusOK {
+		t.Fatalf("cancel returned %d: %s", response.Code, response.Body.String())
+	}
+	stored, err = stateStore.GetDataTransfer(transfer.ID)
+	if err != nil || stored.Status != model.DataTransferStatusCanceled || stored.FinishedAt == nil || stored.Source != source.ID || stored.Target != target.ID {
+		t.Fatalf("cancel did not preserve the migration record: status=%q error=%v", stored.Status, err)
+	}
+}
+
 func TestDataGrantScopeAndCredentialBoundary(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
 	if err := stateStore.Init(); err != nil {
