@@ -1790,6 +1790,11 @@ func performJSONRequest(t *testing.T, server *Server, method, target, apiKey str
 	}
 
 	req := httptest.NewRequest(method, target, bytes.NewReader(payload))
+	if !req.URL.IsAbs() {
+		// Relative targets exercise the control plane even when example.com
+		// is a verified application domain in the test database.
+		req.Host = "localhost"
+	}
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")

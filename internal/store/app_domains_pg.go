@@ -2,12 +2,16 @@ package store
 
 import (
 	"context"
+	"time"
 
 	"fugue/internal/model"
 	"fugue/internal/store/internal/appdomainpg"
 )
 
-func (s *Store) pgGetVerifiedAppByCustomDomainHostname(ctx context.Context, hostname string) (model.App, error) {
+func (s *Store) pgGetVerifiedAppByCustomDomainHostname(hostname string) (model.App, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
 	app, err := scanApp(s.db.QueryRowContext(ctx, `
 SELECT a.id, a.tenant_id, a.project_id, a.name, a.description, a.source_json, a.route_json, a.spec_json, a.status_json, a.created_at, a.updated_at
 FROM fugue_apps AS a
@@ -18,6 +22,10 @@ LIMIT 1
 `, hostname, model.AppDomainStatusVerified))
 	if err != nil {
 		return model.App{}, mapDBErr(err)
+	}
+	normalizeAppStatusForRead(&app)
+	if err := s.pgHydrateAppBackingServices(ctx, &app); err != nil {
+		return model.App{}, err
 	}
 	return app, nil
 }
