@@ -67,9 +67,20 @@ func (s *Store) pgLoadBillingSummaryInputsTx(ctx context.Context, tx *sql.Tx, id
 	if err != nil {
 		return storeProjection{}, fmt.Errorf("read billing snapshot inputs: %w", err)
 	}
-	var state storeProjection
-	if err := json.Unmarshal(raw, &state); err != nil {
+	var inputs struct {
+		Tenants         []model.Tenant             `json:"tenants"`
+		Apps            []model.App                `json:"apps"`
+		BackingServices []model.BackingService     `json:"backing_services"`
+		ServiceBindings []model.ServiceBinding     `json:"service_bindings"`
+		Runtimes        []model.Runtime            `json:"runtimes"`
+		BillingEvents   []model.TenantBillingEvent `json:"billing_events"`
+	}
+	if err := json.Unmarshal(raw, &inputs); err != nil {
 		return storeProjection{}, fmt.Errorf("decode billing snapshot inputs: %w", err)
+	}
+	state := storeProjection{
+		Tenants: inputs.Tenants, Apps: inputs.Apps, BackingServices: inputs.BackingServices,
+		ServiceBindings: inputs.ServiceBindings, Runtimes: inputs.Runtimes, BillingEvents: inputs.BillingEvents,
 	}
 	for i := range state.Apps {
 		model.ApplyAppSpecDefaults(&state.Apps[i].Spec)

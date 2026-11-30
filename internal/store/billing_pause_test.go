@@ -116,3 +116,35 @@ func TestBillingPausePostgresManualResume(t *testing.T) {
 		t.Fatalf("stored intent changed: %+v %v", result.Spec, err)
 	}
 }
+
+func TestBillingPauseSnapshotIncludesManagedPostgres(t *testing.T) {
+	s := newStoreTestDatabase(t, "")
+	tenant := billingBatchPGTenant(t, s)
+	project, err := s.CreateProject(tenant.ID, "postgres-billing", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := s.CreateBackingService(tenant.ID, project.ID, "billing-db", "", model.BackingServiceSpec{
+		Postgres: &model.AppPostgresSpec{RuntimeID: model.DefaultManagedRuntimeID, StorageSize: "1Gi"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetTenantBillingBalance(tenant.ID, 0, nil); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	for _, snapshotter := range []func(context.Context, []string) (TenantBillingSnapshot, error){
+		s.PreviewTenantBillingSnapshot,
+		s.GetTenantBillingSnapshot,
+	} {
+		snapshot, err := snapshotter(ctx, []string{tenant.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		targets := snapshot.BillingPauseTargets()
+		if len(targets) != 1 || targets[0].ID != service.ID || targets[0].Kind != model.BillingWorkloadPostgres {
+			t.Fatalf("expected a managed PostgreSQL pause candidate, got %+v", targets)
+		}
+	}
+}
