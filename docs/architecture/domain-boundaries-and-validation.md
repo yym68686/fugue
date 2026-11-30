@@ -442,6 +442,17 @@ passed the uncached oracle across 178 test packages. The hosted runs retain
 the individual timings for [artifact content](https://github.com/yym68686/fugue/actions/runs/46306384471)
 and [Store assembly](https://github.com/yym68686/fugue/actions/runs/46306388367).
 
+Tests-first replays with `GOFLAGS=-p=4` at `87ad0c671` on four-core Linux
+amd64 passed all 20 candidate [API assembly](https://github.com/yym68686/fugue/actions/runs/46388403418)
+edits at P95 42.819s. Every candidate [Store assembly](https://github.com/yym68686/fugue/actions/runs/46388394772)
+edit timed out, even though the truncated P95 was only 55.068s. The Store
+assembly still reaches the API and Controller suites through real dependencies.
+Starting the independent OpenAPI check earlier passed all 20
+[API edits](https://github.com/yym68686/fugue/actions/runs/46391204083) at
+P95 41.738s with `GOFLAGS=-p=2`. Each replay found no legacy omissions, matched
+both Linux artifact targets, and passed the full uncached oracle. They do not
+authorize changing production test priority or API warmup.
+
 ## Production isolation decision
 
 The read-only Observation Worker recovery witness accepts `convergenceFrom`
