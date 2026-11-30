@@ -833,8 +833,8 @@ schema is present. The observer configuration uses the same private
 Use a dedicated login and grant `USAGE` on `fugue_tls_issuer`,
 `SELECT` on `fugue_tls_issuer.writer_observation_v1`, and
 `EXECUTE` on `pg_catalog.pg_control_system()`. The observer rejects direct
-access to TLS tables, membership in other roles, and execution rights on
-TLS issuer functions.
+access to TLS tables, membership in other roles, and execution rights beyond
+the TLS issuer peer check described below.
 
 `fugue-production-control shadow-tls-issuer-owner CONFIG LEGACY_OBSERVATION`
 compares the live read against a contemporaneous legacy observation of
