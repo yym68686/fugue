@@ -21,8 +21,10 @@ on:
           - oom-runtime
           - oom-test
           - api-assembly-runtime
+          - app-origin-proxy-runtime
           - controller-assembly-runtime
           - store-assembly-runtime
+          - store-bootstrap-runtime
           - artifact-content-runtime
           - cross-domain
           - contract-backup-checkpoint

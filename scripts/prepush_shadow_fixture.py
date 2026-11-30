@@ -80,6 +80,12 @@ API_ASSEMBLY_RUNTIME = (
     f'"platform producer participant remains unclosed ({SAMPLE_MARKER}): %v"',
 )
 
+APP_ORIGIN_PROXY_RUNTIME = (
+    "internal/api/internal/appproxy/proxy.go",
+    '"invalid app target"',
+    f'"invalid app target ({SAMPLE_MARKER})"',
+)
+
 CONTROLLER_ASSEMBLY_RUNTIME = (
     "internal/controller/leader_election.go",
     '"controller leadership acquired"',
@@ -88,6 +94,12 @@ CONTROLLER_ASSEMBLY_RUNTIME = (
 
 STORE_ASSEMBLY_RUNTIME = (
     "internal/store/postgres.go",
+    '"open postgres: %w"',
+    f'"open postgres ({SAMPLE_MARKER}): %w"',
+)
+
+STORE_BOOTSTRAP_RUNTIME = (
+    "internal/store/internal/postgresbootstrap/startup.go",
     '"ping postgres: %w"',
     f'"ping postgres ({SAMPLE_MARKER}): %w"',
 )
@@ -153,8 +165,10 @@ CASES = {
     "oom-runtime": (OOM_RUNTIME,),
     "oom-test": (OOM_TEST,),
     "api-assembly-runtime": (API_ASSEMBLY_RUNTIME,),
+    "app-origin-proxy-runtime": (APP_ORIGIN_PROXY_RUNTIME,),
     "controller-assembly-runtime": (CONTROLLER_ASSEMBLY_RUNTIME,),
     "store-assembly-runtime": (STORE_ASSEMBLY_RUNTIME,),
+    "store-bootstrap-runtime": (STORE_BOOTSTRAP_RUNTIME,),
     "artifact-content-runtime": (ARTIFACT_CONTENT_RUNTIME,),
     "cross-domain": (QUEUE_RUNTIME, HOST_POLICY_TEST),
 }

@@ -573,7 +573,7 @@ func TestAutoRightSizingAdmissionBlocksInsufficientActualCPUHeadroom(t *testing.
 		},
 	}
 	allocatableCPU, usedCPU, freeMemory := int64(1000), int64(800), int64(512*1024*1024)
-	server.clusterNodeInventoryCache.set(clusterNodeInventoryCacheKey, []clusterNodeSnapshot{{
+	server.clusterNodeInventoryCache.Set(clusterNodeInventoryCacheKey, []clusterNodeSnapshot{{
 		node: model.ClusterNode{
 			Status: "ready",
 			CPU: &model.ClusterNodeCPUStats{
@@ -601,7 +601,7 @@ func TestAutoRightSizingAdmissionIgnoresCPURequestPressure(t *testing.T) {
 		},
 	}
 	allocatableCPU, usedCPU, schedulableCPU, freeMemory := int64(1000), int64(100), int64(0), int64(512*1024*1024)
-	server.clusterNodeInventoryCache.set(clusterNodeInventoryCacheKey, []clusterNodeSnapshot{{
+	server.clusterNodeInventoryCache.Set(clusterNodeInventoryCacheKey, []clusterNodeSnapshot{{
 		node: model.ClusterNode{
 			Status: "ready",
 			CPU: &model.ClusterNodeCPUStats{
@@ -630,7 +630,7 @@ func TestAutoRightSizingAdmissionBlocksInsufficientMemory(t *testing.T) {
 		},
 	}
 	allocatableCPU, usedCPU, freeMemory := int64(1000), int64(100), int64(128*1024*1024)
-	server.clusterNodeInventoryCache.set(clusterNodeInventoryCacheKey, []clusterNodeSnapshot{{
+	server.clusterNodeInventoryCache.Set(clusterNodeInventoryCacheKey, []clusterNodeSnapshot{{
 		node: model.ClusterNode{
 			Status: "ready",
 			CPU: &model.ClusterNodeCPUStats{

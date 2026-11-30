@@ -287,15 +287,15 @@ func (s *Server) loadClusterNodeInventory(ctx context.Context) ([]clusterNodeSna
 	startedAt := time.Now()
 	now := time.Now()
 
-	if entry, ok := s.clusterNodeInventoryCache.getEntry(clusterNodeInventoryCacheKey); ok {
-		if now.Before(entry.expiresAt) {
+	if entry, ok := s.clusterNodeInventoryCache.Entry(clusterNodeInventoryCacheKey); ok {
+		if now.Before(entry.ExpiresAt) {
 			timings.Add("cluster_inventory", time.Since(startedAt))
-			return entry.value, nil
+			return entry.Value, nil
 		}
-		if now.Before(entry.expiresAt.Add(clusterNodeInventoryMaxStale)) {
+		if now.Before(entry.ExpiresAt.Add(clusterNodeInventoryMaxStale)) {
 			s.refreshClusterNodeInventoryAsync()
 			timings.Add("cluster_inventory", time.Since(startedAt))
-			return entry.value, nil
+			return entry.Value, nil
 		}
 	}
 
@@ -381,7 +381,7 @@ func (s *Server) fetchClusterNodeInventory(ctx context.Context) ([]clusterNodeSn
 }
 
 func (s *Server) refreshClusterNodeInventory(ctx context.Context) ([]clusterNodeSnapshot, error) {
-	return s.clusterNodeInventoryCache.do(
+	return s.clusterNodeInventoryCache.Load(
 		clusterNodeInventoryCacheKey,
 		func() ([]clusterNodeSnapshot, error) {
 			return s.fetchClusterNodeInventory(ctx)
@@ -400,7 +400,7 @@ func (s *Server) refreshClusterNodeInventoryWithContextAsync(ctx context.Context
 		return done
 	}
 
-	ch := s.clusterNodeInventoryCache.group.DoChan(clusterNodeInventoryCacheKey, func() (any, error) {
+	ch := s.clusterNodeInventoryCache.RefreshAsync(clusterNodeInventoryCacheKey, func() ([]clusterNodeSnapshot, error) {
 		value, err := s.fetchClusterNodeInventory(ctx)
 		if err != nil {
 			var zero []clusterNodeSnapshot
@@ -424,7 +424,7 @@ func (s *Server) refreshClusterNodeInventoryWithContextAsync(ctx context.Context
 		// completed. Callers use the cache as the completed-refresh signal;
 		// publishing the fetched snapshot earlier lets teardown race the
 		// remaining durable store writes.
-		s.clusterNodeInventoryCache.set(clusterNodeInventoryCacheKey, value)
+		s.clusterNodeInventoryCache.Set(clusterNodeInventoryCacheKey, value)
 		return value, nil
 	})
 

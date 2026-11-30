@@ -110,14 +110,14 @@ func (s *Server) loadPersistentVolumeUsagePolicies(
 	}
 
 	now := time.Now()
-	if entry, ok := s.persistentVolumeUsageCache.getEntry(persistentVolumeUsageCacheKey); ok &&
-		entry.value.fingerprint == fingerprint {
-		if now.Before(entry.expiresAt) {
-			return entry.value, nil
+	if entry, ok := s.persistentVolumeUsageCache.Entry(persistentVolumeUsageCacheKey); ok &&
+		entry.Value.fingerprint == fingerprint {
+		if now.Before(entry.ExpiresAt) {
+			return entry.Value, nil
 		}
-		if now.Before(entry.expiresAt.Add(persistentVolumeUsageCacheMaxStale)) {
+		if now.Before(entry.ExpiresAt.Add(persistentVolumeUsageCacheMaxStale)) {
 			s.refreshPersistentVolumeUsagePoliciesAsync(observed, fingerprint)
-			return entry.value, nil
+			return entry.Value, nil
 		}
 	}
 
@@ -130,10 +130,10 @@ func (s *Server) refreshPersistentVolumeUsagePolicies(
 	fingerprint string,
 ) (persistentVolumeUsagePolicies, error) {
 	cacheGroupKey := persistentVolumeUsageCacheKey + "|" + fingerprint
-	raw, err, _ := s.persistentVolumeUsageCache.group.Do(cacheGroupKey, func() (any, error) {
-		if entry, ok := s.persistentVolumeUsageCache.getEntry(persistentVolumeUsageCacheKey); ok &&
-			entry.value.fingerprint == fingerprint && time.Now().Before(entry.expiresAt) {
-			return entry.value, nil
+	return s.persistentVolumeUsageCache.Refresh(cacheGroupKey, func() (persistentVolumeUsagePolicies, error) {
+		if entry, ok := s.persistentVolumeUsageCache.Entry(persistentVolumeUsageCacheKey); ok &&
+			entry.Value.fingerprint == fingerprint && time.Now().Before(entry.ExpiresAt) {
+			return entry.Value, nil
 		}
 
 		refreshCtx, cancel := context.WithTimeout(contextOrBackground(ctx), persistentVolumeUsageRefreshTimeout)
@@ -142,16 +142,12 @@ func (s *Server) refreshPersistentVolumeUsagePolicies(
 		if fetchErr != nil {
 			return persistentVolumeUsagePolicies{}, fetchErr
 		}
-		if previous, ok := s.persistentVolumeUsageCache.getEntry(persistentVolumeUsageCacheKey); ok {
-			value = mergePersistentVolumeUsagePolicies(value, previous.value, time.Now())
+		if previous, ok := s.persistentVolumeUsageCache.Entry(persistentVolumeUsageCacheKey); ok {
+			value = mergePersistentVolumeUsagePolicies(value, previous.Value, time.Now())
 		}
-		s.persistentVolumeUsageCache.set(persistentVolumeUsageCacheKey, value)
+		s.persistentVolumeUsageCache.Set(persistentVolumeUsageCacheKey, value)
 		return value, nil
 	})
-	if err != nil {
-		return persistentVolumeUsagePolicies{}, err
-	}
-	return raw.(persistentVolumeUsagePolicies), nil
 }
 
 func (s *Server) refreshPersistentVolumeUsagePoliciesAsync(

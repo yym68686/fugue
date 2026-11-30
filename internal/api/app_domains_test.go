@@ -246,7 +246,7 @@ func TestListAppDomainsRefreshesStalePendingDomain(t *testing.T) {
 
 	s, server, apiKey, _, app, resolver := setupAppDomainTestServer(t)
 	expectedTarget := server.primaryCustomDomainTarget(app)
-	stale := time.Now().UTC().Add(-2 * appDomainReadVerifyMinInterval)
+	stale := time.Now().UTC().Add(-time.Minute)
 	if _, err := s.PutAppDomain(model.AppDomain{
 		Hostname:         "www.example.com",
 		AppID:            app.ID,
@@ -297,7 +297,7 @@ func TestGetAppDomainDiagnosisRefreshesStalePendingDomain(t *testing.T) {
 
 	s, server, apiKey, _, app, resolver := setupAppDomainTestServer(t)
 	expectedTarget := server.primaryCustomDomainTarget(app)
-	stale := time.Now().UTC().Add(-2 * appDomainReadVerifyMinInterval)
+	stale := time.Now().UTC().Add(-time.Minute)
 	if _, err := s.PutAppDomain(model.AppDomain{
 		Hostname:         "www.example.com",
 		AppID:            app.ID,

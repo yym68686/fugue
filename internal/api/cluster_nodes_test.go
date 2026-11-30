@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/api/internal/responsecache"
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
@@ -1575,17 +1576,17 @@ func TestLoadClusterNodeInventoryReturnsStaleSnapshotWhileBackgroundRefreshUpdat
 			bearerToken: "test-token",
 		}, nil
 	}
-	server.clusterNodeInventoryCache = newExpiringResponseCache[[]clusterNodeSnapshot](defaultClusterNodeInventoryCacheTTL)
-	server.clusterNodeInventoryCache.set(clusterNodeInventoryCacheKey, []clusterNodeSnapshot{
+	var cacheClock atomic.Int64
+	cacheClock.Store(time.Now().Add(-defaultClusterNodeInventoryCacheTTL - time.Second).UnixNano())
+	server.clusterNodeInventoryCache = responsecache.New[[]clusterNodeSnapshot](defaultClusterNodeInventoryCacheTTL, func() time.Time {
+		return time.Unix(0, cacheClock.Load())
+	})
+	server.clusterNodeInventoryCache.Set(clusterNodeInventoryCacheKey, []clusterNodeSnapshot{
 		{
 			node: model.ClusterNode{Name: "stale-node"},
 		},
 	})
-	server.clusterNodeInventoryCache.mu.Lock()
-	entry := server.clusterNodeInventoryCache.byKey[clusterNodeInventoryCacheKey]
-	entry.expiresAt = time.Now().Add(-time.Second)
-	server.clusterNodeInventoryCache.byKey[clusterNodeInventoryCacheKey] = entry
-	server.clusterNodeInventoryCache.mu.Unlock()
+	cacheClock.Store(time.Now().UnixNano())
 
 	snapshots, err := server.loadClusterNodeInventory(context.Background())
 	if err != nil {
@@ -1597,7 +1598,7 @@ func TestLoadClusterNodeInventoryReturnsStaleSnapshotWhileBackgroundRefreshUpdat
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if refreshed, ok := server.clusterNodeInventoryCache.get(clusterNodeInventoryCacheKey); ok &&
+		if refreshed, ok := server.clusterNodeInventoryCache.Get(clusterNodeInventoryCacheKey); ok &&
 			len(refreshed) == 1 && refreshed[0].node.Name == "fresh-node" {
 			if summaryCalls.Load() == 0 {
 				t.Fatal("expected background refresh to read node summaries")
@@ -1637,7 +1638,7 @@ func TestStartBackgroundWarmersPreloadsClusterNodeInventory(t *testing.T) {
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if snapshots, ok := server.clusterNodeInventoryCache.get(clusterNodeInventoryCacheKey); ok &&
+		if snapshots, ok := server.clusterNodeInventoryCache.Get(clusterNodeInventoryCacheKey); ok &&
 			len(snapshots) == 1 && snapshots[0].node.Name == "warm-node" {
 			return
 		}

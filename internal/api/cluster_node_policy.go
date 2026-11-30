@@ -150,7 +150,7 @@ func (s *Server) handleSetClusterNodePolicy(w http.ResponseWriter, r *http.Reque
 		s.trySyncManagedSharedLocationRuntimes(r.Context())
 	}
 	if nodeReconciled {
-		s.clusterNodeInventoryCache.clear(clusterNodeInventoryCacheKey)
+		s.clusterNodeInventoryCache.Clear(clusterNodeInventoryCacheKey)
 		if _, err := s.refreshClusterNodeInventory(r.Context()); err != nil && s.log != nil {
 			s.log.Printf("cluster node policy refresh %s: %v", nodeName, err)
 		}

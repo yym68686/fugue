@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
 	"fmt"
@@ -10,10 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestStoreStartupRequiresPostgres(t *testing.T) {
@@ -225,35 +222,6 @@ SET value = EXCLUDED.value, updated_at = NOW()
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("sqlmock expectations: %v", err)
-	}
-}
-
-func TestIsRetryableBootstrapError(t *testing.T) {
-	t.Parallel()
-
-	retryable := fmt.Errorf("wrap: %w", &pgconn.PgError{Code: "40P01"})
-	if !isRetryableBootstrapError(retryable) {
-		t.Fatal("expected deadlock to be retryable during bootstrap")
-	}
-
-	nonRetryable := fmt.Errorf("wrap: %w", &pgconn.PgError{Code: "23505"})
-	if isRetryableBootstrapError(nonRetryable) {
-		t.Fatal("expected unique violation to stay non-retryable during bootstrap")
-	}
-
-	if isRetryableBootstrapError(sql.ErrNoRows) {
-		t.Fatal("expected non-postgres errors to stay non-retryable")
-	}
-}
-
-func TestPostgresBootstrapTimeoutCoversRollingStartupContention(t *testing.T) {
-	t.Parallel()
-
-	if postgresBootstrapTimeout < 5*time.Minute {
-		t.Fatalf("postgres bootstrap timeout should cover rolling startup lock contention, got %s", postgresBootstrapTimeout)
-	}
-	if postgresPingTimeout+postgresBootstrapTimeout > 6*time.Minute {
-		t.Fatalf("postgres bootstrap and ping timeout should fit within the default API startup probe window, got ping=%s bootstrap=%s", postgresPingTimeout, postgresBootstrapTimeout)
 	}
 }
 

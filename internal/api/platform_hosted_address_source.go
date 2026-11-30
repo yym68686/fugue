@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"maps"
 	"slices"
@@ -23,51 +22,6 @@ type hostedCapturePlan struct {
 	managed  []string
 }
 
-type externalHostHint struct {
-	full, intent string
-	names        []string
-	managed      []string
-}
-
-// A cache hit is a discovery hint only. Selection reopens the verified full
-// and the current project intent in their respective transactions.
-func (s *Server) pendingHostedPaths(parent model.PlatformArtifact, intent platformconfig.PlatformIntent) (*externalHostHint, error) {
-	if !slices.ContainsFunc(intent.DNS, func(r platformconfig.DNSIntent) bool {
-		return r.Type == "FUGUE_ROUTE" && r.Route != nil && (r.RecordKind == model.EdgeDNSRecordKindCustomDomainTarget && !r.Route.ManagedHost || r.RecordKind == "hosted" && r.Route.ManagedHost)
-	}) {
-		return &externalHostHint{}, nil
-	}
-	if parent.Metadata["intent_generation"] == intent.Generation && intent.Generation != "" {
-		return &externalHostHint{}, nil
-	}
-	if q := s.hostedExternalHint.Load(); q != nil && q.full == parent.ContentHash && q.intent == intent.Generation && q.intent != "" {
-		return q, nil
-	}
-	var old platformconfig.PlatformIntent
-	a, err := s.store.GetPlatformArtifactByIdentity(model.PlatformArtifactKindPlatformIntent, platformconfig.GlobalScopeKey, parent.Metadata["intent_generation"])
-	if err != nil {
-		return nil, err
-	}
-	if a.Status != model.PlatformArtifactStatusValidated || s.store.VerifyPlatformArtifactIntegrity(a) != nil {
-		return nil, errors.New("selected external domain intent is not validated")
-	}
-	raw, err := json.Marshal(a.Content)
-	if err != nil {
-		return nil, err
-	}
-	if err = json.Unmarshal(raw, &old); err != nil {
-		return nil, err
-	}
-	d, err := platformconfig.Digest(old)
-	if err != nil || d != parent.Metadata["intent_digest"] {
-		return nil, errors.New("selected external domain intent lineage differs")
-	}
-	names := platformconfig.ExternalChangedHosts(old, intent)
-	hint := &externalHostHint{full: parent.ContentHash, intent: intent.Generation, names: names, managed: platformconfig.ManagedChangedHosts(old, intent)}
-	s.hostedExternalHint.Store(hint)
-	return hint, nil
-}
-
 // Discovery is cheap and does not authorize compilation. Don't read the full
 // operational input twice on every unchanged-source poll or for unrelated
 // scopes. Promotions, verifications and repairs of pending releases precede
@@ -81,13 +35,15 @@ func (s *Server) discoverHostedCapture(policy platformproducer.Policy, p platfor
 	if err != nil || !ok {
 		return plan, err
 	}
-	hint, err := s.pendingHostedPaths(parent, p.Intent)
+	hint, err := s.hostedDiscovery.Pending(parent, p.Intent, func(generation string) (model.PlatformArtifact, error) {
+		return s.store.GetPlatformArtifactByIdentity(model.PlatformArtifactKindPlatformIntent, platformconfig.GlobalScopeKey, generation)
+	}, s.store.VerifyPlatformArtifactIntegrity)
 	if err != nil {
 		return plan, err
 	}
-	external := hint.names
-	if len(external)+len(hint.managed) > 0 {
-		plan = hostedCapturePlan{selected: full, phase: "external", external: external, managed: hint.managed}
+	external := hint.External
+	if len(external)+len(hint.Managed) > 0 {
+		plan = hostedCapturePlan{selected: full, phase: "external", external: external, managed: hint.Managed}
 	}
 	ref, _, err := platformconfig.HostedAddressAuthority(parent)
 	if err != nil {
@@ -101,7 +57,7 @@ func (s *Server) discoverHostedCapture(policy platformproducer.Policy, p platfor
 			// shadow instead of moving to paths or releasing deferred B.
 			phase = "after-scoped/" + full.ID
 		}
-		return hostedCapturePlan{selected: full, producer: parent.Metadata[platformproducer.PolicyReleaseMetadata], phase: phase, external: external, managed: hint.managed}, nil
+		return hostedCapturePlan{selected: full, producer: parent.Metadata[platformproducer.PolicyReleaseMetadata], phase: phase, external: external, managed: hint.Managed}, nil
 	}
 	if len(p.hostedAddressHolds) == 0 {
 		return plan, nil
@@ -121,7 +77,7 @@ func (s *Server) discoverHostedCapture(policy platformproducer.Policy, p platfor
 	}
 	hosts := platformconfig.NewHostedPathReservationHosts(previous, p.Intent, p.hostedAddressHolds)
 	if len(hosts) > 0 {
-		return hostedCapturePlan{selected: full, phase: "initial", hosts: slices.Sorted(maps.Keys(hosts)), external: external, managed: hint.managed}, nil
+		return hostedCapturePlan{selected: full, phase: "initial", hosts: slices.Sorted(maps.Keys(hosts)), external: external, managed: hint.Managed}, nil
 	}
 	return plan, nil
 }

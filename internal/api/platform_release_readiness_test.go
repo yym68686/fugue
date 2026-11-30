@@ -451,7 +451,7 @@ func testCaptureReleaseRuntimeReadiness(t *testing.T, draining bool) {
 					t.Fatal(err)
 				}
 				fullServer.clusterNodeInventoryCache = newExpiringResponseCache[[]clusterNodeSnapshot](time.Hour)
-				fullServer.clusterNodeInventoryCache.set(clusterNodeInventoryCacheKey, []clusterNodeSnapshot{
+				fullServer.clusterNodeInventoryCache.Set(clusterNodeInventoryCacheKey, []clusterNodeSnapshot{
 					{node: model.ClusterNode{Name: "edge-a"}, labels: map[string]string{runtime.EdgeRoleLabelKey: runtime.NodeRoleLabelValue}},
 					{node: model.ClusterNode{Name: "dns-a"}, labels: map[string]string{runtime.DNSRoleLabelKey: runtime.NodeRoleLabelValue}},
 				})

@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
+	"fugue/internal/platformproducer/hostedpaths"
 	"fugue/internal/platformsafety"
 	"fugue/internal/store"
 )
@@ -203,7 +204,7 @@ func (s *Server) reconcilePlatformConfigurationScope(ctx context.Context, scope 
 			return interval, err
 		}
 		if handled {
-			if len(pending) == 1 && pending[0] != nil && canCapturePendingHosts(scope, policy) {
+			if len(pending) == 1 && pending[0] != nil && hostedpaths.CaptureAllowed(scope, policy) {
 				pending[0](policy, authority)
 			}
 			decision = "pending_observation"
@@ -229,7 +230,7 @@ func (s *Server) reconcilePlatformConfigurationScope(ctx context.Context, scope 
 		// arrived executable-reader ACKs authenticate.
 		handled, err := s.resumeProducedShadow(ctx, policy, authority, current)
 		if handled || err != nil {
-			if handled && err == nil && len(pending) == 1 && pending[0] != nil && canCapturePendingHosts(scope, policy) {
+			if handled && err == nil && len(pending) == 1 && pending[0] != nil && hostedpaths.CaptureAllowed(scope, policy) {
 				pending[0](policy, authority)
 			}
 			decision = "resume_shadow"
@@ -257,7 +258,7 @@ func (s *Server) reconcilePlatformConfigurationScope(ctx context.Context, scope 
 		return interval, s.refreshPendingProducerQuality(ctx, policy)
 	}
 	if scope == platformproducer.Scope {
-		_, done, acquired := s.hostedCaptureGate.enter(ctx, false)
+		_, done, acquired := s.hostedCaptureGate.Enter(ctx, false)
 		if !acquired {
 			decision = "returning_from_host_only_capture"
 			return 30 * time.Second, s.refreshPendingProducerQuality(ctx, policy)

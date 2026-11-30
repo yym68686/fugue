@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/api/internal/appproxy"
 	"fugue/internal/api/internal/runtimepreview"
 	"fugue/internal/hosteddns"
 	"fugue/internal/httpx"
@@ -524,7 +525,7 @@ func projectBusinessRouteDraftWithPolicy(snapshot model.EdgeRouteIntentSnapshot,
 				return result, fmt.Errorf("route owner is missing")
 			}
 			route.Enabled, route.RuntimeID = app.Spec.Replicas > 0, strings.TrimSpace(app.Spec.RuntimeID)
-			route.UpstreamURL = "http://" + appServiceHost(runtime.NamespaceForTenant(app.TenantID), runtime.RuntimeAppServiceName(app)) + ":" + strconv.Itoa(source.ServicePort)
+			route.UpstreamURL = "http://" + appproxy.ServiceHost(runtime.NamespaceForTenant(app.TenantID), runtime.RuntimeAppServiceName(app)) + ":" + strconv.Itoa(source.ServicePort)
 			if source.ServicePort <= 0 {
 				addIssue("desired_service_port_missing", source)
 			}

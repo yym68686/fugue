@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"fugue/internal/api/internal/appproxy"
 	"fugue/internal/appimages"
 	"fugue/internal/model"
 	"fugue/internal/releaseflow"
@@ -1127,7 +1128,7 @@ func (s *Server) observationRuntimeByID(apps []model.App) map[string]model.Runti
 }
 
 func appUsesManagedRuntime(app model.App, runtimeByID map[string]model.Runtime) bool {
-	runtimeObj, ok := runtimeByID[strings.TrimSpace(appProxyRuntimeID(app))]
+	runtimeObj, ok := runtimeByID[strings.TrimSpace(appproxy.RuntimeID(app))]
 	if !ok {
 		return false
 	}
@@ -1152,7 +1153,7 @@ func appMayUseManagedRuntime(app model.App, runtimeByID map[string]model.Runtime
 	// skip the live observer and leave a stale deployed projection in place.
 	for _, runtimeID := range []string{app.Status.CurrentRuntimeID, app.Spec.RuntimeID} {
 		runtimeID = strings.TrimSpace(runtimeID)
-		if runtimeID == "" || runtimeID == appProxyRuntimeID(app) {
+		if runtimeID == "" || runtimeID == appproxy.RuntimeID(app) {
 			continue
 		}
 		runtimeObj, ok := runtimeByID[runtimeID]
@@ -1167,7 +1168,7 @@ func appMayUseManagedRuntime(app model.App, runtimeByID map[string]model.Runtime
 	// A nil/empty runtime inventory is an observation failure, not evidence
 	// that an app uses an external runtime. Treat a non-empty runtime id as
 	// eligible so the caller reports unknown instead of reusing stale state.
-	return len(runtimeByID) == 0 && strings.TrimSpace(appProxyRuntimeID(app)) != ""
+	return len(runtimeByID) == 0 && strings.TrimSpace(appproxy.RuntimeID(app)) != ""
 }
 
 func managedAppStatusCacheKey(app model.App) string {

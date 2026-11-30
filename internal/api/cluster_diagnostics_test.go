@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/api/internal/appproxy"
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
@@ -620,7 +621,7 @@ func TestProbeClusterWebSocketDistinguishesService101FromPublic502(t *testing.T)
 		t.Fatalf("create imported app: %v", err)
 	}
 
-	serviceHost := appServiceHost(runtime.NamespaceForTenant(tenant.ID), runtime.RuntimeAppResourceName(app))
+	serviceHost := appproxy.ServiceHost(runtime.NamespaceForTenant(tenant.ID), runtime.RuntimeAppResourceName(app))
 	probeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/ws" {
 			t.Fatalf("unexpected probe path %q", r.URL.Path)

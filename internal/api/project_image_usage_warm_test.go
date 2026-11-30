@@ -11,18 +11,6 @@ import (
 	"fugue/internal/model"
 )
 
-func TestBackgroundSnapshotCannotReplaceNewerForegroundData(t *testing.T) {
-	cache := newExpiringResponseCache[string](time.Minute)
-	started := time.Now()
-	cache.set("scope", "new foreground evidence")
-	before, _ := cache.getEntry("scope")
-	cache.setUnlessUpdatedAfter("scope", "older background evidence", started)
-	after, _ := cache.getEntry("scope")
-	if !reflect.DeepEqual(before, after) {
-		t.Fatal("background refresh replaced newer evidence or extended its lifetime")
-	}
-}
-
 func TestSharedImageWarmPreservesTenantSnapshotsAndObservationTimes(t *testing.T) {
 	s, server, _, tenant, _, app, _, _, currentRef, _ := setupAppImagesTestServer(t)
 	server.imageStoreMode = "distributed"

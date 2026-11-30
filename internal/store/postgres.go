@@ -15,19 +15,13 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/store/internal/appmailpg"
+	"fugue/internal/store/internal/postgresbootstrap"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const (
-	postgresBootstrapLockID  int64  = 315609238744281
-	PostgresOperationChannel string = "fugue_operations"
-	postgresPingTimeout             = 20 * time.Second
-	// Bootstrap can serialize across concurrently starting replicas while it
-	// waits on the advisory lock and runs startup repair queries. Keep this
-	// below the API startup probe window so waiting replicas are not killed
-	// during normal rolling schema changes.
-	postgresBootstrapTimeout = 5 * time.Minute
+	PostgresOperationChannel = "fugue_operations"
 	// When schema changes do need to run DDL, fail fast on blocked relation
 	// locks so bootstrap can retry instead of hanging the whole API startup.
 	postgresBootstrapLockTimeout = 5 * time.Second
@@ -38,12 +32,6 @@ const (
 	postgresSchemaVersionValue       = "relational-v1"
 	postgresSchemaFingerprintMetaKey = "schema_fingerprint"
 )
-
-var postgresBootstrapRetryableCodes = map[string]struct{}{
-	"40P01": {}, // deadlock_detected
-	"40001": {}, // serialization_failure
-	"55P03": {}, // lock_not_available
-}
 
 var postgresMetaSchemaStatement = `CREATE TABLE IF NOT EXISTS fugue_meta (
 		key TEXT PRIMARY KEY,
@@ -2511,17 +2499,14 @@ func (s *Store) ensureDatabaseReady() error {
 		s.db = db
 	}
 
-	pingCtx, pingCancel := context.WithTimeout(context.Background(), postgresPingTimeout)
-	defer pingCancel()
-
-	if err := s.db.PingContext(pingCtx); err != nil {
-		return fmt.Errorf("ping postgres: %w", err)
-	}
-
-	bootstrapCtx, bootstrapCancel := context.WithTimeout(context.Background(), postgresBootstrapTimeout)
-	defer bootstrapCancel()
-
-	if err := s.bootstrapDatabase(bootstrapCtx); err != nil {
+	if err := postgresbootstrap.Start(context.Background(), s.db,
+		s.ensureBootstrapSchemaTx,
+		s.ensureManagedPostgresServiceNamesTx,
+		s.ensureManagedRuntimeTx,
+		s.ensureRuntimeMetadataTx,
+		s.ensureFailedImportAppStatusTx,
+		s.ensureTenantBillingRecordsTx,
+	); err != nil {
 		return err
 	}
 
@@ -2529,31 +2514,7 @@ func (s *Store) ensureDatabaseReady() error {
 	return nil
 }
 
-func (s *Store) bootstrapDatabase(ctx context.Context) error {
-	for attempt := 0; ; attempt++ {
-		err := s.bootstrapDatabaseOnce(ctx)
-		if err == nil {
-			return nil
-		}
-		if ctx.Err() != nil || !isRetryableBootstrapError(err) {
-			return err
-		}
-		if sleepErr := sleepContext(ctx, bootstrapRetryDelay(attempt)); sleepErr != nil {
-			return fmt.Errorf("retry postgres bootstrap after transient failure: %w", errors.Join(err, sleepErr))
-		}
-	}
-}
-
-func (s *Store) bootstrapDatabaseOnce(ctx context.Context) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin bootstrap transaction: %w", err)
-	}
-	defer tx.Rollback()
-
-	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock($1)", postgresBootstrapLockID); err != nil {
-		return fmt.Errorf("acquire postgres advisory lock: %w", err)
-	}
+func (s *Store) ensureBootstrapSchemaTx(ctx context.Context, tx *sql.Tx) error {
 	if _, err := s.applyPostgresSchemaTx(ctx, tx); err != nil {
 		return err
 	}
@@ -2563,28 +2524,7 @@ func (s *Store) bootstrapDatabaseOnce(ctx context.Context) error {
 		return err
 	}
 	if !exists || schemaVersion != postgresSchemaVersionValue {
-		if err := s.upsertMetaTx(ctx, tx, postgresSchemaVersionMetaKey, postgresSchemaVersionValue); err != nil {
-			return err
-		}
-	}
-	if err := s.ensureManagedPostgresServiceNamesTx(ctx, tx); err != nil {
-		return err
-	}
-	if err := s.ensureManagedRuntimeTx(ctx, tx); err != nil {
-		return err
-	}
-	if err := s.ensureRuntimeMetadataTx(ctx, tx); err != nil {
-		return err
-	}
-	if err := s.ensureFailedImportAppStatusTx(ctx, tx); err != nil {
-		return err
-	}
-	if err := s.ensureTenantBillingRecordsTx(ctx, tx); err != nil {
-		return err
-	}
-
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit bootstrap transaction: %w", err)
+		return s.upsertMetaTx(ctx, tx, postgresSchemaVersionMetaKey, postgresSchemaVersionValue)
 	}
 	return nil
 }
@@ -2998,15 +2938,6 @@ func isSerializationFailure(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "40001"
 }
 
-func isRetryableBootstrapError(err error) bool {
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) {
-		return false
-	}
-	_, retryable := postgresBootstrapRetryableCodes[pgErr.Code]
-	return retryable
-}
-
 func postgresSchemaFingerprint() string {
 	hasher := sha256.New()
 	for _, stmt := range postgresSchemaStatements {
@@ -3014,20 +2945,6 @@ func postgresSchemaFingerprint() string {
 		_, _ = hasher.Write([]byte{0})
 	}
 	return hex.EncodeToString(hasher.Sum(nil))
-}
-
-func bootstrapRetryDelay(attempt int) time.Duration {
-	delay := 250 * time.Millisecond
-	for range attempt {
-		if delay >= 2*time.Second {
-			return 2 * time.Second
-		}
-		delay *= 2
-	}
-	if delay > 2*time.Second {
-		return 2 * time.Second
-	}
-	return delay
 }
 
 func formatPostgresDuration(d time.Duration) string {

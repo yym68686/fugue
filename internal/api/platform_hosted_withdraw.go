@@ -19,8 +19,7 @@ func (s *Server) reconcileHostedWithdrawals(ctx context.Context, policy platform
 	}
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
-	after, _ := s.hostedWithdrawCursor.Load().(string)
-	targets, next, e := s.store.HostedWithdrawalHints(ctx, projection.Intent, after)
+	targets, next, e := s.store.HostedWithdrawalHints(ctx, projection.Intent, s.hostedDiscovery.WithdrawalCursor())
 	warn := func(h string, e error) {
 		if s.log != nil {
 			s.log.Printf("host withdrawal pending host=%s policy_release=%s error=%v", h, authority.ID, e)
@@ -31,7 +30,7 @@ func (s *Server) reconcileHostedWithdrawals(ctx context.Context, policy platform
 		return
 	}
 	if len(targets) == 0 {
-		s.hostedWithdrawCursor.Store(next)
+		s.hostedDiscovery.AdvanceWithdrawalCursor(next)
 		return
 	}
 	source, e := s.readHostedAddressSourceWith(ctx, policy, authority, projection.hostedAddressHolds, s.observeHostedDraftBase)
@@ -55,5 +54,5 @@ func (s *Server) reconcileHostedWithdrawals(ctx context.Context, policy platform
 			s.log.Printf("host withdrawal selected host=%s host_fence=%d policy_release=%s (not an application receipt)", host, fence, authority.ID)
 		}
 	}
-	s.hostedWithdrawCursor.Store(next)
+	s.hostedDiscovery.AdvanceWithdrawalCursor(next)
 }

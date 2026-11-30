@@ -89,7 +89,7 @@ func (s *Server) readinessKubernetesAPIResult(ctx context.Context, namespace str
 		}
 	}
 
-	result, err := s.readinessKubernetesAPICache.do("namespace:"+namespace, func() (readinessCheckResult, error) {
+	result, err := s.readinessKubernetesAPICache.Load("namespace:"+namespace, func() (readinessCheckResult, error) {
 		return s.fetchReadinessKubernetesAPIResult(ctx, namespace), nil
 	})
 	if err != nil {

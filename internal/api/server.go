@@ -18,6 +18,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"fugue/internal/api/internal/applicationdns"
+	"fugue/internal/api/internal/appproxy"
 	"fugue/internal/api/internal/dnsobservation"
 	"fugue/internal/api/internal/edgeidentity"
 	"fugue/internal/api/internal/networkwitness"
@@ -42,6 +44,7 @@ import (
 	"fugue/internal/operationview"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
+	"fugue/internal/platformproducer/hostedpaths"
 	"fugue/internal/runtime"
 	"fugue/internal/runtimeobservation"
 	"fugue/internal/sourceimport"
@@ -55,9 +58,8 @@ type Server struct {
 	operationOnce                          sync.Once
 	operations                             *runtimeobservation.Operations
 	captures                               captureObservations
-	hostedWithdrawCursor                   atomic.Value // pagination hint only, not authority
-	hostedCaptureGate                      hostedCaptureGate
-	hostedExternalHint                     atomic.Pointer[externalHostHint]
+	hostedCaptureGate                      hostedpaths.CaptureGate
+	hostedDiscovery                        hostedpaths.Discovery
 	certificateImportRoots                 *x509.CertPool
 	newObjectStorageClient                 func(string, string) *objectstorage.Client
 	objectStorageB2Transport               http.RoundTripper
@@ -137,8 +139,7 @@ type Server struct {
 	clusterNodeInventoryCache              expiringResponseCache[[]clusterNodeSnapshot]
 	persistentVolumeUsageCache             expiringResponseCache[persistentVolumeUsagePolicies]
 	edgeLiveServingCache                   expiringResponseCache[map[string]edgeLiveServingState]
-	appProxyAppCache                       expiringResponseCache[model.App]
-	appProxyServiceHostCache               expiringResponseCache[string]
+	appProxy                               *appproxy.Proxy
 	managedSharedLocationSync              managedSharedLocationSyncState
 	newClusterNodeClient                   func() (*clusterNodeClient, error)
 	frontNetworkObservation                frontnetwork.ObservationBudget
@@ -159,7 +160,6 @@ type Server struct {
 	filesystemExecRunner                   filesystemPodExecRunner
 	diagnosticSessionBackend               diagnosticSessionBackend
 	diagnosticCatalogCache                 livediagnostics.CatalogCache
-	appProxyTransport                      http.RoundTripper
 	edgeDNSAuthorityHTTPClient             *http.Client
 	appRequestHTTPClient                   *http.Client
 	appPublicRequestHTTPClient             *http.Client
@@ -168,7 +168,7 @@ type Server struct {
 	newBackupLonghornClient                func(string) (*kubeLogsClient, error)
 	newBackupCoordinationLease             controlPlaneBackupCoordinationLeaseFactory
 	dialAppDatabaseTunnel                  func(context.Context, string, string) (net.Conn, error)
-	dnsResolver                            appDomainDNSResolver
+	dnsResolver                            applicationdns.Resolver
 	appMail                                func() appmailcontract.IntentStore
 	mailDNSLookup                          func(context.Context, string, string) ([]string, error)
 	dnsDelegationProbe                     dnsDelegationProbeFunc
@@ -292,8 +292,6 @@ func NewServer(store *store.Store, authn *auth.Authenticator, logger *log.Logger
 		clusterNodeInventoryCache:              newExpiringResponseCache[[]clusterNodeSnapshot](defaultClusterNodeInventoryCacheTTL),
 		persistentVolumeUsageCache:             newExpiringResponseCache[persistentVolumeUsagePolicies](persistentVolumeUsageCacheTTL),
 		edgeLiveServingCache:                   newExpiringResponseCache[map[string]edgeLiveServingState](5 * time.Second),
-		appProxyAppCache:                       newExpiringResponseCache[model.App](defaultAppProxyLookupCacheTTL),
-		appProxyServiceHostCache:               newExpiringResponseCache[string](defaultAppProxyLookupCacheTTL),
 		newClusterNodeClient:                   newClusterNodeClient,
 		newManagedAppStatusClient:              newManagedAppStatusClient,
 		managedAppStatusCache:                  newManagedAppStatusCache(0, 0),
@@ -308,12 +306,11 @@ func NewServer(store *store.Store, authn *auth.Authenticator, logger *log.Logger
 			return newKubeLogsClient(namespace)
 		},
 		filesystemExecRunner:    kubeFilesystemExecRunner{},
-		appProxyTransport:       newDefaultAppProxyTransport(),
 		appRequestHTTPClient:    newAppDiagnosticHTTPClient(),
 		openAppDatabase:         openAppDiagnosticDatabase,
 		backupRunner:            nil,
 		newBackupLonghornClient: newKubeLogsClient,
-		dnsResolver:             netAppDomainResolver{},
+		dnsResolver:             net.DefaultResolver,
 		dnsDelegationProbe:      defaultDNSDelegationProbe,
 		dnsParentNSLookup:       defaultDNSParentNSLookup,
 		logStreamTuning:         defaultLogStreamTuning(),
@@ -334,6 +331,7 @@ func NewServer(store *store.Store, authn *auth.Authenticator, logger *log.Logger
 		server.store.ConfigurePlatformArtifactSigning(server.bundleKeyring())
 	}
 	server.reservedAppHosts = reservedAppHosts(server.apiPublicDomain, server.registryPushBase, server.registryPullBase)
+	server.appProxy = server.newApplicationProxy(nil)
 	server.ready.Store(true)
 	server.producerCapture.Runtime()
 	return server

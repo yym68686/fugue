@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/api/internal/responsecache"
 	"fugue/internal/model"
 )
 
@@ -80,10 +81,10 @@ func TestGalleryDoesNotServeExpiredSummaryIndefinitely(t *testing.T) {
 	_, server, _, app := setupSearchTestServer(t)
 	principal := model.Principal{TenantID: app.TenantID}
 	key := consoleGalleryCacheKey(principal, false)
-	server.consoleGalleryCache.byKey[key] = expiringResponseCacheEntry[consoleGalleryResponse]{
-		value:     consoleGalleryResponse{Projects: []consoleProjectSummary{{ID: "expired-project"}}},
-		expiresAt: time.Now().Add(-time.Hour), ok: true,
-	}
+	clock := time.Now().Add(-time.Hour)
+	server.consoleGalleryCache = responsecache.New[consoleGalleryResponse](time.Minute, func() time.Time { return clock })
+	server.consoleGalleryCache.Set(key, consoleGalleryResponse{Projects: []consoleProjectSummary{{ID: "expired-project"}}})
+	clock = time.Now()
 	response, err := server.cachedConsoleGalleryResponse(context.Background(), principal, false)
 	if err != nil {
 		t.Fatal(err)

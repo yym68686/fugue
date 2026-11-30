@@ -1121,7 +1121,7 @@ func (s *Server) cachedConsoleProjectsSnapshotResponse(
 	ctx context.Context,
 	principal model.Principal,
 ) (consoleProjectsSnapshotResponse, error) {
-	return s.consoleProjectsSnapshotCache.do(
+	return s.consoleProjectsSnapshotCache.Load(
 		consoleProjectsSnapshotCacheKey(principal),
 		func() (consoleProjectsSnapshotResponse, error) {
 			return s.buildConsoleProjectsSnapshotResponse(ctx, principal)
@@ -1249,7 +1249,7 @@ func (s *Server) cachedConsoleGalleryResponse(
 	principal model.Principal,
 	includeLiveStatus bool,
 ) (consoleGalleryResponse, error) {
-	return s.consoleGalleryCache.do(
+	return s.consoleGalleryCache.Load(
 		consoleGalleryCacheKey(principal, includeLiveStatus),
 		func() (consoleGalleryResponse, error) {
 			return s.buildConsoleGalleryResponse(ctx, principal, includeLiveStatus)
