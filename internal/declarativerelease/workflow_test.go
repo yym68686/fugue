@@ -1305,7 +1305,7 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 			[]string{"env", "name", "run"}, []string{"go build -mod=readonly", "sha256sum"}},
 		{"candidate-images", []string{"actions/checkout", "", "actions/upload-artifact"},
 			[]string{"env", "name", "run"}, []string{"docker buildx build", "--platform linux/amd64", "--output \"type=oci,dest=$archive\"", "org.opencontainers.image.revision", "sha256sum"}},
-		{"observer-tests", []string{"actions/checkout", "actions/setup-go", "", "", "", "", ""},
+		{"observer-tests", []string{"actions/checkout", "actions/setup-go", "", "", "", "", "", ""},
 			[]string{"env", "name", "run"}, []string{"go test -mod=readonly", "./internal/productioncontrol ./cmd/fugue-production-control"}},
 		{"release-origin-test", []string{"actions/checkout", "azure/setup-helm", "", ""},
 			[]string{"name", "run"}, []string{"bash deploy/helm/fugue-release-origin/smoke-test.sh"}},
@@ -1346,6 +1346,11 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 							"CREATE DATABASE fugue_test_control", "go test -mod=readonly", "^TestPostgresJournalReplayAndAtomicAudit$",
 							"./internal/productioncontrol", `.Action == "pass" and .Test == "TestPostgresJournalReplayAndAtomicAudit"`}
 					case 6:
+						checks = []string{"sha512sum --check --strict", "envtest-v1.33.0-linux-amd64.tar.gz",
+							"export FUGUE_TEST_ENVTEST_ASSETS", "CREATE DATABASE fugue_test_rehome_dispatch", "CREATE DATABASE fugue_test_rehome_no_write",
+							"go test -mod=readonly -count=1 -json ./internal/releaseguardian", "TestDeploymentCutoverAdmissionAtProvider",
+							"TestRegistryRehomeKubernetes(FenceAtProvider|DispatchWithJournal|NoWriteSettlement)", `.Action == "pass" and .Test == $test`}
+					case 7:
 						checks = []string{`docker exec "$POSTGRES_FIXTURE" psql -X -U postgres -d fugue_test`,
 							"CREATE DATABASE fugue_test_import_fence", "go test -mod=readonly", "^TestAppDatabaseImportActivationPostgres$", "./internal/dbimportworker"}
 					}
@@ -1401,19 +1406,25 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 		t.Fatal("observer tests must use the loopback-only fixture DSN")
 	}
 	for _, fixture := range []struct {
-		step     int
-		variable string
-		database string
+		step      int
+		variables []string
+		databases []string
 	}{
-		{5, "FUGUE_TEST_PRODUCTION_CONTROL_DATABASE_URL", "fugue_test_control"},
-		{6, "FUGUE_IMPORT_FENCE_TEST_DATABASE_URL", "fugue_test_import_fence"},
+		{5, []string{"FUGUE_TEST_PRODUCTION_CONTROL_DATABASE_URL"}, []string{"fugue_test_control"}},
+		{6, []string{"FUGUE_TEST_REHOME_DISPATCH_DATABASE_URL", "FUGUE_TEST_REHOME_NO_WRITE_DATABASE_URL"},
+			[]string{"fugue_test_rehome_dispatch", "fugue_test_rehome_no_write"}},
+		{7, []string{"FUGUE_IMPORT_FENCE_TEST_DATABASE_URL"}, []string{"fugue_test_import_fence"}},
 	} {
 		env := yamlMappingValue(t, observerSteps[fixture.step], "env")
-		dsn := "postgresql://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/" + fixture.database + "?sslmode=disable"
-		if !reflect.DeepEqual(yamlMappingKeys(t, env), []string{fixture.variable, "POSTGRES_FIXTURE"}) ||
-			yamlMappingValue(t, env, fixture.variable).Value != dsn ||
+		if !reflect.DeepEqual(yamlMappingKeys(t, env), append(fixture.variables, "POSTGRES_FIXTURE")) ||
 			yamlMappingValue(t, env, "POSTGRES_FIXTURE").Value != "${{ job.services.postgres.id }}" {
-			t.Fatalf("%s must use only the job's disposable PostgreSQL container", fixture.variable)
+			t.Fatalf("observer step %d must use only the job's disposable PostgreSQL container", fixture.step)
+		}
+		for i, variable := range fixture.variables {
+			dsn := "postgresql://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/" + fixture.databases[i] + "?sslmode=disable"
+			if yamlMappingValue(t, env, variable).Value != dsn {
+				t.Fatalf("%s must use its own loopback-only fixture database", variable)
+			}
 		}
 	}
 	for _, forbidden := range []string{"secrets.", "github.token", "id-token:", "self-hosted", "kubectl", "ghcr.io", "--push", "type=registry", "docker push", "deploy-declarative-component"} {

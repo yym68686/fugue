@@ -84,6 +84,30 @@ jobs:
             | tee "$RUNNER_TEMP/fugue-control-journal-test.json"
           jq -se 'any(.[]; .Action == "pass" and .Test == "TestPostgresJournalReplayAndAtomicAudit")' \
             "$RUNNER_TEMP/fugue-control-journal-test.json"
+      - name: Verify the freeze, exact one-shot write and no-write closure against isolated providers
+        env:
+          POSTGRES_FIXTURE: ${{ job.services.postgres.id }}
+          FUGUE_TEST_REHOME_DISPATCH_DATABASE_URL: postgresql://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test_rehome_dispatch?sslmode=disable
+          FUGUE_TEST_REHOME_NO_WRITE_DATABASE_URL: postgresql://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test_rehome_no_write?sslmode=disable
+        run: |
+          set -euo pipefail
+          stage="$(mktemp -d "$RUNNER_TEMP/fugue-rehome-fixture.XXXXXX")"
+          archive="$stage/envtest-v1.33.0-linux-amd64.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 --max-time 90 --proto '=https' --proto-redir '=https' \
+            https://github.com/kubernetes-sigs/controller-tools/releases/download/envtest-v1.33.0/envtest-v1.33.0-linux-amd64.tar.gz \
+            --output "$archive"
+          printf '%s  %s\n' 2cb7f5468ed7cea1492f971b715bcc27069e824cf7d5927b7f127f1e8c75cf086eea050543cdb5f79faee0a2bf775f160adf27443aa7ee845d962d04e9d43ac9 "$archive" \
+            | sha512sum --check --strict
+          tar -xzf "$archive" -C "$stage" controller-tools/envtest/kube-apiserver controller-tools/envtest/etcd
+          export FUGUE_TEST_ENVTEST_ASSETS="$stage/controller-tools/envtest"
+          docker exec "$POSTGRES_FIXTURE" psql -X -U postgres -d fugue_test -v ON_ERROR_STOP=1 \
+            -c 'CREATE DATABASE fugue_test_rehome_dispatch' -c 'CREATE DATABASE fugue_test_rehome_no_write'
+          go test -mod=readonly -count=1 -json ./internal/releaseguardian \
+            -run '^(TestDeploymentCutoverAdmissionAtProvider|TestRegistryRehomeKubernetes(FenceAtProvider|DispatchWithJournal|NoWriteSettlement))$' \
+            | tee "$stage/test.json"
+          for test in TestDeploymentCutoverAdmissionAtProvider TestRegistryRehomeKubernetes{FenceAtProvider,DispatchWithJournal,NoWriteSettlement}; do
+            jq -se --arg test "$test" 'any(.[]; .Action == "pass" and .Test == $test)' "$stage/test.json"
+          done
       - name: Verify the import queue observer with the production PostgreSQL major
         env:
           POSTGRES_FIXTURE: ${{ job.services.postgres.id }}
