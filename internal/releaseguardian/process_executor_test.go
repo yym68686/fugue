@@ -190,7 +190,7 @@ func TestProcessExecutorAllowsCancelledChildToEmitTerminalReceipt(t *testing.T) 
 	directory := t.TempDir()
 	started := filepath.Join(directory, "started")
 	binary := filepath.Join(directory, "executor")
-	script := fmt.Sprintf("#!/bin/sh\nset -eu\ntrap %q TERM\ntouch %q\nwhile :; do :; done\n", "printf '%s\\n' '"+string(raw)+"'; exit 1", started)
+	script := fmt.Sprintf("#!/bin/sh\nset -eu\ntrap %q TERM\n: > %q\nwhile :; do :; done\n", "printf '%s\\n' '"+string(raw)+"'; exit 1", started)
 	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -198,27 +198,39 @@ func TestProcessExecutorAllowsCancelledChildToEmitTerminalReceipt(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct {
 		receipt ExecutionReceipt
 		err     error
 	}, 1)
+	finished := make(chan struct{})
+	defer func() {
+		cancel()
+		<-finished
+	}()
 	go func() {
+		defer close(finished)
 		receipt, runErr := executor.Rollout(ctx, snapshot)
 		done <- struct {
 			receipt ExecutionReceipt
 			err     error
 		}{receipt: receipt, err: runErr}
 	}()
-	deadline := time.Now().Add(5 * time.Second)
+	startDeadline := time.NewTimer(15 * time.Second)
+	defer startDeadline.Stop()
+	probe := time.NewTicker(10 * time.Millisecond)
+	defer probe.Stop()
 	for {
 		if _, err := os.Stat(started); err == nil {
 			break
 		}
-		if time.Now().After(deadline) {
+		select {
+		case got := <-done:
+			t.Fatalf("executor finished before its TERM trap was ready: receipt=%+v err=%v", got.receipt, got.err)
+		case <-startDeadline.C:
 			t.Fatal("executor fixture did not start")
+		case <-probe.C:
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
 	cancel()
 	select {
