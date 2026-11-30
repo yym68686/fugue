@@ -109,7 +109,7 @@ jobs:
             ./cmd/fugue-release-guardian ./cmd/fugue-declarative-release
       - name: Verify registry rehome shadow and journal-backed draft parity
         run: |
-          go test -mod=readonly -count=1 -run '^TestRegistryRehomeApprovalReadyDraft$|^TestWorkloadMemoryShadow' ./internal/releaseguardian
+          go test -mod=readonly -count=1 -run '^TestRegistryRehome(ApprovalReadyDraft$|Backup)|^TestWorkloadMemoryShadow' ./internal/releaseguardian
           go test -mod=readonly -count=1 -run '^Test(LegacyKubeCredential|DeploymentFreeze)' ./cmd/fugue-production-control
       - name: Verify registry rehome single-writer claims and settlement on disposable PostgreSQL
         env:

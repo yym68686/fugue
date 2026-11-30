@@ -116,6 +116,7 @@ func pendingRegistryRehomeCommand(ctx context.Context, args []string, out io.Wri
 		WitnessDirectory string                                           `json:"witnessDirectory,omitempty"`
 		ImportObserver   string                                           `json:"importObserverProfile,omitempty"`
 		TLSObserver      string                                           `json:"tlsIssuerObserverProfile,omitempty"`
+		BackupObserver   string                                           `json:"backupExecutionObserverProfile,omitempty"`
 	}
 	config, err := readFile(args[6], 16<<10, false)
 	if err != nil {
@@ -152,6 +153,9 @@ func pendingRegistryRehomeCommand(ctx context.Context, args []string, out io.Wri
 		if decodeRecoveryMirrorJSON(raw, &route) != nil || route.Validate() != nil {
 			return errors.New("invalid registry rehome serving route enrollment")
 		}
+		if cfg.BackupObserver != "" && cfg.Cutover.Key.Component != productioncontrol.BackupExecutionReleaseComponent {
+			return errors.New("backup execution observer profile is confined to the backup execution Worker")
+		}
 		switch cfg.Cutover.Key.Component {
 		case productioncontrol.DatabaseImportReleaseComponent:
 			if !filepath.IsAbs(cfg.ImportObserver) {
@@ -177,6 +181,19 @@ func pendingRegistryRehomeCommand(ctx context.Context, args []string, out io.Wri
 			defer db.Close()
 			if provider != route.TLSDatabase {
 				return errors.New("TLS issuer profile differs from the enrolled PostgreSQL primary and observer")
+			}
+			route = route.WithWorkerDatabase(db)
+		case productioncontrol.BackupExecutionReleaseComponent:
+			if !filepath.IsAbs(cfg.BackupObserver) {
+				return errors.New("backup execution Worker health requires a private absolute observer profile")
+			}
+			provider, db, err := openBackupExecutionObserver(cfg.BackupObserver)
+			if err != nil {
+				return err
+			}
+			defer db.Close()
+			if provider != route.BackupDatabase {
+				return errors.New("backup execution profile differs from the enrolled PostgreSQL primary and observer")
 			}
 			route = route.WithWorkerDatabase(db)
 		}

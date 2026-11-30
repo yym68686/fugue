@@ -8,7 +8,10 @@ import (
 	"time"
 )
 
-const BackupExecutionQueueResource = "maintenance/backup-execution-queue"
+const (
+	BackupExecutionQueueResource    = "maintenance/backup-execution-queue"
+	BackupExecutionReleaseComponent = "backup-execution-worker"
+)
 
 type BackupExecutionObserver struct {
 	SystemID string `json:"systemId"`

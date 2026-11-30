@@ -33,14 +33,15 @@ import (
 // It selects the public route or the private Worker dependency independently
 // of the release archive.
 type RegistryRehomeRoute struct {
-	Service        string                                   `json:"service"`
-	ServicePort    string                                   `json:"servicePort"`
-	Address        string                                   `json:"address"`
-	Host           string                                   `json:"host"`
-	Path           string                                   `json:"path"`
-	Expected       string                                   `json:"expected"`
-	ImportDatabase productioncontrol.DatabaseImportObserver `json:"importDatabase,omitzero"`
-	TLSDatabase    productioncontrol.TLSIssuerProvider      `json:"tlsIssuerDatabase,omitzero"`
+	Service        string                                    `json:"service"`
+	ServicePort    string                                    `json:"servicePort"`
+	Address        string                                    `json:"address"`
+	Host           string                                    `json:"host"`
+	Path           string                                    `json:"path"`
+	Expected       string                                    `json:"expected"`
+	ImportDatabase productioncontrol.DatabaseImportObserver  `json:"importDatabase,omitzero"`
+	TLSDatabase    productioncontrol.TLSIssuerProvider       `json:"tlsIssuerDatabase,omitzero"`
+	BackupDatabase productioncontrol.BackupExecutionObserver `json:"backupExecutionDatabase,omitzero"`
 
 	workerDB *sql.DB
 }
@@ -50,13 +51,24 @@ func (r RegistryRehomeRoute) Validate() error {
 		if r.Service != "" || r.ServicePort != "" || r.Address != "" || r.Host != "" || r.Path != "" || r.Expected != "" {
 			return errors.New("private Worker health cannot contain a public route")
 		}
-		if r.privateComponent() == productioncontrol.DatabaseImportReleaseComponent {
-			if r.TLSDatabase != (productioncontrol.TLSIssuerProvider{}) {
-				return errors.New("specify one private Worker database")
+		count := 0
+		for _, set := range []bool{r.ImportDatabase != (productioncontrol.DatabaseImportObserver{}),
+			r.TLSDatabase != (productioncontrol.TLSIssuerProvider{}), r.BackupDatabase != (productioncontrol.BackupExecutionObserver{})} {
+			if set {
+				count++
 			}
-			return r.ImportDatabase.Validate()
 		}
-		return r.TLSDatabase.Validate()
+		if count != 1 {
+			return errors.New("specify one private Worker database")
+		}
+		switch r.privateComponent() {
+		case productioncontrol.DatabaseImportReleaseComponent:
+			return r.ImportDatabase.Validate()
+		case productioncontrol.BackupExecutionReleaseComponent:
+			return r.BackupDatabase.Validate()
+		default:
+			return r.TLSDatabase.Validate()
+		}
 	}
 	if !componentPattern.MatchString(r.Service) || len(validation.IsValidPortName(r.ServicePort)) != 0 ||
 		!validRehomeHTTPSProbe(r.Address, r.Host, r.Path, r.Expected) {
@@ -71,6 +83,8 @@ func (r RegistryRehomeRoute) privateComponent() string {
 		return productioncontrol.DatabaseImportReleaseComponent
 	case r.TLSDatabase != (productioncontrol.TLSIssuerProvider{}):
 		return productioncontrol.TLSIssuerReleaseComponent
+	case r.BackupDatabase != (productioncontrol.BackupExecutionObserver{}):
+		return productioncontrol.BackupExecutionReleaseComponent
 	default:
 		return ""
 	}
@@ -109,6 +123,7 @@ type registryRehomeHealthEvidence struct {
 	PublicHTTP     []RegistryRehomeHTTPObservation       `json:"publicHTTP"`
 	ImportPoll     *productioncontrol.DatabaseImportPoll `json:"importPoll,omitempty"`
 	TLSIssuer      *registryRehomeTLSHealth              `json:"tlsIssuer,omitempty"`
+	BackupScan     *registryRehomeBackupHealth           `json:"backupScan,omitempty"`
 }
 
 // MaxRegistryRehomeServingReportBytes bounds retained report inputs. Unlike
@@ -137,6 +152,9 @@ func VerifyRetainedRegistryRehomeServing(retained []byte, retainedPin string, fr
 	if a.ImportPoll != nil && (fresh.ImportPoll == nil || !fresh.ImportPoll.PolledAt.After(a.ImportPoll.PolledAt)) {
 		return errors.New("database import serving comparison requires a later queue poll")
 	}
+	if a.BackupScan != nil && (fresh.BackupScan == nil || !fresh.BackupScan.ScanAt.After(a.BackupScan.ScanAt)) {
+		return errors.New("backup execution serving comparison requires a later queue scan")
+	}
 	return nil
 }
 
@@ -160,8 +178,16 @@ func readRegistryRehomeServingReport(raw []byte) (RegistryRehomeServingObservati
 	component := report.Cutover.Baseline.Key.Component
 	if report.Route.Validate() != nil || !report.Route.matchesComponent(component) ||
 		(component == productioncontrol.DatabaseImportReleaseComponent) != (report.ImportPoll != nil) ||
-		(component == productioncontrol.TLSIssuerReleaseComponent) != (report.TLSIssuer != nil) {
+		(component == productioncontrol.TLSIssuerReleaseComponent) != (report.TLSIssuer != nil) ||
+		(component == productioncontrol.BackupExecutionReleaseComponent) != (report.BackupScan != nil) {
 		return fail("registry rehome serving report has an invalid health enrollment")
+	}
+	if scan := report.BackupScan; scan != nil {
+		pods := report.Cutover.Placement.ProviderReadback.Pods
+		if !scan.validWindow(start, end) || scan.PodUID == "" || len(pods) != 1 || pods[0].UID != scan.PodUID ||
+			len(report.PodHTTP) != 1 || report.PodHTTP[0].PodUID != scan.PodUID || len(report.PublicHTTP) != 0 {
+			return fail("retained backup execution scan does not match the verified serving Pod and observation window")
+		}
 	}
 	before := report
 	if err := report.seal(); err != nil || before.StateDigest != report.StateDigest || before.EvidenceDigest != report.EvidenceDigest {
@@ -244,6 +270,11 @@ func (observation *RegistryRehomeServingObservation) seal() error {
 		witness.ActivePass, witness.CompletedPass = 0, 0
 		state.TLSIssuer = &witness
 	}
+	if state.BackupScan != nil {
+		witness := *state.BackupScan
+		witness.ScanAt, witness.ReadAt = time.Time{}, time.Time{}
+		state.BackupScan = &witness
+	}
 	state.StartedAt, state.FinishedAt, state.Dependency.ObservedAt = "", "", ""
 	state.StateDigest, state.EvidenceDigest = "", ""
 	raw, err := declarativerelease.CanonicalJSON(state)
@@ -309,7 +340,8 @@ func registryRehomeServingProbes(release declarativerelease.PlanRelease, key Key
 }
 
 func privateRegistryRehomeWorker(component string) bool {
-	return component == productioncontrol.DatabaseImportReleaseComponent || component == productioncontrol.TLSIssuerReleaseComponent
+	return component == productioncontrol.DatabaseImportReleaseComponent || component == productioncontrol.TLSIssuerReleaseComponent ||
+		component == productioncontrol.BackupExecutionReleaseComponent
 }
 
 func (r RegistryRehomeRoute) matchesComponent(component string) bool {
@@ -339,6 +371,8 @@ func readRegistryRehomeServingHealth(ctx context.Context, client kubernetes.Inte
 		return readRegistryRehomeImportHealth(ctx, release, intent, pods, podProbes[0], readHTTP, out, now)
 	case productioncontrol.TLSIssuerReleaseComponent:
 		return readRegistryRehomeTLSHealth(ctx, release, pods, podProbes[0], readHTTP, out, now)
+	case productioncontrol.BackupExecutionReleaseComponent:
+		return readRegistryRehomeBackupHealth(ctx, release, pods, podProbes[0], readHTTP, out, now)
 	}
 	// Link the selected port to a health contract port, not merely a Pod UID.
 	probePorts := make(map[string]map[int32]bool, len(pods))

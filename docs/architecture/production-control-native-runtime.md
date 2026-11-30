@@ -1065,10 +1065,23 @@ Optionally pass an independently observed Pod UID and RFC 3339 container
 start time, and the previous scan timestamp for a before/after comparison.
 The scan must come after the start and previous scan, be no earlier than
 the ownership timestamp, and be at most two minutes old at readback. The
-record does not prove deployment readiness, that a particular approved
-release serves, that old credentials were revoked, or that the queue was
-drained. Keep the legacy rollout witness until Guardian also binds this
-projection to its approved workload and rollback evidence.
+record by itself does not prove deployment readiness, that a particular
+approved release serves, that old credentials were revoked, or that the
+queue was drained.
+
+For Guardian's registry-rehome and successor serving reads, enroll
+`backupExecutionDatabase` in the route settings (instead of a public route)
+and `backupExecutionObserverProfile` in the frozen enrollment settings.
+The latter points to the absolute private configuration path; its database
+identity must match the route enrollment. Guardian requires the sealed
+single Worker and verifies the exact serving image and retained rollback
+through its existing release path. It then checks the verified Pod's
+`/readyz` and rereads PostgreSQL ownership and a fresh scan for that Pod
+after its container start, allowing for bounded clock skew. Comparing a
+retained serving event also requires a later scan in the same owner epoch.
+These reads do not grant write authority or prove drainage. Keep the legacy
+rollout witness until the native path is validated on the actual production
+workload, including static RBAC and the separate API predecessor checks.
 
 ## Single-Deployment release draft
 

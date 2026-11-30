@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -26,24 +27,12 @@ func observeBackupExecution(ctx context.Context, args []string, out io.Writer) e
 			return errors.New("invalid previous Worker scan time")
 		}
 	}
-	var settings struct {
-		Provider productioncontrol.BackupExecutionObserver `json:"provider"`
-		Database string                                    `json:"databaseUrl"`
-	}
-	raw, err := readFile(args[0], 16<<10, true)
-	if err != nil {
-		return err
-	}
-	defer clear(raw)
-	if decodePostgresObservationConfig(raw, &settings) != nil || settings.Provider.Validate() != nil || settings.Database == "" {
-		return errors.New("invalid private backup execution observer configuration")
-	}
-	db, err := openReadOnlyPostgresObserver(settings.Database, settings.Provider.Database, settings.Provider.Role)
+	provider, db, err := openBackupExecutionObserver(args[0])
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	observation, err := settings.Provider.Observe(ctx, db)
+	observation, err := provider.Observe(ctx, db)
 	if err != nil {
 		return err
 	}
@@ -53,4 +42,21 @@ func observeBackupExecution(ctx context.Context, args []string, out io.Writer) e
 		}
 	}
 	return json.NewEncoder(out).Encode(observation)
+}
+
+func openBackupExecutionObserver(path string) (productioncontrol.BackupExecutionObserver, *sql.DB, error) {
+	var settings struct {
+		Provider productioncontrol.BackupExecutionObserver `json:"provider"`
+		Database string                                    `json:"databaseUrl"`
+	}
+	raw, err := readFile(path, 16<<10, true)
+	if err != nil {
+		return settings.Provider, nil, err
+	}
+	defer clear(raw)
+	if decodePostgresObservationConfig(raw, &settings) != nil || settings.Provider.Validate() != nil || settings.Database == "" {
+		return settings.Provider, nil, errors.New("invalid private backup execution observer configuration")
+	}
+	db, err := openReadOnlyPostgresObserver(settings.Database, settings.Provider.Database, settings.Provider.Role)
+	return settings.Provider, db, err
 }
