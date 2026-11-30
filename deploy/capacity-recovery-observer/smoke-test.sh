@@ -30,7 +30,7 @@ systemd-analyze verify --root="$root" --man=no --recursive-errors=no \
   "$unit_dir/$unit.service" "$unit_dir/$unit.timer"
 systemd-analyze calendar --iterations=2 '*-*-* *:00/5:00 UTC'
 
-# Run the candidate under the same dynamic-user credential mechanism
+# Run the candidate as an unprivileged user with the private token file
 # against a disposable loopback TLS endpoint with no due probe round.
 chmod 0755 "$root"
 (
@@ -41,6 +41,8 @@ chmod 0755 "$root"
     -keyout "$root/fixture.key" -out "$root/fixture.crt" 2>/dev/null
 )
 chmod 0644 "$root/fixture.crt"
+sudo -n chown nobody "$root/token"
+sudo -n chmod 0400 "$root/token"
 
 python3 - "$root" <<'PY' &
 import pathlib
@@ -77,10 +79,9 @@ done
 test -s "$root/port"
 result="$(sudo -n systemd-run --wait --pipe --collect \
   --property=Type=oneshot \
-  --property=DynamicUser=yes --property=ProtectSystem=strict \
-  --property="LoadCredential=observer-token:$root/token" \
+  --property=User=nobody --property=NoNewPrivileges=yes --property=ProtectSystem=strict \
   --property=TimeoutStartSec=75s --setenv="SSL_CERT_FILE=$root/fixture.crt" \
   --setenv="FUGUE_CAPACITY_RECOVERY_API_ORIGIN=https://localhost:$(<"$root/port")" \
   "$root$binary" observe-capacity-recovery '${FUGUE_CAPACITY_RECOVERY_API_ORIGIN}' \
-  '${CREDENTIALS_DIRECTORY}/observer-token' once)"
+  "$root/token" once)"
 jq -e '. == {"status":"no_due_capacity_round"}' <<< "$result"

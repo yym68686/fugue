@@ -18,10 +18,11 @@ Verify the approved bundle before installing the binary at
 `/usr/local/libexec/fugue-capacity-recovery/fugue-production-control`.
 Install the units in `/etc/systemd/system`, write the exact HTTPS API origin
 as `FUGUE_CAPACITY_RECOVERY_API_ORIGIN` in
-`/etc/fugue/capacity-recovery-observer.env`, and provide the dedicated
-observer token in `/etc/fugue/capacity-recovery-observer.token` as a
-root-owned file with mode `0600`. The service manager loads the token into a
-private read-only file for the service. Keep the timer disabled until the
+`/etc/fugue/capacity-recovery-observer.env`, and provision the dedicated
+non-login system user and group `fugue-capacity-recovery`. Keep the
+configuration directory root-owned. Give the service user a mode `0400`
+token at `/etc/fugue/capacity-recovery-observer.token`. The observer opens
+the private token file directly. Keep the timer disabled until the
 authority transfer is verified.
 
 Before enabling the timer, compare the Go and legacy clients against an
