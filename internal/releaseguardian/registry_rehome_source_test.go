@@ -169,7 +169,8 @@ func TestRegistryRehomeApprovalReadyDraft(t *testing.T) {
 				shadow, err := ObserveRegistryRehomeShadow(ctx, client, registry, raw, pin, "global", "fixture", "request-1", forward.Repository)
 				wantIntent, _ := s.Intent.Digest()
 				if err != nil || shadow.IntentDigest != wantIntent || !digestPattern.MatchString(shadow.DeploymentPatchDigest) ||
-					shadow.DeploymentResourceVersion != "100" || !reflect.DeepEqual(shadow.Review, review) {
+					shadow.DeploymentResourceVersion != "100" || !reflect.DeepEqual(shadow.Review, review) ||
+					!reflect.DeepEqual(shadow.Submission, s) {
 					t.Fatalf("unanchored shadow differs from the anchored draft: %v", err)
 				}
 				if mode == "verified" {

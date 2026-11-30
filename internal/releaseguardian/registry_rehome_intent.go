@@ -47,10 +47,11 @@ type RegistryRehomeReview struct {
 }
 
 type RegistryRehomeShadow struct {
-	Review                    RegistryRehomeReview `json:"review"`
-	IntentDigest              string               `json:"intentDigest"`
-	DeploymentPatchDigest     string               `json:"deploymentPatchDigest"`
-	DeploymentResourceVersion string               `json:"deploymentResourceVersion"`
+	Review                    RegistryRehomeReview         `json:"review"`
+	Submission                productioncontrol.Submission `json:"submission"`
+	IntentDigest              string                       `json:"intentDigest"`
+	DeploymentPatchDigest     string                       `json:"deploymentPatchDigest"`
+	DeploymentResourceVersion string                       `json:"deploymentResourceVersion"`
 }
 
 type rehomeJournalReader interface {
@@ -322,6 +323,7 @@ func prepareRegistryRehomeReview(ctx context.Context, client kubernetes.Interfac
 	}
 	return submission, RegistryRehomeShadow{
 		Review:                    review,
+		Submission:                submission,
 		IntentDigest:              intentDigest,
 		DeploymentPatchDigest:     digest(patch.patch),
 		DeploymentResourceVersion: live.ResourceVersion,

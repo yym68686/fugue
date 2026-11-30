@@ -1296,8 +1296,11 @@ authority bound to pre-restore database role OIDs.
 - Before enrolling the journal baseline, run
   `fugue-production-control shadow-release-registry-rehome KUBECONFIG CONTEXT ARCHIVE PIN GROUP CLUSTER REQUEST MIRROR_CONFIG`
   with read-only Kubernetes and registry access. It reads the live release
-  and both mirrored artifacts, then reports the intent digest, the proposed
-  patch digest and the Deployment resourceVersion used to build that patch.
+  and both mirrored artifacts, then reports the exact unsigned `submission`,
+  its intent digest, the proposed patch digest and the Deployment resourceVersion
+  used to build that patch. Extract the submission with `jq '.submission'` and
+  inspect it with `fugue-production-control inspect`. Preserve the payload bytes
+  from the submission when requesting owner review.
   The journal-backed draft uses the same checks and also verifies that the
   enrolled baseline matches the live release before and after the reads.
   After pinning the exact Kubernetes endpoint and CA, protected namespace
