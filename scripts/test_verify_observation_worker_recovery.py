@@ -1,7 +1,9 @@
 from contextlib import ExitStack
 from datetime import datetime
+import json
 import unittest
 from unittest.mock import Mock, patch
+from urllib.parse import parse_qs, urlparse
 
 from scripts import verify_observation_worker_recovery as recovery
 
@@ -63,6 +65,64 @@ class RecoveryTests(unittest.TestCase):
     def test_rejects_unpinned_image(self):
         with self.assertRaisesRegex(ValueError, "worker identity"):
             recovery.parse_request({"worker": dict(WORKER, image="registry.test/worker:latest"), "notBefore": CUTOFF})
+
+    def test_rejects_convergence_start_earlier_than_the_pinned_cutoff(self):
+        with self.assertRaisesRegex(ValueError, "version cutoff"):
+            recovery.parse_request({"worker": WORKER, "notBefore": CUTOFF,
+                                    "convergenceFrom": "2026-11-28T11:12:27+00:00"})
+
+
+class ConvergenceTests(unittest.TestCase):
+    def setUp(self):
+        self.provision = Mock()
+        self.start = datetime.fromisoformat(CUTOFF)
+        self.end = int(self.start.timestamp()) + recovery.CONVERGENCE_SECONDS
+        self.skip_second = False
+        self.result_pod = "observation-verified"
+
+        def metrics(_get, _raw, address):
+            self.assertEqual(urlparse(address).path, "/metrics/query_range")
+            params = parse_qs(urlparse(address).query)
+            self.assertIn('pod="observation-verified"', params["query"][0])
+            first, last, step = (int(params[key][0]) for key in ("start", "end", "step"))
+            self.assertEqual(last, self.end)
+            self.assertEqual(last - first, 86_400)
+            points = [[timestamp, "1"] for timestamp in range(first, last + step, step)]
+            if self.skip_second:
+                points[1][1] = "0"
+            return json.dumps({"status": "success", "data": {"resultType": "matrix", "result": [
+                {"metric": {"pod": self.result_pod}, "values": points},
+            ]}})
+
+        self.provision.kube.side_effect = metrics
+        collectors = patch.object(recovery, "ready_collector_paths", return_value=["/metrics"])
+        self.addCleanup(collectors.stop)
+        collectors.start()
+
+    def observe(self, now=None):
+        return recovery.verify_convergence(self.provision, {}, "observation-verified", self.start,
+                                           self.end if now is None else now)
+
+    def test_requires_all_minute_samples_on_every_signal(self):
+        receipt = self.observe()
+        self.assertEqual(receipt["samplesPerCheck"], 1441)
+        self.assertEqual(len(receipt["checkedSignals"]), 8)
+        self.assertEqual(self.provision.kube.call_count, 8)
+
+    def test_rejects_a_nonconverged_signal(self):
+        self.skip_second = True
+        with self.assertRaisesRegex(recovery.ProvisionError, "gaps or unhealthy samples"):
+            self.observe()
+
+    def test_rejects_a_different_pod(self):
+        self.result_pod = "other-observation"
+        with self.assertRaisesRegex(recovery.ProvisionError, "gaps or unhealthy samples"):
+            self.observe()
+
+    def test_rejects_a_short_window_before_querying(self):
+        with self.assertRaisesRegex(recovery.ProvisionError, "has not elapsed"):
+            self.observe(now=self.end - 1)
+        self.provision.kube.assert_not_called()
 
 
 def recovery_targets():

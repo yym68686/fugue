@@ -19,7 +19,7 @@ from scripts.verify_observation_writer_handoff import (
 )
 
 
-def verify_collector(provision, scrape_policy, pods, expression=None):
+def ready_collector_paths(provision, scrape_policy):
     namespace = provision.config["namespace"]
     prometheus = scrape_policy["deployment"]
     if scrape_policy["namespace"] != namespace or not matches(prometheus, NAME):
@@ -34,13 +34,17 @@ def verify_collector(provision, scrape_policy, pods, expression=None):
              and any(x.get("type") == "Ready" and x.get("status") == "True" for x in c["status"].get("conditions", []))]
     if not ready:
         raise ProvisionError("no ready independent metrics collector")
-    if expression is None:
-        expression = 'up{job="fugue-observation-worker"} == 1 and on(pod) (time() - timestamp(fugue_edge_quality_rollup_errors_total{job="fugue-observation-worker"}) < 90)'
     for collector in ready:
         if not matches(collector, NAME):
             raise ProvisionError("unexpected metrics collector Pod name")
-        path = f"/api/v1/namespaces/{namespace}/pods/{collector}:9090/proxy/api/v1/query?"
-        response = json.loads(provision.kube("get", "--raw", path + urlencode({"query": expression})))
+    return [f"/api/v1/namespaces/{namespace}/pods/{collector}:9090/proxy/api/v1" for collector in sorted(ready)]
+
+
+def verify_collector(provision, scrape_policy, pods, expression=None):
+    if expression is None:
+        expression = 'up{job="fugue-observation-worker"} == 1 and on(pod) (time() - timestamp(fugue_edge_quality_rollup_errors_total{job="fugue-observation-worker"}) < 90)'
+    for path in ready_collector_paths(provision, scrape_policy):
+        response = json.loads(provision.kube("get", "--raw", path + "/query?" + urlencode({"query": expression})))
         discovered = {item.get("metric", {}).get("pod") for item in response.get("data", {}).get("result", [])}
         if response.get("status") != "success" or not set(pods).issubset(discovered):
             raise ProvisionError("the independent collector has not observed every candidate worker Pod")

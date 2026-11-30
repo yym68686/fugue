@@ -445,7 +445,22 @@ Legacy passed every sample at 47.449s P95. Both cases had zero legacy omissions,
 agreement across native and both Linux artifact targets, and an uncached test
 pass across 187 packages. The existing production schedule remains in use.
 
+The [four-core Store assembly replay](https://github.com/yym68686/fugue/actions/runs/46325972170)
+at `e144083d6` used `GOFLAGS=-p=4` for both arms. All 20 candidate samples
+exhausted the affected-test budget. The legacy arm passed every sample at
+49.080s P95. Per-sample target selection agreed with zero legacy omissions
+and the uncached oracle passed across 190 packages. Store assembly still
+fails the candidate promotion criteria.
+
 ## Production isolation decision
+
+The read-only Observation Worker recovery witness accepts `convergenceFrom`
+for an exact settled Pod. Each ready collector must report 24 hours of
+minute samples for the three scrape endpoints, the committed rollup watermark
+and all four retention lanes. The window starts after the verified Pod started
+and cannot include missing series, stale progress or a different writer.
+The convergence receipt covers the healthy interval. Gate D still requires
+the independent canary, injected timeout and timed rollback receipts.
 
 Observation Worker deployment checks the exact worker registration, database
 and retention inputs, deployment action, and the shared workflow gates before
