@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
-	"fugue/internal/store"
+	storecontract "fugue/internal/store/contract"
 )
 
 const (
@@ -24,7 +24,7 @@ type ExecutionStore interface {
 	GetBackupRun(id, tenantID string, platformAdmin bool) (model.BackupRun, error)
 	ClaimBackupRun(id, leaseOwner string, now time.Time, leaseTTL time.Duration) (model.BackupRun, error)
 	HeartbeatBackupRun(id, leaseOwner string, now time.Time, leaseTTL time.Duration) (model.BackupRun, error)
-	FinishBackupRun(id, leaseOwner string, finish store.BackupRunFinish) (model.BackupRun, error)
+	FinishBackupRun(id, leaseOwner string, finish storecontract.BackupRunFinish) (model.BackupRun, error)
 }
 
 type CoordinationLease interface {
@@ -54,7 +54,7 @@ func (e Executor) Run(parent context.Context, runID string) {
 	defer cancel()
 	candidate, err := e.Store.GetBackupRun(runID, "", true)
 	if err != nil {
-		if !errors.Is(err, store.ErrNotFound) && e.Log != nil {
+		if !errors.Is(err, storecontract.ErrNotFound) && e.Log != nil {
 			e.Log.Printf("read backup run %s before claim failed: %v", runID, err)
 		}
 		return
@@ -125,7 +125,7 @@ func (e Executor) Run(parent context.Context, runID string) {
 	leaseOwner := e.LeaseOwner
 	run, err := e.Store.ClaimBackupRun(runID, leaseOwner, now, LeaseTTL)
 	if err != nil {
-		if errors.Is(err, store.ErrConflict) {
+		if errors.Is(err, storecontract.ErrConflict) {
 			return
 		}
 		if e.Log != nil {
@@ -199,7 +199,7 @@ func (e Executor) Run(parent context.Context, runID string) {
 		status = model.BackupRunStatusFailed
 		code := backupErrorCode(err)
 		message := err.Error()
-		finished, finishErr := e.Store.FinishBackupRun(run.ID, leaseOwner, store.BackupRunFinish{
+		finished, finishErr := e.Store.FinishBackupRun(run.ID, leaseOwner, storecontract.BackupRunFinish{
 			Status:       status,
 			ErrorCode:    code,
 			ErrorMessage: message,
@@ -209,7 +209,7 @@ func (e Executor) Run(parent context.Context, runID string) {
 			e.Log.Printf("backup run %s failed: %v", run.ID, err)
 		}
 		if finishErr != nil {
-			if e.Log != nil && !errors.Is(finishErr, store.ErrConflict) {
+			if e.Log != nil && !errors.Is(finishErr, storecontract.ErrConflict) {
 				e.Log.Printf("finish failed backup run %s failed: %v", run.ID, finishErr)
 			}
 			return
@@ -222,13 +222,13 @@ func (e Executor) Run(parent context.Context, runID string) {
 		bytesWritten += artifact.SizeBytes
 	}
 	count := len(artifacts)
-	_, finishErr := e.Store.FinishBackupRun(run.ID, leaseOwner, store.BackupRunFinish{
+	_, finishErr := e.Store.FinishBackupRun(run.ID, leaseOwner, storecontract.BackupRunFinish{
 		Status:        status,
 		BytesWritten:  bytesWritten,
 		ArtifactCount: count,
 		FinishedAt:    finishedAt,
 	})
-	if finishErr != nil && e.Log != nil && !errors.Is(finishErr, store.ErrConflict) {
+	if finishErr != nil && e.Log != nil && !errors.Is(finishErr, storecontract.ErrConflict) {
 		e.Log.Printf("finish successful backup run %s failed: %v", run.ID, finishErr)
 	}
 }
@@ -319,7 +319,7 @@ func (e Executor) startBackupRunHeartbeat(ctx context.Context, cancel context.Ca
 			case <-ticker.C:
 				now := time.Now().UTC()
 				if _, err := e.Store.HeartbeatBackupRun(runID, leaseOwner, now, LeaseTTL); err != nil {
-					if errors.Is(err, store.ErrConflict) {
+					if errors.Is(err, storecontract.ErrConflict) {
 						if cancel != nil {
 							cancel()
 						}
