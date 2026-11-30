@@ -5093,7 +5093,9 @@ jobs:
           set -euo pipefail
           dir=deploy/releases/tls-issuer
           if git diff --quiet "$BASE_SHA" HEAD -- "$dir/intent.json" || git diff --quiet "$BASE_SHA" HEAD -- "$dir/recovery-observation.json"; then exit 0; fi
-          jq -e 'keys == ["handoffRun", "predecessorRun", "schema"] and .schema == "fugue.tls-issuer-worker-recovery/v1" and
+          generation=$(jq -e '.generation | select(type == "number" and . > 0 and floor == .)' "$dir/intent.json")
+          jq -e --argjson generation "$generation" 'keys == ["generation", "handoffRun", "predecessorRun", "schema"] and
+            .schema == "fugue.tls-issuer-worker-recovery/v1" and .generation == $generation and
             ([.predecessorRun, .handoffRun] | all(strings and test("^[1-9][0-9]{5,19}$")))' "$dir/recovery-observation.json" >/dev/null
           run=$(jq -er .predecessorRun "$dir/recovery-observation.json")
           handoff=$(jq -er .handoffRun "$dir/recovery-observation.json")
