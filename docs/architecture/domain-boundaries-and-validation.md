@@ -561,6 +561,15 @@ The API's authenticated backup usage endpoint continued reporting a complete
 inventory. This receipt records an independent rollout. A timed rollback and
 the other Gate D operations still need their own observations.
 
+The [backup execution Worker rollout](https://github.com/yym68686/fugue/actions/runs/46528549941)
+updated only the Worker from `7499563a6` to `9180c5c55`. Both API Pods
+remained on `50269ec69`, and the PostgreSQL primary and durable writer epoch
+were unchanged. The replacement Worker committed a queue scan at
+23:14:56 UTC on November 30, 2026, after the previous Pod's scan. The receipt
+pins `7499563a6` as the last-known-good image; the workflow did not apply it.
+This verifies an independent rollout with progress under the same fence, not
+fault isolation, an independent rollback, or completion of Gate D.
+
 The database import worker received the fenced queue
 at `e9a116432` and kept the writer role and its Pod UID during the API
 executor retirement at `86b8de81a`. The same worker polled at 18:50:08 UTC
