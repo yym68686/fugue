@@ -475,7 +475,6 @@ script	scripts/install_compiler_input_zero_temp.py	migrate	native policy, observ
 script	scripts/install_fugue_cli.ps1	migrate	unprivileged source checks, build or client packaging
 script	scripts/install_fugue_cli.sh	migrate	unprivileged source checks, build or client packaging
 script	scripts/install_fugue_ha.sh	migrate	independent installer and bounded recovery; not a production updater
-script	scripts/install_github_runner.sh	retire	deprovision production runner and verify credentials revoked
 script	scripts/install_local_node_resource_policy.py	migrate	native policy, observation or maintenance
 script	scripts/install_longhorn_gc.py	migrate	native data and storage maintenance
 script	scripts/install_longhorn_snapshot_cleanup.py	migrate	native data and storage maintenance

@@ -78,7 +78,7 @@ curl -sfL https://get.k3s.io | \
     --disable traefik \
     --disable servicelb \
     --disable local-storage \
-    --write-kubeconfig-mode 644" sh -
+    --write-kubeconfig-mode 600" sh -
 ```
 
 Get the cluster token on `cp1`:
@@ -99,15 +99,15 @@ curl -sfL https://get.k3s.io | \
     --disable traefik \
     --disable servicelb \
     --disable local-storage \
-    --write-kubeconfig-mode 644" sh -
+    --write-kubeconfig-mode 600" sh -
 ```
 
-Label and taint the control-plane nodes:
+From a control-plane node, label and taint the nodes using the root-owned kubeconfig:
 
 ```bash
-kubectl taint nodes cp1 node-role.kubernetes.io/control-plane=true:NoSchedule
-kubectl taint nodes cp2 node-role.kubernetes.io/control-plane=true:NoSchedule
-kubectl taint nodes cp3 node-role.kubernetes.io/control-plane=true:NoSchedule
+sudo k3s kubectl taint nodes cp1 node-role.kubernetes.io/control-plane=true:NoSchedule
+sudo k3s kubectl taint nodes cp2 node-role.kubernetes.io/control-plane=true:NoSchedule
+sudo k3s kubectl taint nodes cp3 node-role.kubernetes.io/control-plane=true:NoSchedule
 ```
 
 Join workers:
@@ -403,7 +403,7 @@ curl -sfL https://get.k3s.io | \
     --disable traefik \
     --disable servicelb \
     --disable local-storage \
-    --write-kubeconfig-mode 644" sh -
+    --write-kubeconfig-mode 600" sh -
 ```
 
 Create a reusable node key from Fugue:

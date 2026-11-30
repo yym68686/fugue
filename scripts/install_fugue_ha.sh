@@ -1324,11 +1324,9 @@ build_control_plane_known_hosts() {
 
 install_control_plane_automation_authorized_key_on_host() {
   local host="$1"
-  local pub_remote="${REMOTE_TMP_BASE}/control-plane-automation.pub"
-
-  prepare_remote_tmp "${host}"
-  scp_to "${CONTROL_PLANE_SSH_PUBLIC_KEY_FILE}" "${host}" "${pub_remote}"
-  ssh_run "${host}" "umask 077; mkdir -p ~/.ssh; touch ~/.ssh/authorized_keys; grep -Fqx -f $(printf '%q' "${pub_remote}") ~/.ssh/authorized_keys || cat $(printf '%q' "${pub_remote}") >> ~/.ssh/authorized_keys"
+  local public_key
+  printf -v public_key '%q' "$(<"${CONTROL_PLANE_SSH_PUBLIC_KEY_FILE}")"
+  ssh_run "${host}" "umask 077; mkdir -p ~/.ssh; touch ~/.ssh/authorized_keys; grep -Fqx -e ${public_key} ~/.ssh/authorized_keys || printf '%s\\n' ${public_key} >> ~/.ssh/authorized_keys"
 }
 
 install_control_plane_automation_authorized_keys() {
@@ -1340,48 +1338,46 @@ install_control_plane_automation_authorized_keys() {
 }
 
 publish_control_plane_automation_secret() {
+  local bundle_dir
+  printf -v bundle_dir '%q' "${CONTROL_PLANE_AUTOMATION_ROOT_DIR}"
   log "publishing control-plane automation SSH bundle to ${NAMESPACE}/${CONTROL_PLANE_AUTOMATION_SECRET_NAME}"
-  prepare_remote_tmp "${PRIMARY_ALIAS}"
-  scp_to "${CONTROL_PLANE_HOSTS_ENV_FILE}" "${PRIMARY_ALIAS}" "${REMOTE_TMP_BASE}/control-plane-hosts.env"
-  scp_to "${CONTROL_PLANE_SSH_KEY_FILE}" "${PRIMARY_ALIAS}" "${REMOTE_TMP_BASE}/control-plane-id_ed25519"
-  scp_to "${CONTROL_PLANE_SSH_KNOWN_HOSTS_FILE}" "${PRIMARY_ALIAS}" "${REMOTE_TMP_BASE}/control-plane-known_hosts"
   ssh_root "${PRIMARY_ALIAS}" <<EOF
 set -euo pipefail
-chmod 0600 "${REMOTE_TMP_BASE}/control-plane-id_ed25519"
+bundle_dir=${bundle_dir}
 KUBECONFIG=/etc/rancher/k3s/k3s.yaml k3s kubectl -n "${NAMESPACE}" create secret generic "${CONTROL_PLANE_AUTOMATION_SECRET_NAME}" \
-  --from-file=hosts.env="${REMOTE_TMP_BASE}/control-plane-hosts.env" \
-  --from-file=ssh-private-key="${REMOTE_TMP_BASE}/control-plane-id_ed25519" \
-  --from-file=ssh-known-hosts="${REMOTE_TMP_BASE}/control-plane-known_hosts" \
+  --from-file=hosts.env="\${bundle_dir}/hosts.env" \
+  --from-file=ssh-private-key="\${bundle_dir}/id_ed25519" \
+  --from-file=ssh-known-hosts="\${bundle_dir}/known_hosts" \
   --dry-run=client -o yaml | KUBECONFIG=/etc/rancher/k3s/k3s.yaml k3s kubectl apply -f -
 EOF
 }
 
 install_control_plane_automation_local_bundle_on_host() {
   local host="$1"
-  local runner_home=""
-
-  runner_home="$(ssh_root_run "${host}" "getent passwd github-runner 2>/dev/null | cut -d: -f6 || true" | tr -d '\r')"
-  prepare_remote_tmp "${host}"
-  scp_to "${CONTROL_PLANE_HOSTS_ENV_FILE}" "${host}" "${REMOTE_TMP_BASE}/control-plane-hosts.env"
-  scp_to "${CONTROL_PLANE_SSH_KEY_FILE}" "${host}" "${REMOTE_TMP_BASE}/control-plane-id_ed25519"
-  scp_to "${CONTROL_PLANE_SSH_KNOWN_HOSTS_FILE}" "${host}" "${REMOTE_TMP_BASE}/control-plane-known_hosts"
+  local bundle_dir hosts_env private_key known_hosts
+  printf -v bundle_dir '%q' "${CONTROL_PLANE_AUTOMATION_ROOT_DIR}"
+  hosts_env="$(base64 <"${CONTROL_PLANE_HOSTS_ENV_FILE}")"
+  private_key="$(base64 <"${CONTROL_PLANE_SSH_KEY_FILE}")"
+  known_hosts="$(base64 <"${CONTROL_PLANE_SSH_KNOWN_HOSTS_FILE}")"
   ssh_root "${host}" <<EOF
 set -euo pipefail
-install_bundle() {
-  local bundle_dir="\$1"
-  local owner="\$2"
-  local group="\$3"
-  mkdir -p "\${bundle_dir}"
-  install -d -m 0700 -o "\${owner}" -g "\${group}" "\${bundle_dir}"
-  install -m 0600 -o "\${owner}" -g "\${group}" "${REMOTE_TMP_BASE}/control-plane-id_ed25519" "\${bundle_dir}/id_ed25519"
-  install -m 0644 -o "\${owner}" -g "\${group}" "${REMOTE_TMP_BASE}/control-plane-known_hosts" "\${bundle_dir}/known_hosts"
-  install -m 0644 -o "\${owner}" -g "\${group}" "${REMOTE_TMP_BASE}/control-plane-hosts.env" "\${bundle_dir}/hosts.env"
-}
-
-install_bundle "${CONTROL_PLANE_AUTOMATION_ROOT_DIR}" root root
-if [[ -n "$(printf '%s' "${runner_home}")" ]] && id -u github-runner >/dev/null 2>&1; then
-  install_bundle "$(printf '%s' "${runner_home}")/.config/fugue/control-plane-automation" github-runner github-runner
-fi
+umask 077
+bundle_dir=${bundle_dir}
+staging="\$(mktemp -d)"
+trap 'rm -f -- "\${staging}/"{hosts.env,id_ed25519,known_hosts}; rmdir -- "\${staging}"' EXIT
+base64 -d >"\${staging}/hosts.env" <<'FUGUE_HOSTS_ENV'
+${hosts_env}
+FUGUE_HOSTS_ENV
+base64 -d >"\${staging}/id_ed25519" <<'FUGUE_PRIVATE_KEY'
+${private_key}
+FUGUE_PRIVATE_KEY
+base64 -d >"\${staging}/known_hosts" <<'FUGUE_KNOWN_HOSTS'
+${known_hosts}
+FUGUE_KNOWN_HOSTS
+install -d -m 0700 -o root -g root "\${bundle_dir}"
+install -m 0600 -o root -g root "\${staging}/id_ed25519" "\${bundle_dir}/id_ed25519"
+install -m 0644 -o root -g root "\${staging}/known_hosts" "\${bundle_dir}/known_hosts"
+install -m 0644 -o root -g root "\${staging}/hosts.env" "\${bundle_dir}/hosts.env"
 EOF
 }
 
@@ -1979,10 +1975,13 @@ write_primary_config() {
   registry_mirror_endpoint_url="$(registry_endpoint_url_value "${registry_mirror_endpoint}")"
   ssh_root "${PRIMARY_ALIAS}" <<EOF
 set -euo pipefail
+umask 077
 mkdir -p /etc/rancher/k3s
+touch /etc/rancher/k3s/config.yaml
+chmod 0600 /etc/rancher/k3s/config.yaml
 cat >/etc/rancher/k3s/config.yaml <<'CFG'
 cluster-init: true
-write-kubeconfig-mode: "644"
+write-kubeconfig-mode: "600"
 $(render_server_network_config "${PRIMARY_ALIAS}")
 $(render_tls_sans_for_host "${PRIMARY_ALIAS}")
 disable:
@@ -2048,11 +2047,14 @@ write_secondary_config() {
   registry_mirror_endpoint_url="$(registry_endpoint_url_value "${registry_mirror_endpoint}")"
   ssh_root "${host}" <<EOF
 set -euo pipefail
+umask 077
 mkdir -p /etc/rancher/k3s
+touch /etc/rancher/k3s/config.yaml
+chmod 0600 /etc/rancher/k3s/config.yaml
 cat >/etc/rancher/k3s/config.yaml <<'CFG'
 server: "https://${K3S_API_IP}:6443"
 token: "${token}"
-write-kubeconfig-mode: "644"
+write-kubeconfig-mode: "600"
 $(render_server_network_config "${host}")
 $(render_tls_sans_for_host "${host}")
 disable:
@@ -2703,11 +2705,15 @@ configure_control_plane_mesh() {
   wait_for_cluster_ready
 }
 
-fetch_kubeconfig() {
+fetch_kubeconfig() (
+  local staging
   log "fetching kubeconfig to ${KUBECONFIG_OUT}"
-  ssh_root_run "${PRIMARY_ALIAS}" "cat /etc/rancher/k3s/k3s.yaml" >"${KUBECONFIG_OUT}"
-  perl -0pi -e "s#https://127.0.0.1:6443#https://${PUBLIC_ENDPOINT_HOST}:6443#g" "${KUBECONFIG_OUT}"
-}
+  staging="$(mktemp "${KUBECONFIG_OUT}.XXXXXXXX")"
+  trap 'rm -f -- "${staging}"' EXIT
+  ssh_root_run "${PRIMARY_ALIAS}" "cat /etc/rancher/k3s/k3s.yaml" >"${staging}" || return
+  perl -0pi -e "s#https://127.0.0.1:6443#https://${PUBLIC_ENDPOINT_HOST}:6443#g" "${staging}" || return
+  mv -f -- "${staging}" "${KUBECONFIG_OUT}"
+)
 
 write_summary() {
   cat >"${SUMMARY_FILE}" <<EOF

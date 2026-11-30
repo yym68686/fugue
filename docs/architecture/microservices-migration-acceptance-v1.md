@@ -134,12 +134,15 @@ that those identities have lost authority.
 
 ### Legacy runner credential revocation
 
-The legacy `scripts/install_github_runner.sh` copies the K3s administrator
-kubeconfig to the runner account when the source file exists. The K3s
-administrator identity uses the `system:masters` group. Verify which
-credentials were installed or issued to every production runner using host
-and cluster access independent of GitHub. Preserve only non-secret
-identifiers, issuers and expiry in the migration evidence.
+The former runner installer copied the K3s administrator kubeconfig to
+the runner account. The K3s administrator identity uses the
+`system:masters` group. The bootstrap installer also used to copy the
+control-plane automation SSH private key to that account. Treat previously
+shared SSH keys as legacy credentials and verify their retirement at each
+authorized host. Verify which credentials were installed or issued to every
+production runner using host and cluster access independent of GitHub.
+Preserve only non-secret identifiers, issuers and expiry in the migration
+evidence.
 
 Freeze job intake and establish that previously admitted provider actions
 have completed before enabling a native writer. Remove the runner's host
