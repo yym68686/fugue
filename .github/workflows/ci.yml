@@ -5444,11 +5444,18 @@ jobs:
           set -euo pipefail
           directory=deploy/releases/backup-execution-worker
           git fetch origin main
-          git diff --exit-code HEAD origin/main -- "$directory" deploy/releases/components.json .github/workflows/ci.yml \
-            Dockerfile.backup-execution-worker cmd/fugue-backup-execution-worker internal/backupworker internal/schemamigrate/backup_execution_worker.sql \
-            scripts/{provision_backup_execution,provision_observation_worker_database}.py
-          jq -e '.expectedPreviousPresent == false and .generation == 1' "$directory/intent.json"
+          filter='[.components[] | select(.id == "backup-execution-worker")] | if length == 1 then .[0] else error("missing backup execution worker registration") end'
+          bound=$(jq -cSe "$filter" deploy/releases/components.json)
+          current=$(git show origin/main:deploy/releases/components.json | jq -cSe "$filter")
+          test "$bound" = "$current"
+          roots=$(jq -er '.sourceRoots[]' <<< "$bound")
+          mapfile -t source_roots <<< "$roots"
+          git diff --exit-code HEAD origin/main -- "$directory" .github/workflows/ci.yml \
+            deploy/environments/production/cnpg-controller/release.json "${source_roots[@]}"
+          jq -e '.expectedPreviousPresent == false' "$directory/intent.json"
           jq -e '[.items[] | select(.kind=="Deployment") | .spec.template.spec.containers[].env[] | select(.name=="FUGUE_BACKUP_EXECUTION_MODE") | .value] == ["standby"]' "$directory/resources.json"
+          existing=$(kubectl -n fugue-system get deployment fugue-backup-execution-worker --ignore-not-found -o name)
+          test -z "$existing"
           python3 -B -m scripts.provision_backup_execution "$directory/database.json"
       - uses: ./.github/actions/deploy-declarative-component
         with: {component: backup-execution-worker, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
