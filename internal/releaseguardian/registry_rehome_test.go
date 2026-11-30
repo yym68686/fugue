@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	rbacv1 "k8s.io/api/rbac/v1"
+
 	"fugue/internal/declarativerelease"
 )
 
@@ -57,7 +59,7 @@ func TestDraftRegistryRehomeReadsBothImagesAndDoesNotGrantSharedServiceWrites(t 
 			draft, err := registry.DraftRegistryRehome(context.Background(), raw, pin, repo, repo)
 			if mode != "verified" && mode != "rbac" {
 				want := map[string]string{"service changed": "cannot introduce, remove or change a Service", "additional workload": "can only carry Service or static RBAC companions",
-					"rbac changed": "cannot introduce, remove or change", "rbac aggregated": "explicit static ClusterRole rules",
+					"rbac changed": "cannot introduce, remove or change", "rbac aggregated": "explicit static RBAC rules",
 					"foreign container image": "outside its artifact approval", "missing rollback layer": "verify rollback recovery mirror",
 					"wrong digest": "independently pinned digest", "wrong mirror": "configured independent origin"}[mode]
 				if err == nil || !strings.Contains(err.Error(), want) || !reflect.DeepEqual(draft, RegistryRehomeDraft{}) {
@@ -170,7 +172,24 @@ func rehomeArchiveFixture(t *testing.T, rollbackImage, forwardImage declarativer
 				"subjects": []any{map[string]any{"kind": "ServiceAccount", "name": "fixture-sa", "namespace": release.Workload.Namespace}}}
 			set.Items = append(set.Items, role, binding)
 		}
+		if mode == "rbac worker" {
+			for _, ns := range []string{"fixture-storage", release.Workload.Namespace} {
+				set.Items = append(set.Items, map[string]any{"apiVersion": registryRehomeRBACVersion, "kind": "Role",
+					"metadata": map[string]any{"name": "fixture-worker-read", "namespace": ns},
+					"rules":    []any{map[string]any{"apiGroups": []any{""}, "resources": []any{"pods"}, "verbs": []any{"get"}}}})
+			}
+			for _, ns := range []string{"fixture-storage", release.Workload.Namespace} {
+				set.Items = append(set.Items, map[string]any{"apiVersion": registryRehomeRBACVersion, "kind": "RoleBinding",
+					"metadata": map[string]any{"name": "fixture-worker-read", "namespace": ns},
+					"roleRef":  map[string]any{"apiGroup": rbacv1.GroupName, "kind": "Role", "name": "fixture-worker-read"},
+					"subjects": []any{map[string]any{"kind": "ServiceAccount", "name": "fixture-sa", "namespace": release.Workload.Namespace}}})
+			}
+		}
 		set.Items = append(set.Items, service)
+		if mode == "rbac worker" {
+			set.Items = append(set.Items, map[string]any{"apiVersion": "v1", "kind": "ServiceAccount",
+				"metadata": map[string]any{"name": "fixture-sa", "namespace": release.Workload.Namespace}, "automountServiceAccountToken": false})
+		}
 		canonical, err = declarativerelease.CanonicalJSON(set)
 		if err != nil {
 			t.Fatal(err)

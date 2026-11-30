@@ -1,9 +1,10 @@
 # Fugue backup restore runbook
 
-This runbook covers the productized backup MVP. It avoids manual production
-patching as the normal path: code and control-plane behavior should still be
-released through the Fugue repository and the control-plane GitHub Actions
-workflow.
+This runbook covers Fugue backup and recovery. For resources enrolled in
+native production control, use the Fugue release and recovery path. A source
+push or successful build is not a production approval. A resource still on
+the legacy path must complete its writer handoff before the native executor
+may write to it.
 
 ## Offline control-plane restore
 
@@ -103,14 +104,16 @@ fugue-release-bootstrap draft-release-registry-rehome "$ARCHIVE" "$INDEPENDENTLY
 Use the same independent repository for the current and rollback images.
 The draft compares both sealed Deployment PodSpecs, changes only the digest-
 pinned image references in the projection, and reads through both mirror tags
-and all runtime image blobs. Same-namespace Services and static ClusterRoles
-and ClusterRoleBindings can be read-only context: their declarations must
-agree, ignoring only the three release provenance stamps. Aggregated roles,
-changed companions, other resources, and unverified container or volume images
-reject the draft. The result contains identities and digests, not an
-apply manifest. It does not prove live Service agreement, runtime pull by
-the nodes, writer revocation, or a verified cutover. Do not apply a draft or
-modify the original monitor records to treat the draft as a new baseline.
+and all runtime image blobs. Same-namespace Services and static permissions
+objects (ClusterRoles, ClusterRoleBindings, Roles, RoleBindings, and
+ServiceAccounts) can be read-only context: their declarations must agree,
+ignoring only the three release provenance stamps. Aggregated roles, changed
+companions, other resources, and unverified container or volume images reject
+the draft. The result contains identities and digests, not an apply manifest.
+It does not prove live companion agreement, runtime pull by the nodes, writer
+revocation, or a verified cutover. Drafts with permissions companions remain
+shadow-only. Do not apply a draft or modify the original monitor records to
+treat the draft as a new baseline.
 
 For an approval-ready review, use the existing Deployment's canonical
 journal resource (`kubernetes/<namespace>/deployment/<name>`), not a

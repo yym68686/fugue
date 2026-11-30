@@ -33,7 +33,9 @@ func (f rehomeResourceStub) ReadResource(ctx context.Context, scope productionco
 
 func TestRegistryRehomeApprovalReadyDraft(t *testing.T) {
 	ctx := context.Background()
-	for _, mode := range []string{"verified", "RBAC verified", "RBAC drift", "RBAC version changed", "busy journal", "wrong head", "replacement Deployment", "Service drift", "journal changed", "pending legacy pointer", "patch projection drift"} {
+	for _, mode := range []string{"verified", "RBAC verified", "RBAC worker verified", "RBAC worker subject drift",
+		"RBAC worker pull secret drift", "RBAC drift", "RBAC version changed", "busy journal", "wrong head",
+		"replacement Deployment", "Service drift", "journal changed", "pending legacy pointer", "patch projection drift"} {
 		t.Run(mode, func(t *testing.T) {
 			objects := map[string]registryTestContent{}
 			rollback, _ := registryImageFixture(t, objects, "fixture/rehome", strings.Repeat("2", 40), false)
@@ -45,6 +47,9 @@ func TestRegistryRehomeApprovalReadyDraft(t *testing.T) {
 			fixture := ""
 			if strings.HasPrefix(mode, "RBAC") {
 				fixture = "rbac"
+			}
+			if strings.HasPrefix(mode, "RBAC worker") {
+				fixture = "rbac worker"
 			}
 			raw, _, _ := rehomeArchiveFixture(t, rollback, forward, fixture)
 			pin := digest(raw)
@@ -75,6 +80,28 @@ func TestRegistryRehomeApprovalReadyDraft(t *testing.T) {
 				}
 				role.Rules[0].Verbs = append(role.Rules[0].Verbs, "list")
 				if _, err := roles.Update(ctx, role, metav1.UpdateOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode == "RBAC worker subject drift" {
+				bindings := client.RbacV1().RoleBindings("fixture-storage")
+				binding, err := bindings.Get(ctx, "fixture-worker-read", metav1.GetOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				binding.Subjects[0].Name = "unexpected-subject"
+				if _, err := bindings.Update(ctx, binding, metav1.UpdateOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode == "RBAC worker pull secret drift" {
+				accounts := client.CoreV1().ServiceAccounts(source.Deployment.Identity.Namespace)
+				account, err := accounts.Get(ctx, "fixture-sa", metav1.GetOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				account.ImagePullSecrets = []corev1.LocalObjectReference{{Name: "unexpected-pull-secret"}}
+				if _, err := accounts.Update(ctx, account, metav1.UpdateOptions{}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -157,7 +184,7 @@ func TestRegistryRehomeApprovalReadyDraft(t *testing.T) {
 				t.Fatal(err)
 			}
 			s, err := DraftRegistryRehomeSubmission(ctx, client, journal, registry, raw, pin, "global", "fixture", "request-1", forward.Repository)
-			if mode == "verified" || mode == "RBAC verified" {
+			if mode == "verified" || mode == "RBAC verified" || mode == "RBAC worker verified" {
 				if err != nil || s.Intent.Operation != productioncontrol.ComponentRegistryMove || s.Intent.ResourceID != "kubernetes/fugue-system/deployment/edge-control-de" {
 					t.Fatalf("draft=%+v: %v", s.Intent, err)
 				}
@@ -202,8 +229,12 @@ func TestRegistryRehomeApprovalReadyDraft(t *testing.T) {
 						t.Fatal("admission preview accepted a different namespace identity")
 					}
 				}
-				if mode == "RBAC verified" {
-					if len(review.Source.RBAC) != 2 || len(review.Draft.RBAC) != 2 || review.Draft.Schema != registryRehomeDraftV2 {
+				if mode != "verified" {
+					count := 2
+					if mode == "RBAC worker verified" {
+						count = 7
+					}
+					if len(review.Source.RBAC) != count || len(review.Draft.RBAC) != count || review.Draft.Schema != registryRehomeDraftV2 {
 						t.Fatalf("RBAC readback was not bound to the draft: %+v", review)
 					}
 					dispatcher := &registryRehomeDispatcher{scope: productioncontrol.Scope{ClusterID: s.Intent.ClusterID, ResourceID: s.Intent.ResourceID},
@@ -218,7 +249,7 @@ func TestRegistryRehomeApprovalReadyDraft(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if _, input, err := ExportRegistryRehomeReleaseInput(bundle, report.BundleDigest, "rollback"); err != nil || len(input.Companions) != 3 {
+					if _, input, err := ExportRegistryRehomeReleaseInput(bundle, report.BundleDigest, "rollback"); err != nil || len(input.Companions) != count+1 {
 						t.Fatalf("recovery bundle dropped unchanged RBAC: %+v %v", input, err)
 					}
 				}
@@ -239,6 +270,7 @@ func TestRegistryRehomeApprovalReadyDraft(t *testing.T) {
 			} else {
 				want := map[string]string{"busy journal": "settled journal", "wrong head": "settled journal", "replacement Deployment": "provider changed",
 					"RBAC drift": "RBAC access differs", "RBAC version changed": "provider changed",
+					"RBAC worker subject drift": "RBAC access differs", "RBAC worker pull secret drift": "RBAC access differs",
 					"Service drift": "differs from its sealed declaration", "journal changed": "journal head changed", "pending legacy pointer": "read retained Guardian release alias",
 					"patch projection drift": "cannot build a reviewed image-only patch"}[mode]
 				if err == nil || !strings.Contains(err.Error(), want) || len(s.Payload) != 0 {
@@ -302,10 +334,19 @@ func fakeRehomeProvider(t *testing.T, raw []byte, archive verifiedReleaseRecover
 			metav1.Object
 			runtime.Object
 		}
-		if id.Kind == "ClusterRole" {
+		switch id.Kind {
+		case "ClusterRole":
 			dst = &rbacv1.ClusterRole{}
-		} else {
+		case "ClusterRoleBinding":
 			dst = &rbacv1.ClusterRoleBinding{}
+		case "Role":
+			dst = &rbacv1.Role{}
+		case "RoleBinding":
+			dst = &rbacv1.RoleBinding{}
+		case "ServiceAccount":
+			dst = &corev1.ServiceAccount{}
+		default:
+			t.Fatalf("unexpected RBAC fixture kind %q", id.Kind)
 		}
 		item, err := declarativerelease.ResourceSetItem(archive.forward.forward, id)
 		if err != nil {

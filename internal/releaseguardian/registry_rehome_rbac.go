@@ -31,12 +31,23 @@ func registryRehomeServiceIdentity(id declarativerelease.ResourceIdentity, names
 }
 
 func registryRehomeRBACIdentity(id declarativerelease.ResourceIdentity) bool {
-	return id.APIVersion == registryRehomeRBACVersion && id.Namespace == "" && componentPattern.MatchString(id.Name) &&
-		(id.Kind == "ClusterRole" || id.Kind == "ClusterRoleBinding")
+	if !componentPattern.MatchString(id.Name) {
+		return false
+	}
+	switch id.Kind {
+	case "ClusterRole", "ClusterRoleBinding":
+		return id.APIVersion == registryRehomeRBACVersion && id.Namespace == ""
+	case "Role", "RoleBinding":
+		return id.APIVersion == registryRehomeRBACVersion && componentPattern.MatchString(id.Namespace)
+	case "ServiceAccount":
+		return id.APIVersion == "v1" && componentPattern.MatchString(id.Namespace)
+	default:
+		return false
+	}
 }
 
 func registryRehomeRBACOrder(id declarativerelease.ResourceIdentity) string {
-	return id.Kind + "\x00" + id.Name
+	return id.APIVersion + "\x00" + id.Kind + "\x00" + id.Namespace + "\x00" + id.Name
 }
 
 // The resource set's subset comparison alone is not sufficient for RBAC:
@@ -44,19 +55,39 @@ func registryRehomeRBACOrder(id declarativerelease.ResourceIdentity) string {
 // An aggregated role cannot be verified as static by these object reads.
 func registryRehomeRBACAccess(id declarativerelease.ResourceIdentity, object map[string]any) ([]byte, error) {
 	switch id.Kind {
-	case "ClusterRole":
+	case "ClusterRole", "Role":
 		rules, ok := object["rules"].([]any)
 		if _, aggregated := object["aggregationRule"]; aggregated || !ok || len(rules) == 0 {
-			return nil, errors.New("registry rehome requires explicit static ClusterRole rules")
+			return nil, errors.New("registry rehome requires explicit static RBAC rules")
 		}
 		return declarativerelease.CanonicalJSON(rules)
-	case "ClusterRoleBinding":
+	case "ClusterRoleBinding", "RoleBinding":
 		ref, refOK := object["roleRef"].(map[string]any)
 		subjects, subjectsOK := object["subjects"].([]any)
 		if !refOK || !subjectsOK || len(subjects) == 0 {
-			return nil, errors.New("registry rehome requires explicit ClusterRoleBinding roleRef and subjects")
+			return nil, errors.New("registry rehome requires explicit RBAC binding roleRef and subjects")
 		}
 		return declarativerelease.CanonicalJSON(map[string]any{"roleRef": ref, "subjects": subjects})
+	case "ServiceAccount":
+		access := make(map[string]any, 3)
+		if value, present := object["automountServiceAccountToken"]; present {
+			if _, ok := value.(bool); !ok {
+				return nil, errors.New("registry rehome ServiceAccount has invalid token automount")
+			}
+			access["automountServiceAccountToken"] = value
+		}
+		for _, key := range []string{"imagePullSecrets", "secrets"} {
+			if value, present := object[key]; present {
+				list, ok := value.([]any)
+				if !ok {
+					return nil, errors.New("registry rehome ServiceAccount has invalid secret references")
+				}
+				if len(list) != 0 {
+					access[key] = list
+				}
+			}
+		}
+		return declarativerelease.CanonicalJSON(access)
 	default:
 		return nil, errors.New("unsupported registry rehome RBAC companion")
 	}
@@ -74,17 +105,27 @@ func readRegistryRehomeRBAC(ctx context.Context, client kubernetes.Interface, id
 	var meta metav1.Object
 	var value any
 	var err error
-	if id.Kind == "ClusterRole" {
+	switch id.Kind {
+	case "ClusterRole":
 		obj, getErr := rbac.ClusterRoles().Get(ctx, id.Name, metav1.GetOptions{})
 		meta, value, err = obj, obj, getErr
-	} else {
+	case "ClusterRoleBinding":
 		obj, getErr := rbac.ClusterRoleBindings().Get(ctx, id.Name, metav1.GetOptions{})
+		meta, value, err = obj, obj, getErr
+	case "Role":
+		obj, getErr := rbac.Roles(id.Namespace).Get(ctx, id.Name, metav1.GetOptions{})
+		meta, value, err = obj, obj, getErr
+	case "RoleBinding":
+		obj, getErr := rbac.RoleBindings(id.Namespace).Get(ctx, id.Name, metav1.GetOptions{})
+		meta, value, err = obj, obj, getErr
+	case "ServiceAccount":
+		obj, getErr := client.CoreV1().ServiceAccounts(id.Namespace).Get(ctx, id.Name, metav1.GetOptions{})
 		meta, value, err = obj, obj, getErr
 	}
 	if err != nil {
 		return none, fmt.Errorf("read companion %s %s: %w", id.Kind, id.Name, err)
 	}
-	if meta.GetDeletionTimestamp() != nil || meta.GetName() != id.Name || meta.GetNamespace() != "" || meta.GetUID() == "" ||
+	if meta.GetDeletionTimestamp() != nil || meta.GetName() != id.Name || meta.GetNamespace() != id.Namespace || meta.GetUID() == "" ||
 		meta.GetResourceVersion() == "" || meta.GetGeneration() < 0 {
 		return none, errors.New("registry rehome RBAC companion has no stable provider identity")
 	}
