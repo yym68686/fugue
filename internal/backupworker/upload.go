@@ -66,6 +66,14 @@ func (tx *Upload) CleanupOnError(ctx context.Context, retErr *error) {
 	if tx == nil || tx.committed || retErr == nil || *retErr == nil || len(tx.keys) == 0 {
 		return
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	// Once the execution is canceled, deferred deletion belongs to the
+	// durable cleanup loop. It must not race a replacement attempt.
+	if ctx.Err() != nil {
+		return
+	}
 	for _, key := range tx.keys {
 		if !ObjectKeyAllowed(tx.run, key) {
 			*retErr = errors.Join(*retErr, fmt.Errorf("backup cleanup refused an unsafe object key"))
@@ -82,10 +90,7 @@ func (tx *Upload) CleanupOnError(ctx context.Context, retErr *error) {
 			return
 		}
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 45*time.Second)
+	cleanupCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	if err := tx.backend.DeleteLogicalObjects(cleanupCtx, tx.keys); err != nil {
 		if tx.logger != nil {

@@ -6,6 +6,8 @@ import (
 	"fugue/internal/model"
 )
 
+type Target struct{ TenantID, AppID string }
+
 // Repository is a single app's retirement capability. It cannot change
 // traffic, create releases, or commit against a different app's snapshots.
 type Repository interface {

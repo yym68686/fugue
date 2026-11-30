@@ -21,6 +21,7 @@ func TestQueueAndReadModelReleaseSourceOwnership(t *testing.T) {
 		want []string
 	}{
 		{"internal/operationqueue/selection.go", []string{"controller"}},
+		{"internal/operationqueue/topology/activation.go", []string{"api", "controller"}},
 		{"internal/operationview/repository.go", []string{"api"}},
 		{"internal/operationview/contract/contract.go", []string{"api", "controller", "ssh-control"}},
 	} {

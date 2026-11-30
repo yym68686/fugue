@@ -1900,7 +1900,12 @@ func (s *Server) runPersistentStorageBackup(ctx context.Context, run model.Backu
 }
 
 func (s *Server) runDataWorkspaceBackup(ctx context.Context, run model.BackupRun) ([]model.BackupArtifact, error) {
-	return (backupworker.WorkspaceEngine{Store: s.store, Log: s.log}).Run(ctx, run)
+	return (backupworker.WorkspaceEngine{
+		Store: s.store, Log: s.log,
+		Snapshot: func(_ context.Context, workspace model.DataWorkspace, run model.BackupRun) (model.DataSnapshot, error) {
+			return backupworker.ResolveWorkspaceSnapshot(s.store, workspace, run)
+		},
+	}).Run(ctx, run)
 }
 
 func (s *Server) runRegistryBackup(ctx context.Context, run model.BackupRun) ([]model.BackupArtifact, error) {

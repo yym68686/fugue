@@ -8,7 +8,6 @@ import (
 	"log"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"fugue/internal/appimages"
@@ -16,6 +15,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/controller/internal/leadership"
 	"fugue/internal/controller/internal/postgresstorage"
+	"fugue/internal/controller/internal/postgreswitness"
 	"fugue/internal/controller/internal/rolloutcapacity"
 	"fugue/internal/imagetracking"
 	"fugue/internal/localpvsafety"
@@ -50,7 +50,7 @@ type Service struct {
 	resolveRemoteImageDigest       func(context.Context, string) (string, error)
 	verifyDestinationImageCache    destinationImageCacheVerifyFunc
 	managedPostgresPrimarySQLProbe managedPostgresPrimarySQLProbeFunc
-	postgresPrimarySQLConnect      managedPostgresPrimarySQLConnectFunc
+	postgresPrimarySQLConnect      postgreswitness.Connect
 	releaseGateMetricsQuerier      releaseflow.ReleaseGateMetricsQuerier
 	releaseGateHTTPClient          releaseflow.HTTPDoer
 	safeRolloutEdgeBundleObserver  safeRolloutEdgeBundleObserver
@@ -71,7 +71,7 @@ type Service struct {
 	kubeClients                    map[string]*kubeClient
 	managedRolloutCapacityLocks    rolloutcapacity.Slots
 	releaseRetirement              releaseretirement.Scheduler
-	retirementWorkerRunning        atomic.Bool
+	retirementWorker               releaseretirement.Worker
 	postgresStorage                postgresstorage.Stabilizer
 	importImageInspectRetryDelay   time.Duration
 	importImageInspectMaxAttempts  int

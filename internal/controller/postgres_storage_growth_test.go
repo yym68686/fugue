@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"fugue/internal/config"
+	"fugue/internal/controller/internal/postgreswitness"
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/store"
@@ -144,7 +145,7 @@ func TestStorageGrowthOnlyMutatesCapacityAndPreservesLegacyAffinity(t *testing.T
 			}))
 			defer server.Close()
 			client := &kubeClient{client: server.Client(), baseURL: server.URL, namespace: ns}
-			svc := &Service{Store: state, Config: config.ControllerConfig{KubectlApply: true, ManagedAppRolloutTimeout: time.Second}, Logger: log.New(io.Discard, "", 0), newKubeClient: func(string) (*kubeClient, error) { return client, nil }, postgresPrimarySQLConnect: func(context.Context, string) (managedPostgresPrimarySQLConnection, error) {
+			svc := &Service{Store: state, Config: config.ControllerConfig{KubectlApply: true, ManagedAppRolloutTimeout: time.Second}, Logger: log.New(io.Discard, "", 0), newKubeClient: func(string) (*kubeClient, error) { return client, nil }, postgresPrimarySQLConnect: func(context.Context, string) (postgreswitness.Connection, error) {
 				if scenario == "sql-unavailable" {
 					return nil, fmt.Errorf("connection refused")
 				}
@@ -210,7 +211,7 @@ func TestStorageGrowthSQLWitnessWithLocalPostgres(t *testing.T) {
 		t.Fatal("requires disposable loopback fugue_test database")
 	}
 	readOnly := false
-	svc := &Service{postgresPrimarySQLConnect: func(ctx context.Context, _ string) (managedPostgresPrimarySQLConnection, error) {
+	svc := &Service{postgresPrimarySQLConnect: func(ctx context.Context, _ string) (postgreswitness.Connection, error) {
 		conn, err := pgx.Connect(ctx, address)
 		if err != nil {
 			return nil, err

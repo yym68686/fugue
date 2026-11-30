@@ -7,9 +7,10 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	retirement "fugue/internal/releaseretirement/contract"
 )
 
-type RetirementTarget struct{ TenantID, AppID string }
+type RetirementTarget = retirement.Target
 
 func (s Repository) RetirementTargets(ctx context.Context) ([]RetirementTarget, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT tenant_id, app_id FROM fugue_app_releases

@@ -22,15 +22,13 @@ type WorkspaceStore interface {
 	ArtifactLookup
 	ArtifactRecorder
 	GetDataWorkspace(string, string, bool) (model.DataWorkspace, error)
-	GetDataSnapshot(string, string) (model.DataSnapshot, error)
-	LatestDataSnapshot(string) (model.DataSnapshot, error)
-	CreateDataSnapshot(model.DataSnapshot) (model.DataSnapshot, error)
-	GetBackupBackendForUse(string, string, bool) (model.BackupBackend, error)
+	BackupBackendReader
 }
 
 type WorkspaceEngine struct {
-	Store WorkspaceStore
-	Log   *log.Logger
+	Store    WorkspaceStore
+	Log      *log.Logger
+	Snapshot func(context.Context, model.DataWorkspace, model.BackupRun) (model.DataSnapshot, error)
 }
 
 func (e WorkspaceEngine) Run(ctx context.Context, run model.BackupRun) (artifacts []model.BackupArtifact, retErr error) {
@@ -45,11 +43,11 @@ func (e WorkspaceEngine) Run(ctx context.Context, run model.BackupRun) (artifact
 	if err != nil {
 		return nil, err
 	}
-	snapshot, err := e.resolveSnapshot(workspace, run)
+	snapshot, err := e.Snapshot(ctx, workspace, run)
 	if err != nil {
 		return nil, err
 	}
-	backend, err := e.Store.GetBackupBackendForUse(run.BackendID, workspace.TenantID, false)
+	backend, err := e.Store.BackupBackendForClaim(ctx, run, workspace.TenantID, false)
 	if err != nil {
 		return nil, err
 	}
@@ -136,17 +134,23 @@ func (e WorkspaceEngine) Run(ctx context.Context, run model.BackupRun) (artifact
 	return []model.BackupArtifact{artifact}, nil
 }
 
-func (e WorkspaceEngine) resolveSnapshot(workspace model.DataWorkspace, run model.BackupRun) (model.DataSnapshot, error) {
+type WorkspaceSnapshotStore interface {
+	GetDataSnapshot(string, string) (model.DataSnapshot, error)
+	LatestDataSnapshot(string) (model.DataSnapshot, error)
+	CreateDataSnapshot(model.DataSnapshot) (model.DataSnapshot, error)
+}
+
+func ResolveWorkspaceSnapshot(snapshots WorkspaceSnapshotStore, workspace model.DataWorkspace, run model.BackupRun) (model.DataSnapshot, error) {
 	version := strings.TrimSpace(run.Version)
 	if version != "" {
-		if snapshot, err := e.Store.GetDataSnapshot(workspace.ID, version); err == nil {
+		if snapshot, err := snapshots.GetDataSnapshot(workspace.ID, version); err == nil {
 			return snapshot, nil
 		}
 	}
-	latest, err := e.Store.LatestDataSnapshot(workspace.ID)
+	latest, err := snapshots.LatestDataSnapshot(workspace.ID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return e.Store.CreateDataSnapshot(model.DataSnapshot{
+			return snapshots.CreateDataSnapshot(model.DataSnapshot{
 				WorkspaceID: workspace.ID,
 				Version:     firstNonEmptyString(version, VersionLabel("")),
 				Message:     "created by Fugue backup policy because no data workspace snapshot existed",
@@ -162,7 +166,7 @@ func (e WorkspaceEngine) resolveSnapshot(workspace model.DataWorkspace, run mode
 	if version == "" || version == latest.Version {
 		return latest, nil
 	}
-	return e.Store.CreateDataSnapshot(model.DataSnapshot{
+	return snapshots.CreateDataSnapshot(model.DataSnapshot{
 		WorkspaceID: workspace.ID,
 		Version:     version,
 		Message:     "created by Fugue backup policy from latest data workspace snapshot " + latest.ID,

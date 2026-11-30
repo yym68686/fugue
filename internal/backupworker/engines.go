@@ -22,6 +22,10 @@ type Engines struct {
 	Registry             Engine
 }
 
+type BackupBackendReader interface {
+	BackupBackendForClaim(context.Context, model.BackupRun, string, bool) (model.BackupBackend, error)
+}
+
 func (e Engines) Run(ctx context.Context, run model.BackupRun) ([]model.BackupArtifact, error) {
 	run, err := e.Targets.RebindAppDatabaseTarget(run)
 	if err != nil {

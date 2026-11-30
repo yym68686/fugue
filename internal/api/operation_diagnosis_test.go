@@ -117,6 +117,92 @@ func TestDiagnosePendingImageReplicationDoesNotReportQueueETA(t *testing.T) {
 	}
 }
 
+func TestDiagnosePendingGitHubTopologyDeployUsesBoundApp(t *testing.T) {
+	t.Parallel()
+	st := newStoreTestDatabase(t, "")
+	tenant, err := st.CreateTenant("Topology Diagnosis")
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := st.CreateProject(tenant.ID, "topology-diagnosis", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := model.AppSource{
+		Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/fixture",
+		RepoBranch: "main", CommitSHA: "old", ComposeService: "worker",
+	}
+	providerSpec := model.AppSpec{
+		RuntimeID: "runtime_managed_shared", Image: "nginx:latest", Replicas: 1,
+		ComposeRuntime: &model.AppComposeRuntime{
+			GitHubTopologyManaged: true, Readiness: &model.AppExecReadiness{Command: []string{"true"}},
+		},
+	}
+	provider, err := st.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "current-worker", "", providerSpec, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retired, err := st.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "retired-worker", "", model.AppSpec{
+		RuntimeID: providerSpec.RuntimeID, Image: "nginx:latest", Replicas: 1,
+	}, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SyncManagedAppObservedStatus(retired.ID, "disabled", 0, "", nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := st.SyncManagedAppObservedStatus(provider.ID, "deployed", 1, "", &now, &now, nil); err != nil {
+		t.Fatal(err)
+	}
+	target := source
+	target.CommitSHA = "target"
+	activation, err := st.CreateOperation(model.Operation{
+		TenantID: tenant.ID, AppID: provider.ID, Type: model.OperationTypeDeploy,
+		DesiredSpec: &providerSpec, DesiredSource: &target,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source.ComposeService = "web"
+	app, err := st.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "web", "", model.AppSpec{
+		RuntimeID: providerSpec.RuntimeID, Image: "nginx:latest", Replicas: 1,
+	}, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target.ComposeService = "web"
+	target.ComposeDependsOn = []string{"worker"}
+	spec := app.Spec
+	spec.ComposeRuntime = &model.AppComposeRuntime{
+		GitHubTopologyManaged: true, GitHubDependencyApps: map[string]string{"worker": provider.ID},
+		HealthyServices: []string{"worker"},
+	}
+	op := model.Operation{
+		TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy,
+		RequestedByID: model.OperationRequestedByGitHubSyncController,
+		CreatedAt:     now, DesiredSource: &target, DesiredSpec: &spec,
+	}
+	server := &Server{store: st}
+	diagnosis, err := server.diagnosePendingOperation(op, app, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diagnosis.Category != "compose-dependency-active" || !strings.Contains(diagnosis.Summary, "target") ||
+		len(diagnosis.BlockedBy) != 1 || diagnosis.BlockedBy[0].OperationID != activation.ID ||
+		diagnosis.BlockedBy[0].AppName != provider.Name {
+		t.Fatalf("expected the bound app's deploy as blocker, got %+v", diagnosis)
+	}
+	op.RequestedByID = "manual"
+	diagnosis, err = server.diagnosePendingOperation(op, app, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(diagnosis.BlockedBy) != 1 || diagnosis.BlockedBy[0].AppID != provider.ID {
+		t.Fatalf("manual deployment should use the same bound app, got %+v", diagnosis)
+	}
+}
+
 func TestDiagnoseFailedOperationExplainsMissingManifest(t *testing.T) {
 	t.Parallel()
 

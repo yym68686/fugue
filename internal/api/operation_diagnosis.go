@@ -14,6 +14,7 @@ import (
 
 	"fugue/internal/httpx"
 	"fugue/internal/model"
+	"fugue/internal/operationqueue/topology"
 	"fugue/internal/operationview"
 	"fugue/internal/store"
 )
@@ -573,8 +574,15 @@ func (s *Server) diagnosePendingOperation(op model.Operation, app model.App, app
 		return diagnosis, nil
 	}
 
+	spec := app.Spec
+	if op.DesiredSpec != nil {
+		spec = *op.DesiredSpec
+	}
+	checks := spec.ComposeRuntime
+	boundTopology := checks != nil && checks.GitHubTopologyManaged
+	automaticTopology := boundTopology && op.RequestedByID == model.OperationRequestedByGitHubSyncController
 	dependencies := diagnosisComposeDependencies(op, app)
-	if len(dependencies) == 0 {
+	if !automaticTopology && len(dependencies) == 0 {
 		return diagnosis, nil
 	}
 
@@ -588,7 +596,31 @@ func (s *Server) diagnosePendingOperation(op model.Operation, app model.App, app
 		return model.OperationDiagnosis{}, err
 	}
 	projectApps = diagnosisFilterAppsByTenant(projectApps, op.TenantID)
-	appsByService := diagnosisIndexAppsByComposeService(projectApps)
+	var appsByID map[string]model.App
+	var appsByService map[string]model.App
+	if boundTopology {
+		appsByID = make(map[string]model.App, len(projectApps))
+		for _, projectApp := range projectApps {
+			appsByID[projectApp.ID] = projectApp
+		}
+	} else {
+		appsByService = diagnosisIndexAppsByComposeService(projectApps)
+	}
+	if automaticTopology {
+		dependency, failure := topology.GitHubActivationBlocker(op, app, checks, activeOpsByApp, appsByID, time.Now())
+		if failure != "" {
+			diagnosis.Category = "compose-dependency-unavailable"
+			diagnosis.Summary = failure
+			diagnosis.Hint = "Verify the tracked source and matching dependency release before retrying."
+		} else if dependency != "" {
+			dependencyApp := appsByID[checks.GitHubDependencyApps[dependency]]
+			diagnosis.Category = "compose-dependency-active"
+			diagnosis.Summary = fmt.Sprintf("waiting for compose dependency %q on app %q to finish releasing commit %.12s with the required readiness", dependency, dependencyApp.Name, op.DesiredSource.CommitSHA)
+			diagnosis.Hint = "Inspect the bound dependency's build and deploy operations for this Git revision."
+			diagnosis.BlockedBy = diagnosisBuildBlockers(activeOpsByApp[dependencyApp.ID], appsByID)
+		}
+		return diagnosis, nil
+	}
 
 	if cycle := diagnosisDetectPendingDependencyCycle(op, app, activeOpsByApp, appsByService); len(cycle) > 0 {
 		return model.OperationDiagnosis{
@@ -608,6 +640,12 @@ func (s *Server) diagnosePendingOperation(op model.Operation, app model.App, app
 			continue
 		}
 		dependencyApp, ok := appsByService[dependency]
+		if boundTopology {
+			dependencyApp, ok = topology.BoundDependency(app, spec, dependency, appsByID)
+			if ok && dependencyApp.ID == app.ID {
+				continue
+			}
+		}
 		if !ok {
 			return model.OperationDiagnosis{
 				Category: "compose-dependency-missing",
@@ -637,13 +675,10 @@ func (s *Server) diagnosePendingOperation(op model.Operation, app model.App, app
 				Service:  diagnosisComposeService(op, app, appFound),
 			}, nil
 		}
-		spec := app.Spec
-		if op.DesiredSpec != nil {
-			spec = *op.DesiredSpec
-		}
-		if checks := spec.ComposeRuntime; checks != nil && slices.Contains(checks.HealthyServices, dependency) {
+		if checks != nil && slices.Contains(checks.HealthyServices, dependency) {
 			upstreamChecks := dependencyApp.Spec.ComposeRuntime
-			if upstreamChecks == nil || upstreamChecks.Readiness == nil || dependencyApp.Status.CurrentReplicas <= 0 {
+			if upstreamChecks == nil || upstreamChecks.Readiness == nil || dependencyApp.Status.CurrentReplicas <= 0 ||
+				(boundTopology && dependencyApp.Status.CurrentReleaseReadyAt == nil) {
 				return model.OperationDiagnosis{
 					Category: "compose-dependency-unavailable",
 					Summary:  fmt.Sprintf("compose dependency %q does not have a deployed healthy replica with a topology readiness check", dependency),

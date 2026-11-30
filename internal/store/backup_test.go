@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -753,6 +754,70 @@ func TestBackupExecutionAttemptExcludesHandoffAndRecoveryThroughSideEffects(t *t
 	}
 	if stopped, err := state.WithBackupExecutionAttempt(ctx, run.ID, func() { t.Fatal("retired API reached coordination") }); err != nil || stopped {
 		t.Fatalf("retired API passed attempt admission: %v %v", stopped, err)
+	}
+}
+
+func TestBackupExecutionHandoffDrainsClaimsAndCleanupAndPreservesPending(t *testing.T) {
+	state, backend, policy := newBackupClaimTestStore(t)
+	ctx := t.Context()
+	pending, err := state.CreateBackupRun(model.BackupRun{
+		PolicyID: policy.ID, Target: policy.Target, BackendID: backend.ID,
+		Trigger: model.BackupRunTriggerManual, Status: model.BackupRunStatusPending,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	readLease := func(context.Context) (bool, error) { return true, nil }
+	mustNotReadLease := func(context.Context) (bool, error) {
+		return false, errors.New("coordination check ran before the database was drained")
+	}
+	assertNotTransferred := func(verify func(context.Context) (bool, error)) {
+		t.Helper()
+		if applied, err := state.TransferBackupExecutionToWorker(ctx, verify); applied || err != nil {
+			t.Fatalf("premature handoff applied=%v err=%v", applied, err)
+		}
+	}
+	for _, lock := range []string{BackupArtifactGCLock, BackupFailedRunObjectGCLock, BackupLonghornErrorGCLock} {
+		acquired, err := state.WithAPIBackupCleanup(ctx, lock, func() error {
+			assertNotTransferred(mustNotReadLease)
+			return nil
+		})
+		if !acquired || err != nil {
+			t.Fatalf("acquire cleanup lock %q: %v %v", lock, acquired, err)
+		}
+	}
+	acquired, err := state.WithBackupExecutionAttempt(ctx, pending.ID, func() { assertNotTransferred(mustNotReadLease) })
+	if !acquired || err != nil {
+		t.Fatalf("acquire attempt lock: %v %v", acquired, err)
+	}
+	claim, err := state.ClaimBackupRun(pending.ID, "crashed-api", time.Now().Add(-time.Hour), time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNotTransferred(mustNotReadLease)
+	if _, err := state.RecoverStaleBackupRun(claim, time.Now(), time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	assertNotTransferred(func(context.Context) (bool, error) { return false, nil })
+	pending, err = state.CreateBackupRun(model.BackupRun{
+		PolicyID: policy.ID, Target: policy.Target, BackendID: backend.ID,
+		Trigger: model.BackupRunTriggerManual, Status: model.BackupRunStatusPending,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if applied, err := state.TransferBackupExecutionToWorker(ctx, readLease); !applied || err != nil {
+		t.Fatalf("drained handoff applied=%v err=%v", applied, err)
+	}
+	if applied, err := state.TransferBackupExecutionToWorker(ctx, mustNotReadLease); !applied || err != nil {
+		t.Fatalf("repeated handoff applied=%v err=%v", applied, err)
+	}
+	if _, err := state.ClaimBackupRun(pending.ID, "old-api", time.Now(), time.Minute); !errors.Is(err, ErrConflict) {
+		t.Fatalf("old API claimed pending intent after handoff: %v", err)
+	}
+	got, err := state.GetBackupRun(pending.ID, "", true)
+	if err != nil || got.Status != model.BackupRunStatusPending || got.LeaseOwner != "" || !got.UpdatedAt.Equal(pending.UpdatedAt) {
+		t.Fatalf("handoff changed accepted intent: status=%v owner=%q err=%v", got.Status, got.LeaseOwner, err)
 	}
 }
 

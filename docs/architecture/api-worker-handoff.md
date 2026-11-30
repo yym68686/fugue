@@ -105,12 +105,22 @@ the API is the writer. The API's wait option follows an accepted ordinary run
 through queueing and execution, and can follow a coordinated run through the
 same states once the worker has taken ownership.
 
-The handoff must take the owner lock exclusively, drain the legacy cleanup
-locks, and verify that no running claims or Kubernetes backup Lease holders
-remain. The live and rollback API images must both implement these checks
-before activation. There is a separate compatibility rollout for this
-boundary. The scheduler and cleanup remain owned by the API until the
-worker's engines, access and recovery are verified.
+The standby worker uses a dedicated database login and can only read the
+owner and Kubernetes Lease. The enabled worker adds the scoped cleanup
+capabilities, bound backup credentials, and a separate read-only PostgreSQL
+login for the control-plane export. While the owner is API, the worker remains
+ready and does not scan or execute work. A second enabled rollout establishes
+an executable rollback image before transfer.
+
+The handoff takes the owner lock exclusively, drains the legacy cleanup
+locks, and verifies that no running claims or Kubernetes backup Lease holders
+remain. The Lease read occurs while the database blocks old admission. Both
+active and rollback releases must preserve their role in this transition.
+Successful worker queue scans commit the Pod UID and database timestamp, so
+replacement can be verified by a new scan from a new Pod under the same owner
+record. Individual runs retain independent completion, retry and artifact
+records. The first worker scan confirms the scheduler's database progress.
+Actual backup completion is checked separately.
 
 ### Hosted DNS flattened answers
 

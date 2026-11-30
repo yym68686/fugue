@@ -4,18 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"fugue/internal/storagerecovery"
 	"math"
 	"net"
-	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
+	"fugue/internal/controller/internal/postgreswitness"
 	"fugue/internal/localpvsafety"
 	placement "fugue/internal/manageddbplacement"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/storagerecovery"
 	"fugue/internal/store"
 
 	"github.com/jackc/pgx/v5"
@@ -29,10 +28,6 @@ const openEBSLocalLVMProvisioner = "local.csi.openebs.io"
 const managedPostgresStageRollbackTimeout = 2 * time.Minute
 
 const managedPostgresReplicationStableSamples = 3
-
-const managedPostgresPrimaryReadinessQuery = `
-SELECT pg_is_in_recovery(), current_setting('transaction_read_only'), COALESCE(host(inet_server_addr()), '')
-`
 
 func (s *Service) executeManagedDatabaseSwitchoverOperation(
 	ctx context.Context,
@@ -1990,16 +1985,16 @@ func (s *Service) waitForManagedPostgresReplicationCatchup(
 		return fmt.Errorf("managed postgres standby pod %s/%s has no reachable IP", namespace, targetPodName)
 	}
 
-	primaryConn, err := pgx.Connect(waitCtx, managedPostgresPodDatabaseURL(primaryIP, postgres))
+	primaryConn, err := pgx.Connect(waitCtx, postgreswitness.ReplicationURL(primaryIP, postgres))
 	if err != nil {
 		return fmt.Errorf("connect to managed postgres primary pod %s/%s for replication gate: %w", namespace, primaryPodName, err)
 	}
-	defer closeManagedPostgresReplicationConnection(primaryConn)
-	standbyConn, err := pgx.Connect(waitCtx, managedPostgresPodDatabaseURL(targetIP, postgres))
+	defer postgreswitness.CloseConnection(primaryConn)
+	standbyConn, err := pgx.Connect(waitCtx, postgreswitness.ReplicationURL(targetIP, postgres))
 	if err != nil {
 		return fmt.Errorf("connect to managed postgres standby pod %s/%s for replication gate: %w", namespace, targetPodName, err)
 	}
-	defer closeManagedPostgresReplicationConnection(standbyConn)
+	defer postgreswitness.CloseConnection(standbyConn)
 
 	interval := time.Second
 	if s.Config.PollInterval > interval {
@@ -2029,7 +2024,7 @@ SELECT pg_is_in_recovery(), COALESCE(pg_last_wal_replay_lsn()::text, '')
 `).Scan(&standbyInRecovery, &standbyReplayLSN); err != nil {
 			return fmt.Errorf("read managed postgres standby replay LSN from %s: %w", targetPodName, err)
 		}
-		converged, err := managedPostgresReplicationLSNConverged(primaryLSN, standbyReplayLSN, standbyInRecovery)
+		converged, err := postgreswitness.ReplicationConverged(primaryLSN, standbyReplayLSN, standbyInRecovery)
 		if err != nil {
 			return err
 		}
@@ -2059,80 +2054,7 @@ SELECT pg_is_in_recovery(), COALESCE(pg_last_wal_replay_lsn()::text, '')
 	}
 }
 
-func managedPostgresPodDatabaseURL(podIP string, postgres model.AppPostgresSpec) string {
-	return managedPostgresDatabaseURL(podIP, postgres, "fugue-controller-replication-gate")
-}
-
-func managedPostgresServiceDatabaseURL(serviceHost string, postgres model.AppPostgresSpec) string {
-	return managedPostgresDatabaseURL(serviceHost, postgres, "fugue-controller-primary-readiness")
-}
-
-func managedPostgresDatabaseURL(host string, postgres model.AppPostgresSpec, applicationName string) string {
-	databaseURL := &url.URL{
-		Scheme: "postgres",
-		User:   url.UserPassword(strings.TrimSpace(postgres.User), postgres.Password),
-		Host:   net.JoinHostPort(strings.TrimSpace(host), "5432"),
-		Path:   "/" + strings.TrimSpace(postgres.Database),
-	}
-	query := databaseURL.Query()
-	query.Set("application_name", strings.TrimSpace(applicationName))
-	query.Set("connect_timeout", "5")
-	query.Set("sslmode", "disable")
-	databaseURL.RawQuery = query.Encode()
-	return databaseURL.String()
-}
-
-func closeManagedPostgresReplicationConnection(conn *pgx.Conn) {
-	if conn == nil {
-		return
-	}
-	closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_ = conn.Close(closeCtx)
-}
-
-func managedPostgresReplicationLSNConverged(primaryLSN, standbyReplayLSN string, standbyInRecovery bool) (bool, error) {
-	if !standbyInRecovery {
-		return false, fmt.Errorf("managed postgres switchover target is not a streaming standby")
-	}
-	if strings.TrimSpace(standbyReplayLSN) == "" {
-		return false, nil
-	}
-	primary, err := parsePostgresLSN(primaryLSN)
-	if err != nil {
-		return false, fmt.Errorf("parse managed postgres primary LSN %q: %w", primaryLSN, err)
-	}
-	standby, err := parsePostgresLSN(standbyReplayLSN)
-	if err != nil {
-		return false, fmt.Errorf("parse managed postgres standby replay LSN %q: %w", standbyReplayLSN, err)
-	}
-	return standby >= primary, nil
-}
-
-func parsePostgresLSN(value string) (uint64, error) {
-	parts := strings.Split(strings.TrimSpace(value), "/")
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return 0, fmt.Errorf("invalid PostgreSQL LSN")
-	}
-	high, err := strconv.ParseUint(parts[0], 16, 32)
-	if err != nil {
-		return 0, fmt.Errorf("parse high word: %w", err)
-	}
-	low, err := strconv.ParseUint(parts[1], 16, 32)
-	if err != nil {
-		return 0, fmt.Errorf("parse low word: %w", err)
-	}
-	return high<<32 | low, nil
-}
-
 type managedPostgresPrimarySQLProbeFunc func(context.Context, string, string, model.AppPostgresSpec) error
-
-type managedPostgresPrimarySQLConnection interface {
-	QueryRow(context.Context, string, ...any) pgx.Row
-	Close(context.Context) error
-}
-
-type managedPostgresPrimarySQLConnectFunc func(context.Context, string) (managedPostgresPrimarySQLConnection, error)
 
 func (s *Service) waitForManagedPostgresPrimary(
 	ctx context.Context,
@@ -2392,65 +2314,7 @@ func (s *Service) probeManagedPostgresPrimarySQL(ctx context.Context, serviceHos
 	if s.managedPostgresPrimarySQLProbe != nil {
 		return s.managedPostgresPrimarySQLProbe(ctx, serviceHost, expectedPodIP, postgres)
 	}
-	if strings.TrimSpace(postgres.Database) == "" || strings.TrimSpace(postgres.User) == "" || postgres.Password == "" {
-		return fmt.Errorf("managed postgres credentials are incomplete")
-	}
-	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	connect := s.postgresPrimarySQLConnect
-	if connect == nil {
-		connect = func(ctx context.Context, databaseURL string) (managedPostgresPrimarySQLConnection, error) {
-			return pgx.Connect(ctx, databaseURL)
-		}
-	}
-	conn, err := connect(probeCtx, managedPostgresServiceDatabaseURL(serviceHost, postgres))
-	if err != nil {
-		return fmt.Errorf("connect: %w", err)
-	}
-	defer closeManagedPostgresPrimarySQLConnection(conn)
-
-	var inRecovery bool
-	var transactionReadOnly string
-	var serverAddress string
-	if err := conn.QueryRow(probeCtx, managedPostgresPrimaryReadinessQuery).Scan(&inRecovery, &transactionReadOnly, &serverAddress); err != nil {
-		return fmt.Errorf("query readiness: %w", err)
-	}
-	return validateManagedPostgresPrimarySQL(serverAddress, expectedPodIP, transactionReadOnly, inRecovery)
-}
-
-func closeManagedPostgresPrimarySQLConnection(conn managedPostgresPrimarySQLConnection) {
-	if conn == nil {
-		return
-	}
-	closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_ = conn.Close(closeCtx)
-}
-
-func validateManagedPostgresPrimarySQL(serverAddress, expectedPodIP, transactionReadOnly string, inRecovery bool) error {
-	if !managedPostgresServerAddressMatchesPodIP(serverAddress, expectedPodIP) {
-		return fmt.Errorf("service connected to %s instead of target primary %s", strings.TrimSpace(serverAddress), strings.TrimSpace(expectedPodIP))
-	}
-	if inRecovery {
-		return fmt.Errorf("database system is still in recovery")
-	}
-	if !strings.EqualFold(strings.TrimSpace(transactionReadOnly), "off") {
-		return fmt.Errorf("transaction_read_only=%s", strings.TrimSpace(transactionReadOnly))
-	}
-	return nil
-}
-
-func managedPostgresServerAddressMatchesPodIP(serverAddress, expectedPodIP string) bool {
-	serverIP := net.ParseIP(strings.TrimSpace(serverAddress))
-	if serverIP == nil {
-		parsedIP, _, err := net.ParseCIDR(strings.TrimSpace(serverAddress))
-		if err != nil {
-			return false
-		}
-		serverIP = parsedIP
-	}
-	expectedIP := net.ParseIP(strings.TrimSpace(expectedPodIP))
-	return expectedIP != nil && serverIP.Equal(expectedIP)
+	return postgreswitness.ProbePrimary(ctx, s.postgresPrimarySQLConnect, serviceHost, expectedPodIP, postgres)
 }
 
 func (s *Service) waitForManagedPostgresStorageExpansion(

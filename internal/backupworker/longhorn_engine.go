@@ -28,7 +28,7 @@ type LonghornClient interface {
 
 type LonghornStore interface {
 	ArtifactRecorder
-	GetBackupBackendForUse(string, string, bool) (model.BackupBackend, error)
+	BackupBackendReader
 }
 
 type LonghornEngine struct {
@@ -71,7 +71,7 @@ func (e LonghornEngine) RunControlPlane(ctx context.Context, run model.BackupRun
 	run.Target.Name = synthetic.Name
 	run.Target.ServiceName = service
 	run.Target.Database = "fugue"
-	backend, err := e.Store.GetBackupBackendForUse(run.BackendID, "", true)
+	backend, err := e.Store.BackupBackendForClaim(ctx, run, "", true)
 	if err != nil {
 		return nil, err
 	}

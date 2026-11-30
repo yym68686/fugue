@@ -275,6 +275,12 @@ func (s *Store) GetBackupBackendForUse(idOrName, tenantID string, platformAdmin 
 	return s.getBackupBackend(idOrName, tenantID, platformAdmin, false)
 }
 
+// BackupBackendForClaim is the compatibility adapter for the in-process API
+// executor. The dedicated worker resolves the credential through its claim.
+func (s *Store) BackupBackendForClaim(_ context.Context, run model.BackupRun, tenantID string, platformAdmin bool) (model.BackupBackend, error) {
+	return s.GetBackupBackendForUse(run.BackendID, tenantID, platformAdmin)
+}
+
 func (s *Store) getBackupBackend(idOrName, tenantID string, platformAdmin bool, redact bool) (model.BackupBackend, error) {
 	idOrName = strings.TrimSpace(idOrName)
 	if idOrName == "" {
@@ -440,6 +446,10 @@ func (s *Store) ClaimBackupRun(id, leaseOwner string, now time.Time, leaseTTL ti
 }
 
 func (s *Store) HeartbeatBackupRun(id, leaseOwner string, now time.Time, leaseTTL time.Duration) (model.BackupRun, error) {
+	return s.HeartbeatBackupRunContext(context.Background(), id, leaseOwner, now, leaseTTL)
+}
+
+func (s *Store) HeartbeatBackupRunContext(ctx context.Context, id, leaseOwner string, now time.Time, leaseTTL time.Duration) (model.BackupRun, error) {
 	id = strings.TrimSpace(id)
 	leaseOwner = strings.TrimSpace(leaseOwner)
 	if id == "" || leaseOwner == "" || leaseTTL <= 0 {
@@ -450,7 +460,7 @@ func (s *Store) HeartbeatBackupRun(id, leaseOwner string, now time.Time, leaseTT
 	} else {
 		now = now.UTC()
 	}
-	return s.pgHeartbeatBackupRun(id, leaseOwner, now, leaseTTL)
+	return s.pgHeartbeatBackupRun(ctx, id, leaseOwner, now, leaseTTL)
 }
 
 // BackupRunIsStale reports whether an active backup run has exceeded its
@@ -2536,8 +2546,8 @@ RETURNING `+backupRunReturningColumns(), id, leaseOwner, lockedUntil, now))
 	return claimed, nil
 }
 
-func (s *Store) pgHeartbeatBackupRun(id, leaseOwner string, now time.Time, leaseTTL time.Duration) (model.BackupRun, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (s *Store) pgHeartbeatBackupRun(parent context.Context, id, leaseOwner string, now time.Time, leaseTTL time.Duration) (model.BackupRun, error) {
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -2848,28 +2858,7 @@ FOR UPDATE`, artifact.RunID, leaseOwner, now).Scan(&runPolicyID)
 			return model.BackupArtifact{}, ErrConflict
 		}
 	}
-	if artifact.ID == "" {
-		artifact.ID = model.NewID("backup_artifact")
-	}
-	if artifact.CreatedAt.IsZero() {
-		artifact.CreatedAt = now
-	}
-	artifact.Manifest.ArtifactID = artifact.ID
-	artifact.Manifest.RunID = artifact.RunID
-	artifact.Manifest.PolicyID = artifact.PolicyID
-	artifact.Manifest.Target = artifact.Target
-	artifact.Manifest.Kind = artifact.Kind
-	artifact.Manifest.Version = artifact.Version
-	artifact.Manifest.ObjectKey = artifact.ObjectKey
-	artifact.Manifest.ManifestObjectKey = artifact.ManifestObjectKey
-	artifact.Manifest.SizeBytes = artifact.SizeBytes
-	artifact.Manifest.LogicalBytes = artifact.LogicalBytes
-	artifact.Manifest.SHA256 = artifact.SHA256
-	if artifact.Manifest.CreatedAt.IsZero() {
-		artifact.Manifest.CreatedAt = artifact.CreatedAt
-	}
-	artifact.Manifest = model.NormalizeBackupManifest(artifact.Manifest)
-	artifact.ManifestDigest = digestBackupManifest(artifact.Manifest)
+	artifact = prepareBackupArtifact(artifact, now)
 	targetJSON, err := marshalJSON(artifact.Target)
 	if err != nil {
 		return model.BackupArtifact{}, err
@@ -2910,6 +2899,32 @@ RETURNING `+backupArtifactReturningColumns(), artifact.ID, artifact.RunID, artif
 		return model.BackupArtifact{}, err
 	}
 	return created, nil
+}
+
+func prepareBackupArtifact(artifact model.BackupArtifact, now time.Time) model.BackupArtifact {
+	if artifact.ID == "" {
+		artifact.ID = model.NewID("backup_artifact")
+	}
+	if artifact.CreatedAt.IsZero() {
+		artifact.CreatedAt = now
+	}
+	artifact.Manifest.ArtifactID = artifact.ID
+	artifact.Manifest.RunID = artifact.RunID
+	artifact.Manifest.PolicyID = artifact.PolicyID
+	artifact.Manifest.Target = artifact.Target
+	artifact.Manifest.Kind = artifact.Kind
+	artifact.Manifest.Version = artifact.Version
+	artifact.Manifest.ObjectKey = artifact.ObjectKey
+	artifact.Manifest.ManifestObjectKey = artifact.ManifestObjectKey
+	artifact.Manifest.SizeBytes = artifact.SizeBytes
+	artifact.Manifest.LogicalBytes = artifact.LogicalBytes
+	artifact.Manifest.SHA256 = artifact.SHA256
+	if artifact.Manifest.CreatedAt.IsZero() {
+		artifact.Manifest.CreatedAt = artifact.CreatedAt
+	}
+	artifact.Manifest = model.NormalizeBackupManifest(artifact.Manifest)
+	artifact.ManifestDigest = digestBackupManifest(artifact.Manifest)
+	return artifact
 }
 
 func (s *Store) pgListBackupArtifacts(filter BackupArtifactFilter) ([]model.BackupArtifact, error) {

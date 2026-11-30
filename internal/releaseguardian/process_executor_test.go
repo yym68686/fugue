@@ -244,13 +244,18 @@ func TestProcessExecutorAllowsCancelledChildToEmitTerminalReceipt(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct {
 		receipt ExecutionReceipt
 		err     error
 	}, 1)
+	finished := make(chan struct{})
+	defer func() {
+		cancel()
+		<-finished
+	}()
 	go func() {
+		defer close(finished)
 		receipt, runErr := executor.Rollout(ctx, snapshot)
 		done <- struct {
 			receipt ExecutionReceipt
@@ -260,20 +265,21 @@ func TestProcessExecutorAllowsCancelledChildToEmitTerminalReceipt(t *testing.T) 
 	// This includes OS process startup; on loaded hosts the shell can take
 	// several seconds to start. Keep the separate cancellation deadline
 	// below tight so this still exercises the same behavior.
-	deadline := time.Now().Add(25 * time.Second)
+	startDeadline := time.NewTimer(25 * time.Second)
+	defer startDeadline.Stop()
+	probe := time.NewTicker(10 * time.Millisecond)
+	defer probe.Stop()
 	for {
 		if _, err := os.Stat(started); err == nil {
 			break
 		}
 		select {
 		case got := <-done:
-			t.Fatalf("executor fixture exited before signalling readiness: receipt=%+v err=%v", got.receipt, got.err)
-		default:
-		}
-		if time.Now().After(deadline) {
+			t.Fatalf("executor finished before its TERM trap was ready: receipt=%+v err=%v", got.receipt, got.err)
+		case <-startDeadline.C:
 			t.Fatal("executor fixture did not start")
+		case <-probe.C:
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
 	cancel()
 	select {

@@ -152,6 +152,9 @@ production-file	deploy/environments/production/workload-memory/policy.json	migra
 release-file	deploy/releases/api/app-mail-rollout-observation.json	migrate	bind the verified Controller version to the API mail handoff decision in the native journal
 release-file	deploy/releases/api/deployment.json	migrate	native release catalog or runtime topology, resolved by stable identity
 release-file	deploy/releases/api/intent.json	migrate	import live authority and predecessor; archive the Git intent history
+release-file	deploy/releases/backup-execution-worker/database.json	migrate	native provisioning for the backup executor and its scoped database capabilities
+release-file	deploy/releases/backup-execution-worker/intent.json	migrate	import the verified backup executor release and predecessor into the native catalog
+release-file	deploy/releases/backup-execution-worker/resources.json	migrate	native release catalog, runtime identity and ownership Lease
 release-file	deploy/releases/backup-inventory-worker/api-rollout-observation.json	migrate	bind API cutover and backup inventory continuity to the exact native release
 release-file	deploy/releases/backup-inventory-worker/database.json	migrate	Fugue-owned PostgreSQL capability and scoped credential enrollment
 release-file	deploy/releases/backup-inventory-worker/intent.json	migrate	import the live standby release and its predecessor into the native catalog
@@ -305,6 +308,7 @@ release-lane	storage-audit-worker	migrate	Guardian-owned audit worker release an
 release-lane	tls-issuer	migrate	Guardian-owned issuer release with a separate database writer transfer
 
 script	scripts/apply_app_mail_reconcile_handoff.py	migrate	move the scheduler ownership transfer and verified rollback into Fugue
+script	scripts/apply_backup_execution_handoff.py	migrate	Fugue-owned backup execution lease transfer, in-flight drain and rollback verification
 script	scripts/apply_hosted_dns_writer_handoff.py	migrate	port writer fencing, idempotency and rollback into Guardian
 script	scripts/apply_observation_sample_retention_handoff.py	migrate	port retention transition and rollback into Guardian
 script	scripts/apply_observation_writer_handoff.py	migrate	port writer fencing, idempotency and rollback into Guardian
@@ -318,6 +322,8 @@ script	scripts/prepush_shadow.py	migrate	retain only as unprivileged source vali
 script	scripts/prepush_shadow_contract.py	migrate	retain only as unprivileged source validation; never production authority
 script	scripts/prepush_shadow_fixture.py	migrate	retain only as unprivileged source validation; never production authority
 script	scripts/prepare_backup_inventory_credentials.py	migrate	Fugue-owned scoped backup credential enrollment and audit
+script	scripts/provision_backup_execution.py	migrate	Fugue-owned backup executor database grants and credential enrollment
+script	scripts/provision_backup_execution_source.py	migrate	Fugue-owned backup source capability and credential enrollment
 script	scripts/provision_backup_inventory.py	migrate	Fugue-owned standby database capability and runtime credential provisioning
 script	scripts/provision_database_import_worker.py	migrate	move scoped database provisioning and credential enrollment into Fugue
 script	scripts/database_import_rollout_drain.py	migrate	native queue drain with independent release approval and provider write fencing
@@ -371,6 +377,7 @@ workflow-job	.github/workflows/ci.yml#quality_evidence_retention_handoff	migrate
 workflow-job	.github/workflows/ci.yml#storage_audit_activation	migrate	Guardian-owned activation; revoke runner writes before cutover
 workflow-job	.github/workflows/daily-audit.yml#shadow-replay	migrate	unprivileged manual prepush test replay
 release-lane	api	migrate	native digest-bound release keyed by stable resource identity
+release-lane	backup-execution-worker	migrate	Guardian-owned worker release with an independently approved durable executor lease transfer
 release-lane	backup-inventory-worker	migrate	Guardian-owned digest-bound release with separately approved backup writer transfer
 release-lane	controller	migrate	native digest-bound release keyed by stable resource identity
 release-lane	database-import-worker	migrate	Guardian-owned digest-bound worker release and verified standby rollback
@@ -593,6 +600,7 @@ workflow-job	.github/workflows/ci.yml#app_mail_standby_observation	migrate	nativ
 workflow-job	.github/workflows/ci.yml#app_tcp_transport	migrate	native administrative operation or build interface
 workflow-job	.github/workflows/ci.yml#audit	migrate	unprivileged source checks or build
 workflow-job	.github/workflows/ci.yml#automatic_node_participation	migrate	native node participation
+workflow-job	.github/workflows/ci.yml#backup_execution_writer_handoff	migrate	Guardian-owned backup execution transition with durable lease and in-flight drain evidence
 workflow-job	.github/workflows/ci.yml#backup_inventory_writer_handoff	migrate	Guardian-owned backup inventory transition after provider revocation and drainage
 workflow-job	.github/workflows/ci.yml#cell_inventory_enrollment	migrate	native platform policy and reconciliation
 workflow-job	.github/workflows/ci.yml#cell_inventory_plan	retire	remove Git-diff trigger after porting validation
@@ -611,6 +619,7 @@ workflow-job	.github/workflows/ci.yml#component-build	migrate	build-only evidenc
 workflow-job	.github/workflows/ci.yml#database_import_handoff_observation	migrate	move privileged reads and rollback evidence out of the production runner
 workflow-job	.github/workflows/ci.yml#database_import_writer_handoff	migrate	execute the independently approved import ownership transfer through Fugue
 workflow-job	.github/workflows/ci.yml#deploy_api	migrate	native digest-bound release
+workflow-job	.github/workflows/ci.yml#deploy_backup_execution_worker	migrate	native backup executor release and scoped capability verification
 workflow-job	.github/workflows/ci.yml#deploy_backup_inventory_worker	migrate	native standby and digest-bound backup inventory Worker release
 workflow-job	.github/workflows/ci.yml#deploy_controller	migrate	native digest-bound release
 workflow-job	.github/workflows/ci.yml#deploy_database_import_worker	migrate	native database import worker provisioning and digest-bound release

@@ -15,6 +15,7 @@ not authorize another writer, add a release lane, or prove fault isolation.
 | LocalPV boot unit | The LocalPV host module owns the renderer and reconciliation fragment used by the standalone preparation script and the node updater. API retains the HTTP and assembled updater contracts. | Host image, loop device and unit changes still use the existing ordering and unit lock. The relocation does not change the generated updater or advance the node updater version. | Renderer and installer tests run outside API. API retains an embedding contract; prepush reruns host checks uncached for external script and Python inputs. Runtime renderer changes still require a node updater version bump. |
 | LocalPV inventory | The inventory domain owns report eligibility and ordering, preparation of authenticated reports and the evidence-based retirement verdict. Controller leads scheduling; API retains authentication and the Kubernetes observation adapter. | The authenticated API command can replace one inventory snapshot through the private PostgreSQL repository. The repository owns normalization, the existing row lock and the snapshot transaction. Other production consumers read through a filtered query. Store exposes only report and protocol-upgrade tasks for the automatic actor; both keep the existing task insertion and deduplication. | Domain tests cover capability filtering, retry ordering, cancellation and decommission rules. Repository tests use disposable PostgreSQL to verify replacement, unknown bindings and filter order. A source guard restricts acquisition of the write commands and access to the snapshot table; API and Controller keep their integration tests. |
 | Managed PostgreSQL image migration | API authorizes, previews and submits the command; the image migration module owns the stated plan, durable witness, execution order, and settlement decision. Controller binds the module to one already claimed operation and provides Kubernetes and SQL observations and guarded mutations. | Store keeps admission, binding locks and the PostgreSQL completion transaction. Completion uses the domain's evidence check to update the backing service. | Domain tests verify loss of the PATCH response and operation ownership without importing Controller or Store. API, Controller and Store retain their HTTP, live-platform and transaction contract tests. |
+| Managed PostgreSQL transition evidence | Controller schedules the operation and opens the existing Kubernetes and operation adapters. Its private SQL witness module owns replication LSN comparison, endpoint and write-mode validation, and primary continuity evidence. | The witness uses bounded read-only observations. Controller retains the existing operation writes, cutover ordering and rollback guards. | The module verifies the SQL session evidence and connection target independently. Controller integration tests cover primary endpoint propagation, resize and replica retirement. |
 | Registry-backed image storage billing | One domain owns registry measurement, deduplication and the API's per-tenant refresh scheduling. API and Controller keep their respective triggers and provide registry adapters. | The Store port is bound to one tenant, exposes the two inventory reads, and commits only measured image storage through the existing accrual transaction. It cannot change balances, caps, or operations. | Domain tests exercise measurement, failure handling and coalescing. An HTTP contract covers scheduled storage updates and Store tests cover ledger accrual. |
 | Application release retirement | The retirement domain owns bounded per-app scheduling, cursor and retry state. Controller owns the leader lifecycle, verifies live traffic, runtime and workload evidence, and invokes guarded writes. | A tenant/app-scoped port serves the retirement projection and guarded writes. Store revalidates the same snapshots and keeps the retirement and historical binding changes in the existing transaction. | Domain tests independently verify fairness, exclusion, retry isolation and worker cancellation. A source audit limits acquisition of the write port to the Controller adapters. Controller and Store verify runtime evidence, tenant/app scope and concurrent transitions. |
 | Application image registry and usage snapshots | The image domain owns registry transport, manifest traversal, blob accounting, distributed measurement and reference indexes, inspection cache and visibility-scoped snapshot refresh. HTTP authorizes and supplies read adapters. Controller maintenance verifies the current reference before deletion. | Registry deletion requires the observed digest. HTTP invalidates its observation after deletion or a confirmed absence. Usage snapshots detach their values and discard stale background observations. | Domain tests exercise registry behavior, scope, generation coherence and measurement conflicts. API tests cover first load, stale responses and tenant-specific observations. |
@@ -460,6 +461,15 @@ agreed, the candidate omitted no legacy suite, and the uncached full oracle
 passed across 199 packages. Store assembly still requires the current
 production verification schedule.
 
+The [next Store assembly replay](https://github.com/yym68686/fugue/actions/runs/46485370156)
+at `252ab8908` used the same four-core Linux amd64 and Go 1.25.7 profile,
+with tests first, early OpenAPI verification, and both artifact targets
+inside each of the 20 paired samples. All 20 candidate samples and 13
+legacy samples timed out. Native and artifact selections agreed, no legacy
+suite was omitted, and the full uncached oracle passed across 200 packages.
+The timeout samples leave the timing target open. Keep the production
+priority and serial API warmup until the affected Store checks qualify.
+
 The [backup inventory replay](https://github.com/yym68686/fugue/actions/runs/46475035194)
 at `5f5660056` ran 20 distinct inventory edits with independent warm caches
 on four-core Linux amd64 runners with Go 1.25.7 and `GOFLAGS=-p=4`. The
@@ -521,6 +531,22 @@ arm64 dependency checks confirm that the control-plane Store implementation
 is outside the worker's build graph. Separate-role PostgreSQL tests cover
 the rollup writer, sample-retention owner, and signed heartbeat suffix.
 
+The [first convergence segment](https://github.com/yym68686/fugue/actions/runs/46486995402)
+recorded 721 consecutive one-minute samples per signal for all eight signals
+from 03:11 through 15:11 UTC on November 30, 2026, for revision `6a3f54517`.
+The live rollout and last-known-good image matched the expected revisions.
+The second segment begins at the shared 15:11 UTC sample and can be queried
+after 03:11 UTC on December 1, before retention removes that shared sample.
+
+The [backup inventory Worker rollout](https://github.com/yym68686/fugue/actions/runs/46492005339)
+updated the Worker from `d3db31653` to `a643d84e9`. Both API Pods stayed on
+`ee4de04bf`, PostgreSQL primary identity and writer epoch stayed stable,
+and the new Worker Pod raised the committed page counter from 2325 to 2326.
+The execution receipt retained `d3db31653` as the exact rollback target.
+The API's authenticated backup usage endpoint continued reporting a complete
+inventory. This receipt records an independent rollout. A timed rollback and
+the other Gate D operations still need their own observations.
+
 The database import worker received the fenced queue
 at `e9a116432` and kept the writer role and its Pod UID during the API
 executor retirement at `86b8de81a`. The same worker polled at 18:50:08 UTC
@@ -537,7 +563,16 @@ if Gate B's credential/transaction isolation or Gate C's recovery proof is
 missing. Separate release jobs and ordinary health checks never substitute for
 the Gate D canary and rollback witnesses.
 
-The control-plane Store and image-tracking repository require PostgreSQL.
-Store integration tests use disposable PostgreSQL databases; use
-`make test-postgres` to run them locally. The agent's cell-local JSON state
-is not part of the control-plane Store.
+### JSON backend inventory
+
+The control-plane API, Controller, and setup command construct the same
+PostgreSQL Store using `FUGUE_DATABASE_URL`. `Store.Init` and the schema
+bootstrap require that database. Production workload definitions source that
+variable from a database secret. Verify this boundary with the Store startup
+and disposable PostgreSQL integration cases in `make test-postgres`.
+
+The agent's `FUGUE_AGENT_STATE_FILE` stores its enrolled runtime identity and
+key on the cell. It is read before enrollment and loaded alongside the
+separate cell store. Preserve it across restarts and upgrades. A future
+replacement needs a separate migration and rollback that prove the existing
+runtime identity survives without enrollment or permission changes.

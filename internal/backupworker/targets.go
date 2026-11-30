@@ -25,6 +25,8 @@ type TargetStore interface {
 	GetDataWorkspace(id, tenantID string, platformAdmin bool) (model.DataWorkspace, error)
 }
 
+var _ TargetStore = (*store.BackupExecutionWorker)(nil)
+
 type Targets struct{ Store TargetStore }
 
 func TargetRequiresPlatformAdmin(targetType string) bool {
