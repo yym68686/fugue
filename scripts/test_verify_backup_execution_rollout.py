@@ -1,0 +1,79 @@
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone
+import unittest
+from unittest.mock import Mock, patch
+
+from scripts import verify_backup_execution_rollout as rollout
+from scripts.provision_observation_worker_database import ProvisionError
+
+
+class BackupExecutionRolloutTest(unittest.TestCase):
+    def setUp(self):
+        self.primary = ("database-0", "00000000-0000-0000-0000-000000000000")
+        self.old_pod = "11111111-1111-1111-1111-111111111111"
+        self.new_pod = "22222222-2222-2222-2222-222222222222"
+        self.api = {"revision": "a" * 40, "image": "api image"}
+        self.previous = {"revision": "b" * 40, "image": "worker predecessor image"}
+        self.worker = {"revision": "c" * 40, "image": "worker current image"}
+        self.live_api = {**self.api, "pods": [["api-1", "unchanged"]]}
+        self.old_worker = {**self.previous, "uid": "worker-deployment", "generation": 3,
+                           "pods": [["worker-3", self.old_pod]], "rollback": ["older revision", "older image"]}
+        self.new_worker = {**self.worker, "uid": "worker-deployment", "generation": 4,
+                           "pods": [["worker-4", self.new_pod]],
+                           "rollback": [self.previous["revision"], self.previous["image"]]}
+        now = datetime.now(timezone.utc)
+        self.old_state = {"owner": "worker", "transferredAt": (now - timedelta(minutes=5)).isoformat(),
+                          "scanAt": (now - timedelta(minutes=2)).isoformat(), "scanPod": self.old_pod,
+                          "scanAfterTransfer": True}
+        self.new_state = {**self.old_state, "scanAt": (now - timedelta(seconds=3)).isoformat(), "scanPod": self.new_pod}
+        self.before = {"schema": "fugue.backup-execution-worker-rollout/v1", "database": list(self.primary),
+                       "api": self.live_api, "worker": self.old_worker, "state": self.old_state}
+        self.provision = Mock()
+        self.provision.find_primary.return_value = self.primary
+        self.provision.enabled_state.return_value = "worker"
+
+    def test_baseline_and_rollout_wait_for_the_active_worker(self):
+        with patch.object(rollout, "executor", side_effect=[self.live_api, self.old_worker] * 2), \
+                patch.object(rollout, "observe", return_value=self.old_state):
+            self.assertEqual(self.before, rollout.verify(self.provision, self.api, self.previous, self.previous))
+
+        with patch.object(rollout, "executor", side_effect=[self.live_api, self.new_worker] * 2), \
+                patch.object(rollout, "observe", side_effect=[self.old_state, self.new_state]), \
+                patch.object(rollout.time, "sleep") as sleep:
+            result = rollout.verify(self.provision, self.api, self.worker, self.previous, self.before)
+        sleep.assert_called_once()
+        self.assertEqual(result["state"], self.new_state)
+        self.assertEqual(result["worker"], self.new_worker)
+
+    def test_rejects_another_api_restart_owner_epoch_or_worker_rollback(self):
+        wrong_api = {**self.live_api, "pods": [["api-2", "restarted"]]}
+        wrong_image = {**self.new_worker, "rollback": [self.previous["revision"], "different image"]}
+        wrong_epoch = {**self.new_state, "transferredAt": self.new_state["scanAt"]}
+        overlap = {**self.new_worker, "pods": [["worker-3", self.old_pod]]}
+        for api, worker, state in ((wrong_api, self.new_worker, self.new_state), (self.live_api, wrong_image, self.new_state),
+                                   (self.live_api, self.new_worker, wrong_epoch), (self.live_api, overlap, self.new_state)):
+            with self.subTest(api=api, worker=worker, state=state), \
+                    patch.object(rollout, "executor", side_effect=[api, worker]), \
+                    patch.object(rollout, "observe", return_value=state), self.assertRaises(ProvisionError):
+                rollout.verify(self.provision, self.api, self.worker, self.previous, self.before)
+
+    def test_rejects_scan_replayed_from_the_replaced_worker(self):
+        with patch.object(rollout, "executor", side_effect=[self.live_api, self.new_worker]), \
+                patch.object(rollout, "observe", return_value=self.old_state), self.assertRaisesRegex(ProvisionError, "queue scan"):
+            rollout.verify(self.provision, self.api, self.worker, self.previous, self.before, seconds=0)
+
+    def test_rejects_artifact_that_disagrees_with_the_pinned_revision_or_digest(self):
+        revision = self.worker["revision"]
+        digest = "sha256:" + "a" * 64
+        raw = {"apiVersion": "release.fugue.dev/v2", "kind": "ImmutableComponentArtifactReceipt",
+               "component": rollout.COMPONENT, "sourceSha": revision, "configSha": revision, "ociRevision": revision,
+               "immutableRef": f"ghcr.io/yym68686/fugue-{rollout.COMPONENT}@{digest}",
+               "topDigest": digest, "platformManifestDigest": digest, "configDigest": digest}
+        self.assertEqual(rollout.artifact(raw, rollout.COMPONENT, revision)["image"], raw["immutableRef"])
+        mismatched = deepcopy(raw)
+        mismatched["configSha"] = self.previous["revision"]
+        with self.assertRaises(ProvisionError):
+            rollout.artifact(mismatched, rollout.COMPONENT, revision)
+        mismatched = {**raw, "topDigest": "sha256:" + "b" * 64}
+        with self.assertRaises(ProvisionError):
+            rollout.artifact(mismatched, rollout.COMPONENT, revision)

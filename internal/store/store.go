@@ -23,6 +23,7 @@ import (
 	"fugue/internal/store/internal/appsshidentity"
 	"fugue/internal/store/internal/artifactcontent"
 	"fugue/internal/store/internal/artifacttrust"
+	"fugue/internal/store/internal/backupfence"
 	"fugue/internal/store/internal/compilerdnsindex"
 	"fugue/internal/store/internal/qualityevidence"
 
@@ -55,7 +56,7 @@ type Store struct {
 	compilerInputArchiveObjects          inputarchive.Objects
 	compilerInputArchiveReadLeaseEnabled bool
 	backupCredentialEnvelope             *backupcredential.Envelope
-	backupExecutionLocks                 *sql.DB
+	backupExecutionFence                 backupfence.Fence
 
 	platformArtifactTrust artifacttrust.State
 	sshIdentity           appsshidentity.Repository
@@ -100,10 +101,7 @@ func (*Store) BackendKind() string {
 func (s *Store) Close() error {
 	s.dbInitMu.Lock()
 	defer s.dbInitMu.Unlock()
-	var lockErr error
-	if s.backupExecutionLocks != nil {
-		lockErr = s.backupExecutionLocks.Close()
-	}
+	lockErr := s.backupExecutionFence.Close()
 	if s.db == nil {
 		return lockErr
 	}

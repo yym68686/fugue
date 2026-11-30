@@ -3,72 +3,16 @@ package store
 import (
 	"context"
 	"database/sql"
-	"database/sql/driver"
 	"fmt"
 	"strings"
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/backupfence"
 )
 
-// WithCleanup prevents overlapping worker sweeps and uses the same locks
-// as the legacy API and ownership transfer. Effects are idempotent deletions.
 func (w *BackupExecutionWorker) WithCleanup(ctx context.Context, lock string, cleanup func(context.Context) error) (bool, error) {
-	if cleanup == nil {
-		return false, ErrInvalidInput
-	}
-	switch lock {
-	case BackupArtifactGCLock, BackupFailedRunObjectGCLock, BackupLonghornErrorGCLock:
-	default:
-		return false, ErrInvalidInput
-	}
-	conn, err := w.db.Conn(ctx)
-	if err != nil {
-		return false, err
-	}
-	defer conn.Close()
-	var held bool
-	if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1,0))`, lock).Scan(&held); err != nil {
-		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
-		return false, err
-	}
-	if !held {
-		return false, nil
-	}
-	defer releaseBackupExecutionLock(conn, `SELECT pg_advisory_unlock(hashtextextended($1,0))`, lock)
-	owned, err := workerOwnsBackupExecution(ctx, conn)
-	if err != nil || !owned {
-		return false, err
-	}
-	sweep, stop := context.WithCancelCause(ctx)
-	checked := make(chan struct{})
-	go func() {
-		defer close(checked)
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-sweep.Done():
-				return
-			case <-ticker.C:
-				probe, cancel := context.WithTimeout(sweep, time.Second)
-				err := conn.PingContext(probe)
-				cancel()
-				if err != nil {
-					stop(fmt.Errorf("backup cleanup lock connection lost: %w", err))
-					return
-				}
-			}
-		}
-	}()
-	defer func() {
-		stop(nil)
-		<-checked
-	}()
-	if err := cleanup(sweep); err != nil {
-		return true, err
-	}
-	return true, context.Cause(sweep)
+	return backupfence.WithWorkerCleanup(ctx, w.db, lock, cleanup)
 }
 
 func (w *BackupExecutionWorker) ListBackupArtifactCleanupCandidates(filter BackupArtifactCleanupFilter) ([]model.BackupArtifact, error) {

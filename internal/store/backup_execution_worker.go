@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/backupcredential"
 	"fugue/internal/model"
+	"fugue/internal/store/internal/backupfence"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -40,9 +41,9 @@ func OpenBackupExecutionWorker(ctx context.Context, dsn, key string) (*BackupExe
 		db.Close()
 		return nil, errors.New("backup execution lock configuration is invalid")
 	}
-	db.SetMaxOpenConns(backupExecutionConcurrency + 2)
+	db.SetMaxOpenConns(backupfence.ExecutionConcurrency + 2)
 	db.SetMaxIdleConns(2)
-	locks.SetMaxOpenConns(backupExecutionConcurrency)
+	locks.SetMaxOpenConns(backupfence.ExecutionConcurrency)
 	locks.SetMaxIdleConns(1)
 	worker := &BackupExecutionWorker{db: db, locks: locks, envelope: envelope}
 	var restricted bool
@@ -68,26 +69,11 @@ func OpenBackupExecutionWorker(ctx context.Context, dsn, key string) (*BackupExe
 func (w *BackupExecutionWorker) Close() error { return errors.Join(w.db.Close(), w.locks.Close()) }
 
 func (w *BackupExecutionWorker) OwnsExecution(ctx context.Context) (bool, error) {
-	return workerOwnsBackupExecution(ctx, w.db)
-}
-
-func workerOwnsBackupExecution(ctx context.Context, db backupExecutionOwnerQuery) (bool, error) {
-	var owner string
-	if err := db.QueryRowContext(ctx, `SELECT fugue_backup_execution.owner_v1()`).Scan(&owner); err != nil {
-		return false, err
-	}
-	switch owner {
-	case "api":
-		return false, nil
-	case "worker":
-		return true, nil
-	default:
-		return false, errors.New("unknown backup execution owner")
-	}
+	return backupfence.WorkerOwnsExecution(ctx, w.db)
 }
 
 func (w *BackupExecutionWorker) WithBackupExecutionAttempt(ctx context.Context, runID string, execute func()) (bool, error) {
-	return withBackupExecutionAttempt(ctx, w.locks, runID, workerOwnsBackupExecution, execute)
+	return backupfence.WithWorkerAttempt(ctx, w.locks, runID, execute)
 }
 
 func (w *BackupExecutionWorker) GetBackupRun(id, tenantID string, platformAdmin bool) (model.BackupRun, error) {

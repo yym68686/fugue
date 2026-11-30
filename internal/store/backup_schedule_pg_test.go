@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/backupfence"
 
 	"github.com/DATA-DOG/go-sqlmock"
 )
@@ -1024,14 +1025,14 @@ func newBackupSchedulePGTestStore(t *testing.T) (*Store, sqlmock.Sqlmock) {
 
 func expectAPIBackupExecutionOwner(mock sqlmock.Sqlmock) {
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1,0))`)).
-		WithArgs(backupExecutionOwnerKey).WillReturnRows(sqlmock.NewRows([]string{"locked"}).AddRow(true))
+		WithArgs(backupfence.OwnerKey).WillReturnRows(sqlmock.NewRows([]string{"locked"}).AddRow(true))
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT value FROM fugue_meta WHERE key = $1`)).
-		WithArgs(backupExecutionOwnerKey).WillReturnRows(sqlmock.NewRows([]string{"value"}))
+		WithArgs(backupfence.OwnerKey).WillReturnRows(sqlmock.NewRows([]string{"value"}))
 }
 
 func expectBackupRecoveryAttemptLock(mock sqlmock.Sqlmock, runID string) {
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`)).
-		WithArgs(backupAttemptLockPrefix + runID).WillReturnRows(sqlmock.NewRows([]string{"locked"}).AddRow(true))
+		WithArgs(backupfence.AttemptKey(runID)).WillReturnRows(sqlmock.NewRows([]string{"locked"}).AddRow(true))
 }
 
 func backupScheduleTestPolicy(id string) model.BackupPolicy {

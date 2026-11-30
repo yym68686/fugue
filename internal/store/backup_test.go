@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/backupfence"
 )
 
 func TestDefaultBackupPolicyIsControlPlaneHourlyRetainThree(t *testing.T) {
@@ -597,7 +598,7 @@ func TestClaimBackupRunIsAtomicAndHonorsRetryDueTime(t *testing.T) {
 func TestBackupExecutionOwnerFencesAPIMutationsButAllowsIntent(t *testing.T) {
 	state, backend, policy := newBackupClaimTestStore(t)
 	ctx := t.Context()
-	if _, err := state.db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'worker')`, backupExecutionOwnerKey); err != nil {
+	if _, err := state.db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'worker')`, backupfence.OwnerKey); err != nil {
 		t.Fatal(err)
 	}
 	if owns, err := state.APIOwnsBackupExecution(ctx); err != nil || owns {
@@ -662,7 +663,7 @@ func TestBackupCleanupHoldsLegacyLockAndRejectsOldOwnerAfterTransfer(t *testing.
 			t.Fatalf("legacy cleanup %q did not run under its lock: executed=%v err=%v", lock, executed, err)
 		}
 	}
-	if _, err := state.db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'worker')`, backupExecutionOwnerKey); err != nil {
+	if _, err := state.db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'worker')`, backupfence.OwnerKey); err != nil {
 		t.Fatal(err)
 	}
 	for _, lock := range []string{BackupArtifactGCLock, BackupFailedRunObjectGCLock, BackupLonghornErrorGCLock} {
@@ -689,7 +690,7 @@ func TestBackupExecutionTransferRejectsWritesFromAnOldClaim(t *testing.T) {
 	}
 	// Simulate an obsolete process surviving activation with a still-valid
 	// per-run token. The role fence is authoritative even in this case.
-	if _, err := state.db.ExecContext(t.Context(), `INSERT INTO fugue_meta(key,value) VALUES($1,'worker')`, backupExecutionOwnerKey); err != nil {
+	if _, err := state.db.ExecContext(t.Context(), `INSERT INTO fugue_meta(key,value) VALUES($1,'worker')`, backupfence.OwnerKey); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := state.HeartbeatBackupRun(run.ID, claimed.LeaseOwner, now.Add(time.Second), 2*time.Minute); !errors.Is(err, ErrConflict) {
@@ -728,7 +729,7 @@ func TestBackupExecutionAttemptExcludesHandoffAndRecoveryThroughSideEffects(t *t
 	var claim model.BackupRun
 	executed, err := state.WithBackupExecutionAttempt(ctx, run.ID, func() {
 		var handoffAdmitted bool
-		if err := state.db.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`, backupExecutionOwnerKey).Scan(&handoffAdmitted); err != nil || handoffAdmitted {
+		if err := state.db.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`, backupfence.OwnerKey).Scan(&handoffAdmitted); err != nil || handoffAdmitted {
 			t.Fatalf("handoff during pre-claim coordination: admitted=%v err=%v", handoffAdmitted, err)
 		}
 		claimed, err := state.ClaimBackupRun(run.ID, "attempt-one", started, time.Minute)
@@ -749,7 +750,7 @@ func TestBackupExecutionAttemptExcludesHandoffAndRecoveryThroughSideEffects(t *t
 	if recovered, err := state.RecoverStaleBackupRun(claim, time.Now(), time.Minute); err != nil || recovered.Status != model.BackupRunStatusFailed {
 		t.Fatalf("expired claim must be recoverable after exit: %s %v", recovered.Status, err)
 	}
-	if _, err := state.db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'worker')`, backupExecutionOwnerKey); err != nil {
+	if _, err := state.db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'worker')`, backupfence.OwnerKey); err != nil {
 		t.Fatal(err)
 	}
 	if stopped, err := state.WithBackupExecutionAttempt(ctx, run.ID, func() { t.Fatal("retired API reached coordination") }); err != nil || stopped {

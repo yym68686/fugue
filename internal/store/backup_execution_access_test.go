@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/backupfence"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -150,7 +151,7 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 	if _, err := read(token); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("API ownership exposed a worker credential: %v", err)
 	}
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'worker')`, backupExecutionOwnerKey); err != nil {
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'worker')`, backupfence.OwnerKey); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.db.ExecContext(ctx, `UPDATE fugue_backup_runs SET status='pending', lease_owner='', locked_until=NULL WHERE id=$1`, run.ID); err != nil {
