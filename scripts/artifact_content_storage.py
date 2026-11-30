@@ -38,8 +38,18 @@ def compatible_revision(revision):
         raise ValueError('artifact reader source revision is missing')
     # Require the complete reviewed reader implementation, not just a schema
     # marker or the writer toggle. Fail closed if the source is unavailable.
+    entry_path = 'internal/store/platform_content_read_pg.go'
+    entry = command(['git', 'show', revision+':'+entry_path])
+    conditional_reader_path = entry_path
+    conditional_reader = entry
+    if ('"fugue/internal/store/internal/artifactcontent"' in entry and
+            'platformArtifactBodies.ReadArtifact(ctx, s.db,' in entry):
+        conditional_reader_path = 'internal/store/internal/artifactcontent/read.go'
+        conditional_reader = command(['git', 'show', revision+':'+conditional_reader_path])
+    if any(marker not in conditional_reader for marker in ('fugue_platform_artifact_body', 'resolved_content')):
+        raise ValueError('artifact current/rollback reader lacks reference support: '+conditional_reader_path)
+
     requirements = {
-        'internal/store/platform_content_read_pg.go': ('fugue_platform_artifact_body', 'resolved_content'),
         'internal/store/platform_state_pg.go': ('fugue_platform_artifact_body', 'content_ref_hash'),
         'internal/store/platform_input_hot_batch.go': ('fugue_platform_artifact_body', 'hot_body.body'),
         'internal/store/platform_input_source_verification.go': ('fugue_platform_artifact_body',),
@@ -51,7 +61,7 @@ def compatible_revision(revision):
     for path, markers in requirements.items():
         body = command(['git', 'show', revision+':'+path])
         if any(marker not in body for marker in markers):
-            raise ValueError('artifact current/rollback reader lacks reference support')
+            raise ValueError('artifact current/rollback reader lacks reference support: '+path)
     # Existing signed runtime inputs remain necessary when writers are off.
     from scripts.configure_runtime_input import compatible_revision as runtime_compatible
     runtime_compatible(revision)

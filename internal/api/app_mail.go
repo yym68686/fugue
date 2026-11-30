@@ -3,13 +3,11 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
-	"time"
 
 	"fugue/internal/appmail"
 	"fugue/internal/httpx"
@@ -22,22 +20,7 @@ func (s *Server) mailProvider(ctx context.Context, method, path string, input an
 	return appmail.NewProvider(s.store).Request(ctx, method, path, input)
 }
 
-func (s *Server) syncAppMail(ctx context.Context, binding model.AppMailBinding) (json.RawMessage, error) {
-	var observation json.RawMessage
-	var syncErr error
-	executed, err := s.store.WithLegacyAppMailReconciliation(ctx, false, func() error {
-		observation, syncErr = appmail.NewProvider(s.store).Sync(ctx, binding)
-		return syncErr
-	})
-	if syncErr != nil {
-		return nil, syncErr
-	}
-	if err != nil {
-		return nil, errors.New("mail reconciliation unavailable")
-	}
-	if executed {
-		return observation, nil
-	}
+func (s *Server) waitForAppMailReconciliation(ctx context.Context, binding model.AppMailBinding) (json.RawMessage, error) {
 	return appmail.AwaitReconciliation(ctx, binding, s.store.GetAppMailReconciliation, func(ctx context.Context) (json.RawMessage, error) {
 		return s.mailProvider(ctx, http.MethodGet, url.PathEscape(binding.AppID), nil)
 	})
@@ -192,7 +175,7 @@ func (s *Server) handlePutAppMail(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreError(w, err)
 		return
 	}
-	provider, syncErr := s.syncAppMail(r.Context(), binding)
+	provider, syncErr := s.waitForAppMailReconciliation(r.Context(), binding)
 	result := map[string]any{"binding": binding, "reconciled": syncErr == nil}
 	s.addMailServiceURL(result)
 	if syncErr != nil {
@@ -251,7 +234,7 @@ func (s *Server) handleCreateAppMailCredential(w http.ResponseWriter, r *http.Re
 		httpx.WriteError(w, 409, "mail binding changed or inactive")
 		return
 	}
-	if _, err = s.syncAppMail(r.Context(), binding); err != nil {
+	if _, err = s.waitForAppMailReconciliation(r.Context(), binding); err != nil {
 		httpx.WriteError(w, 502, err.Error())
 		return
 	}
@@ -291,7 +274,7 @@ func (s *Server) handleSetAppMailboxLogin(w http.ResponseWriter, r *http.Request
 		httpx.WriteError(w, 409, "mail binding changed or inactive")
 		return
 	}
-	if _, err = s.syncAppMail(r.Context(), binding); err != nil {
+	if _, err = s.waitForAppMailReconciliation(r.Context(), binding); err != nil {
 		httpx.WriteError(w, 502, err.Error())
 		return
 	}
@@ -336,34 +319,4 @@ func (s *Server) handleRevokeAppMailCredential(w http.ResponseWriter, r *http.Re
 	}
 	s.appendAudit(mustPrincipal(r), "app.mail.credential.revoke", "app", app.ID, app.TenantID, nil)
 	httpx.WriteJSON(w, 200, raw)
-}
-
-// One bounded pass per page. Invalid/deleted/transferred app ownership revokes
-// rather than silently granting the new owner the previous mailbox contents.
-func (s *Server) RunAppMailReconciler(ctx context.Context) {
-	reconciler := appmail.Reconciler{
-		Store: s.store, Provider: appmail.NewProvider(s.store), BaseDomain: s.appBaseDomain, Log: s.log,
-	}
-	ticker := time.NewTicker(30 * time.Second)
-	defer ticker.Stop()
-	after := ""
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			func() {
-				pass, cancel := context.WithTimeout(ctx, 25*time.Second)
-				defer cancel()
-				_, passErr := s.store.WithLegacyAppMailReconciliation(pass, true, func() error {
-					var err error
-					after, err = reconciler.Pass(pass, after)
-					return err
-				})
-				if passErr != nil {
-					s.log.Printf("mail reconciliation pass failed: %v", passErr)
-				}
-			}()
-		}
-	}
 }

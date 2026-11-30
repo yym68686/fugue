@@ -149,6 +149,7 @@ production-file	deploy/environments/production/tls-issuance/config.json	migrate	
 production-file	deploy/environments/production/tls-issuance/policy.json	migrate	native policy, observation or maintenance
 production-file	deploy/environments/production/worker-standby-observation/public-b-secondary.json	migrate	Guardian Front/Worker coordination
 production-file	deploy/environments/production/workload-memory/policy.json	migrate	native policy, observation or maintenance
+release-file	deploy/releases/api/app-mail-rollout-observation.json	migrate	bind the verified Controller version to the API mail handoff decision in the native journal
 release-file	deploy/releases/api/deployment.json	migrate	native release catalog or runtime topology, resolved by stable identity
 release-file	deploy/releases/api/intent.json	migrate	import live authority and predecessor; archive the Git intent history
 release-file	deploy/releases/backup-inventory-worker/database.json	migrate	Fugue-owned PostgreSQL capability and scoped credential enrollment
@@ -326,7 +327,9 @@ script	scripts/rehearse_app_mail_handoff.py	migrate	retain the scheduler handoff
 script	scripts/rehearse_hosted_dns_writer_handoff.py	migrate	move executable rehearsal into native shadow tests
 script	scripts/rehearse_observation_writer_fence.sh	migrate	move executable rehearsal into native shadow tests
 script	scripts/rehearse_storage_lifecycle_audit.py	migrate	move executable rehearsal into native shadow tests
+script	scripts/select_app_mail_receipt.py	retire	replace GitHub run and artifact lookup with exact native journal receipt lookup
 script	scripts/storage_audit_activation_transaction.py	migrate	port activation transaction and idempotency into Guardian
+script	scripts/verify_app_mail_api_rollout.py	migrate	verify Controller ownership and preserve the API mail handoff and rollback evidence in Guardian
 script	scripts/verify_app_mail_provider_runtime.py	migrate	move provider runtime readback into the native handoff observer
 script	scripts/verify_app_mail_standby.py	migrate	move standby readback into the native handoff observer
 script	scripts/verify_database_import_standby.py	migrate	move worker standby readback into the native release observer
