@@ -20,6 +20,29 @@ var sourceWorkflows = map[string]bool{
 	".github/workflows/release-cli.yml":          true,
 }
 
+// The retired tree keeps these CLI installers, build tools and local test
+// fixtures under scripts. The prepush receipt producer and the Python
+// verifier packaged by the legacy Guardian remain production inputs.
+var retainedSourceScripts = map[string]bool{
+	"scripts/install_fugue_cli.ps1":                true,
+	"scripts/install_fugue_cli.sh":                 true,
+	"scripts/package_fugue_cli.sh":                 true,
+	"scripts/package_fugue_entry_failover.sh":      true,
+	"scripts/package_fugue_static_edge_manager.sh": true,
+	"scripts/package_static_edge_observability.sh": true,
+	"scripts/prepare_static_caddy.py":              true,
+	"scripts/test_package_fugue_cli_parallel.py":   true,
+	"scripts/test_prepare_static_caddy.py":         true,
+	"scripts/test_static_edge_isolation.sh":        true,
+	"scripts/test_static_edge_observability.sh":    true,
+	"scripts/test_static_generation_installer.py":  true,
+	"scripts/tui-qa/README.md":                     true,
+	"scripts/tui-qa/package-lock.json":             true,
+	"scripts/tui-qa/package.json":                  true,
+	"scripts/tui-qa/screens.cjs":                   true,
+	"scripts/tui-qa/smoke.cjs":                     true,
+}
+
 var sourceStep = regexp.MustCompile(`^(actions/(checkout|setup-go|upload-artifact)|azure/setup-helm)@[a-f0-9]{40}$`)
 var workflowExpression = regexp.MustCompile(`\$\{\{(?s:.*?)\}\}`)
 var privateContext = regexp.MustCompile(`(?i)\b(secrets|vars)\b`)
@@ -33,6 +56,12 @@ func checkSourceCI(root string, files []string, retired bool, out io.Writer) err
 		if !sourceWorkflows[name] {
 			if retired && retiredSourcePath(name) {
 				findings = append(findings, fmt.Errorf("legacy source path still tracked: %s", name))
+			}
+			if retired && retainedSourceScripts[name] {
+				info, err := os.Lstat(filepath.Join(root, name))
+				if err != nil || !info.Mode().IsRegular() {
+					findings = append(findings, fmt.Errorf("retained source tool must be a regular file: %s", name))
+				}
 			}
 			continue
 		}
@@ -52,6 +81,9 @@ func checkSourceCI(root string, files []string, retired bool, out io.Writer) err
 }
 
 func retiredSourcePath(name string) bool {
+	if name == "scripts" || strings.HasPrefix(name, "scripts/") {
+		return !retainedSourceScripts[name]
+	}
 	for _, dir := range []string{".github/workflows", ".github/actions", "deploy/environments/production", "deploy/releases"} {
 		if name == dir || strings.HasPrefix(name, dir+"/") {
 			return true

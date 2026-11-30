@@ -68,7 +68,15 @@ func TestRetiredSourceGateRejectsLegacyPathsAndAllowsSourceOnly(t *testing.T) {
 	if err := os.WriteFile(path, []byte(sourceWorkflowFixture), 0600); err != nil {
 		t.Fatal(err)
 	}
-	files := []string{name, "scripts/source_check.sh"}
+	const sourceTool = "scripts/package_fugue_cli.sh"
+	toolPath := filepath.Join(root, sourceTool)
+	if err := os.MkdirAll(filepath.Dir(toolPath), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(toolPath, []byte("#!/bin/sh\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	files := []string{name, sourceTool}
 	for _, retired := range []bool{false, true} {
 		if err := checkSourceCI(root, files, retired, io.Discard); err != nil {
 			t.Fatal(err)
@@ -77,11 +85,22 @@ func TestRetiredSourceGateRejectsLegacyPathsAndAllowsSourceOnly(t *testing.T) {
 	for _, old := range []string{
 		".github/workflows/ci.yml", ".github/workflows/deploy-renamed.yml", ".github/actions",
 		".github/actions/deploy/action.yml", "deploy/environments/production/policy.json", "deploy/releases/dns-a/intent.json",
+		"scripts/prepush.py", "scripts/verify_registry_image.py", "scripts/reconcile_dns.py",
+		"scripts/test_reconcile_dns.py", "scripts/runtime-policy.json", "scripts/tools/maintenance",
 	} {
 		got := checkSourceCI(root, append(append([]string{}, files...), old), true, io.Discard)
 		if got == nil || !strings.Contains(got.Error(), old) {
 			t.Fatalf("expected %s in retirement findings, got %v", old, got)
 		}
+	}
+	if err := os.Rename(toolPath, toolPath+".fixture"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(toolPath+".fixture", toolPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkSourceCI(root, files, true, io.Discard); err == nil || !strings.Contains(err.Error(), sourceTool) {
+		t.Fatalf("expected retained script symlink to fail, got %v", err)
 	}
 	if err := checkSourceCI(root, nil, true, io.Discard); err != nil {
 		t.Fatalf("removing GitHub workflows entirely is valid: %v", err)

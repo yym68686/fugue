@@ -129,6 +129,9 @@ func run() error {
 	if role != "guardian" && role != "canary-prober" {
 		return errors.New("FUGUE_RELEASE_GUARDIAN_ROLE must be guardian or canary-prober")
 	}
+	if nativeGuardianImage && role == "canary-prober" {
+		return errors.New("native Guardian image cannot run the legacy canary prober")
+	}
 	targets, err := parseTargets(os.Getenv("FUGUE_RELEASE_GUARDIAN_TARGETS"))
 	if err != nil {
 		return err
@@ -269,6 +272,9 @@ func nativeGuardianConfigured(mode releaseguardian.Mode, targets int) (bool, err
 		return false, errors.New("native runtime binding is per-execution and must not be set on Guardian startup")
 	}
 	if host == "" {
+		if nativeGuardianImage {
+			return false, errors.New("native Guardian image requires an independent registry")
+		}
 		if os.Getenv(releaseguardian.NativeRuntimeAuthFileEnv) != "" || os.Getenv(releaseguardian.NativeJournalFileEnv) != "" {
 			return false, errors.New("native registry credential or journal configuration requires dedicated native Guardian")
 		}

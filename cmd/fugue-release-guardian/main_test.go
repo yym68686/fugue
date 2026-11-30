@@ -23,7 +23,7 @@ func TestDedicatedNativeGuardianDeclinesLegacyAuthorityRuntime(t *testing.T) {
 	} {
 		t.Setenv(name, "")
 	}
-	if enabled, err := nativeGuardianConfigured(releaseguardian.ModeWrite, 2); enabled || err != nil {
+	if enabled, err := nativeGuardianConfigured(releaseguardian.ModeWrite, 2); enabled || (err != nil) != nativeGuardianImage {
 		t.Fatalf("legacy configuration: enabled=%v err=%v", enabled, err)
 	}
 	t.Setenv(releaseguardian.NativeJournalFileEnv, "/native/journal.json")
@@ -43,6 +43,19 @@ func TestDedicatedNativeGuardianDeclinesLegacyAuthorityRuntime(t *testing.T) {
 	t.Setenv("FUGUE_RELEASE_GUARDIAN_CANDIDATE_IMPORTS", "fixture")
 	if _, err := nativeGuardianConfigured(releaseguardian.ModeWrite, 1); err == nil {
 		t.Fatal("dedicated native writer enabled a legacy candidate importer")
+	}
+}
+
+func TestNativeGuardianImageRejectsLegacyCanary(t *testing.T) {
+	if !nativeGuardianImage {
+		t.Skip("requires the native Guardian build tag")
+	}
+	args := os.Args
+	t.Cleanup(func() { os.Args = args })
+	os.Args = []string{"fugue-release-guardian"}
+	t.Setenv("FUGUE_RELEASE_GUARDIAN_ROLE", "canary-prober")
+	if err := run(); err == nil || !strings.Contains(err.Error(), "legacy canary prober") {
+		t.Fatalf("legacy canary returned %v", err)
 	}
 }
 

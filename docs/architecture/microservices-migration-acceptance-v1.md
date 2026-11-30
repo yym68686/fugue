@@ -80,11 +80,19 @@ cannot certify a cutover.
 reviewed workflows retained for tests and candidate builds during migration.
 After deleting the old control plane, use `check-retired-source .` in its
 place in CI. It also rejects any remaining workflow outside that set,
-local Actions, production declarations, and Git release inputs. Run it
-from a clean checkout of the final commit and separately reconcile the
-tracked script dispositions with actual removals. Source checks do not
-inspect installed GitHub runner access, live GitHub settings or provider
-permissions; use the production cutover evidence for those boundaries.
+local Actions, production declarations, Git release inputs, and tracked
+files under `scripts/` outside the reviewed CLI, build and test paths.
+Retained scripts must be regular files. Run it from a clean checkout of the
+final commit and confirm that the retained tests exercise the native
+replacement. Verify installed GitHub runner access, live GitHub settings and
+provider permissions separately with the production cutover evidence.
+
+The candidate workflow builds the API and release Guardian with their native
+image targets. The native Guardian image uses the Go registry verifier, omits
+Python and its legacy verifier, and refuses the legacy canary and reconciliation
+modes. Its release reconciler requires the independent registry, the trusted
+journal and one enrolled write target. The default Guardian image target stays
+compatible with the incumbent reconciler until its write authority is retired.
 
 CLI version tags produce downloadable CI candidate archives with checksum
 files and repository read access. A maintainer can inspect the run for the
