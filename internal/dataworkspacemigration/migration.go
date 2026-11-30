@@ -19,8 +19,8 @@ const copyConcurrency = 16
 type Repository interface {
 	GetDataBackendForUse(id, tenant string, platformAdmin bool) (model.DataBackend, error)
 	ListDataSnapshots(workspaceID string, includeDeleted bool) ([]model.DataSnapshot, error)
-	CreateDataTransfer(model.DataTransfer) (model.DataTransfer, error)
-	UpdateDataTransfer(model.DataTransfer) (model.DataTransfer, error)
+	StartDataBackendMigration(model.DataTransfer) (model.DataTransfer, error)
+	UpdateDataBackendMigrationProgress(model.DataTransfer) (model.DataTransfer, error)
 	CompleteDataBackendMigration(workspace model.DataWorkspace, transfer model.DataTransfer, cutover bool, snapshotIDs []string) (model.DataTransfer, error)
 	RollbackDataBackendMigration(workspace model.DataWorkspace, transferID string) (model.DataWorkspace, model.DataTransfer, error)
 }
@@ -40,11 +40,11 @@ func (s Service) Migrate(ctx context.Context, workspace model.DataWorkspace, tar
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	source, err := s.Repository.GetDataBackendForUse(workspace.StorageBackendID, workspace.TenantID, true)
+	source, err := s.Repository.GetDataBackendForUse(workspace.StorageBackendID, workspace.TenantID, false)
 	if err != nil {
 		return model.DataTransfer{}, err
 	}
-	target, err := s.Repository.GetDataBackendForUse(targetID, workspace.TenantID, true)
+	target, err := s.Repository.GetDataBackendForUse(targetID, workspace.TenantID, false)
 	if err != nil {
 		return model.DataTransfer{}, err
 	}
@@ -63,8 +63,11 @@ func (s Service) Migrate(ctx context.Context, workspace model.DataWorkspace, tar
 	if err != nil {
 		return model.DataTransfer{}, err
 	}
-	manifest := uniqueFiles(snapshots)
-	transfer, err := s.Repository.CreateDataTransfer(model.DataTransfer{
+	manifest, err := uniqueFiles(snapshots)
+	if err != nil {
+		return model.DataTransfer{}, err
+	}
+	transfer, err := s.Repository.StartDataBackendMigration(model.DataTransfer{
 		WorkspaceID: workspace.ID, Direction: model.DataTransferDirectionMigrate,
 		Status: model.DataTransferStatusRunning, Source: source.ID, Target: target.ID,
 		Manifest: manifest, BytesTotal: manifest.TotalBytes, FilesTotal: manifest.FileCount,
@@ -101,19 +104,34 @@ func (s Service) Rollback(workspace model.DataWorkspace, transferID string) (mod
 	return s.Repository.RollbackDataBackendMigration(workspace, strings.TrimSpace(transferID))
 }
 
-func uniqueFiles(snapshots []model.DataSnapshot) model.DataManifest {
+func uniqueFiles(snapshots []model.DataSnapshot) (model.DataManifest, error) {
 	var manifest model.DataManifest
-	seen := map[string]bool{}
+	type object struct {
+		digest string
+		size   int64
+	}
+	seen := map[string]object{}
 	for _, snapshot := range snapshots {
 		for _, entry := range snapshot.Manifest.Entries {
-			if entry.Kind != model.DataManifestEntryKindFile || strings.TrimSpace(entry.SHA256) == "" || seen[entry.SHA256] {
+			if entry.Kind != model.DataManifestEntryKindFile || strings.TrimSpace(entry.SHA256) == "" {
 				continue
 			}
-			seen[entry.SHA256] = true
+			key := strings.TrimSpace(entry.ObjectKey)
+			if key == "" {
+				key = model.DataObjectKey(entry.SHA256)
+			}
+			identity := object{digest: strings.ToLower(strings.TrimSpace(entry.SHA256)), size: entry.Size}
+			if previous, exists := seen[key]; exists {
+				if previous != identity {
+					return model.DataManifest{}, fmt.Errorf("%w: conflicting workspace snapshot content for object %q", storecontract.ErrConflict, key)
+				}
+				continue
+			}
+			seen[key] = identity
 			manifest.Entries = append(manifest.Entries, entry)
 		}
 	}
-	return model.NormalizeDataManifest(manifest)
+	return model.NormalizeDataManifest(manifest), nil
 }
 
 func (s Service) copyFiles(ctx context.Context, transfer *model.DataTransfer, files []model.DataManifestEntry, source, target Objects) error {
@@ -133,7 +151,7 @@ func (s Service) copyFiles(ctx context.Context, transfer *model.DataTransfer, fi
 				next := *transfer
 				next.BytesDone += entry.Size
 				next.FilesDone++
-				updated, err := s.Repository.UpdateDataTransfer(next)
+				updated, err := s.Repository.UpdateDataBackendMigrationProgress(next)
 				if err == nil {
 					*transfer = updated
 				}
@@ -200,7 +218,7 @@ func (s Service) fail(transfer model.DataTransfer, cause error) (model.DataTrans
 	transfer.ErrorCode = "backend_migration_failed"
 	transfer.ErrorMessage = cause.Error()
 	transfer.FinishedAt = &finished
-	updated, err := s.Repository.UpdateDataTransfer(transfer)
+	updated, err := s.Repository.UpdateDataBackendMigrationProgress(transfer)
 	if err != nil {
 		return model.DataTransfer{}, err
 	}

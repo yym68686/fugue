@@ -230,6 +230,9 @@ func (s *Store) CancelDataTransfer(id string) (model.DataTransfer, error) {
 	}
 	transfer.Status = model.DataTransferStatusCanceled
 	transfer.FinishedAt = &now
+	if transfer.Direction == model.DataTransferDirectionMigrate {
+		return s.cancelDataBackendMigration(transfer)
+	}
 	return s.UpdateDataTransfer(transfer)
 }
 

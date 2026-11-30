@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,7 +28,13 @@ func TestDataWorkspaceMigrationCommitsCutoverAndRollbackAtomically(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	transfer, err := s.CreateDataTransfer(model.DataTransfer{WorkspaceID: workspace.ID, Direction: model.DataTransferDirectionMigrate,
+	if _, err := s.StartDataBackendMigration(model.DataTransfer{
+		WorkspaceID: workspace.ID, Direction: model.DataTransferDirectionMigrate, Status: model.DataTransferStatusRunning,
+		Source: target.ID, Target: source.ID,
+	}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("migration accepted a stale source: %v", err)
+	}
+	transfer, err := s.StartDataBackendMigration(model.DataTransfer{WorkspaceID: workspace.ID, Direction: model.DataTransferDirectionMigrate,
 		Status: model.DataTransferStatusRunning, Source: source.ID, Target: target.ID})
 	if err != nil {
 		t.Fatal(err)
@@ -38,8 +45,31 @@ func TestDataWorkspaceMigrationCommitsCutoverAndRollbackAtomically(t *testing.T)
 	}
 	now := time.Now().UTC()
 	transfer.Status, transfer.FinishedAt = model.DataTransferStatusCompleted, &now
+	forged := transfer
+	forged.Direction = model.DataTransferDirectionUpload
+	if _, err := s.UpdateDataTransfer(forged); !errors.Is(err, ErrConflict) {
+		t.Fatalf("generic transfer writer could complete a migration: %v", err)
+	}
 	if _, err := s.CompleteDataBackendMigration(workspace, transfer, true, nil); !errors.Is(err, ErrConflict) {
 		t.Fatalf("cutover accepted a snapshot outside the copy: %v", err)
+	}
+	uncovered, err := s.CreateDataSnapshot(model.DataSnapshot{
+		WorkspaceID: workspace.ID, Version: "uncopied-content",
+		Manifest: model.DataManifest{Entries: []model.DataManifestEntry{{
+			AssetName: "fixture", RelativePath: "uncopied", Kind: model.DataManifestEntryKindFile,
+			SHA256: strings.Repeat("b", 64), Size: 5,
+		}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CompleteDataBackendMigration(workspace, transfer, true, []string{snapshot.ID, uncovered.ID}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("cutover accepted a named snapshot with uncopied contents: %v", err)
+	}
+	// Clear the fixture row. The public delete command defers snapshot deletion
+	// while a migration is active.
+	if _, err := s.db.Exec(`UPDATE fugue_data_snapshots SET deleted_at=$2 WHERE id=$1`, uncovered.ID, now); err != nil {
+		t.Fatal(err)
 	}
 	assertState := func(backend, status string, transfers int) model.DataWorkspace {
 		t.Helper()
@@ -72,6 +102,23 @@ func TestDataWorkspaceMigrationCommitsCutoverAndRollbackAtomically(t *testing.T)
 		t.Fatal(err)
 	}
 	cutover := assertState(target.ID, model.DataTransferStatusCompleted, 1)
+	targetOnly, err := s.CreateDataSnapshot(model.DataSnapshot{
+		WorkspaceID: workspace.ID, Version: "added-after-cutover", CreatedAt: now.Add(-time.Hour),
+		Manifest: model.DataManifest{Entries: []model.DataManifestEntry{{
+			AssetName: "fixture", RelativePath: "only-on-target", Kind: model.DataManifestEntryKindFile,
+			SHA256: strings.Repeat("a", 64), Size: 5,
+		}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.RollbackDataBackendMigration(cutover, transfer.ID); !errors.Is(err, ErrConflict) {
+		t.Fatalf("rollback lost a live target-only object: %v", err)
+	}
+	assertState(target.ID, model.DataTransferStatusCompleted, 1)
+	if _, err := s.DeleteDataSnapshot(workspace.ID, targetOnly.ID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.db.Exec(`ALTER TABLE fugue_data_transfers ADD CONSTRAINT test_block_rollback CHECK (message NOT LIKE 'rollback of %')`); err != nil {
 		t.Fatal(err)
 	}

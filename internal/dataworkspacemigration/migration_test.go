@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	storecontract "fugue/internal/store/contract"
 )
 
 type migrationRepository struct {
@@ -25,19 +26,20 @@ func (r *migrationRepository) ListDataSnapshots(string, bool) ([]model.DataSnaps
 	return []model.DataSnapshot{{ID: "one", Manifest: manifest}, {ID: "two", Manifest: manifest}}, nil
 }
 
-func (r *migrationRepository) CreateDataTransfer(transfer model.DataTransfer) (model.DataTransfer, error) {
+func (r *migrationRepository) StartDataBackendMigration(transfer model.DataTransfer) (model.DataTransfer, error) {
 	transfer.ID = "transfer"
-	return r.UpdateDataTransfer(transfer)
+	return r.UpdateDataBackendMigrationProgress(transfer)
 }
 
-func (r *migrationRepository) UpdateDataTransfer(transfer model.DataTransfer) (model.DataTransfer, error) {
+func (r *migrationRepository) UpdateDataBackendMigrationProgress(transfer model.DataTransfer) (model.DataTransfer, error) {
 	r.transfer = transfer
 	return transfer, nil
 }
 
 func (r *migrationRepository) CompleteDataBackendMigration(_ model.DataWorkspace, transfer model.DataTransfer, cutover bool, ids []string) (model.DataTransfer, error) {
 	r.cutover, r.ids = cutover, ids
-	return r.UpdateDataTransfer(transfer)
+	r.transfer = transfer
+	return transfer, nil
 }
 
 func (*migrationRepository) RollbackDataBackendMigration(model.DataWorkspace, string) (model.DataWorkspace, model.DataTransfer, error) {
@@ -88,5 +90,22 @@ func TestMigrationCopiesSharedBlobOnceAndCommitsSnapshotCoverage(t *testing.T) {
 	_, err = s.Migrate(ctx, workspace, "target", false, true)
 	if !errors.Is(err, context.Canceled) || r.transfer.Status != model.DataTransferStatusFailed || r.cutover {
 		t.Fatalf("canceled copy did not fail closed: %+v %v", r.transfer, err)
+	}
+}
+
+func TestMigrationKeepsDistinctHistoricalKeysAndRejectsConflictingObjects(t *testing.T) {
+	first := model.DataManifestEntry{Kind: model.DataManifestEntryKindFile, SHA256: "abcd", Size: 5}
+	alias := first
+	alias.ObjectKey = "historical/alias"
+	snapshots := []model.DataSnapshot{{Manifest: model.DataManifest{Entries: []model.DataManifestEntry{first, alias, first}}}}
+	manifest, err := uniqueFiles(snapshots)
+	if err != nil || manifest.FileCount != 2 || manifest.TotalBytes != 10 {
+		t.Fatalf("historical keys were merged: %+v, %v", manifest, err)
+	}
+	conflicting := alias
+	conflicting.SHA256 = "dcba"
+	snapshots[0].Manifest.Entries = append(snapshots[0].Manifest.Entries, conflicting)
+	if _, err := uniqueFiles(snapshots); !errors.Is(err, storecontract.ErrConflict) {
+		t.Fatalf("migration accepted two contents for the same target key: %v", err)
 	}
 }

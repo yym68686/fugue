@@ -59,8 +59,7 @@ func (s *Server) retireIdleDataTransfers(ctx context.Context, execute bool) (map
 					}
 				}
 			}
-			t.PlanBlobs = []model.DataTransferPlanBlob{}
-			if _, err = s.store.UpdateDataTransfer(t); err != nil {
+			if err = s.store.ClearIdleDataTransferPlan(t.ID, t.UpdatedAt); err != nil {
 				return result, err
 			}
 		}

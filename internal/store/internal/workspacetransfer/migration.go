@@ -49,6 +49,9 @@ AND NOT (id=ANY(COALESCE($2::text[], ARRAY[]::text[])))
 		if uncovered {
 			return model.DataTransfer{}, storecontract.ErrConflict
 		}
+		if err := requireCopiedObjectCoverage(ctx, tx, workspace.ID, current.ID); err != nil {
+			return model.DataTransfer{}, err
+		}
 		if _, err := swapDataWorkspaceBackend(ctx, tx, workspace, current.Target); err != nil {
 			return model.DataTransfer{}, err
 		}
@@ -57,7 +60,7 @@ AND NOT (id=ANY(COALESCE($2::text[], ARRAY[]::text[])))
 	current.StartedAt = transfer.StartedAt
 	current.FinishedAt = transfer.FinishedAt
 	current.Message = transfer.Message
-	updated, err := Update(ctx, tx, current)
+	updated, err := UpdateMigration(ctx, tx, current)
 	if err != nil {
 		return model.DataTransfer{}, err
 	}
@@ -96,6 +99,9 @@ func Rollback(db *sql.DB, workspace model.DataWorkspace, transferID string) (Rol
 	if migration.Target != workspace.StorageBackendID {
 		return RollbackResult{}, storecontract.ErrConflict
 	}
+	if err := requireCopiedObjectCoverage(ctx, tx, workspace.ID, migration.ID); err != nil {
+		return RollbackResult{}, err
+	}
 	updated, err := swapDataWorkspaceBackend(ctx, tx, workspace, migration.Source)
 	if err != nil {
 		return RollbackResult{}, err
@@ -114,6 +120,33 @@ func Rollback(db *sql.DB, workspace model.DataWorkspace, transferID string) (Rol
 		return RollbackResult{}, mapDBErr(err)
 	}
 	return RollbackResult{Workspace: updated, Transfer: rollback}, nil
+}
+
+// A snapshot created after cutover may reference an object that was never
+// copied from the source. Reusing previously copied objects is safe. Compare
+// object identities instead of timestamps, which may be supplied by clients.
+func requireCopiedObjectCoverage(ctx context.Context, tx *sql.Tx, workspaceID, migrationID string) error {
+	var missing bool
+	err := tx.QueryRowContext(ctx, `
+WITH live AS (
+    SELECT e FROM fugue_data_snapshots s CROSS JOIN LATERAL jsonb_array_elements(s.manifest_json->'entries') e
+    WHERE s.workspace_id=$1 AND s.deleted_at IS NULL
+), copied AS (
+    SELECT e FROM fugue_data_transfers t CROSS JOIN LATERAL jsonb_array_elements(t.manifest_json->'entries') e
+    WHERE t.id=$2
+)
+SELECT EXISTS (
+    SELECT e->>'sha256', e->>'object_key', e->>'size' FROM live WHERE e->>'kind'='file'
+    EXCEPT
+    SELECT e->>'sha256', e->>'object_key', e->>'size' FROM copied WHERE e->>'kind'='file'
+)`, workspaceID, migrationID).Scan(&missing)
+	if err != nil {
+		return mapDBErr(err)
+	}
+	if missing {
+		return storecontract.ErrConflict
+	}
+	return nil
 }
 
 func swapDataWorkspaceBackend(ctx context.Context, tx *sql.Tx, workspace model.DataWorkspace, targetID string) (model.DataWorkspace, error) {
