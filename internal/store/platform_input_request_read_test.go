@@ -35,14 +35,14 @@ func TestCompilerInputFullReadDefersDNSIndexPostgres(t *testing.T) {
 			if actual, err := platformconfig.RuntimeSnapshotDigest(got); err != nil || actual != digest {
 				t.Fatal("full read changed canonical bytes", err)
 			}
-			if reader.compilerDNSInputs.get(digest) != nil {
+			if reader.compilerDNSInputs.Get(digest) != nil {
 				t.Fatal("full read performed unrelated DNS index preparation")
 			}
 			selected, err := reader.GetPlatformCompilerInputDNSSelections(digest, func(CompilerDNSSelectionSummary) bool { return false })
 			if err != nil || len(selected.DNSSelections) != 0 || len(selected.Omitted) != len(snapshot.DNSSelections) {
 				t.Fatal("cold selective read differs", err)
 			}
-			if reader.compilerDNSInputs.get(digest) == nil {
+			if reader.compilerDNSInputs.Get(digest) == nil {
 				t.Fatal("selective reader did not prepare its verified index")
 			}
 			// A valid stored chunk hash is not a substitute for the full input

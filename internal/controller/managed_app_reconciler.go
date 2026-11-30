@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/controller/internal/releaseinventory"
 	"fugue/internal/model"
 	"fugue/internal/releaseretirement"
 	retirement "fugue/internal/releaseretirement/contract"
@@ -631,20 +632,21 @@ func (s *Service) scanDrainingAppReleaseRetirements(ctx context.Context, app mod
 	if len(releases) == 0 {
 		return nil
 	}
-	var inventory *releaseDrainInventory
+	var inventory *releaseinventory.Inventory
+	namespace := runtime.NamespaceForTenant(app.TenantID)
 	if s.Config.KubectlApply {
 		client, err := s.kubeClient()
 		if err != nil {
 			return err
 		}
-		inventory, err = readReleaseDrainInventory(retirementInitialDiscoveryContext(ctx, runtime.NamespaceForTenant(app.TenantID)), client, runtime.NamespaceForTenant(app.TenantID))
+		inventory, err = releaseinventory.Read(releaseinventory.WithInitialDiscovery(ctx, namespace), releaseInventoryReader{client}, namespace)
 		if err != nil {
 			return err
 		}
 	}
-	ctx = context.WithValue(ctx, releaseRetirementDiscoveryKey{}, inventory)
+	ctx = releaseinventory.WithDiscovered(ctx, inventory)
 	startedAt := time.Now()
-	stats, err := sweep.Run(ctx, intent, releases, inventory.hasScheduledReleasePod, s.rolloutObservationTime, func(attempt context.Context, release model.AppRelease) {
+	stats, err := sweep.Run(ctx, intent, releases, inventory.HasScheduledReleasePod, s.rolloutObservationTime, func(attempt context.Context, release model.AppRelease) {
 		s.retryOneAppReleaseRetirement(attempt, app, release, stable, policy)
 	})
 	if stats.Queued > 0 && s.Logger != nil {
@@ -2989,202 +2991,6 @@ func desiredManagedPostgresClustersByServiceID(objects []map[string]any) map[str
 		out[serviceID] = strings.TrimSpace(name)
 	}
 	return out
-}
-
-func (s *Service) stabilizeManagedPostgresStorageSpecs(ctx context.Context, client *kubeClient, defaultNamespace string, desiredObjects []map[string]any) (bool, error) {
-	stabilized := false
-	for _, obj := range desiredObjects {
-		if strings.TrimSpace(objectStringField(obj, "apiVersion")) != runtime.CloudNativePGAPIVersion ||
-			strings.TrimSpace(objectStringField(obj, "kind")) != runtime.CloudNativePGClusterKind {
-			continue
-		}
-		name, namespace := objectNameAndNamespace(defaultNamespace, obj)
-		if strings.TrimSpace(name) == "" {
-			continue
-		}
-		spec, _ := obj["spec"].(map[string]any)
-		storage, _ := spec["storage"].(map[string]any)
-		desiredSize, _ := storage["size"].(string)
-		desiredSize = strings.TrimSpace(desiredSize)
-		if spec == nil || storage == nil || desiredSize == "" {
-			continue
-		}
-		desiredQuantity, err := resource.ParseQuantity(desiredSize)
-		if err != nil {
-			continue
-		}
-		currentCluster, currentClusterFound, err := client.getCloudNativePGCluster(ctx, namespace, name)
-		if err != nil {
-			return false, fmt.Errorf("read managed postgres cluster %s/%s before storage stabilization: %w", namespace, name, err)
-		}
-
-		pvcNames, err := client.listPersistentVolumeClaimNamesByLabel(ctx, namespace, "cnpg.io/cluster="+strings.TrimSpace(name)+",cnpg.io/pvcRole=PG_DATA")
-		if err != nil {
-			return false, fmt.Errorf("list managed postgres PVCs for %s/%s: %w", namespace, name, err)
-		}
-		for _, pvcName := range pvcNames {
-			preserveSize, preserve, err := s.managedPostgresPVCStorageSizeToPreserve(ctx, client, namespace, pvcName, desiredQuantity)
-			if err != nil {
-				return false, fmt.Errorf("check managed postgres PVC resize for %s/%s: %w", namespace, pvcName, err)
-			}
-			if !preserve {
-				continue
-			}
-			if currentClusterFound && managedPostgresClusterStorageSpecExceedsSize(currentCluster, preserveSize) {
-				s.logManagedPostgresStorageMigrationRequired(namespace, name, pvcName, currentCluster.Spec.Storage.Size, preserveSize)
-				break
-			}
-			storage["size"] = preserveSize
-			stabilized = true
-			if s != nil && s.Logger != nil {
-				s.Logger.Printf(
-					"preserving managed postgres storage size for %s/%s at %s because existing PVC %s cannot be resized in-place to %s",
-					namespace,
-					name,
-					preserveSize,
-					pvcName,
-					desiredSize,
-				)
-			}
-			break
-		}
-	}
-	return stabilized, nil
-}
-
-func (s *Service) prepareManagedPostgresInPlaceStorageExpansionForDesiredObjects(
-	ctx context.Context,
-	client *kubeClient,
-	defaultNamespace string,
-	desiredObjects []map[string]any,
-) error {
-	for _, obj := range desiredObjects {
-		if strings.TrimSpace(objectStringField(obj, "apiVersion")) != runtime.CloudNativePGAPIVersion ||
-			strings.TrimSpace(objectStringField(obj, "kind")) != runtime.CloudNativePGClusterKind {
-			continue
-		}
-		name, namespace := objectNameAndNamespace(defaultNamespace, obj)
-		if strings.TrimSpace(name) == "" {
-			continue
-		}
-		spec, _ := obj["spec"].(map[string]any)
-		storage, _ := spec["storage"].(map[string]any)
-		if spec == nil || storage == nil {
-			continue
-		}
-		storageSize, _ := storage["size"].(string)
-		storageClassName, _ := storage["storageClass"].(string)
-		target := managedPostgresStorageTarget{
-			StorageClassName: strings.TrimSpace(storageClassName),
-			StorageSize:      strings.TrimSpace(storageSize),
-		}
-		if target.isZero() {
-			continue
-		}
-		if err := s.prepareManagedPostgresInPlaceStorageExpansion(ctx, client, namespace, name, target); err != nil {
-			return fmt.Errorf("prepare managed postgres in-place storage expansion for %s/%s: %w", namespace, name, err)
-		}
-	}
-	return nil
-}
-
-func (s *Service) logManagedPostgresStorageMigrationRequired(namespace, clusterName, pvcName, recordedSize, pvcSize string) {
-	if s == nil || s.Logger == nil {
-		return
-	}
-	namespace = strings.TrimSpace(namespace)
-	clusterName = strings.TrimSpace(clusterName)
-	pvcName = strings.TrimSpace(pvcName)
-	recordedSize = strings.TrimSpace(recordedSize)
-	pvcSize = strings.TrimSpace(pvcSize)
-	key := strings.Join([]string{namespace, clusterName, pvcName, recordedSize, pvcSize}, "\x00")
-	s.managedPostgresStorageNoticeMu.Lock()
-	if s.managedPostgresStorageNotices == nil {
-		s.managedPostgresStorageNotices = make(map[string]struct{})
-	}
-	if _, ok := s.managedPostgresStorageNotices[key]; ok {
-		s.managedPostgresStorageNoticeMu.Unlock()
-		return
-	}
-	s.managedPostgresStorageNotices[key] = struct{}{}
-	s.managedPostgresStorageNoticeMu.Unlock()
-
-	s.Logger.Printf(
-		"managed postgres storage expansion for %s/%s is already recorded at %s but existing PVC %s remains %s on non-expandable storage; explicit data migration is required",
-		namespace,
-		clusterName,
-		recordedSize,
-		pvcName,
-		pvcSize,
-	)
-}
-
-func managedPostgresClusterStorageSpecExceedsSize(cluster kubeCloudNativePGCluster, size string) bool {
-	currentSpecSize := strings.TrimSpace(cluster.Spec.Storage.Size)
-	size = strings.TrimSpace(size)
-	if currentSpecSize == "" || size == "" {
-		return false
-	}
-	currentQuantity, err := resource.ParseQuantity(currentSpecSize)
-	if err != nil {
-		return false
-	}
-	sizeQuantity, err := resource.ParseQuantity(size)
-	if err != nil {
-		return false
-	}
-	return currentQuantity.Cmp(sizeQuantity) > 0
-}
-
-func (s *Service) managedPostgresPVCStorageSizeToPreserve(
-	ctx context.Context,
-	client *kubeClient,
-	namespace string,
-	pvcName string,
-	desiredQuantity resource.Quantity,
-) (string, bool, error) {
-	pvc, found, err := client.getPersistentVolumeClaim(ctx, namespace, pvcName)
-	if err != nil || !found {
-		return "", false, err
-	}
-	currentSize := strings.TrimSpace(pvc.Status.Capacity["storage"])
-	if currentSize == "" {
-		currentSize = strings.TrimSpace(pvc.Spec.Resources.Requests["storage"])
-	}
-	if currentSize == "" {
-		return "", false, nil
-	}
-	currentQuantity, err := resource.ParseQuantity(currentSize)
-	if err != nil {
-		return "", false, nil
-	}
-	comparison := desiredQuantity.Cmp(currentQuantity)
-	if comparison == 0 {
-		return "", false, nil
-	}
-	if comparison < 0 {
-		return currentSize, true, nil
-	}
-	expandable, err := s.persistentVolumeClaimAllowsExpansion(ctx, client, pvc)
-	if err != nil {
-		return "", false, err
-	}
-	if expandable {
-		return "", false, nil
-	}
-	return currentSize, true, nil
-}
-
-func (s *Service) persistentVolumeClaimAllowsExpansion(ctx context.Context, client *kubeClient, pvc kubePersistentVolumeClaim) (bool, error) {
-	storageClassName := strings.TrimSpace(pvc.Spec.StorageClassName)
-	if storageClassName == "" {
-		return false, nil
-	}
-	storageClass, found, err := client.getStorageClass(ctx, storageClassName)
-	if err != nil || !found || storageClass.AllowVolumeExpansion == nil {
-		return false, err
-	}
-	return *storageClass.AllowVolumeExpansion, nil
 }
 
 func managedPostgresMissingClusterShouldBlock(app model.App, service model.BackingService, status runtime.ManagedBackingServiceStatus, now time.Time) bool {

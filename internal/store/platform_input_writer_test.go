@@ -14,6 +14,7 @@ import (
 
 	"fugue/internal/platformconfig"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/store/internal/compilerdnsindex"
 )
 
 func TestCompilerInputCodecPolicyIndependentAndFailsClosed(t *testing.T) {
@@ -95,7 +96,7 @@ func TestCompilerInputCodecProductionWriterPostgres(t *testing.T) {
 	}
 	for _, cold := range []bool{false, true} {
 		if cold {
-			s.compilerDNSInputs = compilerDNSInputCache{}
+			s.compilerDNSInputs = compilerdnsindex.Cache{}
 		}
 		got, err := s.GetPlatformCompilerInputDNSSelections(digest, func(f CompilerDNSSelectionSummary) bool { return f.Hostname == "service-2.example.test" })
 		if err != nil {

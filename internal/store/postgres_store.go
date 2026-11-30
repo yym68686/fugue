@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	placement "fugue/internal/manageddbplacement"
 	"fugue/internal/model"
 	"fugue/internal/operationcancel"
 	"fugue/internal/pgimage"
@@ -3290,6 +3291,14 @@ func (s *Store) pgCreateOperation(op model.Operation, policy operationCreatePoli
 	if app.TenantID != op.TenantID {
 		return model.Operation{}, operationCreateOutcome{}, ErrNotFound
 	}
+	var recoveryPlan placement.RecoveryPlan
+	if policy.AppDatabaseRecovery != nil {
+		var existing model.Operation
+		recoveryPlan, existing, err = s.pgPrepareAppDatabaseRecovery(ctx, tx, app, &op, *policy.AppDatabaseRecovery)
+		if err != nil || existing.ID != "" || policy.AppDatabaseRecovery.DryRun {
+			return existing, operationCreateOutcome{ReusedExistingOperation: existing.ID != "", AppDatabaseRecoveryPlan: recoveryPlan}, err
+		}
+	}
 	if held, err := pgRecoveryHeld(ctx, tx, app.ID); err != nil {
 		return model.Operation{}, operationCreateOutcome{}, err
 	} else if held {
@@ -3310,6 +3319,14 @@ func (s *Store) pgCreateOperation(op model.Operation, policy operationCreatePoli
 	}
 	if err := s.pgHydrateAppBackingServicesWithQueryer(ctx, tx, &app); err != nil {
 		return model.Operation{}, operationCreateOutcome{}, err
+	}
+	if policy.AppDatabaseLocalization != nil {
+		desired, target, err := placement.PrepareLocalization(app, OwnedManagedPostgresSpec(app), *policy.AppDatabaseLocalization)
+		if err != nil {
+			return model.Operation{}, operationCreateOutcome{}, err
+		}
+		op.DesiredSpec = &desired
+		op.TargetRuntimeID = target
 	}
 	if err := rebaseImportDeployConfiguration(&op, app, policy.ImportConfigBase); err != nil {
 		return model.Operation{}, operationCreateOutcome{}, err
@@ -3830,7 +3847,7 @@ WHERE app_id = $1
 		if op.Type == storagerecovery.OperationType {
 			op.DesiredSpec.Postgres.Instances = postgresSpec.Instances
 			op.DesiredSpec.Postgres.SynchronousReplicas = postgresSpec.SynchronousReplicas
-		} else if ManagedPostgresStorageGrowthInPlace(postgresSpec, op.DesiredSpec.Postgres, sourceRuntimeID, targetRuntimeID, op.DesiredSpec.Postgres.PrimaryNodeName) {
+		} else if placement.ManagedPostgresStorageGrowthInPlace(postgresSpec, op.DesiredSpec.Postgres, sourceRuntimeID, targetRuntimeID, op.DesiredSpec.Postgres.PrimaryNodeName) {
 			size := op.DesiredSpec.Postgres.StorageSize
 			op.DesiredSpec.Postgres = model.CloneAppPostgresSpec(postgresSpec)
 			op.DesiredSpec.Postgres.StorageSize = size
@@ -4069,7 +4086,7 @@ INSERT INTO fugue_operations (id, tenant_id, type, status, execution_mode, reque
 	if err := tx.Commit(); err != nil {
 		return model.Operation{}, operationCreateOutcome{}, fmt.Errorf("commit create operation transaction: %w", err)
 	}
-	return op, operationCreateOutcome{Decision: AutoscalingDeployDecisionQueued}, nil
+	return op, operationCreateOutcome{Decision: AutoscalingDeployDecisionQueued, AppDatabaseRecoveryPlan: recoveryPlan}, nil
 }
 
 func (s *Store) pgActiveOperationsForLifecycleTargetTx(ctx context.Context, tx *sql.Tx, appID, serviceID string) ([]model.Operation, error) {

@@ -456,7 +456,7 @@ func TestSeparatedInputSyntheticVolume(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT COALESCE(sum(octet_length(data)),0) FROM fugue_platform_input_shared_packs WHERE pack_id IN(SELECT pack_id FROM fugue_platform_input_component_refs WHERE content_hash IN(SELECT component_hash FROM fugue_platform_input_separated_refs WHERE content_hash=$1))`, digest).Scan(&packs); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("synthetic logical=%d component_count=%d referenced_pack_bytes=%d write=%s read=%s omitted=%s cache=%t", logical, components, packs, wrote, read, time.Since(started), s.compilerDNSInputs.get(digest) != nil)
+	t.Logf("synthetic logical=%d component_count=%d referenced_pack_bytes=%d write=%s read=%s omitted=%s cache=%t", logical, components, packs, wrote, read, time.Since(started), s.compilerDNSInputs.Get(digest) != nil)
 	if components != 2 {
 		t.Fatal("repeated evidence not shared", components)
 	}

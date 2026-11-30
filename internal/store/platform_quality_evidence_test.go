@@ -7,8 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"reflect"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -58,8 +56,13 @@ func TestPostgresPeriodicQualityEvidenceFencePreservesForegroundAdmission(t *tes
 		}
 	}
 	seedExpired(digest("a"))
-	if err := s.maintainPlatformQualityEvidence(ctx, nil, now); !errors.Is(err, ErrInvalidInput) {
-		t.Fatalf("API without an incoming object must not run periodic retention: %v", err)
+	empty := platformconfig.RuntimeSnapshot{}
+	emptyDigest, err := platformconfig.RuntimeSnapshotDigest(empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.qualityEvidence.Admit(ctx, db, empty, emptyDigest, now); err != nil {
+		t.Fatalf("empty foreground evidence should be skipped: %v", err)
 	}
 	assertPresent(digest("a"), true)
 	createRole := func(prefix string) string {
@@ -164,14 +167,17 @@ SET ROLE %[1]s;`, legacyRole)); err != nil {
 		t.Fatal("foreground admission authorization leaked past the transaction")
 	}
 	assertPresent(digest("b"), true)
-	newEvidence := model.PlatformQualityEvidence{ContentHash: digest("c"), Evidence: []byte("c"), SizeBytes: 1,
-		CreatedAt: now, ExpiresAt: now.Add(time.Hour)}
-	if err := s.maintainPlatformQualityEvidence(ctx, &newEvidence, now); err != nil {
+	newEvidence := platformconfig.RuntimeSnapshot{DNSSelections: []platformconfig.DNSSelectionObservation{{PhysicalEvidence: json.RawMessage(`{}`)}}}
+	newDigest, err := platformconfig.RuntimeSnapshotDigest(newEvidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.qualityEvidence.Admit(ctx, db, newEvidence, newDigest, now); err != nil {
 		t.Fatal(err)
 	}
 	assertPresent(digest("a"), false)
 	assertPresent(digest("b"), false)
-	assertPresent(digest("c"), true)
+	assertPresent(newDigest, true)
 
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO fugue_platform_quality_evidence
    (content_hash, evidence, size_bytes, created_at, expires_at)
@@ -184,7 +190,8 @@ SET ROLE %[1]s;`, legacyRole)); err != nil {
 		t.Fatal(err)
 	}
 	defer inFlight.Rollback()
-	if _, err = inFlight.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, qualityEvidenceLockID); err != nil {
+	// The worker must respect the database lock used by foreground admission.
+	if _, err = inFlight.ExecContext(ctx, `SELECT pg_advisory_xact_lock(315609238744329)`); err != nil {
 		t.Fatal(err)
 	}
 	queryPass(worker, "busy", 0)
@@ -202,7 +209,7 @@ SET ROLE %[1]s;`, legacyRole)); err != nil {
 	}
 	queryPass(worker, "completed", 256)
 	queryPass(worker, "completed", 1)
-	assertPresent(digest("c"), true)
+	assertPresent(newDigest, true)
 	if _, err := s.db.ExecContext(ctx, schemamigrate.PlatformQualityEvidenceRetentionSQL); err != nil {
 		t.Fatalf("retry installation must leave authorization and progress intact: %v", err)
 	}
@@ -292,33 +299,6 @@ func TestCompactOnlyColdFileReadsAndRetentionNeedNoOriginal(t *testing.T) {
 	}
 }
 
-func TestQualityEvidenceBudgetFIFOAndImmutableAge(t *testing.T) {
-	now := time.Now().UTC()
-	rows := []model.PlatformQualityEvidence{}
-	for i := 0; i < 17; i++ {
-		rows = append(rows, model.PlatformQualityEvidence{ContentHash: fmt.Sprint(i), SizeBytes: 64 << 20, CreatedAt: now.Add(time.Duration(i) * time.Second), ExpiresAt: now.Add(time.Hour)})
-	}
-	rows[16].ExpiresAt = now
-	newest := model.PlatformQualityEvidence{ContentHash: "incoming", SizeBytes: 64 << 20}
-	victims := qualityEvidenceVictims(rows, &newest, now)
-	if !reflect.DeepEqual(victims, []string{"16", "0"}) {
-		t.Fatal("not expired-first then FIFO", victims)
-	}
-	rows = make([]model.PlatformQualityEvidence, QualityEvidenceMaxObjects)
-	for i := range rows {
-		rows[i] = model.PlatformQualityEvidence{ContentHash: fmt.Sprintf("%04d", i), SizeBytes: 1, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}
-	}
-	if victims := qualityEvidenceVictims(rows, &newest, now); !slices.Equal(victims, []string{"0000"}) {
-		t.Fatal("row budget not enforced", victims)
-	}
-	at := now.Add(-QualityEvidenceRetention - time.Second)
-	snapshot := platformconfig.RuntimeSnapshot{CapturedAt: &at, DNSSelections: []platformconfig.DNSSelectionObservation{{PhysicalEvidence: json.RawMessage(`{}`)}}}
-	digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
-	if _, retained, err := qualityEvidenceObject(snapshot, digest, now); err != nil || retained {
-		t.Fatal("replay renewed expired capture", err)
-	}
-}
-
 func TestCompactOnlyPostgresNeverPersistsOriginalAndPoolSurvivesColdStore(t *testing.T) {
 	db, address, _ := hotInventoryTestDatabase(t)
 	for _, migrate := range []func(context.Context, string) error{schemamigrate.MigrateCompilerInputCodec, schemamigrate.MigrateCompilerInputShared, schemamigrate.MigrateCompilerInputSeparated} {
@@ -346,7 +326,7 @@ func TestCompactOnlyPostgresNeverPersistsOriginalAndPoolSurvivesColdStore(t *tes
 	quality := platformconfig.RuntimeSnapshot{IntentGeneration: "intent", PolicyGeneration: "policy", CapturedAt: &at,
 		DNSSelections: []platformconfig.DNSSelectionObservation{{NodeID: "dns-a", Hostname: "app.example.test", ObservedAt: at, PhysicalEvidence: json.RawMessage(`{"original":true}`)}}}
 	digest, _ := platformconfig.RuntimeSnapshotDigest(quality)
-	if err := s.ensurePlatformQualityEvidence(t.Context(), quality, digest, time.Now()); err != nil {
+	if err := s.qualityEvidence.Admit(t.Context(), db, quality, digest, time.Now()); err != nil {
 		t.Fatal("PG independent pool insert", err)
 	}
 	parent.Metadata[platformconfig.QualityEvidenceDigestMetadata] = digest
@@ -383,7 +363,9 @@ SET created_at=NOW()-interval '15 days', expires_at=NOW()-interval '1 day' WHERE
 	if err := s.EnsurePlatformCompilationInputsContext(t.Context(), c); err != nil {
 		t.Fatal("optional pool failure blocked operational input", err)
 	}
-	if s.qualityEvidenceMetrics.failed.Load() != 1 {
+	var metrics strings.Builder
+	s.WritePlatformQualityEvidenceMetrics(&metrics)
+	if !strings.Contains(metrics.String(), "\nfugue_platform_quality_evidence_last_run_failed 1.000000\n") {
 		t.Fatal("optional failure hidden from metrics")
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"fugue/internal/appimages"
 	"fugue/internal/config"
 	"fugue/internal/controller/internal/leadership"
+	"fugue/internal/controller/internal/postgresstorage"
 	"fugue/internal/controller/internal/rolloutcapacity"
 	"fugue/internal/imagetracking"
 	"fugue/internal/localpvsafety"
@@ -69,8 +70,7 @@ type Service struct {
 	managedRolloutCapacityLocks    rolloutcapacity.Slots
 	releaseRetirement              releaseretirement.Scheduler
 	retirementWorkerRunning        atomic.Bool
-	managedPostgresStorageNoticeMu sync.Mutex
-	managedPostgresStorageNotices  map[string]struct{}
+	postgresStorage                postgresstorage.Stabilizer
 	importImageInspectRetryDelay   time.Duration
 	importImageInspectMaxAttempts  int
 	now                            func() time.Time

@@ -24,7 +24,7 @@ COLLECTOR_EXPRESSION = (
     '(fugue_quality_evidence_retention_storage_available{job="fugue-quality-evidence-retention"} == 1) and on(pod) '
     '(time() - timestamp(fugue_quality_evidence_retention_storage_available{job="fugue-quality-evidence-retention"}) < 90)'
 )
-API_PATHS = ("internal/store/platform_quality_evidence.go", "cmd/fugue-api/main.go")
+API_PATHS = ("internal/store/platform_quality_evidence.go", "internal/store/internal/qualityevidence", "cmd/fugue-api/main.go")
 WORKER_PATHS = (
     "cmd/fugue-observation-worker/main.go", "cmd/fugue-observation-worker/evidence_retention.go",
     "internal/store/platform_quality_evidence_retention_worker.go", "internal/observationstorage", "deploy/releases/observation-worker/resources.json",

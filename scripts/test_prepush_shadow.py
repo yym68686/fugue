@@ -270,8 +270,10 @@ class SelectionTest(unittest.TestCase):
                   "./internal/imagetracking", "./internal/localpvsafety/inventory",
                   "./internal/observationstorage/internal/edgequality", "./internal/oomrightsizing",
                   "./internal/releaseretirement", "./internal/resourcesizing",
-                  "./internal/store/internal/apprelease", "./internal/store/internal/edgenetwork",
-                  "./internal/store/internal/imagecache", "./internal/store/internal/machines"]
+                  "./internal/store/internal/apprelease", "./internal/store/internal/appsshidentity",
+                  "./internal/store/internal/edgenetwork",
+                  "./internal/store/internal/imagecache", "./internal/store/internal/machines",
+                  "./internal/store/internal/qualityevidence"]
         audits = [pkg(label.removeprefix("./")) for label in labels]
         options = {"application_source_tests": shadow.APPLICATION_SOURCE_TEST_CONSUMERS}
         for path in ("internal/unrelated", "cmd/unrelated"):
@@ -296,9 +298,10 @@ class SelectionTest(unittest.TestCase):
                 pkg("internal/buildadmission"), pkg("internal/imagetracking"),
                 pkg("internal/localpvsafety/inventory"), pkg("internal/oomrightsizing"),
                 pkg("internal/releaseretirement"), pkg("internal/resourcesizing"),
-                pkg("internal/store/internal/apprelease"), pkg("internal/store/internal/edgenetwork"),
+                pkg("internal/store/internal/apprelease"), pkg("internal/store/internal/appsshidentity"),
+                pkg("internal/store/internal/edgenetwork"),
                 pkg("internal/observationstorage/internal/edgequality"), pkg("internal/store/internal/imagecache"),
-                pkg("internal/store/internal/machines"),
+                pkg("internal/store/internal/machines"), pkg("internal/store/internal/qualityevidence"),
                 *repository_consumers(),
             ]),
             patch.object(prepush, "ROOT", ROOT),
@@ -407,10 +410,12 @@ class SelectionTest(unittest.TestCase):
             patch.object(prepush, "git_output", return_value=b"base\n"),
             patch.object(prepush, "run", return_value=(0, env)),
             patch.object(shadow, "snapshot", side_effect=["original", "changed"]),
-            patch.object(shadow, "report", return_value=unchanged_plan),
+            patch.object(shadow, "changed_sources", return_value={}) as sources,
+            patch.object(shadow, "report_from_sources", return_value=unchanged_plan),
         ):
             with self.assertRaisesRegex(RuntimeError, "source changed during target comparison"):
                 shadow.compare_targets("base", ["linux/amd64"])
+            sources.assert_called_once_with("base")
 
 
 if __name__ == "__main__":

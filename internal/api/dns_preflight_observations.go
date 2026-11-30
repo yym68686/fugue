@@ -1,12 +1,14 @@
 package api
 
 import (
+	"slices"
 	"time"
 
+	"fugue/internal/api/internal/capturereceipts"
 	"fugue/internal/model"
 )
 
-const dnsPreflightFailureLimit = 8
+const dnsPreflightFailureLimit = capturereceipts.DNSPreflightLimit
 const dnsPreflightNodeLimit = 8
 
 // Preflight response time identifies the exact build. Child sequences refer
@@ -54,6 +56,33 @@ type dnsPreflightFactPredicate struct {
 	ObservedFence   int64             `json:"observed_fence,omitempty"`
 	ObservedSource  string            `json:"observed_source,omitempty"`
 	DNSParent       *captureDNSParent `json:"dns_parent,omitempty"`
+}
+
+func (r dnsPreflightFailure) CloneReceipt() dnsPreflightFailure {
+	r.Checks = slices.Clone(r.Checks)
+	r.Nodes = slices.Clone(r.Nodes)
+	for i := range r.Nodes {
+		failure := copyCaptureValue(r.Nodes[i].FactFailure)
+		r.Nodes[i].FactFailure = failure
+		if failure != nil {
+			failure.Predicate = failure.Predicate.clone()
+			failure.Input = failure.Input.clone()
+		}
+	}
+	return r
+}
+
+func (r dnsPreflightFailure) WithSequence(sequence uint64) dnsPreflightFailure {
+	r.Sequence = sequence
+	return r
+}
+
+func (p *dnsPreflightFactPredicate) clone() *dnsPreflightFactPredicate {
+	copy := copyCaptureValue(p)
+	if copy != nil {
+		copy.DNSParent = copyCaptureValue(copy.DNSParent)
+	}
+	return copy
 }
 
 // The receipt belongs to this read, not a lookup in either shared ring. Keep
@@ -160,18 +189,5 @@ func (s *Server) retainDNSPreflightObservation(response model.DNSDelegationPrefl
 			r.Nodes = append(r.Nodes, dnsPreflightNodeReceipt(node, reads))
 		}
 	}
-	s.captures.mu.Lock()
-	defer s.captures.mu.Unlock()
-	s.captures.dnsPreflightCompleted++
-	if response.Pass {
-		return
-	}
-	r.Sequence = s.captures.dnsPreflightCompleted
-	s.captures.dnsPreflightTotal++
-	if len(s.captures.dnsPreflightFailures) == dnsPreflightFailureLimit {
-		copy(s.captures.dnsPreflightFailures, s.captures.dnsPreflightFailures[1:])
-		s.captures.dnsPreflightFailures = s.captures.dnsPreflightFailures[:dnsPreflightFailureLimit-1]
-		s.captures.dnsPreflightEvicted++
-	}
-	s.captures.dnsPreflightFailures = append(s.captures.dnsPreflightFailures, r)
+	s.captures.CompleteDNSPreflight(r, response.Pass)
 }

@@ -19,10 +19,12 @@ import (
 	"fugue/internal/operationview/contract"
 	"fugue/internal/pgimage"
 	runtimepkg "fugue/internal/runtime"
-	"fugue/internal/sshidentity"
 	storecontract "fugue/internal/store/contract"
+	"fugue/internal/store/internal/appsshidentity"
 	"fugue/internal/store/internal/artifactcontent"
 	"fugue/internal/store/internal/artifacttrust"
+	"fugue/internal/store/internal/compilerdnsindex"
+	"fugue/internal/store/internal/qualityevidence"
 
 	k8svalidation "k8s.io/apimachinery/pkg/util/validation"
 )
@@ -37,8 +39,8 @@ var (
 )
 
 type Store struct {
-	qualityEvidenceMetrics qualityEvidenceCounters
-	compilerDNSInputs      compilerDNSInputCache
+	qualityEvidence        qualityevidence.Pool
+	compilerDNSInputs      compilerdnsindex.Cache
 	readMetrics            [2]storeReadCounters
 	platformArtifactReader artifactcontent.Reader
 
@@ -55,9 +57,7 @@ type Store struct {
 	backupCredentialEnvelope             *backupcredential.Envelope
 
 	platformArtifactTrust artifacttrust.State
-	sshIdentityKeyringMu  sync.RWMutex
-	sshIdentityKeyring    sshidentity.Keyring
-	sshIdentityKeyFile    string
+	sshIdentity           appsshidentity.Repository
 }
 
 func (s *Store) ConfigurePlatformArtifactSigning(keyring bundleauth.Keyring) {
