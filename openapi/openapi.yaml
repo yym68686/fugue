@@ -1402,6 +1402,22 @@ paths:
         '403': {$ref: '#/components/responses/ErrorResponse'}
         '503': {$ref: '#/components/responses/ErrorResponse'}
   /v1/admin/edge-recovery/client-probes:
+    get:
+      operationId: checkEdgeRecoveryClientProbeAuthority
+      summary: Check external capacity recovery observer authority
+      description: >-
+        Applies the same credential and observer mode checks as claiming a plan
+        or reporting a result. Does not read or update recovery checkpoints,
+        issue permits, or consume a probe interval. Ordinary API key
+        authentication can update the credential's last-used timestamp.
+      tags: [Edge]
+      x-fugue-handler: handleCheckEdgeRecoveryClientProbeAuthority
+      security: [{CapacityRecoveryObserverBearerAuth: []}]
+      responses:
+        '204': {description: The caller has the active observer authority.}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
     post:
       operationId: issueEdgeRecoveryClientProbePlan
       summary: Claim one due capacity recovery round for an external observer

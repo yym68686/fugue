@@ -81,8 +81,15 @@ jobs:
         env:
           FUGUE_STORE_TEST_POSTGRES: postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test?sslmode=disable
         run: |
-          go test -mod=readonly -count=1 -run 'TestPostgres(TLSIssuerObserver|SampleRetentionObserver)|TestCompareTLSIssuerLegacyOwner' \
+          set -euo pipefail
+          go test -mod=readonly -count=1 -run 'TestPostgres(TLSIssuerObserver|SampleRetentionObserver)|TestCompareTLSIssuerLegacyOwner|TestCapacity(AuthorityCheck|RecoveryObserver)' \
             ./internal/productioncontrol ./cmd/fugue-production-control
+          FUGUE_DATABASE_URL="$FUGUE_STORE_TEST_POSTGRES" go run -mod=readonly ./cmd/fugue-store-setup
+          psql "$FUGUE_STORE_TEST_POSTGRES" -Xq -v ON_ERROR_STOP=1 -f internal/schemamigrate/compiler_input_zero_temp.sql
+          go test -mod=readonly -count=1 -json -run '^TestCapacityRecoveryObserverCutoverRestrictsBothEndpoints$' ./internal/api \
+            | tee "$RUNNER_TEMP/fugue-capacity-authority-test.json"
+          jq -se 'any(.[]; .Action == "pass" and .Test == "TestCapacityRecoveryObserverCutoverRestrictsBothEndpoints")' \
+            "$RUNNER_TEMP/fugue-capacity-authority-test.json"
       - name: Verify the participation recovery observer
         run: |
           go test -mod=readonly -count=1 -run 'Test(ObserveParticipationRecovery|ParticipationFrontObserver|SweepKubernetes|ParticipationSweep|ObserveParticipationFront)' \

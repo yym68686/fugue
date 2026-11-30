@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -173,7 +174,7 @@ func TestCapacityExternalObserverOwnsOnlyCapacityIntervals(t *testing.T) {
 }
 
 func TestCapacityRecoveryObserverCutoverRestrictsBothEndpoints(t *testing.T) {
-	s, _, _, _ := capacityRecoveryFixture(t)
+	s, _, hold, _ := capacityRecoveryFixture(t)
 	const adminSecret = "fixture-capacity-admin"
 	s.auth = auth.New(s.store, adminSecret)
 	key, token, err := s.store.CreateAPIKey("", "native capacity observer", []string{auth.CapacityRecoveryObserverScope})
@@ -186,6 +187,11 @@ func TestCapacityRecoveryObserverCutoverRestrictsBothEndpoints(t *testing.T) {
 	}
 	t.Setenv(nativeCapacityObserverSHAEnv, model.HashSecret(token))
 	h := s.Handler()
+	checkpoint := platformproducer.OfflineRecoveryKey(hold)
+	baseline, err := s.store.ReadObservationCheckpoint(t.Context(), checkpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name, mode, keyID, credential string
 		status                        int
@@ -212,6 +218,17 @@ func TestCapacityRecoveryObserverCutoverRestrictsBothEndpoints(t *testing.T) {
 					t.Fatalf("%s returned %d, want %d: %s", path, w.Code, tc.status, w.Body)
 				}
 			}
+			r := httptest.NewRequest(http.MethodGet, "/v1/admin/edge-recovery/client-probes", nil)
+			r.Header.Set("Authorization", "Bearer "+tc.credential)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			want := tc.status
+			if want == http.StatusBadRequest {
+				want = http.StatusNoContent
+			}
+			if w.Code != want || w.Header().Get("Cache-Control") != "private, no-store" || want == http.StatusNoContent && w.Body.Len() != 0 {
+				t.Fatalf("authority check returned %d, want %d: %s", w.Code, want, w.Body)
+			}
 		})
 	}
 	r := httptest.NewRequest(http.MethodGet, "/v1/api-keys", nil)
@@ -227,11 +244,19 @@ func TestCapacityRecoveryObserverCutoverRestrictsBothEndpoints(t *testing.T) {
 	}
 	t.Setenv(capacityObserverModeEnv, nativeCapacityObserver)
 	t.Setenv(nativeCapacityObserverKeyEnv, key.ID)
-	r = httptest.NewRequest(http.MethodPost, "/v1/admin/edge-recovery/client-probes", strings.NewReader("[]"))
+	r = httptest.NewRequest(http.MethodGet, "/v1/admin/edge-recovery/client-probes", nil)
 	r.Header.Set("Authorization", "Bearer "+rotatedToken)
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("unapproved replacement bearer inherited an enrolled database key ID: %d", w.Code)
+	}
+	current, err := s.store.ReadObservationCheckpoint(t.Context(), checkpoint)
+	if err != nil || !bytes.Equal(current, baseline) {
+		t.Fatalf("authority checks changed the observation checkpoint: %v", err)
+	}
+	pending, err := s.store.ReadObservationCheckpoint(t.Context(), checkpoint+"/external")
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("authority checks created a pending probe round: %v", err)
 	}
 }

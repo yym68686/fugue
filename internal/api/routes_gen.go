@@ -46,6 +46,7 @@ func (s *Server) registerGeneratedRoutes(mux *http.ServeMux) {
 	mux.Handle("DELETE /v1/admin/domains/{hostname}", s.auth.RequireAPI(http.HandlerFunc(s.handleDeletePlatformDomainBinding)))
 	mux.Handle("POST /v1/admin/edge-quality/client-probes", s.auth.RequireAPI(http.HandlerFunc(s.handleIssueEdgeClientProbePlan)))
 	mux.Handle("POST /v1/admin/edge-quality/client-probes/report", s.auth.RequireAPI(http.HandlerFunc(s.handleReportEdgeClientProbeRound)))
+	mux.Handle("GET /v1/admin/edge-recovery/client-probes", s.auth.RequireCapacityRecoveryObserver(http.HandlerFunc(s.handleCheckEdgeRecoveryClientProbeAuthority)))
 	mux.Handle("POST /v1/admin/edge-recovery/client-probes", s.auth.RequireCapacityRecoveryObserver(http.HandlerFunc(s.handleIssueEdgeRecoveryClientProbePlan)))
 	mux.Handle("POST /v1/admin/edge-recovery/client-probes/report", s.auth.RequireCapacityRecoveryObserver(http.HandlerFunc(s.handleReportEdgeRecoveryClientProbeRound)))
 	mux.Handle("GET /v1/admin/edge/activation", s.auth.RequireAPI(http.HandlerFunc(s.handleAdminGetEdgeActivation)))

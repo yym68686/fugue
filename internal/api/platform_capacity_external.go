@@ -241,6 +241,13 @@ func (s *Server) recordExternalCapacity(ctx context.Context, holds []platformpro
 	return result.reason, nil
 }
 
+func (s *Server) handleCheckEdgeRecoveryClientProbeAuthority(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	if capacityRecoveryObserverAuthorized(w, r, mustPrincipal(r)) {
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
 func (s *Server) handleIssueEdgeRecoveryClientProbePlan(w http.ResponseWriter, r *http.Request) {
 	p := mustPrincipal(r)
 	if !capacityRecoveryObserverAuthorized(w, r, p) {

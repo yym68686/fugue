@@ -36,6 +36,16 @@ legacy identity receives no plan or report permission on any serving API
 replica before starting the service or enabling the timer. Keep the API
 checkpoint and scheduling interval as the source for retry and freshness.
 
+Use `observe-capacity-recovery HTTPS_ORIGIN PRIVATE_TOKEN_FILE check-frozen`
+against every independently addressed serving replica while both identities
+are frozen. After switching to native mode, use `check-denied` with the
+previously valid legacy token and `check-admitted` with the new token on
+every replica before starting the timer. These commands use one GET with
+the same authorizer as claim and report. They neither reserve an interval
+nor read or update capacity checkpoints. The ordinary credential usage
+timestamp can still advance. An authentication rejection or an unrelated
+proxy error is not evidence that the resource-level transition is active.
+
 Use the service journal to match a recorded round ID and report digest
 with durable API evidence. A healthy command with no due round does not
 demonstrate a successful observation. A rollback to an earlier independently

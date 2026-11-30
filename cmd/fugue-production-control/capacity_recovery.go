@@ -33,6 +33,12 @@ type capacityRecoveryObservation struct {
 	ReportDigest string `json:"reportDigest,omitempty"`
 }
 
+var capacityAuthorityChecks = map[string]int{
+	"check-admitted": http.StatusNoContent,
+	"check-denied":   http.StatusForbidden,
+	"check-frozen":   http.StatusServiceUnavailable,
+}
+
 // The worker calls the existing capacity policy's observation endpoints.
 // The API alone claims intervals, verifies reports, and updates the checkpoint.
 func runCapacityRecoveryObserver(ctx context.Context, args []string, emit func(any) error) error {
@@ -46,7 +52,8 @@ func runCapacityRecoveryObserver(ctx context.Context, args []string, emit func(a
 		return errors.New("capacity recovery requires an explicit HTTPS API origin")
 	}
 	var interval time.Duration
-	if args[2] != "once" {
+	want, authorityCheck := capacityAuthorityChecks[args[2]]
+	if args[2] != "once" && !authorityCheck {
 		interval, err = time.ParseDuration(args[2])
 		if err != nil || interval < time.Minute || interval > time.Hour {
 			return errors.New("capacity recovery observation interval must be between 1m and 1h")
@@ -59,6 +66,7 @@ func runCapacityRecoveryObserver(ctx context.Context, args []string, emit func(a
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 30 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	endpoint := strings.TrimSuffix(origin.String(), "/")
 	for ctx.Err() == nil {
 		raw, err := readFile(args[1], 4096, true)
 		var observed capacityRecoveryObservation
@@ -67,8 +75,17 @@ func runCapacityRecoveryObserver(ctx context.Context, args []string, emit func(a
 			clear(raw)
 			if token == "" || strings.ContainsAny(token, " \t\r\n\x00") {
 				err = errors.New("capacity recovery observer token is invalid")
+			} else if authorityCheck {
+				status, err := checkCapacityAuthority(ctx, client, endpoint, token, want)
+				if err != nil {
+					return err
+				}
+				return emit(struct {
+					Check      string `json:"check"`
+					HTTPStatus int    `json:"httpStatus"`
+				}{Check: args[2], HTTPStatus: status})
 			} else {
-				observed, err = observeCapacityRound(ctx, client, strings.TrimSuffix(origin.String(), "/"), token, clientmeasurement.MeasureRound)
+				observed, err = observeCapacityRound(ctx, client, endpoint, token, clientmeasurement.MeasureRound)
 			}
 		}
 		if ctx.Err() != nil {
@@ -92,6 +109,41 @@ func runCapacityRecoveryObserver(ctx context.Context, args []string, emit func(a
 		}
 	}
 	return nil
+}
+
+func checkCapacityAuthority(ctx context.Context, client *http.Client, origin, token string, want int) (int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+capacityRecoveryPath, nil)
+	if err != nil {
+		return 0, errors.New("invalid capacity recovery authority request")
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	res, err := client.Do(req)
+	if err != nil {
+		return 0, errors.New("capacity recovery authority request failed")
+	}
+	defer res.Body.Close()
+	if res.StatusCode != want || res.Header.Get("Cache-Control") != "private, no-store" {
+		return res.StatusCode, fmt.Errorf("capacity recovery authority check received unconfirmed HTTP %d, expected Fugue HTTP %d", res.StatusCode, want)
+	}
+	// For denials, require the exact handler response. A proxy outage, denied
+	// authentication, or an unrelated route is not evidence of API fencing.
+	if want != http.StatusNoContent {
+		var denial struct {
+			Error string `json:"error"`
+		}
+		raw, err := io.ReadAll(io.LimitReader(res.Body, 1025))
+		if err != nil || len(raw) > 1024 {
+			return res.StatusCode, errors.New("invalid capacity recovery authority response")
+		}
+		expected := "capacity recovery observer authority required"
+		if want == http.StatusServiceUnavailable {
+			expected = "external capacity observation is not enabled"
+		}
+		if json.Unmarshal(raw, &denial) != nil || denial.Error != expected {
+			return res.StatusCode, errors.New("capacity recovery authority denial did not match the Fugue handler")
+		}
+	}
+	return res.StatusCode, nil
 }
 
 func observeCapacityRound(ctx context.Context, client *http.Client, origin, token string,

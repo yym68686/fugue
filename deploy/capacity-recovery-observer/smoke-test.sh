@@ -53,7 +53,13 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 root = pathlib.Path(sys.argv[1])
 
 class Fixture(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.capacity_response()
+
     def do_POST(self):
+        self.capacity_response()
+
+    def capacity_response(self):
         if self.path != "/v1/admin/edge-recovery/client-probes":
             self.send_error(404)
             return
@@ -61,6 +67,7 @@ class Fixture(BaseHTTPRequestHandler):
             self.send_error(403)
             return
         self.send_response(204)
+        self.send_header("Cache-Control", "private, no-store")
         self.end_headers()
 
 with HTTPServer(("127.0.0.1", 0), Fixture) as server:
@@ -77,11 +84,16 @@ for attempt in {1..50}; do
   sleep 0.1
 done
 test -s "$root/port"
-result="$(sudo -n systemd-run --wait --pipe --collect \
-  --property=Type=oneshot \
-  --property=User=nobody --property=NoNewPrivileges=yes --property=ProtectSystem=strict \
-  --property=TimeoutStartSec=75s --setenv="SSL_CERT_FILE=$root/fixture.crt" \
-  --setenv="FUGUE_CAPACITY_RECOVERY_API_ORIGIN=https://localhost:$(<"$root/port")" \
-  "$root$binary" observe-capacity-recovery '${FUGUE_CAPACITY_RECOVERY_API_ORIGIN}' \
-  "$root/token" once)"
+run_observer() {
+  sudo -n systemd-run --wait --pipe --collect \
+    --property=Type=oneshot \
+    --property=User=nobody --property=NoNewPrivileges=yes --property=ProtectSystem=strict \
+    --property=TimeoutStartSec=75s --setenv="SSL_CERT_FILE=$root/fixture.crt" \
+    --setenv="FUGUE_CAPACITY_RECOVERY_API_ORIGIN=https://localhost:$(<"$root/port")" \
+    "$root$binary" observe-capacity-recovery '${FUGUE_CAPACITY_RECOVERY_API_ORIGIN}' \
+    "$root/token" "$1"
+}
+result="$(run_observer once)"
 jq -e '. == {"status":"no_due_capacity_round"}' <<< "$result"
+result="$(run_observer check-admitted)"
+jq -e '. == {"check":"check-admitted","httpStatus":204}' <<< "$result"

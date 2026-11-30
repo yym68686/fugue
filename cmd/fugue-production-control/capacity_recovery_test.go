@@ -15,6 +15,48 @@ import (
 	"fugue/internal/model"
 )
 
+func TestCapacityAuthorityCheckValidatesReadOnlyProviderResponse(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		want     int
+		actual   int
+		cache    string
+		body     string
+		wantPass bool
+	}{
+		{"admitted", 204, 204, "private, no-store", "", true},
+		{"frozen", 503, 503, "private, no-store", `{"error":"external capacity observation is not enabled"}`, true},
+		{"old credential denied", 403, 403, "private, no-store", `{"error":"capacity recovery observer authority required"}`, true},
+		{"proxy denial", 403, 403, "private, no-store", `{"error":"access denied"}`, false},
+		{"proxy outage", 503, 503, "private, no-store", "upstream health check failed", false},
+		{"cacheable response", 204, 204, "", "", false},
+		{"redirect", 204, 302, "private, no-store", "", false},
+		{"unauthorized", 403, 401, "private, no-store", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != capacityRecoveryPath || r.Method != http.MethodGet ||
+					r.ContentLength != 0 || r.Header.Get("Authorization") != "Bearer fixture" {
+					t.Error("unexpected authority check request")
+				}
+				w.Header().Set("Cache-Control", tc.cache)
+				w.Header().Set("Location", "/different-endpoint")
+				w.WriteHeader(tc.actual)
+				if tc.body != "" {
+					_, _ = w.Write([]byte(tc.body))
+				}
+			}))
+			defer server.Close()
+			client := server.Client()
+			client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+			got, err := checkCapacityAuthority(t.Context(), client, server.URL, "fixture", tc.want)
+			if (err == nil) != tc.wantPass || got != tc.actual {
+				t.Fatalf("status=%d err=%v", got, err)
+			}
+		})
+	}
+}
+
 func TestCapacityRecoveryObserverUsesOnlyTheClaimedPair(t *testing.T) {
 	for _, scenario := range []struct {
 		name         string
