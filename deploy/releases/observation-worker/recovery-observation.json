@@ -6,5 +6,7 @@
     "revision": "6a3f54517bf201e3fbf8032134c43a316282344e",
     "replicas": 1
   },
-  "notBefore": "2026-11-30T02:47:08+00:00"
+  "notBefore": "2026-11-30T02:47:08+00:00",
+  "convergenceFrom": "2026-11-30T03:11:00+00:00",
+  "convergenceSegment": 1
 }
