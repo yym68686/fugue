@@ -1440,7 +1440,7 @@ jobs:
           test -f "$declaration" && test ! -L "$declaration"
           test "$(git rev-parse HEAD^)" = "$BASE_SHA"
           test "$(git diff --name-only "$BASE_SHA" HEAD)" = "$declaration"
-          python3 -m unittest scripts.test_apply_app_mail_reconcile_handoff scripts.test_verify_app_mail_provider_runtime scripts.test_verify_observation_rollback_floor
+          python3 -m unittest scripts.test_apply_app_mail_reconcile_handoff scripts.test_verify_app_mail_provider_runtime scripts.test_verify_app_mail_runtime_rollout scripts.test_verify_observation_rollback_floor
           pg_image=$(jq -er '.candidateReceipt.baked_postgres_verification.postgres_base | strings | select(test("@sha256:[a-f0-9]{64}$"))' deploy/environments/production/cnpg-controller/release.json)
           docker run --rm --network none --user 26:26 --entrypoint python3 \
             -v "$GITHUB_WORKSPACE:/fugue:ro" -w /fugue "$pg_image" scripts/rehearse_app_mail_handoff.py
@@ -5923,6 +5923,38 @@ jobs:
       - uses: ./.github/actions/deploy-declarative-component
         id: deploy_api_component
         with: {component: api, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
+      - name: Select the joint application mail runtime observation
+        id: app_mail_runtime
+        if: needs.deploy_controller.result == 'success'
+        env:
+          BASE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          git cat-file -e "$BASE_SHA^{commit}"
+          if git diff --quiet "$BASE_SHA" HEAD -- internal/appmail internal/store/internal/appmailpg; then exit 0; fi
+          echo 'selected=true' >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: steps.app_mail_runtime.outputs.selected == 'true'
+        with:
+          name: fugue-controller-artifact-${{ github.sha }}
+          path: ${{ runner.temp }}/fugue-app-mail-runtime-controller
+      - name: Verify application mail progress on both exact deployed images
+        if: steps.app_mail_runtime.outputs.selected == 'true'
+        run: |
+          set -euo pipefail
+          python3 -B -m scripts.verify_app_mail_runtime_rollout deploy/releases/observation-worker/database.json \
+            deploy/releases/controller/app-mail-reconcile-handoff.json deploy/releases/api/intent.json \
+            deploy/releases/controller/intent.json "$RUNNER_TEMP/fugue-component-artifact/fugue-api-artifact-receipt.json" \
+            "$RUNNER_TEMP/fugue-app-mail-runtime-controller/fugue-controller-artifact-receipt.json" "$GITHUB_SHA" \
+            > "$RUNNER_TEMP/fugue-app-mail-runtime-rollout.json"
+      - name: Retain the exact application mail runtime receipt
+        if: steps.app_mail_runtime.outputs.selected == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: fugue-app-mail-runtime-rollout-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fugue-app-mail-runtime-rollout.json
+          if-no-files-found: error
+          retention-days: 30
       - name: Verify freshly persisted Controller mail results after both API Pods roll
         if: ${{ !cancelled() && steps.app_mail_api_before.outputs.selected == 'true' && steps.deploy_api_component.outcome == 'success' }}
         env: {CONTROLLER_REVISION: '${{ steps.app_mail_api_receipts.outputs.controller }}'}

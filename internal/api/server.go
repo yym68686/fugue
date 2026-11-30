@@ -214,12 +214,16 @@ func NewServer(store *store.Store, authn *auth.Authenticator, logger *log.Logger
 		imageStoreMinReplicas = imageStoreMinimumReplicasFromEnv()
 	}
 	backupInventory := newBackupInventory(store, cfg.BackupInventory)
+	var mailIntent appmailcontract.IntentStore
+	if store != nil {
+		mailIntent = store.AppMailIntent()
+	}
 	server := &Server{
 		workerFrontBindings:             cfg.WorkerFrontBindings,
 		hostedDeclarationRestore:        cfg.HostedDeclarationRestore,
 		compilerInputOmitOriginal:       true,
 		store:                           store,
-		appMail:                         store.AppMailIntent(),
+		appMail:                         mailIntent,
 		auth:                            authn,
 		log:                             logger,
 		metricsStartedAt:                time.Now().UTC(),
