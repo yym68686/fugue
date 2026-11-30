@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"time"
 
+	"fugue/internal/controller/internal/releaseinventory"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/store"
@@ -198,7 +199,8 @@ func (s *Service) stopWithdrawnCanonicalPods(ctx context.Context, client *kubeCl
 	if handoff.Stopping && *dep.Spec.Replicas != 0 {
 		return fmt.Errorf("canonical drain stop replica intent changed")
 	}
-	inv, err := fetchReleaseDrainInventory(ctx, client, namespace, false)
+	reader := releaseInventoryReader{client}
+	inv, err := releaseinventory.Fetch(ctx, reader, namespace, false)
 	if err != nil {
 		return err
 	}
@@ -215,7 +217,7 @@ func (s *Service) stopWithdrawnCanonicalPods(ctx context.Context, client *kubeCl
 				if objectStringField(objectMapField(pod, "metadata"), "deletionTimestamp") != "" {
 					continue
 				}
-				full, err := hydrateReleaseDrainPod(ctx, client, namespace, pod)
+				full, err := releaseinventory.HydratePod(ctx, reader, namespace, pod)
 				if err != nil {
 					return err
 				}
@@ -293,13 +295,13 @@ func canonicalPodHasDrainHook(pod map[string]any) bool {
 	return false
 }
 
-func canonicalStoppingPods(inv *releaseDrainInventory, app model.App, name string, handoff safeCanonicalHandoff) ([]map[string]any, error) {
-	if inv.err != nil {
-		return nil, inv.err
+func canonicalStoppingPods(inv *releaseinventory.Inventory, app model.App, name string, handoff safeCanonicalHandoff) ([]map[string]any, error) {
+	if err := inv.Err(); err != nil {
+		return nil, err
 	}
 	labels := map[string]string{runtime.FugueLabelAppID: app.ID, runtime.FugueLabelTenantID: app.TenantID}
 	owned := map[string]string{}
-	for _, rs := range inv.replicasByDeployment[handoff.DeploymentUID] {
+	for _, rs := range inv.ReplicasForDeployment(handoff.DeploymentUID) {
 		meta := objectMapField(rs, "metadata")
 		rsName, uid := objectStringField(meta, "name"), objectStringField(meta, "uid")
 		if rsName == "" || owned[rsName] != "" || !appWorkloadOwnerMatches(meta, labels) || !appWorkloadControlledBy(meta, "Deployment", name, handoff.DeploymentUID) || uid == "" {
@@ -307,7 +309,7 @@ func canonicalStoppingPods(inv *releaseDrainInventory, app model.App, name strin
 		}
 		owned[rsName] = uid
 	}
-	pods := inv.podsForRelease("", name, true, owned)
+	pods := inv.PodsForRelease("", name, true, owned)
 	for _, pod := range pods {
 		meta := objectMapField(pod, "metadata")
 		ownedPod := false

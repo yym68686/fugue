@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"fugue/internal/model"
@@ -35,6 +36,9 @@ func (s *Store) CreateDataSnapshot(v model.DataSnapshot) (model.DataSnapshot, er
 	})
 }
 func (s *Store) CreateDataTransfer(v model.DataTransfer) (model.DataTransfer, error) {
+	if strings.TrimSpace(v.Direction) == model.DataTransferDirectionMigrate {
+		return model.DataTransfer{}, ErrInvalidInput
+	}
 	return dataReferenceMutation(s, func() (model.DataTransfer, error) {
 		if err := s.checkDataWorkspaceActive(v.WorkspaceID); err != nil {
 			return model.DataTransfer{}, err

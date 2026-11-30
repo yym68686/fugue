@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict, deque
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -57,8 +58,9 @@ APPLICATION_SOURCE_TEST_CONSUMERS = {
     "./internal/backupusage", "./internal/buildadmission",
     "./internal/imagetracking", "./internal/localpvsafety/inventory", "./internal/oomrightsizing",
     "./internal/releaseretirement", "./internal/resourcesizing", "./internal/store/internal/apprelease",
+    "./internal/store/internal/appsshidentity",
     "./internal/store/internal/edgenetwork", "./internal/observationstorage/internal/edgequality",
-    "./internal/store/internal/imagecache", "./internal/store/internal/machines",
+    "./internal/store/internal/imagecache", "./internal/store/internal/machines", "./internal/store/internal/qualityevidence",
 }
 # A source dependency can sit beneath a large composition-root test package.
 # Keep its domain contract tests as a first-class, name-scoped edge rather than
@@ -271,8 +273,7 @@ def graph_command():
     return ["go", "list", "-json=" + ",".join(FIELDS), "./..."]
 
 
-def report(base, *, target=None):
-    started = time.monotonic()
+def changed_sources(base):
     paths = git_paths(base)
     legacy_paths = prepush.changed_files(base)
     legacy = prepush.affected_test_commands(base, legacy_paths)
@@ -282,6 +283,16 @@ def report(base, *, target=None):
     declarative = prepush.declarative_test_command(declarative_engine_changed, declarative_data_changed)
     if declarative:
         legacy.append(declarative)
+    return {
+        "baseCommit": prepush.git_output(["rev-parse", base]).decode("ascii").strip(),
+        "sourceCommit": prepush.git_output(["rev-parse", "HEAD"]).decode("ascii").strip(),
+        "paths": paths,
+        "legacyTestCommands": legacy,
+    }
+
+
+def report_from_sources(sources, *, target=None):
+    started = time.monotonic()
     try:
         command = graph_command()
         if target:
@@ -291,11 +302,14 @@ def report(base, *, target=None):
             command = ["env", f"GOOS={goos}", f"GOARCH={goarch}", "CGO_ENABLED=0", *command]
         status, output = prepush.run(command, 12)
         plan = select(
-            paths, packages_from_stream(output) if not status else [], prepush.ROOT,
+            sources["paths"], packages_from_stream(output) if not status else [], prepush.ROOT,
             repository_tests=REPOSITORY_TEST_CONSUMERS,
             application_source_tests=APPLICATION_SOURCE_TEST_CONSUMERS,
         )
-        missing = omitted_legacy_packages(legacy, plan["goTests"]) if plan["scope"] != "full" else []
+        missing = (
+            omitted_legacy_packages(sources["legacyTestCommands"], plan["goTests"])
+            if plan["scope"] != "full" else []
+        )
     except (OSError, TypeError, ValueError, KeyError):
         plan = full("Go package graph could not be read")
         missing = []
@@ -303,12 +317,16 @@ def report(base, *, target=None):
         plan = full("candidate would omit existing Go tests")
     return {
         "apiVersion": "prepush.fugue.dev/shadow-v1", "kind": "GoVerificationSelection",
-        "gate": "report-only", "baseCommit": prepush.git_output(["rev-parse", base]).decode("ascii").strip(),
-        "sourceCommit": prepush.git_output(["rev-parse", "HEAD"]).decode("ascii").strip(),
-        "paths": paths, "legacyTestCommands": legacy, "omittedLegacyPackagesBeforeFallback": missing,
+        "gate": "report-only", **sources, "omittedLegacyPackagesBeforeFallback": missing,
         "legacyBuildCommands": [["go", "build", "-p", "4", "./..."]],
         "elapsedMs": round((time.monotonic() - started) * 1000), **plan,
     }
+
+
+def report(base, *, target=None):
+    started = time.monotonic()
+    plan = report_from_sources(changed_sources(base), target=target)
+    return {**plan, "elapsedMs": round((time.monotonic() - started) * 1000)}
 
 
 def compare_targets(base, targets):
@@ -321,13 +339,16 @@ def compare_targets(base, targets):
     native_env = json.loads(output)
     if not isinstance(native_env, dict) or not all(key in native_env for key in ENV_FIELDS):
         raise RuntimeError("native Go build profile is incomplete")
-    native = report(base)
+    sources = changed_sources(base)
+    unique_targets = list(dict.fromkeys(targets))
+    with ThreadPoolExecutor(max_workers=min(3, 1 + len(unique_targets))) as executor:
+        native_graph = executor.submit(report_from_sources, sources)
+        target_graphs = [executor.submit(report_from_sources, sources, target=target) for target in unique_targets]
+        native = native_graph.result()
+        candidates = [graph.result() for graph in target_graphs]
     comparisons = []
-    for target in dict.fromkeys(targets):
+    for target, candidate in zip(unique_targets, candidates, strict=True):
         goos, goarch = target.split("/")
-        candidate = report(base, target=target)
-        if any(candidate[key] != native[key] for key in ("baseCommit", "sourceCommit", "paths")):
-            raise RuntimeError("source or changed paths drifted during target comparison")
         differences = [key for key in (
             "scope", "goTests", "goBuilds", "omittedLegacyPackagesBeforeFallback",
         ) if candidate[key] != native[key]]

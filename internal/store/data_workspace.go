@@ -15,15 +15,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/workspacetransfer"
 )
 
-const defaultDataBackendID = "data_backend_fugue_default_r2"
-const defaultDataMultipartPartSize int64 = 64 * 1024 * 1024
+const defaultDataBackendID = workspacetransfer.DefaultBackendID
 
 var (
 	ErrDataBlobSizeMismatch = errors.New("data blob size does not match transfer plan")
@@ -122,7 +121,7 @@ func (s *Store) GetDataWorkspaceForPrincipal(idOrName, tenantID, actorType, acto
 }
 
 func (s *Store) CreateDataWorkspace(workspace model.DataWorkspace) (model.DataWorkspace, error) {
-	workspace = normalizeDataWorkspace(workspace)
+	workspace = workspacetransfer.NormalizeWorkspace(workspace)
 	if workspace.Name == "" {
 		return model.DataWorkspace{}, ErrInvalidInput
 	}
@@ -231,6 +230,9 @@ func (s *Store) CancelDataTransfer(id string) (model.DataTransfer, error) {
 	}
 	transfer.Status = model.DataTransferStatusCanceled
 	transfer.FinishedAt = &now
+	if transfer.Direction == model.DataTransferDirectionMigrate {
+		return s.cancelDataBackendMigration(transfer)
+	}
 	return s.UpdateDataTransfer(transfer)
 }
 
@@ -525,40 +527,6 @@ func normalizeDataBackend(backend model.DataBackend) model.DataBackend {
 	return backend
 }
 
-func normalizeDataWorkspace(workspace model.DataWorkspace) model.DataWorkspace {
-	workspace.Name = strings.TrimSpace(workspace.Name)
-	workspace.Slug = model.SlugifyOptional(workspace.Slug)
-	if workspace.Slug == "" {
-		workspace.Slug = model.Slugify(workspace.Name)
-	}
-	workspace.ProjectID = strings.TrimSpace(workspace.ProjectID)
-	workspace.DefaultRegion = strings.TrimSpace(workspace.DefaultRegion)
-	workspace.StorageBackendID = strings.TrimSpace(workspace.StorageBackendID)
-	if workspace.StorageBackendID == "" {
-		workspace.StorageBackendID = defaultDataBackendID
-	}
-	workspace.Assets = normalizeDataAssets(workspace.Assets)
-	return workspace
-}
-
-func normalizeDataAssets(assets []model.DataAsset) []model.DataAsset {
-	out := make([]model.DataAsset, 0, len(assets))
-	seen := map[string]struct{}{}
-	for _, asset := range assets {
-		asset = model.NormalizeDataAsset(asset)
-		if asset.Name == "" || asset.Path == "" {
-			continue
-		}
-		if _, exists := seen[asset.Name]; exists {
-			continue
-		}
-		seen[asset.Name] = struct{}{}
-		out = append(out, asset)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out
-}
-
 func normalizeDataWorkspaceAccessSubjectType(raw string) string {
 	switch strings.TrimSpace(strings.ToLower(raw)) {
 	case model.DataWorkspaceAccessSubjectTenant, "workspace", "user":
@@ -796,20 +764,6 @@ func scanDataBackend(scanner sqlRowScanner) (model.DataBackend, error) {
 	return normalizeDataBackend(backend), nil
 }
 
-func scanDataWorkspace(scanner sqlRowScanner) (model.DataWorkspace, error) {
-	var workspace model.DataWorkspace
-	var assetsRaw []byte
-	if err := scanner.Scan(&workspace.ID, &workspace.TenantID, &workspace.ProjectID, &workspace.Name, &workspace.Slug, &workspace.DefaultRegion, &workspace.StorageBackendID, &workspace.QuotaBytes, &workspace.UsedBytes, &assetsRaw, &workspace.CreatedAt, &workspace.UpdatedAt); err != nil {
-		return model.DataWorkspace{}, mapDBErr(err)
-	}
-	assets, err := decodeJSONValue[[]model.DataAsset](assetsRaw)
-	if err != nil {
-		return model.DataWorkspace{}, err
-	}
-	workspace.Assets = assets
-	return normalizeDataWorkspace(workspace), nil
-}
-
 func scanDataSnapshot(scanner sqlRowScanner) (model.DataSnapshot, error) {
 	var snapshot model.DataSnapshot
 	var manifestRaw []byte
@@ -822,30 +776,6 @@ func scanDataSnapshot(scanner sqlRowScanner) (model.DataSnapshot, error) {
 	}
 	snapshot.Manifest = model.NormalizeDataManifest(manifest)
 	return snapshot, nil
-}
-
-func scanDataTransfer(scanner sqlRowScanner) (model.DataTransfer, error) {
-	var transfer model.DataTransfer
-	var manifestRaw, planBlobsRaw, cacheRaw []byte
-	if err := scanner.Scan(&transfer.ID, &transfer.TenantID, &transfer.WorkspaceID, &transfer.SnapshotID, &transfer.Version, &transfer.Message, &transfer.Direction, &transfer.Status, &transfer.Source, &transfer.Target, &manifestRaw, &planBlobsRaw, &transfer.PartSize, &transfer.ExpiresAt, &transfer.BytesTotal, &transfer.BytesDone, &transfer.FilesTotal, &transfer.FilesDone, &transfer.ErrorCode, &transfer.ErrorMessage, &transfer.CreatedAt, &transfer.UpdatedAt, &transfer.StartedAt, &transfer.FinishedAt, &cacheRaw); err != nil {
-		return model.DataTransfer{}, mapDBErr(err)
-	}
-	manifest, err := decodeJSONValue[model.DataManifest](manifestRaw)
-	if err != nil {
-		return model.DataTransfer{}, err
-	}
-	transfer.Manifest = model.NormalizeDataManifest(manifest)
-	planBlobs, err := decodeJSONValue[[]model.DataTransferPlanBlob](planBlobsRaw)
-	if err != nil {
-		return model.DataTransfer{}, err
-	}
-	transfer.PlanBlobs = planBlobs
-	if len(cacheRaw) > 0 {
-		if err := json.Unmarshal(cacheRaw, &transfer.Cache); err != nil {
-			return model.DataTransfer{}, err
-		}
-	}
-	return transfer, nil
 }
 
 func scanDataGrant(scanner sqlRowScanner) (model.DataGrant, error) {
@@ -1183,7 +1113,7 @@ func (s *Store) pgListDataWorkspaces(tenantID, projectID string, platformAdmin b
 	defer rows.Close()
 	workspaces := []model.DataWorkspace{}
 	for rows.Next() {
-		workspace, err := scanDataWorkspace(rows)
+		workspace, err := workspacetransfer.ScanWorkspace(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -1202,7 +1132,7 @@ func (s *Store) pgGetDataWorkspace(idOrName, tenantID string, platformAdmin bool
 		args = append(args, tenantID)
 		query += ` AND tenant_id = $3`
 	}
-	return scanDataWorkspace(s.db.QueryRowContext(ctx, query, args...))
+	return workspacetransfer.ScanWorkspace(s.db.QueryRowContext(ctx, query, args...))
 }
 
 func (s *Store) pgListDataWorkspacesForPrincipal(tenantID, projectID, actorType, actorID string, platformAdmin bool) ([]model.DataWorkspace, error) {
@@ -1233,7 +1163,7 @@ func (s *Store) pgListDataWorkspacesForPrincipal(tenantID, projectID, actorType,
 	defer rows.Close()
 	workspaces := []model.DataWorkspace{}
 	for rows.Next() {
-		workspace, err := scanDataWorkspace(rows)
+		workspace, err := workspacetransfer.ScanWorkspace(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -1249,7 +1179,7 @@ func (s *Store) pgGetDataWorkspaceForPrincipal(idOrName, tenantID, actorType, ac
 		return s.pgGetDataWorkspace(idOrName, "", true)
 	}
 	slug := model.Slugify(idOrName)
-	return scanDataWorkspace(s.db.QueryRowContext(ctx, `
+	return workspacetransfer.ScanWorkspace(s.db.QueryRowContext(ctx, `
 SELECT id, COALESCE(tenant_id, ''), project_id, name, slug, default_region, storage_backend_id, quota_bytes, used_bytes, assets_json, created_at, updated_at
 FROM fugue_data_workspaces
 WHERE (id = $1 OR name = $1 OR slug = $2)
@@ -1270,7 +1200,7 @@ WHERE (id = $1 OR name = $1 OR slug = $2)
 func (s *Store) pgCreateDataWorkspace(workspace model.DataWorkspace) (model.DataWorkspace, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	workspace = normalizeDataWorkspace(workspace)
+	workspace = workspacetransfer.NormalizeWorkspace(workspace)
 	if workspace.ID == "" {
 		workspace.ID = model.NewID("data_ws")
 	}
@@ -1283,7 +1213,7 @@ func (s *Store) pgCreateDataWorkspace(workspace model.DataWorkspace) (model.Data
 	if err != nil {
 		return model.DataWorkspace{}, err
 	}
-	created, err := scanDataWorkspace(s.db.QueryRowContext(ctx, `
+	created, err := workspacetransfer.ScanWorkspace(s.db.QueryRowContext(ctx, `
 INSERT INTO fugue_data_workspaces (id, tenant_id, project_id, name, slug, default_region, storage_backend_id, quota_bytes, used_bytes, assets_json, created_at, updated_at)
 SELECT $1, $2, $3, $4, $5, $6, b.id, $8, $9, $10, $11, $11
 FROM (SELECT id FROM fugue_data_backends WHERE id=COALESCE($7::text,$12) AND (tenant_id IS NULL OR tenant_id=$2) FOR KEY SHARE) b
@@ -1300,6 +1230,8 @@ func (s *Store) pgUpdateDataWorkspace(idOrName, tenantID string, platformAdmin b
 	if err != nil {
 		return model.DataWorkspace{}, err
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 	if update.Name != nil {
 		current.Name = strings.TrimSpace(*update.Name)
 		current.Slug = model.Slugify(current.Name)
@@ -1311,13 +1243,17 @@ func (s *Store) pgUpdateDataWorkspace(idOrName, tenantID string, platformAdmin b
 		current.DefaultRegion = strings.TrimSpace(*update.DefaultRegion)
 	}
 	if update.StorageBackendID != nil {
-		current.StorageBackendID = strings.TrimSpace(*update.StorageBackendID)
-		if current.StorageBackendID == "" {
-			current.StorageBackendID = defaultDataBackendID
+		requested := strings.TrimSpace(*update.StorageBackendID)
+		if requested == "" {
+			requested = defaultDataBackendID
+		}
+		current.StorageBackendID, err = workspacetransfer.ResolveEmptyWorkspaceBackend(ctx, s.db, current, requested)
+		if err != nil {
+			return model.DataWorkspace{}, err
 		}
 	}
 	if update.Assets != nil {
-		current.Assets = normalizeDataAssets(*update.Assets)
+		current.Assets = workspacetransfer.NormalizeAssets(*update.Assets)
 	}
 	if update.QuotaBytes != nil {
 		current.QuotaBytes = *update.QuotaBytes
@@ -1327,9 +1263,7 @@ func (s *Store) pgUpdateDataWorkspace(idOrName, tenantID string, platformAdmin b
 	if err != nil {
 		return model.DataWorkspace{}, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	workspace, err := scanDataWorkspace(s.db.QueryRowContext(ctx, `
+	workspace, err := workspacetransfer.ScanWorkspace(s.db.QueryRowContext(ctx, `
 UPDATE fugue_data_workspaces
 SET project_id = $2, name = $3, slug = $4, default_region = $5, storage_backend_id = b.backend_id, quota_bytes = $7, assets_json = $8, updated_at = $9
 FROM (SELECT id AS backend_id FROM fugue_data_backends WHERE (id=$6 OR name=$6 OR slug=$11) AND (tenant_id IS NULL OR tenant_id=$10) ORDER BY (id=$6) DESC,id LIMIT 1 FOR KEY SHARE) b
@@ -1528,88 +1462,21 @@ func (s *Store) pgCreateDataTransfer(transfer model.DataTransfer) (model.DataTra
 	if err != nil {
 		return model.DataTransfer{}, err
 	}
-	transfer.Manifest = model.NormalizeDataManifest(transfer.Manifest)
-	if transfer.ID == "" {
-		transfer.ID = model.NewID("data_transfer")
-	}
-	now := time.Now().UTC()
-	if transfer.CreatedAt.IsZero() {
-		transfer.CreatedAt = now
-	}
-	transfer.UpdatedAt = now
-	if transfer.Status == "" {
-		transfer.Status = model.DataTransferStatusPlanned
-	}
-	if strings.TrimSpace(transfer.TenantID) == "" {
-		transfer.TenantID = workspace.TenantID
-	}
-	if transfer.PartSize == 0 {
-		transfer.PartSize = defaultDataMultipartPartSize
-	}
-	manifestJSON, err := marshalJSON(transfer.Manifest)
-	if err != nil {
-		return model.DataTransfer{}, err
-	}
-	cacheJSON, err := marshalNullableJSON(transfer.Cache)
-	if err != nil {
-		return model.DataTransfer{}, err
-	}
-	planBlobsJSON, err := marshalJSON(transfer.PlanBlobs)
-	if err != nil {
-		return model.DataTransfer{}, err
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return scanDataTransfer(s.db.QueryRowContext(ctx, `
-INSERT INTO fugue_data_transfers (id, tenant_id, workspace_id, snapshot_id, version, message, direction, status, source, target, manifest_json, plan_blobs_json, part_size, expires_at, bytes_total, bytes_done, files_total, files_done, error_code, error_message, created_at, updated_at, started_at, finished_at, prewarm_cache_json)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
-RETURNING id, COALESCE(tenant_id, ''), workspace_id, snapshot_id, version, message, direction, status, source, target, manifest_json, plan_blobs_json, part_size, expires_at, bytes_total, bytes_done, files_total, files_done, error_code, error_message, created_at, updated_at, started_at, finished_at, prewarm_cache_json
-`, transfer.ID, nullIfEmpty(transfer.TenantID), transfer.WorkspaceID, transfer.SnapshotID, transfer.Version, transfer.Message, transfer.Direction, transfer.Status, transfer.Source, transfer.Target, manifestJSON, planBlobsJSON, transfer.PartSize, transfer.ExpiresAt, transfer.BytesTotal, transfer.BytesDone, transfer.FilesTotal, transfer.FilesDone, transfer.ErrorCode, transfer.ErrorMessage, transfer.CreatedAt, transfer.UpdatedAt, transfer.StartedAt, transfer.FinishedAt, cacheJSON))
+	return workspacetransfer.Insert(ctx, s.db, workspace.TenantID, transfer)
 }
 
 func (s *Store) pgUpdateDataTransfer(transfer model.DataTransfer) (model.DataTransfer, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	expectedUpdatedAt := transfer.UpdatedAt
-	transfer.UpdatedAt = time.Now().UTC()
-	transfer.Manifest = model.NormalizeDataManifest(transfer.Manifest)
-	manifestJSON, err := marshalJSON(transfer.Manifest)
-	if err != nil {
-		return model.DataTransfer{}, err
-	}
-	cacheJSON, err := marshalNullableJSON(transfer.Cache)
-	if err != nil {
-		return model.DataTransfer{}, err
-	}
-	planBlobsJSON, err := marshalJSON(transfer.PlanBlobs)
-	if err != nil {
-		return model.DataTransfer{}, err
-	}
-	updated, err := scanDataTransfer(s.db.QueryRowContext(ctx, `
-UPDATE fugue_data_transfers
-SET snapshot_id = $2, version = $3, message = $4, status = $5, manifest_json = $6, plan_blobs_json = $7, part_size = $8, expires_at = $9, bytes_total = $10, bytes_done = $11, files_total = $12, files_done = $13, error_code = $14, error_message = $15, updated_at = $16, started_at = $17, finished_at = $18, prewarm_cache_json=$19
-WHERE id = $1 AND ($20::timestamptz='0001-01-01T00:00:00Z' OR updated_at=$20) AND (status NOT IN ('completed','failed','canceled') OR status=$5)
-RETURNING id, COALESCE(tenant_id, ''), workspace_id, snapshot_id, version, message, direction, status, source, target, manifest_json, plan_blobs_json, part_size, expires_at, bytes_total, bytes_done, files_total, files_done, error_code, error_message, created_at, updated_at, started_at, finished_at, prewarm_cache_json
-`, transfer.ID, transfer.SnapshotID, transfer.Version, transfer.Message, transfer.Status, manifestJSON, planBlobsJSON, transfer.PartSize, transfer.ExpiresAt, transfer.BytesTotal, transfer.BytesDone, transfer.FilesTotal, transfer.FilesDone, transfer.ErrorCode, transfer.ErrorMessage, transfer.UpdatedAt, transfer.StartedAt, transfer.FinishedAt, cacheJSON, expectedUpdatedAt))
-	if errors.Is(err, ErrNotFound) {
-		var exists bool
-		if checkErr := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM fugue_data_transfers WHERE id=$1)`, transfer.ID).Scan(&exists); checkErr != nil {
-			return model.DataTransfer{}, checkErr
-		}
-		if exists {
-			return model.DataTransfer{}, ErrConflict
-		}
-	}
-	return updated, err
+	return workspacetransfer.Update(ctx, s.db, transfer)
 }
 
 func (s *Store) pgGetDataTransfer(id string) (model.DataTransfer, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return scanDataTransfer(s.db.QueryRowContext(ctx, `
-SELECT id, COALESCE(tenant_id, ''), workspace_id, snapshot_id, version, message, direction, status, source, target, manifest_json, plan_blobs_json, part_size, expires_at, bytes_total, bytes_done, files_total, files_done, error_code, error_message, created_at, updated_at, started_at, finished_at, prewarm_cache_json
-FROM fugue_data_transfers WHERE id = $1
-`, id))
+	return workspacetransfer.Read(ctx, s.db, id, false)
 }
 
 func (s *Store) pgListDataTransfers(tenantID, workspaceID string, platformAdmin bool) ([]model.DataTransfer, error) {
@@ -1650,7 +1517,7 @@ func (s *Store) pgListDataTransferRows(tenantID, workspaceID string, platformAdm
 	defer rows.Close()
 	transfers := []model.DataTransfer{}
 	for rows.Next() {
-		transfer, err := scanDataTransfer(rows)
+		transfer, err := workspacetransfer.ScanTransfer(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -1803,7 +1670,7 @@ func (s *Store) pgGrantDataWorkspaceAccess(workspaceID, ownerTenantID string, pl
 		return model.DataWorkspaceAccessGrant{}, err
 	}
 	defer tx.Rollback()
-	workspace, err := scanDataWorkspace(tx.QueryRowContext(ctx, `
+	workspace, err := workspacetransfer.ScanWorkspace(tx.QueryRowContext(ctx, `
 SELECT id, COALESCE(tenant_id, ''), project_id, name, slug, default_region, storage_backend_id, quota_bytes, used_bytes, assets_json, created_at, updated_at
 FROM fugue_data_workspaces
 WHERE id = $1
@@ -1869,7 +1736,7 @@ func (s *Store) pgRevokeDataWorkspaceAccess(workspaceID, ownerTenantID string, p
 		return false, err
 	}
 	defer tx.Rollback()
-	workspace, err := scanDataWorkspace(tx.QueryRowContext(ctx, `
+	workspace, err := workspacetransfer.ScanWorkspace(tx.QueryRowContext(ctx, `
 SELECT id, COALESCE(tenant_id, ''), project_id, name, slug, default_region, storage_backend_id, quota_bytes, used_bytes, assets_json, created_at, updated_at
 FROM fugue_data_workspaces
 WHERE id = $1
@@ -1897,7 +1764,7 @@ WHERE workspace_id = $1 AND subject_type = $2 AND subject_id = $3
 func (s *Store) pgDataWorkspaceAccessRole(workspaceID, tenantID, actorType, actorID string, platformAdmin bool) (string, bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	workspace, err := scanDataWorkspace(s.db.QueryRowContext(ctx, `
+	workspace, err := workspacetransfer.ScanWorkspace(s.db.QueryRowContext(ctx, `
 SELECT id, COALESCE(tenant_id, ''), project_id, name, slug, default_region, storage_backend_id, quota_bytes, used_bytes, assets_json, created_at, updated_at
 FROM fugue_data_workspaces
 WHERE id = $1

@@ -2,18 +2,12 @@ package api
 
 import (
 	"context"
-	"fmt"
 
 	"fugue/internal/api/internal/producerobservation"
 )
 
 func (s *Server) platformProducerRuntime() *producerobservation.Runtime {
-	s.producerCaptureMu.Lock()
-	defer s.producerCaptureMu.Unlock()
-	if s.producerCaptureRuntime == nil {
-		s.producerCaptureRuntime = producerobservation.New()
-	}
-	return s.producerCaptureRuntime
+	return s.producerCapture.Runtime()
 }
 
 // ProducerRuntimeObservation is exposed only through the existing private Unix
@@ -21,18 +15,18 @@ func (s *Server) platformProducerRuntime() *producerobservation.Runtime {
 // bind the socket process to exact Pod/container/owner identities and bracket
 // fleet/old-process coverage; a local snapshot cannot certify its own fleet.
 func (s *Server) ProducerRuntimeObservation(ctx context.Context) (any, error) {
-	if ctx == nil || ctx.Err() != nil {
-		return nil, fmt.Errorf("producer runtime observation context unavailable")
+	return s.producerCapture.Observe(ctx)
+}
+
+func (s *Server) captureAdmission() producerobservation.Admission {
+	if s.testProducerCaptureAdmission != nil {
+		return s.testProducerCaptureAdmission
 	}
-	// Private enrollment can perform I/O while holding this setup mutex. A
-	// demand-driven observation refuses contention rather than awaiting it.
-	if !s.producerCaptureMu.TryLock() {
-		return nil, fmt.Errorf("producer runtime setup is busy")
+	return s.producerCapture.Admission()
+}
+
+func (s *Server) closePlatformProducerCaptureParticipant(ctx context.Context) {
+	if err := s.producerCapture.Close(ctx); err != nil && s.log != nil {
+		s.log.Printf("platform producer participant remains unclosed: %v", err)
 	}
-	defer s.producerCaptureMu.Unlock()
-	r := s.producerCaptureRuntime
-	if r == nil {
-		return nil, fmt.Errorf("producer runtime tracking unavailable")
-	}
-	return r.Snapshot(s.producerCaptureStarted, s.producerCaptureAdmission != nil, s.producerCaptureParticipant.observation), nil
 }
