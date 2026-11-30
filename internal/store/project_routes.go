@@ -3,25 +3,29 @@ package store
 import (
 	"context"
 	"database/sql"
-	"fmt"
-	"sort"
+	"slices"
 	"strings"
-	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/projectrouting"
+	"fugue/internal/store/internal/projectroutepg"
 )
+
+func (s *Store) projectRoutes() projectroutepg.Repository {
+	return projectroutepg.New(s.db, mapDBErr)
+}
 
 func (s *Store) GetProjectRouteTable(projectID string) (model.ProjectRouteTable, error) {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
 		return model.ProjectRouteTable{}, ErrInvalidInput
 	}
-	return s.pgGetProjectRouteTable(projectID)
+	return s.projectRoutes().Get(projectID)
 }
 
 func (s *Store) ListProjectRouteTables(tenantID string, platformAdmin bool) ([]model.ProjectRouteTable, error) {
 	tenantID = strings.TrimSpace(tenantID)
-	return s.pgListProjectRouteTables(tenantID, platformAdmin)
+	return s.projectRoutes().List(tenantID, platformAdmin)
 }
 
 func (s *Store) PutProjectRouteTable(projectID string, table model.ProjectRouteTable) (model.ProjectRouteTable, error) {
@@ -31,7 +35,7 @@ func (s *Store) PutProjectRouteTable(projectID string, table model.ProjectRouteT
 	}
 	table.ProjectID = projectID
 	table = model.NormalizeProjectRouteTable(table)
-	return s.pgPutProjectRouteTable(projectID, table)
+	return s.projectRoutes().Put(projectID, table, lockProjectForRouteWrite, s.pgListAppsByProjectIDs)
 }
 
 func (s *Store) DeleteProjectRouteTable(projectID string) (model.ProjectRouteTable, error) {
@@ -39,155 +43,7 @@ func (s *Store) DeleteProjectRouteTable(projectID string) (model.ProjectRouteTab
 	if projectID == "" {
 		return model.ProjectRouteTable{}, ErrInvalidInput
 	}
-	return s.pgDeleteProjectRouteTable(projectID)
-}
-
-func CompileProjectRouteTableBindings(table model.ProjectRouteTable, apps []model.App) ([]model.ProjectRouteBinding, error) {
-	return compileProjectRouteTableBindings(table, apps, true)
-}
-
-func TryCompileProjectRouteTableBindings(table model.ProjectRouteTable, apps []model.App) []model.ProjectRouteBinding {
-	bindings, _ := compileProjectRouteTableBindings(table, apps, false)
-	return bindings
-}
-
-func compileProjectRouteTableBindings(table model.ProjectRouteTable, apps []model.App, strict bool) ([]model.ProjectRouteBinding, error) {
-	table = model.NormalizeProjectRouteTable(table)
-	appByID := make(map[string]model.App, len(apps))
-	appByService := make(map[string]model.App, len(apps)*2)
-	for _, app := range apps {
-		if strings.TrimSpace(app.ProjectID) != strings.TrimSpace(table.ProjectID) {
-			continue
-		}
-		appByID[strings.TrimSpace(app.ID)] = app
-		for _, key := range projectRouteAppServiceKeys(app) {
-			if _, exists := appByService[key]; !exists {
-				appByService[key] = app
-			}
-		}
-	}
-
-	domainsByName := make(map[string]model.ProjectRouteDomain, len(table.Domains))
-	domainsByHost := make(map[string]model.ProjectRouteDomain, len(table.Domains))
-	for _, domain := range table.Domains {
-		normalized := model.NormalizeProjectRouteDomain(domain)
-		if normalized.Name != "" {
-			key := strings.ToLower(normalized.Name)
-			if _, exists := domainsByName[key]; exists && strict {
-				return nil, ErrConflict
-			}
-			domainsByName[key] = normalized
-		}
-		if normalized.Hostname != "" {
-			key := strings.ToLower(normalized.Hostname)
-			if _, exists := domainsByHost[key]; exists && strict {
-				return nil, ErrConflict
-			}
-			domainsByHost[key] = normalized
-		}
-	}
-
-	bindings := make([]model.ProjectRouteBinding, 0)
-	seenRoutes := make(map[string]struct{})
-	for _, entrypoint := range table.Entrypoints {
-		entrypoint = model.NormalizeProjectRouteEntrypoint(entrypoint)
-		domain, ok := resolveProjectRouteEntrypointDomain(entrypoint.Domain, table.Domains, domainsByName, domainsByHost)
-		if !ok {
-			if strict {
-				return nil, ErrInvalidInput
-			}
-			continue
-		}
-		for _, route := range entrypoint.Routes {
-			app, ok := resolveProjectRouteApp(route, appByID, appByService)
-			if !ok {
-				if strict {
-					return nil, ErrNotFound
-				}
-				continue
-			}
-			servicePort := model.AppPublicServicePort(app.Spec)
-			if servicePort <= 0 && app.Route != nil {
-				servicePort = app.Route.ServicePort
-			}
-			if servicePort <= 0 {
-				if strict {
-					return nil, ErrInvalidInput
-				}
-				continue
-			}
-			pathPrefix := model.NormalizeAppRoutePathPrefix(firstNonEmpty(route.PathPrefix, route.Path))
-			routeKey := strings.ToLower(domain.Hostname) + "\x00" + strings.ToLower(pathPrefix)
-			if _, exists := seenRoutes[routeKey]; exists {
-				if strict {
-					return nil, ErrConflict
-				}
-				continue
-			}
-			seenRoutes[routeKey] = struct{}{}
-			serviceName := strings.TrimSpace(route.Service)
-			if serviceName == "" {
-				serviceName = app.Name
-			}
-			bindings = append(bindings, model.ProjectRouteBinding{
-				Hostname:       domain.Hostname,
-				PathPrefix:     pathPrefix,
-				PublicURL:      model.AppRoutePublicURL(domain.Hostname, pathPrefix),
-				DomainName:     domain.Name,
-				EntrypointName: entrypoint.Name,
-				Service:        serviceName,
-				AppID:          app.ID,
-				AppName:        app.Name,
-				ServicePort:    servicePort,
-				TLS:            domain.TLS,
-				StripPrefix:    route.StripPrefix,
-				Rewrite:        strings.TrimSpace(route.Rewrite),
-			})
-		}
-	}
-	sort.SliceStable(bindings, func(i, j int) bool {
-		if bindings[i].Hostname != bindings[j].Hostname {
-			return bindings[i].Hostname < bindings[j].Hostname
-		}
-		if bindings[i].PathPrefix != bindings[j].PathPrefix {
-			return bindings[i].PathPrefix < bindings[j].PathPrefix
-		}
-		return bindings[i].AppName < bindings[j].AppName
-	})
-	return bindings, nil
-}
-
-func resolveProjectRouteEntrypointDomain(raw string, domains []model.ProjectRouteDomain, byName, byHost map[string]model.ProjectRouteDomain) (model.ProjectRouteDomain, bool) {
-	raw = strings.TrimSpace(raw)
-	if raw != "" {
-		if domain, ok := byName[strings.ToLower(raw)]; ok && domain.Hostname != "" {
-			return domain, true
-		}
-		if domain, ok := byHost[strings.ToLower(raw)]; ok && domain.Hostname != "" {
-			return domain, true
-		}
-		normalized := model.NormalizeProjectRouteDomain(model.ProjectRouteDomain{Hostname: raw})
-		if normalized.Hostname != "" {
-			return normalized, true
-		}
-	}
-	if len(domains) == 1 {
-		domain := model.NormalizeProjectRouteDomain(domains[0])
-		return domain, domain.Hostname != ""
-	}
-	return model.ProjectRouteDomain{}, false
-}
-
-func resolveProjectRouteApp(route model.ProjectRouteEntrypointRoute, byID, byService map[string]model.App) (model.App, bool) {
-	if appID := strings.TrimSpace(route.AppID); appID != "" {
-		app, ok := byID[appID]
-		return app, ok
-	}
-	if service := strings.TrimSpace(route.Service); service != "" {
-		app, ok := byService[strings.ToLower(service)]
-		return app, ok
-	}
-	return model.App{}, false
+	return s.projectRoutes().Delete(projectID)
 }
 
 func firstNonEmpty(values ...string) string {
@@ -199,258 +55,27 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-func projectRouteAppServiceKeys(app model.App) []string {
-	keys := []string{strings.ToLower(strings.TrimSpace(app.Name))}
-	if source := model.AppOriginSource(app); source != nil {
-		if service := strings.TrimSpace(source.ComposeService); service != "" {
-			keys = append(keys, strings.ToLower(service))
-		}
-	}
-	return keys
-}
-
-func findAppByProjectRouteTables(apps []model.App, tables []model.ProjectRouteTable, hostname, requestPath string, exact bool) (model.App, bool) {
-	hostname = normalizeAppDomainHostname(hostname)
-	requestPath = model.NormalizeAppRoutePathPrefix(requestPath)
-	appByID := make(map[string]model.App, len(apps))
-	appsByProject := make(map[string][]model.App)
-	for _, app := range apps {
-		if isDeletedApp(app) {
-			continue
-		}
-		appByID[strings.TrimSpace(app.ID)] = app
-		appsByProject[strings.TrimSpace(app.ProjectID)] = append(appsByProject[strings.TrimSpace(app.ProjectID)], app)
-	}
-	var (
-		best    model.ProjectRouteBinding
-		bestLen int
-		matched bool
-	)
-	for _, table := range tables {
-		for _, binding := range TryCompileProjectRouteTableBindings(table, appsByProject[strings.TrimSpace(table.ProjectID)]) {
-			if !strings.EqualFold(normalizeAppDomainHostname(binding.Hostname), hostname) {
-				continue
-			}
-			prefix := model.NormalizeAppRoutePathPrefix(binding.PathPrefix)
-			if exact {
-				if prefix != requestPath {
-					continue
-				}
-			} else if !routePathPrefixMatches(prefix, requestPath) {
-				continue
-			}
-			if !matched || len(prefix) > bestLen {
-				best = binding
-				bestLen = len(prefix)
-				matched = true
-			}
-		}
-	}
-	if !matched {
-		return model.App{}, false
-	}
-	app, ok := appByID[strings.TrimSpace(best.AppID)]
-	return app, ok
-}
-
 func (s *Store) pgGetAppByProjectRoute(hostname, requestPath string, exact bool) (model.App, error) {
 	apps, err := s.pgListAppsMetadata("", true)
 	if err != nil {
 		return model.App{}, err
 	}
-	tables, err := s.pgListProjectRouteTables("", true)
+	tables, err := s.projectRoutes().List("", true)
 	if err != nil {
 		return model.App{}, err
 	}
-	app, ok := findAppByProjectRouteTables(apps, tables, hostname, requestPath, exact)
+	app, ok := projectrouting.FindApp(slices.DeleteFunc(apps, isDeletedApp), tables, hostname, requestPath, exact)
 	if !ok {
 		return model.App{}, ErrNotFound
 	}
 	return s.pgGetApp(app.ID)
 }
 
-func sortProjectRouteTables(tables []model.ProjectRouteTable) {
-	sort.SliceStable(tables, func(i, j int) bool {
-		if tables[i].CreatedAt.Equal(tables[j].CreatedAt) {
-			return tables[i].ProjectID < tables[j].ProjectID
-		}
-		return tables[i].CreatedAt.Before(tables[j].CreatedAt)
-	})
-}
-
-func (s *Store) pgGetProjectRouteTable(projectID string) (model.ProjectRouteTable, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	table, err := scanProjectRouteTable(s.db.QueryRowContext(ctx, `
-SELECT project_id, tenant_id, domains_json, entrypoints_json, created_at, updated_at
-FROM fugue_project_route_tables
-WHERE project_id = $1
-`, projectID))
-	if err != nil {
-		return model.ProjectRouteTable{}, mapDBErr(err)
-	}
-	return table, nil
-}
-
-func (s *Store) pgListProjectRouteTables(tenantID string, platformAdmin bool) ([]model.ProjectRouteTable, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	query := `
-SELECT project_id, tenant_id, domains_json, entrypoints_json, created_at, updated_at
-FROM fugue_project_route_tables
-`
-	args := make([]any, 0, 1)
-	if !platformAdmin || strings.TrimSpace(tenantID) != "" {
-		query += `WHERE tenant_id = $1
-`
-		args = append(args, strings.TrimSpace(tenantID))
-	}
-	query += `ORDER BY created_at ASC`
-
-	rows, err := s.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("list project route tables: %w", err)
-	}
-	defer rows.Close()
-	tables := make([]model.ProjectRouteTable, 0)
-	for rows.Next() {
-		table, err := scanProjectRouteTable(rows)
-		if err != nil {
-			return nil, err
-		}
-		tables = append(tables, table)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate project route tables: %w", err)
-	}
-	return tables, nil
-}
-
-func (s *Store) pgPutProjectRouteTable(projectID string, table model.ProjectRouteTable) (model.ProjectRouteTable, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.ProjectRouteTable{}, fmt.Errorf("begin put project route table transaction: %w", err)
-	}
-	defer tx.Rollback()
-
-	project, err := scanProject(tx.QueryRowContext(ctx, `
+func lockProjectForRouteWrite(ctx context.Context, tx *sql.Tx, projectID string) (model.Project, error) {
+	return scanProject(tx.QueryRowContext(ctx, `
 SELECT id, tenant_id, name, slug, description, default_runtime_id, created_at, updated_at
 FROM fugue_projects
 WHERE id = $1
 FOR UPDATE
 `, projectID))
-	if err != nil {
-		return model.ProjectRouteTable{}, mapDBErr(err)
-	}
-	if strings.TrimSpace(table.TenantID) != "" && strings.TrimSpace(table.TenantID) != project.TenantID {
-		return model.ProjectRouteTable{}, ErrInvalidInput
-	}
-	table.ProjectID = project.ID
-	table.TenantID = project.TenantID
-	table = model.NormalizeProjectRouteTable(table)
-
-	apps, err := s.pgListAppsByProjectIDs([]string{project.ID})
-	if err != nil {
-		return model.ProjectRouteTable{}, err
-	}
-	bindings, err := CompileProjectRouteTableBindings(table, apps)
-	if err != nil {
-		return model.ProjectRouteTable{}, err
-	}
-
-	now := time.Now().UTC()
-	existing, err := scanProjectRouteTable(tx.QueryRowContext(ctx, `
-SELECT project_id, tenant_id, domains_json, entrypoints_json, created_at, updated_at
-FROM fugue_project_route_tables
-WHERE project_id = $1
-`, project.ID))
-	switch {
-	case err == nil:
-		table.CreatedAt = existing.CreatedAt
-	case errorsIsNotFound(err):
-		table.CreatedAt = now
-	default:
-		return model.ProjectRouteTable{}, mapDBErr(err)
-	}
-	table.UpdatedAt = now
-
-	domainsJSON, err := marshalJSON(table.Domains)
-	if err != nil {
-		return model.ProjectRouteTable{}, err
-	}
-	entrypointsJSON, err := marshalJSON(table.Entrypoints)
-	if err != nil {
-		return model.ProjectRouteTable{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `
-INSERT INTO fugue_project_route_tables (project_id, tenant_id, domains_json, entrypoints_json, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6)
-ON CONFLICT (project_id) DO UPDATE
-SET tenant_id = EXCLUDED.tenant_id,
-	domains_json = EXCLUDED.domains_json,
-	entrypoints_json = EXCLUDED.entrypoints_json,
-	updated_at = EXCLUDED.updated_at
-`, table.ProjectID, table.TenantID, domainsJSON, entrypointsJSON, table.CreatedAt, table.UpdatedAt); err != nil {
-		return model.ProjectRouteTable{}, fmt.Errorf("put project route table %s: %w", project.ID, err)
-	}
-	if err := tx.Commit(); err != nil {
-		return model.ProjectRouteTable{}, fmt.Errorf("commit put project route table transaction: %w", err)
-	}
-	table.Bindings = bindings
-	return table, nil
-}
-
-func (s *Store) pgDeleteProjectRouteTable(projectID string) (model.ProjectRouteTable, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.ProjectRouteTable{}, fmt.Errorf("begin delete project route table transaction: %w", err)
-	}
-	defer tx.Rollback()
-	table, err := scanProjectRouteTable(tx.QueryRowContext(ctx, `
-SELECT project_id, tenant_id, domains_json, entrypoints_json, created_at, updated_at
-FROM fugue_project_route_tables
-WHERE project_id = $1
-FOR UPDATE
-`, projectID))
-	if err != nil {
-		return model.ProjectRouteTable{}, mapDBErr(err)
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM fugue_project_route_tables WHERE project_id = $1`, projectID); err != nil {
-		return model.ProjectRouteTable{}, fmt.Errorf("delete project route table %s: %w", projectID, err)
-	}
-	if err := tx.Commit(); err != nil {
-		return model.ProjectRouteTable{}, fmt.Errorf("commit delete project route table transaction: %w", err)
-	}
-	return table, nil
-}
-
-func scanProjectRouteTable(scanner sqlScanner) (model.ProjectRouteTable, error) {
-	var table model.ProjectRouteTable
-	var domainsRaw []byte
-	var entrypointsRaw []byte
-	if err := scanner.Scan(&table.ProjectID, &table.TenantID, &domainsRaw, &entrypointsRaw, &table.CreatedAt, &table.UpdatedAt); err != nil {
-		return model.ProjectRouteTable{}, err
-	}
-	domains, err := decodeJSONValue[[]model.ProjectRouteDomain](domainsRaw)
-	if err != nil {
-		return model.ProjectRouteTable{}, err
-	}
-	entrypoints, err := decodeJSONValue[[]model.ProjectRouteEntrypoint](entrypointsRaw)
-	if err != nil {
-		return model.ProjectRouteTable{}, err
-	}
-	table.Domains = domains
-	table.Entrypoints = entrypoints
-	return model.NormalizeProjectRouteTable(table), nil
-}
-
-func errorsIsNotFound(err error) bool {
-	return err == sql.ErrNoRows || mapDBErr(err) == ErrNotFound
 }

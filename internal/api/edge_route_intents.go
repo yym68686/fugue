@@ -15,8 +15,8 @@ import (
 	"fugue/internal/httpx"
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/projectrouting"
 	"fugue/internal/routeartifact"
-	"fugue/internal/store"
 	"fugue/internal/trafficepoch"
 )
 
@@ -220,7 +220,7 @@ func (s *Server) deriveEdgeRouteIntentSnapshotWithCapture(ctx context.Context, s
 		tlsAllowlist = append(tlsAllowlist, model.EdgeTLSAllowlistEntry{Hostname: hostname, AppID: domain.AppID, TenantID: domain.TenantID, Status: domain.Status, TLSStatus: domain.TLSStatus})
 	}
 	for _, table := range projectRouteTables {
-		for _, routeBinding := range store.TryCompileProjectRouteTableBindings(table, appsByProjectID[strings.TrimSpace(table.ProjectID)]) {
+		for _, routeBinding := range projectrouting.TryCompileBindings(table, appsByProjectID[strings.TrimSpace(table.ProjectID)]) {
 			app, ok := appByID[strings.TrimSpace(routeBinding.AppID)]
 			if !ok {
 				continue

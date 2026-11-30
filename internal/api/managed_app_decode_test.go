@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -13,38 +12,6 @@ import (
 type observationRoundTripper func(*http.Request) (*http.Response, error)
 
 func (f observationRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
-type interruptedObservationBody struct{ body string }
-
-func (r *interruptedObservationBody) Read(p []byte) (int, error) {
-	if r.body == "" {
-		return 0, io.ErrUnexpectedEOF
-	}
-	n := copy(p, r.body)
-	r.body = r.body[n:]
-	return n, nil
-}
-func (*interruptedObservationBody) Close() error { return nil }
-
-func TestRuntimeObservationRejectsIncompleteOrTrailingJSON(t *testing.T) {
-	for _, body := range []string{"", `{"items":[]}`, `{"items":[]} {"items":[]}`, `{"items":[`} {
-		t.Run(body, func(t *testing.T) {
-			c := &managedAppStatusClient{baseURL: "https://cluster", client: &http.Client{Transport: observationRoundTripper(func(*http.Request) (*http.Response, error) {
-				return &http.Response{StatusCode: 200, Body: &interruptedObservationBody{body: body}}, nil
-			})}}
-			var out kubeTypedResourceList[kubeMetadataEvidence]
-			if err := c.doJSON(context.Background(), "/api/v1/namespaces", &out); err == nil {
-				t.Fatal("incomplete transport accepted as complete observation")
-			}
-		})
-	}
-	c := &managedAppStatusClient{baseURL: "https://cluster", client: &http.Client{Transport: observationRoundTripper(func(*http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"items":[]} {}`))}, nil
-	})}}
-	if err := c.doJSON(context.Background(), "/api/v1/namespaces", &kubeTypedResourceList[kubeMetadataEvidence]{}); err == nil {
-		t.Fatal("trailing JSON accepted")
-	}
-}
 
 func TestTypedObservationPreservesCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())

@@ -573,6 +573,28 @@ func NormalizeHostname(raw string) string {
 	return strings.Trim(strings.TrimSpace(strings.ToLower(raw)), ".")
 }
 
+// ResolveIntentApp matches exactly one DNS target to an application within its tenant.
+func ResolveIntentApp(record model.DNSRecord, apps map[string]model.App) (model.App, bool) {
+	if len(record.Values) != 1 {
+		return model.App{}, false
+	}
+	value := strings.TrimSpace(record.Values[0])
+	if app, ok := apps[value]; ok {
+		return app, app.TenantID == record.TenantID
+	}
+	var found model.App
+	for _, app := range apps {
+		if app.TenantID != record.TenantID || !strings.EqualFold(app.Name, value) {
+			continue
+		}
+		if found.ID != "" {
+			return model.App{}, false
+		}
+		found = app
+	}
+	return found, found.ID != ""
+}
+
 func RecordApp(record model.DNSRecord, appByID map[string]model.App) (model.App, bool) {
 	if len(record.Values) == 0 {
 		return model.App{}, false

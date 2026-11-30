@@ -7,7 +7,7 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
-	"fugue/internal/store"
+	"fugue/internal/projectrouting"
 )
 
 func TestImportGitHubV2GeneratedEntrypointPersistsRoutes(t *testing.T) {
@@ -69,7 +69,7 @@ services:
 	if err != nil {
 		t.Fatal(err)
 	}
-	bindings, err := store.CompileProjectRouteTableBindings(table, response.Apps)
+	bindings, err := projectrouting.CompileBindings(table, response.Apps)
 	if err != nil {
 		t.Fatal(err)
 	}

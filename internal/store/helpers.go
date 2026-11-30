@@ -6,27 +6,6 @@ import (
 	"fugue/internal/model"
 )
 
-func normalizeAPIKeyStatus(status string) string {
-	switch strings.TrimSpace(strings.ToLower(status)) {
-	case "", model.APIKeyStatusActive:
-		return model.APIKeyStatusActive
-	case model.APIKeyStatusDisabled:
-		return model.APIKeyStatusDisabled
-	default:
-		return model.APIKeyStatusActive
-	}
-}
-
-func normalizeAPIKeyForRead(key *model.APIKey) {
-	if key == nil {
-		return
-	}
-	key.Status = normalizeAPIKeyStatus(key.Status)
-	if key.Status != model.APIKeyStatusDisabled {
-		key.DisabledAt = nil
-	}
-}
-
 func isDeletedPhase(phase string) bool {
 	return strings.EqualFold(strings.TrimSpace(phase), "deleted")
 }

@@ -598,8 +598,8 @@ func installManagedAppInventoryServer(t *testing.T, server *Server, items []runt
 
 func cacheManagedPostgresStatus(server *Server, appID string, status runtime.ManagedBackingServiceStatus) {
 	now := time.Now()
-	server.managedAppStatusCache.setList(managedAppStatusListCacheEntry{
-		items: map[string]runtime.ManagedAppObject{
+	server.managedAppStatusCache.SetList(managedAppStatusListData{
+		Items: map[string]runtime.ManagedAppObject{
 			appID: {
 				Spec: runtime.ManagedAppSpec{AppID: appID},
 				Status: runtime.ManagedAppStatus{
@@ -607,9 +607,9 @@ func cacheManagedPostgresStatus(server *Server, appID string, status runtime.Man
 				},
 			},
 		},
-		ok:          true,
-		refreshedAt: now,
-		expiresAt:   now.Add(time.Minute),
+		OK:          true,
+		RefreshedAt: now,
+		ExpiresAt:   now.Add(time.Minute),
 	})
 }
 
@@ -1140,11 +1140,11 @@ func retainedManagedPostgresOrphan(tenantID, projectID, password, databaseURL, r
 
 func cacheManagedAppObject(server *Server, managed runtime.ManagedAppObject) {
 	now := time.Now()
-	server.managedAppStatusCache.setList(managedAppStatusListCacheEntry{
-		items:       map[string]runtime.ManagedAppObject{managed.Spec.AppID: managed},
-		ok:          true,
-		refreshedAt: now,
-		expiresAt:   now.Add(time.Minute),
+	server.managedAppStatusCache.SetList(managedAppStatusListData{
+		Items:       map[string]runtime.ManagedAppObject{managed.Spec.AppID: managed},
+		OK:          true,
+		RefreshedAt: now,
+		ExpiresAt:   now.Add(time.Minute),
 	})
 }
 

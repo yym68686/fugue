@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	pc "fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
+	"fugue/internal/projectrouting"
 )
 
 // A pin on immutable proposal content plus the current host's saved business
@@ -25,12 +26,12 @@ type HostedSuccessorClaim struct {
 
 func hostedBusinessRevision(in ProjectHostRouteInputs) (string, error) {
 	d, z, r := in.Domain, in.Zone, in.DNS
-	table, e := ProjectRoutesForHost(in.Table, d.Hostname)
+	table, e := projectrouting.ForHost(in.Table, d.Hostname)
 	if e != nil {
 		return "", e
 	}
 	table.ProjectID, table.TenantID = in.Project.ID, in.Project.TenantID
-	bindings, e := CompileProjectRouteTableBindings(table, in.Apps)
+	bindings, e := projectrouting.CompileBindings(table, in.Apps)
 	if e != nil {
 		return "", e
 	}

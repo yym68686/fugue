@@ -8,9 +8,11 @@ import (
 	"slices"
 	"time"
 
+	"fugue/internal/api/internal/projectrouteplan"
 	"fugue/internal/model"
 	pc "fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
+	"fugue/internal/projectrouting"
 	"fugue/internal/store"
 )
 
@@ -50,18 +52,18 @@ func matchHostedProjectIntent(in store.ProjectHostRouteInputs, p pc.HostedScopeP
 	// host-plan/apply. It never writes or requests replicas. Deliberately do
 	// not pass the intended target list as an edit (that would manufacture
 	// an apparent match to an unapplied plan).
-	scoped, err := store.ProjectRoutesForHost(in.Table, p.Host)
+	scoped, err := projectrouting.ForHost(in.Table, p.Host)
 	if err != nil {
 		return hostedProjectBinding{}, err
 	}
 	in.Table = scoped
-	current, _, changed, err := buildProjectHostRoutePlan(in, model.ProjectHostRouteEdit{Hostname: p.Host})
+	current, _, changed, err := projectrouteplan.Build(in, model.ProjectHostRouteEdit{Hostname: p.Host})
 	if err != nil || changed || !maps.Equal(current.Before, current.After) {
 		return hostedProjectBinding{}, errors.Join(bad, err)
 	}
 	table := model.NormalizeProjectRouteTable(in.Table)
 	table.ProjectID, table.TenantID = in.Project.ID, in.Project.TenantID
-	bindings, err := store.CompileProjectRouteTableBindings(table, in.Apps)
+	bindings, err := projectrouting.CompileBindings(table, in.Apps)
 	if err != nil {
 		return hostedProjectBinding{}, err
 	}
