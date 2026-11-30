@@ -240,8 +240,13 @@ derived from Guardian's read-only preview for a healthy settled predecessor;
 the exact prepared bundle is bound to it, not a Git lane or mutable tag.
 
 Ed25519 approvals cover only the digest of that exact intent, under a
-cluster-scoped owner key loaded from outside source and build systems. An
-artifact receipt alone is not an approval. The executor must verify the
+cluster-scoped owner key loaded from outside source and build systems.
+Use `fugue-production-control verify-approval SUBMISSION APPROVAL EXPECTED_KEY_ID OWNER_PUBLIC_PEM`
+to check the signed intent, expiry and SHA-256 fingerprint of the public key
+before using a journal credential. Obtain the key through the independent
+owner channel and compare the fingerprint against the enrolled key. This
+offline check verifies the supplied key and signature without enrolling the
+key, recording approval or granting write authority. The executor must verify the
 configured key, signature, expiration, predecessor and fence at execution
 time. An approval row in the journal is not sufficient for execution.
 The execution journal pins the imported last verified version until an

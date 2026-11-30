@@ -33,6 +33,7 @@ import (
 
 const usage = `usage: fugue-production-control inspect SUBMISSION
        fugue-production-control sign SUBMISSION EXPECTED_DIGEST KEY_ID PRIVATE_PKCS8_PEM TTL
+       fugue-production-control verify-approval SUBMISSION APPROVAL EXPECTED_KEY_ID OWNER_PUBLIC_PEM
        fugue-production-control sign-execution-witness DRAFT REVIEWED_FILE_DIGEST OBSERVER_PKCS8_PEM TTL
        fugue-production-control sign-deployment-cutover DRAFT REVIEWED_FILE_DIGEST OBSERVER_PKCS8_PEM TTL
        fugue-production-control journal-recovery-create JOURNAL_CONFIG PG_SERVICE_FILE PG_SERVICE NEW_PRIVATE_DIRECTORY
@@ -926,6 +927,8 @@ func run(ctx context.Context, args []string, out io.Writer, now func() time.Time
 			return err
 		}
 		return emit(approval)
+	case "verify-approval":
+		return verifyOwnerApproval(args[1:], now(), emit)
 	case "record-intent":
 		if len(args) != 4 {
 			return errors.New(usage)

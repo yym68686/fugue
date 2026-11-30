@@ -1066,6 +1066,10 @@ and does not record an intent or submit a release. Use the standalone
   a network connection. It requires the reviewed digest and an owner-only
   Ed25519 PKCS#8 PEM key. The private signing key stays off the journal,
   provider, and CI hosts.
+- `verify-approval SUBMISSION APPROVAL EXPECTED_KEY_ID OWNER_PUBLIC_PEM` checks
+  the signed intent and expiry offline. Compare the reported public key
+  fingerprint with the independently enrolled owner key before recording the
+  approval.
 - `record-intent JOURNAL_CONFIG ACTOR SUBMISSION` and
   `record-approval JOURNAL_CONFIG APPROVAL` append to PostgreSQL. Give the
   unsigned intake principal SELECT/INSERT on intents and INSERT on audit.

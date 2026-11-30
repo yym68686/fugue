@@ -171,6 +171,61 @@ func TestOfflineApprovalRequiresExactReviewedSubmission(t *testing.T) {
 	if err := approval.Verify(intent, owners, now); err != nil {
 		t.Fatal(err)
 	}
+	approvalPath := filepath.Join(dir, "approval.json")
+	if err := os.WriteFile(approvalPath, out.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	publicDER, err := x509.MarshalPKIXPublicKey(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicPath := filepath.Join(dir, "owner-public.pem")
+	if err := os.WriteFile(publicPath, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: publicDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wrongPublic, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongDER, err := x509.MarshalPKIXPublicKey(wrongPublic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongPath := filepath.Join(dir, "wrong-public.pem")
+	if err := os.WriteFile(wrongPath, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: wrongDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check := []string{"verify-approval", submission, approvalPath, "owner-a", publicPath}
+	out.Reset()
+	if err := run(ctx, check, &out, clock); err != nil {
+		t.Fatal(err)
+	}
+	var verified struct {
+		IntentDigest, KeyID, PublicKeyDigest string
+		ExpiresAt                            int64 `json:"expiresAtUnix"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &verified); err != nil || verified.IntentDigest != review.Digest ||
+		verified.KeyID != "owner-a" || verified.PublicKeyDigest != fmt.Sprintf("sha256:%x", sha256.Sum256(publicDER)) ||
+		verified.ExpiresAt != approval.ExpiresAt {
+		t.Fatalf("unexpected offline verification report: %+v, %v", verified, err)
+	}
+	for _, test := range []struct {
+		name, keyID, keyFile string
+		at                   time.Time
+	}{
+		{name: "expired", keyID: "owner-a", keyFile: publicPath, at: now.Add(10 * time.Minute)},
+		{name: "wrong owner", keyID: "owner-b", keyFile: publicPath, at: now},
+		{name: "wrong public key", keyID: "owner-a", keyFile: wrongPath, at: now},
+		{name: "private key", keyID: "owner-a", keyFile: private, at: now},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			args := []string{"verify-approval", submission, approvalPath, test.keyID, test.keyFile}
+			out.Reset()
+			if err := run(ctx, args, &out, func() time.Time { return test.at }); err == nil || out.Len() != 0 {
+				t.Fatalf("invalid approval was accepted: %v", err)
+			}
+		})
+	}
 }
 
 func TestSignRegistryRehomeAdmissionBindsExactFreshObservation(t *testing.T) {
