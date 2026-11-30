@@ -76,6 +76,23 @@ replacement. Neither value is evidence that production write permission has
 been transferred or revoked. The scanner never connects to production and
 cannot certify a cutover.
 
+`go run ./cmd/fugue-control-migration check-source-ci .` checks the
+reviewed workflows retained for tests and candidate builds during migration.
+After deleting the old control plane, use `check-retired-source .` in its
+place in CI. It also rejects any remaining workflow outside that set,
+local Actions, production declarations, and Git release inputs. Run it
+from a clean checkout of the final commit and separately reconcile the
+tracked script dispositions with actual removals. Source checks do not
+inspect installed GitHub runner access, live GitHub settings or provider
+permissions; use the production cutover evidence for those boundaries.
+
+CLI version tags produce downloadable CI candidate archives with checksum
+files and repository read access. A maintainer can inspect the run for the
+exact tag, verify the packaged checksums, and attach those assets to a
+public GitHub Release separately to preserve the existing CLI download
+URLs. Neither the CI artifact nor the public CLI release authorizes a
+Fugue production deployment.
+
 Guardian publication previews use the same candidate, live predecessor,
 health and exact rollback-manifest checks as the writer. They expose the
 current resource version and prewrite workload identity and use an HTTP

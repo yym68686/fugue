@@ -6,6 +6,7 @@ DOCKER ?= docker
 
 test:
 	go run ./cmd/fugue-control-migration check .
+	go run ./cmd/fugue-control-migration check-source-ci .
 	python3 scripts/generate_postgres_image_catalog.py --check
 	python3 -m unittest scripts.test_generate_postgres_image_catalog
 	python3 -m unittest scripts.test_baked_postgres scripts.test_release_external_controller

@@ -579,6 +579,7 @@ workflow-job	.github/workflows/build-native-control.yml#candidate-binaries	migra
 workflow-job	.github/workflows/build-native-control.yml#candidate-images	migrate	unprivileged OCI archive export without registry or production access
 workflow-job	.github/workflows/build-native-control.yml#observer-tests	migrate	unprivileged observer tests on disposable PostgreSQL
 workflow-job	.github/workflows/build-native-control.yml#release-origin-test	migrate	unprivileged release origin smoke test using local OCI fixtures
+workflow-job	.github/workflows/build-native-control.yml#source-ci-boundary	migrate	unprivileged source-only CI authority check
 workflow-job	.github/workflows/ci.yml#agent_edge_activation	migrate	native platform policy and reconciliation
 workflow-job	.github/workflows/ci.yml#agent_edge_shadow_policy	migrate	native platform policy and reconciliation
 workflow-job	.github/workflows/ci.yml#agent_edge_trust	migrate	native platform policy and reconciliation
@@ -704,6 +705,6 @@ workflow-job	.github/workflows/ci.yml#traffic_safety_stage0	migrate	native platf
 workflow-job	.github/workflows/ci.yml#worker_standby_observation	migrate	Guardian Front/Worker coordination
 workflow-job	.github/workflows/ci.yml#workload_memory_policy	migrate	native policy, observation or maintenance
 workflow-job	.github/workflows/daily-audit.yml#test	migrate	unprivileged source checks or build
-workflow-job	.github/workflows/release-cli.yml#release	migrate	unprivileged source checks or build
+workflow-job	.github/workflows/release-cli.yml#package	migrate	unprivileged tagged CLI candidate build
 workflow-schedule	.github/workflows/ci.yml#*/5 * * * *	migrate	move production work to the native scheduler; separate read-only observations
 workflow-schedule	.github/workflows/ci.yml#23 18 * * *	migrate	move production work to the native scheduler; separate read-only observations

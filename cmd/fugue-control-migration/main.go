@@ -38,8 +38,8 @@ func main() {
 }
 
 func run(args []string, out io.Writer) error {
-	if len(args) != 2 || (args[0] != "scan" && args[0] != "check") {
-		return errors.New("usage: fugue-control-migration <scan|check> REPOSITORY")
+	if len(args) != 2 || !slices.Contains([]string{"scan", "check", "check-source-ci", "check-retired-source"}, args[0]) {
+		return errors.New("usage: fugue-control-migration <scan|check|check-source-ci|check-retired-source> REPOSITORY")
 	}
 	root, err := filepath.Abs(args[1])
 	if err != nil {
@@ -52,6 +52,9 @@ func run(args []string, out io.Writer) error {
 		return fmt.Errorf("list tracked legacy surfaces: %w", err)
 	}
 	files := strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00")
+	if args[0] == "check-source-ci" || args[0] == "check-retired-source" {
+		return checkSourceCI(root, files, args[0] == "check-retired-source", out)
+	}
 	items, err := scan(files, func(name string) ([]byte, error) {
 		return os.ReadFile(filepath.Join(root, name))
 	})
