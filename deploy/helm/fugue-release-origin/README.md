@@ -48,5 +48,39 @@ their exact sealed release identities before any production rehome. The
 release journal and Guardian still govern approval and execution. The
 origin's stored images provide input to that process.
 
+### K3s pulls while GitHub is disconnected
+
+The bootstrapper can render node configuration for legacy GHCR image names
+that are still present in workload objects, operator catalogs or saved
+recovery inputs. Retain the exact OCI graph under
+`runtime-recovery/<GHCR repository path>` on the independent origin first.
+For example, `ghcr.io/example/component@sha256:…` resolves to the same digest
+under `runtime-recovery/example/component`. K3s rewrites the repository path
+and preserves the digest or tag. Inventory both workload templates and their
+generating configuration. Replace mutable tags with the running digests
+through their approved control paths before disabling GHCR fallback.
+
+```sh
+fugue-release-bootstrap render-k3s-registry-mirror REGISTRY NODE_CA_FILE registries
+fugue-release-bootstrap render-k3s-registry-mirror REGISTRY NODE_CA_FILE config
+```
+
+Pass the independent TLS hostname, with a port if needed, as `REGISTRY`.
+`NODE_CA_FILE` is the absolute CA path on each enrolled node. Append the
+absolute path of that node's existing `registries.yaml` to both commands
+when present. The renderer preserves TLS entries outside this enrollment and
+rejects other explicit mirrors because K3s disables default endpoint fallback
+for every configured mirror. The first command renders `registries.yaml`.
+The second renders the corresponding K3s configuration drop-in. The
+commands read local files and write to standard output.
+
+Before applying the pair, verify node DNS and TLS reachability and confirm
+the origin can start after node failure without pulling any of its own
+dependencies from GHCR. Install both files and the reviewed CA as part of
+the authorized node cutover. After reloading K3s, test a cold pull of an
+approved digest and verify a missing digest attempts only the independent
+origin with GitHub routes blocked. Repeat on each eligible node before
+using it in the production disconnection exercise.
+
 For a local check with Helm, Docker, Ruby, jq and OpenSSL, run
 `bash deploy/helm/fugue-release-origin/smoke-test.sh`.

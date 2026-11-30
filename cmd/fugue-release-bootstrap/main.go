@@ -34,6 +34,7 @@ import (
 
 const usage = `usage: fugue-release-bootstrap verify-release-recovery-archive ARCHIVE EXPECTED_SHA256 [MIRROR_CONFIG]
        fugue-release-bootstrap verify-candidate-oci-archive ARCHIVE SOURCE_SHA ARCHIVE_SHA256 MANIFEST_SHA256 CONFIG_SHA256 [PLATFORM]
+       fugue-release-bootstrap render-k3s-registry-mirror REGISTRY NODE_CA_FILE {registries|config} [EXISTING_REGISTRIES]
        fugue-release-bootstrap draft-release-registry-rehome ARCHIVE EXPECTED_SHA256 MIRROR_CONFIG
        fugue-release-bootstrap verify-release-registry-rehome BUNDLE EXPECTED_SHA256 [REGISTRY_ENDPOINT_CONFIG]
        fugue-release-bootstrap verify-release-registry-rehome-baseline BASELINE BASELINE_PIN BUNDLE BUNDLE_PIN [REGISTRY_ENDPOINT_CONFIG]
@@ -87,6 +88,9 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, out io.Writer) error {
+	if len(args) != 0 && args[0] == "render-k3s-registry-mirror" {
+		return renderK3sRegistryMirror(args[1:], out)
+	}
 	if len(args) != 0 && args[0] == "verify-candidate-oci-archive" {
 		return verifyCandidateOCIArchive(ctx, args[1:], out)
 	}
