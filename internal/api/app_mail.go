@@ -16,14 +16,9 @@ import (
 
 var mailLocalPart = regexp.MustCompile(`^[a-z0-9]+(?:[._+%-][a-z0-9]+)*$`)
 
-func (s *Server) mailProvider(ctx context.Context, method, path string, input any) (json.RawMessage, error) {
-	return appmail.NewProvider(s.store).Request(ctx, method, path, input)
-}
-
 func (s *Server) waitForAppMailReconciliation(ctx context.Context, binding model.AppMailBinding) (json.RawMessage, error) {
-	return appmail.AwaitReconciliation(ctx, binding, s.store.GetAppMailReconciliation, func(ctx context.Context) (json.RawMessage, error) {
-		return s.mailProvider(ctx, http.MethodGet, url.PathEscape(binding.AppID), nil)
-	})
+	provider := appmail.NewProvider(s.appMail)
+	return appmail.AwaitReconciliation(ctx, binding, s.appMail.GetAppMailReconciliation, provider.ObserveBinding)
 }
 
 func (s *Server) appMailAuthorized(w http.ResponseWriter, r *http.Request, write bool) (model.App, bool) {
@@ -44,7 +39,7 @@ func (s *Server) handleGetMailPlatformConfig(w http.ResponseWriter, r *http.Requ
 		httpx.WriteError(w, 403, "platform administrator required")
 		return
 	}
-	cfg, err := s.store.GetMailPlatformConfig()
+	cfg, err := s.appMail.GetMailPlatformConfig()
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
@@ -66,7 +61,7 @@ func (s *Server) handlePutMailPlatformConfig(w http.ResponseWriter, r *http.Requ
 		s.writeStoreError(w, err)
 		return
 	}
-	app, err := s.store.GetApp(cfg.MailflareAppID)
+	app, err := s.appMail.GetApp(cfg.MailflareAppID)
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
@@ -75,7 +70,7 @@ func (s *Server) handlePutMailPlatformConfig(w http.ResponseWriter, r *http.Requ
 		httpx.WriteError(w, 409, "mail provider needs a public HTTPS route, service token and matching app base domain")
 		return
 	}
-	if err = s.store.SaveMailPlatformConfig(cfg); err != nil {
+	if err = s.appMail.SaveMailPlatformConfig(cfg); err != nil {
 		s.writeStoreError(w, err)
 		return
 	}
@@ -103,20 +98,17 @@ func (s *Server) handleGetAppMail(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	binding, err := s.store.GetAppMailBinding(app.ID)
+	binding, err := s.appMail.GetAppMailBinding(app.ID)
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
 	}
-	if binding.TenantID != app.TenantID || binding.ProjectID != app.ProjectID {
+	if binding.AppID != app.ID || binding.TenantID != app.TenantID || binding.ProjectID != app.ProjectID {
 		httpx.WriteError(w, 409, "mail binding needs explicit migration after app transfer")
 		return
 	}
 	// GET never mutates: background reconciliation applies saved intent.
-	provider, err := s.mailProvider(r.Context(), http.MethodGet, url.PathEscape(app.ID), nil)
-	if err == nil {
-		err = appmail.ValidateObservation(provider, binding)
-	}
+	provider, err := appmail.NewProvider(s.appMail).ObserveBinding(r.Context(), binding)
 	result := map[string]any{"binding": binding, "reconciled": err == nil}
 	s.addMailServiceURL(result)
 	if err != nil {
@@ -161,7 +153,7 @@ func (s *Server) handlePutAppMail(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, 409, "inactive application cannot enable mail")
 		return
 	}
-	cfg, err := s.store.GetMailPlatformConfig()
+	cfg, err := s.appMail.GetMailPlatformConfig()
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
@@ -170,7 +162,7 @@ func (s *Server) handlePutAppMail(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, 409, "mail service is disabled")
 		return
 	}
-	binding, err := s.store.SaveAppMailBinding(model.AppMailBinding{AppID: app.ID, TenantID: app.TenantID, ProjectID: app.ProjectID, Hostname: host, LocalPart: input.LocalPart, State: input.State}, *input.Expected)
+	binding, err := s.appMail.SaveAppMailBinding(model.AppMailBinding{AppID: app.ID, TenantID: app.TenantID, ProjectID: app.ProjectID, Hostname: host, LocalPart: input.LocalPart, State: input.State}, *input.Expected)
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
@@ -192,11 +184,11 @@ func (s *Server) handlePutAppMail(w http.ResponseWriter, r *http.Request) {
 // path/query credentials. The configured route, not a hardcoded product URL,
 // is authoritative for API examples and independent mailbox Web login.
 func (s *Server) addMailServiceURL(result map[string]any) {
-	cfg, err := s.store.GetMailPlatformConfig()
+	cfg, err := s.appMail.GetMailPlatformConfig()
 	if err != nil {
 		return
 	}
-	app, err := s.store.GetApp(cfg.MailflareAppID)
+	app, err := s.appMail.GetApp(cfg.MailflareAppID)
 	if err != nil || app.Route == nil {
 		return
 	}
@@ -225,7 +217,7 @@ func (s *Server) handleCreateAppMailCredential(w http.ResponseWriter, r *http.Re
 	if !decodeMailInput(w, r, &input) {
 		return
 	}
-	binding, err := s.store.GetAppMailBinding(app.ID)
+	binding, err := s.appMail.GetAppMailBinding(app.ID)
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
@@ -238,7 +230,7 @@ func (s *Server) handleCreateAppMailCredential(w http.ResponseWriter, r *http.Re
 		httpx.WriteError(w, 502, err.Error())
 		return
 	}
-	raw, err := s.mailProvider(r.Context(), http.MethodPost, url.PathEscape(app.ID)+"/credentials", map[string]any{"generation": input.Generation, "mailboxId": input.MailboxID})
+	raw, err := appmail.NewProvider(s.appMail).CreateCredential(r.Context(), app.ID, input.Generation, input.MailboxID)
 	if err != nil {
 		httpx.WriteError(w, 502, err.Error())
 		return
@@ -265,7 +257,7 @@ func (s *Server) handleSetAppMailboxLogin(w http.ResponseWriter, r *http.Request
 		httpx.WriteError(w, 400, "invalid mailbox login request")
 		return
 	}
-	binding, err := s.store.GetAppMailBinding(app.ID)
+	binding, err := s.appMail.GetAppMailBinding(app.ID)
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
@@ -278,7 +270,7 @@ func (s *Server) handleSetAppMailboxLogin(w http.ResponseWriter, r *http.Request
 		httpx.WriteError(w, 502, err.Error())
 		return
 	}
-	raw, err := s.mailProvider(r.Context(), http.MethodPost, url.PathEscape(app.ID)+"/login", map[string]any{"generation": input.Generation, "mailboxId": input.MailboxID, "enabled": *input.Enabled})
+	raw, err := appmail.NewProvider(s.appMail).SetMailboxLogin(r.Context(), app.ID, input.Generation, input.MailboxID, *input.Enabled)
 	if err != nil {
 		httpx.WriteError(w, 502, err.Error())
 		return
@@ -303,7 +295,7 @@ func (s *Server) handleRevokeAppMailCredential(w http.ResponseWriter, r *http.Re
 		httpx.WriteError(w, 400, "invalid credential id")
 		return
 	}
-	binding, err := s.store.GetAppMailBinding(app.ID)
+	binding, err := s.appMail.GetAppMailBinding(app.ID)
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
@@ -312,7 +304,7 @@ func (s *Server) handleRevokeAppMailCredential(w http.ResponseWriter, r *http.Re
 		httpx.WriteError(w, 409, "mail binding ownership changed")
 		return
 	}
-	raw, err := s.mailProvider(r.Context(), http.MethodDelete, url.PathEscape(app.ID)+"/credentials", map[string]string{"id": input.ID})
+	raw, err := appmail.NewProvider(s.appMail).RevokeCredential(r.Context(), app.ID, input.ID)
 	if err != nil {
 		httpx.WriteError(w, 502, err.Error())
 		return

@@ -53,10 +53,6 @@ func (f providerConfigFixture) GetMailPlatformConfig() (model.MailPlatformConfig
 
 func (f providerConfigFixture) GetApp(string) (model.App, error) { return f.app, nil }
 
-func (f providerConfigFixture) SaveAppMailProviderDNS(model.AppMailBinding, []model.AppMailDNSRecord) error {
-	panic("configuration checks must never write a DNS observation")
-}
-
 func TestProviderReadinessRejectsMismatchedSuffixAndCredentials(t *testing.T) {
 	app := model.App{
 		Route: &model.AppRoute{Hostname: "mail.example.test", PublicURL: "https://mail.example.test"},

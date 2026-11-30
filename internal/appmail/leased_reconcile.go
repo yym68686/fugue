@@ -5,27 +5,19 @@ import (
 	"errors"
 	"time"
 
+	"fugue/internal/appmail/contract"
 	"fugue/internal/model"
-	"fugue/internal/store"
+	storecontract "fugue/internal/store/contract"
 )
 
-type LeasedReconcileStore interface {
-	GetAppMetadata(string) (model.App, error)
-	ClaimAppMailReconciliation(context.Context) (store.AppMailReconcileLease, bool, error)
-	CheckAppMailReconciliationLease(context.Context, store.AppMailReconcileLease) error
-	RevokeAppMailReconciliation(context.Context, store.AppMailReconcileLease) error
-	SaveAppMailReconciliationDNS(context.Context, store.AppMailReconcileLease, []model.AppMailDNSRecord) error
-	FinishAppMailReconciliation(context.Context, store.AppMailReconcileLease, store.AppMailReconcileResult) (bool, error)
-}
-
 type LeasedReconciler struct {
-	store      LeasedReconcileStore
+	store      contract.LeasedReconcileStore
 	sync       func(context.Context, model.AppMailBinding, func([]model.AppMailDNSRecord) error) error
 	recheck    func() error
 	baseDomain string
 }
 
-func NewLeasedReconciler(st LeasedReconcileStore, provider Provider, baseDomain string) (LeasedReconciler, error) {
+func NewLeasedReconciler(st contract.LeasedReconcileStore, provider Provider, baseDomain string) (LeasedReconciler, error) {
 	if normalizeDomain(baseDomain) == "" {
 		return LeasedReconciler{}, errors.New("application base domain is required for mail reconciliation")
 	}
@@ -60,40 +52,40 @@ func (r LeasedReconciler) RunOnce(ctx context.Context) (bool, error) {
 	return true, errors.Join(attemptErr, finishErr)
 }
 
-func (r LeasedReconciler) advance(ctx context.Context, lease store.AppMailReconcileLease) (store.AppMailReconcileResult, error) {
+func (r LeasedReconciler) advance(ctx context.Context, lease contract.AppMailReconcileLease) (contract.AppMailReconcileResult, error) {
 	binding := lease.Binding
 	if binding.State != "revoked" {
 		app, appErr := r.store.GetAppMetadata(binding.AppID)
-		if appErr != nil && !errors.Is(appErr, store.ErrNotFound) {
-			return store.AppMailReconcileMetadataUnavailable, appErr
+		if appErr != nil && !errors.Is(appErr, storecontract.ErrNotFound) {
+			return contract.AppMailReconcileMetadataUnavailable, appErr
 		}
 		if invalidOwner(app, appErr, binding, r.baseDomain) {
 			if err := r.recheck(); err != nil {
-				return store.AppMailReconcileMetadataUnavailable, err
+				return contract.AppMailReconcileMetadataUnavailable, err
 			}
 			// The tombstone is the next desired generation; never send the
 			// retired active generation or fabricate a success for it.
 			err := r.store.RevokeAppMailReconciliation(ctx, lease)
-			if errors.Is(err, store.ErrConflict) {
-				return store.AppMailReconcileDesiredChanged, nil
+			if errors.Is(err, storecontract.ErrConflict) {
+				return contract.AppMailReconcileDesiredChanged, nil
 			}
-			return store.AppMailReconcileDesiredChanged, err
+			return contract.AppMailReconcileDesiredChanged, err
 		}
 	}
 	if err := r.store.CheckAppMailReconciliationLease(ctx, lease); err != nil {
-		if errors.Is(err, store.ErrConflict) {
-			return store.AppMailReconcileDesiredChanged, nil
+		if errors.Is(err, storecontract.ErrConflict) {
+			return contract.AppMailReconcileDesiredChanged, nil
 		}
-		return store.AppMailReconcileMetadataUnavailable, err
+		return contract.AppMailReconcileMetadataUnavailable, err
 	}
 	err := r.sync(ctx, binding, func(records []model.AppMailDNSRecord) error {
 		return r.store.SaveAppMailReconciliationDNS(ctx, lease, records)
 	})
-	if errors.Is(err, store.ErrConflict) {
-		return store.AppMailReconcileDesiredChanged, nil
+	if errors.Is(err, storecontract.ErrConflict) {
+		return contract.AppMailReconcileDesiredChanged, nil
 	}
 	if err != nil {
-		return store.AppMailReconcileProviderUnavailable, err
+		return contract.AppMailReconcileProviderUnavailable, err
 	}
-	return store.AppMailReconcileSynced, nil
+	return contract.AppMailReconcileSynced, nil
 }

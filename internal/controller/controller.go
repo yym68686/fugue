@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fugue/internal/appimages"
+	"fugue/internal/appmail"
 	"fugue/internal/config"
 	"fugue/internal/controller/internal/leadership"
 	"fugue/internal/controller/internal/postgresstorage"
@@ -76,7 +77,7 @@ type Service struct {
 	now                            func() time.Time
 	metricsStartedAt               time.Time
 	metricsSnapshot                observability.MetricSnapshot
-	appMailObservation             atomic.Pointer[appMailSchedulerObservation]
+	appMail                        appmail.Scheduler
 	leadershipStatus               leadership.Status
 	imageTrackingMetrics           imagetracking.Metrics
 }
