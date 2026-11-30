@@ -681,8 +681,12 @@ func testNativeImportReleaseGate(t *testing.T, db *sql.DB, address *url.URL, wor
 		if _, err := worker.ListPending(ctx, 5); err != nil {
 			t.Fatalf("native pause broke the existing Worker polling protocol: %v", err)
 		}
+		var peer string
+		if err := worker.db.QueryRowContext(ctx, "SELECT host(inet_client_addr())").Scan(&peer); err != nil {
+			t.Fatalf("read the PostgreSQL fixture's Worker TCP peer: %v", err)
+		}
 		queue, poll, err := observePoll()
-		if err != nil || poll.IntentDigest != claim.IntentDigest || poll.ClientIP != address.Hostname() ||
+		if err != nil || poll.IntentDigest != claim.IntentDigest || poll.ClientIP != peer ||
 			poll.PolledAt.IsZero() || poll.PolledAt.After(queue.ObservedAt) {
 			t.Fatalf("poll did not identify its PostgreSQL intent and TCP client: %+v, %v", poll, err)
 		}
