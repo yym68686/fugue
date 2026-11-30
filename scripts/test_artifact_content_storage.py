@@ -6,6 +6,41 @@ from scripts.artifact_content_storage import compatible_revision, check_readers,
 
 
 class ArtifactContentGateTest(unittest.TestCase):
+    def test_migrated_reader_requires_its_delegated_implementation(self):
+        revision = 'a' * 40
+        entry_path = 'internal/store/platform_content_read_pg.go'
+        domain_path = 'internal/store/internal/artifactcontent/read.go'
+        resolved = 'fugue_platform_artifact_body(content_hash, content_json) AS resolved_content'
+        delegated = ('import "fugue/internal/store/internal/artifactcontent"\n'
+                     'platformArtifactBodies.ReadArtifact(ctx, s.db, &reader, id, session)')
+        other_reader = 'fugue_platform_artifact_body content_ref_hash hot_body.body'
+
+        for entry, domain, accepted in ((resolved, None, True),
+                                        (delegated, resolved, True),
+                                        (delegated, 'inline_content', False),
+                                        (delegated, None, False),
+                                        ('legacy inline reader', resolved, False)):
+            with self.subTest(entry=entry, domain=domain):
+                def git_show(args):
+                    _, path = args[-1].split(':', 1)
+                    if path == entry_path:
+                        return entry
+                    if path == domain_path:
+                        if domain is None:
+                            raise ValueError('source-compatibility')
+                        return domain
+                    return other_reader
+
+                with patch('scripts.artifact_content_storage.command', side_effect=git_show), \
+                        patch('scripts.configure_runtime_input.compatible_revision') as runtime:
+                    if accepted:
+                        compatible_revision(revision)
+                        runtime.assert_called_once_with(revision)
+                    else:
+                        with self.assertRaises(ValueError):
+                            compatible_revision(revision)
+                        runtime.assert_not_called()
+
     @patch('scripts.artifact_content_storage.command', return_value='legacy inline reader')
     def test_old_rollback_is_refused(self, command):
         with self.assertRaises(ValueError):

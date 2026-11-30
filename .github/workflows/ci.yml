@@ -1515,6 +1515,11 @@ jobs:
           scripts/emit_traffic_safety_changed.sh "${CHANGED}" "${GITHUB_OUTPUT}" "${base}" "${GITHUB_SHA}"
           go build -trimpath -o "${RELEASE_TOOL}" ./cmd/fugue-declarative-release
           "${RELEASE_TOOL}" plan deploy/releases/components.json "${base}" "${GITHUB_SHA}" "${CHANGED}" >"${PLAN}"
+          selected_components=$(jq -r '.releases[].component' "${PLAN}")
+          while IFS= read -r component; do
+            [[ -n "$component" ]] || continue
+            python3 -B -m scripts.artifact_content_storage --component "$component" --candidate-revision "$GITHUB_SHA"
+          done <<< "$selected_components"
           "${RELEASE_TOOL}" emit-github-output "${PLAN}" "${GITHUB_OUTPUT}"
       - name: Select the storage audit ownership declaration
         id: storage_audit_activation_intent
