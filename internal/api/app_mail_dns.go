@@ -15,7 +15,8 @@ func (s *Server) handleGetAppMailDNS(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	binding, err := s.appMail.GetAppMailBinding(app.ID)
+	mail := s.appMail()
+	binding, err := mail.GetAppMailBinding(app.ID)
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
@@ -25,7 +26,7 @@ func (s *Server) handleGetAppMailDNS(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, 409, "mail binding no longer matches application ownership and route")
 		return
 	}
-	cfg, err := s.appMail.GetMailPlatformConfig()
+	cfg, err := mail.GetMailPlatformConfig()
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
@@ -52,9 +53,9 @@ func (s *Server) handleGetAppMailDNS(w http.ResponseWriter, r *http.Request) {
 	}
 	// Queries are observations, never authority. Discard results when ownership,
 	// intent or the DNS policy changed while the resolver was in flight.
-	current, currentErr := s.appMail.GetApp(app.ID)
-	saved, savedErr := s.appMail.GetAppMailBinding(app.ID)
-	policy, policyErr := s.appMail.GetMailPlatformConfig()
+	current, currentErr := mail.GetApp(app.ID)
+	saved, savedErr := mail.GetAppMailBinding(app.ID)
+	policy, policyErr := mail.GetMailPlatformConfig()
 	currentHost, routeErr := appmail.Hostname(current, s.appBaseDomain)
 	if currentErr != nil || savedErr != nil || policyErr != nil || routeErr != nil || currentHost != host || current.TenantID != app.TenantID || current.ProjectID != app.ProjectID || current.Status.Phase != app.Status.Phase || !sameAppMailBinding(saved, binding) || policy.Enabled != cfg.Enabled || !reflect.DeepEqual(policy.DNSRecords, cfg.DNSRecords) || !reflect.DeepEqual(policy.AppDNSRecords[app.ID], cfg.AppDNSRecords[app.ID]) {
 		httpx.WriteError(w, 409, "mail DNS intent changed during observation; refresh")

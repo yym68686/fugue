@@ -171,7 +171,7 @@ type Server struct {
 	newBackupCoordinationLease             controlPlaneBackupCoordinationLeaseFactory
 	dialAppDatabaseTunnel                  func(context.Context, string, string) (net.Conn, error)
 	dnsResolver                            appDomainDNSResolver
-	appMail                                appmailcontract.IntentStore
+	appMail                                func() appmailcontract.IntentStore
 	mailDNSLookup                          func(context.Context, string, string) ([]string, error)
 	dnsDelegationProbe                     dnsDelegationProbeFunc
 	dnsParentNSLookup                      dnsParentNSLookupFunc
@@ -214,16 +214,12 @@ func NewServer(store *store.Store, authn *auth.Authenticator, logger *log.Logger
 		imageStoreMinReplicas = imageStoreMinimumReplicasFromEnv()
 	}
 	backupInventory := newBackupInventory(store, cfg.BackupInventory)
-	var mailIntent appmailcontract.IntentStore
-	if store != nil {
-		mailIntent = store.AppMailIntent()
-	}
 	server := &Server{
 		workerFrontBindings:             cfg.WorkerFrontBindings,
 		hostedDeclarationRestore:        cfg.HostedDeclarationRestore,
 		compilerInputOmitOriginal:       true,
 		store:                           store,
-		appMail:                         mailIntent,
+		appMail:                         store.AppMailIntent,
 		auth:                            authn,
 		log:                             logger,
 		metricsStartedAt:                time.Now().UTC(),
