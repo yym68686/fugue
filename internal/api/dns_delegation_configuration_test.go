@@ -56,14 +56,14 @@ func seedVerifiedDNSDelegationFixture(t *testing.T, s *Server, zone string, comp
 			t.Fatal(err)
 		}
 	}
-	oldInventory, hadInventory := s.clusterNodeInventoryCache.get(clusterNodeInventoryCacheKey)
+	oldInventory, hadInventory := s.clusterNodeInventoryCache.Get(clusterNodeInventoryCacheKey)
 	defer func() {
-		s.clusterNodeInventoryCache.clear(clusterNodeInventoryCacheKey)
+		s.clusterNodeInventoryCache.Clear(clusterNodeInventoryCacheKey)
 		if hadInventory {
-			s.clusterNodeInventoryCache.set(clusterNodeInventoryCacheKey, oldInventory)
+			s.clusterNodeInventoryCache.Set(clusterNodeInventoryCacheKey, oldInventory)
 		}
 	}()
-	s.clusterNodeInventoryCache.set(clusterNodeInventoryCacheKey, inventory)
+	s.clusterNodeInventoryCache.Set(clusterNodeInventoryCacheKey, inventory)
 	save := func(kind, scope, gen string, value any) model.PlatformArtifact {
 		t.Helper()
 		b, _ := json.Marshal(value)

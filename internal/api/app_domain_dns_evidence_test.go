@@ -58,15 +58,3 @@ func TestManualDomainDiagnosisUsesCurrentDNSEvidenceAfterRecordReplacement(t *te
 		t.Fatalf("failed verification retained stale evidence: %+v", diagnosis)
 	}
 }
-
-func TestDomainDNSObservationIPsBelongToMatchedTarget(t *testing.T) {
-	_, server, _, _, _, resolver := setupAppDomainTestServer(t)
-	resolver.ip["customer.test"] = []net.IPAddr{{IP: net.ParseIP("192.0.2.25")}}
-	resolver.ip["first.example.test"] = []net.IPAddr{{IP: net.ParseIP("192.0.2.10")}}
-	resolver.ip["second.example.test"] = resolver.ip["customer.test"]
-	observation, err := server.inspectCustomDomainDNS(context.Background(), "customer.test", []string{"first.example.test", "second.example.test"})
-	if err != nil || !observation.Verified || observation.MatchedTarget != "second.example.test" ||
-		!reflect.DeepEqual(observation.TargetIPs, []string{"192.0.2.25"}) {
-		t.Fatalf("matched target and IP evidence disagree: %+v %v", observation, err)
-	}
-}

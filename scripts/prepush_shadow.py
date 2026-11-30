@@ -65,6 +65,7 @@ APPLICATION_SOURCE_TEST_CONSUMERS = {
     "./internal/oomrightsizing": "TestOnlyAPIAdapterUsesOOMRightSizingWritePort",
     "./internal/releaseretirement": "TestOnlyControllerCompositionAcquiresReleaseRetirementWritePort",
     "./internal/resourcesizing": "TestOnlyAPIResourceSizingAdapterAcquiresAutomaticSizingPorts",
+    "./internal/store/internal/appdomainpg": "TestAppDomainWritesStayInTheirRepository",
     "./internal/store/internal/appmailpg": "TestMailWritesHaveExplicitOwners",
     "./internal/store/internal/apprelease": "TestReleaseTablesStayInRepository",
     "./internal/store/internal/appsshidentity": "TestIdentityWritesHaveExplicitOwners",

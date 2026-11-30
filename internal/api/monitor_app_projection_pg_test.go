@@ -158,7 +158,7 @@ func TestMonitoringReadsOnlyAppIdentityPostgres(t *testing.T) {
 		second.PodRef.Namespace = pod.Metadata.Namespace
 		snapshots = append(snapshots, clusterNodeSnapshot{pods: []clusterNodePod{pod, fallback}, summary: &kubeNodeSummary{Pods: []kubeNodeSummaryPod{first, second}}})
 	}
-	server.clusterNodeInventoryCache.set(clusterNodeInventoryCacheKey, snapshots)
+	server.clusterNodeInventoryCache.Set(clusterNodeInventoryCacheKey, snapshots)
 	began = time.Now()
 	if err := server.recordCurrentResourceUsageSamples(context.Background()); err != nil {
 		t.Fatal(err)

@@ -10,7 +10,7 @@ import (
 func TestTUILiveSamplesRetainKubeletTimeAcrossCachedReads(t *testing.T) {
 	_, server, _, app := setupAppConfigTestServer(t, appObservabilityTestSpec())
 	at := time.Now().Add(-10 * time.Second).UTC().Truncate(time.Second)
-	server.clusterNodeInventoryCache.set(clusterNodeInventoryCacheKey, []clusterNodeSnapshot{{
+	server.clusterNodeInventoryCache.Set(clusterNodeInventoryCacheKey, []clusterNodeSnapshot{{
 		node:    model.ClusterNode{Name: "node-a", ObservedAt: &at},
 		pods:    []clusterNodePod{rightSizingTestPod("pod-a", "Running", app.ID, app.Name)},
 		summary: &kubeNodeSummary{Pods: []kubeNodeSummaryPod{rightSizingTestPodUsage("pod-a", 100, 256, 80, 240, 1)}},

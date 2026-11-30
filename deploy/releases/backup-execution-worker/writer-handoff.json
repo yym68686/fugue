@@ -1,0 +1,21 @@
+{
+  "schema": "fugue.backup-execution-writer-handoff/v1",
+  "api": {
+    "deployment": "fugue-fugue-api",
+    "container": "api",
+    "image": "ghcr.io/yym68686/fugue-api@sha256:e9c568a12a499e98c8490b597cb767f5c93082efd00c207a61b355103037e437",
+    "revision": "de0ca049795b1888631786d4adc3c4237dc61566",
+    "replicas": 2
+  },
+  "worker": {
+    "deployment": "fugue-backup-execution-worker",
+    "container": "backup-execution-worker",
+    "image": "ghcr.io/yym68686/fugue-backup-execution-worker@sha256:8bf39afaa172ceb5c4c630a9fb7d424740e152240fdc4833ec89e0e49120c398",
+    "revision": "fa6231cb4915665f1e12af5ca1c679e33a0a3160",
+    "replicas": 1
+  },
+  "leaseUID": "1f0237f0-1799-4ca7-b8bd-6e32e75e391f",
+  "apiForwardFloor": "de0ca049795b1888631786d4adc3c4237dc61566",
+  "apiRollbackFloor": "c99414bfa1d477bdcc2b6fb15580d246e3a669c9",
+  "workerFloor": "b0c2591d3890e13196b330b0caf387dced5735a8"
+}

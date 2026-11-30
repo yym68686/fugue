@@ -8,9 +8,13 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	s.registerOpenAPIRoutes(mux)
 	s.registerGeneratedRoutes(mux)
+	proxy := s.appProxy
+	if proxy == nil {
+		proxy = s.newApplicationProxy(nil)
+	}
 
 	return loggingMiddleware(s.log, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.maybeHandleAppProxy(w, r) {
+		if proxy.Handle(w, r) {
 			return
 		}
 

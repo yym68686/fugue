@@ -377,7 +377,7 @@ func (s *Server) autoRightSizingAdmission(app model.App, desired model.AppSpec, 
 		return "", nil
 	}
 	if strings.TrimSpace(os.Getenv("KUBERNETES_SERVICE_HOST")) == "" && strings.TrimSpace(os.Getenv("KUBERNETES_SERVICE_PORT")) == "" {
-		if _, ok := s.clusterNodeInventoryCache.getEntry(clusterNodeInventoryCacheKey); !ok {
+		if _, ok := s.clusterNodeInventoryCache.Entry(clusterNodeInventoryCacheKey); !ok {
 			return "", nil
 		}
 	}

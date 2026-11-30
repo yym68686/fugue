@@ -1224,7 +1224,7 @@ func TestSourceAuditHasNoProductionAccess(t *testing.T) {
 	}
 	wantCases := []string{
 		"none", "queue-runtime", "queue-test", "host-policy-test", "localpv-python-test", "backup-runtime", "retirement-test", "builder-runtime", "builder-test",
-		"oom-runtime", "oom-test", "api-assembly-runtime", "controller-assembly-runtime", "store-assembly-runtime", "artifact-content-runtime", "cross-domain",
+		"oom-runtime", "oom-test", "api-assembly-runtime", "app-origin-proxy-runtime", "controller-assembly-runtime", "store-assembly-runtime", "store-bootstrap-runtime", "artifact-content-runtime", "cross-domain",
 		"contract-backup-checkpoint", "contract-builder-checkpoint", "contract-oom-admission", "contract-localpv-inventory", "contract-tracking-scope",
 		"contract-generator-consumer", "contract-retirement-scope",
 	}

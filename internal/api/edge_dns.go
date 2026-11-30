@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/api/internal/applicationdns"
 	"fugue/internal/hosteddns"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
@@ -23,6 +24,14 @@ const (
 	defaultEdgeDNSProbeLabel   = "d-test"
 	edgeDNSBundleVersionPrefix = "dnsgen_"
 )
+
+func hostedDNSRecordApp(record model.DNSRecord, appByID map[string]model.App) (model.App, bool) {
+	return applicationdns.RecordApp(record, appByID)
+}
+
+func edgeDNSTargetWithinZone(target, zone string) bool {
+	return applicationdns.WithinZone(target, zone)
+}
 
 type edgeDNSBundleOptions struct {
 	DNSNodeID        string
@@ -167,7 +176,7 @@ func (s *Server) edgeDNSReadyCustomDomainTargetNames(domains []model.AppDomain, 
 		if target == "" {
 			continue
 		}
-		if zone != "" && !edgeDNSTargetWithinZone(target, zone) {
+		if zone != "" && !applicationdns.WithinZone(target, zone) {
 			continue
 		}
 		out[target] = true
@@ -290,7 +299,7 @@ func edgeDNSStaticRecordsForZone(records []model.EdgeDNSRecord, zone string) []m
 	}
 	out := make([]model.EdgeDNSRecord, 0, len(records))
 	for _, record := range records {
-		if edgeDNSTargetWithinZone(record.Name, zone) {
+		if applicationdns.WithinZone(record.Name, zone) {
 			out = append(out, record)
 		}
 	}
@@ -449,28 +458,6 @@ func edgeDNSRecordsForHostedRecord(record model.DNSRecord) []model.EdgeDNSRecord
 	default:
 		return nil
 	}
-}
-
-func hostedDNSRecordApp(record model.DNSRecord, appByID map[string]model.App) (model.App, bool) {
-	if len(record.Values) == 0 {
-		return model.App{}, false
-	}
-	value := strings.TrimSpace(record.Values[0])
-	if value == "" {
-		return model.App{}, false
-	}
-	if app, ok := appByID[value]; ok && strings.TrimSpace(app.TenantID) == strings.TrimSpace(record.TenantID) {
-		return app, true
-	}
-	for _, app := range appByID {
-		if strings.TrimSpace(app.TenantID) != strings.TrimSpace(record.TenantID) {
-			continue
-		}
-		if strings.EqualFold(strings.TrimSpace(app.Name), value) {
-			return app, true
-		}
-	}
-	return model.App{}, false
 }
 
 func edgeNodeDNSCacheValid(node model.EdgeNode) bool {
@@ -764,12 +751,6 @@ func edgeDNSAllHealthyAnswerIPs(localEdgeGroupID string, edgeAnswerIPsByGroup ma
 		}
 	}
 	return out
-}
-
-func edgeDNSTargetWithinZone(target, zone string) bool {
-	target = normalizeExternalAppDomain(target)
-	zone = normalizeExternalAppDomain(zone)
-	return target != "" && zone != "" && (target == zone || strings.HasSuffix(target, "."+zone))
 }
 
 func edgeDNSRecordsForTarget(name string, answerIPs []string, ttl int, kind, status, reason, appID, tenantID, edgeGroupID, fallbackEdgeGroupID string) []model.EdgeDNSRecord {

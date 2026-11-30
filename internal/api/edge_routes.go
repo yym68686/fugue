@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/api/internal/appproxy"
 	"fugue/internal/api/internal/edgeidentity"
 	"fugue/internal/api/internal/routeobservation"
 	"fugue/internal/edgetopology"
@@ -77,7 +78,7 @@ func (s *Server) edgeRouteBindingInput(ctx context.Context, app model.App, hostn
 }
 
 func (s *Server) edgeRouteBindingInputWithCapture(ctx context.Context, app model.App, hostname, pathPrefix string, servicePort int, routeKind, tlsPolicy string, createdAt, updatedAt time.Time, runtimeByID map[string]model.Runtime, runtimeNodeLabelsByID map[string]map[string]string, collectRuntime bool) trafficepoch.RouteBindingInput {
-	runtimeID := appProxyRuntimeID(app)
+	runtimeID := appproxy.RuntimeID(app)
 	runtimeObj, runtimeFound := runtimeByID[runtimeID]
 	edgeGroupID := derivedEdgeGroupIDForRuntime(runtimeObj, runtimeFound, runtimeNodeLabelsByID[runtimeID])
 	status, reason := edgeRouteStatus(app, runtimeID, runtimeFound)
@@ -195,7 +196,7 @@ func edgeRouteStatus(app model.App, runtimeID string, runtimeFound bool) (string
 		if len(observed.InvariantViolations) > 0 {
 			return model.EdgeRouteStatusUnavailable, "runtime invariant violation: " + strings.Join(observed.InvariantViolations, ", ")
 		}
-		return model.EdgeRouteStatusUnavailable, firstNonEmpty(observed.Message, appRouteUnavailableMessage(app))
+		return model.EdgeRouteStatusUnavailable, firstNonEmpty(observed.Message, appproxy.UnavailableMessage(app))
 	}
 	switch {
 	case app.Spec.Replicas == 0:
@@ -255,7 +256,7 @@ func edgeRouteStatus(app model.App, runtimeID string, runtimeFound bool) (string
 			}
 			switch observed.Phase {
 			case "unavailable":
-				return model.EdgeRouteStatusUnavailable, firstNonEmpty(observed.Message, appRouteUnavailableMessage(app))
+				return model.EdgeRouteStatusUnavailable, firstNonEmpty(observed.Message, appproxy.UnavailableMessage(app))
 			case "unknown":
 				// A failed operation invalidates the durable replica count.  In
 				// that case the edge must remain unavailable until the shared
@@ -269,7 +270,7 @@ func edgeRouteStatus(app model.App, runtimeID string, runtimeFound bool) (string
 				return model.EdgeRouteStatusUnavailable, firstNonEmpty(observed.Message, "live runtime observation is unknown")
 			}
 			if observed.ReadyReplicas != nil && *observed.ReadyReplicas < app.Spec.Replicas {
-				return model.EdgeRouteStatusUnavailable, firstNonEmpty(observed.Message, appRouteUnavailableMessage(app))
+				return model.EdgeRouteStatusUnavailable, firstNonEmpty(observed.Message, appproxy.UnavailableMessage(app))
 			}
 			if observed.Phase == "deployed" && !appObservedReadyForServing(app, time.Now().UTC()) {
 				return model.EdgeRouteStatusUnavailable, firstNonEmpty(observed.Message, "deployed status lacks complete serving evidence")
@@ -1010,7 +1011,7 @@ func (s *Server) edgeLiveServingByNode(ctx context.Context, now time.Time) edgeL
 	}
 	releaseInstance := strings.TrimSpace(s.controlPlaneReleaseInstance)
 	cacheKey := namespace + "/" + releaseInstance
-	states, err := s.edgeLiveServingCache.do(cacheKey, func() (map[string]edgeLiveServingState, error) {
+	states, err := s.edgeLiveServingCache.Load(cacheKey, func() (map[string]edgeLiveServingState, error) {
 		clientFactory := s.newClusterNodeClient
 		if clientFactory == nil {
 			clientFactory = newClusterNodeClient

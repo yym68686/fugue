@@ -14,6 +14,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformproducer"
+	"fugue/internal/platformproducer/hostedpaths"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/store"
 )
@@ -122,7 +123,7 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 			}
 		}
 		server.clusterNodeInventoryCache = newExpiringResponseCache[[]clusterNodeSnapshot](time.Hour)
-		server.clusterNodeInventoryCache.set(clusterNodeInventoryCacheKey, []clusterNodeSnapshot{
+		server.clusterNodeInventoryCache.Set(clusterNodeInventoryCacheKey, []clusterNodeSnapshot{
 			{node: model.ClusterNode{Name: "edge-a"}, labels: map[string]string{runtimepkg.EdgeRoleLabelKey: runtimepkg.NodeRoleLabelValue}},
 			{node: model.ClusterNode{Name: "dns-a"}, labels: map[string]string{runtimepkg.DNSRoleLabelKey: runtimepkg.NodeRoleLabelValue}},
 		})
@@ -326,7 +327,7 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 		t.Fatal("pending quality refresh re-entered configuration capture")
 		return platformIntentProjectionResponse{}, errors.New("business publication inputs not ready")
 	}, func(policy platformproducer.Policy, release model.PlatformArtifactRelease) {
-		if release.ID != authority.ID || !canCapturePendingHosts(platformproducer.Scope, policy) {
+		if release.ID != authority.ID || !hostedpaths.CaptureAllowed(platformproducer.Scope, policy) {
 			t.Fatal("host work borrowed another producer")
 		}
 		hostWakeups++

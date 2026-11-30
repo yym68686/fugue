@@ -376,14 +376,14 @@ func TestStartBackgroundWarmersPublishesInventoryAfterPolicyReconciliation(t *te
 	case <-time.After(2 * time.Second):
 		t.Fatal("expected background policy reconciliation to reach the node patch")
 	}
-	if _, ok := server.clusterNodeInventoryCache.get(clusterNodeInventoryCacheKey); ok {
+	if _, ok := server.clusterNodeInventoryCache.Get(clusterNodeInventoryCacheKey); ok {
 		t.Fatal("cluster inventory became visible before policy reconciliation completed")
 	}
 
 	releasePatch()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if snapshots, ok := server.clusterNodeInventoryCache.get(clusterNodeInventoryCacheKey); ok &&
+		if snapshots, ok := server.clusterNodeInventoryCache.Get(clusterNodeInventoryCacheKey); ok &&
 			len(snapshots) == 1 &&
 			snapshots[0].node.Name == "gcp1" &&
 			strings.TrimSpace(firstNodeLabel(snapshots[0].labels, legacyBuildTierLabelKey)) == "" {

@@ -155,6 +155,7 @@ release-file	deploy/releases/api/intent.json	migrate	import live authority and p
 release-file	deploy/releases/backup-execution-worker/database.json	migrate	native provisioning for the backup executor and its scoped database capabilities
 release-file	deploy/releases/backup-execution-worker/intent.json	migrate	import the verified backup executor release and predecessor into the native catalog
 release-file	deploy/releases/backup-execution-worker/resources.json	migrate	native release catalog, runtime identity and ownership Lease
+release-file	deploy/releases/backup-execution-worker/writer-handoff.json	migrate	import the backup executor lease UID and minimum API rollback and worker release revisions into the independently approved native handoff
 release-file	deploy/releases/backup-inventory-worker/api-rollout-observation.json	migrate	bind API cutover and backup inventory continuity to the exact native release
 release-file	deploy/releases/backup-inventory-worker/database.json	migrate	Fugue-owned PostgreSQL capability and scoped credential enrollment
 release-file	deploy/releases/backup-inventory-worker/intent.json	migrate	import the live standby release and its predecessor into the native catalog

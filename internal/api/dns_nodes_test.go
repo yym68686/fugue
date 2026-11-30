@@ -92,7 +92,7 @@ func TestDNSHeartbeatDiscoversPublicEndpointFromClusterNode(t *testing.T) {
 	t.Parallel()
 
 	_, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
-	server.clusterNodeInventoryCache.set(clusterNodeInventoryCacheKey, []clusterNodeSnapshot{{
+	server.clusterNodeInventoryCache.Set(clusterNodeInventoryCacheKey, []clusterNodeSnapshot{{
 		node: model.ClusterNode{
 			Name:       "vps-591f4447",
 			InternalIP: "100.64.0.10",

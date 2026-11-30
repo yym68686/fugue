@@ -12,29 +12,13 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/api/internal/applicationdns"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/store"
 	"fugue/internal/tlscertificate"
 )
-
-type appDomainDNSResolver interface {
-	LookupCNAME(ctx context.Context, host string) (string, error)
-	LookupIPAddr(ctx context.Context, host string) ([]net.IPAddr, error)
-}
-
-type netAppDomainResolver struct{}
-
-const appDomainReadVerifyMinInterval = 30 * time.Second
-
-func (netAppDomainResolver) LookupCNAME(ctx context.Context, host string) (string, error) {
-	return net.DefaultResolver.LookupCNAME(ctx, host)
-}
-
-func (netAppDomainResolver) LookupIPAddr(ctx context.Context, host string) ([]net.IPAddr, error) {
-	return net.DefaultResolver.LookupIPAddr(ctx, host)
-}
 
 type appDomainAvailability struct {
 	Input     string `json:"input,omitempty"`
@@ -62,16 +46,6 @@ type edgeTLSCertificateBundleRequest struct {
 	IssuerStorage  string `json:"issuer_storage,omitempty"`
 }
 
-type appDomainDNSObservation struct {
-	Verified      bool     `json:"verified"`
-	RecordKind    string   `json:"record_kind,omitempty"`
-	CNAME         string   `json:"cname,omitempty"`
-	MatchedTarget string   `json:"matched_target,omitempty"`
-	HostIPs       []string `json:"host_ips,omitempty"`
-	TargetIPs     []string `json:"target_ips,omitempty"`
-	Message       string   `json:"message,omitempty"`
-}
-
 type appDomainDiagnosticCheck struct {
 	Name       string `json:"name"`
 	Status     string `json:"status"`
@@ -92,7 +66,7 @@ type appDomainTLSCertificateSummary struct {
 type appDomainDiagnosis struct {
 	Domain               model.AppDomain                `json:"domain"`
 	DNSTargets           []string                       `json:"dns_targets"`
-	DNSObservation       appDomainDNSObservation        `json:"dns_observation"`
+	DNSObservation       applicationdns.Observation     `json:"dns_observation"`
 	SharedTLSCertificate appDomainTLSCertificateSummary `json:"shared_tls_certificate"`
 	Checks               []appDomainDiagnosticCheck     `json:"checks"`
 	RecommendedActions   []string                       `json:"recommended_actions,omitempty"`
@@ -193,12 +167,12 @@ func (s *Server) handlePutAppDomain(w http.ResponseWriter, r *http.Request) {
 		if strings.TrimSpace(req.DNSRecordID) != "" {
 			domain.DNSRecordID = strings.TrimSpace(req.DNSRecordID)
 		}
-		domain, err = s.ensureAppDomainDNSRelationship(r.Context(), principal, app, domain, req.Overwrite)
+		domain, err = s.applicationDomainDNS().EnsureRelationship(principal.ActorID, app, domain, req.Overwrite)
 		if err != nil {
 			s.writeStoreError(w, err)
 			return
 		}
-		domain, verified, err := s.verifyAndPersistAppDomain(r.Context(), app, domain)
+		domain, verified, err := s.applicationDomainDNS().VerifyAndPersist(r.Context(), app, domain)
 		if err != nil {
 			httpx.WriteError(w, http.StatusBadGateway, err.Error())
 			return
@@ -225,12 +199,12 @@ func (s *Server) handlePutAppDomain(w http.ResponseWriter, r *http.Request) {
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}
-	domain, err = s.ensureAppDomainDNSRelationship(r.Context(), principal, app, domain, req.Overwrite)
+	domain, err = s.applicationDomainDNS().EnsureRelationship(principal.ActorID, app, domain, req.Overwrite)
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
 	}
-	domain, verified, err := s.evaluateAppDomainVerification(r.Context(), app, domain)
+	domain, verified, err := s.applicationDomainDNS().Verify(r.Context(), app, domain)
 	if err != nil {
 		httpx.WriteError(w, http.StatusBadGateway, err.Error())
 		return
@@ -284,14 +258,14 @@ func (s *Server) handleVerifyAppDomain(w http.ResponseWriter, r *http.Request) {
 			domain.DNSMode = dnsMode
 		}
 	} else {
-		domain = s.inferManagedAppDomainDNSRelationship(app, domain)
+		domain = s.applicationDomainDNS().InferRelationship(app, domain)
 	}
-	domain, err = s.ensureAppDomainDNSRelationship(r.Context(), principal, app, domain, req.Overwrite)
+	domain, err = s.applicationDomainDNS().EnsureRelationship(principal.ActorID, app, domain, req.Overwrite)
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
 	}
-	updated, verified, err := s.verifyAndPersistAppDomain(r.Context(), app, domain)
+	updated, verified, err := s.applicationDomainDNS().VerifyAndPersist(r.Context(), app, domain)
 	if err != nil {
 		httpx.WriteError(w, http.StatusBadGateway, err.Error())
 		return
@@ -326,7 +300,7 @@ func (s *Server) handleGetAppDomainDiagnosis(w http.ResponseWriter, r *http.Requ
 		s.writeStoreError(w, store.ErrNotFound)
 		return
 	}
-	domain = s.inferManagedAppDomainDNSRelationship(app, domain)
+	domain = s.applicationDomainDNS().InferRelationship(app, domain)
 	domain = s.refreshAppDomainForRead(r.Context(), app, domain)
 	diagnosis := s.buildAppDomainDiagnosis(r.Context(), app, domain)
 	s.appendAudit(principal, "app.domain.diagnose", "app", app.ID, app.TenantID, map[string]string{"hostname": domain.Hostname})
@@ -367,15 +341,15 @@ func (s *Server) handleRepairAppDomain(w http.ResponseWriter, r *http.Request) {
 			domain.DNSMode = dnsMode
 		}
 	} else {
-		domain = s.inferManagedAppDomainDNSRelationship(app, domain)
+		domain = s.applicationDomainDNS().InferRelationship(app, domain)
 	}
-	domain, err = s.ensureAppDomainDNSRelationship(r.Context(), principal, app, domain, req.Overwrite)
+	domain, err = s.applicationDomainDNS().EnsureRelationship(principal.ActorID, app, domain, req.Overwrite)
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
 	}
 
-	domain, verified, err := s.verifyAndPersistAppDomain(r.Context(), app, domain)
+	domain, verified, err := s.applicationDomainDNS().VerifyAndPersist(r.Context(), app, domain)
 	if err != nil {
 		httpx.WriteError(w, http.StatusBadGateway, err.Error())
 		return
@@ -492,7 +466,7 @@ func (s *Server) handleEdgeTLSAsk(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusInternalServerError, "app lookup failed")
 		return
 	}
-	_, verified, err := s.verifyAndPersistAppDomain(r.Context(), app, domain)
+	_, verified, err := s.applicationDomainDNS().VerifyAndPersist(r.Context(), app, domain)
 	if err != nil {
 		httpx.WriteError(w, http.StatusBadGateway, "verification failed")
 		return
@@ -814,398 +788,12 @@ func (s *Server) normalizeRequestedCustomDomain(raw string, allowPlatformRoot bo
 	return hostname, ""
 }
 
-func (s *Server) ensureAppDomainDNSRelationship(ctx context.Context, principal model.Principal, app model.App, domain model.AppDomain, overwrite bool) (model.AppDomain, error) {
-	domain.DNSMode = model.NormalizeAppDomainDNSMode(domain.DNSMode)
-	if domain.DNSMode == "" {
-		domain.DNSMode = model.AppDomainDNSModeExternal
+func (s *Server) applicationDomainDNS() applicationdns.Service {
+	return applicationdns.Service{
+		Records: s.store, Resolver: s.dnsResolver,
+		PrimaryTarget: s.primaryCustomDomainTarget, Targets: s.customDomainTargets,
+		RecordTTL: defaultEdgeDNSTTL, CheckCertificate: s.usableSharedTLSCertificate,
 	}
-	switch domain.DNSMode {
-	case model.AppDomainDNSModeManaged:
-		zone, err := s.appDomainHostedZone(app, domain)
-		if err != nil {
-			return domain, err
-		}
-		if zone.Status != model.HostedZoneStatusActive {
-			return domain, store.ErrInvalidInput
-		}
-		recordName := appDomainDNSRecordName(domain.Hostname, zone.ZoneName)
-		record := model.DNSRecord{
-			ZoneID:                zone.ID,
-			TenantID:              zone.TenantID,
-			Name:                  recordName,
-			Type:                  model.DNSRecordTypeFUGUEAPP,
-			Values:                []string{app.ID},
-			TTL:                   defaultEdgeDNSTTL,
-			FlattenMode:           model.DNSRecordFlattenModeApp,
-			FlattenIPv4Policy:     model.DNSRecordFlattenIPPolicyAuto,
-			FlattenIPv6Policy:     model.DNSRecordFlattenIPPolicyAuto,
-			FlattenTTLPolicy:      model.DNSRecordFlattenTTLPolicyBounded,
-			FlattenFallbackPolicy: model.DNSRecordFlattenFallbackStaleIfError,
-			Source:                model.DNSRecordSourceAppDomain,
-			SourceRefType:         "app_domain",
-			SourceRefID:           domain.Hostname,
-			Status:                model.DNSRecordStatusActive,
-			CreatedBy:             strings.TrimSpace(principal.ActorID),
-		}
-		stored, err := s.store.PutDNSRecord(zone, record, overwrite)
-		if err != nil {
-			return domain, err
-		}
-		domain.DNSZoneID = zone.ID
-		domain.DNSRecordID = stored.ID
-		domain.DNSRecordSource = model.DNSRecordSourceAppDomain
-	case model.AppDomainDNSModeManual:
-		zone, err := s.appDomainHostedZone(app, domain)
-		if err != nil {
-			return domain, err
-		}
-		domain.DNSZoneID = zone.ID
-		domain.DNSRecordSource = model.DNSRecordSourceUser
-	default:
-		domain.DNSZoneID = ""
-		domain.DNSRecordID = ""
-		domain.DNSRecordSource = ""
-	}
-	_ = ctx
-	return domain, nil
-}
-
-func (s *Server) appDomainHostedZone(app model.App, domain model.AppDomain) (model.HostedZone, error) {
-	if strings.TrimSpace(domain.DNSZoneID) != "" {
-		zones, err := s.store.ListHostedZones(app.TenantID, false)
-		if err != nil {
-			return model.HostedZone{}, err
-		}
-		for _, zone := range zones {
-			if strings.TrimSpace(zone.ID) == strings.TrimSpace(domain.DNSZoneID) {
-				if !edgeDNSTargetWithinZone(domain.Hostname, zone.ZoneName) {
-					return model.HostedZone{}, store.ErrInvalidInput
-				}
-				return zone, nil
-			}
-		}
-		return model.HostedZone{}, store.ErrNotFound
-	}
-	return s.store.FindHostedZoneForHostname(app.TenantID, domain.Hostname, false)
-}
-
-func appDomainDNSRecordName(hostname, zoneName string) string {
-	hostname = normalizeExternalAppDomain(hostname)
-	zoneName = normalizeExternalAppDomain(zoneName)
-	if hostname == "" || zoneName == "" || hostname == zoneName {
-		return "@"
-	}
-	return strings.TrimSuffix(hostname, "."+zoneName)
-}
-
-func (s *Server) evaluateAppDomainVerification(ctx context.Context, app model.App, domain model.AppDomain) (model.AppDomain, bool, error) {
-	updated, observation, err := s.evaluateAppDomainDNS(ctx, app, domain)
-	return updated, observation.Verified, err
-}
-
-// Return the evidence from the same evaluation that produced the state, so
-// diagnosis cannot substitute historical record metadata for current DNS.
-func (s *Server) evaluateAppDomainDNS(ctx context.Context, app model.App, domain model.AppDomain) (model.AppDomain, appDomainDNSObservation, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-
-	target := s.primaryCustomDomainTarget(app)
-	if target == "" {
-		return domain, appDomainDNSObservation{}, store.ErrInvalidInput
-	}
-
-	now := time.Now().UTC()
-	updated := domain
-	updated.DNSMode = model.NormalizeAppDomainDNSMode(updated.DNSMode)
-	if updated.DNSMode == "" {
-		updated.DNSMode = model.AppDomainDNSModeExternal
-	}
-	wasVerified := updated.Status == model.AppDomainStatusVerified
-	if domain.LastCheckedAt != nil {
-		lastCheckedAt := *domain.LastCheckedAt
-		updated.LastCheckedAt = &lastCheckedAt
-	}
-	if domain.VerifiedAt != nil {
-		verifiedAt := *domain.VerifiedAt
-		updated.VerifiedAt = &verifiedAt
-	}
-	legacyTarget := normalizeExternalAppDomain(updated.RouteTarget)
-	updated.RouteTarget = target
-	updated.VerificationTXTName = ""
-	updated.VerificationTXTValue = ""
-	updated.LastCheckedAt = &now
-	updated.DNSLastCheckedAt = &now
-
-	switch updated.DNSMode {
-	case model.AppDomainDNSModeManaged:
-		evaluated, verified, err := s.evaluateManagedAppDomainVerification(ctx, app, updated, wasVerified, now)
-		return evaluated, appDomainDNSObservation{Verified: verified, RecordKind: evaluated.DNSRecordKind,
-			MatchedTarget: evaluated.DNSRecordID, Message: evaluated.DNSLastMessage}, err
-	case model.AppDomainDNSModeManual:
-		return s.evaluateManualAppDomainVerification(ctx, app, updated, wasVerified, now)
-	}
-
-	observation, err := s.inspectCustomDomainDNS(ctx, updated.Hostname, s.customDomainTargets(app, legacyTarget))
-	if err != nil {
-		return domain, appDomainDNSObservation{}, err
-	}
-	verified := observation.Verified
-	if verified {
-		updated.Status = model.AppDomainStatusVerified
-		updated.LastMessage = ""
-		updated.DNSStatus = model.AppDomainDNSStatusReady
-		updated.DNSRecordKind = observation.RecordKind
-		updated.DNSLastMessage = ""
-		if updated.VerifiedAt == nil {
-			updated.VerifiedAt = &now
-		}
-		if !wasVerified {
-			updated.TLSStatus = model.AppDomainTLSStatusPending
-			updated.TLSLastMessage = ""
-			updated.TLSLastCheckedAt = nil
-			updated.TLSReadyAt = nil
-		}
-	} else {
-		if updated.Status != model.AppDomainStatusVerified {
-			updated.Status = model.AppDomainStatusPending
-		}
-		updated.DNSStatus = model.AppDomainDNSStatusPending
-		updated.DNSRecordKind = model.AppDomainDNSRecordKindNone
-		updated.DNSLastMessage = observation.Message
-		updated.LastMessage = observation.Message
-	}
-	return updated, observation, nil
-}
-
-func (s *Server) evaluateManagedAppDomainVerification(ctx context.Context, app model.App, domain model.AppDomain, wasVerified bool, now time.Time) (model.AppDomain, bool, error) {
-	zone, err := s.appDomainHostedZone(app, domain)
-	if err != nil {
-		domain.Status = model.AppDomainStatusPending
-		domain.DNSStatus = model.AppDomainDNSStatusPending
-		domain.DNSRecordKind = model.AppDomainDNSRecordKindNone
-		domain.LastMessage = "hosted DNS zone is not available for this hostname"
-		domain.DNSLastMessage = domain.LastMessage
-		return domain, false, nil
-	}
-	domain.DNSZoneID = zone.ID
-	if zone.Status != model.HostedZoneStatusActive {
-		domain.Status = model.AppDomainStatusPending
-		domain.DNSStatus = model.AppDomainDNSStatusPending
-		domain.DNSRecordKind = model.AppDomainDNSRecordKindNone
-		domain.LastMessage = "hosted DNS zone is not active"
-		domain.DNSLastMessage = domain.LastMessage
-		return domain, false, nil
-	}
-	record, err := s.managedAppDomainDNSRecord(zone, domain)
-	if err != nil {
-		domain.Status = model.AppDomainStatusPending
-		domain.DNSStatus = model.AppDomainDNSStatusPending
-		domain.DNSRecordKind = model.AppDomainDNSRecordKindNone
-		domain.LastMessage = "managed FUGUE_APP DNS record is missing"
-		domain.DNSLastMessage = domain.LastMessage
-		return domain, false, nil
-	}
-	if record.Source != model.DNSRecordSourceAppDomain || record.SourceRefType != "app_domain" || record.SourceRefID != domain.Hostname || record.Type != model.DNSRecordTypeFUGUEAPP {
-		domain.Status = model.AppDomainStatusPending
-		domain.DNSStatus = model.AppDomainDNSStatusPending
-		domain.DNSRecordKind = model.AppDomainDNSRecordKindNone
-		domain.LastMessage = "managed DNS record ownership does not match this app domain"
-		domain.DNSLastMessage = domain.LastMessage
-		return domain, false, nil
-	}
-	if appForRecord, ok := hostedDNSRecordApp(record, map[string]model.App{app.ID: app}); !ok || appForRecord.ID != app.ID {
-		domain.Status = model.AppDomainStatusPending
-		domain.DNSStatus = model.AppDomainDNSStatusPending
-		domain.DNSRecordKind = model.AppDomainDNSRecordKindNone
-		domain.LastMessage = "managed DNS record does not point to this app"
-		domain.DNSLastMessage = domain.LastMessage
-		return domain, false, nil
-	}
-	domain.DNSRecordID = record.ID
-	domain.DNSRecordSource = model.DNSRecordSourceAppDomain
-	domain.Status = model.AppDomainStatusVerified
-	domain.DNSStatus = model.AppDomainDNSStatusReady
-	domain.DNSRecordKind = model.AppDomainDNSRecordKindFlattened
-	domain.LastMessage = ""
-	domain.DNSLastMessage = ""
-	if domain.VerifiedAt == nil {
-		domain.VerifiedAt = &now
-	}
-	if !wasVerified {
-		domain.TLSStatus = model.AppDomainTLSStatusPending
-		domain.TLSLastMessage = ""
-		domain.TLSLastCheckedAt = nil
-		domain.TLSReadyAt = nil
-	}
-	return domain, true, nil
-}
-
-func (s *Server) managedAppDomainDNSRecord(zone model.HostedZone, domain model.AppDomain) (model.DNSRecord, error) {
-	if strings.TrimSpace(domain.DNSRecordID) != "" {
-		return s.store.GetDNSRecord(zone.ID, domain.DNSRecordID)
-	}
-	records, err := s.store.ListDNSRecords(zone.ID)
-	if err != nil {
-		return model.DNSRecord{}, err
-	}
-	for _, record := range records {
-		if record.Source == model.DNSRecordSourceAppDomain &&
-			record.SourceRefType == "app_domain" &&
-			record.SourceRefID == domain.Hostname &&
-			record.Type == model.DNSRecordTypeFUGUEAPP {
-			return record, nil
-		}
-	}
-	return model.DNSRecord{}, store.ErrNotFound
-}
-
-func (s *Server) inferManagedAppDomainDNSRelationship(app model.App, domain model.AppDomain) model.AppDomain {
-	mode := model.NormalizeAppDomainDNSMode(domain.DNSMode)
-	if mode == model.AppDomainDNSModeManaged || mode == model.AppDomainDNSModeManual {
-		return domain
-	}
-	zone, record, ok := s.findOwnedAppDomainDNSRecord(app, domain.Hostname)
-	if !ok {
-		return domain
-	}
-	domain.DNSMode = model.AppDomainDNSModeManaged
-	domain.DNSZoneID = zone.ID
-	domain.DNSRecordID = record.ID
-	domain.DNSRecordSource = model.DNSRecordSourceAppDomain
-	return domain
-}
-
-func (s *Server) findOwnedAppDomainDNSRecord(app model.App, hostname string) (model.HostedZone, model.DNSRecord, bool) {
-	hostname = normalizeExternalAppDomain(hostname)
-	if hostname == "" {
-		return model.HostedZone{}, model.DNSRecord{}, false
-	}
-	zone, err := s.store.FindHostedZoneForHostname(app.TenantID, hostname, false)
-	if err != nil {
-		return model.HostedZone{}, model.DNSRecord{}, false
-	}
-	records, err := s.store.ListDNSRecords(zone.ID)
-	if err != nil {
-		return model.HostedZone{}, model.DNSRecord{}, false
-	}
-	for _, record := range records {
-		if record.Source != model.DNSRecordSourceAppDomain ||
-			record.SourceRefType != model.DNSRecordSourceRefTypeAppDomain ||
-			record.SourceRefID != hostname ||
-			record.Type != model.DNSRecordTypeFUGUEAPP ||
-			model.NormalizeDNSRecordStatus(record.Status) != model.DNSRecordStatusActive {
-			continue
-		}
-		if appForRecord, ok := hostedDNSRecordApp(record, map[string]model.App{app.ID: app}); ok && appForRecord.ID == app.ID {
-			return zone, record, true
-		}
-	}
-	return model.HostedZone{}, model.DNSRecord{}, false
-}
-
-func (s *Server) evaluateManualAppDomainVerification(ctx context.Context, app model.App, domain model.AppDomain, wasVerified bool, now time.Time) (model.AppDomain, appDomainDNSObservation, error) {
-	// A previous FUGUE_APP relationship may have been replaced by user DNS.
-	// Only a currently matching record may populate DNSRecordID.
-	domain.DNSRecordID = ""
-	zone, err := s.appDomainHostedZone(app, domain)
-	if err != nil || zone.Status != model.HostedZoneStatusActive {
-		domain.Status = model.AppDomainStatusPending
-		domain.DNSStatus = model.AppDomainDNSStatusPending
-		domain.DNSRecordKind = model.AppDomainDNSRecordKindNone
-		domain.LastMessage = "hosted DNS zone is not active"
-		domain.DNSLastMessage = domain.LastMessage
-		return domain, appDomainDNSObservation{Message: domain.DNSLastMessage}, nil
-	}
-	domain.DNSZoneID = zone.ID
-	if record, ok := s.manualFUGUEAppDNSRecord(zone, domain, app); ok {
-		domain.DNSRecordID = record.ID
-		domain.Status = model.AppDomainStatusVerified
-		domain.DNSStatus = model.AppDomainDNSStatusReady
-		domain.DNSRecordKind = model.AppDomainDNSRecordKindFlattened
-		domain.LastMessage = ""
-		domain.DNSLastMessage = ""
-		if domain.VerifiedAt == nil {
-			domain.VerifiedAt = &now
-		}
-		if !wasVerified {
-			domain.TLSStatus = model.AppDomainTLSStatusPending
-			domain.TLSLastMessage = ""
-			domain.TLSLastCheckedAt = nil
-			domain.TLSReadyAt = nil
-		}
-		return domain, appDomainDNSObservation{Verified: true, RecordKind: domain.DNSRecordKind,
-			MatchedTarget: record.ID}, nil
-	}
-	observation, err := s.inspectCustomDomainDNS(ctx, domain.Hostname, s.customDomainTargets(app, domain.RouteTarget))
-	if err != nil {
-		return domain, observation, err
-	}
-	if observation.Verified {
-		domain.Status = model.AppDomainStatusVerified
-		domain.DNSStatus = model.AppDomainDNSStatusReady
-		domain.DNSRecordKind = observation.RecordKind
-		domain.LastMessage = ""
-		domain.DNSLastMessage = ""
-		if domain.VerifiedAt == nil {
-			domain.VerifiedAt = &now
-		}
-		if !wasVerified {
-			domain.TLSStatus = model.AppDomainTLSStatusPending
-			domain.TLSLastMessage = ""
-			domain.TLSLastCheckedAt = nil
-			domain.TLSReadyAt = nil
-		}
-		return domain, observation, nil
-	}
-	domain.Status = model.AppDomainStatusPending
-	domain.DNSStatus = model.AppDomainDNSStatusPending
-	domain.DNSRecordKind = model.AppDomainDNSRecordKindNone
-	domain.LastMessage = observation.Message
-	domain.DNSLastMessage = observation.Message
-	return domain, observation, nil
-}
-
-func (s *Server) manualFUGUEAppDNSRecord(zone model.HostedZone, domain model.AppDomain, app model.App) (model.DNSRecord, bool) {
-	records, err := s.store.ListDNSRecords(zone.ID)
-	if err != nil {
-		return model.DNSRecord{}, false
-	}
-	for _, record := range records {
-		if record.FQDN != domain.Hostname || record.Type != model.DNSRecordTypeFUGUEAPP || record.Source != model.DNSRecordSourceUser {
-			continue
-		}
-		if appForRecord, ok := hostedDNSRecordApp(record, map[string]model.App{app.ID: app}); ok && appForRecord.ID == app.ID {
-			return record, true
-		}
-	}
-	return model.DNSRecord{}, false
-}
-
-func (s *Server) verifyAndPersistAppDomain(ctx context.Context, app model.App, domain model.AppDomain) (model.AppDomain, bool, error) {
-	updated, verified, err := s.evaluateAppDomainVerification(ctx, app, domain)
-	if err != nil {
-		return domain, false, err
-	}
-	// Verification can restore a previously known domain after a DNS transition.
-	// Cell workers report artifact readiness rather than legacy domain TLS state,
-	// so a reusable shared certificate must not wait for a legacy worker report.
-	// This is configuration readiness only; live serving gates remain separate.
-	if verified && updated.Status == model.AppDomainStatusVerified && updated.TLSStatus != model.AppDomainTLSStatusReady {
-		now := time.Now().UTC()
-		if certErr := s.usableSharedTLSCertificate(updated, now); certErr == nil {
-			updated.TLSStatus = model.AppDomainTLSStatusReady
-			updated.TLSLastMessage = ""
-			updated.TLSLastCheckedAt = &now
-			updated.TLSReadyAt = &now
-		} else if !errors.Is(certErr, store.ErrNotFound) && !errors.Is(certErr, tlscertificate.ErrInvalid) {
-			return domain, false, certErr
-		}
-	}
-	updated, err = s.store.PutAppDomain(updated)
-	if err != nil {
-		return domain, false, err
-	}
-	return updated, verified, nil
 }
 
 func (s *Server) refreshAppDomainsForRead(ctx context.Context, app model.App, domains []model.AppDomain) []model.AppDomain {
@@ -1225,10 +813,10 @@ func (s *Server) refreshAppDomainForRead(ctx context.Context, app model.App, dom
 }
 
 func (s *Server) refreshAppDomainForReadAt(ctx context.Context, app model.App, domain model.AppDomain, now time.Time) model.AppDomain {
-	if !shouldRefreshAppDomainOnRead(domain, now) {
+	if !applicationdns.ShouldRefreshOnRead(domain, now) {
 		return domain
 	}
-	updated, _, err := s.verifyAndPersistAppDomain(ctx, app, domain)
+	updated, _, err := s.applicationDomainDNS().VerifyAndPersist(ctx, app, domain)
 	if err != nil {
 		if s.log != nil {
 			s.log.Printf("app domain read refresh failed; app_id=%s hostname=%s err=%v", app.ID, domain.Hostname, err)
@@ -1236,80 +824,6 @@ func (s *Server) refreshAppDomainForReadAt(ctx context.Context, app model.App, d
 		return domain
 	}
 	return updated
-}
-
-func shouldRefreshAppDomainOnRead(domain model.AppDomain, now time.Time) bool {
-	if domain.Status == model.AppDomainStatusVerified {
-		return false
-	}
-	var lastChecked *time.Time
-	if domain.DNSLastCheckedAt != nil {
-		lastChecked = domain.DNSLastCheckedAt
-	} else {
-		lastChecked = domain.LastCheckedAt
-	}
-	if lastChecked == nil {
-		return true
-	}
-	return now.Sub(lastChecked.UTC()) >= appDomainReadVerifyMinInterval
-}
-
-func (s *Server) inspectCustomDomainDNS(ctx context.Context, hostname string, targets []string) (appDomainDNSObservation, error) {
-	hostname = normalizeExternalAppDomain(hostname)
-	targets = uniqueNormalizedAppDomainHosts(targets...)
-	observation := appDomainDNSObservation{}
-	if hostname == "" {
-		observation.Message = "hostname is required"
-		return observation, nil
-	}
-	if len(targets) == 0 {
-		observation.Message = "custom domain CNAME target is not configured"
-		return observation, nil
-	}
-	cname, cnameErr := s.dnsResolver.LookupCNAME(ctx, hostname)
-	if cnameErr == nil {
-		observation.CNAME = normalizeExternalAppDomain(cname)
-		for _, target := range targets {
-			if observation.CNAME == normalizeExternalAppDomain(target) {
-				observation.Verified = true
-				observation.RecordKind = model.AppDomainDNSRecordKindCNAME
-				observation.MatchedTarget = target
-				return observation, nil
-			}
-		}
-	}
-
-	hostIPs, hostErr := s.dnsResolver.LookupIPAddr(ctx, hostname)
-	if hostErr == nil {
-		observation.HostIPs = ipAddrStrings(hostIPs)
-	}
-	for _, target := range targets {
-		targetIPs, targetErr := s.dnsResolver.LookupIPAddr(ctx, target)
-		if targetErr != nil || len(targetIPs) == 0 {
-			continue
-		}
-		if len(observation.TargetIPs) == 0 {
-			observation.TargetIPs = ipAddrStrings(targetIPs)
-		}
-		if ipListsIntersect(hostIPs, targetIPs) {
-			observation.TargetIPs = ipAddrStrings(targetIPs)
-			observation.Verified = true
-			observation.RecordKind = model.AppDomainDNSRecordKindFlattened
-			observation.MatchedTarget = target
-			return observation, nil
-		}
-	}
-
-	if observation.CNAME != "" {
-		observation.Message = fmt.Sprintf("CNAME for %s points to %s; expected %s", hostname, observation.CNAME, targets[0])
-		return observation, nil
-	}
-	if hostErr == nil && len(hostIPs) > 0 {
-		observation.Message = fmt.Sprintf("DNS for %s resolves, but not to %s", hostname, targets[0])
-		return observation, nil
-	}
-	observation.Message = "create a CNAME record for " + hostname + " pointing to " + targets[0]
-	return observation, nil
 }
 
 func (s *Server) validateEdgeTLSCertificateBundle(hostname string, domain model.AppDomain, authContext edgeAuthContext, req edgeTLSCertificateBundleRequest) (model.EdgeTLSCertificate, error) {
@@ -1343,22 +857,22 @@ func (s *Server) validateEdgeTLSCertificateBundle(hostname string, domain model.
 
 func (s *Server) buildAppDomainDiagnosis(ctx context.Context, app model.App, domain model.AppDomain) appDomainDiagnosis {
 	targets := s.customDomainTargets(app, domain.RouteTarget)
-	domain = s.inferManagedAppDomainDNSRelationship(app, domain)
-	observation := appDomainDNSObservation{}
+	domain = s.applicationDomainDNS().InferRelationship(app, domain)
+	observation := applicationdns.Observation{}
 	switch model.NormalizeAppDomainDNSMode(domain.DNSMode) {
 	case model.AppDomainDNSModeManaged, model.AppDomainDNSModeManual:
-		evaluated, evaluatedObservation, err := s.evaluateAppDomainDNS(ctx, app, domain)
+		evaluated, evaluatedObservation, err := s.applicationDomainDNS().Evaluate(ctx, app, domain)
 		if err != nil {
-			observation = appDomainDNSObservation{Message: err.Error()}
+			observation = applicationdns.Observation{Message: err.Error()}
 		} else {
 			domain = evaluated
 			observation = evaluatedObservation
 		}
 	default:
 		var err error
-		observation, err = s.inspectCustomDomainDNS(ctx, domain.Hostname, targets)
+		observation, err = s.applicationDomainDNS().InspectExternal(ctx, domain.Hostname, targets)
 		if err != nil {
-			observation = appDomainDNSObservation{Message: err.Error()}
+			observation = applicationdns.Observation{Message: err.Error()}
 		}
 	}
 	certSummary := appDomainTLSCertificateSummary{}
@@ -1487,7 +1001,7 @@ func (cfg applicationDomainConfig) customDomainTargets(app model.App, legacyTarg
 		}
 	}
 	targets = append(targets, legacyTargets...)
-	return uniqueNormalizedAppDomainHosts(targets...)
+	return applicationdns.UniqueHostnames(targets...)
 }
 
 func (s *Server) primaryCustomDomainTarget(app model.App) string {
@@ -1527,25 +1041,8 @@ func stableCustomDomainTargetLabel(app model.App) string {
 	return "d-" + hex.EncodeToString(sum[:10])
 }
 
-func uniqueNormalizedAppDomainHosts(hosts ...string) []string {
-	out := make([]string, 0, len(hosts))
-	seen := make(map[string]struct{}, len(hosts))
-	for _, host := range hosts {
-		host = normalizeExternalAppDomain(host)
-		if host == "" {
-			continue
-		}
-		if _, ok := seen[host]; ok {
-			continue
-		}
-		seen[host] = struct{}{}
-		out = append(out, host)
-	}
-	return out
-}
-
 func normalizeExternalAppDomain(raw string) string {
-	return strings.Trim(strings.TrimSpace(strings.ToLower(raw)), ".")
+	return applicationdns.NormalizeHostname(raw)
 }
 
 func defaultCustomDomainBaseDomain(appBaseDomain string) string {
@@ -1577,42 +1074,6 @@ func (cfg applicationDomainConfig) managedEdgeCustomDomain(hostname string) bool
 		return false
 	}
 	return true
-}
-
-func ipListsIntersect(left, right []net.IPAddr) bool {
-	if len(left) == 0 || len(right) == 0 {
-		return false
-	}
-	seen := make(map[string]struct{}, len(left))
-	for _, addr := range left {
-		seen[addr.IP.String()] = struct{}{}
-	}
-	for _, addr := range right {
-		if _, ok := seen[addr.IP.String()]; ok {
-			return true
-		}
-	}
-	return false
-}
-
-func ipAddrStrings(addrs []net.IPAddr) []string {
-	if len(addrs) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(addrs))
-	seen := make(map[string]struct{}, len(addrs))
-	for _, addr := range addrs {
-		value := addr.IP.String()
-		if value == "" {
-			continue
-		}
-		if _, ok := seen[value]; ok {
-			continue
-		}
-		seen[value] = struct{}{}
-		out = append(out, value)
-	}
-	return out
 }
 
 func (s *Server) authorizeEdgeToken(w http.ResponseWriter, r *http.Request) bool {
