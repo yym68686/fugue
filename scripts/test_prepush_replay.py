@@ -103,12 +103,18 @@ class ReplayTest(unittest.TestCase):
         test_command = ["go", "test", "./internal/backupusage"]
         vet_command = ["go", "vet", "./internal/backupusage"]
         vet_started = Event()
+        openapi_started = Event()
 
         def command(args, _timeout):
             if args == vet_command:
                 vet_started.set()
+            if args[:3] == ["go", "run", "./cmd/fugue-openapi-gen"]:
+                openapi_started.set()
             if args == test_command and option == "shadow_test_first":
                 self.assertTrue(vet_started.wait(timeout=2), "vet should start before affected tests finish")
+                self.assertTrue(openapi_started.wait(timeout=2), "OpenAPI should start before affected tests finish")
+            if args == compile_command and option == "shadow_build_first":
+                self.assertFalse(openapi_started.is_set(), "build-first keeps OpenAPI after the build")
             if args in (compile_command, test_command):
                 seen.append(args[1])
             return 0, ""
@@ -132,6 +138,7 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(seen, expected_order)
         self.assertTrue(vet_started.is_set())
+        self.assertTrue(openapi_started.is_set())
         self.assertEqual(results[0]["checks"]["affected-vet"]["status"], "pass")
         self.assertEqual(results[0]["selection"], selection)
 
