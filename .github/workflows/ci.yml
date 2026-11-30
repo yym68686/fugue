@@ -1369,12 +1369,16 @@ jobs:
         timeout-minutes: 8
         env:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
-          FUGUE_STORE_TEST_POSTGRES: postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test?sslmode=disable
+          INVENTORY_FIXTURE_ADMIN_URL: postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres?sslmode=disable
+          FUGUE_STORE_TEST_POSTGRES: postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test_inventory?sslmode=disable
         run: |
           set -euo pipefail
           base="$BASE_SHA"
           if [[ ! "$base" =~ ^[0-9a-f]{40}$ || "$base" == 0000000000000000000000000000000000000000 ]]; then base="$(git rev-parse HEAD^)"; fi
-          if git diff --quiet "$base" HEAD -- Dockerfile.backup-inventory-worker cmd/fugue-backup-inventory-worker deploy/releases/backup-inventory-worker internal/backupcredential internal/backupinventory internal/backupusage/inventoryscan internal/schemamigrate/backup_inventory_worker.sql internal/store/backup_worker_credentials.go scripts/{provision_backup_inventory,prepare_backup_inventory_credentials,verify_backup_inventory_worker,test_verify_backup_inventory_worker,apply_backup_inventory_handoff}.py; then exit 0; fi
+          if git diff --quiet "$base" HEAD -- Dockerfile.backup-inventory-worker cmd/fugue-backup-inventory-worker deploy/releases/backup-inventory-worker internal/backupcredential internal/backupinventory internal/backupusage/inventoryscan internal/schemamigrate/backup_inventory_worker.sql internal/store/{backup_worker_credentials.go,backup_worker_credentials_test.go} scripts/{provision_backup_inventory,prepare_backup_inventory_credentials,verify_backup_inventory_worker,test_verify_backup_inventory_worker,apply_backup_inventory_handoff}.py; then exit 0; fi
+          psql "$INVENTORY_FIXTURE_ADMIN_URL" -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE fugue_test_inventory'
+          FUGUE_DATABASE_URL="$FUGUE_STORE_TEST_POSTGRES" go run ./cmd/fugue-store-setup
+          psql "$FUGUE_STORE_TEST_POSTGRES" -Xq -v ON_ERROR_STOP=1 -f internal/schemamigrate/compiler_input_zero_temp.sql
           go test -count=1 ./internal/backupinventory ./internal/backupcredential ./internal/store -run 'InventoryWorkerPreserves|CredentialEnvelope|BackupWorkerCredential'
           python3 -B -m unittest scripts.test_verify_backup_inventory_worker
           echo 'verified=true' >> "$GITHUB_OUTPUT"
