@@ -54,6 +54,20 @@ func TestPostgresCreateJournalRecovery(t *testing.T) {
 		CREATE ROLE fugue_archive_fixture_reader LOGIN;
 		CREATE TABLE public.archive_marker (id int PRIMARY KEY);
 		INSERT INTO public.archive_marker VALUES (1);
+		CREATE SCHEMA archive_fixture_provider;
+		CREATE FUNCTION archive_fixture_provider.require_marker()
+		RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $body$
+		BEGIN
+			IF NOT EXISTS (SELECT FROM public.archive_marker WHERE id=1) THEN
+				RAISE EXCEPTION 'missing recovery provider marker' USING ERRCODE='23514';
+			END IF;
+			RETURN NEW;
+		END
+		$body$;
+		CREATE TRIGGER archive_fixture_provider_guard
+		BEFORE INSERT ON fugue_control.intents
+		FOR EACH ROW EXECUTE FUNCTION archive_fixture_provider.require_marker();
+		ALTER TABLE fugue_control.intents ENABLE ALWAYS TRIGGER archive_fixture_provider_guard;
 		GRANT SELECT ON public.archive_marker TO fugue_archive_fixture_reader;
 		GRANT USAGE ON SCHEMA fugue_control TO fugue_archive_fixture_reader;
 		GRANT SELECT ON ALL TABLES IN SCHEMA fugue_control TO fugue_archive_fixture_reader;
@@ -134,6 +148,16 @@ func TestPostgresCreateJournalRecovery(t *testing.T) {
 	var marker int
 	if err := restored.QueryRowContext(ctx, `SELECT id FROM public.archive_marker`).Scan(&marker); err != nil || marker != 1 {
 		t.Fatalf("backup did not restore non-journal database contents: marker=%d err=%v", marker, err)
+	}
+	var restoredProviderGuard bool
+	if err := restored.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT FROM pg_catalog.pg_trigger t
+			WHERE t.tgrelid='fugue_control.intents'::regclass
+			AND t.tgname='archive_fixture_provider_guard' AND t.tgenabled='A'
+			AND t.tgfoid='archive_fixture_provider.require_marker()'::regprocedure
+		)`).Scan(&restoredProviderGuard); err != nil || !restoredProviderGuard {
+		t.Fatalf("backup did not restore the cross-schema provider gate: enabled=%v err=%v", restoredProviderGuard, err)
 	}
 	if err := run(ctx, args, &out, time.Now); err == nil {
 		t.Fatal("existing archive location was accepted")

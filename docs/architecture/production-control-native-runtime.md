@@ -1067,10 +1067,12 @@ and does not record an intent or submit a release. Use the standalone
   Ed25519 PKCS#8 PEM key. The private signing key stays off the journal,
   provider, and CI hosts.
 - `record-intent JOURNAL_CONFIG ACTOR SUBMISSION` and
-  `record-approval JOURNAL_CONFIG APPROVAL` only append to PostgreSQL. Give
-  the intake principal SELECT/INSERT on intents and approvals and INSERT
-  on audit, not execution, Kubernetes, DNS or artifact write permissions.
-  The caller label is an audit annotation, not an authorization credential.
+  `record-approval JOURNAL_CONFIG APPROVAL` append to PostgreSQL. Give the
+  unsigned intake principal SELECT/INSERT on intents and INSERT on audit.
+  Give the separate approval principal SELECT on intents, SELECT/INSERT
+  on approvals and INSERT on audit. The approval profile also needs the
+  trusted owner public keys. Both database roles are restricted to those
+  journal operations. The caller label identifies the submission in audit.
 
 ## API-independent bootstrap
 

@@ -578,6 +578,11 @@ being accepted. Retain independent evidence for the exact recovery point.
    policy/grant manifests, independent execution witnesses and required release
    artifacts separately. Review the latest eligible entry against known later
    claims and provider writes before choosing a restore point.
+   The full database archive retains the functions referenced by journal
+   triggers in `fugue_app_db_import_fence` and `fugue_storage_audit`.
+   Treat a `pg_dump --schema=fugue_control` export as an offline journal data
+   inspection artifact. It lacks the functions needed to re-enable those
+   provider gates.
 3. Restore the pinned dump to a fresh, private database with local tooling.
    No API, controller, bootstrap publisher or Guardian worker may connect until
    the restored state and provider fences are reconciled. Verify the archive
