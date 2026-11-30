@@ -32,7 +32,9 @@ ENTRYPOINT ["/usr/local/bin/fugue-api"]
 
 FROM runtime AS native
 COPY --from=build-native /out/fugue-api /usr/local/bin/fugue-api
-RUN test ! -e /app/release && test ! -e /app/scripts && ! command -v python3
+RUN test ! -e /app/release && test ! -e /app/scripts \
+    && go version -m /usr/local/bin/fugue-api | grep -F -- '-tags=fugue_native_control' \
+    && /usr/local/bin/fugue-api --compiler-input-history-capabilities >/dev/null
 
 FROM runtime AS legacy
 RUN apk add --no-cache python3
