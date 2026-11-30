@@ -250,15 +250,21 @@ func checkRegistryRehomeSuccessorBundle(baseline RegistryRehomeBaseline, source 
 }
 
 func checkRegistryRehomeSuccessorRelease(baseline RegistryRehomeBaseline, source, release declarativerelease.PlanRelease) error {
-	if release.ComponentID != baseline.Key.Component || source.Delivery == nil || release.Delivery == nil ||
-		source.Delivery.Writer != "guardian" || release.Delivery.Writer != "guardian" ||
-		source.Delivery.Group != baseline.Key.Group || release.Delivery.Group != baseline.Key.Group ||
-		!componentPattern.MatchString(source.Delivery.DependencyService) || release.Delivery.DependencyService != source.Delivery.DependencyService ||
-		recoveryWorkloadKey(release.Workload) != recoveryWorkloadKey(source.Workload) ||
+	if release.ComponentID != baseline.Key.Component || recoveryWorkloadKey(release.Workload) != recoveryWorkloadKey(source.Workload) ||
 		release.Concurrency != source.Concurrency || release.Workload.FieldManager != source.Workload.FieldManager ||
 		release.Workload.NodeParticipation != "" || release.Transition != nil || len(release.RuntimeResourcesFromForward) != 0 ||
 		release.RetrySameLKG || release.SupersedesFailedConfigSHA != "" {
 		return errors.New("registry rehome successor changes its enrolled workload or delegates a transition")
+	}
+	if baseline.Key.Component == productioncontrol.DatabaseImportReleaseComponent {
+		if source.Delivery != nil || release.Delivery != nil || source.Workload.Replicas != 1 || release.Workload.Replicas != 1 {
+			return errors.New("database import successor must retain the standalone single Worker")
+		}
+	} else if source.Delivery == nil || release.Delivery == nil ||
+		source.Delivery.Writer != "guardian" || release.Delivery.Writer != "guardian" ||
+		source.Delivery.Group != baseline.Key.Group || release.Delivery.Group != baseline.Key.Group ||
+		!componentPattern.MatchString(source.Delivery.DependencyService) || release.Delivery.DependencyService != source.Delivery.DependencyService {
+		return errors.New("registry rehome successor changes its enrolled Guardian delivery")
 	}
 	return nil
 }

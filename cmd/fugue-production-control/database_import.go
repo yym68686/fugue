@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -10,19 +11,29 @@ import (
 	"fugue/internal/productioncontrol"
 )
 
-func observeDatabaseImport(ctx context.Context, args []string, out io.Writer) error {
-	var settings struct {
+func openDatabaseImportObserver(profile string) (productioncontrol.DatabaseImportObserver, *sql.DB, error) {
+	settings := struct {
 		Provider    productioncontrol.DatabaseImportObserver `json:"provider"`
 		DatabaseURL string                                   `json:"databaseUrl"`
+	}{}
+	raw, err := readFile(profile, 16<<10, true)
+	if err != nil {
+		return settings.Provider, nil, err
 	}
-	raw, err := readFile(args[0], 16<<10, true)
+	defer clear(raw)
+	if decodePostgresObservationConfig(raw, &settings) != nil || settings.Provider.Validate() != nil || settings.DatabaseURL == "" {
+		return settings.Provider, nil, errors.New("invalid private database import observer configuration")
+	}
+	db, err := openReadOnlyPostgresObserver(settings.DatabaseURL, settings.Provider.Database, settings.Provider.Role)
+	return settings.Provider, db, err
+}
+
+func observeDatabaseImport(ctx context.Context, args []string, out io.Writer) error {
+	provider, db, err := openDatabaseImportObserver(args[0])
 	if err != nil {
 		return err
 	}
-	defer clear(raw)
-	if decodePostgresObservationConfig(raw, &settings) != nil || settings.DatabaseURL == "" {
-		return errors.New("invalid private database import observer configuration")
-	}
+	defer db.Close()
 	var remaining time.Duration
 	if len(args) == 3 {
 		remaining, err = time.ParseDuration(args[2])
@@ -30,12 +41,7 @@ func observeDatabaseImport(ctx context.Context, args []string, out io.Writer) er
 			return errors.New("invalid minimum database import drain time")
 		}
 	}
-	db, err := openReadOnlyPostgresObserver(settings.DatabaseURL, settings.Provider.Database, settings.Provider.Role)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	report, err := settings.Provider.Observe(ctx, db)
+	report, err := provider.Observe(ctx, db)
 	if err != nil {
 		return err
 	}

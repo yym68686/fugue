@@ -68,6 +68,7 @@ func pendingRegistryRehomeCommand(ctx context.Context, args []string, out io.Wri
 		Provider         productioncontrol.ParticipationKubernetesBinding `json:"provider"`
 		Observer         ed25519.PublicKey                                `json:"observerPublicKey"`
 		WitnessDirectory string                                           `json:"witnessDirectory,omitempty"`
+		ImportObserver   string                                           `json:"importObserverProfile,omitempty"`
 	}
 	config, err := readFile(args[6], 16<<10, false)
 	if err != nil {
@@ -103,6 +104,20 @@ func pendingRegistryRehomeCommand(ctx context.Context, args []string, out io.Wri
 		}
 		if decodeRecoveryMirrorJSON(raw, &route) != nil || route.Validate() != nil {
 			return errors.New("invalid registry rehome serving route enrollment")
+		}
+		if cfg.Cutover.Key.Component == productioncontrol.DatabaseImportReleaseComponent {
+			if !filepath.IsAbs(cfg.ImportObserver) {
+				return errors.New("database import Worker health requires a private absolute observer profile")
+			}
+			provider, db, err := openDatabaseImportObserver(cfg.ImportObserver)
+			if err != nil {
+				return err
+			}
+			defer db.Close()
+			if provider != route.ImportDatabase {
+				return errors.New("database import profile differs from the enrolled PostgreSQL primary and observer")
+			}
+			route = route.WithImportDatabase(db)
 		}
 	}
 	if cutoverReadback {

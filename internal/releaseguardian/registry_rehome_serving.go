@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/tls"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -32,20 +33,34 @@ import (
 // It names the public HTTPS canary and the Service whose backend inventory
 // must match the relocated Pods. Neither input is inferred from a response.
 type RegistryRehomeRoute struct {
-	Service     string `json:"service"`
-	ServicePort string `json:"servicePort"`
-	Address     string `json:"address"`
-	Host        string `json:"host"`
-	Path        string `json:"path"`
-	Expected    string `json:"expected"`
+	Service        string                                   `json:"service"`
+	ServicePort    string                                   `json:"servicePort"`
+	Address        string                                   `json:"address"`
+	Host           string                                   `json:"host"`
+	Path           string                                   `json:"path"`
+	Expected       string                                   `json:"expected"`
+	ImportDatabase productioncontrol.DatabaseImportObserver `json:"importDatabase,omitzero"`
+
+	importDB *sql.DB
 }
 
 func (r RegistryRehomeRoute) Validate() error {
+	if r.ImportDatabase != (productioncontrol.DatabaseImportObserver{}) {
+		if r.Service != "" || r.ServicePort != "" || r.Address != "" || r.Host != "" || r.Path != "" || r.Expected != "" {
+			return errors.New("database import Worker health cannot contain a public route")
+		}
+		return r.ImportDatabase.Validate()
+	}
 	if !componentPattern.MatchString(r.Service) || len(validation.IsValidPortName(r.ServicePort)) != 0 ||
 		!validRehomeHTTPSProbe(r.Address, r.Host, r.Path, r.Expected) {
 		return errors.New("invalid independent registry rehome public route enrollment")
 	}
 	return nil
+}
+
+func (r RegistryRehomeRoute) WithImportDatabase(db *sql.DB) RegistryRehomeRoute {
+	r.importDB = db
+	return r
 }
 
 func validRehomeHTTPSProbe(address, host, path, expected string) bool {
@@ -68,12 +83,13 @@ type RegistryRehomeServingObservation struct {
 }
 
 type registryRehomeHealthEvidence struct {
-	Route          RegistryRehomeRoute             `json:"route"`
-	Service        RecoveryRecordRef               `json:"service"`
-	EndpointSlices []RecoveryRecordRef             `json:"endpointSlices"`
-	Dependency     LayerHealth                     `json:"dependency"`
-	PodHTTP        []RegistryRehomeHTTPObservation `json:"podHTTP"`
-	PublicHTTP     []RegistryRehomeHTTPObservation `json:"publicHTTP"`
+	Route          RegistryRehomeRoute                   `json:"route"`
+	Service        RecoveryRecordRef                     `json:"service"`
+	EndpointSlices []RecoveryRecordRef                   `json:"endpointSlices"`
+	Dependency     LayerHealth                           `json:"dependency"`
+	PodHTTP        []RegistryRehomeHTTPObservation       `json:"podHTTP"`
+	PublicHTTP     []RegistryRehomeHTTPObservation       `json:"publicHTTP"`
+	ImportPoll     *productioncontrol.DatabaseImportPoll `json:"importPoll,omitempty"`
 }
 
 // MaxRegistryRehomeServingReportBytes bounds retained report inputs. Unlike
@@ -99,6 +115,9 @@ func VerifyRetainedRegistryRehomeServing(retained []byte, retainedPin string, fr
 	if a.StateDigest != fresh.StateDigest {
 		return errors.New("registry rehome serving state changed between observations")
 	}
+	if a.ImportPoll != nil && (fresh.ImportPoll == nil || !fresh.ImportPoll.PolledAt.After(a.ImportPoll.PolledAt)) {
+		return errors.New("database import serving comparison requires a later queue poll")
+	}
 	return nil
 }
 
@@ -118,6 +137,11 @@ func readRegistryRehomeServingReport(raw []byte) (RegistryRehomeServingObservati
 	if startErr != nil || endErr != nil || end.Before(start) || end.Sub(start) > time.Minute ||
 		report.Dependency.ObservedAt != report.StartedAt || report.Dependency.State != HealthHealthy {
 		return fail("registry rehome serving report has an invalid observation window")
+	}
+	if report.Route.Validate() != nil ||
+		(report.Cutover.Baseline.Key.Component == productioncontrol.DatabaseImportReleaseComponent) != (report.ImportPoll != nil) ||
+		(report.Route.ImportDatabase != (productioncontrol.DatabaseImportObserver{})) != (report.ImportPoll != nil) {
+		return fail("registry rehome serving report has an invalid health enrollment")
 	}
 	before := report
 	if err := report.seal(); err != nil || before.StateDigest != report.StateDigest || before.EvidenceDigest != report.EvidenceDigest {
@@ -166,7 +190,7 @@ func observeRegistryRehomeServing(ctx context.Context, client kubernetes.Interfa
 			now := time.Now().UTC()
 			out.StartedAt = now.Format(time.RFC3339Nano)
 			return readRegistryRehomeServingHealth(healthCtx, client, verified.archive.forward.release, baseline.Key, baseline.Workload,
-				before.ProviderReadback, readHTTP, &out.registryRehomeHealthEvidence, now)
+				before.ProviderReadback, intentDigest, readHTTP, &out.registryRehomeHealthEvidence, now)
 		})
 	if err != nil {
 		return none, err
@@ -184,12 +208,17 @@ func observeRegistryRehomeServing(ctx context.Context, client kubernetes.Interfa
 	return out, nil
 }
 
-// StateDigest excludes only the observation's clock fields. It lets a fresh
+// StateDigest excludes the observation's clock fields. It lets a fresh
 // independent read compare the exact claim, baseline, provider versions and
 // probe results without pretending to reproduce the original signed event.
 // EvidenceDigest retains the full timestamps and binds the comparison digest.
 func (observation *RegistryRehomeServingObservation) seal() error {
 	state := *observation
+	if state.ImportPoll != nil {
+		poll := *state.ImportPoll
+		poll.PolledAt = time.Time{}
+		state.ImportPoll = &poll
+	}
 	state.StartedAt, state.FinishedAt, state.Dependency.ObservedAt = "", "", ""
 	state.StateDigest, state.EvidenceDigest = "", ""
 	raw, err := declarativerelease.CanonicalJSON(state)
@@ -209,9 +238,16 @@ func (observation *RegistryRehomeServingObservation) seal() error {
 }
 
 func registryRehomeServingProbes(release declarativerelease.PlanRelease, key Key, id declarativerelease.ResourceIdentity) (podProbes, publicProbes []declarativerelease.HealthProbe, err error) {
-	if release.Delivery == nil || release.Delivery.Writer != "guardian" || release.Delivery.Group != key.Group ||
-		release.Delivery.DependencyService == "" || release.ComponentID != key.Component ||
-		recoveryWorkloadKey(release.Workload).resource != id {
+	if release.ComponentID != key.Component || recoveryWorkloadKey(release.Workload).resource != id {
+		return nil, nil, errors.New("registry rehome serving health requires the sealed workload")
+	}
+	importWorker := key.Component == productioncontrol.DatabaseImportReleaseComponent
+	if importWorker {
+		if release.Delivery != nil || release.Workload.Replicas != 1 {
+			return nil, nil, errors.New("database import serving health requires the standalone single Worker")
+		}
+	} else if release.Delivery == nil || release.Delivery.Writer != "guardian" || release.Delivery.Group != key.Group ||
+		release.Delivery.DependencyService == "" {
 		return nil, nil, errors.New("registry rehome serving health requires the sealed Guardian workload and dependency")
 	}
 	primary := false
@@ -240,22 +276,31 @@ func registryRehomeServingProbes(release declarativerelease.PlanRelease, key Key
 	if !primary || len(podProbes) < 1 || len(podProbes)+len(publicProbes) > 8 {
 		return nil, nil, errors.New("registry rehome serving health requires a bounded Deployment and Pod HTTP contract")
 	}
+	if importWorker && (len(publicProbes) != 0 || len(podProbes) != 1 ||
+		podProbes[0].Path != "/readyz" || podProbes[0].Port != "metrics" || podProbes[0].Expected != "ok") {
+		return nil, nil, errors.New("database import serving health requires the sealed private readiness probe")
+	}
 	return podProbes, publicProbes, nil
 }
 
 func readRegistryRehomeServingHealth(ctx context.Context, client kubernetes.Interface, release declarativerelease.PlanRelease,
-	key Key, id declarativerelease.ResourceIdentity, before rehomePlacement, readHTTP registryRehomeHTTPReader,
+	key Key, id declarativerelease.ResourceIdentity, before rehomePlacement, intent string, readHTTP registryRehomeHTTPReader,
 	out *registryRehomeHealthEvidence, now time.Time) error {
 	podProbes, publicProbes, err := registryRehomeServingProbes(release, key, id)
 	if err != nil {
 		return err
 	}
-	readPods := func() ([]corev1.Pod, error) {
-		return readRehomeHealthPods(ctx, client, id, before)
+	isImport := key.Component == productioncontrol.DatabaseImportReleaseComponent
+	enrolledImport := out.Route.ImportDatabase != (productioncontrol.DatabaseImportObserver{})
+	if isImport != enrolledImport {
+		return errors.New("serving verification does not match the enrolled workload health mode")
 	}
-	pods, err := readPods()
+	pods, err := readRehomeHealthPods(ctx, client, id, before)
 	if err != nil {
 		return err
+	}
+	if isImport {
+		return readRegistryRehomeImportHealth(ctx, release, intent, pods, podProbes[0], readHTTP, out, now)
 	}
 	// Link the selected port to a health contract port, not merely a Pod UID.
 	probePorts := make(map[string]map[int32]bool, len(pods))

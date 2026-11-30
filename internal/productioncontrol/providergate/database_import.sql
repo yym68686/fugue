@@ -164,6 +164,83 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $b
 $body$;
 REVOKE ALL ON FUNCTION fugue_app_db_import_fence.native_import_release_observation_v1() FROM PUBLIC;
 
+CREATE TABLE IF NOT EXISTS fugue_app_db_import_fence.native_release_poll_v1 (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    intent_digest text NOT NULL REFERENCES fugue_control.execution_claims(intent_digest),
+    client_addr inet NOT NULL,
+    polled_at timestamptz NOT NULL
+);
+REVOKE ALL ON fugue_app_db_import_fence.native_release_poll_v1 FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION fugue_app_db_import_fence.record_native_import_poll_v1()
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $body$
+DECLARE
+    pending text;
+    source inet := inet_client_addr();
+BEGIN
+    IF session_user <> 'fugue_app_db_import_worker' OR source IS NULL OR pg_is_in_recovery() THEN
+        RETURN;
+    END IF;
+    SELECT claim.intent_digest INTO pending
+    FROM fugue_app_db_import_fence.native_release_scope_v1 scope
+    JOIN fugue_control.execution_claims claim USING (cluster_id,resource_id)
+    LEFT JOIN fugue_control.execution_results result USING (intent_digest)
+    WHERE result.intent_digest IS NULL;
+    IF pending IS NULL OR NOT pg_try_advisory_xact_lock(hashtextextended('app-database-import/v1/native-poll',0)) THEN
+        RETURN;
+    END IF;
+    INSERT INTO fugue_app_db_import_fence.native_release_poll_v1(intent_digest,client_addr,polled_at)
+    VALUES (pending,source,clock_timestamp())
+    ON CONFLICT (singleton) DO UPDATE SET (intent_digest,client_addr,polled_at) =
+        (EXCLUDED.intent_digest,EXCLUDED.client_addr,EXCLUDED.polled_at);
+END
+$body$;
+REVOKE ALL ON FUNCTION fugue_app_db_import_fence.record_native_import_poll_v1() FROM PUBLIC;
+GRANT USAGE ON SCHEMA fugue_app_db_import_fence TO fugue_app_db_import_definer;
+GRANT EXECUTE ON FUNCTION fugue_app_db_import_fence.record_native_import_poll_v1() TO fugue_app_db_import_definer;
+
+-- Keep the original function OID and calling convention for running workers.
+DO $poll_owner$
+BEGIN
+    IF NOT EXISTS (
+        SELECT FROM pg_proc p JOIN pg_roles r ON r.oid=p.proowner
+        WHERE p.oid=to_regprocedure('fugue_app_db_import_worker.pending_v1(integer)')
+          AND r.rolname='fugue_app_db_import_definer' AND p.prosecdef
+          AND NOT (r.rolcanlogin OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolbypassrls OR r.rolreplication)
+    ) THEN
+        RAISE EXCEPTION 'native import observation requires the isolated polling function';
+    END IF;
+END
+$poll_owner$;
+
+CREATE OR REPLACE FUNCTION fugue_app_db_import_worker.pending_v1(p_limit int)
+RETURNS SETOF text LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog AS $pending$
+BEGIN
+    IF p_limit IS NULL OR p_limit < 1 OR p_limit > 5 THEN
+        RAISE EXCEPTION 'invalid database import batch' USING ERRCODE='22023';
+    END IF;
+    IF NOT fugue_app_db_import_worker.can_execute_v1() THEN RETURN; END IF;
+    RETURN QUERY
+        SELECT pending.id FROM public.fugue_app_database_import_jobs pending
+        JOIN public.fugue_tenants t ON t.id = pending.tenant_id
+        WHERE pending.status = 'pending' AND t.status <> 'access-held'
+          AND NOT EXISTS (SELECT FROM public.fugue_app_database_import_jobs running
+                          WHERE running.app_id = pending.app_id AND running.status = 'running')
+        ORDER BY pending.created_at, pending.id LIMIT p_limit;
+    PERFORM fugue_app_db_import_fence.record_native_import_poll_v1();
+END
+$pending$;
+
+CREATE OR REPLACE FUNCTION fugue_app_db_import_fence.native_import_poll_observation_v1()
+RETURNS TABLE(intent_digest text, client_address text, polled_at timestamptz)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $body$
+    SELECT poll.intent_digest,host(poll.client_addr),poll.polled_at
+    FROM fugue_app_db_import_fence.native_release_poll_v1 poll
+    JOIN fugue_app_db_import_fence.native_import_release_observation_v1() state
+      ON state.healthy AND state.pending_intent=poll.intent_digest
+$body$;
+REVOKE ALL ON FUNCTION fugue_app_db_import_fence.native_import_poll_observation_v1() FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION fugue_app_db_import_fence.guard_native_import_execution_v1()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $body$
 DECLARE
@@ -225,6 +302,11 @@ BEGIN
                 SELECT FROM fugue_control.execution_launches l WHERE l.intent_digest=NEW.intent_digest
             ) THEN
                 RAISE EXCEPTION 'database import release has no durable launch' USING ERRCODE='55000';
+            END IF;
+            IF NOT EXISTS (SELECT FROM fugue_app_db_import_fence.native_release_poll_v1 poll
+                WHERE poll.intent_digest=NEW.intent_digest
+                  AND poll.polled_at BETWEEN clock_timestamp()-interval '20 seconds' AND clock_timestamp()) THEN
+                RAISE EXCEPTION 'database import release has no recent queue poll on this primary' USING ERRCODE='55000';
             END IF;
         END IF;
         IF NOT fugue_app_db_import_fence.native_import_release_drained_v1(claim_cluster,claim_resource,NEW.intent_digest) THEN

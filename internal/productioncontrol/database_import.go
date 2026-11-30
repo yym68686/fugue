@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/netip"
 	"regexp"
 	"time"
 )
@@ -68,6 +69,19 @@ type DatabaseImportObserver struct {
 	Role     string `json:"role"`
 }
 
+func (p DatabaseImportObserver) Validate() error {
+	if !validPostgresObservationIdentity(p.SystemID, p.Database, p.Role) {
+		return errors.New("invalid database import observer")
+	}
+	return nil
+}
+
+type DatabaseImportPoll struct {
+	IntentDigest string    `json:"intentDigest"`
+	ClientIP     string    `json:"clientIp"`
+	PolledAt     time.Time `json:"polledAt"`
+}
+
 type DatabaseImportObservation struct {
 	Provider          DatabaseImportObserver `json:"provider"`
 	Resource          string                 `json:"resource"`
@@ -108,6 +122,7 @@ SELECT NOT pg_catalog.pg_is_in_recovery()
     WHERE n.nspname IN ('fugue_app_db_import_fence','fugue_app_db_import_worker','fugue_control')
       AND pg_catalog.has_function_privilege(r.oid,p.oid,'EXECUTE')
       AND p.oid IS DISTINCT FROM pg_catalog.to_regprocedure('fugue_app_db_import_fence.native_import_release_observation_v1()')
+      AND p.oid IS DISTINCT FROM pg_catalog.to_regprocedure('fugue_app_db_import_fence.native_import_poll_observation_v1()')
   )
   AND NOT EXISTS (
     SELECT FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
@@ -125,7 +140,19 @@ FROM pg_catalog.pg_roles r CROSS JOIN pg_catalog.pg_control_system() control WHE
 // Observe reads only provider state needed for a database import Worker
 // replacement. A drained observation does not extend or acquire a drain.
 func (p DatabaseImportObserver) Observe(ctx context.Context, db *sql.DB) (DatabaseImportObservation, error) {
-	if db == nil || !validPostgresObservationIdentity(p.SystemID, p.Database, p.Role) {
+	return p.observe(ctx, db, nil)
+}
+
+// ObservePoll reads the most recent poll for the pending native release from
+// the same pinned database snapshot as the queue and its authority fences.
+func (p DatabaseImportObserver) ObservePoll(ctx context.Context, db *sql.DB) (DatabaseImportObservation, DatabaseImportPoll, error) {
+	var poll DatabaseImportPoll
+	observation, err := p.observe(ctx, db, &poll)
+	return observation, poll, err
+}
+
+func (p DatabaseImportObserver) observe(ctx context.Context, db *sql.DB, poll *DatabaseImportPoll) (DatabaseImportObservation, error) {
+	if db == nil || p.Validate() != nil {
 		return DatabaseImportObservation{}, errors.New("invalid database import observer")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -178,6 +205,21 @@ func (p DatabaseImportObserver) Observe(ctx context.Context, db *sql.DB) (Databa
 		}
 		report.PendingIntent = pending.String
 		report.ClaimsPaused = report.ClaimsPaused || pending.Valid
+	}
+	if poll != nil && report.NativeGate && report.PendingIntent != "" {
+		err := tx.QueryRowContext(ctx, `SELECT intent_digest,client_address,polled_at
+			FROM fugue_app_db_import_fence.native_import_poll_observation_v1()`).Scan(&poll.IntentDigest, &poll.ClientIP, &poll.PolledAt)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return DatabaseImportObservation{}, errors.New("database import poll projection was not readable")
+		}
+		if err == nil {
+			addr, addrErr := netip.ParseAddr(poll.ClientIP)
+			if addrErr != nil || addr.IsUnspecified() || addr.IsMulticast() || addr.Zone() != "" || poll.IntentDigest != report.PendingIntent ||
+				poll.PolledAt.Before(time.Unix(report.TransferUnix, 0)) || poll.PolledAt.After(report.ObservedAt) {
+				return DatabaseImportObservation{}, errors.New("database import poll projection differs from the active queue authority")
+			}
+			poll.ClientIP, poll.PolledAt = addr.Unmap().String(), poll.PolledAt.UTC()
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return DatabaseImportObservation{}, errors.New("database import observation did not finish")

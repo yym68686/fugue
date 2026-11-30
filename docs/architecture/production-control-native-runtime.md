@@ -934,6 +934,24 @@ Worker is Ready, owns execution and reports a fresh queue poll on the
 same fenced primary. Before allowing a rollback that replaces another Pod,
 require the verified retained image and the same closed queue gate.
 
+The provider migration keeps the existing Worker polling function and
+records the latest successful poll's intent, source IP and PostgreSQL
+timestamp while a native release is pending. The table has one row and
+the Worker login cannot modify it directly. Applied and restored results
+require a recent poll on the enrolled primary at commit.
+
+For import Worker rehome or a journal successor, set only
+`importDatabase` in the serving-route JSON to the enrolled
+`{ "systemId": "...", "database": "...", "role": "..." }` and set
+`importObserverProfile` in the observation enrollment to the absolute
+path of the private `observe-database-import` profile. Grant the observer
+EXECUTE on `fugue_app_db_import_fence.native_import_poll_observation_v1()`.
+The observer checks the exact Ready Pod and waits for a new poll on that
+primary, for that pending intent, from that Pod IP and after its
+container started. PostgreSQL must see the original Pod IP. A pooler or
+source NAT that hides it prevents automatic settlement. The same check
+applies to the verified retained Worker after rollback.
+
 ## Single-Deployment release draft
 
 Before cutover, `guardian-native-shadow KUBECONFIG CONTEXT PLAN_DIR CLUSTER_ID REQUEST_ID`

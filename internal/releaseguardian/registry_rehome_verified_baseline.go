@@ -178,7 +178,7 @@ func verifyRegistryRehomeAppliedReadback(ctx context.Context, client kubernetes.
 		baseline.Scope != scope || baseline.IntentDigest != proof.IntentDigest || placement.Claim != claim ||
 		placement.Placement != registryRehomeIndependentPlacement || placement.AdmissionDigest != proof.AdmissionDigest ||
 		placement.ReadbackDigest != proof.ReadbackDigest || old.EvidenceDigest != proof.ServingEvent || old.StateDigest != proof.ServingState ||
-		end.Unix() > proof.ObservedAt || old.Route != route {
+		end.Unix() > proof.ObservedAt || old.Route != route.WithImportDatabase(nil) {
 		return errors.New("registry rehome applied evidence differs from the independently retained serving event and recovery pins")
 	}
 	reader, err := productioncontrol.NewRegistryRehomeAdmissionReader(journal, scope, observer)

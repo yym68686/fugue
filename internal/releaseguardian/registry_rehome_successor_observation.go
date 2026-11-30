@@ -150,7 +150,7 @@ func observeRegistryRehomeSuccessorServing(ctx context.Context, client kubernete
 	now := time.Now().UTC()
 	out.StartedAt = now.Format(time.RFC3339Nano)
 	if err := readRegistryRehomeServingHealth(healthCtx, client, release, frozen.Key, id, out.Placement,
-		readHTTP, &out.registryRehomeHealthEvidence, now); err != nil {
+		intentDigest, readHTTP, &out.registryRehomeHealthEvidence, now); err != nil {
 		return none, err
 	}
 	fresh, err := deployments.Get(healthCtx, id.Name, metav1.GetOptions{})

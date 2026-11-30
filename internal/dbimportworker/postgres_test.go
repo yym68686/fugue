@@ -272,7 +272,7 @@ SELECT EXISTS(SELECT FROM public.fugue_meta)
 	mustExec(`INSERT INTO fugue_app_db_import_fence.rollout_drain_v1
 VALUES (true, '123:1', clock_timestamp() + interval '5 minutes')`)
 	mustExec(string(drain))
-	checkDrainObservation, observeDrain := testRolloutObserver(t, db, u)
+	checkDrainObservation, observeDrain, observePoll := testRolloutObserver(t, db, u)
 	checkDrainObservation(true, false)
 	mustExec(`UPDATE fugue_app_db_import_fence.rollout_drain_v1 SET expires_at=clock_timestamp()-interval '1 second'`)
 	checkWorker(claimSQL, "fresh:sql:false", "fresh", "lease-1")
@@ -507,7 +507,7 @@ FROM public.fugue_app_database_import_jobs WHERE id='ready'`).Scan(&readyStatus,
 		t.Fatal(err)
 	}
 	checkJob("adapter-job", "completed", "", false)
-	testNativeImportReleaseGate(t, db, u, adapter, observeDrain)
+	testNativeImportReleaseGate(t, db, u, adapter, observeDrain, observePoll)
 	var denied *pgconn.PgError
 	if err := runAs("fugue_app_db_import_definer", "UPDATE public.fugue_meta SET value='api' WHERE key='app-database-import/v1/writer'"); !errors.As(err, &denied) || denied.Code != "42501" {
 		t.Fatalf("worker was allowed to reset ownership: %v", err)
@@ -526,7 +526,9 @@ FROM public.fugue_app_database_import_jobs WHERE id='ready'`).Scan(&readyStatus,
 	}
 }
 
-func testNativeImportReleaseGate(t *testing.T, db *sql.DB, address *url.URL, worker *PostgresExecutor, observe func() (productioncontrol.DatabaseImportObservation, error)) {
+func testNativeImportReleaseGate(t *testing.T, db *sql.DB, address *url.URL, worker *PostgresExecutor,
+	observe func() (productioncontrol.DatabaseImportObservation, error),
+	observePoll func() (productioncontrol.DatabaseImportObservation, productioncontrol.DatabaseImportPoll, error)) {
 	t.Helper()
 	ctx := t.Context()
 	exec := func(query string, args ...any) {
@@ -554,6 +556,7 @@ func testNativeImportReleaseGate(t *testing.T, db *sql.DB, address *url.URL, wor
 		t.Fatal("observer accepted a projection it could not read")
 	}
 	exec(`GRANT EXECUTE ON FUNCTION fugue_app_db_import_fence.native_import_release_observation_v1() TO fixture_import_observer`)
+	exec(`GRANT EXECUTE ON FUNCTION fugue_app_db_import_fence.native_import_poll_observation_v1() TO fixture_import_observer`)
 	assertObservation := func(native bool, pending string, running bool) {
 		t.Helper()
 		report, err := observe()
@@ -670,6 +673,24 @@ func testNativeImportReleaseGate(t *testing.T, db *sql.DB, address *url.URL, wor
 		t.Fatal(err)
 	}
 	assertObservation(true, claim.IntentDigest, false)
+	if _, poll, err := observePoll(); err != nil || poll != (productioncontrol.DatabaseImportPoll{}) {
+		t.Fatalf("an intent with no poll returned evidence: %+v, %v", poll, err)
+	}
+	assertPoll := func() {
+		t.Helper()
+		if _, err := worker.ListPending(ctx, 5); err != nil {
+			t.Fatalf("native pause broke the existing Worker polling protocol: %v", err)
+		}
+		queue, poll, err := observePoll()
+		if err != nil || poll.IntentDigest != claim.IntentDigest || poll.ClientIP != address.Hostname() ||
+			poll.PolledAt.IsZero() || poll.PolledAt.After(queue.ObservedAt) {
+			t.Fatalf("poll did not identify its PostgreSQL intent and TCP client: %+v, %v", poll, err)
+		}
+	}
+	_, err = worker.db.ExecContext(ctx, "SELECT fugue_app_db_import_fence.record_native_import_poll_v1()")
+	reject(err, "42501")
+	_, err = worker.db.ExecContext(ctx, "DELETE FROM fugue_app_db_import_fence.native_release_poll_v1")
+	reject(err, "42501")
 	if started, err := launch.ReserveReleaseLaunch(ctx, "fixture", intent, payload, claim.Fence); err != nil || !started {
 		t.Fatalf("drained release did not reserve its single launch: %t %v", started, err)
 	}
@@ -709,6 +730,10 @@ func testNativeImportReleaseGate(t *testing.T, db *sql.DB, address *url.URL, wor
 		t.Fatal("release settled without independent closure evidence")
 	}
 	evidence.verified = true
+	if created, err := execution.CompleteExecution(ctx, "fixture", claim, result); err == nil || created {
+		t.Fatal("terminal settlement accepted a release without a recent poll on the primary")
+	}
+	assertPoll()
 	if created, err := execution.CompleteExecution(ctx, "fixture", claim, result); err != nil || !created {
 		t.Fatalf("verified rollback did not settle: %t %v", created, err)
 	}
@@ -716,6 +741,9 @@ func testNativeImportReleaseGate(t *testing.T, db *sql.DB, address *url.URL, wor
 		t.Fatalf("duplicate terminal observation changed the result: %t %v", created, err)
 	}
 	assertObservation(true, "", false)
+	if _, poll, err := observePoll(); err != nil || poll != (productioncontrol.DatabaseImportPoll{}) {
+		t.Fatalf("a closed intent retained live poll evidence: %+v, %v", poll, err)
+	}
 	if _, err := worker.Claim(ctx, "ready", "after-verified-restore"); err != nil {
 		t.Fatalf("worker did not resume after journal closure: %v", err)
 	}
@@ -737,7 +765,9 @@ func (e *importReleaseEvidence) VerifyTerminal(_ context.Context, _ productionco
 	return nil
 }
 
-func testRolloutObserver(t *testing.T, db *sql.DB, address *url.URL) (func(bool, bool), func() (productioncontrol.DatabaseImportObservation, error)) {
+func testRolloutObserver(t *testing.T, db *sql.DB, address *url.URL) (func(bool, bool),
+	func() (productioncontrol.DatabaseImportObservation, error),
+	func() (productioncontrol.DatabaseImportObservation, productioncontrol.DatabaseImportPoll, error)) {
 	t.Helper()
 	ctx := t.Context()
 	exec := func(query string) {
@@ -801,17 +831,19 @@ func testRolloutObserver(t *testing.T, db *sql.DB, address *url.URL) (func(bool,
 	exec(`ALTER TABLE public.fugue_app_database_import_jobs ENABLE ALWAYS TRIGGER fugue_app_db_import_rollout_drain_v1`)
 	observe := func() (productioncontrol.DatabaseImportObservation, error) { return p.Observe(ctx, reader) }
 	return func(paused, running bool) {
-		t.Helper()
-		report, err := observe()
-		if err != nil || report.ClaimsPaused != paused || report.HasRunning != running ||
-			report.DrainRelease != "123:1" || report.ExecutionEvidence {
-			t.Fatalf("unexpected database import observation: %+v, %v", report, err)
+			t.Helper()
+			report, err := observe()
+			if err != nil || report.ClaimsPaused != paused || report.HasRunning != running ||
+				report.DrainRelease != "123:1" || report.ExecutionEvidence {
+				t.Fatalf("unexpected database import observation: %+v, %v", report, err)
+			}
+			if err := report.RequireDrained("123:1", time.Minute); (err == nil) != (paused && !running) {
+				t.Fatalf("unexpected drain admission result: %v", err)
+			}
+			if report.RequireDrained("123:2", time.Minute) == nil || report.RequireDrained("123:1", 10*time.Minute) == nil {
+				t.Fatal("a different release or an insufficient drain window passed the rollout check")
+			}
+		}, observe, func() (productioncontrol.DatabaseImportObservation, productioncontrol.DatabaseImportPoll, error) {
+			return p.ObservePoll(ctx, reader)
 		}
-		if err := report.RequireDrained("123:1", time.Minute); (err == nil) != (paused && !running) {
-			t.Fatalf("unexpected drain admission result: %v", err)
-		}
-		if report.RequireDrained("123:2", time.Minute) == nil || report.RequireDrained("123:1", 10*time.Minute) == nil {
-			t.Fatal("a different release or an insufficient drain window passed the rollout check")
-		}
-	}, observe
 }
