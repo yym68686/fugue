@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"os/exec"
 	"strings"
@@ -46,35 +47,48 @@ func TestPostgresInventoryWorkerPreservesCheckpointAndCredentialBinding(t *testi
 		t.Fatal(err)
 	}
 	const password = "inventory-fixture"
+	const fixtureUID = "a1000000-0000-0000-0000-000000000001"
 	builder := exec.CommandContext(ctx, "python3", "-B", "-c", `
 import sys
+from scripts.apply_backup_inventory_handoff import activation_sql
 from scripts.provision_backup_inventory import InventoryProvision, ROLE, SCHEMA, SECRET
 from scripts.provision_observation_worker_database import scram_verifier
-uid = "a1000000-0000-0000-0000-000000000001"
+uid = sys.argv[4]
 provision = InventoryProvision({"schema": SCHEMA, "namespace": "inventory-fixture", "cluster": "inventory-fixture",
     "clusterUID": uid, "systemID": sys.argv[1], "database": sys.argv[2], "role": ROLE, "secret": SECRET})
 print(provision.role_sql(uid, scram_verifier(sys.argv[3])))
-`, systemID, database, password)
+print("-- fixture separates installation and activation --")
+print(activation_sql(provision, uid))
+`, systemID, database, password, fixtureUID)
 	builder.Dir = "../.."
 	installer, err := builder.CombinedOutput()
 	if err != nil {
 		t.Fatalf("render inventory capability: %v\n%s", err, installer)
 	}
-	install := func() {
+	installationSQL, activationSQL, ok := strings.Cut(string(installer), "-- fixture separates installation and activation --\n")
+	if !ok {
+		t.Fatal("worker fixture did not produce installation and activation statements")
+	}
+	apply := func(script string) error {
 		t.Helper()
 		psql := exec.CommandContext(ctx, "psql", dsn, "-Xq", "-v", "ON_ERROR_STOP=1")
-		psql.Stdin = strings.NewReader(string(installer))
+		psql.Stdin = strings.NewReader(script)
 		if output, err := psql.CombinedOutput(); err != nil {
-			t.Fatalf("install inventory capability: %v\n%s", err, output)
+			return fmt.Errorf("execute inventory fixture SQL: %w\n%s", err, output)
 		}
+		return nil
 	}
-	install()
+	if err := apply(installationSQL); err != nil {
+		t.Fatal(err)
+	}
 	defer func() {
 		if _, err := admin.Exec(`DROP OWNED BY fugue_backup_inventory_worker; DROP ROLE fugue_backup_inventory_worker;`); err != nil {
 			t.Error(err)
 		}
 	}()
-	install()
+	if err := apply(installationSQL); err != nil {
+		t.Fatal(err)
+	}
 	key := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{3}, 32))
 	if err := api.ConfigureBackupCredentials(key); err != nil {
 		t.Fatal(err)
@@ -102,6 +116,9 @@ print(provision.role_sql(uid, scram_verifier(sys.argv[3])))
 	defer worker.Close()
 	if _, err := worker.db.Exec(`SELECT ciphertext FROM public.fugue_backup_backend_secrets`); err == nil {
 		t.Fatal("worker can read shared credential storage")
+	}
+	if _, err := worker.db.Exec(`SELECT * FROM fugue_backup_inventory.progress`); err == nil {
+		t.Fatal("worker can access the durable progress ledger directly")
 	}
 	checkBackend := func(reader *WorkerStore) {
 		t.Helper()
@@ -147,8 +164,22 @@ print(provision.role_sql(uid, scram_verifier(sys.argv[3])))
 	}); !held || err != nil {
 		t.Fatalf("old API could not write the initial cursor: %v", err)
 	}
-	if held, err := api.TransferBackupInventoryToWorker(ctx); !held || err != nil {
-		t.Fatalf("test ownership transfer failed: %v", err)
+	inFlight, err := admin.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inFlight.Rollback()
+	if _, err := inFlight.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended('backup-inventory-writer/v1',0))`); err != nil {
+		t.Fatal(err)
+	}
+	if err := apply(activationSQL); err == nil || !strings.Contains(err.Error(), "backup inventory has an in-flight page") {
+		t.Fatalf("transfer did not refuse the in-flight page: %v", err)
+	}
+	if err := inFlight.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if err := apply(activationSQL); err != nil {
+		t.Fatal(err)
 	}
 	if held, err := legacy.Update(ctx, namespace, nil, func([]byte) ([]byte, error) {
 		t.Fatal("old API reentered the page after transfer")
@@ -160,26 +191,33 @@ print(provision.role_sql(uid, scram_verifier(sys.argv[3])))
 		if string(raw) != `{"cursor":"first"}` {
 			t.Fatal("worker did not recover the API cursor")
 		}
-		return inventoryscan.Pages{Metadata: []byte(`{"cursor":"second"}`), Pages: map[string][]byte{"leaf": []byte("object")}}, nil
+		return inventoryscan.Pages{Metadata: []byte(`{"cursor":"second","Checkpoint":{"Error":"list_failed","Current":{"Pages":1}}}`), Pages: map[string][]byte{"leaf": []byte("object")}}, nil
 	}, nil); !held || err != nil {
 		t.Fatalf("worker did not preserve the first page: %v", err)
 	}
 	if err := worker.Close(); err != nil {
 		t.Fatal(err)
 	}
+	var progress int64
+	if err := admin.QueryRow(`SELECT COALESCE((SELECT committed_pages FROM fugue_backup_inventory.progress),0)`).Scan(&progress); err != nil || progress != 0 {
+		t.Fatalf("a retry checkpoint counted as a successful object listing: count=%d, err=%v", progress, err)
+	}
 	replacement := open()
 	defer replacement.Close()
 	if held, err := replacement.UpdatePages(ctx, namespace, func(p inventoryscan.Pages, raw []byte) (inventoryscan.Pages, error) {
-		if len(raw) != 0 || string(p.Metadata) != `{"cursor":"second"}` || string(p.Pages["leaf"]) != "object" {
+		if len(raw) != 0 || string(p.Metadata) != `{"cursor":"second","Checkpoint":{"Error":"list_failed","Current":{"Pages":1}}}` || string(p.Pages["leaf"]) != "object" {
 			t.Fatal("replacement did not resume the persisted worker cursor")
 		}
-		return inventoryscan.Pages{Metadata: []byte(`{"cursor":"done"}`)}, nil
+		return inventoryscan.Pages{Metadata: []byte(`{"cursor":"done","Checkpoint":{"Error":"","Complete":{"Pages":2}}}`)}, nil
 	}, nil); !held || err != nil {
 		t.Fatalf("replacement could not write the next page: %v", err)
 	}
 	pages, raw, err := legacy.Read(ctx, namespace)
-	if err != nil || len(raw) != 0 || len(pages.Pages) != 0 || string(pages.Metadata) != `{"cursor":"done"}` {
+	if err != nil || len(raw) != 0 || len(pages.Pages) != 0 || string(pages.Metadata) != `{"cursor":"done","Checkpoint":{"Error":"","Complete":{"Pages":2}}}` {
 		t.Fatalf("existing API read did not see the migrated cursor: %v", err)
+	}
+	if err := admin.QueryRow(`SELECT committed_pages FROM fugue_backup_inventory.progress WHERE id`).Scan(&progress); err != nil || progress != 1 {
+		t.Fatalf("the resumed listing did not commit progress together with its cursor: count=%d, err=%v", progress, err)
 	}
 	oldAPI := store.New(dsn)
 	defer oldAPI.Close()

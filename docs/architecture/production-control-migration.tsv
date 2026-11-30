@@ -153,6 +153,7 @@ release-file	deploy/releases/api/app-mail-rollout-observation.json	migrate	bind 
 release-file	deploy/releases/api/deployment.json	migrate	native release catalog or runtime topology, resolved by stable identity
 release-file	deploy/releases/api/intent.json	migrate	import live authority and predecessor; archive the Git intent history
 release-file	deploy/releases/backup-inventory-worker/database.json	migrate	Fugue-owned PostgreSQL capability and scoped credential enrollment
+release-file	deploy/releases/backup-inventory-worker/intent.json	migrate	import the live standby release and its predecessor into the native catalog
 release-file	deploy/releases/backup-inventory-worker/resources.json	migrate	native release catalog and standby Worker identity
 release-file	deploy/releases/components.json	migrate	native release catalog or runtime topology, resolved by stable identity
 release-file	deploy/releases/controller/app-mail-reconcile-handoff.json	migrate	retain scheduler ownership transfer, verified predecessor and observed first reconciliation in the native journal
@@ -350,6 +351,8 @@ script	scripts/verify_tls_issuer.py	migrate	port exact issuer runtime and databa
 script	scripts/verify_tls_issuer_api_rollout.py	migrate	verify issuer continuity and the retained rollback outside Actions during native API releases
 script	scripts/verify_tls_issuer_worker_rollout.py	migrate	verify live issuer ownership, exact replacement and retained rollback through the native release observer
 script	scripts/verify_hosted_dns_api_rollout.py	migrate	port live rollout observation to Guardian read-only shadow mode
+script	scripts/apply_backup_inventory_handoff.py	migrate	move backup inventory ownership transfer into the native journal and provider fence
+script	scripts/verify_backup_inventory_worker.py	migrate	verify current and retained backup inventory Worker releases outside Actions
 
 workflow-job	.github/workflows/ci.yml#deploy_hosted_dns_worker	migrate	Guardian-owned build artifact verification and release
 workflow-job	.github/workflows/ci.yml#deploy_observation_worker	migrate	Guardian-owned build artifact verification and release
@@ -582,6 +585,7 @@ workflow-job	.github/workflows/ci.yml#app_mail_standby_observation	migrate	nativ
 workflow-job	.github/workflows/ci.yml#app_tcp_transport	migrate	native administrative operation or build interface
 workflow-job	.github/workflows/ci.yml#audit	migrate	unprivileged source checks or build
 workflow-job	.github/workflows/ci.yml#automatic_node_participation	migrate	native node participation
+workflow-job	.github/workflows/ci.yml#backup_inventory_writer_handoff	migrate	Guardian-owned backup inventory transition after provider revocation and drainage
 workflow-job	.github/workflows/ci.yml#cell_inventory_enrollment	migrate	native platform policy and reconciliation
 workflow-job	.github/workflows/ci.yml#cell_inventory_plan	retire	remove Git-diff trigger after porting validation
 workflow-job	.github/workflows/ci.yml#cell_member_enrollment	migrate	native platform policy and reconciliation
@@ -599,6 +603,7 @@ workflow-job	.github/workflows/ci.yml#component-build	migrate	build-only evidenc
 workflow-job	.github/workflows/ci.yml#database_import_handoff_observation	migrate	move privileged reads and rollback evidence out of the production runner
 workflow-job	.github/workflows/ci.yml#database_import_writer_handoff	migrate	execute the independently approved import ownership transfer through Fugue
 workflow-job	.github/workflows/ci.yml#deploy_api	migrate	native digest-bound release
+workflow-job	.github/workflows/ci.yml#deploy_backup_inventory_worker	migrate	native standby and digest-bound backup inventory Worker release
 workflow-job	.github/workflows/ci.yml#deploy_controller	migrate	native digest-bound release
 workflow-job	.github/workflows/ci.yml#deploy_database_import_worker	migrate	native database import worker provisioning and digest-bound release
 workflow-job	.github/workflows/ci.yml#deploy_edge_client	migrate	native digest-bound release

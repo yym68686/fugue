@@ -1181,6 +1181,8 @@ jobs:
       database_import_handoff_observation: ${{ steps.database_import_handoff_observation.outputs.selected }}
       database_import_writer_handoff: ${{ steps.database_import_writer_handoff.outputs.selected }}
       app_mail_reconcile_handoff: ${{ steps.app_mail_reconcile_handoff.outputs.selected }}
+      backup_inventory_worker_rehearsed: ${{ steps.backup_inventory_worker_rehearsal.outputs.verified }}
+      backup_inventory_writer_handoff: ${{ steps.backup_inventory_writer_handoff.outputs.selected }}
       storage_audit_worker_rehearsed: ${{ steps.storage_audit_worker_rehearsal.outputs.verified }}
       storage_audit_activation: ${{ steps.storage_audit_activation.outputs.verified }}
     steps:
@@ -1352,7 +1354,20 @@ jobs:
             sudo apt-get install -y postgresql-client
           fi
           make test-postgres
+      - name: Admit an explicit backup inventory ownership transfer
+        id: backup_inventory_writer_handoff
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        env: {BASE_SHA: '${{ github.event.before }}'}
+        run: |
+          set -euo pipefail
+          declaration=deploy/releases/backup-inventory-worker/writer-handoff.json
+          if git diff --quiet "$BASE_SHA" HEAD -- "$declaration"; then exit 0; fi
+          test "$(git rev-parse HEAD^)" = "$BASE_SHA"
+          test "$(git diff --name-only "$BASE_SHA" HEAD)" = "$declaration"
+          test -f "$declaration" && test ! -L "$declaration"
+          echo 'selected=true' >> "$GITHUB_OUTPUT"
       - name: Rehearse backup inventory checkpoint recovery and verify credential migration
+        id: backup_inventory_worker_rehearsal
         timeout-minutes: 8
         env:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
@@ -1361,8 +1376,10 @@ jobs:
           set -euo pipefail
           base="$BASE_SHA"
           if [[ ! "$base" =~ ^[0-9a-f]{40}$ || "$base" == 0000000000000000000000000000000000000000 ]]; then base="$(git rev-parse HEAD^)"; fi
-          if git diff --quiet "$base" HEAD -- Dockerfile.backup-inventory-worker cmd/fugue-backup-inventory-worker internal/backupcredential internal/backupinventory internal/backupusage/inventoryscan internal/schemamigrate/backup_inventory_worker.sql internal/store/backup_worker_credentials.go scripts/provision_backup_inventory.py scripts/prepare_backup_inventory_credentials.py; then exit 0; fi
+          if git diff --quiet "$base" HEAD -- Dockerfile.backup-inventory-worker cmd/fugue-backup-inventory-worker deploy/releases/backup-inventory-worker internal/backupcredential internal/backupinventory internal/backupusage/inventoryscan internal/schemamigrate/backup_inventory_worker.sql internal/store/backup_worker_credentials.go scripts/{provision_backup_inventory,prepare_backup_inventory_credentials,verify_backup_inventory_worker,test_verify_backup_inventory_worker,apply_backup_inventory_handoff}.py; then exit 0; fi
           go test -count=1 ./internal/backupinventory ./internal/backupcredential ./internal/store -run 'InventoryWorkerPreserves|CredentialEnvelope|BackupWorkerCredential'
+          python3 -B -m unittest scripts.test_verify_backup_inventory_worker
+          echo 'verified=true' >> "$GITHUB_OUTPUT"
       - name: Rehearse database import writer fencing and build the standalone worker
         id: database_import_worker_rehearsal
         timeout-minutes: 15
@@ -5386,6 +5403,82 @@ jobs:
           path: |
             ${{ runner.temp }}/fugue-database-import-writer-boundary.json
             ${{ runner.temp }}/fugue-database-import-writer-handoff.json
+          if-no-files-found: error
+          retention-days: 30
+
+  deploy_backup_inventory_worker:
+    needs: [prepush, component-build, deploy_schema]
+    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && needs.prepush.outputs.backup_inventory_worker_rehearsed == 'true' && needs.component-build.result == 'success' && (needs.deploy_schema.result == 'success' || needs.deploy_schema.result == 'skipped') && contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'backup-inventory-worker') }}
+    timeout-minutes: 18
+    runs-on: [self-hosted, linux, x64, fugue, control-plane]
+    environment: production
+    concurrency: {group: fugue-production-backup-inventory-worker, cancel-in-progress: false, queue: max}
+    permissions: {actions: read, contents: read, packages: read}
+    steps:
+      - name: Inspect generated metadata before checkout
+        working-directory: ${{ runner.temp }}
+        run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
+      - name: Bind the standby to its dedicated backup inventory database login
+        run: |
+          set -euo pipefail
+          directory=deploy/releases/backup-inventory-worker
+          git fetch origin main
+          git diff --exit-code HEAD origin/main -- "$directory" deploy/releases/components.json deploy/environments/production/cnpg-controller/release.json \
+            internal/schemamigrate/backup_inventory_worker.sql scripts/{provision_backup_inventory,provision_observation_worker_database,prepare_backup_inventory_credentials,verify_backup_inventory_worker}.py .github/workflows/ci.yml
+          previous=$(jq -er '.expectedPreviousPresent | select(type == "boolean") | tostring' "$directory/intent.json")
+          if [[ "$previous" == false ]]; then
+            python3 -B -m scripts.provision_backup_inventory "$directory/database.json" --provision
+          else
+            git diff --exit-code HEAD^ HEAD -- "$directory/database.json" internal/schemamigrate/backup_inventory_worker.sql
+          fi
+      - uses: ./.github/actions/deploy-declarative-component
+        with: {component: backup-inventory-worker, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
+      - name: Verify the exact worker observes every configured backend in standby
+        run: |
+          set -euo pipefail
+          python3 -B -m scripts.verify_backup_inventory_worker deploy/releases/backup-inventory-worker/database.json \
+            "$RUNNER_TEMP/fugue-component-artifact/fugue-backup-inventory-worker-artifact-receipt.json" "$GITHUB_SHA" \
+            > "$RUNNER_TEMP/fugue-backup-inventory-worker-standby.json"
+      - name: Retain the exact standby evidence
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fugue-backup-inventory-worker-standby-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fugue-backup-inventory-worker-standby.json
+          if-no-files-found: error
+          retention-days: 30
+
+  backup_inventory_writer_handoff:
+    needs: prepush
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && needs.prepush.outputs.backup_inventory_writer_handoff == 'true' && needs.prepush.outputs.backup_inventory_worker_rehearsed == 'true' }}
+    timeout-minutes: 25
+    runs-on: [self-hosted, linux, x64, fugue, control-plane]
+    environment: production
+    concurrency: {group: fugue-production-backup-inventory-worker, cancel-in-progress: false, queue: max}
+    permissions: {actions: read, contents: read}
+    steps:
+      - name: Inspect generated metadata before checkout
+        working-directory: ${{ runner.temp }}
+        run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
+      - name: Check both rollback releases and observe the first committed worker page
+        run: |
+          set -euo pipefail
+          dir=deploy/releases/backup-inventory-worker
+          git fetch origin main
+          git diff --exit-code HEAD origin/main -- deploy/releases/api "$dir" deploy/environments/production/cnpg-controller/release.json \
+            Dockerfile.backup-inventory-worker cmd/fugue-{api,backup-inventory-worker} internal/backupcredential internal/backupinventory internal/backupusage/inventoryscan \
+            internal/api/{backup_inventory,backup_usage}.go internal/store/{backup,backup_inventory_checkpoints,backup_worker_credentials}.go \
+            internal/schemamigrate/backup_inventory_worker.sql scripts/{apply_backup_inventory_handoff,apply_quality_evidence_retention_handoff,provision_backup_inventory,provision_observation_worker_database,prepare_backup_inventory_credentials,verify_backup_inventory_worker,verify_observation_rollback_floor,verify_observation_writer_handoff}.py .github/workflows/ci.yml
+          python3 -B -m scripts.apply_backup_inventory_handoff "$dir/database.json" "$dir/writer-handoff.json" \
+            > "$RUNNER_TEMP/fugue-backup-inventory-writer-handoff.json"
+      - name: Retain the database ownership and first committed page evidence
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fugue-backup-inventory-writer-handoff-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fugue-backup-inventory-writer-handoff.json
           if-no-files-found: error
           retention-days: 30
 

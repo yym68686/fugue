@@ -139,6 +139,7 @@ BEGIN
                        OR has_table_privilege('{ROLE}',c.oid,'DELETE,TRUNCATE,TRIGGER')))
        OR has_schema_privilege('{ROLE}','public','CREATE')
        OR has_schema_privilege('{ROLE}','{SQL_SCHEMA}','CREATE')
+       OR has_table_privilege('{ROLE}','{SQL_SCHEMA}.progress','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER')
        OR EXISTS (SELECT FROM unnest(ARRAY[{required}]) AS capability(signature)
                   WHERE NOT COALESCE(has_function_privilege('{ROLE}', to_regprocedure('{SQL_SCHEMA}.' || capability.signature), 'EXECUTE'), false))
        OR {SQL_SCHEMA}.owner_v1() <> 'api' THEN
