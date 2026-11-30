@@ -285,20 +285,33 @@ def run_test_commands(
     go_slots: threading.BoundedSemaphore | None = None,
     *,
     prioritized: bool = True,
+    shadow_timings: list[dict[str, object]] | None = None,
 ) -> tuple[int, str]:
     if not commands:
         return 0, ""
     results: list[tuple[int, str] | None] = [None] * len(commands)
+    queued_at = time.monotonic() if shadow_timings is not None else None
+    timings: dict[int, dict[str, object]] = {}
 
     slots = go_slots or threading.BoundedSemaphore(GO_TASK_CONCURRENCY)
 
-    def execute(index: int, command: list[str]) -> tuple[int, int, str]:
+    def execute(index: int, command: list[str]) -> tuple[int, int, str, dict[str, object] | None]:
         with slots:
-            remaining = deadline - time.monotonic()
+            started = time.monotonic()
+            remaining = deadline - started
             if remaining <= 0:
-                return index, 124, "pre-push deadline exceeded"
-            status, output = run(command, remaining)
-        return index, status, output
+                status, output = 124, "pre-push deadline exceeded"
+            else:
+                status, output = run(command, remaining)
+            timing = None if queued_at is None else {
+                "command": command.copy(),
+                "queueMs": round((started - queued_at) * 1000),
+                "durationMs": round((time.monotonic() - started) * 1000) if remaining > 0 else 0,
+                "status": "not-started" if remaining <= 0 else (
+                    "timeout" if status == 124 else "pass" if status == 0 else "fail"
+                ),
+            }
+        return index, status, output, timing
 
     with concurrent.futures.ThreadPoolExecutor(
         max_workers=min(len(commands), GO_TASK_CONCURRENCY)
@@ -309,8 +322,13 @@ def run_test_commands(
             indexed_commands.sort(key=lambda pair: test_command_priority(pair[1]))
         futures = [executor.submit(execute, index, command) for index, command in indexed_commands]
         for future in concurrent.futures.as_completed(futures):
-            index, status, output = future.result()
+            index, status, output, timing = future.result()
             results[index] = (status, output)
+            if timing is not None:
+                timings[index] = timing
+
+    if shadow_timings is not None:
+        shadow_timings.extend(timings[index] for index in sorted(timings))
 
     failures = []
     for command, result in zip(commands, results):
@@ -724,6 +742,7 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
 
     failures: list[tuple[str, str]] = []
     warm_test_result: tuple[int, str, float] | None = None
+    shadow_test_timings: list[dict[str, object]] | None = [] if shadow_select is not None else None
 
     def record(name: str, before: float, status: int, output: str) -> None:
         if name == "affected-tests" and warm_test_result is not None:
@@ -750,7 +769,10 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
             if remaining <= 0 or not declarative_vet_finished.wait(remaining):
                 return 124, "pre-push deadline exceeded before declarative vet completed", before
         if name == "affected-tests":
-            status, output = run_test_commands(test_commands, deadline, go_slots, prioritized=shadow_select is None)
+            status, output = run_test_commands(
+                test_commands, deadline, go_slots,
+                prioritized=shadow_select is None, shadow_timings=shadow_test_timings,
+            )
         elif name == "helm-lint-render":
             status, output = helm_check(deadline - before)
         elif command is None:
@@ -873,6 +895,7 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
             "elapsedMs": elapsed_ms,
             "elapsedLimitMs": round(elapsed_limit_seconds * 1000),
             "checks": receipt["checks"],
+            "goTestTimings": shadow_test_timings,
             "status": "fail" if failures or over_budget else "pass",
             "selection": selection,
         })

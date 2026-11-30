@@ -553,6 +553,37 @@ class CanonicalReceiptTest(unittest.TestCase):
         self.assertEqual(status, 7)
         self.assertEqual(output, "$ go test ./internal/a\nsmall failed\n$ go test ./internal/api\napi failed")
 
+    def test_shadow_test_command_timings_keep_order_and_distinguish_a_timeout(self) -> None:
+        normal = ["go", "test", "./internal/example"]
+        guard = ["go", "test", "-count=1", "./internal/guard"]
+        commands = [normal, guard]
+        timing = []
+
+        def fake_run(command, _remaining):
+            return (124, "deadline") if command == guard else (0, "")
+
+        with mock.patch.object(prepush, "run", side_effect=fake_run):
+            status, output = prepush.run_test_commands(
+                commands, time.monotonic() + 5, prioritized=False, shadow_timings=timing,
+            )
+        self.assertEqual(status, 124)
+        self.assertEqual(output, "$ go test -count=1 ./internal/guard\ndeadline")
+        self.assertEqual([item["command"] for item in timing], commands)
+        self.assertEqual([item["status"] for item in timing], ["pass", "timeout"])
+        for item in timing:
+            self.assertGreaterEqual(item["queueMs"], 0)
+            self.assertGreaterEqual(item["durationMs"], 0)
+
+        timing.clear()
+        with mock.patch.object(prepush, "run") as run:
+            status, _ = prepush.run_test_commands(
+                commands, time.monotonic() - 1, prioritized=False, shadow_timings=timing,
+            )
+        run.assert_not_called()
+        self.assertEqual(status, 124)
+        self.assertEqual([item["status"] for item in timing], ["not-started", "not-started"])
+        self.assertEqual([item["durationMs"] for item in timing], [0, 0])
+
     def test_bounded_failure_output_keeps_failure_context_and_ends(self) -> None:
         output = (
             "head sentinel\n"

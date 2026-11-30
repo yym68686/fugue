@@ -309,6 +309,13 @@ in a private domain that Store imports. The `contract-localpv-inventory` audit s
 requires the exact uncached domain guard to reject Controller acquisition of
 the API's snapshot writer on native and both artifact profiles.
 
+Candidate samples report `goTestTimings` in selection order. `queueMs` includes
+waiting for the shared Go slot; `durationMs` measures the command after it
+acquires that slot. A command that never starts before the deadline is distinct
+from one that starts and times out. This attributes failures to the normal test
+batch, the uncached consumers, or the exact guards without changing either the
+tested scope or production receipts.
+
 For runtime edits, `--build-first` tries the selected dependency build before
 the selected tests so the two Go processes do not compete to compile the same
 changed packages. `--verify-targets` includes native and both Linux artifact
