@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"strings"
 
-	"fugue/internal/appmanageddb"
+	placement "fugue/internal/manageddbplacement"
 	"fugue/internal/model"
 )
 
@@ -13,8 +13,8 @@ type operationCreatePolicy struct {
 	IdempotencyScope, IdempotencyKey, RequestHash string
 	ExpectedAppSpecHash                           string
 	ImportConfigBase                              *model.AppSpec
-	AppDatabaseRecovery                           *appmanageddb.RecoveryRequest
-	AppDatabaseLocalization                       *appmanageddb.LocalizationRequest
+	AppDatabaseRecovery                           *placement.RecoveryRequest
+	AppDatabaseLocalization                       *placement.LocalizationRequest
 	RejectActiveDeployForApp                      bool
 	RejectNoopDeploy                              bool
 	ReuseActiveImageRebuildForApp                 bool
@@ -27,7 +27,7 @@ type operationCreateOutcome struct {
 	Decision                AutoscalingDeployDecision `json:"decision"`
 	ExistingOperationID     string                    `json:"existing_operation_id,omitempty"`
 	ReusedExistingOperation bool
-	AppDatabaseRecoveryPlan appmanageddb.RecoveryPlan
+	AppDatabaseRecoveryPlan placement.RecoveryPlan
 }
 
 // OperationCreateResult reports whether an operation was inserted by the

@@ -1,4 +1,4 @@
-package appmanageddb
+package manageddbplacement
 
 import (
 	"testing"

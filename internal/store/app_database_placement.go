@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	"fugue/internal/appmanageddb"
+	placement "fugue/internal/manageddbplacement"
 	"fugue/internal/model"
 	"fugue/internal/storagerecovery"
 )
@@ -15,7 +15,7 @@ var ErrAppDatabaseRecoveryConflict = errors.New("a conflicting app operation is 
 
 // RequestAppDatabaseRecovery resolves the desired state and any active retry
 // while holding the same app lock used to insert operations.
-func (s *Store) RequestAppDatabaseRecovery(tenantID, appID, actorType, actorID string, request appmanageddb.RecoveryRequest) (model.Operation, appmanageddb.RecoveryPlan, bool, error) {
+func (s *Store) RequestAppDatabaseRecovery(tenantID, appID, actorType, actorID string, request placement.RecoveryRequest) (model.Operation, placement.RecoveryPlan, bool, error) {
 	op, outcome, err := s.createOperationWithPolicy(model.Operation{
 		TenantID: tenantID, AppID: appID, Type: storagerecovery.OperationType,
 		RequestedByType: actorType, RequestedByID: actorID,
@@ -25,7 +25,7 @@ func (s *Store) RequestAppDatabaseRecovery(tenantID, appID, actorType, actorID s
 
 // RequestAppDatabaseLocalization derives the operation from the app snapshot
 // locked by the operation transaction.
-func (s *Store) RequestAppDatabaseLocalization(tenantID, appID, actorType, actorID string, request appmanageddb.LocalizationRequest) (model.Operation, error) {
+func (s *Store) RequestAppDatabaseLocalization(tenantID, appID, actorType, actorID string, request placement.LocalizationRequest) (model.Operation, error) {
 	op, _, err := s.createOperationWithPolicy(model.Operation{
 		TenantID: tenantID, AppID: appID, Type: model.OperationTypeDatabaseLocalize,
 		RequestedByType: actorType, RequestedByID: actorID,
@@ -33,10 +33,10 @@ func (s *Store) RequestAppDatabaseLocalization(tenantID, appID, actorType, actor
 	return op, err
 }
 
-func (s *Store) pgPrepareAppDatabaseRecovery(ctx context.Context, tx *sql.Tx, app model.App, op *model.Operation, request appmanageddb.RecoveryRequest) (appmanageddb.RecoveryPlan, model.Operation, error) {
-	desired, plan, err := appmanageddb.PrepareRecovery(app, OwnedManagedPostgresSpec(app), request)
+func (s *Store) pgPrepareAppDatabaseRecovery(ctx context.Context, tx *sql.Tx, app model.App, op *model.Operation, request placement.RecoveryRequest) (placement.RecoveryPlan, model.Operation, error) {
+	desired, plan, err := placement.PrepareRecovery(app, OwnedManagedPostgresSpec(app), request)
 	if err != nil {
-		return appmanageddb.RecoveryPlan{}, model.Operation{}, err
+		return placement.RecoveryPlan{}, model.Operation{}, err
 	}
 	op.TargetRuntimeID = plan.TargetRuntimeID
 	op.DesiredSpec = &desired

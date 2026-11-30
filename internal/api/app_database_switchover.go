@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"strings"
 
-	"fugue/internal/appmanageddb"
 	"fugue/internal/httpx"
+	placement "fugue/internal/manageddbplacement"
 	"fugue/internal/model"
 	"fugue/internal/store"
 )
@@ -21,7 +21,7 @@ func (s *Server) handleGetAppDatabaseStatus(w http.ResponseWriter, r *http.Reque
 	if !allowed {
 		return
 	}
-	status := appmanageddb.Status(app, store.OwnedManagedPostgresSpec(app))
+	status := placement.Status(app, store.OwnedManagedPostgresSpec(app))
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"status": status,
 		"app":    sanitizeAppForAPI(app),
@@ -39,10 +39,10 @@ func (s *Server) handleRecoverAppDatabase(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if store.OwnedManagedPostgresSpec(app) == nil {
-		httpx.WriteError(w, http.StatusBadRequest, appmanageddb.ErrDatabaseNotConfigured.Error())
+		httpx.WriteError(w, http.StatusBadRequest, placement.ErrDatabaseNotConfigured.Error())
 		return
 	}
-	req := appmanageddb.RecoveryRequest{DryRun: true}
+	req := placement.RecoveryRequest{DryRun: true}
 	if err := httpx.DecodeJSON(r, &req); err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
@@ -50,7 +50,7 @@ func (s *Server) handleRecoverAppDatabase(w http.ResponseWriter, r *http.Request
 	op, plan, resumed, err := s.store.RequestAppDatabaseRecovery(app.TenantID, app.ID, principal.ActorType, principal.ActorID, req)
 	if err != nil {
 		switch {
-		case errors.Is(err, appmanageddb.ErrDatabaseNotConfigured):
+		case errors.Is(err, placement.ErrDatabaseNotConfigured):
 			httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		case errors.Is(err, store.ErrAppDatabaseRecoveryConflict):
 			httpx.WriteError(w, http.StatusConflict, err.Error())
@@ -130,17 +130,17 @@ func (s *Server) handleLocalizeAppDatabase(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if store.OwnedManagedPostgresSpec(app) == nil {
-		httpx.WriteError(w, http.StatusBadRequest, appmanageddb.ErrDatabaseNotConfigured.Error())
+		httpx.WriteError(w, http.StatusBadRequest, placement.ErrDatabaseNotConfigured.Error())
 		return
 	}
-	var req appmanageddb.LocalizationRequest
+	var req placement.LocalizationRequest
 	if err := httpx.DecodeJSON(r, &req); err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	op, err := s.store.RequestAppDatabaseLocalization(app.TenantID, app.ID, principal.ActorType, principal.ActorID, req)
 	if err != nil {
-		if errors.Is(err, appmanageddb.ErrDatabaseNotConfigured) || errors.Is(err, appmanageddb.ErrLocalizationRuntimeRequired) {
+		if errors.Is(err, placement.ErrDatabaseNotConfigured) || errors.Is(err, placement.ErrLocalizationRuntimeRequired) {
 			httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		} else {
 			s.writeStoreError(w, err)
