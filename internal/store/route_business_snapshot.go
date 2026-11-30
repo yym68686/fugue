@@ -152,6 +152,7 @@ func routeBusinessAppProjection(app model.App) model.App {
 	app.Spec.GeneratedEnv = nil
 	app.Spec.Command = nil
 	app.Spec.Args = nil
+	app.Spec.ComposeRuntime = nil
 	return app
 }
 

@@ -25627,6 +25627,35 @@ components:
                 type: integer
                 minimum: 1
                 maximum: 65535
+        compose_runtime:
+          type: object
+          readOnly: true
+          additionalProperties: false
+          description: Runtime checks derived from the imported Compose or Fugue topology.
+          properties:
+            healthy_services:
+              type: array
+              items: {type: string}
+            readiness:
+              type: object
+              additionalProperties: false
+              required: [command, period_seconds, timeout_seconds, failure_threshold]
+              properties:
+                command:
+                  type: array
+                  items: {type: string}
+                period_seconds: {type: integer, format: int32, minimum: 1}
+                timeout_seconds: {type: integer, format: int32, minimum: 1}
+                failure_threshold: {type: integer, format: int32, minimum: 1}
+            startup_endpoints:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [host, port]
+                properties:
+                  host: {type: string}
+                  port: {type: integer, minimum: 1, maximum: 65535}
         workload_class:
           $ref: "#/components/schemas/WorkloadClass"
         ports:

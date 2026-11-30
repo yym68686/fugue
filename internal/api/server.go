@@ -1338,6 +1338,7 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	req.Spec.ComposeRuntime = nil
 	req.Spec = s.applyManagedPostgresDefaultsToAppSpec(req.Spec)
 	req.Spec = s.applyPersistentStorageDefaultsForDeploy(model.AppSpec{}, req.Spec)
 	tenantID, ok := s.resolveTenantID(principal, req.TenantID)
@@ -1425,6 +1426,7 @@ func (s *Server) handleDeployApp(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		spec = cloneAppSpec(*req.Spec)
+		spec.ComposeRuntime = recoveredSpec.ComposeRuntime.DeepCopy()
 		if strings.TrimSpace(spec.Image) == "" {
 			spec.Image = strings.TrimSpace(recoveredSpec.Image)
 		}

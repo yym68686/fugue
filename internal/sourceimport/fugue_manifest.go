@@ -571,6 +571,10 @@ func resolveFugueManifestService(repoDir, rawName string, raw fugueManifestServi
 	if err != nil {
 		return ComposeService{}, fmt.Errorf("load env_file for fugue service %q: %w", rawName, err)
 	}
+	dependencies, err := parseComposeDependencyRules(raw.DependsOn)
+	if err != nil {
+		return ComposeService{}, fmt.Errorf("fugue service %q: %w", rawName, err)
+	}
 	service := ComposeService{
 		Name:        slugifyOptional(rawName),
 		Role:        strings.TrimSpace(raw.Role),
@@ -582,13 +586,14 @@ func resolveFugueManifestService(repoDir, rawName string, raw fugueManifestServi
 		StartupTCPDependencies: raw.StartupTCPDependencies,
 		GeneratedEnv:           parseFugueManifestGeneratedEnv(raw.GeneratedEnv),
 		Environment:            mergeComposeEnvironment(fileEnv, mergeFugueManifestEnvironment(raw.Env, raw.Environment, vars)),
-		DependsOn:              parseComposeDependsOn(raw.DependsOn),
+		DependsOn:              composeDependencyNames(dependencies),
+		DependencyRules:        dependencies,
 		Bindings:               parseServiceBindings(raw.Bindings),
 		OwnerService:           strings.TrimSpace(raw.OwnerService),
 		EnvFiles:               envFiles,
 		Command:                parseComposeStringList(raw.Command),
 		Entrypoint:             parseComposeStringList(raw.Entrypoint),
-		Healthcheck:            parseComposeHealthcheck(raw.Healthcheck),
+		Healthcheck:            parseComposeHealthcheck(raw.Healthcheck, vars),
 		Profiles:               parseComposeStringList(raw.Profiles),
 		Volumes:                parseComposeRefList(raw.Volumes),
 		Secrets:                parseComposeRefList(raw.Secrets),
@@ -1043,7 +1048,6 @@ func collectFugueIgnoredFields(raw fugueManifestService, hasBuild bool, buildSpe
 	}
 	appendIfPresent("command", raw.Command)
 	appendIfPresent("entrypoint", raw.Entrypoint)
-	appendIfPresent("healthcheck", raw.Healthcheck)
 	appendIfPresent("profiles", raw.Profiles)
 	appendIfPresent("volumes", raw.Volumes)
 	appendIfPresent("secrets", raw.Secrets)

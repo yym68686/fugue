@@ -57,7 +57,8 @@ Fugue 现在的 `fugue.yaml` 更像“导入拓扑 manifest”，还不是完整
 - `env_file`
 - `generated_env`
 - `persistent_storage`
-- `depends_on`
+- `depends_on`：必选依赖按拓扑顺序部署。`service_healthy` 检查被依赖服务的就绪状态，有集群 Service 时也会在依赖方 Pod 每次启动时检查其就绪端点。托管 PostgreSQL 使用平台的就绪状态。`required: false` 仅提示，不阻塞部署。`service_completed_successfully` 需要一次性 Job，当前不支持作为必选依赖。
+- `healthcheck`：应用工作负载的 `CMD` 和 `CMD-SHELL` 会生成 Kubernetes readiness 探针。支持间隔、超时、重试和禁用。Docker 的 `start_period`、`start_interval` 及镜像内置检查不会移植到 Kubernetes。有 `service_healthy` 的非托管依赖需在拓扑中声明有效的检查。
 - `bindings`
 - `owner_service`
 - `type`
@@ -77,7 +78,6 @@ Fugue 现在的 `fugue.yaml` 更像“导入拓扑 manifest”，还不是完整
 
 - `command`
 - `entrypoint`
-- `healthcheck`
 - `profiles`
 - `labels`
 - `deploy`

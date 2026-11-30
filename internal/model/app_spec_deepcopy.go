@@ -9,6 +9,7 @@ func (spec AppSpec) DeepCopy() AppSpec {
 	out.Args = append([]string(nil), spec.Args...)
 	out.Ports = append([]int(nil), spec.Ports...)
 	out.StartupTCPDependencies = append([]AppStartupTCPDependency(nil), spec.StartupTCPDependencies...)
+	out.ComposeRuntime = spec.ComposeRuntime.DeepCopy()
 	out.Env = cloneStringMap(spec.Env)
 	out.GeneratedEnv = cloneGeneratedEnv(spec.GeneratedEnv)
 	if spec.SSH != nil {

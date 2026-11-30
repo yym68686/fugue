@@ -21,6 +21,7 @@ func AppReadSummary(app model.App) model.App {
 	app.Spec.Files = nil
 	app.Spec.Command = nil
 	app.Spec.Args = nil
+	app.Spec.ComposeRuntime = nil
 	return app
 }
 

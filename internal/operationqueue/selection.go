@@ -2,6 +2,7 @@ package operationqueue
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -137,6 +138,10 @@ func pendingOperationReadyForClaim(
 	if len(dependencies) == 0 {
 		return true, ""
 	}
+	spec := app.Spec
+	if op.DesiredSpec != nil {
+		spec = *op.DesiredSpec
+	}
 	projectApps := composeAppsByProject[strings.TrimSpace(app.ProjectID)]
 	if len(projectApps) == 0 {
 		return false, missingComposeDependencyMessage(op, app, strings.TrimSpace(dependencies[0]))
@@ -159,6 +164,12 @@ func pendingOperationReadyForClaim(
 		if !strings.EqualFold(strings.TrimSpace(dependencyApp.Status.Phase), "deployed") {
 			return false, unavailableComposeDependencyMessage(op, app, dependency, dependencyApp)
 		}
+		if checks := spec.ComposeRuntime; checks != nil && slices.Contains(checks.HealthyServices, dependency) {
+			upstreamChecks := dependencyApp.Spec.ComposeRuntime
+			if upstreamChecks == nil || upstreamChecks.Readiness == nil || dependencyApp.Status.CurrentReplicas <= 0 {
+				return false, fmt.Sprintf("compose dependency %q for service %q has no deployed healthy replica with a topology readiness check", dependency, composeServiceNameForOperation(op, app))
+			}
+		}
 	}
 	return true, ""
 }
@@ -179,7 +190,7 @@ func pendingOperationHasClaimTurn(op model.Operation, appOps []model.Operation) 
 }
 
 func composeDependenciesForOperation(op model.Operation, app model.App) []string {
-	if op.DesiredSource != nil && len(op.DesiredSource.ComposeDependsOn) > 0 {
+	if op.DesiredSource != nil {
 		return op.DesiredSource.ComposeDependsOn
 	}
 	if app.Source != nil && len(app.Source.ComposeDependsOn) > 0 {

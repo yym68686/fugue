@@ -1379,6 +1379,7 @@ func cloneAppSpec(in *model.AppSpec) *model.AppSpec {
 		out.Ports = append([]int(nil), in.Ports...)
 	}
 	out.StartupTCPDependencies = append([]model.AppStartupTCPDependency(nil), in.StartupTCPDependencies...)
+	out.ComposeRuntime = in.ComposeRuntime.DeepCopy()
 	out.Env = cloneMap(in.Env)
 	out.GeneratedEnv = cloneAppGeneratedEnv(in.GeneratedEnv)
 	if len(in.Files) > 0 {

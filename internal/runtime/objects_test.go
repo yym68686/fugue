@@ -1115,6 +1115,30 @@ func TestBuildAppDeploymentDefaultsDurableServiceToFailClosedWithoutChangingPodT
 	}
 }
 
+func TestComposeReadinessAndStartupEndpointsAreRenderedOnNewPods(t *testing.T) {
+	app := model.App{ID: "test-app", TenantID: "tenant_demo", Name: "app", Spec: model.AppSpec{
+		Image: "app:v1", Replicas: 1, Ports: []int{8080},
+		StartupTCPDependencies: []model.AppStartupTCPDependency{{Host: "external", Port: 44}},
+		ComposeRuntime: &model.AppComposeRuntime{
+			Readiness:        &model.AppExecReadiness{Command: []string{"probe", "ready"}, PeriodSeconds: 4, TimeoutSeconds: 2, FailureThreshold: 1},
+			StartupEndpoints: []model.AppStartupTCPDependency{{Host: "project-api", Port: 9000}},
+		},
+	}}
+	deployment := buildAppObjects(app, SchedulingConstraints{})[1]
+	pod := deployment["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
+	container := pod["containers"].([]map[string]any)[0]
+	want := map[string]any{"exec": map[string]any{"command": []string{"probe", "ready"}}, "periodSeconds": 4, "timeoutSeconds": 2, "failureThreshold": 1}
+	if !reflect.DeepEqual(container["readinessProbe"], want) || container["livenessProbe"] != nil {
+		t.Fatalf("incorrect readiness: %#v", container)
+	}
+	for _, init := range pod["initContainers"].([]map[string]any) {
+		if init["name"] == "wait-startup-tcp" && reflect.DeepEqual(init["args"], []string{"external:44", "project-api:9000"}) {
+			return
+		}
+	}
+	t.Fatal("no startup wait for combined explicit and Compose endpoints")
+}
+
 func TestBuildAppObjectsWaitForDeclaredStartupTCPDependencies(t *testing.T) {
 	app := model.App{
 		TenantID: "tenant_fixture",

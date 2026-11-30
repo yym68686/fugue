@@ -579,7 +579,15 @@ func buildAppDeploymentObjectWithOptions(namespace string, app model.App, labels
 		}
 		container["ports"] = ports
 	}
-	if len(app.Spec.Ports) > 0 {
+	if checks := app.Spec.ComposeRuntime; checks != nil && checks.Readiness != nil {
+		readiness := checks.Readiness
+		container["readinessProbe"] = map[string]any{
+			"exec":             map[string]any{"command": readiness.Command},
+			"periodSeconds":    readiness.PeriodSeconds,
+			"timeoutSeconds":   readiness.TimeoutSeconds,
+			"failureThreshold": readiness.FailureThreshold,
+		}
+	} else if len(app.Spec.Ports) > 0 {
 		container["readinessProbe"] = buildAppTCPReadinessProbe(app.Spec.Ports[0])
 	}
 	if appUsesStrictZeroDowntimeDrain(app) {
@@ -717,7 +725,11 @@ func buildAppDeploymentObjectWithOptions(namespace string, app model.App, labels
 		}
 		initContainers = append(initContainers, postgresInitContainers...)
 	}
-	if dependencies := app.Spec.StartupTCPDependencies; len(dependencies) > 0 {
+	dependencies := app.Spec.StartupTCPDependencies
+	if checks := app.Spec.ComposeRuntime; checks != nil {
+		dependencies = append(append([]model.AppStartupTCPDependency(nil), dependencies...), checks.StartupEndpoints...)
+	}
+	if len(dependencies) > 0 {
 		initContainers = append(initContainers, buildStartupTCPDependencyInitContainer(dependencies))
 	}
 	if len(initContainers) > 0 {

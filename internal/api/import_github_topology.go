@@ -400,6 +400,7 @@ func (s *Server) importResolvedTopology(principal model.Principal, tenantID stri
 
 	deployment := sourceimport.TopologyDeployment{
 		ServiceHosts:           cloneStringMap(serviceHosts),
+		ServicePorts:           make(map[string]int, len(serviceHosts)),
 		ServicePublicHosts:     cloneStringMap(servicePublicHosts),
 		ManagedPostgresByOwner: map[string]model.AppPostgresSpec{},
 	}
@@ -486,6 +487,9 @@ func (s *Server) importResolvedTopology(principal model.Principal, tenantID stri
 		applyImportedNetworkMode(&spec, service.NetworkMode)
 		applyImportedNetworkPolicy(&spec, service.NetworkPolicy)
 		spec.StartupTCPDependencies = service.StartupTCPDependencies
+		if model.AppHasClusterService(spec) {
+			deployment.ServicePorts[service.Name] = model.AppServicePort(spec)
+		}
 		applyImportedGeneratedEnv(&spec, service.GeneratedEnv)
 		applyImportedProcess(&spec, service.Entrypoint, service.Command)
 		if route != nil {
@@ -514,6 +518,12 @@ func (s *Server) importResolvedTopology(principal model.Principal, tenantID stri
 			Action:  action,
 			Match:   matchedApp,
 		})
+	}
+	for i := range plans {
+		plans[i].Spec.ComposeRuntime, err = sourceimport.ResolveTopologyServiceRuntime(topologyPlan, plans[i].Service, deployment)
+		if err != nil {
+			return importedGitHubTopology{}, invalidComposeImport(err)
+		}
 	}
 
 	deleteCandidates := topologyDeleteCandidates(familyApps, topologyPlan.Deployable, existingMatches, options.DeleteMissing)
@@ -1314,42 +1324,7 @@ func resolveTopologyPrimaryService(services []sourceimport.ComposeService, prefe
 }
 
 func composeDeployDependencies(plan sourceimport.TopologyPlan, serviceName string) []string {
-	deployable := make(map[string]struct{}, len(plan.Deployable))
-	for _, service := range plan.Deployable {
-		name := strings.TrimSpace(service.Name)
-		if name == "" {
-			continue
-		}
-		deployable[name] = struct{}{}
-	}
-
-	serviceName = strings.TrimSpace(serviceName)
-	dependencies := make([]string, 0, len(plan.BindingsBySource[serviceName]))
-	seen := make(map[string]struct{}, len(plan.BindingsBySource[serviceName]))
-	for _, binding := range plan.BindingsBySource[serviceName] {
-		switch strings.TrimSpace(binding.Source) {
-		case "", sourceimport.BindingSourceExplicit, sourceimport.BindingSourceDependsOn:
-		default:
-			continue
-		}
-		dependency := strings.TrimSpace(binding.Service)
-		if dependency == "" || dependency == serviceName {
-			continue
-		}
-		if _, ok := deployable[dependency]; !ok {
-			continue
-		}
-		if _, ok := seen[dependency]; ok {
-			continue
-		}
-		seen[dependency] = struct{}{}
-		dependencies = append(dependencies, dependency)
-	}
-	sort.Strings(dependencies)
-	if len(dependencies) == 0 {
-		return nil
-	}
-	return dependencies
+	return sourceimport.TopologyDeployDependencies(plan, serviceName)
 }
 
 func hydrateTopologySourceRevision(source model.AppSource, topology sourceimport.NormalizedTopology) model.AppSource {

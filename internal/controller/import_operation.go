@@ -85,7 +85,8 @@ func (s *Service) executeManagedImportOperation(ctx context.Context, op model.Op
 	})
 	guardRejected := false
 	importCtx = sourceimport.WithBuildInputGuard(importCtx, func(actualCommit string) error {
-		if expected := strings.TrimSpace(op.DesiredSource.CommitSHA); gitHubTrackedCommitRequestedByGitHubSync(op) && model.IsGitHubAppSourceType(op.DesiredSource.Type) && expected != "" && actualCommit != expected {
+		pinned := gitHubTrackedCommitRequestedByGitHubSync(op) || op.DesiredSpec.ComposeRuntime != nil
+		if expected := strings.TrimSpace(op.DesiredSource.CommitSHA); pinned && model.IsGitHubAppSourceType(op.DesiredSource.Type) && expected != "" && actualCommit != expected {
 			return fmt.Errorf("source commit changed before build: expected=%s actual=%s; wait for a fresh source decision", expected, actualCommit)
 		}
 		source := *op.DesiredSource
@@ -260,7 +261,10 @@ func (s *Service) executeManagedImportOperation(ctx context.Context, op model.Op
 	timer.Mark("validate_import")
 	s.updateOperationProgress(op.ID, "import image built; preparing deploy spec")
 
-	composeSuggestion, composeEnvErr := s.suggestComposeServiceEnv(importCtx, app, *op.DesiredSource)
+	composeSuggestion, composeEnvErr := s.suggestComposeServiceEnv(importCtx, app, *op.DesiredSource, output.ImportResult.CommitSHA)
+	if composeEnvErr != nil && (op.DesiredSpec.ComposeRuntime != nil || isLegacyTopologyBuild(*op.DesiredSource)) {
+		return fmt.Errorf("refresh topology configuration for built source: %w", composeEnvErr)
+	}
 	if composeEnvErr != nil && s.Logger != nil {
 		s.Logger.Printf("skip compose env refresh for app %s source=%s compose_service=%s: %v", app.ID, op.DesiredSource.Type, op.DesiredSource.ComposeService, composeEnvErr)
 	}
@@ -270,6 +274,17 @@ func (s *Service) executeManagedImportOperation(ctx context.Context, op model.Op
 	finalSpec := cloneImportSpec(*op.DesiredSpec)
 	finalSource := restoreQueuedSourceMetadata(output.Source, *op.DesiredSource)
 	deployOriginSource := persistedOriginSourceAfterImport(op.DesiredOriginSource, *op.DesiredSource, finalSource)
+	if composeSuggestion.Runtime != nil && (op.DesiredSpec.ComposeRuntime != nil || isLegacyTopologyBuild(*op.DesiredSource)) {
+		// An explicit topology import has already planned the final endpoints,
+		// including desired ports which existing siblings have not applied yet.
+		if op.DesiredSpec.ComposeRuntime == nil || gitHubTrackedCommitRequestedByGitHubSync(op) || op.DesiredSource.CommitSHA == "" {
+			finalSpec.ComposeRuntime = composeSuggestion.Runtime
+		}
+		finalSource.ComposeDependsOn = composeSuggestion.DeployDependsOn
+		if deployOriginSource != nil && originSourceShouldAdoptImportedBuild(*deployOriginSource, *op.DesiredSource) {
+			deployOriginSource.ComposeDependsOn = append([]string(nil), finalSource.ComposeDependsOn...)
+		}
+	}
 	managedImageRef, runtimeImageRef, err := s.resolveImportedManagedImageRef(
 		importCtx,
 		app,
@@ -1298,13 +1313,20 @@ func normalizeImportSourceRepoURL(raw string) string {
 	return lower
 }
 
-func (s *Service) suggestComposeServiceEnv(ctx context.Context, app model.App, source model.AppSource) (sourceimport.ComposeServiceEnvSuggestion, error) {
+func isLegacyTopologyBuild(source model.AppSource) bool {
+	// Topology imports use a service-specific build suffix. A standalone
+	// Dockerfile app can carry a Compose name solely for env suggestions.
+	service := strings.TrimSpace(source.ComposeService)
+	return service != "" && (source.ImageNameSuffix == service || len(source.ComposeDependsOn) > 0)
+}
+
+func (s *Service) suggestComposeServiceEnv(ctx context.Context, app model.App, source model.AppSource, builtCommit string) (sourceimport.ComposeServiceEnvSuggestion, error) {
 	composeService := strings.TrimSpace(source.ComposeService)
 	if composeService == "" {
 		return sourceimport.ComposeServiceEnvSuggestion{}, nil
 	}
 
-	appHosts, appPublicHosts, managedPostgresByOwner, err := s.projectComposeServiceState(app)
+	appHosts, appPorts, appPublicHosts, managedPostgresByOwner, err := s.projectComposeServiceState(app)
 	if err != nil {
 		return sourceimport.ComposeServiceEnvSuggestion{}, err
 	}
@@ -1315,8 +1337,10 @@ func (s *Service) suggestComposeServiceEnv(ctx context.Context, app model.App, s
 			RepoURL:                strings.TrimSpace(source.RepoURL),
 			RepoAuthToken:          strings.TrimSpace(source.RepoAuthToken),
 			Branch:                 strings.TrimSpace(source.RepoBranch),
+			CommitSHA:              builtCommit,
 			ComposeService:         composeService,
 			AppHosts:               appHosts,
+			AppPorts:               appPorts,
 			AppPublicHosts:         appPublicHosts,
 			ManagedPostgresByOwner: managedPostgresByOwner,
 		})
@@ -1336,6 +1360,7 @@ func (s *Service) suggestComposeServiceEnv(ctx context.Context, app model.App, s
 			AppName:                app.Name,
 			ComposeService:         composeService,
 			AppHosts:               appHosts,
+			AppPorts:               appPorts,
 			AppPublicHosts:         appPublicHosts,
 			ManagedPostgresByOwner: managedPostgresByOwner,
 		})
@@ -1344,13 +1369,14 @@ func (s *Service) suggestComposeServiceEnv(ctx context.Context, app model.App, s
 	}
 }
 
-func (s *Service) projectComposeServiceState(app model.App) (map[string]string, map[string]string, map[string]model.AppPostgresSpec, error) {
+func (s *Service) projectComposeServiceState(app model.App) (map[string]string, map[string]int, map[string]string, map[string]model.AppPostgresSpec, error) {
 	apps, err := s.Store.ListApps(app.TenantID, false)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("list project apps for compose env refresh: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("list project apps for compose env refresh: %w", err)
 	}
 
 	appHosts := make(map[string]string)
+	appPorts := make(map[string]int)
 	appPublicHosts := make(map[string]string)
 	managedPostgresByOwner := make(map[string]model.AppPostgresSpec)
 	for _, candidate := range apps {
@@ -1364,6 +1390,7 @@ func (s *Service) projectComposeServiceState(app model.App) (map[string]string, 
 		if model.AppHasClusterService(candidate.Spec) {
 			if aliasName := runtime.ComposeServiceAliasName(candidate.ProjectID, composeService); aliasName != "" {
 				appHosts[composeService] = aliasName
+				appPorts[composeService] = model.AppServicePort(candidate.Spec)
 			}
 		}
 		if candidate.Route != nil && strings.TrimSpace(candidate.Route.Hostname) != "" {
@@ -1383,9 +1410,9 @@ func (s *Service) projectComposeServiceState(app model.App) (map[string]string, 
 		appPublicHosts = nil
 	}
 	if appHosts == nil && appPublicHosts == nil && managedPostgresByOwner == nil {
-		return nil, nil, nil, nil
+		return nil, nil, nil, nil, nil
 	}
-	return appHosts, appPublicHosts, managedPostgresByOwner, nil
+	return appHosts, appPorts, appPublicHosts, managedPostgresByOwner, nil
 }
 
 func appOwnedPostgresSpec(app model.App) *model.AppPostgresSpec {
@@ -1400,6 +1427,7 @@ func appOwnedPostgresSpec(app model.App) *model.AppPostgresSpec {
 
 func cloneImportSpec(spec model.AppSpec) model.AppSpec {
 	out := spec
+	out.ComposeRuntime = spec.ComposeRuntime.DeepCopy()
 	if len(spec.Command) > 0 {
 		out.Command = append([]string(nil), spec.Command...)
 	}

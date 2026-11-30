@@ -79,6 +79,9 @@ func redactAppSourceForDebugBundle(source *model.AppSource) *model.AppSource {
 
 func redactAppSpecForDebugBundle(spec model.AppSpec) model.AppSpec {
 	out := cloneAppSpec(spec)
+	if out.ComposeRuntime != nil && out.ComposeRuntime.Readiness != nil {
+		out.ComposeRuntime.Readiness.Command = []string{apiRedactedSecretValue}
+	}
 	out.Env = redactStringMapValues(out.Env)
 	out.Files = redactAppFilesForDebugBundle(out.Files)
 	if out.Workspace != nil && strings.TrimSpace(out.Workspace.ResetToken) != "" {
@@ -351,6 +354,7 @@ func cloneAppSpec(spec model.AppSpec) model.AppSpec {
 		out.Ports = append([]int(nil), spec.Ports...)
 	}
 	out.StartupTCPDependencies = append([]model.AppStartupTCPDependency(nil), spec.StartupTCPDependencies...)
+	out.ComposeRuntime = spec.ComposeRuntime.DeepCopy()
 	out.Env = cloneStringMap(spec.Env)
 	out.GeneratedEnv = cloneAppGeneratedEnv(spec.GeneratedEnv)
 	out.Files = cloneAppFiles(spec.Files)

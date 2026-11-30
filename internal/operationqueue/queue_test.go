@@ -134,6 +134,31 @@ func TestClaimCombinesDependencyAndDeletionRulesWithQueueWrites(t *testing.T) {
 	}
 }
 
+func TestComposeHealthyDependencyRequiresCompletedReadinessDeployment(t *testing.T) {
+	consumer := model.App{ID: "consumer", ProjectID: "project", Source: &model.AppSource{ComposeService: "web", ComposeDependsOn: []string{"api"}}}
+	provider := model.App{ID: "provider", ProjectID: "project", Source: &model.AppSource{ComposeService: "api"}, Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 1}}
+	op := pending("activate", consumer.ID, model.OperationTypeDeploy)
+	op.DesiredSource = model.CloneAppSource(consumer.Source)
+	op.DesiredSpec = &model.AppSpec{ComposeRuntime: &model.AppComposeRuntime{HealthyServices: []string{"api"}}}
+	check := func(active map[string][]model.Operation) (bool, string) {
+		return pendingOperationReadyForClaim(op, consumer, true, active, map[string]map[string]model.App{"project": {"api": provider}})
+	}
+	if ready, reason := check(nil); ready || reason == "" {
+		t.Fatalf("unverified TCP-only provider admitted: ready=%v reason=%q", ready, reason)
+	}
+	provider.Spec.ComposeRuntime = &model.AppComposeRuntime{Readiness: &model.AppExecReadiness{Command: []string{"check"}, PeriodSeconds: 1, TimeoutSeconds: 1, FailureThreshold: 1}}
+	if ready, reason := check(map[string][]model.Operation{provider.ID: {pending("rebuild", provider.ID, model.OperationTypeDeploy)}}); ready || reason != "" {
+		t.Fatalf("accepted dependency with a pending rollout: ready=%v reason=%q", ready, reason)
+	}
+	if ready, reason := check(nil); !ready || reason != "" {
+		t.Fatalf("healthy dependency not admitted: ready=%v reason=%q", ready, reason)
+	}
+	op.DesiredSource.ComposeDependsOn = nil
+	if ready, reason := pendingOperationReadyForClaim(op, consumer, true, nil, nil); !ready || reason != "" {
+		t.Fatalf("removed dependency continued blocking: ready=%v reason=%q", ready, reason)
+	}
+}
+
 func TestRetryBackoffAndDurableAttemptIdentity(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 123456789, time.UTC)
 	op := pending("operation", "app", model.OperationTypeDeploy)

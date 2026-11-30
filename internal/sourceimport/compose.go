@@ -96,6 +96,7 @@ type ComposeService struct {
 	Published                  bool
 	Environment                map[string]string
 	DependsOn                  []string
+	DependencyRules            map[string]ComposeDependency
 	Bindings                   []ServiceBinding
 	OwnerService               string
 	EnvFiles                   []string
@@ -240,24 +241,29 @@ func resolveComposeService(repoDir, serviceName string, raw composeServiceRaw, v
 		return ComposeService{}, "", fmt.Errorf("load env_file for compose service %q: %w", serviceName, err)
 	}
 
+	dependencies, err := parseComposeDependencyRules(raw.DependsOn)
+	if err != nil {
+		return ComposeService{}, "", fmt.Errorf("compose service %q: %w", serviceName, err)
+	}
 	service := ComposeService{
-		Name:         slugifyOptional(serviceName),
-		Image:        strings.TrimSpace(raw.Image),
-		Environment:  mergeComposeEnvironment(fileEnv, parseComposeEnvironment(raw.Environment, vars)),
-		DependsOn:    parseComposeDependsOn(raw.DependsOn),
-		EnvFiles:     envFiles,
-		Command:      parseComposeStringList(raw.Command),
-		Entrypoint:   parseComposeStringList(raw.Entrypoint),
-		Healthcheck:  parseComposeHealthcheck(raw.Healthcheck),
-		Profiles:     parseComposeStringList(raw.Profiles),
-		Volumes:      parseComposeRefList(raw.Volumes),
-		Secrets:      parseComposeRefList(raw.Secrets),
-		Configs:      parseComposeRefList(raw.Configs),
-		Networks:     parseComposeRefList(raw.Networks),
-		Labels:       parseComposeStringMap(raw.Labels, vars),
-		Deploy:       parseComposeLooseMap(raw.Deploy),
-		Bindings:     nil,
-		OwnerService: "",
+		Name:            slugifyOptional(serviceName),
+		Image:           strings.TrimSpace(raw.Image),
+		Environment:     mergeComposeEnvironment(fileEnv, parseComposeEnvironment(raw.Environment, vars)),
+		DependsOn:       composeDependencyNames(dependencies),
+		DependencyRules: dependencies,
+		EnvFiles:        envFiles,
+		Command:         parseComposeStringList(raw.Command),
+		Entrypoint:      parseComposeStringList(raw.Entrypoint),
+		Healthcheck:     parseComposeHealthcheck(raw.Healthcheck, vars),
+		Profiles:        parseComposeStringList(raw.Profiles),
+		Volumes:         parseComposeRefList(raw.Volumes),
+		Secrets:         parseComposeRefList(raw.Secrets),
+		Configs:         parseComposeRefList(raw.Configs),
+		Networks:        parseComposeRefList(raw.Networks),
+		Labels:          parseComposeStringMap(raw.Labels, vars),
+		Deploy:          parseComposeLooseMap(raw.Deploy),
+		Bindings:        nil,
+		OwnerService:    "",
 	}
 	if service.Name == "" {
 		return ComposeService{}, "", fmt.Errorf("compose service name %q is invalid", serviceName)
@@ -312,6 +318,9 @@ func resolveComposeService(repoDir, serviceName string, raw composeServiceRaw, v
 			strings.TrimSpace(raw.Image),
 		)
 		return service, "", nil
+	}
+	if _, err := service.ExecReadiness(); err != nil {
+		return ComposeService{}, "", err
 	}
 	if !hasBuild {
 		if strings.TrimSpace(raw.Image) != "" {
@@ -1051,13 +1060,13 @@ func parseComposeLooseMap(raw any) map[string]any {
 	return out
 }
 
-func parseComposeHealthcheck(raw any) *ServiceHealthcheck {
+func parseComposeHealthcheck(raw any, vars map[string]string) *ServiceHealthcheck {
 	value, ok := raw.(map[string]any)
 	if !ok || len(value) == 0 {
 		return nil
 	}
 	healthcheck := &ServiceHealthcheck{
-		Test:          parseComposeStringList(value["test"]),
+		Test:          parseHealthcheckTest(value["test"], vars),
 		Interval:      strings.TrimSpace(stringifyComposeValue(value["interval"])),
 		Timeout:       strings.TrimSpace(stringifyComposeValue(value["timeout"])),
 		StartPeriod:   strings.TrimSpace(stringifyComposeValue(value["start_period"])),
@@ -1103,7 +1112,6 @@ func collectComposeIgnoredFields(raw composeServiceRaw, hasBuild bool, buildSpec
 	}
 	appendIfPresent("command", raw.Command)
 	appendIfPresent("entrypoint", raw.Entrypoint)
-	appendIfPresent("healthcheck", raw.Healthcheck)
 	appendIfPresent("profiles", raw.Profiles)
 	appendIfPresent("volumes", raw.Volumes)
 	appendIfPresent("secrets", raw.Secrets)
@@ -1163,35 +1171,60 @@ func parseComposeEnvironment(raw any, vars map[string]string) map[string]string 
 	}
 }
 
-func parseComposeDependsOn(raw any) []string {
+func parseComposeDependencyRules(raw any) (map[string]ComposeDependency, error) {
+	deps := make(map[string]ComposeDependency)
 	switch value := raw.(type) {
 	case nil:
-		return nil
+		return nil, nil
 	case []any:
-		deps := make([]string, 0, len(value))
 		for _, item := range value {
-			name := slugifyOptional(stringifyComposeValue(item))
-			if name == "" {
-				continue
+			name, ok := item.(string)
+			if !ok || slugifyOptional(name) == "" {
+				return nil, fmt.Errorf("depends_on must name a service")
 			}
-			deps = append(deps, name)
+			deps[slugifyOptional(name)] = ComposeDependency{Condition: ComposeDependencyStarted, Required: true}
 		}
-		sort.Strings(deps)
-		return deps
 	case map[string]any:
-		deps := make([]string, 0, len(value))
-		for key := range value {
+		for key, rawRule := range value {
 			name := slugifyOptional(key)
-			if name == "" {
-				continue
+			rule, ok := rawRule.(map[string]any)
+			if name == "" || (!ok && rawRule != nil) {
+				return nil, fmt.Errorf("invalid depends_on entry for service %q", key)
 			}
-			deps = append(deps, name)
+			if _, duplicate := deps[name]; duplicate {
+				return nil, fmt.Errorf("duplicate normalized dependency name %q", name)
+			}
+			condition := firstNonEmptyString(strings.TrimSpace(stringifyComposeValue(rule["condition"])), ComposeDependencyStarted)
+			switch condition {
+			case ComposeDependencyStarted, ComposeDependencyHealthy, ComposeDependencyCompleted:
+			default:
+				return nil, fmt.Errorf("depends_on service %q has unknown condition %q", key, condition)
+			}
+			required := true
+			if rawRequired, exists := rule["required"]; exists {
+				required, ok = rawRequired.(bool)
+				if !ok {
+					return nil, fmt.Errorf("depends_on service %q requires a boolean required value", key)
+				}
+			}
+			deps[name] = ComposeDependency{Condition: condition, Required: required}
 		}
-		sort.Strings(deps)
-		return deps
 	default:
+		return nil, fmt.Errorf("depends_on must be a list or mapping")
+	}
+	return deps, nil
+}
+
+func composeDependencyNames(rules map[string]ComposeDependency) []string {
+	if len(rules) == 0 {
 		return nil
 	}
+	names := make([]string, 0, len(rules))
+	for name := range rules {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 func composeServicePublishesPorts(rawPorts []any) bool {

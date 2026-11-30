@@ -1791,6 +1791,7 @@ type AppSpec struct {
 	NetworkMode            string                         `json:"network_mode,omitempty"`
 	NetworkPolicy          *AppNetworkPolicySpec          `json:"network_policy,omitempty"`
 	StartupTCPDependencies []AppStartupTCPDependency      `json:"startup_tcp_dependencies,omitempty"`
+	ComposeRuntime         *AppComposeRuntime             `json:"compose_runtime,omitempty"`
 	WorkloadClass          string                         `json:"workload_class,omitempty"`
 	Ports                  []int                          `json:"ports,omitempty"`
 	Replicas               int                            `json:"replicas"`
