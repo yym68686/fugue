@@ -1077,6 +1077,7 @@ func TestGenericBackupRunCanonicalizesAuthorizedPolicyAlias(t *testing.T) {
 		seenRun <- run
 		return nil, nil
 	}
+	startBackupQueueForWaitingRequest(t, fixture.server)
 
 	recorder := performJSONRequest(t, fixture.server, http.MethodPost, "/v1/backups/runs", fixture.attackerKey, map[string]any{
 		"policy_id": victimPolicy.ID,
@@ -1107,6 +1108,35 @@ func TestGenericBackupRunCanonicalizesAuthorizedPolicyAlias(t *testing.T) {
 	}
 	if victimAfter.LastRunID != "" || victimAfter.NextRunAt == nil || !victimAfter.NextRunAt.Equal(*victimPolicy.NextRunAt) {
 		t.Fatalf("victim policy schedule changed through alias confusion: before=%+v after=%+v", victimPolicy, victimAfter)
+	}
+}
+
+func TestEmbeddedBackupRequestContinuesWithoutExternalWorker(t *testing.T) {
+	fixture := newBackupAuthorizationFixture(t)
+	server := fixture.server
+	server.embeddedBackupExecution = true
+	policy := createBackupAuthorizationPolicy(t, fixture.stateStore, fixture.attackerApp, fixture.attackerBackend, "embedded-backup")
+	calls := 0
+	server.backupRunner = func(_ context.Context, run model.BackupRun) ([]model.BackupArtifact, error) {
+		calls++
+		if run.PolicyID != policy.ID || run.LeaseOwner == "" {
+			t.Errorf("embedded executor did not claim the persisted policy run: %+v", run)
+		}
+		return nil, nil
+	}
+	response := performJSONRequest(t, server, http.MethodPost, "/v1/backups/runs", fixture.attackerKey, map[string]any{
+		"policy_id": policy.ID,
+		"wait":      true,
+	})
+	if response.Code != http.StatusOK {
+		t.Fatalf("expected synchronous compatibility response, got %d: %s", response.Code, response.Body.String())
+	}
+	var result struct {
+		Run model.BackupRun `json:"run"`
+	}
+	mustDecodeJSON(t, response, &result)
+	if calls != 1 || result.Run.Status != model.BackupRunStatusSucceeded {
+		t.Fatalf("embedded backup did not complete once: calls=%d run=%+v", calls, result.Run)
 	}
 }
 
@@ -1345,6 +1375,11 @@ func TestAppBackupRunSelectsRequestedTargetPolicy(t *testing.T) {
 	if response.Run.PolicyID != persistentPolicy.ID || response.Run.Target.Type != model.BackupTargetPersistentStorage {
 		t.Fatalf("expected persistent storage policy %q, got %+v", persistentPolicy.ID, response.Run)
 	}
+	queued := waitPendingBackupStatus(t, fixture.stateStore, response.Run.ID, model.BackupRunStatusPending)
+	if queued.LeaseOwner != "" {
+		t.Fatalf("HTTP handler acquired an execution lease: %+v", queued)
+	}
+	fixture.server.executeBackupRun(t.Context(), queued.ID)
 	select {
 	case run := <-seenRun:
 		if run.PolicyID != persistentPolicy.ID || run.Target.Type != model.BackupTargetPersistentStorage {
@@ -1968,6 +2003,7 @@ func TestControlPlaneBackupRunCreatesRestorePlan(t *testing.T) {
 		return []model.BackupArtifact{artifact}, nil
 	}
 
+	startBackupQueueForWaitingRequest(t, server)
 	runRecorder := performJSONRequest(t, server, http.MethodPost, "/v1/backups/runs", "bootstrap-secret", map[string]any{
 		"policy_id": policy.ID,
 		"wait":      true,
@@ -2043,6 +2079,7 @@ func TestAdminBackupRunUsesDefaultControlPlanePolicy(t *testing.T) {
 		seenRun <- run
 		return nil, nil
 	}
+	startBackupQueueForWaitingRequest(t, server)
 
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/backups/runs", "bootstrap-secret", map[string]any{
 		"wait": true,
@@ -2204,6 +2241,7 @@ func TestAppDatabaseBackupRunCreatesCloneRestorePlan(t *testing.T) {
 	if runResponse.Run.AppID != app.ID || runResponse.Run.Target.Type != model.BackupTargetAppDatabase {
 		t.Fatalf("unexpected app backup run target: %+v", runResponse.Run)
 	}
+	server.executeBackupRun(t.Context(), runResponse.Run.ID)
 
 	var artifact model.BackupArtifact
 	select {
@@ -2515,6 +2553,10 @@ func TestReplaceRestoreRunQueuesProtectiveBackup(t *testing.T) {
 	if len(runs) != 1 || runs[0].Trigger != "pre-restore-protective" {
 		t.Fatalf("expected protective backup run, got %+v", runs)
 	}
+	if runs[0].Status != model.BackupRunStatusPending || runs[0].LeaseOwner != "" {
+		t.Fatalf("protective backup was not left for the worker: %+v", runs[0])
+	}
+	server.executeBackupRun(t.Context(), runs[0].ID)
 	select {
 	case <-protectiveCh:
 	case <-time.After(2 * time.Second):

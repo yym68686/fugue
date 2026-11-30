@@ -78,6 +78,7 @@ type Server struct {
 	controlPlaneReleaseInstance            string
 	controlPlanePostgresClusterName        string
 	backupCoordination                     BackupCoordinationConfig
+	embeddedBackupExecution                bool
 	controlPlaneCNPGBackupEnabled          bool
 	controlPlaneCNPGBackupName             string
 	registryGCLeaseName                    string
@@ -229,6 +230,7 @@ func NewServer(store *store.Store, authn *auth.Authenticator, logger *log.Logger
 		controlPlaneNamespace:           strings.TrimSpace(cfg.ControlPlaneNamespace),
 		controlPlaneReleaseInstance:     strings.TrimSpace(cfg.ControlPlaneReleaseInstance),
 		controlPlanePostgresClusterName: firstNonEmptyString(strings.TrimSpace(cfg.ControlPlanePostgresClusterName), "fugue-fugue-control-plane-postgres"),
+		embeddedBackupExecution:         cfg.EmbeddedBackupExecution,
 		backupCoordination: BackupCoordinationConfig{
 			LeaseName:      strings.TrimSpace(cfg.BackupCoordination.LeaseName),
 			LeaseNamespace: strings.TrimSpace(cfg.BackupCoordination.LeaseNamespace),

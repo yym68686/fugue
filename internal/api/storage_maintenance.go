@@ -4,12 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"fugue/internal/httpx"
-	"fugue/internal/model"
-	"fugue/internal/store"
 	"net/http"
 	"strings"
 	"time"
+
+	"fugue/internal/httpx"
+	"fugue/internal/model"
+	"fugue/internal/store"
 )
 
 func (s *Server) handleListStorageMaintenanceJobs(w http.ResponseWriter, r *http.Request) {
@@ -80,6 +81,19 @@ func (s *Server) handleCreateStorageMaintenanceJob(w http.ResponseWriter, r *htt
 	}
 	s.appendAudit(p, "storage.maintenance.create", "storage_job", job.ID, "", map[string]string{"kind": req.Kind, "scope_id": req.ScopeID, "execute": fmt.Sprint(req.Execute)})
 	httpx.WriteJSON(w, 202, job)
+}
+
+func (s *Server) StartBackgroundStorageMaintenance(ctx context.Context) {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		s.sweepStorageMaintenance(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 // Each pass is bounded and serialized across replicas. Running jobs survive a
@@ -237,10 +251,10 @@ func (s *Server) runStorageMaintenance(ctx context.Context, job model.StorageMai
 	case "longhorn-reconcile":
 		return s.reconcileCompletedLonghornBackups(ctx, job.Execute)
 	case "backup-cleanup":
-		if job.Execute {
-			s.sweepDeletedBackupArtifacts(ctx)
-			s.sweepFailedBackupRunObjects(ctx)
-			s.sweepLonghornErrorBackups(ctx)
+		// The backup worker sweeps eligible artifacts, including during an API
+		// rollout. Keep the existing job report and retry while it drains them.
+		if job.Execute && s.embeddedBackupExecution {
+			s.sweepEmbeddedBackupCleanup(ctx)
 		}
 		candidates, err := s.store.ListBackupArtifactCleanupCandidates(store.BackupArtifactCleanupFilter{Before: time.Now().UTC().Add(-backupArtifactGCGrace), Limit: 501})
 		if err == nil && job.Execute && len(candidates) > 0 {

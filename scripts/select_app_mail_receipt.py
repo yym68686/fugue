@@ -12,6 +12,7 @@ JOBS = {
     "handoff": "app_mail_reconcile_handoff",
     "controller": "deploy_controller",
     "api": "deploy_api",
+    "backup-execution-worker": "deploy_backup_execution_worker",
 }
 WORKFLOW = ".github/workflows/ci.yml"
 
@@ -78,9 +79,9 @@ def main():
     try:
         run_id, attempt = production_run(read, repository, args.revision, args.purpose)
     except ValueError as exc:
-        parser.exit(1, f"application mail receipt selection stopped: {exc}\n")
+        parser.exit(1, f"production receipt selection stopped: {exc}\n")
     except (KeyError, TypeError):
-        parser.exit(1, "application mail receipt selection received malformed GitHub metadata\n")
+        parser.exit(1, "production receipt selection received malformed GitHub metadata\n")
     print(f"{run_id} {attempt}")
 
 

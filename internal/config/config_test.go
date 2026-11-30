@@ -28,6 +28,17 @@ func TestAPIDatabaseIdlePoolConfiguration(t *testing.T) {
 	}
 }
 
+func TestAPIFromEnvEmbeddedBackupExecution(t *testing.T) {
+	t.Setenv("FUGUE_EMBEDDED_BACKUP_EXECUTION", "")
+	if !APIFromEnv().EmbeddedBackupExecution {
+		t.Fatal("installations without an external worker must retain the embedded executor")
+	}
+	t.Setenv("FUGUE_EMBEDDED_BACKUP_EXECUTION", "false")
+	if APIFromEnv().EmbeddedBackupExecution {
+		t.Fatal("an explicit false must disable the embedded executor")
+	}
+}
+
 func TestAPIFromEnvObjectStorageUsageTimeout(t *testing.T) {
 	t.Setenv("FUGUE_OBJECT_STORAGE_USAGE_TIMEOUT", "3m")
 	cfg := APIFromEnv()

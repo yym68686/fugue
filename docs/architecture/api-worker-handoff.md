@@ -120,7 +120,20 @@ Successful worker queue scans commit the Pod UID and database timestamp, so
 replacement can be verified by a new scan from a new Pod under the same owner
 record. Individual runs retain independent completion, retry and artifact
 records. The first worker scan confirms the scheduler's database progress.
-Actual backup completion is checked separately.
+Before removing the API execution loop, the release checks that the current
+worker completed a recent scheduled or retried application PostgreSQL backup
+after transfer and registered an active, non-empty artifact for that run.
+This does not perform a restore or trigger new production work. After the API
+rollout the same worker must commit a fresh scan independently of the API Pods.
+
+After transfer, backup routes submit the same durable runs and the `wait`
+option reads their status until completion or the request deadline. The
+production API deployment explicitly sets `FUGUE_EMBEDDED_BACKUP_EXECUTION=false`;
+API startup does not consult backup ownership. The standalone default stays
+enabled for Helm installations with no worker, and the durable owner still
+fences legacy attempts and rollback images. The API keeps the storage-maintenance job
+queue until its separate migration. In a worker-owned deployment its
+backup-cleanup job reports remaining candidates as the worker processes them.
 
 ### Hosted DNS flattened answers
 
