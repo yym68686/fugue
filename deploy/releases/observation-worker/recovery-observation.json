@@ -2,9 +2,9 @@
   "worker": {
     "deployment": "fugue-observation-worker",
     "container": "observation-worker",
-    "image": "ghcr.io/yym68686/fugue-observation-worker@sha256:32c4b9712512aa5efc35e12ea089a0a415527747275e0a217316f17b6c68dcd1",
-    "revision": "16862482829129c77075b1dc2a98ab8115344cfe",
+    "image": "ghcr.io/yym68686/fugue-observation-worker@sha256:dab9bf92d29239f7f66e4293520592f5e5ef2ad983078487cb68cce0a5584b78",
+    "revision": "a9cf96449a8670bb8fcfafbfa4eab8c7b5e244b9",
     "replicas": 1
   },
-  "notBefore": "2026-11-28T11:12:28+00:00"
+  "notBefore": "2026-11-30T00:16:39+00:00"
 }
