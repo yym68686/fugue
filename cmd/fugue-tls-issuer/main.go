@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	"fugue/internal/store"
+	"fugue/internal/tlsissuance"
 	"fugue/internal/tlsissuer"
 )
 
@@ -99,7 +99,7 @@ func run(ctx context.Context, dsn string, logger *log.Logger) error {
 }
 
 func health(ctx context.Context, worker *tlsissuer.PostgresWorker, entered, completed *atomic.Int64) http.Handler {
-	check := func(request *http.Request) (store.TLSIssuanceWriter, bool) {
+	check := func(request *http.Request) (tlsissuance.Writer, bool) {
 		if ctx.Err() != nil {
 			return "", false
 		}
@@ -125,7 +125,7 @@ func health(ctx context.Context, worker *tlsissuer.PostgresWorker, entered, comp
 			return
 		}
 		active := 0
-		if owner == store.TLSIssuanceWorkerWriter {
+		if owner == tlsissuance.WorkerWriter {
 			active = 1
 		}
 		_, _ = fmt.Fprintf(w, "fugue_tls_issuer_store_available 1\nfugue_tls_issuer_owns_execution %d\nfugue_tls_issuer_last_active_pass_timestamp_seconds %d\nfugue_tls_issuer_last_completed_pass_timestamp_seconds %d\n",

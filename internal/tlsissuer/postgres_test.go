@@ -205,7 +205,7 @@ VALUES ('tls_app','tls_tenant','tls_project','tls-app','{}','{}',clock_timestamp
 		}
 	}
 	now := time.Now().UTC()
-	if err := worker.UpdateTLSIssuanceStateForWriter(ctx, store.TLSIssuanceWorkerWriter, policy.IssuerID, policy.DirectoryURL, host, func(s *tlsissuance.State) error {
+	if err := worker.UpdateTLSIssuanceStateForWriter(ctx, tlsissuance.WorkerWriter, policy.IssuerID, policy.DirectoryURL, host, func(s *tlsissuance.State) error {
 		if s.Order == nil || s.Order.URI == "" {
 			return errors.New("API order was lost")
 		}
@@ -231,7 +231,7 @@ VALUES ('tls_app','tls_tenant','tls_project','tls-app','{}','{}',clock_timestamp
 	if got, err := replacement.ReadTLSIssuanceProject(ctx, domain); err != nil || got != project {
 		t.Fatalf("project: %q, %v", got, err)
 	}
-	effect := store.TLSIssuanceEffect{Writer: store.TLSIssuanceWorkerWriter, Policy: policy, Domain: domain, Attempt: "worker-attempt"}
+	effect := tlsissuance.Effect{Writer: tlsissuance.WorkerWriter, Policy: policy, Domain: domain, Attempt: "worker-attempt"}
 	challenge := model.DNSACMEChallenge{Zone: zone, Name: "_acme-challenge." + host, Value: strings.Repeat("a", 43),
 		TTL: 30, Owner: policy.IssuerID, CreatedBy: "tls-issuer", ExpiresAt: now.Add(10 * time.Minute)}
 	proof, err := replacement.PresentIssuerDNSChallenge(ctx, challenge, effect)

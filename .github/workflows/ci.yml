@@ -1393,7 +1393,14 @@ jobs:
           set -euo pipefail
           base="$BASE_SHA"
           if [[ ! "$base" =~ ^[0-9a-f]{40}$ || "$base" == 0000000000000000000000000000000000000000 ]]; then base="$(git rev-parse HEAD^)"; fi
-          if git diff --quiet "$base" HEAD -- Dockerfile.tls-issuer cmd/fugue-tls-issuer deploy/releases/tls-issuer internal/tlsissuer internal/tlsissuance internal/schemamigrate/tls_issuer_worker.sql internal/schemamigrate/tls_issuer_activate.sql scripts/apply_tls_issuer_handoff.py scripts/test_apply_tls_issuer_handoff.py scripts/provision_tls_issuer.py scripts/verify_tls_issuer.py .github/workflows/ci.yml; then exit 0; fi
+          if git diff --quiet "$base" HEAD -- Dockerfile.tls-issuer cmd/fugue-tls-issuer deploy/releases/{components.json,tls-issuer} internal/{model,store/contract,tlscertificate,tlsissuer,tlsissuance} internal/schemamigrate/tls_issuer_worker.sql internal/schemamigrate/tls_issuer_activate.sql scripts/apply_tls_issuer_handoff.py scripts/test_apply_tls_issuer_handoff.py scripts/provision_tls_issuer.py scripts/verify_tls_issuer.py .github/workflows/ci.yml; then exit 0; fi
+          for arch in amd64 arm64; do
+            dependencies="$(GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go list -deps ./cmd/fugue-tls-issuer)"
+            if grep -Fxq fugue/internal/store <<< "$dependencies"; then
+              echo 'TLS Issuer must build without the control-plane Store' >&2
+              exit 1
+            fi
+          done
           python3 -B -m unittest scripts.test_apply_tls_issuer_handoff
           go test -count=1 ./internal/tlsissuer ./internal/tlsissuance ./cmd/fugue-tls-issuer
           docker build --platform linux/amd64 --file Dockerfile.tls-issuer --tag fugue-tls-issuer:ci .
@@ -5100,13 +5107,21 @@ jobs:
           if git diff --quiet "$BASE_SHA" HEAD -- "$dir/intent.json" || git diff --quiet "$BASE_SHA" HEAD -- "$dir/recovery-observation.json"; then exit 0; fi
           generation=$(jq -e '.generation | select(type == "number" and . > 0 and floor == .)' "$dir/intent.json")
           jq -e --argjson generation "$generation" 'keys == ["generation", "handoffRun", "predecessorRun", "schema"] and
-            .schema == "fugue.tls-issuer-worker-recovery/v1" and .generation == $generation and
+            (.schema == "fugue.tls-issuer-worker-recovery/v1" or .schema == "fugue.tls-issuer-worker-recovery/v2") and .generation == $generation and
             ([.predecessorRun, .handoffRun] | all(strings and test("^[1-9][0-9]{5,19}$")))' "$dir/recovery-observation.json" >/dev/null
           run=$(jq -er .predecessorRun "$dir/recovery-observation.json")
           handoff=$(jq -er .handoffRun "$dir/recovery-observation.json")
           revision=$(jq -er '.expectedPreviousOciRevision | strings | select(test("^[a-f0-9]{40}$"))' "$dir/intent.json")
-          test "$run" = "$(jq -er .workerRun "$dir/writer-handoff.json")"
-          test "$revision" = "$(jq -er .workerRevision "$dir/writer-handoff.json")"
+          first_run=$(jq -er .workerRun "$dir/writer-handoff.json")
+          first_revision=$(jq -er .workerRevision "$dir/writer-handoff.json")
+          if [[ $(jq -er .schema "$dir/recovery-observation.json") == fugue.tls-issuer-worker-recovery/v1 ]]; then
+            test "$run" = "$first_run"
+            test "$revision" = "$first_revision"
+          else
+            test "$run" != "$first_run"
+            test "$revision" != "$first_revision"
+            echo 'subsequent=true' >> "$GITHUB_OUTPUT"
+          fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
           echo "handoff=$handoff" >> "$GITHUB_OUTPUT"
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
@@ -5125,16 +5140,30 @@ jobs:
           run-id: ${{ steps.tls_issuer_recovery.outputs.handoff }}
           name: fugue-tls-issuer-writer-handoff-${{ steps.tls_issuer_recovery.outputs.handoff }}-1
           path: ${{ runner.temp }}/tls-issuer-recovery-handoff
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: steps.tls_issuer_recovery.outputs.subsequent == 'true'
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.tls_issuer_recovery.outputs.run }}
+          name: fugue-tls-issuer-worker-rollout-${{ steps.tls_issuer_recovery.outputs.run }}-1
+          path: ${{ runner.temp }}/tls-issuer-recovery-predecessor-observation
       - name: Observe the active TLS issuer and serving API before replacing the worker
         if: steps.tls_issuer_recovery.outputs.selected == 'true'
-        env: {PREVIOUS_REVISION: '${{ steps.tls_issuer_recovery.outputs.revision }}'}
+        env:
+          PREVIOUS_REVISION: ${{ steps.tls_issuer_recovery.outputs.revision }}
+          SUBSEQUENT: ${{ steps.tls_issuer_recovery.outputs.subsequent }}
         run: |
           set -euo pipefail
           dir=deploy/releases/tls-issuer
+          predecessor=()
+          if [[ "$SUBSEQUENT" == 'true' ]]; then
+            predecessor=(--predecessor "$RUNNER_TEMP/tls-issuer-recovery-predecessor-observation/fugue-tls-issuer-after-worker-rollout.json")
+          fi
           python3 -B -m unittest scripts.test_verify_tls_issuer_worker_rollout
           python3 -B -m scripts.verify_tls_issuer_worker_rollout "$dir/database.json" "$dir/writer-handoff.json" \
             "$RUNNER_TEMP/tls-issuer-recovery-handoff/fugue-tls-issuer-transfer-result.json" \
             "$RUNNER_TEMP/tls-issuer-recovery-predecessor/fugue-tls-issuer-artifact-receipt.json" "$PREVIOUS_REVISION" \
+            "${predecessor[@]}" \
             > "$RUNNER_TEMP/fugue-tls-issuer-before-worker-rollout.json"
       - uses: ./.github/actions/deploy-declarative-component
         with: {component: tls-issuer, registry-token: '${{ secrets.GITHUB_TOKEN }}'}

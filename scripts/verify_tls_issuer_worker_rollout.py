@@ -12,7 +12,7 @@ from scripts.verify_observation_writer_handoff import verify_workload
 from scripts.verify_tls_issuer import component_from_receipt, observe_owner, observe_release, verify_template
 
 
-def observe(provision, declaration, handoff, worker, before=None):
+def observe(provision, declaration, handoff, worker, before=None, predecessor=None):
     if (handoff["writerTransferred"] is not True or handoff["activePassObserved"] is not True
             or handoff["worker"]["revision"] != declaration["workerRevision"]
             or handoff["workerRollback"]["revision"] != declaration["rollbackRevision"]):
@@ -24,10 +24,18 @@ def observe(provision, declaration, handoff, worker, before=None):
     deployment, generation, pods = verify_workload(provision, worker, verify_template=verify_template)
     api = verify_api(provision, declaration["apiFloor"])
     if before is None:
-        if worker != handoff["worker"]:
-            raise ProvisionError("TLS issuer baseline differs from the verified handoff")
-        rollback = handoff["workerRollback"]
-        after = state["transferUnix"]
+        if predecessor is None:
+            if worker != handoff["worker"]:
+                raise ProvisionError("TLS issuer baseline differs from the verified handoff")
+            rollback = handoff["workerRollback"]
+        else:
+            if (predecessor["workerReplaced"] is not True or predecessor["worker"] != worker
+                    or predecessor["deploymentUID"] != deployment or predecessor["deploymentGeneration"] != generation
+                    or predecessor["pods"] != [list(pod) for pod in pods]
+                    or predecessor["transferUnix"] != state["transferUnix"]):
+                raise ProvisionError("TLS issuer baseline differs from the previous verified replacement")
+            rollback = predecessor["workerRollback"]
+        after = max(int(time.time()), state["transferUnix"])
     else:
         if (list(primary) != before["primary"] or deployment != before["deploymentUID"]
                 or generation <= before["deploymentGeneration"] or pods[0][1] == before["pods"][0][1]
@@ -52,7 +60,9 @@ def main():
     for name in ("database", "declaration", "handoff", "receipt"):
         parser.add_argument(name, type=Path)
     parser.add_argument("source")
-    parser.add_argument("--before", type=Path)
+    observation = parser.add_mutually_exclusive_group()
+    observation.add_argument("--before", type=Path)
+    observation.add_argument("--predecessor", type=Path)
     args = parser.parse_args()
     try:
         provision = TLSProvision(json.loads(args.database.read_text()))
@@ -60,7 +70,8 @@ def main():
         handoff = json.loads(args.handoff.read_text())
         worker = component_from_receipt(json.loads(args.receipt.read_text()), args.source)
         before = json.loads(args.before.read_text()) if args.before else None
-        print(json.dumps(observe(provision, declaration, handoff, worker, before), sort_keys=True))
+        predecessor = json.loads(args.predecessor.read_text()) if args.predecessor else None
+        print(json.dumps(observe(provision, declaration, handoff, worker, before, predecessor), sort_keys=True))
     except ProvisionError as err:
         parser.exit(1, f"TLS issuer worker rollout stopped: {err}\n")
     except (AttributeError, IndexError, KeyError, TypeError, ValueError, OSError):

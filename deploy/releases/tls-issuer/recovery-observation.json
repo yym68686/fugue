@@ -1,6 +1,6 @@
 {
-  "schema": "fugue.tls-issuer-worker-recovery/v1",
-  "generation": 6,
+  "schema": "fugue.tls-issuer-worker-recovery/v2",
+  "generation": 7,
   "handoffRun": "46313001724",
-  "predecessorRun": "46309308935"
+  "predecessorRun": "46334527477"
 }
