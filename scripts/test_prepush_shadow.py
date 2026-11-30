@@ -330,6 +330,15 @@ class SelectionTest(unittest.TestCase):
         self.assertEqual(plan["goBuilds"], [["go", "build", "./cmd/fugue-openapi-gen", "./render"]])
         self.assertEqual(shadow.select(["render/impl.go"], [dep, tool], ROOT)["scope"], "full")
 
+    def test_inventory_worker_change_runs_the_independent_build_contract_uncached(self):
+        tool = pkg("cmd/fugue-backup-inventory-worker", Imports=["demo/internal/backupinventory"])
+        contract = pkg("internal/backupinventory")
+        plan = shadow.select(["cmd/fugue-backup-inventory-worker/impl.go"], [tool, contract], ROOT)
+        self.assertEqual(plan["goTests"], [
+            ["go", "test", "./cmd/fugue-backup-inventory-worker"],
+            ["go", "test", "-count=1", "./internal/backupinventory"],
+        ])
+
     def test_go_test_binary_contract_includes_fixture_test_sources_and_test_imports(self):
         probe = pkg("probe")
         fixture = pkg("internal/sshexecutor", TestImports=["demo/probe"])

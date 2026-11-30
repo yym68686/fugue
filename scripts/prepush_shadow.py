@@ -43,6 +43,7 @@ SOURCE_READERS = {
     "internal/observability/pipeline.go": "./internal/platformsafety",
 }
 COMMAND_TEST_CONSUMERS = {
+    "./cmd/fugue-backup-inventory-worker": "./internal/backupinventory",
     "./cmd/fugue-openapi-gen": "./internal/apispec",
     "./cmd/fugue-ssh-helper": "./internal/sshkube",
 }

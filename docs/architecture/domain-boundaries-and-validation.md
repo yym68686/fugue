@@ -247,7 +247,11 @@ or source drift and is not counted in the local-edit P95.
 - Some Go tests read another package's source or execute a repository command
   without importing it. Declare those consumers as test-only edges (for
   example, the Prometheus source audit, OpenAPI generator contract and the SSH
-  Kubernetes test that compiles another package's test binary).
+  Kubernetes test that compiles another package's test binary). The backup
+  inventory build contract inspects the worker command's production graph,
+  including changes to its entrypoint. The API compatibility adapter retains
+  the fenced Store port, but the worker binary links its scoped repository
+  without importing API, Controller, or the root Store.
   Run these consumers uncached: child-process inputs may not invalidate the
   test result cache. A missing declared consumer or an unowned fixture still
   selects uncached full Go tests. This is not an inventory of every implicit
