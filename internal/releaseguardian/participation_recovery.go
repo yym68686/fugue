@@ -63,6 +63,23 @@ func observeParticipationRecovery(ctx context.Context, kube kubernetes.Interface
 		return participation.RecoveryObservation{}, errors.New("recovery objects changed during observation")
 	}
 	if second.report.NodeHistory != nil {
+		if target := second.report.Target; target != nil {
+			// Recheck the full selector and listener binding after the last
+			// HTTP read, not just that the two original Pods still exist.
+			pair, err := store.readNodeRecoveryPair(ctx, member, baseline.Node, second.report.NodeHistory)
+			if err != nil || pair == nil || pair.report.Front != target.Front || pair.report.Worker != target.Worker ||
+				!slices.Equal(pair.report.Endpoints, target.Endpoints) {
+				return participation.RecoveryObservation{}, errors.New("node-local live binding changed during the Front observation")
+			}
+			local, err := store.NodeWorkerMode(ctx, member.Group)
+			if err != nil || !local {
+				return participation.RecoveryObservation{}, errors.New("node-local Worker mode changed during the Front observation")
+			}
+			history, err := store.observeNodeRecoveryHistory(ctx, member, baseline)
+			if err != nil || !reflect.DeepEqual(history, second.report.NodeHistory) {
+				return participation.RecoveryObservation{}, errors.New("node-local authority changed during the Front observation")
+			}
+		}
 		if err := store.CheckNodeWorkerShadowFence(ctx, member.Group); err != nil {
 			return participation.RecoveryObservation{}, errors.New("node-local recovery fence changed during observation")
 		}
@@ -109,10 +126,31 @@ func readRecovery(ctx context.Context, store *AuthorityStore, member productionc
 			return capture, nil
 		}
 		report.NodeHistory, err = store.observeNodeRecoveryHistory(ctx, member, baseline)
-		if report.NodeHistory != nil {
-			report.Status = "node_local_terminal_history_matches"
+		if err != nil || report.NodeHistory == nil {
+			return capture, err
 		}
-		return capture, err
+		report.Status = "node_local_terminal_history_matches"
+		if probe == nil {
+			return capture, nil
+		}
+		history := report.NodeHistory
+		pair, err := store.readNodeRecoveryPair(ctx, member, baseline.Node, history)
+		report.Status = "node_local_runtime_binding_unavailable"
+		if err != nil || pair == nil {
+			return capture, err
+		}
+		pair.report.FrontSelection, pair.report.DurableActivation = probe(ctx, pair.front, pair.worker, history.Worker)
+		report.Target = &pair.report
+		report.Status = "node_local_activation_unconfirmed"
+		disk := pair.report.DurableActivation
+		if disk.Status == edgegroupfront.DurableActivationMatched &&
+			(disk.Group != member.Group || disk.Digest != history.ActivationDigest || !disk.UpdatedAt.Equal(history.ActivatedAt)) {
+			pair.report.DurableActivation = edgegroupfront.DurableActivationObservation{Status: edgegroupfront.DurableActivationDiffers}
+		}
+		if pair.report.FrontSelection == frontMatchesCommitted && pair.report.DurableActivation.Status == edgegroupfront.DurableActivationMatched {
+			report.Status = "node_local_live_activation_matches"
+		}
+		return capture, nil
 	}
 	head, uid, rv, err := store.LoadCurrent(ctx, member.Group)
 	if err != nil || head.CurrentFrontGeneration == 0 {

@@ -317,17 +317,30 @@ without a disk observation. The sweep requires both reads of any disk evidence
 to agree before retaining it. Ordinary health and readiness probes keep their
 existing response shape.
 
-To check the legacy public-route prerequisite in group mode, pass the private
-DNS observation token directory, the Front Pod CIDRs, and the final
-`--public-route-probes` flag. After matching the target's durable activation
-and the target and reference Front selections to the committed Worker,
-the observer runs each approved topology probe over TLS to the exact
-node-bound serving Service's public IP on port 443. Every proof must name the
-same physical node, group, committed bundle, and traffic publication. The
-observer repeats the group observations around the probes, then rechecks
-DNS, heartbeat, Service identity and proof expiry. It reports the whole
-positive set or no positive proof. The route probes carry no provider
-credentials.
+With the same Front Pod CIDR configuration, node-local mode also checks the
+current Service selector and exact ready EndpointSlice target, then confirms
+the sealed handoff's Worker is still the process on its recorded host
+listener. It checks both declared and running Worker digests, the shared
+host activation mount, and the live Front's selected listener. The digest
+and timestamp from the Front's disk read must match the exact activation
+in the immutable terminal result. The final read rechecks the live binding
+and authority after the Front request. Grant Pod LIST and EndpointSlice
+LIST only in the topology namespace. A replaced Front may report the same
+verified disk state; a restarted or replaced Worker cannot use the prior
+process evidence. The latter remains waiting.
+
+To check the legacy public-route prerequisite, pass the private DNS
+observation token directory, the Front Pod CIDRs, and the final
+`--public-route-probes` flag. Group mode requires both the target and
+reference Front selections to match the committed Worker and the target to
+have matching disk evidence. Node-local mode requires the single target's
+exact live and durable activation to match its sealed history. The observer
+then runs each approved topology probe over TLS to the exact node-bound
+Service's public IP on port 443. Every proof must name the same physical
+node, group, committed bundle, and traffic publication. The observer repeats
+the authority and runtime observations around the probes, then rechecks DNS,
+heartbeat, Service identity and proof expiry. It reports the whole positive
+set or no positive proof. The route probes carry no provider credentials.
 
 The member remains `waiting`. Readmission still requires independently
 verified serving and rollback observations and fresh network recovery under a

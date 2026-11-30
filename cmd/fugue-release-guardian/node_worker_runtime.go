@@ -115,7 +115,7 @@ func (a *frontAuthorityActivator) readNodeWorkerRuntime(ctx context.Context, j e
 	slices, err := a.client.DiscoveryV1().EndpointSlices(ns).List(ctx, metav1.ListOptions{
 		LabelSelector: discoveryv1.LabelServiceName + "=" + service.Name, Limit: nodeWorkerListLimit,
 	})
-	if err != nil || slices.Continue != "" || len(slices.Items) > nodeWorkerListLimit || !nodeWorkerEndpointsMatch(service, front, slices.Items, requirePublicReady) {
+	if err != nil || slices.Continue != "" || len(slices.Items) > nodeWorkerListLimit || !releaseguardian.NodeWorkerEndpointsMatch(service, front, slices.Items, requirePublicReady) {
 		return found, errors.Join(errors.New("public Service EndpointSlices do not exclusively select the pinned Front"), err)
 	}
 	found.front, found.slices = front, slices.Items
@@ -127,7 +127,7 @@ func (a *frontAuthorityActivator) readNodeWorkerRuntime(ctx context.Context, j e
 		slices, err := a.client.DiscoveryV1().EndpointSlices(ns).List(ctx, metav1.ListOptions{
 			LabelSelector: discoveryv1.LabelServiceName + "=" + probe.Name, Limit: nodeWorkerListLimit,
 		})
-		if err != nil || slices.Continue != "" || len(slices.Items) > nodeWorkerListLimit || !nodeWorkerEndpointsMatch(probe, front, slices.Items, requirePublicReady) {
+		if err != nil || slices.Continue != "" || len(slices.Items) > nodeWorkerListLimit || !releaseguardian.NodeWorkerEndpointsMatch(probe, front, slices.Items, requirePublicReady) {
 			return found, errors.Join(errors.New("probe EndpointSlices do not exclusively select the pinned Front"), err)
 		}
 		found.probe, found.probeSlices = probe, slices.Items
@@ -409,49 +409,6 @@ func frontMountsNodeWorkerDrain(front corev1.Pod, group string) bool {
 		}
 	}
 	return false
-}
-
-func nodeWorkerEndpointsMatch(s corev1.Service, front corev1.Pod, slices []discoveryv1.EndpointSlice, requireReady bool) bool {
-	podIP, err := netip.ParseAddr(front.Status.PodIP)
-	if err != nil || podIP.Zone() != "" {
-		return false
-	}
-	total := 0
-	for _, slice := range slices {
-		if slice.Namespace != s.Namespace || slice.DeletionTimestamp != nil || slice.ResourceVersion == "" ||
-			slice.Labels[discoveryv1.LabelServiceName] != s.Name || len(slice.Ports) != len(s.Spec.Ports) || len(slice.Ports) == 0 {
-			return false
-		}
-		owner := metav1.GetControllerOf(&slice)
-		if owner == nil || owner.Kind != "Service" || owner.Name != s.Name || owner.UID != s.UID {
-			return false
-		}
-		ports := map[string]int32{}
-		for _, p := range slice.Ports {
-			if p.Name == nil || p.Protocol == nil || *p.Protocol != corev1.ProtocolTCP || p.Port == nil {
-				return false
-			}
-			ports[*p.Name] = *p.Port
-		}
-		for _, p := range s.Spec.Ports {
-			if p.TargetPort.IntVal == 0 || ports[p.Name] != p.TargetPort.IntVal {
-				return false
-			}
-		}
-		for _, e := range slice.Endpoints {
-			total++
-			ref := e.TargetRef
-			if total > 1 || e.NodeName == nil || *e.NodeName != front.Spec.NodeName || ref == nil || ref.Kind != "Pod" ||
-				ref.Name != front.Name || ref.Namespace != front.Namespace || ref.UID != front.UID || len(e.Addresses) != 1 ||
-				e.Addresses[0] != front.Status.PodIP || requireReady && (e.Conditions.Ready == nil || !*e.Conditions.Ready ||
-				e.Conditions.Serving != nil && !*e.Conditions.Serving) ||
-				e.Conditions.Terminating != nil && *e.Conditions.Terminating ||
-				podIP.Is4() && slice.AddressType != discoveryv1.AddressTypeIPv4 || podIP.Is6() && slice.AddressType != discoveryv1.AddressTypeIPv6 {
-				return false
-			}
-		}
-	}
-	return total == 1
 }
 
 func observeNodeWorkerProcess(pods []corev1.Pod, front corev1.Pod, wantedUID string, pin edgegroupfront.ActivationRepairRelease, host netip.Addr, port uint16) (nodeWorkerProcess, error) {

@@ -17,10 +17,25 @@ type participationRouteProbe func(ctx context.Context, host, path, address, stat
 func observeParticipationRoutes(ctx context.Context, member productioncontrol.ParticipationMember, service *participation.ServingServiceObservation,
 	recovery participation.RecoveryObservation, probe participationRouteProbe) *participation.RecoveryRouteObservations {
 	target, reference := recovery.Target, recovery.Reference
-	if service == nil || recovery.GroupHead == nil || target == nil || reference == nil ||
-		!target.WorkerCommitted || !reference.WorkerCommitted ||
-		target.FrontSelection != frontMatchesCommitted || reference.FrontSelection != frontMatchesCommitted ||
+	if service == nil || target == nil || !target.WorkerCommitted || target.FrontSelection != frontMatchesCommitted ||
 		target.DurableActivation.Status != edgegroupfront.DurableActivationMatched {
+		return nil
+	}
+	var current participation.RecoveryWorkerAuthority
+	switch {
+	case recovery.GroupHead != nil && recovery.NodeHistory == nil:
+		if reference == nil || !reference.WorkerCommitted || reference.FrontSelection != frontMatchesCommitted {
+			return nil
+		}
+		current = recovery.GroupHead.Current
+	case recovery.NodeHistory != nil && recovery.GroupHead == nil:
+		history := recovery.NodeHistory
+		if recovery.Status != "node_local_live_activation_matches" || history.Service != *service || len(target.Endpoints) == 0 ||
+			target.DurableActivation.Digest != history.ActivationDigest || !target.DurableActivation.UpdatedAt.Equal(history.ActivatedAt) {
+			return nil
+		}
+		current = history.Worker
+	default:
 		return nil
 	}
 
@@ -40,7 +55,6 @@ func observeParticipationRoutes(ctx context.Context, member productioncontrol.Pa
 	}
 	checks.Wait()
 
-	current := recovery.GroupHead.Current
 	validThrough := time.Now().Add(participation.RecoveryRouteMinValidity)
 	for _, sample := range proofs {
 		proof := sample.Proof

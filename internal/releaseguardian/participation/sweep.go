@@ -54,17 +54,19 @@ type RecoveryObservation struct {
 
 // RecoveryNodeHistory identifies the last finalized handoff, not live serving.
 type RecoveryNodeHistory struct {
-	Index         ObjectVersion             `json:"index"`
-	Archive       ObjectVersion             `json:"archive"`
-	Result        ObjectVersion             `json:"result"`
-	Projection    ObjectVersion             `json:"projection"`
-	Service       ServingServiceObservation `json:"service"`
-	Worker        RecoveryWorkerAuthority   `json:"worker"`
-	FrontPodUID   string                    `json:"frontPodUid"`
-	WorkerPodUID  string                    `json:"workerPodUid"`
-	WorkerProcess string                    `json:"workerProcessDigest"`
-	Outcome       string                    `json:"outcome"`
-	ActivatedAt   time.Time                 `json:"activatedAt"`
+	Index            ObjectVersion             `json:"index"`
+	Archive          ObjectVersion             `json:"archive"`
+	Result           ObjectVersion             `json:"result"`
+	Projection       ObjectVersion             `json:"projection"`
+	Service          ServingServiceObservation `json:"service"`
+	Worker           RecoveryWorkerAuthority   `json:"worker"`
+	FrontPodUID      string                    `json:"frontPodUid"`
+	WorkerPodUID     string                    `json:"workerPodUid"`
+	WorkerProcess    string                    `json:"workerProcessDigest"`
+	Outcome          string                    `json:"outcome"`
+	ActivatedAt      time.Time                 `json:"activatedAt"`
+	ActivationDigest string                    `json:"activationDigest"`
+	ListenerPort     uint16                    `json:"listenerPort"`
 }
 
 type RecoveryRouteObservations struct {
@@ -104,6 +106,7 @@ type RecoveryPodPair struct {
 	WorkerCommitted     bool                                        `json:"workerCommitted"`
 	FrontSelection      string                                      `json:"frontSelection,omitempty"`
 	DurableActivation   edgegroupfront.DurableActivationObservation `json:"durableActivation,omitzero"`
+	Endpoints           []ObjectVersion                             `json:"endpoints,omitempty"`
 }
 
 // RecoveryObserver can only use the sweep's endpoint-bound, GET-only client.

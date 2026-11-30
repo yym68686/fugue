@@ -2,6 +2,7 @@ package releaseguardian
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"fugue/internal/productioncontrol"
@@ -81,14 +82,24 @@ func (store *AuthorityStore) observeNodeRecoveryHistory(ctx context.Context, mem
 
 	activation := terminal.Activation
 	workerUID, workerProcess := j.CandidateWorkerUID, j.CandidateProcess
+	port := j.CandidateHTTPSPort()
 	if terminal.Outcome == "reverted" {
 		workerUID, workerProcess = j.PredecessorWorkerUID, j.PredecessorProcess
+		port = 18443
+		if activation.ActiveSlot == "b" {
+			port = 28443
+		}
+	}
+	raw, err := json.Marshal(activation)
+	if err != nil {
+		return nil, errors.New("node-local Worker activation cannot be encoded")
 	}
 	return &participation.RecoveryNodeHistory{
 		Index: recoveryObjectVersion(indexMap), Archive: recoveryObjectVersion(archive), Result: recoveryObjectVersion(receipt),
 		Projection: recoveryObjectVersion(projection),
 		Service:    *baseline.Service, FrontPodUID: j.Recipient.PodUID, WorkerPodUID: workerUID, WorkerProcess: workerProcess,
 		Outcome: terminal.Outcome, ActivatedAt: activation.UpdatedAt.UTC(),
+		ActivationDigest: digest(append(raw, '\n')), ListenerPort: port,
 		Worker: participation.RecoveryWorkerAuthority{
 			RecordDigest: j.Digest, Slot: activation.ActiveSlot, FrontGeneration: activation.Generation,
 			BundleGeneration: activation.BundleGeneration, Source: activation.WorkerSourceCommit, ImageDigest: activation.WorkerImageDigest,
