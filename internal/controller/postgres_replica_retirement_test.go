@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"fugue/internal/config"
+	"fugue/internal/controller/internal/postgreswitness"
 	"fugue/internal/model"
 	"fugue/internal/pgretire"
 	"fugue/internal/runtime"
@@ -210,7 +211,7 @@ func TestManagedPostgresReplicaRetirement(t *testing.T) {
 			defer api.Close()
 			kube := &kubeClient{client: api.Client(), baseURL: api.URL, namespace: ns}
 			s := &Service{Store: db, Config: config.ControllerConfig{KubectlApply: true}, Logger: log.New(io.Discard, "", 0), newKubeClient: func(string) (*kubeClient, error) { return kube, nil },
-				postgresPrimarySQLConnect: func(_ context.Context, connectionURL string) (managedPostgresPrimarySQLConnection, error) {
+				postgresPrimarySQLConnect: func(_ context.Context, connectionURL string) (postgreswitness.Connection, error) {
 					if !strings.Contains(connectionURL, model.PostgresEndpointName(*pg)+".") {
 						t.Error("SQL did not probe the configured serving endpoint")
 					}

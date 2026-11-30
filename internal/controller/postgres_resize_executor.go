@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fugue/internal/config"
+	"fugue/internal/controller/internal/postgreswitness"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/store"
@@ -1198,7 +1199,7 @@ func probeManagedPostgresResizeDatabase(
 	if err != nil {
 		return fmt.Errorf("connect to managed postgres resize target Pod %s/%s: %w", namespace, podName, err)
 	}
-	defer closeManagedPostgresReplicationConnection(conn)
+	defer postgreswitness.CloseConnection(conn)
 
 	var inRecovery bool
 	var transactionReadOnly string
