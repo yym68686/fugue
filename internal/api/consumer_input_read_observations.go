@@ -149,6 +149,13 @@ func consumerInputReadFailureFromContext(ctx context.Context) *consumerInputRead
 	if failure == nil || failure.Stage == "" {
 		return nil
 	}
+	return failure.clone()
+}
+
+func (failure *consumerInputReadFailure) clone() *consumerInputReadFailure {
+	if failure == nil {
+		return nil
+	}
 	out := &consumerInputReadFailure{Stage: failure.Stage, Store: failure.Store,
 		ChangedFields: append([]string(nil), failure.ChangedFields...), Selection: failure.Selection.clone()}
 	out.Store.ChangedFields = append([]string(nil), failure.Store.ChangedFields...)

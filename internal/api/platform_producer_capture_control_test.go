@@ -17,6 +17,13 @@ import (
 	"fugue/internal/store"
 )
 
+func TestCaptureSetupCannotInstallAdmissionWithoutDurableStore(t *testing.T) {
+	s := &Server{store: &store.Store{}}
+	if err := s.producerCapture.Configure(t.Context(), s.store, []string{platformproducer.Scope}); err == nil || s.captureAdmission() != nil {
+		t.Fatal("uninstalled schema silently installed capture boundary")
+	}
+}
+
 func TestCaptureControlHTTPRefusesAmbiguousTargetsBeforeNativeCall(t *testing.T) {
 	_, authn, keys := captureControlAuthFixture(t)
 	control, _ := captureControlFixture(t)
@@ -135,7 +142,7 @@ func TestCaptureControlHTTPAuthenticatesExactCallerAndTerminalReceipt(t *testing
 	// ordinary Store startup does not install or enable the optional controls.
 	s := NewServer(db, authn, nil, ServerConfig{})
 	w := performJSONRequest(t, s, http.MethodPost, captureControlPath, keys["bootstrap"], control)
-	if w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), `"record"`) || s.producerCaptureAdmission != nil {
+	if w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), `"record"`) || s.captureAdmission() != nil {
 		t.Fatal("generated route bypassed the uninstalled-storage gate", w.Code, w.Body.String())
 	}
 }

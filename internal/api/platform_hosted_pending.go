@@ -172,8 +172,8 @@ func (s *Server) captureHostOffersWhilePending(parent context.Context, scope str
 		return e
 	}
 	defer s.platformProducerRuntime().Input(scope)()
-	if s.producerCaptureAdmission != nil {
-		finish, deferred, e := s.producerCaptureAdmission(ctx, scope, pin)
+	if admit := s.captureAdmission(); admit != nil {
+		finish, deferred, e := admit(ctx, scope, pin)
 		if e != nil || deferred {
 			return e
 		}

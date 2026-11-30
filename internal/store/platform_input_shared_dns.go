@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/platformconfig"
+	"fugue/internal/store/internal/compilerdnsindex"
 )
 
 // A compact witness commits to the complete object placement and pack
@@ -54,20 +55,15 @@ func (s *Store) rememberSharedDNSInput(snapshot platformconfig.RuntimeSnapshot, 
 		return
 	}
 	w := &inputChunkWriter{digest: m.Digest, hash: sha256.New(), chunk: make([]byte, 0, inputChunkBytes)}
-	if platformconfig.WriteRuntimeSnapshot(w, snapshot) != nil || w.flush() != nil || w.dnsRangesOverflow || w.size != m.Size || sharedHashBytes(w.hash.Sum(nil)) != m.Digest {
+	if platformconfig.WriteRuntimeSnapshot(w, snapshot) != nil || w.flush() != nil || w.Capture.Overflowed() || w.size != m.Size || sharedHashBytes(w.hash.Sum(nil)) != m.Digest {
 		return
 	}
-	c := &compilerDNSInput{Manifest: m, Intent: snapshot.IntentGeneration, Policy: snapshot.PolicyGeneration, Ranges: w.dnsRanges, SharedRecipes: r.recipes, SharedClosure: r.closureHash()}
-	c.Bytes = 512 + len(c.Intent) + len(c.Policy)
-	for _, recipe := range c.SharedRecipes {
-		c.Bytes += len(recipe) + 24
-	}
-	for _, v := range c.Ranges {
-		c.Bytes += 256 + len(v.Summary.NodeID) + len(v.Summary.Hostname) + len(v.Summary.Type)
-	}
-	s.compilerDNSInputs.put(c)
+	s.compilerDNSInputs.Remember(compilerdnsindex.Input{
+		Manifest: m, Intent: snapshot.IntentGeneration, Policy: snapshot.PolicyGeneration,
+		SharedRecipes: r.recipes, SharedClosure: r.closureHash(),
+	}, w.Capture)
 }
-func readSharedDNSSelections(ctx context.Context, db inputQueryer, m inputManifest, c *compilerDNSInput, needed func(CompilerDNSSelectionSummary) bool) (result CompilerInputDNSSelections, resultErr error) {
+func readSharedDNSSelections(ctx context.Context, db inputQueryer, m inputManifest, c *compilerdnsindex.Entry, needed func(CompilerDNSSelectionSummary) bool) (result CompilerInputDNSSelections, resultErr error) {
 	started := time.Now()
 	defer func() {
 		sharedInputStats.selectiveReads.Add(1)
@@ -80,13 +76,8 @@ func readSharedDNSSelections(ctx context.Context, db inputQueryer, m inputManife
 	if err != nil {
 		return CompilerInputDNSSelections{}, err
 	}
-	if len(c.SharedRecipes) != len(r.recipes) || c.SharedClosure != r.closureHash() {
+	if !c.MatchesShared(r.recipes, r.closureHash()) {
 		return CompilerInputDNSSelections{}, ErrConflict
-	}
-	for i, recipe := range r.recipes {
-		if !bytes.Equal(recipe, c.SharedRecipes[i]) {
-			return CompilerInputDNSSelections{}, ErrConflict
-		}
 	}
 	ids := make([]int64, 0, len(r.packs))
 	for id := range r.packs {
@@ -122,10 +113,11 @@ func readSharedDNSSelections(ctx context.Context, db inputQueryer, m inputManife
 			return CompilerInputDNSSelections{}, ErrConflict
 		}
 	}
-	out := CompilerInputDNSSelections{IntentGeneration: c.Intent, PolicyGeneration: c.Policy}
-	ranges := []compilerDNSRange{}
+	intent, policy := c.Generations()
+	out := CompilerInputDNSSelections{IntentGeneration: intent, PolicyGeneration: policy}
+	ranges := []compilerdnsindex.Range{}
 	selected := make([]bool, m.Count)
-	for _, v := range c.Ranges {
+	for v := range c.Ranges() {
 		if needed != nil && !needed(v.Summary) {
 			out.Omitted = append(out.Omitted, v.Summary)
 			continue

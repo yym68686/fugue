@@ -1,14 +1,16 @@
 package api
 
 import (
+	"slices"
 	"strings"
 	"time"
 
+	"fugue/internal/api/internal/capturereceipts"
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
 )
 
-const trafficFailureLimit = 12
+const trafficFailureLimit = capturereceipts.TrafficLimit
 const trafficAssessmentLimit = 8
 
 // Local-only receipts preserve the assessment used by a failed read, not a
@@ -41,6 +43,20 @@ type trafficDiagnosticAssessment struct {
 	ExpectedSet string    `json:"expected_set_hash,omitempty"`
 	Fence       int64     `json:"fencing_token"`
 	Generation  int64     `json:"generation_sequence"`
+}
+
+func (r trafficDiagnosticFailure) CloneReceipt() trafficDiagnosticFailure {
+	r.Publication = copyCaptureValue(r.Publication)
+	r.Assessments = slices.Clone(r.Assessments)
+	for i := range r.Assessments {
+		r.Assessments[i].Reasons = slices.Clone(r.Assessments[i].Reasons)
+	}
+	return r
+}
+
+func (r trafficDiagnosticFailure) WithObservation(sequence uint64, observedAt time.Time) trafficDiagnosticFailure {
+	r.Sequence, r.ObservedAt = sequence, observedAt
+	return r
 }
 
 func trafficDiagnosticState(value string) string {
@@ -99,18 +115,7 @@ func trafficDiagnosticReason(value string) string {
 }
 
 func (s *Server) retainTrafficDiagnosticFailure(receipt trafficDiagnosticFailure) uint64 {
-	s.captures.mu.Lock()
-	defer s.captures.mu.Unlock()
-	s.captures.trafficFailureTotal++
-	receipt.Sequence = s.captures.trafficFailureTotal
-	receipt.ObservedAt = time.Now().UTC()
-	if len(s.captures.trafficFailures) == trafficFailureLimit {
-		copy(s.captures.trafficFailures, s.captures.trafficFailures[1:])
-		s.captures.trafficFailures = s.captures.trafficFailures[:trafficFailureLimit-1]
-		s.captures.trafficFailureEvicted++
-	}
-	s.captures.trafficFailures = append(s.captures.trafficFailures, receipt)
-	return receipt.Sequence
+	return s.captures.RecordTrafficFailure(receipt)
 }
 
 func trafficConvergenceObservation(set model.PlatformExpectedConsumerSet, binding *platformcontrol.ConsumerReleaseBinding, status model.PlatformConsumerConvergenceStatus) trafficDiagnosticFailure {

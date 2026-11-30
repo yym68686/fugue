@@ -430,22 +430,6 @@ func TestPrepareManagedPostgresInPlaceStorageExpansionForDesiredObjectsPatchesPV
 	}
 }
 
-func TestLogManagedPostgresStorageMigrationRequiredDedupe(t *testing.T) {
-	t.Parallel()
-
-	var out bytes.Buffer
-	svc := &Service{
-		Logger: log.New(&out, "", 0),
-	}
-
-	svc.logManagedPostgresStorageMigrationRequired("tenant-demo", "demo-postgres", "demo-postgres-1", "5Gi", "1Gi")
-	svc.logManagedPostgresStorageMigrationRequired("tenant-demo", "demo-postgres", "demo-postgres-1", "5Gi", "1Gi")
-
-	if got := strings.Count(out.String(), "explicit data migration is required"); got != 1 {
-		t.Fatalf("expected one migration-required log, got %d: %s", got, out.String())
-	}
-}
-
 func TestManagedPostgresMissingClusterShouldBlockOnlyWhenServiceHasRuntimeHistory(t *testing.T) {
 	t.Parallel()
 

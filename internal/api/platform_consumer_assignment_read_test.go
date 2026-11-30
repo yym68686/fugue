@@ -165,10 +165,9 @@ func TestConsumerAssignmentReadRetriesCompleteVerificationTransition(t *testing.
 			if counts["consumer-assignment-retry"] != 1 || counts["consumer-assignment-retry-ok"] != 1 || counts["consumer-assignment-retry-exhausted"] != 0 {
 				t.Fatal(counts)
 			}
-			s.captures.mu.Lock()
-			defer s.captures.mu.Unlock()
-			if len(s.captures.consumerFailures) != 1 || s.captures.consumerFailures[0].InputRead == nil || s.captures.consumerFailures[0].InputRead.Stage != "assignment_changed" {
-				t.Fatal("recovered original attempt evidence was lost", s.captures.consumerFailures)
+			failures := s.captures.Snapshot().ConsumerFailures.Receipts
+			if len(failures) != 1 || failures[0].InputRead == nil || failures[0].InputRead.Stage != "assignment_changed" {
+				t.Fatal("recovered original attempt evidence was lost", failures)
 			}
 		})
 	}
