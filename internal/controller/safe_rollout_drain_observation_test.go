@@ -157,3 +157,66 @@ func TestPodDrainInvalidResponsesStayUnknownAndDoNotExposeBodies(t *testing.T) {
 		})
 	}
 }
+
+func TestPodDrainFallsBackOnlyForKubernetesProxyConnectionFailure(t *testing.T) {
+	const proxyStatus = `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"ServiceUnavailable","code":503,"message":"error trying to reach service: private proxy detail"}`
+	for _, tc := range []struct {
+		name        string
+		status      int
+		body        string
+		changePod   func(*releaseDrainPod)
+		directNonce bool
+		wantDirect  bool
+		wantSuccess bool
+	}{
+		{name: "proxy unavailable", status: 503, body: proxyStatus, directNonce: true, wantDirect: true, wantSuccess: true},
+		{name: "sidecar unavailable", status: 503, body: "socket observation unavailable"},
+		{name: "proxy forbidden", status: 403, body: proxyStatus},
+		{name: "public address", status: 503, body: proxyStatus, changePod: func(p *releaseDrainPod) { p.IP = "192.0.2.10" }},
+		{name: "host network", status: 503, body: proxyStatus, changePod: func(p *releaseDrainPod) { p.HostNetwork = true }},
+		{name: "unverified pod", status: 503, body: proxyStatus, changePod: func(p *releaseDrainPod) { p.UID = "" }},
+		{name: "invalid alternate receipt", status: 503, body: proxyStatus, wantDirect: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pod := releaseDrainPod{Name: "pod", UID: "verified-pod-uid", IP: "10.1.0.2", Port: 19090, AppPorts: []int{8080}}
+			if tc.changePod != nil {
+				tc.changePod(&pod)
+			}
+			var direct bool
+			var proxyNonce string
+			client := &kubeClient{
+				baseURL: "https://cluster.invalid", bearerToken: "cluster-token",
+				client: &http.Client{Transport: drainEvidenceTransport(func(r *http.Request) (*http.Response, error) {
+					proxyNonce = r.URL.Query().Get("nonce")
+					if r.Header.Get("Authorization") != "Bearer cluster-token" {
+						t.Error("Kubernetes proxy received no authentication")
+					}
+					return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+				})},
+				drainDirectClient: &http.Client{Transport: drainEvidenceTransport(func(r *http.Request) (*http.Response, error) {
+					direct = true
+					nonce := r.URL.Query().Get("nonce")
+					if r.Method != http.MethodGet || r.URL.Host != "10.1.0.2:19090" || r.URL.Path != "/drain/observe" ||
+						r.Header.Get("Authorization") != "" || nonce == "" || nonce == proxyNonce {
+						t.Error("alternate request was not restricted to the verified Pod")
+					}
+					if !tc.directNonce {
+						nonce = proxyNonce
+					}
+					body := fmt.Sprintf(`{"api_version":"fugue.drain-observation/v1","nonce":%q,"pod":"pod","namespace":"tenant","app_ports":[8080],"active_connections":3}`, nonce)
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+				})},
+			}
+			result, err := client.observeReleasePodDrain(context.Background(), "tenant", pod)
+			if direct != tc.wantDirect || (err == nil) != tc.wantSuccess {
+				t.Fatalf("direct=%t result=%+v err=%v", direct, result, err)
+			}
+			if tc.wantSuccess && (result.ActiveConnections == nil || *result.ActiveConnections != 3) {
+				t.Fatal("alternate transport discarded the observed active connections")
+			}
+			if err != nil && strings.Contains(err.Error(), "private proxy detail") {
+				t.Fatal("proxy response detail leaked into the error")
+			}
+		})
+	}
+}
