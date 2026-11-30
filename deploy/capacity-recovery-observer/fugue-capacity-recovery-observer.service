@@ -1,0 +1,23 @@
+[Unit]
+Description=Fugue external capacity recovery observation
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/fugue/capacity-recovery-observer.env
+LoadCredential=observer-token:/etc/fugue/capacity-recovery-observer.token
+ExecStart=/usr/local/libexec/fugue-capacity-recovery/fugue-production-control observe-capacity-recovery ${FUGUE_CAPACITY_RECOVERY_API_ORIGIN} ${CREDENTIALS_DIRECTORY}/observer-token once
+TimeoutStartSec=75s
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+StandardOutput=journal
+StandardError=journal

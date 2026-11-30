@@ -4,6 +4,43 @@ This is an implementation boundary, not proof of a production cutover. The
 legacy workflow and runtime are still needed for resources that have not passed
 the independent cutover checks.
 
+## External capacity recovery schedule
+
+The independent observer uses the existing signed-pair claim and report API.
+The API acquires the interval from the durable checkpoint, verifies the
+report, and updates that checkpoint. The external service has no Kubernetes
+or database authority. It starts a bounded Go observer once per interval on
+an independently administered Linux host outside the serving cluster.
+
+The Linux candidate bundle contains the observer binary and the paired
+systemd service and timer under the same `SHA256SUMS` and source revision.
+Verify the approved bundle before installing the binary at
+`/usr/local/libexec/fugue-capacity-recovery/fugue-production-control`.
+Install the units in `/etc/systemd/system`, write the exact HTTPS API origin
+as `FUGUE_CAPACITY_RECOVERY_API_ORIGIN` in
+`/etc/fugue/capacity-recovery-observer.env`, and provide the dedicated
+observer token in `/etc/fugue/capacity-recovery-observer.token` as a
+root-owned file with mode `0600`. The service manager loads the token into a
+private read-only file for the service. Keep the timer disabled until the
+authority transfer is verified.
+
+Before enabling the timer, compare the Go and legacy clients against an
+isolated API and probe pair. The plan endpoint uses POST and may consume an
+interval even if the caller never submits a report, so a live call is
+already an active operation. Freeze and drain the Actions observer and any
+in-flight old rounds before switching all serving API replicas to
+`external-native`. Pin the dedicated platform API key by both ID and hash at
+the API; its only scope is `edge.capacity.recovery.observe`. Confirm the
+legacy identity receives no plan or report permission on any serving API
+replica before starting the service or enabling the timer. Keep the API
+checkpoint and scheduling interval as the source for retry and freshness.
+
+Use the service journal to match a recorded round ID and report digest
+with durable API evidence. A healthy command with no due round does not
+demonstrate a successful observation. A rollback to an earlier independently
+verified Go observer uses the same API authority. Do not re-enable the
+retired Actions observer.
+
 ## Global DNS offline policy
 
 The shared journal resource for changes to the global producer is

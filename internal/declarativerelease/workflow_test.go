@@ -1306,7 +1306,8 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 		buildChecks []string
 	}{
 		{"candidate-binaries", []string{"actions/checkout", "actions/setup-go", "", "actions/upload-artifact"},
-			[]string{"env", "name", "run"}, []string{"go build -mod=readonly", "sha256sum"}},
+			[]string{"env", "name", "run"}, []string{"go build -mod=readonly",
+				"bash deploy/capacity-recovery-observer/smoke-test.sh", `sha256sum "${tools[@]}" "${units[@]}" SOURCE_REVISION`}},
 		{"candidate-images", []string{"actions/checkout", "", "actions/upload-artifact"},
 			[]string{"env", "name", "run"}, []string{"docker buildx build", "--platform linux/amd64", "--output \"type=oci,dest=$archive\"", "org.opencontainers.image.revision", "sha256sum"}},
 		{"observer-tests", []string{"actions/checkout", "actions/setup-go", "", "", "", "", "", ""},

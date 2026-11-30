@@ -11,6 +11,7 @@ on:
       - 'Dockerfile.*'
       - 'assets/**'
       - 'cmd/**'
+      - 'deploy/capacity-recovery-observer/**'
       - 'deploy/helm/fugue-release-origin/**'
       - 'deploy/helm/fugue-release-rehome-admission/**'
       - 'internal/**'
@@ -160,10 +161,15 @@ jobs:
             go build -mod=readonly -trimpath -ldflags='-s -w' "${options[@]}" -o "$stage/$tool" "./cmd/$tool"
           done
           go version -m "$stage/fugue-api" | grep -F -- '-tags=fugue_native_control' >/dev/null
+          units=(fugue-capacity-recovery-observer.service fugue-capacity-recovery-observer.timer)
+          for unit in "${units[@]}"; do
+            install -m 0644 "deploy/capacity-recovery-observer/$unit" "$stage/$unit"
+          done
+          bash deploy/capacity-recovery-observer/smoke-test.sh "$stage"
           git rev-parse HEAD > "$stage/SOURCE_REVISION"
           (
             cd "$stage"
-            sha256sum "${tools[@]}" SOURCE_REVISION > SHA256SUMS
+            sha256sum "${tools[@]}" "${units[@]}" SOURCE_REVISION > SHA256SUMS
           )
           printf 'FUGUE_CANDIDATE_DIRECTORY=%s\n' "$stage" >> "$GITHUB_ENV"
       - name: Upload candidates to CI only
