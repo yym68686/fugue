@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from threading import Event
 from unittest import mock
 
 from scripts import prepush, prepush_replay
@@ -100,8 +101,14 @@ class ReplayTest(unittest.TestCase):
         seen = []
         compile_command = ["go", "build", "./internal/backupusage"]
         test_command = ["go", "test", "./internal/backupusage"]
+        vet_command = ["go", "vet", "./internal/backupusage"]
+        vet_started = Event()
 
         def command(args, _timeout):
+            if args == vet_command:
+                vet_started.set()
+            if args == test_command and option == "shadow_test_first":
+                self.assertTrue(vet_started.wait(timeout=2), "vet should start before affected tests finish")
             if args in (compile_command, test_command):
                 seen.append(args[1])
             return 0, ""
@@ -124,6 +131,8 @@ class ReplayTest(unittest.TestCase):
                                      **{option: True})
         self.assertEqual(code, 0)
         self.assertEqual(seen, expected_order)
+        self.assertTrue(vet_started.is_set())
+        self.assertEqual(results[0]["checks"]["affected-vet"]["status"], "pass")
         self.assertEqual(results[0]["selection"], selection)
 
     def test_nearest_rank_and_failure_are_not_censored(self):

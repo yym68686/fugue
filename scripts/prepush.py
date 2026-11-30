@@ -655,7 +655,7 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
         non_go_tasks["idle-front-standby-release-tests"] = ["python3", "-m", "unittest", "scripts.test_release_idle_front_standby"]
     if packages:
         vet_task = ["go", "vet", *packages]
-        if declarative_engine_changed:
+        if declarative_engine_changed or tests_before_build:
             non_go_tasks["affected-vet"] = vet_task
         else:
             go_dependent_tasks["affected-vet"] = vet_task
