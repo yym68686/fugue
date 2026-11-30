@@ -9,7 +9,8 @@ both kubelets and Guardian can reach it.
 Use a dedicated namespace and retained `ReadWriteOncePod` CSI claim. Verify
 the bound volume uses reclaim policy `Retain` and keep an independent copy of
 the retained OCI artifacts so recovery can rebuild the registry. Size the
-claim for the platform release history. The chart mounts a pre-existing
+claim for the platform release history. Use `nodeSelector` when the CSI
+driver can attach volumes only on selected nodes. The chart mounts a pre-existing
 `kubernetes.io/tls` Secret for the final hostname. The certificate chain
 must be trusted by kubelets, Guardian and the bootstrap host. The storage
 driver must support the configured pod filesystem group (`10000`).

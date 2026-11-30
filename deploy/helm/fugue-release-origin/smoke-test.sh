@@ -5,16 +5,15 @@ chart="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fixture="$(mktemp -d)"
 reader="fugue-origin-reader-$$"
 intake="fugue-origin-intake-$$"
+volume="fugue-origin-data-$$"
 cleanup() {
   docker rm -f "$intake" "$reader" >/dev/null 2>&1 || true
+  docker volume rm "$volume" >/dev/null 2>&1 || true
   rm -r -- "$fixture"
 }
 trap cleanup EXIT
 
 chmod 755 "$fixture"
-mkdir "$fixture/registry"
-# Kubernetes sets the PVC group through fsGroup. The Docker fixture uses a bind mount.
-chmod 777 "$fixture/registry"
 helm lint --strict "$chart" --set existingClaim=fixture,tlsSecret=fixture
 helm template release-origin "$chart" --set existingClaim=fixture,tlsSecret=fixture > "$fixture/rendered.yaml"
 image="$(ruby -ryaml -e '
@@ -35,6 +34,10 @@ image="$(ruby -ryaml -e '
   config.each { |name, contents| File.write(File.join(ARGV.fetch(1), name), contents) }
   puts containers.first.fetch("image")
 ' "$fixture/rendered.yaml" "$fixture")"
+docker volume create "$volume" >/dev/null
+# Kubernetes sets the PVC group through fsGroup.
+docker run --rm --entrypoint chgrp -v "$volume:/var/lib/registry" "$image" 10000 /var/lib/registry
+docker run --rm --entrypoint chmod -v "$volume:/var/lib/registry" "$image" 2775 /var/lib/registry
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -sha256 -subj /CN=localhost \
   -addext subjectAltName=DNS:localhost -keyout "$fixture/tls.key" -out "$fixture/tls.crt" >/dev/null 2>&1
 chmod 644 "$fixture/tls.key"
@@ -45,7 +48,7 @@ run_reader() {
     -v "$fixture/reader.yml:/etc/release-origin/reader.yml:ro" \
     -v "$fixture/tls.key:/etc/registry-tls/tls.key:ro" \
     -v "$fixture/tls.crt:/etc/registry-tls/tls.crt:ro" \
-    -v "$fixture/registry:/var/lib/registry:ro" \
+    -v "$volume:/var/lib/registry:ro" \
     --entrypoint registry "$image" serve /etc/release-origin/reader.yml >/dev/null
   origin="https://localhost:$(docker port "$reader" 5000/tcp | cut -d: -f2)"
   curl --silent --show-error --fail --retry 8 --retry-connrefused --retry-delay 1 \
@@ -56,7 +59,7 @@ run_reader
 docker run -d --name "$intake" --network "container:$reader" --read-only --user 10000:10000 \
   --cap-drop ALL --security-opt no-new-privileges \
   -v "$fixture/intake.yml:/etc/release-origin/intake.yml:ro" \
-  -v "$fixture/registry:/var/lib/registry" \
+  -v "$volume:/var/lib/registry" \
   --entrypoint registry "$image" serve /etc/release-origin/intake.yml >/dev/null
 
 intake_curl() {
