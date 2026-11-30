@@ -22,6 +22,7 @@ from scripts.verify_observation_writer_handoff import (
 )
 
 CONVERGENCE_SECONDS = 24 * 60 * 60
+CONVERGENCE_SEGMENT_SECONDS = CONVERGENCE_SECONDS // 2
 CONVERGENCE_STEP_SECONDS = 60
 ROLLUP_JOB = "fugue-observation-worker"
 EVIDENCE_JOB = "fugue-quality-evidence-retention"
@@ -29,7 +30,8 @@ SAMPLE_JOB = "fugue-observation-sample-retention"
 
 
 def parse_request(data):
-    if not isinstance(data, dict) or data.keys() not in ({"worker", "notBefore"}, {"worker", "notBefore", "convergenceFrom"}):
+    baseline = {"worker", "notBefore"}
+    if not isinstance(data, dict) or data.keys() not in (baseline, baseline | {"convergenceFrom", "convergenceSegment"}):
         raise ValueError("invalid recovery observation declaration")
     worker = data["worker"]
     if (not isinstance(worker, dict) or worker.keys() != {"deployment", "container", "image", "revision", "replicas"}
@@ -41,11 +43,15 @@ def parse_request(data):
     if cutoff.tzinfo is None:
         raise ValueError("recovery cutoff must include a UTC offset")
     convergence_from = None
+    segment = None
     if "convergenceFrom" in data:
         convergence_from = datetime.fromisoformat(data["convergenceFrom"])
         if convergence_from.tzinfo is None or convergence_from < cutoff:
             raise ValueError("convergence must begin after the version cutoff and include a UTC offset")
-    return worker, cutoff, convergence_from
+        segment = data["convergenceSegment"]
+        if type(segment) is not int or segment not in (1, 2):
+            raise ValueError("invalid convergence segment")
+    return worker, cutoff, convergence_from, segment
 
 
 def convergence_queries(pod):
@@ -79,15 +85,24 @@ def convergence_queries(pod):
     return checks
 
 
-def verify_convergence(provision, scrape, pod, start, now):
+def convergence_bounds(start, segment):
+    start_seconds = ceil(start.timestamp())
+    first = start_seconds + (segment - 1) * CONVERGENCE_SEGMENT_SECONDS
+    return start_seconds, first, first + CONVERGENCE_SEGMENT_SECONDS
+
+
+def utc_time(seconds):
+    return datetime.fromtimestamp(seconds, timezone.utc).isoformat()
+
+
+def verify_convergence(provision, scrape, pod, start, segment, now):
     if not matches(pod, NAME):
         raise ProvisionError("could not pin the convergence metrics to the live Pod")
     interval = CONVERGENCE_STEP_SECONDS
-    start_seconds = ceil(start.timestamp())
-    expected = set(range(start_seconds, start_seconds + CONVERGENCE_SECONDS + interval, interval))
-    end_seconds = max(expected)
+    window_start, start_seconds, end_seconds = convergence_bounds(start, segment)
+    expected = set(range(start_seconds, end_seconds + interval, interval))
     if now < end_seconds:
-        raise ProvisionError("the requested 24-hour production convergence window has not elapsed")
+        raise ProvisionError("the requested production convergence segment has not elapsed")
     checks = convergence_queries(pod)
     collectors = ready_collector_paths(provision, scrape)
     if not collectors:
@@ -105,10 +120,46 @@ def verify_convergence(provision, scrape, pod, start, now):
             if (series.get("metric", {}).get("pod") != pod or len(points) != len(expected)
                     or {ts for ts, value in points if value == "1"} != expected):
                 raise ProvisionError(f"production convergence history has gaps or unhealthy samples: {check}")
-    return {"from": datetime.fromtimestamp(start_seconds, timezone.utc).isoformat(),
-            "through": datetime.fromtimestamp(end_seconds, timezone.utc).isoformat(),
+    return {"windowFrom": utc_time(window_start), "segment": segment,
+            "from": utc_time(start_seconds), "through": utc_time(end_seconds),
             "stepSeconds": interval, "samplesPerCheck": len(expected),
             "checkedSignals": sorted(checks), "collectorCount": len(collectors)}
+
+
+def combine_convergence_receipts(first, second):
+    stable = ("deploymentUID", "generation", "pod", "podUID")
+    for segment, receipt in enumerate((first, second), start=1):
+        history = receipt["convergence"]
+        window = history["windowFrom"]
+        worker, _, start, _ = parse_request({"worker": receipt["worker"], "notBefore": window,
+                                             "convergenceFrom": window, "convergenceSegment": segment})
+        _, lower, upper = convergence_bounds(start, segment)
+        if (type(history["segment"]) is not int or history["segment"] != segment
+                or history["from"] != utc_time(lower) or history["through"] != utc_time(upper)
+                or history["stepSeconds"] != CONVERGENCE_STEP_SECONDS
+                or history["samplesPerCheck"] != 1 + CONVERGENCE_SEGMENT_SECONDS // CONVERGENCE_STEP_SECONDS
+                or not matches(history["pod"], NAME)
+                or not isinstance(history["deploymentUID"], str) or not history["deploymentUID"]
+                or not isinstance(history["podUID"], str) or not history["podUID"]
+                or type(history["generation"]) is not int or history["generation"] <= 0
+                or history["checkedSignals"] != sorted(convergence_queries(history["pod"]))
+                or type(history["collectorCount"]) is not int or history["collectorCount"] <= 0
+                or receipt["rollup"]["after"]["podUID"] != history["podUID"]
+                or receipt["ownershipChanged"] is not False):
+            raise ProvisionError("invalid convergence segment receipt")
+        if segment == 1:
+            start_history = history
+        elif (any(history[field] != start_history[field] for field in stable)
+              or history["windowFrom"] != start_history["windowFrom"]
+              or history["from"] != start_history["through"] or worker != first["worker"]
+              or receipt["rollback"] != first["rollback"]):
+            raise ProvisionError("convergence segments do not match the same contiguous serving worker window")
+    return {"worker": worker, "rollback": second["rollback"],
+            **{field: history[field] for field in stable},
+            "from": start_history["from"], "through": history["through"],
+            "checkedSignals": history["checkedSignals"], "stepSeconds": CONVERGENCE_STEP_SECONDS,
+            "samplesPerCheck": 1 + CONVERGENCE_SECONDS // CONVERGENCE_STEP_SECONDS,
+            "collectorCounts": [start_history["collectorCount"], history["collectorCount"]]}
 
 
 def maintenance_active(samples, evidence):
@@ -124,7 +175,8 @@ def maintenance_advanced(now, before):
             and datetime.fromisoformat(now["completedAt"]) > datetime.fromisoformat(before["completedAt"]))
 
 
-def verify_recovery(provision, worker, cutoff, scrape, policy, *, retention_wait_seconds=90, convergence_from=None):
+def verify_recovery(provision, worker, cutoff, scrape, policy, *, retention_wait_seconds=90,
+                    convergence_from=None, convergence_segment=None):
     live = verify_workload(provision, worker)
     rollback = checked_rollback(provision, "observation-worker", worker)
     primary = provision.find_primary()
@@ -160,7 +212,8 @@ def verify_recovery(provision, worker, cutoff, scrape, policy, *, retention_wait
         live_pod = provision.get("pod", pod)
         if live_pod["metadata"]["uid"] != pod_uid or datetime.fromisoformat(live_pod["status"]["startTime"]) > convergence_from:
             raise ProvisionError("the exact serving Pod did not cover the requested convergence window")
-        convergence = verify_convergence(provision, scrape, pod, convergence_from, time.time())
+        convergence = verify_convergence(provision, scrape, pod, convergence_from, convergence_segment, time.time())
+        convergence.update(deploymentUID=live[0], generation=live[1], pod=pod, podUID=pod_uid)
     if (provision.find_primary() != primary or verify_workload(provision, worker) != live
             or checked_rollback(provision, "observation-worker", worker) != rollback
             or verify_policy(provision, policy) != policy_identity):
@@ -175,14 +228,22 @@ def verify_recovery(provision, worker, cutoff, scrape, policy, *, retention_wait
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--combine-receipts", nargs=2, type=Path, metavar=("FIRST", "SECOND"),
+                        help="combine two verified CI artifacts without querying or mutating production")
     for name in ("database", "observation", "scrape", "policy"):
-        parser.add_argument(name, type=Path)
+        parser.add_argument(name, type=Path, nargs="?")
     args = parser.parse_args()
+    live_inputs = (args.database, args.observation, args.scrape, args.policy)
+    if (args.combine_receipts and any(live_inputs)) or (not args.combine_receipts and not all(live_inputs)):
+        parser.error("supply all four live inputs or two convergence receipt artifacts")
     try:
-        worker, cutoff, convergence_from = parse_request(json.loads(args.observation.read_text()))
-        result = verify_recovery(Provision(json.loads(args.database.read_text())), worker, cutoff,
-                                 json.loads(args.scrape.read_text()), json.loads(args.policy.read_text()),
-                                 convergence_from=convergence_from)
+        if args.combine_receipts:
+            result = combine_convergence_receipts(*(json.loads(receipt.read_text()) for receipt in args.combine_receipts))
+        else:
+            worker, cutoff, convergence_from, segment = parse_request(json.loads(args.observation.read_text()))
+            result = verify_recovery(Provision(json.loads(args.database.read_text())), worker, cutoff,
+                                     json.loads(args.scrape.read_text()), json.loads(args.policy.read_text()),
+                                     convergence_from=convergence_from, convergence_segment=segment)
     except ProvisionError as err:
         parser.exit(1, f"observation worker recovery check stopped: {err}\n")
     except (KeyError, TypeError, ValueError, OSError, AttributeError):
