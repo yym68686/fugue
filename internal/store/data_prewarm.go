@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fugue/internal/model"
+	"fugue/internal/store/internal/workspacetransfer"
 	"time"
 )
 
@@ -23,7 +24,7 @@ func (s *Store) ListDataPrewarmsForReconcile(limit int) ([]model.DataTransfer, e
 	}
 	defer rows.Close()
 	for rows.Next() {
-		t, err := scanDataTransfer(rows)
+		t, err := workspacetransfer.ScanTransfer(rows)
 		if err != nil {
 			return out, err
 		}
