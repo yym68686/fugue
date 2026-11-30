@@ -5,6 +5,9 @@ of the Fugue API. The service checks the exact Deployment update against the
 signed claim and owner approval using a dedicated read-only PostgreSQL login.
 The Pod has no Kubernetes credentials. The chart grants no provider role
 and does not register a webhook or alter the protected workload.
+The listener does not start without the exact recorded owner approval.
+Readiness and an exact provider dry-run verify that the approval is still
+current. Neither creates or replaces a claim.
 
 Install the chart with `active=false` to reserve an internal Service address.
 Use a dedicated namespace with Restricted Pod Security admission. Read back

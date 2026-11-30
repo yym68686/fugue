@@ -189,6 +189,19 @@ func (j *Journal) ReadIntent(ctx context.Context, intentDigest string) (Intent, 
 	return readIntent(ctx, j.db, intentDigest)
 }
 
+// VerifyRecordedApproval checks the stored signature and its current validity
+// without reserving a claim or granting provider write access.
+func (j *Journal) VerifyRecordedApproval(ctx context.Context, intent Intent, approvalDigest string) error {
+	intentDigest, err := intent.Digest()
+	if err != nil {
+		return err
+	}
+	if !digestPattern.MatchString(approvalDigest) {
+		return errors.New("invalid production approval digest")
+	}
+	return verifyRecordedApproval(ctx, j.db, j, intent, intentDigest, approvalDigest)
+}
+
 type queryRow interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }

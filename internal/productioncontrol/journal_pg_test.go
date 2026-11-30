@@ -123,6 +123,21 @@ func TestPostgresJournalReplayAndAtomicAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	runReplay("approval", func() (Recorded, error) { return second.RecordApproval(ctx, approval) })
+	recorded, err := second.RecordApproval(ctx, approval)
+	if err != nil || recorded.Created || recorded.Digest == "" {
+		t.Fatalf("read back recorded approval digest: %+v, %v", recorded, err)
+	}
+	if err := second.VerifyRecordedApproval(ctx, intent, recorded.Digest); err != nil {
+		t.Fatalf("current exact approval was not verified: %v", err)
+	}
+	if err := second.VerifyRecordedApproval(ctx, intent, intentDigest); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("unrecorded approval was not rejected: %v", err)
+	}
+	second.now = func() time.Time { return now.Add(time.Hour) }
+	if err := second.VerifyRecordedApproval(ctx, intent, recorded.Digest); err == nil {
+		t.Fatal("expired stored approval passed read-only verification")
+	}
+	second.now = j.now
 	for _, check := range []struct {
 		query, name string
 		want        int

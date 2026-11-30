@@ -210,7 +210,7 @@ func TestRegistryRehomeApprovalReadyDraft(t *testing.T) {
 					if _, _, _, err := dispatcher.preflight(ctx, s); err == nil || !strings.Contains(err.Error(), "shadow-only") {
 						t.Fatalf("RBAC shadow draft passed the dispatch boundary: %v", err)
 					}
-					if _, err := registryRehomeAdmissionServer(registryRehomeKubeFence{}, review, nil); err == nil || !strings.Contains(err.Error(), "shadow-only") {
+					if _, err := registryRehomeAdmissionServer(registryRehomeKubeFence{}, review, nil, nil); err == nil || !strings.Contains(err.Error(), "shadow-only") {
 						t.Fatalf("RBAC shadow draft passed the webhook boundary: %v", err)
 					}
 					bundle, report, err := BuildRegistryRehomeRecoveryBundle(raw, pin, s)

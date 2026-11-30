@@ -284,7 +284,7 @@ func TestRegistryRehomeKubernetesFenceAtProvider(t *testing.T) {
 	}
 	var pending atomic.Bool
 	var liveChecks atomic.Int32
-	validator, err := registryRehomeAdmissionServer(gate, review, func(_ context.Context, policy, provider string) error {
+	validator, err := registryRehomeAdmissionServer(gate, review, func(context.Context) error { return nil }, func(_ context.Context, policy, provider string) error {
 		liveChecks.Add(1)
 		if !pending.Load() || policy != policyDigest || provider != providerDigest {
 			return errors.New("fixture has no exact pending signed claim")
@@ -713,6 +713,15 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 	}); err != nil {
 		t.Fatal(err)
 	}
+	unapproved, err := NewRegistryRehomeKubernetesAdmissionHandler(enrollment, scope.ClusterID, s, recorded.Digest, testDigest, readerLedger, observer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler.Store(&unapproved)
+	if err := patch(true); !apierrors.IsForbidden(err) || !strings.Contains(err.Error(), "no matching current journal approval") {
+		t.Fatalf("provider reported a successful dry-run for an unapproved intent: %v", err)
+	}
+	handler.Store(&h)
 	if err := patch(false); err == nil || !strings.Contains(err.Error(), "no matching live journal claim") {
 		t.Fatalf("provider accepted a write before durable claim: %v", err)
 	}

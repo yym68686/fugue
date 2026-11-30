@@ -247,6 +247,9 @@ func runRegistryRehomeAdmission(ctx context.Context, args []string, out io.Write
 	if err != nil {
 		return err
 	}
+	if err := ledger.VerifyRecordedApproval(startup, intent, args[2]); err != nil {
+		return errors.New("registry rehome admission requires a current approval in the journal")
+	}
 	mux := http.NewServeMux()
 	mux.Handle("/registry-rehome-admission", handler)
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -254,10 +257,10 @@ func runRegistryRehomeAdmission(ctx context.Context, args []string, out io.Write
 			http.NotFound(w, r)
 			return
 		}
-		pingCtx, stop := context.WithTimeout(r.Context(), 2*time.Second)
+		checkCtx, stop := context.WithTimeout(r.Context(), 2*time.Second)
 		defer stop()
-		if db.PingContext(pingCtx) != nil {
-			http.Error(w, "journal unavailable", http.StatusServiceUnavailable)
+		if ledger.VerifyRecordedApproval(checkCtx, intent, args[2]) != nil {
+			http.Error(w, "current approval unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		w.WriteHeader(http.StatusOK)

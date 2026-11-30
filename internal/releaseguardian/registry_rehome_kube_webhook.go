@@ -22,22 +22,23 @@ import (
 type rehomePendingWrite func(ctx context.Context, policyDigest, writeDigest string) error
 
 type registryRehomeAdmissionHandler struct {
-	gate   registryRehomeKubeFence
-	review RegistryRehomeReview
-	verify rehomePendingWrite
+	gate         registryRehomeKubeFence
+	review       RegistryRehomeReview
+	verifyDryRun func(context.Context) error
+	verify       rehomePendingWrite
 }
 
-func registryRehomeAdmissionServer(gate registryRehomeKubeFence, review RegistryRehomeReview, verify rehomePendingWrite) (*registryRehomeAdmissionHandler, error) {
+func registryRehomeAdmissionServer(gate registryRehomeKubeFence, review RegistryRehomeReview, verifyDryRun func(context.Context) error, verify rehomePendingWrite) (*registryRehomeAdmissionHandler, error) {
 	if err := review.requireExecutableCompanions(); err != nil {
 		return nil, err
 	}
 	id := review.Draft.Workload
 	source := review.Source.Deployment
-	if gate.hook == nil || verify == nil || id.APIVersion != "apps/v1" || id.Kind != "Deployment" || id.Namespace != gate.cutover.Namespace ||
+	if gate.hook == nil || verifyDryRun == nil || verify == nil || id.APIVersion != "apps/v1" || id.Kind != "Deployment" || id.Namespace != gate.cutover.Namespace ||
 		id.Name != gate.cutover.Deployment || source.Identity != id || source.UID != gate.scope.UID || source.Generation != gate.scope.Generation {
 		return nil, errors.New("registry rehome webhook requires the exact reviewed Deployment and read-only claim verifier")
 	}
-	return &registryRehomeAdmissionHandler{gate, review, verify}, nil
+	return &registryRehomeAdmissionHandler{gate, review, verifyDryRun, verify}, nil
 }
 
 func (h *registryRehomeAdmissionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -117,9 +118,11 @@ func (h *registryRehomeAdmissionHandler) admit(ctx context.Context, r *admission
 	if !apiequality.Semantic.DeepEqual(expected, &proposed) {
 		return "object differs from the reviewed image-only change"
 	}
-	// A provider-side dry-run can witness the active rule without a claim.
-	// Only the Kubernetes API's AdmissionReview dry-run bit is accepted.
+	// A provider-side dry-run witnesses the approved rule before a claim exists.
 	if r.DryRun != nil && *r.DryRun {
+		if err := h.verifyDryRun(ctx); err != nil {
+			return "no matching current journal approval"
+		}
 		return ""
 	}
 	if err := h.verify(ctx, policy, write); err != nil {
