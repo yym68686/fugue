@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -81,6 +82,24 @@ func run(ctx context.Context) error {
 		return err
 	}
 	defer db.Close()
+	var source *sql.DB
+	sourceDSN := strings.TrimSpace(os.Getenv("FUGUE_CONTROL_PLANE_BACKUP_SOURCE_DATABASE_URL"))
+	podUID := strings.TrimSpace(os.Getenv("FUGUE_BACKUP_EXECUTION_POD_UID"))
+	if mode == "enabled" {
+		if podUID == "" {
+			return errors.New("backup execution Pod UID is required in enabled mode")
+		}
+		probe, done := context.WithTimeout(ctx, 8*time.Second)
+		err := db.VerifyCleanupCapabilities(probe)
+		if err == nil {
+			source, err = store.OpenBackupExecutionSource(probe, sourceDSN)
+		}
+		done()
+		if err != nil {
+			return err
+		}
+		defer source.Close()
+	}
 	kube, err := backupworker.NewKubernetes()
 	if err != nil {
 		return fmt.Errorf("initialize backup worker cluster client: %w", err)
@@ -95,7 +114,12 @@ func run(ctx context.Context) error {
 	defer stop()
 	queue := make(chan string, queueCapacity)
 	var scheduled sync.Map
-	executor, scheduler := newBackupExecution(db, kube, coordination, logger, func(ctx context.Context, id string) {
+	describe := func(manifest *model.BackupManifest) {
+		invariants, err := store.BackupSourceInvariants(ctx, source)
+		backupworker.DescribeControlPlaneManifest(manifest, "postgres", os.Getenv("FUGUE_CONTROL_PLANE_CNPG_BACKUP_NAME"),
+			strings.EqualFold(os.Getenv("FUGUE_CONTROL_PLANE_CNPG_BACKUP_ENABLED"), "true"), invariants, err)
+	}
+	executor, scheduler := newBackupExecution(db, kube, coordination, logger, sourceDSN, describe, func(ctx context.Context, id string) {
 		if ctx.Err() != nil {
 			return
 		}
@@ -132,12 +156,38 @@ func run(ctx context.Context) error {
 		})
 	}
 	if mode == "enabled" {
+		cleanup := backupworker.Cleanup{
+			Store: db, Log: logger, WithLock: db.WithCleanup,
+			NewLonghornClient: func() (backupworker.LonghornCleanupClient, error) { return kube, nil },
+		}
 		tasks.Go(func() {
 			ticker := time.NewTicker(time.Minute)
 			defer ticker.Stop()
 			for ctx.Err() == nil {
-				scheduler.Scan(ctx)
-				lastScan.Store(time.Now().Unix())
+				cleanup.SweepDeletedArtifacts(ctx)
+				cleanup.SweepFailedRunObjects(ctx)
+				cleanup.SweepLonghornErrors(ctx)
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+		})
+		tasks.Go(func() {
+			ticker := time.NewTicker(time.Minute)
+			defer ticker.Stop()
+			for ctx.Err() == nil {
+				if scheduler.Scan(ctx) {
+					probe, cancel := context.WithTimeout(ctx, 2*time.Second)
+					scanned, err := db.RecordScan(probe, podUID)
+					cancel()
+					if err == nil {
+						lastScan.Store(scanned.Unix())
+					} else if ctx.Err() == nil && !errors.Is(err, store.ErrConflict) {
+						logger.Print("backup scheduler could not persist its scan")
+					}
+				}
 				select {
 				case <-ctx.Done():
 					return
@@ -168,7 +218,7 @@ func run(ctx context.Context) error {
 }
 
 func newBackupExecution(db *store.BackupExecutionWorker, kube *backupworker.Kubernetes, coordination backupworker.CoordinationConfig,
-	logger *log.Logger, dispatch func(context.Context, string)) (backupworker.Executor, backupworker.Scheduler) {
+	logger *log.Logger, sourceDSN string, describe func(*model.BackupManifest), dispatch func(context.Context, string)) (backupworker.Executor, backupworker.Scheduler) {
 	hostname, _ := os.Hostname()
 	timeout, err := time.ParseDuration(strings.TrimSpace(os.Getenv("FUGUE_BACKUP_RUN_TIMEOUT")))
 	if err != nil || timeout <= 0 {
@@ -183,7 +233,7 @@ func newBackupExecution(db *store.BackupExecutionWorker, kube *backupworker.Kube
 	}
 	database := backupworker.DatabaseEngines{
 		Store: db, Log: logger, AppPostgresPassword: db.BackupAppPostgresPassword, AppSnapshot: longhorn.RunApp,
-		ControlPlaneSource: func() string { return strings.TrimSpace(os.Getenv("FUGUE_CONTROL_PLANE_BACKUP_SOURCE_DATABASE_URL")) },
+		ControlPlaneSource: func() string { return sourceDSN }, DescribeControlPlane: describe,
 	}
 	files := backupworker.FileEngines{Store: db, Log: logger, Registry: backupworker.RegistryConfig{
 		PushBase: os.Getenv("FUGUE_REGISTRY_PUSH_BASE"), PullBase: os.Getenv("FUGUE_REGISTRY_PULL_BASE"),

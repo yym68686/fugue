@@ -468,23 +468,28 @@ func (w *BackupExecutionWorker) listPolicies(lane string, limit int) ([]model.Ba
 func (w *BackupExecutionWorker) BackupBackendForClaim(ctx context.Context, run model.BackupRun, tenantID string, platformAdmin bool) (model.BackupBackend, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	row := w.db.QueryRowContext(ctx, `SELECT backend, secret_id, credential_revision, sealed_credential, needs_envelope
+FROM fugue_backup_execution.claim_backend_v1($1,$2)`, run.ID, run.LeaseOwner)
+	return w.decodeBackendCredential(row, run.BackendID, tenantID, platformAdmin)
+}
+
+func (w *BackupExecutionWorker) decodeBackendCredential(row *sql.Row, backendID, tenantID string, platformAdmin bool) (model.BackupBackend, error) {
 	var raw []byte
 	var secretID, revision, sealed sql.NullString
 	var needsEnvelope bool
-	err := w.db.QueryRowContext(ctx, `SELECT backend, secret_id, credential_revision, sealed_credential, needs_envelope
-FROM fugue_backup_execution.claim_backend_v1($1,$2)`, run.ID, run.LeaseOwner).Scan(&raw, &secretID, &revision, &sealed, &needsEnvelope)
+	err := row.Scan(&raw, &secretID, &revision, &sealed, &needsEnvelope)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.BackupBackend{}, ErrNotFound
 	}
 	if err != nil {
-		return model.BackupBackend{}, fmt.Errorf("read backup backend for active claim: %w", err)
+		return model.BackupBackend{}, fmt.Errorf("read backup backend capability: %w", err)
 	}
 	var backend model.BackupBackend
 	if err := json.Unmarshal(raw, &backend); err != nil {
 		return model.BackupBackend{}, errors.New("invalid backup backend projection")
 	}
 	backend = model.NormalizeBackupBackend(backend)
-	if backend.ID != run.BackendID || !platformAdmin && backend.TenantID != "" && backend.TenantID != tenantID {
+	if backend.ID != backendID || !platformAdmin && backend.TenantID != "" && backend.TenantID != tenantID {
 		return model.BackupBackend{}, ErrNotFound
 	}
 	if needsEnvelope {

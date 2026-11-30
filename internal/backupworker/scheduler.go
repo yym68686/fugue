@@ -51,7 +51,8 @@ type Scheduler struct {
 	Execute       func(context.Context, string)
 }
 
-func (s Scheduler) Scan(ctx context.Context) {
+// Scan reports whether the owner successfully read all of its durable queues.
+func (s Scheduler) Scan(ctx context.Context) bool {
 	ownerCheck, cancel := context.WithTimeout(ctx, 2*time.Second)
 	owns, err := s.OwnsExecution(ownerCheck)
 	cancel()
@@ -59,23 +60,22 @@ func (s Scheduler) Scan(ctx context.Context) {
 		if err != nil && s.Log != nil && ctx.Err() == nil {
 			s.Log.Printf("backup scheduler could not check execution ownership: %v", err)
 		}
-		return
+		return false
 	}
-	s.RecoverStaleRuns(ctx)
+	staleErr := s.RecoverStaleRuns(ctx)
+	var unpublishedErr error
 	if backlog, ok := s.Store.(unpublishedRetryStore); ok {
-		s.enqueueUnpublishedRetries(ctx, backlog)
+		unpublishedErr = s.enqueueUnpublishedRetries(ctx, backlog)
 	} else {
 		s.EnqueueRecoverableLonghornLockRetries()
 	}
-	s.enqueueDueBackupRetries(ctx)
-	s.EnqueuePendingCoordinatedRuns(ctx)
-	s.EnqueuePendingOrdinaryRuns(ctx)
+	queueErr := errors.Join(s.enqueueDueBackupRetries(ctx), s.EnqueuePendingCoordinatedRuns(ctx), s.EnqueuePendingOrdinaryRuns(ctx))
 	policies, err := s.Store.ListDueBackupPolicies(time.Now().UTC(), 25)
 	if err != nil {
 		if s.Log != nil {
 			s.Log.Printf("backup scheduler list due policies failed: %v", err)
 		}
-		return
+		return false
 	}
 	for _, policy := range policies {
 		candidate := model.BackupRun{
@@ -110,24 +110,26 @@ func (s Scheduler) Scan(ctx context.Context) {
 		}
 		go s.Execute(ctx, run.ID)
 	}
+	return ctx.Err() == nil && staleErr == nil && unpublishedErr == nil && queueErr == nil
 }
 
 // A process can exit after recording failure and before enqueuing its retry.
 // The worker examines the last failed automatic run recorded by each policy.
-func (s Scheduler) enqueueUnpublishedRetries(ctx context.Context, backlog unpublishedRetryStore) {
+func (s Scheduler) enqueueUnpublishedRetries(ctx context.Context, backlog unpublishedRetryStore) error {
 	runs, err := backlog.ListUnpublishedBackupRetries(ctx, 500)
 	if err != nil {
 		if s.Log != nil && ctx.Err() == nil {
 			s.Log.Printf("backup scheduler list unpublished retries failed: %v", err)
 		}
-		return
+		return err
 	}
 	for _, run := range runs {
 		if ctx.Err() != nil {
-			return
+			return ctx.Err()
 		}
 		s.ScheduleRetry(run)
 	}
+	return nil
 }
 
 // EnqueueRecoverableLonghornLockRetries bridges deployments which happened
@@ -162,14 +164,14 @@ func (s Scheduler) EnqueueRecoverableLonghornLockRetries() {
 	}
 }
 
-func (s Scheduler) RecoverStaleRuns(ctx context.Context) {
+func (s Scheduler) RecoverStaleRuns(ctx context.Context) error {
 	now := time.Now().UTC()
 	runs, err := s.Store.ListExpiredBackupExecutions(ctx, now, LeaseTTL, 500)
 	if err != nil {
 		if s.Log != nil {
 			s.Log.Printf("backup scheduler list stale runs for recovery failed: %v", err)
 		}
-		return
+		return err
 	}
 	for _, run := range runs {
 		updated, err := s.Store.RecoverStaleBackupRun(run, now, LeaseTTL)
@@ -187,48 +189,52 @@ func (s Scheduler) RecoverStaleRuns(ctx context.Context) {
 		}
 		s.ScheduleRetry(updated)
 	}
+	return nil
 }
 
-func (s Scheduler) enqueueDueBackupRetries(ctx context.Context) {
+func (s Scheduler) enqueueDueBackupRetries(ctx context.Context) error {
 	now := time.Now().UTC()
 	runs, err := s.Store.ListDueBackupRetryRuns(now, 100)
 	if err != nil {
 		if s.Log != nil {
 			s.Log.Printf("backup scheduler list pending retries failed: %v", err)
 		}
-		return
+		return err
 	}
 	for _, run := range runs {
 		go s.Execute(ctx, run.ID)
 	}
+	return nil
 }
 
-func (s Scheduler) EnqueuePendingOrdinaryRuns(ctx context.Context) {
+func (s Scheduler) EnqueuePendingOrdinaryRuns(ctx context.Context) error {
 	ids, err := s.Store.ListUnclaimedBackupExecutionIDs(ctx, time.Now().UTC(), backupPendingScanLimit)
 	if err != nil {
 		if s.Log != nil && ctx.Err() == nil {
 			s.Log.Print("backup scheduler could not discover pending ordinary backups")
 		}
-		return
+		return err
 	}
 	for _, id := range ids {
 		go s.Execute(ctx, id)
 	}
+	return nil
 }
 
-func (s Scheduler) EnqueuePendingCoordinatedRuns(ctx context.Context) {
+func (s Scheduler) EnqueuePendingCoordinatedRuns(ctx context.Context) error {
 	runs, err := s.Store.ListPendingCoordinatedBackupRuns(time.Now().UTC(), 500)
 	if err != nil {
 		if s.Log != nil {
 			s.Log.Printf("backup scheduler list pending coordinated runs failed: %v", err)
 		}
-		return
+		return err
 	}
 	for _, run := range runs {
 		// Resume the durable run, not a replacement. Execution still acquires
 		// the coordination Lease and atomically claims the run before effects.
 		go s.Execute(ctx, run.ID)
 	}
+	return nil
 }
 
 func (s Scheduler) ScheduleRetry(run model.BackupRun) {

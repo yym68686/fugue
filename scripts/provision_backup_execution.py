@@ -16,6 +16,7 @@ SQL_SCHEMA = "fugue_backup_execution"
 ROLE = "fugue_backup_execution_worker"
 SECRET = "fugue-backup-execution-worker-database"
 INSTALLER = Path(__file__).resolve().parents[1] / "internal/schemamigrate/backup_execution_worker.sql"
+CLEANUP_INSTALLER = INSTALLER.with_name("backup_execution_cleanup_worker.sql")
 
 
 def validate_config(value):
@@ -30,6 +31,65 @@ class ExecutionProvision(Provision):
     validate_config = staticmethod(validate_config)
     binding_annotation = "fugue.pro/backup-execution-database-binding"
     success_message = "backup execution database capability installed with the API as owner"
+
+    def enabled_state(self):
+        primary = self.find_primary()
+        uid, _ = self.credential(self.get("secret", self.config["secret"]))
+        baseline = f"{SCHEMA}:{uid}:{hashlib.sha256(INSTALLER.read_bytes()).hexdigest()}"
+        cleanup = f"{SCHEMA}:cleanup:{hashlib.sha256(CLEANUP_INSTALLER.read_bytes()).hexdigest()}"
+        lines = self.sql(primary[0], f"""
+BEGIN READ ONLY;
+SET LOCAL statement_timeout='3s';
+{self.identity_sql()}
+SELECT {SQL_SCHEMA}.owner_v1() FROM pg_roles r
+WHERE r.rolname='{ROLE}' AND r.rolcanlogin AND r.rolconnlimit=24
+  AND NOT (r.rolinherit OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolbypassrls OR r.rolreplication)
+  AND NOT EXISTS (SELECT FROM pg_auth_members m WHERE r.oid IN (m.roleid,m.member))
+  AND shobj_description(r.oid,'pg_authid')='{baseline}'
+  AND obj_description(to_regnamespace('{SQL_SCHEMA}'),'pg_namespace')='{baseline}'
+  AND obj_description(to_regprocedure('{SQL_SCHEMA}.cleanup_artifacts_v1(timestamptz,text,integer)'),'pg_proc')='{cleanup}';
+COMMIT;
+""").splitlines()
+        if (len(lines) != 2 or lines[0] != "1" or lines[1] not in ("api", "worker")
+                or self.find_primary() != primary or self.credential(self.get("secret", self.config["secret"]))[0] != uid):
+            raise ProvisionError("backup execution capabilities do not match the installed worker login")
+        return lines[1]
+
+    def install_cleanup(self):
+        primary = self.find_primary()
+        raw = CLEANUP_INSTALLER.read_bytes()
+        installer = raw.decode("utf-8")
+        if installer.count("\nBEGIN;\n") != 1 or not installer.endswith("\nCOMMIT;\n"):
+            raise ProvisionError("invalid backup cleanup SQL installer")
+        body = installer.removesuffix("COMMIT;\n").split("\nBEGIN;\n", 1)[1]
+        marker = f"{SCHEMA}:cleanup:{hashlib.sha256(raw).hexdigest()}"
+        out = self.sql(primary[0], f"""
+BEGIN;
+SET LOCAL search_path=pg_catalog;
+SET LOCAL statement_timeout='10s';
+SET LOCAL lock_timeout='250ms';
+{self.identity_sql()}
+SELECT pg_advisory_xact_lock(hashtextextended('{SCHEMA}',0));
+DO $guard$
+BEGIN
+    IF {SQL_SCHEMA}.owner_v1()<>'api' OR NOT EXISTS (SELECT FROM pg_namespace n JOIN pg_roles r ON r.oid=n.nspowner
+        WHERE n.nspname='{SQL_SCHEMA}' AND r.rolsuper AND obj_description(n.oid,'pg_namespace') LIKE '{SCHEMA}:%')
+        OR NOT pg_try_advisory_xact_lock(hashtextextended('backup-execution/owner/v1',0)) THEN
+        RAISE EXCEPTION 'backup cleanup capability requires the settled API owner and bound executor schema';
+    END IF;
+    IF to_regprocedure('{SQL_SCHEMA}.cleanup_artifacts_v1(timestamptz,text,integer)') IS NOT NULL
+        AND obj_description(to_regprocedure('{SQL_SCHEMA}.cleanup_artifacts_v1(timestamptz,text,integer)'), 'pg_proc') IS DISTINCT FROM '{marker}' THEN
+        RAISE EXCEPTION 'refusing to adopt a different backup cleanup capability';
+    END IF;
+END
+$guard$;
+{body}
+COMMENT ON FUNCTION {SQL_SCHEMA}.cleanup_artifacts_v1(timestamptz,text,integer) IS '{marker}';
+SELECT {SQL_SCHEMA}.owner_v1();
+COMMIT;
+""")
+        if out.splitlines()[-1:] != ["api"] or self.find_primary() != primary:
+            raise ProvisionError("backup cleanup capability or API ownership could not be confirmed")
 
     def role_sql(self, uid, verifier):
         if not re.fullmatch(UID, uid) or not re.fullmatch(r"SCRAM-SHA-256\$4096:[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+", verifier):
@@ -88,9 +148,19 @@ COMMIT;
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("declaration", type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--with-cleanup", action="store_true")
+    mode.add_argument("--verify-enabled", action="store_true")
     args = parser.parse_args()
     try:
-        ExecutionProvision(json.loads(args.declaration.read_text())).run()
+        provision = ExecutionProvision(json.loads(args.declaration.read_text()))
+        if args.verify_enabled:
+            print(provision.enabled_state())
+        else:
+            provision.run()
+            if args.with_cleanup:
+                provision.install_cleanup()
+                provision.enabled_state()
     except ProvisionError as err:
         parser.exit(1, f"backup execution database provisioning refused: {err}\n")
     except (KeyError, TypeError, ValueError, OSError):

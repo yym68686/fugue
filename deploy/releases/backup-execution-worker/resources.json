@@ -27,10 +27,15 @@
                 "image": "placeholder",
                 "ports": [{"name": "metrics", "containerPort": 9090}],
                 "env": [
-                  {"name": "FUGUE_BACKUP_EXECUTION_MODE", "value": "standby"},
+                  {"name": "FUGUE_BACKUP_EXECUTION_MODE", "value": "enabled"},
+                  {"name": "FUGUE_BACKUP_EXECUTION_POD_UID", "valueFrom": {"fieldRef": {"fieldPath": "metadata.uid"}}},
                   {"name": "FUGUE_BACKUP_EXECUTION_DATABASE_URL", "valueFrom": {"secretKeyRef": {"name": "fugue-backup-execution-worker-database", "key": "database-url"}}},
                   {"name": "FUGUE_BACKUP_CREDENTIAL_ENCRYPTION_KEY", "valueFrom": {"secretKeyRef": {"name": "fugue-backup-credential-envelope", "key": "backup-key"}}},
+                  {"name": "FUGUE_CONTROL_PLANE_BACKUP_SOURCE_DATABASE_URL", "valueFrom": {"secretKeyRef": {"name": "fugue-backup-execution-source-database", "key": "database-url"}}},
                   {"name": "FUGUE_CONTROL_PLANE_NAMESPACE", "value": "fugue-system"},
+                  {"name": "FUGUE_CONTROL_PLANE_POSTGRES_CLUSTER_NAME", "value": "fugue-fugue-control-plane-postgres"},
+                  {"name": "FUGUE_CONTROL_PLANE_CNPG_BACKUP_ENABLED", "value": "false"},
+                  {"name": "FUGUE_CONTROL_PLANE_CNPG_BACKUP_NAME", "value": "fugue-fugue-control-plane-postgres-backup"},
                   {"name": "FUGUE_CONTROL_PLANE_BACKUP_COORDINATION_LEASE_NAME", "value": "fugue-fugue-control-plane-db-backup"},
                   {"name": "FUGUE_CONTROL_PLANE_BACKUP_COORDINATION_LEASE_NAMESPACE", "value": "fugue-system"},
                   {"name": "FUGUE_CONTROL_PLANE_BACKUP_COORDINATION_LEASE_DURATION_SECONDS", "value": "120"},
@@ -59,10 +64,36 @@
     },
     {
       "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "ClusterRole",
+      "metadata": {"name": "fugue-backup-execution-volume-discovery"},
+      "rules": [
+        {"apiGroups": [""], "resources": ["persistentvolumeclaims"], "verbs": ["list"]},
+        {"apiGroups": [""], "resources": ["persistentvolumes"], "verbs": ["get"]}
+      ]
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "ClusterRoleBinding",
+      "metadata": {"name": "fugue-backup-execution-volume-discovery"},
+      "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "fugue-backup-execution-volume-discovery"},
+      "subjects": [{"kind": "ServiceAccount", "name": "fugue-backup-execution-worker", "namespace": "fugue-system"}]
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
       "kind": "Role",
       "metadata": {"name": "fugue-backup-execution-standby", "namespace": "fugue-system"},
       "rules": [
-        {"apiGroups": ["coordination.k8s.io"], "resources": ["leases"], "resourceNames": ["fugue-fugue-control-plane-db-backup"], "verbs": ["get"]}
+        {"apiGroups": ["coordination.k8s.io"], "resources": ["leases"], "resourceNames": ["fugue-fugue-control-plane-db-backup"], "verbs": ["get", "update"]}
+      ]
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "Role",
+      "metadata": {"name": "fugue-backup-execution", "namespace": "longhorn-system"},
+      "rules": [
+        {"apiGroups": ["longhorn.io"], "resources": ["backuptargets", "volumes"], "verbs": ["get"]},
+        {"apiGroups": ["longhorn.io"], "resources": ["backups"], "verbs": ["create", "delete", "get", "list"]},
+        {"apiGroups": ["longhorn.io"], "resources": ["snapshots"], "verbs": ["create", "get", "list"]}
       ]
     },
     {
@@ -70,6 +101,13 @@
       "kind": "RoleBinding",
       "metadata": {"name": "fugue-backup-execution-standby", "namespace": "fugue-system"},
       "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "fugue-backup-execution-standby"},
+      "subjects": [{"kind": "ServiceAccount", "name": "fugue-backup-execution-worker", "namespace": "fugue-system"}]
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "RoleBinding",
+      "metadata": {"name": "fugue-backup-execution", "namespace": "longhorn-system"},
+      "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "fugue-backup-execution"},
       "subjects": [{"kind": "ServiceAccount", "name": "fugue-backup-execution-worker", "namespace": "fugue-system"}]
     },
     {

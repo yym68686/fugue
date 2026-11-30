@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/base64"
 	"errors"
@@ -51,6 +52,13 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 	if _, err := s.db.ExecContext(ctx, string(script)); err != nil {
 		t.Fatal(err)
 	}
+	cleanupScript, err := os.ReadFile("../schemamigrate/backup_execution_cleanup_worker.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, string(cleanupScript)); err != nil {
+		t.Fatal(err)
+	}
 	dsn.User = url.UserPassword(roleName, "disposable-testing-only")
 	worker, err := openPostgresDatabase(dsn.String())
 	if err != nil {
@@ -64,6 +72,19 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 	defer restricted.Close()
 	if owns, err := restricted.OwnsExecution(ctx); owns || err != nil {
 		t.Fatalf("worker did not start in standby: %v %v", owns, err)
+	}
+	if err := restricted.VerifyCleanupCapabilities(ctx); err != nil {
+		t.Fatal(err)
+	}
+	podUID := "00000000-1111-2222-3333-444444444444"
+	if _, err := restricted.RecordScan(ctx, podUID); !errors.Is(err, ErrConflict) {
+		t.Fatalf("standby wrote a worker scan: %v", err)
+	}
+	if held, err := restricted.WithCleanup(ctx, BackupArtifactGCLock, func(context.Context) error {
+		t.Error("worker reached a cleanup effect while the API owns execution")
+		return nil
+	}); held || err != nil {
+		t.Fatalf("standby acquired the cleanup lane: %v %v", held, err)
 	}
 	for _, query := range []string{
 		"SELECT ciphertext FROM public.fugue_backup_backend_secrets LIMIT 1",
@@ -144,6 +165,18 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 	if owns, err := restricted.OwnsExecution(ctx); !owns || err != nil {
 		t.Fatalf("worker did not observe its durable owner: %v %v", owns, err)
 	}
+	if _, err := restricted.RecordScan(ctx, "invalid"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("worker recorded a scan with an invalid Pod identity: %v", err)
+	}
+	scanned, err := restricted.RecordScan(ctx, podUID)
+	if err != nil || scanned.IsZero() {
+		t.Fatalf("worker scan did not commit: %v", err)
+	}
+	var storedPod string
+	var storedAt time.Time
+	if err := s.db.QueryRowContext(ctx, `SELECT value,updated_at FROM fugue_meta WHERE key='backup-execution/scan/v1'`).Scan(&storedPod, &storedAt); err != nil || storedPod != podUID || !storedAt.Equal(scanned) {
+		t.Fatalf("durable worker scan did not match the Pod or its database timestamp: %v", err)
+	}
 	claimedRun, err := restricted.GetBackupRun(run.ID, "", true)
 	if err != nil {
 		t.Fatal(err)
@@ -223,6 +256,56 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 	if _, err := finish("replacement"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("a finished attempt completed twice: %v", err)
 	}
+	t.Run("cleanup only uses eligible journal entries", func(t *testing.T) {
+		now := time.Now().UTC()
+		if _, err := restricted.BackendForArtifactCleanup(ctx, artifact); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("active artifact exposed cleanup credentials: %v", err)
+		}
+		if _, err := s.db.ExecContext(ctx, `UPDATE fugue_backup_backend_secrets SET worker_source_sha256=encode(sha256(convert_to(ciphertext,'UTF8')),'hex') WHERE backend_id=$1`, backend.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.db.ExecContext(ctx, `UPDATE fugue_backup_artifacts SET status='expired',deleted_at=NOW()-INTERVAL '2 hours',protected=true WHERE id=$1`, artifact.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := restricted.MarkBackupArtifactPhysicalDeleted(artifact.ID, now); !errors.Is(err, ErrConflict) {
+			t.Fatalf("worker marked a protected artifact deleted: %v", err)
+		}
+		if _, err := s.db.ExecContext(ctx, `UPDATE fugue_backup_artifacts SET protected=false WHERE id=$1`, artifact.ID); err != nil {
+			t.Fatal(err)
+		}
+		if held, err := restricted.WithCleanup(ctx, BackupArtifactGCLock, func(ctx context.Context) error {
+			duplicate, duplicateErr := restricted.WithCleanup(ctx, BackupArtifactGCLock, func(context.Context) error {
+				t.Error("two workers reached the same cleanup lane")
+				return nil
+			})
+			if duplicate || duplicateErr != nil {
+				t.Errorf("a worker bypassed the active cleanup lock: %v %v", duplicate, duplicateErr)
+			}
+			items, err := restricted.ListBackupArtifactCleanupCandidates(BackupArtifactCleanupFilter{Before: now.Add(-time.Hour), Limit: 10})
+			if err != nil || len(items) != 1 || items[0].ID != artifact.ID {
+				t.Fatalf("unexpected artifact cleanup candidates: %d %v", len(items), err)
+			}
+			resolved, err := restricted.BackendForArtifactCleanup(ctx, items[0])
+			if err != nil || resolved.ID != backend.ID || resolved.Credentials.SecretAccessKey != "test-secret" {
+				t.Fatalf("eligible artifact did not get its scoped backend: %v", err)
+			}
+			if err := restricted.RecordBackupArtifactPhysicalCleanupFailure(artifact.ID, now, "provider unavailable"); err != nil {
+				return err
+			}
+			return restricted.MarkBackupArtifactPhysicalDeleted(artifact.ID, now)
+		}); !held || err != nil {
+			t.Fatalf("worker could not clean up under the lane lock: %v %v", held, err)
+		}
+		if _, err := restricted.BackendForArtifactCleanup(ctx, artifact); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("completed artifact still exposed its cleanup credentials: %v", err)
+		}
+		if err := restricted.MarkBackupRunObjectsCleaned(run.ID, now); !errors.Is(err, ErrConflict) {
+			t.Fatalf("worker marked cleanup for a successful run with an artifact: %v", err)
+		}
+		if _, err := s.db.ExecContext(ctx, `UPDATE fugue_backup_artifacts SET status='active',deleted_at=NULL,physical_deleted_at=NULL,physical_delete_attempted_at=NULL WHERE id=$1`, artifact.ID); err != nil {
+			t.Fatal(err)
+		}
+	})
 	policy, err = s.GetBackupPolicy(policy.ID, "", true)
 	if err != nil || policy.LastSuccessfulRunID != run.ID || policy.LastSuccessfulAt == nil {
 		t.Fatalf("finish did not update its policy checkpoint: %v", err)

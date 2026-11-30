@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -50,6 +51,25 @@ func (k *Kubernetes) GetJSON(ctx context.Context, path string, out any) error {
 func (k *Kubernetes) CreateJSON(ctx context.Context, path string, body, out any) error {
 	_, err := k.request(ctx, http.MethodPost, path, body, out)
 	return err
+}
+
+func (k *Kubernetes) DeleteJSON(ctx context.Context, path string, body any) error {
+	_, err := k.request(ctx, http.MethodDelete, path, body, nil)
+	return err
+}
+
+type kubernetesStatusError struct {
+	method string
+	status int
+}
+
+func (e *kubernetesStatusError) Error() string {
+	return fmt.Sprintf("Kubernetes %s failed: status=%d", e.method, e.status)
+}
+
+func (k *Kubernetes) IsNotFound(err error) bool {
+	var status *kubernetesStatusError
+	return errors.As(err, &status) && status.status == http.StatusNotFound
 }
 
 func (k *Kubernetes) CloseIdleConnections() {
@@ -116,7 +136,7 @@ func (k *Kubernetes) request(ctx context.Context, method, path string, body, out
 	}
 	defer response.Body.Close()
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		return response.StatusCode, fmt.Errorf("Kubernetes %s failed: status=%d", method, response.StatusCode)
+		return response.StatusCode, &kubernetesStatusError{method: method, status: response.StatusCode}
 	}
 	if out == nil {
 		_, err = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
