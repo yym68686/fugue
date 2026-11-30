@@ -33,9 +33,14 @@ SELECT jsonb_build_object(
     FROM fugue_apps WHERE COALESCE(lower(btrim(status_json->>'phase')), '') <> 'deleted' AND tenant_id = ANY($1::text[])
   ) a), '[]'::jsonb),
   'backing_services', COALESCE((SELECT jsonb_agg(to_jsonb(s) ORDER BY s.created_at) FROM (
-    SELECT id, tenant_id, project_id, owner_app_id, name, description, type, provisioner, status, spec_json AS spec,
-      current_runtime_started_at, current_runtime_ready_at, created_at, updated_at
-    FROM fugue_backing_services WHERE tenant_id = ANY($1::text[])
+    SELECT b.id, b.tenant_id, b.project_id, b.owner_app_id, b.name, b.description, b.type, b.provisioner, b.status,
+      CASE WHEN p.stopped_at IS NOT NULL AND b.spec_json ? 'postgres'
+        THEN jsonb_set(b.spec_json,'{postgres,suspended}','true'::jsonb)
+        ELSE b.spec_json END AS spec,
+      b.current_runtime_started_at, b.current_runtime_ready_at, b.created_at, b.updated_at
+    FROM fugue_backing_services b
+    LEFT JOIN fugue_billing_workload_pauses p ON p.workload_id=b.id AND p.tenant_id=b.tenant_id AND p.kind='postgres'
+    WHERE b.tenant_id = ANY($1::text[])
   ) s), '[]'::jsonb),
   'service_bindings', COALESCE((SELECT jsonb_agg(to_jsonb(b) ORDER BY b.created_at) FROM (
     SELECT id, tenant_id, app_id, service_id, alias, env_json AS env, created_at, updated_at

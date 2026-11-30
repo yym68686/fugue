@@ -4018,6 +4018,20 @@ WHERE app_id = $1
 	); err != nil {
 		return model.Operation{}, operationCreateOutcome{}, err
 	}
+	if operationWouldRunApp(app, op) || op.Type == model.OperationTypeAppCPUResize || op.Type == model.OperationTypeAppMemoryResize {
+		if held, err := billingWorkloadHeld(ctx, tx, app.TenantID, app.ID); err != nil {
+			return model.Operation{}, operationCreateOutcome{}, err
+		} else if held {
+			return model.Operation{}, operationCreateOutcome{}, ErrBillingWorkloadPaused
+		}
+	}
+	if op.ServiceID != "" && op.Type != model.OperationTypeDatabaseSuspend {
+		if held, err := billingWorkloadHeld(ctx, tx, app.TenantID, op.ServiceID); err != nil {
+			return model.Operation{}, operationCreateOutcome{}, err
+		} else if held {
+			return model.Operation{}, operationCreateOutcome{}, ErrBillingWorkloadPaused
+		}
+	}
 	// Still under the app row lock: reject a new mutation before persistence,
 	// without replacing the existing actionable database validation errors.
 	activeCPUResize, err := s.pgHasActiveAppRequestResizeTx(ctx, tx, app.ID)

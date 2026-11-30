@@ -1379,6 +1379,16 @@ var postgresSchemaStatements = []string{
 		updated_at TIMESTAMPTZ NOT NULL
 	)`,
 	`ALTER TABLE fugue_tenant_billing ADD COLUMN IF NOT EXISTS managed_image_storage_gibibytes BIGINT NOT NULL DEFAULT 0`,
+	`CREATE TABLE IF NOT EXISTS fugue_billing_workload_pauses (
+		workload_id TEXT PRIMARY KEY,
+		tenant_id TEXT NOT NULL REFERENCES fugue_tenants(id) ON DELETE CASCADE,
+		kind TEXT NOT NULL CHECK (kind IN ('app', 'postgres')),
+		name TEXT NOT NULL,
+		paused_at TIMESTAMPTZ NOT NULL,
+		stopped_at TIMESTAMPTZ,
+		nodes TEXT[] NOT NULL DEFAULT '{}'
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_fugue_billing_workload_pauses_tenant ON fugue_billing_workload_pauses (tenant_id, kind, workload_id)`,
 	`CREATE TABLE IF NOT EXISTS fugue_billing_events (
 		id TEXT PRIMARY KEY,
 		tenant_id TEXT NOT NULL REFERENCES fugue_tenants(id) ON DELETE CASCADE,

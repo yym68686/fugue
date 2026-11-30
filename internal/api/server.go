@@ -2378,7 +2378,7 @@ func (s *Server) writeStoreError(w http.ResponseWriter, err error) {
 		httpx.WriteError(w, http.StatusConflict, "idempotency key does not match the original request")
 	case errors.Is(err, store.ErrBillingCapExceeded):
 		httpx.WriteError(w, http.StatusConflict, err.Error())
-	case errors.Is(err, store.ErrBillingBalanceDepleted):
+	case errors.Is(err, store.ErrBillingBalanceDepleted), errors.Is(err, store.ErrBillingWorkloadPaused):
 		httpx.WriteError(w, http.StatusPaymentRequired, err.Error())
 	default:
 		httpx.WriteError(w, http.StatusInternalServerError, err.Error())

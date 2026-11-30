@@ -96,6 +96,11 @@ func (s *Service) applyManagedAppDesiredStateResult(ctx context.Context, app mod
 	if tenant.Status == model.TenantStatusAccessHeld {
 		return model.App{}, errors.New("tenant access is held")
 	}
+	if app.Spec.Replicas > 0 {
+		if err := s.authorizeBillingWorkloadStart(ctx, app.TenantID, app.ID); err != nil {
+			return model.App{}, err
+		}
+	}
 	objects := runtime.BuildManagedAppStateObjects(app, scheduling)
 	if err := client.applyObjects(ctx, objects); err != nil {
 		return model.App{}, fmt.Errorf("apply managed app state objects: %w", err)
@@ -237,6 +242,9 @@ func (s *Service) reconcileManagedAppObject(ctx context.Context, client *kubeCli
 		}
 		if tenant.Status == model.TenantStatusAccessHeld {
 			return s.pauseHeldAppDeployments(ctx, client, namespace, storedApp)
+		}
+		if held, err := s.Store.BillingWorkloadHeld(ctx, storedApp.TenantID, storedApp.ID); err != nil || held {
+			return err
 		}
 		if handled, err := s.reconcileAppRecovery(ctx, client, managed, storedApp); handled || err != nil {
 			return err
@@ -462,6 +470,19 @@ func (s *Service) reconcileManagedAppResolvedObject(ctx context.Context, client 
 		return patchManagedAppErrorStatus(ctx, client, namespace, managed, app, fmt.Errorf("resolve postgres placements: %w", err))
 	}
 	childObjects := s.Renderer.BuildManagedAppChildObjectsWithPlacements(app, managed.Spec.Scheduling, postgresPlacements, ownerRef)
+	// A consumer may stay running on a free runtime while its separately
+	// billed database is paused. Never let app reconciliation wake that DB.
+	for _, object := range childObjects {
+		if object["kind"] != runtime.CloudNativePGClusterKind {
+			continue
+		}
+		if err := s.authorizeBillingWorkloadStart(ctx, app.TenantID, objectLabels(object)[runtime.FugueLabelBackingServiceID]); err != nil {
+			if !errors.Is(err, store.ErrBillingWorkloadPaused) {
+				return err
+			}
+			objectMapField(objectMapField(object, "metadata"), "annotations")[runtime.CloudNativePGHibernationAnno] = runtime.CloudNativePGHibernationOn
+		}
+	}
 	if err := s.validateAppStoragePlacement(ctx, client, app, managed.Spec.Scheduling, childObjects); err != nil {
 		return patchManagedAppPreApplyErrorStatus(ctx, client, namespace, managed, app, err)
 	}
@@ -3379,7 +3400,11 @@ func (s *Service) pauseHeldAppDeployments(ctx context.Context, client *kubeClien
 	if app.ID == "" || namespace != runtime.NamespaceForTenant(app.TenantID) {
 		return errors.New("invalid held app identity")
 	}
-	names, err := client.listDeploymentNamesByLabel(ctx, namespace, runtime.FugueLabelAppID+"="+app.ID)
+	return s.pauseAppDeployments(ctx, client, namespace, app.ID, runtime.FugueLabelAppID+"="+app.ID)
+}
+
+func (s *Service) pauseAppDeployments(ctx context.Context, client *kubeClient, namespace, appID, selector string) error {
+	names, err := client.listDeploymentNamesByLabel(ctx, namespace, selector)
 	if err != nil {
 		return err
 	}
@@ -3388,7 +3413,7 @@ func (s *Service) pauseHeldAppDeployments(ctx context.Context, client *kubeClien
 		if err != nil {
 			return err
 		}
-		if !found || objectLabels(live)[runtime.FugueLabelAppID] != app.ID {
+		if !found || objectLabels(live)[runtime.FugueLabelAppID] != appID {
 			continue
 		}
 		spec := objectMapField(live, "spec")

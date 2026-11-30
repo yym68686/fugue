@@ -6555,6 +6555,22 @@ paths:
                 $ref: "#/components/schemas/BillingResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
+  /v1/billing/paused-workloads/{id}/resume:
+    post:
+      operationId: resumeBillingWorkload
+      summary: Release a verified billing pause after the workspace balance becomes positive
+      tags: [Billing]
+      x-fugue-handler: handleResumeBillingWorkload
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdPathParam"
+        - $ref: "#/components/parameters/TenantIdQueryParam"
+      responses:
+        '204':
+          description: Pause released. Normal reconciliation restores the saved workload configuration.
+        default:
+          $ref: "#/components/responses/ErrorResponse"
   /v1/billing/balance:
     patch:
       operationId: setBillingBalance
@@ -20050,6 +20066,24 @@ components:
         created_at:
           type: string
           format: date-time
+    BillingWorkloadPause:
+      type: object
+      additionalProperties: false
+      required: [id, kind, name, phase, paused_at]
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum: [app, postgres]
+        name:
+          type: string
+        phase:
+          type: string
+          enum: [pausing, paused]
+        paused_at:
+          type: string
+          format: date-time
     TenantBillingSummary:
       type: object
       additionalProperties: false
@@ -20091,6 +20125,11 @@ components:
           type: boolean
         balance_restricted:
           type: boolean
+        paused_workloads:
+          type: array
+          description: Current billing pauses. A positive balance permits manual recovery after shutdown is observed.
+          items:
+            $ref: "#/components/schemas/BillingWorkloadPause"
         managed_cap:
           $ref: "#/components/schemas/BillingResourceSpec"
         managed_committed:

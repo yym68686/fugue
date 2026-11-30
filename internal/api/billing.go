@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"net/http"
 	"strconv"
@@ -45,6 +46,11 @@ func (s *Server) handleGetBilling(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	summary := snapshot.Billings[0]
+	summary.PausedWorkloads, err = s.store.BillingWorkloadPauses(r.Context(), tenantID, principal.ProjectID, principal.AppID)
+	if err != nil {
+		s.writeStoreError(w, err)
+		return
+	}
 	if includeCurrentUsage {
 		started = time.Now()
 		runtimeTypes := make(map[string]string, len(snapshot.Runtimes))
@@ -58,6 +64,31 @@ func (s *Server) handleGetBilling(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"billing": summary,
 	})
+}
+
+func (s *Server) handleResumeBillingWorkload(w http.ResponseWriter, r *http.Request) {
+	principal := mustPrincipal(r)
+	tenantID, ok := s.resolveTenantID(principal, r.URL.Query().Get("tenant_id"))
+	if !ok {
+		httpx.WriteError(w, http.StatusForbidden, "cannot resume a workload for another tenant")
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	if tenantID == "" || id == "" {
+		s.writeStoreError(w, store.ErrInvalidInput)
+		return
+	}
+	err := s.store.ResumeBillingWorkload(r.Context(), tenantID, id, principal)
+	switch {
+	case errors.Is(err, store.ErrBillingResumeForbidden):
+		httpx.WriteError(w, http.StatusForbidden, err.Error())
+		return
+	case err != nil:
+		s.writeStoreError(w, err)
+		return
+	}
+	s.appendAudit(principal, "billing.workload.resume", "billing-workload", id, tenantID, nil)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handleUpdateBilling(w http.ResponseWriter, r *http.Request) {

@@ -21,6 +21,7 @@ type TenantBillingSnapshot struct {
 	Billings         []model.TenantBillingSummary
 	MissingTenantIDs []string
 	Apps             []model.App
+	BackingServices  []model.BackingService
 	Runtimes         []model.Runtime
 }
 
@@ -40,7 +41,16 @@ func (s *Store) GetTenantBillingSnapshot(ctx context.Context, tenantIDs []string
 	if len(ids) == 0 || len(ids) > 500 {
 		return TenantBillingSnapshot{}, ErrInvalidInput
 	}
-	return s.pgGetTenantBillingSnapshot(ctx, ids)
+	return s.pgGetTenantBillingSnapshot(ctx, ids, false)
+}
+
+// PreviewTenantBillingSnapshot uses the same accrual rules as a normal read
+// but discards the projected ledger changes.
+func (s *Store) PreviewTenantBillingSnapshot(ctx context.Context, ids []string) (TenantBillingSnapshot, error) {
+	if len(ids) == 0 || len(ids) > 500 {
+		return TenantBillingSnapshot{}, ErrInvalidInput
+	}
+	return s.pgGetTenantBillingSnapshot(ctx, ids, true)
 }
 
 func completeTenantBillingSnapshot(state *storeProjection, ids []string, summaries []model.TenantBillingSummary, missing []string) TenantBillingSnapshot {
@@ -49,6 +59,11 @@ func completeTenantBillingSnapshot(state *storeProjection, ids []string, summari
 		selected[id] = true
 	}
 	result := TenantBillingSnapshot{Billings: summaries, MissingTenantIDs: missing, Runtimes: state.Runtimes}
+	for _, service := range state.BackingServices {
+		if selected[service.TenantID] && !isDeletedBackingService(service) {
+			result.BackingServices = append(result.BackingServices, service)
+		}
+	}
 	index := newAppBackingServiceIndex(state)
 	for _, app := range state.Apps {
 		if !selected[app.TenantID] {

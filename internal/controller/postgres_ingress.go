@@ -65,7 +65,23 @@ func (s *Service) reconcileLivePostgres(ctx context.Context, client *kubeClient)
 				failures = append(failures, fmt.Errorf("managed postgres tenant hold %s/%s: %w", meta.Namespace, meta.Name, err))
 			}
 		}
-		if err := s.reconcilePostgresIngress(ctx, client, meta.Namespace, meta.Name, db, tenantStatus[tenant] == "active"); err != nil {
+		billingHeld := false
+		if tenantStatus[tenant] == "active" && meta.Annotations[postgresTenantHold] == "" {
+			held, err := s.Store.BillingWorkloadHeld(ctx, tenant, db.ID)
+			billingHeld = held
+			_, marked := meta.Annotations[billingPausePostgresAnnotation]
+			if err == nil && !held && marked {
+				cluster, found, readErr := client.getCloudNativePGCluster(ctx, meta.Namespace, meta.Name)
+				err = readErr
+				if readErr == nil && found && cluster.Metadata.UID == string(meta.UID) {
+					err = s.setBillingPostgresHibernation(ctx, client, cluster, db, false)
+				}
+			}
+			if err != nil {
+				failures = append(failures, fmt.Errorf("managed postgres billing pause %s/%s: %w", meta.Namespace, meta.Name, err))
+			}
+		}
+		if err := s.reconcilePostgresIngress(ctx, client, meta.Namespace, meta.Name, db, tenantStatus[tenant] == "active" && !billingHeld); err != nil {
 			failures = append(failures, fmt.Errorf("managed postgres ingress %s/%s: %w", meta.Namespace, meta.Name, err))
 		}
 	}

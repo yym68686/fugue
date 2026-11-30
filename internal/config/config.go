@@ -173,6 +173,7 @@ func parseManagedPostgresCPURequestTargets(raw string) []ManagedPostgresCPUReque
 }
 
 type ControllerConfig struct {
+	BillingPauseTenantIDs                      []string
 	BundleSigningKey                           string
 	BundleSigningKeyID                         string
 	BundleSigningPreviousKey                   string
@@ -638,6 +639,7 @@ func ControllerFromEnv() ControllerConfig {
 		RuntimeOfflineAfter:                        getenvDuration("FUGUE_RUNTIME_OFFLINE_AFTER", 90*time.Second),
 		RenderDir:                                  getenv("FUGUE_RENDER_DIR", "./data/rendered"),
 		KubectlApply:                               getenvBool("FUGUE_CONTROLLER_KUBECTL_APPLY", false),
+		BillingPauseTenantIDs:                      strings.Split(os.Getenv("FUGUE_BILLING_PAUSE_TENANTS"), ","),
 		KubectlNamespace:                           os.Getenv("FUGUE_CONTROLLER_KUBECTL_NAMESPACE"),
 		LeaderElectionEnabled:                      getenvBool("FUGUE_CONTROLLER_LEADER_ELECTION_ENABLED", false),
 		LeaderElectionLeaseName:                    getenv("FUGUE_CONTROLLER_LEADER_ELECTION_LEASE_NAME", "fugue-controller"),

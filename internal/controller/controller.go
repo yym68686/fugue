@@ -320,6 +320,8 @@ func (s *Service) runActiveLoop(ctx context.Context) error {
 	stopRetirement := s.startAppReleaseRetirementWorker(ctx)
 	defer stopRetirement()
 	if s.Config.KubectlApply {
+		stopBilling := s.startPeriodicReconcile(ctx, time.Minute, "billing pause", s.reconcileBillingPausePolicy)
+		defer stopBilling()
 		stopCanonicalDrain := s.startPeriodicReconcile(ctx, 10*time.Second, "canonical drain deadline", s.reconcileCanonicalDrainDeadlines)
 		defer stopCanonicalDrain()
 	}
@@ -911,6 +913,16 @@ func (s *Service) executeManagedOperation(ctx context.Context, op model.Operatio
 		return fmt.Errorf("load app %s: %w", op.AppID, err)
 	}
 	currentApp := app
+	if billingOperationStartsWorkload(app, op) {
+		if err := s.authorizeBillingWorkloadStart(ctx, app.TenantID, app.ID); err != nil {
+			return err
+		}
+	}
+	if op.Type != model.OperationTypeDatabaseSuspend && op.ServiceID != "" {
+		if err := s.authorizeBillingWorkloadStart(ctx, app.TenantID, op.ServiceID); err != nil {
+			return err
+		}
+	}
 	timer.Mark("load_app")
 	var completionDesiredSpec *model.AppSpec
 	// A migration cutover may only be recorded after the same operation's
