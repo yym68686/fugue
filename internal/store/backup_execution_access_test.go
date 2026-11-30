@@ -6,12 +6,14 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"testing"
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/productioncontrol"
 	"fugue/internal/store/internal/backupfence"
 
 	"github.com/jackc/pgx/v5"
@@ -178,6 +180,9 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 	if err := s.db.QueryRowContext(ctx, `SELECT value,updated_at FROM fugue_meta WHERE key='backup-execution/scan/v1'`).Scan(&storedPod, &storedAt); err != nil || storedPod != podUID || !storedAt.Equal(scanned) {
 		t.Fatalf("durable worker scan did not match the Pod or its database timestamp: %v", err)
 	}
+	t.Run("read-only observation sees real Worker progress", func(t *testing.T) {
+		verifyBackupExecutionObservation(t, s, restricted.RecordScan, podUID, scanned)
+	})
 	claimedRun, err := restricted.GetBackupRun(run.ID, "", true)
 	if err != nil {
 		t.Fatal(err)
@@ -482,6 +487,82 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 		}
 	}
 	checkRestrictedWorkspaceBackup(t, s, restricted, backend.ID, tenant.ID, project.ID)
+}
+
+func verifyBackupExecutionObservation(t *testing.T, s *Store, recordScan func(context.Context, string) (time.Time, error), podUID string, previous time.Time) {
+	t.Helper()
+	ctx := t.Context()
+	exec := func(query string) {
+		t.Helper()
+		if _, err := s.db.ExecContext(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	observationDDL, err := os.ReadFile("../schemamigrate/backup_execution_observation.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(string(observationDDL))
+	p := productioncontrol.BackupExecutionObserver{Role: fmt.Sprintf("fugue_backup_obs_store_%d", os.Getpid())}
+	if err := s.db.QueryRowContext(ctx, `SELECT system_identifier::text,current_database() FROM pg_control_system()`).
+		Scan(&p.SystemID, &p.Database); err != nil {
+		t.Fatal(err)
+	}
+	role := pgx.Identifier{p.Role}.Sanitize()
+	exec("CREATE ROLE " + role + " LOGIN PASSWORD 'disposable-observer-test'")
+	t.Cleanup(func() {
+		if _, err := s.db.Exec("DROP OWNED BY " + role + "; DROP ROLE " + role); err != nil {
+			t.Error(err)
+		}
+	})
+	exec("GRANT USAGE ON SCHEMA fugue_backup_execution TO " + role +
+		"; GRANT SELECT ON fugue_backup_execution.worker_observation_v1 TO " + role +
+		"; GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO " + role)
+	dsn, err := url.Parse(s.databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dsn.User = url.UserPassword(p.Role, "disposable-observer-test")
+	reader, err := sql.Open("pgx", dsn.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+
+	var started time.Time
+	if err := s.db.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&started); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := recordScan(ctx, podUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	observe := func() productioncontrol.BackupExecutionObservation {
+		t.Helper()
+		got, err := p.Observe(ctx, reader)
+		if err != nil || got.ScanAt == nil || !got.ScanAt.Equal(stored) {
+			t.Fatalf("real Worker scan did not match the projection: %+v (%v)", got, err)
+		}
+		return got
+	}
+	got := observe()
+	if err := got.RequireWorkerProgress(podUID, started, previous); err != nil {
+		t.Fatal(err)
+	}
+	if got.RequireWorkerProgress(podUID, started, stored) == nil {
+		t.Fatal("accepted the same scan as post-baseline progress")
+	}
+	grant := "EXECUTE ON FUNCTION fugue_backup_execution.record_scan_v1(text)"
+	worker := pgx.Identifier{backupExecutionWorkerRole}.Sanitize()
+	exec("REVOKE " + grant + " FROM " + worker)
+	t.Cleanup(func() {
+		if _, err := s.db.Exec("GRANT " + grant + " TO " + worker); err != nil {
+			t.Error(err)
+		}
+	})
+	if observe().RequireWorkerProgress(podUID, started, previous) == nil {
+		t.Fatal("accepted progress after the Worker lost its scan grant")
+	}
 }
 
 func checkRestrictedWorkspaceBackup(t *testing.T, s *Store, restricted *BackupExecutionWorker, backendID, tenantID, projectID string) {

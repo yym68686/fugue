@@ -1046,6 +1046,30 @@ container started. PostgreSQL must see the original Pod IP. A pooler or
 source NAT that hides it prevents automatic settlement. The same check
 applies to the verified retained Worker after rollback.
 
+## Backup execution queue observation
+
+`fugue-production-control observe-backup-execution CONFIG` reads the backup
+queue owner, ownership timestamp, and the most recent durable scheduling scan
+from the enrolled PostgreSQL primary. It needs no GitHub run, Kubernetes
+credential, or application API. Install
+`internal/schemamigrate/backup_execution_observation.sql` separately using
+the ownership administrator after the existing Worker functions are present.
+Give a dedicated login only schema USAGE, SELECT on
+`fugue_backup_execution.worker_observation_v1`, and EXECUTE on
+`pg_catalog.pg_control_system()` for identity verification. Do not grant
+access to the underlying tables or any Worker functions. The private profile
+has `databaseUrl` and `provider` with `systemId`, `database`, and `role`;
+the connection must verify the PostgreSQL hostname and certificate.
+
+Optionally pass an independently observed Pod UID and RFC 3339 container
+start time, and the previous scan timestamp for a before/after comparison.
+The scan must come after the start and previous scan, be no earlier than
+the ownership timestamp, and be at most two minutes old at readback. The
+record does not prove deployment readiness, that a particular approved
+release serves, that old credentials were revoked, or that the queue was
+drained. Keep the legacy rollout witness until Guardian also binds this
+projection to its approved workload and rollback evidence.
+
 ## Single-Deployment release draft
 
 Before cutover, `guardian-native-shadow KUBECONFIG CONTEXT PLAN_DIR CLUSTER_ID REQUEST_ID`
