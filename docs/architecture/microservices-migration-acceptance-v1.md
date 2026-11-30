@@ -143,6 +143,19 @@ at the provider. K3s documents the impact of replacing the root CA on
 cluster nodes and workloads. Prepare and verify the replacement trust path
 before any production rotation.
 
+For a Deployment cutover, run
+`fugue-production-control observe-legacy-kubernetes-credential READER_KUBECONFIG READER_CONTEXT LEGACY_KUBECONFIG LEGACY_CONTEXT ENROLLMENT_CONFIG CERT_SHA256`
+locally where the inventoried kubeconfig is already held. Supply the
+inventoried SHA-256 of the leaf certificate DER as `sha256:<hex>` and use a
+separate authorized bearer-token reader. Both inputs must resolve to the endpoint and
+server CA in the frozen enrollment. The command brackets the credential
+probe with reads of the enrolled Namespace and Deployment. It requires a
+Kubernetes Unauthorized status from the TLS endpoint after the server
+requests the exact client certificate. A Forbidden reply, transport failure
+or missing certificate request fails the check. Retain the result for each
+inventoried certificate and serving endpoint after installing the freeze.
+Verify freeze installation and request drainage separately.
+
 Sources are the [K3s administrator kubeconfig reference](https://docs.k3s.io/cluster-access)
 and the [K3s certificate rotation reference](https://docs.k3s.io/cli/certificate).
 
