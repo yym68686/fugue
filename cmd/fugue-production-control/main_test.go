@@ -173,6 +173,79 @@ func TestOfflineApprovalRequiresExactReviewedSubmission(t *testing.T) {
 	}
 }
 
+func TestSignRegistryRehomeAdmissionBindsExactFreshObservation(t *testing.T) {
+	now := time.Unix(1760000000, 0)
+	d := func(s string) string { return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(s))) }
+	proof := productioncontrol.RegistryRehomeAdmission{
+		ClusterID: "fixture", ResourceID: "kubernetes/fixture/deployment/example", Fence: 1,
+		IntentDigest: d("intent"), ApprovalDigest: d("approval"), PolicyScope: d("policy"), ProviderWrite: d("write"),
+		EndpointAdmission: d("endpoint"), LegacyRevocation: d("revocation"), LegacyRequestDrain: d("drain"),
+		ForwardNodePull: d("forward"), RollbackNodePull: d("rollback"), RegistryRetention: d("retention"),
+		ObservedAt: now.Add(-time.Minute).Unix(),
+	}
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkcs8, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	draftPath, keyPath := filepath.Join(dir, "admission.json"), filepath.Join(dir, "observer.pem")
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeDraft := func(proof productioncontrol.RegistryRehomeAdmission) string {
+		t.Helper()
+		raw, err := json.Marshal(proof)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(draftPath, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return d(string(raw))
+	}
+	var out bytes.Buffer
+	clock := func() time.Time { return now }
+	args := []string{"sign-registry-rehome-admission", draftPath, writeDraft(proof), keyPath, "2m"}
+	if err := run(t.Context(), args, &out, clock); err != nil {
+		t.Fatal(err)
+	}
+	var signed productioncontrol.RegistryRehomeAdmission
+	if err := json.Unmarshal(out.Bytes(), &signed); err != nil {
+		t.Fatal(err)
+	}
+	message, err := signed.SigningInput()
+	if err != nil || !ed25519.Verify(pub, message, signed.Signature) || signed.ExpiresAt != now.Add(time.Minute).Unix() ||
+		signed.ProviderWrite != proof.ProviderWrite || signed.ObservedAt != proof.ObservedAt {
+		t.Fatalf("invalid signed admission: %v", err)
+	}
+	wire, _, err := productioncontrol.EncodeRegistryRehomeAdmission(signed)
+	if err != nil || !bytes.Equal(wire, out.Bytes()) {
+		t.Fatalf("noncanonical admission output: %v", err)
+	}
+	for _, change := range []struct {
+		name string
+		edit func(*productioncontrol.RegistryRehomeAdmission)
+	}{
+		{"stale", func(p *productioncontrol.RegistryRehomeAdmission) { p.ObservedAt = now.Add(-2 * time.Minute).Unix() }},
+		{"pre-signed", func(p *productioncontrol.RegistryRehomeAdmission) { p.Signature = signed.Signature }},
+		{"missing revocation", func(p *productioncontrol.RegistryRehomeAdmission) { p.LegacyRevocation = "" }},
+	} {
+		t.Run(change.name, func(t *testing.T) {
+			invalid := proof
+			change.edit(&invalid)
+			args[2] = writeDraft(invalid)
+			out.Reset()
+			if err := run(t.Context(), args, &out, clock); err == nil || out.Len() != 0 {
+				t.Fatal("signed invalid admission")
+			}
+		})
+	}
+}
+
 func TestSignRegistryRehomeNoWriteBindsReviewedDraft(t *testing.T) {
 	now := time.Unix(1760000000, 0)
 	d := func(s string) string { return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(s))) }

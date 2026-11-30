@@ -251,7 +251,7 @@ func pendingRegistryRehomeCommand(ctx context.Context, args []string, out io.Wri
 	})
 }
 
-func signRegistryRehomeClosure(args []string, out io.Writer, now func() time.Time, applied bool) error {
+func signRegistryRehomeEvidence(args []string, out io.Writer, now func() time.Time, command string) error {
 	if len(args) != 4 {
 		return errors.New(usage)
 	}
@@ -261,20 +261,20 @@ func signRegistryRehomeClosure(args []string, out io.Writer, now func() time.Tim
 	}
 	defer clear(raw)
 	if fmt.Sprintf("sha256:%x", sha256.Sum256(raw)) != args[1] {
-		return errors.New("registry rehome closure differs from the reviewed file digest")
+		return errors.New("registry rehome evidence differs from the reviewed file digest")
 	}
 	ttl, err := time.ParseDuration(args[3])
 	if err != nil || ttl < time.Second || ttl > productioncontrol.MaxWitnessAge || ttl%time.Second != 0 {
-		return errors.New("invalid registry rehome closure lifetime in whole seconds")
+		return errors.New("invalid registry rehome evidence lifetime in whole seconds")
 	}
 	sign := func(proof interface{ SigningInput() ([]byte, error) }, observed, expires *int64, signature *[]byte) error {
 		if strict, err := kubejson.UnmarshalStrict(raw, proof); err != nil || len(strict) != 0 || len(*signature) != 0 || *expires != 0 {
-			return errors.New("registry rehome closure draft must be a single unsigned observation")
+			return errors.New("registry rehome evidence draft must be a single unsigned observation")
 		}
 		at := now().Unix()
 		seconds := int64(ttl / time.Second)
 		if *observed <= 0 || *observed > at || *observed <= at-seconds {
-			return errors.New("registry rehome closure observation falls outside the signing window")
+			return errors.New("registry rehome observation falls outside the signing window")
 		}
 		*expires = *observed + seconds
 		input, err := proof.SigningInput()
@@ -290,18 +290,27 @@ func signRegistryRehomeClosure(args []string, out io.Writer, now func() time.Tim
 		return nil
 	}
 	var canonical []byte
-	if applied {
+	switch command {
+	case "sign-registry-rehome-admission":
+		var e productioncontrol.RegistryRehomeAdmission
+		if err := sign(&e, &e.ObservedAt, &e.ExpiresAt, &e.Signature); err != nil {
+			return err
+		}
+		canonical, _, err = productioncontrol.EncodeRegistryRehomeAdmission(e)
+	case "sign-registry-rehome-applied":
 		var e productioncontrol.RegistryRehomeAppliedEvidence
 		if err := sign(&e, &e.ObservedAt, &e.ExpiresAt, &e.Signature); err != nil {
 			return err
 		}
 		canonical, _, err = productioncontrol.EncodeRegistryRehomeAppliedEvidence(e)
-	} else {
+	case "sign-registry-rehome-no-write":
 		var e productioncontrol.RegistryRehomeNoWriteEvidence
 		if err := sign(&e, &e.ObservedAt, &e.ExpiresAt, &e.Signature); err != nil {
 			return err
 		}
 		canonical, _, err = productioncontrol.EncodeRegistryRehomeNoWriteEvidence(e)
+	default:
+		return errors.New(usage)
 	}
 	if err != nil {
 		return err

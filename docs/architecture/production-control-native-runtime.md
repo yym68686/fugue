@@ -1217,6 +1217,10 @@ authority bound to pre-restore database role OIDs.
   separately signed, short-lived receipt for the next fence and exact
   provider write, live admission readback, old credential revocation and
   request drainage, and independent pulls and retention of both artifacts.
+  The provider observer signs the reviewed evidence offline with
+  `fugue-production-control sign-registry-rehome-admission DRAFT REVIEWED_FILE_DIGEST OBSERVER_PKCS8_PEM TTL`.
+  The reviewed draft contains the original observation time and the evidence
+  digests. The signer caps validity from that original time.
   The dedicated database writer appends that receipt to
   `registry_rehome_admissions` in the claim transaction. Ordinary runtime
   roles must not have INSERT there. Journal recovery v2 includes the signed

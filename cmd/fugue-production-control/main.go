@@ -55,6 +55,7 @@ const usage = `usage: fugue-production-control inspect SUBMISSION
        fugue-production-control observe-release-registry-rehome-successor JOURNAL_CONFIG KUBECONFIG CONTEXT BUNDLE PIN INTENT_DIGEST FROZEN_ENROLLMENT_CONFIG REGISTRY_ENDPOINT_CONFIG ROUTE_CONFIG
        fugue-production-control compare-release-registry-rehome-serving JOURNAL_CONFIG KUBECONFIG CONTEXT BUNDLE PIN INTENT_DIGEST ENROLLMENT_CONFIG REGISTRY_ENDPOINT_CONFIG ROUTE_CONFIG RETAINED_REPORT EVENT_PIN
        fugue-production-control preflight-release-registry-rehome-successor JOURNAL_CONFIG KUBECONFIG CONTEXT BUNDLE PIN INTENT_DIGEST ENROLLMENT_CONFIG REGISTRY_ENDPOINT_CONFIG PRIVATE_EXECUTION_DIRECTORY
+       fugue-production-control sign-registry-rehome-admission DRAFT REVIEWED_FILE_DIGEST OBSERVER_PKCS8_PEM TTL
        fugue-production-control sign-registry-rehome-no-write DRAFT REVIEWED_FILE_DIGEST OBSERVER_PKCS8_PEM TTL
        fugue-production-control settle-registry-rehome-no-write JOURNAL_CONFIG KUBECONFIG CONTEXT ARCHIVE PIN INTENT_DIGEST ENROLLMENT_CONFIG ACTOR SIGNED_CLOSURE
        fugue-production-control sign-registry-rehome-applied DRAFT REVIEWED_FILE_DIGEST OBSERVER_PKCS8_PEM TTL
@@ -141,8 +142,8 @@ func run(ctx context.Context, args []string, out io.Writer, now func() time.Time
 		"compare-release-registry-rehome-serving", "preflight-release-registry-rehome-successor",
 		"settle-registry-rehome-no-write", "settle-registry-rehome-applied":
 		return pendingRegistryRehomeCommand(ctx, args[1:], out, args[0])
-	case "sign-registry-rehome-no-write", "sign-registry-rehome-applied":
-		return signRegistryRehomeClosure(args[1:], out, now, args[0] == "sign-registry-rehome-applied")
+	case "sign-registry-rehome-admission", "sign-registry-rehome-no-write", "sign-registry-rehome-applied":
+		return signRegistryRehomeEvidence(args[1:], out, now, args[0])
 	case "capture-release-recovery-archive":
 		if len(args) != 6 {
 			return errors.New(usage)
