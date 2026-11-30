@@ -156,37 +156,38 @@ type fugueManifestTemplateVariable struct {
 }
 
 type fugueManifestService struct {
-	Type              string                          `yaml:"type"`
-	ServiceType       string                          `yaml:"service_type"`
-	Role              string                          `yaml:"role"`
-	Public            bool                            `yaml:"public"`
-	NetworkMode       string                          `yaml:"network_mode"`
-	NetworkPolicy     *model.AppNetworkPolicySpec     `yaml:"network_policy"`
-	GeneratedEnv      any                             `yaml:"generated_env"`
-	Image             string                          `yaml:"image"`
-	Port              int                             `yaml:"port"`
-	Build             any                             `yaml:"build"`
-	Env               any                             `yaml:"env"`
-	Environment       any                             `yaml:"environment"`
-	EnvFile           any                             `yaml:"env_file"`
-	PersistentStorage *fugueManifestPersistentStorage `yaml:"persistent_storage"`
-	DependsOn         any                             `yaml:"depends_on"`
-	Bindings          any                             `yaml:"bindings"`
-	OwnerService      string                          `yaml:"owner_service"`
-	Database          string                          `yaml:"database"`
-	User              string                          `yaml:"user"`
-	Password          string                          `yaml:"password"`
-	ServiceName       string                          `yaml:"service_name"`
-	Command           any                             `yaml:"command"`
-	Entrypoint        any                             `yaml:"entrypoint"`
-	Healthcheck       any                             `yaml:"healthcheck"`
-	Profiles          any                             `yaml:"profiles"`
-	Volumes           any                             `yaml:"volumes"`
-	Secrets           any                             `yaml:"secrets"`
-	Configs           any                             `yaml:"configs"`
-	Networks          any                             `yaml:"networks"`
-	Labels            any                             `yaml:"labels"`
-	Deploy            any                             `yaml:"deploy"`
+	Type                   string                          `yaml:"type"`
+	ServiceType            string                          `yaml:"service_type"`
+	Role                   string                          `yaml:"role"`
+	Public                 bool                            `yaml:"public"`
+	NetworkMode            string                          `yaml:"network_mode"`
+	NetworkPolicy          *model.AppNetworkPolicySpec     `yaml:"network_policy"`
+	StartupTCPDependencies []model.AppStartupTCPDependency `yaml:"startup_tcp_dependencies"`
+	GeneratedEnv           any                             `yaml:"generated_env"`
+	Image                  string                          `yaml:"image"`
+	Port                   int                             `yaml:"port"`
+	Build                  any                             `yaml:"build"`
+	Env                    any                             `yaml:"env"`
+	Environment            any                             `yaml:"environment"`
+	EnvFile                any                             `yaml:"env_file"`
+	PersistentStorage      *fugueManifestPersistentStorage `yaml:"persistent_storage"`
+	DependsOn              any                             `yaml:"depends_on"`
+	Bindings               any                             `yaml:"bindings"`
+	OwnerService           string                          `yaml:"owner_service"`
+	Database               string                          `yaml:"database"`
+	User                   string                          `yaml:"user"`
+	Password               string                          `yaml:"password"`
+	ServiceName            string                          `yaml:"service_name"`
+	Command                any                             `yaml:"command"`
+	Entrypoint             any                             `yaml:"entrypoint"`
+	Healthcheck            any                             `yaml:"healthcheck"`
+	Profiles               any                             `yaml:"profiles"`
+	Volumes                any                             `yaml:"volumes"`
+	Secrets                any                             `yaml:"secrets"`
+	Configs                any                             `yaml:"configs"`
+	Networks               any                             `yaml:"networks"`
+	Labels                 any                             `yaml:"labels"`
+	Deploy                 any                             `yaml:"deploy"`
 }
 
 type fugueManifestDomain struct {
@@ -563,6 +564,9 @@ func parseFugueManifestGeneratedEnvSpec(raw any) model.AppGeneratedEnvSpec {
 }
 
 func resolveFugueManifestService(repoDir, rawName string, raw fugueManifestService, declaredBacking bool, vars map[string]string) (ComposeService, error) {
+	if err := model.ValidateAppStartupTCPDependencies(raw.StartupTCPDependencies); err != nil {
+		return ComposeService{}, fmt.Errorf("fugue service %q: %w", rawName, err)
+	}
 	envFiles, fileEnv, missingEnvFiles, err := readComposeServiceEnvFiles(repoDir, raw.EnvFile, vars)
 	if err != nil {
 		return ComposeService{}, fmt.Errorf("load env_file for fugue service %q: %w", rawName, err)
@@ -575,22 +579,23 @@ func resolveFugueManifestService(repoDir, rawName string, raw fugueManifestServi
 		NetworkPolicy: normalizeFugueManifestNetworkPolicy(
 			raw.NetworkPolicy,
 		),
-		GeneratedEnv: parseFugueManifestGeneratedEnv(raw.GeneratedEnv),
-		Environment:  mergeComposeEnvironment(fileEnv, mergeFugueManifestEnvironment(raw.Env, raw.Environment, vars)),
-		DependsOn:    parseComposeDependsOn(raw.DependsOn),
-		Bindings:     parseServiceBindings(raw.Bindings),
-		OwnerService: strings.TrimSpace(raw.OwnerService),
-		EnvFiles:     envFiles,
-		Command:      parseComposeStringList(raw.Command),
-		Entrypoint:   parseComposeStringList(raw.Entrypoint),
-		Healthcheck:  parseComposeHealthcheck(raw.Healthcheck),
-		Profiles:     parseComposeStringList(raw.Profiles),
-		Volumes:      parseComposeRefList(raw.Volumes),
-		Secrets:      parseComposeRefList(raw.Secrets),
-		Configs:      parseComposeRefList(raw.Configs),
-		Networks:     parseComposeRefList(raw.Networks),
-		Labels:       parseComposeStringMap(raw.Labels, vars),
-		Deploy:       parseComposeLooseMap(raw.Deploy),
+		StartupTCPDependencies: raw.StartupTCPDependencies,
+		GeneratedEnv:           parseFugueManifestGeneratedEnv(raw.GeneratedEnv),
+		Environment:            mergeComposeEnvironment(fileEnv, mergeFugueManifestEnvironment(raw.Env, raw.Environment, vars)),
+		DependsOn:              parseComposeDependsOn(raw.DependsOn),
+		Bindings:               parseServiceBindings(raw.Bindings),
+		OwnerService:           strings.TrimSpace(raw.OwnerService),
+		EnvFiles:               envFiles,
+		Command:                parseComposeStringList(raw.Command),
+		Entrypoint:             parseComposeStringList(raw.Entrypoint),
+		Healthcheck:            parseComposeHealthcheck(raw.Healthcheck),
+		Profiles:               parseComposeStringList(raw.Profiles),
+		Volumes:                parseComposeRefList(raw.Volumes),
+		Secrets:                parseComposeRefList(raw.Secrets),
+		Configs:                parseComposeRefList(raw.Configs),
+		Networks:               parseComposeRefList(raw.Networks),
+		Labels:                 parseComposeStringMap(raw.Labels, vars),
+		Deploy:                 parseComposeLooseMap(raw.Deploy),
 	}
 	if service.Name == "" {
 		return ComposeService{}, fmt.Errorf("fugue service name %q is invalid", rawName)

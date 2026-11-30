@@ -717,6 +717,9 @@ func buildAppDeploymentObjectWithOptions(namespace string, app model.App, labels
 		}
 		initContainers = append(initContainers, postgresInitContainers...)
 	}
+	if dependencies := app.Spec.StartupTCPDependencies; len(dependencies) > 0 {
+		initContainers = append(initContainers, buildStartupTCPDependencyInitContainer(dependencies))
+	}
 	if len(initContainers) > 0 {
 		podSpec["initContainers"] = initContainers
 	}
@@ -3256,6 +3259,41 @@ func defaultRuntimePostgresEnv(spec model.AppPostgresSpec) map[string]string {
 		"DB_USER":     spec.User,
 		"DB_PASSWORD": spec.Password,
 		"DB_NAME":     spec.Database,
+	}
+}
+
+func buildStartupTCPDependencyInitContainer(dependencies []model.AppStartupTCPDependency) map[string]any {
+	const waitForEndpoints = `while :; do
+  ready=true
+  for endpoint; do
+    host="${endpoint%:*}"
+    port="${endpoint##*:}"
+    if ! timeout 4 nc -z -w 3 "$host" "$port"; then
+      printf 'waiting for TCP dependency %s port %s\n' "$host" "$port" >&2
+      ready=false
+    fi
+  done
+  if "$ready"; then exit 0; fi
+  sleep 2
+done`
+	args := make([]string, 0, len(dependencies))
+	for _, dependency := range dependencies {
+		args = append(args, dependency.Host+":"+strconv.Itoa(dependency.Port))
+	}
+	return map[string]any{
+		"name":      "wait-startup-tcp",
+		"image":     defaultWaitImage,
+		"command":   []string{"sh", "-c", waitForEndpoints, "wait-startup-tcp"},
+		"args":      args,
+		"resources": runtimeWaitPostgresResourceRequirements(),
+		"securityContext": map[string]any{
+			"allowPrivilegeEscalation": false,
+			"capabilities":             map[string]any{"drop": []string{"ALL"}},
+			"readOnlyRootFilesystem":   true,
+			"runAsNonRoot":             true,
+			"runAsUser":                65534,
+			"seccompProfile":           map[string]any{"type": "RuntimeDefault"},
+		},
 	}
 }
 

@@ -20,17 +20,7 @@ import (
 const platformProducerPersistenceTimeout = 3 * time.Minute
 
 func platformProducerPrincipal() model.Principal {
-	return model.Principal{ActorType: model.ActorTypeBootstrap, ActorID: platformproducer.Actor, Scopes: map[string]struct{}{"platform.admin": {}}}
-}
-
-// The durable bridge is deliberately not installed by NewServer. A future
-// approved enrollment protocol must prove all replicas use it before any
-// control can claim a complete drain. It performs no schema installation.
-func (s *Server) admitPlatformProducerCapture(ctx context.Context, scope string, policy model.PlatformPublicationPrecondition) (func(context.Context) error, bool, error) {
-	if s.producerCaptureParticipant == nil {
-		return nil, false, fmt.Errorf("producer capture participant unavailable")
-	}
-	return s.producerCaptureParticipant.admit(ctx, scope, policy)
+	return platformproducer.Principal()
 }
 
 // One existing store advisory lock elects the producer. Policy and target CAS
@@ -39,7 +29,7 @@ func (s *Server) StartBackgroundPlatformConfiguration(ctx context.Context) {
 	if s == nil || s.store == nil {
 		return
 	}
-	s.markPlatformProducerCaptureStarted()
+	s.producerCapture.Start()
 	defer s.platformProducerRuntime().Manager()()
 	// Registered participants close only after scope workers have returned.
 	// Loss of the leader-lock connection is not evidence of that return.
@@ -176,7 +166,7 @@ func (s *Server) reconcilePlatformConfigurationWithCapture(ctx context.Context, 
 }
 
 func (s *Server) reconcilePlatformConfigurationScope(ctx context.Context, scope string, capture func(context.Context, model.Principal) (platformIntentProjectionResponse, error), pending ...func(platformproducer.Policy, model.PlatformArtifactRelease)) (interval time.Duration, resultErr error) {
-	s.markPlatformProducerCaptureStarted()
+	s.producerCapture.Start()
 	interval = 30 * time.Second
 	started, phaseStarted, phase := time.Now(), time.Now(), "load_policy"
 	phaseDurations := map[string]int64{}
@@ -275,9 +265,9 @@ func (s *Server) reconcilePlatformConfigurationScope(ctx context.Context, scope 
 		defer done()
 	}
 	defer s.platformProducerRuntime().Input(scope)()
-	if s.producerCaptureAdmission != nil {
+	if admit := s.captureAdmission(); admit != nil {
 		advance("admit_new_input")
-		finish, deferred, err := s.producerCaptureAdmission(ctx, scope, model.PlatformPublicationPrecondition{ArtifactID: policyArtifact.ID, ContentHash: policyArtifact.ContentHash, ReleaseID: authority.ID, FencingToken: authority.FencingToken})
+		finish, deferred, err := admit(ctx, scope, model.PlatformPublicationPrecondition{ArtifactID: policyArtifact.ID, ContentHash: policyArtifact.ContentHash, ReleaseID: authority.ID, FencingToken: authority.FencingToken})
 		if err != nil {
 			return interval, err
 		}

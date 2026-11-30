@@ -1780,20 +1780,21 @@ type EdgeTLSCertificate struct {
 }
 
 type AppSpec struct {
-	WorkloadGeneration string                         `json:"workload_generation,omitempty"`
-	EphemeralPaths     []string                       `json:"ephemeral_paths,omitempty"`
-	Image              string                         `json:"image"`
-	Command            []string                       `json:"command,omitempty"`
-	Args               []string                       `json:"args,omitempty"`
-	Env                map[string]string              `json:"env,omitempty"`
-	GeneratedEnv       map[string]AppGeneratedEnvSpec `json:"generated_env,omitempty"`
-	SSH                *AppSSHSpec                    `json:"ssh,omitempty"`
-	NetworkMode        string                         `json:"network_mode,omitempty"`
-	NetworkPolicy      *AppNetworkPolicySpec          `json:"network_policy,omitempty"`
-	WorkloadClass      string                         `json:"workload_class,omitempty"`
-	Ports              []int                          `json:"ports,omitempty"`
-	Replicas           int                            `json:"replicas"`
-	Resources          *ResourceSpec                  `json:"resources,omitempty"`
+	WorkloadGeneration     string                         `json:"workload_generation,omitempty"`
+	EphemeralPaths         []string                       `json:"ephemeral_paths,omitempty"`
+	Image                  string                         `json:"image"`
+	Command                []string                       `json:"command,omitempty"`
+	Args                   []string                       `json:"args,omitempty"`
+	Env                    map[string]string              `json:"env,omitempty"`
+	GeneratedEnv           map[string]AppGeneratedEnvSpec `json:"generated_env,omitempty"`
+	SSH                    *AppSSHSpec                    `json:"ssh,omitempty"`
+	NetworkMode            string                         `json:"network_mode,omitempty"`
+	NetworkPolicy          *AppNetworkPolicySpec          `json:"network_policy,omitempty"`
+	StartupTCPDependencies []AppStartupTCPDependency      `json:"startup_tcp_dependencies,omitempty"`
+	WorkloadClass          string                         `json:"workload_class,omitempty"`
+	Ports                  []int                          `json:"ports,omitempty"`
+	Replicas               int                            `json:"replicas"`
+	Resources              *ResourceSpec                  `json:"resources,omitempty"`
 	// Request template snapshots preserve the immutable serving template while
 	// Resources records verified runtime targets. Only resize operations write them.
 	CPURequestTemplateMilliCores   *int64                      `json:"cpu_request_template_millicores,omitempty"`

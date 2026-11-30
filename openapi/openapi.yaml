@@ -10737,6 +10737,7 @@ paths:
         - in: query
           name: grep
           required: false
+          description: Case-sensitive literal substring. Matches plain log lines and text inside JSON-encoded log messages.
           schema:
             type: string
         - in: query
@@ -15609,6 +15610,7 @@ paths:
           $ref: "#/components/responses/ErrorResponse"
     patch:
       operationId: patchDataWorkspace
+      description: Changing the storage backend requires the backend migration operation when the workspace contains snapshot files or has an active transfer.
       summary: Patch Data Workspace
       tags: [Data Workspaces]
       x-fugue-handler: handlePatchDataWorkspace
@@ -15641,6 +15643,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DataUploadPlanResponse"
+        '409':
+          $ref: "#/components/responses/ErrorResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
     delete:
@@ -16088,6 +16092,7 @@ paths:
   /v1/data/workspaces/{workspace_id}/backend-migrations:
     post:
       operationId: createDataBackendMigration
+      description: Cutover requires a complete copy of live snapshot objects and no other active transfer in the workspace.
       summary: Create Data Backend Migration
       tags: [Data Workspaces]
       x-fugue-handler: handleCreateDataBackendMigration
@@ -16113,6 +16118,7 @@ paths:
   /v1/data/workspaces/{workspace_id}/backend-migrations/{transfer_id}/rollback:
     post:
       operationId: rollbackDataBackendMigration
+      description: Restores the source backend when the migration target is current, its copy record covers every live snapshot object, and the workspace has no active transfer.
       summary: Rollback Data Backend Migration
       tags: [Data Workspaces]
       x-fugue-handler: handleRollbackDataBackendMigration
@@ -16128,6 +16134,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DataTransferActionResponse"
+        '409':
+          $ref: "#/components/responses/ErrorResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
   /v1/data/transfers:
@@ -16187,6 +16195,7 @@ paths:
   /v1/data/transfers/{transfer_id}/refresh:
     post:
       operationId: refreshDataTransferAuthorization
+      description: Refreshes client transfer authorization. Backend migrations are server managed and return 409.
       summary: Refresh Data Transfer Authorization
       tags: [Data Workspaces]
       x-fugue-handler: handleRefreshDataTransferAuthorization
@@ -16201,12 +16210,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DataTransferAuthorizationResponse"
+        '409':
+          $ref: "#/components/responses/ErrorResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
   /v1/data/transfers/{transfer_id}/checkpoint:
     post:
       operationId: checkpointDataTransfer
-      description: Accepts progress only for client driven transfers; runtime prewarm returns 409.
+      description: Accepts progress for client-driven transfers. Runtime prewarm and backend migrations return 409.
       summary: Checkpoint Data Transfer
       tags: [Data Workspaces]
       x-fugue-handler: handleCheckpointDataTransfer
@@ -16227,6 +16238,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DataTransferActionResponse"
+        '409':
+          $ref: "#/components/responses/ErrorResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
   /v1/data/transfers/{transfer_id}/multipart/parts:
@@ -16307,7 +16320,7 @@ paths:
   /v1/data/transfers/{transfer_id}/complete:
     post:
       operationId: completeDataTransfer
-      description: Completes client driven transfers. Runtime prewarm completion is accepted only from controller observations; user completion returns 409.
+      description: Completes client-driven transfers. Runtime prewarm and backend migrations return 409 because their coordinators own completion.
       summary: Complete Data Transfer
       tags: [Data Workspaces]
       x-fugue-handler: handleCompleteDataTransfer
@@ -16328,6 +16341,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DataTransferActionResponse"
+        '409':
+          $ref: "#/components/responses/ErrorResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
   /v1/data/transfers/{transfer_id}/cancel:
@@ -25643,6 +25658,24 @@ components:
           $ref: "#/components/schemas/AppNetworkMode"
         network_policy:
           $ref: "#/components/schemas/AppNetworkPolicySpec"
+        startup_tcp_dependencies:
+          type: array
+          maxItems: 8
+          description: Optional TCP endpoints that must accept a connection from a new Pod before the app starts. Uses the Pod's existing network policy and does not send application traffic or continuously monitor dependencies.
+          items:
+            type: object
+            additionalProperties: false
+            required: [host, port]
+            properties:
+              host:
+                type: string
+                minLength: 1
+                maxLength: 254
+                description: DNS hostname or IP address of the dependency as seen by the Pod.
+              port:
+                type: integer
+                minimum: 1
+                maximum: 65535
         workload_class:
           $ref: "#/components/schemas/WorkloadClass"
         ports:

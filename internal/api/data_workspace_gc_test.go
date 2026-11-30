@@ -136,9 +136,27 @@ func TestSweepDataWorkspaceGCCleansOldMigrationBackendObjects(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create target backend: %v", err)
 	}
-	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "workspace", StorageBackendID: targetBackend.ID})
+	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "workspace", StorageBackendID: sourceBackend.ID})
 	if err != nil {
 		t.Fatalf("create workspace: %v", err)
+	}
+	transfer, err := stateStore.StartDataBackendMigration(model.DataTransfer{
+		WorkspaceID: workspace.ID,
+		Direction:   model.DataTransferDirectionMigrate,
+		Status:      model.DataTransferStatusRunning,
+		Source:      sourceBackend.ID,
+		Target:      targetBackend.ID,
+	})
+	if err != nil {
+		t.Fatalf("create migration transfer: %v", err)
+	}
+	transfer.Status = model.DataTransferStatusCompleted
+	if _, err := stateStore.CompleteDataBackendMigration(workspace, transfer, true, nil); err != nil {
+		t.Fatalf("complete migration transfer: %v", err)
+	}
+	workspace, err = stateStore.GetDataWorkspace(workspace.ID, tenant.ID, false)
+	if err != nil {
+		t.Fatalf("load workspace after cutover: %v", err)
 	}
 	_, err = stateStore.CreateDataSnapshot(model.DataSnapshot{
 		WorkspaceID: workspace.ID,
@@ -153,16 +171,6 @@ func TestSweepDataWorkspaceGCCleansOldMigrationBackendObjects(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("create snapshot: %v", err)
-	}
-	_, err = stateStore.CreateDataTransfer(model.DataTransfer{
-		WorkspaceID: workspace.ID,
-		Direction:   model.DataTransferDirectionMigrate,
-		Status:      model.DataTransferStatusCompleted,
-		Source:      sourceBackend.ID,
-		Target:      targetBackend.ID,
-	})
-	if err != nil {
-		t.Fatalf("create migration transfer: %v", err)
 	}
 	server := NewServer(stateStore, nil, nil, ServerConfig{})
 	result, err := server.sweepDataWorkspaceGC(nil, workspace, 7, false)

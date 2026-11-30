@@ -7,6 +7,9 @@ import (
 )
 
 func validateAppNetworkMode(spec model.AppSpec) error {
+	if err := model.ValidateAppStartupTCPDependencies(spec.StartupTCPDependencies); err != nil {
+		return ErrInvalidInput
+	}
 	raw := strings.TrimSpace(spec.NetworkMode)
 	if raw != "" && model.NormalizeAppNetworkMode(raw) == "" {
 		return ErrInvalidInput

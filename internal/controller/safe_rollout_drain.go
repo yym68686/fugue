@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/controller/internal/releaseinventory"
 	"fugue/internal/drainprotocol"
 	"fugue/internal/model"
 	retirement "fugue/internal/releaseretirement/contract"
@@ -110,7 +111,7 @@ func (q kubeSafeRolloutDrainObserver) queryReleaseDrainMetrics(ctx context.Conte
 	}
 	// Only discovery can reuse this attempt's initial inventory. Every
 	// post-observation capture below reads a new complete ownership snapshot.
-	initialCtx := withInitialReleaseDrainInventory(ctx)
+	initialCtx := releaseinventory.WithInitial(ctx)
 	before, err := s.captureReleaseDrainWorkload(initialCtx, client, app, previous)
 	if err != nil {
 		runningErr := err
@@ -302,17 +303,18 @@ func (s *Service) captureDrainWorkloadState(ctx context.Context, client *kubeCli
 	}
 	out.DeploymentUID, out.Generation = dep.Metadata.UID, dep.Metadata.Generation
 	out.DeploymentVersion, out.ServiceVersion = objectStringField(meta, "resourceVersion"), serviceVersion
-	inventory, err := readReleaseDrainInventory(ctx, client, ns)
+	reader := releaseInventoryReader{client}
+	inventory, err := releaseinventory.Read(ctx, reader, ns)
 	if err != nil {
 		return out, err
 	}
-	if inventory.err != nil {
-		return out, inventory.err
+	if err := inventory.Err(); err != nil {
+		return out, err
 	}
 	// Follow ownership even when a child's selector labels have changed. A
 	// label-only list could hide an old Pod that still owns active connections.
 	owned := map[string]string{}
-	for _, rs := range inventory.replicasByDeployment[out.DeploymentUID] {
+	for _, rs := range inventory.ReplicasForDeployment(out.DeploymentUID) {
 		rm := objectMapField(rs, "metadata")
 		if appWorkloadControlledBy(rm, "Deployment", release.DeploymentName, out.DeploymentUID) {
 			if !owner(rm) || objectStringField(rm, "uid") == "" || objectStringField(rm, "deletionTimestamp") != "" {
@@ -338,8 +340,8 @@ func (s *Service) captureDrainWorkloadState(ctx context.Context, client *kubeCli
 	}
 	sort.Strings(out.ReplicaSets)
 	sort.Strings(out.ReplicaVersions)
-	for _, pod := range inventory.podsForRelease(release.ID, release.DeploymentName, canonical, owned) {
-		pod, err = hydrateReleaseDrainPod(ctx, client, ns, pod)
+	for _, pod := range inventory.PodsForRelease(release.ID, release.DeploymentName, canonical, owned) {
+		pod, err = releaseinventory.HydratePod(ctx, reader, ns, pod)
 		if err != nil {
 			return out, err
 		}

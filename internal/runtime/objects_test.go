@@ -1115,6 +1115,41 @@ func TestBuildAppDeploymentDefaultsDurableServiceToFailClosedWithoutChangingPodT
 	}
 }
 
+func TestBuildAppObjectsWaitForDeclaredStartupTCPDependencies(t *testing.T) {
+	app := model.App{
+		TenantID: "tenant_fixture",
+		Name:     "gateway",
+		Spec: model.AppSpec{
+			Image:    "registry.example/gateway:v1",
+			Ports:    []int{8080},
+			Replicas: 1,
+		},
+	}
+	podSpec := func() map[string]any {
+		deployment := firstObjectByKind(t, buildAppObjects(app, SchedulingConstraints{}), "Deployment")
+		return deployment["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
+	}
+	defaultInit, _ := podSpec()["initContainers"].([]map[string]any)
+	app.Spec.StartupTCPDependencies = []model.AppStartupTCPDependency{
+		{Host: "backend.fixture.svc.cluster.local", Port: 9000},
+		{Host: "2001:db8::1", Port: 9001},
+	}
+	spec := podSpec()
+	init := spec["initContainers"].([]map[string]any)
+	if len(init) != len(defaultInit)+1 || !reflect.DeepEqual(init[:len(defaultInit)], defaultInit) {
+		t.Fatalf("unexpected init containers: %#v", init)
+	}
+	wait := init[len(defaultInit)]
+	wantArgs := []string{"backend.fixture.svc.cluster.local:9000", "2001:db8::1:9001"}
+	if wait["name"] != "wait-startup-tcp" || !reflect.DeepEqual(wait["args"], wantArgs) {
+		t.Fatalf("unexpected dependency init container: %#v", wait)
+	}
+	container := spec["containers"].([]map[string]any)[0]
+	if !reflect.DeepEqual(container["readinessProbe"], buildAppTCPReadinessProbe(8080)) {
+		t.Fatalf("application readiness probe was replaced: %#v", container["readinessProbe"])
+	}
+}
+
 func TestBuildAppDeploymentAddsStrictDrainForOnlineImageUpdate(t *testing.T) {
 	app := model.App{
 		TenantID: "tenant_demo",

@@ -185,13 +185,8 @@ type Server struct {
 	offlineEdgeRecoveryProbe               agentEdgeProbeFunc
 	offlineCapacityCode                    func(context.Context, model.EdgeNode) (platformproducer.CapacityCodeIdentity, error)
 	offlineCapacityMeasure                 func(context.Context, model.EdgeClientProbePlan) (model.EdgeClientProbeReport, error)
-	// Nil by default. No HTTP, environment or startup path installs this gate.
-	// Enrollment/enablement requires the separate approved rollout protocol.
-	producerCaptureAdmission   func(context.Context, string, model.PlatformPublicationPrecondition) (func(context.Context) error, bool, error)
-	producerCaptureMu          sync.Mutex
-	producerCaptureStarted     bool
-	producerCaptureParticipant *platformProducerCaptureParticipant
-	producerCaptureRuntime     *producerobservation.Runtime
+	producerCapture                        producerobservation.Capture
+	testProducerCaptureAdmission           producerobservation.Admission
 }
 
 func NewServer(store *store.Store, authn *auth.Authenticator, logger *log.Logger, cfg ServerConfig) *Server {
@@ -225,7 +220,6 @@ func NewServer(store *store.Store, authn *auth.Authenticator, logger *log.Logger
 		auth:                            authn,
 		log:                             logger,
 		metricsStartedAt:                time.Now().UTC(),
-		producerCaptureRuntime:          producerobservation.New(),
 		backupInventory:                 backupInventory,
 		controlPlaneDatabaseURL:         strings.TrimSpace(cfg.DatabaseURL),
 		objectStorageUsageTimeout:       normalizeObjectStorageUsageTimeout(cfg.ObjectStorageUsageTimeout),
@@ -341,6 +335,7 @@ func NewServer(store *store.Store, authn *auth.Authenticator, logger *log.Logger
 	}
 	server.reservedAppHosts = reservedAppHosts(server.apiPublicDomain, server.registryPushBase, server.registryPullBase)
 	server.ready.Store(true)
+	server.producerCapture.Runtime()
 	return server
 }
 
@@ -1336,6 +1331,10 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 	if !canManageServiceResources(principal) && !acceptTenantResourceSpec(w, &req.Spec, model.AppSpec{}) {
 		return
 	}
+	if err := model.ValidateAppStartupTCPDependencies(req.Spec.StartupTCPDependencies); err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	req.Spec = s.applyManagedPostgresDefaultsToAppSpec(req.Spec)
 	req.Spec = s.applyPersistentStorageDefaultsForDeploy(model.AppSpec{}, req.Spec)
 	tenantID, ok := s.resolveTenantID(principal, req.TenantID)
@@ -1415,6 +1414,10 @@ func (s *Server) handleDeployApp(w http.ResponseWriter, r *http.Request) {
 	}
 	spec := recoveredSpec
 	if req.Spec != nil {
+		if err := model.ValidateAppStartupTCPDependencies(req.Spec.StartupTCPDependencies); err != nil {
+			httpx.WriteError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		if !canManageServiceResources(principal) && !acceptTenantResourceSpec(w, req.Spec, appResourceBaseline(app)) {
 			return
 		}

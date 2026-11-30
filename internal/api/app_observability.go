@@ -1493,23 +1493,25 @@ func normalizeLokiQueryRangeURL(raw string) (*url.URL, error) {
 }
 
 func buildAppObservabilityLokiQuery(appID string, query url.Values) string {
-	labels := []string{`app_id="` + escapeLogQLString(appID) + `"`}
+	labels := []string{"app_id=" + strconv.Quote(appID)}
 	if level := strings.TrimSpace(query.Get("level")); level != "" {
-		labels = append(labels, `level="`+escapeLogQLString(level)+`"`)
+		labels = append(labels, "level="+strconv.Quote(level))
 	}
 	parts := []string{"{" + strings.Join(labels, ",") + "}"}
-	for _, key := range []string{"grep", "trace_id"} {
-		if value := strings.TrimSpace(query.Get(key)); value != "" {
-			parts = append(parts, `|= "`+escapeLogQLString(value)+`"`)
+	if grep := strings.TrimSpace(query.Get("grep")); grep != "" {
+		filter := "|= " + strconv.Quote(grep)
+		// LokiExporter stores the message as a JSON string. Also search the
+		// encoded spelling to find text copied from a decoded log.
+		encoded, _ := json.Marshal(grep)
+		if escaped := string(encoded[1 : len(encoded)-1]); escaped != grep {
+			filter += " or " + strconv.Quote(escaped)
 		}
+		parts = append(parts, filter)
+	}
+	if traceID := strings.TrimSpace(query.Get("trace_id")); traceID != "" {
+		parts = append(parts, "|= "+strconv.Quote(traceID))
 	}
 	return strings.Join(parts, " ")
-}
-
-func escapeLogQLString(value string) string {
-	value = strings.ReplaceAll(value, `\`, `\\`)
-	value = strings.ReplaceAll(value, `"`, `\"`)
-	return value
 }
 
 func lokiValueToAppObservabilityLog(labels map[string]string, value [2]string) map[string]any {

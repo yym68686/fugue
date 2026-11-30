@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/platformconfig"
+	"fugue/internal/store/internal/compilerdnsindex"
 
 	"github.com/DATA-DOG/go-sqlmock"
 )
@@ -28,7 +29,7 @@ func TestExistingCodecInputRechecksPhysicalBytesWithoutBody(t *testing.T) {
 			encoded := codecTestChunk(t, raw, false)
 			physical := sha256.Sum256(encoded)
 			m := inputManifest{Digest: digest, Format: inputFormatCodecV2, Size: int64(len(raw)), ChunkSize: len(raw), Count: 1, Created: time.Now()}
-			s.compilerDNSInputs.put(&compilerDNSInput{Manifest: m, Hashes: [][sha256.Size]byte{physical}, StoredSizes: []int{len(encoded)}, Bytes: 512})
+			s.compilerDNSInputs.Remember(compilerdnsindex.Input{Manifest: m, Hashes: [][sha256.Size]byte{physical}, StoredSizes: []int{len(encoded)}}, compilerdnsindex.Capture{})
 			mock.ExpectBegin()
 			mock.ExpectExec(regexp.QuoteMeta(`SELECT pg_advisory_xact_lock(315609238744291)`)).WillReturnResult(sqlmock.NewResult(0, 1))
 			mock.ExpectExec(regexp.QuoteMeta(`SELECT pg_advisory_xact_lock_shared(315609238744290)`)).WillReturnResult(sqlmock.NewResult(0, 1))
