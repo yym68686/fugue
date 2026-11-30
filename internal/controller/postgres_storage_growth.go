@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"fugue/internal/config"
+	"fugue/internal/controller/internal/postgreswitness"
 	"fugue/internal/model"
 	"fugue/internal/store"
-	"github.com/jackc/pgx/v5"
 	"k8s.io/apimachinery/pkg/api/resource"
 )
 
@@ -291,39 +291,8 @@ func (s *Service) storageGrowthSQLWitness(ctx context.Context, host, podIP strin
 	return started, err
 }
 
-func (s *Service) postgresContinuitySQLWitness(ctx context.Context, host, podIP string, postgres model.AppPostgresSpec, observeSync bool) (started, synchronousStandbys string, err error) {
-	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	connect := s.postgresPrimarySQLConnect
-	if connect == nil {
-		connect = func(ctx context.Context, url string) (managedPostgresPrimarySQLConnection, error) {
-			return pgx.Connect(ctx, url)
-		}
-	}
-	conn, err := connect(probeCtx, managedPostgresServiceDatabaseURL(host, postgres))
-	if err != nil {
-		return "", "", fmt.Errorf("RW service SQL probe: %w", err)
-	}
-	defer closeManagedPostgresPrimarySQLConnection(conn)
-	var recovery bool
-	var readOnly, address string
-	query := `SELECT pg_is_in_recovery(), current_setting('transaction_read_only'), COALESCE(host(inet_server_addr()), ''), pg_postmaster_start_time()::text`
-	fields := []any{&recovery, &readOnly, &address, &started}
-	if observeSync {
-		query += `, current_setting('synchronous_standby_names')`
-		fields = append(fields, &synchronousStandbys)
-	}
-	err = conn.QueryRow(probeCtx, query).Scan(fields...)
-	if err != nil {
-		return "", "", err
-	}
-	if err := validateManagedPostgresPrimarySQL(address, podIP, readOnly, recovery); err != nil {
-		return "", "", err
-	}
-	if started == "" {
-		return "", "", fmt.Errorf("missing PostgreSQL postmaster start witness")
-	}
-	return started, synchronousStandbys, nil
+func (s *Service) postgresContinuitySQLWitness(ctx context.Context, host, podIP string, postgres model.AppPostgresSpec, observeSync bool) (string, string, error) {
+	return postgreswitness.PrimaryContinuity(ctx, s.postgresPrimarySQLConnect, host, podIP, postgres, observeSync)
 }
 
 func (c *kubeClient) patchPostgresStorageSize(ctx context.Context, namespace, name string, baseline postgresStorageSnapshot, target string) error {
