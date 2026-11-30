@@ -41,6 +41,7 @@ class SelectionTest(unittest.TestCase):
             ["go", "test", "./cmd", "./contract", "./domain", "./extra", "./facade"],
         ])
         self.assertEqual(result["goBuilds"], [["go", "build", "./cmd", "./domain", "./facade"]])
+        self.assertEqual(result["goRuntimeOwner"], "./domain")
 
     def test_backup_inventory_change_scopes_api_to_backup_contract_tests(self):
         source = pkg("internal/backupusage/inventoryscan", GoFiles=["service.go"])
@@ -436,7 +437,7 @@ class SelectionTest(unittest.TestCase):
         env = '{"GOVERSION":"go1.25.7","GOOS":"darwin","GOARCH":"arm64","CGO_ENABLED":"1","GOFLAGS":""}'
         unchanged_plan = {
             "scope": "test-only", "baseCommit": "base", "sourceCommit": "source",
-            "paths": ["p/p_test.go"], "goTests": [], "goBuilds": [],
+            "paths": ["p/p_test.go"], "goRuntimeOwner": None, "goTests": [], "goBuilds": [],
             "omittedLegacyPackagesBeforeFallback": [],
         }
         with (

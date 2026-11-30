@@ -31,33 +31,34 @@ func (f fakeServiceResolver) LookupIPAddr(_ context.Context, host string) ([]net
 func TestMaybeHandleAppProxyUsesCustomDomainLookup(t *testing.T) {
 	t.Parallel()
 
-	storeState, server, _, platformAdminKey, app, resolver := setupAppDomainTestServerWithDomains(t, "fugue.pro")
+	const hostname = "apps.example.com"
+	storeState, server, _, platformAdminKey, app, resolver := setupAppDomainTestServerWithDomains(t, hostname)
 	expectedTarget := server.primaryCustomDomainTarget(app)
-	resolver.cname["fugue.pro"] = expectedTarget + "."
+	resolver.cname[hostname] = expectedTarget + "."
 
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains", platformAdminKey, map[string]any{
-		"hostname": "fugue.pro",
+		"hostname": hostname,
 	})
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("expected domain attach status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
 	}
 
-	loaded, err := storeState.GetAppByRoute("fugue.pro", "/")
-	if err != nil {
-		t.Fatalf("load custom-domain app by hostname: %v", err)
+	var result struct {
+		Domain model.AppDomain `json:"domain"`
 	}
-	if loaded.ID != app.ID {
-		t.Fatalf("expected custom-domain lookup to resolve app %q, got %q", app.ID, loaded.ID)
+	mustDecodeJSON(t, recorder, &result)
+	if result.Domain.Status != model.AppDomainStatusVerified {
+		t.Fatalf("expected verified custom domain, got %+v", result.Domain)
 	}
 
-	request := httptest.NewRequest(http.MethodGet, "https://fugue.pro/healthz", nil)
+	request := httptest.NewRequest(http.MethodGet, "https://"+hostname+"/application-probe", nil)
 	proxied := httptest.NewRecorder()
 	server.Handler().ServeHTTP(proxied, request)
 	if proxied.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected provisioned custom domain to reach app proxy, got %d: %s", proxied.Code, proxied.Body.String())
 	}
 
-	if _, err := storeState.GetAppDomain("fugue.pro"); err != nil {
+	if _, err := storeState.GetAppDomain(hostname); err != nil {
 		t.Fatalf("expected custom domain to be stored: %v", err)
 	}
 }

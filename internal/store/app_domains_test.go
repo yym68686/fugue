@@ -7,7 +7,7 @@ import (
 	"fugue/internal/model"
 )
 
-func TestVerifiedAppDomainResolvesThroughGetAppByHostname(t *testing.T) {
+func TestVerifiedAppDomainResolvesThroughHostnameAndRequestPath(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
@@ -53,6 +53,9 @@ func TestVerifiedAppDomainResolvesThroughGetAppByHostname(t *testing.T) {
 	if _, err := s.GetAppByHostname("www.example.com"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expected pending domain lookup to fail, got %v", err)
 	}
+	if _, err := s.GetAppByRoute("www.example.com", "/assets/logo.svg"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected pending domain request lookup to fail, got %v", err)
+	}
 
 	domain, err := s.GetAppDomain("www.example.com")
 	if err != nil {
@@ -69,6 +72,29 @@ func TestVerifiedAppDomainResolvesThroughGetAppByHostname(t *testing.T) {
 	}
 	if found.ID != app.ID {
 		t.Fatalf("expected app %s, got %s", app.ID, found.ID)
+	}
+
+	pathApp, err := s.CreateAppWithRoute(tenant.ID, project.ID, "assets", "", app.Spec, model.AppRoute{
+		Hostname:    "www.example.com",
+		PublicURL:   "https://www.example.com/assets",
+		PathPrefix:  "/assets",
+		ServicePort: 8080,
+	})
+	if err != nil {
+		t.Fatalf("create app for explicit path: %v", err)
+	}
+	for _, tc := range []struct {
+		path    string
+		ownerID string
+	}{
+		{path: "/", ownerID: app.ID},
+		{path: "/docs/start", ownerID: app.ID},
+		{path: "/assets/logo.svg", ownerID: pathApp.ID},
+	} {
+		found, err := s.GetAppByRoute("www.example.com", tc.path)
+		if err != nil || found.ID != tc.ownerID {
+			t.Fatalf("resolve %q: got app %q and error %v, want %q", tc.path, found.ID, err, tc.ownerID)
+		}
 	}
 }
 

@@ -670,7 +670,12 @@ func (s *Store) GetAppByRoute(hostname, requestPath string) (model.App, error) {
 	if !errors.Is(err, ErrNotFound) {
 		return app, err
 	}
-	return s.pgGetAppByProjectRoute(hostname, requestPath, false)
+	app, err = s.pgGetAppByProjectRoute(hostname, requestPath, false)
+	if !errors.Is(err, ErrNotFound) {
+		return app, err
+	}
+	// A verified custom domain supplies the host's default route.
+	return s.pgGetVerifiedAppByCustomDomainHostname(hostname)
 }
 
 func (s *Store) CreateApp(tenantID, projectID, name, description string, spec model.AppSpec) (model.App, error) {

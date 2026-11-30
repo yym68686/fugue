@@ -2383,14 +2383,11 @@ ORDER BY CASE WHEN COALESCE(NULLIF(route_json->>'path_prefix', ''), '/') = '/' T
 	updated_at DESC
 LIMIT 1
 `, hostname))
+	if errors.Is(err, sql.ErrNoRows) {
+		return s.pgGetVerifiedAppByCustomDomainHostname(hostname)
+	}
 	if err != nil {
-		if !errors.Is(mapDBErr(err), ErrNotFound) {
-			return model.App{}, mapDBErr(err)
-		}
-		app, err = s.pgGetVerifiedAppByCustomDomainHostname(ctx, hostname)
-		if err != nil {
-			return model.App{}, err
-		}
+		return model.App{}, mapDBErr(err)
 	}
 	normalizeAppStatusForRead(&app)
 	if err := s.pgHydrateAppBackingServices(ctx, &app); err != nil {
