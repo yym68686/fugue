@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/backupworker"
 	"fugue/internal/bundleauth"
 	"fugue/internal/observability"
 	"fugue/internal/platformconfig"
@@ -82,9 +83,4 @@ type ServerConfig struct {
 	Observability                          observability.Config
 }
 
-type BackupCoordinationConfig struct {
-	LeaseName      string
-	LeaseNamespace string
-	LeaseDuration  time.Duration
-	RenewPeriod    time.Duration
-}
+type BackupCoordinationConfig = backupworker.CoordinationConfig

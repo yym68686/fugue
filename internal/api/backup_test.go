@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"fugue/internal/auth"
+	"fugue/internal/backupworker"
 	"fugue/internal/model"
 	"fugue/internal/store"
 )
@@ -306,7 +307,7 @@ func TestTenantCannotUseAnotherTenantsBackupBackend(t *testing.T) {
 		},
 		BackendID: fixture.victimBackend.ID,
 	})
-	if !errors.Is(err, errBackupBackendNotAuthorized) {
+	if !errors.Is(err, backupworker.ErrBackendNotAuthorized) {
 		t.Fatalf("expected worker boundary to reject victim backend, got %v", err)
 	}
 
@@ -772,14 +773,14 @@ func TestTenantBackupAllowsRuntimeAlreadyReferencedByAuthorizedApp(t *testing.T)
 		ProjectID: project.ID,
 		AppID:     app.ID,
 		Target:    target,
-	}); err == nil || errors.Is(err, errBackupTargetNotAuthorized) || !strings.Contains(err.Error(), "backup_backend_missing") {
+	}); err == nil || errors.Is(err, backupworker.ErrTargetNotAuthorized) || !strings.Contains(err.Error(), "backup_backend_missing") {
 		t.Fatalf("expected worker authorization to pass before the missing-backend check, got %v", err)
 	}
 
 	target.RuntimeID = appRuntime.ID
 	target.ServiceName = "stale-postgres-service"
 	target.Database = "stale_database"
-	if err := server.validateTenantBackupTarget(appTenant.ID, project.ID, app.ID, target); !errors.Is(err, errBackupTargetRuntimeMismatch) || errors.Is(err, errBackupTargetNotAuthorized) || !strings.Contains(err.Error(), appRuntime.ID) || !strings.Contains(err.Error(), databaseRuntime.ID) {
+	if err := server.validateTenantBackupTarget(appTenant.ID, project.ID, app.ID, target); !errors.Is(err, backupworker.ErrTargetRuntimeMismatch) || errors.Is(err, backupworker.ErrTargetNotAuthorized) || !strings.Contains(err.Error(), appRuntime.ID) || !strings.Contains(err.Error(), databaseRuntime.ID) {
 		t.Fatalf("expected a precise current-runtime mismatch instead of a tenant error, got %v", err)
 	}
 	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/backups/policies", apiKey, map[string]any{
@@ -881,7 +882,7 @@ func TestTenantBackupAllowsRuntimeAlreadyReferencedByAuthorizedApp(t *testing.T)
 		ProjectID: project.ID,
 		AppID:     app.ID,
 		Target:    target,
-	}); err == nil || errors.Is(err, errBackupTargetNotAuthorized) || !strings.Contains(err.Error(), "backup_backend_missing") {
+	}); err == nil || errors.Is(err, backupworker.ErrTargetNotAuthorized) || !strings.Contains(err.Error(), "backup_backend_missing") {
 		t.Fatalf("expected stale runtime to be rebound before worker authorization, got %v", err)
 	}
 	crossTenantTarget := target
@@ -891,18 +892,18 @@ func TestTenantBackupAllowsRuntimeAlreadyReferencedByAuthorizedApp(t *testing.T)
 		ProjectID: project.ID,
 		AppID:     app.ID,
 		Target:    crossTenantTarget,
-	}); !errors.Is(err, errBackupTargetNotAuthorized) {
+	}); !errors.Is(err, backupworker.ErrTargetNotAuthorized) {
 		t.Fatalf("expected rebinding to preserve tenant isolation, got %v", err)
 	}
 
 	target.RuntimeID = unrelatedRuntime.ID
-	if err := server.validateTenantBackupTarget(appTenant.ID, project.ID, app.ID, target); !errors.Is(err, errBackupTargetRuntimeMismatch) || errors.Is(err, errBackupTargetNotAuthorized) {
+	if err := server.validateTenantBackupTarget(appTenant.ID, project.ID, app.ID, target); !errors.Is(err, backupworker.ErrTargetRuntimeMismatch) || errors.Is(err, backupworker.ErrTargetNotAuthorized) {
 		t.Fatalf("expected unrelated runtime on the authorized app to report a runtime mismatch, got %v", err)
 	}
 
 	target.RuntimeID = databaseRuntime.ID
 	target.Type = model.BackupTargetDataWorkspace
-	if err := server.validateTenantBackupTarget(appTenant.ID, project.ID, app.ID, target); !errors.Is(err, errBackupTargetNotAuthorized) {
+	if err := server.validateTenantBackupTarget(appTenant.ID, project.ID, app.ID, target); !errors.Is(err, backupworker.ErrTargetNotAuthorized) {
 		t.Fatalf("expected non-app backup target not to inherit the app runtime exception, got %v", err)
 	}
 }
@@ -954,7 +955,7 @@ func TestTenantCannotRunLegacyPolicyPointingAtAnotherTenant(t *testing.T) {
 			AppID:     policy.AppID,
 			Target:    policy.Target,
 		})
-		if !errors.Is(err, errBackupTargetNotAuthorized) {
+		if !errors.Is(err, backupworker.ErrTargetNotAuthorized) {
 			t.Fatalf("expected execution boundary to reject legacy mismatch policy %s, got %v", policy.Name, err)
 		}
 	}
@@ -1146,7 +1147,7 @@ func TestManualAppDatabaseBackupRejectsSuspendedManagedPostgresBeforeCreatingRun
 				Code  string `json:"code"`
 			}
 			mustDecodeJSON(t, recorder, &response)
-			if response.Error != managedPostgresSuspendedBackupMessage || response.Code != "conflict" {
+			if response.Error != backupworker.ManagedPostgresSuspendedMessage || response.Code != "conflict" {
 				t.Fatalf("expected actionable suspended postgres conflict, got %+v", response)
 			}
 		})
@@ -1198,7 +1199,7 @@ func TestBackupWorkerGuardsSuspendedManagedPostgresWithoutBlockingOtherTargets(t
 	}
 
 	suspendedApp := suspendManagedPostgresForBackupTest(t, fixture.stateStore, fixture.attackerApp)
-	if managedPostgresBackupTargetSuspended(suspendedApp, model.BackupTarget{Type: model.BackupTargetPersistentStorage}) {
+	if backupworker.ManagedPostgresTargetSuspended(suspendedApp, model.BackupTarget{Type: model.BackupTargetPersistentStorage}) {
 		t.Fatal("suspended postgres must not block a non-database backup target")
 	}
 	suspendedRun, err := fixture.stateStore.CreateBackupRun(model.BackupRun{
@@ -1225,7 +1226,7 @@ func TestBackupWorkerGuardsSuspendedManagedPostgresWithoutBlockingOtherTargets(t
 	}
 	if suspendedRun.Status != model.BackupRunStatusFailed ||
 		suspendedRun.ErrorCode != "managed_postgres_suspended" ||
-		suspendedRun.ErrorMessage != managedPostgresSuspendedBackupMessage {
+		suspendedRun.ErrorMessage != backupworker.ManagedPostgresSuspendedMessage {
 		t.Fatalf("expected deterministic suspended database failure, got %+v", suspendedRun)
 	}
 	if runnerCalls != 1 {
@@ -1358,7 +1359,7 @@ func TestAppBackupRunSelectsRequestedTargetPolicy(t *testing.T) {
 		if err != nil {
 			t.Fatalf("get selected app backup run: %v", err)
 		}
-		if backupRunTerminalStatus(finalRun.Status) {
+		if model.BackupRunTerminalStatus(finalRun.Status) {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -3143,9 +3144,7 @@ func TestControlPlaneBackupReverifiesFencingTokenAfterClaimBeforeRunner(t *testi
 	coordinationBackend := newStaleSameRunCoordinationBackend()
 	t.Cleanup(coordinationBackend.unblock)
 	serverA := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
-	serverB := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	configureStaleSameRunControlPlaneBackupCoordination(serverA, coordinationBackend)
-	configureStaleSameRunControlPlaneBackupCoordination(serverB, coordinationBackend)
 	var runnerMu sync.Mutex
 	runnerCalls := 0
 	runner := func(context.Context, model.BackupRun) ([]model.BackupArtifact, error) {
@@ -3155,7 +3154,6 @@ func TestControlPlaneBackupReverifiesFencingTokenAfterClaimBeforeRunner(t *testi
 		return nil, nil
 	}
 	serverA.backupRunner = runner
-	serverB.backupRunner = runner
 
 	aDone := make(chan struct{})
 	go func() {
@@ -3174,7 +3172,24 @@ func TestControlPlaneBackupReverifiesFencingTokenAfterClaimBeforeRunner(t *testi
 	bDone := make(chan struct{})
 	go func() {
 		defer close(bDone)
-		serverB.executeBackupRun(context.Background(), run.ID)
+		// Model an overlapping pre-upgrade API. It can still acquire the
+		// Kubernetes token without the new per-run session lock.
+		lease, err := coordinationBackend.factory(run.ID)
+		if err != nil {
+			t.Errorf("initialize old coordination Lease: %v", err)
+			return
+		}
+		defer lease.Close()
+		if held, err := lease.TryAcquireOrRenew(t.Context(), time.Now()); err != nil || !held {
+			t.Errorf("old API failed to acquire expired coordination Lease: %v %v", held, err)
+			return
+		}
+		if _, err := stateStore.ClaimBackupRun(run.ID, "pre-upgrade-api", time.Now(), backupRunLeaseTTL); !errors.Is(err, store.ErrConflict) {
+			t.Errorf("old API must lose the durable claim after taking the Lease: %v", err)
+		}
+		if released, err := lease.Release(t.Context(), time.Now()); err != nil || !released {
+			t.Errorf("old API failed to release its own coordination token: %v %v", released, err)
+		}
 	}()
 	select {
 	case <-coordinationBackend.secondTookOver:

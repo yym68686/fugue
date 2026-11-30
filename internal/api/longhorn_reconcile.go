@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"fugue/internal/backupworker"
 	"fugue/internal/model"
 	"fugue/internal/store"
 	"io"
@@ -106,7 +107,7 @@ func (s *Server) reconcileCompletedLonghornBackups(ctx context.Context, execute 
 			continue
 		}
 		targetSpec, _ := target["spec"].(map[string]any)
-		m := model.BackupManifest{RunID: id, PolicyID: run.PolicyID, Target: run.Target, Kind: model.BackupArtifactKindLonghornSnapshot, Format: "longhorn-remote-backup", CreatedAt: time.Now().UTC(), LogicalBytes: longhornSizeBytes(longhornStringValue(status["volumeSize"])), SizeBytes: longhornSizeBytes(longhornStringValue(status["size"])), Metadata: map[string]string{
+		m := model.BackupManifest{RunID: id, PolicyID: run.PolicyID, Target: run.Target, Kind: model.BackupArtifactKindLonghornSnapshot, Format: "longhorn-remote-backup", CreatedAt: time.Now().UTC(), LogicalBytes: backupworker.LonghornSizeBytes(longhornStringValue(status["volumeSize"])), SizeBytes: backupworker.LonghornSizeBytes(longhornStringValue(status["size"])), Metadata: map[string]string{
 			"longhorn_namespace": ns, "longhorn_backup_name": longhornObjectName(remote), "volume_name": longhornStringValue(status["volumeName"]), "backup_target_name": targetName, "backup_target_url": longhornStringValue(targetSpec["backupTargetURL"]), "longhorn_backup_url": longhornStringValue(status["url"]), "snapshot_name": longhornStringValue(status["snapshotName"]),
 		}}
 		if m.LogicalBytes <= 0 {
@@ -283,7 +284,7 @@ func waitLonghornRegistrationLock(ctx context.Context, db *store.Store, fn func(
 	ctx, cancel := context.WithTimeout(ctx, 50*time.Second)
 	defer cancel()
 	for {
-		acquired, err := db.WithAdvisoryLock(ctx, backupFailedRunGCLock, fn)
+		acquired, err := db.WithAdvisoryLock(ctx, store.BackupFailedRunObjectGCLock, fn)
 		if err != nil || acquired {
 			return acquired, err
 		}

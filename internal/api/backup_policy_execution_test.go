@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/backupworker"
 	"fugue/internal/model"
 )
 
@@ -25,14 +26,14 @@ func TestQueuedAutomaticBackupRechecksDisabledPolicy(t *testing.T) {
 				t.Fatal(err)
 			}
 			server := &Server{store: stateStore}
-			err = server.validateAutomaticBackupPolicy(run)
+			err = server.backupClaimChecks().ValidateAutomaticPolicy(run)
 			if trigger == model.BackupRunTriggerManual {
 				if err != nil {
 					t.Fatalf("explicit manual run was blocked: %v", err)
 				}
 				return
 			}
-			if err != errBackupPolicyDisabled {
+			if err != backupworker.ErrPolicyDisabled {
 				t.Fatalf("disabled policy accepted: %v", err)
 			}
 			configureTestControlPlaneBackupCoordination(server, nil)

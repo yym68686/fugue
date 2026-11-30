@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/backupworker"
 	"fugue/internal/model"
 	"fugue/internal/store"
 
@@ -130,7 +131,7 @@ func TestKubernetesControlPlaneBackupCoordinationLeaseLifecycle(t *testing.T) {
 	if created.Spec.LeaseDurationSeconds == nil || *created.Spec.LeaseDurationSeconds != 120 {
 		t.Fatalf("unexpected Lease duration: %+v", created.Spec.LeaseDurationSeconds)
 	}
-	token := created.Annotations[controlPlaneBackupCoordinationTokenAnnotation]
+	token := created.Annotations[backupworker.CoordinationTokenAnnotation]
 	if len(token) != 32 || strings.Trim(token, "0123456789abcdef") != "" {
 		t.Fatalf("expected a 128-bit lowercase hex fencing token, got %q", token)
 	}
@@ -152,19 +153,23 @@ func TestKubernetesControlPlaneBackupCoordinationLeaseLifecycle(t *testing.T) {
 	if releasedLease.Spec.LeaseDurationSeconds == nil || *releasedLease.Spec.LeaseDurationSeconds != 120 {
 		t.Fatalf("expected schema-valid duration after release: %+v", releasedLease.Spec.LeaseDurationSeconds)
 	}
-	if got := releasedLease.Annotations[controlPlaneBackupCoordinationTokenAnnotation]; got != "" {
+	if got := releasedLease.Annotations[backupworker.CoordinationTokenAnnotation]; got != "" {
 		t.Fatalf("expected fencing token to be cleared, got %q", got)
 	}
 }
 
 func TestExpiredBackupCoordinationHolderRequiresExactStoreProof(t *testing.T) {
 	t.Parallel()
+	takeOver := func(stateStore *store.Store, requested, holder string) bool {
+		return backupworker.CanTakeOverExpiredCoordinationHolder(requested, holder, func(id string) (model.BackupRun, error) {
+			return stateStore.GetBackupRun(id, "", true)
+		})
+	}
 
 	t.Run("same pending run allowed", func(t *testing.T) {
 		stateStore, backendID := newBackupCoordinationProofStore(t)
 		pending := createBackupCoordinationProofRun(t, stateStore, backendID, model.BackupRunStatusPending)
-		server := &Server{store: stateStore}
-		if !server.canTakeOverExpiredBackupCoordinationHolder(pending.ID, "backup/"+pending.ID) {
+		if !takeOver(stateStore, pending.ID, "backup/"+pending.ID) {
 			t.Fatal("same pending run should recover its expired execution token")
 		}
 	})
@@ -173,8 +178,7 @@ func TestExpiredBackupCoordinationHolderRequiresExactStoreProof(t *testing.T) {
 		stateStore, backendID := newBackupCoordinationProofStore(t)
 		terminal := createBackupCoordinationProofRun(t, stateStore, backendID, model.BackupRunStatusSucceeded)
 		requested := createBackupCoordinationProofRun(t, stateStore, backendID, model.BackupRunStatusPending)
-		server := &Server{store: stateStore}
-		if !server.canTakeOverExpiredBackupCoordinationHolder(requested.ID, "backup/"+terminal.ID) {
+		if !takeOver(stateStore, requested.ID, "backup/"+terminal.ID) {
 			t.Fatal("durably terminal old run should permit expired-holder takeover")
 		}
 	})
@@ -182,8 +186,7 @@ func TestExpiredBackupCoordinationHolderRequiresExactStoreProof(t *testing.T) {
 	t.Run("different pending run denied", func(t *testing.T) {
 		stateStore, backendID := newBackupCoordinationProofStore(t)
 		pending := createBackupCoordinationProofRun(t, stateStore, backendID, model.BackupRunStatusPending)
-		server := &Server{store: stateStore}
-		if server.canTakeOverExpiredBackupCoordinationHolder("backup_run_new", "backup/"+pending.ID) {
+		if takeOver(stateStore, "backup_run_new", "backup/"+pending.ID) {
 			t.Fatal("a different pending run is not proof that the old execution is finished")
 		}
 	})
@@ -191,24 +194,21 @@ func TestExpiredBackupCoordinationHolderRequiresExactStoreProof(t *testing.T) {
 	t.Run("running run denied", func(t *testing.T) {
 		stateStore, backendID := newBackupCoordinationProofStore(t)
 		running := createBackupCoordinationProofRun(t, stateStore, backendID, model.BackupRunStatusRunning)
-		server := &Server{store: stateStore}
-		if server.canTakeOverExpiredBackupCoordinationHolder("backup_run_new", "backup/"+running.ID) {
+		if takeOver(stateStore, "backup_run_new", "backup/"+running.ID) {
 			t.Fatal("running old run must never be taken over from store status alone")
 		}
 	})
 
 	t.Run("unknown run denied", func(t *testing.T) {
 		stateStore, _ := newBackupCoordinationProofStore(t)
-		server := &Server{store: stateStore}
-		if server.canTakeOverExpiredBackupCoordinationHolder("backup_run_new", "backup/missing") {
+		if takeOver(stateStore, "backup_run_new", "backup/missing") {
 			t.Fatal("missing run must fail closed")
 		}
 	})
 
 	t.Run("release holder denied", func(t *testing.T) {
 		stateStore, _ := newBackupCoordinationProofStore(t)
-		server := &Server{store: stateStore}
-		if server.canTakeOverExpiredBackupCoordinationHolder("backup_run_new", "release/123-1") {
+		if takeOver(stateStore, "backup_run_new", "release/123-1") {
 			t.Fatal("backup worker must never take over a release holder")
 		}
 	})

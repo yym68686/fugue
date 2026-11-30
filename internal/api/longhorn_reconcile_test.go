@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"fugue/internal/model"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"fugue/internal/model"
+	"fugue/internal/store"
 )
 
 func TestCompletedLonghornReconcileVerifiesBlocksBeforeAdoption(t *testing.T) {
@@ -86,7 +88,7 @@ func TestCompletedLonghornReconcileVerifiesBlocksBeforeAdoption(t *testing.T) {
 				t.Fatal("preview wrote artifact")
 			}
 			if !missing {
-				_, lockErr := db.WithAdvisoryLock(context.Background(), backupFailedRunGCLock, func() error {
+				_, lockErr := db.WithAdvisoryLock(context.Background(), store.BackupFailedRunObjectGCLock, func() error {
 					ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 					defer cancel()
 					_, err := server.reconcileCompletedLonghornBackups(ctx, true)
