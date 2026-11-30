@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/appmanageddb"
 	"fugue/internal/localpvsafety"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
@@ -1045,7 +1046,7 @@ func managedPostgresLiveStorageSize(ctx context.Context, client *kubeClient, nam
 }
 
 func managedPostgresInPlaceStorageExpansionRequired(current, desired *model.AppPostgresSpec, sourceRuntimeID, targetRuntimeID, requestedTargetNodeName string) bool {
-	return store.ManagedPostgresStorageGrowthInPlace(current, desired, sourceRuntimeID, targetRuntimeID, requestedTargetNodeName)
+	return appmanageddb.ManagedPostgresStorageGrowthInPlace(current, desired, sourceRuntimeID, targetRuntimeID, requestedTargetNodeName)
 }
 
 func databaseLocalizeStorageTarget(required bool, postgres *model.AppPostgresSpec) managedPostgresStorageTarget {
