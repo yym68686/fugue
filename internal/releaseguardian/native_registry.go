@@ -240,10 +240,18 @@ func nativeImageMediaType(mediaType types.MediaType) bool {
 }
 
 func matchesNativeOCIConfig(raw []byte, revision string) bool {
+	return matchesNativeOCIConfigArchitecture(raw, revision, "amd64")
+}
+
+func matchesNativeOCIConfigArchitecture(raw []byte, revision, architecture string) bool {
 	var config v1.ConfigFile
 	return json.Unmarshal(raw, &config) == nil && config.OS == "linux" &&
-		config.Architecture == "amd64" && config.Variant == "" &&
+		config.Architecture == architecture && validNativeOCIVariant(architecture, config.Variant) &&
 		config.Config.Labels["org.opencontainers.image.revision"] == revision
+}
+
+func validNativeOCIVariant(architecture, variant string) bool {
+	return variant == "" || architecture == "arm64" && variant == "v8"
 }
 
 func verifyNativeBlob(ctx context.Context, puller *remote.Puller, repo name.Repository, d v1.Descriptor, dest io.Writer) error {

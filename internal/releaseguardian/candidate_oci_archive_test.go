@@ -12,8 +12,19 @@ import (
 )
 
 func TestVerifyCandidateOCIArchive(t *testing.T) {
+	t.Run("amd64 default", func(t *testing.T) {
+		testCandidateOCIArchive(t, "amd64", "", "", "linux/arm64")
+	})
+	t.Run("arm64 requires explicit platform", func(t *testing.T) {
+		testCandidateOCIArchive(t, "arm64", "v8", "linux/arm64", "")
+	})
+}
+
+func testCandidateOCIArchive(t *testing.T, architecture, variant, platform, otherPlatform string) {
+	t.Helper()
 	var expected CandidateOCIArchive
 	expected.SourceRevision = strings.Repeat("a", 40)
+	expected.Platform = platform
 	marshal := func(value any) []byte {
 		t.Helper()
 		raw, err := json.Marshal(value)
@@ -29,7 +40,7 @@ func TestVerifyCandidateOCIArchive(t *testing.T) {
 		}
 		return v1.Descriptor{MediaType: media, Size: int64(len(raw)), Digest: hash}
 	}
-	config := marshal(v1.ConfigFile{OS: "linux", Architecture: "amd64",
+	config := marshal(v1.ConfigFile{OS: "linux", Architecture: architecture, Variant: variant,
 		Config: v1.Config{Labels: map[string]string{"org.opencontainers.image.revision": expected.SourceRevision}}})
 	layer := []byte("test layer bytes")
 	layerDesc := descriptor(types.OCILayer, layer)
@@ -37,7 +48,7 @@ func TestVerifyCandidateOCIArchive(t *testing.T) {
 	manifest := marshal(v1.Manifest{SchemaVersion: 2, MediaType: types.OCIManifestSchema1,
 		Config: configDesc, Layers: []v1.Descriptor{layerDesc}})
 	member := descriptor(types.OCIManifestSchema1, manifest)
-	member.Platform = &v1.Platform{OS: "linux", Architecture: "amd64"}
+	member.Platform = &v1.Platform{OS: "linux", Architecture: architecture, Variant: variant}
 	index := marshal(v1.IndexManifest{SchemaVersion: 2, MediaType: types.OCIImageIndex, Manifests: []v1.Descriptor{member}})
 	expected.ManifestDigest = member.Digest.String()
 	expected.ConfigDigest = configDesc.Digest.String()
@@ -70,8 +81,15 @@ func TestVerifyCandidateOCIArchive(t *testing.T) {
 	archive := pack(blobs)
 	expected.ArchiveDigest = digest(archive)
 	verified, err := VerifyCandidateOCIArchive(t.Context(), bytes.NewReader(archive), expected)
-	if err != nil || verified.Platform != "linux/amd64" || verified.VerifiedLayers != 1 {
+	if err != nil || verified.Platform != "linux/"+architecture || verified.VerifiedLayers != 1 {
 		t.Fatalf("candidate did not verify: %+v %v", verified, err)
+	}
+	for _, rejectedPlatform := range []string{otherPlatform, "linux/arm"} {
+		pins := expected
+		pins.Platform = rejectedPlatform
+		if _, err := VerifyCandidateOCIArchive(t.Context(), bytes.NewReader(archive), pins); err == nil {
+			t.Errorf("unexpectedly verified candidate as platform %q", rejectedPlatform)
+		}
 	}
 	corruptLayer := append(append([]entry{}, blobs[:4]...), entry{blobs[4].name, []byte("bad layer bytes!")})
 	opaq := []byte("unreferenced")

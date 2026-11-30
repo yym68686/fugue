@@ -33,7 +33,7 @@ import (
 )
 
 const usage = `usage: fugue-release-bootstrap verify-release-recovery-archive ARCHIVE EXPECTED_SHA256 [MIRROR_CONFIG]
-       fugue-release-bootstrap verify-candidate-oci-archive ARCHIVE SOURCE_SHA ARCHIVE_SHA256 MANIFEST_SHA256 CONFIG_SHA256
+       fugue-release-bootstrap verify-candidate-oci-archive ARCHIVE SOURCE_SHA ARCHIVE_SHA256 MANIFEST_SHA256 CONFIG_SHA256 [PLATFORM]
        fugue-release-bootstrap draft-release-registry-rehome ARCHIVE EXPECTED_SHA256 MIRROR_CONFIG
        fugue-release-bootstrap verify-release-registry-rehome BUNDLE EXPECTED_SHA256 [REGISTRY_ENDPOINT_CONFIG]
        fugue-release-bootstrap verify-release-registry-rehome-baseline BASELINE BASELINE_PIN BUNDLE BUNDLE_PIN [REGISTRY_ENDPOINT_CONFIG]

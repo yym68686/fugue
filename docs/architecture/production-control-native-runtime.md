@@ -1119,11 +1119,12 @@ Verify each archive using pins retained with the reviewed source revision.
 The archive SHA-256 comes from `SHA256SUMS`, and the manifest and config
 SHA-256 values come from `OCI_DIGESTS.tsv`. The bootstrapper checks the
 complete archive, architecture, revision label, config and each layer offline.
-Pass a file path or `-` to read the archive from standard input.
+Pass a file path or `-` to read the archive from standard input. Platform
+defaults to `linux/amd64`. Pass `linux/arm64` for an arm64 PostgreSQL archive.
 
 ```bash
 fugue-release-bootstrap verify-candidate-oci-archive ARCHIVE SOURCE_SHA \
-  ARCHIVE_SHA256 MANIFEST_SHA256 CONFIG_SHA256
+  ARCHIVE_SHA256 MANIFEST_SHA256 CONFIG_SHA256 [PLATFORM]
 ```
 
 From a host with separate registry intake credentials, `skopeo copy --all

@@ -34,6 +34,13 @@ func VerifyCandidateOCIArchive(ctx context.Context, archive io.Reader, expected 
 		!digestPattern.MatchString(expected.ArchiveDigest) {
 		return CandidateOCIArchive{}, errors.New("candidate archive requires source, archive, manifest and config pins")
 	}
+	if expected.Platform == "" {
+		expected.Platform = "linux/amd64"
+	}
+	if expected.Platform != "linux/amd64" && expected.Platform != "linux/arm64" {
+		return CandidateOCIArchive{}, errors.New("candidate archive requires platform linux/amd64 or linux/arm64")
+	}
+	architecture := strings.TrimPrefix(expected.Platform, "linux/")
 	hash := sha256.New()
 	bound := &io.LimitedReader{R: archive, N: maxCandidateArchiveBytes + 1}
 	raw := io.TeeReader(bound, hash)
@@ -111,9 +118,9 @@ func VerifyCandidateOCIArchive(ctx context.Context, archive io.Reader, expected 
 	if member.MediaType != types.OCIManifestSchema1 || len(member.URLs) != 0 ||
 		member.Digest.String() != expected.ManifestDigest || member.Size != int64(len(manifestBytes)) ||
 		digest(manifestBytes) != expected.ManifestDigest || member.Platform == nil ||
-		member.Platform.OS != "linux" || member.Platform.Architecture != "amd64" ||
-		member.Platform.Variant != "" || member.Platform.OSVersion != "" {
-		return CandidateOCIArchive{}, errors.New("candidate archive index did not match the pinned linux/amd64 manifest")
+		member.Platform.OS != "linux" || member.Platform.Architecture != architecture ||
+		!validNativeOCIVariant(architecture, member.Platform.Variant) || member.Platform.OSVersion != "" {
+		return CandidateOCIArchive{}, fmt.Errorf("candidate archive index did not match the pinned %s manifest", expected.Platform)
 	}
 	var manifest v1.Manifest
 	configBytes := metadata[configPath]
@@ -121,7 +128,7 @@ func VerifyCandidateOCIArchive(ctx context.Context, archive io.Reader, expected 
 		manifest.MediaType != types.OCIManifestSchema1 || manifest.Config.MediaType != types.OCIConfigJSON ||
 		manifest.Config.Digest.String() != expected.ConfigDigest || manifest.Config.Size != int64(len(configBytes)) ||
 		len(manifest.Config.URLs) != 0 || digest(configBytes) != expected.ConfigDigest ||
-		!matchesNativeOCIConfig(configBytes, expected.SourceRevision) ||
+		!matchesNativeOCIConfigArchitecture(configBytes, expected.SourceRevision, architecture) ||
 		len(manifest.Layers) == 0 || len(manifest.Layers) > 512 {
 		return CandidateOCIArchive{}, errors.New("candidate archive manifest or image configuration did not match the reviewed candidate")
 	}
@@ -137,7 +144,6 @@ func VerifyCandidateOCIArchive(ctx context.Context, archive io.Reader, expected 
 	if len(seen) != len(blobs) {
 		return CandidateOCIArchive{}, errors.New("candidate archive contains unreferenced OCI blobs")
 	}
-	expected.Platform = "linux/amd64"
 	expected.VerifiedLayers = len(seen)
 	return expected, nil
 }

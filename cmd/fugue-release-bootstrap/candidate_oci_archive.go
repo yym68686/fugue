@@ -13,8 +13,12 @@ import (
 )
 
 func verifyCandidateOCIArchive(ctx context.Context, args []string, out io.Writer) error {
-	if len(args) != 5 {
+	if len(args) != 5 && len(args) != 6 {
 		return errors.New(usage)
+	}
+	var platform string
+	if len(args) == 6 {
+		platform = args[5]
 	}
 	var input io.Reader = os.Stdin
 	if args[0] != "-" {
@@ -37,6 +41,7 @@ func verifyCandidateOCIArchive(ctx context.Context, args []string, out io.Writer
 		ArchiveDigest:  args[2],
 		ManifestDigest: args[3],
 		ConfigDigest:   args[4],
+		Platform:       platform,
 	})
 	if err != nil {
 		return err
