@@ -460,6 +460,16 @@ agreed, the candidate omitted no legacy suite, and the uncached full oracle
 passed across 199 packages. Store assembly still requires the current
 production verification schedule.
 
+The [backup inventory replay](https://github.com/yym68686/fugue/actions/runs/46475035194)
+at `5f5660056` ran 20 distinct inventory edits with independent warm caches
+on four-core Linux amd64 runners with Go 1.25.7 and `GOFLAGS=-p=4`. The
+candidate and existing checks passed every sample. Candidate P95 was 43.389s
+and existing P95 was 27.239s. Native and both Linux artifact plans agreed,
+no legacy suite was omitted, and the uncached module oracle passed with
+198 packages executing tests. The backup API contract and the dedicated
+worker integration test remain selected. This qualifies the backup edit case
+for the timing target. The Store assembly case must still pass separately.
+
 ## Production isolation decision
 
 The read-only Observation Worker recovery witness accepts `convergenceFrom`

@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import re
 import sys
 
 from scripts import prepush, prepush_shadow, prepush_shadow_fixture
@@ -27,6 +28,11 @@ def exact_outcome(output, package, test, action, diagnostic=""):
             and diagnostic in "".join(messages))
 
 
+def selects_uncached_contract(commands, consumer, test):
+    scopes = prepush_shadow.test_scopes(command for command in commands if "-count=1" in command)
+    return any(pattern is None or re.search(pattern, test) for pattern in scopes[consumer])
+
+
 def witness(case, timeout=900):
     (path, _, _), consumer, test, diagnostic = prepush_shadow_fixture.CONTRACTS[case]
     if prepush.git_output(["status", "--porcelain"]):
@@ -48,7 +54,7 @@ def witness(case, timeout=900):
         if (selection["scope"] != "dependency-closure"
                 or selection["paths"] != [path]
                 or selection["omittedLegacyPackagesBeforeFallback"]
-                or not any(consumer in cmd and "-count=1" in cmd for cmd in selection["goTests"])):
+                or not selects_uncached_contract(selection["goTests"], consumer, test)):
             raise ValueError(f"{profile} did not select the exact uncached downstream contract: {selection}")
 
     status, after = prepush.run(command, timeout)

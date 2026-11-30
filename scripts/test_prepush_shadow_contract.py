@@ -17,6 +17,16 @@ class ShadowContractTest(unittest.TestCase):
     package = "fugue/internal/imagetracking"
     test = "TestTrackingWriteCapabilityIsWiredOnlyAtComposition"
 
+    def test_requires_the_named_contract_in_an_uncached_selection(self):
+        package = "./internal/imagetracking"
+        full = ["go", "test", "-count=1", package]
+        filtered = ["go", "test", "-count=1", "-run", f"^{self.test}$", package]
+        unrelated = ["go", "test", "-count=1", "-run", "^TestUnrelated$", package]
+        for command in (full, filtered):
+            self.assertTrue(prepush_shadow_contract.selects_uncached_contract([command], package, self.test))
+        cached = [word for word in filtered if word != "-count=1"]
+        self.assertFalse(prepush_shadow_contract.selects_uncached_contract([cached, unrelated], package, self.test))
+
     def test_requires_exact_test_and_package_success(self):
         events = "\n".join((
             event(self.package, "pass", self.test),
