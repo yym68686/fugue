@@ -1307,10 +1307,13 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 	}{
 		{"candidate-binaries", []string{"actions/checkout", "actions/setup-go", "", "actions/upload-artifact"},
 			[]string{"env", "name", "run"}, []string{"go build -mod=readonly",
+				`"$tool" == fugue-api || "$tool" == fugue-release-guardian`,
+				`go version -m "$stage/fugue-release-guardian" | grep -F -- '-tags=fugue_native_control'`,
 				"bash deploy/capacity-recovery-observer/smoke-test.sh", `sha256sum "${tools[@]}" "${units[@]}" SOURCE_REVISION`}},
 		{"candidate-images", []string{"actions/checkout", "", "actions/upload-artifact"},
-			[]string{"env", "name", "run"}, []string{"docker buildx build", "--platform linux/amd64", "--output \"type=oci,dest=$archive\"", "org.opencontainers.image.revision", "sha256sum"}},
-		{"observer-tests", []string{"actions/checkout", "actions/setup-go", "", "", "", "", "", ""},
+			[]string{"env", "name", "run"}, []string{"docker buildx build", "--platform linux/amd64", "--output \"type=oci,dest=$archive\"", "org.opencontainers.image.revision", "sha256sum",
+				`"$component" == api || "$component" == release-guardian`, "options=(--target native)"}},
+		{"observer-tests", []string{"actions/checkout", "actions/setup-go", "", "", "", "", "", "", ""},
 			[]string{"env", "name", "run"}, []string{"go test -mod=readonly", "./internal/productioncontrol ./cmd/fugue-production-control",
 				"TestCapacityRecoveryObserverCutoverRestrictsBothEndpoints", "fugue-capacity-authority-test.json"}},
 		{"release-origin-test", []string{"actions/checkout", "azure/setup-helm", "", ""},
@@ -1348,18 +1351,23 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 						checks = []string{"go test -mod=readonly", "ObserveParticipationRecovery", "./internal/releaseguardian/participation"}
 					case 4:
 						keys = []string{"name", "run"}
+						checks = []string{"go test -mod=readonly -tags=fugue_native_control", "NativeGuardianImageRejectsLegacyCanary",
+							"DedicatedNativeGuardianDeclinesLegacyAuthorityRuntime", "NativeExecutorImageRequiresLaunchBinding",
+							"./cmd/fugue-release-guardian ./cmd/fugue-declarative-release"}
+					case 5:
+						keys = []string{"name", "run"}
 						checks = []string{"go test -mod=readonly", "^TestRegistryRehomeApprovalReadyDraft$", "^TestWorkloadMemoryShadow", "./internal/releaseguardian",
 							"^Test(LegacyKubeCredential|DeploymentFreeze)", "./cmd/fugue-production-control"}
-					case 5:
+					case 6:
 						checks = []string{`docker exec "$POSTGRES_FIXTURE" psql -X -U postgres -d fugue_test`,
 							"CREATE DATABASE fugue_test_control", "go test -mod=readonly", "^TestPostgresJournalReplayAndAtomicAudit$",
 							"./internal/productioncontrol", `.Action == "pass" and .Test == "TestPostgresJournalReplayAndAtomicAudit"`}
-					case 6:
+					case 7:
 						checks = []string{"sha512sum --check --strict", "envtest-v1.33.0-linux-amd64.tar.gz",
 							"export FUGUE_TEST_ENVTEST_ASSETS", "CREATE DATABASE fugue_test_rehome_dispatch", "CREATE DATABASE fugue_test_rehome_no_write",
 							"go test -mod=readonly -count=1 -json ./internal/releaseguardian", "TestDeploymentCutoverAdmissionAtProvider",
 							"TestRegistryRehomeKubernetes(FenceAtProvider|DispatchWithJournal|NoWriteSettlement)", `.Action == "pass" and .Test == $test`}
-					case 7:
+					case 8:
 						checks = []string{`docker exec "$POSTGRES_FIXTURE" psql -X -U postgres -d fugue_test`,
 							"CREATE DATABASE fugue_test_import_fence", "go test -mod=readonly", "^TestAppDatabaseImportActivationPostgres$", "./internal/dbimportworker"}
 					}
@@ -1419,10 +1427,10 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 		variables []string
 		databases []string
 	}{
-		{5, []string{"FUGUE_TEST_PRODUCTION_CONTROL_DATABASE_URL"}, []string{"fugue_test_control"}},
-		{6, []string{"FUGUE_TEST_REHOME_DISPATCH_DATABASE_URL", "FUGUE_TEST_REHOME_NO_WRITE_DATABASE_URL"},
+		{6, []string{"FUGUE_TEST_PRODUCTION_CONTROL_DATABASE_URL"}, []string{"fugue_test_control"}},
+		{7, []string{"FUGUE_TEST_REHOME_DISPATCH_DATABASE_URL", "FUGUE_TEST_REHOME_NO_WRITE_DATABASE_URL"},
 			[]string{"fugue_test_rehome_dispatch", "fugue_test_rehome_no_write"}},
-		{7, []string{"FUGUE_IMPORT_FENCE_TEST_DATABASE_URL"}, []string{"fugue_test_import_fence"}},
+		{8, []string{"FUGUE_IMPORT_FENCE_TEST_DATABASE_URL"}, []string{"fugue_test_import_fence"}},
 	} {
 		env := yamlMappingValue(t, observerSteps[fixture.step], "env")
 		if !reflect.DeepEqual(yamlMappingKeys(t, env), append(fixture.variables, "POSTGRES_FIXTURE")) ||
