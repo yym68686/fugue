@@ -414,6 +414,20 @@ and [Store assembly](https://github.com/yym68686/fugue/actions/runs/46306388367)
 
 ## Production isolation decision
 
+The read-only Observation Worker recovery witness accepts `convergenceFrom`
+and `convergenceSegment` (1 or 2) for an exact settled Pod. Submit the first
+12-hour query after hour 12, while Prometheus still retains the beginning of
+the window; submit the second after hour 24. Each ready collector must report
+every minute for the three scrape endpoints, the committed rollup watermark
+and all four retention lanes. The window starts after the verified Pod started
+and cannot include missing series, stale progress or a different writer.
+Download both artifacts from their successful observation jobs, retaining
+their run IDs, then use `python3 -m scripts.verify_observation_worker_recovery
+--combine-receipts FIRST SECOND` to require contiguous coverage from the same
+release and Pod. This does not change metrics retention or prove a restart or
+completed cutover. Gate D still requires independent canary, dependency
+timeout, restart and timed rollback receipts.
+
 Observation Worker deployment checks the exact worker registration, database
 and retention inputs, deployment action, and the shared workflow gates before
 each provisioning call and rollout. An unrelated deployment job or registry
