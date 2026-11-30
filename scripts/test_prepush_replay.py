@@ -96,6 +96,9 @@ class ReplayTest(unittest.TestCase):
     def test_tests_first_orders_only_shadow_execution_and_keeps_builds(self):
         self.assert_ordered_shadow("shadow_test_first", ["test", "build"])
 
+    def test_graph_owner_is_compiled_before_dependent_code_and_tests(self):
+        self.assert_ordered_shadow("shadow_owner_first", ["owner-compile", "run-verification", "run-verification"])
+
     def assert_ordered_shadow(self, option, expected_order):
         results = []
         seen = []
@@ -104,6 +107,8 @@ class ReplayTest(unittest.TestCase):
         vet_command = ["go", "vet", "./internal/backupusage"]
         vet_started = Event()
         openapi_started = Event()
+        owner_compiled = Event()
+        owner_compile = ["go", "build", "-o", os.devnull, "./internal/backupusage"]
 
         def command(args, _timeout):
             if args == vet_command:
@@ -115,13 +120,22 @@ class ReplayTest(unittest.TestCase):
                 self.assertTrue(openapi_started.wait(timeout=2), "OpenAPI should start before affected tests finish")
             if args == compile_command and option == "shadow_build_first":
                 self.assertFalse(openapi_started.is_set(), "build-first keeps OpenAPI after the build")
+            if args == owner_compile:
+                self.assertTrue(openapi_started.wait(timeout=2), "OpenAPI can run during owner compilation")
+                seen.append("owner-compile")
+                owner_compiled.set()
             if args in (compile_command, test_command):
-                seen.append(args[1])
+                if option == "shadow_owner_first":
+                    self.assertTrue(owner_compiled.is_set())
+                    seen.append("run-verification")
+                else:
+                    seen.append(args[1])
             return 0, ""
 
         with self.assertRaisesRegex(ValueError, "non-authorizing shadow"):
             prepush._run_gate(**{option: True})
-        selection = {"scope": "dependency-closure", "goTests": [test_command], "goBuilds": [compile_command]}
+        selection = {"scope": "dependency-closure", "goRuntimeOwner": "./internal/backupusage",
+                     "goTests": [test_command], "goBuilds": [compile_command]}
         with (
             mock.patch.dict(os.environ, {"PREPUSH_TIMEOUT_SECONDS": "5"}),
             mock.patch.object(prepush, "resolve_base", return_value="HEAD"),

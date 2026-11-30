@@ -507,10 +507,10 @@ def main() -> int:
 
 
 def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=False,
-              shadow_full_timeout=None, shadow_test_first=False) -> int:
-    if shadow_build_first and shadow_test_first:
+              shadow_full_timeout=None, shadow_test_first=False, shadow_owner_first=False) -> int:
+    if sum((shadow_build_first, shadow_test_first, shadow_owner_first)) > 1:
         raise ValueError("shadow compile ordering is mutually exclusive")
-    if (shadow_build_first or shadow_test_first or shadow_full_timeout is not None) and (
+    if (shadow_build_first or shadow_test_first or shadow_owner_first or shadow_full_timeout is not None) and (
         shadow_select is None or shadow_result is None
     ):
         raise ValueError("shadow scheduling requires a non-authorizing shadow result")
@@ -538,6 +538,7 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
     compile_task = ("compile-all", ["go", "build", "-p", "4", "./..."])
     build_before_tests = False
     tests_before_build = False
+    owner_compile = None
     use_full_timeout = False
     if shadow_select is not None:
         if shadow_result is None:
@@ -549,6 +550,9 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
                               and compile_task[1] is not None)
         tests_before_build = (shadow_test_first and selection.get("scope") == "dependency-closure"
                               and compile_task[1] is not None and bool(test_commands))
+        if shadow_owner_first and selection.get("scope") == "dependency-closure":
+            owner = selection["goRuntimeOwner"]
+            owner_compile = ["go", "build", "-o", os.devnull, owner]
         if selection.get("scope") == "full" and shadow_full_timeout is not None:
             use_full_timeout = True
             deadline = started + shadow_full_timeout
@@ -559,7 +563,7 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
         ],
     }
     non_go_tasks: dict[str, list[str] | None] = {}
-    if tests_before_build:
+    if tests_before_build or owner_compile:
         # The generator reads the OpenAPI source and checked-in output. Its
         # check does not use the artifact built from the selected Go packages.
         non_go_tasks["openapi-generated"] = go_dependent_tasks.pop("openapi-generated")
@@ -782,15 +786,23 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
     with concurrent.futures.ThreadPoolExecutor(max_workers=phase_one_workers) as phase_one:
         compile_name, compile_command = compile_task
         compile_future = None
+        non_go_futures = {}
+        if owner_compile:
+            openapi_command = non_go_tasks.pop("openapi-generated")
+            non_go_futures[phase_one.submit(execute, "openapi-generated", openapi_command)] = "openapi-generated"
+            # Share the changed package's compiled artifact before starting
+            # independent test and build processes against the same cache.
+            owner_status, owner_output, owner_before = execute("owner-compile", owner_compile)
+            record("owner-compile", owner_before, owner_status, owner_output)
         if compile_command and not tests_before_build:
             compile_future = phase_one.submit(execute, compile_name, compile_command)
         affected_futures = {}
         if test_commands and not build_before_tests:
             affected_futures[phase_one.submit(execute, "affected-tests", None)] = "affected-tests"
-        non_go_futures = {
+        non_go_futures.update({
             phase_one.submit(execute, name, command): name
             for name, command in non_go_tasks.items()
-        }
+        })
 
         for name, check in local_checks.items():
             before = time.monotonic()

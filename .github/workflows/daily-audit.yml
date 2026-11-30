@@ -47,6 +47,10 @@ on:
         description: 'Experiment with running affected tests before compiling the selected runtime closure'
         type: boolean
         default: false
+      shadow_owner_first:
+        description: 'Experiment with compiling the changed Go package first using its resolved graph owner'
+        type: boolean
+        default: false
       shadow_verify_targets:
         description: 'Count artifact target agreement checks inside each incremental candidate budget'
         type: boolean
@@ -143,6 +147,7 @@ jobs:
         env:
           SHADOW_BUILD_FIRST: ${{ inputs.shadow_build_first }}
           SHADOW_TEST_FIRST: ${{ inputs.shadow_test_first }}
+          SHADOW_OWNER_FIRST: ${{ inputs.shadow_owner_first }}
           SHADOW_VERIFY_TARGETS: ${{ inputs.shadow_verify_targets }}
         run: |
           set -euo pipefail
@@ -153,6 +158,9 @@ jobs:
           fi
           if [[ "$SHADOW_TEST_FIRST" == "true" ]]; then
             extra+=(--test-first)
+          fi
+          if [[ "$SHADOW_OWNER_FIRST" == "true" ]]; then
+            extra+=(--owner-first)
           fi
           if [[ "$SHADOW_VERIFY_TARGETS" == "true" ]]; then
             extra+=(--verify-targets)

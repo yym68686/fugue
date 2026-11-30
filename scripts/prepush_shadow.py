@@ -175,6 +175,7 @@ def omitted_legacy_packages(legacy, candidate):
 def full(reason):
     return {
         "scope": "full", "reason": reason,
+        "goRuntimeOwner": None,
         "goTests": [["go", "test", "-count=1", "./..."]], "goBuilds": [["go", "build", "./..."]],
     }
 
@@ -286,6 +287,7 @@ def select(paths, packages, root, *, repository_tests=(), application_source_tes
     return {
         "scope": "dependency-closure" if runtime_edits else "test-only",
         "reason": "one package owner; Go imports and declared test inputs resolved",
+        "goRuntimeOwner": labels[next(iter(runtime_edits))] if runtime_edits else None,
         "goTests": test_commands,
         "goBuilds": commands_for("build", {labels[name] for name in compiled}),
     }
@@ -372,7 +374,7 @@ def compare_targets(base, targets):
     for target, candidate in zip(unique_targets, candidates, strict=True):
         goos, goarch = target.split("/")
         differences = [key for key in (
-            "scope", "goTests", "goBuilds", "omittedLegacyPackagesBeforeFallback",
+            "scope", "goRuntimeOwner", "goTests", "goBuilds", "omittedLegacyPackagesBeforeFallback",
         ) if candidate[key] != native[key]]
         comparisons.append({
             "profile": {**native_env, "GOOS": goos, "GOARCH": goarch, "CGO_ENABLED": "0"},

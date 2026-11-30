@@ -57,13 +57,15 @@ def legacy_sample():
         }
 
 
-def candidate_sample(*, build_first=False, verify_targets=False, test_first=False):
+def candidate_sample(*, build_first=False, verify_targets=False, test_first=False, owner_first=False):
     results = []
     started = time.monotonic()
     selector = prepush_shadow.conservative_report if verify_targets else prepush_shadow.report
     ordering = {"shadow_build_first": build_first}
     if test_first:
         ordering["shadow_test_first"] = True
+    if owner_first:
+        ordering["shadow_owner_first"] = True
     result = prepush._run_gate(shadow_select=selector, shadow_result=results.append, **ordering)
     sample = results.pop()
     sample["elapsedMs"] = round((time.monotonic() - started) * 1000)
@@ -188,6 +190,8 @@ def check_selection(sample, expected, label):
     for field in ("scope", "paths", "goTests", "goBuilds", "omittedLegacyPackagesBeforeFallback"):
         if observed[field] != expected[field]:
             raise ValueError(f"shadow selection drifted in {label}: {field}")
+    if observed.get("goRuntimeOwner") != expected.get("goRuntimeOwner"):
+        raise ValueError(f"shadow selection drifted in {label}: goRuntimeOwner")
 
 
 def replay(case, base, count, run_oracle, oracle_timeout):
@@ -236,7 +240,7 @@ def replay(case, base, count, run_oracle, oracle_timeout):
 
 
 def replay_incremental(case, base, count, oracle_timeout, *, build_first=False, verify_targets=False,
-                       test_first=False):
+                       test_first=False, owner_first=False):
     # Each policy warms its own baseline cache. Every measured pair uses the
     # same Go source, and neither cache has seen those exact bytes previously.
     if (prepush.git_output(["rev-parse", base]) != prepush.git_output(["rev-parse", "HEAD"])
@@ -280,9 +284,9 @@ def replay_incremental(case, base, count, oracle_timeout, *, build_first=False, 
                 if index == 0:
                     target_comparison = prepush_shadow.compare_targets(base, prepush_shadow.ARTIFACT_PROFILES)
                 candidate = candidate_sample
-                if build_first or verify_targets or test_first:
+                if build_first or verify_targets or test_first or owner_first:
                     candidate = lambda: candidate_sample(build_first=build_first, verify_targets=verify_targets,
-                                                         test_first=test_first)
+                                                         test_first=test_first, owner_first=owner_first)
                 order = [("legacy", legacy_sample), ("candidate", candidate)]
                 if index % 2:
                     order.reverse()
@@ -312,6 +316,8 @@ def replay_incremental(case, base, count, oracle_timeout, *, build_first=False, 
         schedule = "dependency-build-first"
     elif test_first:
         schedule = "dependency-tests-first-with-openapi-parallel"
+    elif owner_first:
+        schedule = "package-owner-first-with-openapi-parallel"
     return {
         "apiVersion": "prepush.fugue.dev/replay-v1",
         "kind": "ShadowExperiment",
@@ -343,6 +349,7 @@ def main():
     ordering = parser.add_mutually_exclusive_group()
     ordering.add_argument("--build-first", action="store_true", help="build dependencies before affected tests in shadow")
     ordering.add_argument("--test-first", action="store_true", help="run affected tests before building dependencies in shadow")
+    ordering.add_argument("--owner-first", action="store_true", help="compile the changed package before parallel checks in shadow")
     parser.add_argument("--verify-targets", action="store_true", help="include artifact graph verification in each candidate timing")
     parser.add_argument("--full-fallback-witness", action="store_true",
                         help="run one broad verification with the full local timeout, without a receipt")
@@ -351,8 +358,8 @@ def main():
         parser.error("samples and oracle-timeout must be positive")
     if options.incremental and options.case not in prepush_shadow_fixture.CASES:
         parser.error("--incremental requires a known representative edit case")
-    if (options.build_first or options.test_first or options.verify_targets) and not options.incremental:
-        parser.error("--build-first, --test-first and --verify-targets require --incremental")
+    if (options.build_first or options.test_first or options.owner_first or options.verify_targets) and not options.incremental:
+        parser.error("shadow ordering and --verify-targets require --incremental")
     if options.full_fallback_witness and (options.incremental or options.full_oracle):
         parser.error("--full-fallback-witness cannot be combined with timing or oracle modes")
     try:
@@ -368,7 +375,8 @@ def main():
         elif options.incremental:
             result = replay_incremental(options.case, os.environ["PREPUSH_BASE_REF"],
                                         options.samples, options.oracle_timeout, build_first=options.build_first,
-                                        verify_targets=options.verify_targets, test_first=options.test_first)
+                                        verify_targets=options.verify_targets, test_first=options.test_first,
+                                        owner_first=options.owner_first)
         else:
             result = replay(options.case, os.environ["PREPUSH_BASE_REF"], options.samples,
                             options.full_oracle, options.oracle_timeout)
