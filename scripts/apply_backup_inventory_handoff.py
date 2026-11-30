@@ -88,14 +88,14 @@ def activation_sql(provision, uid):
     marker = f"{ROLE_SCHEMA}:{uid}:{hashlib.sha256(INSTALLER.read_bytes()).hexdigest()}"
     return f"""
 BEGIN ISOLATION LEVEL READ COMMITTED;
-SET LOCAL statement_timeout = '5s';
-SET LOCAL lock_timeout = '250ms';
+SET LOCAL statement_timeout = '18s';
+SET LOCAL lock_timeout = '16s';
 {provision.identity_sql()}
 DO $activate$
 BEGIN
-    IF NOT pg_try_advisory_xact_lock(hashtextextended('{OWNER}',0)) THEN
-        RAISE EXCEPTION 'backup inventory has an in-flight page' USING ERRCODE='55P03';
-    END IF;
+    -- Queue the exclusive request so new shared page claims cannot overtake
+    -- it. The lock timeout bounds the wait on an existing page.
+    PERFORM pg_advisory_xact_lock(hashtextextended('{OWNER}',0));
     IF fugue_backup_inventory.owner_v1()<>'api'
        OR EXISTS (SELECT FROM fugue_backup_inventory.progress)
        OR NOT EXISTS (SELECT FROM pg_roles r WHERE r.rolname='{ROLE}' AND r.rolcanlogin AND r.rolconnlimit=6
