@@ -30,7 +30,7 @@
                   {"name": "GOMEMLIMIT", "value": "192MiB"}
                 ],
                 "securityContext": {"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": {"drop": ["ALL"]}},
-                "resources": {"requests": {"cpu": "25m", "memory": "48MiB"}, "limits": {"cpu": "250m", "memory": "256MiB"}},
+                "resources": {"requests": {"cpu": "25m", "memory": "48Mi"}, "limits": {"cpu": "250m", "memory": "256Mi"}},
                 "startupProbe": {"httpGet": {"path": "/healthz", "port": "metrics"}, "periodSeconds": 3, "failureThreshold": 14},
                 "livenessProbe": {"httpGet": {"path": "/healthz", "port": "metrics"}, "timeoutSeconds": 3, "periodSeconds": 15},
                 "readinessProbe": {"httpGet": {"path": "/readyz", "port": "metrics"}, "timeoutSeconds": 3, "periodSeconds": 5}
