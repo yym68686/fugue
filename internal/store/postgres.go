@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/appmailpg"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -317,12 +318,12 @@ var postgresSchemaStatements = []string{
 		created_at TIMESTAMPTZ NOT NULL,
 		updated_at TIMESTAMPTZ NOT NULL
 	)`,
-	`CREATE TABLE IF NOT EXISTS fugue_mail_platform_config (id TEXT PRIMARY KEY CHECK(id='platform'), body JSONB NOT NULL)`,
-	`CREATE TABLE IF NOT EXISTS fugue_app_mail_bindings (app_id TEXT PRIMARY KEY, generation BIGINT NOT NULL CHECK(generation>0), body JSONB NOT NULL)`,
-	appMailReconcileTableSQL,
-	appMailReconcileIndexSQL,
-	appMailReconcileEnqueueSQL,
-	appMailReconcileTriggerSQL,
+	appmailpg.PlatformConfigTableSQL,
+	appmailpg.BindingsTableSQL,
+	appmailpg.ReconcileTableSQL,
+	appmailpg.ReconcileIndexSQL,
+	appmailpg.ReconcileEnqueueSQL,
+	appmailpg.ReconcileTriggerSQL,
 	`CREATE UNIQUE INDEX IF NOT EXISTS idx_fugue_apps_tenant_project_name_ci ON fugue_apps (tenant_id, project_id, lower(name))`,
 	`CREATE TABLE IF NOT EXISTS fugue_app_recoveries (
 		id TEXT PRIMARY KEY,

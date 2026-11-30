@@ -1,16 +1,20 @@
-package store
+package appmailpg
 
 import (
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"time"
 
+	"fugue/internal/appmail/contract"
 	"fugue/internal/model"
+	storecontract "fugue/internal/store/contract"
 )
 
-const appMailReconcileTableSQL = `CREATE TABLE IF NOT EXISTS fugue_app_mail_reconcile (
+const PlatformConfigTableSQL = `CREATE TABLE IF NOT EXISTS fugue_mail_platform_config (id TEXT PRIMARY KEY CHECK(id='platform'), body JSONB NOT NULL)`
+const BindingsTableSQL = `CREATE TABLE IF NOT EXISTS fugue_app_mail_bindings (app_id TEXT PRIMARY KEY, generation BIGINT NOT NULL CHECK(generation>0), body JSONB NOT NULL)`
+
+const ReconcileTableSQL = `CREATE TABLE IF NOT EXISTS fugue_app_mail_reconcile (
 	app_id TEXT PRIMARY KEY REFERENCES fugue_app_mail_bindings(app_id) ON DELETE CASCADE,
 	generation BIGINT NOT NULL CHECK(generation > 0),
 	next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -22,13 +26,13 @@ const appMailReconcileTableSQL = `CREATE TABLE IF NOT EXISTS fugue_app_mail_reco
 	CHECK ((lease_id IS NULL) = (lease_expires_at IS NULL))
 )`
 
-const appMailReconcileIndexSQL = `CREATE INDEX IF NOT EXISTS idx_fugue_app_mail_reconcile_due
+const ReconcileIndexSQL = `CREATE INDEX IF NOT EXISTS idx_fugue_app_mail_reconcile_due
 	ON fugue_app_mail_reconcile(next_attempt_at, app_id)`
 
 // Enqueue in the same transaction as intent, including writes from still
 // running older API binaries. DNS-only updates are not new lifecycle intent.
 // A new generation remains due but does not steal an in-flight lease.
-const appMailReconcileEnqueueSQL = `CREATE OR REPLACE FUNCTION fugue_enqueue_app_mail_reconcile()
+const ReconcileEnqueueSQL = `CREATE OR REPLACE FUNCTION fugue_enqueue_app_mail_reconcile()
 	RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
 	BEGIN
 		INSERT INTO fugue_app_mail_reconcile(app_id,generation) VALUES(NEW.app_id,NEW.generation)
@@ -39,43 +43,14 @@ const appMailReconcileEnqueueSQL = `CREATE OR REPLACE FUNCTION fugue_enqueue_app
 	END
 	$$`
 
-const appMailReconcileTriggerSQL = `CREATE OR REPLACE TRIGGER fugue_app_mail_reconcile_enqueue
+const ReconcileTriggerSQL = `CREATE OR REPLACE TRIGGER fugue_app_mail_reconcile_enqueue
 	AFTER INSERT OR UPDATE OF generation ON fugue_app_mail_bindings
 	FOR EACH ROW EXECUTE FUNCTION fugue_enqueue_app_mail_reconcile()`
 
 // This key is not set by schema bootstrap or either component. The production
 // handoff must explicitly settle both live and rollback revisions first.
 const appMailReconcileOwnerKey = "app-mail-reconcile/owner/v1"
-const appMailLegacyPeriodicLock = "app-mail-reconcile"
 const appMailReconcileSeedKey = "app-mail-reconcile/seed/v1"
-
-type AppMailReconcileLease struct {
-	Binding   model.AppMailBinding
-	ID        string
-	ExpiresAt time.Time
-}
-
-type AppMailReconcileResult string
-
-const (
-	AppMailReconcileSynced              AppMailReconcileResult = "synced"
-	AppMailReconcileProviderUnavailable AppMailReconcileResult = "provider_unavailable"
-	AppMailReconcileMetadataUnavailable AppMailReconcileResult = "metadata_unavailable"
-	AppMailReconcileDesiredChanged      AppMailReconcileResult = "desired_changed"
-)
-
-type AppMailReconcileStatus struct {
-	Generation    uint64
-	NextAttemptAt time.Time
-	AttemptCount  int
-	LastSuccessAt *time.Time
-	LastResult    AppMailReconcileResult
-}
-
-type AppMailReconcileControl struct {
-	Owner  string
-	Seeded bool
-}
 
 type appMailReconcileSeed struct {
 	After    string `json:"after,omitempty"`
@@ -84,21 +59,21 @@ type appMailReconcileSeed struct {
 
 // AppMailStandbyWitness selects at most one existing live binding. It never
 // claims work, changes the binding, or returns credentials.
-func (s *Store) AppMailStandbyWitness(ctx context.Context) (model.AppMailBinding, error) {
+func (r Repository) AppMailStandbyWitness(ctx context.Context) (model.AppMailBinding, error) {
 	var binding model.AppMailBinding
 	var appID string
 	var generation uint64
 	var raw []byte
-	if err := s.db.QueryRowContext(ctx, `SELECT app_id,generation,body
+	if err := r.db.QueryRowContext(ctx, `SELECT app_id,generation,body
 		FROM fugue_app_mail_bindings WHERE body->>'state'='active'
 		ORDER BY app_id LIMIT 1`).Scan(&appID, &generation, &raw); err != nil {
-		return binding, mapDBErr(err)
+		return binding, r.mapError(err)
 	}
 	if err := json.Unmarshal(raw, &binding); err != nil {
 		return binding, err
 	}
 	if binding.AppID != appID || binding.Generation != generation || binding.State != "active" {
-		return model.AppMailBinding{}, ErrConflict
+		return model.AppMailBinding{}, storecontract.ErrConflict
 	}
 	return binding, nil
 }
@@ -106,12 +81,12 @@ func (s *Store) AppMailStandbyWitness(ctx context.Context) (model.AppMailBinding
 // PrepareAppMailReconciliation advances at most one bounded initialization
 // page. Its database cursor and work entries commit together; leader changes
 // or cancellation cannot skip unfinished bindings. This never sets the owner.
-func (s *Store) PrepareAppMailReconciliation(ctx context.Context) (AppMailReconcileControl, error) {
-	control, seed, err := readAppMailReconcileControl(ctx, s.db)
+func (r Repository) PrepareAppMailReconciliation(ctx context.Context) (contract.AppMailReconcileControl, error) {
+	control, seed, err := readAppMailReconcileControl(ctx, r.db)
 	if err != nil || seed.Complete {
 		return control, err
 	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return control, err
 	}
@@ -147,8 +122,8 @@ func (s *Store) PrepareAppMailReconciliation(ctx context.Context) (AppMailReconc
 	return control, nil
 }
 
-func readAppMailReconcileControl(ctx context.Context, db appMailReconcileQueryer) (AppMailReconcileControl, appMailReconcileSeed, error) {
-	var control AppMailReconcileControl
+func readAppMailReconcileControl(ctx context.Context, db appMailReconcileQueryer) (contract.AppMailReconcileControl, appMailReconcileSeed, error) {
+	var control contract.AppMailReconcileControl
 	var seed appMailReconcileSeed
 	var raw string
 	var trigger bool
@@ -162,83 +137,22 @@ func readAppMailReconcileControl(ctx context.Context, db appMailReconcileQueryer
 					AND tgfoid='fugue_enqueue_app_mail_reconcile()'::regprocedure
 			)`, appMailReconcileOwnerKey, appMailReconcileSeedKey).Scan(&control.Owner, &raw, &trigger)
 	if err != nil {
-		return AppMailReconcileControl{}, seed, err
+		return contract.AppMailReconcileControl{}, seed, err
 	}
 	if !trigger || (control.Owner != "api" && control.Owner != "controller") {
-		return AppMailReconcileControl{}, seed, errors.New("mail reconciliation owner or enqueue trigger is invalid")
+		return contract.AppMailReconcileControl{}, seed, errors.New("mail reconciliation owner or enqueue trigger is invalid")
 	}
 	if raw != "" && (json.Unmarshal([]byte(raw), &seed) != nil || seed.Complete == (seed.After != "")) {
-		return AppMailReconcileControl{}, seed, errors.New("mail reconciliation seed checkpoint is invalid")
+		return contract.AppMailReconcileControl{}, seed, errors.New("mail reconciliation seed checkpoint is invalid")
 	}
 	control.Seeded = seed.Complete
 	return control, seed, nil
 }
 
-// WithLegacyAppMailReconciliation gates both the periodic legacy writer and
-// every foreground binding PUT. The transaction keeps the shared handoff
-// fence from releasing merely because the HTTP caller disconnected; the
-// caller still cancels its own bounded request. Transfer takes the exclusive
-// lock in the same transaction as setting the owner. The separate periodic
-// lock is the exact PostgreSQL key taken by pre-compatibility API binaries.
-func (s *Store) WithLegacyAppMailReconciliation(ctx context.Context, periodic bool, fn func() error) (bool, error) {
-	if fn == nil {
-		return false, ErrInvalidInput
-	}
-	if err := ctx.Err(); err != nil {
-		return false, err
-	}
-	fenceCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 45*time.Second)
-	defer cancel()
-	tx, err := s.db.BeginTx(fenceCtx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback()
-	if _, err = tx.ExecContext(fenceCtx, `SET LOCAL lock_timeout='2s'`); err != nil {
-		return false, err
-	}
-	if periodic {
-		var acquired bool
-		err = tx.QueryRowContext(fenceCtx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`, appMailLegacyPeriodicLock).Scan(&acquired)
-		if err != nil || !acquired {
-			return false, err
-		}
-	}
-	if _, err = tx.ExecContext(fenceCtx, `SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))`, appMailReconcileOwnerKey); err != nil {
-		return false, err
-	}
-	// This is a subsequent READ COMMITTED statement: a reader admitted
-	// behind the exclusive transition must see the newly committed owner.
-	var owner string
-	if err = tx.QueryRowContext(fenceCtx, `SELECT COALESCE((SELECT value FROM fugue_meta WHERE key=$1),'api')`, appMailReconcileOwnerKey).Scan(&owner); err != nil {
-		return false, err
-	}
-	switch owner {
-	case "controller":
-		return false, nil
-	case "api":
-	default:
-		return false, errors.New("unknown app mail reconciliation owner")
-	}
-	if err = ctx.Err(); err != nil {
-		return false, err
-	}
-	if err = fn(); err != nil {
-		return true, err
-	}
-	return true, tx.Commit()
-}
-
-// SeedAppMailReconciliation installs work for pre-existing bindings in
-// bounded pages. A caller checkpoints the returned cursor between pages.
-// A concurrent generation change wins through the enqueue trigger.
-func (s *Store) SeedAppMailReconciliation(ctx context.Context, after string, limit int) (string, error) {
-	return seedAppMailReconciliation(ctx, s.db, after, limit)
-}
-
+// The enqueue trigger wins over seeding when the generation changes.
 func seedAppMailReconciliation(ctx context.Context, db appMailReconcileQueryer, after string, limit int) (string, error) {
 	if limit < 1 || limit > 100 {
-		return after, ErrInvalidInput
+		return after, storecontract.ErrInvalidInput
 	}
 	var cursor string
 	err := db.QueryRowContext(ctx, `
@@ -258,13 +172,13 @@ func seedAppMailReconciliation(ctx context.Context, db appMailReconcileQueryer, 
 // ClaimAppMailReconciliation takes one due generation using the database
 // clock. The executor must use a deadline safely inside this one-minute
 // lease and Mailflare must fence replay after an ambiguous HTTP result.
-func (s *Store) ClaimAppMailReconciliation(ctx context.Context) (AppMailReconcileLease, bool, error) {
+func (r Repository) ClaimAppMailReconciliation(ctx context.Context) (contract.AppMailReconcileLease, bool, error) {
 	id := model.NewID("maillease")
-	var out AppMailReconcileLease
+	var out contract.AppMailReconcileLease
 	var raw []byte
 	var appID string
 	var generation uint64
-	err := s.db.QueryRowContext(ctx, `
+	err := r.db.QueryRowContext(ctx, `
 		WITH due AS MATERIALIZED (
 			SELECT work.app_id,work.generation,binding.body
 			FROM fugue_app_mail_reconcile work
@@ -303,19 +217,19 @@ type appMailReconcileQueryer interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-func requireAppMailReconciliationLease(ctx context.Context, db appMailReconcileQueryer, query string, lease AppMailReconcileLease) error {
+func requireAppMailReconciliationLease(ctx context.Context, db appMailReconcileQueryer, query string, lease contract.AppMailReconcileLease) error {
 	if lease.ID == "" || lease.Binding.AppID == "" || lease.Binding.Generation == 0 {
-		return ErrInvalidInput
+		return storecontract.ErrInvalidInput
 	}
 	var valid bool
 	err := db.QueryRowContext(ctx, query, lease.Binding.AppID, lease.Binding.Generation, lease.ID, appMailReconcileOwnerKey).Scan(&valid)
 	if errors.Is(err, sql.ErrNoRows) {
-		return ErrConflict
+		return storecontract.ErrConflict
 	}
 	return err
 }
 
-func lockAppMailReconciliationLease(ctx context.Context, tx *sql.Tx, lease AppMailReconcileLease) error {
+func lockAppMailReconciliationLease(ctx context.Context, tx *sql.Tx, lease contract.AppMailReconcileLease) error {
 	// Keep the work row locked in the transaction that commits a binding or
 	// its DNS observation. A replacement claim cannot result in two writers.
 	return requireAppMailReconciliationLease(ctx, tx, requireAppMailReconcileLeaseSQL+` FOR UPDATE`, lease)
@@ -323,21 +237,17 @@ func lockAppMailReconciliationLease(ctx context.Context, tx *sql.Tx, lease AppMa
 
 // CheckAppMailReconciliationLease is the last local check before starting a
 // bounded provider request. Mailflare still fences ambiguous network effects.
-func (s *Store) CheckAppMailReconciliationLease(ctx context.Context, lease AppMailReconcileLease) error {
-	return requireAppMailReconciliationLease(ctx, s.db, requireAppMailReconcileLeaseSQL, lease)
+func (r Repository) CheckAppMailReconciliationLease(ctx context.Context, lease contract.AppMailReconcileLease) error {
+	return requireAppMailReconciliationLease(ctx, r.db, requireAppMailReconcileLeaseSQL, lease)
 }
 
 // RevokeAppMailReconciliation commits a tombstone only with the exact current
 // claim. The generation trigger schedules its provider PUT as new work.
-func (s *Store) RevokeAppMailReconciliation(ctx context.Context, lease AppMailReconcileLease) error {
+func (r Repository) RevokeAppMailReconciliation(ctx context.Context, lease contract.AppMailReconcileLease) error {
 	binding := lease.Binding
 	binding.State = "revoked"
-	_, err := s.saveAppMailBinding(ctx, binding, lease.Binding.Generation, &lease)
+	_, err := r.saveAppMailBinding(ctx, binding, lease.Binding.Generation, &lease)
 	return err
-}
-
-func (s *Store) SaveAppMailReconciliationDNS(ctx context.Context, lease AppMailReconcileLease, records []model.AppMailDNSRecord) error {
-	return s.saveAppMailProviderDNS(ctx, lease.Binding, records, &lease)
 }
 
 // FinishAppMailReconciliation never records progress for a superseded or
@@ -345,17 +255,17 @@ func (s *Store) SaveAppMailReconciliationDNS(ctx context.Context, lease AppMailR
 // arrived in flight; the new generation was already enqueued atomically.
 // Persist only bounded result codes, never provider response bodies, tokens,
 // or one-time credential results.
-func (s *Store) FinishAppMailReconciliation(ctx context.Context, lease AppMailReconcileLease, result AppMailReconcileResult) (bool, error) {
+func (r Repository) FinishAppMailReconciliation(ctx context.Context, lease contract.AppMailReconcileLease, result contract.AppMailReconcileResult) (bool, error) {
 	switch result {
-	case AppMailReconcileSynced, AppMailReconcileProviderUnavailable, AppMailReconcileMetadataUnavailable, AppMailReconcileDesiredChanged:
+	case contract.AppMailReconcileSynced, contract.AppMailReconcileProviderUnavailable, contract.AppMailReconcileMetadataUnavailable, contract.AppMailReconcileDesiredChanged:
 	default:
-		return false, ErrInvalidInput
+		return false, storecontract.ErrInvalidInput
 	}
 	if lease.ID == "" || lease.Binding.AppID == "" || lease.Binding.Generation == 0 {
-		return false, ErrInvalidInput
+		return false, storecontract.ErrInvalidInput
 	}
 	var current bool
-	err := s.db.QueryRowContext(ctx, `
+	err := r.db.QueryRowContext(ctx, `
 		UPDATE fugue_app_mail_reconcile
 		SET lease_id=NULL,lease_expires_at=NULL,
 			last_result=CASE WHEN generation=$2 THEN $4 ELSE last_result END,
@@ -375,11 +285,11 @@ func (s *Store) FinishAppMailReconciliation(ctx context.Context, lease AppMailRe
 	return current, err
 }
 
-func (s *Store) GetAppMailReconciliation(ctx context.Context, appID string) (AppMailReconcileStatus, error) {
-	var status AppMailReconcileStatus
-	err := s.db.QueryRowContext(ctx, `
+func (r Repository) GetAppMailReconciliation(ctx context.Context, appID string) (contract.AppMailReconcileStatus, error) {
+	var status contract.AppMailReconcileStatus
+	err := r.db.QueryRowContext(ctx, `
 		SELECT generation,next_attempt_at,attempt_count,last_success_at,last_result
 		FROM fugue_app_mail_reconcile WHERE app_id=$1`, appID).
 		Scan(&status.Generation, &status.NextAttemptAt, &status.AttemptCount, &status.LastSuccessAt, &status.LastResult)
-	return status, mapDBErr(err)
+	return status, r.mapError(err)
 }

@@ -8,7 +8,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
-	"fugue/internal/store"
+	storecontract "fugue/internal/store/contract"
 
 	"github.com/miekg/dns"
 )
@@ -37,45 +37,45 @@ func DNSRules(config model.MailPlatformConfig, binding model.AppMailBinding, pro
 
 func ValidateDNSPolicy(records []model.AppMailDNSRecord) error {
 	if len(records) > 12 {
-		return store.ErrInvalidInput
+		return storecontract.ErrInvalidInput
 	}
 	intents := []platformconfig.DNSIntent{}
 	for _, r := range records {
 		if r.TTL < 60 || r.TTL > 86400 || len(r.Name) > 160 || len(r.Values) > 8 || (r.Type != "MX" && r.Type != "TXT" && r.Type != "CNAME") {
-			return store.ErrInvalidInput
+			return storecontract.ErrInvalidInput
 		}
 		name := "app.apps.example.test"
 		if r.Name != "@" {
 			if r.Name == "" || r.Name != strings.ToLower(r.Name) || strings.HasSuffix(r.Name, ".") || strings.ContainsAny(r.Name, "/ @\t\r\n") {
-				return store.ErrInvalidInput
+				return storecontract.ErrInvalidInput
 			}
 			name = r.Name + "." + name
 		} else if r.Type == "CNAME" {
-			return store.ErrInvalidInput
+			return storecontract.ErrInvalidInput
 		}
 		for _, v := range r.Values {
 			if len(v) > 4096 {
-				return store.ErrInvalidInput
+				return storecontract.ErrInvalidInput
 			}
 		}
 		intents = append(intents, platformconfig.DNSIntent{Hostname: name, Type: r.Type, Values: r.Values, TTL: r.TTL})
 	}
 	if err := platformconfig.ValidateDNSIntents(intents); err != nil {
-		return fmt.Errorf("invalid mail DNS policy: %w", store.ErrInvalidInput)
+		return fmt.Errorf("invalid mail DNS policy: %w", storecontract.ErrInvalidInput)
 	}
 	return nil
 }
 
 func ValidateDNSConfig(config model.MailPlatformConfig) error {
 	if len(config.AppDNSRecords) > 128 {
-		return store.ErrInvalidInput
+		return storecontract.ErrInvalidInput
 	}
 	if err := ValidateDNSPolicy(config.DNSRecords); err != nil {
 		return err
 	}
 	for appID, records := range config.AppDNSRecords {
 		if len(appID) < 1 || len(appID) > 160 || strings.ContainsAny(appID, " /\t\r\n") {
-			return store.ErrInvalidInput
+			return storecontract.ErrInvalidInput
 		}
 		combined := append(append([]model.AppMailDNSRecord(nil), config.DNSRecords...), records...)
 		if err := ValidateDNSPolicy(combined); err != nil {

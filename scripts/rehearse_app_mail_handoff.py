@@ -8,13 +8,13 @@ from tempfile import TemporaryDirectory
 
 def fixture_sql():
     base = Path("internal/store/postgres.go").read_text()
-    schedule = Path("internal/store/app_mail_reconcile.go").read_text()
+    schedule = Path("internal/store/internal/appmailpg/reconciliation.go").read_text()
     statements = [
         re.search(r"postgresMetaSchemaStatement = `([^`]+)", base)[1],
-        re.search(r"`(CREATE TABLE IF NOT EXISTS fugue_app_mail_bindings [^`]+)", base)[1],
+        re.search(r"BindingsTableSQL = `([^`]+)", schedule)[1],
     ]
-    for name in ("appMailReconcileTableSQL", "appMailReconcileIndexSQL",
-                 "appMailReconcileEnqueueSQL", "appMailReconcileTriggerSQL"):
+    for name in ("ReconcileTableSQL", "ReconcileIndexSQL",
+                 "ReconcileEnqueueSQL", "ReconcileTriggerSQL"):
         statements.append(re.search(name + r" = `([^`]+)", schedule)[1])
     return ";\n".join(statements) + ";\n"
 

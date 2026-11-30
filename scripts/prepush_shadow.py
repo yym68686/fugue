@@ -58,7 +58,7 @@ APPLICATION_SOURCE_TEST_CONSUMERS = {
     "./internal/backupusage", "./internal/buildadmission",
     "./internal/imagetracking", "./internal/localpvsafety/inventory", "./internal/oomrightsizing",
     "./internal/releaseretirement", "./internal/resourcesizing", "./internal/store/internal/apprelease",
-    "./internal/store/internal/appsshidentity",
+    "./internal/store/internal/appmailpg", "./internal/store/internal/appsshidentity",
     "./internal/store/internal/edgenetwork", "./internal/observationstorage/internal/edgequality",
     "./internal/store/internal/imagecache", "./internal/store/internal/machines", "./internal/store/internal/qualityevidence",
 }
