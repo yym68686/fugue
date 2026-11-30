@@ -155,6 +155,7 @@ release-file	deploy/releases/api/intent.json	migrate	import live authority and p
 release-file	deploy/releases/backup-execution-worker/database.json	migrate	native provisioning for the backup executor and its scoped database capabilities
 release-file	deploy/releases/backup-execution-worker/intent.json	migrate	import the verified backup executor release and predecessor into the native catalog
 release-file	deploy/releases/backup-execution-worker/resources.json	migrate	native release catalog, runtime identity and ownership Lease
+release-file	deploy/releases/backup-execution-worker/rollout-observation.json	migrate	replace GitHub run references with exact native API and backup-worker release receipts and queue progress evidence
 release-file	deploy/releases/backup-execution-worker/writer-handoff.json	migrate	import the backup executor lease UID and minimum API rollback and worker release revisions into the independently approved native handoff
 release-file	deploy/releases/backup-inventory-worker/api-rollout-observation.json	migrate	bind API cutover and backup inventory continuity to the exact native release
 release-file	deploy/releases/backup-inventory-worker/database.json	migrate	Fugue-owned PostgreSQL capability and scoped credential enrollment
@@ -338,6 +339,7 @@ script	scripts/verify_tls_issuer_api_rollout.py	migrate	verify issuer continuity
 script	scripts/verify_tls_issuer_worker_rollout.py	migrate	verify live issuer ownership, exact replacement and retained rollback through the native release observer
 script	scripts/verify_hosted_dns_api_rollout.py	migrate	port live rollout observation to Guardian read-only shadow mode
 script	scripts/apply_backup_inventory_handoff.py	migrate	move backup inventory ownership transfer into the native journal and provider fence
+script	scripts/verify_backup_execution_rollout.py	migrate	port exact worker release, retained rollback and durable queue progress checks to Guardian observation
 script	scripts/verify_backup_inventory_active_rollout.py	migrate	verify workload ownership and durable inventory progress during a Guardian rollout
 script	scripts/verify_backup_inventory_api_rollout.py	migrate	verify API handoff and inventory continuity in the native release observer
 script	scripts/verify_backup_inventory_worker.py	migrate	verify current and retained backup inventory Worker releases outside Actions

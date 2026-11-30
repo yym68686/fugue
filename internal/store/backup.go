@@ -13,6 +13,8 @@ import (
 
 	"fugue/internal/backupschedule"
 	"fugue/internal/model"
+	storecontract "fugue/internal/store/contract"
+	"fugue/internal/store/internal/backupfence"
 )
 
 const (
@@ -59,15 +61,7 @@ WHERE id = $1
   AND last_run_at IS NOT DISTINCT FROM $9
 `
 
-type BackupPolicyFilter struct {
-	TenantID        string
-	ProjectID       string
-	AppID           string
-	TargetType      string
-	IncludeDisabled bool
-	PlatformAdmin   bool
-	Limit           int
-}
+type BackupPolicyFilter = storecontract.BackupPolicyFilter
 
 // BackupListCursor identifies the final item returned by a backup list page.
 // Lists are ordered by CreatedAt DESC, ID DESC, so the next page contains only
@@ -102,24 +96,8 @@ type BackupArtifactFilter struct {
 	Limit         int
 }
 
-// BackupArtifactCleanupFilter describes artifacts whose durable metadata says
-// they are no longer restorable and whose physical objects may be collected.
-// The API layer performs the object-store deletion; the store is responsible
-// for applying the same restore-reference safety rules in both storage modes.
-type BackupArtifactCleanupFilter struct {
-	Before time.Time
-	Limit  int
-	Kind   string
-}
-
-// BackupRunObjectCleanupFilter describes terminal backup runs whose upload
-// objects may be orphaned because no artifact was committed. The API layer
-// performs the object-store listing/deletion; the store owns the durable CAS
-// markers and excludes runs that have any artifact row.
-type BackupRunObjectCleanupFilter struct {
-	Before time.Time
-	Limit  int
-}
+type BackupArtifactCleanupFilter = storecontract.BackupArtifactCleanupFilter
+type BackupRunObjectCleanupFilter = storecontract.BackupRunObjectCleanupFilter
 
 // BackupUsageArtifact carries artifact metadata plus internal physical cleanup
 // markers. The marker fields are not part of the public artifact contract.
@@ -145,14 +123,7 @@ type BackupRunUpdate struct {
 	FinishedAt    **time.Time
 }
 
-type BackupRunFinish struct {
-	Status        string
-	BytesWritten  int64
-	ArtifactCount int
-	ErrorCode     string
-	ErrorMessage  string
-	FinishedAt    time.Time
-}
+type BackupRunFinish = storecontract.BackupRunFinish
 
 func (s *Store) DefaultBackupBackendID() string {
 	return defaultBackupBackendID
@@ -1900,7 +1871,7 @@ func (s *Store) pgRepairBackupPolicyScheduleCAS(ctx context.Context, policy mode
 		return false, err
 	}
 	defer tx.Rollback()
-	if err := admitAPIBackupExecutionMutation(ctx, tx); err != nil {
+	if err := backupfence.AdmitAPIMutation(ctx, tx); err != nil {
 		if errors.Is(err, ErrConflict) {
 			return false, nil
 		}
@@ -2329,7 +2300,7 @@ func (s *Store) pgCreateBackupRun(run model.BackupRun, retryOf string, scheduler
 	}
 	defer tx.Rollback()
 	if scheduler {
-		if err := admitAPIBackupExecutionMutation(ctx, tx); err != nil {
+		if err := backupfence.AdmitAPIMutation(ctx, tx); err != nil {
 			return model.BackupRun{}, err
 		}
 	}
@@ -2458,7 +2429,7 @@ func (s *Store) pgClaimBackupRun(id, leaseOwner string, now time.Time, leaseTTL 
 		return model.BackupRun{}, err
 	}
 	defer tx.Rollback()
-	if err := admitAPIBackupExecutionMutation(ctx, tx); err != nil {
+	if err := backupfence.AdmitAPIMutation(ctx, tx); err != nil {
 		return model.BackupRun{}, err
 	}
 
@@ -2554,7 +2525,7 @@ func (s *Store) pgHeartbeatBackupRun(parent context.Context, id, leaseOwner stri
 		return model.BackupRun{}, err
 	}
 	defer tx.Rollback()
-	if err := admitAPIBackupExecutionMutation(ctx, tx); err != nil {
+	if err := backupfence.AdmitAPIMutation(ctx, tx); err != nil {
 		return model.BackupRun{}, err
 	}
 	lockedUntil := now.Add(leaseTTL)
@@ -2580,15 +2551,8 @@ func (s *Store) pgRecoverStaleBackupRun(observed model.BackupRun, now time.Time)
 		return model.BackupRun{}, err
 	}
 	defer tx.Rollback()
-	if err := admitAPIBackupExecutionMutation(ctx, tx); err != nil {
+	if err := backupfence.AdmitRecovery(ctx, tx, observed.ID); err != nil {
 		return model.BackupRun{}, err
-	}
-	var held bool
-	if err := tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`, backupAttemptLockPrefix+observed.ID).Scan(&held); err != nil {
-		return model.BackupRun{}, err
-	}
-	if !held {
-		return model.BackupRun{}, ErrConflict
 	}
 	query := `
 UPDATE fugue_backup_runs
@@ -2638,7 +2602,7 @@ func (s *Store) pgFinishBackupRun(id, leaseOwner string, finish BackupRunFinish)
 		return model.BackupRun{}, err
 	}
 	defer tx.Rollback()
-	if err := admitAPIBackupExecutionMutation(ctx, tx); err != nil {
+	if err := backupfence.AdmitAPIMutation(ctx, tx); err != nil {
 		return model.BackupRun{}, err
 	}
 	finished, err := scanBackupRun(tx.QueryRowContext(ctx, `
@@ -2833,7 +2797,7 @@ func (s *Store) pgCreateBackupArtifact(artifact model.BackupArtifact, leaseOwner
 		}
 	}
 	if leaseOwner != "" {
-		if err := admitAPIBackupExecutionMutation(ctx, tx); err != nil {
+		if err := backupfence.AdmitAPIMutation(ctx, tx); err != nil {
 			return model.BackupArtifact{}, err
 		}
 		var runPolicyID sql.NullString
