@@ -35,13 +35,9 @@ func observeLegacyKubeCredential(ctx context.Context, args []string, out io.Writ
 	if len(args) != 6 {
 		return errors.New(usage)
 	}
-	var enrollment releaseguardian.RegistryRehomeKubeEnrollment
-	raw, err := readFile(args[4], 32<<10, false)
+	enrollment, err := readFrozenDeploymentEnrollment(args[4])
 	if err != nil {
 		return err
-	}
-	if decodeRecoveryMirrorJSON(raw, &enrollment) != nil || enrollment.DeploymentUID == "" || enrollment.Cutover.Phase != releaseguardian.KubeCutoverFrozen {
-		return errors.New("credential observation requires a frozen cutover enrollment with an exact protected Deployment")
 	}
 	if _, err := releaseguardian.DeploymentCutoverPolicies(enrollment.Cutover); err != nil {
 		return err

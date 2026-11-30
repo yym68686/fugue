@@ -1349,7 +1349,7 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 					case 4:
 						keys = []string{"name", "run"}
 						checks = []string{"go test -mod=readonly", "^TestRegistryRehomeApprovalReadyDraft$", "^TestWorkloadMemoryShadow", "./internal/releaseguardian",
-							"^TestLegacyKubeCredential", "./cmd/fugue-production-control"}
+							"^Test(LegacyKubeCredential|DeploymentFreeze)", "./cmd/fugue-production-control"}
 					case 5:
 						checks = []string{`docker exec "$POSTGRES_FIXTURE" psql -X -U postgres -d fugue_test`,
 							"CREATE DATABASE fugue_test_control", "go test -mod=readonly", "^TestPostgresJournalReplayAndAtomicAudit$",

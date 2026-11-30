@@ -156,6 +156,19 @@ or missing certificate request fails the check. Retain the result for each
 inventoried certificate and serving endpoint after installing the freeze.
 Verify freeze installation and request drainage separately.
 
+`fugue-production-control render-deployment-freeze ENROLLMENT_CONFIG`
+renders the three plain freeze policies and their bindings as a Kubernetes
+List. It applies nothing and never includes the one-shot writer exception.
+After applying them with the independent operator identity,
+`fugue-production-control observe-deployment-freeze ENROLLMENT_CONFIG KUBECONFIG CONTEXT`
+uses GET requests to confirm the exact rules and bindings persisted at the
+pinned endpoint. The reader needs GET access to the enrolled Namespace,
+Deployment and the three named policy and binding pairs. The observer checks
+the Deployment UID, generation and resourceVersion before and after policy
+readback. If the predecessor changes, repeat shadow review before proceeding.
+Retain the observation separately from the admission enforcement, credential
+revocation and in-flight request drainage evidence.
+
 Sources are the [K3s administrator kubeconfig reference](https://docs.k3s.io/cluster-access)
 and the [K3s certificate rotation reference](https://docs.k3s.io/cli/certificate).
 
