@@ -870,6 +870,10 @@ func (s *Server) handleCompleteDataTransfer(w http.ResponseWriter, r *http.Reque
 		httpx.WriteError(w, 409, "runtime prewarm completion requires controller evidence")
 		return
 	}
+	if transfer.Direction == model.DataTransferDirectionMigrate {
+		httpx.WriteError(w, http.StatusConflict, "backend migration completion is server managed")
+		return
+	}
 	now := time.Now().UTC()
 	var snapshot model.DataSnapshot
 	if req.ErrorMessage == "" && transfer.Direction == model.DataTransferDirectionUpload {
@@ -1065,6 +1069,10 @@ func (s *Server) handleRefreshDataTransferAuthorization(w http.ResponseWriter, r
 	if !ok {
 		return
 	}
+	if transfer.Direction == model.DataTransferDirectionMigrate {
+		httpx.WriteError(w, http.StatusConflict, "backend migration authorization is server managed")
+		return
+	}
 	switch transfer.Status {
 	case model.DataTransferStatusPlanned, model.DataTransferStatusRunning:
 	default:
@@ -1120,6 +1128,10 @@ func (s *Server) handleCheckpointDataTransfer(w http.ResponseWriter, r *http.Req
 	}
 	if transfer.Direction == model.DataTransferDirectionPrewarm {
 		httpx.WriteError(w, 409, "runtime prewarm progress is reported by the controller")
+		return
+	}
+	if transfer.Direction == model.DataTransferDirectionMigrate {
+		httpx.WriteError(w, http.StatusConflict, "backend migration progress is server managed")
 		return
 	}
 	switch transfer.Status {

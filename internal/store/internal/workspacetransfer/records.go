@@ -152,15 +152,38 @@ func Update(ctx context.Context, db Queryer, transfer model.DataTransfer) (model
 	if err != nil {
 		return model.DataTransfer{}, err
 	}
-	updated, err := ScanTransfer(db.QueryRowContext(ctx, `
+	return finishUpdate(ctx, db, transfer.ID, db.QueryRowContext(ctx, `
 UPDATE fugue_data_transfers
 SET snapshot_id = $2, version = $3, message = $4, status = $5, manifest_json = $6, plan_blobs_json = $7, part_size = $8, expires_at = $9, bytes_total = $10, bytes_done = $11, files_total = $12, files_done = $13, error_code = $14, error_message = $15, updated_at = $16, started_at = $17, finished_at = $18, prewarm_cache_json=$19
 WHERE id = $1 AND ($20::timestamptz='0001-01-01T00:00:00Z' OR updated_at=$20) AND (status NOT IN ('completed','failed','canceled') OR status=$5)
+AND direction<>'migrate'
 RETURNING id, COALESCE(tenant_id, ''), workspace_id, snapshot_id, version, message, direction, status, source, target, manifest_json, plan_blobs_json, part_size, expires_at, bytes_total, bytes_done, files_total, files_done, error_code, error_message, created_at, updated_at, started_at, finished_at, prewarm_cache_json
 `, transfer.ID, transfer.SnapshotID, transfer.Version, transfer.Message, transfer.Status, manifestJSON, planBlobsJSON, transfer.PartSize, transfer.ExpiresAt, transfer.BytesTotal, transfer.BytesDone, transfer.FilesTotal, transfer.FilesDone, transfer.ErrorCode, transfer.ErrorMessage, transfer.UpdatedAt, transfer.StartedAt, transfer.FinishedAt, cacheJSON, expectedUpdatedAt))
+}
+
+func UpdateMigration(ctx context.Context, db Queryer, transfer model.DataTransfer) (model.DataTransfer, error) {
+	return finishUpdate(ctx, db, transfer.ID, db.QueryRowContext(ctx, `
+UPDATE fugue_data_transfers
+SET status=$4, bytes_done=$5, files_done=$6, message=$7, error_code=$8, error_message=$9, updated_at=$10, started_at=$11, finished_at=$12
+WHERE id=$1 AND workspace_id=$2 AND updated_at=$3 AND direction='migrate' AND status='running'
+  AND $5 BETWEEN bytes_done AND bytes_total AND $6 BETWEEN files_done AND files_total
+RETURNING id, COALESCE(tenant_id, ''), workspace_id, snapshot_id, version, message, direction, status, source, target, manifest_json, plan_blobs_json, part_size, expires_at, bytes_total, bytes_done, files_total, files_done, error_code, error_message, created_at, updated_at, started_at, finished_at, prewarm_cache_json
+`, transfer.ID, transfer.WorkspaceID, transfer.UpdatedAt, transfer.Status, transfer.BytesDone, transfer.FilesDone, transfer.Message, transfer.ErrorCode, transfer.ErrorMessage, time.Now().UTC(), transfer.StartedAt, transfer.FinishedAt))
+}
+
+func CancelMigration(ctx context.Context, db Queryer, transfer model.DataTransfer) (model.DataTransfer, error) {
+	return finishUpdate(ctx, db, transfer.ID, db.QueryRowContext(ctx, `
+UPDATE fugue_data_transfers SET status='canceled', error_code=$4, error_message=$5, updated_at=$6, finished_at=$7
+WHERE id=$1 AND workspace_id=$2 AND updated_at=$3 AND direction='migrate' AND status IN ('planned', 'running')
+RETURNING id, COALESCE(tenant_id, ''), workspace_id, snapshot_id, version, message, direction, status, source, target, manifest_json, plan_blobs_json, part_size, expires_at, bytes_total, bytes_done, files_total, files_done, error_code, error_message, created_at, updated_at, started_at, finished_at, prewarm_cache_json
+`, transfer.ID, transfer.WorkspaceID, transfer.UpdatedAt, transfer.ErrorCode, transfer.ErrorMessage, time.Now().UTC(), transfer.FinishedAt))
+}
+
+func finishUpdate(ctx context.Context, db Queryer, transferID string, row Scanner) (model.DataTransfer, error) {
+	updated, err := ScanTransfer(row)
 	if errors.Is(err, storecontract.ErrNotFound) {
 		var exists bool
-		if checkErr := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM fugue_data_transfers WHERE id=$1)`, transfer.ID).Scan(&exists); checkErr != nil {
+		if checkErr := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM fugue_data_transfers WHERE id=$1)`, transferID).Scan(&exists); checkErr != nil {
 			return model.DataTransfer{}, checkErr
 		}
 		if exists {
