@@ -1008,6 +1008,18 @@ permissions. Retain reviewed archives or immutable images in independent
 custody before a disconnected drill. Guardian verifies the imported image
 and requires separate Fugue approval before a release can proceed.
 
+The API candidate uses the `native` image target and the
+`fugue_native_control` Go build tag. It has no bundled participation
+policy or Python reconciliation worker. The settings from a sealed
+predecessor can still appear on its Deployment without starting that worker.
+The default Docker target remains the legacy build while participation
+uses the existing production writers. Before promoting the native image
+for production, verify per-resource shadow parity, freeze and revoke
+both legacy writers, and verify the native participation paths needed by
+the enrolled nodes. Apply that gate to rollback images as well. An older
+image containing the legacy worker is eligible only while the provider
+continues to deny all writes from that worker.
+
 Verify each archive using pins retained with the reviewed source revision.
 The archive SHA-256 comes from `SHA256SUMS`, and the manifest and config
 SHA-256 values come from `OCI_DIGESTS.tsv`. The bootstrapper checks the

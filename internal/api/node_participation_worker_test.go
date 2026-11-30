@@ -1,3 +1,5 @@
+//go:build !fugue_native_control
+
 package api
 
 import "testing"
