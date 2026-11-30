@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"fugue/internal/auth"
-	"fugue/internal/backupinventory"
 	"fugue/internal/backupusage"
 	"fugue/internal/model"
 	"fugue/internal/store"
@@ -141,7 +140,7 @@ func newBackupUsageTestServer(t *testing.T, fake *backupUsageS3) (*store.Store, 
 }
 
 func disableBackupUsageCache(server *Server) {
-	server.backupUsage = newBackupUsageService(server.store, backupinventory.NewReader(server.store, BackupInventoryConfig{}), 0)
+	server.backupUsage = newBackupUsageService(server.store, newBackupInventoryReader(server.store, BackupInventoryConfig{}), 0)
 }
 
 func createBackupUsageArtifact(t *testing.T, stateStore *store.Store, artifact model.BackupArtifact) model.BackupArtifact {
