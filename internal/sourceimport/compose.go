@@ -90,6 +90,7 @@ type ComposeService struct {
 	BuildTarget                string
 	NetworkMode                string
 	NetworkPolicy              *model.AppNetworkPolicySpec
+	StartupTCPDependencies     []model.AppStartupTCPDependency
 	GeneratedEnv               map[string]model.AppGeneratedEnvSpec
 	InternalPort               int
 	Published                  bool

@@ -1331,6 +1331,10 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 	if !canManageServiceResources(principal) && !acceptTenantResourceSpec(w, &req.Spec, model.AppSpec{}) {
 		return
 	}
+	if err := model.ValidateAppStartupTCPDependencies(req.Spec.StartupTCPDependencies); err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	req.Spec = s.applyManagedPostgresDefaultsToAppSpec(req.Spec)
 	req.Spec = s.applyPersistentStorageDefaultsForDeploy(model.AppSpec{}, req.Spec)
 	tenantID, ok := s.resolveTenantID(principal, req.TenantID)
@@ -1410,6 +1414,10 @@ func (s *Server) handleDeployApp(w http.ResponseWriter, r *http.Request) {
 	}
 	spec := recoveredSpec
 	if req.Spec != nil {
+		if err := model.ValidateAppStartupTCPDependencies(req.Spec.StartupTCPDependencies); err != nil {
+			httpx.WriteError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		if !canManageServiceResources(principal) && !acceptTenantResourceSpec(w, req.Spec, appResourceBaseline(app)) {
 			return
 		}

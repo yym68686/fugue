@@ -32,6 +32,9 @@ services:
       API_BASE_URL: http://api:8000/v1
     depends_on:
       - api
+    startup_tcp_dependencies:
+      - host: api.fixture.svc.cluster.local
+        port: 8000
   api:
     port: 8000
     build:
@@ -92,6 +95,10 @@ services:
 	}
 	if webService.DockerfilePath != "Dockerfile" || webService.BuildContextDir != "." || webService.InternalPort != 3000 {
 		t.Fatalf("unexpected web build inputs: %+v", webService)
+	}
+	if dependencies := webService.StartupTCPDependencies; len(dependencies) != 1 ||
+		dependencies[0].Host != "api.fixture.svc.cluster.local" || dependencies[0].Port != 8000 {
+		t.Fatalf("unexpected startup TCP dependencies: %+v", dependencies)
 	}
 	if apiService.Kind != ComposeServiceKindApp || apiService.DockerfilePath != "apps/api/Dockerfile" || apiService.BuildContextDir != "apps/api" || apiService.InternalPort != 8000 {
 		t.Fatalf("unexpected api service: %+v", apiService)

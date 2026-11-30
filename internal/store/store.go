@@ -1378,6 +1378,7 @@ func cloneAppSpec(in *model.AppSpec) *model.AppSpec {
 	if len(in.Ports) > 0 {
 		out.Ports = append([]int(nil), in.Ports...)
 	}
+	out.StartupTCPDependencies = append([]model.AppStartupTCPDependency(nil), in.StartupTCPDependencies...)
 	out.Env = cloneMap(in.Env)
 	out.GeneratedEnv = cloneAppGeneratedEnv(in.GeneratedEnv)
 	if len(in.Files) > 0 {

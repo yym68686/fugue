@@ -10712,6 +10712,7 @@ paths:
         - in: query
           name: grep
           required: false
+          description: Case-sensitive literal substring. Matches plain log lines and text inside JSON-encoded log messages.
           schema:
             type: string
         - in: query
@@ -25608,6 +25609,24 @@ components:
           $ref: "#/components/schemas/AppNetworkMode"
         network_policy:
           $ref: "#/components/schemas/AppNetworkPolicySpec"
+        startup_tcp_dependencies:
+          type: array
+          maxItems: 8
+          description: Optional TCP endpoints that must accept a connection from a new Pod before the app starts. Uses the Pod's existing network policy and does not send application traffic or continuously monitor dependencies.
+          items:
+            type: object
+            additionalProperties: false
+            required: [host, port]
+            properties:
+              host:
+                type: string
+                minLength: 1
+                maxLength: 254
+                description: DNS hostname or IP address of the dependency as seen by the Pod.
+              port:
+                type: integer
+                minimum: 1
+                maximum: 65535
         workload_class:
           $ref: "#/components/schemas/WorkloadClass"
         ports:

@@ -548,6 +548,22 @@ func TestAppObservabilityLogsQueriesLoki(t *testing.T) {
 	}
 }
 
+func TestAppObservabilityLokiGrepMatchesPlainAndEncodedMessages(t *testing.T) {
+	for _, test := range []struct {
+		grep, filter string
+	}{
+		{`"status":502`, `|= "\"status\":502" or "\\\"status\\\":502"`},
+		{"upstream\nrefused", `|= "upstream\nrefused" or "upstream\\nrefused"`},
+		{"timeout", `|= "timeout"`},
+	} {
+		query := url.Values{"grep": {test.grep}, "trace_id": {"trace_fixture"}}
+		want := `{app_id="app_fixture"} ` + test.filter + ` |= "trace_fixture"`
+		if got := buildAppObservabilityLokiQuery("app_fixture", query); got != want {
+			t.Errorf("grep %q produced %s, want %s", test.grep, got, want)
+		}
+	}
+}
+
 func TestAppObservabilityLogsLokiFailureIsNonBlocking(t *testing.T) {
 	_, server, apiKey, app := setupAppConfigTestServer(t, appObservabilityTestSpec())
 	loki := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

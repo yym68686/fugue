@@ -51,6 +51,7 @@ Fugue 现在的 `fugue.yaml` 更像“导入拓扑 manifest”，还不是完整
 - `public`
 - `network_mode`
 - `network_policy`
+- `startup_tcp_dependencies`：最多 8 个 `{host, port}` 端点。新 Pod 会在自己的网络内尝试建立 TCP 连接，全部成功后才启动应用。使用现有网络策略。移除已有配置可以显式设置为 `[]`。
 - `env`
 - `environment`
 - `env_file`

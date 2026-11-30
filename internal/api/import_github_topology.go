@@ -485,6 +485,7 @@ func (s *Server) importResolvedTopology(principal model.Principal, tenantID stri
 		}
 		applyImportedNetworkMode(&spec, service.NetworkMode)
 		applyImportedNetworkPolicy(&spec, service.NetworkPolicy)
+		spec.StartupTCPDependencies = service.StartupTCPDependencies
 		applyImportedGeneratedEnv(&spec, service.GeneratedEnv)
 		applyImportedProcess(&spec, service.Entrypoint, service.Command)
 		if route != nil {
@@ -498,6 +499,9 @@ func (s *Server) importResolvedTopology(principal model.Principal, tenantID stri
 			existingCopy := existing
 			if strings.TrimSpace(options.RuntimeID) == "" {
 				spec.RuntimeID = strings.TrimSpace(existingCopy.Spec.RuntimeID)
+			}
+			if service.StartupTCPDependencies == nil {
+				spec.StartupTCPDependencies = existingCopy.Spec.StartupTCPDependencies
 			}
 			matchedApp = &existingCopy
 		}
