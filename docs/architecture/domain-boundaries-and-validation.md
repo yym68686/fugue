@@ -460,6 +460,15 @@ agreed, the candidate omitted no legacy suite, and the uncached full oracle
 passed across 199 packages. Store assembly still requires the current
 production verification schedule.
 
+The [next Store assembly replay](https://github.com/yym68686/fugue/actions/runs/46485370156)
+at `252ab8908` used the same four-core Linux amd64 and Go 1.25.7 profile,
+with tests first, early OpenAPI verification, and both artifact targets
+inside each of the 20 paired samples. All 20 candidate samples and 13
+legacy samples timed out. Native and artifact selections agreed, no legacy
+suite was omitted, and the full uncached oracle passed across 200 packages.
+The timeout samples leave the timing target open. Keep the production
+priority and serial API warmup until the affected Store checks qualify.
+
 The [backup inventory replay](https://github.com/yym68686/fugue/actions/runs/46475035194)
 at `5f5660056` ran 20 distinct inventory edits with independent warm caches
 on four-core Linux amd64 runners with Go 1.25.7 and `GOFLAGS=-p=4`. The
@@ -520,6 +529,22 @@ storage repository and Store contracts. Native, Linux amd64, and Linux
 arm64 dependency checks confirm that the control-plane Store implementation
 is outside the worker's build graph. Separate-role PostgreSQL tests cover
 the rollup writer, sample-retention owner, and signed heartbeat suffix.
+
+The [first convergence segment](https://github.com/yym68686/fugue/actions/runs/46486995402)
+recorded 721 consecutive one-minute samples per signal for all eight signals
+from 03:11 through 15:11 UTC on November 30, 2026, for revision `6a3f54517`.
+The live rollout and last-known-good image matched the expected revisions.
+The second segment begins at the shared 15:11 UTC sample and can be queried
+after 03:11 UTC on December 1, before retention removes that shared sample.
+
+The [backup inventory Worker rollout](https://github.com/yym68686/fugue/actions/runs/46492005339)
+updated the Worker from `d3db31653` to `a643d84e9`. Both API Pods stayed on
+`ee4de04bf`, PostgreSQL primary identity and writer epoch stayed stable,
+and the new Worker Pod raised the committed page counter from 2325 to 2326.
+The execution receipt retained `d3db31653` as the exact rollback target.
+The API's authenticated backup usage endpoint continued reporting a complete
+inventory. This receipt records an independent rollout. A timed rollback and
+the other Gate D operations still need their own observations.
 
 The database import worker received the fenced queue
 at `e9a116432` and kept the writer role and its Pod UID during the API
