@@ -1,0 +1,19 @@
+{
+  "schema": "fugue.backup-inventory-writer-handoff/v1",
+  "api": {
+    "deployment": "fugue-fugue-api",
+    "container": "api",
+    "replicas": 2,
+    "revision": "87ad0c6711143476d778ca5ccb1aa68c18af73d1",
+    "image": "ghcr.io/yym68686/fugue-api@sha256:05565f446cccc8b88d19ef33ff1619bd774423a6a3af0925fa644640bfd2e3f5"
+  },
+  "worker": {
+    "deployment": "fugue-backup-inventory-worker",
+    "container": "backup-inventory-worker",
+    "replicas": 1,
+    "revision": "7ef5807ea6f9691a5537beaf97f50a9ed0ea0af7",
+    "image": "ghcr.io/yym68686/fugue-backup-inventory-worker@sha256:0767a15b1d340c60ad038d5a93d7a7dcfcab3d18e201f72a7df14f13ea6fb316"
+  },
+  "apiFloor": "919dfd04baa61e0db8c29817686063b5427dc9ae",
+  "workerFloor": "367cef03b03dd6982ae8bca5014b07b13b829011"
+}
