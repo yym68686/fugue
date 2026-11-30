@@ -68,8 +68,8 @@ func TestDeclaredPrivateDNSServicesMatchExecutorIdentityAndDigest(t *testing.T) 
 			switch meta.Kind {
 			case "Deployment":
 				var d appsv1.Deployment
-				if json.Unmarshal(item, &d) != nil {
-					t.Fatal("invalid Deployment")
+				if err := json.Unmarshal(item, &d); err != nil {
+					t.Fatalf("invalid Deployment in %s: %v", manifest, err)
 				}
 				deployments = append(deployments, d)
 			case "Service":
