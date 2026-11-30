@@ -46,9 +46,25 @@ type ParticipationSweepMember struct {
 type RecoveryObservation struct {
 	Status       string                     `json:"status"`
 	GroupHead    *RecoveryGroupHead         `json:"groupHead,omitempty"`
+	NodeHistory  *RecoveryNodeHistory       `json:"nodeHistory,omitempty"`
 	Target       *RecoveryPodPair           `json:"target,omitempty"`
 	Reference    *RecoveryPodPair           `json:"reference,omitempty"`
 	PublicRoutes *RecoveryRouteObservations `json:"publicRoutes,omitempty"`
+}
+
+// RecoveryNodeHistory identifies the last finalized handoff, not live serving.
+type RecoveryNodeHistory struct {
+	Index         ObjectVersion             `json:"index"`
+	Archive       ObjectVersion             `json:"archive"`
+	Result        ObjectVersion             `json:"result"`
+	Projection    ObjectVersion             `json:"projection"`
+	Service       ServingServiceObservation `json:"service"`
+	Worker        RecoveryWorkerAuthority   `json:"worker"`
+	FrontPodUID   string                    `json:"frontPodUid"`
+	WorkerPodUID  string                    `json:"workerPodUid"`
+	WorkerProcess string                    `json:"workerProcessDigest"`
+	Outcome       string                    `json:"outcome"`
+	ActivatedAt   time.Time                 `json:"activatedAt"`
 }
 
 type RecoveryRouteObservations struct {

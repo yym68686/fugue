@@ -288,8 +288,15 @@ Pods. The report includes the current and recorded previous Worker authority,
 the target Pod pair, and a Ready unheld peer whose Worker matches the committed
 source and runtime image digest, if one exists. The recovery check additionally
 requires ConfigMap GET for the exact group authority, shared journals and
-Worker mode marker. Grant only those reads. Node-local mode reports that
-separate recovery evidence is required.
+Worker mode marker. In node-local mode, when the serving Service is present,
+grant exact-name ConfigMap GET for the Worker index, its referenced sealed
+archive and terminal result, and the member's journal projection. The sweep
+matches the two reads to the same physical Node and Service, verifies the
+indexed activation, and checks that the projection is empty and the shared
+mutation fence is vacant. A missing index or member entry leaves the result
+waiting for evidence. A matching result names the last finalized handoff,
+including which Worker it selected or restored. It proves neither live Pods
+nor active serving, and it does not authorize recovery.
 
 Run the sweep from a trusted observer on the private cluster network to add
 live Front selection checks. Pass the actual Front Pod CIDRs in

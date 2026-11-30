@@ -25,13 +25,13 @@ const (
 	maxRecoveryPods    = 400
 )
 
-type groupRecoveryCapture struct {
+type recoveryCapture struct {
 	report    participation.RecoveryObservation
 	workloads [2]participation.ObjectVersion
 }
 
-// ObserveParticipationRecovery compares two group-mode snapshots without
-// taking a mutation lease. A matching peer is Kubernetes code evidence only.
+// ObserveParticipationRecovery compares two recovery snapshots without
+// taking a mutation lease. Historical node-local records do not prove serving.
 func ObserveParticipationRecovery(ctx context.Context, kube kubernetes.Interface, namespace string,
 	member productioncontrol.ParticipationMember, baseline participation.MemberObservation) (participation.RecoveryObservation, error) {
 	return observeParticipationRecovery(ctx, kube, namespace, member, baseline, nil, nil)
@@ -47,7 +47,7 @@ func observeParticipationRecovery(ctx context.Context, kube kubernetes.Interface
 	if baseline.Node.Name != member.Node || baseline.Node.UID != member.NodeUID || baseline.Readiness != corev1.ConditionTrue {
 		return participation.RecoveryObservation{}, errors.New("recovery requires the exact Ready participation Node")
 	}
-	first, err := readGroupRecovery(ctx, store, member, baseline, probe)
+	first, err := readRecovery(ctx, store, member, baseline, probe)
 	if err != nil {
 		return participation.RecoveryObservation{}, err
 	}
@@ -55,12 +55,17 @@ func observeParticipationRecovery(ctx context.Context, kube kubernetes.Interface
 	if routeProbe != nil && baseline.DNSObserved {
 		routes = observeParticipationRoutes(ctx, member, baseline.Service, first.report, routeProbe)
 	}
-	second, err := readGroupRecovery(ctx, store, member, baseline, probe)
+	second, err := readRecovery(ctx, store, member, baseline, probe)
 	if err != nil {
 		return participation.RecoveryObservation{}, err
 	}
 	if !reflect.DeepEqual(first, second) {
-		return participation.RecoveryObservation{}, errors.New("group recovery objects changed during observation")
+		return participation.RecoveryObservation{}, errors.New("recovery objects changed during observation")
+	}
+	if second.report.NodeHistory != nil {
+		if err := store.CheckNodeWorkerShadowFence(ctx, member.Group); err != nil {
+			return participation.RecoveryObservation{}, errors.New("node-local recovery fence changed during observation")
+		}
 	}
 	if probe != nil && second.report.GroupHead != nil {
 		for _, pair := range []*participation.RecoveryPodPair{second.report.Target, second.report.Reference} {
@@ -87,9 +92,9 @@ func observeParticipationRecovery(ctx context.Context, kube kubernetes.Interface
 	return second.report, nil
 }
 
-func readGroupRecovery(ctx context.Context, store *AuthorityStore, member productioncontrol.ParticipationMember,
-	baseline participation.MemberObservation, probe participationFrontProbe) (groupRecoveryCapture, error) {
-	var capture groupRecoveryCapture
+func readRecovery(ctx context.Context, store *AuthorityStore, member productioncontrol.ParticipationMember,
+	baseline participation.MemberObservation, probe participationFrontProbe) (recoveryCapture, error) {
+	var capture recoveryCapture
 	report := &capture.report
 	if err := store.CheckNodeWorkerShadowFence(ctx, member.Group); err != nil {
 		return capture, errors.New("group recovery fence is occupied or unavailable")
@@ -100,7 +105,14 @@ func readGroupRecovery(ctx context.Context, store *AuthorityStore, member produc
 	}
 	if local {
 		report.Status = "node_local_recovery_evidence_required"
-		return capture, nil
+		if baseline.Service == nil {
+			return capture, nil
+		}
+		report.NodeHistory, err = store.observeNodeRecoveryHistory(ctx, member, baseline)
+		if report.NodeHistory != nil {
+			report.Status = "node_local_terminal_history_matches"
+		}
+		return capture, err
 	}
 	head, uid, rv, err := store.LoadCurrent(ctx, member.Group)
 	if err != nil || head.CurrentFrontGeneration == 0 {
