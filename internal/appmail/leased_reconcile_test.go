@@ -5,8 +5,9 @@ import (
 	"errors"
 	"testing"
 
+	"fugue/internal/appmail/contract"
 	"fugue/internal/model"
-	"fugue/internal/store"
+	storecontract "fugue/internal/store/contract"
 )
 
 type leaseFixture struct {
@@ -16,27 +17,27 @@ type leaseFixture struct {
 	allow                 bool
 	claims, checks, reaps int
 	dnsWrites             int
-	result                store.AppMailReconcileResult
+	result                contract.AppMailReconcileResult
 }
 
 func (f *leaseFixture) GetAppMetadata(string) (model.App, error) { return f.app, f.readErr }
-func (f *leaseFixture) ClaimAppMailReconciliation(context.Context) (store.AppMailReconcileLease, bool, error) {
+func (f *leaseFixture) ClaimAppMailReconciliation(context.Context) (contract.AppMailReconcileLease, bool, error) {
 	f.claims++
-	return store.AppMailReconcileLease{Binding: f.binding, ID: "synthetic"}, f.allow, nil
+	return contract.AppMailReconcileLease{Binding: f.binding, ID: "synthetic"}, f.allow, nil
 }
-func (f *leaseFixture) CheckAppMailReconciliationLease(context.Context, store.AppMailReconcileLease) error {
+func (f *leaseFixture) CheckAppMailReconciliationLease(context.Context, contract.AppMailReconcileLease) error {
 	f.checks++
 	return f.checkErr
 }
-func (f *leaseFixture) RevokeAppMailReconciliation(context.Context, store.AppMailReconcileLease) error {
+func (f *leaseFixture) RevokeAppMailReconciliation(context.Context, contract.AppMailReconcileLease) error {
 	f.reaps++
 	return nil
 }
-func (f *leaseFixture) SaveAppMailReconciliationDNS(context.Context, store.AppMailReconcileLease, []model.AppMailDNSRecord) error {
+func (f *leaseFixture) SaveAppMailReconciliationDNS(context.Context, contract.AppMailReconcileLease, []model.AppMailDNSRecord) error {
 	f.dnsWrites++
 	return nil
 }
-func (f *leaseFixture) FinishAppMailReconciliation(_ context.Context, _ store.AppMailReconcileLease, result store.AppMailReconcileResult) (bool, error) {
+func (f *leaseFixture) FinishAppMailReconciliation(_ context.Context, _ contract.AppMailReconcileLease, result contract.AppMailReconcileResult) (bool, error) {
 	f.result = result
 	return true, nil
 }
@@ -49,22 +50,22 @@ func TestLeasedReconcilerOnlyUsesOwnedCurrentClaim(t *testing.T) {
 		readErr, checkErr, syncErr error
 		wantChecks, wantReaps      int
 		wantProvider, wantDNS      int
-		wantResult                 store.AppMailReconcileResult
+		wantResult                 contract.AppMailReconcileResult
 		wantErr                    error
 	}{
 		{name: "standby", standby: true},
-		{name: "expired", checkErr: store.ErrConflict, wantChecks: 1, wantResult: store.AppMailReconcileDesiredChanged},
-		{name: "provider unavailable", syncErr: networkFailure, wantChecks: 1, wantProvider: 1, wantResult: store.AppMailReconcileProviderUnavailable, wantErr: networkFailure},
-		{name: "transient metadata", readErr: networkFailure, wantResult: store.AppMailReconcileMetadataUnavailable, wantErr: networkFailure},
-		{name: "owner gone", missing: true, wantReaps: 1, wantResult: store.AppMailReconcileDesiredChanged},
-		{name: "persisted tombstone", revoked: true, readErr: networkFailure, wantProvider: 1, wantChecks: 1, wantResult: store.AppMailReconcileSynced},
-		{name: "persist DNS through claim", wantChecks: 1, wantProvider: 1, wantDNS: 1, wantResult: store.AppMailReconcileSynced},
+		{name: "expired", checkErr: storecontract.ErrConflict, wantChecks: 1, wantResult: contract.AppMailReconcileDesiredChanged},
+		{name: "provider unavailable", syncErr: networkFailure, wantChecks: 1, wantProvider: 1, wantResult: contract.AppMailReconcileProviderUnavailable, wantErr: networkFailure},
+		{name: "transient metadata", readErr: networkFailure, wantResult: contract.AppMailReconcileMetadataUnavailable, wantErr: networkFailure},
+		{name: "owner gone", missing: true, wantReaps: 1, wantResult: contract.AppMailReconcileDesiredChanged},
+		{name: "persisted tombstone", revoked: true, readErr: networkFailure, wantProvider: 1, wantChecks: 1, wantResult: contract.AppMailReconcileSynced},
+		{name: "persist DNS through claim", wantChecks: 1, wantProvider: 1, wantDNS: 1, wantResult: contract.AppMailReconcileSynced},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			binding := testBinding("test")
 			fixture := &leaseFixture{binding: binding, app: testApp(binding), allow: !test.standby, readErr: test.readErr, checkErr: test.checkErr}
 			if test.missing {
-				fixture.readErr = store.ErrNotFound
+				fixture.readErr = storecontract.ErrNotFound
 			}
 			if test.revoked {
 				fixture.binding.State = "revoked"

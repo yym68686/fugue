@@ -24,6 +24,7 @@ import (
 	"fugue/internal/api/internal/producerobservation"
 	"fugue/internal/api/internal/routeobservation"
 	"fugue/internal/appimages"
+	appmailcontract "fugue/internal/appmail/contract"
 	"fugue/internal/auth"
 	"fugue/internal/backupusage"
 	"fugue/internal/backupusage/inventoryscan"
@@ -170,6 +171,7 @@ type Server struct {
 	newBackupCoordinationLease             controlPlaneBackupCoordinationLeaseFactory
 	dialAppDatabaseTunnel                  func(context.Context, string, string) (net.Conn, error)
 	dnsResolver                            appDomainDNSResolver
+	appMail                                func() appmailcontract.IntentStore
 	mailDNSLookup                          func(context.Context, string, string) ([]string, error)
 	dnsDelegationProbe                     dnsDelegationProbeFunc
 	dnsParentNSLookup                      dnsParentNSLookupFunc
@@ -217,6 +219,7 @@ func NewServer(store *store.Store, authn *auth.Authenticator, logger *log.Logger
 		hostedDeclarationRestore:        cfg.HostedDeclarationRestore,
 		compilerInputOmitOriginal:       true,
 		store:                           store,
+		appMail:                         store.AppMailIntent,
 		auth:                            authn,
 		log:                             logger,
 		metricsStartedAt:                time.Now().UTC(),

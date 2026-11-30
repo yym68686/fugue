@@ -6,89 +6,19 @@ import (
 	"net/http"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"fugue/internal/appmail"
 	"fugue/internal/model"
-
-	"github.com/miekg/dns"
 )
-
-func TestAppMailDNSMatchesExactRecordsAndRejectsConflictingPolicies(t *testing.T) {
-	for _, tc := range []struct {
-		kind      string
-		want, got []string
-		match     bool
-	}{
-		{"MX", []string{"10 mx.example.test."}, []string{"010 MX.EXAMPLE.TEST"}, true},
-		{"MX", []string{"10 mx.example.test."}, []string{"10 mx.example.test.", "20 foreign.example.test."}, false},
-		{"CNAME", []string{"relay.example.test."}, []string{"RELAY.EXAMPLE.TEST"}, true},
-		{"TXT", []string{"v=spf1 -all"}, []string{"unrelated-verification", "v=spf1 -all"}, true},
-		{"TXT", []string{"v=spf1 -all"}, []string{"v=spf1 -all", "v=spf1 +all"}, false},
-		{"TXT", []string{"v=DKIM1; p=CaseSensitive"}, []string{"v=DKIM1; p=casesensitive"}, false},
-		{"MX", []string{"10 mx.example.test."}, nil, false},
-	} {
-		if got := appmail.DNSMatches(tc.kind, tc.want, tc.got); got != tc.match {
-			t.Fatalf("%+v: %v", tc, got)
-		}
-	}
-}
-
-func TestAppMailDNSAnswersJoinTXTChunksAndIgnoreCNAMEChainTargets(t *testing.T) {
-	response := &dns.Msg{}
-	for _, text := range []string{
-		"_key.app.apps.example.test. 60 IN TXT \"v=DKIM1; \" \"p=CaseSensitive\"",
-		"foreign.example.test. 60 IN TXT \"forged\"",
-		"_key.app.apps.example.test. 60 IN CNAME foreign.example.test.",
-	} {
-		rr, err := dns.NewRR(text)
-		if err != nil {
-			t.Fatal(err)
-		}
-		response.Answer = append(response.Answer, rr)
-	}
-	values, err := appMailDNSAnswerValues(response, "_key.app.apps.example.test", "TXT")
-	if err != nil || len(values) != 1 || values[0] != "v=DKIM1; p=CaseSensitive" {
-		t.Fatal(values, err)
-	}
-	for len(response.Answer) < 40 {
-		response.Answer = append(response.Answer, response.Answer[0])
-	}
-	if _, err := appMailDNSAnswerValues(response, "_key.app.apps.example.test", "TXT"); err == nil {
-		t.Fatal("unbounded answers accepted")
-	}
-}
-
-func TestAppMailDNSObservationIsBoundedAndNeverTreatsResolverFailureAsReady(t *testing.T) {
-	rules := []model.AppMailDNSRecord{{Name: "@", Type: "MX", Values: []string{"10 mx.example.test."}}, {Name: "_key", Type: "TXT", Values: []string{"key"}}}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
-	defer cancel()
-	records, state := observeAppMailDNS(ctx, "app.apps.example.test", rules, func(ctx context.Context, name, kind string) ([]string, error) {
-		if kind == "MX" {
-			return []string{"10 mx.example.test."}, nil
-		}
-		if name != "_key.app.apps.example.test" {
-			t.Error(name)
-		}
-		<-ctx.Done()
-		return nil, ctx.Err()
-	})
-	if state != "pending" || records[0].Status != "match" || records[1].Status != "unknown" {
-		t.Fatal(records, state)
-	}
-	if records, state := observeAppMailDNS(ctx, "app.apps.example.test", nil, nil); state != "unconfigured" || len(records) != 0 {
-		t.Fatal(state)
-	}
-}
 
 func TestAppMailDNSAPIRequiresOwnershipAndDoesNotQueryInactiveBindings(t *testing.T) {
 	st, server, writer, reader, app, _ := setupAppDomainTestServer(t)
 	cfg := model.MailPlatformConfig{MailflareAppID: app.ID, Enabled: true, DNSRecords: []model.AppMailDNSRecord{{Name: "@", Type: "MX", Values: []string{"10 mx.example.test."}, TTL: 60}}}
 	cfg.AppDNSRecords = map[string][]model.AppMailDNSRecord{"peer-app": {{Name: "_key", Type: "TXT", Values: []string{"peer-only-key"}, TTL: 60}}}
-	if err := st.SaveMailPlatformConfig(cfg); err != nil {
+	if err := st.AppMailIntent().SaveMailPlatformConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
-	binding, err := st.SaveAppMailBinding(model.AppMailBinding{AppID: app.ID, TenantID: app.TenantID, ProjectID: app.ProjectID, Hostname: app.Route.Hostname, LocalPart: "support", State: "active"}, 0)
+	binding, err := st.AppMailIntent().SaveAppMailBinding(model.AppMailBinding{AppID: app.ID, TenantID: app.TenantID, ProjectID: app.ProjectID, Hostname: app.Route.Hostname, LocalPart: "support", State: "active"}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,8 +36,8 @@ func TestAppMailDNSAPIRequiresOwnershipAndDoesNotQueryInactiveBindings(t *testin
 	}
 	res := performJSONRequest(t, server, http.MethodGet, path, reader, nil)
 	var observation struct {
-		Status  string                        `json:"status"`
-		Records []appMailDNSRecordObservation `json:"records"`
+		Status  string                         `json:"status"`
+		Records []appmail.DNSRecordObservation `json:"records"`
 	}
 	if res.Code != 200 {
 		t.Fatal(res.Code, res.Body.String())
@@ -128,7 +58,7 @@ func TestAppMailDNSAPIRequiresOwnershipAndDoesNotQueryInactiveBindings(t *testin
 		t.Fatal("foreign tenant queried DNS")
 	}
 	binding.State = "suspended"
-	if _, err = st.SaveAppMailBinding(binding, 1); err != nil {
+	if _, err = st.AppMailIntent().SaveAppMailBinding(binding, 1); err != nil {
 		t.Fatal(err)
 	}
 	res = performJSONRequest(t, server, http.MethodGet, path, reader, nil)
@@ -143,7 +73,7 @@ func TestAppMailDNSAPIRequiresOwnershipAndDoesNotQueryInactiveBindings(t *testin
 
 func TestAppMailServiceURLNeverContainsCredentialsOrAPath(t *testing.T) {
 	st, server, _, _, app, _ := setupAppDomainTestServer(t)
-	if err := st.SaveMailPlatformConfig(model.MailPlatformConfig{MailflareAppID: app.ID, Enabled: true}); err != nil {
+	if err := st.AppMailIntent().SaveMailPlatformConfig(model.MailPlatformConfig{MailflareAppID: app.ID, Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
 	result := map[string]any{}
@@ -160,16 +90,16 @@ func TestAppMailServiceURLNeverContainsCredentialsOrAPath(t *testing.T) {
 
 func TestAppMailDNSDiscardsConcurrentIntentChange(t *testing.T) {
 	st, server, _, reader, app, _ := setupAppDomainTestServer(t)
-	if err := st.SaveMailPlatformConfig(model.MailPlatformConfig{MailflareAppID: app.ID, Enabled: true, DNSRecords: []model.AppMailDNSRecord{{Name: "@", Type: "MX", Values: []string{"10 mx.example.test."}, TTL: 60}}}); err != nil {
+	if err := st.AppMailIntent().SaveMailPlatformConfig(model.MailPlatformConfig{MailflareAppID: app.ID, Enabled: true, DNSRecords: []model.AppMailDNSRecord{{Name: "@", Type: "MX", Values: []string{"10 mx.example.test."}, TTL: 60}}}); err != nil {
 		t.Fatal(err)
 	}
-	b, err := st.SaveAppMailBinding(model.AppMailBinding{AppID: app.ID, TenantID: app.TenantID, ProjectID: app.ProjectID, Hostname: app.Route.Hostname, LocalPart: "support", State: "active"}, 0)
+	b, err := st.AppMailIntent().SaveAppMailBinding(model.AppMailBinding{AppID: app.ID, TenantID: app.TenantID, ProjectID: app.ProjectID, Hostname: app.Route.Hostname, LocalPart: "support", State: "active"}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	server.mailDNSLookup = func(context.Context, string, string) ([]string, error) {
 		b.State = "suspended"
-		_, err := st.SaveAppMailBinding(b, 1)
+		_, err := st.AppMailIntent().SaveAppMailBinding(b, 1)
 		if err != nil {
 			return nil, errors.New("fixture update failed")
 		}

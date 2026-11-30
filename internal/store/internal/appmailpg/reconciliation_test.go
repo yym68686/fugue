@@ -1,7 +1,8 @@
-package store
+package appmailpg
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,13 +10,18 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/appmail/contract"
 	"fugue/internal/model"
+	storecontract "fugue/internal/store/contract"
+	"fugue/internal/testpostgres"
 )
 
+const appMailLegacyPeriodicLock = "app-mail-reconcile"
+
 func TestPostgresAppMailActivationRefusesUnsettledWorkAndKeepsCutover(t *testing.T) {
-	s := newStoreTestDatabase(t, "")
+	s := newRepositoryFixture(t, "")
 	ctx := t.Context()
-	raw, err := os.ReadFile("../schemamigrate/app_mail_reconcile_activate.sql")
+	raw, err := os.ReadFile("../../../schemamigrate/app_mail_reconcile_activate.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +59,7 @@ func TestPostgresAppMailActivationRefusesUnsettledWorkAndKeepsCutover(t *testing
 	if ctl, err := s.PrepareAppMailReconciliation(ctx); err != nil || !ctl.Seeded || ctl.Owner != "api" {
 		t.Fatalf("could not prepare schedule: %+v %v", ctl, err)
 	}
-	if ran, err := s.WithLegacyAppMailReconciliation(ctx, false, func() error {
+	if ran, err := s.withLegacyAppMailReconciliation(ctx, false, func() error {
 		assertRefused("API writer has not drained")
 		return nil
 	}); err != nil || !ran {
@@ -63,7 +69,7 @@ func TestPostgresAppMailActivationRefusesUnsettledWorkAndKeepsCutover(t *testing
 		t.Fatal(err)
 	}
 	assertRefused("does not cover all current generations")
-	if _, err := s.SeedAppMailReconciliation(ctx, "", 10); err != nil {
+	if _, err := seedAppMailReconciliation(ctx, s.db, "", 10); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.db.ExecContext(ctx, `ALTER TABLE fugue_app_mail_bindings DISABLE TRIGGER fugue_app_mail_reconcile_enqueue`); err != nil {
@@ -91,7 +97,7 @@ func TestPostgresAppMailActivationRefusesUnsettledWorkAndKeepsCutover(t *testing
 	if ctl, err := s.PrepareAppMailReconciliation(ctx); err != nil || ctl.Owner != "controller" {
 		t.Fatalf("controller cannot see handoff: %+v %v", ctl, err)
 	}
-	if ran, err := s.WithLegacyAppMailReconciliation(ctx, false, func() error {
+	if ran, err := s.withLegacyAppMailReconciliation(ctx, false, func() error {
 		t.Fatal("legacy API sent a provider PUT after transfer")
 		return nil
 	}); err != nil || ran {
@@ -102,7 +108,7 @@ func TestPostgresAppMailActivationRefusesUnsettledWorkAndKeepsCutover(t *testing
 func TestPostgresAppMailStandbyResumesSeedingAndRefusesMissingTrigger(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mail-standby")
 	ctx := t.Context()
-	first := newStoreTestDatabase(t, path)
+	first := newRepositoryFixture(t, path)
 	if _, err := first.db.ExecContext(ctx, `
 		ALTER TABLE fugue_app_mail_bindings DISABLE TRIGGER fugue_app_mail_reconcile_enqueue;
 		INSERT INTO fugue_app_mail_bindings(app_id,generation,body)
@@ -114,13 +120,13 @@ func TestPostgresAppMailStandbyResumesSeedingAndRefusesMissingTrigger(t *testing
 	if ctl, err := first.PrepareAppMailReconciliation(ctx); err != nil || ctl.Seeded || ctl.Owner != "api" {
 		t.Fatalf("first standby page: %+v %v", ctl, err)
 	}
-	if _, err := first.GetAppMailReconciliation(ctx, "app-101"); !errors.Is(err, ErrNotFound) {
+	if _, err := first.GetAppMailReconciliation(ctx, "app-101"); !errors.Is(err, storecontract.ErrNotFound) {
 		t.Fatalf("seed escaped the page bound: %v", err)
 	}
-	if err := first.Close(); err != nil {
+	if err := first.db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	restarted := newStoreTestDatabase(t, path)
+	restarted := newRepositoryFixture(t, path)
 	if ctl, err := restarted.PrepareAppMailReconciliation(ctx); err != nil || !ctl.Seeded || ctl.Owner != "api" {
 		t.Fatalf("restart failed to resume seed cursor: %+v %v", ctl, err)
 	}
@@ -139,10 +145,10 @@ func TestPostgresAppMailStandbyResumesSeedingAndRefusesMissingTrigger(t *testing
 }
 
 func TestPostgresAppMailLegacyWriterSharesHandoffFence(t *testing.T) {
-	s := newStoreTestDatabase(t, "")
+	s := newRepositoryFixture(t, "")
 	ctx := t.Context()
-	if ok, err := s.WithAdvisoryLock(ctx, appMailLegacyPeriodicLock, func() error {
-		ran, err := s.WithLegacyAppMailReconciliation(ctx, true, func() error {
+	if ok, err := withLegacyPeriodicLock(ctx, s.db, appMailLegacyPeriodicLock, func() error {
+		ran, err := s.withLegacyAppMailReconciliation(ctx, true, func() error {
 			t.Fatal("new timer overlapped the retired version's lock")
 			return nil
 		})
@@ -155,7 +161,7 @@ func TestPostgresAppMailLegacyWriterSharesHandoffFence(t *testing.T) {
 	}
 	request, cancel := context.WithCancel(ctx)
 	defer cancel()
-	if ran, err := s.WithLegacyAppMailReconciliation(request, false, func() error {
+	if ran, err := s.withLegacyAppMailReconciliation(request, false, func() error {
 		cancel()
 		tx, err := s.db.BeginTx(ctx, nil)
 		if err != nil {
@@ -189,7 +195,7 @@ func TestPostgresAppMailLegacyWriterSharesHandoffFence(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, periodic := range []bool{false, true} {
-		if ran, err := s.WithLegacyAppMailReconciliation(ctx, periodic, func() error {
+		if ran, err := s.withLegacyAppMailReconciliation(ctx, periodic, func() error {
 			t.Fatalf("legacy writer ran after takeover (periodic=%t)", periodic)
 			return nil
 		}); ran || err != nil {
@@ -200,7 +206,7 @@ func TestPostgresAppMailLegacyWriterSharesHandoffFence(t *testing.T) {
 
 func TestPostgresAppMailReconciliationGenerationLeaseAndRecovery(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mail-reconcile")
-	api := newStoreTestDatabase(t, path)
+	api := newRepositoryFixture(t, path)
 	ctx := t.Context()
 	mustExec := func(query string, args ...any) {
 		t.Helper()
@@ -219,7 +225,7 @@ func TestPostgresAppMailReconciliationGenerationLeaseAndRecovery(t *testing.T) {
 	if err != nil || status.Generation != 1 || status.LastResult != "" {
 		t.Fatalf("intent/schedule not atomically visible: %+v %v", status, err)
 	}
-	assertNoClaim := func(s *Store) {
+	assertNoClaim := func(s Repository) {
 		t.Helper()
 		if lease, ok, err := s.ClaimAppMailReconciliation(ctx); ok || err != nil {
 			t.Fatalf("unexpected claim: %+v %t %v", lease, ok, err)
@@ -230,8 +236,8 @@ func TestPostgresAppMailReconciliationGenerationLeaseAndRecovery(t *testing.T) {
 	assertNoClaim(api)
 	mustExec(`UPDATE fugue_meta SET value='controller' WHERE key=$1`, appMailReconcileOwnerKey)
 
-	worker := newStoreTestDatabase(t, path)
-	claim := func(s *Store, generation uint64) AppMailReconcileLease {
+	worker := newRepositoryFixture(t, path)
+	claim := func(s Repository, generation uint64) contract.AppMailReconcileLease {
 		t.Helper()
 		l, ok, err := s.ClaimAppMailReconciliation(ctx)
 		if !ok || err != nil || l.ID == "" || l.Binding.Generation != generation {
@@ -248,59 +254,77 @@ func TestPostgresAppMailReconciliationGenerationLeaseAndRecovery(t *testing.T) {
 	dns := []model.AppMailDNSRecord{{Name: "@", Type: "MX", Values: []string{"10 mx.example.test."}, TTL: 300}}
 	wrong := first
 	wrong.ID = "not-the-lease-owner"
-	if err = api.SaveAppMailReconciliationDNS(ctx, wrong, dns); !errors.Is(err, ErrConflict) {
+	if err = api.SaveAppMailReconciliationDNS(ctx, wrong, dns); !errors.Is(err, storecontract.ErrConflict) {
 		t.Fatalf("unowned lease recorded provider DNS: %v", err)
 	}
 	if err = worker.SaveAppMailReconciliationDNS(ctx, first, dns); err != nil {
 		t.Fatal("owned lease could not record provider DNS:", err)
 	}
+	observed, err := api.GetAppMailBinding(binding.AppID)
+	if err != nil || len(observed.ProviderDNSRecords) != 1 || observed.Generation != binding.Generation || !observed.UpdatedAt.Equal(binding.UpdatedAt) {
+		t.Fatalf("provider observation changed lifecycle or was lost: %+v %v", observed, err)
+	}
+	if err = worker.SaveAppMailReconciliationDNS(ctx, first, dns); err != nil {
+		t.Fatal("exact replay failed:", err)
+	}
+	if err = worker.SaveAppMailReconciliationDNS(ctx, first, nil); !errors.Is(err, storecontract.ErrConflict) {
+		t.Fatal("out-of-order response replaced newer requirements:", err)
+	}
+	wrong = first
+	wrong.Binding.TenantID = "peer"
+	if err = worker.SaveAppMailReconciliationDNS(ctx, wrong, dns); !errors.Is(err, storecontract.ErrConflict) {
+		t.Fatal("cross-tenant response was accepted:", err)
+	}
 	binding.State = "suspended"
 	binding, err = api.SaveAppMailBinding(binding, 1)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || len(binding.ProviderDNSRecords) != 1 {
+		t.Fatal("suspending the binding lost its DNS:", err)
+	}
+	if err = worker.SaveAppMailReconciliationDNS(ctx, first, nil); !errors.Is(err, storecontract.ErrConflict) {
+		t.Fatal("late provider response cleared suspended DNS:", err)
 	}
 	assertNoClaim(api) // newer intent must not steal the living lease
-	if ok, err := worker.FinishAppMailReconciliation(ctx, first, AppMailReconcileSynced); ok || err != nil {
+	if ok, err := worker.FinishAppMailReconciliation(ctx, first, contract.AppMailReconcileSynced); ok || err != nil {
 		t.Fatalf("old generation published success: %t %v", ok, err)
 	}
 	current := claim(worker, 2)
 	expire() // lost worker after it may have sent the provider PUT
-	if err = api.CheckAppMailReconciliationLease(ctx, current); !errors.Is(err, ErrConflict) {
+	if err = api.CheckAppMailReconciliationLease(ctx, current); !errors.Is(err, storecontract.ErrConflict) {
 		t.Fatalf("expired lease could start a provider request: %v", err)
 	}
-	if err = api.RevokeAppMailReconciliation(ctx, current); !errors.Is(err, ErrConflict) {
+	if err = api.RevokeAppMailReconciliation(ctx, current); !errors.Is(err, storecontract.ErrConflict) {
 		t.Fatalf("expired lease revoked a binding: %v", err)
 	}
-	if ok, err := worker.FinishAppMailReconciliation(ctx, current, AppMailReconcileSynced); ok || err != nil {
+	if ok, err := worker.FinishAppMailReconciliation(ctx, current, contract.AppMailReconcileSynced); ok || err != nil {
 		t.Fatalf("expired worker published success: %t %v", ok, err)
 	}
-	if err = worker.Close(); err != nil {
+	if err = worker.db.Close(); err != nil {
 		t.Fatal(err)
 	}
 
-	restarted := newStoreTestDatabase(t, path)
+	restarted := newRepositoryFixture(t, path)
 	resumed := claim(restarted, 2)
 	if resumed.ID == current.ID || resumed.Binding.State != "suspended" {
 		t.Fatalf("recovered wrong work: %+v", resumed)
 	}
-	if ok, err := api.FinishAppMailReconciliation(ctx, current, AppMailReconcileSynced); ok || err != nil {
+	if ok, err := api.FinishAppMailReconciliation(ctx, current, contract.AppMailReconcileSynced); ok || err != nil {
 		t.Fatalf("old token fenced after recovery: %t %v", ok, err)
 	}
-	if ok, err := restarted.FinishAppMailReconciliation(ctx, resumed, AppMailReconcileProviderUnavailable); !ok || err != nil {
+	if ok, err := restarted.FinishAppMailReconciliation(ctx, resumed, contract.AppMailReconcileProviderUnavailable); !ok || err != nil {
 		t.Fatalf("failed to persist backoff: %t %v", ok, err)
 	}
 	status, err = api.GetAppMailReconciliation(ctx, binding.AppID)
-	if err != nil || status.Generation != 2 || status.AttemptCount != 1 || status.LastResult != AppMailReconcileProviderUnavailable || status.LastSuccessAt != nil || !status.NextAttemptAt.After(time.Now().Add(5*time.Second)) {
+	if err != nil || status.Generation != 2 || status.AttemptCount != 1 || status.LastResult != contract.AppMailReconcileProviderUnavailable || status.LastSuccessAt != nil || !status.NextAttemptAt.After(time.Now().Add(5*time.Second)) {
 		t.Fatalf("unpersisted backoff: %+v %v", status, err)
 	}
 	assertNoClaim(api)
 	mustExec(`UPDATE fugue_app_mail_reconcile SET next_attempt_at=statement_timestamp()-interval '1 second' WHERE app_id=$1`, binding.AppID)
 	last := claim(restarted, 2)
-	if ok, err := restarted.FinishAppMailReconciliation(ctx, last, AppMailReconcileSynced); !ok || err != nil {
+	if ok, err := restarted.FinishAppMailReconciliation(ctx, last, contract.AppMailReconcileSynced); !ok || err != nil {
 		t.Fatalf("failed to persist success: %t %v", ok, err)
 	}
 	status, err = api.GetAppMailReconciliation(ctx, binding.AppID)
-	if err != nil || status.AttemptCount != 0 || status.LastSuccessAt == nil || status.LastResult != AppMailReconcileSynced {
+	if err != nil || status.AttemptCount != 0 || status.LastSuccessAt == nil || status.LastResult != contract.AppMailReconcileSynced {
 		t.Fatalf("unpersisted success: %+v %v", status, err)
 	}
 	mustExec(`UPDATE fugue_app_mail_reconcile SET next_attempt_at=statement_timestamp()-interval '1 second' WHERE app_id=$1`, binding.AppID)
@@ -308,7 +332,7 @@ func TestPostgresAppMailReconciliationGenerationLeaseAndRecovery(t *testing.T) {
 	if err = restarted.RevokeAppMailReconciliation(ctx, revocation); err != nil {
 		t.Fatal("valid claim could not persist revocation:", err)
 	}
-	if ok, err := restarted.FinishAppMailReconciliation(ctx, revocation, AppMailReconcileDesiredChanged); ok || err != nil {
+	if ok, err := restarted.FinishAppMailReconciliation(ctx, revocation, contract.AppMailReconcileDesiredChanged); ok || err != nil {
 		t.Fatalf("completed superseded revocation lease: %t %v", ok, err)
 	}
 	if after := claim(api, 3); after.Binding.State != "revoked" || len(after.Binding.ProviderDNSRecords) != 1 {
@@ -317,7 +341,7 @@ func TestPostgresAppMailReconciliationGenerationLeaseAndRecovery(t *testing.T) {
 }
 
 func TestPostgresAppMailReconciliationSeedAndIntentRollback(t *testing.T) {
-	s := newStoreTestDatabase(t, "")
+	s := newRepositoryFixture(t, "")
 	ctx := t.Context()
 	if _, err := s.db.ExecContext(ctx, `ALTER TABLE fugue_app_mail_bindings DISABLE TRIGGER fugue_app_mail_reconcile_enqueue`); err != nil {
 		t.Fatal(err)
@@ -335,12 +359,12 @@ func TestPostgresAppMailReconciliationSeedAndIntentRollback(t *testing.T) {
 	}
 	seed := func(after, want string) {
 		t.Helper()
-		if next, e := s.SeedAppMailReconciliation(ctx, after, 1); next != want || e != nil {
+		if next, e := seedAppMailReconciliation(ctx, s.db, after, 1); next != want || e != nil {
 			t.Fatalf("seed %q: next=%q want=%q err=%v", after, next, want, e)
 		}
 	}
 	seed("", "a")
-	if _, err := s.GetAppMailReconciliation(ctx, "b"); !errors.Is(err, ErrNotFound) {
+	if _, err := s.GetAppMailReconciliation(ctx, "b"); !errors.Is(err, storecontract.ErrNotFound) {
 		t.Fatalf("unbounded seed: %v", err)
 	}
 	seed("a", "b")
@@ -363,4 +387,91 @@ func TestPostgresAppMailReconciliationSeedAndIntentRollback(t *testing.T) {
 	if status, err := s.GetAppMailReconciliation(ctx, "a"); err != nil || status.Generation != 1 {
 		t.Fatalf("canceled generation leaked: %+v %v", status, err)
 	}
+}
+
+// withLegacyAppMailReconciliation reproduces the API rollback revision's fences.
+func (r Repository) withLegacyAppMailReconciliation(ctx context.Context, periodic bool, fn func() error) (bool, error) {
+	if fn == nil {
+		return false, storecontract.ErrInvalidInput
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	fenceCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 45*time.Second)
+	defer cancel()
+	tx, err := r.db.BeginTx(fenceCtx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(fenceCtx, `SET LOCAL lock_timeout='2s'`); err != nil {
+		return false, err
+	}
+	if periodic {
+		var acquired bool
+		err = tx.QueryRowContext(fenceCtx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`, appMailLegacyPeriodicLock).Scan(&acquired)
+		if err != nil || !acquired {
+			return false, err
+		}
+	}
+	if _, err = tx.ExecContext(fenceCtx, `SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))`, appMailReconcileOwnerKey); err != nil {
+		return false, err
+	}
+	// This is a subsequent READ COMMITTED statement: a reader admitted
+	// behind the exclusive transition must see the newly committed owner.
+	var owner string
+	if err = tx.QueryRowContext(fenceCtx, `SELECT COALESCE((SELECT value FROM fugue_meta WHERE key=$1),'api')`, appMailReconcileOwnerKey).Scan(&owner); err != nil {
+		return false, err
+	}
+	switch owner {
+	case "controller":
+		return false, nil
+	case "api":
+	default:
+		return false, errors.New("unknown app mail reconciliation owner")
+	}
+	if err = ctx.Err(); err != nil {
+		return false, err
+	}
+	if err = fn(); err != nil {
+		return true, err
+	}
+	return true, tx.Commit()
+}
+
+func newRepositoryFixture(t *testing.T, name string) Repository {
+	t.Helper()
+	db, err := sql.Open("pgx", testpostgres.Database(t, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	for _, statement := range []string{
+		"CREATE TABLE IF NOT EXISTS fugue_meta (key TEXT PRIMARY KEY,value TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())",
+		PlatformConfigTableSQL, BindingsTableSQL, ReconcileTableSQL, ReconcileIndexSQL, ReconcileEnqueueSQL, ReconcileTriggerSQL,
+	} {
+		if _, err = db.ExecContext(t.Context(), statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return New(db, func(err error) error {
+		if errors.Is(err, sql.ErrNoRows) {
+			return storecontract.ErrNotFound
+		}
+		return err
+	})
+}
+
+func withLegacyPeriodicLock(ctx context.Context, db *sql.DB, name string, fn func() error) (bool, error) {
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer conn.Close()
+	var acquired bool
+	if err = conn.QueryRowContext(ctx, "SELECT pg_try_advisory_lock(hashtextextended($1,0))", name).Scan(&acquired); err != nil || !acquired {
+		return false, err
+	}
+	defer conn.ExecContext(context.Background(), "SELECT pg_advisory_unlock(hashtextextended($1,0))", name)
+	return true, fn()
 }
