@@ -13,6 +13,17 @@ import (
 // LoadJournalEndpoint reads a separately mounted runtime configuration. It
 // deliberately does not echo connection strings or filesystem error details.
 func LoadJournalEndpoint(path string) (*pgx.ConnConfig, Approvers, string, error) {
+	return loadJournalEndpoint(path, true)
+}
+
+// LoadJournalIntakeEndpoint is only for recording unsigned intent and its
+// audit entry. Approval and execution still use LoadJournalEndpoint.
+func LoadJournalIntakeEndpoint(path string) (*pgx.ConnConfig, string, error) {
+	cfg, _, cluster, err := loadJournalEndpoint(path, false)
+	return cfg, cluster, err
+}
+
+func loadJournalEndpoint(path string, requireOwners bool) (*pgx.ConnConfig, Approvers, string, error) {
 	if !filepath.IsAbs(path) {
 		return nil, nil, "", errors.New("production journal requires an absolute path to its configuration")
 	}
@@ -32,8 +43,11 @@ func LoadJournalEndpoint(path string) (*pgx.ConnConfig, Approvers, string, error
 		Owners   map[string][]byte `json:"ownerPublicKeys"`
 	}
 	if err != nil || len(raw) > 32<<10 || decodeControlJSON(raw, &settings) != nil ||
-		settings.Database == "" || !tokenPattern.MatchString(settings.Cluster) || len(settings.Owners) == 0 {
-		return nil, nil, "", errors.New("production journal settings require an independent database and owner public keys")
+		settings.Database == "" || !tokenPattern.MatchString(settings.Cluster) {
+		return nil, nil, "", errors.New("production journal settings require an independent database and cluster")
+	}
+	if requireOwners && len(settings.Owners) == 0 {
+		return nil, nil, "", errors.New("production journal settings require owner public keys")
 	}
 	cfg, err := pgx.ParseConfig(settings.Database)
 	if err != nil || cfg.Host == "" || cfg.TLSConfig == nil || cfg.TLSConfig.InsecureSkipVerify ||
@@ -41,6 +55,9 @@ func LoadJournalEndpoint(path string) (*pgx.ConnConfig, Approvers, string, error
 		return nil, nil, "", errors.New("production journal requires one hostname-verified PostgreSQL TLS endpoint")
 	}
 	cfg.ConnectTimeout = 5 * time.Second
+	if !requireOwners {
+		return cfg, nil, settings.Cluster, nil
+	}
 	trusted := make(Approvers, len(settings.Owners))
 	for id, key := range settings.Owners {
 		trusted[id] = TrustedApprover{ClusterID: settings.Cluster, PublicKey: key}

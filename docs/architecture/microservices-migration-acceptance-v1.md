@@ -211,8 +211,12 @@ recovery, rollback and a verified upgrade with GitHub disconnected.
 The native journal's schema is in `internal/productioncontrol/journal.sql`.
 It is not applied by the existing production API or CI. Use a schema-owner
 identity for migration only. Give an intent journal principal `USAGE` on
-`fugue_control` and `SELECT, INSERT` only on `intents`, `approvals` and
-`audit`. The execution journal also needs to read those records, and can
+`fugue_control` and `SELECT, INSERT` on `intents` and `INSERT` on `audit`.
+`record-intent` accepts a TLS-verified profile with the cluster and database
+endpoint before the owner key is enrolled. This profile cannot load approval
+or execution commands. Give the separate approval recorder `SELECT` on
+`intents`, `SELECT, INSERT` on `approvals` and `INSERT` on `audit`.
+The execution journal also needs to read those records, and can
 append to `resource_baselines`, `execution_claims` and `execution_results`
 under a separate trusted identity. Neither journal identity needs DDL,
 `UPDATE`, `DELETE` or provider permissions.

@@ -25,6 +25,7 @@ import (
 	"fugue/internal/releaseguardian"
 	"fugue/internal/releaseguardian/dnscontrol"
 	"fugue/internal/releaseguardian/participation"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -938,16 +939,20 @@ func run(ctx context.Context, args []string, out io.Writer, now func() time.Time
 				return err
 			}
 		}
-		record, err := record(ctx, args[1], func(ctx context.Context, j *productioncontrol.Journal, cluster string) (productioncontrol.Recorded, error) {
-			if s.Intent.ClusterID != cluster {
-				return productioncontrol.Recorded{}, errors.New("submission belongs to a different journal cluster")
-			}
-			return j.RecordIntent(ctx, args[2], s.Intent, s.Payload)
-		})
+		cfg, cluster, err := productioncontrol.LoadJournalIntakeEndpoint(args[1])
 		if err != nil {
 			return err
 		}
-		return emit(record)
+		if s.Intent.ClusterID != cluster {
+			return errors.New("submission belongs to a different journal cluster")
+		}
+		return withJournalConnection(ctx, cfg, nil, 15*time.Second, func(ctx context.Context, j *productioncontrol.Journal) error {
+			entry, err := j.RecordIntent(ctx, args[2], s.Intent, s.Payload)
+			if err != nil {
+				return err
+			}
+			return emit(entry)
+		})
 	case "record-approval":
 		if len(args) != 3 {
 			return errors.New(usage)
@@ -1042,6 +1047,13 @@ func withJournalDeadline(ctx context.Context, path string, readOnly bool, timeou
 		}
 		cfg.RuntimeParams["default_transaction_read_only"] = "on"
 	}
+	return withJournalConnection(ctx, cfg, keys, timeout, func(ctx context.Context, j *productioncontrol.Journal) error {
+		return fn(ctx, j, cluster)
+	})
+}
+
+func withJournalConnection(ctx context.Context, cfg *pgx.ConnConfig, keys productioncontrol.Approvers, timeout time.Duration,
+	fn func(context.Context, *productioncontrol.Journal) error) error {
 	db := stdlib.OpenDB(*cfg)
 	defer db.Close()
 	db.SetMaxOpenConns(1)
@@ -1054,7 +1066,7 @@ func withJournalDeadline(ctx context.Context, path string, readOnly bool, timeou
 	if err := db.PingContext(ctx); err != nil {
 		return errors.New("production journal is unavailable")
 	}
-	return fn(ctx, j, cluster)
+	return fn(ctx, j)
 }
 
 func readSubmission(path string) (productioncontrol.Submission, error) {
