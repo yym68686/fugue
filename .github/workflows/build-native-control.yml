@@ -94,8 +94,11 @@ jobs:
         run: |
           go test -mod=readonly -count=1 -run 'Test(ObserveParticipationRecovery|ParticipationFrontObserver|SweepKubernetes|ParticipationSweep|ObserveParticipationFront)' \
             ./internal/releaseguardian ./internal/releaseguardian/participation ./cmd/fugue-production-control
-      - name: Verify native Guardian refuses legacy startup
-        run: go test -mod=readonly -tags=fugue_native_control -count=1 ./cmd/fugue-release-guardian
+      - name: Verify native Guardian and its executor refuse legacy startup
+        run: |
+          go test -mod=readonly -tags=fugue_native_control -count=1 \
+            -run '^Test(NativeGuardianImageRejectsLegacyCanary|DedicatedNativeGuardianDeclinesLegacyAuthorityRuntime|NativeExecutorImageRequiresLaunchBinding)$' \
+            ./cmd/fugue-release-guardian ./cmd/fugue-declarative-release
       - name: Verify registry rehome shadow and journal-backed draft parity
         run: |
           go test -mod=readonly -count=1 -run '^TestRegistryRehomeApprovalReadyDraft$|^TestWorkloadMemoryShadow' ./internal/releaseguardian

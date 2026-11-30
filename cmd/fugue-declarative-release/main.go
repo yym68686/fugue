@@ -27,10 +27,17 @@ const maxChangedPathsBytes = 1 << 20
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := runContext(ctx, os.Args[1:], os.Stdout); err != nil {
+	if err := runCommand(ctx, os.Args[1:], os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "declarative-release:", err)
 		os.Exit(releaseFailureExitCode(os.Args[1:], err))
 	}
+}
+
+func runCommand(ctx context.Context, args []string, output io.Writer) error {
+	if nativeExecutorImage && os.Getenv(releaseguardian.NativeRuntimeBindingEnv) == "" {
+		return errors.New("native release executor requires a Guardian launch binding")
+	}
+	return runContext(ctx, args, output)
 }
 
 // This status routes only a failed *prepare* to the read-only observation

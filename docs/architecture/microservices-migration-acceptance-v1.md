@@ -91,7 +91,8 @@ The candidate workflow builds the API and release Guardian with their native
 image targets. The native Guardian image uses the Go registry verifier, omits
 Python and its legacy verifier, and refuses the legacy canary and reconciliation
 modes. Its release reconciler requires the independent registry, the trusted
-journal and one enrolled write target. The default Guardian image target stays
+journal and one enrolled write target. The executor in that image also requires
+a Guardian launch binding. The default Guardian image target stays
 compatible with the incumbent reconciler until its write authority is retired.
 
 CLI version tags produce downloadable CI candidate archives with checksum

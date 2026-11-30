@@ -255,6 +255,20 @@ func TestNativeRuntimeConfigurationCannotDowngrade(t *testing.T) {
 	}
 }
 
+func TestNativeExecutorImageRequiresLaunchBinding(t *testing.T) {
+	if !nativeExecutorImage {
+		t.Skip("requires the native executor build tag")
+	}
+	t.Setenv(releaseguardian.NativeRuntimeBindingEnv, "")
+	if err := runCommand(t.Context(), []string{"execute", "unreadable.fixture"}, io.Discard); err == nil || !strings.Contains(err.Error(), "requires a Guardian launch binding") {
+		t.Fatalf("unbound execution returned %v", err)
+	}
+	t.Setenv(releaseguardian.NativeRuntimeBindingEnv, "fixture")
+	if err := runCommand(t.Context(), []string{"guardian-submit", "unreadable.fixture"}, io.Discard); err == nil || !strings.Contains(err.Error(), "does not permit this command") {
+		t.Fatalf("legacy submission returned %v", err)
+	}
+}
+
 func TestNativeKubectlClusterDoesNotRequireLegacyFiles(t *testing.T) {
 	directory := t.TempDir()
 	t.Chdir(directory)
