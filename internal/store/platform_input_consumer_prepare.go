@@ -17,6 +17,7 @@ import (
 	"fugue/internal/inputarchive"
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/store/internal/artifacttrust"
 )
 
 // Preparation never registers a consumer, accepts a heartbeat or signs an
@@ -100,10 +101,6 @@ type ConsumerInputPreparationReport struct {
 	Prepared             bool                          `json:"prepared"`
 	ConsumerActivated    bool                          `json:"consumer_activated"`
 	RetirementAuthorized bool                          `json:"retirement_authorized"`
-}
-
-func consumerPreparationKey(keys bundleauth.Keyring) (ed25519.PrivateKey, error) {
-	return inputPreparationSigningKey(keys, "fugue.consumer-input-preparation.ed25519.v1")
 }
 
 func consumerPreparationPayload(t ConsumerInputPreparationTicket) ([]byte, error) {
@@ -206,28 +203,26 @@ func (s *Store) planConsumerInputPreparation(ctx context.Context, c ConsumerInpu
 			t.Tuples = append(t.Tuples, taskPreparationTuple{v.table, v.key, v.xmin, v.ctid, v.relation, v.filenode})
 		}
 	}
-	s.platformArtifactKeyringMu.RLock()
-	defer s.platformArtifactKeyringMu.RUnlock()
-	if s.platformArtifactKeyringRevision != p.keyringRevision || !time.Now().Before(p.expires) {
-		return plan, ErrConflict
-	}
-	private, err := consumerPreparationKey(s.platformArtifactKeyring)
-	if err != nil {
-		return plan, err
-	}
-	key := base64.StdEncoding.EncodeToString(private.Public().(ed25519.PublicKey))
-	raw, err = consumerPreparationPayload(t)
-	if err != nil || len(raw) > taskPreparationTicketMaxBytes-128 {
-		return plan, ErrConflict
-	}
-	t.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(private, raw))
-	if err := t.Validate(key, time.Now()); err != nil {
-		return plan, err
-	}
-	if err := t.work().check(ctx, s.db, false, nil, nil); err != nil {
-		return plan, err
-	}
-	return ConsumerInputPreparationPlan{t, key}, nil
+	err = s.platformArtifactTrust.WithCurrent(p.keyringRevision, p.expires, func(signing artifacttrust.Snapshot) error {
+		raw, err := consumerPreparationPayload(t)
+		if err != nil || len(raw) > taskPreparationTicketMaxBytes-128 {
+			return ErrConflict
+		}
+		key, signature, err := signing.SignPreparation(artifacttrust.ConsumerPreparation, raw)
+		if err != nil {
+			return err
+		}
+		t.Signature = signature
+		if err := t.Validate(key, time.Now()); err != nil {
+			return err
+		}
+		if err := t.work().check(ctx, s.db, false, nil, nil); err != nil {
+			return err
+		}
+		plan = ConsumerInputPreparationPlan{t, key}
+		return nil
+	})
+	return plan, err
 }
 
 func consumerPreparationReport(t ConsumerInputPreparationTicket, action string) ConsumerInputPreparationReport {
@@ -247,11 +242,9 @@ func restoreConsumerInputs(ctx context.Context, db *sql.DB, t ConsumerInputPrepa
 
 func (s *Store) confirmConsumerInputPreparation(ctx context.Context, t ConsumerInputPreparationTicket) (ConsumerInputPreparationReport, error) {
 	r := consumerPreparationReport(t, "consumer-input-confirm")
-	s.platformArtifactKeyringMu.RLock()
-	private, err := consumerPreparationKey(s.platformArtifactKeyring)
-	revision := s.platformArtifactKeyringRevision
-	s.platformArtifactKeyringMu.RUnlock()
-	if err != nil || t.Validate(base64.StdEncoding.EncodeToString(private.Public().(ed25519.PublicKey)), time.Now()) != nil {
+	signing := s.platformArtifactTrust.Snapshot()
+	key, err := signing.PreparationVerificationKey(artifacttrust.ConsumerPreparation)
+	if err != nil || t.Validate(key, time.Now()) != nil {
 		return r, ErrConflict
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
@@ -259,7 +252,7 @@ func (s *Store) confirmConsumerInputPreparation(ctx context.Context, t ConsumerI
 	ctx, expiry := context.WithDeadline(ctx, t.ExpiresAt)
 	defer expiry()
 	p, err := s.consumerPreparationProof(ctx, t.Contract)
-	if err != nil || p.keyringRevision != revision || p.sourceEpoch != t.Epoch || taskPreparationClosureHash(p) != t.ClosureSHA256 || len(p.inputs) != len(t.Inputs) {
+	if err != nil || p.keyringRevision != signing.Revision || p.sourceEpoch != t.Epoch || taskPreparationClosureHash(p) != t.ClosureSHA256 || len(p.inputs) != len(t.Inputs) {
 		return r, errors.Join(err, ErrConflict)
 	}
 	pins := make([]compilerInputPinBinding, 0, len(t.Inputs))

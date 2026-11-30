@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"fugue/internal/api/internal/dnsobservation"
+	"fugue/internal/api/internal/edgeidentity"
 	"fugue/internal/api/internal/networkwitness"
 	"fugue/internal/api/internal/producerobservation"
 	"fugue/internal/api/internal/routeobservation"
@@ -149,10 +150,7 @@ type Server struct {
 	managedAppStatusCache                  managedAppStatusCache
 	routeDecisionObservations              routeobservation.Decisions
 	routeObservationMetrics                routeobservation.Metrics
-	edgeAuthMu                             sync.Mutex
-	edgeAuthMethods                        map[string]uint64
-	nodeUpdaterEdgeIdentityMu              sync.Mutex
-	nodeUpdaterEdgeIdentityLookups         map[string]uint64
+	edgeIdentity                           edgeidentity.Observations
 	consoleGalleryCache                    expiringResponseCache[consoleGalleryResponse]
 	consoleProjectsSnapshotCache           expiringResponseCache[consoleProjectsSnapshotResponse]
 	billingImageStorageRefresh             *imagebilling.Scheduler
@@ -434,8 +432,7 @@ func (s *Server) collectMetrics(ctx context.Context, w io.Writer) error {
 	s.writeHostedDNSMetrics(w)
 	s.writeEdgeExclusionMetrics(w)
 	s.routeObservationMetrics.WritePrometheus(w)
-	s.writeEdgeAuthMetrics(w)
-	s.writeNodeUpdaterEdgeIdentityMetrics(w)
+	s.edgeIdentity.WritePrometheus(w)
 	return ctx.Err()
 }
 

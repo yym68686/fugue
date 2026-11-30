@@ -9326,6 +9326,7 @@ paths:
     post:
       operationId: abortAppRelease
       summary: Abort App Release
+      description: Returns 409 if a different candidate is active or if the requested failure would change the status of the stable or a retired release. The conflicting request preserves the current traffic policy and release status.
       tags: [Apps]
       x-fugue-handler: handleAbortAppRelease
       security:
@@ -9350,6 +9351,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AppTrafficResponse"
+        '409':
+          $ref: "#/components/responses/ErrorResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
   /v1/apps/{id}/image-sync:
@@ -13256,6 +13259,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/NodeUpdaterDesiredStateResponse"
+        '409':
+          description: The Edge identity changed while issuing a node credential. Poll again to read the current identity and desired state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         '503':
           description: Verified discovery configuration is temporarily unavailable. Retain the previously verified desired state and retry later; no replacement configuration is returned.
           headers:

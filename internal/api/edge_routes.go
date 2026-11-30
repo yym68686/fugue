@@ -12,11 +12,11 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/api/internal/edgeidentity"
 	"fugue/internal/api/internal/routeobservation"
 	"fugue/internal/edgetopology"
 	"fugue/internal/model"
 	"fugue/internal/releasetraffic"
-	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/sourceimport"
 	"fugue/internal/store"
 	"fugue/internal/trafficepoch"
@@ -1130,21 +1130,7 @@ func derivedEdgeGroupIDForRuntime(runtimeObj model.Runtime, runtimeFound bool, n
 }
 
 func derivedEdgeGroupIDForLabels(labels map[string]string) string {
-	if edgeGroupID := firstRuntimeLabelValue(labels, runtimepkg.EdgeGroupIDLabelKey, "edge_group_id", "edgeGroupID"); edgeGroupID != "" {
-		if edgetopology.ValidAuthorityID(edgeGroupID) {
-			return edgeGroupID
-		}
-	}
-	return defaultEdgeGroupID
-}
-
-func firstRuntimeLabelValue(labels map[string]string, keys ...string) string {
-	for _, key := range keys {
-		if value := strings.TrimSpace(labels[key]); value != "" {
-			return value
-		}
-	}
-	return ""
+	return edgeidentity.GroupIDForLabels(labels)
 }
 
 func edgeRouteCachePolicyIDForKind(routeKind string) string {

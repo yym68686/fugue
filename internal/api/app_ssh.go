@@ -259,7 +259,7 @@ func (s *Server) handleEdgeSSHRoutes(w http.ResponseWriter, r *http.Request) {
 		EdgeID:      strings.TrimSpace(r.URL.Query().Get("edge_id")),
 		EdgeGroupID: strings.TrimSpace(r.URL.Query().Get("edge_group_id")),
 	}
-	if err := authContext.constrain(&options.EdgeID, &options.EdgeGroupID); err != nil {
+	if err := authContext.Constrain(&options.EdgeID, &options.EdgeGroupID); err != nil {
 		httpx.WriteError(w, http.StatusForbidden, err.Error())
 		return
 	}

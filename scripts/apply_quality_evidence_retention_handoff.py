@@ -27,7 +27,7 @@ COLLECTOR_EXPRESSION = (
 API_PATHS = ("internal/store/platform_quality_evidence.go", "cmd/fugue-api/main.go")
 WORKER_PATHS = (
     "cmd/fugue-observation-worker/main.go", "cmd/fugue-observation-worker/evidence_retention.go",
-    "internal/store/platform_quality_evidence_retention_worker.go", "deploy/releases/observation-worker/resources.json",
+    "internal/store/platform_quality_evidence_retention_worker.go", "internal/observationstorage", "deploy/releases/observation-worker/resources.json",
 )
 
 

@@ -9,28 +9,28 @@ import (
 	"time"
 
 	"fugue/internal/observability"
-	"fugue/internal/store"
+	"fugue/internal/observationstorage"
 )
 
 type sampleRetentionStore interface {
-	RunObservationSampleRetentionPass(context.Context, string, store.ObservationRetentionPolicy) (store.ObservationSampleRetentionPass, error)
-	ReadObservationSampleRetentionProgress(context.Context) ([]store.ObservationSampleRetentionProgress, error)
+	RunObservationSampleRetentionPass(context.Context, string, observationstorage.ObservationRetentionPolicy) (observationstorage.ObservationSampleRetentionPass, error)
+	ReadObservationSampleRetentionProgress(context.Context) ([]observationstorage.ObservationSampleRetentionProgress, error)
 }
 
-func readSampleRetentionPolicy(path string) (store.ObservationRetentionPolicy, error) {
+func readSampleRetentionPolicy(path string) (observationstorage.ObservationRetentionPolicy, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return store.ObservationRetentionPolicy{}, err
+		return observationstorage.ObservationRetentionPolicy{}, err
 	}
 	defer f.Close()
 	raw, err := io.ReadAll(io.LimitReader(f, 4097))
 	if err != nil {
-		return store.ObservationRetentionPolicy{}, err
+		return observationstorage.ObservationRetentionPolicy{}, err
 	}
-	return store.ParseObservationRetentionPolicy(raw)
+	return observationstorage.ParseObservationRetentionPolicy(raw)
 }
 
-func sampleRetentionRetryDelay(policy store.ObservationRetentionPolicy, pass store.ObservationSampleRetentionPass, err error) time.Duration {
+func sampleRetentionRetryDelay(policy observationstorage.ObservationRetentionPolicy, pass observationstorage.ObservationSampleRetentionPass, err error) time.Duration {
 	interval := time.Duration(policy.IntervalSeconds) * time.Second
 	if err == nil && pass.State == "standby" {
 		// Observe the ownership change within the rollout's verification
@@ -48,9 +48,9 @@ func sampleRetentionRetryDelay(policy store.ObservationRetentionPolicy, pass sto
 func runSampleRetention(ctx context.Context, storage sampleRetentionStore, policyPath string, logger *log.Logger) {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
-	targets := store.ObservationSampleRetentionTargets()
+	targets := observationstorage.ObservationSampleRetentionTargets()
 	var next [3]time.Time
-	var policy store.ObservationRetentionPolicy
+	var policy observationstorage.ObservationRetentionPolicy
 	havePolicy := false
 	for ctx.Err() == nil {
 		// Preserve the last validated policy during a transient bad update,

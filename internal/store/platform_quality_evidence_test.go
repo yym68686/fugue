@@ -15,6 +15,7 @@ import (
 
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
+	"fugue/internal/observationstorage"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformsafety"
 	"fugue/internal/schemamigrate"
@@ -101,7 +102,7 @@ GRANT EXECUTE ON FUNCTION fugue_observation_maintenance.prune_quality_evidence_v
 	if _, err := worker.ExecContext(ctx, `UPDATE fugue_observation_maintenance.quality_evidence_progress SET total_deleted=0`); err == nil {
 		t.Fatal("retention role could forge durable progress")
 	}
-	report, err := readQualityEvidenceRetentionProgress(ctx, worker)
+	report, err := observationstorage.ReadQualityEvidenceRetentionProgress(ctx, worker)
 	if err != nil || report.Owner != "api" || report.CompletedPasses != 0 || !report.CompletedAt.IsZero() {
 		t.Fatalf("standby report: %+v, %v", report, err)
 	}
@@ -220,7 +221,7 @@ SET ROLE %[1]s;`, legacyRole)); err != nil {
 		t.Fatal(err)
 	}
 	defer reopened.ExecContext(ctx, `RESET ROLE`)
-	report, err = readQualityEvidenceRetentionProgress(ctx, reopened)
+	report, err = observationstorage.ReadQualityEvidenceRetentionProgress(ctx, reopened)
 	if err != nil || report.Owner != "worker" || report.CompletedPasses != 2 || report.TotalDeleted != 257 || report.CompletedAt.Before(now) {
 		t.Fatalf("reopened worker must see committed progress: %+v, %v", report, err)
 	}

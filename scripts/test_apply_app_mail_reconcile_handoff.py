@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from scripts import apply_app_mail_reconcile_handoff as mail
-from scripts.provision_observation_worker_database import ProvisionError
+from scripts.provision_observation_worker_database import ProvisionError, ProvisionLockBusy
 
 
 def target(component):
@@ -16,7 +16,7 @@ STANDBY = {
     **{role + kind + "Floor": "b" * 40 for role in ("api", "controller") for kind in ("Forward", "Rollback")},
 }
 PROVIDER = {"repository": "https://github.com/example/fixture", "revision": "d" * 40,
-            "imageDigest": "sha256:" + "1" * 64}
+            "imageDigest": "sha256:" + "1" * 64, "imageEvidence": "digest-pinned-reference"}
 DECLARATION = {**STANDBY, "provider": PROVIDER}
 PROVIDER_RUNTIME = ({**PROVIDER, "readyPods": 1}, {"deployment": ("pod",)})
 API = {"owner": "api", "activated": None, "seeded": True, "active": 2, "confirmed": 0}
@@ -42,6 +42,7 @@ class MailHandoffTests(unittest.TestCase):
         for candidate in (
             STANDBY,
             {**DECLARATION, "provider": {**PROVIDER, "revision": "main"}},
+            {**DECLARATION, "provider": {**PROVIDER, "imageEvidence": "tag"}},
             {**DECLARATION, "controller": {**DECLARATION["controller"], "container": "worker"}},
             {**DECLARATION, "api": {**DECLARATION["api"], "image": "image:latest"}},
             {**DECLARATION, "controllerRollbackFloor": "main"},
@@ -118,6 +119,32 @@ class MailHandoffTests(unittest.TestCase):
             with self.assertRaisesRegex(ProvisionError, "provider evidence changed"):
                 mail.handoff(p, DECLARATION, "unused", apply=True)
         p.sql.assert_not_called()
+
+    def test_build_receipt_admission_requires_exact_reviewed_digest_and_evidence(self):
+        provision = Mock()
+        expected = {**PROVIDER, "imageEvidence": "verified-build-receipt"}
+        witness = {"deployment": ("pod",)}
+        with patch.object(mail, "observe_provider_runtime") as observe:
+            observe.return_value = ({**expected, "readyPods": 1}, witness)
+            self.assertEqual(mail.verify_provider(provision, "db", expected), observe.return_value)
+            observe.assert_called_once_with(provision, "db", allow_build_receipt=True)
+            for overrides in ({"imageEvidence": "digest-pinned-reference"}, {"imageDigest": "sha256:" + "2" * 64}):
+                observe.return_value = ({**expected, **overrides, "readyPods": 1}, witness)
+                with self.subTest(overrides=overrides), self.assertRaisesRegex(ProvisionError, "reviewed artifact"):
+                    mail.verify_provider(provision, "db", expected)
+
+    def test_busy_api_writer_is_retried_after_rechecking_admission(self):
+        p = Mock()
+        p.find_primary.return_value = ("primary", "uid-one")
+        p.identity_sql.return_value = "SELECT 1;"
+        p.sql.side_effect = [ProvisionLockBusy("fixture"), "1"]
+        with (patch.object(mail, "runtime_snapshot", return_value=RUNTIME) as runtime,
+              patch.object(mail, "read_progress", side_effect=[API, CONTROLLER]),
+              patch.object(mail, "observe_provider_runtime", return_value=PROVIDER_RUNTIME),
+              patch.object(mail, "check_leader", return_value=LEADER), patch.object(mail.time, "sleep")):
+            self.assertTrue(mail.handoff(p, DECLARATION, mail.ACTIVATION.read_text(), apply=True)["applied"])
+        self.assertEqual(p.sql.call_count, 2)
+        self.assertEqual(runtime.call_count, 4)
 
     def test_rollback_source_is_checked_for_both_components(self):
         with (patch.object(mail, "verify_workload", return_value=("live",)),

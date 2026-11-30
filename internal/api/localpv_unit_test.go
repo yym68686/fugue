@@ -5,13 +5,14 @@ import (
 	"strings"
 	"testing"
 
+	"fugue/internal/api/internal/nodeinstaller"
 	localpvhost "fugue/internal/localpvsafety/host"
 	"fugue/internal/noderesourcepolicy"
 )
 
 func TestNodeUpdaterIncludesLocalPVUnitConvergenceAndFreshEvidence(t *testing.T) {
-	if nodeUpdaterScriptVersion != noderesourcepolicy.UpdaterVersion {
-		t.Fatalf("API script generation %s differs from node diagnostics rollout target %s", nodeUpdaterScriptVersion, noderesourcepolicy.UpdaterVersion)
+	if nodeinstaller.Version != noderesourcepolicy.UpdaterVersion {
+		t.Fatalf("API script generation %s differs from node diagnostics rollout target %s", nodeinstaller.Version, noderesourcepolicy.UpdaterVersion)
 	}
 	script := (&Server{}).nodeUpdaterInstallScript("https://control.example.test")
 	for _, want := range []string{

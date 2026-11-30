@@ -154,6 +154,7 @@ release-file	deploy/releases/api/intent.json	migrate	import live authority and p
 release-file	deploy/releases/backup-inventory-worker/database.json	migrate	Fugue-owned PostgreSQL capability and scoped credential enrollment
 release-file	deploy/releases/backup-inventory-worker/resources.json	migrate	native release catalog and standby Worker identity
 release-file	deploy/releases/components.json	migrate	native release catalog or runtime topology, resolved by stable identity
+release-file	deploy/releases/controller/app-mail-reconcile-handoff.json	migrate	retain scheduler ownership transfer, verified predecessor and observed first reconciliation in the native journal
 release-file	deploy/releases/controller/app-mail-standby-observation.json	migrate	retain application mail standby evidence in the native execution audit
 release-file	deploy/releases/controller/intent.json	migrate	import live authority and predecessor; archive the Git intent history
 release-file	deploy/releases/controller/lkg.json	migrate	native release catalog or runtime topology, resolved by stable identity
@@ -288,6 +289,7 @@ release-file	deploy/releases/storage-audit-worker/intent.json	migrate	import ver
 release-file	deploy/releases/storage-audit-worker/resources.json	migrate	native release catalog keyed by stable worker identity
 release-file	deploy/releases/tls-issuer/database.json	migrate	Fugue-enrolled scoped database capability and TLS owner fence
 release-file	deploy/releases/tls-issuer/intent.json	migrate	Guardian-owned TLS issuer release and verified predecessor
+release-file	deploy/releases/tls-issuer/recovery-observation.json	migrate	retain independent issuer ownership and continuity evidence across replacement or rollback
 release-file	deploy/releases/tls-issuer/resources.json	migrate	native release catalog keyed by stable issuer identity
 release-file	deploy/releases/tls-issuer/writer-handoff.json	migrate	retain the fenced ownership, worker continuity and verified rollback in the native journal
 
@@ -332,6 +334,7 @@ script	scripts/verify_database_import_api_rollout.py	migrate	verify the fenced w
 script	scripts/verify_database_import_worker_rollout.py	migrate	verify the exact worker, retained rollback and scheduling continuity through native Guardian
 script	scripts/verify_hosted_dns_worker.py	migrate	port live observation to Guardian read-only shadow mode
 script	scripts/verify_observation_worker_recovery.py	migrate	move worker replacement and durable progress readback into the native release observer
+script	scripts/verify_observation_release_revision.py	migrate	bind replacement and durable observation progress to the exact native release and retained rollback
 script	scripts/verify_observation_rollback_floor.py	migrate	port rollback-floor observation to Guardian
 script	scripts/verify_observation_sample_retention_api_rollout.py	migrate	port live observation to Guardian read-only shadow mode
 script	scripts/verify_observation_writer_handoff.py	migrate	port live observation to Guardian read-only shadow mode
@@ -340,6 +343,7 @@ script	scripts/verify_storage_audit_api_rollout.py	migrate	port live observation
 script	scripts/verify_storage_audit_worker.py	migrate	port live observation to Guardian read-only shadow mode
 script	scripts/verify_tls_issuer.py	migrate	port exact issuer runtime and database ownership observations to native read-only checks
 script	scripts/verify_tls_issuer_api_rollout.py	migrate	verify issuer continuity and the retained rollback outside Actions during native API releases
+script	scripts/verify_tls_issuer_worker_rollout.py	migrate	verify live issuer ownership, exact replacement and retained rollback through the native release observer
 script	scripts/verify_hosted_dns_api_rollout.py	migrate	port live rollout observation to Guardian read-only shadow mode
 
 workflow-job	.github/workflows/ci.yml#deploy_hosted_dns_worker	migrate	Guardian-owned build artifact verification and release

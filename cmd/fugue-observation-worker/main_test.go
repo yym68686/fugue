@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"fugue/internal/store"
+	"fugue/internal/observationstorage"
 )
 
 func TestProgressMetricsOnlyReportReadbackFromStorage(t *testing.T) {
 	var output bytes.Buffer
-	progress := store.EdgeQualityRollupWorkerProgress{Owner: store.EdgeQualityRollupWorkerWriter,
+	progress := observationstorage.EdgeQualityRollupWorkerProgress{Owner: observationstorage.EdgeQualityRollupWorkerWriter,
 		Watermarks: map[string]time.Time{"5m": time.Unix(1795788000, 0), "unexpected": time.Now()}}
 	writeProgressMetrics(&output, progress, nil)
 	for _, sample := range []string{

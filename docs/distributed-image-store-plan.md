@@ -96,7 +96,7 @@ no replica policy, no authoritative pin model, and no repair loop.
 
 ### Runtime pull routing
 
-- `internal/api/join_cluster.go` writes `/etc/rancher/k3s/registries.yaml` so
+- The join script in `internal/api/internal/nodeinstaller/join.sh` writes `/etc/rancher/k3s/registries.yaml` so
   containerd pulls `registryPullBase` through `FUGUE_JOIN_REGISTRY_ENDPOINT`.
 - With image-cache enabled, `clusterJoinRegistryEndpoint` defaults to
   `http://127.0.0.1:<imageCache.port>`.

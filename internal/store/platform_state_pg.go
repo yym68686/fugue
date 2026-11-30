@@ -2410,56 +2410,7 @@ func scanPlatformArtifact(scanner sqlScanner) (model.PlatformArtifact, error) {
 }
 
 func scanPlatformArtifactWithDecoder(scanner sqlScanner, decodeContent func([]byte) (map[string]any, error)) (model.PlatformArtifact, error) {
-	var artifact model.PlatformArtifact
-	var scopeRaw, contentRaw, validationRaw, metadataRaw, provenanceRaw []byte
-	if err := scanner.Scan(
-		&artifact.ID,
-		&artifact.ArtifactKind,
-		&artifact.ScopeKey,
-		&scopeRaw,
-		&artifact.SchemaVersion,
-		&artifact.Generation,
-		&artifact.GenerationSequence,
-		&artifact.Status,
-		&artifact.ContentHash,
-		&contentRaw,
-		&validationRaw,
-		&artifact.CompatibilityFloor,
-		&metadataRaw,
-		&artifact.CreatedByType,
-		&artifact.CreatedByID,
-		&provenanceRaw,
-		&artifact.CreatedAt,
-		&artifact.UpdatedAt,
-	); err != nil {
-		return model.PlatformArtifact{}, mapDBErr(err)
-	}
-	scope, err := decodeJSONValue[model.PlatformArtifactScope](scopeRaw)
-	if err != nil {
-		return model.PlatformArtifact{}, err
-	}
-	content, err := decodeContent(contentRaw)
-	if err != nil {
-		return model.PlatformArtifact{}, err
-	}
-	validation, err := decodeJSONValue[[]model.PlatformArtifactValidationResult](validationRaw)
-	if err != nil {
-		return model.PlatformArtifact{}, err
-	}
-	metadata, err := decodeJSONValue[map[string]string](metadataRaw)
-	if err != nil {
-		return model.PlatformArtifact{}, err
-	}
-	provenance, err := decodeJSONValue[model.PlatformArtifactProvenance](provenanceRaw)
-	if err != nil {
-		return model.PlatformArtifact{}, err
-	}
-	artifact.Scope = scope
-	artifact.Content = content
-	artifact.ValidationResults = validation
-	artifact.Metadata = metadata
-	artifact.Provenance = provenance
-	return artifact, nil
+	return platformArtifactBodies.ScanArtifact(scanner, decodeContent)
 }
 
 func scanPlatformArtifactRelease(scanner sqlScanner) (model.PlatformArtifactRelease, error) {
