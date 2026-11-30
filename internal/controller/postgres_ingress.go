@@ -126,6 +126,9 @@ func (s *Service) reconcilePostgresIngress(ctx context.Context, client *kubeClie
 		peers = append(peers, system(map[string]string{
 			"app.kubernetes.io/name":      "fugue-database-import-worker",
 			"app.kubernetes.io/component": "database-import-worker",
+		}), system(map[string]string{
+			"app.kubernetes.io/name":      "fugue-backup-execution-worker",
+			"app.kubernetes.io/component": "backup-execution-worker",
 		}))
 	}
 	rule := func(port int, from []map[string]any) map[string]any {
