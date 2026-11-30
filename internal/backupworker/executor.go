@@ -28,6 +28,8 @@ type ExecutionStore interface {
 	FinishBackupRun(id, leaseOwner string, finish store.BackupRunFinish) (model.BackupRun, error)
 }
 
+var _ ExecutionStore = (*store.BackupExecutionWorker)(nil)
+
 type CoordinationLease interface {
 	TryAcquireOrRenew(context.Context, time.Time) (bool, error)
 	Release(context.Context, time.Time) (bool, error)
@@ -41,6 +43,8 @@ type Executor struct {
 	LeaseOwner                       string
 	NewCoordinationLease             func(string) (CoordinationLease, error)
 	Check                            func(model.BackupRun) error
+	LonghornResultForClaim           func(context.Context, model.BackupRun) (model.BackupArtifact, error)
+	RecoverAfterShutdown             bool
 	Backup                           func(context.Context, model.BackupRun) ([]model.BackupArtifact, error)
 	ScheduleRetry                    func(context.Context, model.BackupRun, error)
 }
@@ -165,15 +169,15 @@ func (e Executor) runAttempt(parent context.Context, runID string) {
 	}
 	var claimLost atomic.Bool
 	stopHeartbeat := e.startBackupRunHeartbeat(ctx, cancel, run.ID, leaseOwner, claimStartedAt, &claimLost)
-	var artifacts []model.BackupArtifact
-	if err = e.Check(run); err == nil {
-		if err = ctx.Err(); err == nil {
-			artifacts, err = e.Backup(ctx, run)
-		}
-	}
+	artifacts, err := e.performBackup(ctx, run)
 	finishedAt := time.Now().UTC()
 	stopHeartbeat()
 	if claimLost.Load() {
+		return
+	}
+	// A stopped worker leaves interrupted work with its original identity so
+	// recovery can find the existing snapshot request or durable artifact.
+	if e.RecoverAfterShutdown && parent.Err() != nil && err != nil {
 		return
 	}
 	if coordinationLease != nil {
@@ -237,6 +241,30 @@ func (e Executor) runAttempt(parent context.Context, runID string) {
 	if finishErr != nil && e.Log != nil && !errors.Is(finishErr, store.ErrConflict) {
 		e.Log.Printf("finish successful backup run %s failed: %v", run.ID, finishErr)
 	}
+}
+
+func (e Executor) performBackup(ctx context.Context, run model.BackupRun) ([]model.BackupArtifact, error) {
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	// Longhorn recovery requeues the same run. A process can disappear after
+	// registering its completed remote backup and before finishing its claim.
+	if e.LonghornResultForClaim != nil && run.Target.Engine == model.BackupEngineLonghornSnapshot {
+		artifact, err := e.LonghornResultForClaim(ctx, run)
+		if err == nil {
+			return []model.BackupArtifact{artifact}, nil
+		}
+		if !errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
+	}
+	if err := e.Check(run); err != nil {
+		return nil, err
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return e.Backup(ctx, run)
 }
 
 func (e Executor) startControlPlaneBackupCoordinationHeartbeat(

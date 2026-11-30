@@ -22,7 +22,7 @@ type WorkspaceStore interface {
 	ArtifactLookup
 	ArtifactRecorder
 	GetDataWorkspace(string, string, bool) (model.DataWorkspace, error)
-	GetBackupBackendForUse(string, string, bool) (model.BackupBackend, error)
+	BackupBackendReader
 }
 
 type WorkspaceEngine struct {
@@ -47,7 +47,7 @@ func (e WorkspaceEngine) Run(ctx context.Context, run model.BackupRun) (artifact
 	if err != nil {
 		return nil, err
 	}
-	backend, err := e.Store.GetBackupBackendForUse(run.BackendID, workspace.TenantID, false)
+	backend, err := e.Store.BackupBackendForClaim(ctx, run, workspace.TenantID, false)
 	if err != nil {
 		return nil, err
 	}

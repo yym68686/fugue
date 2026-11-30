@@ -1,0 +1,17 @@
+FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS build
+ARG TARGETOS
+ARG TARGETARCH
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY assets ./assets
+COPY cmd/fugue-backup-execution-worker ./cmd/fugue-backup-execution-worker
+COPY internal ./internal
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -trimpath -o /out/fugue-backup-execution-worker ./cmd/fugue-backup-execution-worker
+
+FROM alpine:3.23
+RUN apk add --no-cache ca-certificates postgresql-client
+COPY --from=build /out/fugue-backup-execution-worker /usr/local/bin/fugue-backup-execution-worker
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/fugue-backup-execution-worker"]

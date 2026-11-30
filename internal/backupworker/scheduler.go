@@ -23,8 +23,6 @@ const (
 type ScheduleStore interface {
 	ListDueBackupPolicies(time.Time, int) ([]model.BackupPolicy, error)
 	CreateScheduledBackupRun(model.BackupRun) (model.BackupRun, error)
-	ListBackupPolicies(store.BackupPolicyFilter) ([]model.BackupPolicy, error)
-	GetBackupRun(id, tenantID string, platformAdmin bool) (model.BackupRun, error)
 	ListExpiredBackupExecutions(context.Context, time.Time, time.Duration, int) ([]model.BackupRun, error)
 	RecoverStaleBackupRun(model.BackupRun, time.Time, time.Duration) (model.BackupRun, error)
 	ListDueBackupRetryRuns(time.Time, int) ([]model.BackupRun, error)
@@ -32,6 +30,18 @@ type ScheduleStore interface {
 	ListPendingCoordinatedBackupRuns(time.Time, int) ([]model.BackupRun, error)
 	CreateBackupRetryRun(model.BackupRun, string) (model.BackupRun, error)
 }
+
+type legacyRetryStore interface {
+	ListBackupPolicies(store.BackupPolicyFilter) ([]model.BackupPolicy, error)
+	GetBackupRun(id, tenantID string, platformAdmin bool) (model.BackupRun, error)
+}
+
+type unpublishedRetryStore interface {
+	ListUnpublishedBackupRetries(context.Context, int) ([]model.BackupRun, error)
+}
+
+var _ ScheduleStore = (*store.BackupExecutionWorker)(nil)
+var _ unpublishedRetryStore = (*store.BackupExecutionWorker)(nil)
 
 type Scheduler struct {
 	Store         ScheduleStore
@@ -52,7 +62,11 @@ func (s Scheduler) Scan(ctx context.Context) {
 		return
 	}
 	s.RecoverStaleRuns(ctx)
-	s.EnqueueRecoverableLonghornLockRetries()
+	if backlog, ok := s.Store.(unpublishedRetryStore); ok {
+		s.enqueueUnpublishedRetries(ctx, backlog)
+	} else {
+		s.EnqueueRecoverableLonghornLockRetries()
+	}
 	s.enqueueDueBackupRetries(ctx)
 	s.EnqueuePendingCoordinatedRuns(ctx)
 	s.EnqueuePendingOrdinaryRuns(ctx)
@@ -98,12 +112,34 @@ func (s Scheduler) Scan(ctx context.Context) {
 	}
 }
 
+// A process can exit after recording failure and before enqueuing its retry.
+// The worker examines the last failed automatic run recorded by each policy.
+func (s Scheduler) enqueueUnpublishedRetries(ctx context.Context, backlog unpublishedRetryStore) {
+	runs, err := backlog.ListUnpublishedBackupRetries(ctx, 500)
+	if err != nil {
+		if s.Log != nil && ctx.Err() == nil {
+			s.Log.Printf("backup scheduler list unpublished retries failed: %v", err)
+		}
+		return
+	}
+	for _, run := range runs {
+		if ctx.Err() != nil {
+			return
+		}
+		s.ScheduleRetry(run)
+	}
+}
+
 // EnqueueRecoverableLonghornLockRetries bridges deployments which happened
 // while the old three-attempt policy was active.  The newest failed run is
 // examined only when it has no newer pending/running/succeeded sibling, so a
 // retry is created once and then becomes visible to the normal due scanner.
 func (s Scheduler) EnqueueRecoverableLonghornLockRetries() {
-	policies, err := s.Store.ListBackupPolicies(store.BackupPolicyFilter{PlatformAdmin: true, Limit: 500})
+	legacy, ok := s.Store.(legacyRetryStore)
+	if !ok {
+		return
+	}
+	policies, err := legacy.ListBackupPolicies(store.BackupPolicyFilter{PlatformAdmin: true, Limit: 500})
 	if err != nil {
 		if s.Log != nil {
 			s.Log.Printf("backup scheduler list backup policies for Longhorn lock recovery failed: %v", err)
@@ -114,7 +150,7 @@ func (s Scheduler) EnqueueRecoverableLonghornLockRetries() {
 		if !policy.Enabled || policy.Status != model.BackupPolicyStatusActive || policy.Engine != model.BackupEngineLonghornSnapshot || policy.LastRunID == "" {
 			continue
 		}
-		run, err := s.Store.GetBackupRun(policy.LastRunID, "", true)
+		run, err := legacy.GetBackupRun(policy.LastRunID, "", true)
 		if err != nil {
 			continue
 		}

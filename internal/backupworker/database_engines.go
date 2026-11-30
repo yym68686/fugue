@@ -19,8 +19,8 @@ import (
 type DatabaseEngineStore interface {
 	ArtifactLookup
 	ArtifactRecorder
+	BackupBackendReader
 	GetApp(string) (model.App, error)
-	GetBackupBackendForUse(string, string, bool) (model.BackupBackend, error)
 	GetBackupPolicy(string, string, bool) (model.BackupPolicy, error)
 }
 
@@ -29,6 +29,7 @@ type DatabaseEngines struct {
 	Log                  *log.Logger
 	ControlPlaneSource   func() string
 	DescribeControlPlane func(*model.BackupManifest)
+	AppPostgresPassword  func(context.Context, model.BackupRun) (string, error)
 	AppSnapshot          func(context.Context, model.BackupRun, model.App, model.BackupBackend) ([]model.BackupArtifact, error)
 }
 
@@ -36,7 +37,7 @@ func (e DatabaseEngines) RunControlPlane(ctx context.Context, run model.BackupRu
 	if strings.TrimSpace(run.BackendID) == "" {
 		return nil, fmt.Errorf("backup_backend_missing: backup backend is not configured")
 	}
-	backend, err := e.Store.GetBackupBackendForUse(run.BackendID, "", true)
+	backend, err := e.Store.BackupBackendForClaim(ctx, run, "", true)
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +88,7 @@ func (e DatabaseEngines) RunApp(ctx context.Context, run model.BackupRun) ([]mod
 	user := strings.TrimSpace(postgres.User)
 	password := strings.TrimSpace(postgres.Password)
 	runtimeID := firstNonEmptyString(postgres.RuntimeID, app.Spec.RuntimeID, run.Target.RuntimeID)
-	if serviceName == "" || database == "" || user == "" || password == "" {
+	if serviceName == "" || database == "" || user == "" || password == "" && e.AppPostgresPassword == nil {
 		return nil, fmt.Errorf("managed_postgres_incomplete: service, database, user, and password are required")
 	}
 	namespace := runtimepkg.NamespaceForTenant(app.TenantID)
@@ -95,22 +96,12 @@ func (e DatabaseEngines) RunApp(ctx context.Context, run model.BackupRun) ([]mod
 	if host == "" {
 		return nil, fmt.Errorf("managed_postgres_incomplete: service name is required")
 	}
-	databaseURL := (&url.URL{
-		Scheme: "postgres",
-		User:   url.UserPassword(user, password),
-		Host:   host + "." + namespace + ".svc.cluster.local:5432",
-		Path:   "/" + database,
-		RawQuery: url.Values{
-			"sslmode": []string{"disable"},
-		}.Encode(),
-	}).String()
-
 	backendTenantID := app.TenantID
 	platformBackup := app.ID == "control-plane-postgres"
 	if platformBackup {
 		backendTenantID = ""
 	}
-	backend, err := e.Store.GetBackupBackendForUse(run.BackendID, backendTenantID, platformBackup)
+	backend, err := e.Store.BackupBackendForClaim(ctx, run, backendTenantID, platformBackup)
 	if err != nil {
 		return nil, err
 	}
@@ -136,6 +127,25 @@ func (e DatabaseEngines) RunApp(ctx context.Context, run model.BackupRun) ([]mod
 		}
 		return e.AppSnapshot(ctx, run, app, backend)
 	}
+	if e.AppPostgresPassword != nil {
+		password, err = e.AppPostgresPassword(ctx, run)
+		if err != nil {
+			return nil, fmt.Errorf("managed_postgres_credential_unavailable: %w", err)
+		}
+		password = strings.TrimSpace(password)
+		if password == "" {
+			return nil, fmt.Errorf("managed_postgres_incomplete: service, database, user, and password are required")
+		}
+	}
+	databaseURL := (&url.URL{
+		Scheme: "postgres",
+		User:   url.UserPassword(user, password),
+		Host:   host + "." + namespace + ".svc.cluster.local:5432",
+		Path:   "/" + database,
+		RawQuery: url.Values{
+			"sslmode": []string{"disable"},
+		}.Encode(),
+	}).String()
 	objectBackend, err := objectstorage.NewS3Backend(model.BackupBackendAsDataBackend(backend))
 	if err != nil {
 		return nil, err

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/model"
 	"fugue/internal/store"
 )
 
@@ -27,6 +28,27 @@ func TestKeepBackupRunLeaseGivesUpBeforeRecoveryOnDatabaseOutage(t *testing.T) {
 	})
 	if !renewed || kept || ctx.Err() != nil {
 		t.Fatalf("attempted renewal = %v, lease kept = %v, outer context = %v", renewed, kept, ctx.Err())
+	}
+}
+
+func TestExecutorReusesCompletedLonghornArtifact(t *testing.T) {
+	backup := model.BackupArtifact{ID: "completed-artifact", SizeBytes: 12}
+	executor := Executor{
+		LonghornResultForClaim: func(context.Context, model.BackupRun) (model.BackupArtifact, error) {
+			return backup, nil
+		},
+		Check: func(model.BackupRun) error {
+			t.Fatal("revalidated after the remote backup was already committed")
+			return nil
+		},
+		Backup: func(context.Context, model.BackupRun) ([]model.BackupArtifact, error) {
+			t.Fatal("repeated a completed remote backup")
+			return nil, nil
+		},
+	}
+	got, err := executor.performBackup(t.Context(), model.BackupRun{Target: model.BackupTarget{Engine: model.BackupEngineLonghornSnapshot}})
+	if err != nil || len(got) != 1 || got[0].ID != backup.ID {
+		t.Fatalf("recovered %v, expected the durable artifact, error %v", got, err)
 	}
 }
 

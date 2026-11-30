@@ -1182,6 +1182,7 @@ jobs:
       database_import_writer_handoff: ${{ steps.database_import_writer_handoff.outputs.selected }}
       app_mail_reconcile_handoff: ${{ steps.app_mail_reconcile_handoff.outputs.selected }}
       backup_inventory_worker_rehearsed: ${{ steps.backup_inventory_worker_rehearsal.outputs.verified }}
+      backup_execution_worker_rehearsed: ${{ steps.backup_execution_worker_rehearsal.outputs.verified }}
       backup_inventory_writer_handoff: ${{ steps.backup_inventory_writer_handoff.outputs.selected }}
       storage_audit_worker_rehearsed: ${{ steps.storage_audit_worker_rehearsal.outputs.verified }}
       storage_audit_activation: ${{ steps.storage_audit_activation.outputs.verified }}
@@ -1381,6 +1382,24 @@ jobs:
           psql "$FUGUE_STORE_TEST_POSTGRES" -Xq -v ON_ERROR_STOP=1 -f internal/schemamigrate/compiler_input_zero_temp.sql
           go test -count=1 ./internal/backupinventory/... ./internal/backupcredential ./internal/store -run 'InventoryWorkerPreserves|CredentialEnvelope|BackupWorkerCredential'
           python3 -B -m unittest scripts.test_verify_backup_inventory_worker scripts.test_verify_backup_inventory_worker_recovery scripts.test_verify_backup_inventory_active_rollout
+          echo 'verified=true' >> "$GITHUB_OUTPUT"
+      - name: Rehearse backup execution claims and restart recovery
+        id: backup_execution_worker_rehearsal
+        timeout-minutes: 12
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
+          BACKUP_FIXTURE_ADMIN_URL: postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres?sslmode=disable
+          FUGUE_STORE_TEST_POSTGRES: postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test_backup_execution?sslmode=disable
+        run: |
+          set -euo pipefail
+          base="$BASE_SHA"
+          if [[ ! "$base" =~ ^[0-9a-f]{40}$ || "$base" == 0000000000000000000000000000000000000000 ]]; then base="$(git rev-parse HEAD^)"; fi
+          if git diff --quiet "$base" HEAD -- Dockerfile.backup-execution-worker cmd/fugue-backup-execution-worker deploy/releases/backup-execution-worker internal/backupworker internal/schemamigrate/backup_execution_worker.sql internal/store/backup_execution_worker.go internal/store/backup_execution_access_test.go scripts/provision_backup_execution.py; then exit 0; fi
+          psql "$BACKUP_FIXTURE_ADMIN_URL" -Xq -v ON_ERROR_STOP=1 -c 'CREATE DATABASE fugue_test_backup_execution'
+          FUGUE_DATABASE_URL="$FUGUE_STORE_TEST_POSTGRES" go run ./cmd/fugue-store-setup
+          psql "$FUGUE_STORE_TEST_POSTGRES" -Xq -v ON_ERROR_STOP=1 -f internal/schemamigrate/compiler_input_zero_temp.sql
+          go test -count=1 ./internal/store -run '^TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim$' -v
+          go test -count=1 ./internal/backupworker ./cmd/fugue-backup-execution-worker
           echo 'verified=true' >> "$GITHUB_OUTPUT"
       - name: Rehearse database import writer fencing and build the standalone worker
         id: database_import_worker_rehearsal
@@ -5405,6 +5424,34 @@ jobs:
             ${{ runner.temp }}/fugue-database-import-writer-handoff.json
           if-no-files-found: error
           retention-days: 30
+
+  deploy_backup_execution_worker:
+    needs: [prepush, component-build, deploy_schema]
+    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && needs.prepush.outputs.backup_execution_worker_rehearsed == 'true' && needs.component-build.result == 'success' && (needs.deploy_schema.result == 'success' || needs.deploy_schema.result == 'skipped') && contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'backup-execution-worker') }}
+    timeout-minutes: 25
+    runs-on: [self-hosted, linux, x64, fugue, control-plane]
+    environment: production
+    concurrency: {group: fugue-production-backup-execution-worker, cancel-in-progress: false, queue: max}
+    permissions: {actions: read, contents: read, packages: read}
+    steps:
+      - name: Inspect generated metadata before checkout
+        working-directory: ${{ runner.temp }}
+        run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
+      - name: Bind the standby to its dedicated execution database login
+        run: |
+          set -euo pipefail
+          directory=deploy/releases/backup-execution-worker
+          git fetch origin main
+          git diff --exit-code HEAD origin/main -- "$directory" deploy/releases/components.json .github/workflows/ci.yml \
+            Dockerfile.backup-execution-worker cmd/fugue-backup-execution-worker internal/backupworker internal/schemamigrate/backup_execution_worker.sql \
+            scripts/{provision_backup_execution,provision_observation_worker_database}.py
+          jq -e '.expectedPreviousPresent == false and .generation == 1' "$directory/intent.json"
+          jq -e '[.items[] | select(.kind=="Deployment") | .spec.template.spec.containers[].env[] | select(.name=="FUGUE_BACKUP_EXECUTION_MODE") | .value] == ["standby"]' "$directory/resources.json"
+          python3 -B -m scripts.provision_backup_execution "$directory/database.json"
+      - uses: ./.github/actions/deploy-declarative-component
+        with: {component: backup-execution-worker, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
 
   deploy_backup_inventory_worker:
     needs: [prepush, component-build, deploy_schema]

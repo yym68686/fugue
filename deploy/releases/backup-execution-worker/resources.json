@@ -1,0 +1,82 @@
+{
+  "apiVersion": "release.fugue.dev/v2",
+  "kind": "ComponentResourceSet",
+  "items": [
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {"name": "fugue-backup-execution-worker", "namespace": "fugue-system"},
+      "spec": {
+        "replicas": 1,
+        "minReadySeconds": 5,
+        "revisionHistoryLimit": 3,
+        "progressDeadlineSeconds": 180,
+        "selector": {"matchLabels": {"app.kubernetes.io/name": "fugue-backup-execution-worker"}},
+        "strategy": {"type": "RollingUpdate", "rollingUpdate": {"maxUnavailable": 0, "maxSurge": 1}},
+        "template": {
+          "metadata": {"labels": {"app.kubernetes.io/name": "fugue-backup-execution-worker", "app.kubernetes.io/component": "backup-execution-worker"}},
+          "spec": {
+            "serviceAccountName": "fugue-backup-execution-worker",
+            "automountServiceAccountToken": true,
+            "terminationGracePeriodSeconds": 40,
+            "securityContext": {"runAsNonRoot": true, "runAsUser": 65532, "runAsGroup": 65532, "seccompProfile": {"type": "RuntimeDefault"}},
+            "volumes": [{"name": "temporary", "emptyDir": {"sizeLimit": "1Gi"}}],
+            "containers": [
+              {
+                "name": "backup-execution-worker",
+                "image": "placeholder",
+                "ports": [{"name": "metrics", "containerPort": 9090}],
+                "env": [
+                  {"name": "FUGUE_BACKUP_EXECUTION_MODE", "value": "standby"},
+                  {"name": "FUGUE_BACKUP_EXECUTION_DATABASE_URL", "valueFrom": {"secretKeyRef": {"name": "fugue-backup-execution-worker-database", "key": "database-url"}}},
+                  {"name": "FUGUE_BACKUP_CREDENTIAL_ENCRYPTION_KEY", "valueFrom": {"secretKeyRef": {"name": "fugue-backup-credential-envelope", "key": "backup-key"}}},
+                  {"name": "FUGUE_CONTROL_PLANE_NAMESPACE", "value": "fugue-system"},
+                  {"name": "FUGUE_CONTROL_PLANE_BACKUP_COORDINATION_LEASE_NAME", "value": "fugue-fugue-control-plane-db-backup"},
+                  {"name": "FUGUE_CONTROL_PLANE_BACKUP_COORDINATION_LEASE_NAMESPACE", "value": "fugue-system"},
+                  {"name": "FUGUE_CONTROL_PLANE_BACKUP_COORDINATION_LEASE_DURATION_SECONDS", "value": "120"},
+                  {"name": "FUGUE_CONTROL_PLANE_BACKUP_COORDINATION_LEASE_RENEW_SECONDS", "value": "30"},
+                  {"name": "FUGUE_BACKUP_LONGHORN_ENABLED", "value": "true"},
+                  {"name": "FUGUE_BACKUP_LONGHORN_NAMESPACE", "value": "longhorn-system"},
+                  {"name": "FUGUE_BACKUP_LONGHORN_TARGET_NAME", "value": "default"},
+                  {"name": "FUGUE_BACKUP_LONGHORN_POLL_INTERVAL", "value": "2s"},
+                  {"name": "FUGUE_BACKUP_RUN_TIMEOUT", "value": "2h"},
+                  {"name": "FUGUE_REGISTRY_PUSH_BASE", "value": "registry.fugue.internal:5000"},
+                  {"name": "FUGUE_REGISTRY_PULL_BASE", "value": "registry.fugue.internal:5000"},
+                  {"name": "FUGUE_CLUSTER_JOIN_REGISTRY_ENDPOINT", "value": "http://127.0.0.1:5000"},
+                  {"name": "GOMEMLIMIT", "value": "384MiB"}
+                ],
+                "volumeMounts": [{"name": "temporary", "mountPath": "/tmp"}],
+                "securityContext": {"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": {"drop": ["ALL"]}},
+                "resources": {"requests": {"cpu": "50m", "memory": "64Mi"}, "limits": {"cpu": "500m", "memory": "512Mi"}},
+                "startupProbe": {"httpGet": {"path": "/healthz", "port": "metrics"}, "periodSeconds": 3, "failureThreshold": 14},
+                "livenessProbe": {"httpGet": {"path": "/healthz", "port": "metrics"}, "timeoutSeconds": 3, "periodSeconds": 15},
+                "readinessProbe": {"httpGet": {"path": "/readyz", "port": "metrics"}, "timeoutSeconds": 3, "periodSeconds": 5}
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "Role",
+      "metadata": {"name": "fugue-backup-execution-standby", "namespace": "fugue-system"},
+      "rules": [
+        {"apiGroups": ["coordination.k8s.io"], "resources": ["leases"], "resourceNames": ["fugue-fugue-control-plane-db-backup"], "verbs": ["get"]}
+      ]
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "RoleBinding",
+      "metadata": {"name": "fugue-backup-execution-standby", "namespace": "fugue-system"},
+      "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "fugue-backup-execution-standby"},
+      "subjects": [{"kind": "ServiceAccount", "name": "fugue-backup-execution-worker", "namespace": "fugue-system"}]
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "ServiceAccount",
+      "metadata": {"name": "fugue-backup-execution-worker", "namespace": "fugue-system"},
+      "automountServiceAccountToken": false
+    }
+  ]
+}

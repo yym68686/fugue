@@ -26,7 +26,7 @@ type FileEngineStore interface {
 	ArtifactLookup
 	ArtifactRecorder
 	GetApp(string) (model.App, error)
-	GetBackupBackendForUse(string, string, bool) (model.BackupBackend, error)
+	BackupBackendReader
 }
 
 type FileEngines struct {
@@ -69,7 +69,7 @@ func (e FileEngines) RunPersistentStorage(ctx context.Context, run model.BackupR
 	if !info.IsDir() {
 		return nil, fmt.Errorf("persistent_storage_source_invalid: %s is not a directory", sourceRoot)
 	}
-	backend, objectBackend, err := e.objectBackendForRun(run, app.TenantID, false)
+	backend, objectBackend, err := e.objectBackendForRun(ctx, run, app.TenantID, false)
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +190,7 @@ func (e FileEngines) RunRegistry(ctx context.Context, run model.BackupRun) (arti
 	if strings.TrimSpace(run.BackendID) == "" {
 		return nil, fmt.Errorf("backup_backend_missing: backup backend is not configured")
 	}
-	backend, objectBackend, err := e.objectBackendForRun(run, "", true)
+	backend, objectBackend, err := e.objectBackendForRun(ctx, run, "", true)
 	if err != nil {
 		return nil, err
 	}
@@ -342,8 +342,8 @@ func (e FileEngines) RunRegistry(ctx context.Context, run model.BackupRun) (arti
 	return []model.BackupArtifact{artifact}, nil
 }
 
-func (e FileEngines) objectBackendForRun(run model.BackupRun, tenantID string, platformAdmin bool) (model.BackupBackend, *objectstorage.S3Backend, error) {
-	backend, err := e.Store.GetBackupBackendForUse(run.BackendID, tenantID, platformAdmin)
+func (e FileEngines) objectBackendForRun(ctx context.Context, run model.BackupRun, tenantID string, platformAdmin bool) (model.BackupBackend, *objectstorage.S3Backend, error) {
+	backend, err := e.Store.BackupBackendForClaim(ctx, run, tenantID, platformAdmin)
 	if err != nil {
 		return model.BackupBackend{}, nil, err
 	}

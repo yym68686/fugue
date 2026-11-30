@@ -29,12 +29,20 @@ func (s *Store) APIOwnsBackupExecution(ctx context.Context) (bool, error) {
 // same per-run lock before it can change the claim. A separate, bounded pool
 // leaves connections available for request queries and for the run heartbeat.
 func (s *Store) WithBackupExecutionAttempt(ctx context.Context, runID string, execute func()) (bool, error) {
-	if strings.TrimSpace(runID) == "" || execute == nil {
-		return false, ErrInvalidInput
-	}
 	db, err := s.backupExecutionLockPool()
 	if err != nil {
 		return false, err
+	}
+	return withBackupExecutionAttempt(ctx, db, runID, apiOwnsBackupExecution, execute)
+}
+
+type backupExecutionOwnerQuery interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func withBackupExecutionAttempt(ctx context.Context, db *sql.DB, runID string, owns func(context.Context, backupExecutionOwnerQuery) (bool, error), execute func()) (bool, error) {
+	if strings.TrimSpace(runID) == "" || execute == nil {
+		return false, ErrInvalidInput
 	}
 	admission, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
@@ -52,7 +60,7 @@ func (s *Store) WithBackupExecutionAttempt(ctx context.Context, runID string, ex
 		return false, nil
 	}
 	defer releaseBackupExecutionLock(conn, `SELECT pg_advisory_unlock_shared(hashtextextended($1,0))`, backupExecutionOwnerKey)
-	owned, err := apiOwnsBackupExecution(admission, conn)
+	owned, err := owns(admission, conn)
 	if err != nil || !owned {
 		return false, err
 	}
@@ -121,9 +129,7 @@ func (s *Store) WithAPIBackupCleanup(ctx context.Context, lock string, cleanup f
 	return executed, err
 }
 
-func apiOwnsBackupExecution(ctx context.Context, db interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}) (bool, error) {
+func apiOwnsBackupExecution(ctx context.Context, db backupExecutionOwnerQuery) (bool, error) {
 	var owner string
 	err := db.QueryRowContext(ctx, `SELECT value FROM fugue_meta WHERE key = $1`, backupExecutionOwnerKey).Scan(&owner)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -158,4 +164,50 @@ func admitAPIBackupExecutionMutation(ctx context.Context, tx *sql.Tx) error {
 		return ErrConflict
 	}
 	return nil
+}
+
+// TransferBackupExecutionToWorker changes the database owner once API work
+// has drained. verifyCoordination must read the authoritative Kubernetes Lease
+// while admission is paused and report whether it is clear for transfer.
+func (s *Store) TransferBackupExecutionToWorker(ctx context.Context, verifyCoordination func(context.Context) (bool, error)) (bool, error) {
+	if verifyCoordination == nil {
+		return false, ErrInvalidInput
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var held bool
+	if err := tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`, backupExecutionOwnerKey).Scan(&held); err != nil || !held {
+		return false, err
+	}
+	apiOwns, err := apiOwnsBackupExecution(ctx, tx)
+	if err != nil {
+		return false, err
+	}
+	if !apiOwns {
+		return true, tx.Commit()
+	}
+	for _, lock := range []string{BackupArtifactGCLock, BackupFailedRunObjectGCLock, BackupLonghornErrorGCLock} {
+		if err := tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`, lock).Scan(&held); err != nil || !held {
+			return false, err
+		}
+	}
+	var running bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM fugue_backup_runs WHERE status = 'running')`).Scan(&running); err != nil || running {
+		return false, err
+	}
+	clear, err := verifyCoordination(ctx)
+	if err != nil || !clear {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'worker')
+ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()`, backupExecutionOwnerKey); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
