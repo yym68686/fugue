@@ -1,7 +1,9 @@
 from contextlib import ExitStack
 from datetime import datetime
+import json
 import unittest
 from unittest.mock import Mock, patch
+from urllib.parse import parse_qs, urlparse
 
 from scripts import verify_observation_worker_recovery as recovery
 
@@ -63,6 +65,106 @@ class RecoveryTests(unittest.TestCase):
     def test_rejects_unpinned_image(self):
         with self.assertRaisesRegex(ValueError, "worker identity"):
             recovery.parse_request({"worker": dict(WORKER, image="registry.test/worker:latest"), "notBefore": CUTOFF})
+
+    def test_rejects_convergence_start_earlier_than_the_pinned_cutoff(self):
+        with self.assertRaisesRegex(ValueError, "version cutoff"):
+            recovery.parse_request({"worker": WORKER, "notBefore": CUTOFF,
+                                    "convergenceFrom": "2026-11-28T11:12:27+00:00", "convergenceSegment": 1})
+
+    def test_requires_explicit_valid_segment(self):
+        base = {"worker": WORKER, "notBefore": CUTOFF, "convergenceFrom": CUTOFF}
+        with self.assertRaisesRegex(ValueError, "declaration"):
+            recovery.parse_request(base)
+        for value in (True, 0, -1, 3, "1"):
+            with self.subTest(segment=value), self.assertRaisesRegex(ValueError, "invalid convergence segment"):
+                recovery.parse_request(dict(base, convergenceSegment=value))
+        self.assertEqual(recovery.parse_request(dict(base, convergenceSegment=2))[-1], 2)
+
+
+class ConvergenceTests(unittest.TestCase):
+    def setUp(self):
+        self.provision = Mock()
+        self.start = datetime.fromisoformat(CUTOFF)
+        self.middle = int(self.start.timestamp()) + recovery.CONVERGENCE_SEGMENT_SECONDS
+        self.end = int(self.start.timestamp()) + recovery.CONVERGENCE_SECONDS
+        self.skip_second = False
+        self.result_pod = "observation-verified"
+
+        def metrics(_get, _raw, address):
+            self.assertEqual(urlparse(address).path, "/metrics/query_range")
+            params = parse_qs(urlparse(address).query)
+            self.assertIn('pod="observation-verified"', params["query"][0])
+            first, last, step = (int(params[key][0]) for key in ("start", "end", "step"))
+            self.assertIn(last, (self.middle, self.end))
+            self.assertEqual(last - first, 43_200)
+            points = [[timestamp, "1"] for timestamp in range(first, last + step, step)]
+            if self.skip_second:
+                points[1][1] = "0"
+            return json.dumps({"status": "success", "data": {"resultType": "matrix", "result": [
+                {"metric": {"pod": self.result_pod}, "values": points},
+            ]}})
+
+        self.provision.kube.side_effect = metrics
+        collectors = patch.object(recovery, "ready_collector_paths", return_value=["/metrics"])
+        self.addCleanup(collectors.stop)
+        collectors.start()
+
+    def observe(self, now=None, segment=1):
+        return recovery.verify_convergence(self.provision, {}, "observation-verified", self.start,
+                                           segment, self.end if now is None else now)
+
+    def test_requires_all_minute_samples_on_every_signal(self):
+        receipt = self.observe()
+        self.assertEqual(receipt["samplesPerCheck"], 721)
+        self.assertEqual(len(receipt["checkedSignals"]), 8)
+        self.assertEqual(self.provision.kube.call_count, 8)
+
+    def test_rejects_a_nonconverged_signal(self):
+        self.skip_second = True
+        with self.assertRaisesRegex(recovery.ProvisionError, "gaps or unhealthy samples"):
+            self.observe()
+
+    def test_rejects_a_different_pod(self):
+        self.result_pod = "other-observation"
+        with self.assertRaisesRegex(recovery.ProvisionError, "gaps or unhealthy samples"):
+            self.observe()
+
+    def test_rejects_a_short_window_before_querying(self):
+        with self.assertRaisesRegex(recovery.ProvisionError, "has not elapsed"):
+            self.observe(now=self.middle - 1)
+        self.provision.kube.assert_not_called()
+
+    def full_receipt(self, segment, uid="pod-uid"):
+        history = dict(self.observe(segment=segment), deploymentUID="deployment-uid", generation=2,
+                       pod="observation-verified", podUID=uid)
+        return {"worker": WORKER, "convergence": history, "rollup": {"after": {"podUID": uid}},
+                "rollback": {"revision": "previous", "image": "image"}, "ownershipChanged": False}
+
+    def test_combines_two_retention_safe_queries_without_double_counting(self):
+        first = self.full_receipt(1)
+        second = self.full_receipt(2)
+        combined = recovery.combine_convergence_receipts(first, second)
+        self.assertEqual(combined["samplesPerCheck"], 1441)
+        self.assertEqual(combined["from"], CUTOFF)
+        self.assertEqual(combined["through"], recovery.utc_time(self.end))
+
+    def test_rejects_a_splice_from_another_pod_or_repeated_segment(self):
+        first = self.full_receipt(1)
+        with self.assertRaisesRegex(recovery.ProvisionError, "serving worker window"):
+            recovery.combine_convergence_receipts(first, self.full_receipt(2, uid="next-pod-uid"))
+        with self.assertRaisesRegex(recovery.ProvisionError, "invalid convergence segment"):
+            recovery.combine_convergence_receipts(first, first)
+
+    def test_rejects_a_gap_or_changed_signal(self):
+        first = self.full_receipt(1)
+        second = self.full_receipt(2)
+        second["convergence"]["from"] = recovery.utc_time(self.middle + 60)
+        with self.assertRaisesRegex(recovery.ProvisionError, "invalid convergence segment"):
+            recovery.combine_convergence_receipts(first, second)
+        second["convergence"]["from"] = recovery.utc_time(self.middle)
+        second["convergence"]["checkedSignals"].pop()
+        with self.assertRaisesRegex(recovery.ProvisionError, "invalid convergence segment"):
+            recovery.combine_convergence_receipts(first, second)
 
 
 def recovery_targets():

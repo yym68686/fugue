@@ -1,0 +1,4 @@
+{
+  "schema": "fugue.app-mail-controller-recovery/v1",
+  "apiRolloutSha": "94e9d6a60c91191b73b8df8f960f54a3861176d9"
+}

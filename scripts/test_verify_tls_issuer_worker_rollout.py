@@ -32,9 +32,15 @@ class WorkerRolloutTest(unittest.TestCase):
             new_pod = [("new-pod", "new-uid")]
             workload.return_value = ("deployment", 124, new_pod)
             active.return_value = {**state, "worker": new, "pods": new_pod, "lastActivePass": 71}
-            self.assertTrue(observe(provision, declaration, handoff, new, before)["workerReplaced"])
+            previous = json.loads(json.dumps(observe(provision, declaration, handoff, new, before)))
+            self.assertTrue(previous["workerReplaced"])
             active.assert_called_with(provision, new, expected_owner="worker", after=70)
             verify_rollback.assert_called_with(provision, new, old)
+            self.assertFalse(observe(provision, declaration, handoff, new, predecessor=previous)["workerReplaced"])
+            verify_rollback.assert_called_with(provision, new, old)
+            wrong_pod = {**previous, "pods": [["replacement-pod", "different-uid"]]}
+            with self.assertRaisesRegex(ProvisionError, "previous verified replacement"):
+                observe(provision, declaration, handoff, new, predecessor=wrong_pod)
             with patch(module + ".verify_api", return_value={**api, "pods": [("other-api", "other-uid")]}):
                 with self.assertRaises(ProvisionError):
                     observe(provision, declaration, handoff, new, before)

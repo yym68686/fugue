@@ -156,6 +156,7 @@ release-file	deploy/releases/backup-inventory-worker/database.json	migrate	Fugue
 release-file	deploy/releases/backup-inventory-worker/resources.json	migrate	native release catalog and standby Worker identity
 release-file	deploy/releases/components.json	migrate	native release catalog or runtime topology, resolved by stable identity
 release-file	deploy/releases/controller/app-mail-reconcile-handoff.json	migrate	retain scheduler ownership transfer, verified predecessor and observed first reconciliation in the native journal
+release-file	deploy/releases/controller/app-mail-recovery-observation.json	migrate	retain the live Controller successor and recovery evidence for the native rollback check
 release-file	deploy/releases/controller/app-mail-standby-observation.json	migrate	retain application mail standby evidence in the native execution audit
 release-file	deploy/releases/controller/intent.json	migrate	import live authority and predecessor; archive the Git intent history
 release-file	deploy/releases/controller/lkg.json	migrate	native release catalog or runtime topology, resolved by stable identity
@@ -330,6 +331,7 @@ script	scripts/rehearse_storage_lifecycle_audit.py	migrate	move executable rehea
 script	scripts/select_app_mail_receipt.py	retire	replace GitHub run and artifact lookup with exact native journal receipt lookup
 script	scripts/storage_audit_activation_transaction.py	migrate	port activation transaction and idempotency into Guardian
 script	scripts/verify_app_mail_api_rollout.py	migrate	verify Controller ownership and preserve the API mail handoff and rollback evidence in Guardian
+script	scripts/verify_app_mail_controller_rollout.py	migrate	verify Controller ownership, live recovery and retained rollback continuity in Guardian
 script	scripts/verify_app_mail_provider_runtime.py	migrate	move provider runtime readback into the native handoff observer
 script	scripts/verify_app_mail_standby.py	migrate	move standby readback into the native handoff observer
 script	scripts/verify_database_import_standby.py	migrate	move worker standby readback into the native release observer

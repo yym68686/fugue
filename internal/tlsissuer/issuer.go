@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
-	"fugue/internal/store"
+	storecontract "fugue/internal/store/contract"
 	"fugue/internal/tlscertificate"
 	"fugue/internal/tlsissuance"
 
@@ -21,24 +21,24 @@ import (
 
 type Store interface {
 	ReadTLSIssuancePolicy(context.Context) (tlsissuance.Policy, error)
-	ReadTLSIssuanceWriter(context.Context) (store.TLSIssuanceWriter, error)
+	ReadTLSIssuanceWriter(context.Context) (tlsissuance.Writer, error)
 	ReadTLSIssuanceState(context.Context, string, string, string) (tlsissuance.State, error)
-	UpdateTLSIssuanceStateForWriter(context.Context, store.TLSIssuanceWriter, string, string, string, func(*tlsissuance.State) error) error
+	UpdateTLSIssuanceStateForWriter(context.Context, tlsissuance.Writer, string, string, string, func(*tlsissuance.State) error) error
 	ReadTLSIssuanceCertificate(context.Context, tlsissuance.DomainPolicy) (model.EdgeTLSCertificate, error)
 	ReadTLSIssuanceProject(context.Context, tlsissuance.DomainPolicy) (string, error)
-	PublishIssuedAppDomainCertificate(context.Context, model.EdgeTLSCertificate, string, string, store.TLSIssuanceEffect) (model.EdgeTLSCertificate, error)
-	PresentIssuerDNSChallenge(context.Context, model.DNSACMEChallenge, store.TLSIssuanceEffect) (model.DNSACMEChallenge, error)
-	RemoveIssuerDNSChallenge(context.Context, model.DNSACMEChallenge, store.TLSIssuanceEffect) (model.DNSACMEChallenge, error)
+	PublishIssuedAppDomainCertificate(context.Context, model.EdgeTLSCertificate, string, string, tlsissuance.Effect) (model.EdgeTLSCertificate, error)
+	PresentIssuerDNSChallenge(context.Context, model.DNSACMEChallenge, tlsissuance.Effect) (model.DNSACMEChallenge, error)
+	RemoveIssuerDNSChallenge(context.Context, model.DNSACMEChallenge, tlsissuance.Effect) (model.DNSACMEChallenge, error)
 }
 
 type backend struct {
 	store  Store
-	writer store.TLSIssuanceWriter
+	writer tlsissuance.Writer
 	owner  string
 }
 
-func (b backend) effect(p tlsissuance.Policy, d tlsissuance.DomainPolicy) store.TLSIssuanceEffect {
-	return store.TLSIssuanceEffect{Writer: b.writer, Attempt: b.owner, Policy: p, Domain: d}
+func (b backend) effect(p tlsissuance.Policy, d tlsissuance.DomainPolicy) tlsissuance.Effect {
+	return tlsissuance.Effect{Writer: b.writer, Attempt: b.owner, Policy: p, Domain: d}
 }
 
 func (b backend) ReadPolicy(ctx context.Context) (tlsissuance.Policy, error) {
@@ -211,28 +211,28 @@ func verifyChallengeTarget(ctx context.Context, d tlsissuance.DomainPolicy, targ
 	return nil
 }
 
-func Run(ctx context.Context, db Store, writer store.TLSIssuanceWriter, logf func(string, ...any)) {
+func Run(ctx context.Context, db Store, writer tlsissuance.Writer, logf func(string, ...any)) {
 	run(ctx, db, writer, logf, nil, nil)
 }
 
 // RunWorker reports entry into an active pass separately from completion. DNS
 // propagation can take longer than the ownership handoff observation window.
 func RunWorker(ctx context.Context, db *PostgresWorker, logf func(string, ...any), entered, completed func()) {
-	run(ctx, db, store.TLSIssuanceWorkerWriter, logf, entered, completed)
+	run(ctx, db, tlsissuance.WorkerWriter, logf, entered, completed)
 }
 
 func RecoverWorkerOrder(ctx context.Context, db *PostgresWorker, host, uri string) error {
-	return newEngine(db, store.TLSIssuanceWorkerWriter).RecoverOrder(ctx, host, uri)
+	return newEngine(db, tlsissuance.WorkerWriter).RecoverOrder(ctx, host, uri)
 }
 
-func newEngine(db Store, writer store.TLSIssuanceWriter) *tlsissuance.Engine {
+func newEngine(db Store, writer tlsissuance.Writer) *tlsissuance.Engine {
 	owner := model.NewID("issuer")
 	return &tlsissuance.Engine{Backend: backend{store: db, writer: writer, owner: owner}, Owner: owner,
-		LegacyOrderTracking: writer == store.TLSIssuanceAPIWriter,
+		LegacyOrderTracking: writer == tlsissuance.APIWriter,
 		HTTPClient:          &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
-func run(ctx context.Context, db Store, writer store.TLSIssuanceWriter, logf func(string, ...any), entered, completed func()) {
+func run(ctx context.Context, db Store, writer tlsissuance.Writer, logf func(string, ...any), entered, completed func()) {
 	engine := newEngine(db, writer)
 	for {
 		probe, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -250,7 +250,7 @@ func run(ctx context.Context, db Store, writer store.TLSIssuanceWriter, logf fun
 		if err == nil && completed != nil {
 			completed()
 		}
-		if err != nil && !errors.Is(err, tlsissuance.ErrDeferred) && !errors.Is(err, store.ErrConflict) && ctx.Err() == nil && logf != nil {
+		if err != nil && !errors.Is(err, tlsissuance.ErrDeferred) && !errors.Is(err, storecontract.ErrConflict) && ctx.Err() == nil && logf != nil {
 			logf("certificate issuance pass failed class=%s", tlsissuance.FailureClass(err))
 		}
 		timer := time.NewTimer(time.Minute)

@@ -1395,7 +1395,14 @@ jobs:
           set -euo pipefail
           base="$BASE_SHA"
           if [[ ! "$base" =~ ^[0-9a-f]{40}$ || "$base" == 0000000000000000000000000000000000000000 ]]; then base="$(git rev-parse HEAD^)"; fi
-          if git diff --quiet "$base" HEAD -- Dockerfile.tls-issuer cmd/fugue-tls-issuer deploy/releases/tls-issuer internal/tlsissuer internal/tlsissuance internal/schemamigrate/tls_issuer_worker.sql internal/schemamigrate/tls_issuer_activate.sql scripts/apply_tls_issuer_handoff.py scripts/test_apply_tls_issuer_handoff.py scripts/provision_tls_issuer.py scripts/verify_tls_issuer.py .github/workflows/ci.yml; then exit 0; fi
+          if git diff --quiet "$base" HEAD -- Dockerfile.tls-issuer cmd/fugue-tls-issuer deploy/releases/{components.json,tls-issuer} internal/{model,store/contract,tlscertificate,tlsissuer,tlsissuance} internal/schemamigrate/tls_issuer_worker.sql internal/schemamigrate/tls_issuer_activate.sql scripts/apply_tls_issuer_handoff.py scripts/test_apply_tls_issuer_handoff.py scripts/provision_tls_issuer.py scripts/verify_tls_issuer.py .github/workflows/ci.yml; then exit 0; fi
+          for arch in amd64 arm64; do
+            dependencies="$(GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go list -deps ./cmd/fugue-tls-issuer)"
+            if grep -Fxq fugue/internal/store <<< "$dependencies"; then
+              echo 'TLS Issuer must build without the control-plane Store' >&2
+              exit 1
+            fi
+          done
           python3 -B -m unittest scripts.test_apply_tls_issuer_handoff
           go test -count=1 ./internal/tlsissuer ./internal/tlsissuance ./cmd/fugue-tls-issuer
           docker build --platform linux/amd64 --file Dockerfile.tls-issuer --tag fugue-tls-issuer:ci .
@@ -5104,13 +5111,21 @@ jobs:
           if git diff --quiet "$BASE_SHA" HEAD -- "$dir/intent.json" || git diff --quiet "$BASE_SHA" HEAD -- "$dir/recovery-observation.json"; then exit 0; fi
           generation=$(jq -e '.generation | select(type == "number" and . > 0 and floor == .)' "$dir/intent.json")
           jq -e --argjson generation "$generation" 'keys == ["generation", "handoffRun", "predecessorRun", "schema"] and
-            .schema == "fugue.tls-issuer-worker-recovery/v1" and .generation == $generation and
+            (.schema == "fugue.tls-issuer-worker-recovery/v1" or .schema == "fugue.tls-issuer-worker-recovery/v2") and .generation == $generation and
             ([.predecessorRun, .handoffRun] | all(strings and test("^[1-9][0-9]{5,19}$")))' "$dir/recovery-observation.json" >/dev/null
           run=$(jq -er .predecessorRun "$dir/recovery-observation.json")
           handoff=$(jq -er .handoffRun "$dir/recovery-observation.json")
           revision=$(jq -er '.expectedPreviousOciRevision | strings | select(test("^[a-f0-9]{40}$"))' "$dir/intent.json")
-          test "$run" = "$(jq -er .workerRun "$dir/writer-handoff.json")"
-          test "$revision" = "$(jq -er .workerRevision "$dir/writer-handoff.json")"
+          first_run=$(jq -er .workerRun "$dir/writer-handoff.json")
+          first_revision=$(jq -er .workerRevision "$dir/writer-handoff.json")
+          if [[ $(jq -er .schema "$dir/recovery-observation.json") == fugue.tls-issuer-worker-recovery/v1 ]]; then
+            test "$run" = "$first_run"
+            test "$revision" = "$first_revision"
+          else
+            test "$run" != "$first_run"
+            test "$revision" != "$first_revision"
+            echo 'subsequent=true' >> "$GITHUB_OUTPUT"
+          fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
           echo "handoff=$handoff" >> "$GITHUB_OUTPUT"
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
@@ -5129,16 +5144,30 @@ jobs:
           run-id: ${{ steps.tls_issuer_recovery.outputs.handoff }}
           name: fugue-tls-issuer-writer-handoff-${{ steps.tls_issuer_recovery.outputs.handoff }}-1
           path: ${{ runner.temp }}/tls-issuer-recovery-handoff
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: steps.tls_issuer_recovery.outputs.subsequent == 'true'
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.tls_issuer_recovery.outputs.run }}
+          name: fugue-tls-issuer-worker-rollout-${{ steps.tls_issuer_recovery.outputs.run }}-1
+          path: ${{ runner.temp }}/tls-issuer-recovery-predecessor-observation
       - name: Observe the active TLS issuer and serving API before replacing the worker
         if: steps.tls_issuer_recovery.outputs.selected == 'true'
-        env: {PREVIOUS_REVISION: '${{ steps.tls_issuer_recovery.outputs.revision }}'}
+        env:
+          PREVIOUS_REVISION: ${{ steps.tls_issuer_recovery.outputs.revision }}
+          SUBSEQUENT: ${{ steps.tls_issuer_recovery.outputs.subsequent }}
         run: |
           set -euo pipefail
           dir=deploy/releases/tls-issuer
+          predecessor=()
+          if [[ "$SUBSEQUENT" == 'true' ]]; then
+            predecessor=(--predecessor "$RUNNER_TEMP/tls-issuer-recovery-predecessor-observation/fugue-tls-issuer-after-worker-rollout.json")
+          fi
           python3 -B -m unittest scripts.test_verify_tls_issuer_worker_rollout
           python3 -B -m scripts.verify_tls_issuer_worker_rollout "$dir/database.json" "$dir/writer-handoff.json" \
             "$RUNNER_TEMP/tls-issuer-recovery-handoff/fugue-tls-issuer-transfer-result.json" \
             "$RUNNER_TEMP/tls-issuer-recovery-predecessor/fugue-tls-issuer-artifact-receipt.json" "$PREVIOUS_REVISION" \
+            "${predecessor[@]}" \
             > "$RUNNER_TEMP/fugue-tls-issuer-before-worker-rollout.json"
       - uses: ./.github/actions/deploy-declarative-component
         with: {component: tls-issuer, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
@@ -5969,8 +5998,80 @@ jobs:
             scripts/sync_managed_app_crd.sh scripts/validate_managed_app_crd_transition.py
           python3 scripts/test_validate_managed_app_crd_transition.py
           bash scripts/sync_managed_app_crd.sh
+      - name: Select the verified application mail API rollout receipt
+        id: app_mail_controller_receipt
+        env:
+          BASE_SHA: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMPONENTS: ${{ needs.prepush.outputs.release_components }}
+        run: |
+          set -euo pipefail
+          observation=deploy/releases/controller/app-mail-recovery-observation.json
+          if git diff --quiet "$BASE_SHA" HEAD -- "$observation"; then exit 0; fi
+          jq -e '.==["controller"]' <<< "$RELEASE_COMPONENTS" >/dev/null
+          dir=deploy/releases/controller
+          database=deploy/releases/observation-worker/database.json
+          git diff --exit-code HEAD origin/main -- "$dir" deploy/releases/api "$database" .github/workflows/ci.yml \
+            scripts/select_app_mail_receipt.py scripts/apply_app_mail_reconcile_handoff.py \
+            scripts/verify_app_mail_api_rollout.py scripts/verify_app_mail_controller_rollout.py
+          jq -e 'keys==["apiRolloutSha","schema"] and .schema=="fugue.app-mail-controller-recovery/v1"
+            and (.apiRolloutSha | strings | test("^[a-f0-9]{40}$"))' "$observation" >/dev/null
+          api_sha=$(jq -r .apiRolloutSha "$observation")
+          git merge-base --is-ancestor "$api_sha" HEAD^
+          provenance=$(python3 -B -m scripts.select_app_mail_receipt api "$api_sha")
+          read -r run attempt <<< "$provenance"
+          echo "api_sha=$api_sha" >> "$GITHUB_OUTPUT"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "artifact=fugue-app-mail-api-rollout-$run-$attempt" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: steps.app_mail_controller_receipt.outputs.run != ''
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.app_mail_controller_receipt.outputs.run }}
+          name: ${{ steps.app_mail_controller_receipt.outputs.artifact }}
+          path: ${{ runner.temp }}/fugue-mail-api-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Verify application mail before replacing its Controller
+        id: app_mail_controller_before
+        if: steps.app_mail_controller_receipt.outputs.run != ''
+        env: {API_SHA: '${{ steps.app_mail_controller_receipt.outputs.api_sha }}'}
+        run: |
+          set -euo pipefail
+          dir=deploy/releases/controller
+          database=deploy/releases/observation-worker/database.json
+          after="$RUNNER_TEMP/fugue-mail-api-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/fugue-app-mail-after-api-rollout.json"
+          jq -e --arg sha "$API_SHA" '.api.revision==$sha' "$after" >/dev/null
+          jq -e --slurpfile observed "$after" '
+            .expectedPreviousPresent and .expectedPreviousOciRevision==$observed[0].controller.revision
+            and .expectedPreviousImageDigest==($observed[0].controller.image | split("@")[1])' "$dir/intent.json" >/dev/null
+          python3 -B -m unittest scripts.test_verify_app_mail_api_rollout scripts.test_verify_app_mail_controller_rollout
+          python3 -B -m scripts.verify_app_mail_controller_rollout "$database" "$dir/app-mail-reconcile-handoff.json" \
+            "$after" "$GITHUB_SHA" > "$RUNNER_TEMP/fugue-app-mail-before-controller-rollout.json"
+          echo "api_evidence=$after" >> "$GITHUB_OUTPUT"
+          echo 'selected=true' >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/deploy-declarative-component
+        id: deploy_controller_component
         with: {component: controller, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
+      - name: Verify application mail continued after independent Controller replacement
+        if: ${{ !cancelled() && steps.app_mail_controller_before.outputs.selected == 'true' && steps.deploy_controller_component.outcome == 'success' }}
+        env:
+          API_EVIDENCE: ${{ steps.app_mail_controller_before.outputs.api_evidence }}
+        run: |
+          set -euo pipefail
+          python3 -B -m scripts.verify_app_mail_controller_rollout deploy/releases/observation-worker/database.json \
+            deploy/releases/controller/app-mail-reconcile-handoff.json "$API_EVIDENCE" "$GITHUB_SHA" \
+            --before "$RUNNER_TEMP/fugue-app-mail-before-controller-rollout.json" \
+            --receipt "$RUNNER_TEMP/fugue-component-artifact/fugue-controller-artifact-receipt.json" \
+            > "$RUNNER_TEMP/fugue-app-mail-after-controller-rollout.json"
+      - name: Retain the application mail Controller replacement evidence
+        if: always() && steps.app_mail_controller_before.outputs.selected == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fugue-app-mail-controller-rollout-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/fugue-app-mail-before-controller-rollout.json
+            ${{ runner.temp }}/fugue-app-mail-after-controller-rollout.json
+          if-no-files-found: error
+          retention-days: 30
 
   observation_worker_recovery_observation:
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
