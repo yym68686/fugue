@@ -1304,7 +1304,7 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 			[]string{"env", "name", "run"}, []string{"go build -mod=readonly", "sha256sum"}},
 		{"candidate-images", []string{"actions/checkout", "", "actions/upload-artifact"},
 			[]string{"env", "name", "run"}, []string{"docker buildx build", "--platform linux/amd64", "--output \"type=oci,dest=$archive\"", "org.opencontainers.image.revision", "sha256sum"}},
-		{"observer-tests", []string{"actions/checkout", "actions/setup-go", "", ""},
+		{"observer-tests", []string{"actions/checkout", "actions/setup-go", "", "", ""},
 			[]string{"env", "name", "run"}, []string{"go test -mod=readonly", "./internal/productioncontrol ./cmd/fugue-production-control"}},
 	} {
 		job := yamlMappingValue(t, jobs, fixture.job)
@@ -1326,13 +1326,19 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 		for i, action := range fixture.actions {
 			step := steps.Content[i]
 			if action == "" {
-				if !reflect.DeepEqual(yamlMappingKeys(t, step), fixture.buildKeys) {
-					t.Fatalf("%s has unexpected build step keys", fixture.job)
+				keys, checks := fixture.buildKeys, fixture.buildChecks
+				if fixture.job == "observer-tests" {
+					switch i {
+					case 3:
+						keys = []string{"name", "run"}
+						checks = []string{"go test -mod=readonly", "ObserveParticipationRecovery", "./internal/releaseguardian/participation"}
+					case 4:
+						checks = []string{`docker exec "$POSTGRES_FIXTURE" psql -X -U postgres -d fugue_test`,
+							"CREATE DATABASE fugue_test_import_fence", "go test -mod=readonly", "^TestAppDatabaseImportActivationPostgres$", "./internal/dbimportworker"}
+					}
 				}
-				checks := fixture.buildChecks
-				if fixture.job == "observer-tests" && i == 3 {
-					checks = []string{`docker exec "$POSTGRES_FIXTURE" psql -X -U postgres -d fugue_test`,
-						"CREATE DATABASE fugue_test_import_fence", "go test -mod=readonly", "^TestAppDatabaseImportActivationPostgres$", "./internal/dbimportworker"}
+				if !reflect.DeepEqual(yamlMappingKeys(t, step), keys) {
+					t.Fatalf("%s has unexpected build step keys", fixture.job)
 				}
 				for _, check := range checks {
 					if !strings.Contains(yamlMappingValue(t, step, "run").Value, check) {
@@ -1381,7 +1387,7 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 			"postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test?sslmode=disable" {
 		t.Fatal("observer tests must use the loopback-only fixture DSN")
 	}
-	importEnv := yamlMappingValue(t, observerSteps[3], "env")
+	importEnv := yamlMappingValue(t, observerSteps[4], "env")
 	if !reflect.DeepEqual(yamlMappingKeys(t, importEnv), []string{"FUGUE_IMPORT_FENCE_TEST_DATABASE_URL", "POSTGRES_FIXTURE"}) ||
 		yamlMappingValue(t, importEnv, "FUGUE_IMPORT_FENCE_TEST_DATABASE_URL").Value !=
 			"postgresql://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test_import_fence?sslmode=disable" ||
