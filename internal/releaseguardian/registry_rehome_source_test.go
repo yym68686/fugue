@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -162,6 +163,12 @@ func TestRegistryRehomeApprovalReadyDraft(t *testing.T) {
 				if err != nil || review.Source.Deployment.UID != "deployment-uid" || review.Source.Services[0].Live.UID != "service-uid" ||
 					review.Draft.DraftDigest != s.Intent.TargetDigest || s.Intent.RollbackDigest != source.Version.Digest {
 					t.Fatalf("review=%+v: %v", review, err)
+				}
+				shadow, err := ObserveRegistryRehomeShadow(ctx, client, registry, raw, pin, "global", "fixture", "request-1", forward.Repository)
+				wantIntent, _ := s.Intent.Digest()
+				if err != nil || shadow.IntentDigest != wantIntent || !digestPattern.MatchString(shadow.DeploymentPatchDigest) ||
+					shadow.DeploymentResourceVersion != "100" || !reflect.DeepEqual(shadow.Review, review) {
+					t.Fatalf("unanchored shadow differs from the anchored draft: %v", err)
 				}
 				if mode == "RBAC verified" {
 					if len(review.Source.RBAC) != 2 || len(review.Draft.RBAC) != 2 || review.Draft.Schema != registryRehomeDraftV2 {

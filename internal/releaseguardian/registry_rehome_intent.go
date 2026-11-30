@@ -46,6 +46,13 @@ type RegistryRehomeReview struct {
 	Draft  RegistryRehomeDraft  `json:"draft"`
 }
 
+type RegistryRehomeShadow struct {
+	Review                    RegistryRehomeReview `json:"review"`
+	IntentDigest              string               `json:"intentDigest"`
+	DeploymentPatchDigest     string               `json:"deploymentPatchDigest"`
+	DeploymentResourceVersion string               `json:"deploymentResourceVersion"`
+}
+
 type rehomeJournalReader interface {
 	ReadResource(context.Context, productioncontrol.Scope) (productioncontrol.ResourceState, error)
 }
@@ -246,41 +253,79 @@ func DraftRegistryRehomeSubmission(ctx context.Context, client kubernetes.Interf
 	if err != nil || state.Scope != scope || state.LastVerified != source.Version || state.Pending != "" {
 		return productioncontrol.Submission{}, errors.Join(errors.New("registry rehome needs a settled journal head matching the production Deployment"), err)
 	}
-	draft, err := registry.DraftRegistryRehome(ctx, raw, pin, repository, repository)
+	submission, _, err := prepareRegistryRehomeReview(ctx, client, registry, archive, raw, pin, group, cluster, request, repository, source)
 	if err != nil {
 		return productioncontrol.Submission{}, err
-	}
-	after, err := observeRegistryRehomeSource(ctx, client, archive, group)
-	if err != nil || !reflect.DeepEqual(source, after) {
-		return productioncontrol.Submission{}, errors.Join(errors.New("registry rehome provider changed during mirror verification"), err)
-	}
-	review := RegistryRehomeReview{source, draft}
-	id := source.Deployment.Identity
-	live, err := client.AppsV1().Deployments(id.Namespace).Get(ctx, id.Name, metav1.GetOptions{})
-	if err != nil {
-		return productioncontrol.Submission{}, fmt.Errorf("read registry rehome Deployment for shadow projection: %w", err)
-	}
-	if _, err := prepareRegistryRehomeDeploymentCAS(review, live); err != nil {
-		return productioncontrol.Submission{}, fmt.Errorf("registry rehome cannot build a reviewed image-only patch: %w", err)
 	}
 	fresh, err := journal.ReadResource(ctx, scope)
 	if err != nil || fresh != state {
 		return productioncontrol.Submission{}, errors.Join(errors.New("registry rehome journal head changed during verification"), err)
 	}
+	return submission, nil
+}
+
+// ObserveRegistryRehomeShadow verifies the same mirror and live patch as the
+// draft command before a production baseline has been anchored.
+func ObserveRegistryRehomeShadow(ctx context.Context, client kubernetes.Interface, registry *IndependentRegistry, raw []byte, pin, group, cluster, request, repository string) (RegistryRehomeShadow, error) {
+	archive, err := readReleaseRecoveryArchive(raw, pin)
+	if err != nil {
+		return RegistryRehomeShadow{}, err
+	}
+	source, err := observeRegistryRehomeSource(ctx, client, archive, group)
+	if err != nil {
+		return RegistryRehomeShadow{}, err
+	}
+	_, shadow, err := prepareRegistryRehomeReview(ctx, client, registry, archive, raw, pin, group, cluster, request, repository, source)
+	return shadow, err
+}
+
+func prepareRegistryRehomeReview(ctx context.Context, client kubernetes.Interface, registry *IndependentRegistry,
+	archive verifiedReleaseRecoveryArchive, raw []byte, pin, group, cluster, request, repository string, source RegistryRehomeSource) (productioncontrol.Submission, RegistryRehomeShadow, error) {
+	var noShadow RegistryRehomeShadow
+	if registry == nil {
+		return productioncontrol.Submission{}, noShadow, errors.New("registry rehome requires the independent registry")
+	}
+	draft, err := registry.DraftRegistryRehome(ctx, raw, pin, repository, repository)
+	if err != nil {
+		return productioncontrol.Submission{}, noShadow, err
+	}
+	after, err := observeRegistryRehomeSource(ctx, client, archive, group)
+	if err != nil || !reflect.DeepEqual(source, after) {
+		return productioncontrol.Submission{}, noShadow, errors.Join(errors.New("registry rehome provider changed during mirror verification"), err)
+	}
+	review := RegistryRehomeReview{source, draft}
+	id := source.Deployment.Identity
+	live, err := client.AppsV1().Deployments(id.Namespace).Get(ctx, id.Name, metav1.GetOptions{})
+	if err != nil {
+		return productioncontrol.Submission{}, noShadow, fmt.Errorf("read registry rehome Deployment for shadow projection: %w", err)
+	}
+	patch, err := prepareRegistryRehomeDeploymentCAS(review, live)
+	if err != nil {
+		return productioncontrol.Submission{}, noShadow, fmt.Errorf("registry rehome cannot build a reviewed image-only patch: %w", err)
+	}
 	rawPayload, err := declarativerelease.CanonicalJSON(review)
 	if err != nil {
-		return productioncontrol.Submission{}, err
+		return productioncontrol.Submission{}, noShadow, err
 	}
-	intent, err := productioncontrol.NewIntent(cluster, scope.ResourceID, request, productioncontrol.ComponentRegistryMove,
+	intent, err := productioncontrol.NewIntent(cluster, nativeKubernetesResourceID(id), request, productioncontrol.ComponentRegistryMove,
 		source.Version.Generation, source.Version.Digest, draft.DraftDigest, source.Version.Digest, rawPayload)
 	if err != nil {
-		return productioncontrol.Submission{}, err
+		return productioncontrol.Submission{}, noShadow, err
 	}
 	submission := productioncontrol.Submission{Intent: intent, Payload: rawPayload}
 	if _, err := InspectRegistryRehomeSubmission(submission); err != nil {
-		return productioncontrol.Submission{}, err
+		return productioncontrol.Submission{}, noShadow, err
 	}
-	return submission, nil
+	intentDigest, err := intent.Digest()
+	if err != nil {
+		return productioncontrol.Submission{}, noShadow, err
+	}
+	return submission, RegistryRehomeShadow{
+		Review:                    review,
+		IntentDigest:              intentDigest,
+		DeploymentPatchDigest:     digest(patch.patch),
+		DeploymentResourceVersion: live.ResourceVersion,
+	}, nil
 }
 
 func InspectRegistryRehomeSubmission(s productioncontrol.Submission) (RegistryRehomeReview, error) {

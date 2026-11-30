@@ -1241,6 +1241,13 @@ authority bound to pre-restore database role OIDs.
   repeats frozen readback before atomically retaining the result and receipt.
   An applied move still needs a separate forward and rollback baseline.
   A migration proposal cannot become a last verified release.
+- Before enrolling the journal baseline, run
+  `fugue-production-control shadow-release-registry-rehome KUBECONFIG CONTEXT ARCHIVE PIN GROUP CLUSTER REQUEST MIRROR_CONFIG`
+  with read-only Kubernetes and registry access. It reads the live release
+  and both mirrored artifacts, then reports the intent digest, the proposed
+  patch digest and the Deployment resourceVersion used to build that patch.
+  The journal-backed draft uses the same checks and also verifies that the
+  enrolled baseline matches the live release before and after the reads.
 - To check preservation of the current and rollback artifacts before that
   transition, provision an independent HTTPS registry and replicate the
   original OCI content byte-for-byte. The [release origin chart](../../deploy/helm/fugue-release-origin/README.md)

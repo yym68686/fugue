@@ -70,6 +70,8 @@ jobs:
         run: |
           go test -mod=readonly -count=1 -run 'Test(ObserveParticipationRecovery|ParticipationFrontObserver|SweepKubernetes|ParticipationSweep|ObserveParticipationFront)' \
             ./internal/releaseguardian ./internal/releaseguardian/participation ./cmd/fugue-production-control
+      - name: Verify registry rehome shadow and journal-backed draft parity
+        run: go test -mod=readonly -count=1 -run '^TestRegistryRehomeApprovalReadyDraft$' ./internal/releaseguardian
       - name: Verify the import queue observer with the production PostgreSQL major
         env:
           POSTGRES_FIXTURE: ${{ job.services.postgres.id }}

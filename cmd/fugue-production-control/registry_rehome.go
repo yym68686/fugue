@@ -489,12 +489,16 @@ func clearRegistryRehomeSuccessorFiles(files map[string][]byte) {
 
 func registryRehomeReviewCommand(ctx context.Context, args []string, out io.Writer) error {
 	draft := args[0] == "draft-release-registry-rehome"
-	if (!draft && len(args) != 6) || (draft && len(args) != 9) {
+	shadow := args[0] == "shadow-release-registry-rehome"
+	if (!(draft || shadow) && len(args) != 6) || ((draft || shadow) && len(args) != 9) {
 		return errors.New(usage)
 	}
 	archivePath, pin, group, kubeconfig, kubeContext := args[1], args[2], args[3], args[4], args[5]
 	if draft {
 		archivePath, pin, group, kubeconfig, kubeContext = args[4], args[5], args[6], args[2], args[3]
+	}
+	if shadow {
+		archivePath, pin, group, kubeconfig, kubeContext = args[3], args[4], args[5], args[1], args[2]
 	}
 	if !filepath.IsAbs(archivePath) {
 		return errors.New("registry rehome requires a private absolute archive path")
@@ -509,7 +513,7 @@ func registryRehomeReviewCommand(ctx context.Context, args []string, out io.Writ
 		return err
 	}
 	emit := json.NewEncoder(out).Encode
-	if !draft {
+	if !(draft || shadow) {
 		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
 		source, err := releaseguardian.ObserveRegistryRehomeSource(ctx, client, raw, pin, group)
@@ -534,6 +538,15 @@ func registryRehomeReviewCommand(ctx context.Context, args []string, out io.Writ
 	registry, err := newRecoveryRegistry(cfg.Registry, cfg.RegistryAuthFile)
 	if err != nil {
 		return err
+	}
+	if shadow {
+		ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
+		defer cancel()
+		report, err := releaseguardian.ObserveRegistryRehomeShadow(ctx, client, registry, raw, pin, group, args[6], args[7], cfg.ForwardRepository)
+		if err != nil {
+			return err
+		}
+		return emit(report)
 	}
 	return withJournalDeadline(ctx, args[1], true, 4*time.Minute, func(ctx context.Context, j *productioncontrol.Journal, cluster string) error {
 		submission, err := releaseguardian.DraftRegistryRehomeSubmission(ctx, client, j, registry, raw, pin, group, cluster, args[7], cfg.ForwardRepository)
