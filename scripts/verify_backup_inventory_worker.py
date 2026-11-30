@@ -135,11 +135,18 @@ def verify_standby(provision, component):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("database", type=Path)
-    parser.add_argument("receipt", type=Path)
-    parser.add_argument("source")
+    parser.add_argument("receipt", type=Path, nargs="?")
+    parser.add_argument("source", nargs="?")
+    parser.add_argument("--require-api-owner", action="store_true")
     args = parser.parse_args()
+    if (args.require_api_owner and (args.receipt or args.source)) or (
+            not args.require_api_owner and not (args.receipt and args.source)):
+        parser.error("use either --require-api-owner or the artifact receipt and source")
     try:
         provision = InventoryProvision(json.loads(args.database.read_text()))
+        if args.require_api_owner:
+            require_api_owner(provision, provision.find_primary())
+            return
         expected = component_from_receipt(json.loads(args.receipt.read_text()), args.source)
         print(json.dumps(verify_standby(provision, expected), sort_keys=True))
     except ProvisionError as err:
