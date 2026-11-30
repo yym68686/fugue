@@ -10,7 +10,7 @@ import (
 
 	"fugue/internal/managedssh"
 	"fugue/internal/model"
-	"fugue/internal/store"
+	storecontract "fugue/internal/store/contract"
 )
 
 type Runtime interface {
@@ -20,8 +20,22 @@ type Runtime interface {
 	Observe(context.Context, managedssh.ServingSlot) (managedssh.CandidateEvidence, error)
 }
 
+type ReconciliationStore interface {
+	WithAdvisoryLock(context.Context, string, func() error) (bool, error)
+	GetApp(string) (model.App, error)
+	GetManagedSSHIntent(string, string) (model.ManagedSSHIntent, error)
+	GetAppSSHIdentity(string, string) (model.AppSSHIdentity, error)
+	AppSSHIdentityPrivateKey(string, string, string) ([]byte, error)
+	ListSSHKeys(string, bool) ([]model.SSHKey, error)
+	GetManagedSSHControl(string, string) (managedssh.ControlState, error)
+	SaveManagedSSHControl(uint64, managedssh.ControlState) error
+	GetManagedSSHBinding(string, string) (model.ManagedSSHPublicBinding, error)
+	GetEdgeSSHAcknowledgement(string, string) (model.EdgeSSHAcknowledgement, error)
+	ActivateManagedSSH(tenantID, appID string, revision, intentGeneration uint64, digest, fingerprint, bindingID, legacyRouteDigest, actor string) (managedssh.ControlState, error)
+}
+
 type Reconciler struct {
-	Store          *store.Store
+	Store          ReconciliationStore
 	Runtime        Runtime
 	Namespace      string
 	SigningKeyFile string
@@ -54,7 +68,7 @@ func (reconciler *Reconciler) reconcile(ctx context.Context, tenantID, appID str
 		return err
 	}
 	state, err := reconciler.Store.GetManagedSSHControl(tenantID, appID)
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, storecontract.ErrNotFound) {
 		if !intent.Spec.Enabled {
 			return nil
 		}
@@ -271,7 +285,7 @@ func (reconciler *Reconciler) reconcile(ctx context.Context, tenantID, appID str
 				state = activated
 			}
 		}
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
+		if err != nil && !errors.Is(err, storecontract.ErrNotFound) {
 			reconcileErrors = append(reconcileErrors, err)
 		}
 	}
@@ -280,7 +294,7 @@ func (reconciler *Reconciler) reconcile(ctx context.Context, tenantID, appID str
 		if err == nil {
 			err = publisher.ReconcilePublicBinding(ctx, binding, state, reconciler.Store.GetEdgeSSHAcknowledgement)
 		}
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
+		if err != nil && !errors.Is(err, storecontract.ErrNotFound) {
 			reconcileErrors = append(reconcileErrors, err)
 		}
 	}

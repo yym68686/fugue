@@ -187,6 +187,13 @@ Store keeps SSH identity, compiler DNS indexes and foreground quality evidence
 in private repositories. Only the scoped observation retention worker can
 prune quality evidence after the durable ownership transfer.
 
+Managed SSH coordination receives only its reconciliation and persistence
+operations. The SSH domain owns revision, evidence, and retirement transition
+rules. The private Store repository locks the app, current intent and control
+row, persists immutable artifacts, and joins route publication in the original
+transaction. This extraction neither changes the public activation contract nor
+promotes another production writer.
+
 These are migrated boundaries, not a claim that the remaining API, Controller
 and Store files are composition-only. App release and reconciliation, billing,
 edge/DNS publication and operations still include root-owned logic. Migrate
@@ -433,6 +440,25 @@ had zero legacy omissions, agreed across all three target profiles, and
 passed the uncached oracle across 178 test packages. The hosted runs retain
 the individual timings for [artifact content](https://github.com/yym68686/fugue/actions/runs/46306384471)
 and [Store assembly](https://github.com/yym68686/fugue/actions/runs/46306388367).
+
+Tests-first replays with `GOFLAGS=-p=4` at `87ad0c671` on four-core Linux
+amd64 passed all 20 candidate [API assembly](https://github.com/yym68686/fugue/actions/runs/46388403418)
+edits at P95 42.819s. Every candidate [Store assembly](https://github.com/yym68686/fugue/actions/runs/46388394772)
+edit timed out, even though the truncated P95 was only 55.068s. The Store
+assembly still reaches the API and Controller suites through real dependencies.
+Starting the independent OpenAPI check earlier passed all 20
+[API edits](https://github.com/yym68686/fugue/actions/runs/46391204083) at
+P95 41.738s with `GOFLAGS=-p=2`. Each replay found no legacy omissions, matched
+both Linux artifact targets, and passed the full uncached oracle. They do not
+authorize changing production test priority or API warmup.
+
+The [Store assembly replay](https://github.com/yym68686/fugue/actions/runs/46443721893)
+at `4986a5cfa` ran 20 incremental pairs with `GOFLAGS=-p=4` and compared both
+Linux artifact targets inside each sample. All candidate samples timed out
+in affected tests. Legacy passed at P95 39.482s. The three target profiles
+agreed, the candidate omitted no legacy suite, and the uncached full oracle
+passed across 199 packages. Store assembly still requires the current
+production verification schedule.
 
 ## Production isolation decision
 

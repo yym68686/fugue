@@ -274,6 +274,7 @@ class SelectionTest(unittest.TestCase):
                   "./internal/store/internal/appsshidentity",
                   "./internal/store/internal/edgenetwork",
                   "./internal/store/internal/imagecache", "./internal/store/internal/machines",
+                  "./internal/store/internal/managedsshpg",
                   "./internal/store/internal/qualityevidence"]
         audits = [pkg(label.removeprefix("./")) for label in labels]
         options = {"application_source_tests": shadow.APPLICATION_SOURCE_TEST_CONSUMERS}
@@ -303,7 +304,8 @@ class SelectionTest(unittest.TestCase):
                 pkg("internal/store/internal/appsshidentity"),
                 pkg("internal/store/internal/edgenetwork"),
                 pkg("internal/observationstorage/internal/edgequality"), pkg("internal/store/internal/imagecache"),
-                pkg("internal/store/internal/machines"), pkg("internal/store/internal/qualityevidence"),
+                pkg("internal/store/internal/machines"), pkg("internal/store/internal/managedsshpg"),
+                pkg("internal/store/internal/qualityevidence"),
                 *repository_consumers(),
             ]),
             patch.object(prepush, "ROOT", ROOT),
