@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"fugue/internal/declarativerelease"
@@ -190,7 +191,7 @@ func sealedRollbackBinding(current, rollback sealedRecoveryRecord) string {
 	}
 	if current.version.Receipt.Verification == declarativerelease.VerificationIndependentOCI ||
 		rollback.version.Receipt.Verification == declarativerelease.VerificationIndependentOCI ||
-		rollback.release.Delivery != nil || len(rollback.release.ArtifactTargets) != 0 {
+		rollback.release.Delivery != nil || !slices.Equal(current.release.ArtifactTargets, rollback.release.ArtifactTargets) {
 		return ""
 	}
 	predecessor.ManifestDigest = lkg.ManifestDigest

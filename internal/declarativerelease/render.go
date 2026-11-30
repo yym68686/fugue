@@ -446,7 +446,7 @@ func lkgResourceIdentitiesSubset(forward, lkg ResourceSet) bool {
 func RenderLegacyRollbackFromVerifiedForward(release PlanRelease, current ExecutionPlan, predecessor []byte) ([]byte, error) {
 	if !release.ExpectedPreviousPresent || release.Delivery != nil ||
 		release.Workload.Kind != "Deployment" || release.Workload.APIVersion != "apps/v1" || release.Transition != nil ||
-		len(release.ArtifactTargets) != 0 || len(release.RuntimeResourcesFromForward) != 0 || release.Workload.NodeParticipation != "" {
+		len(release.RuntimeResourcesFromForward) != 0 || release.Workload.NodeParticipation != "" {
 		return nil, errors.New("cannot reconstruct rollback for this direct release")
 	}
 	lkg, err := DecodeResourceSet(bytes.NewReader(predecessor))

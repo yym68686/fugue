@@ -149,6 +149,62 @@ func TestObserveSealedRecoveryPair(t *testing.T) {
 	}
 }
 
+func TestSealedLegacyRollbackChecksEveryDeclaredArtifactTarget(t *testing.T) {
+	key := Key{Component: "worker", Group: "global"}
+	baseSHA, previousSHA, currentSHA := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40)
+	baseImage, previousImage, currentImage := digest([]byte("base")), digest([]byte("previous")), digest([]byte("current"))
+	previousRelease := guardianPlanRelease(key, previousSHA, baseSHA, baseImage, nil)
+	currentRelease := guardianPlanRelease(key, currentSHA, previousSHA, previousImage, nil)
+	previousRelease.ArtifactTargets = []declarativerelease.ArtifactTarget{
+		{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "edge-control-de", Container: "edge-control", ContainerType: "container"},
+		{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "worker-companion", Container: "edge-control", ContainerType: "container"},
+	}
+	currentRelease.ArtifactTargets = previousRelease.ArtifactTargets
+	template := func(name string) string {
+		return `{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"` + name + `","namespace":"fugue-system"},"spec":{"replicas":1,"strategy":{"type":"Recreate"},"template":{"metadata":{},"spec":{"containers":[{"name":"edge-control","image":"placeholder"}]}}}}`
+	}
+	manifest := `{"apiVersion":"release.fugue.dev/v2","kind":"ComponentResourceSet","items":[` + template("edge-control-de") + `,` + template("worker-companion") + `]}`
+	previousPlan := guardianPlan(t, baseSHA, previousSHA, previousRelease)
+	previousReceipt := guardianArtifact(t, previousPlan, previousImage)
+	previousManifest, err := declarativerelease.RenderManifests(previousPlan, key.Component, previousReceipt, strings.NewReader(manifest), strings.NewReader(manifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	currentPlan := guardianPlan(t, previousSHA, currentSHA, currentRelease)
+	currentReceipt := guardianArtifact(t, currentPlan, currentImage)
+	currentManifest, err := declarativerelease.RenderManifests(currentPlan, key.Component, currentReceipt, strings.NewReader(manifest), bytes.NewReader(previousManifest.Forward))
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousTarget := declarativerelease.TargetIdentity{Present: true, ImageRef: previousReceipt.ImmutableRef,
+		ConfigSHA: previousSHA, ManifestSHA: previousSHA, OCIRevision: previousSHA, ManifestDigest: previousManifest.ForwardDigest}
+	previous := sealedRecoveryRecord{
+		version:  SealedRecoveryVersion{Record: RecoveryRecordRef{Name: "previous"}, Receipt: previousReceipt},
+		prepared: declarativerelease.ExecutionPlan{Forward: previousTarget},
+		workload: previousRelease.Workload, release: previousRelease, forward: previousManifest.Forward,
+	}
+	lkg := previousTarget
+	lkg.ManifestDigest = currentManifest.LKGDigest
+	current := sealedRecoveryRecord{
+		version:  SealedRecoveryVersion{Record: RecoveryRecordRef{Name: "current"}, Receipt: currentReceipt},
+		prepared: declarativerelease.ExecutionPlan{LKG: lkg, ReleasePlanDigest: currentPlan.PlanDigest, ArtifactDigest: currentReceipt.ReceiptDigest},
+		workload: currentRelease.Workload, release: currentRelease, lkg: currentManifest.LKG,
+	}
+	if got := sealedRollbackBinding(current, previous); got != recoveryRollbackLegacyRender {
+		t.Fatalf("sealed multi-target rollback did not match: %q", got)
+	}
+	changed := current
+	changed.lkg = bytes.Replace(current.lkg, []byte(`"name":"worker-companion","namespace":"fugue-system"},"spec":{"replicas":1`),
+		[]byte(`"name":"worker-companion","namespace":"fugue-system"},"spec":{"replicas":2`), 1)
+	if bytes.Equal(current.lkg, changed.lkg) || sealedRollbackBinding(changed, previous) != "" {
+		t.Fatal("a changed companion workload was accepted")
+	}
+	previous.release.ArtifactTargets = previous.release.ArtifactTargets[:1]
+	if sealedRollbackBinding(current, previous) != "" {
+		t.Fatal("a changed artifact target list was accepted")
+	}
+}
+
 func TestObserveSealedLegacyRollbackPreservesVerifiedSource(t *testing.T) {
 	now := time.Unix(100, 0).UTC()
 	key := Key{Component: "worker", Group: "global"}
