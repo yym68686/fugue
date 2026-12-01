@@ -13,7 +13,6 @@ import (
 
 	"fugue/internal/backupcredential"
 	"fugue/internal/bundleauth"
-	"fugue/internal/edgetopology"
 	"fugue/internal/inputarchive"
 	"fugue/internal/model"
 	"fugue/internal/operationview/contract"
@@ -26,6 +25,7 @@ import (
 	"fugue/internal/store/internal/backupfence"
 	"fugue/internal/store/internal/compilerdnsindex"
 	"fugue/internal/store/internal/qualityevidence"
+	"fugue/internal/store/internal/runtimepg"
 
 	k8svalidation "k8s.io/apimachinery/pkg/util/validation"
 )
@@ -508,27 +508,6 @@ func (s *Store) SetRuntimePoolMode(runtimeID, poolMode string) (model.Runtime, e
 		return model.Runtime{}, ErrInvalidInput
 	}
 	return s.pgSetRuntimePoolMode(runtimeID, poolMode)
-}
-
-func (s *Store) EnsureManagedSharedLocationLabels(labels map[string]string) (model.Runtime, bool, error) {
-	labels = normalizeManagedSharedLocationLabels(labels)
-	return s.pgEnsureManagedSharedLocationLabels(labels)
-}
-
-func normalizeManagedSharedLocationLabels(labels map[string]string) map[string]string {
-	normalized := map[string]string{}
-	if value := strings.TrimSpace(labels[runtimepkg.LocationCountryCodeLabelKey]); value != "" {
-		normalized[runtimepkg.LocationCountryCodeLabelKey] = strings.ToLower(value)
-	} else if value := strings.TrimSpace(labels[runtimepkg.RegionLabelKey]); value != "" {
-		normalized[runtimepkg.RegionLabelKey] = value
-	}
-	if value := strings.TrimSpace(labels[runtimepkg.EdgeGroupIDLabelKey]); edgetopology.ValidAuthorityID(value) {
-		normalized[runtimepkg.EdgeGroupIDLabelKey] = value
-	}
-	if len(normalized) == 0 {
-		return nil
-	}
-	return normalized
 }
 
 func (s *Store) ListApps(tenantID string, platformAdmin bool) ([]model.App, error) {
@@ -1829,23 +1808,5 @@ func defaultBackingServiceRuntimeForProject(spec model.BackingServiceSpec, proje
 }
 
 func normalizeRuntimeAccessMode(runtimeType, accessMode string) string {
-	switch strings.TrimSpace(accessMode) {
-	case model.RuntimeAccessModePlatformShared:
-		return model.RuntimeAccessModePlatformShared
-	case model.RuntimeAccessModePublic:
-		if runtimeType == model.RuntimeTypeManagedShared {
-			return model.RuntimeAccessModePlatformShared
-		}
-		return model.RuntimeAccessModePublic
-	case model.RuntimeAccessModePrivate:
-		if runtimeType == model.RuntimeTypeManagedShared {
-			return model.RuntimeAccessModePlatformShared
-		}
-		return model.RuntimeAccessModePrivate
-	default:
-		if runtimeType == model.RuntimeTypeManagedShared {
-			return model.RuntimeAccessModePlatformShared
-		}
-		return model.RuntimeAccessModePrivate
-	}
+	return runtimepg.NormalizeAccessMode(runtimeType, accessMode)
 }

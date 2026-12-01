@@ -3399,7 +3399,7 @@ func TestSyncManagedSharedLocationRuntimesMaterializesSelectableTargets(t *testi
 		t.Fatalf("sync managed shared location runtimes: %v", err)
 	}
 
-	baseRuntime, err := s.GetRuntime(managedSharedRuntimeID)
+	baseRuntime, err := s.GetRuntime(model.DefaultManagedRuntimeID)
 	if err != nil {
 		t.Fatalf("get base managed shared runtime: %v", err)
 	}
@@ -3407,13 +3407,7 @@ func TestSyncManagedSharedLocationRuntimesMaterializesSelectableTargets(t *testi
 		t.Fatalf("expected base managed shared runtime to stay unconstrained, got country code %q", got)
 	}
 
-	hkSpec := buildManagedSharedLocationRuntimeSpec(map[string]string{
-		runtimepkg.LocationCountryCodeLabelKey: "hk",
-	})
-	jpSpec := buildManagedSharedLocationRuntimeSpec(map[string]string{
-		runtimepkg.LocationCountryCodeLabelKey: "jp",
-	})
-	hkRuntime, err := s.GetRuntime(hkSpec.ID)
+	hkRuntime, err := s.GetRuntime("runtime_managed_shared_loc_country-hk-56a83941")
 	if err != nil {
 		t.Fatalf("get hong kong managed shared runtime: %v", err)
 	}
@@ -3424,7 +3418,7 @@ func TestSyncManagedSharedLocationRuntimesMaterializesSelectableTargets(t *testi
 		t.Fatalf("expected hong kong runtime country code %q, got %q", "hk", got)
 	}
 
-	jpRuntime, err := s.GetRuntime(jpSpec.ID)
+	jpRuntime, err := s.GetRuntime("runtime_managed_shared_loc_country-jp-a0543d60")
 	if err != nil {
 		t.Fatalf("get japan managed shared runtime: %v", err)
 	}
@@ -3458,22 +3452,29 @@ func TestSyncManagedSharedLocationRuntimesDeletesUnusedTargetsAndKeepsReferenced
 		t.Fatalf("initial sync managed shared location runtimes: %v", err)
 	}
 
-	hkSpec := buildManagedSharedLocationRuntimeSpec(map[string]string{
-		runtimepkg.LocationCountryCodeLabelKey: "hk",
-	})
-	jpSpec := buildManagedSharedLocationRuntimeSpec(map[string]string{
-		runtimepkg.LocationCountryCodeLabelKey: "jp",
-	})
-	usSpec := buildManagedSharedLocationRuntimeSpec(map[string]string{
-		runtimepkg.LocationCountryCodeLabelKey: "us",
-	})
+	const (
+		hkRuntimeID = "runtime_managed_shared_loc_country-hk-56a83941"
+		jpRuntimeID = "runtime_managed_shared_loc_country-jp-a0543d60"
+		usRuntimeID = "runtime_managed_shared_loc_country-us-ee6bbcaf"
+	)
 	if _, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
 		Replicas:  1,
-		RuntimeID: jpSpec.ID,
+		RuntimeID: jpRuntimeID,
 	}); err != nil {
 		t.Fatalf("create app on japan shared runtime: %v", err)
+	}
+	if err := s.EnsureManagedSharedLocationRuntime(map[string]string{
+		runtimepkg.LocationCountryCodeLabelKey: "HK",
+	}); err != nil {
+		t.Fatalf("ensure one observed location: %v", err)
+	}
+	for _, runtimeID := range []string{jpRuntimeID, usRuntimeID} {
+		runtimeObj, err := s.GetRuntime(runtimeID)
+		if err != nil || runtimeObj.Status != model.RuntimeStatusActive {
+			t.Fatalf("point observation changed unrelated location %s: status=%q err=%v", runtimeID, runtimeObj.Status, err)
+		}
 	}
 
 	if err := s.SyncManagedSharedLocationRuntimes([]map[string]string{
@@ -3482,19 +3483,30 @@ func TestSyncManagedSharedLocationRuntimesDeletesUnusedTargetsAndKeepsReferenced
 		t.Fatalf("resync managed shared location runtimes: %v", err)
 	}
 
-	if _, err := s.GetRuntime(hkSpec.ID); err != nil {
+	if _, err := s.GetRuntime(hkRuntimeID); err != nil {
 		t.Fatalf("expected hong kong runtime to remain active: %v", err)
 	}
-	if _, err := s.GetRuntime(usSpec.ID); !errors.Is(err, ErrNotFound) {
+	if _, err := s.GetRuntime(usRuntimeID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expected unreferenced united states runtime to be removed, got %v", err)
 	}
 
-	jpRuntime, err := s.GetRuntime(jpSpec.ID)
+	jpRuntime, err := s.GetRuntime(jpRuntimeID)
 	if err != nil {
 		t.Fatalf("expected referenced japan runtime to remain readable: %v", err)
 	}
 	if jpRuntime.Status != model.RuntimeStatusOffline {
 		t.Fatalf("expected referenced japan runtime to become offline, got %q", jpRuntime.Status)
+	}
+	if err := s.EnsureManagedSharedLocationRuntime(map[string]string{
+		runtimepkg.LocationCountryCodeLabelKey: "JP",
+	}); err != nil {
+		t.Fatalf("restore observed location: %v", err)
+	}
+	for _, runtimeID := range []string{hkRuntimeID, jpRuntimeID} {
+		runtimeObj, err := s.GetRuntime(runtimeID)
+		if err != nil || runtimeObj.Status != model.RuntimeStatusActive {
+			t.Fatalf("expected active location %s: status=%q err=%v", runtimeID, runtimeObj.Status, err)
+		}
 	}
 }
 
