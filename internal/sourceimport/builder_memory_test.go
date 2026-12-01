@@ -206,9 +206,9 @@ kill -TERM "$$"
 func TestBuilderMemoryAnnotationsPreserveExistingMetadata(t *testing.T) {
 	for _, annotations := range []any{map[string]string{"existing": "retained"}, map[string]any{"existing": "retained"}} {
 		job := map[string]any{"spec": map[string]any{"template": map[string]any{"metadata": map[string]any{"annotations": annotations}}}}
-		annotateBuilderMemory(job, BuilderPodPolicy{memoryAllocationSource: "history", memoryHistoryKey: strings.Repeat("a", 64)})
+		annotateBuilderPod(job, BuilderPodPolicy{memoryAllocationSource: "history", memoryHistoryKey: strings.Repeat("a", 64)}, builderJobPlacement{reservationAttempt: "attempt-a"})
 		got := job["spec"].(map[string]any)["template"].(map[string]any)["metadata"].(map[string]any)["annotations"].(map[string]string)
-		if got["existing"] != "retained" || got[builderMemoryAnnotation] != "history" {
+		if got["existing"] != "retained" || got[builderMemoryAnnotation] != "history" || got[builderAnnotationAttempt] != "attempt-a" {
 			t.Fatal("existing metadata lost", got)
 		}
 	}

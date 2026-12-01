@@ -745,7 +745,7 @@ func TestBuilderAvailableResourcesRespectsKubernetesRequestsAndMeasuredUsage(t *
 		},
 	}
 
-	available := builderAvailableResources(snapshot, builderResourceDemand{}, builderResourceDemand{})
+	available := builderAvailableResources(snapshot, nil, builderResourceDemand{})
 	if available.CPUMilli != 5_000 || available.MemoryBytes != parseBuilderBytes("4Gi") || available.EphemeralBytes != parseBuilderBytes("95Gi") {
 		t.Fatalf("expected per-resource maximum of observed use and scheduler requests to be deducted, got %+v", available)
 	}
@@ -769,14 +769,15 @@ func TestBuilderNodePodRequestsAccountsForInitSidecarsOverheadAndTerminalPods(t 
 	}`), &active); err != nil {
 		t.Fatal(err)
 	}
-	requested := builderNodePodRequests([]builderKubePod{
+	node := builderNodeSnapshot{Name: "node-a"}
+	node.observePodRequests("build-system", []builderKubePod{
 		active,
 		builderTestPod("node-a", "Succeeded", "0", "10Gi", "0"),
 		builderTestPod("node-a", "Failed", "0", "10Gi", "0"),
 		builderTestPod("", "Pending", "0", "10Gi", "0"),
-	})
-	if requested.MemoryBytes != parseBuilderBytes("6272Mi") {
-		t.Fatalf("expected peak init plus restartable sidecar and overhead (6Gi + 128Mi), got %+v", requested)
+	}, nil)
+	if node.Requested.MemoryBytes != parseBuilderBytes("6272Mi") {
+		t.Fatalf("expected peak init plus restartable sidecar and overhead (6Gi + 128Mi), got %+v", node.Requested)
 	}
 	active.Spec.InitContainers = active.Spec.InitContainers[:1]
 	if got := builderPodRequestedResources(active).MemoryBytes; got != parseBuilderBytes("4224Mi") {
@@ -798,7 +799,7 @@ func TestHeavyBuilderBudgetUsesPhysicalSafetyAndRequestHeadroomAsSeparateCeiling
 		t.Run(test.name, func(t *testing.T) {
 			node := builderTestNode("worker", "worker", policy, "8000m", "32Gi", "100Gi", "1000m", test.used, "1Gi")
 			node.Requested.MemoryBytes = parseBuilderBytes(test.requested)
-			reserved := builderResourceDemand{MemoryBytes: parseBuilderBytes(test.reservation)}
+			reserved := []builderReservation{{Demand: builderResourceDemand{MemoryBytes: parseBuilderBytes(test.reservation)}}}
 			available := builderAvailableResources(node, reserved, builderSafetyBuffer(node.Allocatable, builderWorkloadProfileHeavy))
 			demand, err := builderDemandForProfile(policy, builderWorkloadProfileHeavy)
 			if err != nil {

@@ -91,7 +91,11 @@ func (s *builderScheduler) placementInspection(observation builderNodeObservatio
 			available := builderAvailableResources(snapshot, reserved, buffer)
 			inspection.Used = builderResourceSnapshot(snapshot.Used)
 			inspection.Requested = builderResourceSnapshot(snapshot.Requested)
-			inspection.Reserved = builderResourceSnapshot(reserved)
+			var totalReserved builderResourceDemand
+			for _, reservation := range reserved {
+				totalReserved = builderAddDemand(totalReserved, reservation.Demand)
+			}
+			inspection.Reserved = builderResourceSnapshot(totalReserved)
 			inspection.SafetyBuffer = builderResourceSnapshot(buffer)
 			inspection.Available = builderResourceSnapshot(available)
 			inspection.Remaining = builderResourceSnapshot(builderSubtractDemand(available, s.demand))
@@ -175,14 +179,10 @@ func builderLockInspections(locks []builderNodeLock) []model.BuilderPlacementLoc
 	return out
 }
 
-func builderReservationsByNode(reservations []builderReservation) map[string]builderResourceDemand {
-	out := make(map[string]builderResourceDemand)
+func builderReservationsByNode(reservations []builderReservation) map[string][]builderReservation {
+	out := make(map[string][]builderReservation)
 	for _, reservation := range reservations {
-		current := out[reservation.NodeName]
-		current.CPUMilli += reservation.Demand.CPUMilli
-		current.MemoryBytes += reservation.Demand.MemoryBytes
-		current.EphemeralBytes += reservation.Demand.EphemeralBytes
-		out[reservation.NodeName] = current
+		out[reservation.NodeName] = append(out[reservation.NodeName], reservation)
 	}
 	return out
 }

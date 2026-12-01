@@ -8,12 +8,17 @@ this floor; normalization never lowers it below 512 MiB.
 For each resource the scheduler calculates:
 
 ```text
-physical headroom = allocatable - measured usage - safety buffer
-Kubernetes headroom = allocatable - existing Pod requests
-available = min(physical headroom, Kubernetes headroom) - active reservations
+physical headroom = allocatable - measured usage - safety buffer - unmeasured reservations
+Kubernetes headroom = allocatable - existing Pod requests - reservations not covered by those requests
+available = min(physical headroom, Kubernetes headroom)
 ```
 
-Temporary storage is also constrained by filesystem free space. Pod requests
+Each resource is credited only up to the matching reservation's demand. Pod
+requests cover their matching build attempt once the Pod is assigned to the
+reserved node. Metrics identified by Pod UID cover observed use in the physical
+calculation. Missing Pod or usage evidence retains the corresponding reserved
+capacity. Temporary storage is also constrained by filesystem free space, with
+the active storage reservation retained against that bound. Pod requests
 include nonterminal assigned Pods, init containers, restartable init sidecars,
 and Pod overhead. Physical safety and Kubernetes admission are separate ceilings;
 the safety buffer is not deducted again from Pod request headroom.
@@ -61,7 +66,7 @@ is persisted before admission and the historical memory guard still applies.
 Operation diagnosis distinguishes insufficient resources, lock contention,
 unavailable statistics, and node eligibility failures. Per-node reasons include
 explicit build-disable labels, and inspection exposes existing Pod requests,
-available resources, and the prospective allocation. Temporary capacity shortages
+gross active reservations, net available resources, and the prospective allocation. Temporary capacity shortages
 wait within the existing selection window (600 seconds by default, polling every
 5 seconds), including after an OOM or storage retry. Only an incompatible policy
 ceiling is immediately terminal; the existence of OOM history alone cannot

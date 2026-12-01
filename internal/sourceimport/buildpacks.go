@@ -315,7 +315,7 @@ func buildBuildpacksJobObject(namespace, jobName string, req buildpacksBuildRequ
 	applyBuilderPodPolicy(podSpec, req.PodPolicy, req.WorkloadProfile)
 	applyBuilderPlacement(podSpec, req.Placement)
 	applyBuilderRegistryNetwork(podSpec, destinationImageRef)
-	annotateBuilderMemory(jobObject, req.PodPolicy)
+	annotateBuilderPod(jobObject, req.PodPolicy, req.Placement)
 	return jobObject, nil
 }
 

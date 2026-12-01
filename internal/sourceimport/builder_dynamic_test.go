@@ -14,10 +14,10 @@ import (
 )
 
 func TestHeavyPlacementReservesLiveHeadroomBelowLegacySixGiFloor(t *testing.T) {
-	for _, mode := range []string{"normal", "capacity changes under lock", "lock contention", "equal OOM limit", "lower than OOM limit", "greater than OOM limit", "learned budget", "learned budget unavailable"} {
+	for _, mode := range []string{"normal", "assigned reservation", "capacity changes under lock", "lock contention", "equal OOM limit", "lower than OOM limit", "greater than OOM limit", "learned budget", "learned budget unavailable"} {
 		t.Run(mode, func(t *testing.T) {
 			policy := defaultBuilderPodPolicy()
-			if strings.HasPrefix(mode, "learned budget") {
+			if strings.HasPrefix(mode, "learned budget") || mode == "assigned reservation" {
 				policy.memoryTargetBytes = 1 << 30
 				if mode == "learned budget unavailable" {
 					policy.memoryTargetBytes = 6 << 30
@@ -41,11 +41,21 @@ func TestHeavyPlacementReservesLiveHeadroomBelowLegacySixGiFloor(t *testing.T) {
 					memory := "4Gi"
 					if name == "worker-a" {
 						memory = "3Gi"
+					} else if mode == "assigned reservation" {
+						memory = "4608Mi"
 					}
 					if name == "worker-a" && mode == "capacity changes under lock" && locked {
 						memory = "7936Mi"
 					}
-					writeBuilderTestJSON(t, w, builderKubePodList{Items: []builderKubePod{builderTestPod(name, "Running", "250m", memory, "0")}})
+					pods := []builderKubePod{builderTestPod(name, "Running", "250m", memory, "0")}
+					if lease, ok := leases["build-first"]; mode == "assigned reservation" && name == "worker-a" && ok {
+						pod := builderTestPod(name, "Running", "250m", "1Gi", "3Gi")
+						pod.Metadata.Namespace = "fugue-system"
+						pod.Metadata.OwnerReferences = []builderKubePodOwner{{APIVersion: "batch/v1", Kind: "Job", Name: "build-first", UID: "job-uid", Controller: true}}
+						pod.Metadata.Annotations = lease.Metadata.Annotations
+						pods = append(pods, pod)
+					}
+					writeBuilderTestJSON(t, w, builderKubePodList{Items: pods})
 				case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/proxy/stats/summary"):
 					writeBuilderTestJSON(t, w, builderTestNodeSummary("20Gi"))
 				case r.Method == http.MethodGet && r.URL.Path == leasePath:
@@ -116,7 +126,7 @@ func TestHeavyPlacementReservesLiveHeadroomBelowLegacySixGiFloor(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantNode, wantMemory := "worker-a", "5Gi"
-			if mode == "learned budget" {
+			if mode == "learned budget" || mode == "assigned reservation" {
 				wantMemory = "1Gi"
 			}
 			if mode == "capacity changes under lock" || mode == "lock contention" {
@@ -137,6 +147,20 @@ func TestHeavyPlacementReservesLiveHeadroomBelowLegacySixGiFloor(t *testing.T) {
 				second, _, err := s.tryReservePlacement(context.Background(), "build-second")
 				if err != nil || second.PreferredHostname != "worker-b" {
 					t.Fatalf("second build reused reserved memory: %+v, %v", second, err)
+				}
+			}
+			if mode == "assigned reservation" {
+				report, err := s.inspectPlacement(ctx, "dockerfile")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if first := report.Nodes[0]; first.NodeName != "worker-a" || first.Available.MemoryBytes != 4<<30 || first.Reserved.MemoryBytes != 1<<30 {
+					t.Fatalf("diagnosis disagrees with request-aware admission: %+v", first)
+				}
+				s.reservationHolder = "second-attempt"
+				second, _, err := s.tryReservePlacement(context.Background(), "build-second")
+				if err != nil || second.PreferredHostname != "worker-a" {
+					t.Fatalf("assigned build request and reservation were charged twice: %+v, %v", second, err)
 				}
 			}
 		})

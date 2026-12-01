@@ -39,6 +39,7 @@ const (
 	builderAnnotationCPUMilli        = "fugue.pro/builder-cpu-milli"
 	builderAnnotationMemoryBytes     = "fugue.pro/builder-memory-bytes"
 	builderAnnotationEphemeralBytes  = "fugue.pro/builder-ephemeral-bytes"
+	builderAnnotationAttempt         = "fugue.pro/builder-attempt"
 	builderLightEphemeralBufferBytes = int64(2 * 1024 * 1024 * 1024)
 	builderHeavyEphemeralBufferBytes = int64(4 * 1024 * 1024 * 1024)
 	builderLightMemoryBufferBytes    = int64(512 * 1024 * 1024)
@@ -56,6 +57,7 @@ type builderJobPlacement struct {
 	PreferredHostname      string
 	AllocatedDemand        builderResourceDemand
 	memoryAllocationSource string
+	reservationAttempt     string
 	verifyReservation      func(context.Context) error
 }
 
@@ -83,6 +85,7 @@ type builderNodeSnapshot struct {
 	Used                     builderResourceDemand
 	Requested                builderResourceDemand
 	FilesystemAvailableBytes int64
+	BuilderPods              map[string][]builderPodObservation
 }
 
 type builderNodeObservation struct {
@@ -109,11 +112,13 @@ func (s *builderScheduler) placementError(cause error, observation builderNodeOb
 }
 
 type builderReservation struct {
-	Name      string
-	NodeName  string
-	Demand    builderResourceDemand
-	RenewedAt time.Time
-	ExpiresAt time.Time
+	Name       string
+	NodeName   string
+	Attempt    string
+	Demand     builderResourceDemand
+	AcquiredAt time.Time
+	RenewedAt  time.Time
+	ExpiresAt  time.Time
 }
 
 type builderNodeLock struct {
@@ -155,6 +160,14 @@ type builderKubePodList struct {
 }
 
 type builderKubePod struct {
+	Metadata struct {
+		Namespace         string                `json:"namespace,omitempty"`
+		UID               string                `json:"uid,omitempty"`
+		CreationTimestamp time.Time             `json:"creationTimestamp,omitempty"`
+		DeletionTimestamp *time.Time            `json:"deletionTimestamp,omitempty"`
+		Annotations       map[string]string     `json:"annotations,omitempty"`
+		OwnerReferences   []builderKubePodOwner `json:"ownerReferences,omitempty"`
+	} `json:"metadata"`
 	Spec struct {
 		NodeName       string                     `json:"nodeName,omitempty"`
 		Containers     []builderKubeContainer     `json:"containers,omitempty"`
@@ -164,6 +177,14 @@ type builderKubePod struct {
 	Status struct {
 		Phase string `json:"phase,omitempty"`
 	} `json:"status"`
+}
+
+type builderKubePodOwner struct {
+	APIVersion string `json:"apiVersion"`
+	Kind       string `json:"kind"`
+	Name       string `json:"name"`
+	UID        string `json:"uid"`
+	Controller bool   `json:"controller"`
 }
 
 type builderKubeContainer struct {
@@ -233,12 +254,15 @@ type builderKubeSummaryFS struct {
 
 type builderKubeSummaryPod struct {
 	PodRef           builderKubeSummaryPodRef `json:"podRef"`
+	CPU              builderKubeSummaryCPU    `json:"cpu,omitempty"`
+	Memory           builderKubeSummaryMem    `json:"memory,omitempty"`
 	EphemeralStorage builderKubeSummaryFS     `json:"ephemeral-storage,omitempty"`
 }
 
 type builderKubeSummaryPodRef struct {
 	Name      string `json:"name,omitempty"`
 	Namespace string `json:"namespace,omitempty"`
+	UID       string `json:"uid,omitempty"`
 }
 
 type builderKubeLeaseList struct {
@@ -304,6 +328,7 @@ func acquireBuilderPlacement(ctx context.Context, namespace, jobName string, pol
 		return builderJobPlacement{}, nil, err
 	}
 	stopRenewal := scheduler.startReservationRenewal(reservationName)
+	placement.reservationAttempt = scheduler.reservationHolderFor(reservationName)
 	placement.verifyReservation = func(ctx context.Context) error {
 		return scheduler.renewReservation(ctx, reservationName)
 	}
@@ -597,7 +622,7 @@ func (s *builderScheduler) loadNodeObservation(ctx context.Context) (builderNode
 			continue
 		}
 		snapshot.Used = builderUsedResources(summary, snapshot.Allocatable.MemoryBytes)
-		snapshot.Requested = builderNodePodRequests(pods)
+		snapshot.observePodRequests(s.client.namespace, pods, summary)
 		snapshot.FilesystemAvailableBytes = builderNodeFilesystemAvailableBytes(summary)
 		snapshot.SummaryLoaded = true
 		observation.Snapshots[index] = snapshot
@@ -670,13 +695,15 @@ func (s *builderScheduler) listActiveReservations(ctx context.Context, now time.
 		reservations = append(reservations, builderReservation{
 			Name:     strings.TrimSpace(lease.Metadata.Name),
 			NodeName: nodeName,
+			Attempt:  lease.Metadata.Annotations[builderAnnotationAttempt],
 			Demand: builderResourceDemand{
 				CPUMilli:       parseBuilderInt64(lease.Metadata.Annotations[builderAnnotationCPUMilli]),
 				MemoryBytes:    parseBuilderInt64(lease.Metadata.Annotations[builderAnnotationMemoryBytes]),
 				EphemeralBytes: parseBuilderInt64(lease.Metadata.Annotations[builderAnnotationEphemeralBytes]),
 			},
-			RenewedAt: builderLeaseRenewedAt(lease),
-			ExpiresAt: expiresAt,
+			AcquiredAt: parseKubeTimestamp(lease.Spec.AcquireTime),
+			RenewedAt:  builderLeaseRenewedAt(lease),
+			ExpiresAt:  expiresAt,
 		})
 	}
 	return reservations, nil
@@ -764,6 +791,7 @@ func (s *builderScheduler) upsertReservation(ctx context.Context, reservationNam
 		builderAnnotationCPUMilli:       strconv.FormatInt(demand.CPUMilli, 10),
 		builderAnnotationMemoryBytes:    strconv.FormatInt(demand.MemoryBytes, 10),
 		builderAnnotationEphemeralBytes: strconv.FormatInt(demand.EphemeralBytes, 10),
+		builderAnnotationAttempt:        s.reservationHolderFor(reservationName),
 	}
 	lease, found, err := s.client.getLease(ctx, reservationName)
 	if err != nil {
@@ -818,14 +846,7 @@ func selectBuilderCandidates(policy BuilderPodPolicy, profile builderWorkloadPro
 
 func sortedBuilderCandidates(policy BuilderPodPolicy, profile builderWorkloadProfile, demand builderResourceDemand, snapshots []builderNodeSnapshot, reservations []builderReservation, requiredNodeLabels map[string]string) []builderCandidate {
 	policy = normalizeBuilderPodPolicy(policy)
-	reservedByNode := make(map[string]builderResourceDemand)
-	for _, reservation := range reservations {
-		current := reservedByNode[reservation.NodeName]
-		current.CPUMilli += reservation.Demand.CPUMilli
-		current.MemoryBytes += reservation.Demand.MemoryBytes
-		current.EphemeralBytes += reservation.Demand.EphemeralBytes
-		reservedByNode[reservation.NodeName] = current
-	}
+	reservedByNode := builderReservationsByNode(reservations)
 
 	candidates := make([]builderCandidate, 0, len(snapshots))
 	for _, snapshot := range snapshots {
@@ -1239,40 +1260,19 @@ func builderDemandFits(available, demand builderResourceDemand) bool {
 		available.EphemeralBytes >= demand.EphemeralBytes
 }
 
-func builderAvailableResources(snapshot builderNodeSnapshot, reserved, buffer builderResourceDemand) builderResourceDemand {
+func builderAvailableResources(snapshot builderNodeSnapshot, reservations []builderReservation, buffer builderResourceDemand) builderResourceDemand {
 	// Physical safety headroom and Kubernetes admission are independent ceilings.
-	// Keep the safety buffer against measured use without deducting it a second
-	// time from capacity already held by existing Pod requests.
-	physical := builderSubtractDemand(snapshot.Allocatable, snapshot.Used, buffer)
-	schedulable := builderSubtractDemand(snapshot.Allocatable, snapshot.Requested)
-	available := builderResourceDemand{
-		CPUMilli:       minInt64(physical.CPUMilli, schedulable.CPUMilli),
-		MemoryBytes:    minInt64(physical.MemoryBytes, schedulable.MemoryBytes),
-		EphemeralBytes: minInt64(physical.EphemeralBytes, schedulable.EphemeralBytes),
-	}
-	available = builderSubtractDemand(available, reserved)
+	physicalReserve, requestReserve, filesystemReserve := snapshot.unaccountedReservations(reservations)
+	physical := builderSubtractDemand(snapshot.Allocatable, snapshot.Used, buffer, physicalReserve)
+	schedulable := builderSubtractDemand(snapshot.Allocatable, snapshot.Requested, requestReserve)
+	available := builderMinDemand(physical, schedulable)
 	if snapshot.FilesystemAvailableBytes > 0 {
-		filesystemAvailable := snapshot.FilesystemAvailableBytes - reserved.EphemeralBytes - buffer.EphemeralBytes
+		// Pod ephemeral metrics can span multiple filesystems. They cannot prove
+		// which bytes are already reflected by the filesystem headroom check.
+		filesystemAvailable := snapshot.FilesystemAvailableBytes - filesystemReserve - buffer.EphemeralBytes
 		available.EphemeralBytes = minInt64(available.EphemeralBytes, filesystemAvailable)
 	}
 	return available
-}
-
-func builderNodePodRequests(pods []builderKubePod) builderResourceDemand {
-	var total builderResourceDemand
-	for _, pod := range pods {
-		if strings.TrimSpace(pod.Spec.NodeName) == "" {
-			continue
-		}
-		if strings.EqualFold(pod.Status.Phase, "Succeeded") || strings.EqualFold(pod.Status.Phase, "Failed") {
-			continue
-		}
-		podDemand := builderPodRequestedResources(pod)
-		total.CPUMilli += podDemand.CPUMilli
-		total.MemoryBytes += podDemand.MemoryBytes
-		total.EphemeralBytes += podDemand.EphemeralBytes
-	}
-	return total
 }
 
 func builderPodRequestedResources(pod builderKubePod) builderResourceDemand {
