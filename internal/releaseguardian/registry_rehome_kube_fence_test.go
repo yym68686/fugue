@@ -22,6 +22,7 @@ import (
 	"fugue/internal/testfixture/kubeadmission"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+	admissionv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
@@ -739,23 +740,57 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 	if _, err := ObserveRegistryRehomeAdmissionPreview(ctx, admin, stale, s, recorded.Digest, raw, archive.ArchiveDigest); err == nil {
 		t.Fatal("preview accepted stale provider enrollment")
 	}
-	now := time.Now()
 	proof := productioncontrol.RegistryRehomeAdmission{ClusterID: scope.ClusterID, ResourceID: scope.ResourceID,
 		IntentDigest: claim.IntentDigest, ApprovalDigest: claim.ApprovalDigest, Fence: claim.Fence, PolicyScope: policy, ProviderWrite: write,
 		EndpointAdmission: digest([]byte("fixture endpoint")), LegacyRevocation: digest([]byte("fixture revocation")),
 		LegacyRequestDrain: digest([]byte("fixture drain")), ForwardNodePull: digest([]byte("fixture forward pull")),
-		RollbackNodePull: digest([]byte("fixture rollback pull")), RegistryRetention: digest([]byte("fixture retention")),
-		ObservedAt: now.Unix(), ExpiresAt: now.Add(time.Minute).Unix()}
-	proof.ExpiresAt = now.Add(8 * time.Second).Unix()
-	msg, err := proof.SigningInput()
-	if err != nil {
-		t.Fatal(err)
+		RollbackNodePull: digest([]byte("fixture rollback pull")), RegistryRetention: digest([]byte("fixture retention"))}
+	signProof := func(ttl time.Duration) ([]byte, string) {
+		t.Helper()
+		now := time.Now()
+		proof.ObservedAt, proof.ExpiresAt = now.Unix(), now.Add(ttl).Unix()
+		msg, err := proof.SigningInput()
+		if err != nil {
+			t.Fatal(err)
+		}
+		proof.Signature = ed25519.Sign(witness, msg)
+		wire, pin, err := productioncontrol.EncodeRegistryRehomeAdmission(proof)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return wire, pin
 	}
-	proof.Signature = ed25519.Sign(witness, msg)
-	wire, admissionDigest, err := productioncontrol.EncodeRegistryRehomeAdmission(proof)
-	if err != nil {
-		t.Fatal(err)
+	if writeWorkload {
+		bindings := admission.ValidatingAdmissionPolicyBindings()
+		binding, err := bindings.Get(ctx, gate.pairs[1].Binding.Name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		weak := binding.DeepCopy()
+		weak.Spec.ValidationActions = []admissionv1.ValidationAction{admissionv1.Audit}
+		weak, err = bindings.Update(ctx, weak, metav1.UpdateOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire, _ := signProof(time.Minute)
+		got, err := dispatch(approval.Digest, wire)
+		if err == nil || !strings.Contains(err.Error(), "does not enforce the expected policy") ||
+			got.Submitted || got.Claim != (productioncontrol.Claim{}) {
+			t.Fatalf("weakened binding did not stop dispatch before claiming: %+v %v", got, err)
+		}
+		if _, _, err := readerLedger.ReadExecution(ctx, scope, recorded.Digest); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("rejected dispatch left an execution entry: %v", err)
+		}
+		current, err := apps.Get(ctx, id.Name, metav1.GetOptions{})
+		if err != nil || recoveryRef(current) != recoveryRef(x) {
+			t.Fatalf("rejected dispatch changed the Deployment: %v", err)
+		}
+		binding.ResourceVersion = weak.ResourceVersion
+		if _, err := bindings.Update(ctx, binding, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
 	}
+	wire, admissionDigest := signProof(8 * time.Second)
 	if writeWorkload {
 		got, err := dispatch(approval.Digest, wire)
 		if err != nil || !got.Submitted || got.Claim != claim || got.Workload.UID != string(x.UID) {
