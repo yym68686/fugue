@@ -739,7 +739,7 @@ func checkRestrictedBackupMaintenanceQueue(t *testing.T, s *Store, worker *Backu
 	if _, err := readBackupMaintenanceJob(login.QueryRowContext(ctx, `SELECT fugue_backup_execution.maintenance_job_v1($1)`, queued.ID)); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unpinned connection used the queue: %v", err)
 	}
-	var claim model.StorageMaintenanceJob
+	var claim, scheduledMaintenance model.StorageMaintenanceJob
 	if err := worker.WithBackupMaintenanceQueue(ctx, func(queue BackupMaintenanceQueue) error {
 		if err := worker.WithBackupMaintenanceQueue(ctx, func(BackupMaintenanceQueue) error {
 			t.Error("second connection acquired a concurrent pass")
@@ -757,7 +757,8 @@ func checkRestrictedBackupMaintenanceQueue(t *testing.T, s *Store, worker *Backu
 		if _, err := queue.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "data-gc", Execute: true}); !errors.Is(err, ErrConflict) {
 			t.Fatalf("queue accepted scheduling workspace GC: %v", err)
 		}
-		if _, err := queue.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "retention", Execute: true}); err != nil {
+		scheduledMaintenance, err = queue.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "retention", Execute: true})
+		if err != nil {
 			return err
 		}
 		gotPreview, err := queue.PreviewBackupRetention(policy.ID)
@@ -858,8 +859,65 @@ func checkRestrictedBackupMaintenanceQueue(t *testing.T, s *Store, worker *Backu
 	if nested, ok := result.Result["nested"].(map[string]any); !ok || len(nested) != 1 || nested["empty"] != nil {
 		t.Fatalf("completion altered the result payload: %+v", result.Result)
 	}
-	if done := observeMaintenance("worker", "worker", 1); done.Running != 0 || done.Retrying != 0 {
+	done := observeMaintenance("worker", "worker", 1)
+	if done.Running != 0 || done.Retrying != 0 {
 		t.Fatalf("completed claim remained active: %+v", done)
+	}
+	if done.Handoff != nil || done.RequireHandoffPreview(*done.OwnerAt) == nil {
+		t.Fatalf("unrelated completed maintenance job passed as a handoff: %+v", done)
+	}
+	const marker = "backup-maintenance-handoff/job/v1"
+	const probe = "storage_job_123_123456789abc"
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value,updated_at) VALUES ($1,$2,$3)`, marker, queued.ID, done.OwnerAt); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := s.db.Exec(`DELETE FROM fugue_meta WHERE key=$1`, marker); err != nil {
+			t.Error(err)
+		}
+	})
+	invalid := observeMaintenance("worker", "worker", 1)
+	if invalid.Handoff == nil || invalid.Handoff.Status != "invalid" || invalid.RequireHandoffPreview(*done.OwnerAt) == nil {
+		t.Fatalf("accepted a marker pointing to unrelated work: %+v", invalid)
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM fugue_storage_maintenance_jobs WHERE id=$1`, scheduledMaintenance.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `WITH marker AS (UPDATE fugue_meta SET value=$2 WHERE key=$1 RETURNING updated_at)
+		INSERT INTO fugue_storage_maintenance_jobs(id,kind,scope_id,status,updated_at,body)
+		SELECT $2,'retention','','queued',updated_at,jsonb_build_object('id',$2,'kind','retention','execute',false,
+		  'status','queued','attempts',0,'created_at',updated_at,'updated_at',updated_at) FROM marker`, marker, probe); err != nil {
+		t.Fatal(err)
+	}
+	pending := observeMaintenance("worker", "worker", 1)
+	if pending.Handoff == nil || pending.Handoff.Status != "queued" || pending.RequireHandoffPreview(*done.OwnerAt) == nil {
+		t.Fatalf("uncompleted handoff was not distinguished: %+v", pending)
+	}
+	if err := replacement.WithBackupMaintenanceQueue(ctx, func(queue BackupMaintenanceQueue) error {
+		job, err := queue.GetStorageMaintenanceJob(probe)
+		if err != nil {
+			return err
+		}
+		lease := time.Now().Add(5 * time.Minute)
+		job.Status, job.Attempts, job.RetryAt = "running", 1, &lease
+		if err := queue.SaveStorageMaintenanceJob(job, job.UpdatedAt); err != nil {
+			return err
+		}
+		job, err = queue.GetStorageMaintenanceJob(probe)
+		if err != nil {
+			return err
+		}
+		job.Status, job.RetryAt, job.Result = "succeeded", nil, map[string]any{"preview": true, "internal": "fixture"}
+		return queue.SaveStorageMaintenanceJob(job, job.UpdatedAt)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	verified := observeMaintenance("worker", "worker", 0)
+	if err := verified.RequireHandoffPreview(*done.OwnerAt); err != nil {
+		t.Fatalf("could not verify the completed preview: %+v (%v)", verified, err)
+	}
+	if verified.RequireHandoffPreview(done.OwnerAt.Add(-time.Second)) == nil {
+		t.Fatal("accepted a preview for a different ownership transfer")
 	}
 }
 

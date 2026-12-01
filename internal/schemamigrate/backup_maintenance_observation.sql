@@ -32,7 +32,13 @@ SELECT COALESCE(owner.value,'api') AS owner, owner.updated_at AS owner_at,
              AND has_function_privilege(w.oid,to_regprocedure('fugue_backup_execution.maintenance_queue_v1()'),'EXECUTE')
              AND has_function_privilege(w.oid,to_regprocedure('fugue_backup_execution.maintenance_schedule_v1(text,text)'),'EXECUTE')
              AND has_function_privilege(w.oid,to_regprocedure('fugue_backup_execution.maintenance_save_v1(text,timestamptz,text,integer,timestamptz,text,jsonb)'),'EXECUTE')
-       ) AS worker_queue_capable
+           ) AS worker_queue_capable,
+       CASE WHEN marker.key IS NULL THEN NULL
+            WHEN preview.id IS NULL THEN jsonb_build_object('status','invalid')
+            ELSE jsonb_build_object('status',preview.status,
+                'attempts',preview.body->'attempts','updatedAt',preview.updated_at,
+                'preview',COALESCE(preview.body#>'{result,preview}'='true'::jsonb,false))
+       END AS handoff
 FROM (
     SELECT count(*) FILTER (WHERE status='queued') AS queued,
            count(*) FILTER (WHERE status='running') AS running,
@@ -42,7 +48,15 @@ FROM (
       AND status IN ('queued','running','retrying')
 ) queue
 LEFT JOIN public.fugue_meta owner ON owner.key='backup-maintenance-writer/v1'
-LEFT JOIN public.fugue_meta executor ON executor.key='backup-execution/owner/v1';
+LEFT JOIN public.fugue_meta executor ON executor.key='backup-execution/owner/v1'
+LEFT JOIN public.fugue_meta marker ON marker.key='backup-maintenance-handoff/job/v1'
+LEFT JOIN public.fugue_storage_maintenance_jobs preview ON preview.id=marker.value
+    AND owner.value='worker' AND executor.value='worker' AND marker.updated_at=owner.updated_at
+    AND preview.kind='retention' AND preview.scope_id='' AND preview.updated_at>=owner.updated_at
+    AND preview.body->>'id'=preview.id AND preview.body->>'kind'=preview.kind AND preview.body->>'status'=preview.status
+    AND preview.body->'execute'='false'::jsonb AND jsonb_typeof(preview.body->'attempts')='number'
+    AND CASE WHEN jsonb_typeof(preview.body->'created_at')='string'
+             THEN (preview.body->>'created_at')::timestamptz=owner.updated_at ELSE false END;
 
 REVOKE ALL ON fugue_backup_execution.maintenance_observation_v1 FROM PUBLIC;
 COMMIT;

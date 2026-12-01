@@ -1174,9 +1174,13 @@ private database profile after installing
 schema administrator and granting the observer SELECT on
 `fugue_backup_execution.maintenance_observation_v1`. The report contains
 the maintenance and execution owners, backup-only queued, running and retrying
-counts, and a check for the Worker's core queue grants. An idle snapshot does
-not prove that a frozen writer has drained. Pair it with the maintenance
-transfer's provider fence, revocation and verified serving Worker.
+counts, and a check for the Worker's core queue grants. The handoff field
+reports only the status, attempt count, timestamp and read-only result of the
+retention preview tied to the ownership change. Install the updated view to use
+`observe-backup-maintenance CONFIG TRANSFERRED_AT`. With the independently
+observed transfer timestamp it requires a completed read-only preview for that
+epoch and current Worker grants. Pair the observation with the maintenance
+transfer's provider fence, revocation, drainage and verified serving Worker.
 
 ## Single-Deployment release draft
 
