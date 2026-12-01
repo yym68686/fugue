@@ -38,12 +38,15 @@ func main() {
 }
 
 func run(args []string, out io.Writer) error {
-	if len(args) != 2 || !slices.Contains([]string{"scan", "check", "check-source-ci", "check-retired-source"}, args[0]) {
-		return errors.New("usage: fugue-control-migration <scan|check|check-source-ci|check-retired-source> REPOSITORY")
+	if len(args) != 2 || !slices.Contains([]string{"scan", "check", "check-source-ci", "check-retired-source", "verify-native-source"}, args[0]) {
+		return errors.New("usage: fugue-control-migration <scan|check|check-source-ci|check-retired-source|verify-native-source> REPOSITORY")
 	}
 	root, err := filepath.Abs(args[1])
 	if err != nil {
 		return err
+	}
+	if args[0] == "verify-native-source" {
+		return verifyNativeSource(root, out)
 	}
 	cmd := exec.Command("git", "-C", root, "ls-files", "--full-name", "-z", "--",
 		".github/workflows", ".github/actions", "scripts", "deploy/environments/production", "deploy/releases")

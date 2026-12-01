@@ -4,6 +4,19 @@ This is an implementation boundary, not proof of a production cutover. The
 legacy workflow and runtime are still needed for resources that have not passed
 the independent cutover checks.
 
+## Source validation without the retired tree
+
+The hosted candidate checks run
+`go run -mod=readonly ./cmd/fugue-control-migration verify-native-source .`
+against an isolated copy of the Git index. That copy contains neither Git
+metadata nor the legacy workflows, local actions, production declarations,
+release lanes or scripts selected for deletion. Source-only scripts on the
+retirement allowlist remain. This checks OpenAPI generation and the native
+API, Guardian, journal, bootstrap, and release executor tests without
+letting a passing result depend on a legacy file. Stage intended local
+changes before running this check. It does not replace the full transition
+suite, the physical source-removal check or production disconnect evidence.
+
 ## External capacity recovery schedule
 
 The independent observer uses the existing signed-pair claim and report API.

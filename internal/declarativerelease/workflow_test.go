@@ -1322,7 +1322,7 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 			[]string{"name", "run"}, []string{"bash deploy/helm/fugue-release-origin/smoke-test.sh"}},
 		{"source-ci-boundary", []string{"actions/checkout", "actions/setup-go", ""},
 			[]string{"run"}, []string{"go test -mod=readonly ./cmd/fugue-control-migration", "go run -mod=readonly ./cmd/fugue-control-migration check-source-ci .",
-				"^TestNativeControlCandidateWorkflowHasNoProductionAuthority$"}},
+				"^TestNativeControlCandidateWorkflowHasNoProductionAuthority$", "go run -mod=readonly ./cmd/fugue-control-migration verify-native-source ."}},
 	} {
 		job := yamlMappingValue(t, jobs, fixture.job)
 		jobKeys := []string{"runs-on", "steps", "timeout-minutes"}

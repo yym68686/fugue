@@ -28,7 +28,7 @@ permissions:
 jobs:
   source-ci-boundary:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -40,6 +40,7 @@ jobs:
           go test -mod=readonly ./cmd/fugue-control-migration
           go run -mod=readonly ./cmd/fugue-control-migration check-source-ci .
           go test -mod=readonly -count=1 -run '^TestNativeControlCandidateWorkflowHasNoProductionAuthority$' ./internal/declarativerelease
+          go run -mod=readonly ./cmd/fugue-control-migration verify-native-source .
   release-origin-test:
     runs-on: ubuntu-latest
     timeout-minutes: 10

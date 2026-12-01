@@ -10,7 +10,19 @@ import node_resource_policy as policy
 
 class ResourcePolicyTests(unittest.TestCase):
     def setUp(self):
-        self.intent = json.loads(Path("../../deploy/environments/production/node-resource-policy/policy.json").read_text())
+        self.intent = {
+            "schema": "fugue.node-resource-policy/v1",
+            "enabled": True,
+            "min_instances": 512,
+            "max_instances": 8192,
+            "instances_per_container": 5,
+            "base_instances": 192,
+            "headroom_percent": 100,
+            "min_watches": 262144,
+            "max_watches": 2097152,
+            "watches_per_container": 4096,
+            "warning_percent": 75,
+        }
         self.current = {"max_user_instances": 128, "max_user_watches": 8192}
         self.facts = {"by_uid_upper_bounds": {"0": {"instances_upper_bound": 132, "watches_upper_bound": 3000}}, "unreadable": 0}
 
@@ -18,7 +30,10 @@ class ResourcePolicyTests(unittest.TestCase):
         low, unmet = policy.planned_limits(self.intent, 100, self.facts, self.current)
         high, _ = policy.planned_limits(self.intent, 200, self.facts, self.current)
         self.assertGreater(high["max_user_instances"], low["max_user_instances"])
-        self.assertGreaterEqual(low["max_user_instances"], (256 + 4 * 100) * 2)
+        self.assertGreaterEqual(
+            low["max_user_instances"],
+            (self.intent["base_instances"] + self.intent["instances_per_container"] * 100) * 2,
+        )
         self.assertFalse(unmet)
         limits, unmet = policy.planned_limits(self.intent, 100000, self.facts, self.current)
         self.assertEqual(limits["max_user_instances"], self.intent["max_instances"])
