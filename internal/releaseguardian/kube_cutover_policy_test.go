@@ -205,7 +205,7 @@ func TestDeploymentCutoverAdmissionAtProvider(t *testing.T) {
 	config.Phase = KubeCutoverNative
 	write := workload.DeepCopy()
 	write.Spec.Template.Spec.Containers[0].Image = "fixture.invalid/demo:native"
-	canary := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: canaryName(config.Key)}}
+	canary := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: CanaryResultObjectName(config.Key)}}
 	waitForCutover(t, ctx, admin, config, func(ctx context.Context) (bool, error) {
 		_, depErr := guardian.AppsV1().Deployments(config.Namespace).Update(ctx, write.DeepCopy(), dryWrite)
 		_, leaseErr := guardian.CoordinationV1().Leases(config.Namespace).Create(ctx, freshLease.DeepCopy(), dryCreate)

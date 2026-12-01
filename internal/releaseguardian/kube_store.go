@@ -928,7 +928,7 @@ func (store *KubeStore) dependencyHealth(ctx context.Context, target TargetConfi
 }
 
 func (store *KubeStore) routeHealth(ctx context.Context, target TargetConfig, recordDigest string, now time.Time) LayerHealth {
-	value, err := store.client.CoreV1().ConfigMaps(target.Namespace).Get(ctx, canaryName(target.Key), metav1.GetOptions{})
+	value, err := store.client.CoreV1().ConfigMaps(target.Namespace).Get(ctx, CanaryResultObjectName(target.Key), metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return LayerHealth{State: HealthUnknown, Reason: "independent canary result is absent", ObservedAt: now.Format(time.RFC3339Nano)}
 	}
@@ -980,7 +980,7 @@ func (store *KubeStore) PutCanaryResult(ctx context.Context, result CanaryResult
 		return err
 	}
 	configMaps := store.client.CoreV1().ConfigMaps(target.Namespace)
-	desired := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: canaryName(result.Key()), Namespace: target.Namespace, Labels: guardianLabels(result.Key())}, Data: map[string]string{"result.json": string(raw)}}
+	desired := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: CanaryResultObjectName(result.Key()), Namespace: target.Namespace, Labels: guardianLabels(result.Key())}, Data: map[string]string{"result.json": string(raw)}}
 	current, err := configMaps.Get(ctx, desired.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		_, err = configMaps.Create(ctx, desired, metav1.CreateOptions{})
@@ -1008,8 +1008,16 @@ func NewCanaryResult(record ReleaseRecord, state HealthState, evidenceDigest str
 	return result, nil
 }
 
-func statusName(key Key) string  { return objectName("fugue-release-status", key) }
-func canaryName(key Key) string  { return objectName("fugue-canary-result", key) }
+func statusName(key Key) string { return objectName("fugue-release-status", key) }
+
+// CanaryResultObjectPrefix identifies mutable release route observations.
+const CanaryResultObjectPrefix = "fugue-canary-result"
+
+// CanaryResultObjectName returns the mutable route canary for one release key.
+func CanaryResultObjectName(key Key) string {
+	return objectName(CanaryResultObjectPrefix, key)
+}
+
 func desiredName(key Key) string { return objectName("fugue-desired-release", key) }
 
 func releaseRecordName(key Key, recordDigest string) string {

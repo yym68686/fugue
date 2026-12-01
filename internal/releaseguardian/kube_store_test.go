@@ -112,7 +112,7 @@ func TestCanaryResultIsImmutableRecordBoundAndFresh(t *testing.T) {
 func TestObjectNamesRemainComponentAndGroupScoped(t *testing.T) {
 	de := Key{Component: "edge-control", Group: "edge-pool-a"}
 	us := Key{Component: "edge-control", Group: "edge-pool-b"}
-	if statusName(de) == statusName(us) || canaryName(de) == canaryName(us) {
+	if statusName(de) == statusName(us) || CanaryResultObjectName(de) == CanaryResultObjectName(us) {
 		t.Fatal("group-scoped objects collided")
 	}
 }

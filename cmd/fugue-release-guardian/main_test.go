@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/tools/cache"
 )
 
 func TestDedicatedNativeGuardianDeclinesLegacyAuthorityRuntime(t *testing.T) {
@@ -125,6 +127,36 @@ func TestHistoricalArtifactEventsDoNotRequeueRuntimeReconciliation(t *testing.T)
 		if got := isHistoricalArtifactEvent(object); got != fixture.want {
 			t.Fatalf("name=%s manager=%s got=%t want=%t", fixture.name, fixture.manager, got, fixture.want)
 		}
+	}
+}
+
+func TestRouteCanaryEventsOnlyRequeueTheirReleaseKey(t *testing.T) {
+	api := releaseguardian.Key{Component: "api", Group: "global"}
+	edge := releaseguardian.Key{Component: "edge-control", Group: "edge-pool-a"}
+	keys := []releaseguardian.Key{api, edge}
+	configMap := func(name string) *corev1.ConfigMap {
+		return &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: name}}
+	}
+	canary := configMap(releaseguardian.CanaryResultObjectName(edge))
+	for _, fixture := range []struct {
+		name      string
+		value     any
+		want      []releaseguardian.Key
+		authority bool
+	}{
+		{name: "route observation", value: canary, want: []releaseguardian.Key{edge}},
+		{name: "deleted route observation", value: cache.DeletedFinalStateUnknown{Obj: canary}, want: []releaseguardian.Key{edge}},
+		{name: "unenrolled route observation", value: configMap("fugue-canary-result-edge-control-other")},
+		{name: "status feedback", value: configMap("fugue-release-status-api-global")},
+		{name: "candidate authority update", value: configMap("fugue-candidate-canary-edge-pool-a"), want: keys, authority: true},
+		{name: "desired release update", value: configMap("fugue-desired-release-api-global"), want: keys, authority: true},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			targets, authority := eventTargets(keys, fixture.value)
+			if !slices.Equal(targets, fixture.want) || authority != fixture.authority {
+				t.Fatalf("targets=%v authority=%t, want %v and %t", targets, authority, fixture.want, fixture.authority)
+			}
+		})
 	}
 }
 

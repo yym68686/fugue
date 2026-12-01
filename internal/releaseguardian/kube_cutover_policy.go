@@ -89,7 +89,7 @@ func deploymentCutoverPolicies(config KubeDeploymentCutover, rehome *registryReh
 	execution := nameMatches("^" + regexp.QuoteMeta(objectName("fugue-guardian-execution", config.Key)) + "-[1-9][0-9]{0,18}$")
 	monitorRecord := nameMatches("^" + regexp.QuoteMeta("fugue-release-record-"+config.MonitorComponent) + "-[0-9a-f]{16}$")
 	pointer, monitor := nameIs(desiredName(config.Key)), nameIs("fugue-release-monitor-"+config.MonitorComponent)
-	status, canary := nameIs(statusName(config.Key)), nameIs(canaryName(config.Key))
+	status, canary := nameIs(statusName(config.Key)), nameIs(CanaryResultObjectName(config.Key))
 	mapTarget := joinCEL(" || ", record, execution, monitorRecord, pointer, monitor, status, canary)
 	workloadTarget := nameIs(config.Deployment)
 	leaseTarget := nameIs(config.ComponentLease)

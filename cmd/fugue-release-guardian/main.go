@@ -20,6 +20,7 @@ import (
 
 	"fugue/internal/declarativerelease"
 	"fugue/internal/releaseguardian"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
@@ -226,10 +227,11 @@ func runGuardian(ctx context.Context, kubeConfig *rest.Config, client kubernetes
 		}
 	}
 	factory := informers.NewSharedInformerFactoryWithOptions(client, 0, informers.WithNamespace(namespace))
+	keys := store.Keys()
 	handler := cache.ResourceEventHandlerFuncs{
-		AddFunc:    func(value any) { enqueueEvent(controller, authority, store.Keys(), value) },
-		UpdateFunc: func(_, value any) { enqueueEvent(controller, authority, store.Keys(), value) },
-		DeleteFunc: func(value any) { enqueueEvent(controller, authority, store.Keys(), value) },
+		AddFunc:    func(value any) { enqueueEvent(controller, authority, keys, value) },
+		UpdateFunc: func(_, value any) { enqueueEvent(controller, authority, keys, value) },
+		DeleteFunc: func(value any) { enqueueEvent(controller, authority, keys, value) },
 	}
 	informersToWatch := []cache.SharedIndexInformer{
 		factory.Core().V1().ConfigMaps().Informer(),
@@ -256,7 +258,7 @@ func runGuardian(ctx context.Context, kubeConfig *rest.Config, client kubernetes
 	}) {
 		return errors.New("release Guardian informer cache did not synchronize")
 	}
-	for _, key := range store.Keys() {
+	for _, key := range keys {
 		if err := controller.Enqueue(key); err != nil {
 			return err
 		}
@@ -264,8 +266,8 @@ func runGuardian(ctx context.Context, kubeConfig *rest.Config, client kubernetes
 	if prune != nil {
 		go prune()
 	}
-	go enqueueFreshness(ctx, controller, store.Keys(), 20*time.Second)
-	return controller.Run(ctx, len(store.Keys()))
+	go enqueueFreshness(ctx, controller, keys, 20*time.Second)
+	return controller.Run(ctx, len(keys))
 }
 
 func nativeGuardianConfigured(mode releaseguardian.Mode, targets int) (bool, error) {
@@ -422,15 +424,36 @@ func runArtifactPruner(ctx context.Context, pruner *releaseguardian.ArtifactPrun
 }
 
 func enqueueEvent(controller *releaseguardian.Controller, authority *authorityRuntime, keys []releaseguardian.Key, value any) {
-	if metadata, ok := value.(metav1.Object); ok {
-		if strings.HasPrefix(metadata.GetName(), "fugue-release-status-") || isHistoricalArtifactEvent(metadata) {
-			return
-		}
-	}
-	for _, key := range keys {
+	targets, reconcileAuthority := eventTargets(keys, value)
+	for _, key := range targets {
 		_ = controller.Enqueue(key)
 	}
-	authority.EnqueueAll()
+	if reconcileAuthority {
+		authority.EnqueueAll()
+	}
+}
+
+func eventTargets(keys []releaseguardian.Key, value any) ([]releaseguardian.Key, bool) {
+	if deleted, ok := value.(cache.DeletedFinalStateUnknown); ok {
+		value = deleted.Obj
+	}
+	if metadata, ok := value.(metav1.Object); ok {
+		if strings.HasPrefix(metadata.GetName(), "fugue-release-status-") || isHistoricalArtifactEvent(metadata) {
+			return nil, false
+		}
+	}
+	if configMap, ok := value.(*corev1.ConfigMap); ok && strings.HasPrefix(configMap.Name, releaseguardian.CanaryResultObjectPrefix+"-") {
+		// Only the owning release reads this result. Front and Worker
+		// authority watches use separate CandidateCanaryResult objects.
+		var targets []releaseguardian.Key
+		for _, key := range keys {
+			if configMap.Name == releaseguardian.CanaryResultObjectName(key) {
+				targets = append(targets, key)
+			}
+		}
+		return targets, false
+	}
+	return keys, true
 }
 
 func isHistoricalArtifactEvent(metadata metav1.Object) bool {

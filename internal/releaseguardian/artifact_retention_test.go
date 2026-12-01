@@ -350,7 +350,7 @@ func TestArtifactPrunerAllowsHealthRefreshButFencesReferenceChanges(t *testing.T
 				t.Fatal(err)
 			}
 			raw, _ := declarativerelease.CanonicalJSON(canary)
-			canaryObject := retentionConfigMap(canaryName(key), now, guardianLabels(key), nil, map[string]string{"result.json": string(raw)}, false)
+			canaryObject := retentionConfigMap(CanaryResultObjectName(key), now, guardianLabels(key), nil, map[string]string{"result.json": string(raw)}, false)
 			objects = append(objects, canaryObject)
 			data, monitor, _, _ := guardianStableFixture(t, key, now)
 			monitorName := monitorRecordNameFromDigest(key.Component, monitor.RecordDigest)
