@@ -561,6 +561,18 @@ samples still timed out. On one such sample the affected tests completed,
 and the selected build timed out after waiting for the full affected suite.
 Both experiments used the 4-CPU Linux amd64 runner with Go parallelism 4.
 
+The [API assembly replay](https://github.com/yym68686/fugue/actions/runs/46687050066)
+and [Store runtime repair replay](https://github.com/yym68686/fugue/actions/runs/46687038852)
+at `94fcf3df0` used the same runner profile. Each ran 20 paired incremental
+edits, agreed across the native and both artifact profiles, omitted no
+legacy suites, and passed the uncached oracle across 225 packages. The API
+candidate passed every sample at P95 38.886s, versus legacy P95 40.811s.
+The Store candidate reached the command deadline in 19 samples, giving a
+truncated P95 of 55.066s. The primary Store test batch passed in all samples
+and took 47–51s. All failed samples ran out of time in the selected build
+after that batch. Legacy passed every Store sample at P95 28.502s. The
+production priority and API prewarm remain in use.
+
 ## Production isolation decision
 
 The read-only Observation Worker recovery witness accepts `convergenceFrom`
@@ -635,6 +647,12 @@ transaction before and 34.1 ms after. This excludes aggregation and percentile
 queries and rolls back each iteration. The convergence threshold did not
 change; start a new 24-hour window on the exact deployed revision before
 counting convergence.
+
+The [first segment for revision `005ca649e`](https://github.com/yym68686/fugue/actions/runs/46695741252)
+verified 721 consecutive one-minute samples for each of the eight signals
+from 04:45 through 16:45 UTC on December 1, 2026. The exact Worker Pod and its
+last-known-good rollback `6a3f54517` matched. The second segment ends at
+04:45 UTC on December 2, 2026.
 
 The [backup inventory Worker rollout](https://github.com/yym68686/fugue/actions/runs/46492005339)
 updated the Worker from `d3db31653` to `a643d84e9`. Both API Pods stayed on
