@@ -16,6 +16,7 @@ import (
 	"fugue/internal/operationcancel"
 	"fugue/internal/pgimage"
 	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/store/internal/billingpausepg"
 	"fugue/internal/store/internal/machines"
 )
 
@@ -3728,14 +3729,14 @@ WHERE app_id = $1
 		return model.Operation{}, operationCreateOutcome{}, err
 	}
 	if operationWouldRunApp(app, op) || op.Type == model.OperationTypeAppCPUResize || op.Type == model.OperationTypeAppMemoryResize {
-		if held, err := billingWorkloadHeld(ctx, tx, app.TenantID, app.ID); err != nil {
+		if held, err := billingpausepg.Held(ctx, tx, app.TenantID, app.ID); err != nil {
 			return model.Operation{}, operationCreateOutcome{}, err
 		} else if held {
 			return model.Operation{}, operationCreateOutcome{}, ErrBillingWorkloadPaused
 		}
 	}
 	if op.ServiceID != "" && op.Type != model.OperationTypeDatabaseSuspend {
-		if held, err := billingWorkloadHeld(ctx, tx, app.TenantID, op.ServiceID); err != nil {
+		if held, err := billingpausepg.Held(ctx, tx, app.TenantID, op.ServiceID); err != nil {
 			return model.Operation{}, operationCreateOutcome{}, err
 		} else if held {
 			return model.Operation{}, operationCreateOutcome{}, ErrBillingWorkloadPaused

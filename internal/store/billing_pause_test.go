@@ -36,10 +36,7 @@ func TestBillingPauseTargetsUseBalanceAndPaidPlacement(t *testing.T) {
 }
 
 func TestBillingPausePostgresManualResume(t *testing.T) {
-	s := billingBatchPGStore(t)
-	if err := s.BootstrapSchema(); err != nil {
-		t.Fatal(err)
-	}
+	s := newStoreTestDatabase(t, "")
 	ctx := context.Background()
 	tenant := billingBatchPGTenant(t, s)
 	project, err := s.CreateProject(tenant.ID, "billing", "")
@@ -79,9 +76,36 @@ func TestBillingPausePostgresManualResume(t *testing.T) {
 	if ok, err := s.BeginBillingPause(ctx, target, nil); err != nil || ok {
 		t.Fatalf("duplicate pause: %v %v", ok, err)
 	}
+	active, err := s.BillingPauseTargets(ctx)
+	if err != nil || len(active) != 1 || active[0].ID != app.ID || active[0].ProjectID != project.ID {
+		t.Fatalf("controller reconciliation targets: %+v %v", active, err)
+	}
+	pausing, err := s.BillingWorkloadPauses(ctx, tenant.ID, project.ID, app.ID)
+	if err != nil || len(pausing) != 1 || pausing[0].Phase != model.BillingWorkloadPausing {
+		t.Fatalf("unverified pause should be visible as pausing: %+v %v", pausing, err)
+	}
+	if unrelated, err := s.BillingWorkloadPauses(ctx, tenant.ID, "another-project", app.ID); err != nil || len(unrelated) != 0 {
+		t.Fatalf("pause escaped its project: %+v %v", unrelated, err)
+	}
+	if held, err := s.BillingWorkloadHeld(ctx, tenant.ID, app.ID); err != nil || !held {
+		t.Fatalf("active episode not reported held: %v %v", held, err)
+	}
+	if held, err := s.BillingWorkloadHeld(ctx, "another-tenant", app.ID); err != nil || held {
+		t.Fatalf("hold escaped its tenant: %v %v", held, err)
+	}
 	actor := model.Principal{TenantID: tenant.ID, Scopes: map[string]struct{}{"app.scale": {}}}
 	if err := s.ResumeBillingWorkload(ctx, tenant.ID, app.ID, actor); !errors.Is(err, ErrConflict) {
 		t.Fatalf("unverified shutdown allowed: %v", err)
+	}
+	observationErr := errors.New("runtime observation lost")
+	if ok, err := s.RunBillingPause(ctx, tenant.ID, app.ID, func(ev *BillingPauseEvidence) (bool, error) {
+		ev.Nodes = []string{"unverified-node"}
+		return true, observationErr
+	}); !ok || !errors.Is(err, observationErr) {
+		t.Fatalf("failed observation result: %v %v", ok, err)
+	}
+	if err := s.ResumeBillingWorkload(ctx, tenant.ID, app.ID, actor); !errors.Is(err, ErrConflict) {
+		t.Fatalf("failed observation recorded shutdown: %v", err)
 	}
 	if ok, err := s.RunBillingPause(ctx, tenant.ID, app.ID, func(ev *BillingPauseEvidence) (bool, error) {
 		if len(ev.Nodes) != 1 || ev.Nodes[0] != "node" {
@@ -107,6 +131,15 @@ func TestBillingPausePostgresManualResume(t *testing.T) {
 	}
 	if err := s.ResumeBillingWorkload(ctx, tenant.ID, app.ID, actor); err != nil {
 		t.Fatal(err)
+	}
+	if held, err := s.BillingWorkloadHeld(ctx, tenant.ID, app.ID); err != nil || held {
+		t.Fatalf("resumed episode still reported held: %v %v", held, err)
+	}
+	if ok, err := s.RunBillingPause(ctx, tenant.ID, app.ID, func(*BillingPauseEvidence) (bool, error) {
+		t.Fatal("resume must fence out obsolete reconciliation")
+		return false, nil
+	}); err != nil || ok {
+		t.Fatalf("reconcile after resume: %v %v", ok, err)
 	}
 	if ok, err := s.BeginBillingPause(ctx, target, nil); err != nil || ok {
 		t.Fatalf("stale preview paused a funded app: %v %v", ok, err)

@@ -13,37 +13,6 @@ import (
 	"fugue/internal/store"
 )
 
-func TestBillingPauseSettlementEnrollment(t *testing.T) {
-	targets := []store.BillingPauseTarget{
-		{TenantID: "canary"},
-		{TenantID: "canary"},
-		{TenantID: "future-tenant"},
-		{TenantID: "already-held"},
-	}
-	for i, id := range []string{"app-1", "app-2", "app-3", "app-4"} {
-		targets[i].ID = id
-	}
-	existing := map[string]bool{"app-4": true}
-	for _, tc := range []struct {
-		name       string
-		configured []string
-		want       []string
-	}{
-		{name: "preview"},
-		{name: "only canary", configured: []string{" canary ", ""}, want: []string{"canary"}},
-		{name: "global", configured: []string{"*"}, want: []string{"canary", "future-tenant"}},
-		{name: "mixed list does not widen scope", configured: []string{"canary", "*"}, want: []string{"canary"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			all, selected := billingPauseTenantPolicy(tc.configured)
-			got := billingPauseSettlementTenants(targets, existing, all, selected)
-			if !slices.Equal(got, tc.want) {
-				t.Fatalf("settles %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
-
 func TestBillingPauseDoesNotConfuseTerminatingWithStopped(t *testing.T) {
 	var pods []kubePod
 	if err := json.Unmarshal([]byte(`[
@@ -54,7 +23,7 @@ func TestBillingPauseDoesNotConfuseTerminatingWithStopped(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := observeBillingPausePods(pods)
-	if !got.running || got.ready || !reflect.DeepEqual(got.nodes, []string{"node-a", "node-b"}) {
+	if !got.Running || got.Ready || !reflect.DeepEqual(got.Nodes, []string{"node-a", "node-b"}) {
 		t.Fatalf("bad stop evidence: %+v", got)
 	}
 }
@@ -84,7 +53,7 @@ func TestBillingPauseObservesCNPGInstancesWithoutFugueLabels(t *testing.T) {
 	defer fake.Close()
 	client := &kubeClient{baseURL: fake.URL, client: fake.Client()}
 	got, err := observeBillingPausePostgres(context.Background(), client, "ns", target)
-	if err != nil || !got.running || !got.ready || got.ambiguous || !slices.Equal(got.nodes, []string{"node"}) {
+	if err != nil || !got.Running || !got.Ready || got.Ambiguous || !slices.Equal(got.Nodes, []string{"node"}) {
 		t.Fatalf("expected ready CNPG workload with stop evidence, got %+v, %v", got, err)
 	}
 }
