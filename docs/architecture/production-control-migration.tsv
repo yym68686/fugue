@@ -289,6 +289,7 @@ release-lane	tls-issuer	migrate	Guardian-owned issuer release with a separate da
 
 script	scripts/apply_app_mail_reconcile_handoff.py	migrate	move the scheduler ownership transfer and verified rollback into Fugue
 script	scripts/apply_backup_execution_handoff.py	migrate	Fugue-owned backup execution lease transfer, in-flight drain and rollback verification
+script	scripts/apply_backup_maintenance_handoff.py	migrate	move the fenced backup maintenance queue transfer and durable preview result into the Fugue journal
 script	scripts/apply_hosted_dns_writer_handoff.py	migrate	port writer fencing, idempotency and rollback into Guardian
 script	scripts/apply_observation_sample_retention_handoff.py	migrate	port retention transition and rollback into Guardian
 script	scripts/apply_observation_writer_handoff.py	migrate	port writer fencing, idempotency and rollback into Guardian
@@ -570,6 +571,7 @@ workflow-job	.github/workflows/ci.yml#audit	migrate	unprivileged source checks o
 workflow-job	.github/workflows/ci.yml#automatic_node_participation	migrate	native node participation
 workflow-job	.github/workflows/ci.yml#backup_execution_writer_handoff	migrate	Guardian-owned backup execution transition with durable lease and in-flight drain evidence
 workflow-job	.github/workflows/ci.yml#backup_inventory_writer_handoff	migrate	Guardian-owned backup inventory transition after provider revocation and drainage
+workflow-job	.github/workflows/ci.yml#backup_maintenance_writer_handoff	migrate	Fugue-owned backup maintenance transfer after exact worker and rollback checks, provider fencing and drainage
 workflow-job	.github/workflows/ci.yml#cell_inventory_enrollment	migrate	native platform policy and reconciliation
 workflow-job	.github/workflows/ci.yml#cell_inventory_plan	retire	remove Git-diff trigger after porting validation
 workflow-job	.github/workflows/ci.yml#cell_member_enrollment	migrate	native platform policy and reconciliation
