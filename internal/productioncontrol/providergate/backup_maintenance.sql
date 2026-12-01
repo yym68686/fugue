@@ -142,3 +142,34 @@ BEGIN
 END
 $body$;
 REVOKE ALL ON FUNCTION fugue_backup_execution.freeze_maintenance_handoff_v1(text,text,name,text,timestamptz,text) FROM PUBLIC;
+
+CREATE OR REPLACE VIEW fugue_backup_execution.maintenance_freeze_observation_v1
+WITH (security_barrier=true) AS
+SELECT f.cluster_id, f.system_id, f.database_name, f.queue_owner, f.owner_at,
+       f.shadow_digest, f.frozen_at, statement_timestamp() AS observed_at
+FROM fugue_backup_execution.native_maintenance_freeze_v1 f
+WHERE f.queue_owner=COALESCE((SELECT value FROM public.fugue_meta WHERE key='backup-maintenance-writer/v1'),'api')
+  AND (SELECT value FROM public.fugue_meta WHERE key='backup-execution/owner/v1')='worker'
+  AND COALESCE((SELECT value FROM public.fugue_meta WHERE key='storage-maintenance-writer/v1'),'api')='api'
+  AND f.owner_at IS NOT DISTINCT FROM
+      (SELECT updated_at FROM public.fugue_meta WHERE key='backup-maintenance-writer/v1')
+  AND NOT EXISTS (
+    SELECT FROM (VALUES
+      ('public.fugue_meta'::regclass,
+       'native_maintenance_handoff_rows',
+       'fugue_backup_execution.guard_maintenance_handoff_v1()'::regprocedure, 31),
+      ('public.fugue_meta'::regclass,
+       'native_maintenance_handoff_truncate',
+       'fugue_backup_execution.guard_maintenance_handoff_v1()'::regprocedure, 34),
+      ('fugue_backup_execution.native_maintenance_freeze_v1'::regclass,
+       'native_maintenance_freeze_append_only',
+       'fugue_backup_execution.reject_maintenance_freeze_rewrite_v1()'::regprocedure, 58)
+    ) expected(relation, trigger_name, handler, event_mask)
+    WHERE NOT EXISTS (
+      SELECT FROM pg_catalog.pg_trigger t
+      WHERE t.tgrelid=expected.relation AND t.tgname=expected.trigger_name
+        AND t.tgfoid=expected.handler AND t.tgtype=expected.event_mask AND t.tgenabled='A'
+        AND t.tgqual IS NULL AND t.tgattr=''::int2vector
+    )
+  );
+REVOKE ALL ON fugue_backup_execution.maintenance_freeze_observation_v1 FROM PUBLIC;

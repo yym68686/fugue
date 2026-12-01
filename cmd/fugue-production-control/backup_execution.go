@@ -90,6 +90,19 @@ func observeBackupMaintenance(ctx context.Context, args []string, out io.Writer)
 	return json.NewEncoder(out).Encode(report)
 }
 
+func observeBackupMaintenanceFreeze(ctx context.Context, profile, cluster, shadow string, out io.Writer) error {
+	provider, db, err := openBackupExecutionObserver(profile)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	report, err := provider.ObserveMaintenanceFreeze(ctx, db, cluster, shadow)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(out).Encode(report)
+}
+
 func observeBackupWorkerContinuity(ctx context.Context, args []string, out io.Writer, compare bool) error {
 	var enrollment struct {
 		Kubernetes productioncontrol.ParticipationKubernetesBinding `json:"kubernetes"`

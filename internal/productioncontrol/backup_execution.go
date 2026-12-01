@@ -72,13 +72,14 @@ SELECT NOT pg_catalog.pg_is_in_recovery()
         AND (c.relname IN ('fugue_meta','fugue_storage_maintenance_jobs') OR pg_catalog.starts_with(c.relname,'fugue_backup_'))))
       AND (c.relowner=r.oid OR pg_catalog.has_any_column_privilege(r.oid,c.oid,'INSERT,UPDATE,REFERENCES')
         OR pg_catalog.has_table_privilege(r.oid,c.oid,'DELETE,TRUNCATE,TRIGGER')
-        OR ((c.relname NOT IN ('worker_observation_v1','maintenance_observation_v1')
+        OR ((c.relname NOT IN ('worker_observation_v1','maintenance_observation_v1','maintenance_freeze_observation_v1')
              OR n.nspname <> 'fugue_backup_execution')
           AND pg_catalog.has_any_column_privilege(r.oid,c.oid,'SELECT')))
   )
   AND NOT EXISTS (
     SELECT FROM pg_catalog.pg_class v JOIN pg_catalog.pg_namespace n ON n.oid=v.relnamespace
-    WHERE v.oid=pg_catalog.to_regclass('fugue_backup_execution.maintenance_observation_v1')
+    WHERE v.oid IN (pg_catalog.to_regclass('fugue_backup_execution.maintenance_observation_v1'),
+                   pg_catalog.to_regclass('fugue_backup_execution.maintenance_freeze_observation_v1'))
       AND (v.relkind<>'v' OR v.relowner<>n.nspowner
         OR NOT coalesce(v.reloptions @> ARRAY['security_barrier=true'],false)
         OR coalesce(v.reloptions @> ARRAY['security_invoker=true'],false))

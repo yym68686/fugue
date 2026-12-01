@@ -1189,7 +1189,12 @@ primary identity and current queue ownership epoch under the legacy ownership
 locks. When a legacy handoff already moved the queue to the Worker, a new freeze
 requires that epoch's completed, read-only retention preview. The freeze keeps
 the verified owner processing its queue and rejects legacy ownership and
-handoff marker writes. The production handoff also requires
+handoff marker writes. Give the independent backup observer SELECT only on
+`fugue_backup_execution.maintenance_freeze_observation_v1` for this fence;
+`fugue-production-control observe-backup-maintenance-freeze CONFIG CLUSTER SHADOW_DIGEST`
+verifies the pinned primary, reviewed shadow, unchanged ownership epoch and
+enabled provider triggers without reading the raw checkpoint or queue payloads.
+The production handoff also requires
 provider credential revocation, request drainage and an independently approved
 journal dispatch. The freeze provides none of those approvals.
 

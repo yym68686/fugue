@@ -32,6 +32,49 @@ type BackupMaintenanceHandoffObservation struct {
 	Preview   bool       `json:"preview"`
 }
 
+type BackupMaintenanceFreezeObservation struct {
+	Provider     BackupExecutionObserver `json:"provider"`
+	Resource     string                  `json:"resource"`
+	ClusterID    string                  `json:"clusterId"`
+	Owner        string                  `json:"owner"`
+	OwnerAt      *time.Time              `json:"ownerAt,omitempty"`
+	ShadowDigest string                  `json:"shadowDigest"`
+	FrozenAt     time.Time               `json:"frozenAt"`
+	ObservedAt   time.Time               `json:"observedAt"`
+}
+
+// ObserveMaintenanceFreeze verifies the provider fence against its reviewed
+// shadow. The observation establishes the fence, not credential revocation.
+func (p BackupExecutionObserver) ObserveMaintenanceFreeze(ctx context.Context, db *sql.DB, cluster, shadow string) (BackupMaintenanceFreezeObservation, error) {
+	var none BackupMaintenanceFreezeObservation
+	if !tokenPattern.MatchString(cluster) || !digestPattern.MatchString(shadow) {
+		return none, errors.New("invalid backup maintenance freeze cluster or shadow digest")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	tx, err := p.beginObservation(ctx, db)
+	if err != nil {
+		return none, err
+	}
+	defer tx.Rollback()
+	report := BackupMaintenanceFreezeObservation{
+		Provider: p, Resource: BackupMaintenanceQueueResource, ClusterID: cluster, ShadowDigest: shadow,
+	}
+	err = tx.QueryRowContext(ctx, `SELECT queue_owner,owner_at,frozen_at,observed_at
+		FROM fugue_backup_execution.maintenance_freeze_observation_v1
+		WHERE cluster_id=$1 AND system_id=$2 AND database_name=$3 AND shadow_digest=$4`,
+		cluster, p.SystemID, p.Database, shadow).Scan(&report.Owner, &report.OwnerAt, &report.FrozenAt, &report.ObservedAt)
+	if err != nil || report.FrozenAt.IsZero() || report.ObservedAt.Before(report.FrozenAt) ||
+		(report.Owner != "api" && (report.Owner != "worker" || report.OwnerAt == nil)) ||
+		(report.OwnerAt != nil && (report.OwnerAt.IsZero() || report.OwnerAt.After(report.FrozenAt))) {
+		return none, errors.New("backup maintenance fence is unavailable or does not match the reviewed shadow")
+	}
+	if err := tx.Commit(); err != nil {
+		return none, errors.New("backup maintenance freeze observation did not finish")
+	}
+	return report, nil
+}
+
 // RequireHandoffPreview checks the preview for an independently observed transfer epoch.
 func (o BackupMaintenanceObservation) RequireHandoffPreview(transferredAt time.Time) error {
 	if transferredAt.IsZero() || !o.consistent() || !o.WorkerQueueCapable ||
