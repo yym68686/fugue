@@ -13,6 +13,33 @@ import (
 	"fugue/internal/releaseguardian/participation"
 )
 
+func runParticipationDraftSweep(ctx context.Context, args []string, emit func(any) error, now func() time.Time) error {
+	if len(args) != 4 || !filepath.IsAbs(args[1]) || !filepath.IsAbs(args[2]) || args[3] == "" {
+		return errors.New(usage)
+	}
+	draft, err := readSubmission(args[1])
+	if err != nil {
+		return err
+	}
+	kube, err := readKubeObservationConfig(args[2], args[3])
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	report, err := participation.SweepKubernetesDraft(ctx, draft, kube, releaseguardian.ObserveParticipationRecovery, now)
+	if err != nil {
+		return err
+	}
+	if err := emit(report); err != nil {
+		return err
+	}
+	if report.Status == "partial" {
+		return errors.New("participation draft sweep could not observe every member")
+	}
+	return nil
+}
+
 func runParticipationSweep(ctx context.Context, args []string, emit func(any) error, now func() time.Time) error {
 	publicRoutes := len(args) >= 6 && args[len(args)-1] == "--public-route-probes"
 	if publicRoutes {

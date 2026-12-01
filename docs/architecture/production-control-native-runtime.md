@@ -240,7 +240,7 @@ never changes the head. Do not put policy files or owner signing material back
 in the program image. The legacy policy remains in use until shadow parity
 and provider-side writer cutover have been demonstrated.
 
-Live Kubernetes diagnostics require a separately approved
+Live Kubernetes diagnostics from the journal require a separately approved
 `fugue.automatic-node-participation/v2` revision. In the draft, add
 `kubernetes.endpoint` (the exact HTTPS API origin), `kubernetes.ca_digest`
 (SHA-256 of the DER bytes of the one trusted CA certificate, with a
@@ -253,6 +253,17 @@ read-only to the observer; add only Namespace GET for the enrolled name
 to the permissions below. Changing the approved cluster binding requires
 a new owner-approved topology revision. Legacy v1 remains readable and
 replayable, but cannot drive live diagnostics.
+
+Before approving an import, run
+`shadow-participation-draft SUBMISSION KUBECONFIG CONTEXT` with the exact
+v2 submission and a read-only Kubernetes principal. It checks the bound
+endpoint, CA and namespace, then runs the Kubernetes portion of the
+shadow sweep against the draft's members. The result is tied to the draft
+intent digest and marked `participation_topology_draft_shadow` with
+`executionEvidence=false`. It reads neither the journal nor any
+token-protected endpoint. Ready serving members can still be waiting for
+DNS and heartbeat evidence. After approval and catalog activation, use the
+approved sweep for the full read-only comparison.
 
 `preview-participation JOURNAL_CONFIG NODE SNAPSHOT` uses the journal's
 read-only connection to load the current approved topology. The input JSON

@@ -315,4 +315,46 @@ func TestSweepKubernetesIsolatesMemberFailureAndDiscardsDrift(t *testing.T) {
 			}
 		})
 	}
+	t.Run("unsigned draft uses only pinned provider reads", func(t *testing.T) {
+		namespaceUID.Store("ns-a")
+		namespaceReads.Store(0)
+		dnsRequests.Store(0)
+		recoverNode.Store(false)
+		serviceChanged.Store(false)
+
+		policy.Members = []productioncontrol.ParticipationMember{policy.Members[0], policy.Members[2]}
+		for i := range policy.Members {
+			policy.Members[i].Component = "release-a"
+			policy.Members[i].Front = "front"
+			policy.Members[i].Workers = productioncontrol.ParticipationWorkers{A: "worker-a", B: "worker-b"}
+			policy.Members[i].StableSeconds = 300
+			policy.Members[i].Probes = []productioncontrol.ParticipationProbe{
+				{Host: "first.fixture.invalid", Path: "/"}, {Host: "second.fixture.invalid", Path: "/health"},
+			}
+		}
+		raw, err := json.Marshal(policy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		draft, err := productioncontrol.DraftParticipationTopology("fixture", "draft-review", productioncontrol.Version{}, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		intent, err := draft.Intent.Digest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		report, err := SweepKubernetesDraft(t.Context(), draft, config, nil, time.Now)
+		if err != nil || report.Kind != "participation_topology_draft_shadow" || report.ExecutionEvidence ||
+			report.TopologyIntent != intent || report.TopologyApproval != "" || report.Topology == nil ||
+			report.Topology.Generation != policy.Generation || report.Topology.Digest != draft.Intent.TargetDigest ||
+			len(report.Members) != 2 || report.Members[0].Status != "observed" || report.Members[1].Status != "waiting" ||
+			namespaceReads.Load() != 2 || dnsRequests.Load() != 0 {
+			t.Fatalf("draft did not return a bound, approval-free provider preview: %+v, %v", report, err)
+		}
+		draft.Intent.TargetDigest = digest([]byte("another topology"))
+		if _, err := SweepKubernetesDraft(t.Context(), draft, config, nil, time.Now); err == nil || namespaceReads.Load() != 2 {
+			t.Fatalf("tampered draft reached the cluster: %v", err)
+		}
+	})
 }

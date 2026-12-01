@@ -172,6 +172,12 @@ func participationGenesisDigest() string {
 	return digest([]byte("fugue.participation-topology.genesis.v1"))
 }
 
+// InspectParticipationTopology validates a portable topology draft without
+// recording it or checking an approval.
+func InspectParticipationTopology(submission Submission) (ParticipationPolicy, error) {
+	return validateParticipationIntent(submission.Intent, submission.Payload)
+}
+
 func validateParticipationIntent(i Intent, raw []byte) (ParticipationPolicy, error) {
 	p, err := DecodeParticipationPolicy(raw)
 	if err != nil {

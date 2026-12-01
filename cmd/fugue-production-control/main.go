@@ -104,6 +104,7 @@ const usage = `usage: fugue-production-control inspect SUBMISSION
        fugue-production-control shadow-participation-kubernetes JOURNAL_CONFIG KUBECONFIG CONTEXT NODE
        fugue-production-control issue-participation-observer JOURNAL_CONFIG NODE KEY_ID PRIVATE_SEED_FILE
        fugue-production-control shadow-participation-dns JOURNAL_CONFIG KUBECONFIG CONTEXT NODE PRIVATE_TOKEN_FILE
+       fugue-production-control shadow-participation-draft SUBMISSION KUBECONFIG CONTEXT
        fugue-production-control shadow-participation-sweep JOURNAL_CONFIG KUBECONFIG CONTEXT once|INTERVAL [PRIVATE_TOKEN_DIRECTORY] [--front-pod-cidrs=CIDR[,CIDR...]] [--public-route-probes]
        fugue-production-control observe-capacity-recovery HTTPS_ORIGIN PRIVATE_TOKEN_FILE once|INTERVAL
        fugue-production-control observe-capacity-recovery HTTPS_ORIGIN PRIVATE_TOKEN_FILE check-admitted|check-denied|check-frozen
@@ -595,6 +596,8 @@ func run(ctx context.Context, args []string, out io.Writer, now func() time.Time
 		})
 	case "shadow-participation-sweep":
 		return runParticipationSweep(ctx, args, emit, now)
+	case "shadow-participation-draft":
+		return runParticipationDraftSweep(ctx, args, emit, now)
 	case "issue-participation-observer":
 		if len(args) != 5 || !filepath.IsAbs(args[4]) {
 			return errors.New(usage)

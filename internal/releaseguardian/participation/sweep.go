@@ -27,6 +27,7 @@ type ParticipationSweep struct {
 	StartedAt         time.Time                  `json:"startedAt"`
 	FinishedAt        time.Time                  `json:"finishedAt"`
 	Topology          *productioncontrol.Version `json:"topology,omitempty"`
+	TopologyIntent    string                     `json:"topologyIntent,omitempty"`
 	TopologyApproval  string                     `json:"topologyApproval,omitempty"`
 	Status            string                     `json:"status"`
 	Reason            string                     `json:"reason,omitempty"`
@@ -122,9 +123,34 @@ func SweepKubernetes(ctx context.Context, journal *productioncontrol.Journal, cl
 	}, cluster, kube, dns, recovery, now)
 }
 
+// SweepKubernetesDraft compares a proposed topology against the pinned
+// Kubernetes cluster before approval. It does not use off-cluster tokens.
+func SweepKubernetesDraft(ctx context.Context, draft productioncontrol.Submission, kube *rest.Config,
+	recovery RecoveryObserver, now func() time.Time) (ParticipationSweep, error) {
+	policy, err := productioncontrol.InspectParticipationTopology(draft)
+	if err != nil {
+		return ParticipationSweep{}, err
+	}
+	intent, err := draft.Intent.Digest()
+	if err != nil {
+		return ParticipationSweep{}, err
+	}
+	report := ParticipationSweep{
+		Kind: "participation_topology_draft_shadow", Cluster: draft.Intent.ClusterID,
+		Topology:       &productioncontrol.Version{Generation: policy.Generation, Digest: draft.Intent.TargetDigest},
+		TopologyIntent: intent, StartedAt: now().UTC(),
+	}
+	report, err = observeSweep(ctx, report, policy, kube, nil, recovery, now)
+	if err != nil {
+		return ParticipationSweep{}, err
+	}
+	report.FinishedAt = now().UTC()
+	return report, nil
+}
+
 func sweepKubernetes(ctx context.Context, readTopology func(context.Context) (productioncontrol.VerifiedParticipationTopology, error),
 	cluster string, kube *rest.Config, dns func(origin, node string) (*DNSObserver, error), recovery RecoveryObserver, now func() time.Time) (ParticipationSweep, error) {
-	report := ParticipationSweep{Kind: "participation_topology_shadow", Cluster: cluster, StartedAt: now().UTC(), Status: "complete"}
+	report := ParticipationSweep{Kind: "participation_topology_shadow", Cluster: cluster, StartedAt: now().UTC()}
 	read := func() (productioncontrol.VerifiedParticipationTopology, error) {
 		readCtx, cancel := context.WithTimeout(ctx, sweepReadTimeout)
 		defer cancel()
@@ -134,7 +160,22 @@ func sweepKubernetes(ctx context.Context, readTopology func(context.Context) (pr
 	if err != nil {
 		return ParticipationSweep{}, errors.New("approved participation topology is unavailable")
 	}
-	observer, err := NewBoundKubernetesObserver(kube, topology.Policy)
+	report.Topology, report.TopologyApproval = &topology.Version, topology.ApprovalDigest
+	report, err = observeSweep(ctx, report, topology.Policy, kube, dns, recovery, now)
+	if err != nil {
+		return ParticipationSweep{}, err
+	}
+	latest, err := read()
+	if err != nil || latest.Version != topology.Version || latest.IntentDigest != topology.IntentDigest || latest.ApprovalDigest != topology.ApprovalDigest {
+		return ParticipationSweep{}, errors.New("approved participation topology could not be revalidated after observation")
+	}
+	report.FinishedAt = now().UTC()
+	return report, nil
+}
+
+func observeSweep(ctx context.Context, report ParticipationSweep, policy productioncontrol.ParticipationPolicy, kube *rest.Config,
+	dns func(origin, node string) (*DNSObserver, error), recovery RecoveryObserver, now func() time.Time) (ParticipationSweep, error) {
+	observer, err := NewBoundKubernetesObserver(kube, policy)
 	if err != nil {
 		return ParticipationSweep{}, err
 	}
@@ -146,13 +187,13 @@ func sweepKubernetes(ctx context.Context, readTopology func(context.Context) (pr
 	if err := verifyNamespace(); err != nil {
 		return ParticipationSweep{}, err
 	}
-	report.Topology, report.TopologyApproval = &topology.Version, topology.ApprovalDigest
-	report.Members = make([]ParticipationSweepMember, 0, len(topology.Policy.Members))
-	for _, member := range topology.Policy.Members {
+	report.Status = "complete"
+	report.Members = make([]ParticipationSweepMember, 0, len(policy.Members))
+	for _, member := range policy.Members {
 		if err := ctx.Err(); err != nil {
 			return ParticipationSweep{}, err
 		}
-		result := observer.sweepMember(ctx, topology.Policy, member, dns, recovery, now)
+		result := observer.sweepMember(ctx, policy, member, dns, recovery, now)
 		if result.Status == "unavailable" {
 			report.Status = "partial"
 		}
@@ -161,11 +202,6 @@ func sweepKubernetes(ctx context.Context, readTopology func(context.Context) (pr
 	if err := verifyNamespace(); err != nil {
 		return ParticipationSweep{}, err
 	}
-	latest, err := read()
-	if err != nil || latest.Version != topology.Version || latest.IntentDigest != topology.IntentDigest || latest.ApprovalDigest != topology.ApprovalDigest {
-		return ParticipationSweep{}, errors.New("approved participation topology could not be revalidated after observation")
-	}
-	report.FinishedAt = now().UTC()
 	return report, nil
 }
 
