@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"fugue/internal/appmanageddb"
 	"fugue/internal/model"
-	"fugue/internal/store"
 )
 
 var (
@@ -24,8 +24,6 @@ type TargetStore interface {
 	RuntimeVisibleToTenant(id, tenantID string, platformAdmin bool) (bool, error)
 	GetDataWorkspace(id, tenantID string, platformAdmin bool) (model.DataWorkspace, error)
 }
-
-var _ TargetStore = (*store.BackupExecutionWorker)(nil)
 
 type Targets struct{ Store TargetStore }
 
@@ -99,7 +97,7 @@ func (t Targets) ValidateTarget(tenantID, projectID, appID string, target model.
 	if target.RuntimeID != "" {
 		if effectiveApp != nil && target.Type == model.BackupTargetAppDatabase && !backupTargetRuntimeMatchesApp(*effectiveApp, target) {
 			currentRuntimeID := ""
-			if postgres := store.OwnedManagedPostgresSpec(*effectiveApp); postgres != nil {
+			if postgres := appmanageddb.OwnedPostgresSpec(*effectiveApp); postgres != nil {
 				currentRuntimeID = firstNonEmptyString(postgres.RuntimeID, effectiveApp.Spec.RuntimeID)
 			}
 			if currentRuntimeID != "" {
@@ -156,7 +154,7 @@ func backupTargetRuntimeMatchesApp(app model.App, target model.BackupTarget) boo
 	}
 	switch model.NormalizeBackupTargetType(target.Type) {
 	case model.BackupTargetAppDatabase:
-		postgres := store.OwnedManagedPostgresSpec(app)
+		postgres := appmanageddb.OwnedPostgresSpec(app)
 		return postgres != nil && runtimeID == firstNonEmptyString(postgres.RuntimeID, app.Spec.RuntimeID)
 	case model.BackupTargetPersistentStorage:
 		return runtimeID == strings.TrimSpace(app.Spec.RuntimeID) || runtimeID == strings.TrimSpace(app.Status.CurrentRuntimeID)
@@ -201,7 +199,7 @@ func (t Targets) RebindAppDatabaseTarget(run model.BackupRun) (model.BackupRun, 
 	if target.AppID != "" && target.AppID != app.ID {
 		return run, ErrTargetNotAuthorized
 	}
-	postgres := store.OwnedManagedPostgresSpec(app)
+	postgres := appmanageddb.OwnedPostgresSpec(app)
 	if postgres == nil {
 		return run, nil
 	}

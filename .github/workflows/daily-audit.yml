@@ -15,6 +15,7 @@ on:
           - host-policy-test
           - localpv-python-test
           - backup-runtime
+          - backup-execution-runtime
           - retirement-test
           - builder-runtime
           - builder-test
@@ -26,6 +27,7 @@ on:
           - controller-assembly-runtime
           - store-assembly-runtime
           - store-bootstrap-runtime
+          - store-runtime-repair
           - artifact-content-runtime
           - cross-domain
           - contract-backup-checkpoint

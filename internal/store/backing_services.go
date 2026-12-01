@@ -4,17 +4,13 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"fugue/internal/storagerecovery"
 	"sort"
 	"strings"
 	"time"
 
+	"fugue/internal/appmanageddb"
 	"fugue/internal/model"
-)
-
-const (
-	defaultManagedBackingPostgresImage     = ""
-	defaultManagedBackingPostgresInstances = 1
+	"fugue/internal/storagerecovery"
 )
 
 func (s *Store) ListBackingServices(tenantID string, platformAdmin bool) ([]model.BackingService, error) {
@@ -431,51 +427,7 @@ func normalizeBindingForPersist(binding *model.ServiceBinding, service model.Bac
 }
 
 func normalizeManagedPostgresSpec(appName, appRuntimeID string, spec model.AppPostgresSpec) model.AppPostgresSpec {
-	out := *model.CloneAppPostgresSpec(&spec)
-	resourceName := postgresServiceNameForApp(appName)
-	out.Image = model.NormalizeManagedPostgresImage(out.Image)
-	if strings.TrimSpace(out.Image) == "" {
-		out.Image = defaultManagedBackingPostgresImage
-	}
-	if strings.TrimSpace(out.Database) == "" {
-		out.Database = serviceResourceName(appName)
-	}
-	if strings.TrimSpace(out.User) == "" {
-		out.User = model.DefaultManagedPostgresUser(appName)
-	}
-	out.ServiceName = model.NormalizePostgresServiceName(out.ServiceName, resourceName)
-	out.RuntimeID = strings.TrimSpace(out.RuntimeID)
-	if out.RuntimeID == "" {
-		out.RuntimeID = strings.TrimSpace(appRuntimeID)
-	}
-	out.FailoverTargetRuntimeID = strings.TrimSpace(out.FailoverTargetRuntimeID)
-	out.PrimaryNodeName = strings.TrimSpace(out.PrimaryNodeName)
-	if strings.TrimSpace(out.StorageSize) == "" {
-		out.StorageSize = model.DefaultManagedPostgresStorageSize
-	}
-	out.StorageClassName = strings.TrimSpace(out.StorageClassName)
-	if out.Instances <= 0 {
-		out.Instances = defaultManagedBackingPostgresInstances
-	}
-	if out.FailoverTargetRuntimeID != "" && out.Instances < 2 {
-		out.Instances = 2
-	}
-	if out.SynchronousReplicas < 0 {
-		out.SynchronousReplicas = 0
-	}
-	if out.FailoverTargetRuntimeID != "" && out.SynchronousReplicas < 1 {
-		out.SynchronousReplicas = 1
-	}
-	if out.SynchronousReplicas >= out.Instances {
-		out.SynchronousReplicas = out.Instances - 1
-	}
-	resources, err := normalizeWorkloadResources(out.Resources, model.DefaultManagedPostgresResources())
-	if err != nil {
-		fallback := model.DefaultManagedPostgresResources()
-		resources = &fallback
-	}
-	out.Resources = resources
-	return out
+	return appmanageddb.NormalizePostgresSpec(appName, appRuntimeID, spec)
 }
 
 func ownedManagedPostgresResources(app model.App) (model.BackingService, model.ServiceBinding) {
@@ -575,38 +527,7 @@ func appHasManagedPostgresService(app model.App) bool {
 }
 
 func OwnedManagedPostgresSpec(app model.App) *model.AppPostgresSpec {
-	if app.Spec.Postgres != nil {
-		normalized := normalizeManagedPostgresSpec(app.Name, app.Spec.RuntimeID, *app.Spec.Postgres)
-		return &normalized
-	}
-
-	for _, service := range app.BackingServices {
-		if strings.TrimSpace(service.OwnerAppID) != strings.TrimSpace(app.ID) {
-			continue
-		}
-		if !isManagedPostgresService(service) || service.Spec.Postgres == nil {
-			continue
-		}
-		normalized := normalizeManagedPostgresSpec(appNameForService(&service, &app), app.Spec.RuntimeID, *service.Spec.Postgres)
-		return &normalized
-	}
-
-	for _, service := range app.BackingServices {
-		ownerAppID := strings.TrimSpace(service.OwnerAppID)
-		if ownerAppID != "" && ownerAppID != strings.TrimSpace(app.ID) {
-			continue
-		}
-		if !app.HasServiceBinding(service.ID) {
-			continue
-		}
-		if !isManagedPostgresService(service) || service.Spec.Postgres == nil {
-			continue
-		}
-		normalized := normalizeManagedPostgresSpec(appNameForService(&service, &app), app.Spec.RuntimeID, *service.Spec.Postgres)
-		return &normalized
-	}
-
-	return nil
+	return appmanageddb.OwnedPostgresSpec(app)
 }
 
 func prepareManagedPostgresLifecycleOperation(app model.App, op *model.Operation, suspended bool) error {
@@ -869,15 +790,7 @@ func defaultPostgresBindingEnv(spec model.AppPostgresSpec) map[string]string {
 }
 
 func serviceResourceName(name string) string {
-	name = model.Slugify(name)
-	if len(name) > 50 {
-		return name[:50]
-	}
-	return name
-}
-
-func postgresServiceNameForApp(appName string) string {
-	return model.DNS1035Label(serviceResourceName(appName)+"-postgres", "postgres")
+	return appmanageddb.ServiceResourceName(name)
 }
 
 func appNameForService(service *model.BackingService, app *model.App) string {
@@ -1076,12 +989,5 @@ func requiresExclusiveBinding(service model.BackingService) bool {
 }
 
 func isManagedPostgresService(service model.BackingService) bool {
-	if !strings.EqualFold(strings.TrimSpace(service.Type), model.BackingServiceTypePostgres) {
-		return false
-	}
-	if isDeletedBackingService(service) {
-		return false
-	}
-	provisioner := strings.TrimSpace(strings.ToLower(service.Provisioner))
-	return provisioner == "" || provisioner == model.BackingServiceProvisionerManaged
+	return appmanageddb.IsActiveManagedPostgres(service)
 }

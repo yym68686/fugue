@@ -14,7 +14,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/objectstorage"
-	"fugue/internal/store"
+	storecontract "fugue/internal/store/contract"
 )
 
 // WorkspaceStore supplies the records needed to back up a workspace snapshot.
@@ -149,7 +149,7 @@ func ResolveWorkspaceSnapshot(snapshots WorkspaceSnapshotStore, workspace model.
 	}
 	latest, err := snapshots.LatestDataSnapshot(workspace.ID)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
+		if errors.Is(err, storecontract.ErrNotFound) {
 			return snapshots.CreateDataSnapshot(model.DataSnapshot{
 				WorkspaceID: workspace.ID,
 				Version:     firstNonEmptyString(version, VersionLabel("")),

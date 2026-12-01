@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/appmanageddb"
 	"fugue/internal/model"
 	"fugue/internal/pgimage"
 	"fugue/internal/store/contract"
@@ -182,30 +183,11 @@ func normalizePostgresSpecResources(spec *model.AppPostgresSpec) error {
 }
 
 func normalizeWorkloadResources(spec *model.ResourceSpec, defaults model.ResourceSpec) (*model.ResourceSpec, error) {
-	if spec == nil {
-		value := defaults
-		return &value, nil
-	}
-	out := *spec
-	if out.CPUMilliCores < 0 || out.MemoryMebibytes < 0 || out.CPULimitMilliCores < 0 || out.MemoryLimitMebibytes < 0 {
+	out, valid := appmanageddb.NormalizePostgresResources(spec, defaults)
+	if !valid {
 		return nil, ErrInvalidInput
 	}
-	if out.CPUMilliCores == 0 {
-		out.CPUMilliCores = defaults.CPUMilliCores
-	}
-	if out.MemoryMebibytes == 0 {
-		out.MemoryMebibytes = defaults.MemoryMebibytes
-	}
-	if out.CPULimitMilliCores > 0 && out.CPULimitMilliCores < out.CPUMilliCores {
-		return nil, ErrInvalidInput
-	}
-	if out.MemoryLimitMebibytes > 0 && out.MemoryLimitMebibytes < out.MemoryMebibytes {
-		return nil, ErrInvalidInput
-	}
-	if out.CPUMilliCores <= 0 || out.MemoryMebibytes <= 0 {
-		return nil, ErrInvalidInput
-	}
-	return &out, nil
+	return out, nil
 }
 
 func normalizeBillingCap(cap model.BillingResourceSpec) (model.BillingResourceSpec, error) {

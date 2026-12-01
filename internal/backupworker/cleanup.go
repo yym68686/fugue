@@ -11,7 +11,7 @@ import (
 	"fugue/internal/backupusage"
 	"fugue/internal/model"
 	"fugue/internal/objectstorage"
-	"fugue/internal/store"
+	storecontract "fugue/internal/store/contract"
 )
 
 const (
@@ -26,10 +26,10 @@ const (
 // CleanupStore exposes only the backup records required for cleanup. The worker
 // implementations of the credential methods recheck terminal eligibility.
 type CleanupStore interface {
-	ListBackupArtifactCleanupCandidates(store.BackupArtifactCleanupFilter) ([]model.BackupArtifact, error)
+	ListBackupArtifactCleanupCandidates(storecontract.BackupArtifactCleanupFilter) ([]model.BackupArtifact, error)
 	RecordBackupArtifactPhysicalCleanupFailure(string, time.Time, string) error
 	MarkBackupArtifactPhysicalDeleted(string, time.Time) error
-	ListFailedBackupRunObjectCleanupCandidates(store.BackupRunObjectCleanupFilter) ([]model.BackupRun, error)
+	ListFailedBackupRunObjectCleanupCandidates(storecontract.BackupRunObjectCleanupFilter) ([]model.BackupRun, error)
 	BackupArtifactExistsForRun(string) (bool, error)
 	RecordBackupRunObjectCleanupFailure(string, time.Time, string) error
 	MarkBackupRunObjectsCleaned(string, time.Time) error
@@ -53,8 +53,8 @@ func (c Cleanup) SweepDeletedArtifacts(parent context.Context) {
 	}
 	ctx, cancel := context.WithTimeout(parent, backupArtifactGCTimeout)
 	defer cancel()
-	_, err := c.WithLock(ctx, store.BackupArtifactGCLock, func(ctx context.Context) error {
-		artifacts, err := c.Store.ListBackupArtifactCleanupCandidates(store.BackupArtifactCleanupFilter{
+	_, err := c.WithLock(ctx, storecontract.BackupArtifactGCLock, func(ctx context.Context) error {
+		artifacts, err := c.Store.ListBackupArtifactCleanupCandidates(storecontract.BackupArtifactCleanupFilter{
 			Before: time.Now().UTC().Add(-ArtifactCleanupGrace),
 			Limit:  backupArtifactGCLimit,
 		})
@@ -106,8 +106,8 @@ func (c Cleanup) SweepFailedRunObjects(parent context.Context) {
 	}
 	ctx, cancel := context.WithTimeout(parent, backupFailedRunGCTimeout)
 	defer cancel()
-	_, err := c.WithLock(ctx, store.BackupFailedRunObjectGCLock, func(ctx context.Context) error {
-		runs, err := c.Store.ListFailedBackupRunObjectCleanupCandidates(store.BackupRunObjectCleanupFilter{
+	_, err := c.WithLock(ctx, storecontract.BackupFailedRunObjectGCLock, func(ctx context.Context) error {
+		runs, err := c.Store.ListFailedBackupRunObjectCleanupCandidates(storecontract.BackupRunObjectCleanupFilter{
 			Before: time.Now().UTC().Add(-FailedRunCleanupGrace),
 			Limit:  backupFailedRunGCLimit,
 		})
@@ -135,7 +135,7 @@ func (c Cleanup) SweepFailedRunObjects(parent context.Context) {
 						continue
 					}
 					if err := c.Store.MarkBackupRunObjectsCleaned(run.ID, time.Now().UTC()); err != nil {
-						if c.Log != nil && !errors.Is(err, store.ErrConflict) {
+						if c.Log != nil && !errors.Is(err, storecontract.ErrConflict) {
 							c.Log.Printf("failed backup run %s cleanup completion marker failed: %v", run.ID, err)
 						}
 						continue
@@ -179,7 +179,7 @@ func (c Cleanup) SweepFailedRunObjects(parent context.Context) {
 				}
 				keys, bytes, matchErr := FailedRunObjectKeys(run, objectBackend.Configuration().Prefix, objects)
 				if matchErr != nil {
-					if recordErr := c.Store.RecordBackupRunObjectCleanupFailure(run.ID, time.Now().UTC(), matchErr.Error()); recordErr != nil && c.Log != nil && !errors.Is(recordErr, store.ErrConflict) {
+					if recordErr := c.Store.RecordBackupRunObjectCleanupFailure(run.ID, time.Now().UTC(), matchErr.Error()); recordErr != nil && c.Log != nil && !errors.Is(recordErr, storecontract.ErrConflict) {
 						c.Log.Printf("failed backup run %s cleanup marker failed: %v", run.ID, recordErr)
 					}
 					continue
@@ -194,14 +194,14 @@ func (c Cleanup) SweepFailedRunObjects(parent context.Context) {
 				}
 				if len(keys) > 0 {
 					if err := objectBackend.DeleteLogicalObjects(ctx, keys); err != nil {
-						if recordErr := c.Store.RecordBackupRunObjectCleanupFailure(run.ID, time.Now().UTC(), err.Error()); recordErr != nil && c.Log != nil && !errors.Is(recordErr, store.ErrConflict) {
+						if recordErr := c.Store.RecordBackupRunObjectCleanupFailure(run.ID, time.Now().UTC(), err.Error()); recordErr != nil && c.Log != nil && !errors.Is(recordErr, storecontract.ErrConflict) {
 							c.Log.Printf("failed backup run %s cleanup marker failed: %v", run.ID, recordErr)
 						}
 						continue
 					}
 				}
 				if err := c.Store.MarkBackupRunObjectsCleaned(run.ID, time.Now().UTC()); err != nil {
-					if c.Log != nil && !errors.Is(err, store.ErrConflict) {
+					if c.Log != nil && !errors.Is(err, storecontract.ErrConflict) {
 						c.Log.Printf("failed backup run %s cleanup completion marker failed: %v", run.ID, err)
 					}
 					continue

@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/appmanageddb"
 	"fugue/internal/model"
 	"fugue/internal/objectstorage"
 	runtimepkg "fugue/internal/runtime"
-	"fugue/internal/store"
 )
 
 // LonghornClient supplies the Kubernetes object access needed to run backups.
@@ -98,7 +98,7 @@ func (e LonghornEngine) RunApp(ctx context.Context, run model.BackupRun, app mod
 		return nil, fmt.Errorf("%w: kubernetes client: %v", errLonghornBackupUnavailable, err)
 	}
 	defer client.CloseIdleConnections()
-	postgres := store.OwnedManagedPostgresSpec(app)
+	postgres := appmanageddb.OwnedPostgresSpec(app)
 	if postgres == nil {
 		return nil, fmt.Errorf("managed_postgres_missing: app has no Fugue-managed PostgreSQL database")
 	}
