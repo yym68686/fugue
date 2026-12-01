@@ -86,16 +86,23 @@ func verifyRegistryRehomeBackupProgress(pod corev1.Pod, container string, provid
 		after.ObservedAt.Before(before.ObservedAt) || after.ObservedAt.After(end.Add(skew)) {
 		return registryRehomeBackupHealth{}, errors.New("backup execution owner, grant or PostgreSQL observation window changed during the readiness probe")
 	}
+	started, err := backupReadyContainerStart(pod, container)
+	if err != nil {
+		return registryRehomeBackupHealth{}, err
+	}
+	if err := after.RequireWorkerProgress(string(pod.UID), started.Add(skew), time.Time{}); err != nil {
+		return registryRehomeBackupHealth{}, err
+	}
+	return registryRehomeBackupHealth{PodUID: string(pod.UID), ContainerStartedAt: started, OwnerAt: after.OwnerAt.UTC(),
+		ScanAt: after.ScanAt.UTC(), ReadAt: after.ObservedAt.UTC()}, nil
+}
+
+func backupReadyContainerStart(pod corev1.Pod, container string) (time.Time, error) {
 	for _, status := range pod.Status.ContainerStatuses {
 		if status.Name != container || !status.Ready || status.State.Running == nil || status.State.Running.StartedAt.IsZero() {
 			continue
 		}
-		started := status.State.Running.StartedAt.Time.UTC()
-		if err := after.RequireWorkerProgress(string(pod.UID), started.Add(skew), time.Time{}); err != nil {
-			return registryRehomeBackupHealth{}, err
-		}
-		return registryRehomeBackupHealth{PodUID: string(pod.UID), ContainerStartedAt: started, OwnerAt: after.OwnerAt.UTC(),
-			ScanAt: after.ScanAt.UTC(), ReadAt: after.ObservedAt.UTC()}, nil
+		return status.State.Running.StartedAt.Time.UTC(), nil
 	}
-	return registryRehomeBackupHealth{}, errors.New("backup execution progress lacks the ready Worker container start")
+	return time.Time{}, errors.New("backup execution progress lacks the ready Worker container start")
 }

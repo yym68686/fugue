@@ -6,9 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"path/filepath"
 	"time"
 
 	"fugue/internal/productioncontrol"
+	"fugue/internal/releaseguardian"
+	"fugue/internal/releaseguardian/participation"
 )
 
 func observeBackupExecution(ctx context.Context, args []string, out io.Writer) error {
@@ -59,6 +62,54 @@ func observeBackupPostgresArtifact(ctx context.Context, args []string, out io.Wr
 		return err
 	}
 	return json.NewEncoder(out).Encode(observation)
+}
+
+func observeBackupWorkerContinuity(ctx context.Context, args []string, out io.Writer) error {
+	var enrollment struct {
+		Kubernetes productioncontrol.ParticipationKubernetesBinding `json:"kubernetes"`
+		Database   productioncontrol.BackupExecutionObserver        `json:"database"`
+	}
+	if !filepath.IsAbs(args[2]) || !filepath.IsAbs(args[5]) || !filepath.IsAbs(args[6]) {
+		return errors.New("backup Worker continuity requires absolute archive, enrollment and private database profile paths")
+	}
+	settings, err := readFile(args[5], 16<<10, false)
+	if err != nil {
+		return err
+	}
+	if decodeRecoveryMirrorJSON(settings, &enrollment) != nil ||
+		enrollment.Kubernetes.Validate() != nil || enrollment.Database.Validate() != nil {
+		return errors.New("invalid independent backup Worker continuity enrollment")
+	}
+	raw, err := readFile(args[2], releaseguardian.MaxReleaseArchiveBytes, true)
+	if err != nil {
+		return err
+	}
+	defer clear(raw)
+	kube, err := readKubeObservationConfig(args[0], args[1])
+	if err != nil {
+		return err
+	}
+	kube, err = participation.BindKubernetesConfig(kube, enrollment.Kubernetes)
+	if err != nil {
+		return err
+	}
+	client, err := sealedRecoveryObserver(kube)
+	if err != nil {
+		return err
+	}
+	provider, db, err := openBackupExecutionObserver(args[6])
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if provider != enrollment.Database {
+		return errors.New("backup Worker continuity profile differs from its enrolled PostgreSQL provider")
+	}
+	result, err := releaseguardian.ObserveBackupWorkerContinuity(ctx, client, enrollment.Kubernetes, provider, db, raw, args[3], args[4])
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(out).Encode(result)
 }
 
 func openBackupExecutionObserver(path string) (productioncontrol.BackupExecutionObserver, *sql.DB, error) {

@@ -1111,11 +1111,30 @@ For API cleanup, a scan is not evidence of a completed backup. Install
 `internal/schemamigrate/backup_execution_artifact_observation.sql` as the
 source table and schema administrator, and explicitly add only EXECUTE on
 `fugue_backup_execution.worker_postgres_artifact_v1(text,text,timestamptz)`
-to the dedicated observer. Use
+to the dedicated observer. While the sealed incumbent Worker is in service,
+prefer the provider-bound command:
+
+```sh
+fugue-production-control observe-backup-worker-continuity \
+  KUBECONFIG CONTEXT ARCHIVE PIN GROUP ENROLLMENT_CONFIG DATABASE_PROFILE
+```
+
+The independent enrollment contains `kubernetes` (`endpoint`, `ca_digest`,
+`namespace_uid`) and `database` (`systemId`, `database`, `role`). The
+Kubernetes reader needs the exact sealed source reads plus namespace GET,
+Pod LIST and the serving ReplicaSet GET; no Kubernetes write or Secret
+access is needed. Guardian checks the pinned release and its retained
+predecessor, validates the fully converged single Worker and actual image,
+and checks the exact Pod's sealed readiness probe. It gets the Pod name,
+UID and running container start directly from Kubernetes and refuses to
+emit evidence if the namespace, release, Deployment, Pod or database
+ownership changes during observation. Compare the reported Worker release,
+Pod and ownership epoch before and after the separate API cleanup.
+
+For a database-only observation, use
 `fugue-production-control observe-backup-postgres-artifact CONFIG POD_NAME POD_UID CONTAINER_STARTED_AT`
 with the name, UID and container start of the **same** independently verified
-Ready Worker Pod and compare the reported ownership timestamp before and after
-API cleanup. In one read-only PostgreSQL snapshot the observer requires a
+Ready Worker Pod. In one read-only PostgreSQL snapshot the observer requires a
 fresh scan by that UID and a successful scheduled or retried logical PostgreSQL
 backup after the recorded ownership transfer and container start. The latest
 matching run must have finished within six hours under that Pod's claim prefix

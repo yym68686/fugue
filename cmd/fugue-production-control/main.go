@@ -75,6 +75,7 @@ const usage = `usage: fugue-production-control inspect SUBMISSION
        fugue-production-control observe-database-import CONFIG [EXPECTED_DRAIN MINIMUM_REMAINING]
        fugue-production-control observe-backup-execution CONFIG [POD_UID CONTAINER_STARTED_AT [AFTER_SCAN_AT]]
        fugue-production-control observe-backup-postgres-artifact CONFIG POD_NAME POD_UID CONTAINER_STARTED_AT
+       fugue-production-control observe-backup-worker-continuity KUBECONFIG CONTEXT ARCHIVE PIN GROUP ENROLLMENT_CONFIG DATABASE_PROFILE
        fugue-production-control observe-tls-issuer-owner CONFIG
        fugue-production-control shadow-tls-issuer-owner CONFIG LEGACY_OBSERVATION
        fugue-production-control tls-issuer-baseline-checkpoint CONFIG
@@ -282,6 +283,11 @@ func run(ctx context.Context, args []string, out io.Writer, now func() time.Time
 			return errors.New(usage)
 		}
 		return observeBackupPostgresArtifact(ctx, args[1:], out)
+	case "observe-backup-worker-continuity":
+		if len(args) != 8 {
+			return errors.New(usage)
+		}
+		return observeBackupWorkerContinuity(ctx, args[1:], out)
 	case "observe-tls-issuer-owner", "shadow-tls-issuer-owner":
 		shadow := args[0] == "shadow-tls-issuer-owner"
 		if (!shadow && len(args) != 2) || (shadow && len(args) != 3) {
