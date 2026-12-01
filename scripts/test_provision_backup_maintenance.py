@@ -4,6 +4,7 @@ import subprocess
 import unittest
 from urllib.parse import urlsplit
 
+from scripts import apply_backup_maintenance_handoff as handoff
 from scripts.provision_backup_execution import (
     MAINTENANCE_INSTALLER, MAINTENANCE_MARKER_FUNCTION, ROLE, SCHEMA, SECRET,
     ExecutionProvision,
@@ -76,6 +77,50 @@ class BackupMaintenanceProvision(unittest.TestCase):
             with self.assertRaisesRegex(ProvisionError, "capability was not confirmed"):
                 provision.maintenance_owner(provision.find_primary())
             self.assertEqual(sql(f"SELECT obj_description('{MAINTENANCE_MARKER_FUNCTION}'::regprocedure,'pg_proc');"), "foreign")
+
+            sql(f"COMMENT ON FUNCTION {MAINTENANCE_MARKER_FUNCTION} IS '{marker}';")
+            # Hold each conflicting gate in a separate PostgreSQL session.
+            for lock in (handoff.LEGACY_LOCK, handoff.OWNER, handoff.EXECUTION_OWNER):
+                with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as locker:
+                    locker.stdin.write(f"DO $$ BEGIN PERFORM pg_advisory_lock(hashtextextended('{lock}',0)); END $$;\n")
+                    locker.stdin.write("SELECT 'locked';\n")
+                    locker.stdin.flush()
+                    self.assertEqual(locker.stdout.readline().strip(), "locked")
+                    self.assertEqual(sql(handoff.transfer_sql(provision)), "1\nbusy")
+                    self.assertEqual(provision.maintenance_owner(provision.find_primary()), "api")
+                    locker.stdin.close()
+                    self.assertEqual(locker.wait(timeout=5), 0)
+            primary = provision.find_primary()
+            self.assertEqual(sql(handoff.transfer_sql(provision)), "1\ncommitted")
+            transferred = handoff.observe(provision, primary)
+            self.assertEqual((transferred["owner"], transferred["status"], transferred["attempts"]), ("worker", "queued", 0))
+            self.assertTrue(transferred["boundPreview"])
+            self.assertEqual(sql(handoff.transfer_sql(provision)), "1\ncommitted")
+            self.assertEqual(handoff.observe(provision, primary), transferred)
+            job_id = transferred["jobId"]
+            self.assertRegex(job_id, r"^storage_job_[0-9]{1,12}_[a-f0-9]{12}$")
+            # Exercise the installed capability with only the Worker role.
+            output = sql(f"""
+BEGIN;
+SET LOCAL ROLE {ROLE};
+DO $$ BEGIN
+    PERFORM pg_advisory_xact_lock(hashtextextended('{handoff.OWNER}',0));
+    PERFORM pg_advisory_xact_lock_shared(hashtextextended('{handoff.EXECUTION_OWNER}',0));
+END $$;
+SELECT fugue_backup_execution.maintenance_save_v1('{job_id}',
+    (fugue_backup_execution.maintenance_job_v1('{job_id}')->>'updated_at')::timestamptz,
+    'running',1,clock_timestamp()+interval '5 minutes','',NULL);
+SELECT fugue_backup_execution.maintenance_save_v1('{job_id}',
+    (fugue_backup_execution.maintenance_job_v1('{job_id}')->>'updated_at')::timestamptz,
+    'succeeded',1,NULL,'','{{"preview":true}}');
+COMMIT;
+""")
+            self.assertEqual(output, "t\nt")
+            completed = handoff.observe(provision, primary)
+            self.assertEqual((completed["status"], completed["attempts"], completed["preview"]), ("succeeded", 1, True))
+            self.assertEqual(sql(handoff.transfer_sql(provision)), "1\ncommitted")
+            self.assertEqual(handoff.observe(provision, primary), completed)
         finally:
-            sql("DELETE FROM public.fugue_meta WHERE key IN ('backup-execution/owner/v1','backup-maintenance-writer/v1');"
+            sql(f"DELETE FROM public.fugue_storage_maintenance_jobs WHERE id=(SELECT value FROM public.fugue_meta WHERE key='{handoff.PROBE}');"
+                f"DELETE FROM public.fugue_meta WHERE key IN ('{handoff.EXECUTION_OWNER}','{handoff.OWNER}','{handoff.PROBE}');"
                 f"DROP SCHEMA fugue_backup_execution CASCADE; DROP ROLE {ROLE};")
