@@ -293,7 +293,7 @@ func TestRegistryRehomeApprovalReadyDraft(t *testing.T) {
 					!reflect.DeepEqual(shadow.Submission, s) {
 					t.Fatalf("unanchored shadow differs from the anchored draft: %v", err)
 				}
-				if mode == "verified" {
+				{
 					id := review.Source.Deployment.Identity
 					c := cutoverFixture()
 					c.Key, c.MonitorComponent, c.Namespace, c.Deployment = review.Source.Key, review.Draft.Component, id.Namespace, id.Name
@@ -314,9 +314,11 @@ func TestRegistryRehomeApprovalReadyDraft(t *testing.T) {
 					}
 					p, err := ObserveRegistryRehomeAdmissionPreview(ctx, client, e, s, wantIntent, raw, pin)
 					if err != nil || p.IntentDigest != wantIntent || p.DeploymentPatchDigest != shadow.DeploymentPatchDigest ||
+						p.PermissionsFences != len(review.Draft.RBAC) ||
 						!digestPattern.MatchString(p.PolicyScopeDigest) || !digestPattern.MatchString(p.ProviderWriteDigest) {
 						t.Fatalf("admission preview disagrees with read-only shadow: %+v %v", p, err)
 					}
+					verifyRegistryRehomePreviewPolicyDigest(t, client, e, review, p)
 					e.Provider.NamespaceUID = "a-recreated-namespace"
 					if _, err := ObserveRegistryRehomeAdmissionPreview(ctx, client, e, s, wantIntent, raw, pin); err == nil {
 						t.Fatal("admission preview accepted a different namespace identity")
@@ -377,7 +379,8 @@ func TestRegistryRehomeApprovalReadyDraft(t *testing.T) {
 				if !ok || action.GetVerb() != "get" || action.GetSubresource() != "" {
 					t.Fatalf("draft requested a provider operation other than named GET: %v", action)
 				}
-				if mode == "verified" && get.GetResource().Resource == "namespaces" {
+				if get.GetResource().Resource == "namespaces" && get.GetName() == source.Deployment.Identity.Namespace &&
+					(mode == "verified" || mode == "RBAC verified" || mode == "RBAC worker verified") {
 					// The separate admission preview requires its own enrolled
 					// Namespace witness; source review does not.
 					continue
@@ -400,6 +403,53 @@ func TestRegistryRehomeApprovalReadyDraft(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func verifyRegistryRehomePreviewPolicyDigest(t *testing.T, client *fake.Clientset, e RegistryRehomeKubeEnrollment, review RegistryRehomeReview, preview RegistryRehomeAdmissionPreview) {
+	t.Helper()
+	ctx := t.Context()
+	live, err := client.AppsV1().Deployments(e.Cutover.Namespace).Get(ctx, e.Cutover.Deployment, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cas, err := prepareRegistryRehomeDeploymentCAS(review, live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := e.render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1Policy, v1Write, err := g.digests(cas)
+	if err != nil || v1Write != preview.ProviderWriteDigest {
+		t.Fatalf("companion policies must not change the single Deployment write: %v", err)
+	}
+	oldInput, err := declarativerelease.CanonicalJSON(map[string]any{"Provider": g.provider, "Pairs": g.pairs, "Hook": g.hook})
+	if err != nil || v1Policy != digest(append([]byte("fugue.registry-rehome.kube-policy.v1\x00"), oldInput...)) {
+		t.Fatalf("v1 policy digest changed: %v", err)
+	}
+	if len(review.Draft.RBAC) == 0 {
+		if v1Policy != preview.PolicyScopeDigest {
+			t.Fatal("v1 preview did not retain its policy digest")
+		}
+		return
+	}
+	g, err = g.withCompanionPolicies(review)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scoped, _, err := g.digests(cas); err != nil || scoped != preview.PolicyScopeDigest || scoped == v1Policy {
+		t.Fatalf("preview policy digest is not bound to the v2 fence: %v", err)
+	}
+	for i := range g.permissions {
+		changed := g
+		changed.permissions = append([]KubeCutoverPolicy(nil), g.permissions...)
+		changed.permissions[i].Binding = changed.permissions[i].Binding.DeepCopy()
+		changed.permissions[i].Binding.Spec.ValidationActions = []admissionv1.ValidationAction{admissionv1.Audit}
+		if scoped, write, err := changed.digests(cas); err != nil || scoped == preview.PolicyScopeDigest || write != v1Write {
+			t.Fatalf("changed companion binding %d was not bound solely to the policy digest: %v", i, err)
+		}
 	}
 }
 

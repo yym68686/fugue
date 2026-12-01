@@ -43,11 +43,12 @@ func (s registryRehomeKubeScope) validate(c KubeDeploymentCutover) error {
 }
 
 type registryRehomeKubeFence struct {
-	cutover  KubeDeploymentCutover
-	provider productioncontrol.ParticipationKubernetesBinding
-	scope    registryRehomeKubeScope
-	pairs    []KubeCutoverPolicy
-	hook     *admission.ValidatingWebhookConfiguration
+	cutover     KubeDeploymentCutover
+	provider    productioncontrol.ParticipationKubernetesBinding
+	scope       registryRehomeKubeScope
+	pairs       []KubeCutoverPolicy
+	hook        *admission.ValidatingWebhookConfiguration
+	permissions []KubeCutoverPolicy
 }
 
 // renderRegistryRehomeKubeFence returns both gates as one internal bundle.
@@ -90,7 +91,18 @@ func renderRegistryRehomeKubeFence(c KubeDeploymentCutover, provider productionc
 			},
 		}},
 	}
-	return registryRehomeKubeFence{c, provider, s, pairs, hook}, nil
+	return registryRehomeKubeFence{cutover: c, provider: provider, scope: s, pairs: pairs, hook: hook}, nil
+}
+
+// withCompanionPolicies does not enroll a writer. The review must already
+// have been validated against the independently pinned archive.
+func (g registryRehomeKubeFence) withCompanionPolicies(review RegistryRehomeReview) (registryRehomeKubeFence, error) {
+	pairs, err := registryRehomeCompanionPolicies(review)
+	if err != nil {
+		return registryRehomeKubeFence{}, err
+	}
+	g.permissions = pairs
+	return g, nil
 }
 
 // verify reads the whole bundle. A web service that is reachable does not
@@ -119,11 +131,16 @@ func (g registryRehomeKubeFence) digests(cas rehomeDeploymentCAS) (policy, write
 		cas.source.ResourceVersion != g.scope.ResourceVersion {
 		return "", "", errors.New("registry rehome request does not match this exact fence")
 	}
+	domain := "fugue.registry-rehome.kube-policy.v1\x00"
+	if len(g.permissions) != 0 {
+		domain = "fugue.registry-rehome.kube-policy.v2\x00"
+	}
 	policyBytes, err := declarativerelease.CanonicalJSON(struct {
-		Provider productioncontrol.ParticipationKubernetesBinding
-		Pairs    []KubeCutoverPolicy
-		Hook     *admission.ValidatingWebhookConfiguration
-	}{g.provider, g.pairs, g.hook})
+		Provider    productioncontrol.ParticipationKubernetesBinding
+		Pairs       []KubeCutoverPolicy
+		Hook        *admission.ValidatingWebhookConfiguration
+		Permissions []KubeCutoverPolicy `json:",omitempty"`
+	}{g.provider, g.pairs, g.hook, g.permissions})
 	if err != nil {
 		return "", "", err
 	}
@@ -134,6 +151,6 @@ func (g registryRehomeKubeFence) digests(cas rehomeDeploymentCAS) (policy, write
 	if err != nil {
 		return "", "", err
 	}
-	return digest(append([]byte("fugue.registry-rehome.kube-policy.v1\x00"), policyBytes...)),
+	return digest(append([]byte(domain), policyBytes...)),
 		digest(append([]byte("fugue.registry-rehome.kube-patch.v1\x00"), writeBytes...)), nil
 }

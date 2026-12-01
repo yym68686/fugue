@@ -40,15 +40,26 @@ func registryRehomeCompanionFreeze(raw []byte, pin string, submission production
 	if _, _, err := deriveRegistryRehomeRecovery(archive, review); err != nil {
 		return fail(err)
 	}
+	pairs, err := registryRehomeCompanionPolicies(review)
+	if err != nil {
+		return fail(err)
+	}
+	return archive, review, pairs, nil
+}
+
+func registryRehomeCompanionPolicies(review RegistryRehomeReview) ([]KubeCutoverPolicy, error) {
+	if len(review.Draft.RBAC) == 0 {
+		return nil, nil
+	}
 	pairs := make([]KubeCutoverPolicy, 0, len(review.Draft.RBAC))
 	for _, companion := range review.Draft.RBAC {
 		pair, err := registryRehomeCompanionPolicy(companion.Identity)
 		if err != nil {
-			return fail(err)
+			return nil, err
 		}
 		pairs = append(pairs, pair)
 	}
-	return archive, review, pairs, nil
+	return pairs, nil
 }
 
 func registryRehomeCompanionPolicy(id declarativerelease.ResourceIdentity) (KubeCutoverPolicy, error) {

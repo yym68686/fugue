@@ -163,8 +163,12 @@ Rendering is not approval or installation. The matching
 followed by a GET-only Kubernetes context's kubeconfig and name. It checks
 each persisted policy and binding and repeats the pinned live reads, but
 does not prove admission at the serving endpoints, revocation, or request
-drain. Those checks are separate and the render/readback does not bypass the
-shadow-only execution gate. A Service-only v1 output is an intent for `inspect`, owner
+drain. The existing `preview-registry-rehome-admission` command also accepts
+the v2 shadow submission. Its proposed policy digest includes every exact
+permissions freeze and reports their count, while the provider write still
+describes only the Deployment patch. That preview does not require the
+policies to be installed. None of these operations bypass the shadow-only
+execution gate. A Service-only v1 output is an intent for `inspect`, owner
 `sign`, and journal recording. It is not a Deployment patch or fresh
 baseline evidence. An approved registry rehome is rejected by the ordinary
 claim path; only the dedicated Guardian command may reserve a rehome claim.

@@ -37,6 +37,7 @@ type RegistryRehomeAdmissionPreview struct {
 	ProviderWriteDigest   string `json:"providerWriteDigest"`
 	DeploymentPatchDigest string `json:"deploymentPatchDigest"`
 	ResourceVersion       string `json:"deploymentResourceVersion"`
+	PermissionsFences     int    `json:"permissionsFences,omitempty"`
 }
 
 // RegistryRehomeKubeEnrollment binds the only Kubernetes object which a
@@ -55,8 +56,10 @@ type RegistryRehomeKubeEnrollment struct {
 }
 
 // ObserveRegistryRehomeAdmissionPreview computes the same policy and write
-// digests used by dispatch from an exact submission and a pinned live read.
-// It neither checks installed admission nor certifies revocation or drainage.
+// digests from an exact submission and a pinned live read. For permissions
+// companions this is the proposed boundary only; execution still rejects
+// the draft. It neither checks installed admission nor certifies revocation
+// or drainage.
 // The caller must bind a read-only client to enrollment.Provider.
 func ObserveRegistryRehomeAdmissionPreview(ctx context.Context, client kubernetes.Interface, enrollment RegistryRehomeKubeEnrollment,
 	submission productioncontrol.Submission, expectedIntent string, raw []byte, archiveDigest string) (RegistryRehomeAdmissionPreview, error) {
@@ -78,9 +81,6 @@ func ObserveRegistryRehomeAdmissionPreview(ctx context.Context, client kubernete
 		id.Namespace != enrollment.Cutover.Namespace || id.Name != enrollment.Cutover.Deployment {
 		return none, errors.Join(errors.New("registry rehome admission preview differs from the exact workload enrollment"), err)
 	}
-	if err := review.requireExecutableCompanions(); err != nil {
-		return none, err
-	}
 	archive, err := readReleaseRecoveryArchive(raw, archiveDigest)
 	if err != nil {
 		return none, err
@@ -88,13 +88,23 @@ func ObserveRegistryRehomeAdmissionPreview(ctx context.Context, client kubernete
 	if _, _, err := deriveRegistryRehomeRecovery(archive, review); err != nil {
 		return none, err
 	}
+	gate, err = gate.withCompanionPolicies(review)
+	if err != nil {
+		return none, err
+	}
 	ns, err := client.CoreV1().Namespaces().Get(ctx, id.Namespace, metav1.GetOptions{})
 	if err != nil || ns.DeletionTimestamp != nil || string(ns.UID) != enrollment.Provider.NamespaceUID {
 		return none, errors.Join(errors.New("registry rehome admission preview differs from enrolled namespace"), err)
 	}
-	observed, err := observeRegistryRehomeSource(ctx, client, archive, review.Source.Key.Group)
-	if err != nil || !reflect.DeepEqual(observed, review.Source) {
-		return none, errors.Join(errors.New("live release no longer matches the reviewed rehome source"), err)
+	checkSource := func() error {
+		observed, err := observeRegistryRehomeSource(ctx, client, archive, review.Source.Key.Group)
+		if err != nil || !reflect.DeepEqual(observed, review.Source) {
+			return errors.Join(errors.New("live release no longer matches the reviewed rehome source"), err)
+		}
+		return nil
+	}
+	if err := checkSource(); err != nil {
+		return none, err
 	}
 	live, err := client.AppsV1().Deployments(id.Namespace).Get(ctx, id.Name, metav1.GetOptions{})
 	if err != nil {
@@ -108,9 +118,14 @@ func ObserveRegistryRehomeAdmissionPreview(ctx context.Context, client kubernete
 	if err != nil {
 		return none, err
 	}
+	if len(gate.permissions) != 0 {
+		if err := checkSource(); err != nil {
+			return none, err
+		}
+	}
 	return RegistryRehomeAdmissionPreview{
 		IntentDigest: intent, PolicyScopeDigest: policy, ProviderWriteDigest: write,
-		DeploymentPatchDigest: digest(cas.patch), ResourceVersion: live.ResourceVersion,
+		DeploymentPatchDigest: digest(cas.patch), ResourceVersion: live.ResourceVersion, PermissionsFences: len(gate.permissions),
 	}, nil
 }
 
