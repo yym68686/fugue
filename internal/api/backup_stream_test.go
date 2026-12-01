@@ -131,10 +131,16 @@ func TestBackupUploadFailureStopsStreamingProducer(t *testing.T) {
 		case r.Method == http.MethodPost && hasQueryKey(r, "uploads"):
 			w.Header().Set("Content-Type", "application/xml")
 			fmt.Fprint(w, `<CreateMultipartUploadResult><UploadId>stream</UploadId></CreateMultipartUploadResult>`)
+		case r.Method == http.MethodPut && r.URL.Query().Get("uploadId") == "stream":
+			// A terminal upload error isolates producer cancellation from SDK retries.
+			w.Header().Set("Content-Type", "application/xml")
+			w.WriteHeader(http.StatusForbidden)
+			fmt.Fprint(w, `<Error><Code>AccessDenied</Code><Message>test upload denied</Message></Error>`)
 		case r.Method == http.MethodDelete:
 			w.WriteHeader(http.StatusNoContent)
 		default:
-			w.WriteHeader(http.StatusServiceUnavailable)
+			t.Errorf("unexpected upload request: %s %s", r.Method, r.URL.RequestURI())
+			w.WriteHeader(http.StatusBadRequest)
 		}
 	}))
 	defer fake.Close()
@@ -147,7 +153,7 @@ func TestBackupUploadFailureStopsStreamingProducer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_, _, err := tx.StreamPGDump(ctx, script, "postgres://example.invalid/database", "control-plane/2026/01/01/00/backup_run_upload_error/control-plane.dump")
-	if err == nil || !strings.Contains(err.Error(), "503") {
+	if err == nil || !strings.Contains(err.Error(), "test upload denied") {
 		t.Fatalf("unexpected upload result: %v", err)
 	}
 	if ctx.Err() != nil {
