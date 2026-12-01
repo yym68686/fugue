@@ -560,8 +560,25 @@ The [first convergence segment](https://github.com/yym68686/fugue/actions/runs/4
 recorded 721 consecutive one-minute samples per signal for all eight signals
 from 03:11 through 15:11 UTC on November 30, 2026, for revision `6a3f54517`.
 The live rollout and last-known-good image matched the expected revisions.
-The second segment begins at the shared 15:11 UTC sample and can be queried
-after 03:11 UTC on December 1, before retention removes that shared sample.
+The [second segment](https://github.com/yym68686/fugue/actions/runs/46566667242)
+did not pass. On December 1, 2026 at 00:02 UTC, the last-success sample was
+398 seconds old, beyond the 360-second limit; the other seven signals
+remained healthy and rollup progress recovered at 00:03 UTC. The same Worker
+logged a 1,228-row pass lasting 103 seconds. The adjacent passes logged about
+nine seconds each.
+
+The observation repository batches up to 128 parameterized upserts per
+statement under the original writer fence. Duplicate keys keep their prior
+last-write behavior after normalization. A separate-role PostgreSQL test
+verifies that a second-batch error rolls back the first batch and retention
+without advancing the watermark. The 1,228-row fixture issues ten upsert
+statements instead of 1,228. That is a statement count, not an observed
+production duration. On disposable loopback PostgreSQL 14.18, the median of
+five six-iteration benchmark samples for those writes was 95.3 ms per
+transaction before and 34.1 ms after. This excludes aggregation and percentile
+queries and rolls back each iteration. The convergence threshold did not
+change; start a new 24-hour window on the exact deployed revision before
+counting convergence.
 
 The [backup inventory Worker rollout](https://github.com/yym68686/fugue/actions/runs/46492005339)
 updated the Worker from `d3db31653` to `a643d84e9`. Both API Pods stayed on
