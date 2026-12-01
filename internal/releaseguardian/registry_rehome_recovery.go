@@ -57,6 +57,9 @@ func deriveRegistryRehomeRecovery(archive verifiedReleaseRecoveryArchive, review
 		(delivery.Writer != "guardian" || delivery.Group != review.Source.Key.Group) {
 		return nil, nil, errors.New("registry rehome recovery group differs from the sealed release")
 	}
+	if err := verifyRegistryRehomeLeaderPair(archive.forward.release, archive.rollback.release); err != nil {
+		return nil, nil, err
+	}
 	if review.Source.Desired == (RecoveryRecordRef{}) {
 		stable, _, err := canonicalStableReleaseRecord(review.Source.Key, archive.forward.files)
 		if err != nil || stable.RecordDigest != review.Source.Version.Digest {

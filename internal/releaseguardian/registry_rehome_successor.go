@@ -290,6 +290,11 @@ func checkRegistryRehomeSuccessorRelease(baseline RegistryRehomeBaseline, source
 		if source.Delivery != nil || release.Delivery != nil || source.Workload.Replicas != 1 || release.Workload.Replicas != 1 {
 			return errors.New("private Worker successor must retain the standalone single Worker")
 		}
+	} else if lease, elected := declarativerelease.JournalRehomeLeaderLease(source); elected {
+		if next, ok := declarativerelease.JournalRehomeLeaderLease(release); !ok || next != lease ||
+			source.Workload.Replicas != release.Workload.Replicas {
+			return errors.New("successor must preserve its sealed leader Lease and replica count")
+		}
 	} else if source.Delivery == nil || release.Delivery == nil ||
 		source.Delivery.Writer != "guardian" || release.Delivery.Writer != "guardian" ||
 		source.Delivery.Group != baseline.Key.Group || release.Delivery.Group != baseline.Key.Group ||

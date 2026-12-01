@@ -71,6 +71,9 @@ func (r *IndependentRegistry) DraftRegistryRehome(ctx context.Context, raw []byt
 	if err != nil {
 		return RegistryRehomeDraft{}, err
 	}
+	if err := verifyRegistryRehomeLeaderPair(archive.forward.release, archive.rollback.release); err != nil {
+		return RegistryRehomeDraft{}, err
+	}
 	project := func(record sealedRecoveryRecord, repository string) (RegistryRehomeProjection, registryRehomeCompanions, error) {
 		source := record.version.Receipt
 		repo, err := name.NewRepository(repository, name.StrictValidation)

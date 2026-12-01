@@ -30,8 +30,8 @@ import (
 )
 
 // RegistryRehomeRoute is enrolled independently of the candidate and archive.
-// It selects the public route or the private Worker dependency independently
-// of the release archive.
+// It selects the public route, private Worker dependency, or leader Lease
+// independently of the release archive.
 type RegistryRehomeRoute struct {
 	Service        string                                    `json:"service"`
 	ServicePort    string                                    `json:"servicePort"`
@@ -42,11 +42,19 @@ type RegistryRehomeRoute struct {
 	ImportDatabase productioncontrol.DatabaseImportObserver  `json:"importDatabase,omitzero"`
 	TLSDatabase    productioncontrol.TLSIssuerProvider       `json:"tlsIssuerDatabase,omitzero"`
 	BackupDatabase productioncontrol.BackupExecutionObserver `json:"backupExecutionDatabase,omitzero"`
+	LeaderLease    RegistryRehomeLeaderLease                 `json:"leaderLease,omitzero"`
 
 	workerDB *sql.DB
 }
 
 func (r RegistryRehomeRoute) Validate() error {
+	if r.LeaderLease != (RegistryRehomeLeaderLease{}) {
+		if r.privateComponent() != "" || r.Service != "" || r.ServicePort != "" || r.Address != "" ||
+			r.Host != "" || r.Path != "" || r.Expected != "" || !r.LeaderLease.valid() {
+			return errors.New("invalid independent registry rehome leader Lease enrollment")
+		}
+		return nil
+	}
 	if r.privateComponent() != "" {
 		if r.Service != "" || r.ServicePort != "" || r.Address != "" || r.Host != "" || r.Path != "" || r.Expected != "" {
 			return errors.New("private Worker health cannot contain a public route")
@@ -124,6 +132,7 @@ type registryRehomeHealthEvidence struct {
 	ImportPoll     *productioncontrol.DatabaseImportPoll `json:"importPoll,omitempty"`
 	TLSIssuer      *registryRehomeTLSHealth              `json:"tlsIssuer,omitempty"`
 	BackupScan     *registryRehomeBackupHealth           `json:"backupScan,omitempty"`
+	Leader         *registryRehomeLeaderHealth           `json:"leader,omitempty"`
 }
 
 // MaxRegistryRehomeServingReportBytes bounds retained report inputs. Unlike
@@ -154,6 +163,9 @@ func VerifyRetainedRegistryRehomeServing(retained []byte, retainedPin string, fr
 	}
 	if a.BackupScan != nil && (fresh.BackupScan == nil || !fresh.BackupScan.ScanAt.After(a.BackupScan.ScanAt)) {
 		return errors.New("backup execution serving comparison requires a later queue scan")
+	}
+	if a.Leader != nil && (fresh.Leader == nil || !fresh.Leader.RenewedAt.After(a.Leader.RenewedAt)) {
+		return errors.New("leader Lease serving comparison requires a later renewal")
 	}
 	return nil
 }
@@ -188,6 +200,9 @@ func readRegistryRehomeServingReport(raw []byte) (RegistryRehomeServingObservati
 			len(report.PodHTTP) != 1 || report.PodHTTP[0].PodUID != scan.PodUID || len(report.PublicHTTP) != 0 {
 			return fail("retained backup execution scan does not match the verified serving Pod and observation window")
 		}
+	}
+	if err := report.checkLeaderEvidence(report.Cutover.Placement.ProviderReadback, start, end); err != nil {
+		return fail(err.Error())
 	}
 	before := report
 	if err := report.seal(); err != nil || before.StateDigest != report.StateDigest || before.EvidenceDigest != report.EvidenceDigest {
@@ -275,6 +290,10 @@ func (observation *RegistryRehomeServingObservation) seal() error {
 		witness.ScanAt, witness.ReadAt = time.Time{}, time.Time{}
 		state.BackupScan = &witness
 	}
+	if state.Leader != nil {
+		witness := state.Leader.stable()
+		state.Leader = &witness
+	}
 	state.StartedAt, state.FinishedAt, state.Dependency.ObservedAt = "", "", ""
 	state.StateDigest, state.EvidenceDigest = "", ""
 	raw, err := declarativerelease.CanonicalJSON(state)
@@ -298,6 +317,9 @@ func registryRehomeServingProbes(release declarativerelease.PlanRelease, key Key
 		return nil, nil, errors.New("registry rehome serving health requires the sealed workload")
 	}
 	privateWorker := privateRegistryRehomeWorker(key.Component)
+	if _, elected := declarativerelease.JournalRehomeLeaderLease(release); elected && !privateWorker {
+		return nil, nil, nil
+	}
 	if privateWorker {
 		if release.Delivery != nil || release.Workload.Replicas != 1 {
 			return nil, nil, errors.New("private serving health requires the standalone single Worker")
@@ -358,6 +380,15 @@ func readRegistryRehomeServingHealth(ctx context.Context, client kubernetes.Inte
 	podProbes, publicProbes, err := registryRehomeServingProbes(release, key, id)
 	if err != nil {
 		return err
+	}
+	if lease, elected := declarativerelease.JournalRehomeLeaderLease(release); elected {
+		if privateRegistryRehomeWorker(key.Component) || out.Route.Validate() != nil || out.Route.LeaderLease.Name != lease {
+			return errors.New("sealed leader Lease does not match the independent enrollment")
+		}
+		return readRegistryRehomeLeaderHealth(ctx, client, release, id, before, out, now)
+	}
+	if out.Route.LeaderLease != (RegistryRehomeLeaderLease{}) {
+		return errors.New("release does not have an enrolled leader Lease health contract")
 	}
 	pods, err := readRehomeHealthPods(ctx, client, id, before)
 	if err != nil {

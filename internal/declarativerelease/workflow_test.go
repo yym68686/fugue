@@ -1372,8 +1372,8 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 							"CREATE DATABASE fugue_test_rehome_backup_worker", "export FUGUE_TEST_REHOME_BACKUP_WORKER_DATABASE_URL",
 							"export FUGUE_TEST_REHOME_BACKUP_OBSERVATION_SQL=/fixture/backup_execution_observation.sql",
 							"go test -mod=readonly -c", "/fixture/releaseguardian.test -test.v=test2json", "TestDeploymentCutoverAdmissionAtProvider",
-							"TestRegistryRehomeKubernetes(FenceAtProvider|DispatchWithJournal|DispatchWithStaticPermissions|DispatchStandaloneBackupWorker|NoWriteSettlement|CompanionFreezeAtProvider)",
-							"TestRegistryRehomeKubernetes{FenceAtProvider,DispatchWithJournal,DispatchWithStaticPermissions,DispatchStandaloneBackupWorker,NoWriteSettlement,CompanionFreezeAtProvider}",
+							"TestRegistryRehomeKubernetes(FenceAtProvider|DispatchWithJournal|DispatchWithStaticPermissions|DispatchStandaloneBackupWorker|LeaderLeaseAtProvider|NoWriteSettlement|CompanionFreezeAtProvider)",
+							"TestRegistryRehomeKubernetes{FenceAtProvider,DispatchWithJournal,DispatchWithStaticPermissions,DispatchStandaloneBackupWorker,LeaderLeaseAtProvider,NoWriteSettlement,CompanionFreezeAtProvider}",
 							`.Action == "pass" and .Test == $test`}
 					case 8:
 						checks = []string{`docker exec "$POSTGRES_FIXTURE" psql -X -U postgres -d fugue_test`,

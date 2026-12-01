@@ -558,14 +558,37 @@ func PrepareObservedJournalRehomeRollback(releasePlan Plan, componentID string, 
 	return prepareObservedGuardianTransition(releasePlan, componentID, target, retainedReceiptDigest, rendered, prewrite, now, &target, true)
 }
 
-// A standalone journal worker deliberately retains nil legacy Delivery. This
+// A standalone journal workload deliberately retains nil legacy Delivery. This
 // predicate grants no authority: only the journal path can opt in, and the
 // caller must prove the exact component's sealed enrollment and write fence.
 func guardianTransitionDelivery(release PlanRelease, journalRehome bool) bool {
 	if release.Delivery != nil {
 		return release.Delivery.Writer == "guardian"
 	}
-	return journalRehome && release.Workload.Replicas == 1 && nonDelegatedDeploymentTransition(release)
+	_, elected := JournalRehomeLeaderLease(release)
+	return journalRehome && nonDelegatedDeploymentTransition(release) && (release.Workload.Replicas == 1 || elected)
+}
+
+// JournalRehomeLeaderLease returns the exact sealed lease name for a private,
+// leader-elected Deployment. It does not check the provider or authorize a
+// write. A lease alone is not a rollout health contract.
+func JournalRehomeLeaderLease(release PlanRelease) (string, bool) {
+	w := release.Workload
+	if release.Delivery != nil || !nonDelegatedDeploymentTransition(release) || w.Replicas < 1 || w.Replicas > 32 || len(release.Health) != 2 {
+		return "", false
+	}
+	deployment, lease := false, ""
+	for _, probe := range release.Health {
+		switch {
+		case probe == (HealthProbe{Type: "deployment", Name: w.Name}):
+			deployment = true
+		case probe == (HealthProbe{Type: "leader-lease", Name: probe.Name}) && componentIDPattern.MatchString(probe.Name):
+			lease = probe.Name
+		default:
+			return "", false
+		}
+	}
+	return lease, deployment && lease != ""
 }
 
 func nonDelegatedDeploymentTransition(release PlanRelease) bool {

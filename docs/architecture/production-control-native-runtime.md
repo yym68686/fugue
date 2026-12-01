@@ -1085,6 +1085,24 @@ workload, including static RBAC and the separate API predecessor checks.
 
 ## Single-Deployment release draft
 
+For a private leader-elected Deployment, the standalone release contract
+must contain exactly the Deployment and its namespaced `leader-lease`
+check. The current and retained release, and subsequent journal releases,
+must keep the same Lease name and replica count. Configure only
+`"leaderLease":{"name":"<sealed name>","uid":"<provider UID>"}` in the
+independent serving enrollment. The observer needs GET for that exact Lease
+in addition to its existing Deployment and Pod reads. The Lease is not
+part of the release's write scope; ordinary controller renewals continue.
+
+Serving readback requires a valid Lease renewal from the current container
+of an exact Ready Pod whose owner and image match the approved version.
+It checks the Lease on both sides of Pod readback. A stale, replaced, or
+inconsistent Lease leaves the journal unchanged. Applied cutover settlement
+compares a later renewal from the same holder and leadership epoch, so Pod
+readiness alone cannot be mistaken for completion. This does not verify
+that the leader has executed a particular reconciliation or prove that the
+legacy deployment writer is gone.
+
 Before cutover, `guardian-native-shadow KUBECONFIG CONTEXT PLAN_DIR CLUSTER_ID REQUEST_ID`
 compares legacy and native publication planning against the same candidate.
 It reads Kubernetes without publishing, checks the live Deployment UID and
