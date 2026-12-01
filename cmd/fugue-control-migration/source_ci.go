@@ -81,6 +81,13 @@ func checkSourceCI(root string, files []string, retired bool, out io.Writer) err
 }
 
 func retiredSourcePath(name string) bool {
+	switch name {
+	case "deploy/edge/topology.json",
+		"internal/edgetopology/topology_legacy_production_test.go",
+		"internal/livediagnostics/catalog_legacy_production_test.go",
+		"internal/storageaudit/policy_legacy_production_test.go":
+		return true
+	}
 	if name == "scripts" || strings.HasPrefix(name, "scripts/") {
 		return !retainedSourceScripts[name]
 	}

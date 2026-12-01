@@ -1,6 +1,7 @@
 # Proposed dispositions only; no row certifies removal, revocation, or live cutover.
 # kind	identity	disposition	destination or retirement prerequisite
 local-action-file	.github/actions/deploy-declarative-component/action.yml	migrate	native Guardian release and recovery behavior
+production-file	deploy/edge/topology.json	migrate	owner-reviewed native topology state; export explicit inputs for read-only topology audit
 production-file	deploy/environments/production/agent-edge-policy/active.json	migrate	native platform policy and reconciliation
 production-file	deploy/environments/production/agent-edge-policy/shadow.json	migrate	native platform policy and reconciliation
 production-file	deploy/environments/production/agent-edge-trust/package.json	migrate	native platform policy and reconciliation

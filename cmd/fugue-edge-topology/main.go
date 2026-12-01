@@ -14,10 +14,13 @@ import (
 )
 
 func main() {
-	topologyPath := flag.String("topology", "deploy/edge/topology.json", "edge topology intent")
+	topologyPath := flag.String("topology", "", "path to the explicit edge topology intent")
 	nextTopologyPath := flag.String("next-topology", "", "optional single-cell identity transition preview; authorizes no traffic")
 	discoveryURL := flag.String("discovery", "", "optional read-only DiscoveryBundle URL")
 	flag.Parse()
+	if *topologyPath == "" {
+		fail(errors.New("-topology must specify an edge topology intent"))
+	}
 	file, err := os.Open(*topologyPath)
 	if err != nil {
 		fail(err)

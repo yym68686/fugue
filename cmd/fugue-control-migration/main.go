@@ -52,8 +52,7 @@ func run(args []string, out io.Writer) error {
 	if args[0] == "verify-native-source" {
 		return verifyNativeSource(root, out)
 	}
-	cmd := exec.Command("git", "-C", root, "ls-files", "--full-name", "-z", "--",
-		".github/workflows", ".github/actions", "scripts", "deploy/environments/production", "deploy/releases")
+	cmd := exec.Command("git", "-C", root, "ls-files", "--full-name", "-z")
 	raw, err := cmd.Output()
 	if err != nil {
 		return fmt.Errorf("list tracked legacy surfaces: %w", err)
@@ -150,7 +149,7 @@ func scan(files []string, read func(string) ([]byte, error)) ([]surface, error) 
 			if err := add("local-action-file", name); err != nil {
 				return nil, err
 			}
-		case strings.HasPrefix(name, "deploy/environments/production/"):
+		case name == "deploy/edge/topology.json" || strings.HasPrefix(name, "deploy/environments/production/"):
 			if err := add("production-file", name); err != nil {
 				return nil, err
 			}

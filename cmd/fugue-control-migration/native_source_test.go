@@ -38,9 +38,11 @@ func TestStageNativeSourceUsesIndexWithoutRetiredPaths(t *testing.T) {
 	drop := []string{
 		".github/workflows/ci.yml",
 		".github/actions/legacy/action.yml",
+		"deploy/edge/topology.json",
 		"deploy/environments/production/example/policy.json",
 		"deploy/releases/example/intent.json",
 		"scripts/reconcile_example.py",
+		"internal/edgetopology/topology_legacy_production_test.go",
 	}
 	for _, path := range append(append([]string{}, keep...), drop...) {
 		write(path, "indexed\n")
@@ -54,7 +56,7 @@ func TestStageNativeSourceUsesIndexWithoutRetiredPaths(t *testing.T) {
 	if err := run(args, &output); err != nil {
 		t.Fatal(err)
 	}
-	if got := output.String(); got != "Staged 3 indexed files without 5 retired-source paths or Git metadata.\n" {
+	if got := output.String(); got != "Staged 3 indexed files without 7 retired-source paths or Git metadata.\n" {
 		t.Fatalf("projection output: %q", got)
 	}
 	if err := run(args, &output); !errors.Is(err, os.ErrExist) {

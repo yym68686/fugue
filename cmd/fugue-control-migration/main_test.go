@@ -8,6 +8,7 @@ import (
 func TestScanEnumeratesProductionActionsAndSchedule(t *testing.T) {
 	files := []string{
 		".github/workflows/ci.yml",
+		"deploy/edge/topology.json",
 		"deploy/environments/production/dns/policy.json",
 		"deploy/releases/components.json",
 		"deploy/releases/dns-a/intent.json",
@@ -30,6 +31,7 @@ func TestScanEnumeratesProductionActionsAndSchedule(t *testing.T) {
 		"workflow-job\t.github/workflows/ci.yml#prepush",
 		"workflow-job\t.github/workflows/ci.yml#production",
 		"workflow-schedule\t.github/workflows/ci.yml#*/5 * * * *",
+		"production-file\tdeploy/edge/topology.json",
 		"production-file\tdeploy/environments/production/dns/policy.json",
 		"release-lane\tdns-a",
 		"script\tscripts/observe_dns.sh",

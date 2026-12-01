@@ -33,7 +33,8 @@ func verifyNativeSource(root string, out io.Writer) error {
 			"./cmd/fugue-api", "./internal/api/...", "./cmd/fugue-production-control",
 			"./cmd/fugue-backup-execution-worker", "./internal/storagemaintenance",
 			"./cmd/fugue-release-bootstrap", "./cmd/fugue-release-guardian",
-			"./internal/productioncontrol/...", "./internal/releaseguardian/...", "./third_party/cloudnative-pg"},
+			"./internal/productioncontrol/...", "./internal/releaseguardian/...", "./third_party/cloudnative-pg",
+			"./internal/edgetopology", "./internal/livediagnostics", "./internal/storageaudit"},
 		{"test", "-mod=readonly", "-tags=fugue_native_control", "-count=1", "-run", "^TestNative", "./cmd/fugue-declarative-release"},
 	} {
 		cmd := exec.Command("go", args...)

@@ -2,8 +2,6 @@ package storageaudit
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 )
@@ -41,16 +39,5 @@ func TestPolicyCannotAuthorizeDeletionOrWeakenProtection(t *testing.T) {
 		if _, err := ParsePolicy(append(append([]byte{}, raw[:len(raw)-1]...), []byte(extra)...)); err == nil {
 			t.Fatal("unknown fields or trailing document accepted")
 		}
-	}
-	var production struct {
-		Lifecycle Policy `json:"storageLifecycle"`
-	}
-	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "environments", "production", "storage-policy", "policy.json"))
-	if err != nil || json.Unmarshal(raw, &production) != nil {
-		t.Fatal("production policy unavailable", err)
-	}
-	raw, _ = json.Marshal(production.Lifecycle)
-	if _, err = ParsePolicy(raw); err != nil || production.Lifecycle.Mode != "audit" {
-		t.Fatal("production must start audit-only", err)
 	}
 }

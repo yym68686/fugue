@@ -339,7 +339,7 @@ an old checkpoint pass, and a retained control failure still rejects the window.
 For a read-only consistency check against the currently visible Edge nodes:
 
 ```sh
-go run ./cmd/fugue-edge-topology -discovery https://api.fugue.pro/v1/discovery/bundle
+go run ./cmd/fugue-edge-topology -topology /path/to/reviewed-topology.json -discovery https://api.fugue.pro/v1/discovery/bundle
 ```
 
 `unknown_edges` and `mismatched_groups` fail the audit. `unobserved_edges` are
