@@ -11,13 +11,17 @@ from scripts.apply_backup_execution_handoff import COMPONENT, declaration, obser
 from scripts.prepare_backup_inventory_credentials import verify_api_key
 from scripts.provision_backup_execution import ExecutionProvision
 from scripts.provision_observation_worker_database import ProvisionError
-from scripts.verify_backup_execution_rollout import committed_scan, durable_owner
+from scripts.verify_backup_execution_rollout import (
+    committed_scan, durable_owner, observe_maintenance, retention_advanced, timestamp, verify_maintenance_template,
+)
 from scripts.verify_observation_rollback_floor import checked_rollback
 from scripts.verify_observation_writer_handoff import COMMIT, RELEASE_SCHEMA, load_release, matches, verify_workload
 from scripts.verify_storage_audit_api_rollout import api_target
 
 
 EMBEDDED_EXECUTION = "FUGUE_EMBEDDED_BACKUP_EXECUTION"
+EXTERNAL_MAINTENANCE = "FUGUE_EXTERNAL_BACKUP_MAINTENANCE"
+MAINTENANCE_CLEANUP = "fugue.backup-maintenance-api-cleanup/v1"
 
 
 def verify_api_execution_disabled(template, workload):
@@ -26,6 +30,14 @@ def verify_api_execution_disabled(template, workload):
     if [entry for entry in container.get("env", []) if entry.get("name") == EMBEDDED_EXECUTION] != [
             {"name": EMBEDDED_EXECUTION, "value": "false"}]:
         raise ProvisionError("production API does not explicitly disable embedded backup execution")
+
+
+def verify_api_external_maintenance(template, workload):
+    verify_api_execution_disabled(template, workload)
+    [container] = [entry for entry in template["spec"]["containers"] if entry["name"] == workload["container"]]
+    if [entry for entry in container.get("env", []) if entry.get("name") == EXTERNAL_MAINTENANCE] != [
+            {"name": EXTERNAL_MAINTENANCE, "value": "true"}]:
+        raise ProvisionError("production API has not disabled embedded backup maintenance")
 
 
 def observe_postgres_artifact(provision, primary, worker_pod, transferred_at):
@@ -68,11 +80,19 @@ def identity(target):
     return target["revision"], target["image"]
 
 
-def executors(provision, targets, *, require_api_execution_disabled=False):
+def executors(provision, targets, *, require_api_execution_disabled=False,
+              require_api_external_maintenance=False, require_worker_maintenance=False):
+    def worker_template(template, workload):
+        verify_worker_template(template, workload)
+        if require_worker_maintenance:
+            verify_maintenance_template(template, workload)
+
     result = {}
-    for lane, component, verify_template in (("api", "api", verify_api_key), ("worker", COMPONENT, verify_worker_template)):
+    for lane, component, verify_template in (("api", "api", verify_api_key), ("worker", COMPONENT, worker_template)):
         target = targets[lane]
         live_template = verify_api_execution_disabled if lane == "api" and require_api_execution_disabled else verify_template
+        if lane == "api" and require_api_external_maintenance:
+            live_template = verify_api_external_maintenance
         workload = verify_workload(provision, target, verify_template=live_template)
         rollback = checked_rollback(provision, component, target, verify_template=verify_template)
         result[lane] = {"target": target, "rollback": list(rollback), "deploymentUID": workload[0],
@@ -95,8 +115,12 @@ def verify_replacement(before, after, lane):
 
 
 def verify(provision, targets, before=None, lane=None, wait_seconds=150, require_scan_after_ready=False,
-           require_postgres_artifact=False, require_api_execution_disabled=False):
-    live = executors(provision, targets, require_api_execution_disabled=require_api_execution_disabled)
+           require_postgres_artifact=False, require_api_execution_disabled=False, *, require_api_external_maintenance=False,
+           require_worker_maintenance=False):
+    executor_options = {"require_api_execution_disabled": require_api_execution_disabled,
+                        "require_api_external_maintenance": require_api_external_maintenance,
+                        "require_worker_maintenance": require_worker_maintenance}
+    live = executors(provision, targets, **executor_options)
     primary = list(provision.find_primary())
     initial = None
     if before is not None:
@@ -128,7 +152,7 @@ def verify(provision, targets, before=None, lane=None, wait_seconds=150, require
         [(pod, _)] = live["worker"]["pods"]
         result["postgresArtifact"] = observe_postgres_artifact(provision, primary, pod, state["transferredAt"])
     if (list(provision.find_primary()) != primary
-            or executors(provision, targets, require_api_execution_disabled=require_api_execution_disabled) != live):
+            or executors(provision, targets, **executor_options) != live):
         raise ProvisionError("a backup workload or database primary changed while observing progress")
     return result
 
@@ -156,7 +180,10 @@ def cleanup_targets(handoff, config, intent, worker_before, worker_after, receip
     fence = (config.keys() == fields | {"apiPredecessor"} and config["schema"] == "fugue.backup-maintenance-api-fence/v1"
              and matches(config["apiPredecessor"], COMMIT)
              and config["apiPredecessor"] == intent["expectedPreviousOciRevision"])
-    if (not cleanup and not fence) or not matches(config["workerRevision"], COMMIT):
+    maintenance = (config.keys() == fields | {"apiPredecessor"} and config["schema"] == MAINTENANCE_CLEANUP
+                   and matches(config["apiPredecessor"], COMMIT)
+                   and config["apiPredecessor"] == intent["expectedPreviousOciRevision"])
+    if not (cleanup or fence or maintenance) or not matches(config["workerRevision"], COMMIT):
         raise ProvisionError("invalid backup execution API cleanup observation")
     hinted_api = api_target(handoff, intent, None)
     for evidence in (worker_before, worker_after):
@@ -183,6 +210,46 @@ def cleanup_targets(handoff, config, intent, worker_before, worker_after, receip
             or not committed_scan(final, new, epoch, datetime.fromisoformat(initial["scanAt"]))):
         raise ProvisionError("worker rollout does not prove recovery under the same durable owner")
     return admitted_targets(handoff, {"api": api_target(handoff, intent, receipt), "worker": worker}), rollback
+
+
+def maintenance_witness(worker_before, worker_after):
+    if any(evidence.get("maintenanceOwner") != "worker" for evidence in (worker_before, worker_after)):
+        raise ProvisionError("worker rollout did not retain backup maintenance ownership")
+    epoch = timestamp(worker_before["maintenance"]["transferredAt"])
+    floor = timestamp(worker_after["maintenanceObservationFloor"])
+    if (floor < timestamp(worker_before["maintenance"]["observedAt"])
+            or worker_after["maintenance"].get("handoffPreviewCompleted") is not True
+            or not retention_advanced(worker_after["maintenance"], epoch, floor)):
+        raise ProvisionError("worker rollout did not complete fresh backup retention")
+    return epoch, timestamp(worker_after["maintenance"]["lastRetention"]["finishedAt"])
+
+
+def observe_maintenance_cleanup(provision, result, targets, before, epoch, minimum, *, seconds=1020):
+    primary = result["database"]
+    deadline = time.monotonic() + seconds
+    state = observe_maintenance(provision, primary)
+    if before is not None:
+        if before.get("maintenanceOwner") != "worker":
+            raise ProvisionError("API baseline did not observe worker-owned backup maintenance")
+        # Use the database clock after both replacement API Pods and a fresh
+        # scan were observed. Work recorded before that cannot pass the check.
+        floor = timestamp(state["observedAt"])
+        minimum = max(minimum, timestamp(before["maintenance"]["lastRetention"]["finishedAt"]))
+        while not retention_advanced(state, epoch, floor):
+            if time.monotonic() >= deadline:
+                raise ProvisionError("no backup retention job completed after the API cleanup rollout")
+            time.sleep(12)
+            if list(provision.find_primary()) != primary:
+                raise ProvisionError("database primary changed during API cleanup verification")
+            state = observe_maintenance(provision, primary)
+    if (timestamp(state["transferredAt"]) != epoch or state["lastRetention"] is None
+            or state["handoffPreviewCompleted"] is not True
+            or timestamp(state["lastRetention"]["finishedAt"]) < minimum
+            or provision.maintenance_owner(primary) != "worker" or list(provision.find_primary()) != primary
+            or executors(provision, targets, require_api_execution_disabled=before is not None,
+                         require_api_external_maintenance=before is not None, require_worker_maintenance=True) != result["executors"]):
+        raise ProvisionError("backup maintenance ownership, workloads or progress changed during API cleanup")
+    return state
 
 
 def verify_cleanup_witness(result, worker_after, worker_rollback, before, *, maintenance_fence=False):
@@ -235,13 +302,22 @@ def main():
         handoff = declaration(load(args.handoff))
         before = load(args.before) if args.before else None
         worker_rollback = None
+        maintenance_cleanup = False
         lane = args.replace
         if args.api_cleanup:
             intent = load(args.api_intent)
             receipt = load(args.api_receipt) if args.api_receipt else None
+            config = load(args.api_cleanup)
+            worker_before = load(args.worker_before)
             worker_after = load(args.worker_after)
-            targets, worker_rollback = cleanup_targets(handoff, load(args.api_cleanup), intent,
-                                                       load(args.worker_before), worker_after, receipt)
+            targets, worker_rollback = cleanup_targets(handoff, config, intent, worker_before, worker_after, receipt)
+            maintenance_cleanup = config["schema"] == MAINTENANCE_CLEANUP
+            if maintenance_cleanup:
+                if args.maintenance_fence:
+                    raise ProvisionError("maintenance cleanup cannot use a standby fence witness")
+                maintenance_epoch, maintenance_finished = maintenance_witness(worker_before, worker_after)
+                if identity(worker_after["api"]) != identity(api_target(handoff, intent, None)):
+                    raise ProvisionError("maintenance recovery did not observe the pinned API predecessor")
             if before is not None and before["executors"]["api"]["target"] != api_target(handoff, intent, None):
                 raise ProvisionError("API cleanup baseline is outside its release intent")
             if args.maintenance_fence and (worker_after.get("maintenanceOwner") != "api"
@@ -256,7 +332,9 @@ def main():
         result = verify(provision, admitted_targets(handoff, targets), before, lane,
                         require_scan_after_ready=bool(args.api_cleanup and before),
                         require_api_execution_disabled=bool(args.api_cleanup and before),
-                        require_postgres_artifact=bool(args.api_cleanup and before is None and not args.maintenance_fence))
+                        require_postgres_artifact=bool(args.api_cleanup and before is None and not args.maintenance_fence and not maintenance_cleanup),
+                        require_api_external_maintenance=bool(maintenance_cleanup and before),
+                        require_worker_maintenance=maintenance_cleanup)
         if worker_rollback is not None:
             verify_cleanup_witness(result, worker_after, worker_rollback, before,
                                    maintenance_fence=args.maintenance_fence)
@@ -266,6 +344,9 @@ def main():
                     or list(provision.find_primary()) != result["database"]):
                 raise ProvisionError("maintenance ownership or database changed during the API fence rollout")
             result["maintenanceOwner"] = "api"
+        if maintenance_cleanup:
+            state = observe_maintenance_cleanup(provision, result, targets, before, maintenance_epoch, maintenance_finished)
+            result.update(maintenanceOwner="worker", maintenance=state)
         print(json.dumps(result, sort_keys=True))
     except ProvisionError as err:
         parser.exit(1, f"backup execution rollout observation stopped: {err}\n")

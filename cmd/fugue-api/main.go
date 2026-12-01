@@ -88,6 +88,7 @@ func main() {
 		HostedDeclarationRestore:        restore,
 		BackupInventory:                 api.BackupInventoryConfigFromEnv(),
 		EmbeddedBackupExecution:         cfg.EmbeddedBackupExecution,
+		ExternalBackupMaintenance:       cfg.ExternalBackupMaintenance,
 		DatabaseURL:                     cfg.DatabaseURL,
 		ObjectStorageUsageTimeout:       cfg.ObjectStorageUsageTimeout,
 		ControlPlaneNamespace:           cfg.ControlPlaneNamespace,

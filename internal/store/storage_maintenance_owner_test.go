@@ -136,3 +136,34 @@ func TestPostgresAPIStorageMaintenanceCannotWriteAfterLockSessionDies(t *testing
 		t.Fatalf("old API changed the queued intent: %+v, err=%v", observed, err)
 	}
 }
+
+func TestPostgresAPIWorkspaceQueueCannotAdvanceBackupMaintenance(t *testing.T) {
+	api := newStoreTestDatabase(t, "")
+	job, err := api.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "retention"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := api.WithAPIWorkspaceMaintenance(t.Context(), func(queue APIStorageMaintenanceQueue, includeBackup bool) error {
+		if includeBackup {
+			t.Fatal("workspace-only executor was admitted to the backup queue")
+		}
+		if _, err := queue.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "longhorn-reconcile", Execute: true}); !errors.Is(err, ErrConflict) {
+			t.Fatalf("workspace queue could schedule Longhorn reconciliation: %v", err)
+		}
+		job.Status, job.Attempts = "running", 1
+		if err := queue.SaveStorageMaintenanceJob(job, job.UpdatedAt); !errors.Is(err, ErrConflict) {
+			t.Fatalf("workspace queue could claim backup retention: %v", err)
+		}
+		job.Kind = "transfer-expiry"
+		if err := queue.SaveStorageMaintenanceJob(job, job.UpdatedAt); !errors.Is(err, ErrConflict) {
+			t.Fatalf("workspace queue could change the kind of a backup job: %v", err)
+		}
+		_, err := queue.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "transfer-expiry", Execute: true})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if observed, err := api.GetStorageMaintenanceJob(job.ID); err != nil || observed.Status != "queued" || observed.Attempts != 0 {
+		t.Fatalf("the API no longer sees the original backup intent: %+v, %v", observed, err)
+	}
+}

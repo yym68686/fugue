@@ -179,6 +179,17 @@ owner still set to `api`. The next independent worker rollout verifies the
 maintenance switch in both the serving template and the actual rollback
 template while the API remains the maintenance owner.
 
+The handoff transaction waits for the legacy API maintenance lock and the
+worker fences. It changes the owner and inserts a durable retention preview
+in the same transaction. The preview checks the worker path without expiring
+backups. The independent worker rollout then waits for a global retention job
+created and completed after the replacement is ready. An API release can
+opt into workspace-only background execution after that witness. The existing
+HTTP routes still submit and read backup maintenance jobs. The cleanup rollout
+verifies that the same worker creates and completes another retention job
+after both API Pods are replaced. The persisted owner remains in force on API
+rollback.
+
 ### Hosted DNS flattened answers
 
 This handoff only moves the periodic refresh of derived hosted DNS answers.

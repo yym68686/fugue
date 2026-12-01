@@ -5,8 +5,8 @@ from unittest.mock import Mock, patch
 from scripts.prepare_backup_inventory_credentials import BACKUP_ENV
 from scripts.provision_observation_worker_database import ProvisionError
 from scripts.verify_backup_execution_continuity import (
-    EMBEDDED_EXECUTION, cleanup_targets, identity, observe_postgres_artifact, verify, verify_api_execution_disabled,
-    verify_cleanup_witness, verify_replacement,
+    EMBEDDED_EXECUTION, EXTERNAL_MAINTENANCE, cleanup_targets, identity, maintenance_witness, observe_postgres_artifact,
+    verify, verify_api_execution_disabled, verify_api_external_maintenance, verify_cleanup_witness, verify_replacement,
 )
 
 
@@ -26,6 +26,33 @@ class BackupExecutionContinuityTests(unittest.TestCase):
                 verify_api_execution_disabled(template, {"container": "api"})
         verify_api_execution_disabled({"spec": {"containers": [{"name": "api", "env": [BACKUP_ENV, disabled]}]}},
                                       {"container": "api"})
+
+    def test_external_maintenance_requires_an_explicit_literal(self):
+        disabled = {"name": EMBEDDED_EXECUTION, "value": "false"}
+        external = {"name": EXTERNAL_MAINTENANCE, "value": "true"}
+        pod = {"spec": {"containers": [{"name": "api", "env": [BACKUP_ENV, disabled, external]}]}}
+        verify_api_external_maintenance(pod, {"container": "api"})
+        for flags in ([], [external, external], [{**external, "value": "false"}]):
+            pod["spec"]["containers"][0]["env"] = [BACKUP_ENV, disabled, *flags]
+            with self.subTest(flags=flags), self.assertRaisesRegex(ProvisionError, "embedded backup maintenance"):
+                verify_api_external_maintenance(pod, {"container": "api"})
+
+    def test_maintenance_cleanup_rejects_pre_replacement_or_standby_evidence(self):
+        epoch = "2026-01-01T00:00:00+00:00"
+        ready = "2026-01-01T01:02:00+00:00"
+        start = "2026-01-01T01:03:00+00:00"
+        finished = "2026-01-01T01:04:00+00:00"
+        before = {"maintenanceOwner": "worker", "maintenance": {"transferredAt": epoch, "observedAt": "2026-01-01T01:01:00+00:00"}}
+        after = {"maintenanceOwner": "worker", "maintenanceObservationFloor": ready, "maintenance": {
+            "transferredAt": epoch, "observedAt": finished, "handoffPreviewCompleted": True,
+            "lastRetention": {"createdAt": start, "finishedAt": finished},
+        }}
+        self.assertEqual(tuple(stamp.isoformat() for stamp in maintenance_witness(before, after)), (epoch, finished))
+        with self.assertRaisesRegex(ProvisionError, "retain backup maintenance ownership"):
+            maintenance_witness({**before, "maintenanceOwner": "api"}, after)
+        after["maintenance"]["lastRetention"]["createdAt"] = ready
+        with self.assertRaisesRegex(ProvisionError, "complete fresh backup retention"):
+            maintenance_witness(before, after)
 
     def setUp(self):
         self.before = {"api": workload("api", "api", 1), "worker": workload("worker", "old", 1)}

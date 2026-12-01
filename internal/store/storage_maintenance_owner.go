@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/storagemaintenance"
 	"fugue/internal/store/contract"
 )
 
@@ -29,6 +30,16 @@ type APIStorageMaintenanceQueue struct {
 // the backup lane. A handoff must acquire the legacy API lock while changing
 // either owner. Foreground submission and reads do not use this gate.
 func (s *Store) WithAPIStorageMaintenance(ctx context.Context, run func(APIStorageMaintenanceQueue, bool) error) error {
+	return s.withAPIStorageMaintenance(ctx, true, run)
+}
+
+// WithAPIWorkspaceMaintenance admits the workspace lane alone. Its queue
+// cannot schedule, claim or advance a backup job even if the owner changes.
+func (s *Store) WithAPIWorkspaceMaintenance(ctx context.Context, run func(APIStorageMaintenanceQueue, bool) error) error {
+	return s.withAPIStorageMaintenance(ctx, false, run)
+}
+
+func (s *Store) withAPIStorageMaintenance(ctx context.Context, allowBackup bool, run func(APIStorageMaintenanceQueue, bool) error) error {
 	if run == nil {
 		return ErrInvalidInput
 	}
@@ -49,7 +60,11 @@ func (s *Store) WithAPIStorageMaintenance(ctx context.Context, run func(APIStora
 	if err != nil || !workspaceAPI {
 		return err
 	}
-	backupAPI, backupErr := storageMaintenanceOwnedByAPI(ctx, conn, backupMaintenanceOwnerKey)
+	var backupAPI bool
+	var backupErr error
+	if allowBackup {
+		backupAPI, backupErr = storageMaintenanceOwnedByAPI(ctx, conn, backupMaintenanceOwnerKey)
+	}
 	queue := APIStorageMaintenanceQueue{Store: s, ctx: ctx, conn: conn, includeBackup: backupAPI}
 	return errors.Join(backupErr, run(queue, backupAPI))
 }
@@ -63,10 +78,16 @@ func (q APIStorageMaintenanceQueue) GetStorageMaintenanceJob(id string) (model.S
 }
 
 func (q APIStorageMaintenanceQueue) CreateStorageMaintenanceJob(job model.StorageMaintenanceJob) (model.StorageMaintenanceJob, error) {
+	if !q.includeBackup && storagemaintenance.IsBackupJob(job.Kind) {
+		return model.StorageMaintenanceJob{}, ErrConflict
+	}
 	return createStorageMaintenanceJob(q.ctx, q.conn, job)
 }
 
 func (q APIStorageMaintenanceQueue) SaveStorageMaintenanceJob(job model.StorageMaintenanceJob, observed time.Time) error {
+	if !q.includeBackup && storagemaintenance.IsBackupJob(job.Kind) {
+		return ErrConflict
+	}
 	return saveStorageMaintenanceJob(q.ctx, q.conn, job, observed)
 }
 

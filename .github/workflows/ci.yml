@@ -6337,13 +6337,24 @@ jobs:
           source=cmd/fugue-api/main.go
           intent=deploy/releases/api/intent.json
           fence=deploy/releases/api/backup-maintenance-fence-observation.json
+          external=deploy/releases/api/backup-maintenance-cleanup.json
+          definition=deploy/releases/api/deployment.json
+          previous=$(jq -er '.expectedPreviousOciRevision | strings | select(test("^[a-f0-9]{40}$"))' "$intent")
+          external_maintenance() {
+            jq -e '[.items[] | select(.kind == "Deployment") | .spec.template.spec.containers[] |
+              select(.name == "api") | .env[] | select(.name == "FUGUE_EXTERNAL_BACKUP_MAINTENANCE")] ==
+              [{"name":"FUGUE_EXTERNAL_BACKUP_MAINTENANCE","value":"true"}]' >/dev/null
+          }
           maintenance=false
-          if ! git diff --quiet HEAD^ HEAD -- "$fence" && [[ -f "$fence" && ! -L "$fence" ]]; then
+          if external_maintenance <"$definition" && ! external_maintenance < <(git show "$previous:$definition"); then
+            test -f "$external" && test ! -L "$external"
+            test "$(jq -er '.schema' "$external")" = fugue.backup-maintenance-api-cleanup/v1
+            declaration="$external"
+          elif ! git diff --quiet HEAD^ HEAD -- "$fence" && [[ -f "$fence" && ! -L "$fence" ]]; then
             declaration="$fence"
             maintenance=true
           else
             if [[ $(< "$source") == *'.StartBackgroundBackups('* ]]; then exit 0; fi
-            previous=$(jq -er '.expectedPreviousOciRevision | strings | select(test("^[a-f0-9]{40}$"))' "$intent")
             if [[ $(git show "$previous:$source") != *'.StartBackgroundBackups('* ]]; then exit 0; fi
           fi
           jq -e '[.items[] | select(.kind == "Deployment") | .spec.template.spec.containers[] |

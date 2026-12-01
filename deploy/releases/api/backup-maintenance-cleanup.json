@@ -1,0 +1,5 @@
+{
+  "schema": "fugue.backup-maintenance-api-cleanup/v1",
+  "apiPredecessor": "d32e2ca98b6d9c5aae6a666e5d86ecb71d2f258a",
+  "workerRevision": "6e98a68c692c45fe9653cfc52b5abd90e0ecf82d"
+}
