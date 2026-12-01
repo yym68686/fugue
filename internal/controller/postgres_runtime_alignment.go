@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"fugue/internal/controller/internal/sharedplacement"
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/store"
@@ -302,58 +303,15 @@ func (s *Service) runtimeIDForNode(ctx context.Context, client *kubeClient, node
 		return "", nil
 	}
 
-	if runtimeID := strings.TrimSpace(node.Metadata.Labels[runtimepkg.RuntimeIDLabelKey]); runtimeID != "" {
-		return runtimeID, nil
-	}
-
-	if !strings.EqualFold(strings.TrimSpace(node.Metadata.Labels[runtimepkg.SharedPoolLabelKey]), runtimepkg.SharedPoolLabelValue) {
-		return "", nil
-	}
-
-	location := runtimepkg.PlacementNodeSelectorForLabels(node.Metadata.Labels)
-	if len(location) > 0 {
-		if err := s.Store.EnsureManagedSharedLocationRuntime(location); err != nil && s.Logger != nil {
+	return sharedplacement.RuntimeForNode(s.Store, nodeName, node.Metadata.Labels, func(err error) {
+		if s.Logger != nil {
 			s.Logger.Printf("ensure managed shared location runtime for node %s failed: %v", nodeName, err)
 		}
-	}
-
-	runtimes, err := s.Store.ListRuntimes("", true)
-	if err != nil {
-		return "", fmt.Errorf("list runtimes for node %s: %w", nodeName, err)
-	}
-	return bestMatchingManagedSharedRuntimeID(node.Metadata.Labels, runtimes), nil
-}
-
-func bestMatchingManagedSharedRuntimeID(nodeLabels map[string]string, runtimes []model.Runtime) string {
-	bestRuntimeID := ""
-	bestScore := -1
-	for _, runtimeObj := range runtimes {
-		if runtimeObj.Type != model.RuntimeTypeManagedShared {
-			continue
-		}
-		if runtimeObj.Status != "" && runtimeObj.Status != model.RuntimeStatusActive {
-			continue
-		}
-		selector := runtimepkg.ManagedSharedNodeSelector(runtimeObj)
-		if !nodeLabelsMatchSelector(nodeLabels, selector) {
-			continue
-		}
-		score := len(selector)
-		if score > bestScore || (score == bestScore && (bestRuntimeID == "" || runtimeObj.ID < bestRuntimeID)) {
-			bestScore = score
-			bestRuntimeID = runtimeObj.ID
-		}
-	}
-	return bestRuntimeID
+	})
 }
 
 func nodeLabelsMatchSelector(nodeLabels, selector map[string]string) bool {
-	for key, value := range selector {
-		if strings.TrimSpace(nodeLabels[key]) != strings.TrimSpace(value) {
-			return false
-		}
-	}
-	return true
+	return sharedplacement.MatchesNodeSelector(nodeLabels, selector)
 }
 
 func cloneControllerAppSpec(spec *model.AppSpec) *model.AppSpec {

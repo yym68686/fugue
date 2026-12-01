@@ -7,7 +7,7 @@ not authorize another writer, add a release lane, or prove fault isolation.
 
 | Domain | Command ownership | Persistence boundary | Verification |
 | --- | --- | --- | --- |
-| Managed shared runtime locations | The API-private module owns full inventory selection and deduplication. Controller resolves PostgreSQL placement from a single observed node and requests an upsert of that location. | The runtime repository shares the base-row lock across both commands. Only a full inventory can mark a referenced location offline or delete an unreferenced location and its grants. | Independent tests cover default selection and concurrent retries. PostgreSQL verifies that observing one location preserves all other targets and that a full inventory can retire missing targets. |
+| Managed shared runtime locations | The API-private module owns full inventory selection and deduplication. The Controller-private placement module resolves PostgreSQL placement and can request a write for one observed location. | The private runtime repository owns writes to runtime rows and access grants. It retains the base-row lock for both location commands. Only a full inventory can mark a referenced location offline or delete an unreferenced location and its grants. | Independent tests cover default selection, placement and concurrent retries. PostgreSQL verifies that observing one location preserves all other targets and that a full inventory can retire missing targets. The source guard checks write SQL and callers of both commands. |
 | Billing workload holds | The Controller-private sweep owns tenant enrollment, read-only preview, settlement order and reconciliation deadlines. The API requests resume with the authorized actor. Controller supplies observed nodes and quiescence. | The private PostgreSQL repository owns pause creation, reconciliation and resume. Each command locks the billing ledger before the hold episode and checks its evidence in the same transaction as the write. Resume checks balance, verified shutdown and caller scope. | Domain tests cover enrollment, preview-only tenants, ambiguous observations and existing holds. A source test checks episode write ownership. PostgreSQL verifies rollback on observation failure and rejects stale reconciliation after resume. |
 | Application hostname and DNS | The API-private DNS domain evaluates current external and hosted records, owns DNS relationship updates, and refreshes pending verification. HTTP keeps authorization, error mapping, and audit. | The private hostname repository owns claim and release SQL, holds the app row during tenant and route ownership checks, and uses the existing application deletion transaction for claim and certificate cleanup. | Domain tests exercise matching DNS evidence, tenant zone boundaries, refresh timing, and transaction rollback. PostgreSQL tests exercise verified claims, route conflicts, certificate cleanup, and the API contract. |
 | Application origin proxy | The API-private proxy owns route and service host caches, request identity, upstream transport and retry, and proxy observations. API supplies managed status and route admission. | The proxy resolves routes through a read-only callback. The key map, refresh slots, and locks belong to the response cache package. | Domain tests exercise successful WebSocket upgrades, tracing, connection reuse, safe retry, route cache keys, and DNS fallback. API tests cover custom domain routing and real application state. |
@@ -539,6 +539,13 @@ and the uncached oracle passed across 222 packages. All 20 candidate samples
 timed out in affected tests; legacy passed all 20 at P95 42.786s. The candidate
 still covers 19 directly affected and downstream suites, including API,
 Controller, and Store. The timing requirement remains open.
+
+The [Store owner-first replay](https://github.com/yym68686/fugue/actions/runs/46637527560)
+at `0d24b3852` compiled the changed package before starting the downstream
+checks. All 20 candidate samples still timed out. The existing gate passed
+all 20 samples at P95 48.848s. The first candidate built the owner in about
+5s, but the downstream test command ran for approximately 49s before the
+sample deadline. Compiling the owner alone does not resolve downstream cost.
 
 ## Production isolation decision
 

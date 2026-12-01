@@ -1248,17 +1248,9 @@ func (s *Store) pgAuthenticateRuntimeKey(secret string) (model.Runtime, model.Pr
 	}
 	defer tx.Rollback()
 
-	runtime, err := scanRuntime(tx.QueryRowContext(ctx, `
-UPDATE fugue_runtimes
-SET last_seen_at = NOW(),
-	last_heartbeat_at = NOW(),
-	status = $2,
-	updated_at = NOW()
-WHERE agent_key_hash = $1
-RETURNING id, tenant_id, name, machine_name, type, access_mode, public_offer_json, pool_mode, connection_mode, status, endpoint, labels_json, node_key_id, cluster_node_name, fingerprint_prefix, fingerprint_hash, agent_key_prefix, agent_key_hash, last_seen_at, last_heartbeat_at, created_at, updated_at
-`, model.HashSecret(secret), model.RuntimeStatusActive))
+	runtime, err := runtimepg.AuthenticateTx(ctx, tx, model.HashSecret(secret))
 	if err != nil {
-		return model.Runtime{}, model.Principal{}, mapDBErr(err)
+		return model.Runtime{}, model.Principal{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return model.Runtime{}, model.Principal{}, fmt.Errorf("commit authenticate runtime transaction: %w", err)
@@ -1283,18 +1275,9 @@ func (s *Store) pgUpdateRuntimeHeartbeat(runtimeID, endpoint string) (model.Runt
 	}
 	defer tx.Rollback()
 
-	runtime, err := scanRuntime(tx.QueryRowContext(ctx, `
-UPDATE fugue_runtimes
-SET last_heartbeat_at = NOW(),
-	last_seen_at = NOW(),
-	status = $2,
-	updated_at = NOW(),
-	endpoint = CASE WHEN $3 <> '' THEN $3 ELSE endpoint END
-WHERE id = $1
-RETURNING id, tenant_id, name, machine_name, type, access_mode, public_offer_json, pool_mode, connection_mode, status, endpoint, labels_json, node_key_id, cluster_node_name, fingerprint_prefix, fingerprint_hash, agent_key_prefix, agent_key_hash, last_seen_at, last_heartbeat_at, created_at, updated_at
-`, runtimeID, model.RuntimeStatusActive, endpoint))
+	runtime, err := runtimepg.UpdateHeartbeatTx(ctx, tx, runtimeID, endpoint)
 	if err != nil {
-		return model.Runtime{}, mapDBErr(err)
+		return model.Runtime{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return model.Runtime{}, fmt.Errorf("commit update heartbeat transaction: %w", err)
@@ -1347,44 +1330,14 @@ func (s *Store) pgMarkRuntimeOfflineStale(after time.Duration) (int, error) {
 	}
 	defer tx.Rollback()
 
-	rows, err := tx.QueryContext(ctx, `
-SELECT id
-FROM fugue_runtimes
-WHERE type <> $1
-  AND type <> $4
-  AND status <> $2
-  AND (last_heartbeat_at IS NULL OR last_heartbeat_at < $3)
-FOR UPDATE
-`, model.RuntimeTypeManagedShared, model.RuntimeStatusOffline, time.Now().UTC().Add(-after), model.RuntimeTypeManagedOwned)
+	count, err := runtimepg.MarkOfflineStaleTx(ctx, tx, time.Now().UTC().Add(-after))
 	if err != nil {
-		return 0, fmt.Errorf("query stale runtimes: %w", err)
-	}
-	defer rows.Close()
-
-	runtimeIDs := make([]string, 0)
-	for rows.Next() {
-		var runtimeID string
-		if err := rows.Scan(&runtimeID); err != nil {
-			return 0, fmt.Errorf("scan stale runtime id: %w", err)
-		}
-		runtimeIDs = append(runtimeIDs, runtimeID)
-	}
-	if err := rows.Err(); err != nil {
-		return 0, fmt.Errorf("iterate stale runtimes: %w", err)
-	}
-	for _, runtimeID := range runtimeIDs {
-		if _, err := tx.ExecContext(ctx, `
-UPDATE fugue_runtimes
-SET status = $2, updated_at = NOW()
-WHERE id = $1
-`, runtimeID, model.RuntimeStatusOffline); err != nil {
-			return 0, fmt.Errorf("mark runtime %s offline stale: %w", runtimeID, err)
-		}
+		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit mark stale runtimes transaction: %w", err)
 	}
-	return len(runtimeIDs), nil
+	return count, nil
 }
 
 func (s *Store) pgListNodes(tenantID string, platformAdmin bool) ([]model.Runtime, error) {
@@ -1481,16 +1434,7 @@ FROM fugue_runtimes AS r
 func (s *Store) pgGetRuntime(id string) (model.Runtime, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-
-	runtime, err := scanRuntime(s.db.QueryRowContext(ctx, `
-SELECT id, tenant_id, name, machine_name, type, access_mode, public_offer_json, pool_mode, connection_mode, status, endpoint, labels_json, node_key_id, cluster_node_name, fingerprint_prefix, fingerprint_hash, agent_key_prefix, agent_key_hash, last_seen_at, last_heartbeat_at, created_at, updated_at
-FROM fugue_runtimes
-WHERE id = $1
-`, id))
-	if err != nil {
-		return model.Runtime{}, mapDBErr(err)
-	}
-	return runtime, nil
+	return runtimepg.Get(ctx, s.db, id)
 }
 
 func (s *Store) pgDetachRuntimeOwnership(runtimeID string) (model.Runtime, error) {
@@ -1555,19 +1499,7 @@ func (s *Store) pgDeleteRuntime(runtimeID string) (model.Runtime, error) {
 }
 
 func (s *Store) pgGetRuntimeTx(ctx context.Context, tx *sql.Tx, id string, forUpdate bool) (model.Runtime, error) {
-	query := `
-SELECT id, tenant_id, name, machine_name, type, access_mode, public_offer_json, pool_mode, connection_mode, status, endpoint, labels_json, node_key_id, cluster_node_name, fingerprint_prefix, fingerprint_hash, agent_key_prefix, agent_key_hash, last_seen_at, last_heartbeat_at, created_at, updated_at
-FROM fugue_runtimes
-WHERE id = $1
-`
-	if forUpdate {
-		query += ` FOR UPDATE`
-	}
-	runtime, err := scanRuntime(tx.QueryRowContext(ctx, query, id))
-	if err != nil {
-		return model.Runtime{}, mapDBErr(err)
-	}
-	return runtime, nil
+	return runtimepg.GetTx(ctx, tx, id, forUpdate)
 }
 
 func (s *Store) pgFindRuntimeByFingerprintTx(ctx context.Context, tx *sql.Tx, tenantID, fingerprintHash string, forUpdate bool) (model.Runtime, bool, error) {
@@ -1629,16 +1561,7 @@ ORDER BY updated_at DESC, created_at DESC
 }
 
 func (s *Store) pgDeleteRuntimeAccessGrantsTx(ctx context.Context, tx *sql.Tx, runtimeID string) error {
-	if strings.TrimSpace(runtimeID) == "" {
-		return nil
-	}
-	if _, err := tx.ExecContext(ctx, `
-DELETE FROM fugue_runtime_access_grants
-WHERE runtime_id = $1
-`, runtimeID); err != nil {
-		return fmt.Errorf("delete runtime access grants for %s: %w", runtimeID, err)
-	}
-	return nil
+	return runtimepg.DeleteAccessGrantsTx(ctx, tx, runtimeID)
 }
 
 func (s *Store) pgDetachRuntimeOwnershipTx(ctx context.Context, tx *sql.Tx, runtime *model.Runtime, now time.Time) error {
@@ -1720,58 +1643,11 @@ WHERE tenant_id = $1
 }
 
 func (s *Store) pgInsertRuntimeTx(ctx context.Context, tx *sql.Tx, runtime model.Runtime) error {
-	labelsJSON, err := marshalNullableJSON(runtime.Labels)
-	if err != nil {
-		return err
-	}
-	publicOfferJSON, err := marshalNullableJSON(runtime.PublicOffer)
-	if err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `
-INSERT INTO fugue_runtimes (id, tenant_id, name, machine_name, type, access_mode, public_offer_json, pool_mode, connection_mode, status, endpoint, labels_json, node_key_id, cluster_node_name, fingerprint_prefix, fingerprint_hash, agent_key_prefix, agent_key_hash, last_seen_at, last_heartbeat_at, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
-`, runtime.ID, nullIfEmpty(runtime.TenantID), runtime.Name, runtime.MachineName, runtime.Type, normalizeRuntimeAccessMode(runtime.Type, runtime.AccessMode), publicOfferJSON, model.NormalizeRuntimePoolMode(runtime.Type, runtime.PoolMode), runtime.ConnectionMode, runtime.Status, runtime.Endpoint, labelsJSON, nullIfEmpty(runtime.NodeKeyID), runtime.ClusterNodeName, runtime.FingerprintPrefix, runtime.FingerprintHash, runtime.AgentKeyPrefix, runtime.AgentKeyHash, runtime.LastSeenAt, runtime.LastHeartbeatAt, runtime.CreatedAt, runtime.UpdatedAt); err != nil {
-		return mapDBErr(err)
-	}
-	return nil
+	return runtimepg.InsertTx(ctx, tx, runtime)
 }
 
 func (s *Store) pgUpdateRuntimeTx(ctx context.Context, tx *sql.Tx, runtime model.Runtime) error {
-	labelsJSON, err := marshalNullableJSON(runtime.Labels)
-	if err != nil {
-		return err
-	}
-	publicOfferJSON, err := marshalNullableJSON(runtime.PublicOffer)
-	if err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `
-UPDATE fugue_runtimes
-SET name = $2,
-	machine_name = $3,
-	type = $4,
-	access_mode = $5,
-	public_offer_json = $6,
-	pool_mode = $7,
-	connection_mode = $8,
-	status = $9,
-	endpoint = $10,
-	labels_json = $11,
-	node_key_id = $12,
-	cluster_node_name = $13,
-	fingerprint_prefix = $14,
-	fingerprint_hash = $15,
-	agent_key_prefix = $16,
-	agent_key_hash = $17,
-	last_seen_at = $18,
-	last_heartbeat_at = $19,
-	updated_at = $20
-WHERE id = $1
-`, runtime.ID, runtime.Name, runtime.MachineName, runtime.Type, normalizeRuntimeAccessMode(runtime.Type, runtime.AccessMode), publicOfferJSON, model.NormalizeRuntimePoolMode(runtime.Type, runtime.PoolMode), runtime.ConnectionMode, runtime.Status, runtime.Endpoint, labelsJSON, nullIfEmpty(runtime.NodeKeyID), runtime.ClusterNodeName, runtime.FingerprintPrefix, runtime.FingerprintHash, runtime.AgentKeyPrefix, runtime.AgentKeyHash, runtime.LastSeenAt, runtime.LastHeartbeatAt, runtime.UpdatedAt); err != nil {
-		return fmt.Errorf("update runtime %s: %w", runtime.ID, err)
-	}
-	return nil
+	return runtimepg.UpdateTx(ctx, tx, runtime)
 }
 
 func (s *Store) pgListApps(tenantID string, platformAdmin bool) ([]model.App, error) {
@@ -5448,7 +5324,7 @@ ORDER BY created_at ASC
 
 	grants := make([]model.RuntimeAccessGrant, 0)
 	for rows.Next() {
-		grant, err := scanRuntimeAccessGrant(rows)
+		grant, err := runtimepg.ScanAccessGrant(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -5492,16 +5368,9 @@ func (s *Store) pgGrantRuntimeAccess(runtimeID, ownerTenantID, granteeTenantID s
 		return model.RuntimeAccessGrant{}, ErrNotFound
 	}
 
-	now := time.Now().UTC()
-	grant, err := scanRuntimeAccessGrant(tx.QueryRowContext(ctx, `
-INSERT INTO fugue_runtime_access_grants (runtime_id, tenant_id, created_at, updated_at)
-VALUES ($1, $2, $3, $4)
-ON CONFLICT (runtime_id, tenant_id) DO UPDATE SET
-	updated_at = EXCLUDED.updated_at
-RETURNING runtime_id, tenant_id, created_at, updated_at
-`, runtimeID, granteeTenantID, now, now))
+	grant, err := runtimepg.GrantAccessTx(ctx, tx, runtimeID, granteeTenantID, time.Now().UTC())
 	if err != nil {
-		return model.RuntimeAccessGrant{}, fmt.Errorf("grant runtime access: %w", err)
+		return model.RuntimeAccessGrant{}, err
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -5528,19 +5397,14 @@ func (s *Store) pgRevokeRuntimeAccess(runtimeID, ownerTenantID, granteeTenantID 
 		return false, ErrNotFound
 	}
 
-	result, err := tx.ExecContext(ctx, `
-DELETE FROM fugue_runtime_access_grants
-WHERE runtime_id = $1
-  AND tenant_id = $2
-`, runtimeID, granteeTenantID)
+	revoked, err := runtimepg.RevokeAccessTx(ctx, tx, runtimeID, granteeTenantID)
 	if err != nil {
-		return false, fmt.Errorf("revoke runtime access: %w", err)
+		return false, err
 	}
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("commit revoke runtime access transaction: %w", err)
 	}
-	rowsAffected, _ := result.RowsAffected()
-	return rowsAffected > 0, nil
+	return revoked, nil
 }
 
 func (s *Store) pgSetRuntimeAccessMode(runtimeID, ownerTenantID, accessMode string) (model.Runtime, error) {
@@ -5878,14 +5742,6 @@ func scanNodeKey(scanner sqlScanner) (model.NodeKey, error) {
 
 func scanRuntime(scanner sqlScanner) (model.Runtime, error) {
 	return runtimepg.ScanRuntime(scanner)
-}
-
-func scanRuntimeAccessGrant(scanner sqlScanner) (model.RuntimeAccessGrant, error) {
-	var grant model.RuntimeAccessGrant
-	if err := scanner.Scan(&grant.RuntimeID, &grant.TenantID, &grant.CreatedAt, &grant.UpdatedAt); err != nil {
-		return model.RuntimeAccessGrant{}, err
-	}
-	return grant, nil
 }
 
 func scanApp(scanner sqlScanner) (model.App, error) {

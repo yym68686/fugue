@@ -280,7 +280,7 @@ class SelectionTest(unittest.TestCase):
                   "./internal/store/internal/imagecache", "./internal/store/internal/machines",
                   "./internal/store/internal/managedsshpg",
                   "./internal/store/internal/projectroutepg",
-                  "./internal/store/internal/qualityevidence"]
+                  "./internal/store/internal/qualityevidence", "./internal/store/internal/runtimepg"]
         audits = [pkg(label.removeprefix("./")) for label in labels]
         guards = shadow.APPLICATION_SOURCE_TEST_CONSUMERS
         options = {"application_source_tests": guards}
@@ -329,7 +329,7 @@ class SelectionTest(unittest.TestCase):
                 pkg("internal/observationstorage/internal/edgequality"), pkg("internal/store/internal/imagecache"),
                 pkg("internal/store/internal/machines"), pkg("internal/store/internal/managedsshpg"),
                 pkg("internal/store/internal/projectroutepg"),
-                pkg("internal/store/internal/qualityevidence"),
+                pkg("internal/store/internal/qualityevidence"), pkg("internal/store/internal/runtimepg"),
                 *repository_consumers(),
             ]),
             patch.object(prepush, "ROOT", ROOT),

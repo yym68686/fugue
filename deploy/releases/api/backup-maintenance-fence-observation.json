@@ -1,1 +1,4 @@
-{"schema":"fugue.backup-execution-api-cleanup/v2","workerRevision":"0b94d0d43782a6bd186db3523e1e91224c854e06"}
+{
+  "schema": "fugue.backup-execution-api-cleanup/v2",
+  "workerRevision": "0b94d0d43782a6bd186db3523e1e91224c854e06"
+}

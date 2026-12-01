@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -12,37 +11,15 @@ import (
 )
 
 func (s *Store) SyncManagedSharedLocationRuntimes(locations []map[string]string) error {
-	return runtimepg.SyncManagedSharedLocations(s.db, s.managedSharedLocationRows(), locations)
+	return runtimepg.SyncManagedSharedLocations(s.db, locations)
 }
 
 func (s *Store) EnsureManagedSharedLocationRuntime(labels map[string]string) error {
-	return runtimepg.EnsureManagedSharedLocation(s.db, s.managedSharedLocationRows(), labels)
+	return runtimepg.EnsureManagedSharedLocation(s.db, labels)
 }
 
 func (s *Store) EnsureManagedSharedLocationLabels(labels map[string]string) (model.Runtime, bool, error) {
-	return runtimepg.EnsureManagedSharedLocationLabels(s.db, s.managedSharedLocationRows(), labels)
-}
-
-func (s *Store) managedSharedLocationRows() runtimepg.LocationRows {
-	return runtimepg.LocationRows{
-		LockRuntime: func(ctx context.Context, tx *sql.Tx, id string) (model.Runtime, error) {
-			return s.pgGetRuntimeTx(ctx, tx, id, true)
-		},
-		FindLocation: func(ctx context.Context, tx *sql.Tx, id string) (model.Runtime, bool, error) {
-			runtimeObj, err := s.pgGetRuntimeTx(ctx, tx, id, true)
-			if errors.Is(err, ErrNotFound) {
-				return model.Runtime{}, false, nil
-			}
-			if err == nil && runtimeObj.Type != model.RuntimeTypeManagedShared {
-				return model.Runtime{}, false, ErrConflict
-			}
-			return runtimeObj, err == nil, err
-		},
-		InsertRuntime:      s.pgInsertRuntimeTx,
-		UpdateRuntime:      s.pgUpdateRuntimeTx,
-		DeleteAccessGrants: s.pgDeleteRuntimeAccessGrantsTx,
-		DeleteRuntime:      s.pgDeleteRuntimeTx,
-	}
+	return runtimepg.EnsureManagedSharedLocationLabels(s.db, labels)
 }
 
 func (s *Store) pgRuntimeHasDeleteBlockersTx(ctx context.Context, tx *sql.Tx, runtimeID string) (bool, error) {
@@ -93,14 +70,5 @@ SELECT EXISTS (
 }
 
 func (s *Store) pgDeleteRuntimeTx(ctx context.Context, tx *sql.Tx, runtimeID string) error {
-	if strings.TrimSpace(runtimeID) == "" {
-		return nil
-	}
-	if _, err := tx.ExecContext(ctx, `
-DELETE FROM fugue_runtimes
-WHERE id = $1
-`, runtimeID); err != nil {
-		return fmt.Errorf("delete runtime %s: %w", runtimeID, err)
-	}
-	return nil
+	return runtimepg.DeleteTx(ctx, tx, runtimeID)
 }
