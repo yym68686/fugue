@@ -1,38 +1,36 @@
-# Automatic PostgreSQL CPU request downscale
+# Automatic PostgreSQL CPU request adjustment
 
-The controller queues `database_resize` operations for explicitly enrolled
-databases during ManagedApp reconciliation. It uses the existing PostgreSQL
-request recommendation (P75 over the configured right-sizing window, default
-168 hours / 12 samples, rounded up to 5m with a 1m floor). The last CPU sample
-must be at most 15 minutes old. The app must allow automatic right-sizing.
-Changes below 5m or 5% are skipped; failed automatic operations back off for
-six hours. The operation preserves the live memory requests and limits and CPU
-limit, including when bootstrap resources differ from live Pod resources.
+Fugue enables automatic CPU request adjustment for managed PostgreSQL by
+default. The database uses its own policy regardless of the application's
+right-sizing setting. The controller uses the CPU P75 over seven days, with
+at least 12 valid CPU samples and a latest sample no older than 15 minutes.
+It rounds up to 5m with a 1m floor, caps the target at the live CPU limit if
+present, and adjusts in either direction for changes of at least 5m and 5%.
+A completed operation has a one-hour cooldown. After a failure, the controller
+waits six hours before scheduling an equivalent class of operation.
 
-Configure `controller.managedPostgresInPlaceResize.autoCPURequestDownscaleTargets`
-in Helm, or `FUGUE_MANAGED_POSTGRES_AUTO_CPU_REQUEST_DOWNSCALE_TARGETS_JSON` in
-the controller Deployment. Each JSON entry requires `service_id`, `namespace`,
-`cluster`, `cluster_uid`, and `system_id`. Empty or invalid enrollment disables
-automatic downscale. Enrollment grants the CPU request downscale direction to
-that exact database; the global direction gate can remain closed. Production
-enrollment is stored in `deploy/releases/controller/resources.json` and must
-be changed through the declarative CI release path.
+App-owned databases and standalone databases exclusively bound to one app
+use the same policy. The current lifecycle operation requires an app
+association and a healthy, single-instance PostgreSQL primary. Suspended
+databases and workloads on billing hold wait. Lifecycle locking continues to
+serialize adjustments with manual operations, backups, imports, and restores.
 
-Enrollment is checked before queueing and on every execution observation.
-The queued system actor includes the Cluster UID and PostgreSQL system ID,
-so reusing a name or changing enrollment cannot apply an old recommendation
-to a replacement database. Non-CPU envelope drift blocks automatic operations.
+Only the live CPU request changes. The executor checks that the Pod and
+database process still match the recommendation, verifies the Pod's effective
+request and QoS class, and uses the Kubernetes Pod `/resize` subresource.
+It checks SQL connectivity and actual resource convergence before saving
+the verified runtime target. A pending mutation retains its operation claim
+across controller handoff. The policy preserves the bootstrap template, live
+CPU limit, and live memory resources and provides no restart fallback.
 
-App-owned databases and standalone databases exclusively bound to one app are
-supported. Shared databases and databases owned by a different app are refused.
-Standalone enrollment is internal to automatic CPU operations; the public
-manual resize endpoint retains its app-owned service contract.
-Store lifecycle locking and backup/import/restore admission remain in force.
-Execution uses the existing `/resize` operation with SQL probes and Pod UID,
-container start time, restart, resource convergence, and init-floor checks.
-There is no delete, restart, or rolling replacement fallback. Runtime resource
-targets persist only after verified completion; bootstrap resources stay intact.
+The platform switch is
+`controller.managedPostgresInPlaceResize.autoCPURequestResizeEnabled` in
+Helm or `FUGUE_MANAGED_POSTGRES_AUTO_CPU_REQUEST_RESIZE_ENABLED` in the
+controller environment. Setting it to `false` stops fresh automatic CPU
+request changes. Existing recovery and manual operation policy still apply.
+Release production settings through the declarative controller workflow.
 
-Verify the system actor and completed `database_resize` operation, then compare
-Pod desired and actual requests, UID, restart count, and SQL probe evidence.
-Do not infer a successful adjustment merely from the enrollment environment.
+Observe `fugue_managed_postgres_auto_cpu_request_resize_enabled` and look
+for system operations with actor prefix `fugue-controller/postgres-cpu-request/`.
+Verify a completed `database_resize`, then compare the Pod's desired and
+actual requests, UID, start time, and restart count with the recorded evidence.

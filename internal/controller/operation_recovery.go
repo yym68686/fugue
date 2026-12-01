@@ -64,14 +64,16 @@ func (s *Service) recoverCompletedManagedDeploys(ctx context.Context) error {
 			}
 			continue
 		}
+		automaticPostgresCPU := store.IsManagedPostgresAutomaticCPURequest(op)
+		restoringPostgresResources := strings.HasPrefix(op.RequestedByID, postgresRestoreRuntimeActor+"/")
 		if op.Type == model.OperationTypeDatabaseResize && op.Status == model.OperationStatusRunning && op.ExecutionMode == model.ExecutionModeManaged &&
-			(strings.HasPrefix(op.RequestedByID, managedPostgresAutoMemoryActor+"/") || strings.HasPrefix(op.RequestedByID, postgresRestoreRuntimeActor+"/")) {
+			(automaticPostgresCPU || restoringPostgresResources || strings.HasPrefix(op.RequestedByID, managedPostgresAutoMemoryActor+"/")) {
 			if release, acquired := s.operationQueue.ReserveRecovery(op.ID); acquired {
 				call, cancel := context.WithTimeout(ctx, 20*time.Second)
 				app, err := s.Store.GetApp(op.AppID)
 				if err == nil {
 					err = s.executeManagedDatabaseResizeOperation(call, op, app)
-					if strings.HasPrefix(op.RequestedByID, postgresRestoreRuntimeActor+"/") && err != nil &&
+					if (automaticPostgresCPU || restoringPostgresResources) && err != nil &&
 						!errors.Is(err, errManagedPostgresResizeUnsettled) && !errors.Is(err, errManagedPostgresLifecycleOwnershipUnknown) &&
 						!errors.Is(err, errOperationNoLongerActive) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 						_, err = s.Store.FailManagedOperationGuarded(op, err.Error())

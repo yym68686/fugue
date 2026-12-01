@@ -1573,7 +1573,11 @@ func operationCanUpdateProgress(op model.Operation) bool {
 func isRequeueableManagedOperation(op model.Operation) bool {
 	// Resize recovery must retain the original attempt and its durable journal.
 	// Requeueing would make an already accepted mutation cancellable as pending.
-	return op.Status == model.OperationStatusRunning && op.ExecutionMode == model.ExecutionModeManaged && !model.IsAppRequestResize(op.Type) && op.Type != pgimage.OperationType && op.Type != model.OperationTypeDatabaseSourceRetire && op.Type != model.OperationTypeDatabaseReplicaRetire && op.Type != model.OperationTypeAppStorageUnmount
+	return op.Status == model.OperationStatusRunning && op.ExecutionMode == model.ExecutionModeManaged &&
+		!model.IsAppRequestResize(op.Type) &&
+		!(op.Type == model.OperationTypeDatabaseResize && IsManagedPostgresAutomaticCPURequest(op)) &&
+		op.Type != pgimage.OperationType && op.Type != model.OperationTypeDatabaseSourceRetire &&
+		op.Type != model.OperationTypeDatabaseReplicaRetire && op.Type != model.OperationTypeAppStorageUnmount
 }
 
 func requeueManagedOperationState(op *model.Operation, message string) {

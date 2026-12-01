@@ -318,17 +318,15 @@ func TestControllerFromEnvDefaultsManagedPostgresInPlaceResizeClosed(t *testing.
 	}
 }
 
-func TestManagedPostgresCPURequestEnrollmentFailsClosed(t *testing.T) {
-	valid := `[{"service_id":"service-db","namespace":"tenant-a","cluster":"database","cluster_uid":"cluster-uid","system_id":"123"}]`
-	t.Setenv("FUGUE_MANAGED_POSTGRES_AUTO_CPU_REQUEST_DOWNSCALE_TARGETS_JSON", valid)
-	cfg := ControllerFromEnv().ManagedPostgresInPlaceResize
-	if len(cfg.AutoCPURequestDownscaleTargets) != 1 || cfg.AutoCPURequestDownscaleTargets[0].SystemID != "123" {
-		t.Fatalf("missing enrollment %+v", cfg)
+func TestManagedPostgresAutoCPURequestDefaultsOnAndCanBeDisabled(t *testing.T) {
+	key := "FUGUE_MANAGED_POSTGRES_AUTO_CPU_REQUEST_RESIZE_ENABLED"
+	t.Setenv(key, "")
+	if !ControllerFromEnv().ManagedPostgresInPlaceResize.AutoCPURequestResizeEnabled {
+		t.Fatal("automatic database CPU request resize must default on")
 	}
-	for _, raw := range []string{"", "bad-json", `[{"service_id":"service-db"}]`, valid[:len(valid)-1] + "," + valid[1:]} {
-		if targets := parseManagedPostgresCPURequestTargets(raw); len(targets) != 0 {
-			t.Fatalf("invalid enrollment accepted: %s", raw)
-		}
+	t.Setenv(key, "false")
+	if ControllerFromEnv().ManagedPostgresInPlaceResize.AutoCPURequestResizeEnabled {
+		t.Fatal("explicit CPU request policy switch was ignored")
 	}
 }
 

@@ -113,11 +113,15 @@ func managedPostgresLiveResourceSpec(current kubeResourceRequirements) (*model.R
 // not just a reusable Cluster name. The source memory request also fences drift
 // between queueing and execution, while allowing our own target to converge.
 func managedPostgresMemoryActor(snapshot managedPostgresResizeSnapshot, sourceMemory int64) string {
+	return managedPostgresAutoMemoryActor + "/" + managedPostgresResizeProcessIdentity(snapshot) + "/" + strconv.FormatInt(sourceMemory, 10)
+}
+
+func managedPostgresResizeProcessIdentity(snapshot managedPostgresResizeSnapshot) string {
 	o := snapshot.Observation
 	identity, _ := json.Marshal([]any{o.Namespace, snapshot.Cluster.Metadata.Name, snapshot.Cluster.Metadata.UID,
 		snapshot.Cluster.Status.SystemID, o.PodUID, o.ContainerStartedAt, o.RestartCount})
 	sum := sha256.Sum256(identity)
-	return managedPostgresAutoMemoryActor + "/" + hex.EncodeToString(sum[:]) + "/" + strconv.FormatInt(sourceMemory, 10)
+	return hex.EncodeToString(sum[:])
 }
 
 func validateManagedPostgresAutomaticMemoryTarget(actor string, snapshot managedPostgresResizeSnapshot, target kubeResourceRequirements) error {

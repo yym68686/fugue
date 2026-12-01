@@ -1,16 +1,46 @@
 package store
 
 import (
+	"context"
+	"fmt"
 	"strings"
 	"time"
 
 	"fugue/internal/model"
 )
 
-const ManagedPostgresAutoCPURequestActorPrefix = "fugue-controller/postgres-cpu-request-downscale"
+const ManagedPostgresAutoCPURequestActorPrefix = "fugue-controller/postgres-cpu-request"
+const LegacyManagedPostgresAutoCPURequestActorPrefix = "fugue-controller/postgres-cpu-request-downscale"
 const ManagedPostgresAutoCPULimitActorPrefix = "fugue-controller/postgres-cpu-limit-upscale"
 const ManagedPostgresAutoMemoryRequestActorPrefix = "fugue-controller/postgres-memory-request"
 const ManagedPostgresRestoreRuntimeActorPrefix = "fugue-controller/postgres-restore-runtime-resources"
+
+func IsManagedPostgresAutomaticCPURequest(op model.Operation) bool {
+	return op.RequestedByType == model.ActorTypeSystem &&
+		(strings.HasPrefix(op.RequestedByID, ManagedPostgresAutoCPURequestActorPrefix+"/") ||
+			strings.HasPrefix(op.RequestedByID, LegacyManagedPostgresAutoCPURequestActorPrefix+"/"))
+}
+
+// Defer repeated CPU recommendations after a failed or recently completed
+// automatic resize. The lifecycle transaction separately excludes active work.
+func (s *Store) ManagedPostgresAutoCPURequestBackoff(ctx context.Context, tenantID, serviceID string, now time.Time) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var blocked bool
+	err := s.db.QueryRowContext(ctx, `
+SELECT EXISTS (
+    SELECT 1 FROM fugue_operations
+    WHERE tenant_id = $1 AND service_id = $2 AND type = $3 AND requested_by_type = $4
+      AND (starts_with(requested_by_id, $5) OR starts_with(requested_by_id, $6))
+      AND ((status = $7 AND updated_at > $8) OR (status = $9 AND updated_at > $10))
+)`, tenantID, serviceID, model.OperationTypeDatabaseResize, model.ActorTypeSystem,
+		ManagedPostgresAutoCPURequestActorPrefix+"/", LegacyManagedPostgresAutoCPURequestActorPrefix+"/",
+		model.OperationStatusFailed, now.Add(-6*time.Hour), model.OperationStatusCompleted, now.Add(-time.Hour)).Scan(&blocked)
+	if err != nil {
+		return false, fmt.Errorf("read PostgreSQL CPU request resize backoff: %w", err)
+	}
+	return blocked, nil
+}
 
 // normalizeManagedPostgresResizeTarget requires a complete resource envelope.
 // A zero CPU limit preserves an existing unlimited allowance. The live resize
@@ -60,7 +90,7 @@ func prepareManagedPostgresResizeOperation(app model.App, op *model.Operation) e
 		return ErrConflict
 	}
 	if !target.AppOwned && (op.RequestedByType != model.ActorTypeSystem ||
-		(!strings.HasPrefix(op.RequestedByID, ManagedPostgresAutoCPURequestActorPrefix+"/") &&
+		(!IsManagedPostgresAutomaticCPURequest(*op) &&
 			!strings.HasPrefix(op.RequestedByID, ManagedPostgresAutoMemoryRequestActorPrefix+"/") && !restore)) {
 		return ErrConflict
 	}
