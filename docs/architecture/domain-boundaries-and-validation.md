@@ -346,7 +346,11 @@ profiles in every measured candidate run. In that mode, a profile mismatch
 or incomplete graph executes the uncached whole-module Go checks rather than
 a narrower test set. The manual daily audit exposes these switches as
 `shadow_build_first` and `shadow_verify_targets`. Neither changes
-`make prepush` or emits a production receipt.
+`make prepush` or emits a production receipt. For a candidate with a resolved
+runtime dependency closure, `--primary-tests-first` starts the selected build
+after the first affected test batch completes, while the remaining contract
+and subprocess suites can continue. The daily audit option is
+`shadow_primary_tests_first` and runs the same selected test and build commands.
 
 For a source-owned writer capability or generator with an implicit downstream
 consumer, use the manual `contract-backup-checkpoint`,
@@ -546,6 +550,16 @@ checks. All 20 candidate samples still timed out. The existing gate passed
 all 20 samples at P95 48.848s. The first candidate built the owner in about
 5s, but the downstream test command ran for approximately 49s before the
 sample deadline. Compiling the owner alone does not resolve downstream cost.
+
+The [backup execution replay](https://github.com/yym68686/fugue/actions/runs/46656051658)
+at `0b94d0d43` ran 20 incremental pairs with the native and both Linux
+artifact graphs checked inside each sample. The candidate passed all samples
+at P95 38.371s and omitted no legacy suites. The uncached oracle passed across
+224 packages. The [private Store runtime repair replay](https://github.com/yym68686/fugue/actions/runs/46656044471)
+matched the same profiles and passed the uncached oracle. Two affected-scope
+samples still timed out. On one such sample the affected tests completed,
+and the selected build timed out after waiting for the full affected suite.
+Both experiments used the 4-CPU Linux amd64 runner with Go parallelism 4.
 
 ## Production isolation decision
 
