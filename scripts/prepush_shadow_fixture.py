@@ -86,6 +86,12 @@ APP_ORIGIN_PROXY_RUNTIME = (
     f'"invalid app target ({SAMPLE_MARKER})"',
 )
 
+VOLUME_USAGE_RUNTIME = (
+    "internal/api/internal/volumeusage/usage.go",
+    '"list persistent volumes: %w"',
+    f'"list persistent volumes ({SAMPLE_MARKER}): %w"',
+)
+
 CONTROLLER_ASSEMBLY_RUNTIME = (
     "internal/controller/leader_election.go",
     '"controller leadership acquired"',
@@ -166,6 +172,7 @@ CASES = {
     "oom-test": (OOM_TEST,),
     "api-assembly-runtime": (API_ASSEMBLY_RUNTIME,),
     "app-origin-proxy-runtime": (APP_ORIGIN_PROXY_RUNTIME,),
+    "volume-usage-runtime": (VOLUME_USAGE_RUNTIME,),
     "controller-assembly-runtime": (CONTROLLER_ASSEMBLY_RUNTIME,),
     "store-assembly-runtime": (STORE_ASSEMBLY_RUNTIME,),
     "store-bootstrap-runtime": (STORE_BOOTSTRAP_RUNTIME,),

@@ -305,7 +305,9 @@ exposes this profile through `shadow_incremental`. It offers operation queue,
 backup usage, retirement, installer policy, LocalPV's embedded Python test and
 cross-domain edit cases. API, Controller and Store assembly cases measure a
 single edit in each root package. The artifact content case measures an edit
-in a private domain that Store imports. The `contract-localpv-inventory` audit separately
+in a private domain that Store imports. `volume-usage-runtime` measures a
+private API domain whose regular Go test closure excludes Controller and
+Store. The `contract-localpv-inventory` audit separately
 requires the exact uncached domain guard to reject Controller acquisition of
 the API's snapshot writer on native and both artifact profiles.
 
