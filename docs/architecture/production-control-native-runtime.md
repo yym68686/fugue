@@ -1107,6 +1107,25 @@ These reads do not grant write authority or prove drainage. Keep the legacy
 rollout witness until the native path is validated on the actual production
 workload, including static RBAC and the separate API predecessor checks.
 
+For API cleanup, a scan is not evidence of a completed backup. Install
+`internal/schemamigrate/backup_execution_artifact_observation.sql` as the
+source table and schema administrator, and explicitly add only EXECUTE on
+`fugue_backup_execution.worker_postgres_artifact_v1(text,text,timestamptz)`
+to the dedicated observer. Use
+`fugue-production-control observe-backup-postgres-artifact CONFIG POD_NAME POD_UID CONTAINER_STARTED_AT`
+with the name, UID and container start of the **same** independently verified
+Ready Worker Pod and compare the reported ownership timestamp before and after
+API cleanup. In one read-only PostgreSQL snapshot the observer requires a
+fresh scan by that UID and a successful scheduled or retried logical PostgreSQL
+backup after the recorded ownership transfer and container start. The latest
+matching run must have finished within six hours under that Pod's claim prefix
+and have a nonempty active dump artifact. The report includes completion time,
+artifact count and bytes, without run or tenant identifiers, object keys, or
+claim tokens. A missing report blocks using this as cleanup evidence; it is
+not a general Worker rollout health gate. This observation does not verify
+object availability or restore, prove the API predecessor and retained release,
+or authorize any write.
+
 ## Single-Deployment release draft
 
 For a private leader-elected Deployment, the standalone release contract

@@ -87,8 +87,10 @@ jobs:
           FUGUE_STORE_TEST_POSTGRES: postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test?sslmode=disable
         run: |
           set -euo pipefail
-          go test -mod=readonly -count=1 -run 'TestPostgres(TLSIssuerObserver|SampleRetentionObserver|BackupExecutionObserver)|TestBackupExecutionProgress|TestCompareTLSIssuerLegacyOwner|TestCapacity(AuthorityCheck|RecoveryObserver)' \
-            ./internal/productioncontrol ./cmd/fugue-production-control
+          go test -mod=readonly -count=1 -json -run 'TestPostgres(TLSIssuerObserver|SampleRetentionObserver|BackupExecutionObserver)|TestBackupExecutionProgress|TestCompareTLSIssuerLegacyOwner|TestCapacity(AuthorityCheck|RecoveryObserver)' \
+            ./internal/productioncontrol ./cmd/fugue-production-control | tee "$RUNNER_TEMP/fugue-observer-tests.json"
+          jq -se 'any(.[]; .Action == "pass" and .Test == "TestPostgresBackupExecutionObserver")' \
+            "$RUNNER_TEMP/fugue-observer-tests.json"
           FUGUE_DATABASE_URL="$FUGUE_STORE_TEST_POSTGRES" go run -mod=readonly ./cmd/fugue-store-setup
           go test -mod=readonly -count=1 -json -run '^TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim$' ./internal/store \
             | tee "$RUNNER_TEMP/fugue-backup-observer-test.json"

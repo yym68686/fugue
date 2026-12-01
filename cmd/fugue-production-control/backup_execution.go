@@ -44,6 +44,23 @@ func observeBackupExecution(ctx context.Context, args []string, out io.Writer) e
 	return json.NewEncoder(out).Encode(observation)
 }
 
+func observeBackupPostgresArtifact(ctx context.Context, args []string, out io.Writer) error {
+	started, err := time.Parse(time.RFC3339Nano, args[3])
+	if err != nil {
+		return errors.New("invalid Worker container start time")
+	}
+	provider, db, err := openBackupExecutionObserver(args[0])
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	observation, err := provider.ObservePostgresArtifact(ctx, db, args[1], args[2], started)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(out).Encode(observation)
+}
+
 func openBackupExecutionObserver(path string) (productioncontrol.BackupExecutionObserver, *sql.DB, error) {
 	var settings struct {
 		Provider productioncontrol.BackupExecutionObserver `json:"provider"`

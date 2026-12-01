@@ -2,9 +2,11 @@ package productioncontrol
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -90,6 +92,11 @@ func TestPostgresBackupExecutionObserver(t *testing.T) {
 		CREATE SCHEMA fugue_backup_execution;
 		REVOKE ALL ON SCHEMA fugue_backup_execution FROM PUBLIC;
 		CREATE TABLE public.fugue_meta (key text PRIMARY KEY, value text, updated_at timestamptz);
+		CREATE TABLE public.fugue_backup_runs (id text, status text, trigger text, target_type text,
+			target_json jsonb, lease_owner text, started_at timestamptz, finished_at timestamptz,
+			artifact_count integer, bytes_written bigint);
+		CREATE TABLE public.fugue_backup_artifacts (run_id text, kind text, status text,
+			size_bytes bigint, object_key text, physical_deleted_at timestamptz);
 		CREATE FUNCTION fugue_backup_execution.record_scan_v1(text)
 			RETURNS timestamptz LANGUAGE sql AS 'SELECT statement_timestamp()';
 		REVOKE ALL ON FUNCTION fugue_backup_execution.record_scan_v1(text) FROM PUBLIC;`)
@@ -151,4 +158,94 @@ func TestPostgresBackupExecutionObserver(t *testing.T) {
 	exec(`UPDATE public.fugue_meta SET value='worker' WHERE key='backup-execution/owner/v1'`)
 	exec(`UPDATE public.fugue_meta SET value='not-a-pod' WHERE key='backup-execution/scan/v1'`)
 	reject(provider, reader)
+
+	exec(`UPDATE public.fugue_meta SET value='` + backupObserverPod + `', updated_at=statement_timestamp()
+		WHERE key='backup-execution/scan/v1'`)
+	// Run this disposable fixture separately from the store's real Worker
+	// fixture, which also creates this cluster-level login.
+	exec(`CREATE ROLE fugue_backup_execution_worker LOGIN;
+		GRANT USAGE ON SCHEMA fugue_backup_execution TO fugue_backup_execution_worker;
+		GRANT EXECUTE ON FUNCTION fugue_backup_execution.record_scan_v1(text) TO fugue_backup_execution_worker`)
+	defer func() {
+		if _, err := db.Exec("DROP OWNED BY fugue_backup_execution_worker; DROP ROLE fugue_backup_execution_worker"); err != nil {
+			t.Error(err)
+		}
+	}()
+	const podName = "backup-execution-worker-abcd"
+	queryArtifact := func(name, uid string, since time.Time) (BackupPostgresArtifactObservation, error) {
+		return provider.ObservePostgresArtifact(ctx, reader, name, uid, since)
+	}
+	refuseArtifact := func(name, uid string, since time.Time, reason string) {
+		t.Helper()
+		report, err := queryArtifact(name, uid, since)
+		if err == nil || !strings.Contains(err.Error(), reason) || report != (BackupPostgresArtifactObservation{}) {
+			t.Fatalf("wanted rejection (%s), got %+v (%v)", reason, report, err)
+		}
+	}
+	refuseArtifact(podName, backupObserverPod, started, "projection is unavailable")
+	raw, err = os.ReadFile("../schemamigrate/backup_execution_artifact_observation.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(string(raw))
+	exec(string(raw))
+	refuseArtifact(podName, backupObserverPod, started, "projection is unavailable")
+	const function = "fugue_backup_execution.worker_postgres_artifact_v1(text,text,timestamptz)"
+	exec("GRANT EXECUTE ON FUNCTION " + function + " TO " + role)
+	if got, err = provider.Observe(ctx, reader); err != nil || !got.WorkerScanCapable {
+		t.Fatalf("scan-only observation with the exact optional grant = %+v (%v)", got, err)
+	}
+	refuseArtifact(podName, backupObserverPod, started, "no recent completed")
+	exec(`INSERT INTO public.fugue_backup_runs
+		VALUES ('private-run-id-a', 'succeeded', 'scheduled', 'app-database', '{}',
+			'fugue-backup-execution-worker/` + podName + `_1780000031_b7b7b7b7b7b7',
+			statement_timestamp()-interval '20 seconds', statement_timestamp()-interval '10 seconds', 1, 1024)`)
+	refuseArtifact(podName, backupObserverPod, started, "no recent completed")
+	exec(`INSERT INTO public.fugue_backup_artifacts VALUES
+		('private-run-id-a','app-pg-dump','active',1024,'private-object-key-a',NULL)`)
+	report, err := queryArtifact(podName, backupObserverPod, started)
+	if err != nil || report.ArtifactCount != 1 || report.BytesWritten != 1024 || report.PodName != podName ||
+		report.FinishedAt.IsZero() || report.OwnerAt == nil || !report.OwnerAt.Equal(*got.OwnerAt) {
+		t.Fatalf("completion evidence = %+v (%v)", report, err)
+	}
+	if raw, err := json.Marshal(report); err != nil || strings.Contains(string(raw), "private-") ||
+		strings.Contains(string(raw), "b7b7b7b7b7b7") {
+		t.Fatalf("unexpected completion evidence output %s (%v)", raw, err)
+	}
+
+	refuseArtifact("backup-execution-worker-abc", backupObserverPod, started, "no recent completed")
+	refuseArtifact(podName, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", started, "no fresh scan")
+	refuseArtifact(podName, backupObserverPod, report.FinishedAt, "no recent completed")
+	refuseArtifact("invalid/pod", backupObserverPod, started, "invalid")
+
+	for _, tc := range []struct {
+		reason string
+		change string
+		undo   string
+	}{
+		{"no recent completed", "UPDATE public.fugue_backup_runs SET status='running'", "UPDATE public.fugue_backup_runs SET status='succeeded'"},
+		{"no recent completed", "UPDATE public.fugue_backup_runs SET trigger='manual'", "UPDATE public.fugue_backup_runs SET trigger='retry'"},
+		{"no recent completed", `UPDATE public.fugue_backup_runs SET target_json='{"engine":"longhorn"}'`, `UPDATE public.fugue_backup_runs SET target_json='{"engine":"logical-pgdump"}'`},
+		{"no recent completed", "UPDATE public.fugue_backup_artifacts SET physical_deleted_at=statement_timestamp()", "UPDATE public.fugue_backup_artifacts SET physical_deleted_at=NULL"},
+		{"no recent completed", "UPDATE public.fugue_backup_artifacts SET status='expired'", "UPDATE public.fugue_backup_artifacts SET status='active'"},
+		{"no recent completed", `UPDATE public.fugue_backup_runs SET started_at=statement_timestamp()-interval '8 hours',finished_at=statement_timestamp()-interval '7 hours';
+			UPDATE public.fugue_meta SET updated_at=statement_timestamp()-interval '9 hours' WHERE key='backup-execution/owner/v1'`,
+			`UPDATE public.fugue_backup_runs SET started_at=statement_timestamp()-interval '20 seconds',finished_at=statement_timestamp()-interval '10 seconds';
+			UPDATE public.fugue_meta SET updated_at=statement_timestamp()-interval '1 hour' WHERE key='backup-execution/owner/v1'`},
+		{"no recent completed", `UPDATE public.fugue_meta SET updated_at=statement_timestamp()-interval '1 second' WHERE key='backup-execution/owner/v1';
+			UPDATE public.fugue_meta SET updated_at=statement_timestamp() WHERE key='backup-execution/scan/v1'`,
+			"UPDATE public.fugue_meta SET updated_at=statement_timestamp()-interval '1 hour' WHERE key='backup-execution/owner/v1'"},
+		{"no fresh scan", "UPDATE public.fugue_meta SET updated_at=statement_timestamp()-interval '3 minutes' WHERE key='backup-execution/scan/v1'",
+			"UPDATE public.fugue_meta SET updated_at=statement_timestamp() WHERE key='backup-execution/scan/v1'"},
+		{"identity, privileges", "GRANT SELECT (object_key) ON public.fugue_backup_artifacts TO " + role, "REVOKE SELECT (object_key) ON public.fugue_backup_artifacts FROM " + role},
+		{"identity, privileges", "GRANT EXECUTE ON FUNCTION fugue_backup_execution.record_scan_v1(text) TO " + role, "REVOKE EXECUTE ON FUNCTION fugue_backup_execution.record_scan_v1(text) FROM " + role},
+		{"identity, privileges", "ALTER FUNCTION " + function + " RESET search_path", "ALTER FUNCTION " + function + " SET search_path = pg_catalog, pg_temp"},
+	} {
+		exec(tc.change)
+		refuseArtifact(podName, backupObserverPod, started.Add(-10*time.Hour), tc.reason)
+		exec(tc.undo)
+	}
+	if _, err := queryArtifact(podName, backupObserverPod, started); err != nil {
+		t.Fatalf("retry with all evidence restored: %v", err)
+	}
 }

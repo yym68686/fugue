@@ -60,6 +60,10 @@ SELECT NOT pg_catalog.pg_is_in_recovery()
     SELECT FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
     WHERE n.nspname IN ('fugue_backup_execution','fugue_control')
       AND pg_catalog.has_function_privilege(r.oid,p.oid,'EXECUTE')
+      AND NOT (p.oid IS NOT DISTINCT FROM pg_catalog.to_regprocedure(
+        'fugue_backup_execution.worker_postgres_artifact_v1(text,text,timestamptz)')
+        AND p.proowner=n.nspowner AND p.prosecdef AND p.proretset AND p.provolatile='s'
+        AND coalesce(p.proconfig @> ARRAY['search_path=pg_catalog, pg_temp','row_security=off'], false))
   )
   AND NOT EXISTS (
     SELECT FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
@@ -73,10 +77,44 @@ SELECT NOT pg_catalog.pg_is_in_recovery()
   )
 FROM pg_catalog.pg_roles r CROSS JOIN pg_catalog.pg_control_system() control WHERE r.rolname=current_user`
 
-var backupScanPodUID = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+var (
+	backupScanPodUID = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+	backupPodName    = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,251}[a-z0-9])?$`)
+)
+
+// BackupPostgresArtifactObservation is database evidence of a completed managed
+// backup. It does not verify object availability or recovery, or authorize a write.
+type BackupPostgresArtifactObservation struct {
+	BackupExecutionObservation
+	PodName       string    `json:"podName"`
+	FinishedAt    time.Time `json:"finishedAt"`
+	ArtifactCount int64     `json:"artifactCount"`
+	BytesWritten  int64     `json:"bytesWritten"`
+}
+
+type backupWorkerPod struct {
+	name      string
+	uid       string
+	startedAt time.Time
+}
 
 func (p BackupExecutionObserver) Observe(ctx context.Context, db *sql.DB) (BackupExecutionObservation, error) {
-	var none BackupExecutionObservation
+	result, err := p.observe(ctx, db, nil)
+	return result.BackupExecutionObservation, err
+}
+
+// ObservePostgresArtifact requires the name, UID and container start from the
+// same independently verified live Worker Pod. Its scan and completed backup
+// are read on the same primary, in one repeatable-read snapshot.
+func (p BackupExecutionObserver) ObservePostgresArtifact(ctx context.Context, db *sql.DB, name, uid string, startedAt time.Time) (BackupPostgresArtifactObservation, error) {
+	if !backupPodName.MatchString(name) || !backupScanPodUID.MatchString(uid) || startedAt.IsZero() {
+		return BackupPostgresArtifactObservation{}, errors.New("invalid backup execution Worker Pod identity")
+	}
+	return p.observe(ctx, db, &backupWorkerPod{name: name, uid: uid, startedAt: startedAt})
+}
+
+func (p BackupExecutionObserver) observe(ctx context.Context, db *sql.DB, pod *backupWorkerPod) (BackupPostgresArtifactObservation, error) {
+	var none BackupPostgresArtifactObservation
 	if db == nil || p.Validate() != nil {
 		return none, errors.New("invalid backup execution observer")
 	}
@@ -101,10 +139,28 @@ func (p BackupExecutionObserver) Observe(ctx context.Context, db *sql.DB) (Backu
 	if err != nil || !result.consistent() {
 		return none, errors.New("backup execution ownership or scan projection is unavailable or inconsistent")
 	}
+	report := BackupPostgresArtifactObservation{BackupExecutionObservation: result}
+	if pod != nil {
+		if err := result.RequireWorkerProgress(pod.uid, pod.startedAt, time.Time{}); err != nil {
+			return none, err
+		}
+		report.PodName = pod.name
+		err = tx.QueryRowContext(ctx, `SELECT finished_at,artifact_count,bytes_written
+			FROM fugue_backup_execution.worker_postgres_artifact_v1($1,$2,$3)`, pod.name, pod.uid, pod.startedAt).
+			Scan(&report.FinishedAt, &report.ArtifactCount, &report.BytesWritten)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return none, errors.New("no recent completed PostgreSQL backup artifact from the expected Worker Pod")
+		case err != nil || report.ArtifactCount <= 0 || report.BytesWritten <= 0 ||
+			!report.FinishedAt.After(pod.startedAt) || report.FinishedAt.Before(*result.OwnerAt) ||
+			report.FinishedAt.After(result.ObservedAt) || result.ObservedAt.Sub(report.FinishedAt) > 6*time.Hour:
+			return none, errors.New("backup execution artifact projection is unavailable or inconsistent")
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return none, errors.New("backup execution observation did not finish")
 	}
-	return result, nil
+	return report, nil
 }
 
 func (o BackupExecutionObservation) consistent() bool {
