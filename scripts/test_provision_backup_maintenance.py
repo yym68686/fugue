@@ -5,6 +5,7 @@ import unittest
 from urllib.parse import urlsplit
 
 from scripts import apply_backup_maintenance_handoff as handoff
+from scripts.verify_backup_execution_rollout import observe_maintenance, retention_advanced, timestamp
 from scripts.provision_backup_execution import (
     MAINTENANCE_INSTALLER, MAINTENANCE_MARKER_FUNCTION, ROLE, SCHEMA, SECRET,
     ExecutionProvision,
@@ -55,6 +56,7 @@ class BackupMaintenanceProvision(unittest.TestCase):
         sql = lambda body: provision.sql("test-db-1", body)
         sql("REVOKE CREATE ON SCHEMA public FROM PUBLIC;")
         sql(provision.role_sql(provision.uid, scram_verifier(provision.password)))
+        scheduled_id = "storage_job_1780000000_abc123abc123"
         try:
             provision.install_cleanup()
             with self.assertRaisesRegex(ProvisionError, "requires active independent backup execution"):
@@ -120,7 +122,30 @@ COMMIT;
             self.assertEqual((completed["status"], completed["attempts"], completed["preview"]), ("succeeded", 1, True))
             self.assertEqual(sql(handoff.transfer_sql(provision)), "1\ncommitted")
             self.assertEqual(handoff.observe(provision, primary), completed)
+            baseline = observe_maintenance(provision, primary)
+            self.assertIsNone(baseline["lastRetention"])
+            self.assertTrue(baseline["handoffPreviewCompleted"])
+            output = sql(f"""
+BEGIN;
+SET LOCAL ROLE {ROLE};
+DO $$ BEGIN
+    PERFORM pg_advisory_xact_lock(hashtextextended('{handoff.OWNER}',0));
+    PERFORM pg_advisory_xact_lock_shared(hashtextextended('{handoff.EXECUTION_OWNER}',0));
+END $$;
+SELECT fugue_backup_execution.maintenance_schedule_v1('{scheduled_id}','retention')->>'execute';
+SELECT fugue_backup_execution.maintenance_save_v1('{scheduled_id}',
+    (fugue_backup_execution.maintenance_job_v1('{scheduled_id}')->>'updated_at')::timestamptz,
+    'running',1,clock_timestamp()+interval '5 minutes','',NULL);
+SELECT fugue_backup_execution.maintenance_save_v1('{scheduled_id}',
+    (fugue_backup_execution.maintenance_job_v1('{scheduled_id}')->>'updated_at')::timestamptz,
+    'succeeded',1,NULL,'','{{"preview":false}}');
+COMMIT;
+""")
+            self.assertEqual(output, "true\nt\nt")
+            self.assertTrue(retention_advanced(observe_maintenance(provision, primary),
+                                              timestamp(baseline["transferredAt"]), timestamp(baseline["observedAt"])))
         finally:
-            sql(f"DELETE FROM public.fugue_storage_maintenance_jobs WHERE id=(SELECT value FROM public.fugue_meta WHERE key='{handoff.PROBE}');"
+            sql(f"DELETE FROM public.fugue_storage_maintenance_jobs WHERE id='{scheduled_id}' "
+                f"OR id=(SELECT value FROM public.fugue_meta WHERE key='{handoff.PROBE}');"
                 f"DELETE FROM public.fugue_meta WHERE key IN ('{handoff.EXECUTION_OWNER}','{handoff.OWNER}','{handoff.PROBE}');"
                 f"DROP SCHEMA fugue_backup_execution CASCADE; DROP ROLE {ROLE};")
