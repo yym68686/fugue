@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,7 +18,7 @@ import (
 	"fugue/internal/runtime"
 )
 
-func TestGetControlPlaneStatusIncludesDeployWorkflowRunWhenConfigured(t *testing.T) {
+func TestGetControlPlaneStatusReportsWorkflowForLegacyBuildOnly(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
@@ -83,7 +84,9 @@ func TestGetControlPlaneStatusIncludesDeployWorkflowRunWhenConfigured(t *testing
 	}))
 	defer kubeServer.Close()
 
+	var githubRequests atomic.Int32
 	githubServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		githubRequests.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		if want := "/repos/acme/fugue/actions/workflows/deploy-control-plane.yml/runs"; r.URL.Path != want {
 			t.Fatalf("unexpected github api path %q", r.URL.Path)
@@ -131,6 +134,18 @@ func TestGetControlPlaneStatusIncludesDeployWorkflowRunWhenConfigured(t *testing
 		ControlPlane model.ControlPlaneStatus `json:"control_plane"`
 	}
 	mustDecodeJSON(t, recorder, &response)
+	if len(response.ControlPlane.Components) == 0 {
+		t.Fatal("control-plane status omitted live components")
+	}
+	if !controlPlaneWorkflowReporting {
+		if response.ControlPlane.DeployWorkflow != nil || githubRequests.Load() != 0 {
+			t.Fatalf("native control-plane status used GitHub: workflow=%+v, requests=%d", response.ControlPlane.DeployWorkflow, githubRequests.Load())
+		}
+		return
+	}
+	if githubRequests.Load() != 1 {
+		t.Fatalf("expected one workflow observation, got %d", githubRequests.Load())
+	}
 	if response.ControlPlane.DeployWorkflow == nil {
 		t.Fatalf("expected deploy workflow to be populated, got %+v", response.ControlPlane)
 	}

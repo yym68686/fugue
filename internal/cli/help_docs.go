@@ -914,7 +914,7 @@ fugue admin cockpit --json
 		Long: strings.TrimSpace(`
 Show control-plane deployment health, image versions, and component readiness.
 
-When the API is configured with FUGUE_CONTROL_PLANE_GITHUB_REPOSITORY, this view also includes the latest ci declarative component lanes GitHub Actions workflow run so you can correlate control-plane rollouts with the current cluster state.
+Legacy API builds can include a GitHub Actions workflow observation when FUGUE_CONTROL_PLANE_GITHUB_REPOSITORY is configured.
 
 Non-core control-plane pods are reported as warnings when they are Pending, not ready, or otherwise unhealthy, so issues like workspace provisioner or postgres joiner stalls are visible without changing the core ready summary.
 `),

@@ -98,6 +98,10 @@ jobs:
             | tee "$RUNNER_TEMP/fugue-capacity-authority-test.json"
           jq -se 'any(.[]; .Action == "pass" and .Test == "TestCapacityRecoveryObserverCutoverRestrictsBothEndpoints")' \
             "$RUNNER_TEMP/fugue-capacity-authority-test.json"
+          go test -mod=readonly -tags=fugue_native_control -count=1 -json -run '^TestGetControlPlaneStatusReportsWorkflowForLegacyBuildOnly$' ./internal/api \
+            | tee "$RUNNER_TEMP/fugue-native-control-status-test.json"
+          jq -se 'any(.[]; .Action == "pass" and .Test == "TestGetControlPlaneStatusReportsWorkflowForLegacyBuildOnly")' \
+            "$RUNNER_TEMP/fugue-native-control-status-test.json"
       - name: Verify the participation recovery observer
         run: |
           go test -mod=readonly -count=1 -run 'Test(ObserveParticipationRecovery|ParticipationFrontObserver|SweepKubernetes|ParticipationSweep|ObserveParticipationFront)' \

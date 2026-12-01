@@ -188,7 +188,7 @@ fugue app ls
 
 `fugue admin users resolve <email>` 则直接回答“这个用户到底映射到哪个 tenant/workspace”。它会返回 enrichment 后的 workspace snapshot，包括 tenant id/name、default project、first app，以及 workspace admin key 是否可用。
 
-当 API 侧配置了 `FUGUE_CONTROL_PLANE_GITHUB_REPOSITORY` 后，`fugue admin cluster status` 还会附带最近一次 `deploy-control-plane` GitHub Actions workflow run，便于把 control plane 升级和当前集群状态对上。同一条命令现在也会同时展示 deployment 期望镜像和 live control-plane pod 实际观察到的 tag，并把 workspace provisioner、postgres joiner 这类非核心 control-plane pod 的 Pending/NotReady 状态作为 warning 打出来。
+`fugue admin cluster status` 从 Kubernetes 读取 Deployment 的期望镜像、Pod 的实际镜像和异常工作负载。旧版 API 在配置了 `FUGUE_CONTROL_PLANE_GITHUB_REPOSITORY` 时，可附带最近一次 GitHub Actions 运行记录。
 
 `fugue operation explain` 现在会展示 managed operation 的 controller lane 占用情况，包括当前占 worker 的 operation、队列位置，以及在有近期历史样本时给出的 ETA。`operation show/explain` 也会打印 controller 记录到的 timing segments，例如 billing sync 和 post-deploy cleanup。
 

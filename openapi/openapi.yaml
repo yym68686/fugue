@@ -32215,6 +32215,7 @@ components:
         topology:
           $ref: "#/components/schemas/ControlPlaneTopology"
         deploy_workflow:
+          description: Optional GitHub Actions observation for legacy control-plane installations.
           $ref: "#/components/schemas/ControlPlaneWorkflowRun"
     ControlPlaneTopology:
       type: object

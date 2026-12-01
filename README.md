@@ -216,7 +216,7 @@ Released CLI builds can upgrade themselves with `fugue upgrade`. When the curren
 
 `fugue admin cockpit` is a read-only admin overview for tenant, project, runtime, cluster, node policy, edge, DNS, control-plane rollout, and optional Web admin user snapshots.
 
-When `FUGUE_CONTROL_PLANE_GITHUB_REPOSITORY` is configured on the API, `fugue admin cluster status` also shows the latest `deploy-control-plane` workflow run so you can correlate control-plane image rollouts with cluster state. The same command now includes both the desired deployment image and the live observed control-plane pod tags, and warns about unhealthy non-core control-plane pods such as workspace provisioners or postgres joiners.
+`fugue admin cluster status` reports desired deployment images, live pod images, and unhealthy control-plane workloads from Kubernetes. Legacy API builds can include an optional GitHub Actions run when `FUGUE_CONTROL_PLANE_GITHUB_REPOSITORY` is configured.
 
 `fugue operation explain` now includes controller lane occupancy for managed operations, including active worker occupants, queue position, and ETA when recent timing history is available. `operation show/explain` also prints controller timing segments such as billing sync and post-deploy cleanup when they were recorded.
 

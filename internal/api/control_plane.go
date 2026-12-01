@@ -786,6 +786,9 @@ func controlPlanePodTimestamp(pod model.ControlPlanePod) time.Time {
 }
 
 func (s *Server) readControlPlaneWorkflowRun(ctx context.Context) *model.ControlPlaneWorkflowRun {
+	if !controlPlaneWorkflowReporting {
+		return nil
+	}
 	repository := strings.TrimSpace(s.controlPlaneGitHubRepository)
 	if repository == "" {
 		return nil
