@@ -2,13 +2,12 @@ package store
 
 import (
 	"context"
-	"database/sql/driver"
-	"encoding/json"
 	"fmt"
-	"os"
 	"regexp"
 	"strings"
 	"testing"
+
+	"fugue/internal/testpostgres"
 
 	"github.com/DATA-DOG/go-sqlmock"
 )
@@ -29,78 +28,6 @@ func TestStoreStartupRequiresPostgres(t *testing.T) {
 				t.Fatalf("startup without a PostgreSQL DSN returned %v", err)
 			}
 		})
-	}
-}
-
-type postgresServiceNameJSONArg string
-
-func (want postgresServiceNameJSONArg) Match(value driver.Value) bool {
-	var raw []byte
-	switch typed := value.(type) {
-	case []byte:
-		raw = typed
-	case string:
-		raw = []byte(typed)
-	default:
-		return false
-	}
-	var document struct {
-		Postgres *struct {
-			ServiceName string `json:"service_name"`
-		} `json:"postgres"`
-	}
-	if err := json.Unmarshal(raw, &document); err != nil || document.Postgres == nil {
-		return false
-	}
-	return document.Postgres.ServiceName == string(want)
-}
-
-func TestEnsureManagedPostgresServiceNamesTxCanonicalizesPersistedNames(t *testing.T) {
-	t.Parallel()
-
-	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
-	defer db.Close()
-
-	mock.ExpectBegin()
-	tx, err := db.BeginTx(context.Background(), nil)
-	if err != nil {
-		t.Fatalf("begin tx: %v", err)
-	}
-
-	mock.ExpectQuery(`SELECT id, spec_json FROM fugue_backing_services WHERE type = \$1 AND provisioner = \$2`).
-		WithArgs("postgres", "managed").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "spec_json"}).
-			AddRow("service-mixed", `{"postgres":{"service_name":"MecGod"}}`).
-			AddRow("service-canonical", `{"postgres":{"service_name":"already-canonical"}}`))
-	mock.ExpectExec(`UPDATE fugue_backing_services SET spec_json = \$2, updated_at = NOW\(\) WHERE id = \$1`).
-		WithArgs("service-mixed", postgresServiceNameJSONArg("mecgod")).
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec(`UPDATE fugue_service_bindings SET env_json = jsonb_set\(env_json, '\{DB_HOST\}', to_jsonb\(\$2::text\), true\), updated_at = NOW\(\) WHERE service_id = \$1 AND env_json IS NOT NULL AND LOWER\(BTRIM\(COALESCE\(env_json->>'DB_HOST', ''\)\)\) = LOWER\(\$3\)`).
-		WithArgs("service-mixed", "mecgod", "MecGod").
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec(`UPDATE fugue_service_bindings SET env_json = jsonb_set\(env_json, '\{DB_HOST\}', to_jsonb\(\$2::text\), true\), updated_at = NOW\(\) WHERE service_id = \$1 AND env_json IS NOT NULL AND LOWER\(BTRIM\(COALESCE\(env_json->>'DB_HOST', ''\)\)\) = LOWER\(\$3\)`).
-		WithArgs("service-mixed", "mecgod-rw", "MecGod-rw").
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectQuery(`SELECT id, spec_json FROM fugue_apps WHERE spec_json->'postgres' IS NOT NULL`).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "spec_json"}).
-			AddRow("app-mixed", `{"image":"example/app","replicas":1,"runtime_id":"runtime-a","postgres":{"service_name":"MecGod"}}`))
-	mock.ExpectExec(`UPDATE fugue_apps SET spec_json = \$2, updated_at = NOW\(\) WHERE id = \$1`).
-		WithArgs("app-mixed", postgresServiceNameJSONArg("mecgod")).
-		WillReturnResult(sqlmock.NewResult(0, 1))
-
-	if err := (&Store{}).ensureManagedPostgresServiceNamesTx(context.Background(), tx); err != nil {
-		t.Fatalf("ensureManagedPostgresServiceNamesTx: %v", err)
-	}
-
-	mock.ExpectRollback()
-	if err := tx.Rollback(); err != nil {
-		t.Fatalf("rollback tx: %v", err)
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
 	}
 }
 
@@ -332,14 +259,12 @@ func TestPostgresSchemaIncludesPlatformLKGHistoryRetention(t *testing.T) {
 }
 
 func TestPostgresSchemaAppliesToLiveTestDatabase(t *testing.T) {
-	databaseURL := strings.TrimSpace(os.Getenv("FUGUE_TEST_DATABASE_URL"))
-	if databaseURL == "" {
-		t.Skip("set FUGUE_TEST_DATABASE_URL to run live Postgres schema integration test")
-	}
-	if !strings.Contains(databaseURL, "fugue-pgtest") && !strings.Contains(databaseURL, "fugue_test") {
-		t.Fatalf("refusing to run schema integration test against non-test database URL %q", databaseURL)
-	}
-	s := New(databaseURL)
+	s := New(testpostgres.Database(t, "store-startup"))
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	if err := s.Init(); err != nil {
 		t.Fatalf("init store against live test database: %v", err)
 	}

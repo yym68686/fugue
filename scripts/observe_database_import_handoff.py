@@ -17,7 +17,11 @@ RUNTIMES = {
     "controller": ("fugue-fugue-controller", "controller", 2),
     "ssh-control": ("fugue-ssh-control", "ssh-control", 1),
 }
-SCHEMA_PATHS = ("internal/store/postgres.go", "internal/store/app_database_import_indexes.go")
+SCHEMA_PATHS = (
+    "internal/store/postgres.go", "internal/store/app_database_import_indexes.go",
+    "internal/store/internal/appstatuspg", "internal/store/internal/managedpostgrespg",
+    "internal/store/internal/runtimepg",
+)
 REGISTRY_GC = "fugue-fugue-registry-gc"
 
 

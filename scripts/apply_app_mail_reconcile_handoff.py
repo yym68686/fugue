@@ -24,7 +24,10 @@ SEED = "app-mail-reconcile/seed/v1"
 COMMON = ("internal/appmail", "internal/store/app_mail.go", "internal/store/app_mail_reconcile.go",
           "internal/store/internal/appmailpg")
 API_WRITER_PATHS = COMMON + ("internal/api/app_mail.go",)
-SCHEMA_ENTRYPOINT = ("internal/store/postgres.go",)
+SCHEMA_ENTRYPOINT = (
+    "internal/store/postgres.go", "internal/store/internal/appstatuspg",
+    "internal/store/internal/managedpostgrespg", "internal/store/internal/runtimepg",
+)
 API_PATHS = API_WRITER_PATHS + SCHEMA_ENTRYPOINT + ("cmd/fugue-api/main.go", "deploy/releases/api/deployment.json")
 CONTROLLER_PATHS = COMMON + (
     "cmd/fugue-controller/main.go", "internal/config/config.go",

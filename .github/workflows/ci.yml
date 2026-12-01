@@ -5347,7 +5347,7 @@ jobs:
           git fetch origin main
           # Other runtime intents may advance while this read-only run waits. The observer
           # matches each running revision and its verified rollback record twice instead.
-          git diff --exit-code HEAD origin/main -- "$release" internal/store/postgres.go internal/store/app_database_import_indexes.go scripts/apply_database_import_handoff.py scripts/observe_database_import_handoff.py scripts/verify_database_import_standby.py scripts/verify_observation_rollback_floor.py scripts/provision_database_import_worker.py scripts/provision_observation_worker_database.py scripts/verify_observation_writer_handoff.py .github/workflows/ci.yml
+          git diff --exit-code HEAD origin/main -- "$release" internal/store/postgres.go internal/store/app_database_import_indexes.go internal/store/internal/{appstatuspg,managedpostgrespg,runtimepg} scripts/apply_database_import_handoff.py scripts/observe_database_import_handoff.py scripts/verify_database_import_standby.py scripts/verify_observation_rollback_floor.py scripts/provision_database_import_worker.py scripts/provision_observation_worker_database.py scripts/verify_observation_writer_handoff.py .github/workflows/ci.yml
           jq -er 'select(keys == ["schema", "schemaReplayFloor", "workerReleaseRun", "workerRevision"]
             and .schema == "fugue.database-import-handoff-observation/v3"
             and (.workerReleaseRun | test("^[1-9][0-9]{0,15}$"))
@@ -5403,7 +5403,7 @@ jobs:
           test "$(git rev-parse HEAD^)" = "$BASE_SHA"
           ! git diff --quiet "$BASE_SHA" HEAD -- "$declaration"
           git fetch origin main
-          git diff --exit-code HEAD origin/main -- "$dir" deploy/releases/{api,controller,ssh-control,schema} internal/{appdbimport,appmanageddb,dbimportworker} internal/controller/postgres_ingress.go internal/store/{postgres.go,app_database_import_indexes.go,app_database_import_execution.go,app_database_pg.go} cmd/fugue-database-import-worker scripts/{apply_database_import_handoff,observe_database_import_handoff,verify_database_import_standby,verify_observation_rollback_floor,verify_observation_writer_handoff,provision_database_import_worker,provision_observation_worker_database}.py .github/workflows/ci.yml
+          git diff --exit-code HEAD origin/main -- "$dir" deploy/releases/{api,controller,ssh-control,schema} internal/{appdbimport,appmanageddb,dbimportworker} internal/controller/postgres_ingress.go internal/store/{postgres.go,app_database_import_indexes.go,app_database_import_execution.go,app_database_pg.go} internal/store/internal/{appstatuspg,managedpostgrespg,runtimepg} cmd/fugue-database-import-worker scripts/{apply_database_import_handoff,observe_database_import_handoff,verify_database_import_standby,verify_observation_rollback_floor,verify_observation_writer_handoff,provision_database_import_worker,provision_observation_worker_database}.py .github/workflows/ci.yml
           jq -er 'select(keys == ["controllerNetworkFloor", "networkVerification", "schema", "schemaReplayFloor", "workerReleaseRun", "workerRevision", "workerRollback"]
             and .schema == "fugue.database-import-writer-handoff/v1"
             and .networkVerification == "compare-external-ingress-v1"
@@ -6707,7 +6707,7 @@ jobs:
           declaration=deploy/releases/controller/app-mail-reconcile-handoff.json
           database=deploy/releases/observation-worker/database.json
           git fetch origin main
-          git diff --exit-code HEAD origin/main -- deploy/releases/api deploy/releases/controller "$database" deploy/environments/production/cnpg-controller/release.json .github/workflows/ci.yml internal/appmail internal/store/app_mail.go internal/store/app_mail_reconcile.go internal/store/postgres.go internal/schemamigrate/app_mail_reconcile_activate.sql scripts/apply_app_mail_reconcile_handoff.py scripts/verify_app_mail_provider_runtime.py scripts/verify_observation_rollback_floor.py scripts/verify_observation_writer_handoff.py scripts/provision_observation_worker_database.py
+          git diff --exit-code HEAD origin/main -- deploy/releases/api deploy/releases/controller "$database" deploy/environments/production/cnpg-controller/release.json .github/workflows/ci.yml internal/appmail internal/store/app_mail.go internal/store/app_mail_reconcile.go internal/store/postgres.go internal/store/internal/{appstatuspg,managedpostgrespg,runtimepg} internal/schemamigrate/app_mail_reconcile_activate.sql scripts/apply_app_mail_reconcile_handoff.py scripts/verify_app_mail_provider_runtime.py scripts/verify_observation_rollback_floor.py scripts/verify_observation_writer_handoff.py scripts/provision_observation_worker_database.py
           python3 -m scripts.apply_app_mail_reconcile_handoff "$database" "$declaration" --apply \
             > "$RUNNER_TEMP/fugue-app-mail-reconcile-handoff.json"
       - name: Retain ownership and provider reconciliation evidence

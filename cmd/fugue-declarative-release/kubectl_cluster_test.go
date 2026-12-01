@@ -117,44 +117,40 @@ func TestSelectorFromWorkloadNarrowsSharedSelectorWithPodComponent(t *testing.T)
 func TestKubectlGetRetriesReadsWithoutRetryingWrites(t *testing.T) {
 	directory := t.TempDir()
 	kubectl := filepath.Join(directory, "kubectl")
-	getCount := filepath.Join(directory, "get-count")
 	writeCount := filepath.Join(directory, "write-count")
 	program := `#!/bin/sh
 set -eu
-case "${1:-}" in
-  get)
-    count=0
-    if test -f "$GET_COUNT"; then read -r count <"$GET_COUNT"; fi
-    count=$((count + 1))
-    printf '%s\n' "$count" >"$GET_COUNT"
-	if test "$count" -eq 1; then exit 42; fi
-    printf '%s\n' '{"items":[]}'
-    ;;
-  *)
-    count=0
-    if test -f "$WRITE_COUNT"; then read -r count <"$WRITE_COUNT"; fi
-    printf '%s\n' "$((count + 1))" >"$WRITE_COUNT"
-    exit 41
-    ;;
-esac
+count=0
+if test -f "$WRITE_COUNT"; then read -r count <"$WRITE_COUNT"; fi
+printf '%s\n' "$((count + 1))" >"$WRITE_COUNT"
+exit 41
 `
 	if err := os.WriteFile(kubectl, []byte(program), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("GET_COUNT", getCount)
 	t.Setenv("WRITE_COUNT", writeCount)
+	reads := 0
 	cluster := &kubectlCluster{
-		// This test proves retry count and read/write separation. Give process
-		// startup room under concurrent package builds; timeout behavior has
-		// separate cancellation coverage.
-		kubectl: kubectl, readTimeout: 10 * time.Second, readAttempts: 2, readRetryDelay: time.Millisecond,
+		kubectl: kubectl, readAttempts: 2, readRetryDelay: time.Millisecond,
+		// Simulate the first read failing without depending on a child
+		// process starting before its deadline. The timeout test uses exec.
+		readCommand: func(_ context.Context, input []byte, binary string, args ...string) ([]byte, error) {
+			if binary != kubectl || input != nil || !reflect.DeepEqual(args, []string{"get", "pods", "--output", "json"}) {
+				t.Fatalf("unexpected read command %q %q (input %q)", binary, args, input)
+			}
+			reads++
+			if reads == 1 {
+				return nil, errors.New("transient read failure")
+			}
+			return []byte("{\"items\":[]}\n"), nil
+		},
 	}
 	output, err := cluster.kubectlRun(context.Background(), nil, "get", "pods", "--output", "json")
 	if err != nil || string(output) != "{\"items\":[]}\n" {
 		t.Fatalf("read retry output=%q err=%v", output, err)
 	}
-	if raw, err := os.ReadFile(getCount); err != nil || strings.TrimSpace(string(raw)) != "2" {
-		t.Fatalf("read attempts=%q err=%v", raw, err)
+	if reads != 2 {
+		t.Fatalf("read attempts=%d; want 2", reads)
 	}
 	if _, err := cluster.kubectlRun(context.Background(), nil, "delete", "pod", "example"); err == nil {
 		t.Fatal("failed mutating kubectl command was accepted")
