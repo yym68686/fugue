@@ -81,7 +81,7 @@ func decodeRegistryRehomeReleaseIntent(s productioncontrol.Submission) (registry
 		}
 		target = &restore.Target
 	}
-	bundle, err := decodeExecutionBundle(payload.Files, payload.Record.Key(), target)
+	bundle, err := decodeRegistryRehomeExecutionBundle(payload.Files, payload.Record.Key(), target)
 	if err != nil {
 		return registryRehomeReleaseIntent{}, ExecutionBundle{}, err
 	}
@@ -104,7 +104,7 @@ func (v VerifiedRegistryRehomeBaseline) DraftSuccessor(ctx context.Context, jour
 	if err := v.CheckPreparationHead(ctx, journal); err != nil {
 		return productioncontrol.Submission{}, err
 	}
-	bundle, err := DecodeExecutionBundle(files, v.Baseline.Key)
+	bundle, err := decodeRegistryRehomeExecutionBundle(files, v.Baseline.Key, nil)
 	if err != nil {
 		return productioncontrol.Submission{}, err
 	}

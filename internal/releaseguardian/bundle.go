@@ -32,10 +32,17 @@ type ExecutionBundle struct {
 }
 
 func DecodeExecutionBundle(files map[string][]byte, key Key) (ExecutionBundle, error) {
-	return decodeExecutionBundle(files, key, nil)
+	return decodeExecutionBundle(files, key, nil, false)
 }
 
-func decodeExecutionBundle(files map[string][]byte, key Key, retained *declarativerelease.TargetIdentity) (ExecutionBundle, error) {
+// decodeRegistryRehomeExecutionBundle is deliberately separate from legacy
+// Guardian delivery. The journal subsequently authenticates the exact archive,
+// scope, health contract, approval and write fence before executing it.
+func decodeRegistryRehomeExecutionBundle(files map[string][]byte, key Key, retained *declarativerelease.TargetIdentity) (ExecutionBundle, error) {
+	return decodeExecutionBundle(files, key, retained, true)
+}
+
+func decodeExecutionBundle(files map[string][]byte, key Key, retained *declarativerelease.TargetIdentity, journalRehome bool) (ExecutionBundle, error) {
 	// An imported registry baseline uses its original mirror proof in place
 	// of an artifact receipt issued for a normal native release.
 	names := executionFileNames
@@ -64,7 +71,9 @@ func decodeExecutionBundle(files map[string][]byte, key Key, retained *declarati
 		return ExecutionBundle{}, err
 	}
 	release, found := releaseForComponent(plan, key.Component)
-	if !found || release.Delivery == nil || release.Delivery.Writer != "guardian" || release.Delivery.Group != key.Group {
+	privateWorker := journalRehome && privateRegistryRehomeWorker(key.Component)
+	if !found || (privateWorker && (release.Delivery != nil || release.Workload.Replicas != 1)) ||
+		(!privateWorker && (release.Delivery == nil || release.Delivery.Writer != "guardian" || release.Delivery.Group != key.Group)) {
 		return ExecutionBundle{}, errors.New("Guardian execution plan delivery binding is invalid")
 	}
 	var artifact declarativerelease.ArtifactReceipt
@@ -76,7 +85,9 @@ func decodeExecutionBundle(files map[string][]byte, key Key, retained *declarati
 	}
 	var prepared declarativerelease.ExecutionPlan
 	execution := bytes.NewReader(canonical["execution-plan.json"])
-	if retained == nil {
+	if journalRehome {
+		prepared, err = declarativerelease.DecodeJournalRehomeExecutionPlan(execution, plan, canonical["forward.json"], canonical["lkg.json"], retained)
+	} else if retained == nil {
 		prepared, err = declarativerelease.DecodeRecordedExecutionPlan(execution, plan, canonical["forward.json"], canonical["lkg.json"])
 	} else {
 		prepared, err = declarativerelease.DecodeRetainedGuardianRollback(execution, plan, canonical["forward.json"], canonical["lkg.json"], *retained)

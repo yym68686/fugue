@@ -379,6 +379,10 @@ func sealedRecoverySuccessor(t *testing.T, files map[string][]byte) (map[string]
 	terminal := declarativerelease.ExecutionResult{APIVersion: declarativerelease.ExecutionPlanAPIVersion, Kind: declarativerelease.ExecutionResultKind,
 		Component: prepared.Component, ConfigSHA: prepared.ConfigSHA, ExecutionPlanDigest: prepared.PlanDigest, Status: "verified",
 		Reason: "forward-verified", ForwardApplyCount: 1, Final: guardianObservation(prepared.Forward)}
+	terminal.Final.Primary = prepared.Prewrite.Primary
+	terminal.Final.FieldManagers = prepared.Prewrite.FieldManagers
+	terminal.Final.Resources[0].Identity = prepared.Prewrite.Primary
+	terminal.Final.Resources[0].FieldManagers = prepared.Prewrite.FieldManagers
 	raw, _ := declarativerelease.CanonicalJSON(terminal)
 	terminal.ReceiptDigest = digest(raw)
 	record, err := declarativerelease.NewMonitorRecord(plan, artifact, prepared, terminal, files["forward.json"], files["lkg.json"])

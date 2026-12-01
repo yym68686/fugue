@@ -1227,6 +1227,14 @@ clear its fence. This bootstrapper is not authority to recover arbitrary
 unhealthy or deleted workloads; such a recovery must have its own fenced
 operation and proof before the API release path can be cut over.
 
+The journal registry-rehome lifecycle also supports enrolled standalone backup
+execution, database import, and TLS issuer Workers. Their sealed releases have
+no legacy `delivery` field. Native successor preparation and verified rollback
+keep that field absent and bind the exact journal scope, archived workload,
+retained artifacts, and write fence. The legacy Guardian publisher still
+rejects these bundles. For the backup execution Worker, settlement requires
+both Pod readiness and a fresh durable scan by that exact Pod.
+
 The [native journal recovery drill](../backup-restore-runbook.md#native-production-journal-recovery)
 pins a read-only, whole-journal fingerprint to the same PostgreSQL snapshot as
 the backup. Restore verification does not give the bootstrapper credentials or

@@ -13,6 +13,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 
 	"fugue/internal/declarativerelease"
+	"fugue/internal/productioncontrol"
 )
 
 func TestDraftRegistryRehomeReadsBothImagesAndDoesNotGrantSharedServiceWrites(t *testing.T) {
@@ -107,6 +108,9 @@ func TestDraftRegistryRehomeReadsBothImagesAndDoesNotGrantSharedServiceWrites(t 
 func rehomeArchiveFixture(t *testing.T, rollbackImage, forwardImage declarativerelease.ArtifactReceipt, mode string) ([]byte, []byte, []byte) {
 	t.Helper()
 	key := Key{Component: "api", Group: "global"}
+	if mode == "backup worker" {
+		key.Component = productioncontrol.BackupExecutionReleaseComponent
+	}
 	now := time.Unix(100, 0).UTC()
 	ancestor, _, previousArtifact, predecessor := guardianStableFixture(t, key, now)
 	makeRelease := func(image declarativerelease.ArtifactReceipt, previous declarativerelease.TargetIdentity, previousDigest string, previousRaw []byte, candidate bool) (archivedRecoveryRecord, declarativerelease.MonitorRecord, declarativerelease.TargetIdentity, []byte) {
@@ -115,6 +119,11 @@ func rehomeArchiveFixture(t *testing.T, rollbackImage, forwardImage declarativer
 			release.Delivery = &declarativerelease.Delivery{Writer: "guardian", Group: key.Group, DependencyService: "fixture-serving"}
 			release.Health = append(release.Health, declarativerelease.HealthProbe{
 				Type: "pod-http", Name: release.Workload.Name, Port: "http", Path: "/healthz", Expected: "ready",
+			})
+		}
+		if mode == "backup worker" {
+			release.Health = append(release.Health, declarativerelease.HealthProbe{
+				Type: "pod-http", Name: release.Workload.Name, Port: "metrics", Path: "/readyz", Expected: "ok",
 			})
 		}
 		plan := guardianPlan(t, previous.ConfigSHA, image.OCIRevision, release)
@@ -136,6 +145,9 @@ func rehomeArchiveFixture(t *testing.T, rollbackImage, forwardImage declarativer
 		if mode == "serving" || mode == "rbac worker serving" {
 			pod["containers"].([]any)[0].(map[string]any)["ports"] = []any{map[string]any{"name": "http", "containerPort": 8080}}
 		}
+		if mode == "backup worker" {
+			pod["containers"].([]any)[0].(map[string]any)["ports"] = []any{map[string]any{"name": "metrics", "containerPort": 9090}}
+		}
 		initImage := receipt.ImmutableRef
 		if candidate && mode == "foreign container image" {
 			initImage = "ghcr.io/example/foreign@" + image.TopDigest
@@ -149,7 +161,7 @@ func rehomeArchiveFixture(t *testing.T, rollbackImage, forwardImage declarativer
 			"metadata": map[string]any{"name": "test-tls", "namespace": release.Workload.Namespace,
 				"annotations": map[string]any{"fugue.pro/production-config-sha": image.OCIRevision, "fugue.pro/release-plan-digest": plan.PlanDigest, "fugue.pro/artifact-receipt-digest": receipt.ReceiptDigest}},
 			"spec": map[string]any{"ports": []any{map[string]any{"port": port}}}}
-		if mode == "serving" || strings.HasPrefix(mode, "rbac worker") {
+		if mode == "serving" || mode == "backup worker" || strings.HasPrefix(mode, "rbac worker") {
 			service["spec"].(map[string]any)["selector"] = map[string]any{"app": "rehome-fixture"}
 		}
 		if candidate && mode == "additional workload" {
@@ -225,7 +237,7 @@ func rehomeArchiveFixture(t *testing.T, rollbackImage, forwardImage declarativer
 		t.Fatal(err)
 	}
 	raw, err := declarativerelease.CanonicalJSON(sealedRecoveryArchive{Schema: recoveryArchiveSchema, Namespace: "fugue-system",
-		Component: key.Component, Pointer: RecoveryRecordRef{Name: "fugue-release-monitor-api", UID: "pointer", ResourceVersion: "10"},
+		Component: key.Component, Pointer: RecoveryRecordRef{Name: "fugue-release-monitor-" + key.Component, UID: "pointer", ResourceVersion: "10"},
 		State: state, Forward: forward, Rollback: rollback})
 	if err != nil {
 		t.Fatal(err)

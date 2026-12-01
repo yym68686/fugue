@@ -801,6 +801,10 @@ func guardianStableFixtureWithImage(t *testing.T, key Key, now time.Time, stable
 	lkgTarget := declarativerelease.TargetIdentity{Present: true, ImageRef: "ghcr.io/example/edge-control@" + baseDigest, ConfigSHA: baseSHA, ManifestSHA: baseSHA, OCIRevision: baseSHA, ManifestDigest: digest(lkg)}
 	prepared := guardianPrepared(t, plan, release, artifact, stableTarget, lkgTarget, now)
 	terminal := declarativerelease.ExecutionResult{APIVersion: declarativerelease.ExecutionPlanAPIVersion, Kind: declarativerelease.ExecutionResultKind, Component: key.Component, ConfigSHA: stableSHA, ExecutionPlanDigest: prepared.PlanDigest, Status: "verified", Reason: "forward-verified", ForwardApplyCount: 1, Final: guardianObservation(stableTarget)}
+	terminal.Final.Primary = prepared.Prewrite.Primary
+	terminal.Final.FieldManagers = prepared.Prewrite.FieldManagers
+	terminal.Final.Resources[0].Identity = prepared.Prewrite.Primary
+	terminal.Final.Resources[0].FieldManagers = prepared.Prewrite.FieldManagers
 	terminalRaw, _ := declarativerelease.CanonicalJSON(terminal)
 	terminal.ReceiptDigest = digest(terminalRaw)
 	monitor, err := declarativerelease.NewMonitorRecord(plan, artifact, prepared, terminal, forward, lkg)
@@ -846,7 +850,7 @@ func guardianCandidateFixtureForTarget(t *testing.T, key Key, stable declarative
 }
 
 func guardianPlanRelease(key Key, headSHA, previousSHA, previousDigest string, delivery *declarativerelease.Delivery) declarativerelease.PlanRelease {
-	return declarativerelease.PlanRelease{
+	release := declarativerelease.PlanRelease{
 		ComponentID: key.Component, ChangedPaths: []string{"cmd/fugue-edge-control/main.go", "deploy/releases/edge-control-de/intent.json"},
 		IntentPath: "deploy/releases/edge-control-de/intent.json", IntentDigest: "sha256:" + strings.Repeat("3", 64), IntentGeneration: 2,
 		ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: previousSHA, ExpectedPreviousManifestSHA: previousSHA,
@@ -856,6 +860,13 @@ func guardianPlanRelease(key Key, headSHA, previousSHA, previousDigest string, d
 		Workload: declarativerelease.Workload{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "edge-control-de", Container: "edge-control", FieldManager: "edge-control-de-declarative", Replicas: 1, RolloutMode: "recreate"},
 		Health:   []declarativerelease.HealthProbe{{Type: "deployment", Name: "edge-control-de"}}, Concurrency: "fugue-production-edge-control-de",
 	}
+	if key.Component == "backup-execution-worker" {
+		release.Workload.Name, release.Workload.Container = "fugue-backup-execution-worker", key.Component
+		release.Workload.FieldManager, release.Workload.RolloutMode = "fugue-backup-execution-worker-declarative", "rolling"
+		release.Health[0].Name = release.Workload.Name
+		release.Concurrency = "fugue-production-backup-execution-worker"
+	}
+	return release
 }
 
 func guardianPlan(t *testing.T, baseSHA, headSHA string, release declarativerelease.PlanRelease) declarativerelease.Plan {
@@ -883,6 +894,9 @@ func guardianArtifact(t *testing.T, plan declarativerelease.Plan, topDigest stri
 func guardianManifests(t *testing.T, plan declarativerelease.Plan, artifact declarativerelease.ArtifactReceipt) ([]byte, []byte) {
 	t.Helper()
 	manifest := []byte(`{"apiVersion":"release.fugue.dev/v2","items":[{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"edge-control-de","namespace":"fugue-system"},"spec":{"replicas":1,"strategy":{"type":"Recreate"},"template":{"metadata":{},"spec":{"containers":[{"image":"ghcr.io/example/edge-control:old","name":"edge-control"}]}}}}],"kind":"ComponentResourceSet"}`)
+	if plan.Releases[0].ComponentID == "backup-execution-worker" {
+		manifest = []byte(`{"apiVersion":"release.fugue.dev/v2","items":[{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"fugue-backup-execution-worker","namespace":"fugue-system"},"spec":{"replicas":1,"strategy":{"type":"RollingUpdate"},"template":{"metadata":{},"spec":{"containers":[{"image":"ghcr.io/example/edge-control:old","name":"backup-execution-worker"}]}}}}],"kind":"ComponentResourceSet"}`)
+	}
 	rendered, err := declarativerelease.RenderManifests(plan, plan.Releases[0].ComponentID, artifact, bytes.NewReader(manifest), bytes.NewReader(manifest))
 	if err != nil {
 		t.Fatal(err)
@@ -897,6 +911,10 @@ func guardianPrepared(t *testing.T, plan declarativerelease.Plan, release declar
 		Component: release.ComponentID, ConfigSHA: plan.HeadSHA, ReleasePlanDigest: plan.PlanDigest, IntentDigest: release.IntentDigest,
 		ArtifactDigest: artifact.ReceiptDigest, Forward: forward, LKG: lkg, Prewrite: guardianObservation(lkg), PreparedAt: now.Format(time.RFC3339Nano),
 	}
+	prepared.Prewrite.Primary.Name = release.Workload.Name
+	prepared.Prewrite.FieldManagers = []string{release.Workload.FieldManager}
+	prepared.Prewrite.Resources[0].Identity = prepared.Prewrite.Primary
+	prepared.Prewrite.Resources[0].FieldManagers = prepared.Prewrite.FieldManagers
 	raw, _ := declarativerelease.CanonicalJSON(prepared)
 	prepared.PlanDigest = digest(raw)
 	return prepared

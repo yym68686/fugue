@@ -269,9 +269,9 @@ func DispatchRegistryRehomeSuccessor(ctx context.Context, j *productioncontrol.J
 		apply: newRegistryRehomeSuccessorApply(client, j, claim, bundle, source, companions, checkProvider, runtime.VerifyReferencedSecrets)}
 	var result declarativerelease.ExecutionResult
 	if release.restore == nil {
-		result = declarativerelease.Execute(ctx, execution, bundle.Plan, bundle.Prepared, bundle.Forward, bundle.LKG)
+		result = declarativerelease.ExecuteJournalRehomeSuccessor(ctx, execution, bundle.Plan, bundle.Prepared, bundle.Forward, bundle.LKG)
 	} else {
-		result = declarativerelease.ExecuteRetainedGuardianRollback(ctx, execution, bundle.Plan, bundle.Prepared, bundle.Forward, bundle.LKG, release.restore.Target)
+		result = declarativerelease.ExecuteJournalRehomeRollback(ctx, execution, bundle.Plan, bundle.Prepared, bundle.Forward, bundle.LKG, release.restore.Target)
 	}
 	out.Result = &result
 	return out, nil

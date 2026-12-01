@@ -47,7 +47,7 @@ func ObserveRegistryRehomeSuccessorPreflight(ctx context.Context, client kuberne
 	var bundle ExecutionBundle
 	read := func(verified verifiedRegistryRehomeRecoveryBundle, baseline RegistryRehomeBaseline, before RegistryRehomePendingObservation) error {
 		var err error
-		bundle, err = DecodeExecutionBundle(files, baseline.Key)
+		bundle, err = decodeRegistryRehomeExecutionBundle(files, baseline.Key, nil)
 		if err != nil {
 			return err
 		}
@@ -161,7 +161,7 @@ func ShadowRegistryRehomeSuccessor(raw []byte, pin string, files map[string][]by
 	if err != nil {
 		return none, err
 	}
-	bundle, err := DecodeExecutionBundle(files, baseline.Key)
+	bundle, err := decodeRegistryRehomeExecutionBundle(files, baseline.Key, nil)
 	if err != nil {
 		return none, err
 	}
@@ -200,7 +200,7 @@ func checkRegistryRehomeSuccessorBundle(baseline RegistryRehomeBaseline, source 
 	if prepared.LKG != target || !bytes.Equal(bundle.LKG, current) {
 		return none, errors.New("registry rehome successor rollback differs from the exact relocated current release")
 	}
-	if _, err := declarativerelease.BindGuardianLKG(bundle.Plan, baseline.Key.Component, declarativerelease.RenderedManifests{Forward: bundle.Forward}, current); err != nil {
+	if _, err := declarativerelease.BindJournalRehomeLKG(bundle.Plan, baseline.Key.Component, declarativerelease.RenderedManifests{Forward: bundle.Forward}, current); err != nil {
 		return none, fmt.Errorf("registry rehome successor rollback is not consumable by Guardian: %w", err)
 	}
 

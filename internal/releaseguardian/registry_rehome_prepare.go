@@ -103,7 +103,7 @@ func (v VerifiedRegistryRehomeBaseline) PrepareSuccessor(ctx context.Context, re
 	if err != nil {
 		return none, err
 	}
-	rendered, err = declarativerelease.BindGuardianLKG(plan, baseline.Key.Component, rendered, current)
+	rendered, err = declarativerelease.BindJournalRehomeLKG(plan, baseline.Key.Component, rendered, current)
 	if err != nil || !bytes.Equal(rendered.LKG, current) {
 		return none, errors.Join(errors.New("successor rendering changed the exact relocated predecessor"), err)
 	}
@@ -120,7 +120,7 @@ func (v VerifiedRegistryRehomeBaseline) PrepareSuccessor(ctx context.Context, re
 	if err != nil {
 		return none, err
 	}
-	prepared, err := declarativerelease.PrepareObservedGuardianSuccessor(plan, baseline.Key.Component, artifact, rendered, observed, time.Now())
+	prepared, err := declarativerelease.PrepareObservedJournalRehomeSuccessor(plan, baseline.Key.Component, artifact, rendered, observed, time.Now())
 	if err != nil {
 		return none, err
 	}
@@ -131,7 +131,7 @@ func (v VerifiedRegistryRehomeBaseline) PrepareSuccessor(ctx context.Context, re
 			return none, err
 		}
 	}
-	bundle, err := DecodeExecutionBundle(files, baseline.Key)
+	bundle, err := decodeRegistryRehomeExecutionBundle(files, baseline.Key, nil)
 	if err != nil {
 		return none, err
 	}
@@ -166,9 +166,11 @@ func (v VerifiedRegistryRehomeBaseline) observeTransitionPrewrite(ctx context.Co
 		return none, err
 	}
 	observed, err := reads.ObservePredecessor(ctx, source, previous, currentImage, current, companions)
-	if err != nil || !observed.SameResourceCAS(before) || observed.ImageID == "" ||
-		(observed.ImageID != index && observed.ImageID != platform) {
+	if err != nil || !observed.SameResourceCAS(before) {
 		return none, errors.Join(errors.New("relocated predecessor workload or running image changed during preparation"), err)
+	}
+	if observed.ImageID == "" || (observed.ImageID != index && observed.ImageID != platform) {
+		return none, errors.New("relocated predecessor running image digest does not match either verified OCI digest")
 	}
 	after, err := readCAS()
 	if err != nil || !before.SameResourceCAS(after) {

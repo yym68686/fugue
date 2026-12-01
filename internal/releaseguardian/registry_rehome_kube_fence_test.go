@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -405,15 +406,19 @@ func TestRegistryRehomeKubernetesFenceAtProvider(t *testing.T) {
 }
 
 func TestRegistryRehomeKubernetesDispatchWithJournal(t *testing.T) {
-	testRegistryRehomeKubernetesWithJournal(t, "FUGUE_TEST_REHOME_DISPATCH_DATABASE_URL", true, false)
+	testRegistryRehomeKubernetesWithJournal(t, "FUGUE_TEST_REHOME_DISPATCH_DATABASE_URL", true, false, false)
 }
 
 func TestRegistryRehomeKubernetesNoWriteSettlement(t *testing.T) {
-	testRegistryRehomeKubernetesWithJournal(t, "FUGUE_TEST_REHOME_NO_WRITE_DATABASE_URL", false, false)
+	testRegistryRehomeKubernetesWithJournal(t, "FUGUE_TEST_REHOME_NO_WRITE_DATABASE_URL", false, false, false)
 }
 
 func TestRegistryRehomeKubernetesDispatchWithStaticPermissions(t *testing.T) {
-	testRegistryRehomeKubernetesWithJournal(t, "FUGUE_TEST_REHOME_PERMISSIONS_DATABASE_URL", true, true)
+	testRegistryRehomeKubernetesWithJournal(t, "FUGUE_TEST_REHOME_PERMISSIONS_DATABASE_URL", true, true, false)
+}
+
+func TestRegistryRehomeKubernetesDispatchStandaloneBackupWorker(t *testing.T) {
+	testRegistryRehomeKubernetesWithJournal(t, "FUGUE_TEST_REHOME_BACKUP_WORKER_DATABASE_URL", true, false, true)
 }
 
 func TestRegistryRehomeKubernetesRBACShadow(t *testing.T) {
@@ -538,7 +543,65 @@ func fixturePermissions(t *testing.T, ctx context.Context, admin kubernetes.Inte
 	}
 }
 
-func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWorkload, permissions bool) {
+func fixtureBackupObservation(t *testing.T, ctx context.Context, db *sql.DB, dsn string) (RegistryRehomeRoute, func(*corev1.Pod)) {
+	t.Helper()
+	const worker = "fugue_backup_execution_worker"
+	const reader = "fixture_backup_release_reader"
+	provider := productioncontrol.BackupExecutionObserver{Role: reader}
+	if err := db.QueryRowContext(ctx, `SELECT system_identifier::text,current_database() FROM pg_control_system()`).Scan(&provider.SystemID, &provider.Database); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(query string) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`CREATE ROLE ` + worker + ` LOGIN;
+		CREATE ROLE ` + reader + ` LOGIN PASSWORD 'isolated-fixture';
+		REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+		CREATE SCHEMA fugue_backup_execution;
+		REVOKE ALL ON SCHEMA fugue_backup_execution FROM PUBLIC;
+		CREATE TABLE public.fugue_meta (key text PRIMARY KEY, value text, updated_at timestamptz);
+		INSERT INTO public.fugue_meta VALUES ('backup-execution/owner/v1','worker',statement_timestamp()-interval '1 hour');
+		CREATE FUNCTION fugue_backup_execution.record_scan_v1(text)
+			RETURNS timestamptz LANGUAGE sql AS 'SELECT statement_timestamp()';
+		REVOKE ALL ON FUNCTION fugue_backup_execution.record_scan_v1(text) FROM PUBLIC;
+		GRANT USAGE ON SCHEMA fugue_backup_execution TO ` + worker + `, ` + reader + `;
+		GRANT EXECUTE ON FUNCTION fugue_backup_execution.record_scan_v1(text) TO ` + worker + `;
+		GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO ` + reader)
+	observationSQL := os.Getenv("FUGUE_TEST_REHOME_BACKUP_OBSERVATION_SQL")
+	if observationSQL == "" {
+		observationSQL = "../schemamigrate/backup_execution_observation.sql"
+	}
+	raw, err := os.ReadFile(observationSQL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(string(raw))
+	exec(`GRANT SELECT ON fugue_backup_execution.worker_observation_v1 TO ` + reader)
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.User = url.UserPassword(reader, "isolated-fixture")
+	readDB, err := sql.Open("pgx", u.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { readDB.Close() })
+	return (RegistryRehomeRoute{BackupDatabase: provider}).WithWorkerDatabase(readDB), func(pod *corev1.Pod) {
+		t.Helper()
+		// Envtest has no kubelet or running Worker. Simulate its scan while
+		// all evidence reads go through the actual restricted provider view.
+		if _, err := db.ExecContext(ctx, `INSERT INTO public.fugue_meta VALUES ('backup-execution/scan/v1',$1,statement_timestamp())
+			ON CONFLICT (key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`, string(pod.UID)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWorkload, permissions, backupWorker bool) {
 	t.Helper()
 	dsn := os.Getenv(dbEnv)
 	if dsn == "" {
@@ -577,10 +640,16 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 	if permissions {
 		mode = "rbac worker serving"
 	}
+	if backupWorker {
+		mode = "backup worker"
+	}
 	synthetic, _, _ := rehomeArchiveFixture(t, oldImage, servingImage, mode)
 	initial, err := readReleaseRecoveryArchive(synthetic, digest(synthetic))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if backupWorker && (initial.forward.release.Delivery != nil || initial.forward.release.ComponentID != productioncontrol.BackupExecutionReleaseComponent) {
+		t.Fatal("expected the standalone Worker rather than the legacy Guardian lane")
 	}
 	seed := fakeRehomeProvider(t, synthetic, initial)
 	pair := initial.report.Pair
@@ -1042,6 +1111,14 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 					provider, observer, bundle, bundleReport.BundleDigest, registry, files)
 			}
 			files := makeFiles(nil)
+			if backupWorker {
+				if _, err := DecodeExecutionBundle(files, proposed.Key); err == nil {
+					t.Fatal("legacy Guardian accepted a standalone journal Worker bundle")
+				}
+				if baseline, err := decodeRegistryRehomeExecutionBundle(files, proposed.Key, nil); err != nil || baseline.Release.Delivery != nil {
+					t.Fatalf("journal bundle did not retain its standalone delivery: %v", err)
+				}
+			}
 			preview, err := preflight(files)
 			if err != nil || preview.Cutover.Baseline != proposed || preview.Cutover.Placement.Claim != claim ||
 				preview.Successor.Rollback != proposed.Current.Target || preview.ForwardImage.Image != nextImage.ImmutableRef {
@@ -1090,11 +1167,22 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 			t.Fatal(err)
 		}
 		route := RegistryRehomeRoute{Service: svc.Name, ServicePort: "http", Address: "192.0.2.10:443", Host: "route.example.test", Path: "/healthz", Expected: "ready"}
+		writeScan := func(*corev1.Pod) {}
+		if backupWorker {
+			route, writeScan = fixtureBackupObservation(t, ctx, db, dsn)
+			writeScan(pod)
+		}
 		runServing := func(probe registryRehomeHTTPReader) (RegistryRehomeServingObservation, error) {
 			return observeRegistryRehomeServing(ctx, admin, readerLedger, scope.ClusterID, claim.IntentDigest, ct, provider, observer,
 				bundle, bundleReport.BundleDigest, registry, route, probe)
 		}
 		probe := func(_ context.Context, address, host, path, marker string) (string, error) {
+			if backupWorker {
+				if address != pod.Status.PodIP+":9090" || host != "" || path != "/readyz" || marker != "ok" {
+					return "", errors.New("expected exact Worker readiness probe")
+				}
+				return digest([]byte("ok")), nil
+			}
 			if path != "/healthz" || marker != "ready" ||
 				(host == "" && address != pod.Status.PodIP+":8080") || (host != "" && (host != route.Host || address != route.Address)) {
 				t.Errorf("unexpected probe %q %q %q %q", address, host, path, marker)
@@ -1103,11 +1191,18 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 		}
 		health, err := runServing(probe)
 		if err != nil || health.Cutover.Baseline != proposed || health.Cutover.Placement.Claim != claim ||
-			len(health.PodHTTP) != 1 || health.PodHTTP[0].PodUID != string(pod.UID) || len(health.PublicHTTP) != 1 ||
-			health.Service.UID != string(svc.UID) || len(health.EndpointSlices) != 1 ||
+			len(health.PodHTTP) != 1 || health.PodHTTP[0].PodUID != string(pod.UID) ||
 			!digestPattern.MatchString(health.EvidenceDigest) || !digestPattern.MatchString(health.StateDigest) {
 			t.Fatalf("missing exact serving evidence: %+v %v", health, err)
 		}
+		if backupWorker {
+			if len(health.PublicHTTP) != 0 || health.BackupScan == nil || health.BackupScan.PodUID != string(pod.UID) {
+				t.Fatalf("private Worker requires independent durable scan evidence: %+v", health)
+			}
+		} else if len(health.PublicHTTP) != 1 || health.Service.UID != string(svc.UID) || len(health.EndpointSlices) != 1 {
+			t.Fatalf("missing exact public serving route: %+v", health)
+		}
+		writeScan(pod)
 		repeated, err := runServing(probe)
 		if err != nil || repeated.StateDigest != health.StateDigest || repeated.EvidenceDigest == health.EvidenceDigest {
 			t.Fatalf("same provider state and new probe times must retain one state digest and distinct event digests: %+v %v", repeated, err)
@@ -1134,7 +1229,7 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 			}
 		}
 		different, err := runServing(func(ctx context.Context, address, host, path, expected string) (string, error) {
-			if host != "" {
+			if backupWorker || host != "" {
 				return digest([]byte("ready with different content")), nil
 			}
 			return probe(ctx, address, host, path, expected)
@@ -1145,25 +1240,31 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 		if err := VerifyRetainedRegistryRehomeServing(retained.Bytes(), health.EvidenceDigest, different); err == nil {
 			t.Fatal("accepted retained evidence for a changed provider observation")
 		}
+		wantProbeFailure := "public HTTPS route probe failed"
+		if backupWorker {
+			wantProbeFailure = "Worker readiness probe failed"
+		}
 		if _, err := runServing(func(ctx context.Context, address, host, path, expected string) (string, error) {
-			if host != "" {
+			if backupWorker || host != "" {
 				return "", errors.New("fixture route offline")
 			}
 			return probe(ctx, address, host, path, expected)
-		}); err == nil || !strings.Contains(err.Error(), "public HTTPS route probe failed") {
+		}); err == nil || !strings.Contains(err.Error(), wantProbeFailure) {
 			t.Fatalf("accepted failed external health: %v", err)
 		}
-		if _, err := runServing(func(ctx context.Context, address, host, path, expected string) (string, error) {
-			if host != "" {
-				copy := endpoints.DeepCopy()
-				copy.Ports[0].Port = ptr.To[int32](8081)
-				if _, err := slicesClient.Update(ctx, copy, metav1.UpdateOptions{}); err != nil {
-					t.Fatal(err)
+		if !backupWorker {
+			if _, err := runServing(func(ctx context.Context, address, host, path, expected string) (string, error) {
+				if host != "" {
+					copy := endpoints.DeepCopy()
+					copy.Ports[0].Port = ptr.To[int32](8081)
+					if _, err := slicesClient.Update(ctx, copy, metav1.UpdateOptions{}); err != nil {
+						t.Fatal(err)
+					}
 				}
+				return probe(ctx, address, host, path, expected)
+			}); err == nil || !strings.Contains(err.Error(), "endpoint inventory changed") {
+				t.Fatalf("accepted endpoint drift during HTTPS probe: %v", err)
 			}
-			return probe(ctx, address, host, path, expected)
-		}); err == nil || !strings.Contains(err.Error(), "endpoint inventory changed") {
-			t.Fatalf("accepted endpoint drift during HTTPS probe: %v", err)
 		}
 		changeCompanion := func() {
 			services := admin.CoreV1().Services(id.Namespace)
@@ -1220,6 +1321,7 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 			EndpointFreeze: digest([]byte("fixture post-expiry freeze")), WriterRevocation: digest([]byte("fixture post-expiry revocation")),
 			RequestDrain: digest([]byte("fixture post-expiry drain")), BackupReadback: digest([]byte("fixture post-expiry backup readback"))}
 		closeWith := func(p productioncontrol.RegistryRehomeAppliedEvidence, j *productioncontrol.Journal) (productioncontrol.Recorded, error) {
+			writeScan(pod)
 			msg, err := p.SigningInput()
 			if err != nil {
 				t.Fatal(err)
@@ -1257,7 +1359,7 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 		}
 		t.Run("prepare successor from applied LKG and read-only provider", func(t *testing.T) {
 			files := prepareRegistryRehomeSuccessorFixture(t, bundle, proposed, terminal.Cutover.Placement.ProviderReadback, initial.forward.release, nextImage, nil)
-			fixture, err := DecodeExecutionBundle(files, proposed.Key)
+			fixture, err := decodeRegistryRehomeExecutionBundle(files, proposed.Key, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1541,6 +1643,7 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 					t.Fatal(err)
 				}
 				ready := readyProviderRehomeFixture(t, ctx, admin, controller, id.Namespace, id.Name)
+				writeScan(ready)
 				current, err := slicesClient.Get(ctx, endpoints.Name, metav1.GetOptions{})
 				if err != nil {
 					t.Fatal(err)
@@ -1735,7 +1838,7 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 			}
 			followupFiles := prepareJournalSuccessorFixture(t, proposed.Key, id, applied.Placement, finalBundle.Release, applied.Target,
 				applied.Artifact.IndexDigest, recovered.CurrentManifest, serviceIDs, followupImage, nil)
-			followupFixture, err := DecodeExecutionBundle(followupFiles, proposed.Key)
+			followupFixture, err := decodeRegistryRehomeExecutionBundle(followupFiles, proposed.Key, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1811,7 +1914,7 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 			}
 			retryFiles := prepareJournalSuccessorFixture(t, proposed.Key, id, restoring.Placement, finalBundle.Release, applied.Target,
 				applied.Artifact.IndexDigest, recovered.CurrentManifest, serviceIDs, followupImage, nil)
-			retryFixture, err := DecodeExecutionBundle(retryFiles, proposed.Key)
+			retryFixture, err := decodeRegistryRehomeExecutionBundle(retryFiles, proposed.Key, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1844,8 +1947,8 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 			if err != nil {
 				t.Fatal(err)
 			}
-			revertFixture, err := DecodeExecutionBundle(prepareJournalSuccessorFixture(t, proposed.Key, id, observedAgain.Placement,
-				retryFixture.Release, observedAgain.Target, observedAgain.Artifact.IndexDigest, pair.CurrentManifest, serviceIDs, nextImage, nil), proposed.Key)
+			revertFixture, err := decodeRegistryRehomeExecutionBundle(prepareJournalSuccessorFixture(t, proposed.Key, id, observedAgain.Placement,
+				retryFixture.Release, observedAgain.Target, observedAgain.Artifact.IndexDigest, pair.CurrentManifest, serviceIDs, nextImage, nil), proposed.Key, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1891,6 +1994,15 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 				return rec.Digest, approval
 			}
 			revert, revertBundle := prepareRestore(secondHead, rollbackCAS, "fixture-restore-verified-prior")
+			if backupWorker {
+				if revertBundle.Release.Delivery != nil {
+					t.Fatal("private Worker rollback synthesized legacy Guardian delivery")
+				}
+				if _, err := declarativerelease.DecodeRetainedGuardianRollback(bytes.NewReader(revertBundle.Files["execution-plan.json"]),
+					revertBundle.Plan, revertBundle.Forward, revertBundle.LKG, revertBundle.Prepared.Forward); err == nil {
+					t.Fatal("ordinary Guardian accepted the private Worker journal rollback")
+				}
+			}
 			if !bytes.Equal(revertBundle.Forward, pair.RollbackManifest) || !bytes.Equal(revertBundle.LKG, pair.CurrentManifest) ||
 				revertBundle.Artifact != finalBundle.Artifact || revert.Intent.TargetDigest == pair.RollbackAnchor.Version.Digest {
 				t.Fatal("rollback did not reuse exact artifact and manifest with a new journal transition")
@@ -2045,7 +2157,8 @@ func readyProviderRehomeFixture(t *testing.T, ctx context.Context, admin, contro
 	statuses := func(containers []corev1.Container) []corev1.ContainerStatus {
 		var out []corev1.ContainerStatus
 		for _, c := range containers {
-			out = append(out, corev1.ContainerStatus{Name: c.Name, Image: c.Image, ImageID: c.Image, Ready: true})
+			out = append(out, corev1.ContainerStatus{Name: c.Name, Image: c.Image, ImageID: c.Image, Ready: true,
+				State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(time.Now().Add(-time.Minute))}}})
 		}
 		return out
 	}

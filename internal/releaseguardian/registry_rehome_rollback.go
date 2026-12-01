@@ -47,7 +47,7 @@ func (v VerifiedRegistryRehomeBaseline) DraftVerifiedRollback(ctx context.Contex
 	}
 	rendered := declarativerelease.RenderedManifests{Forward: forward, LKG: lkg,
 		ForwardDigest: target.ManifestDigest, LKGDigest: current.ManifestDigest}
-	prepared, err := declarativerelease.PrepareObservedGuardianRollback(plan, v.Baseline.Key.Component, target,
+	prepared, err := declarativerelease.PrepareObservedJournalRehomeRollback(plan, v.Baseline.Key.Component, target,
 		historical.retainedReceiptDigest(), rendered, observed, time.Now())
 	if err != nil {
 		return none, err
@@ -65,7 +65,7 @@ func (v VerifiedRegistryRehomeBaseline) DraftVerifiedRollback(ctx context.Contex
 			return none, err
 		}
 	}
-	bundle, err := decodeExecutionBundle(files, v.Baseline.Key, &target)
+	bundle, err := decodeRegistryRehomeExecutionBundle(files, v.Baseline.Key, &target)
 	if err != nil {
 		return none, err
 	}

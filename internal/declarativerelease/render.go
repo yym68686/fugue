@@ -24,6 +24,16 @@ type RenderedManifests struct {
 // provenance remain exact; an explicitly reviewed runtime resources binding
 // may carry only container requests/limits from the forward configuration.
 func BindGuardianLKG(plan Plan, componentID string, rendered RenderedManifests, exact []byte) (RenderedManifests, error) {
+	return bindGuardianLKG(plan, componentID, rendered, exact, false)
+}
+
+// BindJournalRehomeLKG is used only after the native journal has authenticated
+// the original archived release; standalone workers have no legacy delivery.
+func BindJournalRehomeLKG(plan Plan, componentID string, rendered RenderedManifests, exact []byte) (RenderedManifests, error) {
+	return bindGuardianLKG(plan, componentID, rendered, exact, true)
+}
+
+func bindGuardianLKG(plan Plan, componentID string, rendered RenderedManifests, exact []byte, journalRehome bool) (RenderedManifests, error) {
 	if err := plan.ValidateBound(); err != nil {
 		return RenderedManifests{}, err
 	}
@@ -31,7 +41,7 @@ func BindGuardianLKG(plan Plan, componentID string, rendered RenderedManifests, 
 	if err != nil {
 		return RenderedManifests{}, err
 	}
-	if release.Delivery == nil || release.Delivery.Writer != "guardian" || !release.ExpectedPreviousPresent {
+	if !guardianTransitionDelivery(release, journalRehome) || !release.ExpectedPreviousPresent {
 		return RenderedManifests{}, errors.New("exact LKG binding is restricted to Guardian predecessor releases")
 	}
 	exact = bytes.TrimSpace(exact)

@@ -240,21 +240,28 @@ func DecodeRecordedExecutionPlan(reader io.Reader, releasePlan Plan, forwardMani
 }
 
 func decodeExecutionPlan(reader io.Reader, releasePlan Plan, forwardManifest, lkgManifest []byte) (ExecutionPlan, error) {
-	return decodeGuardianExecutionPlan(reader, releasePlan, forwardManifest, lkgManifest, nil)
+	return decodeGuardianExecutionPlan(reader, releasePlan, forwardManifest, lkgManifest, nil, false)
 }
 
 // DecodeRetainedGuardianRollback checks the execution binding against the
 // exact retained target. The caller must authenticate that target separately.
 func DecodeRetainedGuardianRollback(reader io.Reader, releasePlan Plan, forwardManifest, lkgManifest []byte, target TargetIdentity) (ExecutionPlan, error) {
-	return decodeGuardianExecutionPlan(reader, releasePlan, forwardManifest, lkgManifest, &target)
+	return decodeGuardianExecutionPlan(reader, releasePlan, forwardManifest, lkgManifest, &target, false)
 }
 
-func decodeGuardianExecutionPlan(reader io.Reader, releasePlan Plan, forwardManifest, lkgManifest []byte, retained *TargetIdentity) (ExecutionPlan, error) {
+// DecodeJournalRehomeExecutionPlan decodes a journal-backed successor or
+// retained rollback. The journal caller must authenticate its enrolled scope
+// and archived delivery before any provider writes.
+func DecodeJournalRehomeExecutionPlan(reader io.Reader, releasePlan Plan, forwardManifest, lkgManifest []byte, retained *TargetIdentity) (ExecutionPlan, error) {
+	return decodeGuardianExecutionPlan(reader, releasePlan, forwardManifest, lkgManifest, retained, true)
+}
+
+func decodeGuardianExecutionPlan(reader io.Reader, releasePlan Plan, forwardManifest, lkgManifest []byte, retained *TargetIdentity, journalRehome bool) (ExecutionPlan, error) {
 	var plan ExecutionPlan
 	if err := decodeStrict(reader, &plan); err != nil {
 		return ExecutionPlan{}, fmt.Errorf("decode execution plan: %w", err)
 	}
-	if err := plan.validate(releasePlan, forwardManifest, lkgManifest, retained); err != nil {
+	if err := plan.validate(releasePlan, forwardManifest, lkgManifest, retained, journalRehome); err != nil {
 		return ExecutionPlan{}, err
 	}
 	if _, err := time.Parse(time.RFC3339Nano, plan.PreparedAt); err != nil {
@@ -510,6 +517,16 @@ func PrepareExecution(ctx context.Context, cluster Cluster, releasePlan Plan, co
 // establish the artifact, convergence and health evidence using read-only
 // provider clients. The result is review input, not permission to write.
 func PrepareObservedGuardianSuccessor(releasePlan Plan, componentID string, artifact ArtifactReceipt, rendered RenderedManifests, prewrite Observation, now time.Time) (ExecutionPlan, error) {
+	return prepareObservedSuccessor(releasePlan, componentID, artifact, rendered, prewrite, now, false)
+}
+
+// PrepareObservedJournalRehomeSuccessor seals a successor for an enrolled
+// journal resource, including standalone workers without legacy delivery.
+func PrepareObservedJournalRehomeSuccessor(releasePlan Plan, componentID string, artifact ArtifactReceipt, rendered RenderedManifests, prewrite Observation, now time.Time) (ExecutionPlan, error) {
+	return prepareObservedSuccessor(releasePlan, componentID, artifact, rendered, prewrite, now, true)
+}
+
+func prepareObservedSuccessor(releasePlan Plan, componentID string, artifact ArtifactReceipt, rendered RenderedManifests, prewrite Observation, now time.Time, journalRehome bool) (ExecutionPlan, error) {
 	var none ExecutionPlan
 	if _, err := DecodeArtifactReceipt(bytes.NewReader(mustCanonical(artifact))); err != nil {
 		return none, err
@@ -524,18 +541,41 @@ func PrepareObservedGuardianSuccessor(releasePlan Plan, componentID string, arti
 	}
 	forward := TargetIdentity{Present: true, ImageRef: artifact.ImmutableRef, ConfigSHA: artifact.ConfigSHA,
 		ManifestSHA: artifact.ConfigSHA, OCIRevision: artifact.OCIRevision, ManifestDigest: rendered.ForwardDigest}
-	return prepareObservedGuardianTransition(releasePlan, componentID, forward, artifact.ReceiptDigest, rendered, prewrite, now, nil)
+	return prepareObservedGuardianTransition(releasePlan, componentID, forward, artifact.ReceiptDigest, rendered, prewrite, now, nil, journalRehome)
 }
 
 // PrepareObservedGuardianRollback seals an observation for a retained target.
 // Guardian verifies the historical receipt and its journal witness separately.
 func PrepareObservedGuardianRollback(releasePlan Plan, componentID string, target TargetIdentity, retainedReceiptDigest string,
 	rendered RenderedManifests, prewrite Observation, now time.Time) (ExecutionPlan, error) {
-	return prepareObservedGuardianTransition(releasePlan, componentID, target, retainedReceiptDigest, rendered, prewrite, now, &target)
+	return prepareObservedGuardianTransition(releasePlan, componentID, target, retainedReceiptDigest, rendered, prewrite, now, &target, false)
+}
+
+// PrepareObservedJournalRehomeRollback is the matching journal-only retained
+// target path. Its caller authenticates the historical target and journal head.
+func PrepareObservedJournalRehomeRollback(releasePlan Plan, componentID string, target TargetIdentity, retainedReceiptDigest string,
+	rendered RenderedManifests, prewrite Observation, now time.Time) (ExecutionPlan, error) {
+	return prepareObservedGuardianTransition(releasePlan, componentID, target, retainedReceiptDigest, rendered, prewrite, now, &target, true)
+}
+
+// A standalone journal worker deliberately retains nil legacy Delivery. This
+// predicate grants no authority: only the journal path can opt in, and the
+// caller must prove the exact component's sealed enrollment and write fence.
+func guardianTransitionDelivery(release PlanRelease, journalRehome bool) bool {
+	if release.Delivery != nil {
+		return release.Delivery.Writer == "guardian"
+	}
+	return journalRehome && release.Workload.Replicas == 1 && nonDelegatedDeploymentTransition(release)
+}
+
+func nonDelegatedDeploymentTransition(release PlanRelease) bool {
+	return release.Workload.Kind == "Deployment" && release.Workload.APIVersion == "apps/v1" &&
+		release.Workload.NodeParticipation == "" && release.Transition == nil &&
+		len(release.RuntimeResourcesFromForward) == 0 && !release.RetrySameLKG && release.SupersedesFailedConfigSHA == ""
 }
 
 func prepareObservedGuardianTransition(releasePlan Plan, componentID string, forward TargetIdentity, receiptDigest string,
-	rendered RenderedManifests, prewrite Observation, now time.Time, retained *TargetIdentity) (ExecutionPlan, error) {
+	rendered RenderedManifests, prewrite Observation, now time.Time, retained *TargetIdentity, journalRehome bool) (ExecutionPlan, error) {
 	var none ExecutionPlan
 	if err := releasePlan.ValidateBound(); err != nil {
 		return none, err
@@ -544,10 +584,8 @@ func prepareObservedGuardianTransition(releasePlan Plan, componentID string, for
 	if err != nil {
 		return none, err
 	}
-	if release.Delivery == nil || release.Delivery.Writer != "guardian" || !release.ExpectedPreviousPresent ||
-		release.Transition != nil || release.Workload.Kind != "Deployment" || release.Workload.APIVersion != "apps/v1" ||
-		release.Workload.NodeParticipation != "" || prewrite.Participation != nil || len(release.RuntimeResourcesFromForward) != 0 ||
-		release.RetrySameLKG || release.SupersedesFailedConfigSHA != "" {
+	if !guardianTransitionDelivery(release, journalRehome) || !release.ExpectedPreviousPresent ||
+		!nonDelegatedDeploymentTransition(release) || prewrite.Participation != nil {
 		return none, errors.New("observed Guardian successor requires a healthy predecessor and one non-delegated Deployment")
 	}
 	workload := release.Workload
@@ -569,7 +607,7 @@ func prepareObservedGuardianTransition(releasePlan Plan, componentID string, for
 	if err != nil {
 		return none, err
 	}
-	if err := plan.validate(releasePlan, rendered.Forward, rendered.LKG, retained); err != nil {
+	if err := plan.validate(releasePlan, rendered.Forward, rendered.LKG, retained, journalRehome); err != nil {
 		return none, err
 	}
 	return plan, nil
@@ -769,17 +807,30 @@ func prepareOwnedDegradedPredecessor(ctx context.Context, cluster Cluster, relea
 }
 
 func Execute(ctx context.Context, cluster Cluster, releasePlan Plan, prepared ExecutionPlan, forwardManifest, lkgManifest []byte) ExecutionResult {
-	return execute(ctx, cluster, releasePlan, prepared, forwardManifest, lkgManifest, nil)
+	return execute(ctx, cluster, releasePlan, prepared, forwardManifest, lkgManifest, nil, false)
+}
+
+// ExecuteJournalRehomeSuccessor uses the already authenticated journal release
+// after the native executor has acquired its unique launch reservation.
+func ExecuteJournalRehomeSuccessor(ctx context.Context, cluster Cluster, releasePlan Plan, prepared ExecutionPlan, forwardManifest, lkgManifest []byte) ExecutionResult {
+	return execute(ctx, cluster, releasePlan, prepared, forwardManifest, lkgManifest, nil, true)
 }
 
 // ExecuteRetainedGuardianRollback uses the normal execution and compensation
 // path after Guardian has authenticated the historical target and its fence.
 func ExecuteRetainedGuardianRollback(ctx context.Context, cluster Cluster, releasePlan Plan, prepared ExecutionPlan,
 	forwardManifest, lkgManifest []byte, target TargetIdentity) ExecutionResult {
-	return execute(ctx, cluster, releasePlan, prepared, forwardManifest, lkgManifest, &target)
+	return execute(ctx, cluster, releasePlan, prepared, forwardManifest, lkgManifest, &target, false)
 }
 
-func execute(ctx context.Context, cluster Cluster, releasePlan Plan, prepared ExecutionPlan, forwardManifest, lkgManifest []byte, retained *TargetIdentity) ExecutionResult {
+// ExecuteJournalRehomeRollback is for the native journal executor after it has
+// acquired the unique launch reservation and authenticated the retained target.
+func ExecuteJournalRehomeRollback(ctx context.Context, cluster Cluster, releasePlan Plan, prepared ExecutionPlan,
+	forwardManifest, lkgManifest []byte, target TargetIdentity) ExecutionResult {
+	return execute(ctx, cluster, releasePlan, prepared, forwardManifest, lkgManifest, &target, true)
+}
+
+func execute(ctx context.Context, cluster Cluster, releasePlan Plan, prepared ExecutionPlan, forwardManifest, lkgManifest []byte, retained *TargetIdentity, journalRehome bool) ExecutionResult {
 	result := ExecutionResult{
 		APIVersion: ExecutionPlanAPIVersion, Kind: ExecutionResultKind,
 		Component: prepared.Component, ConfigSHA: prepared.ConfigSHA,
@@ -787,7 +838,7 @@ func execute(ctx context.Context, cluster Cluster, releasePlan Plan, prepared Ex
 		Status:              "recovery-required", Reason: "execution-not-started",
 	}
 	release, err := releaseByID(releasePlan, prepared.Component)
-	if err != nil || prepared.validate(releasePlan, forwardManifest, lkgManifest, retained) != nil {
+	if err != nil || prepared.validate(releasePlan, forwardManifest, lkgManifest, retained, journalRehome) != nil {
 		result.Reason = "execution-plan-invalid"
 		return sealResult(result)
 	}
@@ -1316,10 +1367,10 @@ func forwardOnlyResourcesRemain(before, current Observation) bool {
 }
 
 func (plan ExecutionPlan) Validate(releasePlan Plan, forwardManifest, lkgManifest []byte) error {
-	return plan.validate(releasePlan, forwardManifest, lkgManifest, nil)
+	return plan.validate(releasePlan, forwardManifest, lkgManifest, nil, false)
 }
 
-func (plan ExecutionPlan) validate(releasePlan Plan, forwardManifest, lkgManifest []byte, retained *TargetIdentity) error {
+func (plan ExecutionPlan) validate(releasePlan Plan, forwardManifest, lkgManifest []byte, retained *TargetIdentity, journalRehome bool) error {
 	if plan.APIVersion != ExecutionPlanAPIVersion || plan.Kind != ExecutionPlanKind ||
 		!componentIDPattern.MatchString(plan.Component) || plan.ConfigSHA != releasePlan.HeadSHA ||
 		plan.ReleasePlanDigest != releasePlan.PlanDigest || !digestPattern.MatchString(plan.IntentDigest) ||
@@ -1336,6 +1387,10 @@ func (plan ExecutionPlan) validate(releasePlan Plan, forwardManifest, lkgManifes
 	release, err := releaseByID(releasePlan, plan.Component)
 	if err != nil {
 		return err
+	}
+	if journalRehome && (!guardianTransitionDelivery(release, true) || !release.ExpectedPreviousPresent || !nonDelegatedDeploymentTransition(release) ||
+		plan.AlreadyConverged || plan.DegradedPredecessor || plan.Prewrite.Participation != nil) {
+		return errors.New("journal rehome execution does not bind an exact standalone Deployment transition")
 	}
 	if p := plan.Prewrite.Participation; p != nil {
 		if release.Workload.NodeParticipation != "reachable" || p.Validate() != nil || p.WorkloadUID != plan.Prewrite.UID || !plan.DegradedPredecessor && len(p.Required) != int(plan.Prewrite.Desired) {
@@ -1354,9 +1409,7 @@ func (plan ExecutionPlan) validate(releasePlan Plan, forwardManifest, lkgManifes
 		}
 	} else if plan.Forward != *retained || !shaPattern.MatchString(retained.ManifestSHA) || !shaPattern.MatchString(retained.OCIRevision) ||
 		plan.Forward == plan.LKG || !plan.LKG.Present || plan.AlreadyConverged || plan.DegradedPredecessor || plan.Prewrite.Participation != nil ||
-		release.Delivery == nil || release.Delivery.Writer != "guardian" || release.Transition != nil ||
-		release.Workload.Kind != "Deployment" || release.Workload.APIVersion != "apps/v1" || release.Workload.NodeParticipation != "" ||
-		release.RetrySameLKG || release.SupersedesFailedConfigSHA != "" || len(release.RuntimeResourcesFromForward) != 0 {
+		!guardianTransitionDelivery(release, journalRehome) || !nonDelegatedDeploymentTransition(release) {
 		return errors.New("retained Guardian rollback does not bind an exact Deployment transition")
 	}
 	if plan.LKG.Present != release.ExpectedPreviousPresent {

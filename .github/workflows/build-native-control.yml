@@ -134,6 +134,7 @@ jobs:
           printf '%s  %s\n' 2cb7f5468ed7cea1492f971b715bcc27069e824cf7d5927b7f127f1e8c75cf086eea050543cdb5f79faee0a2bf775f160adf27443aa7ee845d962d04e9d43ac9 "$archive" \
             | sha512sum --check --strict
           tar -xzf "$archive" -C "$stage" controller-tools/envtest/kube-apiserver controller-tools/envtest/etcd
+          install -m 0444 internal/schemamigrate/backup_execution_observation.sql "$stage/backup_execution_observation.sql"
           go test -mod=readonly -c -o "$stage/releaseguardian.test" ./internal/releaseguardian
           docker run --rm -i --network none \
             --mount "type=bind,source=$stage,target=/fixture,readonly" \
@@ -147,15 +148,17 @@ jobs:
           gosu postgres pg_ctl -D /pgdata -l /pgdata/server.log -o '-h 127.0.0.1 -k /pgdata' -w start >/dev/null
           psql -X -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 \
             -c 'CREATE DATABASE fugue_test_rehome_dispatch' -c 'CREATE DATABASE fugue_test_rehome_no_write' \
-            -c 'CREATE DATABASE fugue_test_rehome_permissions' >/dev/null
+            -c 'CREATE DATABASE fugue_test_rehome_permissions' -c 'CREATE DATABASE fugue_test_rehome_backup_worker' >/dev/null
           export FUGUE_TEST_ENVTEST_ASSETS=/fixture/controller-tools/envtest
           export FUGUE_TEST_REHOME_DISPATCH_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/fugue_test_rehome_dispatch?sslmode=disable
           export FUGUE_TEST_REHOME_NO_WRITE_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/fugue_test_rehome_no_write?sslmode=disable
           export FUGUE_TEST_REHOME_PERMISSIONS_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/fugue_test_rehome_permissions?sslmode=disable
+          export FUGUE_TEST_REHOME_BACKUP_WORKER_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/fugue_test_rehome_backup_worker?sslmode=disable
+          export FUGUE_TEST_REHOME_BACKUP_OBSERVATION_SQL=/fixture/backup_execution_observation.sql
           /fixture/releaseguardian.test -test.v=test2json -test.count=1 \
-            -test.run '^(TestDeploymentCutoverAdmissionAtProvider|TestRegistryRehomeKubernetes(FenceAtProvider|DispatchWithJournal|DispatchWithStaticPermissions|NoWriteSettlement|CompanionFreezeAtProvider))$'
+            -test.run '^(TestDeploymentCutoverAdmissionAtProvider|TestRegistryRehomeKubernetes(FenceAtProvider|DispatchWithJournal|DispatchWithStaticPermissions|DispatchStandaloneBackupWorker|NoWriteSettlement|CompanionFreezeAtProvider))$'
           OFFLINE
-          for test in TestDeploymentCutoverAdmissionAtProvider TestRegistryRehomeKubernetes{FenceAtProvider,DispatchWithJournal,DispatchWithStaticPermissions,NoWriteSettlement,CompanionFreezeAtProvider}; do
+          for test in TestDeploymentCutoverAdmissionAtProvider TestRegistryRehomeKubernetes{FenceAtProvider,DispatchWithJournal,DispatchWithStaticPermissions,DispatchStandaloneBackupWorker,NoWriteSettlement,CompanionFreezeAtProvider}; do
             jq -se --arg test "$test" 'any(.[]; .Action == "pass" and .Test == $test)' "$stage/test.json"
           done
       - name: Verify the import queue observer with the production PostgreSQL major
