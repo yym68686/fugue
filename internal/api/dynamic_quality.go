@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
-	"sort"
 	"sync"
 	"time"
 
+	"fugue/internal/api/internal/dynamicquality"
 	"fugue/internal/dnsserver"
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
@@ -16,208 +16,17 @@ import (
 	"fugue/internal/store"
 )
 
-type dynamicQualityJob struct {
-	NodeID            string
-	Route             platformconfig.PhysicalQualityRoute
-	Key               string
-	EvidenceHostname  string
-	EvidenceHostnames []string
-	EvidenceServices  []dynamicQualityService
-}
-
-type dynamicQualityService struct {
-	Hostname, PathPrefix, TrafficClass string
-}
-
-func dynamicQualityServiceForRoute(route platformconfig.CompiledRoute) dynamicQualityService {
-	service := dynamicQualityService{Hostname: route.Hostname, PathPrefix: route.PathPrefix, TrafficClass: "dynamic_api"}
-	if service.PathPrefix == "" {
-		service.PathPrefix = "/"
-	}
-	if route.Streaming != nil && *route.Streaming {
-		service.TrafficClass = "streaming"
-	}
-	return service
-}
-
-func (service dynamicQualityService) key() string {
-	return edgequality.ServiceEvidenceKey(edgequality.Snapshot{Hostname: service.Hostname, PathPrefix: service.PathPrefix, TrafficClass: service.TrafficClass})
-}
-
-type dynamicQualityEntry struct {
-	Attempted     time.Time
-	ContextDigest string
-	Compiled      compiledPhysicalDNSSelection
-	Failure       string
-}
-
-type dynamicQualityState struct {
-	mu            sync.Mutex
-	entries       map[string]dynamicQualityEntry
-	producerPlans map[string]*producerQualityPlan
-}
+type dynamicQualityJob = dynamicquality.Job
+type dynamicQualityService = dynamicquality.Service
+type dynamicQualityEntry = dynamicquality.Entry
 
 func dynamicQualityRoutes(projection platformIntentProjectionResponse, policy platformconfig.DNSQueryPolicy) ([]dynamicQualityJob, map[string]string, error) {
-	jobs, states := []dynamicQualityJob{}, map[string]string{}
-	if policy.DynamicQuality == nil {
-		return jobs, states, nil
-	}
-	explicit := map[string]bool{}
-	for _, route := range policy.PhysicalRoutes {
-		explicit[route.Hostname] = true
-	}
-	if policy.OrderedProjection != nil {
-		for _, override := range policy.OrderedProjection.Overrides {
-			if !override.BootstrapOnly && override.Type == "A" {
-				explicit[override.Hostname] = true
-			}
-		}
-	}
 	readRoutes := newPlacementRecordRouteReader(projection)
-	for _, record := range projection.Intent.DNS {
-		if platformconfig.DNSPlacementOptions(record) == nil {
-			if _, present := states[record.Hostname]; !present {
-				states[record.Hostname] = "static_constraint"
-			}
-			continue
-		}
-		if explicit[record.Hostname] {
-			states[record.Hostname] = "explicit_quality_policy"
-			continue
-		}
-		owners, _, err := readRoutes(record)
-		if err != nil {
-			return nil, nil, err
-		}
-		pinned, streaming := false, true
-		evidenceHostname := ""
-		shared := false
-		hostSet := map[string]bool{}
-		serviceSet := map[string]dynamicQualityService{}
-		for _, owner := range owners {
-			pinned = pinned || owner.DNSPlacementEdgeGroupID != "" || owner.EdgeGroupMode == model.PlatformRouteEdgeGroupModePinned
-			shared = shared || evidenceHostname != "" && evidenceHostname != owner.Hostname
-			evidenceHostname = owner.Hostname
-			hostSet[owner.Hostname] = true
-			streaming = streaming && owner.Streaming != nil && *owner.Streaming
-			service := dynamicQualityServiceForRoute(owner)
-			serviceSet[service.key()] = service
-		}
-		if pinned {
-			states[record.Hostname] = "pinned_constraint"
-			continue
-		}
-		// Match ordered projection eligibility: an intentionally omitted route
-		// has no observation work and must not look like a starved queue.
-		enabled := record.Status == "" || record.Status == model.EdgeRouteStatusActive
-		for _, owner := range owners {
-			enabled = enabled && platformconfig.DNSRouteStateAllowed(record, owner, projection.Policy)
-		}
-		if !enabled {
-			states[record.Hostname] = "inactive_route_constraint"
-			continue
-		}
-		states[record.Hostname] = "learning_no_eligible_query"
-		if len(serviceSet) > 8 || evidenceHostname == "" {
-			states[record.Hostname] = "learning_shared_owner_evidence_required"
-			continue
-		}
-		evidenceHostnames := []string{}
-		if shared {
-			for hostname := range hostSet {
-				evidenceHostnames = append(evidenceHostnames, hostname)
-			}
-			sort.Strings(evidenceHostnames)
-			evidenceHostname = record.Hostname
-		}
-		class := "dynamic_api"
-		if streaming {
-			class = "streaming"
-		}
-		services := make([]dynamicQualityService, 0, len(serviceSet))
-		for _, service := range serviceSet {
-			services = append(services, service)
-		}
-		sort.Slice(services, func(left, right int) bool { return services[left].key() < services[right].key() })
-		if len(services) > 0 {
-			class = services[0].TrafficClass
-		}
-		for _, fact := range projection.RuntimeSnapshot.DNSSelections {
-			if fact.Hostname != record.Hostname {
-				continue
-			}
-			if fact.Type != "A" {
-				if states[record.Hostname] != "learning_queued" {
-					states[record.Hostname] = "learning_address_family_evidence_required"
-				}
-				continue
-			}
-			states[record.Hostname] = "learning_queued"
-			jobs = append(jobs, dynamicQualityJob{NodeID: fact.NodeID, Key: fact.NodeID + "\x00" + record.Hostname, EvidenceHostname: evidenceHostname, EvidenceHostnames: evidenceHostnames, EvidenceServices: services, Route: platformconfig.PhysicalQualityRoute{Hostname: record.Hostname, TrafficClass: class, Policy: policy.DynamicQuality.Policy}})
-		}
-	}
-	sort.Slice(jobs, func(left, right int) bool { return jobs[left].Key < jobs[right].Key })
-	return jobs, states, nil
-}
-
-func (state *dynamicQualityState) schedule(jobs []dynamicQualityJob, budget int, now time.Time) []dynamicQualityJob {
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	if state.entries == nil {
-		state.entries = map[string]dynamicQualityEntry{}
-	}
-	active := map[string]bool{}
-	for _, job := range jobs {
-		active[job.Key] = true
-	}
-	for key := range state.entries {
-		if !active[key] {
-			delete(state.entries, key)
-		}
-	}
-	groups := map[string][]dynamicQualityJob{}
-	oldest := map[string]time.Time{}
-	for _, job := range jobs {
-		hostname := job.Route.Hostname
-		if hostname == "" {
-			hostname = job.Key
-		}
-		attempted := state.entries[job.Key].Attempted
-		if previous, exists := oldest[hostname]; !exists || attempted.Before(previous) {
-			oldest[hostname] = attempted
-		}
-		groups[hostname] = append(groups[hostname], job)
-	}
-	hostnames := make([]string, 0, len(groups))
-	for hostname := range groups {
-		hostnames = append(hostnames, hostname)
-	}
-	sort.Slice(hostnames, func(left, right int) bool {
-		if oldest[hostnames[left]].Equal(oldest[hostnames[right]]) {
-			return hostnames[left] < hostnames[right]
-		}
-		return oldest[hostnames[left]].Before(oldest[hostnames[right]])
-	})
-	ordered := make([]dynamicQualityJob, 0, len(jobs))
-	for _, hostname := range hostnames {
-		group := groups[hostname]
-		sort.SliceStable(group, func(left, right int) bool {
-			return state.entries[group[left].Key].Attempted.Before(state.entries[group[right].Key].Attempted)
+	return dynamicquality.JobsForRoutes(projection.Intent.DNS, projection.RuntimeSnapshot.DNSSelections, projection.Policy, policy,
+		func(record platformconfig.DNSIntent) ([]platformconfig.CompiledRoute, error) {
+			owners, _, err := readRoutes(record)
+			return owners, err
 		})
-		ordered = append(ordered, group...)
-	}
-	if len(ordered) > budget {
-		ordered = ordered[:budget]
-	}
-	return ordered
-}
-
-func (state *dynamicQualityState) started(key string, now time.Time) {
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	entry := state.entries[key]
-	entry.Attempted = now
-	state.entries[key] = entry
 }
 
 // The reader belongs to one frozen projection phase. Only pure route compilation
@@ -325,18 +134,15 @@ func (s *Server) captureDynamicQuality(ctx context.Context, projection *platform
 	if err := s.preservePublishedDynamicOrderWithFleet(ctx, projection, jobs, policy.DynamicQuality, states); err != nil {
 		return err
 	}
-	work := s.dynamicQuality.schedule(jobs, policy.DynamicQuality.RefreshQueriesPerCycle, time.Now().UTC())
+	work := s.dynamicQuality.Schedule(jobs, policy.DynamicQuality.RefreshQueriesPerCycle)
 	contextFor := newDynamicQualityContextReader(*projection, work)
 	completed, exhausted := s.refreshDynamicQualityBatch(ctx, work, *policy.DynamicQuality, projection.RuntimeSnapshot.DNSConsumers, contextFor)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	for _, job := range jobs {
-		s.dynamicQuality.mu.Lock()
-		entry := s.dynamicQuality.entries[job.Key]
-		s.dynamicQuality.mu.Unlock()
-		if entry.Failure != "" && s.log != nil {
-			s.log.Printf("dynamic quality refresh failed; hostname=%s dns_node=%s error=%s", job.Route.Hostname, job.NodeID, entry.Failure)
+		if attempt := s.dynamicQuality.Attempt(job.Key); attempt.Failure != "" && s.log != nil {
+			s.log.Printf("dynamic quality refresh failed; hostname=%s dns_node=%s error=%s", job.Route.Hostname, job.NodeID, attempt.Failure)
 		}
 	}
 	byHost := map[string][]dynamicQualityJob{}
@@ -350,17 +156,15 @@ func (s *Server) captureDynamicQuality(ctx context.Context, projection *platform
 		selections := map[string]compiledPhysicalDNSSelection{}
 		for _, job := range hostJobs {
 			digest, digestErr := contextFor(job)
-			s.dynamicQuality.mu.Lock()
-			entry := s.dynamicQuality.entries[job.Key]
-			s.dynamicQuality.mu.Unlock()
-			if reason := dynamicQualityEntryUnavailable(entry, digest, digestErr, job.Route.Policy, time.Now().UTC()); reason != "" {
+			selection, attempted, reason := s.dynamicQuality.UsableSelection(job.Key, digest, digestErr, job.Route.Policy, time.Now().UTC())
+			if reason != "" {
 				states[hostname] = "learning_evidence_unavailable"
-				if !entry.Attempted.IsZero() && s.log != nil {
+				if attempted && s.log != nil {
 					s.log.Printf("dynamic quality cached evidence unavailable; hostname=%s dns_node=%s reason=%s", hostname, job.NodeID, reason)
 				}
 				break
 			}
-			selections[job.Key] = entry.Compiled
+			selections[job.Key] = selection
 		}
 		state, err := applyDynamicQualityHost(projection, policy, hostJobs, selections, time.Now().UTC())
 		states[hostname] = state
@@ -435,9 +239,9 @@ func applyDynamicQualityHost(projection *platformIntentProjectionResponse, polic
 func (s *Server) refreshDynamicQualityBatch(ctx context.Context, work []dynamicQualityJob, policy platformconfig.DynamicQualityPolicy, consumers []platformconfig.DNSConsumerObservation, contextFor func(dynamicQualityJob) (string, error)) (int, bool) {
 	captureBudget, cancelBudget := context.WithTimeout(ctx, 30*time.Second)
 	defer cancelBudget()
-	completed := captureDynamicQualityJobs(captureBudget, work, policy.RefreshConcurrency, func(captureContext context.Context, job dynamicQualityJob) {
+	completed := dynamicquality.CaptureJobs(captureBudget, work, policy.RefreshConcurrency, func(captureContext context.Context, job dynamicQualityJob) {
 		entry := dynamicQualityEntry{Attempted: time.Now().UTC()}
-		s.dynamicQuality.started(job.Key, entry.Attempted)
+		s.dynamicQuality.Started(job.Key, entry.Attempted)
 		contextDigest, contextErr := contextFor(job)
 		if contextErr != nil {
 			if s.log != nil {
@@ -451,7 +255,7 @@ func (s *Server) refreshDynamicQualityBatch(ctx context.Context, work []dynamicQ
 			receipt, readErr := s.captureDynamicQualityEvidence(captureContext, job, answer)
 			captureErr = readErr
 			if captureErr == nil {
-				entry.Compiled.Selection, entry.Compiled.proofFreshUntil, captureErr = compileBoundPhysicalQualitySelectionWithDeadline(receipt, time.Now().UTC())
+				entry.Compiled.Selection, entry.Compiled.ProofFreshUntil, captureErr = compileBoundPhysicalQualitySelectionWithDeadline(receipt, time.Now().UTC())
 				if captureErr == nil {
 					entry.Compiled.Evidence, captureErr = json.Marshal(receipt)
 				}
@@ -461,76 +265,9 @@ func (s *Server) refreshDynamicQualityBatch(ctx context.Context, work []dynamicQ
 			entry.Failure = captureErr.Error()
 			entry.Compiled = compiledPhysicalDNSSelection{}
 		}
-		s.dynamicQuality.finish(job.Key, entry, job.Route.Policy, time.Now().UTC())
+		s.dynamicQuality.Finished(job.Key, entry, job.Route.Policy, time.Now().UTC())
 	})
 	return completed, captureBudget.Err() != nil
-}
-
-// Failed refreshes retain same-context evidence only until its original expiry.
-// applyPhysicalDNSSelections still revalidates the complete receipt before use.
-func (state *dynamicQualityState) finish(key string, entry dynamicQualityEntry, policy model.PhysicalEdgeQualityPolicy, now time.Time) {
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	previous := state.entries[key]
-	if entry.Failure != "" && entry.Compiled.Selection == nil && entry.ContextDigest != "" &&
-		dynamicQualityEntryUnavailable(previous, entry.ContextDigest, nil, policy, now) == "" {
-		entry.Compiled = previous.Compiled
-	}
-	state.entries[key] = entry
-}
-
-func dynamicQualityEntryUnavailable(entry dynamicQualityEntry, contextDigest string, contextErr error, policy model.PhysicalEdgeQualityPolicy, now time.Time) string {
-	if contextErr != nil {
-		return "configuration_context_unavailable"
-	}
-	if entry.ContextDigest != contextDigest {
-		return "configuration_context_changed"
-	}
-	if entry.Compiled.Selection == nil {
-		return "selection_not_compiled"
-	}
-	if entry.Compiled.Selection.CapturedAt.After(now) {
-		return "selection_evidence_in_future"
-	}
-	if now.Sub(entry.Compiled.Selection.CapturedAt) > time.Duration(policy.EvidenceMaxAgeSeconds)*time.Second {
-		return "selection_evidence_expired"
-	}
-	// A selection can outlive the route/TLS proof embedded in its receipt. Do
-	// not retain such a receipt through the selection-age check only to have the
-	// publication validator reject it later; classify it as unavailable before
-	// the host enters the publication path. The full validator remains the final
-	// authority and still runs for every usable receipt.
-	if !entry.Compiled.proofFreshUntil.IsZero() && now.After(entry.Compiled.proofFreshUntil) {
-		return "network_evidence_unavailable"
-	}
-	return ""
-}
-
-func captureDynamicQualityJobs(ctx context.Context, work []dynamicQualityJob, concurrency int, capture func(context.Context, dynamicQualityJob)) int {
-	queue := make(chan dynamicQualityJob, len(work))
-	for _, job := range work {
-		queue <- job
-	}
-	close(queue)
-	var workers sync.WaitGroup
-	completed := make(chan struct{}, len(work))
-	for index := 0; index < concurrency; index++ {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
-			for job := range queue {
-				if ctx.Err() != nil {
-					return
-				}
-				captureContext, cancel := context.WithTimeout(ctx, 8*time.Second)
-				capture(captureContext, job)
-				cancel()
-				completed <- struct{}{}
-			}
-		}()
-	}
-	workers.Wait()
-	return len(completed)
 }
 
 func (s *Server) preservePublishedDynamicOrder(projection *platformIntentProjectionResponse, jobs []dynamicQualityJob) error {
@@ -749,10 +486,8 @@ func (s *Server) restorePublishedQualityEvidenceContext(parentCtx context.Contex
 		if !found {
 			return false
 		}
-		s.dynamicQuality.mu.Lock()
-		entry := s.dynamicQuality.entries[job.Key]
-		s.dynamicQuality.mu.Unlock()
-		return dynamicQualityRestoreNeeded(summary, job, entry, now())
+		captured, hasCachedCapture := s.dynamicQuality.CachedCapture(job.Key)
+		return dynamicQualityRestoreNeeded(summary, job, captured, hasCachedCapture, now())
 	}
 	var snapshot store.CompilerInputDNSSelections
 	p, shared := ctx.Value(historicalQualityPreparationKey{}).(*historicalQualityPreparation)
@@ -827,43 +562,25 @@ func (s *Server) restorePublishedQualityEvidenceContext(parentCtx context.Contex
 			continue
 		}
 		prepared[job.Key] = dynamicQualityEntry{ContextDigest: contextDigest,
-			Compiled: compiledPhysicalDNSSelection{Selection: compiled, Evidence: append(json.RawMessage(nil), fact.PhysicalEvidence...), proofFreshUntil: proofFreshUntil}}
+			Compiled: compiledPhysicalDNSSelection{Selection: compiled, Evidence: fact.PhysicalEvidence, ProofFreshUntil: proofFreshUntil}}
 	}
 	// Validate all evidence before rechecking the original positive authority.
 	// A revoked/changed LKG must not partially install an earlier loop member.
 	if !s.qualityInputSourceUnchanged(ctx, source) {
 		return
 	}
-	s.dynamicQuality.mu.Lock()
-	defer s.dynamicQuality.mu.Unlock()
-	installAt := now()
-	if ctx.Err() != nil {
-		return
-	}
-	for key, restored := range prepared {
-		if dynamicQualityEntryUnavailable(restored, restored.ContextDigest, nil, requested[key].Route.Policy, installAt) != "" {
-			continue
-		}
-		if s.dynamicQuality.entries == nil {
-			s.dynamicQuality.entries = map[string]dynamicQualityEntry{}
-		}
-		entry := s.dynamicQuality.entries[key]
-		if entry.Compiled.Selection == nil || entry.Compiled.Selection.CapturedAt.Before(restored.Compiled.Selection.CapturedAt) {
-			entry.ContextDigest, entry.Compiled = restored.ContextDigest, restored.Compiled
-			s.dynamicQuality.entries[key] = entry
-		}
-	}
+	s.dynamicQuality.Restore(ctx, prepared, requested, now)
 }
 
 // These are necessary conditions for the existing replay-and-replacement path:
 // a replayed selection has the receipt's captured time, and can replace only
 // an older entry. All receipt, topology, policy and context checks still run.
-func dynamicQualityRestoreNeeded(summary store.CompilerDNSSelectionSummary, job dynamicQualityJob, entry dynamicQualityEntry, now time.Time) bool {
+func dynamicQualityRestoreNeeded(summary store.CompilerDNSSelectionSummary, job dynamicQualityJob, cachedCapture time.Time, hasCachedCapture bool, now time.Time) bool {
 	if !summary.HasSelection || !summary.HasEvidence {
 		return false
 	}
 	if now.Sub(summary.CapturedAt) > time.Duration(job.Route.Policy.EvidenceMaxAgeSeconds)*time.Second {
 		return false
 	}
-	return entry.Compiled.Selection == nil || entry.Compiled.Selection.CapturedAt.Before(summary.CapturedAt)
+	return !hasCachedCapture || cachedCapture.Before(summary.CapturedAt)
 }

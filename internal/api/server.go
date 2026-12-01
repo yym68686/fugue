@@ -23,6 +23,7 @@ import (
 	"fugue/internal/api/internal/appobservation"
 	"fugue/internal/api/internal/appproxy"
 	"fugue/internal/api/internal/dnsobservation"
+	"fugue/internal/api/internal/dynamicquality"
 	"fugue/internal/api/internal/edgeidentity"
 	"fugue/internal/api/internal/networkwitness"
 	"fugue/internal/api/internal/producerobservation"
@@ -148,7 +149,7 @@ type Server struct {
 	managedSharedLocationSync              managedSharedLocationSyncState
 	newClusterNodeClient                   func() (*clusterNodeClient, error)
 	frontNetworkObservation                frontnetwork.ObservationBudget
-	dynamicQuality                         dynamicQualityState
+	dynamicQuality                         dynamicquality.State
 	networkRouteWitness                    networkwitness.Observer
 	clientProbePlanBudget                  clientprobe.Budget
 	newManagedAppStatusClient              func() (*managedAppStatusClient, error)

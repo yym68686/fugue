@@ -121,7 +121,11 @@ func TestDynamicQualityRestoreRejectsUnneededEvidence(t *testing.T) {
 		{name: "expiry boundary", summary: store.CompilerDNSSelectionSummary{HasSelection: true, HasEvidence: true, CapturedAt: now.Add(-120 * time.Second)}, want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := dynamicQualityRestoreNeeded(tc.summary, job, tc.entry, now); got != tc.want {
+			captured, found := time.Time{}, tc.entry.Compiled.Selection != nil
+			if found {
+				captured = tc.entry.Compiled.Selection.CapturedAt
+			}
+			if got := dynamicQualityRestoreNeeded(tc.summary, job, captured, found, now); got != tc.want {
 				t.Fatalf("got %v want %v", got, tc.want)
 			}
 		})

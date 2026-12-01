@@ -211,6 +211,14 @@ row, persists immutable artifacts, and joins route publication in the original
 transaction. This extraction neither changes the public activation contract nor
 promotes another production writer.
 
+The API's dynamic DNS quality domain owns route eligibility for observation,
+bounded refresh scheduling, evidence expiry and restoration, and pending
+producer plans. Publication receives detached evidence and revalidates it at
+the existing publication boundary. Domain tests cover queue fairness and
+cancellation, address-family selection, expiry, and caller mutation of evidence
+and plans. API integration tests still exercise retained evidence against the
+active routing policy and historical source.
+
 These are migrated boundaries, not a claim that the remaining API, Controller
 and Store files are composition-only. App release and reconciliation, billing,
 edge/DNS publication and operations still include root-owned logic. Migrate
@@ -504,6 +512,21 @@ no legacy suite was omitted, and the uncached module oracle passed with
 198 packages executing tests. The backup API contract and the dedicated
 worker integration test remain selected. This qualifies the backup edit case
 for the timing target. The Store assembly case must still pass separately.
+
+The [volume usage replay](https://github.com/yym68686/fugue/actions/runs/46559038626)
+at `90aaa1e35` passed all 20 local edit samples on four-core Linux amd64 with
+Go 1.25.7 and `GOFLAGS=-p=4`. Candidate P95 was 46.861s and existing P95
+was 22.974s. Native and both artifact profiles agreed, no legacy package was
+omitted, and the uncached module oracle passed with 216 packages executing tests.
+
+The [Store assembly replay after storage queue extraction](https://github.com/yym68686/fugue/actions/runs/46554528312)
+at `7c5ed0f93` completed the selection comparison on the same runner profile.
+Native and both artifact profiles agreed, no legacy package was omitted, and
+the uncached module oracle passed with 215 packages executing tests. All 20
+candidate samples timed out, along with nine existing-gate samples. The
+recorded 55.082s candidate P95 reflects truncated samples. The affected Go
+test command exhausted the candidate sample budget on the report's first
+sample. The existing prepush priority and serial API warm-up stay in force.
 
 ## Production isolation decision
 

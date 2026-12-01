@@ -33,27 +33,33 @@ func TestProducerQualityPlanKeepsDetachedContextAndRejectsChangedPolicy(t *testi
 	server := &Server{}
 	server.rememberProducerQualityPlan(policy, projection)
 	plan := server.pendingProducerQualityPlan(policy, now)
-	if plan == nil || len(plan.jobs) != 1 || plan.contexts[plan.jobs[0].Key] == "" {
+	if plan == nil || plan.JobCount() != 1 {
 		t.Fatal("producer capture did not retain its observation work list")
 	}
+	jobs := plan.Jobs()
+	digest := plan.ContextFor(jobs[0].Key)
+	if digest == "" {
+		t.Fatal("producer capture did not freeze the job context")
+	}
 	projection.RuntimeSnapshot.DNSConsumers[0].A[0] = "8.8.8.8"
-	if plan.consumers[0].A[0] != "8.8.4.4" {
+	if plan.Consumers()[0].A[0] != "8.8.4.4" {
 		t.Fatal("caller mutation changed retained observation endpoint")
 	}
 	changed := policy
 	changed.DNSPolicyDigest = "signed-policy-two"
-	if server.pendingProducerQualityPlan(changed, now) != nil || server.pendingProducerQualityPlan(policy, plan.expiresAt) != nil || server.pendingProducerQualityPlan(policy, now.Add(-time.Second)) != nil {
+	if server.pendingProducerQualityPlan(changed, now) != nil || server.pendingProducerQualityPlan(policy, plan.ExpiresAt()) != nil || server.pendingProducerQualityPlan(policy, now.Add(-time.Second)) != nil {
 		t.Fatal("changed, expired or future observation context was reused")
 	}
 	// Later publication must compare its fresh context. The retained plan does
 	// not make a receipt valid after an owning route changes.
 	projection.Intent.Routes[0].PathPrefix = "/changed"
-	current, err := newDynamicQualityContextReader(projection, plan.jobs)(plan.jobs[0])
-	if err != nil || current == plan.contexts[plan.jobs[0].Key] {
+	current, err := newDynamicQualityContextReader(projection, jobs)(jobs[0])
+	if err != nil || current == digest {
 		t.Fatal("route change did not change publication context", err)
 	}
-	entry := dynamicQualityEntry{ContextDigest: plan.contexts[plan.jobs[0].Key], Compiled: compiledPhysicalDNSSelection{Selection: &model.DNSPhysicalSelection{CapturedAt: now}}}
-	if reason := dynamicQualityEntryUnavailable(entry, current, nil, query.DynamicQuality.Policy, now); reason != "configuration_context_changed" {
+	entry := dynamicQualityEntry{ContextDigest: digest, Compiled: compiledPhysicalDNSSelection{Selection: &model.DNSPhysicalSelection{CapturedAt: now}}}
+	server.dynamicQuality.Finished(jobs[0].Key, entry, query.DynamicQuality.Policy, now)
+	if _, _, reason := server.dynamicQuality.UsableSelection(jobs[0].Key, current, nil, query.DynamicQuality.Policy, now); reason != "configuration_context_changed" {
 		t.Fatal("old observation context authorized a changed route", reason)
 	}
 }

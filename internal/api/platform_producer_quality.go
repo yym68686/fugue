@@ -6,27 +6,12 @@ import (
 	"slices"
 	"time"
 
+	"fugue/internal/api/internal/dynamicquality"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformsafety"
 )
-
-const producerQualityPlanBytes = 8 << 20
-const producerQualityPlanCount = 8
-
-// This is a bounded observation work list, never a serving configuration or a
-// cached authorization result. It retains no compiler snapshot or receipt body.
-// Publication rebuilds current inputs and checks every receipt's context/expiry.
-type producerQualityPlan struct {
-	binding    string
-	capturedAt time.Time
-	expiresAt  time.Time
-	jobs       []dynamicQualityJob
-	contexts   map[string]string
-	consumers  []platformconfig.DNSConsumerObservation
-	bytes      int
-}
 
 func (s *Server) rememberProducerQualityPlan(policy platformproducer.Policy, projection platformIntentProjectionResponse) {
 	if policy.InputSource == platformproducer.DNSProducerInputSource {
@@ -37,7 +22,7 @@ func (s *Server) rememberProducerQualityPlan(policy platformproducer.Policy, pro
 		return
 	}
 	jobs, _, err := dynamicQualityRoutes(projection, *query)
-	if err != nil || len(jobs) == 0 || len(jobs) > 20000 {
+	if err != nil {
 		return
 	}
 	binding, err := platformconfig.Digest(policy)
@@ -46,81 +31,17 @@ func (s *Server) rememberProducerQualityPlan(policy platformproducer.Policy, pro
 	}
 	captured := *projection.RuntimeSnapshot.CapturedAt
 	now := time.Now().UTC()
-	expires := captured.Add(time.Duration(query.DynamicQuality.Policy.EvidenceMaxAgeSeconds) * time.Second)
-	if captured.After(now) || !expires.After(now) {
-		return
-	}
-	plan := &producerQualityPlan{binding: binding, capturedAt: captured, expiresAt: expires, jobs: jobs, contexts: map[string]string{}, bytes: 512}
-	contextFor := newDynamicQualityContextReader(projection, jobs)
-	for _, job := range jobs {
-		contextDigest, err := contextFor(job)
-		if err == nil {
-			plan.contexts[job.Key] = contextDigest
-		}
-		// Jobs are newly derived, detached values; their slices are not taken from
-		// the projection. Account for strings and slice storage before retention.
-		plan.bytes += 512 + len(job.Key) + len(job.NodeID) + len(job.EvidenceHostname) + len(job.Route.Hostname) + len(contextDigest)
-		for _, host := range job.EvidenceHostnames {
-			plan.bytes += 16 + len(host)
-		}
-		for _, service := range job.EvidenceServices {
-			plan.bytes += 48 + len(service.Hostname) + len(service.PathPrefix) + len(service.TrafficClass)
-		}
-	}
-	for _, consumer := range projection.RuntimeSnapshot.DNSConsumers {
-		consumer.A = append([]string(nil), consumer.A...)
-		consumer.AAAA = append([]string(nil), consumer.AAAA...)
-		plan.consumers = append(plan.consumers, consumer)
-		plan.bytes += 256 + len(consumer.NodeID) + len(consumer.EdgeGroupID)
-		for _, address := range consumer.A {
-			plan.bytes += 16 + len(address)
-		}
-		for _, address := range consumer.AAAA {
-			plan.bytes += 16 + len(address)
-		}
-	}
-	if plan.bytes > producerQualityPlanBytes {
-		return
-	}
-	s.dynamicQuality.mu.Lock()
-	defer s.dynamicQuality.mu.Unlock()
-	if s.dynamicQuality.producerPlans == nil {
-		s.dynamicQuality.producerPlans = map[string]*producerQualityPlan{}
-	}
-	delete(s.dynamicQuality.producerPlans, policy.TargetScope)
-	for {
-		size := plan.bytes
-		oldest := ""
-		for scope, previous := range s.dynamicQuality.producerPlans {
-			if !previous.expiresAt.After(now) {
-				delete(s.dynamicQuality.producerPlans, scope)
-				continue
-			}
-			size += previous.bytes
-			if oldest == "" || previous.capturedAt.Before(s.dynamicQuality.producerPlans[oldest].capturedAt) {
-				oldest = scope
-			}
-		}
-		if size <= producerQualityPlanBytes && len(s.dynamicQuality.producerPlans) < producerQualityPlanCount {
-			break
-		}
-		delete(s.dynamicQuality.producerPlans, oldest)
-	}
-	s.dynamicQuality.producerPlans[policy.TargetScope] = plan
+	s.dynamicQuality.RememberPlan(policy.TargetScope, binding, captured, now,
+		time.Duration(query.DynamicQuality.Policy.EvidenceMaxAgeSeconds)*time.Second,
+		jobs, projection.RuntimeSnapshot.DNSConsumers, newDynamicQualityContextReader(projection, jobs))
 }
 
-func (s *Server) pendingProducerQualityPlan(policy platformproducer.Policy, now time.Time) *producerQualityPlan {
+func (s *Server) pendingProducerQualityPlan(policy platformproducer.Policy, now time.Time) *dynamicquality.Plan {
 	binding, err := platformconfig.Digest(policy)
 	if err != nil {
 		return nil
 	}
-	s.dynamicQuality.mu.Lock()
-	plan := s.dynamicQuality.producerPlans[policy.TargetScope]
-	s.dynamicQuality.mu.Unlock()
-	if plan == nil || plan.binding != binding || plan.capturedAt.After(now) || !plan.expiresAt.After(now) {
-		return nil
-	}
-	return plan
+	return s.dynamicQuality.PendingPlan(policy.TargetScope, binding, now)
 }
 
 // Advance observations during rollout waits without invoking the compiler's
@@ -195,10 +116,10 @@ func (s *Server) refreshPendingProducerQuality(ctx context.Context, policy platf
 	}
 	// ObservedAt describes this new inventory read. Never renew the timestamp
 	// of an old endpoint, or redirect a frozen job to a changed physical owner.
-	consumers := freshProducerQualityConsumers(plan.consumers, nodes, time.Now().UTC())
-	work := s.dynamicQuality.schedule(plan.jobs, quality.RefreshQueriesPerCycle, now)
+	consumers := freshProducerQualityConsumers(plan.Consumers(), nodes, time.Now().UTC())
+	work := s.dynamicQuality.Schedule(plan.Jobs(), quality.RefreshQueriesPerCycle)
 	contextFor := func(job dynamicQualityJob) (string, error) {
-		digest := plan.contexts[job.Key]
+		digest := plan.ContextFor(job.Key)
 		if digest == "" {
 			return "", fmt.Errorf("pending quality observation has no frozen context")
 		}
@@ -206,7 +127,7 @@ func (s *Server) refreshPendingProducerQuality(ctx context.Context, policy platf
 	}
 	completed, exhausted := s.refreshDynamicQualityBatch(ctx, work, quality, consumers, contextFor)
 	if s.log != nil {
-		s.log.Printf("platform producer pending quality refreshed scope=%s queries=%d scheduled=%d refreshed=%d budget_exhausted=%t", policy.TargetScope, len(plan.jobs), len(work), completed, exhausted)
+		s.log.Printf("platform producer pending quality refreshed scope=%s queries=%d scheduled=%d refreshed=%d budget_exhausted=%t", policy.TargetScope, plan.JobCount(), len(work), completed, exhausted)
 	}
 	return ctx.Err()
 }

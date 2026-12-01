@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"fugue/internal/api/internal/dynamicquality"
 )
 
 func TestDynamicQualityCachedReceiptDoesNotOutliveRouteProof(t *testing.T) {
@@ -24,9 +26,11 @@ func TestDynamicQualityCachedReceiptDoesNotOutliveRouteProof(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry := dynamicQualityEntry{ContextDigest: "same", Compiled: compiledPhysicalDNSSelection{Selection: selection, Evidence: raw, proofFreshUntil: deadline}}
+	entry := dynamicQualityEntry{ContextDigest: "same", Compiled: compiledPhysicalDNSSelection{Selection: selection, Evidence: raw, ProofFreshUntil: deadline}}
+	var state dynamicquality.State
+	state.Finished("query", entry, route.Policy, captured)
 	for _, at := range []time.Time{captured, captured.Add(31 * time.Second), deadline} {
-		if reason := dynamicQualityEntryUnavailable(entry, "same", nil, route.Policy, at); reason != "" {
+		if _, _, reason := state.UsableSelection("query", "same", nil, route.Policy, at); reason != "" {
 			t.Fatalf("still-valid historical quality receipt rejected at %s: %s", at, reason)
 		}
 		verified, err := compileBoundPhysicalQualitySelection(receipt, at)
@@ -35,19 +39,18 @@ func TestDynamicQualityCachedReceiptDoesNotOutliveRouteProof(t *testing.T) {
 		}
 	}
 	later := deadline.Add(time.Nanosecond)
-	if reason := dynamicQualityEntryUnavailable(entry, "same", nil, route.Policy, later); reason != "network_evidence_unavailable" {
+	if _, _, reason := state.UsableSelection("query", "same", nil, route.Policy, later); reason != "network_evidence_unavailable" {
 		t.Fatalf("got reason %q", reason)
 	}
 	if _, err := compileBoundPhysicalQualitySelection(receipt, later); err == nil {
 		t.Fatal("expired primary should also fail independent publication validation")
 	}
-	state := dynamicQualityState{entries: map[string]dynamicQualityEntry{"query": entry}}
-	state.finish("query", dynamicQualityEntry{ContextDigest: "same", Failure: "capture failed"}, route.Policy, captured.Add(time.Minute))
-	if !reflect.DeepEqual(state.entries["query"].Compiled, entry.Compiled) {
+	state.Finished("query", dynamicQualityEntry{ContextDigest: "same", Failure: "capture failed"}, route.Policy, captured.Add(time.Minute))
+	if got, _, why := state.UsableSelection("query", "same", nil, route.Policy, captured.Add(time.Minute)); why != "" || !reflect.DeepEqual(got, entry.Compiled) {
 		t.Fatal("failed refresh discarded still-valid quality evidence")
 	}
-	state.finish("query", dynamicQualityEntry{ContextDigest: "same", Failure: "capture failed"}, route.Policy, later)
-	if state.entries["query"].Compiled.Selection != nil {
+	state.Finished("query", dynamicQualityEntry{ContextDigest: "same", Failure: "capture failed"}, route.Policy, later)
+	if _, found := state.CachedCapture("query"); found {
 		t.Fatal("failed refresh extended expired quality evidence")
 	}
 }

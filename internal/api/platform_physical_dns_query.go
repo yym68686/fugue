@@ -10,17 +10,13 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/api/internal/dynamicquality"
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 )
 
-type compiledPhysicalDNSSelection struct {
-	Selection *model.DNSPhysicalSelection
-	Evidence  json.RawMessage
-	// Cache eligibility only; the publisher still revalidates Evidence.
-	proofFreshUntil time.Time
-}
+type compiledPhysicalDNSSelection = dynamicquality.CompiledSelection
 
 func (s *Server) capturePhysicalDNSQueriesStrict(ctx context.Context, projection *platformIntentProjectionResponse, policy platformconfig.DNSQueryPolicy) error {
 	if len(policy.PhysicalRoutes) == 0 {
@@ -203,7 +199,7 @@ func applyPhysicalDNSSelections(projection *platformIntentProjectionResponse, po
 				}
 				evidenceHosts[route.Hostname] = owner.Hostname
 				ownerSets[route.Hostname][owner.Hostname] = true
-				serviceSets[route.Hostname][dynamicQualityServiceForRoute(owner).key()] = true
+				serviceSets[route.Hostname][dynamicquality.ServiceForRoute(owner).Key()] = true
 				owned = true
 			}
 		}
