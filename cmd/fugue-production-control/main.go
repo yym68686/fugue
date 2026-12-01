@@ -44,6 +44,8 @@ const usage = `usage: fugue-production-control inspect SUBMISSION
        fugue-production-control verify-sealed-release-recovery-mirror CONFIG KUBECONFIG CONTEXT
        fugue-production-control capture-release-recovery-archive NAMESPACE COMPONENT KUBECONFIG CONTEXT NEW_PRIVATE_DIRECTORY
        fugue-production-control plan-registry-rehome-observer ARCHIVE PIN GROUP [LEGACY_ALIAS_RECORD_DIGEST]
+       fugue-production-control render-registry-rehome-permissions-freeze ARCHIVE PIN SUBMISSION INTENT_DIGEST
+       fugue-production-control observe-registry-rehome-permissions-freeze ARCHIVE PIN SUBMISSION INTENT_DIGEST KUBECONFIG CONTEXT
        fugue-production-control observe-release-registry-rehome ARCHIVE PIN GROUP KUBECONFIG CONTEXT
        fugue-production-control shadow-release-registry-rehome KUBECONFIG CONTEXT ARCHIVE PIN GROUP CLUSTER REQUEST MIRROR_CONFIG
        fugue-production-control preview-registry-rehome-admission KUBECONFIG CONTEXT ARCHIVE PIN SUBMISSION INTENT_DIGEST ENROLLMENT_CONFIG CA_FILE
@@ -160,6 +162,8 @@ func run(ctx context.Context, args []string, out io.Writer, now func() time.Time
 		return registryRehomeReviewCommand(ctx, args, out)
 	case "plan-registry-rehome-observer":
 		return planRegistryRehomeObserver(args[1:], emit)
+	case "render-registry-rehome-permissions-freeze", "observe-registry-rehome-permissions-freeze":
+		return registryRehomeCompanionFreezeCommand(ctx, args, emit)
 	case "preview-registry-rehome-admission":
 		return previewRegistryRehomeAdmission(ctx, args[1:], out)
 	case "observe-legacy-kubernetes-credential":

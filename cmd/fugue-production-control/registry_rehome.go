@@ -559,6 +559,49 @@ func clearRegistryRehomeSuccessorFiles(files map[string][]byte) {
 	}
 }
 
+func registryRehomeCompanionFreezeCommand(ctx context.Context, args []string, emit func(any) error) error {
+	observe := args[0] == "observe-registry-rehome-permissions-freeze"
+	if ((!observe && len(args) != 5) || (observe && len(args) != 7)) || !filepath.IsAbs(args[1]) {
+		return errors.New(usage)
+	}
+	raw, err := readFile(args[1], releaseguardian.MaxReleaseArchiveBytes, true)
+	if err != nil {
+		return err
+	}
+	defer clear(raw)
+	submission, err := readSubmission(args[3])
+	if err != nil {
+		return err
+	}
+	if !observe {
+		pairs, err := releaseguardian.RegistryRehomeCompanionFreeze(raw, args[2], submission, args[4])
+		if err != nil {
+			return err
+		}
+		return emit(deploymentFreezeObjects(pairs))
+	}
+	client, err := sealedRecoveryProvider(args[5], args[6])
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	pairs, err := releaseguardian.ObserveRegistryRehomeCompanionFreeze(ctx, client, raw, args[2], submission, args[4])
+	if err != nil {
+		return err
+	}
+	encoded, err := declarativerelease.CanonicalJSON(deploymentFreezeObjects(pairs))
+	if err != nil {
+		return err
+	}
+	pin := sha256.Sum256(encoded)
+	return emit(struct {
+		Intent          string `json:"intentDigest"`
+		PoliciesDigest  string `json:"policyObjectsDigest"`
+		PermissionCount int    `json:"namedPermissions"`
+	}{args[4], fmt.Sprintf("sha256:%x", pin), len(pairs)})
+}
+
 func planRegistryRehomeObserver(args []string, emit func(any) error) error {
 	if (len(args) != 3 && len(args) != 4) || !filepath.IsAbs(args[0]) {
 		return errors.New(usage)

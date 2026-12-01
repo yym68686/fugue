@@ -9,11 +9,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
 	"fugue/internal/declarativerelease"
 	"fugue/internal/productioncontrol"
+	admissionv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -324,6 +326,7 @@ func TestRegistryRehomeApprovalReadyDraft(t *testing.T) {
 					count := 2
 					if mode == "RBAC worker verified" {
 						count = 7
+						verifyRegistryRehomeCompanionFreezeFixture(t, raw, pin, s, wantIntent, review)
 					}
 					if len(review.Source.RBAC) != count || len(review.Draft.RBAC) != count || review.Draft.Schema != registryRehomeDraftV2 {
 						t.Fatalf("RBAC readback was not bound to the draft: %+v", review)
@@ -397,6 +400,77 @@ func TestRegistryRehomeApprovalReadyDraft(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func verifyRegistryRehomeCompanionFreezeFixture(t *testing.T, raw []byte, pin string, s productioncontrol.Submission, intent string, review RegistryRehomeReview) {
+	t.Helper()
+	pairs, err := RegistryRehomeCompanionFreeze(raw, pin, s, intent)
+	if err != nil || len(pairs) != 7 || len(pairs) != len(review.Draft.RBAC) {
+		t.Fatalf("permissions freeze = %+v, err = %v", pairs, err)
+	}
+	names := map[string]bool{}
+	for i, pair := range pairs {
+		id := review.Draft.RBAC[i].Identity
+		match := pair.Policy.Spec.MatchConstraints.ResourceRules
+		actions := pair.Binding.Spec.ValidationActions
+		group, resource, _ := registryRehomeRBACResource(id)
+		if pair.Policy.Name != pair.Binding.Name || names[pair.Policy.Name] || pair.Binding.Spec.PolicyName != pair.Policy.Name ||
+			!reflect.DeepEqual(actions, []admissionv1.ValidationAction{admissionv1.Deny, admissionv1.Audit}) ||
+			len(match) != 1 || !reflect.DeepEqual(match[0].APIGroups, []string{group}) ||
+			!reflect.DeepEqual(match[0].Resources, []string{resource}) ||
+			!reflect.DeepEqual(match[0].Operations, []admissionv1.OperationType{admissionv1.Create, admissionv1.Update, admissionv1.Delete}) ||
+			pair.Policy.Spec.Validations[0].Expression != "variables.targetName != "+strconv.Quote(id.Name) ||
+			*pair.Policy.Spec.FailurePolicy != admissionv1.Fail {
+			t.Fatalf("permissions fence changed the exact scope: %+v", pair.Policy)
+		}
+		conditions := pair.Policy.Spec.MatchConditions
+		if id.Namespace == "" && (*match[0].Scope != admissionv1.ClusterScope || len(conditions) != 0) ||
+			id.Namespace != "" && (*match[0].Scope != admissionv1.NamespacedScope || len(conditions) != 1 ||
+				conditions[0].Expression != "request.namespace == "+strconv.Quote(id.Namespace)) {
+			t.Fatalf("permissions fence crosses a namespace boundary: %+v", pair.Policy)
+		}
+		names[pair.Policy.Name] = true
+	}
+	archive, err := readReleaseRecoveryArchive(raw, pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := fakeRehomeProvider(t, raw, archive)
+	check := func() ([]KubeCutoverPolicy, error) {
+		return ObserveRegistryRehomeCompanionFreeze(t.Context(), client, raw, pin, s, intent)
+	}
+	if got, err := check(); err == nil || len(got) != 0 {
+		t.Fatalf("missing policies yielded evidence: %+v, %v", got, err)
+	}
+	if got, err := RegistryRehomeCompanionFreeze(raw, pin, s, otherDigest); err == nil || len(got) != 0 {
+		t.Fatalf("different verified intent reached rendering: %+v, %v", got, err)
+	}
+	if got, err := RegistryRehomeCompanionFreeze(raw, otherDigest, s, intent); err == nil || len(got) != 0 {
+		t.Fatalf("different archive pin reached rendering: %+v, %v", got, err)
+	}
+	for _, pair := range pairs {
+		for _, object := range []runtime.Object{pair.Policy.DeepCopy(), pair.Binding.DeepCopy()} {
+			if err := client.Tracker().Add(object); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if got, err := check(); err != nil || !reflect.DeepEqual(got, pairs) {
+		t.Fatalf("exact installed policy readback: %+v, %v", got, err)
+	}
+	changed := pairs[0].Binding.DeepCopy()
+	changed.Spec.ValidationActions = []admissionv1.ValidationAction{admissionv1.Audit}
+	if err := client.Tracker().Update(admissionv1.SchemeGroupVersion.WithResource("validatingadmissionpolicybindings"), changed, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := check(); err == nil || len(got) != 0 || !strings.Contains(err.Error(), "does not enforce") {
+		t.Fatalf("weakened binding yielded evidence: %+v, %v", got, err)
+	}
+	for _, action := range client.Actions() {
+		if action.GetVerb() != "get" {
+			t.Fatalf("freeze observer attempted non-GET: %v", action)
+		}
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"fugue/internal/declarativerelease"
+	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 )
@@ -48,6 +49,26 @@ func registryRehomeRBACIdentity(id declarativerelease.ResourceIdentity) bool {
 
 func registryRehomeRBACOrder(id declarativerelease.ResourceIdentity) string {
 	return id.APIVersion + "\x00" + id.Kind + "\x00" + id.Namespace + "\x00" + id.Name
+}
+
+func registryRehomeRBACResource(id declarativerelease.ResourceIdentity) (group, resource string, ok bool) {
+	if !registryRehomeRBACIdentity(id) {
+		return "", "", false
+	}
+	switch id.Kind {
+	case "ClusterRole":
+		return rbacv1.GroupName, "clusterroles", true
+	case "ClusterRoleBinding":
+		return rbacv1.GroupName, "clusterrolebindings", true
+	case "Role":
+		return rbacv1.GroupName, "roles", true
+	case "RoleBinding":
+		return rbacv1.GroupName, "rolebindings", true
+	case "ServiceAccount":
+		return "", "serviceaccounts", true
+	default:
+		return "", "", false
+	}
 }
 
 // The resource set's subset comparison alone is not sufficient for RBAC:

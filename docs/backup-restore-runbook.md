@@ -149,8 +149,22 @@ reads after checking both mirror copies. For RBAC, the reader needs only
 ServiceAccount token automount and secret references, plus stable UIDs and
 resource versions. Draft v2
 with RBAC companions is shadow-only: do not sign or dispatch one. The current
-dispatcher and admission handler reject it until those companions have an
-enrolled write boundary. A Service-only v1 output is an intent for `inspect`, owner
+dispatcher and admission handler still reject it. To prepare that boundary,
+render the exact fail-closed companion policies from the pinned archive and
+live shadow submission. This output protects only those names and allows
+no mutation exception, including for Guardian:
+
+```bash
+fugue-production-control render-registry-rehome-permissions-freeze "$ARCHIVE" "$INDEPENDENTLY_PINNED_SHA256" "$REVIEW_SUBMISSION" "$REVIEWED_INTENT"
+```
+
+Rendering is not approval or installation. The matching
+`observe-registry-rehome-permissions-freeze` command takes the same arguments
+followed by a GET-only Kubernetes context's kubeconfig and name. It checks
+each persisted policy and binding and repeats the pinned live reads, but
+does not prove admission at the serving endpoints, revocation, or request
+drain. Those checks are separate and the render/readback does not bypass the
+shadow-only execution gate. A Service-only v1 output is an intent for `inspect`, owner
 `sign`, and journal recording. It is not a Deployment patch or fresh
 baseline evidence. An approved registry rehome is rejected by the ordinary
 claim path; only the dedicated Guardian command may reserve a rehome claim.

@@ -151,9 +151,9 @@ jobs:
           export FUGUE_TEST_REHOME_DISPATCH_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/fugue_test_rehome_dispatch?sslmode=disable
           export FUGUE_TEST_REHOME_NO_WRITE_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/fugue_test_rehome_no_write?sslmode=disable
           /fixture/releaseguardian.test -test.v=test2json -test.count=1 \
-            -test.run '^(TestDeploymentCutoverAdmissionAtProvider|TestRegistryRehomeKubernetes(FenceAtProvider|DispatchWithJournal|NoWriteSettlement))$'
+            -test.run '^(TestDeploymentCutoverAdmissionAtProvider|TestRegistryRehomeKubernetes(FenceAtProvider|DispatchWithJournal|NoWriteSettlement|CompanionFreezeAtProvider))$'
           OFFLINE
-          for test in TestDeploymentCutoverAdmissionAtProvider TestRegistryRehomeKubernetes{FenceAtProvider,DispatchWithJournal,NoWriteSettlement}; do
+          for test in TestDeploymentCutoverAdmissionAtProvider TestRegistryRehomeKubernetes{FenceAtProvider,DispatchWithJournal,NoWriteSettlement,CompanionFreezeAtProvider}; do
             jq -se --arg test "$test" 'any(.[]; .Action == "pass" and .Test == $test)' "$stage/test.json"
           done
       - name: Verify the import queue observer with the production PostgreSQL major

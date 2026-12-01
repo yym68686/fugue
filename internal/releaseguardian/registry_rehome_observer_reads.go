@@ -4,10 +4,8 @@ import (
 	"cmp"
 	"errors"
 	"slices"
-	"strings"
 
 	"fugue/internal/declarativerelease"
-	rbacv1 "k8s.io/api/rbac/v1"
 )
 
 // RegistryRehomeObserverRead is a single, named Kubernetes authorizer
@@ -69,16 +67,11 @@ func PlanRegistryRehomeSourceReads(raw []byte, pin, group, legacyAlias string) (
 		if id == workload {
 			continue
 		}
-		switch {
-		case registryRehomeServiceIdentity(id, workload.Namespace):
+		if registryRehomeServiceIdentity(id, workload.Namespace) {
 			add(id.Namespace, "", "services", id.Name)
-		case registryRehomeRBACIdentity(id):
-			group := rbacv1.GroupName
-			if id.Kind == "ServiceAccount" {
-				group = ""
-			}
-			add(id.Namespace, group, strings.ToLower(id.Kind)+"s", id.Name)
-		default:
+		} else if group, resource, ok := registryRehomeRBACResource(id); ok {
+			add(id.Namespace, group, resource, id.Name)
+		} else {
 			return RegistryRehomeObserverPlan{}, errors.New("registry rehome observer cannot include an unsupported companion")
 		}
 	}
