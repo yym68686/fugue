@@ -16,11 +16,10 @@ import (
 	"fugue/internal/backupusage/inventoryscan"
 	"fugue/internal/model"
 	"fugue/internal/objectstorage"
-	"fugue/internal/store"
-	"fugue/internal/store/contract"
+	storecontract "fugue/internal/store/contract"
 )
 
-const OrphanManifestCleanupLock = contract.BackupOrphanManifestGCLock
+const OrphanManifestCleanupLock = storecontract.BackupOrphanManifestGCLock
 
 type LonghornRecoveryStore interface {
 	BackupArtifactExistsForRun(string) (bool, error)
@@ -224,7 +223,7 @@ func (r LonghornRecovery) Reconcile(ctx context.Context, execute bool) (map[stri
 				if exists, e := r.Store.BackupArtifactExistsForLonghornURL(m.Metadata["longhorn_backup_url"]); e != nil {
 					return e
 				} else if exists {
-					return store.ErrConflict
+					return storecontract.ErrConflict
 				}
 				m.CreatedAt, _ = time.Parse(time.RFC3339, config.CreatedTime)
 				m.Metadata["repository_verification"] = "referenced_objects_present"
@@ -278,13 +277,13 @@ func (r LonghornRecovery) Reconcile(ctx context.Context, execute bool) (map[stri
 				return e
 			})
 			if e == nil && !locked {
-				return store.ErrConflict
+				return storecontract.ErrConflict
 			}
 			return e
 		})
 		if err != nil || !acquired {
 			if err == nil {
-				err = store.ErrConflict
+				err = storecontract.ErrConflict
 			}
 			blocked[id] = err.Error()
 			retryErrors = append(retryErrors, fmt.Errorf("backup %s registration deferred: %w", id, err))
@@ -304,7 +303,7 @@ func waitLonghornRegistrationLock(ctx context.Context, db LonghornRecoveryStore,
 	ctx, cancel := context.WithTimeout(ctx, 50*time.Second)
 	defer cancel()
 	for {
-		acquired, err := db.WithAdvisoryLock(ctx, store.BackupFailedRunObjectGCLock, fn)
+		acquired, err := db.WithAdvisoryLock(ctx, storecontract.BackupFailedRunObjectGCLock, fn)
 		if err != nil || acquired {
 			return acquired, err
 		}

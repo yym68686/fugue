@@ -44,6 +44,12 @@ BACKUP_RUNTIME = (
     f'"backup namespace is not measurable ({SAMPLE_MARKER})"',
 )
 
+BACKUP_EXECUTION_RUNTIME = (
+    "internal/backupworker/scheduler.go",
+    '"backup scheduler list due policies failed: %v"',
+    f'"backup scheduler list due policies failed ({SAMPLE_MARKER}): %v"',
+)
+
 RETIREMENT_TEST = (
     "internal/releaseretirement/scheduler_test.go",
     "func TestSweepOnlyBacksOffAttemptsWithoutProgress(t *testing.T) {\n",
@@ -110,6 +116,12 @@ STORE_BOOTSTRAP_RUNTIME = (
     f'"ping postgres ({SAMPLE_MARKER}): %w"',
 )
 
+STORE_RUNTIME_REPAIR = (
+    "internal/store/internal/runtimepg/startup.go",
+    '"normalize runtime pool mode defaults: %w"',
+    f'"normalize runtime pool mode defaults ({SAMPLE_MARKER}): %w"',
+)
+
 ARTIFACT_CONTENT_RUNTIME = (
     "internal/store/internal/artifactcontent/read.go",
     '"platform artifact conditional read omitted uncached content"',
@@ -165,6 +177,7 @@ CASES = {
     "host-policy-test": (HOST_POLICY_TEST,),
     "localpv-python-test": (LOCALPV_PYTHON_TEST,),
     "backup-runtime": (BACKUP_RUNTIME,),
+    "backup-execution-runtime": (BACKUP_EXECUTION_RUNTIME,),
     "retirement-test": (RETIREMENT_TEST,),
     "builder-runtime": (BUILDER_RUNTIME,),
     "builder-test": (BUILDER_TEST,),
@@ -176,6 +189,7 @@ CASES = {
     "controller-assembly-runtime": (CONTROLLER_ASSEMBLY_RUNTIME,),
     "store-assembly-runtime": (STORE_ASSEMBLY_RUNTIME,),
     "store-bootstrap-runtime": (STORE_BOOTSTRAP_RUNTIME,),
+    "store-runtime-repair": (STORE_RUNTIME_REPAIR,),
     "artifact-content-runtime": (ARTIFACT_CONTENT_RUNTIME,),
     "cross-domain": (QUEUE_RUNTIME, HOST_POLICY_TEST),
 }

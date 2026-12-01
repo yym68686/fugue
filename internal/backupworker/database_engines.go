@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/appmanageddb"
 	"fugue/internal/model"
 	"fugue/internal/objectstorage"
 	runtimepkg "fugue/internal/runtime"
-	"fugue/internal/store"
 )
 
 // DatabaseEngineStore supplies only the records needed to produce a database backup.
@@ -79,7 +79,7 @@ func (e DatabaseEngines) RunApp(ctx context.Context, run model.BackupRun) ([]mod
 	if ManagedPostgresTargetSuspended(app, run.Target) {
 		return nil, ErrManagedPostgresSuspended
 	}
-	postgres := store.OwnedManagedPostgresSpec(app)
+	postgres := appmanageddb.OwnedPostgresSpec(app)
 	if postgres == nil {
 		return nil, fmt.Errorf("managed_postgres_missing: app has no Fugue-managed PostgreSQL database")
 	}

@@ -12,7 +12,7 @@ import (
 
 	"fugue/internal/backupusage/inventoryscan"
 	"fugue/internal/model"
-	"fugue/internal/store"
+	storecontract "fugue/internal/store/contract"
 )
 
 const (
@@ -38,7 +38,7 @@ func (c Cleanup) SweepLonghornErrors(parent context.Context) {
 	}
 	ctx, cancel := context.WithTimeout(parent, backupLonghornErrorGCTimeout)
 	defer cancel()
-	_, err := c.WithLock(ctx, store.BackupLonghornErrorGCLock, func(ctx context.Context) error {
+	_, err := c.WithLock(ctx, storecontract.BackupLonghornErrorGCLock, func(ctx context.Context) error {
 		client, err := c.NewLonghornClient()
 		if err != nil {
 			return err

@@ -30,6 +30,15 @@ const (
 	queueCapacity  = 1024
 )
 
+var (
+	_ backupworker.ExecutionStore = (*store.BackupExecutionWorker)(nil)
+	_ backupworker.ScheduleStore  = (*store.BackupExecutionWorker)(nil)
+	_ backupworker.TargetStore    = (*store.BackupExecutionWorker)(nil)
+	_ interface {
+		ListUnpublishedBackupRetries(context.Context, int) ([]model.BackupRun, error)
+	} = (*store.BackupExecutionWorker)(nil)
+)
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

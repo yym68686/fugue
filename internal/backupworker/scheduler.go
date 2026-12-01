@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
-	"fugue/internal/store"
+	storecontract "fugue/internal/store/contract"
 )
 
 const (
@@ -32,16 +32,13 @@ type ScheduleStore interface {
 }
 
 type legacyRetryStore interface {
-	ListBackupPolicies(store.BackupPolicyFilter) ([]model.BackupPolicy, error)
+	ListBackupPolicies(storecontract.BackupPolicyFilter) ([]model.BackupPolicy, error)
 	GetBackupRun(id, tenantID string, platformAdmin bool) (model.BackupRun, error)
 }
 
 type unpublishedRetryStore interface {
 	ListUnpublishedBackupRetries(context.Context, int) ([]model.BackupRun, error)
 }
-
-var _ ScheduleStore = (*store.BackupExecutionWorker)(nil)
-var _ unpublishedRetryStore = (*store.BackupExecutionWorker)(nil)
 
 type Scheduler struct {
 	Store         ScheduleStore
@@ -99,7 +96,7 @@ func (s Scheduler) Scan(ctx context.Context) bool {
 			continue
 		}
 		run, err := s.Store.CreateScheduledBackupRun(candidate)
-		if errors.Is(err, store.ErrConflict) {
+		if errors.Is(err, storecontract.ErrConflict) {
 			continue
 		}
 		if err != nil {
@@ -141,7 +138,7 @@ func (s Scheduler) EnqueueRecoverableLonghornLockRetries() {
 	if !ok {
 		return
 	}
-	policies, err := legacy.ListBackupPolicies(store.BackupPolicyFilter{PlatformAdmin: true, Limit: 500})
+	policies, err := legacy.ListBackupPolicies(storecontract.BackupPolicyFilter{PlatformAdmin: true, Limit: 500})
 	if err != nil {
 		if s.Log != nil {
 			s.Log.Printf("backup scheduler list backup policies for Longhorn lock recovery failed: %v", err)
@@ -175,7 +172,7 @@ func (s Scheduler) RecoverStaleRuns(ctx context.Context) error {
 	}
 	for _, run := range runs {
 		updated, err := s.Store.RecoverStaleBackupRun(run, now, LeaseTTL)
-		if errors.Is(err, store.ErrConflict) {
+		if errors.Is(err, storecontract.ErrConflict) {
 			continue
 		}
 		if err != nil {
@@ -272,7 +269,7 @@ func (s Scheduler) ScheduleRetry(run model.BackupRun) {
 		}
 		return
 	}
-	if _, err := s.Store.CreateBackupRetryRun(candidate, run.ID); err != nil && s.Log != nil && !errors.Is(err, store.ErrConflict) {
+	if _, err := s.Store.CreateBackupRetryRun(candidate, run.ID); err != nil && s.Log != nil && !errors.Is(err, storecontract.ErrConflict) {
 		s.Log.Printf("backup retry enqueue for run %s failed: %v", run.ID, err)
 	}
 }

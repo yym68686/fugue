@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
-	"fugue/internal/store"
+	storecontract "fugue/internal/store/contract"
 )
 
 func TestKeepBackupRunLeaseGivesUpBeforeRecoveryOnDatabaseOutage(t *testing.T) {
@@ -74,7 +74,7 @@ func TestKeepBackupRunLeaseRetriesTransientFailureAndStopsOnConflict(t *testing.
 			if confirmedAt.IsZero() || renewCtx.Err() != nil {
 				t.Errorf("renewal was not retried within the execution context")
 			}
-			return store.ErrConflict
+			return storecontract.ErrConflict
 		}
 	})
 	if kept || calls != 3 {
