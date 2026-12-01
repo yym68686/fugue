@@ -584,6 +584,40 @@ func verifyRegistryRehomeCompanionFreezeFixture(t *testing.T, raw []byte, pin st
 	if got, err := check(); err != nil || !reflect.DeepEqual(got, pairs) {
 		t.Fatalf("exact installed policy readback: %+v, %v", got, err)
 	}
+	checkClosure := func() error {
+		return verifyFrozenRegistryRehomeCompanions(t.Context(), client, review, archive)
+	}
+	if err := checkClosure(); err != nil {
+		t.Fatalf("settlement companion checks rejected intact freeze: %v", err)
+	}
+	// The protected account can drift without a generation change. Treat a new
+	// resource version as unknown, even if its rules still compare equal.
+	var accountID declarativerelease.ResourceIdentity
+	for _, companion := range review.Draft.RBAC {
+		if companion.Identity.Kind == "ServiceAccount" {
+			accountID = companion.Identity
+			break
+		}
+	}
+	if accountID.Name == "" {
+		t.Fatal("fixture has no ServiceAccount")
+	}
+	gvr := corev1.SchemeGroupVersion.WithResource("serviceaccounts")
+	account, err := client.Tracker().Get(gvr, accountID.Namespace, accountID.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revised := account.(*corev1.ServiceAccount).DeepCopy()
+	revised.ResourceVersion += "-changed"
+	if err := client.Tracker().Update(gvr, revised, accountID.Namespace); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkClosure(); err == nil || !strings.Contains(err.Error(), "differs from the reviewed source") {
+		t.Fatalf("settlement companion checks accepted different resource version: %v", err)
+	}
+	if err := client.Tracker().Update(gvr, account, accountID.Namespace); err != nil {
+		t.Fatal(err)
+	}
 	changed := pairs[0].Binding.DeepCopy()
 	changed.Spec.ValidationActions = []admissionv1.ValidationAction{admissionv1.Audit}
 	if err := client.Tracker().Update(admissionv1.SchemeGroupVersion.WithResource("validatingadmissionpolicybindings"), changed, ""); err != nil {
@@ -591,6 +625,9 @@ func verifyRegistryRehomeCompanionFreezeFixture(t *testing.T, raw []byte, pin st
 	}
 	if got, err := check(); err == nil || len(got) != 0 || !strings.Contains(err.Error(), "does not enforce") {
 		t.Fatalf("weakened binding yielded evidence: %+v, %v", got, err)
+	}
+	if err := checkClosure(); err == nil || !strings.Contains(err.Error(), "does not enforce") {
+		t.Fatalf("settlement companion checks accepted weakened binding: %v", err)
 	}
 	for _, action := range client.Actions() {
 		if action.GetVerb() != "get" {

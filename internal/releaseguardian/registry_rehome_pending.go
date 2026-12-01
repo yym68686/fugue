@@ -152,7 +152,7 @@ func ObserveFrozenRegistryRehomePending(ctx context.Context, client kubernetes.I
 	if err != nil {
 		return none, err
 	}
-	place, kind, err := observeClosedRegistryRehomePlacement(ctx, client, review, cutover, provider, archive.report.Pair)
+	place, kind, err := observeClosedRegistryRehomePlacement(ctx, client, review, cutover, provider, archive)
 	if err != nil {
 		return none, err
 	}
@@ -203,7 +203,7 @@ func SettleRegistryRehomeWithoutWrite(ctx context.Context, client kubernetes.Int
 }
 
 func observeClosedRegistryRehomePlacement(ctx context.Context, client kubernetes.Interface, review RegistryRehomeReview,
-	cutover KubeDeploymentCutover, provider productioncontrol.ParticipationKubernetesBinding, sealed SealedRecoveryPair) (rehomePlacement, string, error) {
+	cutover KubeDeploymentCutover, provider productioncontrol.ParticipationKubernetesBinding, archive verifiedReleaseRecoveryArchive) (rehomePlacement, string, error) {
 	boundary := func() error {
 		ns, err := client.CoreV1().Namespaces().Get(ctx, cutover.Namespace, metav1.GetOptions{})
 		if err != nil || ns.DeletionTimestamp != nil || string(ns.UID) != provider.NamespaceUID {
@@ -220,7 +220,10 @@ func observeClosedRegistryRehomePlacement(ctx context.Context, client kubernetes
 		if _, err := client.AdmissionregistrationV1().ValidatingWebhookConfigurations().Get(ctx, webhookName, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 			return errors.Join(errors.New("temporary registry rehome webhook exception is still installed"), err)
 		}
-		if err := revalidateSealedRecoveryPair(ctx, client.CoreV1(), sealed); err != nil {
+		if err := verifyFrozenRegistryRehomeCompanions(ctx, client, review, archive); err != nil {
+			return err
+		}
+		if err := revalidateSealedRecoveryPair(ctx, client.CoreV1(), archive.report.Pair); err != nil {
 			return errors.Join(errors.New("sealed release history changed during registry rehome"), err)
 		}
 		want := review.Source.Desired

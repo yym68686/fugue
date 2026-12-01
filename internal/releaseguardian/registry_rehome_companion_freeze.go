@@ -3,6 +3,7 @@ package releaseguardian
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strconv"
 
@@ -60,6 +61,39 @@ func registryRehomeCompanionPolicies(review RegistryRehomeReview) ([]KubeCutover
 		pairs = append(pairs, pair)
 	}
 	return pairs, nil
+}
+
+// verifyFrozenRegistryRehomeCompanions checks the sealed permission objects
+// independently of the Deployment image. The original Deployment template
+// is no longer the expected live source after a successful registry move.
+// The caller must bind the review to the verified archive first.
+func verifyFrozenRegistryRehomeCompanions(ctx context.Context, client kubernetes.Interface,
+	review RegistryRehomeReview, archive verifiedReleaseRecoveryArchive) error {
+	if len(review.Draft.RBAC) == 0 && len(review.Source.RBAC) == 0 {
+		return nil
+	}
+	if len(review.Draft.RBAC) != len(review.Source.RBAC) {
+		return errors.New("frozen registry rehome permissions do not match the reviewed source")
+	}
+	pairs, err := registryRehomeCompanionPolicies(review)
+	if err != nil {
+		return err
+	}
+	if err := VerifyKubeCutoverPolicyPairs(ctx, client, pairs); err != nil {
+		return fmt.Errorf("registry rehome permissions freeze readback: %w", err)
+	}
+	for i, decl := range review.Draft.RBAC {
+		wanted, err := declarativerelease.ResourceSetItem(archive.forward.forward, decl.Identity)
+		if err != nil {
+			return err
+		}
+		got, err := readRegistryRehomeRBAC(ctx, client, decl.Identity, wanted, decl)
+		if err != nil || got != review.Source.RBAC[i] {
+			return errors.Join(fmt.Errorf("frozen registry rehome companion %s %s differs from the reviewed source",
+				decl.Identity.Kind, decl.Identity.Name), err)
+		}
+	}
+	return nil
 }
 
 func registryRehomeCompanionPolicy(id declarativerelease.ResourceIdentity) (KubeCutoverPolicy, error) {
