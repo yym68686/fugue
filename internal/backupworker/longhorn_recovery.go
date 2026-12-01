@@ -17,15 +17,16 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/objectstorage"
 	"fugue/internal/store"
+	"fugue/internal/store/contract"
 )
 
-const OrphanManifestCleanupLock = "fugue-backup-orphan-manifest-cleanup-v1"
+const OrphanManifestCleanupLock = contract.BackupOrphanManifestGCLock
 
 type LonghornRecoveryStore interface {
 	BackupArtifactExistsForRun(string) (bool, error)
 	BackupArtifactExistsForLonghornURL(string) (bool, error)
 	GetBackupRun(string, string, bool) (model.BackupRun, error)
-	GetBackupBackendForUse(string, string, bool) (model.BackupBackend, error)
+	BackupBackendForLonghornRecovery(model.BackupRun) (model.BackupBackend, error)
 	RecoverCompletedBackupArtifact(model.BackupArtifact, model.BackupRun) (model.BackupArtifact, error)
 	WithAdvisoryLock(context.Context, string, func() error) (bool, error)
 }
@@ -110,7 +111,7 @@ func (r LonghornRecovery) Reconcile(ctx context.Context, execute bool) (map[stri
 			blocked[id] = "owning run is not a Longhorn backup"
 			continue
 		}
-		backend, err := r.Store.GetBackupBackendForUse(run.BackendID, "", true)
+		backend, err := r.Store.BackupBackendForLonghornRecovery(run)
 		if err != nil {
 			blocked[id] = "backend unavailable"
 			continue

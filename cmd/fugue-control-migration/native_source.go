@@ -31,6 +31,7 @@ func verifyNativeSource(root string, out io.Writer) error {
 		{"run", "-mod=readonly", "./cmd/fugue-openapi-gen", "-spec", "openapi/openapi.yaml", "-routes-out", "internal/api/routes_gen.go", "-spec-out", "internal/apispec/spec_gen.go", "-check"},
 		{"test", "-mod=readonly", "-tags=fugue_native_control", "-count=1",
 			"./cmd/fugue-api", "./internal/api/...", "./cmd/fugue-production-control",
+			"./cmd/fugue-backup-execution-worker", "./internal/storagemaintenance",
 			"./cmd/fugue-release-bootstrap", "./cmd/fugue-release-guardian",
 			"./internal/productioncontrol/...", "./internal/releaseguardian/..."},
 		{"test", "-mod=readonly", "-tags=fugue_native_control", "-count=1", "-run", "^TestNative", "./cmd/fugue-declarative-release"},

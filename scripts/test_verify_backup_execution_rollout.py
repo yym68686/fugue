@@ -62,6 +62,19 @@ class BackupExecutionRolloutTest(unittest.TestCase):
                 patch.object(rollout, "observe", return_value=self.old_state), self.assertRaisesRegex(ProvisionError, "queue scan"):
             rollout.verify(self.provision, self.api, self.worker, self.previous, self.before, seconds=0)
 
+    def test_maintenance_standby_requires_api_ownership_before_and_after_rollout(self):
+        self.provision.maintenance_owner.return_value = "api"
+        with patch.object(rollout, "executor", side_effect=[self.live_api, self.old_worker] * 2), \
+                patch.object(rollout, "observe", return_value=self.old_state):
+            before = rollout.verify(self.provision, self.api, self.previous, self.previous, maintenance_standby=True)
+        self.assertEqual(before, {**self.before, "maintenanceOwner": "api"})
+
+        self.provision.maintenance_owner.side_effect = ["api", "worker"]
+        with patch.object(rollout, "executor", side_effect=[self.live_api, self.new_worker] * 2), \
+                patch.object(rollout, "observe", return_value=self.new_state), \
+                self.assertRaisesRegex(ProvisionError, "changed during the worker rollout"):
+            rollout.verify(self.provision, self.api, self.worker, self.previous, before, maintenance_standby=True)
+
     def test_rejects_artifact_that_disagrees_with_the_pinned_revision_or_digest(self):
         revision = self.worker["revision"]
         digest = "sha256:" + "a" * 64

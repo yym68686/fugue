@@ -21,6 +21,7 @@ import (
 	"fugue/internal/backupworker"
 	"fugue/internal/kubelease"
 	"fugue/internal/model"
+	"fugue/internal/storagemaintenance"
 	"fugue/internal/store"
 )
 
@@ -85,12 +86,16 @@ func run(ctx context.Context) error {
 	var source *sql.DB
 	sourceDSN := strings.TrimSpace(os.Getenv("FUGUE_CONTROL_PLANE_BACKUP_SOURCE_DATABASE_URL"))
 	podUID := strings.TrimSpace(os.Getenv("FUGUE_BACKUP_EXECUTION_POD_UID"))
+	maintenance := strings.EqualFold(strings.TrimSpace(os.Getenv("FUGUE_BACKUP_MAINTENANCE_CAPABILITIES")), "true")
 	if mode == "enabled" {
 		if podUID == "" {
 			return errors.New("backup execution Pod UID is required in enabled mode")
 		}
 		probe, done := context.WithTimeout(ctx, 8*time.Second)
 		err := db.VerifyCleanupCapabilities(probe)
+		if err == nil && maintenance {
+			err = db.VerifyMaintenanceCapabilities(probe)
+		}
 		if err == nil {
 			source, err = store.OpenBackupExecutionSource(probe, sourceDSN)
 		}
@@ -156,6 +161,9 @@ func run(ctx context.Context) error {
 		})
 	}
 	if mode == "enabled" {
+		if maintenance {
+			tasks.Go(func() { runStorageMaintenance(ctx, db, kube, logger) })
+		}
 		cleanup := backupworker.Cleanup{
 			Store: db, Log: logger, WithLock: db.WithCleanup,
 			NewLonghornClient: func() (backupworker.LonghornCleanupClient, error) { return kube, nil },
@@ -214,6 +222,37 @@ func run(ctx context.Context) error {
 		return errors.Join(err, serverErr)
 	case <-shutdown.Done():
 		return errors.Join(err, serverErr, errors.New("backup execution drain timed out"))
+	}
+}
+
+func runStorageMaintenance(ctx context.Context, db *store.BackupExecutionWorker, kube *backupworker.Kubernetes, logger *log.Logger) {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		pass, cancel := context.WithTimeout(ctx, 4*time.Minute)
+		err := db.WithBackupMaintenanceQueue(pass, func(queue store.BackupMaintenanceQueue) error {
+			recovery := backupworker.LonghornRecovery{
+				Store: queue, OpenClient: func() (backupworker.LonghornClient, error) { return kube, nil },
+				Enabled: backupworker.LonghornBackupEnabled(), Namespace: os.Getenv(backupworker.LonghornBackupNamespaceEnv),
+			}
+			executor := storagemaintenance.BackupExecutor{
+				Store: queue, ReconcileLonghorn: recovery.Reconcile, CountCleanupCandidates: queue.CountCleanupCandidates,
+			}
+			runner := storagemaintenance.Runner{
+				Store: queue, RunJob: executor.Run,
+				WithExecution: func(_ context.Context, run func(bool) error) error { return run(true) },
+			}
+			return runner.Sweep(queue.Context())
+		})
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			logger.Printf("backup maintenance: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
 	}
 }
 

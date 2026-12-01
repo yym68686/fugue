@@ -1,0 +1,81 @@
+import hashlib
+import os
+import subprocess
+import unittest
+from urllib.parse import urlsplit
+
+from scripts.provision_backup_execution import (
+    MAINTENANCE_INSTALLER, MAINTENANCE_MARKER_FUNCTION, ROLE, SCHEMA, SECRET,
+    ExecutionProvision,
+)
+from scripts.provision_observation_worker_database import ProvisionError, scram_verifier
+
+
+class LocalPrimary(ExecutionProvision):
+    def __init__(self, command, system_id, database):
+        super().__init__({"schema": SCHEMA, "role": ROLE, "secret": SECRET, "namespace": "test-system",
+                          "cluster": "test-db", "clusterUID": "00000000-1111-2222-3333-444444444444",
+                          "systemID": system_id, "database": database})
+        self.command = command
+        self.uid = "11111111-2222-3333-4444-555555555555"
+        self.password = "a" * 64
+
+    def get(self, kind, name):
+        if (kind, name) != ("secret", SECRET):
+            raise AssertionError("unexpected Kubernetes object")
+        return self.secret_body(self.password) | {"metadata": {
+            "uid": self.uid, "annotations": {self.binding_annotation: self.binding},
+        }}
+
+    def find_primary(self):
+        return "test-db-1", "22222222-3333-4444-5555-666666666666"
+
+    def sql(self, primary, body):
+        if primary != self.find_primary()[0]:
+            raise AssertionError("unexpected primary")
+        result = subprocess.run(self.command, input=body, text=True, capture_output=True, timeout=15)
+        if result.returncode:
+            raise ProvisionError(result.stderr.strip())
+        return result.stdout.strip()
+
+
+class BackupMaintenanceProvision(unittest.TestCase):
+    def test_installation_is_additive_idempotent_and_refuses_drift(self):
+        dsn = os.environ.get("FUGUE_BACKUP_MAINTENANCE_TEST_DSN")
+        if not dsn:
+            self.skipTest("requires a dedicated initialized local PostgreSQL fixture")
+        endpoint = urlsplit(dsn)
+        self.assertIn(endpoint.hostname, ("127.0.0.1", "localhost"))
+        self.assertEqual(endpoint.path, "/fugue_test_backup_maintenance")
+        command = ["psql", dsn, "-XAtqw", "-v", "ON_ERROR_STOP=1"]
+        system_id = subprocess.check_output([*command, "-c", "SELECT system_identifier FROM pg_control_system()"],
+                                            text=True, timeout=10).strip()
+        provision = LocalPrimary(command, system_id, endpoint.path[1:])
+        sql = lambda body: provision.sql("test-db-1", body)
+        sql("REVOKE CREATE ON SCHEMA public FROM PUBLIC;")
+        sql(provision.role_sql(provision.uid, scram_verifier(provision.password)))
+        try:
+            provision.install_cleanup()
+            with self.assertRaisesRegex(ProvisionError, "requires active independent backup execution"):
+                provision.install_maintenance()
+            self.assertEqual(sql(f"SELECT to_regprocedure('{MAINTENANCE_MARKER_FUNCTION}') IS NULL;"), "t")
+            sql("INSERT INTO public.fugue_meta(key,value) VALUES ('backup-execution/owner/v1','worker');")
+            sql("INSERT INTO public.fugue_meta(key,value) VALUES ('backup-maintenance-writer/v1','worker');")
+            with self.assertRaisesRegex(ProvisionError, "first maintenance capability installation requires API ownership"):
+                provision.install_maintenance()
+            sql("DELETE FROM public.fugue_meta WHERE key='backup-maintenance-writer/v1';")
+            for _ in range(2):
+                self.assertEqual(provision.install_maintenance(), "api")
+                self.assertEqual(provision.maintenance_owner(provision.find_primary()), "api")
+                self.assertEqual(sql("SELECT count(*) FROM public.fugue_meta WHERE key='backup-maintenance-writer/v1';"), "0")
+            marker = f"{SCHEMA}:maintenance:{hashlib.sha256(MAINTENANCE_INSTALLER.read_bytes()).hexdigest()}"
+            self.assertEqual(sql(f"SELECT obj_description('{MAINTENANCE_MARKER_FUNCTION}'::regprocedure,'pg_proc');"), marker)
+            sql(f"COMMENT ON FUNCTION {MAINTENANCE_MARKER_FUNCTION} IS 'foreign';")
+            with self.assertRaisesRegex(ProvisionError, "refusing to adopt a different backup maintenance capability"):
+                provision.install_maintenance()
+            with self.assertRaisesRegex(ProvisionError, "capability was not confirmed"):
+                provision.maintenance_owner(provision.find_primary())
+            self.assertEqual(sql(f"SELECT obj_description('{MAINTENANCE_MARKER_FUNCTION}'::regprocedure,'pg_proc');"), "foreign")
+        finally:
+            sql("DELETE FROM public.fugue_meta WHERE key IN ('backup-execution/owner/v1','backup-maintenance-writer/v1');"
+                f"DROP SCHEMA fugue_backup_execution CASCADE; DROP ROLE {ROLE};")

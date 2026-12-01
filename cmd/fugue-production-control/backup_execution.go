@@ -64,6 +64,19 @@ func observeBackupPostgresArtifact(ctx context.Context, args []string, out io.Wr
 	return json.NewEncoder(out).Encode(observation)
 }
 
+func observeBackupMaintenance(ctx context.Context, path string, out io.Writer) error {
+	provider, db, err := openBackupExecutionObserver(path)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	report, err := provider.ObserveMaintenance(ctx, db)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(out).Encode(report)
+}
+
 func observeBackupWorkerContinuity(ctx context.Context, args []string, out io.Writer, compare bool) error {
 	var enrollment struct {
 		Kubernetes productioncontrol.ParticipationKubernetesBinding `json:"kubernetes"`

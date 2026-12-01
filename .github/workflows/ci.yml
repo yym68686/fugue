@@ -1406,18 +1406,21 @@ jobs:
           BACKUP_FIXTURE_ADMIN_URL: postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres?sslmode=disable
           FUGUE_STORE_TEST_POSTGRES: postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test_backup_execution?sslmode=disable
           FUGUE_BACKUP_EXECUTION_HANDOFF_TEST_DSN: postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test_backup_execution_handoff?sslmode=disable
+          FUGUE_BACKUP_MAINTENANCE_TEST_DSN: postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test_backup_maintenance?sslmode=disable
         run: |
           set -euo pipefail
           base="$BASE_SHA"
           if [[ ! "$base" =~ ^[0-9a-f]{40}$ || "$base" == 0000000000000000000000000000000000000000 ]]; then base="$(git rev-parse HEAD^)"; fi
-          if git diff --quiet "$base" HEAD -- Dockerfile.backup-execution-worker cmd/fugue-backup-execution-worker deploy/releases/backup-execution-worker internal/backupworker internal/schemamigrate/{backup_execution_worker,backup_execution_cleanup_worker}.sql internal/store/{backup_execution_worker,backup_execution_cleanup_worker,backup_execution_source,backup_execution_access_test}.go internal/store/contract/backup.go internal/store/internal/backupfence scripts/{provision_backup_execution,provision_backup_execution_source,apply_backup_execution_handoff,test_apply_backup_execution_handoff,verify_backup_execution_rollout,test_verify_backup_execution_rollout}.py; then exit 0; fi
+          if git diff --quiet "$base" HEAD -- Dockerfile.backup-execution-worker cmd/fugue-backup-execution-worker deploy/releases/backup-execution-worker internal/backupworker internal/storagemaintenance internal/schemamigrate/{backup_execution_worker,backup_execution_cleanup_worker,backup_maintenance_worker}.sql internal/store/{backup_execution_worker,backup_execution_cleanup_worker,backup_execution_source,backup_execution_access_test,backup_maintenance_worker}.go internal/store/contract/backup.go internal/store/internal/backupfence scripts/{provision_backup_execution,provision_backup_execution_source,test_provision_backup_maintenance,apply_backup_execution_handoff,test_apply_backup_execution_handoff,verify_backup_execution_rollout,test_verify_backup_execution_rollout}.py; then exit 0; fi
           psql "$BACKUP_FIXTURE_ADMIN_URL" -Xq -v ON_ERROR_STOP=1 -c 'CREATE DATABASE fugue_test_backup_execution'
           psql "$BACKUP_FIXTURE_ADMIN_URL" -Xq -v ON_ERROR_STOP=1 -c 'CREATE DATABASE fugue_test_backup_execution_handoff'
+          psql "$BACKUP_FIXTURE_ADMIN_URL" -Xq -v ON_ERROR_STOP=1 -c 'CREATE DATABASE fugue_test_backup_maintenance'
           FUGUE_DATABASE_URL="$FUGUE_STORE_TEST_POSTGRES" go run ./cmd/fugue-store-setup
           psql "$FUGUE_STORE_TEST_POSTGRES" -Xq -v ON_ERROR_STOP=1 -f internal/schemamigrate/compiler_input_zero_temp.sql
           go test -count=1 ./internal/store -run '^TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim$' -v
-          go test -count=1 ./internal/backupworker ./internal/store/internal/backupfence ./cmd/fugue-backup-execution-worker
-          python3 -B -m unittest scripts.test_apply_backup_execution_handoff scripts.test_verify_backup_execution_rollout
+          go test -count=1 ./internal/backupworker ./internal/storagemaintenance ./internal/store/internal/backupfence ./cmd/fugue-backup-execution-worker
+          FUGUE_DATABASE_URL="$FUGUE_BACKUP_MAINTENANCE_TEST_DSN" go run ./cmd/fugue-store-setup
+          python3 -B -m unittest scripts.test_apply_backup_execution_handoff scripts.test_verify_backup_execution_rollout scripts.test_provision_backup_maintenance
           echo 'verified=true' >> "$GITHUB_OUTPUT"
       - name: Rehearse database import writer fencing and build the standalone worker
         id: database_import_worker_rehearsal
@@ -5475,8 +5478,10 @@ jobs:
             deploy/environments/production/cnpg-controller/release.json "${source_roots[@]}"
           previous=$(jq -er '.expectedPreviousPresent | select(type=="boolean") | tostring' "$directory/intent.json")
           mode=$(jq -er '[.items[] | select(.kind=="Deployment") | .spec.template.spec.containers[].env[] | select(.name=="FUGUE_BACKUP_EXECUTION_MODE") | .value] | select(length==1) | .[0]' "$directory/resources.json")
+          maintenance=$(jq -er '[.items[] | select(.kind=="Deployment") | .spec.template.spec.containers[].env[] | select(.name=="FUGUE_BACKUP_MAINTENANCE_CAPABILITIES") | .value] | if length==0 then "false" elif length==1 and .[0]=="true" then .[0] else error("invalid backup maintenance capability switch") end' "$directory/resources.json")
           if [[ "$mode" == standby ]]; then
             test "$previous" = false
+            test "$maintenance" = false
             existing=$(kubectl -n fugue-system get deployment fugue-backup-execution-worker --ignore-not-found -o name)
             test -z "$existing"
             python3 -B -m scripts.provision_backup_execution "$directory/database.json"
@@ -5489,6 +5494,10 @@ jobs:
             else
               test "$live_mode" = enabled
               python3 -B -m scripts.provision_backup_execution "$directory/database.json" --verify-enabled
+            fi
+            if [[ "$maintenance" == true ]]; then
+              test "$live_mode" = enabled
+              python3 -B -m scripts.provision_backup_execution "$directory/database.json" --with-maintenance
             fi
           fi
       - name: Select a declared independent backup execution rollout
@@ -5504,11 +5513,13 @@ jobs:
           test "$(git rev-parse HEAD^)" = "$BASE_SHA"
           test -f "$declaration" && test ! -L "$declaration"
           jq -e '. == ["backup-execution-worker"]' <<< "$RELEASES" >/dev/null
-          jq -er 'select(keys == ["apiRevision", "apiRun", "predecessorRun", "schema"]
+          jq -er 'select((keys == ["apiRevision", "apiRun", "predecessorRun", "schema"] or
+              (keys == ["apiRevision", "apiRun", "maintenanceStandby", "predecessorRun", "schema"] and .maintenanceStandby == true))
             and .schema == "fugue.backup-execution-worker-rollout/v1"
             and ([.apiRun, .predecessorRun] | all(strings and test("^[1-9][0-9]{5,19}$")))
             and (.apiRevision | strings and test("^[a-f0-9]{40}$"))) |
-            "api_run=\(.apiRun)", "api_revision=\(.apiRevision)", "predecessor_run=\(.predecessorRun)", "selected=true"' \
+            "api_run=\(.apiRun)", "api_revision=\(.apiRevision)", "predecessor_run=\(.predecessorRun)",
+            "maintenance_standby=\(.maintenanceStandby // false)", "selected=true"' \
             "$declaration" >> "$GITHUB_OUTPUT"
           previous=$(jq -er '.expectedPreviousOciRevision | strings | select(test("^[a-f0-9]{40}$"))' "$directory/intent.json")
           echo "previous=$previous" >> "$GITHUB_OUTPUT"
@@ -5531,13 +5542,16 @@ jobs:
         env:
           API_REVISION: ${{ steps.backup_execution_rollout.outputs.api_revision }}
           PREVIOUS_REVISION: ${{ steps.backup_execution_rollout.outputs.previous }}
+          MAINTENANCE_STANDBY: ${{ steps.backup_execution_rollout.outputs.maintenance_standby }}
         run: |
           set -euo pipefail
           directory=deploy/releases/backup-execution-worker
           prior="$RUNNER_TEMP/backup-execution-predecessor-artifact/fugue-backup-execution-worker-artifact-receipt.json"
           api="$RUNNER_TEMP/backup-execution-api-artifact/fugue-api-artifact-receipt.json"
+          standby=()
+          if [[ "$MAINTENANCE_STANDBY" == true ]]; then standby+=(--maintenance-standby); fi
           python3 -B -m scripts.verify_backup_execution_rollout "$directory/database.json" "$directory/intent.json" \
-            "$api" "$prior" "$prior" "$API_REVISION" "$PREVIOUS_REVISION" \
+            "$api" "$prior" "$prior" "$API_REVISION" "$PREVIOUS_REVISION" "${standby[@]}" \
             > "$RUNNER_TEMP/fugue-backup-execution-before-rollout.json"
       - uses: ./.github/actions/deploy-declarative-component
         with: {component: backup-execution-worker, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
@@ -5545,15 +5559,18 @@ jobs:
         if: steps.backup_execution_rollout.outputs.selected == 'true'
         env:
           API_REVISION: ${{ steps.backup_execution_rollout.outputs.api_revision }}
+          MAINTENANCE_STANDBY: ${{ steps.backup_execution_rollout.outputs.maintenance_standby }}
         run: |
           set -euo pipefail
           directory=deploy/releases/backup-execution-worker
           prior="$RUNNER_TEMP/backup-execution-predecessor-artifact/fugue-backup-execution-worker-artifact-receipt.json"
           api="$RUNNER_TEMP/backup-execution-api-artifact/fugue-api-artifact-receipt.json"
           current="$RUNNER_TEMP/fugue-component-artifact/fugue-backup-execution-worker-artifact-receipt.json"
+          standby=()
+          if [[ "$MAINTENANCE_STANDBY" == true ]]; then standby+=(--maintenance-standby); fi
           python3 -B -m scripts.verify_backup_execution_rollout "$directory/database.json" "$directory/intent.json" \
             "$api" "$prior" "$current" "$API_REVISION" "$GITHUB_SHA" \
-            --before "$RUNNER_TEMP/fugue-backup-execution-before-rollout.json" \
+            --before "$RUNNER_TEMP/fugue-backup-execution-before-rollout.json" "${standby[@]}" \
             > "$RUNNER_TEMP/fugue-backup-execution-after-rollout.json"
       - name: Retain the independent backup execution rollout evidence
         if: ${{ !cancelled() && steps.backup_execution_rollout.outputs.selected == 'true' }}

@@ -17,6 +17,8 @@ ROLE = "fugue_backup_execution_worker"
 SECRET = "fugue-backup-execution-worker-database"
 INSTALLER = Path(__file__).resolve().parents[1] / "internal/schemamigrate/backup_execution_worker.sql"
 CLEANUP_INSTALLER = INSTALLER.with_name("backup_execution_cleanup_worker.sql")
+MAINTENANCE_INSTALLER = INSTALLER.with_name("backup_maintenance_worker.sql")
+MAINTENANCE_MARKER_FUNCTION = f"{SQL_SCHEMA}.maintenance_owner_v1()"
 
 
 def validate_config(value):
@@ -31,6 +33,76 @@ class ExecutionProvision(Provision):
     validate_config = staticmethod(validate_config)
     binding_annotation = "fugue.pro/backup-execution-database-binding"
     success_message = "backup execution database capability installed with the API as owner"
+
+    def maintenance_owner(self, primary):
+        marker = f"{SCHEMA}:maintenance:{hashlib.sha256(MAINTENANCE_INSTALLER.read_bytes()).hexdigest()}"
+        lines = self.sql(primary[0], f"""
+BEGIN READ ONLY;
+SET LOCAL statement_timeout='3s';
+{self.identity_sql()}
+SELECT {MAINTENANCE_MARKER_FUNCTION}
+WHERE obj_description(to_regprocedure('{MAINTENANCE_MARKER_FUNCTION}'),'pg_proc')='{marker}';
+COMMIT;
+""").splitlines()
+        if len(lines) != 2 or lines[0] != "1" or lines[1] not in ("api", "worker"):
+            raise ProvisionError("backup maintenance ownership or capability was not confirmed")
+        return lines[1]
+
+    def install_maintenance(self):
+        if self.enabled_state() != "worker":
+            raise ProvisionError("backup maintenance requires active independent backup execution")
+        primary = self.find_primary()
+        uid, _ = self.credential(self.get("secret", self.config["secret"]))
+        raw = MAINTENANCE_INSTALLER.read_bytes()
+        installer = raw.decode("utf-8")
+        if installer.count("\nBEGIN;\n") != 1 or not installer.endswith("\nCOMMIT;\n"):
+            raise ProvisionError("invalid backup maintenance SQL installer")
+        body = installer.removesuffix("COMMIT;\n").split("\nBEGIN;\n", 1)[1]
+        marker = f"{SCHEMA}:maintenance:{hashlib.sha256(raw).hexdigest()}"
+        baseline = f"{SCHEMA}:{uid}:{hashlib.sha256(INSTALLER.read_bytes()).hexdigest()}"
+        cleanup = f"{SCHEMA}:cleanup:{hashlib.sha256(CLEANUP_INSTALLER.read_bytes()).hexdigest()}"
+        out = self.sql(primary[0], rf"""
+BEGIN;
+SET LOCAL search_path=pg_catalog;
+SET LOCAL statement_timeout='10s';
+SET LOCAL lock_timeout='250ms';
+{self.identity_sql()}
+DO $guard$
+BEGIN
+    PERFORM pg_advisory_xact_lock(hashtextextended('{SCHEMA}',0));
+    IF NOT pg_try_advisory_xact_lock_shared(hashtextextended('backup-execution/owner/v1',0))
+        OR NOT pg_try_advisory_xact_lock(hashtextextended('backup-maintenance-writer/v1',0))
+        OR {SQL_SCHEMA}.owner_v1()<>'worker'
+        OR obj_description(to_regnamespace('{SQL_SCHEMA}'),'pg_namespace') IS DISTINCT FROM '{baseline}'
+        OR obj_description(to_regprocedure('{SQL_SCHEMA}.cleanup_artifacts_v1(timestamptz,text,integer)'),'pg_proc') IS DISTINCT FROM '{cleanup}' THEN
+        RAISE EXCEPTION 'backup execution ownership or capabilities changed';
+    END IF;
+    IF (EXISTS (SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+        WHERE n.nspname='{SQL_SCHEMA}' AND left(p.proname,12)='maintenance_')
+        AND obj_description(to_regprocedure('{MAINTENANCE_MARKER_FUNCTION}'),'pg_proc') IS DISTINCT FROM '{marker}') THEN
+        RAISE EXCEPTION 'refusing to adopt a different backup maintenance capability';
+    END IF;
+    IF to_regprocedure('{MAINTENANCE_MARKER_FUNCTION}') IS NULL AND
+        COALESCE((SELECT value FROM public.fugue_meta WHERE key='backup-maintenance-writer/v1'),'api') <> 'api' THEN
+        RAISE EXCEPTION 'first maintenance capability installation requires API ownership';
+    END IF;
+END
+$guard$;
+SELECT to_regprocedure('{MAINTENANCE_MARKER_FUNCTION}') IS NULL AS install_maintenance \gset
+\if :install_maintenance
+{body}
+COMMENT ON FUNCTION {MAINTENANCE_MARKER_FUNCTION} IS '{marker}';
+\endif
+SELECT {SQL_SCHEMA}.maintenance_owner_v1();
+COMMIT;
+""")
+        lines = out.splitlines()
+        if (len(lines) != 2 or lines[0] != "1" or lines[1] not in ("api", "worker")
+                or self.find_primary() != primary):
+            raise ProvisionError("backup maintenance capability or database identity could not be confirmed")
+        if self.credential(self.get("secret", self.config["secret"]))[0] != uid:
+            raise ProvisionError("backup execution login changed during maintenance provisioning")
+        return lines[1]
 
     def enabled_state(self):
         primary = self.find_primary()
@@ -151,10 +223,13 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--with-cleanup", action="store_true")
     mode.add_argument("--verify-enabled", action="store_true")
+    mode.add_argument("--with-maintenance", action="store_true")
     args = parser.parse_args()
     try:
         provision = ExecutionProvision(json.loads(args.declaration.read_text()))
-        if args.verify_enabled:
+        if args.with_maintenance:
+            print(provision.install_maintenance())
+        elif args.verify_enabled:
             print(provision.enabled_state())
         else:
             provision.run()

@@ -74,6 +74,7 @@ const usage = `usage: fugue-production-control inspect SUBMISSION
        fugue-production-control observe-sample-retention CONFIG
        fugue-production-control observe-database-import CONFIG [EXPECTED_DRAIN MINIMUM_REMAINING]
        fugue-production-control observe-backup-execution CONFIG [POD_UID CONTAINER_STARTED_AT [AFTER_SCAN_AT]]
+       fugue-production-control observe-backup-maintenance CONFIG
        fugue-production-control observe-backup-postgres-artifact CONFIG POD_NAME POD_UID CONTAINER_STARTED_AT
        fugue-production-control observe-backup-worker-continuity KUBECONFIG CONTEXT ARCHIVE PIN GROUP ENROLLMENT_CONFIG DATABASE_PROFILE
        fugue-production-control compare-backup-worker-continuity KUBECONFIG CONTEXT ARCHIVE PIN GROUP ENROLLMENT_CONFIG DATABASE_PROFILE BASELINE_REPORT BASELINE_PIN
@@ -279,6 +280,11 @@ func run(ctx context.Context, args []string, out io.Writer, now func() time.Time
 			return errors.New(usage)
 		}
 		return observeBackupExecution(ctx, args[1:], out)
+	case "observe-backup-maintenance":
+		if len(args) != 2 {
+			return errors.New(usage)
+		}
+		return observeBackupMaintenance(ctx, args[1], out)
 	case "observe-backup-postgres-artifact":
 		if len(args) != 5 {
 			return errors.New(usage)

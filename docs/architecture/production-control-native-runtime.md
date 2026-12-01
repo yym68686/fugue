@@ -1162,6 +1162,17 @@ not a general Worker rollout health gate. This observation does not verify
 object availability or restore, prove the API predecessor and retained release,
 or authorize any write.
 
+The PostgreSQL maintenance queue has its own owner. Use
+`fugue-production-control observe-backup-maintenance CONFIG` with the same
+private database profile after installing
+`internal/schemamigrate/backup_maintenance_observation.sql` as the queue and
+schema administrator and granting the observer SELECT on
+`fugue_backup_execution.maintenance_observation_v1`. The report contains
+the maintenance and execution owners, backup-only queued, running and retrying
+counts, and a check for the Worker's core queue grants. An idle snapshot does
+not prove that a frozen writer has drained. Pair it with the maintenance
+transfer's provider fence, revocation and verified serving Worker.
+
 ## Single-Deployment release draft
 
 For a private leader-elected Deployment, the standalone release contract

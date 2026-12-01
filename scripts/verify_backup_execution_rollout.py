@@ -78,14 +78,24 @@ def committed_scan(state, workload, epoch, after):
     return (after is None or scanned > after) and any(uid == state["scanPod"] for _, uid in workload["pods"])
 
 
-def verify(provision, api, worker, previous, before=None, *, seconds=180):
+def verify(provision, api, worker, previous, before=None, *, seconds=180, maintenance_standby=False):
+    def worker_template(template, target):
+        verify_worker_template(template, target)
+        if maintenance_standby and target == worker and worker != previous:
+            switches = [item for item in template["spec"]["containers"][0]["env"]
+                        if item["name"] == "FUGUE_BACKUP_MAINTENANCE_CAPABILITIES"]
+            if switches != [{"name": "FUGUE_BACKUP_MAINTENANCE_CAPABILITIES", "value": "true"}]:
+                raise ProvisionError("new worker template lacks the backup maintenance capability switch")
+
     current_api = executor(provision, "api", api, verify_api_key)
-    current_worker = executor(provision, COMPONENT, worker, verify_worker_template)
+    current_worker = executor(provision, COMPONENT, worker, worker_template)
     primary = list(provision.find_primary())
     observed = observe(provision, primary)
     epoch = durable_owner(observed)
     if provision.enabled_state() != "worker":
         raise ProvisionError("backup execution database capability is unavailable")
+    if maintenance_standby and provision.maintenance_owner(primary) != "api":
+        raise ProvisionError("backup maintenance standby requires API ownership")
     after = None
     if before is None:
         if worker != previous:
@@ -94,6 +104,7 @@ def verify(provision, api, worker, previous, before=None, *, seconds=180):
         old = before["worker"]
         old_identity = [previous["revision"], previous["image"]]
         if (before["schema"] != "fugue.backup-execution-worker-rollout/v1"
+                or (maintenance_standby and before.get("maintenanceOwner") != "api")
                 or before["api"] != current_api or before["database"] != primary
                 or [old["revision"], old["image"]] != old_identity
                 or worker["revision"] == old["revision"] or current_worker["rollback"] != old_identity
@@ -117,11 +128,15 @@ def verify(provision, api, worker, previous, before=None, *, seconds=180):
             raise ProvisionError("backup execution ownership changed while observing the rollout")
 
     if (list(provision.find_primary()) != primary or provision.enabled_state() != "worker"
+            or (maintenance_standby and provision.maintenance_owner(primary) != "api")
             or executor(provision, "api", api, verify_api_key) != current_api
-            or executor(provision, COMPONENT, worker, verify_worker_template) != current_worker):
+            or executor(provision, COMPONENT, worker, worker_template) != current_worker):
         raise ProvisionError("API, worker or database changed during the worker rollout witness")
-    return {"schema": "fugue.backup-execution-worker-rollout/v1", "api": current_api,
-            "worker": current_worker, "database": primary, "state": observed}
+    result = {"schema": "fugue.backup-execution-worker-rollout/v1", "api": current_api,
+              "worker": current_worker, "database": primary, "state": observed}
+    if maintenance_standby:
+        result["maintenanceOwner"] = "api"
+    return result
 
 
 def main():
@@ -131,6 +146,7 @@ def main():
     parser.add_argument("api_revision")
     parser.add_argument("worker_revision")
     parser.add_argument("--before", type=Path)
+    parser.add_argument("--maintenance-standby", action="store_true")
     args = parser.parse_args()
     try:
         def load(path):
@@ -146,7 +162,7 @@ def main():
             raise ProvisionError("rollout does not pin the predecessor configuration and image")
         result = verify(ExecutionProvision(load(args.database)), artifact(load(args.api_receipt), "api", args.api_revision),
                         artifact(load(args.worker_receipt), COMPONENT, args.worker_revision), previous,
-                        load(args.before) if args.before else None)
+                        load(args.before) if args.before else None, maintenance_standby=args.maintenance_standby)
         print(json.dumps(result, sort_keys=True))
     except ProvisionError as err:
         parser.exit(1, f"backup execution rollout observation stopped: {err}\n")
