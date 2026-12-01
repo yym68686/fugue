@@ -167,8 +167,13 @@ drain. The existing `preview-registry-rehome-admission` command also accepts
 the v2 shadow submission. Its proposed policy digest includes every exact
 permissions freeze and reports their count, while the provider write still
 describes only the Deployment patch. That preview does not require the
-policies to be installed. None of these operations bypass the shadow-only
-execution gate. A Service-only v1 output is an intent for `inspect`, owner
+policies to be installed. After independently authorizing installation, use
+`observe-registry-rehome-admission` with the same arguments and a read-only
+context that can also GET the exact webhook, policies, and bindings. It
+requires the entire persisted boundary before and after the patch read.
+That does not show that live admission has propagated to all API endpoints.
+None of these operations bypass the shadow-only execution gate. A
+Service-only v1 output is an intent for `inspect`, owner
 `sign`, and journal recording. It is not a Deployment patch or fresh
 baseline evidence. An approved registry rehome is rejected by the ordinary
 claim path; only the dedicated Guardian command may reserve a rehome claim.

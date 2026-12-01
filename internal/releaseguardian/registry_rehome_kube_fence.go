@@ -119,7 +119,13 @@ func (g registryRehomeKubeFence) verify(ctx context.Context, client kubernetes.I
 	if hook.DeletionTimestamp != nil || !apiequality.Semantic.DeepEqual(hook.Webhooks, g.hook.Webhooks) {
 		return errors.New("registry rehome webhook differs from its exact fail-closed policy")
 	}
-	return VerifyKubeCutoverPolicyPairs(ctx, client, g.pairs)
+	if err := VerifyKubeCutoverPolicyPairs(ctx, client, g.pairs); err != nil {
+		return err
+	}
+	if len(g.permissions) != 0 {
+		return VerifyKubeCutoverPolicyPairs(ctx, client, g.permissions)
+	}
+	return nil
 }
 
 // digests bind the signed technical receipt to the exact effective policy

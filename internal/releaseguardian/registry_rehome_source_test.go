@@ -319,6 +319,9 @@ func TestRegistryRehomeApprovalReadyDraft(t *testing.T) {
 						t.Fatalf("admission preview disagrees with read-only shadow: %+v %v", p, err)
 					}
 					verifyRegistryRehomePreviewPolicyDigest(t, client, e, review, p)
+					if mode == "RBAC worker verified" {
+						verifyInstalledRegistryRehomeAdmissionFixture(t, raw, pin, archive, s, e, p)
+					}
 					e.Provider.NamespaceUID = "a-recreated-namespace"
 					if _, err := ObserveRegistryRehomeAdmissionPreview(ctx, client, e, s, wantIntent, raw, pin); err == nil {
 						t.Fatal("admission preview accepted a different namespace identity")
@@ -449,6 +452,78 @@ func verifyRegistryRehomePreviewPolicyDigest(t *testing.T, client *fake.Clientse
 		changed.permissions[i].Binding.Spec.ValidationActions = []admissionv1.ValidationAction{admissionv1.Audit}
 		if scoped, write, err := changed.digests(cas); err != nil || scoped == preview.PolicyScopeDigest || write != v1Write {
 			t.Fatalf("changed companion binding %d was not bound solely to the policy digest: %v", i, err)
+		}
+	}
+}
+
+func verifyInstalledRegistryRehomeAdmissionFixture(t *testing.T, raw []byte, pin string, archive verifiedReleaseRecoveryArchive,
+	s productioncontrol.Submission, e RegistryRehomeKubeEnrollment, want RegistryRehomeAdmissionPreview) {
+	t.Helper()
+	client := fakeRehomeProvider(t, raw, archive)
+	if err := client.Tracker().Add(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+		Name: e.Cutover.Namespace, UID: types.UID(e.Provider.NamespaceUID),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	g, err := e.render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func() (RegistryRehomeAdmissionPreview, error) {
+		return ObserveInstalledRegistryRehomeAdmission(t.Context(), client, e, s, want.IntentDigest, raw, pin)
+	}
+	requireDenied := func(message string) {
+		t.Helper()
+		got, err := check()
+		if got != (RegistryRehomeAdmissionPreview{}) || err == nil || !strings.Contains(err.Error(), message) {
+			t.Fatalf("installed admission readback = %+v, %v; want denial %q", got, err, message)
+		}
+	}
+	requireDenied("read registry rehome webhook")
+	if err := client.Tracker().Add(g.hook.DeepCopy()); err != nil {
+		t.Fatal(err)
+	}
+	companions, err := RegistryRehomeCompanionFreeze(raw, pin, s, want.IntentDigest)
+	if err != nil || len(companions) != 7 {
+		t.Fatalf("rendered permissions = %d, %v", len(companions), err)
+	}
+	add := func(pairs []KubeCutoverPolicy) {
+		t.Helper()
+		for _, pair := range pairs {
+			for _, obj := range []runtime.Object{pair.Policy.DeepCopy(), pair.Binding.DeepCopy()} {
+				if err := client.Tracker().Add(obj); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	add(g.pairs)
+	add(companions[:len(companions)-1])
+	requireDenied(companions[len(companions)-1].Policy.Name)
+	add(companions[len(companions)-1:])
+	if got, err := check(); got != want || err != nil {
+		t.Fatalf("installed admission readback differs from preview: %+v, %v", got, err)
+	}
+	// A binding that weakens only after the initial boundary read must fail.
+	name := companions[0].Binding.Name
+	reads := 0
+	client.PrependReactor("get", "validatingadmissionpolicybindings", func(action clienttesting.Action) (bool, runtime.Object, error) {
+		get := action.(clienttesting.GetAction)
+		if get.GetName() != name {
+			return false, nil, nil
+		}
+		reads++
+		if reads != 2 {
+			return false, nil, nil
+		}
+		weak := companions[0].Binding.DeepCopy()
+		weak.Spec.ValidationActions = []admissionv1.ValidationAction{admissionv1.Audit}
+		return true, weak, nil
+	})
+	requireDenied("does not enforce")
+	for _, action := range client.Actions() {
+		if action.GetVerb() != "get" {
+			t.Fatalf("installed admission observer sent a non-GET: %v", action)
 		}
 	}
 }

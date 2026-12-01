@@ -63,6 +63,20 @@ type RegistryRehomeKubeEnrollment struct {
 // The caller must bind a read-only client to enrollment.Provider.
 func ObserveRegistryRehomeAdmissionPreview(ctx context.Context, client kubernetes.Interface, enrollment RegistryRehomeKubeEnrollment,
 	submission productioncontrol.Submission, expectedIntent string, raw []byte, archiveDigest string) (RegistryRehomeAdmissionPreview, error) {
+	return observeRegistryRehomeAdmissionBoundary(ctx, client, enrollment, submission, expectedIntent, raw, archiveDigest, false)
+}
+
+// ObserveInstalledRegistryRehomeAdmission verifies the exact stored webhook,
+// Deployment policies and permissions fences around the reviewed patch read.
+// It does not send dry-run patches, test provider propagation, or check old
+// credential revocation or request drainage.
+func ObserveInstalledRegistryRehomeAdmission(ctx context.Context, client kubernetes.Interface, enrollment RegistryRehomeKubeEnrollment,
+	submission productioncontrol.Submission, expectedIntent string, raw []byte, archiveDigest string) (RegistryRehomeAdmissionPreview, error) {
+	return observeRegistryRehomeAdmissionBoundary(ctx, client, enrollment, submission, expectedIntent, raw, archiveDigest, true)
+}
+
+func observeRegistryRehomeAdmissionBoundary(ctx context.Context, client kubernetes.Interface, enrollment RegistryRehomeKubeEnrollment,
+	submission productioncontrol.Submission, expectedIntent string, raw []byte, archiveDigest string, installed bool) (RegistryRehomeAdmissionPreview, error) {
 	var none RegistryRehomeAdmissionPreview
 	if client == nil {
 		return none, errors.New("registry rehome admission preview requires read-only provider access")
@@ -92,9 +106,20 @@ func ObserveRegistryRehomeAdmissionPreview(ctx context.Context, client kubernete
 	if err != nil {
 		return none, err
 	}
-	ns, err := client.CoreV1().Namespaces().Get(ctx, id.Namespace, metav1.GetOptions{})
-	if err != nil || ns.DeletionTimestamp != nil || string(ns.UID) != enrollment.Provider.NamespaceUID {
-		return none, errors.Join(errors.New("registry rehome admission preview differs from enrolled namespace"), err)
+	checkNamespace := func() error {
+		ns, err := client.CoreV1().Namespaces().Get(ctx, id.Namespace, metav1.GetOptions{})
+		if err != nil || ns.DeletionTimestamp != nil || string(ns.UID) != enrollment.Provider.NamespaceUID {
+			return errors.Join(errors.New("registry rehome admission preview differs from enrolled namespace"), err)
+		}
+		return nil
+	}
+	if err := checkNamespace(); err != nil {
+		return none, err
+	}
+	if installed {
+		if err := gate.verify(ctx, client); err != nil {
+			return none, err
+		}
 	}
 	checkSource := func() error {
 		observed, err := observeRegistryRehomeSource(ctx, client, archive, review.Source.Key.Group)
@@ -118,8 +143,16 @@ func ObserveRegistryRehomeAdmissionPreview(ctx context.Context, client kubernete
 	if err != nil {
 		return none, err
 	}
-	if len(gate.permissions) != 0 {
+	if installed || len(gate.permissions) != 0 {
 		if err := checkSource(); err != nil {
+			return none, err
+		}
+	}
+	if installed {
+		if err := checkNamespace(); err != nil {
+			return none, err
+		}
+		if err := gate.verify(ctx, client); err != nil {
 			return none, err
 		}
 	}

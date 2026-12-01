@@ -20,7 +20,7 @@ import (
 
 const registryRehomeRecoveryFilename = "registry-rehome-recovery.json"
 
-func previewRegistryRehomeAdmission(ctx context.Context, args []string, out io.Writer) error {
+func previewRegistryRehomeAdmission(ctx context.Context, args []string, out io.Writer, installed bool) error {
 	if len(args) != 8 || !filepath.IsAbs(args[2]) || !filepath.IsAbs(args[6]) || !filepath.IsAbs(args[7]) {
 		return errors.New(usage)
 	}
@@ -59,7 +59,11 @@ func previewRegistryRehomeAdmission(ctx context.Context, args []string, out io.W
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	preview, err := releaseguardian.ObserveRegistryRehomeAdmissionPreview(ctx, client, enrollment, submission, args[5], archive, args[3])
+	observe := releaseguardian.ObserveRegistryRehomeAdmissionPreview
+	if installed {
+		observe = releaseguardian.ObserveInstalledRegistryRehomeAdmission
+	}
+	preview, err := observe(ctx, client, enrollment, submission, args[5], archive, args[3])
 	if err != nil {
 		return err
 	}
