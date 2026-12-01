@@ -64,13 +64,25 @@ func observeBackupPostgresArtifact(ctx context.Context, args []string, out io.Wr
 	return json.NewEncoder(out).Encode(observation)
 }
 
-func observeBackupWorkerContinuity(ctx context.Context, args []string, out io.Writer) error {
+func observeBackupWorkerContinuity(ctx context.Context, args []string, out io.Writer, compare bool) error {
 	var enrollment struct {
 		Kubernetes productioncontrol.ParticipationKubernetesBinding `json:"kubernetes"`
 		Database   productioncontrol.BackupExecutionObserver        `json:"database"`
 	}
 	if !filepath.IsAbs(args[2]) || !filepath.IsAbs(args[5]) || !filepath.IsAbs(args[6]) {
 		return errors.New("backup Worker continuity requires absolute archive, enrollment and private database profile paths")
+	}
+	var retained []byte
+	if compare {
+		if !filepath.IsAbs(args[7]) {
+			return errors.New("backup Worker continuity requires an absolute private baseline report path")
+		}
+		var err error
+		retained, err = readFile(args[7], releaseguardian.MaxBackupWorkerContinuityReportBytes, true)
+		if err != nil {
+			return err
+		}
+		defer clear(retained)
 	}
 	settings, err := readFile(args[5], 16<<10, false)
 	if err != nil {
@@ -104,6 +116,14 @@ func observeBackupWorkerContinuity(ctx context.Context, args []string, out io.Wr
 	defer db.Close()
 	if provider != enrollment.Database {
 		return errors.New("backup Worker continuity profile differs from its enrolled PostgreSQL provider")
+	}
+	if compare {
+		result, err := releaseguardian.CompareBackupWorkerContinuity(ctx, client, enrollment.Kubernetes, provider, db,
+			raw, args[3], args[4], retained, args[8])
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode(result)
 	}
 	result, err := releaseguardian.ObserveBackupWorkerContinuity(ctx, client, enrollment.Kubernetes, provider, db, raw, args[3], args[4])
 	if err != nil {

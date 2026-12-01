@@ -1128,8 +1128,25 @@ predecessor, validates the fully converged single Worker and actual image,
 and checks the exact Pod's sealed readiness probe. It gets the Pod name,
 UID and running container start directly from Kubernetes and refuses to
 emit evidence if the namespace, release, Deployment, Pod or database
-ownership changes during observation. Compare the reported Worker release,
-Pod and ownership epoch before and after the separate API cleanup.
+ownership changes during observation. Before the separate API cleanup,
+retain the exact output in a private file (use `umask 077`) and retain
+its SHA-256 digest independently, with the `sha256:` prefix.
+
+```sh
+fugue-production-control compare-backup-worker-continuity \
+  KUBECONFIG CONTEXT ARCHIVE PIN GROUP ENROLLMENT_CONFIG DATABASE_PROFILE \
+  BASELINE_REPORT BASELINE_PIN
+```
+
+Run this after the exact cleanup release is Ready. The comparison uses the
+same Worker release, rollback, Pod, container start, and ownership epoch.
+It waits at most 90 seconds for a scan strictly later than both the baseline
+scan and a PostgreSQL clock reading taken after the fresh Worker readiness
+probe. It never requires a second backup run. A timeout or owner, Pod, or
+release change produces no passing comparison. This is the Worker half
+of cleanup evidence; independently verify the approved API predecessor,
+forward and rollback targets, and that the deployed API explicitly disables
+embedded backup execution. Neither report authorizes a release.
 
 For a database-only observation, use
 `fugue-production-control observe-backup-postgres-artifact CONFIG POD_NAME POD_UID CONTAINER_STARTED_AT`

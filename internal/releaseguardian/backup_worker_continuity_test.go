@@ -2,6 +2,7 @@ package releaseguardian
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -148,6 +149,88 @@ func TestRegistryRehomeBackupContinuityBindsProviderPodAndCompletion(t *testing.
 				if err != nil || got.Artifact.BytesWritten != 2048 || got.Pod.UID != podUID || got.Readiness.PodUID != podUID ||
 					got.Deployment != recoveryRef(d) || got.Source.ArchiveDigest != pin || got.Rollback != archive.rollback.version.Monitor.RecordDigest {
 					t.Fatalf("incomplete continuity report: %+v (%v)", got, err)
+				}
+				retained, err := json.Marshal(got)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, tc := range []struct{ mode, expected string }{
+					{"new scan", ""}, {"replayed scans", "no later durable scan"},
+					{"ownership switched while polling", "owner, grant, primary or database clock changed"},
+					{"another Pod scanned", "no fresh scan"},
+					{"mutated retained pin", "differs from the independently pinned bytes"},
+					{"no baseline artifact", "invalid backup Worker baseline"},
+					{"container restarted", "same Worker release, Pod, container and retained rollback"},
+				} {
+					t.Run(tc.mode, func(t *testing.T) {
+						ctx, cancel := context.WithTimeout(t.Context(), 350*time.Millisecond)
+						defer cancel()
+						retained, retainedPin := retained, digest(retained)
+						switch tc.mode {
+						case "mutated retained pin":
+							retainedPin = testDigest
+						case "no baseline artifact":
+							tampered := got
+							tampered.Artifact.BytesWritten = 0
+							retained, _ = json.Marshal(tampered)
+							retainedPin = digest(retained)
+						case "container restarted":
+							tampered := got
+							tampered.ContainerStartedAt = got.ContainerStartedAt.Add(-time.Second)
+							retained, _ = json.Marshal(tampered)
+							retainedPin = digest(retained)
+						}
+						var reads int
+						var readiness bool
+						var postReady time.Time
+						result, err := compareBackupWorkerContinuity(ctx, client, kube, database, raw, pin, "global", retained, retainedPin,
+							func(_ context.Context, address, host, path, expected string) (string, error) {
+								if reads != 1 || address != "192.0.2.15:9090" || host != "" || path != "/readyz" || expected != "ok" {
+									t.Fatal("fresh readiness did not follow an exact pre-probe ownership check")
+								}
+								readiness = true
+								return testDigest, nil
+							},
+							func(context.Context) (productioncontrol.BackupExecutionObservation, error) {
+								reads++
+								result := queue
+								result.ObservedAt = time.Now().UTC()
+								switch {
+								case reads == 1 && readiness:
+									t.Fatal("pre-probe ownership check came after readiness")
+								case reads >= 2 && !readiness:
+									t.Fatal("later database observation came before readiness")
+								case reads == 2:
+									postReady = result.ObservedAt
+									// This scan exceeds the retained floor but happened before
+									// the post-probe database read. It cannot pass.
+									tooEarly := postReady.Add(-time.Millisecond)
+									result.ScanAt = &tooEarly
+								case reads >= 4:
+									if tc.mode == "ownership switched while polling" {
+										newOwner := owner.Add(time.Second)
+										result.OwnerAt = &newOwner
+									}
+									if tc.mode != "replayed scans" {
+										progress := result.ObservedAt
+										result.ScanAt = &progress
+									}
+									if tc.mode == "another Pod scanned" {
+										other := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+										result.ScanPodUID = &other
+									}
+								}
+								return result, nil
+							}, time.Millisecond)
+						if tc.expected == "" {
+							if err != nil || reads != 4 || result.Queue.ScanAt == nil || !result.Queue.ScanAt.After(postReady) ||
+								!result.ScanFloor.Equal(postReady) || result.BaselineDigest != retainedPin || result.Pod.UID != podUID {
+								t.Fatalf("unbound comparison: %+v (%v, reads %d)", result, err, reads)
+							}
+						} else if err == nil || !strings.Contains(err.Error(), tc.expected) || result.Pod.UID != "" {
+							t.Fatalf("unsafe comparison: %+v (%v, expected %q)", result, err, tc.expected)
+						}
+					})
 				}
 			} else if err == nil || !strings.Contains(err.Error(), tc.want) || got.Pod.UID != "" {
 				t.Fatalf("unsafe continuity report: %+v (%v, expected %q)", got, err, tc.want)

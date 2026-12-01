@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/declarativerelease"
 	"fugue/internal/productioncontrol"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 )
@@ -18,15 +19,16 @@ import (
 // cleanup. It does not establish the API predecessor, writer revocation,
 // object availability, restoration, or permission to deploy.
 type BackupWorkerContinuityObservation struct {
-	Kubernetes productioncontrol.ParticipationKubernetesBinding    `json:"kubernetes"`
-	Source     RegistryRehomeSource                                `json:"source"`
-	Deployment RecoveryRecordRef                                   `json:"deployment"`
-	Pod        RecoveryRecordRef                                   `json:"pod"`
-	Readiness  RegistryRehomeHTTPObservation                       `json:"readiness"`
-	StartedAt  time.Time                                           `json:"startedAt"`
-	FinishedAt time.Time                                           `json:"finishedAt"`
-	Rollback   string                                              `json:"rollbackRecordDigest"`
-	Artifact   productioncontrol.BackupPostgresArtifactObservation `json:"artifact"`
+	Kubernetes         productioncontrol.ParticipationKubernetesBinding    `json:"kubernetes"`
+	Source             RegistryRehomeSource                                `json:"source"`
+	Deployment         RecoveryRecordRef                                   `json:"deployment"`
+	Pod                RecoveryRecordRef                                   `json:"pod"`
+	ContainerStartedAt time.Time                                           `json:"containerStartedAt"`
+	Readiness          RegistryRehomeHTTPObservation                       `json:"readiness"`
+	StartedAt          time.Time                                           `json:"startedAt"`
+	FinishedAt         time.Time                                           `json:"finishedAt"`
+	Rollback           string                                              `json:"rollbackRecordDigest"`
+	Artifact           productioncontrol.BackupPostgresArtifactObservation `json:"artifact"`
 }
 
 // ObserveBackupWorkerContinuity uses the independently pinned recovery archive
@@ -60,6 +62,54 @@ func observeBackupWorkerContinuity(ctx context.Context, client kubernetes.Interf
 	if err != nil {
 		return none, err
 	}
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	worker, err := readBackupWorkerForContinuity(ctx, client, kube, archive, group)
+	if err != nil {
+		return none, err
+	}
+	pod, started := worker.pod, worker.started
+	now := time.Now().UTC()
+	before, err := observe(ctx)
+	if err != nil {
+		return none, err
+	}
+	out := registryRehomeHealthEvidence{Route: RegistryRehomeRoute{BackupDatabase: database}}
+	var artifact productioncontrol.BackupPostgresArtifactObservation
+	err = readRegistryRehomeBackupReadiness(ctx, archive.forward.release, pod, worker.probe, readHTTP, &out, now, before,
+		func(ctx context.Context) (productioncontrol.BackupExecutionObservation, error) {
+			var err error
+			artifact, err = complete(ctx, pod.Name, string(pod.UID), started.Add(registryRehomeBackupClockSkew))
+			return artifact.BackupExecutionObservation, err
+		})
+	if err != nil {
+		return none, err
+	}
+	if artifact.PodName != pod.Name || artifact.ArtifactCount <= 0 || artifact.BytesWritten <= 0 ||
+		!artifact.FinishedAt.After(started.Add(registryRehomeBackupClockSkew)) || artifact.FinishedAt.Before(out.BackupScan.OwnerAt) ||
+		artifact.FinishedAt.After(artifact.ObservedAt) || artifact.ObservedAt.Sub(artifact.FinishedAt) > 6*time.Hour {
+		return none, errors.New("completed backup evidence does not match the exact ready Worker or ownership epoch")
+	}
+	if err := worker.recheck(ctx, client, kube, archive, group); err != nil {
+		return none, err
+	}
+	return BackupWorkerContinuityObservation{Kubernetes: kube, Source: worker.source, Deployment: worker.placement.Deployment,
+		Pod: recoveryRef(&pod), ContainerStartedAt: started, Readiness: out.PodHTTP[0], StartedAt: now, FinishedAt: time.Now().UTC(),
+		Rollback: archive.rollback.version.Monitor.RecordDigest, Artifact: artifact}, nil
+}
+
+type backupContinuityWorker struct {
+	id        declarativerelease.ResourceIdentity
+	source    RegistryRehomeSource
+	placement rehomePlacement
+	pod       corev1.Pod
+	started   time.Time
+	probe     declarativerelease.HealthProbe
+}
+
+func readBackupWorkerForContinuity(ctx context.Context, client kubernetes.Interface, kube productioncontrol.ParticipationKubernetesBinding,
+	archive verifiedReleaseRecoveryArchive, group string) (backupContinuityWorker, error) {
+	var none backupContinuityWorker
 	key, id, err := registryRehomeSourceIdentity(archive, group)
 	if err != nil || key.Component != productioncontrol.BackupExecutionReleaseComponent {
 		return none, errors.New("backup continuity requires the exact sealed backup execution Worker")
@@ -69,12 +119,7 @@ func observeBackupWorkerContinuity(ctx context.Context, client kubernetes.Interf
 	if err != nil || len(probes) != 1 {
 		return none, errors.New("backup continuity requires the sealed Worker readiness probe")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
-	defer cancel()
-	read := func() (RegistryRehomeSource, rehomePlacement, error) {
-		return readBackupContinuityPlacement(ctx, client, kube, archive, group, id)
-	}
-	source, placement, err := read()
+	source, placement, err := readBackupContinuityPlacement(ctx, client, kube, archive, group, id)
 	if err != nil {
 		return none, err
 	}
@@ -91,35 +136,17 @@ func observeBackupWorkerContinuity(ctx context.Context, client kubernetes.Interf
 		pod.Spec.SetHostnameAsFQDN != nil && *pod.Spec.SetHostnameAsFQDN {
 		return none, errors.New("backup continuity cannot bind the Worker's claim hostname to its Pod name")
 	}
-	now := time.Now().UTC()
-	before, err := observe(ctx)
-	if err != nil {
-		return none, err
+	return backupContinuityWorker{id, source, placement, pod, started, probes[0]}, nil
+}
+
+func (w backupContinuityWorker) recheck(ctx context.Context, client kubernetes.Interface, kube productioncontrol.ParticipationKubernetesBinding,
+	archive verifiedReleaseRecoveryArchive, group string) error {
+	after, fresh, err := readBackupContinuityPlacement(ctx, client, kube, archive, group, w.id)
+	if err != nil || !reflect.DeepEqual(w.source, after) || w.placement.Deployment != fresh.Deployment ||
+		w.placement.Generation != fresh.Generation || !slices.Equal(w.placement.Pods, fresh.Pods) || ctx.Err() != nil {
+		return errors.Join(errors.New("backup continuity Worker or its sealed release changed during observation"), err, ctx.Err())
 	}
-	out := registryRehomeHealthEvidence{Route: RegistryRehomeRoute{BackupDatabase: database}}
-	var artifact productioncontrol.BackupPostgresArtifactObservation
-	err = readRegistryRehomeBackupReadiness(ctx, release, pod, probes[0], readHTTP, &out, now, before,
-		func(ctx context.Context) (productioncontrol.BackupExecutionObservation, error) {
-			var err error
-			artifact, err = complete(ctx, pod.Name, string(pod.UID), started.Add(registryRehomeBackupClockSkew))
-			return artifact.BackupExecutionObservation, err
-		})
-	if err != nil {
-		return none, err
-	}
-	if artifact.PodName != pod.Name || artifact.ArtifactCount <= 0 || artifact.BytesWritten <= 0 ||
-		!artifact.FinishedAt.After(started.Add(registryRehomeBackupClockSkew)) || artifact.FinishedAt.Before(out.BackupScan.OwnerAt) ||
-		artifact.FinishedAt.After(artifact.ObservedAt) || artifact.ObservedAt.Sub(artifact.FinishedAt) > 6*time.Hour {
-		return none, errors.New("completed backup evidence does not match the exact ready Worker or ownership epoch")
-	}
-	after, fresh, err := read()
-	if err != nil || !reflect.DeepEqual(source, after) || placement.Deployment != fresh.Deployment ||
-		placement.Generation != fresh.Generation || !slices.Equal(placement.Pods, fresh.Pods) || ctx.Err() != nil {
-		return none, errors.Join(errors.New("backup continuity Worker or its sealed release changed during observation"), err, ctx.Err())
-	}
-	return BackupWorkerContinuityObservation{Kubernetes: kube, Source: source, Deployment: placement.Deployment, Pod: recoveryRef(&pod),
-		Readiness: out.PodHTTP[0], StartedAt: now, FinishedAt: time.Now().UTC(),
-		Rollback: archive.rollback.version.Monitor.RecordDigest, Artifact: artifact}, nil
+	return nil
 }
 
 func readBackupContinuityPlacement(ctx context.Context, client kubernetes.Interface, kube productioncontrol.ParticipationKubernetesBinding,
