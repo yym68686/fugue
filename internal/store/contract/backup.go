@@ -6,6 +6,7 @@ const (
 	BackupArtifactGCLock        = "fugue-backup-artifact-physical-gc-v1"
 	BackupFailedRunObjectGCLock = "fugue-backup-failed-run-object-gc-v1"
 	BackupLonghornErrorGCLock   = "fugue-backup-longhorn-error-gc-v1"
+	BackupOrphanManifestGCLock  = "fugue-backup-orphan-manifest-cleanup-v1"
 )
 
 // BackupArtifactCleanupFilter selects artifacts that are no longer restorable

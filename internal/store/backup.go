@@ -620,19 +620,30 @@ func (s *Store) AdoptBackupArtifact(artifact model.BackupArtifact, observedRun m
 // RecoverCompletedBackupArtifact is used only after engine/config/block
 // verification. The original terminal failure remains immutable audit history.
 func (s *Store) RecoverCompletedBackupArtifact(a model.BackupArtifact, run model.BackupRun) (model.BackupArtifact, error) {
-	if a.RunID != run.ID || a.BackendID != run.BackendID || a.PolicyID != run.PolicyID || a.Kind != model.BackupArtifactKindLonghornSnapshot || a.Status != model.BackupArtifactStatusActive || a.Manifest.Metadata["repository_verification"] != "referenced_objects_present" {
-		return model.BackupArtifact{}, ErrInvalidInput
-	}
-	if a.Target.Type != run.Target.Type || (a.Target.Type != model.BackupTargetControlPlaneDatabase && a.Target.Type != model.BackupTargetAppDatabase) {
-		return model.BackupArtifact{}, ErrInvalidInput
-	}
-	if a.Target.Type == model.BackupTargetAppDatabase && (a.AppID != run.AppID || a.TenantID != run.TenantID || a.ProjectID != run.ProjectID) {
-		return model.BackupArtifact{}, ErrInvalidInput
-	}
-	if a.Target.Type == model.BackupTargetControlPlaneDatabase && (a.AppID != "" || a.TenantID != "" || a.ProjectID != "") {
-		return model.BackupArtifact{}, ErrInvalidInput
+	if err := validateRecoveredBackupArtifact(a, run); err != nil {
+		return model.BackupArtifact{}, err
 	}
 	return s.createBackupArtifact(a, "", &run)
+}
+
+func (s *Store) BackupBackendForLonghornRecovery(run model.BackupRun) (model.BackupBackend, error) {
+	return s.GetBackupBackendForUse(run.BackendID, "", true)
+}
+
+func validateRecoveredBackupArtifact(a model.BackupArtifact, run model.BackupRun) error {
+	if a.RunID != run.ID || a.BackendID != run.BackendID || a.PolicyID != run.PolicyID || a.Kind != model.BackupArtifactKindLonghornSnapshot || a.Status != model.BackupArtifactStatusActive || a.Manifest.Metadata["repository_verification"] != "referenced_objects_present" {
+		return ErrInvalidInput
+	}
+	if a.Target.Type != run.Target.Type || (a.Target.Type != model.BackupTargetControlPlaneDatabase && a.Target.Type != model.BackupTargetAppDatabase) {
+		return ErrInvalidInput
+	}
+	if a.Target.Type == model.BackupTargetAppDatabase && (a.AppID != run.AppID || a.TenantID != run.TenantID || a.ProjectID != run.ProjectID) {
+		return ErrInvalidInput
+	}
+	if a.Target.Type == model.BackupTargetControlPlaneDatabase && (a.AppID != "" || a.TenantID != "" || a.ProjectID != "") {
+		return ErrInvalidInput
+	}
+	return nil
 }
 
 // Include retired artifacts: adoption must not resurrect a deliberately

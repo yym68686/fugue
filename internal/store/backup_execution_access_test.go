@@ -8,13 +8,16 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/contract"
 	"fugue/internal/store/internal/backupfence"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) {
@@ -77,6 +80,9 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 	if err := restricted.VerifyCleanupCapabilities(ctx); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("maintenance queue", func(t *testing.T) {
+		checkRestrictedBackupMaintenanceQueue(t, s, restricted, worker, dsn.String(), key)
+	})
 	podUID := "00000000-1111-2222-3333-444444444444"
 	if _, err := restricted.RecordScan(ctx, podUID); !errors.Is(err, ErrConflict) {
 		t.Fatalf("standby wrote a worker scan: %v", err)
@@ -482,6 +488,289 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 		}
 	}
 	checkRestrictedWorkspaceBackup(t, s, restricted, backend.ID, tenant.ID, project.ID)
+}
+
+func checkRestrictedBackupMaintenanceQueue(t *testing.T, s *Store, worker *BackupExecutionWorker, login *sql.DB, dsn, key string) {
+	t.Helper()
+	ctx := t.Context()
+	script, err := os.ReadFile("../schemamigrate/backup_maintenance_worker.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := s.db.ExecContext(ctx, string(script)); err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) {
+				t.Fatalf("install backup maintenance SQL: %v, position=%d internal position=%d where=%q", err, pgErr.Position, pgErr.InternalPosition, pgErr.Where)
+			}
+			t.Fatal(err)
+		}
+	}
+	for _, query := range []string{
+		`SELECT body FROM public.fugue_storage_maintenance_jobs WHERE false`,
+		`UPDATE public.fugue_storage_maintenance_jobs SET status='succeeded' WHERE false`,
+		`SELECT fugue_backup_execution.maintenance_admitted_v1()`,
+	} {
+		if _, err := login.ExecContext(ctx, query); err == nil {
+			t.Fatalf("restricted role could run %s", query)
+		}
+	}
+	if err := worker.WithBackupMaintenanceQueue(ctx, func(BackupMaintenanceQueue) error {
+		t.Error("standby obtained its queue before transfer")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.VerifyMaintenanceCapabilities(ctx); err != nil {
+		t.Fatal(err)
+	}
+	queued, err := s.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "backup-cleanup"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace, err := s.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "transfer-expiry", Execute: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := s.UpsertBackupPolicy(model.BackupPolicy{
+		Name: "maintenance-retention", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase},
+		RetainCount: 2, Retention: model.BackupRetentionPolicy{ProtectLatest: 1, RetainDays: 7},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifactIDs := make([]string, 4)
+	t.Cleanup(func() {
+		if _, err := s.db.Exec(`DELETE FROM fugue_backup_artifacts WHERE policy_id=$1`, policy.ID); err != nil {
+			t.Error(err)
+		}
+		if _, err := s.db.Exec(`DELETE FROM fugue_backup_policies WHERE id=$1`, policy.ID); err != nil {
+			t.Error(err)
+		}
+	})
+	for i := range artifactIDs {
+		artifact, err := s.CreateBackupArtifact(model.BackupArtifact{
+			PolicyID: policy.ID, Target: policy.Target, Kind: model.BackupArtifactKindControlPlanePGDump,
+			Status: model.BackupArtifactStatusActive, Protected: i == 3, CreatedAt: time.Now().Add(-time.Duration(i+10) * 24 * time.Hour),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		artifactIDs[i] = artifact.ID
+	}
+	preview, err := s.PreviewBackupRetention(policy.ID)
+	if err != nil || !slices.Equal(preview, artifactIDs[1:3]) {
+		t.Fatalf("legacy preview did not select the intended fixture artifacts: %v, %v", preview, err)
+	}
+	backend, err := s.CreateBackupBackend(model.BackupBackend{
+		Name: "maintenance-recovery", Provider: model.DataBackendProviderS3, Bucket: "backups", Region: "us-east-1",
+		Credentials: model.DataBackendCredentials{AccessKeyID: "fixture-access", SecretAccessKey: "fixture-secret"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := s.CreateBackupRun(model.BackupRun{BackendID: backend.ID, Target: model.BackupTarget{
+		Type: model.BackupTargetControlPlaneDatabase, Engine: model.BackupEngineLonghornSnapshot,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for _, query := range []string{`DELETE FROM fugue_backup_artifacts WHERE run_id=$1`, `DELETE FROM fugue_backup_runs WHERE id=$1`} {
+			if _, err := s.db.Exec(query, run.ID); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	if _, err := s.db.ExecContext(ctx, `UPDATE fugue_backup_runs SET status='failed',finished_at=now()-interval '45 minutes',
+		updated_at=now()-interval '45 minutes',error_code='fixture-error' WHERE id=$1`, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	run, err = s.GetBackupRun(run.ID, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'worker'),($2,'worker')`, backupfence.OwnerKey, backupMaintenanceOwnerKey); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := s.db.Exec(`DELETE FROM fugue_meta WHERE key IN ($1,$2)`, backupfence.OwnerKey, backupMaintenanceOwnerKey); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := readBackupMaintenanceJob(login.QueryRowContext(ctx, `SELECT fugue_backup_execution.maintenance_job_v1($1)`, queued.ID)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unpinned connection used the queue: %v", err)
+	}
+	var claim model.StorageMaintenanceJob
+	if err := worker.WithBackupMaintenanceQueue(ctx, func(queue BackupMaintenanceQueue) error {
+		if err := worker.WithBackupMaintenanceQueue(ctx, func(BackupMaintenanceQueue) error {
+			t.Error("second connection acquired a concurrent pass")
+			return nil
+		}); err != nil {
+			return err
+		}
+		jobs, err := queue.ListStorageMaintenanceJobs()
+		if err != nil || len(jobs) != 1 || jobs[0].ID != queued.ID {
+			t.Fatalf("queue should contain only the submitted backup intent: %+v, %v", jobs, err)
+		}
+		if _, err := queue.GetStorageMaintenanceJob(workspace.ID); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("queue returned a workspace job: %v", err)
+		}
+		if _, err := queue.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "data-gc", Execute: true}); !errors.Is(err, ErrConflict) {
+			t.Fatalf("queue accepted scheduling workspace GC: %v", err)
+		}
+		if _, err := queue.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "retention", Execute: true}); err != nil {
+			return err
+		}
+		gotPreview, err := queue.PreviewBackupRetention(policy.ID)
+		if err != nil || !slices.Equal(gotPreview, preview) {
+			t.Fatalf("worker preview differs from legacy preview: %v, %v", gotPreview, err)
+		}
+		if err := queue.ReconcileEnabledBackupRetention(); err != nil {
+			return err
+		}
+		if again, err := queue.PreviewBackupRetention(policy.ID); err != nil || !slices.Equal(again, preview) {
+			t.Fatalf("unscoped retention affected a disabled policy: %v, %v", again, err)
+		}
+		if err := queue.ReconcileBackupRetention(policy.Name); err != nil {
+			return err
+		}
+		if again, err := queue.PreviewBackupRetention(policy.ID); err != nil || len(again) != 0 {
+			t.Fatalf("scoped retention did not settle: %v, %v", again, err)
+		}
+		for i, id := range artifactIDs {
+			artifact, err := s.GetBackupArtifact(id, "", true)
+			if err != nil || (artifact.Status == model.BackupArtifactStatusExpired) != (i == 1 || i == 2) {
+				t.Fatalf("worker failed to preserve eligibility for artifact %d: %v, %v", i, artifact.Status, err)
+			}
+		}
+		before := time.Now().Add(-2 * time.Hour)
+		if _, err := s.db.ExecContext(ctx, `UPDATE fugue_backup_artifacts SET deleted_at=$1 WHERE id IN ($2,$3)`, before, artifactIDs[1], artifactIDs[2]); err != nil {
+			return err
+		}
+		candidates, err := s.ListBackupArtifactCleanupCandidates(BackupArtifactCleanupFilter{Before: time.Now().Add(-time.Hour), Limit: 501})
+		if err != nil {
+			return err
+		}
+		if count, err := queue.CountCleanupCandidates(time.Now()); err != nil || count != len(candidates) || count != 2 {
+			t.Fatalf("worker cleanup count does not match the legacy report: %d, %v", count, err)
+		}
+		if err := checkBackupMaintenanceRecovery(t, queue, run); err != nil {
+			return err
+		}
+		claim = queued
+		claim.Status, claim.Attempts = "running", 1
+		lease := time.Now().Add(5 * time.Minute)
+		claim.RetryAt = &lease
+		if err := queue.SaveStorageMaintenanceJob(claim, queued.UpdatedAt); err != nil {
+			return err
+		}
+		if err := queue.SaveStorageMaintenanceJob(claim, queued.UpdatedAt); !errors.Is(err, ErrConflict) {
+			t.Fatalf("queue accepted an old claim: %v", err)
+		}
+		claim, err = queue.GetStorageMaintenanceJob(queued.ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate an abandoned pass with a lease that is now due. A replacement
+	// gets a new attempt and cannot report the abandoned attempt's result.
+	expired := time.Now().Add(-time.Second).UTC()
+	claim.RetryAt = &expired
+	if err := s.SaveStorageMaintenanceJob(claim, claim.UpdatedAt); err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := OpenBackupExecutionWorker(ctx, dsn, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer replacement.Close()
+	if err := replacement.WithBackupMaintenanceQueue(ctx, func(queue BackupMaintenanceQueue) error {
+		job, err := queue.GetStorageMaintenanceJob(queued.ID)
+		if err != nil {
+			return err
+		}
+		job.Attempts++
+		lease := time.Now().Add(5 * time.Minute)
+		job.RetryAt = &lease
+		if err := queue.SaveStorageMaintenanceJob(job, job.UpdatedAt); err != nil {
+			return err
+		}
+		job, err = queue.GetStorageMaintenanceJob(job.ID)
+		if err != nil {
+			return err
+		}
+		claim.Status, claim.RetryAt = "succeeded", nil
+		if err := queue.SaveStorageMaintenanceJob(claim, job.UpdatedAt); !errors.Is(err, ErrConflict) {
+			t.Fatalf("queue accepted an abandoned attempt's completion: %v", err)
+		}
+		job.Status, job.RetryAt = "succeeded", nil
+		job.Result = map[string]any{"nested": map[string]any{"empty": nil}}
+		return queue.SaveStorageMaintenanceJob(job, job.UpdatedAt)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := s.GetStorageMaintenanceJob(queued.ID)
+	if err != nil || result.Status != "succeeded" || result.Execute || result.Attempts != 2 {
+		t.Fatalf("API did not see preserved intent and replacement evidence: %+v, %v", result, err)
+	}
+	if nested, ok := result.Result["nested"].(map[string]any); !ok || len(nested) != 1 || nested["empty"] != nil {
+		t.Fatalf("completion altered the result payload: %+v", result.Result)
+	}
+}
+
+func checkBackupMaintenanceRecovery(t *testing.T, queue BackupMaintenanceQueue, run model.BackupRun) error {
+	t.Helper()
+	wrong := run
+	wrong.UpdatedAt = wrong.UpdatedAt.Add(-time.Second)
+	if _, err := queue.BackupBackendForLonghornRecovery(wrong); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("old run observation obtained a backend credential: %v", err)
+	}
+	backend, err := queue.BackupBackendForLonghornRecovery(run)
+	if err != nil || backend.ID != run.BackendID || backend.Credentials.SecretAccessKey != "fixture-secret" {
+		t.Fatalf("eligible run did not receive its bound backend credential: %v", err)
+	}
+	backupURL := "s3://fixture-backups/backup/snapshot"
+	artifact := model.BackupArtifact{
+		RunID: run.ID, BackendID: run.BackendID, Target: run.Target,
+		Kind: model.BackupArtifactKindLonghornSnapshot, Status: model.BackupArtifactStatusActive, SizeBytes: 12, LogicalBytes: 24,
+		Manifest: model.BackupManifest{Metadata: map[string]string{
+			"longhorn_backup_url": backupURL, "repository_verification": "referenced_objects_present",
+		}},
+	}
+	if _, err := queue.RecoverCompletedBackupArtifact(artifact, run); !errors.Is(err, ErrConflict) {
+		t.Fatalf("recovery ran without the cleanup locks: %v", err)
+	}
+	ctx := queue.Context()
+	locked, err := queue.WithAdvisoryLock(ctx, contract.BackupOrphanManifestGCLock, func() error {
+		locked, err := queue.WithAdvisoryLock(ctx, BackupFailedRunObjectGCLock, func() error {
+			if _, err := queue.RecoverCompletedBackupArtifact(artifact, wrong); !errors.Is(err, ErrConflict) {
+				t.Fatalf("recovery accepted a stale run revision: %v", err)
+			}
+			if _, err := queue.RecoverCompletedBackupArtifact(artifact, run); err != nil {
+				return err
+			}
+			if _, err := queue.RecoverCompletedBackupArtifact(artifact, run); !errors.Is(err, ErrConflict) {
+				t.Fatalf("recovery registered the same run twice: %v", err)
+			}
+			return nil
+		})
+		if !locked || err != nil {
+			t.Fatalf("recovery could not run under the failed-job cleanup lock: %v", err)
+		}
+		return nil
+	})
+	if !locked || err != nil {
+		t.Fatalf("recovery could not run under the orphan cleanup lock: %v", err)
+	}
+	if found, err := queue.BackupArtifactExistsForLonghornURL(backupURL); err != nil || !found {
+		t.Fatalf("recovered remote URL was not reserved: %t %v", found, err)
+	}
+	got, err := queue.GetBackupRun(run.ID, "", true)
+	if err != nil || got.Status != "failed" || got.ErrorCode != "fixture-error" || got.ArtifactCount != 1 || got.LogicalBytes != 24 || got.BytesWritten != 12 {
+		t.Fatalf("recovery did not preserve the terminal run and update artifact counts: %+v, %v", got, err)
+	}
+	return nil
 }
 
 func checkRestrictedWorkspaceBackup(t *testing.T, s *Store, restricted *BackupExecutionWorker, backendID, tenantID, projectID string) {

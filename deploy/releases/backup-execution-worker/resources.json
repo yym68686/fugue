@@ -28,6 +28,7 @@
                 "ports": [{"name": "metrics", "containerPort": 9090}],
                 "env": [
                   {"name": "FUGUE_BACKUP_EXECUTION_MODE", "value": "enabled"},
+                  {"name": "FUGUE_BACKUP_MAINTENANCE_CAPABILITIES", "value": "true"},
                   {"name": "FUGUE_BACKUP_EXECUTION_POD_UID", "valueFrom": {"fieldRef": {"fieldPath": "metadata.uid"}}},
                   {"name": "FUGUE_BACKUP_EXECUTION_DATABASE_URL", "valueFrom": {"secretKeyRef": {"name": "fugue-backup-execution-worker-database", "key": "database-url"}}},
                   {"name": "FUGUE_BACKUP_CREDENTIAL_ENCRYPTION_KEY", "valueFrom": {"secretKeyRef": {"name": "fugue-backup-credential-envelope", "key": "backup-key"}}},
