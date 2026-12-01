@@ -58,7 +58,7 @@ func prepareBuilderMemory(ctx context.Context, policy BuilderPodPolicy, profile 
 	return policy
 }
 
-func annotateBuilderMemory(job map[string]any, policy BuilderPodPolicy) {
+func annotateBuilderPod(job map[string]any, policy BuilderPodPolicy, placement builderJobPlacement) {
 	template := job["spec"].(map[string]any)["template"].(map[string]any)
 	metadata, _ := template["metadata"].(map[string]any)
 	if metadata == nil {
@@ -78,6 +78,9 @@ func annotateBuilderMemory(job map[string]any, policy BuilderPodPolicy) {
 	}
 	annotations[builderMemoryAnnotation] = policy.memoryAllocationSource
 	annotations[builderMemoryKeyAnnotation] = policy.memoryHistoryKey
+	if placement.reservationAttempt != "" {
+		annotations[builderAnnotationAttempt] = placement.reservationAttempt
+	}
 	metadata["annotations"] = annotations
 }
 
