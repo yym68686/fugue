@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/backuppg"
 )
 
 const (
@@ -68,7 +69,7 @@ func (s *Store) pgRecoveredBackupRetirement(ctx context.Context, id string, req 
 	}
 	var input recoveredBackupRetirementState
 	for rows.Next() {
-		a, scanErr := scanBackupArtifact(rows)
+		a, scanErr := backuppg.ScanArtifact(rows)
 		if scanErr != nil {
 			rows.Close()
 			return result, scanErr
@@ -96,7 +97,7 @@ func (s *Store) pgRecoveredBackupRetirement(ctx context.Context, id string, req 
 		if entry.id == "" {
 			continue
 		}
-		*entry.run, err = scanBackupRun(tx.QueryRowContext(ctx, backupRunSelectSQL()+" WHERE id=$1", entry.id))
+		*entry.run, err = backuppg.ScanRun(tx.QueryRowContext(ctx, backupRunSelectSQL()+" WHERE id=$1", entry.id))
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return result, err
 		}
@@ -166,7 +167,7 @@ func pgRetirementRetainedCandidates(ctx context.Context, tx *sql.Tx, old, replac
 	defer rows.Close()
 	var candidates []model.BackupArtifact
 	for rows.Next() {
-		a, err := scanBackupArtifact(rows)
+		a, err := backuppg.ScanArtifact(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -177,7 +178,7 @@ func pgRetirementRetainedCandidates(ctx context.Context, tx *sql.Tx, old, replac
 	}
 	var eligible []model.BackupArtifact
 	for _, a := range candidates {
-		run, err := scanBackupRun(tx.QueryRowContext(ctx, backupRunSelectSQL()+" WHERE id=$1", a.RunID))
+		run, err := backuppg.ScanRun(tx.QueryRowContext(ctx, backupRunSelectSQL()+" WHERE id=$1", a.RunID))
 		if errors.Is(err, ErrNotFound) {
 			continue
 		}

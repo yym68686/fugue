@@ -1,9 +1,8 @@
-package store
+package backupexecutionpg
 
 import (
 	"context"
 	"database/sql"
-	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"time"
@@ -11,6 +10,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/store/contract"
 	"fugue/internal/store/internal/backupfence"
+	"fugue/internal/store/internal/backuppg"
 )
 
 // BackupMaintenanceQueue binds queue admission and durable job updates to one
@@ -45,14 +45,14 @@ func (w *BackupExecutionWorker) VerifyMaintenanceCapabilities(ctx context.Contex
 
 func (w *BackupExecutionWorker) WithBackupMaintenanceQueue(ctx context.Context, run func(BackupMaintenanceQueue) error) error {
 	if run == nil {
-		return ErrInvalidInput
+		return contract.ErrInvalidInput
 	}
 	conn, err := w.db.Conn(ctx)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	acquired, release, err := tryBackupMaintenanceLock(ctx, conn, backupMaintenanceOwnerKey, false)
+	acquired, release, err := backupfence.TryMaintenanceLock(ctx, conn, backupfence.MaintenanceOwnerKey, false)
 	if !acquired || err != nil {
 		return err
 	}
@@ -67,7 +67,7 @@ func (w *BackupExecutionWorker) WithBackupMaintenanceQueue(ctx context.Context, 
 	if owner != "worker" || executor != "worker" {
 		return errors.New("inconsistent backup maintenance ownership")
 	}
-	acquired, releaseExecution, err := tryBackupMaintenanceLock(ctx, conn, backupfence.OwnerKey, true)
+	acquired, releaseExecution, err := backupfence.TryMaintenanceLock(ctx, conn, backupfence.OwnerKey, true)
 	if !acquired || err != nil {
 		return err
 	}
@@ -81,34 +81,13 @@ func (w *BackupExecutionWorker) WithBackupMaintenanceQueue(ctx context.Context, 
 	return ctx.Err()
 }
 
-func tryBackupMaintenanceLock(ctx context.Context, conn *sql.Conn, key string, shared bool) (bool, func(), error) {
-	lock, unlock := `SELECT pg_try_advisory_lock(hashtextextended($1,0))`, `SELECT pg_advisory_unlock(hashtextextended($1,0))`
-	if shared {
-		lock, unlock = `SELECT pg_try_advisory_lock_shared(hashtextextended($1,0))`, `SELECT pg_advisory_unlock_shared(hashtextextended($1,0))`
-	}
-	var acquired bool
-	err := conn.QueryRowContext(ctx, lock, key).Scan(&acquired)
-	if err != nil {
-		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
-		return false, nil, err
-	}
-	return acquired, func() {
-		finish, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		var released bool
-		if err := conn.QueryRowContext(finish, unlock, key).Scan(&released); err != nil || !released {
-			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
-		}
-	}, nil
-}
-
 func (q BackupMaintenanceQueue) Context() context.Context { return q.ctx }
 
 func (q BackupMaintenanceQueue) WithAdvisoryLock(ctx context.Context, key string, run func() error) (bool, error) {
-	if (key != contract.BackupOrphanManifestGCLock && key != BackupFailedRunObjectGCLock) || run == nil {
-		return false, ErrInvalidInput
+	if (key != contract.BackupOrphanManifestGCLock && key != contract.BackupFailedRunObjectGCLock) || run == nil {
+		return false, contract.ErrInvalidInput
 	}
-	acquired, release, err := tryBackupMaintenanceLock(ctx, q.conn, key, false)
+	acquired, release, err := backupfence.TryMaintenanceLock(ctx, q.conn, key, false)
 	if err != nil || !acquired {
 		return false, err
 	}
@@ -128,18 +107,18 @@ func (q BackupMaintenanceQueue) longhornReferenceExists(kind, ref string) (bool,
 	var exists sql.NullBool
 	err := q.conn.QueryRowContext(q.ctx, `SELECT fugue_backup_execution.maintenance_longhorn_reference_v1($1,$2)`, kind, ref).Scan(&exists)
 	if err == nil && !exists.Valid {
-		return false, ErrConflict
+		return false, contract.ErrConflict
 	}
 	return exists.Bool, err
 }
 
 func (q BackupMaintenanceQueue) GetBackupRun(id, tenantID string, platformAdmin bool) (model.BackupRun, error) {
 	if !platformAdmin || tenantID != "" {
-		return model.BackupRun{}, ErrInvalidInput
+		return model.BackupRun{}, contract.ErrInvalidInput
 	}
 	// Recovery reads a run observed on the engine, and applies its existing
 	// terminal-state and verification checks before requesting a credential.
-	return scanBackupRun(q.conn.QueryRowContext(q.ctx, `SELECT `+backupRunReturningColumns()+` FROM fugue_backup_execution.run_v1($1)`, id))
+	return backuppg.ScanRun(q.conn.QueryRowContext(q.ctx, `SELECT `+backuppg.RunColumns()+` FROM fugue_backup_execution.run_v1($1)`, id))
 }
 
 func (q BackupMaintenanceQueue) BackupBackendForLonghornRecovery(run model.BackupRun) (model.BackupBackend, error) {
@@ -149,18 +128,18 @@ func (q BackupMaintenanceQueue) BackupBackendForLonghornRecovery(run model.Backu
 }
 
 func (q BackupMaintenanceQueue) RecoverCompletedBackupArtifact(artifact model.BackupArtifact, run model.BackupRun) (model.BackupArtifact, error) {
-	if err := validateRecoveredBackupArtifact(artifact, run); err != nil {
+	if err := backuppg.ValidateRecoveredArtifact(artifact, run); err != nil {
 		return model.BackupArtifact{}, err
 	}
-	artifact = prepareBackupArtifact(model.NormalizeBackupArtifact(artifact), time.Now().UTC())
+	artifact = backuppg.PrepareArtifact(model.NormalizeBackupArtifact(artifact), time.Now().UTC())
 	raw, err := json.Marshal(artifact)
 	if err != nil {
 		return model.BackupArtifact{}, err
 	}
-	created, err := scanBackupArtifact(q.conn.QueryRowContext(q.ctx, `SELECT `+backupArtifactReturningColumns()+`
+	created, err := backuppg.ScanArtifact(q.conn.QueryRowContext(q.ctx, `SELECT `+backuppg.ArtifactColumns()+`
 		FROM fugue_backup_execution.maintenance_longhorn_recover_v1($1,$2,$3)`, run.UpdatedAt, run.Status, raw))
-	if errors.Is(err, ErrNotFound) {
-		return model.BackupArtifact{}, ErrConflict
+	if errors.Is(err, contract.ErrNotFound) {
+		return model.BackupArtifact{}, contract.ErrConflict
 	}
 	return created, err
 }
@@ -184,12 +163,12 @@ func (q BackupMaintenanceQueue) ListStorageMaintenanceJobs() ([]model.StorageMai
 
 func (q BackupMaintenanceQueue) CreateStorageMaintenanceJob(job model.StorageMaintenanceJob) (model.StorageMaintenanceJob, error) {
 	if job.ScopeID != "" || !job.Execute {
-		return model.StorageMaintenanceJob{}, ErrInvalidInput
+		return model.StorageMaintenanceJob{}, contract.ErrInvalidInput
 	}
 	created, err := readBackupMaintenanceJob(q.conn.QueryRowContext(q.ctx,
 		`SELECT fugue_backup_execution.maintenance_schedule_v1($1,$2)`, model.NewID("storage_job"), job.Kind))
-	if errors.Is(err, ErrNotFound) {
-		return created, ErrConflict
+	if errors.Is(err, contract.ErrNotFound) {
+		return created, contract.ErrConflict
 	}
 	return created, err
 }
@@ -211,7 +190,7 @@ func (q BackupMaintenanceQueue) SaveStorageMaintenanceJob(job model.StorageMaint
 	err := q.conn.QueryRowContext(q.ctx, `SELECT fugue_backup_execution.maintenance_save_v1($1,$2,$3,$4,$5,$6,$7)`,
 		job.ID, observed, job.Status, job.Attempts, job.RetryAt, job.Error, result).Scan(&updated)
 	if err == nil && !updated {
-		return ErrConflict
+		return contract.ErrConflict
 	}
 	return err
 }
@@ -220,23 +199,23 @@ func (q BackupMaintenanceQueue) CountCleanupCandidates(now time.Time) (int, erro
 	var count sql.NullInt64
 	err := q.conn.QueryRowContext(q.ctx, `SELECT fugue_backup_execution.maintenance_cleanup_count_v1($1)`, now.Add(-time.Hour)).Scan(&count)
 	if err == nil && !count.Valid {
-		return 0, ErrConflict
+		return 0, contract.ErrConflict
 	}
 	return int(count.Int64), err
 }
 
-func (q BackupMaintenanceQueue) ListBackupPolicies(filter BackupPolicyFilter) ([]model.BackupPolicy, error) {
+func (q BackupMaintenanceQueue) ListBackupPolicies(filter contract.BackupPolicyFilter) ([]model.BackupPolicy, error) {
 	if !filter.PlatformAdmin || filter.TenantID != "" || filter.ProjectID != "" || filter.AppID != "" || filter.TargetType != "" || filter.Limit != 10001 {
-		return nil, ErrInvalidInput
+		return nil, contract.ErrInvalidInput
 	}
-	rows, err := q.conn.QueryContext(q.ctx, `SELECT `+backupPolicyReturningColumns()+` FROM fugue_backup_execution.maintenance_policies_v1($1)`, filter.IncludeDisabled)
+	rows, err := q.conn.QueryContext(q.ctx, `SELECT `+backuppg.PolicyColumns()+` FROM fugue_backup_execution.maintenance_policies_v1($1)`, filter.IncludeDisabled)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var policies []model.BackupPolicy
 	for rows.Next() {
-		policy, err := scanBackupPolicy(rows)
+		policy, err := backuppg.ScanPolicy(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -255,7 +234,7 @@ func (q BackupMaintenanceQueue) ReconcileBackupRetention(policy string) error {
 }
 
 func (q BackupMaintenanceQueue) ReconcileEnabledBackupRetention() error {
-	policies, err := q.ListBackupPolicies(BackupPolicyFilter{PlatformAdmin: true, Limit: 10001})
+	policies, err := q.ListBackupPolicies(contract.BackupPolicyFilter{PlatformAdmin: true, Limit: 10001})
 	if err != nil {
 		return err
 	}
@@ -284,7 +263,7 @@ func (q BackupMaintenanceQueue) backupRetention(policy string, execute, enabledO
 		return nil, err
 	}
 	if len(raw) == 0 {
-		return nil, ErrNotFound
+		return nil, contract.ErrNotFound
 	}
 	var ids []string
 	err = json.Unmarshal(raw, &ids)
@@ -298,7 +277,7 @@ func readBackupMaintenanceJob(row interface{ Scan(...any) error }) (model.Storag
 		return job, err
 	}
 	if len(raw) == 0 {
-		return job, ErrNotFound
+		return job, contract.ErrNotFound
 	}
 	err := json.Unmarshal(raw, &job)
 	return job, err

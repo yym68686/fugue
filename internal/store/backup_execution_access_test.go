@@ -13,8 +13,10 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/backupexecutionpg"
 	"fugue/internal/store/contract"
 	"fugue/internal/store/internal/backupfence"
+	"fugue/internal/store/internal/backuppg"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -40,7 +42,7 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	roleName := backupExecutionWorkerRole
+	roleName := "fugue_backup_execution_worker"
 	role := pgx.Identifier{roleName}.Sanitize()
 	if _, err := s.db.ExecContext(ctx, "CREATE ROLE "+role+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD 'disposable-testing-only'"); err != nil {
 		t.Fatal(err)
@@ -130,7 +132,7 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 	}
 	const token = "claim-attempt"
 	claim := func(attempt string) (model.BackupRun, error) {
-		return scanBackupRun(worker.QueryRowContext(ctx, `SELECT `+backupRunReturningColumns()+` FROM fugue_backup_execution.claim_v1($1,$2)`, run.ID, attempt))
+		return backuppg.ScanRun(worker.QueryRowContext(ctx, `SELECT `+backuppg.RunColumns()+` FROM fugue_backup_execution.claim_v1($1,$2)`, run.ID, attempt))
 	}
 	if _, err := claim(token); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("worker claimed while the API owns execution: %v", err)
@@ -490,7 +492,7 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 	checkRestrictedWorkspaceBackup(t, s, restricted, backend.ID, tenant.ID, project.ID)
 }
 
-func checkRestrictedBackupMaintenanceQueue(t *testing.T, s *Store, worker *BackupExecutionWorker, login *sql.DB, dsn, key string) {
+func checkRestrictedBackupMaintenanceQueue(t *testing.T, s *Store, worker *backupexecutionpg.BackupExecutionWorker, login *sql.DB, dsn, key string) {
 	t.Helper()
 	ctx := t.Context()
 	script, err := os.ReadFile("../schemamigrate/backup_maintenance_worker.sql")
@@ -515,7 +517,7 @@ func checkRestrictedBackupMaintenanceQueue(t *testing.T, s *Store, worker *Backu
 			t.Fatalf("restricted role could run %s", query)
 		}
 	}
-	if err := worker.WithBackupMaintenanceQueue(ctx, func(BackupMaintenanceQueue) error {
+	if err := worker.WithBackupMaintenanceQueue(ctx, func(backupexecutionpg.BackupMaintenanceQueue) error {
 		t.Error("standby obtained its queue before transfer")
 		return nil
 	}); err != nil {
@@ -590,20 +592,21 @@ func checkRestrictedBackupMaintenanceQueue(t *testing.T, s *Store, worker *Backu
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'worker'),($2,'worker')`, backupfence.OwnerKey, backupMaintenanceOwnerKey); err != nil {
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'worker'),($2,'worker')`, backupfence.OwnerKey, backupfence.MaintenanceOwnerKey); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if _, err := s.db.Exec(`DELETE FROM fugue_meta WHERE key IN ($1,$2)`, backupfence.OwnerKey, backupMaintenanceOwnerKey); err != nil {
+		if _, err := s.db.Exec(`DELETE FROM fugue_meta WHERE key IN ($1,$2)`, backupfence.OwnerKey, backupfence.MaintenanceOwnerKey); err != nil {
 			t.Error(err)
 		}
 	})
-	if _, err := readBackupMaintenanceJob(login.QueryRowContext(ctx, `SELECT fugue_backup_execution.maintenance_job_v1($1)`, queued.ID)); !errors.Is(err, ErrNotFound) {
+	var deniedJob []byte
+	if err := login.QueryRowContext(ctx, `SELECT fugue_backup_execution.maintenance_job_v1($1)`, queued.ID).Scan(&deniedJob); err != nil || len(deniedJob) != 0 {
 		t.Fatalf("unpinned connection used the queue: %v", err)
 	}
 	var claim model.StorageMaintenanceJob
-	if err := worker.WithBackupMaintenanceQueue(ctx, func(queue BackupMaintenanceQueue) error {
-		if err := worker.WithBackupMaintenanceQueue(ctx, func(BackupMaintenanceQueue) error {
+	if err := worker.WithBackupMaintenanceQueue(ctx, func(queue backupexecutionpg.BackupMaintenanceQueue) error {
+		if err := worker.WithBackupMaintenanceQueue(ctx, func(backupexecutionpg.BackupMaintenanceQueue) error {
 			t.Error("second connection acquired a concurrent pass")
 			return nil
 		}); err != nil {
@@ -671,11 +674,18 @@ func checkRestrictedBackupMaintenanceQueue(t *testing.T, s *Store, worker *Backu
 		// A healthy slow statement must leave the session holding the lease.
 		// An expired concurrent Ping used to close this session before the next
 		// queue operation could read or complete the claim.
-		if _, err := queue.conn.ExecContext(queue.Context(), `SELECT pg_sleep(2.5)`); err != nil {
+		blocker, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
 			return err
 		}
+		defer blocker.Rollback()
+		if _, err := blocker.ExecContext(ctx, `LOCK TABLE fugue_storage_maintenance_jobs IN ACCESS EXCLUSIVE MODE`); err != nil {
+			return err
+		}
+		unlocked := make(chan error, 1)
+		time.AfterFunc(2500*time.Millisecond, func() { unlocked <- blocker.Rollback() })
 		claim, err = queue.GetStorageMaintenanceJob(queued.ID)
-		return err
+		return errors.Join(err, <-unlocked)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -691,7 +701,7 @@ func checkRestrictedBackupMaintenanceQueue(t *testing.T, s *Store, worker *Backu
 		t.Fatal(err)
 	}
 	defer replacement.Close()
-	if err := replacement.WithBackupMaintenanceQueue(ctx, func(queue BackupMaintenanceQueue) error {
+	if err := replacement.WithBackupMaintenanceQueue(ctx, func(queue backupexecutionpg.BackupMaintenanceQueue) error {
 		job, err := queue.GetStorageMaintenanceJob(queued.ID)
 		if err != nil {
 			return err
@@ -725,7 +735,7 @@ func checkRestrictedBackupMaintenanceQueue(t *testing.T, s *Store, worker *Backu
 	}
 }
 
-func checkBackupMaintenanceRecovery(t *testing.T, queue BackupMaintenanceQueue, run model.BackupRun) error {
+func checkBackupMaintenanceRecovery(t *testing.T, queue backupexecutionpg.BackupMaintenanceQueue, run model.BackupRun) error {
 	t.Helper()
 	wrong := run
 	wrong.UpdatedAt = wrong.UpdatedAt.Add(-time.Second)
@@ -779,7 +789,7 @@ func checkBackupMaintenanceRecovery(t *testing.T, queue BackupMaintenanceQueue, 
 	return nil
 }
 
-func checkRestrictedWorkspaceBackup(t *testing.T, s *Store, restricted *BackupExecutionWorker, backendID, tenantID, projectID string) {
+func checkRestrictedWorkspaceBackup(t *testing.T, s *Store, restricted *backupexecutionpg.BackupExecutionWorker, backendID, tenantID, projectID string) {
 	t.Helper()
 	ctx := t.Context()
 	dataBackend, err := s.CreateDataBackend(model.DataBackend{TenantID: tenantID, Name: "backup-workspace-source", Provider: model.DataBackendProviderS3, Bucket: "source"})

@@ -5,62 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
-	"strings"
 	"testing"
 	"time"
 
 	"fugue/internal/model"
 	"fugue/internal/store/internal/backupfence"
+	"fugue/internal/store/internal/backuppg"
 
 	"github.com/DATA-DOG/go-sqlmock"
 )
-
-func TestRepairBackupPolicySchedule(t *testing.T) {
-	t.Parallel()
-
-	now := time.Date(2026, time.July, 12, 13, 30, 0, 0, time.UTC)
-	lastRunAt := time.Date(2026, time.July, 12, 7, 15, 0, 0, time.UTC)
-	policy := backupScheduleTestPolicy("policy_repair")
-	policy.CreatedAt = now.Add(-48 * time.Hour)
-	policy.LastRunAt = &lastRunAt
-	policy.NextRunAt = nil
-
-	repaired, changed := repairBackupPolicySchedule(policy, now)
-	if !changed {
-		t.Fatal("expected missing next_run_at to be repaired")
-	}
-	wantNext := time.Date(2026, time.July, 12, 12, 0, 0, 0, time.UTC)
-	if repaired.NextRunAt == nil || !repaired.NextRunAt.Equal(wantNext) {
-		t.Fatalf("expected repair to anchor after last run at %s, got %+v", wantNext, repaired.NextRunAt)
-	}
-	if !repaired.UpdatedAt.Equal(now) {
-		t.Fatalf("expected repair timestamp %s, got %s", now, repaired.UpdatedAt)
-	}
-
-	alreadyScheduled := policy
-	alreadyScheduled.NextRunAt = &wantNext
-	repaired, changed = repairBackupPolicySchedule(alreadyScheduled, now)
-	if changed || repaired.NextRunAt == nil || !repaired.NextRunAt.Equal(wantNext) {
-		t.Fatalf("expected repair to be idempotent for an already scheduled policy, got changed=%t policy=%+v", changed, repaired)
-	}
-
-	invalid := policy
-	invalid.ID = "policy_invalid"
-	invalid.Schedule = "not cron"
-	invalid.NextRunAt = nil
-	repaired, changed = repairBackupPolicySchedule(invalid, now)
-	if !changed || repaired.Status != model.BackupPolicyStatusError || repaired.NextRunAt != nil || !strings.Contains(repaired.DisabledReason, "invalid backup schedule") {
-		t.Fatalf("expected invalid active policy to fail closed, got %+v", repaired)
-	}
-
-	disabled := invalid
-	disabled.Enabled = false
-	disabled.Status = model.BackupPolicyStatusDisabled
-	repaired, changed = repairBackupPolicySchedule(disabled, now)
-	if changed || repaired.Status != model.BackupPolicyStatusDisabled {
-		t.Fatalf("expected disabled invalid policy to remain available for kill-switch operations, got changed=%t policy=%+v", changed, repaired)
-	}
-}
 
 func TestPGStartupRepairsSixHourPolicyWithCAS(t *testing.T) {
 	t.Parallel()
@@ -371,7 +324,7 @@ func TestPGCreatePolicyBackedRunPersistsReboundDatabasePlacement(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create rebound policy run: %v", err)
 	}
-	if !backupTargetsEqual(created.Target, currentTarget) {
+	if !backuppg.TargetsEqual(created.Target, currentTarget) {
 		t.Fatalf("expected persisted run target to use current placement, got %+v", created.Target)
 	}
 	assertBackupSchedulePGExpectations(t, mock)

@@ -29,7 +29,9 @@ API_PATHS = (
     "internal/store/backup_retention_reconcile.go", "internal/store/backup.go", "internal/storagemaintenance",
 )
 WORKER_PATHS = ("cmd/fugue-backup-execution-worker", "internal/backupworker", "internal/storagemaintenance",
-                "internal/store/backup_maintenance_worker.go", "internal/schemamigrate/backup_maintenance_worker.sql")
+                "internal/store/backup_maintenance_worker.go", "internal/store/backup_execution_worker.go",
+                "internal/store/backupexecutionpg", "internal/store/internal/backupfence",
+                "internal/store/internal/backuppg", "internal/schemamigrate/backup_maintenance_worker.sql")
 
 
 def declaration(raw):

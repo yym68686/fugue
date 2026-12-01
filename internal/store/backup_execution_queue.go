@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/backuppg"
 )
 
 const maxUnclaimedBackupExecutionScan = 500
@@ -69,7 +70,7 @@ LIMIT $3`, now.UTC(), leaseTTL.Microseconds(), limit)
 	defer rows.Close()
 	runs := make([]model.BackupRun, 0, limit)
 	for rows.Next() {
-		run, err := scanBackupRun(rows)
+		run, err := backuppg.ScanRun(rows)
 		if err != nil {
 			return nil, err
 		}

@@ -584,23 +584,6 @@ func dataWorkspaceAccessRoleRank(role string) int {
 	}
 }
 
-func digestManifest(manifest model.DataManifest) string {
-	manifest = model.NormalizeDataManifest(manifest)
-	raw, _ := json.Marshal(manifest.Entries)
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:])
-}
-
-func countManifestAssets(manifest model.DataManifest) int {
-	seen := map[string]struct{}{}
-	for _, entry := range manifest.Entries {
-		if strings.TrimSpace(entry.AssetName) != "" {
-			seen[entry.AssetName] = struct{}{}
-		}
-	}
-	return len(seen)
-}
-
 func defaultDataSnapshotVersion(now time.Time) string {
 	return "v" + now.UTC().Format("20060102-150405") + "-" + strings.TrimPrefix(model.NewID("snap"), "snap_")
 }
@@ -762,20 +745,6 @@ func scanDataBackend(scanner sqlRowScanner) (model.DataBackend, error) {
 	backend.Capabilities = capabilities
 	backend.Credentials = credentials
 	return normalizeDataBackend(backend), nil
-}
-
-func scanDataSnapshot(scanner sqlRowScanner) (model.DataSnapshot, error) {
-	var snapshot model.DataSnapshot
-	var manifestRaw []byte
-	if err := scanner.Scan(&snapshot.ID, &snapshot.TenantID, &snapshot.ProjectID, &snapshot.WorkspaceID, &snapshot.Version, &snapshot.Message, &snapshot.ManifestDigest, &manifestRaw, &snapshot.AssetCount, &snapshot.FileCount, &snapshot.TotalBytes, &snapshot.CreatedBy, &snapshot.CreatedAt, &snapshot.DeletedAt); err != nil {
-		return model.DataSnapshot{}, mapDBErr(err)
-	}
-	manifest, err := decodeJSONValue[model.DataManifest](manifestRaw)
-	if err != nil {
-		return model.DataSnapshot{}, err
-	}
-	snapshot.Manifest = model.NormalizeDataManifest(manifest)
-	return snapshot, nil
 }
 
 func scanDataGrant(scanner sqlRowScanner) (model.DataGrant, error) {
@@ -1312,7 +1281,7 @@ func (s *Store) pgListDataSnapshots(workspaceID string, includeDeleted bool) ([]
 	defer rows.Close()
 	snapshots := []model.DataSnapshot{}
 	for rows.Next() {
-		snapshot, err := scanDataSnapshot(rows)
+		snapshot, err := workspacetransfer.ScanSnapshot(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -1334,7 +1303,7 @@ func (s *Store) pgGetDataSnapshot(workspaceID, idOrVersion string) (model.DataSn
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return scanDataSnapshot(s.db.QueryRowContext(ctx, `
+	return workspacetransfer.ScanSnapshot(s.db.QueryRowContext(ctx, `
 SELECT id, COALESCE(tenant_id, ''), project_id, workspace_id, version, message, manifest_digest, manifest_json, asset_count, file_count, total_bytes, created_by, created_at, deleted_at
 FROM fugue_data_snapshots
 WHERE workspace_id = $1 AND (id = $2 OR version = $2) AND deleted_at IS NULL
@@ -1366,12 +1335,12 @@ func (s *Store) pgCreateDataSnapshot(snapshot model.DataSnapshot) (model.DataSna
 	snapshot.Manifest.WorkspaceID = snapshot.WorkspaceID
 	snapshot.Manifest.SnapshotID = snapshot.ID
 	if snapshot.ManifestDigest == "" {
-		snapshot.ManifestDigest = digestManifest(snapshot.Manifest)
+		snapshot.ManifestDigest = workspacetransfer.ManifestDigest(snapshot.Manifest)
 	}
 	snapshot.Manifest.Digest = snapshot.ManifestDigest
 	snapshot.FileCount = snapshot.Manifest.FileCount
 	snapshot.TotalBytes = snapshot.Manifest.TotalBytes
-	snapshot.AssetCount = countManifestAssets(snapshot.Manifest)
+	snapshot.AssetCount = workspacetransfer.ManifestAssetCount(snapshot.Manifest)
 	manifestJSON, err := marshalJSON(snapshot.Manifest)
 	if err != nil {
 		return model.DataSnapshot{}, err
@@ -1383,7 +1352,7 @@ func (s *Store) pgCreateDataSnapshot(snapshot model.DataSnapshot) (model.DataSna
 		return model.DataSnapshot{}, err
 	}
 	defer tx.Rollback()
-	created, err := scanDataSnapshot(tx.QueryRowContext(ctx, `
+	created, err := workspacetransfer.ScanSnapshot(tx.QueryRowContext(ctx, `
 INSERT INTO fugue_data_snapshots (id, tenant_id, project_id, workspace_id, version, message, manifest_digest, manifest_json, asset_count, file_count, total_bytes, created_by, created_at, deleted_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULL)
 RETURNING id, COALESCE(tenant_id, ''), project_id, workspace_id, version, message, manifest_digest, manifest_json, asset_count, file_count, total_bytes, created_by, created_at, deleted_at
@@ -1428,7 +1397,7 @@ func (s *Store) pgDeleteDataSnapshot(workspaceID, idOrVersion string) (model.Dat
 	if err := guardPGDataDeletion(ctx, tx, workspaceID, &snapshot); err != nil {
 		return model.DataSnapshot{}, err
 	}
-	deleted, err := scanDataSnapshot(tx.QueryRowContext(ctx, `
+	deleted, err := workspacetransfer.ScanSnapshot(tx.QueryRowContext(ctx, `
 UPDATE fugue_data_snapshots SET deleted_at = $3
 WHERE workspace_id = $1 AND id = $2
 RETURNING id, COALESCE(tenant_id, ''), project_id, workspace_id, version, message, manifest_digest, manifest_json, asset_count, file_count, total_bytes, created_by, created_at, deleted_at

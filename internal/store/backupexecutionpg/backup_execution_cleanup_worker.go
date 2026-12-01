@@ -1,4 +1,4 @@
-package store
+package backupexecutionpg
 
 import (
 	"context"
@@ -8,24 +8,26 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/contract"
 	"fugue/internal/store/internal/backupfence"
+	"fugue/internal/store/internal/backuppg"
 )
 
 func (w *BackupExecutionWorker) WithCleanup(ctx context.Context, lock string, cleanup func(context.Context) error) (bool, error) {
 	return backupfence.WithWorkerCleanup(ctx, w.db, lock, cleanup)
 }
 
-func (w *BackupExecutionWorker) ListBackupArtifactCleanupCandidates(filter BackupArtifactCleanupFilter) ([]model.BackupArtifact, error) {
+func (w *BackupExecutionWorker) ListBackupArtifactCleanupCandidates(filter contract.BackupArtifactCleanupFilter) ([]model.BackupArtifact, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	rows, err := w.db.QueryContext(ctx, `SELECT `+backupArtifactReturningColumns()+` FROM fugue_backup_execution.cleanup_artifacts_v1($1,$2,$3)`, filter.Before, filter.Kind, filter.Limit)
+	rows, err := w.db.QueryContext(ctx, `SELECT `+backuppg.ArtifactColumns()+` FROM fugue_backup_execution.cleanup_artifacts_v1($1,$2,$3)`, filter.Before, filter.Kind, filter.Limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var artifacts []model.BackupArtifact
 	for rows.Next() {
-		artifact, err := scanBackupArtifact(rows)
+		artifact, err := backuppg.ScanArtifact(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -34,17 +36,17 @@ func (w *BackupExecutionWorker) ListBackupArtifactCleanupCandidates(filter Backu
 	return artifacts, rows.Err()
 }
 
-func (w *BackupExecutionWorker) ListFailedBackupRunObjectCleanupCandidates(filter BackupRunObjectCleanupFilter) ([]model.BackupRun, error) {
+func (w *BackupExecutionWorker) ListFailedBackupRunObjectCleanupCandidates(filter contract.BackupRunObjectCleanupFilter) ([]model.BackupRun, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	rows, err := w.db.QueryContext(ctx, `SELECT `+backupRunReturningColumns()+` FROM fugue_backup_execution.cleanup_runs_v1($1,$2)`, filter.Before, filter.Limit)
+	rows, err := w.db.QueryContext(ctx, `SELECT `+backuppg.RunColumns()+` FROM fugue_backup_execution.cleanup_runs_v1($1,$2)`, filter.Before, filter.Limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var runs []model.BackupRun
 	for rows.Next() {
-		run, err := scanBackupRun(rows)
+		run, err := backuppg.ScanRun(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -84,7 +86,7 @@ func (w *BackupExecutionWorker) recordCleanup(query, id string, at time.Time, me
 		return err
 	}
 	if !changed {
-		return ErrConflict
+		return contract.ErrConflict
 	}
 	return nil
 }
@@ -139,7 +141,7 @@ func (w *BackupExecutionWorker) RecordScan(ctx context.Context, podUID string) (
 		return time.Time{}, err
 	}
 	if !scanned.Valid {
-		return time.Time{}, ErrConflict
+		return time.Time{}, contract.ErrConflict
 	}
 	return scanned.Time, nil
 }
