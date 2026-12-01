@@ -8,15 +8,17 @@ the independent cutover checks.
 
 The hosted candidate checks run
 `go run -mod=readonly ./cmd/fugue-control-migration verify-native-source .`
-against an isolated copy of the Git index. That copy contains neither Git
-metadata nor the legacy workflows, local actions, production declarations,
-release lanes or scripts selected for deletion. Source-only scripts on the
-retirement allowlist remain. This checks OpenAPI generation and the native
-API, Guardian, journal, bootstrap, and release executor tests without
-letting a passing result depend on a legacy file. Candidate OCI builds use
-`stage-native-source . NEW_DIRECTORY` to project the same indexed tree and
-use that directory as their Docker build context. The CloudNativePG startup
-entrypoint and its regression test live with the upstream image sources.
+against an isolated copy of the Git index. A fresh index built from that tree
+supports tests that enumerate tracked paths. The tree excludes the old
+workflows, local actions, production declarations, release lanes, scripts and
+tests selected for retirement. The check verifies the retained source CI
+boundary, generated OpenAPI artifacts, all Go packages with the
+`fugue_native_control` build tag, and the separate snapshot fixture module.
+`make test-native` also runs the static Edge tooling and race tests.
+Candidate OCI builds use `stage-native-source . NEW_DIRECTORY` to project the
+same indexed sources as their Docker build context without Git metadata. The
+CloudNativePG startup entrypoint and its regression test live with the
+upstream image sources.
 Stage intended local changes before running these checks. Actual production
 disconnect, cutover and physical source removal each have separate checks.
 

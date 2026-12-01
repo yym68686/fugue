@@ -3216,7 +3216,13 @@ func verifyArtifactPodImageIDs(podsRaw []byte, expected map[string]string, verif
 				}
 				imageID := stringValue(containerStatus["imageID"])
 				if !imageIDMatchesAnyDigest(imageID, topDigest, platformManifestDigest) {
-					return fmt.Errorf("Pod container %s imageID does not match declared immutable image", parts[1])
+					podName := stringValue(mapField(pod, "metadata")["name"])
+					observed, err := imageIDDigest(imageID)
+					if err != nil {
+						observed = "(missing or malformed)"
+					}
+					return fmt.Errorf("Pod %q container %s imageID %s does not match verified index %s or platform manifest %s",
+						podName, parts[1], observed, topDigest, platformManifestDigest)
 				}
 				matched = true
 			}

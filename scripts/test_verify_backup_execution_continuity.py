@@ -126,6 +126,9 @@ class BackupExecutionContinuityTests(unittest.TestCase):
         successor["executors"]["api"]["rollback"][1] = "different-digest"
         with self.assertRaisesRegex(ProvisionError, "disconnected from the witnessed rollback chain"):
             verify_cleanup_witness(successor, witness, worker["rollback"], None)
+        verify_cleanup_witness(successor, witness, worker["rollback"], None, maintenance_fence=True)
+        with self.assertRaisesRegex(ProvisionError, "different worker release, rollback or ownership epoch"):
+            verify_cleanup_witness(successor, witness, ["wrong", "rollback"], None, maintenance_fence=True)
 
     def test_cleanup_binds_worker_rollback_and_api_artifact(self):
         api_image = "ghcr.io/example/fugue-api@sha256:" + "a" * 64

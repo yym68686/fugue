@@ -2782,11 +2782,15 @@ RETURNING `+backupRunReturningColumns(), current.ID, current.Status, current.Lea
 }
 
 func (s *Store) pgCreateBackupArtifact(artifact model.BackupArtifact, leaseOwner string, observedRun *model.BackupRun) (model.BackupArtifact, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	return createBackupArtifactTransaction(context.Background(), s.db, artifact, leaseOwner, observedRun)
+}
+
+func createBackupArtifactTransaction(parent context.Context, db backupTransactionDB, artifact model.BackupArtifact, leaseOwner string, observedRun *model.BackupRun) (model.BackupArtifact, error) {
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	artifact = model.NormalizeBackupArtifact(artifact)
 	now := time.Now().UTC()
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return model.BackupArtifact{}, err
 	}

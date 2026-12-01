@@ -1,14 +1,10 @@
 package api
 
-import (
-	"context"
+import "fugue/internal/backupworker"
 
-	"fugue/internal/backupworker"
-)
-
-func (s *Server) reconcileCompletedLonghornBackups(ctx context.Context, execute bool) (map[string]any, error) {
-	return (backupworker.LonghornRecovery{
-		Store: s.store, OpenClient: s.openBackupLonghornRecoveryClient,
+func (s *Server) longhornRecovery(db backupworker.LonghornRecoveryStore) backupworker.LonghornRecovery {
+	return backupworker.LonghornRecovery{
+		Store: db, OpenClient: s.openBackupLonghornRecoveryClient,
 		Enabled: longhornBackupEnabled(), Namespace: getenv(longhornBackupNamespaceEnv),
-	}).Reconcile(ctx, execute)
+	}
 }

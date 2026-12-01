@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"testing"
 	"time"
 
@@ -18,7 +20,7 @@ func TestPostgresStorageMaintenanceOwnerPreservesIntents(t *testing.T) {
 	const legacyLock = "fugue-storage-maintenance-v1"
 	runs := 0
 	backupRuns := 0
-	run := func(includeBackup bool) error {
+	run := func(_ APIStorageMaintenanceQueue, includeBackup bool) error {
 		runs++
 		if includeBackup {
 			backupRuns++
@@ -30,12 +32,12 @@ func TestPostgresStorageMaintenanceOwnerPreservesIntents(t *testing.T) {
 	}); err != nil || !held || runs != 0 {
 		t.Fatalf("legacy executor was not exclusive: held=%v runs=%d err=%v", held, runs, err)
 	}
-	if err := api.WithAPIStorageMaintenance(ctx, func(includeBackup bool) error {
+	if err := api.WithAPIStorageMaintenance(ctx, func(queue APIStorageMaintenanceQueue, includeBackup bool) error {
 		held, err := peer.WithAdvisoryLock(ctx, legacyLock, nil)
 		if held || err != nil {
 			t.Errorf("another executor or transfer entered the active pass: held=%v err=%v", held, err)
 		}
-		return run(includeBackup)
+		return run(queue, includeBackup)
 	}); err != nil || runs != 1 || backupRuns != 1 {
 		t.Fatalf("missing owners did not preserve the API executor: runs=%d backup=%d err=%v", runs, backupRuns, err)
 	}
@@ -71,5 +73,66 @@ func TestPostgresStorageMaintenanceOwnerPreservesIntents(t *testing.T) {
 	setOwner(storageMaintenanceOwnerKey, "unknown")
 	if err := api.WithAPIStorageMaintenance(ctx, run); err == nil || runs != 3 {
 		t.Fatalf("unknown owner did not fail closed: runs=%d err=%v", runs, err)
+	}
+}
+
+func TestPostgresAPIStorageMaintenanceCannotWriteAfterLockSessionDies(t *testing.T) {
+	const fixture = "storage-maintenance-session-loss"
+	api := newStoreTestDatabase(t, fixture)
+	peer := newStoreTestDatabase(t, fixture)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	job, err := api.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "backup-cleanup", Execute: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := api.WithAPIStorageMaintenance(ctx, func(queue APIStorageMaintenanceQueue, includeBackup bool) error {
+		if !includeBackup {
+			t.Fatal("API should initially own backup maintenance")
+		}
+		var pid int
+		if err := queue.conn.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+			return err
+		}
+		var ended bool
+		if err := peer.db.QueryRowContext(ctx, `SELECT pg_terminate_backend($1,5000)`, pid).Scan(&ended); err != nil {
+			return err
+		}
+		if !ended {
+			t.Fatal("the fixture did not terminate the API lock session")
+		}
+		if held, err := peer.WithAdvisoryLock(ctx, storageMaintenanceLock, func() error {
+			_, err := peer.db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'worker')`, backupMaintenanceOwnerKey)
+			return err
+		}); err != nil || !held {
+			t.Fatalf("transfer required the old API lock: held=%v err=%v", held, err)
+		}
+		job.Status, job.Attempts = "running", 1
+		if err := queue.SaveStorageMaintenanceJob(job, job.UpdatedAt); err == nil {
+			t.Fatal("old API claim succeeded after the lock session died")
+		}
+		if _, err := queue.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "retention", Execute: true}); err == nil {
+			t.Fatal("old API scheduled another job after the lock session died")
+		}
+		if err := reconcileRetentionCandidates(ctx, queue.conn, model.BackupPolicy{ID: "unused"}, false); !errors.Is(err, sql.ErrConnDone) {
+			t.Fatalf("old API attempted a retention transaction without its lock session: %v", err)
+		}
+		if _, err := createBackupArtifactTransaction(ctx, queue.conn, model.BackupArtifact{}, "", nil); !errors.Is(err, sql.ErrConnDone) {
+			t.Fatalf("old API attempted a recovery transaction without its lock session: %v", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := api.WithAPIStorageMaintenance(ctx, func(queue APIStorageMaintenanceQueue, includeBackup bool) error {
+		if includeBackup || !errors.Is(queue.ReconcileBackupRetention("unused"), ErrConflict) {
+			t.Fatal("replacement API acquired the worker-owned lane")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if observed, err := peer.GetStorageMaintenanceJob(job.ID); err != nil || observed.Status != "queued" || observed.Attempts != 0 {
+		t.Fatalf("old API changed the queued intent: %+v, err=%v", observed, err)
 	}
 }

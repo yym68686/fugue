@@ -182,13 +182,18 @@ def cleanup_targets(handoff, config, intent, worker_before, worker_after, receip
     return admitted_targets(handoff, {"api": api_target(handoff, intent, receipt), "worker": worker}), rollback
 
 
-def verify_cleanup_witness(result, worker_after, worker_rollback, before):
+def verify_cleanup_witness(result, worker_after, worker_rollback, before, *, maintenance_fence=False):
     live = result["executors"]["worker"]
     if (live["rollback"] != worker_rollback
             or live["deploymentUID"] != worker_after["worker"]["uid"]
             or live["generation"] != worker_after["worker"]["generation"]
             or result["state"]["transferredAt"] != worker_after["state"]["transferredAt"]):
         raise ProvisionError("API cleanup observed a different worker release, rollback or ownership epoch")
+    if maintenance_fence:
+        # The exact API intent and after-rollout check bind the immediate
+        # predecessor. Independent API releases can advance while the same
+        # worker and its maintenance-capable rollback remain pinned.
+        return
     # The independently released API can advance once while the worker stays
     # active. Its immutable rollback record connects it to the witnessed API.
     predecessor = (before if before is not None else result)["executors"]["api"]
@@ -211,12 +216,13 @@ def main():
     parser.add_argument("--api-receipt", type=Path)
     parser.add_argument("--worker-before", type=Path)
     parser.add_argument("--worker-after", type=Path)
+    parser.add_argument("--maintenance-fence", action="store_true")
     args = parser.parse_args()
     if any((args.api_cleanup, args.api_intent, args.api_receipt, args.worker_before, args.worker_after)):
         if (not all((args.api_cleanup, args.api_intent, args.worker_before, args.worker_after))
                 or bool(args.before) != bool(args.api_receipt) or any((args.replace, args.revision, args.image))):
             parser.error("API cleanup requires its declaration, intent, worker rollout evidence, and paired API baseline and receipt for the final observation")
-    elif len({bool(args.before), bool(args.replace), bool(args.revision), bool(args.image)}) != 1:
+    elif args.maintenance_fence or len({bool(args.before), bool(args.replace), bool(args.revision), bool(args.image)}) != 1:
         parser.error("a replacement requires its baseline, workload, revision and immutable image")
 
     def load(path):
@@ -235,17 +241,28 @@ def main():
                                                        load(args.worker_before), worker_after, receipt)
             if before is not None and before["executors"]["api"]["target"] != api_target(handoff, intent, None):
                 raise ProvisionError("API cleanup baseline is outside its release intent")
+            if args.maintenance_fence and (worker_after.get("maintenanceOwner") != "api"
+                    or worker_after.get("maintenanceRollback") != worker_rollback):
+                raise ProvisionError("worker evidence does not qualify its backup maintenance rollback")
             lane = "api"
         elif before is None:
             targets = {name: handoff[name] for name in ("api", "worker")}
         else:
             targets = replacement_targets(handoff, before, args.replace, args.revision, args.image)
-        result = verify(ExecutionProvision(load(args.database)), admitted_targets(handoff, targets), before, lane,
+        provision = ExecutionProvision(load(args.database))
+        result = verify(provision, admitted_targets(handoff, targets), before, lane,
                         require_scan_after_ready=bool(args.api_cleanup and before),
                         require_api_execution_disabled=bool(args.api_cleanup and before),
-                        require_postgres_artifact=bool(args.api_cleanup and before is None))
+                        require_postgres_artifact=bool(args.api_cleanup and before is None and not args.maintenance_fence))
         if worker_rollback is not None:
-            verify_cleanup_witness(result, worker_after, worker_rollback, before)
+            verify_cleanup_witness(result, worker_after, worker_rollback, before,
+                                   maintenance_fence=args.maintenance_fence)
+        if args.maintenance_fence:
+            if (before is not None and before.get("maintenanceOwner") != "api"
+                    or provision.maintenance_owner(result["database"]) != "api"
+                    or list(provision.find_primary()) != result["database"]):
+                raise ProvisionError("maintenance ownership or database changed during the API fence rollout")
+            result["maintenanceOwner"] = "api"
         print(json.dumps(result, sort_keys=True))
     except ProvisionError as err:
         parser.exit(1, f"backup execution rollout observation stopped: {err}\n")

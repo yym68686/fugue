@@ -2748,7 +2748,7 @@ func TestArtifactImageProofIgnoresHistoricalPodsButKeepsLiveAndJobChecks(t *test
 	image := "registry.example.test/controller@" + top
 	expected := map[string]string{"container\x00controller": image}
 	pod := func(phase, id string) map[string]any {
-		return map[string]any{"metadata": map[string]any{}, "status": map[string]any{"phase": phase, "containerStatuses": []any{map[string]any{"name": "controller", "imageID": id}}}}
+		return map[string]any{"metadata": map[string]any{"name": "controller-pod"}, "status": map[string]any{"phase": phase, "containerStatuses": []any{map[string]any{"name": "controller", "imageID": id}}}}
 	}
 	raw := func(pods ...map[string]any) []byte {
 		items := make([]any, len(pods))
@@ -2764,8 +2764,9 @@ func TestArtifactImageProofIgnoresHistoricalPodsButKeepsLiveAndJobChecks(t *test
 	if err := verifyArtifactPodImageIDs(raw(pod("Failed", "")), expected, image, platform, "Deployment"); err == nil {
 		t.Fatal("history alone established a live workload")
 	}
-	if err := verifyArtifactPodImageIDs(raw(good, pod("Running", "")), expected, image, platform, "Deployment"); err == nil {
-		t.Fatal("unverified live replica was ignored")
+	if err := verifyArtifactPodImageIDs(raw(good, pod("Running", "")), expected, image, platform, "Deployment"); err == nil ||
+		!strings.Contains(err.Error(), `Pod "controller-pod" container controller imageID (missing or malformed)`) {
+		t.Fatalf("unverified live replica was not identified: %v", err)
 	}
 	if err := verifyArtifactPodImageIDs(raw(pod("Succeeded", image)), expected, image, platform, "Job"); err != nil {
 		t.Fatal(err)
