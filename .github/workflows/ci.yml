@@ -5510,12 +5510,15 @@ jobs:
           test -f "$declaration" && test ! -L "$declaration"
           jq -e '. == ["backup-execution-worker"]' <<< "$RELEASES" >/dev/null
           jq -er 'select((keys == ["apiRevision", "apiRun", "predecessorRun", "schema"] or
-              (keys == ["apiRevision", "apiRun", "maintenanceStandby", "predecessorRun", "schema"] and .maintenanceStandby == true))
+              (keys == ["apiRevision", "apiRun", "maintenanceStandby", "predecessorRun", "schema"] and .maintenanceStandby == true) or
+              (keys == ["apiRevision", "apiRun", "maintenanceRollback", "maintenanceStandby", "predecessorRun", "schema"] and
+                .maintenanceStandby == true and .maintenanceRollback == true))
             and .schema == "fugue.backup-execution-worker-rollout/v1"
             and ([.apiRun, .predecessorRun] | all(strings and test("^[1-9][0-9]{5,19}$")))
             and (.apiRevision | strings and test("^[a-f0-9]{40}$"))) |
             "api_run=\(.apiRun)", "api_revision=\(.apiRevision)", "predecessor_run=\(.predecessorRun)",
-            "maintenance_standby=\(.maintenanceStandby // false)", "selected=true"' \
+            "maintenance_standby=\(.maintenanceStandby // false)",
+            "maintenance_rollback=\(.maintenanceRollback // false)", "selected=true"' \
             "$declaration" >> "$GITHUB_OUTPUT"
           previous=$(jq -er '.expectedPreviousOciRevision | strings | select(test("^[a-f0-9]{40}$"))' "$directory/intent.json")
           echo "previous=$previous" >> "$GITHUB_OUTPUT"
@@ -5539,6 +5542,7 @@ jobs:
           API_REVISION: ${{ steps.backup_execution_rollout.outputs.api_revision }}
           PREVIOUS_REVISION: ${{ steps.backup_execution_rollout.outputs.previous }}
           MAINTENANCE_STANDBY: ${{ steps.backup_execution_rollout.outputs.maintenance_standby }}
+          MAINTENANCE_ROLLBACK: ${{ steps.backup_execution_rollout.outputs.maintenance_rollback }}
         run: |
           set -euo pipefail
           directory=deploy/releases/backup-execution-worker
@@ -5546,6 +5550,7 @@ jobs:
           api="$RUNNER_TEMP/backup-execution-api-artifact/fugue-api-artifact-receipt.json"
           standby=()
           if [[ "$MAINTENANCE_STANDBY" == true ]]; then standby+=(--maintenance-standby); fi
+          if [[ "$MAINTENANCE_ROLLBACK" == true ]]; then standby+=(--maintenance-rollback); fi
           python3 -B -m scripts.verify_backup_execution_rollout "$directory/database.json" "$directory/intent.json" \
             "$api" "$prior" "$prior" "$API_REVISION" "$PREVIOUS_REVISION" "${standby[@]}" \
             > "$RUNNER_TEMP/fugue-backup-execution-before-rollout.json"
@@ -5556,6 +5561,7 @@ jobs:
         env:
           API_REVISION: ${{ steps.backup_execution_rollout.outputs.api_revision }}
           MAINTENANCE_STANDBY: ${{ steps.backup_execution_rollout.outputs.maintenance_standby }}
+          MAINTENANCE_ROLLBACK: ${{ steps.backup_execution_rollout.outputs.maintenance_rollback }}
         run: |
           set -euo pipefail
           directory=deploy/releases/backup-execution-worker
@@ -5564,6 +5570,7 @@ jobs:
           current="$RUNNER_TEMP/fugue-component-artifact/fugue-backup-execution-worker-artifact-receipt.json"
           standby=()
           if [[ "$MAINTENANCE_STANDBY" == true ]]; then standby+=(--maintenance-standby); fi
+          if [[ "$MAINTENANCE_ROLLBACK" == true ]]; then standby+=(--maintenance-rollback); fi
           python3 -B -m scripts.verify_backup_execution_rollout "$directory/database.json" "$directory/intent.json" \
             "$api" "$prior" "$current" "$API_REVISION" "$GITHUB_SHA" \
             --before "$RUNNER_TEMP/fugue-backup-execution-before-rollout.json" "${standby[@]}" \

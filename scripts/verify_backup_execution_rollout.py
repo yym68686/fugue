@@ -78,14 +78,26 @@ def committed_scan(state, workload, epoch, after):
     return (after is None or scanned > after) and any(uid == state["scanPod"] for _, uid in workload["pods"])
 
 
-def verify(provision, api, worker, previous, before=None, *, seconds=180, maintenance_standby=False):
+def verify_maintenance_template(template, _target):
+    switches = [item for item in template["spec"]["containers"][0]["env"]
+                if item["name"] == "FUGUE_BACKUP_MAINTENANCE_CAPABILITIES"]
+    if switches != [{"name": "FUGUE_BACKUP_MAINTENANCE_CAPABILITIES", "value": "true"}]:
+        raise ProvisionError("worker template lacks the backup maintenance capability switch")
+
+
+def verify(provision, api, worker, previous, before=None, *, seconds=180,
+           maintenance_standby=False, maintenance_rollback=False):
+    if maintenance_rollback and not maintenance_standby:
+        raise ProvisionError("a maintenance rollback release requires standby ownership")
+    if maintenance_rollback and before is None:
+        # The baseline's older rollback can lack maintenance. Verify its live
+        # template now, and verify that exact revision's rollback template after.
+        verify_workload(provision, previous, verify_template=verify_maintenance_template)
+
     def worker_template(template, target):
         verify_worker_template(template, target)
-        if maintenance_standby and target == worker and worker != previous:
-            switches = [item for item in template["spec"]["containers"][0]["env"]
-                        if item["name"] == "FUGUE_BACKUP_MAINTENANCE_CAPABILITIES"]
-            if switches != [{"name": "FUGUE_BACKUP_MAINTENANCE_CAPABILITIES", "value": "true"}]:
-                raise ProvisionError("new worker template lacks the backup maintenance capability switch")
+        if maintenance_standby and worker != previous and (target == worker or maintenance_rollback):
+            verify_maintenance_template(template, target)
 
     current_api = executor(provision, "api", api, verify_api_key)
     current_worker = executor(provision, COMPONENT, worker, worker_template)
@@ -136,6 +148,8 @@ def verify(provision, api, worker, previous, before=None, *, seconds=180, mainte
               "worker": current_worker, "database": primary, "state": observed}
     if maintenance_standby:
         result["maintenanceOwner"] = "api"
+    if maintenance_rollback and before is not None:
+        result["maintenanceRollback"] = current_worker["rollback"]
     return result
 
 
@@ -147,6 +161,7 @@ def main():
     parser.add_argument("worker_revision")
     parser.add_argument("--before", type=Path)
     parser.add_argument("--maintenance-standby", action="store_true")
+    parser.add_argument("--maintenance-rollback", action="store_true")
     args = parser.parse_args()
     try:
         def load(path):
@@ -162,7 +177,8 @@ def main():
             raise ProvisionError("rollout does not pin the predecessor configuration and image")
         result = verify(ExecutionProvision(load(args.database)), artifact(load(args.api_receipt), "api", args.api_revision),
                         artifact(load(args.worker_receipt), COMPONENT, args.worker_revision), previous,
-                        load(args.before) if args.before else None, maintenance_standby=args.maintenance_standby)
+                        load(args.before) if args.before else None, maintenance_standby=args.maintenance_standby,
+                        maintenance_rollback=args.maintenance_rollback)
         print(json.dumps(result, sort_keys=True))
     except ProvisionError as err:
         parser.exit(1, f"backup execution rollout observation stopped: {err}\n")
