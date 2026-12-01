@@ -14,6 +14,19 @@ import (
 	kubenet "k8s.io/apimachinery/pkg/util/net"
 )
 
+func retryableKubernetesRead(err error) bool {
+	// API error classifiers unwrap StatusErrors. Transport classifiers need
+	// their concrete error, which may be behind the read's contextual message.
+	for transportErr := err; transportErr != nil; transportErr = errors.Unwrap(transportErr) {
+		if kubenet.IsConnectionRefused(transportErr) || kubenet.IsProbableEOF(transportErr) ||
+			kubenet.IsHTTP2ConnectionLost(transportErr) || kubenet.IsTimeout(transportErr) {
+			return true
+		}
+	}
+	return apierrors.IsTimeout(err) || apierrors.IsServerTimeout(err) ||
+		apierrors.IsServiceUnavailable(err) || apierrors.IsTooManyRequests(err)
+}
+
 // PublishDesired persists one immutable CI-produced target and advances only
 // its component/group DesiredRelease pointer with a Kubernetes
 // ResourceVersion CAS. It never writes a workload.
@@ -494,9 +507,7 @@ func (store *KubeStore) WaitForTerminal(ctx context.Context, key Key, expected D
 			switch {
 			case apierrors.IsNotFound(err):
 				statusReadErr = nil
-			case kubenet.IsConnectionRefused(err), kubenet.IsProbableEOF(err), kubenet.IsHTTP2ConnectionLost(err),
-				kubenet.IsTimeout(err), apierrors.IsTimeout(err), apierrors.IsServerTimeout(err),
-				apierrors.IsServiceUnavailable(err), apierrors.IsTooManyRequests(err):
+			case retryableKubernetesRead(err):
 				// DesiredRelease was already published. Retry the read within
 				// this wait instead of treating a transport failure as a rollout result.
 				statusReadErr = err

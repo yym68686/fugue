@@ -4,17 +4,23 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/url"
 	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"fugue/internal/declarativerelease"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
+	kubetest "k8s.io/client-go/testing"
 )
 
 func TestLoadStableLKGIgnoresBrokenCandidateStateAndRejectsIdentityDrift(t *testing.T) {
@@ -45,8 +51,20 @@ func TestLoadStableLKGIgnoresBrokenCandidateStateAndRejectsIdentityDrift(t *test
 		t.Fatal(err)
 	}
 	release := plan.Releases[0]
+	failures := map[string]error{
+		state.Name:     &url.Error{Op: "Get", URL: "https://cluster.example.test", Err: syscall.ECONNREFUSED},
+		recordMap.Name: apierrors.NewServiceUnavailable("Kubernetes API warming up"),
+	}
+	client.PrependReactor("get", "configmaps", func(action kubetest.Action) (bool, runtime.Object, error) {
+		name := action.(kubetest.GetAction).GetName()
+		if err, exists := failures[name]; exists {
+			delete(failures, name)
+			return true, nil, err
+		}
+		return false, nil, nil
+	})
 	lkg, err := store.LoadStableLKG(context.Background(), key, release)
-	if err != nil || !bytes.Equal(lkg, bytes.TrimSpace([]byte(data["forward.json"]))) {
+	if err != nil || len(failures) != 0 || !bytes.Equal(lkg, bytes.TrimSpace([]byte(data["forward.json"]))) {
 		t.Fatalf("positive LKG was blocked by candidate state: %v", err)
 	}
 	for _, action := range client.Actions() {
@@ -85,6 +103,16 @@ func TestLoadStableLKGIgnoresBrokenCandidateStateAndRejectsIdentityDrift(t *test
 	}
 	if _, err := store.LoadStableLKG(context.Background(), key, release); err == nil || !strings.Contains(err.Error(), "pointer does not match") {
 		t.Fatalf("mismatched stable record pointer was accepted: %v", err)
+	}
+}
+
+func TestStableLKGReadTransportClassification(t *testing.T) {
+	resource := schema.GroupResource{Resource: "configmaps"}
+	for _, err := range []error{apierrors.NewForbidden(resource, "release", fmt.Errorf("denied")),
+		apierrors.NewNotFound(resource, "release"), fmt.Errorf("monitor pointer is invalid")} {
+		if retryableKubernetesRead(fmt.Errorf("prepare: %w", err)) {
+			t.Fatalf("permanent error was classified as retryable: %v", err)
+		}
 	}
 }
 

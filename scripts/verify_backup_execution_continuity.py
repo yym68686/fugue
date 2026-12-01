@@ -151,9 +151,12 @@ def admitted_targets(handoff, targets):
 
 
 def cleanup_targets(handoff, config, intent, worker_before, worker_after, receipt=None):
-    if (config.keys() != {"schema", "workerRevision"}
-            or config["schema"] != "fugue.backup-execution-api-cleanup/v2"
-            or not matches(config["workerRevision"], COMMIT)):
+    fields = {"schema", "workerRevision"}
+    cleanup = config.keys() == fields and config["schema"] == "fugue.backup-execution-api-cleanup/v2"
+    fence = (config.keys() == fields | {"apiPredecessor"} and config["schema"] == "fugue.backup-maintenance-api-fence/v1"
+             and matches(config["apiPredecessor"], COMMIT)
+             and config["apiPredecessor"] == intent["expectedPreviousOciRevision"])
+    if (not cleanup and not fence) or not matches(config["workerRevision"], COMMIT):
         raise ProvisionError("invalid backup execution API cleanup observation")
     hinted_api = api_target(handoff, intent, None)
     for evidence in (worker_before, worker_after):

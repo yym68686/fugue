@@ -1,4 +1,5 @@
 {
-  "schema": "fugue.backup-execution-api-cleanup/v2",
+  "apiPredecessor": "ee119ab4a0af53c5e9c53cc02ca27ebcc9287425",
+  "schema": "fugue.backup-maintenance-api-fence/v1",
   "workerRevision": "0b94d0d43782a6bd186db3523e1e91224c854e06"
 }
