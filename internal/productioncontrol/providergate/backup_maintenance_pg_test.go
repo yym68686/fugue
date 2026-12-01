@@ -22,6 +22,7 @@ func TestPostgresBackupMaintenanceFreeze(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 	ctx := t.Context()
 	const legacy = "fixture_backup_maintenance_legacy"
+	const legacyPassword = "fixture-backup-maintenance-password"
 	run := func(query string, args ...any) {
 		t.Helper()
 		if _, err := db.ExecContext(ctx, query, args...); err != nil {
@@ -43,7 +44,7 @@ func TestPostgresBackupMaintenanceFreeze(t *testing.T) {
 		CREATE FUNCTION fugue_backup_execution.owner_v1() RETURNS text LANGUAGE sql STABLE AS $$ SELECT 'worker'::text $$;
 		CREATE FUNCTION fugue_backup_execution.maintenance_owner_v1() RETURNS text LANGUAGE sql STABLE AS $$
 		    SELECT COALESCE((SELECT value FROM public.fugue_meta WHERE key='backup-maintenance-writer/v1'),'api') $$;
-		CREATE ROLE fixture_backup_maintenance_legacy LOGIN NOINHERIT;
+		CREATE ROLE fixture_backup_maintenance_legacy LOGIN NOINHERIT PASSWORD '` + legacyPassword + `';
 		GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON public.fugue_meta TO fixture_backup_maintenance_legacy;`)
 	t.Cleanup(func() {
 		if _, err := db.Exec(`DROP OWNED BY fixture_backup_maintenance_legacy; DROP ROLE fixture_backup_maintenance_legacy`); err != nil {
@@ -60,6 +61,7 @@ func TestPostgresBackupMaintenanceFreeze(t *testing.T) {
 		t.Fatal(err)
 	}
 	config.User = legacy
+	config.Password = legacyPassword
 	conn := stdlib.OpenDB(*config)
 	defer conn.Close()
 	var systemID, databaseID string
