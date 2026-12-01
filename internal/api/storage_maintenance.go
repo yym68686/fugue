@@ -98,6 +98,7 @@ func (s *Server) StartBackgroundStorageMaintenance(ctx context.Context) {
 func (s *Server) sweepStorageMaintenance(ctx context.Context) {
 	runner := storagemaintenance.Runner{
 		Store:                  s.store,
+		Workspaces:             s.store,
 		WithExecution:          s.store.WithAPIStorageMaintenance,
 		RunJob:                 s.runStorageMaintenance,
 		RunWorkspaceRetirement: s.runWorkspaceRetirement,

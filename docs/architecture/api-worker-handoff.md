@@ -160,6 +160,16 @@ the workspace's current and migration-source backends as well as any
 retirement inventory. An unresolved backend or a local blob directory the
 executor cannot access does not establish that an object is absent.
 
+Backup retention, Longhorn reconciliation, and backup cleanup reports can be
+claimed separately from workspace GC, retirement, and transfer expiry. The
+API reads `backup-maintenance-writer/v1` under the same legacy lock. With no
+record or with `api`, the API still schedules and claims the backup jobs.
+With `worker`, it claims only workspace jobs. An invalid backup owner fences
+the backup jobs and reports the error independently of workspace work.
+Keep the backup owner with the API until both the serving API and its real
+rollback image enforce this separate fence and the replacement can run the
+three backup operations with scoped access.
+
 ### Hosted DNS flattened answers
 
 This handoff only moves the periodic refresh of derived hosted DNS answers.

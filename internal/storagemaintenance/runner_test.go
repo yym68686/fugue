@@ -3,6 +3,7 @@ package storagemaintenance
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -11,6 +12,90 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/store/contract"
 )
+
+func TestRunnerLimitsClaimsAndSchedulesToOwnedJobs(t *testing.T) {
+	discoveryErr := errors.New("workspace inventory unavailable")
+	for _, tc := range []struct {
+		name          string
+		includeBackup bool
+		workspace     bool
+		scheduled     []string
+		completed     []string
+		wantErr       error
+	}{
+		{"backup worker", true, false, []string{"retention", "longhorn-reconcile"}, []string{"backup-cleanup", "retention", "longhorn-reconcile"}, nil},
+		{"API after backup handoff", false, true, []string{"transfer-expiry"}, []string{"data-gc", "transfer-expiry"}, discoveryErr},
+		{"API before backup handoff", true, true, []string{"retention", "longhorn-reconcile", "transfer-expiry"}, []string{"backup-cleanup", "data-gc", "retention", "longhorn-reconcile", "transfer-expiry"}, discoveryErr},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := &laneFixture{jobs: map[string]model.StorageMaintenanceJob{
+				"backup-cleanup": {ID: "backup-cleanup", Kind: "backup-cleanup", Status: "queued"},
+				"data-gc":        {ID: "data-gc", Kind: "data-gc", Status: "queued"},
+			}}
+			var completed []string
+			runner := Runner{
+				Store: db,
+				WithExecution: func(_ context.Context, run func(bool) error) error {
+					return run(tc.includeBackup)
+				},
+				RunJob: func(_ context.Context, job model.StorageMaintenanceJob) (map[string]any, error) {
+					completed = append(completed, job.Kind)
+					return nil, nil
+				},
+			}
+			if tc.workspace {
+				runner.Workspaces = failedWorkspaceDiscovery{err: discoveryErr}
+			}
+			err := runner.Sweep(t.Context())
+			if !errors.Is(err, tc.wantErr) || !slices.Equal(db.scheduled, tc.scheduled) || !slices.Equal(completed, tc.completed) {
+				t.Fatalf("scheduled=%v completed=%v err=%v", db.scheduled, completed, err)
+			}
+			for kind, job := range db.jobs {
+				if slices.Contains(tc.completed, kind) {
+					if job.Status != "succeeded" || job.Attempts != 1 || job.RetryAt != nil {
+						t.Errorf("owned job was not completed: %+v", job)
+					}
+				} else if job.Status != "queued" || job.Attempts != 0 {
+					t.Errorf("unowned job was modified: %+v", job)
+				}
+			}
+		})
+	}
+}
+
+type laneFixture struct {
+	jobs      map[string]model.StorageMaintenanceJob
+	scheduled []string
+}
+
+func (f *laneFixture) ListStorageMaintenanceJobs() ([]model.StorageMaintenanceJob, error) {
+	return []model.StorageMaintenanceJob{f.jobs["backup-cleanup"], f.jobs["data-gc"]}, nil
+}
+
+func (f *laneFixture) CreateStorageMaintenanceJob(job model.StorageMaintenanceJob) (model.StorageMaintenanceJob, error) {
+	job.ID, job.Status = job.Kind, "queued"
+	f.scheduled = append(f.scheduled, job.Kind)
+	f.jobs[job.ID] = job
+	return job, nil
+}
+
+func (f *laneFixture) GetStorageMaintenanceJob(id string) (model.StorageMaintenanceJob, error) {
+	return f.jobs[id], nil
+}
+
+func (f *laneFixture) SaveStorageMaintenanceJob(job model.StorageMaintenanceJob, _ time.Time) error {
+	f.jobs[job.ID] = job
+	return nil
+}
+
+type failedWorkspaceDiscovery struct {
+	WorkspaceStore
+	err error
+}
+
+func (f failedWorkspaceDiscovery) ListDataWorkspaces(string, string, bool) ([]model.DataWorkspace, error) {
+	return nil, f.err
+}
 
 func TestReplacementRespectsLeaseAndResumesDurableJob(t *testing.T) {
 	now := time.Now().UTC()
@@ -75,12 +160,12 @@ type queueFixture struct {
 	job model.StorageMaintenanceJob
 }
 
-func (f *queueFixture) withExecution(_ context.Context, fn func() error) error {
+func (f *queueFixture) withExecution(_ context.Context, fn func(bool) error) error {
 	if !f.mu.TryLock() {
 		return nil
 	}
 	defer f.mu.Unlock()
-	return fn()
+	return fn(true)
 }
 
 func (f *queueFixture) ListStorageMaintenanceJobs() ([]model.StorageMaintenanceJob, error) {
@@ -109,12 +194,4 @@ func (f *queueFixture) SaveStorageMaintenanceJob(job model.StorageMaintenanceJob
 	job.UpdatedAt = f.job.UpdatedAt.Add(time.Microsecond)
 	f.job = job
 	return nil
-}
-
-func (*queueFixture) ListDataWorkspaces(string, string, bool) ([]model.DataWorkspace, error) {
-	return nil, nil
-}
-
-func (*queueFixture) GetDataBackend(string, string, bool) (model.DataBackend, error) {
-	return model.DataBackend{}, contract.ErrNotFound
 }
