@@ -58,6 +58,10 @@ on:
         description: 'Start compiling after the first affected Go test batch in shadow'
         type: boolean
         default: false
+      shadow_exports_first:
+        description: 'Compile the selected runtime archives before tests and executable links in shadow'
+        type: boolean
+        default: false
       shadow_verify_targets:
         description: 'Count artifact target agreement checks inside each incremental candidate budget'
         type: boolean
@@ -156,6 +160,7 @@ jobs:
           SHADOW_TEST_FIRST: ${{ inputs.shadow_test_first }}
           SHADOW_OWNER_FIRST: ${{ inputs.shadow_owner_first }}
           SHADOW_PRIMARY_TESTS_FIRST: ${{ inputs.shadow_primary_tests_first }}
+          SHADOW_EXPORTS_FIRST: ${{ inputs.shadow_exports_first }}
           SHADOW_VERIFY_TARGETS: ${{ inputs.shadow_verify_targets }}
         run: |
           set -euo pipefail
@@ -172,6 +177,9 @@ jobs:
           fi
           if [[ "$SHADOW_PRIMARY_TESTS_FIRST" == "true" ]]; then
             extra+=(--primary-tests-first)
+          fi
+          if [[ "$SHADOW_EXPORTS_FIRST" == "true" ]]; then
+            extra+=(--exports-first)
           fi
           if [[ "$SHADOW_VERIFY_TARGETS" == "true" ]]; then
             extra+=(--verify-targets)
