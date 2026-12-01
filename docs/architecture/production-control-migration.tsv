@@ -157,6 +157,7 @@ release-file	deploy/releases/api/deployment.json	migrate	native release catalog 
 release-file	deploy/releases/api/intent.json	migrate	import live authority and predecessor; archive the Git intent history
 release-file	deploy/releases/backup-execution-worker/database.json	migrate	native provisioning for the backup executor and its scoped database capabilities
 release-file	deploy/releases/backup-execution-worker/intent.json	migrate	import the verified backup executor release and predecessor into the native catalog
+release-file	deploy/releases/backup-execution-worker/maintenance-handoff.json	migrate	bind the maintenance queue owner, exact Worker release and read-only retention preview to the native provider handoff
 release-file	deploy/releases/backup-execution-worker/resources.json	migrate	native release catalog, runtime identity and ownership Lease
 release-file	deploy/releases/backup-execution-worker/rollout-observation.json	migrate	replace GitHub run references with exact native API and backup-worker release receipts and queue progress evidence
 release-file	deploy/releases/backup-execution-worker/writer-handoff.json	migrate	import the backup executor lease UID and minimum API rollback and worker release revisions into the independently approved native handoff
