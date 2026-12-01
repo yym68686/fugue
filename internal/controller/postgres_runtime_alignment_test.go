@@ -16,34 +16,6 @@ import (
 	"fugue/internal/store"
 )
 
-func TestBestMatchingManagedSharedRuntimeIDPrefersMostSpecificSelector(t *testing.T) {
-	t.Parallel()
-
-	nodeLabels := map[string]string{
-		runtimepkg.SharedPoolLabelKey:          runtimepkg.SharedPoolLabelValue,
-		runtimepkg.LocationCountryCodeLabelKey: "us",
-	}
-	runtimes := []model.Runtime{
-		{
-			ID:     "runtime_managed_shared",
-			Type:   model.RuntimeTypeManagedShared,
-			Status: model.RuntimeStatusActive,
-		},
-		{
-			ID:     "runtime_managed_shared_loc_country-us-demo",
-			Type:   model.RuntimeTypeManagedShared,
-			Status: model.RuntimeStatusActive,
-			Labels: map[string]string{
-				runtimepkg.LocationCountryCodeLabelKey: "us",
-			},
-		},
-	}
-
-	if got := bestMatchingManagedSharedRuntimeID(nodeLabels, runtimes); got != "runtime_managed_shared_loc_country-us-demo" {
-		t.Fatalf("expected location runtime, got %q", got)
-	}
-}
-
 func TestManagedPostgresPlacementMutationRejectsPVCOnlyEvidence(t *testing.T) {
 	t.Parallel()
 

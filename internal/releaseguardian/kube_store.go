@@ -141,9 +141,25 @@ func (store *KubeStore) LoadStableLKG(ctx context.Context, key Key, release decl
 		release.Delivery.Writer != "guardian" || release.Delivery.Group != key.Group || !release.ExpectedPreviousPresent {
 		return nil, errors.New("stable Guardian LKG request is invalid")
 	}
-	recordMap, err := store.loadStableMonitorMap(ctx, target)
-	if err != nil {
-		return nil, err
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	var recordMap *corev1.ConfigMap
+	var err error
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	for {
+		recordMap, err = store.loadStableMonitorMap(ctx, target)
+		if err == nil {
+			break
+		}
+		if !retryableKubernetesRead(err) {
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("stable Guardian LKG unavailable: %w (last read: %v)", ctx.Err(), err)
+		case <-ticker.C:
+		}
 	}
 	_, artifact, prepared, monitor, forward, _, err := decodeStableRecord(recordMap.Data)
 	if err != nil {

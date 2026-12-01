@@ -13,6 +13,14 @@ import (
 // Scanner is the input for decoding PostgreSQL runtime rows.
 type Scanner interface{ Scan(...any) error }
 
+func ScanAccessGrant(scanner Scanner) (model.RuntimeAccessGrant, error) {
+	var grant model.RuntimeAccessGrant
+	if err := scanner.Scan(&grant.RuntimeID, &grant.TenantID, &grant.CreatedAt, &grant.UpdatedAt); err != nil {
+		return model.RuntimeAccessGrant{}, err
+	}
+	return grant, nil
+}
+
 func ScanRuntime(scanner Scanner) (model.Runtime, error) {
 	var runtime model.Runtime
 	var tenantID sql.NullString

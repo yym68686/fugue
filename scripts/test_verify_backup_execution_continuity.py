@@ -159,6 +159,11 @@ class BackupExecutionContinuityTests(unittest.TestCase):
         new = {**old, "worker": replacement, "state": {**old["state"],
                "scanPod": replacement["pods"][0][1], "scanAt": "2026-01-01T01:02:00+00:00"}}
         baseline, _ = cleanup_targets(handoff, cleanup, intent, old, new)
+        fence = {**cleanup, "schema": "fugue.backup-maintenance-api-fence/v1",
+                 "apiPredecessor": intent["expectedPreviousOciRevision"]}
+        self.assertEqual(cleanup_targets(handoff, fence, intent, old, new)[0], baseline)
+        with self.assertRaisesRegex(ProvisionError, "invalid backup execution API cleanup observation"):
+            cleanup_targets(handoff, {**fence, "apiPredecessor": "7" * 40}, intent, old, new)
         forward, rollback = cleanup_targets(handoff, cleanup, intent, old, new, receipt)
         self.assertEqual(baseline["api"], handoff["api"])
         self.assertEqual(forward["api"]["image"], receipt["immutableRef"])

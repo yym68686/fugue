@@ -99,6 +99,47 @@ class ReplayTest(unittest.TestCase):
     def test_graph_owner_is_compiled_before_dependent_code_and_tests(self):
         self.assert_ordered_shadow("shadow_owner_first", ["owner-compile", "run-verification", "run-verification"])
 
+    def test_primary_batch_seeds_build_while_contract_tests_finish(self):
+        results = []
+        primary = ["go", "test", "./internal/backupworker"]
+        contract = ["go", "test", "-count=1", "./internal/releasesourceaudit"]
+        build = ["go", "build", "-o", os.devnull, "./internal/backupworker"]
+        selection = {"scope": "dependency-closure", "goTests": [primary, contract], "goBuilds": [build]}
+        primary_may_finish = Event()
+        build_started = Event()
+
+        def command(args, _timeout):
+            if args == primary:
+                self.assertTrue(primary_may_finish.wait(timeout=2), "contract must start during primary batch")
+            if args == contract:
+                self.assertFalse(build_started.is_set(), "build started before primary batch finished")
+                primary_may_finish.set()
+                self.assertTrue(build_started.wait(timeout=2), "build waited for the contract batch")
+            if args == build:
+                self.assertTrue(primary_may_finish.is_set(), "build started before the primary batch could finish")
+                build_started.set()
+            return 0, ""
+
+        with self.assertRaisesRegex(ValueError, "non-authorizing shadow"):
+            prepush._run_gate(shadow_primary_tests_first=True)
+        with (
+            mock.patch.dict(os.environ, {"PREPUSH_TIMEOUT_SECONDS": "5"}),
+            mock.patch.object(prepush, "resolve_base", return_value="HEAD"),
+            mock.patch.object(prepush, "changed_files", return_value=["internal/backupworker/execute.go"]),
+            mock.patch.object(prepush, "diff_check", return_value=(0, "")),
+            mock.patch.object(prepush, "gofmt_check", return_value=(0, "")),
+            mock.patch.object(prepush, "shell_syntax_check", return_value=(0, "")),
+            mock.patch.object(prepush, "git_output", return_value=b"1" * 40 + b"\n"),
+            mock.patch.object(prepush, "run", side_effect=command),
+            mock.patch.object(prepush, "write_receipt", side_effect=AssertionError("shadow must never issue a receipt")),
+        ):
+            code = prepush._run_gate(shadow_select=lambda _: selection, shadow_result=results.append,
+                                     shadow_primary_tests_first=True)
+
+        self.assertEqual(code, 0)
+        self.assertEqual(results[0]["checks"]["compile-all"]["status"], "pass")
+        self.assertEqual([row["command"] for row in results[0]["goTestTimings"]], [primary, contract])
+
     def assert_ordered_shadow(self, option, expected_order):
         results = []
         seen = []

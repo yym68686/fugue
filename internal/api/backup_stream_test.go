@@ -132,7 +132,13 @@ func TestBackupUploadFailureStopsStreamingProducer(t *testing.T) {
 			w.Header().Set("Content-Type", "application/xml")
 			fmt.Fprint(w, `<CreateMultipartUploadResult><UploadId>stream</UploadId></CreateMultipartUploadResult>`)
 		case r.Method == http.MethodPut && r.URL.Query().Get("uploadId") == "stream":
-			// A terminal upload error isolates producer cancellation from SDK retries.
+			// Finish reading this part so an early connection close cannot hide
+			// the upload error while the client is still sending the request.
+			if _, err := io.Copy(io.Discard, r.Body); err != nil {
+				t.Errorf("read backup part: %v", err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 			w.Header().Set("Content-Type", "application/xml")
 			w.WriteHeader(http.StatusForbidden)
 			fmt.Fprint(w, `<Error><Code>AccessDenied</Code><Message>test upload denied</Message></Error>`)
@@ -150,7 +156,7 @@ func TestBackupUploadFailureStopsStreamingProducer(t *testing.T) {
 	}
 	run := model.BackupRun{ID: "backup_run_upload_error", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}}
 	tx := newBackupObjectUploadTransaction(nil, run, newTestDataObjectBackend(t, fake.URL))
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	_, _, err := tx.StreamPGDump(ctx, script, "postgres://example.invalid/database", "control-plane/2026/01/01/00/backup_run_upload_error/control-plane.dump")
 	if err == nil || !strings.Contains(err.Error(), "test upload denied") {

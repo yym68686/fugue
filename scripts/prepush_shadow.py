@@ -77,6 +77,7 @@ APPLICATION_SOURCE_TEST_CONSUMERS = {
     "./internal/store/internal/managedsshpg": "TestManagedSSHControlWritesStayInRepository",
     "./internal/store/internal/projectroutepg": "TestProjectRouteTableWritesStayInTheirRepository",
     "./internal/store/internal/qualityevidence": "TestQualityEvidenceWritesStayWithinExplicitOwners",
+    "./internal/store/internal/runtimepg": "TestRuntimeWritesHaveExplicitOwners",
 }
 # A source dependency can sit beneath a large composition-root test package.
 # Keep its domain contract tests as a first-class, name-scoped edge rather than

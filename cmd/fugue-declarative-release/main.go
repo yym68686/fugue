@@ -693,9 +693,7 @@ func runPrepare(args []string, output io.Writer) error {
 		if storeErr != nil {
 			return storeErr
 		}
-		lkgContext, cancelLKG := context.WithTimeout(context.Background(), 30*time.Second)
-		exactGuardianLKG, err = store.LoadStableLKG(lkgContext, releaseguardian.Key{Component: release.ComponentID, Group: release.Delivery.Group}, release)
-		cancelLKG()
+		exactGuardianLKG, err = store.LoadStableLKG(context.Background(), releaseguardian.Key{Component: release.ComponentID, Group: release.Delivery.Group}, release)
 		if err != nil {
 			return err
 		}

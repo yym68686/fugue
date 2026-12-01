@@ -5,6 +5,7 @@ import (
 	"crypto/sha1"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"fugue/internal/edgetopology"
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
+	storecontract "fugue/internal/store/contract"
 )
 
 const (
@@ -28,26 +30,16 @@ type managedSharedLocationRuntimeSpec struct {
 	Labels map[string]string
 }
 
-// LocationRows reuses the runtime row codec and bounded writes on the domain's transaction.
-type LocationRows struct {
-	LockRuntime        func(context.Context, *sql.Tx, string) (model.Runtime, error)
-	FindLocation       func(context.Context, *sql.Tx, string) (model.Runtime, bool, error)
-	InsertRuntime      func(context.Context, *sql.Tx, model.Runtime) error
-	UpdateRuntime      func(context.Context, *sql.Tx, model.Runtime) error
-	DeleteAccessGrants func(context.Context, *sql.Tx, string) error
-	DeleteRuntime      func(context.Context, *sql.Tx, string) error
-}
-
-func SyncManagedSharedLocations(db *sql.DB, rows LocationRows, locations []map[string]string) error {
-	return applyManagedSharedLocations(db, rows, locations, true)
+func SyncManagedSharedLocations(db *sql.DB, locations []map[string]string) error {
+	return applyManagedSharedLocations(db, locations, true)
 }
 
 // EnsureManagedSharedLocation creates or refreshes one observed placement target.
-func EnsureManagedSharedLocation(db *sql.DB, rows LocationRows, labels map[string]string) error {
-	return applyManagedSharedLocations(db, rows, []map[string]string{labels}, false)
+func EnsureManagedSharedLocation(db *sql.DB, labels map[string]string) error {
+	return applyManagedSharedLocations(db, []map[string]string{labels}, false)
 }
 
-func applyManagedSharedLocations(db *sql.DB, rows LocationRows, locations []map[string]string, fullInventory bool) error {
+func applyManagedSharedLocations(db *sql.DB, locations []map[string]string, fullInventory bool) error {
 	locations = normalizeManagedSharedLocationRuntimeSet(locations)
 	if !fullInventory && len(locations) == 0 {
 		return nil
@@ -61,14 +53,14 @@ func applyManagedSharedLocations(db *sql.DB, rows LocationRows, locations []map[
 	}
 	defer tx.Rollback()
 
-	baseRuntime, err := rows.LockRuntime(ctx, tx, managedSharedRuntimeID)
+	baseRuntime, err := GetTx(ctx, tx, managedSharedRuntimeID, true)
 	if err != nil {
 		return err
 	}
 
 	now := time.Now().UTC()
 	if fullInventory && syncManagedSharedBaseRuntime(&baseRuntime, now) {
-		if err := rows.UpdateRuntime(ctx, tx, baseRuntime); err != nil {
+		if err := UpdateTx(ctx, tx, baseRuntime); err != nil {
 			return err
 		}
 	}
@@ -90,14 +82,14 @@ func applyManagedSharedLocations(db *sql.DB, rows LocationRows, locations []map[
 		runtimeObj, ok := existingByID[spec.ID]
 		if !fullInventory {
 			var err error
-			runtimeObj, ok, err = rows.FindLocation(ctx, tx, spec.ID)
+			runtimeObj, ok, err = findManagedSharedLocation(ctx, tx, spec.ID)
 			if err != nil {
 				return err
 			}
 		}
 		if ok {
 			if syncManagedSharedLocationRuntime(&runtimeObj, spec, now) {
-				if err := rows.UpdateRuntime(ctx, tx, runtimeObj); err != nil {
+				if err := UpdateTx(ctx, tx, runtimeObj); err != nil {
 					return err
 				}
 			}
@@ -105,7 +97,7 @@ func applyManagedSharedLocations(db *sql.DB, rows LocationRows, locations []map[
 			continue
 		}
 
-		if err := rows.InsertRuntime(ctx, tx, model.Runtime{
+		if err := InsertTx(ctx, tx, model.Runtime{
 			ID:         spec.ID,
 			Name:       spec.Name,
 			Type:       model.RuntimeTypeManagedShared,
@@ -130,16 +122,16 @@ func applyManagedSharedLocations(db *sql.DB, rows LocationRows, locations []map[
 			if runtimeObj.Status != model.RuntimeStatusOffline {
 				runtimeObj.Status = model.RuntimeStatusOffline
 				runtimeObj.UpdatedAt = now
-				if err := rows.UpdateRuntime(ctx, tx, runtimeObj); err != nil {
+				if err := UpdateTx(ctx, tx, runtimeObj); err != nil {
 					return err
 				}
 			}
 			continue
 		}
-		if err := rows.DeleteAccessGrants(ctx, tx, runtimeObj.ID); err != nil {
+		if err := DeleteAccessGrantsTx(ctx, tx, runtimeObj.ID); err != nil {
 			return err
 		}
-		if err := rows.DeleteRuntime(ctx, tx, runtimeObj.ID); err != nil {
+		if err := DeleteTx(ctx, tx, runtimeObj.ID); err != nil {
 			return err
 		}
 	}
@@ -150,7 +142,18 @@ func applyManagedSharedLocations(db *sql.DB, rows LocationRows, locations []map[
 	return nil
 }
 
-func EnsureManagedSharedLocationLabels(db *sql.DB, rows LocationRows, labels map[string]string) (model.Runtime, bool, error) {
+func findManagedSharedLocation(ctx context.Context, tx *sql.Tx, id string) (model.Runtime, bool, error) {
+	runtimeObj, err := GetTx(ctx, tx, id, true)
+	if errors.Is(err, storecontract.ErrNotFound) {
+		return model.Runtime{}, false, nil
+	}
+	if err == nil && runtimeObj.Type != model.RuntimeTypeManagedShared {
+		return model.Runtime{}, false, storecontract.ErrConflict
+	}
+	return runtimeObj, err == nil, err
+}
+
+func EnsureManagedSharedLocationLabels(db *sql.DB, labels map[string]string) (model.Runtime, bool, error) {
 	labels = NormalizeManagedSharedLocationLabels(labels)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -161,7 +164,7 @@ func EnsureManagedSharedLocationLabels(db *sql.DB, rows LocationRows, labels map
 	}
 	defer tx.Rollback()
 
-	runtimeObj, err := rows.LockRuntime(ctx, tx, managedSharedRuntimeID)
+	runtimeObj, err := GetTx(ctx, tx, managedSharedRuntimeID, true)
 	if err != nil {
 		return model.Runtime{}, false, err
 	}
@@ -192,7 +195,7 @@ func EnsureManagedSharedLocationLabels(db *sql.DB, rows LocationRows, labels map
 	}
 	runtimeObj.Labels = runtimeLabels
 	runtimeObj.UpdatedAt = time.Now().UTC()
-	if err := rows.UpdateRuntime(ctx, tx, runtimeObj); err != nil {
+	if err := UpdateTx(ctx, tx, runtimeObj); err != nil {
 		return model.Runtime{}, false, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -475,7 +478,7 @@ func stripManagedSharedPlacementLabels(labels map[string]string) map[string]stri
 
 func listManagedSharedLocations(ctx context.Context, tx *sql.Tx) ([]model.Runtime, error) {
 	rows, err := tx.QueryContext(ctx, `
-SELECT id, tenant_id, name, machine_name, type, access_mode, public_offer_json, pool_mode, connection_mode, status, endpoint, labels_json, node_key_id, cluster_node_name, fingerprint_prefix, fingerprint_hash, agent_key_prefix, agent_key_hash, last_seen_at, last_heartbeat_at, created_at, updated_at
+SELECT `+runtimeColumns+`
 FROM fugue_runtimes
 WHERE type = $1
   AND id LIKE $2

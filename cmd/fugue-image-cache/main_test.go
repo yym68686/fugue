@@ -1303,8 +1303,8 @@ func assertBoundedIncompleteManifestInventory(t *testing.T, entry map[string]any
 }
 
 func TestCopyImageForcesLocalOnlyOnSourceAndDestination(t *testing.T) {
-	t.Parallel()
-
+	// Copy and manifest repair use the default HTTP transport. Closing another
+	// test's httptest server can close its idle connections during this copy.
 	storeDir := t.TempDir()
 	sourceCache := &imageCache{
 		registry: registry.New(registry.WithBlobHandler(registry.NewDiskBlobHandler(storeDir))),
