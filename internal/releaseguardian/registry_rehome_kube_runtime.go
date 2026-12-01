@@ -102,24 +102,48 @@ func observeRegistryRehomeAdmissionBoundary(ctx context.Context, client kubernet
 	if _, _, err := deriveRegistryRehomeRecovery(archive, review); err != nil {
 		return none, err
 	}
-	gate, err = gate.withCompanionPolicies(review)
+	cas, preview, err := inspectRegistryRehomeWrite(ctx, client, gate, review, archive, installed)
 	if err != nil {
 		return none, err
 	}
+	preview.IntentDigest = intent
+	preview.DeploymentPatchDigest = digest(cas.patch)
+	preview.ResourceVersion = cas.source.ResourceVersion
+	return preview, nil
+}
+
+// inspectRegistryRehomeWrite is the common provider-side preflight for the
+// standalone observer and dispatcher. Callers bind the intent and sealed
+// archive first; the dispatcher separately verifies its writer identity.
+// This function issues only named GETs and never reserves a write.
+func inspectRegistryRehomeWrite(ctx context.Context, client kubernetes.Interface, gate registryRehomeKubeFence,
+	review RegistryRehomeReview, archive verifiedReleaseRecoveryArchive, installed bool) (rehomeDeploymentCAS, RegistryRehomeAdmissionPreview, error) {
+	fail := func(err error) (rehomeDeploymentCAS, RegistryRehomeAdmissionPreview, error) {
+		return rehomeDeploymentCAS{}, RegistryRehomeAdmissionPreview{}, err
+	}
+	gate, err := gate.withCompanionPolicies(review)
+	if err != nil {
+		return fail(err)
+	}
+	id := review.Draft.Workload
 	checkNamespace := func() error {
 		ns, err := client.CoreV1().Namespaces().Get(ctx, id.Namespace, metav1.GetOptions{})
-		if err != nil || ns.DeletionTimestamp != nil || string(ns.UID) != enrollment.Provider.NamespaceUID {
-			return errors.Join(errors.New("registry rehome admission preview differs from enrolled namespace"), err)
+		if err != nil || ns == nil || ns.DeletionTimestamp != nil || string(ns.UID) != gate.provider.NamespaceUID {
+			return errors.Join(errors.New("registry rehome namespace differs from the enrolled provider"), err)
 		}
 		return nil
 	}
-	if err := checkNamespace(); err != nil {
-		return none, err
-	}
-	if installed {
-		if err := gate.verify(ctx, client); err != nil {
-			return none, err
+	checkBoundary := func() error {
+		if err := checkNamespace(); err != nil {
+			return err
 		}
+		if installed {
+			return gate.verify(ctx, client)
+		}
+		return nil
+	}
+	if err := checkBoundary(); err != nil {
+		return fail(err)
 	}
 	checkSource := func() error {
 		observed, err := observeRegistryRehomeSource(ctx, client, archive, review.Source.Key.Group)
@@ -129,36 +153,32 @@ func observeRegistryRehomeAdmissionBoundary(ctx context.Context, client kubernet
 		return nil
 	}
 	if err := checkSource(); err != nil {
-		return none, err
+		return fail(err)
 	}
 	live, err := client.AppsV1().Deployments(id.Namespace).Get(ctx, id.Name, metav1.GetOptions{})
 	if err != nil {
-		return none, err
+		return fail(err)
 	}
 	cas, err := prepareRegistryRehomeDeploymentCAS(review, live)
 	if err != nil {
-		return none, err
+		return fail(err)
 	}
 	policy, write, err := gate.digests(cas)
 	if err != nil {
-		return none, err
+		return fail(err)
 	}
 	if installed || len(gate.permissions) != 0 {
 		if err := checkSource(); err != nil {
-			return none, err
+			return fail(err)
 		}
 	}
 	if installed {
-		if err := checkNamespace(); err != nil {
-			return none, err
-		}
-		if err := gate.verify(ctx, client); err != nil {
-			return none, err
+		if err := checkBoundary(); err != nil {
+			return fail(err)
 		}
 	}
-	return RegistryRehomeAdmissionPreview{
-		IntentDigest: intent, PolicyScopeDigest: policy, ProviderWriteDigest: write,
-		DeploymentPatchDigest: digest(cas.patch), ResourceVersion: live.ResourceVersion, PermissionsFences: len(gate.permissions),
+	return cas, RegistryRehomeAdmissionPreview{
+		PolicyScopeDigest: policy, ProviderWriteDigest: write, PermissionsFences: len(gate.permissions),
 	}, nil
 }
 

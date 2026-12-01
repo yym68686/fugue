@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"reflect"
 
 	"fugue/internal/productioncontrol"
 	authv1 "k8s.io/api/authentication/v1"
@@ -85,34 +84,14 @@ func (e *registryRehomeDispatcher) preflight(ctx context.Context, s productionco
 		return fail(err)
 	}
 	auth, err := e.client.AuthenticationV1().SelfSubjectReviews().Create(ctx, &authv1.SelfSubjectReview{}, metav1.CreateOptions{})
-	if err != nil || auth.Status.UserInfo.Username != e.gate.scope.Writer {
+	if err != nil || auth == nil || auth.Status.UserInfo.Username != e.gate.scope.Writer {
 		return fail(errors.Join(errors.New("Kubernetes did not authenticate the dedicated registry rehome writer"), err))
 	}
-	ns, err := e.client.CoreV1().Namespaces().Get(ctx, e.gate.cutover.Namespace, metav1.GetOptions{})
-	if err != nil || ns.DeletionTimestamp != nil || string(ns.UID) != e.gate.provider.NamespaceUID {
-		return fail(errors.Join(errors.New("registry rehome namespace does not match the enrolled provider"), err))
-	}
-	if err := e.gate.verify(ctx, e.client); err != nil {
-		return fail(err)
-	}
-	current, err := observeRegistryRehomeSource(ctx, e.client, e.archive, review.Source.Key.Group)
-	if err != nil || !reflect.DeepEqual(current, review.Source) {
-		return fail(errors.Join(errors.New("live release no longer matches the signed rehome source"), err))
-	}
-	id := review.Draft.Workload
-	live, err := e.client.AppsV1().Deployments(id.Namespace).Get(ctx, id.Name, metav1.GetOptions{})
+	cas, observed, err := inspectRegistryRehomeWrite(ctx, e.client, e.gate, review, e.archive, true)
 	if err != nil {
 		return fail(err)
 	}
-	cas, err := prepareRegistryRehomeDeploymentCAS(review, live)
-	if err != nil {
-		return fail(err)
-	}
-	policy, write, err := e.gate.digests(cas)
-	if err != nil {
-		return fail(err)
-	}
-	return cas, policy, write, nil
+	return cas, observed.PolicyScopeDigest, observed.ProviderWriteDigest, nil
 }
 
 func (e *registryRehomeDispatcher) dispatch(ctx context.Context, actor, intentDigest, approvalDigest string, evidence []byte) (RegistryRehomeKubernetesDispatchResult, error) {
