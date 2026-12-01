@@ -29,7 +29,7 @@ func TestConsolePlainPreviewLoadsReadOnlyPages(t *testing.T) {
 		"Admin",
 		"web",
 		"runtime log line",
-		"GitHub Actions ci.yml declarative component lanes",
+		"Guardian and Fugue journal for transferred resources",
 		"cancel operation action is not enabled",
 		"mouse=optional",
 	} {

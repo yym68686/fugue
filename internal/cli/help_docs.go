@@ -899,7 +899,7 @@ fugue admin cluster net websocket my-app --path /ws
 		Long: strings.TrimSpace(`
 Show a read-only admin cockpit that joins tenants, project gallery, runtime capacity, cluster nodes, node policy drift, edge health, DNS health, control-plane rollout state, and optional Web admin user snapshots.
 
-This command is intentionally diagnostic. It documents the formal release path as the declarative component lanes in GitHub Actions ci.yml and does not treat SSH hotfixes or manual Kubernetes patches as the normal control-plane update path.
+Production release authority is transferred per resource. Guardian uses exact owner approvals recorded in the Fugue journal for transferred resources. Some resources may still use the legacy lanes during migration. Verify the live authority before releasing.
 
 User emails are redacted in text output by default. Use --redacted=false only for a local, intentional investigation.
 `),

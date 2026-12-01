@@ -3,15 +3,16 @@
 ## Control Plane Updates
 
 - Do not use `./scripts/install_fugue_ha.sh` to update the existing remote Fugue control plane for normal code changes or verification.
-- For this repository, every production component update must go through `git push` to `main` and the single declarative GitHub Actions entrypoint in `.github/workflows/ci.yml`.
-- Do not bypass the normal deployment path with manual reinstall or upgrade commands unless the user explicitly asks for that recovery path.
-- Treat the declarative GitHub Actions component lanes and their self-hosted runner as the only normal production release path.
+- The production authority for each component is determined by the live provider and Fugue journal. During migration, an untransferred component may still be served by the legacy `.github/workflows/ci.yml` lane. Confirm the current authority before selecting a release path.
+- For an enrolled native component, use the Fugue journal and Guardian or the independent recovery bootstrap. Production authorization requires owner approval of the exact intent. Git pushes and GitHub builds produce source revisions and candidate artifacts. A verified candidate artifact may be submitted for review.
+- Transfer authority only after read-only parity, a verified freeze, provider-side revocation of the legacy credentials, and drainage of in-flight writes. Rollback for a transferred component uses its verified artifacts and the native path. Keep the legacy authority revoked.
+- Reserve manual reinstall or upgrade commands for an explicitly requested recovery.
 - Fugue is operated by one owner. Do not design an Edge/DNS release or recovery that requires a second human, a second account, or an independent environment reviewer. An unmerged proposal is not production policy. If such a proposal conflicts with the owner's operating model, replace the design; do not ask the owner to recruit a reviewer or change repository governance to satisfy it.
 - Owner authorization answers who may request a change, not whether it is safe to apply. The ordinary release lane must still verify the exact release and live predecessor, preserve existing connections and check the actual outcome. Report a missing technical capability or failed check by name; do not relabel it as missing human permission. Never synthesize an approval, signature, or runtime receipt.
 - Do not build images locally and then transfer them to control-plane or cluster nodes over `ssh`, `scp`, `rsync`, `ctr`, `docker save/load`, or similar direct image copy methods.
 - Do not patch live control-plane Deployments by hand with ad-hoc image tags when the intended change can be released through the normal workflow.
 - If an emergency investigation requires SSH access, keep it read-only by default; only perform manual remote recovery when the user explicitly asks for that exception.
-- If an emergency incident requires a temporary manual hotfix on a live control-plane node, backport the same change into this repository immediately and treat the GitHub Actions deployment workflow as the required durable follow-up before calling the rollout complete.
+- If an emergency incident requires a temporary manual hotfix on a live control-plane node, backport the change to this repository and verify the resulting release through the component's current production authority.
 
 ## General Design Constraints
 

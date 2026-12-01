@@ -21,7 +21,7 @@ func TestAdminCockpitReadOnlyOverview(t *testing.T) {
 	}
 	for _, want := range []string{
 		"┌ Admin cockpit",
-		"release_path=GitHub Actions ci.yml declarative component lanes",
+		"release_path=Guardian and Fugue journal for transferred resources",
 		"control_plane=ready",
 		"backup=ready",
 		"backup posture",

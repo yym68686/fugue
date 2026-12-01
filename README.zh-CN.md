@@ -196,7 +196,9 @@ fugue app ls
 
 ## 控制面发布与部署
 
-远端 control plane 的常规发布路径是 [`.github/workflows/deploy-control-plane.yml`](.github/workflows/deploy-control-plane.yml)。推送到 `main` 或手动触发该 workflow，它会构建并推送 `fugue-api` / `fugue-controller` 镜像，然后在自托管 runner 上执行升级。
+生产发布权按资源移交。先核对提供方实际生效的权限和 Fugue 日志，再选择发布路径。迁移期间，[旧 CI 工作流](.github/workflows/ci.yml)仍可发布写入权尚未移交的资源。
+
+对已经移交写入权的资源，GitHub 可以构建候选制品。Guardian 根据 Fugue 日志中的精确意图与所有者审批，从独立制品库执行发布。故障恢复和回滚使用独立引导器及最后一个已验证版本。[原生生产发布及切换流程](docs/architecture/production-control-native-runtime.md)
 
 `scripts/install_fugue_ha.sh` 只用于当前“三台 VPS 打包拓扑”的首次引导，不应用于日常 control-plane 更新。
 

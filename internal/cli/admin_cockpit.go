@@ -73,8 +73,10 @@ func (c *CLI) newAdminCockpitCommand() *cobra.Command {
 	return cmd
 }
 
+const controlPlaneReleasePath = "Guardian and Fugue journal for transferred resources; legacy lanes during migration"
+
 func (c *CLI) loadAdminCockpit(client *Client) adminCockpitPayload {
-	payload := adminCockpitPayload{ReleasePath: "GitHub Actions ci.yml declarative component lanes"}
+	payload := adminCockpitPayload{ReleasePath: controlPlaneReleasePath}
 	if tenants, err := client.ListTenants(); err == nil {
 		payload.Tenants = tenants
 	} else {

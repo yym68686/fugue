@@ -214,7 +214,7 @@ Released CLI builds can upgrade themselves with `fugue upgrade`. When the curren
 
 `fugue admin users resolve <email>` is the direct answer to "which tenant/workspace does this user actually land in?". It resolves one email to the enriched workspace snapshot, including tenant id/name, default project, first app, and whether a workspace admin key is available.
 
-`fugue admin cockpit` is a read-only admin overview for tenant, project, runtime, cluster, node policy, edge, DNS, control-plane rollout, and optional Web admin user snapshots. It records the formal control-plane release path as GitHub Actions `deploy-control-plane.yml`; manual SSH or Kubernetes hotfixes remain emergency investigation tools, not the normal release flow.
+`fugue admin cockpit` is a read-only admin overview for tenant, project, runtime, cluster, node policy, edge, DNS, control-plane rollout, and optional Web admin user snapshots.
 
 When `FUGUE_CONTROL_PLANE_GITHUB_REPOSITORY` is configured on the API, `fugue admin cluster status` also shows the latest `deploy-control-plane` workflow run so you can correlate control-plane image rollouts with cluster state. The same command now includes both the desired deployment image and the live observed control-plane pod tags, and warns about unhealthy non-core control-plane pods such as workspace provisioners or postgres joiners.
 
@@ -224,7 +224,9 @@ When `FUGUE_CONTROL_PLANE_GITHUB_REPOSITORY` is configured on the API, `fugue ad
 
 ## Deploying the control plane
 
-Normal remote control-plane releases go through [`.github/workflows/deploy-control-plane.yml`](.github/workflows/deploy-control-plane.yml). Push to `main` or run that workflow manually; it builds and pushes the `fugue-api` and `fugue-controller` images, then upgrades the control plane on the self-hosted runner.
+Production release authority is transferred per resource. Verify the live provider and Fugue journal before selecting a release path. During migration, [the legacy CI workflow](.github/workflows/ci.yml) can still deploy a resource whose production write authority has yet to transfer.
+
+For a transferred resource, GitHub can build a candidate artifact. An exact intent and owner approval recorded in Fugue authorize Guardian to release it from the independent artifact registry. The independent bootstrap and the last verified version support recovery and rollback. [Native production release and cutover procedures](docs/architecture/production-control-native-runtime.md)
 
 `scripts/install_fugue_ha.sh` is only for initial bootstrap of the bundled three-VPS topology. Do not use it for routine control-plane updates.
 

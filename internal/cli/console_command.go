@@ -138,7 +138,7 @@ func (c *CLI) loadConsoleView(client *Client, projectRef string, includeAdmin bo
 	}
 	if includeAdmin {
 		view.Tables = append(view.Tables, c.loadConsoleAdminTables(client)...)
-		view.Actions = append(view.Actions, "control plane release path: GitHub Actions ci.yml declarative component lanes")
+		view.Actions = append(view.Actions, "control plane release path: "+controlPlaneReleasePath)
 	}
 	return view, nil
 }
