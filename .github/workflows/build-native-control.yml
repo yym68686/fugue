@@ -273,6 +273,10 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
+      - name: Set up Go to stage the exact source tree
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
       - name: Export Linux OCI archives without any registry destination
         env:
           FUGUE_CANDIDATE_ARCHITECTURE: ${{ matrix.architecture }}
@@ -284,6 +288,7 @@ jobs:
           stage="$(mktemp -d "${RUNNER_TEMP}/fugue-native-images.XXXXXX")"
           builder="fugue-native-candidates"
           revision="$(git rev-parse HEAD)"
+          go run -mod=readonly ./cmd/fugue-control-migration stage-native-source . "$stage/source"
           docker buildx create --driver docker-container --name "$builder" >/dev/null
           trap 'docker buildx rm "$builder" >/dev/null' EXIT
           read -r -a components <<< "$FUGUE_CANDIDATE_COMPONENTS"
@@ -294,12 +299,12 @@ jobs:
             options=()
             if [[ "$component" == api || "$component" == release-guardian ]]; then options=(--target native); fi
             docker buildx build --builder "$builder" --platform "linux/$architecture" \
-              --file "Dockerfile.$component" "${options[@]}" \
+              --file "$stage/source/Dockerfile.$component" "${options[@]}" \
               --build-arg "SOURCE_COMMIT=$revision" \
               --build-arg "SOURCE_URL=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
               --label "org.opencontainers.image.revision=$revision" \
               --provenance=false --sbom=false \
-              --output "type=oci,dest=$archive" .
+              --output "type=oci,dest=$archive" "$stage/source"
             manifest="$(tar -xOf "$archive" index.json | jq -er '
               select(.schemaVersion == 2 and (.manifests | length) == 1) |
               .manifests[0] |
@@ -323,7 +328,11 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ${{ matrix.artifact }}
-          path: ${{ env.FUGUE_CANDIDATE_IMAGE_DIRECTORY }}
+          path: |
+            ${{ env.FUGUE_CANDIDATE_IMAGE_DIRECTORY }}/*.oci.tar
+            ${{ env.FUGUE_CANDIDATE_IMAGE_DIRECTORY }}/OCI_DIGESTS.tsv
+            ${{ env.FUGUE_CANDIDATE_IMAGE_DIRECTORY }}/SHA256SUMS
+            ${{ env.FUGUE_CANDIDATE_IMAGE_DIRECTORY }}/SOURCE_REVISION
           if-no-files-found: error
           compression-level: 0
           retention-days: 7

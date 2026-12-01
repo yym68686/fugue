@@ -38,8 +38,12 @@ func main() {
 }
 
 func run(args []string, out io.Writer) error {
+	if len(args) == 3 && args[0] == "stage-native-source" {
+		return createNativeSource(args[1], args[2], out)
+	}
 	if len(args) != 2 || !slices.Contains([]string{"scan", "check", "check-source-ci", "check-retired-source", "verify-native-source"}, args[0]) {
-		return errors.New("usage: fugue-control-migration <scan|check|check-source-ci|check-retired-source|verify-native-source> REPOSITORY")
+		return errors.New("usage: fugue-control-migration <scan|check|check-source-ci|check-retired-source|verify-native-source> REPOSITORY\n" +
+			"       fugue-control-migration stage-native-source REPOSITORY NEW_DIRECTORY")
 	}
 	root, err := filepath.Abs(args[1])
 	if err != nil {

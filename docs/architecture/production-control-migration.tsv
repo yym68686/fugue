@@ -472,7 +472,6 @@ script	scripts/package_fugue_entry_failover.sh	migrate	unprivileged source check
 script	scripts/package_fugue_static_edge_manager.sh	migrate	unprivileged source checks, build or client packaging
 script	scripts/package_static_edge_observability.sh	migrate	unprivileged source checks, build or client packaging
 script	scripts/plan_longhorn_snapshot_recovery.py	migrate	native data and storage maintenance
-script	scripts/postgres_baked_manager.sh	migrate	native data and storage maintenance
 script	scripts/prepare_fugue_lvm_localpv_node.sh	migrate	native administrative operation or build interface
 script	scripts/prepare_static_caddy.py	migrate	unprivileged source checks, build or client packaging
 script	scripts/prepush.py	migrate	unprivileged source checks, build or client packaging

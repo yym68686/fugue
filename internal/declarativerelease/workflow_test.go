@@ -1310,9 +1310,10 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 				`"$tool" == fugue-api || "$tool" == fugue-release-guardian`,
 				`go version -m "$stage/fugue-release-guardian" | grep -F -- '-tags=fugue_native_control'`,
 				"bash deploy/capacity-recovery-observer/smoke-test.sh", `sha256sum "${tools[@]}" "${units[@]}" SOURCE_REVISION`}},
-		{"candidate-images", []string{"actions/checkout", "", "actions/upload-artifact"},
+		{"candidate-images", []string{"actions/checkout", "actions/setup-go", "", "actions/upload-artifact"},
 			[]string{"env", "name", "run"}, []string{"docker buildx build", `--platform "linux/$architecture"`, `.architecture == $architecture`, "--output \"type=oci,dest=$archive\"", "org.opencontainers.image.revision", "sha256sum",
-				`"$component" == api || "$component" == release-guardian`, "options=(--target native)"}},
+				`"$component" == api || "$component" == release-guardian`, "options=(--target native)",
+				`stage-native-source . "$stage/source"`, `--file "$stage/source/Dockerfile.$component"`, `--output "type=oci,dest=$archive" "$stage/source"`}},
 		{"observer-tests", []string{"actions/checkout", "actions/setup-go", "", "", "", "", "", "", "", ""},
 			[]string{"env", "name", "run"}, []string{"go test -mod=readonly", "./internal/productioncontrol ./cmd/fugue-production-control",
 				"TestCapacityRecoveryObserverCutoverRestrictsBothEndpoints", "fugue-capacity-authority-test.json",
@@ -1515,13 +1516,19 @@ func assertNativeCandidateImagesCoverDockerfiles(t *testing.T, job *yaml.Node) {
 		t.Fatalf("missing candidate builds for Dockerfiles: %v", required)
 	}
 	steps := yamlMappingValue(t, job, "steps").Content
-	env := yamlMappingValue(t, steps[1], "env")
-	upload := yamlMappingValue(t, steps[2], "with")
+	env := yamlMappingValue(t, steps[2], "env")
+	upload := yamlMappingValue(t, steps[3], "with")
 	if !reflect.DeepEqual(yamlMappingKeys(t, env), []string{"FUGUE_CANDIDATE_ARCHITECTURE", "FUGUE_CANDIDATE_COMPONENTS"}) ||
 		yamlMappingValue(t, env, "FUGUE_CANDIDATE_ARCHITECTURE").Value != "${{ matrix.architecture }}" ||
 		yamlMappingValue(t, env, "FUGUE_CANDIDATE_COMPONENTS").Value != "${{ matrix.components }}" ||
 		yamlMappingValue(t, upload, "name").Value != "${{ matrix.artifact }}" {
 		t.Fatal("candidate image build and upload must use the same reviewed archive group")
+	}
+	const artifactDir = "${{ env.FUGUE_CANDIDATE_IMAGE_DIRECTORY }}/"
+	wantPaths := []string{artifactDir + "*.oci.tar", artifactDir + "OCI_DIGESTS.tsv",
+		artifactDir + "SHA256SUMS", artifactDir + "SOURCE_REVISION"}
+	if paths := strings.Split(strings.TrimSpace(yamlMappingValue(t, upload, "path").Value), "\n"); !reflect.DeepEqual(paths, wantPaths) {
+		t.Fatalf("candidate upload must contain only OCI archives and their metadata: %v", paths)
 	}
 }
 

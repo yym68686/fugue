@@ -87,7 +87,8 @@ def verify(image, revision):
                 run("docker", "cp", cid + ":/usr/local/libexec/cnpg-manager", str(binary))
                 run("docker", "cp", cid + ":/usr/local/bin/fugue-cnpg-manager", str(entry))
                 hashes["manager_" + arch] = hashlib.sha256(binary.read_bytes()).hexdigest()
-                if entry.read_bytes() != Path(__file__).with_name("postgres_baked_manager.sh").read_bytes():
+                entry_source = Path(__file__).resolve().parents[1] / "third_party/cloudnative-pg/postgres_baked_manager.sh"
+                if entry.read_bytes() != entry_source.read_bytes():
                     raise ValueError("startup entrypoint identity differs")
         finally:
             run("docker", "rm", cid)

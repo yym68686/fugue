@@ -1,1 +1,1 @@
-{"apiRevision":"f373e94dc01060e23456d23f0f86f47c5c3c92e9","apiRun":"46592202906","maintenanceStandby":true,"predecessorRun":"46528549941","schema":"fugue.backup-execution-worker-rollout/v1"}
+{"apiRevision":"f373e94dc01060e23456d23f0f86f47c5c3c92e9","apiRun":"46592202906","maintenanceRollback":true,"maintenanceStandby":true,"predecessorRun":"46623234311","schema":"fugue.backup-execution-worker-rollout/v1"}

@@ -612,7 +612,7 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
         non_go_tasks["postgres-image-catalog-tests"] = [sys.executable, "-m", "unittest", "scripts.test_generate_postgres_image_catalog"]
     if any(name.startswith("third_party/cloudnative-pg/") or name in {
             "Dockerfile.cnpg-candidate", "Dockerfile.postgres-baked-manager", "scripts/baked_postgres_contract.py",
-            "scripts/verify_baked_postgres.py", "scripts/verify_cnpg_candidate.py", "scripts/postgres_baked_manager.sh",
+            "scripts/verify_baked_postgres.py", "scripts/verify_cnpg_candidate.py",
             "scripts/smoke_cnpg_baked_manager.py", "scripts/test_baked_postgres.py", "scripts/release_external_controller.py",
             "scripts/test_release_external_controller.py", ".github/workflows/ci.yml"} for name in paths):
         non_go_tasks["baked-postgres-tests"] = ["python3", "-m", "unittest", "scripts.test_baked_postgres", "scripts.test_release_external_controller"]

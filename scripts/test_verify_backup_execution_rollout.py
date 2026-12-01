@@ -75,6 +75,32 @@ class BackupExecutionRolloutTest(unittest.TestCase):
                 self.assertRaisesRegex(ProvisionError, "changed during the worker rollout"):
             rollout.verify(self.provision, self.api, self.worker, self.previous, before, maintenance_standby=True)
 
+    def test_maintenance_rollback_requires_the_switch_on_the_pinned_predecessor(self):
+        self.provision.maintenance_owner.return_value = "api"
+        before = {**self.before, "maintenanceOwner": "api"}
+        qualified = {"spec": {"containers": [{"env": [{
+            "name": "FUGUE_BACKUP_MAINTENANCE_CAPABILITIES", "value": "true",
+        }]}]}}
+        legacy = {"spec": {"containers": [{"env": []}]}}
+
+        def check(rollback_template):
+            def executor(_provision, component, target, verify_template):
+                if component == "api":
+                    return self.live_api
+                verify_template(qualified, target)
+                verify_template(rollback_template, self.previous)
+                return self.new_worker
+
+            with patch.object(rollout, "executor", side_effect=executor), \
+                    patch.object(rollout, "verify_worker_template"), \
+                    patch.object(rollout, "observe", return_value=self.new_state):
+                return rollout.verify(self.provision, self.api, self.worker, self.previous, before,
+                                      maintenance_standby=True, maintenance_rollback=True)
+
+        with self.assertRaisesRegex(ProvisionError, "lacks the backup maintenance capability"):
+            check(legacy)
+        self.assertEqual(check(qualified)["maintenanceRollback"], self.new_worker["rollback"])
+
     def test_rejects_artifact_that_disagrees_with_the_pinned_revision_or_digest(self):
         revision = self.worker["revision"]
         digest = "sha256:" + "a" * 64

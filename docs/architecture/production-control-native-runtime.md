@@ -13,9 +13,12 @@ metadata nor the legacy workflows, local actions, production declarations,
 release lanes or scripts selected for deletion. Source-only scripts on the
 retirement allowlist remain. This checks OpenAPI generation and the native
 API, Guardian, journal, bootstrap, and release executor tests without
-letting a passing result depend on a legacy file. Stage intended local
-changes before running this check. It does not replace the full transition
-suite, the physical source-removal check or production disconnect evidence.
+letting a passing result depend on a legacy file. Candidate OCI builds use
+`stage-native-source . NEW_DIRECTORY` to project the same indexed tree and
+use that directory as their Docker build context. The CloudNativePG startup
+entrypoint and its regression test live with the upstream image sources.
+Stage intended local changes before running these checks. Actual production
+disconnect, cutover and physical source removal each have separate checks.
 
 ## External capacity recovery schedule
 

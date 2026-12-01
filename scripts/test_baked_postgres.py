@@ -1,8 +1,6 @@
 import copy
 import json
 from pathlib import Path
-import subprocess
-import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -73,37 +71,6 @@ class BakedPostgresTests(unittest.TestCase):
         bad["managerSHA256"]["manager_amd64"] = "f" * 64
         with self.assertRaisesRegex(ValueError, "explicit database upgrade"):
             contract.build_catalog(self.proof("b"), {"baked_postgres_contract": bad})
-
-    def test_startup_links_once_preserves_upgrades_and_fails_closed(self):
-        source = Path("scripts/postgres_baked_manager.sh").read_text()
-        with tempfile.TemporaryDirectory(prefix="baked-entry-") as tmp:
-            root = Path(tmp)
-            manager, baked, entry = root / "manager", root / "baked", root / "entry"
-            baked.write_text('#!/bin/sh\nprintf "baked:%s\\n" "$@"\n')
-            baked.chmod(0o755)
-            entry.write_text(source.replace("/controller/manager", str(manager)).replace("/usr/local/libexec/cnpg-manager", str(baked)))
-            call = lambda: subprocess.run(["sh", str(entry), "two words"], capture_output=True, text=True)
-            self.assertEqual(call().stdout, "baked:two words\n")
-            self.assertTrue(manager.is_symlink())
-            inode = manager.lstat().st_ino
-            self.assertEqual(call().returncode, 0)
-            self.assertEqual(manager.lstat().st_ino, inode)
-            replacement = root / "new"
-            replacement.write_text('#!/bin/sh\nprintf "upgraded:%s\\n" "$@"\n')
-            replacement.chmod(0o755)
-            replacement.replace(manager)
-            self.assertEqual(call().stdout, "upgraded:two words\n")
-            self.assertFalse(manager.is_symlink())
-            manager.chmod(0o644)
-            self.assertNotEqual(call().returncode, 0)
-            manager.unlink()
-            manager.symlink_to(root / "missing")
-            self.assertNotEqual(call().returncode, 0)
-            self.assertTrue(manager.is_symlink())
-            manager.unlink()
-            manager.mkdir()
-            self.assertNotEqual(call().returncode, 0)
-
 
 if __name__ == "__main__":
     unittest.main()

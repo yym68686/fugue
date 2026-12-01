@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"os/exec"
@@ -9,7 +10,7 @@ import (
 )
 
 func TestStageNativeSourceUsesIndexWithoutRetiredPaths(t *testing.T) {
-	repo, stage := t.TempDir(), t.TempDir()
+	repo, stage := t.TempDir(), filepath.Join(t.TempDir(), "projected")
 	git := func(args ...string) {
 		t.Helper()
 		cmd := exec.Command("git", args...)
@@ -48,9 +49,19 @@ func TestStageNativeSourceUsesIndexWithoutRetiredPaths(t *testing.T) {
 	write(keep[0], "unstaged\n")
 	write("internal/ignored.go", "untracked\n")
 
-	gotRetained, gotExcluded, err := stageNativeSource(repo, stage)
-	if err != nil || gotRetained != len(keep) || gotExcluded != len(drop) {
-		t.Fatalf("projection: retained=%d excluded=%d err=%v", gotRetained, gotExcluded, err)
+	args := []string{"stage-native-source", repo, stage}
+	var output bytes.Buffer
+	if err := run(args, &output); err != nil {
+		t.Fatal(err)
+	}
+	if got := output.String(); got != "Staged 3 indexed files without 5 retired-source paths or Git metadata.\n" {
+		t.Fatalf("projection output: %q", got)
+	}
+	if err := run(args, &output); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("overwrote an existing projection: %v", err)
+	}
+	if err := run([]string{"stage-native-source", repo, filepath.Join(repo, "nested")}, &output); err == nil {
+		t.Fatal("accepted source tree as a destination parent")
 	}
 	for _, path := range keep {
 		got, err := os.ReadFile(filepath.Join(stage, path))

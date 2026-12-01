@@ -33,7 +33,7 @@ func verifyNativeSource(root string, out io.Writer) error {
 			"./cmd/fugue-api", "./internal/api/...", "./cmd/fugue-production-control",
 			"./cmd/fugue-backup-execution-worker", "./internal/storagemaintenance",
 			"./cmd/fugue-release-bootstrap", "./cmd/fugue-release-guardian",
-			"./internal/productioncontrol/...", "./internal/releaseguardian/..."},
+			"./internal/productioncontrol/...", "./internal/releaseguardian/...", "./third_party/cloudnative-pg"},
 		{"test", "-mod=readonly", "-tags=fugue_native_control", "-count=1", "-run", "^TestNative", "./cmd/fugue-declarative-release"},
 	} {
 		cmd := exec.Command("go", args...)
@@ -45,6 +45,30 @@ func verifyNativeSource(root string, out io.Writer) error {
 		}
 	}
 	return nil
+}
+
+func createNativeSource(repository, destination string, out io.Writer) error {
+	root, err := filepath.Abs(repository)
+	if err != nil {
+		return err
+	}
+	stage, err := filepath.Abs(destination)
+	if err != nil {
+		return err
+	}
+	if stage == root || strings.HasPrefix(stage, root+string(filepath.Separator)) {
+		return fmt.Errorf("native source destination must be outside the source tree")
+	}
+	if err := os.Mkdir(stage, 0700); err != nil {
+		return err
+	}
+	retained, excluded, err := stageNativeSource(root, stage)
+	if err != nil {
+		_ = os.RemoveAll(stage)
+		return err
+	}
+	_, err = fmt.Fprintf(out, "Staged %d indexed files without %d retired-source paths or Git metadata.\n", retained, excluded)
+	return err
 }
 
 func stageNativeSource(root, stage string) (retained, excluded int, err error) {
