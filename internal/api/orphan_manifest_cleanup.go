@@ -14,12 +14,13 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/backupworker"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
 	"fugue/internal/objectstorage"
 )
 
-const orphanManifestCleanupLock = "fugue-backup-orphan-manifest-cleanup-v1"
+const orphanManifestCleanupLock = backupworker.OrphanManifestCleanupLock
 
 type orphanManifestCleanupRequest struct {
 	RunID        string `json:"run_id"`

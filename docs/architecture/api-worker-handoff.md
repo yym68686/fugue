@@ -152,6 +152,14 @@ releases and allowed rollback images enforce this record; a pre-fence rollback
 is not eligible. Existing queue leases, retirement cursors, and retry state
 remain the recovery source.
 
+The queue dispatch and Longhorn recovery checks can run outside the API
+package. Until ownership is transferred, the compatible API invokes them
+through the same queue runner. A separate executor must also distinguish S3
+objects from API-local blobs. Before handing it a reclamation job, resolve
+the workspace's current and migration-source backends as well as any
+retirement inventory. An unresolved backend or a local blob directory the
+executor cannot access does not establish that an object is absent.
+
 ### Hosted DNS flattened answers
 
 This handoff only moves the periodic refresh of derived hosted DNS answers.

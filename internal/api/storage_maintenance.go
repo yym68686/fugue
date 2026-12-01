@@ -5,13 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	"fugue/internal/httpx"
 	"fugue/internal/model"
 	"fugue/internal/storagemaintenance"
-	"fugue/internal/store"
 )
 
 func (s *Server) handleListStorageMaintenanceJobs(w http.ResponseWriter, r *http.Request) {
@@ -110,67 +108,13 @@ func (s *Server) sweepStorageMaintenance(ctx context.Context) {
 }
 
 func (s *Server) runStorageMaintenance(ctx context.Context, job model.StorageMaintenanceJob) (map[string]any, error) {
-	switch job.Kind {
-	case "retention":
-		if !job.Execute {
-			return s.previewBackupRetention(job.ScopeID)
-		}
-		if job.ScopeID != "" {
-			return map[string]any{"policy_id": job.ScopeID}, s.store.ReconcileBackupRetention(job.ScopeID)
-		}
-		return map[string]any{"enabled_policies_only": true}, s.store.ReconcileEnabledBackupRetention()
-	case "longhorn-reconcile":
-		return s.reconcileCompletedLonghornBackups(ctx, job.Execute)
-	case "backup-cleanup":
-		// The backup worker sweeps eligible artifacts, including during an API
-		// rollout. Keep the existing job report and retry while it drains them.
-		if job.Execute && s.embeddedBackupExecution {
-			s.sweepEmbeddedBackupCleanup(ctx)
-		}
-		candidates, err := s.store.ListBackupArtifactCleanupCandidates(store.BackupArtifactCleanupFilter{Before: time.Now().UTC().Add(-backupArtifactGCGrace), Limit: 501})
-		if err == nil && job.Execute && len(candidates) > 0 {
-			err = errLonghornCleanupPending
-		}
-		return map[string]any{"remaining_candidates": len(candidates), "truncated": len(candidates) == 501, "physical_reclamation": "engine-owned; inspect artifact receipts and repository measurements"}, err
-	case "data-gc":
-		if strings.HasPrefix(job.ScopeID, storagemaintenance.RetiredBackendScopePrefix) {
-			b, err := s.store.GetDataBackend(strings.TrimPrefix(job.ScopeID, storagemaintenance.RetiredBackendScopePrefix), "", true)
-			if errors.Is(err, store.ErrNotFound) {
-				return map[string]any{"backend_removed": true}, nil
-			}
-			if err != nil {
-				return nil, err
-			}
-			gc, err := storagemaintenance.SweepDataNamespaceGC(ctx, s.store, model.DataWorkspace{StorageBackendID: b.ID, TenantID: b.TenantID}, 7, !job.Execute)
-			return map[string]any{"gc": gc, "retirement_namespace": true}, err
-		}
-		w, err := s.store.GetDataWorkspace(job.ScopeID, "", true)
-		if err != nil {
-			return nil, err
-		}
-		gc, err := storagemaintenance.SweepDataNamespaceGC(ctx, s.store, w, 7, !job.Execute)
-		return map[string]any{"gc": gc}, err
-	case "transfer-expiry":
-		return storagemaintenance.RetireIdleDataTransfers(ctx, s.store, job.Execute)
+	executor := storagemaintenance.Executor{
+		Store:                 s.store,
+		ReconcileLonghorn:     s.reconcileCompletedLonghornBackups,
+		BackupArtifactGCGrace: backupArtifactGCGrace,
 	}
-	return nil, store.ErrInvalidInput
-}
-
-func (s *Server) previewBackupRetention(scope string) (map[string]any, error) {
-	policies, err := s.store.ListBackupPolicies(store.BackupPolicyFilter{PlatformAdmin: true, IncludeDisabled: scope != "", Limit: 10001})
-	if err != nil {
-		return nil, err
+	if s.embeddedBackupExecution {
+		executor.EmbeddedBackupCleanup = s.sweepEmbeddedBackupCleanup
 	}
-	result := []map[string]any{}
-	for _, p := range policies {
-		if scope != "" && p.ID != scope {
-			continue
-		}
-		candidates, e := s.store.PreviewBackupRetention(p.ID)
-		if e != nil {
-			return nil, e
-		}
-		result = append(result, map[string]any{"policy_id": p.ID, "enabled": p.Enabled, "retention": p.Retention, "retain_count": p.RetainCount, "candidate_artifact_ids": candidates})
-	}
-	return map[string]any{"policies": result, "preview": true, "protected_and_restoring": "excluded", "manual_history": "kept until explicit retirement"}, nil
+	return executor.Run(ctx, job)
 }
