@@ -1313,7 +1313,7 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 		{"candidate-images", []string{"actions/checkout", "", "actions/upload-artifact"},
 			[]string{"env", "name", "run"}, []string{"docker buildx build", `--platform "linux/$architecture"`, `.architecture == $architecture`, "--output \"type=oci,dest=$archive\"", "org.opencontainers.image.revision", "sha256sum",
 				`"$component" == api || "$component" == release-guardian`, "options=(--target native)"}},
-		{"observer-tests", []string{"actions/checkout", "actions/setup-go", "", "", "", "", "", "", ""},
+		{"observer-tests", []string{"actions/checkout", "actions/setup-go", "", "", "", "", "", "", "", ""},
 			[]string{"env", "name", "run"}, []string{"go test -mod=readonly", "./internal/productioncontrol ./cmd/fugue-production-control",
 				"TestCapacityRecoveryObserverCutoverRestrictsBothEndpoints", "fugue-capacity-authority-test.json"}},
 		{"release-origin-test", []string{"actions/checkout", "azure/setup-helm", "", ""},
@@ -1364,6 +1364,10 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 							"CREATE DATABASE fugue_test_control", "go test -mod=readonly", "^TestPostgresJournalReplayAndAtomicAudit$",
 							"./internal/productioncontrol", `.Action == "pass" and .Test == "TestPostgresJournalReplayAndAtomicAudit"`}
 					case 7:
+						checks = []string{`docker exec "$POSTGRES_FIXTURE" psql -X -U postgres -d fugue_test`,
+							"CREATE DATABASE fugue_test_rehome_standby", "go test -mod=readonly", "^TestRegistryRehomeStandby",
+							"./cmd/fugue-release-guardian", `.Action == "pass" and .Test == "TestRegistryRehomeStandbyPostgresReader"`}
+					case 8:
 						keys = []string{"name", "run"}
 						checks = []string{"sha512sum --check --strict", "envtest-v1.33.0-linux-amd64.tar.gz",
 							"docker run --rm -i --network none", "target=/fixture,readonly", "/sys/class/net", "/proc/net/route",
@@ -1375,7 +1379,7 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 							"TestRegistryRehomeKubernetes(FenceAtProvider|DispatchWithJournal|DispatchWithStaticPermissions|DispatchStandaloneBackupWorker|LeaderLeaseAtProvider|NoWriteSettlement|CompanionFreezeAtProvider)",
 							"TestRegistryRehomeKubernetes{FenceAtProvider,DispatchWithJournal,DispatchWithStaticPermissions,DispatchStandaloneBackupWorker,LeaderLeaseAtProvider,NoWriteSettlement,CompanionFreezeAtProvider}",
 							`.Action == "pass" and .Test == $test`}
-					case 8:
+					case 9:
 						checks = []string{`docker exec "$POSTGRES_FIXTURE" psql -X -U postgres -d fugue_test`,
 							"CREATE DATABASE fugue_test_import_fence", "go test -mod=readonly", "^TestAppDatabaseImportActivationPostgres$", "./internal/dbimportworker"}
 					}
@@ -1436,7 +1440,8 @@ func TestNativeControlCandidateWorkflowHasNoProductionAuthority(t *testing.T) {
 		databases []string
 	}{
 		{6, []string{"FUGUE_TEST_PRODUCTION_CONTROL_DATABASE_URL"}, []string{"fugue_test_control"}},
-		{8, []string{"FUGUE_IMPORT_FENCE_TEST_DATABASE_URL"}, []string{"fugue_test_import_fence"}},
+		{7, []string{"FUGUE_TEST_REHOME_STANDBY_DATABASE_URL"}, []string{"fugue_test_rehome_standby"}},
+		{9, []string{"FUGUE_IMPORT_FENCE_TEST_DATABASE_URL"}, []string{"fugue_test_import_fence"}},
 	} {
 		env := yamlMappingValue(t, observerSteps[fixture.step], "env")
 		if !reflect.DeepEqual(yamlMappingKeys(t, env), append(fixture.variables, "POSTGRES_FIXTURE")) ||
