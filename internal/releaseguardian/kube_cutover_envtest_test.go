@@ -21,11 +21,12 @@ func startAdmissionTestServer(t *testing.T) *rest.Config {
 	return cfg
 }
 
-func admissionClient(t *testing.T, cfg *rest.Config, identity string) kubernetes.Interface {
+func admissionClient(t *testing.T, cfg *rest.Config, identity string, groups ...string) kubernetes.Interface {
 	t.Helper()
 	copy := rest.CopyConfig(cfg)
 	if identity != "" {
 		copy.Impersonate.UserName = identity
+		copy.Impersonate.Groups = groups
 	}
 	client, err := kubernetes.NewForConfig(copy)
 	if err != nil {

@@ -1182,6 +1182,15 @@ observed transfer timestamp it requires a completed read-only preview for that
 epoch and current Worker grants. Pair the observation with the maintenance
 transfer's provider fence, revocation, drainage and verified serving Worker.
 
+The queue administrator can install the inactive provider freeze using
+`fugue-production-control migrate-backup-maintenance-provider PROVIDER_OWNER_CONFIG`.
+After reviewing the shadow, the provider freeze function checks the exact
+primary identity and current API ownership epoch under the legacy ownership
+locks. The freeze keeps the API processing its current queue and rejects any
+legacy ownership or handoff marker write. The production handoff also requires
+provider credential revocation, request drainage and an independently approved
+journal dispatch. The freeze provides none of those approvals.
+
 ## Single-Deployment release draft
 
 For a private leader-elected Deployment, the standalone release contract

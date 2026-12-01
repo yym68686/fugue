@@ -91,6 +91,10 @@ jobs:
             ./internal/productioncontrol ./cmd/fugue-production-control | tee "$RUNNER_TEMP/fugue-observer-tests.json"
           jq -se 'any(.[]; .Action == "pass" and .Test == "TestPostgresBackupExecutionObserver")' \
             "$RUNNER_TEMP/fugue-observer-tests.json"
+          go test -mod=readonly -count=1 -json -run '^TestPostgresBackupMaintenanceFreeze$' ./internal/productioncontrol/providergate \
+            | tee "$RUNNER_TEMP/fugue-backup-maintenance-freeze.json"
+          jq -se 'any(.[]; .Action == "pass" and .Test == "TestPostgresBackupMaintenanceFreeze")' \
+            "$RUNNER_TEMP/fugue-backup-maintenance-freeze.json"
           FUGUE_DATABASE_URL="$FUGUE_STORE_TEST_POSTGRES" go run -mod=readonly ./cmd/fugue-store-setup
           go test -mod=readonly -count=1 -json -run '^TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim$' ./internal/store \
             | tee "$RUNNER_TEMP/fugue-backup-observer-test.json"

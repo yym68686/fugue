@@ -123,6 +123,7 @@ func TestDeploymentCutoverAdmissionAtProvider(t *testing.T) {
 	config := cutoverFixture()
 	admin := admissionClient(t, cfg, "")
 	legacy := admissionClient(t, cfg, "system:serviceaccount:isolated-identity:old-runner")
+	legacyAdmin := admissionClient(t, cfg, "fixture-admin", "system:masters")
 	publisher := admissionClient(t, cfg, config.Publisher)
 	guardian := admissionClient(t, cfg, config.Guardian)
 	prober := admissionClient(t, cfg, config.CanaryProber)
@@ -160,6 +161,10 @@ func TestDeploymentCutoverAdmissionAtProvider(t *testing.T) {
 	freshLease := &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: config.ComponentLease}}
 	dryWrite := metav1.UpdateOptions{DryRun: []string{metav1.DryRunAll}}
 	dryCreate := metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}}
+	legacyAdminDeployments := legacyAdmin.AppsV1().Deployments(config.Namespace)
+	if _, err := legacyAdminDeployments.Update(ctx, delayed.DeepCopy(), dryWrite); err != nil {
+		t.Fatalf("fixture administrator could not write before the freeze: %v", err)
+	}
 	waitForCutover(t, ctx, admin, config, func(ctx context.Context) (bool, error) {
 		_, depErr := deployments.Update(ctx, delayed.DeepCopy(), dryWrite)
 		_, leaseErr := legacy.CoordinationV1().Leases(config.Namespace).Create(ctx, freshLease.DeepCopy(), dryCreate)
@@ -172,6 +177,12 @@ func TestDeploymentCutoverAdmissionAtProvider(t *testing.T) {
 	// This valid pre-freeze resourceVersion was captured before admission was
 	// installed. The test sends it after activation, not after pre-admission.
 	_, err = deployments.Update(ctx, delayed.DeepCopy(), metav1.UpdateOptions{})
+	requireCutoverDenial(t, err)
+	_, err = legacyAdminDeployments.Update(ctx, delayed.DeepCopy(), dryWrite)
+	requireCutoverDenial(t, err)
+	_, err = legacyAdmin.CoreV1().ConfigMaps(config.Namespace).Update(ctx, pointer.DeepCopy(), dryWrite)
+	requireCutoverDenial(t, err)
+	_, err = legacyAdmin.CoordinationV1().Leases(config.Namespace).Create(ctx, freshLease.DeepCopy(), dryCreate)
 	requireCutoverDenial(t, err)
 	_, err = guardian.AppsV1().Deployments(config.Namespace).Update(ctx, delayed.DeepCopy(), metav1.UpdateOptions{})
 	requireCutoverDenial(t, err)
@@ -221,6 +232,8 @@ func TestDeploymentCutoverAdmissionAtProvider(t *testing.T) {
 		t.Fatalf("native policy did not match readback: %v", err)
 	}
 	_, err = deployments.Update(ctx, write.DeepCopy(), metav1.UpdateOptions{})
+	requireCutoverDenial(t, err)
+	_, err = legacyAdminDeployments.Update(ctx, write.DeepCopy(), dryWrite)
 	requireCutoverDenial(t, err)
 	_, err = publisher.AppsV1().Deployments(config.Namespace).Update(ctx, write.DeepCopy(), metav1.UpdateOptions{})
 	requireCutoverDenial(t, err)

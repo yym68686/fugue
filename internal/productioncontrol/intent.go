@@ -79,6 +79,9 @@ func (intent Intent) Validate() error {
 	if intent.ResourceID == StorageAuditPolicyResource && intent.Operation != Maintenance {
 		return errors.New("storage audit policy requires a maintenance intent")
 	}
+	if intent.ResourceID == BackupMaintenanceQueueResource && intent.Operation != Maintenance {
+		return errors.New("backup maintenance queue requires a maintenance intent")
+	}
 	if intent.Operation == ComponentRegistryMove &&
 		(!deploymentScope.MatchString(intent.ResourceID) || intent.RollbackDigest != intent.CurrentDigest || intent.TargetDigest == intent.CurrentDigest) {
 		return errors.New("registry rehome must use the shared Deployment fence with its exact predecessor")

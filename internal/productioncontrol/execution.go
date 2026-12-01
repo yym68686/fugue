@@ -103,6 +103,9 @@ func (e *ExecutionJournal) AnchorResource(ctx context.Context, actor string, bas
 	if baseline.ResourceID == StorageAuditPolicyResource {
 		return false, errors.New("storage audit enrollment requires the verified policy snapshot")
 	}
+	if baseline.ResourceID == BackupMaintenanceQueueResource {
+		return false, errors.New("backup maintenance enrollment requires the verified provider freeze")
+	}
 	if observedMaintenanceOwner(baseline.ResourceID) {
 		return false, errors.New("maintenance enrollment requires the observed worker transfer snapshot")
 	}
@@ -429,6 +432,9 @@ func (j *Journal) reserveExecution(ctx context.Context, actor, intentDigest, app
 		}
 		if intent.ResourceID == StorageAuditPolicyResource {
 			return false, errors.New("storage audit policy requires a provider-fenced executor")
+		}
+		if intent.ResourceID == BackupMaintenanceQueueResource {
+			return false, errors.New("backup maintenance requires a provider-fenced executor")
 		}
 		if observedMaintenanceOwner(intent.ResourceID) {
 			return false, errors.New("the adopted maintenance owner cannot be transferred through an execution claim")
