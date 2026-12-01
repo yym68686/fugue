@@ -151,7 +151,7 @@ func (v VerifiedRegistryRehomeBaseline) validateVerifiedRollback(ctx context.Con
 		!bytes.Equal(bundle.Forward, forward) || !bytes.Equal(bundle.LKG, lkg) {
 		return errors.Join(errors.New("verified rollback differs from the exact retained release and current baseline"), err)
 	}
-	if _, err := BindNativeStaticServices(v.Baseline.Workload, bundle.Prepared, forward, lkg); err != nil {
+	if _, err := v.bindStaticCompanions(bundle.Prepared, forward, lkg); err != nil {
 		return err
 	}
 	return validateSuccessorSelector(bundle)

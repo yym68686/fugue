@@ -20,13 +20,6 @@ type RegistryRehomeObservedCompanion struct {
 	Declaration     RegistryRehomeCompanion      `json:"declaration"`
 }
 
-func (review RegistryRehomeReview) requireExecutableCompanions() error {
-	if review.Draft.Schema == registryRehomeDraftV2 || len(review.Draft.RBAC) != 0 || len(review.Source.RBAC) != 0 {
-		return errors.New("registry rehome with RBAC companions is shadow-only until their provider write boundary is enrolled")
-	}
-	return nil
-}
-
 func registryRehomeServiceIdentity(id declarativerelease.ResourceIdentity, namespace string) bool {
 	return id.APIVersion == "v1" && id.Kind == "Service" && id.Namespace == namespace && componentPattern.MatchString(id.Name)
 }

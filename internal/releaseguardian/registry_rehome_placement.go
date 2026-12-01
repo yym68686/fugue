@@ -18,10 +18,11 @@ import (
 // observation does not prove uncached pulls, route/dependency health, the
 // immutable recovery baseline, or closure of the provider write boundary.
 type rehomePlacement struct {
-	Deployment RecoveryRecordRef   `json:"deployment"`
-	Generation int64               `json:"generation"`
-	Pods       []NativeServingPod  `json:"pods"`
-	Services   []RecoveryRecordRef `json:"services"`
+	Deployment RecoveryRecordRef                 `json:"deployment"`
+	Generation int64                             `json:"generation"`
+	Pods       []NativeServingPod                `json:"pods"`
+	Services   []RecoveryRecordRef               `json:"services"`
+	RBAC       []RegistryRehomeObservedCompanion `json:"rbac,omitempty"`
 }
 
 // verifyRegistryRehomePlacement reconstructs the preimage of a Deployment
@@ -143,5 +144,5 @@ func observeRegistryRehomePlacementAt(ctx context.Context, client kubernetes.Int
 	if err != nil || recoveryRef(fresh) != recoveryRef(live) {
 		return rehomePlacement{}, errors.Join(errors.New("registry rehome Deployment changed during readback"), err)
 	}
-	return rehomePlacement{recoveryRef(live), live.Generation, pods, services}, nil
+	return rehomePlacement{Deployment: recoveryRef(live), Generation: live.Generation, Pods: pods, Services: services}, nil
 }

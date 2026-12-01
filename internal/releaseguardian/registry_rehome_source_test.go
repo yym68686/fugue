@@ -341,8 +341,8 @@ func TestRegistryRehomeApprovalReadyDraft(t *testing.T) {
 					}
 					dispatcher := &registryRehomeDispatcher{scope: productioncontrol.Scope{ClusterID: s.Intent.ClusterID, ResourceID: s.Intent.ResourceID},
 						archive: archive, gate: registryRehomeKubeFence{cutover: KubeDeploymentCutover{Key: source.Key}}}
-					if _, _, _, err := dispatcher.preflight(ctx, s); err == nil || !strings.Contains(err.Error(), "shadow-only") {
-						t.Fatalf("RBAC shadow draft passed the dispatch boundary: %v", err)
+					if _, _, _, err := dispatcher.preflight(ctx, s); err == nil {
+						t.Fatal("RBAC draft without provider enrollment passed the dispatch boundary")
 					}
 					if _, err := registryRehomeAdmissionServer(registryRehomeKubeFence{}, review, nil, nil); err == nil || !strings.Contains(err.Error(), "shadow-only") {
 						t.Fatalf("RBAC shadow draft passed the webhook boundary: %v", err)
@@ -700,6 +700,54 @@ func verifyRegistryRehomeCompanionFreezeFixture(t *testing.T, raw []byte, pin st
 	if err := checkClosure(); err != nil {
 		t.Fatalf("settlement companion checks rejected intact freeze: %v", err)
 	}
+	prepared := archive.forward.prepared
+	prepared.LKG = archive.rollback.prepared.Forward
+	prepared.Prewrite = declarativerelease.Observation{Primary: review.Draft.Workload, Present: true,
+		UID: review.Source.Deployment.UID, ResourceVersion: "100", Generation: review.Source.Deployment.Generation}
+	pre := &prepared.Prewrite
+	pre.Resources = append(pre.Resources, declarativerelease.ResourceObservation{Identity: pre.Primary,
+		Present: true, UID: pre.UID, ResourceVersion: pre.ResourceVersion, Generation: pre.Generation})
+	for _, service := range review.Source.Services {
+		pre.Resources = append(pre.Resources, declarativerelease.ResourceObservation{Identity: service.Live.Identity,
+			Present: true, UID: service.Live.UID, ResourceVersion: "101", Generation: service.Live.Generation})
+	}
+	for _, companion := range review.Source.RBAC {
+		pre.Resources = append(pre.Resources, declarativerelease.ResourceObservation{Identity: companion.Live.Identity,
+			Present: true, UID: companion.Live.UID, ResourceVersion: companion.ResourceVersion, Generation: companion.Live.Generation})
+	}
+	bind := func(p declarativerelease.ExecutionPlan, forward, rollback []byte) (RegistryRehomeStaticCompanions, error) {
+		return bindRegistryRehomeStaticCompanions(review.Draft.Workload, review, archive, p, forward, rollback)
+	}
+	bound, err := bind(prepared, archive.forward.forward, archive.rollback.forward)
+	if err != nil {
+		t.Fatalf("successor binding rejected the original seven frozen permissions: %v", err)
+	}
+	if err := bound.Verify(t.Context(), client); err != nil {
+		t.Fatalf("successor binding cannot read sealed permissions and original Service: %v", err)
+	}
+	for _, declaration := range review.Draft.RBAC {
+		if !bound.Contains(declaration.Identity) {
+			t.Fatalf("successor omitted static companion %+v", declaration.Identity)
+		}
+	}
+	if bound.Contains(review.Draft.Workload) {
+		t.Fatal("successor misclassified the writable Deployment as static")
+	}
+	// Even agreement between both submitted manifests is insufficient: the
+	// original freeze, not the new plan, defines the immutable declarations.
+	withAdditionalVerb := func(raw []byte) []byte {
+		return bytes.ReplaceAll(raw, []byte(`"verbs":["get"]`), []byte(`"verbs":["get","list"]`))
+	}
+	if _, err := bind(prepared, withAdditionalVerb(archive.forward.forward), withAdditionalVerb(archive.rollback.forward)); err == nil {
+		t.Fatal("successor accepted new permissions in both versions")
+	}
+	last := len(pre.Resources) - 1
+	originalVersion := pre.Resources[last].ResourceVersion
+	pre.Resources[last].ResourceVersion += "-changed"
+	if _, err := bind(prepared, archive.forward.forward, archive.rollback.forward); err == nil {
+		t.Fatal("successor accepted a permission resourceVersion outside the original freeze")
+	}
+	pre.Resources[last].ResourceVersion = originalVersion
 	// The protected account can drift without a generation change. Treat a new
 	// resource version as unknown, even if its rules still compare equal.
 	var accountID declarativerelease.ResourceIdentity
@@ -725,6 +773,9 @@ func verifyRegistryRehomeCompanionFreezeFixture(t *testing.T, raw []byte, pin st
 	if err := checkClosure(); err == nil || !strings.Contains(err.Error(), "differs from the reviewed source") {
 		t.Fatalf("settlement companion checks accepted different resource version: %v", err)
 	}
+	if err := bound.Verify(t.Context(), client); err == nil {
+		t.Fatal("successor accepted permission resourceVersion drift")
+	}
 	if err := client.Tracker().Update(gvr, account, accountID.Namespace); err != nil {
 		t.Fatal(err)
 	}
@@ -738,6 +789,9 @@ func verifyRegistryRehomeCompanionFreezeFixture(t *testing.T, raw []byte, pin st
 	}
 	if err := checkClosure(); err == nil || !strings.Contains(err.Error(), "does not enforce") {
 		t.Fatalf("settlement companion checks accepted weakened binding: %v", err)
+	}
+	if err := bound.Verify(t.Context(), client); err == nil {
+		t.Fatal("successor accepted an Audit-only permissions freeze")
 	}
 	for _, action := range client.Actions() {
 		if action.GetVerb() != "get" {

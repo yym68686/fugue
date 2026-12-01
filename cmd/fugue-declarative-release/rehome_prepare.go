@@ -332,7 +332,7 @@ func (r *rehomeSuccessorReads) VerifyReferencedSecrets(ctx context.Context, rele
 }
 
 func (r *rehomeSuccessorReads) ObservePredecessor(ctx context.Context, release declarativerelease.PlanRelease, target declarativerelease.TargetIdentity,
-	image declarativerelease.RegistryVerification, raw []byte, services []releaseguardian.NativeStaticService) (declarativerelease.Observation, error) {
+	image declarativerelease.RegistryVerification, raw []byte, companions releaseguardian.RegistryRehomeStaticCompanions) (declarativerelease.Observation, error) {
 	var none declarativerelease.Observation
 	for _, probe := range release.Health {
 		switch probe.Type {
@@ -352,7 +352,7 @@ func (r *rehomeSuccessorReads) ObservePredecessor(ctx context.Context, release d
 	r.cluster.cacheRegistryVerification(image.Image+"\x00"+image.OCIRevision, image)
 	// An empty native verifier denies every image not in this operation's
 	// verified cache. No Python or legacy registry fallback is installed.
-	r.cluster.nativeArtifacts = &nativeKubectlArtifacts{services: services, serviceReader: r.client.CoreV1(), serviceManifest: raw}
+	r.cluster.nativeArtifacts = &nativeKubectlArtifacts{rehomeCompanions: &companions, rehomeReader: r.client}
 	if err := r.cluster.Converged(ctx, release, raw); err != nil {
 		return none, err
 	}

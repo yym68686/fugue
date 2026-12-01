@@ -111,7 +111,7 @@ func rehomeArchiveFixture(t *testing.T, rollbackImage, forwardImage declarativer
 	ancestor, _, previousArtifact, predecessor := guardianStableFixture(t, key, now)
 	makeRelease := func(image declarativerelease.ArtifactReceipt, previous declarativerelease.TargetIdentity, previousDigest string, previousRaw []byte, candidate bool) (archivedRecoveryRecord, declarativerelease.MonitorRecord, declarativerelease.TargetIdentity, []byte) {
 		release := guardianPlanRelease(key, image.OCIRevision, previous.ConfigSHA, previousDigest, nil)
-		if mode == "serving" {
+		if mode == "serving" || mode == "rbac worker serving" {
 			release.Delivery = &declarativerelease.Delivery{Writer: "guardian", Group: key.Group, DependencyService: "fixture-serving"}
 			release.Health = append(release.Health, declarativerelease.HealthProbe{
 				Type: "pod-http", Name: release.Workload.Name, Port: "http", Path: "/healthz", Expected: "ready",
@@ -133,7 +133,7 @@ func rehomeArchiveFixture(t *testing.T, rollbackImage, forwardImage declarativer
 		}
 		deployment, _ := set.Primary(release.Workload)
 		pod := deployment["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
-		if mode == "serving" {
+		if mode == "serving" || mode == "rbac worker serving" {
 			pod["containers"].([]any)[0].(map[string]any)["ports"] = []any{map[string]any{"name": "http", "containerPort": 8080}}
 		}
 		initImage := receipt.ImmutableRef
@@ -149,7 +149,7 @@ func rehomeArchiveFixture(t *testing.T, rollbackImage, forwardImage declarativer
 			"metadata": map[string]any{"name": "test-tls", "namespace": release.Workload.Namespace,
 				"annotations": map[string]any{"fugue.pro/production-config-sha": image.OCIRevision, "fugue.pro/release-plan-digest": plan.PlanDigest, "fugue.pro/artifact-receipt-digest": receipt.ReceiptDigest}},
 			"spec": map[string]any{"ports": []any{map[string]any{"port": port}}}}
-		if mode == "serving" {
+		if mode == "serving" || strings.HasPrefix(mode, "rbac worker") {
 			service["spec"].(map[string]any)["selector"] = map[string]any{"app": "rehome-fixture"}
 		}
 		if candidate && mode == "additional workload" {
@@ -172,7 +172,7 @@ func rehomeArchiveFixture(t *testing.T, rollbackImage, forwardImage declarativer
 				"subjects": []any{map[string]any{"kind": "ServiceAccount", "name": "fixture-sa", "namespace": release.Workload.Namespace}}}
 			set.Items = append(set.Items, role, binding)
 		}
-		if mode == "rbac worker" {
+		if strings.HasPrefix(mode, "rbac worker") {
 			for _, ns := range []string{"fixture-storage", release.Workload.Namespace} {
 				set.Items = append(set.Items, map[string]any{"apiVersion": registryRehomeRBACVersion, "kind": "Role",
 					"metadata": map[string]any{"name": "fixture-worker-read", "namespace": ns},
@@ -186,9 +186,22 @@ func rehomeArchiveFixture(t *testing.T, rollbackImage, forwardImage declarativer
 			}
 		}
 		set.Items = append(set.Items, service)
-		if mode == "rbac worker" {
+		if strings.HasPrefix(mode, "rbac worker") {
 			set.Items = append(set.Items, map[string]any{"apiVersion": "v1", "kind": "ServiceAccount",
 				"metadata": map[string]any{"name": "fixture-sa", "namespace": release.Workload.Namespace}, "automountServiceAccountToken": false})
+		}
+		if mode == "rbac worker serving" {
+			for _, item := range set.Items {
+				kind, _ := item["kind"].(string)
+				if kind == "Deployment" || kind == "Service" {
+					continue
+				}
+				item["metadata"].(map[string]any)["annotations"] = map[string]any{
+					"fugue.pro/production-config-sha":   image.OCIRevision,
+					"fugue.pro/release-plan-digest":     plan.PlanDigest,
+					"fugue.pro/artifact-receipt-digest": receipt.ReceiptDigest,
+				}
+			}
 		}
 		canonical, err = declarativerelease.CanonicalJSON(set)
 		if err != nil {

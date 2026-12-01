@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"slices"
 	"time"
 
 	"fugue/internal/declarativerelease"
@@ -71,7 +70,7 @@ func (v VerifiedRegistryRehomeBaseline) PlanSuccessor(ctx context.Context, journ
 // RegistryRehomeSuccessorReads exposes only the provider reads used to
 // prepare a successor. It cannot reserve an intent, dry-run or apply.
 type RegistryRehomeSuccessorReads interface {
-	ObservePredecessor(context.Context, declarativerelease.PlanRelease, declarativerelease.TargetIdentity, declarativerelease.RegistryVerification, []byte, []NativeStaticService) (declarativerelease.Observation, error)
+	ObservePredecessor(context.Context, declarativerelease.PlanRelease, declarativerelease.TargetIdentity, declarativerelease.RegistryVerification, []byte, RegistryRehomeStaticCompanions) (declarativerelease.Observation, error)
 	ObserveCAS(context.Context, declarativerelease.PlanRelease, []byte) (declarativerelease.Observation, error)
 	VerifyReferencedSecrets(context.Context, declarativerelease.PlanRelease, []byte) error
 }
@@ -110,14 +109,6 @@ func (v VerifiedRegistryRehomeBaseline) PrepareSuccessor(ctx context.Context, re
 	}
 	forward := declarativerelease.TargetIdentity{Present: true, ImageRef: artifact.ImmutableRef, ConfigSHA: artifact.ConfigSHA,
 		ManifestSHA: artifact.ConfigSHA, OCIRevision: artifact.OCIRevision, ManifestDigest: rendered.ForwardDigest}
-	a, err := VerifyNativeReleaseResourceSet(rendered.Forward, baseline.Workload, forward)
-	if err != nil {
-		return none, err
-	}
-	b, err := VerifyNativeReleaseResourceSet(rendered.LKG, baseline.Workload, previous)
-	if err != nil || !slices.Equal(a, b) {
-		return none, errors.Join(errors.New("successor changes a read-only companion"), err)
-	}
 	if _, err := registry.VerifyRuntimeArtifact(ctx, artifact); err != nil {
 		return none, fmt.Errorf("read successor image from independent registry: %w", err)
 	}
@@ -168,25 +159,13 @@ func (v VerifiedRegistryRehomeBaseline) observeTransitionPrewrite(ctx context.Co
 	if err != nil {
 		return none, err
 	}
-	review, err := InspectRegistryRehomeSubmission(v.verified.bundle.Review)
-	if err != nil || before.UID != review.Source.Deployment.UID {
-		return none, errors.Join(errors.New("relocated predecessor Deployment has been replaced"), err)
-	}
-	services, err := BindNativeStaticServices(v.Baseline.Workload, declarativerelease.ExecutionPlan{
+	companions, err := v.bindStaticCompanions(declarativerelease.ExecutionPlan{
 		Forward: forward, LKG: previous, Prewrite: before,
 	}, manifest, current)
 	if err != nil {
 		return none, err
 	}
-	for _, service := range services {
-		matches := slices.ContainsFunc(review.Source.Services, func(s RegistryRehomeObservedService) bool {
-			return s.Declaration.Identity == service.Declaration.Identity && s.Live.UID == service.Prewrite.UID
-		})
-		if !matches {
-			return none, errors.New("relocated predecessor Service has been replaced")
-		}
-	}
-	observed, err := reads.ObservePredecessor(ctx, source, previous, currentImage, current, services)
+	observed, err := reads.ObservePredecessor(ctx, source, previous, currentImage, current, companions)
 	if err != nil || !observed.SameResourceCAS(before) || observed.ImageID == "" ||
 		(observed.ImageID != index && observed.ImageID != platform) {
 		return none, errors.Join(errors.New("relocated predecessor workload or running image changed during preparation"), err)

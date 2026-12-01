@@ -18,6 +18,7 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/jackc/pgx/v5/stdlib"
+	"k8s.io/client-go/kubernetes"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 )
 
@@ -126,13 +127,15 @@ type nativeArtifactPair struct {
 // reviewed references. Neither a foreign revision nor a historical receipt
 // supplied via the legacy env variable can satisfy this verifier.
 type nativeKubectlArtifacts struct {
-	workload        declarativerelease.ResourceIdentity
-	binding         releaseguardian.NativeRuntimeBinding
-	pairs           []nativeArtifactPair
-	verify          func(context.Context, declarativerelease.ArtifactReceipt) (declarativerelease.RegistryVerification, error)
-	services        []releaseguardian.NativeStaticService
-	serviceReader   coreclient.CoreV1Interface
-	serviceManifest []byte
+	workload         declarativerelease.ResourceIdentity
+	binding          releaseguardian.NativeRuntimeBinding
+	pairs            []nativeArtifactPair
+	verify           func(context.Context, declarativerelease.ArtifactReceipt) (declarativerelease.RegistryVerification, error)
+	services         []releaseguardian.NativeStaticService
+	serviceReader    coreclient.CoreV1Interface
+	serviceManifest  []byte
+	rehomeCompanions *releaseguardian.RegistryRehomeStaticCompanions
+	rehomeReader     kubernetes.Interface
 }
 
 func (runtime *nativeExecutionRuntime) artifactSet(release declarativerelease.PlanRelease, prepared declarativerelease.ExecutionPlan, forward declarativerelease.ArtifactReceipt, lkg *monitorBundle, forwardBytes, lkgBytes []byte) (*nativeKubectlArtifacts, error) {
@@ -233,10 +236,23 @@ func (artifacts *nativeKubectlArtifacts) checkApply(target declarativerelease.Ta
 	return errors.New("native apply target is not approved for this execution")
 }
 
-func (artifacts *nativeKubectlArtifacts) isStaticService(id declarativerelease.ResourceIdentity) bool {
+func (artifacts *nativeKubectlArtifacts) isStaticCompanion(id declarativerelease.ResourceIdentity) bool {
+	if artifacts != nil && artifacts.rehomeCompanions != nil {
+		return artifacts.rehomeCompanions.Contains(id)
+	}
 	return artifacts != nil && slices.ContainsFunc(artifacts.services, func(service releaseguardian.NativeStaticService) bool {
 		return service.Declaration.Identity == id
 	})
+}
+
+func (artifacts *nativeKubectlArtifacts) verifyStaticCompanions(ctx context.Context) error {
+	if artifacts == nil {
+		return nil
+	}
+	if artifacts.rehomeCompanions != nil {
+		return artifacts.rehomeCompanions.Verify(ctx, artifacts.rehomeReader)
+	}
+	return releaseguardian.VerifyNativeStaticServices(ctx, artifacts.serviceReader, artifacts.serviceManifest, artifacts.services)
 }
 
 func (cluster *kubectlCluster) applyNativeDeployment(ctx context.Context, release declarativerelease.PlanRelease, manifest []byte) error {

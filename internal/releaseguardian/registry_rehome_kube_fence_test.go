@@ -128,10 +128,22 @@ func prepareJournalSuccessorFixture(t *testing.T, key Key, workload declarativer
 	p := &prepared.Prewrite
 	p.UID, p.ResourceVersion, p.Generation, p.ObservedGeneration = live.Deployment.UID, live.Deployment.ResourceVersion, live.Generation, live.Generation
 	p.Resources[0].UID, p.Resources[0].ResourceVersion, p.Resources[0].Generation = p.UID, p.ResourceVersion, p.Generation
-	for i, id := range companions {
-		ref := live.Services[i]
-		p.Resources = append(p.Resources, declarativerelease.ResourceObservation{Identity: id, Present: true, UID: ref.UID,
-			ResourceVersion: ref.ResourceVersion, ObjectDigest: testDigest, FieldManagers: []string{release.Workload.FieldManager}})
+	for _, id := range companions {
+		observation := declarativerelease.ResourceObservation{Identity: id, Present: true, ObjectDigest: testDigest, FieldManagers: []string{release.Workload.FieldManager}}
+		for _, ref := range live.Services {
+			if id.Kind == "Service" && ref.Name == id.Name && id.Namespace == workload.Namespace {
+				observation.UID, observation.ResourceVersion = ref.UID, ref.ResourceVersion
+			}
+		}
+		for _, ref := range live.RBAC {
+			if ref.Live.Identity == id {
+				observation.UID, observation.ResourceVersion, observation.Generation = ref.Live.UID, ref.ResourceVersion, ref.Live.Generation
+			}
+		}
+		if observation.UID == "" || observation.ResourceVersion == "" {
+			t.Fatalf("missing fixture companion %v", id)
+		}
+		p.Resources = append(p.Resources, observation)
 	}
 	if change != nil {
 		change(&prepared)
@@ -228,11 +240,11 @@ func (r *fixtureRehomeSuccessorReads) VerifyReferencedSecrets(context.Context, d
 }
 
 func (r *fixtureRehomeSuccessorReads) ObservePredecessor(ctx context.Context, _ declarativerelease.PlanRelease,
-	target declarativerelease.TargetIdentity, image declarativerelease.RegistryVerification, manifest []byte, services []NativeStaticService) (declarativerelease.Observation, error) {
-	if target.ImageRef != image.Image || r.cas.ImageRef != image.Image || len(services) != 1 {
+	target declarativerelease.TargetIdentity, image declarativerelease.RegistryVerification, manifest []byte, companions RegistryRehomeStaticCompanions) (declarativerelease.Observation, error) {
+	if target.ImageRef != image.Image || r.cas.ImageRef != image.Image || len(companions.services) != 1 {
 		return declarativerelease.Observation{}, errors.New("invalid fixture predecessor")
 	}
-	return r.cas, VerifyNativeStaticServices(ctx, r.client.CoreV1(), manifest, services)
+	return r.cas, companions.Verify(ctx, r.client)
 }
 
 func TestRegistryRehomeKubernetesFenceAtProvider(t *testing.T) {
@@ -393,11 +405,15 @@ func TestRegistryRehomeKubernetesFenceAtProvider(t *testing.T) {
 }
 
 func TestRegistryRehomeKubernetesDispatchWithJournal(t *testing.T) {
-	testRegistryRehomeKubernetesWithJournal(t, "FUGUE_TEST_REHOME_DISPATCH_DATABASE_URL", true)
+	testRegistryRehomeKubernetesWithJournal(t, "FUGUE_TEST_REHOME_DISPATCH_DATABASE_URL", true, false)
 }
 
 func TestRegistryRehomeKubernetesNoWriteSettlement(t *testing.T) {
-	testRegistryRehomeKubernetesWithJournal(t, "FUGUE_TEST_REHOME_NO_WRITE_DATABASE_URL", false)
+	testRegistryRehomeKubernetesWithJournal(t, "FUGUE_TEST_REHOME_NO_WRITE_DATABASE_URL", false, false)
+}
+
+func TestRegistryRehomeKubernetesDispatchWithStaticPermissions(t *testing.T) {
+	testRegistryRehomeKubernetesWithJournal(t, "FUGUE_TEST_REHOME_PERMISSIONS_DATABASE_URL", true, true)
 }
 
 func TestRegistryRehomeKubernetesRBACShadow(t *testing.T) {
@@ -459,7 +475,70 @@ func TestRegistryRehomeKubernetesRBACShadow(t *testing.T) {
 	}
 }
 
-func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWorkload bool) {
+func fixturePermissions(t *testing.T, ctx context.Context, admin kubernetes.Interface, archive verifiedReleaseRecoveryArchive) {
+	t.Helper()
+	ids, err := declarativerelease.ResourceSetIdentities(archive.forward.forward)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		if !registryRehomeRBACIdentity(id) {
+			continue
+		}
+		if id.Namespace != "" && id.Namespace != archive.report.Pair.Namespace {
+			if _, err := admin.CoreV1().Namespaces().Get(ctx, id.Namespace, metav1.GetOptions{}); apierrors.IsNotFound(err) {
+				createAdmissionTestNamespace(t, ctx, admin, id.Namespace)
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		}
+		item, err := declarativerelease.ResourceSetItem(archive.forward.forward, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := declarativerelease.CanonicalJSON(item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch id.Kind {
+		case "ClusterRole":
+			v := &rbacv1.ClusterRole{}
+			if err := json.Unmarshal(raw, v); err != nil {
+				t.Fatal(err)
+			}
+			_, err = admin.RbacV1().ClusterRoles().Create(ctx, v, metav1.CreateOptions{})
+		case "ClusterRoleBinding":
+			v := &rbacv1.ClusterRoleBinding{}
+			if err := json.Unmarshal(raw, v); err != nil {
+				t.Fatal(err)
+			}
+			_, err = admin.RbacV1().ClusterRoleBindings().Create(ctx, v, metav1.CreateOptions{})
+		case "Role":
+			v := &rbacv1.Role{}
+			if err := json.Unmarshal(raw, v); err != nil {
+				t.Fatal(err)
+			}
+			_, err = admin.RbacV1().Roles(id.Namespace).Create(ctx, v, metav1.CreateOptions{})
+		case "RoleBinding":
+			v := &rbacv1.RoleBinding{}
+			if err := json.Unmarshal(raw, v); err != nil {
+				t.Fatal(err)
+			}
+			_, err = admin.RbacV1().RoleBindings(id.Namespace).Create(ctx, v, metav1.CreateOptions{})
+		case "ServiceAccount":
+			v := &corev1.ServiceAccount{}
+			if err := json.Unmarshal(raw, v); err != nil {
+				t.Fatal(err)
+			}
+			_, err = admin.CoreV1().ServiceAccounts(id.Namespace).Create(ctx, v, metav1.CreateOptions{})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWorkload, permissions bool) {
 	t.Helper()
 	dsn := os.Getenv(dbEnv)
 	if dsn == "" {
@@ -467,10 +546,11 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 	}
 	const writer = "system:serviceaccount:fixture-identities:rehome-dispatch"
 	const statusWriter = "system:serviceaccount:fixture-identities:deployment-status"
+	const readIdentity = "system:serviceaccount:fixture-identities:permissions-reader"
 	guardian := cutoverFixture().Guardian
-	cfg, clients := kubeadmission.Start(t, writer, statusWriter, guardian)
+	cfg, clients := kubeadmission.Start(t, writer, statusWriter, guardian, readIdentity)
 	admin, mover := admissionClient(t, cfg, ""), admissionClient(t, clients[writer], "")
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -493,7 +573,11 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 	for _, d := range []string{oldImage.TopDigest, servingImage.TopDigest} {
 		images[repoPath+"fugue-recovery-sha256-"+strings.TrimPrefix(d, "sha256:")] = images[repoPath+d]
 	}
-	synthetic, _, _ := rehomeArchiveFixture(t, oldImage, servingImage, "serving")
+	mode := "serving"
+	if permissions {
+		mode = "rbac worker serving"
+	}
+	synthetic, _, _ := rehomeArchiveFixture(t, oldImage, servingImage, mode)
 	initial, err := readReleaseRecoveryArchive(synthetic, digest(synthetic))
 	if err != nil {
 		t.Fatal(err)
@@ -502,6 +586,9 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 	pair := initial.report.Pair
 	id := recoveryWorkloadKey(initial.forward.workload).resource
 	createAdmissionTestNamespace(t, ctx, admin, id.Namespace)
+	if permissions {
+		fixturePermissions(t, ctx, admin, initial)
+	}
 	maps, err := seed.CoreV1().ConfigMaps(id.Namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -674,7 +761,14 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := NewRegistryRehomeKubernetesAdmissionHandler(enrollment, scope.ClusterID, s, recorded.Digest, approval.Digest, readerLedger, observer)
+	makeHandler := func(approval string) (http.Handler, error) {
+		if permissions {
+			return NewRegistryRehomeKubernetesAdmissionWithPermissions(enrollment, scope.ClusterID, s, recorded.Digest, approval, readerLedger, observer,
+				clients[readIdentity], raw, archive.ArchiveDigest)
+		}
+		return NewRegistryRehomeKubernetesAdmissionHandler(enrollment, scope.ClusterID, s, recorded.Digest, approval, readerLedger, observer)
+	}
+	h, err := makeHandler(approval.Digest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -697,6 +791,42 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 	}
 	waitForCutover(t, ctx, admin, ct, func(context.Context) (bool, error) { return isCutoverDenial(patch(true)), nil })
 	admission := admin.AdmissionregistrationV1()
+	var permissionPairs []KubeCutoverPolicy
+	if permissions {
+		pairs, err := RegistryRehomeCompanionFreeze(raw, archive.ArchiveDigest, s, recorded.Digest)
+		if err != nil || len(pairs) != 7 {
+			t.Fatalf("permissions fixture does not bind all seven static objects: %v", err)
+		}
+		permissionPairs = pairs
+		for _, pair := range pairs {
+			if _, err := admission.ValidatingAdmissionPolicies().Create(ctx, pair.Policy, metav1.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := admission.ValidatingAdmissionPolicyBindings().Create(ctx, pair.Binding, metav1.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	weakenPermissionFreeze := func(t *testing.T) func() {
+		t.Helper()
+		bindings := admission.ValidatingAdmissionPolicyBindings()
+		original, err := bindings.Get(ctx, permissionPairs[0].Binding.Name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		weak := original.DeepCopy()
+		weak.Spec.ValidationActions = []admissionv1.ValidationAction{admissionv1.Audit}
+		weak, err = bindings.Update(ctx, weak, metav1.UpdateOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return func() {
+			original.ResourceVersion = weak.ResourceVersion
+			if _, err := bindings.Update(ctx, original, metav1.UpdateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	if _, err := admission.ValidatingWebhookConfigurations().Create(ctx, gate.hook, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -714,7 +844,7 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 	}); err != nil {
 		t.Fatal(err)
 	}
-	unapproved, err := NewRegistryRehomeKubernetesAdmissionHandler(enrollment, scope.ClusterID, s, recorded.Digest, testDigest, readerLedger, observer)
+	unapproved, err := makeHandler(testDigest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -790,6 +920,18 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 			t.Fatal(err)
 		}
 	}
+	if permissions {
+		restoreFreeze := weakenPermissionFreeze(t)
+		wire, _ := signProof(time.Minute)
+		got, err := dispatch(approval.Digest, wire)
+		if err == nil || !strings.Contains(err.Error(), "does not enforce") || got.Submitted || got.Claim.Fence != 0 {
+			t.Fatalf("weakened companion freeze did not block initial dispatch: %+v %v", got, err)
+		}
+		if _, _, err := readerLedger.ReadExecution(ctx, scope, recorded.Digest); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("rejected permissions freeze left an execution entry: %v", err)
+		}
+		restoreFreeze()
+	}
 	wire, admissionDigest := signProof(8 * time.Second)
 	if writeWorkload {
 		got, err := dispatch(approval.Digest, wire)
@@ -858,6 +1000,9 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 		observed.Placement != wantPlacement || observed.ProviderReadback.Deployment.UID != string(x.UID) ||
 		len(observed.ProviderReadback.Pods) != 1 || len(observed.ProviderReadback.Services) != 1 || !digestPattern.MatchString(observed.ReadbackDigest) {
 		t.Fatalf("pending placement readback did not bind the existing claim: %+v %v", observed, err)
+	}
+	if len(observed.ProviderReadback.RBAC) != len(shadow.Draft.RBAC) {
+		t.Fatal("pending placement dropped permission evidence")
 	}
 	if after, err := readerLedger.ReadResource(ctx, scope); err != nil || after != state {
 		t.Fatalf("observation mutated the journal: %+v %v", after, err)
@@ -1423,6 +1568,16 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 			if got, err := dispatchSuccessor(retryRecord.Digest, otherDigest, readyProof, cas, ""); err == nil || got.Claim.Fence != 0 {
 				t.Fatalf("dispatch accepted an approval outside its technical proof: %+v, %v", got, err)
 			}
+			if permissions {
+				restoreFreeze := weakenPermissionFreeze(t)
+				if got, err := dispatchSuccessor(retryRecord.Digest, nextApproval, readyProof, cas, ""); err == nil || !strings.Contains(err.Error(), "does not enforce") || got.Claim.Fence != 0 {
+					t.Fatalf("successor accepted a weakened static permissions freeze: %+v %v", got, err)
+				}
+				if _, _, err := readerLedger.ReadExecution(ctx, scope, retryRecord.Digest); !errors.Is(err, sql.ErrNoRows) {
+					t.Fatalf("rejected successor left an execution entry: %v", err)
+				}
+				restoreFreeze()
+			}
 			got, err := dispatchSuccessor(retryRecord.Digest, nextApproval, readyProof, cas, retryBundle.Prepared.Forward.ImageRef)
 			if err != nil || got.Result == nil || got.Result.Status != "compensated" || got.Result.ForwardApplyCount != 1 || got.Result.LKGApplyCount != 1 {
 				t.Fatalf("journal successor dispatch: %+v, result=%+v, %v", got.Claim, got.Result, err)
@@ -1522,6 +1677,13 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 			next := productioncontrol.Version{Generation: final.Intent.Generation + 1, Digest: final.Intent.TargetDigest}
 			freezeSuccessor()
 			finalPod := simulateRollout(compensationPod)
+			if permissions {
+				restoreFreeze := weakenPermissionFreeze(t)
+				if _, err := observeSuccessor(finalRecord.Digest, frozenEnrollment); err == nil || !strings.Contains(err.Error(), "does not enforce") {
+					t.Fatalf("terminal observer accepted a weakened permissions freeze: %v", err)
+				}
+				restoreFreeze()
+			}
 			applied, err := observeSuccessor(finalRecord.Digest, frozenEnrollment)
 			if err != nil || applied.Outcome != productioncontrol.Applied || applied.Serving != next || applied.Claim != finalDispatch.Claim ||
 				len(applied.PodHTTP) != 1 || applied.PodHTTP[0].PodUID != string(finalPod.UID) ||
@@ -1565,7 +1727,12 @@ func testRegistryRehomeKubernetesWithJournal(t *testing.T, dbEnv string, writeWo
 				head.RollbackAnchor().AppliedProof != recovered.TerminalWitness {
 				t.Fatalf("applied candidate is not the next journal predecessor: %v", err)
 			}
-			serviceIDs := []declarativerelease.ResourceIdentity{finalBundle.Prepared.Prewrite.Resources[1].Identity}
+			var serviceIDs []declarativerelease.ResourceIdentity
+			for _, resource := range finalBundle.Prepared.Prewrite.Resources {
+				if resource.Identity != id {
+					serviceIDs = append(serviceIDs, resource.Identity)
+				}
+			}
 			followupFiles := prepareJournalSuccessorFixture(t, proposed.Key, id, applied.Placement, finalBundle.Release, applied.Target,
 				applied.Artifact.IndexDigest, recovered.CurrentManifest, serviceIDs, followupImage, nil)
 			followupFixture, err := DecodeExecutionBundle(followupFiles, proposed.Key)

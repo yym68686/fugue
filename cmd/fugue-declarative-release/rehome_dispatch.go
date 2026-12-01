@@ -155,8 +155,8 @@ type rehomeSuccessorRuntime struct {
 }
 
 func (r *rehomeSuccessorRuntime) ObservePredecessor(ctx context.Context, release declarativerelease.PlanRelease,
-	target declarativerelease.TargetIdentity, image declarativerelease.RegistryVerification, raw []byte, services []releaseguardian.NativeStaticService) (declarativerelease.Observation, error) {
-	return r.reads.ObservePredecessor(ctx, release, target, image, raw, services)
+	target declarativerelease.TargetIdentity, image declarativerelease.RegistryVerification, raw []byte, companions releaseguardian.RegistryRehomeStaticCompanions) (declarativerelease.Observation, error) {
+	return r.reads.ObservePredecessor(ctx, release, target, image, raw, companions)
 }
 
 func (r *rehomeSuccessorRuntime) VerifyReferencedSecrets(ctx context.Context, release declarativerelease.PlanRelease, raw []byte) error {

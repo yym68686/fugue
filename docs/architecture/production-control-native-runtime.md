@@ -1289,10 +1289,12 @@ authority bound to pre-restore database role OIDs.
   widen the native Deployment executor's admission or write set. Static
   ClusterRoles, ClusterRoleBindings, namespaced Roles and RoleBindings, and
   ServiceAccounts can also be compared by exact identity and included in the
-  offline recovery input. RBAC-bearing drafts remain shadow-only until
-  provider write boundaries are enrolled for those companions, even if the
-  live rules, bindings, token automount and secret references match the
-  sealed history.
+  offline recovery input. RBAC-bearing releases require an exact installed
+  companion freeze and a separately enrolled GET-only admission reader.
+  The initial registry move, pending readback, each successor, compensation,
+  and verified rollback compare the original sealed permission declarations,
+  UIDs, resourceVersions and generations; the successor's signed policy scope
+  includes the same permission fences. None of those paths writes permissions.
   The dispatcher also reconstructs both reviewed templates from the exact
   sealed archive before reserving a claim. The offline bootstrap can verify
   the same reconstruction from an independently pinned private bundle; it

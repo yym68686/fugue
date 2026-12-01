@@ -72,9 +72,28 @@ func registryRehomeSuccessorBoundary(e RegistryRehomeSuccessorEnrollment, v Veri
 		!digestPattern.MatchString(approvalDigest) {
 		return none, errors.New("successor release does not match the journal-owned provider enrollment")
 	}
+	companions, err := v.bindStaticCompanions(bundle.Prepared, bundle.Forward, bundle.LKG)
+	if err != nil {
+		return none, err
+	}
 	policy, err := declarativerelease.CanonicalJSON(e)
 	if err != nil {
 		return none, err
+	}
+	policyDomain := "fugue.cutover.journal-policy.v1\x00"
+	if len(companions.review.Draft.RBAC) != 0 {
+		fences, err := registryRehomeCompanionPolicies(companions.review)
+		if err != nil {
+			return none, err
+		}
+		policy, err = declarativerelease.CanonicalJSON(struct {
+			Enrollment  RegistryRehomeSuccessorEnrollment
+			Permissions []KubeCutoverPolicy
+		}{e, fences})
+		if err != nil {
+			return none, err
+		}
+		policyDomain = "fugue.cutover.journal-policy.v2\x00"
 	}
 	raw, err := declarativerelease.CanonicalJSON(struct {
 		Intent, Approval, Execution string
@@ -84,7 +103,7 @@ func registryRehomeSuccessorBoundary(e RegistryRehomeSuccessorEnrollment, v Veri
 		return none, err
 	}
 	return RegistryRehomeSuccessorBoundary{
-		PolicyScopeDigest:    digest(append([]byte("fugue.cutover.journal-policy.v1\x00"), policy...)),
+		PolicyScopeDigest:    digest(append([]byte(policyDomain), policy...)),
 		ReleaseBindingDigest: digest(append([]byte("fugue.cutover.journal-release.v1\x00"), raw...)),
 	}, nil
 }
@@ -179,7 +198,7 @@ func DispatchRegistryRehomeSuccessor(ctx context.Context, j *productioncontrol.J
 	if err := v.CheckPreparationHead(ctx, j); err != nil {
 		return out, err
 	}
-	services, err := BindNativeStaticServices(v.Baseline.Workload, bundle.Prepared, bundle.Forward, bundle.LKG)
+	companions, err := v.bindStaticCompanions(bundle.Prepared, bundle.Forward, bundle.LKG)
 	if err != nil {
 		return out, err
 	}
@@ -198,7 +217,10 @@ func DispatchRegistryRehomeSuccessor(ctx context.Context, j *productioncontrol.J
 		return out, err
 	}
 	source, _, _, _, _ := v.currentRelease()
-	observed, err := runtime.ObservePredecessor(ctx, source, bundle.Prepared.LKG, rollback, bundle.LKG, services)
+	if err := companions.Verify(ctx, client); err != nil {
+		return out, err
+	}
+	observed, err := runtime.ObservePredecessor(ctx, source, bundle.Prepared.LKG, rollback, bundle.LKG, companions)
 	if err != nil || !observed.SameResourceCAS(bundle.Prepared.Prewrite) {
 		return out, errors.Join(errors.New("successor predecessor changed after the reviewed prewrite"), err)
 	}
@@ -215,6 +237,9 @@ func DispatchRegistryRehomeSuccessor(ctx context.Context, j *productioncontrol.J
 		return out, err
 	}
 	if err := checkProvider(ctx); err != nil {
+		return out, err
+	}
+	if err := companions.Verify(ctx, client); err != nil {
 		return out, err
 	}
 	if err := v.CheckPreparationHead(ctx, j); err != nil {
@@ -241,7 +266,7 @@ func DispatchRegistryRehomeSuccessor(ctx context.Context, j *productioncontrol.J
 		return out, errors.Join(errors.New("successor could not acquire its one launch reservation"), err)
 	}
 	execution := &registryRehomeExecutionCluster{Cluster: runtime, source: source, lkg: bundle.Prepared.LKG,
-		apply: newRegistryRehomeSuccessorApply(client, j, claim, bundle, source, services, checkProvider, runtime.VerifyReferencedSecrets)}
+		apply: newRegistryRehomeSuccessorApply(client, j, claim, bundle, source, companions, checkProvider, runtime.VerifyReferencedSecrets)}
 	var result declarativerelease.ExecutionResult
 	if release.restore == nil {
 		result = declarativerelease.Execute(ctx, execution, bundle.Plan, bundle.Prepared, bundle.Forward, bundle.LKG)
@@ -320,7 +345,7 @@ func (*registryRehomeExecutionCluster) DeleteCreated(context.Context, declarativ
 }
 
 func newRegistryRehomeSuccessorApply(client kubernetes.Interface, j *productioncontrol.Journal, claim productioncontrol.Claim, bundle ExecutionBundle,
-	source declarativerelease.PlanRelease, services []NativeStaticService, checkProvider func(context.Context) error,
+	source declarativerelease.PlanRelease, companions RegistryRehomeStaticCompanions, checkProvider func(context.Context) error,
 	checkSecrets func(context.Context, declarativerelease.PlanRelease, []byte) error) func(context.Context, declarativerelease.TargetIdentity, []byte) error {
 	id, pre := bundle.Prepared.Prewrite.Primary, bundle.Prepared.Prewrite
 	forwardAttempted, forwardConfirmed, rollbackAttempted := false, false, false
@@ -346,7 +371,7 @@ func newRegistryRehomeSuccessorApply(client kubernetes.Interface, j *productionc
 		if err := checkProvider(ctx); err != nil {
 			return reject(err)
 		}
-		if err := VerifyNativeStaticServices(ctx, client.CoreV1(), bundle.LKG, services); err != nil {
+		if err := companions.Verify(ctx, client); err != nil {
 			return reject(err)
 		}
 		live, err := client.AppsV1().Deployments(id.Namespace).Get(ctx, id.Name, metav1.GetOptions{})
@@ -374,6 +399,9 @@ func newRegistryRehomeSuccessorApply(client kubernetes.Interface, j *productionc
 		}
 		err = patchRegistryRehomeSuccessor(ctx, client.AppsV1().RESTClient(), live, id, previous, priorManifest, target, expected, bundle.Release, func(ctx context.Context) error {
 			if err := checkProvider(ctx); err != nil {
+				return err
+			}
+			if err := companions.Verify(ctx, client); err != nil {
 				return err
 			}
 			if bundle.Release.ComponentID == productioncontrol.DatabaseImportReleaseComponent {

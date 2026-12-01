@@ -87,6 +87,10 @@ func verifyFrozenRegistryRehomeCompanions(ctx context.Context, client kubernetes
 		if err != nil {
 			return err
 		}
+		shape, err := registryRehomeCompanionShape(wanted, decl.Identity, review.Draft.Workload.Namespace)
+		if err != nil || shape != decl {
+			return errors.Join(errors.New("frozen permissions declaration differs from its sealed archive"), err)
+		}
 		got, err := readRegistryRehomeRBAC(ctx, client, decl.Identity, wanted, decl)
 		if err != nil || got != review.Source.RBAC[i] {
 			return errors.Join(fmt.Errorf("frozen registry rehome companion %s %s differs from the reviewed source",

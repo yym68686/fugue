@@ -73,7 +73,7 @@ func observeRegistryRehomeSuccessorServing(ctx context.Context, client kubernete
 		v.state.LastVerified != (productioncontrol.Version{Generation: intent.Generation, Digest: intent.CurrentDigest}) {
 		return none, errors.Join(productioncontrol.ErrStaleFence, err)
 	}
-	services, err := BindNativeStaticServices(id, bundle.Prepared, bundle.Forward, bundle.LKG)
+	companions, err := v.bindStaticCompanions(bundle.Prepared, bundle.Forward, bundle.LKG)
 	if err != nil {
 		return none, err
 	}
@@ -129,7 +129,7 @@ func observeRegistryRehomeSuccessorServing(ctx context.Context, client kubernete
 	if err := verifyRegistryRehomeReady(live); err != nil {
 		return none, err
 	}
-	if err := VerifyNativeStaticServices(ctx, client.CoreV1(), manifest, services); err != nil {
+	if err := companions.Verify(ctx, client); err != nil {
 		return none, err
 	}
 	// Only the image fields are used to match Pods; no new artifact receipt is issued.
@@ -140,11 +140,11 @@ func observeRegistryRehomeSuccessorServing(ctx context.Context, client kubernete
 	if err != nil {
 		return none, err
 	}
-	refs := make([]RecoveryRecordRef, 0, len(services))
-	for _, svc := range services {
+	refs := make([]RecoveryRecordRef, 0, len(companions.services))
+	for _, svc := range companions.services {
 		refs = append(refs, RecoveryRecordRef{Name: svc.Declaration.Identity.Name, UID: svc.Prewrite.UID, ResourceVersion: svc.Prewrite.ResourceVersion})
 	}
-	out.Placement = rehomePlacement{Deployment: recoveryRef(live), Generation: live.Generation, Pods: pods, Services: refs}
+	out.Placement = rehomePlacement{Deployment: recoveryRef(live), Generation: live.Generation, Pods: pods, Services: refs, RBAC: slices.Clone(companions.review.Source.RBAC)}
 	healthCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	now := time.Now().UTC()
@@ -161,7 +161,7 @@ func observeRegistryRehomeSuccessorServing(ctx context.Context, client kubernete
 	if err != nil || !slices.Equal(freshPods, out.Placement.Pods) {
 		return none, errors.Join(errors.New("successor Pods changed during serving observation"), err)
 	}
-	if err := VerifyNativeStaticServices(healthCtx, client.CoreV1(), manifest, services); err != nil {
+	if err := companions.Verify(healthCtx, client); err != nil {
 		return none, err
 	}
 	if err := check(healthCtx); err != nil {

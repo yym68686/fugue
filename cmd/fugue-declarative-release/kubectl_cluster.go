@@ -24,7 +24,6 @@ import (
 
 	"fugue/internal/declarativerelease"
 	"fugue/internal/model/edgecohort"
-	"fugue/internal/releaseguardian"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -2445,15 +2444,13 @@ func (cluster *kubectlCluster) Converged(ctx context.Context, release declarativ
 	if err != nil {
 		return err
 	}
-	if native := cluster.nativeArtifacts; native != nil {
-		// The predecessor convergence witness can remove legacy ownership
-		// metadata. Read the Service against the exact approved declaration.
-		if err := releaseguardian.VerifyNativeStaticServices(ctx, native.serviceReader, native.serviceManifest, native.services); err != nil {
-			return err
-		}
+	// The predecessor convergence witness can remove legacy ownership
+	// metadata. Read static companions against their exact sealed declarations.
+	if err := cluster.nativeArtifacts.verifyStaticCompanions(ctx); err != nil {
+		return err
 	}
 	for _, identity := range identities {
-		if cluster.nativeArtifacts.isStaticService(identity) {
+		if cluster.nativeArtifacts.isStaticCompanion(identity) {
 			continue
 		}
 		desired, desiredErr := declarativerelease.ResourceSetItem(manifest, identity)
@@ -2484,7 +2481,7 @@ func (cluster *kubectlCluster) VerifyOwnershipConverged(ctx context.Context, rel
 		return err
 	}
 	for _, identity := range identities {
-		if cluster.nativeArtifacts.isStaticService(identity) {
+		if cluster.nativeArtifacts.isStaticCompanion(identity) {
 			continue
 		}
 		desired, err := declarativerelease.ResourceSetItem(manifest, identity)

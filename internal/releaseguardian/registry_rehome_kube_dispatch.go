@@ -72,13 +72,13 @@ func (e *registryRehomeDispatcher) preflight(ctx context.Context, s productionco
 	fail := func(err error) (rehomeDeploymentCAS, string, string, error) {
 		return rehomeDeploymentCAS{}, "", "", err
 	}
+	if e == nil || e.client == nil || e.gate.hook == nil {
+		return fail(errors.New("registry rehome dispatcher requires the enrolled provider fence"))
+	}
 	review, err := InspectRegistryRehomeSubmission(s)
 	if err != nil || s.Intent.ClusterID != e.scope.ClusterID || s.Intent.ResourceID != e.scope.ResourceID ||
 		review.Source.Key != e.gate.cutover.Key || review.Source.ArchiveDigest != e.archive.report.ArchiveDigest {
 		return fail(errors.Join(errors.New("intent does not bind the enrolled registry rehome source"), err))
-	}
-	if err := review.requireExecutableCompanions(); err != nil {
-		return fail(err)
 	}
 	if _, _, err := deriveRegistryRehomeRecovery(e.archive, review); err != nil {
 		return fail(err)

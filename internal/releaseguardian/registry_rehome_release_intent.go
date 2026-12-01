@@ -284,6 +284,9 @@ func (v VerifiedRegistryRehomeBaseline) validateBoundSuccessor(ctx context.Conte
 
 func (v VerifiedRegistryRehomeBaseline) checkSuccessorBundle(bundle ExecutionBundle) error {
 	source, target, manifest, _, _ := v.currentRelease()
-	_, err := checkRegistryRehomeSuccessorBundle(v.Baseline, source, manifest, target, bundle)
+	if _, err := checkRegistryRehomeSuccessorBundle(v.Baseline, source, manifest, target, bundle); err != nil {
+		return err
+	}
+	_, err := v.bindStaticCompanions(bundle.Prepared, bundle.Forward, bundle.LKG)
 	return err
 }

@@ -92,24 +92,54 @@ func checkRegistryRehomeSuccessorPrewrite(pre declarativerelease.Observation, ba
 		return errors.New("successor prewrite differs from the directly observed relocated Deployment")
 	}
 	references := map[declarativerelease.ResourceIdentity]RecoveryRecordRef{baseline.Workload: dep}
+	generations := map[declarativerelease.ResourceIdentity]int64{baseline.Workload: live.Generation}
 	services := make(map[string]RecoveryRecordRef, len(live.Services))
 	for _, svc := range live.Services {
+		if svc.Name == "" || services[svc.Name] != (RecoveryRecordRef{}) {
+			return errors.New("successor placement has an ambiguous Service inventory")
+		}
 		services[svc.Name] = svc
 	}
-	for _, id := range companions {
-		ref := services[id.Name]
-		if id.Kind != "Service" || id.APIVersion != "v1" || id.Namespace != baseline.Workload.Namespace || ref.UID == "" {
-			return errors.New("successor prewrite includes a companion outside the executable Service scope")
+	permissions := make(map[declarativerelease.ResourceIdentity]RegistryRehomeObservedCompanion, len(live.RBAC))
+	for _, companion := range live.RBAC {
+		id := companion.Live.Identity
+		if !registryRehomeRBACIdentity(id) || companion.Declaration.Identity != id || companion.Live.UID == "" ||
+			companion.ResourceVersion == "" || companion.Live.Generation < 0 ||
+			!digestPattern.MatchString(companion.Live.SpecDigest) || !digestPattern.MatchString(companion.Declaration.ShapeDigest) {
+			return errors.New("successor placement has an invalid static permissions identity")
 		}
-		references[id] = ref
+		if _, duplicate := permissions[id]; duplicate {
+			return errors.New("successor placement has an ambiguous static permissions inventory")
+		}
+		permissions[id] = companion
 	}
-	if len(services) != len(companions) || len(pre.Resources) != len(references) {
+	for _, id := range companions {
+		if _, duplicate := references[id]; duplicate {
+			return errors.New("successor prewrite repeats a companion identity")
+		}
+		if registryRehomeServiceIdentity(id, baseline.Workload.Namespace) {
+			ref := services[id.Name]
+			if ref.UID == "" || ref.ResourceVersion == "" {
+				return errors.New("successor prewrite lacks an observed Service")
+			}
+			references[id] = ref
+			delete(services, id.Name)
+		} else if companion, ok := permissions[id]; ok {
+			references[id] = RecoveryRecordRef{Name: id.Name, UID: companion.Live.UID, ResourceVersion: companion.ResourceVersion}
+			generations[id] = companion.Live.Generation
+			delete(permissions, id)
+		} else {
+			return errors.New("successor prewrite includes a companion outside the observed static scope")
+		}
+	}
+	if len(services) != 0 || len(permissions) != 0 || len(pre.Resources) != len(references) {
 		return errors.New("successor prewrite inventory differs from the directly observed resources")
 	}
 	for _, resource := range pre.Resources {
 		ref, exists := references[resource.Identity]
+		expectedGeneration, generationBound := generations[resource.Identity]
 		if !exists || !resource.Present || resource.UID != ref.UID || resource.ResourceVersion != ref.ResourceVersion ||
-			(resource.Identity == baseline.Workload && resource.Generation != live.Generation) {
+			(generationBound && resource.Generation != expectedGeneration) {
 			return fmt.Errorf("successor prewrite differs from the observed %s %s", resource.Identity.Kind, resource.Identity.Name)
 		}
 		delete(references, resource.Identity)

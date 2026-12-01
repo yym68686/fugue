@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"slices"
 
 	"fugue/internal/declarativerelease"
 	"fugue/internal/productioncontrol"
@@ -117,9 +118,6 @@ func ObserveFrozenRegistryRehomePending(ctx context.Context, client kubernetes.I
 	if err != nil || intent.ClusterID != cluster || review.Source.Key != cutover.Key || cutover.MonitorComponent != cutover.Key.Component ||
 		id.Namespace != cutover.Namespace || id.Name != cutover.Deployment {
 		return none, errors.Join(errors.New("pending registry rehome does not match the frozen Deployment enrollment"), err)
-	}
-	if err := review.requireExecutableCompanions(); err != nil {
-		return none, err
 	}
 	archive, err := readReleaseRecoveryArchive(archiveRaw, archiveDigest)
 	if err != nil {
@@ -255,5 +253,10 @@ func observeClosedRegistryRehomePlacement(ctx context.Context, client kubernetes
 	if err := boundary(); err != nil {
 		return rehomePlacement{}, "", err
 	}
+	// The two boundary observations have independently compared all sealed
+	// RBAC identities, resourceVersions and access digests with the review.
+	// Retain that verified inventory in the placement witness rather than
+	// dropping the companions when constructing the next release prewrite.
+	placement.RBAC = slices.Clone(review.Source.RBAC)
 	return placement, kind, nil
 }
