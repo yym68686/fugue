@@ -175,10 +175,12 @@ runs:
           echo 'worker_drain_wait=true' >>"${GITHUB_OUTPUT}"
         fi
         exit "${rc}"
-    - name: Adopt a committed Guardian authority after executor failure
+    - name: Resolve failed Guardian status without widening adoption
       if: steps.delivery.outputs.writer == 'guardian' && steps.execute_guardian.outcome == 'failure' && steps.execute_guardian.outputs.worker_drain_wait != 'true'
+      id: resolve_guardian_failure
       shell: bash
       env:
+        COMPONENT: ${{ inputs.component }}
         EXECUTION: ${{ runner.temp }}/fugue-${{ inputs.component }}-execution-${{ github.run_id }}-${{ github.run_attempt }}
         FUGUE_REGISTRY_USERNAME: ${{ github.actor }}
         FUGUE_REGISTRY_PASSWORD: ${{ inputs.registry-token }}
@@ -186,6 +188,14 @@ runs:
         RELEASE_TOOL: ${{ runner.temp }}/fugue-declarative-release
       run: |
         set -euo pipefail
+        if ! jq -e --arg component "${COMPONENT}" '
+          [.releases[] | select(.component == $component and .delivery.writer == "guardian")] as $match |
+          ($match | length == 1) and ($match[0].transition.type == "edge-group-ab") and
+          ($match[0].transition.edgeGroupAB | type == "object")
+        ' "${EXECUTION}/release-plan.json" >/dev/null; then
+          echo 'Guardian did not produce a successful terminal result. Inspect the submission error and live status for this exact release.' >&2
+          exit 1
+        fi
         "${RELEASE_TOOL}" adopt-committed-monitor "${EXECUTION}" >"${RESULT}.adopted"
         mv "${RESULT}.adopted" "${RESULT}"
     - name: Report retained Worker release waiting for connections

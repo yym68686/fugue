@@ -318,10 +318,7 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 	// Observation refresh must not re-enter the publishable projection's
 	// business readiness gates. Exercise the actual queue, even when its public
 	// DNS evidence is unavailable, and retain every publication/LKG identity.
-	beforeAttempts := map[string]time.Time{}
-	for key, entry := range server.dynamicQuality.entries {
-		beforeAttempts[key] = entry.Attempted
-	}
+	beforeAttempts := server.dynamicQuality.Attempts()
 	hostWakeups := 0
 	_, refreshErr := server.reconcilePlatformConfigurationScope(ctx, platformproducer.Scope, func(context.Context, model.Principal) (platformIntentProjectionResponse, error) {
 		t.Fatal("pending quality refresh re-entered configuration capture")
@@ -343,7 +340,7 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 			t.Fatal("fixture has no dynamic observation job")
 		}
 		for key, before := range beforeAttempts {
-			if !server.dynamicQuality.entries[key].Attempted.After(before) {
+			if !server.dynamicQuality.Attempt(key).At.After(before) {
 				t.Fatal("pending publication stopped observation refresh", key)
 			}
 		}

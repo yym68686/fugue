@@ -13,9 +13,9 @@ import (
 	"net/url"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
+	"fugue/internal/api/internal/appobservation"
 	"fugue/internal/api/internal/appproxy"
 	"fugue/internal/appimages"
 	"fugue/internal/model"
@@ -24,107 +24,11 @@ import (
 	"fugue/internal/runtime"
 
 	"golang.org/x/sync/errgroup"
-	"golang.org/x/sync/singleflight"
-)
-
-const (
-	defaultManagedAppStatusCacheTTL       = 15 * time.Second
-	defaultManagedAppStatusRefreshTimeout = 5 * time.Second
-	defaultManagedAppStatusRefreshBackoff = 15 * time.Second
-	defaultAppObservedStatusMaxAge        = time.Minute
-	managedAppStatusListRefreshKey        = "list"
-	managedAppInventoryRefreshKey         = "inventory"
 )
 
 var (
 	errManagedAppStatusClientUnavailable = errors.New("managed app status client unavailable")
-	errManagedAppStatusRefreshBackoff    = errors.New("managed app status refresh backoff active")
 )
-
-func appObservedStatusFresh(observed *model.AppObservedStatus, now time.Time) bool {
-	if observed == nil || !observed.Fresh {
-		return false
-	}
-	return appObservationTimestampFresh(observed.ObservedAt, now)
-}
-
-// appDisableConverged is the publication gate for the disable idempotency
-// response. Durable app status is only a control-plane projection and can lag
-// a workload that still exists in Kubernetes, so a zero desired/current count
-// is not enough to claim that disable completed. Require a fresh, cluster-
-// identified observation with explicit zero counts for both the controller's
-// desired replicas and the physical serving cohort. Missing evidence fails
-// closed and lets the normal scale-to-zero reconcile repair the state.
-func appDisableConverged(app model.App, now time.Time) bool {
-	if app.Spec.Replicas != 0 || app.Status.CurrentReplicas != 0 {
-		return false
-	}
-	observed := app.ObservedStatus
-	if observed == nil ||
-		!appObservedStatusFresh(observed, now) ||
-		!strings.EqualFold(strings.TrimSpace(observed.Phase), "disabled") ||
-		observed.DesiredReplicas != 0 ||
-		strings.TrimSpace(observed.ClusterID) == "" ||
-		strings.TrimSpace(observed.EvidenceSource) == "" ||
-		observed.RuntimeObjectPresent == nil || !*observed.RuntimeObjectPresent ||
-		observed.NamespacePresent == nil || !*observed.NamespacePresent ||
-		observed.ReadyReplicas == nil || *observed.ReadyReplicas != 0 ||
-		observed.PhysicalReplicas == nil || *observed.PhysicalReplicas != 0 ||
-		observed.PhysicalDesired == nil || *observed.PhysicalDesired != 0 ||
-		len(observed.InvariantViolations) > 0 {
-		return false
-	}
-	return true
-}
-
-func appObservationTimestampFresh(observedAt, now time.Time) bool {
-	if observedAt.IsZero() {
-		return false
-	}
-	if now.IsZero() {
-		now = time.Now().UTC()
-	} else {
-		now = now.UTC()
-	}
-	observedAt = observedAt.UTC()
-	return !observedAt.After(now.Add(30*time.Second)) && now.Sub(observedAt) <= defaultAppObservedStatusMaxAge
-}
-
-// appObservedReadyForServing is the shared publication gate for API surfaces
-// that may render or advertise a green/active application. The observed phase
-// is necessary but never sufficient: every affirmative field must belong to a
-// fresh, cluster-identified, current-generation observation.
-func appObservedReadyForServing(app model.App, now time.Time) bool {
-	observed := app.ObservedStatus
-	if observed == nil || !strings.EqualFold(strings.TrimSpace(observed.Phase), "deployed") ||
-		app.Spec.Replicas <= 0 || observed.DesiredReplicas != app.Spec.Replicas ||
-		!appObservedStatusFresh(observed, now) || strings.TrimSpace(observed.ClusterID) == "" ||
-		strings.TrimSpace(observed.EvidenceSource) == "" || observed.Generation <= 0 ||
-		observed.ObservedGeneration < observed.Generation || len(observed.InvariantViolations) > 0 {
-		return false
-	}
-	if observed.RuntimeObjectPresent == nil || !*observed.RuntimeObjectPresent ||
-		observed.NamespacePresent == nil || !*observed.NamespacePresent ||
-		observed.EndpointPresent == nil || !*observed.EndpointPresent ||
-		observed.EndpointReady == nil || !*observed.EndpointReady ||
-		observed.ImagePresent == nil || !*observed.ImagePresent {
-		return false
-	}
-	if observed.ReadyReplicas == nil || *observed.ReadyReplicas < app.Spec.Replicas ||
-		observed.PhysicalReplicas == nil || *observed.PhysicalReplicas < app.Spec.Replicas ||
-		(app.Spec.Replicas > 0 && *observed.PhysicalReplicas <= 0) {
-		return false
-	}
-	if observed.PhysicalDesired != nil && *observed.PhysicalDesired < app.Spec.Replicas {
-		return false
-	}
-	if model.AppHasClusterService(app.Spec) || model.AppSSHEnabled(app.Spec) {
-		if observed.ServicePresent == nil || !*observed.ServicePresent {
-			return false
-		}
-	}
-	return true
-}
 
 type managedAppStatusClient struct {
 	client      *http.Client
@@ -132,84 +36,15 @@ type managedAppStatusClient struct {
 	bearerToken string
 }
 
-type managedAppStatusCache struct {
-	ttl                  time.Duration
-	refreshTimeout       time.Duration
-	refreshBackoff       time.Duration
-	mu                   sync.RWMutex
-	byApp                map[string]managedAppStatusCacheEntry
-	list                 managedAppStatusListCacheEntry
-	listRefreshNotBefore time.Time
-	observationSequence  uint64
-	group                singleflight.Group
-}
+type managedAppStatusCache = appobservation.Cache
+type managedAppStatusCacheEntry = appobservation.AppEntry
+type managedAppStatusListCacheEntry = appobservation.ListSnapshot
+type managedAppStatusListData = appobservation.ListEntry
+type managedAppObservationSequence = appobservation.Sequence
+type managedAppRuntimeEvidence = appobservation.Evidence
 
-type managedAppStatusCacheEntry struct {
-	managed     runtime.ManagedAppObject
-	found       bool
-	ok          bool
-	clusterID   string
-	evidence    managedAppRuntimeEvidence
-	refreshedAt time.Time
-	expiresAt   time.Time
-	sequence    managedAppObservationSequence
-}
-
-type managedAppStatusListCacheEntry struct {
-	items       map[string]runtime.ManagedAppObject
-	evidence    map[string]managedAppRuntimeEvidence
-	ok          bool
-	clusterID   string
-	refreshedAt time.Time
-	expiresAt   time.Time
-	sequence    managedAppObservationSequence
-}
-
-type managedAppObservationSequence struct {
-	refreshStarted   uint64
-	managedAppsRead  uint64
-	kubeSnapshotRead uint64
-	durableAppsRead  uint64
-	refreshCompleted uint64
-}
-
-// managedAppRuntimeEvidence contains only authoritative results from the same
-// Kubernetes snapshot as the ManagedApp observation. Nil fields mean that a
-// resource is not applicable (for example a background app has no Service),
-// while a non-nil false is an authoritative absence.
-type managedAppRuntimeEvidence struct {
-	appObservationKey            string
-	namespacePresent             *bool
-	servicePresent               *bool
-	endpointPresent              *bool
-	endpointReady                *bool
-	physicalReplicas             *int
-	servingReplicas              *int
-	physicalDesiredReplicas      *int
-	imagePresent                 *bool
-	imageRef                     string
-	currentRuntimeID             string
-	invariantViolations          []string
-	evidenceSources              []string
-	managedGeneration            int64
-	managedObservedGeneration    int64
-	managedImageDigest           string
-	managedDesiredReplicas       int
-	managedReadyReplicas         int
-	deploymentGeneration         int64
-	deploymentObservedGeneration int64
-	deploymentImageDigest        string
-	deploymentReplicas           int
-	deploymentUpdatedReplicas    int
-	deploymentReadyReplicas      int
-	deploymentAvailableReplicas  int
-	imageLocationStatus          string
-	imageLocationSource          string
-	imageLocationObservedAt      time.Time
-	servingReleaseID             string
-	servingReleaseReady          bool
-	servingReleaseCreatedAt      time.Time
-	servingReleaseReadyAt        *time.Time
+func newManagedAppStatusCache(ttl, refreshTimeout time.Duration) managedAppStatusCache {
+	return appobservation.New(ttl, refreshTimeout)
 }
 
 type managedAppKubeSnapshot struct {
@@ -226,12 +61,7 @@ type managedAppKubeSnapshot struct {
 	endpointSlicesAvailable bool
 }
 
-type kubeTypedResourceList[T any] struct {
-	Items    []T `json:"items"`
-	Metadata struct {
-		Continue string `json:"continue"`
-	} `json:"metadata"`
-}
+type kubeTypedResourceList[T any] = appobservation.ResourceList[T]
 type kubeMetadataEvidence = releaseproof.MetadataEvidence
 type kubeServiceRuntimeEvidence = releaseproof.Service
 type kubeEndpointsEvidence struct {
@@ -253,190 +83,6 @@ type kubeNamespaceIdentity struct {
 	Metadata struct {
 		UID string `json:"uid"`
 	} `json:"metadata"`
-}
-
-func newManagedAppStatusCache(ttl, refreshTimeout time.Duration) managedAppStatusCache {
-	if ttl <= 0 {
-		ttl = defaultManagedAppStatusCacheTTL
-	}
-	if refreshTimeout <= 0 {
-		refreshTimeout = defaultManagedAppStatusRefreshTimeout
-	}
-	return managedAppStatusCache{
-		ttl:            ttl,
-		refreshTimeout: refreshTimeout,
-		refreshBackoff: defaultManagedAppStatusRefreshBackoff,
-		byApp:          make(map[string]managedAppStatusCacheEntry),
-	}
-}
-
-func (c *managedAppStatusCache) cacheTTL() time.Duration {
-	if c == nil || c.ttl <= 0 {
-		return defaultManagedAppStatusCacheTTL
-	}
-	return c.ttl
-}
-
-func (c *managedAppStatusCache) refreshTimeoutDuration() time.Duration {
-	if c == nil || c.refreshTimeout <= 0 {
-		return defaultManagedAppStatusRefreshTimeout
-	}
-	return c.refreshTimeout
-}
-
-func (c *managedAppStatusCache) refreshBackoffDuration() time.Duration {
-	if c == nil || c.refreshBackoff <= 0 {
-		return defaultManagedAppStatusRefreshBackoff
-	}
-	return c.refreshBackoff
-}
-
-func (c *managedAppStatusCache) nextObservationSequence() uint64 {
-	if c == nil {
-		return 0
-	}
-	c.mu.Lock()
-	c.observationSequence++
-	sequence := c.observationSequence
-	c.mu.Unlock()
-	return sequence
-}
-
-func (c *managedAppStatusCache) getApp(key string) (managedAppStatusCacheEntry, bool, bool) {
-	if c == nil {
-		return managedAppStatusCacheEntry{}, false, false
-	}
-	c.mu.RLock()
-	entry, ok := c.byApp[key]
-	c.mu.RUnlock()
-	if !ok || !entry.ok {
-		return managedAppStatusCacheEntry{}, false, false
-	}
-	return entry, true, time.Now().After(entry.expiresAt)
-}
-
-func (c *managedAppStatusCache) getObservedApp(key string) (managedAppStatusCacheEntry, bool, bool) {
-	entry, ok, expired := c.getApp(key)
-	if ok && strings.TrimSpace(entry.clusterID) == "" {
-		expired = true
-	}
-	return entry, ok, expired
-}
-
-func (c *managedAppStatusCache) listRefreshAllowed(now time.Time) bool {
-	if c == nil {
-		return true
-	}
-	if now.IsZero() {
-		now = time.Now()
-	}
-	c.mu.RLock()
-	notBefore := c.listRefreshNotBefore
-	c.mu.RUnlock()
-	return notBefore.IsZero() || !now.Before(notBefore)
-}
-
-func (c *managedAppStatusCache) recordListRefreshResult(err error) {
-	if c == nil {
-		return
-	}
-	c.mu.Lock()
-	if err != nil {
-		c.listRefreshNotBefore = time.Now().Add(c.refreshBackoffDuration())
-	} else {
-		c.listRefreshNotBefore = time.Time{}
-	}
-	c.mu.Unlock()
-}
-
-func (c *managedAppStatusCache) setApp(key string, entry managedAppStatusCacheEntry) {
-	if c == nil || strings.TrimSpace(key) == "" {
-		return
-	}
-	c.mu.Lock()
-	if c.byApp == nil {
-		c.byApp = make(map[string]managedAppStatusCacheEntry)
-	}
-	c.byApp[key] = entry
-	c.mu.Unlock()
-}
-
-func (c *managedAppStatusCache) getList() (managedAppStatusListCacheEntry, bool, bool) {
-	if c == nil {
-		return managedAppStatusListCacheEntry{}, false, false
-	}
-	c.mu.RLock()
-	entry := c.list
-	c.mu.RUnlock()
-	if !entry.ok {
-		return managedAppStatusListCacheEntry{}, false, false
-	}
-	return entry, true, time.Now().After(entry.expiresAt)
-}
-
-func (c *managedAppStatusCache) getObservedList() (managedAppStatusListCacheEntry, bool, bool) {
-	entry, ok, expired := c.getList()
-	if ok && strings.TrimSpace(entry.clusterID) == "" {
-		expired = true
-	}
-	return entry, ok, expired
-}
-
-func (c *managedAppStatusCache) setList(entry managedAppStatusListCacheEntry) {
-	if c == nil {
-		return
-	}
-	if entry.items == nil {
-		entry.items = map[string]runtime.ManagedAppObject{}
-	}
-
-	c.mu.Lock()
-	if c.byApp == nil {
-		c.byApp = make(map[string]managedAppStatusCacheEntry)
-	}
-
-	missing := map[string]struct{}{}
-	for appID := range c.byApp {
-		missing[appID] = struct{}{}
-	}
-
-	c.list = entry
-	for appID, managed := range entry.items {
-		c.byApp[appID] = managedAppStatusCacheEntry{
-			managed:     managed,
-			found:       true,
-			ok:          true,
-			clusterID:   entry.clusterID,
-			evidence:    entry.evidence[appID],
-			refreshedAt: entry.refreshedAt,
-			expiresAt:   entry.expiresAt,
-			sequence:    entry.sequence,
-		}
-		delete(missing, appID)
-	}
-	for appID := range missing {
-		c.byApp[appID] = managedAppStatusCacheEntry{
-			found:       false,
-			ok:          true,
-			clusterID:   entry.clusterID,
-			evidence:    entry.evidence[appID],
-			refreshedAt: entry.refreshedAt,
-			expiresAt:   entry.expiresAt,
-			sequence:    entry.sequence,
-		}
-	}
-	c.mu.Unlock()
-}
-
-func (c *managedAppStatusCache) invalidate() {
-	if c == nil {
-		return
-	}
-	c.mu.Lock()
-	c.byApp = make(map[string]managedAppStatusCacheEntry)
-	c.list = managedAppStatusListCacheEntry{}
-	c.listRefreshNotBefore = time.Time{}
-	c.mu.Unlock()
 }
 
 func newManagedAppStatusClient() (*managedAppStatusClient, error) {
@@ -509,7 +155,7 @@ func (c *managedAppStatusClient) getManagedApp(ctx context.Context, app model.Ap
 	if err != nil {
 		return runtime.ManagedAppObject{}, false, err
 	}
-	if err := validateObservedManagedAppObject(managed); err != nil {
+	if err := appobservation.ValidateManagedApp(managed); err != nil {
 		return runtime.ManagedAppObject{}, false, err
 	}
 	return managed, true, nil
@@ -569,115 +215,20 @@ func (c *managedAppStatusClient) deleteManagedApp(ctx context.Context, managed r
 	return c.doRequest(ctx, http.MethodDelete, managedAppAPIPath(managed.Metadata.Namespace, managed.Metadata.Name), "application/json", request, nil)
 }
 
-func validateObservedManagedAppObject(managed runtime.ManagedAppObject) error {
-	if strings.TrimSpace(managed.Metadata.Name) == "" || strings.TrimSpace(managed.Metadata.Namespace) == "" {
-		return fmt.Errorf("managed app object identity is incomplete")
-	}
-	if strings.TrimSpace(managed.Spec.AppID) == "" || strings.TrimSpace(managed.Spec.TenantID) == "" {
-		return fmt.Errorf("managed app spec identity is incomplete")
-	}
-	return nil
-}
-
-// confirmManagedAppLookupAfterNotFound distinguishes a missing namespaced
-// object from a missing/disabled ManagedApp CRD. Kubernetes uses 404 for both
-// cases, so a point GET alone is not sufficient evidence for an unavailable
-// runtime. A successful, fully paginated cluster inventory is the authoritative
-// absence check; any failure must remain unknown.
 func (c *managedAppStatusClient) confirmManagedAppLookupAfterNotFound(ctx context.Context, app model.App) (runtime.ManagedAppObject, bool, error) {
-	if strings.TrimSpace(app.ID) == "" {
-		return runtime.ManagedAppObject{}, false, fmt.Errorf("cannot confirm managed app absence without app id")
-	}
-	items, err := c.listObservedManagedAppsByAppID(ctx)
-	if err != nil {
-		return runtime.ManagedAppObject{}, false, fmt.Errorf("confirm managed app absence from inventory: %w", err)
-	}
-	managed, found := items[strings.TrimSpace(app.ID)]
-	return managed, found, nil
+	return appobservation.ConfirmManagedAppAfterNotFound(ctx, c.doJSON, app.ID)
 }
 
 func (c *managedAppStatusClient) listManagedAppsByAppID(ctx context.Context) (map[string]runtime.ManagedAppObject, error) {
-	return c.listManagedAppsByAppIDWithValidation(ctx, false)
+	return appobservation.ReadLegacyManagedApps(ctx, c.doJSON)
 }
 
-// listObservedManagedAppsByAppID is used only for the cluster-identified
-// observed-status path. Unlike the compatibility inventory used by backing
-// service lifecycle reads, it rejects malformed objects rather than skipping
-// them; otherwise a successful list could falsely authorize absence.
 func (c *managedAppStatusClient) listObservedManagedAppsByAppID(ctx context.Context) (map[string]runtime.ManagedAppObject, error) {
-	return c.listManagedAppsByAppIDWithValidation(ctx, true)
-}
-
-func (c *managedAppStatusClient) listManagedAppsByAppIDWithValidation(ctx context.Context, requireIdentity bool) (map[string]runtime.ManagedAppObject, error) {
-	basePath := "/apis/" + runtime.ManagedAppAPIGroup + "/v1alpha1/" + runtime.ManagedAppPlural
-	items := make(map[string]runtime.ManagedAppObject)
-	seenContinue := make(map[string]struct{})
-	path := basePath
-	for {
-		var list kubeTypedResourceList[runtime.ManagedAppObject]
-		if err := c.doJSON(ctx, path, &list); err != nil {
-			return nil, err
-		}
-		for _, managed := range list.Items {
-			if requireIdentity {
-				if err := validateObservedManagedAppObject(managed); err != nil {
-					return nil, err
-				}
-			}
-			appID := strings.TrimSpace(managed.Spec.AppID)
-			if appID == "" {
-				// Compatibility callers historically use this inventory for
-				// backing-service status and may encounter retained objects that
-				// predate app identity fields. They cannot participate in an
-				// observed-status absence decision, so simply omit them here.
-				continue
-			}
-			if _, exists := items[appID]; exists {
-				return nil, fmt.Errorf("managed app inventory contains duplicate appID %q", appID)
-			}
-			items[appID] = managed
-		}
-
-		continuation := strings.TrimSpace(list.Metadata.Continue)
-		if continuation == "" {
-			return items, nil
-		}
-		if _, exists := seenContinue[continuation]; exists {
-			return nil, fmt.Errorf("managed app inventory pagination repeated continue token")
-		}
-		seenContinue[continuation] = struct{}{}
-		values := url.Values{}
-		values.Set("continue", continuation)
-		path = basePath + "?" + values.Encode()
-	}
+	return appobservation.ReadManagedApps(ctx, c.doJSON)
 }
 
 func listTypedKubeResources[T any](ctx context.Context, c *managedAppStatusClient, basePath string) ([]T, error) {
-	basePath = strings.TrimSpace(basePath)
-	if basePath == "" {
-		return nil, fmt.Errorf("kubernetes resource list path is empty")
-	}
-	items := make([]T, 0)
-	seenContinue := make(map[string]struct{})
-	path := basePath
-	for {
-		var list kubeTypedResourceList[T]
-		if err := c.doJSON(ctx, path, &list); err != nil {
-			return nil, err
-		}
-		items = append(items, list.Items...)
-		continuation := strings.TrimSpace(list.Metadata.Continue)
-		if continuation == "" {
-			return items, nil
-		}
-		if _, exists := seenContinue[continuation]; exists {
-			return nil, fmt.Errorf("kubernetes resource inventory pagination repeated continue token for %s", basePath)
-		}
-		seenContinue[continuation] = struct{}{}
-		values := url.Values{}
-		values.Set("continue", continuation)
-		path = basePath + "?" + values.Encode()
-	}
+	return appobservation.ListResources[T](ctx, c.doJSON, basePath)
 }
 
 // listKubeResourcesOptional is used for EndpointSlice, which is not present
@@ -873,22 +424,10 @@ func (c *managedAppStatusClient) doRequest(ctx context.Context, method, apiPath,
 		return &kubeStatusError{StatusCode: resp.StatusCode, Message: fmt.Sprintf("kubernetes request %s %s failed: status=%d body=%s", method, apiPath, resp.StatusCode, strings.TrimSpace(string(responseBody)))}
 	}
 	if out != nil {
-		limited := &io.LimitedReader{R: resp.Body, N: (32 << 20) + 1}
-		decoder := json.NewDecoder(limited)
-		if err := decoder.Decode(out); err != nil {
-			return fmt.Errorf("decode kubernetes response: %w", err)
-		}
-		var trailing json.RawMessage
-		if err := decoder.Decode(&trailing); err != io.EOF {
-			return fmt.Errorf("kubernetes response contains trailing data or read error: %v", err)
-		}
-		if limited.N <= 0 {
-			return fmt.Errorf("kubernetes response exceeds 32 MiB")
-		}
-	} else {
-		if _, err := io.Copy(io.Discard, resp.Body); err != nil {
-			return fmt.Errorf("read kubernetes response: %w", err)
-		}
+		return appobservation.DecodeResponse(resp.Body, out)
+	}
+	if _, err := io.Copy(io.Discard, resp.Body); err != nil {
+		return fmt.Errorf("read kubernetes response: %w", err)
 	}
 
 	return nil
@@ -902,7 +441,7 @@ func (s *Server) overlayManagedAppStatuses(ctx context.Context, apps []model.App
 	runtimeByID := s.observationRuntimeByID(apps)
 	serverTimingFromContext(ctx).Add("observation_runtimes", time.Since(started))
 
-	cached, ok, expired := s.managedAppStatusCache.getObservedList()
+	cached, ok, expired := s.managedAppStatusCache.GetObservedList()
 	if ok && !expired {
 		return s.applyManagedAppListObservation(apps, cached, runtimeByID, true, "")
 	}
@@ -922,7 +461,7 @@ func (s *Server) overlayManagedAppStatuses(ctx context.Context, apps []model.App
 
 func (s *Server) overlayManagedAppStatus(ctx context.Context, app model.App) model.App {
 	runtimeByID := s.observationRuntimeByID([]model.App{app})
-	cached, ok, expired := s.managedAppStatusCache.getObservedApp(managedAppStatusCacheKey(app))
+	cached, ok, expired := s.managedAppStatusCache.GetObservedApp(managedAppStatusCacheKey(app))
 	if ok && !expired {
 		return s.applyManagedAppObservation(app, cached, runtimeByID, true, "")
 	}
@@ -941,7 +480,7 @@ func (s *Server) overlayManagedAppStatus(ctx context.Context, app model.App) mod
 }
 
 func (s *Server) overlayManagedAppStatusCached(app model.App) model.App {
-	cached, ok, expired := s.managedAppStatusCache.getObservedApp(managedAppStatusCacheKey(app))
+	cached, ok, expired := s.managedAppStatusCache.GetObservedApp(managedAppStatusCacheKey(app))
 	if ok {
 		if expired {
 			s.refreshManagedAppStatusesAsync()
@@ -949,26 +488,12 @@ func (s *Server) overlayManagedAppStatusCached(app model.App) model.App {
 		return s.applyManagedAppObservation(app, cached, s.observationRuntimeByID([]model.App{app}), !expired, "")
 	}
 
-	list, listOK, listExpired := s.managedAppStatusCache.getObservedList()
+	list, listOK, listExpired := s.managedAppStatusCache.GetObservedList()
 	if listOK {
 		if listExpired {
 			s.refreshManagedAppStatusesAsync()
 		}
-		entry := managedAppStatusCacheEntry{
-			managed:     list.items[strings.TrimSpace(app.ID)],
-			found:       false,
-			ok:          true,
-			clusterID:   list.clusterID,
-			evidence:    list.evidence[strings.TrimSpace(app.ID)],
-			refreshedAt: list.refreshedAt,
-			expiresAt:   list.expiresAt,
-			sequence:    list.sequence,
-		}
-		if managed, found := list.items[strings.TrimSpace(app.ID)]; found {
-			entry.managed = managed
-			entry.found = true
-			entry.evidence = list.evidence[strings.TrimSpace(app.ID)]
-		}
+		entry := list.App(strings.TrimSpace(app.ID))
 		return s.applyManagedAppObservation(app, entry, s.observationRuntimeByID([]model.App{app}), !listExpired, "")
 	}
 
@@ -980,7 +505,7 @@ func (s *Server) overlayManagedAppStatusesCached(apps []model.App) []model.App {
 	if len(apps) == 0 {
 		return apps
 	}
-	cached, ok, expired := s.managedAppStatusCache.getObservedList()
+	cached, ok, expired := s.managedAppStatusCache.GetObservedList()
 	if ok {
 		if expired {
 			s.refreshManagedAppStatusesAsync()
@@ -1000,7 +525,7 @@ func (s *Server) overlayManagedAppStatusesForEdgeRoutesCachedWithProvenance(apps
 	if len(apps) == 0 {
 		return apps, nil
 	}
-	cached, ok, expired := s.managedAppStatusCache.getObservedList()
+	cached, ok, expired := s.managedAppStatusCache.GetObservedList()
 	if ok {
 		if expired {
 			s.refreshManagedAppStatusesAsync()
@@ -1009,7 +534,7 @@ func (s *Server) overlayManagedAppStatusesForEdgeRoutesCachedWithProvenance(apps
 		// runtime observation that is still inside the publication freshness SLA.
 		// Marking that short refresh window stale makes edge routes flap on every
 		// cache cycle even though the underlying evidence has not aged out.
-		fresh := appObservationTimestampFresh(cached.refreshedAt, time.Now().UTC())
+		fresh := appobservation.TimestampFresh(cached.RefreshedAt, time.Now().UTC())
 		return s.applyManagedAppListObservation(apps, cached, runtimeByID, fresh, ""), managedAppListObservationProvenance(apps, cached, expired, fresh)
 	}
 	s.refreshManagedAppStatusesAsync()
@@ -1017,11 +542,11 @@ func (s *Server) overlayManagedAppStatusesForEdgeRoutesCachedWithProvenance(apps
 }
 
 func (s *Server) applyManagedAppObservation(app model.App, entry managedAppStatusCacheEntry, runtimeByID map[string]model.Runtime, fresh bool, errorMessage string) model.App {
-	if !entry.found && !appMayUseManagedRuntime(app, runtimeByID) {
+	if !entry.Found && !appMayUseManagedRuntime(app, runtimeByID) {
 		return app
 	}
-	complete := entry.ok
-	if complete && entry.evidence.appObservationKey != "" && entry.evidence.appObservationKey != managedAppRuntimeEvidenceObservationKey(app) {
+	complete := entry.OK
+	if complete && entry.Evidence.AppObservationKey != "" && entry.Evidence.AppObservationKey != managedAppRuntimeEvidenceObservationKey(app) {
 		complete = false
 		fresh = false
 		errorMessage = "cached runtime observation belongs to a different app revision"
@@ -1030,8 +555,8 @@ func (s *Server) applyManagedAppObservation(app model.App, entry managedAppStatu
 	if !complete && strings.TrimSpace(errorMessage) == "" {
 		errorMessage = "live runtime observation is unavailable"
 	}
-	managed := entry.managed
-	if complete && fresh && entry.evidence.servingReleaseReady {
+	managed := entry.Managed
+	if complete && fresh && entry.Evidence.ServingReleaseReady {
 		if managed.Metadata.Generation <= 0 {
 			managed.Metadata.Generation = 1
 		}
@@ -1039,29 +564,29 @@ func (s *Server) applyManagedAppObservation(app model.App, entry managedAppStatu
 		managed.Status.Phase = runtime.ManagedAppPhaseReady
 		managed.Status.DesiredReplicas = app.Spec.Replicas
 		managed.Status.ReadyReplicas = app.Spec.Replicas
-		managed.Status.Message = "stable release " + entry.evidence.servingReleaseID + " is serving the desired image"
+		managed.Status.Message = "stable release " + entry.Evidence.ServingReleaseID + " is serving the desired image"
 	}
 	observed := runtime.CalculateAppObservedStatus(app, runtime.AppRuntimeObservation{
 		ManagedApp:              managed,
-		Found:                   entry.found,
+		Found:                   entry.Found,
 		Complete:                complete,
 		Fresh:                   fresh && complete,
-		ObservedAt:              entry.refreshedAt,
-		ClusterID:               entry.clusterID,
+		ObservedAt:              entry.RefreshedAt,
+		ClusterID:               entry.ClusterID,
 		EvidenceSource:          runtime.AppObservationSourceKubernetesAPI,
-		EvidenceSources:         entry.evidence.evidenceSources,
-		NamespacePresent:        entry.evidence.namespacePresent,
-		ServicePresent:          entry.evidence.servicePresent,
-		EndpointPresent:         entry.evidence.endpointPresent,
-		EndpointReady:           entry.evidence.endpointReady,
-		PhysicalReplicas:        entry.evidence.physicalReplicas,
-		ServingReplicas:         entry.evidence.servingReplicas,
-		PhysicalDesiredReplicas: entry.evidence.physicalDesiredReplicas,
-		ImagePresent:            entry.evidence.imagePresent,
-		ImageRef:                entry.evidence.imageRef,
-		CurrentRuntimeID:        entry.evidence.currentRuntimeID,
-		ServingReleaseID:        entry.evidence.servingReleaseID,
-		InvariantViolations:     entry.evidence.invariantViolations,
+		EvidenceSources:         entry.Evidence.EvidenceSources,
+		NamespacePresent:        entry.Evidence.NamespacePresent,
+		ServicePresent:          entry.Evidence.ServicePresent,
+		EndpointPresent:         entry.Evidence.EndpointPresent,
+		EndpointReady:           entry.Evidence.EndpointReady,
+		PhysicalReplicas:        entry.Evidence.PhysicalReplicas,
+		ServingReplicas:         entry.Evidence.ServingReplicas,
+		PhysicalDesiredReplicas: entry.Evidence.PhysicalDesiredReplicas,
+		ImagePresent:            entry.Evidence.ImagePresent,
+		ImageRef:                entry.Evidence.ImageRef,
+		CurrentRuntimeID:        entry.Evidence.CurrentRuntimeID,
+		ServingReleaseID:        entry.Evidence.ServingReleaseID,
+		InvariantViolations:     entry.Evidence.InvariantViolations,
 		ErrorMessage:            errorMessage,
 	})
 	out := runtime.ApplyAppObservedStatus(app, observed)
@@ -1069,12 +594,12 @@ func (s *Server) applyManagedAppObservation(app model.App, entry managedAppStatu
 		// The effective status describes this specific observed release. The
 		// ManagedApp can still carry readiness history from its old canonical pod.
 		out.Status.CurrentReleaseStartedAt = nil
-		if at := entry.evidence.servingReleaseCreatedAt; !at.IsZero() {
+		if at := entry.Evidence.ServingReleaseCreatedAt; !at.IsZero() {
 			started := at.UTC()
 			out.Status.CurrentReleaseStartedAt = &started
 		}
 		out.Status.CurrentReleaseReadyAt = nil
-		if at := entry.evidence.servingReleaseReadyAt; at != nil && !at.IsZero() {
+		if at := entry.Evidence.ServingReleaseReadyAt; at != nil && !at.IsZero() {
 			ready := at.UTC()
 			out.Status.CurrentReleaseReadyAt = &ready
 		}
@@ -1085,24 +610,14 @@ func (s *Server) applyManagedAppObservation(app model.App, entry managedAppStatu
 func (s *Server) applyManagedAppListObservation(apps []model.App, entry managedAppStatusListCacheEntry, runtimeByID map[string]model.Runtime, fresh bool, errorMessage string) []model.App {
 	out := make([]model.App, 0, len(apps))
 	for _, app := range apps {
-		managed, found := entry.items[strings.TrimSpace(app.ID)]
-		evidence := entry.evidence[strings.TrimSpace(app.ID)]
-		out = append(out, s.applyManagedAppObservation(app, managedAppStatusCacheEntry{
-			managed:     managed,
-			found:       found,
-			ok:          entry.ok,
-			clusterID:   entry.clusterID,
-			evidence:    evidence,
-			refreshedAt: entry.refreshedAt,
-			expiresAt:   entry.expiresAt,
-			sequence:    entry.sequence,
-		}, runtimeByID, fresh, errorMessage))
+		observation := entry.App(strings.TrimSpace(app.ID))
+		out = append(out, s.applyManagedAppObservation(app, observation, runtimeByID, fresh, errorMessage))
 	}
 	return out
 }
 
 func (s *Server) applyUnknownManagedAppObservation(apps []model.App, runtimeByID map[string]model.Runtime, errorMessage string) []model.App {
-	entry := managedAppStatusCacheEntry{ok: false, refreshedAt: time.Now().UTC()}
+	entry := managedAppStatusCacheEntry{OK: false, RefreshedAt: time.Now().UTC()}
 	out := make([]model.App, 0, len(apps))
 	for _, app := range apps {
 		out = append(out, s.applyManagedAppObservation(app, entry, runtimeByID, false, errorMessage))
@@ -1256,7 +771,7 @@ func (s *Server) managedAppStatusClient() (*managedAppStatusClient, error) {
 }
 
 func (s *Server) managedAppStatusRefreshContext(parent context.Context) (context.Context, context.CancelFunc) {
-	timeout := s.managedAppStatusCache.refreshTimeoutDuration()
+	timeout := s.managedAppStatusCache.RefreshTimeout()
 	if parent == nil {
 		return context.WithTimeout(context.Background(), timeout)
 	}
@@ -1264,7 +779,7 @@ func (s *Server) managedAppStatusRefreshContext(parent context.Context) (context
 }
 
 func (s *Server) shouldLogManagedAppStatusError(err error) bool {
-	return err != nil && !errors.Is(err, errManagedAppStatusClientUnavailable) && !errors.Is(err, errManagedAppStatusRefreshBackoff)
+	return err != nil && !errors.Is(err, errManagedAppStatusClientUnavailable) && !errors.Is(err, appobservation.ErrRefreshBackoff)
 }
 
 func (s *Server) buildManagedAppRuntimeEvidence(
@@ -1284,31 +799,31 @@ func (s *Server) buildManagedAppRuntimeEvidenceWithStoreSnapshot(
 	storeSnapshot *managedAppStoreSnapshot,
 ) (managedAppRuntimeEvidence, error) {
 	evidence := managedAppRuntimeEvidence{
-		appObservationKey: managedAppRuntimeEvidenceObservationKey(app),
-		evidenceSources:   []string{runtime.AppObservationSourceKubernetesAPI},
+		AppObservationKey: managedAppRuntimeEvidenceObservationKey(app),
+		EvidenceSources:   []string{runtime.AppObservationSourceKubernetesAPI},
 	}
 	if found {
-		evidence.managedGeneration = managed.Metadata.Generation
-		evidence.managedObservedGeneration = managed.Status.ObservedGeneration
-		evidence.managedImageDigest = edgeObservationDigest(managed.Spec.AppSpec.Image)
-		evidence.managedDesiredReplicas = managed.Status.DesiredReplicas
-		evidence.managedReadyReplicas = managed.Status.ReadyReplicas
+		evidence.ManagedGeneration = managed.Metadata.Generation
+		evidence.ManagedObservedGeneration = managed.Status.ObservedGeneration
+		evidence.ManagedImageDigest = edgeObservationDigest(managed.Spec.AppSpec.Image)
+		evidence.ManagedDesiredReplicas = managed.Status.DesiredReplicas
+		evidence.ManagedReadyReplicas = managed.Status.ReadyReplicas
 		expectedName := strings.TrimSpace(runtime.ManagedAppResourceName(app))
 		expectedNamespace := strings.TrimSpace(runtime.NamespaceForTenant(app.TenantID))
 		if observedName := strings.TrimSpace(managed.Metadata.Name); observedName != expectedName {
-			evidence.invariantViolations = append(evidence.invariantViolations, "managed_app_name_mismatch")
+			evidence.InvariantViolations = append(evidence.InvariantViolations, "managed_app_name_mismatch")
 		}
 		if observedNamespace := strings.TrimSpace(managed.Metadata.Namespace); observedNamespace != expectedNamespace {
-			evidence.invariantViolations = append(evidence.invariantViolations, "managed_app_namespace_mismatch")
+			evidence.InvariantViolations = append(evidence.InvariantViolations, "managed_app_namespace_mismatch")
 		}
 		if observedAppID := strings.TrimSpace(managed.Spec.AppID); observedAppID != "" && observedAppID != strings.TrimSpace(app.ID) {
-			evidence.invariantViolations = append(evidence.invariantViolations, "managed_app_identity_mismatch")
+			evidence.InvariantViolations = append(evidence.InvariantViolations, "managed_app_identity_mismatch")
 		}
 		if observedTenantID := strings.TrimSpace(managed.Spec.TenantID); observedTenantID != "" && observedTenantID != strings.TrimSpace(app.TenantID) {
-			evidence.invariantViolations = append(evidence.invariantViolations, "managed_app_tenant_mismatch")
+			evidence.InvariantViolations = append(evidence.InvariantViolations, "managed_app_tenant_mismatch")
 		}
 		observedRuntimeID := strings.TrimSpace(managed.Spec.AppSpec.RuntimeID)
-		evidence.currentRuntimeID = observedRuntimeID
+		evidence.CurrentRuntimeID = observedRuntimeID
 		if observedRuntimeID != "" {
 			expectedRuntimeIDs := map[string]struct{}{}
 			for _, runtimeID := range []string{app.Spec.RuntimeID, app.Status.CurrentRuntimeID} {
@@ -1318,7 +833,7 @@ func (s *Server) buildManagedAppRuntimeEvidenceWithStoreSnapshot(
 			}
 			if len(expectedRuntimeIDs) > 0 {
 				if _, matches := expectedRuntimeIDs[observedRuntimeID]; !matches {
-					evidence.invariantViolations = append(evidence.invariantViolations, "managed_app_runtime_mismatch")
+					evidence.InvariantViolations = append(evidence.InvariantViolations, "managed_app_runtime_mismatch")
 				}
 			}
 		}
@@ -1326,7 +841,7 @@ func (s *Server) buildManagedAppRuntimeEvidenceWithStoreSnapshot(
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	_, namespaceExists := snapshot.namespaces[strings.TrimSpace(namespace)]
 	namespacePresent := namespaceExists
-	evidence.namespacePresent = &namespacePresent
+	evidence.NamespacePresent = &namespacePresent
 
 	// Use the durable spec as the identity source. A found ManagedApp can
 	// carry a stale/foreign spec during a migration; its metadata identity is
@@ -1365,7 +880,7 @@ func (s *Server) buildManagedAppRuntimeEvidenceWithStoreSnapshot(
 	if serviceRequired {
 		_, serviceExists := snapshot.services[serviceKey]
 		servicePresent := serviceExists
-		evidence.servicePresent = &servicePresent
+		evidence.ServicePresent = &servicePresent
 		endpoint, endpointExists := snapshot.endpoints[serviceKey]
 		slice := snapshot.endpointSlices[serviceKey]
 		// Prefer EndpointSlice whenever that API is available, even when this
@@ -1382,8 +897,8 @@ func (s *Server) buildManagedAppRuntimeEvidenceWithStoreSnapshot(
 			endpointPresent = slice.Present
 			endpointReady = slice.Present && slice.ReadyAddresses > 0
 		}
-		evidence.endpointPresent = &endpointPresent
-		evidence.endpointReady = &endpointReady
+		evidence.EndpointPresent = &endpointPresent
+		evidence.EndpointReady = &endpointReady
 	}
 	deploymentImageMatches := false
 	if deploymentRequired {
@@ -1393,13 +908,13 @@ func (s *Server) buildManagedAppRuntimeEvidenceWithStoreSnapshot(
 		servingReady := 0
 		if deploymentExists {
 			servingReady = model.MinObservedReplicaCount(deployment.Status.ReadyReplicas, deployment.Status.AvailableReplicas)
-			evidence.deploymentGeneration = deployment.Metadata.Generation
-			evidence.deploymentObservedGeneration = deployment.Status.ObservedGeneration
-			evidence.deploymentImageDigest = edgeObservationDigest(firstDeploymentContainerImage(deployment))
-			evidence.deploymentReplicas = deployment.Status.Replicas
-			evidence.deploymentUpdatedReplicas = deployment.Status.UpdatedReplicas
-			evidence.deploymentReadyReplicas = deployment.Status.ReadyReplicas
-			evidence.deploymentAvailableReplicas = deployment.Status.AvailableReplicas
+			evidence.DeploymentGeneration = deployment.Metadata.Generation
+			evidence.DeploymentObservedGeneration = deployment.Status.ObservedGeneration
+			evidence.DeploymentImageDigest = edgeObservationDigest(firstDeploymentContainerImage(deployment))
+			evidence.DeploymentReplicas = deployment.Status.Replicas
+			evidence.DeploymentUpdatedReplicas = deployment.Status.UpdatedReplicas
+			evidence.DeploymentReadyReplicas = deployment.Status.ReadyReplicas
+			evidence.DeploymentAvailableReplicas = deployment.Status.AvailableReplicas
 			if deployment.Spec.Replicas != nil {
 				physicalDesired = *deployment.Spec.Replicas
 			}
@@ -1422,14 +937,14 @@ func (s *Server) buildManagedAppRuntimeEvidenceWithStoreSnapshot(
 				storedStatus = *app.StoredStatus
 			}
 			if runtimeID := strings.TrimSpace(storedStatus.CurrentRuntimeID); runtimeID != "" {
-				evidence.currentRuntimeID = runtimeID
+				evidence.CurrentRuntimeID = runtimeID
 			}
 		}
-		evidence.physicalDesiredReplicas = &physicalDesired
-		evidence.physicalReplicas = &physicalReady
-		evidence.servingReplicas = &servingReady
+		evidence.PhysicalDesiredReplicas = &physicalDesired
+		evidence.PhysicalReplicas = &physicalReady
+		evidence.ServingReplicas = &servingReady
 		if deploymentExists && (deployment.Metadata.Generation <= 0 || deployment.Status.ObservedGeneration < deployment.Metadata.Generation) {
-			evidence.invariantViolations = append(evidence.invariantViolations, "deployment_generation_unobserved")
+			evidence.InvariantViolations = append(evidence.InvariantViolations, "deployment_generation_unobserved")
 		}
 	}
 
@@ -1441,7 +956,7 @@ func (s *Server) buildManagedAppRuntimeEvidenceWithStoreSnapshot(
 		imageRef = strings.TrimSpace(servingRelease.ResolvedImageRef)
 	}
 	if imageRef != "" {
-		evidence.imageRef = imageRef
+		evidence.ImageRef = imageRef
 		managedImage := strings.Contains(imageRef, "/fugue-apps/")
 		if managedImage && s != nil && s.store != nil {
 			observedRuntimeID := strings.TrimSpace(app.Spec.RuntimeID)
@@ -1458,11 +973,11 @@ func (s *Server) buildManagedAppRuntimeEvidenceWithStoreSnapshot(
 			if err != nil {
 				return managedAppRuntimeEvidence{}, err
 			}
-			evidence.imagePresent = present
-			evidence.imageLocationStatus = locationObservation.status
-			evidence.imageLocationSource = locationObservation.source
-			evidence.imageLocationObservedAt = locationObservation.observedAt
-			evidence.evidenceSources = append(evidence.evidenceSources, "image_location_store")
+			evidence.ImagePresent = present
+			evidence.ImageLocationStatus = locationObservation.status
+			evidence.ImageLocationSource = locationObservation.source
+			evidence.ImageLocationObservedAt = locationObservation.observedAt
+			evidence.EvidenceSources = append(evidence.EvidenceSources, "image_location_store")
 		}
 		if deployment, deploymentExists := snapshot.deployments[deploymentKey]; deploymentExists &&
 			deploymentCurrentCohortComplete(deployment) {
@@ -1470,24 +985,24 @@ func (s *Server) buildManagedAppRuntimeEvidenceWithStoreSnapshot(
 			if deployedImage != "" {
 				matches := s.observedRuntimeImageRefsEquivalent(app, imageRef, deployedImage)
 				if matches {
-					if evidence.imagePresent == nil {
-						evidence.imagePresent = &matches
+					if evidence.ImagePresent == nil {
+						evidence.ImagePresent = &matches
 					}
 				} else {
-					evidence.invariantViolations = append(evidence.invariantViolations, "current_image_mismatch")
+					evidence.InvariantViolations = append(evidence.InvariantViolations, "current_image_mismatch")
 				}
 			}
 		}
 	}
 	if servingReleaseFound && found && app.Spec.Replicas > 0 && namespacePresent && deploymentImageMatches &&
-		evidence.physicalDesiredReplicas != nil && *evidence.physicalDesiredReplicas >= app.Spec.Replicas &&
-		evidence.physicalReplicas != nil && *evidence.physicalReplicas >= app.Spec.Replicas &&
-		(!serviceRequired || (boolPointerTrue(evidence.servicePresent) && boolPointerTrue(evidence.endpointReady))) {
-		evidence.servingReleaseReady = true
-		evidence.servingReleaseID = strings.TrimSpace(servingRelease.ID)
-		evidence.servingReleaseCreatedAt = servingRelease.CreatedAt
-		evidence.servingReleaseReadyAt = servingRelease.ReadyAt
-		evidence.evidenceSources = append(evidence.evidenceSources, "app_release_traffic_policy")
+		evidence.PhysicalDesiredReplicas != nil && *evidence.PhysicalDesiredReplicas >= app.Spec.Replicas &&
+		evidence.PhysicalReplicas != nil && *evidence.PhysicalReplicas >= app.Spec.Replicas &&
+		(!serviceRequired || (boolPointerTrue(evidence.ServicePresent) && boolPointerTrue(evidence.EndpointReady))) {
+		evidence.ServingReleaseReady = true
+		evidence.ServingReleaseID = strings.TrimSpace(servingRelease.ID)
+		evidence.ServingReleaseCreatedAt = servingRelease.CreatedAt
+		evidence.ServingReleaseReadyAt = servingRelease.ReadyAt
+		evidence.EvidenceSources = append(evidence.EvidenceSources, "app_release_traffic_policy")
 	}
 
 	// Record contradictions as explicit invariant evidence. The calculator
@@ -1499,7 +1014,7 @@ func (s *Server) buildManagedAppRuntimeEvidenceWithStoreSnapshot(
 			storedPhase = app.StoredStatus.Phase
 		}
 		if strings.EqualFold(strings.TrimSpace(storedPhase), "deployed") && managed.Status.ReadyReplicas == 0 {
-			evidence.invariantViolations = append(evidence.invariantViolations, "stored_deployed_but_observed_ready_zero")
+			evidence.InvariantViolations = append(evidence.InvariantViolations, "stored_deployed_but_observed_ready_zero")
 		}
 	}
 	return evidence, nil
@@ -1688,15 +1203,15 @@ func (s *Server) currentManagedImagePresenceWithStoreSnapshot(app model.App, ima
 }
 
 func (s *Server) fetchManagedAppStatus(ctx context.Context, app model.App) (entry managedAppStatusCacheEntry, err error) {
-	sequence := managedAppObservationSequence{refreshStarted: s.managedAppStatusCache.nextObservationSequence()}
-	s.logManagedAppRefreshEvent("by_app", "start", "started", sequence.refreshStarted, nil)
+	sequence := managedAppObservationSequence{RefreshStarted: s.managedAppStatusCache.NextSequence()}
+	s.logManagedAppRefreshEvent("by_app", "start", "started", sequence.RefreshStarted, nil)
 	defer func() {
-		if sequence.refreshCompleted == 0 {
-			failedSequence := s.managedAppStatusCache.nextObservationSequence()
+		if sequence.RefreshCompleted == 0 {
+			failedSequence := s.managedAppStatusCache.NextSequence()
 			s.logManagedAppRefreshEvent("by_app", "end", "error", failedSequence, err)
 		}
 	}()
-	sequence.durableAppsRead = s.managedAppStatusCache.nextObservationSequence()
+	sequence.DurableAppsRead = s.managedAppStatusCache.NextSequence()
 	client, err := s.managedAppStatusClient()
 	if err != nil {
 		return managedAppStatusCacheEntry{}, err
@@ -1723,7 +1238,7 @@ func (s *Server) fetchManagedAppStatus(ctx context.Context, app model.App) (entr
 			return managedAppStatusCacheEntry{}, err
 		}
 	}
-	sequence.managedAppsRead = s.managedAppStatusCache.nextObservationSequence()
+	sequence.ManagedAppsRead = s.managedAppStatusCache.NextSequence()
 	confirmedClusterID, err := client.getClusterID(refreshCtx)
 	if err != nil {
 		return managedAppStatusCacheEntry{}, err
@@ -1737,7 +1252,7 @@ func (s *Server) fetchManagedAppStatus(ctx context.Context, app model.App) (entr
 		if snapshotErr != nil {
 			return managedAppStatusCacheEntry{}, snapshotErr
 		}
-		sequence.kubeSnapshotRead = s.managedAppStatusCache.nextObservationSequence()
+		sequence.KubeSnapshotRead = s.managedAppStatusCache.NextSequence()
 		finalClusterID, finalErr := client.getClusterID(refreshCtx)
 		if finalErr != nil {
 			return managedAppStatusCacheEntry{}, finalErr
@@ -1752,19 +1267,19 @@ func (s *Server) fetchManagedAppStatus(ctx context.Context, app model.App) (entr
 	}
 
 	now := time.Now().UTC()
-	sequence.refreshCompleted = s.managedAppStatusCache.nextObservationSequence()
+	sequence.RefreshCompleted = s.managedAppStatusCache.NextSequence()
 	entry = managedAppStatusCacheEntry{
-		managed:     managed,
-		found:       found,
-		ok:          true,
-		clusterID:   clusterID,
-		evidence:    evidence,
-		refreshedAt: now,
-		expiresAt:   now.Add(s.managedAppStatusCache.cacheTTL()),
-		sequence:    sequence,
+		Managed:     managed,
+		Found:       found,
+		OK:          true,
+		ClusterID:   clusterID,
+		Evidence:    evidence,
+		RefreshedAt: now,
+		ExpiresAt:   now.Add(s.managedAppStatusCache.TTL()),
+		Sequence:    sequence,
 	}
-	s.managedAppStatusCache.setApp(managedAppStatusCacheKey(app), entry)
-	s.logManagedAppRefreshEvent("by_app", "end", "success", sequence.refreshCompleted, nil)
+	s.managedAppStatusCache.SetApp(managedAppStatusCacheKey(app), entry)
+	s.logManagedAppRefreshEvent("by_app", "end", "success", sequence.RefreshCompleted, nil)
 	return entry, nil
 }
 
@@ -1774,15 +1289,9 @@ func (s *Server) refreshManagedAppStatus(ctx context.Context, app model.App) (ma
 		return managedAppStatusCacheEntry{}, fmt.Errorf("managed app cache key is empty")
 	}
 
-	value, err, _ := s.managedAppStatusCache.group.Do("app:"+key, func() (any, error) {
+	return s.managedAppStatusCache.RefreshApp(key, func() (managedAppStatusCacheEntry, error) {
 		return s.fetchManagedAppStatus(ctx, app)
 	})
-	if err != nil {
-		return managedAppStatusCacheEntry{}, err
-	}
-
-	entry, _ := value.(managedAppStatusCacheEntry)
-	return entry, nil
 }
 
 func (s *Server) fetchManagedAppStatuses(ctx context.Context) (managedAppStatusListCacheEntry, error) {
@@ -1804,11 +1313,11 @@ func (s *Server) fetchManagedAppInventoryWithClusterIdentity(ctx context.Context
 	if requireClusterIdentity {
 		cacheLayer = "list"
 	}
-	sequence := managedAppObservationSequence{refreshStarted: s.managedAppStatusCache.nextObservationSequence()}
-	s.logManagedAppRefreshEvent(cacheLayer, "start", "started", sequence.refreshStarted, nil)
+	sequence := managedAppObservationSequence{RefreshStarted: s.managedAppStatusCache.NextSequence()}
+	s.logManagedAppRefreshEvent(cacheLayer, "start", "started", sequence.RefreshStarted, nil)
 	defer func() {
-		if sequence.refreshCompleted == 0 {
-			failedSequence := s.managedAppStatusCache.nextObservationSequence()
+		if sequence.RefreshCompleted == 0 {
+			failedSequence := s.managedAppStatusCache.NextSequence()
 			s.logManagedAppRefreshEvent(cacheLayer, "end", "error", failedSequence, err)
 		}
 	}()
@@ -1839,7 +1348,7 @@ func (s *Server) fetchManagedAppInventoryWithClusterIdentity(ctx context.Context
 		return managedAppStatusListCacheEntry{}, err
 	}
 	mark("observation_managed_objects")
-	sequence.managedAppsRead = s.managedAppStatusCache.nextObservationSequence()
+	sequence.ManagedAppsRead = s.managedAppStatusCache.NextSequence()
 	if requireClusterIdentity {
 		confirmedClusterID, err := client.getClusterID(refreshCtx)
 		if err != nil {
@@ -1857,7 +1366,7 @@ func (s *Server) fetchManagedAppInventoryWithClusterIdentity(ctx context.Context
 			return managedAppStatusListCacheEntry{}, snapshotErr
 		}
 		mark("observation_kubernetes_snapshot")
-		sequence.kubeSnapshotRead = s.managedAppStatusCache.nextObservationSequence()
+		sequence.KubeSnapshotRead = s.managedAppStatusCache.NextSequence()
 		finalClusterID, finalErr := client.getClusterID(refreshCtx)
 		if finalErr != nil {
 			return managedAppStatusListCacheEntry{}, finalErr
@@ -1872,7 +1381,7 @@ func (s *Server) fetchManagedAppInventoryWithClusterIdentity(ctx context.Context
 			if err != nil {
 				return managedAppStatusListCacheEntry{}, fmt.Errorf("list apps for runtime evidence: %w", err)
 			}
-			sequence.durableAppsRead = s.managedAppStatusCache.nextObservationSequence()
+			sequence.DurableAppsRead = s.managedAppStatusCache.NextSequence()
 		}
 		mark("observation_durable_apps")
 		appsByID := make(map[string]model.App, len(apps))
@@ -1920,15 +1429,15 @@ func (s *Server) fetchManagedAppInventoryWithClusterIdentity(ctx context.Context
 	}
 
 	now := time.Now().UTC()
-	sequence.refreshCompleted = s.managedAppStatusCache.nextObservationSequence()
-	entry = managedAppStatusListCacheEntry{
-		items:       items,
-		evidence:    evidenceByAppID,
-		ok:          true,
-		clusterID:   clusterID,
-		refreshedAt: now,
-		expiresAt:   now.Add(s.managedAppStatusCache.cacheTTL()),
-		sequence:    sequence,
+	sequence.RefreshCompleted = s.managedAppStatusCache.NextSequence()
+	data := managedAppStatusListData{
+		Items:       items,
+		Evidence:    evidenceByAppID,
+		OK:          true,
+		ClusterID:   clusterID,
+		RefreshedAt: now,
+		ExpiresAt:   now.Add(s.managedAppStatusCache.TTL()),
+		Sequence:    sequence,
 	}
 	// Only a cluster-identified inventory may populate the observed-status
 	// cache.  The backing-service inventory path intentionally predates the
@@ -1937,56 +1446,32 @@ func (s *Server) fetchManagedAppInventoryWithClusterIdentity(ctx context.Context
 	// fresh runtime evidence, making Console/Edge report unknown or (worse)
 	// reuse an unrelated inventory as observed state.
 	if requireClusterIdentity {
-		s.managedAppStatusCache.setList(entry)
+		entry = s.managedAppStatusCache.SetList(data)
+	} else {
+		entry = appobservation.NewListSnapshot(data)
 	}
-	s.logManagedAppRefreshEvent(cacheLayer, "end", "success", sequence.refreshCompleted, nil)
+	s.logManagedAppRefreshEvent(cacheLayer, "end", "success", sequence.RefreshCompleted, nil)
 	return entry, nil
 }
 
 func (s *Server) refreshManagedAppInventory(ctx context.Context) (managedAppStatusListCacheEntry, error) {
-	value, err, _ := s.managedAppStatusCache.group.Do(managedAppInventoryRefreshKey, func() (any, error) {
+	return s.managedAppStatusCache.RefreshInventory(func() (managedAppStatusListCacheEntry, error) {
 		return s.fetchManagedAppInventory(ctx)
 	})
-	if err != nil {
-		return managedAppStatusListCacheEntry{}, err
-	}
-	entry, _ := value.(managedAppStatusListCacheEntry)
-	return entry, nil
 }
 
 func (s *Server) refreshManagedAppStatuses(ctx context.Context) (managedAppStatusListCacheEntry, error) {
-	if !s.managedAppStatusCache.listRefreshAllowed(time.Now()) {
-		return managedAppStatusListCacheEntry{}, errManagedAppStatusRefreshBackoff
-	}
-	value, err, _ := s.managedAppStatusCache.group.Do(managedAppStatusListRefreshKey, func() (any, error) {
-		if !s.managedAppStatusCache.listRefreshAllowed(time.Now()) {
-			return managedAppStatusListCacheEntry{}, errManagedAppStatusRefreshBackoff
-		}
-		entry, err := s.fetchManagedAppStatuses(ctx)
-		s.managedAppStatusCache.recordListRefreshResult(err)
-		return entry, err
+	return s.managedAppStatusCache.RefreshList(func() (managedAppStatusListCacheEntry, error) {
+		return s.fetchManagedAppStatuses(ctx)
 	})
-	if err != nil {
-		return managedAppStatusListCacheEntry{}, err
-	}
-
-	entry, _ := value.(managedAppStatusListCacheEntry)
-	return entry, nil
 }
 
 func (s *Server) refreshManagedAppStatusesAsync() {
-	if !s.managedAppStatusCache.listRefreshAllowed(time.Now()) {
-		return
-	}
-	s.managedAppStatusCache.group.DoChan(managedAppStatusListRefreshKey, func() (any, error) {
-		if !s.managedAppStatusCache.listRefreshAllowed(time.Now()) {
-			return managedAppStatusListCacheEntry{}, errManagedAppStatusRefreshBackoff
-		}
-		entry, err := s.fetchManagedAppStatuses(context.Background())
-		s.managedAppStatusCache.recordListRefreshResult(err)
+	s.managedAppStatusCache.RefreshListAsync(func() (managedAppStatusListCacheEntry, error) {
+		return s.fetchManagedAppStatuses(context.Background())
+	}, func(err error) {
 		if err != nil && s.shouldLogManagedAppStatusError(err) && s.log != nil {
 			s.log.Printf("managed app status background list refresh error: %v", err)
 		}
-		return entry, err
 	})
 }

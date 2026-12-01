@@ -3,20 +3,15 @@ package api
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/sha512"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
-	"path"
-	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
+	"fugue/internal/backupworker"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
 	"fugue/internal/store"
@@ -229,38 +224,15 @@ func (s *Server) inspectOrphanManifestAdoption(ctx context.Context, req orphanMa
 }
 
 func (s *Server) verifyAdoptionLonghornRemote(ctx context.Context, runID string, m model.BackupManifest) error {
-	ns, name, volume, targetName := adoptionLonghornNamespace(m), m.Metadata["longhorn_backup_name"], m.Metadata["volume_name"], m.Metadata["backup_target_name"]
-	for _, value := range []string{ns, name, volume, targetName} {
-		if !longhornResourceName.MatchString(value) {
-			return errors.New("manifest has invalid Longhorn identity")
-		}
-	}
+	return backupworker.VerifyLonghornRemote(ctx, s.openBackupLonghornRecoveryClient, adoptionLonghornNamespace(m), runID, m)
+}
+
+func (s *Server) openBackupLonghornRecoveryClient() (backupworker.LonghornClient, error) {
 	client, err := s.newBackupLonghornClient("")
 	if err != nil {
-		return errors.New("Longhorn inventory is unavailable")
+		return nil, err
 	}
-	defer client.closeIdleConnections()
-	remote, err := longhornGet(ctx, client, ns, "backups", name)
-	if err != nil {
-		return fmt.Errorf("inspect recorded Longhorn backup: %w", err)
-	}
-	meta, _ := remote["metadata"].(map[string]any)
-	labels, _ := meta["labels"].(map[string]any)
-	status, _ := remote["status"].(map[string]any)
-	spec, _ := remote["spec"].(map[string]any)
-	if meta["deletionTimestamp"] != nil || longhornStringValue(labels["fugue.pro/backup-run"]) != runID || longhornStringValue(status["state"]) != "Completed" || longhornStringValue(status["error"]) != "" || longhornStringValue(status["volumeName"]) != volume || longhornStringValue(status["url"]) != m.Metadata["longhorn_backup_url"] || longhornStringValue(spec["snapshotName"]) != m.Metadata["snapshot_name"] {
-		return errors.New("Longhorn backup is not a matching completed remote snapshot")
-	}
-	target, err := longhornGet(ctx, client, ns, "backuptargets", targetName)
-	if err != nil {
-		return fmt.Errorf("inspect Longhorn target: %w", err)
-	}
-	targetSpec, _ := target["spec"].(map[string]any)
-	targetStatus, _ := target["status"].(map[string]any)
-	if !boolValue(targetStatus["available"]) || longhornStringValue(targetSpec["backupTargetURL"]) != m.Metadata["backup_target_url"] {
-		return errors.New("Longhorn target identity or availability is unverified")
-	}
-	return nil
+	return backupLonghornClient{client}, nil
 }
 
 func adoptionLonghornNamespace(m model.BackupManifest) string {
@@ -268,64 +240,9 @@ func adoptionLonghornNamespace(m model.BackupManifest) string {
 }
 
 func adoptionLonghornConfigKey(objects *dataObjectBackend, m model.BackupManifest) (string, error) {
-	volume, name := m.Metadata["volume_name"], m.Metadata["longhorn_backup_name"]
-	if !longhornResourceName.MatchString(volume) || !longhornResourceName.MatchString(name) {
-		return "", errors.New("invalid Longhorn repository identity")
-	}
-	repository := backupRepositoryPrefix(model.BackupArtifact{Kind: m.Kind, Manifest: m}, objects.Configuration())
-	u, err := url.Parse(m.Metadata["longhorn_backup_url"])
-	if err != nil || repository == "" || u.Query().Get("backup") != name || u.Query().Get("volume") != volume {
-		return "", errors.New("Longhorn repository is outside the configured backup backend")
-	}
-	u.RawQuery = ""
-	if u.String() != m.Metadata["backup_target_url"] {
-		return "", errors.New("Longhorn backup URL repository does not match the manifest")
-	}
-	sum := sha512.Sum512([]byte(volume))
-	hash := hex.EncodeToString(sum[:])
-	key, ok := objects.LogicalObjectKey(path.Join(repository, "backupstore", "volumes", hash[:2], hash[2:4], volume, "backups", "backup_"+name+".cfg"))
-	if !ok {
-		return "", errors.New("Longhorn repository config is outside the backup namespace")
-	}
-	return key, nil
+	return backupworker.LonghornConfigKey(objects, m)
 }
 
-var longhornBlockChecksum = regexp.MustCompile(`^[0-9a-f]{64}$`)
-
 func validateAdoptionLonghornConfig(data []byte, m model.BackupManifest) (int, error) {
-	var config struct {
-		Name, VolumeName, SnapshotName, CreatedTime, SnapshotCreatedAt, Size, CompressionMethod string
-		Parameters                                                                              map[string]string
-		Blocks                                                                                  []struct {
-			Offset        int64
-			BlockChecksum string
-		}
-	}
-	if err := json.Unmarshal(data, &config); err != nil {
-		return 0, errors.New("invalid Longhorn repository config JSON")
-	}
-	if config.Name != m.Metadata["longhorn_backup_name"] || config.VolumeName != m.Metadata["volume_name"] || config.SnapshotName != m.Metadata["snapshot_name"] || (config.CompressionMethod != "lz4" && config.CompressionMethod != "gzip") || len(config.Blocks) == 0 {
-		return 0, errors.New("Longhorn repository config identity or block map is invalid")
-	}
-	created, err := time.Parse(time.RFC3339, config.CreatedTime)
-	snapshot, snapErr := time.Parse(time.RFC3339, config.SnapshotCreatedAt)
-	if err != nil || snapErr != nil || snapshot.After(created) || created.After(m.CreatedAt.Add(time.Minute)) {
-		return 0, errors.New("Longhorn repository timestamps are invalid")
-	}
-	blockSize, err := strconv.ParseInt(config.Parameters["backup-block-size"], 10, 64)
-	if err != nil || blockSize < 4096 || blockSize > 64*1024*1024 || blockSize&(blockSize-1) != 0 {
-		return 0, errors.New("unsupported Longhorn repository block size")
-	}
-	dataSize, err := strconv.ParseInt(config.Size, 10, 64)
-	if err != nil || dataSize != int64(len(config.Blocks))*blockSize || dataSize > m.LogicalBytes {
-		return 0, errors.New("Longhorn repository size does not match its block map")
-	}
-	previous := int64(-1)
-	for _, block := range config.Blocks {
-		if block.Offset <= previous || block.Offset < 0 || block.Offset%blockSize != 0 || block.Offset > m.LogicalBytes-blockSize || !longhornBlockChecksum.MatchString(block.BlockChecksum) {
-			return 0, errors.New("Longhorn repository contains invalid or duplicate block mappings")
-		}
-		previous = block.Offset
-	}
-	return len(config.Blocks), nil
+	return backupworker.ValidateLonghornConfig(data, m)
 }

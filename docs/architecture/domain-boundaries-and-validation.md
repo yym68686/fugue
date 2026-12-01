@@ -7,8 +7,12 @@ not authorize another writer, add a release lane, or prove fault isolation.
 
 | Domain | Command ownership | Persistence boundary | Verification |
 | --- | --- | --- | --- |
+| Billing workload holds | The Controller-private sweep owns tenant enrollment, read-only preview, settlement order and reconciliation deadlines. The API requests resume with the authorized actor. Controller supplies observed nodes and quiescence. | The private PostgreSQL repository owns pause creation, reconciliation and resume. Each command locks the billing ledger before the hold episode and checks its evidence in the same transaction as the write. Resume checks balance, verified shutdown and caller scope. | Domain tests cover enrollment, preview-only tenants, ambiguous observations and existing holds. A source test checks episode write ownership. PostgreSQL verifies rollback on observation failure and rejects stale reconciliation after resume. |
 | Application hostname and DNS | The API-private DNS domain evaluates current external and hosted records, owns DNS relationship updates, and refreshes pending verification. HTTP keeps authorization, error mapping, and audit. | The private hostname repository owns claim and release SQL, holds the app row during tenant and route ownership checks, and uses the existing application deletion transaction for claim and certificate cleanup. | Domain tests exercise matching DNS evidence, tenant zone boundaries, refresh timing, and transaction rollback. PostgreSQL tests exercise verified claims, route conflicts, certificate cleanup, and the API contract. |
 | Application origin proxy | The API-private proxy owns route and service host caches, request identity, upstream transport and retry, and proxy observations. API supplies managed status and route admission. | The proxy resolves routes through a read-only callback. The key map, refresh slots, and locks belong to the response cache package. | Domain tests exercise successful WebSocket upgrades, tracing, connection reuse, safe retry, route cache keys, and DNS fallback. API tests cover custom domain routing and real application state. |
+| Managed application observation | The API-private observation domain owns the app and inventory caches, freshness and publication gates, refresh coalescing, and list backoff. API supplies reads and publishes observations. | Cache writes copy the incoming data. Snapshot lookups detach returned evidence and managed objects. Cluster-identified observation and inventory-only reads have distinct refresh paths. | Domain tests cover detached state, monotonic sequencing, publication and backoff. API tests cover Kubernetes pagination, incomplete evidence, singleflight and durable-state fallback. |
+| Project routes | The route domain compiles route tables and matches requests. The API-private editor plans and checks changes to a project's host routes. | The private repository owns the route table SQL. Host edits lock the project and compare the previous plan before committing the replacement. | Domain tests cover hostname, method and path matching. PostgreSQL tests verify that concurrent plans serialize and stale plans cannot overwrite current routes. |
+| API key administration | The API-private module owns administrative commands and public metadata. Controller receives an active platform administrator check for migration. | The private repository owns key persistence and status transitions. Workspace authentication uses the repository in the same transaction as the workspace authorization check. Public metadata excludes the stored hash. | Domain and PostgreSQL tests exercise credential creation, disabling, scoped migration authority, and the restriction on direct table access. |
 | Hosted DNS capture | The hosted paths domain owns coalescing, backoff, and snapshots of the cursor and discovery hints. API supplies the selected read and write capabilities. | Discovery snapshots preserve predecessor and signature checks and return detached data. Existing Store adapters retain the capture writes. | Domain tests cover cancellation, coalescing, stale lineage and detached snapshots. API tests cover the hosted DNS consumer contracts. |
 | PostgreSQL startup | The startup domain owns the startup timeout, advisory lock, transaction, and transient retry. Store supplies the ordered repair operations. | Each attempt runs all repairs in the same transaction. A transient failure rolls back the attempt before trying again. | Domain tests cover contention and transaction retry. The PostgreSQL schema fixture verifies the assembled path. Store assembly and private startup edits have separate shadow fixtures. |
 | Backup inventory and usage | The backup domain owns inventory scheduling, pagination, physical reconciliation, directly owned object keys, and the tenant usage cache and locks. API authorizes reads and supplies the inventory read port. The worker binary builds without the API, Controller, or Store root package. The CLI depends only on the wire contract. | The dedicated worker login commits the cursor and pages under the worker fence. The shared Store supplies API checkpoint reads. The generic checkpoint writer cannot change an inventory checkpoint or its owner. | Domain tests cover old checkpoint resumption, page integrity, object ownership, tenant cache isolation, and the worker build boundary. PostgreSQL tests verify that both checkpoint formats preserve the cursor when the owner changes and that an open page blocks an owner transfer. |
@@ -56,6 +60,14 @@ scripts and parsers. The API-private runtime preview package owns compaction
 of exported evidence. Its tests pin the bounded representation, the replay
 digest and the rejection of malformed evidence. API tests retain the public
 response shape and authorization contract.
+
+The API-private volume usage package owns claim classification, host probe
+selection and interpretation, and its synchronized policy cache. API adapts
+managed Pod observations and Kubernetes transport, then consumes a read-only
+per-claim policy. Unclassified volumes fail closed and shared filesystem
+statistics cannot become per-claim usage. Domain tests exercise the cache and
+measurement rules independently; API tests cover janitor wiring and the usage
+overlay.
 
 The database image migration domain owns the SQL cutover observation window
 and first recovery evidence. Controller verifies the stable Service identity,
@@ -199,6 +211,14 @@ row, persists immutable artifacts, and joins route publication in the original
 transaction. This extraction neither changes the public activation contract nor
 promotes another production writer.
 
+The API's dynamic DNS quality domain owns route eligibility for observation,
+bounded refresh scheduling, evidence expiry and restoration, and pending
+producer plans. Publication receives detached evidence and revalidates it at
+the existing publication boundary. Domain tests cover queue fairness and
+cancellation, address-family selection, expiry, and caller mutation of evidence
+and plans. API integration tests still exercise retained evidence against the
+active routing policy and historical source.
+
 These are migrated boundaries, not a claim that the remaining API, Controller
 and Store files are composition-only. App release and reconciliation, billing,
 edge/DNS publication and operations still include root-owned logic. Migrate
@@ -302,9 +322,18 @@ exposes this profile through `shadow_incremental`. It offers operation queue,
 backup usage, retirement, installer policy, LocalPV's embedded Python test and
 cross-domain edit cases. API, Controller and Store assembly cases measure a
 single edit in each root package. The artifact content case measures an edit
-in a private domain that Store imports. The `contract-localpv-inventory` audit separately
+in a private domain that Store imports. `volume-usage-runtime` measures a
+private API domain whose regular Go test closure excludes Controller and
+Store. The `contract-localpv-inventory` audit separately
 requires the exact uncached domain guard to reject Controller acquisition of
 the API's snapshot writer on native and both artifact profiles.
+
+Candidate samples report `goTestTimings` in selection order. `queueMs` includes
+waiting for the shared Go slot; `durationMs` measures the command after it
+acquires that slot. A command that never starts before the deadline is distinct
+from one that starts and times out. This attributes failures to the normal test
+batch, the uncached consumers, or the exact guards without changing either the
+tested scope or production receipts.
 
 For runtime edits, `--build-first` tries the selected dependency build before
 the selected tests so the two Go processes do not compete to compile the same
@@ -484,6 +513,21 @@ no legacy suite was omitted, and the uncached module oracle passed with
 worker integration test remain selected. This qualifies the backup edit case
 for the timing target. The Store assembly case must still pass separately.
 
+The [volume usage replay](https://github.com/yym68686/fugue/actions/runs/46559038626)
+at `90aaa1e35` passed all 20 local edit samples on four-core Linux amd64 with
+Go 1.25.7 and `GOFLAGS=-p=4`. Candidate P95 was 46.861s and existing P95
+was 22.974s. Native and both artifact profiles agreed, no legacy package was
+omitted, and the uncached module oracle passed with 216 packages executing tests.
+
+The [Store assembly replay after storage queue extraction](https://github.com/yym68686/fugue/actions/runs/46554528312)
+at `7c5ed0f93` completed the selection comparison on the same runner profile.
+Native and both artifact profiles agreed, no legacy package was omitted, and
+the uncached module oracle passed with 215 packages executing tests. All 20
+candidate samples timed out, along with nine existing-gate samples. The
+recorded 55.082s candidate P95 reflects truncated samples. The affected Go
+test command exhausted the candidate sample budget on the report's first
+sample. The existing prepush priority and serial API warm-up stay in force.
+
 ## Production isolation decision
 
 The read-only Observation Worker recovery witness accepts `convergenceFrom`
@@ -539,8 +583,25 @@ The [first convergence segment](https://github.com/yym68686/fugue/actions/runs/4
 recorded 721 consecutive one-minute samples per signal for all eight signals
 from 03:11 through 15:11 UTC on November 30, 2026, for revision `6a3f54517`.
 The live rollout and last-known-good image matched the expected revisions.
-The second segment begins at the shared 15:11 UTC sample and can be queried
-after 03:11 UTC on December 1, before retention removes that shared sample.
+The [second segment](https://github.com/yym68686/fugue/actions/runs/46566667242)
+did not pass. On December 1, 2026 at 00:02 UTC, the last-success sample was
+398 seconds old, beyond the 360-second limit; the other seven signals
+remained healthy and rollup progress recovered at 00:03 UTC. The same Worker
+logged a 1,228-row pass lasting 103 seconds. The adjacent passes logged about
+nine seconds each.
+
+The observation repository batches up to 128 parameterized upserts per
+statement under the original writer fence. Duplicate keys keep their prior
+last-write behavior after normalization. A separate-role PostgreSQL test
+verifies that a second-batch error rolls back the first batch and retention
+without advancing the watermark. The 1,228-row fixture issues ten upsert
+statements instead of 1,228. That is a statement count, not an observed
+production duration. On disposable loopback PostgreSQL 14.18, the median of
+five six-iteration benchmark samples for those writes was 95.3 ms per
+transaction before and 34.1 ms after. This excludes aggregation and percentile
+queries and rolls back each iteration. The convergence threshold did not
+change; start a new 24-hour window on the exact deployed revision before
+counting convergence.
 
 The [backup inventory Worker rollout](https://github.com/yym68686/fugue/actions/runs/46492005339)
 updated the Worker from `d3db31653` to `a643d84e9`. Both API Pods stayed on
@@ -550,6 +611,28 @@ The execution receipt retained `d3db31653` as the exact rollback target.
 The API's authenticated backup usage endpoint continued reporting a complete
 inventory. This receipt records an independent rollout. A timed rollback and
 the other Gate D operations still need their own observations.
+
+The [backup execution Worker rollout](https://github.com/yym68686/fugue/actions/runs/46528549941)
+updated only the Worker from `7499563a6` to `9180c5c55`. Both API Pods
+remained on `50269ec69`, and the PostgreSQL primary and durable writer epoch
+were unchanged. The replacement Worker committed a queue scan at
+23:14:56 UTC on November 30, 2026, after the previous Pod's scan. The receipt
+pins `7499563a6` as the last-known-good image; the workflow did not apply it.
+This verifies an independent rollout with progress under the same fence, not
+fault isolation, an independent rollback, or completion of Gate D.
+
+The [API backup executor retirement](https://github.com/yym68686/fugue/actions/runs/46544064418)
+applied `a607e7c28`, but the Actions job lost its Kubernetes connection
+while reading Guardian status. Its first attempt retained the pre-rollout
+backup evidence. On December 1, 2026 the same continuity verifier joined
+that baseline with the immutable API receipt, the Worker rollout receipts,
+and the settled live workloads in a read-only replay. Both API Pods were
+replaced, the PostgreSQL primary and backup Worker identity and writer epoch
+stayed unchanged, and the Worker advanced its durable scan from 00:53:57 to
+01:21:57 UTC with API execution explicitly disabled. Guardian reported the
+target stable with healthy local, dependency, and route checks. The original
+Actions run remains failed. The replay did not apply any rollback or count as
+a Gate D canary.
 
 The database import worker received the fenced queue
 at `e9a116432` and kept the writer role and its Pod UID during the API

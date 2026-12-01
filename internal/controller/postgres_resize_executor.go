@@ -63,29 +63,32 @@ func (s *Service) executeManagedDatabaseResizeOperation(
 	app model.App,
 ) (executionErr error) {
 	var acceptedBaseline *managedPostgresResizeInvariantBaseline
-	var restoreIntent *managedPostgresResizeInvariantBaseline
+	var applyingBaseline *managedPostgresResizeInvariantBaseline
 	restoring := strings.HasPrefix(op.RequestedByID, postgresRestoreRuntimeActor+"/")
+	automaticCPU := store.IsManagedPostgresAutomaticCPURequest(op)
 	automaticCPULimit := strings.HasPrefix(op.RequestedByID, managedPostgresAutoCPULimitActor+"/")
-	var restoreIntentEvidence model.OperationEvidence
+	var applyingEvidence model.OperationEvidence
+	mutationUncertain := false
 	// An accepted automatic mutation remains owned across process/leader loss.
 	// A transient preflight/read failure on replay cannot prove it was undone.
-	if restoring || automaticCPULimit || strings.HasPrefix(op.RequestedByID, managedPostgresAutoMemoryActor+"/") {
+	if restoring || automaticCPU || automaticCPULimit || strings.HasPrefix(op.RequestedByID, managedPostgresAutoMemoryActor+"/") {
 		accepted, err := s.Store.ListOperationEvidence(model.OperationEvidenceFilter{TenantID: op.TenantID, OperationID: op.ID, Types: []string{model.OperationEvidenceTypePostgresResizeAccepted}, Limit: 1})
 		if err != nil {
 			return fmt.Errorf("%w: read accepted automatic resize evidence: %v", errManagedPostgresResizeUnsettled, err)
 		}
-		if restoring && len(accepted) == 0 {
+		if (restoring || automaticCPU) && len(accepted) == 0 {
 			intent, err := s.Store.ListOperationEvidence(model.OperationEvidenceFilter{TenantID: op.TenantID, OperationID: op.ID, Types: []string{model.OperationEvidenceTypePostgresResizeApplying}, Limit: 1})
 			if err != nil {
-				return fmt.Errorf("%w: read runtime restoration intent: %v", errManagedPostgresResizeUnsettled, err)
+				return fmt.Errorf("%w: read automatic resize intent: %v", errManagedPostgresResizeUnsettled, err)
 			}
 			if len(intent) > 0 {
-				restoreIntentEvidence = intent[0]
+				applyingEvidence = intent[0]
 			}
 		}
-		if len(accepted) > 0 || restoreIntentEvidence.ID != "" {
+		if len(accepted) > 0 || applyingEvidence.ID != "" {
+			mutationUncertain = true
 			defer func() {
-				if executionErr != nil && !errors.Is(executionErr, errOperationNoLongerActive) && !errors.Is(executionErr, errManagedPostgresResizeUnsettled) {
+				if mutationUncertain && executionErr != nil && !errors.Is(executionErr, errOperationNoLongerActive) && !errors.Is(executionErr, errManagedPostgresResizeUnsettled) {
 					executionErr = fmt.Errorf("%w: %v", errManagedPostgresResizeUnsettled, executionErr)
 				}
 			}()
@@ -96,11 +99,11 @@ func (s *Service) executeManagedDatabaseResizeOperation(
 				}
 				acceptedBaseline = &baseline
 			} else {
-				baseline, err := managedPostgresResizeEvidenceBaseline(restoreIntentEvidence, model.OperationEvidenceTypePostgresResizeApplying)
+				baseline, err := managedPostgresResizeEvidenceBaseline(applyingEvidence, model.OperationEvidenceTypePostgresResizeApplying)
 				if err != nil {
 					return err
 				}
-				restoreIntent = &baseline
+				applyingBaseline = &baseline
 			}
 		}
 	}
@@ -141,8 +144,6 @@ func (s *Service) executeManagedDatabaseResizeOperation(
 		return fmt.Errorf("initialize kubernetes managed postgres resize client: %w", err)
 	}
 	gates := s.Config.ManagedPostgresInPlaceResize
-	enrollment := managedPostgresCPUEnrollment(gates, target.ServiceID, namespace, clusterName)
-	automaticCPU := strings.HasPrefix(op.RequestedByID, managedPostgresAutoCPUActor+"/")
 	limitEnrollment := managedPostgresCPULimitEnrollment(gates, target.ServiceID, namespace, clusterName)
 	if automaticCPULimit && (op.RequestedByType != model.ActorTypeSystem || !target.AppOwned || !gates.CPULimitUpscaleEnabled ||
 		limitEnrollment == nil || !managedPostgresCPULimitAutoAllowed(app)) {
@@ -152,12 +153,32 @@ func (s *Service) executeManagedDatabaseResizeOperation(
 	if automaticMemory && (op.RequestedByType != model.ActorTypeSystem || !gates.AutoMemoryRequestResizeEnabled) {
 		return s.blockManagedPostgresResizeOperation(op, app, "automatic_memory_policy_disabled", "automatic PostgreSQL memory request resize requires the enabled database policy and a system actor")
 	}
-	if automaticCPU &&
-		(enrollment == nil || op.RequestedByID != managedPostgresCPUActor(*enrollment)) {
-		return s.blockManagedPostgresResizeOperation(op, app, "automatic_cpu_enrollment_changed", "automatic PostgreSQL CPU request enrollment no longer matches the queued database identity")
-	}
-	if enrollment != nil {
+	if automaticCPU || (restoring && gates.AutoCPURequestResizeEnabled) {
+		gates.CPURequestUpscaleEnabled = true
 		gates.CPURequestDownscaleEnabled = true
+	}
+	if automaticCPU && applyingBaseline != nil {
+		snapshot, err := observeManagedPostgresResizeSnapshot(ctx, client, namespace, clusterName)
+		if err != nil {
+			return err
+		}
+		if err := validateManagedPostgresAutomaticCPUTarget(op, target.ServiceID, snapshot, targetResources); err != nil {
+			return err
+		}
+		if managedPostgresResizeResourcesEqual(managedPostgresCPUAndMemoryEnvelope(snapshot.Observation.DesiredResources), targetResources) {
+			if err := validatePostgresResizeAcceptedIntent(applyingBaseline, applyingEvidence, snapshot, targetResources); err != nil {
+				return err
+			}
+			acceptedBaseline = applyingBaseline
+		} else {
+			if err := validateManagedPostgresResizeInvariantBaseline(*applyingBaseline, snapshot.Cluster, snapshot.Observation); err != nil {
+				return err
+			}
+			mutationUncertain = false
+		}
+	}
+	if automaticCPU && acceptedBaseline == nil && !gates.AutoCPURequestResizeEnabled {
+		return s.blockManagedPostgresResizeOperation(op, app, "automatic_cpu_policy_disabled", "automatic PostgreSQL CPU request resize is disabled")
 	}
 	var restoreBootstrap kubeResourceRequirements
 	if restoring {
@@ -183,13 +204,13 @@ func (s *Service) executeManagedDatabaseResizeOperation(
 		if op.RequestedByID != postgresRuntimeRestoreActor(snapshot, prior.ID) {
 			return fmt.Errorf("PostgreSQL runtime restoration source resize changed")
 		}
-		if restoreIntent != nil {
+		if applyingBaseline != nil {
 			if !postgresRuntimeRestoreAtBootstrap(snapshot, restoreBootstrap) {
-				if err := validatePostgresRestoreAcceptedIntent(restoreIntent, restoreIntentEvidence, snapshot, targetResources); err != nil {
+				if err := validatePostgresResizeAcceptedIntent(applyingBaseline, applyingEvidence, snapshot, targetResources); err != nil {
 					return err
 				}
-				acceptedBaseline = restoreIntent
-			} else if err := validateManagedPostgresResizeInvariantBaseline(*restoreIntent, snapshot.Cluster, snapshot.Observation); err != nil {
+				acceptedBaseline = applyingBaseline
+			} else if err := validateManagedPostgresResizeInvariantBaseline(*applyingBaseline, snapshot.Cluster, snapshot.Observation); err != nil {
 				return err
 			}
 		}
@@ -205,11 +226,8 @@ func (s *Service) executeManagedDatabaseResizeOperation(
 		},
 		Observe: func(callCtx context.Context) (managedPostgresResizeSnapshot, error) {
 			snapshot, err := observeManagedPostgresResizeSnapshot(callCtx, client, namespace, clusterName)
-			if err == nil && enrollment != nil && !managedPostgresCPUEnrollmentMatches(*enrollment, snapshot) {
-				return managedPostgresResizeSnapshot{}, fmt.Errorf("PostgreSQL CPU request enrollment identity changed")
-			}
 			if err == nil && automaticCPU {
-				err = validateManagedPostgresAutomaticCPUTarget(snapshot.Observation.DesiredResources, targetResources)
+				err = validateManagedPostgresAutomaticCPUTarget(op, target.ServiceID, snapshot, targetResources)
 			}
 			if err == nil && automaticCPULimit {
 				err = validateManagedPostgresAutoCPULimit(op.RequestedByID, *limitEnrollment, snapshot, targetResources)
@@ -278,6 +296,25 @@ func (s *Service) executeManagedDatabaseResizeOperation(
 			return s.reportManagedPostgresResizeExecutionEvent(op, app, namespace, clusterName, event)
 		},
 		Wait: waitManagedPostgresResizePollInterval,
+	}
+	if automaticCPU {
+		hooks.BeforePatch = func(callCtx context.Context, snapshot managedPostgresResizeSnapshot, resources kubeResourceRequirements) error {
+			if !managedPostgresResizeResourcesEqual(resources, targetResources) || op.CreatedAt.Before(time.Now().UTC().Add(-managedPostgresCPURequestMaxAge)) {
+				return fmt.Errorf("automatic PostgreSQL CPU request resize requires a fresh, single-stage target")
+			}
+			pod := snapshot.Observation
+			if pod.PodResources != nil || appRequestResizeGuaranteed(pod, pod.DesiredResources) != appRequestResizeGuaranteed(pod, resources) {
+				return fmt.Errorf("automatic PostgreSQL CPU request resize requires container-level resources and a stable Pod QoS class")
+			}
+			held, err := s.Store.BillingWorkloadHeld(callCtx, op.TenantID, op.ServiceID)
+			if err != nil {
+				return err
+			}
+			if held {
+				return fmt.Errorf("automatic PostgreSQL CPU request resize is blocked by a database billing hold")
+			}
+			return nil
+		}
 	}
 	if automaticCPULimit {
 		hooks.BeforePatch = func(callCtx context.Context, snapshot managedPostgresResizeSnapshot, resources kubeResourceRequirements) error {
@@ -353,8 +390,11 @@ func (s *Service) executeManagedDatabaseResizeOperation(
 
 	message := fmt.Sprintf("managed postgres service %s resized in place", strings.TrimSpace(target.ServiceID))
 	var completed model.Operation
-	if restoring {
-		completed, err = s.Store.CompleteManagedOperationGuarded(op, &app, "", message+" to restore the verified runtime target", nil, nil, nil)
+	if restoring || automaticCPU {
+		if restoring {
+			message += " to restore the verified runtime target"
+		}
+		completed, err = s.Store.CompleteManagedOperationGuarded(op, &app, "", message, nil, nil, nil)
 	} else {
 		completed, err = s.Store.CompleteManagedOperation(op.ID, "", message)
 	}
@@ -874,7 +914,7 @@ func managedPostgresResizeEvidenceBaseline(evidence model.OperationEvidence, evi
 // A lost PATCH response may leave only the durable pre-mutation intent.
 // Promote it to an accepted baseline only for the one expected generation
 // increment and exact target. The executor will observe without another PATCH.
-func validatePostgresRestoreAcceptedIntent(baseline *managedPostgresResizeInvariantBaseline, intent model.OperationEvidence, snapshot managedPostgresResizeSnapshot, target kubeResourceRequirements) error {
+func validatePostgresResizeAcceptedIntent(baseline *managedPostgresResizeInvariantBaseline, intent model.OperationEvidence, snapshot managedPostgresResizeSnapshot, target kubeResourceRequirements) error {
 	var payload struct {
 		SystemID  string                   `json:"system_id"`
 		Resources kubeResourceRequirements `json:"resources"`
@@ -883,8 +923,8 @@ func validatePostgresRestoreAcceptedIntent(baseline *managedPostgresResizeInvari
 	if err != nil || json.Unmarshal(raw, &payload) != nil ||
 		payload.SystemID == "" || payload.SystemID != snapshot.Cluster.Status.SystemID ||
 		!managedPostgresResizeResourcesEqual(payload.Resources, target) ||
-		!managedPostgresResizeResourcesEqual(snapshot.Observation.DesiredResources, target) {
-		return fmt.Errorf("PostgreSQL runtime restoration mutation outcome is unknown; live state does not prove the recorded intent")
+		!managedPostgresResizeResourcesEqual(managedPostgresCPUAndMemoryEnvelope(snapshot.Observation.DesiredResources), target) {
+		return fmt.Errorf("PostgreSQL resize outcome is unknown; live state does not prove the recorded intent")
 	}
 	return advanceManagedPostgresResizeInvariantBaseline(baseline, snapshot.Cluster, snapshot.Observation)
 }

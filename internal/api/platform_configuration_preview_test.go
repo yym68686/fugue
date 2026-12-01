@@ -163,13 +163,14 @@ func TestConfigurationPreviewDoesNotExportRetainedReplayEvidence(t *testing.T) {
 	// Real captures retain large replay receipts in the process cache. A default
 	// preview must not fetch, refresh or export them even when they are available.
 	blob := json.RawMessage(`{"retained":"` + strings.Repeat("x", 4<<20) + `"}`)
-	s.dynamicQuality.entries = map[string]dynamicQualityEntry{}
-	s.dynamicQuality.entries["dns-a\x00app.example.test"] = dynamicQualityEntry{Attempted: time.Now(), Compiled: compiledPhysicalDNSSelection{Evidence: blob}}
+	key, now := "dns-a\x00app.example.test", time.Now()
+	proof := model.PhysicalEdgeQualityPolicy{EvidenceMaxAgeSeconds: 60}
+	s.dynamicQuality.Finished(key, dynamicQualityEntry{ContextDigest: "preview", Attempted: now, Compiled: compiledPhysicalDNSSelection{Selection: &model.DNSPhysicalSelection{CapturedAt: now}, Evidence: blob}}, proof, now)
 	r := performJSONRequest(t, s, http.MethodGet, "/v1/admin/platform-config/routes/project?producer_policy_artifact_id="+policy.ID, admin, nil)
 	if r.Code != 200 || r.Body.Len() > 64<<10 || strings.Contains(r.Body.String(), "physical_evidence") {
 		t.Fatal("configuration preview exports replay evidence", r.Code, r.Body.Len())
 	}
-	if !reflect.DeepEqual(s.dynamicQuality.entries["dns-a\x00app.example.test"].Compiled.Evidence, blob) {
+	if got, _, why := s.dynamicQuality.UsableSelection(key, "preview", nil, proof, now); why != "" || !reflect.DeepEqual(got.Evidence, blob) {
 		t.Fatal("preview mutated evidence cache")
 	}
 }

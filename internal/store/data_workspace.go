@@ -1694,18 +1694,11 @@ WHERE id = $1
 		}
 	}
 	if subjectType == model.DataWorkspaceAccessSubjectAPIKey {
-		key, err := scanAPIKey(tx.QueryRowContext(ctx, `
-SELECT id, tenant_id, label, prefix, hash, status, scopes_json, created_at, last_used_at, disabled_at
-FROM fugue_api_keys
-WHERE id = $1
-`, subjectID))
+		tenantID, err := s.apiKeys().ActiveTenant(ctx, tx, subjectID)
 		if err != nil {
-			return model.DataWorkspaceAccessGrant{}, mapDBErr(err)
+			return model.DataWorkspaceAccessGrant{}, err
 		}
-		if normalizeAPIKeyStatus(key.Status) != model.APIKeyStatusActive {
-			return model.DataWorkspaceAccessGrant{}, ErrNotFound
-		}
-		if dataWorkspaceOwnedByTenant(workspace, key.TenantID) {
+		if dataWorkspaceOwnedByTenant(workspace, tenantID) {
 			return model.DataWorkspaceAccessGrant{}, ErrInvalidInput
 		}
 	}

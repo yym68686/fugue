@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -492,7 +493,7 @@ func (s *edgePerformanceSampleScanner) scan(row sqlScanner) (model.EdgePerforman
 	return s.sample, nil
 }
 
-const pgUpsertEdgeQualityRollupSQL = `
+const pgUpsertRollupColumns = `
 INSERT INTO fugue_edge_quality_rollups (
 	window_name, window_started_at, window_ended_at, hostname, traffic_class, method, path_prefix_bucket,
 	client_scope_kind, client_scope_value, edge_group_id, edge_id,
@@ -508,19 +509,9 @@ INSERT INTO fugue_edge_quality_rollups (
 	client_tcp_retrans_rate, client_tcp_bytes_retrans_rate, client_tcp_rto_rate,
 	avg_client_tcp_delivery_rate_bps, avg_active_requests, avg_active_body_buffers,
 	avg_goroutine_count, avg_memory_alloc_bytes, confidence, score, score_breakdown_json, updated_at
-) VALUES (
-	$1, $2, $3, $4, $5, $6, $7, $8,
-	$9, $10, $11, $12, $13, $14,
-	$15, $16, $17, $18, $19,
-	$20, $21, $22, $23, $24,
-	$25, $26, $27, $28, $29,
-	$30, $31, $32, $33, $34,
-	$35, $36, $37, $38, $39,
-	$40, $41, $42, $43, $44,
-	$45, $46, $47, $48, $49,
-	$50, $51, $52, $53, $54,
-	$55, $56
-)
+) VALUES `
+
+const pgUpsertRollupConflict = `
 ON CONFLICT (window_name, window_started_at, hostname, traffic_class, method, path_prefix_bucket, client_scope_kind, client_scope_value, edge_group_id, edge_id)
 DO UPDATE SET
 	window_ended_at = EXCLUDED.window_ended_at,
@@ -581,6 +572,69 @@ func pgApplyEdgeQualityRollups(ctx context.Context, tx *sql.Tx, rollups []model.
 			return fmt.Errorf("prune edge quality rollups: %w", err)
 		}
 	}
+	return pgUpsertEdgeQualityRollups(ctx, tx, rollups, now)
+}
+
+const rollupWriteBatchSize = 128
+const rollupWriteColumns = 56
+
+// Keep the PostgreSQL bind count well below the protocol limit and cache the
+// recurring full-batch statement. The last partial batch is also parameterized.
+var pgUpsertEdgeQualityRollupSQL = rollupUpsertSQL(1)
+var pgUpsertFullEdgeQualityRollupSQL = rollupUpsertSQL(rollupWriteBatchSize)
+
+func rollupUpsertSQL(rows int) string {
+	var query strings.Builder
+	query.WriteString(pgUpsertRollupColumns)
+	for row := 0; row < rows; row++ {
+		if row > 0 {
+			query.WriteByte(',')
+		}
+		query.WriteByte('(')
+		for col := 1; col <= rollupWriteColumns; col++ {
+			if col > 1 {
+				query.WriteByte(',')
+			}
+			query.WriteByte('$')
+			query.WriteString(strconv.Itoa(row*rollupWriteColumns + col))
+		}
+		query.WriteByte(')')
+	}
+	query.WriteString(pgUpsertRollupConflict)
+	return query.String()
+}
+
+type rollupConflictKey struct {
+	windowStartMicros                                                       int64
+	window, host, traffic, method, path, scopeKind, scopeValue, group, edge string
+}
+
+func pgUpsertEdgeQualityRollups(ctx context.Context, tx *sql.Tx, rollups []model.EdgeQualityRollup, now time.Time) error {
+	if len(rollups) == 0 {
+		return nil
+	}
+	capacity := min(len(rollups), rollupWriteBatchSize)
+	keys := make(map[rollupConflictKey]struct{}, capacity)
+	args := make([]any, 0, capacity*rollupWriteColumns)
+	flush := func() error {
+		rows := len(keys)
+		if rows == 0 {
+			return nil
+		}
+		statement := pgUpsertFullEdgeQualityRollupSQL
+		if rows == 1 {
+			statement = pgUpsertEdgeQualityRollupSQL
+		} else if rows < rollupWriteBatchSize {
+			statement = rollupUpsertSQL(rows)
+		}
+		if _, err := tx.ExecContext(ctx, statement, args...); err != nil {
+			return fmt.Errorf("upsert edge quality rollup: %w", err)
+		}
+		clear(keys)
+		clear(args)
+		args = args[:0]
+		return nil
+	}
 	for _, rollup := range rollups {
 		normalized := normalizeEdgeQualityRollupForStore(rollup, now)
 		if normalized.Window == "" || normalized.Hostname == "" || normalized.EdgeGroupID == "" {
@@ -590,10 +644,21 @@ func pgApplyEdgeQualityRollups(ctx context.Context, tx *sql.Tx, rollups []model.
 		if err != nil {
 			return fmt.Errorf("marshal edge quality score breakdown: %w", err)
 		}
-		if len(breakdownJSON) == 0 || string(breakdownJSON) == "null" {
-			breakdownJSON = []byte("{}")
+		key := rollupConflictKey{
+			windowStartMicros: normalized.WindowStartedAt.UnixMicro(), // Match pgx's PostgreSQL timestamptz precision.
+			window:            normalized.Window, host: normalized.Hostname, traffic: normalized.TrafficClass, method: normalized.Method,
+			path: normalized.PathPrefixBucket, scopeKind: normalized.ClientScopeKind, scopeValue: normalized.ClientScopeValue,
+			group: normalized.EdgeGroupID, edge: normalized.EdgeID,
 		}
-		if _, err := tx.ExecContext(ctx, pgUpsertEdgeQualityRollupSQL,
+		// A multi-row upsert cannot affect the same PostgreSQL row twice. Flush
+		// before duplicates to preserve the previous ordered last-write behavior.
+		if _, repeated := keys[key]; repeated || len(keys) == rollupWriteBatchSize {
+			if err := flush(); err != nil {
+				return err
+			}
+		}
+		keys[key] = struct{}{}
+		args = append(args,
 			normalized.Window,
 			normalized.WindowStartedAt,
 			normalized.WindowEndedAt,
@@ -650,11 +715,9 @@ func pgApplyEdgeQualityRollups(ctx context.Context, tx *sql.Tx, rollups []model.
 			normalized.Score,
 			breakdownJSON,
 			normalized.UpdatedAt,
-		); err != nil {
-			return fmt.Errorf("upsert edge quality rollup: %w", err)
-		}
+		)
 	}
-	return nil
+	return flush()
 }
 
 func (s Repository) pgListEdgeQualityRollups(hostname, window string, since time.Time) ([]model.EdgeQualityRollup, error) {

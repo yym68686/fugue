@@ -287,7 +287,9 @@ func (s *Service) reconcileManagedAppObject(ctx context.Context, client *kubeCli
 					return nil
 				}
 				if queued, err := s.reconcileManagedPostgresAutoCPURequest(ctx, client, autoApp); err != nil {
-					return err
+					if s.Logger != nil {
+						s.Logger.Printf("automatic PostgreSQL CPU request reconciliation deferred app=%s: %v", storedApp.ID, err)
+					}
 				} else if queued {
 					return nil
 				}

@@ -32,16 +32,7 @@ func (s *Service) administratorMigrationOperation(op model.Operation) bool {
 	if op.RequestedByType != model.ActorTypeAPIKey || s == nil || s.Store == nil {
 		return false
 	}
-	key, err := s.Store.GetAPIKey(op.RequestedByID)
-	if err != nil || key.Status != model.APIKeyStatusActive || key.DisabledAt != nil {
-		return false
-	}
-	for _, scope := range key.Scopes {
-		if scope == "platform.admin" || scope == "*" {
-			return true
-		}
-	}
-	return false
+	return s.Store.IsActivePlatformAdminAPIKey(op.RequestedByID)
 }
 
 func (s *Service) activeAdministratorMigration(ctx context.Context, app model.App) (model.Operation, bool) {

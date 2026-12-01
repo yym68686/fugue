@@ -9,6 +9,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/store/internal/appmailpg"
 	"fugue/internal/store/internal/apprelease"
+	"fugue/internal/store/internal/projectroutepg"
 )
 
 func (s *Store) pgCaptureRouteBusinessSnapshot(parent context.Context) (RouteBusinessSnapshot, error) {
@@ -60,7 +61,7 @@ WHERE o.type='deploy' AND o.status IN ('pending','running','waiting-agent','comp
 	if err != nil {
 		return out, fmt.Errorf("capture route domains: %w", err)
 	}
-	out.RouteTables, err = readRouteBusinessRows(ctx, tx, `SELECT project_id, tenant_id, domains_json, entrypoints_json, created_at, updated_at FROM fugue_project_route_tables`, scanProjectRouteTable)
+	out.RouteTables, err = projectroutepg.ListTx(ctx, tx)
 	if err != nil {
 		return out, fmt.Errorf("capture project route tables: %w", err)
 	}

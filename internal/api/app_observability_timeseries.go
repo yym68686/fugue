@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/api/internal/volumeusage"
 	"fugue/internal/model"
 )
 
@@ -129,7 +130,7 @@ func (s *Server) appLiveResourceTimeseries(ctx context.Context, app model.App) [
 	if at == nil {
 		return nil
 	}
-	overlay := buildCurrentResourceUsageOverlayWithPolicies(snapshots, []model.App{app}, nil, persistentVolumeUsagePolicies{strict: true, byClaim: map[string]persistentVolumeUsagePolicy{}})
+	overlay := buildCurrentResourceUsageOverlayWithPolicies(snapshots, []model.App{app}, nil, volumeusage.Strict())
 	usage, ok := overlay.rightSizingApps[app.ID]
 	if !ok {
 		return nil

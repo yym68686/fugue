@@ -256,72 +256,6 @@ func (s *Store) EnsureDefaultProjectWithStatus(tenantID string) (model.Project, 
 	return s.pgEnsureDefaultProject(tenantID)
 }
 
-func (s *Store) ListAPIKeys(tenantID string, platformAdmin bool) ([]model.APIKey, error) {
-	return s.pgListAPIKeys(tenantID, platformAdmin)
-}
-
-func (s *Store) GetAPIKey(id string) (model.APIKey, error) {
-	return s.pgGetAPIKey(id)
-}
-
-func (s *Store) CreateAPIKey(tenantID, label string, scopes []string) (model.APIKey, string, error) {
-	label = strings.TrimSpace(label)
-	if label == "" {
-		return model.APIKey{}, "", ErrInvalidInput
-	}
-	if len(scopes) == 0 {
-		return model.APIKey{}, "", ErrInvalidInput
-	}
-	return s.pgCreateAPIKey(tenantID, label, scopes)
-}
-
-func (s *Store) UpdateAPIKey(id string, label *string, scopes *[]string) (model.APIKey, error) {
-	id = strings.TrimSpace(id)
-	if id == "" || (label == nil && scopes == nil) {
-		return model.APIKey{}, ErrInvalidInput
-	}
-	return s.pgUpdateAPIKey(id, label, scopes)
-}
-
-func (s *Store) RotateAPIKey(id string, label *string, scopes *[]string) (model.APIKey, string, error) {
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return model.APIKey{}, "", ErrInvalidInput
-	}
-	return s.pgRotateAPIKey(id, label, scopes)
-}
-
-func (s *Store) DisableAPIKey(id string) (model.APIKey, error) {
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return model.APIKey{}, ErrInvalidInput
-	}
-	return s.pgDisableAPIKey(id)
-}
-
-func (s *Store) EnableAPIKey(id string) (model.APIKey, error) {
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return model.APIKey{}, ErrInvalidInput
-	}
-	return s.pgEnableAPIKey(id)
-}
-
-func (s *Store) DeleteAPIKey(id string) (model.APIKey, error) {
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return model.APIKey{}, ErrInvalidInput
-	}
-	return s.pgDeleteAPIKey(id)
-}
-
-func (s *Store) AuthenticateAPIKey(secret string) (model.Principal, error) {
-	if strings.TrimSpace(secret) == "" {
-		return model.Principal{}, ErrInvalidInput
-	}
-	return s.pgAuthenticateAPIKey(secret)
-}
-
 func (s *Store) ListEnrollmentTokens(tenantID string) ([]model.EnrollmentToken, error) {
 	return s.pgListEnrollmentTokens(tenantID)
 }
@@ -1138,12 +1072,6 @@ func (s *Store) ListAuditEvents(tenantID string, platformAdmin bool, limit int) 
 	return s.pgListAuditEvents(tenantID, platformAdmin, limit)
 }
 
-func redactAPIKey(key model.APIKey) model.APIKey {
-	normalizeAPIKeyForRead(&key)
-	key.Hash = ""
-	return key
-}
-
 func redactEnrollmentToken(token model.EnrollmentToken) model.EnrollmentToken {
 	token.Hash = ""
 	return token
@@ -1184,25 +1112,6 @@ func cloneMap(in map[string]string) map[string]string {
 		out[key] = value
 	}
 	return out
-}
-
-func applyAPIKeyUpdates(key model.APIKey, label *string, scopes *[]string) (model.APIKey, error) {
-	updated := key
-	if label != nil {
-		trimmed := strings.TrimSpace(*label)
-		if trimmed == "" {
-			return model.APIKey{}, ErrInvalidInput
-		}
-		updated.Label = trimmed
-	}
-	if scopes != nil {
-		normalized := model.NormalizeScopes(*scopes)
-		if len(normalized) == 0 {
-			return model.APIKey{}, ErrInvalidInput
-		}
-		updated.Scopes = normalized
-	}
-	return updated, nil
 }
 
 func normalizedMachineName(machineName, runtimeName, endpoint string) string {
@@ -1519,15 +1428,6 @@ func normalizeAppRouteForStore(in *model.AppRoute) *model.AppRoute {
 	return &out
 }
 
-func routePathPrefixMatches(prefix, requestPath string) bool {
-	prefix = model.NormalizeAppRoutePathPrefix(prefix)
-	requestPath = model.NormalizeAppRoutePathPrefix(requestPath)
-	if prefix == "/" {
-		return true
-	}
-	return requestPath == prefix || strings.HasPrefix(requestPath, prefix+"/")
-}
-
 func applyOperationToApp(state *storeProjection, op *model.Operation) error {
 	appIndex := findApp(state, op.AppID)
 	if appIndex < 0 {
@@ -1673,7 +1573,11 @@ func operationCanUpdateProgress(op model.Operation) bool {
 func isRequeueableManagedOperation(op model.Operation) bool {
 	// Resize recovery must retain the original attempt and its durable journal.
 	// Requeueing would make an already accepted mutation cancellable as pending.
-	return op.Status == model.OperationStatusRunning && op.ExecutionMode == model.ExecutionModeManaged && !model.IsAppRequestResize(op.Type) && op.Type != pgimage.OperationType && op.Type != model.OperationTypeDatabaseSourceRetire && op.Type != model.OperationTypeDatabaseReplicaRetire && op.Type != model.OperationTypeAppStorageUnmount
+	return op.Status == model.OperationStatusRunning && op.ExecutionMode == model.ExecutionModeManaged &&
+		!model.IsAppRequestResize(op.Type) &&
+		!(op.Type == model.OperationTypeDatabaseResize && IsManagedPostgresAutomaticCPURequest(op)) &&
+		op.Type != pgimage.OperationType && op.Type != model.OperationTypeDatabaseSourceRetire &&
+		op.Type != model.OperationTypeDatabaseReplicaRetire && op.Type != model.OperationTypeAppStorageUnmount
 }
 
 func requeueManagedOperationState(op *model.Operation, message string) {

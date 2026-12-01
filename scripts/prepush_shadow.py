@@ -65,14 +65,17 @@ APPLICATION_SOURCE_TEST_CONSUMERS = {
     "./internal/oomrightsizing": "TestOnlyAPIAdapterUsesOOMRightSizingWritePort",
     "./internal/releaseretirement": "TestOnlyControllerCompositionAcquiresReleaseRetirementWritePort",
     "./internal/resourcesizing": "TestOnlyAPIResourceSizingAdapterAcquiresAutomaticSizingPorts",
+    "./internal/store/internal/apikeypg": "TestAPIKeySQLAndAdministrationStayInTheirDomain",
     "./internal/store/internal/appdomainpg": "TestAppDomainWritesStayInTheirRepository",
     "./internal/store/internal/appmailpg": "TestMailWritesHaveExplicitOwners",
     "./internal/store/internal/apprelease": "TestReleaseTablesStayInRepository",
     "./internal/store/internal/appsshidentity": "TestIdentityWritesHaveExplicitOwners",
+    "./internal/store/internal/billingpausepg": "TestBillingPauseWritesStayInTheirRepository",
     "./internal/store/internal/edgenetwork": "TestEdgeNetworkWritesStayOnCollectionPorts",
     "./internal/store/internal/imagecache": "TestImageCacheSnapshotAndPlanSQLStayWithTheirRepository",
     "./internal/store/internal/machines": "TestMachineWritesStayOnDomainPorts",
     "./internal/store/internal/managedsshpg": "TestManagedSSHControlWritesStayInRepository",
+    "./internal/store/internal/projectroutepg": "TestProjectRouteTableWritesStayInTheirRepository",
     "./internal/store/internal/qualityevidence": "TestQualityEvidenceWritesStayWithinExplicitOwners",
 }
 # A source dependency can sit beneath a large composition-root test package.

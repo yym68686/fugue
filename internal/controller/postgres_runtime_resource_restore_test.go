@@ -218,7 +218,7 @@ func TestPostgresRuntimeRestoreLostResponseRequiresExactIntent(t *testing.T) {
 			case "different target":
 				o.DesiredResources.Requests["cpu"] = "30m"
 			}
-			err = validatePostgresRestoreAcceptedIntent(&base, ev, f.snapshot, target)
+			err = validatePostgresResizeAcceptedIntent(&base, ev, f.snapshot, target)
 			if (err == nil) != (change == "none") {
 				t.Fatalf("unexpected lost-response recovery: %v", err)
 			}

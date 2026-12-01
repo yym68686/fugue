@@ -11,6 +11,32 @@ import (
 	"fugue/internal/store"
 )
 
+func startBackupQueueForWaitingRequest(t *testing.T, server *Server) {
+	t.Helper()
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	t.Cleanup(func() { stop(); <-done })
+	queue := server.backupScheduler()
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if err := queue.EnqueuePendingOrdinaryRuns(ctx); err != nil && ctx.Err() == nil {
+					t.Errorf("scan ordinary backup queue: %v", err)
+				}
+				if err := queue.EnqueuePendingCoordinatedRuns(ctx); err != nil && ctx.Err() == nil {
+					t.Errorf("scan coordinated backup queue: %v", err)
+				}
+			}
+		}
+	}()
+}
+
 func newPendingLonghornBackup(t *testing.T, trigger string) (*store.Store, model.BackupRun) {
 	t.Helper()
 	fixture := newBackupAuthorizationFixture(t)
@@ -209,7 +235,7 @@ func TestAcceptedOrdinaryBackupResumesWithoutRepeatingEffects(t *testing.T) {
 	observed := make(chan model.BackupRun, 1)
 	owner := model.Principal{TenantID: app.TenantID}
 	go func() {
-		observed <- first.waitForBackup(watch, owner, running, false)
+		observed <- first.waitForBackup(watch, owner, running)
 	}()
 	close(release)
 	released = true

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/projectrouting"
 	"fugue/internal/store/internal/apprelease"
 )
 
@@ -122,7 +123,7 @@ func (snapshot *RouteBusinessSnapshot) normalize() {
 	sort.Slice(snapshot.Apps, func(i, j int) bool { return snapshot.Apps[i].ID < snapshot.Apps[j].ID })
 	sort.Slice(snapshot.Domains, func(i, j int) bool { return snapshot.Domains[i].Hostname < snapshot.Domains[j].Hostname })
 	sort.Slice(snapshot.Runtimes, func(i, j int) bool { return snapshot.Runtimes[i].ID < snapshot.Runtimes[j].ID })
-	sortProjectRouteTables(snapshot.RouteTables)
+	projectrouting.SortTables(snapshot.RouteTables)
 	sortEdgeRoutePolicies(snapshot.RoutePolicies)
 	for i := range snapshot.RoutePolicies {
 		snapshot.RoutePolicies[i].ExclusionLifecycle = model.EdgeRoutePolicyExclusionLifecycleAt(snapshot.RoutePolicies[i], snapshot.CapturedAt)

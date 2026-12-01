@@ -1,0 +1,4 @@
+{
+  "schema": "fugue.backup-execution-api-cleanup/v2",
+  "workerRevision": "9180c5c554f018a18f97dbb7a725ad9f96e03e16"
+}

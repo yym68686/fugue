@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/api/internal/applicationdns"
 	"fugue/internal/hosteddns"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
@@ -129,7 +130,7 @@ func projectBusinessDNSDraft(result *platformIntentProjectionResponse, apps map[
 				TTLPolicy:      model.NormalizeDNSRecordFlattenTTLPolicy(record.FlattenTTLPolicy),
 				FallbackPolicy: model.NormalizeDNSRecordFlattenFallbackPolicy(record.FlattenFallbackPolicy),
 			}
-			if app, ok := resolveDNSIntentApp(record, apps); ok {
+			if app, ok := applicationdns.ResolveIntentApp(record, apps); ok {
 				desired.AppID = app.ID
 				desired.Values = []string{app.ID}
 				bindManagedHostedDNSPaths(&desired, record, domainByRecord[record.ID], app, apps, routesByHost[host])
@@ -179,23 +180,3 @@ func bindManagedHostedDNSPaths(desired *platformconfig.DNSIntent, record model.D
 
 // Names are accepted by the legacy UI, but ambiguous names must not pick a
 // random app from map iteration. Persist the unique application identity.
-func resolveDNSIntentApp(record model.DNSRecord, apps map[string]model.App) (model.App, bool) {
-	if len(record.Values) != 1 {
-		return model.App{}, false
-	}
-	value := strings.TrimSpace(record.Values[0])
-	if app, ok := apps[value]; ok {
-		return app, app.TenantID == record.TenantID
-	}
-	var found model.App
-	for _, app := range apps {
-		if app.TenantID != record.TenantID || !strings.EqualFold(app.Name, value) {
-			continue
-		}
-		if found.ID != "" {
-			return model.App{}, false
-		}
-		found = app
-	}
-	return found, found.ID != ""
-}

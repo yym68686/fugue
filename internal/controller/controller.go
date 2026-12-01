@@ -13,6 +13,7 @@ import (
 	"fugue/internal/appimages"
 	"fugue/internal/appmail"
 	"fugue/internal/config"
+	"fugue/internal/controller/internal/billingpause"
 	"fugue/internal/controller/internal/leadership"
 	"fugue/internal/controller/internal/postgresstorage"
 	"fugue/internal/controller/internal/postgreswitness"
@@ -916,7 +917,7 @@ func (s *Service) executeManagedOperation(ctx context.Context, op model.Operatio
 		return fmt.Errorf("load app %s: %w", op.AppID, err)
 	}
 	currentApp := app
-	if billingOperationStartsWorkload(app, op) {
+	if billingpause.OperationStartsWorkload(app, op) {
 		if err := s.authorizeBillingWorkloadStart(ctx, app.TenantID, app.ID); err != nil {
 			return err
 		}

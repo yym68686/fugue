@@ -92,6 +92,7 @@ func main() {
 		WorkerFrontBindings:             workers,
 		HostedDeclarationRestore:        restore,
 		BackupInventory:                 api.BackupInventoryConfigFromEnv(),
+		EmbeddedBackupExecution:         cfg.EmbeddedBackupExecution,
 		DatabaseURL:                     cfg.DatabaseURL,
 		ObjectStorageUsageTimeout:       cfg.ObjectStorageUsageTimeout,
 		ControlPlaneNamespace:           cfg.ControlPlaneNamespace,
@@ -183,7 +184,10 @@ func main() {
 	go server.StartBackgroundDNSObservations(ctx)
 	go server.StartBackgroundPlatformConfiguration(ctx)
 	go server.StartBackgroundNodeParticipation(ctx, os.Getenv("FUGUE_AUTOMATIC_NODE_PARTICIPATION_POLICY"), cfg.BindAddr, cfg.BootstrapAdminKey)
-	go server.StartBackgroundBackups(ctx)
+	go server.StartBackgroundStorageMaintenance(ctx)
+	if cfg.EmbeddedBackupExecution {
+		go server.StartEmbeddedBackupExecution(ctx)
+	}
 	go server.StartBackgroundMetrics(ctx)
 	go server.StartBackgroundAutomationShadowLoop(ctx)
 

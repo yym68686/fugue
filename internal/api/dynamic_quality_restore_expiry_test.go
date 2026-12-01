@@ -2,9 +2,10 @@ package api
 
 import (
 	"encoding/json"
-	"fugue/internal/platformconfig"
 	"testing"
 	"time"
+
+	"fugue/internal/platformconfig"
 )
 
 func TestDynamicQualityRestoreRetainsHistoricalProofLifetime(t *testing.T) {
@@ -26,14 +27,18 @@ func TestDynamicQualityRestoreRetainsHistoricalProofLifetime(t *testing.T) {
 	job := dynamicQualityJob{NodeID: fact.NodeID, Key: fact.NodeID + "\x00" + fact.Hostname, EvidenceHostname: route.Hostname, Route: route}
 	s, parent, _ := qualityRestoreInputFixture(t, snapshot)
 	s.restorePublishedQualityEvidenceAt(projection, []dynamicQualityJob{job}, parent, func() time.Time { return at.Add(time.Minute) })
-	entry := s.dynamicQuality.entries[job.Key]
-	if entry.Compiled.Selection == nil || !entry.Compiled.proofFreshUntil.Equal(at.Add(599*time.Second)) {
-		t.Fatal("restored receipt lost its quality proof-age bound", entry.Compiled.proofFreshUntil)
+	digest, err := newDynamicQualityContextReader(projection, []dynamicQualityJob{job})(job)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if why := dynamicQualityEntryUnavailable(entry, entry.ContextDigest, nil, route.Policy, at.Add(time.Minute)); why != "" {
+	compiled, _, why := s.dynamicQuality.UsableSelection(job.Key, digest, nil, route.Policy, at.Add(time.Minute))
+	if why != "" {
 		t.Fatal("historical route lease incorrectly limited restored quality evidence", why)
 	}
-	if why := dynamicQualityEntryUnavailable(entry, entry.ContextDigest, nil, route.Policy, at.Add(599*time.Second+time.Nanosecond)); why != "network_evidence_unavailable" {
+	if compiled.Selection == nil || !compiled.ProofFreshUntil.Equal(at.Add(599*time.Second)) {
+		t.Fatal("restored receipt lost its quality proof-age bound", compiled.ProofFreshUntil)
+	}
+	if _, _, why := s.dynamicQuality.UsableSelection(job.Key, digest, nil, route.Policy, at.Add(599*time.Second+time.Nanosecond)); why != "network_evidence_unavailable" {
 		t.Fatal("expired learning proof remained eligible", why)
 	}
 }

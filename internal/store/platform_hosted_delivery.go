@@ -13,6 +13,7 @@ import (
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformsafety"
 	"fugue/internal/routeartifact"
+	"fugue/internal/store/internal/projectroutepg"
 )
 
 func hostedAuthorityDigest(p pc.HostedScopeProposal) (string, error) {
@@ -135,11 +136,11 @@ func (s *Store) pgReadHostedMemberSelection(ctx context.Context, tx *sql.Tx, hos
 	if err = s.checkHostedLiveHolds(ctx, tx, read, p, full, time.Now().UTC()); err != nil {
 		return empty, err
 	}
-	lock := ""
+	lock := projectroutepg.NoLock
 	if lockBusiness {
-		lock = " FOR SHARE"
+		lock = projectroutepg.LockForShare
 	}
-	in, err := pgReadProjectHostInputs(ctx, tx, packet.Project, host, lock, lock)
+	in, err := pgReadProjectHostInputs(ctx, tx, packet.Project, host, lock)
 	if err != nil {
 		return empty, err
 	}

@@ -3,65 +3,13 @@ package store
 import (
 	"context"
 	"database/sql"
-	"fmt"
-	"strings"
-	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/contract"
+	"fugue/internal/store/internal/projectroutepg"
 )
 
-// ProjectHostRouteInputs is read from one snapshot, or under write locks for apply.
-// Table is the actual stored table, not the synthetic legacy API view.
-type ProjectHostRouteInputs struct {
-	Project model.Project
-	Domain  model.AppDomain
-	DNS     model.DNSRecord
-	Zone    model.HostedZone
-	Apps    []model.App
-	Table   model.ProjectRouteTable
-}
-
-// Isolate a hostname for a read-only comparison against its actual saved
-// intent. Resolve aliases and the implicit single-domain case BEFORE
-// filtering: deleting the other domains first would misassign an unnamed
-// entrypoint. Never persist this projected view as the entire project table.
-func ProjectRoutesForHost(table model.ProjectRouteTable, host string) (model.ProjectRouteTable, error) {
-	table = model.NormalizeProjectRouteTable(table)
-	if host == "" || host != strings.ToLower(strings.TrimSpace(host)) {
-		return model.ProjectRouteTable{}, ErrInvalidInput
-	}
-	byName, byHost := map[string]model.ProjectRouteDomain{}, map[string]model.ProjectRouteDomain{}
-	out := model.ProjectRouteTable{ProjectID: table.ProjectID, TenantID: table.TenantID}
-	for _, d := range table.Domains {
-		name := strings.ToLower(d.Name)
-		if name != "" {
-			if prev, exists := byName[name]; exists && (prev.Hostname == host || d.Hostname == host) {
-				return out, ErrConflict
-			}
-			byName[name] = d
-		}
-		if d.Hostname != "" {
-			if _, exists := byHost[d.Hostname]; exists && d.Hostname == host {
-				return out, ErrConflict
-			}
-			byHost[d.Hostname] = d
-		}
-	}
-	for _, ep := range table.Entrypoints {
-		d, ok := resolveProjectRouteEntrypointDomain(ep.Domain, table.Domains, byName, byHost)
-		if !ok || d.Hostname != host {
-			continue
-		}
-		// Freeze the already-resolved hostname, not its mutable alias.
-		ep.Domain = host
-		out.Entrypoints = append(out.Entrypoints, ep)
-	}
-	if d, ok := byHost[host]; ok {
-		d.Name = host
-		out.Domains = []model.ProjectRouteDomain{d}
-	}
-	return out, nil
-}
+type ProjectHostRouteInputs = contract.ProjectHostRouteInputs
 
 // EditProjectHostRoutes serializes with whole-table writes. The callback must
 // only compute over the supplied inputs, and can return nil for plan/no-op.
@@ -70,74 +18,26 @@ func (s *Store) EditProjectHostRoutes(ctx context.Context, projectID, hostname s
 	if projectID == "" || hostname == "" || edit == nil {
 		return ErrInvalidInput
 	}
-	return s.pgEditProjectHostRoutes(ctx, projectID, hostname, write, edit)
+	return s.projectRoutes().EditHost(ctx, projectID, hostname, write, pgReadProjectHostInputs, edit)
 }
 
-func stampProjectHostRouteTable(in ProjectHostRouteInputs, next model.ProjectRouteTable) model.ProjectRouteTable {
-	next.ProjectID, next.TenantID = in.Project.ID, in.Project.TenantID
-	next.UpdatedAt = time.Now().UTC()
-	next.CreatedAt = in.Table.CreatedAt
-	if next.CreatedAt.IsZero() {
-		next.CreatedAt = next.UpdatedAt
-	}
-	return model.NormalizeProjectRouteTable(next)
-}
-
-func (s *Store) pgEditProjectHostRoutes(parent context.Context, projectID, hostname string, write bool, edit func(ProjectHostRouteInputs) (*model.ProjectRouteTable, error)) error {
-	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
-	defer cancel()
-	// Planning and receipt readers cannot apply the callback's result. Use
-	// one MVCC snapshot instead of blocking writes to every app in a project.
-	// Real writes still serialize on the project and recheck the entire plan.
-	var opts *sql.TxOptions
-	if !write {
-		opts = &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}
-	}
-	tx, err := s.db.BeginTx(ctx, opts)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	in, err := pgProjectHostInputs(ctx, tx, projectID, hostname, write)
-	if err != nil {
-		return err
-	}
-	next, err := edit(in)
-	if err != nil || next == nil || !write {
-		return err
-	}
-	table := stampProjectHostRouteTable(in, *next)
-	domains, err := marshalJSON(table.Domains)
-	if err != nil {
-		return err
-	}
-	entrypoints, err := marshalJSON(table.Entrypoints)
-	if err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `
-INSERT INTO fugue_project_route_tables (project_id, tenant_id, domains_json, entrypoints_json, created_at, updated_at)
-VALUES ($1,$2,$3,$4,$5,$6)
-ON CONFLICT (project_id) DO UPDATE SET domains_json = EXCLUDED.domains_json, entrypoints_json = EXCLUDED.entrypoints_json, updated_at = EXCLUDED.updated_at
-`, table.ProjectID, table.TenantID, domains, entrypoints, table.CreatedAt, table.UpdatedAt); err != nil {
-		return fmt.Errorf("save scoped project routes: %w", err)
-	}
-	return tx.Commit()
-}
-
-// Also used by the host-scoped publisher inside its publication transaction;
-// a new read-only nested transaction would leave a gap before its pointer write.
-func pgProjectHostInputs(ctx context.Context, tx *sql.Tx, projectID, hostname string, lock bool) (in ProjectHostRouteInputs, err error) {
-	update, share := "", ""
+// Publisher reads must reuse their caller's transaction until the pointer write.
+func pgProjectHostInputs(ctx context.Context, tx *sql.Tx, projectID, hostname string, lock bool) (ProjectHostRouteInputs, error) {
+	mode := projectroutepg.NoLock
 	if lock {
-		update, share = " FOR UPDATE", " FOR SHARE"
+		mode = projectroutepg.LockForUpdate
 	}
-	return pgReadProjectHostInputs(ctx, tx, projectID, hostname, update, share)
+	return pgReadProjectHostInputs(ctx, tx, projectID, hostname, mode)
 }
 
-// Receipts protect the same business rows against writers, but do not
-// modify them. A/B observations can therefore share the project/table lock.
-func pgReadProjectHostInputs(ctx context.Context, tx *sql.Tx, projectID, hostname, update, share string) (in ProjectHostRouteInputs, err error) {
+func pgReadProjectHostInputs(ctx context.Context, tx *sql.Tx, projectID, hostname string, lock projectroutepg.Lock) (in ProjectHostRouteInputs, err error) {
+	update, share := "", ""
+	switch lock {
+	case projectroutepg.LockForUpdate:
+		update, share = " FOR UPDATE", " FOR SHARE"
+	case projectroutepg.LockForShare:
+		update, share = " FOR SHARE", " FOR SHARE"
+	}
 	in.Project, err = scanProject(tx.QueryRowContext(ctx, `
 SELECT id, tenant_id, name, slug, description, default_runtime_id, created_at, updated_at
 FROM fugue_projects WHERE id = $1`+update, projectID))
@@ -165,9 +65,7 @@ FROM fugue_app_domains WHERE lower(hostname) = $1`+share, hostname))
 			return in, mapDBErr(err)
 		}
 	}
-	in.Table, err = scanProjectRouteTable(tx.QueryRowContext(ctx, `
-SELECT project_id, tenant_id, domains_json, entrypoints_json, created_at, updated_at
-FROM fugue_project_route_tables WHERE project_id = $1`+update, projectID))
+	in.Table, err = projectroutepg.ReadTx(ctx, tx, projectID, lock)
 	if err != nil && err != sql.ErrNoRows {
 		return in, mapDBErr(err)
 	}

@@ -5,7 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"sort"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,64 +14,64 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/store"
-
-	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 const managedPostgresAutoCPUActor = store.ManagedPostgresAutoCPURequestActorPrefix
 const managedPostgresCPUUsageSampleKind = "right_sizing_backing_service_per_replica_v1"
+const managedPostgresCPURequestMaxAge = 15 * time.Minute
 
-func managedPostgresCPUEnrollment(cfg config.ManagedPostgresInPlaceResizeConfig, serviceID, namespace, cluster string) *config.ManagedPostgresCPURequestTarget {
-	for _, target := range cfg.AutoCPURequestDownscaleTargets {
-		if target.ServiceID == serviceID && target.Namespace == namespace && target.Cluster == cluster {
-			copy := target
-			return &copy
+func managedPostgresCPUEnrollmentMatches(targetCPUIdentity config.ManagedPostgresCPURequestTarget, snapshot managedPostgresResizeSnapshot) bool {
+	return snapshot.Observation.Namespace == targetCPUIdentity.Namespace && snapshot.Cluster.Metadata.Name == targetCPUIdentity.Cluster &&
+		snapshot.Cluster.Metadata.UID == targetCPUIdentity.ClusterUID && snapshot.Cluster.Status.SystemID == targetCPUIdentity.SystemID
+}
+
+func managedPostgresCPURequestActor(snapshot managedPostgresResizeSnapshot, source int64) string {
+	return managedPostgresAutoCPUActor + "/" + managedPostgresResizeProcessIdentity(snapshot) + "/" + strconv.FormatInt(source, 10)
+}
+
+func legacyManagedPostgresCPURequestActor(snapshot managedPostgresResizeSnapshot) string {
+	return store.LegacyManagedPostgresAutoCPURequestActorPrefix + "/" + snapshot.Cluster.Metadata.UID + "/" + snapshot.Cluster.Status.SystemID
+}
+
+func validateManagedPostgresAutomaticCPUTarget(op model.Operation, serviceID string, snapshot managedPostgresResizeSnapshot, target kubeResourceRequirements) error {
+	cluster, pod := snapshot.Cluster, snapshot.Observation
+	if cluster.Spec.Instances != 1 || cluster.Status.SystemID == "" ||
+		cluster.Metadata.Labels[runtime.FugueLabelBackingServiceID] != serviceID {
+		return fmt.Errorf("automatic PostgreSQL CPU request resize requires the exact single-instance database")
+	}
+	current := pod.DesiredResources
+	if !resizeQuantitiesEqual(current.Requests["memory"], target.Requests["memory"]) ||
+		!resizeQuantitiesEqual(current.Limits["memory"], target.Limits["memory"]) ||
+		!optionalResizeQuantitiesEqual(current.Limits["cpu"], target.Limits["cpu"]) {
+		return fmt.Errorf("automatic PostgreSQL CPU request resize cannot change memory or CPU limits; live envelope changed")
+	}
+	currentCPU, currentOK := parseResizeQuantity(current.Requests["cpu"])
+	targetCPU, targetOK := parseResizeQuantity(target.Requests["cpu"])
+	if !currentOK || !targetOK {
+		return fmt.Errorf("automatic PostgreSQL CPU request resize requires positive CPU requests")
+	}
+	if op.RequestedByID == legacyManagedPostgresCPURequestActor(snapshot) && currentCPU.Cmp(targetCPU) >= 0 {
+		return nil
+	}
+	parts := strings.Split(op.RequestedByID, "/")
+	if len(parts) == 4 {
+		source, err := strconv.ParseInt(parts[3], 10, 64)
+		if err == nil && source > 0 && op.RequestedByID == managedPostgresCPURequestActor(snapshot, source) &&
+			(currentCPU.MilliValue() == source || currentCPU.Cmp(targetCPU) == 0) {
+			return nil
 		}
 	}
-	return nil
+	return fmt.Errorf("automatic PostgreSQL CPU request database, process or source request changed since recommendation")
 }
 
-func managedPostgresCPUEnrollmentMatches(target config.ManagedPostgresCPURequestTarget, snapshot managedPostgresResizeSnapshot) bool {
-	return snapshot.Observation.Namespace == target.Namespace && snapshot.Cluster.Metadata.Name == target.Cluster &&
-		snapshot.Cluster.Metadata.UID == target.ClusterUID && snapshot.Cluster.Status.SystemID == target.SystemID
-}
-
-func managedPostgresCPUActor(target config.ManagedPostgresCPURequestTarget) string {
-	return managedPostgresAutoCPUActor + "/" + target.ClusterUID + "/" + target.SystemID
-}
-
-func validateManagedPostgresAutomaticCPUTarget(current, target kubeResourceRequirements) error {
-	for _, values := range [][2]string{
-		{current.Requests["memory"], target.Requests["memory"]},
-		{current.Limits["memory"], target.Limits["memory"]},
-		{current.Limits["cpu"], target.Limits["cpu"]},
-	} {
-		if !resizeQuantitiesEqual(values[0], values[1]) {
-			return fmt.Errorf("automatic PostgreSQL CPU request operation cannot change memory or CPU limits; live envelope changed")
-		}
-	}
-	currentCPU, err := resource.ParseQuantity(current.Requests["cpu"])
-	if err != nil {
-		return err
-	}
-	targetCPU, err := resource.ParseQuantity(target.Requests["cpu"])
-	if err != nil {
-		return err
-	}
-	if currentCPU.Cmp(targetCPU) < 0 {
-		return fmt.Errorf("automatic PostgreSQL CPU request downscale cannot increase the live request")
-	}
-	return nil
-}
-
-// Follow the existing PostgreSQL request recommendation: P75, multiplier 1,
-// round up to 5m, floor 1m. Preserve the live memory envelope and CPU limit;
-// bootstrap resources may differ from the current in-place runtime resources.
-func managedPostgresAutoCPURequestTarget(current kubeResourceRequirements, samples []model.ResourceUsageSample, policy model.AppRightSizingSpec, now time.Time) (*model.ResourceSpec, error) {
+// Use the database request recommendation: seven-day P75, multiplier 1,
+// round up to 5m, floor 1m. Respect the existing limit when one is set.
+func managedPostgresAutoCPURequestTarget(current model.ResourceSpec, samples []model.ResourceUsageSample, now time.Time) *model.ResourceSpec {
+	windowStart := now.Add(-168 * time.Hour)
 	values := make([]int64, 0, len(samples))
 	var latest time.Time
 	for _, sample := range samples {
-		if sample.CPUMilliCores == nil || *sample.CPUMilliCores < 0 || sample.ObservedAt.After(now) || sample.ObservedAt.Before(now.Add(-time.Duration(policy.WindowHours)*time.Hour)) {
+		if sample.CPUMilliCores == nil || *sample.CPUMilliCores < 0 || sample.ObservedAt.After(now) || sample.ObservedAt.Before(windowStart) {
 			continue
 		}
 		values = append(values, *sample.CPUMilliCores)
@@ -78,123 +79,112 @@ func managedPostgresAutoCPURequestTarget(current kubeResourceRequirements, sampl
 			latest = sample.ObservedAt
 		}
 	}
-	if len(values) < policy.MinSamples || latest.Before(now.Add(-15*time.Minute)) {
-		return nil, nil
+	if len(values) < 12 || latest.Before(now.Add(-managedPostgresCPURequestMaxAge)) {
+		return nil
 	}
-	sort.Slice(values, func(i, j int) bool { return values[i] < values[j] })
+	slices.Sort(values)
 	cpu := values[int(math.Ceil(0.75*float64(len(values))))-1]
-	if cpu > 0 && cpu%5 != 0 {
-		cpu += 5 - cpu%5
+	if remainder := cpu % 5; remainder != 0 {
+		cpu += 5 - remainder
 	}
-	if cpu < 1 {
-		cpu = 1
+	cpu = maxInt64(1, cpu)
+	if current.CPULimitMilliCores > 0 && cpu > current.CPULimitMilliCores {
+		cpu = current.CPULimitMilliCores
 	}
-	read := func(raw string, milli bool) (int64, error) {
-		q, err := resource.ParseQuantity(raw)
-		if err != nil {
-			return 0, err
-		}
-		if milli {
-			return q.MilliValue(), nil
-		}
-		if q.Value()%(1024*1024) != 0 {
-			return 0, fmt.Errorf("live memory resource is not an exact MiB quantity")
-		}
-		return q.Value() / (1024 * 1024), nil
+	delta := math.Abs(float64(cpu - current.CPUMilliCores))
+	if delta < 5 || delta < float64(current.CPUMilliCores)*0.05 {
+		return nil
 	}
-	currentCPU, err := read(current.Requests["cpu"], true)
-	if err != nil {
-		return nil, err
-	}
-	// Keep the existing automatic request change thresholds (5m and 5%).
-	if cpu >= currentCPU || currentCPU-cpu < 5 || float64(currentCPU-cpu)/float64(currentCPU) < 0.05 {
-		return nil, nil
-	}
-	out := &model.ResourceSpec{CPUMilliCores: cpu}
-	if out.MemoryMebibytes, err = read(current.Requests["memory"], false); err != nil {
-		return nil, err
-	}
-	if out.MemoryLimitMebibytes, err = read(current.Limits["memory"], false); err != nil {
-		return nil, err
-	}
-	if limit := current.Limits["cpu"]; limit != "" {
-		if out.CPULimitMilliCores, err = read(limit, true); err != nil {
-			return nil, err
-		}
-	}
-	_, err = managedPostgresKubeResources(*out)
-	return out, err
+	current.CPUMilliCores = cpu
+	return &current
 }
 
 func (s *Service) reconcileManagedPostgresAutoCPURequest(ctx context.Context, client *kubeClient, app model.App) (bool, error) {
 	cfg := s.Config.ManagedPostgresInPlaceResize
-	if !s.Config.KubectlApply || !cfg.Enabled || len(cfg.AutoCPURequestDownscaleTargets) == 0 {
-		return false, nil
-	}
-	policy := model.NormalizeAppRightSizingSpec(model.AppRightSizingSpec{Mode: model.AppRightSizingModeAuto})
-	if app.Spec.RightSizing != nil {
-		policy = model.NormalizeAppRightSizingSpec(*app.Spec.RightSizing)
-	}
-	if policy.Mode != model.AppRightSizingModeAuto {
+	if !s.Config.KubectlApply || !cfg.Enabled || !cfg.AutoCPURequestResizeEnabled {
 		return false, nil
 	}
 	now := time.Now().UTC()
+	namespace := runtime.NamespaceForTenant(app.TenantID)
+	var failures []error
 	for _, service := range app.BackingServices {
-		if service.Spec.Postgres == nil || service.Type != model.BackingServiceTypePostgres || service.Provisioner != model.BackingServiceProvisionerManaged || service.Spec.Postgres.Suspended {
+		pg := service.Spec.Postgres
+		if !managedPostgresAutoMemoryCandidate(service, app.ID) || pg.Instances > 1 {
 			continue
 		}
-		namespace := runtime.NamespaceForTenant(app.TenantID)
-		enrollment := managedPostgresCPUEnrollment(cfg, service.ID, namespace, service.Spec.Postgres.ServiceName)
-		if enrollment == nil {
-			continue
+		queued, err := s.queueManagedPostgresAutoCPURequest(ctx, client, app, service, namespace, now)
+		if queued {
+			return true, nil
 		}
-		samples, err := s.Store.ListResourceUsageSamples(app.TenantID, managedPostgresCPUUsageSampleKind, service.ID, now.Add(-time.Duration(policy.WindowHours)*time.Hour))
 		if err != nil {
-			return false, err
+			failures = append(failures, fmt.Errorf("automatic PostgreSQL CPU request service=%s: %w", service.ID, err))
 		}
-		if len(samples) < policy.MinSamples {
-			continue
-		}
-		snapshot, err := observeManagedPostgresResizeSnapshot(ctx, client, namespace, enrollment.Cluster)
-		if err != nil {
-			return false, err
-		}
-		if !managedPostgresCPUEnrollmentMatches(*enrollment, snapshot) {
-			return false, fmt.Errorf("automatic PostgreSQL CPU request enrollment identity changed for service %s", service.ID)
-		}
-		target, err := managedPostgresAutoCPURequestTarget(snapshot.Observation.DesiredResources, samples, policy, now)
-		if err != nil {
-			return false, err
-		}
-		if target == nil {
-			continue
-		}
-		ops, err := s.Store.ListOperationsByApp(app.TenantID, false, app.ID)
-		if err != nil {
-			return false, err
-		}
-		backoff := false
-		for _, op := range ops {
-			if op.ServiceID == service.ID && op.Type == model.OperationTypeDatabaseResize && strings.HasPrefix(op.RequestedByID, managedPostgresAutoCPUActor+"/") && op.UpdatedAt.After(now.Add(-6*time.Hour)) && op.Status == model.OperationStatusFailed {
-				backoff = true
-			}
-		}
-		if backoff {
-			continue
-		}
-		op, result, err := s.Store.CreateOperationWithResult(model.Operation{
-			TenantID: app.TenantID, AppID: app.ID, ServiceID: service.ID,
-			Type: model.OperationTypeDatabaseResize, RequestedByType: model.ActorTypeSystem,
-			RequestedByID: managedPostgresCPUActor(*enrollment),
-			DesiredSpec:   &model.AppSpec{Postgres: &model.AppPostgresSpec{RuntimeResources: target}},
-		})
-		if errors.Is(err, store.ErrConflict) {
-			return false, nil
-		}
-		if err == nil && result.Created && s.Logger != nil {
-			s.Logger.Printf("automatic PostgreSQL CPU request downscale queued service=%s operation=%s cpu_millicores=%d", service.ID, op.ID, target.CPUMilliCores)
-		}
-		return err == nil, err
 	}
-	return false, nil
+	return false, errors.Join(failures...)
+}
+
+func (s *Service) queueManagedPostgresAutoCPURequest(ctx context.Context, client *kubeClient, app model.App, service model.BackingService, namespace string, now time.Time) (bool, error) {
+	samples, err := s.Store.ListResourceUsageSamples(app.TenantID, managedPostgresCPUUsageSampleKind, service.ID, now.Add(-168*time.Hour))
+	if err != nil || len(samples) < 12 {
+		return false, err
+	}
+	cluster := service.Spec.Postgres.ServiceName
+	snapshot, err := observeManagedPostgresResizeSnapshot(ctx, client, namespace, cluster)
+	if err != nil {
+		return false, err
+	}
+	pod := snapshot.Observation
+	if snapshot.Cluster.Spec.Instances != 1 || snapshot.Cluster.Status.SystemID == "" ||
+		snapshot.Cluster.Metadata.Labels[runtime.FugueLabelBackingServiceID] != service.ID ||
+		validateManagedPostgresResizeLiveIdentity(namespace, cluster, snapshot.Cluster, pod, false) != nil ||
+		!managedPostgresResizeResourcesEqual(managedPostgresCPUAndMemoryEnvelope(*pod.ActualResources), managedPostgresCPUAndMemoryEnvelope(pod.DesiredResources)) {
+		return false, nil
+	}
+	// A database restored to bootstrap resources or edited out of band must
+	// go through verified restoration before accepting a new recommendation.
+	if persisted := service.Spec.Postgres.RuntimeResources; persisted != nil {
+		expected, err := managedPostgresKubeResources(*persisted)
+		if err != nil || !managedPostgresResizeResourcesEqual(expected, managedPostgresCPUAndMemoryEnvelope(pod.DesiredResources)) {
+			return false, err
+		}
+	}
+	current, err := managedPostgresLiveResourceSpec(pod.DesiredResources)
+	if err != nil {
+		return false, err
+	}
+	target := managedPostgresAutoCPURequestTarget(*current, samples, now)
+	if target == nil {
+		return false, nil
+	}
+	resources, err := managedPostgresKubeResources(*target)
+	if err != nil {
+		return false, err
+	}
+	if result := assessManagedPostgresResize(pod, resources, managedPostgresResizeSafetyOptions{AllowRequestDownscale: true}); result.State != managedPostgresResizeStateReady {
+		return false, nil
+	}
+	if pod.PodResources != nil || appRequestResizeGuaranteed(pod, pod.DesiredResources) != appRequestResizeGuaranteed(pod, resources) {
+		return false, nil
+	}
+	held, err := s.Store.BillingWorkloadHeld(ctx, app.TenantID, service.ID)
+	if err != nil || held {
+		return false, err
+	}
+	blocked, err := s.Store.ManagedPostgresAutoCPURequestBackoff(ctx, app.TenantID, service.ID, now)
+	if err != nil || blocked {
+		return false, err
+	}
+	op, result, err := s.Store.CreateOperationWithResult(model.Operation{
+		TenantID: app.TenantID, AppID: app.ID, ServiceID: service.ID,
+		Type: model.OperationTypeDatabaseResize, RequestedByType: model.ActorTypeSystem,
+		RequestedByID: managedPostgresCPURequestActor(snapshot, current.CPUMilliCores),
+		DesiredSpec:   &model.AppSpec{Postgres: &model.AppPostgresSpec{RuntimeResources: target}},
+	})
+	if errors.Is(err, store.ErrConflict) {
+		return false, nil
+	}
+	if err == nil && result.Created && s.Logger != nil {
+		s.Logger.Printf("automatic PostgreSQL CPU request resize queued service=%s operation=%s from=%dm to=%dm", service.ID, op.ID, current.CPUMilliCores, target.CPUMilliCores)
+	}
+	return err == nil && result.Created, err
 }

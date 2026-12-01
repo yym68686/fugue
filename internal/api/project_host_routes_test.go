@@ -2,20 +2,17 @@ package api
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"maps"
 	"net/http"
-	"net/url"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"fugue/internal/api/internal/projectrouteplan"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
-	"fugue/internal/schemamigrate"
 	"fugue/internal/store"
 )
 
@@ -243,22 +240,9 @@ func TestProjectHostRouteStatusPreflightDoesNotApplyManagedChange(t *testing.T) 
 }
 
 func TestProjectHostRoutePostgresSerializesPlans(t *testing.T) {
-	address := os.Getenv("FUGUE_TEST_DATABASE_URL")
-	if address == "" {
-		t.Skip("set FUGUE_TEST_DATABASE_URL for disposable Postgres")
-	}
-	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
-		t.Fatal("requires a disposable loopback fugue_test database")
-	}
-	st := store.New(address)
+	const fixture = "project-host-route-serialization"
+	st := newStoreTestDatabase(t, fixture)
 	ctx := context.Background()
-	if err = schemamigrate.MigrateEdgeInstanceFencing(ctx, address); err != nil {
-		t.Fatal(err)
-	}
-	if err = st.Init(); err != nil {
-		t.Fatal(err)
-	}
 	tenant, err := st.CreateTenant(model.NewID("host-plan"))
 	if err != nil {
 		t.Fatal(err)
@@ -285,7 +269,7 @@ func TestProjectHostRoutePostgresSerializesPlans(t *testing.T) {
 	var plan model.ProjectHostRoutePlan
 	err = st.EditProjectHostRoutes(ctx, project.ID, host, false, func(in store.ProjectHostRouteInputs) (*model.ProjectRouteTable, error) {
 		var err error
-		plan, _, _, err = buildProjectHostRoutePlan(in, edit)
+		plan, _, _, err = projectrouteplan.Build(in, edit)
 		return nil, err
 	})
 	if err != nil {
@@ -293,11 +277,7 @@ func TestProjectHostRoutePostgresSerializesPlans(t *testing.T) {
 	}
 	// A status/preflight read must see the prior committed table without
 	// either waiting for an unrelated project writer or returning dirty data.
-	db, err := sql.Open("pgx", address)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := openStoreTestSQL(t, fixture)
 	busy, err := db.Begin()
 	if err != nil {
 		t.Fatal(err)
@@ -321,7 +301,7 @@ func TestProjectHostRoutePostgresSerializesPlans(t *testing.T) {
 		t.Fatal(err)
 	}
 	save := func(in store.ProjectHostRouteInputs) (*model.ProjectRouteTable, error) {
-		current, next, _, err := buildProjectHostRoutePlan(in, edit)
+		current, next, _, err := projectrouteplan.Build(in, edit)
 		if err != nil {
 			return nil, err
 		}

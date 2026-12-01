@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/api/internal/appobservation"
 	"fugue/internal/api/internal/appproxy"
 	"fugue/internal/api/internal/edgeidentity"
 	"fugue/internal/api/internal/routeobservation"
@@ -212,7 +213,7 @@ func edgeRouteStatus(app model.App, runtimeID string, runtimeFound bool) (string
 			if edgeRouteServingDuringRollout(app, time.Now().UTC()) {
 				return model.EdgeRouteStatusActive, "deployment progressing; verified serving endpoints remain available"
 			}
-			if observed.Phase != "unknown" && !appObservedStatusFresh(observed, time.Now().UTC()) {
+			if observed.Phase != "unknown" && !appobservation.StatusFresh(observed, time.Now().UTC()) {
 				return model.EdgeRouteStatusUnavailable, firstNonEmpty(observed.Message, "runtime observation is stale")
 			}
 			// A stale envelope must never be advertised as a healthy deployed
@@ -272,7 +273,7 @@ func edgeRouteStatus(app model.App, runtimeID string, runtimeFound bool) (string
 			if observed.ReadyReplicas != nil && *observed.ReadyReplicas < app.Spec.Replicas {
 				return model.EdgeRouteStatusUnavailable, firstNonEmpty(observed.Message, appproxy.UnavailableMessage(app))
 			}
-			if observed.Phase == "deployed" && !appObservedReadyForServing(app, time.Now().UTC()) {
+			if observed.Phase == "deployed" && !appobservation.ReadyForServing(app, time.Now().UTC()) {
 				return model.EdgeRouteStatusUnavailable, firstNonEmpty(observed.Message, "deployed status lacks complete serving evidence")
 			}
 			return model.EdgeRouteStatusActive, ""
@@ -294,7 +295,7 @@ func edgeRouteStatus(app model.App, runtimeID string, runtimeFound bool) (string
 func edgeRouteServingDuringRollout(app model.App, now time.Time) bool {
 	o := app.ObservedStatus
 	if o == nil || o.Phase != "deploying" || app.Spec.Replicas <= 0 ||
-		!appObservedStatusFresh(o, now) || o.ClusterID == "" || o.EvidenceSource == "" ||
+		!appobservation.StatusFresh(o, now) || o.ClusterID == "" || o.EvidenceSource == "" ||
 		o.Generation <= 0 || o.ObservedGeneration < o.Generation ||
 		o.RuntimeID == "" || o.RuntimeID != app.Spec.RuntimeID ||
 		o.ServingReplicas == nil || *o.ServingReplicas <= 0 ||

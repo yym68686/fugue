@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/api/internal/volumeusage"
 	"fugue/internal/model"
 	"fugue/internal/resourcesizing"
 )
@@ -15,6 +16,10 @@ const (
 	resourceUsageSampleInterval  = 5 * time.Minute
 	resourceUsageSampleRetention = 168 * time.Hour
 )
+
+type persistentVolumePolicyReader interface {
+	ForClaim(string) (useKubelet bool, usedBytes *int64)
+}
 
 type currentResourceUsageOverlay struct {
 	apps                     map[string]model.ResourceUsage
@@ -127,10 +132,7 @@ func (s *Server) currentResourceUsageOverlay(ctx context.Context, apps []model.A
 		}
 		// Fail closed: kubelet reports filesystem-wide usage for directory-backed
 		// local-path volumes, so an unclassified value must never reach clients.
-		policies = persistentVolumeUsagePolicies{
-			strict:  true,
-			byClaim: map[string]persistentVolumeUsagePolicy{},
-		}
+		policies = volumeusage.Strict()
 	}
 	started = time.Now()
 	result := buildCurrentResourceUsageOverlayWithPolicies(snapshots, apps, services, policies)
@@ -143,7 +145,7 @@ func buildCurrentResourceUsageOverlay(snapshots []clusterNodeSnapshot, apps []mo
 		snapshots,
 		apps,
 		services,
-		persistentVolumeUsagePolicies{},
+		volumeusage.Policies{},
 	)
 }
 
@@ -151,7 +153,7 @@ func buildCurrentResourceUsageOverlayWithPolicies(
 	snapshots []clusterNodeSnapshot,
 	apps []model.App,
 	services []model.BackingService,
-	policies persistentVolumeUsagePolicies,
+	policies persistentVolumePolicyReader,
 ) currentResourceUsageOverlay {
 	overlay := currentResourceUsageOverlay{
 		apps:                     map[string]model.ResourceUsage{},
@@ -295,10 +297,7 @@ func (s *Server) recordCurrentResourceUsageSamples(ctx context.Context) error {
 		if s.log != nil {
 			s.log.Printf("resource usage sampling persistent volume overlay error: %v", err)
 		}
-		policies = persistentVolumeUsagePolicies{
-			strict:  true,
-			byClaim: map[string]persistentVolumeUsagePolicy{},
-		}
+		policies = volumeusage.Strict()
 	}
 	overlay := buildCurrentResourceUsageOverlayWithPolicies(snapshots, apps, services, policies)
 	now := time.Now().UTC()
@@ -442,7 +441,7 @@ func (a *resourceUsageAccumulator) addPodUsage(
 	pod kubeNodeSummaryPod,
 	workloadKey string,
 	claimOwners map[string]string,
-	policies persistentVolumeUsagePolicies,
+	policies persistentVolumePolicyReader,
 ) {
 	if cpu := kubeSummaryCPUMilliUsage(pod.CPU); cpu != nil {
 		a.cpuMilliCores += *cpu
@@ -596,7 +595,7 @@ func (a *resourceUsageAccumulator) addPersistentVolumeUsage(
 	pod kubeNodeSummaryPod,
 	workloadKey string,
 	claimOwners map[string]string,
-	policies persistentVolumeUsagePolicies,
+	policies persistentVolumePolicyReader,
 ) {
 	if a == nil {
 		return
@@ -640,18 +639,10 @@ func (a *resourceUsageAccumulator) addPersistentVolumeUsage(
 func persistentVolumeUsageValues(
 	claimKey string,
 	volume kubeNodeSummaryVolume,
-	policies persistentVolumeUsagePolicies,
+	policies persistentVolumePolicyReader,
 ) (*int64, *int64, *int64) {
-	if claimKey == "" {
-		return nil, nil, nil
-	}
-	policy, ok := policies.byClaim[claimKey]
-	if !ok {
-		if policies.strict {
-			return nil, nil, nil
-		}
-	} else if !policy.useKubelet {
-		return cloneInt64Pointer(policy.usedBytes), nil, nil
+	if useKubelet, usedBytes := policies.ForClaim(claimKey); !useKubelet {
+		return usedBytes, nil, nil
 	}
 	return kubeSummaryFilesystemUsage(kubeNodeSummaryFS{
 			AvailableBytes: volume.AvailableBytes,

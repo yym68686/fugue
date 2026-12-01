@@ -13,11 +13,12 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/pgimage"
+	"fugue/internal/store/contract"
 )
 
 var (
 	ErrBillingCapExceeded     = errors.New("billing cap exceeded")
-	ErrBillingBalanceDepleted = errors.New("billing balance depleted")
+	ErrBillingBalanceDepleted = contract.ErrBillingBalanceDepleted
 
 	billingQuantityPattern = regexp.MustCompile(`^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)([a-zA-Z]{0,2})$`)
 )

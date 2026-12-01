@@ -155,6 +155,9 @@ class ReplayTest(unittest.TestCase):
         self.assertTrue(openapi_started.is_set())
         self.assertEqual(results[0]["checks"]["affected-vet"]["status"], "pass")
         self.assertEqual(results[0]["selection"], selection)
+        timing, = results[0]["goTestTimings"]
+        self.assertEqual(timing["command"], test_command)
+        self.assertEqual(timing["status"], "pass")
 
     def test_nearest_rank_and_failure_are_not_censored(self):
         candidate = {"status": "pass", "elapsedMs": 12_000}

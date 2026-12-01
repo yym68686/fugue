@@ -227,7 +227,8 @@ func (s *Service) reconcilePostgresRuntimeResources(ctx context.Context, client 
 			continue
 		}
 		gates := cfg
-		if enrollment := managedPostgresCPUEnrollment(gates, service.ID, namespace, pg.ServiceName); enrollment != nil && managedPostgresCPUEnrollmentMatches(*enrollment, snapshot) {
+		if gates.AutoCPURequestResizeEnabled {
+			gates.CPURequestUpscaleEnabled = true
 			gates.CPURequestDownscaleEnabled = true
 		}
 		prior, err := s.postgresRuntimeRestoreProof(app, service.ID, *pg, snapshot)

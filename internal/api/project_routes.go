@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/httpx"
 	"fugue/internal/model"
+	"fugue/internal/projectrouting"
 	"fugue/internal/store"
 )
 
@@ -58,7 +59,7 @@ func (s *Server) handlePutProjectRoutes(w http.ResponseWriter, r *http.Request) 
 		s.writeStoreError(w, err)
 		return
 	}
-	bindings, err := store.CompileProjectRouteTableBindings(table, apps)
+	bindings, err := projectrouting.CompileBindings(table, apps)
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
@@ -135,66 +136,10 @@ func (s *Server) projectRouteTableView(project model.Project) (model.ProjectRout
 		if !errors.Is(err, store.ErrNotFound) {
 			return model.ProjectRouteTable{}, err
 		}
-		table = legacyProjectRouteTable(project, apps)
+		table = projectrouting.LegacyTable(project, apps)
 	}
-	table.Bindings = store.TryCompileProjectRouteTableBindings(table, apps)
+	table.Bindings = projectrouting.TryCompileBindings(table, apps)
 	return table, nil
-}
-
-func legacyProjectRouteTable(project model.Project, apps []model.App) model.ProjectRouteTable {
-	domains := make([]model.ProjectRouteDomain, 0)
-	domainNamesByHost := make(map[string]string)
-	entrypointByDomain := make(map[string]int)
-	entrypoints := make([]model.ProjectRouteEntrypoint, 0)
-	for _, app := range apps {
-		if app.Route == nil || strings.TrimSpace(app.Route.Hostname) == "" {
-			continue
-		}
-		route := model.NormalizeAppRoute(*app.Route)
-		hostname := strings.TrimSpace(strings.ToLower(route.Hostname))
-		domainName := domainNamesByHost[hostname]
-		if domainName == "" {
-			domainName = strings.TrimSpace(route.DomainName)
-			if domainName == "" {
-				domainName = fmt.Sprintf("legacy-%d", len(domains)+1)
-			}
-			domainNamesByHost[hostname] = domainName
-			domains = append(domains, model.ProjectRouteDomain{
-				Name:     domainName,
-				Hostname: hostname,
-				Host:     hostname,
-				TLS:      "auto",
-			})
-		}
-		entrypointIndex, ok := entrypointByDomain[domainName]
-		if !ok {
-			entrypointName := strings.TrimSpace(route.EntrypointName)
-			if entrypointName == "" {
-				entrypointName = domainName
-			}
-			entrypoints = append(entrypoints, model.ProjectRouteEntrypoint{
-				Name:   entrypointName,
-				Domain: domainName,
-			})
-			entrypointIndex = len(entrypoints) - 1
-			entrypointByDomain[domainName] = entrypointIndex
-		}
-		entrypoints[entrypointIndex].Routes = append(entrypoints[entrypointIndex].Routes, model.ProjectRouteEntrypointRoute{
-			Path:       route.PathPrefix,
-			PathPrefix: route.PathPrefix,
-			Service:    app.Name,
-			AppID:      app.ID,
-		})
-	}
-	return model.NormalizeProjectRouteTable(model.ProjectRouteTable{
-		TenantID:    project.TenantID,
-		ProjectID:   project.ID,
-		Domains:     domains,
-		Entrypoints: entrypoints,
-		Legacy:      true,
-		CreatedAt:   project.CreatedAt,
-		UpdatedAt:   project.UpdatedAt,
-	})
 }
 
 func (s *Server) validateProjectRouteBindings(project model.Project, bindings []model.ProjectRouteBinding) error {

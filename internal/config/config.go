@@ -34,6 +34,7 @@ type APIConfig struct {
 	ControlPlaneReleaseInstance            string
 	ControlPlanePostgresClusterName        string
 	BackupCoordination                     BackupCoordinationConfig
+	EmbeddedBackupExecution                bool
 	ControlPlaneCNPGBackupEnabled          bool
 	ControlPlaneCNPGBackupName             string
 	RegistryGCLeaseName                    string
@@ -112,7 +113,7 @@ type ManagedPostgresInPlaceResizeConfig struct {
 	MemoryLimitUpscaleEnabled      bool
 	MemoryLimitDownscaleEnabled    bool
 	RecoveryEnabled                bool
-	AutoCPURequestDownscaleTargets []ManagedPostgresCPURequestTarget
+	AutoCPURequestResizeEnabled    bool
 	AutoCPULimitUpscaleTargets     []ManagedPostgresCPULimitTarget
 	AutoMemoryRequestResizeEnabled bool
 }
@@ -148,26 +149,6 @@ func parseManagedPostgresCPULimitTargets(raw string) []ManagedPostgresCPULimitTa
 			return nil
 		}
 		seen[t.ServiceID] = true
-	}
-	return targets
-}
-
-func parseManagedPostgresCPURequestTargets(raw string) []ManagedPostgresCPURequestTarget {
-	if strings.TrimSpace(raw) == "" {
-		return nil
-	}
-	var targets []ManagedPostgresCPURequestTarget
-	if err := json.Unmarshal([]byte(raw), &targets); err != nil {
-		log.Printf("invalid PostgreSQL automatic CPU request enrollment; automatic downscale disabled")
-		return nil
-	}
-	seen := make(map[string]bool)
-	for _, target := range targets {
-		if target.ServiceID == "" || target.Namespace == "" || target.Cluster == "" || target.ClusterUID == "" || target.SystemID == "" || seen[target.ServiceID] {
-			log.Printf("incomplete or duplicate PostgreSQL automatic CPU request enrollment; automatic downscale disabled")
-			return nil
-		}
-		seen[target.ServiceID] = true
 	}
 	return targets
 }
@@ -454,6 +435,7 @@ func APIFromEnv() APIConfig {
 		PlatformRoutesJSON:            strings.TrimSpace(os.Getenv("FUGUE_PLATFORM_ROUTES_JSON")),
 		// A stale deployment flag must never resurrect the v37 writer.
 		CompilerInputOmitOriginal:              true,
+		EmbeddedBackupExecution:                getenvBool("FUGUE_EMBEDDED_BACKUP_EXECUTION", true),
 		EdgeQualityRankingMode:                 getenv("FUGUE_EDGE_QUALITY_RANKING_MODE", "shadow"),
 		AppSafeZeroDowntimePublicEnabled:       getenvBool("FUGUE_APP_SAFE_ZERO_DOWNTIME_PUBLIC_ENABLED", true),
 		ImageStoreMode:                         getenv("FUGUE_IMAGE_STORE_MODE", "bundled-registry"),
@@ -663,7 +645,7 @@ func ControllerFromEnv() ControllerConfig {
 			MemoryLimitUpscaleEnabled:      getenvBool("FUGUE_MANAGED_POSTGRES_IN_PLACE_MEMORY_LIMIT_UPSCALE_ENABLED", false),
 			MemoryLimitDownscaleEnabled:    getenvBool("FUGUE_MANAGED_POSTGRES_IN_PLACE_MEMORY_LIMIT_DOWNSCALE_ENABLED", false),
 			RecoveryEnabled:                getenvBool("FUGUE_MANAGED_POSTGRES_IN_PLACE_RECOVERY_ENABLED", false),
-			AutoCPURequestDownscaleTargets: parseManagedPostgresCPURequestTargets(os.Getenv("FUGUE_MANAGED_POSTGRES_AUTO_CPU_REQUEST_DOWNSCALE_TARGETS_JSON")),
+			AutoCPURequestResizeEnabled:    getenvBool("FUGUE_MANAGED_POSTGRES_AUTO_CPU_REQUEST_RESIZE_ENABLED", true),
 			AutoCPULimitUpscaleTargets:     parseManagedPostgresCPULimitTargets(os.Getenv("FUGUE_MANAGED_POSTGRES_AUTO_CPU_LIMIT_UPSCALE_TARGETS_JSON")),
 			AutoMemoryRequestResizeEnabled: getenvBool("FUGUE_MANAGED_POSTGRES_AUTO_MEMORY_REQUEST_RESIZE_ENABLED", true),
 		},

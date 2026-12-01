@@ -5,10 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fugue/internal/model"
+	"fugue/internal/store/contract"
 	"time"
 )
 
-const DataRetirementGrace = 7 * 24 * time.Hour
+const DataRetirementGrace = contract.DataRetirementGrace
 
 var ErrDataWorkspaceRetiring = errors.New("data workspace is retiring; new references are prohibited")
 

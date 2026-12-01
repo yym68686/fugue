@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/url"
 	"testing"
 	"time"
@@ -11,6 +12,8 @@ import (
 	"fugue/internal/observationstorage"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testpostgres"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestEdgeQualityRollupWorkerRequiresSeparateDatabaseRole(t *testing.T) {
@@ -97,8 +100,26 @@ func TestEdgeQualityRollupWorkerRequiresSeparateDatabaseRole(t *testing.T) {
 		t.Fatal("worker session exposes writer selection")
 	}
 	end := time.Date(2026, 11, 27, 12, 45, 0, 0, time.UTC)
-	if err := pass.Commit(nil, nil, map[string]time.Time{"5m": end}); err != nil {
+	start := end.Add(-5 * time.Minute)
+	rollups := make([]model.EdgeQualityRollup, 0, 131)
+	for i := 0; i < 130; i++ {
+		rollups = append(rollups, model.EdgeQualityRollup{Window: "5m", WindowStartedAt: start, WindowEndedAt: end,
+			Hostname: fmt.Sprintf("edge-%d.example", i), EdgeGroupID: "worker-test", SampleCount: i + 1})
+	}
+	latest := rollups[128]
+	latest.WindowStartedAt = start.Add(999 * time.Nanosecond)
+	latest.Hostname = " .EDGE-128.EXAMPLE. "
+	latest.SampleCount = 1000
+	rollups = append(rollups, latest)
+	if err := pass.Commit(rollups, nil, map[string]time.Time{"5m": end}); err != nil {
 		t.Fatal(err)
+	}
+	var rows, first, last int
+	if err := admin.QueryRowContext(ctx, `SELECT count(*),
+		max(sample_count) FILTER (WHERE hostname = 'edge-0.example'),
+		max(sample_count) FILTER (WHERE hostname = 'edge-128.example')
+		FROM fugue_edge_quality_rollups WHERE edge_group_id = 'worker-test'`).Scan(&rows, &first, &last); err != nil || rows != 130 || first != 1 || last != 1000 {
+		t.Fatalf("persisted rollups: rows=%d first=%d duplicate=%d err=%v", rows, first, last, err)
 	}
 	restarted, closeRestarted, err := observationstorage.OpenWorker(ctx, workerDSN.String())
 	if err != nil {
@@ -107,6 +128,35 @@ func TestEdgeQualityRollupWorkerRequiresSeparateDatabaseRole(t *testing.T) {
 	defer closeRestarted()
 	if progress, err := restarted.ReadEdgeQualityRollupWorkerProgress(ctx); err != nil || progress.Owner != EdgeQualityRollupWorkerWriter || !progress.Watermarks["5m"].Equal(end) {
 		t.Fatalf("restarted worker did not read persisted progress: %+v %v", progress, err)
+	}
+	if _, err := admin.ExecContext(ctx, `ALTER TABLE fugue_edge_quality_rollups
+		ADD CONSTRAINT fixture_reject_rollup CHECK (hostname <> 'reject.example')`); err != nil {
+		t.Fatal(err)
+	}
+	failedPass, err := restarted.BeginRollupPass(ctx)
+	if err != nil || failedPass == nil {
+		t.Fatalf("acquire next writer pass: acquired=%t err=%v", failedPass != nil, err)
+	}
+	defer failedPass.Rollback()
+	nextEnd := end.Add(5 * time.Minute)
+	for i := range rollups {
+		rollups[i].WindowStartedAt = end
+		rollups[i].WindowEndedAt = nextEnd
+	}
+	rollups[128].Hostname = "reject.example" // Fail only after the first batch succeeds.
+	var rejected *pgconn.PgError
+	if err := failedPass.Commit(rollups[:129], map[string]time.Time{"5m": nextEnd}, map[string]time.Time{"5m": nextEnd}); !errors.As(err, &rejected) || rejected.ConstraintName != "fixture_reject_rollup" {
+		t.Fatalf("commit with a rejected second batch: %v", err)
+	}
+	failedPass.Rollback()
+	var written, kept int
+	if err := admin.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE window_ended_at = $1),
+		count(*) FILTER (WHERE window_ended_at = $2)
+		FROM fugue_edge_quality_rollups WHERE edge_group_id = 'worker-test'`, nextEnd, end).Scan(&written, &kept); err != nil || written != 0 || kept != 130 {
+		t.Fatalf("failed pass did not roll back both the earlier batch and retention: written=%d kept=%d err=%v", written, kept, err)
+	}
+	if progress, err := restarted.ReadEdgeQualityRollupWorkerProgress(ctx); err != nil || !progress.Watermarks["5m"].Equal(end) {
+		t.Fatalf("failed pass advanced progress: %+v %v", progress, err)
 	}
 	if _, err := admin.ExecContext(ctx, "GRANT UPDATE (value) ON fugue_meta TO "+quotedRole); err != nil {
 		t.Fatal(err)

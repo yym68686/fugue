@@ -24,7 +24,6 @@ import (
 )
 
 const (
-	backupSchedulerInterval      = time.Minute
 	backupRunTimeout             = 30 * time.Minute
 	backupRunLeaseTTL            = backupworker.LeaseTTL
 	backupBackendProbeTTL        = 30 * time.Second
@@ -89,32 +88,6 @@ type backupRestorePlanRequest struct {
 type backupRestoreRunRequest struct {
 	PlanID string `json:"plan_id"`
 	Mode   string `json:"mode,omitempty"`
-}
-
-func (s *Server) StartBackgroundBackups(ctx context.Context) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	ticker := time.NewTicker(backupSchedulerInterval)
-	defer ticker.Stop()
-	scheduler := s.backupScheduler()
-	scheduler.Scan(ctx)
-	go s.sweepStorageMaintenance(ctx)
-	go s.sweepDeletedBackupArtifacts(ctx)
-	go s.sweepFailedBackupRunObjects(ctx)
-	go s.sweepLonghornErrorBackups(ctx)
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			go s.sweepStorageMaintenance(ctx)
-			scheduler.Scan(ctx)
-			go s.sweepDeletedBackupArtifacts(ctx)
-			go s.sweepFailedBackupRunObjects(ctx)
-			go s.sweepLonghornErrorBackups(ctx)
-		}
-	}
 }
 
 func (s *Server) sweepDeletedBackupArtifacts(parent context.Context) {
@@ -394,18 +367,6 @@ func pathHasSegment(key, segment string) bool {
 		}
 	}
 	return false
-}
-
-func (s *Server) backupScheduler() backupworker.Scheduler {
-	return backupworker.Scheduler{
-		Store:         s.store,
-		Log:           s.log,
-		OwnsExecution: s.store.APIOwnsBackupExecution,
-		RebindTarget:  s.rebindAppDatabaseBackupTarget,
-		Execute: func(ctx context.Context, runID string) {
-			s.executeBackupRun(contextWithoutCancel(ctx), runID)
-		},
-	}
 }
 
 func backupRunIsStale(run model.BackupRun, now time.Time) bool {
@@ -870,34 +831,24 @@ func (s *Server) handleCreateBackupRun(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Wait {
 		deadline := time.Now().Add(configuredBackupRunTimeout())
-		s.executeBackupRun(contextWithoutCancel(r.Context()), created.ID)
-		finalRun, err := s.store.GetBackupRun(created.ID, principal.TenantID, principal.IsPlatformAdmin())
-		if err == nil {
-			created = finalRun
-			watch, cancel := context.WithDeadline(r.Context(), deadline)
-			defer cancel()
-			if !backupRunNeedsCoordinationLease(finalRun) {
-				created = s.waitForBackup(watch, principal, finalRun, true)
-			} else if !model.BackupRunTerminalStatus(finalRun.Status) {
-				ownerCheck, stop := context.WithTimeout(watch, 2*time.Second)
-				apiOwns, err := s.store.APIOwnsBackupExecution(ownerCheck)
-				stop()
-				if err == nil && !apiOwns {
-					created = s.waitForBackup(watch, principal, finalRun, true)
-				}
-			}
+		watch, cancel := context.WithDeadline(r.Context(), deadline)
+		defer cancel()
+		if s.embeddedBackupExecution {
+			created = s.executeAndObserveEmbeddedBackup(r.Context(), watch, principal, created)
+		} else {
+			created = s.waitForBackup(watch, principal, created)
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"run": created})
 		return
 	}
-	go s.executeBackupRun(contextWithoutCancel(r.Context()), created.ID)
+	s.dispatchEmbeddedBackup(r.Context(), created.ID)
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"run": created})
 }
 
-func (s *Server) waitForBackup(ctx context.Context, principal model.Principal, run model.BackupRun, waitForClaim bool) model.BackupRun {
+func (s *Server) waitForBackup(ctx context.Context, principal model.Principal, run model.BackupRun) model.BackupRun {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	for run.Status == model.BackupRunStatusRunning || (waitForClaim && run.Status == model.BackupRunStatusPending) {
+	for run.Status == model.BackupRunStatusRunning || run.Status == model.BackupRunStatusPending {
 		select {
 		case <-ctx.Done():
 			return run
@@ -1154,7 +1105,7 @@ func (s *Server) handleCreateBackupRestoreRun(w http.ResponseWriter, r *http.Req
 			return
 		}
 		phases = annotateProtectiveBackupPhase(phases, protectiveRun.ID)
-		go s.executeBackupRun(contextWithoutCancel(r.Context()), protectiveRun.ID)
+		s.dispatchEmbeddedBackup(r.Context(), protectiveRun.ID)
 	}
 	run, err := s.store.CreateBackupRestoreRun(model.BackupRestoreRun{
 		PlanID:          req.PlanID,
@@ -1476,7 +1427,7 @@ func (s *Server) handleCreateAppBackupRun(w http.ResponseWriter, r *http.Request
 		s.writeStoreError(w, err)
 		return
 	}
-	go s.executeBackupRun(contextWithoutCancel(r.Context()), run.ID)
+	s.dispatchEmbeddedBackup(r.Context(), run.ID)
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"run": run})
 }
 
@@ -1797,38 +1748,6 @@ func (s *Server) backupClaimChecks() backupworker.ClaimChecks {
 	return backupworker.ClaimChecks{GetApp: s.store.GetApp, GetBackupPolicy: s.store.GetBackupPolicy}
 }
 
-func (s *Server) executeBackupRun(ctx context.Context, runID string) {
-	factory := s.newBackupCoordinationLease
-	if factory == nil {
-		factory = s.newKubernetesControlPlaneBackupCoordinationLease
-	}
-	runner := s.backupRunner
-	if runner == nil {
-		runner = s.runBackup
-	}
-	executor := backupworker.Executor{
-		Store: s.store, Log: s.log, Timeout: configuredBackupRunTimeout(), LeaseOwner: backupLeaseOwner(),
-		CoordinationRenewPeriod: s.backupCoordination.RenewPeriod,
-		NewCoordinationLease:    factory,
-		Check:                   s.backupClaimChecks().Check,
-		Backup:                  runner,
-		ScheduleRetry: func(_ context.Context, finished model.BackupRun, err error) {
-			if !errors.Is(err, backupworker.ErrManagedPostgresSuspended) && !errors.Is(err, backupworker.ErrPolicyDisabled) {
-				s.backupScheduler().ScheduleRetry(finished)
-			}
-		},
-	}
-	executor.Run(ctx, runID)
-}
-
-func backupLeaseOwner() string {
-	hostname, err := os.Hostname()
-	if err != nil || strings.TrimSpace(hostname) == "" {
-		return "fugue-api"
-	}
-	return "fugue-api/" + strings.TrimSpace(hostname)
-}
-
 func timePtrPtr(value *time.Time) **time.Time {
 	return &value
 }
@@ -2011,13 +1930,6 @@ func parseLimitQuery(r *http.Request, fallback int) int {
 		return 500
 	}
 	return limit
-}
-
-func contextWithoutCancel(parent context.Context) context.Context {
-	if parent == nil {
-		return context.Background()
-	}
-	return context.WithoutCancel(parent)
 }
 
 func (s *Server) platformBackupPosture(policies []model.BackupPolicy, usage backupusage.Usage) []model.BackupPosture {

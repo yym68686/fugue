@@ -1,15 +1,12 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
-	"fmt"
-	"reflect"
 	"slices"
-	"sync/atomic"
 	"testing"
 	"time"
 
+	"fugue/internal/api/internal/dynamicquality"
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
@@ -39,34 +36,6 @@ func TestDynamicQualityPreservesVerifiedMembershipWhenEvidenceExpires(t *testing
 				t.Fatalf("verified order changed outside current constraints: got %v, want %v", order, scenario.want)
 			}
 		})
-	}
-}
-
-func TestDynamicCaptureBudgetDoesNotWaitForEveryQueuedDomain(t *testing.T) {
-	jobs := make([]dynamicQualityJob, 128)
-	ctx, cancel := context.WithCancel(context.Background())
-	var started atomic.Int32
-	ready := make(chan struct{})
-	go func() {
-		<-ready
-		cancel()
-	}()
-	completed := captureDynamicQualityJobs(ctx, jobs, 2, func(captureContext context.Context, job dynamicQualityJob) {
-		if deadline, ok := captureContext.Deadline(); !ok || time.Until(deadline) > 8*time.Second {
-			t.Error("per-query capture deadline missing")
-		}
-		if started.Add(1) == 2 {
-			close(ready)
-		}
-		<-captureContext.Done()
-	})
-	if completed != 2 || started.Load() != 2 {
-		t.Fatal("expired capture budget started additional domain work", completed, started.Load())
-	}
-	if completed := captureDynamicQualityJobs(ctx, jobs, 8, func(context.Context, dynamicQualityJob) {
-		t.Error("cancelled budget ran another probe")
-	}); completed != 0 {
-		t.Fatal(completed)
 	}
 }
 
@@ -132,29 +101,6 @@ func TestDynamicQualityAliasesUseDeclaredServiceOwner(t *testing.T) {
 	}
 }
 
-func TestDynamicQualityRefreshRotatesEvenWithoutTraffic(t *testing.T) {
-	state := dynamicQualityState{}
-	jobs := []dynamicQualityJob{}
-	for index := 0; index < 13; index++ {
-		jobs = append(jobs, dynamicQualityJob{Key: fmt.Sprintf("query-%02d", index)})
-	}
-	seen := map[string]int{}
-	now := time.Now()
-	for round := 0; round < 4; round++ {
-		for _, job := range state.schedule(jobs, 4, now.Add(time.Duration(round)*time.Minute)) {
-			seen[job.Key]++
-			state.started(job.Key, now.Add(time.Duration(round)*time.Minute))
-		}
-	}
-	if len(seen) != 13 {
-		t.Fatal("quiet domains were permanently starved", seen)
-	}
-	state.schedule(jobs[:2], 1, now.Add(time.Hour))
-	if len(state.entries) != 2 {
-		t.Fatal("removed domain state leaked")
-	}
-}
-
 func TestDynamicQualityCapturesEveryDeclaredPathAndClass(t *testing.T) {
 	projection, nodes, policy, now := directQueryFixture()
 	policy.ECSEnabled, policy.ExplorationPercent = false, 0
@@ -177,53 +123,6 @@ func TestDynamicQualityCapturesEveryDeclaredPathAndClass(t *testing.T) {
 	}
 }
 
-func TestDynamicQualityRefreshPairsConsumersWithinEvidenceWindow(t *testing.T) {
-	state := dynamicQualityState{}
-	jobs := []dynamicQualityJob{}
-	for _, node := range []string{"dns-a", "dns-b"} {
-		for index := 0; index < 130; index++ {
-			hostname := fmt.Sprintf("service-%03d.example.test", index)
-			jobs = append(jobs, dynamicQualityJob{NodeID: node, Key: node + "\x00" + hostname, Route: platformconfig.PhysicalQualityRoute{Hostname: hostname}})
-		}
-	}
-	seen := map[string]bool{}
-	now := time.Now().UTC()
-	for round := 0; round < 3; round++ {
-		captured := map[string]int{}
-		at := now.Add(time.Duration(round) * 11 * time.Minute)
-		for _, job := range state.schedule(jobs, 128, at) {
-			captured[job.Route.Hostname]++
-			state.started(job.Key, at)
-		}
-		for hostname, count := range captured {
-			if count != 2 {
-				t.Fatalf("hostname evidence requires another publication cycle: %s has %d consumers", hostname, count)
-			}
-			seen[hostname] = true
-		}
-	}
-	if len(seen) != 130 {
-		t.Fatalf("domain rotation skipped %d hosts", 130-len(seen))
-	}
-}
-
-func TestDynamicQualityRefreshResumesPartiallyCapturedHost(t *testing.T) {
-	state := dynamicQualityState{}
-	jobs := []dynamicQualityJob{
-		{Key: "a-first", Route: platformconfig.PhysicalQualityRoute{Hostname: "first.example.test"}},
-		{Key: "a-second", Route: platformconfig.PhysicalQualityRoute{Hostname: "second.example.test"}},
-		{Key: "b-first", Route: platformconfig.PhysicalQualityRoute{Hostname: "first.example.test"}},
-		{Key: "b-second", Route: platformconfig.PhysicalQualityRoute{Hostname: "second.example.test"}},
-	}
-	now := time.Now().UTC()
-	first := state.schedule(jobs, 1, now)
-	state.started(first[0].Key, now)
-	second := state.schedule(jobs, 1, now.Add(time.Second))
-	if first[0].Key != "a-first" || second[0].Key != "b-first" {
-		t.Fatal("partial host was skipped or its completed query repeated", first, second)
-	}
-}
-
 func TestDynamicQualityCoverageRetainsDynamicOwnerWithStaticMetadata(t *testing.T) {
 	projection, nodes, policy, now := directQueryFixture()
 	policy.ECSEnabled, policy.ExplorationPercent = false, 0
@@ -236,78 +135,6 @@ func TestDynamicQualityCoverageRetainsDynamicOwnerWithStaticMetadata(t *testing.
 	jobs, states, err := dynamicQualityRoutes(projection, policy)
 	if err != nil || len(jobs) != 1 || states["app.example.test"] != "learning_queued" {
 		t.Fatal("static metadata hid dynamic coverage", jobs, states, err)
-	}
-}
-
-func TestDynamicCaptureUnstartedQueriesKeepPriorityAfterBudgetExhaustion(t *testing.T) {
-	state := dynamicQualityState{}
-	now := time.Now().UTC()
-	jobs := []dynamicQualityJob{{Key: "first"}, {Key: "second"}, {Key: "third"}}
-	selected := state.schedule(jobs, 3, now)
-	state.started(selected[0].Key, now)
-	next := state.schedule(jobs, 2, now.Add(time.Minute))
-	if len(next) != 2 || next[0].Key != "second" || next[1].Key != "third" {
-		t.Fatal("unstarted domains were delayed as if actually probed", next)
-	}
-}
-
-func TestDynamicQualityRefreshFailureRetainsValidCachedSelection(t *testing.T) {
-	now := time.Now().UTC()
-	compiled := compiledPhysicalDNSSelection{Selection: &model.DNSPhysicalSelection{CapturedAt: now.Add(-time.Minute)}, Evidence: json.RawMessage(`{"receipt":"original"}`)}
-	state := dynamicQualityState{entries: map[string]dynamicQualityEntry{
-		"job": {ContextDigest: "same", Compiled: compiled},
-	}}
-	policy := model.PhysicalEdgeQualityPolicy{EvidenceMaxAgeSeconds: 120}
-	for _, elapsed := range []time.Duration{0, 30 * time.Second, time.Minute} {
-		at := now.Add(elapsed)
-		state.started("job", at)
-		state.finish("job", dynamicQualityEntry{Attempted: at, ContextDigest: "same", Failure: "probe timeout"}, policy, at)
-		got := state.entries["job"]
-		if !reflect.DeepEqual(got.Compiled, compiled) || got.Failure != "probe timeout" || !got.Attempted.Equal(at) {
-			t.Fatalf("refresh changed evidence or lost the failed attempt: %+v", got)
-		}
-	}
-	expired := now.Add(time.Minute + time.Nanosecond)
-	state.finish("job", dynamicQualityEntry{Attempted: expired, ContextDigest: "same", Failure: "probe timeout"}, policy, expired)
-	if got := state.entries["job"]; got.Compiled.Selection != nil || len(got.Compiled.Evidence) != 0 {
-		t.Fatal("repeated refresh failures extended the original evidence expiry", got)
-	}
-}
-
-func TestDynamicQualityRefreshFailureDropsChangedOrExpiredSelection(t *testing.T) {
-	now := time.Now().UTC()
-	for _, tc := range []struct {
-		name string
-		ctx  string
-		at   time.Time
-	}{
-		{name: "context changed", ctx: "new", at: now.Add(-time.Minute)},
-		{name: "context missing", at: now.Add(-time.Minute)},
-		{name: "evidence expired", ctx: "same", at: now.Add(-3 * time.Minute)},
-		{name: "evidence in future", ctx: "same", at: now.Add(time.Nanosecond)},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			state := dynamicQualityState{entries: map[string]dynamicQualityEntry{
-				"job": {ContextDigest: "same", Compiled: compiledPhysicalDNSSelection{Selection: &model.DNSPhysicalSelection{CapturedAt: tc.at}}},
-			}}
-			state.finish("job", dynamicQualityEntry{Attempted: now, ContextDigest: tc.ctx, Failure: "probe timeout"}, model.PhysicalEdgeQualityPolicy{EvidenceMaxAgeSeconds: 120}, now)
-			got := state.entries["job"]
-			if got.Compiled.Selection != nil {
-				t.Fatalf("invalid cached evidence survived %s: %+v", tc.name, got)
-			}
-		})
-	}
-}
-
-func TestDynamicQualitySuccessfulRefreshReplacesRetainedEvidence(t *testing.T) {
-	now := time.Now().UTC()
-	state := dynamicQualityState{entries: map[string]dynamicQualityEntry{
-		"job": {ContextDigest: "same", Failure: "probe timeout", Compiled: compiledPhysicalDNSSelection{Selection: &model.DNSPhysicalSelection{CapturedAt: now.Add(-time.Minute)}}},
-	}}
-	entry := dynamicQualityEntry{Attempted: now, ContextDigest: "same", Compiled: compiledPhysicalDNSSelection{Selection: &model.DNSPhysicalSelection{CapturedAt: now}, Evidence: json.RawMessage(`{"receipt":"new"}`)}}
-	state.finish("job", entry, model.PhysicalEdgeQualityPolicy{EvidenceMaxAgeSeconds: 120}, now)
-	if !reflect.DeepEqual(state.entries["job"], entry) {
-		t.Fatal("successful refresh retained old evidence or failure", state.entries["job"])
 	}
 }
 
@@ -330,14 +157,13 @@ func TestDynamicQualityRetainedEvidenceRequiresPublicationRevalidation(t *testin
 			policy.PhysicalRoutes = []platformconfig.PhysicalQualityRoute{route}
 			policy.DynamicQuality = &platformconfig.DynamicQualityPolicy{Mode: "all_dynamic", Policy: route.Policy, RefreshQueriesPerCycle: 4, RefreshConcurrency: 2}
 			key := "dns-a\x00" + route.Hostname
-			state := dynamicQualityState{entries: map[string]dynamicQualityEntry{
-				key: {ContextDigest: "same", Compiled: compiledPhysicalDNSSelection{Selection: selection, Evidence: raw}},
-			}}
+			var state dynamicquality.State
+			state.Finished(key, dynamicQualityEntry{ContextDigest: "same", Compiled: compiledPhysicalDNSSelection{Selection: selection, Evidence: raw}}, route.Policy, captured)
 			now := captured.Add(time.Second)
-			state.finish(key, dynamicQualityEntry{Attempted: now, ContextDigest: "same", Failure: "probe timeout"}, route.Policy, now)
-			compiled := state.entries[key].Compiled
+			state.Finished(key, dynamicQualityEntry{Attempted: now, ContextDigest: "same", Failure: "probe timeout"}, route.Policy, now)
+			compiled, _, reason := state.UsableSelection(key, "same", nil, route.Policy, now)
 			if compiled.Selection == nil {
-				t.Fatal("refresh failure discarded the valid selection")
+				t.Fatal("refresh failure discarded the valid selection", reason)
 			}
 			switch scenario {
 			case "tampered receipt":

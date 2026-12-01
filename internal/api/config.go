@@ -25,6 +25,7 @@ type ServerConfig struct {
 	HostedDeclarationRestore               *platformconfig.HostedDeclarationRestorePlan
 	CompilerInputOmitOriginal              bool
 	BackupInventory                        BackupInventoryConfig
+	EmbeddedBackupExecution                bool
 	DatabaseURL                            string
 	ObjectStorageUsageTimeout              time.Duration
 	ControlPlaneNamespace                  string

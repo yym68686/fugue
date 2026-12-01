@@ -23,6 +23,7 @@ on:
           - oom-test
           - api-assembly-runtime
           - app-origin-proxy-runtime
+          - volume-usage-runtime
           - controller-assembly-runtime
           - store-assembly-runtime
           - store-bootstrap-runtime

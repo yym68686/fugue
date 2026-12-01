@@ -120,7 +120,55 @@ Successful worker queue scans commit the Pod UID and database timestamp, so
 replacement can be verified by a new scan from a new Pod under the same owner
 record. Individual runs retain independent completion, retry and artifact
 records. The first worker scan confirms the scheduler's database progress.
-Actual backup completion is checked separately.
+Before removing the API execution loop, the release checks that the current
+worker completed a recent scheduled or retried application PostgreSQL backup
+after transfer and registered an active, non-empty artifact for that run.
+This does not perform a restore or trigger new production work. After the API
+rollout the same worker must commit a fresh scan independently of the API Pods.
+
+After transfer, backup routes submit the same durable runs and the `wait`
+option reads their status until completion or the request deadline. The
+production API deployment explicitly sets `FUGUE_EMBEDDED_BACKUP_EXECUTION=false`;
+API startup does not consult backup ownership. The standalone default stays
+enabled for Helm installations with no worker, and the durable owner still
+fences legacy attempts and rollback images. The API keeps the storage-maintenance job
+queue until its separate migration. In a worker-owned deployment its
+backup-cleanup job reports remaining candidates as the worker processes them.
+
+### Storage maintenance compatibility
+
+`storagemaintenance` owns queue scheduling, workspace retirement execution,
+object GC, and idle multipart cleanup. The API retains authorization, preview,
+durable job submission, and status reads. Synchronous administrative GC keeps
+its existing contract and shares the same reference lock with retirement.
+
+The compatible API still runs the background queue under the legacy
+`fugue-storage-maintenance-v1` advisory lock. Under that lock it reads
+`storage-maintenance-writer/v1`; missing or `api` retains the current writer,
+`worker` suppresses API execution, and invalid or unreadable ownership fails
+closed. This release does not write the owner record or start another executor.
+A transfer cannot proceed until a scoped worker exists and both the actual API
+releases and allowed rollback images enforce this record; a pre-fence rollback
+is not eligible. Existing queue leases, retirement cursors, and retry state
+remain the recovery source.
+
+The queue dispatch and Longhorn recovery checks can run outside the API
+package. Until ownership is transferred, the compatible API invokes them
+through the same queue runner. A separate executor must also distinguish S3
+objects from API-local blobs. Before handing it a reclamation job, resolve
+the workspace's current and migration-source backends as well as any
+retirement inventory. An unresolved backend or a local blob directory the
+executor cannot access does not establish that an object is absent.
+
+Backup retention, Longhorn reconciliation, and backup cleanup reports can be
+claimed separately from workspace GC, retirement, and transfer expiry. The
+API reads `backup-maintenance-writer/v1` under the same legacy lock. With no
+record or with `api`, the API still schedules and claims the backup jobs.
+With `worker`, it claims only workspace jobs. An invalid backup owner fences
+the backup jobs and reports the error independently of workspace work.
+Keep the backup owner with the API until both the serving API and its real
+rollback image enforce this separate fence and the replacement can run the
+three backup operations with scoped access.
 
 ### Hosted DNS flattened answers
 
