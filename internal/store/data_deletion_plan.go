@@ -4,14 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"fugue/internal/model"
+	"fugue/internal/store/contract"
 	"time"
 )
 
-type DataDeletionBlocker struct {
-	Kind  string `json:"kind"`
-	ID    string `json:"id"`
-	State string `json:"state"`
-}
+type DataDeletionBlocker = contract.DataDeletionBlocker
 
 func (s *Store) InspectDataDeletion(ws model.DataWorkspace, snapshot *model.DataSnapshot) ([]DataDeletionBlocker, error) {
 

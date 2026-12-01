@@ -100,6 +100,7 @@ func (s *Server) StartBackgroundStorageMaintenance(ctx context.Context) {
 func (s *Server) sweepStorageMaintenance(ctx context.Context) {
 	runner := storagemaintenance.Runner{
 		Store:                  s.store,
+		WithExecution:          s.store.WithAPIStorageMaintenance,
 		RunJob:                 s.runStorageMaintenance,
 		RunWorkspaceRetirement: s.runWorkspaceRetirement,
 	}
@@ -140,17 +141,17 @@ func (s *Server) runStorageMaintenance(ctx context.Context, job model.StorageMai
 			if err != nil {
 				return nil, err
 			}
-			gc, err := s.sweepDataNamespaceGC(ctx, model.DataWorkspace{StorageBackendID: b.ID, TenantID: b.TenantID}, 7, !job.Execute)
+			gc, err := storagemaintenance.SweepDataNamespaceGC(ctx, s.store, model.DataWorkspace{StorageBackendID: b.ID, TenantID: b.TenantID}, 7, !job.Execute)
 			return map[string]any{"gc": gc, "retirement_namespace": true}, err
 		}
 		w, err := s.store.GetDataWorkspace(job.ScopeID, "", true)
 		if err != nil {
 			return nil, err
 		}
-		gc, err := s.sweepDataNamespaceGC(ctx, w, 7, !job.Execute)
+		gc, err := storagemaintenance.SweepDataNamespaceGC(ctx, s.store, w, 7, !job.Execute)
 		return map[string]any{"gc": gc}, err
 	case "transfer-expiry":
-		return s.retireIdleDataTransfers(ctx, job.Execute)
+		return storagemaintenance.RetireIdleDataTransfers(ctx, s.store, job.Execute)
 	}
 	return nil, store.ErrInvalidInput
 }

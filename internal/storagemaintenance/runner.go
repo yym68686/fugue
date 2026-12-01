@@ -10,10 +10,7 @@ import (
 	"fugue/internal/store/contract"
 )
 
-const (
-	LockName                  = "fugue-storage-maintenance-v1"
-	RetiredBackendScopePrefix = "retired-backend:"
-)
+const RetiredBackendScopePrefix = "retired-backend:"
 
 var (
 	ErrWorkspaceRetirementPending = errors.New("workspace retirement is waiting for lifecycle cleanup or reclamation")
@@ -21,7 +18,6 @@ var (
 )
 
 type JobStore interface {
-	WithAdvisoryLock(context.Context, string, func() error) (bool, error)
 	ListStorageMaintenanceJobs() ([]model.StorageMaintenanceJob, error)
 	CreateStorageMaintenanceJob(model.StorageMaintenanceJob) (model.StorageMaintenanceJob, error)
 	GetStorageMaintenanceJob(string) (model.StorageMaintenanceJob, error)
@@ -32,6 +28,7 @@ type JobStore interface {
 
 type Runner struct {
 	Store                  JobStore
+	WithExecution          func(context.Context, func() error) error
 	RunJob                 func(context.Context, model.StorageMaintenanceJob) (map[string]any, error)
 	RunWorkspaceRetirement func(context.Context, *model.StorageMaintenanceJob) (map[string]any, error)
 }
@@ -41,7 +38,7 @@ type Runner struct {
 func (r Runner) Sweep(parent context.Context) error {
 	ctx, cancel := context.WithTimeout(parent, 4*time.Minute)
 	defer cancel()
-	_, err := r.Store.WithAdvisoryLock(ctx, LockName, func() error {
+	return r.WithExecution(ctx, func() error {
 		jobs, err := r.Store.ListStorageMaintenanceJobs()
 		if err != nil {
 			return err
@@ -173,5 +170,4 @@ func (r Runner) Sweep(parent context.Context) error {
 		}
 		return nil
 	})
-	return err
 }

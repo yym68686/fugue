@@ -135,6 +135,23 @@ fences legacy attempts and rollback images. The API keeps the storage-maintenanc
 queue until its separate migration. In a worker-owned deployment its
 backup-cleanup job reports remaining candidates as the worker processes them.
 
+### Storage maintenance compatibility
+
+`storagemaintenance` owns queue scheduling, workspace retirement execution,
+object GC, and idle multipart cleanup. The API retains authorization, preview,
+durable job submission, and status reads. Synchronous administrative GC keeps
+its existing contract and shares the same reference lock with retirement.
+
+The compatible API still runs the background queue under the legacy
+`fugue-storage-maintenance-v1` advisory lock. Under that lock it reads
+`storage-maintenance-writer/v1`; missing or `api` retains the current writer,
+`worker` suppresses API execution, and invalid or unreadable ownership fails
+closed. This release does not write the owner record or start another executor.
+A transfer cannot proceed until a scoped worker exists and both the actual API
+releases and allowed rollback images enforce this record; a pre-fence rollback
+is not eligible. Existing queue leases, retirement cursors, and retry state
+remain the recovery source.
+
 ### Hosted DNS flattened answers
 
 This handoff only moves the periodic refresh of derived hosted DNS answers.

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 )
@@ -10,15 +11,21 @@ import (
 // advisory lock. Postgres locks are session-scoped, so the lock and unlock must
 // use the same pinned connection.
 func (s *Store) WithAdvisoryLock(ctx context.Context, name string, fn func() error) (bool, error) {
+	return s.withAdvisoryLock(ctx, name, func(_ context.Context, _ *sql.Conn) error {
+		if fn == nil {
+			return nil
+		}
+		return fn()
+	})
+}
+
+func (s *Store) withAdvisoryLock(ctx context.Context, name string, fn func(context.Context, *sql.Conn) error) (bool, error) {
 	if s == nil {
 		return false, nil
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return false, ErrInvalidInput
-	}
-	if fn == nil {
-		fn = func() error { return nil }
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -45,7 +52,7 @@ func (s *Store) WithAdvisoryLock(ctx context.Context, name string, fn func() err
 	}
 	defer conn.ExecContext(context.Background(), `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, name)
 
-	if err := fn(); err != nil {
+	if err := fn(ctx, conn); err != nil {
 		return true, err
 	}
 	return true, nil

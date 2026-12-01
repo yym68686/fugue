@@ -21,7 +21,7 @@ func TestReplacementRespectsLeaseAndResumesDurableJob(t *testing.T) {
 	t.Cleanup(func() { close(release) })
 	var runs atomic.Int32
 	runner := func() Runner {
-		return Runner{Store: db, RunJob: func(ctx context.Context, job model.StorageMaintenanceJob) (map[string]any, error) {
+		return Runner{Store: db, WithExecution: db.withExecution, RunJob: func(ctx context.Context, job model.StorageMaintenanceJob) (map[string]any, error) {
 			runs.Add(1)
 			if job.ID != "test-job" || job.Status != "running" || job.Attempts != 2 || job.RetryAt == nil || !job.RetryAt.After(time.Now()) {
 				return nil, errors.New("replacement did not persist a fresh claim before running")
@@ -75,15 +75,12 @@ type queueFixture struct {
 	job model.StorageMaintenanceJob
 }
 
-func (f *queueFixture) WithAdvisoryLock(_ context.Context, name string, fn func() error) (bool, error) {
-	if name != "fugue-storage-maintenance-v1" {
-		return false, errors.New("changed lock name would not exclude the predecessor")
-	}
+func (f *queueFixture) withExecution(_ context.Context, fn func() error) error {
 	if !f.mu.TryLock() {
-		return false, nil
+		return nil
 	}
 	defer f.mu.Unlock()
-	return true, fn()
+	return fn()
 }
 
 func (f *queueFixture) ListStorageMaintenanceJobs() ([]model.StorageMaintenanceJob, error) {

@@ -6,12 +6,19 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/contract"
 )
 
 // DataReferenceLock is shared by GC and every operation which can introduce a
 // blob reference. Inventory listing happens outside it; final mark-and-delete
 // happens inside it. An unrelated sweeper lock would not fence writers.
 const DataReferenceLock = "fugue-data-references-v1"
+
+// WithDataReferenceLock fences a final reference check and its physical effect
+// against all producers that can introduce a new reference.
+func (s *Store) WithDataReferenceLock(ctx context.Context, run func() error) (bool, error) {
+	return s.WithAdvisoryLock(ctx, DataReferenceLock, run)
+}
 
 func dataReferenceMutation[T any](s *Store, fn func() (T, error)) (out T, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -81,13 +88,7 @@ func (s *Store) UpdateDataWorkspace(id, tenant string, admin bool, v DataWorkspa
 	})
 }
 
-type DataGCReference struct {
-	BackendID   string
-	SHA256      string
-	ObjectKey   string
-	WorkspaceID string
-	Size        int64
-}
+type DataGCReference = contract.DataGCReference
 
 // GC needs identities, never potentially enormous transfer plans.
 func (s *Store) ListDataMigrationSourceIDs(ctx context.Context, workspaceID string) ([]string, error) {

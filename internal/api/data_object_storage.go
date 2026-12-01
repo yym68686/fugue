@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 
 	"fugue/internal/dataworkspacemigration"
 	"fugue/internal/model"
@@ -45,15 +44,7 @@ func newDataObjectBackend(backend model.DataBackend) (*dataObjectBackend, error)
 }
 
 func dataBackendSupportsDirectObjectStorage(backend model.DataBackend) bool {
-	if strings.TrimSpace(backend.Bucket) == "" {
-		return false
-	}
-	switch model.NormalizeDataBackendProvider(backend.Provider) {
-	case model.DataBackendProviderCloudflareR2, model.DataBackendProviderBackblazeB2, model.DataBackendProviderS3, model.DataBackendProviderMinIO:
-		return true
-	default:
-		return backend.Capabilities.S3Compatible
-	}
+	return objectstorage.SupportsDirectStorage(backend)
 }
 
 func dataBackendUsesManagedBlobAPI(backend model.DataBackend) bool {

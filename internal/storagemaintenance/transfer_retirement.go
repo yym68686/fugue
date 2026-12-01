@@ -1,23 +1,34 @@
-package api
+package storagemaintenance
 
 import (
 	"context"
 	"errors"
-	"fugue/internal/model"
-	"fugue/internal/store"
 	"time"
+
+	"fugue/internal/model"
+	"fugue/internal/objectstorage"
+	"fugue/internal/store/contract"
 )
 
-func (s *Server) retireIdleDataTransfers(ctx context.Context, execute bool) (map[string]any, error) {
+type IdleTransferStore interface {
+	ListIdleDataTransferIDs(context.Context, time.Time, time.Time) ([]string, error)
+	GetDataTransfer(string) (model.DataTransfer, error)
+	UpdateDataTransfer(model.DataTransfer) (model.DataTransfer, error)
+	GetDataWorkspace(string, string, bool) (model.DataWorkspace, error)
+	GetDataBackendForUse(string, string, bool) (model.DataBackend, error)
+	ClearIdleDataTransferPlan(string, time.Time) error
+}
+
+func RetireIdleDataTransfers(ctx context.Context, db IdleTransferStore, execute bool) (map[string]any, error) {
 	now := time.Now().UTC()
-	ids, err := s.store.ListIdleDataTransferIDs(ctx, now.Add(-30*24*time.Hour), now)
+	ids, err := db.ListIdleDataTransferIDs(ctx, now.Add(-30*24*time.Hour), now)
 	result := map[string]any{"transfer_ids": ids, "idle_days": 30, "preview": !execute, "retired": 0}
 	if err != nil || !execute {
 		return result, err
 	}
 	retired := 0
 	for _, id := range ids {
-		t, err := s.store.GetDataTransfer(id)
+		t, err := db.GetDataTransfer(id)
 		if err != nil {
 			return result, err
 		}
@@ -29,8 +40,8 @@ func (s *Server) retireIdleDataTransfers(ctx context.Context, execute bool) (map
 			t.ErrorCode = "idle_retired"
 			t.ErrorMessage = "retired after 30 days without activity; authorization expiry alone does not expire a task"
 			t.FinishedAt = &now
-			t, err = s.store.UpdateDataTransfer(t)
-			if errors.Is(err, store.ErrConflict) {
+			t, err = db.UpdateDataTransfer(t)
+			if errors.Is(err, contract.ErrConflict) {
 				continue
 			}
 			if err != nil {
@@ -38,16 +49,16 @@ func (s *Server) retireIdleDataTransfers(ctx context.Context, execute bool) (map
 			}
 		}
 		if len(t.PlanBlobs) > 0 {
-			w, err := s.store.GetDataWorkspace(t.WorkspaceID, "", true)
+			w, err := db.GetDataWorkspace(t.WorkspaceID, "", true)
 			if err != nil {
 				return result, err
 			}
-			b, err := s.store.GetDataBackendForUse(w.StorageBackendID, "", true)
+			b, err := db.GetDataBackendForUse(w.StorageBackendID, "", true)
 			if err != nil {
 				return result, err
 			}
-			if dataBackendSupportsDirectObjectStorage(b) {
-				objects, err := newDataObjectBackend(b)
+			if objectstorage.SupportsDirectStorage(b) {
+				objects, err := objectstorage.NewS3Backend(b)
 				if err != nil {
 					return result, err
 				}
@@ -59,7 +70,7 @@ func (s *Server) retireIdleDataTransfers(ctx context.Context, execute bool) (map
 					}
 				}
 			}
-			if err = s.store.ClearIdleDataTransferPlan(t.ID, t.UpdatedAt); err != nil {
+			if err = db.ClearIdleDataTransferPlan(t.ID, t.UpdatedAt); err != nil {
 				return result, err
 			}
 		}
