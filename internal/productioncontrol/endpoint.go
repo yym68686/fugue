@@ -23,6 +23,14 @@ func LoadJournalIntakeEndpoint(path string) (*pgx.ConnConfig, string, error) {
 	return cfg, cluster, err
 }
 
+// LoadJournalProbeEndpoint loads the pinned connection settings for a probe
+// that neither reads approvals nor acquires authority. It does not check SQL
+// grants; the probe must verify the live database identity and permissions.
+func LoadJournalProbeEndpoint(path string) (*pgx.ConnConfig, string, error) {
+	cfg, _, cluster, err := loadJournalEndpoint(path, false)
+	return cfg, cluster, err
+}
+
 func loadJournalEndpoint(path string, requireOwners bool) (*pgx.ConnConfig, Approvers, string, error) {
 	if !filepath.IsAbs(path) {
 		return nil, nil, "", errors.New("production journal requires an absolute path to its configuration")

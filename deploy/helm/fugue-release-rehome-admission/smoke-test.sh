@@ -33,6 +33,24 @@ grep -Fq 'chmod 0600' <<<"$active"
 if grep -Fq 'permissions.kubeconfig' <<<"$active"; then
   exit 1
 fi
+standby_options=(
+  --set standby=true
+  --set "image=registry.example.test/fugue/guardian@$sha"
+  --set inputsSecret=fixture-standby-input
+  --set 'apiServerPeers[0].ipBlock.cidr=192.0.2.1/32'
+  --set 'databasePeers[0].ipBlock.cidr=192.0.2.2/32'
+)
+standby="$(helm template fixture-admission "$chart" "${standby_options[@]}")"
+grep -Fxq 'kind: Deployment' <<<"$standby"
+grep -Fq 'automountServiceAccountToken: false' <<<"$standby"
+grep -Fq 'registry-rehome-admission-standby' <<<"$standby"
+grep -Fq 'path: /standbyz' <<<"$standby"
+grep -Fq 'key: standby.json' <<<"$standby"
+grep -Fq '192.0.2.1/32' <<<"$standby"
+grep -Fq '192.0.2.2/32' <<<"$standby"
+if grep -Eq 'path: /healthz|admission\.json|permissions\.kubeconfig|kind: (ValidatingWebhookConfiguration|ClusterRole|RoleBinding)' <<<"$standby"; then
+  exit 1
+fi
 permissions="$(helm template fixture-admission "$chart" "${options[@]}" \
   --set permissions.enabled=true \
   --set permissions.archiveSecret=fixture-sealed \
@@ -59,3 +77,8 @@ expect_failure 'image must be pinned' "${options[@]}" --set image=registry.examp
 expect_failure 'intentDigest and approvalDigest' "${options[@]}" --set approvalDigest=invalid
 expect_failure permissions.apiPeers "${options[@]}" --set permissions.enabled=true
 expect_failure permissions.archiveSecret "${options[@]}" --set permissions.enabled=true --set 'permissions.apiPeers[0].ipBlock.cidr=192.0.2.3/32'
+expect_failure 'mutually exclusive' "${options[@]}" --set standby=true
+expect_failure 'standby cannot take' "${standby_options[@]}" --set "intentDigest=$sha"
+expect_failure 'standby cannot take' "${standby_options[@]}" --set "approvalDigest=$sha"
+expect_failure 'standby cannot take' "${standby_options[@]}" --set permissions.enabled=true
+expect_failure databasePeers --set standby=true --set 'apiServerPeers[0].ipBlock.cidr=192.0.2.1/32'

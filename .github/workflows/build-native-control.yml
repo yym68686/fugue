@@ -123,6 +123,18 @@ jobs:
             | tee "$RUNNER_TEMP/fugue-control-journal-test.json"
           jq -se 'any(.[]; .Action == "pass" and .Test == "TestPostgresJournalReplayAndAtomicAudit")' \
             "$RUNNER_TEMP/fugue-control-journal-test.json"
+      - name: Verify unsigned standby has no admission authority and rejects PostgreSQL writers
+        env:
+          POSTGRES_FIXTURE: ${{ job.services.postgres.id }}
+          FUGUE_TEST_REHOME_STANDBY_DATABASE_URL: postgresql://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test_rehome_standby?sslmode=disable
+        run: |
+          set -euo pipefail
+          docker exec "$POSTGRES_FIXTURE" psql -X -U postgres -d fugue_test -v ON_ERROR_STOP=1 \
+            -c 'CREATE DATABASE fugue_test_rehome_standby'
+          go test -mod=readonly -count=1 -json -run '^TestRegistryRehomeStandby' ./cmd/fugue-release-guardian \
+            | tee "$RUNNER_TEMP/fugue-rehome-standby-test.json"
+          jq -se 'any(.[]; .Action == "pass" and .Test == "TestRegistryRehomeStandbyPostgresReader")' \
+            "$RUNNER_TEMP/fugue-rehome-standby-test.json"
       - name: Rehearse native upgrade, rollback and writer fencing without external network access
         run: |
           set -euo pipefail

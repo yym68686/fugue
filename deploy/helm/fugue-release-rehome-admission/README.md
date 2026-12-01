@@ -9,16 +9,33 @@ The listener does not start without the exact recorded owner approval.
 Readiness and an exact provider dry-run verify that the approval is still
 current. Neither creates or replaces a claim.
 
-Install the chart with `active=false` to reserve an internal Service address.
+Install the chart with `active=false,standby=false` to reserve an internal Service address.
 Use a dedicated namespace with Restricted Pod Security admission. Read back
 the assigned ClusterIP and choose the TLS endpoint that the Kubernetes API
 server can actually reach. Pin that endpoint and its certificate identity
 in the existing Guardian enrollment. Keep `clusterIP` unset for dynamic
 allocation, or set it to the reserved address on later renders.
 
+To verify connectivity before collecting an exact owner approval, set
+`standby=true,active=false` with the pinned Guardian image, measured
+`apiServerPeers` and `databasePeers`, and a separate `inputsSecret`. Use the
+same TLS and journal file names as active mode, except replace `admission.json`
+with `standby.json` containing only the four file paths, `listenAddress`, and
+`admissionEndpoint` described below. The journal profile does not need owner
+keys for this probe. Use a dedicated TLS-authenticated PostgreSQL connection;
+the login needs schema USAGE and SELECT on `intents`, `approvals`,
+`resource_baselines`, `execution_claims` and `execution_results`. It must have
+no elevated attributes, role memberships, or grants to modify the journal.
+
+From a permitted API-server source, connect over TLS using the pinned CA and
+service name: `/standbyz` must return `standby: no admission authority`; both
+`/healthz` and a POST to `/registry-rehome-admission` must return 404. Do not
+register a webhook in standby. Standby readiness does not satisfy active
+admission, enrollment, writer revocation, or approval gates.
+
 Once an exact intent and approval are recorded, set `active=true` and populate
 the digest-pinned Guardian image, `intentDigest`, `approvalDigest` and
-`inputsSecret`. The values `apiServerPeers` and `databasePeers` are Kubernetes
+`inputsSecret`; explicitly unset `standby`. The values `apiServerPeers` and `databasePeers` are Kubernetes
 NetworkPolicy peers. Set them to the measured API-server source and the
 enrolled PostgreSQL endpoint. The service DNS egress rule is for K3s CoreDNS.
 Use the target node constraints when only some nodes trust the release origin.

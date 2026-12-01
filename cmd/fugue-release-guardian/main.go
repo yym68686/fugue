@@ -50,6 +50,8 @@ func run() error {
 			registryRehome = runRegistryRehomeDispatch
 		case "registry-rehome-admission":
 			registryRehome = runRegistryRehomeAdmission
+		case "registry-rehome-admission-standby":
+			registryRehome = runRegistryRehomeAdmissionStandby
 		}
 		if registryRehome != nil {
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

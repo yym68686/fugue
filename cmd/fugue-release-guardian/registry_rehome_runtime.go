@@ -216,39 +216,19 @@ func runRegistryRehomeAdmission(ctx context.Context, args []string, out io.Write
 		}
 		defer clear(permissionsArchive)
 	}
-	ca, err := readOfflineDispatchInput(settings.AdmissionCABundleFile, 16<<10, false)
+	certificate, ca, err := loadRegistryRehomeAdmissionTLS(settings.AdmissionCABundleFile,
+		settings.TLSCertificateFile, settings.TLSPrivateKeyFile, settings.AdmissionEndpoint)
 	if err != nil {
 		return err
 	}
 	defer clear(ca)
-	certPEM, err := readOfflineDispatchInput(settings.TLSCertificateFile, 32<<10, false)
-	if err != nil {
-		return err
-	}
-	defer clear(certPEM)
-	keyPEM, err := readOfflineDispatchInput(settings.TLSPrivateKeyFile, 32<<10, true)
-	if err != nil {
-		return err
-	}
-	defer clear(keyPEM)
-	certificate, err := tls.X509KeyPair(certPEM, keyPEM)
-	if err != nil || len(certificate.Certificate) == 0 {
-		return errors.New("registry rehome admission TLS certificate is invalid")
-	}
-	if err := verifyRegistryRehomeAdmissionCertificate(certificate.Certificate, ca, settings.AdmissionEndpoint); err != nil {
-		return err
-	}
 	settings.RegistryRehomeKubeEnrollment.AdmissionCABundle = ca
 	dbConfig, owners, cluster, err := productioncontrol.LoadJournalEndpoint(settings.JournalFile)
 	if err != nil {
 		return err
 	}
-	db := stdlib.OpenDB(*dbConfig, stdlib.OptionAfterConnect(func(ctx context.Context, conn *pgx.Conn) error {
-		_, err := conn.Exec(ctx, "SET default_transaction_read_only = on")
-		return err
-	}))
+	db := openRegistryRehomeJournalReader(dbConfig)
 	defer db.Close()
-	db.SetMaxOpenConns(2)
 	startup, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if err := pingJournal(startup, db); err != nil {
@@ -294,17 +274,32 @@ func runRegistryRehomeAdmission(ctx context.Context, args []string, out io.Write
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.WriteString(w, "ok\n")
 	})
-	listener, err := net.Listen("tcp", settings.ListenAddress)
+	return serveRegistryRehomeHTTPS(ctx, settings.ListenAddress, certificate, mux, out,
+		map[string]string{"status": "ready", "intentDigest": args[1]})
+}
+
+func openRegistryRehomeJournalReader(cfg *pgx.ConnConfig) *sql.DB {
+	db := stdlib.OpenDB(*cfg, stdlib.OptionAfterConnect(func(ctx context.Context, conn *pgx.Conn) error {
+		_, err := conn.Exec(ctx, "SET default_transaction_read_only = on")
+		return err
+	}))
+	db.SetMaxOpenConns(2)
+	return db
+}
+
+func serveRegistryRehomeHTTPS(ctx context.Context, address string, certificate tls.Certificate, handler http.Handler,
+	out io.Writer, startupStatus map[string]string) error {
+	listener, err := net.Listen("tcp", address)
 	if err != nil {
 		return errors.New("registry rehome admission listener could not bind")
 	}
 	defer listener.Close()
-	server := &http.Server{Handler: mux, ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 8 * time.Second,
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 8 * time.Second,
 		WriteTimeout: 8 * time.Second, IdleTimeout: 30 * time.Second,
 		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{certificate}, NextProtos: []string{"http/1.1"}}}
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- server.ServeTLS(listener, "", "") }()
-	if err := json.NewEncoder(out).Encode(map[string]string{"status": "ready", "intentDigest": args[1]}); err != nil {
+	if err := json.NewEncoder(out).Encode(startupStatus); err != nil {
 		_ = server.Close()
 		return err
 	}
@@ -333,6 +328,10 @@ func validateRegistryRehomeAdmissionSettings(s registryRehomeAdmissionSettings) 
 		}
 		paths = append(paths, p.Kubeconfig, p.ArchiveFile)
 	}
+	return validateRegistryRehomeListener(s.ListenAddress, s.AdmissionEndpoint, paths)
+}
+
+func validateRegistryRehomeListener(address, endpoint string, paths []string) error {
 	seen := make(map[string]bool, len(paths))
 	for _, path := range paths {
 		if !filepathAbsClean(path) || seen[path] {
@@ -340,17 +339,41 @@ func validateRegistryRehomeAdmissionSettings(s registryRehomeAdmissionSettings) 
 		}
 		seen[path] = true
 	}
-	host, port, err := net.SplitHostPort(s.ListenAddress)
+	host, port, err := net.SplitHostPort(address)
 	portNumber, portErr := strconv.Atoi(port)
 	if err != nil || portErr != nil || portNumber < 1 || portNumber > 65535 || net.ParseIP(host) == nil {
 		return errors.New("registry rehome admission listener must bind an explicit IP and port")
 	}
-	u, err := url.Parse(s.AdmissionEndpoint)
+	u, err := url.Parse(endpoint)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil ||
 		u.Path != "/registry-rehome-admission" || u.RawQuery != "" || u.Fragment != "" {
 		return errors.New("registry rehome admission endpoint is invalid")
 	}
 	return nil
+}
+
+func loadRegistryRehomeAdmissionTLS(caFile, certFile, keyFile, endpoint string) (tls.Certificate, []byte, error) {
+	ca, err := readOfflineDispatchInput(caFile, 16<<10, false)
+	if err != nil {
+		return tls.Certificate{}, nil, err
+	}
+	certPEM, err := readOfflineDispatchInput(certFile, 32<<10, false)
+	if err != nil {
+		return tls.Certificate{}, nil, err
+	}
+	keyPEM, err := readOfflineDispatchInput(keyFile, 32<<10, true)
+	if err != nil {
+		return tls.Certificate{}, nil, err
+	}
+	defer clear(keyPEM)
+	certificate, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil || len(certificate.Certificate) == 0 {
+		return tls.Certificate{}, nil, errors.New("registry rehome admission TLS certificate is invalid")
+	}
+	if err := verifyRegistryRehomeAdmissionCertificate(certificate.Certificate, ca, endpoint); err != nil {
+		return tls.Certificate{}, nil, err
+	}
+	return certificate, ca, nil
 }
 
 func verifyRegistryRehomeAdmissionCertificate(chain [][]byte, ca []byte, endpoint string) error {
