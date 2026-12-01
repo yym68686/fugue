@@ -3,7 +3,7 @@
 This chart hosts Guardian's one-intent HTTPS admission service independently
 of the Fugue API. The service checks the exact Deployment update against the
 signed claim and owner approval using a dedicated read-only PostgreSQL login.
-The Pod has no Kubernetes credentials. The chart grants no provider role
+By default the Pod has no Kubernetes credentials. The chart grants no provider role
 and does not register a webhook or alter the protected workload.
 The listener does not start without the exact recorded owner approval.
 Readiness and an exact provider dry-run verify that the approval is still
@@ -43,6 +43,37 @@ In `admission.json`, use `/private/journal.json`, `/private/admission-ca.crt`,
 init container and staged with mode 0600 into a memory-backed volume.
 Use a new Secret name for a new or rotated profile so that the Pod restarts
 with the intended inputs.
+
+For a version-2 permissions-companion review, the optional
+`permissions.enabled=true` profile uses an independent, statically bound
+Kubernetes bearer-token reader. Supply `permissions.apiPeers` and
+`permissions.apiPort` for the pinned API endpoint, and a separate
+`permissions.archiveSecret` containing the exact sealed-release.json
+archive. Both Secret names must be managed outside GitHub. This chart
+supports archives that fit the Kubernetes Secret size limit. Larger
+archives require a separately provisioned private read-only archive mount.
+Add a `permissions.kubeconfig` key to the existing input Secret and use
+the following optional object in admission.json:
+
+```json
+{
+  "permissions": {
+    "kubeconfig": "/private/permissions.kubeconfig",
+    "context": "permissions-reader",
+    "archiveFile": "/private/sealed-release.json",
+    "archiveDigest": "sha256:<verified archive digest>"
+  }
+}
+```
+
+The Kubernetes credential must allow only named GETs for the enrolled
+namespace, companion objects and corresponding freeze policies/bindings.
+The transport refuses non-GET requests. The admission service confirms
+the pinned namespace and all static permission objects and freezes before
+checking journal authorization for each requested update. This verification
+does not itself authorize the version-2 dispatcher or settlement path,
+revoke legacy credentials, or establish that all API servers enforce the
+same policies.
 
 Keep the plain freeze in force while verifying HTTPS reachability and
 webhook invocation by every API endpoint. Only after the existing cutover

@@ -8,3 +8,8 @@ apiServerPeers: []
 databasePeers: []
 databasePort: 5432
 nodeSelector: {}
+permissions:
+  enabled: false
+  archiveSecret: ""
+  apiPeers: []
+  apiPort: 6443

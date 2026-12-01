@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"reflect"
+	"time"
 
 	"fugue/internal/declarativerelease"
 	"fugue/internal/productioncontrol"
@@ -219,6 +220,25 @@ func DispatchRegistryRehomeKubernetes(ctx context.Context, config *rest.Config, 
 func NewRegistryRehomeKubernetesAdmissionHandler(enrollment RegistryRehomeKubeEnrollment, cluster string,
 	submission productioncontrol.Submission, intentDigest, approvalDigest string,
 	ledger *productioncontrol.Journal, observer ed25519.PublicKey) (http.Handler, error) {
+	return newRegistryRehomeKubernetesAdmissionHandler(enrollment, cluster, submission, intentDigest, approvalDigest, ledger, observer, nil, nil, "")
+}
+
+// NewRegistryRehomeKubernetesAdmissionWithPermissions adds an independent
+// Kubernetes reader and the pinned archive used to verify permission objects.
+// Neither is taken from the admitted request.
+func NewRegistryRehomeKubernetesAdmissionWithPermissions(enrollment RegistryRehomeKubeEnrollment, cluster string,
+	submission productioncontrol.Submission, intentDigest, approvalDigest string, ledger *productioncontrol.Journal, observer ed25519.PublicKey,
+	config *rest.Config, raw []byte, pin string) (http.Handler, error) {
+	client, err := newRegistryRehomePermissionsReader(config, enrollment.Provider)
+	if err != nil {
+		return nil, err
+	}
+	return newRegistryRehomeKubernetesAdmissionHandler(enrollment, cluster, submission, intentDigest, approvalDigest, ledger, observer, client, raw, pin)
+}
+
+func newRegistryRehomeKubernetesAdmissionHandler(enrollment RegistryRehomeKubeEnrollment, cluster string,
+	submission productioncontrol.Submission, intentDigest, approvalDigest string, ledger *productioncontrol.Journal, observer ed25519.PublicKey,
+	client kubernetes.Interface, raw []byte, pin string) (http.Handler, error) {
 	if ledger == nil || enrollment.Cutover.Phase != KubeCutoverFrozen || !digestPattern.MatchString(approvalDigest) {
 		return nil, errors.New("registry rehome admission requires an enrolled frozen Deployment and read-only journal")
 	}
@@ -245,7 +265,27 @@ func NewRegistryRehomeKubernetesAdmissionHandler(enrollment RegistryRehomeKubeEn
 	if err != nil {
 		return nil, err
 	}
-	return registryRehomeAdmissionServer(gate, review, func(ctx context.Context) error {
+	var boundary func(context.Context) error
+	if client != nil {
+		if len(review.Draft.RBAC) == 0 {
+			return nil, errors.New("permissions admission reader requires a version 2 review")
+		}
+		archive, err := readReleaseRecoveryArchive(raw, pin)
+		if err != nil {
+			return nil, err
+		}
+		if _, _, err := deriveRegistryRehomeRecovery(archive, review); err != nil {
+			return nil, err
+		}
+		gate, err = gate.withCompanionPolicies(review)
+		if err != nil {
+			return nil, err
+		}
+		boundary = func(ctx context.Context) error {
+			return verifyRegistryRehomeAdmissionPermissions(ctx, client, gate, review, archive)
+		}
+	}
+	return registryRehomeAdmissionWithBoundary(gate, review, func(ctx context.Context) error {
 		return ledger.VerifyRecordedApproval(ctx, submission.Intent, approvalDigest)
 	}, func(ctx context.Context, policy, write string) error {
 		if enrollment.Cutover.Key.Component == productioncontrol.DatabaseImportReleaseComponent {
@@ -258,7 +298,18 @@ func NewRegistryRehomeKubernetesAdmissionHandler(enrollment RegistryRehomeKubeEn
 			}
 		}
 		return reader.VerifyPendingIntentWrite(ctx, intentDigest, approvalDigest, policy, write)
-	})
+	}, boundary)
+}
+
+func verifyRegistryRehomeAdmissionPermissions(ctx context.Context, client kubernetes.Interface,
+	gate registryRehomeKubeFence, review RegistryRehomeReview, archive verifiedReleaseRecoveryArchive) error {
+	ctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	defer cancel()
+	ns, err := client.CoreV1().Namespaces().Get(ctx, gate.cutover.Namespace, metav1.GetOptions{})
+	if err != nil || ns == nil || ns.Name != gate.cutover.Namespace || ns.DeletionTimestamp != nil || string(ns.UID) != gate.provider.NamespaceUID {
+		return errors.Join(errors.New("permissions admission namespace does not match the enrolled provider"), err)
+	}
+	return verifyFrozenRegistryRehomeCompanions(ctx, client, review, archive)
 }
 
 func (enrollment RegistryRehomeKubeEnrollment) render() (registryRehomeKubeFence, error) {

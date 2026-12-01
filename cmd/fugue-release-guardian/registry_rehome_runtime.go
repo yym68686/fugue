@@ -46,13 +46,21 @@ type registryRehomeDispatchSettings struct {
 }
 
 type registryRehomeAdmissionSettings struct {
-	JournalFile           string `json:"journalFile"`
-	AdmissionCABundleFile string `json:"admissionCABundleFile"`
-	TLSCertificateFile    string `json:"tlsCertificateFile"`
-	TLSPrivateKeyFile     string `json:"tlsPrivateKeyFile"`
-	ListenAddress         string `json:"listenAddress"`
-	ObserverPublicKey     []byte `json:"observerPublicKey"`
+	JournalFile           string                              `json:"journalFile"`
+	AdmissionCABundleFile string                              `json:"admissionCABundleFile"`
+	TLSCertificateFile    string                              `json:"tlsCertificateFile"`
+	TLSPrivateKeyFile     string                              `json:"tlsPrivateKeyFile"`
+	ListenAddress         string                              `json:"listenAddress"`
+	ObserverPublicKey     []byte                              `json:"observerPublicKey"`
+	Permissions           *registryRehomeAdmissionPermissions `json:"permissions,omitempty"`
 	releaseguardian.RegistryRehomeKubeEnrollment
+}
+
+type registryRehomeAdmissionPermissions struct {
+	Kubeconfig    string `json:"kubeconfig"`
+	Context       string `json:"context"`
+	ArchiveFile   string `json:"archiveFile"`
+	ArchiveDigest string `json:"archiveDigest"`
 }
 
 func runRegistryRehomeRenderFence(_ context.Context, args []string, out io.Writer) error {
@@ -114,7 +122,7 @@ func runRegistryRehomeDispatch(ctx context.Context, args []string, out io.Writer
 	}
 	defer clear(evidence)
 	settings.RegistryRehomeKubeEnrollment.AdmissionCABundle = ca
-	kube, err := loadRegistryRehomeWriter(settings.WriterKubeconfig, settings.WriterContext)
+	kube, err := loadRegistryRehomeStaticKubeconfig(settings.WriterKubeconfig, settings.WriterContext)
 	if err != nil {
 		return err
 	}
@@ -143,7 +151,7 @@ func runRegistryRehomeDispatch(ctx context.Context, args []string, out io.Writer
 	return err
 }
 
-func loadRegistryRehomeWriter(path, name string) (*rest.Config, error) {
+func loadRegistryRehomeStaticKubeconfig(path, name string) (*rest.Config, error) {
 	raw, err := readOfflineDispatchInput(path, 128<<10, true)
 	if err != nil {
 		return nil, err
@@ -151,12 +159,12 @@ func loadRegistryRehomeWriter(path, name string) (*rest.Config, error) {
 	defer clear(raw)
 	profile, err := clientcmd.Load(raw)
 	if err != nil || profile.Contexts[name] == nil {
-		return nil, errors.New("registry rehome writer requires an explicit static Kubernetes context")
+		return nil, errors.New("registry rehome requires an explicit static Kubernetes context")
 	}
 	settings, err := clientcmd.NewNonInteractiveClientConfig(*profile, name, &clientcmd.ConfigOverrides{CurrentContext: name}, nil).ClientConfig()
 	if err != nil || settings == nil || settings.CAFile != "" || settings.CertFile != "" || settings.KeyFile != "" ||
 		settings.BearerTokenFile != "" || settings.ExecProvider != nil || settings.AuthProvider != nil {
-		return nil, errors.New("registry rehome writer requires self-contained static Kubernetes credentials")
+		return nil, errors.New("registry rehome requires self-contained static Kubernetes credentials")
 	}
 	return settings, nil
 }
@@ -194,6 +202,19 @@ func runRegistryRehomeAdmission(ctx context.Context, args []string, out io.Write
 	}
 	if err := readPrivateJournalProfile(settings.JournalFile); err != nil {
 		return err
+	}
+	var permissionsKube *rest.Config
+	var permissionsArchive []byte
+	if p := settings.Permissions; p != nil {
+		permissionsKube, err = loadRegistryRehomeStaticKubeconfig(p.Kubeconfig, p.Context)
+		if err != nil {
+			return err
+		}
+		permissionsArchive, err = readOfflineDispatchInput(p.ArchiveFile, releaseguardian.MaxReleaseArchiveBytes, true)
+		if err != nil {
+			return err
+		}
+		defer clear(permissionsArchive)
 	}
 	ca, err := readOfflineDispatchInput(settings.AdmissionCABundleFile, 16<<10, false)
 	if err != nil {
@@ -242,8 +263,15 @@ func runRegistryRehomeAdmission(ctx context.Context, args []string, out io.Write
 		return errors.New("registry rehome admission intent is not present in the journal")
 	}
 	submission := productioncontrol.Submission{Intent: intent, Payload: payload}
-	handler, err := releaseguardian.NewRegistryRehomeKubernetesAdmissionHandler(settings.RegistryRehomeKubeEnrollment,
-		cluster, submission, args[1], args[2], ledger, settings.ObserverPublicKey)
+	var handler http.Handler
+	if p := settings.Permissions; p != nil {
+		handler, err = releaseguardian.NewRegistryRehomeKubernetesAdmissionWithPermissions(settings.RegistryRehomeKubeEnrollment,
+			cluster, submission, args[1], args[2], ledger, settings.ObserverPublicKey, permissionsKube, permissionsArchive, p.ArchiveDigest)
+		clear(permissionsArchive)
+	} else {
+		handler, err = releaseguardian.NewRegistryRehomeKubernetesAdmissionHandler(settings.RegistryRehomeKubeEnrollment,
+			cluster, submission, args[1], args[2], ledger, settings.ObserverPublicKey)
+	}
 	if err != nil {
 		return err
 	}
@@ -295,12 +323,22 @@ func runRegistryRehomeAdmission(ctx context.Context, args []string, out io.Write
 }
 
 func validateRegistryRehomeAdmissionSettings(s registryRehomeAdmissionSettings) error {
-	if !filepathAbsClean(s.JournalFile) || !filepathAbsClean(s.AdmissionCABundleFile) ||
-		!filepathAbsClean(s.TLSCertificateFile) || !filepathAbsClean(s.TLSPrivateKeyFile) ||
-		s.JournalFile == s.AdmissionCABundleFile || s.JournalFile == s.TLSCertificateFile || s.JournalFile == s.TLSPrivateKeyFile ||
-		s.AdmissionCABundleFile == s.TLSCertificateFile || s.AdmissionCABundleFile == s.TLSPrivateKeyFile || s.TLSCertificateFile == s.TLSPrivateKeyFile ||
-		len(s.ObserverPublicKey) != ed25519.PublicKeySize || s.Cutover.Phase != releaseguardian.KubeCutoverFrozen || len(s.AdmissionCABundle) != 0 {
+	if len(s.ObserverPublicKey) != ed25519.PublicKeySize || s.Cutover.Phase != releaseguardian.KubeCutoverFrozen || len(s.AdmissionCABundle) != 0 {
 		return errors.New("invalid read-only admission settings")
+	}
+	paths := []string{s.JournalFile, s.AdmissionCABundleFile, s.TLSCertificateFile, s.TLSPrivateKeyFile}
+	if p := s.Permissions; p != nil {
+		if p.Context == "" || strings.TrimSpace(p.Context) != p.Context || !exactSHA256Digest(p.ArchiveDigest) {
+			return errors.New("permissions verification requires an explicit context and SHA-256 archive pin")
+		}
+		paths = append(paths, p.Kubeconfig, p.ArchiveFile)
+	}
+	seen := make(map[string]bool, len(paths))
+	for _, path := range paths {
+		if !filepathAbsClean(path) || seen[path] {
+			return errors.New("registry rehome admission requires distinct, absolute input paths")
+		}
+		seen[path] = true
 	}
 	host, port, err := net.SplitHostPort(s.ListenAddress)
 	portNumber, portErr := strconv.Atoi(port)

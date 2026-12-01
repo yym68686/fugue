@@ -47,11 +47,34 @@ func TestRegistryRehomeAdmissionRequiresIPListenerAndExactHTTPSPath(t *testing.T
 		func(s *registryRehomeAdmissionSettings) { s.ListenAddress = "webhook.example.test:8443" },
 		func(s *registryRehomeAdmissionSettings) { s.AdmissionEndpoint = "https://webhook.example.test/other" },
 		func(s *registryRehomeAdmissionSettings) { s.ListenAddress = "0.0.0.0:0" },
+		func(s *registryRehomeAdmissionSettings) { s.Permissions = &registryRehomeAdmissionPermissions{} },
 	} {
 		next := valid
 		mutate(&next)
 		if err := validateRegistryRehomeAdmissionSettings(next); err == nil {
 			t.Fatalf("unsafe admission service profile accepted: %+v", next)
+		}
+	}
+	base := registryRehomeAdmissionPermissions{
+		Kubeconfig: "/private/permissions.kubeconfig", Context: "read-only",
+		ArchiveFile: "/sealed/archive.json", ArchiveDigest: "sha256:" + strings.Repeat("a", 64),
+	}
+	valid.Permissions = &base
+	if err := validateRegistryRehomeAdmissionSettings(valid); err != nil {
+		t.Fatalf("valid permission reader enrollment rejected: %v", err)
+	}
+	for _, mutate := range []func(*registryRehomeAdmissionPermissions){
+		func(p *registryRehomeAdmissionPermissions) { p.Kubeconfig = "reader.yaml" },
+		func(p *registryRehomeAdmissionPermissions) { p.Context = "" },
+		func(p *registryRehomeAdmissionPermissions) { p.ArchiveDigest = "wrong" },
+		func(p *registryRehomeAdmissionPermissions) { p.ArchiveFile = valid.JournalFile },
+		func(p *registryRehomeAdmissionPermissions) { p.ArchiveFile = "/sealed/../archive.json" },
+	} {
+		next, permissions := valid, base
+		next.Permissions = &permissions
+		mutate(next.Permissions)
+		if err := validateRegistryRehomeAdmissionSettings(next); err == nil {
+			t.Fatalf("unsafe permissions enrollment accepted: %+v", next.Permissions)
 		}
 	}
 }
@@ -86,16 +109,16 @@ users:
 	if err := os.WriteFile(path, []byte(profile), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if cfg, err := loadRegistryRehomeWriter(path, "fixture"); err != nil || cfg.Host != "https://provider.example.test" {
+	if cfg, err := loadRegistryRehomeStaticKubeconfig(path, "fixture"); err != nil || cfg.Host != "https://provider.example.test" {
 		t.Fatalf("explicit static writer profile was not loaded: %v", err)
 	}
-	if _, err := loadRegistryRehomeWriter(path, "not-present"); err == nil {
+	if _, err := loadRegistryRehomeStaticKubeconfig(path, "not-present"); err == nil {
 		t.Fatal("absent context fell back to current-context")
 	}
 	if err := os.WriteFile(path, []byte(strings.Replace(profile, "token: fixture-token", "tokenFile: /private/token", 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadRegistryRehomeWriter(path, "fixture"); err == nil {
+	if _, err := loadRegistryRehomeStaticKubeconfig(path, "fixture"); err == nil {
 		t.Fatal("writer accepted indirect credentials")
 	}
 }

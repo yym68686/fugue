@@ -30,6 +30,17 @@ grep -Fq 'name: stage-private-inputs' <<<"$active"
 grep -Fq 'registry-rehome-admission' <<<"$active"
 grep -Fq 'path: /healthz' <<<"$active"
 grep -Fq 'chmod 0600' <<<"$active"
+if grep -Fq 'permissions.kubeconfig' <<<"$active"; then
+  exit 1
+fi
+permissions="$(helm template fixture-admission "$chart" "${options[@]}" \
+  --set permissions.enabled=true \
+  --set permissions.archiveSecret=fixture-sealed \
+  --set 'permissions.apiPeers[0].ipBlock.cidr=192.0.2.3/32')"
+grep -Fq '192.0.2.3/32' <<<"$permissions"
+grep -Fq 'port: 6443' <<<"$permissions"
+grep -Fq 'secretName: "fixture-sealed"' <<<"$permissions"
+grep -Fq 'chmod 0600 /private/permissions.kubeconfig' <<<"$permissions"
 
 expect_failure() {
   local expected="$1"
@@ -46,3 +57,5 @@ expect_failure apiServerPeers --set active=true
 expect_failure databasePeers --set active=true --set 'apiServerPeers[0].ipBlock.cidr=192.0.2.1/32'
 expect_failure 'image must be pinned' "${options[@]}" --set image=registry.example.test/fugue/guardian:latest
 expect_failure 'intentDigest and approvalDigest' "${options[@]}" --set approvalDigest=invalid
+expect_failure permissions.apiPeers "${options[@]}" --set permissions.enabled=true
+expect_failure permissions.archiveSecret "${options[@]}" --set permissions.enabled=true --set 'permissions.apiPeers[0].ipBlock.cidr=192.0.2.3/32'

@@ -1,6 +1,7 @@
 package releaseguardian
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"encoding/pem"
@@ -15,8 +16,10 @@ import (
 
 	"fugue/internal/declarativerelease"
 	"fugue/internal/productioncontrol"
+	admissionreview "k8s.io/api/admission/v1"
 	admissionv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
+	authv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -504,6 +507,7 @@ func verifyInstalledRegistryRehomeAdmissionFixture(t *testing.T, raw []byte, pin
 	if got, err := check(); got != want || err != nil {
 		t.Fatalf("installed admission readback differs from preview: %+v, %v", got, err)
 	}
+	verifyRehomeAdmissionPermissionsRequest(t, client, g, s, archive, companions[0], want)
 	// A binding that weakens only after the initial boundary read must fail.
 	name := companions[0].Binding.Name
 	reads := 0
@@ -525,6 +529,112 @@ func verifyInstalledRegistryRehomeAdmissionFixture(t *testing.T, raw []byte, pin
 		if action.GetVerb() != "get" {
 			t.Fatalf("installed admission observer sent a non-GET: %v", action)
 		}
+	}
+}
+
+func verifyRehomeAdmissionPermissionsRequest(t *testing.T, client *fake.Clientset, gate registryRehomeKubeFence,
+	s productioncontrol.Submission, archive verifiedReleaseRecoveryArchive, companion KubeCutoverPolicy, want RegistryRehomeAdmissionPreview) {
+	t.Helper()
+	ctx := t.Context()
+	review, err := InspectRegistryRehomeSubmission(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate, err = gate.withCompanionPolicies(review)
+	if err != nil {
+		t.Fatal(err)
+	}
+	journalReads := 0
+	h, err := registryRehomeAdmissionWithBoundary(gate, review, func(context.Context) error {
+		journalReads++
+		return nil
+	}, func(_ context.Context, policy, write string) error {
+		journalReads++
+		if policy != want.PolicyScopeDigest || write != want.ProviderWriteDigest {
+			t.Errorf("claim was not checked with the full permissions scope: %s, %s", policy, write)
+		}
+		return nil
+	}, func(ctx context.Context) error {
+		return verifyRegistryRehomeAdmissionPermissions(ctx, client, gate, review, archive)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := review.Draft.Workload
+	deploy, err := client.AppsV1().Deployments(id.Namespace).Get(ctx, id.Name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deploy.TypeMeta = metav1.TypeMeta{APIVersion: id.APIVersion, Kind: id.Kind}
+	cas, err := prepareRegistryRehomeDeploymentCAS(review, deploy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cas.expected.Generation++
+	proposed, err := json.Marshal(cas.expected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := json.Marshal(deploy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(dryRun, allow bool) {
+		t.Helper()
+		req := admissionreview.AdmissionReview{
+			TypeMeta: metav1.TypeMeta{APIVersion: "admission.k8s.io/v1", Kind: "AdmissionReview"},
+			Request: &admissionreview.AdmissionRequest{UID: "request-uid", Namespace: id.Namespace, Name: id.Name,
+				Kind:      metav1.GroupVersionKind{Group: "apps", Version: "v1", Kind: "Deployment"},
+				Resource:  metav1.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"},
+				Operation: admissionreview.Update, DryRun: &dryRun, UserInfo: authv1.UserInfo{Username: gate.scope.Writer},
+				Object: runtime.RawExtension{Raw: proposed}, OldObject: runtime.RawExtension{Raw: original}},
+		}
+		raw, err := json.Marshal(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		httpRequest := httptest.NewRequest(http.MethodPost, registryRehomeAdmissionPath+"?timeout=4s", bytes.NewReader(raw))
+		httpRequest.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httpRequest)
+		var result admissionreview.AdmissionReview
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || w.Code != http.StatusOK ||
+			result.Response == nil || result.Response.UID != req.Request.UID || result.Response.Allowed != allow {
+			t.Fatalf("admission dry-run=%v allow=%v: HTTP %d %s", dryRun, allow, w.Code, w.Body.String())
+		}
+		if !allow && (result.Response.Result == nil || !strings.Contains(result.Response.Result.Message, "permissions freeze")) {
+			t.Fatalf("unexpected reason for refusal: %+v", result.Response.Result)
+		}
+	}
+	send(true, true)
+	send(false, true)
+	weak := companion.Binding.DeepCopy()
+	weak.Spec.ValidationActions = []admissionv1.ValidationAction{admissionv1.Audit}
+	bindingGVR := admissionv1.SchemeGroupVersion.WithResource("validatingadmissionpolicybindings")
+	if err := client.Tracker().Update(bindingGVR, weak, ""); err != nil {
+		t.Fatal(err)
+	}
+	send(true, false)
+	send(false, false)
+	if err := client.Tracker().Update(bindingGVR, companion.Binding.DeepCopy(), ""); err != nil {
+		t.Fatal(err)
+	}
+	nsGVR := corev1.SchemeGroupVersion.WithResource("namespaces")
+	ns, err := client.Tracker().Get(nsGVR, "", id.Namespace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recreated := ns.(*corev1.Namespace).DeepCopy()
+	recreated.UID = "different-namespace-uid"
+	if err := client.Tracker().Update(nsGVR, recreated, ""); err != nil {
+		t.Fatal(err)
+	}
+	send(false, false)
+	if err := client.Tracker().Update(nsGVR, ns, ""); err != nil {
+		t.Fatal(err)
+	}
+	if journalReads != 2 {
+		t.Fatalf("rejected permissions boundary reached journal verification: %d calls", journalReads)
 	}
 }
 

@@ -5,6 +5,12 @@
 {{- if and .Values.active (not .Values.databasePeers) -}}
 {{- fail "databasePeers are required for active admission" -}}
 {{- end -}}
+{{- if and .Values.active .Values.permissions.enabled (not .Values.permissions.apiPeers) -}}
+{{- fail "permissions.apiPeers are required for active permissions verification" -}}
+{{- end -}}
+{{- if and .Values.active .Values.permissions.enabled (not .Values.permissions.archiveSecret) -}}
+{{- fail "permissions.archiveSecret is required for active permissions verification" -}}
+{{- end -}}
 apiVersion: v1
 kind: Service
 metadata:
@@ -52,6 +58,13 @@ spec:
       ports:
         - port: {{ .Values.databasePort }}
           protocol: TCP
+    {{- if .Values.permissions.enabled }}
+    - to:
+        {{- toYaml .Values.permissions.apiPeers | nindent 8 }}
+      ports:
+        - port: {{ .Values.permissions.apiPort }}
+          protocol: TCP
+    {{- end }}
   {{- else }}
   ingress: []
   egress: []
@@ -108,6 +121,12 @@ spec:
                 cp "/input/$input" "/private/$input"
                 chmod 0600 "/private/$input"
               done
+              {{- if .Values.permissions.enabled }}
+              cp /input/permissions.kubeconfig /private/permissions.kubeconfig
+              chmod 0600 /private/permissions.kubeconfig
+              cp /sealed/sealed-release.json /private/sealed-release.json
+              chmod 0600 /private/sealed-release.json
+              {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -118,6 +137,9 @@ spec:
           volumeMounts:
             - { name: inputs, mountPath: /input, readOnly: true }
             - { name: private, mountPath: /private }
+            {{- if .Values.permissions.enabled }}
+            - { name: sealed, mountPath: /sealed, readOnly: true }
+            {{- end }}
       containers:
         - name: admission
           image: {{ $image | quote }}
@@ -145,8 +167,16 @@ spec:
           secret:
             secretName: {{ $secret | quote }}
             defaultMode: 0440
+        {{- if .Values.permissions.enabled }}
+        - name: sealed
+          secret:
+            secretName: {{ .Values.permissions.archiveSecret | quote }}
+            defaultMode: 0440
+            items:
+              - { key: sealed-release.json, path: sealed-release.json }
+        {{- end }}
         - name: private
           emptyDir:
             medium: Memory
-            sizeLimit: 2Mi
+            sizeLimit: {{ if .Values.permissions.enabled }}3Mi{{ else }}2Mi{{ end }}
 {{- end }}

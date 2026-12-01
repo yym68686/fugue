@@ -22,15 +22,23 @@ import (
 type rehomePendingWrite func(ctx context.Context, policyDigest, writeDigest string) error
 
 type registryRehomeAdmissionHandler struct {
-	gate         registryRehomeKubeFence
-	review       RegistryRehomeReview
-	verifyDryRun func(context.Context) error
-	verify       rehomePendingWrite
+	gate           registryRehomeKubeFence
+	review         RegistryRehomeReview
+	verifyDryRun   func(context.Context) error
+	verify         rehomePendingWrite
+	verifyBoundary func(context.Context) error
 }
 
 func registryRehomeAdmissionServer(gate registryRehomeKubeFence, review RegistryRehomeReview, verifyDryRun func(context.Context) error, verify rehomePendingWrite) (*registryRehomeAdmissionHandler, error) {
-	if err := review.requireExecutableCompanions(); err != nil {
-		return nil, err
+	return registryRehomeAdmissionWithBoundary(gate, review, verifyDryRun, verify, nil)
+}
+
+func registryRehomeAdmissionWithBoundary(gate registryRehomeKubeFence, review RegistryRehomeReview, verifyDryRun func(context.Context) error,
+	verify rehomePendingWrite, verifyBoundary func(context.Context) error) (*registryRehomeAdmissionHandler, error) {
+	if len(review.Draft.RBAC) != 0 || len(review.Source.RBAC) != 0 || review.Draft.Schema == registryRehomeDraftV2 {
+		if verifyBoundary == nil || len(gate.permissions) == 0 || len(gate.permissions) != len(review.Source.RBAC) {
+			return nil, errors.New("registry rehome with RBAC companions is shadow-only without independent permissions freeze verification")
+		}
 	}
 	id := review.Draft.Workload
 	source := review.Source.Deployment
@@ -38,7 +46,7 @@ func registryRehomeAdmissionServer(gate registryRehomeKubeFence, review Registry
 		id.Name != gate.cutover.Deployment || source.Identity != id || source.UID != gate.scope.UID || source.Generation != gate.scope.Generation {
 		return nil, errors.New("registry rehome webhook requires the exact reviewed Deployment and read-only claim verifier")
 	}
-	return &registryRehomeAdmissionHandler{gate, review, verifyDryRun, verify}, nil
+	return &registryRehomeAdmissionHandler{gate, review, verifyDryRun, verify, verifyBoundary}, nil
 }
 
 func (h *registryRehomeAdmissionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -117,6 +125,11 @@ func (h *registryRehomeAdmissionHandler) admit(ctx context.Context, r *admission
 	expected.ManagedFields, proposed.ManagedFields = nil, nil
 	if !apiequality.Semantic.DeepEqual(expected, &proposed) {
 		return "object differs from the reviewed image-only change"
+	}
+	if h.verifyBoundary != nil {
+		if err := h.verifyBoundary(ctx); err != nil {
+			return "permissions freeze or reviewed permission objects could not be verified"
+		}
 	}
 	// A provider-side dry-run witnesses the approved rule before a claim exists.
 	if r.DryRun != nil && *r.DryRun {
