@@ -2,9 +2,19 @@ GOCACHE ?= $(CURDIR)/.gocache
 BIN_DIR ?= $(CURDIR)/bin
 DOCKER ?= docker
 
-.PHONY: test test-scripts prepush generate-openapi generate-openapi-check build build-api build-controller build-agent build-drain-agent build-telemetry-agent build-observability-pilot build-image-cache build-edge build-dns build-cli build-app-ssh-image run-api run-controller run-agent run-telemetry-agent
+.PHONY: test test-native test-legacy test-scripts prepush generate-openapi generate-openapi-check build build-api build-controller build-agent build-drain-agent build-telemetry-agent build-observability-pilot build-image-cache build-edge build-dns build-cli build-app-ssh-image run-api run-controller run-agent run-telemetry-agent
 
-test:
+ifeq ($(wildcard .github/workflows/ci.yml),)
+test: test-native
+else
+test: test-legacy
+endif
+
+test-native:
+	go run -mod=readonly ./cmd/fugue-control-migration verify-native-source .
+	$(MAKE) test-static-edge-observability
+
+test-legacy:
 	go run ./cmd/fugue-control-migration check .
 	go run ./cmd/fugue-control-migration check-source-ci .
 	python3 scripts/generate_postgres_image_catalog.py --check

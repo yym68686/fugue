@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-const prepareScript = "../../../scripts/prepare_fugue_lvm_localpv_node.sh"
+const prepareScript = "../host/prepare_fugue_lvm_localpv_node.sh"
 
 func TestPrepareLocalPVNodeRolePolicyDryRun(t *testing.T) {
 	t.Parallel()
@@ -250,20 +250,15 @@ printf '%s\n' "$(basename "$0") $*" >>"${TEST_ACTIONS}"
 `)
 			}
 
-			// Recreate the installation tree so this exercises the real script's
-			// default renderer lookup, rather than an override for the test.
-			scriptsDir := filepath.Join(tmpDir, "scripts")
-			if err := os.Mkdir(scriptsDir, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			installInternal, err := filepath.Abs("../..")
+			// Exercise the installed script's default sibling renderer lookup.
+			renderer, err := filepath.Abs("../host/localpv_unit.py")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Symlink(installInternal, filepath.Join(tmpDir, "internal")); err != nil {
+			if err := os.Symlink(renderer, filepath.Join(tmpDir, "localpv_unit.py")); err != nil {
 				t.Fatal(err)
 			}
-			testScript := filepath.Join(scriptsDir, "prepare-localpv-test.sh")
+			testScript := filepath.Join(tmpDir, "prepare-localpv-test.sh")
 			if err := os.WriteFile(testScript, []byte(harness), 0o700); err != nil {
 				t.Fatalf("write LocalPV preparation harness: %v", err)
 			}

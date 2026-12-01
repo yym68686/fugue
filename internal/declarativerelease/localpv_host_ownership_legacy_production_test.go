@@ -26,7 +26,7 @@ func TestLocalPVHostReleaseSourceOwnership(t *testing.T) {
 		{"internal/store/localpv_inventory_tasks.go", []string{"api", "controller", "ssh-control"}},
 		{"internal/localpvsafety/host/test_localpv_unit.py", nil},
 		{"internal/localpvsafety/hostcontract/prepare_test.go", nil},
-		{"scripts/prepare_fugue_lvm_localpv_node.sh", nil},
+		{"internal/localpvsafety/host/prepare_fugue_lvm_localpv_node.sh", nil},
 	} {
 		var got []string
 		for _, component := range registry.Components {

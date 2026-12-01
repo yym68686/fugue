@@ -10,9 +10,8 @@ import (
 	"strings"
 )
 
-// verifyNativeSource tests the Git index projected into the post-retirement
-// tree. It does not alter the source checkout or supply a historical release
-// catalog. Do not confuse this with checking the actual tree after removal.
+// verifyNativeSource tests the projected tree with a fresh Git index for tests
+// that enumerate tracked source paths.
 func verifyNativeSource(root string, out io.Writer) error {
 	stage, err := os.MkdirTemp("", "fugue-native-source-")
 	if err != nil {
@@ -23,29 +22,50 @@ func verifyNativeSource(root string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(out, "Testing %d indexed files without %d retired-source paths or Git metadata.\n", retained, excluded); err != nil {
+	if _, err := fmt.Fprintf(out, "Testing %d indexed files without %d retired-source paths or source repository history.\n", retained, excluded); err != nil {
 		return err
+	}
+	for _, args := range [][]string{
+		{"init", "-q", "--template="},
+		{"add", "--force", "--", "."},
+	} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = stage
+		cmd.Env = gitProjectionEnv(cmd.Environ())
+		if output, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("index retired-source projection: git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(output)))
+		}
 	}
 
 	for _, args := range [][]string{
+		{"run", "-mod=readonly", "./cmd/fugue-control-migration", "check-retired-source", "."},
 		{"run", "-mod=readonly", "./cmd/fugue-openapi-gen", "-spec", "openapi/openapi.yaml", "-routes-out", "internal/api/routes_gen.go", "-spec-out", "internal/apispec/spec_gen.go", "-check"},
-		{"test", "-mod=readonly", "-tags=fugue_native_control", "-count=1",
-			"./cmd/fugue-api", "./internal/api/...", "./cmd/fugue-production-control",
-			"./cmd/fugue-backup-execution-worker", "./internal/storagemaintenance",
-			"./cmd/fugue-release-bootstrap", "./cmd/fugue-release-guardian",
-			"./internal/productioncontrol/...", "./internal/releaseguardian/...", "./third_party/cloudnative-pg",
-			"./internal/edgetopology", "./internal/livediagnostics", "./internal/storageaudit"},
-		{"test", "-mod=readonly", "-tags=fugue_native_control", "-count=1", "-run", "^TestNative", "./cmd/fugue-declarative-release"},
+		{"test", "-mod=readonly", "-tags=fugue_native_control", "-count=1", "./..."},
+		{"-C", "tests/snapshot-native-fold", "test", "-mod=readonly", "-count=1", "./..."},
 	} {
 		cmd := exec.Command("go", args...)
 		cmd.Dir = stage
-		cmd.Env = append(cmd.Environ(), "GOWORK=off")
+		cmd.Env = append(gitProjectionEnv(cmd.Environ()), "GOWORK=off")
 		cmd.Stdout, cmd.Stderr = out, out
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("retired-source projection: go %s: %w", strings.Join(args, " "), err)
 		}
 	}
 	return nil
+}
+
+func gitProjectionEnv(env []string) []string {
+	clean := make([]string, 0, len(env))
+	for _, entry := range env {
+		key, _, _ := strings.Cut(entry, "=")
+		switch key {
+		case "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+			"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX":
+			continue
+		}
+		clean = append(clean, entry)
+	}
+	return clean
 }
 
 func createNativeSource(repository, destination string, out io.Writer) error {

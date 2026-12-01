@@ -654,7 +654,7 @@ Nodes like `ns101351` and `netcup`, when they have active LVs, must display as
 
 ### 5.5 Node preparation policy
 
-Update `scripts/prepare_fugue_lvm_localpv_node.sh` and the node onboarding path
+Update `internal/localpvsafety/host/prepare_fugue_lvm_localpv_node.sh` and the node onboarding path
 so LocalPV backing files are not preallocated on nodes that do not need them.
 
 Required behavior:
@@ -670,7 +670,7 @@ Required behavior:
 Operator opt-in for a new storage-capable node is explicit:
 
 ```bash
-scripts/prepare_fugue_lvm_localpv_node.sh \
+internal/localpvsafety/host/prepare_fugue_lvm_localpv_node.sh \
   --node-role storage-agent \
   --size-gib 80
 ```

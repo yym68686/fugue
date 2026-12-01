@@ -9,7 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -179,34 +179,31 @@ func TestPlanCommandBindsFirstProductionAtom(t *testing.T) {
 }
 
 func TestComponentDependencyGraphIncludesTransitiveRepositoryPackages(t *testing.T) {
-	file, err := os.Open("../../deploy/releases/components.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	registry, decodeErr := declarativerelease.DecodeRegistry(file)
-	closeErr := file.Close()
-	if decodeErr != nil || closeErr != nil {
-		t.Fatalf("decode registry: decode=%v close=%v", decodeErr, closeErr)
+	t.Chdir(t.TempDir())
+	runGit(t, "init", "-q", "--template=")
+	writeFile(t, "go.mod", []byte("module example.test/release\n\ngo 1.25\n"))
+	writeFile(t, "cmd/service/main.go", []byte("package main\nimport _ \"example.test/release/direct\"\nfunc main() {}\n"))
+	writeFile(t, "direct/direct.go", []byte("package direct\nimport _ \"example.test/release/transitive\"\n"))
+	writeFile(t, "transitive/transitive.go", []byte("package transitive\n"))
+	const id = "service"
+	registry := declarativerelease.Registry{
+		APIVersion: declarativerelease.RegistryAPIVersion, Kind: declarativerelease.RegistryKind,
+		Components: []declarativerelease.Component{{ID: id, Family: "test",
+			IntentPath: "deploy/service/intent.json", ManifestPath: "deploy/service/resources.json",
+			SourceRoots: []string{"cmd/service"},
+			Artifact:    declarativerelease.Artifact{Repository: "ghcr.io/example/service", Dockerfile: "Dockerfile.service", Context: ".", BuildPackage: "./cmd/service"},
+			Workload:    declarativerelease.Workload{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "test", Name: id, Container: id, FieldManager: id, Replicas: 1, RolloutMode: "rolling"},
+			Health:      []declarativerelease.HealthProbe{{Type: "deployment", Name: id}}, Concurrency: "fugue-production-service",
+		}},
 	}
 	expanded, err := expandComponentDependencyRoots(registry)
 	if err != nil {
 		t.Fatal(err)
 	}
-	foundAPIHTTP := false
-	for _, component := range expanded.Components {
-		if !sort.StringsAreSorted(component.SourceRoots) {
-			t.Fatalf("%s expanded roots are not canonical", component.ID)
-		}
-		if component.ID == "api" {
-			for _, root := range component.SourceRoots {
-				if root == "internal/httpx" {
-					foundAPIHTTP = true
-				}
-			}
-		}
-	}
-	if !foundAPIHTTP {
-		t.Fatal("API transitive internal/httpx dependency was omitted from the impact graph")
+	roots := expanded.Components[0].SourceRoots
+	want := []string{".dockerignore", "cmd/service", "direct", "go.mod", "go.sum", "transitive"}
+	if !slices.Equal(roots, want) {
+		t.Fatalf("expanded dependency roots: got %v, want %v", roots, want)
 	}
 }
 

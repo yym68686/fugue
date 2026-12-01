@@ -14,6 +14,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/pgimage"
 	"fugue/internal/store/contract"
+	"fugue/internal/store/internal/runtimepg"
 )
 
 var (
@@ -327,23 +328,7 @@ func cloneRuntimePublicOffer(offer *model.RuntimePublicOffer) *model.RuntimePubl
 }
 
 func normalizeRuntimePublicOfferPriceBook(priceBook model.BillingPriceBook) model.BillingPriceBook {
-	defaults := model.DefaultBillingPriceBook()
-	if strings.TrimSpace(priceBook.Currency) == "" {
-		priceBook.Currency = defaults.Currency
-	}
-	if priceBook.HoursPerMonth <= 0 {
-		priceBook.HoursPerMonth = defaults.HoursPerMonth
-	}
-	if priceBook.CPUMicroCentsPerMilliCoreHour < 0 {
-		priceBook.CPUMicroCentsPerMilliCoreHour = 0
-	}
-	if priceBook.MemoryMicroCentsPerMiBHour < 0 {
-		priceBook.MemoryMicroCentsPerMiBHour = 0
-	}
-	if priceBook.StorageMicroCentsPerGiBHour < 0 {
-		priceBook.StorageMicroCentsPerGiBHour = 0
-	}
-	return priceBook
+	return runtimepg.NormalizePublicOfferPriceBook(priceBook)
 }
 
 func normalizeRuntimePublicOffer(offer model.RuntimePublicOffer) (model.RuntimePublicOffer, error) {

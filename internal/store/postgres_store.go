@@ -15,9 +15,9 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/operationcancel"
 	"fugue/internal/pgimage"
-	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/store/internal/billingpausepg"
 	"fugue/internal/store/internal/machines"
+	"fugue/internal/store/internal/runtimepg"
 )
 
 // Deleted app tombstones are filtered before JSON decoding. The read path
@@ -1772,61 +1772,6 @@ WHERE id = $1
 		return fmt.Errorf("update runtime %s: %w", runtime.ID, err)
 	}
 	return nil
-}
-
-func (s *Store) pgEnsureManagedSharedLocationLabels(labels map[string]string) (model.Runtime, bool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.Runtime{}, false, fmt.Errorf("begin ensure managed shared location transaction: %w", err)
-	}
-	defer tx.Rollback()
-
-	runtimeObj, err := scanRuntime(tx.QueryRowContext(ctx, `
-SELECT id, tenant_id, name, machine_name, type, access_mode, public_offer_json, pool_mode, connection_mode, status, endpoint, labels_json, node_key_id, cluster_node_name, fingerprint_prefix, fingerprint_hash, agent_key_prefix, agent_key_hash, last_seen_at, last_heartbeat_at, created_at, updated_at
-FROM fugue_runtimes
-WHERE id = $1
-FOR UPDATE
-`, "runtime_managed_shared"))
-	if err != nil {
-		return model.Runtime{}, false, mapDBErr(err)
-	}
-	if len(labels) == 0 {
-		return runtimeObj, false, nil
-	}
-
-	runtimeLabels := cloneMap(runtimeObj.Labels)
-	if runtimeLabels == nil {
-		runtimeLabels = map[string]string{}
-	}
-	placementLocked := len(runtimepkg.PlacementNodeSelector(runtimeObj)) > 0
-	changed := false
-	for key, value := range labels {
-		// Explicit edge identity is orthogonal to placement metadata and
-		// must remain writable even when a location selector is already set.
-		if key != runtimepkg.EdgeGroupIDLabelKey && placementLocked {
-			continue
-		}
-		if runtimeLabels[key] == value {
-			continue
-		}
-		runtimeLabels[key] = value
-		changed = true
-	}
-	if !changed {
-		return runtimeObj, false, nil
-	}
-	runtimeObj.Labels = runtimeLabels
-	runtimeObj.UpdatedAt = time.Now().UTC()
-	if err := s.pgUpdateRuntimeTx(ctx, tx, runtimeObj); err != nil {
-		return model.Runtime{}, false, err
-	}
-	if err := tx.Commit(); err != nil {
-		return model.Runtime{}, false, fmt.Errorf("commit ensure managed shared location transaction: %w", err)
-	}
-	return runtimeObj, true, nil
 }
 
 func (s *Store) pgListApps(tenantID string, platformAdmin bool) ([]model.App, error) {
@@ -5932,85 +5877,7 @@ func scanNodeKey(scanner sqlScanner) (model.NodeKey, error) {
 }
 
 func scanRuntime(scanner sqlScanner) (model.Runtime, error) {
-	var runtime model.Runtime
-	var tenantID sql.NullString
-	var machineName sql.NullString
-	var accessMode sql.NullString
-	var publicOfferRaw []byte
-	var poolMode sql.NullString
-	var connectionMode sql.NullString
-	var endpoint sql.NullString
-	var labelsRaw []byte
-	var nodeKeyID sql.NullString
-	var clusterNodeName sql.NullString
-	var fingerprintPrefix sql.NullString
-	var fingerprintHash sql.NullString
-	var agentKeyPrefix sql.NullString
-	var agentKeyHash sql.NullString
-	var lastSeenAt sql.NullTime
-	var lastHeartbeatAt sql.NullTime
-	if err := scanner.Scan(
-		&runtime.ID,
-		&tenantID,
-		&runtime.Name,
-		&machineName,
-		&runtime.Type,
-		&accessMode,
-		&publicOfferRaw,
-		&poolMode,
-		&connectionMode,
-		&runtime.Status,
-		&endpoint,
-		&labelsRaw,
-		&nodeKeyID,
-		&clusterNodeName,
-		&fingerprintPrefix,
-		&fingerprintHash,
-		&agentKeyPrefix,
-		&agentKeyHash,
-		&lastSeenAt,
-		&lastHeartbeatAt,
-		&runtime.CreatedAt,
-		&runtime.UpdatedAt,
-	); err != nil {
-		return model.Runtime{}, err
-	}
-	runtime.TenantID = tenantID.String
-	runtime.MachineName = machineName.String
-	runtime.AccessMode = normalizeRuntimeAccessMode(runtime.Type, accessMode.String)
-	publicOffer, err := decodeJSONValue[model.RuntimePublicOffer](publicOfferRaw)
-	if err != nil {
-		return model.Runtime{}, err
-	}
-	publicOffer.PriceBook = normalizeRuntimePublicOfferPriceBook(publicOffer.PriceBook)
-	if !publicOffer.UpdatedAt.IsZero() || publicOffer.ReferenceMonthlyPriceMicroCents != 0 ||
-		publicOffer.Free || publicOffer.FreeCPU || publicOffer.FreeMemory || publicOffer.FreeStorage ||
-		publicOffer.ReferenceBundle != (model.BillingResourceSpec{}) ||
-		publicOffer.PriceBook != (model.BillingPriceBook{}) {
-		runtime.PublicOffer = cloneRuntimePublicOffer(&publicOffer)
-	}
-	runtime.PoolMode = model.NormalizeRuntimePoolMode(runtime.Type, poolMode.String)
-	runtime.ApplyNormalizedScope()
-	runtime.ConnectionMode = connectionMode.String
-	runtime.Endpoint = endpoint.String
-	runtime.NodeKeyID = nodeKeyID.String
-	runtime.ClusterNodeName = clusterNodeName.String
-	runtime.FingerprintPrefix = fingerprintPrefix.String
-	runtime.FingerprintHash = fingerprintHash.String
-	runtime.AgentKeyPrefix = agentKeyPrefix.String
-	runtime.AgentKeyHash = agentKeyHash.String
-	labels, err := decodeJSONValue[map[string]string](labelsRaw)
-	if err != nil {
-		return model.Runtime{}, err
-	}
-	runtime.Labels = labels
-	if lastSeenAt.Valid {
-		runtime.LastSeenAt = &lastSeenAt.Time
-	}
-	if lastHeartbeatAt.Valid {
-		runtime.LastHeartbeatAt = &lastHeartbeatAt.Time
-	}
-	return runtime, nil
+	return runtimepg.ScanRuntime(scanner)
 }
 
 func scanRuntimeAccessGrant(scanner sqlScanner) (model.RuntimeAccessGrant, error) {

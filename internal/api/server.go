@@ -28,6 +28,7 @@ import (
 	"fugue/internal/api/internal/networkwitness"
 	"fugue/internal/api/internal/producerobservation"
 	"fugue/internal/api/internal/routeobservation"
+	"fugue/internal/api/internal/sharedlocation"
 	"fugue/internal/api/internal/volumeusage"
 	"fugue/internal/appimages"
 	appmailcontract "fugue/internal/appmail/contract"
@@ -146,7 +147,7 @@ type Server struct {
 	persistentVolumeUsage                  volumeusage.Loader
 	edgeLiveServingCache                   expiringResponseCache[map[string]edgeLiveServingState]
 	appProxy                               *appproxy.Proxy
-	managedSharedLocationSync              managedSharedLocationSyncState
+	managedSharedLocationSync              sharedlocation.Sync
 	newClusterNodeClient                   func() (*clusterNodeClient, error)
 	frontNetworkObservation                frontnetwork.ObservationBudget
 	dynamicQuality                         dynamicquality.State

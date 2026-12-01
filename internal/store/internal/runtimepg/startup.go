@@ -1,4 +1,4 @@
-// Package runtimepg owns PostgreSQL initialization of runtime records.
+// Package runtimepg owns PostgreSQL runtime record semantics and transactions.
 package runtimepg
 
 import (
@@ -28,7 +28,7 @@ ON CONFLICT (id) DO UPDATE SET
 	endpoint = EXCLUDED.endpoint,
 	labels_json = EXCLUDED.labels_json,
 	updated_at = EXCLUDED.updated_at
-`, "runtime_managed_shared", "managed-shared", model.RuntimeTypeManagedShared, model.RuntimeAccessModePlatformShared, model.RuntimePoolModeDedicated, model.RuntimeStatusActive, "in-cluster", labelsJSON, now, now)
+`, model.DefaultManagedRuntimeID, "managed-shared", model.RuntimeTypeManagedShared, model.RuntimeAccessModePlatformShared, model.RuntimePoolModeDedicated, model.RuntimeStatusActive, "in-cluster", labelsJSON, now, now)
 	if err != nil {
 		return fmt.Errorf("ensure managed shared runtime: %w", err)
 	}

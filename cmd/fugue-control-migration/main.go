@@ -166,7 +166,7 @@ func scan(files []string, read func(string) ([]byte, error)) ([]surface, error) 
 					}
 				}
 			}
-		case strings.HasPrefix(name, "scripts/"):
+		case name == "internal/localpvsafety/host/prepare_fugue_lvm_localpv_node.sh" || strings.HasPrefix(name, "scripts/"):
 			base := filepath.Base(name)
 			parts := strings.Split(name, "/")
 			if (ext == ".py" || ext == ".sh" || ext == ".ps1") &&

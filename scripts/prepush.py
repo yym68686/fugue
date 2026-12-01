@@ -36,7 +36,7 @@ LOCALPV_BOOT_SOURCES = {
     f"{LOCALPV_HOST_DIR}/localpv_unit.go": "internal/api/localpv_unit.go",
 }
 LOCALPV_HOST_CONTRACT_INPUTS = {
-    "scripts/prepare_fugue_lvm_localpv_node.sh",
+    f"{LOCALPV_HOST_DIR}/prepare_fugue_lvm_localpv_node.sh",
     f"{LOCALPV_HOST_DIR}/localpv_unit.py",
 }
 LOCALPV_RENDERER_TEST_INPUTS = {

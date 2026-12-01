@@ -312,8 +312,8 @@ func (s *Service) runtimeIDForNode(ctx context.Context, client *kubeClient, node
 
 	location := runtimepkg.PlacementNodeSelectorForLabels(node.Metadata.Labels)
 	if len(location) > 0 {
-		if err := s.Store.SyncManagedSharedLocationRuntimes([]map[string]string{location}); err != nil && s.Logger != nil {
-			s.Logger.Printf("sync managed shared location runtimes for node %s failed: %v", nodeName, err)
+		if err := s.Store.EnsureManagedSharedLocationRuntime(location); err != nil && s.Logger != nil {
+			s.Logger.Printf("ensure managed shared location runtime for node %s failed: %v", nodeName, err)
 		}
 	}
 

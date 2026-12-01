@@ -3,9 +3,6 @@ package api
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"fugue/internal/api/internal/sharedlocation"
 	"fugue/internal/httpx"
 	"fugue/internal/kubeauth"
 	"fugue/internal/model"
@@ -57,7 +55,7 @@ const (
 	clusterNodeHTTPTLSHandshakeTimeout  = 5 * time.Second
 	tenantSharedClusterNodeName         = "internal-cluster"
 	tenantSharedClusterRegion           = "Multiple countries"
-	tenantSharedRuntimeID               = "runtime_managed_shared"
+	tenantSharedRuntimeID               = model.DefaultManagedRuntimeID
 	clusterJoinTokenNamespace           = "kube-system"
 	clusterJoinTokenSecretPrefix        = "bootstrap-token-"
 	clusterJoinTokenLabelManaged        = "fugue.pro/cluster-join-bootstrap"
@@ -111,11 +109,6 @@ type clusterWorkloadResolver struct {
 	servicesByID            map[string]model.BackingService
 	appsByNamespacedName    map[string]model.App
 	servicesByNamespacedApp map[string]model.BackingService
-}
-
-type managedSharedLocationSyncState struct {
-	mu       sync.Mutex
-	lastHash string
 }
 
 type kubeNodeList struct {
@@ -770,20 +763,7 @@ func buildTenantSharedClusterNode(snapshots []resolvedClusterNodeSnapshot, runti
 }
 
 func (s *Server) syncManagedSharedLocationRuntimesFromSnapshots(snapshots []clusterNodeSnapshot) error {
-	locations := sharedLocationLabelSet(snapshots)
-	hash := managedSharedLocationSetHash(locations)
-
-	s.managedSharedLocationSync.mu.Lock()
-	defer s.managedSharedLocationSync.mu.Unlock()
-
-	if hash == s.managedSharedLocationSync.lastHash {
-		return nil
-	}
-	if err := s.store.SyncManagedSharedLocationRuntimes(locations); err != nil {
-		return err
-	}
-	s.managedSharedLocationSync.lastHash = hash
-	return nil
+	return s.managedSharedLocationSync.Apply(sharedLocationNodes(snapshots), s.store)
 }
 
 func (s *Server) trySyncManagedSharedLocationRuntimes(ctx context.Context) {
@@ -801,127 +781,27 @@ func (s *Server) trySyncManagedSharedLocationRuntimes(ctx context.Context) {
 }
 
 func selectDefaultManagedSharedLocation(snapshots []clusterNodeSnapshot) (map[string]string, string, bool) {
-	choose := func(requirePods bool) (clusterNodeSnapshot, bool) {
-		var best clusterNodeSnapshot
-		found := false
-		for _, snapshot := range snapshots {
-			if !sharedClusterSnapshotCandidate(snapshot) || !clusterNodeSnapshotHasLocation(snapshot) {
-				continue
-			}
-			if requirePods && len(snapshot.pods) == 0 {
-				continue
-			}
-			if !found || preferSharedLocationSnapshot(snapshot, best) {
-				best = snapshot
-				found = true
-			}
-		}
-		return best, found
-	}
-
-	best, ok := choose(true)
-	if !ok {
-		best, ok = choose(false)
-	}
-	if !ok {
-		return nil, "", false
-	}
-
-	return sharedLocationLabels(best), strings.TrimSpace(best.node.Region), true
+	return sharedlocation.Default(sharedLocationNodes(snapshots))
 }
 
 func sharedClusterSnapshotCandidate(snapshot clusterNodeSnapshot) bool {
-	if snapshot.sharedPool {
-		return true
-	}
-	if snapshot.runtimeID == "" {
-		return true
-	}
-	return strings.EqualFold(snapshot.runtimeID, tenantSharedRuntimeID)
+	return sharedlocation.Candidate(snapshot.sharedPool, snapshot.runtimeID)
 }
 
 func clusterNodeSnapshotHasLocation(snapshot clusterNodeSnapshot) bool {
 	return snapshot.countryCode != "" || strings.TrimSpace(snapshot.node.Region) != ""
 }
 
-func sharedLocationLabels(snapshot clusterNodeSnapshot) map[string]string {
-	if snapshot.countryCode != "" {
-		return map[string]string{
-			runtime.LocationCountryCodeLabelKey: snapshot.countryCode,
-		}
-	}
-	if region := strings.TrimSpace(snapshot.node.Region); region != "" {
-		return map[string]string{
-			runtime.RegionLabelKey: region,
-		}
-	}
-	return nil
-}
-
-func sharedLocationLabelSet(snapshots []clusterNodeSnapshot) []map[string]string {
-	out := make([]map[string]string, 0, len(snapshots))
+func sharedLocationNodes(snapshots []clusterNodeSnapshot) []sharedlocation.Node {
+	nodes := make([]sharedlocation.Node, 0, len(snapshots))
 	for _, snapshot := range snapshots {
-		if !sharedClusterSnapshotCandidate(snapshot) || !clusterNodeSnapshotHasLocation(snapshot) {
-			continue
-		}
-		out = append(out, sharedLocationLabels(snapshot))
+		nodes = append(nodes, sharedlocation.Node{
+			Name: snapshot.node.Name, RuntimeID: snapshot.runtimeID, SharedPool: snapshot.sharedPool,
+			CountryCode: snapshot.countryCode, Region: snapshot.node.Region, StatusRank: clusterNodeStatusRank(snapshot.node.Status),
+			CreatedAt: clusterNodeSnapshotCreatedAt(snapshot), HasPods: len(snapshot.pods) > 0,
+		})
 	}
-	return out
-}
-
-func managedSharedLocationSetHash(locations []map[string]string) string {
-	if len(locations) == 0 {
-		return "empty"
-	}
-
-	entries := make([]string, 0, len(locations))
-	for _, labels := range locations {
-		if len(labels) == 0 {
-			continue
-		}
-
-		keys := make([]string, 0, len(labels))
-		for key := range labels {
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
-
-		parts := make([]string, 0, len(keys))
-		for _, key := range keys {
-			parts = append(parts, key+"="+strings.TrimSpace(labels[key]))
-		}
-		entries = append(entries, strings.Join(parts, ","))
-	}
-
-	if len(entries) == 0 {
-		return "empty"
-	}
-
-	sort.Strings(entries)
-	sum := sha256.Sum256([]byte(strings.Join(entries, "\n")))
-	return hex.EncodeToString(sum[:8])
-}
-
-func preferSharedLocationSnapshot(left, right clusterNodeSnapshot) bool {
-	leftHasCountry := left.countryCode != ""
-	rightHasCountry := right.countryCode != ""
-	if leftHasCountry != rightHasCountry {
-		return leftHasCountry
-	}
-
-	leftStatusRank := clusterNodeStatusRank(left.node.Status)
-	rightStatusRank := clusterNodeStatusRank(right.node.Status)
-	if leftStatusRank != rightStatusRank {
-		return leftStatusRank > rightStatusRank
-	}
-
-	leftCreatedAt := clusterNodeSnapshotCreatedAt(left)
-	rightCreatedAt := clusterNodeSnapshotCreatedAt(right)
-	if !leftCreatedAt.Equal(rightCreatedAt) {
-		return leftCreatedAt.Before(rightCreatedAt)
-	}
-
-	return left.node.Name < right.node.Name
+	return nodes
 }
 
 func uniqueSharedWorkloadDisplayRegion(snapshots []resolvedClusterNodeSnapshot) (string, bool) {

@@ -356,7 +356,6 @@ workflow-job	.github/workflows/ci.yml#observation_sample_retention_handoff	migra
 workflow-job	.github/workflows/ci.yml#observation_writer_handoff	migrate	Guardian-owned writer transition; revoke runner writes before cutover
 workflow-job	.github/workflows/ci.yml#quality_evidence_retention_handoff	migrate	Guardian-owned retention transition; revoke runner writes before cutover
 workflow-job	.github/workflows/ci.yml#storage_audit_activation	migrate	Guardian-owned activation; revoke runner writes before cutover
-workflow-job	.github/workflows/daily-audit.yml#shadow-replay	migrate	unprivileged manual prepush test replay
 release-lane	api	migrate	native digest-bound release keyed by stable resource identity
 release-lane	backup-execution-worker	migrate	Guardian-owned worker release with an independently approved durable executor lease transfer
 release-lane	backup-inventory-worker	migrate	Guardian-owned digest-bound release with separately approved backup writer transfer
@@ -473,7 +472,7 @@ script	scripts/package_fugue_entry_failover.sh	migrate	unprivileged source check
 script	scripts/package_fugue_static_edge_manager.sh	migrate	unprivileged source checks, build or client packaging
 script	scripts/package_static_edge_observability.sh	migrate	unprivileged source checks, build or client packaging
 script	scripts/plan_longhorn_snapshot_recovery.py	migrate	native data and storage maintenance
-script	scripts/prepare_fugue_lvm_localpv_node.sh	migrate	native administrative operation or build interface
+script	internal/localpvsafety/host/prepare_fugue_lvm_localpv_node.sh	migrate	standalone host-administrator preparation colocated with its renderer and covered by the host contract
 script	scripts/prepare_static_caddy.py	migrate	unprivileged source checks, build or client packaging
 script	scripts/prepush.py	migrate	unprivileged source checks, build or client packaging
 script	scripts/preview_dns_refused_stage.py	migrate	native DNS policy and reconciliation

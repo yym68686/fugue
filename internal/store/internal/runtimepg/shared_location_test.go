@@ -1,4 +1,4 @@
-package store
+package runtimepg
 
 import (
 	"context"
@@ -19,12 +19,6 @@ func TestPGListManagedSharedLocationRuntimesTxScansPublicOfferColumn(t *testing.
 		t.Fatalf("create sqlmock db: %v", err)
 	}
 	defer db.Close()
-
-	s := &Store{
-		databaseURL: "postgres://example",
-		db:          db,
-		dbReady:     true,
-	}
 
 	now := time.Date(2026, time.April, 8, 9, 30, 0, 0, time.UTC)
 	labelsJSON := `{"managed":"true","fugue.io/internal-cluster-location-key":"region:us-west1","topology.kubernetes.io/region":"us-west1"}`
@@ -93,7 +87,7 @@ FOR UPDATE
 			now,
 		))
 
-	runtimes, err := s.pgListManagedSharedLocationRuntimesTx(context.Background(), tx)
+	runtimes, err := listManagedSharedLocations(context.Background(), tx)
 	if err != nil {
 		t.Fatalf("pgListManagedSharedLocationRuntimesTx: %v", err)
 	}
