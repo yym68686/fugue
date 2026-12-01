@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"fugue/internal/backupworker"
 	"fugue/internal/model"
+	"fugue/internal/objectstorage"
 	"fugue/internal/store"
 	"io"
 	"net/http"
@@ -152,7 +153,7 @@ func (s *Server) reconcileCompletedLonghornBackups(ctx context.Context, execute 
 		hash := hex.EncodeToString(sum[:])
 		repository := backupRepositoryPrefix(model.BackupArtifact{Kind: m.Kind, Manifest: m}, objects.Configuration())
 		blockPrefix := path.Join(repository, "backupstore", "volumes", hash[:2], hash[2:4], volume, "blocks") + "/"
-		cacheKey := dataPhysicalBucket(objects.Configuration()) + "/" + blockPrefix
+		cacheKey := objectstorage.PhysicalBucket(objects.Configuration()) + "/" + blockPrefix
 		inventory, ok := inventories[cacheKey]
 		if !ok {
 			logical, ok := objects.LogicalObjectKey(strings.TrimSuffix(blockPrefix, "/"))

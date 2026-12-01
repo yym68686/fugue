@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"net/url"
 	"strings"
 	"time"
 
@@ -11,17 +10,6 @@ import (
 	"fugue/internal/objectstorage"
 	"fugue/internal/store"
 )
-
-func dataPhysicalBucket(backend model.DataBackend) string {
-	endpoint := strings.TrimRight(strings.ToLower(backend.Endpoint), "/")
-	if endpoint == "" {
-		endpoint = "https://s3.amazonaws.com"
-	}
-	if u, err := url.Parse(endpoint); err == nil {
-		endpoint = strings.ToLower(u.Scheme+"://"+u.Host) + strings.TrimRight(u.EscapedPath(), "/")
-	}
-	return endpoint + "/" + backend.Bucket
-}
 
 // S3 LIST timestamps can include milliseconds while HEAD uses HTTP-date,
 // whose precision is one second. Only relax that precision check when an
@@ -135,7 +123,7 @@ func (s *Server) sweepDataNamespaceGC(ctx context.Context, workspace model.DataW
 		direct := dataBackendSupportsDirectObjectStorage(b)
 		identity := "local"
 		if direct {
-			identity = dataPhysicalBucket(b) + "/" + strings.Trim(b.Prefix, "/")
+			identity = objectstorage.PhysicalBucket(b) + "/" + strings.Trim(b.Prefix, "/")
 		}
 		if seen[identity] {
 			continue

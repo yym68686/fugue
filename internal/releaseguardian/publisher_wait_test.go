@@ -3,17 +3,73 @@ package releaseguardian
 import (
 	"context"
 	"errors"
+	"io"
+	"net/url"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"fugue/internal/declarativerelease"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	kubernetesfake "k8s.io/client-go/kubernetes/fake"
 	clienttesting "k8s.io/client-go/testing"
 )
+
+func TestWaitForTerminalSurvivesTransportLossAfterPublication(t *testing.T) {
+	key := Key{Component: "api", Group: "global"}
+	expected := DesiredRelease{APIVersion: APIVersion, Kind: DesiredReleaseKind, Component: key.Component, Group: key.Group, RecordDigest: testDigest, Generation: 2}
+	now := time.Now().UTC()
+	status, err := (ReleaseStatus{Component: key.Component, Group: key.Group, State: StateStable,
+		CurrentRecordDigest: testDigest, TargetRecordDigest: testDigest, LastSuccessfulLKG: testDigest,
+		Health: testHealth(HealthHealthy, HealthHealthy, HealthHealthy, now), Reason: "healthy", ObservedAt: now.Format(time.RFC3339Nano)}).Seal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := declarativerelease.CanonicalJSON(status)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"connection refused", &url.Error{Op: "Get", Err: syscall.ECONNREFUSED}, 2},
+		{"unexpected EOF", &url.Error{Op: "Get", Err: io.ErrUnexpectedEOF}, 2},
+		{"forbidden", apierrors.NewForbidden(corev1.Resource("configmaps"), statusName(key), errors.New("denied")), 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := kubernetesfake.NewSimpleClientset(&corev1.ConfigMap{
+				ObjectMeta: metav1.ObjectMeta{Name: statusName(key), Namespace: "system"}, Data: map[string]string{"status.json": string(raw)},
+			})
+			reads := 0
+			client.PrependReactor("get", "configmaps", func(clienttesting.Action) (bool, runtime.Object, error) {
+				reads++
+				return reads == 1, nil, tc.err
+			})
+			store, err := NewKubeStore(client, []TargetConfig{{Key: key, Namespace: "system", MonitorComponent: key.Component, DependencyService: "dependency"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			store.now = func() time.Time { return now }
+			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+			defer cancel()
+			got, err := store.WaitForTerminal(ctx, key, expected, time.Second)
+			if reads != tc.want || tc.want == 2 && (err != nil || got.StatusDigest != status.StatusDigest) || tc.want == 1 && !apierrors.IsForbidden(err) {
+				t.Fatalf("reads=%d, status=%s, err=%v", reads, got.State, err)
+			}
+			for _, action := range client.Actions() {
+				if action.GetVerb() != "get" {
+					t.Fatalf("terminal observation modified cluster: %v", action)
+				}
+			}
+		})
+	}
+}
 
 func TestWaitForTerminalCommittedTargetRequiresFreshHealthyEvidence(t *testing.T) {
 	for _, scenario := range []string{"recovers", "still degraded at deadline", "candidate not committed", "previous LKG"} {

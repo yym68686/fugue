@@ -10,9 +10,10 @@ import (
 	"strings"
 
 	"fugue/internal/model"
+	"fugue/internal/storagemaintenance"
 )
 
-var errLonghornCleanupPending = errors.New("Longhorn remote backup deletion is pending; awaiting engine finalizer")
+var errLonghornCleanupPending = storagemaintenance.ErrLonghornCleanupPending
 var longhornResourceName = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$`)
 
 // One bounded, restart-safe reconciliation step. Never deletes repository blocks.

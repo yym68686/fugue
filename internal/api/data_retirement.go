@@ -9,6 +9,7 @@ import (
 	"fugue/internal/httpx"
 	"fugue/internal/model"
 	"fugue/internal/objectstorage"
+	"fugue/internal/storagemaintenance"
 	"fugue/internal/store"
 	"net/http"
 	"sort"
@@ -16,7 +17,7 @@ import (
 	"time"
 )
 
-var errWorkspaceRetirementPending = errors.New("workspace retirement is waiting for lifecycle cleanup or reclamation")
+var errWorkspaceRetirementPending = storagemaintenance.ErrWorkspaceRetirementPending
 
 type retirementObject struct {
 	backend               model.DataBackend
@@ -76,7 +77,7 @@ func (s *Server) retirementObjects(ctx context.Context, ws model.DataWorkspace) 
 		}
 		if dataBackendSupportsDirectObjectStorage(b) {
 			key = objectstorage.PhysicalKey(b.Prefix, logical)
-			identity = dataPhysicalBucket(b) + "/" + key
+			identity = objectstorage.PhysicalBucket(b) + "/" + key
 		}
 		if seen[identity] {
 			continue

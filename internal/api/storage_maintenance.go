@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/httpx"
 	"fugue/internal/model"
+	"fugue/internal/storagemaintenance"
 	"fugue/internal/store"
 )
 
@@ -96,144 +97,13 @@ func (s *Server) StartBackgroundStorageMaintenance(ctx context.Context) {
 	}
 }
 
-// Each pass is bounded and serialized across replicas. Running jobs survive a
-// restart; retry_at is a worker lease and is separate from progress evidence.
-func (s *Server) sweepStorageMaintenance(parent context.Context) {
-	ctx, cancel := context.WithTimeout(parent, 4*time.Minute)
-	defer cancel()
-	_, err := s.store.WithAdvisoryLock(ctx, "fugue-storage-maintenance-v1", func() error {
-		jobs, err := s.store.ListStorageMaintenanceJobs()
-		if err != nil {
-			return err
-		}
-		now := time.Now().UTC()
-		for _, kind := range []string{"retention", "longhorn-reconcile", "transfer-expiry"} {
-			recent := false
-			for _, j := range jobs {
-				if j.Kind == kind && j.ScopeID == "" && (j.Execute && now.Sub(j.CreatedAt) < 15*time.Minute || j.Status == "queued" || j.Status == "running" || j.Status == "retrying") {
-					recent = true
-					break
-				}
-			}
-			if !recent {
-				j, e := s.store.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: kind, Execute: true})
-				if e != nil {
-					return e
-				}
-				jobs = append(jobs, j)
-			}
-		}
-		workspaces, e := s.store.ListDataWorkspaces("", "", true)
-		if e != nil {
-			return e
-		}
-		// Retirement tasks outlive metadata. Keep their physical namespaces
-		// scheduled even when the final workspace in a backend has disappeared.
-		backendSeen := map[string]bool{}
-		for _, j := range jobs {
-			if j.Kind == "workspace-retire" && j.WorkspaceRetirement != nil {
-				for _, id := range j.WorkspaceRetirement.BackendIDs {
-					if backendSeen[id] {
-						continue
-					}
-					backendSeen[id] = true
-					b, err := s.store.GetDataBackend(id, "", true)
-					if errors.Is(err, store.ErrNotFound) {
-						continue
-					}
-					if err != nil {
-						return err
-					}
-					workspaces = append(workspaces, model.DataWorkspace{ID: "retired-backend:" + b.ID, TenantID: b.TenantID, StorageBackendID: b.ID})
-				}
-			}
-		}
-		namespaces := map[string]bool{}
-		workspaceNamespaces := map[string]string{}
-		for _, w := range workspaces {
-			b, e := s.store.GetDataBackend(w.StorageBackendID, "", true)
-			if e != nil {
-				return e
-			}
-			workspaceNamespaces[w.ID] = dataPhysicalBucket(b) + "/" + b.Prefix
-		}
-		for _, w := range workspaces {
-			key := workspaceNamespaces[w.ID]
-			if namespaces[key] {
-				continue
-			}
-			namespaces[key] = true
-			recent := false
-			for _, j := range jobs {
-				if j.Kind == "data-gc" && workspaceNamespaces[j.ScopeID] == key && (j.Execute && now.Sub(j.CreatedAt) < 24*time.Hour || j.Status == "queued" || j.Status == "running" || j.Status == "retrying") {
-					recent = true
-					break
-				}
-			}
-			if !recent {
-				j, e := s.store.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "data-gc", ScopeID: w.ID, Execute: true})
-				if e != nil {
-					return e
-				}
-				jobs = append(jobs, j)
-			}
-		}
-		for _, job := range jobs {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if job.Status != "queued" && job.Status != "running" && job.Status != "retrying" {
-				continue
-			}
-			if job.RetryAt != nil && job.RetryAt.After(now) {
-				continue
-			}
-			job.Status = "running"
-			job.Attempts++
-			lease := time.Now().UTC().Add(5 * time.Minute)
-			job.RetryAt = &lease
-			if err := s.store.SaveStorageMaintenanceJob(job, job.UpdatedAt); err != nil {
-				return err
-			}
-			job, err = s.store.GetStorageMaintenanceJob(job.ID)
-			if err != nil {
-				return err
-			}
-			var result map[string]any
-			var runErr error
-			if job.Kind == "workspace-retire" {
-				result, runErr = s.runWorkspaceRetirement(ctx, &job)
-			} else {
-				result, runErr = s.runStorageMaintenance(ctx, job)
-			}
-			job.Result = result
-			job.Error = ""
-			job.RetryAt = nil
-			job.Status = "succeeded"
-			if runErr != nil {
-				job.Error = runErr.Error()
-				job.Status = "retrying"
-				retry := time.Now().UTC().Add(time.Duration(min(job.Attempts, 5)) * time.Minute)
-				job.RetryAt = &retry
-				if errors.Is(runErr, errWorkspaceRetirementPending) {
-					job.Error = ""
-					job.Attempts--
-					if ret := job.WorkspaceRetirement; ret != nil && ret.ReclaimAfter != nil && ret.ReclaimAfter.After(retry) {
-						job.RetryAt = ret.ReclaimAfter
-					}
-				}
-				if job.Attempts >= 5 && !errors.Is(runErr, errLonghornCleanupPending) && !errors.Is(runErr, errWorkspaceRetirementPending) {
-					job.Status = "failed"
-					job.RetryAt = nil
-				}
-			}
-			if err := s.store.SaveStorageMaintenanceJob(job, job.UpdatedAt); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil && s.log != nil && !errors.Is(err, context.Canceled) {
+func (s *Server) sweepStorageMaintenance(ctx context.Context) {
+	runner := storagemaintenance.Runner{
+		Store:                  s.store,
+		RunJob:                 s.runStorageMaintenance,
+		RunWorkspaceRetirement: s.runWorkspaceRetirement,
+	}
+	if err := runner.Sweep(ctx); err != nil && s.log != nil && !errors.Is(err, context.Canceled) {
 		s.log.Printf("storage maintenance: %v", err)
 	}
 }
@@ -262,8 +132,8 @@ func (s *Server) runStorageMaintenance(ctx context.Context, job model.StorageMai
 		}
 		return map[string]any{"remaining_candidates": len(candidates), "truncated": len(candidates) == 501, "physical_reclamation": "engine-owned; inspect artifact receipts and repository measurements"}, err
 	case "data-gc":
-		if strings.HasPrefix(job.ScopeID, "retired-backend:") {
-			b, err := s.store.GetDataBackend(strings.TrimPrefix(job.ScopeID, "retired-backend:"), "", true)
+		if strings.HasPrefix(job.ScopeID, storagemaintenance.RetiredBackendScopePrefix) {
+			b, err := s.store.GetDataBackend(strings.TrimPrefix(job.ScopeID, storagemaintenance.RetiredBackendScopePrefix), "", true)
 			if errors.Is(err, store.ErrNotFound) {
 				return map[string]any{"backend_removed": true}, nil
 			}

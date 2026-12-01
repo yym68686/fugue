@@ -11,6 +11,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	kubenet "k8s.io/apimachinery/pkg/util/net"
 )
 
 // PublishDesired persists one immutable CI-produced target and advances only
@@ -436,11 +437,13 @@ func (store *KubeStore) WaitForTerminal(ctx context.Context, key Key, expected D
 	}
 	started := store.now().UTC().Add(-interval)
 	var drainWait ReleaseStatus
+	var statusReadErr error
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		value, err := store.client.CoreV1().ConfigMaps(target.Namespace).Get(ctx, statusName(key), metav1.GetOptions{})
 		if err == nil {
+			statusReadErr = nil
 			var status ReleaseStatus
 			if decodeStrict([]byte(value.Data["status.json"]), &status) == nil && status.Key() == key && status.Validate(store.now().UTC()) == nil {
 				observedAt, _ := time.Parse(time.RFC3339Nano, status.ObservedAt)
@@ -487,13 +490,27 @@ func (store *KubeStore) WaitForTerminal(ctx context.Context, key Key, expected D
 					}
 				}
 			}
-		} else if !apierrors.IsNotFound(err) && ctx.Err() == nil {
-			return ReleaseStatus{}, err
+		} else if ctx.Err() == nil {
+			switch {
+			case apierrors.IsNotFound(err):
+				statusReadErr = nil
+			case kubenet.IsConnectionRefused(err), kubenet.IsProbableEOF(err), kubenet.IsHTTP2ConnectionLost(err),
+				kubenet.IsTimeout(err), apierrors.IsTimeout(err), apierrors.IsServerTimeout(err),
+				apierrors.IsServiceUnavailable(err), apierrors.IsTooManyRequests(err):
+				// DesiredRelease was already published. Retry the read within
+				// this wait instead of treating a transport failure as a rollout result.
+				statusReadErr = err
+			default:
+				return ReleaseStatus{}, err
+			}
 		}
 		select {
 		case <-ctx.Done():
 			if drainWait.StatusDigest != "" {
 				return drainWait, fmt.Errorf("Guardian retained the desired Worker while connections drain: %w", ctx.Err())
+			}
+			if statusReadErr != nil {
+				return ReleaseStatus{}, fmt.Errorf("Guardian terminal status unavailable: %w (last read: %v)", ctx.Err(), statusReadErr)
 			}
 			return ReleaseStatus{}, ctx.Err()
 		case <-ticker.C:
