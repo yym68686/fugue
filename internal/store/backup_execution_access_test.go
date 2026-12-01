@@ -919,6 +919,26 @@ func checkRestrictedBackupMaintenanceQueue(t *testing.T, s *Store, worker *Backu
 	if verified.RequireHandoffPreview(done.OwnerAt.Add(-time.Second)) == nil {
 		t.Fatal("accepted a preview for a different ownership transfer")
 	}
+	err = replacement.WithBackupMaintenanceQueue(ctx, func(queue BackupMaintenanceQueue) error {
+		var pid int
+		if err := queue.conn.QueryRowContext(queue.Context(), `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+			return err
+		}
+		var ended bool
+		if err := s.db.QueryRowContext(ctx, `SELECT pg_terminate_backend($1,5000)`, pid).Scan(&ended); err != nil {
+			return err
+		}
+		if !ended {
+			return errors.New("fixture did not terminate the maintenance lock session")
+		}
+		if _, err := queue.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "retention", Execute: true}); err == nil {
+			t.Fatal("worker scheduled a job after its maintenance lock session died")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 func checkBackupMaintenanceRecovery(t *testing.T, queue BackupMaintenanceQueue, run model.BackupRun) error {
