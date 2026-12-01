@@ -9,14 +9,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"fugue/internal/schemamigrate"
 	"strings"
 	"time"
 
-	"fugue/internal/model"
 	"fugue/internal/productioncontrol/providergate"
+	"fugue/internal/schemamigrate"
 	"fugue/internal/store/internal/appmailpg"
+	"fugue/internal/store/internal/appstatuspg"
+	"fugue/internal/store/internal/managedpostgrespg"
 	"fugue/internal/store/internal/postgresbootstrap"
+	"fugue/internal/store/internal/runtimepg"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -2503,10 +2505,10 @@ func (s *Store) ensureDatabaseReady() error {
 
 	if err := postgresbootstrap.Start(context.Background(), s.db,
 		s.ensureBootstrapSchemaTx,
-		s.ensureManagedPostgresServiceNamesTx,
-		s.ensureManagedRuntimeTx,
-		s.ensureRuntimeMetadataTx,
-		s.ensureFailedImportAppStatusTx,
+		managedpostgrespg.RepairServiceNames,
+		runtimepg.EnsureManagedShared,
+		runtimepg.BackfillMetadata,
+		appstatuspg.RepairFailedImports,
 		s.ensureTenantBillingRecordsTx,
 	); err != nil {
 		return err
@@ -2576,197 +2578,6 @@ func postgresSchemaBatch() string {
 	return strings.Join(statements, ";\n") + ";"
 }
 
-type managedPostgresServiceNameUpdate struct {
-	id       string
-	oldName  string
-	newName  string
-	specJSON []byte
-}
-
-// ensureManagedPostgresServiceNamesTx repairs service names written before
-// managed PostgreSQL names were canonicalized at the store boundary. The
-// repair runs under the bootstrap advisory lock and in the bootstrap
-// transaction, so every control-plane replica observes one atomic migration.
-func (s *Store) ensureManagedPostgresServiceNamesTx(ctx context.Context, tx *sql.Tx) error {
-	serviceRows, err := tx.QueryContext(ctx, `
-SELECT id, spec_json
-FROM fugue_backing_services
-WHERE type = $1 AND provisioner = $2
-`, model.BackingServiceTypePostgres, model.BackingServiceProvisionerManaged)
-	if err != nil {
-		return fmt.Errorf("query managed postgres service names: %w", err)
-	}
-
-	serviceUpdates := make([]managedPostgresServiceNameUpdate, 0)
-	for serviceRows.Next() {
-		var id string
-		var specJSON []byte
-		if err := serviceRows.Scan(&id, &specJSON); err != nil {
-			serviceRows.Close()
-			return fmt.Errorf("scan managed postgres service name: %w", err)
-		}
-		var spec model.BackingServiceSpec
-		if err := json.Unmarshal(specJSON, &spec); err != nil {
-			serviceRows.Close()
-			return fmt.Errorf("decode managed postgres service %s spec: %w", id, err)
-		}
-		if spec.Postgres == nil {
-			continue
-		}
-		storedName := spec.Postgres.ServiceName
-		oldName := strings.TrimSpace(storedName)
-		if oldName == "" {
-			continue
-		}
-		newName := model.NormalizePostgresServiceName(oldName, "")
-		if newName == storedName {
-			continue
-		}
-		spec.Postgres.ServiceName = newName
-		nextJSON, err := marshalJSON(spec)
-		if err != nil {
-			serviceRows.Close()
-			return fmt.Errorf("encode managed postgres service %s spec: %w", id, err)
-		}
-		serviceUpdates = append(serviceUpdates, managedPostgresServiceNameUpdate{
-			id:       id,
-			oldName:  oldName,
-			newName:  newName,
-			specJSON: nextJSON,
-		})
-	}
-	if err := serviceRows.Err(); err != nil {
-		serviceRows.Close()
-		return fmt.Errorf("iterate managed postgres service names: %w", err)
-	}
-	if err := serviceRows.Close(); err != nil {
-		return fmt.Errorf("close managed postgres service name rows: %w", err)
-	}
-
-	for _, update := range serviceUpdates {
-		if _, err := tx.ExecContext(ctx, `
-UPDATE fugue_backing_services
-SET spec_json = $2, updated_at = NOW()
-WHERE id = $1
-`, update.id, update.specJSON); err != nil {
-			return fmt.Errorf("normalize managed postgres service %s name: %w", update.id, err)
-		}
-		// Only rewrite the generated DB_HOST value. A custom binding hostname
-		// must remain untouched.
-		if _, err := tx.ExecContext(ctx, `
-UPDATE fugue_service_bindings
-SET env_json = jsonb_set(env_json, '{DB_HOST}', to_jsonb($2::text), true),
-	updated_at = NOW()
-WHERE service_id = $1
-  AND env_json IS NOT NULL
-  AND LOWER(BTRIM(COALESCE(env_json->>'DB_HOST', ''))) = LOWER($3)
-`, update.id, update.newName, update.oldName); err != nil {
-			return fmt.Errorf("normalize managed postgres service %s binding host: %w", update.id, err)
-		}
-		// Older generated bindings used CloudNativePG's direct read/write
-		// service rather than Fugue's stable service alias.
-		if _, err := tx.ExecContext(ctx, `
-UPDATE fugue_service_bindings
-SET env_json = jsonb_set(env_json, '{DB_HOST}', to_jsonb($2::text), true),
-	updated_at = NOW()
-WHERE service_id = $1
-  AND env_json IS NOT NULL
-  AND LOWER(BTRIM(COALESCE(env_json->>'DB_HOST', ''))) = LOWER($3)
-`, update.id, model.PostgresRWServiceName(update.newName), update.oldName+"-rw"); err != nil {
-			return fmt.Errorf("normalize managed postgres service %s direct binding host: %w", update.id, err)
-		}
-	}
-
-	appRows, err := tx.QueryContext(ctx, `
-SELECT id, spec_json
-FROM fugue_apps
-WHERE spec_json->'postgres' IS NOT NULL
-`)
-	if err != nil {
-		return fmt.Errorf("query app-owned managed postgres service names: %w", err)
-	}
-	type appUpdate struct {
-		id       string
-		specJSON []byte
-	}
-	appUpdates := make([]appUpdate, 0)
-	for appRows.Next() {
-		var id string
-		var specJSON []byte
-		if err := appRows.Scan(&id, &specJSON); err != nil {
-			appRows.Close()
-			return fmt.Errorf("scan app-owned managed postgres service name: %w", err)
-		}
-		var spec model.AppSpec
-		if err := json.Unmarshal(specJSON, &spec); err != nil {
-			appRows.Close()
-			return fmt.Errorf("decode app %s managed postgres spec: %w", id, err)
-		}
-		if spec.Postgres == nil {
-			continue
-		}
-		storedName := spec.Postgres.ServiceName
-		oldName := strings.TrimSpace(storedName)
-		if oldName == "" {
-			continue
-		}
-		newName := model.NormalizePostgresServiceName(oldName, "")
-		if newName == storedName {
-			continue
-		}
-		spec.Postgres.ServiceName = newName
-		nextJSON, err := marshalJSON(spec)
-		if err != nil {
-			appRows.Close()
-			return fmt.Errorf("encode app %s managed postgres spec: %w", id, err)
-		}
-		appUpdates = append(appUpdates, appUpdate{id: id, specJSON: nextJSON})
-	}
-	if err := appRows.Err(); err != nil {
-		appRows.Close()
-		return fmt.Errorf("iterate app-owned managed postgres service names: %w", err)
-	}
-	if err := appRows.Close(); err != nil {
-		return fmt.Errorf("close app-owned managed postgres service name rows: %w", err)
-	}
-
-	for _, update := range appUpdates {
-		if _, err := tx.ExecContext(ctx, `
-UPDATE fugue_apps
-SET spec_json = $2, updated_at = NOW()
-WHERE id = $1
-`, update.id, update.specJSON); err != nil {
-			return fmt.Errorf("normalize app %s managed postgres service name: %w", update.id, err)
-		}
-	}
-	return nil
-}
-
-func (s *Store) ensureFailedImportAppStatusTx(ctx context.Context, tx *sql.Tx) error {
-	if _, err := tx.ExecContext(ctx, `
-UPDATE fugue_apps AS a
-SET status_json = jsonb_set(
-		jsonb_set(
-			jsonb_set(COALESCE(a.status_json, '{}'::jsonb), '{phase}', to_jsonb($1::text), true),
-			'{last_operation_id}', to_jsonb(o.id::text), true
-		),
-		'{last_message}', to_jsonb(COALESCE(NULLIF(BTRIM(o.error_message), ''), $2)::text), true
-	),
-	updated_at = GREATEST(a.updated_at, o.updated_at)
-FROM (
-	SELECT DISTINCT ON (app_id) app_id, id, error_message, updated_at
-	FROM fugue_operations
-	WHERE type = $3 AND status = $4
-	ORDER BY app_id, updated_at DESC, created_at DESC
-) AS o
-WHERE a.id = o.app_id
-  AND COALESCE(a.status_json->>'phase', '') = $5
-`, "failed", "operation failed", model.OperationTypeImport, model.OperationStatusFailed, "importing"); err != nil {
-		return fmt.Errorf("repair stale importing apps from failed imports: %w", err)
-	}
-	return nil
-}
-
 func (s *Store) getMetaTx(ctx context.Context, tx *sql.Tx, key string) (string, bool, error) {
 	var value string
 	err := tx.QueryRowContext(ctx, `SELECT value FROM fugue_meta WHERE key = $1`, key).Scan(&value)
@@ -2787,92 +2598,6 @@ ON CONFLICT (key) DO UPDATE
 SET value = EXCLUDED.value, updated_at = NOW()
 `, key, value); err != nil {
 		return fmt.Errorf("upsert fugue_meta %s: %w", key, err)
-	}
-	return nil
-}
-
-func (s *Store) ensureManagedRuntimeTx(ctx context.Context, tx *sql.Tx) error {
-	now := time.Now().UTC()
-	labelsJSON, err := marshalJSON(map[string]string{"managed": "true"})
-	if err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `
-INSERT INTO fugue_runtimes (id, tenant_id, name, machine_name, type, access_mode, public_offer_json, pool_mode, connection_mode, status, endpoint, labels_json, node_key_id, cluster_node_name, fingerprint_prefix, fingerprint_hash, agent_key_prefix, agent_key_hash, last_seen_at, last_heartbeat_at, created_at, updated_at)
-VALUES ($1, NULL, $2, $2, $3, $4, NULL, $5, '', $6, $7, $8, NULL, '', '', '', '', '', NULL, NULL, $9, $10)
-ON CONFLICT (id) DO UPDATE SET
-	name = EXCLUDED.name,
-	machine_name = EXCLUDED.machine_name,
-	type = EXCLUDED.type,
-	access_mode = EXCLUDED.access_mode,
-	public_offer_json = EXCLUDED.public_offer_json,
-	pool_mode = EXCLUDED.pool_mode,
-	status = EXCLUDED.status,
-	endpoint = EXCLUDED.endpoint,
-	labels_json = EXCLUDED.labels_json,
-	updated_at = EXCLUDED.updated_at
-`, "runtime_managed_shared", "managed-shared", model.RuntimeTypeManagedShared, model.RuntimeAccessModePlatformShared, model.RuntimePoolModeDedicated, model.RuntimeStatusActive, "in-cluster", labelsJSON, now, now)
-	if err != nil {
-		return fmt.Errorf("ensure managed shared runtime: %w", err)
-	}
-	return nil
-}
-
-func (s *Store) ensureRuntimeMetadataTx(ctx context.Context, tx *sql.Tx) error {
-	if _, err := tx.ExecContext(ctx, `
-UPDATE fugue_runtimes AS r
-SET machine_name = CASE WHEN r.machine_name = '' THEN m.name ELSE r.machine_name END,
-	connection_mode = CASE WHEN r.connection_mode = '' THEN m.connection_mode ELSE r.connection_mode END,
-	endpoint = CASE WHEN r.endpoint = '' THEN m.endpoint ELSE r.endpoint END,
-	labels_json = CASE WHEN r.labels_json IS NULL THEN m.labels_json ELSE r.labels_json END,
-	node_key_id = COALESCE(r.node_key_id, m.node_key_id),
-	cluster_node_name = CASE WHEN r.cluster_node_name = '' THEN m.cluster_node_name ELSE r.cluster_node_name END,
-	fingerprint_prefix = CASE WHEN r.fingerprint_prefix = '' THEN m.fingerprint_prefix ELSE r.fingerprint_prefix END,
-	fingerprint_hash = CASE WHEN r.fingerprint_hash = '' THEN m.fingerprint_hash ELSE r.fingerprint_hash END,
-	last_seen_at = COALESCE(r.last_seen_at, m.last_seen_at),
-	last_heartbeat_at = COALESCE(r.last_heartbeat_at, m.last_seen_at)
-FROM fugue_machines AS m
-WHERE m.runtime_id <> ''
-  AND r.id = m.runtime_id
-`); err != nil {
-		return fmt.Errorf("backfill runtime metadata from legacy machines: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `
-UPDATE fugue_runtimes
-SET machine_name = CASE WHEN machine_name = '' THEN name ELSE machine_name END,
-	connection_mode = CASE
-		WHEN connection_mode = '' AND type = $1 THEN 'cluster'
-		WHEN connection_mode = '' AND type = $2 THEN 'agent'
-		ELSE connection_mode
-	END,
-	cluster_node_name = CASE
-		WHEN cluster_node_name = '' AND type = $1 AND (node_key_id IS NOT NULL OR fingerprint_hash <> '' OR status = $3) THEN name
-		ELSE cluster_node_name
-	END,
-	last_seen_at = COALESCE(last_seen_at, last_heartbeat_at)
-`, model.RuntimeTypeManagedOwned, model.RuntimeTypeExternalOwned, model.RuntimeStatusActive); err != nil {
-		return fmt.Errorf("normalize runtime metadata defaults: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `
-UPDATE fugue_runtimes
-SET access_mode = CASE
-	WHEN type = $1 THEN $2
-	WHEN access_mode = $2 THEN $2
-	WHEN access_mode = $3 THEN $3
-	WHEN access_mode = $4 THEN $4
-	ELSE $3
-END
-`, model.RuntimeTypeManagedShared, model.RuntimeAccessModePlatformShared, model.RuntimeAccessModePrivate, model.RuntimeAccessModePublic); err != nil {
-		return fmt.Errorf("normalize runtime access mode defaults: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `
-UPDATE fugue_runtimes
-SET pool_mode = CASE
-	WHEN type = $1 AND pool_mode = $2 THEN $2
-	ELSE $3
-END
-`, model.RuntimeTypeManagedOwned, model.RuntimePoolModeInternalShared, model.RuntimePoolModeDedicated); err != nil {
-		return fmt.Errorf("normalize runtime pool mode defaults: %w", err)
 	}
 	return nil
 }
