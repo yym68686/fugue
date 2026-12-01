@@ -1,5 +1,4 @@
--- The API stays in charge of backup maintenance while this gate is frozen.
--- This boundary closes changes to the handoff, not ordinary queue processing.
+-- Freeze changes to ownership while the verified owner keeps processing its queue.
 DO $owner$
 BEGIN
     IF NOT EXISTS (
@@ -19,10 +18,13 @@ CREATE TABLE IF NOT EXISTS fugue_backup_execution.native_maintenance_freeze_v1 (
     cluster_id text NOT NULL CHECK (cluster_id ~ '^[a-z0-9][a-z0-9_-]{0,95}$'),
     system_id text NOT NULL CHECK (system_id ~ '^[1-9][0-9]{0,19}$'),
     database_name name NOT NULL,
+    queue_owner text NOT NULL CHECK (queue_owner IN ('api','worker')),
     owner_at timestamptz,
     shadow_digest text NOT NULL CHECK (shadow_digest ~ '^sha256:[a-f0-9]{64}$'),
     frozen_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
+ALTER TABLE fugue_backup_execution.native_maintenance_freeze_v1
+    ADD COLUMN IF NOT EXISTS queue_owner text NOT NULL DEFAULT 'api' CHECK (queue_owner IN ('api','worker'));
 REVOKE ALL ON fugue_backup_execution.native_maintenance_freeze_v1 FROM PUBLIC;
 
 CREATE OR REPLACE FUNCTION fugue_backup_execution.reject_maintenance_freeze_rewrite_v1()
@@ -78,8 +80,9 @@ CREATE OR REPLACE TRIGGER native_maintenance_handoff_truncate
 ALTER TABLE public.fugue_meta ENABLE ALWAYS TRIGGER native_maintenance_handoff_rows;
 ALTER TABLE public.fugue_meta ENABLE ALWAYS TRIGGER native_maintenance_handoff_truncate;
 
+DROP FUNCTION IF EXISTS fugue_backup_execution.freeze_maintenance_handoff_v1(text,text,name,timestamptz,text);
 CREATE OR REPLACE FUNCTION fugue_backup_execution.freeze_maintenance_handoff_v1(
-    cluster text, system_identifier text, database_id name, expected_owner_at timestamptz, shadow text
+    cluster text, system_identifier text, database_id name, expected_owner text, expected_owner_at timestamptz, shadow text
 ) RETURNS timestamptz LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $body$
 DECLARE
     frozen timestamptz;
@@ -94,22 +97,48 @@ BEGIN
        OR NOT pg_try_advisory_xact_lock_shared(hashtextextended('backup-execution/owner/v1',0)) THEN
         RAISE EXCEPTION 'backup maintenance ownership locks are busy' USING ERRCODE='40001';
     END IF;
-    IF fugue_backup_execution.maintenance_owner_v1() IS DISTINCT FROM 'api'
+    IF expected_owner IS NULL OR expected_owner NOT IN ('api','worker')
+       OR fugue_backup_execution.maintenance_owner_v1() IS DISTINCT FROM expected_owner
        OR fugue_backup_execution.owner_v1() IS DISTINCT FROM 'worker'
        OR COALESCE((SELECT value FROM public.fugue_meta WHERE key='storage-maintenance-writer/v1'),'api')<>'api'
-       OR (SELECT updated_at FROM public.fugue_meta WHERE key='backup-maintenance-writer/v1') IS DISTINCT FROM expected_owner_at
-       OR EXISTS (SELECT FROM public.fugue_meta WHERE key='backup-maintenance-handoff/job/v1') THEN
+       OR (SELECT updated_at FROM public.fugue_meta WHERE key='backup-maintenance-writer/v1') IS DISTINCT FROM expected_owner_at THEN
         RAISE EXCEPTION 'backup maintenance owners differ from the reviewed predecessor' USING ERRCODE='40001';
     END IF;
-    INSERT INTO fugue_backup_execution.native_maintenance_freeze_v1(cluster_id,system_id,database_name,owner_at,shadow_digest)
-      VALUES (cluster,system_identifier,database_id,expected_owner_at,shadow) ON CONFLICT DO NOTHING;
     SELECT f.frozen_at INTO frozen FROM fugue_backup_execution.native_maintenance_freeze_v1 f
-    WHERE (f.cluster_id,f.system_id,f.database_name,f.shadow_digest)=(cluster,system_identifier,database_id,shadow)
+    WHERE (f.cluster_id,f.system_id,f.database_name,f.queue_owner,f.shadow_digest)
+          =(cluster,system_identifier,database_id,expected_owner,shadow)
       AND f.owner_at IS NOT DISTINCT FROM expected_owner_at;
-    IF frozen IS NULL THEN
+    IF frozen IS NOT NULL THEN
+        RETURN frozen;
+    END IF;
+    IF EXISTS (SELECT FROM fugue_backup_execution.native_maintenance_freeze_v1) THEN
         RAISE EXCEPTION 'backup maintenance is frozen at a different predecessor' USING ERRCODE='40001';
     END IF;
+    IF expected_owner='api' AND EXISTS (SELECT FROM public.fugue_meta WHERE key='backup-maintenance-handoff/job/v1') THEN
+        RAISE EXCEPTION 'API ownership conflicts with the handoff marker' USING ERRCODE='40001';
+    END IF;
+    IF expected_owner='worker' THEN
+        -- The legacy transfer may already be complete. Only adopt the epoch
+        -- backed by its real, read-only and successful retention preview.
+        IF expected_owner_at IS NULL OR NOT EXISTS (
+            SELECT FROM public.fugue_meta marker
+            JOIN public.fugue_storage_maintenance_jobs job ON job.id=marker.value
+            WHERE marker.key='backup-maintenance-handoff/job/v1' AND marker.updated_at=expected_owner_at
+              AND job.kind='retention' AND job.scope_id='' AND job.status='succeeded' AND job.updated_at>=expected_owner_at
+              AND job.body->>'id'=job.id AND job.body->>'kind'=job.kind AND job.body->>'status'=job.status
+              AND job.body->'execute'='false'::jsonb AND job.body#>'{result,preview}'='true'::jsonb
+              AND CASE WHEN jsonb_typeof(job.body->'attempts')='number'
+                       THEN (job.body->>'attempts')::numeric>=1 ELSE false END
+              AND CASE WHEN jsonb_typeof(job.body->'created_at')='string'
+                       THEN (job.body->>'created_at')::timestamptz=expected_owner_at ELSE false END
+        ) THEN
+            RAISE EXCEPTION 'worker ownership needs its completed read-only handoff preview' USING ERRCODE='40001';
+        END IF;
+    END IF;
+    INSERT INTO fugue_backup_execution.native_maintenance_freeze_v1(cluster_id,system_id,database_name,queue_owner,owner_at,shadow_digest)
+      VALUES (cluster,system_identifier,database_id,expected_owner,expected_owner_at,shadow)
+      RETURNING frozen_at INTO frozen;
     RETURN frozen;
 END
 $body$;
-REVOKE ALL ON FUNCTION fugue_backup_execution.freeze_maintenance_handoff_v1(text,text,name,timestamptz,text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION fugue_backup_execution.freeze_maintenance_handoff_v1(text,text,name,text,timestamptz,text) FROM PUBLIC;

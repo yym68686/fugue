@@ -1185,9 +1185,11 @@ transfer's provider fence, revocation, drainage and verified serving Worker.
 The queue administrator can install the inactive provider freeze using
 `fugue-production-control migrate-backup-maintenance-provider PROVIDER_OWNER_CONFIG`.
 After reviewing the shadow, the provider freeze function checks the exact
-primary identity and current API ownership epoch under the legacy ownership
-locks. The freeze keeps the API processing its current queue and rejects any
-legacy ownership or handoff marker write. The production handoff also requires
+primary identity and current queue ownership epoch under the legacy ownership
+locks. When a legacy handoff already moved the queue to the Worker, a new freeze
+requires that epoch's completed, read-only retention preview. The freeze keeps
+the verified owner processing its queue and rejects legacy ownership and
+handoff marker writes. The production handoff also requires
 provider credential revocation, request drainage and an independently approved
 journal dispatch. The freeze provides none of those approvals.
 

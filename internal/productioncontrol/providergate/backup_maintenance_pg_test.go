@@ -14,6 +14,14 @@ import (
 )
 
 func TestPostgresBackupMaintenanceFreeze(t *testing.T) {
+	for _, owner := range []string{"api", "worker"} {
+		t.Run(owner, func(t *testing.T) {
+			testPostgresBackupMaintenanceFreeze(t, owner)
+		})
+	}
+}
+
+func testPostgresBackupMaintenanceFreeze(t *testing.T, expectedOwner string) {
 	dsn := testpostgres.Database(t, "")
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -39,7 +47,9 @@ func TestPostgresBackupMaintenanceFreeze(t *testing.T) {
 	// Use the same metadata keys and ownership function contracts as the real
 	// installer. The existing store test executes the complete Worker queue.
 	run(`CREATE TABLE IF NOT EXISTS public.fugue_meta (key text PRIMARY KEY,value text NOT NULL,updated_at timestamptz NOT NULL DEFAULT now());
-		CREATE TABLE IF NOT EXISTS public.fugue_storage_maintenance_jobs (id text PRIMARY KEY);
+		CREATE TABLE IF NOT EXISTS public.fugue_storage_maintenance_jobs (
+		    id text PRIMARY KEY, kind text NOT NULL, scope_id text NOT NULL, status text NOT NULL,
+		    updated_at timestamptz NOT NULL, body jsonb NOT NULL);
 		CREATE SCHEMA fugue_backup_execution;
 		CREATE FUNCTION fugue_backup_execution.owner_v1() RETURNS text LANGUAGE sql STABLE AS $$ SELECT 'worker'::text $$;
 		CREATE FUNCTION fugue_backup_execution.maintenance_owner_v1() RETURNS text LANGUAGE sql STABLE AS $$
@@ -69,10 +79,10 @@ func TestPostgresBackupMaintenanceFreeze(t *testing.T) {
 		t.Fatal(err)
 	}
 	shadow := "sha256:" + strings.Repeat("b", 64)
-	freeze := func(database, shadow string, ownerAt *time.Time) (time.Time, error) {
+	freeze := func(database, owner, shadow string, ownerAt *time.Time) (time.Time, error) {
 		var at time.Time
-		err := db.QueryRowContext(ctx, `SELECT fugue_backup_execution.freeze_maintenance_handoff_v1($1,$2,$3,$4,$5)`,
-			"fixture", systemID, database, ownerAt, shadow).Scan(&at)
+		err := db.QueryRowContext(ctx, `SELECT fugue_backup_execution.freeze_maintenance_handoff_v1($1,$2,$3,$4,$5,$6)`,
+			"fixture", systemID, database, owner, ownerAt, shadow).Scan(&at)
 		return at, err
 	}
 	pre, err := conn.BeginTx(ctx, nil)
@@ -83,32 +93,53 @@ func TestPostgresBackupMaintenanceFreeze(t *testing.T) {
 	if _, err := pre.ExecContext(ctx, `INSERT INTO public.fugue_meta(key,value) VALUES ('backup-maintenance-writer/v1','worker')`); err != nil {
 		t.Fatalf("install alone prevented legacy transfer: %v", err)
 	}
-	_, err = freeze(databaseID, shadow, nil)
+	_, err = freeze(databaseID, "api", shadow, nil)
 	expectCode(err, "40001")
 	if err := pre.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	_, err = freeze("wrong_database", shadow, nil)
+	_, err = freeze("wrong_database", "api", shadow, nil)
 	expectCode(err, "40001")
-	stale := time.Now().Add(-time.Minute)
-	_, err = freeze(databaseID, shadow, &stale)
+	var expectedAt *time.Time
+	if expectedOwner == "worker" {
+		transferred := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
+		expectedAt = &transferred
+		run(`INSERT INTO public.fugue_meta(key,value,updated_at) VALUES
+		    ('backup-maintenance-writer/v1','worker',$1),('backup-maintenance-handoff/job/v1','preview',$1)`, transferred)
+		_, err = freeze(databaseID, expectedOwner, shadow, expectedAt)
+		expectCode(err, "40001")
+		run(`INSERT INTO public.fugue_storage_maintenance_jobs(id,kind,scope_id,status,updated_at,body)
+		    VALUES ('preview','retention','','running',now(),jsonb_build_object('id','preview','kind','retention',
+		        'status','running','execute',false,'attempts',1,'created_at',$1::timestamptz))`, transferred)
+		_, err = freeze(databaseID, expectedOwner, shadow, expectedAt)
+		expectCode(err, "40001")
+		run(`UPDATE public.fugue_storage_maintenance_jobs SET status='succeeded',
+		    body=body || '{"status":"succeeded","result":{"preview":false}}'`)
+		_, err = freeze(databaseID, expectedOwner, shadow, expectedAt)
+		expectCode(err, "40001")
+		run(`UPDATE public.fugue_storage_maintenance_jobs SET body=jsonb_set(body,'{result,preview}','true')`)
+		_, err = freeze(databaseID, "api", shadow, expectedAt)
+		expectCode(err, "40001")
+	}
+	stale := time.Now().Add(-2 * time.Minute)
+	_, err = freeze(databaseID, expectedOwner, shadow, &stale)
 	expectCode(err, "40001")
-	at, err := freeze(databaseID, shadow, nil)
+	at, err := freeze(databaseID, expectedOwner, shadow, expectedAt)
 	if err != nil || at.IsZero() {
 		t.Fatalf("exact frozen predecessor was rejected: %v", err)
 	}
-	replay, err := freeze(databaseID, shadow, nil)
+	replay, err := freeze(databaseID, expectedOwner, shadow, expectedAt)
 	if err != nil || !replay.Equal(at) {
 		t.Fatalf("idempotent freeze changed the provider checkpoint: %v", err)
 	}
-	_, err = freeze(databaseID, "sha256:"+strings.Repeat("c", 64), nil)
+	_, err = freeze(databaseID, expectedOwner, "sha256:"+strings.Repeat("c", 64), expectedAt)
 	expectCode(err, "40001")
 	if _, err := conn.ExecContext(ctx, `INSERT INTO public.fugue_meta(key,value) VALUES ('unrelated','ordinary')`); err != nil {
 		t.Fatalf("freeze interfered with unrelated metadata: %v", err)
 	}
 	for _, query := range []string{
-		`INSERT INTO public.fugue_meta(key,value) VALUES ('backup-maintenance-writer/v1','worker')`,
-		`INSERT INTO public.fugue_meta(key,value) VALUES ('backup-maintenance-handoff/job/v1','retention')`,
+		`INSERT INTO public.fugue_meta(key,value) VALUES ('backup-maintenance-writer/v1','other') ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`,
+		`INSERT INTO public.fugue_meta(key,value) VALUES ('backup-maintenance-handoff/job/v1','retention') ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`,
 		`UPDATE public.fugue_meta SET key='backup-maintenance-handoff/job/v1' WHERE key='unrelated'`,
 		`TRUNCATE public.fugue_meta`,
 	} {
@@ -118,7 +149,7 @@ func TestPostgresBackupMaintenanceFreeze(t *testing.T) {
 	_, err = db.ExecContext(ctx, `DELETE FROM fugue_backup_execution.native_maintenance_freeze_v1`)
 	expectCode(err, "55000")
 	var owner string
-	if err := db.QueryRowContext(ctx, `SELECT fugue_backup_execution.maintenance_owner_v1()`).Scan(&owner); err != nil || owner != "api" {
+	if err := db.QueryRowContext(ctx, `SELECT fugue_backup_execution.maintenance_owner_v1()`).Scan(&owner); err != nil || owner != expectedOwner {
 		t.Fatalf("freeze changed maintenance ownership: %s, %v", owner, err)
 	}
 }
