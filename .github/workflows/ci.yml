@@ -5460,7 +5460,7 @@ jobs:
   deploy_backup_execution_worker:
     needs: [prepush, component-build, deploy_schema]
     if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && needs.prepush.outputs.backup_execution_worker_rehearsed == 'true' && needs.component-build.result == 'success' && (needs.deploy_schema.result == 'success' || needs.deploy_schema.result == 'skipped') && contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'backup-execution-worker') }}
-    timeout-minutes: 25
+    timeout-minutes: 35
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
     concurrency: {group: fugue-production-backup-execution-worker, cancel-in-progress: false, queue: max}
@@ -5523,6 +5523,7 @@ jobs:
           test -f "$declaration" && test ! -L "$declaration"
           jq -e '. == ["backup-execution-worker"]' <<< "$RELEASES" >/dev/null
           jq -er 'select((keys == ["apiRevision", "apiRun", "predecessorRun", "schema"] or
+              (keys == ["apiRevision", "apiRun", "maintenanceActive", "predecessorRun", "schema"] and .maintenanceActive == true) or
               (keys == ["apiRevision", "apiRun", "maintenanceStandby", "predecessorRun", "schema"] and .maintenanceStandby == true) or
               (keys == ["apiRevision", "apiRun", "maintenanceRollback", "maintenanceStandby", "predecessorRun", "schema"] and
                 .maintenanceStandby == true and .maintenanceRollback == true))
@@ -5531,7 +5532,8 @@ jobs:
             and (.apiRevision | strings and test("^[a-f0-9]{40}$"))) |
             "api_run=\(.apiRun)", "api_revision=\(.apiRevision)", "predecessor_run=\(.predecessorRun)",
             "maintenance_standby=\(.maintenanceStandby // false)",
-            "maintenance_rollback=\(.maintenanceRollback // false)", "selected=true"' \
+            "maintenance_rollback=\(.maintenanceRollback // false)",
+            "maintenance_active=\(.maintenanceActive // false)", "selected=true"' \
             "$declaration" >> "$GITHUB_OUTPUT"
           previous=$(jq -er '.expectedPreviousOciRevision | strings | select(test("^[a-f0-9]{40}$"))' "$directory/intent.json")
           echo "previous=$previous" >> "$GITHUB_OUTPUT"
@@ -5556,16 +5558,18 @@ jobs:
           PREVIOUS_REVISION: ${{ steps.backup_execution_rollout.outputs.previous }}
           MAINTENANCE_STANDBY: ${{ steps.backup_execution_rollout.outputs.maintenance_standby }}
           MAINTENANCE_ROLLBACK: ${{ steps.backup_execution_rollout.outputs.maintenance_rollback }}
+          MAINTENANCE_ACTIVE: ${{ steps.backup_execution_rollout.outputs.maintenance_active }}
         run: |
           set -euo pipefail
           directory=deploy/releases/backup-execution-worker
           prior="$RUNNER_TEMP/backup-execution-predecessor-artifact/fugue-backup-execution-worker-artifact-receipt.json"
           api="$RUNNER_TEMP/backup-execution-api-artifact/fugue-api-artifact-receipt.json"
-          standby=()
-          if [[ "$MAINTENANCE_STANDBY" == true ]]; then standby+=(--maintenance-standby); fi
-          if [[ "$MAINTENANCE_ROLLBACK" == true ]]; then standby+=(--maintenance-rollback); fi
+          maintenance=()
+          if [[ "$MAINTENANCE_STANDBY" == true ]]; then maintenance+=(--maintenance-standby); fi
+          if [[ "$MAINTENANCE_ROLLBACK" == true ]]; then maintenance+=(--maintenance-rollback); fi
+          if [[ "$MAINTENANCE_ACTIVE" == true ]]; then maintenance+=(--maintenance-active); fi
           python3 -B -m scripts.verify_backup_execution_rollout "$directory/database.json" "$directory/intent.json" \
-            "$api" "$prior" "$prior" "$API_REVISION" "$PREVIOUS_REVISION" "${standby[@]}" \
+            "$api" "$prior" "$prior" "$API_REVISION" "$PREVIOUS_REVISION" "${maintenance[@]}" \
             > "$RUNNER_TEMP/fugue-backup-execution-before-rollout.json"
       - uses: ./.github/actions/deploy-declarative-component
         with: {component: backup-execution-worker, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
@@ -5575,18 +5579,20 @@ jobs:
           API_REVISION: ${{ steps.backup_execution_rollout.outputs.api_revision }}
           MAINTENANCE_STANDBY: ${{ steps.backup_execution_rollout.outputs.maintenance_standby }}
           MAINTENANCE_ROLLBACK: ${{ steps.backup_execution_rollout.outputs.maintenance_rollback }}
+          MAINTENANCE_ACTIVE: ${{ steps.backup_execution_rollout.outputs.maintenance_active }}
         run: |
           set -euo pipefail
           directory=deploy/releases/backup-execution-worker
           prior="$RUNNER_TEMP/backup-execution-predecessor-artifact/fugue-backup-execution-worker-artifact-receipt.json"
           api="$RUNNER_TEMP/backup-execution-api-artifact/fugue-api-artifact-receipt.json"
           current="$RUNNER_TEMP/fugue-component-artifact/fugue-backup-execution-worker-artifact-receipt.json"
-          standby=()
-          if [[ "$MAINTENANCE_STANDBY" == true ]]; then standby+=(--maintenance-standby); fi
-          if [[ "$MAINTENANCE_ROLLBACK" == true ]]; then standby+=(--maintenance-rollback); fi
+          maintenance=()
+          if [[ "$MAINTENANCE_STANDBY" == true ]]; then maintenance+=(--maintenance-standby); fi
+          if [[ "$MAINTENANCE_ROLLBACK" == true ]]; then maintenance+=(--maintenance-rollback); fi
+          if [[ "$MAINTENANCE_ACTIVE" == true ]]; then maintenance+=(--maintenance-active); fi
           python3 -B -m scripts.verify_backup_execution_rollout "$directory/database.json" "$directory/intent.json" \
             "$api" "$prior" "$current" "$API_REVISION" "$GITHUB_SHA" \
-            --before "$RUNNER_TEMP/fugue-backup-execution-before-rollout.json" "${standby[@]}" \
+            --before "$RUNNER_TEMP/fugue-backup-execution-before-rollout.json" "${maintenance[@]}" \
             > "$RUNNER_TEMP/fugue-backup-execution-after-rollout.json"
       - name: Retain the independent backup execution rollout evidence
         if: ${{ !cancelled() && steps.backup_execution_rollout.outputs.selected == 'true' }}

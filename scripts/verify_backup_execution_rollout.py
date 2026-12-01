@@ -85,10 +85,52 @@ def verify_maintenance_template(template, _target):
         raise ProvisionError("worker template lacks the backup maintenance capability switch")
 
 
+def observe_maintenance(provision, primary):
+    lines = provision.sql(primary[0], f"""
+BEGIN READ ONLY;
+SET LOCAL statement_timeout='3s';
+{provision.identity_sql()}
+SELECT json_build_object('observedAt',clock_timestamp(),'transferredAt',owner.updated_at,
+    'handoffPreviewCompleted',EXISTS (SELECT 1 FROM public.fugue_meta probe
+        JOIN public.fugue_storage_maintenance_jobs preview ON preview.id=probe.value
+        WHERE probe.key='backup-maintenance-handoff/job/v1' AND probe.updated_at=owner.updated_at
+            AND preview.kind='retention' AND preview.scope_id='' AND preview.status='succeeded'
+            AND preview.body->>'execute'='false' AND preview.body->'result'->>'preview'='true'
+            AND (preview.body->>'created_at')::timestamptz=owner.updated_at),
+    'lastRetention',(SELECT json_build_object('createdAt',job.body->'created_at','finishedAt',job.updated_at)
+        FROM public.fugue_storage_maintenance_jobs job
+        WHERE job.kind='retention' AND job.scope_id='' AND job.status='succeeded'
+            AND job.body->>'execute'='true' AND job.updated_at>=owner.updated_at
+        ORDER BY job.updated_at DESC LIMIT 1))
+FROM public.fugue_meta owner
+WHERE owner.key='backup-maintenance-writer/v1' AND owner.value='worker';
+COMMIT;
+""").splitlines()
+    if len(lines) != 2 or lines[0] != "1":
+        raise ProvisionError("active backup maintenance ownership could not be read")
+    state = json.loads(lines[1])
+    if timestamp(state["transferredAt"]) > timestamp(state["observedAt"]):
+        raise ProvisionError("backup maintenance ownership timestamp is invalid")
+    return state
+
+
+def retention_advanced(state, epoch, floor):
+    if timestamp(state["transferredAt"]) != epoch:
+        raise ProvisionError("backup maintenance ownership changed during the rollout")
+    retention = state["lastRetention"]
+    if retention is None:
+        return False
+    created = timestamp(retention["createdAt"])
+    finished = timestamp(retention["finishedAt"])
+    return floor < created <= finished <= timestamp(state["observedAt"])
+
+
 def verify(provision, api, worker, previous, before=None, *, seconds=180,
-           maintenance_standby=False, maintenance_rollback=False):
+           maintenance_standby=False, maintenance_rollback=False, maintenance_active=False, maintenance_seconds=1020):
     if maintenance_rollback and not maintenance_standby:
         raise ProvisionError("a maintenance rollback release requires standby ownership")
+    if maintenance_active and maintenance_standby:
+        raise ProvisionError("active and standby maintenance witnesses cannot be combined")
     if maintenance_rollback and before is None:
         # The baseline's older rollback can lack maintenance. Verify its live
         # template now, and verify that exact revision's rollback template after.
@@ -96,7 +138,7 @@ def verify(provision, api, worker, previous, before=None, *, seconds=180,
 
     def worker_template(template, target):
         verify_worker_template(template, target)
-        if maintenance_standby and worker != previous and (target == worker or maintenance_rollback):
+        if maintenance_active or (maintenance_standby and worker != previous and (target == worker or maintenance_rollback)):
             verify_maintenance_template(template, target)
 
     current_api = executor(provision, "api", api, verify_api_key)
@@ -106,8 +148,13 @@ def verify(provision, api, worker, previous, before=None, *, seconds=180,
     epoch = durable_owner(observed)
     if provision.enabled_state() != "worker":
         raise ProvisionError("backup execution database capability is unavailable")
-    if maintenance_standby and provision.maintenance_owner(primary) != "api":
-        raise ProvisionError("backup maintenance standby requires API ownership")
+    required_owner = "worker" if maintenance_active else "api" if maintenance_standby else None
+    if required_owner and provision.maintenance_owner(primary) != required_owner:
+        raise ProvisionError(f"backup maintenance rollout requires {required_owner} ownership")
+    # The time floor is read from PostgreSQL after every old Pod has left and
+    # the replacement is ready. A completion from the old Pod cannot pass it.
+    maintenance = observe_maintenance(provision, primary) if maintenance_active else None
+    maintenance_floor = timestamp(maintenance["observedAt"]) if maintenance_active else None
     after = None
     if before is None:
         if worker != previous:
@@ -116,7 +163,7 @@ def verify(provision, api, worker, previous, before=None, *, seconds=180,
         old = before["worker"]
         old_identity = [previous["revision"], previous["image"]]
         if (before["schema"] != "fugue.backup-execution-worker-rollout/v1"
-                or (maintenance_standby and before.get("maintenanceOwner") != "api")
+                or (required_owner and before.get("maintenanceOwner") != required_owner)
                 or before["api"] != current_api or before["database"] != primary
                 or [old["revision"], old["image"]] != old_identity
                 or worker["revision"] == old["revision"] or current_worker["rollback"] != old_identity
@@ -139,15 +186,31 @@ def verify(provision, api, worker, previous, before=None, *, seconds=180,
         if durable_owner(observed) != epoch:
             raise ProvisionError("backup execution ownership changed while observing the rollout")
 
+    if maintenance_active and before is not None:
+        maintenance_epoch = timestamp(before["maintenance"]["transferredAt"])
+        maintenance_deadline = time.monotonic() + maintenance_seconds
+        while not (retention_advanced(maintenance, maintenance_epoch, maintenance_floor)
+                   and maintenance["handoffPreviewCompleted"] is True):
+            if time.monotonic() >= maintenance_deadline:
+                raise ProvisionError("the handoff preview or a new global retention job did not complete after worker replacement")
+            time.sleep(12)
+            if list(provision.find_primary()) != primary:
+                raise ProvisionError("database primary changed before the backup retention witness")
+            maintenance = observe_maintenance(provision, primary)
+
     if (list(provision.find_primary()) != primary or provision.enabled_state() != "worker"
-            or (maintenance_standby and provision.maintenance_owner(primary) != "api")
+            or (required_owner and provision.maintenance_owner(primary) != required_owner)
             or executor(provision, "api", api, verify_api_key) != current_api
             or executor(provision, COMPONENT, worker, worker_template) != current_worker):
         raise ProvisionError("API, worker or database changed during the worker rollout witness")
     result = {"schema": "fugue.backup-execution-worker-rollout/v1", "api": current_api,
               "worker": current_worker, "database": primary, "state": observed}
-    if maintenance_standby:
-        result["maintenanceOwner"] = "api"
+    if required_owner:
+        result["maintenanceOwner"] = required_owner
+    if maintenance_active:
+        result["maintenance"] = maintenance
+        if before is not None:
+            result["maintenanceObservationFloor"] = maintenance_floor.isoformat()
     if maintenance_rollback and before is not None:
         result["maintenanceRollback"] = current_worker["rollback"]
     return result
@@ -162,6 +225,7 @@ def main():
     parser.add_argument("--before", type=Path)
     parser.add_argument("--maintenance-standby", action="store_true")
     parser.add_argument("--maintenance-rollback", action="store_true")
+    parser.add_argument("--maintenance-active", action="store_true")
     args = parser.parse_args()
     try:
         def load(path):
@@ -178,7 +242,7 @@ def main():
         result = verify(ExecutionProvision(load(args.database)), artifact(load(args.api_receipt), "api", args.api_revision),
                         artifact(load(args.worker_receipt), COMPONENT, args.worker_revision), previous,
                         load(args.before) if args.before else None, maintenance_standby=args.maintenance_standby,
-                        maintenance_rollback=args.maintenance_rollback)
+                        maintenance_rollback=args.maintenance_rollback, maintenance_active=args.maintenance_active)
         print(json.dumps(result, sort_keys=True))
     except ProvisionError as err:
         parser.exit(1, f"backup execution rollout observation stopped: {err}\n")

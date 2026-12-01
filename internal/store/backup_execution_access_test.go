@@ -668,6 +668,12 @@ func checkRestrictedBackupMaintenanceQueue(t *testing.T, s *Store, worker *Backu
 		if err := queue.SaveStorageMaintenanceJob(claim, queued.UpdatedAt); !errors.Is(err, ErrConflict) {
 			t.Fatalf("queue accepted an old claim: %v", err)
 		}
+		// A healthy slow statement must leave the session holding the lease.
+		// An expired concurrent Ping used to close this session before the next
+		// queue operation could read or complete the claim.
+		if _, err := queue.conn.ExecContext(queue.Context(), `SELECT pg_sleep(2.5)`); err != nil {
+			return err
+		}
 		claim, err = queue.GetStorageMaintenanceJob(queued.ID)
 		return err
 	}); err != nil {

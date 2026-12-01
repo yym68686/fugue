@@ -101,6 +101,34 @@ class BackupExecutionRolloutTest(unittest.TestCase):
             check(legacy)
         self.assertEqual(check(qualified)["maintenanceRollback"], self.new_worker["rollback"])
 
+    def test_active_maintenance_observes_a_job_created_after_the_worker_is_ready(self):
+        self.provision.maintenance_owner.return_value = "worker"
+        epoch = self.old_state["transferredAt"]
+        ready = datetime.fromisoformat(self.new_state["scanAt"])
+        baseline = {"observedAt": self.old_state["scanAt"], "transferredAt": epoch, "lastRetention": None,
+                    "handoffPreviewCompleted": False}
+        before = {**self.before, "maintenanceOwner": "worker", "maintenance": baseline}
+        at_ready = {**baseline, "observedAt": ready.isoformat()}
+        stale = {**at_ready, "lastRetention": {"createdAt": baseline["observedAt"], "finishedAt": ready.isoformat()}}
+        fresh = {**baseline, "observedAt": (ready + timedelta(seconds=2)).isoformat(), "handoffPreviewCompleted": True, "lastRetention": {
+            "createdAt": (ready + timedelta(seconds=1)).isoformat(), "finishedAt": (ready + timedelta(seconds=2)).isoformat(),
+        }}
+        with patch.object(rollout, "executor", side_effect=[self.live_api, self.new_worker] * 2), \
+                patch.object(rollout, "observe", return_value=self.new_state), \
+                patch.object(rollout, "observe_maintenance", side_effect=[at_ready, stale, {**fresh, "handoffPreviewCompleted": False}, fresh]), \
+                patch.object(rollout.time, "sleep") as wait:
+            result = rollout.verify(self.provision, self.api, self.worker, self.previous, before, maintenance_active=True)
+        self.assertEqual(wait.call_count, 3)
+        self.assertEqual(result["maintenance"], fresh)
+        self.assertEqual(result["maintenanceObservationFloor"], at_ready["observedAt"])
+
+        changed_epoch = {**fresh, "transferredAt": fresh["observedAt"]}
+        with patch.object(rollout, "executor", side_effect=[self.live_api, self.new_worker]), \
+                patch.object(rollout, "observe", return_value=self.new_state), \
+                patch.object(rollout, "observe_maintenance", return_value=changed_epoch), \
+                self.assertRaisesRegex(ProvisionError, "ownership changed"):
+            rollout.verify(self.provision, self.api, self.worker, self.previous, before, maintenance_active=True)
+
     def test_rejects_artifact_that_disagrees_with_the_pinned_revision_or_digest(self):
         revision = self.worker["revision"]
         digest = "sha256:" + "a" * 64

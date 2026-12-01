@@ -6,7 +6,6 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"time"
 
 	"fugue/internal/model"
@@ -73,35 +72,13 @@ func (w *BackupExecutionWorker) WithBackupMaintenanceQueue(ctx context.Context, 
 		return err
 	}
 	defer releaseExecution()
-	pass, stop := context.WithCancelCause(ctx)
-	checked := make(chan struct{})
-	go func() {
-		defer close(checked)
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-pass.Done():
-				return
-			case <-ticker.C:
-				probe, cancel := context.WithTimeout(pass, time.Second)
-				err := conn.PingContext(probe)
-				cancel()
-				if err != nil {
-					stop(fmt.Errorf("backup maintenance lock connection lost: %w", err))
-					return
-				}
-			}
-		}
-	}()
-	defer func() {
-		stop(nil)
-		<-checked
-	}()
-	if err := run(BackupMaintenanceQueue{ctx: pass, conn: conn, worker: w}); err != nil {
+	// The maintenance pass does only read-only I/O outside PostgreSQL.
+	// All writes use this exact session and recheck its locks. A concurrent
+	// Ping on the same connection can invalidate it after a healthy slow query.
+	if err := run(BackupMaintenanceQueue{ctx: ctx, conn: conn, worker: w}); err != nil {
 		return err
 	}
-	return context.Cause(pass)
+	return ctx.Err()
 }
 
 func tryBackupMaintenanceLock(ctx context.Context, conn *sql.Conn, key string, shared bool) (bool, func(), error) {
