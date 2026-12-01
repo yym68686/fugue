@@ -7,9 +7,11 @@ import (
 	"net/http"
 	"time"
 
+	"fugue/internal/backupworker"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
 	"fugue/internal/storagemaintenance"
+	"fugue/internal/store"
 )
 
 func (s *Server) handleListStorageMaintenanceJobs(w http.ResponseWriter, r *http.Request) {
@@ -96,26 +98,34 @@ func (s *Server) StartBackgroundStorageMaintenance(ctx context.Context) {
 }
 
 func (s *Server) sweepStorageMaintenance(ctx context.Context) {
-	runner := storagemaintenance.Runner{
-		Store:                  s.store,
-		Workspaces:             s.store,
-		WithExecution:          s.store.WithAPIStorageMaintenance,
-		RunJob:                 s.runStorageMaintenance,
-		RunWorkspaceRetirement: s.runWorkspaceRetirement,
-	}
-	if err := runner.Sweep(ctx); err != nil && s.log != nil && !errors.Is(err, context.Canceled) {
+	pass, cancel := context.WithTimeout(ctx, 4*time.Minute)
+	defer cancel()
+	err := s.store.WithAPIStorageMaintenance(pass, func(queue store.APIStorageMaintenanceQueue, includeBackup bool) error {
+		runner := storagemaintenance.Runner{
+			Store:                  queue,
+			Workspaces:             s.store,
+			WithExecution:          func(_ context.Context, run func(bool) error) error { return run(includeBackup) },
+			RunJob:                 s.storageMaintenanceExecutor(queue).Run,
+			RunWorkspaceRetirement: s.runWorkspaceRetirement,
+		}
+		return runner.Sweep(pass)
+	})
+	if err != nil && s.log != nil && !errors.Is(err, context.Canceled) {
 		s.log.Printf("storage maintenance: %v", err)
 	}
 }
 
-func (s *Server) runStorageMaintenance(ctx context.Context, job model.StorageMaintenanceJob) (map[string]any, error) {
+func (s *Server) storageMaintenanceExecutor(db interface {
+	storagemaintenance.ExecutionStore
+	backupworker.LonghornRecoveryStore
+}) storagemaintenance.Executor {
 	executor := storagemaintenance.Executor{
-		Store:                 s.store,
-		ReconcileLonghorn:     s.reconcileCompletedLonghornBackups,
+		Store:                 db,
+		ReconcileLonghorn:     s.longhornRecovery(db).Reconcile,
 		BackupArtifactGCGrace: backupArtifactGCGrace,
 	}
 	if s.embeddedBackupExecution {
 		executor.EmbeddedBackupCleanup = s.sweepEmbeddedBackupCleanup
 	}
-	return executor.Run(ctx, job)
+	return executor
 }

@@ -80,7 +80,8 @@ func TestCompletedLonghornReconcileVerifiesBlocksBeforeAdoption(t *testing.T) {
 			server.newBackupLonghornClient = func(string) (*kubeLogsClient, error) {
 				return &kubeLogsClient{baseURL: kube.URL, client: kube.Client()}, nil
 			}
-			result, e := server.reconcileCompletedLonghornBackups(context.Background(), false)
+			recovery := server.longhornRecovery(server.store)
+			result, e := recovery.Reconcile(context.Background(), false)
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -91,7 +92,7 @@ func TestCompletedLonghornReconcileVerifiesBlocksBeforeAdoption(t *testing.T) {
 				_, lockErr := db.WithAdvisoryLock(context.Background(), store.BackupFailedRunObjectGCLock, func() error {
 					ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 					defer cancel()
-					_, err := server.reconcileCompletedLonghornBackups(ctx, true)
+					_, err := recovery.Reconcile(ctx, true)
 					if !errors.Is(err, context.DeadlineExceeded) {
 						t.Fatalf("busy registration must remain retryable: %v", err)
 					}
@@ -101,7 +102,7 @@ func TestCompletedLonghornReconcileVerifiesBlocksBeforeAdoption(t *testing.T) {
 					t.Fatal(lockErr)
 				}
 			}
-			result, e = server.reconcileCompletedLonghornBackups(context.Background(), true)
+			result, e = recovery.Reconcile(context.Background(), true)
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -113,7 +114,7 @@ func TestCompletedLonghornReconcileVerifiesBlocksBeforeAdoption(t *testing.T) {
 				t.Fatal("failure history changed")
 			}
 			if !missing {
-				result, e = server.reconcileCompletedLonghornBackups(context.Background(), true)
+				result, e = recovery.Reconcile(context.Background(), true)
 				if e != nil || result["adopted"].(int) != 0 {
 					t.Fatalf("duplicate adoption %+v %v", result, e)
 				}

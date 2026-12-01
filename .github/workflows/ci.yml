@@ -6281,9 +6281,16 @@ jobs:
           declaration=deploy/releases/api/backup-execution-cleanup.json
           source=cmd/fugue-api/main.go
           intent=deploy/releases/api/intent.json
-          if [[ $(< "$source") == *'.StartBackgroundBackups('* ]]; then exit 0; fi
-          previous=$(jq -er '.expectedPreviousOciRevision | strings | select(test("^[a-f0-9]{40}$"))' "$intent")
-          if [[ $(git show "$previous:$source") != *'.StartBackgroundBackups('* ]]; then exit 0; fi
+          fence=deploy/releases/api/backup-maintenance-fence-observation.json
+          maintenance=false
+          if ! git diff --quiet HEAD^ HEAD -- "$fence" && [[ -f "$fence" && ! -L "$fence" ]]; then
+            declaration="$fence"
+            maintenance=true
+          else
+            if [[ $(< "$source") == *'.StartBackgroundBackups('* ]]; then exit 0; fi
+            previous=$(jq -er '.expectedPreviousOciRevision | strings | select(test("^[a-f0-9]{40}$"))' "$intent")
+            if [[ $(git show "$previous:$source") != *'.StartBackgroundBackups('* ]]; then exit 0; fi
+          fi
           jq -e '[.items[] | select(.kind == "Deployment") | .spec.template.spec.containers[] |
             select(.name == "api") | .env[] | select(.name == "FUGUE_EMBEDDED_BACKUP_EXECUTION")] ==
             [{"name":"FUGUE_EMBEDDED_BACKUP_EXECUTION","value":"false"}]' deploy/releases/api/deployment.json >/dev/null
@@ -6292,6 +6299,8 @@ jobs:
           provenance=$(python3 -B -m scripts.select_app_mail_receipt backup-execution-worker "$worker")
           read -r run attempt <<< "$provenance"
           echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "declaration=$declaration" >> "$GITHUB_OUTPUT"
+          echo "maintenance=$maintenance" >> "$GITHUB_OUTPUT"
           echo "artifact=fugue-backup-execution-worker-rollout-$run-$attempt" >> "$GITHUB_OUTPUT"
           echo 'selected=true' >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
@@ -6301,16 +6310,21 @@ jobs:
           run-id: ${{ steps.backup_execution_cleanup.outputs.run }}
           name: ${{ steps.backup_execution_cleanup.outputs.artifact }}
           path: ${{ runner.temp }}/backup-execution-worker-recovery
-      - name: Observe the backup executor before removing the API execution loop
+      - name: Observe the backup executor before rolling the API
         id: backup_execution_baseline
         if: steps.backup_execution_cleanup.outputs.selected == 'true'
+        env:
+          OBSERVATION: ${{ steps.backup_execution_cleanup.outputs.declaration }}
+          MAINTENANCE_FENCE: ${{ steps.backup_execution_cleanup.outputs.maintenance }}
         run: |
           set -euo pipefail
           dir=deploy/releases/backup-execution-worker
           witness="$RUNNER_TEMP/backup-execution-worker-recovery"
+          options=()
+          if [[ "$MAINTENANCE_FENCE" == true ]]; then options+=(--maintenance-fence); fi
           python3 -B -m unittest scripts.test_verify_backup_execution_continuity scripts.test_select_app_mail_receipt
           python3 -B -m scripts.verify_backup_execution_continuity "$dir/database.json" "$dir/writer-handoff.json" \
-            --api-cleanup deploy/releases/api/backup-execution-cleanup.json --api-intent deploy/releases/api/intent.json \
+            --api-cleanup "$OBSERVATION" --api-intent deploy/releases/api/intent.json "${options[@]}" \
             --worker-before "$witness/fugue-backup-execution-before-rollout.json" \
             --worker-after "$witness/fugue-backup-execution-after-rollout.json" \
             > "$RUNNER_TEMP/fugue-backup-execution-before-api-rollout.json"
@@ -6319,12 +6333,17 @@ jobs:
         with: {component: api, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
       - name: Verify the same backup worker advanced after both API Pods were replaced
         if: ${{ !cancelled() && steps.backup_execution_cleanup.outputs.selected == 'true' && steps.deploy_api_component.outcome == 'success' }}
+        env:
+          OBSERVATION: ${{ steps.backup_execution_cleanup.outputs.declaration }}
+          MAINTENANCE_FENCE: ${{ steps.backup_execution_cleanup.outputs.maintenance }}
         run: |
           set -euo pipefail
           dir=deploy/releases/backup-execution-worker
           witness="$RUNNER_TEMP/backup-execution-worker-recovery"
+          options=()
+          if [[ "$MAINTENANCE_FENCE" == true ]]; then options+=(--maintenance-fence); fi
           python3 -B -m scripts.verify_backup_execution_continuity "$dir/database.json" "$dir/writer-handoff.json" \
-            --api-cleanup deploy/releases/api/backup-execution-cleanup.json --api-intent deploy/releases/api/intent.json \
+            --api-cleanup "$OBSERVATION" --api-intent deploy/releases/api/intent.json "${options[@]}" \
             --worker-before "$witness/fugue-backup-execution-before-rollout.json" \
             --worker-after "$witness/fugue-backup-execution-after-rollout.json" \
             --before "$RUNNER_TEMP/fugue-backup-execution-before-api-rollout.json" \

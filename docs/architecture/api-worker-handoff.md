@@ -170,6 +170,15 @@ Keep the backup owner with the API until both the serving API and its real
 rollback image enforce this separate fence and the replacement can run the
 three backup operations with scoped access.
 
+The API's queue claims, periodic submissions, result updates, backup retention
+transactions, and Longhorn recovery commits use the same PostgreSQL session
+that holds the legacy lock. A lost session cannot continue these writes on
+another connection. Foreground submission remains independent. The backup
+execution worker starts with the maintenance capability installed and the
+owner still set to `api`. The next independent worker rollout verifies the
+maintenance switch in both the serving template and the actual rollback
+template while the API remains the maintenance owner.
+
 ### Hosted DNS flattened answers
 
 This handoff only moves the periodic refresh of derived hosted DNS answers.

@@ -4,6 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
+
+	"fugue/internal/model"
+	"fugue/internal/store/contract"
 )
 
 const (
@@ -12,22 +16,97 @@ const (
 	backupMaintenanceOwnerKey  = "backup-maintenance-writer/v1"
 )
 
+// APIStorageMaintenanceQueue binds the runner's queue changes and recovery
+// effects to the exact session that admitted the pass.
+type APIStorageMaintenanceQueue struct {
+	*Store
+	ctx           context.Context
+	conn          *sql.Conn
+	includeBackup bool
+}
+
 // WithAPIStorageMaintenance runs the API workspace lane and, until transfer,
 // the backup lane. A handoff must acquire the legacy API lock while changing
 // either owner. Foreground submission and reads do not use this gate.
-func (s *Store) WithAPIStorageMaintenance(ctx context.Context, run func(includeBackup bool) error) error {
+func (s *Store) WithAPIStorageMaintenance(ctx context.Context, run func(APIStorageMaintenanceQueue, bool) error) error {
 	if run == nil {
 		return ErrInvalidInput
 	}
-	_, err := s.withAdvisoryLock(ctx, storageMaintenanceLock, func(ctx context.Context, conn *sql.Conn) error {
-		workspaceAPI, err := storageMaintenanceOwnedByAPI(ctx, conn, storageMaintenanceOwnerKey)
-		if err != nil || !workspaceAPI {
-			return err
-		}
-		backupAPI, backupErr := storageMaintenanceOwnedByAPI(ctx, conn, backupMaintenanceOwnerKey)
-		return errors.Join(backupErr, run(backupAPI))
-	})
-	return err
+	if err := s.ensureDatabaseReady(); err != nil {
+		return err
+	}
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	locked, release, err := tryBackupMaintenanceLock(ctx, conn, storageMaintenanceLock, false)
+	if err != nil || !locked {
+		return err
+	}
+	defer release()
+	workspaceAPI, err := storageMaintenanceOwnedByAPI(ctx, conn, storageMaintenanceOwnerKey)
+	if err != nil || !workspaceAPI {
+		return err
+	}
+	backupAPI, backupErr := storageMaintenanceOwnedByAPI(ctx, conn, backupMaintenanceOwnerKey)
+	queue := APIStorageMaintenanceQueue{Store: s, ctx: ctx, conn: conn, includeBackup: backupAPI}
+	return errors.Join(backupErr, run(queue, backupAPI))
+}
+
+func (q APIStorageMaintenanceQueue) ListStorageMaintenanceJobs() ([]model.StorageMaintenanceJob, error) {
+	return listStorageMaintenanceJobs(q.ctx, q.conn)
+}
+
+func (q APIStorageMaintenanceQueue) GetStorageMaintenanceJob(id string) (model.StorageMaintenanceJob, error) {
+	return getStorageMaintenanceJob(q.ctx, q.conn, id)
+}
+
+func (q APIStorageMaintenanceQueue) CreateStorageMaintenanceJob(job model.StorageMaintenanceJob) (model.StorageMaintenanceJob, error) {
+	return createStorageMaintenanceJob(q.ctx, q.conn, job)
+}
+
+func (q APIStorageMaintenanceQueue) SaveStorageMaintenanceJob(job model.StorageMaintenanceJob, observed time.Time) error {
+	return saveStorageMaintenanceJob(q.ctx, q.conn, job, observed)
+}
+
+func (q APIStorageMaintenanceQueue) ReconcileBackupRetention(policyID string) error {
+	if !q.includeBackup {
+		return ErrConflict
+	}
+	return q.Store.reconcileBackupRetention(q.ctx, q.conn, policyID, false)
+}
+
+func (q APIStorageMaintenanceQueue) ReconcileEnabledBackupRetention() error {
+	if !q.includeBackup {
+		return ErrConflict
+	}
+	return q.Store.reconcileEnabledBackupRetention(q.ctx, q.conn)
+}
+
+func (q APIStorageMaintenanceQueue) RecoverCompletedBackupArtifact(artifact model.BackupArtifact, run model.BackupRun) (model.BackupArtifact, error) {
+	if !q.includeBackup {
+		return model.BackupArtifact{}, ErrConflict
+	}
+	if err := validateRecoveredBackupArtifact(artifact, run); err != nil {
+		return model.BackupArtifact{}, err
+	}
+	return createBackupArtifactTransaction(q.ctx, q.conn, artifact, "", &run)
+}
+
+func (q APIStorageMaintenanceQueue) WithAdvisoryLock(ctx context.Context, key string, run func() error) (bool, error) {
+	if (key != contract.BackupOrphanManifestGCLock && key != BackupFailedRunObjectGCLock) || run == nil {
+		return false, ErrInvalidInput
+	}
+	if !q.includeBackup {
+		return false, ErrConflict
+	}
+	locked, release, err := tryBackupMaintenanceLock(ctx, q.conn, key, false)
+	if err != nil || !locked {
+		return false, err
+	}
+	defer release()
+	return true, run()
 }
 
 func storageMaintenanceOwnedByAPI(ctx context.Context, conn *sql.Conn, key string) (bool, error) {

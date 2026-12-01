@@ -2,27 +2,33 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
-	"fugue/internal/model"
 	"time"
+
+	"fugue/internal/model"
 )
 
 // ReconcileBackupRetention retries retention independently of new successful
 // backups. Disabled policies keep their history unless an administrator
 // explicitly reconciles that policy. Manual backups have no implicit expiry.
 func (s *Store) ReconcileBackupRetention(policyID string) error {
-	return s.reconcileBackupRetention(policyID, false)
+	return s.reconcileBackupRetention(context.Background(), s.db, policyID, false)
 }
 
-func (s *Store) reconcileBackupRetention(policyID string, enabledOnly bool) error {
+func (s *Store) reconcileBackupRetention(ctx context.Context, db backupTransactionDB, policyID string, enabledOnly bool) error {
 	p, err := s.pgGetBackupPolicy(policyID, "", true)
 	if err != nil {
 		return err
 	}
-	return s.pgReconcileRetentionCandidates(p, enabledOnly)
+	return reconcileRetentionCandidates(ctx, db, p, enabledOnly)
 }
 
 func (s *Store) ReconcileEnabledBackupRetention() error {
+	return s.reconcileEnabledBackupRetention(context.Background(), s.db)
+}
+
+func (s *Store) reconcileEnabledBackupRetention(ctx context.Context, db backupTransactionDB) error {
 	policies, err := s.ListBackupPolicies(BackupPolicyFilter{PlatformAdmin: true, Limit: 10001})
 	if err != nil {
 		return err
@@ -32,7 +38,10 @@ func (s *Store) ReconcileEnabledBackupRetention() error {
 	}
 	var failures []error
 	for _, p := range policies {
-		if err := s.reconcileBackupRetention(p.ID, true); err != nil {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(failures, err)...)
+		}
+		if err := s.reconcileBackupRetention(ctx, db, p.ID, true); err != nil {
 			failures = append(failures, err)
 		}
 	}
@@ -84,10 +93,14 @@ func (s *Store) PreviewBackupRetention(policyID string) ([]string, error) {
 	return ids, mapDBErr(rows.Err())
 }
 
-func (s *Store) pgReconcileRetentionCandidates(policy model.BackupPolicy, enabledOnly bool) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+type backupTransactionDB interface {
+	BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
+}
+
+func reconcileRetentionCandidates(parent context.Context, db backupTransactionDB, policy model.BackupPolicy, enabledOnly bool) error {
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
