@@ -65,12 +65,19 @@ func observeBackupPostgresArtifact(ctx context.Context, args []string, out io.Wr
 }
 
 func observeBackupMaintenance(ctx context.Context, args []string, out io.Writer) error {
-	var transferredAt time.Time
-	if len(args) == 2 {
+	var transferredAt, floor time.Time
+	if len(args) >= 2 {
 		var err error
 		transferredAt, err = time.Parse(time.RFC3339Nano, args[1])
 		if err != nil || transferredAt.IsZero() {
 			return errors.New("invalid backup maintenance transfer time")
+		}
+	}
+	if len(args) == 3 {
+		var err error
+		floor, err = time.Parse(time.RFC3339Nano, args[2])
+		if err != nil || floor.Before(transferredAt) {
+			return errors.New("invalid backup maintenance observation floor")
 		}
 	}
 	provider, db, err := openBackupExecutionObserver(args[0])
@@ -84,6 +91,11 @@ func observeBackupMaintenance(ctx context.Context, args []string, out io.Writer)
 	}
 	if len(args) == 2 {
 		if err := report.RequireHandoffPreview(transferredAt); err != nil {
+			return err
+		}
+	}
+	if len(args) == 3 {
+		if err := report.RequireRetentionAfter(transferredAt, floor); err != nil {
 			return err
 		}
 	}

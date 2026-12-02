@@ -12,17 +12,18 @@ const BackupMaintenanceQueueResource = "maintenance/backup-maintenance-queue"
 
 // BackupMaintenanceObservation reports the queue state on the pinned primary.
 type BackupMaintenanceObservation struct {
-	Provider           BackupExecutionObserver              `json:"provider"`
-	Resource           string                               `json:"resource"`
-	Owner              string                               `json:"owner"`
-	OwnerAt            *time.Time                           `json:"ownerAt,omitempty"`
-	ExecutionOwner     string                               `json:"executionOwner"`
-	ObservedAt         time.Time                            `json:"observedAt"`
-	Queued             int64                                `json:"queued"`
-	Running            int64                                `json:"running"`
-	Retrying           int64                                `json:"retrying"`
-	WorkerQueueCapable bool                                 `json:"workerQueueCapable"`
-	Handoff            *BackupMaintenanceHandoffObservation `json:"handoff,omitempty"`
+	Provider           BackupExecutionObserver                `json:"provider"`
+	Resource           string                                 `json:"resource"`
+	Owner              string                                 `json:"owner"`
+	OwnerAt            *time.Time                             `json:"ownerAt,omitempty"`
+	ExecutionOwner     string                                 `json:"executionOwner"`
+	ObservedAt         time.Time                              `json:"observedAt"`
+	Queued             int64                                  `json:"queued"`
+	Running            int64                                  `json:"running"`
+	Retrying           int64                                  `json:"retrying"`
+	WorkerQueueCapable bool                                   `json:"workerQueueCapable"`
+	Handoff            *BackupMaintenanceHandoffObservation   `json:"handoff,omitempty"`
+	LastRetention      *BackupMaintenanceRetentionObservation `json:"lastRetention,omitempty"`
 }
 
 type BackupMaintenanceHandoffObservation struct {
@@ -30,6 +31,11 @@ type BackupMaintenanceHandoffObservation struct {
 	Attempts  int64      `json:"attempts"`
 	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
 	Preview   bool       `json:"preview"`
+}
+
+type BackupMaintenanceRetentionObservation struct {
+	CreatedAt  time.Time `json:"createdAt"`
+	FinishedAt time.Time `json:"finishedAt"`
 }
 
 type BackupMaintenanceFreezeObservation struct {
@@ -85,6 +91,18 @@ func (o BackupMaintenanceObservation) RequireHandoffPreview(transferredAt time.T
 	return nil
 }
 
+// RequireRetentionAfter proves the same worker-owned queue completed an
+// executing global retention job created after a pinned provider time.
+func (o BackupMaintenanceObservation) RequireRetentionAfter(transferredAt, floor time.Time) error {
+	if err := o.RequireHandoffPreview(transferredAt); err != nil {
+		return err
+	}
+	if floor.Before(transferredAt) || o.LastRetention == nil || !o.LastRetention.CreatedAt.After(floor) {
+		return errors.New("no completed backup retention job created after the expected observation")
+	}
+	return nil
+}
+
 func (p BackupExecutionObserver) ObserveMaintenance(ctx context.Context, db *sql.DB) (BackupMaintenanceObservation, error) {
 	var none BackupMaintenanceObservation
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -95,13 +113,15 @@ func (p BackupExecutionObserver) ObserveMaintenance(ctx context.Context, db *sql
 	}
 	defer tx.Rollback()
 	report := BackupMaintenanceObservation{Provider: p, Resource: BackupMaintenanceQueueResource}
-	var handoff []byte
-	// Keep observing queue counts when the installed view predates handoff evidence.
+	var handoff, retention []byte
+	// Keep observing queue counts when the installed view predates continuity evidence.
 	err = tx.QueryRowContext(ctx, `SELECT owner,owner_at,execution_owner,observed_at,queued,running,retrying,worker_queue_capable,
-		COALESCE(to_jsonb(observation)->'handoff','null'::jsonb)
+		COALESCE(to_jsonb(observation)->'handoff','null'::jsonb),
+		COALESCE(to_jsonb(observation)->'last_retention','null'::jsonb)
 		FROM fugue_backup_execution.maintenance_observation_v1 observation`).Scan(&report.Owner, &report.OwnerAt,
-		&report.ExecutionOwner, &report.ObservedAt, &report.Queued, &report.Running, &report.Retrying, &report.WorkerQueueCapable, &handoff)
-	if err != nil || json.Unmarshal(handoff, &report.Handoff) != nil || !report.consistent() {
+		&report.ExecutionOwner, &report.ObservedAt, &report.Queued, &report.Running, &report.Retrying, &report.WorkerQueueCapable, &handoff, &retention)
+	if err != nil || json.Unmarshal(handoff, &report.Handoff) != nil ||
+		json.Unmarshal(retention, &report.LastRetention) != nil || !report.consistent() {
 		return none, errors.New("backup maintenance ownership or queue projection is unavailable or inconsistent")
 	}
 	if err := tx.Commit(); err != nil {
@@ -114,7 +134,10 @@ func (o BackupMaintenanceObservation) consistent() bool {
 	return !o.ObservedAt.IsZero() && (o.ExecutionOwner == "api" || o.ExecutionOwner == "worker") &&
 		(o.Owner == "api" || o.Owner == "worker" && o.ExecutionOwner == "worker" && o.OwnerAt != nil) &&
 		(o.OwnerAt == nil || !o.OwnerAt.IsZero() && !o.OwnerAt.After(o.ObservedAt)) &&
-		o.Queued >= 0 && o.Running >= 0 && o.Retrying >= 0 && o.handoffConsistent()
+		o.Queued >= 0 && o.Running >= 0 && o.Retrying >= 0 && o.handoffConsistent() &&
+		(o.LastRetention == nil || o.Owner == "worker" && o.OwnerAt != nil &&
+			!o.LastRetention.CreatedAt.Before(*o.OwnerAt) && !o.LastRetention.FinishedAt.Before(o.LastRetention.CreatedAt) &&
+			!o.LastRetention.FinishedAt.After(o.ObservedAt))
 }
 
 func (o BackupMaintenanceObservation) handoffConsistent() bool {

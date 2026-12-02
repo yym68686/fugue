@@ -1181,6 +1181,12 @@ retention preview tied to the ownership change. Install the updated view to use
 observed transfer timestamp it requires a completed read-only preview for that
 epoch and current Worker grants. Pair the observation with the maintenance
 transfer's provider fence, revocation, drainage and verified serving Worker.
+After observing the reviewed replacement API replicas, retain the provider's
+`observedAt` as a time floor. Use
+`observe-backup-maintenance CONFIG TRANSFERRED_AT AFTER_OBSERVATION_AT`
+to require that the same Worker ownership epoch completed an executing global
+retention job created after that floor. A handoff preview or an older job
+does not satisfy this release check.
 
 The queue administrator can install the inactive provider freeze using
 `fugue-production-control migrate-backup-maintenance-provider PROVIDER_OWNER_CONFIG`.

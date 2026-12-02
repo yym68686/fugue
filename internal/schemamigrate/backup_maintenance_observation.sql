@@ -38,7 +38,10 @@ SELECT COALESCE(owner.value,'api') AS owner, owner.updated_at AS owner_at,
             ELSE jsonb_build_object('status',preview.status,
                 'attempts',preview.body->'attempts','updatedAt',preview.updated_at,
                 'preview',COALESCE(preview.body#>'{result,preview}'='true'::jsonb,false))
-       END AS handoff
+       END AS handoff,
+       CASE WHEN retention.id IS NOT NULL THEN
+           jsonb_build_object('createdAt',retention.body->'created_at','finishedAt',retention.updated_at)
+       END AS last_retention
 FROM (
     SELECT count(*) FILTER (WHERE status='queued') AS queued,
            count(*) FILTER (WHERE status='running') AS running,
@@ -56,7 +59,20 @@ LEFT JOIN public.fugue_storage_maintenance_jobs preview ON preview.id=marker.val
     AND preview.body->>'id'=preview.id AND preview.body->>'kind'=preview.kind AND preview.body->>'status'=preview.status
     AND preview.body->'execute'='false'::jsonb AND jsonb_typeof(preview.body->'attempts')='number'
     AND CASE WHEN jsonb_typeof(preview.body->'created_at')='string'
-             THEN (preview.body->>'created_at')::timestamptz=owner.updated_at ELSE false END;
+             THEN (preview.body->>'created_at')::timestamptz=owner.updated_at ELSE false END
+LEFT JOIN LATERAL (
+    SELECT job.id,job.body,job.updated_at
+    FROM public.fugue_storage_maintenance_jobs job
+    WHERE owner.value='worker' AND executor.value='worker'
+      AND job.kind='retention' AND job.scope_id='' AND job.status='succeeded'
+      AND job.body->>'id'=job.id AND job.body->>'kind'=job.kind AND job.body->>'status'=job.status
+      AND job.body->'execute'='true'::jsonb AND job.body#>'{result,preview}' IS DISTINCT FROM 'true'::jsonb
+      AND CASE WHEN jsonb_typeof(job.body->'attempts')='number'
+               THEN (job.body->>'attempts')::numeric>=1 ELSE false END
+      AND CASE WHEN jsonb_typeof(job.body->'created_at')='string'
+               THEN (job.body->>'created_at')::timestamptz BETWEEN owner.updated_at AND job.updated_at ELSE false END
+    ORDER BY job.updated_at DESC,job.id DESC LIMIT 1
+) retention ON true;
 
 REVOKE ALL ON fugue_backup_execution.maintenance_observation_v1 FROM PUBLIC;
 COMMIT;

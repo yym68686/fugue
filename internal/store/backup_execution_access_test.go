@@ -5,11 +5,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -924,6 +926,35 @@ func checkRestrictedBackupMaintenanceQueue(t *testing.T, s *Store, worker *Backu
 	}
 	if verified.RequireHandoffPreview(done.OwnerAt.Add(-time.Second)) == nil {
 		t.Fatal("accepted a preview for a different ownership transfer")
+	}
+	if verified.RequireRetentionAfter(*done.OwnerAt, verified.ObservedAt) == nil {
+		t.Fatal("accepted the handoff preview in place of a fresh executing retention job")
+	}
+	addRetention := func(id, scope string, created time.Time, preview bool) {
+		t.Helper()
+		if _, err := s.db.ExecContext(ctx, `INSERT INTO fugue_storage_maintenance_jobs(id,kind,scope_id,status,updated_at,body)
+			VALUES ($1,'retention',$2,'succeeded',statement_timestamp(),jsonb_build_object('id',$1::text,
+				'kind','retention','status','succeeded','execute',true,'attempts',1,'created_at',$3::timestamptz,
+				'result',jsonb_build_object('preview',$4::boolean,'private','fixture')))`, id, scope, created, preview); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addRetention("private-old-retention", "", verified.ObservedAt, false)
+	addRetention("private-retention-preview", "", verified.ObservedAt, true)
+	addRetention("private-scoped-retention", "workspace", verified.ObservedAt, false)
+	stale := observeMaintenance("worker", "worker", 0)
+	if stale.LastRetention == nil || !stale.LastRetention.CreatedAt.Equal(verified.ObservedAt) ||
+		stale.RequireRetentionAfter(*done.OwnerAt, verified.ObservedAt) == nil {
+		t.Fatalf("older, scoped or preview work did not follow the time floor: %+v", stale)
+	}
+	addRetention("private-global-retention", "", stale.ObservedAt, false)
+	advanced := observeMaintenance("worker", "worker", 0)
+	if err := advanced.RequireRetentionAfter(*done.OwnerAt, verified.ObservedAt); err != nil {
+		t.Fatalf("fresh completed global retention was rejected: %v", err)
+	}
+	retentionReport, err := json.Marshal(advanced.LastRetention)
+	if err != nil || strings.Contains(string(retentionReport), "private") {
+		t.Fatalf("retention evidence exposed a private field: %s (%v)", retentionReport, err)
 	}
 	err = replacement.WithBackupMaintenanceQueue(ctx, func(queue BackupMaintenanceQueue) error {
 		var pid int
