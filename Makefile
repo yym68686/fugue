@@ -44,7 +44,7 @@ test:
 	python3 -m unittest scripts.test_verify_managed_ssh_image
 	python3 -m unittest scripts.test_reconcile_managed_ssh_keys
 	python3 -m unittest scripts.test_observe_worker_standby
-	python3 -m unittest scripts.test_provision_observation_worker_database scripts.test_verify_observation_release_revision
+	python3 -m unittest scripts.test_provision_observation_worker_database scripts.test_provision_passive_asn_worker scripts.test_verify_observation_release_revision
 	python3 -m unittest scripts.test_apply_app_mail_reconcile_handoff scripts.test_verify_app_mail_standby scripts.test_verify_app_mail_runtime_rollout scripts.test_verify_observation_rollback_floor
 	python3 -m unittest scripts.test_apply_automation_shadow_handoff scripts.test_verify_automation_shadow_continuity
 	python3 -m unittest scripts.test_enroll_cell_member
@@ -87,7 +87,7 @@ test-scripts:
 	python3 -m unittest scripts.test_configure_edge_offline scripts.test_configure_edge_offline_recovery
 	python3 -m unittest scripts.test_run_ssh_identity_maintenance
 	python3 -m unittest scripts.test_observe_worker_standby
-	python3 -m unittest scripts.test_provision_observation_worker_database scripts.test_verify_observation_release_revision
+	python3 -m unittest scripts.test_provision_observation_worker_database scripts.test_provision_passive_asn_worker scripts.test_verify_observation_release_revision
 	python3 -m unittest scripts.test_enroll_cell_member
 	python3 -m unittest scripts.test_activate_agent_edge_policy
 	python3 -m unittest scripts.test_provision_runtime_agent_identity

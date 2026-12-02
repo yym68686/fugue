@@ -1175,6 +1175,7 @@ jobs:
       edge_origin_relay_policy: ${{ steps.edge_origin_relay_policy.outputs.selected }}
       observation_writer_handoff: ${{ steps.observation_writer_handoff.outputs.selected }}
       quality_evidence_rehearsed: ${{ steps.quality_evidence_rehearsal.outputs.verified }}
+      passive_asn_worker_rehearsed: ${{ steps.passive_asn_worker_rehearsal.outputs.verified }}
       quality_evidence_retention_handoff: ${{ steps.quality_evidence_retention_handoff.outputs.selected }}
       observation_sample_retention_handoff: ${{ steps.observation_sample_retention_handoff.outputs.selected }}
       signed_heartbeat_retention_handoff: ${{ steps.signed_heartbeat_retention_handoff.outputs.selected }}
@@ -1219,6 +1220,23 @@ jobs:
           PREPUSH_TIMEOUT_SECONDS: "360"
           PREPUSH_MAX_ELAPSED_SECONDS: "360"
         run: make prepush
+      - name: Rehearse the independent Passive ASN observer database boundary
+        id: passive_asn_worker_rehearsal
+        timeout-minutes: 10
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
+          PASSIVE_ASN_FIXTURE_ADMIN_URL: postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres?sslmode=disable
+          FUGUE_PASSIVE_ASN_PROVISION_TEST_DSN: postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test_passive_worker?sslmode=disable
+        run: |
+          set -euo pipefail
+          base="$BASE_SHA"
+          if [[ ! "$base" =~ ^[0-9a-f]{40}$ || "$base" == 0000000000000000000000000000000000000000 ]]; then base="$(git rev-parse HEAD^)"; fi
+          if git diff --quiet "$base" HEAD -- cmd/fugue-observation-worker internal/{passiveasn,frontobservation,dnsobservation,observationkube,servingidentity} internal/schemamigrate/passive_asn_worker.{sql,go} internal/store/passive_asn* deploy/releases/observation-worker scripts/{provision_passive_asn_worker,test_provision_passive_asn_worker,provision_observation_worker_database}.py .github/workflows/ci.yml; then exit 0; fi
+          psql "$PASSIVE_ASN_FIXTURE_ADMIN_URL" -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE fugue_test_passive_worker'
+          FUGUE_DATABASE_URL="$FUGUE_PASSIVE_ASN_PROVISION_TEST_DSN" go run ./cmd/fugue-store-setup
+          python3 -B -m unittest scripts.test_provision_passive_asn_worker scripts.test_verify_observation_release_revision
+          FUGUE_STORE_TEST_POSTGRES="$FUGUE_PASSIVE_ASN_PROVISION_TEST_DSN" go test -count=1 ./internal/passiveasn/... ./internal/frontobservation ./internal/dnsobservation/decisions ./cmd/fugue-observation-worker
+          echo 'verified=true' >> "$GITHUB_OUTPUT"
       - name: Admit only an explicit observation writer transition
         id: observation_writer_handoff
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
