@@ -53,6 +53,7 @@ const usage = `usage: fugue-production-control inspect SUBMISSION
        fugue-production-control render-deployment-freeze ENROLLMENT_CONFIG
        fugue-production-control observe-deployment-freeze ENROLLMENT_CONFIG KUBECONFIG CONTEXT
        fugue-production-control observe-legacy-kubernetes-credential READER_KUBECONFIG READER_CONTEXT LEGACY_KUBECONFIG LEGACY_CONTEXT ENROLLMENT_CONFIG CERT_SHA256
+       fugue-production-control observe-legacy-kubernetes-credential-set CONFIG
        fugue-production-control draft-release-registry-rehome JOURNAL_CONFIG KUBECONFIG CONTEXT ARCHIVE PIN GROUP REQUEST MIRROR_CONFIG
        fugue-production-control pack-release-registry-rehome ARCHIVE PIN SUBMISSION NEW_PRIVATE_DIRECTORY
        fugue-production-control stage-release-registry-rehome-input BUNDLE PIN current|rollback NEW_PRIVATE_DIRECTORY
@@ -187,6 +188,11 @@ func run(ctx context.Context, args []string, out io.Writer, now func() time.Time
 		return previewRegistryRehomeAdmission(ctx, args[1:], out, args[0] == "observe-registry-rehome-admission")
 	case "observe-legacy-kubernetes-credential":
 		return observeLegacyKubeCredential(ctx, args[1:], out, now)
+	case "observe-legacy-kubernetes-credential-set":
+		if len(args) != 2 {
+			return errors.New(usage)
+		}
+		return observeLegacyKubeCredentialSet(ctx, args[1], out, now)
 	case "render-deployment-freeze", "observe-deployment-freeze":
 		return deploymentFreezeCommand(ctx, args, out, now)
 	case "pack-release-registry-rehome":

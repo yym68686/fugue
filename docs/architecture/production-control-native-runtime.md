@@ -1357,6 +1357,36 @@ and does not record an intent or submit a release. Use the standalone
   trusted owner public keys. Both database roles are restricted to those
   journal operations. The caller label identifies the submission in audit.
 
+### Static Kubernetes credential rejection
+
+After freezing the resource, independently inventory every Kubernetes API
+entry point accessible to the former writers, including direct endpoints
+and any aliases or tunnels they actually use. A load balancer request does
+not show that all its backends reject the credential. Inventory every old
+static client certificate by its leaf SHA-256 fingerprint; also track
+non-certificate credentials and access paths separately.
+
+`fugue-production-control observe-legacy-kubernetes-credential-set CONFIG`
+reads a private JSON profile with schema
+`fugue.legacy-kubernetes-credential-set/v1`. Each `endpoints` entry provides
+`enrollmentFile`, `readerKubeconfig`, and `readerContext`; the enrollments
+must all name the same frozen namespace and Deployment UIDs, generation
+and resourceVersion. Each `credentials` entry provides `kubeconfig`,
+`context` and `certificateDigest`. All file paths must be absolute.
+Each source context must point to one of the pinned endpoints. Keep the
+private key on the independent observer host.
+
+The command first confirms the protected revision using each endpoint's
+separate GET-only reader. It then presents each exact certificate, without
+bearer credentials, to every listed endpoint. Only a TLS-verified
+Kubernetes 401 counts as rejection. Forbidden, outages, incomplete probes,
+and drift during the final readbacks fail the command. The sorted
+`inventoryDigest` binds the listed endpoint/CA identities and certificate
+fingerprints to the reviewed resource revision. Retain the report with
+the independently verified route and credential inventory. Rejection of
+every listed pair does not establish completeness of that inventory,
+revoke non-certificate access, or prove drainage of in-flight requests.
+
 ## API-independent bootstrap
 
 The standalone `build-native-control` workflow builds Linux candidate binaries

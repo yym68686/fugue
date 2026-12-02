@@ -16,6 +16,7 @@ import (
 	"fugue/internal/releaseguardian"
 	"fugue/internal/releaseguardian/participation"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
 
@@ -68,6 +69,47 @@ func observeLegacyKubeCredential(ctx context.Context, args []string, out io.Writ
 
 func checkLegacyKubeCredential(ctx context.Context, enrollment releaseguardian.RegistryRehomeKubeEnrollment, reader, legacy *rest.Config, expectedDigest string) (legacyKubeCredentialObservation, error) {
 	var none legacyKubeCredentialObservation
+	target, err := prepareLegacyKubeCredentialTarget(enrollment, reader)
+	if err != nil {
+		return none, err
+	}
+	legacy, err = participation.BindKubernetesConfig(legacy, enrollment.Provider)
+	if err != nil {
+		return none, err
+	}
+	material, err := inventoriedLegacyKubeCredential(legacy, expectedDigest)
+	if err != nil {
+		return none, err
+	}
+	return target.observe(ctx, material)
+}
+
+type legacyKubeCredentialMaterial struct {
+	cert        tls.Certificate
+	fingerprint string
+	expiresAt   time.Time
+}
+
+func inventoriedLegacyKubeCredential(legacy *rest.Config, expectedDigest string) (legacyKubeCredentialMaterial, error) {
+	cert, leaf, err := loadLegacyKubeCertificate(legacy)
+	if err != nil {
+		return legacyKubeCredentialMaterial{}, err
+	}
+	fingerprint := fmt.Sprintf("sha256:%x", sha256.Sum256(leaf.Raw))
+	if fingerprint != expectedDigest {
+		return legacyKubeCredentialMaterial{}, errors.New("legacy Kubernetes certificate differs from the inventoried certificate")
+	}
+	return legacyKubeCredentialMaterial{cert, fingerprint, leaf.NotAfter.UTC()}, nil
+}
+
+type legacyKubeCredentialTarget struct {
+	enrollment releaseguardian.RegistryRehomeKubeEnrollment
+	observer   kubernetes.Interface
+	ca         []byte
+}
+
+func prepareLegacyKubeCredentialTarget(enrollment releaseguardian.RegistryRehomeKubeEnrollment, reader *rest.Config) (legacyKubeCredentialTarget, error) {
+	var none legacyKubeCredentialTarget
 	reader, err := participation.BindKubernetesConfig(reader, enrollment.Provider)
 	if err != nil {
 		return none, err
@@ -77,52 +119,51 @@ func checkLegacyKubeCredential(ctx context.Context, enrollment releaseguardian.R
 		len(reader.KeyData) != 0 || reader.CertFile != "" || reader.KeyFile != "" {
 		return none, errors.New("independent Kubernetes reader requires a separate bearer token identity")
 	}
-	legacy, err = participation.BindKubernetesConfig(legacy, enrollment.Provider)
-	if err != nil {
-		return none, err
-	}
-	cert, leaf, err := loadLegacyKubeCertificate(legacy)
-	if err != nil {
-		return none, err
-	}
-	fingerprint := fmt.Sprintf("sha256:%x", sha256.Sum256(leaf.Raw))
-	if fingerprint != expectedDigest {
-		return none, errors.New("legacy Kubernetes certificate differs from the inventoried certificate")
-	}
 	kube, err := sealedRecoveryObserver(reader)
 	if err != nil {
 		return none, err
 	}
+	return legacyKubeCredentialTarget{enrollment, kube, reader.CAData}, nil
+}
+
+func (t legacyKubeCredentialTarget) readProtected(ctx context.Context) error {
+	enrollment := t.enrollment
 	probe := enrollment.Cutover
-	readProtected := func() error {
-		namespace, err := kube.CoreV1().Namespaces().Get(ctx, probe.Namespace, metav1.GetOptions{})
-		if err != nil || namespace.Name != probe.Namespace || string(namespace.UID) != enrollment.Provider.NamespaceUID {
-			return errors.New("independent reader could not confirm the protected namespace at the pinned endpoint")
-		}
-		live, err := kube.AppsV1().Deployments(probe.Namespace).Get(ctx, probe.Deployment, metav1.GetOptions{})
-		if err != nil || live.Namespace != probe.Namespace || live.Name != probe.Deployment ||
-			string(live.UID) != enrollment.DeploymentUID {
-			return errors.New("independent reader could not confirm the protected Deployment at the pinned endpoint")
-		}
-		return nil
+	namespace, err := t.observer.CoreV1().Namespaces().Get(ctx, probe.Namespace, metav1.GetOptions{})
+	if err != nil || namespace.DeletionTimestamp != nil || namespace.Name != probe.Namespace || string(namespace.UID) != enrollment.Provider.NamespaceUID {
+		return errors.New("independent reader could not confirm the protected namespace at the pinned endpoint")
 	}
-	if err := readProtected(); err != nil {
+	live, err := t.observer.AppsV1().Deployments(probe.Namespace).Get(ctx, probe.Deployment, metav1.GetOptions{})
+	if err != nil || live.DeletionTimestamp != nil || live.Namespace != probe.Namespace || live.Name != probe.Deployment ||
+		string(live.UID) != enrollment.DeploymentUID ||
+		enrollment.DeploymentResourceVersion != "" && live.ResourceVersion != enrollment.DeploymentResourceVersion ||
+		enrollment.DeploymentGeneration != 0 && live.Generation != enrollment.DeploymentGeneration {
+		return errors.New("independent reader could not confirm the protected Deployment at the pinned endpoint")
+	}
+	return nil
+}
+
+func (t legacyKubeCredentialTarget) observe(ctx context.Context, credential legacyKubeCredentialMaterial) (legacyKubeCredentialObservation, error) {
+	var none legacyKubeCredentialObservation
+	if err := t.readProtected(ctx); err != nil {
 		return none, err
 	}
-	tlsConfig, err := rest.TLSConfigFor(&rest.Config{TLSClientConfig: rest.TLSClientConfig{CAData: legacy.CAData}})
+	tlsConfig, err := rest.TLSConfigFor(&rest.Config{TLSClientConfig: rest.TLSClientConfig{CAData: t.ca}})
 	if err != nil || tlsConfig == nil {
 		return none, errors.New("could not pin the Kubernetes server CA for the legacy credential probe")
 	}
 	var presented atomic.Bool
 	tlsConfig.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
 		presented.Store(true)
-		return &cert, nil
+		return &credential.cert, nil
 	}
 	transport := &http.Transport{TLSClientConfig: tlsConfig, DisableKeepAlives: true}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}
+	enrollment := t.enrollment
+	probe := enrollment.Cutover
 	path := "/apis/apps/v1/namespaces/" + probe.Namespace + "/deployments/" + probe.Deployment
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, enrollment.Provider.Endpoint+path, nil)
 	if err != nil {
@@ -145,13 +186,13 @@ func checkLegacyKubeCredential(ctx context.Context, enrollment releaseguardian.R
 			status.Kind == "Status" && status.APIVersion == "v1" && status.Status == metav1.StatusFailure &&
 			status.Reason == metav1.StatusReasonUnauthorized && status.Code == http.StatusUnauthorized
 	}
-	if err := readProtected(); err != nil {
+	if err := t.readProtected(ctx); err != nil {
 		return none, err
 	}
 	return legacyKubeCredentialObservation{
 		Endpoint: enrollment.Provider.Endpoint, ServerCADigest: enrollment.Provider.CADigest,
 		NamespaceUID: enrollment.Provider.NamespaceUID, DeploymentUID: enrollment.DeploymentUID,
-		CertificateDigest: fingerprint, CertificateExpiresAt: leaf.NotAfter.UTC(), HTTPStatus: response.StatusCode, RejectionObserved: rejected,
+		CertificateDigest: credential.fingerprint, CertificateExpiresAt: credential.expiresAt, HTTPStatus: response.StatusCode, RejectionObserved: rejected,
 	}, nil
 }
 
