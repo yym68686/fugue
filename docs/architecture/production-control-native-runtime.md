@@ -1204,6 +1204,21 @@ The production handoff also requires
 provider credential revocation, request drainage and an independently approved
 journal dispatch. The freeze provides none of those approvals.
 
+For a queue that already runs on the restricted Worker, use
+`backup-maintenance-baseline-checkpoint CONFIG` and
+`backup-maintenance-baseline-import CONFIG WITNESS_DIGEST`. Both use a private
+profile with `journalFile`, `observerFile`, `witnessDirectory`,
+`observerKeyId`, `observerPublicKey` and `authority`. The `authority` record
+pins four distinct retained records by their SHA-256 digest: `shadowDigest`,
+`credentialRevocationDigest`, `requestDrainageDigest` and
+`rollbackContinuityDigest`. A separate technical observer signs the checkpoint
+after reviewing the underlying records. Import repeats the provider read and
+checks the exact frozen ownership epoch, completed handoff preview and newer
+executing retention in the same PostgreSQL transaction as the journal append.
+The journal role requires read access to the two maintenance projections and
+`pg_control_system()`. Established Worker operation continues, and the
+adopted checkpoint grants no new dispatch authority.
+
 ## Single-Deployment release draft
 
 For a private leader-elected Deployment, the standalone release contract

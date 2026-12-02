@@ -174,6 +174,11 @@ func (e *ExecutionJournal) anchorResource(ctx context.Context, actor string, bas
 				return false, err
 			}
 		}
+		if baseline.ResourceID == BackupMaintenanceQueueResource {
+			if err := checkBackupMaintenanceBaselineAtAppend(ctx, tx, baseline.Scope, snapshot); err != nil {
+				return false, err
+			}
+		}
 		if isNode {
 			if err := lockResource(ctx, tx, Scope{baseline.ClusterID, ParticipationTopologyResource}); err != nil {
 				return false, err
@@ -227,6 +232,9 @@ func snapshotVersion(scope Scope, snapshot []byte) (Version, error) {
 	}
 	if scope.ResourceID == TLSIssuerResource {
 		return tlsIssuerBaselineVersion(scope, snapshot)
+	}
+	if scope.ResourceID == BackupMaintenanceQueueResource {
+		return backupMaintenanceBaselineVersion(scope, snapshot)
 	}
 	return FrontWorkerBaselineVersion(snapshot)
 }

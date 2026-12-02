@@ -1,8 +1,14 @@
 package providergate
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -94,7 +100,16 @@ func testPostgresBackupMaintenanceFreeze(t *testing.T, expectedOwner string) {
 	if err := db.QueryRowContext(ctx, `SELECT system_identifier::text,current_database() FROM pg_control_system()`).Scan(&systemID, &databaseID); err != nil {
 		t.Fatal(err)
 	}
-	shadow := "sha256:" + strings.Repeat("b", 64)
+	evidenceDirectory := t.TempDir()
+	saveEvidence := func(raw []byte) string {
+		t.Helper()
+		ref := fmt.Sprintf("sha256:%x", sha256.Sum256(raw))
+		if err := os.WriteFile(filepath.Join(evidenceDirectory, ref[7:]+".json"), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return ref
+	}
+	shadow := saveEvidence([]byte(`{"fixture":"reviewed shadow"}`))
 	provider := productioncontrol.BackupExecutionObserver{SystemID: systemID, Database: databaseID, Role: reader}
 	requireUnobservable := func(cluster, digest string) {
 		t.Helper()
@@ -196,4 +211,128 @@ func testPostgresBackupMaintenanceFreeze(t *testing.T, expectedOwner string) {
 	if err := db.QueryRowContext(ctx, `SELECT fugue_backup_execution.maintenance_owner_v1()`).Scan(&owner); err != nil || owner != expectedOwner {
 		t.Fatalf("freeze changed maintenance ownership: %s, %v", owner, err)
 	}
+	if expectedOwner != "worker" {
+		return
+	}
+	// The store suite tests the real retention view and worker capabilities.
+	// Here the same projection contract lets us force journal-time drift.
+	run(`CREATE TABLE public.fixture_maintenance_observation (
+		owner_at timestamptz, retention_at timestamptz, capable boolean
+	);
+	CREATE VIEW fugue_backup_execution.maintenance_observation_v1 WITH (security_barrier=true) AS
+	SELECT 'worker'::text AS owner, owner_at, 'worker'::text AS execution_owner, statement_timestamp() AS observed_at,
+		0::bigint AS queued, 0::bigint AS running, 0::bigint AS retrying, capable AS worker_queue_capable,
+		jsonb_build_object('status','succeeded','attempts',1,'updatedAt',owner_at,'preview',true) AS handoff,
+		CASE WHEN retention_at IS NOT NULL THEN jsonb_build_object('createdAt',retention_at,'finishedAt',retention_at)
+		END AS last_retention FROM public.fixture_maintenance_observation;
+	GRANT SELECT ON fugue_backup_execution.maintenance_observation_v1 TO fixture_backup_maintenance_reader`)
+	run(`INSERT INTO public.fixture_maintenance_observation VALUES ($1,NULL,true)`, expectedAt)
+	authority := productioncontrol.BackupMaintenanceBaselineEvidence{
+		ShadowDigest: shadow, CredentialRevocationDigest: saveEvidence([]byte(`{"fixture":"revocation"}`)),
+		RequestDrainageDigest:    saveEvidence([]byte(`{"fixture":"drainage"}`)),
+		RollbackContinuityDigest: saveEvidence([]byte(`{"fixture":"rollback"}`)),
+	}
+	source, err := productioncontrol.OpenWitnessDirectory(evidenceDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	scope := productioncontrol.Scope{ClusterID: "fixture", ResourceID: productioncontrol.BackupMaintenanceQueueResource}
+	draft := func() (productioncontrol.ExecutionWitness, error) {
+		return productioncontrol.DraftBackupMaintenanceBaseline(ctx, scope, provider, observerDB, authority, "fixture-witness", time.Now())
+	}
+	if _, err := draft(); err == nil {
+		t.Fatal("anchoring accepted a Worker with only preview evidence")
+	}
+	run(`UPDATE public.fixture_maintenance_observation SET retention_at=statement_timestamp()`)
+	witness, err := draft()
+	if err != nil {
+		t.Fatal(err)
+	}
+	witness.ExpiresAt = witness.ObservedAt + 60
+	pub, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := witness.SigningInput()
+	if err != nil {
+		t.Fatal(err)
+	}
+	witness.Signature = ed25519.Sign(private, payload)
+	raw, _, err := productioncontrol.EncodeExecutionWitness(witness)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseline := productioncontrol.Baseline{Scope: scope, EvidenceDigest: saveEvidence(raw),
+		Verified: productioncontrol.Version{Generation: witness.Generation, Digest: witness.VerifiedDigest}}
+	if err := productioncontrol.ApplySchema(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	const journalRole = "fixture_backup_maintenance_journal"
+	run(`CREATE ROLE fixture_backup_maintenance_journal LOGIN NOINHERIT PASSWORD '` + legacyPassword + `';
+		GRANT USAGE ON SCHEMA fugue_control, fugue_backup_execution TO fixture_backup_maintenance_journal;
+		GRANT SELECT, INSERT ON fugue_control.resource_baselines TO fixture_backup_maintenance_journal;
+		GRANT SELECT ON fugue_control.execution_claims, fugue_control.execution_results TO fixture_backup_maintenance_journal;
+		GRANT SELECT ON fugue_backup_execution.maintenance_freeze_observation_v1,
+		    fugue_backup_execution.maintenance_observation_v1 TO fixture_backup_maintenance_journal;
+		GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO fixture_backup_maintenance_journal`)
+	t.Cleanup(func() {
+		if _, err := db.Exec(`DROP OWNED BY fixture_backup_maintenance_journal; DROP ROLE fixture_backup_maintenance_journal`); err != nil {
+			t.Error(err)
+		}
+	})
+	journalConfig := config.Copy()
+	journalConfig.User = journalRole
+	journalDB := stdlib.OpenDB(*journalConfig)
+	defer journalDB.Close()
+	journal, err := productioncontrol.NewJournal(journalDB, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	importBaseline := func(e productioncontrol.BackupMaintenanceBaselineEvidence) (bool, error) {
+		return journal.ImportBackupMaintenanceBaseline(ctx, baseline, provider, observerDB, e, source, witness.KeyID, pub)
+	}
+	missing := authority
+	missing.CredentialRevocationDigest = "sha256:" + strings.Repeat("c", 64)
+	if _, err := importBaseline(missing); err == nil {
+		t.Fatal("accepted a freeze without retained revocation evidence")
+	}
+	_, wrongKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := journal.ImportBackupMaintenanceBaseline(ctx, baseline, provider, observerDB, authority, source,
+		witness.KeyID, wrongKey.Public().(ed25519.PublicKey)); err == nil {
+		t.Fatal("accepted a witness signed by a different key")
+	}
+	// Hold the ownership lock on a dedicated connection so the journal cannot
+	// reuse that session and accidentally acquire the shared lock reentrantly.
+	exclusive, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer exclusive.Rollback()
+	if _, err := exclusive.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('backup-execution/owner/v1',0))`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := importBaseline(authority); !errors.Is(err, productioncontrol.ErrResourceDrift) {
+		t.Fatalf("journal accepted a baseline during an ownership transition: %v", err)
+	}
+	if err := exclusive.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if created, err := importBaseline(authority); err != nil || !created {
+		t.Fatalf("exact Worker baseline was rejected: %v", err)
+	}
+	if created, err := importBaseline(authority); err != nil || created {
+		t.Fatalf("retry was not idempotent: %v", err)
+	}
+	state, err := journal.ReadResource(ctx, scope)
+	if err != nil || state.Baseline != baseline {
+		t.Fatalf("unexpected durable baseline: %+v, %v", state, err)
+	}
+	_, err = db.ExecContext(ctx, `INSERT INTO fugue_control.execution_claims
+		(cluster_id,resource_id,fence,intent_digest,approval_digest,actor) VALUES
+		($1,$2,1,'fixture-intent','fixture-approval','fixture-actor')`, scope.ClusterID, scope.ResourceID)
+	expectCode(err, "23514")
 }

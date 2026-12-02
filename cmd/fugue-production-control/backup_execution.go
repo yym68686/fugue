@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -113,6 +114,70 @@ func observeBackupMaintenanceFreeze(ctx context.Context, profile, cluster, shado
 		return err
 	}
 	return json.NewEncoder(out).Encode(report)
+}
+
+func runBackupMaintenanceBaseline(ctx context.Context, path, evidence string, out io.Writer, now func() time.Time) error {
+	var settings struct {
+		JournalFile       string                                              `json:"journalFile"`
+		ObserverFile      string                                              `json:"observerFile"`
+		WitnessDirectory  string                                              `json:"witnessDirectory"`
+		ObserverKeyID     string                                              `json:"observerKeyId"`
+		ObserverPublicKey ed25519.PublicKey                                   `json:"observerPublicKey"`
+		Authority         productioncontrol.BackupMaintenanceBaselineEvidence `json:"authority"`
+	}
+	raw, err := readFile(path, 16<<10, true)
+	if err != nil {
+		return err
+	}
+	defer clear(raw)
+	if decodePostgresObservationConfig(raw, &settings) != nil || !filepath.IsAbs(settings.ObserverFile) ||
+		!filepath.IsAbs(settings.JournalFile) || !filepath.IsAbs(settings.WitnessDirectory) {
+		return errors.New("backup maintenance baseline requires an independent observer and retained evidence")
+	}
+	source, err := productioncontrol.OpenWitnessDirectory(settings.WitnessDirectory)
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+	if err := settings.Authority.VerifyRetained(ctx, source); err != nil {
+		return err
+	}
+	provider, db, err := openBackupExecutionObserver(settings.ObserverFile)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	return withJournalDeadline(ctx, settings.JournalFile, evidence == "", 20*time.Second,
+		func(ctx context.Context, j *productioncontrol.Journal, cluster string) error {
+			if err := j.VerifyIndependentObserverKey(settings.ObserverPublicKey); err != nil {
+				return err
+			}
+			scope := productioncontrol.Scope{ClusterID: cluster, ResourceID: productioncontrol.BackupMaintenanceQueueResource}
+			if evidence == "" {
+				draft, err := productioncontrol.DraftBackupMaintenanceBaseline(ctx, scope, provider, db, settings.Authority,
+					settings.ObserverKeyID, now())
+				if err != nil {
+					return err
+				}
+				return json.NewEncoder(out).Encode(draft)
+			}
+			envelope, err := source.ReadExecutionWitness(ctx, evidence)
+			if err != nil {
+				return err
+			}
+			var witness productioncontrol.ExecutionWitness
+			if err := decodePostgresObservationConfig(envelope, &witness); err != nil {
+				return err
+			}
+			baseline := productioncontrol.Baseline{Scope: scope, EvidenceDigest: evidence,
+				Verified: productioncontrol.Version{Generation: witness.Generation, Digest: witness.VerifiedDigest}}
+			created, err := j.ImportBackupMaintenanceBaseline(ctx, baseline, provider, db, settings.Authority, source,
+				settings.ObserverKeyID, settings.ObserverPublicKey)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(out).Encode(productioncontrol.Recorded{Digest: evidence, Created: created})
+		})
 }
 
 func observeBackupWorkerContinuity(ctx context.Context, args []string, out io.Writer, compare bool) error {

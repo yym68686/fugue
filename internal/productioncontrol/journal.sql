@@ -75,6 +75,11 @@ BEGIN
         ALTER TABLE fugue_control.execution_claims ADD CONSTRAINT tls_issuer_writer_no_claim
             CHECK (resource_id <> 'maintenance/tls-issuer-writer');
     END IF;
+    IF NOT EXISTS (SELECT FROM pg_catalog.pg_constraint
+        WHERE conrelid='fugue_control.execution_claims'::pg_catalog.regclass AND conname='backup_maintenance_no_claim') THEN
+        ALTER TABLE fugue_control.execution_claims ADD CONSTRAINT backup_maintenance_no_claim
+            CHECK (resource_id <> 'maintenance/backup-maintenance-queue');
+    END IF;
 END;
 $$;
 
