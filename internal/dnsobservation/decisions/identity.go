@@ -1,0 +1,61 @@
+package decisions
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"fugue/internal/model"
+	"fugue/internal/platformcontrol"
+)
+
+// SelectBackend admits only one fresh, verified expected consumer whose
+// Kubernetes transport currently serves the node. The state reads and live
+// transport check remain separate so an observer needs neither API credentials
+// nor an unrestricted database client.
+func SelectBackend(ctx context.Context, node string,
+	list func(context.Context, string) ([]model.PlatformConsumerInstance, error),
+	get func(context.Context, string) (model.PlatformExpectedConsumerSet, error),
+	inspect func(context.Context, platformcontrol.PlatformComponentIdentityClaims) int,
+) (platformcontrol.PlatformComponentIdentityClaims, error) {
+	var empty platformcontrol.PlatformComponentIdentityClaims
+	consumers, err := list(ctx, node)
+	if err != nil {
+		return empty, err
+	}
+	var selected *platformcontrol.PlatformComponentIdentityClaims
+	for _, consumer := range consumers {
+		if !consumer.IdentityVerified || consumer.NodeID != node || consumer.Component != model.PlatformConsumerComponentDNSServer || !strings.HasPrefix(consumer.CredentialID, "kubernetes:") {
+			continue
+		}
+		set, err := get(ctx, consumer.ExpectedConsumerSetID)
+		if err != nil {
+			return empty, err
+		}
+		for _, member := range platformcontrol.ProjectExpectedConsumerOwners(set).Consumers {
+			if member.ConsumerID != consumer.ConsumerID {
+				continue
+			}
+			claims := platformcontrol.PlatformComponentIdentityClaims{CredentialID: consumer.CredentialID, Component: consumer.Component, NodeID: node, ScopeKey: consumer.ScopeKey, ArtifactKinds: consumer.SupportedKinds, AuthorityID: member.AuthorityID}
+			if !platformcontrol.ExpectedConsumerIdentityMatches(member, claims) || member.HeartbeatFreshnessSeconds <= 0 || !consumer.LastHeartbeatAt.Add(time.Duration(member.HeartbeatFreshnessSeconds)*time.Second).After(time.Now().UTC()) {
+				continue
+			}
+			switch inspect(ctx, claims) {
+			case http.StatusForbidden, http.StatusConflict:
+				continue
+			case http.StatusOK:
+				if selected == nil {
+					selected = &claims
+					continue
+				}
+			}
+			return empty, errors.New("DNS backend unavailable or ambiguous")
+		}
+	}
+	if selected == nil {
+		return empty, errors.New("DNS backend identity unavailable")
+	}
+	return *selected, nil
+}

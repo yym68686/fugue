@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"fugue/internal/dnsobservation/decisions"
@@ -85,39 +84,11 @@ func (s *Server) readPlatformDNSDecisions(ctx context.Context, node, hostname, d
 }
 
 func (s *Server) dnsDecisionBackendIdentity(ctx context.Context, node string) (platformcontrol.PlatformComponentIdentityClaims, error) {
-	consumers, err := s.store.ListPlatformAuthorityConsumers(model.PlatformArtifactKindDNSAnswerBundle, node)
-	if err != nil {
-		return platformcontrol.PlatformComponentIdentityClaims{}, err
-	}
-	var selected *platformcontrol.PlatformComponentIdentityClaims
-	for _, consumer := range consumers {
-		if !consumer.IdentityVerified || consumer.NodeID != node || consumer.Component != model.PlatformConsumerComponentDNSServer || !strings.HasPrefix(consumer.CredentialID, "kubernetes:") {
-			continue
-		}
-		set, err := s.store.GetPlatformExpectedConsumerSet(consumer.ExpectedConsumerSetID)
-		if err != nil {
-			return platformcontrol.PlatformComponentIdentityClaims{}, err
-		}
-		for _, member := range platformcontrol.ProjectExpectedConsumerOwners(set).Consumers {
-			if member.ConsumerID != consumer.ConsumerID {
-				continue
-			}
-			claims := platformcontrol.PlatformComponentIdentityClaims{CredentialID: consumer.CredentialID, Component: consumer.Component, NodeID: node, ScopeKey: consumer.ScopeKey, ArtifactKinds: consumer.SupportedKinds, AuthorityID: member.AuthorityID}
-			if !platformcontrol.ExpectedConsumerIdentityMatches(member, claims) || member.HeartbeatFreshnessSeconds <= 0 || !consumer.LastHeartbeatAt.Add(time.Duration(member.HeartbeatFreshnessSeconds)*time.Second).After(time.Now().UTC()) {
-				continue
-			}
-			status := s.inspectDNSBackend(ctx, claims, platformcontrol.PlatformConsumerHeartbeatEnvelope{}, nil)
-			if status == http.StatusForbidden || status == http.StatusConflict {
-				continue
-			}
-			if status != http.StatusOK || selected != nil {
-				return platformcontrol.PlatformComponentIdentityClaims{}, errors.New("DNS backend unavailable or ambiguous")
-			}
-			selected = &claims
-		}
-	}
-	if selected == nil {
-		return platformcontrol.PlatformComponentIdentityClaims{}, errors.New("DNS backend identity unavailable")
-	}
-	return *selected, nil
+	return decisions.SelectBackend(ctx, node,
+		func(ctx context.Context, node string) ([]model.PlatformConsumerInstance, error) {
+			return s.store.ListPlatformAuthorityConsumersContext(ctx, model.PlatformArtifactKindDNSAnswerBundle, node)
+		}, s.store.GetPlatformExpectedConsumerSetContext,
+		func(ctx context.Context, claims platformcontrol.PlatformComponentIdentityClaims) int {
+			return s.inspectDNSBackend(ctx, claims, platformcontrol.PlatformConsumerHeartbeatEnvelope{}, nil)
+		})
 }
