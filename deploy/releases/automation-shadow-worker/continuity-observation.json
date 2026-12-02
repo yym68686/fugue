@@ -1,4 +1,5 @@
 {
   "schema": "fugue.automation-shadow-continuity-request/v1",
-  "component": "api"
+  "component": "api",
+  "apiSchedulerDisabled": true
 }

@@ -1163,6 +1163,7 @@ jobs:
       release_components: ${{ steps.release.outputs.release_components }}
       automation_shadow_continuity: ${{ steps.automation_shadow_continuity.outputs.component }}
       api_release_identity_observation: ${{ steps.api_release_identity_observation.outputs.selected }}
+      automation_shadow_api_scheduler_disabled: ${{ steps.automation_shadow_continuity.outputs.api_scheduler_disabled }}
       edge_client_count: ${{ steps.release.outputs.edge_client_count }}
       edge_client_matrix: ${{ steps.release.outputs.edge_client_matrix }}
       edge_control_count: ${{ steps.release.outputs.edge_control_count }}
@@ -1628,8 +1629,18 @@ jobs:
           PLAN: ${{ runner.temp }}/fugue-production-release-plan.json
         run: |
           set -euo pipefail
-          observer=scripts/observe_api_release_identity.py
-          if git diff --quiet "$BASE_SHA" HEAD -- "$observer"; then exit 0; fi
+          declaration=deploy/releases/api/identity-observation.json
+          if git diff --quiet "$BASE_SHA" HEAD -- "$declaration"; then exit 0; fi
+          test "$(git rev-parse HEAD^)" = "$BASE_SHA"
+          test -f "$declaration" && test ! -L "$declaration"
+          jq -e 'keys == ["request", "schema"] and
+            .schema == "fugue.api-release-identity-request/v1" and
+            (.request | type == "string" and test("^[1-9][0-9]{0,8}$"))' "$declaration" >/dev/null
+          git diff --exit-code "$BASE_SHA" HEAD -- . \
+            ":(exclude)$declaration" ':(exclude).github/workflows/ci.yml' \
+            ':(exclude)scripts/observe_api_release_identity.py' \
+            ':(exclude)scripts/test_observe_api_release_identity.py' \
+            ':(exclude)internal/declarativerelease/workflow_test.go'
           jq -e '((.releases // []) | length) == 0' "$PLAN" >/dev/null
           echo 'selected=true' >> "$GITHUB_OUTPUT"
       - name: Admit a single-component Automation Shadow continuity observation
@@ -1646,11 +1657,22 @@ jobs:
           test "$(git rev-parse HEAD^)" = "$BASE_SHA"
           test -f "$declaration" && test ! -L "$declaration"
           git diff --quiet "$BASE_SHA" HEAD -- "$dir/writer-handoff.json"
-          component=$(jq -er 'select(keys == ["component", "schema"] and .schema == "fugue.automation-shadow-continuity-request/v1") |
+          component=$(jq -er 'select(.schema == "fugue.automation-shadow-continuity-request/v1" and
+            (keys == ["component", "schema"] or
+             (keys == ["apiSchedulerDisabled", "component", "schema"] and
+              .component == "api" and .apiSchedulerDisabled == true))) |
             .component | select(. == "api" or . == "automation-shadow-worker")' "$declaration")
           jq -e --arg component "$component" '([(.releases // [])[] | .component] == [$component]) and
             .releases[0].expectedPreviousPresent == true' "$PLAN" >/dev/null
           echo "component=$component" >> "$GITHUB_OUTPUT"
+          if jq -e '.apiSchedulerDisabled == true' "$declaration" >/dev/null; then
+            jq -e '[.items[] | select(.kind=="Deployment" and .metadata.name=="fugue-fugue-api") |
+              .spec.template.spec.containers[] | select(.name=="api") | .env[] |
+              select(.name=="FUGUE_AUTOMATION_SHADOW_LOOP_ENABLED")] ==
+              [{"name":"FUGUE_AUTOMATION_SHADOW_LOOP_ENABLED","value":"false"}]' \
+              deploy/releases/api/deployment.json >/dev/null
+            echo 'api_scheduler_disabled=true' >> "$GITHUB_OUTPUT"
+          fi
       - name: Select the storage audit ownership declaration
         id: storage_audit_activation_intent
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -6577,11 +6599,15 @@ jobs:
         with: {component: api, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
       - name: Verify new Automation Shadow progress after both API Pods are replaced
         if: needs.prepush.outputs.automation_shadow_continuity == 'api'
+        env:
+          SCHEDULER_DISABLED: ${{ needs.prepush.outputs.automation_shadow_api_scheduler_disabled }}
         run: |
           set -euo pipefail
           dir=deploy/releases/automation-shadow-worker
+          options=()
+          if [[ "$SCHEDULER_DISABLED" == true ]]; then options+=(--api-scheduler-disabled); fi
           python3 -B -m scripts.verify_automation_shadow_continuity "$dir/database.json" api "$GITHUB_SHA" \
-            --before "$RUNNER_TEMP/automation-shadow-api-before-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json" \
+            --before "$RUNNER_TEMP/automation-shadow-api-before-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json" "${options[@]}" \
             > "$RUNNER_TEMP/automation-shadow-api-after-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
       - name: Retain Automation Shadow API continuity evidence
         if: ${{ !cancelled() && needs.prepush.outputs.automation_shadow_continuity == 'api' }}
@@ -6877,20 +6903,34 @@ jobs:
         run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false, persist-credentials: false}
-      - name: Observe only when the read-only diagnostic is explicitly changed
+      - name: Capture the current API release identity without changing it
         id: observe
         env: {BASE_SHA: '${{ github.event.before }}'}
         run: |
           set -euo pipefail
+          declaration=deploy/releases/api/identity-observation.json
           observer=scripts/observe_api_release_identity.py
-          if git diff --quiet "$BASE_SHA" HEAD -- "$observer"; then exit 0; fi
+          test -f "$declaration" && test ! -L "$declaration"
           test -f "$observer" && test ! -L "$observer"
           test "$(git rev-parse HEAD^)" = "$BASE_SHA"
-          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
-          python3 -B -m scripts.observe_api_release_identity > "$RUNNER_TEMP/fugue-api-release-identity.json"
-          echo 'captured=true' >> "$GITHUB_OUTPUT"
+          if git diff --quiet "$BASE_SHA" HEAD -- "$declaration"; then
+            echo "::error::API identity observation request was not changed by this push"
+            exit 1
+          fi
+          git fetch --no-tags origin refs/heads/main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD ||
+             ! git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- "$declaration" "$observer" .github/workflows/ci.yml; then
+            echo "::error::API identity observation request or implementation was superseded on main"
+            exit 1
+          fi
+          echo "Reading the live Deployment and immutable release records"
+          report="$RUNNER_TEMP/fugue-api-release-identity.json"
+          rc=0
+          python3 -B -m scripts.observe_api_release_identity > "$report" || rc=$?
+          if [[ -s "$report" ]]; then echo 'captured=true' >> "$GITHUB_OUTPUT"; fi
+          exit "$rc"
       - name: Retain selected release identity evidence
-        if: steps.observe.outputs.captured == 'true'
+        if: ${{ always() && steps.observe.outputs.captured == 'true' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: fugue-api-release-identity-${{ github.run_id }}-${{ github.run_attempt }}

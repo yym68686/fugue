@@ -159,7 +159,7 @@ func TestProcessExecutorRetainsTimeWindowNoWriteReceiptOnNonzeroExit(t *testing.
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "executor")
-	script := "#!/bin/sh\ncat <<'RECEIPT'\n" + string(raw) + "\nRECEIPT\nexit 1\n"
+	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' %q\nexit 1\n", string(raw))
 	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +185,7 @@ func TestProcessExecutorPreservesStructuredFailureWithGenericStderr(t *testing.T
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "executor")
-	script := "#!/bin/sh\ncat <<'RECEIPT'\n" + string(raw) + "\nRECEIPT\nprintf 'component release failed\\n' >&2\nexit 1\n"
+	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' %q\nprintf 'component release failed\\n' >&2\nexit 1\n", string(raw))
 	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}

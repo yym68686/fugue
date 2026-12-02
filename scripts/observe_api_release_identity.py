@@ -1,5 +1,6 @@
 """Capture release identity without printing manifests, environment or secrets."""
 
+import hashlib
 import json
 import re
 import subprocess
@@ -9,6 +10,21 @@ import sys
 SHA = r"[a-f0-9]{40}"
 DIGEST = r"sha256:[a-f0-9]{64}"
 IMAGE = r"ghcr\.io/yym68686/fugue-api@" + DIGEST
+IMAGE_ID = r"(?:(?:docker-pullable|docker|containerd)://)?(?:" + IMAGE + "|" + DIGEST + ")"
+
+
+class ObservationError(ValueError):
+    """An allowlisted failure reason; never pass through kubectl output."""
+
+
+class ObservationChanged(ObservationError):
+    pass
+
+
+class IncompleteIdentity(ValueError):
+    def __init__(self, detail, report):
+        super().__init__(detail)
+        self.report = report
 
 
 def token(value, pattern):
@@ -21,20 +37,78 @@ def get(resource, name=None, *, selector=None):
         args.append(name)
     if selector:
         args.extend(("-l", selector))
-    result = subprocess.run([*args, "-o", "json"], capture_output=True, text=True, timeout=15)
+    try:
+        result = subprocess.run([*args, "-o", "json"], capture_output=True, text=True, timeout=15)
+    except subprocess.TimeoutExpired:
+        raise ObservationError("kubectl timed out") from None
+    except OSError:
+        raise ObservationError("kubectl could not start") from None
     if result.returncode:
-        raise ValueError(f"could not read {resource}")
+        for marker, reason in (
+            ("(NotFound)", "resource not found"),
+            ("(Forbidden)", "read forbidden"),
+            ("(Unauthorized)", "read unauthorized"),
+            ("Unable to connect to the server", "cluster connection unavailable"),
+            ("connection refused", "cluster connection unavailable"),
+        ):
+            if marker in result.stderr:
+                raise ObservationError(reason)
+        raise ObservationError("kubectl read failed")
     return json.loads(result.stdout)
 
 
-def snapshot(read=get):
-    deployment = read("deployment", "fugue-fugue-api")
-    metadata = deployment["metadata"]
-    template = deployment["spec"]["template"]
+def canonical_digest(value):
+    # The release envelope and health probes contain only the JSON types
+    # used here by declarativerelease.CanonicalJSON, without floating point.
+    raw = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    for char in "<>&\u2028\u2029":
+        raw = raw.replace(char, f"\\u{ord(char):04x}")
+    return "sha256:" + hashlib.sha256(raw.encode()).hexdigest()
+
+
+def canonical_stable_target(data, stable):
+    # Settled LKG records are derived from the immutable monitor bundle.
+    # They need not have a separate published candidate ConfigMap.
+    receipt = json.loads(data["artifact-receipt.json"])
+    plan = json.loads(data["release-plan.json"])
+    releases = [r for r in plan["releases"] if r["component"] == "api"]
+    image = stable["image"]
+    if (len(releases) != 1 or not isinstance(releases[0]["health"], list) or
+            not image or not stable["configSha"] or
+            receipt["component"] != "api" or receipt["configSha"] != stable["configSha"] or
+            receipt["immutableRef"] != image or receipt["topDigest"] != image.split("@", 1)[1]):
+        raise ValueError("stable monitor artifact or health contract is not bound")
+    record = {"apiVersion": "release.fugue.dev/v1", "kind": "ReleaseRecord",
+              "component": "api", "group": "global", "configSha": stable["configSha"],
+              "imageDigest": receipt["topDigest"], "manifestDigest": stable["manifestDigest"],
+              "lkgRecordDigest": stable["recordDigest"],
+              "healthContractDigest": canonical_digest(releases[0]["health"]), "recordDigest": ""}
+    record["recordDigest"] = canonical_digest(record)
+    return record
+
+
+def guardian_identity(status):
+    value = json.loads(status["data"]["status.json"])
+    if value.get("component") != "api" or value.get("group") != "global":
+        raise ValueError("Guardian status is not bound to the API release")
+    state = token(value.get("state"), r"[a-z_]{1,40}")
+    if not state:
+        raise ValueError("Guardian release state is invalid")
+    result = {"state": state}
+    for name in ("currentRecordDigest", "targetRecordDigest", "lastSuccessfulLkg",
+                 "rolloutReceiptDigest", "rollbackReceiptDigest"):
+        raw = value.get(name)
+        result[name] = token(raw, DIGEST)
+        if not result[name] and (raw or name in ("targetRecordDigest", "lastSuccessfulLkg")):
+            raise ValueError("Guardian release status digest reference is invalid")
+    return result
+
+
+def release_records(read, require_unchanged):
     monitor = read("configmap", "fugue-release-monitor-api")
     desired = read("configmap", "fugue-desired-release-api-global")
     status = read("configmap", "fugue-release-status-api-global")
-    guardian_status = json.loads(status["data"]["status.json"])
+    guardian = guardian_identity(status)
     expected = json.loads(desired["data"]["desired.json"])
     pointer = json.loads(monitor["data"]["state.json"])
     digest = token(pointer["recordDigest"], DIGEST)
@@ -45,24 +119,116 @@ def snapshot(read=get):
     if monitor["data"]["recordName"] != stable_name:
         raise ValueError("stable monitor pointer is inconsistent")
     stable = read("configmap", stable_name)
-    target_record = read("configmap", "fugue-guardian-record-api-global-" + target[7:23])
     stable_record = json.loads(stable["data"]["record.json"])
     execution = json.loads(stable["data"]["execution-plan.json"])
-    candidate = json.loads(target_record["data"]["guardian-record.json"])
     forward = execution["forward"]
     manifest_sha = token(forward["manifestSha"], SHA)
     manifest_digest = token(forward["manifestDigest"], DIGEST)
-    if (not stable["immutable"] or not target_record["immutable"] or
-            stable_record["recordDigest"] != digest or candidate["recordDigest"] != target or
+    if (stable.get("immutable") is not True or stable_record["recordDigest"] != digest or
             stable_record["component"] != "api" or execution["component"] != "api" or
-            not manifest_sha or not manifest_digest or stable_record["forwardManifestDigest"] != manifest_digest or
-            candidate["component"] != "api" or candidate["group"] != "global"):
-        raise ValueError("release records are not bound to the expected identities")
+            not manifest_sha or not manifest_digest or stable_record["forwardManifestDigest"] != manifest_digest):
+        raise ValueError("stable monitor record is not bound to the expected identity")
+    stable_summary = {"recordDigest": digest, "configSha": token(forward["configSha"], SHA),
+                      "manifestSha": manifest_sha, "manifestDigest": manifest_digest,
+                      "ociRevision": token(forward["ociRevision"], SHA),
+                      "image": token(forward["imageRef"], IMAGE)}
+    canonical = canonical_stable_target(stable["data"], stable_summary)
+    if canonical["recordDigest"] == target:
+        candidate, source = canonical, "stable_monitor"
+    else:
+        target_record = read("configmap", "fugue-guardian-record-api-global-" + target[7:23])
+        candidate = json.loads(target_record["data"]["guardian-record.json"])
+        if (target_record.get("immutable") is not True or candidate["recordDigest"] != target or
+                candidate["component"] != "api" or candidate["group"] != "global"):
+            raise ValueError("candidate release record is not bound to the expected identity")
+        source = "published_candidate"
+    for obj in (monitor, desired):
+        require_unchanged("configmap", obj)
+    # Guardian periodically refreshes its observation time, health evidence,
+    # and status checksum without changing which release it has accepted.
+    # Bind the same object and every published release/receipt reference,
+    # not the resource version of those unrelated health refreshes.
+    final_status = read("configmap", "fugue-release-status-api-global")
+    if (status["metadata"]["uid"] != final_status["metadata"]["uid"] or
+            guardian_identity(final_status) != guardian):
+        raise ObservationChanged("Guardian release identity changed during observation")
+
+    return {
+        "stable": {**stable_summary, "guardianRecordDigest": canonical["recordDigest"]},
+        "desired": {"recordDigest": target, "configSha": token(candidate["configSha"], SHA),
+                    "imageDigest": token(candidate["imageDigest"], DIGEST),
+                    "lkgRecordDigest": token(candidate["lkgRecordDigest"], DIGEST), "source": source},
+        "guardian": guardian,
+    }
+
+
+INPUT_ERRORS = (KeyError, AttributeError, TypeError, ValueError, OSError, subprocess.TimeoutExpired)
+
+
+def observation_attempt(read):
+    stage = "runtime"
+
+    def checked_read(resource, name=None, *, selector=None):
+        nonlocal stage
+        # Known resource kinds/names only; never print exception payloads,
+        # returned manifests, runner environment, or tenant data.
+        stage = resource if name is None else f"{resource}/{name}"
+        return read(resource, name, selector=selector)
+
+    def require_unchanged(resource, obj):
+        nonlocal stage
+        meta = obj["metadata"]
+        current = checked_read(resource, meta["name"])
+        stage = f"recheck {stage}"
+        if current["metadata"]["resourceVersion"] != meta["resourceVersion"]:
+            raise ObservationChanged("Deployment or release pointers changed during observation")
+
+    def detail(error, fallback):
+        return f"{stage}: {error if isinstance(error, ObservationError) else fallback}"
+
+    try:
+        deployment, report = runtime_snapshot(checked_read, require_unchanged)
+        try:
+            records = release_records(checked_read, require_unchanged)
+        except ObservationChanged:
+            raise
+        except INPUT_ERRORS as error:
+            # A checked runtime snapshot is not proof of a recovered release.
+            failure = detail(error, "release records not bound or malformed")
+            require_unchanged("deployment", deployment)
+            raise IncompleteIdentity(failure, report) from None
+        require_unchanged("deployment", deployment)
+        return {**report, **records, "releaseRecordsVerified": True}
+    except ObservationChanged as error:
+        raise ObservationChanged(detail(error, "")) from None
+    except IncompleteIdentity:
+        raise
+    except INPUT_ERRORS as error:
+        raise ObservationError(detail(error, "runtime identity missing or malformed")) from None
+
+
+def snapshot(read=get):
+    # Discard mixed snapshots. Retry only a known concurrent update, not a
+    # permission, connection, decoding, or integrity failure.
+    for attempt in range(3):
+        try:
+            return observation_attempt(read)
+        except ObservationChanged:
+            if attempt == 2:
+                raise
+
+
+def runtime_snapshot(checked_read, require_unchanged):
+
+    deployment = checked_read("deployment", "fugue-fugue-api")
+    metadata = deployment["metadata"]
+    template = deployment["spec"]["template"]
 
     def annotations(obj):
         obj = obj.get("annotations", {})
         return {"configSha": token(obj.get("fugue.pro/production-config-sha"), SHA),
-                "ociRevision": token(obj.get("fugue.pro/oci-revision"), SHA)}
+                "ociRevision": token(obj.get("fugue.pro/oci-revision"), SHA),
+                "manifestSha": token(obj.get("fugue.pro/source-commit"), SHA)}
 
     def image(containers):
         values = [item for item in containers if item["name"] == "api"]
@@ -75,16 +241,10 @@ def snapshot(read=get):
                                               for ref in item["metadata"].get("ownerReferences", []))]
 
     selector = "app.kubernetes.io/component=api"
-    sets = owned(read("replicasets", selector=selector)["items"], metadata["uid"])
-    pods = read("pods", selector=selector)["items"]
+    sets = owned(checked_read("replicasets", selector=selector)["items"], metadata["uid"])
+    pods = checked_read("pods", selector=selector)["items"]
     attached = [pod for rs in sets for pod in owned(pods, rs["metadata"]["uid"])]
-    # Do not combine a post-mutation Deployment with stale release pointers.
-    for resource, obj in (("deployment", deployment), ("configmap", monitor), ("configmap", desired)):
-        meta = obj["metadata"]
-        if read(resource, meta["name"])["metadata"]["resourceVersion"] != meta["resourceVersion"]:
-            raise ValueError("Deployment or release pointers changed during observation")
-
-    return {
+    report = {
         "schema": "fugue.api-release-identity-observation/v1",
         "deployment": {"generation": metadata["generation"],
                        "observedGeneration": deployment["status"].get("observedGeneration"),
@@ -94,24 +254,20 @@ def snapshot(read=get):
         "pods": [{"terminating": bool(pod["metadata"].get("deletionTimestamp")),
                   **annotations(pod["metadata"]),
                   "containers": [{"ready": item.get("ready") is True,
-                                  "imageID": token(item.get("imageID"), IMAGE + "|" + DIGEST)}
-                                 for item in pod["status"].get("containerStatuses", []) if item["name"] == "api"]}
-                 for pod in attached if pod["status"].get("phase") not in ("Succeeded", "Failed")],
-        "stable": {"recordDigest": digest, "configSha": token(forward["configSha"], SHA),
-                   "manifestSha": manifest_sha, "manifestDigest": manifest_digest,
-                   "ociRevision": token(forward["ociRevision"], SHA),
-                   "image": token(forward["imageRef"], IMAGE)},
-        "desired": {"recordDigest": target, "configSha": token(candidate["configSha"], SHA),
-                    "imageDigest": token(candidate["imageDigest"], DIGEST),
-                    "lkgRecordDigest": token(candidate["lkgRecordDigest"], DIGEST)},
-        "guardian": {"currentRecordDigest": token(guardian_status["currentRecordDigest"], DIGEST),
-                     "targetRecordDigest": token(guardian_status["targetRecordDigest"], DIGEST),
-                     "state": token(guardian_status["state"], r"[a-z_]{1,40}")},
+                                  "imageID": token(item.get("imageID"), IMAGE_ID)}
+                                 for item in pod.get("status", {}).get("containerStatuses", []) if item["name"] == "api"]}
+                 for pod in attached if pod.get("status", {}).get("phase") not in ("Succeeded", "Failed")],
     }
+    require_unchanged("deployment", deployment)
+    return deployment, report
 
 
 if __name__ == "__main__":
     try:
         print(json.dumps(snapshot(), sort_keys=True))
-    except (KeyError, AttributeError, TypeError, ValueError, OSError, subprocess.TimeoutExpired):
-        sys.exit("API release identity observation incomplete or unstable")
+    except IncompleteIdentity as error:
+        print(json.dumps({**error.report, "releaseRecordsVerified": False,
+                          "releaseRecordsError": str(error)}, sort_keys=True))
+        sys.exit("API runtime identity captured; " + str(error))
+    except ObservationError as error:
+        sys.exit(f"API release identity observation incomplete: {error}")

@@ -2758,20 +2758,61 @@ func TestArtifactImageProofIgnoresHistoricalPodsButKeepsLiveAndJobChecks(t *test
 		return mustJSON(t, map[string]any{"items": items})
 	}
 	good := pod("Running", image)
-	if err := verifyArtifactPodImageIDs(raw(pod("Failed", ""), pod("Succeeded", "sha256:"+strings.Repeat("c", 64)), good), expected, image, platform, "Deployment"); err != nil {
+	if err := verifyArtifactPodImageIDs(raw(pod("Failed", ""), pod("Succeeded", "sha256:"+strings.Repeat("c", 64)), good), expected, image, platform, "Deployment", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyArtifactPodImageIDs(raw(pod("Failed", "")), expected, image, platform, "Deployment"); err == nil {
+	if err := verifyArtifactPodImageIDs(raw(pod("Failed", "")), expected, image, platform, "Deployment", ""); err == nil {
 		t.Fatal("history alone established a live workload")
 	}
-	if err := verifyArtifactPodImageIDs(raw(good, pod("Running", "")), expected, image, platform, "Deployment"); err == nil {
+	if err := verifyArtifactPodImageIDs(raw(good, pod("Running", "")), expected, image, platform, "Deployment", ""); err == nil {
 		t.Fatal("unverified live replica was ignored")
 	}
-	if err := verifyArtifactPodImageIDs(raw(pod("Succeeded", image)), expected, image, platform, "Job"); err != nil {
+	if err := verifyArtifactPodImageIDs(raw(pod("Succeeded", image)), expected, image, platform, "Job", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyArtifactPodImageIDs(raw(pod("Succeeded", "sha256:"+strings.Repeat("c", 64))), expected, image, platform, "Job"); err == nil {
+	if err := verifyArtifactPodImageIDs(raw(pod("Succeeded", "sha256:"+strings.Repeat("c", 64))), expected, image, platform, "Job", ""); err == nil {
 		t.Fatal("successful Job with a wrong image was accepted")
+	}
+}
+
+func TestArtifactImageProofDiagnosesLiveWrongSourceWithoutExemptingIt(t *testing.T) {
+	top := "sha256:" + strings.Repeat("a", 64)
+	platform := "sha256:" + strings.Repeat("b", 64)
+	wrong := "sha256:" + strings.Repeat("c", 64)
+	source := strings.Repeat("1", 40)
+	image := "registry.example.test/api@" + top
+	expected := map[string]string{"container\x00api": image}
+	good := podFixture("current-pod", "current-uid", source, strings.Repeat("a", 64))
+	for _, test := range []struct {
+		name, source, imageID, wantSource, wantImage string
+	}{
+		{"old source", strings.Repeat("2", 40), "registry.private.test/protected@" + wrong, "different", wrong},
+		{"current source", source, wrong, "same", wrong},
+		{"missing evidence", "", "sensitive-unparsed-image-id", "unknown", "invalid"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			bad := podFixture("protected-pod", "protected-uid", test.source, strings.Repeat("c", 64))
+			metadata := bad["metadata"].(map[string]any)
+			metadata["ownerReferences"] = []any{map[string]any{"kind": "ReplicaSet", "controller": true, "name": "protected-owner"}}
+			status := bad["status"].(map[string]any)
+			status["phase"] = "Running"
+			status["containerStatuses"].([]any)[0].(map[string]any)["imageID"] = test.imageID
+			pods := mustJSON(t, map[string]any{"items": []any{good, bad}})
+			err := verifyArtifactPodImageIDs(pods, expected, image, platform, "Deployment", source)
+			if err == nil {
+				t.Fatal("live Pod with wrong image was ignored")
+			}
+			for _, field := range []string{"phase=Running ready=true source=" + test.wantSource, "controller_kind=ReplicaSet", "observed=" + test.wantImage, "expected_top=" + top, "expected_platform=" + platform} {
+				if !strings.Contains(err.Error(), field) {
+					t.Errorf("missing %q in %v", field, err)
+				}
+			}
+			for _, private := range []string{"protected-", "private.test", "sensitive-unparsed"} {
+				if strings.Contains(err.Error(), private) {
+					t.Errorf("leaked %q in %v", private, err)
+				}
+			}
+		})
 	}
 }
 

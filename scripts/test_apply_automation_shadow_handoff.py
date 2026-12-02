@@ -34,12 +34,53 @@ class HandoffTests(unittest.TestCase):
         provision = Mock(config={"namespace": "fugue-system"})
         leader = "fugue_automation_shadow_loop_leader 1.000000\n"
         success = "fugue_automation_shadow_loop_last_success_timestamp_seconds 1796200000.000000\n"
-        provision.kube.return_value = leader + success
+        active = "fugue_automation_shadow_loop_active 1.000000\n"
+        provision.kube.return_value = leader + success + active
         self.assertEqual((True, 1796200000), handoff.api_progress(provision, "api-a"))
         provision.kube.assert_called_once_with("get", "--raw", "/api/v1/namespaces/fugue-system/pods/api-a:9090/proxy/metrics")
         provision.kube.return_value += leader
         with self.assertRaisesRegex(ProvisionError, "malformed"):
             handoff.api_progress(provision, "api-a")
+        for sample in ("", active.replace("1.", "0."), active + active):
+            with self.subTest(sample=sample):
+                provision.kube.return_value = leader + success + sample
+                with self.assertRaisesRegex(ProvisionError, "active scheduler"):
+                    handoff.api_progress(provision, "api-a")
+
+    def test_api_scheduler_requires_explicit_unambiguous_configuration(self):
+        scheduler = {"name": "FUGUE_AUTOMATION_SHADOW_LOOP_ENABLED", "value": "true"}
+        analytics = {"name": "FUGUE_OBSERVABILITY_ENABLED", "value": "true"}
+        target = {"container": "api"}
+        def template(env):
+            return {"spec": {"containers": [{"name": "api", "env": env}]}}
+        handoff.verify_api_scheduler_template(template([scheduler, analytics]), target)
+        for env in ([analytics], [scheduler], [scheduler, analytics, scheduler],
+                    [{**scheduler, "value": "false"}, analytics]):
+            with self.subTest(env=env), self.assertRaisesRegex(ProvisionError, "explicitly enable"):
+                handoff.verify_api_scheduler_template(template(env), target)
+
+    @patch.object(handoff, "bind_pod_addresses", return_value={})
+    @patch.object(handoff, "verify_floor")
+    @patch.object(handoff, "checked_rollback", return_value=("rollback", "digest"))
+    @patch.object(handoff, "verify_workload", return_value=("deployment-id", 1, [("api-a", "api-id")]))
+    @patch.object(handoff, "read_live", return_value={"container": "api", "revision": "live"})
+    def test_reverse_checks_live_and_rollback_templates(self, live, workload, rollback, floor, addresses):
+        provision = Mock()
+        handoff.admit_workloads(provision, {"to": "api", "apiRevision": "live", "apiRollbackRevision": "rollback"})
+        self.assertIs(workload.call_args.kwargs["verify_template"], handoff.verify_api_scheduler_template)
+        self.assertIs(rollback.call_args.kwargs["verify_template"], handoff.verify_api_scheduler_template)
+
+    @patch.object(handoff, "admit_workloads", return_value=WORKLOAD)
+    @patch.object(handoff, "observe_database", return_value=snapshot("worker"))
+    def test_reverse_inactive_api_never_mutates_owner(self, observe, admit):
+        provision = Mock(config={"namespace": "fugue-system"})
+        provision.find_primary.return_value = ("primary", "uid")
+        provision.kube.return_value = ("fugue_automation_shadow_loop_active 0\n"
+                                       "fugue_automation_shadow_loop_leader 0\n")
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaisesRegex(ProvisionError, "active scheduler"):
+            boundary = Path(tmp) / "boundary"
+            handoff.transfer(provision, {"from": "worker", "to": "api"}, boundary)
+        provision.sql.assert_not_called()
 
     @patch.object(handoff, "admit_workloads", return_value=WORKLOAD)
     @patch.object(handoff, "observe_database", return_value=snapshot("api", {"owner": "unknown"}))

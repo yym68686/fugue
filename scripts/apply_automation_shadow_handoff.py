@@ -30,12 +30,25 @@ def read_live(provision, deployment, container, replicas):
     return {"deployment": deployment, "container": container, "replicas": replicas, "revision": revision, "image": images[0]}
 
 
+def verify_api_scheduler_template(template, target):
+    containers = [c for c in template["spec"]["containers"] if c["name"] == target["container"]]
+    if len(containers) != 1:
+        raise ProvisionError("API scheduler container is missing or ambiguous")
+    env = containers[0].get("env", [])
+    for key in ("FUGUE_AUTOMATION_SHADOW_LOOP_ENABLED", "FUGUE_OBSERVABILITY_ENABLED"):
+        expected = {"name": key, "value": "true"}
+        if [entry for entry in env if entry.get("name") == key] != [expected]:
+            raise ProvisionError("live API or its rollback does not explicitly enable the Automation Shadow scheduler")
+
+
 def admit_workloads(provision, declaration):
     api = read_live(provision, "fugue-fugue-api", "api", 2)
     if api["revision"] != declaration["apiRevision"]:
         raise ProvisionError("live API does not match the reviewed handoff")
-    api_pods = verify_workload(provision, api)[2]
-    api_lkg = checked_rollback(provision, "api", api)
+    # Moving off the API does not require it to retain scheduler capability.
+    check_api = verify_api_scheduler_template if declaration["to"] == "api" else None
+    api_pods = verify_workload(provision, api, verify_template=check_api)[2]
+    api_lkg = checked_rollback(provision, "api", api, verify_template=check_api)
     if api_lkg[0] != declaration["apiRollbackRevision"]:
         raise ProvisionError("actual API rollback differs from the reviewed handoff")
     verify_floor(FENCE_FLOOR, api["revision"], api_lkg[0])
@@ -125,17 +138,24 @@ def exclusive_holder(database, owner):
     return None
 
 
-def api_progress(provision, pod):
+def api_metrics(provision, pod):
     if not matches(pod, NAME):
         raise ProvisionError("invalid automation API Pod")
     path = f"/api/v1/namespaces/{provision.config['namespace']}/pods/{pod}:9090/proxy/metrics"
-    metrics = provision.kube("get", "--raw", path)
+    return provision.kube("get", "--raw", path)
+
+
+def api_progress(provision, pod):
+    metrics = api_metrics(provision, pod)
     prefix = "^fugue_automation_shadow_loop_"
     leader = re.findall(prefix + r"leader ([01])(?:\.0+)?$", metrics, re.MULTILINE)
+    active = re.findall(prefix + r"active ([01])(?:\.0+)?$", metrics, re.MULTILINE)
     success = re.findall(prefix + r"last_success_timestamp_seconds ([0-9]{1,12})(?:\.[0-9]+)?$",
                          metrics, re.MULTILINE)
     if len(leader) != 1 or len(success) > 1:
         raise ProvisionError("automation API Pod metrics are missing or malformed")
+    if active != ["1"]:
+        raise ProvisionError("automation API Pod does not report an active scheduler")
     return leader[0] == "1", int(success[0]) if success else 0
 
 

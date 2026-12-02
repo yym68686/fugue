@@ -54,6 +54,47 @@ class ContinuityTests(unittest.TestCase):
         with self.assertRaisesRegex(ProvisionError, "target and rollback"):
             continuity.verify_transition(self.original, new, "worker", "worker-1", "worker-2")
 
+    @patch.object(continuity, "api_metrics")
+    def test_retirement_checks_both_pods_and_fails_closed(self, metrics):
+        pods = [["api-a", "uid-a"], ["api-b", "uid-b"]]
+        disabled = ("fugue_automation_shadow_loop_enabled 0.000000\n"
+                    "fugue_automation_shadow_loop_active 0\n"
+                    "fugue_automation_shadow_loop_leader 0\n")
+        metrics.side_effect = [disabled, disabled]
+        continuity.verify_retired_api_pods(self.provision, pods)
+        self.assertEqual(["api-a", "api-b"], [call.args[1] for call in metrics.call_args_list])
+        for bad in ("", disabled.replace("leader 0", "leader 1"), disabled + disabled,
+                    disabled + 'fugue_automation_shadow_loop_active{extra="true"} 1\n'):
+            with self.subTest(sample=bad):
+                metrics.side_effect = [disabled, bad]
+                with self.assertRaisesRegex(ProvisionError, "API Pod api-b"):
+                    continuity.verify_retired_api_pods(self.provision, pods)
+
+    def test_retirement_requires_api_rollout_baseline(self):
+        with self.assertRaisesRegex(ProvisionError, "requires an API rollout baseline"):
+            continuity.observe(self.provision, "api", "api-2", api_scheduler_disabled=True)
+        with self.assertRaisesRegex(ProvisionError, "requires an API rollout baseline"):
+            continuity.observe(self.provision, "worker", "worker-2", self.baseline("worker"),
+                               api_scheduler_disabled=True)
+
+    @patch.object(continuity.time, "sleep")
+    @patch.object(continuity, "verify_retired_api_pods")
+    @patch.object(continuity, "worker_status", return_value={"owns_writer": True, "leader": True})
+    @patch.object(continuity, "bind_pod_addresses")
+    @patch.object(continuity, "observe_database")
+    @patch.object(continuity, "identify")
+    def test_retirement_receipt_needs_worker_progress_and_disabled_api(self, identify, db, addresses,
+                                                                     status, retired, sleep):
+        identify.return_value = self.rollout("api")
+        settled = database(11, "2026-12-02T12:00:30+00:00")
+        advanced = database(12, "2026-12-02T12:01:00+00:00")
+        db.side_effect = [settled, advanced, advanced]
+        receipt = continuity.observe(self.provision, "api", "api-2", self.baseline("api"),
+                                     api_scheduler_disabled=True)
+        self.assertTrue(receipt["apiSchedulerDisabled"])
+        self.assertEqual(advanced, receipt["database"])
+        retired.assert_called_once_with(self.provision, identify.return_value["api"]["pods"])
+
     @patch.object(continuity.time, "sleep")
     @patch.object(continuity, "worker_status", return_value={"owns_writer": True, "leader": True})
     @patch.object(continuity, "bind_pod_addresses")

@@ -44,10 +44,10 @@ or invalid record is retried on a later sweep. The worker can read only these
 summaries. New worker intents also check that the summarized revision and
 readiness still match in the intent transaction.
 
-The API remains the writer until the worker can publish the same durable
-records, including action decisions and audit events. Deployment must prove
-that both the serving API and its rollback image honor the writer fence before
-the separate ownership transfer.
+The worker can take ownership after it can publish the same durable records,
+including action decisions and audit events. The separate handoff checks that
+both the serving API and its rollback image honor the writer fence. Only one
+owner can commit scheduler work, including during an API image rollback.
 
 The Controller also projects the signed restart gate. Its projection expires
 within two minutes, or sooner if the backing verified artifact expires. A
@@ -75,6 +75,15 @@ and the verified rollback. After the predecessor Pods are gone, the scheduler
 must commit fresh progress while the database lock is held by the expected
 worker Pod. An empty policy inventory proves scheduler continuity only, not
 replay of a real policy window.
+
+Production disables the legacy scheduler on both API replicas and keeps the
+worker as the writer. The API-only retirement adds
+`"apiSchedulerDisabled": true` to its continuity request and checks each new
+API Pod's enabled, active and leader metrics. API reads and admin replay are
+unchanged. An API-only installation without the worker can still use the
+compatible embedded scheduler. To recover production ownership to the API,
+first restore and verify scheduler capability on both the serving API and its
+recorded rollback template; the handoff refuses to transfer ownership without it.
 
 ### Signed heartbeat audit retention
 
