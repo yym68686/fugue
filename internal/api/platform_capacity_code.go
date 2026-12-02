@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"fugue/internal/edgegroupfront"
+	"fugue/internal/frontobservation"
 	"fugue/internal/model"
 	"fugue/internal/platformproducer"
 	corev1 "k8s.io/api/core/v1"
@@ -85,11 +86,11 @@ func (s *Server) readCapacityCodeIdentity(parent context.Context, edge model.Edg
 	if json.Unmarshal([]byte(authority.Data["authority.json"]), &current) != nil || current.GroupID != edge.EdgeGroupID {
 		return fail("code_identity_conflict", "authority_metadata")
 	}
-	service, err := publicFrontService(services.Items, edge, s.controlPlaneNamespace)
+	service, err := frontobservation.SelectService(services.Items, edge, s.controlPlaneNamespace)
 	if err != nil {
 		return fail("code_identity_conflict", "public_service")
 	}
-	front, port, err := publicFrontPod(*service, pods.Items, edge)
+	front, port, err := frontobservation.SelectPod(*service, pods.Items, edge)
 	if err != nil {
 		return fail("code_observation_unavailable", "public_front")
 	}

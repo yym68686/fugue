@@ -246,34 +246,34 @@ func (s *Server) inspectPhysicalWorker(ctx context.Context, node model.EdgeNode,
 	}
 	defer client.closeIdleConnections()
 	b, err := s.resolvePublicFrontBinding(ctx, client, node)
-	if err != nil || string(b.service.UID) != serviceUID {
+	if err != nil || string(b.Service.UID) != serviceUID {
 		return nil, empty, http.StatusServiceUnavailable
 	}
 	var first, last workerFrontHealth
-	health := b.proxyPath + "/healthz"
+	health := b.ProxyPath + "/healthz"
 	if readPodObservation(ctx, client, health, &first, 4096, nil) != nil {
 		return nil, empty, http.StatusServiceUnavailable
 	}
 	var pods corev1.PodList
 	q := url.Values{"fieldSelector": {"spec.nodeName=" + node.ID}, "limit": {"256"}}
-	if client.doJSON(ctx, http.MethodGet, b.base+"/pods?"+q.Encode(), &pods) != nil || pods.Continue != "" {
+	if client.doJSON(ctx, http.MethodGet, b.Base+"/pods?"+q.Encode(), &pods) != nil || pods.Continue != "" {
 		return nil, empty, http.StatusServiceUnavailable
 	}
-	worker, status := physicalWorkerOwner(*b.pod, first, pods.Items, who, positive)
+	worker, status := physicalWorkerOwner(*b.Pod, first, pods.Items, who, positive)
 	if status != http.StatusOK {
 		return nil, empty, status
 	}
-	if _, err := b.verifiedBackend(ctx, client, node); err != nil {
+	if _, err := b.VerifiedBackend(ctx, frontJSON(client), node); err != nil {
 		return nil, empty, http.StatusServiceUnavailable
 	}
 	var rev kubernetesObjectRevision
-	if client.getKubernetesObjectRevision(ctx, b.base+"/pods/"+url.PathEscape(worker.Name), "Pod", &rev) != nil || !rev.matches(worker) ||
+	if client.getKubernetesObjectRevision(ctx, b.Base+"/pods/"+url.PathEscape(worker.Name), "Pod", &rev) != nil || !rev.matches(worker) ||
 		readPodObservation(ctx, client, health, &last, 4096, nil) != nil || first != last {
 		return nil, empty, http.StatusServiceUnavailable
 	}
 	binding := selectedWorkerRuntimeBinding{
-		ServiceUID: string(b.service.UID), ServiceGeneration: b.service.Annotations["transport.fugue.dev/generation"],
-		ServiceDigest: b.service.Annotations["transport.fugue.dev/digest"], FrontUID: string(b.pod.UID),
+		ServiceUID: string(b.Service.UID), ServiceGeneration: b.Service.Annotations["transport.fugue.dev/generation"],
+		ServiceDigest: b.Service.Annotations["transport.fugue.dev/digest"], FrontUID: string(b.Pod.UID),
 		WorkerUID: string(worker.UID), ActiveSlot: first.ActiveSlot, Generation: first.Generation,
 		Bundle: first.Bundle, Source: first.Source, Image: first.Image, Target: first.Target,
 	}
