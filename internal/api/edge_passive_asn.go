@@ -2,11 +2,11 @@ package api
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"fugue/internal/model"
 	"fugue/internal/passiveasn/checkpoint"
+	"fugue/internal/passiveasn/evidence"
 	"fugue/internal/passiveasn/observation"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
@@ -71,28 +71,16 @@ func (s *Server) passiveASNSignedMappings(ctx context.Context) ([]platformconfig
 		return nil, err
 	}
 	signed := func(a model.PlatformArtifact) bool {
-		return a.Status == model.PlatformArtifactStatusValidated && s.store.VerifyPlatformArtifactIntegrity(a) == nil &&
+		return s.store.VerifyPlatformArtifactIntegrity(a) == nil &&
 			platformsafety.EvaluateArtifactIntegrity(a, s.bundleKeyring()).Pass
 	}
-	policy, err := platformproducer.Decode(gate)
-	if err != nil || !signed(gate) {
-		return nil, errors.New("passive ASN producer authority invalid")
-	}
-	if policy.DNSPolicyArtifactID == "" || policy.Mode == "paused" {
-		return nil, nil
+	policy, err := evidence.MappingPolicy(gate, signed)
+	if err != nil || policy.DNSPolicyArtifactID == "" {
+		return nil, err
 	}
 	source, err := s.store.GetPlatformArtifactContext(ctx, policy.DNSPolicyArtifactID)
 	if err != nil {
 		return nil, err
 	}
-	if source.ArtifactKind != model.PlatformArtifactKindPolicySnapshot || source.ScopeKey != policy.TargetScope ||
-		source.ContentHash != policy.DNSPolicyDigest || !signed(source) {
-		return nil, errors.New("passive ASN mapping source not trusted")
-	}
-	var input platformproducer.ProjectionPolicyInput
-	if decodeCompilerArtifactContent(source, &input) != nil || len(input.Clients) > 8 ||
-		platformconfig.ValidateDNSClientPolicies(input.Clients) != nil {
-		return nil, errors.New("passive ASN DNS client mappings invalid or out of bounds")
-	}
-	return input.Clients, nil
+	return evidence.MappingClients(policy, source, signed)
 }
