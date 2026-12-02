@@ -39,6 +39,17 @@ func TestAPIFromEnvEmbeddedBackupExecution(t *testing.T) {
 	}
 }
 
+func TestAPIFromEnvExternalBackupMaintenance(t *testing.T) {
+	t.Setenv("FUGUE_EXTERNAL_BACKUP_MAINTENANCE", "")
+	if APIFromEnv().ExternalBackupMaintenance {
+		t.Fatal("standalone installations must retain embedded maintenance by default")
+	}
+	t.Setenv("FUGUE_EXTERNAL_BACKUP_MAINTENANCE", "true")
+	if !APIFromEnv().ExternalBackupMaintenance {
+		t.Fatal("an external maintenance worker must be selectable independently")
+	}
+}
+
 func TestAPIFromEnvObjectStorageUsageTimeout(t *testing.T) {
 	t.Setenv("FUGUE_OBJECT_STORAGE_USAGE_TIMEOUT", "3m")
 	cfg := APIFromEnv()

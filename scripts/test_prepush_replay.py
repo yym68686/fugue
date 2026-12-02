@@ -96,6 +96,9 @@ class ReplayTest(unittest.TestCase):
     def test_tests_first_orders_only_shadow_execution_and_keeps_builds(self):
         self.assert_ordered_shadow("shadow_test_first", ["test", "build"])
 
+    def test_compile_exports_first_keeps_the_runtime_build_and_tests(self):
+        self.assert_ordered_shadow("shadow_exports_first", ["runtime-export-compile", "run-verification", "run-verification"])
+
     def test_graph_owner_is_compiled_before_dependent_code_and_tests(self):
         self.assert_ordered_shadow("shadow_owner_first", ["owner-compile", "run-verification", "run-verification"])
 
@@ -150,6 +153,8 @@ class ReplayTest(unittest.TestCase):
         openapi_started = Event()
         owner_compiled = Event()
         owner_compile = ["go", "build", "-o", os.devnull, "./internal/backupusage"]
+        export_compile = ["go", "list", "-export", "./internal/backupusage"]
+        cache_commands = {tuple(owner_compile): "owner-compile", tuple(export_compile): "runtime-export-compile"}
 
         def command(args, _timeout):
             if args == vet_command:
@@ -161,12 +166,12 @@ class ReplayTest(unittest.TestCase):
                 self.assertTrue(openapi_started.wait(timeout=2), "OpenAPI should start before affected tests finish")
             if args == compile_command and option == "shadow_build_first":
                 self.assertFalse(openapi_started.is_set(), "build-first keeps OpenAPI after the build")
-            if args == owner_compile:
-                self.assertTrue(openapi_started.wait(timeout=2), "OpenAPI can run during owner compilation")
-                seen.append("owner-compile")
+            if tuple(args) in cache_commands:
+                self.assertTrue(openapi_started.wait(timeout=2), "OpenAPI can run during runtime archive compilation")
+                seen.append(cache_commands[tuple(args)])
                 owner_compiled.set()
             if args in (compile_command, test_command):
-                if option == "shadow_owner_first":
+                if option in ("shadow_owner_first", "shadow_exports_first"):
                     self.assertTrue(owner_compiled.is_set())
                     seen.append("run-verification")
                 else:

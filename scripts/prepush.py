@@ -529,13 +529,12 @@ def main() -> int:
 
 def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=False,
               shadow_full_timeout=None, shadow_test_first=False, shadow_owner_first=False,
-              shadow_primary_tests_first=False) -> int:
-    if sum((shadow_build_first, shadow_test_first, shadow_owner_first, shadow_primary_tests_first)) > 1:
+              shadow_primary_tests_first=False, shadow_exports_first=False) -> int:
+    ordering = (shadow_build_first, shadow_test_first, shadow_owner_first,
+                shadow_primary_tests_first, shadow_exports_first)
+    if sum(ordering) > 1:
         raise ValueError("shadow compile ordering is mutually exclusive")
-    if (shadow_build_first or shadow_test_first or shadow_owner_first or shadow_primary_tests_first
-            or shadow_full_timeout is not None) and (
-        shadow_select is None or shadow_result is None
-    ):
+    if (any(ordering) or shadow_full_timeout is not None) and (shadow_select is None or shadow_result is None):
         raise ValueError("shadow scheduling requires a non-authorizing shadow result")
     if shadow_full_timeout is not None and not 0 < shadow_full_timeout <= MAX_SHADOW_FULL_TIMEOUT_SECONDS:
         raise ValueError("invalid shadow full verification timeout")
@@ -562,7 +561,7 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
     build_before_tests = False
     tests_before_build = False
     primary_finished = None
-    owner_compile = None
+    cache_seed = None
     use_full_timeout = False
     if shadow_select is not None:
         if shadow_result is None:
@@ -579,7 +578,12 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
             primary_finished = threading.Event()
         if shadow_owner_first and selection.get("scope") == "dependency-closure":
             owner = selection["goRuntimeOwner"]
-            owner_compile = ["go", "build", "-o", os.devnull, owner]
+            cache_seed = ("owner-compile", ["go", "build", "-o", os.devnull, owner])
+        if shadow_exports_first and selection.get("scope") == "dependency-closure" and compile_task[1]:
+            build_args = compile_task[1][2:]
+            if build_args[:2] == ["-o", os.devnull]:
+                build_args = build_args[2:]
+            cache_seed = ("runtime-export-compile", ["go", "list", "-export", *build_args])
         if selection.get("scope") == "full" and shadow_full_timeout is not None:
             use_full_timeout = True
             deadline = started + shadow_full_timeout
@@ -590,7 +594,7 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
         ],
     }
     non_go_tasks: dict[str, list[str] | None] = {}
-    if tests_before_build or primary_finished is not None or owner_compile:
+    if tests_before_build or primary_finished is not None or cache_seed:
         # The generator reads the OpenAPI source and checked-in output. Its
         # check does not use the artifact built from the selected Go packages.
         non_go_tasks["openapi-generated"] = go_dependent_tasks.pop("openapi-generated")
@@ -819,13 +823,14 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
         compile_name, compile_command = compile_task
         compile_future = None
         non_go_futures = {}
-        if owner_compile:
+        if cache_seed:
             openapi_command = non_go_tasks.pop("openapi-generated")
             non_go_futures[phase_one.submit(execute, "openapi-generated", openapi_command)] = "openapi-generated"
-            # Share the changed package's compiled artifact before starting
-            # independent test and build processes against the same cache.
-            owner_status, owner_output, owner_before = execute("owner-compile", owner_compile)
-            record("owner-compile", owner_before, owner_status, owner_output)
+            # Publish Go archives to the shared cache before test and build
+            # processes would compile those same archives independently.
+            seed_name, seed_command = cache_seed
+            seed_status, seed_output, seed_before = execute(seed_name, seed_command)
+            record(seed_name, seed_before, seed_status, seed_output)
         if compile_command and not tests_before_build and primary_finished is None:
             compile_future = phase_one.submit(execute, compile_name, compile_command)
         affected_futures = {}

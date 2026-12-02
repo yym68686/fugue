@@ -35,6 +35,7 @@ type APIConfig struct {
 	ControlPlanePostgresClusterName        string
 	BackupCoordination                     BackupCoordinationConfig
 	EmbeddedBackupExecution                bool
+	ExternalBackupMaintenance              bool
 	ControlPlaneCNPGBackupEnabled          bool
 	ControlPlaneCNPGBackupName             string
 	RegistryGCLeaseName                    string
@@ -436,6 +437,7 @@ func APIFromEnv() APIConfig {
 		// A stale deployment flag must never resurrect the v37 writer.
 		CompilerInputOmitOriginal:              true,
 		EmbeddedBackupExecution:                getenvBool("FUGUE_EMBEDDED_BACKUP_EXECUTION", true),
+		ExternalBackupMaintenance:              getenvBool("FUGUE_EXTERNAL_BACKUP_MAINTENANCE", false),
 		EdgeQualityRankingMode:                 getenv("FUGUE_EDGE_QUALITY_RANKING_MODE", "shadow"),
 		AppSafeZeroDowntimePublicEnabled:       getenvBool("FUGUE_APP_SAFE_ZERO_DOWNTIME_PUBLIC_ENABLED", true),
 		ImageStoreMode:                         getenv("FUGUE_IMAGE_STORE_MODE", "bundled-registry"),

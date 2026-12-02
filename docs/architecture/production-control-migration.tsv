@@ -152,6 +152,7 @@ production-file	deploy/environments/production/worker-standby-observation/public
 production-file	deploy/environments/production/workload-memory/policy.json	migrate	native policy, observation or maintenance
 release-file	deploy/releases/api/app-mail-rollout-observation.json	migrate	bind the verified Controller version to the API mail handoff decision in the native journal
 release-file	deploy/releases/api/backup-execution-cleanup.json	migrate	require the verified independent Worker version and durable backup evidence before retiring embedded API execution
+release-file	deploy/releases/api/backup-maintenance-cleanup.json	migrate	require prior Worker ownership and durable maintenance progress before excluding backup jobs from the API executor
 release-file	deploy/releases/api/backup-maintenance-fence-observation.json	migrate	bind maintenance owner, session fencing and durable backup progress to the native release assessment
 release-file	deploy/releases/api/deployment.json	migrate	native release catalog or runtime topology, resolved by stable identity
 release-file	deploy/releases/api/intent.json	migrate	import live authority and predecessor; archive the Git intent history

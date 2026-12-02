@@ -573,6 +573,17 @@ and took 47–51s. All failed samples ran out of time in the selected build
 after that batch. Legacy passed every Store sample at P95 28.502s. The
 production priority and API prewarm remain in use.
 
+At `d32e2ca98`, the [Controller assembly replay](https://github.com/yym68686/fugue/actions/runs/46700086343)
+passed all 20 candidate samples at P95 28.131s, versus 32.503s for the
+existing gate, with Go package parallelism 4. The [Store runtime repair replay](https://github.com/yym68686/fugue/actions/runs/46700084410)
+lowered Go package parallelism to 2. All 20 candidate builds timed out and
+existing-gate samples passed at P95 26.351s. Both selected the same checks
+across the three target profiles and passed the uncached oracle across 225
+packages. The `--exports-first` shadow option compiles the selected runtime
+archives in one Go process, then runs the same test, vet, and build checks.
+It measures whether those checks can reuse the archives while tests and
+artifact links run in parallel.
+
 ## Production isolation decision
 
 The read-only Observation Worker recovery witness accepts `convergenceFrom`

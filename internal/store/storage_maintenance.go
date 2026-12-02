@@ -81,7 +81,7 @@ func createStorageMaintenanceJob(parent context.Context, db storageMaintenanceDB
 	return v, mapDBErr(err)
 }
 
-// Compare-and-swap prevents an expired worker from overwriting newer evidence.
+// Compare-and-swap protects newer evidence and preserves the original job kind.
 func (s *Store) SaveStorageMaintenanceJob(v model.StorageMaintenanceJob, observed time.Time) error {
 	return saveStorageMaintenanceJob(context.Background(), s.db, v, observed)
 }
@@ -94,7 +94,7 @@ func saveStorageMaintenanceJob(parent context.Context, db storageMaintenanceDB, 
 	}
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
-	result, err := db.ExecContext(ctx, "UPDATE fugue_storage_maintenance_jobs SET status=$2,updated_at=$3,body=$4 WHERE id=$1 AND updated_at=$5", v.ID, v.Status, v.UpdatedAt, raw, observed)
+	result, err := db.ExecContext(ctx, "UPDATE fugue_storage_maintenance_jobs SET status=$2,updated_at=$3,body=$4 WHERE id=$1 AND updated_at=$5 AND kind=$6", v.ID, v.Status, v.UpdatedAt, raw, observed, v.Kind)
 	if err != nil {
 		return mapDBErr(err)
 	}

@@ -37,6 +37,10 @@ type Executor struct {
 	BackupArtifactGCGrace time.Duration
 }
 
+type WorkspaceExecutor struct {
+	Store WorkspaceExecutionStore
+}
+
 // BackupExecutor cannot execute workspace maintenance. Embedded cleanup is
 // only for legacy installations where the API also owns backup execution.
 type BackupExecutor struct {
@@ -60,6 +64,10 @@ func (e Executor) Run(ctx context.Context, job model.StorageMaintenanceJob) (map
 			},
 		}).Run(ctx, job)
 	}
+	return (WorkspaceExecutor{Store: e.Store}).Run(ctx, job)
+}
+
+func (e WorkspaceExecutor) Run(ctx context.Context, job model.StorageMaintenanceJob) (map[string]any, error) {
 	switch job.Kind {
 	case "data-gc":
 		if strings.HasPrefix(job.ScopeID, RetiredBackendScopePrefix) {

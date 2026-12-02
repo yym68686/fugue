@@ -26,6 +26,7 @@ type ServerConfig struct {
 	CompilerInputOmitOriginal              bool
 	BackupInventory                        BackupInventoryConfig
 	EmbeddedBackupExecution                bool
+	ExternalBackupMaintenance              bool
 	DatabaseURL                            string
 	ObjectStorageUsageTimeout              time.Duration
 	ControlPlaneNamespace                  string

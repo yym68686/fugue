@@ -100,12 +100,20 @@ func (s *Server) StartBackgroundStorageMaintenance(ctx context.Context) {
 func (s *Server) sweepStorageMaintenance(ctx context.Context) {
 	pass, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
-	err := s.store.WithAPIStorageMaintenance(pass, func(queue store.APIStorageMaintenanceQueue, includeBackup bool) error {
+	withQueue := s.store.WithAPIStorageMaintenance
+	if s.externalBackupMaintenance {
+		withQueue = s.store.WithAPIWorkspaceMaintenance
+	}
+	err := withQueue(pass, func(queue store.APIStorageMaintenanceQueue, includeBackup bool) error {
+		runJob := (storagemaintenance.WorkspaceExecutor{Store: queue}).Run
+		if includeBackup {
+			runJob = s.storageMaintenanceExecutor(queue).Run
+		}
 		runner := storagemaintenance.Runner{
 			Store:                  queue,
 			Workspaces:             s.store,
 			WithExecution:          func(_ context.Context, run func(bool) error) error { return run(includeBackup) },
-			RunJob:                 s.storageMaintenanceExecutor(queue).Run,
+			RunJob:                 runJob,
 			RunWorkspaceRetirement: s.runWorkspaceRetirement,
 		}
 		return runner.Sweep(pass)
