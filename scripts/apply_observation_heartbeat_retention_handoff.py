@@ -4,11 +4,12 @@ import argparse
 from datetime import datetime
 import json
 from pathlib import Path
+import subprocess
 import time
 
 from scripts.apply_observation_sample_retention_handoff import verify_policy
 from scripts.apply_observation_writer_handoff import verify_collector
-from scripts.provision_observation_heartbeat_retention import INSTALLER, verify_projected_keys
+from scripts.provision_observation_heartbeat_retention import AUDIT_SECRET, INSTALLER, verify_projected_keys
 from scripts.provision_observation_worker_database import Provision, ProvisionError, ProvisionLockBusy
 from scripts.provision_quality_evidence_retention import worker_binding_sql
 from scripts.verify_observation_heartbeat_standby import HEARTBEAT_SCRAPE
@@ -24,6 +25,53 @@ WHERE tgrelid = 'public.fugue_audit_events'::regclass
   AND tgname = 'fugue_heartbeat_retention_delete_fence_v1' AND tgenabled = 'A' AND tgtype = 11
   AND tgfoid = 'fugue_observation_maintenance.fence_heartbeat_retention_delete_v1()'::regprocedure)"""
 RETRY_DELAYS = (2, 3, 5, 8, 13)
+# Exact source floors from the tested API fence and the deployed standby
+# implementation. A rollback from before either implementation is not safe.
+API_FLOOR = "915ee8c3b68ee0abb3b80bd37ba6dfd6a01360b1"
+WORKER_FLOOR = "ed869948b60adf019ffc34fc31bdd7788c2221aa"
+API_PATHS = ("cmd/fugue-api/main.go", "cmd/fugue-api/platform_component_identity.go",
+             "internal/store/observation_retention.go", "internal/observationstorage/heartbeat_prefix.go")
+WORKER_PATHS = ("cmd/fugue-observation-worker", "internal/observationstorage/heartbeat_retention.go",
+                "internal/observationstorage/heartbeat_prefix.go")
+
+
+def verify_source(floor, revision, paths):
+    for args in (("merge-base", "--is-ancestor", floor, revision),
+                 ("diff", "--quiet", floor, revision, "--", *paths)):
+        try:
+            result = subprocess.run(["git", *args], capture_output=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            raise ProvisionError("heartbeat retention source proof unavailable") from None
+        if result.returncode != 0:
+            raise ProvisionError("heartbeat retention forward or rollback artifact does not retain the tested executor contract")
+
+
+def verify_worker_template(template, target, database_secret):
+    spec = template["spec"]
+    containers = spec["containers"]
+    if len(containers) != 1 or containers[0]["name"] != target["container"] or spec.get("automountServiceAccountToken") is not False:
+        raise ProvisionError("heartbeat retention worker template has a different runtime or identity")
+    container, = containers
+    env = {item["name"]: item for item in container["env"]}
+    mounts = {item["name"]: item for item in container["volumeMounts"]}
+    volumes = {item["name"]: item for item in spec["volumes"]}
+    policy = "FUGUE_OBSERVATION_HEARTBEAT_RETENTION_POLICY_FILE"
+    keys = "FUGUE_OBSERVATION_HEARTBEAT_AUDIT_KEYS_FILE"
+    dsn = "FUGUE_OBSERVATION_DATABASE_URL"
+    if (len(env) != len(container["env"]) or len(mounts) != len(container["volumeMounts"]) or len(volumes) != len(spec["volumes"])
+            or env.get(policy) != {"name": policy, "value": "/etc/fugue-observation/observation-retention.json"}
+            or env.get(keys) != {"name": keys, "value": "/etc/fugue-heartbeat/keys.json"}
+            or env.get(dsn) != {"name": dsn, "valueFrom": {"secretKeyRef": {"name": database_secret, "key": "database-url"}}}
+            or mounts.get("sample-retention-policy") != {"name": "sample-retention-policy", "mountPath": "/etc/fugue-observation", "readOnly": True}
+            or mounts.get("heartbeat-audit") != {"name": "heartbeat-audit", "mountPath": "/etc/fugue-heartbeat", "readOnly": True}):
+        raise ProvisionError("heartbeat retention worker or rollback is missing its scoped policy or verification inputs")
+    for name, field, source, key in (("sample-retention-policy", "configMap", "fugue-storage-policy", "observation-retention.json"),
+                                     ("heartbeat-audit", "secret", AUDIT_SECRET, "keys.json")):
+        projection = volumes.get(name, {}).get(field, {})
+        if (projection.get("name" if field == "configMap" else "secretName") != source
+                or projection.get("items") != [{"key": key, "path": key}]
+                or projection.get("optional", False) is not False):
+            raise ProvisionError("heartbeat retention worker or rollback projects a different policy or key source")
 
 
 def load_declaration(raw):
@@ -45,11 +93,18 @@ def check_workloads(provision, release):
     evidence = {}
     for component, key in (("api", "api"), ("observation-worker", "worker")):
         workload = release[key]
-        live = verify_workload(provision, workload)
-        rollback = checked_rollback(provision, component, workload)
+        if key == "worker":
+            floor, paths = WORKER_FLOOR, WORKER_PATHS
+            check = lambda template, target: verify_worker_template(template, target, provision.config["secret"])
+        else:
+            floor, paths, check = API_FLOOR, API_PATHS, None
+        live = verify_workload(provision, workload, verify_template=check)
+        rollback = checked_rollback(provision, component, workload, verify_template=check)
         declared = release[key + "Rollback"]
         if rollback != (declared["revision"], declared["image"]):
             raise ProvisionError("signed heartbeat retention release monitor has an unexpected rollback artifact")
+        for revision in (workload["revision"], rollback[0]):
+            verify_source(floor, revision, paths)
         evidence[key] = {"live": live, "rollback": declared}
     return evidence
 

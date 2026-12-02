@@ -8,6 +8,17 @@ from scripts.reconcile_prometheus_scrape_policy import managed_rule_path, traffi
 
 
 class ScrapePolicyTest(unittest.TestCase):
+    def test_heartbeat_runtime_verification_happens_after_worker_deploy(self):
+        from scripts.verify_observation_heartbeat_standby import HEARTBEAT_JOB, HEARTBEAT_SCRAPE
+
+        policy = json.loads(Path("deploy/environments/production/observability/scrape-policy.json").read_text())
+        job, = [entry for entry in policy["additionalScrapeConfigs"] if entry["job_name"] == HEARTBEAT_JOB]
+        self.assertEqual(job["metrics_path"], "/heartbeat-retention/metrics")
+        self.assertTrue(all(HEARTBEAT_JOB not in query for query in policy["verificationQueries"]))
+        self.assertIn(f'up{{job="{HEARTBEAT_JOB}"}} == 1', HEARTBEAT_SCRAPE)
+        self.assertIn("storage_available", HEARTBEAT_SCRAPE)
+        self.assertIn("timestamp(", HEARTBEAT_SCRAPE)
+
     def test_publication_alert_shares_chart_rule_and_is_reversible(self):
         policy = json.loads(Path("deploy/environments/production/observability/scrape-policy.json").read_text())
         rules = traffic_rules(policy)

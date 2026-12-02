@@ -1,7 +1,13 @@
+import copy
+import json
+from pathlib import Path
+import subprocess
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from scripts.apply_observation_heartbeat_retention_handoff import SCHEMA, eligible, load_declaration, wait_progress
+from scripts.apply_observation_heartbeat_retention_handoff import (
+    SCHEMA, eligible, load_declaration, verify_source, verify_worker_template, wait_progress,
+)
 from scripts.provision_observation_worker_database import ProvisionError
 from scripts.verify_observation_heartbeat_worker_recovery import verify as verify_recovery
 
@@ -19,6 +25,42 @@ def progress(**values):
 
 
 class SignedHeartbeatHandoffTest(TestCase):
+    def test_worker_rollback_requires_scoped_credentials_and_the_live_policy_mount(self):
+        manifest = json.loads(Path("deploy/releases/observation-worker/resources.json").read_text())
+        deployment, = [item for item in manifest["items"] if item["kind"] == "Deployment"]
+        template = deployment["spec"]["template"]
+        secret = "fugue-observation-worker-database"
+        target = {"container": "observation-worker"}
+        verify_worker_template(template, target, secret)
+        for defect in ("missing-keys", "wrong-db", "frozen-policy", "token"):
+            with self.subTest(defect=defect), self.assertRaises(ProvisionError):
+                candidate = copy.deepcopy(template)
+                spec = candidate["spec"]
+                container, = spec["containers"]
+                if defect == "missing-keys":
+                    container["env"] = [row for row in container["env"] if not row["name"].endswith("AUDIT_KEYS_FILE")]
+                elif defect == "wrong-db":
+                    row = next(row for row in container["env"] if row["name"].endswith("DATABASE_URL"))
+                    row["valueFrom"]["secretKeyRef"]["name"] = "unscoped-database"
+                elif defect == "frozen-policy":
+                    container["volumeMounts"][0]["subPath"] = "observation-retention.json"
+                else:
+                    spec["automountServiceAccountToken"] = True
+                verify_worker_template(candidate, target, secret)
+
+    def test_rollback_source_requires_ancestry_and_tested_paths(self):
+        for failures in ([1], [0, 1]):
+            with self.subTest(failures=failures), self.assertRaisesRegex(ProvisionError, "tested executor contract"):
+                with patch("scripts.apply_observation_heartbeat_retention_handoff.subprocess.run",
+                           side_effect=[subprocess.CompletedProcess([], status) for status in failures]):
+                    verify_source("floor", "rollback", ("executor.go",))
+        with patch("scripts.apply_observation_heartbeat_retention_handoff.subprocess.run",
+                   return_value=subprocess.CompletedProcess([], 0)) as run:
+            verify_source("floor", "rollback", ("executor.go",))
+        self.assertEqual([call.args[0] for call in run.call_args_list],
+                         [["git", "merge-base", "--is-ancestor", "floor", "rollback"],
+                          ["git", "diff", "--quiet", "floor", "rollback", "--", "executor.go"]])
+
     def test_require_distinct_rollback_on_each_repository(self):
         request = {"schema": SCHEMA, "apiRollback": artifact("api", "a"), "workerRollback": artifact("worker", "b"),
                    "api": {**artifact("api", "c"), "deployment": "api", "container": "api", "replicas": 2},
