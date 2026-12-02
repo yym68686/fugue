@@ -21,13 +21,16 @@ func TestObservationRetainsLastCompleteWindow(t *testing.T) {
 	skipped := func(_ context.Context, _ func() error) (bool, error) { return false, nil }
 	observeAt := time.Unix(1000, 0)
 	first := Window{ObservedAt: observeAt, DNSWireVerified: 8}
-	state.runWindow(ctx, locked, func(context.Context, time.Time) (Window, error) { return first, nil }, nil)
-	state.runWindow(ctx, locked, func(context.Context, time.Time) (Window, error) {
+	state.runWindow(ctx, WithLock(locked, func(context.Context, time.Time) (Window, error) { return first, nil }), nil)
+	state.runWindow(ctx, WithLock(locked, func(context.Context, time.Time) (Window, error) {
 		return Window{ObservedAt: observeAt.Add(time.Minute)}, errors.New("checkpoint rejected")
-	}, nil)
-	state.runWindow(ctx, skipped, func(context.Context, time.Time) (Window, error) {
+	}), nil)
+	state.runWindow(ctx, WithLock(skipped, func(context.Context, time.Time) (Window, error) {
 		t.Fatal("another replica owns the observation lock")
 		return Window{}, nil
+	}), nil)
+	state.runWindow(ctx, func(context.Context, time.Time) (Window, bool, error) {
+		return Window{ObservedAt: observeAt.Add(time.Minute)}, false, nil
 	}, nil)
 	got := metricsOf(&state)
 	for _, want := range []string{

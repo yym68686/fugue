@@ -1,9 +1,12 @@
 package workerpg
 
 import (
+	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
@@ -11,6 +14,9 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/passiveasn/checkpoint"
+	"fugue/internal/passiveasn/observation"
+	"fugue/internal/platformconfig"
 	"fugue/internal/qualityrollup/contract"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testpostgres"
@@ -156,6 +162,39 @@ fugue_passive_asn.record_samples_v1(jsonb) TO ` + role)
 	}); err != nil || !ok {
 		t.Fatalf("replacement pass: admitted=%t err=%v", ok, err)
 	}
+	at := time.Now().UTC().Truncate(time.Second)
+	var attempted int
+	observe := New(replacement).Execute(observation.Pass{
+		SignedMappings: func(context.Context) ([]platformconfig.DNSClientPolicy, error) {
+			attempted++
+			return []platformconfig.DNSClientPolicy{{NodeID: "dns-a", Rules: []platformconfig.DNSClientRule{{CIDR: "198.51.100.0/24", ASN: "64496"}}}}, nil
+		},
+		Mapping: func() (func(netip.Prefix) uint32, time.Time) { return nil, time.Time{} },
+		ListNodes: func(context.Context) ([]model.EdgeNode, error) {
+			return []model.EdgeNode{{ID: "edge-a", EdgeGroupID: "group-a", PublicIPv4: "192.0.2.1", Healthy: true, RouteBundleVersion: "active"}}, nil
+		},
+		HeartbeatFresh: func(model.EdgeNode, time.Time) bool { return true },
+		ReadFronts:     func(context.Context, []model.EdgeNode) []observation.FrontRead { return nil },
+		ReadDNS: func(context.Context, string) (observation.DNSRead, error) {
+			return observation.DNSRead{}, errors.New("no DNS fixture")
+		},
+		// These callbacks must be replaced with the admitted session's ports.
+		UpdateCheckpoint: func(context.Context, func([]byte) ([]byte, error)) (bool, error) {
+			t.Fatal("checkpoint used the caller's storage")
+			return false, nil
+		},
+	})
+	if window, ok, err := observe(ctx, at); err != nil || !ok || !window.ObservedAt.Equal(at) {
+		t.Fatalf("replacement execute: window=%v admitted=%t err=%v", window.ObservedAt, ok, err)
+	}
+	var raw []byte
+	var durable checkpoint.State
+	if err := admin.QueryRowContext(ctx, `SELECT value FROM public.fugue_meta WHERE key=$1`, key).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &durable); err != nil || !durable.ObservedAt.Equal(at) || len(durable.ExplorationHolds) != 1 {
+		t.Fatalf("replacement checkpoint was not persisted: time=%v holds=%d err=%v", durable.ObservedAt, len(durable.ExplorationHolds), err)
+	}
 	tx, err := pool.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		t.Fatal(err)
@@ -165,6 +204,9 @@ fugue_passive_asn.record_samples_v1(jsonb) TO ` + role)
 		t.Fatal(err)
 	}
 	move("api")
+	if window, ok, err := observe(ctx, at.Add(time.Minute)); err != nil || ok || !window.ObservedAt.IsZero() || attempted != 1 {
+		t.Fatalf("worker ran after rollback: attempts=%d window=%v admitted=%t err=%v", attempted, window.ObservedAt, ok, err)
+	}
 	if _, err := tx.ExecContext(ctx, "SELECT fugue_passive_asn.save_checkpoint_v1('{}')"); err == nil {
 		t.Fatal("stale repeatable-read snapshot bypassed handoff")
 	}

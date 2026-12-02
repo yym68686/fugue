@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/passiveasn/observation"
 )
 
 type Observer struct {
@@ -21,6 +22,23 @@ type Observer struct {
 func New(db *sql.DB) Observer { return Observer{db: db} }
 
 const schedulerKey = "edge-passive-asn-comparison/v1"
+
+// Execute keeps sample and checkpoint I/O on the admitted database session.
+func (o Observer) Execute(inputs observation.Pass) observation.ExecuteWindow {
+	return func(ctx context.Context, at time.Time) (observation.Window, bool, error) {
+		var window observation.Window
+		admitted, err := o.WithPass(ctx, func(p Ports) error {
+			pass := inputs
+			pass.ReadSamples = p.ReadSamples
+			pass.WriteSamples = p.WriteSamples
+			pass.UpdateCheckpoint = p.UpdateCheckpoint
+			var err error
+			window, err = pass.Run(ctx, at)
+			return err
+		})
+		return window, admitted, err
+	}
+}
 
 // WithPass pins the scheduler lock and all writes to one connection. A lost
 // connection cannot publish via another session after a replacement starts.

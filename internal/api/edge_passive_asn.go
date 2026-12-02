@@ -37,7 +37,7 @@ func (s *Server) StartBackgroundPassiveASN(ctx context.Context) {
 	if s.log != nil {
 		logf = s.log.Printf
 	}
-	s.passiveASN.Run(ctx, s.store.WithAPIPassiveASNObservation, s.observePassiveASN, logf)
+	s.passiveASN.Run(ctx, observation.WithLock(s.store.WithAPIPassiveASNObservation, s.observePassiveASN), logf)
 }
 
 func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (observation.Window, error) {

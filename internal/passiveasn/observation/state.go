@@ -57,14 +57,29 @@ func (s *State) publish(window Window) {
 
 type AdvisoryLock func(context.Context, func() error) (bool, error)
 type Observe func(context.Context, time.Time) (Window, error)
+
+// ExecuteWindow distinguishes a completed pass from a standby or contended replica.
+type ExecuteWindow func(context.Context, time.Time) (Window, bool, error)
 type Logger func(string, ...any)
 
+func WithLock(lock AdvisoryLock, observe Observe) ExecuteWindow {
+	return func(ctx context.Context, at time.Time) (Window, bool, error) {
+		var window Window
+		admitted, err := lock(ctx, func() error {
+			var err error
+			window, err = observe(ctx, at)
+			return err
+		})
+		return window, admitted, err
+	}
+}
+
 // Run schedules observations and publishes only completed windows.
-func (s *State) Run(ctx context.Context, lock AdvisoryLock, observe Observe, logf Logger) {
+func (s *State) Run(ctx context.Context, execute ExecuteWindow, logf Logger) {
 	ticker := time.NewTicker(edgequality.PassiveASNInterval)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
-		s.runWindow(ctx, lock, observe, logf)
+		s.runWindow(ctx, execute, logf)
 		select {
 		case <-ctx.Done():
 			return
@@ -73,16 +88,13 @@ func (s *State) Run(ctx context.Context, lock AdvisoryLock, observe Observe, log
 	}
 }
 
-func (s *State) runWindow(ctx context.Context, lock AdvisoryLock, observe Observe, logf Logger) {
+func (s *State) runWindow(ctx context.Context, execute ExecuteWindow, logf Logger) {
 	run, cancel := context.WithTimeout(ctx, 30*time.Second)
-	_, err := lock(run, func() error {
-		window, err := observe(run, time.Now().UTC())
-		if err == nil {
-			s.publish(window)
-		}
-		return err
-	})
+	window, admitted, err := execute(run, time.Now().UTC())
 	cancel()
+	if admitted && err == nil {
+		s.publish(window)
+	}
 	if err != nil && ctx.Err() == nil {
 		s.mu.Lock()
 		s.failures++
