@@ -13,42 +13,15 @@ import (
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/passiveasn"
+	"fugue/internal/passiveasn/checkpoint"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformsafety"
 )
 
-const passiveASNCheckpointKey = "edge-passive-asn-comparison/v1"
-
-type passiveASNCheckpoint struct {
-	CohortExploration bool                                        `json:"cohort_exploration,omitempty"`
-	Mapping           string                                      `json:"mapping"`
-	Comparisons       map[string]edgequality.PassiveASNComparison `json:"comparisons"`
-	Cohorts           []passiveasn.Binding                        `json:"cohorts,omitempty"`
-	ObservedAt        time.Time                                   `json:"observed_at,omitempty"`
-	DNSProofs         map[string]passiveASNDNSProof               `json:"dns_proofs,omitempty"`
-	ExplorationHolds  []edgequality.PassiveEndpoint               `json:"exploration_holds,omitempty"`
-	Estimates         map[string]edgequality.PassiveASNComparison `json:"fleet_estimates,omitempty"`
-	FleetSnapshots    map[int]passiveFleetSnapshot                `json:"fleet_snapshots,omitempty"`
-	FleetLive         map[int][2]passiveFleetSnapshot             `json:"fleet_live_windows,omitempty"`
-	FleetBootstrap    map[int]passiveFleetSnapshot                `json:"fleet_bootstrap,omitempty"`
-}
-
-type passiveASNDNSProof struct {
-	Process, PodUID, ScopeKey string
-	Publication               dnsserver.DNSDecisionPublication
-	WireVerified              bool
-	Verified                  bool // A replayable answer carried a classified client ASN.
-}
-
-func (p passiveASNDNSProof) inherit(prior passiveASNDNSProof) passiveASNDNSProof {
-	if p.Process != prior.Process || p.PodUID != prior.PodUID || p.ScopeKey != prior.ScopeKey || p.Publication != prior.Publication {
-		return p
-	}
-	p.WireVerified = p.WireVerified || prior.WireVerified || prior.Verified
-	p.Verified = p.Verified || prior.Verified
-	return p
-}
+type passiveASNCheckpoint = checkpoint.State
+type passiveASNDNSProof = checkpoint.DNSProof
+type passiveFleetSnapshot = checkpoint.FleetSnapshot
 
 type passiveASNWindow struct {
 	passiveobservation.Window
@@ -65,9 +38,7 @@ func (s *Server) StartBackgroundPassiveASN(ctx context.Context) {
 	if s.log != nil {
 		logf = s.log.Printf
 	}
-	s.passiveASN.Run(ctx, func(run context.Context, observe func() error) (bool, error) {
-		return s.store.WithAdvisoryLock(run, passiveASNCheckpointKey, observe)
-	}, s.observePassiveASN, logf)
+	s.passiveASN.Run(ctx, s.store.WithAPIPassiveASNObservation, s.observePassiveASN, logf)
 }
 
 func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveobservation.Window, error) {
@@ -139,9 +110,14 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 		})
 		if len(closed) != 0 {
 			for chunk := range slices.Chunk(closed, 128) {
-				if err := s.store.RecordEdgeNetworkSamples(writeCtx, chunk, time.Time{}); err != nil {
+				written, err := s.store.RecordEdgeAPIPassiveFrontSamples(writeCtx, chunk)
+				if err != nil {
 					read.status = "sample_store_unavailable"
 					break
+				}
+				if !written {
+					cancel()
+					return passiveobservation.Window{}, errors.New("passive ASN sample writer no longer holds ownership")
 				}
 			}
 		}
@@ -217,7 +193,7 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 	s.observePassiveASNDNS(ctx, policies, &window)
 	if rules > 0 || mapping == risMapping {
 		const maxCheckpointBytes = 4 << 20
-		updated, err := s.store.UpdateObservationCheckpoint(ctx, passiveASNCheckpointKey, func(raw []byte) ([]byte, error) {
+		updated, err := s.store.UpdateAPIPassiveASNCheckpoint(ctx, func(raw []byte) ([]byte, error) {
 			if len(raw) > maxCheckpointBytes {
 				return nil, errors.New("passive ASN checkpoint exceeds bound")
 			}
@@ -228,8 +204,8 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 			if mapping == risMapping {
 				comparisons = passiveobservation.RevalidateComparisons(comparisons, resolver)
 			}
-			next, changed, saturated := retainPassiveASN(last, mapping, comparisons)
-			provisional, _, _ := retainPassiveASN(passiveASNCheckpoint{Mapping: last.Mapping, Comparisons: last.Estimates}, mapping, estimates)
+			next, changed, saturated := checkpoint.RetainComparisons(last, mapping, comparisons)
+			provisional, _, _ := checkpoint.RetainComparisons(passiveASNCheckpoint{Mapping: last.Mapping, Comparisons: last.Estimates}, mapping, estimates)
 			next.Estimates = provisional.Comparisons
 			var admittedEstimates []edgequality.PassiveASNComparison
 			for _, estimate := range next.Estimates {
@@ -263,13 +239,13 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 						endpoints = append(endpoints, edgequality.PassiveEndpoint{EdgeID: edge, GroupID: id.GroupID, Address: address})
 					}
 				}
-				live, effective, snapshot, fallbackAt := selectPassiveFleet(now, family, endpoints, admitted, admittedEstimates,
+				live, effective, snapshot, fallbackAt := checkpoint.SelectFleet(now, family, endpoints, admitted, admittedEstimates,
 					previousWindowEnd, historical, priorCoverage.FleetEstimates, last.FleetSnapshots[family], resolver)
 				if !snapshot.At.IsZero() {
 					next.FleetSnapshots[family] = snapshot
 				}
-				current := capturePassiveFleet(complete, passiveasn.RankFleet(family, endpoints, currentComparisons), currentComparisons)
-				previous := capturePassiveFleet(previousWindowEnd, passiveasn.RankFleet(family, endpoints, historical), historical)
+				current := checkpoint.CaptureFleet(complete, passiveasn.RankFleet(family, endpoints, currentComparisons), currentComparisons)
+				previous := checkpoint.CaptureFleet(previousWindowEnd, passiveasn.RankFleet(family, endpoints, historical), historical)
 				next.FleetLive[family] = [2]passiveFleetSnapshot{current, previous}
 				// A single new live window must not bypass the two-window gate
 				// by becoming the observer's diagnostic historical fallback.
@@ -290,7 +266,7 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 			next.Cohorts = passiveobservation.RetainCohorts(passiveobservation.CollectCohorts(append(samples, prior...), identities, resolver), next.Cohorts, resolver)
 			next.DNSProofs = window.dnsProofs
 			for node, proof := range next.DNSProofs {
-				proof = proof.inherit(last.DNSProofs[node])
+				proof = proof.Inherit(last.DNSProofs[node])
 				next.DNSProofs[node] = proof
 				if proof.WireVerified {
 					window.DNSWireVerified++
@@ -372,28 +348,6 @@ func (s *Server) passiveASNSignedMappings(ctx context.Context) ([]platformconfig
 		return nil, errors.New("passive ASN DNS client mappings invalid or out of bounds")
 	}
 	return input.Clients, nil
-}
-
-func retainPassiveASN(last passiveASNCheckpoint, mapping string, comparisons []edgequality.PassiveASNComparison) (passiveASNCheckpoint, bool, int) {
-	changed := false
-	if last.Mapping != mapping || last.Comparisons == nil {
-		last = passiveASNCheckpoint{Mapping: mapping, Comparisons: make(map[string]edgequality.PassiveASNComparison)}
-		changed = len(comparisons) > 0
-	}
-	saturated := 0
-	for _, next := range comparisons {
-		key := next.Key()
-		before, exists := last.Comparisons[key]
-		if exists && !next.ObservedAt.After(before.ObservedAt) {
-			continue
-		}
-		if !exists && len(last.Comparisons) >= edgequality.MaxPassiveASNComparisons {
-			saturated++
-			continue
-		}
-		last.Comparisons[key], changed = next, true
-	}
-	return last, changed, saturated
 }
 
 func (s *Server) observePassiveASNDNS(ctx context.Context, policies []platformconfig.DNSClientPolicy, window *passiveASNWindow) {

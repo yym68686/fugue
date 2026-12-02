@@ -55,7 +55,7 @@ func fleetDefaultHostEnabled(dynamic *platformconfig.DynamicQualityPolicy, host 
 
 func (s *Server) loadFleetDefaultRanks(ctx context.Context, now time.Time) fleetDefaultInput {
 	var input fleetDefaultInput
-	raw, err := s.store.ReadObservationCheckpoint(ctx, passiveASNCheckpointKey)
+	raw, err := s.store.ReadPassiveASNCheckpoint(ctx)
 	var checkpoint passiveASNCheckpoint
 	if err != nil || len(raw) > 4<<20 || json.Unmarshal(raw, &checkpoint) != nil ||
 		checkpoint.ObservedAt.After(now) || !now.Before(checkpoint.ObservedAt.Add(passiveasn.PublicationTTL)) {
@@ -99,7 +99,7 @@ func (s *Server) loadFleetDefaultRanks(ctx context.Context, now time.Time) fleet
 }
 
 func fleetDefaultUsableSnapshot(snapshot passiveFleetSnapshot, family int, now time.Time, maxAge time.Duration, resolve func(netip.Prefix) uint32) passiveFleetSnapshot {
-	if now.Sub(snapshot.At) > maxAge || !snapshot.matches(now, snapshot.Ranks, resolve) {
+	if now.Sub(snapshot.At) > maxAge || !snapshot.Matches(now, snapshot.Ranks, resolve) {
 		return passiveFleetSnapshot{}
 	}
 	seen := map[string]bool{}
