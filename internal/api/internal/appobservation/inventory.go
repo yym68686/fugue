@@ -102,6 +102,11 @@ func ValidateManagedApp(managed runtime.ManagedAppObject) error {
 func visitResources[T any](ctx context.Context, read ReadJSON, basePath, repeatedTokenError string, visit func([]T) error) error {
 	seen := make(map[string]struct{})
 	path := basePath
+	resource, err := url.Parse(basePath)
+	if err != nil {
+		return err
+	}
+	query := resource.Query()
 	for {
 		var page ResourceList[T]
 		if err := read(ctx, path, &page); err != nil {
@@ -118,7 +123,9 @@ func visitResources[T any](ctx context.Context, read ReadJSON, basePath, repeate
 			return fmt.Errorf("%s", repeatedTokenError)
 		}
 		seen[continuation] = struct{}{}
-		path = basePath + "?" + url.Values{"continue": []string{continuation}}.Encode()
+		query.Set("continue", continuation)
+		resource.RawQuery = query.Encode()
+		path = resource.String()
 	}
 }
 

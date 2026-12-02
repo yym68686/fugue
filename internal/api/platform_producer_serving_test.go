@@ -610,16 +610,16 @@ func reportServingProducerAPI(t *testing.T, s *Server, parent model.PlatformArti
 	t.Helper()
 	sets, err := s.preparePlatformReleaseSetConsumers(context.Background(), platformProducerPrincipal(), parent, r)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("prepare %s consumer assignments: %v", r.ReleaseChannel, err)
 	}
 	for _, set := range sets {
 		child, err := s.store.GetPlatformArtifactByIdentity(set.ArtifactKind, set.ScopeKey, set.ExpectedGeneration)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("read %s artifact for %s reports: %v", set.ArtifactKind, r.ReleaseChannel, err)
 		}
 		previous, err := s.store.ListPlatformConsumers(child.ArtifactKind, "global")
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("read prior %s consumers for %s reports: %v", set.ArtifactKind, r.ReleaseChannel, err)
 		}
 		for _, member := range platformcontrol.ProjectExpectedConsumerOwners(set).Consumers {
 			seq := int64(1)
@@ -656,7 +656,7 @@ func reportServingProducerAPI(t *testing.T, s *Server, parent model.PlatformArti
 				t.Fatal(err)
 			}
 			if _, err = s.store.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, h, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}); err != nil {
-				t.Fatal(err)
+				t.Fatalf("accept %s %s consumer report for %s: %v", member.Component, set.ArtifactKind, r.ReleaseChannel, err)
 			}
 		}
 	}

@@ -20,6 +20,8 @@ fi
 FUGUE_DATABASE_URL="$FUGUE_STORE_TEST_POSTGRES" go run ./cmd/fugue-store-setup
 psql "$FUGUE_STORE_TEST_POSTGRES" -Xq -v ON_ERROR_STOP=1 -f internal/schemamigrate/compiler_input_zero_temp.sql
 export FUGUE_DATA_CREDENTIAL_ENCRYPTION_KEY=local-disposable-postgres-fixture-key
+FUGUE_TEST_DATABASE_URL="$FUGUE_STORE_TEST_POSTGRES" \
+  go test -count=1 -timeout 1m ./internal/{schemamigrate,store} -run '^TestAppTrafficShadow(MigrationPostgres|PostgresFencesStaleResults)$'
 go test -count=1 -timeout 5m ./internal/automationshadow
 if [[ "${FUGUE_AUTOMATION_PROVISION_TEST_DSN:-}" == "" ]]; then
   FUGUE_AUTOMATION_PROVISION_TEST_DSN=$(python3 -B - "$FUGUE_STORE_TEST_POSTGRES" <<'PY'

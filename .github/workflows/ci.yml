@@ -6534,6 +6534,30 @@ jobs:
       - uses: ./.github/actions/deploy-declarative-component
         id: deploy_api_component
         with: {component: api, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
+      - name: Observe the application traffic shadow worker on the deployed revision
+        env: {BASE_SHA: '${{ github.event.before }}'}
+        run: |
+          set -euo pipefail
+          if git diff --quiet "$BASE_SHA" HEAD -- internal/api/app_traffic_shadow.go internal/store/app_traffic_shadow.go internal/schemamigrate/app_traffic_shadow.go; then
+            exit 0
+          fi
+          deadline=$((SECONDS + 45))
+          while (( SECONDS < deadline )); do
+            pods="$(kubectl --request-timeout=5s -n fugue-system get pods -l app.kubernetes.io/component=api -o json |
+              jq -r --arg revision "$GITHUB_SHA" '.items[] |
+                select(.metadata.deletionTimestamp == null and .metadata.annotations["fugue.pro/oci-revision"] == $revision) |
+                select(any(.status.containerStatuses[]?; .name == "api" and .ready)) | .metadata.name')" || pods=
+            for pod in $pods; do
+              if kubectl --request-timeout=5s -n fugue-system logs "$pod" -c api --limit-bytes=262144 |
+                  awk '/app traffic shadow worker active/ { active=1 } END { exit !active }'; then
+                printf 'Application traffic shadow worker opened its queue on revision %s\n' "$GITHUB_SHA"
+                exit 0
+              fi
+            done
+            sleep 2
+          done
+          echo 'No ready API pod on the deployed revision reported opening the shadow queue' >&2
+          exit 1
       - name: Verify the same backup worker advanced after both API Pods were replaced
         if: ${{ !cancelled() && steps.backup_execution_cleanup.outputs.selected == 'true' && steps.deploy_api_component.outcome == 'success' }}
         env:

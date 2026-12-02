@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -80,6 +81,33 @@ func TestRuntimeObservationRejectsIncompleteOrTrailingJSON(t *testing.T) {
 type brokenBody struct{}
 
 func (brokenBody) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
+
+func TestListResourcesPreservesSelectorOnContinuation(t *testing.T) {
+	const resource = "/api/v1/namespaces/test/pods"
+	var calls int
+	read := func(_ context.Context, path string, out any) error {
+		u, err := url.Parse(path)
+		if err != nil || u.Path != resource || u.Query().Get("labelSelector") != "example.test/app=app" || u.Query().Get("limit") != "100" {
+			t.Fatalf("request lost scope: %s (%v)", path, err)
+		}
+		page := out.(*ResourceList[string])
+		calls++
+		if calls == 1 {
+			page.Items = []string{"first"}
+			page.Metadata.Continue = "next+page"
+		} else {
+			if u.Query().Get("continue") != "next+page" {
+				t.Fatalf("wrong continuation: %s", path)
+			}
+			page.Items = []string{"second"}
+		}
+		return nil
+	}
+	items, err := ListResources[string](context.Background(), read, resource+"?labelSelector=example.test%2Fapp%3Dapp&limit=100")
+	if err != nil || calls != 2 || len(items) != 2 {
+		t.Fatalf("unexpected result %v, calls %d, err %v", items, calls, err)
+	}
+}
 
 func TestListResourcesDoesNotReturnPartialResultsOnCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())

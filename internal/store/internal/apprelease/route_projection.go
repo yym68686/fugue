@@ -18,8 +18,20 @@ func RouteTrafficPolicies(ctx context.Context, tx *sql.Tx) ([]model.AppTrafficPo
 	return readRows(ctx, tx, `SELECT `+appTrafficPolicySelectColumns+` FROM fugue_app_traffic_policies`, scanAppTrafficPolicy)
 }
 
-func readRows[T any](ctx context.Context, tx *sql.Tx, query string, scan func(sqlScanner) (T, error)) ([]T, error) {
-	rows, err := tx.QueryContext(ctx, query)
+func RouteTrafficInputs(ctx context.Context, tx *sql.Tx, tenant, app string) (model.AppTrafficPolicy, []model.AppRelease, error) {
+	policy, err := scanAppTrafficPolicy(tx.QueryRowContext(ctx, `SELECT `+appTrafficPolicySelectColumns+`
+FROM fugue_app_traffic_policies WHERE app_id=$1 AND tenant_id=$2`, app, tenant))
+	if err != nil {
+		return policy, nil, err
+	}
+	releases, err := readRows(ctx, tx, `SELECT `+routeBusinessReleaseSelectColumns+`
+FROM fugue_app_releases WHERE id IN ($3,$4) AND app_id=$1 AND tenant_id=$2`, scanAppRelease,
+		app, tenant, policy.StableReleaseID, policy.CandidateReleaseID)
+	return policy, releases, err
+}
+
+func readRows[T any](ctx context.Context, tx *sql.Tx, query string, scan func(sqlScanner) (T, error), args ...any) ([]T, error) {
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

@@ -24,6 +24,10 @@ func (c *managedAppStatusClient) captureReleaseEndpointOwners(ctx context.Contex
 	if err != nil {
 		return err
 	}
+	return c.indexReleaseEndpointOwners(ctx, snapshot, pods)
+}
+
+func (c *managedAppStatusClient) indexReleaseEndpointOwners(ctx context.Context, snapshot *managedAppKubeSnapshot, pods []kubeReleasePodEvidence) error {
 	byPod := make(map[string]kubeReleasePodEvidence, len(pods))
 	for _, pod := range pods {
 		key := kubeNamespacedKey(pod.Metadata.Namespace, pod.Metadata.Name)

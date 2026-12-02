@@ -17,7 +17,7 @@ func TestAppTrafficShadowMigrationPostgres(t *testing.T) {
 		t.Skip("set FUGUE_TEST_DATABASE_URL for disposable PostgreSQL integration")
 	}
 	u, err := url.Parse(address)
-	if err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test") {
+	if err != nil || (u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost") || !strings.HasPrefix(u.Path, "/fugue_test") {
 		t.Fatal("requires a disposable loopback fugue_test database")
 	}
 	base, err := sql.Open("pgx", address)

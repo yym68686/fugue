@@ -475,6 +475,10 @@ func (s *Store) ListPlatformExpectedConsumerSetsContext(ctx context.Context, fil
 }
 
 func (s *Store) GetPlatformLKG(kind, scopeKey string) (*model.PlatformLKGSnapshot, error) {
+	return s.GetPlatformLKGContext(context.Background(), kind, scopeKey)
+}
+
+func (s *Store) GetPlatformLKGContext(ctx context.Context, kind, scopeKey string) (*model.PlatformLKGSnapshot, error) {
 	kind = NormalizePlatformArtifactKind(kind)
 	scopeKey = strings.TrimSpace(strings.ToLower(scopeKey))
 	if scopeKey == "" {
@@ -483,7 +487,7 @@ func (s *Store) GetPlatformLKG(kind, scopeKey string) (*model.PlatformLKGSnapsho
 	if kind == "" {
 		return nil, ErrInvalidInput
 	}
-	return s.pgGetPlatformLKG(kind, scopeKey)
+	return s.pgGetPlatformLKG(ctx, kind, scopeKey)
 }
 
 func (s *Store) ListPlatformLKGHistory(kind, scopeKey string, limit int) ([]model.PlatformLKGSnapshot, error) {

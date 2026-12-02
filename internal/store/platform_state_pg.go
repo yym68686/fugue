@@ -2343,8 +2343,8 @@ LIMIT $3`, kind, nodeID, limit+1)
 	return consumers, nil
 }
 
-func (s *Store) pgGetPlatformLKG(kind, scopeKey string) (*model.PlatformLKGSnapshot, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (s *Store) pgGetPlatformLKG(ctx context.Context, kind, scopeKey string) (*model.PlatformLKGSnapshot, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	snapshot, err := scanPlatformLKGSnapshot(s.db.QueryRowContext(ctx, `
 SELECT id, artifact_id, artifact_kind, scope_key, scope_json, schema_version,
