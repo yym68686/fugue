@@ -7,9 +7,21 @@ import (
 	"errors"
 
 	"fugue/internal/dnsobservation/decisions"
+	"fugue/internal/passiveasn/observation"
 	"fugue/internal/platformcontrol"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
+
+func (p Ports) ReadDNS(ctx context.Context, node string, reader *decisions.PublicReader) (observation.DNSRead, error) {
+	if reader == nil {
+		return observation.DNSRead{}, errors.New("DNS observation transport unavailable")
+	}
+	claims, err := p.SelectDNSBackend(ctx, node, reader.Inspect)
+	if err != nil {
+		return observation.DNSRead{}, err
+	}
+	return reader.ReadSelected(ctx, claims)
+}
 
 // SelectDNSBackend uses only current, scoped observation facts and the live
 // transport inspector; it never receives the API's database or signing keys.

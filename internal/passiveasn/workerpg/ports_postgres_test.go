@@ -200,14 +200,15 @@ fugue_passive_asn.record_samples_v1(jsonb),fugue_passive_asn.route_inventory_v1(
 			return nil
 		},
 		ReadDNS: func(context.Context, string) (observation.DNSRead, error) {
-			return observation.DNSRead{}, errors.New("no DNS fixture")
+			t.Fatal("DNS used the caller's proof")
+			return observation.DNSRead{}, nil
 		},
 		// These callbacks must be replaced with the admitted session's ports.
 		UpdateCheckpoint: func(context.Context, func([]byte) ([]byte, error)) (bool, error) {
 			t.Fatal("checkpoint used the caller's storage")
 			return false, nil
 		},
-	})
+	}, nil)
 	readCheckpoint := func() []byte {
 		t.Helper()
 		var raw []byte

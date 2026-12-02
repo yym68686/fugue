@@ -10,6 +10,7 @@ import (
 	"errors"
 	"time"
 
+	"fugue/internal/dnsobservation/decisions"
 	"fugue/internal/model"
 	"fugue/internal/passiveasn/evidence"
 	"fugue/internal/passiveasn/observation"
@@ -77,7 +78,7 @@ const schedulerKey = "edge-passive-asn-comparison/v1"
 
 // Execute obtains verified inputs and keeps sample and checkpoint I/O on the
 // admitted session. Callers cannot substitute an unverified projection.
-func (o Observer) Execute(inputs observation.Pass) observation.ExecuteWindow {
+func (o Observer) Execute(inputs observation.Pass, dns *decisions.PublicReader) observation.ExecuteWindow {
 	return func(ctx context.Context, at time.Time) (observation.Window, bool, error) {
 		var window observation.Window
 		admitted, err := o.WithPass(ctx, func(p Ports) error {
@@ -89,6 +90,9 @@ func (o Observer) Execute(inputs observation.Pass) observation.ExecuteWindow {
 			pass.ReadSamples = p.ReadSamples
 			pass.WriteSamples = p.WriteSamples
 			pass.UpdateCheckpoint = p.UpdateCheckpoint
+			pass.ReadDNS = func(ctx context.Context, node string) (observation.DNSRead, error) {
+				return p.ReadDNS(ctx, node, dns)
+			}
 			var err error
 			window, err = pass.Run(ctx, at)
 			return err
