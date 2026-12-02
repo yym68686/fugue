@@ -42,9 +42,12 @@ func TestAppTrafficShadowPostgresFencesStaleResults(t *testing.T) {
 	if err != nil || w.AppID != app.ID || len(w.Proposal) != 0 {
 		t.Fatalf("expected pending work for the changed app, got %+v, %v", w, err)
 	}
-	captured, capturedPolicy, releases, err := s.CaptureAppTrafficShadow(ctx, w)
+	captured, rt, capturedPolicy, releases, err := s.CaptureAppTrafficShadow(ctx, w)
 	if err != nil || captured.ID != app.ID || capturedPolicy.StableReleaseID != first.ID || len(releases) != 1 || releases[0].ID != first.ID {
 		t.Fatalf("captured wrong app or release inputs: policy=%+v, releases=%d, error=%v", capturedPolicy, len(releases), err)
+	}
+	if rt.ID != model.DefaultManagedRuntimeID || rt.ID != captured.Spec.RuntimeID {
+		t.Fatalf("runtime not captured with the application: app=%q runtime=%q", captured.Spec.RuntimeID, rt.ID)
 	}
 	now := time.Now().Add(-time.Second)
 	proposal := json.RawMessage(`{"route":"test"}`)
@@ -62,7 +65,7 @@ func TestAppTrafficShadowPostgresFencesStaleResults(t *testing.T) {
 	if _, err := s.UpsertAppTrafficPolicy(policy); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := s.CaptureAppTrafficShadow(ctx, current); !errors.Is(err, ErrConflict) {
+	if _, _, _, _, err := s.CaptureAppTrafficShadow(ctx, current); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale work did not lose its revision: %v", err)
 	}
 	if saved, err := s.RecordAppTrafficShadow(ctx, current, "equivalent", proposal, now); err != nil || saved {

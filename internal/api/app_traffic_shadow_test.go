@@ -100,6 +100,41 @@ func TestAppTrafficShadowDoesNotObserveZeroWeightTargets(t *testing.T) {
 	}
 }
 
+func TestAppTrafficShadowLocalRuntimeRequiresMatchingClusterPlacement(t *testing.T) {
+	const named = "runtime-location"
+	for _, tt := range []struct {
+		name, desired, current string
+		runtime                model.Runtime
+		eligible               bool
+	}{
+		{"legacy default", model.DefaultManagedRuntimeID, "", model.Runtime{ID: model.DefaultManagedRuntimeID, Type: model.RuntimeTypeManagedShared, Status: model.RuntimeStatusActive}, true},
+		{"named local shared pool", named, named, model.Runtime{ID: named, Type: model.RuntimeTypeManagedOwned, PoolMode: model.RuntimePoolModeInternalShared, ConnectionMode: model.MachineConnectionModeCluster, Status: model.RuntimeStatusActive}, true},
+		{"migration in progress", named, "old-runtime", model.Runtime{ID: named, Type: model.RuntimeTypeManagedOwned, PoolMode: model.RuntimePoolModeInternalShared, ConnectionMode: model.MachineConnectionModeCluster, Status: model.RuntimeStatusActive}, false},
+		{"agent connected", named, named, model.Runtime{ID: named, Type: model.RuntimeTypeManagedOwned, PoolMode: model.RuntimePoolModeInternalShared, ConnectionMode: model.MachineConnectionModeAgent, Status: model.RuntimeStatusActive}, false},
+		{"dedicated", named, named, model.Runtime{ID: named, Type: model.RuntimeTypeManagedOwned, PoolMode: model.RuntimePoolModeDedicated, ConnectionMode: model.MachineConnectionModeCluster, Status: model.RuntimeStatusActive}, false},
+		{"missing metadata", named, "", model.Runtime{}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			app := model.App{Spec: model.AppSpec{RuntimeID: tt.desired, Replicas: 1}, Status: model.AppStatus{CurrentRuntimeID: tt.current}}
+			if got := appTrafficShadowUsesLocalRuntime(app, tt.runtime); got != tt.eligible {
+				t.Fatalf("eligibility = %v, want %v", got, tt.eligible)
+			}
+		})
+	}
+}
+
+func TestAppTrafficShadowWaitHonorsItsOwnCadence(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if !waitAppTrafficShadow(ctx, time.Millisecond) {
+		t.Fatal("queue did not wake at its own interval")
+	}
+	cancel()
+	if waitAppTrafficShadow(ctx, time.Minute) {
+		t.Fatal("canceled worker waited for a new interval")
+	}
+}
+
 func TestAppTrafficShadowReadsOnlySelectedWorkload(t *testing.T) {
 	app, candidate, snapshot := releaseReadinessFixture(t, true)
 	app.Spec.Replicas = 1

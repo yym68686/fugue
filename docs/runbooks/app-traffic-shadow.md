@@ -1,13 +1,18 @@
 # Application traffic shadow
 
 The shadow observes committed traffic-policy changes for existing public HTTP
-routes on the shared managed runtime. It does not publish routes, write DNS,
+routes on internal managed cluster runtimes, including named internal-shared
+pools. The desired runtime, current runtime (when reported), and positive-weight
+releases must agree; remote or migrating workloads are not eligible. The worker
+does not publish routes, write DNS,
 promote releases, or replace the global producer.
 
 The queue is coalesced by app. An unchanged policy or rolled-back transaction
 does not produce work. If a newer revision supersedes a pending one, the older
 observation cannot overwrite the new row. No existing app is enqueued at
 migration time.
+PostgreSQL notifications wake the worker on commit. The worker polls for due
+work every five seconds when notifications are absent or unavailable.
 
 The API logs `app traffic shadow worker active` after the elected worker
 successfully reads the queue. For a real application change, match

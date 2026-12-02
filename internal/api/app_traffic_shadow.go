@@ -54,9 +54,22 @@ func (s *Server) StartBackgroundAppTrafficShadow(ctx context.Context, databaseUR
 		if err != nil && ctx.Err() == nil {
 			s.log.Printf("app traffic shadow worker lock unavailable")
 		}
-		if !waitPlatformProducer(ctx, appTrafficShadowPoll) {
+		if !waitAppTrafficShadow(ctx, appTrafficShadowPoll) {
 			return
 		}
+	}
+}
+
+// The platform producer wait has a 30-second floor. The queue's fallback
+// and leadership retries must not inherit that unrelated cadence.
+func waitAppTrafficShadow(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
 	}
 }
 
@@ -106,7 +119,7 @@ func (s *Server) runAppTrafficShadow(ctx context.Context, databaseURL string) {
 			}
 		}
 		if conn == nil {
-			waitPlatformProducer(ctx, appTrafficShadowPoll)
+			waitAppTrafficShadow(ctx, appTrafficShadowPoll)
 			continue
 		}
 		waitCtx, cancel := context.WithTimeout(ctx, appTrafficShadowPoll)
@@ -147,12 +160,17 @@ func (s *Server) processAppTrafficShadow(ctx context.Context, w store.AppTraffic
 }
 
 func (s *Server) evaluateAppTrafficShadow(ctx context.Context, w store.AppTrafficShadowWork) (string, json.RawMessage, error) {
-	app, policy, releases, err := s.store.CaptureAppTrafficShadow(ctx, w)
+	app, rt, policy, releases, err := s.store.CaptureAppTrafficShadow(ctx, w)
 	if err != nil {
 		return "", nil, err
 	}
-	if app.Spec.Replicas <= 0 || app.Spec.RuntimeID != model.DefaultManagedRuntimeID || appUsesKnownNonHTTPRouteProtocol(app) {
+	if !appTrafficShadowUsesLocalRuntime(app, rt) || appUsesKnownNonHTTPRouteProtocol(app) {
 		return "", nil, errAppTrafficShadowIneligible
+	}
+	for _, target := range appTrafficShadowReleaseTargets(policy, releases) {
+		if target.RuntimeID != rt.ID {
+			return "", nil, errAppTrafficShadowIneligible
+		}
 	}
 	baseline, err := s.readAppTrafficShadowBaseline(ctx, w)
 	if err != nil {
@@ -204,6 +222,17 @@ func (s *Server) evaluateAppTrafficShadow(ctx context.Context, w store.AppTraffi
 		return "computed", payload, err
 	}
 	return "already_published", nil, nil
+}
+
+func appTrafficShadowUsesLocalRuntime(app model.App, rt model.Runtime) bool {
+	if app.Spec.Replicas <= 0 || rt.ID == "" || rt.ID != app.Spec.RuntimeID || rt.Status != model.RuntimeStatusActive ||
+		(app.Status.CurrentRuntimeID != "" && app.Status.CurrentRuntimeID != rt.ID) || !model.RuntimeIsInternal(rt) {
+		return false
+	}
+	// The default runtime predates explicit connection modes; named shared
+	// pools must independently identify themselves as local cluster runtimes.
+	return rt.ConnectionMode == model.MachineConnectionModeCluster ||
+		(rt.ID == model.DefaultManagedRuntimeID && rt.Type == model.RuntimeTypeManagedShared && rt.ConnectionMode == "")
 }
 
 func calculateAppTrafficShadow(app model.App, policy model.AppTrafficPolicy, routes []platformconfig.CompiledRoute, releases []platformconfig.ReleaseObservation, at time.Time) ([]platformconfig.CompiledRoute, error) {

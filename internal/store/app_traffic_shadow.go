@@ -4,10 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"fugue/internal/model"
 	"fugue/internal/store/internal/apprelease"
+	"fugue/internal/store/internal/runtimepg"
 )
 
 type AppTrafficShadowWork struct {
@@ -28,32 +30,39 @@ ORDER BY next_attempt_at,revision LIMIT 1`).Scan(&w.TenantID, &w.AppID, &w.Revis
 	return w, mapDBErr(err)
 }
 
-func (s *Store) CaptureAppTrafficShadow(ctx context.Context, w AppTrafficShadowWork) (model.App, model.AppTrafficPolicy, []model.AppRelease, error) {
+func (s *Store) CaptureAppTrafficShadow(ctx context.Context, w AppTrafficShadowWork) (model.App, model.Runtime, model.AppTrafficPolicy, []model.AppRelease, error) {
 	var app model.App
+	var rt model.Runtime
 	var policy model.AppTrafficPolicy
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
-		return app, policy, nil, err
+		return app, rt, policy, nil, err
 	}
 	defer tx.Rollback()
 	var current int64
 	if err = tx.QueryRowContext(ctx, `SELECT revision FROM fugue_app_traffic_shadow WHERE app_id=$1 AND tenant_id=$2`, w.AppID, w.TenantID).Scan(&current); err != nil {
-		return app, policy, nil, mapDBErr(err)
+		return app, rt, policy, nil, mapDBErr(err)
 	}
 	if current != w.Revision {
-		return app, policy, nil, ErrConflict
+		return app, rt, policy, nil, ErrConflict
 	}
 	app, err = scanApp(tx.QueryRowContext(ctx, `SELECT `+routeBusinessAppSelectColumns+`
 FROM fugue_apps WHERE id=$1 AND tenant_id=$2 AND `+appVisiblePhasePredicate, w.AppID, w.TenantID))
 	if err != nil {
-		return app, policy, nil, mapDBErr(err)
+		return app, rt, policy, nil, mapDBErr(err)
 	}
 	normalizeAppStatusForRead(&app)
+	rt, err = runtimepg.GetTx(ctx, tx, app.Spec.RuntimeID, false)
+	// Missing runtime metadata is not permission to treat a workload as local.
+	// Return the observation so the worker can explicitly mark it ineligible.
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return app, rt, policy, nil, err
+	}
 	policy, releases, err := apprelease.RouteTrafficInputs(ctx, tx, w.TenantID, w.AppID)
 	if err != nil {
-		return app, policy, nil, mapDBErr(err)
+		return app, rt, policy, nil, mapDBErr(err)
 	}
-	return routeBusinessAppProjection(app), policy, releases, tx.Commit()
+	return routeBusinessAppProjection(app), rt, policy, releases, tx.Commit()
 }
 
 // An in-flight observation cannot overwrite a newer desired revision, or an
