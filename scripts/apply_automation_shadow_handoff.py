@@ -1,8 +1,10 @@
 """Transfer the Automation Shadow scheduler through the existing Actions lane."""
 
 import argparse
+from ipaddress import ip_address
 import json
 from pathlib import Path
+import re
 import subprocess
 import time
 
@@ -43,29 +45,80 @@ def admit_workloads(provision, declaration):
                                 capture_output=True, timeout=10)
         if result.returncode != 0:
             raise ProvisionError("the API or its rollback predates Automation Shadow fencing")
+    pod_addresses = {}
+    for owner, pods in (("api", api_pods), ("worker", worker_pods)):
+        for name, uid in pods:
+            pod = provision.get("pod", name)
+            if pod["metadata"]["uid"] != uid or pod["metadata"].get("deletionTimestamp"):
+                raise ProvisionError("scheduler Pod changed during admission")
+            addresses = {pod["status"]["podIP"], *(x["ip"] for x in pod["status"].get("podIPs", []))}
+            for address in map(ip_address, addresses):
+                key = str(address)
+                if key in pod_addresses:
+                    raise ProvisionError("scheduler Pods do not have distinct network identities")
+                pod_addresses[key] = (owner, name, uid)
     return {"api": api, "apiRollback": api_lkg, "apiPods": api_pods,
-            "worker": worker, "workerRollback": worker_lkg, "workerPods": worker_pods}
+            "worker": worker, "workerRollback": worker_lkg, "workerPods": worker_pods,
+            "podAddresses": pod_addresses}
 
 
-def observe_database(provision, primary):
+def observe_database(provision, primary, pod_addresses):
     rows = provision.sql(primary, f"""
 BEGIN READ ONLY;
 SET LOCAL statement_timeout = '3s';
 {provision.identity_sql()}
-WITH lock_key AS (SELECT hashtextextended('automation-shadow-control-loop',0) AS key)
+WITH lock_key AS (SELECT hashtextextended('automation-shadow-control-loop',0) AS key),
+lock_holders AS (
+    SELECT CASE WHEN a.usename = '{provision.config["role"]}' THEN 'worker'
+                WHEN a.usesysid = (SELECT relowner FROM pg_class WHERE oid='public.fugue_apps'::regclass)
+                THEN 'api' ELSE 'unknown' END AS role,
+           host(a.client_addr) AS address
+    FROM pg_locks l CROSS JOIN lock_key LEFT JOIN pg_stat_activity a ON a.pid=l.pid
+    WHERE l.locktype='advisory' AND l.granted AND l.mode='ExclusiveLock' AND l.objsubid=1
+      AND l.database=(SELECT oid FROM pg_database WHERE datname=current_database())
+      AND l.classid::bigint=(key >> 32 & 4294967295) AND l.objid::bigint=(key & 4294967295)
+)
 SELECT jsonb_build_object('owner', fugue_automation_shadow.read_owner_v1(),
     'cursor', fugue_automation_shadow.read_cursor_v1() IS NOT NULL,
     'gateReady', fugue_automation_shadow.read_gate_policy_v1() IS NOT NULL,
     'completed', p.completed, 'failed', p.failed, 'lastSuccessfulAt', p.last_successful_at,
-    'holders', (SELECT count(*) FROM pg_locks l, lock_key
-        WHERE l.locktype='advisory' AND l.granted AND l.mode='ExclusiveLock' AND l.objsubid=1
-          AND l.classid::bigint=(key >> 32 & 4294967295) AND l.objid::bigint=(key & 4294967295)))
+    'lockHolders', (SELECT COALESCE(jsonb_agg(to_jsonb(lock_holders)), '[]'::jsonb) FROM lock_holders))
 FROM fugue_automation_shadow.read_progress_v1() AS p;
 COMMIT;
 """).splitlines()
     if len(rows) != 2 or rows[0] != "1":
         raise ProvisionError("automation handoff database identity is unavailable")
-    return json.loads(rows[1])
+    report = json.loads(rows[1])
+    report["lockHolders"] = [identify_holder(holder, pod_addresses) for holder in report["lockHolders"]]
+    return report
+
+
+def identify_holder(holder, pod_addresses):
+    bound = pod_addresses.get(holder["address"])
+    if bound is None or bound[0] != holder["role"]:
+        return {"owner": "unknown"}
+    return dict(zip(("owner", "pod", "uid"), bound))
+
+
+def exclusive_holder(database, owner):
+    holders = database["lockHolders"]
+    if len(holders) == 1 and holders[0]["owner"] == owner:
+        return holders[0]
+    return None
+
+
+def api_progress(provision, pod):
+    if not matches(pod, NAME):
+        raise ProvisionError("invalid automation API Pod")
+    path = f"/api/v1/namespaces/{provision.config['namespace']}/pods/{pod}:9090/proxy/metrics"
+    metrics = provision.kube("get", "--raw", path)
+    prefix = "^fugue_automation_shadow_loop_"
+    leader = re.findall(prefix + r"leader ([01])(?:\.0+)?$", metrics, re.MULTILINE)
+    success = re.findall(prefix + r"last_success_timestamp_seconds ([0-9]{1,12})(?:\.[0-9]+)?$",
+                         metrics, re.MULTILINE)
+    if len(leader) != 1 or len(success) > 1:
+        raise ProvisionError("automation API Pod metrics are missing or malformed")
+    return leader[0] == "1", int(success[0]) if success else 0
 
 
 def worker_status(provision, pod):
@@ -116,10 +169,13 @@ def transfer(provision, declaration, boundary):
     workload = admit_workloads(provision, declaration)
     pod = workload["workerPods"][0][0]
     primary = provision.find_primary()
-    previous = observe_database(provision, primary[0])
+    addresses = workload["podAddresses"]
+    previous = observe_database(provision, primary[0], addresses)
     if previous["owner"] == before:
+        if exclusive_holder(previous, before) is None:
+            raise ProvisionError("the declared current scheduler does not hold the database lock")
         status = worker_status(provision, pod)
-        if status["owns_writer"] != (before == "worker") or (before == "api" and status["leader"]):
+        if status["owns_writer"] != (before == "worker") or status["leader"] != (before == "worker"):
             raise ProvisionError("automation worker status differs from persisted ownership")
         for attempt in range(10):
             if provision.find_primary() != primary or admit_workloads(provision, declaration) != workload:
@@ -133,28 +189,40 @@ def transfer(provision, declaration, boundary):
                 time.sleep(3)
     elif previous["owner"] != after:
         raise ProvisionError("persisted owner is outside the declared automation transition")
-    changed = observe_database(provision, primary[0])
+    changed = observe_database(provision, primary[0], addresses)
     if changed["owner"] != after:
         raise ProvisionError("automation shadow owner transition did not persist")
     report = {"schema": "fugue.automation-shadow-handoff-receipt/v1", "workloads": workload,
               "before": previous, "after": changed, "activePassObserved": False}
     boundary.write_text(json.dumps(report, sort_keys=True) + "\n")
+    api_baseline = {name: api_progress(provision, name)[1] for name, _ in workload["apiPods"]} if after == "api" else {}
     for _ in range(24):
         if provision.find_primary() != primary:
             raise ProvisionError("database primary changed during handoff verification")
-        current = observe_database(provision, primary[0])
+        current = observe_database(provision, primary[0], addresses)
         if current["owner"] != after:
             raise ProvisionError("writer ownership changed during handoff verification")
         status = worker_status(provision, pod)
+        holder = exclusive_holder(current, after)
         worker_active = (status["owns_writer"] and status["leader"] and current["completed"] > previous["completed"]
-                         and current["failed"] == previous["failed"] and current["holders"] == 1)
-        api_active = (not status["owns_writer"] and not status["leader"] and current["holders"] == 1
-                      and current["completed"] == changed["completed"])
+                         and current["failed"] == previous["failed"] and holder is not None)
+        api_active = False
+        api_success = None
+        if (after == "api" and holder is not None and not status["owns_writer"] and not status["leader"]
+                and current["completed"] == changed["completed"]):
+            api_leader, api_success = api_progress(provision, holder["pod"])
+            api_active = api_leader and api_success > api_baseline[holder["pod"]]
         active = worker_active if after == "worker" else api_active
         if active:
             if admit_workloads(provision, declaration) != workload:
                 raise ProvisionError("workloads changed during the automation verification")
-            return {**report, "after": current, "activePassObserved": after == "worker", "apiLockRestored": after == "api"}
+            final = observe_database(provision, primary[0], addresses)
+            if final["owner"] != after or exclusive_holder(final, after) != holder:
+                raise ProvisionError("scheduler changed during final verification")
+            if final["failed"] != current["failed"] or (after == "api" and final["completed"] != changed["completed"]):
+                raise ProvisionError("unexpected worker progress during final verification")
+            return {**report, "after": final, "activePassObserved": after == "worker", "apiLockRestored": after == "api",
+                    "apiSuccessfulPassAt": api_success}
         time.sleep(5)
     raise ProvisionError("new automation shadow scheduler did not establish exclusive progress")
 
