@@ -14,6 +14,7 @@ import (
 
 	"fugue/internal/buildadmission"
 	"fugue/internal/config"
+	"fugue/internal/controller/internal/githubsync"
 	"fugue/internal/model"
 	"fugue/internal/sourceimport"
 )
@@ -209,7 +210,7 @@ func TestGitHubOOMAdmissionStopsRepeatedOperationsAndResumes(t *testing.T) {
 	next.CommitSHA = strings.Repeat("b", 40)
 	// Capacity recovery must also resume an input whose old automatic failure
 	// budget was exhausted, without creating duplicate pending operations.
-	for i := 0; i < gitHubTrackedCommitMaxAutomaticFailures; i++ {
+	for i := 0; i < githubsync.MaxAutomaticFailures; i++ {
 		op, err := state.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, DesiredSpec: &app.Spec, DesiredSource: &next})
 		if err != nil {
 			t.Fatal(err)
@@ -238,7 +239,7 @@ func TestGitHubOOMAdmissionStopsRepeatedOperationsAndResumes(t *testing.T) {
 		}
 	}
 	ops, err := state.ListOperations(tenant.ID, false)
-	if err != nil || len(ops) != gitHubTrackedCommitMaxAutomaticFailures {
+	if err != nil || len(ops) != githubsync.MaxAutomaticFailures {
 		t.Fatal("blocked sync created operations", ops, err)
 	}
 	observed, err := state.GetApp(app.ID)
@@ -253,7 +254,7 @@ func TestGitHubOOMAdmissionStopsRepeatedOperationsAndResumes(t *testing.T) {
 		t.Fatal(err)
 	}
 	ops, err = state.ListOperations(tenant.ID, false)
-	if err != nil || len(ops) != gitHubTrackedCommitMaxAutomaticFailures+1 {
+	if err != nil || len(ops) != githubsync.MaxAutomaticFailures+1 {
 		t.Fatal("capacity recovery did not queue exactly once", ops, err)
 	}
 }

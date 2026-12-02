@@ -1,0 +1,68 @@
+package operationread
+
+import (
+	"bytes"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+
+	"fugue/internal/model"
+)
+
+type rowScanner interface{ Scan(...any) error }
+
+// Scan decodes the persisted operation projection, including legacy sources.
+func Scan(scanner rowScanner) (model.Operation, error) {
+	var op model.Operation
+	var desiredReplicas sql.NullInt64
+	var desiredSpecRaw []byte
+	var desiredSourceRaw []byte
+	var startedAt sql.NullTime
+	var completedAt sql.NullTime
+	if err := scanner.Scan(&op.ID, &op.TenantID, &op.Type, &op.Status, &op.ExecutionMode, &op.RequestedByType, &op.RequestedByID, &op.AppID, &op.ServiceID, &op.SourceRuntimeID, &op.TargetRuntimeID, &desiredReplicas, &desiredSpecRaw, &desiredSourceRaw, &op.ResultMessage, &op.ManifestPath, &op.AssignedRuntimeID, &op.ErrorMessage, &op.CreatedAt, &op.UpdatedAt, &startedAt, &completedAt); err != nil {
+		return model.Operation{}, err
+	}
+	if desiredReplicas.Valid {
+		value := int(desiredReplicas.Int64)
+		op.DesiredReplicas = &value
+	}
+	desiredSpec, err := decodeJSONPointer[model.AppSpec](desiredSpecRaw)
+	if err != nil {
+		return model.Operation{}, err
+	}
+	model.ApplyAppSpecDefaults(desiredSpec)
+	desiredSource, desiredOriginSource, err := DecodeOperationSource(desiredSourceRaw)
+	if err != nil {
+		return model.Operation{}, err
+	}
+	op.DesiredSpec = desiredSpec
+	op.DesiredSource = desiredSource
+	op.DesiredOriginSource = desiredOriginSource
+	op.ConfigBaseSpec, err = DecodeConfigBase(desiredSourceRaw)
+	if err != nil {
+		return op, err
+	}
+	op.StorageUnmount, err = decodeStorageUnmount(desiredSourceRaw)
+	if err != nil {
+		return model.Operation{}, err
+	}
+	if startedAt.Valid {
+		op.StartedAt = &startedAt.Time
+	}
+	if completedAt.Valid {
+		op.CompletedAt = &completedAt.Time
+	}
+	return op, nil
+}
+
+func decodeJSONPointer[T any](raw []byte) (*T, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil, nil
+	}
+	var out T
+	if err := json.Unmarshal(trimmed, &out); err != nil {
+		return nil, fmt.Errorf("unmarshal json pointer: %w", err)
+	}
+	return &out, nil
+}

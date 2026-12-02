@@ -26,7 +26,7 @@ class ReplayTest(unittest.TestCase):
 
                 def gate(*, shadow_select, shadow_result, shadow_build_first, shadow_full_timeout):
                     self.assertTrue(shadow_build_first)
-                    self.assertEqual(shadow_full_timeout, prepush_replay.prepush_local.FULL_VERIFICATION_TIMEOUT_SECONDS)
+                    self.assertEqual(shadow_full_timeout, prepush_replay.prepush.MAX_SHADOW_FULL_TIMEOUT_SECONDS)
                     shadow_result({
                         "status": "pass", "elapsedLimitMs": shadow_full_timeout * 1000,
                         "selection": shadow_select("base"),

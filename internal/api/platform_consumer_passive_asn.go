@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/api/internal/passiveobservation"
 	"fugue/internal/auth"
 	"fugue/internal/edgequality"
 	"fugue/internal/httpx"
@@ -135,8 +136,8 @@ func passiveASNAuthorized(artifact model.PlatformArtifact) bool {
 func (s *Server) makePassiveASNPublication(ctx context.Context, a model.PlatformConsumerAssignment, claims platformcontrol.PlatformComponentIdentityClaims, now time.Time) (passiveasn.Publication, bool) {
 	p := passiveasn.Publication{Mode: "shadow", DNSArtifactID: a.ArtifactID, DNSDigest: a.ContentHash, ReleaseSetID: a.ReleaseSetID,
 		ConsumerSetID: a.ExpectedConsumerSetID, FencingToken: a.FencingToken, NodeID: claims.NodeID}
-	resolvers := s.passiveASN.resolvers.Load()
-	if resolvers == nil || now.Sub(resolvers.PublishedAt) > 8*24*time.Hour {
+	resolvers, ok := s.passiveASN.Resolvers()
+	if !ok || now.Sub(resolvers.PublishedAt) > 8*24*time.Hour {
 		return p, false
 	}
 	raw, err := s.store.ReadObservationCheckpoint(ctx, passiveASNCheckpointKey)
@@ -158,22 +159,22 @@ func (s *Server) makePassiveASNPublication(ctx context.Context, a model.Platform
 		s.inspectDNSBackend(ctx, claims, platformcontrol.PlatformConsumerHeartbeatEnvelope{}, nil) == http.StatusOK {
 		p.Mode = "active"
 	}
-	lookup, _, err := buildPassiveASNResolver(policies)
+	lookup, _, err := passiveobservation.BuildResolver(policies)
 	if err != nil {
 		return p, false
 	}
 	if cp.Mapping == "ripe-ris-v1" {
-		index := s.passiveASN.ris.Load()
+		mapping, sourceAt := s.passiveASN.Mapping()
 		for _, policy := range policies {
 			if len(policy.Rules) != 0 {
 				return p, false
 			}
 		}
-		if index == nil || now.Sub(index.SourceAt) > passiveasn.MaxSourceAge {
+		if mapping == nil || now.Sub(sourceAt) > passiveasn.MaxSourceAge {
 			return p, false
 		}
-		lookup = index.Lookup
-		p.ExpiresAt = minPassiveASNTime(p.ExpiresAt, index.SourceAt.Add(passiveasn.MaxSourceAge))
+		lookup = mapping
+		p.ExpiresAt = minPassiveASNTime(p.ExpiresAt, sourceAt.Add(passiveasn.MaxSourceAge))
 	} else if digest, err := platformconfig.Digest(policies); err != nil || digest != cp.Mapping {
 		return p, false
 	}
@@ -196,7 +197,7 @@ func (s *Server) makePassiveASNPublication(ctx context.Context, a model.Platform
 	}
 	slices.SortFunc(pairs, func(a, b edgequality.PassiveASNComparison) int { return strings.Compare(a.Key(), b.Key()) })
 	for _, pair := range pairs {
-		if !passiveASNMatchesMapping(pair, lookup) {
+		if !passiveobservation.MatchesMapping(pair, lookup) {
 			continue
 		}
 		valid := true

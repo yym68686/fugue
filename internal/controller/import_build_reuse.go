@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/buildadmission"
+	"fugue/internal/controller/internal/githubsync"
 	"fugue/internal/model"
 	"fugue/internal/sourceimport"
 	"fugue/internal/store"
@@ -164,7 +165,7 @@ func (s *Service) reusableGitHubBuild(ctx context.Context, app model.App, finger
 
 // Changed decisions are emitted once; polling blocked intent never creates a
 // new failed operation. Neither credentials nor environment values are recorded.
-func (s *Service) recordGitHubReleaseDecision(ctx context.Context, app model.App, commit, fingerprint, decision string, state trackedGitHubCommitState, inventoryCount int) {
+func (s *Service) recordGitHubReleaseDecision(ctx context.Context, app model.App, commit, fingerprint, decision string, state githubsync.RetryState, inventoryCount int) {
 	fact := struct {
 		Commit           string `json:"commit"`
 		Fingerprint      string `json:"input_fingerprint"`
@@ -173,7 +174,7 @@ func (s *Service) recordGitHubReleaseDecision(ctx context.Context, app model.App
 		FailureOperation string `json:"last_failure_operation_id"`
 		ManualOperation  string `json:"last_manual_operation_id"`
 		InventoryCount   int    `json:"operation_inventory_count"`
-	}{commit, fingerprint, decision, state.consecutiveAutomaticFailures, state.lastAutomaticFailure.ID, state.lastManualOperation.ID, inventoryCount}
+	}{commit, fingerprint, decision, state.ConsecutiveFailures, state.LastFailure.ID, state.LastManual.ID, inventoryCount}
 	encoded, _ := json.Marshal(fact)
 	changed := false
 	written, err := s.Store.UpdateObservationCheckpoint(ctx, "github-release-decision/v1/"+app.TenantID+"/"+app.ID, func(raw []byte) ([]byte, error) {
@@ -195,10 +196,10 @@ func (s *Service) recordGitHubReleaseDecision(ctx context.Context, app model.App
 	if s.Logger != nil {
 		s.Logger.Printf("github release decision app=%s facts=%s", app.ID, encoded)
 	}
-	if state.lastAutomaticFailure.ID != "" {
+	if state.LastFailure.ID != "" {
 		var payload map[string]any
 		_ = json.Unmarshal(encoded, &payload)
-		s.recordOperationEvidenceBestEffort(model.OperationEvidence{TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID, OperationID: state.lastAutomaticFailure.ID,
+		s.recordOperationEvidenceBestEffort(model.OperationEvidence{TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID, OperationID: state.LastFailure.ID,
 			Type: "source_release_decision", Source: model.OperationEvidenceSourceImportController, ObservedAt: time.Now().UTC(),
 			Severity: model.OperationEvidenceSeverityInfo, Confidence: model.OperationEvidenceConfidenceConfirmed,
 			Summary: "Automatic source release: " + decision, Payload: payload, PayloadVersion: 1, RedactionStatus: model.OperationEvidenceRedactionRedacted})

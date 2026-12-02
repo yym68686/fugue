@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"fugue/internal/api/internal/passiveobservation"
 	"fugue/internal/dnsfacts"
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
@@ -64,16 +65,16 @@ func (s *Server) loadFleetDefaultRanks(ctx context.Context, now time.Time) fleet
 	if err != nil || len(policies) == 0 {
 		return input
 	}
-	resolve, ruleCount, err := buildPassiveASNResolver(policies)
+	resolve, ruleCount, err := passiveobservation.BuildResolver(policies)
 	if err != nil {
 		return input
 	}
 	if checkpoint.Mapping == "ripe-ris-v1" {
-		index := s.passiveASN.ris.Load()
-		if ruleCount != 0 || index == nil || index.SourceAt.After(now) || now.Sub(index.SourceAt) > passiveasn.MaxSourceAge {
+		mapping, sourceAt := s.passiveASN.Mapping()
+		if ruleCount != 0 || mapping == nil || sourceAt.After(now) || now.Sub(sourceAt) > passiveasn.MaxSourceAge {
 			return input
 		}
-		resolve = index.Lookup
+		resolve = mapping
 	} else if mapping, err := platformconfig.Digest(policies); err != nil || checkpoint.Mapping != mapping {
 		return input
 	}

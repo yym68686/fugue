@@ -19,6 +19,7 @@ import (
 	"fugue/internal/store/internal/billingpausepg"
 	"fugue/internal/store/internal/machines"
 	"fugue/internal/store/internal/runtimepg"
+	"fugue/internal/store/operationread"
 )
 
 // Deleted app tombstones are filtered before JSON decoding. The read path
@@ -3975,30 +3976,7 @@ func (s *Store) pgListImageOperationsByApps(tenantID string, platformAdmin bool,
 func (s *Store) pgListActiveOperations() ([]model.Operation, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-
-	rows, err := s.db.QueryContext(ctx, `
-SELECT id, tenant_id, type, status, execution_mode, requested_by_type, requested_by_id, app_id, service_id, source_runtime_id, target_runtime_id, desired_replicas, desired_spec_json, desired_source_json, result_message, manifest_path, assigned_runtime_id, error_message, created_at, updated_at, started_at, completed_at
-FROM fugue_operations
-WHERE status IN ($1, $2, $3)
-ORDER BY created_at ASC, id ASC
-`, model.OperationStatusPending, model.OperationStatusRunning, model.OperationStatusWaitingAgent)
-	if err != nil {
-		return nil, fmt.Errorf("list active operations: %w", err)
-	}
-	defer rows.Close()
-
-	ops := make([]model.Operation, 0)
-	for rows.Next() {
-		op, err := scanOperation(rows)
-		if err != nil {
-			return nil, err
-		}
-		ops = append(ops, op)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate active operations: %w", err)
-	}
-	return ops, nil
+	return operationread.ListActive(ctx, s.db)
 }
 
 func (s *Store) pgFirstActiveDeployOperationForAppTx(ctx context.Context, tx *sql.Tx, appID, tenantID string) (model.Operation, bool, error) {
@@ -5797,46 +5775,7 @@ func scanIdempotencyRecord(scanner sqlScanner) (model.IdempotencyRecord, error) 
 }
 
 func scanOperation(scanner sqlScanner) (model.Operation, error) {
-	var op model.Operation
-	var desiredReplicas sql.NullInt64
-	var desiredSpecRaw []byte
-	var desiredSourceRaw []byte
-	var startedAt sql.NullTime
-	var completedAt sql.NullTime
-	if err := scanner.Scan(&op.ID, &op.TenantID, &op.Type, &op.Status, &op.ExecutionMode, &op.RequestedByType, &op.RequestedByID, &op.AppID, &op.ServiceID, &op.SourceRuntimeID, &op.TargetRuntimeID, &desiredReplicas, &desiredSpecRaw, &desiredSourceRaw, &op.ResultMessage, &op.ManifestPath, &op.AssignedRuntimeID, &op.ErrorMessage, &op.CreatedAt, &op.UpdatedAt, &startedAt, &completedAt); err != nil {
-		return model.Operation{}, err
-	}
-	if desiredReplicas.Valid {
-		value := int(desiredReplicas.Int64)
-		op.DesiredReplicas = &value
-	}
-	desiredSpec, err := decodeJSONPointer[model.AppSpec](desiredSpecRaw)
-	if err != nil {
-		return model.Operation{}, err
-	}
-	model.ApplyAppSpecDefaults(desiredSpec)
-	desiredSource, desiredOriginSource, err := decodeOperationSourceState(desiredSourceRaw)
-	if err != nil {
-		return model.Operation{}, err
-	}
-	op.DesiredSpec = desiredSpec
-	op.DesiredSource = desiredSource
-	op.DesiredOriginSource = desiredOriginSource
-	op.ConfigBaseSpec, err = decodeOperationConfigBase(desiredSourceRaw)
-	if err != nil {
-		return op, err
-	}
-	op.StorageUnmount, err = decodeOperationStorageUnmount(desiredSourceRaw)
-	if err != nil {
-		return model.Operation{}, err
-	}
-	if startedAt.Valid {
-		op.StartedAt = &startedAt.Time
-	}
-	if completedAt.Valid {
-		op.CompletedAt = &completedAt.Time
-	}
-	return op, nil
+	return operationread.Scan(scanner)
 }
 
 func scanOperationSummary(scanner sqlScanner) (model.Operation, error) {

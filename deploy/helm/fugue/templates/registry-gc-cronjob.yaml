@@ -96,10 +96,15 @@ spec:
 
                   maintenance_safe() {
                     local builders imports retention
-                    builders="$(active_builder_jobs)"
-                    imports="$(active_imports)"
-                    retention="$(active_retention_jobs)"
-                    if [[ "${builders}" -gt 0 || "${imports}" -gt 0 || "${retention}" -gt 0 ]]; then
+                    if ! builders="$(active_builder_jobs)" || ! imports="$(active_imports)" || ! retention="$(active_retention_jobs)"; then
+                      log "abort GC: unable to verify active maintenance dependencies"
+                      return 1
+                    fi
+                    if ! [[ "${builders}" =~ ^(0|[1-9][0-9]*)$ && "${imports}" =~ ^(0|[1-9][0-9]*)$ && "${retention}" =~ ^(0|[1-9][0-9]*)$ ]]; then
+                      log "abort GC: invalid maintenance dependency count"
+                      return 1
+                    fi
+                    if [[ "${builders}" != 0 || "${imports}" != 0 || "${retention}" != 0 ]]; then
                       log "skip GC: active_builder_jobs=${builders} active_import_operations=${imports} active_retention_jobs=${retention}"
                       return 1
                     fi

@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
-	"time"
 
 	"fugue/internal/buildadmission"
+	"fugue/internal/controller/internal/githubsync"
 	"fugue/internal/model"
 	"fugue/internal/store"
 )
@@ -126,12 +126,12 @@ func (s *Service) syncGitHubApps(ctx context.Context) error {
 			s.Logger.Printf("github sync tracked commit lookup failed for app=%s latest_commit=%s: %v", app.ID, shortCommitSHA(latestCommit), err)
 			continue
 		}
-		trackedCommitStates := collectTrackedGitHubCommitStates(ops)
+		trackedCommitStates := githubsync.CollectRetryStates(ops)
 		var retryBaseOperation *model.Operation
-		state, found := trackedCommitStates[trackedGitHubCommitStateKey(app.ID, latestCommit)]
+		state, found := trackedCommitStates.ForCommit(app.ID, latestCommit)
 		if found {
-			if strings.TrimSpace(state.lastManualOperation.ID) != "" {
-				retryBaseOperation = &state.lastManualOperation
+			if strings.TrimSpace(state.LastManual.ID) != "" {
+				retryBaseOperation = &state.LastManual
 			}
 		}
 		buildSpec, buildSource := gitHubRetryInputs(app, retryBaseOperation)
@@ -191,9 +191,9 @@ func (s *Service) syncGitHubApps(ctx context.Context) error {
 				continue
 			}
 		}
-		if found && !wasOOMBlocked && !buildadmission.PolicyChangedSinceFailure(ledger, state.lastAutomaticFailure, fingerprint) &&
-			!(reusable != nil && gitHubTrackedCommitBillingFailure(state.lastAutomaticFailure)) &&
-			!gitHubTrackedCommitRetryReady(state, currentTime, s.Config.GitHubSyncRetryBaseDelay, s.Config.GitHubSyncRetryMaxDelay) {
+		if found && !wasOOMBlocked && !buildadmission.PolicyChangedSinceFailure(ledger, state.LastFailure, fingerprint) &&
+			!(reusable != nil && githubsync.BillingFailure(state.LastFailure)) &&
+			!githubsync.RetryReady(state, currentTime, s.Config.GitHubSyncRetryBaseDelay, s.Config.GitHubSyncRetryMaxDelay) {
 			s.recordGitHubReleaseDecision(ctx, app, latestCommit, fingerprint, "blocked_retry_budget_or_backoff", state, len(ops))
 			continue
 		}
@@ -230,7 +230,7 @@ func (s *Service) syncGitHubApps(ctx context.Context) error {
 		if wasOOMBlocked {
 			decision = "queued_build_after_memory_admission_recovered"
 		}
-		if buildadmission.PolicyChangedSinceFailure(ledger, state.lastAutomaticFailure, fingerprint) {
+		if buildadmission.PolicyChangedSinceFailure(ledger, state.LastFailure, fingerprint) {
 			decision = "queued_build_after_input_policy_change"
 		}
 		if reusable != nil {
@@ -262,21 +262,6 @@ func (s *Service) resolveLatestGitHubCommit(ctx context.Context, source model.Ap
 		strings.TrimSpace(source.RepoAuthToken),
 		strings.TrimSpace(source.RepoBranch),
 	)
-}
-
-func trackedGitHubCommitForOperation(op model.Operation) string {
-	switch op.Type {
-	case model.OperationTypeImport, model.OperationTypeDeploy:
-	default:
-		return ""
-	}
-	if op.DesiredOriginSource != nil && model.IsGitHubAppSourceType(op.DesiredOriginSource.Type) {
-		return strings.TrimSpace(op.DesiredOriginSource.CommitSHA)
-	}
-	if op.DesiredSource != nil && model.IsGitHubAppSourceType(op.DesiredSource.Type) {
-		return strings.TrimSpace(op.DesiredSource.CommitSHA)
-	}
-	return ""
 }
 
 func queueableGitHubSource(source model.AppSource, branch string, commit string) (model.AppSource, error) {
@@ -377,160 +362,4 @@ func shortCommitSHA(value string) string {
 		return value[:12]
 	}
 	return value
-}
-
-type trackedGitHubCommitState struct {
-	consecutiveAutomaticFailures int
-	lastAutomaticFailure         model.Operation
-	lastManualOperation          model.Operation
-}
-
-const (
-	gitHubTrackedCommitMaxAutomaticFailures       = 3
-	gitHubTrackedCommitTransientFailureRetryDelay = 30 * time.Second
-)
-
-func collectTrackedGitHubCommitStates(ops []model.Operation) map[string]trackedGitHubCommitState {
-	states := make(map[string]trackedGitHubCommitState)
-	for _, op := range ops {
-		appID := strings.TrimSpace(op.AppID)
-		commit := trackedGitHubCommitForOperation(op)
-		if appID == "" || commit == "" {
-			continue
-		}
-
-		key := trackedGitHubCommitStateKey(appID, commit)
-		state := states[key]
-		if gitHubTrackedCommitResetOperation(op) {
-			state.consecutiveAutomaticFailures = 0
-			state.lastAutomaticFailure = model.Operation{}
-		}
-		if gitHubTrackedCommitManualOperation(op) {
-			state.lastManualOperation = op
-		}
-		if gitHubTrackedCommitAutomaticFailure(op) {
-			state.consecutiveAutomaticFailures++
-			state.lastAutomaticFailure = op
-		}
-		states[key] = state
-	}
-	return states
-}
-
-func trackedGitHubCommitStateKey(appID, commit string) string {
-	return strings.TrimSpace(appID) + "\x00" + strings.TrimSpace(commit)
-}
-
-func gitHubReleaseSucceeded(op model.Operation) bool {
-	return op.Type == model.OperationTypeDeploy && op.Status == model.OperationStatusCompleted
-}
-
-func gitHubTrackedCommitResetOperation(op model.Operation) bool {
-	if trackedGitHubCommitForOperation(op) == "" {
-		return false
-	}
-	if gitHubReleaseSucceeded(op) {
-		return true
-	}
-	return gitHubTrackedCommitManualOperation(op)
-}
-
-func gitHubTrackedCommitAutomaticFailure(op model.Operation) bool {
-	return trackedGitHubCommitForOperation(op) != "" &&
-		gitHubTrackedCommitRequestedByGitHubSync(op) &&
-		op.Status == model.OperationStatusFailed
-}
-
-func gitHubTrackedCommitManualOperation(op model.Operation) bool {
-	if trackedGitHubCommitForOperation(op) == "" || gitHubTrackedCommitRequestedByGitHubSync(op) {
-		return false
-	}
-	return op.RequestedByType != model.ActorTypeSystem && !strings.HasPrefix(op.RequestedByID, "fugue-controller/")
-}
-
-func gitHubTrackedCommitBillingFailure(op model.Operation) bool {
-	return strings.Contains(strings.ToLower(op.ErrorMessage), "billing balance depleted")
-}
-
-func gitHubTrackedCommitRequestedByGitHubSync(op model.Operation) bool {
-	return strings.TrimSpace(op.RequestedByID) == model.OperationRequestedByGitHubSyncController
-}
-
-func gitHubTrackedCommitRetryReady(
-	state trackedGitHubCommitState,
-	now time.Time,
-	baseDelay time.Duration,
-	maxDelay time.Duration,
-) bool {
-	if state.consecutiveAutomaticFailures >= gitHubTrackedCommitMaxAutomaticFailures {
-		return false
-	}
-	if state.lastAutomaticFailure.ID == "" {
-		return true
-	}
-
-	retryDelay := gitHubTrackedCommitRetryDelay(baseDelay, maxDelay, state.consecutiveAutomaticFailures)
-	if gitHubTrackedCommitTransientFailure(state.lastAutomaticFailure) &&
-		retryDelay > gitHubTrackedCommitTransientFailureRetryDelay {
-		retryDelay = gitHubTrackedCommitTransientFailureRetryDelay
-	}
-	if retryDelay <= 0 {
-		return true
-	}
-
-	retryAnchor := state.lastAutomaticFailure.UpdatedAt
-	if state.lastAutomaticFailure.CompletedAt != nil {
-		retryAnchor = *state.lastAutomaticFailure.CompletedAt
-	}
-	return !now.Before(retryAnchor.Add(retryDelay))
-}
-
-func gitHubTrackedCommitRetryDelay(baseDelay, maxDelay time.Duration, consecutiveFailures int) time.Duration {
-	if consecutiveFailures <= 0 {
-		return 0
-	}
-	if baseDelay <= 0 {
-		baseDelay = 5 * time.Minute
-	}
-	if maxDelay <= 0 {
-		maxDelay = time.Hour
-	}
-	if maxDelay < baseDelay {
-		maxDelay = baseDelay
-	}
-
-	delay := baseDelay
-	for failures := 1; failures < consecutiveFailures; failures++ {
-		if delay >= maxDelay {
-			return maxDelay
-		}
-		if delay > maxDelay/2 {
-			return maxDelay
-		}
-		delay *= 2
-	}
-	if delay > maxDelay {
-		return maxDelay
-	}
-	return delay
-}
-
-func gitHubTrackedCommitTransientFailure(op model.Operation) bool {
-	if op.ID == "" {
-		return false
-	}
-	message := strings.ToLower(strings.TrimSpace(op.ErrorMessage + " " + op.ResultMessage))
-	for _, marker := range []string{
-		"check active app operations",
-		"context deadline exceeded",
-		"iterate operations",
-		"store timeout",
-		"connection reset",
-		"connection refused",
-	} {
-		if strings.Contains(message, marker) {
-			return true
-		}
-	}
-	return false
 }

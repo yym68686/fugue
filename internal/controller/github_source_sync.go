@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/controller/internal/githubsync"
 	"fugue/internal/model"
 	"fugue/internal/store"
 )
@@ -161,7 +162,7 @@ func gitHubSourceSyncRetryDelay(baseDelay, maxDelay time.Duration, consecutiveFa
 	if maxDelay < baseDelay {
 		maxDelay = baseDelay
 	}
-	return gitHubTrackedCommitRetryDelay(baseDelay, maxDelay, consecutiveFailures)
+	return githubsync.Backoff(baseDelay, maxDelay, consecutiveFailures)
 }
 
 func classifyGitHubSourceSyncError(err error) gitHubSourceSyncErrorClass {

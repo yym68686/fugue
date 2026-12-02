@@ -66,19 +66,23 @@ FAILURE_OUTPUT_MARKER_RE = re.compile(
 FAILURE_OUTPUT_LIMIT = 12000
 
 
-def run(command: list[str], timeout: float) -> tuple[int, str]:
+def run(command: list[str], timeout: float | None) -> tuple[int, str]:
     own_session = os.name == "posix"
-    with subprocess.Popen(
-        command,
-        cwd=ROOT,
-        env=command_env(),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        start_new_session=own_session,
-    ) as process:
+    try:
+        process = subprocess.Popen(
+            command,
+            cwd=ROOT,
+            env=command_env(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            start_new_session=own_session,
+        )
+    except OSError as exc:
+        return 1, f"cannot start {command[0]}: {exc}\n"
+    with process:
         try:
-            output, _ = process.communicate(timeout=max(0.1, timeout))
+            output, _ = process.communicate(timeout=None if timeout is None else max(0.1, timeout))
             return process.returncode, output
         except subprocess.TimeoutExpired as exc:
             # Go drivers start compiler, linker, and test processes. They
@@ -124,8 +128,12 @@ def bounded_failure_output(output: str, limit: int = FAILURE_OUTPUT_LIMIT) -> st
     )
 
 
-def task_timeout_seconds(name: str, remaining: float) -> float:
+def task_timeout_seconds(name: str, remaining: float | None) -> float | None:
     return remaining
+
+
+def time_remaining(deadline: float | None, now: float) -> float | None:
+    return None if deadline is None else max(0.0, deadline - now)
 
 
 def elapsed_timeout_seconds(check_names: set[str]) -> float:
@@ -292,7 +300,7 @@ def test_command_priority(command: list[str]) -> int:
 
 def run_test_commands(
     commands: list[list[str]],
-    deadline: float,
+    deadline: float | None,
     go_slots: threading.BoundedSemaphore | None = None,
     *,
     prioritized: bool = True,
@@ -310,16 +318,16 @@ def run_test_commands(
     def execute(index: int, command: list[str]) -> tuple[int, int, str, dict[str, object] | None]:
         with slots:
             started = time.monotonic()
-            remaining = deadline - started
-            if remaining <= 0:
+            remaining = time_remaining(deadline, started)
+            if remaining == 0:
                 status, output = 124, "pre-push deadline exceeded"
             else:
                 status, output = run(command, remaining)
             timing = None if queued_at is None else {
                 "command": command.copy(),
                 "queueMs": round((started - queued_at) * 1000),
-                "durationMs": round((time.monotonic() - started) * 1000) if remaining > 0 else 0,
-                "status": "not-started" if remaining <= 0 else (
+                "durationMs": round((time.monotonic() - started) * 1000) if remaining != 0 else 0,
+                "status": "not-started" if remaining == 0 else (
                     "timeout" if status == 124 else "pass" if status == 0 else "fail"
                 ),
             }
@@ -358,7 +366,7 @@ def run_test_commands(
     return failures[0][0], output
 
 
-def diff_check(base: str, paths: list[str], timeout: float) -> tuple[int, str]:
+def diff_check(base: str, paths: list[str], timeout: float | None) -> tuple[int, str]:
     commands: list[list[str]] = []
     if git_output(["rev-parse", base]).strip() != git_output(["rev-parse", "HEAD"]).strip():
         commands.append(["git", "diff", "--check", f"{base}...HEAD", "--"])
@@ -381,7 +389,7 @@ def diff_check(base: str, paths: list[str], timeout: float) -> tuple[int, str]:
     return 0, "".join(output)
 
 
-def gofmt_check(files: list[str], timeout: float) -> tuple[int, str]:
+def gofmt_check(files: list[str], timeout: float | None) -> tuple[int, str]:
     if not files:
         return 0, ""
     status, output = run(["gofmt", "-l", *files], timeout)
@@ -392,7 +400,7 @@ def gofmt_check(files: list[str], timeout: float) -> tuple[int, str]:
     return 0, ""
 
 
-def shell_syntax_check(paths: list[str], timeout: float) -> tuple[int, str]:
+def shell_syntax_check(paths: list[str], timeout: float | None) -> tuple[int, str]:
     scripts = [name for name in paths if name.endswith(".sh") and (ROOT / name).is_file()]
     for name in scripts:
         status, output = run(["bash", "-n", name], timeout)
@@ -401,7 +409,7 @@ def shell_syntax_check(paths: list[str], timeout: float) -> tuple[int, str]:
     return 0, ""
 
 
-def localpv_updater_generation_check(base: str, paths: list[str], timeout: float) -> tuple[int, str]:
+def localpv_updater_generation_check(base: str, paths: list[str], timeout: float | None) -> tuple[int, str]:
     relevant = LOCALPV_BOOT_SOURCES.keys() & set(paths)
     changed = False
     for name in sorted(relevant):
@@ -434,8 +442,8 @@ def localpv_updater_generation_check(base: str, paths: list[str], timeout: float
     return 0, ""
 
 
-def helm_check(timeout: float) -> tuple[int, str]:
-    deadline = time.monotonic() + max(0.0, timeout)
+def helm_check(timeout: float | None) -> tuple[int, str]:
+    deadline = None if timeout is None else time.monotonic() + timeout
     commands = [
         ["helm", "lint", "deploy/helm/fugue"],
         ["helm", "template", "fugue", "deploy/helm/fugue", "--namespace", "fugue-system"],
@@ -445,8 +453,8 @@ def helm_check(timeout: float) -> tuple[int, str]:
         ],
     ]
     for command in commands:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
+        remaining = time_remaining(deadline, time.monotonic())
+        if remaining == 0:
             return 124, "pre-push deadline exceeded"
         status, output = run(command, remaining)
         if status != 0:
@@ -547,7 +555,7 @@ def test_archive_command(build: list[str], tests: list[list[str]]) -> list[str]:
 def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=False,
               shadow_full_timeout=None, shadow_test_first=False, shadow_owner_first=False,
               shadow_primary_tests_first=False, shadow_exports_first=False,
-              shadow_test_exports_first=False) -> int:
+              shadow_test_exports_first=False, local_unbounded=False) -> int:
     ordering = (shadow_build_first, shadow_test_first, shadow_owner_first,
                 shadow_primary_tests_first, shadow_exports_first, shadow_test_exports_first)
     if sum(ordering) > 1:
@@ -556,13 +564,17 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
         raise ValueError("shadow scheduling requires a non-authorizing shadow result")
     if shadow_full_timeout is not None and not 0 < shadow_full_timeout <= MAX_SHADOW_FULL_TIMEOUT_SECONDS:
         raise ValueError("invalid shadow full verification timeout")
+    if local_unbounded and (shadow_select is None or shadow_result is None or shadow_full_timeout is not None):
+        raise ValueError("unbounded checks require a non-authorizing local result")
     started = time.monotonic()
-    timeout_seconds = float(os.environ.get("PREPUSH_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS))
-    if timeout_seconds <= 0 or timeout_seconds > MAX_CONFIGURED_TIMEOUT_SECONDS:
-        raise SystemExit(
-            "PREPUSH_TIMEOUT_SECONDS must be greater than zero and at most 360"
-        )
-    deadline = started + timeout_seconds
+    deadline = None
+    if not local_unbounded:
+        timeout_seconds = float(os.environ.get("PREPUSH_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS))
+        if timeout_seconds <= 0 or timeout_seconds > MAX_CONFIGURED_TIMEOUT_SECONDS:
+            raise SystemExit(
+                "PREPUSH_TIMEOUT_SECONDS must be greater than zero and at most 360"
+            )
+        deadline = started + timeout_seconds
     base = resolve_base()
     paths = changed_files(base)
     packages = affected_packages(paths)
@@ -790,16 +802,16 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
     def execute(name: str, command: list[str] | None) -> tuple[int, str, float]:
         before = time.monotonic()
         if name == "affected-vet" and declarative_engine_changed:
-            remaining = deadline - before
-            if remaining <= 0 or not declarative_compile_finished.wait(remaining):
+            remaining = time_remaining(deadline, before)
+            if remaining == 0 or not declarative_compile_finished.wait(remaining):
                 return 124, "pre-push deadline exceeded before declarative compile completed", before
         if name == "declarative-release-tests" and (declarative_engine_changed or declarative_data_changed):
-            remaining = deadline - before
-            if remaining <= 0 or not declarative_compile_finished.wait(remaining):
+            remaining = time_remaining(deadline, before)
+            if remaining == 0 or not declarative_compile_finished.wait(remaining):
                 return 124, "pre-push deadline exceeded before declarative compile completed", before
         if name == "declarative-release-tests" and "affected-vet" in non_go_tasks:
-            remaining = deadline - before
-            if remaining <= 0 or not declarative_vet_finished.wait(remaining):
+            remaining = time_remaining(deadline, before)
+            if remaining == 0 or not declarative_vet_finished.wait(remaining):
                 return 124, "pre-push deadline exceeded before declarative vet completed", before
         if name == "affected-tests":
             status, output = run_test_commands(
@@ -808,19 +820,19 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
                 primary_finished=primary_finished,
             )
         elif name == "helm-lint-render":
-            status, output = helm_check(deadline - before)
+            status, output = helm_check(time_remaining(deadline, before))
         elif command is None:
             status, output = 124, f"pre-push task {name} has no command"
         else:
             if command and command[0] == "go":
                 with go_slots:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
+                    remaining = time_remaining(deadline, time.monotonic())
+                    if remaining == 0:
                         status, output = 124, "pre-push deadline exceeded"
                     else:
                         status, output = run(command, task_timeout_seconds(name, remaining))
             else:
-                status, output = run(command, task_timeout_seconds(name, deadline - before))
+                status, output = run(command, task_timeout_seconds(name, time_remaining(deadline, before)))
         if name == "affected-vet" and declarative_engine_changed:
             declarative_vet_finished.set()
         if name == "compile-all" and (declarative_engine_changed or declarative_data_changed):
@@ -863,8 +875,8 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
 
         for name, check in local_checks.items():
             before = time.monotonic()
-            remaining = deadline - before
-            if remaining <= 0:
+            remaining = time_remaining(deadline, before)
+            if remaining == 0:
                 record(name, before, 124, "pre-push deadline exceeded")
                 break
             status, output = check(remaining)
@@ -877,7 +889,7 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
         if primary_finished is not None:
             # The main test batch populates the cache used by the build.
             # Contract and subprocess tests can finish while artifacts link.
-            primary_finished.wait(max(0, deadline - time.monotonic()))
+            primary_finished.wait(time_remaining(deadline, time.monotonic()))
             compile_future = phase_one.submit(execute, compile_name, compile_command)
         if compile_future is None:
             checks[compile_name] = {"durationMs": 0, "status": "skipped"}
@@ -928,12 +940,15 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
         "sourceCommit": source_commit,
         "status": "fail" if failures else "pass",
     }
-    elapsed_limit_seconds = shadow_full_timeout if use_full_timeout else elapsed_timeout_seconds(set(checks))
-    over_budget = elapsed_ms >= round(elapsed_limit_seconds * 1000)
+    elapsed_limit_seconds = None
+    if not local_unbounded:
+        elapsed_limit_seconds = shadow_full_timeout if use_full_timeout else elapsed_timeout_seconds(set(checks))
+    elapsed_limit_ms = None if elapsed_limit_seconds is None else round(elapsed_limit_seconds * 1000)
+    over_budget = elapsed_limit_ms is not None and elapsed_ms >= elapsed_limit_ms
     if shadow_select is not None:
         shadow_result({
             "elapsedMs": elapsed_ms,
-            "elapsedLimitMs": round(elapsed_limit_seconds * 1000),
+            "elapsedLimitMs": elapsed_limit_ms,
             "checks": receipt["checks"],
             "goTestTimings": shadow_test_timings,
             "status": "fail" if failures or over_budget else "pass",

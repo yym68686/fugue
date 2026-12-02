@@ -37,7 +37,7 @@ class LocalVerificationTest(unittest.TestCase):
             selection = shadow_select("HEAD")
             self.assertEqual(selection["scope"], "full")
             self.assertEqual(selection["goTests"], [["go", "test", "-count=1", "./..."]])
-            shadow_result({"status": "pass", "checks": {}, "elapsedLimitMs": 600000, "selection": selection})
+            shadow_result({"status": "pass", "checks": {}, "elapsedLimitMs": None, "selection": selection})
             return 0
 
         with (
@@ -53,13 +53,13 @@ class LocalVerificationTest(unittest.TestCase):
     def test_preserves_full_fallback_never_writes_receipt_and_rejects_source_drift(self):
         plan = prepush_shadow.full("unknown source ownership")
 
-        def run_gate(*, shadow_select, shadow_result, shadow_build_first, shadow_full_timeout):
+        def run_gate(*, shadow_select, shadow_result, shadow_build_first, local_unbounded):
             self.assertTrue(shadow_build_first)
-            self.assertEqual(shadow_full_timeout, 600)
+            self.assertTrue(local_unbounded)
             selected = shadow_select("HEAD")
             self.assertEqual(selected, plan)
             self.assertEqual(selected["goTests"], [["go", "test", "-count=1", "./..."]])
-            shadow_result({"status": "pass", "selection": selected, "checks": {}, "elapsedLimitMs": 600000})
+            shadow_result({"status": "pass", "selection": selected, "checks": {}, "elapsedLimitMs": None})
             return 0
 
         for last in ("original", "different"):
@@ -79,6 +79,31 @@ class LocalVerificationTest(unittest.TestCase):
                 self.assertEqual(report["kind"], "LocalVerification")
                 self.assertFalse(report["productionAuthorization"])
                 self.assertEqual(report["status"], "pass" if last == "original" else "fail")
+
+    def test_dependency_and_full_local_plans_have_no_elapsed_gate(self):
+        with self.assertRaisesRegex(ValueError, "non-authorizing"):
+            prepush._run_gate(local_unbounded=True)
+
+        for scope in ("dependency-closure", "full"):
+            with self.subTest(scope=scope):
+                reports = []
+                plan = {"scope": scope, "goTests": [["go", "test", "-count=1", "./..."]], "goBuilds": []}
+                with (
+                    mock.patch.object(prepush, "resolve_base", return_value="HEAD"),
+                    mock.patch.object(prepush, "changed_files", return_value=[]),
+                    mock.patch.object(prepush, "diff_check", return_value=(0, "")),
+                    mock.patch.object(prepush, "gofmt_check", return_value=(0, "")),
+                    mock.patch.object(prepush, "shell_syntax_check", return_value=(0, "")),
+                    mock.patch.object(prepush, "git_output", return_value=b"1" * 40 + b"\n"),
+                    mock.patch.object(prepush, "run", return_value=(0, "")) as run,
+                    mock.patch.object(prepush, "elapsed_timeout_seconds", side_effect=AssertionError("local elapsed limit")),
+                    mock.patch.object(prepush, "write_receipt", side_effect=AssertionError("unexpected receipt")),
+                ):
+                    self.assertEqual(prepush._run_gate(
+                        shadow_select=lambda _: plan, shadow_result=reports.append, local_unbounded=True,
+                    ), 0)
+                run.assert_any_call(plan["goTests"][0], None)
+                self.assertIsNone(reports[0]["elapsedLimitMs"])
 
     def test_widened_budget_only_applies_to_the_full_local_plan(self):
         with self.assertRaisesRegex(ValueError, "non-authorizing"):

@@ -15,7 +15,7 @@ import sys
 import tempfile
 import time
 
-from scripts import prepush, prepush_local, prepush_shadow
+from scripts import prepush, prepush_shadow
 from scripts import prepush_shadow_fixture
 
 
@@ -102,7 +102,7 @@ def replay_full_fallback(case, base):
 
     code = prepush._run_gate(
         shadow_select=select, shadow_result=results.append, shadow_build_first=True,
-        shadow_full_timeout=prepush_local.FULL_VERIFICATION_TIMEOUT_SECONDS,
+        shadow_full_timeout=prepush.MAX_SHADOW_FULL_TIMEOUT_SECONDS,
     )
     result = results.pop()
     if initial != prepush_shadow.snapshot(base):

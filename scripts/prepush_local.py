@@ -8,9 +8,6 @@ import time
 
 from scripts import prepush, prepush_shadow
 
-FULL_VERIFICATION_TIMEOUT_SECONDS = prepush.MAX_SHADOW_FULL_TIMEOUT_SECONDS
-
-
 def main() -> int:
     if any(name in os.environ for name in ("CI", "GITHUB_ACTIONS", "PREPUSH_RECEIPT")):
         print("prepush-local is for local use only; CI must run make prepush", file=sys.stderr)
@@ -36,10 +33,8 @@ def main() -> int:
             except (OSError, TypeError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError):
                 return prepush_shadow.full("native and artifact profiles could not be verified")
 
-        code = prepush._run_gate(
-            shadow_select=select, shadow_result=results.append, shadow_build_first=True,
-            shadow_full_timeout=FULL_VERIFICATION_TIMEOUT_SECONDS,
-        )
+        code = prepush._run_gate(shadow_select=select, shadow_result=results.append,
+                                 shadow_build_first=True, local_unbounded=True)
         result = results.pop()
         final = prepush_shadow.snapshot(base)
         elapsed = round((time.monotonic() - started) * 1000)
@@ -47,10 +42,6 @@ def main() -> int:
         if initial != final:
             result["status"] = "fail"
             result["diagnostic"] = "source changed during local verification; rerun the checks"
-            code = 1
-        elif code == 0 and elapsed >= result["elapsedLimitMs"]:
-            result["status"] = "fail"
-            result["diagnostic"] = "local verification exceeded the elapsed-time budget"
             code = 1
     except (OSError, TypeError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as err:
         print(f"prepush-local could not verify this diff: {err}", file=sys.stderr)

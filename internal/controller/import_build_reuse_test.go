@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fugue/internal/config"
+	"fugue/internal/controller/internal/githubsync"
 	"fugue/internal/model"
 	"fugue/internal/sourceimport"
 )
@@ -144,23 +145,6 @@ func TestGitHubSyncReusesVerifiedBuildAfterDeployAdmissionFailure(t *testing.T) 
 	}
 }
 
-func TestGitHubRetryTracksOriginAndIgnoresSystemResets(t *testing.T) {
-	origin := &model.AppSource{Type: model.AppSourceTypeGitHubPublic, CommitSHA: "commit"}
-	ops := []model.Operation{}
-	for i := 0; i < 3; i++ {
-		ops = append(ops, model.Operation{AppID: "app", Type: model.OperationTypeDeploy, Status: model.OperationStatusFailed, RequestedByID: model.OperationRequestedByGitHubSyncController, DesiredSource: &model.AppSource{Type: model.AppSourceTypeDockerImage}, DesiredOriginSource: origin})
-	}
-	ops = append(ops, model.Operation{AppID: "app", Type: model.OperationTypeImport, Status: model.OperationStatusCompleted, RequestedByType: model.ActorTypeSystem, RequestedByID: "fugue-controller/reconcile", DesiredOriginSource: origin})
-	state := collectTrackedGitHubCommitStates(ops)[trackedGitHubCommitStateKey("app", "commit")]
-	if state.consecutiveAutomaticFailures != 3 {
-		t.Fatal("system operation erased retry budget", state)
-	}
-	ops = append(ops, model.Operation{AppID: "app", Type: model.OperationTypeImport, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "user-key", DesiredOriginSource: origin})
-	if got := collectTrackedGitHubCommitStates(ops)[trackedGitHubCommitStateKey("app", "commit")]; got.consecutiveAutomaticFailures != 0 {
-		t.Fatal("manual intent did not reset budget", got)
-	}
-}
-
 func TestBuildReuseFingerprintIncludesBuildSelection(t *testing.T) {
 	source := model.AppSource{CommitSHA: "commit"}
 	spec := model.AppSpec{Env: map[string]string{"SECRET": "private"}}
@@ -213,7 +197,7 @@ func TestGitHubReleaseDecisionDeduplicatesPolling(t *testing.T) {
 	svc := &Service{Store: state, Logger: log.New(&output, "", 0)}
 	app := model.App{ID: "app", TenantID: "tenant"}
 	for i := 0; i < 3; i++ {
-		svc.recordGitHubReleaseDecision(context.Background(), app, "commit", "fingerprint", "blocked_deploy_admission", trackedGitHubCommitState{}, 7)
+		svc.recordGitHubReleaseDecision(context.Background(), app, "commit", "fingerprint", "blocked_deploy_admission", githubsync.RetryState{}, 7)
 	}
 	if strings.Count(output.String(), "github release decision app=") != 1 {
 		t.Fatal("polling emitted duplicate evidence", output.String())

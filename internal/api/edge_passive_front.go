@@ -100,16 +100,6 @@ func (s *Server) readPassiveFront(ctx context.Context, client *clusterNodeClient
 	return result
 }
 
-// This is a canary safety brake, not a quality estimate. Count only explicit
-// Front-to-Worker failures (not application status codes or client closes).
-func passiveFrontExplorationHold(stats *frontnetwork.PassiveStats) bool {
-	if stats == nil {
-		return true // require feedback before sending exploratory traffic
-	}
-	failures, ok := stats.RecentForwardError, stats.RecentForwardOK
-	return failures >= 3 && (failures >= 10 || ok >= 10-failures) && failures > ok/9
-}
-
 func bindPassiveFrontBatch(batch frontnetwork.PassiveBatch, node model.EdgeNode, identity *edgequality.PassiveFrontIdentity, now time.Time) ([]model.EdgeNetworkSample, string) {
 	if batch.Schema != frontnetwork.PassiveSchema || batch.EdgeID != node.ID || batch.GroupID != node.EdgeGroupID ||
 		batch.Samples == nil || len(batch.Samples) > frontnetwork.PassiveBatchLimit {

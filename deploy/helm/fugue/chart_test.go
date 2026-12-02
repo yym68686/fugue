@@ -2406,6 +2406,7 @@ func TestRegistryMaintenanceJobsRenderByDefault(t *testing.T) {
 	if strings.Contains(gc, "--delete-untagged") {
 		t.Fatalf("protected registry GC must not delete untagged digest-pinned manifests:\n%s", gc)
 	}
+	testRegistryGCDependencyGate(t, gc)
 	if lease := manifestDocumentForKindAndName(manifest, "Lease", "fugue-fugue-registry-gc"); lease == "" {
 		t.Fatalf("rendered manifest missing registry GC coordination lease:\n%s", manifest)
 	}
@@ -2424,6 +2425,47 @@ func TestRegistryMaintenanceJobsRenderByDefault(t *testing.T) {
 		if !strings.Contains(api, want) {
 			t.Fatalf("API deployment missing registry GC coordination value %q:\n%s", want, api)
 		}
+	}
+}
+
+func testRegistryGCDependencyGate(t *testing.T, manifest string) {
+	t.Helper()
+	_, remainder, ok := strings.Cut(manifest, "maintenance_safe() {")
+	if !ok {
+		t.Fatal("rendered registry GC has no dependency gate")
+	}
+	body, _, ok := strings.Cut(remainder, "collect_workload_digests() {")
+	if !ok {
+		t.Fatal("rendered registry GC gate is not followed by the workload scan")
+	}
+	for _, tt := range []struct {
+		name, builders, imports, retention string
+		skip                               bool
+	}{
+		{"idle", "echo 0", "echo 0", "echo 0", false},
+		{"active import", "echo 0", "echo 1", "echo 0", true},
+		{"missing import result", "echo 0", "return 1", "echo 0", true},
+		{"invalid import result", "echo 0", "echo unknown", "echo 0", true},
+		{"builder list failed", "return 1", "echo 0", "echo 0", true},
+		{"retention list failed", "echo 0", "echo 0", "return 1", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			script := "set -euo pipefail\nlog() { :; }\n" +
+				"active_builder_jobs() { " + tt.builders + "; }\n" +
+				"active_imports() { " + tt.imports + "; }\n" +
+				"active_retention_jobs() { " + tt.retention + "; }\n" +
+				"maintenance_safe() {" + body + "\nif ! maintenance_safe; then exit 7; fi\n"
+			output, err := exec.Command("bash", "-c", script).CombinedOutput()
+			if tt.skip {
+				exit, ok := err.(*exec.ExitError)
+				if ok && exit.ExitCode() == 7 {
+					return
+				}
+			} else if err == nil {
+				return
+			}
+			t.Fatalf("unexpected maintenance gate result: %v\n%s", err, output)
+		})
 	}
 }
 

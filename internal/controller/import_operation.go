@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/appimages"
 	"fugue/internal/buildadmission"
+	"fugue/internal/controller/internal/githubsync"
 	"fugue/internal/model"
 	"fugue/internal/operationexecution"
 	"fugue/internal/runtime"
@@ -85,7 +86,7 @@ func (s *Service) executeManagedImportOperation(ctx context.Context, op model.Op
 	})
 	guardRejected := false
 	importCtx = sourceimport.WithBuildInputGuard(importCtx, func(actualCommit string) error {
-		pinned := gitHubTrackedCommitRequestedByGitHubSync(op) || op.DesiredSpec.ComposeRuntime != nil
+		pinned := githubsync.Requested(op) || op.DesiredSpec.ComposeRuntime != nil
 		if expected := strings.TrimSpace(op.DesiredSource.CommitSHA); pinned && model.IsGitHubAppSourceType(op.DesiredSource.Type) && expected != "" && actualCommit != expected {
 			return fmt.Errorf("source commit changed before build: expected=%s actual=%s; wait for a fresh source decision", expected, actualCommit)
 		}
@@ -290,7 +291,7 @@ func (s *Service) executeManagedImportOperation(ctx context.Context, op model.Op
 	if composeSuggestion.Runtime != nil && topologyBuild {
 		// An explicit topology import has already planned the final endpoints,
 		// including desired ports which existing siblings have not applied yet.
-		if op.DesiredSpec.ComposeRuntime == nil || gitHubTrackedCommitRequestedByGitHubSync(op) ||
+		if op.DesiredSpec.ComposeRuntime == nil || githubsync.Requested(op) ||
 			(model.IsGitHubAppSourceType(op.DesiredSource.Type) && op.DesiredSource.CommitSHA == "") {
 			finalSpec.ComposeRuntime = composeSuggestion.Runtime
 		}

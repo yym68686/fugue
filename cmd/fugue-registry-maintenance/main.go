@@ -1,15 +1,20 @@
 package main
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"strings"
+	"time"
 
-	"fugue/internal/model"
+	_ "github.com/jackc/pgx/v5/stdlib"
+
 	"fugue/internal/registrymaintenance"
-	"fugue/internal/store"
+	"fugue/internal/store/operationread"
 )
 
 func main() {
@@ -67,32 +72,48 @@ func runActiveImports(args []string) {
 	format := flags.String("format", "count", "Output format: count or json")
 	_ = flags.Parse(args)
 
-	stateStore := store.New(os.Getenv("FUGUE_DATABASE_URL"))
-	if err := stateStore.Init(); err != nil {
-		fatalf("init store: %v", err)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := writeActiveImports(ctx, os.Getenv("FUGUE_DATABASE_URL"), *format, os.Stdout); err != nil {
+		fatalf("read active imports: %v", err)
 	}
-	operations, err := stateStore.ListActiveOperations()
-	if err != nil {
-		fatalf("list active operations: %v", err)
-	}
+}
 
-	active := make([]model.Operation, 0)
-	for _, operation := range operations {
-		if operation.Type != model.OperationTypeImport {
-			continue
-		}
-		if operation.Status != model.OperationStatusPending && operation.Status != model.OperationStatusRunning {
-			continue
-		}
-		active = append(active, operation)
+func writeActiveImports(ctx context.Context, dsn, format string, out io.Writer) error {
+	dsn = strings.TrimSpace(dsn)
+	if dsn == "" {
+		return fmt.Errorf("FUGUE_DATABASE_URL is required")
 	}
-	if strings.EqualFold(strings.TrimSpace(*format), "json") {
-		if err := json.NewEncoder(os.Stdout).Encode(active); err != nil {
-			fatalf("encode active imports: %v", err)
-		}
-		return
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		return fmt.Errorf("open operation reader: %w", err)
 	}
-	fmt.Println(len(active))
+	defer db.Close()
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return fmt.Errorf("start read-only transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	if strings.EqualFold(strings.TrimSpace(format), "json") {
+		active, err := operationread.ListActiveImports(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode(active)
+	}
+	count, err := operationread.CountActiveImports(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(out, count)
+	return err
 }
 
 func fatalf(format string, args ...any) {
