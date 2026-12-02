@@ -1,4 +1,4 @@
 {
   "schema": "fugue.automation-shadow-continuity-request/v1",
-  "component": "automation-shadow-worker"
+  "component": "api"
 }
