@@ -80,9 +80,12 @@ func TestPostgresBackupExecutionObserver(t *testing.T) {
 		t.Fatal(err)
 	}
 	role := pgx.Identifier{provider.Role}.Sanitize()
-	exec("CREATE ROLE " + role + " LOGIN PASSWORD 'fixture-observer'")
+	queueOwner := fmt.Sprintf("fugue_fixture_queue_owner_%d", os.Getpid())
+	queueRole := pgx.Identifier{queueOwner}.Sanitize()
+	exec("CREATE ROLE " + role + " LOGIN PASSWORD 'fixture-observer'; CREATE ROLE " + queueRole + " NOLOGIN")
 	defer func() {
-		if _, err := db.Exec("DROP OWNED BY " + role + "; DROP ROLE " + role); err != nil {
+		if _, err := db.Exec("DROP OWNED BY " + role + "; DROP ROLE " + role +
+			"; REASSIGN OWNED BY " + queueRole + " TO CURRENT_USER; DROP ROLE " + queueRole); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -102,6 +105,7 @@ func TestPostgresBackupExecutionObserver(t *testing.T) {
 		CREATE FUNCTION fugue_backup_execution.record_scan_v1(text)
 			RETURNS timestamptz LANGUAGE sql AS 'SELECT statement_timestamp()';
 		REVOKE ALL ON FUNCTION fugue_backup_execution.record_scan_v1(text) FROM PUBLIC;`)
+	exec("ALTER TABLE public.fugue_storage_maintenance_jobs OWNER TO " + queueRole)
 	checkUninstalled := func() {
 		t.Helper()
 		var unchanged bool
@@ -124,6 +128,64 @@ func TestPostgresBackupExecutionObserver(t *testing.T) {
 	}
 	checkUninstalled()
 	exec("REVOKE SELECT (value) ON public.fugue_meta FROM " + role)
+	applyStaging := func(system, database string) error {
+		t.Helper()
+		script, err := RenderBackupObservationStagingSQL(system, database)
+		if err != nil {
+			return err
+		}
+		// A failing psql -v ON_ERROR_STOP invocation closes its session. Clean
+		// up the equivalent failed transaction before returning this connection.
+		conn, err := db.Conn(ctx)
+		if err != nil {
+			return err
+		}
+		defer conn.Close()
+		if _, err := conn.ExecContext(ctx, script); err != nil {
+			_, rollbackErr := conn.ExecContext(ctx, "ROLLBACK")
+			if rollbackErr != nil {
+				t.Fatal(rollbackErr)
+			}
+			return err
+		}
+		return nil
+	}
+	for _, identity := range [][2]string{{wrong.SystemID, provider.Database}, {provider.SystemID, "other_database"}} {
+		if err := applyStaging(identity[0], identity[1]); err == nil {
+			t.Fatal("staged on a different primary or database")
+		}
+		checkUninstalled()
+	}
+	if _, err := RenderBackupObservationStagingSQL(provider.SystemID, "fixture'; COMMIT;--"); err == nil {
+		t.Fatal("render accepted a non-token database name")
+	}
+	exec("ALTER TABLE public.fugue_storage_maintenance_jobs ENABLE ROW LEVEL SECURITY")
+	if err := applyStaging(provider.SystemID, provider.Database); err == nil {
+		t.Fatal("staging unexpectedly bypassed a queue table protected by RLS")
+	}
+	checkUninstalled()
+	exec("ALTER TABLE public.fugue_storage_maintenance_jobs DISABLE ROW LEVEL SECURITY")
+	exec("ALTER DEFAULT PRIVILEGES IN SCHEMA fugue_backup_execution GRANT SELECT ON TABLES TO " + role)
+	if err := applyStaging(provider.SystemID, provider.Database); err == nil {
+		t.Fatal("staging exposed views through default privileges")
+	}
+	checkUninstalled()
+	exec("ALTER DEFAULT PRIVILEGES IN SCHEMA fugue_backup_execution REVOKE SELECT ON TABLES FROM " + role)
+	if err := applyStaging(provider.SystemID, provider.Database); err != nil {
+		t.Fatal(err)
+	}
+	var private bool
+	if err := db.QueryRowContext(ctx, `SELECT to_regclass('fugue_backup_execution.worker_observation_v1') IS NOT NULL
+		AND to_regclass('fugue_backup_execution.maintenance_observation_v1') IS NOT NULL
+		AND NOT has_table_privilege($1,'fugue_backup_execution.worker_observation_v1','SELECT')
+		AND NOT has_table_privilege($1,'fugue_backup_execution.maintenance_observation_v1','SELECT')
+		AND (SELECT relowner FROM pg_class WHERE oid='public.fugue_storage_maintenance_jobs'::regclass) = $2::regrole`,
+		provider.Role, queueOwner).Scan(&private); err != nil || !private {
+		t.Fatalf("staging did not install two private views: %t (%v)", private, err)
+	}
+	if err := applyStaging(provider.SystemID, provider.Database); err == nil {
+		t.Fatal("private staging must not replace existing views")
+	}
 	for range 2 {
 		if err := InstallBackupQueueObservations(ctx, db, provider); err != nil {
 			t.Fatal(err)

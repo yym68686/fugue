@@ -5,10 +5,12 @@ BEGIN
         SELECT FROM pg_namespace n
         JOIN pg_roles r ON r.oid=n.nspowner AND r.rolsuper AND r.rolname=session_user AND r.rolname=current_user
         JOIN pg_class m ON m.oid='public.fugue_meta'::regclass AND m.relowner=r.oid
-        JOIN pg_class q ON q.oid='public.fugue_storage_maintenance_jobs'::regclass AND q.relowner=r.oid
+        -- Guard the protected metadata, not the shared queue's ownership.
+        JOIN pg_class q ON q.oid='public.fugue_storage_maintenance_jobs'::regclass
+            AND q.relkind IN ('r','p') AND NOT q.relrowsecurity
         WHERE n.nspname='fugue_backup_execution'
     ) THEN
-        RAISE EXCEPTION 'backup maintenance freeze needs the queue, metadata and schema administrator';
+        RAISE EXCEPTION 'backup maintenance freeze needs the metadata and schema administrator and a plain queue table';
     END IF;
 END
 $owner$;

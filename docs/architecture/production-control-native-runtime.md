@@ -1080,14 +1080,27 @@ applies to the verified retained Worker after rollback.
 `fugue-production-control observe-backup-execution CONFIG` reads the backup
 queue owner, ownership timestamp, and the most recent durable scheduling scan
 from the enrolled PostgreSQL primary. The queue observer connects directly
-to PostgreSQL. After the Worker functions are present, the owner of the
-queue, metadata and provider schema runs `migrate-backup-observations
+to PostgreSQL. After the Worker functions are present, the administrator
+owning the metadata and provider schema runs `migrate-backup-observations
 PROVIDER_OWNER_CONFIG SYSTEM_ID DATABASE OBSERVER_ROLE`. The owner profile
 uses the hostname-verified journal endpoint format. Prepare a dedicated
 database login with CONNECT. The installer verifies the primary, installs
 both scoped views and grants only schema USAGE, SELECT on those views and
 EXECUTE on `pg_catalog.pg_control_system()`. The private runtime profile
 has `databaseUrl` and `provider` with `systemId`, `database`, and `role`.
+
+If CNPG admits the owner only through its local administration console,
+do not enable remote superuser access just to stage observations. Run
+`render-backup-observation-staging-sql SYSTEM_ID DATABASE` on reviewed
+tools, then have the independent provider administrator run the resulting
+SQL in the existing console with `psql -X -v ON_ERROR_STOP=1`. The SQL
+pins the primary and refuses existing views or named default grants that
+would make new views readable. It installs both projections in a single
+transaction but grants no access and changes no queue owner or freeze.
+The queue can already belong to the application role; leave its ownership
+and grants unchanged. A projection over a queue with RLS is rejected.
+Enroll the actual observer login and scoped grants separately; the
+presence of the views alone is not production shadow or cutover evidence.
 
 Optionally pass an independently observed Pod UID and RFC 3339 container
 start time, and the previous scan timestamp for a before/after comparison.
@@ -1184,7 +1197,7 @@ to require that the same Worker ownership epoch completed an executing global
 retention job created after that floor. A handoff preview or an older job
 does not satisfy this release check.
 
-The queue administrator can install the inactive provider freeze using
+The metadata and provider schema administrator can install the inactive freeze using
 `fugue-production-control migrate-backup-maintenance-provider PROVIDER_OWNER_CONFIG`.
 Use `draft-backup-maintenance-freeze OBSERVER_CONFIG CLUSTER REQUEST SHADOW`
 to bind the retained shadow JSON to the independently observed Worker epoch.

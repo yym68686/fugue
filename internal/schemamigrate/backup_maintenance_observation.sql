@@ -8,11 +8,14 @@ BEGIN
     IF NOT EXISTS (
         SELECT FROM pg_namespace n
         JOIN pg_class m ON m.oid = 'public.fugue_meta'::regclass AND m.relowner = n.nspowner
-        JOIN pg_class j ON j.oid = 'public.fugue_storage_maintenance_jobs'::regclass AND j.relowner = n.nspowner
+        -- The application can own the shared queue. The protected metadata
+        -- and projection schema remain with the same trusted administrator.
+        JOIN pg_class j ON j.oid = 'public.fugue_storage_maintenance_jobs'::regclass
+            AND j.relkind IN ('r','p') AND NOT j.relrowsecurity
         JOIN pg_roles r ON r.oid = n.nspowner AND r.rolsuper AND r.rolname = session_user
         WHERE n.nspname = 'fugue_backup_execution' AND r.rolname = current_user
     ) THEN
-        RAISE EXCEPTION 'backup maintenance observation requires the queue, metadata and schema administrator';
+        RAISE EXCEPTION 'backup maintenance observation requires the metadata and schema administrator and a plain queue table';
     END IF;
 END
 $ownership$;

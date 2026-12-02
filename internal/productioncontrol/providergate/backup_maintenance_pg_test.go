@@ -39,6 +39,7 @@ func testPostgresBackupMaintenanceFreeze(t *testing.T, expectedOwner string) {
 	const legacy = "fixture_backup_maintenance_legacy"
 	const reader = "fixture_backup_maintenance_reader"
 	const legacyPassword = "fixture-backup-maintenance-password"
+	const queueOwner = "fixture_backup_maintenance_queue_owner"
 	run := func(query string, args ...any) {
 		t.Helper()
 		if _, err := db.ExecContext(ctx, query, args...); err != nil {
@@ -66,6 +67,8 @@ func testPostgresBackupMaintenanceFreeze(t *testing.T, expectedOwner string) {
 		CREATE FUNCTION fugue_backup_execution.maintenance_owner_v1() RETURNS text LANGUAGE sql STABLE AS $$
 		    SELECT COALESCE((SELECT value FROM public.fugue_meta WHERE key='backup-maintenance-writer/v1'),'api') $$;
 		REVOKE ALL ON FUNCTION fugue_backup_execution.owner_v1(), fugue_backup_execution.maintenance_owner_v1() FROM PUBLIC;
+		CREATE ROLE ` + queueOwner + ` NOLOGIN;
+		ALTER TABLE public.fugue_storage_maintenance_jobs OWNER TO ` + queueOwner + `;
 		CREATE VIEW fugue_backup_execution.worker_observation_v1 WITH (security_barrier=true) AS
 		    SELECT 'worker'::text AS owner;
 		CREATE ROLE fixture_backup_maintenance_legacy LOGIN NOINHERIT PASSWORD '` + legacyPassword + `';
@@ -73,7 +76,8 @@ func testPostgresBackupMaintenanceFreeze(t *testing.T, expectedOwner string) {
 		GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON public.fugue_meta TO fixture_backup_maintenance_legacy;`)
 	t.Cleanup(func() {
 		if _, err := db.Exec(`DROP OWNED BY fixture_backup_maintenance_legacy, fixture_backup_maintenance_reader;
-			DROP ROLE fixture_backup_maintenance_legacy, fixture_backup_maintenance_reader`); err != nil {
+			DROP ROLE fixture_backup_maintenance_legacy, fixture_backup_maintenance_reader;
+			REASSIGN OWNED BY ` + queueOwner + ` TO CURRENT_USER; DROP ROLE ` + queueOwner); err != nil {
 			t.Error(err)
 		}
 	})
