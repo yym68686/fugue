@@ -136,6 +136,9 @@ func TestRunAdminClusterNodeInspectShowsHostEvidence(t *testing.T) {
 		if r.Method != http.MethodGet || r.URL.Path != "/v1/cluster/nodes/gcp1/diagnosis" {
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
+		if r.URL.Query().Get("scope") != "all" {
+			t.Errorf("inspect sent wrong diagnosis scope: %q", r.URL.RawQuery)
+		}
 		_, _ = w.Write([]byte(`{"diagnosis":{
 			"node":{"name":"gcp1","status":"ready","region":"us-central1","runtime_id":"runtime_gcp1"},
 			"summary":"node shows disk pressure evidence and missing fresh metrics",
@@ -230,6 +233,25 @@ func TestRunAdminClusterNodeInspectShowsHostEvidence(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Fatalf("expected node inspect output to contain %q, got %q", want, out)
 		}
+	}
+}
+
+func TestRunAdminClusterNodeCommandsRequestOnlyTheirScope(t *testing.T) {
+	t.Parallel()
+	for _, scope := range []string{"disk", "journal", "metrics"} {
+		t.Run(scope, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/v1/cluster/nodes/fixture/diagnosis" || r.URL.Query().Get("scope") != scope {
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.String())
+				}
+				_, _ = w.Write([]byte(`{"diagnosis":{}}`))
+			}))
+			defer server.Close()
+			var stdout, stderr bytes.Buffer
+			if err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "cluster", "node", scope, "fixture", "--json"}, &stdout, &stderr); err != nil {
+				t.Fatalf("run %s diagnosis: %v", scope, err)
+			}
+		})
 	}
 }
 

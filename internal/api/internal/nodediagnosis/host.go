@@ -11,9 +11,19 @@ import (
 )
 
 const (
-	CommandBudget                    = 20 * time.Second
+	quickCollectorBudget             = 4 * time.Second
+	hotPathCollectorBudget           = 8 * time.Second
 	clusterNodeDiagnosisHotPathLimit = 20
 	clusterNodeDiagnosisJournalLimit = 80
+)
+
+type Scope string
+
+const (
+	ScopeAll     Scope = "all"
+	ScopeDisk    Scope = "disk"
+	ScopeJournal Scope = "journal"
+	ScopeMetrics Scope = "metrics"
 )
 
 const clusterNodeDiagnosisFilesystemScript = `
@@ -27,22 +37,67 @@ done' | awk '!seen[$0]++'
 
 const clusterNodeDiagnosisHotPathsScript = `
 set -euo pipefail
-# Consume the full sorted stream: head closes the pipe early and makes a
-# successful inventory fail with SIGPIPE under pipefail.
-chroot /host /bin/sh -lc '
+# Serialize scans across API replicas without writing to the host filesystem.
+# Keep the lock descriptor open throughout the scan, including in timeout's
+# children if the Kubernetes exec stream goes away.
+umask 077
+exec 9>>"${TMPDIR:-/tmp}/fugue-node-diagnosis-hot-path.lock"
+if chroot /host /bin/sh -ec 'exec flock -n -E 75 9'; then
+  :
+else
+  status=$?
+  if [ "$status" -eq 75 ]; then
+    printf '%s\n' 'another disk scan is already running' >&2
+  fi
+  exit "$status"
+fi
+
+# Bound address space for du (notably its inode table) and let the host enforce
+# the wall-clock limit, independent of the API request context.
+chroot /host /bin/sh -ec 'exec timeout -k 1s 5s nice -n 10 /bin/sh -ec "$1"' fugue-hot-paths '
+ulimit -v 65536
+export LC_ALL=C
 for base in /var/lib /var/log /var/lib/fugue /var/lib/containerd /var/lib/rancher /var/log/pods; do
   [ -d "$base" ] || continue
-  du -x -B1 -d1 "$base" 2>/dev/null
-done' | sort -rn -k1,1 | awk '!seen[$2]++ && ++count <= 20'
+  du -x -B1 -d1 "$base"
+done' | LC_ALL=C awk -F '\t' -v limit=20 '
+  $1 ~ /^[0-9]+$/ && $2 ~ /^\// {
+    size = $1 + 0
+    path = substr($0, length($1) + 2)
+    for (i = 1; i <= count; i++) {
+      if (path == paths[i] || size > sizes[i] || (size == sizes[i] && path < paths[i])) break
+    }
+    if (i > limit) next
+    for (j = i; j <= count && paths[j] != path; j++) {}
+    if (j <= count && sizes[j] >= size) next
+    if (j > limit) j = limit
+    if (j > count) count = j
+    for (; j > i; j--) {
+      paths[j] = paths[j-1]
+      sizes[j] = sizes[j-1]
+    }
+    paths[i] = path
+    sizes[i] = size
+  }
+  END {
+    for (i = 1; i <= count; i++) printf "%.0f\t%s\n", sizes[i], paths[i]
+  }
+'
 `
 
 const clusterNodeDiagnosisJournalScript = `
 set -euo pipefail
-if chroot /host /bin/sh -lc 'command -v journalctl >/dev/null 2>&1'; then
-  # Filter before the line limit so ordinary kubelet chatter cannot hide recent
-  # failures. Bound the lookback to avoid returning old, unrelated incidents.
-  chroot /host /bin/sh -lc 'journalctl -u k3s -u k3s-agent --since "-1 hour" --no-pager -n 120 -o short-iso --grep "eviction|disk pressure|ephemeral-storage|imagefs|image filesystem|image garbage collection|image_gc_manager|FreeDiskSpaceFailed|ImageGCFailed|nodefs|stats/summary|metrics-server|summary" --case-sensitive=no 2>/dev/null' || true
+# Keep journal output separate from stderr: quiet grep with no matches exits
+# 1, while some actual journal read failures also exit 1 but report an error.
+exec 3>&1
+if diagnostic="$(chroot /host /bin/sh -ec 'exec journalctl -q -u k3s -u k3s-agent --since "-1 hour" --no-pager -n 120 -o short-iso --grep "eviction|disk pressure|ephemeral-storage|imagefs|image filesystem|image garbage collection|image_gc_manager|FreeDiskSpaceFailed|ImageGCFailed|nodefs|stats/summary|metrics-server|summary" --case-sensitive=no' 2>&1 >&3)"; then
+  exit 0
+else
+  status=$?
 fi
+[ "$status" -eq 1 ] && [ -z "$diagnostic" ] && exit 0
+[ -z "$diagnostic" ] || printf '%s\n' "$diagnostic" >&2
+exit "$status"
 `
 
 const clusterNodeControlPlaneIncidentScript = `
@@ -115,32 +170,38 @@ type HostEvidence struct {
 	Warnings             []string
 }
 
-// Capture gathers read-only evidence through a single janitor execution port.
-// The four commands share one deadline, and individual failures are reported
-// alongside any available evidence.
-func Capture(ctx context.Context, run func(context.Context, string) ([]byte, error)) HostEvidence {
-	ctx, cancel := context.WithTimeout(ctx, CommandBudget)
-	defer cancel()
+// Capture only runs the requested host collectors. In a full diagnosis,
+// preserve inexpensive and incident evidence before attempting a disk scan.
+func Capture(ctx context.Context, scope Scope, run func(context.Context, string) ([]byte, error)) HostEvidence {
 	out := HostEvidence{Filesystems: []FilesystemUsage{}, HotPaths: []PathUsage{}, Journal: []JournalEntry{}}
-	if data, err := run(ctx, clusterNodeDiagnosisFilesystemScript); err != nil {
-		out.Warnings = append(out.Warnings, fmt.Sprintf("filesystem inventory unavailable: %v", err))
-	} else {
-		out.Filesystems = parseClusterNodeFilesystemUsage(data)
+	collect := func(label string, budget time.Duration, script string, parse func([]byte)) {
+		collectorCtx, cancel := context.WithTimeout(ctx, budget)
+		defer cancel()
+		data, err := run(collectorCtx, script)
+		if err != nil {
+			out.Warnings = append(out.Warnings, fmt.Sprintf("%s unavailable: %v", label, err))
+			return
+		}
+		parse(data)
 	}
-	if data, err := run(ctx, clusterNodeDiagnosisHotPathsScript); err != nil {
-		out.Warnings = append(out.Warnings, fmt.Sprintf("hot-path inventory unavailable: %v", err))
-	} else {
-		out.HotPaths = parseClusterNodePathUsage(data, clusterNodeDiagnosisHotPathLimit)
+
+	if scope == ScopeAll || scope == ScopeJournal || scope == ScopeMetrics {
+		collect("kubelet journal evidence", quickCollectorBudget, clusterNodeDiagnosisJournalScript, func(data []byte) {
+			out.Journal = parseClusterNodeJournalEntries(data, clusterNodeDiagnosisJournalLimit)
+		})
 	}
-	if data, err := run(ctx, clusterNodeDiagnosisJournalScript); err != nil {
-		out.Warnings = append(out.Warnings, fmt.Sprintf("kubelet journal evidence unavailable: %v", err))
-	} else {
-		out.Journal = parseClusterNodeJournalEntries(data, clusterNodeDiagnosisJournalLimit)
+	if scope == ScopeAll || scope == ScopeJournal {
+		collect("control-plane incident summary", quickCollectorBudget, clusterNodeControlPlaneIncidentScript, func(data []byte) {
+			out.ControlPlaneIncident = parseClusterNodeControlPlaneIncident(data)
+		})
 	}
-	if data, err := run(ctx, clusterNodeControlPlaneIncidentScript); err != nil {
-		out.Warnings = append(out.Warnings, fmt.Sprintf("control-plane incident summary unavailable: %v", err))
-	} else {
-		out.ControlPlaneIncident = parseClusterNodeControlPlaneIncident(data)
+	if scope == ScopeAll || scope == ScopeDisk {
+		collect("filesystem inventory", quickCollectorBudget, clusterNodeDiagnosisFilesystemScript, func(data []byte) {
+			out.Filesystems = parseClusterNodeFilesystemUsage(data)
+		})
+		collect("bounded hot-path inventory", hotPathCollectorBudget, clusterNodeDiagnosisHotPathsScript, func(data []byte) {
+			out.HotPaths = parseClusterNodePathUsage(data, clusterNodeDiagnosisHotPathLimit)
+		})
 	}
 	return out
 }

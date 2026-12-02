@@ -2,10 +2,12 @@ package nodediagnosis
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +18,19 @@ func TestClusterNodeHotPathsScriptDrainsLargeInventory(t *testing.T) {
 	// Exceed pipe buffers and include duplicates so that premature downstream
 	// closure and a limit applied before deduplication both fail this test.
 	output, err := runNodeDiagnosisScriptFixture(t, clusterNodeDiagnosisHotPathsScript, map[string]string{
-		"chroot": "#!/bin/sh\nawk 'BEGIN { for (i=50000; i>0; i--) { printf \"%d\\t/var/lib/fixture/%08d\\n\",i,i; printf \"%d\\t/var/lib/fixture/%08d\\n\",i,i } }'\n",
+		"chroot": `#!/bin/sh
+[ "$4" = 'exec flock -n -E 75 9' ] && exit 0
+[ "$4" = 'exec timeout -k 1s 5s nice -n 10 /bin/sh -ec "$1"' ] || exit 97
+case "$6" in *'ulimit -v 65536'*) ;; *) exit 98;; esac
+awk 'BEGIN {
+  for (i=1; i<=50000; i++) {
+    printf "%d\t/var/lib/fixture/%08d\n",i,i
+    printf "%d\t/var/lib/fixture/%08d\n",i-1,i
+  }
+  printf "50000\t/var/lib/fixture/00050000\n"
+  printf "49997\t/var/lib/fixture/00040000\n"
+}'
+`,
 	})
 	if err != nil {
 		t.Fatalf("inventory failed: %v\n%s", err, output)
@@ -26,8 +40,13 @@ func TestClusterNodeHotPathsScriptDrainsLargeInventory(t *testing.T) {
 		t.Fatalf("got %d rows, want %d", len(lines), clusterNodeDiagnosisHotPathLimit)
 	}
 	for i, line := range lines {
-		value := 50000 - i
-		want := fmt.Sprintf("%d\t/var/lib/fixture/%08d", value, value)
+		value, path := 50000-i, 50000-i
+		if i == 3 {
+			path = 40000
+		} else if i > 3 {
+			value, path = value+1, path+1
+		}
+		want := fmt.Sprintf("%d\t/var/lib/fixture/%08d", value, path)
 		if line != want {
 			t.Fatalf("row %d: got %q, want %q", i, line, want)
 		}
@@ -36,11 +55,83 @@ func TestClusterNodeHotPathsScriptDrainsLargeInventory(t *testing.T) {
 
 func TestClusterNodeHotPathsScriptPreservesCollectionFailure(t *testing.T) {
 	t.Parallel()
-	_, err := runNodeDiagnosisScriptFixture(t, clusterNodeDiagnosisHotPathsScript, map[string]string{
-		"chroot": "#!/bin/sh\nprintf '123\\t/var/lib/fixture\\n'\nexit 7\n",
-	})
-	if err == nil {
-		t.Fatal("expected the collector failure to remain visible")
+	for _, tc := range []struct {
+		name   string
+		lock   int
+		status int
+	}{
+		{"busy", 75, 75},
+		{"traversal failure", 0, 7},
+		{"remote deadline", 0, 124},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			output, err := runNodeDiagnosisScriptFixture(t, clusterNodeDiagnosisHotPathsScript, map[string]string{
+				"chroot": fmt.Sprintf(`#!/bin/sh
+[ "$4" = 'exec flock -n -E 75 9' ] && exit %d
+printf '123\t/var/lib/fixture\n'
+exit %d
+`, tc.lock, tc.status),
+			})
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != tc.status || (tc.lock != 0 &&
+				(!strings.Contains(string(output), "another disk scan is already running") || strings.Contains(string(output), "/var/lib/fixture"))) {
+				t.Fatalf("got exit=%v output=%q, want status %d", err, output, tc.status)
+			}
+		})
+	}
+}
+
+func TestCaptureIsolatesCollectors(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		scope Scope
+		want  []string
+	}{
+		{ScopeJournal, []string{clusterNodeDiagnosisJournalScript, clusterNodeControlPlaneIncidentScript}},
+		{ScopeMetrics, []string{clusterNodeDiagnosisJournalScript}},
+		{ScopeDisk, []string{clusterNodeDiagnosisFilesystemScript, clusterNodeDiagnosisHotPathsScript}},
+		{ScopeAll, []string{clusterNodeDiagnosisJournalScript, clusterNodeControlPlaneIncidentScript, clusterNodeDiagnosisFilesystemScript, clusterNodeDiagnosisHotPathsScript}},
+	} {
+		t.Run(string(tt.scope), func(t *testing.T) {
+			var calls []string
+			var previous context.Context
+			ev := Capture(t.Context(), tt.scope, func(ctx context.Context, script string) ([]byte, error) {
+				if previous != nil && previous.Err() == nil {
+					t.Fatal("previous collector context was not closed")
+				}
+				previous = ctx
+				calls = append(calls, script)
+				deadline, ok := ctx.Deadline()
+				budget := quickCollectorBudget
+				if script == clusterNodeDiagnosisHotPathsScript {
+					budget = hotPathCollectorBudget
+				}
+				if !ok || time.Until(deadline) <= 0 || time.Until(deadline) > budget {
+					t.Fatalf("invalid collector deadline %v", deadline)
+				}
+				switch script {
+				case clusterNodeDiagnosisJournalScript:
+					return []byte("2026-04-16T00:00:00Z eviction manager: attempting to reclaim ephemeral-storage\n"), nil
+				case clusterNodeDiagnosisFilesystemScript:
+					return []byte("/dev/sda\t100\t10\t90\t10%\t/var/lib\n"), nil
+				case clusterNodeControlPlaneIncidentScript:
+					return nil, nil
+				default:
+					return []byte("123\t/var/lib/partial\n"), context.DeadlineExceeded
+				}
+			})
+			if !reflect.DeepEqual(calls, tt.want) {
+				t.Fatalf("incorrect collectors or execution order for %s", tt.scope)
+			}
+			wantJournal := tt.scope != ScopeDisk
+			wantDisk := tt.scope == ScopeDisk || tt.scope == ScopeAll
+			if (len(ev.Journal) > 0) != wantJournal || (len(ev.Filesystems) > 0) != wantDisk || len(ev.HotPaths) != 0 {
+				t.Fatalf("unexpected evidence: %+v", ev)
+			}
+			if (len(ev.Warnings) > 0) != wantDisk || (wantDisk && !strings.Contains(ev.Warnings[0], "bounded hot-path inventory unavailable")) {
+				t.Fatalf("unexpected warnings: %v", ev.Warnings)
+			}
+		})
 	}
 }
 
@@ -82,6 +173,27 @@ cat <<'LOG' | grep -Ei "$pattern" | tail -n "$limit"
 	}
 }
 
+func TestClusterNodeJournalScriptDistinguishesEmptyAndUnavailable(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		wantError  bool
+	}{
+		{"no matches", "exit 1", false},
+		{"journal read failure", "echo 'journal unreadable' >&2; exit 1", true},
+		{"missing journalctl", "exit 127", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			output, err := runNodeDiagnosisScriptFixture(t, clusterNodeDiagnosisJournalScript, map[string]string{
+				"chroot":     "#!/bin/sh\nexec /bin/sh -c \"$4\"\n",
+				"journalctl": "#!/bin/sh\n" + tc.body + "\n",
+			})
+			if (err != nil) != tc.wantError {
+				t.Fatalf("got err=%v, output=%q", err, output)
+			}
+		})
+	}
+}
+
 func runNodeDiagnosisScriptFixture(t *testing.T, script string, programs map[string]string) ([]byte, error) {
 	t.Helper()
 	bash, err := exec.LookPath("bash")
@@ -99,6 +211,6 @@ func runNodeDiagnosisScriptFixture(t *testing.T, script string, programs map[str
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bash, "-c", script)
-	cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cmd.Env = append(os.Environ(), "TMPDIR="+dir, "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return cmd.CombinedOutput()
 }

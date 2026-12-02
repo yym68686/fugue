@@ -84,11 +84,13 @@ type appDiagnosis struct {
 	ImageTracking  *appImageTrackingDiagnosis `json:"image_tracking,omitempty"`
 }
 
-func (c *Client) GetClusterNodeDiagnosis(name string) (clusterNodeDiagnosis, error) {
+func (c *Client) GetClusterNodeDiagnosis(name, scope string) (clusterNodeDiagnosis, error) {
 	var response struct {
 		Diagnosis clusterNodeDiagnosis `json:"diagnosis"`
 	}
-	if err := c.doJSON(http.MethodGet, path.Join("/v1/cluster/nodes", strings.TrimSpace(name), "diagnosis"), nil, &response); err != nil {
+	relative := path.Join("/v1/cluster/nodes", strings.TrimSpace(name), "diagnosis")
+	relative += "?" + url.Values{"scope": {scope}}.Encode()
+	if err := c.doJSON(http.MethodGet, relative, nil, &response); err != nil {
 		return clusterNodeDiagnosis{}, err
 	}
 	return response.Diagnosis, nil

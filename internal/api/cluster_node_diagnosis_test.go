@@ -121,10 +121,10 @@ func TestGetClusterNodeDiagnosisCollectsHostEvidenceWithoutSSH(t *testing.T) {
 	}
 	server.filesystemExecRunner = &fakeFilesystemExecRunner{
 		outputs: [][]byte{
-			[]byte("/dev/sda1\t10000000000\t9000000000\t1000000000\t90%\t/var/lib\n"),
-			[]byte("7000000000\t/var/lib/containerd\n"),
 			[]byte("2026-04-16T00:00:00Z eviction manager: attempting to reclaim ephemeral-storage\n"),
 			[]byte("__FUGUE_FIELD__\tname\tk3s-20260525T022353Z\n__FUGUE_FIELD__\tarchive_path\t/var/log/fugue/incidents/k3s-20260525T022353Z.tar.gz\n__FUGUE_DIAGNOSIS_BEGIN__\nprimary_failure_signal=leader_election_lost_after_apiserver_or_etcd_timeouts\nroot_cause_status=evidence_summary_only_not_a_root_cause_claim\n\nevidence_counts:\n  leader_election_lost=1\n  etcd_slow_or_timeout=3\n\nselected_evidence:\n  leader lease:\n    leaderelection lost\n\nnext_checks:\n  - Inspect k3s-journal-key-events.log for the first timeout before leader election was lost.\n"),
+			[]byte("/dev/sda1\t10000000000\t9000000000\t1000000000\t90%\t/var/lib\n"),
+			[]byte("7000000000\t/var/lib/containerd\n"),
 		},
 	}
 
@@ -163,6 +163,24 @@ func TestGetClusterNodeDiagnosisCollectsHostEvidenceWithoutSSH(t *testing.T) {
 	}
 	if response.Diagnosis.ControlPlaneIncident.EvidenceCounts["etcd_slow_or_timeout"] != 3 {
 		t.Fatalf("expected incident evidence counts, got %+v", response.Diagnosis.ControlPlaneIncident.EvidenceCounts)
+	}
+
+	runner := &fakeFilesystemExecRunner{outputs: [][]byte{[]byte("2026-04-16T00:00:00Z metrics-server scrape failed\n")}}
+	server.filesystemExecRunner = runner
+	recorder = performJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes/gcp1/diagnosis?scope=metrics", "bootstrap-secret", nil)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("metrics scope returned %d: %s", recorder.Code, recorder.Body.String())
+	}
+	mustDecodeJSON(t, recorder, &response)
+	if len(runner.calls) != 1 || !strings.Contains(runner.calls[0].command[2], "journalctl") ||
+		len(response.Diagnosis.Filesystems) != 0 || len(response.Diagnosis.HotPaths) != 0 || len(response.Diagnosis.Journal) != 1 {
+		t.Fatalf("metrics scope unexpectedly collected disk evidence: %+v (%d calls)", response.Diagnosis, len(runner.calls))
+	}
+	for _, query := range []string{"scope=unknown", "scope=", "scope=journal&scope=disk"} {
+		recorder = performJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes/gcp1/diagnosis?"+query, "bootstrap-secret", nil)
+		if recorder.Code != http.StatusBadRequest || len(runner.calls) != 1 {
+			t.Fatalf("invalid scope %q returned %d after %d exec calls", query, recorder.Code, len(runner.calls))
+		}
 	}
 }
 

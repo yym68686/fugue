@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -53,6 +54,25 @@ func (s *Server) handleGetClusterNodeDiagnosis(w http.ResponseWriter, r *http.Re
 		httpx.WriteError(w, http.StatusBadRequest, "node name is required")
 		return
 	}
+	scope := nodediagnosis.ScopeAll
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "invalid diagnosis query parameters")
+		return
+	}
+	if values, present := query["scope"]; present {
+		if len(values) != 1 {
+			httpx.WriteError(w, http.StatusBadRequest, "exactly one diagnosis scope is allowed")
+			return
+		}
+		scope = nodediagnosis.Scope(values[0])
+		switch scope {
+		case nodediagnosis.ScopeAll, nodediagnosis.ScopeDisk, nodediagnosis.ScopeJournal, nodediagnosis.ScopeMetrics:
+		default:
+			httpx.WriteError(w, http.StatusBadRequest, "diagnosis scope must be all, disk, journal, or metrics")
+			return
+		}
+	}
 
 	client, err := s.requireClusterNodeClient()
 	if err != nil {
@@ -73,14 +93,14 @@ func (s *Server) handleGetClusterNodeDiagnosis(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	diagnosis, err := s.diagnoseClusterNode(r.Context(), client, snapshot)
+	diagnosis, err := s.diagnoseClusterNode(r.Context(), client, snapshot, scope)
 	if err != nil {
 		httpx.WriteError(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
 
 	s.appendAudit(principal, "cluster.node.diagnosis.read", "node", nodeName, principal.TenantID, map[string]string{
-		"node": nodeName,
+		"node": nodeName, "scope": string(scope),
 	})
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"diagnosis": diagnosis})
 }
@@ -95,7 +115,7 @@ func findClusterNodeSnapshotByName(snapshots []clusterNodeSnapshot, nodeName str
 	return clusterNodeSnapshot{}, false
 }
 
-func (s *Server) diagnoseClusterNode(ctx context.Context, client *clusterNodeClient, snapshot clusterNodeSnapshot) (clusterNodeDiagnosis, error) {
+func (s *Server) diagnoseClusterNode(ctx context.Context, client *clusterNodeClient, snapshot clusterNodeSnapshot, scope nodediagnosis.Scope) (clusterNodeDiagnosis, error) {
 	diagnosis := clusterNodeDiagnosis{
 		Node:        cloneClusterNodeForDiagnosis(snapshot.node),
 		Filesystems: []nodediagnosis.FilesystemUsage{},
@@ -120,14 +140,14 @@ func (s *Server) diagnoseClusterNode(ctx context.Context, client *clusterNodeCli
 
 	janitorNamespace, janitorPod, err := s.findNodeJanitorPod(ctx, client, snapshot.node.Name)
 	if err != nil {
-		diagnosis.Summary = buildClusterNodeDiagnosisSummary(snapshot.node, diagnosis.Metrics)
+		diagnosis.Summary = buildClusterNodeDiagnosisSummary(snapshot.node, scope)
 		diagnosis.Warnings = append(diagnosis.Warnings, err.Error())
 		return diagnosis, nil
 	}
 	diagnosis.JanitorNamespace = janitorNamespace
 	diagnosis.JanitorPod = janitorPod
 
-	host := nodediagnosis.Capture(ctx, func(ctx context.Context, script string) ([]byte, error) {
+	host := nodediagnosis.Capture(ctx, scope, func(ctx context.Context, script string) ([]byte, error) {
 		return s.runNodeJanitorCommand(ctx, janitorNamespace, janitorPod, script)
 	})
 	diagnosis.Filesystems = host.Filesystems
@@ -139,7 +159,7 @@ func (s *Server) diagnoseClusterNode(ctx context.Context, client *clusterNodeCli
 		diagnosis.Metrics.Evidence = append(diagnosis.Metrics.Evidence, nodediagnosis.MetricsEvidence(host.Journal)...)
 	}
 
-	diagnosis.Summary = buildClusterNodeDiagnosisSummary(snapshot.node, diagnosis.Metrics)
+	diagnosis.Summary = buildClusterNodeDiagnosisSummary(snapshot.node, scope)
 	return diagnosis, nil
 }
 
@@ -199,15 +219,12 @@ func buildClusterNodeMetricsDiagnosis(node model.ClusterNode, summary *kubeNodeS
 	}
 }
 
-func buildClusterNodeDiagnosisSummary(node model.ClusterNode, metrics *clusterNodeMetricsDiagnosis) string {
-	switch {
-	case clusterNodeConditionIsTrue(node, clusterNodeConditionDisk):
-		return fmt.Sprintf("node %s is reporting DiskPressure; inspect hot paths and kubelet journal evidence below", strings.TrimSpace(node.Name))
-	case metrics != nil && strings.EqualFold(strings.TrimSpace(metrics.Status), "missing"):
-		return fmt.Sprintf("node %s currently lacks kubelet stats/summary data; inspect the metrics evidence and journal excerpts below", strings.TrimSpace(node.Name))
-	default:
-		return fmt.Sprintf("collected host-level disk, journal, and metrics diagnostics for node %s", strings.TrimSpace(node.Name))
+func buildClusterNodeDiagnosisSummary(node model.ClusterNode, scope nodediagnosis.Scope) string {
+	name := strings.TrimSpace(node.Name)
+	if clusterNodeConditionIsTrue(node, clusterNodeConditionDisk) {
+		return fmt.Sprintf("node %s is reporting DiskPressure (diagnosis scope: %s)", name, scope)
 	}
+	return fmt.Sprintf("node %s diagnosis (scope: %s)", name, scope)
 }
 
 func clusterNodeConditionIsTrue(node model.ClusterNode, conditionType string) bool {
@@ -319,7 +336,7 @@ func (s *Server) runNodeJanitorCommand(ctx context.Context, namespace, podName, 
 		[]string{"/bin/bash", "-lc", script},
 		2,
 		250*time.Millisecond,
-		nodediagnosis.CommandBudget,
+		0, // Capture sets a separate, encompassing deadline for each collector.
 	)
 	if err != nil {
 		return nil, err

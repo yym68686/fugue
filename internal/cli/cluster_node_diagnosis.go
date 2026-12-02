@@ -68,7 +68,7 @@ func (c *CLI) newAdminClusterNodeInspectCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			diagnosis, err := client.GetClusterNodeDiagnosis(args[0])
+			diagnosis, err := client.GetClusterNodeDiagnosis(args[0], "all")
 			if err != nil {
 				return err
 			}
@@ -90,7 +90,7 @@ func (c *CLI) newAdminClusterNodeDiskCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			diagnosis, err := client.GetClusterNodeDiagnosis(args[0])
+			diagnosis, err := client.GetClusterNodeDiagnosis(args[0], "disk")
 			if err != nil {
 				return err
 			}
@@ -118,7 +118,7 @@ func (c *CLI) newAdminClusterNodeJournalCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			diagnosis, err := client.GetClusterNodeDiagnosis(args[0])
+			diagnosis, err := client.GetClusterNodeDiagnosis(args[0], "journal")
 			if err != nil {
 				return err
 			}
@@ -146,7 +146,7 @@ func (c *CLI) newAdminClusterNodeMetricsCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			diagnosis, err := client.GetClusterNodeDiagnosis(args[0])
+			diagnosis, err := client.GetClusterNodeDiagnosis(args[0], "metrics")
 			if err != nil {
 				return err
 			}
