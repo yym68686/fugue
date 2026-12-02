@@ -7,7 +7,6 @@ import (
 	"fugue/internal/storagerecovery"
 	"log"
 	"strings"
-	"sync"
 	"time"
 
 	"fugue/internal/appimages"
@@ -16,6 +15,7 @@ import (
 	"fugue/internal/controller/internal/billingpause"
 	"fugue/internal/controller/internal/kubesession"
 	"fugue/internal/controller/internal/leadership"
+	"fugue/internal/controller/internal/operationworkers"
 	"fugue/internal/controller/internal/postgresstorage"
 	"fugue/internal/controller/internal/postgreswitness"
 	"fugue/internal/controller/internal/rolloutcapacity"
@@ -681,103 +681,28 @@ func (s *Service) syncManagedOwnedClusterRuntimeStatuses(ctx context.Context) er
 }
 
 func triggerPendingOperationWorkers(workers ...chan struct{}) {
-	for _, worker := range workers {
-		if worker == nil {
-			continue
-		}
-		select {
-		case worker <- struct{}{}:
-		default:
-		}
-	}
-}
-
-type operationWorkerLifetimeKey struct{}
-
-type operationWorkerLifetime struct {
-	ctx   context.Context
-	tasks *sync.WaitGroup
+	operationworkers.Trigger(workers...)
 }
 
 func (s *Service) startPendingOperationWorkers(ctx context.Context, lane operationLane, count int) ([]chan struct{}, func()) {
-	ctx, cancel := context.WithCancel(ctx)
-	var workers sync.WaitGroup
-	ctx = context.WithValue(ctx, operationWorkerLifetimeKey{}, operationWorkerLifetime{ctx: ctx, tasks: &workers})
-	stop := func() { cancel(); workers.Wait() }
-	if count < 0 {
-		count = 0
-	}
-	if count == 0 {
-		trigger := make(chan struct{}, 1)
-		workers.Add(1)
-		go func(trigger chan struct{}) {
-			defer workers.Done()
-			ticker := time.NewTicker(s.Config.PollInterval)
-			defer ticker.Stop()
-
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-trigger:
-				case <-ticker.C:
-				}
-				if err := s.dispatchPendingOperationsInLane(ctx, lane, &workers); err != nil && !errors.Is(err, context.Canceled) {
-					s.Logger.Printf("dispatch pending operations (%s) error: %v", lane, err)
-				}
-			}
-		}(trigger)
-		return []chan struct{}{trigger}, stop
-	}
-	triggers := make([]chan struct{}, 0, count)
-	for range count {
-		trigger := make(chan struct{}, 1)
-		triggers = append(triggers, trigger)
-		workers.Add(1)
-		go func(trigger chan struct{}) {
-			defer workers.Done()
-			ticker := time.NewTicker(s.Config.PollInterval)
-			defer ticker.Stop()
-
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-trigger:
-				case <-ticker.C:
-				}
-				if err := s.drainPendingOperationsInLane(ctx, lane); err != nil && !errors.Is(err, context.Canceled) {
-					s.Logger.Printf("drain pending operations (%s) error: %v", lane, err)
-				}
-			}
-		}(trigger)
-	}
-	return triggers, stop
+	return s.operationWorker(lane).Start(ctx, s.Config.PollInterval, count)
 }
 
-func (s *Service) dispatchPendingOperationsInLane(ctx context.Context, lane operationLane, workers *sync.WaitGroup) error {
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		op, found, err := s.claimNextPendingOperationInLane(lane)
-		if err != nil {
-			return fmt.Errorf("claim pending operation: %w", err)
-		}
-		if !found {
-			return nil
-		}
-
-		// The dispatcher itself remains in the group until it stops adding
-		// operations, so shutdown cannot return before a claimed operation's
-		// guarded cancellation/requeue has completed.
-		workers.Add(1)
-		go func(op model.Operation) {
-			defer workers.Done()
-			if err := s.handleClaimedOperation(ctx, op); err != nil && !errors.Is(err, context.Canceled) && s.Logger != nil {
+func (s *Service) operationWorker(lane operationLane) operationworkers.Runner {
+	return operationworkers.Runner{
+		Claim:  func() (model.Operation, bool, error) { return s.claimNextPendingOperationInLane(lane) },
+		Handle: s.handleClaimedOperation,
+		OnError: func(stage operationworkers.Stage, op model.Operation, err error) {
+			if s.Logger == nil {
+				return
+			}
+			switch stage {
+			case operationworkers.Dispatch, operationworkers.Drain:
+				s.Logger.Printf("%s pending operations (%s) error: %v", stage, lane, err)
+			case operationworkers.Execute:
 				s.Logger.Printf("operation %s async lane %s error: %v", op.ID, lane, err)
 			}
-		}(op)
+		},
 	}
 }
 
@@ -799,21 +724,7 @@ func (s *Service) observeOperationClaim(event operationqueue.Event) {
 }
 
 func (s *Service) drainPendingOperationsInLane(ctx context.Context, lane operationLane) error {
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		op, found, err := s.claimNextPendingOperationInLane(lane)
-		if err != nil {
-			return fmt.Errorf("claim pending operation: %w", err)
-		}
-		if !found {
-			return nil
-		}
-		if err := s.handleClaimedOperation(ctx, op); err != nil {
-			return err
-		}
-	}
+	return s.operationWorker(lane).DrainPending(ctx)
 }
 
 func (s *Service) handleClaimedOperation(ctx context.Context, op model.Operation) error {

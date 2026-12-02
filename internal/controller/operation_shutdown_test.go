@@ -11,41 +11,30 @@ import (
 	"time"
 
 	"fugue/internal/config"
+	"fugue/internal/controller/internal/operationworkers"
 	"fugue/internal/model"
 	"fugue/internal/sourceimport"
 )
 
 func TestCanceledOperationDrainDoesNotClaimPendingWork(t *testing.T) {
-	for _, unbounded := range []bool{false, true} {
-		t.Run(fmt.Sprint(unbounded), func(t *testing.T) {
-			st, app := newSourceSyncFixture(t)
-			op, err := st.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDelete})
-			if err != nil {
-				t.Fatal(err)
-			}
-			op, err = st.GetOperation(op.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			svc := &Service{Store: st, Logger: log.New(io.Discard, "", 0)}
-			ctx, cancel := context.WithCancel(context.Background())
-			cancel()
-			var drainErr error
-			if unbounded {
-				var workers sync.WaitGroup
-				drainErr = svc.dispatchPendingOperationsInLane(ctx, operationLaneForegroundActivate, &workers)
-				workers.Wait()
-			} else {
-				drainErr = svc.drainPendingOperationsInLane(ctx, operationLaneForegroundActivate)
-			}
-			if !errors.Is(drainErr, context.Canceled) {
-				t.Fatalf("canceled drain did not stop: %v", drainErr)
-			}
-			got, err := st.GetOperation(op.ID)
-			if err != nil || got.Status != op.Status || !got.UpdatedAt.Equal(op.UpdatedAt) {
-				t.Fatalf("canceled drain mutated pending work: before=%+v after=%+v err=%v", op, got, err)
-			}
-		})
+	st, app := newSourceSyncFixture(t)
+	op, err := st.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDelete})
+	if err != nil {
+		t.Fatal(err)
+	}
+	op, err = st.GetOperation(op.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{Store: st, Logger: log.New(io.Discard, "", 0)}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := svc.drainPendingOperationsInLane(ctx, operationLaneForegroundActivate); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled drain did not stop: %v", err)
+	}
+	got, err := st.GetOperation(op.ID)
+	if err != nil || got.Status != op.Status || !got.UpdatedAt.Equal(op.UpdatedAt) {
+		t.Fatalf("canceled drain mutated pending work: before=%+v after=%+v err=%v", op, got, err)
 	}
 }
 
@@ -157,47 +146,60 @@ func TestDatabaseMigrationWorkerJoinsInFlightPass(t *testing.T) {
 }
 
 func TestPostOperationMaintenanceUsesWorkerLifetime(t *testing.T) {
-	workerCtx, stopWorker := context.WithCancel(context.Background())
-	var tasks sync.WaitGroup
-	tasks.Add(1) // The operation is still running when it registers maintenance.
-	opCtx, finishOperation := context.WithCancel(context.WithValue(workerCtx, operationWorkerLifetimeKey{}, operationWorkerLifetime{ctx: workerCtx, tasks: &tasks}))
 	started, canceled, finish := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	operationDone := make(chan struct{})
 	var release sync.Once
-	var completeOperation sync.Once
+	claimed := false
+	runner := operationworkers.Runner{
+		Claim: func() (model.Operation, bool, error) {
+			if claimed {
+				return model.Operation{}, false, nil
+			}
+			claimed = true
+			return model.Operation{ID: "fixture-operation"}, true, nil
+		},
+		Handle: func(ctx context.Context, _ model.Operation) error {
+			opCtx, finishOperation := context.WithCancel(ctx)
+			runPostOperationMaintenance(opCtx, log.New(io.Discard, "", 0), "test maintenance", func(ctx context.Context) error {
+				close(started)
+				<-ctx.Done()
+				close(canceled)
+				<-finish
+				return ctx.Err()
+			})
+			finishOperation()
+			close(operationDone)
+			return nil
+		},
+	}
+	triggers, stop := runner.Start(context.Background(), time.Hour, 1)
 	t.Cleanup(func() {
-		finishOperation()
-		completeOperation.Do(tasks.Done)
-		stopWorker()
 		release.Do(func() { close(finish) })
-		tasks.Wait()
+		stop()
 	})
-	runPostOperationMaintenance(opCtx, log.New(io.Discard, "", 0), "test maintenance", func(ctx context.Context) error {
-		close(started)
-		<-ctx.Done()
-		close(canceled)
-		<-finish
-		return ctx.Err()
-	})
+	operationworkers.Trigger(triggers...)
 	select {
 	case <-started:
 	case <-time.After(time.Second):
 		t.Fatal("maintenance did not start asynchronously")
 	}
-	finishOperation()
-	completeOperation.Do(tasks.Done)
+	select {
+	case <-operationDone:
+	case <-time.After(time.Second):
+		t.Fatal("operation did not finish")
+	}
 	select {
 	case <-canceled:
 		t.Fatal("operation completion canceled asynchronous maintenance")
 	case <-time.After(20 * time.Millisecond):
 	}
-	stopWorker()
+	joined := make(chan struct{})
+	go func() { stop(); close(joined) }()
 	select {
 	case <-canceled:
 	case <-time.After(time.Second):
 		t.Fatal("worker shutdown did not cancel maintenance")
 	}
-	joined := make(chan struct{})
-	go func() { tasks.Wait(); close(joined) }()
 	select {
 	case <-joined:
 		t.Fatal("worker returned before maintenance completed cancellation")

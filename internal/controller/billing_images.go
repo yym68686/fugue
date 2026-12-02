@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/controller/internal/operationworkers"
 	"fugue/internal/imagebilling"
 )
 
@@ -34,16 +35,7 @@ func runPostOperationMaintenance(ctx context.Context, logger *log.Logger, label 
 	// Maintenance stays asynchronous after operation completion, but belongs
 	// to the worker epoch. An operation's own timeout must not cancel it;
 	// leadership shutdown must cancel and join it before the worker exits.
-	lifetime, tracked := ctx.Value(operationWorkerLifetimeKey{}).(operationWorkerLifetime)
-	parent := context.Background()
-	if tracked {
-		parent = lifetime.ctx
-		lifetime.tasks.Add(1)
-	}
-	go func() {
-		if tracked {
-			defer lifetime.tasks.Done()
-		}
+	operationworkers.StartChild(ctx, func(parent context.Context) {
 		ctx, cancel := postOperationMaintenanceContext(parent)
 		defer cancel()
 		if ctx.Err() != nil {
@@ -52,5 +44,5 @@ func runPostOperationMaintenance(ctx context.Context, logger *log.Logger, label 
 		if err := fn(ctx); err != nil && !errors.Is(err, context.Canceled) && logger != nil {
 			logger.Printf("%s failed: %v", strings.TrimSpace(label), err)
 		}
-	}()
+	})
 }
