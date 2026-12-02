@@ -57,7 +57,7 @@ func (p *passiveASNRuntime) register(mux *http.ServeMux, workerCtx context.Conte
 	mux.HandleFunc("GET /passive-asn/readyz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
-		if _, err := p.observer.Progress(ctx); workerCtx.Err() != nil || err != nil {
+		if err := p.observer.CheckCapabilities(ctx); workerCtx.Err() != nil || err != nil {
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return
 		}

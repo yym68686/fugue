@@ -32,11 +32,26 @@ func Open(ctx context.Context, databaseURL string) (Observer, func() error, erro
 	db.SetMaxIdleConns(2)
 	db.SetConnMaxIdleTime(time.Minute)
 	observer := New(db)
-	if _, err := observer.Progress(ctx); err != nil {
+	if err := observer.CheckCapabilities(ctx); err != nil {
 		_ = db.Close()
 		return empty, nil, errors.New("passive ASN database prerequisites unavailable")
 	}
 	return observer, db.Close, nil
+}
+
+// CheckCapabilities inspects grants and reads durable progress without
+// invoking a mutating function or requiring the worker to own the pass.
+func (o Observer) CheckCapabilities(ctx context.Context) error {
+	var allowed bool
+	if err := o.db.QueryRowContext(ctx, `SELECT has_schema_privilege('fugue_passive_asn','USAGE') AND COALESCE(bool_and(
+			COALESCE(has_function_privilege(to_regprocedure('fugue_passive_asn.' || signature),'EXECUTE'),false)),false)
+		FROM unnest(ARRAY['owner_v1()', 'progress_v1()', 'route_inventory_v1()', 'client_mapping_v1()',
+			'dns_candidates_v1(text)', 'claim_checkpoint_v1()', 'save_checkpoint_v1(text)',
+			'samples_v1(text[],timestamptz,timestamptz,integer)', 'record_samples_v1(jsonb)']) AS required(signature)`).Scan(&allowed); err != nil || !allowed {
+		return errors.New("passive ASN database capabilities unavailable")
+	}
+	_, err := o.Progress(ctx)
+	return err
 }
 
 func (o Observer) Progress(ctx context.Context) (Progress, error) {

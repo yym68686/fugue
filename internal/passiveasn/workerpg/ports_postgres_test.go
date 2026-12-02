@@ -70,9 +70,24 @@ func TestPostgresPassiveASNRestrictedWorkerHandoff(t *testing.T) {
 	deny("SELECT * FROM fugue_passive_asn.client_mapping_v1()")
 	deny("SELECT * FROM fugue_passive_asn.dns_candidates_v1('dns-a')")
 	exec("GRANT USAGE ON SCHEMA fugue_passive_asn TO " + role)
+	exec("GRANT EXECUTE ON FUNCTION fugue_passive_asn.progress_v1() TO " + role)
+	if _, err := New(pool).Progress(ctx); err != nil {
+		t.Fatalf("progress-only role could not read progress: %v", err)
+	}
+	if err := New(pool).CheckCapabilities(ctx); err == nil {
+		t.Fatal("progress-only role passed worker capability check")
+	}
 	exec(`GRANT EXECUTE ON FUNCTION fugue_passive_asn.owner_v1(),fugue_passive_asn.progress_v1(),fugue_passive_asn.claim_checkpoint_v1(),
 fugue_passive_asn.save_checkpoint_v1(text),fugue_passive_asn.samples_v1(text[],timestamptz,timestamptz,integer),
 fugue_passive_asn.record_samples_v1(jsonb),fugue_passive_asn.route_inventory_v1(),fugue_passive_asn.client_mapping_v1(),fugue_passive_asn.dns_candidates_v1(text) TO ` + role)
+	if err := New(pool).CheckCapabilities(ctx); err != nil {
+		t.Fatalf("restricted role capability check: %v", err)
+	}
+	exec("REVOKE EXECUTE ON FUNCTION fugue_passive_asn.save_checkpoint_v1(text) FROM " + role)
+	if err := New(pool).CheckCapabilities(ctx); err == nil {
+		t.Fatal("missing checkpoint writer grant passed readiness")
+	}
+	exec("GRANT EXECUTE ON FUNCTION fugue_passive_asn.save_checkpoint_v1(text) TO " + role)
 	deny("SELECT fugue_passive_asn.admit_write_v1()")
 	deny("SELECT * FROM public.fugue_meta")
 	deny("SELECT * FROM public.fugue_edge_network_samples")
