@@ -76,6 +76,22 @@ func signedMappings(ctx context.Context, db queryer) ([]platformconfig.DNSClient
 
 const schedulerKey = "edge-passive-asn-comparison/v1"
 
+// CheckStandbyInputs observes the same input paths without the scheduler lock
+// or any write adapter. It does not publish a checkpoint or claim ownership.
+func (o Observer) CheckStandbyInputs(ctx context.Context, inputs observation.Pass, dns *decisions.PublicReader, now time.Time) (observation.StandbyInputs, error) {
+	conn, err := o.db.Conn(ctx)
+	if err != nil {
+		return observation.StandbyInputs{}, err
+	}
+	defer conn.Close()
+	inputs.SignedMappings = func(ctx context.Context) ([]platformconfig.DNSClientPolicy, error) { return signedMappings(ctx, conn) }
+	inputs.ListNodes = func(ctx context.Context) ([]model.EdgeNode, error) { return listNodes(ctx, conn) }
+	inputs.ReadDNS = func(ctx context.Context, node string) (observation.DNSRead, error) {
+		return (Ports{conn: conn}).ReadDNS(ctx, node, dns)
+	}
+	return inputs.CheckStandbyInputs(ctx, now)
+}
+
 // Execute obtains verified inputs and keeps sample and checkpoint I/O on the
 // admitted session. Callers cannot substitute an unverified projection.
 func (o Observer) Execute(inputs observation.Pass, dns *decisions.PublicReader) observation.ExecuteWindow {

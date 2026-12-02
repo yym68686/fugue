@@ -88,8 +88,7 @@ func (p Pass) Run(ctx context.Context, now time.Time) (Window, error) {
 	var edgeIDs []string
 	var eligible []model.EdgeNode
 	for _, node := range nodes {
-		if !node.Healthy || !model.PlatformNodeHeartbeatFresh(node.LastHeartbeatAt, node.LastSeenAt, now) || node.Draining || node.RouteBundleVersion == "" ||
-			node.PublicIPv4 == "" && node.PublicIPv6 == "" {
+		if !EligibleNode(node, now) {
 			continue
 		}
 		if _, exists := identities[node.ID]; exists {
