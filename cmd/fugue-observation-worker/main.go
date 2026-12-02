@@ -41,6 +41,8 @@ func run(ctx context.Context, addr, dsn string, logger *log.Logger) error {
 	rollups := qualityrollup.New(storage.BeginRollupPass, logger)
 	qualityRetention := os.Getenv("FUGUE_OBSERVATION_QUALITY_EVIDENCE_RETENTION") == "enabled"
 	samplePolicyPath := os.Getenv("FUGUE_OBSERVATION_SAMPLE_RETENTION_POLICY_FILE")
+	heartbeatPolicyPath := os.Getenv("FUGUE_OBSERVATION_HEARTBEAT_RETENTION_POLICY_FILE")
+	heartbeatKeysPath := os.Getenv("FUGUE_OBSERVATION_HEARTBEAT_AUDIT_KEYS_FILE")
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ok\n"))
@@ -86,6 +88,24 @@ func run(ctx context.Context, addr, dsn string, logger *log.Logger) error {
 			_, _ = w.Write([]byte("ok\n"))
 		})
 	}
+	if heartbeatPolicyPath != "" {
+		mux.HandleFunc("GET /heartbeat-retention/metrics", heartbeatRetentionMetrics(storage, heartbeatPolicyPath, heartbeatKeysPath))
+		mux.HandleFunc("GET /heartbeat-retention/readyz", func(w http.ResponseWriter, r *http.Request) {
+			if _, err := readSampleRetentionPolicy(heartbeatPolicyPath); err != nil || ctx.Err() != nil {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			if _, err := readHeartbeatAuditKeys(heartbeatKeysPath); err != nil {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			if _, err := storage.ReadHeartbeatRetentionProgress(r.Context()); err != nil {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			_, _ = w.Write([]byte("ok\n"))
+		})
+	}
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
@@ -114,6 +134,14 @@ func run(ctx context.Context, addr, dsn string, logger *log.Logger) error {
 		go func() {
 			defer close(sampleDone)
 			runSampleRetention(workerCtx, storage, samplePolicyPath, logger)
+		}()
+	}
+	if heartbeatPolicyPath != "" {
+		heartbeatDone := make(chan struct{})
+		maintenanceDone = append(maintenanceDone, heartbeatDone)
+		go func() {
+			defer close(heartbeatDone)
+			runHeartbeatRetention(workerCtx, storage, heartbeatPolicyPath, heartbeatKeysPath, logger)
 		}()
 	}
 	go func() {

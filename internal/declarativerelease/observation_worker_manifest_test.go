@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestObservationWorkerManifestUsesOnlyItsDatabaseCredential(t *testing.T) {
+func TestObservationWorkerManifestUsesOnlyItsOwnCredentials(t *testing.T) {
 	raw, err := os.ReadFile("../../deploy/releases/observation-worker/resources.json")
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +35,7 @@ func TestObservationWorkerManifestUsesOnlyItsDatabaseCredential(t *testing.T) {
 		t.Fatal("release health checks must be supported by the previous worker")
 	}
 	env := apiTLSArray(t, container, "env")
-	if len(env) != 4 || container["envFrom"] != nil {
+	if len(env) != 6 || container["envFrom"] != nil {
 		t.Fatalf("unexpected extra worker environment: %#v", env)
 	}
 	memory := apiTLSNamedObject(t, env, "name", "GOMEMLIMIT")
@@ -55,10 +55,16 @@ func TestObservationWorkerManifestUsesOnlyItsDatabaseCredential(t *testing.T) {
 	if len(samplePolicy) != 2 || stringField(samplePolicy, "value") != "/etc/fugue-observation/observation-retention.json" {
 		t.Fatalf("sample retention must use only the projected policy file: %#v", samplePolicy)
 	}
+	heartbeatPolicy := apiTLSNamedObject(t, env, "name", "FUGUE_OBSERVATION_HEARTBEAT_RETENTION_POLICY_FILE")
+	heartbeatKeys := apiTLSNamedObject(t, env, "name", "FUGUE_OBSERVATION_HEARTBEAT_AUDIT_KEYS_FILE")
+	if len(heartbeatPolicy) != 2 || heartbeatPolicy["value"] != samplePolicy["value"] || len(heartbeatKeys) != 2 ||
+		stringField(heartbeatKeys, "value") != "/etc/fugue-heartbeat/keys.json" {
+		t.Fatal("heartbeat retention requires its policy and derived audit key file")
+	}
 	volumes := apiTLSArray(t, pod, "volumes")
 	mounts := apiTLSArray(t, container, "volumeMounts")
-	if len(volumes) != 1 || len(mounts) != 1 {
-		t.Fatal("only the sample retention policy projection may be mounted")
+	if len(volumes) != 2 || len(mounts) != 2 {
+		t.Fatal("only the retention policy and derived heartbeat audit key projections may be mounted")
 	}
 	volume := apiTLSNamedObject(t, volumes, "name", "sample-retention-policy")
 	mount := apiTLSNamedObject(t, mounts, "name", "sample-retention-policy")
@@ -71,5 +77,14 @@ func TestObservationWorkerManifestUsesOnlyItsDatabaseCredential(t *testing.T) {
 	item := apiTLSNamedObject(t, items, "key", "observation-retention.json")
 	if stringField(item, "path") != "observation-retention.json" {
 		t.Fatal("sample retention policy projection has the wrong path")
+	}
+	auditVolume := apiTLSNamedObject(t, volumes, "name", "heartbeat-audit")
+	auditMount := apiTLSNamedObject(t, mounts, "name", "heartbeat-audit")
+	auditSecret := apiTLSObject(t, auditVolume, "secret")
+	auditItems := apiTLSArray(t, auditSecret, "items")
+	if len(auditVolume) != 2 || stringField(auditSecret, "secretName") != "fugue-observation-heartbeat-audit" || len(auditItems) != 1 ||
+		stringField(auditMount, "mountPath") != "/etc/fugue-heartbeat" || auditMount["readOnly"] != true || auditMount["subPath"] != nil ||
+		stringField(apiTLSNamedObject(t, auditItems, "key", "keys.json"), "path") != "keys.json" {
+		t.Fatal("heartbeat retention may only read its hot-reloadable derived key projection")
 	}
 }

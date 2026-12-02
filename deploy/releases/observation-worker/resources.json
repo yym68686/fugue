@@ -64,10 +64,19 @@
                   {
                     "name": "FUGUE_OBSERVATION_SAMPLE_RETENTION_POLICY_FILE",
                     "value": "/etc/fugue-observation/observation-retention.json"
+                  },
+                  {
+                    "name": "FUGUE_OBSERVATION_HEARTBEAT_RETENTION_POLICY_FILE",
+                    "value": "/etc/fugue-observation/observation-retention.json"
+                  },
+                  {
+                    "name": "FUGUE_OBSERVATION_HEARTBEAT_AUDIT_KEYS_FILE",
+                    "value": "/etc/fugue-heartbeat/keys.json"
                   }
                 ],
                 "volumeMounts": [
-                  {"name": "sample-retention-policy", "mountPath": "/etc/fugue-observation", "readOnly": true}
+                  {"name": "sample-retention-policy", "mountPath": "/etc/fugue-observation", "readOnly": true},
+                  {"name": "heartbeat-audit", "mountPath": "/etc/fugue-heartbeat", "readOnly": true}
                 ],
                 "securityContext": {
                   "allowPrivilegeEscalation": false,
@@ -102,6 +111,13 @@
                 "configMap": {
                   "name": "fugue-storage-policy",
                   "items": [{"key": "observation-retention.json", "path": "observation-retention.json"}]
+                }
+              },
+              {
+                "name": "heartbeat-audit",
+                "secret": {
+                  "secretName": "fugue-observation-heartbeat-audit",
+                  "items": [{"key": "keys.json", "path": "keys.json"}]
                 }
               }
             ]

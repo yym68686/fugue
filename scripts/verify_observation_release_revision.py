@@ -30,6 +30,8 @@ FENCE_PATHS = (
     'scripts/test_provision_quality_evidence_retention.py',
     'scripts/provision_observation_sample_retention.py',
     'scripts/test_provision_observation_sample_retention.py',
+    'scripts/provision_observation_heartbeat_retention.py',
+    'scripts/verify_observation_heartbeat_standby.py',
     'scripts/verify_observation_writer_handoff.py',
     'scripts/verify_observation_release_revision.py',
     'scripts/test_verify_observation_release_revision.py',

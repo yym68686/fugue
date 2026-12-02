@@ -4965,8 +4965,24 @@ jobs:
           set -euo pipefail
           git fetch origin main
           python3 -B -m scripts.verify_observation_release_revision HEAD origin/main
+      - name: Provision the signed heartbeat retention standby capability
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          python3 -B -m scripts.verify_observation_release_revision HEAD origin/main
+          python3 -B -m scripts.provision_observation_heartbeat_retention deploy/releases/observation-worker/database.json
       - uses: ./.github/actions/deploy-declarative-component
         with: {component: observation-worker, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
+      - name: Verify signed heartbeat retention remains in standby
+        run: |
+          set -euo pipefail
+          python3 -B -m scripts.verify_observation_heartbeat_standby deploy/releases/observation-worker/database.json \
+            deploy/releases/observation-worker/intent.json "$GITHUB_SHA" > "$RUNNER_TEMP/fugue-heartbeat-retention-standby.json"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: fugue-heartbeat-retention-standby-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fugue-heartbeat-retention-standby.json
+          if-no-files-found: error
 
   deploy_hosted_dns_worker:
     needs: [prepush, component-build, deploy_schema]
