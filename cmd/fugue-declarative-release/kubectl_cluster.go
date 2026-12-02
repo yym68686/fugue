@@ -2362,6 +2362,18 @@ func healthWaitTimeout(release declarativerelease.PlanRelease, fallback time.Dur
 	return fallback
 }
 
+func releaseExecutionTimeout(release declarativerelease.PlanRelease, fallback time.Duration) time.Duration {
+	if release.Transition != nil && release.Transition.EdgeGroupAB != nil {
+		return 12 * time.Minute
+	}
+	// A failed rollout can use the full health wait before attempting to
+	// restore the predecessor. Budget both waits and reserve two minutes
+	// for lease acquisition, apply, and convergence reads. A validated
+	// declaration can allocate at most five minutes per wait, so this budget
+	// remains below the 15-minute component lease even at that maximum.
+	return max(5*time.Minute, 2*healthWaitTimeout(release, fallback)+2*time.Minute)
+}
+
 func healthSoakDuration(release declarativerelease.PlanRelease) time.Duration {
 	if release.Transition == nil || release.Transition.EdgeGroupAB == nil {
 		return 0

@@ -845,11 +845,7 @@ func runExecuteContext(parent context.Context, args []string, output io.Writer) 
 	if err != nil {
 		return err
 	}
-	executeTimeout := 5 * time.Minute
-	if release.Transition != nil && release.Transition.EdgeGroupAB != nil {
-		executeTimeout = 12 * time.Minute
-	}
-	ctx, cancel := context.WithTimeout(parent, executeTimeout)
+	ctx, cancel := context.WithTimeout(parent, releaseExecutionTimeout(release, cluster.timeout))
 	defer cancel()
 	guardianWorker := release.Transition != nil && release.Transition.Type == "edge-group-ab" && release.Transition.EdgeGroupAB != nil &&
 		release.Delivery != nil && release.Delivery.Writer == "guardian" && os.Getenv("FUGUE_COMPONENT_LEASE_OWNER") == "guardian"
