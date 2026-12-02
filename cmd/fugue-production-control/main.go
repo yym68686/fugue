@@ -134,6 +134,7 @@ const usage = `usage: fugue-production-control inspect SUBMISSION
        fugue-production-control render-backup-observer-enrollment-sql SYSTEM_ID DATABASE NEW_OBSERVER_ROLE
        fugue-production-control render-backup-freeze-audit-staging-sql SYSTEM_ID DATABASE
        fugue-production-control render-backup-maintenance-provider-staging-sql SYSTEM_ID DATABASE
+       fugue-production-control render-backup-maintenance-journal-roles-sql SYSTEM_ID DATABASE INTAKE RECORDER DISPATCHER
        fugue-production-control migrate-backup-observations PROVIDER_OWNER_CONFIG SYSTEM_ID DATABASE OBSERVER_ROLE
        fugue-production-control migrate-backup-maintenance-provider PROVIDER_OWNER_CONFIG`
 
@@ -908,6 +909,16 @@ func run(ctx context.Context, args []string, out io.Writer, now func() time.Time
 			return errors.New(usage)
 		}
 		script, err := providergate.RenderBackupMaintenanceProviderStagingSQL(args[1], args[2])
+		if err != nil {
+			return err
+		}
+		_, err = io.WriteString(out, script)
+		return err
+	case "render-backup-maintenance-journal-roles-sql":
+		if len(args) != 6 {
+			return errors.New(usage)
+		}
+		script, err := providergate.RenderBackupMaintenanceJournalRolesSQL(args[1], args[2], args[3], args[4], args[5])
 		if err != nil {
 			return err
 		}

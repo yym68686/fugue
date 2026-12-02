@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -51,19 +50,8 @@ func openReadOnlyPostgresObserverAt(address, database, role, loopback string) (*
 	}
 	cfg.ConnectTimeout = 5 * time.Second
 	if loopback != "" {
-		ip, err := netip.ParseAddr(loopback)
-		if err != nil || !ip.IsLoopback() || ip.Zone() != "" {
-			return nil, errors.New("observer tunnel requires an explicit loopback address")
-		}
-		name := cfg.Host
-		if _, err := netip.ParseAddr(name); err == nil {
-			return nil, errors.New("observer tunnel still requires the enrolled TLS hostname")
-		}
-		cfg.LookupFunc = func(_ context.Context, host string) ([]string, error) {
-			if host != name {
-				return nil, errors.New("observer tunnel is bound to the enrolled TLS hostname")
-			}
-			return []string{ip.String()}, nil
+		if err := productioncontrol.BindPostgresLoopback(cfg, loopback); err != nil {
+			return nil, err
 		}
 	}
 	if cfg.RuntimeParams == nil {

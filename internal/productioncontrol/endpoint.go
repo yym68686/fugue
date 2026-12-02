@@ -1,8 +1,10 @@
 package productioncontrol
 
 import (
+	"context"
 	"errors"
 	"io"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"time"
@@ -45,10 +47,12 @@ func loadJournalEndpoint(path string, requireOwners bool) (*pgx.ConnConfig, Appr
 	}
 	defer file.Close()
 	raw, err := io.ReadAll(io.LimitReader(file, (32<<10)+1))
+	defer clear(raw)
 	var settings struct {
 		Cluster  string            `json:"cluster"`
 		Database string            `json:"database"`
 		Owners   map[string][]byte `json:"ownerPublicKeys"`
+		Loopback string            `json:"loopbackAddress,omitempty"`
 	}
 	if err != nil || len(raw) > 32<<10 || decodeControlJSON(raw, &settings) != nil ||
 		settings.Database == "" || !tokenPattern.MatchString(settings.Cluster) {
@@ -63,6 +67,14 @@ func loadJournalEndpoint(path string, requireOwners bool) (*pgx.ConnConfig, Appr
 		return nil, nil, "", errors.New("production journal requires one hostname-verified PostgreSQL TLS endpoint")
 	}
 	cfg.ConnectTimeout = 5 * time.Second
+	if settings.Loopback != "" {
+		if info.Mode().Perm()&0077 != 0 {
+			return nil, nil, "", errors.New("production journal tunnel requires a private configuration file")
+		}
+		if err := BindPostgresLoopback(cfg, settings.Loopback); err != nil {
+			return nil, nil, "", err
+		}
+	}
 	if !requireOwners {
 		return cfg, nil, settings.Cluster, nil
 	}
@@ -71,4 +83,28 @@ func loadJournalEndpoint(path string, requireOwners bool) (*pgx.ConnConfig, Appr
 		trusted[id] = TrustedApprover{ClusterID: settings.Cluster, PublicKey: key}
 	}
 	return cfg, trusted, settings.Cluster, nil
+}
+
+// BindPostgresLoopback changes resolution, not the TLS identity or CA check.
+// The configured port can reach a local authenticated tunnel to the provider.
+func BindPostgresLoopback(cfg *pgx.ConnConfig, address string) error {
+	ip, err := netip.ParseAddr(address)
+	if err != nil || !ip.IsLoopback() || ip.Zone() != "" {
+		return errors.New("PostgreSQL tunnel requires an explicit loopback address")
+	}
+	if cfg == nil || cfg.Host == "" || cfg.TLSConfig == nil || cfg.TLSConfig.InsecureSkipVerify ||
+		cfg.TLSConfig.ServerName != cfg.Host || len(cfg.Fallbacks) != 0 {
+		return errors.New("PostgreSQL tunnel requires one hostname-verified endpoint")
+	}
+	name := cfg.Host
+	if _, err := netip.ParseAddr(name); err == nil {
+		return errors.New("PostgreSQL tunnel still requires the enrolled TLS hostname")
+	}
+	cfg.LookupFunc = func(_ context.Context, host string) ([]string, error) {
+		if host != name {
+			return nil, errors.New("PostgreSQL tunnel is bound to the enrolled TLS hostname")
+		}
+		return []string{ip.String()}, nil
+	}
+	return nil
 }

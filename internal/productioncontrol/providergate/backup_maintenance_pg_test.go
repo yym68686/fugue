@@ -242,30 +242,78 @@ func testPostgresBackupMaintenanceFreeze(t *testing.T, expectedOwner string) {
 	var freezeIntent, freezeApproval string
 	if expectedOwner == "worker" {
 		run(`INSERT INTO public.fixture_maintenance_observation VALUES ($1,$2,true)`, expectedAt, expectedAt.Add(time.Second))
-		run(`CREATE ROLE fixture_backup_maintenance_journal_writer NOLOGIN;
-			GRANT INSERT (envelope) ON fugue_control.approvals TO fixture_backup_maintenance_journal_writer;
-			CREATE ROLE fixture_backup_maintenance_dispatch LOGIN NOINHERIT PASSWORD '` + legacyPassword + `';
-			GRANT USAGE ON SCHEMA fugue_control, fugue_backup_execution TO fixture_backup_maintenance_dispatch;
-			GRANT SELECT ON fugue_control.intents, fugue_control.approvals,
-				fugue_backup_execution.maintenance_freeze_observation_v1 TO fixture_backup_maintenance_dispatch;
-			GRANT EXECUTE ON FUNCTION fugue_backup_execution.apply_approved_maintenance_freeze_v1(text,text,text)
-				TO fixture_backup_maintenance_dispatch`)
+		const intakeRole = "fixture_backup_maintenance_intake"
+		const recorderRole = "fixture_backup_maintenance_recorder"
+		const dispatcherRole = "fixture_backup_maintenance_dispatch"
+		const members = intakeRole + "," + recorderRole + "," + dispatcherRole
+		roleSQL, err := RenderBackupMaintenanceJournalRolesSQL(systemID, databaseID, intakeRole, recorderRole, dispatcherRole)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stageRoles := func(code string) {
+			t.Helper()
+			admin, err := pgx.Connect(ctx, dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer admin.Close(ctx)
+			_, err = admin.Exec(ctx, roleSQL, pgx.QueryExecModeSimpleProtocol)
+			if code != "" {
+				expectCode(err, code)
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		}
+		run(`GRANT SELECT ON public.fixture_maintenance_observation TO PUBLIC`)
+		stageRoles("P0001")
+		run(`REVOKE SELECT ON public.fixture_maintenance_observation FROM PUBLIC`)
+		stageRoles("")
 		t.Cleanup(func() {
-			if _, err := db.Exec(`DROP OWNED BY fixture_backup_maintenance_dispatch, fixture_backup_maintenance_journal_writer;
-				DROP ROLE fixture_backup_maintenance_dispatch, fixture_backup_maintenance_journal_writer`); err != nil {
+			if _, err := db.Exec(`DROP OWNED BY ` + members + `; DROP ROLE ` + members); err != nil {
 				t.Error(err)
 			}
 		})
-		dispatcherConfig := config.Copy()
-		dispatcherConfig.User = "fixture_backup_maintenance_dispatch"
-		dispatcherDB := stdlib.OpenDB(*dispatcherConfig)
+		stageRoles("P0001")
+		roleDB := func(role string) *sql.DB {
+			cfg := config.Copy()
+			cfg.User = role
+			return stdlib.OpenDB(*cfg)
+		}
+		intakeDB, recorderDB, dispatcherDB := roleDB(intakeRole), roleDB(recorderRole), roleDB(dispatcherRole)
+		defer intakeDB.Close()
+		defer recorderDB.Close()
 		defer dispatcherDB.Close()
+		for _, principal := range []*sql.DB{intakeDB, recorderDB, dispatcherDB} {
+			if err := principal.PingContext(ctx); err == nil {
+				t.Fatal("staged role accepted a login")
+			}
+		}
+		for _, role := range []string{intakeRole, recorderRole, dispatcherRole} {
+			run("ALTER ROLE " + role + " LOGIN PASSWORD '" + legacyPassword + "'")
+		}
+		for _, tc := range []struct {
+			db  *sql.DB
+			sql string
+		}{
+			{intakeDB, "SELECT * FROM fugue_control.approvals"},
+			{recorderDB, "INSERT INTO fugue_control.intents SELECT * FROM fugue_control.intents WHERE false"},
+			{dispatcherDB, "INSERT INTO fugue_control.approvals SELECT * FROM fugue_control.approvals WHERE false"},
+			{dispatcherDB, "SELECT * FROM public.fugue_meta"},
+			{conn, "SET ROLE " + dispatcherRole},
+		} {
+			_, err := tc.db.ExecContext(ctx, tc.sql)
+			expectCode(err, "42501")
+		}
 		pub, ownerKey, err := ed25519.GenerateKey(rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}
 		trust := productioncontrol.Approvers{"fixture-owner": {ClusterID: "fixture", PublicKey: pub}}
-		journal, err := productioncontrol.NewJournal(db, trust)
+		intakeJournal, err := productioncontrol.NewJournal(intakeDB, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		approvalJournal, err := productioncontrol.NewJournal(recorderDB, trust)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -298,7 +346,7 @@ func testPostgresBackupMaintenanceFreeze(t *testing.T, expectedOwner string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		entry, err := journal.RecordIntent(ctx, "fixture-operator", submission.Intent, submission.Payload)
+		entry, err := intakeJournal.RecordIntent(ctx, "fixture-operator", submission.Intent, submission.Payload)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -314,11 +362,16 @@ func testPostgresBackupMaintenanceFreeze(t *testing.T, expectedOwner string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		entry, err = journal.RecordApproval(ctx, decision)
+		entry, err = approvalJournal.RecordApproval(ctx, decision)
 		if err != nil {
 			t.Fatal(err)
 		}
 		freezeApproval = entry.Digest
+		_, err = apply("fixture", freezeApproval)
+		expectCode(err, "42501")
+		readGuards(0)
+		run(`GRANT EXECUTE ON FUNCTION fugue_backup_execution.apply_approved_maintenance_freeze_v1(text,text,text)
+			TO ` + dispatcherRole)
 		if _, err := apply("other", freezeApproval); err == nil {
 			t.Fatal("wrong cluster accepted the approval")
 		}
@@ -336,10 +389,10 @@ func testPostgresBackupMaintenanceFreeze(t *testing.T, expectedOwner string) {
 		_, err = apply("fixture", freezeApproval)
 		expectCode(err, "42501")
 		run(`REVOKE INSERT (envelope) ON fugue_control.approvals FROM fixture_backup_maintenance_dispatch`)
-		run(`GRANT fixture_backup_maintenance_journal_writer TO fixture_backup_maintenance_dispatch`)
+		run("GRANT " + recorderRole + " TO " + dispatcherRole)
 		_, err = apply("fixture", freezeApproval)
 		expectCode(err, "42501")
-		run(`REVOKE fixture_backup_maintenance_journal_writer FROM fixture_backup_maintenance_dispatch`)
+		run("REVOKE " + recorderRole + " FROM " + dispatcherRole)
 		run(`UPDATE public.fixture_maintenance_observation SET capable=false`)
 		_, err = apply("fixture", freezeApproval)
 		expectCode(err, "40001")

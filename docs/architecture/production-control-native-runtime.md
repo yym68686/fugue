@@ -1225,6 +1225,17 @@ objects, and leaves the shared metadata table and its legacy writers alone.
 The stage creates no login and grants no privileges. Do not interpret an
 empty private freeze table as a production fence.
 
+On the same independent primary console,
+`render-backup-maintenance-journal-roles-sql SYSTEM_ID DATABASE INTAKE RECORDER DISPATCHER`
+prepares three distinct, fresh roles. They are NOLOGIN without passwords or
+memberships. Intake can append intents, the recorder can append approvals,
+and the dispatcher can only read the records and freeze observation; none
+can call the provider freeze. The renderer refuses unrelated effective
+table grants rather than silently adopting existing roles. A private
+journal profile can use `loopbackAddress` when routing through a local
+operator tunnel. The database hostname and CA verification still apply;
+the override can resolve only the configured hostname to a loopback IP.
+
 Use `draft-backup-maintenance-freeze OBSERVER_CONFIG CLUSTER REQUEST SHADOW`
 to bind the retained shadow JSON to the independently observed Worker epoch.
 Run `internal/schemamigrate/backup_maintenance_shadow.sql` in a read-only
@@ -1236,7 +1247,11 @@ then matches the snapshot to the pinned primary and a fresh scoped observation.
 Both observations require a subsequent executing retention result. A report
 is not an authorization, and an arbitrary JSON file or a claimed `equal`
 flag cannot substitute for matching evidence. Record the intent and the
-owner's independent Ed25519 approval, then run
+owner's independent Ed25519 approval. Before enabling the dispatch login
+and granting its one provider function, verify the exact submission and
+the approval offline with `verify-approval SUBMISSION APPROVAL EXPECTED_KEY_ID OWNER_PUBLIC_PEM`.
+Keep the independent trust profile and all login credentials outside Git
+and Actions. With these checks complete, run
 `apply-backup-maintenance-freeze DISPATCHER_JOURNAL_CONFIG
 ACTOR INTENT_DIGEST APPROVAL_DIGEST`. The restricted dispatcher needs USAGE
 on both schemas, SELECT on the two journal tables and the freeze observation,
