@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/contract"
 )
 
 const automationActionIntentSelectColumns = `
@@ -64,7 +65,10 @@ FOR KEY SHARE
 	if intent.ID == "" {
 		intent.ID = model.NewID("automation_intent")
 	}
-	now := time.Now().UTC()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	if intent.Source == model.AutomationIntentSourceControlLoop && !intent.ExpiresAt.After(now) {
+		return model.AutomationActionIntent{}, false, contract.ErrAutomationObservationExpired
+	}
 	intent.CreatedAt = now
 	intent.UpdatedAt = now
 	intent, err = normalizePersistedAutomationActionIntent(intent)

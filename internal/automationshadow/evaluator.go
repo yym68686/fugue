@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/automation"
 	"fugue/internal/model"
+	"fugue/internal/store/contract"
 )
 
 const (
@@ -260,6 +261,13 @@ func (e Evaluator) RunOnce(
 						break
 					}
 					stored, created, err := e.Store.CreateAutomationActionIntent(intent)
+					if errors.Is(err, contract.ErrAutomationObservationExpired) {
+						// An existing intent can still be recovered after expiry.
+						// A window without one must not block newer work.
+						summary.CatchupWindowsSkipped++
+						cursor[cursorKey] = windowEnd
+						continue
+					}
 					if err != nil {
 						errorsSeen.add(fmt.Errorf(
 							"policy %s rule %s persist observed intent: %w",

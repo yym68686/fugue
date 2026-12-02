@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,40 @@ import (
 	"fugue/internal/observability"
 	"fugue/internal/store"
 )
+
+func TestAutomationShadowLoopCatchesUpPastExpiredWindows(t *testing.T) {
+	t.Parallel()
+
+	fixture := setupAutomationAPITestServer(t)
+	createRequest := automationCreateRequest(fixture.app)
+	createRequest.Mode = model.GatePolicyModeShadow
+	create := performJSONRequest(t, fixture.server, http.MethodPost, "/v1/automations", fixture.writeKey, createRequest)
+	if create.Code != http.StatusCreated {
+		t.Fatalf("create shadow policy: status=%d", create.Code)
+	}
+	var response model.AutomationPolicyResponse
+	mustDecodeJSON(t, create, &response)
+	policy := response.Policy
+	fixture.server.automationShadowLoopConfig = AutomationShadowLoopConfig{Enabled: true}
+	fixture.server.observabilityConfig = observability.Config{
+		Enabled: true, ClickHouseDSN: "http://clickhouse.example.test",
+	}.Normalize()
+	fixture.server.automationRequestOutcomeQuery = func(
+		context.Context, string, []int, time.Time, time.Time,
+	) ([]model.AutomationRequestOutcomeAggregate, string, error) {
+		return []model.AutomationRequestOutcomeAggregate{{StatusCode: 503, Count: 3, FailureDomain: "app:test"}}, "app", nil
+	}
+
+	window := 2 * time.Minute
+	now := time.Now().UTC()
+	latest := now.Add(-automationShadowLoopSettleDelay).Truncate(window)
+	key := strings.Join([]string{policy.ID, strconv.FormatInt(policy.Generation, 10), policy.Rules[0].ID}, "\n")
+	cursor := automationShadowLoopCursor{key: latest.Add(-8 * window)}
+	summary, _, err := fixture.server.runAutomationShadowLoopOnce(t.Context(), now, cursor)
+	if err != nil || summary.Evaluations != 8 || summary.CatchupWindowsSkipped == 0 || summary.DispatchesCreated == 0 || !cursor[key].Equal(latest) {
+		t.Fatalf("expired windows prevented catch-up: summary=%+v cursor=%v err=%v", summary, cursor, err)
+	}
+}
 
 func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testing.T) {
 	t.Parallel()
