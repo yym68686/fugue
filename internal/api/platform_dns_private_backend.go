@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 
 	"fugue/internal/model"
@@ -51,25 +50,7 @@ func dnsServiceSelectsPod(svc corev1.Service, pod corev1.Pod) bool {
 }
 
 func publicDNSTransportForNode(services []corev1.Service, node corev1.Node, namespace string) (*corev1.Service, int) {
-	var selected *corev1.Service
-	for i := range services {
-		svc := &services[i]
-		public, local := false, false
-		for _, port := range svc.Spec.Ports {
-			public = public || port.Port == 53
-		}
-		for _, address := range node.Status.Addresses {
-			local = local || slices.Contains(svc.Spec.ExternalIPs, address.Address)
-		}
-		if !public || !local {
-			continue
-		}
-		if selected != nil || !validDNSPublicTransport(*svc, namespace) {
-			return nil, http.StatusConflict
-		}
-		selected = svc
-	}
-	return selected, http.StatusOK
+	return servingidentity.PublicDNSTransportForNode(services, node, namespace)
 }
 
 type dnsPrivatePublicGuard struct {

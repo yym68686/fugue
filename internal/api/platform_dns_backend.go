@@ -2,14 +2,9 @@ package api
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"net/http"
 	"net/url"
 	"reflect"
-	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -19,10 +14,9 @@ import (
 	"fugue/internal/servingidentity"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
-	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
-const dnsTransportManager = "fugue-dns-transport"
+const dnsTransportManager = servingidentity.DNSPublicTransportManager
 
 // The physical process owner remains node-scoped; neutral consumer receipts
 // additionally bind their explicit cell. Only the uniquely selected public
@@ -66,8 +60,9 @@ func (s *Server) inspectDNSBackendTransport(ctx context.Context, claims platform
 		}
 		return http.StatusOK
 	}
-	identity := strings.Split(claims.CredentialID, ":")
-	if len(identity) != 4 || identity[1] == "" || identity[1] != s.controlPlaneNamespace || identity[2] == "" || identity[3] == "" || claims.NodeID == "" {
+	namespace := s.controlPlaneNamespace
+	account, podUID, valid := servingidentity.DNSPodCredential(claims, namespace)
+	if !valid {
 		return reject(http.StatusForbidden, "invalid_pod_credential")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -79,39 +74,32 @@ func (s *Server) inspectDNSBackendTransport(ctx context.Context, claims platform
 		return http.StatusServiceUnavailable
 	}
 	defer client.closeIdleConnections()
-	base := "/api/v1/namespaces/" + url.PathEscape(identity[1])
+	base := "/api/v1/namespaces/" + url.PathEscape(namespace)
 	var pods corev1.PodList
 	query := url.Values{"fieldSelector": {"spec.nodeName=" + claims.NodeID}, "limit": {"256"}}
 	if !allowPrivate {
 		// A public observation can only authorize the claimed service account.
 		// Private candidate validation also inspects the public backend, which
 		// may use another account, so that path retains the full node inventory.
-		query.Set("fieldSelector", query.Get("fieldSelector")+",spec.serviceAccountName="+identity[2])
+		query.Set("fieldSelector", query.Get("fieldSelector")+",spec.serviceAccountName="+account)
 	}
 	if readDNSBackendMetadata(ctx, client, claims.NodeID, "pod_list", base+"/pods?"+query.Encode(), &pods) != nil || pods.Continue != "" {
 		return http.StatusServiceUnavailable
 	}
 	var pod *corev1.Pod
 	for i := range pods.Items {
-		if string(pods.Items[i].UID) == identity[3] {
+		if string(pods.Items[i].UID) == podUID {
 			if pod != nil {
 				return reject(http.StatusForbidden, "duplicate_pod_identity")
 			}
 			pod = &pods.Items[i]
 		}
 	}
-	if pod == nil || pod.Name == "" || pod.ResourceVersion == "" || pod.Namespace != identity[1] || pod.Spec.NodeName != claims.NodeID || pod.Spec.ServiceAccountName != identity[2] || pod.DeletionTimestamp != nil || pod.Status.Phase != corev1.PodRunning {
+	if pod == nil || pod.Name == "" || pod.ResourceVersion == "" || pod.Namespace != namespace || pod.Spec.NodeName != claims.NodeID || pod.Spec.ServiceAccountName != account || pod.DeletionTimestamp != nil || pod.Status.Phase != corev1.PodRunning {
 		return reject(http.StatusForbidden, "pod_identity_mismatch")
 	}
-	policy, valid := decodePlatformConsumerIdentityPolicy(pod.Annotations[platformConsumerIdentityAnnotation])
-	if !valid || policy.Component != claims.Component || policy.ScopeKey != claims.ScopeKey || policy.AuthorityID != claims.AuthorityID ||
-		(claims.AuthorityID != "" && pod.Labels["fugue.io/edge-group-id"] != claims.AuthorityID) || len(policy.ArtifactKinds) != len(claims.ArtifactKinds) {
+	if !servingidentity.DNSPodPolicyMatches(*pod, claims) {
 		return reject(http.StatusForbidden, "pod_policy_mismatch")
-	}
-	for _, kind := range claims.ArtifactKinds {
-		if !slices.Contains(policy.ArtifactKinds, kind) {
-			return reject(http.StatusForbidden, "pod_policy_mismatch")
-		}
 	}
 	positive := strings.EqualFold(strings.TrimSpace(h.ApplyStatus), model.PlatformConsumerApplyStatusApplied) && strings.EqualFold(strings.TrimSpace(h.ProbeStatus), model.PlatformConsumerProbeStatusPassed)
 	if positive && !dnsBackendPodReady(*pod) {
@@ -129,7 +117,7 @@ func (s *Server) inspectDNSBackendTransport(ctx context.Context, claims platform
 	if readDNSBackendMetadata(ctx, client, claims.NodeID, "service_list", base+"/services?"+query.Encode(), &services) != nil || services.Continue != "" {
 		return http.StatusServiceUnavailable
 	}
-	selected, transportStatus := publicDNSTransportForNode(services.Items, node, identity[1])
+	selected, transportStatus := publicDNSTransportForNode(services.Items, node, namespace)
 	if transportStatus != http.StatusOK {
 		return reject(transportStatus, "invalid_or_ambiguous_public_service")
 	}
@@ -158,7 +146,7 @@ func (s *Server) inspectDNSBackendTransport(ctx context.Context, claims platform
 			return status
 		}
 	}
-	slicePath := "/apis/discovery.k8s.io/v1/namespaces/" + url.PathEscape(identity[1]) + "/endpointslices?" + url.Values{"labelSelector": {discoveryv1.LabelServiceName + "=" + selected.Name}, "limit": {"256"}}.Encode()
+	slicePath := "/apis/discovery.k8s.io/v1/namespaces/" + url.PathEscape(namespace) + "/endpointslices?" + url.Values{"labelSelector": {discoveryv1.LabelServiceName + "=" + selected.Name}, "limit": {"256"}}.Encode()
 	var endpoints discoveryv1.EndpointSliceList
 	if readDNSBackendMetadata(ctx, client, claims.NodeID, "endpoints", slicePath, &endpoints) != nil || endpoints.Continue != "" {
 		return http.StatusServiceUnavailable
@@ -218,28 +206,6 @@ func observeDNSBackendMetadataRead(ctx context.Context, node, stage string, read
 			ErrorClass: captureErrorClass(err), HTTPStatus: captureHTTPStatus(err), DurationMS: time.Since(started).Milliseconds()})
 	}
 	return err
-}
-
-// Match the fields owned by the independent transport reconciler. An unrelated
-// live edit must not silently become new heartbeat authority.
-func validDNSPublicTransport(svc corev1.Service, namespace string) bool {
-	generation, err := strconv.ParseInt(svc.Annotations["transport.fugue.dev/generation"], 10, 64)
-	if err != nil || generation <= 0 || svc.Name == "" || svc.UID == "" || svc.ResourceVersion == "" || svc.Namespace != namespace || svc.DeletionTimestamp != nil || svc.Labels["app.kubernetes.io/managed-by"] != dnsTransportManager || svc.Spec.Type != corev1.ServiceTypeClusterIP || svc.Spec.ExternalTrafficPolicy != corev1.ServiceExternalTrafficPolicyLocal || svc.Spec.InternalTrafficPolicy == nil || *svc.Spec.InternalTrafficPolicy != corev1.ServiceInternalTrafficPolicyLocal || svc.Spec.PublishNotReadyAddresses || len(svc.Spec.Selector) == 0 || len(svc.Spec.ExternalIPs) != 1 || len(svc.Spec.Ports) != 2 {
-		return false
-	}
-	ports := make([]map[string]any, 0, 2)
-	protocols := map[corev1.Protocol]bool{}
-	for _, port := range svc.Spec.Ports {
-		if port.Port != 53 || port.TargetPort.Type != intstr.Int || port.TargetPort.IntVal <= 0 || port.TargetPort.IntVal > 65535 || port.Name == "" || (port.Protocol != corev1.ProtocolTCP && port.Protocol != corev1.ProtocolUDP) || protocols[port.Protocol] {
-			return false
-		}
-		protocols[port.Protocol] = true
-		ports = append(ports, map[string]any{"name": port.Name, "protocol": port.Protocol, "port": port.Port, "targetPort": port.TargetPort.IntVal})
-	}
-	spec := map[string]any{"type": svc.Spec.Type, "externalIPs": svc.Spec.ExternalIPs, "externalTrafficPolicy": svc.Spec.ExternalTrafficPolicy, "internalTrafficPolicy": *svc.Spec.InternalTrafficPolicy, "publishNotReadyAddresses": false, "selector": svc.Spec.Selector, "ports": ports}
-	raw, err := json.Marshal(spec)
-	digest := sha256.Sum256(raw)
-	return err == nil && svc.Annotations["transport.fugue.dev/digest"] == "sha256:"+hex.EncodeToString(digest[:])
 }
 
 func dnsBackendEndpointsMatch(svc corev1.Service, pod corev1.Pod, slices []discoveryv1.EndpointSlice, positive bool) bool {
