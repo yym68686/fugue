@@ -40,4 +40,5 @@ SQL
 fi
 python3 -B -m unittest scripts.test_provision_automation_shadow_worker
 go test -count=1 -timeout 2m ./internal/observationstorage -run '^TestHeartbeatRetentionPostgresResumesWithSignedBoundary$'
+go test -count=1 -timeout 2m ./internal/passiveasn/workerpg -run '^TestPostgresPassiveASNRestrictedWorkerHandoff$'
 go test -count=1 -timeout 35m -p 2 -parallel 4 ./internal/{store,store/internal/apikeypg,store/internal/appmailpg,store/internal/apprelease,store/internal/appsshidentity,store/internal/appstatuspg,store/internal/artifactcontent,store/internal/edgecredentials,store/internal/edgenetwork,observationstorage/internal/edgequality,store/internal/localpvinventory,store/internal/imagecache,store/internal/machines,store/internal/runtimepg,api,controller,cli,cli/datacontract,releaseflow,sshcontrol,qualityrollup,operationqueue,operationqueue/integration} "$@"

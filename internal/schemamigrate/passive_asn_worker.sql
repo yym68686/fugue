@@ -1,0 +1,137 @@
+-- Installation alone neither grants a login any privileges nor transfers the
+-- Passive ASN writer. The release lane must grant only the entry points that
+-- the exact Worker uses after verifying its production and rollback images.
+BEGIN;
+SET LOCAL search_path = pg_catalog;
+SET LOCAL lock_timeout = '250ms';
+
+CREATE SCHEMA IF NOT EXISTS fugue_passive_asn;
+REVOKE ALL ON SCHEMA fugue_passive_asn FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION fugue_passive_asn.owner_v1()
+RETURNS text
+LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = pg_catalog
+AS $function$
+    SELECT COALESCE((SELECT value FROM public.fugue_meta WHERE key='edge-passive-asn-writer/v1'),'api')
+$function$;
+
+CREATE OR REPLACE FUNCTION fugue_passive_asn.checkpoint_key_v1()
+RETURNS text
+LANGUAGE sql IMMUTABLE SET search_path = pg_catalog
+AS $function$
+    SELECT 'observation/v1/' || encode(sha256(convert_to('edge-passive-asn-comparison/v1','UTF8')),'hex')
+$function$;
+
+-- Use the API's scheduler and writer locks, then check the owner from a fresh
+-- snapshot. A repeatable-read caller must not be able to use a stale owner
+-- snapshot taken before a handoff. Lock order is scheduler, owner, checkpoint.
+CREATE OR REPLACE FUNCTION fugue_passive_asn.admit_write_v1()
+RETURNS boolean
+LANGUAGE plpgsql VOLATILE SET search_path = pg_catalog
+AS $function$
+BEGIN
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'passive ASN writes require read committed isolation';
+    END IF;
+    IF NOT pg_try_advisory_xact_lock(hashtextextended('edge-passive-asn-comparison/v1',0))
+       OR NOT pg_try_advisory_xact_lock_shared(hashtextextended('edge-passive-asn-writer/v1',0)) THEN
+        RETURN false;
+    END IF;
+    RETURN fugue_passive_asn.owner_v1()='observation-worker';
+END
+$function$;
+
+CREATE OR REPLACE FUNCTION fugue_passive_asn.claim_checkpoint_v1()
+RETURNS TABLE(admitted boolean, checkpoint text)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog
+AS $function$
+DECLARE
+    k constant text := fugue_passive_asn.checkpoint_key_v1();
+BEGIN
+    IF NOT fugue_passive_asn.admit_write_v1()
+       OR NOT pg_try_advisory_xact_lock(hashtextextended(k,0)) THEN
+        RETURN QUERY SELECT false,NULL::text;
+        RETURN;
+    END IF;
+    RETURN QUERY SELECT true,(SELECT m.value FROM public.fugue_meta m WHERE m.key=k);
+END
+$function$;
+
+CREATE OR REPLACE FUNCTION fugue_passive_asn.save_checkpoint_v1(p_value text)
+RETURNS boolean
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog
+AS $function$
+DECLARE
+    k constant text := fugue_passive_asn.checkpoint_key_v1();
+BEGIN
+    IF NOT fugue_passive_asn.admit_write_v1()
+       OR NOT pg_try_advisory_xact_lock(hashtextextended(k,0)) THEN
+        RETURN false;
+    END IF;
+    IF p_value IS NULL OR octet_length(p_value)>16777216 OR jsonb_typeof(p_value::jsonb)<>'object' THEN
+        RAISE EXCEPTION 'invalid passive ASN checkpoint';
+    END IF;
+    INSERT INTO public.fugue_meta(key,value) VALUES(k,p_value)
+    ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=now();
+    RETURN true;
+END
+$function$;
+
+CREATE OR REPLACE FUNCTION fugue_passive_asn.samples_v1(p_edges text[],p_since timestamptz,p_before timestamptz,p_limit integer)
+RETURNS TABLE(sample jsonb)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog
+AS $function$
+BEGIN
+    IF p_edges IS NULL OR cardinality(p_edges)>32 OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1024
+       OR p_since IS NULL OR p_before IS NULL OR NOT isfinite(p_since) OR NOT isfinite(p_before)
+       OR p_before<=p_since OR p_before-p_since>interval '30 minutes'
+       OR cardinality(p_edges)<>(SELECT count(DISTINCT id) FROM unnest(p_edges) AS edges(id)
+                                WHERE octet_length(id) BETWEEN 1 AND 128) THEN
+        RAISE EXCEPTION 'invalid passive ASN sample window';
+    END IF;
+    RETURN QUERY
+    SELECT sample_json FROM (
+        SELECT edge_id,sample_json,row_number() OVER (PARTITION BY edge_id ORDER BY
+            (sample_json->>'source'='public_front_passive_tcp_info_v1') DESC,observed_at DESC,id) AS position
+        FROM public.fugue_edge_network_samples
+        WHERE edge_id=ANY(p_edges) AND observed_at>=p_since AND observed_at<p_before
+          AND sample_json->>'source' IN ('public_front_tcp_info_v1','public_front_passive_tcp_info_v1')
+    ) AS observations WHERE position<=p_limit ORDER BY edge_id,position;
+END
+$function$;
+
+CREATE OR REPLACE FUNCTION fugue_passive_asn.record_samples_v1(p_samples jsonb)
+RETURNS boolean
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog
+AS $function$
+DECLARE
+    closed constant timestamptz := date_bin(interval '5 minutes',statement_timestamp(),'2000-01-01 00:00:00+00');
+BEGIN
+    IF NOT fugue_passive_asn.admit_write_v1() THEN RETURN false; END IF;
+    IF p_samples IS NULL OR jsonb_typeof(p_samples)<>'array'
+       OR octet_length(p_samples::text)>1048576 OR jsonb_array_length(p_samples)>128 OR EXISTS (
+        SELECT FROM jsonb_array_elements(p_samples) AS samples(s)
+        WHERE NOT COALESCE(
+            jsonb_typeof(s)='object' AND s->>'source'='public_front_passive_tcp_info_v1'
+            AND s->>'id' ~ '^front_passive_[0-9a-f]{64}$'
+            AND octet_length(s->>'edge_id') BETWEEN 1 AND 128
+            AND octet_length(s->>'edge_group_id') BETWEEN 1 AND 128
+            AND s->>'hostname'='' AND s->>'path_prefix'='' AND s->>'traffic_class'=''
+            AND s->>'route_digest'='' AND s->>'bundle_version'='' AND s->>'service_target'=''
+            AND s->>'service_rtt_ms' IS NULL AND s->>'service_connect_failed' IS NULL AND s->>'route_witness' IS NULL
+            AND jsonb_typeof(s->'client_network'->'backend')='object'
+            AND (s->>'observed_at')::timestamptz=(s->'client_network'->>'observed_at')::timestamptz
+            AND isfinite((s->>'observed_at')::timestamptz)
+            AND (s->>'observed_at')::timestamptz<closed,false)) THEN
+        RAISE EXCEPTION 'invalid closed passive ASN Front samples';
+    END IF;
+    INSERT INTO public.fugue_edge_network_samples(edge_id,id,hostname,observed_at,sample_json)
+    SELECT s->>'edge_id',s->>'id','',(s->>'observed_at')::timestamptz,s
+    FROM jsonb_array_elements(p_samples) AS samples(s)
+    ON CONFLICT(edge_id,id) DO NOTHING;
+    RETURN true;
+END
+$function$;
+
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA fugue_passive_asn FROM PUBLIC;
+COMMIT;
