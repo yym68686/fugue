@@ -13,7 +13,12 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/passiveasn/evidence"
 	"fugue/internal/passiveasn/observation"
+	"fugue/internal/platformconfig"
 )
+
+type queryer interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
 
 type Observer struct {
 	db *sql.DB
@@ -28,11 +33,9 @@ func (o Observer) ListNodes(ctx context.Context) ([]model.EdgeNode, error) {
 	return listNodes(ctx, o.db)
 }
 
-func listNodes(ctx context.Context, queryer interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}) ([]model.EdgeNode, error) {
+func listNodes(ctx context.Context, db queryer) ([]model.EdgeNode, error) {
 	var raw []byte
-	if err := queryer.QueryRowContext(ctx, `SELECT nodes FROM fugue_passive_asn.route_inventory_v1()`).Scan(&raw); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT nodes FROM fugue_passive_asn.route_inventory_v1()`).Scan(&raw); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, errors.New("current passive ASN edge inventory unavailable")
 		}
@@ -49,15 +52,39 @@ func listNodes(ctx context.Context, queryer interface {
 	return nodes, nil
 }
 
+// SignedMappings reads the admitted client mapping projection. A verified
+// projection with no mappings is valid; a missing or stale projection is not.
+func (o Observer) SignedMappings(ctx context.Context) ([]platformconfig.DNSClientPolicy, error) {
+	return signedMappings(ctx, o.db)
+}
+
+func signedMappings(ctx context.Context, db queryer) ([]platformconfig.DNSClientPolicy, error) {
+	var raw []byte
+	if err := db.QueryRowContext(ctx, `SELECT policies FROM fugue_passive_asn.client_mapping_v1()`).Scan(&raw); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, errors.New("current passive ASN client mappings unavailable")
+		}
+		return nil, err
+	}
+	var policies []platformconfig.DNSClientPolicy
+	if err := json.Unmarshal(raw, &policies); err != nil || policies == nil || len(policies) > 8 || platformconfig.ValidateDNSClientPolicies(policies) != nil {
+		return nil, errors.New("invalid passive ASN client mappings projection")
+	}
+	return policies, nil
+}
+
 const schedulerKey = "edge-passive-asn-comparison/v1"
 
-// Execute obtains the verified inventory and keeps sample and checkpoint I/O
-// on the admitted session. Callers cannot substitute an unverified inventory.
+// Execute obtains verified inputs and keeps sample and checkpoint I/O on the
+// admitted session. Callers cannot substitute an unverified projection.
 func (o Observer) Execute(inputs observation.Pass) observation.ExecuteWindow {
 	return func(ctx context.Context, at time.Time) (observation.Window, bool, error) {
 		var window observation.Window
 		admitted, err := o.WithPass(ctx, func(p Ports) error {
 			pass := inputs
+			pass.SignedMappings = func(ctx context.Context) ([]platformconfig.DNSClientPolicy, error) {
+				return signedMappings(ctx, p.conn)
+			}
 			pass.ListNodes = func(ctx context.Context) ([]model.EdgeNode, error) { return listNodes(ctx, p.conn) }
 			pass.ReadSamples = p.ReadSamples
 			pass.WriteSamples = p.WriteSamples

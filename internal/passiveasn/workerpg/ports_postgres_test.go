@@ -18,6 +18,7 @@ import (
 	"fugue/internal/passiveasn/evidence"
 	"fugue/internal/passiveasn/observation"
 	"fugue/internal/platformconfig"
+	"fugue/internal/platformproducer"
 	"fugue/internal/qualityrollup/contract"
 	"fugue/internal/schemamigrate"
 	"fugue/internal/testpostgres"
@@ -61,16 +62,20 @@ func TestPostgresPassiveASNRestrictedWorkerHandoff(t *testing.T) {
 	}
 	deny("SELECT fugue_passive_asn.owner_v1()")
 	deny("SELECT * FROM fugue_passive_asn.route_inventory_v1()")
+	deny("SELECT * FROM fugue_passive_asn.client_mapping_v1()")
 	exec("GRANT USAGE ON SCHEMA fugue_passive_asn TO " + role)
 	exec(`GRANT EXECUTE ON FUNCTION fugue_passive_asn.owner_v1(),fugue_passive_asn.claim_checkpoint_v1(),
 fugue_passive_asn.save_checkpoint_v1(text),fugue_passive_asn.samples_v1(text[],timestamptz,timestamptz,integer),
-fugue_passive_asn.record_samples_v1(jsonb),fugue_passive_asn.route_inventory_v1() TO ` + role)
+fugue_passive_asn.record_samples_v1(jsonb),fugue_passive_asn.route_inventory_v1(),fugue_passive_asn.client_mapping_v1() TO ` + role)
 	deny("SELECT fugue_passive_asn.admit_write_v1()")
 	deny("SELECT * FROM public.fugue_meta")
 	deny("SELECT * FROM public.fugue_edge_network_samples")
 	deny("SELECT phase FROM public.fugue_edge_activation")
 	deny("SELECT * FROM fugue_passive_asn.route_inventory")
 	deny("DELETE FROM fugue_passive_asn.route_inventory")
+	deny("SELECT * FROM public.fugue_platform_artifacts")
+	deny("SELECT * FROM fugue_passive_asn.client_mapping")
+	deny("DELETE FROM fugue_passive_asn.client_mapping")
 	if nodes, err := New(pool).ListNodes(ctx); err == nil || nodes != nil {
 		t.Fatalf("missing inventory treated as current: nodes=%v err=%v", nodes, err)
 	}
@@ -171,12 +176,11 @@ fugue_passive_asn.record_samples_v1(jsonb),fugue_passive_asn.route_inventory_v1(
 		t.Fatalf("replacement pass: admitted=%t err=%v", ok, err)
 	}
 	at := time.Now().UTC().Truncate(time.Second)
-	var attempted int
 	var collected int
 	observe := New(replacement).Execute(observation.Pass{
 		SignedMappings: func(context.Context) ([]platformconfig.DNSClientPolicy, error) {
-			attempted++
-			return []platformconfig.DNSClientPolicy{{NodeID: "dns-a", Rules: []platformconfig.DNSClientRule{{CIDR: "198.51.100.0/24", ASN: "64496"}}}}, nil
+			t.Fatal("mapping used the caller's storage")
+			return nil, nil
 		},
 		Mapping: func() (func(netip.Prefix) uint32, time.Time) { return nil, time.Time{} },
 		ListNodes: func(context.Context) ([]model.EdgeNode, error) {
@@ -207,17 +211,37 @@ fugue_passive_asn.record_samples_v1(jsonb),fugue_passive_asn.route_inventory_v1(
 		}
 		return raw
 	}
-	missing := func() {
+	missing := func(reason string) {
 		t.Helper()
 		before := string(readCheckpoint())
-		if window, ok, err := observe(ctx, at); err == nil || !ok || !window.ObservedAt.IsZero() {
-			t.Fatalf("missing current inventory: window=%v admitted=%t err=%v", window.ObservedAt, ok, err)
+		if window, ok, err := observe(ctx, at); err == nil || !strings.Contains(err.Error(), reason) || !ok || !window.ObservedAt.IsZero() {
+			t.Fatalf("missing current input: window=%v admitted=%t err=%v", window.ObservedAt, ok, err)
 		}
 		if after := string(readCheckpoint()); before != after {
-			t.Fatal("missing current inventory advanced the checkpoint")
+			t.Fatal("missing current input advanced the checkpoint")
 		}
 	}
-	missing()
+	missing("client mappings unavailable")
+	// The store's separate integration test exercises signature verification.
+	// Here a privileged fixture represents its output behind the SQL boundary.
+	exec(`INSERT INTO public.fugue_platform_artifacts
+	(id,artifact_kind,scope_key,generation,status,content_hash,created_at,updated_at)
+	VALUES ('fixture-gate',$1,$2,'gate-generation','validated','gate-digest',now(),now()),
+	('fixture-source',$1,'global','source-generation','validated','source-digest',now(),now())`,
+		model.PlatformArtifactKindPolicySnapshot, platformproducer.Scope)
+	exec(`INSERT INTO public.fugue_platform_artifact_releases
+	(id,artifact_id,artifact_kind,scope_key,generation,release_channel,status,version,fencing_token,released_at,created_at,updated_at)
+	VALUES ('fixture-release','fixture-gate',$1,$2,'gate-generation','shadow','active',1,2,now(),now(),now())`,
+		model.PlatformArtifactKindPolicySnapshot, platformproducer.Scope)
+	exec(`INSERT INTO fugue_passive_asn.client_mapping
+	(singleton,release_id,release_version,release_fence,gate_id,gate_digest,gate_provenance,
+	 source_id,source_digest,source_provenance,observed_at,policies)
+	VALUES (true,'fixture-release',1,2,'fixture-gate','gate-digest','{}','fixture-source','source-digest','{}',now(),
+	'[ {"node_id":"dns-a","rules":[{"cidr":"198.51.100.0/24","asn":"64496"}]} ]')`)
+	if policies, err := New(replacement).SignedMappings(ctx); err != nil || len(policies) != 1 || policies[0].NodeID != "dns-a" {
+		t.Fatalf("restricted mapping read: policies=%+v err=%v", policies, err)
+	}
+	missing("edge inventory unavailable")
 	exec(`INSERT INTO public.fugue_edge_activation (singleton, phase, generation, state_json, created_at, updated_at)
 	VALUES (true,$1,2,jsonb_build_object('route_authority',$2::text),now(),now())
 	ON CONFLICT (singleton) DO UPDATE SET phase=EXCLUDED.phase,generation=EXCLUDED.generation,state_json=EXCLUDED.state_json`, model.EdgeActivationPhaseActive, model.EdgeRouteAuthorityActiveEpoch)
@@ -233,9 +257,9 @@ fugue_passive_asn.record_samples_v1(jsonb),fugue_passive_asn.route_inventory_v1(
 	}
 	projected := []evidence.RouteNode{{ID: "edge-a", GroupID: "group-a", IPv4: "192.0.2.1", Healthy: true, RouteBundleVersion: "active", LastHeartbeatAt: &at}}
 	replaceInventory(1, at, projected)
-	missing()
+	missing("edge inventory unavailable")
 	replaceInventory(2, at.Add(-time.Minute), projected)
-	missing()
+	missing("edge inventory unavailable")
 	if collected != 0 {
 		t.Fatalf("Front reads happened without a current inventory: %d", collected)
 	}
@@ -244,6 +268,9 @@ fugue_passive_asn.record_samples_v1(jsonb),fugue_passive_asn.route_inventory_v1(
 		t.Fatalf("verified empty inventory: nodes=%v err=%v", nodes, err)
 	}
 	replaceInventory(2, at, projected)
+	exec(`UPDATE public.fugue_platform_artifact_releases SET version=2 WHERE id='fixture-release'`)
+	missing("client mappings unavailable")
+	exec(`UPDATE fugue_passive_asn.client_mapping SET release_version=2`)
 	// Reads for the pass cannot require a second connection from the pool.
 	replacement.SetMaxOpenConns(1)
 	passCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -264,9 +291,8 @@ fugue_passive_asn.record_samples_v1(jsonb),fugue_passive_asn.route_inventory_v1(
 		t.Fatal(err)
 	}
 	move("api")
-	before := attempted
-	if window, ok, err := observe(ctx, at.Add(time.Minute)); err != nil || ok || !window.ObservedAt.IsZero() || attempted != before {
-		t.Fatalf("worker ran after rollback: attempts=%d window=%v admitted=%t err=%v", attempted, window.ObservedAt, ok, err)
+	if window, ok, err := observe(ctx, at.Add(time.Minute)); err != nil || ok || !window.ObservedAt.IsZero() || collected != 1 {
+		t.Fatalf("worker ran after rollback: collections=%d window=%v admitted=%t err=%v", collected, window.ObservedAt, ok, err)
 	}
 	if _, err := tx.ExecContext(ctx, "SELECT fugue_passive_asn.save_checkpoint_v1('{}')"); err == nil {
 		t.Fatal("stale repeatable-read snapshot bypassed handoff")

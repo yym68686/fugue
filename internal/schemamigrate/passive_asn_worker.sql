@@ -29,6 +29,44 @@ AS $function$
     WHERE i.observed_at BETWEEN statement_timestamp()-interval '45 seconds' AND statement_timestamp()
 $function$;
 
+-- The trusted publisher verifies both HMAC signatures before projecting only
+-- the client mappings. The worker needs neither key nor base table privileges.
+CREATE TABLE IF NOT EXISTS fugue_passive_asn.client_mapping (
+    singleton boolean PRIMARY KEY CHECK (singleton),
+    release_id text NOT NULL,
+    release_version bigint NOT NULL,
+    release_fence bigint NOT NULL,
+    gate_id text NOT NULL,
+    gate_digest text NOT NULL,
+    gate_provenance jsonb NOT NULL,
+    source_id text,
+    source_digest text,
+    source_provenance jsonb,
+    observed_at timestamptz NOT NULL,
+    policies jsonb NOT NULL CHECK (jsonb_typeof(policies) = 'array'
+        AND jsonb_array_length(policies) <= 8 AND octet_length(policies::text) <= 1048576),
+    CHECK ((source_id IS NULL AND source_digest IS NULL AND source_provenance IS NULL AND policies = '[]'::jsonb)
+        OR (source_id IS NOT NULL AND source_digest IS NOT NULL AND source_provenance IS NOT NULL))
+);
+REVOKE ALL ON TABLE fugue_passive_asn.client_mapping FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION fugue_passive_asn.client_mapping_v1()
+RETURNS TABLE(policies jsonb)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
+AS $function$
+    SELECT m.policies FROM fugue_passive_asn.client_mapping m
+    JOIN public.fugue_platform_artifact_releases r ON r.id=m.release_id
+        AND r.version=m.release_version AND r.fencing_token=m.release_fence AND r.artifact_id=m.gate_id
+        AND r.artifact_kind='policy_snapshot' AND r.scope_key='platform-config-producer'
+        AND r.release_channel='shadow' AND r.status='active'
+    JOIN public.fugue_platform_artifacts g ON g.id=m.gate_id
+        AND g.content_hash=m.gate_digest AND g.provenance_json=m.gate_provenance AND g.status='validated'
+    LEFT JOIN public.fugue_platform_artifacts s ON s.id=m.source_id
+        AND s.content_hash=m.source_digest AND s.provenance_json=m.source_provenance AND s.status='validated'
+    WHERE (m.source_id IS NULL OR s.id IS NOT NULL)
+        AND m.observed_at BETWEEN statement_timestamp()-interval '45 seconds' AND statement_timestamp()
+$function$;
+
 CREATE OR REPLACE FUNCTION fugue_passive_asn.owner_v1()
 RETURNS text
 LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = pg_catalog
