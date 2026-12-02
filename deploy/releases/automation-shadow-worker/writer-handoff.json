@@ -1,7 +1,7 @@
 {
   "schema": "fugue.automation-shadow-handoff/v1",
-  "from": "worker",
-  "to": "api",
+  "from": "api",
+  "to": "worker",
   "apiRevision": "787a0089c4a24a51a163e37349cbcfab39d3e847",
   "apiRollbackRevision": "cf0ded5bc35c5d7da63207956fe6b5de17464c4d",
   "workerRevision": "9aada7957ca0d67f4060524f26a5b93ee3f45544",
