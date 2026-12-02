@@ -45,7 +45,6 @@ def lifecycle_rules(policy):
         ('FugueStorageLifecyclePolicyInvalid', 'fugue_storage_lifecycle_policy_read_failed == 1', '5m'),
         ('FugueStorageLifecycleAuditFailed', '(fugue_storage_lifecycle_last_run_failed == 1) and (fugue_storage_lifecycle_audit_enabled == 1)', '10m'),
         ('FugueStorageLifecycleAuditStale', '(time() - fugue_storage_lifecycle_last_success_timestamp_seconds > 2 * fugue_storage_lifecycle_interval_seconds) and (fugue_storage_lifecycle_audit_enabled == 1)', '10m'),
-        ('FugueObservationRetentionFailed', '(fugue_observation_retention_last_run_failed == 1) and (fugue_observation_retention_enabled == 1)', '10m'),
     ]:
         rules.append({'alert': name, 'expr': expression, 'for': duration,
                       'labels': {'severity': 'warning'}, 'annotations': {'summary': name, 'description': 'Storage observation/cleanup needs investigation; this alert does not authorize deleting protected history.'}})

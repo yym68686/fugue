@@ -6214,6 +6214,24 @@ jobs:
             --api-intent deploy/releases/api/intent.json \
             > "$RUNNER_TEMP/fugue-storage-audit-before-api-rollout.json"
           echo 'selected=true' >> "$GITHUB_OUTPUT"
+      - name: Observe signed heartbeat retention before retiring its API timer
+        id: signed_heartbeat_retention_before
+        run: |
+          set -euo pipefail
+          executor=cmd/fugue-api/main.go
+          marker='go store.RunObservationRetention('
+          if [[ $(< "$executor") == *"$marker"* ]]; then exit 0; fi
+          previous=$(jq -er '.expectedPreviousConfigSha | strings | select(test("^[0-9a-f]{40}$"))' deploy/releases/api/intent.json)
+          source=$(git show "$previous:$executor")
+          if [[ "$source" != *"$marker"* ]]; then exit 0; fi
+          dir=deploy/releases/observation-worker
+          python3 -B -m unittest scripts.test_verify_signed_heartbeat_retention_api_rollout
+          python3 -B -m scripts.verify_signed_heartbeat_retention_api_rollout "$dir/database.json" \
+            "$dir/signed-heartbeat-retention-handoff.json" deploy/releases/api/intent.json \
+            deploy/environments/production/storage-policy/policy.json deploy/environments/production/observability/scrape-policy.json \
+            --grant-status-read deploy/releases/storage-audit-worker/database.json \
+            > "$RUNNER_TEMP/fugue-signed-heartbeat-before-api-rollout.json"
+          echo 'selected=true' >> "$GITHUB_OUTPUT"
       - name: Observe sample retention before retiring the API timer
         id: sample_retention_before
         run: |
@@ -6704,6 +6722,27 @@ jobs:
           path: |
             ${{ runner.temp }}/fugue-storage-audit-before-api-rollout.json
             ${{ runner.temp }}/fugue-storage-audit-after-api-rollout.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Verify the same heartbeat worker committed progress after the API rollout
+        if: ${{ !cancelled() && steps.signed_heartbeat_retention_before.outputs.selected == 'true' && steps.deploy_api_component.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          dir=deploy/releases/observation-worker
+          python3 -B -m scripts.verify_signed_heartbeat_retention_api_rollout "$dir/database.json" \
+            "$dir/signed-heartbeat-retention-handoff.json" deploy/releases/api/intent.json \
+            deploy/environments/production/storage-policy/policy.json deploy/environments/production/observability/scrape-policy.json \
+            --api-receipt "$RUNNER_TEMP/fugue-component-artifact/fugue-api-artifact-receipt.json" \
+            --before "$RUNNER_TEMP/fugue-signed-heartbeat-before-api-rollout.json" \
+            > "$RUNNER_TEMP/fugue-signed-heartbeat-after-api-rollout.json"
+      - name: Retain signed heartbeat retention API rollout evidence
+        if: ${{ !cancelled() && steps.signed_heartbeat_retention_before.outputs.selected == 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fugue-signed-heartbeat-api-rollout-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/fugue-signed-heartbeat-before-api-rollout.json
+            ${{ runner.temp }}/fugue-signed-heartbeat-after-api-rollout.json
           if-no-files-found: error
           retention-days: 30
       - name: Retain sample retention API rollout evidence

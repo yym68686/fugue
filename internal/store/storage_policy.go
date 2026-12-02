@@ -114,7 +114,7 @@ func (s *Store) RunStoragePolicy(ctx context.Context, path string) {
 	}
 }
 
-func (s *Store) StorageObservation(ctx context.Context) (any, error) {
+func (s *Store) StorageObservation(ctx context.Context, storagePolicyPath string) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -153,7 +153,7 @@ func (s *Store) StorageObservation(ctx context.Context) (any, error) {
 		return nil, err
 	}
 	out["compiler_input_history_capabilities"] = capabilities
-	out["observation_retention"] = s.retentionObservation()
+	out["observation_retention"] = s.heartbeatRetentionObservation(ctx, storagePolicyPath)
 	out["storage_lifecycle"] = s.StorageLifecycleObservation()
 	if s.db != nil {
 		out["database_pool"] = s.db.Stats()

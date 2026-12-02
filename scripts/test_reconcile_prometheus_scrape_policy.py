@@ -41,8 +41,8 @@ class ScrapePolicyTest(unittest.TestCase):
         self.assertEqual(lifecycle_rule_path(added, policy), added)
         self.assertEqual(lifecycle_rule_path(added, {}), original)
         rules = json.loads(lifecycle_rules(policy).split('\n', 1)[1])['groups'][0]['rules']
-        self.assertEqual(len(rules), 7)
-        self.assertEqual(len({rule['alert'] for rule in rules}), 7)
+        self.assertEqual(len(rules), 6)
+        self.assertEqual(len({rule['alert'] for rule in rules}), 6)
         for rule in rules:
             if rule['alert'].startswith('FugueStorageVolumeFree'):
                 self.assertIn('persistentvolumeclaim', rule['expr'])

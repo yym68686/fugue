@@ -47,6 +47,14 @@ checks the live policy, database fence and independent scrape. Ownership
 moves once, under the same PostgreSQL advisory lock used by both binaries.
 The receipt must show a new committed chain batch under the worker owner.
 
+Retire the API timer only after that receipt. Keep the local storage
+diagnostic's `observation_retention` field: the API reads the redacted,
+committed Worker progress view on demand with a bounded timeout and reports
+an unavailable projection explicitly. The API receives schema usage and
+view SELECT only, not the maintenance function privileges. Worker totals
+are reported separately from the API's process-local deletion counters.
+Observe a fresh Worker commit after both predecessor API Pods have exited.
+
 ### Certificate issuance compatibility
 
 The issuer runner uses the existing HTTP-01 and DNS-01 contracts and the

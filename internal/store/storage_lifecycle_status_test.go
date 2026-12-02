@@ -1,11 +1,9 @@
 package store
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"regexp"
-	"strings"
 	"testing"
 	"time"
 
@@ -58,12 +56,6 @@ func TestStorageLifecycleStatusReadsOnlyWorkerProjection(t *testing.T) {
 	s.refreshStorageLifecycleStatus(t.Context())
 	if got := s.StorageLifecycleObservation(); got.Sample == nil || !got.LastRunFailed {
 		t.Fatalf("unexpected owner replaced the worker sample: %+v", got)
-	}
-	var metrics bytes.Buffer
-	s.WriteObservationRetentionMetrics(&metrics)
-	if strings.Contains(metrics.String(), "fugue_storage_lifecycle_") ||
-		!strings.Contains(metrics.String(), "fugue_observation_retention_enabled") {
-		t.Fatalf("API emitted audit metrics or lost retention metrics: %s", metrics.String())
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)

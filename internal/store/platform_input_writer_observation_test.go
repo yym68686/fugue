@@ -91,7 +91,7 @@ func TestCompilerInputOuterWriterObservesQueueAndCommitOutcomes(t *testing.T) {
 					t.Fatalf("%s: before=%v after=%v", key, before, after)
 				}
 			}
-			observation, err := s.StorageObservation(t.Context())
+			observation, err := s.StorageObservation(t.Context(), "")
 			if err != nil {
 				t.Fatal(err)
 			}
