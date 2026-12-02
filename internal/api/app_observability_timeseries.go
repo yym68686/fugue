@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/api/internal/queryrow"
 	"fugue/internal/api/internal/volumeusage"
 	"fugue/internal/model"
 )
@@ -75,20 +76,20 @@ func (s *Server) queryAppObservabilityTimeseriesFromClickHouse(ctx context.Conte
 		points[i] = []map[string]any{}
 	}
 	for _, row := range rows {
-		ts := finiteFloatField(row, "sampled_at")
+		ts := queryrow.FiniteFloat(row, "sampled_at")
 		at := time.Unix(int64(ts), 0).UTC()
 		if at.Before(since) || at.After(until) {
 			continue
 		}
 		prefix := "total_"
-		if finiteFloatField(row, "app_count") > 0 {
+		if queryrow.FiniteFloat(row, "app_count") > 0 {
 			prefix = "app_"
 		}
-		count := finiteFloatField(row, prefix+"count")
+		count := queryrow.FiniteFloat(row, prefix+"count")
 		if count <= 0 {
 			continue
 		}
-		values := []float64{count * 60 / float64(step), finiteFloatField(row, prefix+"errors") / count, finiteFloatField(row, prefix+"p50"), finiteFloatField(row, prefix+"p95"), finiteFloatField(row, prefix+"p99"), finiteFloatField(row, prefix+"ttfb")}
+		values := []float64{count * 60 / float64(step), queryrow.FiniteFloat(row, prefix+"errors") / count, queryrow.FiniteFloat(row, prefix+"p50"), queryrow.FiniteFloat(row, prefix+"p95"), queryrow.FiniteFloat(row, prefix+"p99"), queryrow.FiniteFloat(row, prefix+"ttfb")}
 		for i, value := range values {
 			var sample any = value
 			if math.IsNaN(value) || math.IsInf(value, 0) {

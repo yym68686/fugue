@@ -300,7 +300,7 @@ func NewServer(store *store.Store, authn *auth.Authenticator, logger *log.Logger
 		projectImageUsageCache:                 appimages.NewUsageSnapshots(appimages.UsageSnapshotTTL, nil),
 		backupUsage:                            newBackupUsageService(store, backupInventory, backupusage.DefaultCacheTTL),
 		readinessKubernetesAPICache:            newExpiringResponseCache[readinessCheckResult](readinessKubernetesAPICacheTTL),
-		clusterNodeInventoryCache:              clusterinventory.New[[]clusterNodeSnapshot](clusterinventory.FreshFor, nil),
+		clusterNodeInventoryCache:              newClusterInventory(clusterinventory.FreshFor, nil),
 		persistentVolumeUsage:                  volumeusage.NewLoader(),
 		edgeLiveServingCache:                   newExpiringResponseCache[map[string]edgeLiveServingState](5 * time.Second),
 		newClusterNodeClient:                   newClusterNodeClient,

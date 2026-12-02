@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/api/internal/queryrow"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
@@ -170,7 +171,7 @@ func (s *Server) resolveRolloutTimelineAround(ctx context.Context, appID, raw st
 	if len(rows) == 0 {
 		return time.Time{}, "", fmt.Errorf("request id or trace id %q was not found in request_facts", raw)
 	}
-	parsed, err := parseAppObservabilityTimestamp(stringField(rows[0], "ts"))
+	parsed, err := parseAppObservabilityTimestamp(queryrow.String(rows[0], "ts"))
 	if err != nil {
 		return time.Time{}, "", fmt.Errorf("request id %q resolved to an invalid timestamp", raw)
 	}
@@ -249,14 +250,14 @@ func (s *Server) queryRolloutTimelineAppEvents(ctx context.Context, appID string
 	out := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, map[string]any{
-			"timestamp":     stringField(row, "ts"),
-			"event_type":    stringField(row, "event_type"),
-			"severity":      stringField(row, "severity"),
-			"operation_id":  stringField(row, "operation_id"),
-			"deployment_id": stringField(row, "deployment_id"),
-			"runtime_id":    stringField(row, "runtime_id"),
-			"pod":           stringField(row, "pod"),
-			"message":       stringField(row, "message"),
+			"timestamp":     queryrow.String(row, "ts"),
+			"event_type":    queryrow.String(row, "event_type"),
+			"severity":      queryrow.String(row, "severity"),
+			"operation_id":  queryrow.String(row, "operation_id"),
+			"deployment_id": queryrow.String(row, "deployment_id"),
+			"runtime_id":    queryrow.String(row, "runtime_id"),
+			"pod":           queryrow.String(row, "pod"),
+			"message":       queryrow.String(row, "message"),
 			"attributes":    parseJSONMapField(row["attributes_json"]),
 		})
 	}
@@ -280,20 +281,20 @@ func (s *Server) queryRolloutTimeline5xx(ctx context.Context, appID string, wind
 	out := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, map[string]any{
-			"timestamp":    stringField(row, "ts"),
-			"trace_id":     stringField(row, "trace_id"),
-			"request_id":   stringField(row, "request_id"),
-			"hostname":     stringField(row, "hostname"),
-			"path":         stringField(row, "path_template"),
-			"method":       stringField(row, "method"),
+			"timestamp":    queryrow.String(row, "ts"),
+			"trace_id":     queryrow.String(row, "trace_id"),
+			"request_id":   queryrow.String(row, "request_id"),
+			"hostname":     queryrow.String(row, "hostname"),
+			"path":         queryrow.String(row, "path_template"),
+			"method":       queryrow.String(row, "method"),
 			"status_code":  row["status_code"],
-			"status_class": stringField(row, "status_class"),
+			"status_class": queryrow.String(row, "status_class"),
 			"duration_ms":  row["duration_ms"],
 			"ttfb_ms":      row["ttfb_ms"],
 			"upstream_ms":  row["upstream_ms"],
-			"error_type":   stringField(row, "error_type"),
-			"edge_id":      stringField(row, "edge_id"),
-			"pod":          stringField(row, "pod"),
+			"error_type":   queryrow.String(row, "error_type"),
+			"edge_id":      queryrow.String(row, "edge_id"),
+			"pod":          queryrow.String(row, "pod"),
 		})
 	}
 	return out, nil

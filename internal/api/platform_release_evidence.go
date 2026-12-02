@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/api/internal/queryrow"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
 )
@@ -139,11 +140,11 @@ func (s *Server) queryPlatformReleaseEvidenceMetrics(ctx context.Context, releas
 	}
 	row := rows[0]
 	return platformReleaseEvidenceMetrics{
-		RequestCount:        int64(floatField(row, "request_count")),
-		HardFailureCount:    int64(floatField(row, "hard_failure_count")),
-		Application5xxCount: int64(floatField(row, "application_5xx_count")),
-		P95TTFBMS:           floatField(row, "p95_ttfb_ms"),
-		P99DurationMS:       floatField(row, "p99_duration_ms"),
+		RequestCount:        int64(queryrow.Float(row, "request_count")),
+		HardFailureCount:    int64(queryrow.Float(row, "hard_failure_count")),
+		Application5xxCount: int64(queryrow.Float(row, "application_5xx_count")),
+		P95TTFBMS:           queryrow.Float(row, "p95_ttfb_ms"),
+		P99DurationMS:       queryrow.Float(row, "p99_duration_ms"),
 		Classes:             stringSliceField(row["platform_error_classes"]),
 	}, nil
 }

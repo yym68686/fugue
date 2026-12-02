@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"fugue/internal/api/internal/clusterinventory"
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
@@ -1578,7 +1577,7 @@ func TestLoadClusterNodeInventoryReturnsStaleSnapshotWhileBackgroundRefreshUpdat
 	}
 	var cacheClock atomic.Int64
 	cacheClock.Store(time.Now().Add(-defaultClusterNodeInventoryCacheTTL - time.Second).UnixNano())
-	server.clusterNodeInventoryCache = clusterinventory.New[[]clusterNodeSnapshot](defaultClusterNodeInventoryCacheTTL, func() time.Time {
+	server.clusterNodeInventoryCache = newClusterInventory(defaultClusterNodeInventoryCacheTTL, func() time.Time {
 		return time.Unix(0, cacheClock.Load())
 	})
 	server.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{

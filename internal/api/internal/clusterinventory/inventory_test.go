@@ -3,15 +3,41 @@ package clusterinventory
 import (
 	"context"
 	"errors"
+	"maps"
 	"sync"
 	"testing"
 	"time"
 )
 
+func TestInventoryOwnsBothPublicationAndReadValues(t *testing.T) {
+	inventory := New(FreshFor, nil, maps.Clone[map[string]string])
+	input := map[string]string{"node": "ready"}
+	supplied := func(context.Context) (map[string]string, error) { return input, nil }
+	loaded, err := inventory.Load(t.Context(), supplied)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input["node"] = "changed by fetch consumer"
+	loaded["node"] = "changed by load consumer"
+	byGet, ok := inventory.Get()
+	if !ok || byGet["node"] != "ready" {
+		t.Fatalf("cache changed through a result or input alias: %v", byGet)
+	}
+	byGet["node"] = "changed by get consumer"
+	byRead, err := inventory.Read(t.Context(), Source[map[string]string]{Fetch: supplied})
+	if err != nil || byRead["node"] != "ready" {
+		t.Fatalf("cache changed through Get: %v %v", byRead, err)
+	}
+	byRead["node"] = "changed by reader"
+	if current, _ := inventory.Get(); current["node"] != "ready" {
+		t.Fatalf("cache changed through Read: %v", current)
+	}
+}
+
 func TestStaleReadPublishesOnlyAfterReconciliation(t *testing.T) {
 	initial := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	now := initial
-	inventory := New[string](FreshFor, func() time.Time { return now })
+	inventory := New[string](FreshFor, func() time.Time { return now }, nil)
 	inventory.Set("stale")
 	now = initial.Add(FreshFor + time.Second)
 
@@ -54,7 +80,7 @@ func TestStaleReadPublishesOnlyAfterReconciliation(t *testing.T) {
 }
 
 func TestWarmLoopWaitsForFirstRefreshToReportCancellation(t *testing.T) {
-	inventory := New[string](FreshFor, nil)
+	inventory := New[string](FreshFor, nil, nil)
 	started := make(chan struct{})
 	reported := make(chan error, 1)
 	ctx, cancel := context.WithCancel(context.Background())

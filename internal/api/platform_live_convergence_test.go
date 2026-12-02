@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"fugue/internal/api/internal/clusterinventory"
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
@@ -32,7 +31,7 @@ func TestLiveDNSConvergenceRejectsHistoricalBackendWithoutChangingFacts(t *testi
 		t.Fatal(err)
 	}
 	seedVerifiedDNSDelegationFixture(t, s, "example.test", platformconfig.RouteIntent{Hostname: "app.example.test", UpstreamURL: "http://origin:8080", Enabled: true})
-	s.clusterNodeInventoryCache = clusterinventory.New[[]clusterNodeSnapshot](time.Hour, nil)
+	s.clusterNodeInventoryCache = newClusterInventory(time.Hour, nil)
 	s.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{
 		{node: model.ClusterNode{Name: f.claims.NodeID}, labels: map[string]string{runtimepkg.DNSRoleLabelKey: runtimepkg.NodeRoleLabelValue}},
 		{node: model.ClusterNode{Name: "delegation-edge-0"}, labels: map[string]string{runtimepkg.EdgeRoleLabelKey: runtimepkg.NodeRoleLabelValue}},

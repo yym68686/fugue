@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"fugue/internal/api/internal/queryrow"
 	"fugue/internal/model"
 )
 
@@ -30,17 +31,17 @@ func (s *Server) attachAppRightSizingEvidence(ctx context.Context, app model.App
 	}
 	row := rows[0]
 	attrs := parseJSONMapField(row["attributes_json"])
-	decision := strings.TrimSpace(stringField(attrs, "decision"))
+	decision := strings.TrimSpace(queryrow.String(attrs, "decision"))
 	if decision == "" {
 		decision = "unknown"
 	}
-	message := strings.TrimSpace(stringField(row, "message"))
-	checkedAt := strings.TrimSpace(stringField(row, "ts"))
+	message := strings.TrimSpace(queryrow.String(row, "message"))
+	checkedAt := strings.TrimSpace(queryrow.String(row, "ts"))
 	evidence := fmt.Sprintf("right-sizing latest decision=%s checked_at=%s", decision, checkedAt)
 	if message != "" {
 		evidence += " message=" + message
 	}
-	if operationID := strings.TrimSpace(stringField(row, "operation_id")); operationID != "" {
+	if operationID := strings.TrimSpace(queryrow.String(row, "operation_id")); operationID != "" {
 		evidence += " operation_id=" + operationID
 	}
 	diagnosis.Evidence = appendUniqueString(diagnosis.Evidence, evidence)

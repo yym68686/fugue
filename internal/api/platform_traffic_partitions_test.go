@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"fugue/internal/api/internal/clusterinventory"
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
@@ -22,7 +21,7 @@ func retainedTrafficAPIFixture(t *testing.T, configure ...func(*platformconfig.C
 		t.Fatal(err)
 	}
 	s := NewServer(st, auth.New(st, ""), nil, ServerConfig{BundleSigningKey: "synthetic-partition-signing", BundleSigningKeyID: "key"})
-	s.clusterNodeInventoryCache = clusterinventory.New[[]clusterNodeSnapshot](time.Hour, nil)
+	s.clusterNodeInventoryCache = newClusterInventory(time.Hour, nil)
 	s.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{{node: model.ClusterNode{Name: "edge-a"}, labels: map[string]string{runtimepkg.EdgeRoleLabelKey: runtimepkg.NodeRoleLabelValue}}, {node: model.ClusterNode{Name: "dns-a"}, labels: map[string]string{runtimepkg.DNSRoleLabelKey: runtimepkg.NodeRoleLabelValue}}})
 	if _, _, err := st.CreateEdgeNodeToken(model.EdgeNode{ID: "edge-a", EdgeGroupID: "edge-group-a", PublicIPv4: "8.8.8.8"}); err != nil {
 		t.Fatal(err)

@@ -7,8 +7,9 @@ not authorize another writer, add a release lane, or prove fault isolation.
 
 | Domain | Command ownership | Persistence boundary | Verification |
 | --- | --- | --- | --- |
-| Cluster node inventory | The API-private inventory module owns the snapshot, freshness limits, coalesced refresh, background warmer lifecycle, and tenant shared-pool projection. HTTP assembles the Kubernetes fetch and reconciliation adapters. | The module publishes only after machine inventory and node policy reconciliation complete. Its cache and refresh synchronization are private. The tenant projection takes only display fields and copies Pod summaries before merging. Machine and node policy commands own their writes. | Domain tests cover stale reads, publication ordering, cancellation, and the shared projection. API tests cover Kubernetes fetching and reconciliation against PostgreSQL. |
+| Cluster node inventory | The API-private inventory module owns the snapshot, freshness limits, coalesced refresh, background warmer lifecycle, and tenant shared-pool projection. HTTP assembles the Kubernetes fetch and reconciliation adapters. | Background refresh publishes only after machine and node policy reconciliation. The cache detaches nested observation data both at publication and at read, so neither a producer nor a consumer can mutate a cached snapshot. The tenant projection takes only display fields. Machine and node policy commands own their writes. | Domain tests cover stale reads, publication ordering, detached snapshots, cancellation, and the shared projection. API tests cover nested observations, Kubernetes fetching and reconciliation against PostgreSQL. |
 | Cluster node scheduling policy | The API-private policy module owns the runtime and machine label and taint patches, placement during kubelet outages, and drift decisions. The machine policy and join labels come from the shared node placement rules. | The policy module receives only observed labels, conditions and taints. HTTP authorizes commands and applies the returned patch through the Kubernetes client. | Domain tests cover disk pressure, dedicated taints, retained data-plane placement, removed roles and unmanaged labels. API tests exercise the HTTP and live-patch adapters. |
+| Application observability diagnosis | The API-private diagnosis module owns the interpretation of aggregate, request, span, peer and recent event evidence, including precedence and confidence. HTTP authorizes the read, supplies the query transport and selects the aggregate or fallback view. | The diagnosis consumes query results without a database or writer. It cannot change workloads, traffic or telemetry retention. | Domain tests verify edge errors, peer and span precedence, streaming vs. buffered responses, and deployment evidence. HTTP tests verify the response contract and the aggregate-to-fallback path. |
 | Managed shared runtime locations | The API-private module owns full inventory selection and deduplication. The Controller-private placement module resolves PostgreSQL placement and can request a write for one observed location. | The private runtime repository owns writes to runtime rows and access grants. It retains the base-row lock for both location commands. Only a full inventory can mark a referenced location offline or delete an unreferenced location and its grants. | Independent tests cover default selection, placement and concurrent retries. PostgreSQL verifies that observing one location preserves all other targets and that a full inventory can retire missing targets. The source guard checks write SQL and callers of both commands. |
 | Billing workload holds | The Controller-private sweep owns tenant enrollment, read-only preview, settlement order and reconciliation deadlines. The API requests resume with the authorized actor. Controller supplies observed nodes and quiescence. | The private PostgreSQL repository owns pause creation, reconciliation and resume. Each command locks the billing ledger before the hold episode and checks its evidence in the same transaction as the write. Resume checks balance, verified shutdown and caller scope. | Domain tests cover enrollment, preview-only tenants, ambiguous observations and existing holds. A source test checks episode write ownership. PostgreSQL verifies rollback on observation failure and rejects stale reconciliation after resume. |
 | Application hostname and DNS | The API-private DNS domain evaluates current external and hosted records, owns DNS relationship updates, and refreshes pending verification. HTTP keeps authorization, error mapping, and audit. | The private hostname repository owns claim and release SQL, holds the app row during tenant and route ownership checks, and uses the existing application deletion transaction for claim and certificate cleanup. | Domain tests exercise matching DNS evidence, tenant zone boundaries, refresh timing, and transaction rollback. PostgreSQL tests exercise verified claims, route conflicts, certificate cleanup, and the API contract. |
@@ -604,6 +605,42 @@ and test package exports for the already-selected package set before running
 the same test, vet, and build commands. Archive collection is included in
 the measured deadline. It does not replace test execution or issue a release
 receipt.
+
+At `69f8f71bb` this schedule missed the timing gate in
+[API assembly](https://github.com/yym68686/fugue/actions/runs/46785915881)
+(17 of 20 candidates timed out),
+[Store assembly](https://github.com/yym68686/fugue/actions/runs/46785920271)
+(20 of 20) and
+[backup execution](https://github.com/yym68686/fugue/actions/runs/46785924760)
+(7 of 20). All three omitted no legacy test packages, matched the artifact
+target profiles, and passed the full oracle with 226 test packages. A P95
+made up of early timeouts does not satisfy the 60-second gate. The process
+group cleanup now kills compiler and test subprocesses on timeout so they
+cannot continue consuming another sample's resources.
+
+The primary-tests-first comparison at `019f76a60` did not qualify.
+Two of 20 [API assembly](https://github.com/yym68686/fugue/actions/runs/46792751250)
+candidates failed the timing gate.
+All 20 [Store assembly](https://github.com/yym68686/fugue/actions/runs/46792879144)
+candidates failed the timing gate. One of 20
+[backup execution](https://github.com/yym68686/fugue/actions/runs/46792750019)
+candidates timed out even though its P95 was 53.056s. All three retained the legacy
+test packages, agreed across the artifact profiles and passed the full test
+oracle. Subsequent experiments use the process-cleanup implementation and
+include both artifact-target comparisons inside the candidate sample budget.
+
+The three primary-tests-first experiments at `da6db9204` omitted no legacy
+test packages, agreed across the native and artifact profiles, and passed
+the full oracle (228 test packages each).
+[API assembly](https://github.com/yym68686/fugue/actions/runs/46796753376)
+passed all 20 candidate samples, with P95 48.219s versus 53.418s for the
+legacy schedule (one legacy failure).
+[Backup execution](https://github.com/yym68686/fugue/actions/runs/46796753007)
+passed all 20 candidates at P95 37.424s versus 19.201s for legacy.
+[Store assembly](https://github.com/yym68686/fugue/actions/runs/46796753124)
+still timed out on affected tests and did not complete the build in all 20
+candidate samples; the legacy schedule passed at P95 40.614s. These are
+fixture results, not approval to remove the legacy warmup or priorities.
 
 ## Production isolation decision
 

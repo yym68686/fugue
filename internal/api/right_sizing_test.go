@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"fugue/internal/api/internal/clusterinventory"
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/store"
@@ -568,7 +567,7 @@ func TestAutoRightSizingAdmissionAllowsSharedRWX(t *testing.T) {
 
 func TestAutoRightSizingAdmissionBlocksInsufficientActualCPUHeadroom(t *testing.T) {
 	server := &Server{
-		clusterNodeInventoryCache: clusterinventory.New[[]clusterNodeSnapshot](time.Minute, nil),
+		clusterNodeInventoryCache: newClusterInventory(time.Minute, nil),
 		newClusterNodeClient: func() (*clusterNodeClient, error) {
 			return nil, errors.New("cached inventory should be used")
 		},
@@ -596,7 +595,7 @@ func TestAutoRightSizingAdmissionBlocksInsufficientActualCPUHeadroom(t *testing.
 
 func TestAutoRightSizingAdmissionIgnoresCPURequestPressure(t *testing.T) {
 	server := &Server{
-		clusterNodeInventoryCache: clusterinventory.New[[]clusterNodeSnapshot](time.Minute, nil),
+		clusterNodeInventoryCache: newClusterInventory(time.Minute, nil),
 		newClusterNodeClient: func() (*clusterNodeClient, error) {
 			return nil, errors.New("cached inventory should be used")
 		},
@@ -625,7 +624,7 @@ func TestAutoRightSizingAdmissionIgnoresCPURequestPressure(t *testing.T) {
 
 func TestAutoRightSizingAdmissionBlocksInsufficientMemory(t *testing.T) {
 	server := &Server{
-		clusterNodeInventoryCache: clusterinventory.New[[]clusterNodeSnapshot](time.Minute, nil),
+		clusterNodeInventoryCache: newClusterInventory(time.Minute, nil),
 		newClusterNodeClient: func() (*clusterNodeClient, error) {
 			return nil, errors.New("cached inventory should be used")
 		},

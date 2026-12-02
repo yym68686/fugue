@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"fugue/internal/api/internal/clusterinventory"
 	"fugue/internal/auth"
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
@@ -123,7 +122,7 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 				}, false, nil
 			}
 		}
-		server.clusterNodeInventoryCache = clusterinventory.New[[]clusterNodeSnapshot](time.Hour, nil)
+		server.clusterNodeInventoryCache = newClusterInventory(time.Hour, nil)
 		server.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{
 			{node: model.ClusterNode{Name: "edge-a"}, labels: map[string]string{runtimepkg.EdgeRoleLabelKey: runtimepkg.NodeRoleLabelValue}},
 			{node: model.ClusterNode{Name: "dns-a"}, labels: map[string]string{runtimepkg.DNSRoleLabelKey: runtimepkg.NodeRoleLabelValue}},

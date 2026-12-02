@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/api/internal/queryrow"
 	"fugue/internal/model"
 )
 
@@ -43,12 +44,12 @@ func (s *Server) explainRecordedRequest(ctx context.Context, id string, since, n
 	}
 	row := rows[0]
 	summary := parseJSONMapField(row["summary_json"])
-	if id != stringField(row, "request_id") && id != stringField(row, "trace_id") && id != stringField(summary, "edge_request_id") {
+	if id != queryrow.String(row, "request_id") && id != queryrow.String(row, "trace_id") && id != queryrow.String(summary, "edge_request_id") {
 		result.ErrorClass = "evidence_unavailable"
 		result.Evidence["lookup_status"] = "invalid_record"
 		return result
 	}
-	observed, ok := parseAppObservabilityRequestTimestamp(stringField(row, "ts"))
+	observed, ok := parseAppObservabilityRequestTimestamp(queryrow.String(row, "ts"))
 	if !ok || observed.Before(since) || observed.After(now) {
 		result.ErrorClass = "evidence_unavailable"
 		result.Evidence["lookup_status"] = "invalid_record"
@@ -57,20 +58,20 @@ func (s *Server) explainRecordedRequest(ctx context.Context, id string, since, n
 	result.Found = true
 	result.SampledAt = observed
 	result.Evidence["lookup_status"] = "found"
-	result.Evidence["source"] = stringField(row, "evidence_source")
+	result.Evidence["source"] = queryrow.String(row, "evidence_source")
 	result.Evidence["attribution_kind"] = "observed_stages; root cause not inferred from durations"
-	result.EdgeID = requestEvidenceToken(stringField(row, "edge_id"))
-	result.EdgeGroupID = requestEvidenceToken(stringField(row, "edge_group_id"))
-	result.Hostname = requestEvidenceToken(stringField(row, "hostname"))
-	result.Method = requestEvidenceToken(stringField(row, "method"))
-	result.PathPrefix = redactedAppObservabilityRequestPath(stringField(row, "path_template"))
-	result.RouteGeneration = requestEvidenceToken(stringField(row, "route_generation"))
+	result.EdgeID = requestEvidenceToken(queryrow.String(row, "edge_id"))
+	result.EdgeGroupID = requestEvidenceToken(queryrow.String(row, "edge_group_id"))
+	result.Hostname = requestEvidenceToken(queryrow.String(row, "hostname"))
+	result.Method = requestEvidenceToken(queryrow.String(row, "method"))
+	result.PathPrefix = redactedAppObservabilityRequestPath(queryrow.String(row, "path_template"))
+	result.RouteGeneration = requestEvidenceToken(queryrow.String(row, "route_generation"))
 	for _, key := range []string{"trace_id", "request_id", "runtime_id", "app_id"} {
-		if value := requestEvidenceToken(stringField(row, key)); value != "" {
+		if value := requestEvidenceToken(queryrow.String(row, key)); value != "" {
 			result.Evidence[key] = value
 		}
 	}
-	if value := requestEvidenceToken(stringField(summary, "edge_request_id")); value != "" {
+	if value := requestEvidenceToken(queryrow.String(summary, "edge_request_id")); value != "" {
 		result.Evidence["edge_request_id"] = value
 	}
 	status, _ := appObservabilitySummaryMilliseconds(row, "status_code")
@@ -96,11 +97,11 @@ func (s *Server) explainRecordedRequest(ctx context.Context, id string, since, n
 	}
 	result.ErrorClass, result.FailurePlane = "none", "none"
 	streamFallback, _ := summary["request_body_buffer_stream_fallback"].(bool)
-	bufferFailure := result.StatusCode >= 500 && !streamFallback && stringField(summary, "request_body_buffer_error") != ""
+	bufferFailure := result.StatusCode >= 500 && !streamFallback && queryrow.String(summary, "request_body_buffer_error") != ""
 	// Copy only bounded typed evidence. Raw error messages can contain local
 	// paths or credentials; historical records may lack all budget fields.
 	for _, key := range []string{"request_body_buffer_reason"} {
-		if value := requestEvidenceToken(stringField(summary, key)); value != "" {
+		if value := requestEvidenceToken(queryrow.String(summary, key)); value != "" {
 			result.Evidence[key] = value
 		}
 	}
@@ -119,7 +120,7 @@ func (s *Server) explainRecordedRequest(ctx context.Context, id string, since, n
 			}
 		}
 		for _, key := range []string{"sampled_at", "mode", "path_errno", "parent_errno", "reason"} {
-			if value := requestEvidenceToken(stringField(snapshot, key)); value != "" {
+			if value := requestEvidenceToken(queryrow.String(snapshot, key)); value != "" {
 				result.Evidence["buffer_decision_"+key] = value
 			}
 		}
@@ -131,7 +132,7 @@ func (s *Server) explainRecordedRequest(ctx context.Context, id string, since, n
 		// An origin may reject authentication before consuming the upload.
 		// Partial client reads then describe timing, not the source of the 4xx.
 		result.ErrorClass, result.FailurePlane = "http.error_response", "unknown"
-	case stringField(summary, "request_body_read_error") != "":
+	case queryrow.String(summary, "request_body_read_error") != "":
 		result.BodyReadErrorCount = 1
 		result.ErrorClass, result.FailurePlane = "edge.body_read_error", "data_plane"
 	case result.BodyIncompleteCount > 0:
