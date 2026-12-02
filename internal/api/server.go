@@ -187,6 +187,7 @@ type Server struct {
 	logStreamTuning                        logStreamTuning
 	oomRightSizing                         oomrightsizing.Service
 	passiveASN                             observation.State
+	passiveASNSources                      observation.Sources
 	dnsObservation                         dnsobservation.Observer
 	ready                                  atomic.Bool
 	trafficOverrideRouteProbe              trafficOverrideRouteProbeFunc

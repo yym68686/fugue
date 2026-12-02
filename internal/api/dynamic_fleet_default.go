@@ -70,7 +70,7 @@ func (s *Server) loadFleetDefaultRanks(ctx context.Context, now time.Time) fleet
 		return input
 	}
 	if saved.Mapping == checkpoint.RISMapping {
-		mapping, sourceAt := s.passiveASN.Mapping()
+		mapping, sourceAt := s.passiveASNSources.Mapping()
 		if ruleCount != 0 || mapping == nil || sourceAt.After(now) || now.Sub(sourceAt) > passiveasn.MaxSourceAge {
 			return input
 		}

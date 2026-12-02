@@ -17,8 +17,18 @@ type passiveASNCheckpoint = checkpoint.State
 type passiveASNDNSProof = checkpoint.DNSProof
 type passiveFleetSnapshot = checkpoint.FleetSnapshot
 
-// Default-on observation over the authenticated Front sample path. This
-// worker cannot change placement, publish DNS, or issue business requests.
+// StartPassiveASNSourceRefresh keeps the API's serving inputs available
+// independently of the process that runs the durable observation.
+func (s *Server) StartPassiveASNSourceRefresh(ctx context.Context) {
+	var logf observation.Logger
+	if s.log != nil {
+		logf = s.log.Printf
+	}
+	s.passiveASNSources.Run(ctx, logf)
+}
+
+// StartBackgroundPassiveASN collects over the authenticated Front path. It
+// cannot change placement, publish DNS, or issue business requests.
 func (s *Server) StartBackgroundPassiveASN(ctx context.Context) {
 	if s == nil || s.store == nil {
 		return
@@ -37,7 +47,7 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (observat
 	}
 	return (observation.Pass{
 		SignedMappings: s.passiveASNSignedMappings,
-		Mapping:        s.passiveASN.Mapping,
+		Mapping:        s.passiveASNSources.Mapping,
 		ListNodes: func(context.Context) ([]model.EdgeNode, error) {
 			nodes, _, err := s.store.ListActiveEdgeNodes("")
 			return nodes, err

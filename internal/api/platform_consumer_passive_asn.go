@@ -137,7 +137,7 @@ func passiveASNAuthorized(artifact model.PlatformArtifact) bool {
 func (s *Server) makePassiveASNPublication(ctx context.Context, a model.PlatformConsumerAssignment, claims platformcontrol.PlatformComponentIdentityClaims, now time.Time) (passiveasn.Publication, bool) {
 	p := passiveasn.Publication{Mode: "shadow", DNSArtifactID: a.ArtifactID, DNSDigest: a.ContentHash, ReleaseSetID: a.ReleaseSetID,
 		ConsumerSetID: a.ExpectedConsumerSetID, FencingToken: a.FencingToken, NodeID: claims.NodeID}
-	resolvers, ok := s.passiveASN.Resolvers()
+	resolvers, ok := s.passiveASNSources.Resolvers()
 	if !ok || now.Sub(resolvers.PublishedAt) > 8*24*time.Hour {
 		return p, false
 	}
@@ -165,7 +165,7 @@ func (s *Server) makePassiveASNPublication(ctx context.Context, a model.Platform
 		return p, false
 	}
 	if cp.Mapping == checkpoint.RISMapping {
-		mapping, sourceAt := s.passiveASN.Mapping()
+		mapping, sourceAt := s.passiveASNSources.Mapping()
 		for _, policy := range policies {
 			if len(policy.Rules) != 0 {
 				return p, false

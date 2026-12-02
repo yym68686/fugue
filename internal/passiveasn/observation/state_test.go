@@ -56,50 +56,55 @@ func TestPublishedSnapshotHasNoWritableAliases(t *testing.T) {
 		t.Fatalf("published metrics changed after edits to the input: %s", got)
 	}
 
+}
+
+func TestReadOnlySourcesCannotBeMutatedByCallers(t *testing.T) {
+	var sources Sources
+	at := time.Unix(1000, 0)
 	prefix := netip.MustParsePrefix("8.8.8.0/24")
 	source := &passiveasn.ResolverSources{PublishedAt: at, Prefixes: []netip.Prefix{prefix}}
-	state.replaceResolvers(source)
+	sources.replaceResolvers(source)
 	source.Prefixes[0] = netip.Prefix{}
-	got, ok := state.Resolvers()
+	got, ok := sources.Resolvers()
 	if !ok || got.Prefixes[0] != prefix {
 		t.Fatalf("resolver snapshot was not initialized: %+v", got)
 	}
 	got.Prefixes[0] = netip.Prefix{}
-	state.replaceResolvers(&passiveasn.ResolverSources{PublishedAt: at.Add(-time.Second)})
-	got, _ = state.Resolvers()
+	sources.replaceResolvers(&passiveasn.ResolverSources{PublishedAt: at.Add(-time.Second)})
+	got, _ = sources.Resolvers()
 	if got.Prefixes[0] != prefix {
 		t.Fatalf("caller or stale source changed the trusted prefixes: %+v", got)
 	}
 
 	next := &passiveasn.Index{SourceAt: at}
-	if !state.replaceMapping(next) {
+	if !sources.replaceMapping(next) {
 		t.Fatal("first mapping rejected")
 	}
 	next.SourceAt = at.Add(-time.Second)
-	if state.replaceMapping(next) {
+	if sources.replaceMapping(next) {
 		t.Fatal("stale mapping replaced newer evidence")
 	}
-	if lookup, sourceAt := state.Mapping(); lookup == nil || !sourceAt.Equal(at) {
+	if lookup, sourceAt := sources.Mapping(); lookup == nil || !sourceAt.Equal(at) {
 		t.Fatalf("mapping timestamp was not isolated: %s", sourceAt)
 	}
 }
 
 func TestConcurrentRefreshKeepsNewestInput(t *testing.T) {
-	var state State
+	var sources Sources
 	var group sync.WaitGroup
 	for i := range 32 {
 		group.Go(func() {
 			at := time.Unix(int64(i+1), 0)
-			state.replaceMapping(&passiveasn.Index{SourceAt: at})
-			state.replaceResolvers(&passiveasn.ResolverSources{PublishedAt: at})
-			_, _ = state.Mapping()
-			_, _ = state.Resolvers()
+			sources.replaceMapping(&passiveasn.Index{SourceAt: at})
+			sources.replaceResolvers(&passiveasn.ResolverSources{PublishedAt: at})
+			_, _ = sources.Mapping()
+			_, _ = sources.Resolvers()
 		})
 	}
 	group.Wait()
 	at := time.Unix(32, 0)
-	_, sourceAt := state.Mapping()
-	resolvers, _ := state.Resolvers()
+	_, sourceAt := sources.Mapping()
+	resolvers, _ := sources.Resolvers()
 	if !sourceAt.Equal(at) || !resolvers.PublishedAt.Equal(at) {
 		t.Fatalf("refresh moved backwards: mapping=%s resolvers=%s", sourceAt, resolvers.PublishedAt)
 	}

@@ -179,6 +179,7 @@ func main() {
 		logger.Printf("runtime observations unavailable: %v", err)
 	}
 	warmersDone := server.StartBackgroundWarmers(ctx)
+	go server.StartPassiveASNSourceRefresh(ctx)
 	go server.StartBackgroundPassiveASN(ctx)
 	go server.StartBackgroundDNSObservations(ctx)
 	go server.StartBackgroundPlatformConfiguration(ctx)
