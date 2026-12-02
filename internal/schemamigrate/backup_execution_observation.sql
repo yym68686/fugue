@@ -1,6 +1,5 @@
--- Install separately as the schema and metadata administrator. This projection
--- does not transfer ownership, pause claims or change any Worker grant.
-BEGIN;
+-- Install in a transaction as the schema and metadata administrator.
+-- The projection leaves ownership, claims and Worker grants as they are.
 SET LOCAL search_path = pg_catalog;
 SET LOCAL statement_timeout = '5s';
 SET LOCAL lock_timeout = '250ms';
@@ -10,7 +9,7 @@ BEGIN
     IF NOT EXISTS (
         SELECT FROM pg_namespace n
         JOIN pg_class m ON m.oid = 'public.fugue_meta'::regclass AND m.relowner = n.nspowner
-        JOIN pg_roles r ON r.oid = n.nspowner AND r.rolsuper
+        JOIN pg_roles r ON r.oid = n.nspowner AND r.rolsuper AND r.rolname = session_user
         WHERE n.nspname = 'fugue_backup_execution' AND r.rolname = current_user
     ) THEN
         RAISE EXCEPTION 'backup execution observation requires the metadata and schema administrator';
@@ -34,4 +33,3 @@ LEFT JOIN public.fugue_meta o ON o.key = 'backup-execution/owner/v1'
 LEFT JOIN public.fugue_meta s ON s.key = 'backup-execution/scan/v1';
 
 REVOKE ALL ON fugue_backup_execution.worker_observation_v1 FROM PUBLIC;
-COMMIT;

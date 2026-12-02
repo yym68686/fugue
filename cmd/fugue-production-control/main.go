@@ -130,6 +130,7 @@ const usage = `usage: fugue-production-control inspect SUBMISSION
        fugue-production-control migrate-journal JOURNAL_OWNER_CONFIG
        fugue-production-control migrate-storage-audit-provider PROVIDER_OWNER_CONFIG
        fugue-production-control migrate-database-import-provider PROVIDER_OWNER_CONFIG
+       fugue-production-control migrate-backup-observations PROVIDER_OWNER_CONFIG SYSTEM_ID DATABASE OBSERVER_ROLE
        fugue-production-control migrate-backup-maintenance-provider PROVIDER_OWNER_CONFIG`
 
 func main() {
@@ -867,6 +868,23 @@ func run(ctx context.Context, args []string, out io.Writer, now func() time.Time
 			}
 			return emit(report)
 		})
+	case "migrate-backup-observations":
+		if len(args) != 5 {
+			return errors.New(usage)
+		}
+		p := productioncontrol.BackupExecutionObserver{SystemID: args[2], Database: args[3], Role: args[4]}
+		if err := p.Validate(); err != nil {
+			return err
+		}
+		cfg, _, err := productioncontrol.LoadJournalProbeEndpoint(args[1])
+		if err != nil {
+			return err
+		}
+		db := stdlib.OpenDB(*cfg)
+		defer db.Close()
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		return productioncontrol.InstallBackupQueueObservations(ctx, db, p)
 	case "migrate-journal", "migrate-storage-audit-provider", "migrate-database-import-provider", "migrate-backup-maintenance-provider":
 		if len(args) != 2 {
 			return errors.New(usage)

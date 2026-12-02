@@ -42,9 +42,10 @@ type BackupExecutionObservation struct {
 const backupExecutionObserverIdentity = `
 SELECT NOT pg_catalog.pg_is_in_recovery()
   AND control.system_identifier::text = $1 AND pg_catalog.current_database() = $2
-  AND current_user = $3 AND session_user = current_user
+  AND (NOT $4::boolean OR current_user = $3 AND session_user = current_user)
   AND r.rolcanlogin AND NOT (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolbypassrls OR r.rolreplication)
   AND NOT EXISTS (SELECT FROM pg_catalog.pg_auth_members m WHERE r.oid IN (m.member, m.roleid))
+  AND pg_catalog.has_database_privilege(r.oid, pg_catalog.current_database(), 'CONNECT')
   AND NOT pg_catalog.has_database_privilege(r.oid, pg_catalog.current_database(), 'CREATE')
   AND NOT pg_catalog.has_schema_privilege(r.oid, 'public', 'CREATE')
   AND NOT pg_catalog.has_schema_privilege(r.oid, 'fugue_backup_execution', 'CREATE')
@@ -84,7 +85,7 @@ SELECT NOT pg_catalog.pg_is_in_recovery()
         OR NOT coalesce(v.reloptions @> ARRAY['security_barrier=true'],false)
         OR coalesce(v.reloptions @> ARRAY['security_invoker=true'],false))
   )
-FROM pg_catalog.pg_roles r CROSS JOIN pg_catalog.pg_control_system() control WHERE r.rolname=current_user`
+FROM pg_catalog.pg_roles r CROSS JOIN pg_catalog.pg_control_system() control WHERE r.rolname=$3`
 
 var (
 	backupScanPodUID = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
@@ -175,7 +176,7 @@ func (p BackupExecutionObserver) beginObservation(ctx context.Context, db *sql.D
 		return nil, errors.New("backup execution observation could not pin database settings")
 	}
 	var matched bool
-	if err := tx.QueryRowContext(ctx, backupExecutionObserverIdentity, p.SystemID, p.Database, p.Role).Scan(&matched); err != nil || !matched {
+	if err := tx.QueryRowContext(ctx, backupExecutionObserverIdentity, p.SystemID, p.Database, p.Role, true).Scan(&matched); err != nil || !matched {
 		tx.Rollback()
 		return nil, errors.New("backup execution observer identity, privileges or PostgreSQL primary did not match")
 	}

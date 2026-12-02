@@ -508,11 +508,6 @@ func newBackupQueueObserver(t *testing.T, s *Store) (productioncontrol.BackupExe
 			t.Fatal(err)
 		}
 	}
-	observationDDL, err := os.ReadFile("../schemamigrate/backup_execution_observation.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	exec(string(observationDDL))
 	p := productioncontrol.BackupExecutionObserver{Role: fmt.Sprintf("fugue_backup_obs_store_%d", os.Getpid())}
 	if err := s.db.QueryRowContext(ctx, `SELECT system_identifier::text,current_database() FROM pg_control_system()`).
 		Scan(&p.SystemID, &p.Database); err != nil {
@@ -525,9 +520,9 @@ func newBackupQueueObserver(t *testing.T, s *Store) (productioncontrol.BackupExe
 			t.Error(err)
 		}
 	})
-	exec("GRANT USAGE ON SCHEMA fugue_backup_execution TO " + role +
-		"; GRANT SELECT ON fugue_backup_execution.worker_observation_v1 TO " + role +
-		"; GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO " + role)
+	if err := productioncontrol.InstallBackupQueueObservations(ctx, s.db, p); err != nil {
+		t.Fatal(err)
+	}
 	dsn, err := url.Parse(s.databaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -626,13 +621,6 @@ func checkRestrictedBackupMaintenanceQueue(t *testing.T, s *Store, worker *backu
 		t.Fatal(err)
 	}
 	p, observer := newBackupQueueObserver(t, s)
-	projection, err := os.ReadFile("../schemamigrate/backup_maintenance_observation.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.ExecContext(ctx, string(projection)); err != nil {
-		t.Fatal(err)
-	}
 	observerRole := pgx.Identifier{p.Role}.Sanitize()
 	execObserverGrant := func(query string) {
 		t.Helper()
@@ -640,7 +628,6 @@ func checkRestrictedBackupMaintenanceQueue(t *testing.T, s *Store, worker *backu
 			t.Fatal(err)
 		}
 	}
-	execObserverGrant("GRANT SELECT ON fugue_backup_execution.maintenance_observation_v1 TO ")
 	observeMaintenance := func(owner, executionOwner string, queued int64) productioncontrol.BackupMaintenanceObservation {
 		t.Helper()
 		got, err := p.ObserveMaintenance(ctx, observer)

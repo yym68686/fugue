@@ -92,6 +92,8 @@ func TestPostgresBackupExecutionObserver(t *testing.T) {
 		CREATE SCHEMA fugue_backup_execution;
 		REVOKE ALL ON SCHEMA fugue_backup_execution FROM PUBLIC;
 		CREATE TABLE public.fugue_meta (key text PRIMARY KEY, value text, updated_at timestamptz);
+		CREATE TABLE public.fugue_storage_maintenance_jobs
+			(id text PRIMARY KEY, kind text, scope_id text, status text, updated_at timestamptz, body jsonb);
 		CREATE TABLE public.fugue_backup_runs (id text, status text, trigger text, target_type text,
 			target_json jsonb, lease_owner text, started_at timestamptz, finished_at timestamptz,
 			artifact_count integer, bytes_written bigint);
@@ -100,15 +102,33 @@ func TestPostgresBackupExecutionObserver(t *testing.T) {
 		CREATE FUNCTION fugue_backup_execution.record_scan_v1(text)
 			RETURNS timestamptz LANGUAGE sql AS 'SELECT statement_timestamp()';
 		REVOKE ALL ON FUNCTION fugue_backup_execution.record_scan_v1(text) FROM PUBLIC;`)
-	raw, err := os.ReadFile("../schemamigrate/backup_execution_observation.sql")
-	if err != nil {
-		t.Fatal(err)
+	checkUninstalled := func() {
+		t.Helper()
+		var unchanged bool
+		err := db.QueryRowContext(ctx, `SELECT to_regclass('fugue_backup_execution.worker_observation_v1') IS NULL
+			AND to_regclass('fugue_backup_execution.maintenance_observation_v1') IS NULL
+			AND NOT has_schema_privilege($1,'fugue_backup_execution','USAGE')`, provider.Role).Scan(&unchanged)
+		if err != nil || !unchanged {
+			t.Fatalf("failed observation install left a view or grant: %t (%v)", unchanged, err)
+		}
 	}
-	exec(string(raw))
-	exec(string(raw))
-	exec("GRANT USAGE ON SCHEMA fugue_backup_execution TO " + role +
-		"; GRANT SELECT ON fugue_backup_execution.worker_observation_v1 TO " + role +
-		"; GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO " + role)
+	wrong := provider
+	wrong.SystemID = "1"
+	if err := InstallBackupQueueObservations(ctx, db, wrong); err == nil {
+		t.Fatal("allowed installation on a different provider")
+	}
+	checkUninstalled()
+	exec("GRANT SELECT (value) ON public.fugue_meta TO " + role)
+	if err := InstallBackupQueueObservations(ctx, db, provider); err == nil {
+		t.Fatal("allowed installation for a login that can read raw metadata")
+	}
+	checkUninstalled()
+	exec("REVOKE SELECT (value) ON public.fugue_meta FROM " + role)
+	for range 2 {
+		if err := InstallBackupQueueObservations(ctx, db, provider); err != nil {
+			t.Fatal(err)
+		}
+	}
 	u, err := url.Parse(address)
 	if err != nil {
 		t.Fatal(err)
@@ -126,9 +146,14 @@ func TestPostgresBackupExecutionObserver(t *testing.T) {
 		}
 	}
 	reject(provider, db)
-	wrong := provider
-	wrong.SystemID = "1"
 	reject(wrong, reader)
+	if err := InstallBackupQueueObservations(ctx, reader, provider); err == nil {
+		t.Fatal("observation login installed provider views")
+	}
+	maintenance, err := provider.ObserveMaintenance(ctx, reader)
+	if err != nil || maintenance.Owner != "api" || maintenance.ExecutionOwner != "api" || maintenance.Queued != 0 {
+		t.Fatalf("installed queue observation differs from API baseline: %+v (%v)", maintenance, err)
+	}
 	got, err := provider.Observe(ctx, reader)
 	if err != nil || got.Owner != "api" || got.ScanAt != nil || got.OwnerAt != nil || got.WorkerScanCapable {
 		t.Fatalf("initial observation: %+v (%v)", got, err)
@@ -183,7 +208,7 @@ func TestPostgresBackupExecutionObserver(t *testing.T) {
 		}
 	}
 	refuseArtifact(podName, backupObserverPod, started, "projection is unavailable")
-	raw, err = os.ReadFile("../schemamigrate/backup_execution_artifact_observation.sql")
+	raw, err := os.ReadFile("../schemamigrate/backup_execution_artifact_observation.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

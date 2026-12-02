@@ -1079,16 +1079,15 @@ applies to the verified retained Worker after rollback.
 
 `fugue-production-control observe-backup-execution CONFIG` reads the backup
 queue owner, ownership timestamp, and the most recent durable scheduling scan
-from the enrolled PostgreSQL primary. It needs no GitHub run, Kubernetes
-credential, or application API. Install
-`internal/schemamigrate/backup_execution_observation.sql` separately using
-the ownership administrator after the existing Worker functions are present.
-Give a dedicated login only schema USAGE, SELECT on
-`fugue_backup_execution.worker_observation_v1`, and EXECUTE on
-`pg_catalog.pg_control_system()` for identity verification. Do not grant
-access to the underlying tables or any Worker functions. The private profile
-has `databaseUrl` and `provider` with `systemId`, `database`, and `role`;
-the connection must verify the PostgreSQL hostname and certificate.
+from the enrolled PostgreSQL primary. The queue observer connects directly
+to PostgreSQL. After the Worker functions are present, the owner of the
+queue, metadata and provider schema runs `migrate-backup-observations
+PROVIDER_OWNER_CONFIG SYSTEM_ID DATABASE OBSERVER_ROLE`. The owner profile
+uses the hostname-verified journal endpoint format. Prepare a dedicated
+database login with CONNECT. The installer verifies the primary, installs
+both scoped views and grants only schema USAGE, SELECT on those views and
+EXECUTE on `pg_catalog.pg_control_system()`. The private runtime profile
+has `databaseUrl` and `provider` with `systemId`, `database`, and `role`.
 
 Optionally pass an independently observed Pod UID and RFC 3339 container
 start time, and the previous scan timestamp for a before/after comparison.
@@ -1169,10 +1168,7 @@ or authorize any write.
 
 The PostgreSQL maintenance queue has its own owner. Use
 `fugue-production-control observe-backup-maintenance CONFIG` with the same
-private database profile after installing
-`internal/schemamigrate/backup_maintenance_observation.sql` as the queue and
-schema administrator and granting the observer SELECT on
-`fugue_backup_execution.maintenance_observation_v1`. The report contains
+private runtime profile after installing the queue observations. The report contains
 the maintenance and execution owners, backup-only queued, running and retrying
 counts, and a check for the Worker's core queue grants. The handoff field
 reports only the status, attempt count, timestamp and read-only result of the
