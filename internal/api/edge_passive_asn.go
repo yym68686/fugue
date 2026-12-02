@@ -18,8 +18,6 @@ import (
 	"fugue/internal/platformsafety"
 )
 
-const passiveASNCheckpointKey = "edge-passive-asn-comparison/v1"
-
 type passiveASNCheckpoint struct {
 	CohortExploration bool                                        `json:"cohort_exploration,omitempty"`
 	Mapping           string                                      `json:"mapping"`
@@ -65,9 +63,7 @@ func (s *Server) StartBackgroundPassiveASN(ctx context.Context) {
 	if s.log != nil {
 		logf = s.log.Printf
 	}
-	s.passiveASN.Run(ctx, func(run context.Context, observe func() error) (bool, error) {
-		return s.store.WithAdvisoryLock(run, passiveASNCheckpointKey, observe)
-	}, s.observePassiveASN, logf)
+	s.passiveASN.Run(ctx, s.store.WithAPIPassiveASNObservation, s.observePassiveASN, logf)
 }
 
 func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveobservation.Window, error) {
@@ -217,7 +213,7 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 	s.observePassiveASNDNS(ctx, policies, &window)
 	if rules > 0 || mapping == risMapping {
 		const maxCheckpointBytes = 4 << 20
-		updated, err := s.store.UpdateObservationCheckpoint(ctx, passiveASNCheckpointKey, func(raw []byte) ([]byte, error) {
+		updated, err := s.store.UpdateAPIPassiveASNCheckpoint(ctx, func(raw []byte) ([]byte, error) {
 			if len(raw) > maxCheckpointBytes {
 				return nil, errors.New("passive ASN checkpoint exceeds bound")
 			}

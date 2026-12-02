@@ -55,7 +55,7 @@ func fleetDefaultHostEnabled(dynamic *platformconfig.DynamicQualityPolicy, host 
 
 func (s *Server) loadFleetDefaultRanks(ctx context.Context, now time.Time) fleetDefaultInput {
 	var input fleetDefaultInput
-	raw, err := s.store.ReadObservationCheckpoint(ctx, passiveASNCheckpointKey)
+	raw, err := s.store.ReadPassiveASNCheckpoint(ctx)
 	var checkpoint passiveASNCheckpoint
 	if err != nil || len(raw) > 4<<20 || json.Unmarshal(raw, &checkpoint) != nil ||
 		checkpoint.ObservedAt.After(now) || !now.Before(checkpoint.ObservedAt.Add(passiveasn.PublicationTTL)) {

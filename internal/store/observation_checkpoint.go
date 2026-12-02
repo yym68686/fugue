@@ -42,6 +42,9 @@ func (s *Store) UpdateObservationCheckpoint(ctx context.Context, key string, fn 
 	if key == AutomationShadowCursorKey {
 		return s.updateObservationCheckpoint(ctx, key, fn, lockAPIAutomationShadowWrite)
 	}
+	if key == passiveASNCheckpointKey || key == passiveASNWriterKey {
+		return false, fmt.Errorf("%w: passive ASN uses its dedicated checkpoint writer", ErrInvalidInput)
+	}
 	return s.updateObservationCheckpoint(ctx, key, fn, nil)
 }
 

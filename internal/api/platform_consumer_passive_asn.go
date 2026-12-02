@@ -140,7 +140,7 @@ func (s *Server) makePassiveASNPublication(ctx context.Context, a model.Platform
 	if !ok || now.Sub(resolvers.PublishedAt) > 8*24*time.Hour {
 		return p, false
 	}
-	raw, err := s.store.ReadObservationCheckpoint(ctx, passiveASNCheckpointKey)
+	raw, err := s.store.ReadPassiveASNCheckpoint(ctx)
 	var cp passiveASNCheckpoint
 	if err != nil || len(raw) > 4<<20 || json.Unmarshal(raw, &cp) != nil || cp.ObservedAt.IsZero() ||
 		cp.ObservedAt.After(now) || now.Sub(cp.ObservedAt) >= passiveasn.PublicationTTL {
