@@ -42,7 +42,8 @@ class APIReleaseIdentityTests(unittest.TestCase):
                 "state.json": json.dumps({"recordDigest": stable})}),
             ("configmap", desired_name): cm(desired_name, {"desired.json": json.dumps({"recordDigest": desired})}),
             ("configmap", status_name): cm(status_name, {"status.json": json.dumps({
-                "currentRecordDigest": stable, "targetRecordDigest": desired, "state": "recovery_required"})}),
+                "component": "api", "group": "global", "currentRecordDigest": stable,
+                "targetRecordDigest": desired, "lastSuccessfulLkg": stable, "state": "recovery_required"})}),
             ("configmap", stable_name): cm(stable_name, {
                 "record.json": json.dumps({"component": "api", "recordDigest": stable,
                                            "forwardManifestDigest": manifest_digest}),
@@ -183,3 +184,49 @@ class APIReleaseIdentityTests(unittest.TestCase):
         with patch("subprocess.run", return_value=result):
             with self.assertRaisesRegex(ObservationError, "^read forbidden$"):
                 get("pods")
+
+    def test_accepts_status_heartbeat_updates_without_retrying_the_snapshot(self):
+        read_fixture, _ = self.fixture()
+        status_reads = 0
+
+        def read(resource, name=None, *, selector=None):
+            nonlocal status_reads
+            obj = read_fixture(resource, name, selector=selector)
+            if name != "fugue-release-status-api-global":
+                return obj
+            status_reads += 1
+            payload = json.loads(obj["data"]["status.json"])
+            payload.update(observedAt=str(status_reads), statusDigest=str(status_reads),
+                           health={"private": str(status_reads)})
+            return {**obj, "metadata": {**obj["metadata"], "resourceVersion": str(status_reads)},
+                    "data": {"status.json": json.dumps(payload)}}
+
+        report = snapshot(read)
+        self.assertTrue(report["releaseRecordsVerified"])
+        self.assertEqual(2, status_reads)
+        self.assertEqual("recovery_required", report["guardian"]["state"])
+        self.assertNotIn("private", json.dumps(report))
+
+    def test_rejects_guardian_replacement_or_release_transition(self):
+        for change in ("uid", "state", "targetRecordDigest", "rollbackReceiptDigest"):
+            with self.subTest(change=change):
+                read_fixture, _ = self.fixture()
+                status_reads = 0
+
+                def read(resource, name=None, *, selector=None):
+                    nonlocal status_reads
+                    obj = read_fixture(resource, name, selector=selector)
+                    if name != "fugue-release-status-api-global":
+                        return obj
+                    status_reads += 1
+                    if status_reads % 2:
+                        return obj
+                    if change == "uid":
+                        return {**obj, "metadata": {**obj["metadata"], "uid": "replacement"}}
+                    payload = json.loads(obj["data"]["status.json"])
+                    payload[change] = "healthy" if change == "state" else "sha256:" + "d" * 64
+                    return {**obj, "data": {"status.json": json.dumps(payload)}}
+
+                with self.assertRaisesRegex(ObservationError, "Guardian release identity changed"):
+                    snapshot(read)
+                self.assertEqual(6, status_reads)

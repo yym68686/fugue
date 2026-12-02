@@ -87,11 +87,28 @@ def canonical_stable_target(data, stable):
     return record
 
 
+def guardian_identity(status):
+    value = json.loads(status["data"]["status.json"])
+    if value.get("component") != "api" or value.get("group") != "global":
+        raise ValueError("Guardian status is not bound to the API release")
+    state = token(value.get("state"), r"[a-z_]{1,40}")
+    if not state:
+        raise ValueError("Guardian release state is invalid")
+    result = {"state": state}
+    for name in ("currentRecordDigest", "targetRecordDigest", "lastSuccessfulLkg",
+                 "rolloutReceiptDigest", "rollbackReceiptDigest"):
+        raw = value.get(name)
+        result[name] = token(raw, DIGEST)
+        if not result[name] and (raw or name in ("targetRecordDigest", "lastSuccessfulLkg")):
+            raise ValueError("Guardian release status digest reference is invalid")
+    return result
+
+
 def release_records(read, require_unchanged):
     monitor = read("configmap", "fugue-release-monitor-api")
     desired = read("configmap", "fugue-desired-release-api-global")
     status = read("configmap", "fugue-release-status-api-global")
-    guardian_status = json.loads(status["data"]["status.json"])
+    guardian = guardian_identity(status)
     expected = json.loads(desired["data"]["desired.json"])
     pointer = json.loads(monitor["data"]["state.json"])
     digest = token(pointer["recordDigest"], DIGEST)
@@ -125,17 +142,23 @@ def release_records(read, require_unchanged):
                 candidate["component"] != "api" or candidate["group"] != "global"):
             raise ValueError("candidate release record is not bound to the expected identity")
         source = "published_candidate"
-    for obj in (monitor, desired, status):
+    for obj in (monitor, desired):
         require_unchanged("configmap", obj)
+    # Guardian periodically refreshes its observation time, health evidence,
+    # and status checksum without changing which release it has accepted.
+    # Bind the same object and every published release/receipt reference,
+    # not the resource version of those unrelated health refreshes.
+    final_status = read("configmap", "fugue-release-status-api-global")
+    if (status["metadata"]["uid"] != final_status["metadata"]["uid"] or
+            guardian_identity(final_status) != guardian):
+        raise ObservationChanged("Guardian release identity changed during observation")
 
     return {
         "stable": {**stable_summary, "guardianRecordDigest": canonical["recordDigest"]},
         "desired": {"recordDigest": target, "configSha": token(candidate["configSha"], SHA),
                     "imageDigest": token(candidate["imageDigest"], DIGEST),
                     "lkgRecordDigest": token(candidate["lkgRecordDigest"], DIGEST), "source": source},
-        "guardian": {"currentRecordDigest": token(guardian_status["currentRecordDigest"], DIGEST),
-                     "targetRecordDigest": token(guardian_status["targetRecordDigest"], DIGEST),
-                     "state": token(guardian_status["state"], r"[a-z_]{1,40}")},
+        "guardian": guardian,
     }
 
 
