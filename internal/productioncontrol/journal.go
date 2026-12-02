@@ -15,6 +15,9 @@ import (
 //go:embed journal.sql
 var schema string
 
+//go:embed journal_backup_freeze_audit.sql
+var backupFreezeAuditSchema string
+
 var ErrRequestConflict = errors.New("production request ID was previously used with different content")
 
 // ApplySchema is for a schema migrator, not for the runtime writer. A runtime
@@ -32,6 +35,9 @@ func ApplySchema(ctx context.Context, owner *sql.DB) error {
 	}
 	if _, err := tx.ExecContext(ctx, schema); err != nil {
 		return fmt.Errorf("apply production control schema: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, backupFreezeAuditSchema); err != nil {
+		return fmt.Errorf("apply production backup freeze audit schema: %w", err)
 	}
 	return tx.Commit()
 }

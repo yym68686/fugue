@@ -1209,6 +1209,14 @@ to require that the same Worker ownership epoch completed an executing global
 retention job created after that floor. A handoff preview or an older job
 does not satisfy this release check.
 
+If the pinned production journal still has the v3 audit constraint, its
+administrator can run `render-backup-freeze-audit-staging-sql SYSTEM_ID DATABASE`
+and apply the rendered transaction with `psql -X -v ON_ERROR_STOP=1` through
+the independent database console. This only expands the supported audit
+event kinds. It does not grant any permissions, install a provider guard, or
+freeze a queue. If the audit relation or migration lock is busy, defer the
+change; the transaction does not wait behind live operations.
+
 The metadata and provider schema administrator can install the inactive freeze using
 `fugue-production-control migrate-backup-maintenance-provider PROVIDER_OWNER_CONFIG`.
 Use `draft-backup-maintenance-freeze OBSERVER_CONFIG CLUSTER REQUEST SHADOW`

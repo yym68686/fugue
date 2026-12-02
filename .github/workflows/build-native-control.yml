@@ -82,14 +82,15 @@ jobs:
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
-      - name: Verify the PostgreSQL shadow observers
+      - name: Verify the PostgreSQL shadow observers and audit staging
         env:
           FUGUE_STORE_TEST_POSTGRES: postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test?sslmode=disable
         run: |
           set -euo pipefail
-          go test -mod=readonly -count=1 -json -run 'TestPostgres(TLSIssuerObserver|SampleRetentionObserver|BackupExecutionObserver)|TestBackupExecutionProgress|TestCompareTLSIssuerLegacyOwner|TestCapacity(AuthorityCheck|RecoveryObserver)' \
+          go test -mod=readonly -count=1 -json -run 'TestPostgres(TLSIssuerObserver|SampleRetentionObserver|BackupExecutionObserver|StageBackupFreezeAudit)|TestBackupExecutionProgress|TestCompareTLSIssuerLegacyOwner|TestCapacity(AuthorityCheck|RecoveryObserver)' \
             ./internal/productioncontrol ./cmd/fugue-production-control | tee "$RUNNER_TEMP/fugue-observer-tests.json"
-          jq -se 'any(.[]; .Action == "pass" and .Test == "TestPostgresBackupExecutionObserver")' \
+          jq -se 'any(.[]; .Action == "pass" and .Test == "TestPostgresBackupExecutionObserver") and
+            any(.[]; .Action == "pass" and .Test == "TestPostgresStageBackupFreezeAudit")' \
             "$RUNNER_TEMP/fugue-observer-tests.json"
           go test -mod=readonly -count=1 -json -run '^TestPostgresBackupMaintenanceFreeze$' ./internal/productioncontrol/providergate \
             | tee "$RUNNER_TEMP/fugue-backup-maintenance-freeze.json"

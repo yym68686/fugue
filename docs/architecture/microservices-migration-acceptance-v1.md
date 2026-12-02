@@ -220,7 +220,8 @@ recovery, rollback and a verified upgrade with GitHub disconnected.
 
 ## Native intent journal (pre-cutover)
 
-The native journal's schema is in `internal/productioncontrol/journal.sql`.
+The native journal's schema is in `internal/productioncontrol/journal.sql`
+and `internal/productioncontrol/journal_backup_freeze_audit.sql`.
 It is not applied by the existing production API or CI. Use a schema-owner
 identity for migration only. Give an intent journal principal `USAGE` on
 `fugue_control` and `SELECT, INSERT` on `intents` and `INSERT` on `audit`.
