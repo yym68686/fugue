@@ -39,14 +39,16 @@ type BackupMaintenanceRetentionObservation struct {
 }
 
 type BackupMaintenanceFreezeObservation struct {
-	Provider     BackupExecutionObserver `json:"provider"`
-	Resource     string                  `json:"resource"`
-	ClusterID    string                  `json:"clusterId"`
-	Owner        string                  `json:"owner"`
-	OwnerAt      *time.Time              `json:"ownerAt,omitempty"`
-	ShadowDigest string                  `json:"shadowDigest"`
-	FrozenAt     time.Time               `json:"frozenAt"`
-	ObservedAt   time.Time               `json:"observedAt"`
+	Provider       BackupExecutionObserver `json:"provider"`
+	Resource       string                  `json:"resource"`
+	ClusterID      string                  `json:"clusterId"`
+	Owner          string                  `json:"owner"`
+	OwnerAt        *time.Time              `json:"ownerAt,omitempty"`
+	ShadowDigest   string                  `json:"shadowDigest"`
+	FrozenAt       time.Time               `json:"frozenAt"`
+	ObservedAt     time.Time               `json:"observedAt"`
+	IntentDigest   string                  `json:"intentDigest,omitempty"`
+	ApprovalDigest string                  `json:"approvalDigest,omitempty"`
 }
 
 // ObserveMaintenanceFreeze verifies the provider fence against its reviewed
@@ -66,10 +68,12 @@ func (p BackupExecutionObserver) ObserveMaintenanceFreeze(ctx context.Context, d
 	report := BackupMaintenanceFreezeObservation{
 		Provider: p, Resource: BackupMaintenanceQueueResource, ClusterID: cluster, ShadowDigest: shadow,
 	}
-	err = tx.QueryRowContext(ctx, `SELECT queue_owner,owner_at,frozen_at,observed_at
-		FROM fugue_backup_execution.maintenance_freeze_observation_v1
+	err = tx.QueryRowContext(ctx, `SELECT queue_owner,owner_at,frozen_at,observed_at,
+		COALESCE(to_jsonb(f)->>'intent_digest',''),COALESCE(to_jsonb(f)->>'approval_digest','')
+		FROM fugue_backup_execution.maintenance_freeze_observation_v1 f
 		WHERE cluster_id=$1 AND system_id=$2 AND database_name=$3 AND shadow_digest=$4`,
-		cluster, p.SystemID, p.Database, shadow).Scan(&report.Owner, &report.OwnerAt, &report.FrozenAt, &report.ObservedAt)
+		cluster, p.SystemID, p.Database, shadow).Scan(&report.Owner, &report.OwnerAt, &report.FrozenAt, &report.ObservedAt,
+		&report.IntentDigest, &report.ApprovalDigest)
 	if err != nil || report.FrozenAt.IsZero() || report.ObservedAt.Before(report.FrozenAt) ||
 		(report.Owner != "api" && (report.Owner != "worker" || report.OwnerAt == nil)) ||
 		(report.OwnerAt != nil && (report.OwnerAt.IsZero() || report.OwnerAt.After(report.FrozenAt))) {

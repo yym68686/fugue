@@ -1190,19 +1190,28 @@ does not satisfy this release check.
 
 The queue administrator can install the inactive provider freeze using
 `fugue-production-control migrate-backup-maintenance-provider PROVIDER_OWNER_CONFIG`.
-After reviewing the shadow, the provider freeze function checks the exact
-primary identity and current queue ownership epoch under the legacy ownership
-locks. When a legacy handoff already moved the queue to the Worker, a new freeze
-requires that epoch's completed, read-only retention preview. The freeze keeps
-the verified owner processing its queue and rejects legacy ownership and
-handoff marker writes. Give the independent backup observer SELECT only on
+Use `draft-backup-maintenance-freeze OBSERVER_CONFIG CLUSTER REQUEST SHADOW`
+to bind the retained shadow JSON to the independently observed Worker epoch.
+The draft requires both the read-only handoff preview and a later executing
+retention result. Record the intent and the owner's independent Ed25519
+approval, then run `apply-backup-maintenance-freeze DISPATCHER_JOURNAL_CONFIG
+ACTOR INTENT_DIGEST APPROVAL_DIGEST`. The restricted dispatcher needs USAGE
+on both schemas, SELECT on the two journal tables and the freeze observation,
+and EXECUTE on `fugue_backup_execution.apply_approved_maintenance_freeze_v1`.
+Keep its credential with the trusted signature verifier. Its role has no
+INSERT on the journal or direct write access to the provider tables.
+
+The provider transaction checks the exact primary and Worker epoch under
+the legacy ownership locks, verifies the completed preview and live Worker
+retention, and atomically records the freeze, approval digest and actor.
+The Worker continues processing the queue while legacy ownership and handoff
+marker writes fail. Give the independent backup observer SELECT only on
 `fugue_backup_execution.maintenance_freeze_observation_v1` for this fence;
 `fugue-production-control observe-backup-maintenance-freeze CONFIG CLUSTER SHADOW_DIGEST`
 verifies the pinned primary, reviewed shadow, unchanged ownership epoch and
-enabled provider triggers without reading the raw checkpoint or queue payloads.
-The production handoff also requires
-provider credential revocation, request drainage and an independently approved
-journal dispatch. The freeze provides none of those approvals.
+enabled provider triggers. The resulting report includes the intent and
+approval digests. The production handoff separately requires provider
+credential revocation and request drainage.
 
 For a queue that already runs on the restricted Worker, use
 `backup-maintenance-baseline-checkpoint CONFIG` and
@@ -1213,8 +1222,9 @@ pins four distinct retained records by their SHA-256 digest: `shadowDigest`,
 `credentialRevocationDigest`, `requestDrainageDigest` and
 `rollbackContinuityDigest`. A separate technical observer signs the checkpoint
 after reviewing the underlying records. Import repeats the provider read and
-checks the exact frozen ownership epoch, completed handoff preview and newer
-executing retention in the same PostgreSQL transaction as the journal append.
+checks the exact frozen ownership epoch, signed freeze receipt, completed
+handoff preview and newer executing retention in the same PostgreSQL
+transaction as the journal append.
 The journal role requires read access to the two maintenance projections and
 `pg_control_system()`. Established Worker operation continues, and the
 adopted checkpoint grants no new dispatch authority.

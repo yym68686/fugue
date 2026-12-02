@@ -116,6 +116,27 @@ func observeBackupMaintenanceFreeze(ctx context.Context, profile, cluster, shado
 	return json.NewEncoder(out).Encode(report)
 }
 
+func draftBackupMaintenanceFreeze(ctx context.Context, profile, cluster, request, shadowFile string, out io.Writer) error {
+	shadow, err := readFile(shadowFile, productioncontrol.MaxPayloadBytes, false)
+	if err != nil {
+		return err
+	}
+	provider, db, err := openBackupExecutionObserver(profile)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	observation, err := provider.ObserveMaintenance(ctx, db)
+	if err != nil {
+		return err
+	}
+	submission, err := productioncontrol.DraftBackupMaintenanceFreeze(cluster, request, observation, shadow)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(out).Encode(submission)
+}
+
 func runBackupMaintenanceBaseline(ctx context.Context, path, evidence string, out io.Writer, now func() time.Time) error {
 	var settings struct {
 		JournalFile       string                                              `json:"journalFile"`

@@ -52,12 +52,14 @@ func (e BackupMaintenanceBaselineEvidence) VerifyRetained(ctx context.Context, s
 }
 
 type backupMaintenanceCheckpoint struct {
-	Scope     Scope                             `json:"scope"`
-	SystemID  string                            `json:"systemId"`
-	Database  string                            `json:"database"`
-	OwnerAt   time.Time                         `json:"ownerAt"`
-	FrozenAt  time.Time                         `json:"frozenAt"`
-	Authority BackupMaintenanceBaselineEvidence `json:"authority"`
+	Scope          Scope                             `json:"scope"`
+	SystemID       string                            `json:"systemId"`
+	Database       string                            `json:"database"`
+	OwnerAt        time.Time                         `json:"ownerAt"`
+	FrozenAt       time.Time                         `json:"frozenAt"`
+	IntentDigest   string                            `json:"intentDigest,omitempty"`
+	ApprovalDigest string                            `json:"approvalDigest,omitempty"`
+	Authority      BackupMaintenanceBaselineEvidence `json:"authority"`
 }
 
 func decodeBackupMaintenanceCheckpoint(scope Scope, raw []byte) (backupMaintenanceCheckpoint, error) {
@@ -67,7 +69,8 @@ func decodeBackupMaintenanceCheckpoint(scope Scope, raw []byte) (backupMaintenan
 	}
 	if !scope.valid() || c.Scope != scope || scope.ResourceID != BackupMaintenanceQueueResource ||
 		!validPostgresObservationIdentity(c.SystemID, c.Database, "backup-observer") ||
-		c.OwnerAt.IsZero() || c.FrozenAt.Before(c.OwnerAt) {
+		c.OwnerAt.IsZero() || c.FrozenAt.Before(c.OwnerAt) || (c.IntentDigest != "" || c.ApprovalDigest != "") &&
+		(!digestPattern.MatchString(c.IntentDigest) || !digestPattern.MatchString(c.ApprovalDigest)) {
 		return c, errors.New("invalid backup maintenance baseline checkpoint")
 	}
 	if _, err := c.Authority.digest(); err != nil {
@@ -115,13 +118,15 @@ func observeBackupMaintenanceBaseline(ctx context.Context, scope Scope, provider
 		return empty, nil, 0, err
 	}
 	if freeze.Owner != "worker" || freeze.OwnerAt == nil || live.ObservedAt.Before(freeze.ObservedAt) ||
-		!tokenPattern.MatchString(witnessID) || now.Before(freeze.FrozenAt) {
+		!tokenPattern.MatchString(witnessID) || now.Before(freeze.FrozenAt) ||
+		!digestPattern.MatchString(freeze.IntentDigest) || !digestPattern.MatchString(freeze.ApprovalDigest) {
 		return empty, nil, 0, errors.New("backup maintenance baseline requires a live frozen Worker")
 	}
 	if err := live.RequireRetentionAfter(*freeze.OwnerAt, freeze.FrozenAt); err != nil {
 		return empty, nil, 0, err
 	}
-	c := backupMaintenanceCheckpoint{scope, provider.SystemID, provider.Database, freeze.OwnerAt.UTC(), freeze.FrozenAt.UTC(), evidence}
+	c := backupMaintenanceCheckpoint{scope, provider.SystemID, provider.Database, freeze.OwnerAt.UTC(), freeze.FrozenAt.UTC(),
+		freeze.IntentDigest, freeze.ApprovalDigest, evidence}
 	raw, err := json.Marshal(c)
 	if err != nil {
 		return empty, nil, 0, err
@@ -176,13 +181,14 @@ func checkBackupMaintenanceBaselineAtAppend(ctx context.Context, tx *sql.Tx, sco
 			CROSS JOIN fugue_backup_execution.maintenance_observation_v1 o
 			WHERE f.system_id=$1 AND f.database_name=$2 AND f.cluster_id=$3 AND f.shadow_digest=$4
 			AND f.queue_owner='worker' AND f.owner_at=$5 AND f.frozen_at=$6
+			AND f.intent_digest=$7 AND f.approval_digest=$8
 			AND o.owner='worker' AND o.owner_at=f.owner_at AND o.execution_owner='worker' AND o.worker_queue_capable
 			AND o.handoff->>'status'='succeeded' AND o.handoff->'preview'='true'::jsonb
 			AND (o.last_retention->>'createdAt')::timestamptz > f.frozen_at
 			AND (o.last_retention->>'finishedAt')::timestamptz BETWEEN
 				(o.last_retention->>'createdAt')::timestamptz AND o.observed_at
 		) FROM pg_catalog.pg_control_system() system`, c.SystemID, c.Database, scope.ClusterID,
-		c.Authority.ShadowDigest, c.OwnerAt, c.FrozenAt).Scan(&matched)
+		c.Authority.ShadowDigest, c.OwnerAt, c.FrozenAt, c.IntentDigest, c.ApprovalDigest).Scan(&matched)
 	if err != nil || !matched {
 		return errors.Join(ErrResourceDrift, err)
 	}

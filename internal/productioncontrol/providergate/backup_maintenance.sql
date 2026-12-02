@@ -143,11 +143,96 @@ END
 $body$;
 REVOKE ALL ON FUNCTION fugue_backup_execution.freeze_maintenance_handoff_v1(text,text,name,text,timestamptz,text) FROM PUBLIC;
 
+CREATE TABLE IF NOT EXISTS fugue_backup_execution.native_maintenance_freeze_receipt_v1 (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton)
+        REFERENCES fugue_backup_execution.native_maintenance_freeze_v1(singleton),
+    intent_digest text NOT NULL CHECK (intent_digest ~ '^sha256:[a-f0-9]{64}$'),
+    approval_digest text NOT NULL CHECK (approval_digest ~ '^sha256:[a-f0-9]{64}$'),
+    actor text NOT NULL CHECK (actor ~ '^[a-z0-9][a-z0-9_-]{0,95}$'),
+    recorded_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+REVOKE ALL ON fugue_backup_execution.native_maintenance_freeze_receipt_v1 FROM PUBLIC;
+CREATE OR REPLACE TRIGGER native_maintenance_freeze_receipt_append_only
+    BEFORE UPDATE OR DELETE OR TRUNCATE ON fugue_backup_execution.native_maintenance_freeze_receipt_v1
+    FOR EACH STATEMENT EXECUTE FUNCTION fugue_backup_execution.reject_maintenance_freeze_rewrite_v1();
+ALTER TABLE fugue_backup_execution.native_maintenance_freeze_receipt_v1 ENABLE ALWAYS TRIGGER native_maintenance_freeze_receipt_append_only;
+
+-- Only the dedicated dispatcher that verifies Ed25519 may execute this
+-- function. Its role needs journal SELECT and must have no approval INSERT.
+CREATE OR REPLACE FUNCTION fugue_backup_execution.apply_approved_maintenance_freeze_v1(
+    reviewed_intent text, reviewed_approval text, dispatcher text
+) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $body$
+DECLARE
+    cluster text;
+    plan jsonb;
+    approval jsonb;
+    existing fugue_backup_execution.native_maintenance_freeze_receipt_v1%ROWTYPE;
+    worker_since timestamptz;
+BEGIN
+    IF has_any_column_privilege(session_user,'fugue_control.intents','INSERT,UPDATE')
+       OR has_any_column_privilege(session_user,'fugue_control.approvals','INSERT,UPDATE')
+       OR has_table_privilege(session_user,'fugue_control.intents','DELETE,TRUNCATE')
+       OR has_table_privilege(session_user,'fugue_control.approvals','DELETE,TRUNCATE') THEN
+        RAISE EXCEPTION 'backup maintenance dispatcher must be read only on the authorization journal' USING ERRCODE='42501';
+    END IF;
+    IF NOT pg_try_advisory_xact_lock(hashtextextended('backup-maintenance-writer/v1',0)) THEN
+        RAISE EXCEPTION 'backup maintenance ownership lock is busy' USING ERRCODE='40001';
+    END IF;
+    SELECT * INTO existing FROM fugue_backup_execution.native_maintenance_freeze_receipt_v1;
+    IF FOUND THEN
+        IF (existing.intent_digest,existing.approval_digest) IS DISTINCT FROM (reviewed_intent,reviewed_approval)
+           OR NOT EXISTS (SELECT FROM fugue_backup_execution.maintenance_freeze_observation_v1
+                          WHERE intent_digest=reviewed_intent AND approval_digest=reviewed_approval) THEN
+            RAISE EXCEPTION 'existing backup maintenance freeze differs from the reviewed decision' USING ERRCODE='40001';
+        END IF;
+        RETURN false;
+    END IF;
+    IF EXISTS (SELECT FROM fugue_backup_execution.native_maintenance_freeze_v1) THEN
+        RAISE EXCEPTION 'existing backup maintenance freeze has no approved receipt' USING ERRCODE='40001';
+    END IF;
+    SELECT i.cluster_id,convert_from(i.payload,'UTF8')::jsonb,convert_from(a.envelope,'UTF8')::jsonb
+        INTO cluster,plan,approval
+        FROM fugue_control.intents i JOIN fugue_control.approvals a ON a.intent_digest=i.digest
+        WHERE i.digest=reviewed_intent AND a.digest=reviewed_approval
+          AND i.resource_id='maintenance/backup-maintenance-queue'
+          AND convert_from(i.envelope,'UTF8')::jsonb->>'operation'='maintenance';
+    IF NOT FOUND OR approval->>'intentDigest' IS DISTINCT FROM reviewed_intent
+       OR dispatcher IS NULL OR dispatcher !~ '^[a-z0-9][a-z0-9_-]{0,95}$' THEN
+        RAISE EXCEPTION 'backup maintenance has no matching journal approval' USING ERRCODE='42501';
+    END IF;
+    worker_since := (plan->>'workerSince')::timestamptz;
+    PERFORM fugue_backup_execution.freeze_maintenance_handoff_v1(
+        cluster,plan->>'systemId',(plan->>'database')::name,'worker',worker_since,plan->>'shadowDigest');
+    IF NOT EXISTS (
+        SELECT FROM fugue_backup_execution.maintenance_observation_v1 o
+        WHERE o.owner='worker' AND o.execution_owner='worker' AND o.worker_queue_capable AND o.owner_at=worker_since
+          AND (o.last_retention->>'createdAt')::timestamptz > worker_since
+          AND (o.last_retention->>'finishedAt')::timestamptz BETWEEN
+              (o.last_retention->>'createdAt')::timestamptz AND o.observed_at
+    ) THEN
+        RAISE EXCEPTION 'backup maintenance Worker no longer matches the verified queue' USING ERRCODE='40001';
+    END IF;
+    IF NOT COALESCE(clock_timestamp() >= to_timestamp((approval->>'issuedAtUnix')::bigint)
+        AND clock_timestamp() < to_timestamp((approval->>'expiresAtUnix')::bigint),false) THEN
+        RAISE EXCEPTION 'backup maintenance approval is outside its validity window' USING ERRCODE='42501';
+    END IF;
+    INSERT INTO fugue_backup_execution.native_maintenance_freeze_receipt_v1(intent_digest,approval_digest,actor)
+        VALUES (reviewed_intent,reviewed_approval,dispatcher);
+    IF NOT EXISTS (SELECT FROM fugue_backup_execution.maintenance_freeze_observation_v1
+                   WHERE intent_digest=reviewed_intent AND approval_digest=reviewed_approval) THEN
+        RAISE EXCEPTION 'backup maintenance freeze guards did not verify' USING ERRCODE='40001';
+    END IF;
+    RETURN true;
+END
+$body$;
+REVOKE ALL ON FUNCTION fugue_backup_execution.apply_approved_maintenance_freeze_v1(text,text,text) FROM PUBLIC;
+
 CREATE OR REPLACE VIEW fugue_backup_execution.maintenance_freeze_observation_v1
 WITH (security_barrier=true) AS
 SELECT f.cluster_id, f.system_id, f.database_name, f.queue_owner, f.owner_at,
-       f.shadow_digest, f.frozen_at, statement_timestamp() AS observed_at
+       f.shadow_digest, f.frozen_at, statement_timestamp() AS observed_at, r.intent_digest, r.approval_digest
 FROM fugue_backup_execution.native_maintenance_freeze_v1 f
+LEFT JOIN fugue_backup_execution.native_maintenance_freeze_receipt_v1 r USING (singleton)
 WHERE f.queue_owner=COALESCE((SELECT value FROM public.fugue_meta WHERE key='backup-maintenance-writer/v1'),'api')
   AND (SELECT value FROM public.fugue_meta WHERE key='backup-execution/owner/v1')='worker'
   AND COALESCE((SELECT value FROM public.fugue_meta WHERE key='storage-maintenance-writer/v1'),'api')='api'
@@ -163,6 +248,9 @@ WHERE f.queue_owner=COALESCE((SELECT value FROM public.fugue_meta WHERE key='bac
        'fugue_backup_execution.guard_maintenance_handoff_v1()'::regprocedure, 34),
       ('fugue_backup_execution.native_maintenance_freeze_v1'::regclass,
        'native_maintenance_freeze_append_only',
+       'fugue_backup_execution.reject_maintenance_freeze_rewrite_v1()'::regprocedure, 58),
+      ('fugue_backup_execution.native_maintenance_freeze_receipt_v1'::regclass,
+       'native_maintenance_freeze_receipt_append_only',
        'fugue_backup_execution.reject_maintenance_freeze_rewrite_v1()'::regprocedure, 58)
     ) expected(relation, trigger_name, handler, event_mask)
     WHERE NOT EXISTS (

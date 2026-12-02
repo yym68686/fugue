@@ -1,5 +1,5 @@
-// fugue-production-control records reviewable intent and independently signed
-// approval and reads provider state for review. It has no production dispatcher.
+// fugue-production-control manages production intents, approvals and scoped
+// provider operations.
 package main
 
 import (
@@ -76,6 +76,8 @@ const usage = `usage: fugue-production-control inspect SUBMISSION
        fugue-production-control observe-backup-execution CONFIG [POD_UID CONTAINER_STARTED_AT [AFTER_SCAN_AT]]
        fugue-production-control observe-backup-maintenance CONFIG [TRANSFERRED_AT [AFTER_OBSERVATION_AT]]
        fugue-production-control observe-backup-maintenance-freeze CONFIG CLUSTER SHADOW_DIGEST
+       fugue-production-control draft-backup-maintenance-freeze OBSERVER_CONFIG CLUSTER REQUEST SHADOW
+       fugue-production-control apply-backup-maintenance-freeze DISPATCHER_JOURNAL_CONFIG ACTOR INTENT_DIGEST APPROVAL_DIGEST
        fugue-production-control backup-maintenance-baseline-checkpoint CONFIG
        fugue-production-control backup-maintenance-baseline-import CONFIG WITNESS_DIGEST
        fugue-production-control observe-backup-postgres-artifact CONFIG POD_NAME POD_UID CONTAINER_STARTED_AT
@@ -294,6 +296,22 @@ func run(ctx context.Context, args []string, out io.Writer, now func() time.Time
 			return errors.New(usage)
 		}
 		return observeBackupMaintenanceFreeze(ctx, args[1], args[2], args[3], out)
+	case "draft-backup-maintenance-freeze":
+		if len(args) != 5 {
+			return errors.New(usage)
+		}
+		return draftBackupMaintenanceFreeze(ctx, args[1], args[2], args[3], args[4], out)
+	case "apply-backup-maintenance-freeze":
+		if len(args) != 5 {
+			return errors.New(usage)
+		}
+		return withJournal(ctx, args[1], false, func(ctx context.Context, j *productioncontrol.Journal, cluster string) error {
+			entry, err := j.ApplyBackupMaintenanceFreeze(ctx, cluster, args[2], args[3], args[4])
+			if err != nil {
+				return err
+			}
+			return emit(entry)
+		})
 	case "backup-maintenance-baseline-checkpoint":
 		if len(args) != 2 {
 			return errors.New(usage)
@@ -887,6 +905,7 @@ func run(ctx context.Context, args []string, out io.Writer, now func() time.Time
 		var dns *dnscontrol.Payload
 		var handoff *productioncontrol.FrontWorkerShadow
 		var storageAudit *productioncontrol.StorageAuditShadow
+		var backupFreeze *productioncontrol.BackupMaintenanceFreezePlan
 		var registryRehome *releaseguardian.RegistryRehomeReview
 		registrySuccessor, err := releaseguardian.InspectRegistryRehomeSuccessorSubmission(s)
 		if err != nil {
@@ -926,6 +945,13 @@ func run(ctx context.Context, args []string, out io.Writer, now func() time.Time
 			}
 			storageAudit = &p
 		}
+		if s.Intent.ResourceID == productioncontrol.BackupMaintenanceQueueResource {
+			p, err := productioncontrol.InspectBackupMaintenanceFreeze(s)
+			if err != nil {
+				return err
+			}
+			backupFreeze = &p
+		}
 		return emit(struct {
 			Digest            string                                         `json:"digest"`
 			Intent            productioncontrol.Intent                       `json:"intent"`
@@ -933,9 +959,10 @@ func run(ctx context.Context, args []string, out io.Writer, now func() time.Time
 			DNS               *dnscontrol.Payload                            `json:"dns,omitempty"`
 			FrontWorker       *productioncontrol.FrontWorkerShadow           `json:"frontWorker,omitempty"`
 			StorageAudit      *productioncontrol.StorageAuditShadow          `json:"storageAudit,omitempty"`
+			BackupFreeze      *productioncontrol.BackupMaintenanceFreezePlan `json:"backupMaintenanceFreeze,omitempty"`
 			RegistryRehome    *releaseguardian.RegistryRehomeReview          `json:"registryRehome,omitempty"`
 			RegistrySuccessor *releaseguardian.RegistryRehomeSuccessorReview `json:"registryRehomeSuccessor,omitempty"`
-		}{digest, s.Intent, hold, dns, handoff, storageAudit, registryRehome, registrySuccessor})
+		}{digest, s.Intent, hold, dns, handoff, storageAudit, backupFreeze, registryRehome, registrySuccessor})
 	case "sign":
 		if len(args) != 6 {
 			return errors.New(usage)
@@ -973,6 +1000,11 @@ func run(ctx context.Context, args []string, out io.Writer, now func() time.Time
 		}
 		if s.Intent.ResourceID == productioncontrol.StorageAuditPolicyResource {
 			if _, err := productioncontrol.InspectStorageAuditPolicy(s); err != nil {
+				return err
+			}
+		}
+		if s.Intent.ResourceID == productioncontrol.BackupMaintenanceQueueResource {
+			if _, err := productioncontrol.InspectBackupMaintenanceFreeze(s); err != nil {
 				return err
 			}
 		}
