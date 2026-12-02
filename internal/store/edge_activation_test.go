@@ -1,12 +1,14 @@
 package store
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/edgeactivationpg"
 )
 
 const (
@@ -43,6 +45,17 @@ func TestEdgeActivationPhasedCutoverAndCrashReplay(t *testing.T) {
 	if err != nil || len(nodes) != 1 || nodes[0].RouteBundleVersion != "legacy" {
 		t.Fatalf("phase2 must leave legacy routing authoritative: nodes=%+v err=%v", nodes, err)
 	}
+	readObserved := func() ([]model.EdgeNode, uint64, error) {
+		tx, err := s.db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+		if err != nil {
+			return nil, 0, err
+		}
+		defer tx.Rollback()
+		return edgeactivationpg.ListObservedRouteNodes(t.Context(), tx)
+	}
+	if observed, generation, err := readObserved(); !errors.Is(err, ErrEdgeInstanceFencingNotReady) || len(observed) != 0 || generation != 0 {
+		t.Fatalf("observation must not fall back to the legacy inventory: nodes=%+v generation=%d err=%v", observed, generation, err)
+	}
 
 	state = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseActive, expected, nil, "api-generation-7")
 	nodes, _, err = s.ListActiveEdgeNodes(candidate.EdgeGroupID)
@@ -51,6 +64,11 @@ func TestEdgeActivationPhasedCutoverAndCrashReplay(t *testing.T) {
 	}
 	if len(state.Receipts) != 3 || state.RouteAuthority != model.EdgeRouteAuthorityActiveEpoch || state.SoakStartedAt == nil {
 		t.Fatalf("cutover receipt state drifted: %+v", state)
+	}
+	if observed, generation, err := readObserved(); err != nil || len(observed) != 1 ||
+		observed[0].ID != candidate.EdgeID || observed[0].RouteBundleVersion != "routegen-current" ||
+		observed[0].TokenHash != "" || generation != state.Generation {
+		t.Fatalf("observation lacks the active epoch identity: nodes=%+v generation=%d err=%v", observed, generation, err)
 	}
 
 	reopened := newStoreTestDatabase(t, path)
