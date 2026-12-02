@@ -270,6 +270,22 @@ class CanonicalReceiptTest(unittest.TestCase):
         self.assertLess(order.index("compile"), order.index("test"))
         self.assertEqual(receipt["checks"]["declarative-release-tests"]["status"], "pass")
 
+    def test_workflow_changes_always_run_declarative_safety_tests(self) -> None:
+        suite = ["go", "test", "./internal/declarativerelease", "./cmd/fugue-declarative-release",
+                 "./internal/releasesourceaudit"]
+
+        def broken_policy(command, _timeout):
+            if command == suite:
+                return 1, "workflow contract is invalid"
+            return 0, ""
+
+        for path in (".github/workflows/daily-audit.yml", ".github/workflows/build-cli.yml",
+                     ".github/workflows/extra-workflow.yml"):
+            with self.subTest(path=path):
+                status, receipt = self.run_main_with_fake(broken_policy, paths=[path])
+                self.assertNotEqual(0, status)
+                self.assertEqual("fail", receipt["checks"]["declarative-release-tests"]["status"])
+
     def test_prepush_implementation_change_does_not_run_declarative_engine_suite(self) -> None:
         commands = []
 

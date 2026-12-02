@@ -508,7 +508,7 @@ def exact_json_types_equal(left: object, right: object) -> bool:
 
 def declarative_changes(paths: list[str]) -> tuple[bool, bool]:
     declarative_engine_changed = any(
-        name == ".github/workflows/ci.yml"
+        name.startswith(".github/workflows/")
         or name.startswith(".github/actions/deploy-declarative-component/")
         or name == "deploy/releases/components.json"
         or name == "deploy/releases/edge-groups.json"
