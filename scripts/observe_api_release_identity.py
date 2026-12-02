@@ -13,9 +13,17 @@ IMAGE = r"ghcr\.io/yym68686/fugue-api@" + DIGEST
 IMAGE_ID = r"(?:(?:docker-pullable|docker|containerd)://)?(?:" + IMAGE + "|" + DIGEST + ")"
 
 
+class ObservationError(ValueError):
+    """An allowlisted failure reason; never pass through kubectl output."""
+
+
+class ObservationChanged(ObservationError):
+    pass
+
+
 class IncompleteIdentity(ValueError):
-    def __init__(self, stage, report):
-        super().__init__(stage)
+    def __init__(self, detail, report):
+        super().__init__(detail)
         self.report = report
 
 
@@ -29,9 +37,23 @@ def get(resource, name=None, *, selector=None):
         args.append(name)
     if selector:
         args.extend(("-l", selector))
-    result = subprocess.run([*args, "-o", "json"], capture_output=True, text=True, timeout=15)
+    try:
+        result = subprocess.run([*args, "-o", "json"], capture_output=True, text=True, timeout=15)
+    except subprocess.TimeoutExpired:
+        raise ObservationError("kubectl timed out") from None
+    except OSError:
+        raise ObservationError("kubectl could not start") from None
     if result.returncode:
-        raise ValueError(f"could not read {resource}")
+        for marker, reason in (
+            ("(NotFound)", "resource not found"),
+            ("(Forbidden)", "read forbidden"),
+            ("(Unauthorized)", "read unauthorized"),
+            ("Unable to connect to the server", "cluster connection unavailable"),
+            ("connection refused", "cluster connection unavailable"),
+        ):
+            if marker in result.stderr:
+                raise ObservationError(reason)
+        raise ObservationError("kubectl read failed")
     return json.loads(result.stdout)
 
 
@@ -117,8 +139,11 @@ def release_records(read, require_unchanged):
     }
 
 
-def snapshot(read=get):
-    stage = "deployment"
+INPUT_ERRORS = (KeyError, AttributeError, TypeError, ValueError, OSError, subprocess.TimeoutExpired)
+
+
+def observation_attempt(read):
+    stage = "runtime"
 
     def checked_read(resource, name=None, *, selector=None):
         nonlocal stage
@@ -128,9 +153,49 @@ def snapshot(read=get):
         return read(resource, name, selector=selector)
 
     def require_unchanged(resource, obj):
+        nonlocal stage
         meta = obj["metadata"]
-        if checked_read(resource, meta["name"])["metadata"]["resourceVersion"] != meta["resourceVersion"]:
-            raise ValueError("Deployment or release pointers changed during observation")
+        current = checked_read(resource, meta["name"])
+        stage = f"recheck {stage}"
+        if current["metadata"]["resourceVersion"] != meta["resourceVersion"]:
+            raise ObservationChanged("Deployment or release pointers changed during observation")
+
+    def detail(error, fallback):
+        return f"{stage}: {error if isinstance(error, ObservationError) else fallback}"
+
+    try:
+        deployment, report = runtime_snapshot(checked_read, require_unchanged)
+        try:
+            records = release_records(checked_read, require_unchanged)
+        except ObservationChanged:
+            raise
+        except INPUT_ERRORS as error:
+            # A checked runtime snapshot is not proof of a recovered release.
+            failure = detail(error, "release records not bound or malformed")
+            require_unchanged("deployment", deployment)
+            raise IncompleteIdentity(failure, report) from None
+        require_unchanged("deployment", deployment)
+        return {**report, **records, "releaseRecordsVerified": True}
+    except ObservationChanged as error:
+        raise ObservationChanged(detail(error, "")) from None
+    except IncompleteIdentity:
+        raise
+    except INPUT_ERRORS as error:
+        raise ObservationError(detail(error, "runtime identity missing or malformed")) from None
+
+
+def snapshot(read=get):
+    # Discard mixed snapshots. Retry only a known concurrent update, not a
+    # permission, connection, decoding, or integrity failure.
+    for attempt in range(3):
+        try:
+            return observation_attempt(read)
+        except ObservationChanged:
+            if attempt == 2:
+                raise
+
+
+def runtime_snapshot(checked_read, require_unchanged):
 
     deployment = checked_read("deployment", "fugue-fugue-api")
     metadata = deployment["metadata"]
@@ -156,7 +221,6 @@ def snapshot(read=get):
     sets = owned(checked_read("replicasets", selector=selector)["items"], metadata["uid"])
     pods = checked_read("pods", selector=selector)["items"]
     attached = [pod for rs in sets for pod in owned(pods, rs["metadata"]["uid"])]
-    require_unchanged("deployment", deployment)
     report = {
         "schema": "fugue.api-release-identity-observation/v1",
         "deployment": {"generation": metadata["generation"],
@@ -168,21 +232,11 @@ def snapshot(read=get):
                   **annotations(pod["metadata"]),
                   "containers": [{"ready": item.get("ready") is True,
                                   "imageID": token(item.get("imageID"), IMAGE_ID)}
-                                 for item in pod["status"].get("containerStatuses", []) if item["name"] == "api"]}
-                 for pod in attached if pod["status"].get("phase") not in ("Succeeded", "Failed")],
+                                 for item in pod.get("status", {}).get("containerStatuses", []) if item["name"] == "api"]}
+                 for pod in attached if pod.get("status", {}).get("phase") not in ("Succeeded", "Failed")],
     }
-    try:
-        records = release_records(checked_read, require_unchanged)
-    except (KeyError, AttributeError, TypeError, ValueError, OSError, subprocess.TimeoutExpired) as err:
-        # Return only the independently checked runtime snapshot. This is
-        # deliberately not proof of an accepted or recovered release.
-        label = ("release records not bound or unstable"
-                 if isinstance(err, ValueError) else "release records unavailable or malformed")
-        detail = f"{label}: {stage}"
-        require_unchanged("deployment", deployment)
-        raise IncompleteIdentity(detail, report) from None
     require_unchanged("deployment", deployment)
-    return {**report, **records, "releaseRecordsVerified": True}
+    return deployment, report
 
 
 if __name__ == "__main__":
@@ -192,5 +246,5 @@ if __name__ == "__main__":
         print(json.dumps({**error.report, "releaseRecordsVerified": False,
                           "releaseRecordsError": str(error)}, sort_keys=True))
         sys.exit("API runtime identity captured; " + str(error))
-    except (KeyError, AttributeError, TypeError, ValueError, OSError, subprocess.TimeoutExpired):
-        sys.exit("API release identity observation incomplete or unstable")
+    except ObservationError as error:
+        sys.exit(f"API release identity observation incomplete: {error}")

@@ -1,7 +1,9 @@
 import json
+import subprocess
 import unittest
+from unittest.mock import patch
 
-from scripts.observe_api_release_identity import IncompleteIdentity, snapshot
+from scripts.observe_api_release_identity import IncompleteIdentity, ObservationError, get, snapshot
 
 
 class APIReleaseIdentityTests(unittest.TestCase):
@@ -60,16 +62,17 @@ class APIReleaseIdentityTests(unittest.TestCase):
                 "status": {"phase": phase, "containerStatuses": [{"name": "api", "ready": True, "imageID": image}]}}
                 for owner, phase in (("rs", "Running"), ("rs", "Failed"), ("unrelated", "Running"))]},
         }
-        seen = set()
+        deployment_version = 0
 
         def read(resource, name=None, *, selector=None):
+            nonlocal deployment_version
             if resource in ("replicasets", "pods"):
                 self.assertEqual(selector, "app.kubernetes.io/component=api")
             key = resource, name
             obj = objects[key]
-            if move and key in seen and resource == "deployment":
-                return {**obj, "metadata": {**obj["metadata"], "resourceVersion": "2"}}
-            seen.add(key)
+            if move and resource == "deployment":
+                deployment_version += 1
+                return {**obj, "metadata": {**obj["metadata"], "resourceVersion": str(deployment_version)}}
             return obj
 
         return read, objects
@@ -135,3 +138,48 @@ class APIReleaseIdentityTests(unittest.TestCase):
         stable["data"]["execution-plan.json"] = json.dumps(execution)
         with self.assertRaisesRegex(ValueError, "not bound"):
             snapshot(read)
+
+    def test_retries_a_single_deployment_status_update(self):
+        read_fixture, objects = self.fixture()
+        deployment_reads = 0
+
+        def read(resource, name=None, *, selector=None):
+            nonlocal deployment_reads
+            if resource == "deployment":
+                deployment_reads += 1
+                if deployment_reads == 2:
+                    deployment = objects[(resource, name)]
+                    objects[(resource, name)] = {
+                        **deployment, "metadata": {**deployment["metadata"], "resourceVersion": "2"}
+                    }
+            return read_fixture(resource, name, selector=selector)
+
+        self.assertTrue(snapshot(read)["releaseRecordsVerified"])
+        self.assertEqual(5, deployment_reads)
+
+    def test_retains_an_owned_pod_before_kubernetes_reports_its_status(self):
+        read, objects = self.fixture()
+        del objects[("pods", None)]["items"][0]["status"]
+        report = snapshot(read)
+        self.assertEqual(1, len(report["pods"]))
+        self.assertEqual([], report["pods"][0]["containers"])
+
+    def test_identifies_runtime_read_failure_without_exposing_its_payload_or_retrying(self):
+        read_fixture, _ = self.fixture()
+        reads = []
+
+        def read(resource, name=None, *, selector=None):
+            reads.append(resource)
+            if resource == "replicasets":
+                raise ValueError("private-fixture")
+            return read_fixture(resource, name, selector=selector)
+
+        with self.assertRaisesRegex(ObservationError, "^replicasets: runtime identity missing or malformed$"):
+            snapshot(read)
+        self.assertEqual(["deployment", "replicasets"], reads)
+
+    def test_classifies_kubectl_failure_without_exposing_stderr(self):
+        result = subprocess.CompletedProcess([], 1, "", "Error from server (Forbidden): private-fixture")
+        with patch("subprocess.run", return_value=result):
+            with self.assertRaisesRegex(ObservationError, "^read forbidden$"):
+                get("pods")
