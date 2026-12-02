@@ -307,6 +307,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	expectedJobs = append(expectedJobs, "longhorn_cleanup_observer_release", "deploy_observation_worker", "observation_writer_handoff", "quality_evidence_retention_handoff")
 	expectedJobs = append(expectedJobs, "observation_sample_retention_handoff", "signed_heartbeat_retention_handoff", "app_mail_reconcile_handoff", "app_mail_standby_observation")
 	expectedJobs = append(expectedJobs, "observation_worker_recovery_observation")
+	expectedJobs = append(expectedJobs, "api_release_identity_observation")
 	expectedJobs = append(expectedJobs, "deploy_hosted_dns_worker", "hosted_dns_writer_handoff", "deploy_storage_audit_worker", "storage_audit_activation")
 	expectedJobs = append(expectedJobs, "deploy_database_import_worker", "database_import_handoff_observation", "database_import_writer_handoff")
 	expectedJobs = append(expectedJobs, "deploy_backup_execution_worker", "backup_execution_writer_handoff", "deploy_backup_inventory_worker", "backup_inventory_writer_handoff")
@@ -317,6 +318,26 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	sort.Strings(expectedJobs)
 	if !reflect.DeepEqual(jobKeys, expectedJobs) {
 		t.Fatalf("CI job inventory is not the single component pipeline: %v", jobKeys)
+	}
+	apiIdentity := yamlMappingValue(t, jobs, "api_release_identity_observation")
+	apiIdentityWhen := yamlMappingValue(t, apiIdentity, "if").Value
+	for _, gate := range []string{"github.event_name == 'push' && github.ref == 'refs/heads/main'",
+		"needs.prepush.result == 'success'", "needs.prepush.outputs.api_release_identity_observation == 'true'"} {
+		if !strings.Contains(apiIdentityWhen, gate) {
+			t.Fatalf("read-only API identity observation is missing its gate: %s", gate)
+		}
+	}
+	apiIdentityQueue := yamlMappingValue(t, apiIdentity, "concurrency")
+	apiReleaseQueue := yamlMappingValue(t, yamlMappingValue(t, jobs, "deploy_api"), "concurrency")
+	for _, key := range []string{"group", "queue", "cancel-in-progress"} {
+		if yamlMappingValue(t, apiIdentityQueue, key).Value != yamlMappingValue(t, apiReleaseQueue, key).Value {
+			t.Fatalf("API release and identity observation must share the same non-canceling queue: %s", key)
+		}
+	}
+	apiIdentityPermissions := yamlMappingValue(t, apiIdentity, "permissions")
+	if !reflect.DeepEqual(yamlMappingKeys(t, apiIdentityPermissions), []string{"contents"}) ||
+		yamlMappingValue(t, apiIdentityPermissions, "contents").Value != "read" {
+		t.Fatal("API release identity observation must have read-only repository access")
 	}
 	tlsIssuer := yamlMappingValue(t, jobs, "deploy_tls_issuer")
 	issuerWhen := yamlMappingValue(t, tlsIssuer, "if").Value

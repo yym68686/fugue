@@ -49,9 +49,13 @@ def snapshot(read=get):
     stable_record = json.loads(stable["data"]["record.json"])
     execution = json.loads(stable["data"]["execution-plan.json"])
     candidate = json.loads(target_record["data"]["guardian-record.json"])
+    forward = execution["forward"]
+    manifest_sha = token(forward["manifestSha"], SHA)
+    manifest_digest = token(forward["manifestDigest"], DIGEST)
     if (not stable["immutable"] or not target_record["immutable"] or
             stable_record["recordDigest"] != digest or candidate["recordDigest"] != target or
             stable_record["component"] != "api" or execution["component"] != "api" or
+            not manifest_sha or not manifest_digest or stable_record["forwardManifestDigest"] != manifest_digest or
             candidate["component"] != "api" or candidate["group"] != "global"):
         raise ValueError("release records are not bound to the expected identities")
 
@@ -93,9 +97,10 @@ def snapshot(read=get):
                                   "imageID": token(item.get("imageID"), IMAGE + "|" + DIGEST)}
                                  for item in pod["status"].get("containerStatuses", []) if item["name"] == "api"]}
                  for pod in attached if pod["status"].get("phase") not in ("Succeeded", "Failed")],
-        "stable": {"recordDigest": digest, "configSha": token(execution["forward"]["configSha"], SHA),
-                   "ociRevision": token(execution["forward"]["ociRevision"], SHA),
-                   "image": token(execution["forward"]["imageRef"], IMAGE)},
+        "stable": {"recordDigest": digest, "configSha": token(forward["configSha"], SHA),
+                   "manifestSha": manifest_sha, "manifestDigest": manifest_digest,
+                   "ociRevision": token(forward["ociRevision"], SHA),
+                   "image": token(forward["imageRef"], IMAGE)},
         "desired": {"recordDigest": target, "configSha": token(candidate["configSha"], SHA),
                     "imageDigest": token(candidate["imageDigest"], DIGEST),
                     "lkgRecordDigest": token(candidate["lkgRecordDigest"], DIGEST)},

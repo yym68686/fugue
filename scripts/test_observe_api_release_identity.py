@@ -7,6 +7,7 @@ from scripts.observe_api_release_identity import snapshot
 class APIReleaseIdentityTests(unittest.TestCase):
     def fixture(self, *, drift=False, move=False):
         stable, desired = ("sha256:" + char * 64 for char in "ab")
+        manifest_digest = "sha256:" + "c" * 64
         old_rev, new_rev = (char * 40 for char in "12")
         image = "ghcr.io/yym68686/fugue-api@" + stable
         stable_name = "fugue-release-record-api-" + stable[7:23]
@@ -41,9 +42,11 @@ class APIReleaseIdentityTests(unittest.TestCase):
             ("configmap", status_name): cm(status_name, {"status.json": json.dumps({
                 "currentRecordDigest": stable, "targetRecordDigest": desired, "state": "recovery_required"})}),
             ("configmap", stable_name): cm(stable_name, {
-                "record.json": json.dumps({"component": "api", "recordDigest": stable}),
+                "record.json": json.dumps({"component": "api", "recordDigest": stable,
+                                           "forwardManifestDigest": manifest_digest}),
                 "execution-plan.json": json.dumps({"component": "api", "forward": {
-                    "configSha": old_rev, "ociRevision": old_rev, "imageRef": image}})}, True),
+                    "configSha": old_rev, "manifestSha": old_rev, "manifestDigest": manifest_digest,
+                    "ociRevision": old_rev, "imageRef": image}})}, True),
             ("configmap", candidate_name): cm(candidate_name, {"guardian-record.json": json.dumps({
                 "component": "api", "group": "global", "recordDigest": desired,
                 "configSha": new_rev, "imageDigest": desired, "lkgRecordDigest": stable})}, True),
@@ -71,6 +74,8 @@ class APIReleaseIdentityTests(unittest.TestCase):
         report = snapshot(read)
         self.assertEqual("2" * 40, report["deployment"]["template"]["ociRevision"])
         self.assertEqual("1" * 40, report["stable"]["ociRevision"])
+        self.assertEqual("1" * 40, report["stable"]["manifestSha"])
+        self.assertEqual("sha256:" + "c" * 64, report["stable"]["manifestDigest"])
         self.assertEqual(1, len(report["pods"]))
         self.assertTrue(report["pods"][0]["containers"][0]["ready"])
         self.assertNotIn("private-fixture", json.dumps(report))
@@ -82,5 +87,14 @@ class APIReleaseIdentityTests(unittest.TestCase):
             snapshot(read)
         read, objects = self.fixture()
         objects[("configmap", "fugue-release-record-api-" + "a" * 16)]["immutable"] = False
+        with self.assertRaisesRegex(ValueError, "not bound"):
+            snapshot(read)
+
+    def test_rejects_an_execution_plan_with_a_different_stable_manifest_digest(self):
+        read, objects = self.fixture()
+        stable = objects[("configmap", "fugue-release-record-api-" + "a" * 16)]
+        execution = json.loads(stable["data"]["execution-plan.json"])
+        execution["forward"]["manifestDigest"] = "sha256:" + "d" * 64
+        stable["data"]["execution-plan.json"] = json.dumps(execution)
         with self.assertRaisesRegex(ValueError, "not bound"):
             snapshot(read)
