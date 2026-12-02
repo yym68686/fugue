@@ -8,6 +8,27 @@ SET LOCAL lock_timeout = '250ms';
 CREATE SCHEMA IF NOT EXISTS fugue_passive_asn;
 REVOKE ALL ON SCHEMA fugue_passive_asn FROM PUBLIC;
 
+-- Derived from the verified route inventory, never consumed as routing input.
+CREATE TABLE IF NOT EXISTS fugue_passive_asn.route_inventory (
+    singleton boolean PRIMARY KEY CHECK (singleton),
+    activation_generation bigint NOT NULL CHECK (activation_generation > 0),
+    observed_at timestamptz NOT NULL,
+    nodes jsonb NOT NULL CHECK (jsonb_typeof(nodes) = 'array'
+        AND jsonb_array_length(nodes) <= 32 AND octet_length(nodes::text) <= 65536)
+);
+REVOKE ALL ON TABLE fugue_passive_asn.route_inventory FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION fugue_passive_asn.route_inventory_v1()
+RETURNS TABLE(nodes jsonb)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
+AS $function$
+    SELECT i.nodes FROM fugue_passive_asn.route_inventory i
+    JOIN public.fugue_edge_activation a ON a.singleton = i.singleton
+        AND a.generation = i.activation_generation
+        AND a.state_json->>'route_authority' = 'active-epoch'
+    WHERE i.observed_at BETWEEN statement_timestamp()-interval '45 seconds' AND statement_timestamp()
+$function$;
+
 CREATE OR REPLACE FUNCTION fugue_passive_asn.owner_v1()
 RETURNS text
 LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = pg_catalog

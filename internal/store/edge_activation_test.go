@@ -2,12 +2,16 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/passiveasn/evidence"
+	"fugue/internal/schemamigrate"
 	"fugue/internal/store/internal/edgeactivationpg"
 )
 
@@ -53,8 +57,14 @@ func TestEdgeActivationPhasedCutoverAndCrashReplay(t *testing.T) {
 		defer tx.Rollback()
 		return edgeactivationpg.ListObservedRouteNodes(t.Context(), tx)
 	}
+	if _, err := s.db.ExecContext(t.Context(), schemamigrate.PassiveASNWorkerSQL); err != nil {
+		t.Fatal(err)
+	}
 	if observed, generation, err := readObserved(); !errors.Is(err, ErrEdgeInstanceFencingNotReady) || len(observed) != 0 || generation != 0 {
 		t.Fatalf("observation must not fall back to the legacy inventory: nodes=%+v generation=%d err=%v", observed, generation, err)
+	}
+	if err := s.RefreshPassiveASNRouteInventory(t.Context()); !errors.Is(err, ErrEdgeInstanceFencingNotReady) {
+		t.Fatalf("published unverified legacy inventory: %v", err)
 	}
 
 	state = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseActive, expected, nil, "api-generation-7")
@@ -70,6 +80,33 @@ func TestEdgeActivationPhasedCutoverAndCrashReplay(t *testing.T) {
 		observed[0].TokenHash != "" || generation != state.Generation {
 		t.Fatalf("observation lacks the active epoch identity: nodes=%+v generation=%d err=%v", observed, generation, err)
 	}
+	if err := s.RefreshPassiveASNRouteInventory(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	readProjected := func(s *Store) []byte {
+		t.Helper()
+		var raw []byte
+		err := s.db.QueryRowContext(t.Context(), `SELECT nodes FROM fugue_passive_asn.route_inventory_v1()`).Scan(&raw)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	raw := readProjected(s)
+	var projected []evidence.RouteNode
+	if err := json.Unmarshal(raw, &projected); err != nil || len(projected) != 1 || projected[0].ID != candidate.EdgeID ||
+		projected[0].RouteBundleVersion != "routegen-current" || !projected[0].Healthy || strings.Contains(string(raw), "token_") {
+		t.Fatalf("wrong projected inventory: %s, err=%v", raw, err)
+	}
+	if _, err := s.db.ExecContext(t.Context(), `UPDATE fugue_passive_asn.route_inventory SET observed_at = now()-interval '1 minute'`); err != nil {
+		t.Fatal(err)
+	}
+	if raw := readProjected(s); raw != nil {
+		t.Fatal("expired inventory was still visible")
+	}
+	if err := s.RefreshPassiveASNRouteInventory(t.Context()); err != nil || readProjected(s) == nil {
+		t.Fatalf("failed to refresh expired inventory: %v", err)
+	}
 
 	reopened := newStoreTestDatabase(t, path)
 	if err := reopened.Init(); err != nil {
@@ -80,6 +117,9 @@ func TestEdgeActivationPhasedCutoverAndCrashReplay(t *testing.T) {
 		t.Fatalf("durable activation replay drifted: state=%+v err=%v", replayed, err)
 	}
 	state = advanceEdgeActivationTest(t, reopened, replayed, model.EdgeActivationPhaseEnforced, expected, nil, "api-generation-7")
+	if raw := readProjected(reopened); raw != nil {
+		t.Fatal("previous activation generation was still visible")
+	}
 	if _, _, err := reopened.UpdateEdgeHeartbeat(legacy); !isEdgeFlatWriteFence(err) {
 		t.Fatalf("phase4 must fence legacy route-health writes, got %v", err)
 	}

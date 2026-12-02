@@ -59,13 +59,20 @@ func TestPostgresPassiveASNRestrictedWorkerHandoff(t *testing.T) {
 		}
 	}
 	deny("SELECT fugue_passive_asn.owner_v1()")
+	deny("SELECT * FROM fugue_passive_asn.route_inventory_v1()")
 	exec("GRANT USAGE ON SCHEMA fugue_passive_asn TO " + role)
 	exec(`GRANT EXECUTE ON FUNCTION fugue_passive_asn.owner_v1(),fugue_passive_asn.claim_checkpoint_v1(),
 fugue_passive_asn.save_checkpoint_v1(text),fugue_passive_asn.samples_v1(text[],timestamptz,timestamptz,integer),
-fugue_passive_asn.record_samples_v1(jsonb) TO ` + role)
+fugue_passive_asn.record_samples_v1(jsonb),fugue_passive_asn.route_inventory_v1() TO ` + role)
 	deny("SELECT fugue_passive_asn.admit_write_v1()")
 	deny("SELECT * FROM public.fugue_meta")
 	deny("SELECT * FROM public.fugue_edge_network_samples")
+	deny("SELECT phase FROM public.fugue_edge_activation")
+	deny("SELECT * FROM fugue_passive_asn.route_inventory")
+	deny("DELETE FROM fugue_passive_asn.route_inventory")
+	if nodes, err := New(pool).ListNodes(ctx); err == nil || nodes != nil {
+		t.Fatalf("missing inventory treated as current: nodes=%v err=%v", nodes, err)
+	}
 	const seed = `INSERT INTO public.fugue_meta(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`
 	const ownerKey = "edge-passive-asn-writer/v1"
 	const old = `{"mapping":"legacy","comparisons":{}}`

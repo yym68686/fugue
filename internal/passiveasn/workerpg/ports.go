@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/passiveasn/evidence"
 	"fugue/internal/passiveasn/observation"
 )
 
@@ -20,6 +21,27 @@ type Observer struct {
 
 // New takes a pool for the restricted observation login, not the API pool.
 func New(db *sql.DB) Observer { return Observer{db: db} }
+
+// ListNodes reads only the bounded, current-generation projection. A missing
+// snapshot is unavailable, not the same thing as a verified empty inventory.
+func (o Observer) ListNodes(ctx context.Context) ([]model.EdgeNode, error) {
+	var raw []byte
+	if err := o.db.QueryRowContext(ctx, `SELECT nodes FROM fugue_passive_asn.route_inventory_v1()`).Scan(&raw); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, errors.New("current passive ASN edge inventory unavailable")
+		}
+		return nil, err
+	}
+	var projected []evidence.RouteNode
+	if err := json.Unmarshal(raw, &projected); err != nil || projected == nil || len(projected) > 32 {
+		return nil, errors.New("invalid passive ASN edge inventory projection")
+	}
+	nodes := make([]model.EdgeNode, 0, len(projected))
+	for _, node := range projected {
+		nodes = append(nodes, node.ObservationNode())
+	}
+	return nodes, nil
+}
 
 const schedulerKey = "edge-passive-asn-comparison/v1"
 
