@@ -67,6 +67,46 @@ AS $function$
         AND m.observed_at BETWEEN statement_timestamp()-interval '45 seconds' AND statement_timestamp()
 $function$;
 
+-- Read the same bounded authority inventory as the API, but return only the
+-- fields needed to match the authenticated DNS consumer and its expectation.
+-- Credential identifiers are Pod identities, not bearer tokens.
+CREATE OR REPLACE FUNCTION fugue_passive_asn.dns_candidates_v1(p_node text)
+RETURNS TABLE(candidates jsonb)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
+AS $function$
+    WITH admitted AS (
+        SELECT 1 FROM fugue_passive_asn.client_mapping_v1() AS m
+        WHERE EXISTS (SELECT FROM jsonb_array_elements(m.policies) AS policy
+            WHERE policy->>'node_id'=p_node)
+    ), bounded AS MATERIALIZED (
+        SELECT c.consumer_id,CASE WHEN c.identity_verified AND c.component='dns-server'
+            AND c.credential_id LIKE 'kubernetes:%' THEN c.credential_id ELSE '' END AS credential_id,c.component,c.node_id,c.scope_key,
+            c.expected_consumer_set_id,c.supported_kinds_json,c.identity_verified,c.last_heartbeat_at,c.updated_at
+        FROM public.fugue_platform_consumer_instances c
+        WHERE c.artifact_kind='dns_answer_bundle' AND c.node_id=p_node
+            AND (c.scope_key='global' OR c.scope_key LIKE 'authority-cell:cell-%')
+            AND EXISTS (SELECT FROM admitted)
+        ORDER BY c.updated_at DESC,c.consumer_id ASC LIMIT 65
+    )
+    SELECT COALESCE(jsonb_agg(jsonb_build_object(
+        'consumer',jsonb_build_object('consumer_id',c.consumer_id,'credential_id',c.credential_id,
+            'component',c.component,'node_id',c.node_id,'scope_key',c.scope_key,
+            'expected_consumer_set_id',c.expected_consumer_set_id,'supported_artifact_kinds',c.supported_kinds_json,
+            'identity_verified',c.identity_verified,'last_heartbeat_at',c.last_heartbeat_at),
+        'expected',CASE WHEN s.id IS NULL THEN NULL ELSE jsonb_build_object(
+            'id',s.id,'artifact_kind',s.artifact_kind,'consumers',COALESCE((
+                SELECT jsonb_agg(jsonb_build_object('consumer_id',member->>'consumer_id',
+                    'component',member->>'component','node_id',member->>'node_id',
+                    'authority_id',COALESCE(member->>'authority_id',''),'cohort',member->>'cohort',
+                    'heartbeat_freshness_seconds',member->'heartbeat_freshness_seconds'))
+                FROM jsonb_array_elements(s.consumers_json) AS member WHERE member->>'consumer_id'=c.consumer_id
+            ),'[]'::jsonb)) END
+        ) ORDER BY c.updated_at DESC,c.consumer_id ASC),'[]'::jsonb)
+    FROM bounded c LEFT JOIN public.fugue_platform_expected_consumer_sets s
+        ON c.expected_consumer_set_id=s.id AND s.artifact_kind='dns_answer_bundle'
+    HAVING EXISTS (SELECT FROM admitted)
+$function$;
+
 CREATE OR REPLACE FUNCTION fugue_passive_asn.owner_v1()
 RETURNS text
 LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = pg_catalog

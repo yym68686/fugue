@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"fugue/internal/passiveasn/evidence"
 	"fugue/internal/passiveasn/observation"
 	"fugue/internal/platformconfig"
+	"fugue/internal/platformcontrol"
 	"fugue/internal/platformproducer"
 	"fugue/internal/qualityrollup/contract"
 	"fugue/internal/schemamigrate"
@@ -63,10 +65,11 @@ func TestPostgresPassiveASNRestrictedWorkerHandoff(t *testing.T) {
 	deny("SELECT fugue_passive_asn.owner_v1()")
 	deny("SELECT * FROM fugue_passive_asn.route_inventory_v1()")
 	deny("SELECT * FROM fugue_passive_asn.client_mapping_v1()")
+	deny("SELECT * FROM fugue_passive_asn.dns_candidates_v1('dns-a')")
 	exec("GRANT USAGE ON SCHEMA fugue_passive_asn TO " + role)
 	exec(`GRANT EXECUTE ON FUNCTION fugue_passive_asn.owner_v1(),fugue_passive_asn.claim_checkpoint_v1(),
 fugue_passive_asn.save_checkpoint_v1(text),fugue_passive_asn.samples_v1(text[],timestamptz,timestamptz,integer),
-fugue_passive_asn.record_samples_v1(jsonb),fugue_passive_asn.route_inventory_v1(),fugue_passive_asn.client_mapping_v1() TO ` + role)
+fugue_passive_asn.record_samples_v1(jsonb),fugue_passive_asn.route_inventory_v1(),fugue_passive_asn.client_mapping_v1(),fugue_passive_asn.dns_candidates_v1(text) TO ` + role)
 	deny("SELECT fugue_passive_asn.admit_write_v1()")
 	deny("SELECT * FROM public.fugue_meta")
 	deny("SELECT * FROM public.fugue_edge_network_samples")
@@ -74,6 +77,8 @@ fugue_passive_asn.record_samples_v1(jsonb),fugue_passive_asn.route_inventory_v1(
 	deny("SELECT * FROM fugue_passive_asn.route_inventory")
 	deny("DELETE FROM fugue_passive_asn.route_inventory")
 	deny("SELECT * FROM public.fugue_platform_artifacts")
+	deny("SELECT * FROM public.fugue_platform_consumer_instances")
+	deny("SELECT * FROM public.fugue_platform_expected_consumer_sets")
 	deny("SELECT * FROM fugue_passive_asn.client_mapping")
 	deny("DELETE FROM fugue_passive_asn.client_mapping")
 	if nodes, err := New(pool).ListNodes(ctx); err == nil || nodes != nil {
@@ -240,6 +245,48 @@ fugue_passive_asn.record_samples_v1(jsonb),fugue_passive_asn.route_inventory_v1(
 	'[ {"node_id":"dns-a","rules":[{"cidr":"198.51.100.0/24","asn":"64496"}]} ]')`)
 	if policies, err := New(replacement).SignedMappings(ctx); err != nil || len(policies) != 1 || policies[0].NodeID != "dns-a" {
 		t.Fatalf("restricted mapping read: policies=%+v err=%v", policies, err)
+	}
+	const dnsID = "dns-server:dns-a"
+	exec(`INSERT INTO public.fugue_platform_expected_consumer_sets
+	(id,artifact_kind,scope_key,expected_generation,topology_revision,revision,heartbeat_deadline,convergence_deadline,consumers_json,created_at,updated_at)
+	VALUES ('fixture-dns-expectation','dns_answer_bundle','global','g','r',1,now(),now(),
+	jsonb_build_array(jsonb_build_object('consumer_id',$1::text,'component','dns-server','node_id','dns-a','heartbeat_freshness_seconds',30)),now(),now())`, dnsID)
+	exec(`INSERT INTO public.fugue_platform_consumer_instances
+	(id,consumer_id,credential_id,component,node_id,artifact_kind,scope_key,expected_consumer_set_id,supported_kinds_json,identity_verified,token_id,nonce,last_heartbeat_at,updated_at)
+	VALUES ('dns-fixture',$1,'kubernetes:system:dns:pod-a','dns-server','dns-a','dns_answer_bundle','global','fixture-dns-expectation','["dns_answer_bundle"]',true,'private-fixture-token','private-fixture-nonce',now(),now())`, dnsID)
+	if ok, err := New(replacement).WithPass(ctx, func(p Ports) error {
+		var raw []byte
+		if err := p.conn.QueryRowContext(ctx, `SELECT candidates FROM fugue_passive_asn.dns_candidates_v1('dns-a')`).Scan(&raw); err != nil {
+			return err
+		}
+		if strings.Contains(string(raw), "private-fixture") {
+			t.Fatal("DNS observation leaked unrelated consumer fields")
+		}
+		inspect := func(_ context.Context, claims platformcontrol.PlatformComponentIdentityClaims) int {
+			if claims.CredentialID != "kubernetes:system:dns:pod-a" || claims.NodeID != "dns-a" {
+				t.Fatalf("wrong DNS identity: %+v", claims)
+			}
+			return http.StatusOK
+		}
+		if c, err := p.SelectDNSBackend(ctx, "dns-a", inspect); err != nil || c.NodeID != "dns-a" {
+			t.Fatalf("current DNS candidate: %v, %v", c.NodeID, err)
+		}
+		if _, err := p.SelectDNSBackend(ctx, "dns-b", func(context.Context, platformcontrol.PlatformComponentIdentityClaims) int {
+			t.Fatal("unmapped node reached live inspector")
+			return 0
+		}); err == nil {
+			t.Fatal("unmapped node was admitted")
+		}
+		exec(`UPDATE public.fugue_platform_consumer_instances SET last_heartbeat_at=now()-interval '1 minute' WHERE id='dns-fixture'`)
+		if _, err := p.SelectDNSBackend(ctx, "dns-a", func(context.Context, platformcontrol.PlatformComponentIdentityClaims) int {
+			t.Fatal("stale receipt reached live inspector")
+			return 0
+		}); err == nil {
+			t.Fatal("stale DNS candidate admitted")
+		}
+		return nil
+	}); err != nil || !ok {
+		t.Fatalf("DNS discovery pass: admitted=%t err=%v", ok, err)
 	}
 	missing("edge inventory unavailable")
 	exec(`INSERT INTO public.fugue_edge_activation (singleton, phase, generation, state_json, created_at, updated_at)

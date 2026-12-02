@@ -25,12 +25,52 @@ func SelectBackend(ctx context.Context, node string,
 	if err != nil {
 		return empty, err
 	}
+	return selectBackend(ctx, node, consumers, func(ctx context.Context, consumer model.PlatformConsumerInstance) (model.PlatformExpectedConsumerSet, error) {
+		return get(ctx, consumer.ExpectedConsumerSetID)
+	}, inspect)
+}
+
+// Candidate carries the authority facts from one bounded database snapshot.
+// A missing expectation is different from a verified empty expectation.
+type Candidate struct {
+	Consumer model.PlatformConsumerInstance     `json:"consumer"`
+	Expected *model.PlatformExpectedConsumerSet `json:"expected"`
+}
+
+func SelectCandidates(ctx context.Context, node string, candidates []Candidate, inspect func(context.Context, platformcontrol.PlatformComponentIdentityClaims) int) (platformcontrol.PlatformComponentIdentityClaims, error) {
+	if len(candidates) > 64 {
+		return platformcontrol.PlatformComponentIdentityClaims{}, errors.New("DNS backend inventory exceeds bound")
+	}
+	consumers := make([]model.PlatformConsumerInstance, len(candidates))
+	expected := make(map[string]*model.PlatformExpectedConsumerSet, len(candidates))
+	for i, candidate := range candidates {
+		consumers[i] = candidate.Consumer
+		key := candidate.Consumer.ConsumerID + "\x00" + candidate.Consumer.ScopeKey
+		if _, duplicate := expected[key]; duplicate {
+			return platformcontrol.PlatformComponentIdentityClaims{}, errors.New("duplicate DNS consumer identity")
+		}
+		expected[key] = candidate.Expected
+	}
+	return selectBackend(ctx, node, consumers, func(_ context.Context, consumer model.PlatformConsumerInstance) (model.PlatformExpectedConsumerSet, error) {
+		set := expected[consumer.ConsumerID+"\x00"+consumer.ScopeKey]
+		if set == nil || set.ID != consumer.ExpectedConsumerSetID || set.ArtifactKind != model.PlatformArtifactKindDNSAnswerBundle {
+			return model.PlatformExpectedConsumerSet{}, errors.New("DNS consumer expectation unavailable")
+		}
+		return *set, nil
+	}, inspect)
+}
+
+func selectBackend(ctx context.Context, node string, consumers []model.PlatformConsumerInstance,
+	get func(context.Context, model.PlatformConsumerInstance) (model.PlatformExpectedConsumerSet, error),
+	inspect func(context.Context, platformcontrol.PlatformComponentIdentityClaims) int,
+) (platformcontrol.PlatformComponentIdentityClaims, error) {
+	var empty platformcontrol.PlatformComponentIdentityClaims
 	var selected *platformcontrol.PlatformComponentIdentityClaims
 	for _, consumer := range consumers {
 		if !consumer.IdentityVerified || consumer.NodeID != node || consumer.Component != model.PlatformConsumerComponentDNSServer || !strings.HasPrefix(consumer.CredentialID, "kubernetes:") {
 			continue
 		}
-		set, err := get(ctx, consumer.ExpectedConsumerSetID)
+		set, err := get(ctx, consumer)
 		if err != nil {
 			return empty, err
 		}
