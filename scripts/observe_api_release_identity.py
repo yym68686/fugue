@@ -9,6 +9,13 @@ import sys
 SHA = r"[a-f0-9]{40}"
 DIGEST = r"sha256:[a-f0-9]{64}"
 IMAGE = r"ghcr\.io/yym68686/fugue-api@" + DIGEST
+IMAGE_ID = r"(?:(?:docker-pullable|docker|containerd)://)?(?:" + IMAGE + "|" + DIGEST + ")"
+
+
+class IncompleteIdentity(ValueError):
+    def __init__(self, stage, report):
+        super().__init__(stage)
+        self.report = report
 
 
 def token(value, pattern):
@@ -27,10 +34,7 @@ def get(resource, name=None, *, selector=None):
     return json.loads(result.stdout)
 
 
-def snapshot(read=get):
-    deployment = read("deployment", "fugue-fugue-api")
-    metadata = deployment["metadata"]
-    template = deployment["spec"]["template"]
+def release_records(read, require_unchanged):
     monitor = read("configmap", "fugue-release-monitor-api")
     desired = read("configmap", "fugue-desired-release-api-global")
     status = read("configmap", "fugue-release-status-api-global")
@@ -58,45 +62,10 @@ def snapshot(read=get):
             not manifest_sha or not manifest_digest or stable_record["forwardManifestDigest"] != manifest_digest or
             candidate["component"] != "api" or candidate["group"] != "global"):
         raise ValueError("release records are not bound to the expected identities")
-
-    def annotations(obj):
-        obj = obj.get("annotations", {})
-        return {"configSha": token(obj.get("fugue.pro/production-config-sha"), SHA),
-                "ociRevision": token(obj.get("fugue.pro/oci-revision"), SHA)}
-
-    def image(containers):
-        values = [item for item in containers if item["name"] == "api"]
-        if len(values) != 1:
-            raise ValueError("API container is missing or ambiguous")
-        return token(values[0].get("image"), IMAGE)
-
-    def owned(items, uid):
-        return [item for item in items if any(ref.get("uid") == uid and ref.get("controller") is True
-                                              for ref in item["metadata"].get("ownerReferences", []))]
-
-    selector = "app.kubernetes.io/component=api"
-    sets = owned(read("replicasets", selector=selector)["items"], metadata["uid"])
-    pods = read("pods", selector=selector)["items"]
-    attached = [pod for rs in sets for pod in owned(pods, rs["metadata"]["uid"])]
-    # Do not combine a post-mutation Deployment with stale release pointers.
-    for resource, obj in (("deployment", deployment), ("configmap", monitor), ("configmap", desired)):
-        meta = obj["metadata"]
-        if read(resource, meta["name"])["metadata"]["resourceVersion"] != meta["resourceVersion"]:
-            raise ValueError("Deployment or release pointers changed during observation")
+    for obj in (monitor, desired, status):
+        require_unchanged("configmap", obj)
 
     return {
-        "schema": "fugue.api-release-identity-observation/v1",
-        "deployment": {"generation": metadata["generation"],
-                       "observedGeneration": deployment["status"].get("observedGeneration"),
-                       "readyReplicas": deployment["status"].get("readyReplicas", 0),
-                       **annotations(metadata), "template": annotations(template["metadata"]),
-                       "image": image(template["spec"]["containers"])},
-        "pods": [{"terminating": bool(pod["metadata"].get("deletionTimestamp")),
-                  **annotations(pod["metadata"]),
-                  "containers": [{"ready": item.get("ready") is True,
-                                  "imageID": token(item.get("imageID"), IMAGE + "|" + DIGEST)}
-                                 for item in pod["status"].get("containerStatuses", []) if item["name"] == "api"]}
-                 for pod in attached if pod["status"].get("phase") not in ("Succeeded", "Failed")],
         "stable": {"recordDigest": digest, "configSha": token(forward["configSha"], SHA),
                    "manifestSha": manifest_sha, "manifestDigest": manifest_digest,
                    "ociRevision": token(forward["ociRevision"], SHA),
@@ -110,8 +79,78 @@ def snapshot(read=get):
     }
 
 
+def snapshot(read=get):
+    stage = "deployment"
+
+    def checked_read(resource, name=None, *, selector=None):
+        nonlocal stage
+        # Known resource kinds/names only; never print exception payloads,
+        # returned manifests, runner environment, or tenant data.
+        stage = resource if name is None else f"{resource}/{name}"
+        return read(resource, name, selector=selector)
+
+    def require_unchanged(resource, obj):
+        meta = obj["metadata"]
+        if checked_read(resource, meta["name"])["metadata"]["resourceVersion"] != meta["resourceVersion"]:
+            raise ValueError("Deployment or release pointers changed during observation")
+
+    deployment = checked_read("deployment", "fugue-fugue-api")
+    metadata = deployment["metadata"]
+    template = deployment["spec"]["template"]
+
+    def annotations(obj):
+        obj = obj.get("annotations", {})
+        return {"configSha": token(obj.get("fugue.pro/production-config-sha"), SHA),
+                "ociRevision": token(obj.get("fugue.pro/oci-revision"), SHA),
+                "manifestSha": token(obj.get("fugue.pro/source-commit"), SHA)}
+
+    def image(containers):
+        values = [item for item in containers if item["name"] == "api"]
+        if len(values) != 1:
+            raise ValueError("API container is missing or ambiguous")
+        return token(values[0].get("image"), IMAGE)
+
+    def owned(items, uid):
+        return [item for item in items if any(ref.get("uid") == uid and ref.get("controller") is True
+                                              for ref in item["metadata"].get("ownerReferences", []))]
+
+    selector = "app.kubernetes.io/component=api"
+    sets = owned(checked_read("replicasets", selector=selector)["items"], metadata["uid"])
+    pods = checked_read("pods", selector=selector)["items"]
+    attached = [pod for rs in sets for pod in owned(pods, rs["metadata"]["uid"])]
+    require_unchanged("deployment", deployment)
+    report = {
+        "schema": "fugue.api-release-identity-observation/v1",
+        "deployment": {"generation": metadata["generation"],
+                       "observedGeneration": deployment["status"].get("observedGeneration"),
+                       "readyReplicas": deployment["status"].get("readyReplicas", 0),
+                       **annotations(metadata), "template": annotations(template["metadata"]),
+                       "image": image(template["spec"]["containers"])},
+        "pods": [{"terminating": bool(pod["metadata"].get("deletionTimestamp")),
+                  **annotations(pod["metadata"]),
+                  "containers": [{"ready": item.get("ready") is True,
+                                  "imageID": token(item.get("imageID"), IMAGE_ID)}
+                                 for item in pod["status"].get("containerStatuses", []) if item["name"] == "api"]}
+                 for pod in attached if pod["status"].get("phase") not in ("Succeeded", "Failed")],
+    }
+    try:
+        records = release_records(checked_read, require_unchanged)
+    except (KeyError, AttributeError, TypeError, ValueError, OSError, subprocess.TimeoutExpired) as err:
+        # Return only the independently checked runtime snapshot. This is
+        # deliberately not proof of an accepted or recovered release.
+        label = ("release records not bound or unstable"
+                 if isinstance(err, ValueError) else "release records unavailable or malformed")
+        raise IncompleteIdentity(f"{label}: {stage}", report) from None
+    require_unchanged("deployment", deployment)
+    return {**report, **records, "releaseRecordsVerified": True}
+
+
 if __name__ == "__main__":
     try:
         print(json.dumps(snapshot(), sort_keys=True))
+    except IncompleteIdentity as error:
+        print(json.dumps({**error.report, "releaseRecordsVerified": False,
+                          "releaseRecordsError": str(error)}, sort_keys=True))
+        sys.exit("API runtime identity captured; " + str(error))
     except (KeyError, AttributeError, TypeError, ValueError, OSError, subprocess.TimeoutExpired):
         sys.exit("API release identity observation incomplete or unstable")

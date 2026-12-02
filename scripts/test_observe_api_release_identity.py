@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from scripts.observe_api_release_identity import snapshot
+from scripts.observe_api_release_identity import IncompleteIdentity, snapshot
 
 
 class APIReleaseIdentityTests(unittest.TestCase):
@@ -72,6 +72,7 @@ class APIReleaseIdentityTests(unittest.TestCase):
     def test_reports_exact_identity_drift_and_omits_unowned_or_terminal_pods(self):
         read, _ = self.fixture(drift=True)
         report = snapshot(read)
+        self.assertTrue(report["releaseRecordsVerified"])
         self.assertEqual("2" * 40, report["deployment"]["template"]["ociRevision"])
         self.assertEqual("1" * 40, report["stable"]["ociRevision"])
         self.assertEqual("1" * 40, report["stable"]["manifestSha"])
@@ -87,8 +88,24 @@ class APIReleaseIdentityTests(unittest.TestCase):
             snapshot(read)
         read, objects = self.fixture()
         objects[("configmap", "fugue-release-record-api-" + "a" * 16)]["immutable"] = False
-        with self.assertRaisesRegex(ValueError, "not bound"):
+        with self.assertRaisesRegex(IncompleteIdentity, "not bound") as result:
             snapshot(read)
+        self.assertIn("deployment", result.exception.report)
+        self.assertNotIn("stable", result.exception.report)
+
+    def test_missing_target_retains_runtime_digest_without_claiming_release(self):
+        read, objects = self.fixture()
+        del objects[("configmap", "fugue-guardian-record-api-global-" + "b" * 16)]
+        container = objects[("pods", None)]["items"][0]["status"]["containerStatuses"][0]
+        digest = "containerd://sha256:" + "e" * 64
+        container["imageID"] = digest
+        with self.assertRaisesRegex(IncompleteIdentity, "fugue-guardian-record-api-global") as result:
+            snapshot(read)
+        report = result.exception.report
+        self.assertEqual(digest, report["pods"][0]["containers"][0]["imageID"])
+        self.assertNotIn("guardian", report)
+        self.assertNotIn("desired", report)
+        self.assertNotIn("private-fixture", json.dumps(report))
 
     def test_rejects_an_execution_plan_with_a_different_stable_manifest_digest(self):
         read, objects = self.fixture()

@@ -1638,6 +1638,8 @@ jobs:
             (.request | type == "string" and test("^[1-9][0-9]{0,8}$"))' "$declaration" >/dev/null
           git diff --exit-code "$BASE_SHA" HEAD -- . \
             ":(exclude)$declaration" ':(exclude).github/workflows/ci.yml' \
+            ':(exclude)scripts/observe_api_release_identity.py' \
+            ':(exclude)scripts/test_observe_api_release_identity.py' \
             ':(exclude)internal/declarativerelease/workflow_test.go'
           jq -e '((.releases // []) | length) == 0' "$PLAN" >/dev/null
           echo 'selected=true' >> "$GITHUB_OUTPUT"
@@ -6922,10 +6924,13 @@ jobs:
             exit 1
           fi
           echo "Reading the live Deployment and immutable release records"
-          python3 -B -m scripts.observe_api_release_identity > "$RUNNER_TEMP/fugue-api-release-identity.json"
-          echo 'captured=true' >> "$GITHUB_OUTPUT"
+          report="$RUNNER_TEMP/fugue-api-release-identity.json"
+          rc=0
+          python3 -B -m scripts.observe_api_release_identity > "$report" || rc=$?
+          if [[ -s "$report" ]]; then echo 'captured=true' >> "$GITHUB_OUTPUT"; fi
+          exit "$rc"
       - name: Retain selected release identity evidence
-        if: steps.observe.outputs.captured == 'true'
+        if: ${{ always() && steps.observe.outputs.captured == 'true' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: fugue-api-release-identity-${{ github.run_id }}-${{ github.run_attempt }}
