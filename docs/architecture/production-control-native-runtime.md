@@ -1188,9 +1188,17 @@ The queue administrator can install the inactive provider freeze using
 `fugue-production-control migrate-backup-maintenance-provider PROVIDER_OWNER_CONFIG`.
 Use `draft-backup-maintenance-freeze OBSERVER_CONFIG CLUSTER REQUEST SHADOW`
 to bind the retained shadow JSON to the independently observed Worker epoch.
-The draft requires both the read-only handoff preview and a later executing
-retention result. Record the intent and the owner's independent Ed25519
-approval, then run `apply-backup-maintenance-freeze DISPATCHER_JOURNAL_CONFIG
+Run `internal/schemamigrate/backup_maintenance_shadow.sql` in a read-only
+transaction on the pinned primary after installing the observation views.
+Retain the single `fugue.backup-maintenance-shadow/v1` JSON result. It
+compares the legacy handoff check and native queue projection in one snapshot.
+The draft recomputes parity for the owners, epoch and bound preview result,
+then matches the snapshot to the pinned primary and a fresh scoped observation.
+Both observations require a subsequent executing retention result. A report
+is not an authorization, and an arbitrary JSON file or a claimed `equal`
+flag cannot substitute for matching evidence. Record the intent and the
+owner's independent Ed25519 approval, then run
+`apply-backup-maintenance-freeze DISPATCHER_JOURNAL_CONFIG
 ACTOR INTENT_DIGEST APPROVAL_DIGEST`. The restricted dispatcher needs USAGE
 on both schemas, SELECT on the two journal tables and the freeze observation,
 and EXECUTE on `fugue_backup_execution.apply_approved_maintenance_freeze_v1`.

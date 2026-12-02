@@ -19,9 +19,8 @@ type BackupMaintenanceFreezePlan struct {
 }
 
 func DraftBackupMaintenanceFreeze(cluster, request string, o BackupMaintenanceObservation, shadow []byte) (Submission, error) {
-	if o.OwnerAt == nil || o.RequireRetentionAfter(*o.OwnerAt, *o.OwnerAt) != nil ||
-		len(shadow) > MaxPayloadBytes || !json.Valid(shadow) {
-		return Submission{}, errors.New("backup maintenance freeze needs reviewed shadow evidence and a verified serving Worker")
+	if err := verifyBackupMaintenanceShadow(o, shadow); err != nil {
+		return Submission{}, err
 	}
 	return backupMaintenanceFreezeSubmission(cluster, request, BackupMaintenanceFreezePlan{
 		SystemID: o.Provider.SystemID, Database: o.Provider.Database, WorkerSince: o.OwnerAt.UTC(), ShadowDigest: digest(shadow),

@@ -156,7 +156,7 @@ func testPostgresBackupMaintenanceFreeze(t *testing.T, expectedOwner string) {
 		    body=body || '{"status":"succeeded","result":{"preview":false}}'`)
 		_, err = freeze(databaseID, expectedOwner, shadow, expectedAt)
 		expectCode(err, "40001")
-		run(`UPDATE public.fugue_storage_maintenance_jobs SET body=jsonb_set(body,'{result,preview}','true')`)
+		run(`UPDATE public.fugue_storage_maintenance_jobs SET updated_at=$1, body=jsonb_set(body,'{result,preview}','true')`, transferred)
 		_, err = freeze(databaseID, "api", shadow, expectedAt)
 		expectCode(err, "40001")
 	}
@@ -213,12 +213,28 @@ func testPostgresBackupMaintenanceFreeze(t *testing.T, expectedOwner string) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		query, err := os.ReadFile("../../schemamigrate/backup_maintenance_shadow.sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		readTx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer readTx.Rollback()
+		var shadowReport []byte
+		if err := readTx.QueryRowContext(ctx, string(query)).Scan(&shadowReport); err != nil {
+			t.Fatal(err)
+		}
+		if err := readTx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		shadow = saveEvidence(shadowReport)
 		live, err := provider.ObserveMaintenance(ctx, observerDB)
 		if err != nil {
 			t.Fatal(err)
 		}
-		submission, err := productioncontrol.DraftBackupMaintenanceFreeze("fixture", "reviewed-freeze", live,
-			[]byte(`{"fixture":"reviewed shadow"}`))
+		submission, err := productioncontrol.DraftBackupMaintenanceFreeze("fixture", "reviewed-freeze", live, shadowReport)
 		if err != nil {
 			t.Fatal(err)
 		}
