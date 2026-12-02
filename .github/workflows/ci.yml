@@ -4989,6 +4989,12 @@ jobs:
           git fetch origin main
           python3 -B -m scripts.verify_observation_release_revision HEAD origin/main
           python3 -B -m scripts.provision_observation_heartbeat_retention deploy/releases/observation-worker/database.json
+      - name: Capture heartbeat retention before replacing its worker
+        run: |
+          set -euo pipefail
+          python3 -B -m scripts.verify_observation_heartbeat_worker_recovery deploy/releases/observation-worker/database.json \
+            capture deploy/releases/observation-worker/intent.json deploy/releases/components.json \
+            > "$RUNNER_TEMP/fugue-heartbeat-retention-before-worker.json"
       - uses: ./.github/actions/deploy-declarative-component
         with: {component: observation-worker, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
       - name: Verify signed heartbeat retention and independent metrics
@@ -4997,10 +5003,17 @@ jobs:
           python3 -B -m scripts.verify_observation_heartbeat_standby deploy/releases/observation-worker/database.json \
             deploy/releases/observation-worker/intent.json "$GITHUB_SHA" deploy/releases/components.json \
             deploy/environments/production/observability/scrape-policy.json > "$RUNNER_TEMP/fugue-heartbeat-retention-worker.json"
+          python3 -B -m scripts.verify_observation_heartbeat_worker_recovery deploy/releases/observation-worker/database.json \
+            verify "$RUNNER_TEMP/fugue-heartbeat-retention-before-worker.json" "$RUNNER_TEMP/fugue-heartbeat-retention-worker.json" \
+            > "$RUNNER_TEMP/fugue-heartbeat-retention-after-worker.json"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: ${{ !cancelled() }}
         with:
           name: fugue-heartbeat-retention-worker-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/fugue-heartbeat-retention-worker.json
+          path: |
+            ${{ runner.temp }}/fugue-heartbeat-retention-before-worker.json
+            ${{ runner.temp }}/fugue-heartbeat-retention-worker.json
+            ${{ runner.temp }}/fugue-heartbeat-retention-after-worker.json
           if-no-files-found: error
 
   deploy_hosted_dns_worker:

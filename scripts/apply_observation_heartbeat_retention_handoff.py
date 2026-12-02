@@ -113,6 +113,8 @@ def wait_progress(provision, primary, before, wait_seconds, *, minimum_passes=1)
         after = read_progress(provision, primary[0])
         if after["owner"] != "worker" or not eligible(after):
             raise ProvisionError("signed heartbeat retention owner or fence is missing")
+        if before["owner"] == "worker" and after["transferAt"] != before["transferAt"]:
+            raise ProvisionError("signed heartbeat retention ownership epoch changed")
         if after["integrityFailures"] != before["integrityFailures"]:
             raise ProvisionError("worker observed a new signed heartbeat integrity failure")
         if (after["completedPasses"] >= before["completedPasses"] + minimum_passes

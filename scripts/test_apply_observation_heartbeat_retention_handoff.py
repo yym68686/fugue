@@ -3,6 +3,7 @@ from unittest.mock import Mock, patch
 
 from scripts.apply_observation_heartbeat_retention_handoff import SCHEMA, eligible, load_declaration, wait_progress
 from scripts.provision_observation_worker_database import ProvisionError
+from scripts.verify_observation_heartbeat_worker_recovery import verify as verify_recovery
 
 
 def artifact(component, char):
@@ -50,3 +51,32 @@ class SignedHeartbeatHandoffTest(TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(ProvisionError):
                 with patch("scripts.apply_observation_heartbeat_retention_handoff.read_progress", return_value=invalid):
                     wait_progress(db, primary, progress(), 0)
+        with patch("scripts.apply_observation_heartbeat_retention_handoff.read_progress", return_value=after):
+            with self.assertRaisesRegex(ProvisionError, "epoch changed"):
+                wait_progress(db, primary, {**after, "transferAt": "2026-12-01T01:00:00Z"}, 0)
+
+    def test_requires_new_pod_and_new_database_commit_during_recovery(self):
+        primary = ("postgres-1", "db-uid")
+        live = ("deployment-uid", 32, [("new-pod", "new-uid")])
+        prior = progress(owner="worker", transferAt="2026-12-02T01:00:00Z", completedPasses=8)
+        preceding = artifact("worker", "a")
+        rollback = (preceding["revision"], preceding["image"])
+        baseline = {"owner": "worker", "database": list(primary), "worker": preceding,
+                    "live": [live[0], 31, [["old-pod", "old-uid"]]], "progress": prior}
+        receipt = {"owner": "worker", "database": list(primary), "deploymentUID": live[0], "generation": live[1],
+                   "pods": [list(pod) for pod in live[2]], "worker": artifact("worker", "b"),
+                   "rollback": list(rollback), "completedPasses": 9}
+        db = Mock()
+        db.find_primary.return_value = primary
+        with (patch("scripts.verify_observation_heartbeat_worker_recovery.verify_workload", return_value=live),
+              patch("scripts.verify_observation_heartbeat_worker_recovery.checked_rollback", return_value=rollback),
+              patch("scripts.verify_observation_heartbeat_worker_recovery.read_progress", return_value=prior) as read,
+              patch("scripts.verify_observation_heartbeat_worker_recovery.wait_progress", return_value={"committed": True}) as wait):
+            with self.assertRaisesRegex(ProvisionError, "did not inherit"):
+                verify_recovery(db, baseline, receipt)
+            with self.assertRaisesRegex(ProvisionError, "exact worker replacement"):
+                verify_recovery(db, {**baseline, "live": [live[0], 31, receipt["pods"]]}, receipt)
+            observed = {**prior, "completedPasses": 10}
+            read.return_value = observed
+            self.assertEqual(verify_recovery(db, baseline, receipt)["after"], {"committed": True})
+            wait.assert_called_once_with(db, primary, observed, 90)

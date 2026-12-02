@@ -72,6 +72,7 @@ class ObservationReleaseRevisionTests(unittest.TestCase):
         for name in ('Provision the declared standby database credential',
                      'Provision the rehearsed quality evidence retention capability',
                      'Provision the rehearsed sample retention capability in standby',
+                     'Provision the signed heartbeat retention standby capability',
                      'Verify the Observation Worker inputs at deployment'):
             body = job.split(f'- name: {name}\n', 1)[1].split('      - ', 1)[0]
             self.assertIn('git fetch origin main\n', body)
