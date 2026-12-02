@@ -34,22 +34,7 @@ func ListRouteNodes(ctx context.Context, db *sql.DB, edgeGroupID string) ([]mode
 		}
 		return nodes, edgeactivation.GroupSummaries(groups, nodes, edgeGroupID), nil
 	}
-	instances, err := ReadInstances(ctx, tx, edgeGroupID)
-	if err != nil {
-		return nil, nil, err
-	}
-	epochs, err := ReadEpochs(ctx, tx, edgeGroupID)
-	if err != nil {
-		return nil, nil, err
-	}
-	controls, err := ReadControlNodes(ctx, tx)
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := edgeactivation.VerifyReadiness(instances, epochs, controls, activation); err != nil {
-		return nil, nil, err
-	}
-	nodes, summaries, err := edgeactivation.AggregateActiveNodes(instances, epochs, groups, edgeGroupID)
+	nodes, summaries, err := activeRouteNodes(ctx, tx, activation, groups, edgeGroupID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -57,6 +42,44 @@ func ListRouteNodes(ctx context.Context, db *sql.DB, edgeGroupID string) ([]mode
 		return nil, nil, fmt.Errorf("commit active route inventory snapshot: %w", err)
 	}
 	return nodes, summaries, nil
+}
+
+// ListObservedRouteNodes exposes only active-epoch inventory to observation
+// publishers. The caller supplies the transaction used to publish the
+// projection, at repeatable-read isolation. Before cutover, do not turn
+// legacy heartbeats into current evidence.
+func ListObservedRouteNodes(ctx context.Context, snapshot *sql.Tx) ([]model.EdgeNode, uint64, error) {
+	activation, err := ReadActivation(ctx, snapshot)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !edgeactivation.UsesInstanceRoutes(activation) {
+		return nil, 0, edgeactivation.ErrNotReady
+	}
+	nodes, _, err := activeRouteNodes(ctx, snapshot, activation, nil, "")
+	if err != nil {
+		return nil, 0, err
+	}
+	return nodes, activation.Generation, nil
+}
+
+func activeRouteNodes(ctx context.Context, snapshot Queryer, activation model.EdgeActivationState, groups []model.EdgeGroup, edgeGroupID string) ([]model.EdgeNode, []model.EdgeGroup, error) {
+	instances, err := ReadInstances(ctx, snapshot, edgeGroupID)
+	if err != nil {
+		return nil, nil, err
+	}
+	epochs, err := ReadEpochs(ctx, snapshot, edgeGroupID)
+	if err != nil {
+		return nil, nil, err
+	}
+	controls, err := ReadControlNodes(ctx, snapshot)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := edgeactivation.VerifyReadiness(instances, epochs, controls, activation); err != nil {
+		return nil, nil, err
+	}
+	return edgeactivation.AggregateActiveNodes(instances, epochs, groups, edgeGroupID)
 }
 
 // ListNodeInstances returns the verified and redacted instance inventory.

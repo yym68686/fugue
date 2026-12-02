@@ -528,3 +528,14 @@ func TestControllerFromEnvLoadsArtifactVerificationKeys(t *testing.T) {
 		t.Fatal("controller artifact verification key configuration incomplete")
 	}
 }
+
+func TestControllerFromEnvPassiveASNInputPublisherIsOptIn(t *testing.T) {
+	t.Setenv("FUGUE_CONTROLLER_PASSIVE_ASN_INPUT_PUBLISHER", "")
+	if ControllerFromEnv().PassiveASNInputPublisherEnabled {
+		t.Fatal("publisher started by default")
+	}
+	t.Setenv("FUGUE_CONTROLLER_PASSIVE_ASN_INPUT_PUBLISHER", "true")
+	if !ControllerFromEnv().PassiveASNInputPublisherEnabled {
+		t.Fatal("publisher opt-in was ignored")
+	}
+}
