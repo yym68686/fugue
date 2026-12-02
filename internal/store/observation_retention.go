@@ -31,7 +31,6 @@ type observationRetentionState struct {
 	lastFailureCategories []string
 	last                  map[string]int64
 	total                 map[string]int64
-	chainCursor           string
 }
 
 func ParseObservationRetentionPolicy(raw []byte) (ObservationRetentionPolicy, error) {
@@ -123,7 +122,7 @@ func (e *retentionFailure) Unwrap() error { return e.cause }
 const (
 	// Keep the legacy timer lock so rolling back cannot start a second
 	// heartbeat pass while this API is still using the database.
-	observationRetentionLockID         = int64(315609238744311)
+	observationRetentionLockID         = observationstorage.HeartbeatRetentionLock
 	observationSampleRetentionOwnerKey = "observation-sample-retention-writer/v1"
 	observationSampleRetentionDemand   = "observation-sample-retention-demand/v1/"
 	networkSampleRetention             = observationstorage.NetworkSampleRetention
@@ -218,7 +217,11 @@ func (s *Store) pruneSignedHeartbeatHistory(ctx context.Context, p ObservationRe
 			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 		}
 	}()
-	deleted, err := s.pruneHeartbeatHistories(ctx, conn, p, keys, now)
+	apiOwned, err := apiOwnsHeartbeatRetention(ctx, conn)
+	if err != nil || !apiOwned {
+		return counts, err
+	}
+	deleted, err := pruneHeartbeatHistories(ctx, conn, p, keys, now)
 	counts["heartbeat_history"] = deleted
 	if err != nil {
 		return counts, &retentionFailure{stage: "heartbeat_history", cause: err}
@@ -238,30 +241,48 @@ func retentionTx(ctx context.Context, conn *sql.Conn) (*sql.Tx, error) {
 	return tx, nil
 }
 
-const heartbeatRetentionAnchorPrefix = "observation-retention/heartbeat-boundary/"
-const auditObservationColumns = `id,tenant_id,actor_type,actor_id,action,target_type,target_id,metadata_json,chain_id,chain_sequence,previous_hash,event_hash,provenance_json,created_at`
+const (
+	heartbeatRetentionAnchorPrefix = "observation-retention/heartbeat-boundary/"
+	heartbeatRetentionCursorKey    = "observation-retention/heartbeat-chain-cursor/v1"
+	heartbeatRetentionOwnerKey     = "observation-retention/heartbeat-writer/v1"
+)
 
-// Both normal and shadow consumers use the same signed heartbeat chain
-// writer. Bind the closed event kinds to that writer's exact target identity;
-// sharing its chain namespace must never make unrelated audit events eligible.
-func heartbeatRetentionEventAllowed(event model.AuditEvent, chain string) bool {
-	if event.TargetID == "" || event.ChainID != chain || chain != "platform-consumer-heartbeat:"+event.TargetID {
-		return false
+// Both the owner read and the retention pass use the legacy session lock.
+// A future handoff must hold that lock when it changes the owner.
+func apiOwnsHeartbeatRetention(ctx context.Context, conn *sql.Conn) (bool, error) {
+	var owner string
+	err := conn.QueryRowContext(ctx, `SELECT value FROM fugue_meta WHERE key=$1`, heartbeatRetentionOwnerKey).Scan(&owner)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
 	}
-	if strings.HasPrefix(event.TargetID, "shadow_") {
-		return event.Action == "platform_consumer.shadow_observed" && event.TargetType == "platform_shadow_consumer"
+	if err != nil {
+		return false, err
 	}
-	return event.Action == "platform_consumer.heartbeat_accepted" && event.TargetType == "platform_consumer"
+	switch owner {
+	case "api":
+		return true, nil
+	case "worker":
+		return false, nil
+	default:
+		return false, errors.New("invalid heartbeat retention writer")
+	}
 }
+
+const auditObservationColumns = `id,tenant_id,actor_type,actor_id,action,target_type,target_id,metadata_json,chain_id,chain_sequence,previous_hash,event_hash,provenance_json,created_at`
 
 // Include the partial index predicate explicitly: a generic prepared plan
 // cannot infer that the parameter can never be an empty chain ID.
 const heartbeatRetentionSelectSQL = `SELECT ` + auditObservationColumns + ` FROM fugue_audit_events WHERE chain_id=$1 AND chain_id<>'' AND chain_sequence>0 ORDER BY chain_sequence LIMIT $2`
 
-func (s *Store) pruneHeartbeatHistories(ctx context.Context, conn *sql.Conn, p ObservationRetentionPolicy, keys bundleauth.Keyring, now time.Time) (int64, error) {
-	s.retention.mu.Lock()
-	cursor := s.retention.chainCursor
-	s.retention.mu.Unlock()
+func pruneHeartbeatHistories(ctx context.Context, conn *sql.Conn, p ObservationRetentionPolicy, keys bundleauth.Keyring, now time.Time) (int64, error) {
+	var cursor string
+	err := conn.QueryRowContext(ctx, `SELECT value FROM fugue_meta WHERE key=$1`, heartbeatRetentionCursorKey).Scan(&cursor)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	if cursor != "" && !strings.HasPrefix(cursor, observationstorage.HeartbeatChainPrefix) {
+		return 0, errors.New("invalid heartbeat retention cursor")
+	}
 	rows, err := conn.QueryContext(ctx, `SELECT chain_id FROM fugue_security_audit_chain_state WHERE chain_id LIKE 'platform-consumer-heartbeat:%' AND chain_id>$1 ORDER BY chain_id LIMIT 8`, cursor)
 	if err != nil {
 		return 0, err
@@ -281,28 +302,40 @@ func (s *Store) pruneHeartbeatHistories(ctx context.Context, conn *sql.Conn, p O
 		return 0, err
 	}
 	if len(chains) == 0 {
-		s.retention.mu.Lock()
-		s.retention.chainCursor = ""
-		s.retention.mu.Unlock()
-		return 0, nil
+		if cursor == "" {
+			return 0, nil
+		}
+		return 0, saveHeartbeatRetentionCursor(ctx, conn, "", now)
 	}
 	var deleted int64
 	var failures []error
 	for _, chain := range chains {
+		if err = ctx.Err(); err != nil {
+			return deleted, errors.Join(append(failures, err)...)
+		}
 		n, e := pruneHeartbeatChain(ctx, conn, chain, p, keys, now)
 		deleted += n
 		if e != nil {
 			failures = append(failures, e)
 		}
-		s.retention.mu.Lock()
-		s.retention.chainCursor = chain
-		s.retention.mu.Unlock()
+		// This cursor only controls fairness. A prefix already has its signed,
+		// committed anchor before it can be visited again. Failed chains are
+		// revisited after wrapping.
+		if err = saveHeartbeatRetentionCursor(ctx, conn, chain, now); err != nil {
+			return deleted, errors.Join(append(failures, err)...)
+		}
 	}
 	return deleted, errors.Join(failures...)
 }
 
+func saveHeartbeatRetentionCursor(ctx context.Context, conn *sql.Conn, cursor string, now time.Time) error {
+	_, err := conn.ExecContext(ctx, `INSERT INTO fugue_meta(key,value,updated_at) VALUES($1,$2,$3)
+ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=EXCLUDED.updated_at`, heartbeatRetentionCursorKey, cursor, now)
+	return err
+}
+
 func pruneHeartbeatChain(ctx context.Context, conn *sql.Conn, chain string, p ObservationRetentionPolicy, keys bundleauth.Keyring, now time.Time) (int64, error) {
-	if !strings.HasPrefix(chain, "platform-consumer-heartbeat:") {
+	if !strings.HasPrefix(chain, observationstorage.HeartbeatChainPrefix) {
 		return 0, errors.New("only heartbeat audit chains may be retained")
 	}
 	tx, err := retentionTx(ctx, conn)
@@ -320,7 +353,7 @@ func pruneHeartbeatChain(ctx context.Context, conn *sql.Conn, chain string, p Ob
 	var raw string
 	err = tx.QueryRowContext(ctx, `SELECT value FROM fugue_meta WHERE key=$1`, heartbeatRetentionAnchorPrefix+chain).Scan(&raw)
 	if err == nil {
-		if json.Unmarshal([]byte(raw), &anchor) != nil || !heartbeatRetentionEventAllowed(anchor, chain) || platformsafety.VerifyTamperEvidentAuditEvent(anchor, keys) != nil {
+		if json.Unmarshal([]byte(raw), &anchor) != nil || !observationstorage.HeartbeatEventAllowed(anchor, chain) || platformsafety.VerifyTamperEvidentAuditEvent(anchor, keys) != nil {
 			return 0, &observationRetentionIntegrityError{category: "anchor_integrity"}
 		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
@@ -344,19 +377,14 @@ func pruneHeartbeatChain(ctx context.Context, conn *sql.Conn, chain string, p Ob
 	if err != nil {
 		return 0, err
 	}
-	boundary := anchor
-	ids := []string{}
-	for _, event := range events {
-		// Preserve the head used for replay protection and current runtime facts.
-		if event.ChainSequence >= head || !event.CreatedAt.Before(now.Add(-24*time.Hour)) ||
-			(!event.CreatedAt.Before(now.Add(-time.Duration(p.HeartbeatDays)*24*time.Hour)) && event.ChainSequence > head-int64(p.HeartbeatRowsPerChain)) {
-			break
-		}
-		if !heartbeatRetentionEventAllowed(event, chain) || event.ChainSequence != boundary.ChainSequence+1 || event.PreviousHash != boundary.EventHash || platformsafety.VerifyTamperEvidentAuditEvent(event, keys) != nil {
+	boundary, ids, err := observationstorage.HeartbeatPrefix(events, anchor, chain, head, p, now, func(event model.AuditEvent) error {
+		return platformsafety.VerifyTamperEvidentAuditEvent(event, keys)
+	})
+	if err != nil {
+		if errors.Is(err, observationstorage.ErrHeartbeatPrefixIntegrity) {
 			return 0, &observationRetentionIntegrityError{category: "prefix_integrity"}
 		}
-		boundary = event
-		ids = append(ids, event.ID)
+		return 0, err
 	}
 	if len(ids) == 0 {
 		return 0, nil

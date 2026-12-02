@@ -13,6 +13,7 @@ import (
 
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
+	"fugue/internal/observationstorage"
 	"fugue/internal/platformsafety"
 	"fugue/internal/testpostgres"
 )
@@ -233,6 +234,47 @@ func TestObservationRetentionSampleOwnerDoesNotMoveHeartbeatRetention(t *testing
 			if err := s.db.QueryRow("SELECT count(*) FROM " + table.table).Scan(&n); err != nil || n != 1 {
 				t.Fatalf("protected sample lost from %s: %d, %v", table.table, n, err)
 			}
+		}
+	}
+}
+
+func TestObservationRetentionResumesChainScanAfterExecutorReplacement(t *testing.T) {
+	s := retentionPostgres(t)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	for i := range 10 {
+		chain := fmt.Sprintf("%sfixture-%d", observationstorage.HeartbeatChainPrefix, i)
+		if _, err := s.db.ExecContext(ctx, `INSERT INTO fugue_security_audit_chain_state VALUES($1,1,'fixture',$2)`, chain, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keys := bundleauth.NewKeyring("synthetic-retention-key", "key-a", "", "", nil)
+	checkPass := func(executor *Store, want string) {
+		t.Helper()
+		if _, err := executor.pruneSignedHeartbeatHistory(ctx, testRetentionPolicy(), keys, now); err != nil {
+			t.Fatal(err)
+		}
+		var cursor string
+		if err := s.db.QueryRowContext(ctx, `SELECT value FROM fugue_meta WHERE key=$1`, heartbeatRetentionCursorKey).Scan(&cursor); err != nil || cursor != want {
+			t.Fatalf("persisted chain cursor = %q, %v, want %q", cursor, err, want)
+		}
+	}
+	checkPass(s, observationstorage.HeartbeatChainPrefix+"fixture-7")
+	replacement := &Store{db: s.db}
+	checkPass(replacement, observationstorage.HeartbeatChainPrefix+"fixture-9")
+	checkPass(replacement, "")
+	checkPass(replacement, observationstorage.HeartbeatChainPrefix+"fixture-7")
+	for _, owner := range []string{"worker", "unknown"} {
+		if _, err := s.db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`, heartbeatRetentionOwnerKey, owner); err != nil {
+			t.Fatal(err)
+		}
+		counts, err := replacement.pruneSignedHeartbeatHistory(ctx, testRetentionPolicy(), keys, now)
+		if (err != nil) != (owner == "unknown") || len(counts) != 0 {
+			t.Fatalf("heartbeat owner %q: counts=%v, error=%v", owner, counts, err)
+		}
+		var cursor string
+		if err := s.db.QueryRowContext(ctx, `SELECT value FROM fugue_meta WHERE key=$1`, heartbeatRetentionCursorKey).Scan(&cursor); err != nil || cursor != observationstorage.HeartbeatChainPrefix+"fixture-7" {
+			t.Fatalf("heartbeat owner %q advanced cursor to %q, %v", owner, cursor, err)
 		}
 	}
 }

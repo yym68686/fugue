@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
+	"fugue/internal/observationstorage"
 	"fugue/internal/platformsafety"
 )
 
@@ -18,7 +19,7 @@ func TestObservationRetentionAcceptsOnlyWriterBoundHeartbeatKinds(t *testing.T) 
 		if target == "shadow_consumer-a" {
 			event.Action, event.TargetType = "platform_consumer.shadow_observed", "platform_shadow_consumer"
 		}
-		if !heartbeatRetentionEventAllowed(event, event.ChainID) {
+		if !observationstorage.HeartbeatEventAllowed(event, event.ChainID) {
 			t.Fatal("normal writer event refused", target)
 		}
 		for name, mutate := range map[string]func(*model.AuditEvent){
@@ -38,7 +39,7 @@ func TestObservationRetentionAcceptsOnlyWriterBoundHeartbeatKinds(t *testing.T) 
 			t.Run(target+"/"+name, func(t *testing.T) {
 				invalid := event
 				mutate(&invalid)
-				if heartbeatRetentionEventAllowed(invalid, event.ChainID) {
+				if observationstorage.HeartbeatEventAllowed(invalid, event.ChainID) {
 					t.Fatal("unrelated or incorrectly bound audit event accepted")
 				}
 			})

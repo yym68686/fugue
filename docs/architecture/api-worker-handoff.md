@@ -475,6 +475,13 @@ independent worker. Sample submissions still retain their foreground cutoff
 contract. Signed heartbeat retention keeps the existing API timer and lock
 until its key and database capabilities are moved separately.
 
+The heartbeat timer saves its scan position in PostgreSQL after each
+attempted chain. A restart resumes from that position. Each deletion still
+commits with its original signed boundary in one transaction, so a repeated
+visit after a process exit is safe. The legacy lock also protects the
+heartbeat-only owner check. An absent owner keeps the API active. An unknown
+owner fails closed without advancing either the scan or a signed boundary.
+
 ## Application mail: provider boundary before executor handoff
 
 The reusable mail provider protocol and one bounded reconciliation pass
