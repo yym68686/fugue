@@ -1,8 +1,9 @@
-package controller
+package edgeevidence
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -12,7 +13,6 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/routeprobe"
 	"fugue/internal/routeproof"
-	"fugue/internal/store"
 )
 
 type safeRolloutTrafficStoreFixture struct {
@@ -32,7 +32,7 @@ func (f safeRolloutTrafficStoreFixture) ListAppReleaseMetadata(model.AppReleaseF
 	return releases, nil
 }
 
-func appTrafficObserverFixture(t *testing.T, now time.Time) (storeSafeRolloutEdgeBundleObserver, model.App, model.AppRelease, model.EdgeNode, routeprobe.Proof) {
+func appTrafficObserverFixture(t *testing.T, now time.Time) (Observer, model.App, model.AppRelease, model.EdgeNode, routeprobe.Proof) {
 	t.Helper()
 	heartbeat := now.Add(-time.Second)
 	app := model.App{ID: "app", TenantID: "tenant", Route: &model.AppRoute{Hostname: "app.example.test", PathPrefix: "/", ServicePort: 8080}}
@@ -50,7 +50,7 @@ func appTrafficObserverFixture(t *testing.T, now time.Time) (storeSafeRolloutEdg
 	}
 	base := model.EdgeNode{ID: "edge-1", EdgeGroupID: "group-1", Healthy: true, Status: model.EdgeHealthHealthy, CaddyRouteCount: 10, RouteBundleVersion: "bundle-1", CaddyAppliedVersion: "bundle-1", PublicIPv4: "203.0.113.9", LastHeartbeatAt: &heartbeat}
 	proof := routeprobe.Proof{Digest: "sha256:" + strings.Repeat("b", 64), AppTrafficDigest: digest, Version: base.RouteBundleVersion, EdgeID: base.ID, GroupID: base.EdgeGroupID, CheckedAt: now, ValidUntil: now.Add(time.Minute)}
-	observer := storeSafeRolloutEdgeBundleObserver{Store: staticEdgeNodeLister{nodes: []model.EdgeNode{base}}, Traffic: &fixture, Now: func() time.Time { return now }, Probe: func(context.Context, string, string, string, string, time.Duration) (routeprobe.Proof, error) {
+	observer := Observer{Nodes: staticEdgeNodeLister{nodes: []model.EdgeNode{base}}, Traffic: &fixture, Now: func() time.Time { return now }, Probe: func(context.Context, string, string, string, string, time.Duration) (routeprobe.Proof, error) {
 		return proof, nil
 	}}
 	return observer, app, candidate, base, proof
@@ -76,7 +76,7 @@ func TestSafeRolloutEdgeObserverRequiresExactApplicationTrafficProof(t *testing.
 			observer.Probe = func(context.Context, string, string, string, string, time.Duration) (routeprobe.Proof, error) {
 				return proof, nil
 			}
-			observation, err := observer.observe(context.Background(), app, release, 20, now.Add(-time.Minute))
+			observation, err := observer.ObserveOnce(context.Background(), app, release, 20, now.Add(-time.Minute))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -102,21 +102,21 @@ func TestSafeRolloutEdgeObserverDoesNotDropUnhealthyMembers(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			o, a, r, node, _ := appTrafficObserverFixture(t, now)
 			mutate(&node)
-			o.Store = staticEdgeNodeLister{nodes: []model.EdgeNode{node}}
-			got, err := o.observe(context.Background(), a, r, 20, now.Add(-time.Minute))
+			o.Nodes = staticEdgeNodeLister{nodes: []model.EdgeNode{node}}
+			got, err := o.ObserveOnce(context.Background(), a, r, 20, now.Add(-time.Minute))
 			if err != nil || got.Ready || got.RequiredNodes != 1 || got.ReadyNodes != 0 || len(got.WaitingNodes) != 1 {
 				t.Fatalf("missing failure: %+v %v", got, err)
 			}
 		})
 	}
 	o, a, r, _, _ := appTrafficObserverFixture(t, now)
-	o.Store = staticEdgeNodeLister{}
-	got, err := o.observe(context.Background(), a, r, 20, now.Add(-time.Minute))
+	o.Nodes = staticEdgeNodeLister{}
+	got, err := o.ObserveOnce(context.Background(), a, r, 20, now.Add(-time.Minute))
 	if err != nil || got.Ready {
 		t.Fatalf("empty inventory passed: %+v %v", got, err)
 	}
 	o.Traffic = nil
-	if got, err = o.observe(context.Background(), a, r, 20, now); err == nil || got.Ready {
+	if got, err = o.ObserveOnce(context.Background(), a, r, 20, now); err == nil || got.Ready {
 		t.Fatal("missing traffic source passed")
 	}
 }
@@ -133,7 +133,7 @@ func TestSafeRolloutWaitRetainsMissingAndReassignedNodes(t *testing.T) {
 			now := time.Now().UTC()
 			o, a, r, node, proof := appTrafficObserverFixture(t, now)
 			inventory := &changingEdgeNodeLister{nodes: []model.EdgeNode{node}}
-			o.Store = inventory
+			o.Nodes = inventory
 			o.Now = func() time.Time { return now }
 			o.Timeout = time.Second
 			o.Interval = time.Millisecond
@@ -201,7 +201,7 @@ func TestSafeRolloutProbeExpiryRecheckedAfterAllNodes(t *testing.T) {
 	second := node
 	second.ID = "edge-2"
 	second.PublicIPv4 = "203.0.113.10"
-	o.Store = staticEdgeNodeLister{nodes: []model.EdgeNode{node, second}}
+	o.Nodes = staticEdgeNodeLister{nodes: []model.EdgeNode{node, second}}
 	o.Probe = func(_ context.Context, _, _, ip, _ string, _ time.Duration) (routeprobe.Proof, error) {
 		p := proof
 		if ip == second.PublicIPv4 {
@@ -212,7 +212,7 @@ func TestSafeRolloutProbeExpiryRecheckedAfterAllNodes(t *testing.T) {
 		p.ValidUntil = now.Add(time.Second)
 		return p, nil
 	}
-	got, err := o.observe(context.Background(), a, r, 20, now.Add(-time.Minute))
+	got, err := o.ObserveOnce(context.Background(), a, r, 20, now.Add(-time.Minute))
 	if err != nil || got.Ready || got.ReadyNodes != 1 || len(got.WaitingNodes) != 1 {
 		t.Fatalf("expired earlier proof accepted: %+v %v", got, err)
 	}
@@ -224,7 +224,7 @@ func TestSafeRolloutTopologyChangeDuringProbesBlocksSuccess(t *testing.T) {
 			now := time.Now().UTC()
 			o, a, r, node, proof := appTrafficObserverFixture(t, now)
 			inventory := &changingEdgeNodeLister{nodes: []model.EdgeNode{node}}
-			o.Store = inventory
+			o.Nodes = inventory
 			o.Probe = func(context.Context, string, string, string, string, time.Duration) (routeprobe.Proof, error) {
 				switch mode {
 				case "removed":
@@ -240,7 +240,7 @@ func TestSafeRolloutTopologyChangeDuringProbesBlocksSuccess(t *testing.T) {
 				}
 				return proof, nil
 			}
-			got, err := o.observe(context.Background(), a, r, 20, now.Add(-time.Minute))
+			got, err := o.ObserveOnce(context.Background(), a, r, 20, now.Add(-time.Minute))
 			if err != nil || got.Ready || len(got.WaitingNodes) != 1 {
 				t.Fatalf("topology change ignored: %+v %v", got, err)
 			}
@@ -296,11 +296,11 @@ func TestSafeRolloutLiveAppTrafficProof(t *testing.T) {
 			target = r
 		}
 	}
-	observer := storeSafeRolloutEdgeBundleObserver{Store: staticEdgeNodeLister{nodes: input.Nodes}, Traffic: safeRolloutTrafficStoreFixture{policy: input.Policy, releases: input.Releases}}
+	observer := Observer{Nodes: staticEdgeNodeLister{nodes: input.Nodes}, Traffic: safeRolloutTrafficStoreFixture{policy: input.Policy, releases: input.Releases}}
 	if input.Machines != nil {
 		observer.Membership = &rolloutMembershipFixture{machines: input.Machines}
 	}
-	got, err := observer.observe(context.Background(), input.App, target, input.Weight, time.Time{})
+	got, err := observer.ObserveOnce(context.Background(), input.App, target, input.Weight, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +330,7 @@ func TestSafeRolloutMembershipUsesExplicitPolicyNotHeartbeatHistory(t *testing.T
 			old.Healthy = false
 			old.LastHeartbeatAt = nil
 			inventory := &changingEdgeNodeLister{nodes: []model.EdgeNode{node, old}}
-			o.Store = inventory
+			o.Nodes = inventory
 			policy := &rolloutMembershipFixture{machines: []model.Machine{{ClusterNodeName: node.ID, Policy: model.MachinePolicy{AllowEdge: true}}, {ClusterNodeName: old.ID, Policy: model.MachinePolicy{AllowEdge: false}}}}
 			o.Membership = policy
 			switch scenario {
@@ -350,7 +350,7 @@ func TestSafeRolloutMembershipUsesExplicitPolicyNotHeartbeatHistory(t *testing.T
 					return proof, nil
 				}
 			}
-			got, err := o.observe(context.Background(), a, r, 20, now.Add(-time.Minute))
+			got, err := o.ObserveOnce(context.Background(), a, r, 20, now.Add(-time.Minute))
 			if scenario == "disabled history" {
 				if err != nil || !got.Ready || got.RequiredNodes != 1 {
 					t.Fatalf("revoked Edge history blocked current membership: %+v %v", got, err)
@@ -380,16 +380,16 @@ func TestSafeRolloutMembershipFollowsServingOfflineIntent(t *testing.T) {
 	old := node
 	old.ID = "offline-edge"
 	old.LastHeartbeatAt = nil
-	o.Store = staticEdgeNodeLister{nodes: []model.EdgeNode{node, old}}
+	o.Nodes = staticEdgeNodeLister{nodes: []model.EdgeNode{node, old}}
 	o.Membership = &rolloutMembershipFixture{machines: []model.Machine{{ClusterNodeName: node.ID, Policy: model.MachinePolicy{AllowEdge: true}}, {ClusterNodeName: old.ID, Policy: model.MachinePolicy{AllowEdge: true}}}}
 	serving := &rolloutServingEdgesFixture{exclude: old.ID}
 	o.ServingEdges = serving
-	got, err := o.observe(context.Background(), a, r, 20, now.Add(-time.Minute))
+	got, err := o.ObserveOnce(context.Background(), a, r, 20, now.Add(-time.Minute))
 	if err != nil || !got.Ready || got.RequiredNodes != 1 {
 		t.Fatalf("verified offline intent ignored: %+v %v", got, err)
 	}
 	serving.exclude = ""
-	got, err = o.observe(context.Background(), a, r, 20, now.Add(-time.Minute))
+	got, err = o.ObserveOnce(context.Background(), a, r, 20, now.Add(-time.Minute))
 	if err != nil || got.Ready || got.RequiredNodes != 2 {
 		t.Fatalf("removed hold did not restore required proof: %+v %v", got, err)
 	}
@@ -403,7 +403,7 @@ func TestSafeRolloutHostnameExclusionRequiresAppliedAuthenticatedProofAndServing
 			other := node
 			other.ID = "excluded-edge"
 			other.PublicIPv4 = "203.0.113.10"
-			o.Store = staticEdgeNodeLister{nodes: []model.EdgeNode{node, other}}
+			o.Nodes = staticEdgeNodeLister{nodes: []model.EdgeNode{node, other}}
 			excludedCalls := 0
 			o.Probe = func(_ context.Context, host, path, ip, state string, _ time.Duration) (routeprobe.Proof, error) {
 				if host != a.Route.Hostname || path != a.Route.PathPrefix {
@@ -442,7 +442,7 @@ func TestSafeRolloutHostnameExclusionRequiresAppliedAuthenticatedProofAndServing
 				}
 				return p, nil
 			}
-			got, err := o.observe(context.Background(), a, r, 20, now.Add(-time.Minute))
+			got, err := o.ObserveOnce(context.Background(), a, r, 20, now.Add(-time.Minute))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -461,7 +461,7 @@ func TestSafeRolloutWaitAllowsIndependentPublicationWithoutRelaxingTrafficProof(
 	start := now
 	o, a, r, node, proof := appTrafficObserverFixture(t, now)
 	inventory := &changingEdgeNodeLister{nodes: []model.EdgeNode{node}}
-	o.Store = inventory
+	o.Nodes = inventory
 	o.Now = func() time.Time { return now }
 	o.Probe = func(_ context.Context, _, _, _, state string, _ time.Duration) (routeprobe.Proof, error) {
 		if now.Sub(start) < 2*time.Minute || state != "" {
@@ -492,7 +492,58 @@ func (f changingRolloutServingEdges) SelectSafeRolloutServingEdges(nodes []model
 	return f(nodes)
 }
 
+func TestSafeRolloutEdgeObserverRejectsServingLKGAndStaleHeartbeat(t *testing.T) {
+	t.Parallel()
+
+	now := time.Unix(1700000000, 0).UTC()
+	readyHeartbeat := now.Add(time.Second)
+	observer, app, release, _, proof := appTrafficObserverFixture(t, now)
+	observer.Nodes = staticEdgeNodeLister{nodes: []model.EdgeNode{
+		{
+			ID:                  "edge-live",
+			EdgeGroupID:         "edge-group-country-us",
+			Status:              model.EdgeHealthHealthy,
+			Healthy:             true,
+			CaddyRouteCount:     10,
+			RouteBundleVersion:  "routegen_live",
+			CaddyAppliedVersion: "routegen_live",
+			PublicIPv4:          "203.0.113.9",
+			ServingGeneration:   "routegen_live",
+			LastHeartbeatAt:     &readyHeartbeat,
+		},
+		{
+			ID:                 "edge-lkg",
+			EdgeGroupID:        "edge-group-country-de",
+			Status:             model.EdgeHealthHealthy,
+			Healthy:            true,
+			CaddyRouteCount:    10,
+			RouteBundleVersion: "routegen_new",
+			ServingGeneration:  "routegen_old",
+			LKGGeneration:      "routegen_old",
+			LastHeartbeatAt:    &readyHeartbeat,
+		},
+	}}
+
+	proof.EdgeID = "edge-live"
+	proof.GroupID = "edge-group-country-us"
+	proof.Version = "routegen_live"
+	observer.Probe = func(context.Context, string, string, string, string, time.Duration) (routeprobe.Proof, error) {
+		return proof, nil
+	}
+	observation, err := observer.ObserveOnce(context.Background(), app, release, 20, now)
+	if err != nil {
+		t.Fatalf("wait edge bundle: %v", err)
+	}
+	if observation.Ready || observation.RequiredNodes != 2 || observation.ReadyNodes != 1 {
+		t.Fatalf("expected one waiting LKG node, got %+v", observation)
+	}
+	if len(observation.WaitingNodes) != 1 || !strings.Contains(observation.WaitingNodes[0], "serving_lkg") {
+		t.Fatalf("expected serving_lkg waiting reason, got %+v", observation.WaitingNodes)
+	}
+}
+
 func TestSafeRolloutWaitForVerifiedServingPublication(t *testing.T) {
+	pending := errors.New("publication pending")
 	for _, mode := range []string{"converges", "changes during probe", "times out", "invalid evidence", "retains earlier member"} {
 		t.Run(mode, func(t *testing.T) {
 			now := time.Now().UTC()
@@ -503,6 +554,7 @@ func TestSafeRolloutWaitForVerifiedServingPublication(t *testing.T) {
 			o.Interval = time.Second
 			o.Membership = &rolloutMembershipFixture{machines: []model.Machine{{ClusterNodeName: node.ID, Policy: model.MachinePolicy{AllowEdge: true}}}}
 			polls, probes := 0, 0
+			o.PublicationPending = pending
 			o.ServingEdges = changingRolloutServingEdges(func(nodes []model.EdgeNode) ([]model.EdgeNode, error) {
 				polls++
 				if mode == "invalid evidence" {
@@ -512,7 +564,7 @@ func TestSafeRolloutWaitForVerifiedServingPublication(t *testing.T) {
 					return nodes, nil
 				}
 				if polls <= 2 || mode == "times out" {
-					return nil, fmt.Errorf("awaiting ACKs: %w", store.ErrSafeRolloutServingPublicationPending)
+					return nil, fmt.Errorf("awaiting ACKs: %w", pending)
 				}
 				if mode == "retains earlier member" {
 					return nil, nil
@@ -554,4 +606,12 @@ func TestSafeRolloutWaitForVerifiedServingPublication(t *testing.T) {
 			}
 		})
 	}
+}
+
+type staticEdgeNodeLister struct {
+	nodes []model.EdgeNode
+}
+
+func (l staticEdgeNodeLister) ListActiveEdgeNodes(string) ([]model.EdgeNode, []model.EdgeGroup, error) {
+	return l.nodes, nil, nil
 }

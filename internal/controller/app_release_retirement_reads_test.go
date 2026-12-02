@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/controller/internal/edgeevidence"
 	"fugue/internal/model"
 )
 
@@ -26,14 +27,14 @@ func TestRetirementPublicationReadsBoundedAndCancellationJoins(t *testing.T) {
 	ctx, cancel := context.WithCancel(withReleaseRetirementReadLimit(context.Background()))
 	defer cancel()
 	lister := blockingRetirementEdgeLister{make(chan struct{}, 100), make(chan struct{})}
-	observer := storeSafeRolloutEdgeBundleObserver{Store: lister}
+	observer := edgeevidence.Observer{Nodes: lister, AcquireRead: acquireReleaseRetirementRead}
 	var wg sync.WaitGroup
 	var cancelled atomic.Int32
 	for i := 0; i < 100; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := observer.requiredNodesForObservation(ctx)
+			_, err := observer.ReadRequiredNodes(ctx)
 			if errors.Is(err, context.Canceled) {
 				cancelled.Add(1)
 			} else if err != nil {

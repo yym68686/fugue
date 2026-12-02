@@ -1,4 +1,4 @@
-package controller
+package edgeevidence
 
 import (
 	"context"
@@ -26,7 +26,7 @@ func TestSafeRolloutLiveProofCanLeadHealthyInventory(t *testing.T) {
 			node.LKGGeneration = node.ServingGeneration
 			proof.Version = rolloutPublication("b", 43, 3)
 			inventory := &changingEdgeNodeLister{nodes: []model.EdgeNode{node}}
-			o.Store = inventory
+			o.Nodes = inventory
 			o.Probe = func(context.Context, string, string, string, string, time.Duration) (routeprobe.Proof, error) {
 				changeVersion := func(version string) {
 					inventory.nodes[0].RouteBundleVersion = version
@@ -56,7 +56,7 @@ func TestSafeRolloutLiveProofCanLeadHealthyInventory(t *testing.T) {
 				}
 				return proof, nil
 			}
-			got, err := o.observe(context.Background(), app, release, 20, now.Add(-time.Minute))
+			got, err := o.ObserveOnce(context.Background(), app, release, 20, now.Add(-time.Minute))
 			want := scenario == "heartbeat lags" || scenario == "heartbeat catches up"
 			if err != nil || got.Ready != want || got.RequiredNodes != 1 {
 				t.Fatalf("unexpected observation: %+v error=%v", got, err)
@@ -92,7 +92,7 @@ func TestSafeRolloutWaitCoversPublicationAndHeartbeatConvergence(t *testing.T) {
 			node.RouteBundleVersion = rolloutPublication("a", 42, 3)
 			node.CaddyAppliedVersion = node.RouteBundleVersion
 			inventory := &changingEdgeNodeLister{nodes: []model.EdgeNode{node}}
-			o.Store = inventory
+			o.Nodes = inventory
 			o.Now = func() time.Time { return now }
 			o.Interval = 30 * time.Second
 			o.Sleep = func(context.Context, time.Duration) error {

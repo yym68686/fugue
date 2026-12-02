@@ -15,7 +15,6 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/model"
-	"fugue/internal/routeprobe"
 	"fugue/internal/runtime"
 	"fugue/internal/store"
 )
@@ -1367,64 +1366,6 @@ func TestSafeZeroDowntimeRolloutIntegrationPreviousStableRollbackWindowRecoverab
 	if restored.Role != model.AppReleaseRoleStable || restored.Status != model.AppReleaseStatusServing {
 		t.Fatalf("expected previous release restored to serving stable, got %+v", restored)
 	}
-}
-
-func TestSafeRolloutEdgeObserverRejectsServingLKGAndStaleHeartbeat(t *testing.T) {
-	t.Parallel()
-
-	now := time.Unix(1700000000, 0).UTC()
-	readyHeartbeat := now.Add(time.Second)
-	observer, app, release, _, proof := appTrafficObserverFixture(t, now)
-	observer.Store = staticEdgeNodeLister{nodes: []model.EdgeNode{
-		{
-			ID:                  "edge-live",
-			EdgeGroupID:         "edge-group-country-us",
-			Status:              model.EdgeHealthHealthy,
-			Healthy:             true,
-			CaddyRouteCount:     10,
-			RouteBundleVersion:  "routegen_live",
-			CaddyAppliedVersion: "routegen_live",
-			PublicIPv4:          "203.0.113.9",
-			ServingGeneration:   "routegen_live",
-			LastHeartbeatAt:     &readyHeartbeat,
-		},
-		{
-			ID:                 "edge-lkg",
-			EdgeGroupID:        "edge-group-country-de",
-			Status:             model.EdgeHealthHealthy,
-			Healthy:            true,
-			CaddyRouteCount:    10,
-			RouteBundleVersion: "routegen_new",
-			ServingGeneration:  "routegen_old",
-			LKGGeneration:      "routegen_old",
-			LastHeartbeatAt:    &readyHeartbeat,
-		},
-	}}
-
-	proof.EdgeID = "edge-live"
-	proof.GroupID = "edge-group-country-us"
-	proof.Version = "routegen_live"
-	observer.Probe = func(context.Context, string, string, string, string, time.Duration) (routeprobe.Proof, error) {
-		return proof, nil
-	}
-	observation, err := observer.observe(context.Background(), app, release, 20, now)
-	if err != nil {
-		t.Fatalf("wait edge bundle: %v", err)
-	}
-	if observation.Ready || observation.RequiredNodes != 2 || observation.ReadyNodes != 1 {
-		t.Fatalf("expected one waiting LKG node, got %+v", observation)
-	}
-	if len(observation.WaitingNodes) != 1 || !strings.Contains(observation.WaitingNodes[0], "serving_lkg") {
-		t.Fatalf("expected serving_lkg waiting reason, got %+v", observation.WaitingNodes)
-	}
-}
-
-type staticEdgeNodeLister struct {
-	nodes []model.EdgeNode
-}
-
-func (l staticEdgeNodeLister) ListActiveEdgeNodes(string) ([]model.EdgeNode, []model.EdgeGroup, error) {
-	return l.nodes, nil, nil
 }
 
 type staticSafeRolloutEdgeObserver struct {

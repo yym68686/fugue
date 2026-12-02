@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/controller/internal/edgeevidence"
 	"fugue/internal/model"
 	retirement "fugue/internal/releaseretirement/contract"
 	"fugue/internal/routeproof"
@@ -179,8 +180,8 @@ func TestControllerReleaseMetadataPathsBoundPostgresTransfer(t *testing.T) {
 	})
 	t.Run("application traffic proof", func(t *testing.T) {
 		measure(t, func() {
-			observer := storeSafeRolloutEdgeBundleObserver{Traffic: state}
-			got, err := observer.expectedAppTrafficDigest(app, candidate, 20)
+			observer := edgeevidence.Observer{Traffic: state}
+			got, err := observer.ExpectedAppTrafficDigest(app, candidate, 20)
 			if err != nil {
 				t.Fatal(err)
 			}

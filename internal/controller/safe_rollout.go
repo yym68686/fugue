@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"fugue/internal/config"
+	"fugue/internal/controller/internal/edgeevidence"
 	"fugue/internal/model"
 	"fugue/internal/releaseflow"
 	"fugue/internal/runtime"
@@ -737,7 +738,10 @@ func (s *Service) edgeBundleObserverForSafeRollout() safeRolloutEdgeBundleObserv
 	if s != nil {
 		sleep = s.safeRolloutSleep
 	}
-	return storeSafeRolloutEdgeBundleObserver{Store: s.Store, Traffic: s.Store, Membership: s.Store, ServingEdges: s.Store, Sleep: sleep}
+	return edgeevidence.Observer{
+		Nodes: s.Store, Traffic: s.Store, Membership: s.Store, ServingEdges: s.Store, Sleep: sleep,
+		AcquireRead: acquireReleaseRetirementRead, PublicationPending: store.ErrSafeRolloutServingPublicationPending,
+	}
 }
 
 func (s *Service) recheckSafeRolloutCandidateBeforeRetire(ctx context.Context, op model.Operation, state *safeRolloutState, phase string, includeTrafficMetrics bool) bool {
