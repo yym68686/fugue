@@ -196,15 +196,13 @@ func (executor *ProcessExecutor) execute(ctx context.Context, snapshot Snapshot,
 		return ExecutionReceipt{Status: result.Status, Reason: guardianTerminalReason(result), RecordDigest: snapshot.Record.RecordDigest,
 			ReceiptDigest: result.ReceiptDigest, WorkerDrainPlanDigest: result.ExecutionPlanDigest}, nil
 	}
-	// The monitor repair/restore commands finish their monitor-pointer CAS and
-	// component Lease finalization before returning success.  A canonical
-	// workload receipt accompanied by a non-zero process result therefore does
-	// not prove that the metadata transaction completed.
+	// A canonical verified workload receipt accompanied by a non-zero
+	// process result does not prove the monitor CAS and Lease finalized.
 	degradedLKGRestored := operation == "repair-monitor" && result.Status == "recovery-required" &&
 		result.Reason == "continuous-repair-lkg-unproven" && result.LKGApplyCount == 1
-	if (operation == "repair-monitor" || operation == "restore-monitor" || operation == "adopt-committed-monitor") && runErr != nil &&
-		(result.Status == "verified" || result.Status == "compensated" || degradedLKGRestored) {
-		return ExecutionReceipt{}, fmt.Errorf("Guardian %s terminal metadata is unproven: %w", operation, runErr)
+	monitorOperation := operation == "repair-monitor" || operation == "restore-monitor" || operation == "adopt-committed-monitor"
+	if runErr != nil && (result.Status == "verified" || monitorOperation && (result.Status == "compensated" || degradedLKGRestored)) {
+		return ExecutionReceipt{}, fmt.Errorf("Guardian %s terminal metadata is unproven: %w: %s", operation, runErr, strings.TrimSpace(stderr.String()))
 	}
 	if runErr != nil && strings.TrimSpace(result.FailureClass) != "" {
 		detail := guardianTerminalReason(result)

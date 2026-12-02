@@ -3,9 +3,10 @@ package releaseguardian
 import (
 	"context"
 	"errors"
-	"fugue/internal/declarativerelease"
 	"testing"
 	"time"
+
+	"fugue/internal/declarativerelease"
 )
 
 func interruptedCommitSnapshot(t *testing.T, now time.Time) Snapshot {
@@ -15,6 +16,47 @@ func interruptedCommitSnapshot(t *testing.T, now time.Time) Snapshot {
 	s.Bundle.Release = declarativerelease.PlanRelease{ComponentID: s.Key.Component, Delivery: &declarativerelease.Delivery{Writer: "guardian", Group: s.Key.Group}, Transition: &declarativerelease.Transition{Type: "edge-group-ab", EdgeGroupAB: &declarativerelease.EdgeGroupABTransition{GroupID: "group-a"}}}
 	s.PreviousStatus = &ReleaseStatus{Component: s.Key.Component, Group: s.Key.Group, State: StateRecoveryRequired, CurrentRecordDigest: s.CurrentRecordDigest, TargetRecordDigest: s.Desired.RecordDigest, LastSuccessfulLKG: s.LastSuccessfulLKG, Reason: "desired rollout is fenced because the current component is degraded; local=DaemonSet release identity differs from the stable record"}
 	return s
+}
+
+func interruptedDeploymentSnapshot(t *testing.T, now time.Time) Snapshot {
+	s := interruptedCommitSnapshot(t, now)
+	s.Bundle.Release.Transition = nil
+	s.Bundle.Release.Workload = declarativerelease.Workload{APIVersion: "apps/v1", Kind: "Deployment", RolloutMode: "rolling"}
+	s.Bundle.Release.ExpectedPreviousPresent = true
+	s.Bundle.Prepared.Prewrite = declarativerelease.Observation{Present: true, UID: "deployment-uid", Generation: 4}
+	s.Bundle.Prepared.LKG.Present = true
+	s.Health.Local.Reason = interruptedDeploymentIdentity
+	s.PreviousStatus.Health = s.Health
+	s.PreviousStatus.Reason = Classify(s.CurrentRecordDigest, s.Desired.RecordDigest, s.Health).Reason
+	return s
+}
+
+func TestInterruptedDeploymentRecoveryIsLimitedToExactFailedRollingSuccessor(t *testing.T) {
+	now := time.Now().UTC()
+	if !CommittedMonitorRecoveryEligible(interruptedDeploymentSnapshot(t, now)) {
+		t.Fatal("exact interrupted rolling Deployment could not enter read-only recovery")
+	}
+	for name, change := range map[string]func(*Snapshot){
+		"nonrolling":       func(s *Snapshot) { s.Bundle.Release.Workload.RolloutMode = "recreate" },
+		"first install":    func(s *Snapshot) { s.Bundle.Prepared.LKG.Present = false },
+		"missing UID":      func(s *Snapshot) { s.Bundle.Prepared.Prewrite.UID = "" },
+		"already adopted":  func(s *Snapshot) { s.CurrentRecordDigest = s.Record.RecordDigest },
+		"already healthy":  func(s *Snapshot) { s.Health.Local.State = HealthHealthy },
+		"degraded intent":  func(s *Snapshot) { s.Bundle.Prepared.DegradedPredecessor = true },
+		"route unknown":    func(s *Snapshot) { s.Health.Route.State = HealthUnknown },
+		"changed plan":     func(s *Snapshot) { s.Bundle.Prepared.ConfigSHA = "other" },
+		"other LKG":        func(s *Snapshot) { s.PreviousStatus.LastSuccessfulLKG = s.Record.RecordDigest },
+		"rollback receipt": func(s *Snapshot) { s.PreviousStatus.RollbackReceiptDigest = testDigest },
+		"rollout receipt":  func(s *Snapshot) { s.PreviousStatus.RolloutReceiptDigest = testDigest },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := interruptedDeploymentSnapshot(t, now)
+			change(&s)
+			if CommittedMonitorRecoveryEligible(s) {
+				t.Fatal("unproven Deployment admitted to recovery")
+			}
+		})
+	}
 }
 
 func TestCommittedRecoveryRequiresExactCandidateAndHealthyServingLayers(t *testing.T) {

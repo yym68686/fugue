@@ -128,6 +128,28 @@ func TestProcessExecutorFailsClosedOnMissingReceipt(t *testing.T) {
 	}
 }
 
+func TestProcessExecutorRejectsVerifiedRolloutWithUnprovenMonitor(t *testing.T) {
+	configureInClusterExecutorFixture(t)
+	snapshot := processSnapshot(t)
+	result := processResult(t, "verified", "forward-verified")
+	raw, err := declarativerelease.CanonicalJSON(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "executor")
+	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' %q\nprintf 'monitor activation failed\\n' >&2\nexit 1\n", string(raw))
+	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	executor, err := NewProcessExecutor(path, "pod-uid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := executor.Rollout(t.Context(), snapshot); err == nil || !strings.Contains(err.Error(), "monitor activation failed") {
+		t.Fatalf("workload receipt was mistaken for stable metadata: %v", err)
+	}
+}
+
 func TestProcessExecutorRetainsTimeWindowNoWriteReceiptOnNonzeroExit(t *testing.T) {
 	configureInClusterExecutorFixture(t)
 	snapshot := processSnapshot(t)

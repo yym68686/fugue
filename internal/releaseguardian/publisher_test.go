@@ -696,6 +696,36 @@ func TestWaitForTerminalRecognizesSuccessAndExactLKGCompensation(t *testing.T) {
 	}
 }
 
+func TestWaitForTerminalDoesNotTreatInterruptedDeploymentAsSuccess(t *testing.T) {
+	now := time.Now().UTC()
+	s := interruptedDeploymentSnapshot(t, now)
+	s.PreviousStatus.ObservedAt = now.Format(time.RFC3339Nano)
+	interrupted, err := s.PreviousStatus.Seal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := declarativerelease.CanonicalJSON(interrupted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const namespace = "fugue-system"
+	client := kubernetesfake.NewSimpleClientset(&corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: statusName(s.Key), Namespace: namespace},
+		Data:       map[string]string{"status.json": string(raw)},
+	})
+	store, err := NewKubeStore(client, []TargetConfig{{Key: s.Key, Namespace: namespace, MonitorComponent: s.Key.Component, DependencyService: "test-service"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.now = func() time.Time { return now }
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	got, err := store.WaitForTerminal(ctx, s.Key, s.Desired, time.Second)
+	if got.StatusDigest != interrupted.StatusDigest || err == nil || !strings.Contains(err.Error(), "before the deadline") {
+		t.Fatalf("interrupted rollout did not remain pending until the deadline: %s %v", got.State, err)
+	}
+}
+
 func TestDegradedRouteTargetTerminalRequiresExactAcceptedTarget(t *testing.T) {
 	key := Key{Component: "edge-control-de", Group: "de"}
 	expected := DesiredRelease{APIVersion: APIVersion, Kind: DesiredReleaseKind, Component: key.Component, Group: key.Group, RecordDigest: testDigest, Generation: 2}

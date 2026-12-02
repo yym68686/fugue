@@ -157,6 +157,10 @@ func decodeStrictJSON(raw []byte, target any) error {
 }
 
 func (store *monitorStore) persistVerified(ctx context.Context, release declarativerelease.PlanRelease, files map[string][]byte, terminal declarativerelease.ExecutionResult) (monitorSnapshot, error) {
+	return store.persistVerifiedCAS(ctx, release, files, terminal, nil)
+}
+
+func (store *monitorStore) persistVerifiedCAS(ctx context.Context, release declarativerelease.PlanRelease, files map[string][]byte, terminal declarativerelease.ExecutionResult, expected *monitorSnapshot) (monitorSnapshot, error) {
 	if store == nil || store.client == nil || store.now == nil {
 		return monitorSnapshot{}, errors.New("release monitor store is unavailable")
 	}
@@ -209,6 +213,10 @@ func (store *monitorStore) persistVerified(ctx context.Context, release declarat
 		Data:       map[string]string{"recordName": recordName, "state.json": string(stateRaw)},
 	}
 	current, getErr := configMaps.Get(ctx, stateName, metav1.GetOptions{})
+	if expected != nil && (getErr != nil || expected.Namespace != release.Workload.Namespace || expected.StateName != stateName ||
+		string(current.UID) != expected.StateUID || current.ResourceVersion != expected.StateRV || current.Data["recordName"] != expected.RecordName) {
+		return monitorSnapshot{}, errors.New("component monitor pointer changed before verified activation CAS")
+	}
 	if apierrors.IsNotFound(getErr) {
 		current, getErr = configMaps.Create(ctx, desiredState, metav1.CreateOptions{})
 	} else if getErr == nil {

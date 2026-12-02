@@ -132,6 +132,42 @@ func TestMonitorStorePersistsImmutableRecordAndCASState(t *testing.T) {
 	}
 }
 
+func TestMonitorActivationCannotReplaceChangedPredecessorPointer(t *testing.T) {
+	ctx := t.Context()
+	parent, parentResult, release := monitorBundleFixture(t)
+	files, result, _ := monitorBundleFixtureBetween(t, strings.Repeat("b", 40), strings.Repeat("c", 40),
+		"sha256:"+strings.Repeat("2", 64), "sha256:"+strings.Repeat("3", 64), parent["forward.json"])
+	client := kubernetesfake.NewSimpleClientset()
+	store := &monitorStore{client: client.CoreV1(), now: time.Now}
+	before, err := store.persistVerified(ctx, release, parent, parentResult)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"UID", "resourceVersion", "recordName"} {
+		t.Run(field, func(t *testing.T) {
+			stale := before
+			switch field {
+			case "UID":
+				stale.StateUID += "other"
+			case "resourceVersion":
+				stale.StateRV += "1"
+			case "recordName":
+				stale.RecordName += "other"
+			}
+			if _, err := store.persistVerifiedCAS(ctx, release, files, result, &stale); err == nil || !strings.Contains(err.Error(), "pointer changed") {
+				t.Fatalf("stale %s was allowed to activate the monitor: %v", field, err)
+			}
+		})
+	}
+	after, err := store.load(ctx, release.Workload.Namespace, release.ComponentID)
+	if err != nil || after.RecordName != before.RecordName {
+		t.Fatalf("rejected CAS moved the pointer: %s %v", after.RecordName, err)
+	}
+	if adopted, err := store.persistVerifiedCAS(ctx, release, files, result, &after); err != nil || adopted.Bundle.Record.ConfigSHA != strings.Repeat("c", 40) {
+		t.Fatalf("exact predecessor could not advance: %s %v", adopted.Bundle.Record.ConfigSHA, err)
+	}
+}
+
 func TestMonitorStoreRejectsTamperedVerifiedFiles(t *testing.T) {
 	files, terminal, release := monitorBundleFixture(t)
 	files["lkg.json"] = bytes.Replace(files["lkg.json"], []byte(strings.Repeat("a", 40)), []byte(strings.Repeat("c", 40)), 1)

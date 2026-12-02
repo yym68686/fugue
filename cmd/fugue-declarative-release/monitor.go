@@ -90,9 +90,10 @@ func runAdoptCommittedMonitorContext(parent context.Context, args []string, outp
 	if err != nil {
 		return err
 	}
-	if release.Delivery == nil || release.Delivery.Writer != "guardian" || release.Transition == nil ||
-		release.Transition.Type != "edge-group-ab" || release.Transition.EdgeGroupAB == nil {
-		return errors.New("committed monitor adoption is allowed only for a Guardian Edge A/B publication")
+	deploymentRecovery := releaseguardian.SupportsCommittedDeploymentRecovery(release, prepared)
+	edgeRecovery := release.Transition != nil && release.Transition.Type == "edge-group-ab" && release.Transition.EdgeGroupAB != nil
+	if release.Delivery == nil || release.Delivery.Writer != "guardian" || (!deploymentRecovery && !edgeRecovery) {
+		return errors.New("committed monitor adoption requires a supported Guardian publication")
 	}
 	key := releaseguardian.Key{Component: release.ComponentID, Group: release.Delivery.Group}
 	candidate, err := releaseguardian.DecodeExecutionBundle(files, key)
@@ -127,6 +128,9 @@ func runAdoptCommittedMonitorContext(parent context.Context, args []string, outp
 		return err
 	}
 	monitorAdopted := monitorBundleMatchesExecution(stableMonitor.Bundle, files, prepared)
+	if deploymentRecovery && !exactCommittedDeploymentFence(before, candidate) {
+		return errors.New("Guardian is not fenced on the exact interrupted Deployment publication")
+	}
 	predecessorRecordDigest := before.CurrentRecordDigest
 	if monitorAdopted {
 		stable, stableErr := committedStableRecord(key, release, artifact, prepared, stableMonitor.Bundle.Record)
@@ -155,6 +159,9 @@ func runAdoptCommittedMonitorContext(parent context.Context, args []string, outp
 	lkgMonitorDigest, err := verifyPublishedGuardianCandidate(ctx, client, release.Workload.Namespace, key, candidateRecord, files)
 	if err != nil {
 		return err
+	}
+	if deploymentRecovery && before.LKGMonitorRecordDigest != lkgMonitorDigest {
+		return errors.New("Guardian Deployment predecessor differs from its immutable publication")
 	}
 	if _, _, err := loadBoundExecutionLKG(ctx, monitor, candidate, release, lkgMonitorDigest); err != nil {
 		return err
@@ -195,19 +202,39 @@ func runAdoptCommittedMonitorContext(parent context.Context, args []string, outp
 	if result.Status != "verified" {
 		return releaseHeld(fmt.Errorf("committed authority reconciliation ended with status=%s reason=%s detail=%s", result.Status, result.Reason, result.FailureDetail))
 	}
-	adopted := freshMonitor
-	if !monitorAdopted {
-		adopted, err = monitor.persistVerified(ctx, release, files, result)
+	if deploymentRecovery {
+		if err := verifyCommittedDeployment(ctx, cluster, release, prepared, result.Final, files["forward.json"]); err != nil {
+			return releaseHeld(err)
+		}
+		current, err := guardian.Load(ctx, key)
+		if err != nil || current.Desired != fresh.Desired || current.DesiredResourceVersion != fresh.DesiredResourceVersion ||
+			current.LKGMonitorRecordDigest != lkgMonitorDigest || !exactCommittedDeploymentFence(current, candidate) {
+			return releaseHeld(errors.New("Guardian Deployment fence changed before monitor activation"))
+		}
+		if err := lease.requireHeld(ctx, held); err != nil {
+			return releaseHeld(err)
+		}
+		if _, err := monitor.persistVerifiedCAS(ctx, release, files, result, &freshMonitor); err != nil {
+			return releaseHeld(err)
+		}
+		// Ordinary Guardian rollouts retain the published candidate identity.
+		// The independent prober must now report against it before CI can
+		// observe stable. No DesiredRelease or workload write is needed.
+	} else {
+		adopted := freshMonitor
+		if !monitorAdopted {
+			adopted, err = monitor.persistVerified(ctx, release, files, result)
+			if err != nil {
+				return releaseHeld(err)
+			}
+		}
+		stable, err := committedStableRecord(key, release, artifact, prepared, adopted.Bundle.Record)
 		if err != nil {
 			return releaseHeld(err)
 		}
-	}
-	stable, err := committedStableRecord(key, release, artifact, prepared, adopted.Bundle.Record)
-	if err != nil {
-		return releaseHeld(err)
-	}
-	if _, err := guardian.AdoptCurrentStable(ctx, key, fresh.Desired, fresh.DesiredResourceVersion, stable, adopted.Bundle.Record.RecordDigest); err != nil {
-		return releaseHeld(err)
+		if _, err := guardian.AdoptCurrentStable(ctx, key, fresh.Desired, fresh.DesiredResourceVersion, stable, adopted.Bundle.Record.RecordDigest); err != nil {
+			return releaseHeld(err)
+		}
 	}
 	if err := releaseHeld(nil); err != nil {
 		return err
@@ -218,6 +245,33 @@ func runAdoptCommittedMonitorContext(parent context.Context, args []string, outp
 	}
 	_, err = output.Write(append(raw, '\n'))
 	return err
+}
+
+func exactCommittedDeploymentFence(snapshot releaseguardian.Snapshot, candidate releaseguardian.ExecutionBundle) bool {
+	return releaseguardian.CommittedMonitorRecoveryEligible(snapshot) &&
+		snapshot.Bundle.Prepared.PlanDigest == candidate.Prepared.PlanDigest &&
+		snapshot.Bundle.Artifact.ReceiptDigest == candidate.Artifact.ReceiptDigest
+}
+
+func verifyCommittedDeployment(ctx context.Context, cluster declarativerelease.Cluster, release declarativerelease.PlanRelease, prepared declarativerelease.ExecutionPlan, final declarativerelease.Observation, manifest []byte) error {
+	if err := final.Validate(release); err != nil {
+		return err
+	}
+	if !final.Matches(prepared.Forward, release, false) || final.Primary != prepared.Prewrite.Primary ||
+		final.UID != prepared.Prewrite.UID || final.Generation-1 != prepared.Prewrite.Generation {
+		return errors.New("Deployment does not prove the exact in-place successor of the prepared workload")
+	}
+	if err := cluster.VerifyOwnershipConverged(ctx, release, manifest); err != nil {
+		return err
+	}
+	current, err := cluster.Observe(ctx, release, prepared.Forward, manifest)
+	if err != nil {
+		return err
+	}
+	if !current.Matches(prepared.Forward, release, false) || !current.SameSpecIdentity(final) {
+		return errors.New("Deployment resources changed during committed verification")
+	}
+	return nil
 }
 
 func committedGuardianCandidateFenced(snapshot releaseguardian.Snapshot, key releaseguardian.Key, candidate releaseguardian.ReleaseRecord) bool {

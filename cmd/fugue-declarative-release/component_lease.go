@@ -136,7 +136,7 @@ func (coordinator *componentLeaseCoordinator) acquire(ctx context.Context, relea
 	if parseErr != nil {
 		return heldComponentLease{}, parseErr
 	}
-	if currentHolder == holder {
+	if currentHolder == holder && coordinator.now().UTC().Before(renewTime.Add(time.Duration(componentLeaseDurationSeconds)*time.Second)) {
 		return heldLeaseFromObject(current, holder)
 	}
 	if currentHolder != "" && coordinator.now().UTC().Before(renewTime.Add(time.Duration(componentLeaseDurationSeconds)*time.Second)) {
@@ -155,6 +155,19 @@ func (coordinator *componentLeaseCoordinator) acquire(ctx context.Context, relea
 		return heldComponentLease{}, fmt.Errorf("acquire expired component lease with resourceVersion CAS: %w", err)
 	}
 	return heldLeaseFromObject(updated, holder)
+}
+
+func (coordinator *componentLeaseCoordinator) requireHeld(ctx context.Context, held heldComponentLease) error {
+	current, err := coordinator.client.Leases(held.Namespace).Get(ctx, held.Name, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("read component lease before monitor activation: %w", err)
+	}
+	holder, _, renewed, err := parseComponentLease(current)
+	if err != nil || string(current.UID) != held.UID || current.ResourceVersion != held.ResourceVersion || holder != held.Holder ||
+		!coordinator.now().UTC().Before(renewed.Add(time.Duration(componentLeaseDurationSeconds)*time.Second)) {
+		return errors.New("component lease changed or expired before monitor activation")
+	}
+	return nil
 }
 
 func (coordinator *componentLeaseCoordinator) guardianHolderOrphaned(ctx context.Context, release declarativerelease.PlanRelease, currentHolder, requestedHolder string) (bool, error) {

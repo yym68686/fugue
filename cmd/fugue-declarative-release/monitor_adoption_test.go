@@ -1,11 +1,66 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"strings"
 	"testing"
 
+	"fugue/internal/declarativerelease"
 	"fugue/internal/releaseguardian"
 )
+
+type deploymentRecoveryObserver struct {
+	declarativerelease.Cluster
+	observation declarativerelease.Observation
+	ownership   error
+}
+
+func (o deploymentRecoveryObserver) Observe(context.Context, declarativerelease.PlanRelease, declarativerelease.TargetIdentity, []byte) (declarativerelease.Observation, error) {
+	return o.observation, nil
+}
+
+func (o deploymentRecoveryObserver) VerifyOwnershipConverged(context.Context, declarativerelease.PlanRelease, []byte) error {
+	return o.ownership
+}
+
+func TestVerifyCommittedDeploymentRequiresExactSuccessorAndFreshOwnership(t *testing.T) {
+	files, terminal, release := monitorBundleFixture(t)
+	plan, err := declarativerelease.DecodePlan(bytes.NewReader(files["release-plan.json"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := declarativerelease.DecodeRecordedExecutionPlan(bytes.NewReader(files["execution-plan.json"]), plan, files["forward.json"], files["lkg.json"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"exact", "recreated", "other generation", "partial", "ownership drift", "resource drift"} {
+		t.Run(name, func(t *testing.T) {
+			final := terminal.Final
+			final.Generation, final.ObservedGeneration = prepared.Prewrite.Generation+1, prepared.Prewrite.Generation+1
+			observer := deploymentRecoveryObserver{observation: final}
+			switch name {
+			case "recreated":
+				final.UID = "recreated"
+			case "other generation":
+				final.Generation++
+				final.ObservedGeneration++
+			case "partial":
+				final.Ready--
+			case "ownership drift":
+				observer.ownership = errors.New("ownership drift")
+			case "resource drift":
+				observer.observation.Resources = append([]declarativerelease.ResourceObservation(nil), final.Resources...)
+				observer.observation.Resources[0].UID = "recreated resource"
+			}
+			err := verifyCommittedDeployment(t.Context(), observer, release, prepared, final, files["forward.json"])
+			if (err == nil) != (name == "exact") {
+				t.Fatalf("unexpected successor verification result: %v", err)
+			}
+		})
+	}
+}
 
 func TestCommittedGuardianCandidateFenceRequiresExactPublishedFailure(t *testing.T) {
 	key := releaseguardian.Key{Component: "edge-worker-de", Group: "de"}

@@ -450,6 +450,7 @@ func (store *KubeStore) WaitForTerminal(ctx context.Context, key Key, expected D
 	}
 	started := store.now().UTC().Add(-interval)
 	var drainWait ReleaseStatus
+	var deploymentRecoveryWait ReleaseStatus
 	var statusReadErr error
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -475,7 +476,7 @@ func (store *KubeStore) WaitForTerminal(ctx context.Context, key Key, expected D
 							return status, errors.New("Guardian release restored its LKG; the healthy LKG superseded the candidate")
 						}
 					case StateDegraded:
-						if degradedRouteTargetTerminal(status, expected) {
+						if deploymentRecoveryWait.StatusDigest == "" && degradedRouteTargetTerminal(status, expected) {
 							return status, nil
 						}
 					case StateRecoveryRequired:
@@ -486,6 +487,10 @@ func (store *KubeStore) WaitForTerminal(ctx context.Context, key Key, expected D
 						// that has not become the LKG still fails immediately.
 						if status.TargetRecordDigest == expected.RecordDigest &&
 							(status.CurrentRecordDigest != expected.RecordDigest || status.LastSuccessfulLKG != expected.RecordDigest) {
+							if interruptedDeploymentStatus(status, expected) {
+								deploymentRecoveryWait = status
+								break
+							}
 							return status, fmt.Errorf("Guardian release ended in %s: %s", status.State, status.Reason)
 						}
 					case StateLKGStable:
@@ -522,6 +527,9 @@ func (store *KubeStore) WaitForTerminal(ctx context.Context, key Key, expected D
 			}
 			if statusReadErr != nil {
 				return ReleaseStatus{}, fmt.Errorf("Guardian terminal status unavailable: %w (last read: %v)", ctx.Err(), statusReadErr)
+			}
+			if deploymentRecoveryWait.StatusDigest != "" {
+				return deploymentRecoveryWait, fmt.Errorf("Guardian did not verify the interrupted Deployment before the deadline: %w", ctx.Err())
 			}
 			return ReleaseStatus{}, ctx.Err()
 		case <-ticker.C:
