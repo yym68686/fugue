@@ -44,6 +44,11 @@ class APIReleaseIdentityTests(unittest.TestCase):
             ("configmap", stable_name): cm(stable_name, {
                 "record.json": json.dumps({"component": "api", "recordDigest": stable,
                                            "forwardManifestDigest": manifest_digest}),
+                "artifact-receipt.json": json.dumps({"component": "api", "configSha": old_rev,
+                                                     "immutableRef": image, "topDigest": stable}),
+                "release-plan.json": json.dumps({"releases": [{"component": "api", "health": [
+                    {"name": "fixture", "type": "pod-http", "expected": "<ok>&"},
+                ]}]}),
                 "execution-plan.json": json.dumps({"component": "api", "forward": {
                     "configSha": old_rev, "manifestSha": old_rev, "manifestDigest": manifest_digest,
                     "ociRevision": old_rev, "imageRef": image}})}, True),
@@ -73,6 +78,7 @@ class APIReleaseIdentityTests(unittest.TestCase):
         read, _ = self.fixture(drift=True)
         report = snapshot(read)
         self.assertTrue(report["releaseRecordsVerified"])
+        self.assertEqual("published_candidate", report["desired"]["source"])
         self.assertEqual("2" * 40, report["deployment"]["template"]["ociRevision"])
         self.assertEqual("1" * 40, report["stable"]["ociRevision"])
         self.assertEqual("1" * 40, report["stable"]["manifestSha"])
@@ -81,6 +87,20 @@ class APIReleaseIdentityTests(unittest.TestCase):
         self.assertTrue(report["pods"][0]["containers"][0]["ready"])
         self.assertNotIn("private-fixture", json.dumps(report))
         self.assertNotIn("api-pod", json.dumps(report))
+
+    def test_desired_can_point_back_to_canonical_stable_without_candidate_configmap(self):
+        read, objects = self.fixture()
+        desired_name = "fugue-desired-release-api-global"
+        digest = "sha256:533e1e7dfd94152dc493ed8e76540b07dcf5d652c16d9240489e15f19523f5ff"
+        objects[("configmap", desired_name)]["data"]["desired.json"] = json.dumps({"recordDigest": digest})
+        del objects[("configmap", "fugue-guardian-record-api-global-" + "b" * 16)]
+        report = snapshot(read)
+        self.assertTrue(report["releaseRecordsVerified"])
+        self.assertEqual(digest, report["stable"]["guardianRecordDigest"])
+        self.assertEqual(digest, report["desired"]["recordDigest"])
+        self.assertEqual("stable_monitor", report["desired"]["source"])
+        # Record resolution alone does not declare Guardian healthy.
+        self.assertEqual("recovery_required", report["guardian"]["state"])
 
     def test_rejects_moving_deployment_or_mutable_record(self):
         read, _ = self.fixture(move=True)

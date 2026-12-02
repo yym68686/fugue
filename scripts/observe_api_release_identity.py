@@ -1,5 +1,6 @@
 """Capture release identity without printing manifests, environment or secrets."""
 
+import hashlib
 import json
 import re
 import subprocess
@@ -34,6 +35,36 @@ def get(resource, name=None, *, selector=None):
     return json.loads(result.stdout)
 
 
+def canonical_digest(value):
+    # The release envelope and health probes contain only the JSON types
+    # used here by declarativerelease.CanonicalJSON, without floating point.
+    raw = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    for char in "<>&\u2028\u2029":
+        raw = raw.replace(char, f"\\u{ord(char):04x}")
+    return "sha256:" + hashlib.sha256(raw.encode()).hexdigest()
+
+
+def canonical_stable_target(data, stable):
+    # Settled LKG records are derived from the immutable monitor bundle.
+    # They need not have a separate published candidate ConfigMap.
+    receipt = json.loads(data["artifact-receipt.json"])
+    plan = json.loads(data["release-plan.json"])
+    releases = [r for r in plan["releases"] if r["component"] == "api"]
+    image = stable["image"]
+    if (len(releases) != 1 or not isinstance(releases[0]["health"], list) or
+            not image or not stable["configSha"] or
+            receipt["component"] != "api" or receipt["configSha"] != stable["configSha"] or
+            receipt["immutableRef"] != image or receipt["topDigest"] != image.split("@", 1)[1]):
+        raise ValueError("stable monitor artifact or health contract is not bound")
+    record = {"apiVersion": "release.fugue.dev/v1", "kind": "ReleaseRecord",
+              "component": "api", "group": "global", "configSha": stable["configSha"],
+              "imageDigest": receipt["topDigest"], "manifestDigest": stable["manifestDigest"],
+              "lkgRecordDigest": stable["recordDigest"],
+              "healthContractDigest": canonical_digest(releases[0]["health"]), "recordDigest": ""}
+    record["recordDigest"] = canonical_digest(record)
+    return record
+
+
 def release_records(read, require_unchanged):
     monitor = read("configmap", "fugue-release-monitor-api")
     desired = read("configmap", "fugue-desired-release-api-global")
@@ -49,30 +80,37 @@ def release_records(read, require_unchanged):
     if monitor["data"]["recordName"] != stable_name:
         raise ValueError("stable monitor pointer is inconsistent")
     stable = read("configmap", stable_name)
-    target_record = read("configmap", "fugue-guardian-record-api-global-" + target[7:23])
     stable_record = json.loads(stable["data"]["record.json"])
     execution = json.loads(stable["data"]["execution-plan.json"])
-    candidate = json.loads(target_record["data"]["guardian-record.json"])
     forward = execution["forward"]
     manifest_sha = token(forward["manifestSha"], SHA)
     manifest_digest = token(forward["manifestDigest"], DIGEST)
-    if (not stable["immutable"] or not target_record["immutable"] or
-            stable_record["recordDigest"] != digest or candidate["recordDigest"] != target or
+    if (stable.get("immutable") is not True or stable_record["recordDigest"] != digest or
             stable_record["component"] != "api" or execution["component"] != "api" or
-            not manifest_sha or not manifest_digest or stable_record["forwardManifestDigest"] != manifest_digest or
-            candidate["component"] != "api" or candidate["group"] != "global"):
-        raise ValueError("release records are not bound to the expected identities")
+            not manifest_sha or not manifest_digest or stable_record["forwardManifestDigest"] != manifest_digest):
+        raise ValueError("stable monitor record is not bound to the expected identity")
+    stable_summary = {"recordDigest": digest, "configSha": token(forward["configSha"], SHA),
+                      "manifestSha": manifest_sha, "manifestDigest": manifest_digest,
+                      "ociRevision": token(forward["ociRevision"], SHA),
+                      "image": token(forward["imageRef"], IMAGE)}
+    canonical = canonical_stable_target(stable["data"], stable_summary)
+    if canonical["recordDigest"] == target:
+        candidate, source = canonical, "stable_monitor"
+    else:
+        target_record = read("configmap", "fugue-guardian-record-api-global-" + target[7:23])
+        candidate = json.loads(target_record["data"]["guardian-record.json"])
+        if (target_record.get("immutable") is not True or candidate["recordDigest"] != target or
+                candidate["component"] != "api" or candidate["group"] != "global"):
+            raise ValueError("candidate release record is not bound to the expected identity")
+        source = "published_candidate"
     for obj in (monitor, desired, status):
         require_unchanged("configmap", obj)
 
     return {
-        "stable": {"recordDigest": digest, "configSha": token(forward["configSha"], SHA),
-                   "manifestSha": manifest_sha, "manifestDigest": manifest_digest,
-                   "ociRevision": token(forward["ociRevision"], SHA),
-                   "image": token(forward["imageRef"], IMAGE)},
+        "stable": {**stable_summary, "guardianRecordDigest": canonical["recordDigest"]},
         "desired": {"recordDigest": target, "configSha": token(candidate["configSha"], SHA),
                     "imageDigest": token(candidate["imageDigest"], DIGEST),
-                    "lkgRecordDigest": token(candidate["lkgRecordDigest"], DIGEST)},
+                    "lkgRecordDigest": token(candidate["lkgRecordDigest"], DIGEST), "source": source},
         "guardian": {"currentRecordDigest": token(guardian_status["currentRecordDigest"], DIGEST),
                      "targetRecordDigest": token(guardian_status["targetRecordDigest"], DIGEST),
                      "state": token(guardian_status["state"], r"[a-z_]{1,40}")},
@@ -140,7 +178,9 @@ def snapshot(read=get):
         # deliberately not proof of an accepted or recovered release.
         label = ("release records not bound or unstable"
                  if isinstance(err, ValueError) else "release records unavailable or malformed")
-        raise IncompleteIdentity(f"{label}: {stage}", report) from None
+        detail = f"{label}: {stage}"
+        require_unchanged("deployment", deployment)
+        raise IncompleteIdentity(detail, report) from None
     require_unchanged("deployment", deployment)
     return {**report, **records, "releaseRecordsVerified": True}
 
