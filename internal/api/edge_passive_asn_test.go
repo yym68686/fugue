@@ -9,6 +9,7 @@ import (
 	"fugue/internal/dnsserver"
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
+	"fugue/internal/passiveasn/checkpoint"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
 )
@@ -62,12 +63,12 @@ func TestPassiveASNDNSProofOnlyPersistsForExactServingIdentity(t *testing.T) {
 		Publication: dnsserver.DNSDecisionPublication{ArtifactID: "a", ReleaseSetID: "r", FencingToken: 1}}
 	prior := current
 	prior.WireVerified = true
-	if got := current.inherit(prior); !got.WireVerified || got.Verified {
+	if got := current.Inherit(prior); !got.WireVerified || got.Verified {
 		t.Fatal("lost wire proof after journal turnover or counted it as ASN evidence", got)
 	}
 	legacy := current
 	legacy.Verified = true
-	if got := current.inherit(legacy); !got.WireVerified || !got.Verified {
+	if got := current.Inherit(legacy); !got.WireVerified || !got.Verified {
 		t.Fatal("legacy classified proof did not carry its implied wire verification", got)
 	}
 	for _, mutate := range []func(*passiveASNDNSProof){
@@ -78,7 +79,7 @@ func TestPassiveASNDNSProofOnlyPersistsForExactServingIdentity(t *testing.T) {
 	} {
 		replacement := current
 		mutate(&replacement)
-		if got := replacement.inherit(legacy); got.WireVerified || got.Verified {
+		if got := replacement.Inherit(legacy); got.WireVerified || got.Verified {
 			t.Fatal("changed backend inherited prior serving evidence", got)
 		}
 	}
@@ -126,7 +127,7 @@ func TestPassiveASNRetainsLatestOriginalComparisonThroughRestart(t *testing.T) {
 		ASN: 64496, Family: 4, Left: edgequality.PassiveEndpoint{EdgeID: "edge-a"},
 		Right: edgequality.PassiveEndpoint{EdgeID: "edge-b"}, ObservedAt: ts, Preferred: "edge-a",
 	}
-	saved, changed, _ := retainPassiveASN(passiveASNCheckpoint{}, "mapping", []edgequality.PassiveASNComparison{cmp})
+	saved, changed, _ := checkpoint.RetainComparisons(passiveASNCheckpoint{}, "mapping", []edgequality.PassiveASNComparison{cmp})
 	if !changed || len(saved.Comparisons) != 1 {
 		t.Fatal(saved)
 	}
@@ -136,24 +137,24 @@ func TestPassiveASNRetainsLatestOriginalComparisonThroughRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, next := range [][]edgequality.PassiveASNComparison{nil, {cmp}} {
-		got, changed, _ := retainPassiveASN(restored, "mapping", next)
+		got, changed, _ := checkpoint.RetainComparisons(restored, "mapping", next)
 		if changed || got.Comparisons[cmp.Key()].Preferred != "edge-a" {
 			t.Fatal("absent or identical samples displaced history", got)
 		}
 	}
 	older := cmp
 	older.ObservedAt, older.Preferred = ts.Add(-time.Minute), "edge-b"
-	got, changed, _ := retainPassiveASN(restored, "mapping", []edgequality.PassiveASNComparison{older})
+	got, changed, _ := checkpoint.RetainComparisons(restored, "mapping", []edgequality.PassiveASNComparison{older})
 	if changed || got.Comparisons[cmp.Key()].Preferred != "edge-a" {
 		t.Fatal("older observation replaced latest result", got)
 	}
 	newer := older
 	newer.ObservedAt = ts.Add(240 * time.Hour)
-	got, changed, _ = retainPassiveASN(restored, "mapping", []edgequality.PassiveASNComparison{newer})
+	got, changed, _ = checkpoint.RetainComparisons(restored, "mapping", []edgequality.PassiveASNComparison{newer})
 	if !changed || !reflect.DeepEqual(got.Comparisons[cmp.Key()], newer) {
 		t.Fatal("new valid result did not supersede history", got)
 	}
-	got, changed, _ = retainPassiveASN(restored, "changed-mapping", nil)
+	got, changed, _ = checkpoint.RetainComparisons(restored, "changed-mapping", nil)
 	if changed || len(got.Comparisons) != 0 {
 		t.Fatal("reused history with incompatible mapping", got)
 	}

@@ -8,16 +8,12 @@ import (
 
 	"fugue/internal/edgequality"
 	"fugue/internal/passiveasn"
+	"fugue/internal/passiveasn/checkpoint"
 )
 
 const passiveFleetSnapshotMaxBindings = 4096
 
-// Fleet snapshots alone grant no candidate or readiness authority.
-type passiveFleetSnapshot struct {
-	At       time.Time              `json:"at"`
-	Ranks    []passiveasn.FleetRank `json:"ranks"`
-	Bindings []passiveasn.Binding   `json:"bindings"`
-}
+type passiveFleetSnapshot = checkpoint.FleetSnapshot
 
 func capturePassiveFleet(now time.Time, ranks []passiveasn.FleetRank, batches ...[]edgequality.PassiveASNComparison) passiveFleetSnapshot {
 	if len(ranks) < 2 || len(ranks) > 64 {
@@ -58,7 +54,7 @@ func capturePassiveFleet(now time.Time, ranks []passiveasn.FleetRank, batches ..
 	return out
 }
 
-func (p passiveFleetSnapshot) matches(now time.Time, live []passiveasn.FleetRank, resolve func(netip.Prefix) uint32) bool {
+func matchesPassiveFleet(p passiveFleetSnapshot, now time.Time, live []passiveasn.FleetRank, resolve func(netip.Prefix) uint32) bool {
 	if p.At.IsZero() || p.At.After(now) || len(p.Bindings) == 0 || len(p.Bindings) > passiveFleetSnapshotMaxBindings ||
 		len(live) < 2 || len(live) > 64 || len(live) != len(p.Ranks) {
 		return false
@@ -82,12 +78,12 @@ func selectPassiveFleet(now time.Time, family int, endpoints []edgequality.Passi
 	replayAt time.Time, replayComparisons, replayEstimates []edgequality.PassiveASNComparison, previous passiveFleetSnapshot, resolve func(netip.Prefix) uint32,
 ) (live, effective []passiveasn.FleetRank, retained passiveFleetSnapshot, fallbackAt time.Time) {
 	live = passiveasn.RankFleet(family, endpoints, comparisons, estimates)
-	if !previous.matches(now, live, resolve) {
+	if !matchesPassiveFleet(previous, now, live, resolve) {
 		previous = passiveFleetSnapshot{}
 	}
 	if !slices.ContainsFunc(live, func(r passiveasn.FleetRank) bool { return r.Tier == 0 }) {
 		retained = capturePassiveFleet(now, live, comparisons, estimates)
-		if !retained.matches(now, live, resolve) {
+		if !matchesPassiveFleet(retained, now, live, resolve) {
 			retained = previous
 		}
 		return live, live, retained, time.Time{}
@@ -96,14 +92,14 @@ func selectPassiveFleet(now time.Time, family int, endpoints []edgequality.Passi
 	// not by mixing individual ranks or counting a tie as a win.
 	if replayAt.After(previous.At) && (len(replayComparisons) != 0 || len(replayEstimates) != 0) {
 		prior := passiveasn.RankFleet(family, endpoints, replayComparisons, replayEstimates)
-		if snap := capturePassiveFleet(replayAt, prior, replayComparisons, replayEstimates); snap.matches(now, live, resolve) {
+		if snap := capturePassiveFleet(replayAt, prior, replayComparisons, replayEstimates); matchesPassiveFleet(snap, now, live, resolve) {
 			previous = snap
 		}
 	}
 	if previous.At.IsZero() {
 		if scored := passiveasn.RankComparableFleet(live, comparisons, estimates); len(scored) != 0 {
 			snapshot := capturePassiveFleet(now, scored, comparisons, estimates)
-			if snapshot.matches(now, live, resolve) {
+			if matchesPassiveFleet(snapshot, now, live, resolve) {
 				return live, scored, snapshot, time.Time{}
 			}
 		}

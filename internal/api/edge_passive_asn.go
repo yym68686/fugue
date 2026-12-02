@@ -13,40 +13,14 @@ import (
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/passiveasn"
+	"fugue/internal/passiveasn/checkpoint"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformsafety"
 )
 
-type passiveASNCheckpoint struct {
-	CohortExploration bool                                        `json:"cohort_exploration,omitempty"`
-	Mapping           string                                      `json:"mapping"`
-	Comparisons       map[string]edgequality.PassiveASNComparison `json:"comparisons"`
-	Cohorts           []passiveasn.Binding                        `json:"cohorts,omitempty"`
-	ObservedAt        time.Time                                   `json:"observed_at,omitempty"`
-	DNSProofs         map[string]passiveASNDNSProof               `json:"dns_proofs,omitempty"`
-	ExplorationHolds  []edgequality.PassiveEndpoint               `json:"exploration_holds,omitempty"`
-	Estimates         map[string]edgequality.PassiveASNComparison `json:"fleet_estimates,omitempty"`
-	FleetSnapshots    map[int]passiveFleetSnapshot                `json:"fleet_snapshots,omitempty"`
-	FleetLive         map[int][2]passiveFleetSnapshot             `json:"fleet_live_windows,omitempty"`
-	FleetBootstrap    map[int]passiveFleetSnapshot                `json:"fleet_bootstrap,omitempty"`
-}
-
-type passiveASNDNSProof struct {
-	Process, PodUID, ScopeKey string
-	Publication               dnsserver.DNSDecisionPublication
-	WireVerified              bool
-	Verified                  bool // A replayable answer carried a classified client ASN.
-}
-
-func (p passiveASNDNSProof) inherit(prior passiveASNDNSProof) passiveASNDNSProof {
-	if p.Process != prior.Process || p.PodUID != prior.PodUID || p.ScopeKey != prior.ScopeKey || p.Publication != prior.Publication {
-		return p
-	}
-	p.WireVerified = p.WireVerified || prior.WireVerified || prior.Verified
-	p.Verified = p.Verified || prior.Verified
-	return p
-}
+type passiveASNCheckpoint = checkpoint.State
+type passiveASNDNSProof = checkpoint.DNSProof
 
 type passiveASNWindow struct {
 	passiveobservation.Window
@@ -224,8 +198,8 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 			if mapping == risMapping {
 				comparisons = passiveobservation.RevalidateComparisons(comparisons, resolver)
 			}
-			next, changed, saturated := retainPassiveASN(last, mapping, comparisons)
-			provisional, _, _ := retainPassiveASN(passiveASNCheckpoint{Mapping: last.Mapping, Comparisons: last.Estimates}, mapping, estimates)
+			next, changed, saturated := checkpoint.RetainComparisons(last, mapping, comparisons)
+			provisional, _, _ := checkpoint.RetainComparisons(passiveASNCheckpoint{Mapping: last.Mapping, Comparisons: last.Estimates}, mapping, estimates)
 			next.Estimates = provisional.Comparisons
 			var admittedEstimates []edgequality.PassiveASNComparison
 			for _, estimate := range next.Estimates {
@@ -286,7 +260,7 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 			next.Cohorts = passiveobservation.RetainCohorts(passiveobservation.CollectCohorts(append(samples, prior...), identities, resolver), next.Cohorts, resolver)
 			next.DNSProofs = window.dnsProofs
 			for node, proof := range next.DNSProofs {
-				proof = proof.inherit(last.DNSProofs[node])
+				proof = proof.Inherit(last.DNSProofs[node])
 				next.DNSProofs[node] = proof
 				if proof.WireVerified {
 					window.DNSWireVerified++
@@ -368,28 +342,6 @@ func (s *Server) passiveASNSignedMappings(ctx context.Context) ([]platformconfig
 		return nil, errors.New("passive ASN DNS client mappings invalid or out of bounds")
 	}
 	return input.Clients, nil
-}
-
-func retainPassiveASN(last passiveASNCheckpoint, mapping string, comparisons []edgequality.PassiveASNComparison) (passiveASNCheckpoint, bool, int) {
-	changed := false
-	if last.Mapping != mapping || last.Comparisons == nil {
-		last = passiveASNCheckpoint{Mapping: mapping, Comparisons: make(map[string]edgequality.PassiveASNComparison)}
-		changed = len(comparisons) > 0
-	}
-	saturated := 0
-	for _, next := range comparisons {
-		key := next.Key()
-		before, exists := last.Comparisons[key]
-		if exists && !next.ObservedAt.After(before.ObservedAt) {
-			continue
-		}
-		if !exists && len(last.Comparisons) >= edgequality.MaxPassiveASNComparisons {
-			saturated++
-			continue
-		}
-		last.Comparisons[key], changed = next, true
-	}
-	return last, changed, saturated
 }
 
 func (s *Server) observePassiveASNDNS(ctx context.Context, policies []platformconfig.DNSClientPolicy, window *passiveASNWindow) {

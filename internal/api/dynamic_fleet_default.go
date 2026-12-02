@@ -99,7 +99,7 @@ func (s *Server) loadFleetDefaultRanks(ctx context.Context, now time.Time) fleet
 }
 
 func fleetDefaultUsableSnapshot(snapshot passiveFleetSnapshot, family int, now time.Time, maxAge time.Duration, resolve func(netip.Prefix) uint32) passiveFleetSnapshot {
-	if now.Sub(snapshot.At) > maxAge || !snapshot.matches(now, snapshot.Ranks, resolve) {
+	if now.Sub(snapshot.At) > maxAge || !matchesPassiveFleet(snapshot, now, snapshot.Ranks, resolve) {
 		return passiveFleetSnapshot{}
 	}
 	seen := map[string]bool{}
