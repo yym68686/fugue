@@ -110,9 +110,14 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 		})
 		if len(closed) != 0 {
 			for chunk := range slices.Chunk(closed, 128) {
-				if err := s.store.RecordEdgeNetworkSamples(writeCtx, chunk, time.Time{}); err != nil {
+				written, err := s.store.RecordEdgeAPIPassiveFrontSamples(writeCtx, chunk)
+				if err != nil {
 					read.status = "sample_store_unavailable"
 					break
+				}
+				if !written {
+					cancel()
+					return passiveobservation.Window{}, errors.New("passive ASN sample writer no longer holds ownership")
 				}
 			}
 		}

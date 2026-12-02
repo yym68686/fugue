@@ -22,23 +22,37 @@ func NewRepository(db *sql.DB, requestPrune func(context.Context, *sql.Tx, time.
 }
 
 func (s Repository) RecordEdgeNetworkSamples(ctx context.Context, samples []model.EdgeNetworkSample, pruneBefore time.Time) error {
-	return s.recordEdgeNetworkSamples(ctx, samples, pruneBefore, false)
+	_, err := s.recordEdgeNetworkSamples(ctx, samples, pruneBefore, false, nil)
+	return err
 }
 
 func (s Repository) RecordEdgeNetworkRouteWitnesses(ctx context.Context, samples []model.EdgeNetworkSample, pruneBefore time.Time) error {
-	return s.recordEdgeNetworkSamples(ctx, samples, pruneBefore, true)
+	_, err := s.recordEdgeNetworkSamples(ctx, samples, pruneBefore, true, nil)
+	return err
 }
 
-func (s Repository) recordEdgeNetworkSamples(ctx context.Context, samples []model.EdgeNetworkSample, pruneBefore time.Time, witnesses bool) error {
+type PassiveFrontWriteGuard func(context.Context, *sql.Tx) (bool, error)
+
+// RecordPassiveFrontSamples accepts only collector-bound Front evidence. It
+// never runs retention and cannot write without a guard held through commit.
+func (s Repository) RecordPassiveFrontSamples(ctx context.Context, samples []model.EdgeNetworkSample, guard PassiveFrontWriteGuard) (bool, error) {
+	if guard == nil {
+		return false, fmt.Errorf("passive Front observation requires a write guard")
+	}
+	return s.recordEdgeNetworkSamples(ctx, samples, time.Time{}, false, guard)
+}
+
+func (s Repository) recordEdgeNetworkSamples(ctx context.Context, samples []model.EdgeNetworkSample, pruneBefore time.Time, witnesses bool, guard PassiveFrontWriteGuard) (bool, error) {
 	if len(samples) > 128 {
-		return fmt.Errorf("network observation batch exceeds bound")
+		return false, fmt.Errorf("network observation batch exceeds bound")
 	}
 	for _, sample := range samples {
-		if (sample.Source == "route_tls_witness_v1") != witnesses {
-			return fmt.Errorf("network evidence source differs from collection")
+		if (sample.Source == "route_tls_witness_v1") != witnesses ||
+			(sample.Source == model.EdgeNetworkPassiveFrontSource) != (guard != nil) {
+			return false, fmt.Errorf("network evidence source differs from collection")
 		}
 		if err := model.ValidateEdgeNetworkSample(sample); err != nil {
-			return err
+			return false, err
 		}
 	}
 	// A heartbeat may carry 128 observations. Send one bounded INSERT so
@@ -51,7 +65,7 @@ func (s Repository) recordEdgeNetworkSamples(ctx context.Context, samples []mode
 	for i, sample := range samples {
 		raw, err := json.Marshal(sample)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if i > 0 {
 			query.WriteString(", ")
@@ -63,26 +77,34 @@ func (s Repository) recordEdgeNetworkSamples(ctx context.Context, samples []mode
 	query.WriteString(" ON CONFLICT (edge_id, id) DO NOTHING")
 	transaction, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer transaction.Rollback()
+	if guard != nil {
+		if allowed, err := guard(ctx, transaction); err != nil || !allowed {
+			return false, err
+		}
+	}
 	if !pruneBefore.IsZero() {
 		allowed, err := s.requestPrune(ctx, transaction, pruneBefore)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if allowed {
 			if _, err := transaction.ExecContext(ctx, `DELETE FROM fugue_edge_network_samples WHERE observed_at < $1`, pruneBefore); err != nil {
-				return err
+				return false, err
 			}
 		}
 	}
 	if len(samples) > 0 {
 		if _, err := transaction.ExecContext(ctx, query.String(), args...); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return transaction.Commit()
+	if err := transaction.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (s Repository) ListEdgeNetworkSamples(ctx context.Context, hostname string, since time.Time, limit int) ([]model.EdgeNetworkSample, error) {

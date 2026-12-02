@@ -37,13 +37,15 @@ func (s *Store) WithAPIPassiveASNObservation(ctx context.Context, run func() err
 // that advances the checkpoint. Any eventual transfer must take the exclusive
 // form of this lock before changing the owner row.
 func (s *Store) UpdateAPIPassiveASNCheckpoint(ctx context.Context, update func([]byte) ([]byte, error)) (bool, error) {
-	return s.updateObservationCheckpoint(ctx, passiveASNCheckpointKey, update, func(ctx context.Context, tx *sql.Tx) (bool, error) {
-		var locked bool
-		if err := tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1,0))`, passiveASNWriterKey).Scan(&locked); err != nil || !locked {
-			return false, err
-		}
-		return apiOwnsPassiveASN(ctx, tx)
-	})
+	return s.updateObservationCheckpoint(ctx, passiveASNCheckpointKey, update, lockAPIPassiveASNWrite)
+}
+
+func lockAPIPassiveASNWrite(ctx context.Context, tx *sql.Tx) (bool, error) {
+	var locked bool
+	if err := tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1,0))`, passiveASNWriterKey).Scan(&locked); err != nil || !locked {
+		return false, err
+	}
+	return apiOwnsPassiveASN(ctx, tx)
 }
 
 type passiveASNWriterQuery interface {

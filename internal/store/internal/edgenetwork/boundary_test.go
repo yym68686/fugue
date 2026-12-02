@@ -17,9 +17,10 @@ func TestEdgeNetworkWritesStayOnCollectionPorts(t *testing.T) {
 	const repository = "internal/store/internal/edgenetwork/"
 	const adapter = "internal/store/edge_network.go"
 	ports := map[string]map[string]bool{
-		"RecordEdgeNetworkRouteWitnesses": {"internal/api/edge_network_witness.go": true, "internal/api/client_probe_capacity.go": true},
-		"RecordEdgeNetworkSamples":        {"internal/api/edge_nodes.go": true, "internal/api/edge_passive_asn.go": true},
-		"RecordEdgeClientProbeReport":     {"internal/api/client_probe.go": true},
+		"RecordEdgeNetworkRouteWitnesses":  {"internal/api/edge_network_witness.go": true, "internal/api/client_probe_capacity.go": true},
+		"RecordEdgeNetworkSamples":         {"internal/api/edge_nodes.go": true},
+		"RecordEdgeAPIPassiveFrontSamples": {"internal/api/edge_passive_asn.go": true},
+		"RecordEdgeClientProbeReport":      {"internal/api/client_probe.go": true},
 	}
 	for _, sourceTree := range []string{"internal", "cmd"} {
 		if err := filepath.WalkDir(filepath.Join(root, sourceTree), func(path string, entry fs.DirEntry, err error) error {

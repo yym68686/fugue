@@ -19,6 +19,10 @@ func (s *Store) RecordEdgeNetworkSamples(ctx context.Context, samples []model.Ed
 	return s.edgeNetwork().RecordEdgeNetworkSamples(ctx, samples, pruneBefore)
 }
 
+func (s *Store) RecordEdgeAPIPassiveFrontSamples(ctx context.Context, samples []model.EdgeNetworkSample) (bool, error) {
+	return s.edgeNetwork().RecordPassiveFrontSamples(ctx, samples, lockAPIPassiveASNWrite)
+}
+
 func (s *Store) RecordEdgeNetworkRouteWitnesses(ctx context.Context, samples []model.EdgeNetworkSample, pruneBefore time.Time) error {
 	return s.edgeNetwork().RecordEdgeNetworkRouteWitnesses(ctx, samples, pruneBefore)
 }
