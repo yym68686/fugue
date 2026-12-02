@@ -1628,8 +1628,16 @@ jobs:
           PLAN: ${{ runner.temp }}/fugue-production-release-plan.json
         run: |
           set -euo pipefail
-          observer=scripts/observe_api_release_identity.py
-          if git diff --quiet "$BASE_SHA" HEAD -- "$observer"; then exit 0; fi
+          declaration=deploy/releases/api/identity-observation.json
+          if git diff --quiet "$BASE_SHA" HEAD -- "$declaration"; then exit 0; fi
+          test "$(git rev-parse HEAD^)" = "$BASE_SHA"
+          test -f "$declaration" && test ! -L "$declaration"
+          jq -e 'keys == ["request", "schema"] and
+            .schema == "fugue.api-release-identity-request/v1" and
+            (.request | type == "string" and test("^[1-9][0-9]{0,8}$"))' "$declaration" >/dev/null
+          git diff --exit-code "$BASE_SHA" HEAD -- . \
+            ":(exclude)$declaration" ':(exclude).github/workflows/ci.yml' \
+            ':(exclude)internal/declarativerelease/workflow_test.go'
           jq -e '((.releases // []) | length) == 0' "$PLAN" >/dev/null
           echo 'selected=true' >> "$GITHUB_OUTPUT"
       - name: Admit a single-component Automation Shadow continuity observation
@@ -6877,16 +6885,27 @@ jobs:
         run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false, persist-credentials: false}
-      - name: Observe only when the read-only diagnostic is explicitly changed
+      - name: Capture the current API release identity without changing it
         id: observe
         env: {BASE_SHA: '${{ github.event.before }}'}
         run: |
           set -euo pipefail
+          declaration=deploy/releases/api/identity-observation.json
           observer=scripts/observe_api_release_identity.py
-          if git diff --quiet "$BASE_SHA" HEAD -- "$observer"; then exit 0; fi
+          test -f "$declaration" && test ! -L "$declaration"
           test -f "$observer" && test ! -L "$observer"
           test "$(git rev-parse HEAD^)" = "$BASE_SHA"
-          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          if git diff --quiet "$BASE_SHA" HEAD -- "$declaration"; then
+            echo "::error::API identity observation request was not changed by this push"
+            exit 1
+          fi
+          git fetch --no-tags origin refs/heads/main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD ||
+             ! git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- "$declaration" "$observer" .github/workflows/ci.yml; then
+            echo "::error::API identity observation request or implementation was superseded on main"
+            exit 1
+          fi
+          echo "Reading the live Deployment and immutable release records"
           python3 -B -m scripts.observe_api_release_identity > "$RUNNER_TEMP/fugue-api-release-identity.json"
           echo 'captured=true' >> "$GITHUB_OUTPUT"
       - name: Retain selected release identity evidence
