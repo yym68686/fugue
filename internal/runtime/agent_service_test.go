@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -20,6 +21,58 @@ import (
 	"fugue/internal/localwal"
 	"fugue/internal/model"
 )
+
+func TestAgentRestartUsesPersistedIdentityWithoutEnrollment(t *testing.T) {
+	t.Parallel()
+
+	const runtimeID = "runtime_fixture"
+	const runtimeKey = "enrollment-fixture-key"
+	dir := t.TempDir()
+	statePath := filepath.Join(dir, "agent-state.json")
+	if err := os.WriteFile(statePath, []byte(`{"runtime_id":"runtime_fixture","runtime_key":"enrollment-fixture-key"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cellPath := filepath.Join(dir, "cell-store.json")
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var heartbeat, poll bool
+	transport := agentRestartTransport(func(r *http.Request) (*http.Response, error) {
+		if r.Header.Get("Authorization") != "Bearer "+runtimeKey {
+			t.Errorf("request %s did not use the persisted identity", r.URL.Path)
+		}
+		switch r.Method + " " + r.URL.Path {
+		case "POST /v1/agent/heartbeat":
+			heartbeat = true
+		case "GET /v1/agent/operations":
+			poll = true
+			cancel()
+		default:
+			t.Errorf("unexpected agent request %s %s", r.Method, r.URL.Path)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"tasks":[]}`))}, nil
+	})
+	cfg := config.AgentConfig{
+		ServerURL: "http://agent-fixture.invalid", StateFile: statePath, CellStorePath: cellPath,
+		WorkDir: filepath.Join(dir, "work"), HeartbeatEvery: time.Hour, PollInterval: time.Hour,
+	}
+	service := NewAgentService(cfg, log.New(io.Discard, "", 0))
+	service.HTTPClient = &http.Client{Transport: transport}
+	if err := service.Run(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("restart did not reach the authenticated poll: %v", err)
+	}
+	if service.Config.RuntimeID != runtimeID || service.Config.RuntimeKey != runtimeKey || !heartbeat || !poll {
+		t.Fatal("agent did not restore its runtime identity before sending requests")
+	}
+	if _, err := os.Stat(cellPath); err != nil {
+		t.Fatalf("agent did not persist its separate cell store: %v", err)
+	}
+}
+
+type agentRestartTransport func(*http.Request) (*http.Response, error)
+
+func (f agentRestartTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
 
 func TestAgentPollFailureWritesRuntimeAutonomyWAL(t *testing.T) {
 	t.Parallel()

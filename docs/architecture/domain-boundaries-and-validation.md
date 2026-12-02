@@ -701,6 +701,14 @@ pins `7499563a6` as the last-known-good image; the workflow did not apply it.
 This verifies an independent rollout with progress under the same fence, not
 fault isolation, an independent rollback, or completion of Gate D.
 
+The [restricted backup repository rollout](https://github.com/yym68686/fugue/actions/runs/46784081259)
+replaced Worker revision `6e98a68c6` with `8475cd7d2` at the exact artifact
+digest. Both API Pods stayed on `4c1070576`. The PostgreSQL primary and the
+ownership epoch at December 1, 17:56:47 UTC stayed stable. The replacement
+committed a queue scan at 01:38:56 UTC and finished a newly created global
+retention job at 01:43:56 UTC on December 2. The predecessor remained the
+verified last-known-good image.
+
 The [API backup executor retirement](https://github.com/yym68686/fugue/actions/runs/46544064418)
 applied `a607e7c28`, but the Actions job lost its Kubernetes connection
 while reading Guardian status. Its first attempt retained the pre-rollout
@@ -734,12 +742,16 @@ the Gate D canary and rollback witnesses.
 
 The control-plane API, Controller, and setup command construct the same
 PostgreSQL Store using `FUGUE_DATABASE_URL`. `Store.Init` and the schema
-bootstrap require that database. Production workload definitions source that
-variable from a database secret. Verify this boundary with the Store startup
-and disposable PostgreSQL integration cases in `make test-postgres`.
+bootstrap require that database. On December 2, the live API and Controller
+both sourced that variable from a Kubernetes Secret.
+`TestStoreStartupRequiresPostgres` independently verifies that initialization,
+schema bootstrap and readiness reject a missing database. The production
+control-plane Store has no JSON file backend to retire.
 
 The agent's `FUGUE_AGENT_STATE_FILE` stores its enrolled runtime identity and
 key on the cell. It is read before enrollment and loaded alongside the
-separate cell store. Preserve it across restarts and upgrades. A future
-replacement needs a separate migration and rollback that prove the existing
-runtime identity survives without enrollment or permission changes.
+separate cell store. `TestAgentRestartUsesPersistedIdentityWithoutEnrollment`
+starts the real agent loop against the existing JSON format and verifies that
+heartbeat and polling use the saved key without enrolling. Preserve both
+files across restarts and upgrades. A replacement needs its own migration
+and rollback evidence.
