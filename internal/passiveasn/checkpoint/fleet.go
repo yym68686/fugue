@@ -12,6 +12,20 @@ import (
 
 const passiveFleetSnapshotMaxBindings = 4096
 
+func (p FleetSnapshot) Usable(family int, now time.Time, maxAge time.Duration, resolve func(netip.Prefix) uint32) FleetSnapshot {
+	if now.Sub(p.At) > maxAge || !p.Matches(now, p.Ranks, resolve) {
+		return FleetSnapshot{}
+	}
+	seen := map[string]bool{}
+	for _, rank := range p.Ranks {
+		if rank.Family != family || now.Sub(rank.EvidenceAt) > maxAge || seen[rank.Edge.EdgeID] {
+			return FleetSnapshot{}
+		}
+		seen[rank.Edge.EdgeID] = true
+	}
+	return p
+}
+
 // CaptureFleet binds the observed ranks to the exact prefixes that supported them.
 func CaptureFleet(now time.Time, ranks []passiveasn.FleetRank, batches ...[]edgequality.PassiveASNComparison) FleetSnapshot {
 	if len(ranks) < 2 || len(ranks) > 64 {

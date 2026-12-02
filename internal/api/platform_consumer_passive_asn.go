@@ -14,6 +14,7 @@ import (
 	"fugue/internal/httpx"
 	"fugue/internal/model"
 	"fugue/internal/passiveasn"
+	"fugue/internal/passiveasn/checkpoint"
 	"fugue/internal/passiveasn/evidence"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
@@ -142,7 +143,7 @@ func (s *Server) makePassiveASNPublication(ctx context.Context, a model.Platform
 	}
 	raw, err := s.store.ReadPassiveASNCheckpoint(ctx)
 	var cp passiveASNCheckpoint
-	if err != nil || len(raw) > 4<<20 || json.Unmarshal(raw, &cp) != nil || cp.ObservedAt.IsZero() ||
+	if err != nil || len(raw) > checkpoint.MaxBytes || json.Unmarshal(raw, &cp) != nil || cp.ObservedAt.IsZero() ||
 		cp.ObservedAt.After(now) || now.Sub(cp.ObservedAt) >= passiveasn.PublicationTTL {
 		return p, false
 	}
@@ -163,7 +164,7 @@ func (s *Server) makePassiveASNPublication(ctx context.Context, a model.Platform
 	if err != nil {
 		return p, false
 	}
-	if cp.Mapping == "ripe-ris-v1" {
+	if cp.Mapping == checkpoint.RISMapping {
 		mapping, sourceAt := s.passiveASN.Mapping()
 		for _, policy := range policies {
 			if len(policy.Rules) != 0 {

@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -61,9 +60,8 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 	for _, policy := range policies {
 		useRIS = useRIS && len(policy.Rules) == 0
 	}
-	const risMapping = "ripe-ris-v1"
 	if lookup, sourceAt := s.passiveASN.Mapping(); useRIS && lookup != nil && now.Sub(sourceAt) <= passiveasn.MaxSourceAge {
-		resolver, mapping, window.BGPSourceAt = lookup, risMapping, sourceAt
+		resolver, mapping, window.BGPSourceAt = lookup, checkpoint.RISMapping, sourceAt
 	}
 	nodes, _, err := s.store.ListActiveEdgeNodes("")
 	if err != nil {
@@ -183,108 +181,27 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 	// Replay the preceding real window before raw storage prunes it. Never
 	// mix widely separated windows or promote its original timestamps.
 	historical, priorCoverage := edgequality.ComparePassiveASN(prior, identities, resolver, previousWindowEnd)
-	comparisons := append(slices.Clone(historical), currentComparisons...)
 	currentEstimates := coverage.FleetEstimates
-	estimates := append(slices.Clone(priorCoverage.FleetEstimates), currentEstimates...)
 	coverage.FleetEstimates = nil
 	window.Coverage = coverage
-	var ranks []passiveobservation.FleetStatus
+	var ranks []checkpoint.FleetStatus
 	// Observe each selected authority even when it received no new sample.
 	// Read failure never fails or renews the measurement history.
 	s.observePassiveASNDNS(ctx, policies, &window)
-	if rules > 0 || mapping == risMapping {
-		const maxCheckpointBytes = 4 << 20
+	if rules > 0 || mapping == checkpoint.RISMapping {
+		input := checkpoint.AdvanceInput{
+			Now: now, Complete: complete, PreviousEnd: previousWindowEnd,
+			Mapping: mapping, Resolve: resolver, Identities: identities,
+			Current: samples, Prior: prior, Holds: holds, DNSProofs: window.dnsProofs,
+			CurrentComparisons: currentComparisons, PreviousComparisons: historical,
+			CurrentEstimates: currentEstimates, PreviousEstimates: priorCoverage.FleetEstimates,
+		}
 		updated, err := s.store.UpdateAPIPassiveASNCheckpoint(ctx, func(raw []byte) ([]byte, error) {
-			if len(raw) > maxCheckpointBytes {
-				return nil, errors.New("passive ASN checkpoint exceeds bound")
-			}
-			last := passiveASNCheckpoint{}
-			if len(raw) > 0 && json.Unmarshal(raw, &last) != nil {
-				return nil, errors.New("passive ASN checkpoint is invalid")
-			}
-			if mapping == risMapping {
-				comparisons = evidence.RevalidateComparisons(comparisons, resolver)
-			}
-			next, changed, saturated := checkpoint.RetainComparisons(last, mapping, comparisons)
-			provisional, _, _ := checkpoint.RetainComparisons(passiveASNCheckpoint{Mapping: last.Mapping, Comparisons: last.Estimates}, mapping, estimates)
-			next.Estimates = provisional.Comparisons
-			var admittedEstimates []edgequality.PassiveASNComparison
-			for _, estimate := range next.Estimates {
-				if evidence.MatchesMapping(estimate, resolver) {
-					admittedEstimates = append(admittedEstimates, estimate)
-				}
-			}
-			window.Saturated = saturated
-			admitted := make([]edgequality.PassiveASNComparison, 0, len(next.Comparisons))
-			for _, comparison := range next.Comparisons {
-				if mapping == risMapping && !evidence.MatchesMapping(comparison, resolver) {
-					continue
-				}
-				window.Retained++
-				admitted = append(admitted, comparison)
-				if comparison.Preferred != "" {
-					window.Preferring++
-				}
-			}
-			next.FleetSnapshots = make(map[int]passiveFleetSnapshot, 2)
-			next.FleetLive = make(map[int][2]passiveFleetSnapshot, 2)
-			next.FleetBootstrap = make(map[int]passiveFleetSnapshot, 2)
-			for _, family := range []int{4, 6} {
-				var endpoints []edgequality.PassiveEndpoint
-				for edge, id := range identities {
-					address := id.IPv4
-					if family == 6 {
-						address = id.IPv6
-					}
-					if address != "" {
-						endpoints = append(endpoints, edgequality.PassiveEndpoint{EdgeID: edge, GroupID: id.GroupID, Address: address})
-					}
-				}
-				live, effective, snapshot, fallbackAt := checkpoint.SelectFleet(now, family, endpoints, admitted, admittedEstimates,
-					previousWindowEnd, historical, priorCoverage.FleetEstimates, last.FleetSnapshots[family], resolver)
-				if !snapshot.At.IsZero() {
-					next.FleetSnapshots[family] = snapshot
-				}
-				current := checkpoint.CaptureFleet(complete, passiveasn.RankFleet(family, endpoints, currentComparisons), currentComparisons)
-				previous := checkpoint.CaptureFleet(previousWindowEnd, passiveasn.RankFleet(family, endpoints, historical), historical)
-				next.FleetLive[family] = [2]passiveFleetSnapshot{current, previous}
-				// A single new live window must not bypass the two-window gate
-				// by becoming the observer's diagnostic historical fallback.
-				bootstrap := last.FleetBootstrap[family]
-				if last.FleetLive == nil {
-					bootstrap = last.FleetSnapshots[family]
-				}
-				if !fleetDefaultUsableSnapshot(bootstrap, family, now, fleetDefaultMaxHistory, resolver).At.IsZero() {
-					next.FleetBootstrap[family] = bootstrap
-				}
-				for i, rank := range effective {
-					ranks = append(ranks, passiveobservation.FleetStatus{Rank: rank, Live: live[i], Historical: fallbackAt})
-				}
-			}
-			next.ObservedAt = now
-			next.CohortExploration = true
-			next.ExplorationHolds = holds
-			next.Cohorts = evidence.RetainCohorts(evidence.CollectCohorts(append(samples, prior...), identities, resolver), next.Cohorts, resolver)
-			next.DNSProofs = window.dnsProofs
-			for node, proof := range next.DNSProofs {
-				proof = proof.Inherit(last.DNSProofs[node])
-				next.DNSProofs[node] = proof
-				if proof.WireVerified {
-					window.DNSWireVerified++
-				}
-				if proof.Verified {
-					window.DNSVerified++
-				}
-			}
-			changed = changed || !last.ObservedAt.Equal(now)
-			if !changed {
-				return nil, nil
-			}
-			encoded, err := json.Marshal(next)
-			if len(encoded) > maxCheckpointBytes {
-				return nil, errors.New("new passive ASN checkpoint exceeds bound")
-			}
-			return encoded, err
+			next, result, err := checkpoint.Advance(raw, input)
+			ranks = result.Ranks
+			window.Retained, window.Preferring, window.Saturated = result.Retained, result.Preferring, result.Saturated
+			window.DNSVerified, window.DNSWireVerified = result.DNSVerified, result.DNSWireVerified
+			return next, err
 		})
 		if err != nil {
 			return passiveobservation.Window{}, err
