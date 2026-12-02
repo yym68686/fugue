@@ -1,4 +1,5 @@
-package passiveobservation
+// Package evidence evaluates passive ASN observations without I/O.
+package evidence
 
 import (
 	"net/netip"

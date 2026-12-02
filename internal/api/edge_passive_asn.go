@@ -14,6 +14,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/passiveasn"
 	"fugue/internal/passiveasn/checkpoint"
+	"fugue/internal/passiveasn/evidence"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformsafety"
@@ -47,7 +48,7 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 	if err != nil {
 		return passiveobservation.Window{}, err
 	}
-	resolver, rules, err := passiveobservation.BuildResolver(policies)
+	resolver, rules, err := evidence.BuildResolver(policies)
 	if err != nil {
 		return passiveobservation.Window{}, err
 	}
@@ -131,7 +132,7 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 		row := fleet[edge]
 		// Without a selected Front providing feedback, the endpoint may
 		// keep serving but must not receive exploratory traffic.
-		if row.Status == "ready" && !passiveobservation.ExplorationHold(row.Stats) {
+		if row.Status == "ready" && !evidence.ExplorationHold(row.Stats) {
 			continue
 		}
 		for _, address := range []string{id.IPv4, id.IPv6} {
@@ -202,21 +203,21 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 				return nil, errors.New("passive ASN checkpoint is invalid")
 			}
 			if mapping == risMapping {
-				comparisons = passiveobservation.RevalidateComparisons(comparisons, resolver)
+				comparisons = evidence.RevalidateComparisons(comparisons, resolver)
 			}
 			next, changed, saturated := checkpoint.RetainComparisons(last, mapping, comparisons)
 			provisional, _, _ := checkpoint.RetainComparisons(passiveASNCheckpoint{Mapping: last.Mapping, Comparisons: last.Estimates}, mapping, estimates)
 			next.Estimates = provisional.Comparisons
 			var admittedEstimates []edgequality.PassiveASNComparison
 			for _, estimate := range next.Estimates {
-				if passiveobservation.MatchesMapping(estimate, resolver) {
+				if evidence.MatchesMapping(estimate, resolver) {
 					admittedEstimates = append(admittedEstimates, estimate)
 				}
 			}
 			window.Saturated = saturated
 			admitted := make([]edgequality.PassiveASNComparison, 0, len(next.Comparisons))
 			for _, comparison := range next.Comparisons {
-				if mapping == risMapping && !passiveobservation.MatchesMapping(comparison, resolver) {
+				if mapping == risMapping && !evidence.MatchesMapping(comparison, resolver) {
 					continue
 				}
 				window.Retained++
@@ -263,7 +264,7 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 			next.ObservedAt = now
 			next.CohortExploration = true
 			next.ExplorationHolds = holds
-			next.Cohorts = passiveobservation.RetainCohorts(passiveobservation.CollectCohorts(append(samples, prior...), identities, resolver), next.Cohorts, resolver)
+			next.Cohorts = evidence.RetainCohorts(evidence.CollectCohorts(append(samples, prior...), identities, resolver), next.Cohorts, resolver)
 			next.DNSProofs = window.dnsProofs
 			for node, proof := range next.DNSProofs {
 				proof = proof.Inherit(last.DNSProofs[node])

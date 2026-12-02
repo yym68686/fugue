@@ -9,11 +9,11 @@ import (
 	"sync"
 	"time"
 
-	"fugue/internal/api/internal/passiveobservation"
 	"fugue/internal/dnsfacts"
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/passiveasn"
+	"fugue/internal/passiveasn/evidence"
 	"fugue/internal/platformconfig"
 )
 
@@ -65,7 +65,7 @@ func (s *Server) loadFleetDefaultRanks(ctx context.Context, now time.Time) fleet
 	if err != nil || len(policies) == 0 {
 		return input
 	}
-	resolve, ruleCount, err := passiveobservation.BuildResolver(policies)
+	resolve, ruleCount, err := evidence.BuildResolver(policies)
 	if err != nil {
 		return input
 	}

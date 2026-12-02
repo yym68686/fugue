@@ -9,12 +9,12 @@ import (
 	"strings"
 	"time"
 
-	"fugue/internal/api/internal/passiveobservation"
 	"fugue/internal/auth"
 	"fugue/internal/edgequality"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
 	"fugue/internal/passiveasn"
+	"fugue/internal/passiveasn/evidence"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformsafety"
@@ -159,7 +159,7 @@ func (s *Server) makePassiveASNPublication(ctx context.Context, a model.Platform
 		s.inspectDNSBackend(ctx, claims, platformcontrol.PlatformConsumerHeartbeatEnvelope{}, nil) == http.StatusOK {
 		p.Mode = "active"
 	}
-	lookup, _, err := passiveobservation.BuildResolver(policies)
+	lookup, _, err := evidence.BuildResolver(policies)
 	if err != nil {
 		return p, false
 	}
@@ -197,7 +197,7 @@ func (s *Server) makePassiveASNPublication(ctx context.Context, a model.Platform
 	}
 	slices.SortFunc(pairs, func(a, b edgequality.PassiveASNComparison) int { return strings.Compare(a.Key(), b.Key()) })
 	for _, pair := range pairs {
-		if !passiveobservation.MatchesMapping(pair, lookup) {
+		if !evidence.MatchesMapping(pair, lookup) {
 			continue
 		}
 		valid := true
