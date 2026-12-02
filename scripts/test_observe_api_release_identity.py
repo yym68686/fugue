@@ -1,0 +1,86 @@
+import json
+import unittest
+
+from scripts.observe_api_release_identity import snapshot
+
+
+class APIReleaseIdentityTests(unittest.TestCase):
+    def fixture(self, *, drift=False, move=False):
+        stable, desired = ("sha256:" + char * 64 for char in "ab")
+        old_rev, new_rev = (char * 40 for char in "12")
+        image = "ghcr.io/yym68686/fugue-api@" + stable
+        stable_name = "fugue-release-record-api-" + stable[7:23]
+        candidate_name = "fugue-guardian-record-api-global-" + desired[7:23]
+
+        def meta(name, uid, owner=None):
+            result = {"name": name, "uid": uid, "resourceVersion": "1"}
+            if owner is not None:
+                result["ownerReferences"] = [{"uid": owner, "controller": True}]
+            return result
+
+        def cm(name, data, immutable=False):
+            return {"metadata": meta(name, name), "data": data, "immutable": immutable}
+
+        deploy_name = "fugue-fugue-api"
+        api = {"name": "api", "image": image, "env": [{"name": "TOKEN", "value": "private-fixture"}]}
+        deployment = {
+            "metadata": {**meta(deploy_name, "deployment"), "generation": 5,
+                         "annotations": {"fugue.pro/production-config-sha": old_rev}},
+            "spec": {"template": {"metadata": {"annotations": {"fugue.pro/oci-revision": new_rev if drift else old_rev}},
+                                  "spec": {"containers": [api]}}},
+            "status": {"readyReplicas": 1, "observedGeneration": 5},
+        }
+        monitor_name = "fugue-release-monitor-api"
+        desired_name = "fugue-desired-release-api-global"
+        status_name = "fugue-release-status-api-global"
+        objects = {
+            ("deployment", deploy_name): deployment,
+            ("configmap", monitor_name): cm(monitor_name, {"recordName": stable_name,
+                "state.json": json.dumps({"recordDigest": stable})}),
+            ("configmap", desired_name): cm(desired_name, {"desired.json": json.dumps({"recordDigest": desired})}),
+            ("configmap", status_name): cm(status_name, {"status.json": json.dumps({
+                "currentRecordDigest": stable, "targetRecordDigest": desired, "state": "recovery_required"})}),
+            ("configmap", stable_name): cm(stable_name, {
+                "record.json": json.dumps({"component": "api", "recordDigest": stable}),
+                "execution-plan.json": json.dumps({"component": "api", "forward": {
+                    "configSha": old_rev, "ociRevision": old_rev, "imageRef": image}})}, True),
+            ("configmap", candidate_name): cm(candidate_name, {"guardian-record.json": json.dumps({
+                "component": "api", "group": "global", "recordDigest": desired,
+                "configSha": new_rev, "imageDigest": desired, "lkgRecordDigest": stable})}, True),
+            ("replicasets", None): {"items": [{"metadata": meta("api-rs", "rs", "deployment")}]},
+            ("pods", None): {"items": [{"metadata": meta("api-pod", "pod", owner),
+                "status": {"phase": phase, "containerStatuses": [{"name": "api", "ready": True, "imageID": image}]}}
+                for owner, phase in (("rs", "Running"), ("rs", "Failed"), ("unrelated", "Running"))]},
+        }
+        seen = set()
+
+        def read(resource, name=None, *, selector=None):
+            if resource in ("replicasets", "pods"):
+                self.assertEqual(selector, "app.kubernetes.io/component=api")
+            key = resource, name
+            obj = objects[key]
+            if move and key in seen and resource == "deployment":
+                return {**obj, "metadata": {**obj["metadata"], "resourceVersion": "2"}}
+            seen.add(key)
+            return obj
+
+        return read, objects
+
+    def test_reports_exact_identity_drift_and_omits_unowned_or_terminal_pods(self):
+        read, _ = self.fixture(drift=True)
+        report = snapshot(read)
+        self.assertEqual("2" * 40, report["deployment"]["template"]["ociRevision"])
+        self.assertEqual("1" * 40, report["stable"]["ociRevision"])
+        self.assertEqual(1, len(report["pods"]))
+        self.assertTrue(report["pods"][0]["containers"][0]["ready"])
+        self.assertNotIn("private-fixture", json.dumps(report))
+        self.assertNotIn("api-pod", json.dumps(report))
+
+    def test_rejects_moving_deployment_or_mutable_record(self):
+        read, _ = self.fixture(move=True)
+        with self.assertRaisesRegex(ValueError, "changed during observation"):
+            snapshot(read)
+        read, objects = self.fixture()
+        objects[("configmap", "fugue-release-record-api-" + "a" * 16)]["immutable"] = False
+        with self.assertRaisesRegex(ValueError, "not bound"):
+            snapshot(read)

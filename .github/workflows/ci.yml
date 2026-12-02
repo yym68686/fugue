@@ -1162,6 +1162,7 @@ jobs:
       release_matrix: ${{ steps.release.outputs.release_matrix }}
       release_components: ${{ steps.release.outputs.release_components }}
       automation_shadow_continuity: ${{ steps.automation_shadow_continuity.outputs.component }}
+      api_release_identity_observation: ${{ steps.api_release_identity_observation.outputs.selected }}
       edge_client_count: ${{ steps.release.outputs.edge_client_count }}
       edge_client_matrix: ${{ steps.release.outputs.edge_client_matrix }}
       edge_control_count: ${{ steps.release.outputs.edge_control_count }}
@@ -1619,6 +1620,18 @@ jobs:
             python3 -B -m scripts.artifact_content_storage --component "$component" --candidate-revision "$GITHUB_SHA"
           done <<< "$selected_components"
           "${RELEASE_TOOL}" emit-github-output "${PLAN}" "${GITHUB_OUTPUT}"
+      - name: Select an explicit read-only API release identity observation
+        id: api_release_identity_observation
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        env:
+          BASE_SHA: ${{ github.event.before }}
+          PLAN: ${{ runner.temp }}/fugue-production-release-plan.json
+        run: |
+          set -euo pipefail
+          observer=scripts/observe_api_release_identity.py
+          if git diff --quiet "$BASE_SHA" HEAD -- "$observer"; then exit 0; fi
+          jq -e '((.releases // []) | length) == 0' "$PLAN" >/dev/null
+          echo 'selected=true' >> "$GITHUB_OUTPUT"
       - name: Admit a single-component Automation Shadow continuity observation
         id: automation_shadow_continuity
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -6849,6 +6862,41 @@ jobs:
             ${{ runner.temp }}/fugue-sample-retention-after-api-rollout.json
           if-no-files-found: error
           retention-days: 30
+
+  api_release_identity_observation:
+    needs: prepush
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && needs.prepush.outputs.api_release_identity_observation == 'true' }}
+    runs-on: [self-hosted, linux, x64, fugue, control-plane]
+    timeout-minutes: 5
+    environment: production
+    concurrency: {group: fugue-production-controller, cancel-in-progress: false, queue: max}
+    permissions: {contents: read}
+    steps:
+      - name: Inspect generated metadata before checkout
+        working-directory: ${{ runner.temp }}
+        run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false, persist-credentials: false}
+      - name: Observe only when the read-only diagnostic is explicitly changed
+        id: observe
+        env: {BASE_SHA: '${{ github.event.before }}'}
+        run: |
+          set -euo pipefail
+          observer=scripts/observe_api_release_identity.py
+          if git diff --quiet "$BASE_SHA" HEAD -- "$observer"; then exit 0; fi
+          test -f "$observer" && test ! -L "$observer"
+          test "$(git rev-parse HEAD^)" = "$BASE_SHA"
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          python3 -B -m scripts.observe_api_release_identity > "$RUNNER_TEMP/fugue-api-release-identity.json"
+          echo 'captured=true' >> "$GITHUB_OUTPUT"
+      - name: Retain selected release identity evidence
+        if: steps.observe.outputs.captured == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: fugue-api-release-identity-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fugue-api-release-identity.json
+          if-no-files-found: error
+          retention-days: 14
 
   automation_shadow_writer_handoff:
     needs: prepush
