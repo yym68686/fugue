@@ -24,7 +24,9 @@ on:
           - api-assembly-runtime
           - app-origin-proxy-runtime
           - volume-usage-runtime
+          - cluster-inventory-runtime
           - controller-assembly-runtime
+          - drain-observation-runtime
           - store-assembly-runtime
           - store-bootstrap-runtime
           - store-runtime-repair

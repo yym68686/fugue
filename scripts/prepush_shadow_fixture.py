@@ -98,10 +98,22 @@ VOLUME_USAGE_RUNTIME = (
     f'"list persistent volumes ({SAMPLE_MARKER}): %w"',
 )
 
+CLUSTER_INVENTORY_RUNTIME = (
+    "internal/api/internal/clusterinventory/inventory.go",
+    'snapshotKey  = "inventory"',
+    f'snapshotKey  = "inventory-{SAMPLE_MARKER}"',
+)
+
 CONTROLLER_ASSEMBLY_RUNTIME = (
     "internal/controller/leader_election.go",
     '"controller leadership acquired"',
     f'"controller leadership acquired ({SAMPLE_MARKER})"',
+)
+
+DRAIN_OBSERVATION_RUNTIME = (
+    "internal/controller/internal/drainobservation/evidence.go",
+    'observations do not authorize retirement"',
+    f'observations do not authorize retirement ({SAMPLE_MARKER})"',
 )
 
 STORE_ASSEMBLY_RUNTIME = (
@@ -186,7 +198,9 @@ CASES = {
     "api-assembly-runtime": (API_ASSEMBLY_RUNTIME,),
     "app-origin-proxy-runtime": (APP_ORIGIN_PROXY_RUNTIME,),
     "volume-usage-runtime": (VOLUME_USAGE_RUNTIME,),
+    "cluster-inventory-runtime": (CLUSTER_INVENTORY_RUNTIME,),
     "controller-assembly-runtime": (CONTROLLER_ASSEMBLY_RUNTIME,),
+    "drain-observation-runtime": (DRAIN_OBSERVATION_RUNTIME,),
     "store-assembly-runtime": (STORE_ASSEMBLY_RUNTIME,),
     "store-bootstrap-runtime": (STORE_BOOTSTRAP_RUNTIME,),
     "store-runtime-repair": (STORE_RUNTIME_REPAIR,),
