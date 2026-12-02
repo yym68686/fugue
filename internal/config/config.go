@@ -161,6 +161,7 @@ type ControllerConfig struct {
 	BundleSigningPreviousKey                   string
 	BundleSigningPreviousKeyID                 string
 	BundleRevokedKeyIDs                        []string
+	PassiveASNInputPublisherEnabled            bool
 	MetricsBindAddr                            string
 	DatabaseURL                                string
 	Observability                              observability.Config
@@ -552,6 +553,7 @@ func ControllerFromEnv() ControllerConfig {
 		BundleSigningPreviousKey:                   strings.TrimSpace(os.Getenv("FUGUE_BUNDLE_SIGNING_PREVIOUS_KEY")),
 		BundleSigningPreviousKeyID:                 strings.TrimSpace(os.Getenv("FUGUE_BUNDLE_SIGNING_PREVIOUS_KEY_ID")),
 		BundleRevokedKeyIDs:                        getenvList("FUGUE_BUNDLE_REVOKED_KEY_IDS"),
+		PassiveASNInputPublisherEnabled:            getenvBool("FUGUE_CONTROLLER_PASSIVE_ASN_INPUT_PUBLISHER", false),
 		MetricsBindAddr:                            strings.TrimSpace(os.Getenv("FUGUE_CONTROLLER_METRICS_BIND_ADDR")),
 		DatabaseURL:                                getenv("FUGUE_DATABASE_URL", ""),
 		Observability:                              ObservabilityFromEnv(),

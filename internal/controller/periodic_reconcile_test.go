@@ -18,6 +18,17 @@ type periodicLoopStartWriter struct {
 	started chan struct{}
 }
 
+func TestPassiveASNInputPublisherRequiresLeaderElectionAndDatabase(t *testing.T) {
+	for _, c := range []config.ControllerConfig{
+		{PassiveASNInputPublisherEnabled: true, DatabaseURL: "postgres://unused"},
+		{PassiveASNInputPublisherEnabled: true, LeaderElectionEnabled: true},
+	} {
+		if err := (&Service{Config: c}).Run(t.Context()); err == nil || !strings.Contains(err.Error(), "requires controller leader election and PostgreSQL") {
+			t.Fatalf("started publisher without both prerequisites: %v", err)
+		}
+	}
+}
+
 func (w *periodicLoopStartWriter) Write(p []byte) (int, error) {
 	if strings.Contains(string(p), "controller listen connect error") {
 		w.once.Do(func() { close(w.started) })
