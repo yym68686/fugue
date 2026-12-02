@@ -38,12 +38,24 @@ func run(ctx context.Context, addr, dsn string, logger *log.Logger) error {
 		return errors.New("observation worker database prerequisites unavailable")
 	}
 	defer closePool()
+	passiveStartup, cancelPassiveStartup := context.WithTimeout(ctx, 10*time.Second)
+	passiveASN, err := openPassiveASN(passiveStartup, os.Getenv("FUGUE_PASSIVE_ASN_DATABASE_URL"), os.Getenv("FUGUE_CONTROL_PLANE_NAMESPACE"))
+	cancelPassiveStartup()
+	if err != nil {
+		return err
+	}
+	if passiveASN != nil {
+		defer passiveASN.close()
+	}
 	rollups := qualityrollup.New(storage.BeginRollupPass, logger)
 	qualityRetention := os.Getenv("FUGUE_OBSERVATION_QUALITY_EVIDENCE_RETENTION") == "enabled"
 	samplePolicyPath := os.Getenv("FUGUE_OBSERVATION_SAMPLE_RETENTION_POLICY_FILE")
 	heartbeatPolicyPath := os.Getenv("FUGUE_OBSERVATION_HEARTBEAT_RETENTION_POLICY_FILE")
 	heartbeatKeysPath := os.Getenv("FUGUE_OBSERVATION_HEARTBEAT_AUDIT_KEYS_FILE")
 	mux := http.NewServeMux()
+	if passiveASN != nil {
+		passiveASN.register(mux, ctx)
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ok\n"))
 	})
@@ -120,6 +132,9 @@ func run(ctx context.Context, addr, dsn string, logger *log.Logger) error {
 	defer stopWorker()
 	done := make(chan struct{})
 	var maintenanceDone []<-chan struct{}
+	if passiveASN != nil {
+		maintenanceDone = append(maintenanceDone, passiveASN.start(workerCtx, logger)...)
+	}
 	if qualityRetention {
 		retentionDone := make(chan struct{})
 		maintenanceDone = append(maintenanceDone, retentionDone)

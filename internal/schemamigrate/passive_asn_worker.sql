@@ -121,6 +121,17 @@ AS $function$
     SELECT 'observation/v1/' || encode(sha256(convert_to('edge-passive-asn-comparison/v1','UTF8')),'hex')
 $function$;
 
+-- Read back ownership and committed time even while the worker is in standby.
+-- No classification payload or raw checkpoint leaves the database here.
+CREATE OR REPLACE FUNCTION fugue_passive_asn.progress_v1()
+RETURNS TABLE(owner text, observed_at timestamptz)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
+AS $function$
+    SELECT fugue_passive_asn.owner_v1(),
+        (SELECT NULLIF(m.value::jsonb->>'observed_at','')::timestamptz
+         FROM public.fugue_meta m WHERE m.key=fugue_passive_asn.checkpoint_key_v1())
+$function$;
+
 -- Use the API's scheduler and writer locks, then check the owner from a fresh
 -- snapshot. A repeatable-read caller must not be able to use a stale owner
 -- snapshot taken before a handoff. Lock order is scheduler, owner, checkpoint.

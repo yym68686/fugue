@@ -85,6 +85,9 @@ func MigrateAll(ctx context.Context, databaseURL string) error {
 	if err := MigrateEdgeInstanceFencing(ctx, databaseURL); err != nil {
 		return fmt.Errorf("migrate edge-instance fencing schema: %w", err)
 	}
+	if err := MigratePassiveASNWorker(ctx, databaseURL); err != nil {
+		return err
+	}
 	if err := MigrateAppMail(ctx, databaseURL); err != nil {
 		return err
 	}

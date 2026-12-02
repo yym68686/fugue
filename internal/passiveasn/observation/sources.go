@@ -64,6 +64,16 @@ func (s *Sources) replaceResolvers(sources *passiveasn.ResolverSources) {
 
 // Run refreshes the independent read-only inputs until canceled.
 func (s *Sources) Run(ctx context.Context, logf Logger) {
+	s.run(ctx, logf, true)
+}
+
+// RunMapping refreshes only bulk BGP input used by the independent observer.
+// Resolver trust remains a serving-side input and is not needed by the worker.
+func (s *Sources) RunMapping(ctx context.Context, logf Logger) {
+	s.run(ctx, logf, false)
+}
+
+func (s *Sources) run(ctx context.Context, logf Logger, refreshResolvers bool) {
 	for ctx.Err() == nil {
 		run, cancel := context.WithTimeout(ctx, 75*time.Second)
 		index, err := passiveasn.FetchRIS(run, time.Now().UTC())
@@ -78,12 +88,14 @@ func (s *Sources) Run(ctx context.Context, logf Logger) {
 				logf("passive ASN bulk mapping refresh failed: %v", err)
 			}
 		}
-		if sources, err := passiveasn.FetchResolverSources(ctx, time.Now().UTC()); err == nil {
-			s.replaceResolvers(sources)
-		} else if ctx.Err() == nil {
-			interval = 15 * time.Minute
-			if logf != nil {
-				logf("passive ASN resolver trust refresh failed: %v", err)
+		if refreshResolvers {
+			if sources, err := passiveasn.FetchResolverSources(ctx, time.Now().UTC()); err == nil {
+				s.replaceResolvers(sources)
+			} else if ctx.Err() == nil {
+				interval = 15 * time.Minute
+				if logf != nil {
+					logf("passive ASN resolver trust refresh failed: %v", err)
+				}
 			}
 		}
 		timer := time.NewTimer(interval)

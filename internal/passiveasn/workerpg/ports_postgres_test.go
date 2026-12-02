@@ -39,7 +39,9 @@ func TestPostgresPassiveASNRestrictedWorkerHandoff(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec(schemamigrate.PassiveASNWorkerSQL)
+	if err := schemamigrate.MigratePassiveASNWorker(ctx, dsn); err != nil {
+		t.Fatal(err)
+	}
 	role := fmt.Sprintf("passive_asn_fixture_%d", os.Getpid())
 	exec("CREATE ROLE " + role + " LOGIN PASSWORD 'disposable-passive-asn-fixture'")
 	defer func() {
@@ -63,11 +65,12 @@ func TestPostgresPassiveASNRestrictedWorkerHandoff(t *testing.T) {
 		}
 	}
 	deny("SELECT fugue_passive_asn.owner_v1()")
+	deny("SELECT * FROM fugue_passive_asn.progress_v1()")
 	deny("SELECT * FROM fugue_passive_asn.route_inventory_v1()")
 	deny("SELECT * FROM fugue_passive_asn.client_mapping_v1()")
 	deny("SELECT * FROM fugue_passive_asn.dns_candidates_v1('dns-a')")
 	exec("GRANT USAGE ON SCHEMA fugue_passive_asn TO " + role)
-	exec(`GRANT EXECUTE ON FUNCTION fugue_passive_asn.owner_v1(),fugue_passive_asn.claim_checkpoint_v1(),
+	exec(`GRANT EXECUTE ON FUNCTION fugue_passive_asn.owner_v1(),fugue_passive_asn.progress_v1(),fugue_passive_asn.claim_checkpoint_v1(),
 fugue_passive_asn.save_checkpoint_v1(text),fugue_passive_asn.samples_v1(text[],timestamptz,timestamptz,integer),
 fugue_passive_asn.record_samples_v1(jsonb),fugue_passive_asn.route_inventory_v1(),fugue_passive_asn.client_mapping_v1(),fugue_passive_asn.dns_candidates_v1(text) TO ` + role)
 	deny("SELECT fugue_passive_asn.admit_write_v1()")
@@ -117,6 +120,9 @@ fugue_passive_asn.record_samples_v1(jsonb),fugue_passive_asn.route_inventory_v1(
 		}
 	}
 	worker := New(pool)
+	if progress, err := worker.Progress(ctx); err != nil || progress.Owner != "api" || !progress.ObservedAt.IsZero() {
+		t.Fatalf("standby durable progress: %+v %v", progress, err)
+	}
 	standby := func() {
 		t.Helper()
 		if ok, err := worker.WithPass(ctx, func(Ports) error {
@@ -330,6 +336,16 @@ fugue_passive_asn.record_samples_v1(jsonb),fugue_passive_asn.route_inventory_v1(
 	if err := json.Unmarshal(readCheckpoint(), &durable); err != nil || !durable.ObservedAt.Equal(at) || len(durable.ExplorationHolds) != 1 {
 		t.Fatalf("replacement checkpoint was not persisted: time=%v holds=%d err=%v", durable.ObservedAt, len(durable.ExplorationHolds), err)
 	}
+	if progress, err := New(replacement).Progress(ctx); err != nil || progress.Owner != "observation-worker" || !progress.ObservedAt.Equal(at) {
+		t.Fatalf("worker durable progress: %+v %v", progress, err)
+	}
+	// Schema replay must never reset the writer, checkpoint or explicit role grants.
+	if err := schemamigrate.MigratePassiveASNWorker(ctx, dsn); err != nil {
+		t.Fatal(err)
+	}
+	if progress, err := New(replacement).Progress(ctx); err != nil || progress.Owner != "observation-worker" || !progress.ObservedAt.Equal(at) {
+		t.Fatalf("schema replay changed durable progress: %+v %v", progress, err)
+	}
 	tx, err := pool.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		t.Fatal(err)
@@ -339,6 +355,9 @@ fugue_passive_asn.record_samples_v1(jsonb),fugue_passive_asn.route_inventory_v1(
 		t.Fatal(err)
 	}
 	move("api")
+	if progress, err := New(replacement).Progress(ctx); err != nil || progress.Owner != "api" || !progress.ObservedAt.Equal(at) {
+		t.Fatalf("rollback durable progress: %+v %v", progress, err)
+	}
 	if window, ok, err := observe(ctx, at.Add(time.Minute)); err != nil || ok || !window.ObservedAt.IsZero() || collected != 1 {
 		t.Fatalf("worker ran after rollback: collections=%d window=%v admitted=%t err=%v", collected, window.ObservedAt, ok, err)
 	}
