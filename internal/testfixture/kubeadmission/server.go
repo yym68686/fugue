@@ -74,41 +74,24 @@ func Start(t *testing.T, identities ...string) (*rest.Config, map[string]*rest.C
 	if err := os.WriteFile(tokenFile, []byte(entries), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	etcdAddress := "http://" + unusedLoopbackAddress(t)
-	etcdDone := startTestBinary(t, data, assets, "etcd",
-		"--data-dir="+filepath.Join(data, "etcd"), "--listen-client-urls="+etcdAddress, "--advertise-client-urls="+etcdAddress,
-		"--listen-peer-urls=http://127.0.0.1:0", "--unsafe-no-fsync=true")
-	apiAddress := unusedLoopbackAddress(t)
-	_, apiPort, err := net.SplitHostPort(apiAddress)
-	if err != nil {
-		t.Fatal(err)
-	}
 	const dnsName = "127.0.0.1"
 	ca, tlsCert, tlsKey := servingTLS(t, data, net.ParseIP(dnsName))
-	apiDone := startTestBinary(t, data, assets, "kube-apiserver",
-		"--bind-address="+dnsName, "--advertise-address="+dnsName, "--secure-port="+apiPort,
-		"--tls-cert-file="+tlsCert, "--tls-private-key-file="+tlsKey,
-		"--etcd-servers="+etcdAddress, "--service-cluster-ip-range=198.19.0.0/16", "--disable-admission-plugins=ServiceAccount",
-		"--authorization-mode=AlwaysAllow", "--anonymous-auth=false", "--token-auth-file="+tokenFile,
-		"--service-account-issuer=https://identity.invalid", "--service-account-key-file="+saPub, "--service-account-signing-key-file="+saKey)
-	cfg := &rest.Config{Host: "https://" + apiAddress, BearerToken: token, Timeout: 3 * time.Second,
-		QPS: 100, Burst: 200, TLSClientConfig: rest.TLSClientConfig{CAData: ca}}
-	client, err := kubernetes.NewForConfig(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := wait.PollUntilContextTimeout(context.Background(), 100*time.Millisecond, 45*time.Second, true, func(ctx context.Context) (bool, error) {
-		select {
-		case <-apiDone:
-			return false, errors.New("kube-apiserver exited before readiness")
-		case <-etcdDone:
-			return false, errors.New("etcd exited before readiness")
-		default:
+	var cfg *rest.Config
+	for attempt := range 3 {
+		var collision bool
+		cfg, collision, err = startLoopbackServers(t, assets, token, ca, []string{
+			"--tls-cert-file=" + tlsCert, "--tls-private-key-file=" + tlsKey,
+			"--service-cluster-ip-range=198.19.0.0/16", "--disable-admission-plugins=ServiceAccount",
+			"--authorization-mode=AlwaysAllow", "--anonymous-auth=false", "--token-auth-file=" + tokenFile,
+			"--service-account-issuer=https://identity.invalid", "--service-account-key-file=" + saPub, "--service-account-signing-key-file=" + saKey,
+		})
+		if err == nil {
+			break
 		}
-		_, err := client.CoreV1().RESTClient().Get().AbsPath("/readyz").DoRaw(ctx)
-		return err == nil, nil
-	}); err != nil {
-		t.Fatalf("isolated Kubernetes API server did not start: %v", err)
+		if !collision || attempt == 2 {
+			t.Fatalf("isolated Kubernetes API server did not start: %v", err)
+		}
+		t.Log("isolated Kubernetes port was taken during startup; selecting new ports")
 	}
 	clients := make(map[string]*rest.Config, len(tokens))
 	for identity, credential := range tokens {
@@ -117,6 +100,57 @@ func Start(t *testing.T, identities ...string) (*rest.Config, map[string]*rest.C
 		clients[identity] = client
 	}
 	return cfg, clients
+}
+
+func startLoopbackServers(t *testing.T, assets, token string, ca []byte, flags []string) (*rest.Config, bool, error) {
+	t.Helper()
+	data := t.TempDir()
+	// Reserve all three simultaneously. In particular etcd must not pick a
+	// random peer port after we released the reservation for its client port.
+	etcdListener, peerListener, apiListener := reserveLoopback(t), reserveLoopback(t), reserveLoopback(t)
+	etcdAddress := "http://" + etcdListener.Addr().String()
+	peerAddress := "http://" + peerListener.Addr().String()
+	apiAddress := apiListener.Addr().String()
+	_, apiPort, err := net.SplitHostPort(apiAddress)
+	if err != nil {
+		return nil, false, err
+	}
+	_ = etcdListener.Close()
+	_ = peerListener.Close()
+	etcd := startTestBinary(t, data, assets, "etcd",
+		"--data-dir="+filepath.Join(data, "etcd"), "--listen-client-urls="+etcdAddress, "--advertise-client-urls="+etcdAddress,
+		"--listen-peer-urls="+peerAddress, "--initial-advertise-peer-urls="+peerAddress,
+		"--initial-cluster=default="+peerAddress, "--unsafe-no-fsync=true")
+	_ = apiListener.Close()
+	const dnsName = "127.0.0.1"
+	api := startTestBinary(t, data, assets, "kube-apiserver", append([]string{
+		"--bind-address=" + dnsName, "--advertise-address=" + dnsName, "--secure-port=" + apiPort, "--etcd-servers=" + etcdAddress,
+	}, flags...)...)
+	cfg := &rest.Config{Host: "https://" + apiAddress, BearerToken: token, Timeout: 3 * time.Second,
+		QPS: 100, Burst: 200, TLSClientConfig: rest.TLSClientConfig{CAData: ca}}
+	client, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := wait.PollUntilContextTimeout(context.Background(), 100*time.Millisecond, 45*time.Second, true, func(ctx context.Context) (bool, error) {
+		select {
+		case <-api.done:
+			return false, errors.New("kube-apiserver exited before readiness")
+		case <-etcd.done:
+			return false, errors.New("etcd exited before readiness")
+		default:
+		}
+		_, err := client.CoreV1().RESTClient().Get().AbsPath("/readyz").DoRaw(ctx)
+		return err == nil, nil
+	}); err != nil {
+		// Only retry a confirmed bind failure from an already-exited child,
+		// never an assertion or the timeout of an otherwise running fixture.
+		collision := api.portCollision() || etcd.portCollision()
+		api.stop()
+		etcd.stop()
+		return nil, collision, err
+	}
+	return cfg, false, nil
 }
 
 func servingTLS(t *testing.T, dir string, ip net.IP) ([]byte, string, string) {
@@ -162,7 +196,37 @@ func servingTLS(t *testing.T, dir string, ip net.IP) ([]byte, string, string) {
 		write("apiserver.crt", "CERTIFICATE", serverDER), write("apiserver.key", "PRIVATE KEY", rawKey)
 }
 
-func startTestBinary(t *testing.T, data, assets, name string, args ...string) <-chan struct{} {
+type testBinary struct {
+	cmd  *exec.Cmd
+	done <-chan struct{}
+	log  *os.File
+}
+
+func (b testBinary) stop() {
+	_ = b.cmd.Process.Kill()
+	<-b.done
+}
+
+func (b testBinary) portCollision() bool {
+	select {
+	case <-b.done:
+		raw, err := os.ReadFile(b.log.Name())
+		return err == nil && isLoopbackBindCollision(string(raw))
+	default:
+		return false
+	}
+}
+
+func isLoopbackBindCollision(log string) bool {
+	for line := range strings.SplitSeq(log, "\n") {
+		if strings.Contains(line, "listen tcp 127.0.0.1:") && strings.Contains(line, "bind: address already in use") {
+			return true
+		}
+	}
+	return false
+}
+
+func startTestBinary(t *testing.T, data, assets, name string, args ...string) testBinary {
 	t.Helper()
 	logFile, err := os.Create(filepath.Join(data, name+".log"))
 	if err != nil {
@@ -183,9 +247,9 @@ func startTestBinary(t *testing.T, data, assets, name string, args ...string) <-
 		_ = cmd.Wait()
 		close(done)
 	}()
+	b := testBinary{cmd, done, logFile}
 	t.Cleanup(func() {
-		_ = cmd.Process.Kill()
-		<-done
+		b.stop()
 		_ = logFile.Close()
 		if t.Failed() {
 			if data, err := os.ReadFile(logFile.Name()); err == nil {
@@ -196,18 +260,15 @@ func startTestBinary(t *testing.T, data, assets, name string, args ...string) <-
 			}
 		}
 	})
-	return done
+	return b
 }
 
-func unusedLoopbackAddress(t *testing.T) string {
+func reserveLoopback(t *testing.T) net.Listener {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	address := l.Addr().String()
-	if err := l.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return address
+	t.Cleanup(func() { _ = l.Close() })
+	return l
 }
