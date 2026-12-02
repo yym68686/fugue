@@ -28,6 +28,25 @@ connection preparation are not durable background operations.
 
 Record production ownership against an exact release receipt for each transfer.
 
+### Signed heartbeat audit retention
+
+The API continues to authenticate and append component heartbeats. The
+Observation Worker owns only retention after the database handoff. Each batch
+verifies signatures and the contiguous chain prefix, preserves the replay
+head and minimum audit history, and commits the cursor, signed anchor,
+deletion and progress together. A busy lock or a failed transaction is retried
+without advancing the committed cursor. An invalid signature or gap leaves
+the affected events intact and increments the durable integrity metric.
+
+The worker mounts a domain-specific verification key projection and uses its
+own restricted database role. An API deployment reconciles the key projection
+before rolling the API. The worker reloads the projection on subsequent passes.
+Both compatible releases are first observed while the API still owns
+retention. A separate declaration pins the serving and rollback artifacts and
+checks the live policy, database fence and independent scrape. Ownership
+moves once, under the same PostgreSQL advisory lock used by both binaries.
+The receipt must show a new committed chain batch under the worker owner.
+
 ### Certificate issuance compatibility
 
 The issuer runner uses the existing HTTP-01 and DNS-01 contracts and the

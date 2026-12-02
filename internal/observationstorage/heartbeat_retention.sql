@@ -217,6 +217,7 @@ CREATE TRIGGER fugue_heartbeat_retention_delete_fence_v1 BEFORE DELETE ON public
 FOR EACH ROW WHEN (OLD.tenant_id IS NULL AND OLD.target_id <> ''
    AND OLD.chain_id = 'platform-consumer-heartbeat:' || OLD.target_id AND OLD.chain_sequence > 0)
 EXECUTE FUNCTION fugue_observation_maintenance.fence_heartbeat_retention_delete_v1();
+ALTER TABLE public.fugue_audit_events ENABLE ALWAYS TRIGGER fugue_heartbeat_retention_delete_fence_v1;
 
 REVOKE ALL ON FUNCTION fugue_observation_maintenance.next_heartbeat_retention_chain_v1(),
     fugue_observation_maintenance.heartbeat_retention_event_v1(public.fugue_audit_events),

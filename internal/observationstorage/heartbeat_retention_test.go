@@ -3,10 +3,13 @@ package observationstorage
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
@@ -42,13 +45,17 @@ CREATE UNIQUE INDEX ON fugue_audit_events(chain_id,chain_sequence) WHERE chain_i
 	keys := bundleauth.NewKeyring("synthetic-key", "test", "", "", nil)
 	verify := func(event model.AuditEvent) error { return platformsafety.VerifyTamperEvidentAuditEvent(event, keys) }
 	now := time.Now().UTC().Truncate(time.Second)
-	for _, target := range []string{"consumer-a", "consumer-b"} {
+	for _, target := range []string{"consumer-a", "shadow_consumer-b"} {
 		chain, prior := HeartbeatChainPrefix+target, ""
+		action, kind := "platform_consumer.heartbeat_accepted", "platform_consumer"
+		if target == "shadow_consumer-b" {
+			action, kind = "platform_consumer.shadow_observed", "platform_shadow_consumer"
+		}
 		exec(`INSERT INTO fugue_security_audit_chain_state(chain_id,last_sequence,last_hash,updated_at) VALUES($1,3,'fixture',$2)`, chain, now)
 		for i := 1; i <= 3; i++ {
 			event, err := platformsafety.SignTamperEvidentAuditEvent(model.AuditEvent{
 				ID: fmt.Sprintf("%s-%d", target, i), ActorType: "platform_component", ActorID: "synthetic",
-				Action: "platform_consumer.heartbeat_accepted", TargetType: "platform_consumer", TargetID: target,
+				Action: action, TargetType: kind, TargetID: target,
 				ChainID: chain, ChainSequence: int64(i), PreviousHash: prior, CreatedAt: now.Add(-10 * 24 * time.Hour),
 			}, keys)
 			if err != nil {
@@ -62,6 +69,8 @@ VALUES($1,NULL,$2,$3,$4,$5,$6,NULL,$7,$8,$9,$10,$11,$12)`,
 				event.ChainID, event.ChainSequence, event.PreviousHash, event.EventHash, provenance, event.CreatedAt)
 		}
 	}
+	exec(`INSERT INTO fugue_audit_events(id,actor_type,actor_id,action,target_type,target_id,created_at)
+VALUES('business-audit','user','fixture','app.delete','app','fixture',clock_timestamp()-interval '60 days')`)
 	policy := ObservationRetentionPolicy{Enabled: true, BatchRows: 2, HeartbeatDays: 7, HeartbeatRowsPerChain: 1000}
 	role := fmt.Sprintf("fugue_heartbeat_fixture_%d", os.Getpid())
 	legacyRole := role + "_api"
@@ -104,7 +113,16 @@ GRANT SELECT,INSERT ON public.fugue_meta TO ` + legacyRole)
 		}
 	}
 	check(worker, "standby", 0)
-	exec(`INSERT INTO fugue_meta VALUES('observation-retention/heartbeat-writer/v1','worker',clock_timestamp())`)
+	var triggerEnabled string
+	if err = admin.QueryRowContext(ctx, `SELECT tgenabled::text FROM pg_trigger
+		WHERE tgrelid='public.fugue_audit_events'::regclass
+		  AND tgname='fugue_heartbeat_retention_delete_fence_v1' AND tgtype=11`).Scan(&triggerEnabled); err != nil || triggerEnabled != "A" {
+		t.Fatalf("worker retention delete fence is not enabled in every replication mode: %q, %v", triggerEnabled, err)
+	}
+	activation, err := os.ReadFile("heartbeat_retention_activate.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
 	lock, err := admin.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -114,9 +132,16 @@ GRANT SELECT,INSERT ON public.fugue_meta TO ` + legacyRole)
 		t.Fatal(err)
 	}
 	check(worker, "busy", 0)
+	var lockError *pgconn.PgError
+	if _, err = admin.ExecContext(ctx, string(activation)); !errors.As(err, &lockError) || lockError.Code != "55P03" {
+		t.Fatalf("handoff did not honor the legacy advisory lock: %v", err)
+	}
 	if err = lock.Rollback(); err != nil {
 		t.Fatal(err)
 	}
+	check(worker, "standby", 0)
+	exec(string(activation))
+	exec(string(activation))
 	legacy, err := sql.Open("pgx", dsn+"&role="+legacyRole)
 	if err != nil {
 		t.Fatal(err)
@@ -151,5 +176,17 @@ GRANT SELECT,INSERT ON public.fugue_meta TO ` + legacyRole)
 	var retained int
 	if err = admin.QueryRowContext(ctx, `SELECT count(*) FROM fugue_audit_events WHERE chain_sequence = 3`).Scan(&retained); err != nil || retained != 2 {
 		t.Fatalf("replay heads retained = %d, %v", retained, err)
+	}
+	var boundaryRaw string
+	if err = admin.QueryRowContext(ctx, `SELECT value FROM public.fugue_meta
+		WHERE key='observation-retention/heartbeat-boundary/platform-consumer-heartbeat:shadow_consumer-b'`).Scan(&boundaryRaw); err != nil {
+		t.Fatal(err)
+	}
+	var boundary model.AuditEvent
+	if err = json.Unmarshal([]byte(boundaryRaw), &boundary); err != nil || boundary.ChainSequence != 2 || verify(boundary) != nil {
+		t.Fatalf("worker did not preserve the verifiable shadow boundary: %v", err)
+	}
+	if err = admin.QueryRowContext(ctx, `SELECT count(*) FROM fugue_audit_events WHERE id='business-audit'`).Scan(&retained); err != nil || retained != 1 {
+		t.Fatalf("unrelated audit event retained = %d, %v", retained, err)
 	}
 }

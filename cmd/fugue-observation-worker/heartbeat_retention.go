@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,9 +31,13 @@ func readHeartbeatAuditKeys(path string) (bundleauth.Keyring, error) {
 		PreviousKeyID string   `json:"previousKeyID"`
 		RevokedKeyIDs []string `json:"revokedKeyIDs"`
 	}
-	decoder := json.NewDecoder(io.LimitReader(f, 4097))
+	raw, err := io.ReadAll(io.LimitReader(f, 4097))
+	if err != nil || len(raw) > 4096 {
+		return bundleauth.Keyring{}, errors.New("invalid heartbeat audit verification credential size")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&source) != nil || decoder.Decode(new(any)) != io.EOF || decoder.InputOffset() > 4096 {
+	if decoder.Decode(&source) != nil || decoder.Decode(new(any)) != io.EOF {
 		return bundleauth.Keyring{}, errors.New("invalid heartbeat audit verification credential")
 	}
 	keys := bundleauth.NewKeyring(source.PrimaryKey, source.PrimaryKeyID, source.PreviousKey, source.PreviousKeyID, source.RevokedKeyIDs)

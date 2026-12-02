@@ -49,6 +49,22 @@ def lifecycle_rules(policy):
     ]:
         rules.append({'alert': name, 'expr': expression, 'for': duration,
                       'labels': {'severity': 'warning'}, 'annotations': {'summary': name, 'description': 'Storage observation/cleanup needs investigation; this alert does not authorize deleting protected history.'}})
+    if any(job.get("job_name") == "fugue-observation-heartbeat-retention" for job in policy.get("additionalScrapeConfigs", [])):
+        owner = 'fugue_observation_heartbeat_retention_writer_owner{owner="worker"} == 1'
+        heartbeat = 'fugue_observation_heartbeat_retention_'
+        recovery = f'(time() - {heartbeat}completed_timestamp_seconds) > on(pod,pod_uid) (2 * {heartbeat}interval_seconds + 60)'
+        never_completed = f'({owner}) unless on(pod,pod_uid) {heartbeat}completed_timestamp_seconds'
+        for name, expression, duration in [
+            ('FugueSignedHeartbeatRetentionUnavailable',
+             f'(up{{job="fugue-observation-heartbeat-retention"}} == 0) or ({heartbeat}storage_available == 0) or '
+             f'(({heartbeat}policy_valid == 0 or {heartbeat}credential_valid == 0) and on(pod,pod_uid) ({owner}))', '5m'),
+            ('FugueSignedHeartbeatRetentionStalled',
+             f'(({recovery}) or ({never_completed})) and on(pod,pod_uid) ({owner}) and on(pod,pod_uid) ({heartbeat}enabled == 1)', '5m'),
+            ('FugueSignedHeartbeatRetentionIntegrityFailure',
+             f'(increase({heartbeat}integrity_failures[10m]) > 0) and on(pod,pod_uid) ({owner})', '0m'),
+        ]:
+            rules.append({'alert': name, 'expr': expression, 'for': duration, 'labels': {'severity': 'warning'},
+                          'annotations': {'summary': name, 'description': 'Check the dedicated heartbeat worker and the signed audit boundary.'}})
     # Capacity monitoring intentionally covers EVERY measured PVC in a namespace
     # opting into lifecycle audit, including but not falsely limited to PostgreSQL.
     free = '(100 * max by(namespace,persistentvolumeclaim) (kubelet_volume_stats_available_bytes) / max by(namespace,persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes))'
@@ -306,7 +322,9 @@ def main():
         if rules is not None or files[TRAFFIC_RULE_FILE][0] is not None:
             loaded_rules = json.loads(run(['kubectl', 'get', '--raw', proxy.removesuffix('/api/v1/status/config') + '/api/v1/rules']))
             groups = loaded_rules.get('data', {}).get('groups', [])
-            if rules is not None and not any(group.get('name') == 'fugue-storage-lifecycle' and len(group.get('rules', [])) == 7 for group in groups):
+            expected_alerts = {rule['alert'] for rule in json.loads(rules.removeprefix(LIFECYCLE_RULE_OWNER))['groups'][0]['rules']} if rules else set()
+            if rules is not None and not any(group.get('name') == 'fugue-storage-lifecycle'
+                    and {rule.get('name') for rule in group.get('rules', [])} == expected_alerts for group in groups):
                 raise RuntimeError('Prometheus did not load lifecycle alert rules')
             if files[TRAFFIC_RULE_FILE][0] is not None and not any(
                     g.get('name') == 'fugue-traffic-publication' and

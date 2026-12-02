@@ -6,8 +6,9 @@ import hmac
 import json
 from pathlib import Path
 import re
+import time
 
-from scripts.provision_observation_worker_database import Provision, ProvisionError, UID
+from scripts.provision_observation_worker_database import Provision, ProvisionError, ProvisionLockBusy, UID
 from scripts.provision_quality_evidence_retention import worker_binding_sql
 
 
@@ -17,6 +18,7 @@ AUDIT_SECRET = "fugue-observation-heartbeat-audit"
 SOURCE_UID = "fugue.pro/heartbeat-audit-source-uid"
 KEY_CONTEXT = b"fugue/platform-consumer-heartbeat-audit/v1"
 KEY_PREFIX = "FUGUE_PLATFORM_COMPONENT_IDENTITY_"
+INSTALL_RETRY_DELAYS = (2, 3, 5, 8, 13)
 
 
 def derived_keyring(data):
@@ -42,7 +44,7 @@ def derived_keyring(data):
     return {"keys.json": base64.b64encode(document).decode()}
 
 
-def project_keys(provision):
+def key_source(provision):
     source = provision.get("secret", IDENTITY_SECRET)
     metadata = source["metadata"]
     namespace = provision.config["namespace"]
@@ -50,10 +52,16 @@ def project_keys(provision):
             or metadata.get("namespace") != namespace or metadata.get("deletionTimestamp")
             or not re.fullmatch(UID, metadata.get("uid", ""))):
         raise ProvisionError("heartbeat audit key source does not match the production identity Secret")
+    return metadata, derived_keyring(source["data"])
+
+
+def project_keys(provision):
+    metadata, data = key_source(provision)
+    namespace = provision.config["namespace"]
     binding = {SOURCE_UID: metadata["uid"]}
     body = {"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
             "metadata": {"namespace": namespace, "name": AUDIT_SECRET, "annotations": binding},
-            "data": derived_keyring(source["data"])}
+            "data": data}
     existing = provision.get("secret", AUDIT_SECRET, optional=True)
     verb = "create"
     if existing:
@@ -69,6 +77,17 @@ def project_keys(provision):
     if existing and existing["data"] == body["data"]:
         return
     provision.kube(verb, "-f", "-", body=json.dumps(body))
+
+
+def verify_projected_keys(provision):
+    source, expected = key_source(provision)
+    secret = provision.get("secret", AUDIT_SECRET)
+    metadata = secret["metadata"]
+    if (secret.get("type") != "Opaque" or metadata.get("deletionTimestamp")
+            or metadata.get("annotations", {}).get(SOURCE_UID) != source["uid"]
+            or secret.get("data") != expected):
+        raise ProvisionError("heartbeat audit verification keys do not match the identity source")
+    return source["uid"], source["resourceVersion"], metadata["uid"], metadata["resourceVersion"]
 
 
 def standby_sql(provision, secret_uid, installer):
@@ -98,6 +117,23 @@ COMMIT;
 """
 
 
+def install_capability(provision, installer):
+    bound_primary = provision.find_primary()
+    uid, _ = provision.credential(provision.get("secret", provision.config["secret"]))
+    transaction = standby_sql(provision, uid, installer)
+    for delay in (*INSTALL_RETRY_DELAYS, None):
+        if (provision.find_primary() != bound_primary
+                or provision.credential(provision.get("secret", provision.config["secret"]))[0] != uid):
+            raise ProvisionError("database primary or worker credential changed before heartbeat retention install")
+        try:
+            provision.sql(bound_primary[0], transaction, busy_messages=())
+            return
+        except ProvisionLockBusy:
+            if delay is None:
+                raise ProvisionError("heartbeat retention install lock did not clear") from None
+            time.sleep(delay)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("database", type=Path)
@@ -106,11 +142,7 @@ def main():
     try:
         provision = Provision(json.loads(args.database.read_text()))
         if not args.keys_only:
-            primary = provision.find_primary()
-            uid, _ = provision.credential(provision.get("secret", provision.config["secret"]))
-            if provision.find_primary() != primary:
-                raise ProvisionError("database primary changed before heartbeat retention install")
-            provision.sql(primary[0], standby_sql(provision, uid, INSTALLER.read_text()))
+            install_capability(provision, INSTALLER.read_text())
         project_keys(provision)
         print("heartbeat audit verification projection reconciled; writer ownership unchanged")
     except ProvisionError as err:
