@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/automationshadow"
 	"fugue/internal/model"
 	"fugue/internal/observability"
 	"fugue/internal/store"
@@ -109,6 +111,21 @@ func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testin
 	}
 	if repeated.Evaluations != 0 || queryCount != 1 {
 		t.Fatalf("same leader reprocessed a completed window: summary=%+v queries=%d", repeated, queryCount)
+	}
+
+	if _, err := automationshadow.SaveCursor(t.Context(), fixture.server.store, cursor, nil); err != nil {
+		t.Fatal(err)
+	}
+	resumed, _, err := automationshadow.LoadCursor(t.Context(), fixture.server.store)
+	if err != nil || len(resumed) != 1 {
+		t.Fatalf("reload completed shadow cursor: %v, %v", resumed, err)
+	}
+	afterRestart, _, err := fixture.server.runAutomationShadowLoopOnce(t.Context(), now, resumed)
+	if err != nil || afterRestart.Evaluations != 0 || queryCount != 1 {
+		t.Fatalf("replacement reprocessed a committed window: summary=%+v queries=%d err=%v", afterRestart, queryCount, err)
+	}
+	if _, err := automationshadow.SaveCursor(t.Context(), fixture.server.store, automationShadowLoopCursor{}, nil); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("stale leader replaced the committed automation cursor: %v", err)
 	}
 
 	failover, _, err := fixture.server.runAutomationShadowLoopOnce(
@@ -272,79 +289,6 @@ func TestAutomationShadowLoopContinuesAfterPolicyQueryError(t *testing.T) {
 
 var errorsForAutomationShadowLoopTest = fmt.Errorf("synthetic analytics failure")
 
-func TestAutomationRequestOutcomeQueryAndLayerSelectionAreBounded(t *testing.T) {
-	t.Parallel()
-
-	startedAt := time.Date(2026, 7, 29, 3, 0, 0, 0, time.UTC)
-	endedAt := startedAt.Add(2 * time.Minute)
-	query, err := buildAutomationRequestOutcomesQuery(
-		"app_'quoted",
-		[]int{504, 503, 503},
-		startedAt,
-		endedAt,
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, expected := range []string{
-		"app_id = 'app_\\'quoted'",
-		"ts >= parseDateTime64BestEffort",
-		"ts < parseDateTime64BestEffort",
-		"(request_id != '' OR trace_id != '')",
-		"status_code IN (503,504)",
-		"uniqExact(if(request_id != '', concat('request:', request_id), concat('trace:', trace_id)))",
-		"LIMIT 514 FORMAT JSONEachRow",
-	} {
-		if !strings.Contains(query, expected) {
-			t.Fatalf("query missing %q:\n%s", expected, query)
-		}
-	}
-
-	outcomes, layer, err := automationRequestOutcomesFromClickHouseRows([]map[string]any{
-		{
-			"observation_layer": "edge",
-			"status_code":       float64(503),
-			"failure_domain":    "edge-a",
-			"request_count":     float64(9),
-		},
-		{
-			"observation_layer": "app",
-			"status_code":       "504",
-			"failure_domain":    "runtime-a",
-			"request_count":     "3",
-		},
-		{
-			"observation_layer": "app",
-			"status_code":       float64(503),
-			"failure_domain":    "",
-			"request_count":     float64(2),
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []model.AutomationRequestOutcomeAggregate{
-		{StatusCode: 503, Count: 2},
-		{StatusCode: 504, Count: 3, FailureDomain: "app:runtime-a"},
-	}
-	if layer != "app" || !reflect.DeepEqual(outcomes, want) {
-		t.Fatalf("layer selection=%q outcomes=%+v, want app %+v", layer, outcomes, want)
-	}
-
-	tooMany := make([]map[string]any, 0, maxAutomationShadowOutcomeAggregates+1)
-	for index := 0; index <= maxAutomationShadowOutcomeAggregates; index++ {
-		tooMany = append(tooMany, map[string]any{
-			"observation_layer": "app",
-			"status_code":       503,
-			"failure_domain":    fmt.Sprintf("runtime-%03d", index),
-			"request_count":     1,
-		})
-	}
-	if _, _, err := automationRequestOutcomesFromClickHouseRows(tooMany); err == nil {
-		t.Fatal("outcome aggregate overflow was accepted")
-	}
-}
-
 func TestAutomationShadowLoopSkipsIneligibleAppWithoutTelemetryQuery(t *testing.T) {
 	t.Parallel()
 
@@ -419,81 +363,6 @@ func TestAutomationShadowLoopSkipsIneligibleAppWithoutTelemetryQuery(t *testing.
 		queryCount != 0 ||
 		len(cursor) != 2 {
 		t.Fatalf("ineligible app did not fail closed: summary=%+v queries=%d cursor=%v", summary, queryCount, cursor)
-	}
-}
-
-func TestStrictAutomationIntegerRejectsFloatInt64Overflow(t *testing.T) {
-	t.Parallel()
-
-	if _, err := strictAutomationInteger(float64(9223372036854775808.0)); err == nil {
-		t.Fatal("float64 int64 overflow was accepted")
-	}
-	if got, err := strictAutomationInteger(float64(9)); err != nil || got != 9 {
-		t.Fatalf("small integral float rejected: got=%d err=%v", got, err)
-	}
-}
-
-func TestAutomationShadowDueWindowsAreStableAndBounded(t *testing.T) {
-	t.Parallel()
-
-	window := 2 * time.Minute
-	now := time.Date(2026, 7, 29, 4, 0, 7, 0, time.UTC)
-	first, skipped := automationShadowDueWindowEnds(time.Time{}, now, window)
-	if skipped != 0 || len(first) != 1 {
-		t.Fatalf("unexpected initial due windows=%v skipped=%d", first, skipped)
-	}
-	if repeated, skipped := automationShadowDueWindowEnds(first[0], now, window); len(repeated) != 0 || skipped != 0 {
-		t.Fatalf("same completed window repeated: windows=%v skipped=%d", repeated, skipped)
-	}
-
-	last := first[0].Add(-time.Duration(maxAutomationShadowCatchupWindows+3) * window)
-	catchup, skipped := automationShadowDueWindowEnds(last, now, window)
-	if len(catchup) != maxAutomationShadowCatchupWindows || skipped != 3 {
-		t.Fatalf("catch-up bound drifted: windows=%d skipped=%d", len(catchup), skipped)
-	}
-	if !catchup[len(catchup)-1].Equal(first[0]) {
-		t.Fatalf("catch-up did not end at the latest complete window: got=%s want=%s", catchup[len(catchup)-1], first[0])
-	}
-}
-
-func TestAutomationShadowPolicyBatchRotatesWithoutStarvation(t *testing.T) {
-	t.Parallel()
-
-	policies := make([]model.AutomationPolicy, maxAutomationShadowPoliciesPerRun+3)
-	for index := range policies {
-		policies[index].ID = fmt.Sprintf("policy-%04d", index)
-	}
-	interval := 30 * time.Second
-	firstSlot := time.Unix(30, 0).UTC()
-	first, deferred := automationShadowPolicyBatch(policies, firstSlot, interval)
-	second, secondDeferred := automationShadowPolicyBatch(
-		policies,
-		firstSlot.Add(interval),
-		interval,
-	)
-	if len(first) != maxAutomationShadowPoliciesPerRun ||
-		len(second) != maxAutomationShadowPoliciesPerRun ||
-		deferred != 3 ||
-		secondDeferred != 3 {
-		t.Fatalf(
-			"unexpected rotating batch sizes: first=%d second=%d deferred=%d/%d",
-			len(first),
-			len(second),
-			deferred,
-			secondDeferred,
-		)
-	}
-	seen := make(map[string]struct{}, len(policies))
-	for _, batch := range [][]model.AutomationPolicy{first, second} {
-		for _, policy := range batch {
-			seen[policy.ID] = struct{}{}
-		}
-	}
-	if len(seen) != len(policies) {
-		t.Fatalf("rotating policy batches starved inventory: seen=%d want=%d", len(seen), len(policies))
-	}
-	if reflect.DeepEqual(first, second) {
-		t.Fatal("consecutive policy batches did not rotate")
 	}
 }
 

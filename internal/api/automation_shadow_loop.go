@@ -2,35 +2,23 @@ package api
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
-	"math"
-	"sort"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
-	"fugue/internal/automation"
+	"fugue/internal/automationshadow"
 	"fugue/internal/model"
 	"fugue/internal/observability"
 	"fugue/internal/store"
 )
 
 const (
-	defaultAutomationShadowLoopInterval = 30 * time.Second
+	defaultAutomationShadowLoopInterval = automationshadow.DefaultInterval
 	minAutomationShadowLoopInterval     = time.Second
 	maxAutomationShadowLoopInterval     = 15 * time.Minute
-	automationShadowLoopSettleDelay     = 5 * time.Second
-	automationShadowLoopLockName        = "automation-shadow-control-loop"
-	automationShadowLoopActorID         = "automation-shadow-control-loop"
-
-	maxAutomationShadowPoliciesPerRun    = 2_000
-	maxAutomationShadowEvaluationsPerRun = 4_096
-	maxAutomationShadowCatchupWindows    = 16
-	maxAutomationShadowOutcomeAggregates = 256
+	automationShadowLoopSettleDelay     = automationshadow.SettleDelay
+	automationShadowLoopActorID         = store.AutomationShadowActorID
 )
 
 // AutomationShadowLoopConfig controls only observe-only evaluation and durable
@@ -74,46 +62,8 @@ type automationShadowLoopRuntime struct {
 	evaluationLimitSkippedCount int64
 }
 
-type automationShadowLoopRunSummary struct {
-	PoliciesScanned        int
-	ShadowPolicies         int
-	PoliciesSelected       int
-	IneligiblePolicies     int
-	PolicyLimitDeferred    int
-	Evaluations            int
-	Matches                int
-	IntentsCreated         int
-	IntentsReused          int
-	DispatchesCreated      int
-	DispatchesReused       int
-	CatchupWindowsSkipped  int
-	EvaluationLimitSkipped int
-	Errors                 int
-}
-
-type automationShadowLoopCursor map[string]time.Time
-
-type automationShadowLoopErrorAccumulator struct {
-	count int
-	first error
-}
-
-func (a *automationShadowLoopErrorAccumulator) add(err error) {
-	if err == nil {
-		return
-	}
-	a.count++
-	if a.first == nil {
-		a.first = err
-	}
-}
-
-func (a automationShadowLoopErrorAccumulator) err() error {
-	if a.first == nil {
-		return nil
-	}
-	return fmt.Errorf("%d automation shadow evaluation error(s); first: %w", a.count, a.first)
-}
+type automationShadowLoopRunSummary = automationshadow.RunSummary
+type automationShadowLoopCursor = automationshadow.Cursor
 
 func normalizeAutomationShadowLoopConfig(cfg AutomationShadowLoopConfig) AutomationShadowLoopConfig {
 	if cfg.Interval < minAutomationShadowLoopInterval ||
@@ -139,103 +89,71 @@ func (s *Server) StartBackgroundAutomationShadowLoop(ctx context.Context) {
 	if s == nil || s.store == nil || !s.automationShadowLoopActive() {
 		return
 	}
-	retryInterval := s.automationShadowLoopConfig.Interval
-	if retryInterval > 5*time.Second {
-		retryInterval = 5 * time.Second
-	}
-	if retryInterval < time.Second {
-		retryInterval = time.Second
-	}
-
-	for {
-		if ctx.Err() != nil {
-			return
-		}
-		acquired, err := s.store.WithAdvisoryLock(
-			ctx,
-			automationShadowLoopLockName,
-			func() error {
-				s.setAutomationShadowLoopLeader(true)
-				defer s.setAutomationShadowLoopLeader(false)
-				s.runAutomationShadowLoopLeader(ctx)
-				return nil
-			},
-		)
-		if ctx.Err() != nil {
-			return
-		}
-		if err != nil {
+	runner := automationshadow.Runner{
+		Store:            s.store,
+		Evaluator:        s.automationShadowEvaluator(),
+		OwnsWriter:       s.store.APIOwnsAutomationShadow,
+		SetLeader:        s.setAutomationShadowLoopLeader,
+		RecordContention: s.recordAutomationShadowLoopContention,
+		RecordLeadershipError: func(err error) {
 			s.recordAutomationShadowLoopLeadershipError(err)
 			if s.log != nil {
 				s.log.Printf("automation shadow loop leader election failed: %v", err)
 			}
-		} else if !acquired {
-			s.recordAutomationShadowLoopContention()
-		}
+		},
+		RecordRun: s.recordAndLogAutomationShadowLoopRun,
+	}
+	runner.Run(ctx)
+}
 
-		timer := time.NewTimer(retryInterval)
-		select {
-		case <-ctx.Done():
-			if !timer.Stop() {
-				<-timer.C
-			}
-			return
-		case <-timer.C:
-		}
+func (s *Server) recordAndLogAutomationShadowLoopRun(started time.Time, duration time.Duration, summary automationShadowLoopRunSummary, err error) {
+	s.recordAutomationShadowLoopRun(started, duration, summary, err)
+	if err != nil && s.log != nil {
+		s.log.Printf(
+			"automation shadow loop completed with errors: policies=%d shadow_policies=%d selected=%d deferred=%d evaluations=%d matches=%d intents_created=%d dispatches_created=%d duration=%s err=%v",
+			summary.PoliciesScanned,
+			summary.ShadowPolicies,
+			summary.PoliciesSelected,
+			summary.PolicyLimitDeferred,
+			summary.Evaluations,
+			summary.Matches,
+			summary.IntentsCreated,
+			summary.DispatchesCreated,
+			duration,
+			err,
+		)
+	} else if s.log != nil {
+		s.log.Printf(
+			"automation shadow loop complete: policies=%d shadow_policies=%d selected=%d deferred=%d evaluations=%d matches=%d intents_created=%d intents_reused=%d dispatches_created=%d dispatches_reused=%d duration=%s",
+			summary.PoliciesScanned,
+			summary.ShadowPolicies,
+			summary.PoliciesSelected,
+			summary.PolicyLimitDeferred,
+			summary.Evaluations,
+			summary.Matches,
+			summary.IntentsCreated,
+			summary.IntentsReused,
+			summary.DispatchesCreated,
+			summary.DispatchesReused,
+			duration,
+		)
 	}
 }
 
-func (s *Server) runAutomationShadowLoopLeader(ctx context.Context) {
-	cursor := automationShadowLoopCursor{}
-	for {
-		started := time.Now().UTC()
-		summary, nextInterval, err := s.runAutomationShadowLoopOnce(ctx, started, cursor)
-		s.recordAutomationShadowLoopRun(started, time.Since(started), summary, err)
-		if err != nil && s.log != nil {
-			s.log.Printf(
-				"automation shadow loop completed with errors: policies=%d shadow_policies=%d selected=%d deferred=%d evaluations=%d matches=%d intents_created=%d dispatches_created=%d duration=%s err=%v",
-				summary.PoliciesScanned,
-				summary.ShadowPolicies,
-				summary.PoliciesSelected,
-				summary.PolicyLimitDeferred,
-				summary.Evaluations,
-				summary.Matches,
-				summary.IntentsCreated,
-				summary.DispatchesCreated,
-				time.Since(started),
-				err,
-			)
-		} else if s.log != nil {
-			s.log.Printf(
-				"automation shadow loop complete: policies=%d shadow_policies=%d selected=%d deferred=%d evaluations=%d matches=%d intents_created=%d intents_reused=%d dispatches_created=%d dispatches_reused=%d duration=%s",
-				summary.PoliciesScanned,
-				summary.ShadowPolicies,
-				summary.PoliciesSelected,
-				summary.PolicyLimitDeferred,
-				summary.Evaluations,
-				summary.Matches,
-				summary.IntentsCreated,
-				summary.IntentsReused,
-				summary.DispatchesCreated,
-				summary.DispatchesReused,
-				time.Since(started),
-			)
-		}
-		if ctx.Err() != nil {
-			return
-		}
-		if nextInterval <= 0 {
-			nextInterval = s.automationShadowLoopConfig.Interval
-		}
-		timer := time.NewTimer(nextInterval)
-		select {
-		case <-ctx.Done():
-			if !timer.Stop() {
-				<-timer.C
+func (s *Server) automationShadowEvaluator() automationshadow.Evaluator {
+	return automationshadow.Evaluator{
+		Store:    s.store,
+		Interval: s.automationShadowLoopConfig.Interval,
+		ReadApp: func(_ context.Context, id string) (automationshadow.AppObservation, error) {
+			app, err := s.store.GetApp(id)
+			if err != nil {
+				return automationshadow.AppObservation{}, err
 			}
-			return
-		case <-timer.C:
-		}
+			return automationshadow.ObserveApp(app)
+		},
+		QueryOutcomes:   s.automationShadowRequestOutcomes,
+		AppendAudit:     s.appendAutomationControlLoopAudit,
+		PrepareDispatch: s.prepareAutomationActionDispatch,
 	}
 }
 
@@ -244,344 +162,7 @@ func (s *Server) runAutomationShadowLoopOnce(
 	now time.Time,
 	cursor automationShadowLoopCursor,
 ) (automationShadowLoopRunSummary, time.Duration, error) {
-	summary := automationShadowLoopRunSummary{}
-	nextInterval := s.automationShadowLoopConfig.Interval
-	if nextInterval <= 0 {
-		nextInterval = defaultAutomationShadowLoopInterval
-	}
-	if cursor == nil {
-		cursor = automationShadowLoopCursor{}
-	}
-	if now.IsZero() {
-		now = time.Now().UTC()
-	}
-	now = now.UTC().Truncate(time.Microsecond)
-
-	policies, err := s.store.ListAutomationPolicies(store.AutomationPolicyFilter{PlatformAdmin: true})
-	if err != nil {
-		return summary, nextInterval, fmt.Errorf("list automation policies: %w", err)
-	}
-	summary.PoliciesScanned = len(policies)
-	errorsSeen := automationShadowLoopErrorAccumulator{}
-
-	activeCursorKeys := make(map[string]struct{})
-	shadowPolicies := make([]model.AutomationPolicy, 0, len(policies))
-	for _, policy := range policies {
-		if policy.Mode != model.GatePolicyModeShadow {
-			continue
-		}
-		summary.ShadowPolicies++
-		shadowPolicies = append(shadowPolicies, policy)
-		for _, rule := range policy.Rules {
-			activeCursorKeys[automationShadowCursorKey(policy, rule)] = struct{}{}
-			window, err := automationShadowRuleWindow(rule)
-			if err == nil && window < nextInterval {
-				nextInterval = window
-			}
-		}
-	}
-	policies, summary.PolicyLimitDeferred = automationShadowPolicyBatch(
-		shadowPolicies,
-		now,
-		nextInterval,
-	)
-	summary.PoliciesSelected = len(policies)
-
-	evaluationLimitReached := false
-	evaluationLimitErrorRecorded := false
-	for _, policy := range policies {
-		if err := ctx.Err(); err != nil {
-			return summary, nextInterval, err
-		}
-		app, err := s.store.GetApp(policy.Scope.ID)
-		if err != nil {
-			errorsSeen.add(fmt.Errorf("policy %s app lookup: %w", policy.ID, err))
-			continue
-		}
-		if app.TenantID != policy.TenantID || app.ProjectID != policy.ProjectID {
-			errorsSeen.add(fmt.Errorf("policy %s app ownership changed", policy.ID))
-			continue
-		}
-
-		appEligible := automationShadowAppEligible(app)
-		appRevision := ""
-		readinessObservedAt := time.Time{}
-		readiness := strings.TrimSpace(strings.ToLower(app.Status.Phase))
-		if readiness == "" {
-			readiness = "unknown"
-		}
-		if appEligible {
-			appRevision, err = automation.AppRevisionHash(app.Spec)
-			if err != nil {
-				errorsSeen.add(fmt.Errorf("policy %s app revision: %w", policy.ID, err))
-				continue
-			}
-			readinessObservedAt = app.Status.UpdatedAt.UTC()
-			if readinessObservedAt.IsZero() {
-				readinessObservedAt = app.UpdatedAt.UTC()
-			}
-			if readinessObservedAt.IsZero() {
-				errorsSeen.add(fmt.Errorf("policy %s app readiness timestamp is unavailable", policy.ID))
-				continue
-			}
-		}
-
-		ineligiblePolicyRecorded := false
-		for _, rule := range policy.Rules {
-			window, err := automationShadowRuleWindow(rule)
-			if err != nil {
-				errorsSeen.add(fmt.Errorf("policy %s rule %s: %w", policy.ID, rule.ID, err))
-				continue
-			}
-			if window < nextInterval {
-				nextInterval = window
-			}
-			cursorKey := automationShadowCursorKey(policy, rule)
-			windowEnds, skipped := automationShadowDueWindowEnds(
-				cursor[cursorKey],
-				now,
-				window,
-			)
-			summary.CatchupWindowsSkipped += skipped
-			if len(windowEnds) == 0 {
-				continue
-			}
-			if !appEligible {
-				cursor[cursorKey] = windowEnds[len(windowEnds)-1]
-				if !ineligiblePolicyRecorded {
-					summary.IneligiblePolicies++
-					ineligiblePolicyRecorded = true
-				}
-				continue
-			}
-
-			if evaluationLimitReached {
-				summary.EvaluationLimitSkipped += len(windowEnds)
-				continue
-			}
-			for windowIndex, windowEnd := range windowEnds {
-				if summary.Evaluations >= maxAutomationShadowEvaluationsPerRun {
-					summary.EvaluationLimitSkipped += len(windowEnds) - windowIndex
-					evaluationLimitReached = true
-					if !evaluationLimitErrorRecorded {
-						evaluationLimitErrorRecorded = true
-						errorsSeen.add(fmt.Errorf(
-							"automation evaluation inventory exceeds the per-run bound of %d",
-							maxAutomationShadowEvaluationsPerRun,
-						))
-					}
-					break
-				}
-				outcomes, observationLayer, err := s.automationShadowRequestOutcomes(
-					ctx,
-					policy.Scope.ID,
-					rule.Trigger.RequestMetric.StatusCodes,
-					windowEnd.Add(-window),
-					windowEnd,
-				)
-				if err != nil {
-					errorsSeen.add(fmt.Errorf(
-						"policy %s rule %s evidence query: %w",
-						policy.ID,
-						rule.ID,
-						err,
-					))
-					break
-				}
-				result, err := automation.EvaluatePolicy(automation.EvaluationInput{
-					Policy: policy,
-					RuleID: rule.ID,
-					Evidence: model.AutomationEvaluationEvidence{
-						CollectedBy:            model.AutomationIntentSourceControlLoop,
-						Trusted:                true,
-						WindowStartedAt:        windowEnd.Add(-window),
-						WindowEndedAt:          windowEnd,
-						RequestOutcomes:        outcomes,
-						AppRevision:            appRevision,
-						AppReadiness:           readiness,
-						AppReadinessObservedAt: readinessObservedAt,
-					},
-					// A completed window has a stable evaluation time. This
-					// makes failover/restart replays deterministic.
-					Now: windowEnd,
-				})
-				if err != nil {
-					errorsSeen.add(fmt.Errorf(
-						"policy %s rule %s evaluation: %w",
-						policy.ID,
-						rule.ID,
-						err,
-					))
-					break
-				}
-				summary.Evaluations++
-				if result.Decision.Matched {
-					summary.Matches++
-				}
-				if result.Decision.WouldAction {
-					intent, err := automation.NewObservedActionIntent(policy, result)
-					if err != nil {
-						errorsSeen.add(fmt.Errorf(
-							"policy %s rule %s observed intent: %w",
-							policy.ID,
-							rule.ID,
-							err,
-						))
-						break
-					}
-					stored, created, err := s.store.CreateAutomationActionIntent(intent)
-					if err != nil {
-						errorsSeen.add(fmt.Errorf(
-							"policy %s rule %s persist observed intent: %w",
-							policy.ID,
-							rule.ID,
-							err,
-						))
-						break
-					}
-					if created {
-						summary.IntentsCreated++
-						s.appendAutomationControlLoopAudit(
-							policy,
-							stored,
-							observationLayer,
-						)
-					} else {
-						summary.IntentsReused++
-					}
-					_, dispatchCreated, err := s.prepareAutomationActionDispatch(
-						stored,
-						observationLayer,
-					)
-					if err != nil {
-						errorsSeen.add(fmt.Errorf(
-							"policy %s rule %s prepare action dispatch: %w",
-							policy.ID,
-							rule.ID,
-							err,
-						))
-						break
-					}
-					if dispatchCreated {
-						summary.DispatchesCreated++
-					} else {
-						summary.DispatchesReused++
-					}
-				}
-				cursor[cursorKey] = windowEnd
-			}
-		}
-	}
-	for key := range cursor {
-		if _, active := activeCursorKeys[key]; !active {
-			delete(cursor, key)
-		}
-	}
-	summary.Errors = errorsSeen.count
-	return summary, nextInterval, errorsSeen.err()
-}
-
-func automationShadowPolicyBatch(
-	policies []model.AutomationPolicy,
-	now time.Time,
-	interval time.Duration,
-) ([]model.AutomationPolicy, int) {
-	if len(policies) <= maxAutomationShadowPoliciesPerRun {
-		return policies, 0
-	}
-	if interval < time.Second {
-		interval = time.Second
-	}
-	slotWidthSeconds := int64(interval / time.Second)
-	if slotWidthSeconds < 1 {
-		slotWidthSeconds = 1
-	}
-	slot := now.UTC().Unix() / slotWidthSeconds
-	count := int64(len(policies))
-	step := int64(maxAutomationShadowPoliciesPerRun) % count
-	start := ((slot % count) * step) % count
-	if start < 0 {
-		start += count
-	}
-
-	selected := make([]model.AutomationPolicy, 0, maxAutomationShadowPoliciesPerRun)
-	for index := 0; index < maxAutomationShadowPoliciesPerRun; index++ {
-		selected = append(selected, policies[(int(start)+index)%len(policies)])
-	}
-	return selected, len(policies) - len(selected)
-}
-
-func automationShadowAppEligible(app model.App) bool {
-	if app.Spec.Replicas <= 0 {
-		return false
-	}
-	switch strings.TrimSpace(strings.ToLower(app.Status.Phase)) {
-	case "disabled", "deleted", "deleting":
-		return false
-	default:
-		return true
-	}
-}
-
-func automationShadowRuleWindow(rule model.AutomationRule) (time.Duration, error) {
-	if rule.Trigger.Type != model.AutomationTriggerRequestMetric ||
-		rule.Trigger.Source != "app_request_outcomes" ||
-		rule.Trigger.RequestMetric == nil ||
-		strings.TrimSpace(strings.ToLower(rule.Trigger.RequestMetric.Metric)) != "http_status" {
-		return 0, errors.New("rule is outside the supported app request-outcome contract")
-	}
-	window, err := time.ParseDuration(strings.TrimSpace(rule.Trigger.RequestMetric.Window))
-	if err != nil || window < time.Second || window > 15*time.Minute {
-		return 0, errors.New("request outcome window must be between 1s and 15m")
-	}
-	return window, nil
-}
-
-func automationShadowCursorKey(
-	policy model.AutomationPolicy,
-	rule model.AutomationRule,
-) string {
-	return strings.Join([]string{
-		strings.TrimSpace(policy.ID),
-		strconv.FormatInt(policy.Generation, 10),
-		strings.TrimSpace(rule.ID),
-	}, "\n")
-}
-
-func automationShadowDueWindowEnds(
-	last time.Time,
-	now time.Time,
-	window time.Duration,
-) ([]time.Time, int) {
-	if window <= 0 {
-		return nil, 0
-	}
-	latest := now.UTC().Add(-automationShadowLoopSettleDelay).Truncate(window)
-	if latest.IsZero() || !latest.After(time.Time{}) {
-		return nil, 0
-	}
-	if last.IsZero() {
-		return []time.Time{latest}, 0
-	}
-	last = last.UTC()
-	if !latest.After(last) {
-		return nil, 0
-	}
-	due := int(latest.Sub(last) / window)
-	if due <= 0 {
-		return nil, 0
-	}
-	skipped := 0
-	if due > maxAutomationShadowCatchupWindows {
-		skipped = due - maxAutomationShadowCatchupWindows
-		due = maxAutomationShadowCatchupWindows
-		last = latest.Add(-time.Duration(due) * window)
-	}
-	out := make([]time.Time, 0, due)
-	for index := 1; index <= due; index++ {
-		out = append(out, last.Add(time.Duration(index)*window))
-	}
-	return out, skipped
+	return s.automationShadowEvaluator().RunOnce(ctx, now, cursor)
 }
 
 func (s *Server) automationShadowRequestOutcomes(
@@ -600,171 +181,7 @@ func (s *Server) automationShadowRequestOutcomes(
 			windowEndedAt,
 		)
 	}
-	queryText, err := buildAutomationRequestOutcomesQuery(
-		appID,
-		statusCodes,
-		windowStartedAt,
-		windowEndedAt,
-	)
-	if err != nil {
-		return nil, "", err
-	}
-	rows, err := s.queryAppObservabilityClickHouse(ctx, queryText)
-	if err != nil {
-		return nil, "", err
-	}
-	return automationRequestOutcomesFromClickHouseRows(rows)
-}
-
-func buildAutomationRequestOutcomesQuery(
-	appID string,
-	statusCodes []int,
-	windowStartedAt time.Time,
-	windowEndedAt time.Time,
-) (string, error) {
-	appID = strings.TrimSpace(appID)
-	if appID == "" ||
-		windowStartedAt.IsZero() ||
-		windowEndedAt.IsZero() ||
-		!windowEndedAt.After(windowStartedAt) {
-		return "", errors.New("automation request outcome query requires an app and a valid window")
-	}
-	codes := append([]int(nil), statusCodes...)
-	sort.Ints(codes)
-	normalizedCodes := codes[:0]
-	previous := 0
-	for _, statusCode := range codes {
-		if statusCode < 500 || statusCode > 599 {
-			return "", errors.New("automation request outcome query only accepts server-error status codes")
-		}
-		if len(normalizedCodes) > 0 && statusCode == previous {
-			continue
-		}
-		normalizedCodes = append(normalizedCodes, statusCode)
-		previous = statusCode
-	}
-	if len(normalizedCodes) == 0 || len(normalizedCodes) > 100 {
-		return "", errors.New("automation request outcome query requires between 1 and 100 status codes")
-	}
-	codeValues := make([]string, 0, len(normalizedCodes))
-	for _, statusCode := range normalizedCodes {
-		codeValues = append(codeValues, strconv.Itoa(statusCode))
-	}
-	rowLimit := 2 * (maxAutomationShadowOutcomeAggregates + 1)
-	return "SELECT " +
-		"if(edge_id = '', 'app', 'edge') AS observation_layer, " +
-		"status_code, " +
-		"if(edge_id = '', runtime_id, edge_id) AS failure_domain, " +
-		"uniqExact(if(request_id != '', concat('request:', request_id), concat('trace:', trace_id))) AS request_count " +
-		"FROM request_facts WHERE " +
-		"app_id = " + quoteClickHouseString(appID) +
-		" AND ts >= " + clickHouseDateTime64Literal(windowStartedAt) +
-		" AND ts < " + clickHouseDateTime64Literal(windowEndedAt) +
-		" AND (request_id != '' OR trace_id != '')" +
-		" AND status_code IN (" + strings.Join(codeValues, ",") + ") " +
-		"GROUP BY observation_layer, status_code, failure_domain " +
-		"ORDER BY observation_layer ASC, status_code ASC, failure_domain ASC " +
-		"LIMIT " + strconv.Itoa(rowLimit) + " FORMAT JSONEachRow", nil
-}
-
-func automationRequestOutcomesFromClickHouseRows(
-	rows []map[string]any,
-) ([]model.AutomationRequestOutcomeAggregate, string, error) {
-	byLayer := map[string][]model.AutomationRequestOutcomeAggregate{
-		"app":  {},
-		"edge": {},
-	}
-	for _, row := range rows {
-		layer := strings.TrimSpace(strings.ToLower(fmt.Sprint(row["observation_layer"])))
-		if layer != "app" && layer != "edge" {
-			return nil, "", fmt.Errorf("unsupported automation observation layer %q", layer)
-		}
-		statusCode, err := strictAutomationInteger(row["status_code"])
-		if err != nil || statusCode < 100 || statusCode > 599 {
-			return nil, "", errors.New("automation outcome row has an invalid status code")
-		}
-		count, err := strictAutomationInteger(row["request_count"])
-		if err != nil || count <= 0 {
-			return nil, "", errors.New("automation outcome row has an invalid request count")
-		}
-		failureDomain := strings.TrimSpace(fmt.Sprint(row["failure_domain"]))
-		if failureDomain == "<nil>" {
-			failureDomain = ""
-		}
-		if failureDomain != "" {
-			failureDomain = layer + ":" + failureDomain
-		}
-		if len(failureDomain) > 200 {
-			return nil, "", errors.New("automation outcome failure domain is too long")
-		}
-		byLayer[layer] = append(byLayer[layer], model.AutomationRequestOutcomeAggregate{
-			StatusCode:    int(statusCode),
-			Count:         count,
-			FailureDomain: failureDomain,
-		})
-	}
-
-	layer := "none"
-	outcomes := []model.AutomationRequestOutcomeAggregate{}
-	if len(byLayer["app"]) > 0 {
-		layer = "app"
-		outcomes = byLayer["app"]
-	} else if len(byLayer["edge"]) > 0 {
-		layer = "edge"
-		outcomes = byLayer["edge"]
-	}
-	if len(outcomes) > maxAutomationShadowOutcomeAggregates {
-		return nil, "", fmt.Errorf(
-			"automation outcome aggregate bound exceeded: got=%d max=%d",
-			len(outcomes),
-			maxAutomationShadowOutcomeAggregates,
-		)
-	}
-	sort.Slice(outcomes, func(i, j int) bool {
-		if outcomes[i].StatusCode != outcomes[j].StatusCode {
-			return outcomes[i].StatusCode < outcomes[j].StatusCode
-		}
-		return outcomes[i].FailureDomain < outcomes[j].FailureDomain
-	})
-	return outcomes, layer, nil
-}
-
-func strictAutomationInteger(value any) (int64, error) {
-	switch typed := value.(type) {
-	case float64:
-		if math.IsNaN(typed) ||
-			math.IsInf(typed, 0) ||
-			typed != math.Trunc(typed) ||
-			typed < -9223372036854775808.0 ||
-			typed >= 9223372036854775808.0 {
-			return 0, errors.New("non-integral numeric value")
-		}
-		return int64(typed), nil
-	case float32:
-		return strictAutomationInteger(float64(typed))
-	case json.Number:
-		return typed.Int64()
-	case int:
-		return int64(typed), nil
-	case int64:
-		return typed, nil
-	case int32:
-		return int64(typed), nil
-	case uint:
-		if uint64(typed) > math.MaxInt64 {
-			return 0, errors.New("integer overflows int64")
-		}
-		return int64(typed), nil
-	case uint64:
-		if typed > math.MaxInt64 {
-			return 0, errors.New("integer overflows int64")
-		}
-		return int64(typed), nil
-	case string:
-		return strconv.ParseInt(strings.TrimSpace(typed), 10, 64)
-	default:
-		return 0, fmt.Errorf("unsupported integer type %T", value)
-	}
+	return automationshadow.RequestOutcomes(ctx, s.queryAppObservabilityClickHouse, appID, statusCodes, windowStartedAt, windowEndedAt)
 }
 
 func (s *Server) appendAutomationControlLoopAudit(

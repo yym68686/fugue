@@ -276,6 +276,11 @@ func testObservedAutomationIntent(
 	now time.Time,
 ) model.AutomationActionIntent {
 	t.Helper()
+	return testObservedAutomationIntentFrom(t, policy, app, now, model.AutomationIntentSourceAdminReplay)
+}
+
+func testObservedAutomationIntentFrom(t *testing.T, policy model.AutomationPolicy, app model.App, now time.Time, source string) model.AutomationActionIntent {
+	t.Helper()
 	revision, err := automationdomain.AppRevisionHash(app.Spec)
 	if err != nil {
 		t.Fatal(err)
@@ -284,8 +289,8 @@ func testObservedAutomationIntent(
 		Policy: policy,
 		RuleID: policy.Rules[0].ID,
 		Evidence: model.AutomationEvaluationEvidence{
-			CollectedBy:     model.AutomationIntentSourceAdminReplay,
-			Trusted:         false,
+			CollectedBy:     source,
+			Trusted:         source == model.AutomationIntentSourceControlLoop,
 			WindowStartedAt: now.Add(-2 * time.Minute),
 			WindowEndedAt:   now,
 			RequestOutcomes: []model.AutomationRequestOutcomeAggregate{

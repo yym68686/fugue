@@ -28,6 +28,11 @@ func (s *Store) pgCreateAutomationActionIntent(
 		return model.AutomationActionIntent{}, false, fmt.Errorf("begin create automation intent transaction: %w", err)
 	}
 	defer tx.Rollback()
+	if intent.Source == model.AutomationIntentSourceControlLoop {
+		if err := requireAPIAutomationShadowWrite(ctx, tx); err != nil {
+			return model.AutomationActionIntent{}, false, err
+		}
+	}
 
 	existing, err := pgGetAutomationActionIntentByIdempotency(ctx, tx, intent.IdempotencyKey, true)
 	switch {

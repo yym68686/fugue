@@ -619,6 +619,16 @@ func (e ClickHouseExporter) insertRows(ctx context.Context, table string, rows [
 }
 
 func (e ClickHouseExporter) QueryJSONEachRow(ctx context.Context, queryText string, maxPayloadBytes int64) ([]map[string]any, error) {
+	return e.queryJSONEachRow(ctx, queryText, maxPayloadBytes, false)
+}
+
+// QueryCompleteJSONEachRow fails on a server-side result limit rather than
+// accepting a valid-looking prefix. Use it when rows are durable evidence.
+func (e ClickHouseExporter) QueryCompleteJSONEachRow(ctx context.Context, queryText string, maxPayloadBytes int64) ([]map[string]any, error) {
+	return e.queryJSONEachRow(ctx, queryText, maxPayloadBytes, true)
+}
+
+func (e ClickHouseExporter) queryJSONEachRow(ctx context.Context, queryText string, maxPayloadBytes int64, complete bool) ([]map[string]any, error) {
 	if e.parseErr != nil {
 		return nil, e.parseErr
 	}
@@ -639,6 +649,10 @@ func (e ClickHouseExporter) QueryJSONEachRow(ctx context.Context, queryText stri
 	query.Set("max_execution_time", "5")
 	query.Set("max_result_bytes", strconv.FormatInt(maxPayloadBytes, 10))
 	query.Set("result_overflow_mode", "break")
+	if complete {
+		query.Set("result_overflow_mode", "throw")
+		query.Set("wait_end_of_query", "1")
+	}
 	endpoint.RawQuery = query.Encode()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), nil)
@@ -660,6 +674,9 @@ func (e ClickHouseExporter) QueryJSONEachRow(ctx context.Context, queryText stri
 	body, err := io.ReadAll(io.LimitReader(resp.Body, readLimit))
 	if err != nil {
 		return nil, fmt.Errorf("read ClickHouse query response: %w", err)
+	}
+	if complete && strings.TrimSpace(resp.Header.Get("X-ClickHouse-Exception-Code")) != "" {
+		return nil, fmt.Errorf("ClickHouse evidence query returned an exception (%s)", resp.Status)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("query ClickHouse returned %s: %s", resp.Status, strings.TrimSpace(string(body)))

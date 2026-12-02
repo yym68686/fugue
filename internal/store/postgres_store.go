@@ -4911,6 +4911,20 @@ type sqlExecContexter interface {
 func (s *Store) pgAppendAuditEvent(event model.AuditEvent) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	if event.ActorType == model.ActorTypeSystem && event.ActorID == AutomationShadowActorID {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if err := requireAPIAutomationShadowWrite(ctx, tx); err != nil {
+			return err
+		}
+		if err := s.pgAppendAuditEventTx(ctx, tx, event); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
 	return s.pgAppendAuditEventTx(ctx, s.db, event)
 }
 

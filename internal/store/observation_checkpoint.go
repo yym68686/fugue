@@ -36,6 +36,12 @@ func (s *Store) UpdateObservationCheckpoint(ctx context.Context, key string, fn 
 	if key == EdgeQualityRollupWriterCheckpoint {
 		return false, fmt.Errorf("%w: edge quality rollups use the dedicated writer handoff", ErrInvalidInput)
 	}
+	if key == AutomationShadowOwnerKey {
+		return false, fmt.Errorf("%w: automation shadow ownership changes require a handoff", ErrInvalidInput)
+	}
+	if key == AutomationShadowCursorKey {
+		return s.updateObservationCheckpoint(ctx, key, fn, lockAPIAutomationShadowWrite)
+	}
 	return s.updateObservationCheckpoint(ctx, key, fn, nil)
 }
 

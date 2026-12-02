@@ -66,7 +66,11 @@ RETURNING `+automationPolicySelectColumns,
 }
 
 func (s *Store) pgListAutomationPolicies(filter AutomationPolicyFilter) ([]model.AutomationPolicy, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	return s.pgListAutomationPoliciesContext(context.Background(), filter)
+}
+
+func (s *Store) pgListAutomationPoliciesContext(ctx context.Context, filter AutomationPolicyFilter) ([]model.AutomationPolicy, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
 	args := make([]any, 0, 2)

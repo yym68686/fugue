@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -37,6 +38,13 @@ func (s *Store) ListAutomationPolicies(filter AutomationPolicyFilter) ([]model.A
 		return nil, fmt.Errorf("%w: tenant ID is required", ErrInvalidInput)
 	}
 	return s.pgListAutomationPolicies(filter)
+}
+
+// ListAutomationShadowPolicies supplies the embedded evaluator's existing
+// inventory, without giving the evaluator a platform-admin query interface.
+// Keep disabled policies in the inventory for the existing scanned count.
+func (s *Store) ListAutomationShadowPolicies(ctx context.Context) ([]model.AutomationPolicy, error) {
+	return s.pgListAutomationPoliciesContext(ctx, AutomationPolicyFilter{PlatformAdmin: true})
 }
 
 func (s *Store) GetAutomationPolicy(id, tenantID string, platformAdmin bool) (model.AutomationPolicy, error) {

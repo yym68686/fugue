@@ -1890,13 +1890,11 @@ func validStatusClass(value string) bool {
 }
 
 func quoteClickHouseString(value string) string {
-	value = strings.ReplaceAll(value, `\`, `\\`)
-	value = strings.ReplaceAll(value, `'`, `\'`)
-	return "'" + value + "'"
+	return observability.QuoteClickHouseString(value)
 }
 
 func clickHouseDateTime64Literal(value time.Time) string {
-	return "parseDateTime64BestEffort(" + quoteClickHouseString(value.UTC().Format(time.RFC3339Nano)) + ")"
+	return observability.ClickHouseDateTime64Literal(value)
 }
 
 func clickHouseDateTimeLiteral(value time.Time) string {

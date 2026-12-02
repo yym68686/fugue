@@ -28,6 +28,27 @@ connection preparation are not durable background operations.
 
 Record production ownership against an exact release receipt for each transfer.
 
+### Automation Shadow compatibility
+
+The API-owned scheduler saves completed policy windows to PostgreSQL under its
+writer fence. A replacement loads that cursor. Admin replay still uses the
+existing HTTP and audit contracts. An independent worker uses narrow PostgreSQL
+capabilities and read-only request outcomes. Its writes must originate on the
+same PostgreSQL session that holds the scheduler lock.
+
+The elected Controller publishes the app revision hash and readiness for
+applications with active shadow policies. Changes to the source app row
+invalidate the projection in the same transaction. The publisher rebuilds
+missing summaries in bounded pages with a committed scan position. A busy app
+or invalid record is retried on a later sweep. The worker can read only these
+summaries. New worker intents also check that the summarized revision and
+readiness still match in the intent transaction.
+
+The API remains the writer until the worker can publish the same durable
+records, including action decisions and audit events. Deployment must prove
+that both the serving API and its rollback image honor the writer fence before
+the separate ownership transfer.
+
 ### Signed heartbeat audit retention
 
 The API continues to authenticate and append component heartbeats. The

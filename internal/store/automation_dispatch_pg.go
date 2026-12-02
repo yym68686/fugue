@@ -36,6 +36,11 @@ func (s *Store) pgCreateAutomationActionDispatch(
 	if err != nil {
 		return model.AutomationActionDispatch{}, false, mapDBErr(err)
 	}
+	if intent.Source == model.AutomationIntentSourceControlLoop {
+		if err := requireAPIAutomationShadowWrite(ctx, tx); err != nil {
+			return model.AutomationActionDispatch{}, false, err
+		}
+	}
 	if err := validateAutomationActionDispatchIntent(intent, dispatch); err != nil {
 		return model.AutomationActionDispatch{}, false, err
 	}
