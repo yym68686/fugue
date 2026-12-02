@@ -75,16 +75,18 @@ class HandoffTests(unittest.TestCase):
     @patch.object(handoff, "worker_status")
     @patch.object(handoff, "observe_database")
     @patch.object(handoff, "admit_workloads", return_value=WORKLOAD)
-    def test_reverse_requires_a_fresh_api_pass_without_more_worker_writes(self, admit, observe, status, api, sleep):
+    def test_reverse_requires_a_fresh_api_pass_even_when_worker_is_unavailable(self, admit, observe, status, api, sleep):
+        admit.return_value = {"apiPods": WORKLOAD["apiPods"], "podAddresses": {"10.0.0.2": tuple(API.values())}}
         restored = snapshot("api", API)
-        observe.side_effect = [snapshot("worker", WORKER), snapshot("api", WORKER), *[restored] * 3]
-        status.side_effect = [{"owns_writer": True, "leader": True}, *[{"owns_writer": False, "leader": False}] * 2]
+        observe.side_effect = [snapshot("worker"), snapshot("api"), *[restored] * 3]
+        status.side_effect = ProvisionError("worker unavailable")
         provision = Mock()
         provision.find_primary.return_value = ("primary", "uid")
         with tempfile.TemporaryDirectory() as tmp:
             report = handoff.transfer(provision, {"from": "worker", "to": "api"}, Path(tmp) / "boundary")
         self.assertTrue(report["apiLockRestored"])
         self.assertEqual(130, report["apiSuccessfulPassAt"])
+        status.assert_not_called()
         sleep.assert_called_once_with(5)
 
 

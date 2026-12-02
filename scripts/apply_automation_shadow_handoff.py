@@ -16,6 +16,7 @@ from scripts.verify_observation_writer_handoff import COMMIT, IMAGE, matches, ve
 
 COMPONENT = "automation-shadow-worker"
 FENCE_FLOOR = "4ecd843ce7861bc697e7b3d83a798733409ba1a5"
+WORKER_FENCE_FLOOR = "aba24788600346a9c6b4efd3914571cb97f063f6"
 OWNER_KEY = "automation-shadow/owner/v1"
 
 
@@ -31,20 +32,39 @@ def read_live(provision, deployment, container, replicas):
 
 def admit_workloads(provision, declaration):
     api = read_live(provision, "fugue-fugue-api", "api", 2)
-    worker = read_live(provision, "fugue-" + COMPONENT, COMPONENT, 1)
-    if api["revision"] != declaration["apiRevision"] or worker["revision"] != declaration["workerRevision"]:
-        raise ProvisionError("live workloads do not match the reviewed handoff")
+    if api["revision"] != declaration["apiRevision"]:
+        raise ProvisionError("live API does not match the reviewed handoff")
     api_pods = verify_workload(provision, api)[2]
-    worker_pods = verify_workload(provision, worker)[2]
     api_lkg = checked_rollback(provision, "api", api)
-    worker_lkg = checked_rollback(provision, COMPONENT, worker)
-    if api_lkg[0] != declaration["apiRollbackRevision"] or worker_lkg[0] != declaration["workerRollbackRevision"]:
-        raise ProvisionError("actual rollback versions differ from the reviewed handoff")
-    for revision in (api["revision"], api_lkg[0]):
-        result = subprocess.run(["git", "merge-base", "--is-ancestor", FENCE_FLOOR, revision],
+    if api_lkg[0] != declaration["apiRollbackRevision"]:
+        raise ProvisionError("actual API rollback differs from the reviewed handoff")
+    verify_floor(FENCE_FLOOR, api["revision"], api_lkg[0])
+    admitted = {"api": api, "apiRollback": api_lkg, "apiPods": api_pods}
+    worker_pods = []
+    if declaration["to"] == "worker":
+        worker = read_live(provision, "fugue-" + COMPONENT, COMPONENT, 1)
+        if worker["revision"] != declaration["workerRevision"]:
+            raise ProvisionError("live worker does not match the reviewed handoff")
+        worker_pods = verify_workload(provision, worker)[2]
+        worker_lkg = checked_rollback(provision, COMPONENT, worker)
+        if worker_lkg[0] != declaration["workerRollbackRevision"]:
+            raise ProvisionError("actual worker rollback differs from the reviewed handoff")
+        verify_floor(WORKER_FENCE_FLOOR, worker["revision"], worker_lkg[0])
+        admitted.update(worker=worker, workerRollback=worker_lkg, workerPods=worker_pods)
+    # The database fence, not a worker health probe, revokes worker writes on
+    # recovery. A failed rollout or a missing worker must not block reversals.
+    return {**admitted, "podAddresses": bind_pod_addresses(provision, api_pods, worker_pods)}
+
+
+def verify_floor(floor, *revisions):
+    for revision in revisions:
+        result = subprocess.run(["git", "merge-base", "--is-ancestor", floor, revision],
                                 capture_output=True, timeout=10)
         if result.returncode != 0:
-            raise ProvisionError("the API or its rollback predates Automation Shadow fencing")
+            raise ProvisionError("a runtime or its rollback predates Automation Shadow fencing")
+
+
+def bind_pod_addresses(provision, api_pods, worker_pods):
     pod_addresses = {}
     for owner, pods in (("api", api_pods), ("worker", worker_pods)):
         for name, uid in pods:
@@ -57,9 +77,7 @@ def admit_workloads(provision, declaration):
                 if key in pod_addresses:
                     raise ProvisionError("scheduler Pods do not have distinct network identities")
                 pod_addresses[key] = (owner, name, uid)
-    return {"api": api, "apiRollback": api_lkg, "apiPods": api_pods,
-            "worker": worker, "workerRollback": worker_lkg, "workerPods": worker_pods,
-            "podAddresses": pod_addresses}
+    return pod_addresses
 
 
 def observe_database(provision, primary, pod_addresses):
@@ -167,16 +185,18 @@ def load_declaration(raw):
 def transfer(provision, declaration, boundary):
     before, after = declaration["from"], declaration["to"]
     workload = admit_workloads(provision, declaration)
-    pod = workload["workerPods"][0][0]
+    worker_pod = workload["workerPods"][0][0] if after == "worker" else None
     primary = provision.find_primary()
     addresses = workload["podAddresses"]
     previous = observe_database(provision, primary[0], addresses)
+    api_baseline = {name: api_progress(provision, name)[1] for name, _ in workload["apiPods"]} if after == "api" else {}
     if previous["owner"] == before:
-        if exclusive_holder(previous, before) is None:
-            raise ProvisionError("the declared current scheduler does not hold the database lock")
-        status = worker_status(provision, pod)
-        if status["owns_writer"] != (before == "worker") or status["leader"] != (before == "worker"):
-            raise ProvisionError("automation worker status differs from persisted ownership")
+        if worker_pod is not None:
+            if exclusive_holder(previous, before) is None:
+                raise ProvisionError("the declared current scheduler does not hold the database lock")
+            status = worker_status(provision, worker_pod)
+            if status["owns_writer"] or status["leader"]:
+                raise ProvisionError("automation worker status differs from persisted ownership")
         for attempt in range(10):
             if provision.find_primary() != primary or admit_workloads(provision, declaration) != workload:
                 raise ProvisionError("workloads or primary changed during Automation Shadow admission")
@@ -195,21 +215,21 @@ def transfer(provision, declaration, boundary):
     report = {"schema": "fugue.automation-shadow-handoff-receipt/v1", "workloads": workload,
               "before": previous, "after": changed, "activePassObserved": False}
     boundary.write_text(json.dumps(report, sort_keys=True) + "\n")
-    api_baseline = {name: api_progress(provision, name)[1] for name, _ in workload["apiPods"]} if after == "api" else {}
     for _ in range(24):
         if provision.find_primary() != primary:
             raise ProvisionError("database primary changed during handoff verification")
         current = observe_database(provision, primary[0], addresses)
         if current["owner"] != after:
             raise ProvisionError("writer ownership changed during handoff verification")
-        status = worker_status(provision, pod)
         holder = exclusive_holder(current, after)
-        worker_active = (status["owns_writer"] and status["leader"] and current["completed"] > previous["completed"]
-                         and current["failed"] == previous["failed"] and holder is not None)
+        worker_active = False
         api_active = False
         api_success = None
-        if (after == "api" and holder is not None and not status["owns_writer"] and not status["leader"]
-                and current["completed"] == changed["completed"]):
+        if worker_pod is not None:
+            status = worker_status(provision, worker_pod)
+            worker_active = (status["owns_writer"] and status["leader"] and current["completed"] > previous["completed"]
+                             and current["failed"] == previous["failed"] and holder is not None)
+        elif holder is not None and current["completed"] == changed["completed"]:
             api_leader, api_success = api_progress(provision, holder["pod"])
             api_active = api_leader and api_success > api_baseline[holder["pod"]]
         active = worker_active if after == "worker" else api_active
