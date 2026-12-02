@@ -584,6 +584,23 @@ archives in one Go process, then runs the same test, vet, and build checks.
 It measures whether those checks can reuse the archives while tests and
 artifact links run in parallel.
 
+With runtime archives first, the [Store repair](https://github.com/yym68686/fugue/actions/runs/46713175013)
+and [Store bootstrap](https://github.com/yym68686/fugue/actions/runs/46713182026)
+passed all 20 paired candidate edits at P95 38.694s and 37.867s. The
+[Controller assembly](https://github.com/yym68686/fugue/actions/runs/46727440693)
+candidate passed all 20 at P95 22.634s. All three compared both artifact
+profiles in each sample and passed the uncached 225-package oracle.
+The API and Store assembly candidates timed out on all 20 samples while
+running the primary Go test batch after the runtime archives were available.
+The backup execution candidate also timed out once. Those results keep local
+scheduling activation open.
+
+The `--test-exports-first` incremental experiment asks Go for both runtime
+and test package exports for the already-selected package set before running
+the same test, vet, and build commands. Archive collection is included in
+the measured deadline. It does not replace test execution or issue a release
+receipt.
+
 ## Production isolation decision
 
 The read-only Observation Worker recovery witness accepts `convergenceFrom`

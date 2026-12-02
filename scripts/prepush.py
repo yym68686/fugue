@@ -527,11 +527,18 @@ def main() -> int:
     return _run_gate()
 
 
+def test_archive_command(build: list[str], tests: list[list[str]]) -> list[str]:
+    packages = {arg for command in (build, *tests) for arg in command[2:]
+                if arg == "." or arg.startswith("./")}
+    return ["go", "list", "-export", "-test", *sorted(packages)]
+
+
 def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=False,
               shadow_full_timeout=None, shadow_test_first=False, shadow_owner_first=False,
-              shadow_primary_tests_first=False, shadow_exports_first=False) -> int:
+              shadow_primary_tests_first=False, shadow_exports_first=False,
+              shadow_test_exports_first=False) -> int:
     ordering = (shadow_build_first, shadow_test_first, shadow_owner_first,
-                shadow_primary_tests_first, shadow_exports_first)
+                shadow_primary_tests_first, shadow_exports_first, shadow_test_exports_first)
     if sum(ordering) > 1:
         raise ValueError("shadow compile ordering is mutually exclusive")
     if (any(ordering) or shadow_full_timeout is not None) and (shadow_select is None or shadow_result is None):
@@ -584,6 +591,8 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
             if build_args[:2] == ["-o", os.devnull]:
                 build_args = build_args[2:]
             cache_seed = ("runtime-export-compile", ["go", "list", "-export", *build_args])
+        if shadow_test_exports_first and selection.get("scope") == "dependency-closure" and compile_task[1]:
+            cache_seed = ("test-export-compile", test_archive_command(compile_task[1], test_commands))
         if selection.get("scope") == "full" and shadow_full_timeout is not None:
             use_full_timeout = True
             deadline = started + shadow_full_timeout

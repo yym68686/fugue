@@ -99,6 +99,17 @@ class ReplayTest(unittest.TestCase):
     def test_compile_exports_first_keeps_the_runtime_build_and_tests(self):
         self.assert_ordered_shadow("shadow_exports_first", ["runtime-export-compile", "run-verification", "run-verification"])
 
+    def test_test_archive_cache_seed_keeps_the_runtime_build_and_tests(self):
+        self.assert_ordered_shadow("shadow_test_exports_first", ["test-export-compile", "run-verification", "run-verification"])
+        self.assertEqual(
+            prepush.test_archive_command(
+                ["go", "build", "-o", os.devnull, "./cmd/app"],
+                [["go", "test", "./internal/app", "-run", "^TestAPI$"],
+                 ["go", "test", "-count=1", "./internal/app", "./internal/contract"]],
+            ),
+            ["go", "list", "-export", "-test", "./cmd/app", "./internal/app", "./internal/contract"],
+        )
+
     def test_graph_owner_is_compiled_before_dependent_code_and_tests(self):
         self.assert_ordered_shadow("shadow_owner_first", ["owner-compile", "run-verification", "run-verification"])
 
@@ -155,6 +166,7 @@ class ReplayTest(unittest.TestCase):
         owner_compile = ["go", "build", "-o", os.devnull, "./internal/backupusage"]
         export_compile = ["go", "list", "-export", "./internal/backupusage"]
         cache_commands = {tuple(owner_compile): "owner-compile", tuple(export_compile): "runtime-export-compile"}
+        cache_commands[("go", "list", "-export", "-test", "./internal/backupusage")] = "test-export-compile"
 
         def command(args, _timeout):
             if args == vet_command:
@@ -171,7 +183,7 @@ class ReplayTest(unittest.TestCase):
                 seen.append(cache_commands[tuple(args)])
                 owner_compiled.set()
             if args in (compile_command, test_command):
-                if option in ("shadow_owner_first", "shadow_exports_first"):
+                if option in ("shadow_owner_first", "shadow_exports_first", "shadow_test_exports_first"):
                     self.assertTrue(owner_compiled.is_set())
                     seen.append("run-verification")
                 else:
