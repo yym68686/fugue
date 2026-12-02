@@ -1,4 +1,4 @@
-package controller
+package drainobservation
 
 import (
 	"context"
@@ -41,7 +41,7 @@ type podDrainObservation struct {
 	ActiveConnections int       `json:"active_connections"`
 }
 
-func newPodDrainObservation(ctx context.Context, namespace string, pod releaseDrainPod) podDrainObservation {
+func newPodDrainObservation(ctx context.Context, namespace string, pod Pod) podDrainObservation {
 	observation := podDrainObservation{Namespace: namespace, Pod: pod.Name, Port: pod.Port,
 		StartedAt: time.Now().UTC(), BudgetMS: -1, RemainingMS: -1, ActiveConnections: -1, Stage: "request"}
 	if deadline, ok := ctx.Deadline(); ok {
@@ -54,14 +54,14 @@ func newPodDrainObservation(ctx context.Context, namespace string, pod releaseDr
 func (o podDrainObservation) finish(ctx context.Context) podDrainObservation {
 	o.FinishedAt = time.Now().UTC()
 	o.ElapsedMS = o.FinishedAt.Sub(o.StartedAt).Milliseconds()
-	o.Context = drainObservationContext(ctx)
+	o.Context = ContextStatus(ctx)
 	if deadline, ok := ctx.Deadline(); ok {
 		o.RemainingMS = deadline.Sub(o.FinishedAt).Milliseconds()
 	}
 	return o
 }
 
-func drainObservationContext(ctx context.Context) string {
+func ContextStatus(ctx context.Context) string {
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return "deadline_exceeded"
@@ -147,9 +147,8 @@ func recordPodDrainObservation(observation podDrainObservation) {
 	}
 }
 
-// ReleaseDrainObservationSnapshot is read-only and served only on the existing
-// administrator-local observation socket, not a new public API or listener.
-func ReleaseDrainObservationSnapshot(ctx context.Context) (any, error) {
+// Snapshot exposes evidence for the existing administrator-local observation socket.
+func Snapshot(ctx context.Context) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

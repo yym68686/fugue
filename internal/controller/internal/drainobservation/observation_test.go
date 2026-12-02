@@ -1,4 +1,4 @@
-package controller
+package drainobservation
 
 import (
 	"context"
@@ -12,7 +12,21 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"fugue/internal/drainprotocol"
 )
+
+// Keep transport fixtures readable while constructing the same observation call as Controller.
+type observationClient struct {
+	baseURL           string
+	bearerToken       string
+	client            *http.Client
+	drainDirectClient *http.Client
+}
+
+func (c *observationClient) observeReleasePodDrain(ctx context.Context, namespace string, pod Pod) (drainprotocol.Snapshot, error) {
+	return observe(ctx, c.client, c.drainDirectClient, c.baseURL, c.bearerToken, namespace, pod)
+}
 
 type drainEvidenceTransport func(*http.Request) (*http.Response, error)
 
@@ -44,11 +58,11 @@ func TestPodDrainProxyFailureRetainsSafeCauseAndBudget(t *testing.T) {
 				ctx, cancel = tc.context()
 			}
 			defer cancel()
-			client := &kubeClient{baseURL: "https://user:password@cluster.invalid", bearerToken: "bearer-secret",
+			client := &observationClient{baseURL: "https://user:password@cluster.invalid", bearerToken: "bearer-secret",
 				client: &http.Client{Transport: drainEvidenceTransport(func(*http.Request) (*http.Response, error) {
 					return nil, tc.err
 				})}}
-			_, err := client.observeReleasePodDrain(ctx, "tenant-test", releaseDrainPod{Name: "pod-test", Port: 19090, AppPorts: []int{8080}})
+			_, err := client.observeReleasePodDrain(ctx, "tenant-test", Pod{Name: "pod-test", Port: 19090, AppPorts: []int{8080}})
 			if !errors.Is(err, tc.err) {
 				t.Fatalf("underlying cause lost: %v", err)
 			}
@@ -72,10 +86,10 @@ func (drainEvidenceBrokenBody) Read([]byte) (int, error) { return 0, io.ErrUnexp
 func (drainEvidenceBrokenBody) Close() error             { return nil }
 
 func TestPodDrainProxyBodyFailureRetainsSafeCause(t *testing.T) {
-	client := &kubeClient{baseURL: "https://cluster.invalid", client: &http.Client{Transport: drainEvidenceTransport(func(*http.Request) (*http.Response, error) {
+	client := &observationClient{baseURL: "https://cluster.invalid", client: &http.Client{Transport: drainEvidenceTransport(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusOK, Body: drainEvidenceBrokenBody{}}, nil
 	})}}
-	_, err := client.observeReleasePodDrain(context.Background(), "tenant-test", releaseDrainPod{Name: "pod-test", Port: 19090, AppPorts: []int{8080}})
+	_, err := client.observeReleasePodDrain(context.Background(), "tenant-test", Pod{Name: "pod-test", Port: 19090, AppPorts: []int{8080}})
 	if !errors.Is(err, io.ErrUnexpectedEOF) || !strings.Contains(err.Error(), "stage=body") || !strings.Contains(err.Error(), "cause=unexpected_eof") {
 		t.Fatalf("body cause lost: %v", err)
 	}
@@ -89,7 +103,7 @@ func TestPodDrainObservationsRetainFailuresApartFromSuccessfulPolls(t *testing.T
 		recordPodDrainObservation(podDrainObservation{Namespace: "tenant-observation", Pod: fmt.Sprintf("pod-%d", i),
 			StartedAt: time.Now(), FinishedAt: time.Now(), Stage: "complete", ActiveConnections: 43})
 	}
-	raw, err := ReleaseDrainObservationSnapshot(context.Background())
+	raw, err := Snapshot(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,14 +125,14 @@ func TestPodDrainObservationsRetainFailuresApartFromSuccessfulPolls(t *testing.T
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := ReleaseDrainObservationSnapshot(ctx); !errors.Is(err, context.Canceled) {
+	if _, err := Snapshot(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("snapshot ignored caller cancellation: %v", err)
 	}
 }
 
 func TestPodDrainBusyObservationRemainsPositiveAndReadOnly(t *testing.T) {
 	var requests int
-	client := &kubeClient{baseURL: "https://cluster.invalid", client: &http.Client{Transport: drainEvidenceTransport(func(r *http.Request) (*http.Response, error) {
+	client := &observationClient{baseURL: "https://cluster.invalid", client: &http.Client{Transport: drainEvidenceTransport(func(r *http.Request) (*http.Response, error) {
 		requests++
 		if r.Method != http.MethodGet || !strings.Contains(r.URL.Path, "/proxy/drain/observe") {
 			t.Errorf("unexpected mutating request: %s %s", r.Method, r.URL.Path)
@@ -126,7 +140,7 @@ func TestPodDrainBusyObservationRemainsPositiveAndReadOnly(t *testing.T) {
 		body := fmt.Sprintf(`{"api_version":"fugue.drain-observation/v1","nonce":%q,"pod":"pod-busy","namespace":"tenant-test","app_ports":[8080],"active_connections":43}`, r.URL.Query().Get("nonce"))
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}}
-	result, err := client.observeReleasePodDrain(context.Background(), "tenant-test", releaseDrainPod{Name: "pod-busy", Port: 19090, AppPorts: []int{8080}})
+	result, err := client.observeReleasePodDrain(context.Background(), "tenant-test", Pod{Name: "pod-busy", Port: 19090, AppPorts: []int{8080}})
 	if err != nil || result.ActiveConnections == nil || *result.ActiveConnections != 43 || requests != 1 {
 		t.Fatalf("busy observation changed behavior: %+v err=%v requests=%d", result, err, requests)
 	}
@@ -143,10 +157,10 @@ func TestPodDrainInvalidResponsesStayUnknownAndDoNotExposeBodies(t *testing.T) {
 		{"identity", `{"active_connections":0}`, "incomplete_receipt", http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			client := &kubeClient{baseURL: "https://cluster.invalid", client: &http.Client{Transport: drainEvidenceTransport(func(*http.Request) (*http.Response, error) {
+			client := &observationClient{baseURL: "https://cluster.invalid", client: &http.Client{Transport: drainEvidenceTransport(func(*http.Request) (*http.Response, error) {
 				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
 			})}}
-			_, err := client.observeReleasePodDrain(context.Background(), "tenant-test", releaseDrainPod{Name: "pod-invalid", Port: 19090, AppPorts: []int{8080}})
+			_, err := client.observeReleasePodDrain(context.Background(), "tenant-test", Pod{Name: "pod-invalid", Port: 19090, AppPorts: []int{8080}})
 			var failure *podDrainProxyError
 			if !errors.As(err, &failure) || failure.observation.ActiveConnections != -1 || failure.observation.Cause != tc.cause {
 				t.Fatalf("invalid response became a drain proof: %v", err)
@@ -164,7 +178,7 @@ func TestPodDrainFallsBackOnlyForKubernetesProxyConnectionFailure(t *testing.T) 
 		name        string
 		status      int
 		body        string
-		changePod   func(*releaseDrainPod)
+		changePod   func(*Pod)
 		directNonce bool
 		wantDirect  bool
 		wantSuccess bool
@@ -172,19 +186,19 @@ func TestPodDrainFallsBackOnlyForKubernetesProxyConnectionFailure(t *testing.T) 
 		{name: "proxy unavailable", status: 503, body: proxyStatus, directNonce: true, wantDirect: true, wantSuccess: true},
 		{name: "sidecar unavailable", status: 503, body: "socket observation unavailable"},
 		{name: "proxy forbidden", status: 403, body: proxyStatus},
-		{name: "public address", status: 503, body: proxyStatus, changePod: func(p *releaseDrainPod) { p.IP = "192.0.2.10" }},
-		{name: "host network", status: 503, body: proxyStatus, changePod: func(p *releaseDrainPod) { p.HostNetwork = true }},
-		{name: "unverified pod", status: 503, body: proxyStatus, changePod: func(p *releaseDrainPod) { p.UID = "" }},
+		{name: "public address", status: 503, body: proxyStatus, changePod: func(p *Pod) { p.IP = "192.0.2.10" }},
+		{name: "host network", status: 503, body: proxyStatus, changePod: func(p *Pod) { p.HostNetwork = true }},
+		{name: "unverified pod", status: 503, body: proxyStatus, changePod: func(p *Pod) { p.UID = "" }},
 		{name: "invalid alternate receipt", status: 503, body: proxyStatus, wantDirect: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			pod := releaseDrainPod{Name: "pod", UID: "verified-pod-uid", IP: "10.1.0.2", Port: 19090, AppPorts: []int{8080}}
+			pod := Pod{Name: "pod", UID: "verified-pod-uid", IP: "10.1.0.2", Port: 19090, AppPorts: []int{8080}}
 			if tc.changePod != nil {
 				tc.changePod(&pod)
 			}
 			var direct bool
 			var proxyNonce string
-			client := &kubeClient{
+			client := &observationClient{
 				baseURL: "https://cluster.invalid", bearerToken: "cluster-token",
 				client: &http.Client{Transport: drainEvidenceTransport(func(r *http.Request) (*http.Response, error) {
 					proxyNonce = r.URL.Query().Get("nonce")

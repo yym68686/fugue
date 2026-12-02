@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/controller/internal/drainobservation"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/store"
@@ -615,7 +616,7 @@ func (s *Service) prepareSafeCanonicalHandoffMode(ctx context.Context, client *k
 	defer cancel()
 	endpointsVerified := false
 	pending := func() error {
-		detail := fmt.Sprintf("stage=canonical_drain_wait drain_deadline=%v context=%s", handoff.DrainDeadline, drainObservationContext(waitCtx))
+		detail := fmt.Sprintf("stage=canonical_drain_wait drain_deadline=%v context=%s", handoff.DrainDeadline, drainobservation.ContextStatus(waitCtx))
 		if endpointsVerified && handoff.DrainDeadline != nil {
 			return &canonicalDrainInProgress{deadline: *handoff.DrainDeadline, detail: detail}
 		}
