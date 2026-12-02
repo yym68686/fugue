@@ -33,21 +33,13 @@ func TestCompilerInputBlockProfilesPreserveExactStream(t *testing.T) {
 			})
 		}
 	}
-	for _, raw := range []string{`{"version":1,"minimum_bytes":256,"boundary_bits":4}`, `{"version":1,"minimum_bytes":4096}`} {
-		if _, err := parseCompilerInputBlockPolicy([]byte(raw)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, raw := range []string{`{"version":2,"minimum_bytes":256}`, `{"version":1,"minimum_bytes":0}`, `{"version":1,"minimum_bytes":256,"boundary_bits":5}`, `{"version":1,"minimum_bytes":256,"rewrite_history":true}`} {
-		if _, err := parseCompilerInputBlockPolicy([]byte(raw)); err == nil {
-			t.Fatal("unsafe profile accepted")
-		}
-	}
 }
 
 func TestCompilerInputAnchoredBlocksPostgresOldReader(t *testing.T) {
 	s := separatedTestStore(t)
-	s.storagePolicy.blocks = compilerInputBlockPolicy{Version: 1, MinimumBytes: 256, BoundaryBits: 4}
+	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+		settings.Blocks = compilerInputBlockPolicy{Version: 1, MinimumBytes: 256, BoundaryBits: 4}
+	})
 	snapshot := separatedFixture(t)
 	digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
 	if err != nil {

@@ -26,7 +26,7 @@ type platformStateDB interface {
 var platformArtifactBodies = artifactcontent.NewRepository(mapDBErr, ErrConflict)
 
 func (s *Store) deduplicatePlatformArtifactContent(ctx context.Context) (int, error) {
-	if s.db == nil || !s.artifactContentReferencesEnabled() {
+	if s.db == nil || !s.storagePolicy.ArtifactReferencesEnabled() {
 		return 0, nil
 	}
 	return platformArtifactBodies.Deduplicate(ctx, s.db,
@@ -45,7 +45,7 @@ const platformPublicationTransactionTimeout = 30 * time.Second
 func (s *Store) pgCreatePlatformArtifact(artifact model.PlatformArtifact) (model.PlatformArtifact, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	reference := s.artifactContentReferencesEnabled()
+	reference := s.storagePolicy.ArtifactReferencesEnabled()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return model.PlatformArtifact{}, err

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"fugue/internal/storagerecovery"
 	"sort"
 	"strings"
 	"sync"
@@ -18,6 +17,7 @@ import (
 	"fugue/internal/operationview/contract"
 	"fugue/internal/pgimage"
 	runtimepkg "fugue/internal/runtime"
+	"fugue/internal/storagerecovery"
 	storecontract "fugue/internal/store/contract"
 	"fugue/internal/store/internal/appsshidentity"
 	"fugue/internal/store/internal/artifactcontent"
@@ -26,6 +26,8 @@ import (
 	"fugue/internal/store/internal/compilerdnsindex"
 	"fugue/internal/store/internal/qualityevidence"
 	"fugue/internal/store/internal/runtimepg"
+	"fugue/internal/store/internal/storagepolicy"
+	"fugue/internal/store/internal/storagestatus"
 
 	k8svalidation "k8s.io/apimachinery/pkg/util/validation"
 )
@@ -50,8 +52,8 @@ type Store struct {
 	db                                   *sql.DB
 	dbInitMu                             sync.Mutex
 	dbReady                              bool
-	storagePolicy                        storagePolicyState
-	lifecycle                            storageLifecycleState
+	storagePolicy                        storagepolicy.State
+	lifecycle                            storagestatus.Cache
 	compilerInputArchiveObjects          inputarchive.Objects
 	compilerInputArchiveReadLeaseEnabled bool
 	backupCredentialEnvelope             *backupcredential.Envelope

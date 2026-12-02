@@ -3,13 +3,14 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/edgeactivation"
+	"fugue/internal/store/internal/edgeactivationpg"
 )
 
 func (s *Store) pgListEdgeNodes(edgeGroupID string) ([]model.EdgeNode, []model.EdgeGroup, error) {
@@ -38,11 +39,11 @@ FROM fugue_edge_nodes`
 
 	nodes := []model.EdgeNode{}
 	for rows.Next() {
-		node, err := scanEdgeNode(rows)
+		node, err := edgeactivationpg.ScanControlNode(rows)
 		if err != nil {
 			return nil, nil, err
 		}
-		nodes = append(nodes, redactEdgeNode(node))
+		nodes = append(nodes, edgeactivation.RedactNode(node))
 	}
 	if err := rows.Err(); err != nil {
 		return nil, nil, fmt.Errorf("iterate edge nodes: %w", err)
@@ -68,7 +69,7 @@ func (s *Store) pgGetEdgeNode(edgeID string) (model.EdgeNode, model.EdgeGroup, e
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	node, err := scanEdgeNode(s.db.QueryRowContext(ctx, `
+	node, err := edgeactivationpg.ScanControlNode(s.db.QueryRowContext(ctx, `
 SELECT id, edge_group_id, workload_mode, canary_state, canary_weight, public_probe_status, public_probe_last_error, public_probe_last_at,
 	region, country, public_hostname, public_ipv4, public_ipv6, mesh_ip,
 	status, healthy, draining, route_bundle_version, dns_bundle_version, caddy_route_count,
@@ -88,7 +89,7 @@ WHERE id = $1
 	if len(groups) > 0 {
 		group = groups[0]
 	}
-	return redactEdgeNode(node), group, nil
+	return edgeactivation.RedactNode(node), group, nil
 }
 
 func (s *Store) pgCreateEdgeNodeToken(node model.EdgeNode) (model.EdgeNode, string, error) {
@@ -120,7 +121,7 @@ func (s *Store) pgCreateEdgeNodeToken(node model.EdgeNode) (model.EdgeNode, stri
 	if err := tx.Commit(); err != nil {
 		return model.EdgeNode{}, "", fmt.Errorf("commit edge token transaction: %w", err)
 	}
-	return redactEdgeNode(stored), secret, nil
+	return edgeactivation.RedactNode(stored), secret, nil
 }
 
 func (s *Store) pgRecordEdgeRouteSync(edgeID string) error {
@@ -186,7 +187,7 @@ func (s *Store) pgUpdateEdgeHeartbeat(node model.EdgeNode) (model.EdgeNode, mode
 	if len(groups) > 0 {
 		group = groups[0]
 	}
-	return redactEdgeNode(stored), group, nil
+	return edgeactivation.RedactNode(stored), group, nil
 }
 
 func (s *Store) pgUpdateEdgeNodeControlState(edgeID string, patch model.EdgeNode) (model.EdgeNode, model.EdgeGroup, error) {
@@ -197,7 +198,7 @@ func (s *Store) pgUpdateEdgeNodeControlState(edgeID string, patch model.EdgeNode
 	if err != nil {
 		return model.EdgeNode{}, model.EdgeGroup{}, err
 	}
-	applyEdgeNodeControlPatch(&current, patch)
+	edgeactivation.ApplyNodeControlPatch(&current, patch)
 	current.UpdatedAt = time.Now().UTC()
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -212,7 +213,7 @@ func (s *Store) pgUpdateEdgeNodeControlState(edgeID string, patch model.EdgeNode
 	if err != nil {
 		return model.EdgeNode{}, model.EdgeGroup{}, err
 	}
-	if err := pgApplyEdgeNodeControlToInstances(ctx, tx, edgeID, patch, stored.UpdatedAt); err != nil {
+	if err := edgeactivationpg.ApplyNodeControlToInstances(ctx, tx, edgeID, patch, stored.UpdatedAt); err != nil {
 		return model.EdgeNode{}, model.EdgeGroup{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -222,37 +223,7 @@ func (s *Store) pgUpdateEdgeNodeControlState(edgeID string, patch model.EdgeNode
 	if err == nil && len(groups) > 0 {
 		group = groups[0]
 	}
-	return redactEdgeNode(stored), group, nil
-}
-
-func pgApplyEdgeNodeControlToInstances(ctx context.Context, tx *sql.Tx, edgeID string, patch model.EdgeNode, updatedAt time.Time) error {
-	instances, err := pgReadEdgeNodeInstances(ctx, tx, "")
-	if err != nil {
-		return err
-	}
-	for index := range instances {
-		instance := instances[index]
-		if normalizeEdgeID(instance.EdgeID) != normalizeEdgeID(edgeID) {
-			continue
-		}
-		applyEdgeNodeControlPatch(&instance.Node, patch)
-		if instance.Node.Draining {
-			instance.EffectiveHealthy = false
-			instance.ConsecutiveHealthy = 0
-		}
-		nodeJSON, err := json.Marshal(instance.Node)
-		if err != nil {
-			return fmt.Errorf("encode controlled edge instance: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE fugue_edge_node_instances
-SET node_json=$6, effective_healthy=$7, consecutive_healthy=$8, updated_at=$9
-WHERE edge_id=$1 AND edge_group_id=$2 AND slot=$3 AND instance_uid=$4 AND release_epoch=$5`,
-			instance.EdgeID, instance.EdgeGroupID, instance.Slot, instance.InstanceUID, instance.ReleaseEpoch,
-			nodeJSON, instance.EffectiveHealthy, instance.ConsecutiveHealthy, updatedAt); err != nil {
-			return mapDBErr(err)
-		}
-	}
-	return nil
+	return edgeactivation.RedactNode(stored), group, nil
 }
 
 func pgUpsertEdgeGroup(ctx context.Context, tx *sql.Tx, node model.EdgeNode, now time.Time) error {
@@ -332,7 +303,7 @@ RETURNING id, edge_group_id, workload_mode, canary_state, canary_weight, public_
 		node.Status, node.Healthy, node.Draining, node.RouteBundleVersion, node.DNSBundleVersion, node.CaddyRouteCount,
 		node.ServingGeneration, node.LKGGeneration, node.CaddyAppliedVersion, node.CaddyLastError, node.CacheStatus,
 		node.TLSStatus, node.TLSLastMessage, node.TLSReadyAt, node.LastError, node.TokenPrefix, node.TokenHash, node.LastSeenAt, node.LastHeartbeatAt, node.CreatedAt, node.UpdatedAt, replaceToken)
-	stored, err := scanEdgeNode(row)
+	stored, err := edgeactivationpg.ScanControlNode(row)
 	if err != nil {
 		return model.EdgeNode{}, mapDBErr(err)
 	}
@@ -388,67 +359,6 @@ ORDER BY g.id ASC`
 	return groups, nil
 }
 
-func scanEdgeNode(scanner sqlScanner) (model.EdgeNode, error) {
-	var node model.EdgeNode
-	var lastSeenAt sql.NullTime
-	var lastHeartbeatAt sql.NullTime
-	var tlsReadyAt sql.NullTime
-	var publicProbeLastAt sql.NullTime
-	if err := scanner.Scan(
-		&node.ID,
-		&node.EdgeGroupID,
-		&node.WorkloadMode,
-		&node.CanaryState,
-		&node.CanaryWeight,
-		&node.PublicProbeStatus,
-		&node.PublicProbeLastError,
-		&publicProbeLastAt,
-		&node.Region,
-		&node.Country,
-		&node.PublicHostname,
-		&node.PublicIPv4,
-		&node.PublicIPv6,
-		&node.MeshIP,
-		&node.Status,
-		&node.Healthy,
-		&node.Draining,
-		&node.RouteBundleVersion,
-		&node.DNSBundleVersion,
-		&node.CaddyRouteCount,
-		&node.ServingGeneration,
-		&node.LKGGeneration,
-		&node.CaddyAppliedVersion,
-		&node.CaddyLastError,
-		&node.CacheStatus,
-		&node.TLSStatus,
-		&node.TLSLastMessage,
-		&tlsReadyAt,
-		&node.LastError,
-		&node.TokenPrefix,
-		&node.TokenHash,
-		&lastSeenAt,
-		&lastHeartbeatAt,
-		&node.CreatedAt,
-		&node.UpdatedAt,
-	); err != nil {
-		return model.EdgeNode{}, err
-	}
-	if lastSeenAt.Valid {
-		node.LastSeenAt = &lastSeenAt.Time
-	}
-	if lastHeartbeatAt.Valid {
-		node.LastHeartbeatAt = &lastHeartbeatAt.Time
-	}
-	if tlsReadyAt.Valid {
-		node.TLSReadyAt = &tlsReadyAt.Time
-	}
-	if publicProbeLastAt.Valid {
-		node.PublicProbeLastAt = &publicProbeLastAt.Time
-	}
-	normalizeEdgeNodeForRead(&node)
-	return node, nil
-}
-
 func scanEdgeGroup(scanner sqlScanner) (model.EdgeGroup, error) {
 	var group model.EdgeGroup
 	var lastSeenAt sql.NullTime
@@ -466,7 +376,7 @@ func scanEdgeGroup(scanner sqlScanner) (model.EdgeGroup, error) {
 	); err != nil {
 		return model.EdgeGroup{}, err
 	}
-	group.ID = normalizeEdgeGroupID(group.ID)
+	group.ID = edgeactivation.NormalizeGroupID(group.ID)
 	group.Region = normalizeEdgeMetadataValue(group.Region)
 	group.Country = normalizeEdgeMetadataValue(group.Country)
 	group.Status = model.NormalizeEdgeHealthStatus(strings.TrimSpace(group.Status))

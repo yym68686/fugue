@@ -35,7 +35,7 @@ func TestStorageLifecycleStatusReadsOnlyWorkerProjection(t *testing.T) {
 	columns := []string{"owner", "mode", "policy_sha256", "last_attempt_at", "duration_seconds", "last_run_failed", "failure_count", "completed_passes", "sample", "policy_document"}
 	mock.ExpectQuery(query).WillReturnRows(sqlmock.NewRows(columns).
 		AddRow("worker", policy.Mode, policy.Digest(), now, 0.04, false, 0, 5, sampleJSON, policyJSON))
-	s.refreshStorageLifecycleStatus(t.Context())
+	s.lifecycle.Refresh(t.Context(), s.db)
 	if got := s.StorageLifecycleObservation(); got.Sample == nil || got.Sample.DatabaseBytes != 8192 ||
 		!got.Sample.ObservedAt.Equal(now) || got.Policy != policy || got.LastRunFailed {
 		t.Fatalf("invalid diagnostic projection: %+v", got)
@@ -46,14 +46,14 @@ func TestStorageLifecycleStatusReadsOnlyWorkerProjection(t *testing.T) {
 		t.Fatal("diagnostic caller changed the sample cache")
 	}
 	mock.ExpectQuery(query).WillReturnError(errors.New("transient database failure"))
-	s.refreshStorageLifecycleStatus(t.Context())
+	s.lifecycle.Refresh(t.Context(), s.db)
 	if got := s.StorageLifecycleObservation(); got.Sample == nil || got.Sample.DatabaseBytes != 8192 ||
 		!got.LastRunFailed || got.FailureCategory != "owner_status_unavailable" {
 		t.Fatalf("transient error lost the last worker sample: %+v", got)
 	}
 	mock.ExpectQuery(query).WillReturnRows(sqlmock.NewRows(columns).
 		AddRow("api", "disabled", "", nil, 0, false, 0, 0, nil, nil))
-	s.refreshStorageLifecycleStatus(t.Context())
+	s.lifecycle.Refresh(t.Context(), s.db)
 	if got := s.StorageLifecycleObservation(); got.Sample == nil || !got.LastRunFailed {
 		t.Fatalf("unexpected owner replaced the worker sample: %+v", got)
 	}

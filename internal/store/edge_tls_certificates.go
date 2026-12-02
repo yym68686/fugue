@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/edgeactivation"
 )
 
 func (s *Store) GetEdgeTLSCertificate(hostname string) (model.EdgeTLSCertificate, error) {
@@ -40,7 +41,7 @@ func normalizeEdgeTLSCertificateForStore(cert model.EdgeTLSCertificate) (model.E
 	cert.IssuerStorage = strings.Trim(strings.TrimSpace(cert.IssuerStorage), "/")
 	cert.CertificateSHA256 = strings.TrimSpace(strings.ToLower(cert.CertificateSHA256))
 	cert.UploadedByEdgeID = strings.TrimSpace(cert.UploadedByEdgeID)
-	cert.UploadedByEdgeGroupID = normalizeEdgeGroupID(cert.UploadedByEdgeGroupID)
+	cert.UploadedByEdgeGroupID = edgeactivation.NormalizeGroupID(cert.UploadedByEdgeGroupID)
 	if cert.Hostname == "" || cert.CertificatePEM == "" || cert.PrivateKeyPEM == "" {
 		return model.EdgeTLSCertificate{}, ErrInvalidInput
 	}
@@ -58,7 +59,7 @@ func cloneEdgeTLSCertificate(in model.EdgeTLSCertificate) model.EdgeTLSCertifica
 	out.AppID = strings.TrimSpace(out.AppID)
 	out.IssuerStorage = strings.Trim(strings.TrimSpace(out.IssuerStorage), "/")
 	out.CertificateSHA256 = strings.TrimSpace(strings.ToLower(out.CertificateSHA256))
-	out.UploadedByEdgeGroupID = normalizeEdgeGroupID(out.UploadedByEdgeGroupID)
+	out.UploadedByEdgeGroupID = edgeactivation.NormalizeGroupID(out.UploadedByEdgeGroupID)
 	if in.NotAfter != nil {
 		notAfter := in.NotAfter.UTC()
 		out.NotAfter = &notAfter

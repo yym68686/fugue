@@ -8,10 +8,11 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/edgeactivation"
 )
 
 func (s *Store) ListEdgeDNSRoutingDecisions(hostname string) ([]model.EdgeDNSRoutingDecision, error) {
-	hostname = normalizeEdgeHostname(hostname)
+	hostname = edgeactivation.NormalizeHostname(hostname)
 	return s.pgListEdgeDNSRoutingDecisions(hostname)
 }
 
@@ -140,13 +141,13 @@ ON CONFLICT (hostname, scope_key) DO UPDATE SET
 }
 
 func normalizeEdgeDNSRoutingDecisionForStore(decision model.EdgeDNSRoutingDecision, now time.Time) (model.EdgeDNSRoutingDecision, bool) {
-	decision.Hostname = normalizeEdgeHostname(decision.Hostname)
+	decision.Hostname = edgeactivation.NormalizeHostname(decision.Hostname)
 	decision.ScopeKey = strings.TrimSpace(strings.ToLower(decision.ScopeKey))
 	decision.Country = normalizeEdgeMetadataValue(decision.Country)
 	decision.Region = normalizeEdgeMetadataValue(decision.Region)
 	decision.ASN = normalizeEdgeMetadataValue(decision.ASN)
-	decision.SelectedEdgeGroupID = normalizeEdgeGroupID(decision.SelectedEdgeGroupID)
-	decision.PreviousEdgeGroupID = normalizeEdgeGroupID(decision.PreviousEdgeGroupID)
+	decision.SelectedEdgeGroupID = edgeactivation.NormalizeGroupID(decision.SelectedEdgeGroupID)
+	decision.PreviousEdgeGroupID = edgeactivation.NormalizeGroupID(decision.PreviousEdgeGroupID)
 	decision.Reason = strings.TrimSpace(decision.Reason)
 	if decision.Hostname == "" || decision.ScopeKey == "" || decision.SelectedEdgeGroupID == "" {
 		return model.EdgeDNSRoutingDecision{}, false

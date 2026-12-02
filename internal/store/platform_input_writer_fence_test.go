@@ -17,7 +17,9 @@ import (
 func TestCompilerInputJSONBQueuedWriterSeesCommittedFence(t *testing.T) {
 	s := archiveTestStore(t)
 	resetArchiveFenceFixture(t, s)
-	s.storagePolicy.value.CompilerInputChunks = false
+	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+		settings.Policy.CompilerInputChunks = false
+	})
 	holder, err := s.db.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +66,9 @@ func TestCompilerInputJSONBQueuedWriterSeesCommittedFence(t *testing.T) {
 func TestCompilerInputJSONBWriterUsesBarrierAndCallerBudget(t *testing.T) {
 	s := archiveTestStore(t)
 	resetArchiveFenceFixture(t, s)
-	s.storagePolicy.value.CompilerInputChunks = false
+	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+		settings.Policy.CompilerInputChunks = false
+	})
 	snapshot, digest := chunkedInputFixture(t)
 	before := compilerInputWriterStats.snapshot()
 	if err := s.EnsurePlatformCompilerInputContext(t.Context(), snapshot, digest); err != nil {
@@ -134,10 +138,12 @@ func testCompilerInputCurrentWriterPolicies(t *testing.T, fenced bool) {
 		t.Run(policy, func(t *testing.T) {
 			s := archiveTestStore(t)
 			resetArchiveFenceFixture(t, s)
-			s.storagePolicy.value.CompilerInputChunks = policy != "jsonb"
-			s.storagePolicy.codec = compilerInputCodecPolicy{Version: 1, Enabled: policy == "v2" || policy == "separated-budget-fallback"}
-			s.storagePolicy.shared = compilerInputCodecPolicy{Version: 1, Enabled: policy == "v3"}
-			s.storagePolicy.separated = compilerInputCodecPolicy{Version: 1, Enabled: policy == "v4" || policy == "separated-budget-fallback"}
+			updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+				settings.Policy.CompilerInputChunks = policy != "jsonb"
+				settings.Codec.Policy = compilerInputCodecPolicy{Version: 1, Enabled: policy == "v2" || policy == "separated-budget-fallback"}
+				settings.Shared.Policy = compilerInputCodecPolicy{Version: 1, Enabled: policy == "v3"}
+				settings.Separated.Policy = compilerInputCodecPolicy{Version: 1, Enabled: policy == "v4" || policy == "separated-budget-fallback"}
+			})
 			if fenced {
 				if _, err := RunCompilerInputArchiveWriteFence(t.Context(), s.databaseURL, true, false); err != nil {
 					t.Fatal("arm actual database fence", err)
@@ -245,7 +251,9 @@ func TestCompilerInputColdWriterRequiresPreparedLocalBytesAcrossPolicies(t *test
 	for _, readerEnabled := range []bool{true, false} {
 		s.compilerInputArchiveReadLeaseEnabled = readerEnabled
 		for _, chunks := range []bool{true, false} {
-			s.storagePolicy.value.CompilerInputChunks = chunks
+			updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+				settings.Policy.CompilerInputChunks = chunks
+			})
 			if err = s.EnsurePlatformCompilerInputContext(t.Context(), snapshot, digest); !errors.Is(err, ErrConflict) {
 				t.Fatal("cold input was restored implicitly or overwritten", chunks, readerEnabled, err)
 			}
@@ -262,7 +270,9 @@ func TestCompilerInputColdWriterRequiresPreparedLocalBytesAcrossPolicies(t *test
 		t.Fatal("explicit full-SHA hot preparation", err)
 	}
 	for _, chunks := range []bool{true, false} {
-		s.storagePolicy.value.CompilerInputChunks = chunks
+		updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+			settings.Policy.CompilerInputChunks = chunks
+		})
 		if err = s.EnsurePlatformCompilerInputContext(t.Context(), snapshot, digest); err != nil {
 			t.Fatal("prepared input writer depended on archive", chunks, err)
 		}

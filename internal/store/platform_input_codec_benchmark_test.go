@@ -70,7 +70,9 @@ func BenchmarkCompilerInputCodecPostgres(b *testing.B) {
 	for _, compressed := range []bool{false, true} {
 		b.Run(fmt.Sprint(compressed), func(b *testing.B) {
 			snapshot := syntheticCodecSnapshot()
-			s.storagePolicy.codec = compilerInputCodecPolicy{Version: 1, Enabled: compressed}
+			updateStoragePolicy(b, s, func(settings *storagePolicySnapshot) {
+				settings.Codec.Policy = compilerInputCodecPolicy{Version: 1, Enabled: compressed}
+			})
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {

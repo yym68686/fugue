@@ -144,7 +144,9 @@ func TestCompilerDNSSelectionAlreadyCanceledDoesNotReadStorage(t *testing.T) {
 
 func TestCompilerInputLegacyContentReadHonorsRequestCancellationPostgres(t *testing.T) {
 	s := boundedContentTestStore(t)
-	s.storagePolicy.value.CompilerInputChunks = false
+	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+		settings.Policy.CompilerInputChunks = false
+	})
 	snapshot := platformconfig.RuntimeSnapshot{IntentGeneration: "cancel-legacy-read-" + time.Now().Format(time.RFC3339Nano), PolicyGeneration: "policy"}
 	digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
 	// Historical compatibility fixture, not permission for a production

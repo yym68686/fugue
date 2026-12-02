@@ -12,32 +12,8 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/recoverygrant"
 )
-
-func defaultControlPlaneRequiredGrants() []string {
-	return []string{
-		"fugue_tenants:select",
-		"fugue_projects:select",
-		"fugue_apps:select",
-		"fugue_runtimes:select",
-		"fugue_edge_nodes:select",
-		"fugue_dns_nodes:select",
-		"fugue_automation_policies:select",
-		"fugue_automation_policies:insert",
-		"fugue_automation_policies:update",
-		"fugue_automation_policies:delete",
-		"fugue_automation_action_intents:select",
-		"fugue_automation_action_intents:insert",
-		"fugue_automation_action_dispatches:select",
-		"fugue_automation_action_dispatches:insert",
-		"fugue_automation_action_dispatches:update",
-		"fugue_automation_action_fencing:select",
-		"fugue_automation_action_fencing:insert",
-		"fugue_automation_action_fencing:update",
-		"fugue_store_promotions:insert",
-		"fugue_store_promotions:update",
-	}
-}
 
 func (s *Store) CreateProtectiveBackup(targetStore, generation string) (string, error) {
 	if s == nil {
@@ -86,11 +62,11 @@ func (s *Store) VerifyControlPlanePermissions(requiredGrants []string) ([]model.
 		}}, nil
 	}
 	if len(requiredGrants) == 0 {
-		requiredGrants = defaultControlPlaneRequiredGrants()
+		requiredGrants = recoverygrant.Defaults()
 	}
 	checks := make([]model.StoreInvariantCheck, 0, len(requiredGrants)+1)
 	for _, grant := range requiredGrants {
-		tableName, privilege, ok := parseRequiredGrant(grant)
+		tableName, privilege, ok := recoverygrant.Parse(grant)
 		if !ok {
 			checks = append(checks, model.StoreInvariantCheck{Name: "grant_" + safeBackupName(grant), Pass: false, Message: "required grant must be table:privilege"})
 			continue
@@ -137,21 +113,6 @@ func (s *Store) VerifyControlPlanePermissions(requiredGrants []string) ([]model.
 	}
 	checks = append(checks, sequenceCheck)
 	return checks, nil
-}
-
-func parseRequiredGrant(raw string) (string, string, bool) {
-	tableName, privilege, ok := strings.Cut(strings.TrimSpace(raw), ":")
-	tableName = strings.TrimSpace(tableName)
-	privilege = strings.ToLower(strings.TrimSpace(privilege))
-	switch privilege {
-	case "select", "insert", "update", "delete":
-	default:
-		return "", "", false
-	}
-	if tableName == "" || strings.ContainsAny(tableName, " ;'\"") {
-		return "", "", false
-	}
-	return tableName, privilege, ok
 }
 
 func safeBackupName(raw string) string {

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -17,32 +16,6 @@ import (
 	"fugue/internal/store/internal/compilerdnsindex"
 )
 
-func TestCompilerInputCodecPolicyIndependentAndFailsClosed(t *testing.T) {
-	s := &Store{}
-	s.storagePolicy.value = StoragePolicy{Version: 1, CompilerInputChunks: true, DatabaseMaxOpen: 24, DatabaseMaxIdle: 8, DatabaseIdleSeconds: 60}
-	dir := t.TempDir()
-	path := filepath.Join(dir, "compiler-input-codec.json")
-	base := s.StoragePolicy()
-	for _, item := range []struct {
-		raw  string
-		want bool
-	}{{`{"version":1,"enabled":true}`, true}, {`{"version":1,"enabled":false}`, false}, {`{"version":1,"enabled":true,"unknown":1}`, false}, {`{"version":2,"enabled":true}`, false}, {`{"version":1,"enabled":"true"}`, false}, {``, false}} {
-		if err := os.WriteFile(path, []byte(item.raw), 0600); err != nil {
-			t.Fatal(err)
-		}
-		s.loadCompilerInputCodecPolicy(path)
-		if s.compilerInputCodecEnabled() != item.want || s.StoragePolicy() != base {
-			t.Fatal("independent codec policy changed base policy or failed open")
-		}
-	}
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	s.loadCompilerInputCodecPolicy(path)
-	if s.compilerInputCodecEnabled() {
-		t.Fatal("missing policy enables codec")
-	}
-}
 func TestCompilerInputCodecEncoderBoundsAndFallback(t *testing.T) {
 	random := make([]byte, inputChunkBytes-inputCodecHeaderBytes)
 	rand.New(rand.NewSource(17)).Read(random)
@@ -74,7 +47,9 @@ func TestCompilerInputCodecProductionWriterPostgres(t *testing.T) {
 	if err := schemamigrate.MigrateCompilerInputCodec(t.Context(), s.databaseURL); err != nil {
 		t.Fatal(err)
 	}
-	s.storagePolicy.codec = compilerInputCodecPolicy{Version: 1, Enabled: true}
+	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+		settings.Codec.Policy = compilerInputCodecPolicy{Version: 1, Enabled: true}
+	})
 	snapshot, digest := compilerDNSFixture(t)
 	if err := s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
 		t.Fatal(err)
@@ -113,7 +88,9 @@ func TestCompilerInputCodecProductionWriterPostgres(t *testing.T) {
 			t.Fatal("existing input", err)
 		}
 	}
-	s.storagePolicy.codec.Enabled = false
+	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+		settings.Codec.Policy.Enabled = false
+	})
 	got, err := s.GetPlatformCompilerInput(digest)
 	if err != nil {
 		t.Fatal(err)
@@ -140,7 +117,9 @@ func TestCompilerInputCodecWriterRollsBackChangedStoredBytes(t *testing.T) {
 	if err := schemamigrate.MigrateCompilerInputCodec(t.Context(), s.databaseURL); err != nil {
 		t.Fatal(err)
 	}
-	s.storagePolicy.codec = compilerInputCodecPolicy{Version: 1, Enabled: true}
+	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+		settings.Codec.Policy = compilerInputCodecPolicy{Version: 1, Enabled: true}
+	})
 	snapshot, digest := chunkedInputFixture(t)
 	name := fmt.Sprintf("codec_corruption_%d", os.Getpid())
 	body := fmt.Sprintf(`CREATE FUNCTION %s() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.content_hash='%s' AND NEW.ordinal=1 THEN NEW.data=set_byte(NEW.data,octet_length(NEW.data)-1,(get_byte(NEW.data,octet_length(NEW.data)-1)+1)%%256);NEW.chunk_hash='sha256:'||encode(sha256(NEW.data),'hex');END IF;RETURN NEW;END $$;CREATE TRIGGER %s BEFORE INSERT ON fugue_platform_input_hot_chunks FOR EACH ROW EXECUTE FUNCTION %s()`, name, digest, name, name)

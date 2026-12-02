@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -68,8 +67,10 @@ func separatedTestStore(t testing.TB) *Store {
 	if err := schemamigrate.MigrateCompilerInputSeparated(t.Context(), s.databaseURL); err != nil {
 		t.Fatal(err)
 	}
-	s.storagePolicy.shared.Enabled = false
-	s.storagePolicy.separated = compilerInputCodecPolicy{Version: 1, Enabled: true}
+	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+		settings.Shared.Policy.Enabled = false
+		settings.Separated.Policy = compilerInputCodecPolicy{Version: 1, Enabled: true}
+	})
 	return s
 }
 
@@ -192,7 +193,9 @@ func TestSeparatedInputPostgresRoundtripSharingAndRollback(t *testing.T) {
 	if err != nil || m.Format != inputFormatSeparatedV4 {
 		t.Fatal(m, err)
 	}
-	s.storagePolicy.separated.Enabled = false
+	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+		settings.Separated.Policy.Enabled = false
+	})
 	assertSeparatedEquivalent(t, s, snapshot, digest)
 	for _, action := range []string{"rollback", "migrate"} {
 		report, err := s.maintainCompilerInput(t.Context(), CompilerInputMaintenanceOptions{Action: action, Digest: digest, MaxInputBytes: 128 << 20, Apply: true})
@@ -213,7 +216,9 @@ func TestSeparatedInputPostgresRoundtripSharingAndRollback(t *testing.T) {
 
 func TestSeparatedInputMigrationKeepsConcurrentReaderSnapshot(t *testing.T) {
 	s := separatedTestStore(t)
-	s.storagePolicy.separated.Enabled = false
+	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+		settings.Separated.Policy.Enabled = false
+	})
 	snapshot := separatedFixture(t)
 	digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
 	if err := s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
@@ -316,9 +321,11 @@ func TestSeparatedMigrationRehearsalGuardsAndPhysicalCollection(t *testing.T) {
 	s := separatedTestStore(t)
 	for _, old := range []string{inputFormatV1, inputFormatCodecV2, inputFormatSharedV3} {
 		t.Run(old, func(t *testing.T) {
-			s.storagePolicy.separated.Enabled = false
-			s.storagePolicy.codec = compilerInputCodecPolicy{Version: 1, Enabled: old == inputFormatCodecV2}
-			s.storagePolicy.shared.Enabled = old == inputFormatSharedV3
+			updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+				settings.Separated.Policy.Enabled = false
+				settings.Codec.Policy = compilerInputCodecPolicy{Version: 1, Enabled: old == inputFormatCodecV2}
+				settings.Shared.Policy.Enabled = old == inputFormatSharedV3
+			})
 			snapshot := separatedFixture(t)
 			digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
 			if err := s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
@@ -506,7 +513,9 @@ func TestSeparatedInputDistinctEvidenceProfile(t *testing.T) {
 
 func TestSeparatedWriterBudgetFallbackIsAtomic(t *testing.T) {
 	s := separatedTestStore(t)
-	s.storagePolicy.codec = compilerInputCodecPolicy{Version: 1, Enabled: true}
+	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+		settings.Codec.Policy = compilerInputCodecPolicy{Version: 1, Enabled: true}
+	})
 	snapshot := separatedFixture(t)
 	snapshot.DNSSelections[0].PhysicalEvidence = json.RawMessage(fmt.Sprintf(`{"unique":"budget-%d"}`, time.Now().UnixNano()))
 	snapshot.Facts["large_config"] = strings.Repeat("config", separatedFrameLimit/6+1)
@@ -527,33 +536,6 @@ func TestSeparatedWriterBudgetFallbackIsAtomic(t *testing.T) {
 	}
 	if _, err = s.GetPlatformCompilerInput(digest); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestSeparatedWriterPolicyFailsClosed(t *testing.T) {
-	s := &Store{}
-	path := filepath.Join(t.TempDir(), "policy.json")
-	for _, value := range []struct {
-		raw     string
-		enabled bool
-	}{
-		{`{"version":1,"enabled":true}`, true},
-		{`{"version":1,"enabled":false}`, false},
-		{`{"version":2,"enabled":true}`, false},
-		{`{"version":1,"enabled":true,"delete_evidence":true}`, false},
-		{`{"version":1,"enabled":true} {}`, false},
-	} {
-		if err := os.WriteFile(path, []byte(value.raw), 0600); err != nil {
-			t.Fatal(err)
-		}
-		s.loadCompilerInputSeparatedPolicy(path)
-		if s.compilerInputSeparatedEnabled() != value.enabled {
-			t.Fatal("unexpected writer authorization")
-		}
-	}
-	s.loadCompilerInputSeparatedPolicy(path + "-missing")
-	if s.compilerInputSeparatedEnabled() {
-		t.Fatal("missing declaration enabled writer")
 	}
 }
 
@@ -594,7 +576,9 @@ func TestSeparatedMaintenanceUsesOrdinaryDatabaseRole(t *testing.T) {
 	if _, err := s.db.Exec(`GRANT USAGE ON SCHEMA public TO ` + role + `; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO ` + role + `; GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO ` + role); err != nil {
 		t.Fatal(err)
 	}
-	s.storagePolicy.separated.Enabled = false
+	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+		settings.Separated.Policy.Enabled = false
+	})
 	snapshot := separatedFixture(t)
 	digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
 	if err := s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {

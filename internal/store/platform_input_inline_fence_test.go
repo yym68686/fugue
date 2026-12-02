@@ -135,7 +135,9 @@ func TestCompilerInputInlineFenceRejectsPreparedAndReconnectingOldCredentials(t 
 	if err := artifactTx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	s.storagePolicy.value.CompilerInputChunks = false
+	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+		settings.Policy.CompilerInputChunks = false
+	})
 	snapshot.IntentGeneration += "-modern"
 	modernDigest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
 	if err := s.EnsurePlatformCompilerInputContext(t.Context(), snapshot, modernDigest); err != nil {

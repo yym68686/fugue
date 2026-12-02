@@ -18,8 +18,10 @@ func TestCompilerInputPairPreservesAuditAndImmutableRegistration(t *testing.T) {
 		}
 	}
 	s := &Store{db: db, databaseURL: address, dbReady: true}
-	s.storagePolicy.value = StoragePolicy{Version: 1, CompilerInputChunks: true}
-	s.storagePolicy.separated = compilerInputCodecPolicy{Version: 1, Enabled: true}
+	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+		settings.Policy = StoragePolicy{Version: 1, CompilerInputChunks: true}
+		settings.Separated.Policy = compilerInputCodecPolicy{Version: 1, Enabled: true}
+	})
 	original := separatedFixture(t)
 	runtime := platformconfig.ConfigurationRuntimeInput(original)
 	digest, _ := platformconfig.RuntimeSnapshotDigest(original)

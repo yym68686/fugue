@@ -43,7 +43,9 @@ func boundedContentTestStore(t testing.TB) *Store {
 		}
 	}
 	s := &Store{databaseURL: dsn, db: db, dbReady: true}
-	s.storagePolicy.value = StoragePolicy{Version: 1, CompilerInputChunks: true, CheckpointPages: true}
+	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+		settings.Policy = StoragePolicy{Version: 1, CompilerInputChunks: true, CheckpointPages: true}
+	})
 	return s
 }
 func chunkedInputFixture(t testing.TB) (platformconfig.RuntimeSnapshot, string) {

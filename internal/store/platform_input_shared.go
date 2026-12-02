@@ -610,8 +610,7 @@ func (s *Store) pgWriteSharedInput(ctx context.Context, tx *sql.Tx, snapshot pla
 		}
 	}()
 	w := &sharedInputWriter{ctx: ctx, tx: tx, digest: digest, hash: sha256.New(), encoder: inputChunkEncoder{level: zlib.DefaultCompression}, objects: map[[32]byte]sharedObject{}, seen: map[[32]byte]bool{}}
-	w.blockMinimum = s.compilerInputBlockMinimum()
-	w.boundaryBits = s.compilerInputBoundaryBits()
+	w.blockMinimum, w.boundaryBits = s.compilerInputBlockProfile()
 	if err := platformconfig.WriteRuntimeSnapshot(w, snapshot); err != nil {
 		return err
 	}

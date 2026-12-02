@@ -5,12 +5,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fugue/internal/store/internal/edgeactivationpg"
 	"os"
 	"regexp"
 	"testing"
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/edgeactivation"
 
 	"github.com/DATA-DOG/go-sqlmock"
 )
@@ -46,7 +48,7 @@ func TestPostgresMigrationReceiptDistinguishesNewRegistrationFromLostLegacyMappi
 	if _, err = tx.ExecContext(ctx, `INSERT INTO fugue_edge_nodes VALUES ('old-node','edge-group-fixture',$1),('new-node','edge-group-fixture',$2)`, time.Unix(0, 0), time.Unix(2, 0)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO fugue_edge_node_instances VALUES ('old-node','edge-group-fixture',$1,$2)`, edgeLegacyMigrationSlot, edgeLegacyMigrationEpoch); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO fugue_edge_node_instances VALUES ('old-node','edge-group-fixture',$1,$2)`, edgeactivation.LegacySlot, edgeactivation.LegacyEpoch); err != nil {
 		t.Fatal(err)
 	}
 	if err = verifyEdgeInstanceMigrationReceipt(ctx, tx); err != nil {
@@ -104,7 +106,7 @@ func TestVerifyEdgeInstanceMigrationReceiptRequiresImmutableSchemaReceipt(t *tes
 					WithArgs(edgeInstanceFencingReceiptKey).WillReturnRows(receiptRows)
 				if tc.receipt != "" {
 					mock.ExpectQuery(`SELECT count\(\*\) FROM fugue_edge_nodes AS n`).
-						WithArgs(edgeLegacyMigrationSlot, edgeLegacyMigrationEpoch, time.Unix(1, 0).UTC()).
+						WithArgs(edgeactivation.LegacySlot, edgeactivation.LegacyEpoch, time.Unix(1, 0).UTC()).
 						WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(tc.missing))
 				}
 			}
@@ -136,9 +138,9 @@ ORDER BY edge_id`)).WillReturnRows(
 			AddRow("edge-de-1", "edge-group-country-de").
 			AddRow("edge-us-1", "edge-group-country-us"),
 	)
-	nodes, err := pgReadEdgeControlNodes(context.Background(), database)
+	nodes, err := edgeactivationpg.ReadControlNodes(context.Background(), database)
 	if err != nil {
-		t.Fatalf("pgReadEdgeControlNodes: %v", err)
+		t.Fatalf("edgeactivationpg.ReadControlNodes: %v", err)
 	}
 	if len(nodes) != 2 || nodes[0].ID != "edge-de-1" || nodes[1].EdgeGroupID != "edge-group-country-us" {
 		t.Fatalf("unexpected control identities: %+v", nodes)

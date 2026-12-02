@@ -22,7 +22,9 @@ func TestExistingCodecInputRechecksPhysicalBytesWithoutBody(t *testing.T) {
 			}
 			defer db.Close()
 			s := &Store{databaseURL: "postgres://test", db: db, dbReady: true}
-			s.storagePolicy.value = StoragePolicy{Version: 1, CompilerInputChunks: true}
+			updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+				settings.Policy = StoragePolicy{Version: 1, CompilerInputChunks: true}
+			})
 			snapshot := platformconfig.RuntimeSnapshot{IntentGeneration: "intent", PolicyGeneration: "policy"}
 			raw, _ := platformconfig.EncodeRuntimeSnapshot(snapshot)
 			digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)

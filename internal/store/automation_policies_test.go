@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/recoverygrant"
 )
 
 func TestAutomationPolicyPostgresLifecycleAndIsolation(t *testing.T) {
@@ -587,7 +588,7 @@ func TestAutomationPolicyPostgresPurgesAppScopedPolicies(t *testing.T) {
 func TestDefaultControlPlanePermissionAuditIncludesAutomationPolicyCRUD(t *testing.T) {
 	t.Parallel()
 
-	grants := strings.Join(defaultControlPlaneRequiredGrants(), "\n")
+	grants := strings.Join(recoverygrant.Defaults(), "\n")
 	for _, required := range []string{
 		"fugue_automation_policies:select",
 		"fugue_automation_policies:insert",

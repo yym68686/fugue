@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/edgeactivationpg"
+	"fugue/internal/store/internal/recoverygrant"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -77,12 +79,12 @@ func BackupSourceInvariants(parent context.Context, db *sql.DB) ([]model.StoreIn
 		{Name: "edge_nodes", Pass: true, Count: counts[4]},
 		{Name: "dns_nodes", Pass: true, Count: counts[5]},
 	}
-	if err := pgVerifyEdgeActivationReadinessSnapshot(ctx, tx); err != nil {
+	if err := edgeactivationpg.VerifySnapshot(ctx, tx); err != nil {
 		checks = append(checks, model.StoreInvariantCheck{Name: "permission_verification", Message: err.Error()})
 		return checks, nil
 	}
-	for _, grant := range defaultControlPlaneRequiredGrants() {
-		table, privilege, _ := parseRequiredGrant(grant)
+	for _, grant := range recoverygrant.Defaults() {
+		table, privilege, _ := recoverygrant.Parse(grant)
 		var pass bool
 		err := tx.QueryRowContext(ctx, `SELECT has_table_privilege(datdba,$1,$2) FROM pg_database WHERE datname=current_database()`, table, privilege).Scan(&pass)
 		if err != nil {

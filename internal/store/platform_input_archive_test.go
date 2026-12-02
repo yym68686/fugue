@@ -147,7 +147,9 @@ func TestCompilerInputArchiveHotCopyVerifiesThenPrefersLocalBytes(t *testing.T) 
 func testCompilerInputArchiveHotCopyVerifiesThenPrefersLocalBytes(t *testing.T, codec bool) {
 	s := archiveTestStore(t)
 	if codec {
-		s.storagePolicy.codec = compilerInputCodecPolicy{Version: 1, Enabled: true}
+		updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+			settings.Codec.Policy = compilerInputCodecPolicy{Version: 1, Enabled: true}
+		})
 	}
 	digest, objects, backend := prepareVerifiedRoutedArchive(t, s)
 	options := CompilerInputArchiveHotOptions{Digest: digest, MaxStoredBytes: hotCopyTestBudget}

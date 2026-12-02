@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"io"
 	"math/rand"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -60,30 +58,6 @@ func TestSharedInputBlocksAndRecipeBounds(t *testing.T) {
 	}
 }
 
-func TestSharedInputPolicyFailsClosed(t *testing.T) {
-	s := &Store{}
-	path := filepath.Join(t.TempDir(), "shared.json")
-	for _, item := range []struct {
-		raw     string
-		enabled bool
-	}{{`{"version":1,"enabled":true}`, true}, {`{"version":1,"enabled":false}`, false}, {`{"version":1,"enabled":true,"unexpected":1}`, false}, {`{"version":2,"enabled":true}`, false}, {`{`, false}} {
-		if err := os.WriteFile(path, []byte(item.raw), 0600); err != nil {
-			t.Fatal(err)
-		}
-		s.loadCompilerInputSharedPolicy(path)
-		if s.compilerInputSharedEnabled() != item.enabled {
-			t.Fatal("policy failed open")
-		}
-	}
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	s.loadCompilerInputSharedPolicy(path)
-	if s.compilerInputSharedEnabled() {
-		t.Fatal("missing policy enabled writes")
-	}
-}
-
 func sharedInputTestStore(t testing.TB) *Store {
 	s := boundedContentTestStore(t)
 	if err := schemamigrate.MigrateCompilerInputCodec(t.Context(), s.databaseURL); err != nil {
@@ -92,7 +66,9 @@ func sharedInputTestStore(t testing.TB) *Store {
 	if err := schemamigrate.MigrateCompilerInputShared(t.Context(), s.databaseURL); err != nil {
 		t.Fatal(err)
 	}
-	s.storagePolicy.shared = compilerInputCodecPolicy{Version: 1, Enabled: true}
+	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+		settings.Shared.Policy = compilerInputCodecPolicy{Version: 1, Enabled: true}
+	})
 	return s
 }
 func sharedSnapshot(t testing.TB) platformconfig.RuntimeSnapshot {
@@ -180,7 +156,9 @@ func TestSharedInputPostgresRoundtripReuseAndCompatibility(t *testing.T) {
 		t.Fatal("no cross-snapshot reuse", shared, err)
 	}
 	// Disabling writers is not disabling readers or reverting old program code.
-	s.storagePolicy.shared = compilerInputCodecPolicy{}
+	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+		settings.Shared.Policy = compilerInputCodecPolicy{}
+	})
 	if err = s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +298,9 @@ func TestSharedInputSplitterAcrossBoundaries(t *testing.T) {
 
 func TestSharedInputMetadataBudgetAtomicFallback(t *testing.T) {
 	s := sharedInputTestStore(t)
-	s.storagePolicy.codec = compilerInputCodecPolicy{Version: 1, Enabled: true}
+	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+		settings.Codec.Policy = compilerInputCodecPolicy{Version: 1, Enabled: true}
+	})
 	// Exceed the object budget without a giant fixture. Reuse a writer whose
 	// inventory is already at its fixed cap, then exercise the database
 	// savepoint/fallback path with a trigger returning the exact quota sentinel
@@ -356,7 +336,9 @@ func TestSharedInputMetadataBudgetAtomicFallback(t *testing.T) {
 	if err = tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	s.storagePolicy.shared.Enabled = false
+	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+		settings.Shared.Policy.Enabled = false
+	})
 	if err = s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
 		t.Fatal(err)
 	}

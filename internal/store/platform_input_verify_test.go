@@ -25,7 +25,9 @@ func TestExistingCompilerInputVerifiesStoredBytesWithoutReturningBody(t *testing
 			}
 			defer db.Close()
 			state := &Store{databaseURL: "postgres://test", db: db, dbReady: true}
-			state.storagePolicy.value = StoragePolicy{Version: 1, CompilerInputChunks: true}
+			updateStoragePolicy(t, state, func(settings *storagePolicySnapshot) {
+				settings.Policy = StoragePolicy{Version: 1, CompilerInputChunks: true}
+			})
 			snapshot := platformconfig.RuntimeSnapshot{IntentGeneration: "intent-test", PolicyGeneration: "policy-test", Origins: []platformconfig.OriginObservation{{Ref: "origin-test", RuntimeID: strings.Repeat("payload", 120)}}}
 			raw, err := platformconfig.EncodeRuntimeSnapshot(snapshot)
 			if err != nil {
@@ -195,7 +197,9 @@ func TestCompilerInputSmallChunkManifestRetainsBoundedReadback(t *testing.T) {
 			}
 			defer db.Close()
 			state := &Store{databaseURL: "postgres://test", db: db, dbReady: true}
-			state.storagePolicy.value = StoragePolicy{Version: 1, CompilerInputChunks: true}
+			updateStoragePolicy(t, state, func(settings *storagePolicySnapshot) {
+				settings.Policy = StoragePolicy{Version: 1, CompilerInputChunks: true}
+			})
 			snapshot := platformconfig.RuntimeSnapshot{IntentGeneration: strings.Repeat("x", 5000)}
 			raw, err := platformconfig.EncodeRuntimeSnapshot(snapshot)
 			if err != nil {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/edgeactivation"
 )
 
 func mutatePostgresResizeService(t *testing.T, f managedPostgresResizeFixture, change func(*model.BackingService)) {
@@ -104,7 +105,7 @@ func seedResizeRestorePlan(t *testing.T, f managedPostgresResizeFixture) model.B
 }
 
 func legacyEdgeInstanceUID(edgeID string) string {
-	digest := sha256.Sum256([]byte(normalizeEdgeID(edgeID)))
+	digest := sha256.Sum256([]byte(edgeactivation.NormalizeID(edgeID)))
 	return "legacy-" + hex.EncodeToString(digest[:12])
 }
 

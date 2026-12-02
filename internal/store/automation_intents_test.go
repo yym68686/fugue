@@ -9,6 +9,7 @@ import (
 
 	automationdomain "fugue/internal/automation"
 	"fugue/internal/model"
+	"fugue/internal/store/internal/recoverygrant"
 )
 
 func TestAutomationActionIntentPostgresIsAppendOnlyIdempotentAndIsolated(t *testing.T) {
@@ -173,7 +174,7 @@ func TestAutomationActionIntentListRejectsUnknownFiltersAndLimits(t *testing.T) 
 func TestAutomationActionIntentPermissionAndSchemaBoundaryIsAppendOnly(t *testing.T) {
 	t.Parallel()
 
-	grants := strings.Join(defaultControlPlaneRequiredGrants(), "\n")
+	grants := strings.Join(recoverygrant.Defaults(), "\n")
 	for _, required := range []string{
 		"fugue_automation_action_intents:select",
 		"fugue_automation_action_intents:insert",

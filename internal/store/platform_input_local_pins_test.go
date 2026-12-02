@@ -201,8 +201,10 @@ func TestLocalInputPinPostgresSharedFormatsProtectRollbackAndCollector(t *testin
 				}
 			}
 			s := &Store{db: db}
-			s.storagePolicy.shared = compilerInputCodecPolicy{Version: 1, Enabled: !separated}
-			s.storagePolicy.separated = compilerInputCodecPolicy{Version: 1, Enabled: separated}
+			updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+				settings.Shared.Policy = compilerInputCodecPolicy{Version: 1, Enabled: !separated}
+				settings.Separated.Policy = compilerInputCodecPolicy{Version: 1, Enabled: separated}
+			})
 			snapshot := separatedFixture(t)
 			digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
 			if err := s.pgEnsureChunkedInput(t.Context(), snapshot, digest); err != nil {

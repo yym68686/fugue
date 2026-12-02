@@ -3,8 +3,6 @@ package store
 import (
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -17,7 +15,9 @@ func TestArtifactContentReferencePostgresReadsSignaturesAndRollback(t *testing.T
 	s := &Store{db: db, databaseURL: address, dbReady: true}
 	configureTestPlatformArtifactSigning(s)
 	for _, enabled := range []bool{false, true, false} {
-		s.storagePolicy.artifactReferences = compilerInputCodecPolicy{Version: 1, Enabled: enabled}
+		updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+			settings.ArtifactReferences.Policy = compilerInputCodecPolicy{Version: 1, Enabled: enabled}
+		})
 		input := platformArtifactEnsureFixture(model.NewID("generation"), 100)
 		input.Content["hostname"] = "reference.example.test"
 		a, err := s.CreatePlatformArtifact(input)
@@ -83,7 +83,9 @@ func TestArtifactContentReferenceMissingAndCorruptBodiesFailClosed(t *testing.T)
 	db, address, _ := hotInventoryTestDatabase(t)
 	s := &Store{db: db, databaseURL: address, dbReady: true}
 	configureTestPlatformArtifactSigning(s)
-	s.storagePolicy.artifactReferences = compilerInputCodecPolicy{Version: 1, Enabled: true}
+	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+		settings.ArtifactReferences.Policy = compilerInputCodecPolicy{Version: 1, Enabled: true}
+	})
 	a, err := s.CreatePlatformArtifact(platformArtifactEnsureFixture("reference-corruption", 100))
 	if err != nil {
 		t.Fatal(err)
@@ -126,7 +128,9 @@ func TestArtifactContentDeduplicationBoundedAndPreservesSignedHistory(t *testing
 	if count, err := s.deduplicatePlatformArtifactContent(t.Context()); err != nil || count != 0 {
 		t.Fatal("inactive writer migrated history", count, err)
 	}
-	s.storagePolicy.artifactReferences = compilerInputCodecPolicy{Version: 1, Enabled: true}
+	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+		settings.ArtifactReferences.Policy = compilerInputCodecPolicy{Version: 1, Enabled: true}
+	})
 	count, err := s.deduplicatePlatformArtifactContent(t.Context())
 	if err != nil || count != 4 {
 		t.Fatal("batch bound", count, err)
@@ -149,26 +153,5 @@ func TestArtifactContentDeduplicationBoundedAndPreservesSignedHistory(t *testing
 		if err := db.QueryRow(`SELECT content_json IS NULL AND content_ref_hash=content_hash FROM fugue_platform_artifacts WHERE id=$1`, before.ID).Scan(&reference); err != nil || !reference {
 			t.Fatal("inline duplicate remained", err)
 		}
-	}
-}
-
-func TestArtifactContentReferencePolicyFailsClosed(t *testing.T) {
-	s := &Store{}
-	path := filepath.Join(t.TempDir(), "references.json")
-	for _, raw := range []string{`{"version":1,"enabled":true}`, `{"version":1,"enabled":false}`, `{"version":2,"enabled":true}`, `{"version":1,"enabled":true,"delete_history":true}`, `{`} {
-		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
-			t.Fatal(err)
-		}
-		s.loadArtifactContentPolicy(path)
-		if s.artifactContentReferencesEnabled() != (raw == `{"version":1,"enabled":true}`) {
-			t.Fatal("invalid policy activated writer")
-		}
-	}
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	s.loadArtifactContentPolicy(path)
-	if s.artifactContentReferencesEnabled() {
-		t.Fatal("missing activation enabled writer")
 	}
 }

@@ -54,10 +54,10 @@ func prepareCompiledInputPin(t *testing.T, s *Store, compiled platformconfig.Com
 	t.Helper()
 	prepareCompilerInputTestSchema(t, s)
 	t.Setenv("FUGUE_COMPILER_INPUT_ARCHIVE_MIGRATION_ENABLED", "true")
-	s.storagePolicy.mu.Lock()
-	s.storagePolicy.value.CompilerInputChunks = true
-	s.storagePolicy.separated = compilerInputCodecPolicy{Version: 1, Enabled: true}
-	s.storagePolicy.mu.Unlock()
+	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+		settings.Policy.CompilerInputChunks = true
+		settings.Separated.Policy = compilerInputCodecPolicy{Version: 1, Enabled: true}
+	})
 	digest := compiled.Lineage.InputSnapshotDigest
 	if err := s.EnsurePlatformCompilerInput(compiled.InputSnapshot, digest); err != nil {
 		t.Fatal("persist normalized compiler input", err)

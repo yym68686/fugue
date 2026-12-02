@@ -1,15 +1,15 @@
 package store
 
 import (
-	"container/list"
 	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
+
+	"fugue/internal/store/internal/bodycache"
 )
 
 // ObservationPages splits a rebuildable observation into bounded named pages.
@@ -23,57 +23,7 @@ type ObservationPageUpdate func(ObservationPages, []byte) (ObservationPages, err
 // Only bytes are cached. Every read obtains the current head, complete page
 // membership, sizes and SHA-256 of actual database values. Mutable buffers
 // belong to the caller; neither revision nor integrity decisions are cached.
-var observationPageBodies = newObservationPageBodyCache(16<<20, 1024)
-
-type observationPageBodyCache struct {
-	mu                          sync.Mutex
-	lru                         *list.List
-	entries                     map[string]*list.Element
-	bytes, maxBytes, maxEntries int
-}
-type observationPageBodyEntry struct {
-	key, hash string
-	body      []byte
-	cost      int
-}
-
-func newObservationPageBodyCache(maxBytes, maxEntries int) *observationPageBodyCache {
-	return &observationPageBodyCache{lru: list.New(), entries: map[string]*list.Element{}, maxBytes: maxBytes, maxEntries: maxEntries}
-}
-func (c *observationPageBodyCache) get(key, hash string) ([]byte, bool) {
-	c.mu.Lock()
-	e := c.entries[key]
-	if e == nil || e.Value.(observationPageBodyEntry).hash != hash {
-		c.mu.Unlock()
-		return nil, false
-	}
-	c.lru.MoveToFront(e)
-	body := e.Value.(observationPageBodyEntry).body
-	c.mu.Unlock()
-	return append([]byte{}, body...), true
-}
-func (c *observationPageBodyCache) put(key, hash string, body []byte) {
-	cost := 192 + len(key) + len(hash) + len(body)
-	if cost > c.maxBytes || c.maxEntries <= 0 {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if e := c.entries[key]; e != nil {
-		c.bytes -= e.Value.(observationPageBodyEntry).cost
-		c.lru.Remove(e)
-		delete(c.entries, key)
-	}
-	for len(c.entries) >= c.maxEntries || c.bytes+cost > c.maxBytes {
-		e := c.lru.Back()
-		entry := e.Value.(observationPageBodyEntry)
-		c.bytes -= entry.cost
-		delete(c.entries, entry.key)
-		c.lru.Remove(e)
-	}
-	c.entries[key] = c.lru.PushFront(observationPageBodyEntry{key: key, hash: hash, body: append([]byte{}, body...), cost: cost})
-	c.bytes += cost
-}
+var observationPageBodies = bodycache.New(16<<20, 1024)
 
 const observationPageReferencesSQL = "SELECT entry_key,octet_length(value),encode(sha256(value),'hex') FROM fugue_observation_checkpoint_entries WHERE checkpoint_key=$1 AND bucket='pages' ORDER BY entry_key"
 
@@ -85,7 +35,7 @@ type observationPageRef struct {
 func readObservationPages(ctx context.Context, db inputQueryer, key string) (ObservationPages, int64, error) {
 	return readObservationPagesWithCache(ctx, db, key, observationPageBodies)
 }
-func readObservationPagesWithCache(ctx context.Context, db inputQueryer, key string, cache *observationPageBodyCache) (ObservationPages, int64, error) {
+func readObservationPagesWithCache(ctx context.Context, db inputQueryer, key string, cache *bodycache.Cache) (ObservationPages, int64, error) {
 	var out ObservationPages
 	var revision int64
 	err := db.QueryRowContext(ctx, "SELECT revision,metadata FROM fugue_observation_checkpoint_heads WHERE checkpoint_key=$1", key).Scan(&revision, &out.Metadata)
@@ -122,7 +72,7 @@ func readObservationPagesWithCache(ctx context.Context, db inputQueryer, key str
 			return out, 0, fmt.Errorf("observation pages exceed bounded size")
 		}
 		refs[k] = ref
-		if raw, ok := cache.get(key+"\x00"+k, ref.hash); ok && len(raw) == ref.size {
+		if raw, ok := cache.Get(key+"\x00"+k, ref.hash); ok && len(raw) == ref.size {
 			out.Pages[k] = raw
 		} else {
 			missing = append(missing, k)
@@ -144,7 +94,7 @@ func readObservationPagesWithCache(ctx context.Context, db inputQueryer, key str
 	}
 	return out, revision, nil
 }
-func readObservationPageBodies(ctx context.Context, db inputQueryer, key string, keys []string, refs map[string]observationPageRef, pages map[string][]byte, cache *observationPageBodyCache) error {
+func readObservationPageBodies(ctx context.Context, db inputQueryer, key string, keys []string, refs map[string]observationPageRef, pages map[string][]byte, cache *bodycache.Cache) error {
 	args := make([]any, 1, len(keys)+1)
 	args[0] = key
 	pending := make(map[string]bool, len(keys))
@@ -173,7 +123,7 @@ func readObservationPageBodies(ctx context.Context, db inputQueryer, key string,
 		}
 		delete(pending, k)
 		pages[k] = raw
-		cache.put(key+"\x00"+k, ref.hash, raw)
+		cache.Put(key+"\x00"+k, ref.hash, raw)
 	}
 	if err = rows.Err(); err != nil {
 		return err

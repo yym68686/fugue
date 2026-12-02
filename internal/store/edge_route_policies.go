@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/edgeactivation"
 )
 
 func (s *Store) ListEdgeRoutePolicies() ([]model.EdgeRoutePolicy, error) {
@@ -94,7 +95,7 @@ func normalizeEdgeRoutePolicyForStore(policy model.EdgeRoutePolicy) (model.EdgeR
 	policy.Hostname = normalizeEdgeRoutePolicyHostname(policy.Hostname)
 	policy.AppID = strings.TrimSpace(policy.AppID)
 	policy.TenantID = strings.TrimSpace(policy.TenantID)
-	policy.EdgeGroupID = normalizeEdgeGroupID(policy.EdgeGroupID)
+	policy.EdgeGroupID = edgeactivation.NormalizeGroupID(policy.EdgeGroupID)
 	policy.ExcludedEdgeIDs = normalizeEdgeRoutePolicyIDList(policy.ExcludedEdgeIDs, false)
 	policy.ExcludedEdgeGroupIDs = normalizeEdgeRoutePolicyIDList(policy.ExcludedEdgeGroupIDs, true)
 	policy.ExclusionReason = strings.TrimSpace(policy.ExclusionReason)
@@ -198,10 +199,6 @@ func normalizeEdgeRoutePolicyHostname(hostname string) string {
 	return strings.Trim(strings.TrimSpace(strings.ToLower(hostname)), ".")
 }
 
-func normalizeEdgeGroupID(edgeGroupID string) string {
-	return strings.TrimSpace(strings.ToLower(edgeGroupID))
-}
-
 func normalizeEdgeRoutePolicyIDList(values []string, edgeGroup bool) []string {
 	if len(values) == 0 {
 		return nil
@@ -210,9 +207,9 @@ func normalizeEdgeRoutePolicyIDList(values []string, edgeGroup bool) []string {
 	seen := make(map[string]struct{}, len(values))
 	for _, value := range values {
 		if edgeGroup {
-			value = normalizeEdgeGroupID(value)
+			value = edgeactivation.NormalizeGroupID(value)
 		} else {
-			value = normalizeEdgeID(value)
+			value = edgeactivation.NormalizeID(value)
 		}
 		if value == "" {
 			continue

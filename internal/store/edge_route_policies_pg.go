@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/edgeactivation"
+	"fugue/internal/store/internal/edgeactivationpg"
 )
 
 const edgeRoutePolicySelectColumns = `id, hostname, tenant_id, app_id, edge_group_id, excluded_edge_ids, excluded_edge_group_ids, exclusion_reason, exclusion_expires_at, exclusion_scope, exclusion_owner_digest, exclusion_created_at, exclusion_generation, exclusion_fence, min_healthy_edge_nodes, route_policy, enabled, created_at, updated_at`
@@ -83,7 +85,7 @@ func (s *Store) pgPutEdgeRoutePolicyCAS(policy model.EdgeRoutePolicy, expectedGe
 	}
 	defer tx.Rollback()
 
-	now, err := pgEdgeServerTime(ctx, tx)
+	now, err := edgeactivationpg.ServerTime(ctx, tx)
 	if err != nil {
 		return model.EdgeRoutePolicy{}, err
 	}
@@ -276,7 +278,7 @@ func scanEdgeRoutePolicy(scanner sqlScanner) (model.EdgeRoutePolicy, error) {
 		return model.EdgeRoutePolicy{}, err
 	}
 	policy.Hostname = normalizeEdgeRoutePolicyHostname(policy.Hostname)
-	policy.EdgeGroupID = normalizeEdgeGroupID(edgeGroupID.String)
+	policy.EdgeGroupID = edgeactivation.NormalizeGroupID(edgeGroupID.String)
 	policy.ExcludedEdgeIDs = normalizeEdgeRoutePolicyIDList(excludedEdgeIDs, false)
 	policy.ExcludedEdgeGroupIDs = normalizeEdgeRoutePolicyIDList(excludedEdgeGroupIDs, true)
 	policy.ExclusionReason = strings.TrimSpace(policy.ExclusionReason)

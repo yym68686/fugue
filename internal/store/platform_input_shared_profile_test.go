@@ -80,8 +80,10 @@ func TestSharedInputProfileStream(t *testing.T) {
 	s.db = stdlib.OpenDB(*config)
 	t.Cleanup(func() { s.db.Close() })
 	if os.Getenv("FUGUE_INPUT_PROFILE_FORMAT") == "v2" {
-		s.storagePolicy.shared.Enabled = false
-		s.storagePolicy.codec = compilerInputCodecPolicy{Version: 1, Enabled: true}
+		updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+			settings.Shared.Policy.Enabled = false
+			settings.Codec.Policy = compilerInputCodecPolicy{Version: 1, Enabled: true}
+		})
 	}
 	var source *Store
 	if dsn := os.Getenv("FUGUE_PROFILE_SOURCE_DATABASE_URL"); dsn != "" {

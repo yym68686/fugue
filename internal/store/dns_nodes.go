@@ -4,10 +4,11 @@ import (
 	"strings"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/edgeactivation"
 )
 
 func (s *Store) ListDNSNodes(edgeGroupID string) ([]model.DNSNode, error) {
-	edgeGroupID = normalizeEdgeGroupID(edgeGroupID)
+	edgeGroupID = edgeactivation.NormalizeGroupID(edgeGroupID)
 	return s.pgListDNSNodes(edgeGroupID)
 }
 
@@ -30,8 +31,8 @@ func (s *Store) UpdateDNSHeartbeat(node model.DNSNode) (model.DNSNode, error) {
 func normalizeDNSNodeForStore(node model.DNSNode) (model.DNSNode, error) {
 	node.ID = normalizeDNSNodeID(node.ID)
 	node.PhysicalNodeID = normalizeDNSNodeID(node.PhysicalNodeID)
-	node.EdgeGroupID = normalizeEdgeGroupID(node.EdgeGroupID)
-	node.PublicHostname = normalizeEdgeHostname(node.PublicHostname)
+	node.EdgeGroupID = edgeactivation.NormalizeGroupID(node.EdgeGroupID)
+	node.PublicHostname = edgeactivation.NormalizeHostname(node.PublicHostname)
 	node.PublicIPv4 = strings.TrimSpace(node.PublicIPv4)
 	node.PublicIPv6 = strings.TrimSpace(node.PublicIPv6)
 	node.MeshIP = strings.TrimSpace(node.MeshIP)
@@ -64,8 +65,8 @@ func normalizeDNSNodeForRead(node *model.DNSNode) {
 	}
 	node.ID = normalizeDNSNodeID(node.ID)
 	node.PhysicalNodeID = normalizeDNSNodeID(node.PhysicalNodeID)
-	node.EdgeGroupID = normalizeEdgeGroupID(node.EdgeGroupID)
-	node.PublicHostname = normalizeEdgeHostname(node.PublicHostname)
+	node.EdgeGroupID = edgeactivation.NormalizeGroupID(node.EdgeGroupID)
+	node.PublicHostname = edgeactivation.NormalizeHostname(node.PublicHostname)
 	node.Zone = normalizeDNSZone(node.Zone)
 	node.Status = model.NormalizeEdgeHealthStatus(node.Status)
 	if node.Status == "" {

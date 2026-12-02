@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/edgeactivation"
+	"fugue/internal/store/internal/edgeactivationpg"
 )
 
 func TestEdgeInstancePostgresSameEpochPodReplacementFencesLateOldUID(t *testing.T) {
@@ -84,7 +86,7 @@ func TestEdgeInstancePostgresActiveInventoryIgnoresUnactivatedLegacyGroup(t *tes
 		effective_healthy,consecutive_healthy,consecutive_unhealthy,health_state_since,
 		last_heartbeat_at,created_at,updated_at
 	) VALUES ($1,$2,$3,$4,$5,$6,'',false,0,0,NULL,$7,$7,$7)`,
-		legacyEdgeID, legacyGroupID, edgeLegacyMigrationSlot, legacyEdgeInstanceUID(legacyEdgeID), edgeLegacyMigrationEpoch, legacyJSON, now); err != nil {
+		legacyEdgeID, legacyGroupID, edgeactivation.LegacySlot, legacyEdgeInstanceUID(legacyEdgeID), edgeactivation.LegacyEpoch, legacyJSON, now); err != nil {
 		t.Fatalf("insert legacy migration row: %v", err)
 	}
 	if _, _, err := s.UpdateEdgeHeartbeat(model.EdgeNode{ID: activeEdgeID, EdgeGroupID: activeGroupID, Status: model.EdgeHealthUnknown}); err != nil {
@@ -475,7 +477,7 @@ func resetPostgresEdgeActivationTestState(t *testing.T, s *Store, groupID string
 		t.Errorf("encode activation cleanup: %v", err)
 		return
 	}
-	if _, err := s.db.Exec(`DELETE FROM fugue_meta WHERE key=$1`, edgeFlatWriteFenceMetaKey); err != nil {
+	if _, err := s.db.Exec(`DELETE FROM fugue_meta WHERE key=$1`, edgeactivationpg.FlatWriteFenceMetaKey); err != nil {
 		t.Errorf("clear flat fence: %v", err)
 	}
 	if _, err := s.db.Exec(`DELETE FROM fugue_edge_groups WHERE id=$1`, groupID); err != nil {

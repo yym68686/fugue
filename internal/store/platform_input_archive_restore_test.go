@@ -44,7 +44,9 @@ func TestCompilerInputArchiveHotRestoreAfterRetirementPreservesImmutableLedger(t
 		t.Run(map[bool]string{false: "v1", true: "v2"}[codec], func(t *testing.T) {
 			s := archiveTestStore(t)
 			if codec {
-				s.storagePolicy.codec = compilerInputCodecPolicy{Version: 1, Enabled: true}
+				updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+					settings.Codec.Policy = compilerInputCodecPolicy{Version: 1, Enabled: true}
+				})
 			}
 			_, digest, objects, backend := prepareRetirableCompilerInput(t, s)
 			markCompilerInputTestRelationRetired(t, s)
@@ -165,7 +167,9 @@ func TestCompilerInputArchiveHotRestoreDoesNotOverwriteConflictingStaging(t *tes
 
 func TestCompilerInputArchiveHotRestoreResumesAcrossCompressionChanges(t *testing.T) {
 	s := archiveTestStore(t)
-	s.storagePolicy.codec = compilerInputCodecPolicy{Version: 1, Enabled: true}
+	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+		settings.Codec.Policy = compilerInputCodecPolicy{Version: 1, Enabled: true}
+	})
 	digest, objects, backend := prepareVerifiedRoutedArchive(t, s)
 	var original []byte
 	if err := s.db.QueryRow(`SELECT data FROM fugue_platform_input_chunks WHERE content_hash=$1 AND ordinal=0`, digest).Scan(&original); err != nil {

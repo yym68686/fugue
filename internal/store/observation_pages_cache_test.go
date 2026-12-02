@@ -10,9 +10,10 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
-	"sync"
 	"testing"
 	"time"
+
+	"fugue/internal/store/internal/bodycache"
 
 	"github.com/DATA-DOG/go-sqlmock"
 )
@@ -24,7 +25,7 @@ func TestReadObservationPagesReusesUnchangedBodiesAfterHashCheck(t *testing.T) {
 	}
 	defer db.Close()
 	key := "observation-cache-test"
-	cache := newObservationPageBodyCache(1<<20, 10)
+	cache := bodycache.New(1<<20, 10)
 	a, b := []byte("page-a"), []byte("page-b")
 	hash := func(raw []byte) string { sum := sha256.Sum256(raw); return hex.EncodeToString(sum[:]) }
 	head := regexp.QuoteMeta(`SELECT revision,metadata FROM fugue_observation_checkpoint_heads WHERE checkpoint_key=$1`)
@@ -54,7 +55,7 @@ func TestReadObservationPagesRejectsInvalidOrMissingRows(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer db.Close()
-			cache := newObservationPageBodyCache(1<<20, 10)
+			cache := bodycache.New(1<<20, 10)
 			key, page, size := "negative-case", "a", 4
 			sum := sha256.Sum256([]byte("body"))
 			hash := hex.EncodeToString(sum[:])
@@ -118,7 +119,7 @@ func TestReadObservationPagesBatchesColdBodies(t *testing.T) {
 	}
 	defer db.Close()
 	key := "batch-checkpoint"
-	cache := newObservationPageBodyCache(1<<20, 200)
+	cache := bodycache.New(1<<20, 200)
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT revision,metadata FROM fugue_observation_checkpoint_heads WHERE checkpoint_key=$1`)).WithArgs(key).WillReturnRows(sqlmock.NewRows([]string{"revision", "metadata"}).AddRow(1, []byte("cursor")))
 	refs := sqlmock.NewRows([]string{"key", "size", "hash"})
 	for i := 0; i < 129; i++ {
@@ -147,68 +148,18 @@ func TestReadObservationPagesBatchesColdBodies(t *testing.T) {
 	}
 }
 
-func TestObservationPageCacheOwnsBuffersAndEnforcesBounds(t *testing.T) {
-	c := newObservationPageBodyCache(1024, 2)
-	raw := []byte("original")
-	c.put("a", "hash-a", raw)
-	raw[0] = 'X'
-	got, ok := c.get("a", "hash-a")
-	if !ok || string(got) != "original" {
-		t.Fatal("cache retained caller-owned buffer")
-	}
-	got[0] = 'Y'
-	got, _ = c.get("a", "hash-a")
-	if string(got) != "original" {
-		t.Fatal("read mutated cached buffer")
-	}
-	if _, ok := c.get("a", "different"); ok {
-		t.Fatal("stale hash accepted")
-	}
-	c.put("b", "hash-b", []byte("b"))
-	c.get("a", "hash-a")
-	c.put("c", "hash-c", []byte("c"))
-	if _, ok := c.get("b", "hash-b"); ok {
-		t.Fatal("entry bound not enforced")
-	}
-	c.put("huge", "hash", make([]byte, 1024))
-	if _, ok := c.get("huge", "hash"); ok || c.bytes > c.maxBytes {
-		t.Fatal("byte bound ignored overhead")
-	}
-	disabled := newObservationPageBodyCache(0, 0)
-	disabled.put("empty", "hash", []byte{})
-	if len(disabled.entries) != 0 {
-		t.Fatal("disabled cache retained data")
-	}
-	var wg sync.WaitGroup
-	for worker := 0; worker < 8; worker++ {
-		wg.Add(1)
-		go func(worker int) {
-			defer wg.Done()
-			key := fmt.Sprint(worker)
-			for i := 0; i < 100; i++ {
-				c.put(key, "same", []byte("body"))
-				c.get(key, "same")
-			}
-		}(worker)
-	}
-	wg.Wait()
-	if len(c.entries) > c.maxEntries || c.bytes > c.maxBytes {
-		t.Fatal("concurrent writes exceed bounds")
-	}
-}
-
 func TestReadObservationPagesRefreshesOnlyChangedMembership(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	cache := newObservationPageBodyCache(1<<20, 10)
+	cache := bodycache.New(1<<20, 10)
 	key := "changing-checkpoint"
 	hash := func(raw []byte) string { sum := sha256.Sum256(raw); return hex.EncodeToString(sum[:]) }
-	cache.put(key+"\x00unchanged", hash([]byte("stable")), []byte("stable"))
-	cache.put(key+"\x00changed", hash([]byte("before")), []byte("before"))
-	cache.put(key+"\x00deleted", hash([]byte("gone")), []byte("gone"))
+	cache.Put(key+"\x00unchanged", hash([]byte("stable")), []byte("stable"))
+	cache.Put(key+"\x00changed", hash([]byte("before")), []byte("before"))
+	cache.Put(key+"\x00deleted", hash([]byte("gone")), []byte("gone"))
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT revision,metadata FROM fugue_observation_checkpoint_heads WHERE checkpoint_key=$1`)).WithArgs(key).WillReturnRows(sqlmock.NewRows([]string{"revision", "metadata"}).AddRow(2, []byte("new cursor")))
 	mock.ExpectQuery(regexp.QuoteMeta(observationPageReferencesSQL)).WithArgs(key).WillReturnRows(sqlmock.NewRows([]string{"key", "size", "hash"}).AddRow("changed", 5, hash([]byte("after"))).AddRow("empty", 0, hash([]byte{})).AddRow("unchanged", 6, hash([]byte("stable"))))
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT entry_key,value FROM fugue_observation_checkpoint_entries WHERE checkpoint_key=$1 AND bucket='pages' AND entry_key IN ($2, $3)`)).WithArgs(key, "changed", "empty").WillReturnRows(sqlmock.NewRows([]string{"key", "value"}).AddRow("empty", []byte{}).AddRow("changed", []byte("after")))
@@ -239,7 +190,7 @@ func TestReadObservationPagesRejectsBodyHashMismatch(t *testing.T) {
 	mock.ExpectQuery(head).WithArgs(key).WillReturnRows(sqlmock.NewRows([]string{"revision", "metadata"}).AddRow(1, []byte(`{"cursor":"x"}`)))
 	mock.ExpectQuery(hashes).WithArgs(key).WillReturnRows(sqlmock.NewRows([]string{"entry_key", "size", "hash"}).AddRow("a", len(expected), hex.EncodeToString(sum[:])))
 	mock.ExpectQuery(bodies).WithArgs(key, "a").WillReturnRows(sqlmock.NewRows([]string{"entry_key", "value"}).AddRow("a", []byte("changed!")))
-	if _, _, err := readObservationPagesWithCache(t.Context(), db, key, newObservationPageBodyCache(1<<20, 10)); err == nil {
+	if _, _, err := readObservationPagesWithCache(t.Context(), db, key, bodycache.New(1<<20, 10)); err == nil {
 		t.Fatal("accepted page body whose hash differed from the database summary")
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
@@ -262,7 +213,7 @@ func TestObservationPagesCachePostgresFreshBytesAndSnapshot(t *testing.T) {
 	}, legacy, nil); err != nil {
 		t.Fatal(err)
 	}
-	cache := newObservationPageBodyCache(1<<20, 10)
+	cache := bodycache.New(1<<20, 10)
 	if _, _, err := readObservationPagesWithCache(t.Context(), s.db, dbKey, cache); err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +281,7 @@ func BenchmarkObservationPagesVerifiedReuse(b *testing.B) {
 	}
 	for _, mode := range []string{"full_body", "verified_warm"} {
 		b.Run(mode, func(b *testing.B) {
-			cache := newObservationPageBodyCache(16<<20, 1024)
+			cache := bodycache.New(16<<20, 1024)
 			if _, _, err := readObservationPagesWithCache(b.Context(), s.db, dbKey, cache); err != nil {
 				b.Fatal(err)
 			}

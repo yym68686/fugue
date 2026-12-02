@@ -30,7 +30,9 @@ func TestBoundedCompilerInputMemoryExperiment(t *testing.T) {
 			s := boundedContentTestStore(t)
 			s.db.SetMaxOpenConns(1)
 			s.db.SetMaxIdleConns(1)
-			s.storagePolicy.value.CompilerInputChunks = chunks
+			updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+				settings.Policy.CompilerInputChunks = chunks
+			})
 			var pid int
 			if err := s.db.QueryRow(`SELECT pg_backend_pid()`).Scan(&pid); err != nil {
 				t.Fatal(err)

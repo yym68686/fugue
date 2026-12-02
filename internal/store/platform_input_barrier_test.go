@@ -91,8 +91,10 @@ func TestAppendWriterAllowsCommittedReadersButSerializesWritersAndMaintenance(t 
 	for _, chunks := range []bool{false, true} {
 		t.Run(fmt.Sprintf("chunks=%t", chunks), func(t *testing.T) {
 			s := archiveTestStore(t)
-			s.storagePolicy.value.CompilerInputChunks = chunks
-			s.storagePolicy.separated = compilerInputCodecPolicy{Version: 1, Enabled: chunks}
+			updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+				settings.Policy.CompilerInputChunks = chunks
+				settings.Separated.Policy = compilerInputCodecPolicy{Version: 1, Enabled: chunks}
+			})
 			snapshot := platformconfig.RuntimeSnapshot{IntentGeneration: fmt.Sprintf("append-reader-%t-%d", chunks, time.Now().UnixNano()), PolicyGeneration: "policy"}
 			digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
 			if err := s.EnsurePlatformCompilerInputContext(t.Context(), snapshot, digest); err != nil {

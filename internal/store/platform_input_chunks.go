@@ -538,7 +538,7 @@ func (s *Store) pgEnsureChunkedInputTx(ctx context.Context, tx *sql.Tx, snapshot
 		}
 		return observation.commit(tx)
 	}
-	preferSeparated := s.compilerInputSeparatedEnabled()
+	preferSeparated := s.storagePolicy.SeparatedEnabled()
 	if preferSeparated {
 		if _, err = tx.ExecContext(ctx, `SAVEPOINT separated_input_budget`); err != nil {
 			return err
@@ -555,7 +555,7 @@ func (s *Store) pgEnsureChunkedInputTx(ctx context.Context, tx *sql.Tx, snapshot
 			return err
 		}
 	}
-	if !preferSeparated && s.compilerInputSharedEnabled() {
+	if !preferSeparated && s.storagePolicy.SharedEnabled() {
 		if _, err = tx.ExecContext(ctx, `SAVEPOINT shared_input_budget`); err != nil {
 			return err
 		}
@@ -577,7 +577,7 @@ func (s *Store) pgEnsureChunkedInputTx(ctx context.Context, tx *sql.Tx, snapshot
 	const location = "hot"
 	format, chunkSize := inputFormatV1, inputChunkBytes
 	var codec *inputChunkEncoder
-	if s.compilerInputCodecEnabled() {
+	if s.storagePolicy.CodecEnabled() {
 		format = inputFormatCodecV2
 		chunkSize -= inputCodecHeaderBytes
 		codec = &inputChunkEncoder{}

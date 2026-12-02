@@ -21,7 +21,14 @@ func TestCompilerInputBlockTotalCost(t *testing.T) {
 		t.Skip("explicit offline cost profile")
 	}
 	for _, churn := range []string{"stable-records", "sliding-window", "all-records-changing"} {
-		for _, profile := range []compilerInputBlockPolicy{{1, 256, 0}, {1, 2048, 0}, {1, 4096, 0}, {1, 8192, 0}, {1, 256, 3}, {1, 256, 4}} {
+		for _, profile := range []compilerInputBlockPolicy{
+			{Version: 1, MinimumBytes: 256, BoundaryBits: 0},
+			{Version: 1, MinimumBytes: 2048, BoundaryBits: 0},
+			{Version: 1, MinimumBytes: 4096, BoundaryBits: 0},
+			{Version: 1, MinimumBytes: 8192, BoundaryBits: 0},
+			{Version: 1, MinimumBytes: 256, BoundaryBits: 3},
+			{Version: 1, MinimumBytes: 256, BoundaryBits: 4},
+		} {
 			t.Run(fmt.Sprintf("%s/min-%d-bits-%d", churn, profile.MinimumBytes, profile.BoundaryBits), func(t *testing.T) {
 				db, address, _ := hotInventoryTestDatabase(t)
 				for _, migrate := range []func(context.Context, string) error{schemamigrate.MigrateCompilerInputCodec, schemamigrate.MigrateCompilerInputShared, schemamigrate.MigrateCompilerInputSeparated} {
@@ -30,9 +37,11 @@ func TestCompilerInputBlockTotalCost(t *testing.T) {
 					}
 				}
 				s := &Store{db: db, databaseURL: address, dbReady: true}
-				s.storagePolicy.value = StoragePolicy{Version: 1, CompilerInputChunks: true}
-				s.storagePolicy.separated = compilerInputCodecPolicy{Version: 1, Enabled: true}
-				s.storagePolicy.blocks = profile
+				updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
+					settings.Policy = StoragePolicy{Version: 1, CompilerInputChunks: true}
+					settings.Separated.Policy = compilerInputCodecPolicy{Version: 1, Enabled: true}
+					settings.Blocks = profile
+				})
 				var wal string
 				if err := db.QueryRow(`SELECT pg_current_wal_insert_lsn()::text`).Scan(&wal); err != nil {
 					t.Fatal(err)

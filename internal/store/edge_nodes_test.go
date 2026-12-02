@@ -1,10 +1,54 @@
 package store
 
 import (
+	"path/filepath"
 	"testing"
 
 	"fugue/internal/model"
 )
+
+func TestEdgeNodeControlProjectsOnlyTheSelectedNodeToInstances(t *testing.T) {
+	t.Parallel()
+	s := newStoreTestDatabase(t, filepath.Join(t.TempDir(), "edge-control"))
+	group := "edge-group-country-us"
+	selected := healthyEdgeTestInstance("edge-control-selected", group, model.EdgeSlotB, "pod-selected", "test-epoch")
+	unrelated := healthyEdgeTestInstance("edge-control-unrelated", group, model.EdgeSlotB, "pod-unrelated", "test-epoch")
+	for _, instance := range []model.EdgeNodeInstance{selected, unrelated} {
+		if _, _, err := s.UpdateEdgeHeartbeat(instance.Node); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 2; i++ {
+			if _, err := s.UpdateEdgeInstanceHeartbeat(instance); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	updated, _, err := s.UpdateEdgeNodeControlState(selected.EdgeID, model.EdgeNode{
+		Draining: true, CanaryState: model.EdgeCanaryStateDrained,
+	})
+	if err != nil || !updated.Draining {
+		t.Fatalf("apply control: draining=%v, err=%v", updated.Draining, err)
+	}
+	instances, _, err := s.ListEdgeNodeInstances(group)
+	if err != nil || len(instances) != 2 {
+		t.Fatalf("read both instances: count=%d err=%v", len(instances), err)
+	}
+	for _, instance := range instances {
+		switch instance.EdgeID {
+		case selected.EdgeID:
+			if !instance.Node.Draining || instance.Node.CanaryState != model.EdgeCanaryStateDrained ||
+				instance.EffectiveHealthy || instance.ConsecutiveHealthy != 0 {
+				t.Errorf("selected instance did not receive the control patch: %+v", instance)
+			}
+		case unrelated.EdgeID:
+			if instance.Node.Draining || !instance.EffectiveHealthy {
+				t.Errorf("the control patch changed an unrelated instance: %+v", instance)
+			}
+		default:
+			t.Errorf("unexpected instance %q", instance.EdgeID)
+		}
+	}
+}
 
 func TestEdgeGroupExistsDoesNotRequireEdgeNodeInventory(t *testing.T) {
 	t.Parallel()

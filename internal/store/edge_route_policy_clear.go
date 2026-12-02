@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/edgeactivation"
 )
 
 func validateEdgeExclusionClearMaterial(activation model.EdgeActivationState, instances []model.EdgeNodeInstance, epochs []model.EdgeActiveEpoch, edgeIDs, edgeGroupIDs []string, now time.Time) error {
@@ -17,7 +18,7 @@ func validateEdgeExclusionClearMaterial(activation model.EdgeActivationState, in
 	}
 	epochByGroup := make(map[string]model.EdgeActiveEpoch, len(epochs))
 	for _, epoch := range epochs {
-		groupID := normalizeEdgeGroupID(epoch.EdgeGroupID)
+		groupID := edgeactivation.NormalizeGroupID(epoch.EdgeGroupID)
 		if groupID == "" {
 			return fmt.Errorf("%w: edge exclusion clear active epoch identity is incomplete", ErrConflict)
 		}
@@ -31,12 +32,12 @@ func validateEdgeExclusionClearMaterial(activation model.EdgeActivationState, in
 	matchedEdges := make(map[string]struct{}, len(requestedEdges))
 	matchedGroups := make(map[string]int, len(requestedGroups))
 	for _, instance := range instances {
-		groupID := normalizeEdgeGroupID(instance.EdgeGroupID)
+		groupID := edgeactivation.NormalizeGroupID(instance.EdgeGroupID)
 		epoch, ok := epochByGroup[groupID]
 		if !ok || instance.Slot != epoch.Slot || instance.ReleaseEpoch != epoch.ReleaseEpoch || !edgeExclusionInstanceClearEligible(instance, now) {
 			continue
 		}
-		edgeID := normalizeEdgeID(instance.EdgeID)
+		edgeID := edgeactivation.NormalizeID(instance.EdgeID)
 		if _, ok := requestedEdges[edgeID]; ok {
 			matchedEdges[edgeID] = struct{}{}
 		}
@@ -70,9 +71,9 @@ func edgeExclusionIDSet(values []string, group bool) map[string]struct{} {
 	out := make(map[string]struct{}, len(values))
 	for _, value := range values {
 		if group {
-			value = normalizeEdgeGroupID(value)
+			value = edgeactivation.NormalizeGroupID(value)
 		} else {
-			value = normalizeEdgeID(value)
+			value = edgeactivation.NormalizeID(value)
 		}
 		if value != "" {
 			out[value] = struct{}{}

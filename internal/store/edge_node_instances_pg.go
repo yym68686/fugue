@@ -2,22 +2,15 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/edgeactivation"
+	"fugue/internal/store/internal/edgeactivationpg"
 )
-
-const edgeInstanceSelectColumns = `edge_id, edge_group_id, slot, instance_uid, release_epoch,
-	node_json, failure_class, effective_healthy, consecutive_healthy, consecutive_unhealthy,
-	health_state_since, last_heartbeat_at, created_at, updated_at`
-
-const edgeActiveEpochSelectColumns = `edge_group_id, slot, release_epoch, fence_sequence,
-	min_healthy_instances, activated_at, created_at, updated_at`
 
 const edgeInstanceFencingMetaKey = "edge_instance_fencing_schema"
 
@@ -38,7 +31,7 @@ func (s *Store) pgVerifyEdgeInstanceFencing() error {
 	if err := verifyEdgeInstanceMigrationReceipt(ctx, tx); err != nil {
 		return err
 	}
-	if err := pgVerifyEdgeActivationReadinessSnapshot(ctx, tx); err != nil {
+	if err := edgeactivationpg.VerifySnapshot(ctx, tx); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -90,7 +83,7 @@ func verifyEdgeInstanceMigrationReceipt(ctx context.Context, queryer interface {
 SELECT count(*) FROM fugue_edge_nodes AS n
 LEFT JOIN fugue_edge_node_instances AS i
   ON i.edge_id=n.id AND i.edge_group_id=n.edge_group_id AND i.slot=$1 AND i.release_epoch=$2
-WHERE i.edge_id IS NULL AND n.created_at <= $3`, edgeLegacyMigrationSlot, edgeLegacyMigrationEpoch, receipt.RecordedAt).Scan(&missing); err != nil {
+WHERE i.edge_id IS NULL AND n.created_at <= $3`, edgeactivation.LegacySlot, edgeactivation.LegacyEpoch, receipt.RecordedAt).Scan(&missing); err != nil {
 		return fmt.Errorf("verify legacy edge instance mapping: %w", err)
 	}
 	if missing != 0 {
@@ -102,235 +95,11 @@ WHERE i.edge_id IS NULL AND n.created_at <= $3`, edgeLegacyMigrationSlot, edgeLe
 func (s *Store) pgListEdgeNodeInstances(edgeGroupID string) ([]model.EdgeNodeInstance, []model.EdgeActiveEpoch, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	if err != nil {
-		return nil, nil, fmt.Errorf("begin edge instance inventory snapshot: %w", err)
-	}
-	defer tx.Rollback()
-	activation, err := pgReadEdgeActivation(ctx, tx, false)
-	if err != nil {
-		return nil, nil, err
-	}
-	instances, err := pgReadEdgeNodeInstances(ctx, tx, edgeGroupID)
-	if err != nil {
-		return nil, nil, err
-	}
-	epochs, err := pgReadEdgeActiveEpochs(ctx, tx, edgeGroupID)
-	if err != nil {
-		return nil, nil, err
-	}
-	controls, err := pgReadEdgeControlNodes(ctx, tx)
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := verifyEdgeInstanceMaterialForActivation(instances, epochs, controls, activation); err != nil {
-		return nil, nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, nil, fmt.Errorf("commit edge instance inventory snapshot: %w", err)
-	}
-	for index := range instances {
-		instances[index].Node = redactEdgeNode(instances[index].Node)
-	}
-	return instances, epochs, nil
+	return edgeactivationpg.ListNodeInstances(ctx, s.db, edgeGroupID)
 }
 
 func (s *Store) pgUpdateEdgeInstanceHeartbeatAt(instance model.EdgeNodeInstance, _ time.Time) (model.EdgeNodeInstance, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.EdgeNodeInstance{}, fmt.Errorf("begin edge instance heartbeat transaction: %w", err)
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, pgEdgeAdvisoryLockKey("instance-heartbeat", edgeNodeInstanceKey(instance))); err != nil {
-		return model.EdgeNodeInstance{}, fmt.Errorf("lock edge instance heartbeat: %w", err)
-	}
-	now, err := pgEdgeServerTime(ctx, tx)
-	if err != nil {
-		return model.EdgeNodeInstance{}, err
-	}
-
-	previous, err := scanEdgeNodeInstance(tx.QueryRowContext(ctx, `SELECT `+edgeInstanceSelectColumns+`
-FROM fugue_edge_node_instances
-WHERE edge_id=$1 AND edge_group_id=$2 AND slot=$3 AND instance_uid=$4 AND release_epoch=$5
-FOR UPDATE`, instance.EdgeID, instance.EdgeGroupID, instance.Slot, instance.InstanceUID, instance.ReleaseEpoch))
-	switch {
-	case err == nil:
-		instance.CreatedAt = previous.CreatedAt
-	case errors.Is(err, sql.ErrNoRows):
-		instance.CreatedAt = now
-		previous = model.EdgeNodeInstance{}
-	default:
-		return model.EdgeNodeInstance{}, mapDBErr(err)
-	}
-	applyEdgeInstanceHealthTransition(&instance, previous, now)
-	instance.LastHeartbeatAt = now
-	instance.UpdatedAt = now
-	instance.Node.LastSeenAt = edgeInstanceTimePtr(now)
-	instance.Node.LastHeartbeatAt = edgeInstanceTimePtr(now)
-	instance.Node.UpdatedAt = now
-	if instance.Node.CreatedAt.IsZero() {
-		instance.Node.CreatedAt = instance.CreatedAt
-	}
-	nodeJSON, err := json.Marshal(instance.Node)
-	if err != nil {
-		return model.EdgeNodeInstance{}, fmt.Errorf("encode edge instance node: %w", err)
-	}
-	stored, err := scanEdgeNodeInstance(tx.QueryRowContext(ctx, `
-INSERT INTO fugue_edge_node_instances (
-	edge_id, edge_group_id, slot, instance_uid, release_epoch, node_json, failure_class,
-	effective_healthy, consecutive_healthy, consecutive_unhealthy, health_state_since,
-	last_heartbeat_at, created_at, updated_at
-) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
-ON CONFLICT (edge_id, edge_group_id, slot, instance_uid, release_epoch) DO UPDATE SET
-	node_json=EXCLUDED.node_json,
-	failure_class=EXCLUDED.failure_class,
-	effective_healthy=EXCLUDED.effective_healthy,
-	consecutive_healthy=EXCLUDED.consecutive_healthy,
-	consecutive_unhealthy=EXCLUDED.consecutive_unhealthy,
-	health_state_since=EXCLUDED.health_state_since,
-	last_heartbeat_at=EXCLUDED.last_heartbeat_at,
-	updated_at=EXCLUDED.updated_at
-RETURNING `+edgeInstanceSelectColumns,
-		instance.EdgeID, instance.EdgeGroupID, instance.Slot, instance.InstanceUID, instance.ReleaseEpoch,
-		nodeJSON, instance.FailureClass, instance.EffectiveHealthy, instance.ConsecutiveHealthy,
-		instance.ConsecutiveUnhealthy, nullTime(instance.HealthStateSince), nullTime(instance.LastHeartbeatAt),
-		instance.CreatedAt, instance.UpdatedAt))
-	if err != nil {
-		return model.EdgeNodeInstance{}, mapDBErr(err)
-	}
-	if err := tx.Commit(); err != nil {
-		return model.EdgeNodeInstance{}, fmt.Errorf("commit edge instance heartbeat transaction: %w", err)
-	}
-	return stored, nil
-}
-
-func pgEdgeAdvisoryLockKey(scope, identity string) string {
-	sum := sha256.Sum256([]byte(scope + "\x00" + identity))
-	return fmt.Sprintf("fugue-edge:%s:%x", scope, sum[:])
-}
-
-func pgReadEdgeNodeInstances(ctx context.Context, db sqlQueryer, edgeGroupID string) ([]model.EdgeNodeInstance, error) {
-	query := `SELECT ` + edgeInstanceSelectColumns + ` FROM fugue_edge_node_instances`
-	args := []any{}
-	if edgeGroupID != "" {
-		query += ` WHERE edge_group_id=$1`
-		args = append(args, edgeGroupID)
-	}
-	query += ` ORDER BY edge_group_id, edge_id, slot, instance_uid, release_epoch`
-	rows, err := db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("list edge node instances: %w", err)
-	}
-	defer rows.Close()
-	instances := []model.EdgeNodeInstance{}
-	for rows.Next() {
-		instance, err := scanEdgeNodeInstance(rows)
-		if err != nil {
-			return nil, err
-		}
-		instances = append(instances, instance)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate edge node instances: %w", err)
-	}
-	return instances, nil
-}
-
-func pgReadEdgeActiveEpochs(ctx context.Context, db sqlQueryer, edgeGroupID string) ([]model.EdgeActiveEpoch, error) {
-	query := `SELECT ` + edgeActiveEpochSelectColumns + ` FROM fugue_edge_active_epochs`
-	args := []any{}
-	if edgeGroupID != "" {
-		query += ` WHERE edge_group_id=$1`
-		args = append(args, edgeGroupID)
-	}
-	query += ` ORDER BY edge_group_id`
-	rows, err := db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("list active edge epochs: %w", err)
-	}
-	defer rows.Close()
-	epochs := []model.EdgeActiveEpoch{}
-	for rows.Next() {
-		epoch, err := scanEdgeActiveEpoch(rows)
-		if err != nil {
-			return nil, err
-		}
-		epochs = append(epochs, epoch)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate active edge epochs: %w", err)
-	}
-	return epochs, nil
-}
-
-func scanEdgeNodeInstance(scanner sqlScanner) (model.EdgeNodeInstance, error) {
-	var instance model.EdgeNodeInstance
-	var nodeJSON []byte
-	var healthStateSince, lastHeartbeatAt sql.NullTime
-	if err := scanner.Scan(
-		&instance.EdgeID, &instance.EdgeGroupID, &instance.Slot, &instance.InstanceUID, &instance.ReleaseEpoch,
-		&nodeJSON, &instance.FailureClass, &instance.EffectiveHealthy, &instance.ConsecutiveHealthy,
-		&instance.ConsecutiveUnhealthy, &healthStateSince, &lastHeartbeatAt, &instance.CreatedAt, &instance.UpdatedAt,
-	); err != nil {
-		return model.EdgeNodeInstance{}, err
-	}
-	if err := json.Unmarshal(nodeJSON, &instance.Node); err != nil {
-		return model.EdgeNodeInstance{}, fmt.Errorf("decode edge instance node: %w", err)
-	}
-	if healthStateSince.Valid {
-		instance.HealthStateSince = healthStateSince.Time.UTC()
-	}
-	if lastHeartbeatAt.Valid {
-		instance.LastHeartbeatAt = lastHeartbeatAt.Time.UTC()
-	}
-	instance.CreatedAt = instance.CreatedAt.UTC()
-	instance.UpdatedAt = instance.UpdatedAt.UTC()
-	return normalizeStoredEdgeNodeInstance(instance)
-}
-
-func scanEdgeActiveEpoch(scanner sqlScanner) (model.EdgeActiveEpoch, error) {
-	var epoch model.EdgeActiveEpoch
-	var fenceSequence int64
-	if err := scanner.Scan(&epoch.EdgeGroupID, &epoch.Slot, &epoch.ReleaseEpoch, &fenceSequence,
-		&epoch.MinHealthyInstances, &epoch.ActivatedAt, &epoch.CreatedAt, &epoch.UpdatedAt); err != nil {
-		return model.EdgeActiveEpoch{}, err
-	}
-	if fenceSequence <= 0 {
-		return model.EdgeActiveEpoch{}, ErrEdgeInstanceFencingNotReady
-	}
-	epoch.FenceSequence = uint64(fenceSequence)
-	return normalizeEdgeActiveEpoch(epoch)
-}
-
-func pgReadEdgeControlNodes(ctx context.Context, db sqlQueryer) ([]model.EdgeNode, error) {
-	rows, err := db.QueryContext(ctx, `SELECT edge_id, edge_group_id
-FROM fugue_edge_node_instances
-GROUP BY edge_id, edge_group_id
-ORDER BY edge_id`)
-	if err != nil {
-		return nil, fmt.Errorf("list edge control identities from instances: %w", err)
-	}
-	defer rows.Close()
-	controls := []model.EdgeNode{}
-	for rows.Next() {
-		var node model.EdgeNode
-		if err := rows.Scan(&node.ID, &node.EdgeGroupID); err != nil {
-			return nil, err
-		}
-		controls = append(controls, node)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate edge control identities from instances: %w", err)
-	}
-	return controls, nil
-}
-
-func pgEdgeServerTime(ctx context.Context, tx *sql.Tx) (time.Time, error) {
-	var now time.Time
-	if err := tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
-		return time.Time{}, fmt.Errorf("read postgres edge heartbeat time: %w", err)
-	}
-	return now.UTC(), nil
+	return edgeactivationpg.UpdateHeartbeat(ctx, s.db, instance)
 }

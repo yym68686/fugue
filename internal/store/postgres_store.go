@@ -15,6 +15,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/operationcancel"
 	"fugue/internal/pgimage"
+	"fugue/internal/store/internal/appstatuspg"
 	"fugue/internal/store/internal/billingpausepg"
 	"fugue/internal/store/internal/machines"
 	"fugue/internal/store/internal/runtimepg"
@@ -24,7 +25,7 @@ import (
 // still applies isDeletedApp for legacy name-only tombstones and malformed
 // historical rows; this predicate removes only the exact durable deleted
 // phase, preserving all live and migration states.
-const appVisiblePhasePredicate = "COALESCE(lower(btrim(status_json->>'phase')), '') <> 'deleted'"
+const appVisiblePhasePredicate = appstatuspg.VisiblePhasePredicate
 
 type sqlScanner interface {
 	Scan(dest ...any) error

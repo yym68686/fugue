@@ -71,6 +71,7 @@ APPLICATION_SOURCE_TEST_CONSUMERS = {
     "./internal/store/internal/apprelease": "TestReleaseTablesStayInRepository",
     "./internal/store/internal/appsshidentity": "TestIdentityWritesHaveExplicitOwners",
     "./internal/store/internal/billingpausepg": "TestBillingPauseWritesStayInTheirRepository",
+    "./internal/store/internal/edgeactivationpg": "TestEdgeActivationWritesStayInTheirRepository",
     "./internal/store/internal/edgenetwork": "TestEdgeNetworkWritesStayOnCollectionPorts",
     "./internal/store/internal/imagecache": "TestImageCacheSnapshotAndPlanSQLStayWithTheirRepository",
     "./internal/store/internal/machines": "TestMachineWritesStayOnDomainPorts",
