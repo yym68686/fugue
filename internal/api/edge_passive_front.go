@@ -14,17 +14,10 @@ import (
 	"fugue/internal/frontnetwork"
 	"fugue/internal/kubeauth"
 	"fugue/internal/model"
+	"fugue/internal/passiveasn/observation"
 )
 
-type passiveFrontRead struct {
-	node     string
-	identity *edgequality.PassiveFrontIdentity
-	samples  []model.EdgeNetworkSample
-	status   string
-	stats    *frontnetwork.PassiveStats
-}
-
-func (s *Server) collectPassiveFronts(ctx context.Context, nodes []model.EdgeNode) []passiveFrontRead {
+func (s *Server) collectPassiveFronts(ctx context.Context, nodes []model.EdgeNode) []observation.FrontRead {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	client, err := s.newClusterNodeClient()
@@ -32,7 +25,7 @@ func (s *Server) collectPassiveFronts(ctx context.Context, nodes []model.EdgeNod
 		return nil
 	}
 	defer client.closeIdleConnections()
-	out := make([]passiveFrontRead, len(nodes))
+	out := make([]observation.FrontRead, len(nodes))
 	var wg sync.WaitGroup
 	budget := make(chan struct{}, 4)
 	for i, node := range nodes {
@@ -44,7 +37,7 @@ func (s *Server) collectPassiveFronts(ctx context.Context, nodes []model.EdgeNod
 				defer func() { <-budget }()
 				out[i] = s.readPassiveFront(ctx, client, node)
 			case <-ctx.Done():
-				out[i] = passiveFrontRead{node: node.ID, status: "observation_budget"}
+				out[i] = observation.FrontRead{Node: node.ID, Status: "observation_budget"}
 			}
 		}()
 	}
@@ -52,9 +45,9 @@ func (s *Server) collectPassiveFronts(ctx context.Context, nodes []model.EdgeNod
 	return out
 }
 
-func (s *Server) readPassiveFront(ctx context.Context, client *clusterNodeClient, node model.EdgeNode) passiveFrontRead {
+func (s *Server) readPassiveFront(ctx context.Context, client *clusterNodeClient, node model.EdgeNode) observation.FrontRead {
 	ctx = kubeauth.WithObservationSite(ctx, kubeauth.ObservePublicFront)
-	result := passiveFrontRead{node: node.ID, status: "binding_unavailable"}
+	result := observation.FrontRead{Node: node.ID, Status: "binding_unavailable"}
 	b, err := s.resolvePublicFrontBinding(ctx, client, node)
 	if err != nil {
 		return result
@@ -86,16 +79,16 @@ func (s *Server) readPassiveFront(ctx context.Context, client *clusterNodeClient
 	if slices.Contains(b.service.Spec.ExternalIPs, node.PublicIPv6) {
 		identity.IPv6 = node.PublicIPv6
 	}
-	result.identity = identity
-	result.status = "batch_unavailable"
+	result.Identity = identity
+	result.Status = "batch_unavailable"
 	// An old Front can still prove its selected runtime identity. Its
 	// absence of the new batch API must not erase verified legacy evidence.
 	if batchErr != nil {
 		return result
 	}
-	result.samples, result.status = bindPassiveFrontBatch(batch, node, identity, time.Now().UTC())
-	if result.status == "ready" {
-		result.stats = batch.Stats
+	result.Samples, result.Status = bindPassiveFrontBatch(batch, node, identity, time.Now().UTC())
+	if result.Status == "ready" {
+		result.Stats = batch.Stats
 	}
 	return result
 }

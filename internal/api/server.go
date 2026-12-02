@@ -27,7 +27,6 @@ import (
 	"fugue/internal/api/internal/dynamicquality"
 	"fugue/internal/api/internal/edgeidentity"
 	"fugue/internal/api/internal/networkwitness"
-	"fugue/internal/api/internal/passiveobservation"
 	"fugue/internal/api/internal/producerobservation"
 	"fugue/internal/api/internal/routeobservation"
 	"fugue/internal/api/internal/sharedlocation"
@@ -49,6 +48,7 @@ import (
 	"fugue/internal/oomrightsizing"
 	"fugue/internal/operationcancel"
 	"fugue/internal/operationview"
+	"fugue/internal/passiveasn/observation"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformproducer/hostedpaths"
@@ -186,7 +186,7 @@ type Server struct {
 	dnsOwnershipTXTLookup                  func(context.Context, string) ([]string, error)
 	logStreamTuning                        logStreamTuning
 	oomRightSizing                         oomrightsizing.Service
-	passiveASN                             passiveobservation.State
+	passiveASN                             observation.State
 	dnsObservation                         dnsobservation.Observer
 	ready                                  atomic.Bool
 	trafficOverrideRouteProbe              trafficOverrideRouteProbeFunc

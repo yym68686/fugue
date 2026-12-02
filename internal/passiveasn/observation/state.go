@@ -1,6 +1,6 @@
-// Package passiveobservation owns the API's process-local passive ASN
-// snapshots and observation loop. Authorization and checkpoint I/O are adapters.
-package passiveobservation
+// Package observation runs bounded Passive ASN observations. Authorization
+// and checkpoint I/O belong to the caller's adapters.
+package observation
 
 import (
 	"context"

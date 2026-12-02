@@ -1,4 +1,4 @@
-package passiveobservation
+package observation
 
 import (
 	"bytes"

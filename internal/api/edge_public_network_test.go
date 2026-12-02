@@ -228,23 +228,23 @@ func TestPassiveFrontBindsOnlyToCurrentServingRuntime(t *testing.T) {
 			}, node)
 			switch scenario {
 			case "ready":
-				if result.status != "ready" || len(result.samples) != 1 {
+				if result.Status != "ready" || len(result.Samples) != 1 {
 					t.Fatal(result)
 				}
-				got := result.samples[0]
+				got := result.Samples[0]
 				if got.ClientNetwork.Backend.PodUID != string(pod.UID) || got.Hostname != "" || model.ValidateEdgeNetworkSample(got) != nil {
 					t.Fatal(got)
 				}
 				serving := true
-				if len(sanitizeEdgeNetworkSamples(edgeHeartbeatRequest{EdgeID: node.ID, EdgeGroupID: node.EdgeGroupID, NetworkSamples: result.samples}, &serving, now)) != 0 {
+				if len(sanitizeEdgeNetworkSamples(edgeHeartbeatRequest{EdgeID: node.ID, EdgeGroupID: node.EdgeGroupID, NetworkSamples: result.Samples}, &serving, now)) != 0 {
 					t.Fatal("heartbeat could manufacture a direct Front batch")
 				}
 			case "legacy":
-				if result.identity == nil || result.status != "batch_unavailable" || len(result.samples) != 0 {
+				if result.Identity == nil || result.Status != "batch_unavailable" || len(result.Samples) != 0 {
 					t.Fatal(result)
 				}
 			default:
-				if len(result.samples) != 0 || result.status == "ready" {
+				if len(result.Samples) != 0 || result.Status == "ready" {
 					t.Fatal("accepted unverified Front batch", result)
 				}
 			}

@@ -1,0 +1,307 @@
+package observation
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"slices"
+	"strings"
+	"time"
+
+	"fugue/internal/dnsserver"
+	"fugue/internal/edgequality"
+	"fugue/internal/frontnetwork"
+	"fugue/internal/model"
+	"fugue/internal/passiveasn"
+	"fugue/internal/passiveasn/checkpoint"
+	"fugue/internal/passiveasn/evidence"
+	"fugue/internal/platformconfig"
+)
+
+// Pass observes one window. Adapters may read verified input and write only
+// bound Front samples and the checkpoint under the executor's durable fence.
+type Pass struct {
+	SignedMappings   func(context.Context) ([]platformconfig.DNSClientPolicy, error)
+	Mapping          func() (func(netip.Prefix) uint32, time.Time)
+	ListNodes        func(context.Context) ([]model.EdgeNode, error)
+	HeartbeatFresh   func(model.EdgeNode, time.Time) bool
+	ReadFronts       func(context.Context, []model.EdgeNode) []FrontRead
+	WriteSamples     func(context.Context, []model.EdgeNetworkSample) (bool, error)
+	ReadSamples      func(context.Context, []string, time.Time, time.Time, int) ([]model.EdgeNetworkSample, error)
+	UpdateCheckpoint func(context.Context, func([]byte) ([]byte, error)) (bool, error)
+	ReadDNS          func(context.Context, string) (DNSRead, error)
+	Log              Logger
+}
+
+type FrontRead struct {
+	Node     string
+	Identity *edgequality.PassiveFrontIdentity
+	Samples  []model.EdgeNetworkSample
+	Status   string
+	Stats    *frontnetwork.PassiveStats
+}
+
+type DNSRead struct {
+	Snapshot         dnsserver.DNSDecisionSnapshot
+	EvaluatedAt      time.Time
+	PodUID, ScopeKey string
+}
+
+type passWindow struct {
+	Window
+	dnsProofs map[string]checkpoint.DNSProof
+}
+
+func (p Pass) Run(ctx context.Context, now time.Time) (Window, error) {
+	if p.SignedMappings == nil || p.Mapping == nil || p.ListNodes == nil || p.HeartbeatFresh == nil ||
+		p.ReadFronts == nil || p.WriteSamples == nil || p.ReadSamples == nil || p.UpdateCheckpoint == nil || p.ReadDNS == nil {
+		return Window{}, errors.New("passive ASN observation adapters are incomplete")
+	}
+	window := passWindow{Window: Window{ObservedAt: now}}
+	policies, err := p.SignedMappings(ctx)
+	if err != nil {
+		return Window{}, err
+	}
+	resolver, rules, err := evidence.BuildResolver(policies)
+	if err != nil {
+		return Window{}, err
+	}
+	window.Rules, window.DNSNodes = rules, len(policies)
+	mapping, err := platformconfig.Digest(policies)
+	if err != nil {
+		return Window{}, err
+	}
+	useRIS := len(policies) > 0
+	for _, policy := range policies {
+		useRIS = useRIS && len(policy.Rules) == 0
+	}
+	if lookup, sourceAt := p.Mapping(); useRIS && lookup != nil && now.Sub(sourceAt) <= passiveasn.MaxSourceAge {
+		resolver, mapping, window.BGPSourceAt = lookup, checkpoint.RISMapping, sourceAt
+	}
+	nodes, err := p.ListNodes(ctx)
+	if err != nil {
+		return Window{}, err
+	}
+	if len(nodes) > 32 {
+		return Window{}, errors.New("passive ASN edge inventory exceeds observation bound")
+	}
+	identities := make(map[string]edgequality.PassiveEdgeIdentity)
+	var edgeIDs []string
+	var eligible []model.EdgeNode
+	for _, node := range nodes {
+		if !node.Healthy || !p.HeartbeatFresh(node, now) || node.Draining || node.RouteBundleVersion == "" ||
+			node.PublicIPv4 == "" && node.PublicIPv6 == "" {
+			continue
+		}
+		if _, exists := identities[node.ID]; exists {
+			return Window{}, errors.New("ambiguous physical edge identity for passive ASN")
+		}
+		identities[node.ID] = edgequality.PassiveEdgeIdentity{
+			GroupID: node.EdgeGroupID, IPv4: node.PublicIPv4, IPv6: node.PublicIPv6, Bundle: node.RouteBundleVersion,
+		}
+		edgeIDs = append(edgeIDs, node.ID)
+		eligible = append(eligible, node)
+	}
+	fronts := p.ReadFronts(ctx, eligible)
+	fleet := make(map[string]FleetEdge, len(nodes))
+	for _, node := range nodes {
+		status := "inventory_not_eligible"
+		if _, ok := identities[node.ID]; ok {
+			status = "front_unavailable"
+		}
+		fleet[node.ID] = FleetEdge{ID: node.ID, Status: status}
+	}
+	var holds []edgequality.PassiveEndpoint
+	writeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	for _, read := range fronts {
+		id := identities[read.Node]
+		id.Front = read.Identity
+		identities[read.Node] = id
+		// Front reservoirs can still replace samples in the current open
+		// bucket. Persist only closed buckets so first-write wins remains valid.
+		closed := slices.DeleteFunc(read.Samples, func(sample model.EdgeNetworkSample) bool {
+			return !sample.ObservedAt.Before(now.Truncate(edgequality.PassiveASNInterval))
+		})
+		if len(closed) != 0 {
+			for chunk := range slices.Chunk(closed, 128) {
+				written, err := p.WriteSamples(writeCtx, chunk)
+				if err != nil {
+					read.Status = "sample_store_unavailable"
+					break
+				}
+				if !written {
+					cancel()
+					return Window{}, errors.New("passive ASN sample writer no longer holds ownership")
+				}
+			}
+		}
+		fleet[read.Node] = FleetEdge{ID: read.Node, Status: read.Status, Samples: len(closed), Stats: read.Stats}
+		if p.Log != nil {
+			p.Log("passive Front: edge_id=%s status=%s samples=%d", read.Node, read.Status, len(read.Samples))
+		}
+	}
+	cancel()
+	for edge, id := range identities {
+		row := fleet[edge]
+		// Without a selected Front providing feedback, the endpoint may
+		// keep serving but must not receive exploratory traffic.
+		if row.Status == "ready" && !evidence.ExplorationHold(row.Stats) {
+			continue
+		}
+		for _, address := range []string{id.IPv4, id.IPv6} {
+			if address != "" {
+				holds = append(holds, edgequality.PassiveEndpoint{EdgeID: edge, GroupID: id.GroupID, Address: address})
+			}
+		}
+	}
+	slices.SortFunc(holds, func(a, b edgequality.PassiveEndpoint) int {
+		if a.EdgeID != b.EdgeID {
+			return strings.Compare(a.EdgeID, b.EdgeID)
+		}
+		return strings.Compare(a.Address, b.Address)
+	})
+	const perEdge = 1023
+	sampleReadCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	complete := now.Truncate(edgequality.PassiveASNInterval)
+	previousWindowEnd := complete.Add(-edgequality.PassiveASNWindow)
+	capped := make(map[string]bool)
+	readWindow := func(end time.Time) ([]model.EdgeNetworkSample, error) {
+		batch, err := p.ReadSamples(sampleReadCtx, edgeIDs, end.Add(-edgequality.PassiveASNWindow), end, perEdge+1)
+		if err != nil {
+			return nil, err
+		}
+		counts := make(map[string]int, len(edgeIDs))
+		return slices.DeleteFunc(batch, func(sample model.EdgeNetworkSample) bool {
+			counts[sample.EdgeID]++
+			over := counts[sample.EdgeID] > perEdge
+			if over {
+				capped[sample.EdgeID] = true
+			}
+			return over
+		}), nil
+	}
+	samples, err := readWindow(complete)
+	if err != nil {
+		return Window{}, err
+	}
+	prior, err := readWindow(previousWindowEnd)
+	if err != nil {
+		return Window{}, err
+	}
+	cancel()
+	window.CappedEdges = len(capped)
+	window.Edges = len(identities)
+	currentComparisons, coverage := edgequality.ComparePassiveASN(samples, identities, resolver, now)
+	// Replay the preceding real window before raw storage prunes it. Never
+	// mix widely separated windows or promote its original timestamps.
+	historical, priorCoverage := edgequality.ComparePassiveASN(prior, identities, resolver, previousWindowEnd)
+	currentEstimates := coverage.FleetEstimates
+	coverage.FleetEstimates = nil
+	window.Coverage = coverage
+	var ranks []checkpoint.FleetStatus
+	// Observe each selected authority even when it received no new sample.
+	// Read failure never fails or renews the measurement history.
+	p.observeDNS(ctx, policies, &window)
+	if rules > 0 || mapping == checkpoint.RISMapping {
+		input := checkpoint.AdvanceInput{
+			Now: now, Complete: complete, PreviousEnd: previousWindowEnd,
+			Mapping: mapping, Resolve: resolver, Identities: identities,
+			Current: samples, Prior: prior, Holds: holds, DNSProofs: window.dnsProofs,
+			CurrentComparisons: currentComparisons, PreviousComparisons: historical,
+			CurrentEstimates: currentEstimates, PreviousEstimates: priorCoverage.FleetEstimates,
+		}
+		updated, err := p.UpdateCheckpoint(ctx, func(raw []byte) ([]byte, error) {
+			next, result, err := checkpoint.Advance(raw, input)
+			ranks = result.Ranks
+			window.Retained, window.Preferring, window.Saturated = result.Retained, result.Preferring, result.Saturated
+			window.DNSVerified, window.DNSWireVerified = result.DNSVerified, result.DNSWireVerified
+			return next, err
+		})
+		if err != nil {
+			return Window{}, err
+		}
+		if !updated {
+			return Window{}, errors.New("passive ASN observation checkpoint busy")
+		}
+	}
+	for _, rank := range ranks {
+		row := fleet[rank.Rank.Edge.EdgeID]
+		row.Ranks = append(row.Ranks, rank)
+		fleet[row.ID] = row
+	}
+	for _, row := range fleet {
+		window.Fleet = append(window.Fleet, row)
+	}
+	slices.SortFunc(window.Fleet, func(a, b FleetEdge) int { return strings.Compare(a.ID, b.ID) })
+	if p.Log != nil {
+		for _, row := range window.Fleet {
+			for _, result := range row.Ranks {
+				rank := result.Rank
+				p.Log("passive fleet: edge_id=%s family=%d tier=%d basis=%s confident_peers=%d estimated_peers=%d comparable_peers=%d evidence_at=%s front=%s closed_samples=%d live_tier=%d live_basis=%s historical_snapshot_at=%s vote_score=%d",
+					row.ID, rank.Family, rank.Tier, rank.Basis, rank.ConfidentPeers, rank.EstimatedPeers, rank.ComparablePeers, rank.EvidenceAt.Format(time.RFC3339), row.Status, row.Samples, result.Live.Tier, result.Live.Basis, result.Historical.Format(time.RFC3339), rank.VoteScore)
+			}
+		}
+	}
+	if p.Log != nil {
+		p.Log("passive ASN: mapping_rules=%d bgp_source_at=%s edges=%d capped_edges=%d connections=%d classified=%d rtt=%d classified_rtt=%d reused_bundle_samples=%d retained=%d preferred=%d saturated=%d dns_nodes=%d dns_reads=%d dns_answers=%d ecs=%d ecs_asn_hints=%d dns_verified=%d dns_wire_verified=%d",
+			window.Rules, window.BGPSourceAt.Format(time.RFC3339), window.Edges, window.CappedEdges, coverage.Connections, coverage.Classified, coverage.TCPRTT, coverage.ClassifiedRTT,
+			coverage.ReusedBundleSamples, window.Retained, window.Preferring, window.Saturated, window.DNSNodes, window.DNSReads, window.DNSAnswers, window.DNSECS, window.DNSASNHints, window.DNSVerified, window.DNSWireVerified)
+	}
+	return window.Window, nil
+}
+
+func (p Pass) observeDNS(ctx context.Context, policies []platformconfig.DNSClientPolicy, window *passWindow) {
+	dnsCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	window.dnsProofs = make(map[string]checkpoint.DNSProof, len(policies))
+	for _, policy := range policies {
+		if dnsCtx.Err() != nil {
+			break
+		}
+		nodeCtx, cancel := context.WithTimeout(dnsCtx, 4*time.Second)
+		read, err := p.ReadDNS(nodeCtx, policy.NodeID)
+		cancel()
+		if err != nil {
+			continue
+		}
+		window.DNSReads++
+		loaded := read.Snapshot.Publication.Loaded
+		proof := checkpoint.DNSProof{Process: read.Snapshot.ProcessID, PodUID: read.PodUID, ScopeKey: read.ScopeKey}
+		if loaded != nil && loaded.ArtifactID != "" && loaded.Digest != "" && loaded.ReleaseSetID != "" &&
+			loaded.ReleaseChannel == model.PlatformArtifactReleaseChannelFull && !read.Snapshot.Publication.ServingLKG {
+			proof.Publication = *loaded
+		}
+		for _, receipt := range read.Snapshot.Receipts {
+			if receipt.ProcessID != read.Snapshot.ProcessID || receipt.ObservedAt.Before(window.ObservedAt.Add(-10*time.Minute)) ||
+				receipt.ObservedAt.After(read.EvaluatedAt) {
+				continue
+			}
+			ecs, hint, valid := dnsserver.DecisionECSCoverage(receipt)
+			if valid {
+				window.DNSAnswers++
+			}
+			if ecs {
+				window.DNSECS++
+			}
+			if hint {
+				window.DNSASNHints++
+			}
+			if valid && proof.Publication.ArtifactID != "" && receipt.AnswerPublication != nil &&
+				*receipt.AnswerPublication == proof.Publication {
+				proof.WireVerified = true
+				if ecs {
+					for _, record := range receipt.Records {
+						if record.PassiveASN != nil && record.PassiveASN.ASN != 0 && record.PassiveASN.ObservationDigest != "" {
+							proof.Verified = true
+							break
+						}
+					}
+				}
+			}
+		}
+		if proof.Publication.ArtifactID != "" && proof.PodUID != "" {
+			window.dnsProofs[policy.NodeID] = proof
+		}
+	}
+}
