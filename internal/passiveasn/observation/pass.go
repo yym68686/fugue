@@ -24,7 +24,6 @@ type Pass struct {
 	SignedMappings   func(context.Context) ([]platformconfig.DNSClientPolicy, error)
 	Mapping          func() (func(netip.Prefix) uint32, time.Time)
 	ListNodes        func(context.Context) ([]model.EdgeNode, error)
-	HeartbeatFresh   func(model.EdgeNode, time.Time) bool
 	ReadFronts       func(context.Context, []model.EdgeNode) []FrontRead
 	WriteSamples     func(context.Context, []model.EdgeNetworkSample) (bool, error)
 	ReadSamples      func(context.Context, []string, time.Time, time.Time, int) ([]model.EdgeNetworkSample, error)
@@ -53,7 +52,7 @@ type passWindow struct {
 }
 
 func (p Pass) Run(ctx context.Context, now time.Time) (Window, error) {
-	if p.SignedMappings == nil || p.Mapping == nil || p.ListNodes == nil || p.HeartbeatFresh == nil ||
+	if p.SignedMappings == nil || p.Mapping == nil || p.ListNodes == nil ||
 		p.ReadFronts == nil || p.WriteSamples == nil || p.ReadSamples == nil || p.UpdateCheckpoint == nil || p.ReadDNS == nil {
 		return Window{}, errors.New("passive ASN observation adapters are incomplete")
 	}
@@ -89,7 +88,7 @@ func (p Pass) Run(ctx context.Context, now time.Time) (Window, error) {
 	var edgeIDs []string
 	var eligible []model.EdgeNode
 	for _, node := range nodes {
-		if !node.Healthy || !p.HeartbeatFresh(node, now) || node.Draining || node.RouteBundleVersion == "" ||
+		if !node.Healthy || !model.PlatformNodeHeartbeatFresh(node.LastHeartbeatAt, node.LastSeenAt, now) || node.Draining || node.RouteBundleVersion == "" ||
 			node.PublicIPv4 == "" && node.PublicIPv6 == "" {
 			continue
 		}

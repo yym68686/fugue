@@ -25,8 +25,14 @@ func New(db *sql.DB) Observer { return Observer{db: db} }
 // ListNodes reads only the bounded, current-generation projection. A missing
 // snapshot is unavailable, not the same thing as a verified empty inventory.
 func (o Observer) ListNodes(ctx context.Context) ([]model.EdgeNode, error) {
+	return listNodes(ctx, o.db)
+}
+
+func listNodes(ctx context.Context, queryer interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) ([]model.EdgeNode, error) {
 	var raw []byte
-	if err := o.db.QueryRowContext(ctx, `SELECT nodes FROM fugue_passive_asn.route_inventory_v1()`).Scan(&raw); err != nil {
+	if err := queryer.QueryRowContext(ctx, `SELECT nodes FROM fugue_passive_asn.route_inventory_v1()`).Scan(&raw); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, errors.New("current passive ASN edge inventory unavailable")
 		}
@@ -45,12 +51,14 @@ func (o Observer) ListNodes(ctx context.Context) ([]model.EdgeNode, error) {
 
 const schedulerKey = "edge-passive-asn-comparison/v1"
 
-// Execute keeps sample and checkpoint I/O on the admitted database session.
+// Execute obtains the verified inventory and keeps sample and checkpoint I/O
+// on the admitted session. Callers cannot substitute an unverified inventory.
 func (o Observer) Execute(inputs observation.Pass) observation.ExecuteWindow {
 	return func(ctx context.Context, at time.Time) (observation.Window, bool, error) {
 		var window observation.Window
 		admitted, err := o.WithPass(ctx, func(p Ports) error {
 			pass := inputs
+			pass.ListNodes = func(ctx context.Context) ([]model.EdgeNode, error) { return listNodes(ctx, p.conn) }
 			pass.ReadSamples = p.ReadSamples
 			pass.WriteSamples = p.WriteSamples
 			pass.UpdateCheckpoint = p.UpdateCheckpoint

@@ -15,6 +15,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/passiveasn/checkpoint"
+	"fugue/internal/passiveasn/evidence"
 	"fugue/internal/passiveasn/observation"
 	"fugue/internal/platformconfig"
 	"fugue/internal/qualityrollup/contract"
@@ -171,6 +172,7 @@ fugue_passive_asn.record_samples_v1(jsonb),fugue_passive_asn.route_inventory_v1(
 	}
 	at := time.Now().UTC().Truncate(time.Second)
 	var attempted int
+	var collected int
 	observe := New(replacement).Execute(observation.Pass{
 		SignedMappings: func(context.Context) ([]platformconfig.DNSClientPolicy, error) {
 			attempted++
@@ -178,10 +180,16 @@ fugue_passive_asn.record_samples_v1(jsonb),fugue_passive_asn.route_inventory_v1(
 		},
 		Mapping: func() (func(netip.Prefix) uint32, time.Time) { return nil, time.Time{} },
 		ListNodes: func(context.Context) ([]model.EdgeNode, error) {
-			return []model.EdgeNode{{ID: "edge-a", EdgeGroupID: "group-a", PublicIPv4: "192.0.2.1", Healthy: true, RouteBundleVersion: "active"}}, nil
+			t.Fatal("inventory used the caller's storage")
+			return nil, nil
 		},
-		HeartbeatFresh: func(model.EdgeNode, time.Time) bool { return true },
-		ReadFronts:     func(context.Context, []model.EdgeNode) []observation.FrontRead { return nil },
+		ReadFronts: func(_ context.Context, nodes []model.EdgeNode) []observation.FrontRead {
+			collected++
+			if len(nodes) != 1 || nodes[0].ID != "edge-a" || nodes[0].RouteBundleVersion != "active" || nodes[0].TokenHash != "" {
+				t.Fatalf("expected only the current projected edge: %+v", nodes)
+			}
+			return nil
+		},
 		ReadDNS: func(context.Context, string) (observation.DNSRead, error) {
 			return observation.DNSRead{}, errors.New("no DNS fixture")
 		},
@@ -191,15 +199,60 @@ fugue_passive_asn.record_samples_v1(jsonb),fugue_passive_asn.route_inventory_v1(
 			return false, nil
 		},
 	})
-	if window, ok, err := observe(ctx, at); err != nil || !ok || !window.ObservedAt.Equal(at) {
+	readCheckpoint := func() []byte {
+		t.Helper()
+		var raw []byte
+		if err := admin.QueryRowContext(ctx, `SELECT value FROM public.fugue_meta WHERE key=$1`, key).Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	missing := func() {
+		t.Helper()
+		before := string(readCheckpoint())
+		if window, ok, err := observe(ctx, at); err == nil || !ok || !window.ObservedAt.IsZero() {
+			t.Fatalf("missing current inventory: window=%v admitted=%t err=%v", window.ObservedAt, ok, err)
+		}
+		if after := string(readCheckpoint()); before != after {
+			t.Fatal("missing current inventory advanced the checkpoint")
+		}
+	}
+	missing()
+	exec(`INSERT INTO public.fugue_edge_activation (singleton, phase, generation, state_json, created_at, updated_at)
+	VALUES (true,$1,2,jsonb_build_object('route_authority',$2::text),now(),now())
+	ON CONFLICT (singleton) DO UPDATE SET phase=EXCLUDED.phase,generation=EXCLUDED.generation,state_json=EXCLUDED.state_json`, model.EdgeActivationPhaseActive, model.EdgeRouteAuthorityActiveEpoch)
+	replaceInventory := func(generation int, observedAt time.Time, nodes []evidence.RouteNode) {
+		t.Helper()
+		raw, err := json.Marshal(nodes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec(`INSERT INTO fugue_passive_asn.route_inventory(singleton,activation_generation,observed_at,nodes)
+		VALUES (true,$1,$2,$3::jsonb) ON CONFLICT (singleton) DO UPDATE SET
+		activation_generation=EXCLUDED.activation_generation,observed_at=EXCLUDED.observed_at,nodes=EXCLUDED.nodes`, generation, observedAt, string(raw))
+	}
+	projected := []evidence.RouteNode{{ID: "edge-a", GroupID: "group-a", IPv4: "192.0.2.1", Healthy: true, RouteBundleVersion: "active", LastHeartbeatAt: &at}}
+	replaceInventory(1, at, projected)
+	missing()
+	replaceInventory(2, at.Add(-time.Minute), projected)
+	missing()
+	if collected != 0 {
+		t.Fatalf("Front reads happened without a current inventory: %d", collected)
+	}
+	replaceInventory(2, at, []evidence.RouteNode{})
+	if nodes, err := New(replacement).ListNodes(ctx); err != nil || nodes == nil || len(nodes) != 0 {
+		t.Fatalf("verified empty inventory: nodes=%v err=%v", nodes, err)
+	}
+	replaceInventory(2, at, projected)
+	// Reads for the pass cannot require a second connection from the pool.
+	replacement.SetMaxOpenConns(1)
+	passCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if window, ok, err := observe(passCtx, at); err != nil || !ok || !window.ObservedAt.Equal(at) || collected != 1 {
 		t.Fatalf("replacement execute: window=%v admitted=%t err=%v", window.ObservedAt, ok, err)
 	}
-	var raw []byte
 	var durable checkpoint.State
-	if err := admin.QueryRowContext(ctx, `SELECT value FROM public.fugue_meta WHERE key=$1`, key).Scan(&raw); err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(raw, &durable); err != nil || !durable.ObservedAt.Equal(at) || len(durable.ExplorationHolds) != 1 {
+	if err := json.Unmarshal(readCheckpoint(), &durable); err != nil || !durable.ObservedAt.Equal(at) || len(durable.ExplorationHolds) != 1 {
 		t.Fatalf("replacement checkpoint was not persisted: time=%v holds=%d err=%v", durable.ObservedAt, len(durable.ExplorationHolds), err)
 	}
 	tx, err := pool.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
@@ -211,7 +264,8 @@ fugue_passive_asn.record_samples_v1(jsonb),fugue_passive_asn.route_inventory_v1(
 		t.Fatal(err)
 	}
 	move("api")
-	if window, ok, err := observe(ctx, at.Add(time.Minute)); err != nil || ok || !window.ObservedAt.IsZero() || attempted != 1 {
+	before := attempted
+	if window, ok, err := observe(ctx, at.Add(time.Minute)); err != nil || ok || !window.ObservedAt.IsZero() || attempted != before {
 		t.Fatalf("worker ran after rollback: attempts=%d window=%v admitted=%t err=%v", attempted, window.ObservedAt, ok, err)
 	}
 	if _, err := tx.ExecContext(ctx, "SELECT fugue_passive_asn.save_checkpoint_v1('{}')"); err == nil {

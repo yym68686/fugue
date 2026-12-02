@@ -52,7 +52,6 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (observat
 			nodes, _, err := s.store.ListActiveEdgeNodes("")
 			return nodes, err
 		},
-		HeartbeatFresh:   edgeNodeHeartbeatFresh,
 		ReadFronts:       s.collectPassiveFronts,
 		WriteSamples:     s.store.RecordEdgeAPIPassiveFrontSamples,
 		ReadSamples:      s.store.ListPassiveEdgeNetworkSamples,

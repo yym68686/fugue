@@ -29,9 +29,8 @@ func TestPassCommitsOnlyClosedSamplesAndStopsWhenFenced(t *testing.T) {
 				},
 				Mapping: func() (func(netip.Prefix) uint32, time.Time) { return nil, time.Time{} },
 				ListNodes: func(context.Context) ([]model.EdgeNode, error) {
-					return []model.EdgeNode{{ID: "edge-a", EdgeGroupID: "group-a", PublicIPv4: "192.0.2.1", Healthy: true, RouteBundleVersion: "active"}}, nil
+					return []model.EdgeNode{{ID: "edge-a", EdgeGroupID: "group-a", PublicIPv4: "192.0.2.1", Healthy: true, RouteBundleVersion: "active", LastHeartbeatAt: &now}}, nil
 				},
-				HeartbeatFresh: func(model.EdgeNode, time.Time) bool { return true },
 				ReadFronts: func(_ context.Context, nodes []model.EdgeNode) []FrontRead {
 					return []FrontRead{{Node: nodes[0].ID, Status: "ready", Samples: []model.EdgeNetworkSample{
 						{ID: "open", ObservedAt: now}, {ID: "closed", ObservedAt: now.Add(-time.Second)},
