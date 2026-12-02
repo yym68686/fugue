@@ -15,6 +15,7 @@ const (
 	hotPathCollectorBudget           = 8 * time.Second
 	clusterNodeDiagnosisHotPathLimit = 20
 	clusterNodeDiagnosisJournalLimit = 80
+	hotPathTimeoutMarker             = "__FUGUE_HOT_PATH_TIMEOUT__"
 )
 
 type Scope string
@@ -54,12 +55,18 @@ fi
 
 # Bound address space for du (notably its inode table) and let the host enforce
 # the wall-clock limit, independent of the API request context.
+if inventory="$(
+set +e
 chroot /host /bin/sh -ec 'exec timeout -k 1s 5s nice -n 10 /bin/sh -ec "$1"' fugue-hot-paths '
 ulimit -v 65536
 export LC_ALL=C
-for base in /var/lib /var/log /var/lib/fugue /var/lib/containerd /var/lib/rancher /var/log/pods; do
+# Inspect likely high-usage subtrees before walking broad parent directories.
+for base in /var/lib/fugue /var/lib/containerd /var/lib/rancher /var/log/pods /var/log /var/lib; do
   [ -d "$base" ] || continue
-  du -x -B1 -d1 "$base"
+  if ! du -x -B1 -d1 "$base" 2>/dev/null; then
+    printf "could not finish scanning %s\n" "$base" >&2
+    exit 1
+  fi
 done' | LC_ALL=C awk -F '\t' -v limit=20 '
   $1 ~ /^[0-9]+$/ && $2 ~ /^\// {
     size = $1 + 0
@@ -83,6 +90,18 @@ done' | LC_ALL=C awk -F '\t' -v limit=20 '
     for (i = 1; i <= count; i++) printf "%.0f\t%s\n", sizes[i], paths[i]
   }
 '
+status=("${PIPESTATUS[@]}")
+if [ "${status[1]}" -ne 0 ]; then exit "${status[1]}"; fi
+if [ "${status[0]}" -eq 124 ]; then
+  printf '%s\n' '` + hotPathTimeoutMarker + `'
+else
+  exit "${status[0]}"
+fi
+)"; then
+  printf '%s\n' "$inventory"
+else
+  exit "$?"
+fi
 `
 
 const clusterNodeDiagnosisJournalScript = `
@@ -200,7 +219,16 @@ func Capture(ctx context.Context, scope Scope, run func(context.Context, string)
 			out.Filesystems = parseClusterNodeFilesystemUsage(data)
 		})
 		collect("bounded hot-path inventory", hotPathCollectorBudget, clusterNodeDiagnosisHotPathsScript, func(data []byte) {
-			out.HotPaths = parseClusterNodePathUsage(data, clusterNodeDiagnosisHotPathLimit)
+			inventory := strings.TrimRight(string(data), "\n")
+			if inventory == hotPathTimeoutMarker {
+				out.Warnings = append(out.Warnings, "disk hot-path scan reached its time limit before collecting any paths")
+				return
+			}
+			inventory, partial := strings.CutSuffix(inventory, "\n"+hotPathTimeoutMarker)
+			if partial {
+				out.Warnings = append(out.Warnings, "disk hot-path inventory is incomplete: scan reached its time limit")
+			}
+			out.HotPaths = parseClusterNodePathUsage([]byte(inventory), clusterNodeDiagnosisHotPathLimit)
 		})
 	}
 	return out

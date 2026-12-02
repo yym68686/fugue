@@ -21,6 +21,7 @@ func TestClusterNodeHotPathsScriptDrainsLargeInventory(t *testing.T) {
 		"chroot": `#!/bin/sh
 [ "$4" = 'exec flock -n -E 75 9' ] && exit 0
 [ "$4" = 'exec timeout -k 1s 5s nice -n 10 /bin/sh -ec "$1"' ] || exit 97
+[ "$#" -eq 6 ] && /bin/sh -n -c "$6" || exit 99
 case "$6" in *'ulimit -v 65536'*) ;; *) exit 98;; esac
 awk 'BEGIN {
   for (i=1; i<=50000; i++) {
@@ -56,13 +57,14 @@ awk 'BEGIN {
 func TestClusterNodeHotPathsScriptPreservesCollectionFailure(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name   string
-		lock   int
-		status int
+		name     string
+		lock     int
+		status   int
+		wantExit int
 	}{
-		{"busy", 75, 75},
-		{"traversal failure", 0, 7},
-		{"remote deadline", 0, 124},
+		{"busy", 75, 75, 75},
+		{"traversal failure", 0, 7, 7},
+		{"remote deadline", 0, 124, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			output, err := runNodeDiagnosisScriptFixture(t, clusterNodeDiagnosisHotPathsScript, map[string]string{
@@ -72,10 +74,42 @@ printf '123\t/var/lib/fixture\n'
 exit %d
 `, tc.lock, tc.status),
 			})
+			if tc.wantExit == 0 {
+				if err != nil || string(output) != "123\t/var/lib/fixture\n"+hotPathTimeoutMarker+"\n" {
+					t.Fatalf("expected framed partial inventory, got exit=%v output=%q", err, output)
+				}
+				return
+			}
 			var exit *exec.ExitError
-			if !errors.As(err, &exit) || exit.ExitCode() != tc.status || (tc.lock != 0 &&
-				(!strings.Contains(string(output), "another disk scan is already running") || strings.Contains(string(output), "/var/lib/fixture"))) {
-				t.Fatalf("got exit=%v output=%q, want status %d", err, output, tc.status)
+			if !errors.As(err, &exit) || exit.ExitCode() != tc.wantExit || strings.Contains(string(output), "/var/lib/fixture") ||
+				(tc.lock != 0 && !strings.Contains(string(output), "another disk scan is already running")) {
+				t.Fatalf("got exit=%v output=%q, want status %d and no path rows", err, output, tc.wantExit)
+			}
+		})
+	}
+}
+
+func TestCaptureReportsTimedOutInventory(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, rows, warning string
+		wantPaths           int
+	}{
+		{"partial", "123\t/var/lib/fixture\n", "inventory is incomplete", 1},
+		{"empty", "", "before collecting any paths", 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ev := Capture(t.Context(), ScopeDisk, func(_ context.Context, script string) ([]byte, error) {
+				if script == clusterNodeDiagnosisHotPathsScript {
+					return []byte(tt.rows + hotPathTimeoutMarker + "\n"), nil
+				}
+				return nil, nil
+			})
+			if len(ev.HotPaths) != tt.wantPaths || len(ev.Warnings) != 1 || !strings.Contains(ev.Warnings[0], tt.warning) {
+				t.Fatalf("unexpected disk evidence: %+v", ev)
+			}
+			if tt.wantPaths == 1 && ev.HotPaths[0] != (PathUsage{Path: "/var/lib/fixture", Bytes: 123}) {
+				t.Fatalf("incorrect partial path: %+v", ev.HotPaths[0])
 			}
 		})
 	}
