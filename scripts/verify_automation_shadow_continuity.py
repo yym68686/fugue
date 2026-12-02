@@ -4,10 +4,11 @@ import argparse
 from datetime import datetime
 import json
 from pathlib import Path
+import re
 import time
 
 from scripts.apply_automation_shadow_handoff import (
-    COMPONENT, FENCE_FLOOR, WORKER_FENCE_FLOOR, bind_pod_addresses, exclusive_holder,
+    COMPONENT, FENCE_FLOOR, WORKER_FENCE_FLOOR, api_metrics, bind_pod_addresses, exclusive_holder,
     observe_database, read_live, verify_floor, worker_status,
 )
 from scripts.provision_automation_shadow_worker import ShadowProvision
@@ -47,7 +48,20 @@ def verify_transition(before, after, component, previous, target):
         raise ProvisionError("a predecessor Pod is still present")
 
 
-def observe(provision, component, revision, before=None, wait=120):
+def verify_retired_api_pods(provision, pods):
+    for pod, _ in pods:
+        metrics = api_metrics(provision, pod)
+        for metric in ("enabled", "active", "leader"):
+            name = "fugue_automation_shadow_loop_" + metric
+            # Missing metrics, duplicate series and nonzero values must fail.
+            samples = re.findall(rf"^{name}(?:\{{[^\n]*\}})?[ \t]+([^\n]+)$", metrics, re.MULTILINE)
+            if len(samples) != 1 or not re.fullmatch(r"0(?:\.0+)?", samples[0]):
+                raise ProvisionError(f"API Pod {pod} did not prove its legacy scheduler is disabled")
+
+
+def observe(provision, component, revision, before=None, wait=120, *, api_scheduler_disabled=False):
+    if api_scheduler_disabled and (component != "api" or before is None):
+        raise ProvisionError("scheduler retirement requires an API rollout baseline")
     workloads = identify(provision)
     if workloads[component]["target"]["revision"] != revision:
         raise ProvisionError("live workload does not match the expected revision")
@@ -84,14 +98,19 @@ def observe(provision, component, revision, before=None, wait=120):
                     state["completed"] > settled["completed"] and datetime.fromisoformat(state["lastSuccessfulAt"]) >
                     datetime.fromisoformat(settled["lastSuccessfulAt"])
                 ):
+                    if api_scheduler_disabled:
+                        verify_retired_api_pods(provision, workloads["api"]["pods"])
                     if workloads != identify(provision) or list(provision.find_primary()) != primary:
                         raise ProvisionError("workload or primary changed during the continuity sample")
                     final = observe_database(provision, primary[0], addresses)
                     if (final["owner"] != "worker" or exclusive_holder(final, "worker") != holder or not final["cursor"]
                             or final["failed"] != state["failed"] or final["completed"] < state["completed"]):
                         raise ProvisionError("owner or durable progress changed during the final observation")
-                    return {"schema": SCHEMA, "component": component, "revision": revision, "primary": primary,
-                            "workloads": workloads, "database": final, "settled": settled}
+                    report = {"schema": SCHEMA, "component": component, "revision": revision, "primary": primary,
+                              "workloads": workloads, "database": final, "settled": settled}
+                    if api_scheduler_disabled:
+                        report["apiSchedulerDisabled"] = True
+                    return report
         if time.monotonic() >= deadline:
             raise ProvisionError("the independently running worker did not establish durable progress")
         time.sleep(5)
@@ -103,13 +122,15 @@ def main():
     parser.add_argument("component", choices=["api", "worker"])
     parser.add_argument("revision")
     parser.add_argument("--before", type=Path)
+    parser.add_argument("--api-scheduler-disabled", action="store_true")
     args = parser.parse_args()
     try:
         if not matches(args.revision, COMMIT):
             raise ProvisionError("the expected revision must be an exact commit")
         provision = ShadowProvision(json.loads(args.database.read_text()))
         before = json.loads(args.before.read_text()) if args.before else None
-        print(json.dumps(observe(provision, args.component, args.revision, before), sort_keys=True))
+        print(json.dumps(observe(provision, args.component, args.revision, before,
+                                 api_scheduler_disabled=args.api_scheduler_disabled), sort_keys=True))
     except ProvisionError as err:
         parser.exit(1, f"automation shadow continuity refused: {err}\n")
     except (AttributeError, KeyError, TypeError, ValueError, OSError):

@@ -32,13 +32,20 @@ intent, but it cannot elevate that intent beyond the user's authorized mode.
 
 ## Shadow control loop
 
-The API starts an observe-only control loop when
+The dedicated Automation Shadow Worker owns the production observe-only
+scheduler. It must hold the persisted worker ownership and the PostgreSQL
+advisory lock named `automation-shadow-control-loop` to advance policy
+windows. `FUGUE_AUTOMATION_SHADOW_LOOP_INTERVAL` defaults to `30s`, while a
+policy with a smaller valid window lowers the leader's polling interval.
+
+An API-only installation can still use the legacy scheduler when
 `FUGUE_AUTOMATION_SHADOW_LOOP_ENABLED=true`, observability is enabled, and a
-ClickHouse analytics exporter is configured. One API replica holds the
-PostgreSQL advisory lock named `automation-shadow-control-loop`; the other API
-replicas remain followers and retry leadership without evaluating policies.
-`FUGUE_AUTOMATION_SHADOW_LOOP_INTERVAL` defaults to `30s`, while a policy with
-a smaller valid window lowers the leader's polling interval for that process.
+ClickHouse analytics exporter is configured. This scheduler is disabled on
+the production API replicas. Rolling back an API image does not transfer
+scheduler ownership. A separate recovery handoff to the API is admitted only
+after the serving API and its verified rollback template both explicitly
+enable the scheduler and observability, and the serving Pods report an active
+scheduler.
 
 The leader evaluates only completed windows, with a five-second ingestion
 settling delay. It reads the typed `request_facts` table with a bounded query,
@@ -55,7 +62,7 @@ intent remains `observed`, has `production_mutation_allowed=false`, and cannot
 create an operation or restart. The loop also appends exactly one durable
 action-dispatch/WAL record for that intent. In the current atom the record is
 observe-only: it is `held` while the gate is `shadow` or disabled, and no
-executor claims it. Replaying a completed window after API failover reuses the
+executor claims it. Replaying a completed window after Worker failover reuses the
 deterministic intent and dispatch records and does not append a second
 creation audit.
 
@@ -69,7 +76,13 @@ and monotonic per-application fencing token. The token and record version are
 the stale-writer boundary for the future executor; they do not authorize a
 mutation by themselves.
 
-Inspect these API metrics before promoting any later execution mode:
+In production, inspect the worker's internal `/readyz` and `/status`, then
+verify the database owner, exclusive lock holder, completed and failed passes,
+and durable cursor through the release continuity receipt. A fresh pass with
+no active policies demonstrates scheduler continuity, not policy evaluation.
+Each production API Pod should report zero for the enabled, active and leader
+gauges. For an API-only installation, these API-local metrics diagnose its
+embedded scheduler:
 
 - `fugue_automation_shadow_loop_active`
 - `fugue_automation_shadow_loop_leader`

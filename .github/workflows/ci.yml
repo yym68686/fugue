@@ -1163,6 +1163,7 @@ jobs:
       release_components: ${{ steps.release.outputs.release_components }}
       automation_shadow_continuity: ${{ steps.automation_shadow_continuity.outputs.component }}
       api_release_identity_observation: ${{ steps.api_release_identity_observation.outputs.selected }}
+      automation_shadow_api_scheduler_disabled: ${{ steps.automation_shadow_continuity.outputs.api_scheduler_disabled }}
       edge_client_count: ${{ steps.release.outputs.edge_client_count }}
       edge_client_matrix: ${{ steps.release.outputs.edge_client_matrix }}
       edge_control_count: ${{ steps.release.outputs.edge_control_count }}
@@ -1654,11 +1655,22 @@ jobs:
           test "$(git rev-parse HEAD^)" = "$BASE_SHA"
           test -f "$declaration" && test ! -L "$declaration"
           git diff --quiet "$BASE_SHA" HEAD -- "$dir/writer-handoff.json"
-          component=$(jq -er 'select(keys == ["component", "schema"] and .schema == "fugue.automation-shadow-continuity-request/v1") |
+          component=$(jq -er 'select(.schema == "fugue.automation-shadow-continuity-request/v1" and
+            (keys == ["component", "schema"] or
+             (keys == ["apiSchedulerDisabled", "component", "schema"] and
+              .component == "api" and .apiSchedulerDisabled == true))) |
             .component | select(. == "api" or . == "automation-shadow-worker")' "$declaration")
           jq -e --arg component "$component" '([(.releases // [])[] | .component] == [$component]) and
             .releases[0].expectedPreviousPresent == true' "$PLAN" >/dev/null
           echo "component=$component" >> "$GITHUB_OUTPUT"
+          if jq -e '.apiSchedulerDisabled == true' "$declaration" >/dev/null; then
+            jq -e '[.items[] | select(.kind=="Deployment" and .metadata.name=="fugue-fugue-api") |
+              .spec.template.spec.containers[] | select(.name=="api") | .env[] |
+              select(.name=="FUGUE_AUTOMATION_SHADOW_LOOP_ENABLED")] ==
+              [{"name":"FUGUE_AUTOMATION_SHADOW_LOOP_ENABLED","value":"false"}]' \
+              deploy/releases/api/deployment.json >/dev/null
+            echo 'api_scheduler_disabled=true' >> "$GITHUB_OUTPUT"
+          fi
       - name: Select the storage audit ownership declaration
         id: storage_audit_activation_intent
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -6585,11 +6597,15 @@ jobs:
         with: {component: api, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
       - name: Verify new Automation Shadow progress after both API Pods are replaced
         if: needs.prepush.outputs.automation_shadow_continuity == 'api'
+        env:
+          SCHEDULER_DISABLED: ${{ needs.prepush.outputs.automation_shadow_api_scheduler_disabled }}
         run: |
           set -euo pipefail
           dir=deploy/releases/automation-shadow-worker
+          options=()
+          if [[ "$SCHEDULER_DISABLED" == true ]]; then options+=(--api-scheduler-disabled); fi
           python3 -B -m scripts.verify_automation_shadow_continuity "$dir/database.json" api "$GITHUB_SHA" \
-            --before "$RUNNER_TEMP/automation-shadow-api-before-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json" \
+            --before "$RUNNER_TEMP/automation-shadow-api-before-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json" "${options[@]}" \
             > "$RUNNER_TEMP/automation-shadow-api-after-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
       - name: Retain Automation Shadow API continuity evidence
         if: ${{ !cancelled() && needs.prepush.outputs.automation_shadow_continuity == 'api' }}
