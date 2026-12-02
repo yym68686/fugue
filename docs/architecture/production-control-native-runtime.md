@@ -1231,7 +1231,7 @@ prepares three distinct, fresh roles. They are NOLOGIN without passwords or
 memberships. Intake can append intents, the recorder can append approvals,
 and the dispatcher can only read the records and freeze observation; none
 can call the provider freeze. The renderer refuses unrelated effective
-table grants rather than silently adopting existing roles. A private
+table grants and never reuses existing roles. A private
 journal profile can use `loopbackAddress` when routing through a local
 operator tunnel. The database hostname and CA verification still apply;
 the override can resolve only the configured hostname to a loopback IP.
