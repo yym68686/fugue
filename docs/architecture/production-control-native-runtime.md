@@ -1101,6 +1101,18 @@ The queue can already belong to the application role; leave its ownership
 and grants unchanged. A projection over a queue with RLS is rejected.
 Enroll the actual observer login and scoped grants separately; the
 presence of the views alone is not production shadow or cutover evidence.
+`render-backup-observer-enrollment-sql SYSTEM_ID DATABASE NEW_OBSERVER_ROLE`
+is the local-console path for a fresh login. Run the emitted SQL with
+`psql -X -v ON_ERROR_STOP=1` and supply a privately generated SCRAM-SHA-256
+verifier through the `backup_observer_scram` psql variable in its stdin before
+the rendered SQL. Keep the verifier out of command arguments, shell logs,
+Git, and CI. The transaction refuses existing logins, provisions only the
+scoped read grants, and defaults the new login to read-only for that database.
+For a private forwarded TCP endpoint, the backup observer profile may include
+`loopbackAddress` (`127.0.0.1` or `::1`). Set the forwarded port in
+`databaseUrl`, keep the real PostgreSQL DNS name and `sslmode=verify-full`,
+and pin the provider CA. The dial override cannot direct traffic to a
+non-loopback address or disable verification of the real server name.
 
 Optionally pass an independently observed Pod UID and RFC 3339 container
 start time, and the previous scan timestamp for a before/after comparison.

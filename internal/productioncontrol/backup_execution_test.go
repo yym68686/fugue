@@ -1,11 +1,16 @@
 package productioncontrol
 
 import (
+	"crypto/hmac"
+	"crypto/pbkdf2"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/url"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -186,6 +191,9 @@ func TestPostgresBackupExecutionObserver(t *testing.T) {
 	if err := applyStaging(provider.SystemID, provider.Database); err == nil {
 		t.Fatal("private staging must not replace existing views")
 	}
+	t.Run("console-enrollment", func(t *testing.T) {
+		testBackupObserverConsoleEnrollment(t, db, address, provider)
+	})
 	for range 2 {
 		if err := InstallBackupQueueObservations(ctx, db, provider); err != nil {
 			t.Fatal(err)
@@ -334,5 +342,86 @@ func TestPostgresBackupExecutionObserver(t *testing.T) {
 	}
 	if _, err := queryArtifact(podName, backupObserverPod, started); err != nil {
 		t.Fatalf("retry with all evidence restored: %v", err)
+	}
+}
+
+func testBackupObserverConsoleEnrollment(t *testing.T, db *sql.DB, address string, provider BackupExecutionObserver) {
+	t.Helper()
+	provider.Role += "_console"
+	role := pgx.Identifier{provider.Role}.Sanitize()
+	ctx := t.Context()
+	defer func() {
+		if _, err := db.Exec("DROP OWNED BY " + role + "; DROP ROLE " + role); err != nil {
+			t.Error(err)
+		}
+	}()
+	// A fixed test secret and salt only; real enrollment takes an independently
+	// generated SCRAM verifier, not a cleartext SQL argument.
+	const secret = "fixture-console-observer"
+	salt := []byte("0123456789abcdef")
+	salted, err := pbkdf2.Key(sha256.New, secret, salt, 4096, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	derive := func(label string) []byte {
+		mac := hmac.New(sha256.New, salted)
+		_, _ = mac.Write([]byte(label))
+		return mac.Sum(nil)
+	}
+	stored := sha256.Sum256(derive("Client Key"))
+	b64 := base64.StdEncoding.EncodeToString
+	verifier := "SCRAM-SHA-256$4096:" + b64(salt) + "$" + b64(stored[:]) + ":" + b64(derive("Server Key"))
+	enroll := func(p BackupExecutionObserver, credential string) error {
+		t.Helper()
+		script, err := RenderBackupObserverEnrollmentSQL(p)
+		if err != nil {
+			return err
+		}
+		cmd := exec.CommandContext(ctx, "psql", "-Xqw", "-v", "ON_ERROR_STOP=1", address)
+		cmd.Stdin = strings.NewReader("\\set backup_observer_scram '" + credential + "'\n" + script)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("console enrollment: %w: %s", err, output)
+		}
+		return nil
+	}
+	wrong := provider
+	wrong.SystemID = "1"
+	for _, c := range []struct {
+		provider BackupExecutionObserver
+		proof    string
+	}{{wrong, verifier}, {provider, "not-a-verifier"}} {
+		if err := enroll(c.provider, c.proof); err == nil {
+			t.Fatal("console enrollment accepted a false primary or invalid credential")
+		}
+		var exists bool
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM pg_roles WHERE rolname=$1)`, provider.Role).Scan(&exists); err != nil || exists {
+			t.Fatalf("failed console enrollment left a login: %t (%v)", exists, err)
+		}
+	}
+	if err := enroll(provider, verifier); err != nil {
+		t.Fatal(err)
+	}
+	if err := enroll(provider, verifier); err == nil {
+		t.Fatal("console enrollment changed an existing login")
+	}
+	u, err := url.Parse(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.User = url.UserPassword(provider.Role, secret)
+	reader, err := sql.Open("pgx", u.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if _, err := provider.ObserveMaintenance(ctx, reader); err != nil {
+		t.Fatal(err)
+	}
+	var defaultReadOnly bool
+	if err := reader.QueryRowContext(ctx, `SELECT current_setting('default_transaction_read_only')='on'`).Scan(&defaultReadOnly); err != nil || !defaultReadOnly {
+		t.Fatalf("observer session is not read-only by default: %t (%v)", defaultReadOnly, err)
+	}
+	if _, err := reader.ExecContext(ctx, `SELECT value FROM public.fugue_meta LIMIT 0`); err == nil {
+		t.Fatal("observer can read raw metadata")
 	}
 }

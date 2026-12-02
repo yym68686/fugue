@@ -273,6 +273,7 @@ func openBackupExecutionObserver(path string) (productioncontrol.BackupExecution
 	var settings struct {
 		Provider productioncontrol.BackupExecutionObserver `json:"provider"`
 		Database string                                    `json:"databaseUrl"`
+		Loopback string                                    `json:"loopbackAddress,omitempty"`
 	}
 	raw, err := readFile(path, 16<<10, true)
 	if err != nil {
@@ -282,6 +283,6 @@ func openBackupExecutionObserver(path string) (productioncontrol.BackupExecution
 	if decodePostgresObservationConfig(raw, &settings) != nil || settings.Provider.Validate() != nil || settings.Database == "" {
 		return settings.Provider, nil, errors.New("invalid private backup execution observer configuration")
 	}
-	db, err := openReadOnlyPostgresObserver(settings.Database, settings.Provider.Database, settings.Provider.Role)
+	db, err := openReadOnlyPostgresObserverAt(settings.Database, settings.Provider.Database, settings.Provider.Role, settings.Loopback)
 	return settings.Provider, db, err
 }

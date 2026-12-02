@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -38,6 +39,10 @@ func openSampleRetentionObserver(path string) (productioncontrol.SampleRetention
 }
 
 func openReadOnlyPostgresObserver(address, database, role string) (*sql.DB, error) {
+	return openReadOnlyPostgresObserverAt(address, database, role, "")
+}
+
+func openReadOnlyPostgresObserverAt(address, database, role, loopback string) (*sql.DB, error) {
 	cfg, err := pgx.ParseConfig(address)
 	if err != nil || cfg.Host == "" || cfg.TLSConfig == nil || cfg.TLSConfig.InsecureSkipVerify ||
 		cfg.TLSConfig.ServerName != cfg.Host || len(cfg.Fallbacks) != 0 ||
@@ -45,6 +50,22 @@ func openReadOnlyPostgresObserver(address, database, role string) (*sql.DB, erro
 		return nil, errors.New("observer requires the exact database and role on one hostname-verified PostgreSQL endpoint")
 	}
 	cfg.ConnectTimeout = 5 * time.Second
+	if loopback != "" {
+		ip, err := netip.ParseAddr(loopback)
+		if err != nil || !ip.IsLoopback() || ip.Zone() != "" {
+			return nil, errors.New("observer tunnel requires an explicit loopback address")
+		}
+		name := cfg.Host
+		if _, err := netip.ParseAddr(name); err == nil {
+			return nil, errors.New("observer tunnel still requires the enrolled TLS hostname")
+		}
+		cfg.LookupFunc = func(_ context.Context, host string) ([]string, error) {
+			if host != name {
+				return nil, errors.New("observer tunnel is bound to the enrolled TLS hostname")
+			}
+			return []string{ip.String()}, nil
+		}
+	}
 	if cfg.RuntimeParams == nil {
 		cfg.RuntimeParams = make(map[string]string)
 	}

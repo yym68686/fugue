@@ -131,6 +131,7 @@ const usage = `usage: fugue-production-control inspect SUBMISSION
        fugue-production-control migrate-storage-audit-provider PROVIDER_OWNER_CONFIG
        fugue-production-control migrate-database-import-provider PROVIDER_OWNER_CONFIG
        fugue-production-control render-backup-observation-staging-sql SYSTEM_ID DATABASE
+       fugue-production-control render-backup-observer-enrollment-sql SYSTEM_ID DATABASE NEW_OBSERVER_ROLE
        fugue-production-control migrate-backup-observations PROVIDER_OWNER_CONFIG SYSTEM_ID DATABASE OBSERVER_ROLE
        fugue-production-control migrate-backup-maintenance-provider PROVIDER_OWNER_CONFIG`
 
@@ -874,6 +875,17 @@ func run(ctx context.Context, args []string, out io.Writer, now func() time.Time
 			return errors.New(usage)
 		}
 		script, err := productioncontrol.RenderBackupObservationStagingSQL(args[1], args[2])
+		if err != nil {
+			return err
+		}
+		_, err = io.WriteString(out, script)
+		return err
+	case "render-backup-observer-enrollment-sql":
+		if len(args) != 4 {
+			return errors.New(usage)
+		}
+		p := productioncontrol.BackupExecutionObserver{SystemID: args[1], Database: args[2], Role: args[3]}
+		script, err := productioncontrol.RenderBackupObserverEnrollmentSQL(p)
 		if err != nil {
 			return err
 		}
