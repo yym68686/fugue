@@ -1217,8 +1217,14 @@ event kinds. It does not grant any permissions, install a provider guard, or
 freeze a queue. If the audit relation or migration lock is busy, defer the
 change; the transaction does not wait behind live operations.
 
-The metadata and provider schema administrator can install the inactive freeze using
-`fugue-production-control migrate-backup-maintenance-provider PROVIDER_OWNER_CONFIG`.
+Stage the private provider objects with
+`render-backup-maintenance-provider-staging-sql SYSTEM_ID DATABASE` and
+`psql -X -v ON_ERROR_STOP=1` through the independent primary console.
+It requires the queue observation and v4 audit, refuses to replace existing
+objects, and leaves the shared metadata table and its legacy writers alone.
+The stage creates no login and grants no privileges. Do not interpret an
+empty private freeze table as a production fence.
+
 Use `draft-backup-maintenance-freeze OBSERVER_CONFIG CLUSTER REQUEST SHADOW`
 to bind the retained shadow JSON to the independently observed Worker epoch.
 Run `internal/schemamigrate/backup_maintenance_shadow.sql` in a read-only
@@ -1240,9 +1246,13 @@ roles it can assume must lack write access to the journal authorization and
 provider tables.
 
 The provider transaction checks the exact primary and Worker epoch under
-the legacy ownership locks, verifies the completed preview and live Worker
+the legacy ownership locks. It acquires the shared metadata table without
+waiting; if a transaction is still using the table, let that transaction
+finish and retry the signed execution. The transaction attaches the
+ownership and handoff guards, verifies the completed preview and live Worker
 retention, and atomically records the freeze, approval digest and actor in
-both the provider receipt and the Fugue journal audit.
+both the provider receipt and the Fugue journal audit. A failed receipt
+rolls back the guards as well as the freeze.
 The Worker continues processing the queue while legacy ownership and handoff
 marker writes fail. Give the independent backup observer SELECT only on
 `fugue_backup_execution.maintenance_freeze_observation_v1` for this fence;

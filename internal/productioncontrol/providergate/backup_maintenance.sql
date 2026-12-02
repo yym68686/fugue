@@ -1,4 +1,5 @@
--- Freeze changes to ownership while the verified owner keeps processing its queue.
+-- Stage private freeze objects. The signed execution attaches the shared
+-- metadata guards, freezes ownership and writes the receipt in one transaction.
 DO $owner$
 BEGIN
     IF NOT EXISTS (
@@ -73,15 +74,6 @@ BEGIN
 END
 $body$;
 REVOKE ALL ON FUNCTION fugue_backup_execution.guard_maintenance_handoff_v1() FROM PUBLIC;
-CREATE OR REPLACE TRIGGER native_maintenance_handoff_rows
-    BEFORE INSERT OR UPDATE OR DELETE ON public.fugue_meta
-    FOR EACH ROW EXECUTE FUNCTION fugue_backup_execution.guard_maintenance_handoff_v1();
-CREATE OR REPLACE TRIGGER native_maintenance_handoff_truncate
-    BEFORE TRUNCATE ON public.fugue_meta
-    FOR EACH STATEMENT EXECUTE FUNCTION fugue_backup_execution.guard_maintenance_handoff_v1();
-ALTER TABLE public.fugue_meta ENABLE ALWAYS TRIGGER native_maintenance_handoff_rows;
-ALTER TABLE public.fugue_meta ENABLE ALWAYS TRIGGER native_maintenance_handoff_truncate;
-
 DROP FUNCTION IF EXISTS fugue_backup_execution.freeze_maintenance_handoff_v1(text,text,name,timestamptz,text);
 CREATE OR REPLACE FUNCTION fugue_backup_execution.freeze_maintenance_handoff_v1(
     cluster text, system_identifier text, database_id name, expected_owner text, expected_owner_at timestamptz, shadow text
@@ -99,6 +91,23 @@ BEGIN
        OR NOT pg_try_advisory_xact_lock_shared(hashtextextended('backup-execution/owner/v1',0)) THEN
         RAISE EXCEPTION 'backup maintenance ownership locks are busy' USING ERRCODE='40001';
     END IF;
+    SELECT f.frozen_at INTO frozen FROM fugue_backup_execution.native_maintenance_freeze_v1 f
+    WHERE (f.cluster_id,f.system_id,f.database_name,f.queue_owner,f.shadow_digest)
+          =(cluster,system_identifier,database_id,expected_owner,shadow)
+      AND f.owner_at IS NOT DISTINCT FROM expected_owner_at;
+    IF frozen IS NULL AND EXISTS (SELECT FROM fugue_backup_execution.native_maintenance_freeze_v1) THEN
+        RAISE EXCEPTION 'backup maintenance is frozen at a different predecessor' USING ERRCODE='40001';
+    END IF;
+    IF frozen IS NULL THEN
+        -- Drain incompatible transactions before checking the markers. The
+        -- same lock closes the gap between that check and attaching the fence.
+        -- Never wait for it underneath the ownership advisory locks.
+        BEGIN
+            LOCK TABLE ONLY public.fugue_meta IN ACCESS EXCLUSIVE MODE NOWAIT;
+        EXCEPTION WHEN lock_not_available THEN
+            RAISE EXCEPTION 'backup maintenance metadata is busy' USING ERRCODE='40001';
+        END;
+    END IF;
     IF expected_owner IS NULL OR expected_owner NOT IN ('api','worker')
        OR fugue_backup_execution.maintenance_owner_v1() IS DISTINCT FROM expected_owner
        OR fugue_backup_execution.owner_v1() IS DISTINCT FROM 'worker'
@@ -106,15 +115,8 @@ BEGIN
        OR (SELECT updated_at FROM public.fugue_meta WHERE key='backup-maintenance-writer/v1') IS DISTINCT FROM expected_owner_at THEN
         RAISE EXCEPTION 'backup maintenance owners differ from the reviewed predecessor' USING ERRCODE='40001';
     END IF;
-    SELECT f.frozen_at INTO frozen FROM fugue_backup_execution.native_maintenance_freeze_v1 f
-    WHERE (f.cluster_id,f.system_id,f.database_name,f.queue_owner,f.shadow_digest)
-          =(cluster,system_identifier,database_id,expected_owner,shadow)
-      AND f.owner_at IS NOT DISTINCT FROM expected_owner_at;
     IF frozen IS NOT NULL THEN
         RETURN frozen;
-    END IF;
-    IF EXISTS (SELECT FROM fugue_backup_execution.native_maintenance_freeze_v1) THEN
-        RAISE EXCEPTION 'backup maintenance is frozen at a different predecessor' USING ERRCODE='40001';
     END IF;
     IF expected_owner='api' AND EXISTS (SELECT FROM public.fugue_meta WHERE key='backup-maintenance-handoff/job/v1') THEN
         RAISE EXCEPTION 'API ownership conflicts with the handoff marker' USING ERRCODE='40001';
@@ -137,6 +139,18 @@ BEGIN
             RAISE EXCEPTION 'worker ownership needs its completed read-only handoff preview' USING ERRCODE='40001';
         END IF;
     END IF;
+    IF EXISTS (SELECT FROM pg_trigger WHERE tgrelid='public.fugue_meta'::regclass
+        AND tgname IN ('native_maintenance_handoff_rows','native_maintenance_handoff_truncate')) THEN
+        RAISE EXCEPTION 'backup maintenance metadata already has an unrecorded fence' USING ERRCODE='40001';
+    END IF;
+    CREATE TRIGGER native_maintenance_handoff_rows
+        BEFORE INSERT OR UPDATE OR DELETE ON public.fugue_meta
+        FOR EACH ROW EXECUTE FUNCTION fugue_backup_execution.guard_maintenance_handoff_v1();
+    CREATE TRIGGER native_maintenance_handoff_truncate
+        BEFORE TRUNCATE ON public.fugue_meta
+        FOR EACH STATEMENT EXECUTE FUNCTION fugue_backup_execution.guard_maintenance_handoff_v1();
+    ALTER TABLE public.fugue_meta ENABLE ALWAYS TRIGGER native_maintenance_handoff_rows;
+    ALTER TABLE public.fugue_meta ENABLE ALWAYS TRIGGER native_maintenance_handoff_truncate;
     INSERT INTO fugue_backup_execution.native_maintenance_freeze_v1(cluster_id,system_id,database_name,queue_owner,owner_at,shadow_digest)
       VALUES (cluster,system_identifier,database_id,expected_owner,expected_owner_at,shadow)
       RETURNING frozen_at INTO frozen;

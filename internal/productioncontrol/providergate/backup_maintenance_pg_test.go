@@ -81,14 +81,23 @@ func testPostgresBackupMaintenanceFreeze(t *testing.T, expectedOwner string) {
 			t.Error(err)
 		}
 	})
-	for range 2 {
-		if err := ApplyBackupMaintenanceSchema(ctx, db); err != nil {
-			t.Fatal(err)
-		}
+	// The store suite exercises the real retention view and capabilities.
+	// This projection lets the fixture force drift at the write boundary.
+	run(`CREATE TABLE public.fixture_maintenance_observation (
+		owner_at timestamptz, retention_at timestamptz, capable boolean
+	);
+	CREATE VIEW fugue_backup_execution.maintenance_observation_v1 WITH (security_barrier=true) AS
+	SELECT 'worker'::text AS owner, owner_at, 'worker'::text AS execution_owner, statement_timestamp() AS observed_at,
+		0::bigint AS queued, 0::bigint AS running, 0::bigint AS retrying, capable AS worker_queue_capable,
+		jsonb_build_object('status','succeeded','attempts',1,'updatedAt',owner_at,'preview',true) AS handoff,
+		CASE WHEN retention_at IS NOT NULL THEN jsonb_build_object('createdAt',retention_at,'finishedAt',retention_at)
+		END AS last_retention FROM public.fixture_maintenance_observation;
+	GRANT USAGE ON SCHEMA fugue_backup_execution TO fixture_backup_maintenance_reader;
+	GRANT SELECT ON fugue_backup_execution.maintenance_observation_v1 TO fixture_backup_maintenance_reader;
+	GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO fixture_backup_maintenance_reader`)
+	if err := productioncontrol.ApplySchema(ctx, db); err != nil {
+		t.Fatal(err)
 	}
-	run(`GRANT USAGE ON SCHEMA fugue_backup_execution TO fixture_backup_maintenance_reader;
-		GRANT SELECT ON fugue_backup_execution.maintenance_freeze_observation_v1 TO fixture_backup_maintenance_reader;
-		GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO fixture_backup_maintenance_reader`)
 	config, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -104,6 +113,68 @@ func testPostgresBackupMaintenanceFreeze(t *testing.T, expectedOwner string) {
 	if err := db.QueryRowContext(ctx, `SELECT system_identifier::text,current_database() FROM pg_control_system()`).Scan(&systemID, &databaseID); err != nil {
 		t.Fatal(err)
 	}
+	readGuards := func(want int) {
+		t.Helper()
+		var got int
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_trigger
+			WHERE tgrelid='public.fugue_meta'::regclass AND tgname LIKE 'native_maintenance_handoff_%'`).Scan(&got); err != nil || got != want {
+			t.Fatalf("shared metadata guards=%d, want %d: %v", got, want, err)
+		}
+	}
+	stage := func(database, code string) {
+		t.Helper()
+		script, err := RenderBackupMaintenanceProviderStagingSQL(systemID, database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		admin, err := pgx.Connect(ctx, dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer admin.Close(ctx)
+		_, err = admin.Exec(ctx, script, pgx.QueryExecModeSimpleProtocol)
+		if code != "" {
+			expectCode(err, code)
+		} else if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if expectedOwner == "worker" {
+		stage("other_database", "P0001")
+		run(`ALTER DEFAULT PRIVILEGES IN SCHEMA fugue_backup_execution
+			GRANT SELECT ON TABLES TO fixture_backup_maintenance_legacy`)
+		stage(databaseID, "P0001")
+		run(`ALTER DEFAULT PRIVILEGES IN SCHEMA fugue_backup_execution
+			REVOKE SELECT ON TABLES FROM fixture_backup_maintenance_legacy`)
+		// A real legacy transaction can already hold a write lock. Pre-stage
+		// must not block it, install a trigger, or modify the shared table.
+		ongoing, err := conn.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ongoing.Rollback()
+		if _, err := ongoing.ExecContext(ctx, `INSERT INTO public.fugue_meta(key,value)
+			VALUES ('backup-maintenance-writer/v1','worker')`); err != nil {
+			t.Fatal(err)
+		}
+		stage(databaseID, "")
+		readGuards(0)
+		if _, err := ongoing.ExecContext(ctx, `DELETE FROM public.fugue_meta WHERE key='backup-maintenance-writer/v1'`); err != nil {
+			t.Fatalf("staging changed an in-progress legacy handoff: %v", err)
+		}
+		if err := ongoing.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		stage(databaseID, "P0001")
+	} else {
+		for range 2 {
+			if err := ApplyBackupMaintenanceSchema(ctx, db); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	readGuards(0)
+	run(`GRANT SELECT ON fugue_backup_execution.maintenance_freeze_observation_v1 TO fixture_backup_maintenance_reader`)
 	evidenceDirectory := t.TempDir()
 	saveEvidence := func(raw []byte) string {
 		t.Helper()
@@ -170,22 +241,7 @@ func testPostgresBackupMaintenanceFreeze(t *testing.T, expectedOwner string) {
 	var at time.Time
 	var freezeIntent, freezeApproval string
 	if expectedOwner == "worker" {
-		// The store suite exercises the real retention view and capabilities.
-		// This projection lets the fixture force drift at the write boundary.
-		run(`CREATE TABLE public.fixture_maintenance_observation (
-			owner_at timestamptz, retention_at timestamptz, capable boolean
-		);
-		CREATE VIEW fugue_backup_execution.maintenance_observation_v1 WITH (security_barrier=true) AS
-		SELECT 'worker'::text AS owner, owner_at, 'worker'::text AS execution_owner, statement_timestamp() AS observed_at,
-			0::bigint AS queued, 0::bigint AS running, 0::bigint AS retrying, capable AS worker_queue_capable,
-			jsonb_build_object('status','succeeded','attempts',1,'updatedAt',owner_at,'preview',true) AS handoff,
-			CASE WHEN retention_at IS NOT NULL THEN jsonb_build_object('createdAt',retention_at,'finishedAt',retention_at)
-			END AS last_retention FROM public.fixture_maintenance_observation;
-		GRANT SELECT ON fugue_backup_execution.maintenance_observation_v1 TO fixture_backup_maintenance_reader`)
 		run(`INSERT INTO public.fixture_maintenance_observation VALUES ($1,$2,true)`, expectedAt, expectedAt.Add(time.Second))
-		if err := productioncontrol.ApplySchema(ctx, db); err != nil {
-			t.Fatal(err)
-		}
 		run(`CREATE ROLE fixture_backup_maintenance_journal_writer NOLOGIN;
 			GRANT INSERT (envelope) ON fugue_control.approvals TO fixture_backup_maintenance_journal_writer;
 			CREATE ROLE fixture_backup_maintenance_dispatch LOGIN NOINHERIT PASSWORD '` + legacyPassword + `';
@@ -253,6 +309,7 @@ func testPostgresBackupMaintenanceFreeze(t *testing.T, expectedOwner string) {
 		if _, err := apply("fixture", "sha256:"+strings.Repeat("c", 64)); !errors.Is(err, sql.ErrNoRows) {
 			t.Fatalf("missing approval must fail closed: %v", err)
 		}
+		readGuards(0)
 		decision, err := productioncontrol.SignApproval(submission.Intent, "fixture-owner", ownerKey, time.Now(), time.Minute)
 		if err != nil {
 			t.Fatal(err)
@@ -287,19 +344,38 @@ func testPostgresBackupMaintenanceFreeze(t *testing.T, expectedOwner string) {
 		_, err = apply("fixture", freezeApproval)
 		expectCode(err, "40001")
 		requireUnobservable("fixture", shadow)
+		readGuards(0)
 		run(`UPDATE public.fixture_maintenance_observation SET capable=true`)
-		run(`ALTER TABLE public.fugue_meta DISABLE TRIGGER native_maintenance_handoff_rows`)
+		run(`CREATE TRIGGER native_maintenance_handoff_rows BEFORE DELETE ON public.fugue_meta
+			FOR EACH ROW EXECUTE FUNCTION fugue_backup_execution.guard_maintenance_handoff_v1()`)
 		_, err = apply("fixture", freezeApproval)
 		expectCode(err, "40001")
-		run(`ALTER TABLE public.fugue_meta ENABLE ALWAYS TRIGGER native_maintenance_handoff_rows`)
+		readGuards(1)
+		run(`DROP TRIGGER native_maintenance_handoff_rows ON public.fugue_meta`)
+		busy, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer busy.Rollback()
+		if _, err := busy.ExecContext(ctx, `LOCK TABLE public.fugue_meta IN ROW EXCLUSIVE MODE`); err != nil {
+			t.Fatal(err)
+		}
+		_, err = apply("fixture", freezeApproval)
+		expectCode(err, "40001")
+		if err := busy.Rollback(); err != nil {
+			t.Fatal(err)
+		}
+		readGuards(0)
 		run(`ALTER TABLE fugue_control.audit ADD CONSTRAINT fixture_reject_freeze_audit CHECK (kind<>'maintenance.backup_frozen')`)
 		_, err = apply("fixture", freezeApproval)
 		expectCode(err, "23514")
 		requireUnobservable("fixture", shadow)
+		readGuards(0)
 		run(`ALTER TABLE fugue_control.audit DROP CONSTRAINT fixture_reject_freeze_audit`)
 		if applied, err := apply("fixture", freezeApproval); err != nil || !applied.Created {
 			t.Fatalf("signed freeze rejected: %v", err)
 		}
+		readGuards(2)
 		if replay, err := apply("fixture", freezeApproval); err != nil || replay.Created {
 			t.Fatalf("approval replay was not idempotent: %v", err)
 		}

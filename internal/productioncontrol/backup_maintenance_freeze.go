@@ -70,7 +70,7 @@ func (j *Journal) ApplyBackupMaintenanceFreeze(ctx context.Context, cluster, act
 		return Recorded{}, errors.New("invalid backup maintenance freeze request")
 	}
 	return j.record(ctx, intentRef, func(tx *sql.Tx) (bool, error) {
-		if _, err := tx.ExecContext(ctx, `SET LOCAL lock_timeout = '5s'`); err != nil {
+		if _, err := tx.ExecContext(ctx, `SET LOCAL lock_timeout = '250ms'; SET LOCAL statement_timeout = '10s'`); err != nil {
 			return false, err
 		}
 		if err := lockResource(ctx, tx, Scope{cluster, BackupMaintenanceQueueResource}); err != nil {
