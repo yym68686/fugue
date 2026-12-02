@@ -14,6 +14,7 @@ on:
       - 'deploy/capacity-recovery-observer/**'
       - 'deploy/helm/fugue-release-origin/**'
       - 'deploy/helm/fugue-release-rehome-admission/**'
+      - 'docs/architecture/production-control-native-runtime.md'
       - 'images/**'
       - 'internal/**'
       - 'scripts/**'
