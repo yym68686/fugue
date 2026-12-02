@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
+	"fugue/internal/dnsobservation/decisions"
 	"fugue/internal/dnsserver"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
@@ -64,22 +64,15 @@ func (s *Server) readPlatformDNSDecisions(ctx context.Context, node, hostname, d
 	if err != nil {
 		return platformDNSDecisionResponse{}, err
 	}
-	query := url.Values{"limit": {strconv.Itoa(limit)}, "hostname": {hostname}, "decision_id": {decisionID}}
 	var response platformDNSDecisionResponse
 	status := s.inspectDNSBackend(ctx, claims, platformcontrol.PlatformConsumerHeartbeatEnvelope{}, func(ctx context.Context, client *clusterNodeClient, pod corev1.Pod, service corev1.Service, ready bool) int {
-		port, ok := dnsBackendObservationPort(pod, service)
-		if !ok {
+		snapshot, err := decisions.Read(ctx, func(ctx context.Context, path string, out any, maximum int64) error {
+			return readDNSPodObservation(ctx, client, path, out, maximum)
+		}, pod, service, node, hostname, decisionID, limit)
+		if err != nil {
 			return http.StatusServiceUnavailable
 		}
-		path := "/api/v1/namespaces/" + url.PathEscape(pod.Namespace) + "/pods/" + url.PathEscape(pod.Name+":"+strconv.Itoa(int(port))) + "/proxy/decisions?" + query.Encode()
-		if readDNSPodObservation(ctx, client, path, &response.Snapshot, 8<<20) != nil || response.Snapshot.NodeID != node || response.Snapshot.ProcessID == "" || len(response.Snapshot.Receipts) > limit {
-			return http.StatusServiceUnavailable
-		}
-		for _, receipt := range response.Snapshot.Receipts {
-			if receipt.NodeID != node || receipt.Schema != dnsserver.DNSDecisionSchema || len(receipt.ReplayInput) > dnsserver.DNSDecisionMaxBytes {
-				return http.StatusServiceUnavailable
-			}
-		}
+		response.Snapshot = snapshot
 		response.Backend = dnsRuntimeBackend{Namespace: pod.Namespace, PodName: pod.Name, PodUID: string(pod.UID), ServiceName: service.Name, ServiceUID: string(service.UID)}
 		return http.StatusOK
 	})
