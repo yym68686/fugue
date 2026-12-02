@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -66,23 +67,33 @@ FAILURE_OUTPUT_LIMIT = 12000
 
 
 def run(command: list[str], timeout: float) -> tuple[int, str]:
-    try:
-        completed = subprocess.run(
-            command,
-            cwd=ROOT,
-            env=command_env(),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            timeout=max(0.1, timeout),
-            check=False,
-        )
-    except subprocess.TimeoutExpired as exc:
-        stdout = exc.stdout.decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
-        stderr = exc.stderr.decode("utf-8", "replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
-        output = stdout + stderr
-        return 124, output + f"\ncommand exceeded {timeout:.1f}s\n"
-    return completed.returncode, completed.stdout
+    own_session = os.name == "posix"
+    with subprocess.Popen(
+        command,
+        cwd=ROOT,
+        env=command_env(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        start_new_session=own_session,
+    ) as process:
+        try:
+            output, _ = process.communicate(timeout=max(0.1, timeout))
+            return process.returncode, output
+        except subprocess.TimeoutExpired as exc:
+            # Go drivers start compiler, linker, and test processes. They
+            # must release CPU and cache resources at the same deadline.
+            try:
+                if own_session:
+                    os.killpg(process.pid, signal.SIGKILL)
+                else:
+                    process.kill()
+            except ProcessLookupError:
+                pass
+            output = exc.output
+            if isinstance(output, bytes):
+                output = output.decode("utf-8", "replace")
+            return 124, (output or "") + f"\ncommand exceeded {timeout:.1f}s\n"
 
 
 def command_env() -> dict[str, str]:

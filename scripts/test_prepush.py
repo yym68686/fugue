@@ -2,6 +2,7 @@ import json
 import io
 import os
 from pathlib import Path
+import sys
 import tempfile
 import threading
 import time
@@ -9,6 +10,30 @@ import unittest
 from unittest import mock
 
 from scripts import prepush
+
+
+class CommandTimeoutTest(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix", "process-group cleanup requires POSIX")
+    def test_timeout_stops_compiler_like_subprocesses(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            started = Path(tmp) / "child-started"
+            lingering = Path(tmp) / "child-finished"
+            child = (
+                "from pathlib import Path; import sys, time; "
+                "Path(sys.argv[1]).touch(); time.sleep(1.5); Path(sys.argv[2]).touch()"
+            )
+            parent = (
+                "import subprocess, sys, time; "
+                "subprocess.Popen([sys.executable, '-c', *sys.argv[1:]]); "
+                "print('command started', flush=True); time.sleep(5)"
+            )
+            status, output = prepush.run([sys.executable, "-c", parent, child, str(started), str(lingering)], 1)
+            self.assertEqual(status, 124)
+            self.assertIn("command started", output)
+            self.assertIn("command exceeded 1.0s", output)
+            self.assertTrue(started.exists())
+            time.sleep(1.0)
+            self.assertFalse(lingering.exists())
 
 
 class LocalPVGenerationTest(unittest.TestCase):
