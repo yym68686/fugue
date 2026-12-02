@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/gatepolicy"
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/store"
@@ -18,7 +19,7 @@ type DispatchStore interface {
 
 type Dispatcher struct {
 	Store        DispatchStore
-	GatePolicies func() []model.GatePolicy
+	GatePolicies func() ([]model.GatePolicy, error)
 	AppendAudit  func(model.AutomationActionIntent, model.AutomationActionDispatch, string)
 }
 
@@ -29,8 +30,8 @@ func (d Dispatcher) Prepare(
 	intent model.AutomationActionIntent,
 	observationLayer string,
 ) (model.AutomationActionDispatch, bool, error) {
-	if d.Store == nil {
-		return model.AutomationActionDispatch{}, false, errors.New("automation dispatch store is unavailable")
+	if d.Store == nil || d.GatePolicies == nil {
+		return model.AutomationActionDispatch{}, false, errors.New("automation dispatch dependencies are unavailable")
 	}
 	if intent.Source != model.AutomationIntentSourceControlLoop || !intent.Evidence.Trusted {
 		return model.AutomationActionDispatch{}, false, fmt.Errorf(
@@ -66,8 +67,11 @@ func (d Dispatcher) Prepare(
 		)
 	}
 
-	policies := d.GatePolicies()
-	gatePolicy, ok := gatePolicyByID(policies, contract.GatePolicyID)
+	policies, err := d.GatePolicies()
+	if err != nil {
+		return model.AutomationActionDispatch{}, false, err
+	}
+	gatePolicy, ok := gatepolicy.ByID(policies, contract.GatePolicyID)
 	if !ok {
 		return model.AutomationActionDispatch{}, false, fmt.Errorf(
 			"automation intent %s references unknown gate policy %q",
@@ -175,7 +179,7 @@ func (d Dispatcher) Prepare(
 	if err != nil {
 		return model.AutomationActionDispatch{}, false, err
 	}
-	if created {
+	if created && d.AppendAudit != nil {
 		d.AppendAudit(intent, stored, observationLayer)
 	}
 	return stored, created, nil
@@ -186,24 +190,6 @@ func automationDispatchEvidenceState(pass bool) string {
 		return model.InvariantEvidenceStatePass
 	}
 	return model.InvariantEvidenceStateUnknown
-}
-
-func gatePolicyByID(policies []model.GatePolicy, id string) (model.GatePolicy, bool) {
-	index := gatePolicyIndex(policies, id)
-	if index < 0 {
-		return model.GatePolicy{}, false
-	}
-	return policies[index], true
-}
-
-func gatePolicyIndex(policies []model.GatePolicy, id string) int {
-	id = strings.TrimSpace(id)
-	for index, policy := range policies {
-		if strings.TrimSpace(policy.ID) == id {
-			return index
-		}
-	}
-	return -1
 }
 
 func automationDispatchTimePtr(value time.Time) *time.Time {

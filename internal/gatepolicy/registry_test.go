@@ -1,7 +1,8 @@
-package api
+package gatepolicy
 
 import (
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -26,7 +27,7 @@ func TestGatePolicyOverrideCannotLoosenCompiledSafetyFloor(t *testing.T) {
 		KillSwitchEnv: "FUGUE_GATE_RELEASE_GUARD_MODE",
 		RunbookRef:    "docs/runbooks/release-guard-blocked.md",
 	}
-	merged := mergeGatePolicy(base, model.GatePolicy{
+	merged := mergePolicy(base, model.GatePolicy{
 		Mode:                  model.GatePolicyModeDisabled,
 		Scope:                 model.GatePolicyScopeNode,
 		SoakMinDuration:       "1m",
@@ -52,7 +53,7 @@ func TestGatePolicyOverrideCannotLoosenCompiledSafetyFloor(t *testing.T) {
 	if merged.BlastRadius.MaxNodes != 1 || merged.BlastRadius.PreserveMinHealthyEdgeGroups != 2 {
 		t.Fatalf("override enlarged blast radius: %+v", merged.BlastRadius)
 	}
-	if !stringSliceContains(merged.RollbackOn, "release_guard_block_rollout") || !stringSliceContains(merged.RollbackOn, "new_signal") {
+	if !slices.Contains(merged.RollbackOn, "release_guard_block_rollout") || !slices.Contains(merged.RollbackOn, "new_signal") {
 		t.Fatalf("rollback signals must be additive: %+v", merged.RollbackOn)
 	}
 }
@@ -68,7 +69,7 @@ func TestGatePolicyOverrideCanTightenCompiledSafetyFloor(t *testing.T) {
 		MinimumFailureDomains: 1,
 		BlastRadius:           model.GateBlastRadiusPolicy{MaxNodes: 1},
 	}
-	merged := mergeGatePolicy(base, model.GatePolicy{
+	merged := mergePolicy(base, model.GatePolicy{
 		Mode:                  model.GatePolicyModeCanary,
 		SoakMinDuration:       "24h",
 		MinimumSamples:        10,
@@ -87,18 +88,18 @@ func TestGatePolicyOverrideCanTightenCompiledSafetyFloor(t *testing.T) {
 }
 
 func TestGatePolicyObservationDurationIsBoundedAtTenMinutes(t *testing.T) {
-	merged := mergeGatePolicy(model.GatePolicy{ID: "node.health", SoakMinDuration: "1m"}, model.GatePolicy{SoakMinDuration: "24h"})
+	merged := mergePolicy(model.GatePolicy{ID: "node.health", SoakMinDuration: "1m"}, model.GatePolicy{SoakMinDuration: "24h"})
 	if merged.SoakMinDuration != "10m" {
 		t.Fatalf("observation duration exceeded ten-minute production cap: %+v", merged)
 	}
-	unknown := mergeGatePolicies(nil, []model.GatePolicy{{ID: "extension.health", Scope: model.GatePolicyScopeNode, SoakMinDuration: "24h"}})
+	unknown := merge(nil, []model.GatePolicy{{ID: "extension.health", Scope: model.GatePolicyScopeNode, SoakMinDuration: "24h"}})
 	if len(unknown) != 1 || unknown[0].SoakMinDuration != "10m" {
 		t.Fatalf("unknown gate observation duration exceeded ten-minute production cap: %+v", unknown)
 	}
 }
 
 func TestUnknownGatePolicyIsForcedToShadow(t *testing.T) {
-	policies := mergeGatePolicies(nil, []model.GatePolicy{{
+	policies := merge(nil, []model.GatePolicy{{
 		ID:         "extension.unreviewed",
 		Mode:       model.GatePolicyModeEnforced,
 		Scope:      model.GatePolicyScopeNode,
@@ -117,7 +118,7 @@ func TestUnknownGatePolicyIsForcedToShadow(t *testing.T) {
 }
 
 func TestAppGatePolicyReceivesOneAppCompiledBlastCap(t *testing.T) {
-	policies := mergeGatePolicies(nil, []model.GatePolicy{{
+	policies := merge(nil, []model.GatePolicy{{
 		ID:         "extension.app-restart",
 		Mode:       model.GatePolicyModeEnforced,
 		Scope:      model.GatePolicyScopeApp,
@@ -141,12 +142,12 @@ func TestGateKillSwitchOnlyDowngradesMode(t *testing.T) {
 		KillSwitchEnv: envName,
 	}
 	t.Setenv(envName, model.GatePolicyModeShadow)
-	if got := effectiveGatePolicyMode(policy); got != model.GatePolicyModeShadow {
+	if got := EffectiveMode(policy); got != model.GatePolicyModeShadow {
 		t.Fatalf("expected shadow kill switch to downgrade enforced gate, got %s", got)
 	}
 	policy.Mode = model.GatePolicyModeShadow
 	t.Setenv(envName, model.GatePolicyModeEnforced)
-	if got := effectiveGatePolicyMode(policy); got != model.GatePolicyModeShadow {
+	if got := EffectiveMode(policy); got != model.GatePolicyModeShadow {
 		t.Fatalf("kill switch must not promote shadow gate, got %s", got)
 	}
 }
@@ -160,11 +161,11 @@ func TestGateKillSwitchConcurrentPrecedence(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for iteration := 0; iteration < 100; iteration++ {
-				if got := resolveGatePolicyMode(model.GatePolicyModeEnforced, model.GatePolicyModeDisabled); got != model.GatePolicyModeDisabled {
+				if got := resolveMode(model.GatePolicyModeEnforced, model.GatePolicyModeDisabled); got != model.GatePolicyModeDisabled {
 					errors <- fmt.Errorf("disabled kill switch lost precedence: %s", got)
 					return
 				}
-				if got := resolveGatePolicyMode(model.GatePolicyModeShadow, model.GatePolicyModeEnforced); got != model.GatePolicyModeShadow {
+				if got := resolveMode(model.GatePolicyModeShadow, model.GatePolicyModeEnforced); got != model.GatePolicyModeShadow {
 					errors <- fmt.Errorf("kill switch promoted shadow gate: %s", got)
 					return
 				}
@@ -179,16 +180,16 @@ func TestGateKillSwitchConcurrentPrecedence(t *testing.T) {
 }
 
 func TestLongerGatePolicyDurationRejectsInvalidOrShorterOverride(t *testing.T) {
-	if got := longerGatePolicyDuration("24h", "1h"); got != "24h" {
+	if got := longerDuration("24h", "1h"); got != "24h" {
 		t.Fatalf("shorter duration loosened floor: %s", got)
 	}
-	if got := longerGatePolicyDuration("1h", "24h"); got != "24h" {
+	if got := longerDuration("1h", "24h"); got != "24h" {
 		t.Fatalf("longer duration was not retained: %s", got)
 	}
-	if got := longerGatePolicyDuration("24h", "not-a-duration"); got != "24h" {
+	if got := longerDuration("24h", "not-a-duration"); got != "24h" {
 		t.Fatalf("invalid duration replaced valid floor: %s", got)
 	}
-	if got := longerGatePolicyDuration("", (48 * time.Hour).String()); got != "48h0m0s" {
+	if got := longerDuration("", (48 * time.Hour).String()); got != "48h0m0s" {
 		t.Fatalf("expected valid override for empty floor, got %s", got)
 	}
 }

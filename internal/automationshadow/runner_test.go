@@ -44,7 +44,7 @@ func (f *runnerFixture) readApp(context.Context, string) (AppObservation, error)
 	return AppObservation{TenantID: f.policy.TenantID, ProjectID: f.policy.ProjectID}, nil
 }
 
-func (*runnerFixture) CreateAutomationActionIntent(model.AutomationActionIntent) (model.AutomationActionIntent, bool, error) {
+func (*runnerFixture) persistIntent(context.Context, model.AutomationPolicy, model.AutomationActionIntent, string) (model.AutomationActionIntent, bool, error) {
 	return model.AutomationActionIntent{}, false, errors.New("ineligible app must not produce an intent")
 }
 
@@ -61,7 +61,7 @@ func TestReplacementRunnerResumesCommittedCursor(t *testing.T) {
 		runCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		checks := 0
-		r := Runner{Store: f, Evaluator: Evaluator{Store: f, ReadApp: f.readApp}, OwnsWriter: func(context.Context) (bool, error) {
+		r := Runner{Store: f, Evaluator: Evaluator{Policies: f, ReadApp: f.readApp, PersistIntent: f.persistIntent}, OwnsWriter: func(context.Context) (bool, error) {
 			checks++
 			if !owned || checks > 1 {
 				cancel()

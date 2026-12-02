@@ -22,9 +22,8 @@ const (
 	maxAutomationShadowCatchupWindows    = 16
 )
 
-type EvaluationStore interface {
+type EvaluationPolicies interface {
 	ListAutomationShadowPolicies(context.Context) ([]model.AutomationPolicy, error)
-	CreateAutomationActionIntent(model.AutomationActionIntent) (model.AutomationActionIntent, bool, error)
 }
 
 type AppObservation = automation.AppObservation
@@ -38,11 +37,11 @@ func ObserveApp(app model.App) (AppObservation, error) {
 type OutcomeQuery func(context.Context, string, []int, time.Time, time.Time) ([]model.AutomationRequestOutcomeAggregate, string, error)
 
 type Evaluator struct {
-	Store           EvaluationStore
+	Policies        EvaluationPolicies
 	Interval        time.Duration
 	ReadApp         func(context.Context, string) (AppObservation, error)
 	QueryOutcomes   OutcomeQuery
-	AppendAudit     func(model.AutomationPolicy, model.AutomationActionIntent, string)
+	PersistIntent   func(context.Context, model.AutomationPolicy, model.AutomationActionIntent, string) (model.AutomationActionIntent, bool, error)
 	PrepareDispatch func(model.AutomationActionIntent, string) (model.AutomationActionDispatch, bool, error)
 }
 
@@ -106,7 +105,7 @@ func (e Evaluator) RunOnce(
 	}
 	now = now.UTC().Truncate(time.Microsecond)
 
-	policies, err := e.Store.ListAutomationShadowPolicies(ctx)
+	policies, err := e.Policies.ListAutomationShadowPolicies(ctx)
 	if err != nil {
 		return summary, nextInterval, fmt.Errorf("list automation policies: %w", err)
 	}
@@ -260,7 +259,7 @@ func (e Evaluator) RunOnce(
 						))
 						break
 					}
-					stored, created, err := e.Store.CreateAutomationActionIntent(intent)
+					stored, created, err := e.PersistIntent(ctx, policy, intent, observationLayer)
 					if errors.Is(err, contract.ErrAutomationObservationExpired) {
 						// An existing intent can still be recovered after expiry.
 						// A window without one must not block newer work.
@@ -279,11 +278,6 @@ func (e Evaluator) RunOnce(
 					}
 					if created {
 						summary.IntentsCreated++
-						e.AppendAudit(
-							policy,
-							stored,
-							observationLayer,
-						)
 					} else {
 						summary.IntentsReused++
 					}

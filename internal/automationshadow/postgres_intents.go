@@ -3,28 +3,18 @@ package automationshadow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
 	"fugue/internal/automation"
 	"fugue/internal/model"
+	"fugue/internal/store/contract"
 )
 
-// PostgresEvaluatorStore combines policy reads with intent writes on the
-// elected worker session. It has no capability to claim or execute a dispatch.
-type PostgresEvaluatorStore struct {
-	PostgresPolicies
-	Session PostgresShadowSession
-	Context context.Context
-}
-
-var _ EvaluationStore = PostgresEvaluatorStore{}
-
-func (p PostgresEvaluatorStore) CreateAutomationActionIntent(intent model.AutomationActionIntent) (model.AutomationActionIntent, bool, error) {
-	return p.Session.appendIntent(p.Context, intent)
-}
-
-func (s PostgresShadowSession) appendIntent(ctx context.Context, candidate model.AutomationActionIntent) (model.AutomationActionIntent, bool, error) {
+// AppendIntent writes the observe-only intent and its audit record together
+// on the same PostgreSQL session that holds worker leadership.
+func (s PostgresShadowSession) AppendIntent(ctx context.Context, _ model.AutomationPolicy, candidate model.AutomationActionIntent, layer string) (model.AutomationActionIntent, bool, error) {
 	if candidate.Source != model.AutomationIntentSourceControlLoop {
 		return model.AutomationActionIntent{}, false, fmt.Errorf("automation worker can only record control-loop evidence")
 	}
@@ -47,7 +37,11 @@ func (s PostgresShadowSession) appendIntent(ctx context.Context, candidate model
 	defer tx.Rollback()
 	var raw []byte
 	var created bool
-	if err := tx.QueryRowContext(ctx, `SELECT intent, created FROM fugue_automation_shadow.append_intent_v1($1::jsonb)`, payload).Scan(&raw, &created); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT intent, created FROM fugue_automation_shadow.append_audited_intent_v1($1::jsonb, $2)`, payload, layer).Scan(&raw, &created); err != nil {
+		var state interface{ SQLState() string }
+		if errors.As(err, &state) && state.SQLState() == "FG001" {
+			return model.AutomationActionIntent{}, false, contract.ErrAutomationObservationExpired
+		}
 		return model.AutomationActionIntent{}, false, fmt.Errorf("append observe-only automation intent: %w", err)
 	}
 	var stored model.AutomationActionIntent

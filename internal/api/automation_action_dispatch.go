@@ -19,7 +19,7 @@ func (s *Server) prepareAutomationActionDispatch(
 	}
 	dispatcher := automationshadow.Dispatcher{
 		Store:        s.store,
-		GatePolicies: s.gatePolicyRegistry,
+		GatePolicies: func() ([]model.GatePolicy, error) { return s.gatePolicyRegistry(), nil },
 		AppendAudit:  s.appendAutomationDispatchAudit,
 	}
 	return dispatcher.Prepare(intent, observationLayer)

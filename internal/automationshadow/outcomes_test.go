@@ -35,7 +35,7 @@ func TestClickHouseOutcomesRequiresCompleteEvidence(t *testing.T) {
 				params := r.URL.Query()
 				if !ok || user != "shadow" || pass != "fixture" || r.Method != http.MethodPost ||
 					params.Get("result_overflow_mode") != "throw" || params.Get("wait_end_of_query") != "1" ||
-					params.Get("max_result_bytes") != "1024" || !strings.Contains(params.Get("query"), "FROM request_facts WHERE") {
+					params.Get("max_result_bytes") != fmt.Sprint(maxAutomationEvidenceBytes) || !strings.Contains(params.Get("query"), "FROM request_facts WHERE") {
 					t.Error("did not send bounded evidence query with dedicated authentication")
 				}
 				if test.redirect {
@@ -55,7 +55,11 @@ func TestClickHouseOutcomesRequiresCompleteEvidence(t *testing.T) {
 			}
 			target.User = url.UserPassword("shadow", "fixture")
 			start := time.Date(2026, 7, 29, 3, 0, 0, 0, time.UTC)
-			rows, layer, err := ClickHouseOutcomes(target.String(), time.Second, 1024)(t.Context(), "app", []int{503}, start, start.Add(time.Minute))
+			evidence, err := NewClickHouseEvidence(target.String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows, layer, err := evidence.RequestOutcomes(t.Context(), "app", []int{503}, start, start.Add(time.Minute))
 			if test.name != "complete" {
 				if err == nil || len(rows) != 0 || layer != "" {
 					t.Fatalf("unverified evidence accepted: rows=%v layer=%q err=%v", rows, layer, err)

@@ -364,6 +364,32 @@ func normalizePersistedAutomationActionDispatch(
 	return cloneAutomationActionDispatch(normalized), nil
 }
 
+// SealHeldAutomationActionDispatch constructs the same WAL hash used by the
+// Store for a worker-created observation. The writer cannot seal executable
+// decisions with this entry point.
+func SealHeldAutomationActionDispatch(dispatch model.AutomationActionDispatch) (model.AutomationActionDispatch, error) {
+	normalized, err := normalizeAutomationActionDispatchForCreate(dispatch)
+	if err != nil {
+		return model.AutomationActionDispatch{}, err
+	}
+	if normalized.Status != model.AutomationActionDispatchStatusHeld ||
+		normalized.SafetyDecision.Allowed || normalized.SafetyDecision.ProductionMutationAllowed ||
+		normalized.Version != 1 || !normalized.CreatedAt.Equal(normalized.UpdatedAt) ||
+		normalized.LeaseOwner != "" || normalized.LeaseExpiresAt != nil ||
+		normalized.CooldownUntil != nil || normalized.LastError != "" ||
+		normalized.ClaimedAt != nil || normalized.CompletedAt != nil {
+		return model.AutomationActionDispatch{}, fmt.Errorf("%w: expected a new held automation dispatch", ErrInvalidInput)
+	}
+	normalized.WALHash = automationActionDispatchWALHash(normalized)
+	return normalizePersistedAutomationActionDispatch(normalized)
+}
+
+// ValidatePersistedAutomationActionDispatch checks the WAL of a row read
+// through the shadow worker database capability.
+func ValidatePersistedAutomationActionDispatch(dispatch model.AutomationActionDispatch) (model.AutomationActionDispatch, error) {
+	return normalizePersistedAutomationActionDispatch(dispatch)
+}
+
 func validAutomationActionSafetyMode(mode string) bool {
 	switch strings.TrimSpace(strings.ToLower(mode)) {
 	case model.GatePolicyModeDisabled,

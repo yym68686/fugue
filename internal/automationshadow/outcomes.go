@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,29 +17,63 @@ import (
 	"fugue/internal/observability"
 )
 
-const maxAutomationShadowOutcomeAggregates = 256
+const (
+	maxAutomationShadowOutcomeAggregates = 256
+	maxAutomationEvidenceBytes           = 1 << 20
+)
 
-// ClickHouseOutcomes adapts a dedicated analytics credential to the fixed
-// automation evidence query. The caller provisions that credential with only
-// the request_facts columns used below; this adapter cannot export events.
-func ClickHouseOutcomes(dsn string, timeout time.Duration, maxPayloadBytes int64) OutcomeQuery {
-	if timeout <= 0 || timeout > 10*time.Second {
-		timeout = 10 * time.Second
+type ClickHouseEvidence struct {
+	exporter observability.ClickHouseExporter
+	username string
+}
+
+// NewClickHouseEvidence restricts the worker to an authenticated read-only
+// endpoint. The request helper never follows an endpoint redirect.
+func NewClickHouseEvidence(dsn string) (ClickHouseEvidence, error) {
+	target, err := url.Parse(strings.TrimSpace(dsn))
+	if err != nil || target.User == nil || target.User.Username() == "" || target.User.Username() == "default" {
+		return ClickHouseEvidence{}, errors.New("automation evidence requires a dedicated ClickHouse identity")
 	}
-	if maxPayloadBytes <= 0 || maxPayloadBytes > observability.DefaultClickHouseQueryMaxPayloadBytes {
-		maxPayloadBytes = observability.DefaultClickHouseQueryMaxPayloadBytes
+	password, present := target.User.Password()
+	if !present || password == "" {
+		return ClickHouseEvidence{}, errors.New("automation evidence requires an authenticated ClickHouse identity")
 	}
-	exporter := observability.NewClickHouseExporter(dsn, &http.Client{
-		Timeout: timeout,
-		// The dedicated credential must never follow an endpoint redirect.
+	return ClickHouseEvidence{
+		exporter: newClickHouseEvidenceExporter(dsn, 5*time.Second),
+		username: target.User.Username(),
+	}, nil
+}
+
+func newClickHouseEvidenceExporter(dsn string, timeout time.Duration) observability.ClickHouseExporter {
+	return observability.NewClickHouseExporter(dsn, &http.Client{
+		Timeout:       timeout,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
 	})
-	queryRows := func(ctx context.Context, query string) ([]map[string]any, error) {
-		return exporter.QueryCompleteJSONEachRow(ctx, query, maxPayloadBytes)
+}
+
+func (c ClickHouseEvidence) RequestOutcomes(ctx context.Context, appID string, statusCodes []int, start, end time.Time) ([]model.AutomationRequestOutcomeAggregate, string, error) {
+	return RequestOutcomes(ctx, c.queryRows, appID, statusCodes, start, end)
+}
+
+func (c ClickHouseEvidence) queryRows(ctx context.Context, query string) ([]map[string]any, error) {
+	return c.exporter.QueryCompleteJSONEachRow(ctx, query, maxAutomationEvidenceBytes)
+}
+
+// CheckAccess verifies the authenticated identity and the precise columns used
+// by the evidence query before the worker reports that it is ready.
+func (c ClickHouseEvidence) CheckAccess(ctx context.Context) error {
+	rows, err := c.queryRows(ctx, `
+SELECT currentUser() AS username, toUInt8(getSetting('readonly') = 2) AS readonly FORMAT JSONEachRow`)
+	if err != nil || len(rows) != 1 || rows[0]["username"] != c.username || rows[0]["readonly"] != float64(1) {
+		return errors.New("automation ClickHouse read-only identity could not be verified")
 	}
-	return func(ctx context.Context, appID string, statusCodes []int, start, end time.Time) ([]model.AutomationRequestOutcomeAggregate, string, error) {
-		return RequestOutcomes(ctx, queryRows, appID, statusCodes, start, end)
+	rows, err = c.queryRows(ctx, `
+SELECT app_id, ts, edge_id, runtime_id, request_id, trace_id, status_code
+FROM request_facts LIMIT 0 FORMAT JSONEachRow`)
+	if err != nil || len(rows) != 0 {
+		return errors.New("automation ClickHouse evidence columns are unavailable")
 	}
+	return nil
 }
 
 // RequestOutcomes obtains bounded application request summaries for a completed window.

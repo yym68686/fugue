@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fugue/internal/automation"
+	"fugue/internal/gatepolicy"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
@@ -376,7 +377,7 @@ func (s *Server) buildUserAutomationRules(
 				ActionContractID:       contract.ID,
 				GatePolicyID:           contract.GatePolicyID,
 				TTL:                    contract.TTL,
-				BlastRadius:            tighterGateBlastRadius(contract.BlastRadius, gate.BlastRadius),
+				BlastRadius:            gatepolicy.TighterBlastRadius(contract.BlastRadius, gate.BlastRadius),
 				RecoveryCondition:      contract.RecoveryCondition,
 				RollbackAction:         contract.RollbackAction,
 				RequiresRollbackTarget: contract.RequiresRollbackTarget,
@@ -440,8 +441,8 @@ func buildAppRestartTrigger(
 		InvariantID:           contract.TriggerInvariant,
 		RequestMetric:         &selector,
 		RequiredEvidence:      uniqueSortedStrings(append(append([]string(nil), contract.RequiredEvidence...), input.RequiredEvidence...)),
-		MinimumSamples:        gateMaxInt(contract.MinimumSamples, gateMaxInt(gate.MinimumSamples, input.MinimumSamples)),
-		MinimumFailureDomains: gateMaxInt(contract.MinimumFailureDomains, gateMaxInt(gate.MinimumFailureDomains, input.MinimumFailureDomains)),
+		MinimumSamples:        max(contract.MinimumSamples, gate.MinimumSamples, input.MinimumSamples),
+		MinimumFailureDomains: max(contract.MinimumFailureDomains, gate.MinimumFailureDomains, input.MinimumFailureDomains),
 	}, nil
 }
 

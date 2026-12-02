@@ -49,6 +49,24 @@ records, including action decisions and audit events. Deployment must prove
 that both the serving API and its rollback image honor the writer fence before
 the separate ownership transfer.
 
+The Controller also projects the signed restart gate. Its projection expires
+within two minutes, or sooner if the backing verified artifact expires. A
+change to the backing snapshot or content invalidates the projection on read.
+The worker applies its configured kill switches to that projection and never
+loads the artifact signing key. It reads the evidence columns of
+`request_facts` with a dedicated ClickHouse identity. The credentials and user
+name are stable across ClickHouse Pod replacement. A scheduled reconciliation
+restores the account on the replacement without changing the analytics
+workload or restarting it.
+
+During standby, the worker's readiness checks authenticate to both databases
+and validate the projected gate. The shared database owner fence blocks its
+writes until the explicit transfer. Successful and failed passes are recorded
+separately after the cursor commit so a restart can be compared against durable
+progress. A pass interrupted after an intent or held dispatch commit retries
+the same key. A previously uncommitted expired intent is skipped and cannot
+block later windows.
+
 ### Signed heartbeat audit retention
 
 The API continues to authenticate and append component heartbeats. The

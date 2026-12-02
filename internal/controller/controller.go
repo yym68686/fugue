@@ -266,6 +266,12 @@ func (s *Service) runActiveLoop(ctx context.Context) error {
 	defer s.markActiveLoopRunning(false)
 
 	eventDriven := strings.TrimSpace(s.Config.DatabaseURL) != ""
+	if eventDriven {
+		stopProjection := s.startPeriodicReconcile(ctx, 5*time.Second, "automation app projection", s.Store.ReconcileAutomationShadowApps)
+		defer stopProjection()
+		stopGate := s.startPeriodicReconcile(ctx, 30*time.Second, "automation gate projection", s.Store.RefreshAutomationShadowGate)
+		defer stopGate()
+	}
 	if s.Config.ForegroundImportWorkers < 0 {
 		s.Config.ForegroundImportWorkers = 0
 	}

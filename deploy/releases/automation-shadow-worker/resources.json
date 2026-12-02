@@ -1,0 +1,75 @@
+{
+  "apiVersion": "release.fugue.dev/v2",
+  "kind": "ComponentResourceSet",
+  "items": [
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "fugue-automation-shadow-worker",
+        "namespace": "fugue-system",
+        "labels": {
+          "app.kubernetes.io/name": "fugue",
+          "app.kubernetes.io/component": "automation-shadow-worker",
+          "app.kubernetes.io/instance": "fugue"
+        }
+      },
+      "spec": {
+        "replicas": 1,
+        "revisionHistoryLimit": 3,
+        "selector": {"matchLabels": {"app.kubernetes.io/component": "automation-shadow-worker"}},
+        "strategy": {"type": "RollingUpdate", "rollingUpdate": {"maxSurge": 1, "maxUnavailable": 0}},
+        "template": {
+          "metadata": {
+            "annotations": {"fugue.pro/source-commit": "git-source"},
+            "labels": {
+              "app.kubernetes.io/name": "fugue",
+              "app.kubernetes.io/component": "automation-shadow-worker",
+              "app.kubernetes.io/instance": "fugue"
+            }
+          },
+          "spec": {
+            "automountServiceAccountToken": false,
+            "terminationGracePeriodSeconds": 20,
+            "securityContext": {
+              "runAsNonRoot": true,
+              "runAsUser": 65532,
+              "runAsGroup": 65532,
+              "seccompProfile": {"type": "RuntimeDefault"}
+            },
+            "containers": [
+              {
+                "name": "automation-shadow-worker",
+                "image": "ghcr.io/yym68686/fugue-automation-shadow-worker:git-source",
+                "imagePullPolicy": "IfNotPresent",
+                "ports": [{"name": "metrics", "containerPort": 9090, "protocol": "TCP"}],
+                "env": [
+                  {
+                    "name": "FUGUE_AUTOMATION_WORKER_DATABASE_URL",
+                    "valueFrom": {"secretKeyRef": {"name": "fugue-automation-shadow-worker-database", "key": "database-url"}}
+                  },
+                  {
+                    "name": "FUGUE_AUTOMATION_WORKER_CLICKHOUSE_DSN",
+                    "valueFrom": {"secretKeyRef": {"name": "fugue-automation-shadow-worker-analytics", "key": "clickhouse-dsn"}}
+                  },
+                  {"name": "FUGUE_AUTOMATION_SHADOW_LOOP_INTERVAL", "value": "30s"}
+                ],
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "readOnlyRootFilesystem": true,
+                  "capabilities": {"drop": ["ALL"]}
+                },
+                "resources": {
+                  "requests": {"cpu": "100m", "memory": "64Mi"},
+                  "limits": {"cpu": "500m", "memory": "256Mi"}
+                },
+                "livenessProbe": {"httpGet": {"path": "/healthz", "port": "metrics"}, "periodSeconds": 10},
+                "readinessProbe": {"httpGet": {"path": "/readyz", "port": "metrics"}, "periodSeconds": 10, "timeoutSeconds": 5}
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

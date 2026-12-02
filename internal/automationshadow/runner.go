@@ -31,7 +31,9 @@ type Runner struct {
 	RecordContention      func()
 	RecordLeadershipError func(error)
 	RecordRun             func(time.Time, time.Duration, RunSummary, error)
+	CheckWorkerInputs     func(context.Context) error
 	checkpoints           Checkpoints
+	recordPass            func(context.Context, bool) error
 }
 
 // Run elects a scheduler and resumes its persisted evaluation cursors.
@@ -52,6 +54,7 @@ func (r Runner) RunWorker(ctx context.Context, scheduler PostgresScheduler, buil
 			leader.OwnsWriter = session.OwnsWriter
 			leader.Evaluator = buildEvaluator(session)
 			leader.checkpoints = session
+			leader.recordPass = session.recordPass
 			return run(leader)
 		})
 	})
@@ -113,12 +116,24 @@ func (r Runner) runLeader(ctx context.Context, interval time.Duration) error {
 			return err
 		}
 		started := time.Now().UTC()
-		summary, nextInterval, err := r.Evaluator.RunOnce(ctx, started, cursor)
+		var summary RunSummary
+		var nextInterval time.Duration
+		if r.CheckWorkerInputs != nil {
+			check, cancel := context.WithTimeout(ctx, 5*time.Second)
+			err = r.CheckWorkerInputs(check)
+			cancel()
+		}
+		if err == nil {
+			summary, nextInterval, err = r.Evaluator.RunOnce(ctx, started, cursor)
+		}
 		if ctx.Err() != nil {
 			return nil
 		}
 		save, cancel := context.WithTimeout(ctx, 5*time.Second)
 		next, saveErr := SaveCursor(save, checkpoints, cursor, persisted)
+		if saveErr == nil && r.recordPass != nil {
+			saveErr = r.recordPass(save, err == nil)
+		}
 		cancel()
 		if r.RecordRun != nil {
 			r.RecordRun(started, time.Since(started), summary, errors.Join(err, saveErr))

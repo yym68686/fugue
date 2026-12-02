@@ -4205,6 +4205,31 @@ jobs:
           python3 -m unittest scripts.test_reconcile_prometheus_scrape_policy
           python3 scripts/reconcile_prometheus_scrape_policy.py deploy/environments/production/observability/scrape-policy.json --apply
 
+  automation_shadow_analytics_recovery:
+    # The observability database's emptyDir loses SQL users on replacement.
+    # Bind repairs to the original immutable Secret and current serving Pod.
+    if: ${{ github.event_name == 'schedule' && github.event.schedule == '*/5 * * * *' }}
+    runs-on: [self-hosted, linux, x64, fugue, control-plane]
+    timeout-minutes: 5
+    environment: production
+    concurrency: {group: fugue-automation-shadow-analytics, cancel-in-progress: false}
+    permissions: {contents: read}
+    steps:
+      - name: Inspect generated metadata before checkout
+        working-directory: ${{ runner.temp }}
+        run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
+      - name: Restore the dedicated analytics identity if the ClickHouse Pod was replaced
+        run: |
+          set -euo pipefail
+          deployment=$(kubectl -n fugue-system get deployment fugue-automation-shadow-worker --ignore-not-found -o name)
+          if [[ -z "$deployment" ]]; then exit 0; fi
+          dir=deploy/releases/automation-shadow-worker
+          git fetch origin main
+          git diff --quiet HEAD origin/main -- "$dir/database.json" scripts/provision_automation_shadow_analytics.py scripts/provision_automation_shadow_worker.py .github/workflows/ci.yml
+          python3 -B -m scripts.provision_automation_shadow_analytics "$dir/database.json"
+
   node_resource_policy:
     # The host's enabled systemd timer owns recurring reconciliation.
     needs: production_maintenance_plan
@@ -6755,6 +6780,82 @@ jobs:
             ${{ runner.temp }}/fugue-sample-retention-after-api-rollout.json
           if-no-files-found: error
           retention-days: 30
+
+  automation_shadow_writer_handoff:
+    needs: prepush
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' }}
+    runs-on: [self-hosted, linux, x64, fugue, control-plane]
+    timeout-minutes: 8
+    environment: production
+    concurrency: {group: fugue-automation-shadow-handoff, cancel-in-progress: false, queue: max}
+    permissions: {contents: read}
+    steps:
+      - name: Inspect generated metadata before checkout
+        working-directory: ${{ runner.temp }}
+        run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
+      - name: Admit the standalone Automation Shadow writer change
+        id: handoff
+        env: {BASE_SHA: '${{ github.event.before }}'}
+        run: |
+          set -euo pipefail
+          declaration=deploy/releases/automation-shadow-worker/writer-handoff.json
+          if git diff --quiet "$BASE_SHA" HEAD -- "$declaration"; then exit 0; fi
+          test "$(git rev-parse HEAD^)" = "$BASE_SHA"
+          test -f "$declaration" && test ! -L "$declaration"
+          test "$(git diff --name-only "$BASE_SHA" HEAD --)" = "$declaration"
+          echo 'selected=true' >> "$GITHUB_OUTPUT"
+      - name: Verify the exact live and rollback images and transfer the owner
+        if: steps.handoff.outputs.selected == 'true'
+        run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          release=deploy/releases/automation-shadow-worker
+          python3 -B -m scripts.apply_automation_shadow_handoff \
+            "$release/database.json" "$release/writer-handoff.json" "$RUNNER_TEMP/automation-shadow-boundary.json" \
+            > "$RUNNER_TEMP/automation-shadow-handoff.json"
+      - name: Retain the scheduler transfer and recovery evidence
+        if: ${{ always() && steps.handoff.outputs.selected == 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: fugue-automation-shadow-handoff-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/automation-shadow-boundary.json
+            ${{ runner.temp }}/automation-shadow-handoff.json
+          if-no-files-found: error
+          retention-days: 30
+
+  deploy_automation_shadow_worker:
+    needs: [prepush, component-build, deploy_schema, deploy_controller]
+    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && needs.component-build.result == 'success' && (needs.deploy_schema.result == 'success' || needs.deploy_schema.result == 'skipped') && (needs.deploy_controller.result == 'success' || needs.deploy_controller.result == 'skipped') && contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'automation-shadow-worker') }}
+    runs-on: [self-hosted, linux, x64, fugue, control-plane]
+    timeout-minutes: 15
+    environment: production
+    concurrency: {group: fugue-automation-shadow-analytics, cancel-in-progress: false, queue: max}
+    permissions: {actions: read, contents: read, packages: read}
+    steps:
+      - name: Inspect generated metadata before checkout
+        working-directory: ${{ runner.temp }}
+        run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
+      - name: Provision separate database and analytics credentials for standby
+        run: |
+          set -euo pipefail
+          dir=deploy/releases/automation-shadow-worker
+          git fetch origin main
+          git diff --exit-code HEAD origin/main -- "$dir" deploy/releases/components.json internal/automationshadow \
+            scripts/provision_automation_shadow_worker.py scripts/provision_automation_shadow_analytics.py \
+            scripts/test_provision_automation_shadow_worker.py .github/workflows/ci.yml
+          previous=$(jq -er '.expectedPreviousPresent | tostring' "$dir/intent.json")
+          if [[ "$previous" == false ]]; then
+            python3 -B -m unittest scripts.test_provision_automation_shadow_worker
+            python3 -B -m scripts.provision_automation_shadow_worker "$dir/database.json" --apply
+          fi
+          python3 -B -m scripts.provision_automation_shadow_analytics "$dir/database.json"
+      - uses: ./.github/actions/deploy-declarative-component
+        with: {component: automation-shadow-worker, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
 
   deploy_controller:
     needs: [prepush, component-build, deploy_schema]

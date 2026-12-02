@@ -20,6 +20,9 @@ import (
 //go:embed cursor.sql
 var cursorSchema string
 
+//go:embed progress.sql
+var progressSchema string
+
 func TestPostgresShadowCursorRestrictedAndFenced(t *testing.T) {
 	ctx := t.Context()
 	dsn := testpostgres.Database(t, "")
@@ -36,6 +39,7 @@ func TestPostgresShadowCursorRestrictedAndFenced(t *testing.T) {
 	}
 	exec("CREATE TABLE IF NOT EXISTS public.fugue_meta (key text PRIMARY KEY, value text NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())")
 	exec(cursorSchema)
+	exec(progressSchema)
 	exec("DELETE FROM public.fugue_meta WHERE key IN ($1, $2)", "automation-shadow/owner/v1",
 		observationcontract.ObservationCheckpointKey("automation-shadow-cursor/v1"))
 	role := pgx.Identifier{fmt.Sprintf("fugue_shadow_cursor_%d", os.Getpid())}.Sanitize()
@@ -54,7 +58,8 @@ func TestPostgresShadowCursorRestrictedAndFenced(t *testing.T) {
 	}
 	exec("GRANT USAGE ON SCHEMA fugue_automation_shadow TO " + role +
 		"; GRANT EXECUTE ON FUNCTION fugue_automation_shadow.read_owner_v1(), fugue_automation_shadow.read_cursor_v1(), " +
-		"fugue_automation_shadow.compare_and_swap_cursor_v1(text,text) TO " + role)
+		"fugue_automation_shadow.compare_and_swap_cursor_v1(text,text), fugue_automation_shadow.read_progress_v1(), " +
+		"fugue_automation_shadow.record_pass_v1(boolean) TO " + role)
 	for _, query := range []string{
 		"SELECT value FROM public.fugue_meta",
 		"UPDATE public.fugue_meta SET value='worker' WHERE key='automation-shadow/owner/v1'",
@@ -159,9 +164,23 @@ func TestPostgresShadowCursorRestrictedAndFenced(t *testing.T) {
 			cancel()
 		},
 	}.RunWorker(runCtx, scheduler, func(PostgresShadowSession) Evaluator {
-		return Evaluator{Store: f, ReadApp: f.readApp}
+		return Evaluator{Policies: f, ReadApp: f.readApp, PersistIntent: f.persistIntent}
 	})
 	if read, err := worker.ReadAutomationShadowCursor(ctx); !ran || err != nil || string(read) == string(first) {
 		t.Fatalf("runner did not advance the persistent cursor: ran=%t cursor=%s err=%v", ran, read, err)
+	}
+	if progress, err := scheduler.ReadProgress(ctx); err != nil || progress.Completed != 1 || progress.Failed != 0 || progress.LastSuccessful.IsZero() {
+		t.Fatalf("worker did not record its completed pass: %+v, %v", progress, err)
+	}
+	if err := old.recordPass(ctx, true); err == nil {
+		t.Fatal("previous session recorded a pass after losing its leadership")
+	}
+	exec("UPDATE public.fugue_meta SET value = 'api' WHERE key = 'automation-shadow/owner/v1'")
+	acquired, err = scheduler.WithLeadership(ctx, func(PostgresShadowSession) error {
+		t.Error("worker ran after ownership rolled back")
+		return nil
+	})
+	if !acquired || err != nil {
+		t.Fatalf("rollback standby did not check ownership: acquired=%t, %v", acquired, err)
 	}
 }

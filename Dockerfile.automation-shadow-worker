@@ -1,0 +1,17 @@
+FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS build
+ARG TARGETOS
+ARG TARGETARCH
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY assets ./assets
+COPY cmd ./cmd
+COPY internal ./internal
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build -trimpath -o /out/fugue-automation-shadow-worker ./cmd/fugue-automation-shadow-worker
+
+FROM alpine:3.21
+RUN apk add --no-cache ca-certificates
+COPY --from=build /out/fugue-automation-shadow-worker /usr/local/bin/fugue-automation-shadow-worker
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/fugue-automation-shadow-worker"]

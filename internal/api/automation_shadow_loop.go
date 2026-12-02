@@ -142,7 +142,7 @@ func (s *Server) recordAndLogAutomationShadowLoopRun(started time.Time, duration
 
 func (s *Server) automationShadowEvaluator() automationshadow.Evaluator {
 	return automationshadow.Evaluator{
-		Store:    s.store,
+		Policies: s.store,
 		Interval: s.automationShadowLoopConfig.Interval,
 		ReadApp: func(_ context.Context, id string) (automationshadow.AppObservation, error) {
 			app, err := s.store.GetApp(id)
@@ -152,7 +152,7 @@ func (s *Server) automationShadowEvaluator() automationshadow.Evaluator {
 			return automationshadow.ObserveApp(app)
 		},
 		QueryOutcomes:   s.automationShadowRequestOutcomes,
-		AppendAudit:     s.appendAutomationControlLoopAudit,
+		PersistIntent:   s.persistAutomationControlLoopIntent,
 		PrepareDispatch: s.prepareAutomationActionDispatch,
 	}
 }
@@ -182,6 +182,19 @@ func (s *Server) automationShadowRequestOutcomes(
 		)
 	}
 	return automationshadow.RequestOutcomes(ctx, s.queryAppObservabilityClickHouse, appID, statusCodes, windowStartedAt, windowEndedAt)
+}
+
+func (s *Server) persistAutomationControlLoopIntent(
+	_ context.Context,
+	policy model.AutomationPolicy,
+	intent model.AutomationActionIntent,
+	observationLayer string,
+) (model.AutomationActionIntent, bool, error) {
+	stored, created, err := s.store.CreateAutomationActionIntent(intent)
+	if err == nil && created {
+		s.appendAutomationControlLoopAudit(policy, stored, observationLayer)
+	}
+	return stored, created, err
 }
 
 func (s *Server) appendAutomationControlLoopAudit(

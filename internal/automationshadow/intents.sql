@@ -92,8 +92,11 @@ BEGIN
         IF NOT FOUND THEN
             RAISE EXCEPTION 'automation shadow policy changed' USING ERRCODE = '40001';
         END IF;
-        IF expires_at_in IS NULL OR expires_at_in <= recorded_at OR expires_at_in > recorded_at + interval '24 hours' THEN
-            RAISE EXCEPTION 'automation shadow intent expired or out of bounds' USING ERRCODE = '22023';
+        IF expires_at_in IS NULL OR expires_at_in > recorded_at + interval '24 hours' THEN
+            RAISE EXCEPTION 'automation shadow intent expiry is out of bounds' USING ERRCODE = '22023';
+        END IF;
+        IF expires_at_in <= recorded_at THEN
+            RAISE EXCEPTION 'automation observation expired before its first commit' USING ERRCODE = 'FG001';
         END IF;
         INSERT INTO public.fugue_automation_action_intents (
             id, tenant_id, project_id, policy_id, policy_generation, rule_id, scope_type, scope_id,
@@ -113,3 +116,40 @@ BEGIN
 END
 $body$;
 REVOKE ALL ON FUNCTION fugue_automation_shadow.append_intent_v1(jsonb) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION fugue_automation_shadow.append_audited_intent_v1(candidate jsonb, observation_layer text)
+RETURNS TABLE (intent jsonb, created boolean)
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $body$
+BEGIN
+    IF observation_layer IS NULL OR observation_layer NOT IN ('app', 'edge', 'none') THEN
+        RAISE EXCEPTION 'invalid automation observation layer' USING ERRCODE = '22023';
+    END IF;
+    SELECT r.intent, r.created INTO STRICT intent, created
+    FROM fugue_automation_shadow.append_intent_v1(candidate) AS r;
+    IF created THEN
+        INSERT INTO public.fugue_audit_events (
+            id, tenant_id, actor_type, actor_id, action, target_type, target_id, metadata_json, created_at
+        ) VALUES (
+            'audit_shadow_intent_' || (intent->>'id'), intent->>'tenant_id', 'system',
+            'automation-shadow-control-loop', 'automation.policy.evaluate_control_loop', 'automation_policy',
+            intent->>'policy_id', jsonb_build_object(
+                'app_id', intent->'scope'->>'id', 'project_id', intent->>'project_id',
+                'policy_generation', intent->>'policy_generation', 'rule_id', intent->>'rule_id',
+                'mode', intent->>'mode', 'matched', 'true', 'would_action', 'true',
+                'production_mutation_allowed', 'false',
+                'matching_samples', intent->'decision'->>'matching_samples',
+                'failure_domains', jsonb_array_length(COALESCE(intent->'decision'->'failure_domains', '[]'::jsonb))::text,
+                'evidence_hash', intent->>'evidence_hash', 'source', intent->>'source',
+                'observation_layer', observation_layer,
+                'window_started_at', intent->'evidence'->>'window_started_at',
+                'window_ended_at', intent->'evidence'->>'window_ended_at',
+                'intent_id', intent->>'id', 'idempotency_key', intent->>'idempotency_key', 'intent_created', 'true'
+            ), (intent->>'created_at')::timestamptz
+        );
+    END IF;
+    RETURN NEXT;
+END
+$body$;
+REVOKE ALL ON FUNCTION fugue_automation_shadow.append_audited_intent_v1(jsonb, text) FROM PUBLIC;
