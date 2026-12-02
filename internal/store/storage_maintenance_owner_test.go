@@ -10,6 +10,8 @@ import (
 	"fugue/internal/model"
 )
 
+const testBackupMaintenanceOwnerKey = "backup-maintenance-writer/v1"
+
 func TestPostgresStorageMaintenanceOwnerPreservesIntents(t *testing.T) {
 	const fixture = "storage-maintenance-owner"
 	api := newStoreTestDatabase(t, fixture)
@@ -51,11 +53,11 @@ func TestPostgresStorageMaintenanceOwnerPreservesIntents(t *testing.T) {
 			t.Fatalf("could not update fixture owner: held=%v err=%v", held, err)
 		}
 	}
-	setOwner(backupMaintenanceOwnerKey, "worker")
+	setOwner(testBackupMaintenanceOwnerKey, "worker")
 	if err := api.WithAPIStorageMaintenance(ctx, run); err != nil || runs != 2 || backupRuns != 1 {
 		t.Fatalf("backup transfer affected workspace ownership or allowed API backup work: runs=%d backup=%d err=%v", runs, backupRuns, err)
 	}
-	setOwner(backupMaintenanceOwnerKey, "unknown")
+	setOwner(testBackupMaintenanceOwnerKey, "unknown")
 	if err := api.WithAPIStorageMaintenance(ctx, run); err == nil || runs != 3 || backupRuns != 1 {
 		t.Fatalf("unknown backup owner did not fence only the backup lane: runs=%d backup=%d err=%v", runs, backupRuns, err)
 	}
@@ -102,7 +104,7 @@ func TestPostgresAPIStorageMaintenanceCannotWriteAfterLockSessionDies(t *testing
 			t.Fatal("the fixture did not terminate the API lock session")
 		}
 		if held, err := peer.WithAdvisoryLock(ctx, storageMaintenanceLock, func() error {
-			_, err := peer.db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'worker')`, backupMaintenanceOwnerKey)
+			_, err := peer.db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'worker')`, testBackupMaintenanceOwnerKey)
 			return err
 		}); err != nil || !held {
 			t.Fatalf("transfer required the old API lock: held=%v err=%v", held, err)

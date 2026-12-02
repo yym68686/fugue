@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/backuppg"
 
 	"github.com/DATA-DOG/go-sqlmock"
 )
@@ -25,7 +26,7 @@ func TestPGBackupArtifactPhysicalCleanupIsRestoreSafeAndDurable(t *testing.T) {
 
 	mock.ExpectQuery(`(?s)FROM fugue_backup_artifacts WHERE status IN \('deleted', 'expired'\).*physical_deleted_at IS NULL.*NOT EXISTS \(.*fugue_backup_restore_plans.*status NOT IN \('succeeded', 'failed', 'canceled'\).*NOT EXISTS \(.*fugue_backup_restore_runs.*ORDER BY physical_delete_attempted_at ASC NULLS FIRST, deleted_at ASC, id ASC LIMIT \$2`).
 		WithArgs(cutoff, 20).
-		WillReturnRows(sqlmock.NewRows(strings.Split(backupArtifactReturningColumns(), ", ")))
+		WillReturnRows(sqlmock.NewRows(strings.Split(backuppg.ArtifactColumns(), ", ")))
 	candidates, err := stateStore.ListBackupArtifactCleanupCandidates(BackupArtifactCleanupFilter{Before: cutoff, Limit: 20})
 	if err != nil {
 		t.Fatalf("list physical cleanup candidates: %v", err)
@@ -83,7 +84,7 @@ func TestPGFailedBackupRunObjectCleanupIsDurableAndArtifactSafe(t *testing.T) {
 
 	mock.ExpectQuery(`(?s)FROM fugue_backup_runs WHERE status IN \('failed', 'canceled'\).*COALESCE\(finished_at, updated_at\) <= \$1.*orphan_cleanup_at IS NULL.*NOT EXISTS \(.*fugue_backup_artifacts.*ORDER BY orphan_cleanup_attempted_at ASC NULLS FIRST`).
 		WithArgs(cutoff, 20).
-		WillReturnRows(sqlmock.NewRows(strings.Split(backupRunReturningColumns(), ", ")))
+		WillReturnRows(sqlmock.NewRows(strings.Split(backuppg.RunColumns(), ", ")))
 	runs, err := stateStore.ListFailedBackupRunObjectCleanupCandidates(BackupRunObjectCleanupFilter{Before: cutoff, Limit: 20})
 	if err != nil {
 		t.Fatalf("list failed-run cleanup candidates: %v", err)

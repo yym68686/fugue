@@ -31,6 +31,8 @@ API_PATHS = ("cmd/fugue-api/main.go", "internal/api/backup.go", "internal/api/ba
 WORKER_PATHS = ("Dockerfile.backup-execution-worker", "cmd/fugue-backup-execution-worker", "internal/backupworker",
                 "internal/store/backup.go", "internal/store/backup_execution_worker.go",
                 "internal/store/backup_execution_cleanup_worker.go", "internal/store/backup_execution_source.go",
+                "internal/store/backupexecutionpg", "internal/store/internal/appstatuspg/deletion.go",
+                "internal/store/internal/backuppg", "internal/store/internal/workspacetransfer/snapshots.go",
                 "internal/store/contract/backup.go", "internal/store/internal/backupfence",
                 "internal/schemamigrate/backup_execution_worker.sql", "internal/schemamigrate/backup_execution_cleanup_worker.sql")
 

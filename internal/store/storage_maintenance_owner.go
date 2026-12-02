@@ -9,12 +9,13 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/storagemaintenance"
 	"fugue/internal/store/contract"
+	"fugue/internal/store/internal/backupfence"
+	"fugue/internal/store/internal/backuppg"
 )
 
 const (
 	storageMaintenanceLock     = "fugue-storage-maintenance-v1"
 	storageMaintenanceOwnerKey = "storage-maintenance-writer/v1"
-	backupMaintenanceOwnerKey  = "backup-maintenance-writer/v1"
 )
 
 // APIStorageMaintenanceQueue binds the runner's queue changes and recovery
@@ -51,7 +52,7 @@ func (s *Store) withAPIStorageMaintenance(ctx context.Context, allowBackup bool,
 		return err
 	}
 	defer conn.Close()
-	locked, release, err := tryBackupMaintenanceLock(ctx, conn, storageMaintenanceLock, false)
+	locked, release, err := backupfence.TryMaintenanceLock(ctx, conn, storageMaintenanceLock, false)
 	if err != nil || !locked {
 		return err
 	}
@@ -63,7 +64,7 @@ func (s *Store) withAPIStorageMaintenance(ctx context.Context, allowBackup bool,
 	var backupAPI bool
 	var backupErr error
 	if allowBackup {
-		backupAPI, backupErr = storageMaintenanceOwnedByAPI(ctx, conn, backupMaintenanceOwnerKey)
+		backupAPI, backupErr = storageMaintenanceOwnedByAPI(ctx, conn, backupfence.MaintenanceOwnerKey)
 	}
 	queue := APIStorageMaintenanceQueue{Store: s, ctx: ctx, conn: conn, includeBackup: backupAPI}
 	return errors.Join(backupErr, run(queue, backupAPI))
@@ -109,7 +110,7 @@ func (q APIStorageMaintenanceQueue) RecoverCompletedBackupArtifact(artifact mode
 	if !q.includeBackup {
 		return model.BackupArtifact{}, ErrConflict
 	}
-	if err := validateRecoveredBackupArtifact(artifact, run); err != nil {
+	if err := backuppg.ValidateRecoveredArtifact(artifact, run); err != nil {
 		return model.BackupArtifact{}, err
 	}
 	return createBackupArtifactTransaction(q.ctx, q.conn, artifact, "", &run)
@@ -122,7 +123,7 @@ func (q APIStorageMaintenanceQueue) WithAdvisoryLock(ctx context.Context, key st
 	if !q.includeBackup {
 		return false, ErrConflict
 	}
-	locked, release, err := tryBackupMaintenanceLock(ctx, q.conn, key, false)
+	locked, release, err := backupfence.TryMaintenanceLock(ctx, q.conn, key, false)
 	if err != nil || !locked {
 		return false, err
 	}

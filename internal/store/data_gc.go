@@ -7,6 +7,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/store/contract"
+	"fugue/internal/store/internal/workspacetransfer"
 )
 
 // DataReferenceLock is shared by GC and every operation which can introduce a
@@ -68,7 +69,7 @@ func (s *Store) UpdateDataTransfer(v model.DataTransfer) (model.DataTransfer, er
 				return model.DataTransfer{}, err
 			}
 			cleanupOnly := v.Direction == "prewarm" && v.Status == old.Status && (v.Status == "completed" || v.Status == "canceled" || v.Status == "failed")
-			if (v.Status != "canceled" && v.Status != "failed" && !cleanupOnly) || v.WorkspaceID != old.WorkspaceID || v.Direction != old.Direction || v.Source != old.Source || v.Target != old.Target || v.SnapshotID != old.SnapshotID || digestManifest(v.Manifest) != digestManifest(old.Manifest) {
+			if (v.Status != "canceled" && v.Status != "failed" && !cleanupOnly) || v.WorkspaceID != old.WorkspaceID || v.Direction != old.Direction || v.Source != old.Source || v.Target != old.Target || v.SnapshotID != old.SnapshotID || workspacetransfer.ManifestDigest(v.Manifest) != workspacetransfer.ManifestDigest(old.Manifest) {
 				return model.DataTransfer{}, ErrDataWorkspaceRetiring
 			}
 		}

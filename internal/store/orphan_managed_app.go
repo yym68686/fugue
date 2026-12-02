@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/appstatuspg"
 )
 
 type orphanManagedAppAdoption struct {
@@ -51,7 +52,7 @@ func prepareOrphanManagedAppAdoption(snapshot model.App, now time.Time) (orphanM
 	if appID == "" || tenantID == "" || projectID == "" || name == "" {
 		return orphanManagedAppAdoption{}, ErrInvalidInput
 	}
-	if hasDeletedAppTombstoneName(name) {
+	if appstatuspg.HasDeletedAppTombstoneName(name) {
 		return orphanManagedAppAdoption{}, ErrInvalidInput
 	}
 

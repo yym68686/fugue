@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/backuppg"
 )
 
 // ReconcileBackupRetention retries retention independently of new successful
@@ -107,7 +108,7 @@ func reconcileRetentionCandidates(parent context.Context, db backupTransactionDB
 	defer tx.Rollback()
 	// Policy writers take an exclusive row lock. Keep the retention decision
 	// consistent with the policy until all expiry transitions commit.
-	policy, err = scanBackupPolicy(tx.QueryRowContext(ctx, backupPolicySelectSQL()+` WHERE id=$1 FOR SHARE`, policy.ID))
+	policy, err = backuppg.ScanPolicy(tx.QueryRowContext(ctx, backupPolicySelectSQL()+` WHERE id=$1 FOR SHARE`, policy.ID))
 	if err != nil {
 		return mapDBErr(err)
 	}

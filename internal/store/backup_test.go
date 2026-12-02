@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/store/internal/backupfence"
+	"fugue/internal/store/internal/backuppg"
 )
 
 func TestDefaultBackupPolicyIsControlPlaneHourlyRetainThree(t *testing.T) {
@@ -335,35 +336,6 @@ func TestMarkBackupArtifactDeletedEnforcesTenantOwnership(t *testing.T) {
 	}
 	if _, err := stateStore.MarkBackupArtifactDeleted(victimArtifact.ID, "", true); err != nil {
 		t.Fatalf("platform admin delete victim artifact: %v", err)
-	}
-}
-
-func TestBackupScheduleDueCalculation(t *testing.T) {
-	after := time.Date(2026, 6, 13, 10, 17, 30, 0, time.UTC)
-	tests := []struct {
-		name     string
-		schedule string
-		want     time.Time
-	}{
-		{name: "default hourly", schedule: model.BackupDefaultSchedule, want: time.Date(2026, 6, 13, 11, 0, 0, 0, time.UTC)},
-		{name: "hourly shortcut", schedule: "@hourly", want: time.Date(2026, 6, 13, 11, 0, 0, 0, time.UTC)},
-		{name: "every fifteen", schedule: "*/15 * * * *", want: time.Date(2026, 6, 13, 10, 30, 0, 0, time.UTC)},
-		{name: "fixed minute", schedule: "20 * * * *", want: time.Date(2026, 6, 13, 10, 20, 0, 0, time.UTC)},
-		{name: "every six hours", schedule: "0 */6 * * *", want: time.Date(2026, 6, 13, 12, 0, 0, 0, time.UTC)},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := nextBackupRunAfter(tt.schedule, after)
-			if err != nil {
-				t.Fatalf("expected next run for %q: %v", tt.schedule, err)
-			}
-			if !got.Equal(tt.want) {
-				t.Fatalf("expected %s, got %s", tt.want, *got)
-			}
-		})
-	}
-	if got, err := nextBackupRunAfter("bad schedule", after); err == nil || got != nil {
-		t.Fatalf("expected invalid schedule to fail closed, got %v err=%v", got, err)
 	}
 }
 
@@ -1418,14 +1390,14 @@ func TestPolicyBackedAppDatabaseRunPersistsCurrentPlacementWithoutChangingIdenti
 	if err != nil {
 		t.Fatalf("create rebound run: %v", err)
 	}
-	if !backupTargetsEqual(run.Target, currentTarget) {
+	if !backuppg.TargetsEqual(run.Target, currentTarget) {
 		t.Fatalf("expected run to persist current placement, got %+v", run.Target)
 	}
 	saved, err := stateStore.GetBackupPolicy(policy.ID, "", true)
 	if err != nil {
 		t.Fatalf("get rebound policy: %v", err)
 	}
-	if !backupTargetsEqual(saved.Target, currentTarget) {
+	if !backuppg.TargetsEqual(saved.Target, currentTarget) {
 		t.Fatalf("expected policy placement to be rebound atomically with run creation, got %+v", saved.Target)
 	}
 
@@ -1445,7 +1417,7 @@ func TestPolicyBackedAppDatabaseRunPersistsCurrentPlacementWithoutChangingIdenti
 	if err != nil {
 		t.Fatalf("create policy-authoritative run: %v", err)
 	}
-	if !backupTargetsEqual(second.Target, currentTarget) {
+	if !backuppg.TargetsEqual(second.Target, currentTarget) {
 		t.Fatalf("expected stable policy identity to reject proposed target replacement, got %+v", second.Target)
 	}
 }

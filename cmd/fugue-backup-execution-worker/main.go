@@ -23,6 +23,8 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/storagemaintenance"
 	"fugue/internal/store"
+	"fugue/internal/store/backupexecutionpg"
+	"fugue/internal/store/contract"
 )
 
 const (
@@ -31,12 +33,12 @@ const (
 )
 
 var (
-	_ backupworker.ExecutionStore = (*store.BackupExecutionWorker)(nil)
-	_ backupworker.ScheduleStore  = (*store.BackupExecutionWorker)(nil)
-	_ backupworker.TargetStore    = (*store.BackupExecutionWorker)(nil)
+	_ backupworker.ExecutionStore = (*backupexecutionpg.BackupExecutionWorker)(nil)
+	_ backupworker.ScheduleStore  = (*backupexecutionpg.BackupExecutionWorker)(nil)
+	_ backupworker.TargetStore    = (*backupexecutionpg.BackupExecutionWorker)(nil)
 	_ interface {
 		ListUnpublishedBackupRetries(context.Context, int) ([]model.BackupRun, error)
-	} = (*store.BackupExecutionWorker)(nil)
+	} = (*backupexecutionpg.BackupExecutionWorker)(nil)
 )
 
 func main() {
@@ -201,7 +203,7 @@ func run(ctx context.Context) error {
 					cancel()
 					if err == nil {
 						lastScan.Store(scanned.Unix())
-					} else if ctx.Err() == nil && !errors.Is(err, store.ErrConflict) {
+					} else if ctx.Err() == nil && !errors.Is(err, contract.ErrConflict) {
 						logger.Print("backup scheduler could not persist its scan")
 					}
 				}
@@ -234,12 +236,12 @@ func run(ctx context.Context) error {
 	}
 }
 
-func runStorageMaintenance(ctx context.Context, db *store.BackupExecutionWorker, kube *backupworker.Kubernetes, logger *log.Logger) {
+func runStorageMaintenance(ctx context.Context, db *backupexecutionpg.BackupExecutionWorker, kube *backupworker.Kubernetes, logger *log.Logger) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
 		pass, cancel := context.WithTimeout(ctx, 4*time.Minute)
-		err := db.WithBackupMaintenanceQueue(pass, func(queue store.BackupMaintenanceQueue) error {
+		err := db.WithBackupMaintenanceQueue(pass, func(queue backupexecutionpg.BackupMaintenanceQueue) error {
 			recovery := backupworker.LonghornRecovery{
 				Store: queue, OpenClient: func() (backupworker.LonghornClient, error) { return kube, nil },
 				Enabled: backupworker.LonghornBackupEnabled(), Namespace: os.Getenv(backupworker.LonghornBackupNamespaceEnv),
@@ -265,7 +267,7 @@ func runStorageMaintenance(ctx context.Context, db *store.BackupExecutionWorker,
 	}
 }
 
-func newBackupExecution(db *store.BackupExecutionWorker, kube *backupworker.Kubernetes, coordination backupworker.CoordinationConfig,
+func newBackupExecution(db *backupexecutionpg.BackupExecutionWorker, kube *backupworker.Kubernetes, coordination backupworker.CoordinationConfig,
 	logger *log.Logger, sourceDSN string, describe func(*model.BackupManifest), dispatch func(context.Context, string)) (backupworker.Executor, backupworker.Scheduler) {
 	hostname, _ := os.Hostname()
 	timeout, err := time.ParseDuration(strings.TrimSpace(os.Getenv("FUGUE_BACKUP_RUN_TIMEOUT")))
@@ -312,7 +314,7 @@ func newBackupExecution(db *store.BackupExecutionWorker, kube *backupworker.Kube
 	return executor, scheduler
 }
 
-func backupHealth(ctx context.Context, db *store.BackupExecutionWorker, kube *backupworker.Kubernetes,
+func backupHealth(ctx context.Context, db *backupexecutionpg.BackupExecutionWorker, kube *backupworker.Kubernetes,
 	coordination backupworker.CoordinationConfig, mode string, lastScan *atomic.Int64) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })

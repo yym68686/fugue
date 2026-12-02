@@ -4,37 +4,11 @@ import (
 	"strings"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/appstatuspg"
 )
 
-func isDeletedPhase(phase string) bool {
-	return strings.EqualFold(strings.TrimSpace(phase), "deleted")
-}
-
-func hasDeletedAppTombstoneName(name string) bool {
-	name = model.SlugifyOptional(name)
-	if name == "" {
-		return false
-	}
-	return strings.HasSuffix(name, "-deleted") || strings.Contains(name, "-deleted-")
-}
-
 func isDeletedApp(app model.App) bool {
-	if isDeletedPhase(app.Status.Phase) {
-		return true
-	}
-	if !hasDeletedAppTombstoneName(app.Name) {
-		return false
-	}
-	if app.Spec.Replicas > 0 {
-		return false
-	}
-	if app.Status.CurrentReplicas > 0 {
-		return false
-	}
-	if strings.TrimSpace(app.Status.CurrentRuntimeID) != "" {
-		return false
-	}
-	return true
+	return appstatuspg.IsDeletedApp(app)
 }
 
 func fallbackLiveAppPhase(app model.App) (string, bool) {
