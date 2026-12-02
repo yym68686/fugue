@@ -158,6 +158,9 @@ func (s *Service) Run(ctx context.Context) error {
 	if s.Logger == nil {
 		s.Logger = log.Default()
 	}
+	if s.Config.PassiveASNInputPublisherEnabled && (!s.Config.LeaderElectionEnabled || strings.TrimSpace(s.Config.DatabaseURL) == "") {
+		return errors.New("passive ASN input publisher requires controller leader election and PostgreSQL")
+	}
 	if err := s.Store.Init(); err != nil {
 		return err
 	}
@@ -271,6 +274,12 @@ func (s *Service) runActiveLoop(ctx context.Context) error {
 		defer stopProjection()
 		stopGate := s.startPeriodicReconcile(ctx, 30*time.Second, "automation gate projection", s.Store.RefreshAutomationShadowGate)
 		defer stopGate()
+		if s.Config.PassiveASNInputPublisherEnabled && s.Config.LeaderElectionEnabled {
+			stopInventory := s.startPeriodicReconcile(ctx, 15*time.Second, "passive ASN inventory projection", s.Store.RefreshPassiveASNRouteInventory)
+			defer stopInventory()
+			stopMapping := s.startPeriodicReconcile(ctx, 15*time.Second, "passive ASN client mapping projection", s.Store.RefreshPassiveASNClientMapping)
+			defer stopMapping()
+		}
 	}
 	if s.Config.ForegroundImportWorkers < 0 {
 		s.Config.ForegroundImportWorkers = 0
