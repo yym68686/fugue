@@ -499,7 +499,7 @@ func TestEdgeHeartbeatDiscoversPublicEndpointFromClusterNode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create edge token: %v", err)
 	}
-	server.clusterNodeInventoryCache.Set(clusterNodeInventoryCacheKey, []clusterNodeSnapshot{{
+	server.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{{
 		node: model.ClusterNode{
 			Name:       "vps-591f4447",
 			Region:     "north-america",

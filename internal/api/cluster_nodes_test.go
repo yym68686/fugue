@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"fugue/internal/api/internal/responsecache"
+	"fugue/internal/api/internal/clusterinventory"
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
@@ -1578,10 +1578,10 @@ func TestLoadClusterNodeInventoryReturnsStaleSnapshotWhileBackgroundRefreshUpdat
 	}
 	var cacheClock atomic.Int64
 	cacheClock.Store(time.Now().Add(-defaultClusterNodeInventoryCacheTTL - time.Second).UnixNano())
-	server.clusterNodeInventoryCache = responsecache.New[[]clusterNodeSnapshot](defaultClusterNodeInventoryCacheTTL, func() time.Time {
+	server.clusterNodeInventoryCache = clusterinventory.New[[]clusterNodeSnapshot](defaultClusterNodeInventoryCacheTTL, func() time.Time {
 		return time.Unix(0, cacheClock.Load())
 	})
-	server.clusterNodeInventoryCache.Set(clusterNodeInventoryCacheKey, []clusterNodeSnapshot{
+	server.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{
 		{
 			node: model.ClusterNode{Name: "stale-node"},
 		},
@@ -1598,7 +1598,7 @@ func TestLoadClusterNodeInventoryReturnsStaleSnapshotWhileBackgroundRefreshUpdat
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if refreshed, ok := server.clusterNodeInventoryCache.Get(clusterNodeInventoryCacheKey); ok &&
+		if refreshed, ok := server.clusterNodeInventoryCache.Get(); ok &&
 			len(refreshed) == 1 && refreshed[0].node.Name == "fresh-node" {
 			if summaryCalls.Load() == 0 {
 				t.Fatal("expected background refresh to read node summaries")
@@ -1638,7 +1638,7 @@ func TestStartBackgroundWarmersPreloadsClusterNodeInventory(t *testing.T) {
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if snapshots, ok := server.clusterNodeInventoryCache.Get(clusterNodeInventoryCacheKey); ok &&
+		if snapshots, ok := server.clusterNodeInventoryCache.Get(); ok &&
 			len(snapshots) == 1 && snapshots[0].node.Name == "warm-node" {
 			return
 		}

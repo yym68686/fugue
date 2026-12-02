@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/api/internal/clusterinventory"
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
@@ -450,8 +451,8 @@ func testCaptureReleaseRuntimeReadiness(t *testing.T, draining bool) {
 				if _, err := state.UpdateDNSHeartbeat(nodes[0]); err != nil {
 					t.Fatal(err)
 				}
-				fullServer.clusterNodeInventoryCache = newExpiringResponseCache[[]clusterNodeSnapshot](time.Hour)
-				fullServer.clusterNodeInventoryCache.Set(clusterNodeInventoryCacheKey, []clusterNodeSnapshot{
+				fullServer.clusterNodeInventoryCache = clusterinventory.New[[]clusterNodeSnapshot](time.Hour, nil)
+				fullServer.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{
 					{node: model.ClusterNode{Name: "edge-a"}, labels: map[string]string{runtime.EdgeRoleLabelKey: runtime.NodeRoleLabelValue}},
 					{node: model.ClusterNode{Name: "dns-a"}, labels: map[string]string{runtime.DNSRoleLabelKey: runtime.NodeRoleLabelValue}},
 				})

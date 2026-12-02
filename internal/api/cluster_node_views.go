@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/api/internal/nodepolicy"
 	"fugue/internal/model"
 	runtimepkg "fugue/internal/runtime"
 )
@@ -176,12 +177,8 @@ func buildClusterNodeMachineView(machine model.Machine) *model.ClusterNodeMachin
 	}
 }
 
-func machineHasSavedPolicy(machine *model.Machine) bool {
-	return machine != nil && strings.TrimSpace(machine.ID) != ""
-}
-
 func buildClusterNodePolicyView(snapshot clusterNodeSnapshot, machine *model.Machine, runtimeObj *model.Runtime) *model.ClusterNodePolicy {
-	hasSavedPolicy := machineHasSavedPolicy(machine)
+	hasSavedPolicy := nodepolicy.HasSavedMachinePolicy(machine)
 	effectiveAppRuntime := effectiveAppRuntimePolicy(snapshot, !hasSavedPolicy)
 	effectiveBuilds := effectiveBuildPolicy(snapshot)
 	effectiveSharedPool := snapshot.sharedPool
@@ -294,7 +291,7 @@ func clusterNodeSnapshotSchedulable(snapshot clusterNodeSnapshot) bool {
 }
 
 func desiredControlPlaneRole(snapshot clusterNodeSnapshot, machine *model.Machine) string {
-	if machineHasSavedPolicy(machine) {
+	if nodepolicy.HasSavedMachinePolicy(machine) {
 		if role := model.NormalizeMachineControlPlaneRole(machine.Policy.DesiredControlPlaneRole); role != "" {
 			return role
 		}

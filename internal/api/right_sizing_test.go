@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/api/internal/clusterinventory"
 	"fugue/internal/auth"
 	"fugue/internal/model"
 	"fugue/internal/store"
@@ -567,13 +568,13 @@ func TestAutoRightSizingAdmissionAllowsSharedRWX(t *testing.T) {
 
 func TestAutoRightSizingAdmissionBlocksInsufficientActualCPUHeadroom(t *testing.T) {
 	server := &Server{
-		clusterNodeInventoryCache: newExpiringResponseCache[[]clusterNodeSnapshot](time.Minute),
+		clusterNodeInventoryCache: clusterinventory.New[[]clusterNodeSnapshot](time.Minute, nil),
 		newClusterNodeClient: func() (*clusterNodeClient, error) {
 			return nil, errors.New("cached inventory should be used")
 		},
 	}
 	allocatableCPU, usedCPU, freeMemory := int64(1000), int64(800), int64(512*1024*1024)
-	server.clusterNodeInventoryCache.Set(clusterNodeInventoryCacheKey, []clusterNodeSnapshot{{
+	server.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{{
 		node: model.ClusterNode{
 			Status: "ready",
 			CPU: &model.ClusterNodeCPUStats{
@@ -595,13 +596,13 @@ func TestAutoRightSizingAdmissionBlocksInsufficientActualCPUHeadroom(t *testing.
 
 func TestAutoRightSizingAdmissionIgnoresCPURequestPressure(t *testing.T) {
 	server := &Server{
-		clusterNodeInventoryCache: newExpiringResponseCache[[]clusterNodeSnapshot](time.Minute),
+		clusterNodeInventoryCache: clusterinventory.New[[]clusterNodeSnapshot](time.Minute, nil),
 		newClusterNodeClient: func() (*clusterNodeClient, error) {
 			return nil, errors.New("cached inventory should be used")
 		},
 	}
 	allocatableCPU, usedCPU, schedulableCPU, freeMemory := int64(1000), int64(100), int64(0), int64(512*1024*1024)
-	server.clusterNodeInventoryCache.Set(clusterNodeInventoryCacheKey, []clusterNodeSnapshot{{
+	server.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{{
 		node: model.ClusterNode{
 			Status: "ready",
 			CPU: &model.ClusterNodeCPUStats{
@@ -624,13 +625,13 @@ func TestAutoRightSizingAdmissionIgnoresCPURequestPressure(t *testing.T) {
 
 func TestAutoRightSizingAdmissionBlocksInsufficientMemory(t *testing.T) {
 	server := &Server{
-		clusterNodeInventoryCache: newExpiringResponseCache[[]clusterNodeSnapshot](time.Minute),
+		clusterNodeInventoryCache: clusterinventory.New[[]clusterNodeSnapshot](time.Minute, nil),
 		newClusterNodeClient: func() (*clusterNodeClient, error) {
 			return nil, errors.New("cached inventory should be used")
 		},
 	}
 	allocatableCPU, usedCPU, freeMemory := int64(1000), int64(100), int64(128*1024*1024)
-	server.clusterNodeInventoryCache.Set(clusterNodeInventoryCacheKey, []clusterNodeSnapshot{{
+	server.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{{
 		node: model.ClusterNode{
 			Status: "ready",
 			CPU: &model.ClusterNodeCPUStats{

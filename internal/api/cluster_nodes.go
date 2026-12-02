@@ -19,6 +19,8 @@ import (
 	"sync"
 	"time"
 
+	"fugue/internal/api/internal/clusterinventory"
+	"fugue/internal/api/internal/nodepolicy"
 	"fugue/internal/api/internal/sharedlocation"
 	"fugue/internal/httpx"
 	"fugue/internal/kubeauth"
@@ -34,9 +36,9 @@ const (
 	clusterNodeCNPGPodLabelSelector     = "app.kubernetes.io/managed-by=cloudnative-pg,cnpg.io/cluster"
 	clusterNodeCNPGClusterLabel         = "cnpg.io/cluster"
 	clusterNodeStatsConcurrency         = 4
-	clusterNodeConditionReady           = "Ready"
+	clusterNodeConditionReady           = nodepolicy.ConditionReady
 	clusterNodeConditionMemory          = "MemoryPressure"
-	clusterNodeConditionDisk            = "DiskPressure"
+	clusterNodeConditionDisk            = nodepolicy.ConditionDiskPressure
 	clusterNodeLabelRegion              = "topology.kubernetes.io/region"
 	clusterNodeLabelLegacyRegion        = "failure-domain.beta.kubernetes.io/region"
 	clusterNodeLabelZone                = "topology.kubernetes.io/zone"
@@ -45,17 +47,15 @@ const (
 	clusterNodeLabelPublicIP            = "fugue.io/public-ip"
 	clusterNodeAnnotationCountry        = "fugue.io/location-country"
 	clusterNodeAnnotationK3sHost        = "k3s.io/hostname"
-	defaultClusterNodeInventoryCacheTTL = 30 * time.Second
-	clusterNodeInventoryMaxStale        = 5 * time.Minute
+	defaultClusterNodeInventoryCacheTTL = clusterinventory.FreshFor
 	clusterNodeInventoryRefreshTimeout  = 5 * time.Second
-	clusterNodeInventoryWarmInterval    = 25 * time.Second
 	clusterNodeHTTPIdleConnTimeout      = 30 * time.Second
 	clusterNodeHTTPMaxIdleConns         = 16
 	clusterNodeHTTPMaxIdleConnsPerHost  = 8
 	clusterNodeHTTPTLSHandshakeTimeout  = 5 * time.Second
-	tenantSharedClusterNodeName         = "internal-cluster"
-	tenantSharedClusterRegion           = "Multiple countries"
-	tenantSharedRuntimeID               = model.DefaultManagedRuntimeID
+	tenantSharedClusterNodeName         = clusterinventory.SharedNodeName
+	tenantSharedClusterRegion           = clusterinventory.SharedNodeRegion
+	tenantSharedRuntimeID               = clusterinventory.SharedRuntimeID
 	clusterJoinTokenNamespace           = "kube-system"
 	clusterJoinTokenSecretPrefix        = "bootstrap-token-"
 	clusterJoinTokenLabelManaged        = "fugue.pro/cluster-join-bootstrap"
@@ -144,18 +144,12 @@ type kubeNode struct {
 	} `json:"status"`
 }
 
-type kubeNodeTaint struct {
-	Key    string `json:"key,omitempty"`
-	Value  string `json:"value,omitempty"`
-	Effect string `json:"effect,omitempty"`
-}
+type kubeNodeTaint = nodepolicy.Taint
 
-type kubeNodeCondition struct {
-	Type               string `json:"type"`
-	Status             string `json:"status"`
-	Reason             string `json:"reason,omitempty"`
-	Message            string `json:"message,omitempty"`
-	LastTransitionTime string `json:"lastTransitionTime,omitempty"`
+type kubeNodeCondition = nodepolicy.Condition
+
+func (n kubeNode) placementState() nodepolicy.NodeState {
+	return nodepolicy.NodeState{Labels: n.Metadata.Labels, Conditions: n.Status.Conditions, Taints: n.Spec.Taints}
 }
 
 type clusterNodePodList struct {
@@ -273,26 +267,10 @@ type kubeNodeSummaryVolumeRef struct {
 	Namespace string `json:"namespace,omitempty"`
 }
 
-const clusterNodeInventoryCacheKey = "shared"
-
 func (s *Server) loadClusterNodeInventory(ctx context.Context) ([]clusterNodeSnapshot, error) {
 	timings := serverTimingFromContext(ctx)
 	startedAt := time.Now()
-	now := time.Now()
-
-	if entry, ok := s.clusterNodeInventoryCache.Entry(clusterNodeInventoryCacheKey); ok {
-		if now.Before(entry.ExpiresAt) {
-			timings.Add("cluster_inventory", time.Since(startedAt))
-			return entry.Value, nil
-		}
-		if now.Before(entry.ExpiresAt.Add(clusterNodeInventoryMaxStale)) {
-			s.refreshClusterNodeInventoryAsync()
-			timings.Add("cluster_inventory", time.Since(startedAt))
-			return entry.Value, nil
-		}
-	}
-
-	snapshots, err := s.refreshClusterNodeInventory(ctx)
+	snapshots, err := s.clusterNodeInventoryCache.Read(ctx, s.clusterInventorySource())
 	timings.Add("cluster_inventory", time.Since(startedAt))
 	if err != nil {
 		return nil, err
@@ -308,7 +286,7 @@ func (s *Server) StartBackgroundWarmers(ctx context.Context) <-chan struct{} {
 		return done
 	}
 	return joinWarmerTasks(
-		s.startClusterNodeInventoryWarmLoop(ctx),
+		s.clusterNodeInventoryCache.Start(ctx, s.clusterInventorySource()),
 		s.startConsoleObservationWarmLoop(ctx),
 		s.startResourceUsageSamplingLoop(ctx),
 		s.startRightSizingAutoApplyLoop(ctx),
@@ -327,34 +305,6 @@ func (s *Server) shouldWarmClusterNodeInventory() bool {
 		strings.TrimSpace(os.Getenv("KUBERNETES_SERVICE_PORT")) != ""
 }
 
-func (s *Server) startClusterNodeInventoryWarmLoop(ctx context.Context) <-chan struct{} {
-	// Start the singleflight before the other warmers can read inventory.
-	first := s.refreshClusterNodeInventoryWithContextAsync(ctx)
-	return startWarmerTask(context.Background(), func() {
-		<-first
-		ticker := time.NewTicker(clusterNodeInventoryWarmInterval)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				if ctx.Err() == nil {
-					<-s.refreshClusterNodeInventoryWithContextAsync(ctx)
-				}
-			}
-		}
-	})
-}
-
-func (s *Server) clusterNodeInventoryRefreshContext(parent context.Context) (context.Context, context.CancelFunc) {
-	if parent == nil {
-		return context.WithTimeout(context.Background(), clusterNodeInventoryRefreshTimeout)
-	}
-	return context.WithTimeout(parent, clusterNodeInventoryRefreshTimeout)
-}
-
 func (s *Server) fetchClusterNodeInventory(ctx context.Context) ([]clusterNodeSnapshot, error) {
 	clientFactory := s.newClusterNodeClient
 	if clientFactory == nil {
@@ -367,67 +317,41 @@ func (s *Server) fetchClusterNodeInventory(ctx context.Context) ([]clusterNodeSn
 	}
 	defer client.closeIdleConnections()
 
-	refreshCtx, cancel := s.clusterNodeInventoryRefreshContext(ctx)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	refreshCtx, cancel := context.WithTimeout(ctx, clusterNodeInventoryRefreshTimeout)
 	defer cancel()
 
 	return client.listClusterNodeInventory(refreshCtx)
 }
 
 func (s *Server) refreshClusterNodeInventory(ctx context.Context) ([]clusterNodeSnapshot, error) {
-	return s.clusterNodeInventoryCache.Load(
-		clusterNodeInventoryCacheKey,
-		func() ([]clusterNodeSnapshot, error) {
-			return s.fetchClusterNodeInventory(ctx)
+	return s.clusterNodeInventoryCache.Load(ctx, s.fetchClusterNodeInventory)
+}
+
+func (s *Server) clusterInventorySource() clusterinventory.Source[[]clusterNodeSnapshot] {
+	return clusterinventory.Source[[]clusterNodeSnapshot]{
+		Fetch:     s.fetchClusterNodeInventory,
+		Reconcile: s.reconcileClusterInventory,
+		Report: func(err error) {
+			if s.log != nil {
+				s.log.Printf("cluster inventory background refresh error: %v", err)
+			}
 		},
-	)
-}
-
-func (s *Server) refreshClusterNodeInventoryAsync() {
-	s.refreshClusterNodeInventoryWithContextAsync(context.Background())
-}
-
-func (s *Server) refreshClusterNodeInventoryWithContextAsync(ctx context.Context) <-chan struct{} {
-	if s == nil {
-		done := make(chan struct{})
-		close(done)
-		return done
 	}
+}
 
-	ch := s.clusterNodeInventoryCache.RefreshAsync(clusterNodeInventoryCacheKey, func() ([]clusterNodeSnapshot, error) {
-		value, err := s.fetchClusterNodeInventory(ctx)
-		if err != nil {
-			var zero []clusterNodeSnapshot
-			return zero, err
-		}
-		if err := s.syncBootstrapControlPlaneMachinesFromSnapshots(value); err != nil {
-			var zero []clusterNodeSnapshot
-			return zero, err
-		}
-		value, _, err = s.reconcileSharedPoolPolicyDriftFromSnapshots(value)
-		if err != nil {
-			var zero []clusterNodeSnapshot
-			return zero, err
-		}
-		value, _, err = s.reconcileLegacyBuildTierLabelsFromSnapshots(value)
-		if err != nil {
-			var zero []clusterNodeSnapshot
-			return zero, err
-		}
-		// Publish only after every store and node-policy reconciliation has
-		// completed. Callers use the cache as the completed-refresh signal;
-		// publishing the fetched snapshot earlier lets teardown race the
-		// remaining durable store writes.
-		s.clusterNodeInventoryCache.Set(clusterNodeInventoryCacheKey, value)
-		return value, nil
-	})
-
-	return startWarmerTask(context.Background(), func() {
-		result, ok := <-ch
-		if !ok || result.Err == nil || s.log == nil {
-			return
-		}
-		s.log.Printf("cluster inventory background refresh error: %v", result.Err)
-	})
+func (s *Server) reconcileClusterInventory(snapshots []clusterNodeSnapshot) ([]clusterNodeSnapshot, error) {
+	if err := s.syncBootstrapControlPlaneMachinesFromSnapshots(snapshots); err != nil {
+		return nil, err
+	}
+	snapshots, _, err := s.reconcileSharedPoolPolicyDriftFromSnapshots(snapshots)
+	if err != nil {
+		return nil, err
+	}
+	snapshots, _, err = s.reconcileLegacyBuildTierLabelsFromSnapshots(snapshots)
+	return snapshots, err
 }
 
 func (s *Server) reconcileLegacyBuildTierLabelsFromSnapshots(snapshots []clusterNodeSnapshot) ([]clusterNodeSnapshot, bool, error) {
@@ -437,7 +361,7 @@ func (s *Server) reconcileLegacyBuildTierLabelsFromSnapshots(snapshots []cluster
 
 	legacyNodeNames := make(map[string]struct{})
 	for _, snapshot := range snapshots {
-		if strings.TrimSpace(firstNodeLabel(snapshot.labels, legacyBuildTierLabelKey)) == "" {
+		if strings.TrimSpace(firstNodeLabel(snapshot.labels, nodepolicy.LegacyBuildTierLabelKey)) == "" {
 			continue
 		}
 		nodeName := strings.TrimSpace(snapshot.node.Name)
@@ -465,7 +389,7 @@ func (s *Server) reconcileLegacyBuildTierLabelsFromSnapshots(snapshots []cluster
 		patch := map[string]any{
 			"metadata": map[string]any{
 				"labels": map[string]any{
-					legacyBuildTierLabelKey: nil,
+					nodepolicy.LegacyBuildTierLabelKey: nil,
 				},
 			},
 		}
@@ -686,80 +610,16 @@ func (s *Server) syncBootstrapControlPlaneMachinesFromSnapshots(snapshots []clus
 	return err
 }
 
-// Tenant responses collapse the shared pool into one synthetic node so the
-// control plane does not leak internal server count or per-node locations.
 func buildTenantSharedClusterNode(snapshots []resolvedClusterNodeSnapshot, runtimeObj model.Runtime, defaultDisplayRegion string) (model.ClusterNode, bool) {
-	if len(snapshots) == 0 {
-		return model.ClusterNode{}, false
-	}
-
-	mergedWorkloads := make([]model.ClusterNodeWorkload, 0)
-	workloadIndexes := make(map[string]int)
-	status := "unknown"
-	bestStatusRank := -1
-	var createdAt *time.Time
-
+	shared := make([]clusterinventory.SharedNode, 0, len(snapshots))
 	for _, snapshot := range snapshots {
-		rank := clusterNodeStatusRank(snapshot.snapshot.node.Status)
-		if rank > bestStatusRank {
-			bestStatusRank = rank
-			status = snapshot.snapshot.node.Status
-		}
-
-		if snapshot.snapshot.node.CreatedAt != nil {
-			if createdAt == nil || snapshot.snapshot.node.CreatedAt.Before(*createdAt) {
-				next := *snapshot.snapshot.node.CreatedAt
-				createdAt = &next
-			}
-		}
-
-		for _, workload := range snapshot.workloads {
-			key := workload.Kind + "\x00" + workload.ID
-			if index, ok := workloadIndexes[key]; ok {
-				mergedWorkloads[index].PodCount += workload.PodCount
-				mergedWorkloads[index].Pods = append(mergedWorkloads[index].Pods, workload.Pods...)
-				continue
-			}
-
-			workloadIndexes[key] = len(mergedWorkloads)
-			mergedWorkloads = append(mergedWorkloads, workload)
-		}
-	}
-
-	sort.Slice(mergedWorkloads, func(i, j int) bool {
-		if mergedWorkloads[i].Kind != mergedWorkloads[j].Kind {
-			return mergedWorkloads[i].Kind < mergedWorkloads[j].Kind
-		}
-		if mergedWorkloads[i].Name != mergedWorkloads[j].Name {
-			return mergedWorkloads[i].Name < mergedWorkloads[j].Name
-		}
-		return mergedWorkloads[i].ID < mergedWorkloads[j].ID
-	})
-	for index := range mergedWorkloads {
-		sort.Slice(mergedWorkloads[index].Pods, func(i, j int) bool {
-			return mergedWorkloads[index].Pods[i].Name < mergedWorkloads[index].Pods[j].Name
+		node := snapshot.snapshot.node
+		shared = append(shared, clusterinventory.SharedNode{
+			Status: node.Status, Region: node.Region, CreatedAt: node.CreatedAt,
+			CountryCode: snapshot.snapshot.countryCode, Workloads: snapshot.workloads,
 		})
 	}
-	displayRegion := strings.TrimSpace(defaultDisplayRegion)
-	if region, ok := uniqueSharedWorkloadDisplayRegion(snapshots); ok {
-		displayRegion = region
-	} else if sharedLocationCount(snapshots) > 1 {
-		displayRegion = tenantSharedClusterRegion
-	} else if runtimeRegion := managedSharedRuntimeDisplayRegion(runtimeObj, snapshots); runtimeRegion != "" {
-		displayRegion = runtimeRegion
-	}
-	if displayRegion == "" {
-		displayRegion = tenantSharedClusterRegion
-	}
-
-	return model.ClusterNode{
-		Name:      tenantSharedClusterNodeName,
-		Status:    status,
-		Region:    displayRegion,
-		RuntimeID: tenantSharedRuntimeID,
-		Workloads: mergedWorkloads,
-		CreatedAt: createdAt,
-	}, true
+	return clusterinventory.TenantSharedNode(shared, runtimeObj, defaultDisplayRegion)
 }
 
 func (s *Server) syncManagedSharedLocationRuntimesFromSnapshots(snapshots []clusterNodeSnapshot) error {
@@ -788,90 +648,16 @@ func sharedClusterSnapshotCandidate(snapshot clusterNodeSnapshot) bool {
 	return sharedlocation.Candidate(snapshot.sharedPool, snapshot.runtimeID)
 }
 
-func clusterNodeSnapshotHasLocation(snapshot clusterNodeSnapshot) bool {
-	return snapshot.countryCode != "" || strings.TrimSpace(snapshot.node.Region) != ""
-}
-
 func sharedLocationNodes(snapshots []clusterNodeSnapshot) []sharedlocation.Node {
 	nodes := make([]sharedlocation.Node, 0, len(snapshots))
 	for _, snapshot := range snapshots {
 		nodes = append(nodes, sharedlocation.Node{
 			Name: snapshot.node.Name, RuntimeID: snapshot.runtimeID, SharedPool: snapshot.sharedPool,
-			CountryCode: snapshot.countryCode, Region: snapshot.node.Region, StatusRank: clusterNodeStatusRank(snapshot.node.Status),
+			CountryCode: snapshot.countryCode, Region: snapshot.node.Region, StatusRank: clusterinventory.StatusRank(snapshot.node.Status),
 			CreatedAt: clusterNodeSnapshotCreatedAt(snapshot), HasPods: len(snapshot.pods) > 0,
 		})
 	}
 	return nodes
-}
-
-func uniqueSharedWorkloadDisplayRegion(snapshots []resolvedClusterNodeSnapshot) (string, bool) {
-	found := false
-	var locationKey string
-	var region string
-
-	for _, snapshot := range snapshots {
-		if len(snapshot.workloads) == 0 || !clusterNodeSnapshotHasLocation(snapshot.snapshot) {
-			continue
-		}
-
-		nextKey := sharedLocationKey(snapshot.snapshot)
-		nextRegion := strings.TrimSpace(snapshot.snapshot.node.Region)
-		if !found {
-			found = true
-			locationKey = nextKey
-			region = nextRegion
-			continue
-		}
-		if locationKey != nextKey {
-			return "", false
-		}
-	}
-
-	if !found {
-		return "", false
-	}
-	return region, true
-}
-
-func managedSharedRuntimeDisplayRegion(runtimeObj model.Runtime, snapshots []resolvedClusterNodeSnapshot) string {
-	if runtimeObj.ID == "" {
-		return ""
-	}
-	if countryCode := strings.TrimSpace(runtimeObj.Labels[runtime.LocationCountryCodeLabelKey]); countryCode != "" {
-		countryCode = strings.ToLower(countryCode)
-		for _, snapshot := range snapshots {
-			if snapshot.snapshot.countryCode == countryCode && strings.TrimSpace(snapshot.snapshot.node.Region) != "" {
-				return strings.TrimSpace(snapshot.snapshot.node.Region)
-			}
-		}
-		return countryCode
-	}
-	if region := strings.TrimSpace(runtimeObj.Labels[runtime.RegionLabelKey]); region != "" {
-		return region
-	}
-	return ""
-}
-
-func sharedLocationKey(snapshot clusterNodeSnapshot) string {
-	if snapshot.countryCode != "" {
-		return "country:" + snapshot.countryCode
-	}
-	return "region:" + strings.ToLower(strings.TrimSpace(snapshot.node.Region))
-}
-
-func sharedLocationCount(snapshots []resolvedClusterNodeSnapshot) int {
-	if len(snapshots) == 0 {
-		return 0
-	}
-
-	keys := map[string]struct{}{}
-	for _, snapshot := range snapshots {
-		if !clusterNodeSnapshotHasLocation(snapshot.snapshot) {
-			continue
-		}
-		keys[sharedLocationKey(snapshot.snapshot)] = struct{}{}
-	}
-	return len(keys)
 }
 
 func newClusterNodeClient() (*clusterNodeClient, error) {
@@ -925,7 +711,7 @@ func (c *clusterNodeClient) listClusterNodeInventory(ctx context.Context) ([]clu
 			countryCode:  kubeNodeCountryCode(item.Metadata.Labels),
 			runtimeID:    firstNodeLabel(item.Metadata.Labels, runtime.RuntimeIDLabelKey),
 			labels:       cloneNodeLabels(item.Metadata.Labels),
-			taints:       normalizeKubeNodeTaints(item.Spec.Taints),
+			taints:       nodepolicy.NormalizeTaints(item.Spec.Taints),
 			pods:         podsByNode[name],
 			summary:      summariesByNode[name],
 		})
@@ -1688,8 +1474,8 @@ func collapseClusterNodeSnapshots(snapshots []resolvedClusterNodeSnapshot, runti
 }
 
 func preferClusterNodeSnapshot(left, right resolvedClusterNodeSnapshot, runtimeByClusterNode map[string]model.Runtime) bool {
-	leftStatusRank := clusterNodeStatusRank(left.snapshot.node.Status)
-	rightStatusRank := clusterNodeStatusRank(right.snapshot.node.Status)
+	leftStatusRank := clusterinventory.StatusRank(left.snapshot.node.Status)
+	rightStatusRank := clusterinventory.StatusRank(right.snapshot.node.Status)
 	if leftStatusRank != rightStatusRank {
 		return leftStatusRank > rightStatusRank
 	}
@@ -1723,19 +1509,6 @@ func clusterNodeSnapshotCreatedAt(snapshot clusterNodeSnapshot) time.Time {
 	return time.Time{}
 }
 
-func clusterNodeStatusRank(status string) int {
-	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "ready":
-		return 3
-	case "not-ready":
-		return 2
-	case "unknown":
-		return 1
-	default:
-		return 0
-	}
-}
-
 func buildClusterNodeConditions(conditions []kubeNodeCondition) map[string]model.ClusterNodeCondition {
 	if len(conditions) == 0 {
 		return nil
@@ -1748,7 +1521,7 @@ func buildClusterNodeConditions(conditions []kubeNodeCondition) map[string]model
 			continue
 		}
 		item := model.ClusterNodeCondition{
-			Status:  normalizeKubeConditionStatus(condition.Status),
+			Status:  nodepolicy.NormalizeConditionStatus(condition.Status),
 			Reason:  strings.TrimSpace(condition.Reason),
 			Message: strings.TrimSpace(condition.Message),
 		}
@@ -2454,17 +2227,6 @@ func firstNodeAnnotation(annotations map[string]string, keys ...string) string {
 		}
 	}
 	return ""
-}
-
-func normalizeKubeConditionStatus(value string) string {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "true":
-		return "true"
-	case "false":
-		return "false"
-	default:
-		return "unknown"
-	}
 }
 
 func int64PointerFromQuantity(value string, parse func(string) (int64, bool)) *int64 {

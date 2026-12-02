@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"fugue/internal/api/internal/nodepolicy"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
 	"fugue/internal/store"
@@ -144,7 +145,7 @@ func buildClusterNodePolicyStatus(snapshot clusterNodeSnapshot, machine *model.M
 	} else if strings.TrimSpace(snapshot.runtimeID) != "" {
 		out.RuntimeID = strings.TrimSpace(snapshot.runtimeID)
 	}
-	if machineHasSavedPolicy(machine) {
+	if nodepolicy.HasSavedMachinePolicy(machine) {
 		out.MachineID = machine.ID
 		if strings.TrimSpace(out.RuntimeID) == "" {
 			out.RuntimeID = strings.TrimSpace(machine.RuntimeID)
@@ -205,26 +206,24 @@ func clusterNodeStoragePressure(stats *model.ClusterNodeStorageStats, source str
 }
 
 func clusterNodePolicyReconcileReasons(snapshot clusterNodeSnapshot, machine *model.Machine, runtimeObj *model.Runtime) []string {
-	healthy := clusterNodeSnapshotSchedulable(snapshot)
-	reasons := []string{}
-	if runtimeObj != nil {
-		if _, changed := buildRuntimeNodeLabelsPatchForHealthWithMachinePolicy(snapshot.labels, healthy, *runtimeObj, machine); changed {
-			reasons = append(reasons, "runtime labels drift from desired policy")
-		}
-		if _, changed := buildRuntimeNodeTaintsForHealth(snapshot.taints, healthy, *runtimeObj); changed {
-			reasons = append(reasons, "runtime taints drift from desired policy")
-		}
+	state := nodepolicy.NodeState{
+		Labels:     snapshot.labels,
+		Conditions: kubeNodeConditionsFromClusterNodeConditions(snapshot.node.Conditions),
+		Taints:     snapshot.taints,
 	}
-	if machineHasSavedPolicy(machine) {
-		node := kubeNode{}
-		node.Metadata.Labels = snapshot.labels
-		node.Status.Conditions = kubeNodeConditionsFromClusterNodeConditions(snapshot.node.Conditions)
-		if _, changed := buildMachineNodeLabelsPatch(node, *machine, runtimeObj); changed {
-			reasons = append(reasons, "node policy labels drift from desired policy")
-		}
-		if _, changed := buildMachineNodeTaints(snapshot.taints, healthy, *machine); changed {
-			reasons = append(reasons, "node policy taints drift from desired policy")
-		}
+	drift := nodepolicy.DetectDrift(state, clusterNodeSnapshotSchedulable(snapshot), machine, runtimeObj)
+	reasons := []string{}
+	if drift.RuntimeLabels {
+		reasons = append(reasons, "runtime labels drift from desired policy")
+	}
+	if drift.RuntimeTaints {
+		reasons = append(reasons, "runtime taints drift from desired policy")
+	}
+	if drift.MachineLabels {
+		reasons = append(reasons, "node policy labels drift from desired policy")
+	}
+	if drift.MachineTaints {
+		reasons = append(reasons, "node policy taints drift from desired policy")
 	}
 	return reasons
 }
@@ -234,7 +233,7 @@ func clusterNodePolicyTaintViews(taints []kubeNodeTaint) []model.ClusterNodeTain
 		return nil
 	}
 	out := make([]model.ClusterNodeTaint, 0, len(taints))
-	for _, taint := range normalizeKubeNodeTaints(taints) {
+	for _, taint := range nodepolicy.NormalizeTaints(taints) {
 		out = append(out, model.ClusterNodeTaint{
 			Key:    strings.TrimSpace(taint.Key),
 			Value:  strings.TrimSpace(taint.Value),

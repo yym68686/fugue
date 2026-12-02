@@ -10,9 +10,9 @@ import (
 	"net/url"
 	"strings"
 
+	"fugue/internal/api/internal/nodepolicy"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
-	runtimepkg "fugue/internal/runtime"
 )
 
 func (s *Server) handleSetRuntimePoolMode(w http.ResponseWriter, r *http.Request) {
@@ -143,7 +143,7 @@ func (c *clusterNodeClient) reconcileRuntimeNodeWithMachinePolicy(ctx context.Co
 		return false, err
 	}
 
-	patch, changed := buildRuntimeNodeMergePatchWithMachinePolicy(node, runtimeObj, machine)
+	patch, changed := nodepolicy.RuntimeNodePatch(node.placementState(), runtimeObj, machine)
 	if !changed {
 		return false, nil
 	}
@@ -191,163 +191,6 @@ func (c *clusterNodeClient) patchNode(ctx context.Context, nodeName string, patc
 		return fmt.Errorf("kubernetes request %s %s failed: status=%d body=%s", http.MethodPatch, apiPath, resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	return nil
-}
-
-func buildRuntimeNodeMergePatchWithMachinePolicy(node kubeNode, runtimeObj model.Runtime, machine *model.Machine) (map[string]any, bool) {
-	healthy := nodeSchedulingHealthy(node)
-	retainPlacement := retainDataPlanePlacementWhileNotReady(node) &&
-		(!machineHasSavedPolicy(machine) || machine.Policy.AllowEdge || machine.Policy.AllowDNS)
-	labelsPatch, labelsChanged := runtimeNodeLabelsPatch(node.Metadata.Labels, healthy, retainPlacement, runtimeObj, machine)
-	taints, taintsChanged := buildRuntimeNodeTaintsForHealth(node.Spec.Taints, healthy, runtimeObj)
-	if !labelsChanged && !taintsChanged {
-		return nil, false
-	}
-
-	patch := map[string]any{}
-	if labelsChanged {
-		patch["metadata"] = map[string]any{"labels": labelsPatch}
-	}
-	if taintsChanged {
-		patch["spec"] = map[string]any{"taints": taints}
-	}
-	return patch, true
-}
-
-func buildRuntimeNodeLabelsPatchForHealthWithMachinePolicy(current map[string]string, healthy bool, runtimeObj model.Runtime, machine *model.Machine) (map[string]any, bool) {
-	return runtimeNodeLabelsPatch(current, healthy, false, runtimeObj, machine)
-}
-
-func runtimeNodeLabelsPatch(current map[string]string, healthy, retainPlacement bool, runtimeObj model.Runtime, machine *model.Machine) (map[string]any, bool) {
-	desired := runtimepkg.JoinNodeLabelMap(runtimeObj)
-	if desiredRuntimeNodeAppRole(runtimeObj, machine) {
-		desired[runtimepkg.AppRuntimeRoleLabelKey] = runtimepkg.NodeRoleLabelValue
-	}
-	applyNodeHealthLabels(desired, healthy)
-	patch := map[string]any{}
-	changed := false
-	for _, key := range managedRuntimeNodeLabelKeys() {
-		if retainPlacement && key == runtimepkg.NodeSchedulableLabelKey {
-			continue
-		}
-		currentValue, hasCurrent := "", false
-		if current != nil {
-			currentValue, hasCurrent = current[key]
-		}
-		desiredValue, hasDesired := desired[key]
-		switch {
-		case hasDesired:
-			patch[key] = desiredValue
-			if !hasCurrent || currentValue != desiredValue {
-				changed = true
-			}
-		case hasCurrent:
-			patch[key] = nil
-			changed = true
-		}
-	}
-	return patch, changed
-}
-
-func desiredRuntimeNodeAppRole(runtimeObj model.Runtime, machine *model.Machine) bool {
-	if machineHasSavedPolicy(machine) {
-		return machine.Policy.AllowAppRuntime || machine.Policy.AllowSharedPool
-	}
-	return true
-}
-
-func buildRuntimeNodeTaintsForHealth(current []kubeNodeTaint, healthy bool, runtimeObj model.Runtime) ([]kubeNodeTaint, bool) {
-	normalizedCurrent := normalizeKubeNodeTaints(current)
-	desiredTenantTaint, hasDesiredTenantTaint := desiredRuntimeNodeTenantTaint(runtimeObj)
-	desiredHealthTaint, hasDesiredHealthTaint := desiredNodeHealthTaint(healthy)
-
-	next := make([]kubeNodeTaint, 0, len(normalizedCurrent)+1)
-	desiredPresent := false
-	healthPresent := false
-	for _, taint := range normalizedCurrent {
-		switch taint.Key {
-		case runtimepkg.TenantTaintKey:
-			if hasDesiredTenantTaint && !desiredPresent && kubeNodeTaintEqual(taint, desiredTenantTaint) {
-				next = append(next, desiredTenantTaint)
-				desiredPresent = true
-			}
-		case runtimepkg.NodeUnhealthyTaintKey:
-			if hasDesiredHealthTaint && !healthPresent && kubeNodeTaintEqual(taint, desiredHealthTaint) {
-				next = append(next, desiredHealthTaint)
-				healthPresent = true
-			}
-		default:
-			next = append(next, taint)
-		}
-	}
-	if hasDesiredTenantTaint && !desiredPresent {
-		next = append(next, desiredTenantTaint)
-	}
-	if hasDesiredHealthTaint && !healthPresent {
-		next = append(next, desiredHealthTaint)
-	}
-
-	return next, !kubeNodeTaintSlicesEqual(normalizedCurrent, next)
-}
-
-func desiredRuntimeNodeTenantTaint(runtimeObj model.Runtime) (kubeNodeTaint, bool) {
-	if strings.TrimSpace(runtimeObj.TenantID) == "" || model.NormalizeRuntimePoolMode(runtimeObj.Type, runtimeObj.PoolMode) == model.RuntimePoolModeInternalShared {
-		return kubeNodeTaint{}, false
-	}
-	return kubeNodeTaint{
-		Key:    runtimepkg.TenantTaintKey,
-		Value:  runtimeObj.TenantID,
-		Effect: "NoSchedule",
-	}, true
-}
-
-func normalizeKubeNodeTaints(in []kubeNodeTaint) []kubeNodeTaint {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make([]kubeNodeTaint, 0, len(in))
-	for _, taint := range in {
-		normalized := kubeNodeTaint{
-			Key:    strings.TrimSpace(taint.Key),
-			Value:  strings.TrimSpace(taint.Value),
-			Effect: strings.TrimSpace(taint.Effect),
-		}
-		if normalized.Key == "" {
-			continue
-		}
-		out = append(out, normalized)
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
-func kubeNodeTaintEqual(left, right kubeNodeTaint) bool {
-	return left.Key == right.Key && left.Value == right.Value && left.Effect == right.Effect
-}
-
-func kubeNodeTaintSlicesEqual(left, right []kubeNodeTaint) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for index := range left {
-		if !kubeNodeTaintEqual(left[index], right[index]) {
-			return false
-		}
-	}
-	return true
-}
-
-func managedRuntimeNodeLabelKeys() []string {
-	return []string{
-		runtimepkg.RuntimeIDLabelKey,
-		runtimepkg.TenantIDLabelKey,
-		runtimepkg.NodeModeLabelKey,
-		runtimepkg.SharedPoolLabelKey,
-		runtimepkg.AppRuntimeRoleLabelKey,
-		runtimepkg.NodeSchedulableLabelKey,
-		runtimepkg.NodeHealthLabelKey,
-	}
 }
 
 func isKubernetesNodeNotFound(err error) bool {

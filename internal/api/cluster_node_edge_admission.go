@@ -250,6 +250,6 @@ func (s *Server) admitManagedEdgeEnrollment(parent context.Context, machine mode
 	if reconcileErr != "" {
 		return errors.New(reconcileErr)
 	}
-	s.clusterNodeInventoryCache.Clear(clusterNodeInventoryCacheKey)
+	s.clusterNodeInventoryCache.Invalidate()
 	return nil
 }

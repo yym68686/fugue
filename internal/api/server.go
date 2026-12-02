@@ -22,6 +22,7 @@ import (
 	"fugue/internal/api/internal/applicationdns"
 	"fugue/internal/api/internal/appobservation"
 	"fugue/internal/api/internal/appproxy"
+	"fugue/internal/api/internal/clusterinventory"
 	"fugue/internal/api/internal/dnsobservation"
 	"fugue/internal/api/internal/dynamicquality"
 	"fugue/internal/api/internal/edgeidentity"
@@ -144,7 +145,7 @@ type Server struct {
 	projectImageUsageCache                 *appimages.UsageSnapshots
 	backupUsage                            *backupusage.Service
 	readinessKubernetesAPICache            expiringResponseCache[readinessCheckResult]
-	clusterNodeInventoryCache              expiringResponseCache[[]clusterNodeSnapshot]
+	clusterNodeInventoryCache              clusterinventory.Inventory[[]clusterNodeSnapshot]
 	persistentVolumeUsage                  volumeusage.Loader
 	edgeLiveServingCache                   expiringResponseCache[map[string]edgeLiveServingState]
 	appProxy                               *appproxy.Proxy
@@ -299,7 +300,7 @@ func NewServer(store *store.Store, authn *auth.Authenticator, logger *log.Logger
 		projectImageUsageCache:                 appimages.NewUsageSnapshots(appimages.UsageSnapshotTTL, nil),
 		backupUsage:                            newBackupUsageService(store, backupInventory, backupusage.DefaultCacheTTL),
 		readinessKubernetesAPICache:            newExpiringResponseCache[readinessCheckResult](readinessKubernetesAPICacheTTL),
-		clusterNodeInventoryCache:              newExpiringResponseCache[[]clusterNodeSnapshot](defaultClusterNodeInventoryCacheTTL),
+		clusterNodeInventoryCache:              clusterinventory.New[[]clusterNodeSnapshot](clusterinventory.FreshFor, nil),
 		persistentVolumeUsage:                  volumeusage.NewLoader(),
 		edgeLiveServingCache:                   newExpiringResponseCache[map[string]edgeLiveServingState](5 * time.Second),
 		newClusterNodeClient:                   newClusterNodeClient,

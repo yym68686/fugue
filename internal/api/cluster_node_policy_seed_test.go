@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/api/internal/nodepolicy"
 	"fugue/internal/auth"
 	"fugue/internal/model"
-	"fugue/internal/nodeplacement"
 	runtimepkg "fugue/internal/runtime"
 )
 
@@ -162,9 +162,9 @@ func TestListClusterNodesSeedsBootstrapControlPlaneMachineBuildPolicyFromLiveLab
 	}
 
 	kubeServer := newBootstrapControlPlaneKubeServerWithLabels(t, map[string]string{
-		runtimepkg.BuildNodeLabelKey:  runtimepkg.BuildNodeLabelValue,
-		legacyBuildTierLabelKey:       "large",
-		runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue,
+		runtimepkg.BuildNodeLabelKey:       runtimepkg.BuildNodeLabelValue,
+		nodepolicy.LegacyBuildTierLabelKey: "large",
+		runtimepkg.SharedPoolLabelKey:      runtimepkg.SharedPoolLabelValue,
 	})
 	defer kubeServer.Close()
 
@@ -228,7 +228,7 @@ func TestReconcileLegacyBuildTierLabelsFromSnapshotsRemovesLabelWithoutMachine(t
 	}
 
 	kubeServer := newBootstrapControlPlaneKubeServerWithLabels(t, map[string]string{
-		legacyBuildTierLabelKey: "large",
+		nodepolicy.LegacyBuildTierLabelKey: "large",
 	})
 	defer kubeServer.Close()
 
@@ -247,7 +247,7 @@ func TestReconcileLegacyBuildTierLabelsFromSnapshotsRemovesLabelWithoutMachine(t
 				Name: "gcp1",
 			},
 			labels: map[string]string{
-				legacyBuildTierLabelKey: "large",
+				nodepolicy.LegacyBuildTierLabelKey: "large",
 			},
 		},
 	})
@@ -260,7 +260,7 @@ func TestReconcileLegacyBuildTierLabelsFromSnapshotsRemovesLabelWithoutMachine(t
 	if len(refreshed) != 1 {
 		t.Fatalf("expected one refreshed snapshot, got %d", len(refreshed))
 	}
-	if got := strings.TrimSpace(firstNodeLabel(refreshed[0].labels, legacyBuildTierLabelKey)); got != "" {
+	if got := strings.TrimSpace(firstNodeLabel(refreshed[0].labels, nodepolicy.LegacyBuildTierLabelKey)); got != "" {
 		t.Fatalf("expected legacy build-tier label removed, got %q", got)
 	}
 }
@@ -307,7 +307,7 @@ func TestStartBackgroundWarmersBackfillsLegacyBootstrapControlPlaneMachinePolicy
 		snapshots, snapshotErr := server.fetchClusterNodeInventory(context.Background())
 		legacyLabelPresent := true
 		if snapshotErr == nil && len(snapshots) > 0 {
-			legacyLabelPresent = strings.TrimSpace(firstNodeLabel(snapshots[0].labels, legacyBuildTierLabelKey)) != ""
+			legacyLabelPresent = strings.TrimSpace(firstNodeLabel(snapshots[0].labels, nodepolicy.LegacyBuildTierLabelKey)) != ""
 		}
 		if err == nil &&
 			machine.ID == seeded.ID &&
@@ -330,7 +330,7 @@ func TestStartBackgroundWarmersBackfillsLegacyBootstrapControlPlaneMachinePolicy
 	}
 	legacyLabel := ""
 	if len(snapshots) > 0 {
-		legacyLabel = strings.TrimSpace(firstNodeLabel(snapshots[0].labels, legacyBuildTierLabelKey))
+		legacyLabel = strings.TrimSpace(firstNodeLabel(snapshots[0].labels, nodepolicy.LegacyBuildTierLabelKey))
 	}
 	t.Fatalf("expected background warmers to backfill legacy machine policy and remove build-tier label, got policy=%#v legacy_label=%q", machine.Policy, legacyLabel)
 }
@@ -349,7 +349,7 @@ func TestStartBackgroundWarmersPublishesInventoryAfterPolicyReconciliation(t *te
 	var allowPatchOnce sync.Once
 	releasePatch := func() { allowPatchOnce.Do(func() { close(allowPatch) }) }
 	kubeServer := newBootstrapControlPlaneKubeServerWithLabels(t, map[string]string{
-		legacyBuildTierLabelKey: "large",
+		nodepolicy.LegacyBuildTierLabelKey: "large",
 	}, func() {
 		patchStartedOnce.Do(func() { close(patchStarted) })
 		<-allowPatch
@@ -376,17 +376,17 @@ func TestStartBackgroundWarmersPublishesInventoryAfterPolicyReconciliation(t *te
 	case <-time.After(2 * time.Second):
 		t.Fatal("expected background policy reconciliation to reach the node patch")
 	}
-	if _, ok := server.clusterNodeInventoryCache.Get(clusterNodeInventoryCacheKey); ok {
+	if _, ok := server.clusterNodeInventoryCache.Get(); ok {
 		t.Fatal("cluster inventory became visible before policy reconciliation completed")
 	}
 
 	releasePatch()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if snapshots, ok := server.clusterNodeInventoryCache.Get(clusterNodeInventoryCacheKey); ok &&
+		if snapshots, ok := server.clusterNodeInventoryCache.Get(); ok &&
 			len(snapshots) == 1 &&
 			snapshots[0].node.Name == "gcp1" &&
-			strings.TrimSpace(firstNodeLabel(snapshots[0].labels, legacyBuildTierLabelKey)) == "" {
+			strings.TrimSpace(firstNodeLabel(snapshots[0].labels, nodepolicy.LegacyBuildTierLabelKey)) == "" {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -786,38 +786,6 @@ func TestSetClusterNodePolicyDisablingEdgeRemovesDynamicSchedulingLabels(t *test
 	}
 }
 
-func TestBuildMachineNodeLabelsPatchPreservesLocationMetadataForDNSOnlyNode(t *testing.T) {
-	t.Parallel()
-
-	labels := map[string]string{
-		runtimepkg.DNSRoleLabelKey:            runtimepkg.NodeRoleLabelValue,
-		runtimepkg.EdgeGroupIDLabelKey:        "edge-group-country-us",
-		runtimepkg.EdgeWorkloadLabelKey:       runtimepkg.EdgeWorkloadStaticValue,
-		runtimepkg.EdgeLocationStatusLabelKey: runtimepkg.EdgeLocationStatusReady,
-	}
-	node := kubeNode{}
-	node.Metadata.Labels = labels
-	node.Status.Conditions = []kubeNodeCondition{
-		{Type: clusterNodeConditionReady, Status: "True"},
-		{Type: clusterNodeConditionDisk, Status: "False"},
-	}
-	machine := model.Machine{
-		Labels: labels,
-		Policy: model.MachinePolicy{AllowDNS: true},
-	}
-
-	patch, _ := buildMachineNodeLabelsPatch(node, machine, nil)
-	for _, key := range []string{
-		runtimepkg.EdgeGroupIDLabelKey,
-		runtimepkg.EdgeWorkloadLabelKey,
-		runtimepkg.EdgeLocationStatusLabelKey,
-	} {
-		if value, ok := patch[key]; ok && value == nil {
-			t.Fatalf("expected DNS-only location label %s to be preserved, patch=%#v", key, patch)
-		}
-	}
-}
-
 func TestSharedPoolDriftReconcileHonorsEdgeOnlyMachinePolicy(t *testing.T) {
 	t.Parallel()
 
@@ -881,359 +849,6 @@ func TestSharedPoolDriftReconcileHonorsEdgeOnlyMachinePolicy(t *testing.T) {
 	}
 	if got := strings.TrimSpace(firstNodeLabel(refreshed[0].labels, runtimepkg.AppRuntimeRoleLabelKey)); got != "" {
 		t.Fatalf("expected shared-pool drift reconcile to preserve edge-only app-runtime removal, got %q", got)
-	}
-}
-
-func TestBuildMachineNodeMergePatchAppliesNodePolicyRolesAndHealthGate(t *testing.T) {
-	t.Parallel()
-
-	node := kubeNode{}
-	node.Metadata.Labels = map[string]string{}
-	node.Status.Conditions = []kubeNodeCondition{
-		{Type: clusterNodeConditionReady, Status: "True"},
-		{Type: clusterNodeConditionDisk, Status: "False"},
-	}
-	machine := model.Machine{
-		ID:              "machine_edge",
-		Scope:           model.MachineScopePlatformNode,
-		ClusterNodeName: "edge-1",
-		Policy: model.MachinePolicy{
-			AllowBuilds: true,
-			AllowEdge:   true,
-			AllowDNS:    true,
-		},
-	}
-
-	patch, changed := buildMachineNodeMergePatch(node, machine, nil)
-	if !changed {
-		t.Fatal("expected node policy patch to change empty node")
-	}
-	metadata := patch["metadata"].(map[string]any)
-	labels := metadata["labels"].(map[string]any)
-	for key, want := range map[string]string{
-		runtimepkg.EdgeRoleLabelKey:        runtimepkg.NodeRoleLabelValue,
-		runtimepkg.DNSRoleLabelKey:         runtimepkg.NodeRoleLabelValue,
-		runtimepkg.BuilderRoleLabelKey:     runtimepkg.NodeRoleLabelValue,
-		runtimepkg.BuildNodeLabelKey:       runtimepkg.BuildNodeLabelValue,
-		runtimepkg.NodeSchedulableLabelKey: "true",
-		runtimepkg.NodeHealthLabelKey:      runtimepkg.NodeHealthReadyValue,
-	} {
-		if got := labels[key]; got != want {
-			t.Fatalf("expected label %s=%q, got %#v in %#v", key, want, got, labels)
-		}
-	}
-	if spec, ok := patch["spec"]; ok {
-		t.Fatalf("expected mixed build+edge node to skip dedicated taint, got spec patch %#v", spec)
-	}
-}
-
-func TestBuildMachineNodeLabelsPatchPreservesUnmanagedMetadataLabels(t *testing.T) {
-	t.Parallel()
-
-	node := kubeNode{}
-	node.Metadata.Labels = map[string]string{
-		runtimepkg.NodeKeyIDLabelKey:           "nodekey_edge",
-		runtimepkg.MachineIDLabelKey:           "machine_edge",
-		runtimepkg.MachineScopeLabelKey:        model.MachineScopeTenantRuntime,
-		runtimepkg.EdgeRoleLabelKey:            runtimepkg.NodeRoleLabelValue,
-		runtimepkg.NodeSchedulableLabelKey:     "true",
-		runtimepkg.NodeHealthLabelKey:          runtimepkg.NodeHealthReadyValue,
-		runtimepkg.RegionLabelKey:              "us-west",
-		runtimepkg.LocationCountryCodeLabelKey: "us",
-		runtimepkg.PublicIPLabelKey:            "203.0.113.10",
-		runtimepkg.EdgeGroupIDLabelKey:         "edge-group-country-us",
-		runtimepkg.EdgeWorkloadLabelKey:        runtimepkg.EdgeWorkloadDynamicValue,
-		runtimepkg.EdgeLocationStatusLabelKey:  runtimepkg.EdgeLocationStatusReady,
-	}
-	node.Status.Conditions = []kubeNodeCondition{
-		{Type: clusterNodeConditionReady, Status: "True"},
-		{Type: clusterNodeConditionDisk, Status: "False"},
-	}
-	machine := model.Machine{
-		ID:        "machine_edge",
-		NodeKeyID: "nodekey_edge",
-		Scope:     model.MachineScopeTenantRuntime,
-		Policy: model.MachinePolicy{
-			AllowEdge: true,
-		},
-	}
-
-	patch, changed := buildMachineNodeLabelsPatch(node, machine, nil)
-	if changed {
-		t.Fatalf("expected unmanaged metadata labels to be preserved without drift, got patch %#v", patch)
-	}
-	for _, key := range nodeplacement.MetadataLabelKeys() {
-		if _, ok := patch[key]; ok {
-			t.Fatalf("expected unmanaged metadata label %s to be omitted from patch, got %#v", key, patch)
-		}
-	}
-}
-
-func TestBuildMachineNodeLabelsPatchAppliesDeclaredMetadataLabels(t *testing.T) {
-	t.Parallel()
-
-	node := kubeNode{}
-	node.Metadata.Labels = map[string]string{
-		runtimepkg.NodeKeyIDLabelKey:       "nodekey_edge",
-		runtimepkg.MachineIDLabelKey:       "machine_edge",
-		runtimepkg.MachineScopeLabelKey:    model.MachineScopeTenantRuntime,
-		runtimepkg.EdgeRoleLabelKey:        runtimepkg.NodeRoleLabelValue,
-		runtimepkg.NodeSchedulableLabelKey: "true",
-		runtimepkg.NodeHealthLabelKey:      runtimepkg.NodeHealthReadyValue,
-		runtimepkg.EdgeWorkloadLabelKey:    runtimepkg.EdgeWorkloadStaticValue,
-	}
-	node.Status.Conditions = []kubeNodeCondition{
-		{Type: clusterNodeConditionReady, Status: "True"},
-		{Type: clusterNodeConditionDisk, Status: "False"},
-	}
-	machine := model.Machine{
-		ID:        "machine_edge",
-		NodeKeyID: "nodekey_edge",
-		Scope:     model.MachineScopeTenantRuntime,
-		Labels: map[string]string{
-			runtimepkg.EdgeWorkloadLabelKey: runtimepkg.EdgeWorkloadDynamicValue,
-			runtimepkg.EdgeGroupIDLabelKey:  "edge-group-country-us",
-		},
-		Policy: model.MachinePolicy{
-			AllowEdge: true,
-		},
-	}
-
-	patch, changed := buildMachineNodeLabelsPatch(node, machine, nil)
-	if !changed {
-		t.Fatal("expected declared metadata label drift to be reconciled")
-	}
-	if got := patch[runtimepkg.EdgeWorkloadLabelKey]; got != runtimepkg.EdgeWorkloadDynamicValue {
-		t.Fatalf("expected edge workload patch to dynamic, got %#v in %#v", got, patch)
-	}
-	if got := patch[runtimepkg.EdgeGroupIDLabelKey]; got != "edge-group-country-us" {
-		t.Fatalf("expected edge group patch, got %#v in %#v", got, patch)
-	}
-	if _, ok := patch[runtimepkg.PublicIPLabelKey]; ok {
-		t.Fatalf("expected undeclared public-ip metadata to be omitted from patch, got %#v", patch)
-	}
-}
-
-func TestBuildRuntimeNodeLabelsPatchHonorsSavedEdgeOnlyMachinePolicy(t *testing.T) {
-	t.Parallel()
-
-	runtimeObj := model.Runtime{
-		ID:              "runtime_edge",
-		TenantID:        "tenant_edge",
-		Type:            model.RuntimeTypeManagedOwned,
-		PoolMode:        model.RuntimePoolModeDedicated,
-		ClusterNodeName: "edge-1",
-	}
-	machine := model.Machine{
-		ID:        "machine_edge",
-		RuntimeID: runtimeObj.ID,
-		Policy: model.MachinePolicy{
-			AllowAppRuntime: false,
-			AllowEdge:       true,
-		},
-	}
-	current := runtimepkg.JoinNodeLabelMap(runtimeObj)
-	current[runtimepkg.EdgeRoleLabelKey] = runtimepkg.NodeRoleLabelValue
-	current[runtimepkg.AppRuntimeRoleLabelKey] = runtimepkg.NodeRoleLabelValue
-	current[runtimepkg.NodeSchedulableLabelKey] = "true"
-	current[runtimepkg.NodeHealthLabelKey] = runtimepkg.NodeHealthReadyValue
-
-	patch, changed := buildRuntimeNodeLabelsPatchForHealthWithMachinePolicy(current, true, runtimeObj, &machine)
-	if !changed {
-		t.Fatal("expected runtime label patch to remove stale app-runtime label")
-	}
-	if got, ok := patch[runtimepkg.AppRuntimeRoleLabelKey]; !ok || got != nil {
-		t.Fatalf("expected stale app-runtime label removal, got %#v in %#v", got, patch)
-	}
-
-	delete(current, runtimepkg.AppRuntimeRoleLabelKey)
-	if _, changed := buildRuntimeNodeLabelsPatchForHealthWithMachinePolicy(current, true, runtimeObj, &machine); changed {
-		t.Fatalf("expected edge-only runtime labels to be reconciled without app-runtime label, got changed=true")
-	}
-}
-
-func TestBuildMachineNodeMergePatchAppliesDedicatedEdgeTaintForPureEdgeNode(t *testing.T) {
-	t.Parallel()
-
-	node := kubeNode{}
-	node.Metadata.Labels = map[string]string{}
-	node.Status.Conditions = []kubeNodeCondition{
-		{Type: clusterNodeConditionReady, Status: "True"},
-		{Type: clusterNodeConditionDisk, Status: "False"},
-	}
-	machine := model.Machine{
-		ID:              "machine_edge",
-		Scope:           model.MachineScopePlatformNode,
-		ClusterNodeName: "edge-1",
-		Policy: model.MachinePolicy{
-			AllowEdge: true,
-			AllowDNS:  true,
-		},
-	}
-
-	patch, changed := buildMachineNodeMergePatch(node, machine, nil)
-	if !changed {
-		t.Fatal("expected node policy patch to change empty node")
-	}
-	spec := patch["spec"].(map[string]any)
-	taints := spec["taints"].([]kubeNodeTaint)
-	if len(taints) != 1 || taints[0].Key != runtimepkg.DedicatedTaintKey || taints[0].Value != runtimepkg.DedicatedEdgeValue {
-		t.Fatalf("expected edge dedicated taint for pure edge+dns node, got %#v", taints)
-	}
-}
-
-func TestBuildMachineNodeMergePatchRemovesDedicatedTaintFromMixedEdgeNode(t *testing.T) {
-	t.Parallel()
-
-	node := kubeNode{}
-	node.Metadata.Labels = map[string]string{}
-	node.Spec.Taints = []kubeNodeTaint{{
-		Key:    runtimepkg.DedicatedTaintKey,
-		Value:  runtimepkg.DedicatedEdgeValue,
-		Effect: "NoSchedule",
-	}}
-	node.Status.Conditions = []kubeNodeCondition{
-		{Type: clusterNodeConditionReady, Status: "True"},
-		{Type: clusterNodeConditionDisk, Status: "False"},
-	}
-	machine := model.Machine{
-		ID:              "machine_mixed_edge",
-		Scope:           model.MachineScopePlatformNode,
-		ClusterNodeName: "edge-1",
-		Policy: model.MachinePolicy{
-			AllowAppRuntime: true,
-			AllowEdge:       true,
-			AllowDNS:        true,
-		},
-	}
-
-	patch, changed := buildMachineNodeMergePatch(node, machine, nil)
-	if !changed {
-		t.Fatal("expected mixed edge policy to remove stale dedicated taint")
-	}
-	spec := patch["spec"].(map[string]any)
-	taints := spec["taints"].([]kubeNodeTaint)
-	if len(taints) != 0 {
-		t.Fatalf("expected stale dedicated taint to be removed, got %#v", taints)
-	}
-}
-
-func TestBuildMachineNodeMergePatchBlocksDiskPressureNodes(t *testing.T) {
-	t.Parallel()
-
-	node := kubeNode{}
-	node.Metadata.Labels = map[string]string{
-		runtimepkg.EdgeRoleLabelKey:        runtimepkg.NodeRoleLabelValue,
-		runtimepkg.NodeSchedulableLabelKey: "true",
-		runtimepkg.NodeHealthLabelKey:      runtimepkg.NodeHealthReadyValue,
-	}
-	node.Spec.Taints = []kubeNodeTaint{{
-		Key:    runtimepkg.DedicatedTaintKey,
-		Value:  runtimepkg.DedicatedEdgeValue,
-		Effect: "NoSchedule",
-	}}
-	node.Status.Conditions = []kubeNodeCondition{
-		{Type: clusterNodeConditionReady, Status: "True"},
-		{Type: clusterNodeConditionDisk, Status: "True"},
-	}
-	machine := model.Machine{
-		ID:              "machine_edge",
-		Scope:           model.MachineScopePlatformNode,
-		ClusterNodeName: "edge-1",
-		Policy: model.MachinePolicy{
-			AllowEdge: true,
-		},
-	}
-
-	patch, changed := buildMachineNodeMergePatch(node, machine, nil)
-	if !changed {
-		t.Fatal("expected disk-pressure node to receive blocked health gate")
-	}
-	metadata := patch["metadata"].(map[string]any)
-	labels := metadata["labels"].(map[string]any)
-	if got := labels[runtimepkg.NodeSchedulableLabelKey]; got != "false" {
-		t.Fatalf("expected schedulable=false, got %#v in %#v", got, labels)
-	}
-	if got := labels[runtimepkg.NodeHealthLabelKey]; got != runtimepkg.NodeHealthBlockedValue {
-		t.Fatalf("expected blocked health, got %#v in %#v", got, labels)
-	}
-	spec := patch["spec"].(map[string]any)
-	taints := spec["taints"].([]kubeNodeTaint)
-	foundHealthTaint := false
-	for _, taint := range taints {
-		if taint.Key == runtimepkg.NodeUnhealthyTaintKey && taint.Value == runtimepkg.NodeUnhealthyTaintValue {
-			foundHealthTaint = true
-		}
-	}
-	if !foundHealthTaint {
-		t.Fatalf("expected node-unhealthy NoSchedule taint, got %#v", taints)
-	}
-}
-
-func TestNodeReconciliationDoesNotDescheduleExistingDataPlaneOnKubeletFailure(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name, role, schedulable, ready, reason, disk string
-		policy                                       model.MachinePolicy
-		retain                                       bool
-	}{
-		{"edge unreachable", runtimepkg.EdgeRoleLabelKey, "true", "Unknown", "NodeStatusUnknown", "Unknown", model.MachinePolicy{AllowEdge: true}, true},
-		{"dns unreachable", runtimepkg.DNSRoleLabelKey, "true", "Unknown", "NodeStatusUnknown", "Unknown", model.MachinePolicy{AllowDNS: true}, true},
-		{"app unreachable", runtimepkg.AppRuntimeRoleLabelKey, "true", "Unknown", "NodeStatusUnknown", "Unknown", model.MachinePolicy{AllowAppRuntime: true}, false},
-		{"edge explicitly disabled", runtimepkg.EdgeRoleLabelKey, "true", "Unknown", "NodeStatusUnknown", "Unknown", model.MachinePolicy{}, false},
-		{"already ineligible", runtimepkg.EdgeRoleLabelKey, "false", "Unknown", "NodeStatusUnknown", "Unknown", model.MachinePolicy{AllowEdge: true}, false},
-		{"known disk pressure", runtimepkg.EdgeRoleLabelKey, "true", "Unknown", "NodeStatusUnknown", "True", model.MachinePolicy{AllowEdge: true}, false},
-		{"edge kubelet not ready", runtimepkg.EdgeRoleLabelKey, "true", "False", "KubeletNotReady", "False", model.MachinePolicy{AllowEdge: true}, true},
-		{"dns kubelet not ready", runtimepkg.DNSRoleLabelKey, "true", "False", "KubeletNotReady", "False", model.MachinePolicy{AllowDNS: true}, true},
-		{"app kubelet not ready", runtimepkg.AppRuntimeRoleLabelKey, "true", "False", "KubeletNotReady", "False", model.MachinePolicy{AllowAppRuntime: true}, false},
-		{"edge disabled while kubelet not ready", runtimepkg.EdgeRoleLabelKey, "true", "False", "KubeletNotReady", "False", model.MachinePolicy{}, false},
-		{"edge not yet placed while kubelet not ready", runtimepkg.EdgeRoleLabelKey, "", "False", "KubeletNotReady", "False", model.MachinePolicy{AllowEdge: true}, false},
-		{"edge disk pressure while kubelet not ready", runtimepkg.EdgeRoleLabelKey, "true", "False", "KubeletNotReady", "True", model.MachinePolicy{AllowEdge: true}, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var node kubeNode
-			node.Metadata.Labels = map[string]string{
-				tc.role:                            runtimepkg.NodeRoleLabelValue,
-				runtimepkg.NodeSchedulableLabelKey: tc.schedulable,
-				runtimepkg.NodeHealthLabelKey:      runtimepkg.NodeHealthReadyValue,
-			}
-			node.Status.Conditions = []kubeNodeCondition{
-				{Type: clusterNodeConditionReady, Status: tc.ready, Reason: tc.reason},
-				{Type: clusterNodeConditionDisk, Status: tc.disk},
-			}
-			machine := model.Machine{ID: "test-machine", Policy: tc.policy}
-			runtimeObj := model.Runtime{ID: "test-runtime"}
-			for _, reconcile := range []struct {
-				name  string
-				build func() (map[string]any, bool)
-			}{
-				{"machine", func() (map[string]any, bool) { return buildMachineNodeMergePatch(node, machine, nil) }},
-				{"runtime", func() (map[string]any, bool) {
-					return buildRuntimeNodeMergePatchWithMachinePolicy(node, runtimeObj, &machine)
-				}},
-			} {
-				t.Run(reconcile.name, func(t *testing.T) {
-					patch, changed := reconcile.build()
-					if !changed {
-						t.Fatal("the unhealthy scheduling gate did not update")
-					}
-					labels := patch["metadata"].(map[string]any)["labels"].(map[string]any)
-					value, writesPlacement := labels[runtimepkg.NodeSchedulableLabelKey]
-					if writesPlacement == tc.retain || writesPlacement && value != "false" {
-						t.Fatalf("unexpected placement change (%t): %+v", tc.retain, labels)
-					}
-					if labels[runtimepkg.NodeHealthLabelKey] != runtimepkg.NodeHealthBlockedValue {
-						t.Fatalf("node health must remain blocked: %+v", labels)
-					}
-					for _, taint := range patch["spec"].(map[string]any)["taints"].([]kubeNodeTaint) {
-						if taint.Key == runtimepkg.NodeUnhealthyTaintKey && taint.Effect == "NoSchedule" {
-							return
-						}
-					}
-					t.Fatal("new workload scheduling was not blocked")
-				})
-			}
-		})
 	}
 }
 

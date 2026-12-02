@@ -5,15 +5,13 @@ import (
 	"net/http"
 	"strings"
 
+	"fugue/internal/api/internal/nodepolicy"
 	"fugue/internal/edgetopology"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
-	"fugue/internal/nodeplacement"
 	runtimepkg "fugue/internal/runtime"
 	"fugue/internal/store"
 )
-
-const legacyBuildTierLabelKey = "fugue.io/build-tier"
 
 type setClusterNodePolicyRequest struct {
 	AllowAppRuntime          *bool   `json:"allow_app_runtime"`
@@ -150,7 +148,7 @@ func (s *Server) handleSetClusterNodePolicy(w http.ResponseWriter, r *http.Reque
 		s.trySyncManagedSharedLocationRuntimes(r.Context())
 	}
 	if nodeReconciled {
-		s.clusterNodeInventoryCache.Clear(clusterNodeInventoryCacheKey)
+		s.clusterNodeInventoryCache.Invalidate()
 		if _, err := s.refreshClusterNodeInventory(r.Context()); err != nil && s.log != nil {
 			s.log.Printf("cluster node policy refresh %s: %v", nodeName, err)
 		}
@@ -329,7 +327,7 @@ func (c *clusterNodeClient) reconcileMachineNode(ctx context.Context, nodeName s
 		return false, err
 	}
 
-	patch, changed := buildMachineNodeMergePatch(node, machine, runtimeObj)
+	patch, changed := nodepolicy.MachineNodePatch(node.placementState(), machine, runtimeObj)
 	if !changed {
 		return false, nil
 	}
@@ -340,203 +338,6 @@ func (c *clusterNodeClient) reconcileMachineNode(ctx context.Context, nodeName s
 		return false, err
 	}
 	return true, nil
-}
-
-func buildMachineNodeMergePatch(node kubeNode, machine model.Machine, runtimeObj *model.Runtime) (map[string]any, bool) {
-	labelsPatch, labelsChanged := buildMachineNodeLabelsPatch(node, machine, runtimeObj)
-	taints, taintsChanged := buildMachineNodeTaints(node.Spec.Taints, nodeSchedulingHealthy(node), machine)
-	if !labelsChanged && !taintsChanged {
-		return nil, false
-	}
-	patch := map[string]any{}
-	if labelsChanged {
-		patch["metadata"] = map[string]any{
-			"labels": labelsPatch,
-		}
-	}
-	if taintsChanged {
-		patch["spec"] = map[string]any{"taints": taints}
-	}
-	return patch, true
-}
-
-func buildMachineNodeLabelsPatch(node kubeNode, machine model.Machine, runtimeObj *model.Runtime) (map[string]any, bool) {
-	current := node.Metadata.Labels
-	desired := nodeplacement.MachineLabels(machine)
-	if runtimeObj == nil && machine.Policy.AllowSharedPool {
-		desired[runtimepkg.SharedPoolLabelKey] = runtimepkg.SharedPoolLabelValue
-	}
-	applyNodeHealthLabels(desired, nodeSchedulingHealthy(node))
-	retainPlacement := (machine.Policy.AllowEdge || machine.Policy.AllowDNS) && retainDataPlanePlacementWhileNotReady(node)
-
-	keys := []string{
-		runtimepkg.NodeKeyIDLabelKey,
-		runtimepkg.MachineIDLabelKey,
-		runtimepkg.MachineScopeLabelKey,
-		runtimepkg.AppRuntimeRoleLabelKey,
-		runtimepkg.BuilderRoleLabelKey,
-		runtimepkg.BuildNodeLabelKey,
-		runtimepkg.EdgeRoleLabelKey,
-		runtimepkg.DNSRoleLabelKey,
-		runtimepkg.InternalMaintenanceLabelKey,
-		legacyBuildTierLabelKey,
-		runtimepkg.ControlPlaneDesiredRoleKey,
-		runtimepkg.NodeSchedulableLabelKey,
-		runtimepkg.NodeHealthLabelKey,
-	}
-	for _, key := range nodeplacement.MetadataLabelKeys() {
-		if _, ok := desired[key]; ok {
-			keys = append(keys, key)
-		}
-	}
-	if !machine.Policy.AllowEdge && !machine.Policy.AllowDNS {
-		// These labels describe the shared edge/DNS location. They must be
-		// removed once both roles are disabled, even when retained as machine
-		// metadata, so a retired location cannot match either data plane.
-		keys = append(keys,
-			runtimepkg.EdgeGroupIDLabelKey,
-			runtimepkg.EdgeWorkloadLabelKey,
-			runtimepkg.EdgeLocationStatusLabelKey,
-		)
-	}
-	if runtimeObj == nil {
-		keys = append(keys, runtimepkg.SharedPoolLabelKey)
-	}
-
-	patch := map[string]any{}
-	changed := false
-	for _, key := range keys {
-		if retainPlacement && key == runtimepkg.NodeSchedulableLabelKey {
-			continue
-		}
-		currentValue, hasCurrent := "", false
-		if current != nil {
-			currentValue, hasCurrent = current[key]
-		}
-		desiredValue, hasDesired := desired[key]
-		switch {
-		case hasDesired && strings.TrimSpace(desiredValue) != "":
-			patch[key] = desiredValue
-			if !hasCurrent || currentValue != desiredValue {
-				changed = true
-			}
-		case hasCurrent:
-			patch[key] = nil
-			changed = true
-		}
-	}
-	return patch, changed
-}
-
-func buildMachineNodeTaints(current []kubeNodeTaint, healthy bool, machine model.Machine) ([]kubeNodeTaint, bool) {
-	normalizedCurrent := normalizeKubeNodeTaints(current)
-	desiredDedicatedTaint, hasDesiredDedicatedTaint := desiredMachineDedicatedTaint(machine.Policy)
-	desiredHealthTaint, hasDesiredHealthTaint := desiredNodeHealthTaint(healthy)
-
-	next := make([]kubeNodeTaint, 0, len(normalizedCurrent)+2)
-	dedicatedPresent := false
-	healthPresent := false
-	for _, taint := range normalizedCurrent {
-		switch taint.Key {
-		case runtimepkg.DedicatedTaintKey:
-			if hasDesiredDedicatedTaint && !dedicatedPresent && kubeNodeTaintEqual(taint, desiredDedicatedTaint) {
-				next = append(next, desiredDedicatedTaint)
-				dedicatedPresent = true
-			}
-		case runtimepkg.NodeUnhealthyTaintKey:
-			if hasDesiredHealthTaint && !healthPresent && kubeNodeTaintEqual(taint, desiredHealthTaint) {
-				next = append(next, desiredHealthTaint)
-				healthPresent = true
-			}
-		default:
-			next = append(next, taint)
-		}
-	}
-	if hasDesiredDedicatedTaint && !dedicatedPresent {
-		next = append(next, desiredDedicatedTaint)
-	}
-	if hasDesiredHealthTaint && !healthPresent {
-		next = append(next, desiredHealthTaint)
-	}
-
-	return next, !kubeNodeTaintSlicesEqual(normalizedCurrent, next)
-}
-
-func desiredMachineDedicatedTaint(policy model.MachinePolicy) (kubeNodeTaint, bool) {
-	value, ok := nodeplacement.DedicatedTaintValue(policy)
-	if !ok {
-		return kubeNodeTaint{}, false
-	}
-	return kubeNodeTaint{
-		Key:    runtimepkg.DedicatedTaintKey,
-		Value:  value,
-		Effect: "NoSchedule",
-	}, true
-}
-
-func desiredNodeHealthTaint(healthy bool) (kubeNodeTaint, bool) {
-	if healthy {
-		return kubeNodeTaint{}, false
-	}
-	return kubeNodeTaint{
-		Key:    runtimepkg.NodeUnhealthyTaintKey,
-		Value:  runtimepkg.NodeUnhealthyTaintValue,
-		Effect: "NoSchedule",
-	}, true
-}
-
-func applyNodeHealthLabels(labels map[string]string, healthy bool) {
-	if labels == nil {
-		return
-	}
-	if healthy {
-		labels[runtimepkg.NodeSchedulableLabelKey] = "true"
-		labels[runtimepkg.NodeHealthLabelKey] = runtimepkg.NodeHealthReadyValue
-		return
-	}
-	labels[runtimepkg.NodeSchedulableLabelKey] = "false"
-	labels[runtimepkg.NodeHealthLabelKey] = runtimepkg.NodeHealthBlockedValue
-}
-
-func nodeSchedulingHealthy(node kubeNode) bool {
-	return kubeNodeConditionStatus(node, clusterNodeConditionReady) == "true" &&
-		kubeNodeConditionStatus(node, clusterNodeConditionDisk) != "true"
-}
-
-// Legacy Edge/DNS DaemonSets use schedulable=true as a placement selector.
-// Losing the kubelet heartbeat or container runtime can mark a node NotReady
-// without stopping its running processes. Removing this selector match would
-// make the DaemonSet controller delete both Workers, bypassing their drain.
-// Retain only existing placement. Node health and the NoSchedule taint still
-// block new scheduling. Disk pressure and explicit role removal remain distinct.
-func retainDataPlanePlacementWhileNotReady(node kubeNode) bool {
-	labels := node.Metadata.Labels
-	if labels[runtimepkg.NodeSchedulableLabelKey] != "true" ||
-		(labels[runtimepkg.EdgeRoleLabelKey] != runtimepkg.NodeRoleLabelValue && labels[runtimepkg.DNSRoleLabelKey] != runtimepkg.NodeRoleLabelValue) ||
-		kubeNodeConditionStatus(node, clusterNodeConditionDisk) == "true" {
-		return false
-	}
-	for _, condition := range node.Status.Conditions {
-		if strings.EqualFold(strings.TrimSpace(condition.Type), clusterNodeConditionReady) {
-			switch normalizeKubeConditionStatus(condition.Status) {
-			case "unknown":
-				return condition.Reason == "NodeStatusUnknown"
-			case "false":
-				return condition.Reason == "KubeletNotReady"
-			}
-			return false
-		}
-	}
-	return false
-}
-
-func kubeNodeConditionStatus(node kubeNode, conditionType string) string {
-	for _, condition := range node.Status.Conditions {
-		if strings.EqualFold(strings.TrimSpace(condition.Type), conditionType) {
-			return normalizeKubeConditionStatus(condition.Status)
-		}
-	}
-	return "unknown"
 }
 
 func (s *Server) loadManagedClusterNodeView(ctx context.Context, principal model.Principal, nodeName string) (model.ClusterNode, error) {
