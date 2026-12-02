@@ -3059,7 +3059,7 @@ func verifyDeclaredArtifactImageIDs(podsRaw, manifest []byte, release declarativ
 		}
 		expected["container\x00"+release.Workload.Container] = image
 	}
-	return verifyArtifactPodImageIDs(podsRaw, expected, verifiedImage, platformManifestDigest, release.Workload.Kind)
+	return verifyArtifactPodImageIDs(podsRaw, expected, verifiedImage, platformManifestDigest, release.Workload.Kind, workloadTemplateSource(desired))
 }
 
 func verifyObservedArtifactImageIDs(podsRaw, workloadRaw []byte, release declarativerelease.PlanRelease, verifiedImage, platformManifestDigest string) error {
@@ -3098,10 +3098,15 @@ func verifyObservedArtifactImageIDs(podsRaw, workloadRaw []byte, release declara
 		}
 		expected["container\x00"+release.Workload.Container] = image
 	}
-	return verifyArtifactPodImageIDs(podsRaw, expected, verifiedImage, platformManifestDigest, release.Workload.Kind)
+	return verifyArtifactPodImageIDs(podsRaw, expected, verifiedImage, platformManifestDigest, release.Workload.Kind, workloadTemplateSource(workload))
 }
 
-func verifyArtifactPodImageIDs(podsRaw []byte, expected map[string]string, verifiedImage, platformManifestDigest, workloadKind string) error {
+func workloadTemplateSource(workload map[string]any) string {
+	template := mapField(mapField(workload, "spec"), "template")
+	return mapStringField(mapField(template, "metadata"), "annotations")["fugue.pro/source-commit"]
+}
+
+func verifyArtifactPodImageIDs(podsRaw []byte, expected map[string]string, verifiedImage, platformManifestDigest, workloadKind, manifestSHA string) error {
 	topDigest := verifiedImage[strings.LastIndex(verifiedImage, "@")+1:]
 	list, err := decodeJSONObject(podsRaw)
 	if err != nil {
@@ -3147,7 +3152,7 @@ func verifyArtifactPodImageIDs(podsRaw []byte, expected map[string]string, verif
 				}
 				imageID := stringValue(containerStatus["imageID"])
 				if !imageIDMatchesAnyDigest(imageID, topDigest, platformManifestDigest) {
-					return fmt.Errorf("Pod container %s imageID does not match declared immutable image", parts[1])
+					return artifactPodImageMismatch(pod, parts[1], imageID, topDigest, platformManifestDigest, manifestSHA)
 				}
 				matched = true
 			}
@@ -3160,6 +3165,50 @@ func verifyArtifactPodImageIDs(podsRaw []byte, expected map[string]string, verif
 		return errors.New("artifact workload has no current Pods")
 	}
 	return nil
+}
+
+// This error is retained in the Guardian's release receipt. Do not include Pod
+// or node names, raw image IDs or arbitrary annotations in that public-facing
+// diagnostic. Source matching is evidence, not a reason to exempt a live Pod.
+func artifactPodImageMismatch(pod map[string]any, container, imageID, topDigest, platformDigest, manifestSHA string) error {
+	metadata := mapField(pod, "metadata")
+	status := mapField(pod, "status")
+	phase := stringValue(status["phase"])
+	switch phase {
+	case "Pending", "Running", "Succeeded", "Failed":
+	default:
+		phase = "unknown"
+	}
+	source := "unknown"
+	if podSource := mapStringField(metadata, "annotations")["fugue.pro/source-commit"]; manifestSHA != "" && podSource != "" {
+		source = "different"
+		if podSource == manifestSHA {
+			source = "same"
+		}
+	}
+	ownerKind := "unknown"
+	if owners, ok := metadata["ownerReferences"].([]any); ok {
+		for _, raw := range owners {
+			owner, ok := raw.(map[string]any)
+			if !ok || owner["controller"] != true {
+				continue
+			}
+			switch kind := stringValue(owner["kind"]); kind {
+			case "ReplicaSet", "DaemonSet", "Job", "StatefulSet":
+				ownerKind = kind
+			}
+			break
+		}
+	}
+	observed, err := imageIDDigest(imageID)
+	if err != nil {
+		observed = "invalid"
+		if imageID == "" {
+			observed = "missing"
+		}
+	}
+	return fmt.Errorf("Pod container %s imageID does not match declared immutable image (phase=%s ready=%t source=%s controller_kind=%s observed=%s expected_top=%s expected_platform=%s)",
+		container, phase, podReady(status), source, ownerKind, observed, topDigest, platformDigest)
 }
 
 func imageIDMatchesAnyDigest(imageID string, digests ...string) bool {
