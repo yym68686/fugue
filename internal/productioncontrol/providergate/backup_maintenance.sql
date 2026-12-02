@@ -169,10 +169,23 @@ DECLARE
     existing fugue_backup_execution.native_maintenance_freeze_receipt_v1%ROWTYPE;
     worker_since timestamptz;
 BEGIN
-    IF has_any_column_privilege(session_user,'fugue_control.intents','INSERT,UPDATE')
-       OR has_any_column_privilege(session_user,'fugue_control.approvals','INSERT,UPDATE')
-       OR has_table_privilege(session_user,'fugue_control.intents','DELETE,TRUNCATE')
-       OR has_table_privilege(session_user,'fugue_control.approvals','DELETE,TRUNCATE') THEN
+    IF EXISTS (
+        SELECT FROM pg_roles r
+        WHERE pg_has_role(session_user,r.oid,'MEMBER') AND (
+            r.rolsuper OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls
+            OR has_schema_privilege(r.oid,'fugue_control','CREATE')
+            OR has_schema_privilege(r.oid,'fugue_backup_execution','CREATE')
+            OR EXISTS (
+                SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+                WHERE (n.nspname='fugue_control' AND c.relname IN ('intents','approvals','audit')
+                    OR n.nspname='fugue_backup_execution' AND c.relname IN
+                        ('native_maintenance_freeze_v1','native_maintenance_freeze_receipt_v1')
+                    OR n.nspname='public' AND c.relname IN ('fugue_meta','fugue_storage_maintenance_jobs'))
+                  AND (pg_has_role(r.oid,c.relowner,'MEMBER') OR has_any_column_privilege(r.oid,c.oid,'INSERT,UPDATE')
+                       OR has_table_privilege(r.oid,c.oid,'DELETE,TRUNCATE,TRIGGER'))
+            )
+        )
+    ) THEN
         RAISE EXCEPTION 'backup maintenance dispatcher must be read only on the authorization journal' USING ERRCODE='42501';
     END IF;
     IF NOT pg_try_advisory_xact_lock(hashtextextended('backup-maintenance-writer/v1',0)) THEN
@@ -218,6 +231,8 @@ BEGIN
     END IF;
     INSERT INTO fugue_backup_execution.native_maintenance_freeze_receipt_v1(intent_digest,approval_digest,actor)
         VALUES (reviewed_intent,reviewed_approval,dispatcher);
+    INSERT INTO fugue_control.audit(kind,subject_digest,intent_digest,actor)
+        VALUES ('maintenance.backup_frozen',reviewed_approval,reviewed_intent,dispatcher);
     IF NOT EXISTS (SELECT FROM fugue_backup_execution.maintenance_freeze_observation_v1
                    WHERE intent_digest=reviewed_intent AND approval_digest=reviewed_approval) THEN
         RAISE EXCEPTION 'backup maintenance freeze guards did not verify' USING ERRCODE='40001';

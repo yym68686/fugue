@@ -275,7 +275,8 @@ REVOKE ALL ON FUNCTION fugue_control.audit_execution_transition() FROM PUBLIC;
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint
-        WHERE conrelid='fugue_control.audit'::pg_catalog.regclass AND conname IN ('audit_event_kind_v2', 'audit_event_kind_v3')) THEN
+        WHERE conrelid='fugue_control.audit'::pg_catalog.regclass
+          AND conname IN ('audit_event_kind_v2', 'audit_event_kind_v3', 'audit_event_kind_v4')) THEN
         LOCK TABLE fugue_control.execution_claims, fugue_control.execution_results, fugue_control.execution_launches
             IN SHARE ROW EXCLUSIVE MODE;
         ALTER TABLE fugue_control.audit DROP CONSTRAINT audit_kind_check;
@@ -302,7 +303,7 @@ $$;
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint
-        WHERE conrelid='fugue_control.audit'::pg_catalog.regclass AND conname='audit_event_kind_v3') THEN
+        WHERE conrelid='fugue_control.audit'::pg_catalog.regclass AND conname IN ('audit_event_kind_v3', 'audit_event_kind_v4')) THEN
         ALTER TABLE fugue_control.audit DROP CONSTRAINT audit_event_kind_v2;
         ALTER TABLE fugue_control.audit ADD CONSTRAINT audit_event_kind_v3 CHECK (kind IN (
             'intent.recorded', 'approval.recorded', 'execution.claimed', 'execution.launched', 'execution.completed',
@@ -310,6 +311,19 @@ BEGIN
         ));
         CREATE TRIGGER participation_topology_audit AFTER INSERT ON fugue_control.participation_topologies
             FOR EACH ROW EXECUTE FUNCTION fugue_control.audit_execution_transition('topology.participation_activated');
+    END IF;
+END;
+$$;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_catalog.pg_constraint
+        WHERE conrelid='fugue_control.audit'::pg_catalog.regclass AND conname='audit_event_kind_v4') THEN
+        ALTER TABLE fugue_control.audit DROP CONSTRAINT audit_event_kind_v3;
+        ALTER TABLE fugue_control.audit ADD CONSTRAINT audit_event_kind_v4 CHECK (kind IN (
+            'intent.recorded', 'approval.recorded', 'execution.claimed', 'execution.launched', 'execution.completed',
+            'topology.participation_activated', 'maintenance.backup_frozen'
+        ));
     END IF;
 END;
 $$;

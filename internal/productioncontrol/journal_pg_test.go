@@ -191,7 +191,7 @@ func TestPostgresJournalReplayAndAtomicAudit(t *testing.T) {
 		DROP TRIGGER execution_launch_audit ON fugue_control.execution_launches;
 		DROP TRIGGER participation_topology_audit ON fugue_control.participation_topologies;
 		DELETE FROM fugue_control.audit WHERE kind LIKE 'execution.%';
-		ALTER TABLE fugue_control.audit DROP CONSTRAINT audit_event_kind_v3;
+		ALTER TABLE fugue_control.audit DROP CONSTRAINT audit_event_kind_v4;
 		ALTER TABLE fugue_control.audit ADD CONSTRAINT audit_kind_check CHECK (kind IN ('intent.recorded','approval.recorded'));
 	`); err != nil {
 		t.Fatal(err)

@@ -182,14 +182,17 @@ func testPostgresBackupMaintenanceFreeze(t *testing.T, expectedOwner string) {
 		if err := productioncontrol.ApplySchema(ctx, db); err != nil {
 			t.Fatal(err)
 		}
-		run(`CREATE ROLE fixture_backup_maintenance_dispatch LOGIN NOINHERIT PASSWORD '` + legacyPassword + `';
+		run(`CREATE ROLE fixture_backup_maintenance_journal_writer NOLOGIN;
+			GRANT INSERT (envelope) ON fugue_control.approvals TO fixture_backup_maintenance_journal_writer;
+			CREATE ROLE fixture_backup_maintenance_dispatch LOGIN NOINHERIT PASSWORD '` + legacyPassword + `';
 			GRANT USAGE ON SCHEMA fugue_control, fugue_backup_execution TO fixture_backup_maintenance_dispatch;
 			GRANT SELECT ON fugue_control.intents, fugue_control.approvals,
 				fugue_backup_execution.maintenance_freeze_observation_v1 TO fixture_backup_maintenance_dispatch;
 			GRANT EXECUTE ON FUNCTION fugue_backup_execution.apply_approved_maintenance_freeze_v1(text,text,text)
 				TO fixture_backup_maintenance_dispatch`)
 		t.Cleanup(func() {
-			if _, err := db.Exec(`DROP OWNED BY fixture_backup_maintenance_dispatch; DROP ROLE fixture_backup_maintenance_dispatch`); err != nil {
+			if _, err := db.Exec(`DROP OWNED BY fixture_backup_maintenance_dispatch, fixture_backup_maintenance_journal_writer;
+				DROP ROLE fixture_backup_maintenance_dispatch, fixture_backup_maintenance_journal_writer`); err != nil {
 				t.Error(err)
 			}
 		})
@@ -256,6 +259,10 @@ func testPostgresBackupMaintenanceFreeze(t *testing.T, expectedOwner string) {
 		_, err = apply("fixture", freezeApproval)
 		expectCode(err, "42501")
 		run(`REVOKE INSERT (envelope) ON fugue_control.approvals FROM fixture_backup_maintenance_dispatch`)
+		run(`GRANT fixture_backup_maintenance_journal_writer TO fixture_backup_maintenance_dispatch`)
+		_, err = apply("fixture", freezeApproval)
+		expectCode(err, "42501")
+		run(`REVOKE fixture_backup_maintenance_journal_writer FROM fixture_backup_maintenance_dispatch`)
 		run(`UPDATE public.fixture_maintenance_observation SET capable=false`)
 		_, err = apply("fixture", freezeApproval)
 		expectCode(err, "40001")
@@ -265,6 +272,11 @@ func testPostgresBackupMaintenanceFreeze(t *testing.T, expectedOwner string) {
 		_, err = apply("fixture", freezeApproval)
 		expectCode(err, "40001")
 		run(`ALTER TABLE public.fugue_meta ENABLE ALWAYS TRIGGER native_maintenance_handoff_rows`)
+		run(`ALTER TABLE fugue_control.audit ADD CONSTRAINT fixture_reject_freeze_audit CHECK (kind<>'maintenance.backup_frozen')`)
+		_, err = apply("fixture", freezeApproval)
+		expectCode(err, "23514")
+		requireUnobservable("fixture", shadow)
+		run(`ALTER TABLE fugue_control.audit DROP CONSTRAINT fixture_reject_freeze_audit`)
 		if applied, err := apply("fixture", freezeApproval); err != nil || !applied.Created {
 			t.Fatalf("signed freeze rejected: %v", err)
 		}
@@ -273,6 +285,12 @@ func testPostgresBackupMaintenanceFreeze(t *testing.T, expectedOwner string) {
 		}
 		if _, err := apply("fixture", "sha256:"+strings.Repeat("c", 64)); err == nil {
 			t.Fatal("different decision replayed the freeze")
+		}
+		var audited int
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM fugue_control.audit WHERE
+			kind='maintenance.backup_frozen' AND subject_digest=$1 AND intent_digest=$2 AND actor='fixture-dispatch'`,
+			freezeApproval, freezeIntent).Scan(&audited); err != nil || audited != 1 {
+			t.Fatalf("freeze must have exactly one bound audit event: %d %v", audited, err)
 		}
 		if err := db.QueryRowContext(ctx, `SELECT frozen_at FROM fugue_backup_execution.native_maintenance_freeze_v1`).Scan(&at); err != nil {
 			t.Fatal(err)
@@ -379,7 +397,8 @@ func testPostgresBackupMaintenanceFreeze(t *testing.T, expectedOwner string) {
 	run(`CREATE ROLE fixture_backup_maintenance_journal LOGIN NOINHERIT PASSWORD '` + legacyPassword + `';
 		GRANT USAGE ON SCHEMA fugue_control, fugue_backup_execution TO fixture_backup_maintenance_journal;
 		GRANT SELECT, INSERT ON fugue_control.resource_baselines TO fixture_backup_maintenance_journal;
-		GRANT SELECT ON fugue_control.execution_claims, fugue_control.execution_results TO fixture_backup_maintenance_journal;
+		GRANT SELECT ON fugue_control.execution_claims, fugue_control.execution_results, fugue_control.audit
+		    TO fixture_backup_maintenance_journal;
 		GRANT SELECT ON fugue_backup_execution.maintenance_freeze_observation_v1,
 		    fugue_backup_execution.maintenance_observation_v1 TO fixture_backup_maintenance_journal;
 		GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO fixture_backup_maintenance_journal`)
@@ -412,6 +431,11 @@ func testPostgresBackupMaintenanceFreeze(t *testing.T, expectedOwner string) {
 		witness.KeyID, wrongKey.Public().(ed25519.PublicKey)); err == nil {
 		t.Fatal("accepted a witness signed by a different key")
 	}
+	run(`UPDATE fugue_control.audit SET subject_digest=intent_digest WHERE kind='maintenance.backup_frozen'`)
+	if _, err := importBaseline(authority); !errors.Is(err, productioncontrol.ErrResourceDrift) {
+		t.Fatalf("journal accepted a baseline without the original freeze audit: %v", err)
+	}
+	run(`UPDATE fugue_control.audit SET subject_digest=$1 WHERE kind='maintenance.backup_frozen'`, freezeApproval)
 	// Hold the ownership lock on a dedicated connection so the journal cannot
 	// reuse that session and accidentally acquire the shared lock reentrantly.
 	exclusive, err := db.BeginTx(ctx, nil)

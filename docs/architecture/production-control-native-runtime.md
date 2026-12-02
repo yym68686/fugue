@@ -1198,12 +1198,14 @@ approval, then run `apply-backup-maintenance-freeze DISPATCHER_JOURNAL_CONFIG
 ACTOR INTENT_DIGEST APPROVAL_DIGEST`. The restricted dispatcher needs USAGE
 on both schemas, SELECT on the two journal tables and the freeze observation,
 and EXECUTE on `fugue_backup_execution.apply_approved_maintenance_freeze_v1`.
-Keep its credential with the trusted signature verifier. Its role has no
-INSERT on the journal or direct write access to the provider tables.
+Keep its credential with the trusted signature verifier. The dispatcher and
+roles it can assume must lack write access to the journal authorization and
+provider tables.
 
 The provider transaction checks the exact primary and Worker epoch under
 the legacy ownership locks, verifies the completed preview and live Worker
-retention, and atomically records the freeze, approval digest and actor.
+retention, and atomically records the freeze, approval digest and actor in
+both the provider receipt and the Fugue journal audit.
 The Worker continues processing the queue while legacy ownership and handoff
 marker writes fail. Give the independent backup observer SELECT only on
 `fugue_backup_execution.maintenance_freeze_observation_v1` for this fence;
@@ -1226,7 +1228,7 @@ checks the exact frozen ownership epoch, signed freeze receipt, completed
 handoff preview and newer executing retention in the same PostgreSQL
 transaction as the journal append.
 The journal role requires read access to the two maintenance projections and
-`pg_control_system()`. Established Worker operation continues, and the
+the freeze audit, plus execution of `pg_control_system()`. Established Worker operation continues, and the
 adopted checkpoint grants no new dispatch authority.
 
 ## Single-Deployment release draft

@@ -182,6 +182,8 @@ func checkBackupMaintenanceBaselineAtAppend(ctx context.Context, tx *sql.Tx, sco
 			WHERE f.system_id=$1 AND f.database_name=$2 AND f.cluster_id=$3 AND f.shadow_digest=$4
 			AND f.queue_owner='worker' AND f.owner_at=$5 AND f.frozen_at=$6
 			AND f.intent_digest=$7 AND f.approval_digest=$8
+			AND EXISTS (SELECT FROM fugue_control.audit a
+				WHERE a.kind='maintenance.backup_frozen' AND a.intent_digest=f.intent_digest AND a.subject_digest=f.approval_digest)
 			AND o.owner='worker' AND o.owner_at=f.owner_at AND o.execution_owner='worker' AND o.worker_queue_capable
 			AND o.handoff->>'status'='succeeded' AND o.handoff->'preview'='true'::jsonb
 			AND (o.last_retention->>'createdAt')::timestamptz > f.frozen_at
