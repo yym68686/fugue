@@ -8,6 +8,8 @@ COPY go.sum ./
 RUN go mod download
 COPY cmd/fugue-schema-migrate ./cmd/fugue-schema-migrate
 COPY internal/inputhistory ./internal/inputhistory
+COPY internal/model ./internal/model
+COPY internal/qualityrollup/contract ./internal/qualityrollup/contract
 COPY internal/schemamigrate ./internal/schemamigrate
 RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \

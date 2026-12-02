@@ -4922,7 +4922,7 @@ jobs:
 
   deploy_schema:
     needs: [prepush, component-build]
-    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'schema') }}
+    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && needs.component-build.result == 'success' && contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'schema') }}
     timeout-minutes: 15
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
@@ -6202,7 +6202,7 @@ jobs:
     # New API operation types must not reach an older controller during a
     # mixed-version rollout. Controller-only and API-only releases still work.
     needs: [prepush, component-build, deploy_schema, deploy_release_guardian, deploy_controller]
-    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && (needs.deploy_schema.result == 'success' || needs.deploy_schema.result == 'skipped') && (needs.deploy_release_guardian.result == 'success' || needs.deploy_release_guardian.result == 'skipped') && (needs.deploy_controller.result == 'success' || needs.deploy_controller.result == 'skipped') && contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'api') }}
+    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && (needs.deploy_schema.result == 'success' || (needs.deploy_schema.result == 'skipped' && !contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'schema'))) && (needs.deploy_release_guardian.result == 'success' || needs.deploy_release_guardian.result == 'skipped') && (needs.deploy_controller.result == 'success' || needs.deploy_controller.result == 'skipped') && contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'api') }}
     # Allow the bounded Guardian wait and authority reconciliation, plus the
     # before/after worker checks (one full storage audit interval) and uploads.
     timeout-minutes: 45
@@ -6535,10 +6535,11 @@ jobs:
         id: deploy_api_component
         with: {component: api, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
       - name: Observe the application traffic shadow worker on the deployed revision
-        env: {BASE_SHA: '${{ github.event.before }}'}
         run: |
           set -euo pipefail
-          if git diff --quiet "$BASE_SHA" HEAD -- internal/api/app_traffic_shadow.go internal/store/app_traffic_shadow.go internal/schemamigrate/app_traffic_shadow.go; then
+          previous="$(jq -r '.expectedPreviousOciRevision // empty' deploy/releases/api/intent.json)"
+          if [[ "$previous" =~ ^[a-f0-9]{40}$ ]] && git cat-file -e "$previous^{commit}" &&
+              git diff --quiet "$previous" HEAD -- internal/api/app_traffic_shadow.go internal/api/app_traffic_shadow_readiness.go internal/store/app_traffic_shadow.go internal/schemamigrate/app_traffic_shadow.go; then
             exit 0
           fi
           deadline=$((SECONDS + 45))
