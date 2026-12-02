@@ -76,6 +76,7 @@ const usage = `usage: fugue-production-control inspect SUBMISSION
        fugue-production-control observe-backup-execution CONFIG [POD_UID CONTAINER_STARTED_AT [AFTER_SCAN_AT]]
        fugue-production-control observe-backup-maintenance CONFIG [TRANSFERRED_AT [AFTER_OBSERVATION_AT]]
        fugue-production-control observe-backup-maintenance-freeze CONFIG CLUSTER SHADOW_DIGEST
+       fugue-production-control observe-backup-maintenance-drainage CONFIG WITNESS_DIRECTORY CLUSTER SHADOW_DIGEST REVOCATION_DIGEST
        fugue-production-control draft-backup-maintenance-freeze OBSERVER_CONFIG CLUSTER REQUEST SHADOW
        fugue-production-control apply-backup-maintenance-freeze DISPATCHER_JOURNAL_CONFIG ACTOR INTENT_DIGEST APPROVAL_DIGEST
        fugue-production-control backup-maintenance-baseline-checkpoint CONFIG
@@ -302,6 +303,11 @@ func run(ctx context.Context, args []string, out io.Writer, now func() time.Time
 			return errors.New(usage)
 		}
 		return observeBackupMaintenanceFreeze(ctx, args[1], args[2], args[3], out)
+	case "observe-backup-maintenance-drainage":
+		if len(args) != 6 {
+			return errors.New(usage)
+		}
+		return observeBackupMaintenanceDrainage(ctx, args[1], args[2], args[3], args[4], args[5], out)
 	case "draft-backup-maintenance-freeze":
 		if len(args) != 5 {
 			return errors.New(usage)

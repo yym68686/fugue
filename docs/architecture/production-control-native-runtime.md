@@ -1277,6 +1277,17 @@ enabled provider triggers. The resulting report includes the intent and
 approval digests. The production handoff separately requires provider
 credential revocation and request drainage.
 
+After independently verifying and retaining provider-side credential revocation
+and request closure, run
+`fugue-production-control observe-backup-maintenance-drainage CONFIG WITNESS_DIRECTORY CLUSTER SHADOW_DIGEST REVOCATION_DIGEST`.
+It verifies that the retained revocation record matches the digest, then briefly
+takes the three legacy PostgreSQL ownership locks in a read-only transaction
+and checks the exact signed Worker freeze. If a lock is busy, no drainage
+observation is issued; let the active pass finish and retry. Retain the JSON
+output as the request drainage record. A successful lock observation does not
+prove the Kubernetes credential was revoked or that non-PostgreSQL requests
+have finished; the independent signer must review that evidence separately.
+
 For a queue that already runs on the restricted Worker, use
 `backup-maintenance-baseline-checkpoint CONFIG` and
 `backup-maintenance-baseline-import CONFIG WITNESS_DIGEST`. Both use a private
@@ -1288,7 +1299,10 @@ pins four distinct retained records by their SHA-256 digest: `shadowDigest`,
 after reviewing the underlying records. Import repeats the provider read and
 checks the exact frozen ownership epoch, signed freeze receipt, completed
 handoff preview and newer executing retention in the same PostgreSQL
-transaction as the journal append.
+transaction as the journal append. Both commands validate that the drainage
+record matches the freeze and the retained revocation digest. Import reacquires
+the three locks before appending, so an active ownership operation blocks the
+append even if the retained drainage record was valid when generated.
 The journal role requires read access to the two maintenance projections and
 the freeze audit, plus execution of `pg_control_system()`. Established Worker operation continues, and the
 adopted checkpoint grants no new dispatch authority.

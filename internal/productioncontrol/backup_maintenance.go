@@ -65,10 +65,21 @@ func (p BackupExecutionObserver) ObserveMaintenanceFreeze(ctx context.Context, d
 		return none, err
 	}
 	defer tx.Rollback()
+	report, err := p.readMaintenanceFreeze(ctx, tx, cluster, shadow)
+	if err != nil {
+		return none, err
+	}
+	if err := tx.Commit(); err != nil {
+		return none, errors.New("backup maintenance freeze observation did not finish")
+	}
+	return report, nil
+}
+
+func (p BackupExecutionObserver) readMaintenanceFreeze(ctx context.Context, tx *sql.Tx, cluster, shadow string) (BackupMaintenanceFreezeObservation, error) {
 	report := BackupMaintenanceFreezeObservation{
 		Provider: p, Resource: BackupMaintenanceQueueResource, ClusterID: cluster, ShadowDigest: shadow,
 	}
-	err = tx.QueryRowContext(ctx, `SELECT queue_owner,owner_at,frozen_at,observed_at,
+	err := tx.QueryRowContext(ctx, `SELECT queue_owner,owner_at,frozen_at,observed_at,
 		COALESCE(to_jsonb(f)->>'intent_digest',''),COALESCE(to_jsonb(f)->>'approval_digest','')
 		FROM fugue_backup_execution.maintenance_freeze_observation_v1 f
 		WHERE cluster_id=$1 AND system_id=$2 AND database_name=$3 AND shadow_digest=$4`,
@@ -77,10 +88,7 @@ func (p BackupExecutionObserver) ObserveMaintenanceFreeze(ctx context.Context, d
 	if err != nil || report.FrozenAt.IsZero() || report.ObservedAt.Before(report.FrozenAt) ||
 		(report.Owner != "api" && (report.Owner != "worker" || report.OwnerAt == nil)) ||
 		(report.OwnerAt != nil && (report.OwnerAt.IsZero() || report.OwnerAt.After(report.FrozenAt))) {
-		return none, errors.New("backup maintenance fence is unavailable or does not match the reviewed shadow")
-	}
-	if err := tx.Commit(); err != nil {
-		return none, errors.New("backup maintenance freeze observation did not finish")
+		return BackupMaintenanceFreezeObservation{}, errors.New("backup maintenance fence is unavailable or does not match the reviewed shadow")
 	}
 	return report, nil
 }

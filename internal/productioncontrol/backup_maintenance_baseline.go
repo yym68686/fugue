@@ -97,13 +97,16 @@ func backupMaintenanceBaselineVersion(scope Scope, raw []byte) (Version, error) 
 }
 
 func DraftBackupMaintenanceBaseline(ctx context.Context, scope Scope, provider BackupExecutionObserver, db *sql.DB,
-	evidence BackupMaintenanceBaselineEvidence, witnessID string, now time.Time) (ExecutionWitness, error) {
-	witness, _, _, err := observeBackupMaintenanceBaseline(ctx, scope, provider, db, evidence, witnessID, now)
+	evidence BackupMaintenanceBaselineEvidence, source *WitnessDirectory, witnessID string, now time.Time) (ExecutionWitness, error) {
+	if err := evidence.VerifyRetained(ctx, source); err != nil {
+		return ExecutionWitness{}, err
+	}
+	witness, _, _, err := observeBackupMaintenanceBaseline(ctx, scope, provider, db, evidence, source, witnessID, now)
 	return witness, err
 }
 
 func observeBackupMaintenanceBaseline(ctx context.Context, scope Scope, provider BackupExecutionObserver, db *sql.DB,
-	evidence BackupMaintenanceBaselineEvidence, witnessID string, now time.Time) (ExecutionWitness, []byte, int64, error) {
+	evidence BackupMaintenanceBaselineEvidence, source *WitnessDirectory, witnessID string, now time.Time) (ExecutionWitness, []byte, int64, error) {
 	var empty ExecutionWitness
 	authority, err := evidence.digest()
 	if err != nil {
@@ -117,12 +120,14 @@ func observeBackupMaintenanceBaseline(ctx context.Context, scope Scope, provider
 	if err != nil {
 		return empty, nil, 0, err
 	}
-	if freeze.Owner != "worker" || freeze.OwnerAt == nil || live.ObservedAt.Before(freeze.ObservedAt) ||
-		!tokenPattern.MatchString(witnessID) || now.Before(freeze.FrozenAt) ||
-		!digestPattern.MatchString(freeze.IntentDigest) || !digestPattern.MatchString(freeze.ApprovalDigest) {
+	if !signedWorkerFreeze(freeze) || live.ObservedAt.Before(freeze.ObservedAt) ||
+		!tokenPattern.MatchString(witnessID) || now.Before(freeze.FrozenAt) {
 		return empty, nil, 0, errors.New("backup maintenance baseline requires a live frozen Worker")
 	}
 	if err := live.RequireRetentionAfter(*freeze.OwnerAt, freeze.FrozenAt); err != nil {
+		return empty, nil, 0, err
+	}
+	if err := evidence.verifyDrainage(ctx, source, freeze, now); err != nil {
 		return empty, nil, 0, err
 	}
 	c := backupMaintenanceCheckpoint{scope, provider.SystemID, provider.Database, freeze.OwnerAt.UTC(), freeze.FrozenAt.UTC(),
@@ -155,7 +160,7 @@ func (j *Journal) ImportBackupMaintenanceBaseline(ctx context.Context, baseline 
 	}
 	return j.importObservedMaintenanceBaseline(ctx, "backup-maintenance-observer", baseline, source, witnessID, witnessKey,
 		func(ctx context.Context) (ExecutionWitness, []byte, int64, error) {
-			return observeBackupMaintenanceBaseline(ctx, baseline.Scope, provider, db, evidence, witnessID, j.now())
+			return observeBackupMaintenanceBaseline(ctx, baseline.Scope, provider, db, evidence, source, witnessID, j.now())
 		})
 }
 
@@ -167,11 +172,8 @@ func checkBackupMaintenanceBaselineAtAppend(ctx context.Context, tx *sql.Tx, sco
 	if err := lockResource(ctx, tx, scope); err != nil {
 		return err
 	}
-	var locked bool
-	err = tx.QueryRowContext(ctx, `SELECT pg_catalog.pg_try_advisory_xact_lock_shared(
-		pg_catalog.hashtextextended('backup-execution/owner/v1',0))`).Scan(&locked)
-	if err != nil || !locked {
-		return errors.Join(ErrResourceDrift, err)
+	if err := lockBackupMaintenanceDrainage(ctx, tx); err != nil {
+		return err
 	}
 	var matched bool
 	err = tx.QueryRowContext(ctx, `SELECT NOT pg_catalog.pg_is_in_recovery()

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -185,7 +186,16 @@ func testPostgresBackupMaintenanceFreeze(t *testing.T, expectedOwner string) {
 		return ref
 	}
 	shadow := saveEvidence([]byte(`{"fixture":"reviewed shadow"}`))
+	revocation := saveEvidence([]byte(`{"fixture":"revocation"}`))
+	source, err := productioncontrol.OpenWitnessDirectory(evidenceDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
 	provider := productioncontrol.BackupExecutionObserver{SystemID: systemID, Database: databaseID, Role: reader}
+	observeDrainage := func(shadow, revoked string) (productioncontrol.BackupMaintenanceDrainage, error) {
+		return provider.ObserveMaintenanceDrainage(ctx, observerDB, source, "fixture", shadow, revoked)
+	}
 	requireUnobservable := func(cluster, digest string) {
 		t.Helper()
 		if _, err := provider.ObserveMaintenanceFreeze(ctx, observerDB, cluster, digest); err == nil {
@@ -193,6 +203,9 @@ func testPostgresBackupMaintenanceFreeze(t *testing.T, expectedOwner string) {
 		}
 	}
 	requireUnobservable("fixture", shadow)
+	if _, err := observeDrainage(shadow, revocation); err == nil {
+		t.Fatal("unfrozen provider produced a drainage observation")
+	}
 	freeze := func(database, owner, shadow string, ownerAt *time.Time) (time.Time, error) {
 		var at time.Time
 		err := db.QueryRowContext(ctx, `SELECT fugue_backup_execution.freeze_maintenance_handoff_v1($1,$2,$3,$4,$5,$6)`,
@@ -513,28 +526,75 @@ func testPostgresBackupMaintenanceFreeze(t *testing.T, expectedOwner string) {
 		t.Fatalf("freeze changed maintenance ownership: %s, %v", owner, err)
 	}
 	if expectedOwner != "worker" {
+		if _, err := observeDrainage(shadow, revocation); err == nil {
+			t.Fatal("API-owned freeze produced a Worker drainage observation")
+		}
 		return
+	}
+	if _, err := observeDrainage(shadow, "sha256:"+strings.Repeat("c", 64)); err == nil {
+		t.Fatal("drainage accepted a missing revocation record")
+	}
+	lockKeys := []string{"fugue-storage-maintenance-v1", "backup-maintenance-writer/v1", "backup-execution/owner/v1"}
+	withBlockedLock := func(key string, check func() error) {
+		t.Helper()
+		// An independent connection must hold the lock to prevent reentrancy.
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, key); err != nil {
+			t.Fatal(err)
+		}
+		if err := check(); !errors.Is(err, productioncontrol.ErrResourceDrift) {
+			t.Fatalf("busy %s lock did not reject the operation: %v", key, err)
+		}
+	}
+	for _, key := range lockKeys {
+		withBlockedLock(key, func() error {
+			_, err := observeDrainage(shadow, revocation)
+			return err
+		})
+	}
+	drainage, err := observeDrainage(shadow, revocation)
+	if err != nil {
+		t.Fatalf("exact signed freeze did not produce lock drainage evidence: %v", err)
+	}
+	saveDrainage := func(report productioncontrol.BackupMaintenanceDrainage) string {
+		t.Helper()
+		raw, err := json.Marshal(report)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return saveEvidence(raw)
 	}
 	run(`UPDATE public.fixture_maintenance_observation SET retention_at=NULL`)
 	authority := productioncontrol.BackupMaintenanceBaselineEvidence{
-		ShadowDigest: shadow, CredentialRevocationDigest: saveEvidence([]byte(`{"fixture":"revocation"}`)),
-		RequestDrainageDigest:    saveEvidence([]byte(`{"fixture":"drainage"}`)),
+		ShadowDigest: shadow, CredentialRevocationDigest: revocation,
+		RequestDrainageDigest:    saveDrainage(drainage),
 		RollbackContinuityDigest: saveEvidence([]byte(`{"fixture":"rollback"}`)),
 	}
-	source, err := productioncontrol.OpenWitnessDirectory(evidenceDirectory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer source.Close()
 	scope := productioncontrol.Scope{ClusterID: "fixture", ResourceID: productioncontrol.BackupMaintenanceQueueResource}
-	draft := func() (productioncontrol.ExecutionWitness, error) {
-		return productioncontrol.DraftBackupMaintenanceBaseline(ctx, scope, provider, observerDB, authority, "fixture-witness", time.Now())
+	draft := func(e productioncontrol.BackupMaintenanceBaselineEvidence) (productioncontrol.ExecutionWitness, error) {
+		return productioncontrol.DraftBackupMaintenanceBaseline(ctx, scope, provider, observerDB, e, source, "fixture-witness", time.Now())
 	}
-	if _, err := draft(); err == nil {
+	if _, err := draft(authority); err == nil {
 		t.Fatal("anchoring accepted a Worker with only preview evidence")
 	}
 	run(`UPDATE public.fixture_maintenance_observation SET retention_at=statement_timestamp()`)
-	witness, err := draft()
+	wrongApproval, wrongRevocation, beforeFreeze := drainage, drainage, drainage
+	wrongApproval.Freeze.ApprovalDigest = "sha256:" + strings.Repeat("c", 64)
+	wrongRevocation.CredentialRevocation = authority.RollbackContinuityDigest
+	beforeFreeze.ObservedAt, beforeFreeze.Freeze.ObservedAt = at, at
+	for _, ref := range []string{saveEvidence([]byte(`{"fixture":"drainage"}`)), saveDrainage(wrongApproval),
+		saveDrainage(wrongRevocation), saveDrainage(beforeFreeze)} {
+		bad := authority
+		bad.RequestDrainageDigest = ref
+		if _, err := draft(bad); err == nil {
+			t.Fatal("anchoring accepted invalid or mismatched drainage")
+		}
+	}
+	witness, err := draft(authority)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -597,21 +657,11 @@ func testPostgresBackupMaintenanceFreeze(t *testing.T, expectedOwner string) {
 		t.Fatalf("journal accepted a baseline without the original freeze audit: %v", err)
 	}
 	run(`UPDATE fugue_control.audit SET subject_digest=$1 WHERE kind='maintenance.backup_frozen'`, freezeApproval)
-	// Hold the ownership lock on a dedicated connection so the journal cannot
-	// reuse that session and accidentally acquire the shared lock reentrantly.
-	exclusive, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer exclusive.Rollback()
-	if _, err := exclusive.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('backup-execution/owner/v1',0))`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := importBaseline(authority); !errors.Is(err, productioncontrol.ErrResourceDrift) {
-		t.Fatalf("journal accepted a baseline during an ownership transition: %v", err)
-	}
-	if err := exclusive.Rollback(); err != nil {
-		t.Fatal(err)
+	for _, key := range lockKeys {
+		withBlockedLock(key, func() error {
+			_, err := importBaseline(authority)
+			return err
+		})
 	}
 	if created, err := importBaseline(authority); err != nil || !created {
 		t.Fatalf("exact Worker baseline was rejected: %v", err)

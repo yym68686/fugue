@@ -116,6 +116,24 @@ func observeBackupMaintenanceFreeze(ctx context.Context, profile, cluster, shado
 	return json.NewEncoder(out).Encode(report)
 }
 
+func observeBackupMaintenanceDrainage(ctx context.Context, profile, witnessDirectory, cluster, shadow, revocation string, out io.Writer) error {
+	source, err := productioncontrol.OpenWitnessDirectory(witnessDirectory)
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+	provider, db, err := openBackupExecutionObserver(profile)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	report, err := provider.ObserveMaintenanceDrainage(ctx, db, source, cluster, shadow, revocation)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(out).Encode(report)
+}
+
 func draftBackupMaintenanceFreeze(ctx context.Context, profile, cluster, request, shadowFile string, out io.Writer) error {
 	shadow, err := readFile(shadowFile, productioncontrol.MaxPayloadBytes, false)
 	if err != nil {
@@ -160,9 +178,6 @@ func runBackupMaintenanceBaseline(ctx context.Context, path, evidence string, ou
 		return err
 	}
 	defer source.Close()
-	if err := settings.Authority.VerifyRetained(ctx, source); err != nil {
-		return err
-	}
 	provider, db, err := openBackupExecutionObserver(settings.ObserverFile)
 	if err != nil {
 		return err
@@ -176,7 +191,7 @@ func runBackupMaintenanceBaseline(ctx context.Context, path, evidence string, ou
 			scope := productioncontrol.Scope{ClusterID: cluster, ResourceID: productioncontrol.BackupMaintenanceQueueResource}
 			if evidence == "" {
 				draft, err := productioncontrol.DraftBackupMaintenanceBaseline(ctx, scope, provider, db, settings.Authority,
-					settings.ObserverKeyID, now())
+					source, settings.ObserverKeyID, now())
 				if err != nil {
 					return err
 				}
