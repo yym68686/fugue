@@ -168,7 +168,7 @@ func (s *Server) handleExplainRoute(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	snapshot, healthyEdgeGroups, err := s.publishedRouteDiagnostics(r.Context(), group)
+	snapshot, healthyEdgeGroups, evidence, err := s.publishedRouteDiagnosticsWithEvidence(r.Context(), group)
 	if err != nil {
 		writeRouteDiagnosticError(w, err)
 		return
@@ -176,14 +176,14 @@ func (s *Server) handleExplainRoute(w http.ResponseWriter, r *http.Request) {
 	response := model.RouteExplainResponse{
 		TrafficRelease: snapshot.TrafficRelease,
 		Hostname:       hostname, ServingMode: "unrouted",
-		HealthyEdgeGroups: healthyEdgeGroups, GeneratedAt: time.Now().UTC(),
+		HealthyEdgeGroups: healthyEdgeGroups, EdgeGroupEvidence: evidence, GeneratedAt: time.Now().UTC(),
 	}
 	for _, route := range edgeRouteIntentDiagnosticBindings(snapshot.Routes) {
 		if !strings.EqualFold(normalizeExternalAppDomain(route.Hostname), hostname) {
 			continue
 		}
 		response.PublishedRoutes = append(response.PublishedRoutes, publishedRouteSelection(route))
-		requirePublishedRouteServingEvidence(&route, healthyEdgeGroups)
+		requirePublishedRouteServingEvidence(&route, healthyEdgeGroups, evidence)
 		response.Routes = append(response.Routes, route)
 		if response.Route == nil {
 			response.Route = &route
@@ -206,16 +206,16 @@ func (s *Server) handleListRouteServingModes(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	snapshot, healthy, err := s.publishedRouteDiagnostics(r.Context(), group)
+	snapshot, healthy, evidence, err := s.publishedRouteDiagnosticsWithEvidence(r.Context(), group)
 	if err != nil {
 		writeRouteDiagnosticError(w, err)
 		return
 	}
 	generatedAt := time.Now().UTC()
-	routes := routeServingModes(publishedRouteDiagnosticBindings(snapshot, healthy), generatedAt)
+	routes := routeServingModes(publishedRouteDiagnosticBindings(snapshot, healthy, evidence), generatedAt)
 	w.Header().Set("Cache-Control", "private, no-store")
 	httpx.WriteJSON(w, http.StatusOK, publishedRouteServingModesResponse{
-		TrafficRelease: snapshot.TrafficRelease, HealthyEdgeGroups: healthy,
+		TrafficRelease: snapshot.TrafficRelease, HealthyEdgeGroups: healthy, EdgeGroupEvidence: evidence,
 		RouteServingModeListResponse: model.RouteServingModeListResponse{Routes: routes, GeneratedAt: generatedAt},
 	})
 }
@@ -937,6 +937,8 @@ func storeFingerprint(invariants []model.StoreInvariantCheck, backend string) st
 
 func routeServingMode(route model.EdgeRouteBinding) string {
 	switch {
+	case route.Status == model.EdgeRouteStatusUnverified:
+		return "unverified"
 	case route.Status != model.EdgeRouteStatusActive:
 		return "degraded"
 	case model.EdgeRoutePolicyAllowsTraffic(route.RoutePolicy):

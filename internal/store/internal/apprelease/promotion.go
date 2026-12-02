@@ -65,7 +65,9 @@ func (s Repository) promoteStableTx(ctx context.Context, tx *sql.Tx, req release
 	release.Status = model.AppReleaseStatusServing
 	release.StatusReason = ""
 	release.RollbackTargetID = previousID
-	release.ReleaseMessage = "promoted to stable"
+	// This lifecycle value is retained for Controller rollback compatibility;
+	// selecting a stable target does not write a delivery observation.
+	release.ReleaseMessage = "stable traffic target selected"
 	release.PromotedAt = &req.At
 	if release.ReadyAt == nil {
 		release.ReadyAt = &req.At

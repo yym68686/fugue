@@ -1240,13 +1240,16 @@ func (s *Service) executeManagedOperation(ctx context.Context, op model.Operatio
 					return fmt.Errorf("finish canonical service handoff: %w", err)
 				}
 
+				if err := s.recordSafeRolloutCanonicalEdgeWait(ctx, op); err != nil {
+					return err
+				}
 				stableReleaseAligned, err := s.alignSafeRolloutPromotedStableRelease(ctx, op, safeRollout)
 				if err != nil {
 					return err
 				}
 				if !stableReleaseAligned {
 					s.recordSafeRolloutReleaseStep(op, app, "stable_alignment", model.ReleaseStepStatusRunning, "stable desired state aligned but edge route bundle has not confirmed canonical stable release yet", safeRollout.Candidate.ID, nil)
-					return safeRolloutTrafficPending(ctx)
+					return errSafeRolloutCanonicalEdgePending
 				}
 				s.recordSafeRolloutReleaseStep(op, app, "stable_alignment", model.ReleaseStepStatusCompleted, "stable desired state aligned after edge route confirmation", safeRollout.Candidate.ID, nil)
 				s.finalizeSafeZeroDowntimePreviousRetire(ctx, op, safeRollout)

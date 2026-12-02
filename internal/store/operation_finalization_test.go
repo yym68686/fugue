@@ -1,11 +1,35 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"fugue/internal/model"
 	"testing"
 	"time"
 )
+
+func TestManagedOperationStageDoesNotChangeAppStateOrSupersedeCancellation(t *testing.T) {
+	s, app, op := finalizationFixture(t)
+	ctx := context.Background()
+	message := model.OperationResultCanonicalEdgeConfirmation
+	if err := s.RecordManagedOperationStage(ctx, op, message); err != nil {
+		t.Fatal(err)
+	}
+	current, err := s.GetOperation(op.ID)
+	if err != nil || current.Status != model.OperationStatusRunning || current.ResultMessage != message {
+		t.Fatalf("running stage not visible: %s %s %v", current.Status, current.ResultMessage, err)
+	}
+	latest, err := s.GetApp(app.ID)
+	if err != nil || !app.UpdatedAt.Equal(latest.UpdatedAt) || app.Status.LastMessage != latest.Status.LastMessage {
+		t.Fatal("operation stage rewrote app status", err)
+	}
+	if _, err := cancelOperationForTest(s, current, "user cancelled"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordManagedOperationStage(ctx, op, message); !errors.Is(err, ErrConflict) {
+		t.Fatal("late stage update accepted", err)
+	}
+}
 
 func finalizationFixture(t *testing.T) (*Store, model.App, model.Operation) {
 	t.Helper()

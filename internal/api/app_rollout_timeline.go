@@ -17,12 +17,17 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 const appRolloutTimelineDefaultWindow = 10 * time.Minute
 
 type deploymentTimelineClient interface {
 	getDeployment(ctx context.Context, namespace, name string) (appsv1.Deployment, bool, error)
+}
+
+type podPresenceTimelineClient interface {
+	podExists(ctx context.Context, namespace, name string) (bool, error)
 }
 
 type endpointSliceTimelineClient interface {
@@ -62,7 +67,7 @@ func (s *Server) handleGetAppRolloutTimeline(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	source := s.appObservabilitySourceStatus(app.ID, "analytics", "rollout timeline query backend is not wired yet")
-	around, aroundKind, err := s.resolveRolloutTimelineAround(r.Context(), app.ID, aroundRaw, source)
+	around, aroundKind, observedRequest, err := s.resolveRolloutTimelineAround(r.Context(), app, aroundRaw, source)
 	if err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
@@ -88,6 +93,9 @@ func (s *Server) handleGetAppRolloutTimeline(w http.ResponseWriter, r *http.Requ
 		},
 		"window":     window,
 		"operations": s.rolloutTimelineOperations(app, window),
+	}
+	if observedRequest != nil {
+		timeline["observed_request_release"] = observedRequest
 	}
 
 	clickHouseWarnings := []string{}
@@ -154,28 +162,48 @@ func parseRolloutTimelineWindow(raw string) (time.Duration, error) {
 	return duration, nil
 }
 
-func (s *Server) resolveRolloutTimelineAround(ctx context.Context, appID, raw string, source appObservabilitySourceStatus) (time.Time, string, error) {
+type rolloutTimelineRequestRelease struct {
+	ReleaseID     string    `json:"release_id"`
+	RequestID     string    `json:"request_id"`
+	ObservedAt    time.Time `json:"observed_at"`
+	BundleVersion string    `json:"bundle_version,omitempty"`
+}
+
+func (s *Server) resolveRolloutTimelineAround(ctx context.Context, app model.App, raw string, source appObservabilitySourceStatus) (time.Time, string, *rolloutTimelineRequestRelease, error) {
 	if parsed, err := parseAppObservabilityTimestamp(raw); err == nil {
-		return parsed.UTC(), "time", nil
+		return parsed.UTC(), "time", nil, nil
 	}
 	if source.Status == "disabled" || !observabilityExporterActive(source.ActiveExporters, "analytics") {
-		return time.Time{}, "", fmt.Errorf("around must be RFC3339 when request analytics is unavailable")
+		return time.Time{}, "", nil, fmt.Errorf("around must be RFC3339 when request analytics is unavailable")
 	}
-	query := "SELECT ts, app_id FROM request_facts WHERE (app_id = " + quoteClickHouseString(appID) + " OR app_id = '')" +
-		" AND (request_id = " + quoteClickHouseString(raw) + " OR trace_id = " + quoteClickHouseString(raw) + ")" +
-		" ORDER BY if(app_id = " + quoteClickHouseString(appID) + ", 0, 1), ts DESC LIMIT 1 FORMAT JSONEachRow"
+	owned := "app_id = " + quoteClickHouseString(app.ID) + " AND tenant_id = " + quoteClickHouseString(app.TenantID)
+	correlation := quoteClickHouseString(raw)
+	query := "SELECT ts, app_id, tenant_id, request_id, bundle_version, " +
+		"if(origin_connected AND error_type = '' AND JSONHas(summary_json, 'origin_ttfb_ms'), JSONExtractString(summary_json, 'release_id'), '') AS observed_release_id " +
+		"FROM request_facts WHERE ((" + owned + ") OR app_id = '')" +
+		" AND (request_id = " + correlation + " OR trace_id = " + correlation +
+		" OR ((" + owned + ") AND JSONExtractString(summary_json, 'edge_request_id') = " + correlation + "))" +
+		" ORDER BY if(app_id = " + quoteClickHouseString(app.ID) + ", 0, 1), ts DESC LIMIT 1 FORMAT JSONEachRow"
 	rows, err := s.queryAppObservabilityClickHouse(ctx, query)
 	if err != nil {
-		return time.Time{}, "", err
+		return time.Time{}, "", nil, err
 	}
 	if len(rows) == 0 {
-		return time.Time{}, "", fmt.Errorf("request id or trace id %q was not found in request_facts", raw)
+		return time.Time{}, "", nil, fmt.Errorf("request id or trace id %q was not found in request_facts", raw)
 	}
 	parsed, err := parseAppObservabilityTimestamp(queryrow.String(rows[0], "ts"))
 	if err != nil {
-		return time.Time{}, "", fmt.Errorf("request id %q resolved to an invalid timestamp", raw)
+		return time.Time{}, "", nil, fmt.Errorf("request id %q resolved to an invalid timestamp", raw)
 	}
-	return parsed.UTC(), "request_id", nil
+	return parsed.UTC(), "request_id", observedRolloutRequestRelease(app, parsed.UTC(), rows[0]), nil
+}
+
+func observedRolloutRequestRelease(app model.App, at time.Time, row map[string]any) *rolloutTimelineRequestRelease {
+	release, request := queryrow.String(row, "observed_release_id"), queryrow.String(row, "request_id")
+	if release == "" || request == "" || queryrow.String(row, "app_id") != app.ID || queryrow.String(row, "tenant_id") != app.TenantID {
+		return nil
+	}
+	return &rolloutTimelineRequestRelease{ReleaseID: release, RequestID: request, ObservedAt: at, BundleVersion: queryrow.String(row, "bundle_version")}
 }
 
 func (s *Server) rolloutTimelineOperations(app model.App, window appObservabilityWindow) []map[string]any {
@@ -413,9 +441,38 @@ func (s *Server) rolloutTimelineKubernetes(ctx context.Context, app model.App, d
 	}
 	events, _ := result["events"].([]map[string]any)
 	if drain := rolloutTimelineDrainSummary(drainLogs, events); len(drain) > 0 {
+		if probe, ok := any(client).(podPresenceTimelineClient); ok {
+			warnings = append(warnings, confirmRolloutTimelinePodAbsence(ctx, probe, namespace, drain)...)
+		}
 		result["drain"] = drain
 	}
 	return result, warnings
+}
+
+func confirmRolloutTimelinePodAbsence(parent context.Context, client podPresenceTimelineClient, namespace string, drain []map[string]any) []string {
+	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
+	defer cancel()
+	checked := 0
+	for i := len(drain) - 1; i >= 0; i-- {
+		record := drain[i]
+		pod := timelineField(record, "pod")
+		if pod == "unknown" || len(validation.IsDNS1123Subdomain(pod)) != 0 ||
+			rolloutDrainTimestamp(record, "old_pod_termination_started_at", "old_pod_delete_requested_at") == "" {
+			continue
+		}
+		if checked == 10 || ctx.Err() != nil {
+			return []string{"Pod absence checks were limited"}
+		}
+		checked++
+		exists, err := client.podExists(ctx, namespace, pod)
+		if err != nil {
+			return []string{"could not confirm Pod absence from Kubernetes"}
+		}
+		if !exists {
+			record["old_pod_confirmed_absent_at"] = time.Now().UTC().Format(time.RFC3339Nano)
+		}
+	}
+	return nil
 }
 
 func filterRolloutTimelineNamespaceEvents(events []corev1.Event, deploymentName string, names []string) []corev1.Event {
@@ -632,7 +689,13 @@ func rolloutTimelineDrainSummary(logs []map[string]any, events []map[string]any)
 			record["old_pod_drain_start"] = timestamp
 			record["drain_start_message"] = truncateTimelineMessage(message)
 		case strings.Contains(message, "fugue_drain_sample"):
+			if previous := timelineField(record, "last_sample"); previous != "" && !rolloutTimestampBefore(previous, timestamp) {
+				continue
+			}
 			record["last_sample"] = timestamp
+			delete(record, "last_sample_active_connections")
+			delete(record, "last_sample_waited_ms")
+			delete(record, "last_sample_states")
 			if value := kv["active_connections"]; value != "" {
 				record["last_sample_active_connections"] = value
 			}
@@ -659,19 +722,13 @@ func rolloutTimelineDrainSummary(logs []map[string]any, events []map[string]any)
 			kv := parseRolloutDrainKeyValues(message)
 			kv["reason"] = reason
 			applyDrainFinalResult(ensure(involvedName), timestamp, "kubernetes_event", kv)
-		case reason == "SuccessfulDelete" && strings.Contains(message, "Deleted pod:"):
-			pod := strings.TrimSpace(strings.TrimPrefix(message[strings.Index(message, "Deleted pod:"):], "Deleted pod:"))
+		case reason == "SuccessfulDelete" && involvedKind == "ReplicaSet" && strings.HasPrefix(message, "Deleted pod:"):
+			pod := strings.TrimSpace(strings.TrimPrefix(message, "Deleted pod:"))
 			if pod != "" {
-				record := ensure(pod)
-				record["old_pod_actual_disappear_time"] = timestamp
-				record["old_pod_actual_disappear_time_source"] = "kubernetes_event_successful_delete"
+				setRolloutEarliestTimestamp(ensure(pod), "old_pod_delete_requested_at", timestamp)
 			}
 		case reason == "Killing" && involvedKind == "Pod":
-			record := ensure(involvedName)
-			if _, ok := record["old_pod_actual_disappear_time"]; !ok {
-				record["old_pod_actual_disappear_time"] = timestamp
-				record["old_pod_actual_disappear_time_source"] = "kubernetes_event_killing"
-			}
+			setRolloutEarliestTimestamp(ensure(involvedName), "old_pod_termination_started_at", timestamp)
 		}
 	}
 
@@ -683,11 +740,46 @@ func rolloutTimelineDrainSummary(logs []map[string]any, events []map[string]any)
 		out = append(out, record)
 	}
 	sort.Slice(out, func(i, j int) bool {
-		left := firstNonEmptyString(strings.TrimSpace(fmt.Sprint(out[i]["old_pod_drain_start"])), strings.TrimSpace(fmt.Sprint(out[i]["last_sample"])), strings.TrimSpace(fmt.Sprint(out[i]["final_time"])), strings.TrimSpace(fmt.Sprint(out[i]["old_pod_actual_disappear_time"])))
-		right := firstNonEmptyString(strings.TrimSpace(fmt.Sprint(out[j]["old_pod_drain_start"])), strings.TrimSpace(fmt.Sprint(out[j]["last_sample"])), strings.TrimSpace(fmt.Sprint(out[j]["final_time"])), strings.TrimSpace(fmt.Sprint(out[j]["old_pod_actual_disappear_time"])))
-		return left < right
+		fields := []string{"old_pod_drain_start", "last_sample", "final_time", "old_pod_termination_started_at", "old_pod_delete_requested_at"}
+		left, right := rolloutDrainTimestamp(out[i], fields...), rolloutDrainTimestamp(out[j], fields...)
+		if left == right {
+			return timelineField(out[i], "pod") < timelineField(out[j], "pod")
+		}
+		return rolloutTimestampBefore(left, right)
 	})
 	return out
+}
+
+func timelineField(record map[string]any, key string) string {
+	value, _ := record[key].(string)
+	return strings.TrimSpace(value)
+}
+
+func rolloutDrainTimestamp(record map[string]any, keys ...string) string {
+	for _, key := range keys {
+		if ts := timelineField(record, key); ts != "" {
+			return ts
+		}
+	}
+	return ""
+}
+
+func rolloutTimestampBefore(a, b string) bool {
+	left, le := time.Parse(time.RFC3339Nano, a)
+	right, re := time.Parse(time.RFC3339Nano, b)
+	if le != nil || re != nil {
+		return a < b
+	}
+	return left.Before(right)
+}
+
+func setRolloutEarliestTimestamp(record map[string]any, key, timestamp string) {
+	if _, err := time.Parse(time.RFC3339Nano, timestamp); err != nil {
+		return
+	}
+	if previous := timelineField(record, key); previous == "" || rolloutTimestampBefore(timestamp, previous) {
+		record[key] = timestamp
+	}
 }
 
 func applyDrainFinalResult(record map[string]any, timestamp, source string, kv map[string]string) {

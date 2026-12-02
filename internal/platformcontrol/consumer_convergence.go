@@ -471,6 +471,21 @@ func assessExpectedConsumer(expected model.PlatformExpectedConsumer, observed mo
 	return assessment
 }
 
+// MatchingFailedConsumerProbe distinguishes a negative probe of this exact
+// signed publication from a missing, stale or mismatched receipt.
+func MatchingFailedConsumerProbe(set model.PlatformExpectedConsumerSet, binding *ConsumerReleaseBinding, assessment model.PlatformConsumerEvidenceAssessment) bool {
+	fact := assessment.Observed
+	if binding == nil || fact == nil || fact.LastHeartbeatAt.After(assessment.EvaluatedAt) ||
+		!strings.EqualFold(strings.TrimSpace(fact.ProbeStatus), "failed") {
+		return false
+	}
+	copy := *fact
+	copy.ProbeStatus = model.PlatformConsumerProbeStatusPassed
+	withoutProbe := assessExpectedConsumer(assessment.Expected, copy, true, assessment.EvaluatedAt)
+	assessConsumerReleaseBinding(set, copy, binding, &withoutProbe)
+	return withoutProbe.State == model.InvariantEvidenceStatePass
+}
+
 func expectedComponentsForArtifact(kind string) []string {
 	switch kind {
 	case model.PlatformArtifactKindEdgeRouteBundle:

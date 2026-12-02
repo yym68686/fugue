@@ -378,6 +378,16 @@ func isConsoleTerminalAppFailurePhase(app model.App) bool {
 	return normalized != "" && includesConsoleKeyword(normalized, "error", "fail", "stopped")
 }
 
+const consoleHandoffPendingPhase = "verified_handoff_pending"
+
+func consoleHandoffDestinationVerified(app model.App, operation *model.Operation) bool {
+	observed := app.ObservedStatus
+	return operation != nil && (operation.Type == model.OperationTypeDeploy || operation.Type == model.OperationTypeMigrate) &&
+		(operation.Status == model.OperationStatusRunning || model.OperationWaitingForCanonicalHandoff(*operation)) &&
+		observed != nil && appobservation.StatusFresh(observed, time.Now().UTC()) &&
+		observed.VerifiedHandoffDestinationReleaseID != "" && observed.VerifiedHandoffDestinationOperationID == operation.ID
+}
+
 // consoleObservedReadyForServing is the Console-side presentation gate. The
 // runtime phase alone is not enough: a green project lifecycle requires the
 // same fresh cluster/generation/object/endpoint/image/replica evidence that
@@ -420,6 +430,11 @@ func buildConsoleProjectLifecycle(statuses []string, appCount, serviceCount int,
 		return consoleProjectLifecycle{Label: "Deleting", Live: true, SyncMode: "active", Tone: "danger"}
 	case containsAnyConsoleStatus(normalized, []string{"error", "fail", "stopped"}):
 		return consoleProjectLifecycle{Label: "Error", Live: false, SyncMode: "passive", Tone: "danger"}
+	case containsAnyConsoleStatus(normalized, []string{"unknown", "unavailable"}) &&
+		containsConsoleStatus(normalized, consoleHandoffPendingPhase):
+		return consoleProjectLifecycle{Label: "Unavailable", Live: false, SyncMode: "passive", Tone: "warning"}
+	case containsConsoleStatus(normalized, consoleHandoffPendingPhase):
+		return consoleProjectLifecycle{Label: "Handoff pending", Live: true, SyncMode: "active", Tone: "warning"}
 	case hasLiveApp && hasPendingApp:
 		return consoleProjectLifecycle{Label: "Updating", Live: true, SyncMode: "active", Tone: "info"}
 	case containsConsoleStatus(normalized, "importing"):
@@ -847,8 +862,15 @@ func buildConsoleGalleryResponseFromInputs(
 				tracksGitHub = true
 			}
 
-			activeOperation := readConsoleActiveReleaseOperation(activeOperationsByAppID[app.ID], app)
-			liveRelease := hasConsoleLiveRelease(app)
+			currentOperation := activeOperationsByAppID[app.ID]
+			handoffPending := consoleHandoffDestinationVerified(app, currentOperation)
+			activeOperation := readConsoleActiveReleaseOperation(currentOperation, app)
+			phase := consoleLifecyclePhase(app)
+			if handoffPending {
+				activeOperation = currentOperation
+				phase = consoleHandoffPendingPhase
+			}
+			liveRelease := handoffPending || hasConsoleLiveRelease(app)
 			if liveRelease {
 				hasLiveApp = true
 			}
@@ -858,7 +880,7 @@ func buildConsoleGalleryResponseFromInputs(
 
 			if liveRelease || activeOperation == nil {
 				serviceCount++
-				statuses = append(statuses, consoleLifecyclePhase(app))
+				statuses = append(statuses, phase)
 			}
 
 			if activeOperation != nil {

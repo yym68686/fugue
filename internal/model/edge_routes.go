@@ -43,6 +43,8 @@ const (
 	EdgeRouteStatusDisabled       = "disabled"
 	EdgeRouteStatusUnavailable    = "unavailable"
 	EdgeRouteStatusRuntimeMissing = "runtime-missing"
+	// EdgeRouteStatusUnverified is a diagnostic projection, never route intent.
+	EdgeRouteStatusUnverified = "unverified"
 )
 
 const (

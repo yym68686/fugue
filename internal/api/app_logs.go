@@ -269,6 +269,16 @@ func (c *kubeLogsClient) listPodsBySelector(ctx context.Context, namespace, sele
 	return pods.Items, nil
 }
 
+func (c *kubeLogsClient) podExists(ctx context.Context, namespace, name string) (bool, error) {
+	var pod kubePodInfo
+	apiPath := "/api/v1/namespaces/" + c.effectiveNamespace(namespace) + "/pods/" + url.PathEscape(name)
+	err := c.doJSON(ctx, http.MethodGet, apiPath, &pod)
+	if isKubeNotFound(err) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func (c *kubeLogsClient) listReplicaSetsBySelector(ctx context.Context, namespace, selector string) ([]appsv1.ReplicaSet, error) {
 	query := url.Values{}
 	if strings.TrimSpace(selector) != "" {

@@ -445,7 +445,7 @@ func TestLegacyBuilderAdmissionDiagnosisDoesNotGuessAutoProfile(t *testing.T) {
 	}
 }
 
-func TestOperationDiagnosisIncludesFailedBackupHint(t *testing.T) {
+func TestOperationDiagnosisOmitsUnrelatedFailedBackup(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
@@ -545,11 +545,28 @@ func TestOperationDiagnosisIncludesFailedBackupHint(t *testing.T) {
 	mustDecodeJSON(t, recorder, &response)
 	joinedEvidence := strings.Join(response.Diagnosis.Evidence, "\n")
 	for _, want := range []string{"backup failed", run.ID, "pg_dump_failed"} {
-		if !strings.Contains(joinedEvidence, want) {
-			t.Fatalf("expected backup evidence %q, got %+v", want, response.Diagnosis)
+		if strings.Contains(joinedEvidence, want) {
+			t.Fatalf("unrelated backup evidence %q leaked into the diagnosis: %+v", want, response.Diagnosis)
 		}
 	}
-	if !strings.Contains(response.Diagnosis.Hint, "fugue app backup status/show") {
-		t.Fatalf("expected backup hint, got %+v", response.Diagnosis)
+	if strings.Contains(response.Diagnosis.Hint, "fugue app backup status/show") {
+		t.Fatalf("unrelated backup hint: %+v", response.Diagnosis)
+	}
+}
+
+func TestOperationLaneDoesNotPromiseAnOverdueEstimate(t *testing.T) {
+	now := time.Now()
+	median := 60
+	recent := now.Add(-10 * time.Second)
+	overdue := now.Add(-60 * time.Second)
+	known := operationLaneOccupant(model.Operation{StartedAt: &recent}, model.App{}, now, &median)
+	if estimate := operationLaneQueueEstimate(2, &median, []model.OperationControllerLaneOccupant{known}); estimate == nil || *estimate != 110 {
+		t.Fatalf("expected a 110s queue estimate, got %v", estimate)
+	}
+	for _, started := range []*time.Time{nil, &overdue} {
+		unknown := operationLaneOccupant(model.Operation{StartedAt: started}, model.App{}, now, &median)
+		if unknown.EstimatedSecondsRemaining != nil || operationLaneQueueEstimate(2, &median, []model.OperationControllerLaneOccupant{known, unknown}) != nil {
+			t.Fatal("unknown elapsed or overdue blocker cannot produce an ETA")
+		}
 	}
 }

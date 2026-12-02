@@ -42,9 +42,8 @@ func (s *Server) handleGetOperationDiagnosis(w http.ResponseWriter, r *http.Requ
 		s.writeStoreError(w, err)
 		return
 	}
-	if !isSafeRolloutOperationWait(op) {
-		s.attachOperationBackupDiagnosis(op, &diagnosis)
-	}
+	// Only operation-scoped evidence (including explicitly linked dependencies)
+	// can explain this operation. App backup history is not a dependency.
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"diagnosis": operationview.RedactDiagnosis(diagnosis)})
 }
 
@@ -109,6 +108,9 @@ func (s *Server) diagnoseOperation(ctx context.Context, op model.Operation) (mod
 	}
 	if isSafeRolloutOperationWait(op) {
 		category, hint := "safe-rollout-traffic-confirmation", "The rollout will retry automatically. Inspect its release attempt and Edge publication evidence."
+		if model.OperationObservingCanonicalEdgeConfirmation(op) {
+			category, hint = "safe-rollout-final-edge-confirmation", "The canonical Service was ready at handoff. Inspect final Edge publication and receipt evidence; the rollout waits or retries automatically."
+		}
 		if model.OperationWaitingForCanonicalHandoff(op) {
 			category, hint = "safe-rollout-canonical-handoff", "The rollout will retry automatically. Inspect the release attempt for stable Service and old connection drain evidence."
 		}
@@ -694,7 +696,7 @@ func (s *Server) diagnosePendingOperation(op model.Operation, app model.App, app
 }
 
 func isSafeRolloutOperationWait(op model.Operation) bool {
-	return model.OperationWaitingForTrafficConfirmation(op) || model.OperationWaitingForCanonicalHandoff(op)
+	return model.OperationWaitingForTrafficConfirmation(op) || model.OperationWaitingForCanonicalHandoff(op) || model.OperationObservingCanonicalEdgeConfirmation(op)
 }
 
 func (s *Server) attachOperationControllerLaneDiagnosis(principal model.Principal, op model.Operation, diagnosis *model.OperationDiagnosis) error {
@@ -754,15 +756,11 @@ func (s *Server) attachOperationControllerLaneDiagnosis(principal model.Principa
 		laneDiagnosis.MedianCompletedSeconds = &value
 	}
 
-	activeRemaining := 0
 	for _, active := range sameLane {
 		if !model.OperationOccupiesControllerWorker(active) {
 			continue
 		}
 		occupant := operationLaneOccupant(active, appsByID[strings.TrimSpace(active.AppID)], now, medianSeconds)
-		if occupant.EstimatedSecondsRemaining != nil {
-			activeRemaining += *occupant.EstimatedSecondsRemaining
-		}
 		laneDiagnosis.Active = append(laneDiagnosis.Active, occupant)
 	}
 	sort.Slice(laneDiagnosis.Active, func(i, j int) bool {
@@ -785,10 +783,7 @@ func (s *Server) attachOperationControllerLaneDiagnosis(principal model.Principa
 			}
 		}
 		laneDiagnosis.QueuePosition = position
-		if medianSeconds != nil {
-			estimate := activeRemaining + (position-1)*(*medianSeconds)
-			laneDiagnosis.EstimatedSecondsRemaining = &estimate
-		}
+		laneDiagnosis.EstimatedSecondsRemaining = operationLaneQueueEstimate(position, medianSeconds, laneDiagnosis.Active)
 	} else if model.OperationOccupiesControllerWorker(op) {
 		occupant := operationLaneOccupant(op, appsByID[strings.TrimSpace(op.AppID)], now, medianSeconds)
 		laneDiagnosis.EstimatedSecondsRemaining = occupant.EstimatedSecondsRemaining
@@ -800,62 +795,18 @@ func (s *Server) attachOperationControllerLaneDiagnosis(principal model.Principa
 	return nil
 }
 
-func (s *Server) attachOperationBackupDiagnosis(op model.Operation, diagnosis *model.OperationDiagnosis) {
-	if s == nil || s.store == nil || diagnosis == nil || strings.TrimSpace(op.AppID) == "" {
-		return
+func operationLaneQueueEstimate(position int, median *int, active []model.OperationControllerLaneOccupant) *int {
+	if median == nil {
+		return nil
 	}
-	runs, err := s.store.ListBackupRuns(store.BackupRunFilter{AppID: op.AppID, PlatformAdmin: true, Limit: 20})
-	if err != nil {
-		diagnosis.Evidence = append(diagnosis.Evidence, "backup status unavailable: "+err.Error())
-		return
-	}
-	now := time.Now().UTC()
-	findings := make([]string, 0, 3)
-	for _, run := range runs {
-		switch {
-		case run.Status == model.BackupRunStatusFailed:
-			findings = append(findings, formatOperationBackupRunFinding("failed", run))
-		case backupRunIsStale(run, now):
-			findings = append(findings, formatOperationBackupRunFinding("stale", run))
+	estimate := (position - 1) * *median
+	for _, blocker := range active {
+		if blocker.EstimatedSecondsRemaining == nil {
+			return nil
 		}
-		if len(findings) >= 3 {
-			break
-		}
+		estimate += *blocker.EstimatedSecondsRemaining
 	}
-	if len(findings) == 0 {
-		return
-	}
-	diagnosis.Evidence = append(diagnosis.Evidence, findings...)
-	backupHint := "Resolve failed or stale app backups before destructive restore, failover, or migration work; inspect with fugue app backup status/show."
-	if diagnosis.Category == "scheduling-rejected" || diagnosis.Category == "scheduling-observation-failed" {
-		return // Unrelated backup history is not a scheduling remedy.
-	}
-	if strings.TrimSpace(diagnosis.Hint) == "" {
-		diagnosis.Hint = backupHint
-	} else if !strings.Contains(strings.ToLower(diagnosis.Hint), "backup") {
-		diagnosis.Hint = strings.TrimSpace(diagnosis.Hint) + " " + backupHint
-	}
-}
-
-func formatOperationBackupRunFinding(label string, run model.BackupRun) string {
-	parts := []string{
-		"backup " + label,
-		"run=" + strings.TrimSpace(run.ID),
-		"target=" + strings.TrimSpace(run.Target.Type),
-		"status=" + strings.TrimSpace(run.Status),
-	}
-	if run.ErrorCode != "" {
-		parts = append(parts, "error_code="+strings.TrimSpace(run.ErrorCode))
-	}
-	if run.ErrorMessage != "" {
-		parts = append(parts, "error="+strings.TrimSpace(run.ErrorMessage))
-	}
-	if run.UpdatedAt.IsZero() {
-		parts = append(parts, "created_at="+run.CreatedAt.Format(time.RFC3339))
-	} else {
-		parts = append(parts, "updated_at="+run.UpdatedAt.Format(time.RFC3339))
-	}
-	return strings.Join(parts, " ")
+	return &estimate
 }
 
 func (s *Server) diagnosisAppsByID(appIDs []string) (map[string]model.App, error) {
@@ -927,11 +878,9 @@ func operationLaneOccupant(op model.Operation, app model.App, now time.Time, med
 		ElapsedSeconds:           elapsed,
 		ControllerTimingSegments: op.ControllerTimingSegments,
 	}
-	if medianSeconds != nil {
+	if medianSeconds != nil && !model.OperationObservingCanonicalEdgeConfirmation(op) &&
+		op.StartedAt != nil && !op.StartedAt.After(now) && elapsed < int64(*medianSeconds) {
 		remaining := *medianSeconds - int(elapsed)
-		if remaining < 0 {
-			remaining = 0
-		}
 		occupant.EstimatedSecondsRemaining = &remaining
 	}
 	return occupant

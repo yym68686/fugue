@@ -536,6 +536,39 @@ WHERE rs.release_attempt_id = $1`
 	return scanReleaseStepRows(rows)
 }
 
+// AppTrafficDeliveryVerifiedAt is historical, versioned evidence, not a live
+// serving assertion. The lookup is anchored by the immutable workload binding's
+// operation; timestamps from another app, release or policy cannot be reused.
+func (s *Store) AppTrafficDeliveryVerifiedAt(ctx context.Context, release model.AppRelease, policy model.AppTrafficPolicy) (*time.Time, error) {
+	if release.RevisionWorkload == nil || release.PromotedAt == nil || release.ID != policy.StableReleaseID ||
+		release.AppID != policy.AppID || release.TenantID != policy.TenantID || policy.UpdatedAt.IsZero() ||
+		policy.Mode != model.AppTrafficModeSingle || policy.StableWeight != 100 || policy.CandidateReleaseID != "" || policy.CandidateWeight != 0 {
+		return nil, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var observed sql.NullTime
+	err := s.db.QueryRowContext(ctx, `SELECT MIN(rs.started_at)
+FROM fugue_release_steps rs
+JOIN fugue_release_attempts ra ON ra.id = rs.release_attempt_id
+WHERE rs.operation_id = $1 AND rs.operation_id <> '' AND ra.tenant_id = $2
+  AND rs.tenant_id = $2 AND ra.app_id = $3
+  AND rs.step_type = $4 AND rs.status = $5 AND rs.started_at >= GREATEST($6::timestamptz, $7::timestamptz)
+  AND rs.payload_json->>'app_release_id' = $8
+  AND rs.payload_json->>'phase' IN ('edge_bundle_wait', 'stable_release_edge_bundle_wait')
+  AND rs.payload_json->>'verified_traffic_policy_updated_at' = $9`, release.RevisionWorkload.OperationID,
+		release.TenantID, release.AppID, model.ReleaseStepTypeHealthCheck, model.ReleaseStepStatusCompleted,
+		*release.PromotedAt, policy.UpdatedAt, release.ID, policy.UpdatedAt.UTC().Format(time.RFC3339Nano)).Scan(&observed)
+	if err != nil {
+		return nil, mapDBErr(err)
+	}
+	if !observed.Valid {
+		return nil, nil
+	}
+	at := observed.Time.UTC()
+	return &at, nil
+}
+
 func scanReleaseStepRows(rows *sql.Rows) ([]model.ReleaseStep, error) {
 	out := []model.ReleaseStep{}
 	for rows.Next() {

@@ -661,6 +661,7 @@ func (s *Service) waitSafeRolloutEdgeRouteBundleApplied(ctx context.Context, op 
 	if state.Candidate.PromotedAt != nil {
 		since = state.Candidate.PromotedAt.UTC()
 	}
+	policyStamp := s.safeRolloutObservedTrafficPolicy(state.Candidate, op)
 	observation, err := s.observeSafeRolloutRetirementTraffic(ctx, state.CandidateApp, state.Candidate, since)
 	payload := map[string]any{
 		"observation": observation.Summary,
@@ -677,6 +678,7 @@ func (s *Service) waitSafeRolloutEdgeRouteBundleApplied(ctx context.Context, op 
 	}
 	status := model.ReleaseStepStatusCompleted
 	summary := "edge route bundle applied before previous retire"
+	s.safeRolloutAttachVerifiedTrafficPolicy(payload, state.Candidate, op, policyStamp, observation)
 	if !observation.Ready {
 		status = model.ReleaseStepStatusRunning
 		summary = "traffic publication pending: waiting for edge route bundle application"
@@ -693,11 +695,35 @@ func (s *Service) waitSafeRolloutEdgeRouteBundleApplied(ctx context.Context, op 
 	return observation.Ready
 }
 
+// The durable status is an internal lifecycle required by older Controllers.
+// A separately recorded positive observation must match the exact traffic
+// revision read before and after the independent Edge proof.
+func (s *Service) safeRolloutObservedTrafficPolicy(release model.AppRelease, op model.Operation) string {
+	if release.PromotedAt == nil || release.RevisionWorkload == nil || release.RevisionWorkload.OperationID != op.ID {
+		return ""
+	}
+	policy, err := s.Store.GetAppTrafficPolicy(release.TenantID, false, release.AppID)
+	if err != nil || policy.Mode != model.AppTrafficModeSingle || policy.StableReleaseID != release.ID ||
+		policy.StableWeight != 100 || policy.CandidateReleaseID != "" || policy.CandidateWeight != 0 {
+		return ""
+	}
+	return policy.UpdatedAt.UTC().Format(time.RFC3339Nano)
+}
+
+func (s *Service) safeRolloutAttachVerifiedTrafficPolicy(payload map[string]any, release model.AppRelease, op model.Operation, stamp string, observation safeRolloutEdgeBundleObservation) {
+	digest, _ := observation.Summary["expected_app_traffic_digest"].(string)
+	if observation.Ready && observation.RequiredNodes > 0 && observation.ReadyNodes == observation.RequiredNodes &&
+		digest != "" && stamp != "" && stamp == s.safeRolloutObservedTrafficPolicy(release, op) {
+		payload["verified_traffic_policy_updated_at"] = stamp
+	}
+}
+
 func (s *Service) waitSafeRolloutStableReleaseEdgeRouteBundleApplied(ctx context.Context, op model.Operation, state *safeRolloutState, since time.Time) bool {
 	if state == nil || !state.Enabled {
 		return true
 	}
 	observer := s.edgeBundleObserverForSafeRollout()
+	policyStamp := s.safeRolloutObservedTrafficPolicy(state.Candidate, op)
 	observation, err := observer.WaitForSafeRolloutEdgeRouteBundle(ctx, state.CandidateApp, state.Candidate, 0, since)
 	payload := map[string]any{
 		"observation": observation.Summary,
@@ -714,6 +740,7 @@ func (s *Service) waitSafeRolloutStableReleaseEdgeRouteBundleApplied(ctx context
 	}
 	status := model.ReleaseStepStatusCompleted
 	summary := "edge route bundle applied for canonical stable release"
+	s.safeRolloutAttachVerifiedTrafficPolicy(payload, state.Candidate, op, policyStamp, observation)
 	if !observation.Ready {
 		status = model.ReleaseStepStatusRunning
 		summary = "traffic publication pending: waiting for canonical edge route bundle application"

@@ -1,15 +1,108 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"fugue/internal/model"
 	"fugue/internal/observability"
+	releasevalues "fugue/internal/releaseflow/contract"
 )
+
+func TestPromotedTargetNeedsVersionBoundEdgeEvidence(t *testing.T) {
+	st, s, key, _, _, app, _, _, _, _ := setupAppImagesTestServer(t)
+	initial := performJSONRequest(t, s, http.MethodGet, "/v1/apps/"+app.ID+"/traffic", key, nil)
+	if initial.Code != http.StatusOK {
+		t.Fatal(initial.Body.String())
+	}
+	ctx := context.Background()
+	op, err := st.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec})
+	if err != nil {
+		t.Fatal(err)
+	}
+	op, ok, err := st.TryClaimPendingOperation(op.ID)
+	if err != nil || !ok {
+		t.Fatalf("claim release operation: %v", err)
+	}
+	r, err := st.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleCandidate,
+		Status: model.AppReleaseStatusCreating, RuntimeID: model.DefaultManagedRuntimeID, DeploymentName: "candidate", ServiceName: "candidate", ResolvedImageRef: app.Spec.Image})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err = st.BindAppReleaseWorkload(ctx, r, model.AppReleaseWorkload{OperationID: op.ID, Namespace: "test",
+		DeploymentName: r.DeploymentName, DeploymentUID: "deployment-uid", DeploymentGeneration: 1, ServiceName: r.ServiceName,
+		ServiceUID: "service-uid", ReleaseKey: "test-release-key", RuntimeID: r.RuntimeID, ImageRef: r.ResolvedImageRef})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Status = model.AppReleaseStatusReady
+	if _, err := st.UpdateAppRelease(r); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC().Add(-time.Second)
+	if _, err := st.PromoteAppRelease(ctx, releasevalues.Promotion{AppID: app.ID, TenantID: app.TenantID, ReleaseID: r.ID, Weight: 100, At: at}); err != nil {
+		t.Fatal(err)
+	}
+	policy, err := st.GetAppTrafficPolicy(app.TenantID, false, app.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := st.GetAppRelease(app.TenantID, false, r.ID)
+	if err != nil || raw.Status != model.AppReleaseStatusServing {
+		t.Fatalf("legacy Controller lifecycle changed: %v %v", raw.Status, err)
+	}
+	check := func(wantVerified bool) {
+		t.Helper()
+		for _, path := range []string{"releases", "traffic"} {
+			res := performJSONRequest(t, s, http.MethodGet, "/v1/apps/"+app.ID+"/"+path, key, nil)
+			if res.Code != http.StatusOK {
+				t.Fatal(res.Body.String())
+			}
+			var out appReleaseListResponse
+			mustDecodeJSON(t, res, &out)
+			found := false
+			for _, release := range out.Releases {
+				if release.ID != r.ID {
+					continue
+				}
+				if (release.TrafficDeliveryVerifiedAt != nil) != wantVerified || (release.Status == model.AppReleaseStatusServing) != wantVerified ||
+					out.Traffic == nil || out.Traffic.StableWeight != 100 {
+					t.Fatalf("%s diverged: status %s, confirmed %v, desired %+v", path, release.Status, release.TrafficDeliveryVerifiedAt, out.Traffic)
+				}
+				found = true
+				break
+			}
+			if !found {
+				t.Fatalf("missing release in %s response", path)
+			}
+		}
+	}
+	check(false)
+	attempt, err := st.CreateReleaseAttempt(model.ReleaseAttempt{TenantID: app.TenantID, AppID: app.ID, TriggerType: "manual", SourceOperationID: op.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := func(releaseID string, revision time.Time) {
+		t.Helper()
+		_, err := st.RecordReleaseStep(model.ReleaseStep{TenantID: app.TenantID, ReleaseAttemptID: attempt.ID,
+			OperationID: op.ID, Type: model.ReleaseStepTypeHealthCheck, Status: model.ReleaseStepStatusCompleted,
+			Payload: map[string]any{"phase": "edge_bundle_wait", "app_release_id": releaseID,
+				"verified_traffic_policy_updated_at": revision.UTC().Format(time.RFC3339Nano)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	record("unrelated-release", policy.UpdatedAt)
+	record(r.ID, policy.UpdatedAt.Add(-time.Second))
+	check(false)
+	record(r.ID, policy.UpdatedAt)
+	check(true)
+}
 
 func TestRetiredAppReleaseCannotChangeServingTraffic(t *testing.T) {
 	_, s, key, _, _, app, _, _, _, _ := setupAppImagesTestServer(t)

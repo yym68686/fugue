@@ -10,6 +10,7 @@ const (
 	OperationControllerLaneUnknown               = "unknown"
 	OperationResultDeployImageReplicationPending = "deploy image replication is pending"
 	OperationResultTrafficConfirmationPending    = "traffic publication confirmation is pending"
+	OperationResultCanonicalEdgeConfirmation     = OperationResultTrafficConfirmationPending + ": waiting for final Edge confirmation of the ready canonical Service"
 	OperationResultCanonicalHandoffPending       = "new release is serving; stable Service handoff or old connection drain is pending"
 )
 
@@ -27,6 +28,12 @@ func OperationWaitingForTrafficConfirmation(op Operation) bool {
 
 func OperationWaitingForCanonicalHandoff(op Operation) bool {
 	return op.Status == OperationStatusPending && strings.HasPrefix(op.ResultMessage, OperationResultCanonicalHandoffPending)
+}
+
+// Unlike the queue helpers, this also describes the running observation.
+func OperationObservingCanonicalEdgeConfirmation(op Operation) bool {
+	return (op.Status == OperationStatusRunning || op.Status == OperationStatusPending) &&
+		op.ResultMessage == OperationResultCanonicalEdgeConfirmation
 }
 
 func OperationControllerLaneName(op Operation) string {

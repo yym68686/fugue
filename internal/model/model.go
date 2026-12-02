@@ -2396,31 +2396,33 @@ func AppHasCurrentFailedOperation(status AppStatus) bool {
 // cluster. Pointer booleans and replica counts distinguish an authoritative
 // false/zero result from an observation that could not be completed.
 type AppObservedStatus struct {
-	Phase                string    `json:"phase"`
-	RuntimeID            string    `json:"runtime_id,omitempty"`
-	ServingReleaseID     string    `json:"serving_release_id,omitempty"`
-	DesiredReplicas      int       `json:"desired_replicas"`
-	ReadyReplicas        *int      `json:"ready_replicas,omitempty"`
-	ServingReplicas      *int      `json:"serving_replicas,omitempty"`
-	RuntimeObjectPresent *bool     `json:"runtime_object_present,omitempty"`
-	NamespacePresent     *bool     `json:"namespace_present,omitempty"`
-	ServicePresent       *bool     `json:"service_present,omitempty"`
-	EndpointPresent      *bool     `json:"endpoint_present,omitempty"`
-	EndpointReady        *bool     `json:"endpoint_ready,omitempty"`
-	PhysicalReplicas     *int      `json:"physical_replicas,omitempty"`
-	PhysicalDesired      *int      `json:"physical_desired_replicas,omitempty"`
-	ImagePresent         *bool     `json:"image_present,omitempty"`
-	ImageRef             string    `json:"image_ref,omitempty"`
-	Fresh                bool      `json:"fresh"`
-	ObservedAt           time.Time `json:"observed_at"`
-	ClusterID            string    `json:"cluster_id"`
-	Generation           int64     `json:"generation"`
-	ObservedGeneration   int64     `json:"observed_generation"`
-	EvidenceSource       string    `json:"evidence_source"`
-	EvidenceSources      []string  `json:"evidence_sources,omitempty"`
-	Reason               string    `json:"reason"`
-	Message              string    `json:"message,omitempty"`
-	InvariantViolations  []string  `json:"invariant_violations,omitempty"`
+	VerifiedHandoffDestinationOperationID string    `json:"-"`
+	VerifiedHandoffDestinationReleaseID   string    `json:"verified_handoff_destination_release_id,omitempty"`
+	Phase                                 string    `json:"phase"`
+	RuntimeID                             string    `json:"runtime_id,omitempty"`
+	ServingReleaseID                      string    `json:"serving_release_id,omitempty"`
+	DesiredReplicas                       int       `json:"desired_replicas"`
+	ReadyReplicas                         *int      `json:"ready_replicas,omitempty"`
+	ServingReplicas                       *int      `json:"serving_replicas,omitempty"`
+	RuntimeObjectPresent                  *bool     `json:"runtime_object_present,omitempty"`
+	NamespacePresent                      *bool     `json:"namespace_present,omitempty"`
+	ServicePresent                        *bool     `json:"service_present,omitempty"`
+	EndpointPresent                       *bool     `json:"endpoint_present,omitempty"`
+	EndpointReady                         *bool     `json:"endpoint_ready,omitempty"`
+	PhysicalReplicas                      *int      `json:"physical_replicas,omitempty"`
+	PhysicalDesired                       *int      `json:"physical_desired_replicas,omitempty"`
+	ImagePresent                          *bool     `json:"image_present,omitempty"`
+	ImageRef                              string    `json:"image_ref,omitempty"`
+	Fresh                                 bool      `json:"fresh"`
+	ObservedAt                            time.Time `json:"observed_at"`
+	ClusterID                             string    `json:"cluster_id"`
+	Generation                            int64     `json:"generation"`
+	ObservedGeneration                    int64     `json:"observed_generation"`
+	EvidenceSource                        string    `json:"evidence_source"`
+	EvidenceSources                       []string  `json:"evidence_sources,omitempty"`
+	Reason                                string    `json:"reason"`
+	Message                               string    `json:"message,omitempty"`
+	InvariantViolations                   []string  `json:"invariant_violations,omitempty"`
 }
 
 type App struct {
@@ -2447,28 +2449,29 @@ type App struct {
 }
 
 type AppRelease struct {
-	ID               string              `json:"id"`
-	TenantID         string              `json:"tenant_id"`
-	AppID            string              `json:"app_id"`
-	Role             string              `json:"role"`
-	SourceRef        string              `json:"source_ref,omitempty"`
-	ResolvedImageRef string              `json:"resolved_image_ref,omitempty"`
-	UpstreamURL      string              `json:"upstream_url,omitempty"`
-	RuntimeID        string              `json:"runtime_id,omitempty"`
-	DeploymentName   string              `json:"deployment_name,omitempty"`
-	ServiceName      string              `json:"service_name,omitempty"`
-	Status           string              `json:"status"`
-	StatusReason     string              `json:"status_reason,omitempty"`
-	RollbackTargetID string              `json:"rollback_target_release_id,omitempty"`
-	ReleaseMessage   string              `json:"release_message,omitempty"`
-	SpecSnapshot     *AppSpec            `json:"spec_snapshot,omitempty"`
-	RevisionWorkload *AppReleaseWorkload `json:"revision_workload,omitempty"`
-	CreatedAt        time.Time           `json:"created_at"`
-	UpdatedAt        time.Time           `json:"updated_at"`
-	ReadyAt          *time.Time          `json:"ready_at,omitempty"`
-	PromotedAt       *time.Time          `json:"promoted_at,omitempty"`
-	RetiredAt        *time.Time          `json:"retired_at,omitempty"`
-	RetentionUntil   *time.Time          `json:"retention_until,omitempty"`
+	ID                        string              `json:"id"`
+	TenantID                  string              `json:"tenant_id"`
+	AppID                     string              `json:"app_id"`
+	Role                      string              `json:"role"`
+	SourceRef                 string              `json:"source_ref,omitempty"`
+	ResolvedImageRef          string              `json:"resolved_image_ref,omitempty"`
+	UpstreamURL               string              `json:"upstream_url,omitempty"`
+	RuntimeID                 string              `json:"runtime_id,omitempty"`
+	DeploymentName            string              `json:"deployment_name,omitempty"`
+	ServiceName               string              `json:"service_name,omitempty"`
+	Status                    string              `json:"status"`
+	StatusReason              string              `json:"status_reason,omitempty"`
+	RollbackTargetID          string              `json:"rollback_target_release_id,omitempty"`
+	ReleaseMessage            string              `json:"release_message,omitempty"`
+	SpecSnapshot              *AppSpec            `json:"spec_snapshot,omitempty"`
+	RevisionWorkload          *AppReleaseWorkload `json:"revision_workload,omitempty"`
+	CreatedAt                 time.Time           `json:"created_at"`
+	UpdatedAt                 time.Time           `json:"updated_at"`
+	ReadyAt                   *time.Time          `json:"ready_at,omitempty"`
+	PromotedAt                *time.Time          `json:"promoted_at,omitempty"`
+	TrafficDeliveryVerifiedAt *time.Time          `json:"traffic_delivery_verified_at,omitempty"`
+	RetiredAt                 *time.Time          `json:"retired_at,omitempty"`
+	RetentionUntil            *time.Time          `json:"retention_until,omitempty"`
 }
 
 // AppReleaseWorkload records the original revision independently of the
@@ -3292,6 +3295,7 @@ type RouteExplainResponse struct {
 	Route             *EdgeRouteBinding         `json:"route,omitempty"`
 	Routes            []EdgeRouteBinding        `json:"routes,omitempty"`
 	HealthyEdgeGroups map[string]bool           `json:"healthy_edge_groups,omitempty"`
+	EdgeGroupEvidence map[string]string         `json:"edge_group_evidence,omitempty"`
 	FallbackChain     []string                  `json:"fallback_chain,omitempty"`
 	Reasons           []string                  `json:"reasons,omitempty"`
 	GeneratedAt       time.Time                 `json:"generated_at"`

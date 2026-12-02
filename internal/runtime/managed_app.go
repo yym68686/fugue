@@ -104,6 +104,8 @@ type ManagedAppCondition struct {
 	LastTransitionTime string `json:"lastTransitionTime,omitempty"`
 }
 
+const ManagedAppConditionVerifiedHandoffDestination = "FugueVerifiedHandoffDestination"
+
 func ManagedAppResourceName(app model.App) string {
 	if id := strings.TrimSpace(app.ID); id != "" {
 		name := model.Slugify(strings.ReplaceAll(id, "_", "-"))

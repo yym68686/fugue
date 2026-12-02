@@ -83,3 +83,33 @@ func TestCanarySubsetNeverPassesCompleteTrafficConvergence(t *testing.T) {
 		t.Fatal("complete signed cohort rejected", status)
 	}
 }
+
+func TestMatchingFailedConsumerProbeIsNotMissingOrMismatchedEvidence(t *testing.T) {
+	now := time.Now().UTC()
+	set := mustBuildExpectedConsumerSet(t, ExpectedConsumerSetBuildRequest{ReleaseSetID: "set", ArtifactReleaseID: "release", ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle, ScopeKey: "global", Generation: "generation", Topology: ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "node-a"}}}})
+	binding := &ConsumerReleaseBinding{ReleaseSetID: set.ReleaseSetID, ArtifactReleaseID: set.ArtifactReleaseID, ArtifactKind: set.ArtifactKind, ScopeKey: set.ScopeKey, Generation: set.ExpectedGeneration, FencingToken: 4, GenerationSequence: 7}
+	c := boundPassingConsumer(set, set.Consumers[0], now)
+	c.ProbeStatus = "failed"
+	for _, tc := range []struct {
+		name     string
+		observed []model.PlatformConsumerInstance
+		at       time.Time
+		failed   bool
+	}{
+		{"matching", []model.PlatformConsumerInstance{c}, now, true},
+		{"stale", []model.PlatformConsumerInstance{c}, now.Add(time.Hour), false},
+		{"missing", nil, now, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := EvaluateConsumerConvergence(set, tc.observed, tc.at, binding)
+			if s.Pass || MatchingFailedConsumerProbe(set, binding, s.Assessments[0]) != tc.failed {
+				t.Fatal(s)
+			}
+		})
+	}
+	c.FencingToken--
+	s := EvaluateConsumerConvergence(set, []model.PlatformConsumerInstance{c}, now, binding)
+	if s.Pass || MatchingFailedConsumerProbe(set, binding, s.Assessments[0]) {
+		t.Fatal("wrong-fence receipt was classified as actual probe failure")
+	}
+}

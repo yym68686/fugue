@@ -2,8 +2,10 @@ package store
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fugue/internal/model"
+	"strings"
 	"time"
 )
 
@@ -93,6 +95,30 @@ func (s *Store) FailManagedOperationGuarded(expected model.Operation, message st
 // requeueing a newer execution attempt after the next leader has claimed it.
 func (s *Store) RequeueManagedOperationGuarded(expected model.Operation, message string) (model.Operation, error) {
 	return s.requeueManagedOperationGuarded(expected.ID, message, &operationFinalizationGuard{Operation: expected, AttemptOnly: true})
+}
+
+// RecordManagedOperationStage updates just the operation summary. It is not
+// an app observation, and must not requeue or revive a superseded attempt.
+func (s *Store) RecordManagedOperationStage(ctx context.Context, expected model.Operation, message string) error {
+	message = strings.TrimSpace(message)
+	if message == "" {
+		return ErrInvalidInput
+	}
+	result, err := s.db.ExecContext(ctx, `
+UPDATE fugue_operations SET result_message = $1, updated_at = CURRENT_TIMESTAMP
+WHERE id = $2 AND tenant_id = $3 AND app_id = $4 AND type = $5
+  AND execution_mode = $6 AND status = $7 AND started_at IS NOT DISTINCT FROM $8::timestamptz`,
+		message, expected.ID, expected.TenantID, expected.AppID, expected.Type,
+		model.ExecutionModeManaged, model.OperationStatusRunning, expected.StartedAt)
+	if err != nil {
+		return err
+	}
+	if affected, err := result.RowsAffected(); err != nil {
+		return err
+	} else if affected != 1 {
+		return ErrConflict
+	}
+	return nil
 }
 
 // Preview the same merge used at activation, without changing persisted intent.

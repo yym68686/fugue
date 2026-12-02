@@ -61,7 +61,7 @@ func finishPublicDelivery(a model.App, r *appRouteShowResult, explain model.Rout
 			}
 			d.Reason = b.StatusReason
 			d.Publication, d.Edge = "pending", "unconfirmed"
-			if b.StatusReason == "published traffic consumers have not provided fresh matching serving evidence" {
+			if b.Status == model.EdgeRouteStatusUnverified || b.StatusReason == "published traffic consumers have not provided fresh matching serving evidence" {
 				d.Publication, d.Edge = "published; target not confirmed", "awaiting matching consumers"
 			}
 			for _, u := range b.Upstreams {

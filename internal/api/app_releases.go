@@ -122,7 +122,29 @@ func (s *Server) handleListAppReleases(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreError(w, err)
 		return
 	}
+	s.projectAppReleaseTrafficEvidence(r.Context(), releases, traffic)
 	httpx.WriteJSON(w, http.StatusOK, appReleaseListResponse{AppID: app.ID, Releases: releases, Traffic: traffic})
+}
+
+func (s *Server) projectAppReleaseTrafficEvidence(ctx context.Context, releases []model.AppRelease, policy *model.AppTrafficPolicy) {
+	for i := range releases {
+		release := &releases[i]
+		if release.Role != model.AppReleaseRoleStable || release.Status != model.AppReleaseStatusServing ||
+			release.RevisionWorkload == nil || release.PromotedAt == nil {
+			continue
+		}
+		// The stored lifecycle is preserved for existing Controllers and rollback.
+		// In this read view only version-specific Edge evidence is a serving fact.
+		if policy != nil && policy.StableReleaseID == release.ID {
+			at, err := s.store.AppTrafficDeliveryVerifiedAt(ctx, *release, *policy)
+			if err == nil && at != nil {
+				release.TrafficDeliveryVerifiedAt = at
+				continue
+			}
+		}
+		release.Status = model.AppReleaseStatusReady
+		release.StatusReason = "stable traffic target; edge delivery not verified for this policy"
+	}
 }
 
 func (s *Server) handleCreateAppRelease(w http.ResponseWriter, r *http.Request) {
@@ -199,6 +221,7 @@ func (s *Server) handleGetAppTrafficPolicy(w http.ResponseWriter, r *http.Reques
 		s.writeStoreError(w, err)
 		return
 	}
+	s.projectAppReleaseTrafficEvidence(r.Context(), releases, &policy)
 	httpx.WriteJSON(w, http.StatusOK, appTrafficResponse{AppID: app.ID, Traffic: policy, Releases: releases})
 }
 

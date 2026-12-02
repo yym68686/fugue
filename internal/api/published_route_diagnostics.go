@@ -21,6 +21,7 @@ type publishedRouteServingModesResponse struct {
 	model.RouteServingModeListResponse
 	TrafficRelease    *model.TrafficReleaseBinding `json:"traffic_release"`
 	HealthyEdgeGroups map[string]bool              `json:"healthy_edge_groups"`
+	EdgeGroupEvidence map[string]string            `json:"edge_group_evidence,omitempty"`
 }
 
 func routeDiagnosticGroup(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -124,8 +125,13 @@ func (s *Server) routeDiagnosticExpectations(parent model.PlatformArtifact, rele
 }
 
 func (s *Server) publishedRouteDiagnostics(ctx context.Context, group string) (model.EdgeRouteIntentSnapshot, map[string]bool, error) {
-	fail := func(err error) (model.EdgeRouteIntentSnapshot, map[string]bool, error) {
-		return model.EdgeRouteIntentSnapshot{}, nil, err
+	snapshot, healthy, _, err := s.publishedRouteDiagnosticsWithEvidence(ctx, group)
+	return snapshot, healthy, err
+}
+
+func (s *Server) publishedRouteDiagnosticsWithEvidence(ctx context.Context, group string) (model.EdgeRouteIntentSnapshot, map[string]bool, map[string]string, error) {
+	fail := func(err error) (model.EdgeRouteIntentSnapshot, map[string]bool, map[string]string, error) {
+		return model.EdgeRouteIntentSnapshot{}, nil, nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return fail(err)
@@ -159,6 +165,7 @@ func (s *Server) publishedRouteDiagnostics(ctx context.Context, group string) (m
 		return fail(errPublishedRouteDiagnostics)
 	}
 	healthy := map[string]bool{}
+	evidence := map[string]string{}
 	for _, g := range groups {
 		healthy[g] = true
 	}
@@ -182,6 +189,9 @@ func (s *Server) publishedRouteDiagnostics(ctx context.Context, group string) (m
 			}
 			counts[g]++
 			healthy[g] = healthy[g] && a.State == model.InvariantEvidenceStatePass
+			if platformcontrol.MatchingFailedConsumerProbe(set, binding, a) {
+				evidence[g] = "probe_failed"
+			}
 		}
 		for g := range healthy {
 			healthy[g] = healthy[g] && counts[g] > 0 && len(status.UnexpectedConsumers) == 0
@@ -203,28 +213,44 @@ func (s *Server) publishedRouteDiagnostics(ctx context.Context, group string) (m
 			return fail(errPublishedRouteDiagnostics)
 		}
 	}
-	return snapshot, healthy, ctx.Err()
+	for g, ok := range healthy {
+		if ok {
+			evidence[g] = "confirmed"
+		} else if evidence[g] == "" {
+			evidence[g] = "unverified"
+		}
+	}
+	return snapshot, healthy, evidence, ctx.Err()
 }
 
-func publishedRouteDiagnosticBindings(snapshot model.EdgeRouteIntentSnapshot, healthy map[string]bool) []model.EdgeRouteBinding {
+func publishedRouteDiagnosticBindings(snapshot model.EdgeRouteIntentSnapshot, healthy map[string]bool, evidence ...map[string]string) []model.EdgeRouteBinding {
 	bindings := edgeRouteIntentDiagnosticBindings(snapshot.Routes)
 	for i := range bindings {
-		requirePublishedRouteServingEvidence(&bindings[i], healthy)
+		requirePublishedRouteServingEvidence(&bindings[i], healthy, evidence...)
 	}
 	return bindings
 }
 
-func requirePublishedRouteServingEvidence(r *model.EdgeRouteBinding, healthy map[string]bool) {
+func requirePublishedRouteServingEvidence(r *model.EdgeRouteBinding, healthy map[string]bool, evidence ...map[string]string) {
 	if r.Status != model.EdgeRouteStatusActive {
 		return
 	}
+	failedProbe := false
 	for group, ok := range healthy {
-		if ok && (r.PolicyEdgeGroupID == "" || r.PolicyEdgeGroupID == group) && !slices.Contains(r.ExcludedEdgeGroupIDs, group) {
+		if (r.PolicyEdgeGroupID != "" && r.PolicyEdgeGroupID != group) || slices.Contains(r.ExcludedEdgeGroupIDs, group) {
+			continue
+		}
+		if ok {
 			return
 		}
+		failedProbe = failedProbe || (len(evidence) == 1 && evidence[0][group] == "probe_failed")
 	}
-	r.Status = model.EdgeRouteStatusUnavailable
+	r.Status = model.EdgeRouteStatusUnverified
 	r.StatusReason = "published traffic consumers have not provided fresh matching serving evidence"
+	if failedProbe {
+		r.Status = model.EdgeRouteStatusUnavailable
+		r.StatusReason = "a required traffic consumer reported a failed probe for this signed publication"
+	}
 	r.UpstreamURL, r.Upstreams = "", nil
 }
 

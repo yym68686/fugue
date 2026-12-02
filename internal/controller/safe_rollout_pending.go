@@ -10,6 +10,7 @@ import (
 )
 
 var errSafeRolloutCanonicalPending = errors.New(model.OperationResultCanonicalHandoffPending)
+var errSafeRolloutCanonicalEdgePending = errors.New(model.OperationResultCanonicalEdgeConfirmation)
 
 func safeRolloutCanonicalPending(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
@@ -27,6 +28,8 @@ func safeRolloutHandoffProbePending(ctx context.Context) error {
 
 func safeRolloutPendingResult(err error) string {
 	switch {
+	case errors.Is(err, errSafeRolloutCanonicalEdgePending):
+		return model.OperationResultCanonicalEdgeConfirmation
 	case errors.Is(err, errSafeRolloutCanonicalPending):
 		return err.Error()
 	case errors.Is(err, errSafeRolloutTrafficPending):
@@ -34,6 +37,16 @@ func safeRolloutPendingResult(err error) string {
 	default:
 		return ""
 	}
+}
+
+func (s *Service) recordSafeRolloutCanonicalEdgeWait(ctx context.Context, op model.Operation) error {
+	return retryOperationStore(ctx, 0, s.operationPersistencePending(op.ID, "canonical_edge_wait"), func() error {
+		err := s.Store.RecordManagedOperationStage(ctx, op, model.OperationResultCanonicalEdgeConfirmation)
+		if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrNotFound) {
+			return errOperationNoLongerActive
+		}
+		return err
+	})
 }
 
 // Requeue the same fenced operation. Its immutable candidate and promotion

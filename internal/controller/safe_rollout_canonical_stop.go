@@ -34,6 +34,18 @@ type canonicalDrainInProgress struct {
 	detail   string
 }
 
+// This wrapper carries positive destination evidence, not proof that the
+// canonical handoff or source drain completed.
+type canonicalHandoffVerifiedTarget struct {
+	cause       error
+	releaseID   string
+	operationID string
+	observedAt  time.Time
+}
+
+func (e *canonicalHandoffVerifiedTarget) Error() string { return e.cause.Error() }
+func (e *canonicalHandoffVerifiedTarget) Unwrap() error { return e.cause }
+
 func (e *canonicalDrainInProgress) Error() string {
 	return errSafeCanonicalHandoffPending.Error() + ": " + e.detail
 }

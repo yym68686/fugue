@@ -53,6 +53,33 @@ func TestConsoleLifecycleDoesNotCallLegacyDeployedStateRunning(t *testing.T) {
 	}
 }
 
+func TestConsoleHandoffWarningRequiresFreshEvidenceForTheSameOperation(t *testing.T) {
+	now := time.Now().UTC()
+	op := model.Operation{ID: "deploy-a", Type: model.OperationTypeDeploy, Status: model.OperationStatusRunning}
+	app := model.App{ObservedStatus: &model.AppObservedStatus{
+		Fresh: true, ObservedAt: now, Phase: "failed",
+		VerifiedHandoffDestinationReleaseID: "release-b", VerifiedHandoffDestinationOperationID: op.ID,
+	}}
+	if !consoleHandoffDestinationVerified(app, &op) {
+		t.Fatal("fresh destination confirmation for the active deploy was ignored")
+	}
+	if got := buildConsoleProjectLifecycle([]string{consoleHandoffPendingPhase}, 1, 1, false, true, true); got.Label != "Handoff pending" || got.Tone != "warning" {
+		t.Fatal(got)
+	}
+	if got := buildConsoleProjectLifecycle([]string{consoleHandoffPendingPhase, "failed"}, 2, 2, false, true, true); got.Label != "Error" {
+		t.Fatal("unrelated service error was hidden", got)
+	}
+	op.ID = "another-deploy"
+	if consoleHandoffDestinationVerified(app, &op) {
+		t.Fatal("observed proof was transferred to another deploy")
+	}
+	op.ID = "deploy-a"
+	app.ObservedStatus.ObservedAt = now.Add(-time.Hour)
+	if consoleHandoffDestinationVerified(app, &op) {
+		t.Fatal("expired proof turned failure into progress")
+	}
+}
+
 func intPointerForConsoleTest(value int) *int { return &value }
 
 func TestBuildConsoleProjectLifecycleUsesUpdatingForMixedLiveAndPending(t *testing.T) {

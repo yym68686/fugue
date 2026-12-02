@@ -38,9 +38,14 @@ For an app with `continuity.zero_downtime.mode=safe`, a deploy should additional
 5. `canary_gate`: active probes and passive request metrics pass for that step.
 6. `final_gate`: the candidate is checked once more before full promotion.
 7. `promote`: candidate becomes `stable`; the old stable becomes `previous/draining`.
-8. `stable_alignment`: verify the stable-Service handoff and old canonical
+8. `edge_bundle_wait`: verify that eligible Edges applied the promoted target.
+9. `stable_alignment`: verify the stable-Service handoff and old canonical
    connection drain. The deploy stays pending while this proof or the required
    Edge confirmation is missing. Fugue retries the same promoted release.
+10. `stable_release_edge_bundle_wait`: after the canonical Service is aligned,
+    verify Edge delivery again for the canonical target. The operation summary
+    switches immediately to this wait; no remaining time is estimated without
+    enough evidence.
 
 If a gate fails, Fugue records `app_release_gate_failure` evidence, sets
 candidate traffic to zero, marks the candidate failed, and keeps traffic on the
@@ -63,6 +68,14 @@ Expected traffic after a healthy promote:
 - `candidate_weight=0`
 - current stable release has `rollback_target_release_id`
 - previous stable release is `role=previous`, `status=draining`
+
+The traffic policy weights are **intent**. The release and traffic API views
+keep the bound target at `ready` until the current policy revision has a recorded
+Edge confirmation (`traffic_delivery_verified_at`). That timestamp is historical,
+not a live request guarantee. The route diagnostics distinguish a published
+assignment from its consumer proof. Use the application rollout timeline with
+`around=<request-or-trace-id>` when checking which release handled a particular
+request; an absent origin receipt is not a delivery observation.
 
 Expected traffic after an abort:
 

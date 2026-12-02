@@ -196,6 +196,20 @@ func CalculateAppObservedStatus(app model.App, evidence AppRuntimeObservation) m
 		status.Reason = AppObservationReasonManagedAppStatusEmpty
 		status.Message = firstObservedStatusMessage(status.Message, "managed app status is empty")
 	}
+	if status.Phase == "deploying" || status.Phase == "failed" {
+		for _, condition := range managed.Status.Conditions {
+			at, err := time.Parse(time.RFC3339Nano, condition.LastTransitionTime)
+			if condition.Type == ManagedAppConditionVerifiedHandoffDestination && condition.Status == "True" &&
+				condition.Reason == "PromotedDestinationVerified" && err == nil &&
+				!at.After(observedAt) && observedAt.Sub(at) <= 90*time.Second {
+				ids := strings.Fields(condition.Message)
+				if len(ids) == 2 {
+					status.VerifiedHandoffDestinationReleaseID, status.VerifiedHandoffDestinationOperationID = ids[0], ids[1]
+					break
+				}
+			}
+		}
+	}
 	// A failed preflight or automatic maintenance operation can leave the
 	// previous release serving while the ManagedApp status records the failed
 	// attempt. Preserve that LKG for runtime consumers only when the durable

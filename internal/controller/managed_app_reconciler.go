@@ -1977,6 +1977,14 @@ func managedAppPreApplyErrorStatus(
 			status.Conditions = append([]runtime.ManagedAppCondition(nil), deployment.Status.Conditions...)
 		}
 	}
+	var verified *canonicalHandoffVerifiedTarget
+	if errors.As(cause, &verified) && verified.operationID != "" {
+		status.Conditions = append(status.Conditions, runtime.ManagedAppCondition{
+			Type: runtime.ManagedAppConditionVerifiedHandoffDestination, Status: "True",
+			Reason: "PromotedDestinationVerified", Message: verified.releaseID + " " + verified.operationID,
+			LastTransitionTime: verified.observedAt.Format(time.RFC3339Nano),
+		})
+	}
 	return status
 }
 

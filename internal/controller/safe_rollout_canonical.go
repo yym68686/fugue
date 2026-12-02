@@ -356,9 +356,14 @@ func (s *Service) prepareSafeCanonicalHandoffMode(ctx context.Context, client *k
 	// Once a handoff is persisted, an unavailable observation keeps the promoted
 	// desired state and both workloads. Do not turn a retryable observation error
 	// into a failed deploy that discards the desired replacement.
+	var verifiedTarget *canonicalHandoffVerifiedTarget
 	defer func() {
 		if marker != "" && resultErr != nil && ctx.Err() == nil && !errors.Is(resultErr, errSafeCanonicalHandoffPending) {
 			resultErr = fmt.Errorf("%w: %v", errSafeCanonicalHandoffPending, resultErr)
+		}
+		if verifiedTarget != nil && ctx.Err() == nil && errors.Is(resultErr, errSafeCanonicalHandoffPending) {
+			verifiedTarget.cause = resultErr
+			resultErr = verifiedTarget
 		}
 	}()
 
@@ -444,6 +449,7 @@ func (s *Service) prepareSafeCanonicalHandoffMode(ctx context.Context, client *k
 	if err != nil || !proof.Ready {
 		return nil, fmt.Errorf("%w: promoted traffic publication is unconfirmed", errSafeCanonicalHandoffPending)
 	}
+	verifiedTarget = &canonicalHandoffVerifiedTarget{releaseID: release.ID, operationID: binding.OperationID, observedAt: time.Now().UTC()}
 	advanceTarget := marker != "" && handoff.ReleaseID != release.ID
 	if advanceTarget {
 		var observed kubeDeployment
