@@ -1161,6 +1161,7 @@ jobs:
       release_count: ${{ steps.release.outputs.release_count }}
       release_matrix: ${{ steps.release.outputs.release_matrix }}
       release_components: ${{ steps.release.outputs.release_components }}
+      automation_shadow_continuity: ${{ steps.automation_shadow_continuity.outputs.component }}
       edge_client_count: ${{ steps.release.outputs.edge_client_count }}
       edge_client_matrix: ${{ steps.release.outputs.edge_client_matrix }}
       edge_control_count: ${{ steps.release.outputs.edge_control_count }}
@@ -1618,6 +1619,25 @@ jobs:
             python3 -B -m scripts.artifact_content_storage --component "$component" --candidate-revision "$GITHUB_SHA"
           done <<< "$selected_components"
           "${RELEASE_TOOL}" emit-github-output "${PLAN}" "${GITHUB_OUTPUT}"
+      - name: Admit a single-component Automation Shadow continuity observation
+        id: automation_shadow_continuity
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        env:
+          BASE_SHA: ${{ github.event.before }}
+          PLAN: ${{ runner.temp }}/fugue-production-release-plan.json
+        run: |
+          set -euo pipefail
+          dir=deploy/releases/automation-shadow-worker
+          declaration="$dir/continuity-observation.json"
+          if git diff --quiet "$BASE_SHA" HEAD -- "$declaration"; then exit 0; fi
+          test "$(git rev-parse HEAD^)" = "$BASE_SHA"
+          test -f "$declaration" && test ! -L "$declaration"
+          git diff --quiet "$BASE_SHA" HEAD -- "$dir/writer-handoff.json"
+          component=$(jq -er 'select(keys == ["component", "schema"] and .schema == "fugue.automation-shadow-continuity-request/v1") |
+            .component | select(. == "api" or . == "automation-shadow-worker")' "$declaration")
+          jq -e --arg component "$component" '([(.releases // [])[] | .component] == [$component]) and
+            .releases[0].expectedPreviousPresent == true' "$PLAN" >/dev/null
+          echo "component=$component" >> "$GITHUB_OUTPUT"
       - name: Select the storage audit ownership declaration
         id: storage_audit_activation_intent
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -6531,9 +6551,33 @@ jobs:
             --worker-before "$witness/fugue-backup-execution-before-rollout.json" \
             --worker-after "$witness/fugue-backup-execution-after-rollout.json" \
             > "$RUNNER_TEMP/fugue-backup-execution-before-api-rollout.json"
+      - name: Record Automation Shadow progress before the isolated API rollout
+        if: needs.prepush.outputs.automation_shadow_continuity == 'api'
+        run: |
+          set -euo pipefail
+          dir=deploy/releases/automation-shadow-worker
+          previous=$(jq -er .expectedPreviousOciRevision deploy/releases/api/intent.json)
+          python3 -B -m scripts.verify_automation_shadow_continuity "$dir/database.json" api "$previous" \
+            > "$RUNNER_TEMP/automation-shadow-api-before-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
       - uses: ./.github/actions/deploy-declarative-component
         id: deploy_api_component
         with: {component: api, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
+      - name: Verify new Automation Shadow progress after both API Pods are replaced
+        if: needs.prepush.outputs.automation_shadow_continuity == 'api'
+        run: |
+          set -euo pipefail
+          dir=deploy/releases/automation-shadow-worker
+          python3 -B -m scripts.verify_automation_shadow_continuity "$dir/database.json" api "$GITHUB_SHA" \
+            --before "$RUNNER_TEMP/automation-shadow-api-before-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json" \
+            > "$RUNNER_TEMP/automation-shadow-api-after-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
+      - name: Retain Automation Shadow API continuity evidence
+        if: ${{ !cancelled() && needs.prepush.outputs.automation_shadow_continuity == 'api' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: fugue-automation-shadow-api-continuity-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/automation-shadow-api-*-${{ github.run_id }}-${{ github.run_attempt }}.json
+          if-no-files-found: error
+          retention-days: 30
       - name: Observe the application traffic shadow worker on the deployed revision
         run: |
           set -euo pipefail
@@ -6879,8 +6923,32 @@ jobs:
             python3 -B -m scripts.provision_automation_shadow_worker "$dir/database.json" --apply
           fi
           python3 -B -m scripts.provision_automation_shadow_analytics "$dir/database.json"
+      - name: Record Automation Shadow progress before replacing the active worker
+        if: needs.prepush.outputs.automation_shadow_continuity == 'automation-shadow-worker'
+        run: |
+          set -euo pipefail
+          dir=deploy/releases/automation-shadow-worker
+          previous=$(jq -er .expectedPreviousOciRevision "$dir/intent.json")
+          python3 -B -m scripts.verify_automation_shadow_continuity "$dir/database.json" worker "$previous" \
+            > "$RUNNER_TEMP/automation-shadow-worker-before-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
       - uses: ./.github/actions/deploy-declarative-component
         with: {component: automation-shadow-worker, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
+      - name: Verify the replacement worker commits new progress while the API remains unchanged
+        if: needs.prepush.outputs.automation_shadow_continuity == 'automation-shadow-worker'
+        run: |
+          set -euo pipefail
+          dir=deploy/releases/automation-shadow-worker
+          python3 -B -m scripts.verify_automation_shadow_continuity "$dir/database.json" worker "$GITHUB_SHA" \
+            --before "$RUNNER_TEMP/automation-shadow-worker-before-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json" \
+            > "$RUNNER_TEMP/automation-shadow-worker-after-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
+      - name: Retain Automation Shadow worker continuity evidence
+        if: ${{ !cancelled() && needs.prepush.outputs.automation_shadow_continuity == 'automation-shadow-worker' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: fugue-automation-shadow-worker-continuity-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/automation-shadow-worker-*-${{ github.run_id }}-${{ github.run_attempt }}.json
+          if-no-files-found: error
+          retention-days: 30
 
   deploy_controller:
     needs: [prepush, component-build, deploy_schema]

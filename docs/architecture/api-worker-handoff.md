@@ -67,6 +67,15 @@ progress. A pass interrupted after an intent or held dispatch commit retries
 the same key. A previously uncommitted expired intent is skipped and cannot
 block later windows.
 
+An isolated API or Automation Shadow worker release can request continuity
+evidence by changing `deploy/releases/automation-shadow-worker/continuity-observation.json`
+with the matching single-component release intent. This does not transfer
+ownership. The release observes the exact predecessor, the unchanged peer,
+and the verified rollback. After the predecessor Pods are gone, the scheduler
+must commit fresh progress while the database lock is held by the expected
+worker Pod. An empty policy inventory proves scheduler continuity only, not
+replay of a real policy window.
+
 ### Signed heartbeat audit retention
 
 The API continues to authenticate and append component heartbeats. The

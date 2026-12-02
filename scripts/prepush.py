@@ -772,9 +772,11 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
         non_go_tasks["storage-policy-tests"] = ["python3", "-m", "unittest", "scripts.test_publish_storage_policy"]
 
     if any(name in {"scripts/apply_automation_shadow_handoff.py", "scripts/test_apply_automation_shadow_handoff.py",
+                    "scripts/verify_automation_shadow_continuity.py", "scripts/test_verify_automation_shadow_continuity.py",
+                    "deploy/releases/automation-shadow-worker/continuity-observation.json",
                     "deploy/releases/automation-shadow-worker/writer-handoff.json"} for name in paths):
         non_go_tasks["automation-shadow-handoff-tests"] = [sys.executable, "-m", "unittest",
-                                                        "scripts.test_apply_automation_shadow_handoff"]
+            "scripts.test_apply_automation_shadow_handoff", "scripts.test_verify_automation_shadow_continuity"]
 
     declarative_tests = declarative_test_command(declarative_engine_changed, declarative_data_changed)
     if declarative_tests:
