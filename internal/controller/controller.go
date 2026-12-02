@@ -14,6 +14,7 @@ import (
 	"fugue/internal/appmail"
 	"fugue/internal/config"
 	"fugue/internal/controller/internal/billingpause"
+	"fugue/internal/controller/internal/kubesession"
 	"fugue/internal/controller/internal/leadership"
 	"fugue/internal/controller/internal/postgresstorage"
 	"fugue/internal/controller/internal/postgreswitness"
@@ -68,8 +69,7 @@ type Service struct {
 	postgresImageMigrationProbe    func(context.Context, *kubeClient, string, model.AppPostgresSpec, managedPostgresResizeSnapshot, map[string]any) error
 	postgresImageDrainProbe        func(context.Context, *kubeClient, postgresImageWitness) pgimage.DrainObservation
 	postgresSourceRetirementProbe  func(context.Context, *kubeClient, model.PostgresSourceRetirementPlan, model.PostgresSourceRetirementPod) error
-	kubeClientMu                   sync.Mutex
-	kubeClients                    map[string]*kubeClient
+	kubeSessions                   kubesession.Clients[kubeClient]
 	managedRolloutCapacityLocks    rolloutcapacity.Slots
 	releaseRetirement              releaseretirement.Scheduler
 	retirementWorker               releaseretirement.Worker
@@ -1450,31 +1450,7 @@ func (s *Service) kubeClient() (*kubeClient, error) {
 	if factory == nil {
 		factory = newKubeClient
 	}
-	namespace := strings.TrimSpace(s.Config.KubectlNamespace)
-	s.kubeClientMu.Lock()
-	if s.kubeClients != nil {
-		if cached := s.kubeClients[namespace]; cached != nil {
-			s.kubeClientMu.Unlock()
-			return cached, nil
-		}
-	}
-	s.kubeClientMu.Unlock()
-
-	client, err := factory(namespace)
-	if err != nil {
-		return nil, err
-	}
-
-	s.kubeClientMu.Lock()
-	defer s.kubeClientMu.Unlock()
-	if s.kubeClients == nil {
-		s.kubeClients = make(map[string]*kubeClient)
-	}
-	if cached := s.kubeClients[namespace]; cached != nil {
-		return cached, nil
-	}
-	s.kubeClients[namespace] = client
-	return client, nil
+	return s.kubeSessions.ForNamespace(s.Config.KubectlNamespace, factory)
 }
 
 func githubTickerChan(ticker *time.Ticker) <-chan time.Time {
