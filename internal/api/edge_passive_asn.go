@@ -21,6 +21,7 @@ import (
 
 type passiveASNCheckpoint = checkpoint.State
 type passiveASNDNSProof = checkpoint.DNSProof
+type passiveFleetSnapshot = checkpoint.FleetSnapshot
 
 type passiveASNWindow struct {
 	passiveobservation.Window
@@ -233,13 +234,13 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 						endpoints = append(endpoints, edgequality.PassiveEndpoint{EdgeID: edge, GroupID: id.GroupID, Address: address})
 					}
 				}
-				live, effective, snapshot, fallbackAt := selectPassiveFleet(now, family, endpoints, admitted, admittedEstimates,
+				live, effective, snapshot, fallbackAt := checkpoint.SelectFleet(now, family, endpoints, admitted, admittedEstimates,
 					previousWindowEnd, historical, priorCoverage.FleetEstimates, last.FleetSnapshots[family], resolver)
 				if !snapshot.At.IsZero() {
 					next.FleetSnapshots[family] = snapshot
 				}
-				current := capturePassiveFleet(complete, passiveasn.RankFleet(family, endpoints, currentComparisons), currentComparisons)
-				previous := capturePassiveFleet(previousWindowEnd, passiveasn.RankFleet(family, endpoints, historical), historical)
+				current := checkpoint.CaptureFleet(complete, passiveasn.RankFleet(family, endpoints, currentComparisons), currentComparisons)
+				previous := checkpoint.CaptureFleet(previousWindowEnd, passiveasn.RankFleet(family, endpoints, historical), historical)
 				next.FleetLive[family] = [2]passiveFleetSnapshot{current, previous}
 				// A single new live window must not bypass the two-window gate
 				// by becoming the observer's diagnostic historical fallback.
