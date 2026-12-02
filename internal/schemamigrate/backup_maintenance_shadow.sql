@@ -26,5 +26,9 @@ SELECT jsonb_build_object('schema','fugue.backup-maintenance-shadow/v1',
         AND legacy.status=native.handoff->>'status' AND legacy.attempts=native.handoff->'attempts'
         AND legacy.preview=native.handoff->'preview'
         AND legacy.job_updated_at=(native.handoff->>'updatedAt')::timestamptz,false),
-    'freezeInstalled',to_regclass('fugue_backup_execution.native_maintenance_freeze_v1') IS NOT NULL)
+    -- A private staged table is not a fence. A leftover shared trigger
+    -- (even a disabled one) needs investigation before a new draft.
+    'freezeInstalled',EXISTS (SELECT FROM pg_trigger
+       WHERE tgrelid='public.fugue_meta'::regclass
+         AND tgname IN ('native_maintenance_handoff_rows','native_maintenance_handoff_truncate')))
 FROM native CROSS JOIN legacy CROSS JOIN pg_control_system() system;

@@ -19,7 +19,7 @@ func TestDraftBackupMaintenanceFreezeChecksShadowParity(t *testing.T) {
 	var shadow backupMaintenanceShadow
 	shadow.Schema, shadow.Primary, shadow.Equal = "fugue.backup-maintenance-shadow/v1", true, true
 	shadow.DatabaseSystem, shadow.Database, shadow.ObservedAt = live.Provider.SystemID, live.Provider.Database, before
-	installed := true // The schema can be installed without authorizing the freeze.
+	installed := false // Private provider objects don't install the shared guards.
 	shadow.FreezeInstalled = &installed
 	shadow.Legacy.Owner, shadow.Legacy.ExecutionOwner, shadow.Legacy.OwnerAt = live.Owner, live.ExecutionOwner, epoch
 	shadow.Legacy.BoundPreview, shadow.Legacy.Status, shadow.Legacy.Preview = true, handoff.Status, handoff.Preview
@@ -54,6 +54,10 @@ func TestDraftBackupMaintenanceFreezeChecksShadowParity(t *testing.T) {
 		edit func(*backupMaintenanceShadow, *BackupMaintenanceObservation)
 	}{
 		{"wrong primary", func(s *backupMaintenanceShadow, _ *BackupMaintenanceObservation) { s.DatabaseSystem = "123456780" }},
+		{"existing guard", func(s *backupMaintenanceShadow, _ *BackupMaintenanceObservation) {
+			active := true
+			s.FreezeInstalled = &active
+		}},
 		{"wrong database", func(s *backupMaintenanceShadow, _ *BackupMaintenanceObservation) { s.Database = "other" }},
 		{"replica", func(s *backupMaintenanceShadow, _ *BackupMaintenanceObservation) { s.Primary = false }},
 		{"different epoch", func(s *backupMaintenanceShadow, _ *BackupMaintenanceObservation) { s.Native.OwnerAt = preview }},

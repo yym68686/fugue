@@ -376,6 +376,18 @@ func testPostgresBackupMaintenanceFreeze(t *testing.T, expectedOwner string) {
 			t.Fatalf("signed freeze rejected: %v", err)
 		}
 		readGuards(2)
+		var activeShadow []byte
+		if err := db.QueryRowContext(ctx, string(query)).Scan(&activeShadow); err != nil {
+			t.Fatal(err)
+		}
+		activeLive, err := provider.ObserveMaintenance(ctx, observerDB)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := productioncontrol.DraftBackupMaintenanceFreeze("fixture", "another-freeze", activeLive, activeShadow); err == nil ||
+			!strings.Contains(string(activeShadow), `"freezeInstalled": true`) {
+			t.Fatal("shadow did not distinguish signed activation from private staging")
+		}
 		if replay, err := apply("fixture", freezeApproval); err != nil || replay.Created {
 			t.Fatalf("approval replay was not idempotent: %v", err)
 		}

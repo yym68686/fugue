@@ -45,7 +45,7 @@ func verifyBackupMaintenanceShadow(live BackupMaintenanceObservation, raw []byte
 	invalid := errors.New("backup maintenance shadow does not match the live primary and verified Worker epoch")
 	if len(raw) > MaxPayloadBytes || decodeControlJSON(raw, &s) != nil ||
 		s.Schema != "fugue.backup-maintenance-shadow/v1" || !s.Equal || !s.Primary ||
-		s.FreezeInstalled == nil ||
+		s.FreezeInstalled == nil || *s.FreezeInstalled ||
 		live.Resource != BackupMaintenanceQueueResource || live.OwnerAt == nil ||
 		s.DatabaseSystem != live.Provider.SystemID || s.Database != live.Provider.Database ||
 		!s.ObservedAt.Equal(s.Native.ObservedAt) || s.ObservedAt.After(live.ObservedAt) ||
