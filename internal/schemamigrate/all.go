@@ -31,6 +31,9 @@ func MigrateAll(ctx context.Context, databaseURL string) error {
 	if err := MigrateAppReleaseWorkload(ctx, databaseURL); err != nil {
 		return err
 	}
+	if err := MigrateAppTrafficShadow(ctx, databaseURL); err != nil {
+		return err
+	}
 	if err := MigrateAppReleaseRetirement(ctx, databaseURL); err != nil {
 		return err
 	}

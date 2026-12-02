@@ -31,7 +31,8 @@ func TestReleaseTablesStayInRepository(t *testing.T) {
 				return nil
 			}
 			switch relative {
-			case "internal/store/postgres.go", "internal/schemamigrate/app_release_retirement.go", "internal/schemamigrate/app_release_workload.go":
+			case "internal/store/postgres.go", "internal/schemamigrate/app_release_retirement.go", "internal/schemamigrate/app_release_workload.go",
+				"internal/schemamigrate/app_traffic_shadow.go":
 				return nil // Bootstrap, migrations and database-enforced lifecycle invariants.
 			}
 			body, err := os.ReadFile(path)
