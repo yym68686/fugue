@@ -27,7 +27,7 @@ func (s *Service) runOriginNetworkProbes(ctx context.Context) {
 	if !s.originNetworkProbeEnabled() {
 		return
 	}
-	dialer := &net.Dialer{Timeout: 2 * time.Second}
+	dial := edgeOriginNetworkDialer(2*time.Second, 0)
 	timer := time.NewTimer(s.Config.OriginNetworkProbeInterval)
 	defer timer.Stop()
 	for {
@@ -35,7 +35,7 @@ func (s *Service) runOriginNetworkProbes(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
-			s.probeOriginNetworkOnce(ctx, time.Now(), dialer.DialContext, tcpdiag.SnapshotFromConn)
+			s.probeOriginNetworkOnce(ctx, time.Now(), dial, tcpdiag.SnapshotFromConn)
 			timer.Reset(s.Config.OriginNetworkProbeInterval)
 		}
 	}

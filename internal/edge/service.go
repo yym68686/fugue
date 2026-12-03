@@ -2885,15 +2885,11 @@ func (b *edgeOriginTimingBody) finish() {
 }
 
 func newDefaultEdgeProxyTransport() http.RoundTripper {
+	dial := edgeOriginNetworkDialer(30*time.Second, 30*time.Second)
 	base, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
-		dialer := &net.Dialer{
-			Timeout:   30 * time.Second,
-			KeepAlive: 30 * time.Second,
-		}
 		base = &http.Transport{
 			Proxy:               nil,
-			DialContext:         dialer.DialContext,
 			TLSHandshakeTimeout: 10 * time.Second,
 			MaxIdleConns:        edgeOriginMaxIdleConns,
 			MaxIdleConnsPerHost: edgeOriginMaxIdleConnsPerHost,
@@ -2901,17 +2897,11 @@ func newDefaultEdgeProxyTransport() http.RoundTripper {
 	}
 	transport := base.Clone()
 	transport.Proxy = nil
-	transport.DialContext = rootedKubernetesServiceDialContext(transport.DialContext)
+	transport.DialContext = dial
 	configureEdgeHTTP1(transport)
 	transport.MaxIdleConns = edgeOriginMaxIdleConns
 	transport.MaxIdleConnsPerHost = edgeOriginMaxIdleConnsPerHost
 	return transport
-}
-
-func rootedKubernetesServiceDialContext(next func(context.Context, string, string) (net.Conn, error)) func(context.Context, string, string) (net.Conn, error) {
-	return func(ctx context.Context, network, address string) (net.Conn, error) {
-		return next(ctx, network, rootedKubernetesServiceDialAddress(address))
-	}
 }
 
 // rootedKubernetesServiceDialAddress makes Kubernetes service DNS lookups
@@ -2934,6 +2924,9 @@ func (s *Service) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	s.edgeRequestBodyBufferManager().writeMetrics(w)
 	s.writeHTTPCacheMetrics(w)
+	fmt.Fprintln(w, "# HELP fugue_edge_origin_dns_tcp_fallback_attempts_total Kubernetes origin DNS retries over TCP after a UDP transport failure.")
+	fmt.Fprintln(w, "# TYPE fugue_edge_origin_dns_tcp_fallback_attempts_total counter")
+	fmt.Fprintf(w, "fugue_edge_origin_dns_tcp_fallback_attempts_total %d\n", edgeOriginDNSTCPAttempts.Load())
 	fmt.Fprintln(w, "# HELP fugue_edge_info Static low-cardinality fugue-edge identity labels.")
 	fmt.Fprintln(w, "# TYPE fugue_edge_info gauge")
 	fmt.Fprintf(w, "fugue_edge_info{component=\"worker\",group=\"%s\",slot=\"%s\",release_epoch=\"%s\"} 1\n", prometheusLabelValue(status.EdgeGroupID), prometheusLabelValue(s.Config.EdgeSlot), prometheusLabelValue(s.Config.EdgeReleaseEpoch))

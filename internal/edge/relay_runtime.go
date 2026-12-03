@@ -238,11 +238,11 @@ func (e *edgeOriginRelay) probeOrigins(ctx context.Context, p *relayroute.Policy
 	if len(jobs) > 8 {
 		return
 	} // fail closed; configuration permits eight local routes
-	dialer := net.Dialer{Timeout: 2 * time.Second}
+	dial := edgeOriginNetworkDialer(2*time.Second, 0)
 	var wg sync.WaitGroup
 	for _, sample := range jobs {
 		wg.Go(func() {
-			if sample, ok := e.s.measureOriginNetworkTarget(ctx, index, sample, rootedKubernetesServiceDialContext(dialer.DialContext), tcpdiag.SnapshotFromConn); ok {
+			if sample, ok := e.s.measureOriginNetworkTarget(ctx, index, sample, dial, tcpdiag.SnapshotFromConn); ok {
 				e.noteProbe(sample, uint64(now.UnixNano()), time.Now())
 			}
 		})

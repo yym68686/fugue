@@ -860,7 +860,7 @@ func TestRootedKubernetesServiceDialAddress(t *testing.T) {
 	}
 }
 
-func TestRootedKubernetesServiceDialContextChangesOnlyDialAddress(t *testing.T) {
+func TestEdgeOriginDialContextRootsOnlyServiceAddresses(t *testing.T) {
 	t.Parallel()
 
 	const originalAddress = "app-demo.fg-tenant-demo.svc.cluster.local:8080"
@@ -868,7 +868,9 @@ func TestRootedKubernetesServiceDialContextChangesOnlyDialAddress(t *testing.T) 
 	sentinel := errors.New("dial stopped")
 	var gotNetwork string
 	var gotAddress string
-	dial := rootedKubernetesServiceDialContext(func(_ context.Context, network, address string) (net.Conn, error) {
+	dial := edgeOriginDialContext(func(_ context.Context, _, _ string) (net.Conn, error) {
+		return nil, errors.New("unexpected normal dial")
+	}, func(_ context.Context, network, address string) (net.Conn, error) {
 		gotNetwork = network
 		gotAddress = address
 		return nil, sentinel
