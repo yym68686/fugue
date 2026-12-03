@@ -1611,6 +1611,25 @@ jobs:
             scripts/verify_observation_identity_standby.py scripts/test_verify_observation_identity_standby.py; then exit 0; fi
           go test -race ./cmd/fugue-observation-identity ./internal/observationdiagnostics/...
           python3 -B -m unittest scripts.test_verify_observation_identity_standby
+      - name: Rehearse Passive ASN enrollment with real Kubernetes TokenReview
+        timeout-minutes: 5
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
+        run: |
+          set -euo pipefail
+          base="$BASE_SHA"
+          if [[ ! "$base" =~ ^[0-9a-f]{40}$ ]] || [[ "$base" == 0000000000000000000000000000000000000000 ]]; then base="$(git rev-parse HEAD^)"; fi
+          if git diff --quiet "$base" HEAD -- internal/observationdiagnostics/issuer; then exit 0; fi
+          dir="$(mktemp -d "$RUNNER_TEMP/fugue-diagnostic.XXXXXX")"
+          cluster="fugue-diagnostic-${GITHUB_SHA:0:12}"
+          export FUGUE_TEST_DIAGNOSTIC_KIND_KUBECONFIG="$dir/kubeconfig"
+          curl -fsSL --retry 3 https://github.com/kubernetes-sigs/kind/releases/download/v0.27.0/kind-linux-amd64 -o "$dir/kind"
+          echo "a6875aaea358acf0ac07786b1a6755d08fd640f4c79b7a2e46681cc13f49a04b  $dir/kind" | sha256sum -c -
+          chmod 755 "$dir/kind"
+          trap '"$dir/kind" delete cluster --name "$cluster" --kubeconfig "$FUGUE_TEST_DIAGNOSTIC_KIND_KUBECONFIG"' EXIT
+          "$dir/kind" create cluster --name "$cluster" --kubeconfig "$FUGUE_TEST_DIAGNOSTIC_KIND_KUBECONFIG" \
+            --image kindest/node:v1.32.2@sha256:142f543559cc55d64e1ab9341df08e5ced84bd2e893736da8f51320f26f5950b --wait 120s
+          go test -race ./internal/observationdiagnostics/issuer -run '^TestRealKubernetesPodBoundEnrollment$' -count=1
       - name: Materialize the exact declarative component plan
         id: release
         env:

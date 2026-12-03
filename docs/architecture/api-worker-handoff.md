@@ -42,6 +42,13 @@ enrollment denial through a tunnel to that Pod. First-release rollback has no
 previous signer to restore. Trusted enrollment, consumer wiring, and transfer
 of the persisted writer require separate releases and their own evidence.
 
+The enrollment rehearsal uses a disposable Kubernetes API server and genuine
+Pod-bound tokens. The issuer fixture has only TokenReview and namespaced Pod
+and ReplicaSet reads. It proves that the approved Deployment gets the exact
+Pod-scoped server certificate, while wrong audiences, missing Pod bindings,
+and unapproved workload or image identities are denied. This does not prove
+production RBAC, network isolation, or serving workload enrollment.
+
 ### Automation Shadow compatibility
 
 The API-owned scheduler saves completed policy windows to PostgreSQL under its
