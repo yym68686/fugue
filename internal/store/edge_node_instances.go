@@ -64,7 +64,8 @@ func (s *Store) updateEdgeInstanceHeartbeatAt(instance model.EdgeNodeInstance, n
 }
 
 // ListActiveEdgeNodes is the only health inventory suitable for route and DNS
-// selection. It never falls back to the legacy edge_nodes heartbeat fields.
+// selection. It reads legacy heartbeats only when legacy is the selected
+// authority, never as a fallback when the active epoch is unavailable.
 func (s *Store) ListActiveEdgeNodes(edgeGroupID string) ([]model.EdgeNode, []model.EdgeGroup, error) {
 	edgeGroupID = edgeactivation.NormalizeGroupID(edgeGroupID)
 	return s.pgListRouteEdgeNodes(edgeGroupID)

@@ -49,38 +49,15 @@ func TestEdgeActivationPhasedCutoverAndCrashReplay(t *testing.T) {
 	if err != nil || len(nodes) != 1 || nodes[0].RouteBundleVersion != "legacy" {
 		t.Fatalf("phase2 must leave legacy routing authoritative: nodes=%+v err=%v", nodes, err)
 	}
-	readObserved := func() ([]model.EdgeNode, uint64, error) {
+	readObserved := func() ([]model.EdgeNode, model.EdgeActivationState, error) {
 		tx, err := s.db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 		if err != nil {
-			return nil, 0, err
+			return nil, model.EdgeActivationState{}, err
 		}
 		defer tx.Rollback()
 		return edgeactivationpg.ListObservedRouteNodes(t.Context(), tx)
 	}
 	if _, err := s.db.ExecContext(t.Context(), schemamigrate.PassiveASNWorkerSQL); err != nil {
-		t.Fatal(err)
-	}
-	if observed, generation, err := readObserved(); !errors.Is(err, ErrEdgeInstanceFencingNotReady) || len(observed) != 0 || generation != 0 {
-		t.Fatalf("observation must not fall back to the legacy inventory: nodes=%+v generation=%d err=%v", observed, generation, err)
-	}
-	if err := s.RefreshPassiveASNRouteInventory(t.Context()); !errors.Is(err, ErrEdgeInstanceFencingNotReady) {
-		t.Fatalf("published unverified legacy inventory: %v", err)
-	}
-
-	state = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseActive, expected, nil, "api-generation-7")
-	nodes, _, err = s.ListActiveEdgeNodes(candidate.EdgeGroupID)
-	if err != nil || len(nodes) != 1 || !nodes[0].Healthy || nodes[0].RouteBundleVersion != "routegen-current" {
-		t.Fatalf("phase3 did not atomically select candidate: nodes=%+v err=%v", nodes, err)
-	}
-	if len(state.Receipts) != 3 || state.RouteAuthority != model.EdgeRouteAuthorityActiveEpoch || state.SoakStartedAt == nil {
-		t.Fatalf("cutover receipt state drifted: %+v", state)
-	}
-	if observed, generation, err := readObserved(); err != nil || len(observed) != 1 ||
-		observed[0].ID != candidate.EdgeID || observed[0].RouteBundleVersion != "routegen-current" ||
-		observed[0].TokenHash != "" || generation != state.Generation {
-		t.Fatalf("observation lacks the active epoch identity: nodes=%+v generation=%d err=%v", observed, generation, err)
-	}
-	if err := s.RefreshPassiveASNRouteInventory(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	readProjected := func(s *Store) []byte {
@@ -92,8 +69,50 @@ func TestEdgeActivationPhasedCutoverAndCrashReplay(t *testing.T) {
 		}
 		return raw
 	}
-	raw := readProjected(s)
+	if observed, activation, err := readObserved(); err != nil || len(observed) != 1 ||
+		observed[0].ID != legacy.ID || observed[0].RouteBundleVersion != legacy.RouteBundleVersion ||
+		observed[0].TokenHash != "" || activation.Generation != state.Generation || activation.RouteAuthority != model.EdgeRouteAuthorityLegacy {
+		t.Fatalf("observation did not match authoritative legacy inventory: nodes=%+v activation=%+v err=%v", observed, activation, err)
+	}
+	if err := s.RefreshPassiveASNRouteInventory(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	var projected []evidence.RouteNode
+	raw := readProjected(s)
+	if err := json.Unmarshal(raw, &projected); err != nil || len(projected) != 1 ||
+		projected[0].ID != legacy.ID || projected[0].RouteBundleVersion != legacy.RouteBundleVersion ||
+		strings.Contains(string(raw), "token_") {
+		t.Fatalf("wrong projected legacy inventory: %s, err=%v", raw, err)
+	}
+
+	state = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseActive, expected, nil, "api-generation-7")
+	if raw := readProjected(s); raw != nil {
+		t.Fatal("previously selected legacy inventory was still visible after changing authority")
+	}
+	if _, err := s.db.ExecContext(t.Context(), `UPDATE fugue_passive_asn.legacy_route_inventory
+		SET activation_generation = $1, observed_at = now()`, state.Generation); err != nil {
+		t.Fatal(err)
+	}
+	if raw := readProjected(s); raw != nil {
+		t.Fatal("fresh legacy inventory in the current generation was still visible under the active epoch")
+	}
+	nodes, _, err = s.ListActiveEdgeNodes(candidate.EdgeGroupID)
+	if err != nil || len(nodes) != 1 || !nodes[0].Healthy || nodes[0].RouteBundleVersion != "routegen-current" {
+		t.Fatalf("phase3 did not atomically select candidate: nodes=%+v err=%v", nodes, err)
+	}
+	if len(state.Receipts) != 3 || state.RouteAuthority != model.EdgeRouteAuthorityActiveEpoch || state.SoakStartedAt == nil {
+		t.Fatalf("cutover receipt state drifted: %+v", state)
+	}
+	if observed, activation, err := readObserved(); err != nil || len(observed) != 1 ||
+		observed[0].ID != candidate.EdgeID || observed[0].RouteBundleVersion != "routegen-current" ||
+		observed[0].TokenHash != "" || activation.Generation != state.Generation || activation.RouteAuthority != model.EdgeRouteAuthorityActiveEpoch {
+		t.Fatalf("observation lacks the active epoch identity: nodes=%+v activation=%+v err=%v", observed, activation, err)
+	}
+	if err := s.RefreshPassiveASNRouteInventory(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	raw = readProjected(s)
+	projected = nil
 	if err := json.Unmarshal(raw, &projected); err != nil || len(projected) != 1 || projected[0].ID != candidate.EdgeID ||
 		projected[0].RouteBundleVersion != "routegen-current" || !projected[0].Healthy || strings.Contains(string(raw), "token_") {
 		t.Fatalf("wrong projected inventory: %s, err=%v", raw, err)

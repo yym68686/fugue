@@ -44,23 +44,20 @@ func ListRouteNodes(ctx context.Context, db *sql.DB, edgeGroupID string) ([]mode
 	return nodes, summaries, nil
 }
 
-// ListObservedRouteNodes exposes only active-epoch inventory to observation
-// publishers. The caller supplies the transaction used to publish the
-// projection, at repeatable-read isolation. Before cutover, do not turn
-// legacy heartbeats into current evidence.
-func ListObservedRouteNodes(ctx context.Context, snapshot *sql.Tx) ([]model.EdgeNode, uint64, error) {
+// ListObservedRouteNodes reads the same winning inventory as ListRouteNodes
+// without the group summaries. The caller publishes within this snapshot and
+// binds the resulting observation to both the authority and its generation.
+func ListObservedRouteNodes(ctx context.Context, snapshot *sql.Tx) ([]model.EdgeNode, model.EdgeActivationState, error) {
 	activation, err := ReadActivation(ctx, snapshot)
 	if err != nil {
-		return nil, 0, err
+		return nil, model.EdgeActivationState{}, err
 	}
 	if !edgeactivation.UsesInstanceRoutes(activation) {
-		return nil, 0, edgeactivation.ErrNotReady
+		nodes, err := pgReadFullEdgeNodes(ctx, snapshot, "")
+		return nodes, activation, err
 	}
 	nodes, _, err := activeRouteNodes(ctx, snapshot, activation, nil, "")
-	if err != nil {
-		return nil, 0, err
-	}
-	return nodes, activation.Generation, nil
+	return nodes, activation, err
 }
 
 func activeRouteNodes(ctx context.Context, snapshot Queryer, activation model.EdgeActivationState, groups []model.EdgeGroup, edgeGroupID string) ([]model.EdgeNode, []model.EdgeGroup, error) {

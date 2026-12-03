@@ -7,6 +7,7 @@ import (
 	"errors"
 	"time"
 
+	"fugue/internal/model"
 	"fugue/internal/passiveasn/evidence"
 	"fugue/internal/store/internal/edgeactivationpg"
 )
@@ -26,7 +27,7 @@ func (s *Store) RefreshPassiveASNRouteInventory(ctx context.Context) error {
 	if err := tx.QueryRowContext(ctx, `SELECT statement_timestamp()`).Scan(&observed); err != nil {
 		return err
 	}
-	nodes, generation, err := edgeactivationpg.ListObservedRouteNodes(ctx, tx)
+	nodes, activation, err := edgeactivationpg.ListObservedRouteNodes(ctx, tx)
 	if err != nil {
 		return err
 	}
@@ -41,13 +42,23 @@ func (s *Store) RefreshPassiveASNRouteInventory(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// A concurrent publisher with a newer snapshot must not be overwritten.
-	// The SQL reader independently rejects previous activation generations.
-	if _, err := tx.ExecContext(ctx, `INSERT INTO fugue_passive_asn.route_inventory AS current
+	// The table name is one of two literals, never input from the database.
+	// A stale publisher cannot overwrite the other authority's projection.
+	var table string
+	switch activation.RouteAuthority {
+	case model.EdgeRouteAuthorityLegacy:
+		table = "fugue_passive_asn.legacy_route_inventory"
+	case model.EdgeRouteAuthorityActiveEpoch:
+		table = "fugue_passive_asn.route_inventory"
+	default:
+		return errors.New("unknown passive ASN route inventory authority")
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO `+table+` AS current
 		(singleton, activation_generation, observed_at, nodes) VALUES (true,$1,$2,$3::jsonb)
 		ON CONFLICT (singleton) DO UPDATE SET activation_generation=EXCLUDED.activation_generation,
 			observed_at=EXCLUDED.observed_at, nodes=EXCLUDED.nodes
-		WHERE (current.activation_generation,current.observed_at) < (EXCLUDED.activation_generation,EXCLUDED.observed_at)`, generation, observed, string(raw)); err != nil {
+		WHERE (current.activation_generation,current.observed_at) < (EXCLUDED.activation_generation,EXCLUDED.observed_at)`,
+		activation.Generation, observed, string(raw)); err != nil {
 		return err
 	}
 	return tx.Commit()
