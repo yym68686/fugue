@@ -174,6 +174,28 @@ func (p *Plans) Matches(requirement platformconfig.DNSReadinessProbe, proof rout
 	return b != nil && reflect.DeepEqual(b, proof.TrafficRelease)
 }
 
+// RecordProbeDependencies contains scheduling hints only. Keep every
+// authorized variant: the representative of a physical probe may not be
+// the variant whose readiness prevented an answer.
+func (p *Plans) RecordProbeDependencies(hosts []string) map[string][]string {
+	out := make(map[string][]string, len(hosts))
+	for _, host := range hosts {
+		keys := p.targetKeys[host]
+		if len(keys) == 0 {
+			continue
+		}
+		var ids []string
+		for _, key := range keys {
+			for _, v := range p.targets[key] {
+				ids = append(ids, v.target.ProbeIDs...)
+			}
+		}
+		slices.Sort(ids)
+		out[host] = slices.Compact(ids)
+	}
+	return out
+}
+
 // Choose uses real facts only to choose a coherent publication. The returned
 // requirements must still be evaluated for freshness and quorum by the caller.
 func (p *Plans) Choose(ready func(string) bool) *Context {

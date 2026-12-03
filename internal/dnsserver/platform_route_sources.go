@@ -102,7 +102,9 @@ func (s *Service) observeDNSRouteSourcesWithReader(ctx context.Context, c dnsPla
 	sort.Slice(union.Probes, func(i, j int) bool { return union.Probes[i].ID < union.Probes[j].ID })
 	priority := dnsProbePriorities(p, s.Config.DNSNodeID, union)
 	source := &dnsroutesource.Context{Snapshot: snapshot}
-	facts := collectDNSRouteSourceFacts(ctx, union, p.Policy.DNSReadiness, probe, plans.Matches, source.ProofDeadline, s.servingDNSProbes.shareHistory(s.probeHistoryStore()).bind(c.Assignment, s.Logger, s.Config.CachePath).prioritize(priority))
+	scheduler := s.servingDNSProbes.shareHistory(s.probeHistoryStore()).bind(c.Assignment, s.Logger, s.Config.CachePath).prioritize(priority)
+	blockers := scheduler.currentQueryBlockerNames(time.Now().UTC(), time.Duration(p.Policy.DNSReadiness.FactFreshnessSeconds)*time.Second)
+	facts := collectDNSRouteSourceFacts(ctx, union, p.Policy.DNSReadiness, probe, plans.Matches, source.ProofDeadline, scheduler, plans.RecordProbeDependencies(blockers))
 	recheck := func() error {
 		next, err := read(ctx)
 		if err != nil {
@@ -204,7 +206,7 @@ func (s *Service) checkDNSRouteSources(ctx context.Context, client platformconsu
 // Schedule each physical target once, then evaluate its unchanged observation
 // against every authorized publication. Waiting duplicates must not occupy the
 // bounded network worker pool or starve other targets during the probe window.
-func collectDNSRouteSourceFacts(ctx context.Context, plan *platformconfig.DNSReadinessPlan, policy *platformconfig.DNSReadinessPolicy, probe dnsReadinessProbeFunc, matches func(platformconfig.DNSReadinessProbe, routeprobe.Proof) bool, sourceDeadline func(*model.TrafficReleaseBinding) time.Time, scheduler *dnsReadinessScheduler) []dnsReadinessFact {
+func collectDNSRouteSourceFacts(ctx context.Context, plan *platformconfig.DNSReadinessPlan, policy *platformconfig.DNSReadinessPolicy, probe dnsReadinessProbeFunc, matches func(platformconfig.DNSReadinessProbe, routeprobe.Proof) bool, sourceDeadline func(*model.TrafficReleaseBinding) time.Time, scheduler *dnsReadinessScheduler, dependencies map[string][]string) []dnsReadinessFact {
 	physical := &platformconfig.DNSReadinessPlan{}
 	indices := make(map[string]int, len(plan.Probes))
 	physicalIndex := make([]int, len(plan.Probes))
@@ -221,6 +223,7 @@ func collectDNSRouteSourceFacts(ctx context.Context, plan *platformconfig.DNSRea
 		physicalIndex[i] = index
 		variants[index] = append(variants[index], i)
 	}
+	projected := dnsPhysicalProbeDependencies(dependencies, plan.Probes, physical.Probes, physicalIndex)
 	// Each worker owns disjoint variant indices. Only its scheduling view
 	// uses the representative's ID; export and recovery keep the real IDs.
 	facts := make([]dnsReadinessFact, len(plan.Probes))
@@ -258,7 +261,7 @@ func collectDNSRouteSourceFacts(ctx context.Context, plan *platformconfig.DNSRea
 			}
 		}
 		return scheduled
-	})
+	}, projected)
 	now := time.Now().UTC()
 	for original, requirement := range plan.Probes {
 		physicalFact := physicalFacts[physicalIndex[original]]
@@ -274,6 +277,27 @@ func collectDNSRouteSourceFacts(ctx context.Context, plan *platformconfig.DNSRea
 		}
 	}
 	return facts
+}
+
+// Map authenticated record owners to physical scheduling representatives,
+// without changing any proof ID used in readiness or in an ACK.
+func dnsPhysicalProbeDependencies(dependencies map[string][]string, requirements, physical []platformconfig.DNSReadinessProbe, indices []int) map[string][]string {
+	if len(dependencies) == 0 {
+		return nil
+	}
+	byID := make(map[string]string, len(requirements))
+	for i, requirement := range requirements {
+		byID[requirement.ID] = physical[indices[i]].ID
+	}
+	projected := make(map[string][]string, len(dependencies))
+	for host, ids := range dependencies {
+		for _, id := range ids {
+			if representative := byID[id]; representative != "" {
+				projected[host] = append(projected[host], representative)
+			}
+		}
+	}
+	return projected
 }
 
 func dnsSameSourceContext(a, b *dnsroutesource.Context) bool {

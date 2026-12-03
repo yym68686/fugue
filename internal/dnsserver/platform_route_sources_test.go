@@ -309,7 +309,7 @@ func TestDNSRouteSourceVariantsDoNotOccupyNetworkWorkers(t *testing.T) {
 			return routeprobe.Proof{EdgeID: "edge-a", GroupID: "cell-a", Digest: "current", State: state, Version: "v1", CheckedAt: checked, ValidUntil: checked.Add(10 * time.Second)}, nil
 		}, func(p platformconfig.DNSReadinessProbe, proof routeprobe.Proof) bool {
 			return p.RouteDigest == proof.Digest
-		}, nil, nil)
+		}, nil, nil, nil)
 	}()
 	for i := 0; i < 2; i++ {
 		select {
@@ -359,7 +359,7 @@ func TestDNSRouteSourceSchedulerRenewsMatchedNonRepresentativeProof(t *testing.T
 	}
 	deadline := func(*model.TrafficReleaseBinding) time.Time { return sourceEnd }
 	scheduler := &dnsReadinessScheduler{}
-	facts := collectDNSRouteSourceFacts(t.Context(), plan, policy, probe, match, deadline, scheduler)
+	facts := collectDNSRouteSourceFacts(t.Context(), plan, policy, probe, match, deadline, scheduler, nil)
 	if facts[1].Ready || !facts[2].Ready || facts[2].ProbeID != matched.ID || !facts[2].Proof.ValidUntil.After(sourceEnd) {
 		t.Fatal("scheduling projection replaced the original proof or its variant", facts)
 	}
@@ -376,8 +376,54 @@ func TestDNSRouteSourceSchedulerRenewsMatchedNonRepresentativeProof(t *testing.T
 		first = host
 		cancel()
 		return probe(ctx, host, path, address, state, timeout)
-	}, match, deadline, scheduler)
+	}, match, deadline, scheduler, nil)
 	if first != matched.Hostname {
 		t.Fatal("the verified route lost its renewal slot before expiry", first)
+	}
+}
+
+func TestDNSRouteSourceSchedulerPrioritizesAliasAcrossPublicationVariants(t *testing.T) {
+	const host, alias, background = "owner.example.test", "alias.example.test", "background.example.test"
+	now := time.Now().UTC()
+	assignment := model.PlatformConsumerAssignment{ExpectedConsumerSetID: "set", Revision: 1}
+	policy := &platformconfig.DNSReadinessPolicy{ProbeIntervalSeconds: 10, ProbeTimeoutSeconds: 1, FactFreshnessSeconds: 30, MaxConcurrency: 1, MaxProbes: 8}
+	plan := &platformconfig.DNSReadinessPlan{}
+	deps := map[string][]string{alias: {}}
+	for i, address := range []string{"8.8.8.8", "2001:4860:4860::8888"} {
+		suffix := []string{"v4", "v6"}[i]
+		plan.Probes = append(plan.Probes,
+			platformconfig.DNSReadinessProbe{ID: "background-" + suffix, Hostname: background, Path: "/", Address: address},
+			platformconfig.DNSReadinessProbe{ID: "preceding-" + suffix, Hostname: host, Path: "/", Address: address, RouteDigest: "old"},
+			platformconfig.DNSReadinessProbe{ID: "current-" + suffix, Hostname: host, Path: "/", Address: address, RouteDigest: "new"})
+		// Only the current variant participates in the alias answer here.
+		// The physical scheduler still has to prioritize its representative.
+		deps[alias] = append(deps[alias], "current-"+suffix)
+	}
+	for _, tc := range []struct {
+		name, first string
+		hint        model.PlatformConsumerAssignment
+		at          time.Time
+	}{
+		{"current", host, assignment, now},
+		{"old assignment", background, model.PlatformConsumerAssignment{ExpectedConsumerSetID: "set", Revision: 2}, now},
+		{"expired", background, assignment, now.Add(-time.Minute)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scheduler := (&dnsReadinessScheduler{}).bind(assignment, nil)
+			scheduler.noteQueryBlocker(tc.hint, alias+".", tc.at)
+			calls := map[string][]string{}
+			collectDNSRouteSourceFacts(t.Context(), plan, policy, func(_ context.Context, name, _, address, _ string, _ time.Duration) (routeprobe.Proof, error) {
+				calls[address] = append(calls[address], name)
+				return routeprobe.Proof{}, errors.New("synthetic negative proof")
+			}, func(platformconfig.DNSReadinessProbe, routeprobe.Proof) bool { return false }, nil, scheduler, deps)
+			if len(calls) != 2 {
+				t.Fatalf("did not probe both address families: %v", calls)
+			}
+			for address, hosts := range calls {
+				if len(hosts) != 2 || hosts[0] != tc.first {
+					t.Fatalf("%s: expected %s before the other host and one request per physical probe; got %v", address, tc.first, hosts)
+				}
+			}
+		})
 	}
 }

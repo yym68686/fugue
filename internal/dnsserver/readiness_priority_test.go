@@ -543,11 +543,11 @@ func TestDNSReadinessAliasBlockerPrioritizesOnlyItsDeclaredTargets(t *testing.T)
 	a := model.PlatformConsumerAssignment{ExpectedConsumerSetID: "set", ArtifactID: "dns", FencingToken: 4}
 	s := (&dnsReadinessScheduler{}).bind(a, nil)
 	s.noteQueryBlocker(a, "route.example.test", now)
-	if blocked := s.blockedProbeIDs(plan, now, time.Minute); len(blocked) != 0 {
+	if blocked := s.blockedProbeIDs(plan, now, time.Minute, nil); len(blocked) != 0 {
 		t.Fatalf("unrelated address owner borrowed an alias's probe targets: %v", blocked)
 	}
 	s.noteQueryBlocker(a, "alias.example.test.", now)
-	if blocked := s.blockedProbeIDs(plan, now, time.Minute); len(blocked) != 2 || !blocked["v4"] || !blocked["v6"] {
+	if blocked := s.blockedProbeIDs(plan, now, time.Minute, nil); len(blocked) != 2 || !blocked["v4"] || !blocked["v6"] {
 		t.Fatalf("alias did not resolve to exactly its signed address-family probes: %v", blocked)
 	}
 }

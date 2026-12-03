@@ -93,17 +93,46 @@ func (scheduler *dnsReadinessScheduler) clearQueryBlockers(a model.PlatformConsu
 	}
 }
 
+func (scheduler *dnsReadinessScheduler) currentQueryBlockerNames(now time.Time, freshness time.Duration) []string {
+	scheduler.mu.Lock()
+	defer scheduler.mu.Unlock()
+	var hosts []string
+	if scheduler.scope == scheduler.blockerScope {
+		for host, at := range scheduler.blockers {
+			if recentDNSQueryBlocker(at, now, freshness) {
+				hosts = append(hosts, host)
+			}
+		}
+	}
+	return hosts
+}
+
+func recentDNSQueryBlocker(at, now time.Time, freshness time.Duration) bool {
+	return !at.IsZero() && !at.After(now) && now.Sub(at) < freshness
+}
+
 // A failed wire query names a DNS record, not necessarily the HTTP hostname
 // of its probes. Follow the signed record's target references, including both
 // families and shared paths. Unknown records have no scoped priority.
-func (scheduler *dnsReadinessScheduler) blockedProbeIDs(plan *platformconfig.DNSReadinessPlan, now time.Time, freshness time.Duration) map[string]bool {
+func (scheduler *dnsReadinessScheduler) blockedProbeIDs(plan *platformconfig.DNSReadinessPlan, now time.Time, freshness time.Duration, projected map[string][]string) map[string]bool {
 	if scheduler.scope != scheduler.blockerScope || len(scheduler.blockers) == 0 {
 		return nil
 	}
 	out := map[string]bool{}
+	if projected != nil {
+		// Dynamic source scheduling folds all publication variants into
+		// physical probes, so there is no single executable record plan.
+		for host, at := range scheduler.blockers {
+			if recentDNSQueryBlocker(at, now, freshness) {
+				for _, id := range projected[host] {
+					out[id] = true
+				}
+			}
+		}
+		return out
+	}
 	for _, record := range plan.Records {
-		at := scheduler.blockers[record.Hostname]
-		if at.IsZero() || at.After(now) || now.Sub(at) >= freshness {
+		if !recentDNSQueryBlocker(scheduler.blockers[record.Hostname], now, freshness) {
 			continue
 		}
 		for _, target := range record.Targets {
@@ -207,20 +236,24 @@ type dnsProbeResult struct {
 }
 
 func (scheduler *dnsReadinessScheduler) collect(ctx context.Context, plan *platformconfig.DNSReadinessPlan, policy *platformconfig.DNSReadinessPolicy, probe dnsReadinessProbeFunc) []dnsReadinessFact {
-	return scheduler.collectWithEvaluator(ctx, plan, policy, probe, nil)
+	return scheduler.collectWindow(ctx, plan, policy, probe, nil, nil, false)
 }
 
 // A physical source probe can cover multiple authorized publication variants.
 // Its scheduler must use the expiry of the matched variant, not the expiry (or
 // mismatch) of whichever variant supplied its wire request.
-func (scheduler *dnsReadinessScheduler) collectWithEvaluator(ctx context.Context, plan *platformconfig.DNSReadinessPlan, policy *platformconfig.DNSReadinessPolicy, probe dnsReadinessProbeFunc, evaluate func(int, routeprobe.Proof, error, time.Time) dnsReadinessFact) []dnsReadinessFact {
-	return scheduler.collectWindow(ctx, plan, policy, probe, evaluate, nil, false)
+func (scheduler *dnsReadinessScheduler) collectWithEvaluator(ctx context.Context, plan *platformconfig.DNSReadinessPlan, policy *platformconfig.DNSReadinessPolicy, probe dnsReadinessProbeFunc, evaluate func(int, routeprobe.Proof, error, time.Time) dnsReadinessFact, projected map[string][]string) []dnsReadinessFact {
+	return scheduler.collectScheduledWindow(ctx, plan, policy, probe, evaluate, nil, false, projected)
 }
 
 // previous is supplied only by a caller that has verified the unexpired facts
 // against the exact signed assignment and plan. A deferred request returns no
 // observation and cannot update recovery history or the original deadline.
 func (scheduler *dnsReadinessScheduler) collectWindow(ctx context.Context, plan *platformconfig.DNSReadinessPlan, policy *platformconfig.DNSReadinessPolicy, probe dnsReadinessProbeFunc, evaluate func(int, routeprobe.Proof, error, time.Time) dnsReadinessFact, previous map[string]dnsReadinessFact, pending bool) []dnsReadinessFact {
+	return scheduler.collectScheduledWindow(ctx, plan, policy, probe, evaluate, previous, pending, nil)
+}
+
+func (scheduler *dnsReadinessScheduler) collectScheduledWindow(ctx context.Context, plan *platformconfig.DNSReadinessPlan, policy *platformconfig.DNSReadinessPolicy, probe dnsReadinessProbeFunc, evaluate func(int, routeprobe.Proof, error, time.Time) dnsReadinessFact, previous map[string]dnsReadinessFact, pending bool, projected map[string][]string) []dnsReadinessFact {
 	scheduler.mu.Lock()
 	defer scheduler.mu.Unlock()
 	started := time.Now().UTC()
@@ -281,7 +314,7 @@ func (scheduler *dnsReadinessScheduler) collectWindow(ctx context.Context, plan 
 	}
 	sort.Strings(addresses)
 	queues := make([]dnsProbeTargetQueue, 0, len(addresses))
-	blockedIDs := scheduler.blockedProbeIDs(plan, started, time.Duration(policy.FactFreshnessSeconds)*time.Second)
+	blockedIDs := scheduler.blockedProbeIDs(plan, started, time.Duration(policy.FactFreshnessSeconds)*time.Second, projected)
 	for _, address := range addresses {
 		indices := byAddress[address]
 		// Prioritize a bounded batch of explicitly ordered candidate probes

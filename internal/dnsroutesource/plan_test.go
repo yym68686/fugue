@@ -3,6 +3,7 @@ package dnsroutesource_test
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -42,6 +43,20 @@ func TestSourcePlansPreserveDNSOwnershipAndFollowAuthorizedReleases(t *testing.T
 			}
 			if len(plan.Records) == 0 || len(plan.Probes) == 0 {
 				t.Fatal("lost requirements")
+			}
+			var hosts []string
+			for _, record := range plan.Records {
+				hosts = append(hosts, record.Hostname)
+			}
+			dependencies := plans.RecordProbeDependencies(hosts)
+			for _, r := range plan.Records {
+				for _, target := range r.Targets {
+					for _, id := range target.ProbeIDs {
+						if !slices.Contains(dependencies[r.Hostname], id) {
+							t.Fatalf("record %s lost probe %s in scheduling dependencies", r.Hostname, id)
+						}
+					}
+				}
 			}
 			for _, r := range plan.Records {
 				if r.MinimumHealthyEdges < 2 || r.MinDistinctCells < 2 || len(r.Targets) != 2 {
