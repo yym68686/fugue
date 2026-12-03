@@ -1,0 +1,62 @@
+{
+  "schema": "fugue.node-worker-handoff/v1",
+  "namespace": "fugue-system",
+  "group": "edge-group-country-us",
+  "node": "vps-591f4447",
+  "nodeUID": "ecc25989-8514-4e16-9a76-ae74608b1c0e",
+  "front": {
+    "service": "fugue-front-serving-public-b-primary",
+    "uid": "50247fef-fbe9-43db-b5c4-5cf6f09e146f",
+    "generation": 10,
+    "address": "15.204.94.71",
+    "source": "86488c546a5ef0ec58091e70ad470e442cc49e1f",
+    "imageDigest": "sha256:34bc0c473418cfbbeb371e475f02a05da72ac864ea32d7b6aaa61b7dc32b50e8"
+  },
+  "probeIngress": {
+    "service": "fugue-front-probe-public-b-primary",
+    "uid": "ed787ee0-e869-4adb-8c11-b7be1cabbabb",
+    "generation": 6,
+    "port": 15443
+  },
+  "guardian": {
+    "deployment": "fugue-release-guardian",
+    "source": "b424a80652ba5efb504907e389c196591d4573ea",
+    "imageDigest": "sha256:24590b939295df657d6b48355420438368e64ddcdf1bc19cfc45d559f9028f49"
+  },
+  "candidate": {
+    "daemonSet": "fugue-edge-worker-us-primary-b-hosted",
+    "component": "edge-worker-us-primary-b-hosted",
+    "source": "03f0e1cbb38baea176c0ffceb52b42834593c990",
+    "imageDigest": "sha256:1e916e3ef909457ada5b59a5298df7bedd9667d048bd9ca1f9a9889c5e47869f",
+    "slot": "b",
+    "bundleGeneration": "edgegroupbundle_5e13023a847d859564dbd803ffeeaaf779c5843636812c3af7007b8c472b630f.p69256.r185",
+    "releaseDigest": "sha256:1ae2e50014eb083fbcc11c54d37fe4041d4ee63c49a0af3fbf634baff7c3b24c"
+  },
+  "expected": {
+    "schema": "edge-front-group-activation/v1",
+    "edge_group_id": "edge-group-country-us",
+    "generation": 921,
+    "active_slot": "a",
+    "previous_slot": "b",
+    "bundle_generation": "edgegroupbundle_ccab13096ac9c5ad25d0fec68bf26a332b20e836582481700d325768200c5c4a.p67385.r185",
+    "worker_source_commit": "1baedc8a448ece9c8a52232c0055750e0c661a0e",
+    "worker_image_digest": "sha256:aef8e23537de2e3ea2245fa5c91728b541476d15684f674fd9d9fa4a7afa1265",
+    "authority": "edge-control",
+    "operation": "promote",
+    "reason": "advance fixed Worker using journal sha256:9232b532cc87676bb7d0fa2926ea7a58edb9fe36c218c81335112c81e169745f",
+    "updated_at": "2026-11-26T16:53:15.215067872Z"
+  },
+  "probe": {
+    "host": "edge-observe-canary-0731-1333.fugue.pro",
+    "path": "/",
+    "bodyDigest": "sha256:fb47468a2cd3953c7131431991afcc6a2703f14640520102eea0a685a7e8d6de"
+  },
+  "verifyDrain": true,
+  "fixedRotation": true,
+  "retirement": {
+    "daemonSet": "fugue-edge-worker-us-primary-a-hosted",
+    "uid": "9a080a49-796c-4815-96fe-18540a94b67e",
+    "generation": 3,
+    "witness": "background"
+  }
+}
