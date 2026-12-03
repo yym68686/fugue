@@ -14,6 +14,7 @@ from scripts.verify_observation_rollback_floor import DIGEST
 SCHEMA = "fugue.passive-asn-input-observation/v1"
 DEPLOYMENT = "fugue-fugue-controller"
 REPOSITORY = "ghcr.io/yym68686/fugue-controller"
+CERTIFICATE_API = "certificates.k8s.io/v1beta1"
 
 
 def load_release(raw):
@@ -63,14 +64,28 @@ def observe_database(provision, primary):
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL statement_timeout = '3s';
 {provision.identity_sql()}
+WITH route_authority AS (
+  SELECT generation, state_json->>'route_authority' AS mode
+  FROM public.fugue_edge_activation
+  WHERE singleton AND generation > 0
+    AND state_json->>'route_authority' IN ('legacy', 'active-epoch')
+), projection AS (
+  SELECT i.observed_at FROM fugue_passive_asn.route_inventory i
+  JOIN route_authority a ON a.generation = i.activation_generation AND a.mode = 'active-epoch'
+  WHERE i.singleton
+  UNION ALL
+  SELECT i.observed_at FROM fugue_passive_asn.legacy_route_inventory i
+  JOIN route_authority a ON a.generation = i.activation_generation AND a.mode = 'legacy'
+  WHERE i.singleton
+)
 SELECT json_build_object(
   'owner', fugue_passive_asn.owner_v1(),
-  'routeAuthorityPresent', EXISTS (SELECT FROM public.fugue_edge_activation
-     WHERE singleton AND state_json->>'route_authority' = 'active-epoch'),
+  'routeAuthority', (SELECT mode FROM route_authority),
+  'routeGeneration', (SELECT generation FROM route_authority),
   'mappingAuthorityPresent', EXISTS (SELECT FROM public.fugue_platform_artifact_releases
      WHERE artifact_kind = 'policy_snapshot' AND scope_key = 'platform-config-producer'
        AND release_channel = 'shadow' AND status = 'active'),
-  'inventory', (SELECT extract(epoch FROM observed_at)::bigint FROM fugue_passive_asn.route_inventory),
+  'inventory', (SELECT extract(epoch FROM observed_at)::bigint FROM projection),
   'mapping', (SELECT extract(epoch FROM observed_at)::bigint FROM fugue_passive_asn.client_mapping),
   'inventoryFresh', EXISTS (SELECT FROM fugue_passive_asn.route_inventory_v1()),
   'mappingFresh', EXISTS (SELECT FROM fugue_passive_asn.client_mapping_v1())
@@ -84,8 +99,10 @@ COMMIT;
     issues = []
     if value["owner"] != "api":
         issues.append("ownership is not API")
-    for name, authority_key in (("inventory", "routeAuthorityPresent"), ("mapping", "mappingAuthorityPresent")):
-        if value[authority_key] is not True:
+    valid_route = (value["routeAuthority"] in ("active-epoch", "legacy")
+                   and type(value["routeGeneration"]) is int and value["routeGeneration"] > 0)
+    for name, has_authority in (("inventory", valid_route), ("mapping", value["mappingAuthorityPresent"] is True)):
+        if not has_authority:
             issues.append(f"{name} source authority absent")
         if value[name] is None:
             issues.append(f"{name} projection absent")
@@ -96,6 +113,33 @@ COMMIT;
     return value
 
 
+def certificate_api_discovery(provision):
+    """Discovery is informational: it does not prove a feature gate or signer works."""
+    try:
+        groups = json.loads(provision.kube("get", "--raw", "/apis"))
+        if groups["kind"] != "APIGroupList":
+            return "unknown"
+        advertised = any(
+            version["groupVersion"] == CERTIFICATE_API
+            for group in groups["groups"] if group["name"] == "certificates.k8s.io"
+            for version in group["versions"]
+        )
+        if not advertised:
+            return "not-advertised"
+        resources = json.loads(provision.kube("get", "--raw", "/apis/" + CERTIFICATE_API))
+        if resources["kind"] != "APIResourceList" or resources["groupVersion"] != CERTIFICATE_API:
+            return "unknown"
+        entry = [resource for resource in resources["resources"] if resource["name"] == "podcertificaterequests"]
+        if not entry:
+            return "not-advertised"
+        if (len(entry) != 1 or entry[0]["kind"] != "PodCertificateRequest"
+                or entry[0]["namespaced"] is not True or "create" not in entry[0]["verbs"]):
+            return "unknown"
+        return "advertised"
+    except (ProvisionError, KeyError, TypeError, ValueError):
+        return "unknown"
+
+
 def verify(provision, workload, wait=time.sleep):
     live, lease, first_renewal = observe_workload(provision, workload)
     primary = provision.find_primary()
@@ -104,12 +148,17 @@ def verify(provision, workload, wait=time.sleep):
     last = observe_database(provision, primary[0])
     last_live, last_lease, last_renewal = observe_workload(provision, workload)
     if (provision.find_primary() != primary or (last_live, last_lease) != (live, lease)
-            or last_renewal <= first_renewal
-            or any(last[key] <= first[key] for key in ("inventory", "mapping"))):
-        raise ProvisionError("Controller identity changed, its lease stalled or the projections did not both advance")
+            or last_renewal <= first_renewal):
+        raise ProvisionError("Controller or primary identity changed or the Controller lease stalled")
+    if any(last[key] != first[key] for key in ("routeAuthority", "routeGeneration")):
+        raise ProvisionError("route authority or generation changed between samples")
+    if any(last[key] <= first[key] for key in ("inventory", "mapping")):
+        raise ProvisionError("the projections did not both advance")
     return {"schema": SCHEMA, "controller": workload, "generation": live[1],
             "readyPods": len(live[2]), "owner": last["owner"],
-            "inventoryObservedAtUnix": last["inventory"], "mappingObservedAtUnix": last["mapping"]}
+            "routeAuthority": last["routeAuthority"], "routeGeneration": last["routeGeneration"],
+            "inventoryObservedAtUnix": last["inventory"], "mappingObservedAtUnix": last["mapping"],
+            "podCertificateRequestDiscovery": certificate_api_discovery(provision)}
 
 
 def main():
