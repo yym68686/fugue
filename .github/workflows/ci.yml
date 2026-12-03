@@ -1163,6 +1163,7 @@ jobs:
       release_components: ${{ steps.release.outputs.release_components }}
       automation_shadow_continuity: ${{ steps.automation_shadow_continuity.outputs.component }}
       api_release_identity_observation: ${{ steps.api_release_identity_observation.outputs.selected }}
+      passive_asn_input_observation: ${{ steps.passive_asn_input_observation.outputs.selected }}
       automation_shadow_api_scheduler_disabled: ${{ steps.automation_shadow_continuity.outputs.api_scheduler_disabled }}
       edge_client_count: ${{ steps.release.outputs.edge_client_count }}
       edge_client_matrix: ${{ steps.release.outputs.edge_client_matrix }}
@@ -1642,6 +1643,26 @@ jobs:
             ':(exclude)scripts/test_observe_api_release_identity.py' \
             ':(exclude)internal/declarativerelease/workflow_test.go'
           jq -e '((.releases // []) | length) == 0' "$PLAN" >/dev/null
+          echo 'selected=true' >> "$GITHUB_OUTPUT"
+      - name: Select explicit read-only Passive ASN input observation
+        id: passive_asn_input_observation
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        env:
+          BASE_SHA: ${{ github.event.before }}
+          PLAN: ${{ runner.temp }}/fugue-production-release-plan.json
+        run: |
+          set -euo pipefail
+          declaration=deploy/releases/controller/passive-asn-input-observation.json
+          if git diff --quiet "$BASE_SHA" HEAD -- "$declaration"; then exit 0; fi
+          test "$(git rev-parse HEAD^)" = "$BASE_SHA"
+          test -f "$declaration" && test ! -L "$declaration"
+          git diff --exit-code "$BASE_SHA" HEAD -- . \
+            ":(exclude)$declaration" ':(exclude).github/workflows/ci.yml' \
+            ':(exclude)scripts/observe_passive_asn_inputs.py' ':(exclude)scripts/test_observe_passive_asn_inputs.py' \
+            ':(exclude)internal/declarativerelease/workflow_test.go'
+          jq -e '((.releases // []) | length) == 0' "$PLAN" >/dev/null
+          python3 -B -m unittest scripts.test_observe_passive_asn_inputs
+          python3 -B -m scripts.observe_passive_asn_inputs --validate "$declaration"
           echo 'selected=true' >> "$GITHUB_OUTPUT"
       - name: Admit a single-component Automation Shadow continuity observation
         id: automation_shadow_continuity
@@ -6935,6 +6956,37 @@ jobs:
         with:
           name: fugue-api-release-identity-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fugue-api-release-identity.json
+          if-no-files-found: error
+          retention-days: 14
+
+  passive_asn_input_observation:
+    needs: prepush
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && needs.prepush.outputs.passive_asn_input_observation == 'true' }}
+    runs-on: [self-hosted, linux, x64, fugue, control-plane]
+    timeout-minutes: 5
+    environment: production
+    concurrency: {group: fugue-production-controller, cancel-in-progress: false, queue: max}
+    permissions: {contents: read}
+    steps:
+      - name: Inspect generated metadata before checkout
+        working-directory: ${{ runner.temp }}
+        run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false, persist-credentials: false}
+      - name: Verify Controller projection freshness without transferring ownership
+        run: |
+          set -euo pipefail
+          declaration=deploy/releases/controller/passive-asn-input-observation.json
+          database=deploy/releases/observation-worker/database.json
+          git fetch --no-tags origin refs/heads/main
+          git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD
+          git diff --exit-code "$GITHUB_SHA" FETCH_HEAD -- deploy/releases/controller "$database" \
+            .github/workflows/ci.yml scripts/{observe_passive_asn_inputs,verify_observation_writer_handoff,verify_observation_rollback_floor,provision_observation_worker_database}.py
+          python3 -B -m scripts.observe_passive_asn_inputs "$declaration" --database "$database" > "$RUNNER_TEMP/fugue-passive-asn-input-observation.json"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: fugue-passive-asn-input-observation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fugue-passive-asn-input-observation.json
           if-no-files-found: error
           retention-days: 14
 

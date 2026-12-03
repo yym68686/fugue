@@ -1,0 +1,118 @@
+"""Observe freshness and ownership of the production Passive ASN inputs."""
+
+import argparse
+import json
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from scripts.provision_observation_worker_database import Provision, ProvisionError
+from scripts.verify_observation_writer_handoff import COMMIT, matches, verify_workload
+from scripts.verify_observation_rollback_floor import DIGEST
+
+
+SCHEMA = "fugue.passive-asn-input-observation/v1"
+DEPLOYMENT = "fugue-fugue-controller"
+REPOSITORY = "ghcr.io/yym68686/fugue-controller"
+
+
+def load_release(raw):
+    if (not isinstance(raw, dict) or raw.keys() != {"schema", "revision", "imageDigest"}
+            or raw["schema"] != SCHEMA or not matches(raw["revision"], COMMIT)
+            or not matches(raw["imageDigest"], DIGEST)):
+        raise ProvisionError("invalid Passive ASN observation declaration")
+    return {"deployment": DEPLOYMENT, "container": "controller", "replicas": 2,
+            "revision": raw["revision"], "image": REPOSITORY + "@" + raw["imageDigest"]}
+
+
+def check_enabled(template, workload):
+    container, = [c for c in template["spec"]["containers"] if c["name"] == workload["container"]]
+    for name in ("FUGUE_CONTROLLER_LEADER_ELECTION_ENABLED", "FUGUE_CONTROLLER_PASSIVE_ASN_INPUT_PUBLISHER"):
+        if [v for v in container.get("env", []) if v["name"] == name] != [{"name": name, "value": "true"}]:
+            raise ProvisionError("Controller input publisher or leader election is not enabled")
+
+
+def observe_workload(provision, workload):
+    live = verify_workload(provision, workload, verify_template=check_enabled)
+    digest = workload["image"].split("@", 1)[1]
+    for name, uid in live[2]:
+        pod = provision.get("pod", name)
+        container, = [c for c in pod["status"]["containerStatuses"] if c["name"] == workload["container"]]
+        image = container.get("imageID", "")
+        for prefix in ("docker-pullable://", "containerd://", "docker://"):
+            if image.startswith(prefix):
+                image = image[len(prefix):]
+                break
+        if (pod["metadata"]["uid"] != uid or pod["metadata"].get("deletionTimestamp")
+                or container.get("ready") is not True or image not in (digest, workload["image"])):
+            raise ProvisionError("Controller Pod runtime image did not match")
+    lease = provision.get("lease", DEPLOYMENT)
+    holder = lease["spec"]["holderIdentity"]
+    renewed = datetime.fromisoformat(lease["spec"]["renewTime"].replace("Z", "+00:00"))
+    age = (datetime.now(timezone.utc) - renewed).total_seconds()
+    duration = lease["spec"]["leaseDurationSeconds"]
+    if (lease["metadata"].get("deletionTimestamp") or holder not in dict(live[2])
+            or type(duration) is not int or not 0 < duration <= 60 or not -2 <= age <= duration):
+        raise ProvisionError("Controller lease holder is not one of the verified Pods")
+    return live, (lease["metadata"]["uid"], holder, lease["spec"]["leaseTransitions"]), renewed
+
+
+def observe_database(provision, primary):
+    text = provision.sql(primary, f"""
+BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SET LOCAL statement_timeout = '3s';
+{provision.identity_sql()}
+SELECT json_build_object(
+  'owner', fugue_passive_asn.owner_v1(),
+  'inventory', (SELECT extract(epoch FROM observed_at)::bigint FROM fugue_passive_asn.route_inventory),
+  'mapping', (SELECT extract(epoch FROM observed_at)::bigint FROM fugue_passive_asn.client_mapping),
+  'inventoryFresh', EXISTS (SELECT FROM fugue_passive_asn.route_inventory_v1()),
+  'mappingFresh', EXISTS (SELECT FROM fugue_passive_asn.client_mapping_v1())
+);
+COMMIT;
+""")
+    identity, raw = text.splitlines()
+    value = json.loads(raw)
+    if (identity != "1" or value["owner"] != "api"
+            or value["inventoryFresh"] is not True or value["mappingFresh"] is not True
+            or any(type(value[key]) is not int or value[key] <= 0 for key in ("inventory", "mapping"))):
+        raise ProvisionError("expected API ownership and both fresh authority-bound projections")
+    return value
+
+
+def verify(provision, workload, wait=time.sleep):
+    live, lease, first_renewal = observe_workload(provision, workload)
+    primary = provision.find_primary()
+    first = observe_database(provision, primary[0])
+    wait(24)  # Each publisher ticks every 15 seconds with a 5-second query budget.
+    last = observe_database(provision, primary[0])
+    last_live, last_lease, last_renewal = observe_workload(provision, workload)
+    if (provision.find_primary() != primary or (last_live, last_lease) != (live, lease)
+            or last_renewal <= first_renewal
+            or any(last[key] <= first[key] for key in ("inventory", "mapping"))):
+        raise ProvisionError("Controller identity changed, its lease stalled or the projections did not both advance")
+    return {"schema": SCHEMA, "controller": workload, "generation": live[1],
+            "readyPods": len(live[2]), "owner": last["owner"],
+            "inventoryObservedAtUnix": last["inventory"], "mappingObservedAtUnix": last["mapping"]}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("observation", type=Path)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--database", type=Path)
+    mode.add_argument("--validate", action="store_true")
+    args = parser.parse_args()
+    try:
+        workload = load_release(json.loads(args.observation.read_text()))
+        if not args.validate:
+            provision = Provision(json.loads(args.database.read_text()))
+            print(json.dumps(verify(provision, workload), sort_keys=True))
+    except ProvisionError as err:
+        parser.exit(1, f"Passive ASN input observation refused: {err}\n")
+    except (KeyError, TypeError, ValueError, OSError, AttributeError):
+        parser.exit(1, "Passive ASN input observation received missing or malformed evidence\n")
+
+
+if __name__ == "__main__":
+    main()

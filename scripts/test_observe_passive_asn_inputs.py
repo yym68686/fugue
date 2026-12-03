@@ -1,0 +1,131 @@
+import copy
+import json
+import unittest
+from datetime import datetime, timedelta, timezone
+from unittest.mock import Mock, patch
+
+from scripts import observe_passive_asn_inputs as observation
+from scripts.provision_observation_worker_database import ProvisionError
+
+
+RELEASE = {"schema": observation.SCHEMA, "revision": "a" * 40, "imageDigest": "sha256:" + "b" * 64}
+
+
+class FakeCluster:
+    def __init__(self):
+        self.workload = observation.load_release(RELEASE)
+        self.projection = {"owner": "api", "inventory": 100, "mapping": 101,
+                           "inventoryFresh": True, "mappingFresh": True}
+        self.primary = ("primary-0", "primary-uid")
+        self.renewal = datetime.now(timezone.utc) - timedelta(seconds=2)
+        self.lease = {"metadata": {"uid": "lease-uid"},
+                      "spec": {"holderIdentity": "controller-0", "leaseTransitions": 3,
+                               "leaseDurationSeconds": 15, "renewTime": self.renewal.isoformat()}}
+        self.live = ("deployment-uid", 17, [("controller-0", "pod-0"), ("controller-1", "pod-1")])
+        self.pods = {
+            name: {"metadata": {"uid": uid},
+                   "status": {"containerStatuses": [{"name": "controller", "ready": True,
+                                                    "imageID": "containerd://" + self.workload["image"]}]}}
+            for name, uid in self.live[2]
+        }
+        self.provision = Mock()
+        self.provision.get.side_effect = lambda kind, name: self.lease if kind == "lease" else self.pods[name]
+        self.provision.find_primary.side_effect = lambda: self.primary
+        self.provision.identity_sql.return_value = "SELECT 1;"
+        self.provision.sql.side_effect = self.sql
+
+    def sql(self, primary, query):
+        if primary != "primary-0" or "REPEATABLE READ READ ONLY" not in query:
+            raise AssertionError("wrong primary or write-capable transaction")
+        if "SELECT 1;" not in query or "statement_timeout" not in query:
+            raise AssertionError("query must verify the primary and set a deadline")
+        return "1\n" + json.dumps(self.projection)
+
+    def advance(self, seconds):
+        if seconds != 24:
+            raise AssertionError("incorrect sampling interval")
+        self.projection.update(inventory=115, mapping=116)
+        self.lease["spec"]["renewTime"] = (self.renewal + timedelta(seconds=1)).isoformat()
+
+    def verify(self, wait):
+        with patch.object(observation, "verify_workload", side_effect=lambda *_a, **_kw: self.live):
+            return observation.verify(self.provision, self.workload, wait=wait)
+
+
+class InputObservationTest(unittest.TestCase):
+    def test_pins_only_the_controller_repository(self):
+        self.assertEqual(observation.load_release(RELEASE)["image"],
+                         observation.REPOSITORY + "@" + RELEASE["imageDigest"])
+        for bad in (None, {**RELEASE, "image": "other.invalid/example"},
+                    {**RELEASE, "revision": "main"}, {**RELEASE, "imageDigest": "latest"}):
+            with self.subTest(bad=bad), self.assertRaises(ProvisionError):
+                observation.load_release(bad)
+
+    def test_requires_publisher_and_leader_election(self):
+        cluster = FakeCluster()
+        names = ("FUGUE_CONTROLLER_LEADER_ELECTION_ENABLED", "FUGUE_CONTROLLER_PASSIVE_ASN_INPUT_PUBLISHER")
+        template = {"spec": {"containers": [{"name": "controller",
+                                            "env": [{"name": n, "value": "true"} for n in names]}]}}
+        observation.check_enabled(template, cluster.workload)
+        for index in range(2):
+            disabled = copy.deepcopy(template)
+            disabled["spec"]["containers"][0]["env"][index]["value"] = "false"
+            with self.assertRaises(ProvisionError):
+                observation.check_enabled(disabled, cluster.workload)
+
+    def test_success_returns_metadata_not_live_identities_or_data(self):
+        cluster = FakeCluster()
+        self.assertEqual(cluster.verify(cluster.advance),
+                         {"schema": observation.SCHEMA, "controller": cluster.workload,
+                          "generation": 17, "readyPods": 2, "owner": "api",
+                          "inventoryObservedAtUnix": 115, "mappingObservedAtUnix": 116})
+        self.assertEqual(cluster.provision.sql.call_count, 2)
+
+    def test_wrong_image_or_lease_refused_before_reading_database(self):
+        for failure in ("image", "expired", "foreign"):
+            with self.subTest(failure=failure):
+                cluster = FakeCluster()
+                if failure == "image":
+                    cluster.pods["controller-1"]["status"]["containerStatuses"][0]["imageID"] = "sha256:" + "c" * 64
+                elif failure == "expired":
+                    cluster.lease["spec"]["renewTime"] = (cluster.renewal - timedelta(minutes=1)).isoformat()
+                else:
+                    cluster.lease["spec"]["holderIdentity"] = "foreign"
+                with self.assertRaises(ProvisionError):
+                    cluster.verify(cluster.advance)
+                cluster.provision.sql.assert_not_called()
+
+    def test_requires_both_fresh_projections_with_api_still_owning(self):
+        for key, value in (("owner", "worker"), ("inventory", None), ("mapping", None),
+                           ("inventoryFresh", False), ("mappingFresh", False)):
+            with self.subTest(key=key):
+                cluster = FakeCluster()
+                cluster.projection[key] = value
+                with self.assertRaises(ProvisionError):
+                    cluster.verify(cluster.advance)
+                self.assertEqual(cluster.provision.sql.call_count, 1)
+
+    def test_refuses_replacement_stalled_lease_or_stalled_projection(self):
+        for failure in ("primary", "lease", "lease-stalled", "pod", "inventory", "mapping"):
+            with self.subTest(failure=failure):
+                cluster = FakeCluster()
+
+                def wait(seconds):
+                    cluster.advance(seconds)
+                    if failure == "primary":
+                        cluster.primary = ("primary-0", "other-uid")
+                    elif failure == "lease":
+                        cluster.lease["metadata"]["uid"] = "new-lease-uid"
+                    elif failure == "lease-stalled":
+                        cluster.lease["spec"]["renewTime"] = cluster.renewal.isoformat()
+                    elif failure == "pod":
+                        cluster.pods["controller-1"]["metadata"]["uid"] = "replacement-pod"
+                    else:
+                        cluster.projection[failure] = 100
+
+                with self.assertRaises(ProvisionError):
+                    cluster.verify(wait)
+
+
+if __name__ == "__main__":
+    unittest.main()

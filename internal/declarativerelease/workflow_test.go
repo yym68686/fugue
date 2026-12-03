@@ -307,7 +307,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	expectedJobs = append(expectedJobs, "longhorn_cleanup_observer_release", "deploy_observation_worker", "observation_writer_handoff", "quality_evidence_retention_handoff")
 	expectedJobs = append(expectedJobs, "observation_sample_retention_handoff", "signed_heartbeat_retention_handoff", "app_mail_reconcile_handoff", "app_mail_standby_observation")
 	expectedJobs = append(expectedJobs, "observation_worker_recovery_observation")
-	expectedJobs = append(expectedJobs, "api_release_identity_observation")
+	expectedJobs = append(expectedJobs, "api_release_identity_observation", "passive_asn_input_observation")
 	expectedJobs = append(expectedJobs, "deploy_hosted_dns_worker", "hosted_dns_writer_handoff", "deploy_storage_audit_worker", "storage_audit_activation")
 	expectedJobs = append(expectedJobs, "deploy_database_import_worker", "database_import_handoff_observation", "database_import_writer_handoff")
 	expectedJobs = append(expectedJobs, "deploy_backup_execution_worker", "backup_execution_writer_handoff", "deploy_backup_inventory_worker", "backup_inventory_writer_handoff")
@@ -338,6 +338,25 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	if !reflect.DeepEqual(yamlMappingKeys(t, apiIdentityPermissions), []string{"contents"}) ||
 		yamlMappingValue(t, apiIdentityPermissions, "contents").Value != "read" {
 		t.Fatal("API release identity observation must have read-only repository access")
+	}
+	passiveInputs := yamlMappingValue(t, jobs, "passive_asn_input_observation")
+	for _, gate := range []string{"github.event_name == 'push' && github.ref == 'refs/heads/main'",
+		"needs.prepush.result == 'success'", "needs.prepush.outputs.passive_asn_input_observation == 'true'"} {
+		if !strings.Contains(yamlMappingValue(t, passiveInputs, "if").Value, gate) {
+			t.Fatalf("Passive ASN observation lacks admission gate: %s", gate)
+		}
+	}
+	inputQueue := yamlMappingValue(t, passiveInputs, "concurrency")
+	controllerReleaseQueue := yamlMappingValue(t, yamlMappingValue(t, jobs, "deploy_controller"), "concurrency")
+	for _, key := range []string{"group", "queue", "cancel-in-progress"} {
+		if yamlMappingValue(t, inputQueue, key).Value != yamlMappingValue(t, controllerReleaseQueue, key).Value {
+			t.Fatalf("Passive ASN observation must share the release queue: %s", key)
+		}
+	}
+	inputPermissions := yamlMappingValue(t, passiveInputs, "permissions")
+	if !reflect.DeepEqual(yamlMappingKeys(t, inputPermissions), []string{"contents"}) ||
+		yamlMappingValue(t, inputPermissions, "contents").Value != "read" {
+		t.Fatal("Passive ASN input observation must have read-only repository access")
 	}
 	tlsIssuer := yamlMappingValue(t, jobs, "deploy_tls_issuer")
 	issuerWhen := yamlMappingValue(t, tlsIssuer, "if").Value
