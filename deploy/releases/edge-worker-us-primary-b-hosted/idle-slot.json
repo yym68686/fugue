@@ -1,0 +1,52 @@
+{
+  "schema": "fugue.idle-fixed-worker-replacement/v1",
+  "namespace": "fugue-system",
+  "group": "edge-group-country-us",
+  "node": "vps-591f4447",
+  "nodeUID": "ecc25989-8514-4e16-9a76-ae74608b1c0e",
+  "slot": "b",
+  "old": {
+    "controller": "fugue-fugue-edge-worker-b",
+    "controllerUID": "08ca7fcc-bf05-40bd-ab13-415d1474a62a",
+    "generation": 634,
+    "templateDigest": "sha256:9d299e0d5195a28950738e74ae519f6d6b09a7ac76a4240887267d49a1acc752",
+    "podUID": "149a4820-e8f6-4745-91bf-d1e54a67e68b"
+  },
+  "peers": {
+    "86eabf26-42a9-4f9d-998a-754115f8b829": "82b690f4-c78e-47b0-aba9-a52b14c2f677",
+    "bwg": "606abdc2-21df-4000-8745-c6c37885fb6b"
+  },
+  "active": {
+    "podUID": "cae7237b-b7fb-44d1-8cf9-6d38eb2190d4",
+    "source": "1baedc8a448ece9c8a52232c0055750e0c661a0e",
+    "imageDigest": "sha256:aef8e23537de2e3ea2245fa5c91728b541476d15684f674fd9d9fa4a7afa1265",
+    "generation": 921
+  },
+  "front": {
+    "service": "fugue-front-serving-public-b-primary",
+    "uid": "50247fef-fbe9-43db-b5c4-5cf6f09e146f",
+    "generation": 10,
+    "address": "15.204.94.71",
+    "source": "86488c546a5ef0ec58091e70ad470e442cc49e1f",
+    "imageDigest": "sha256:34bc0c473418cfbbeb371e475f02a05da72ac864ea32d7b6aaa61b7dc32b50e8",
+    "podUID": "18025305-d2ae-40f1-a231-6cb6c84f1a1f"
+  },
+  "probeIngress": {
+    "service": "fugue-front-probe-public-b-primary",
+    "uid": "ed787ee0-e869-4adb-8c11-b7be1cabbabb",
+    "generation": 6,
+    "port": 15443
+  },
+  "next": {
+    "component": "edge-worker-us-primary-b-hosted",
+    "controller": "fugue-edge-worker-us-primary-b-hosted"
+  },
+  "retirement": {
+    "journalDigest": "sha256:9232b532cc87676bb7d0fa2926ea7a58edb9fe36c218c81335112c81e169745f",
+    "receiptUID": "9a55fa88-a85b-48cb-b216-a065708e4911",
+    "controllerPeers": {
+      "86eabf26-42a9-4f9d-998a-754115f8b829": "ab98228e-c773-4d6a-8d91-24921a533822"
+    }
+  },
+  "host": "fugue.pro"
+}
