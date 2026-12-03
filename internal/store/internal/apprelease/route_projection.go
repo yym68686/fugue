@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"fugue/internal/model"
+	"fugue/internal/store/internal/appstatuspg"
 )
 
 // RouteReleases reads only routing evidence from the caller's existing
@@ -16,6 +17,37 @@ func RouteReleases(ctx context.Context, tx *sql.Tx) ([]model.AppRelease, error) 
 
 func RouteTrafficPolicies(ctx context.Context, tx *sql.Tx) ([]model.AppTrafficPolicy, error) {
 	return readRows(ctx, tx, `SELECT `+appTrafficPolicySelectColumns+` FROM fugue_app_traffic_policies`, scanAppTrafficPolicy)
+}
+
+type RouteServingIdentity struct {
+	AppID, TenantID, OperationID, StableReleaseID string
+}
+
+func ChangedRouteServingIdentity(ctx context.Context, db *sql.DB, expected []RouteServingIdentity) (string, error) {
+	ids := make([]string, 0, len(expected))
+	for _, identity := range expected {
+		ids = append(ids, identity.AppID)
+	}
+	rows, err := readRows(ctx, db, `SELECT a.id, a.tenant_id, COALESCE(a.status_json->>'last_operation_id',''), COALESCE(p.stable_release_id,'')
+FROM fugue_apps a LEFT JOIN fugue_app_traffic_policies p ON p.app_id=a.id AND p.tenant_id=a.tenant_id
+WHERE a.id=ANY($1::text[]) AND `+appstatuspg.VisiblePhasePredicate, func(row sqlScanner) (RouteServingIdentity, error) {
+		var identity RouteServingIdentity
+		err := row.Scan(&identity.AppID, &identity.TenantID, &identity.OperationID, &identity.StableReleaseID)
+		return identity, err
+	}, ids)
+	if err != nil {
+		return "", err
+	}
+	current := make(map[string]RouteServingIdentity, len(rows))
+	for _, row := range rows {
+		current[row.AppID] = row
+	}
+	for _, identity := range expected {
+		if current[identity.AppID] != identity {
+			return identity.AppID, nil
+		}
+	}
+	return "", nil
 }
 
 func RouteTrafficInputs(ctx context.Context, tx *sql.Tx, tenant, app string) (model.AppTrafficPolicy, []model.AppRelease, error) {
@@ -30,8 +62,12 @@ FROM fugue_app_releases WHERE id IN ($3,$4) AND app_id=$1 AND tenant_id=$2`, sca
 	return policy, releases, err
 }
 
-func readRows[T any](ctx context.Context, tx *sql.Tx, query string, scan func(sqlScanner) (T, error), args ...any) ([]T, error) {
-	rows, err := tx.QueryContext(ctx, query, args...)
+type rowsQueryer interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func readRows[T any](ctx context.Context, q rowsQueryer, query string, scan func(sqlScanner) (T, error), args ...any) ([]T, error) {
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

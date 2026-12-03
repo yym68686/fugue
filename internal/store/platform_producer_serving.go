@@ -38,6 +38,19 @@ func (s *Store) RollbackProducedTraffic(id, failedReleaseID, policyReleaseID, pr
 	return s.rollbackPlatformArtifact(id, req, principal, guard)
 }
 
+// RollbackObsoleteProducedGray is for the internal producer after a live
+// withdrawal recheck. The exact inspected candidate, its serving fence and
+// the verified full baseline must still agree in the rollback transaction.
+// Unlike the usual timeout path, this cannot recover a full publication.
+func (s *Store) RollbackObsoleteProducedGray(id, contentHash, failedReleaseID, policyReleaseID, previousFullReleaseID, baselineArtifactID string, req model.PlatformArtifactRollbackRequest, principal model.Principal) (model.PlatformArtifact, model.PlatformArtifactRelease, model.PlatformReleaseMessage, *model.PlatformLKGSnapshot, error) {
+	guard, err := producedRollbackIntent(failedReleaseID, policyReleaseID, previousFullReleaseID, baselineArtifactID, req)
+	if err != nil || !platformproducer.ValidDigest(contentHash) {
+		return model.PlatformArtifact{}, model.PlatformArtifactRelease{}, model.PlatformReleaseMessage{}, nil, ErrInvalidInput
+	}
+	guard.ObsoleteGrayHash = contentHash
+	return s.rollbackPlatformArtifact(id, req, principal, guard)
+}
+
 func producerActivePublication(state *storeProjection, scope, channel string) (model.PlatformArtifactRelease, bool) {
 	lane, ok := platformReleaseLaneByKey(state.PlatformReleaseLanes, platformsafety.ReleaseLaneKey(model.PlatformArtifactKindReleaseSet, scope, channel))
 	if !ok || lane.Frozen || lane.ActiveReleaseID == "" {
@@ -142,8 +155,11 @@ func validateProducerServingPhase(state *storeProjection, parent model.PlatformA
 		if hasGray && gray.ReleasedAt.After(full.ReleasedAt) {
 			latest = gray
 		}
-		if parent.ID == lkg.ArtifactID || failed.VerificationState == model.PlatformArtifactVerificationStateVerified || failed.ID != latest.ID || !owned(failed) || failed.PinnedRollbackGeneration != lkg.Generation || req.ReleaseChannel != failed.ReleaseChannel || (parent.Metadata[platformproducer.PolicyReleaseMetadata] == guard.PolicyReleaseID && now.Before(failed.ReleasedAt.Add(time.Duration(settings.RolloutTimeoutSeconds)*time.Second))) {
-			return fail("only the timed-out current serving candidate may recover")
+		if guard.ObsoleteGrayHash != "" && (failed.ReleaseChannel != model.PlatformArtifactReleaseChannelGray || full.ArtifactID != lkg.ArtifactID || parent.ContentHash != guard.ObsoleteGrayHash || !platformsafety.EvaluateArtifactIntegrity(parent, keys).Pass) {
+			return fail("obsolete withdrawal must match the inspected gray candidate and verified full baseline")
+		}
+		if parent.ID == lkg.ArtifactID || failed.VerificationState == model.PlatformArtifactVerificationStateVerified || failed.ID != latest.ID || !owned(failed) || failed.PinnedRollbackGeneration != lkg.Generation || req.ReleaseChannel != failed.ReleaseChannel || (guard.ObsoleteGrayHash == "" && parent.Metadata[platformproducer.PolicyReleaseMetadata] == guard.PolicyReleaseID && now.Before(failed.ReleasedAt.Add(time.Duration(settings.RolloutTimeoutSeconds)*time.Second))) {
+			return fail("only a timed-out or obsolete current serving candidate may recover under the same policy")
 		}
 	default:
 		return fail("unknown automatic action")

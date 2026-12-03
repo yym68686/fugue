@@ -15,6 +15,7 @@ import (
 	"fugue/internal/releaseflow"
 	"fugue/internal/releaseproof"
 	"fugue/internal/runtime"
+	"fugue/internal/store"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
@@ -24,7 +25,7 @@ type withdrawalPath struct{ tenant, app, host, path string }
 
 var errObsoleteWithdrawal = errors.New("recapture obsolete traffic withdrawal")
 
-func withdrawalPaths(child model.PlatformArtifact, negative bool) (map[withdrawalPath]bool, error) {
+func withdrawalPaths(child model.PlatformArtifact, negative bool) (map[withdrawalPath]platformconfig.CompiledRoute, error) {
 	raw, err := json.Marshal(child.Content["routes"])
 	if err != nil {
 		return nil, err
@@ -33,7 +34,7 @@ func withdrawalPaths(child model.PlatformArtifact, negative bool) (map[withdrawa
 	if err = json.Unmarshal(raw, &routes); err != nil {
 		return nil, err
 	}
-	out := map[withdrawalPath]bool{}
+	out := map[withdrawalPath]platformconfig.CompiledRoute{}
 	for _, r := range routes {
 		if !r.Enabled || r.AppID == "" || r.TenantID == "" {
 			continue
@@ -45,41 +46,66 @@ func withdrawalPaths(child model.PlatformArtifact, negative bool) (map[withdrawa
 		} else if (r.Status != "" && r.Status != model.EdgeRouteStatusActive) || len(r.Upstreams) == 0 {
 			continue
 		}
-		out[withdrawalPath{r.TenantID, r.AppID, r.Hostname, r.PathPrefix}] = true
+		out[withdrawalPath{r.TenantID, r.AppID, r.Hostname, model.NormalizeAppRoutePathPrefix(r.PathPrefix)}] = r
 	}
 	return out, nil
 }
 
-func (s *Server) recheckTrafficWithdrawal(ctx context.Context, next, full model.PlatformArtifact) error {
+type managedWithdrawalPath struct {
+	previous   platformconfig.CompiledRoute
+	generation string
+}
+
+type trafficWithdrawalApp struct {
+	tenant string
+	paths  []managedWithdrawalPath
+}
+
+func (s *Server) trafficWithdrawals(next, full model.PlatformArtifact) (map[string]trafficWithdrawalApp, error) {
 	if next.ScopeKey != full.ScopeKey {
-		return fmt.Errorf("traffic withdrawal scopes differ")
+		return nil, fmt.Errorf("traffic withdrawal scopes differ")
 	}
 	// DNS-only producers cannot withdraw HTTP routes.
 	if next.Content["publication_role"] == platformconfig.PublicationRoleCellDNS {
-		return nil
+		return nil, nil
 	}
 	child, err := s.consumerAssignmentChild(next, model.PlatformArtifactKindEdgeRouteBundle)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	paths, err := withdrawalPaths(child, true)
 	if err != nil || len(paths) == 0 {
-		return err
+		return nil, err
 	}
 	old, err := s.consumerAssignmentChild(full, model.PlatformArtifactKindEdgeRouteBundle)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	positive, err := withdrawalPaths(old, false)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	apps := map[string]string{}
-	for path := range paths {
-		if positive[path] {
-			apps[path.app] = path.tenant
+	apps := map[string]trafficWithdrawalApp{}
+	for path, candidate := range paths {
+		if previous, ok := positive[path]; ok {
+			a := apps[path.app]
+			a.tenant = path.tenant
+			a.paths = append(a.paths, managedWithdrawalPath{previous, candidate.DeploymentGeneration})
+			apps[path.app] = a
 		}
 	}
+	return apps, nil
+}
+
+func (s *Server) recheckTrafficWithdrawal(ctx context.Context, next, full model.PlatformArtifact) error {
+	apps, err := s.trafficWithdrawals(next, full)
+	if err != nil {
+		return err
+	}
+	return s.recheckWithdrawalApps(ctx, next, apps)
+}
+
+func (s *Server) recheckWithdrawalApps(ctx context.Context, next model.PlatformArtifact, apps map[string]trafficWithdrawalApp) error {
 	if len(apps) == 0 {
 		return nil
 	}
@@ -107,13 +133,13 @@ func (s *Server) recheckTrafficWithdrawal(ctx context.Context, next, full model.
 	}
 	targets := map[string]model.App{}
 	for _, a := range b.Apps {
-		if tenant, ok := apps[a.ID]; ok && tenant == a.TenantID {
+		if target, ok := apps[a.ID]; ok && target.tenant == a.TenantID {
 			targets[a.ID] = a
 		}
 	}
 	stable := map[string]model.AppTrafficPolicy{}
 	for _, p := range b.TrafficPolicies {
-		if apps[p.AppID] == p.TenantID {
+		if target, ok := apps[p.AppID]; ok && target.tenant == p.TenantID {
 			stable[p.AppID] = p
 		}
 	}
@@ -124,8 +150,10 @@ func (s *Server) recheckTrafficWithdrawal(ctx context.Context, next, full model.
 		}
 	}
 	checked := map[string]model.AppTrafficPolicy{}
+	var identities []store.RouteServingIdentity
 	for _, rule := range policy.TrafficConstraints {
-		if tenant, ok := apps[rule.AppID]; !ok || rule.TenantID != tenant {
+		withdrawal, ok := apps[rule.AppID]
+		if !ok || rule.TenantID != withdrawal.tenant {
 			continue
 		}
 		app, ok := targets[rule.AppID]
@@ -138,6 +166,12 @@ func (s *Server) recheckTrafficWithdrawal(ctx context.Context, next, full model.
 		if !managed[r.RuntimeID] {
 			continue
 		}
+		for _, path := range withdrawal.paths {
+			if path.generation != "" && path.generation != edgeRouteDeploymentGeneration(app) {
+				return fmt.Errorf("%w: app=%s deployment generation changed", errObsoleteWithdrawal, app.ID)
+			}
+		}
+		identities = append(identities, routeServingIdentity(app, r.ID))
 		ready, reason, err := s.recheckManagedStable(ctx, app, r)
 		if err != nil {
 			return fmt.Errorf("cannot confirm traffic withdrawal for app=%s release=%s: %w", app.ID, r.ID, err)
@@ -145,8 +179,10 @@ func (s *Server) recheckTrafficWithdrawal(ctx context.Context, next, full model.
 		if ready {
 			return fmt.Errorf("%w: app=%s release=%s is now ready", errObsoleteWithdrawal, app.ID, r.ID)
 		}
-		if s.log != nil {
-			s.log.Printf("confirmed traffic withdrawal app=%s release=%s artifact=%s reason=%s", app.ID, r.ID, next.ID, reason)
+		if reason == platformconfig.ManagedHandoffReleaseReason && withdrawal.removesStable(r) &&
+			p.Mode == model.AppTrafficModeSingle && p.StableWeight == 100 && p.CandidateWeight == 0 && p.CandidateReleaseID == "" &&
+			app.Spec.RuntimeID == r.RuntimeID && activeRouteDeployOperation(b, app) {
+			return fmt.Errorf("%w: app=%s release=%s has an active managed deployment handoff", errObsoleteWithdrawal, app.ID, r.ID)
 		}
 	}
 	if len(checked) != len(apps) {
@@ -161,7 +197,22 @@ func (s *Server) recheckTrafficWithdrawal(ctx context.Context, next, full model.
 			return fmt.Errorf("%w: policy changed during observation for app=%s", errObsoleteWithdrawal, app)
 		}
 	}
+	if appID, err := s.store.ChangedRouteServingIdentity(ctx, identities); err != nil {
+		return fmt.Errorf("traffic withdrawal identity recheck: %w", err)
+	} else if appID != "" {
+		return fmt.Errorf("%w: app=%s deployment operation or stable selection changed during observation", errObsoleteWithdrawal, appID)
+	}
 	return ctx.Err()
+}
+
+func (a trafficWithdrawalApp) removesStable(r model.AppRelease) bool {
+	for _, path := range a.paths {
+		u := path.previous.Upstreams
+		if len(u) == 1 && u[0].Role == model.AppReleaseRoleStable && u[0].Weight == 100 && u[0].ReleaseID == r.ID && u[0].UpstreamURL == r.UpstreamURL && u[0].RuntimeID == r.RuntimeID {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) recheckManagedStable(ctx context.Context, app model.App, r model.AppRelease) (bool, string, error) {

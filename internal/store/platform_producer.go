@@ -21,6 +21,7 @@ type platformProducerReleaseGuard struct {
 	BaselineArtifactID    string
 	PreviousFullReleaseID string
 	FailedReleaseID       string
+	ObsoleteGrayHash      string
 }
 
 func (s *Store) ReleaseProducedPlatformArtifact(id, policyReleaseID, previousReleaseID string, principal model.Principal) (model.PlatformArtifact, model.PlatformArtifactRelease, model.PlatformReleaseMessage, *model.PlatformLKGSnapshot, error) {

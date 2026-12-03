@@ -311,8 +311,38 @@ func testCaptureReleaseRuntimeReadiness(t *testing.T, draining bool) {
 			replicas = append(replicas, rs)
 		}
 	}
-	for _, scenario := range []string{"ready", "cluster changed", "snapshot denied", "pods denied", "replicas denied"} {
+	for _, scenario := range []string{"ready", "cluster changed", "snapshot denied", "pods denied", "replicas denied", "import snapshot overtaken"} {
 		t.Run(scenario, func(t *testing.T) {
+			var state *store.Store
+			traffic := model.AppTrafficPolicy{ID: "traffic", AppID: app.ID, TenantID: app.TenantID, Mode: model.AppTrafficModeCanary, StableReleaseID: stable.ID, CandidateReleaseID: candidate.ID, StableWeight: 80, CandidateWeight: 20, StickyCookie: "Fugue-Release-Stickiness"}
+			business := store.RouteBusinessSnapshot{Apps: []model.App{app}, Releases: []model.AppRelease{stable, candidate}, TrafficPolicies: []model.AppTrafficPolicy{traffic}}
+			observedDeployments := deployments
+			if scenario == "import snapshot overtaken" {
+				const fixture = "route-snapshot-overtaken"
+				state = newStoreTestDatabase(t, fixture)
+				db := openStoreTestSQL(t, fixture)
+				appAtImport := app
+				appAtImport.Status = model.AppStatus{Phase: "deployed", LastOperationID: "image-import"}
+				business.Apps = []model.App{appAtImport}
+				persistHandoffBusiness(t, db, business)
+				var err error
+				business, err = state.CaptureRouteBusinessSnapshot(t.Context())
+				if err != nil || len(business.Operations) != 0 || business.Apps[0].Status.LastOperationID != "image-import" {
+					t.Fatal("expected the import-era business snapshot", err)
+				}
+				appAtDeploy := appAtImport
+				appAtDeploy.Status.LastOperationID = "managed-deploy"
+				persistHandoffBusiness(t, db, store.RouteBusinessSnapshot{Apps: []model.App{appAtDeploy}, Releases: business.Releases, TrafficPolicies: business.TrafficPolicies,
+					Operations: []store.RouteBusinessOperation{{ID: "managed-deploy", AppID: app.ID, TenantID: app.TenantID, Type: model.OperationTypeDeploy, Status: model.OperationStatusRunning}}})
+				observedDeployments = append([]any(nil), deployments...)
+				for i, value := range observedDeployments {
+					d := value.(kubeDeploymentRuntimeEvidence)
+					if d.Metadata.Name == stable.DeploymentName {
+						d.Metadata.Generation++
+						observedDeployments[i] = d
+					}
+				}
+			}
 			clusterReads := 0
 			kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var data any
@@ -336,7 +366,7 @@ func testCaptureReleaseRuntimeReadiness(t *testing.T, draining bool) {
 						http.Error(w, "denied", http.StatusForbidden)
 						return
 					}
-					data = map[string]any{"items": deployments}
+					data = map[string]any{"items": observedDeployments}
 				case "/api/v1/services":
 					data = map[string]any{"items": services}
 				case "/api/v1/pods":
@@ -372,10 +402,9 @@ func testCaptureReleaseRuntimeReadiness(t *testing.T, draining bool) {
 				json.NewEncoder(w).Encode(data)
 			}))
 			defer kube.Close()
-			server := &Server{newManagedAppStatusClient: func() (*managedAppStatusClient, error) {
+			server := &Server{store: state, newManagedAppStatusClient: func() (*managedAppStatusClient, error) {
 				return &managedAppStatusClient{client: kube.Client(), baseURL: kube.URL}, nil
 			}}
-			traffic := model.AppTrafficPolicy{ID: "traffic", AppID: app.ID, TenantID: app.TenantID, Mode: model.AppTrafficModeCanary, StableReleaseID: stable.ID, CandidateReleaseID: candidate.ID, StableWeight: 80, CandidateWeight: 20, StickyCookie: "Fugue-Release-Stickiness"}
 			projection := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{Generation: "intent", Scope: "global", Routes: []platformconfig.RouteIntent{{Hostname: "app.example.test", AppID: app.ID, TenantID: app.TenantID, Enabled: true, UpstreamURL: stable.UpstreamURL}}}, RuntimeSnapshot: platformconfig.RuntimeSnapshot{Releases: []platformconfig.ReleaseObservation{{ID: stable.ID}, {ID: candidate.ID}}}}
 			policy, err := platformconfig.ProjectPolicySnapshot(platformconfig.PolicySnapshot{Scope: "global", MinimumHealthyEdges: 1, MaxStaleSeconds: 120}, nil, []model.AppTrafficPolicy{traffic}, "policy")
 			if err != nil {
@@ -383,11 +412,14 @@ func testCaptureReleaseRuntimeReadiness(t *testing.T, draining bool) {
 			}
 			projection.Policy = policy
 			before, _ := json.Marshal(projection)
-			err = server.captureReleaseRuntimeReadiness(context.Background(), &projection, store.RouteBusinessSnapshot{Apps: []model.App{app}, Releases: []model.AppRelease{stable, candidate}, TrafficPolicies: []model.AppTrafficPolicy{traffic}})
+			err = server.captureReleaseRuntimeReadiness(context.Background(), &projection, business)
 			if scenario != "ready" {
 				after, _ := json.Marshal(projection)
 				if err == nil || !reflect.DeepEqual(before, after) {
 					t.Fatal("failed observation changed compiler input", err)
+				}
+				if scenario == "import snapshot overtaken" && !strings.Contains(err.Error(), "deployment operation or stable selection changed during observation") {
+					t.Fatal("mixed-era observation was not fenced by its business identity", err)
 				}
 				return
 			}

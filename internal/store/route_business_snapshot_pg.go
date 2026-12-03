@@ -31,6 +31,22 @@ func (s *Store) pgCaptureRouteBusinessSnapshot(parent context.Context) (RouteBus
 	return snapshot, nil
 }
 
+// RouteServingIdentity is only a fence for a negative runtime observation.
+// It cannot establish workload readiness or authorize a serving target.
+type RouteServingIdentity = apprelease.RouteServingIdentity
+
+// ChangedRouteServingIdentity rechecks narrowly scoped business identities
+// after a separate Kubernetes read. It never substitutes new rows into the
+// frozen route snapshot.
+func (s *Store) ChangedRouteServingIdentity(ctx context.Context, expected []RouteServingIdentity) (string, error) {
+	if len(expected) == 0 {
+		return "", nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return apprelease.ChangedRouteServingIdentity(ctx, s.db, expected)
+}
+
 func readRouteBusinessSnapshotTx(ctx context.Context, tx *sql.Tx) (RouteBusinessSnapshot, error) {
 	var out RouteBusinessSnapshot
 	// This first read fixes the MVCC snapshot and policy evaluation time.

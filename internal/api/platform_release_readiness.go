@@ -76,17 +76,30 @@ func (s *Server) captureReleaseRuntimeReadiness(ctx context.Context, projection 
 		return fmt.Errorf("release readiness cluster identity changed or unavailable")
 	}
 	proofs := []releaseRuntimeReadiness{}
-	for i, old := range projection.RuntimeSnapshot.Releases {
+	var handoffs []store.RouteServingIdentity
+	facts := append([]platformconfig.ReleaseObservation(nil), projection.RuntimeSnapshot.Releases...)
+	for i, old := range facts {
 		release := releases[old.ID]
 		if !managed(release) {
 			continue
 		}
 		app := apps[release.AppID]
-		fact, proof := s.observeReleaseRuntimeReadiness(app, release, stable[release.AppID] == release.ID, snapshot, observedAt)
-		// The route graph, release ids and desired weights are already frozen.
-		// Only independently captured runtime facts may be replaced here.
-		projection.RuntimeSnapshot.Releases[i] = fact
+		isStable := stable[release.AppID] == release.ID
+		fact, proof := s.observeReleaseRuntimeReadiness(app, release, isStable, snapshot, observedAt)
+		if isStable && !proof.Ready && platformconfig.IsManagedHandoffPendingReason(proof.Reason) {
+			handoffs = append(handoffs, routeServingIdentity(app, release.ID))
+		}
+		facts[i] = fact
 		proofs = append(proofs, proof)
+	}
+	// A build can turn into an active deploy after the route transaction but
+	// before Kubernetes is sampled. A negative proof of the old image does not
+	// establish that this mixed-era capture can withdraw its public route.
+	// Retry from the beginning; never splice fresh identity into signed inputs.
+	if appID, err := s.store.ChangedRouteServingIdentity(ctx, handoffs); err != nil {
+		return fmt.Errorf("release handoff identity recheck: %w", err)
+	} else if appID != "" {
+		return fmt.Errorf("recapture release readiness: app=%s deployment operation or stable selection changed during observation", appID)
 	}
 	raw, err := json.Marshal(struct {
 		Schema     string                    `json:"schema"`
@@ -101,6 +114,7 @@ func (s *Server) captureReleaseRuntimeReadiness(ctx context.Context, projection 
 	if err = json.Unmarshal(raw, &value); err != nil {
 		return err
 	}
+	projection.RuntimeSnapshot.Releases = facts
 	if projection.RuntimeSnapshot.Facts == nil {
 		projection.RuntimeSnapshot.Facts = map[string]any{}
 	}
@@ -119,6 +133,10 @@ func (s *Server) captureReleaseRuntimeReadiness(ctx context.Context, projection 
 		return releaseReadinessDiagnostic(err, proofs)
 	}
 	return nil
+}
+
+func routeServingIdentity(app model.App, stableReleaseID string) store.RouteServingIdentity {
+	return store.RouteServingIdentity{AppID: app.ID, TenantID: app.TenantID, OperationID: app.Status.LastOperationID, StableReleaseID: stableReleaseID}
 }
 
 // A failed strict capture cannot return its runtime snapshot. Preserve the

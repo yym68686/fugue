@@ -105,11 +105,19 @@ func (s *Server) reconcilePendingProducedTraffic(ctx context.Context, policy pla
 		return true, fmt.Errorf("automatic publication waits for the current operator release")
 	}
 	settings := policy.Serving
-	recoverBaseline := func(reason string) (bool, error) {
+	recoverBaseline := func(reason string, obsoleteGray bool) (bool, error) {
 		if err := ctx.Err(); err != nil {
 			return true, err
 		}
-		artifact, release, _, _, err := s.store.RollbackProducedTraffic(parent.ID, current.ID, authority.ID, state.full.ID, state.lkg.ArtifactID, model.PlatformArtifactRollbackRequest{ReleaseChannel: model.PlatformArtifactReleaseChannelFull, ToGeneration: state.lkg.Generation, Reason: reason}, principal)
+		request := model.PlatformArtifactRollbackRequest{ReleaseChannel: model.PlatformArtifactReleaseChannelFull, ToGeneration: state.lkg.Generation, Reason: reason}
+		var artifact model.PlatformArtifact
+		var release model.PlatformArtifactRelease
+		var err error
+		if obsoleteGray {
+			artifact, release, _, _, err = s.store.RollbackObsoleteProducedGray(parent.ID, parent.ContentHash, current.ID, authority.ID, state.full.ID, state.lkg.ArtifactID, request, principal)
+		} else {
+			artifact, release, _, _, err = s.store.RollbackProducedTraffic(parent.ID, current.ID, authority.ID, state.full.ID, state.lkg.ArtifactID, request, principal)
+		}
 		if err != nil {
 			return true, err
 		}
@@ -126,10 +134,25 @@ func (s *Server) reconcilePendingProducedTraffic(ctx context.Context, policy pla
 		return true, nil
 	}
 	if parent.Metadata[platformproducer.PolicyReleaseMetadata] != authority.ID {
-		return recoverBaseline("producer policy revision changed")
+		return recoverBaseline("producer policy revision changed", false)
 	}
 	if time.Since(current.ReleasedAt) >= time.Duration(settings.RolloutTimeoutSeconds)*time.Second {
-		return recoverBaseline(trafficPublicationTimeoutReason)
+		return recoverBaseline(trafficPublicationTimeoutReason, false)
+	}
+	var withdrawals map[string]trafficWithdrawalApp
+	if current.ReleaseChannel == model.PlatformArtifactReleaseChannelGray {
+		withdrawals, err = s.trafficWithdrawals(parent, state.fullArtifact)
+		if err != nil {
+			return true, err
+		}
+		// Gray already serves requests. Recover a superseded withdrawal even
+		// when the candidate hasn't passed its minimum duration or received ACKs.
+		if err := s.recheckWithdrawalApps(ctx, parent, withdrawals); err != nil {
+			if errors.Is(err, errObsoleteWithdrawal) {
+				return recoverBaseline(err.Error(), true)
+			}
+			return true, err
+		}
 	}
 	if _, err := s.preparePlatformReleaseSetConsumers(ctx, principal, parent, current); err != nil {
 		return true, err
@@ -148,9 +171,9 @@ func (s *Server) reconcilePendingProducedTraffic(ctx context.Context, policy pla
 		return true, err
 	}
 	if current.ReleaseChannel == model.PlatformArtifactReleaseChannelGray {
-		if err := s.recheckTrafficWithdrawal(ctx, parent, state.fullArtifact); err != nil {
+		if err := s.recheckWithdrawalApps(ctx, parent, withdrawals); err != nil {
 			if errors.Is(err, errObsoleteWithdrawal) {
-				return recoverBaseline(err.Error())
+				return recoverBaseline(err.Error(), true)
 			}
 			return true, err
 		}

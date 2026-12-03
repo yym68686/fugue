@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -37,6 +40,107 @@ func TestCaptureDeferralPreservesRealPendingRecoveryAndObservation(t *testing.T)
 
 func TestSignedInputDeferralPreservesRealPendingRecoveryAndObservation(t *testing.T) {
 	testServingProducerProgressesRecovers(t, true, false, true, servingProducerTestOptions{signedInputGate: true})
+}
+
+func TestImportEraWithdrawalCannotServeOrWaitForGrayTimeout(t *testing.T) {
+	app, release, _ := releaseReadinessFixture(t, false)
+	app.Status = model.AppStatus{Phase: "deployed", LastOperationID: "image-import"}
+	server, input, full, fixture := retainedTrafficAPIFixture(t, func(input *platformconfig.CompileRequest) {
+		route := &input.Intent.Routes[0]
+		route.UpstreamURL, route.RuntimeID, route.DeploymentGeneration = release.UpstreamURL, release.RuntimeID, "previous-deploy"
+		observation := &input.RuntimeSnapshot.Releases[0]
+		observation.ID, observation.UpstreamURL, observation.RuntimeID = release.ID, release.UpstreamURL, release.RuntimeID
+		input.Policy.TrafficConstraints[0].StableReleaseID = release.ID
+	})
+	db := openStoreTestSQL(t, fixture)
+	policy := model.AppTrafficPolicy{ID: "traffic-a", TenantID: app.TenantID, AppID: app.ID, StableReleaseID: release.ID, Mode: model.AppTrafficModeSingle, StableWeight: 100}
+	b := store.RouteBusinessSnapshot{Apps: []model.App{app}, Releases: []model.AppRelease{release}, TrafficPolicies: []model.AppTrafficPolicy{policy}}
+	persistHandoffBusiness(t, db, b)
+	producer := platformproducer.Policy{SchemaVersion: platformproducer.Schema, Generation: "withdrawal-producer", Mode: "serving", InputSource: "business-static-intent", TargetScope: "global", IntervalSeconds: 30, RefreshSeconds: 300,
+		StaticIntentArtifactID: "fixture-intent", StaticIntentDigest: full.ContentHash, DNSPolicyArtifactID: "fixture-dns", DNSPolicyDigest: full.ContentHash,
+		RequireApplicationDomains: true, RequireRouteDefaults: true, RequireDNSQueryPolicy: true, Serving: &platformproducer.ServingPolicy{CanaryRuleRef: "cohort=complete", GrayMinSeconds: 60, FullMinSeconds: 10, RolloutTimeoutSeconds: 600}}
+	raw, _ := json.Marshal(producer)
+	var content map[string]any
+	if err := json.Unmarshal(raw, &content); err != nil {
+		t.Fatal(err)
+	}
+	state, principal, ctx := server.store, platformProducerPrincipal(), t.Context()
+	a, err := state.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: platformproducer.Scope}, Generation: producer.Generation, Content: content})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err = state.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, authority, _, _, err := state.ReleasePlatformArtifact(a.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, principal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input.Intent.Generation, input.Policy.Generation = "import-era-intent", "import-era-policy"
+	input.Intent.Routes[0].DeploymentGeneration = app.Status.LastOperationID
+	input.Intent.Routes[1].Enabled = false // an unrelated explicit disable is not a readiness withdrawal
+	input.RuntimeSnapshot.Releases[0].Status, input.RuntimeSnapshot.Releases[0].StatusReason = model.EdgeRouteStatusUnavailable, platformconfig.ManagedHandoffReleaseReason
+	input.RuntimeSnapshot.Facts = map[string]any{"configuration_producer": map[string]any{"policy_release_id": authority.ID, "source_digest": "sha256:" + strings.Repeat("a", 64)}}
+	compiled, err := platformconfig.Compile(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := server.materializePlatformCompilation(ctx, compiled, principal, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := stored.ReleaseArtifact
+	withdrawals, err := server.trafficWithdrawals(parent, full)
+	if err != nil || len(withdrawals) != 1 || len(withdrawals[app.ID].paths) != 1 {
+		t.Fatalf("expected only the readiness withdrawal, got %v: %v", withdrawals, err)
+	}
+	// With unchanged identity and a real missing workload, withdrawal is still
+	// allowed. The import operation alone must not keep an unavailable route.
+	kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/namespaces/kube-system" {
+			_, _ = w.Write([]byte(`{"metadata":{"uid":"cluster-a"}}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(kube.Close)
+	server.newManagedAppStatusClient = func() (*managedAppStatusClient, error) {
+		return &managedAppStatusClient{client: kube.Client(), baseURL: kube.URL}, nil
+	}
+	if err := server.recheckTrafficWithdrawal(ctx, parent, full); err != nil {
+		t.Fatal("confirmed outage must still be publishable", err)
+	}
+	b.Apps[0].Status.LastOperationID = "managed-deploy"
+	b.Operations = []store.RouteBusinessOperation{{ID: "managed-deploy", AppID: app.ID, TenantID: app.TenantID, Type: model.OperationTypeDeploy, Status: model.OperationStatusRunning}}
+	persistHandoffBusiness(t, db, b)
+	before, err := server.producedTrafficState("global")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := server.stageProducedTraffic(ctx, producer, authority, parent); !errors.Is(err, errObsoleteWithdrawal) || !strings.Contains(err.Error(), "deployment generation changed") {
+		t.Fatal("stale withdrawal was not rejected before publishing gray", err)
+	}
+	// Seed a gray previously admitted by the old producer, with no ACKs for
+	// this fence and before GrayMinSeconds; recovery must not wait for either.
+	_, gray, _, _, err := state.ReleasePlatformArtifact(parent.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "gray", CanaryRuleRef: producer.Serving.CanaryRuleRef}, principal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rollback := model.PlatformArtifactRollbackRequest{ReleaseChannel: "full", ToGeneration: before.lkg.Generation, Reason: "synthetic obsolete withdrawal"}
+	if _, _, _, _, err := state.RollbackProducedTraffic(parent.ID, gray.ID, authority.ID, before.full.ID, full.ID, rollback, principal); !errors.Is(err, store.ErrConflict) {
+		t.Fatal("an ordinary rollback must still wait for the timeout", err)
+	}
+	if _, _, _, _, err := state.RollbackObsoleteProducedGray(parent.ID, full.ContentHash, gray.ID, authority.ID, before.full.ID, full.ID, rollback, principal); !errors.Is(err, store.ErrConflict) {
+		t.Fatal("early rollback must be bound to exact inspected candidate", err)
+	}
+	if pending, err := server.reconcilePendingProducedTraffic(ctx, producer, authority); err != nil || !pending {
+		t.Fatal("obsolete gray was not recovered immediately", err)
+	}
+	after, err := server.producedTrafficState("global")
+	if err != nil || after.full.ArtifactID != full.ID || after.full.ID == before.full.ID || after.gray.VerificationState != model.PlatformArtifactVerificationStateFailed || after.lkg.ArtifactID != full.ID {
+		t.Fatal("recovery did not republish the exact verified previous full", err)
+	}
 }
 
 type servingProducerTestOptions struct{ signedInputGate, delayedShadow, legacyRecovery, expiredRecovery bool }
