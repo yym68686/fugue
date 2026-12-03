@@ -6,7 +6,9 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
+	"fugue/internal/passiveasn/evidence"
 	"fugue/internal/testpostgres"
 )
 
@@ -69,7 +71,8 @@ func TestPassiveASNInputsPostgresReadScopeAndFreshness(t *testing.T) {
 	exec(`GRANT USAGE ON SCHEMA fugue_passive_asn TO ` + role + `;
 		GRANT EXECUTE ON FUNCTION fugue_passive_asn.owner_v1(),
 			fugue_passive_asn.route_inventory_v1(), fugue_passive_asn.client_mapping_v1(),
-			fugue_passive_asn.dns_candidates_v1(text) TO ` + role)
+			fugue_passive_asn.dns_candidates_v1(text), fugue_passive_asn.samples_v1(text[],timestamptz,timestamptz,integer),
+			fugue_passive_asn.classification_witness_v1() TO ` + role)
 	exec(`
 		INSERT INTO public.fugue_meta(key,value) VALUES('edge-passive-asn-writer/v1','api')
 			ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value;
@@ -103,6 +106,7 @@ func TestPassiveASNInputsPostgresReadScopeAndFreshness(t *testing.T) {
 		`SELECT * FROM fugue_passive_asn.client_mapping`,
 		`SELECT * FROM public.fugue_platform_consumer_instances`,
 		`SELECT * FROM public.fugue_platform_expected_consumer_sets`,
+		`SELECT * FROM public.fugue_edge_network_samples`,
 		`SELECT fugue_passive_asn.save_checkpoint_v1('{}')`,
 	} {
 		if _, err := db.ExecContext(ctx, denied); err == nil {
@@ -146,6 +150,73 @@ func TestPassiveASNInputsPostgresReadScopeAndFreshness(t *testing.T) {
 	}
 	if got, err := worker.ReadPassiveASNDNSCandidates(ctx, "dns-other"); err != nil || len(got) != 0 {
 		t.Fatalf("an out-of-scope node returned candidates: count=%d err=%v", len(got), err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	if _, err := admin.ExecContext(ctx, `
+		UPDATE fugue_passive_asn.legacy_route_inventory
+		SET nodes=jsonb_build_array(jsonb_build_object('id','edge-fixture','edge_group_id','group-a','public_ipv4','192.0.2.1',
+			'healthy',true,'route_bundle_version','fixture','last_heartbeat_at',$1::timestamptz)) WHERE singleton
+	`, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.ExecContext(ctx, `
+		INSERT INTO public.fugue_edge_network_samples(edge_id,id,hostname,observed_at,sample_json)
+		SELECT edge,id,'',at,jsonb_build_object('edge_id',edge,'id',id,'observed_at',at,'source',source)
+		FROM (VALUES
+			('edge-fixture','current',$1::timestamptz-interval '1 second','public_front_tcp_info_v1'),
+			('edge-fixture','prior',$1::timestamptz-interval '30 minutes 1 second','public_front_passive_tcp_info_v1'),
+			('edge-fixture','open',$1::timestamptz,'public_front_tcp_info_v1'),
+			('edge-fixture','other-source',$1::timestamptz-interval '1 second','active_probe'),
+			('edge-other','outside',$1::timestamptz-interval '1 second','public_front_tcp_info_v1')
+		) AS t(edge,id,at,source)
+	`, now.Truncate(5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, windows, ready, err := worker.ReadPassiveASNComparisonInputs(ctx, now)
+	if err != nil || !ready || snapshot.Witness != nil || len(windows.Current)+len(windows.Prior) != 0 {
+		t.Fatal("an old checkpoint without a witness must allow only transport checks", ready, err)
+	}
+	observed := now.Truncate(5 * time.Minute)
+	digest := "sha256:" + strings.Repeat("a", 64)
+	if _, err := admin.ExecContext(ctx, `INSERT INTO public.fugue_meta(key,value) VALUES(fugue_passive_asn.checkpoint_key_v1(),
+		jsonb_build_object('observed_at',$1::text,'private_checkpoint_field','must-not-leak',
+			'classification_witness',jsonb_build_object('version',1,'observed_at',$1::text,'mapping',$3::text,'policy',$2::text,
+			'ris_digest',$2::text,'input',$2::text,'output',$2::text,'meaningful',true,'hidden','must-not-leak'))::text)
+		ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`, observed.Format(time.RFC3339Nano), digest, evidence.RISMapping); err != nil {
+		t.Fatal(err)
+	}
+	var witnessJSON string
+	if err := db.QueryRowContext(ctx, `SELECT fugue_passive_asn.classification_witness_v1()::text`).Scan(&witnessJSON); err != nil ||
+		strings.Contains(witnessJSON, "must-not-leak") {
+		t.Fatal("the SQL witness projection exposed hidden fields or failed to read", err)
+	}
+	// Compare the incumbent's declared cutoff even if the worker's clock is
+	// already in the following closed window.
+	snapshot, windows, ready, err = worker.ReadPassiveASNComparisonInputs(ctx, observed.Add(5*time.Minute+time.Second))
+	if err != nil || !ready || snapshot.Owner != PassiveASNAPIWriter || snapshot.Witness == nil || !snapshot.Witness.ObservedAt.Equal(observed) ||
+		len(windows.Current) != 1 || len(windows.Prior) != 1 ||
+		windows.Current[0].ID != "current" || windows.Prior[0].ID != "prior" {
+		t.Fatalf("comparison received unexpected samples: ready=%v current=%d prior=%d err=%v", ready, len(windows.Current), len(windows.Prior), err)
+	}
+	snapshot, windows, ready, err = worker.ReadPassiveASNComparisonInputs(ctx, observed.Add(7*time.Minute))
+	if err != nil || !ready || snapshot.Witness != nil || len(windows.Current)+len(windows.Prior) != 0 {
+		t.Fatal("an expired witness was used for comparison", ready, err)
+	}
+	exec(`UPDATE public.fugue_meta SET value='observation-worker' WHERE key='edge-passive-asn-writer/v1'`)
+	snapshot, windows, ready, err = worker.ReadPassiveASNComparisonInputs(ctx, now)
+	if err != nil || ready || snapshot.Owner != PassiveASNObservationWriter || len(windows.Current) != 0 || len(windows.Prior) != 0 {
+		t.Fatalf("shadow kept reading outside API custody: owner=%q ready=%v err=%v", snapshot.Owner, ready, err)
+	}
+	exec(`UPDATE public.fugue_meta SET value='api' WHERE key='edge-passive-asn-writer/v1'`)
+	if _, err := admin.ExecContext(ctx, `
+		UPDATE public.fugue_edge_network_samples SET sample_json=sample_json || jsonb_build_object('oversized',repeat('x',65536))
+		WHERE edge_id='edge-fixture' AND id='current'
+	`); err != nil {
+		t.Fatal(err)
+	}
+	_, windows, ready, err = worker.ReadPassiveASNComparisonInputs(ctx, now)
+	if err == nil || ready || len(windows.Current) != 0 || len(windows.Prior) != 0 {
+		t.Fatal("oversized sample must fail the comparison without returning partial evidence")
 	}
 	exec(`UPDATE public.fugue_edge_activation SET generation=4 WHERE singleton`)
 	got, ready, err = worker.ReadPassiveASNInputs(ctx)

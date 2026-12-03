@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/observationstorage"
 	"fugue/internal/passiveasn/backendproof"
@@ -21,13 +22,14 @@ import (
 
 type shadowStoreStub struct {
 	inputs     observationstorage.PassiveASNInputs
+	windows    evidence.ClosedWindows
 	ready      bool
 	err        error
 	candidates func(context.Context, string) ([]evidence.DNSCandidate, error)
 }
 
-func (s shadowStoreStub) ReadPassiveASNInputs(context.Context) (observationstorage.PassiveASNInputs, bool, error) {
-	return s.inputs, s.ready, s.err
+func (s shadowStoreStub) ReadPassiveASNComparisonInputs(context.Context, time.Time) (observationstorage.PassiveASNInputs, evidence.ClosedWindows, bool, error) {
+	return s.inputs, s.windows, s.ready, s.err
 }
 
 func (s shadowStoreStub) ReadPassiveASNDNSCandidates(ctx context.Context, node string) ([]evidence.DNSCandidate, error) {
@@ -70,7 +72,11 @@ func TestPassiveASNShadowRequiresAPIOwnershipAndFreshInputs(t *testing.T) {
 				},
 			}
 			got := shadow.collect(ctx, now)
-			if got != (passiveShadowResult{status: tt.status}) {
+			want := passiveShadowResult{status: tt.status}
+			if want.status == "empty" {
+				want.classification = "reference_unavailable"
+			}
+			if got != want {
 				t.Fatalf("result = %+v, want %s", got, tt.status)
 			}
 		})
@@ -119,7 +125,7 @@ func TestPassiveASNShadowCountsReadsAndProofSeparately(t *testing.T) {
 	}
 	shadow := &passiveASNShadow{store: store, connect: func() passiveShadowBackends { return backend }}
 	got := shadow.collect(t.Context(), now)
-	if want := (passiveShadowResult{status: "incomplete", frontExpected: 2, frontReady: 1,
+	if want := (passiveShadowResult{status: "incomplete", classification: "reference_unavailable", frontExpected: 2, frontReady: 1,
 		dnsExpected: 4, dnsReady: 3, dnsWire: 2, dnsASN: 1}); got != want {
 		t.Fatalf("result = %+v, want %+v", got, want)
 	}
@@ -174,5 +180,84 @@ func TestPassiveASNShadowBoundsConcurrentReads(t *testing.T) {
 	got := <-finished
 	if got.status != "complete" || got.frontReady != len(inputs.Nodes) || peak.Load() != 4 {
 		t.Fatalf("unexpected saturation or partial result: %+v peak=%d", got, peak.Load())
+	}
+}
+
+func TestPassiveASNShadowClassifiesAlignedClosedWindowsWithoutWriting(t *testing.T) {
+	observed := time.Date(2026, 12, 3, 0, 20, 0, 0, time.UTC)
+	inputs := observationstorage.PassiveASNInputs{Owner: observationstorage.PassiveASNAPIWriter,
+		Nodes:    []evidence.RouteNode{shadowRoute(observed, "private-front-a"), shadowRoute(observed, "private-front-b")},
+		Mappings: []platformconfig.DNSClientPolicy{{NodeID: "private-dns", Rules: []platformconfig.DNSClientRule{{CIDR: "198.51.100.0/24", ASN: "AS15169"}}}},
+	}
+	inputs.Nodes[1].IPv4 = "192.0.2.11"
+	windows := evidence.ClosedWindows{CurrentEnd: observed, PriorEnd: observed.Add(-30 * time.Minute)}
+	identities := map[string]edgequality.PassiveEdgeIdentity{}
+	for i, node := range inputs.Nodes {
+		identities[node.ID] = edgequality.PassiveEdgeIdentity{GroupID: node.GroupID, IPv4: node.IPv4, Bundle: node.RouteBundleVersion,
+			Front: &edgequality.PassiveFrontIdentity{ProcessStartedAt: observed.Add(-time.Hour), IPv4: node.IPv4,
+				Backend: model.EdgeClientNetworkBackend{PodUID: node.ID, PodVersion: "17"}}}
+		for bucket := 1; bucket <= 3; bucket++ {
+			for c := range 3 {
+				at := observed.Add(-time.Duration(bucket) * 5 * time.Minute).Add(time.Second)
+				id, rtt := fmt.Sprintf("%s-%d-%d", node.ID, bucket, c), 100-float64(i*40)
+				windows.Current = append(windows.Current, model.EdgeNetworkSample{
+					ID: id, EdgeID: node.ID, EdgeGroupID: node.GroupID, ObservedAt: at, Source: "public_front_tcp_info_v1",
+					Hostname: "private.example.test", PathPrefix: "/", TrafficClass: "streaming",
+					RouteDigest: "sha256:" + strings.Repeat("a", 64), BundleVersion: node.RouteBundleVersion,
+					ClientNetwork: &model.EdgeClientNetworkSample{ConnectionID: id, Slot: "a", Scope: "tcp_peer:198.51.100.0/24",
+						StartedAt: at.Add(-time.Second), ObservedAt: at, TCPInfoAvailable: true, RTTMS: &rtt},
+				})
+			}
+		}
+	}
+	attribution, err := evidence.SelectAttribution(inputs.Mappings, observed, nil, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseline := evidence.ClassifyClosedWindows(windows, identities, attribution, "", observed)
+	if baseline.Witness == nil || !baseline.Witness.Meaningful || len(baseline.Current) != 1 || baseline.Current[0].Preferred != inputs.Nodes[1].ID {
+		t.Fatalf("test must exercise a real classification: %+v", baseline.Current)
+	}
+	inputs.Witness = baseline.Witness
+	for _, tc := range []struct {
+		name, status string
+		adjust       func(*observationstorage.PassiveASNInputs, *evidence.ClosedWindows)
+	}{
+		{"same inputs and output", "matched", func(*observationstorage.PassiveASNInputs, *evidence.ClosedWindows) {}},
+		{"late samples are not a decision mismatch", "input_unaligned", func(_ *observationstorage.PassiveASNInputs, w *evidence.ClosedWindows) {
+			w.Current = w.Current[1:]
+		}},
+		{"mapping moved", "mapping_unaligned", func(in *observationstorage.PassiveASNInputs, _ *evidence.ClosedWindows) {
+			in.Mappings = []platformconfig.DNSClientPolicy{{NodeID: "private-dns", Rules: []platformconfig.DNSClientRule{{CIDR: "198.51.100.0/24", ASN: "AS3356"}}}}
+		}},
+		{"same input different decision", "decision_mismatch", func(in *observationstorage.PassiveASNInputs, _ *evidence.ClosedWindows) {
+			in.Witness.Output = "sha256:" + strings.Repeat("f", 64)
+		}},
+		{"no pair is not parity evidence", "matched_without_comparison", func(in *observationstorage.PassiveASNInputs, w *evidence.ClosedWindows) {
+			w.Current = nil
+			in.Witness = evidence.ClassifyClosedWindows(*w, identities, attribution, "", observed).Witness
+		}},
+		{"sample cap cannot prove parity", "input_unavailable", func(_ *observationstorage.PassiveASNInputs, w *evidence.ClosedWindows) {
+			w.CappedEdges = 1
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testInputs, testWindows, witnessCopy := inputs, windows, *baseline.Witness
+			testInputs.Witness = &witnessCopy
+			tc.adjust(&testInputs, &testWindows)
+			store := shadowStoreStub{inputs: testInputs, windows: testWindows, ready: true, candidates: func(context.Context, string) ([]evidence.DNSCandidate, error) {
+				return nil, errors.New("DNS transport not ready")
+			}}
+			backend := shadowBackendsStub{front: func(_ context.Context, node model.EdgeNode) (backendreader.FrontResult, error) {
+				id := *identities[node.ID].Front
+				id.Backend.PodVersion = "18" // Same serving process; ignored by the classifier.
+				return backendreader.FrontResult{Identity: id, Status: "ready"}, nil
+			}}
+			shadow := &passiveASNShadow{store: store, connect: func() passiveShadowBackends { return backend }}
+			got := shadow.collect(t.Context(), observed.Add(5*time.Minute))
+			if got.status != "incomplete" || got.classification != tc.status || got.referenceAt != observed.Unix() {
+				t.Fatalf("did not separate transport and classification: %+v", got)
+			}
+		})
 	}
 }

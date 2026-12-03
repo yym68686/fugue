@@ -6,6 +6,9 @@ import (
 	"cmp"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -37,6 +40,26 @@ type origin struct {
 type Index struct {
 	v4, v6   []origin
 	SourceAt time.Time
+	// Digest identifies the effective contents of both parsed families, not
+	// a Last-Modified header that different mirrors could share.
+	Digest string
+}
+
+func risDigest(v4, v6 []origin) string {
+	h := sha256.New()
+	var buf [21]byte
+	for _, rows := range [][]origin{v4, v6} {
+		binary.BigEndian.PutUint64(buf[:8], uint64(len(rows)))
+		_, _ = h.Write(buf[:8])
+		for _, row := range rows {
+			addr := row.Prefix.Addr().As16()
+			copy(buf[:16], addr[:])
+			buf[16] = byte(row.Prefix.Bits())
+			binary.BigEndian.PutUint32(buf[17:], row.ASN)
+			_, _ = h.Write(buf[:])
+		}
+	}
+	return "sha256:" + hex.EncodeToString(h.Sum(nil))
 }
 
 func (i *Index) Lookup(prefix netip.Prefix) uint32 {
@@ -202,5 +225,5 @@ func fetchRIS(ctx context.Context, now time.Time, v4URL, v6URL string) (*Index, 
 	if at6.Before(at) {
 		at = at6
 	}
-	return &Index{v4: v4, v6: v6, SourceAt: at}, nil
+	return &Index{v4: v4, v6: v6, SourceAt: at, Digest: risDigest(v4, v6)}, nil
 }

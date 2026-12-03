@@ -4,22 +4,25 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/netip"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/observability"
 	"fugue/internal/observationdiagnostics"
 	"fugue/internal/observationstorage"
+	"fugue/internal/passiveasn"
 	"fugue/internal/passiveasn/backendproof"
 	"fugue/internal/passiveasn/backendreader"
 	"fugue/internal/passiveasn/evidence"
 )
 
 type passiveShadowStore interface {
-	ReadPassiveASNInputs(context.Context) (observationstorage.PassiveASNInputs, bool, error)
+	ReadPassiveASNComparisonInputs(context.Context, time.Time) (observationstorage.PassiveASNInputs, evidence.ClosedWindows, bool, error)
 	ReadPassiveASNDNSCandidates(context.Context, string) ([]evidence.DNSCandidate, error)
 }
 
@@ -30,9 +33,12 @@ type passiveShadowBackends interface {
 
 type passiveShadowResult struct {
 	status                                 string
+	classification                         string
 	frontExpected, frontReady              int
 	dnsExpected, dnsReady, dnsWire, dnsASN int
 	completedAt                            int64
+	referenceAt                            int64
+	needsRIS                               bool
 }
 
 // The shadow does not receive a checkpoint writer, scheduler lock, API
@@ -41,6 +47,7 @@ type passiveASNShadow struct {
 	store   passiveShadowStore
 	connect func() passiveShadowBackends
 	latest  atomic.Pointer[passiveShadowResult]
+	ris     atomic.Pointer[passiveasn.Index]
 }
 
 func newPassiveASNShadow(store passiveShadowStore, namespace, directory string) *passiveASNShadow {
@@ -71,11 +78,19 @@ func newPassiveASNShadow(store passiveShadowStore, namespace, directory string) 
 func (s *passiveASNShadow) run(ctx context.Context) {
 	ticks := time.NewTicker(30 * time.Second)
 	defer ticks.Stop()
+	refresh := make(chan struct{}, 1)
+	go s.refreshRIS(ctx, refresh)
 	for ctx.Err() == nil {
 		pass, cancel := context.WithTimeout(ctx, 24*time.Second)
 		now := time.Now().UTC()
 		result := s.collect(pass, now)
 		cancel()
+		if result.needsRIS {
+			select {
+			case refresh <- struct{}{}:
+			default:
+			}
+		}
 		if ctx.Err() == nil {
 			if previous := s.latest.Load(); previous != nil {
 				result.completedAt = previous.completedAt
@@ -93,8 +108,34 @@ func (s *passiveASNShadow) run(ctx context.Context) {
 	}
 }
 
+// RIS uses only public bulk downloads. No observed prefix or workload
+// identity is sent to RIPE. At most one bounded refresh runs per worker.
+func (s *passiveASNShadow) refreshRIS(ctx context.Context, requests <-chan struct{}) {
+	var lastAttempt time.Time
+	for ctx.Err() == nil {
+		select {
+		case <-ctx.Done():
+			return
+		case <-requests:
+		}
+		now := time.Now().UTC()
+		if now.Sub(lastAttempt) < 15*time.Minute {
+			continue
+		}
+		lastAttempt = now
+		fetch, cancel := context.WithTimeout(ctx, 75*time.Second)
+		index, err := passiveasn.FetchRIS(fetch, now)
+		cancel()
+		if err == nil && ctx.Err() == nil {
+			if previous := s.ris.Load(); previous == nil || !index.SourceAt.Before(previous.SourceAt) {
+				s.ris.Store(index)
+			}
+		}
+	}
+}
+
 func (s *passiveASNShadow) collect(ctx context.Context, now time.Time) passiveShadowResult {
-	inputs, ready, err := s.store.ReadPassiveASNInputs(ctx)
+	inputs, windows, ready, err := s.store.ReadPassiveASNComparisonInputs(ctx, now)
 	if err != nil {
 		return passiveShadowResult{status: "input_unavailable"}
 	}
@@ -104,13 +145,20 @@ func (s *passiveASNShadow) collect(ctx context.Context, now time.Time) passiveSh
 	if !ready {
 		return passiveShadowResult{status: "input_stale"}
 	}
+	result := passiveShadowResult{status: "empty", classification: "reference_unavailable", dnsExpected: len(inputs.Mappings)}
+	observedAt := now
+	if inputs.Witness != nil {
+		observedAt = inputs.Witness.ObservedAt
+		result.referenceAt = observedAt.Unix()
+		result.classification = "front_unavailable"
+	}
 	var fronts []model.EdgeNode
 	for _, projected := range inputs.Nodes {
-		if node := projected.ObservationNode(); evidence.EligibleFront(node, now) {
+		if node := projected.ObservationNode(); evidence.EligibleFront(node, observedAt) {
 			fronts = append(fronts, node)
 		}
 	}
-	result := passiveShadowResult{status: "empty", frontExpected: len(fronts), dnsExpected: len(inputs.Mappings)}
+	result.frontExpected = len(fronts)
 	if result.frontExpected == 0 && result.dnsExpected == 0 {
 		return result
 	}
@@ -135,10 +183,12 @@ func (s *passiveASNShadow) collect(ctx context.Context, now time.Time) passiveSh
 			}
 		})
 	}
-	for _, node := range fronts {
+	frontIdentities := make([]edgequality.PassiveFrontIdentity, len(fronts))
+	for i, node := range fronts {
 		submit(func() {
 			read, err := backend.ReadFront(ctx, node)
 			if err == nil && read.Status == "ready" {
+				frontIdentities[i] = read.Identity
 				frontReady.Add(1)
 			}
 		})
@@ -167,7 +217,49 @@ func (s *passiveASNShadow) collect(ctx context.Context, now time.Time) passiveSh
 	if ctx.Err() == nil && result.frontReady == result.frontExpected && result.dnsReady == result.dnsExpected {
 		result.status = "complete"
 	}
+	if ctx.Err() == nil && inputs.Witness != nil && result.frontExpected != 0 && result.frontReady == result.frontExpected {
+		identities := make(map[string]edgequality.PassiveEdgeIdentity, len(fronts))
+		for i, node := range fronts {
+			identities[node.ID] = edgequality.PassiveEdgeIdentity{GroupID: node.EdgeGroupID, IPv4: node.PublicIPv4,
+				IPv6: node.PublicIPv6, Bundle: node.RouteBundleVersion, Front: &frontIdentities[i]}
+		}
+		result.classification, result.needsRIS = comparePassiveASN(inputs, windows, identities, s.ris.Load())
+	}
 	return result
+}
+
+func comparePassiveASN(inputs observationstorage.PassiveASNInputs, windows evidence.ClosedWindows, identities map[string]edgequality.PassiveEdgeIdentity, ris *passiveasn.Index) (status string, refreshRIS bool) {
+	want := inputs.Witness
+	var lookup func(netip.Prefix) uint32
+	var sourceAt time.Time
+	var digest string
+	if ris != nil {
+		lookup, sourceAt, digest = ris.Lookup, ris.SourceAt, ris.Digest
+	}
+	attribution, err := evidence.SelectAttribution(inputs.Mappings, want.ObservedAt, lookup, sourceAt)
+	if err != nil {
+		return "mapping_unavailable", false
+	}
+	if attribution.Mapping != want.Mapping || want.Mapping == evidence.RISMapping && digest != want.RISDigest {
+		return "mapping_unaligned", want.Mapping == evidence.RISMapping
+	}
+	if attribution.PolicyDigest != want.Policy {
+		return "mapping_unaligned", false
+	}
+	got := evidence.ClassifyClosedWindows(windows, identities, attribution, digest, want.ObservedAt).Witness
+	if got == nil {
+		return "input_unavailable", false
+	}
+	if got.Input != want.Input {
+		return "input_unaligned", false
+	}
+	if got.Output != want.Output || got.Meaningful != want.Meaningful {
+		return "decision_mismatch", false
+	}
+	if !got.Meaningful {
+		return "matched_without_comparison", false
+	}
+	return "matched", false
 }
 
 func (s *passiveASNShadow) metrics(w http.ResponseWriter, _ *http.Request) {
@@ -182,6 +274,12 @@ func writePassiveShadowMetrics(w io.Writer, result *passiveShadowResult) {
 	const statusName = "fugue_passive_asn_shadow_status"
 	observability.WriteGaugeMetric(w, statusName, "Result of the last read-only Passive ASN pass.", map[string]string{"status": result.status}, 1)
 	observability.WriteGaugeMetric(w, "fugue_passive_asn_shadow_last_complete_timestamp_seconds", "Timestamp of the last complete read-only pass.", nil, float64(result.completedAt))
+	classification := result.classification
+	if classification == "" {
+		classification = "not_compared"
+	}
+	observability.WriteGaugeMetric(w, "fugue_passive_asn_shadow_classification", "Comparison with the incumbent API's committed closed-window classification.", map[string]string{"status": classification}, 1)
+	observability.WriteGaugeMetric(w, "fugue_passive_asn_shadow_reference_timestamp_seconds", "Timestamp of the incumbent observation used for the last shadow attempt.", nil, float64(result.referenceAt))
 	const backends = "fugue_passive_asn_shadow_backends"
 	observability.WriteMetricHeader(w, backends, "Target counts for the last read-only Passive ASN pass.", "gauge")
 	for _, x := range []struct {

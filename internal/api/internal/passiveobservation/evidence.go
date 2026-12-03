@@ -8,6 +8,7 @@ import (
 	"fugue/internal/frontnetwork"
 	"fugue/internal/model"
 	"fugue/internal/passiveasn"
+	"fugue/internal/passiveasn/evidence"
 	"fugue/internal/platformconfig"
 )
 
@@ -75,31 +76,7 @@ func RevalidateComparisons(comparisons []edgequality.PassiveASNComparison, resol
 }
 
 func BuildResolver(policies []platformconfig.DNSClientPolicy) (func(netip.Prefix) uint32, int, error) {
-	matchers := make([]platformconfig.DNSClientMatcher, 0, len(policies))
-	rules := 0
-	for _, policy := range policies {
-		m, err := platformconfig.NewDNSClientMatcher(policy.Rules)
-		if err != nil {
-			return nil, 0, err
-		}
-		matchers = append(matchers, m)
-		for _, rule := range policy.Rules {
-			if platformconfig.ClientASN(rule.ASN) != 0 {
-				rules++
-			}
-		}
-	}
-	return func(prefix netip.Prefix) uint32 {
-		asn := uint32(0)
-		for i, matcher := range matchers {
-			got := matcher.LookupPrefixASN(prefix)
-			if got == 0 || i > 0 && got != asn {
-				return 0
-			}
-			asn = got
-		}
-		return asn
-	}, rules, nil
+	return evidence.BuildResolver(policies)
 }
 
 // This is a canary safety brake, not a quality estimate. Count only explicit

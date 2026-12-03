@@ -49,11 +49,16 @@ type FleetStatus struct {
 
 // Mapping returns a lookup tied to an immutable snapshot, not its mutable holder.
 func (s *State) Mapping() (func(netip.Prefix) uint32, time.Time) {
+	lookup, at, _ := s.MappingSnapshot()
+	return lookup, at
+}
+
+func (s *State) MappingSnapshot() (func(netip.Prefix) uint32, time.Time, string) {
 	index := s.ris.Load()
 	if index == nil {
-		return nil, time.Time{}
+		return nil, time.Time{}, ""
 	}
-	return index.Lookup, index.SourceAt
+	return index.Lookup, index.SourceAt, index.Digest
 }
 
 // Resolvers returns a copy; callers can safely use the prefixes in publications.

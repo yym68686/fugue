@@ -8,6 +8,7 @@ import (
 	"fugue/internal/dnsserver"
 	"fugue/internal/edgequality"
 	"fugue/internal/passiveasn"
+	"fugue/internal/passiveasn/evidence"
 )
 
 type State struct {
@@ -22,6 +23,7 @@ type State struct {
 	FleetSnapshots    map[int]FleetSnapshot                       `json:"fleet_snapshots,omitempty"`
 	FleetLive         map[int][2]FleetSnapshot                    `json:"fleet_live_windows,omitempty"`
 	FleetBootstrap    map[int]FleetSnapshot                       `json:"fleet_bootstrap,omitempty"`
+	Classification    *evidence.ClassificationWitness             `json:"classification_witness,omitempty"`
 }
 
 type DNSProof struct {

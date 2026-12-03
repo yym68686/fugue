@@ -48,23 +48,13 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 	if err != nil {
 		return passiveobservation.Window{}, err
 	}
-	resolver, rules, err := passiveobservation.BuildResolver(policies)
+	bulk, sourceAt, risDigest := s.passiveASN.MappingSnapshot()
+	attribution, err := evidence.SelectAttribution(policies, now, bulk, sourceAt)
 	if err != nil {
 		return passiveobservation.Window{}, err
 	}
-	window.Rules, window.DNSNodes = rules, len(policies)
-	mapping, err := platformconfig.Digest(policies)
-	if err != nil {
-		return passiveobservation.Window{}, err
-	}
-	useRIS := len(policies) > 0
-	for _, policy := range policies {
-		useRIS = useRIS && len(policy.Rules) == 0
-	}
-	const risMapping = "ripe-ris-v1"
-	if lookup, sourceAt := s.passiveASN.Mapping(); useRIS && lookup != nil && now.Sub(sourceAt) <= passiveasn.MaxSourceAge {
-		resolver, mapping, window.BGPSourceAt = lookup, risMapping, sourceAt
-	}
+	resolver, rules, mapping := attribution.Lookup, attribution.Rules, attribution.Mapping
+	window.Rules, window.DNSNodes, window.BGPSourceAt = rules, len(policies), attribution.BGPSourceAt
 	nodes, _, err := s.store.ListActiveEdgeNodes("")
 	if err != nil {
 		return passiveobservation.Window{}, err
@@ -146,42 +136,21 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 		}
 		return strings.Compare(a.Address, b.Address)
 	})
-	const perEdge = 1023
 	sampleReadCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
-	defer cancel()
-	complete := now.Truncate(edgequality.PassiveASNInterval)
-	previousWindowEnd := complete.Add(-edgequality.PassiveASNWindow)
-	capped := make(map[string]bool)
-	readWindow := func(end time.Time) ([]model.EdgeNetworkSample, error) {
-		batch, err := s.store.ListPassiveEdgeNetworkSamples(sampleReadCtx, edgeIDs, end.Add(-edgequality.PassiveASNWindow), end, perEdge+1)
-		if err != nil {
-			return nil, err
-		}
-		counts := make(map[string]int, len(edgeIDs))
-		return slices.DeleteFunc(batch, func(sample model.EdgeNetworkSample) bool {
-			counts[sample.EdgeID]++
-			over := counts[sample.EdgeID] > perEdge
-			if over {
-				capped[sample.EdgeID] = true
-			}
-			return over
-		}), nil
-	}
-	samples, err := readWindow(complete)
-	if err != nil {
-		return passiveobservation.Window{}, err
-	}
-	prior, err := readWindow(previousWindowEnd)
-	if err != nil {
-		return passiveobservation.Window{}, err
-	}
+	windows, err := evidence.ReadClosedWindows(sampleReadCtx, now, edgeIDs, s.store.ListPassiveEdgeNetworkSamples)
 	cancel()
-	window.CappedEdges = len(capped)
+	if err != nil {
+		return passiveobservation.Window{}, err
+	}
+	complete, previousWindowEnd := windows.CurrentEnd, windows.PriorEnd
+	samples, prior := windows.Current, windows.Prior
+	window.CappedEdges = windows.CappedEdges
 	window.Edges = len(identities)
-	currentComparisons, coverage := edgequality.ComparePassiveASN(samples, identities, resolver, now)
 	// Replay the preceding real window before raw storage prunes it. Never
 	// mix widely separated windows or promote its original timestamps.
-	historical, priorCoverage := edgequality.ComparePassiveASN(prior, identities, resolver, previousWindowEnd)
+	classification := evidence.ClassifyClosedWindows(windows, identities, attribution, risDigest, now)
+	currentComparisons, coverage := classification.Current, classification.CurrentCoverage
+	historical, priorCoverage := classification.Prior, classification.PriorCoverage
 	comparisons := append(slices.Clone(historical), currentComparisons...)
 	currentEstimates := coverage.FleetEstimates
 	estimates := append(slices.Clone(priorCoverage.FleetEstimates), currentEstimates...)
@@ -191,7 +160,7 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 	// Observe each selected authority even when it received no new sample.
 	// Read failure never fails or renews the measurement history.
 	s.observePassiveASNDNS(ctx, policies, &window)
-	if rules > 0 || mapping == risMapping {
+	if rules > 0 || mapping == evidence.RISMapping {
 		const maxCheckpointBytes = 4 << 20
 		updated, err := s.store.UpdateAPIPassiveASNCheckpoint(ctx, func(raw []byte) ([]byte, error) {
 			if len(raw) > maxCheckpointBytes {
@@ -201,7 +170,7 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 			if len(raw) > 0 && json.Unmarshal(raw, &last) != nil {
 				return nil, errors.New("passive ASN checkpoint is invalid")
 			}
-			if mapping == risMapping {
+			if mapping == evidence.RISMapping {
 				comparisons = passiveobservation.RevalidateComparisons(comparisons, resolver)
 			}
 			next, changed, saturated := checkpoint.RetainComparisons(last, mapping, comparisons)
@@ -216,7 +185,7 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 			window.Saturated = saturated
 			admitted := make([]edgequality.PassiveASNComparison, 0, len(next.Comparisons))
 			for _, comparison := range next.Comparisons {
-				if mapping == risMapping && !passiveobservation.MatchesMapping(comparison, resolver) {
+				if mapping == evidence.RISMapping && !passiveobservation.MatchesMapping(comparison, resolver) {
 					continue
 				}
 				window.Retained++
@@ -261,6 +230,7 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 				}
 			}
 			next.ObservedAt = now
+			next.Classification = classification.Witness
 			next.CohortExploration = true
 			next.ExplorationHolds = holds
 			next.Cohorts = passiveobservation.RetainCohorts(passiveobservation.CollectCohorts(append(samples, prior...), identities, resolver), next.Cohorts, resolver)
@@ -280,6 +250,12 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 				return nil, nil
 			}
 			encoded, err := json.Marshal(next)
+			if err == nil && len(encoded) > maxCheckpointBytes && next.Classification != nil {
+				// Optional parity evidence must not prevent an existing
+				// checkpoint from committing at its historical size cap.
+				next.Classification = nil
+				encoded, err = json.Marshal(next)
+			}
 			if len(encoded) > maxCheckpointBytes {
 				return nil, errors.New("new passive ASN checkpoint exceeds bound")
 			}

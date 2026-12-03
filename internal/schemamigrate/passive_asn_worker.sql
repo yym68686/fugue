@@ -144,6 +144,32 @@ AS $function$
          FROM public.fugue_meta m WHERE m.key=fugue_passive_asn.checkpoint_key_v1())
 $function$;
 
+-- One bounded witness from the same committed checkpoint as the API's
+-- observations. Do not expose retained pairs, cohorts or the raw checkpoint.
+CREATE OR REPLACE FUNCTION fugue_passive_asn.classification_witness_v1()
+RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
+AS $function$
+    WITH checkpoint AS MATERIALIZED (
+        SELECT CASE WHEN octet_length(m.value)<=4194304 THEN m.value::jsonb END AS doc
+        FROM public.fugue_meta m WHERE m.key=fugue_passive_asn.checkpoint_key_v1()
+    )
+    SELECT jsonb_strip_nulls(jsonb_build_object('version',w->'version','observed_at',w->'observed_at',
+        'mapping',w->'mapping','policy',w->'policy','ris_digest',w->'ris_digest','input',w->'input',
+        'output',w->'output','meaningful',w->'meaningful'))
+    FROM checkpoint CROSS JOIN LATERAL (SELECT doc->'classification_witness' AS w) AS witness
+    WHERE fugue_passive_asn.owner_v1()='api'
+      AND jsonb_typeof(w)='object' AND octet_length(w::text)<=1024
+      AND w->'version'='1'::jsonb
+      AND jsonb_typeof(w->'meaningful')='boolean'
+      AND w->'observed_at'=doc->'observed_at'
+      AND w->>'observed_at' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?Z$'
+      AND w->>'input' ~ '^sha256:[0-9a-f]{64}$' AND w->>'output' ~ '^sha256:[0-9a-f]{64}$'
+      AND w->>'policy' ~ '^sha256:[0-9a-f]{64}$'
+      AND ((w->>'mapping'='ripe-ris-v1' AND w->>'ris_digest' ~ '^sha256:[0-9a-f]{64}$')
+           OR (w->'mapping'=w->'policy' AND NOT (w ? 'ris_digest')))
+$function$;
+
 -- Use the API's scheduler and writer locks, then check the owner from a fresh
 -- snapshot. A repeatable-read caller must not be able to use a stale owner
 -- snapshot taken before a handoff. Lock order is scheduler, owner, checkpoint.

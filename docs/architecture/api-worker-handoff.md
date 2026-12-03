@@ -46,29 +46,53 @@ The enrollment rehearsal uses a disposable Kubernetes API server and genuine
 Pod-bound tokens. The issuer fixture has only TokenReview and namespaced Pod
 and ReplicaSet reads. It proves that the approved Deployment gets the exact
 Pod-scoped server certificate, while wrong audiences, missing Pod bindings,
-and unapproved workload or image identities are denied. This does not prove
-production RBAC, network isolation, or serving workload enrollment.
+and unapproved workload or image identities are denied. A second workload
+obtains its observer certificate through real TokenReview and mutual TLS
+admits only the designated GET. The Front certificate cannot be used as an
+observer client, and a certificate minted for the original Pod cannot answer
+as its replacement. This rehearsal uses synthetic serving payloads and a
+local TLS listener; it does not prove the production network policy or
+serving workload enrollment.
 
 The observation worker can run a disabled-by-default collection shadow
 with `FUGUE_OBSERVATION_PASSIVE_ASN_SHADOW_CREDENTIAL_DIR` and
 `FUGUE_OBSERVATION_PASSIVE_ASN_SHADOW_NAMESPACE`. This path does not extend
 the serving API, acquire its scheduler lock, write a Passive ASN checkpoint,
 or collect when the committed owner is not the API. It requires the bounded
-owner, route inventory, signed client mapping and DNS candidate database
-functions, not direct consumer table access or checkpoint write permission.
+owner, route inventory, signed client mapping, DNS candidate, sample window
+and classification witness database functions, not direct consumer table
+access or checkpoint write permission.
 It reads Service, Pod and EndpointSlice metadata in the declared namespace
 and individual Node metadata for DNS, without Pod proxy or Kubernetes write
 access. Direct diagnostic connections require mTLS and an EndpointSlice
 address for the selected local Pod. Replace or change the selected metadata
 during a read and the result is discarded.
 
-`/passive-asn-shadow/metrics` on the worker exports only collection state and
-counts. A stale projection, empty fleet and incomplete pass are distinct.
+`/passive-asn-shadow/metrics` exports aggregate collection and classification
+states and timestamps, not samples, endpoints, policies or digests. A stale
+projection, empty fleet and incomplete pass are distinct.
 A DNS journal read, wire-verified receipt and ASN-verified receipt are
-separate counts. A complete collection pass is not classification parity,
-an authorization to publish, or a reason to transfer the writer. Enabling a
-production canary also requires Pod-scoped enrollment, explicit production
-network policy, and a separate declaration that leaves the API as writer.
+separate counts. The API may commit a bounded classification witness along
+with its existing checkpoint. The worker replays the two closed windows from
+the API's reference time; only the same serving identities, ordered samples
+and mapping (including the parsed bulk RIPE contents when applicable) can
+yield a match or a decision mismatch. Missing, capped, stale or changed
+inputs do not count as parity. A match with no actual comparison, transport
+completeness and classification parity are separate signals. None checks the
+retained checkpoint transition, DNS decision parity, or authorizes a writer
+transfer. Enabling a production canary still requires Pod-scoped enrollment,
+explicit production network policy, and a separate declaration leaving the
+API as writer.
+
+The first enrollment canary should bind only its exact namespaced workload,
+service-account UID, owning workload UID and immutable image. The release
+must demonstrate a valid short-lived leaf and an actual diagnostic GET from
+the approved observer, and deny an unadmitted workload, wrong audience,
+non-diagnostic path and connection without the observer identity. No runtime
+needs the leaf signer key except the issuer. Verify that isolation also
+holds for the rollback template and confirm the committed API owner before
+and after the canary. Expanding to serving Front and DNS Pods, comparing
+observations and transferring the writer are separate release transitions.
 
 ### Automation Shadow compatibility
 
