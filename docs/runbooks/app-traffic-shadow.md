@@ -7,6 +7,13 @@ releases must agree; remote or migrating workloads are not eligible. The worker
 does not publish routes, write DNS,
 promote releases, or replace the global producer.
 
+The shadow derives the route, Edge selection and DNS readiness changes from
+one authenticated full release. A release or weight change can change the
+route proof without changing any DNS values or TTLs. Every direct or alias
+reference to an affected probe follows that proof, for both A and AAAA.
+Unchanged sibling paths still participate in quorum. A recomputed plan never
+reuses a positive observation for the predecessor's digest.
+
 The queue is coalesced by app. An unchanged policy or rolled-back transaction
 does not produce work. If a newer revision supersedes a pending one, the older
 observation cannot overwrite the new row. No existing app is enqueued at
