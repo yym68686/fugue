@@ -5,9 +5,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/platformconfig"
 	"fugue/internal/store/internal/apprelease"
 	"fugue/internal/store/internal/runtimepg"
 )
@@ -39,30 +42,63 @@ func (s *Store) CaptureAppTrafficShadow(ctx context.Context, w AppTrafficShadowW
 		return app, rt, policy, nil, err
 	}
 	defer tx.Rollback()
+	app, rt, policy, releases, err := readAppTrafficInputs(ctx, tx, w, false)
+	if err != nil {
+		return app, rt, policy, nil, err
+	}
+	return app, rt, policy, releases, tx.Commit()
+}
+
+// AppTrafficPublicationInputDigest binds the desired app, policy and release
+// rows the observer used to calculate the candidate. A policy revision alone
+// won't catch a spec change, release rebind or runtime reassignment.
+func AppTrafficPublicationInputDigest(app model.App, rt model.Runtime, policy model.AppTrafficPolicy, releases []model.AppRelease) (string, error) {
+	ordered := slices.Clone(releases)
+	slices.SortFunc(ordered, func(a, b model.AppRelease) int { return strings.Compare(a.ID, b.ID) })
+	return platformconfig.Digest(struct {
+		App      model.App
+		Runtime  [9]string
+		Policy   model.AppTrafficPolicy
+		Releases []model.AppRelease
+	}{app, [9]string{rt.ID, rt.TenantID, rt.Type, rt.PoolMode, rt.ConnectionMode, rt.Status, rt.Endpoint, rt.NodeKeyID, rt.ClusterNodeName}, policy, ordered})
+}
+
+func readAppTrafficInputs(ctx context.Context, tx *sql.Tx, w AppTrafficShadowWork, lock bool) (model.App, model.Runtime, model.AppTrafficPolicy, []model.AppRelease, error) {
+	var app model.App
+	var rt model.Runtime
+	var policy model.AppTrafficPolicy
+	clause := ""
+	if lock {
+		clause = " FOR SHARE"
+	}
+	// Policy/release writers lock the app before updating their rows. The
+	// trigger updates the work row last; don't take that lock first here.
+	app, err := scanApp(tx.QueryRowContext(ctx, `SELECT `+routeBusinessAppSelectColumns+`
+FROM fugue_apps WHERE id=$1 AND tenant_id=$2 AND `+appVisiblePhasePredicate+clause, w.AppID, w.TenantID))
+	if err != nil {
+		return app, rt, policy, nil, mapDBErr(err)
+	}
+	normalizeAppStatusForRead(&app)
+	rt, err = runtimepg.GetTx(ctx, tx, app.Spec.RuntimeID, lock)
+	if err != nil && (lock || !errors.Is(err, ErrNotFound)) {
+		return app, rt, policy, nil, err
+	}
+	read := apprelease.RouteTrafficInputs
+	if lock {
+		read = apprelease.LockRouteTrafficInputs
+	}
+	policy, releases, err := read(ctx, tx, w.TenantID, w.AppID)
+	if err != nil {
+		return app, rt, policy, nil, mapDBErr(err)
+	}
 	var current int64
-	if err = tx.QueryRowContext(ctx, `SELECT revision FROM fugue_app_traffic_shadow WHERE app_id=$1 AND tenant_id=$2`, w.AppID, w.TenantID).Scan(&current); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT revision FROM fugue_app_traffic_shadow WHERE app_id=$1 AND tenant_id=$2`+clause, w.AppID, w.TenantID).Scan(&current); err != nil {
 		return app, rt, policy, nil, mapDBErr(err)
 	}
 	if current != w.Revision {
 		return app, rt, policy, nil, ErrConflict
 	}
-	app, err = scanApp(tx.QueryRowContext(ctx, `SELECT `+routeBusinessAppSelectColumns+`
-FROM fugue_apps WHERE id=$1 AND tenant_id=$2 AND `+appVisiblePhasePredicate, w.AppID, w.TenantID))
-	if err != nil {
-		return app, rt, policy, nil, mapDBErr(err)
-	}
-	normalizeAppStatusForRead(&app)
-	rt, err = runtimepg.GetTx(ctx, tx, app.Spec.RuntimeID, false)
-	// Missing runtime metadata is not permission to treat a workload as local.
-	// Return the observation so the worker can explicitly mark it ineligible.
-	if err != nil && !errors.Is(err, ErrNotFound) {
-		return app, rt, policy, nil, err
-	}
-	policy, releases, err := apprelease.RouteTrafficInputs(ctx, tx, w.TenantID, w.AppID)
-	if err != nil {
-		return app, rt, policy, nil, mapDBErr(err)
-	}
-	return routeBusinessAppProjection(app), rt, policy, releases, tx.Commit()
+	return routeBusinessAppProjection(app), rt, policy, releases, nil
 }
 
 // An in-flight observation cannot overwrite a newer desired revision, or an

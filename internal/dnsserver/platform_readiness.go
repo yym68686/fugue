@@ -264,7 +264,7 @@ func dnsReadinessFailureSummary(plan *platformconfig.DNSReadinessPlan, policy *p
 
 func dnsServingReadinessFailureSummary(st *dnsServingState, now time.Time) string {
 	summary := dnsReadinessFailureSummary(st.payload.Plan, st.payload.Policy.DNSReadiness, st.facts, now)
-	if st.record.AppliedAt.Add(time.Duration(st.payload.Policy.MaxStaleSeconds) * time.Second).Before(now) {
+	if st.payload.checkpointExpired(st.record.AppliedAt, now) {
 		if summary == "" {
 			return "checkpoint_expired=1"
 		}

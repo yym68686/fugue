@@ -79,6 +79,9 @@ func ProjectRelease(parent, child model.PlatformArtifact, a model.PlatformConsum
 		return model.EdgeRouteIntentSnapshot{}, err
 	}
 	binding := &model.TrafficReleaseBinding{Schema: trafficbinding.Schema, ReleaseSetID: parent.ID, ReleaseSetDigest: parent.ContentHash, ReleaseSetGeneration: parent.Generation, RouteArtifactID: child.ID, RouteArtifactDigest: child.ContentHash, RouteArtifactGeneration: child.Generation, RouteArtifactSequence: child.GenerationSequence, ReleaseID: r.ID, ReleaseChannel: r.ReleaseChannel, FencingToken: r.FencingToken, ScopeKey: a.ScopeKey, IntentDigest: lineage.IntentDigest, PolicyDigest: lineage.PolicyDigest, InputSnapshotDigest: lineage.InputSnapshotDigest, CompilerVersion: lineage.CompilerVersion, ProjectionDigest: trafficbinding.ProjectionDigest(snapshot)}
+	if err := platformconfig.BindAppVersionEvidenceDeadline(parent, binding); err != nil {
+		return fail()
+	}
 	if r.ReleaseChannel == model.PlatformArtifactReleaseChannelGray {
 		binding.EdgeGroupIDs, err = platformconfig.ResolveTrafficCanary(parent, r.CanaryRuleRef)
 		if err != nil {

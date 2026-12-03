@@ -39,6 +39,7 @@ import (
 	"fugue/internal/platformcontrol"
 	"fugue/internal/routeproof"
 	"fugue/internal/tcpdiag"
+	"fugue/internal/trafficbinding"
 	"fugue/internal/weightedselector"
 )
 
@@ -1047,6 +1048,10 @@ func (s *Service) Status() Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := s.snapshot
+	if s.bundle != nil && trafficbinding.EvidenceExpired(s.bundle.TrafficRelease, time.Now()) {
+		out.Healthy, out.StaleCache, out.MaxStaleExceeded = false, true, true
+		out.Status, out.DegradedReason = "unhealthy", "application version evidence expired"
+	}
 	out.PlatformCandidate = s.platformCandidate
 	if s.PlatformTokenFile != "" {
 		serving := s.platformServing

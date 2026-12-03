@@ -11,6 +11,7 @@ import (
 	"fugue/internal/model"
 	"regexp"
 	"strings"
+	"time"
 )
 
 const Schema = "fugue.traffic-release-binding/v1"
@@ -27,11 +28,27 @@ func Clone(in *model.TrafficReleaseBinding) *model.TrafficReleaseBinding {
 	out.EdgeGroupIDs = append([]string(nil), in.EdgeGroupIDs...)
 	return &out
 }
+
+// LimitEvidenceTime never grants a lease beyond the signed application
+// candidate's original evidence lifetime, even for a newly signed bundle.
+func LimitEvidenceTime(b *model.TrafficReleaseBinding, until time.Time) time.Time {
+	if b != nil && b.EvidenceExpiresUnixUS != 0 {
+		if cap := time.UnixMicro(b.EvidenceExpiresUnixUS); cap.Before(until) {
+			return cap.UTC()
+		}
+	}
+	return until
+}
+
+func EvidenceExpired(b *model.TrafficReleaseBinding, now time.Time) bool {
+	return b != nil && b.EvidenceExpiresUnixUS != 0 && now.UnixMicro() >= b.EvidenceExpiresUnixUS
+}
 func Validate(b *model.TrafficReleaseBinding) error {
 	if b == nil {
 		return nil
 	}
-	if b.Schema != Schema || b.RouteArtifactSequence <= 0 || b.FencingToken <= 0 {
+	if b.Schema != Schema || b.RouteArtifactSequence <= 0 || b.FencingToken <= 0 || b.EvidenceExpiresUnixUS < 0 ||
+		(b.EvidenceExpiresUnixUS != 0 && b.ScopeKey != "global") {
 		return errors.New("traffic binding schema or sequence invalid")
 	}
 	for _, s := range []string{b.ReleaseSetID, b.ReleaseSetGeneration, b.RouteArtifactID, b.RouteArtifactGeneration, b.ReleaseID, b.ScopeKey, b.CompilerVersion} {

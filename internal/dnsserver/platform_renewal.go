@@ -190,7 +190,7 @@ func (s *Service) observeDNSRenewalWithSelection(ctx context.Context, worker *Se
 	base := published.state
 	old := s.currentDNSServingState()
 	if worker == nil || !sameDNSRenewalPublication(base, old) || old.record.RouteSources == nil ||
-		!old.record.AppliedAt.Add(time.Duration(old.payload.Policy.MaxStaleSeconds)*time.Second).After(time.Now()) {
+		!old.payload.checkpointValidUntil(old.record.AppliedAt).After(time.Now()) {
 		return nil
 	}
 	ctx, stop := published.renewalContext(ctx)

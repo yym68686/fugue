@@ -205,6 +205,11 @@ func AppVersionEvidenceDeadline(in RuntimeSnapshot, policy PolicySnapshot, app T
 		observe(f.CheckedAt)
 		for _, c := range f.Candidates {
 			observe(c.ObservedAt)
+			// A signed placement can impose a much shorter lease than
+			// MaxStaleSeconds. Recompiling it grants no additional time.
+			if c.ValidUntil.Before(until) {
+				until = c.ValidUntil
+			}
 		}
 	}
 	return until

@@ -21,7 +21,7 @@ func dnsRuntimeFacts(st *dnsServingState, now time.Time) (dnsfacts.Snapshot, err
 	if err != nil {
 		return dnsfacts.Snapshot{}, err
 	}
-	until := st.record.AppliedAt.Add(time.Duration(st.payload.Policy.MaxStaleSeconds) * time.Second)
+	until := st.payload.checkpointValidUntil(st.record.AppliedAt)
 	out := dnsfacts.Snapshot{Schema: dnsfacts.Schema, RouteSources: st.record.RouteSources, NodeID: st.record.NodeID, EdgeGroupID: st.record.GroupID,
 		Assignment: st.record.Candidate.Assignment, ParentDigest: st.record.Parent.ContentHash,
 		RouteArtifactID: st.routeID, PlanDigest: digest, ObservedAt: st.checkedAt,

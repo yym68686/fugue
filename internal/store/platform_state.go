@@ -12,6 +12,7 @@ import (
 
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
+	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformsafety"
 	"fugue/internal/store/internal/artifactcontent"
@@ -844,7 +845,22 @@ func buildPlatformLKGSnapshot(
 	evidenceHash string,
 	now time.Time,
 	keyring bundleauth.Keyring,
+	bound ...time.Time,
 ) (model.PlatformLKGSnapshot, error) {
+	expires := now.Add(platformLKGDefaultTTL)
+	if app, err := platformconfig.AppVersionPublicationFromArtifact(artifact); err != nil {
+		return model.PlatformLKGSnapshot{}, ErrConflict
+	} else if app != nil && app.ValidUntil.Before(expires) {
+		expires = app.ValidUntil
+	}
+	for _, deadline := range bound {
+		if !deadline.IsZero() && deadline.Before(expires) {
+			expires = deadline
+		}
+	}
+	if !expires.After(now) {
+		return model.PlatformLKGSnapshot{}, ErrConflict
+	}
 	snapshot := model.PlatformLKGSnapshot{
 		ID:                       model.NewID("artifactlkg"),
 		ArtifactID:               artifact.ID,
@@ -858,7 +874,7 @@ func buildPlatformLKGSnapshot(
 		ArtifactProvenance:       artifact.Provenance,
 		VerifiedByReleaseID:      strings.TrimSpace(releaseID),
 		VerificationEvidenceHash: strings.TrimSpace(evidenceHash),
-		ExpiresAt:                now.Add(platformLKGDefaultTTL),
+		ExpiresAt:                expires,
 		CreatedAt:                now,
 		UpdatedAt:                now,
 	}

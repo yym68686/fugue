@@ -1176,7 +1176,7 @@ func (s *Service) statusLocked() Status {
 		}
 		status.BundleVersion, status.ServingGeneration, status.LKGGeneration = c.Artifact.Generation, c.Artifact.Generation, c.Artifact.Generation
 		status.LastGoodGeneration = c.Artifact.Generation
-		until := st.record.AppliedAt.Add(time.Duration(st.payload.Policy.MaxStaleSeconds) * time.Second)
+		until := st.payload.checkpointValidUntil(st.record.AppliedAt)
 		status.BundleValidUntil = &until
 		status.MaxStaleExceeded = !until.After(time.Now())
 		status.RecordCount = 0

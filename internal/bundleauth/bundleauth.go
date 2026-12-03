@@ -129,6 +129,10 @@ func VerifyEdgeRouteBundleWithKeyring(bundle model.EdgeRouteBundle, keyring Keyr
 	if err := validateBundleSchemaVersion(bundle.SchemaVersion); err != nil {
 		return err
 	}
+	if !bundle.ValidUntil.Equal(trafficbinding.LimitEvidenceTime(bundle.TrafficRelease, bundle.ValidUntil)) ||
+		(!now.IsZero() && trafficbinding.EvidenceExpired(bundle.TrafficRelease, now)) {
+		return ErrExpiredBundle
+	}
 	return verifyBundleSignature(bundle, keyring, now, bundle.ValidUntil, bundle.KeyID, bundle.Signature, bundle.Signatures)
 }
 
@@ -232,6 +236,9 @@ func signBundle[T any](bundle T, keyring Keyring, validFor time.Duration, genera
 	validUntil := generatedAt
 	if validFor > 0 {
 		validUntil = generatedAt.Add(validFor)
+	}
+	if route, ok := any(out).(model.EdgeRouteBundle); ok {
+		validUntil = trafficbinding.LimitEvidenceTime(route.TrafficRelease, validUntil)
 	}
 	keyring = NewKeyring(keyring.PrimaryKey, keyring.PrimaryKeyID, keyring.PreviousKey, keyring.PreviousKeyID, keyring.revokedKeyIDs())
 	primaryKey, primaryKeyID := keyring.primaryKey(), keyring.primaryKeyID()

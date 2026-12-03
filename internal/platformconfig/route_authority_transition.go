@@ -172,6 +172,9 @@ func PreviousTrafficPublicationBinding(p PreviousTrafficPublicationInput, group 
 	parent, route, r := p.Parent, p.Route, p.Reference
 	lineage := LineageFromArtifact(parent)
 	b := &model.TrafficReleaseBinding{Schema: trafficbinding.Schema, ReleaseSetID: parent.ID, ReleaseSetDigest: parent.ContentHash, ReleaseSetGeneration: parent.Generation, RouteArtifactID: route.ID, RouteArtifactDigest: route.ContentHash, RouteArtifactGeneration: route.Generation, RouteArtifactSequence: route.GenerationSequence, ReleaseID: r.ReleaseID, ReleaseChannel: "full", FencingToken: r.FencingToken, ScopeKey: parent.ScopeKey, IntentDigest: lineage.IntentDigest, PolicyDigest: lineage.PolicyDigest, InputSnapshotDigest: lineage.InputSnapshotDigest, CompilerVersion: lineage.CompilerVersion, ProjectionDigest: trafficbinding.ProjectionDigest(projection)}
+	if err := BindAppVersionEvidenceDeadline(parent, b); err != nil {
+		return nil, err
+	}
 	return b, trafficbinding.ValidateGroup(b, group, true)
 }
 

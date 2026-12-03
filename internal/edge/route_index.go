@@ -31,7 +31,7 @@ func buildEdgeRouteIndex(bundle model.EdgeRouteBundle, edgeGroupID string, publi
 	index := &edgeRouteIndex{
 		trafficRelease: trafficbinding.Clone(bundle.TrafficRelease),
 		bundleVersion:  strings.TrimSpace(bundle.Version),
-		validUntil:     bundle.ValidUntil,
+		validUntil:     trafficbinding.LimitEvidenceTime(bundle.TrafficRelease, bundle.ValidUntil),
 		edgeGroupID:    strings.TrimSpace(edgeGroupID),
 		publication:    publication,
 		byHost:         make(map[string][]edgeIndexedRoute),
@@ -54,7 +54,7 @@ func buildEdgeRouteIndex(bundle model.EdgeRouteBundle, edgeGroupID string, publi
 }
 
 func (index *edgeRouteIndex) routeForHost(host string) (model.EdgeRouteBinding, bool, bool) {
-	if index == nil {
+	if index == nil || (index.trafficRelease != nil && index.trafficRelease.EvidenceExpiresUnixUS != 0 && trafficbinding.EvidenceExpired(index.trafficRelease, time.Now())) {
 		return model.EdgeRouteBinding{}, false, false
 	}
 	routes := index.byHost[normalizeRouteHost(host)]
@@ -91,7 +91,7 @@ func (index *edgeRouteIndex) routeForHost(host string) (model.EdgeRouteBinding, 
 }
 
 func (index *edgeRouteIndex) routeForRequest(host, requestPath string) (model.EdgeRouteBinding, bool, bool, string, routePublicationMetadata) {
-	if index == nil {
+	if index == nil || (index.trafficRelease != nil && index.trafficRelease.EvidenceExpiresUnixUS != 0 && trafficbinding.EvidenceExpired(index.trafficRelease, time.Now())) {
 		return model.EdgeRouteBinding{}, false, false, "", routePublicationMetadata{}
 	}
 	if scoped, selected := index.hosted[normalizeRouteHost(host)]; selected {

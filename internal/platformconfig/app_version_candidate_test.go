@@ -52,6 +52,10 @@ func TestAppVersionEvidenceDeadlineKeepsOldestRetainedObservation(t *testing.T) 
 	if got := AppVersionEvidenceDeadline(input, policy, change, at.Add(30*time.Second)); !got.Equal(at.Add(30 * time.Second)) {
 		t.Fatalf("inherited LKG was renewed: %v", got)
 	}
+	input.DNSPlacements = []DNSPlacementObservation{{CheckedAt: at, Candidates: []DNSPlacementCandidate{{ObservedAt: at.Add(-time.Second), ValidUntil: at.Add(5 * time.Second)}}}}
+	if got := AppVersionEvidenceDeadline(input, policy, change, at.Add(time.Minute)); !got.Equal(at.Add(5 * time.Second)) {
+		t.Fatalf("inherited placement proof was renewed: %v", got)
+	}
 	input.DNSSelections[0].ObservedAt = time.Time{}
 	if got := AppVersionEvidenceDeadline(input, policy, change, at.Add(time.Minute)); !got.IsZero() {
 		t.Fatalf("missing inherited evidence timestamp granted a lease: %v", got)

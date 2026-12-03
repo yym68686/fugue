@@ -64,7 +64,7 @@ func verifyDNSExecutorObservation(configuration config.DNSConfig, checkpoint []b
 		return errors.New("DNS observation checkpoint authentication failed")
 	}
 	planDigest, err := platformconfig.Digest(payload.Plan)
-	until := record.AppliedAt.Add(time.Duration(payload.Policy.MaxStaleSeconds) * time.Second)
+	until := payload.checkpointValidUntil(record.AppliedAt)
 	if err != nil || snapshot.Schema != dnsfacts.Schema || snapshot.NodeID != record.NodeID || snapshot.EdgeGroupID != record.GroupID ||
 		snapshot.PlanDigest != planDigest || snapshot.ParentDigest != record.Parent.ContentHash || snapshot.RouteArtifactID != routeID ||
 		!reflect.DeepEqual(snapshot.Assignment, record.Candidate.Assignment) || !reflect.DeepEqual(snapshot.RouteSources, record.RouteSources) ||

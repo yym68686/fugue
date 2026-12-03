@@ -313,6 +313,24 @@ func TestDNSServingReadinessFailureSummaryExplainsExpiredCheckpoint(t *testing.T
 	}
 }
 
+func TestAppVersionDNSDeadlineDoesNotRenewOnReapply(t *testing.T) {
+	plan, policy := readinessTestPlan()
+	plan.Probes, plan.Records = nil, nil
+	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	deadline := now.Add(8 * time.Minute)
+	st := &dnsServingState{record: dnsServingCheckpoint{AppliedAt: now, Positive: true},
+		payload: dnsServingPayload{Plan: &plan, Policy: platformconfig.PolicySnapshot{DNSReadiness: &policy, MaxStaleSeconds: 3600}, appVersionValidUntil: deadline}}
+	for _, appliedAt := range []time.Time{now, deadline.Add(-time.Second)} {
+		st.record.AppliedAt = appliedAt
+		if got := st.payload.checkpointValidUntil(appliedAt); !got.Equal(deadline) {
+			t.Fatalf("applying again changed the deadline to %v", got)
+		}
+		if !dnsServingReady(st, deadline.Add(-time.Second)) || dnsServingReady(st, deadline) {
+			t.Fatal("DNS readiness violated the absolute expiry boundary")
+		}
+	}
+}
+
 func TestRetainedProofCannotRestoreRecoveryAfterUnavailableProbe(t *testing.T) {
 	plan, policy := readinessTestPlan()
 	now := time.Now().UTC()

@@ -101,10 +101,16 @@ func trafficLKGMembers(state *storeProjection, parent model.PlatformArtifact, re
 	return members, nil
 }
 
-func buildTrafficMemberLKGs(members []model.PlatformArtifact, releaseID, evidence string, now time.Time, keys bundleauth.Keyring) ([]model.PlatformLKGSnapshot, error) {
+func buildTrafficMemberLKGs(parent model.PlatformArtifact, members []model.PlatformArtifact, releaseID, evidence string, now time.Time, keys bundleauth.Keyring) ([]model.PlatformLKGSnapshot, error) {
+	var until time.Time
+	if app, err := platformconfig.AppVersionPublicationFromArtifact(parent); err != nil {
+		return nil, ErrConflict
+	} else if app != nil {
+		until = app.ValidUntil
+	}
 	out := make([]model.PlatformLKGSnapshot, 0, len(members))
 	for _, a := range members {
-		s, err := buildPlatformLKGSnapshot(a, releaseID, evidence, now, keys)
+		s, err := buildPlatformLKGSnapshot(a, releaseID, evidence, now, keys, until)
 		if err != nil {
 			return nil, err
 		}

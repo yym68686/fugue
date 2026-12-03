@@ -174,7 +174,8 @@ func (st *dnsServingState) answerObserved(req *dns.Msg, remote string, now time.
 		resp.Rcode = dns.RcodeRefused
 		return resp
 	}
-	if st.payload.Policy.MaxStaleSeconds <= 0 || now.After(st.record.AppliedAt.Add(time.Duration(st.payload.Policy.MaxStaleSeconds)*time.Second)) {
+	until := st.payload.checkpointValidUntil(st.record.AppliedAt)
+	if st.payload.Policy.MaxStaleSeconds <= 0 || st.payload.checkpointExpired(st.record.AppliedAt, now) {
 		resp.Rcode = dns.RcodeServerFailure
 		return resp
 	}
@@ -214,8 +215,8 @@ func (st *dnsServingState) answerObserved(req *dns.Msg, remote string, now time.
 				resp.Answer = nil
 				return
 			}
-			if entry.hosted != nil {
-				remaining := int(st.record.AppliedAt.Add(time.Duration(st.payload.Policy.MaxStaleSeconds)*time.Second).Sub(now) / time.Second)
+			if entry.hosted != nil || !st.payload.appVersionValidUntil.IsZero() {
+				remaining := int(until.Sub(now) / time.Second)
 				if remaining < 1 {
 					resp.Rcode = dns.RcodeServerFailure
 					resp.Answer = nil

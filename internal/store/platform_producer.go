@@ -40,6 +40,9 @@ func (s *Store) ReleaseProducedTrafficArtifact(id, policyReleaseID, channel, pre
 func validateProducerPolicyPublication(a model.PlatformArtifact, channel string) error {
 	// Applies to both release and rollback in the file and SQL stores,
 	// including shadow, idempotent retries and administrative overrides.
+	if app, err := platformconfig.AppVersionPublicationFromArtifact(a); err != nil || app != nil && !app.ValidUntil.After(time.Now()) {
+		return fmt.Errorf("%w: application version evidence expired or invalid", ErrConflict)
+	}
 	if a.ArtifactKind == model.PlatformArtifactKindHostedPathProposal {
 		return fmt.Errorf("%w: compiler proposal has no publication lane", ErrConflict)
 	}
@@ -247,6 +250,10 @@ func validateProducerReleaseGuardWithTrace(state *storeProjection, parent model.
 // Lock the producer policy scope before the target scope. Policy writers use
 // the same scope lock; reading its lane first cannot deadlock against a writer.
 func (s *Store) pgProducerReleaseGuard(ctx context.Context, tx *sql.Tx, parent model.PlatformArtifact, req model.PlatformArtifactReleaseRequest, principal model.Principal, guard *platformProducerReleaseGuard) error {
+	_, appVersion := parent.Metadata[platformconfig.AppVersionPublicationMetadata]
+	if appVersion && guard == nil {
+		return ErrConflict
+	}
 	if _, claimed := parent.Metadata[HostedSuccessorMetadata]; claimed {
 		if guard == nil || principal.ActorType != model.ActorTypeBootstrap || principal.ActorID != platformproducer.Actor ||
 			parent.CreatedByType != principal.ActorType || parent.CreatedByID != principal.ActorID || s.VerifyPlatformArtifactIntegrity(parent) != nil {
@@ -292,7 +299,7 @@ func (s *Store) pgProducerReleaseGuard(ctx context.Context, tx *sql.Tx, parent m
 		}
 	}
 	trace.advance(producerGuardReadLKG)
-	if guard.Phase != "" {
+	if guard.Phase != "" || appVersion {
 		lkg, err := s.pgGetVerifiedPlatformLKGForUpdate(ctx, tx, parent.ArtifactKind, parent.ScopeKey, time.Now().UTC())
 		if err != nil {
 			return err
@@ -420,7 +427,13 @@ func (s *Store) pgProducerReleaseGuard(ctx context.Context, tx *sql.Tx, parent m
 		}
 		state.PlatformReleaseLanes = upsertPlatformReleaseLane(state.PlatformReleaseLanes, lane)
 	}
-	return validateProducerReleaseGuardWithTrace(state, parent, req, principal, s.platformArtifactSigningKeyring(), guard, trace)
+	if err := validateProducerReleaseGuardWithTrace(state, parent, req, principal, s.platformArtifactSigningKeyring(), guard, trace); err != nil {
+		return err
+	}
+	if appVersion {
+		return pgCheckAppVersionPublication(ctx, tx, state, parent, guard, policy)
+	}
+	return nil
 }
 
 // The policy release is immutable. Read its scope before taking the scope

@@ -2,11 +2,32 @@ package bundleauth
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/trafficbinding"
 )
+
+func TestAppVersionEdgeBundleCannotRenewPastInheritedEvidence(t *testing.T) {
+	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	deadline := now.Add(8 * time.Minute)
+	d := "sha256:" + strings.Repeat("a", 64)
+	binding := &model.TrafficReleaseBinding{Schema: trafficbinding.Schema, ReleaseSetID: "parent", ReleaseSetDigest: d, ReleaseSetGeneration: "parent-gen", RouteArtifactID: "child", RouteArtifactDigest: d, RouteArtifactGeneration: "child-gen", RouteArtifactSequence: 1, ReleaseID: "release", ReleaseChannel: "full", FencingToken: 1, ScopeKey: "global", IntentDigest: d, PolicyDigest: d, InputSnapshotDigest: d, CompilerVersion: "compiler", ProjectionDigest: d, EvidenceExpiresUnixUS: deadline.UnixMicro()}
+	for _, at := range []time.Time{now, deadline.Add(-time.Second)} {
+		bundle := SignEdgeRouteBundle(model.EdgeRouteBundle{GeneratedAt: at, EdgeGroupID: "edge-group-test", TrafficRelease: binding}, "test-key", "current", time.Hour)
+		if !bundle.ValidUntil.Equal(deadline) {
+			t.Fatalf("expected signed hard deadline, got %v", bundle.ValidUntil)
+		}
+		if err := VerifyEdgeRouteBundle(bundle, "test-key", "current", at); err != nil {
+			t.Fatalf("verification before expiry: %v", err)
+		}
+		if err := VerifyEdgeRouteBundle(bundle, "test-key", "current", deadline); !errors.Is(err, ErrExpiredBundle) {
+			t.Fatalf("inherited evidence was accepted at expiry: %v", err)
+		}
+	}
+}
 
 func TestEdgeRouteBundleSignsOnlyCurrentKeyringPayloads(t *testing.T) {
 	t.Parallel()

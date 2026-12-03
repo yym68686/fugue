@@ -27,7 +27,7 @@ func VerifiedObservationPolicy(configuration config.DNSConfig, checkpoint []byte
 	if err != nil {
 		return dnsobservation.Policy{}, errors.New("DNS observation policy checkpoint authentication failed")
 	}
-	until := c.AppliedAt.Add(time.Duration(p.Policy.MaxStaleSeconds) * time.Second)
+	until := p.checkpointValidUntil(c.AppliedAt)
 	planDigest, err := platformconfig.Digest(p.Plan)
 	// Preserve the ordered fail-closed checks. Only fixed gate names may leave
 	// this verifier: never values, private input, proof data or nested errors.

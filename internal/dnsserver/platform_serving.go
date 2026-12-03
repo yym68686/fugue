@@ -665,7 +665,7 @@ func (s *Service) syncPlatformDNSServingOnce(ctx context.Context, probe dnsReadi
 }
 
 func dnsServingReady(st *dnsServingState, now time.Time) bool {
-	if st == nil || st.record.AppliedAt.Add(time.Duration(st.payload.Policy.MaxStaleSeconds)*time.Second).Before(now) {
+	if st == nil || st.payload.checkpointExpired(st.record.AppliedAt, now) {
 		return false
 	}
 	status := summarizeDNSReadiness(st.payload.Plan, st.payload.Policy.DNSReadiness, st.facts, "", st.checkedAt, now)
@@ -677,7 +677,7 @@ func dnsServingReady(st *dnsServingState, now time.Time) bool {
 // cell route-source renewal and the selected assignment's own sweep alone.
 func expiredRetainedGlobalDNS(st *dnsServingState, now time.Time) bool {
 	return st != nil && st.record.Positive && st.record.RouteSources == nil &&
-		!now.Before(st.record.AppliedAt.Add(time.Duration(st.payload.Policy.MaxStaleSeconds)*time.Second))
+		!now.Before(st.payload.checkpointValidUntil(st.record.AppliedAt))
 }
 
 func dnsLiveTransitionRecords(old *dnsServingState, bridge *dnsReleaseBridge, now time.Time) map[string]bool {
@@ -708,7 +708,7 @@ func (s *Service) refreshedDNSServingFacts(ctx context.Context, old *dnsServingS
 		}
 	}
 	if reason == "control_plane_unavailable" && bridge == nil && old.record.Positive &&
-		old.record.AppliedAt.Add(time.Duration(old.payload.Policy.MaxStaleSeconds)*time.Second).After(time.Now()) {
+		old.payload.checkpointValidUntil(old.record.AppliedAt).After(time.Now()) {
 		ctx = routeprobe.WithRetainedLKG(ctx)
 	}
 	priority := dnsProbePriorities(old.payload, s.Config.DNSNodeID, nil)
@@ -781,7 +781,7 @@ func dnsServingMayDeferProbes(st *dnsServingState, now time.Time) bool {
 	if !st.record.Positive {
 		return true // no positive lease to renew
 	}
-	return st.record.AppliedAt.Add(time.Duration(st.payload.Policy.MaxStaleSeconds) * time.Second / 2).After(now)
+	return st.record.AppliedAt.Add(st.payload.checkpointValidUntil(st.record.AppliedAt).Sub(st.record.AppliedAt) / 2).After(now)
 }
 
 // A failed candidate scan already contains current observations for unchanged
@@ -980,7 +980,7 @@ func (s *Service) reportDNSRejectedSuccessor(ctx context.Context, client platfor
 		LKGGeneration:       retained.record.Candidate.Assignment.ExpectedGeneration,
 		CandidateGeneration: a.ExpectedGeneration,
 		ApplyStatus:         "failed", ProbeStatus: "failed", ServingLKG: true,
-		LKGExpired: retained.record.AppliedAt.Add(time.Duration(retained.payload.Policy.MaxStaleSeconds) * time.Second).Before(time.Now()),
+		LKGExpired: retained.payload.checkpointExpired(retained.record.AppliedAt, time.Now()),
 		LastError:  "DNS successor validation failed; retained previous configuration",
 	}
 	return s.reportDNSAssignmentState(ctx, client, id, a, retained, h)

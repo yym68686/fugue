@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
+	"time"
 
 	"fugue/internal/bundleauth"
 	"fugue/internal/dnsroutesource"
@@ -11,10 +13,10 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformsafety"
 	"fugue/internal/routeprobe"
-	"slices"
 )
 
 type dnsServingPayload struct {
+	appVersionValidUntil       time.Time
 	publicationInputsDigest    string
 	routeSources               *dnsroutesource.Context
 	sourceBindings             map[string]*model.TrafficReleaseBinding
@@ -35,6 +37,19 @@ type dnsServingPayload struct {
 	Queries                    []platformconfig.DNSQueryView    `json:"query_views"`
 	Policy                     platformconfig.PolicySnapshot    `json:"policy"`
 	Lineage                    platformconfig.Lineage           `json:"lineage"`
+}
+
+func (p dnsServingPayload) checkpointValidUntil(appliedAt time.Time) time.Time {
+	until := appliedAt.Add(time.Duration(p.Policy.MaxStaleSeconds) * time.Second)
+	if !p.appVersionValidUntil.IsZero() && p.appVersionValidUntil.Before(until) {
+		return p.appVersionValidUntil
+	}
+	return until
+}
+
+func (p dnsServingPayload) checkpointExpired(appliedAt, now time.Time) bool {
+	return p.checkpointValidUntil(appliedAt).Before(now) ||
+		(!p.appVersionValidUntil.IsZero() && !p.appVersionValidUntil.After(now))
 }
 
 func (s *Service) verifyDNSServingRelease(parent model.PlatformArtifact, c dnsPlatformCandidate) (dnsServingPayload, string, error) {
@@ -63,6 +78,14 @@ func (s *Service) verifyDecodedDNSRelease(parent model.PlatformArtifact, c dnsPl
 	keys := s.platformDNSKeys()
 	if parent.ArtifactKind != model.PlatformArtifactKindReleaseSet || parent.ID != a.ReleaseSetID || parent.Status != model.PlatformArtifactStatusValidated || parent.ScopeKey != a.ScopeKey || parent.ScopeKey != r.ScopeKey || parent.Generation != r.Generation || !platformsafety.EvaluateArtifactIntegrity(parent, keys).Pass {
 		return fail()
+	}
+	if binding, err := platformconfig.AppVersionPublicationFromArtifact(parent); err != nil {
+		return fail()
+	} else if binding != nil {
+		if !binding.ValidUntil.After(time.Now()) {
+			return fail()
+		}
+		p.appVersionValidUntil = binding.ValidUntil
 	}
 	var set platformconfig.ReleaseSet
 	raw, _ := json.Marshal(parent.Content)

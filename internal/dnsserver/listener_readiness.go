@@ -23,7 +23,7 @@ func (s *Service) handleReadyz(w http.ResponseWriter, _ *http.Request) {
 		now := time.Now().UTC()
 		if st == nil || !st.record.Positive || st.record.AppliedAt.IsZero() || st.record.AppliedAt.After(now) || len(st.zones) == 0 {
 			reason = "checkpoint_unavailable"
-		} else if st.payload.Policy.MaxStaleSeconds <= 0 || !st.record.AppliedAt.Add(time.Duration(st.payload.Policy.MaxStaleSeconds)*time.Second).After(now) {
+		} else if st.payload.Policy.MaxStaleSeconds <= 0 || !st.payload.checkpointValidUntil(st.record.AppliedAt).After(now) {
 			reason = "checkpoint_expired"
 		}
 	default:

@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/routeproof"
+	"fugue/internal/trafficbinding"
 )
 
 // A proof uses exactly one published index. Retained observations require an
@@ -78,6 +79,7 @@ func (s *Service) handleRouteProof(w http.ResponseWriter, r *http.Request) {
 	if retained {
 		until = s.retainedRouteProofUntil(index, now)
 	}
+	until = trafficbinding.LimitEvidenceTime(index.trafficRelease, until)
 	if index.publication.Candidate || !stateMatches || !model.EdgeRoutePolicyAllowsTraffic(route.RoutePolicy) ||
 		strings.TrimSpace(s.Config.EdgeID) == "" || strings.TrimSpace(s.Config.EdgeGroupID) == "" || version == "" ||
 		!until.After(now) {

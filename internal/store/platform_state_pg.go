@@ -1002,7 +1002,7 @@ func (s *Store) pgVerifyPlatformArtifactReleaseLKGInTransaction(ctx context.Cont
 			return model.PlatformArtifact{}, model.PlatformArtifactRelease{}, model.PlatformReleaseMessage{}, nil, err
 		}
 		trace.advance("sign-members")
-		memberSnapshots, err = buildTrafficMemberLKGs(members, release.ID, requestEvidenceHash, now, s.platformArtifactSigningKeyring())
+		memberSnapshots, err = buildTrafficMemberLKGs(artifact, members, release.ID, requestEvidenceHash, now, s.platformArtifactSigningKeyring())
 		if err != nil {
 			return model.PlatformArtifact{}, model.PlatformArtifactRelease{}, model.PlatformReleaseMessage{}, nil, err
 		}

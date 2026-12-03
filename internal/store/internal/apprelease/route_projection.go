@@ -51,13 +51,24 @@ WHERE a.id=ANY($1::text[]) AND `+appstatuspg.VisiblePhasePredicate, func(row sql
 }
 
 func RouteTrafficInputs(ctx context.Context, tx *sql.Tx, tenant, app string) (model.AppTrafficPolicy, []model.AppRelease, error) {
+	return routeTrafficInputs(ctx, tx, tenant, app, "")
+}
+
+// LockRouteTrafficInputs keeps the desired policy and both referenced
+// release rows fixed until the caller's publication transaction ends. This
+// runs after the caller locks the app row, like release mutations.
+func LockRouteTrafficInputs(ctx context.Context, tx *sql.Tx, tenant, app string) (model.AppTrafficPolicy, []model.AppRelease, error) {
+	return routeTrafficInputs(ctx, tx, tenant, app, " FOR SHARE")
+}
+
+func routeTrafficInputs(ctx context.Context, tx *sql.Tx, tenant, app, lock string) (model.AppTrafficPolicy, []model.AppRelease, error) {
 	policy, err := scanAppTrafficPolicy(tx.QueryRowContext(ctx, `SELECT `+appTrafficPolicySelectColumns+`
-FROM fugue_app_traffic_policies WHERE app_id=$1 AND tenant_id=$2`, app, tenant))
+FROM fugue_app_traffic_policies WHERE app_id=$1 AND tenant_id=$2`+lock, app, tenant))
 	if err != nil {
 		return policy, nil, err
 	}
 	releases, err := readRows(ctx, tx, `SELECT `+routeBusinessReleaseSelectColumns+`
-FROM fugue_app_releases WHERE id IN ($3,$4) AND app_id=$1 AND tenant_id=$2`, scanAppRelease,
+FROM fugue_app_releases WHERE id IN ($3,$4) AND app_id=$1 AND tenant_id=$2 ORDER BY id`+lock, scanAppRelease,
 		app, tenant, policy.StableReleaseID, policy.CandidateReleaseID)
 	return policy, releases, err
 }

@@ -20,6 +20,7 @@ type TrafficReleaseBinding struct {
 	InputSnapshotDigest     string   `json:"input_snapshot_digest"`
 	CompilerVersion         string   `json:"compiler_version"`
 	ProjectionDigest        string   `json:"projection_digest"`
+	EvidenceExpiresUnixUS   int64    `json:"evidence_expires_unix_us,omitempty"`
 	CanaryRuleRef           string   `json:"canary_rule_ref,omitempty"`
 	EdgeGroupIDs            []string `json:"edge_group_ids,omitempty"`
 }

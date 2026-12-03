@@ -40,6 +40,9 @@ func DNSRuntimeSourcePlan(source CellDNSPlanSource, policy PolicySnapshot, pub m
 	}
 	lineage := LineageFromArtifact(pub.Parent)
 	b := &model.TrafficReleaseBinding{Schema: trafficbinding.Schema, ReleaseSetID: pub.Parent.ID, ReleaseSetDigest: pub.Parent.ContentHash, ReleaseSetGeneration: pub.Parent.Generation, RouteArtifactID: pub.Route.ID, RouteArtifactDigest: pub.Route.ContentHash, RouteArtifactGeneration: pub.Route.Generation, RouteArtifactSequence: pub.Route.GenerationSequence, ReleaseID: pub.Release.ID, ReleaseChannel: pub.Release.ReleaseChannel, FencingToken: pub.Release.FencingToken, ScopeKey: pub.Parent.ScopeKey, IntentDigest: lineage.IntentDigest, PolicyDigest: lineage.PolicyDigest, InputSnapshotDigest: lineage.InputSnapshotDigest, CompilerVersion: lineage.CompilerVersion, ProjectionDigest: trafficbinding.ProjectionDigest(projection), CanaryRuleRef: pub.Release.CanaryRuleRef}
+	if err := BindAppVersionEvidenceDeadline(pub.Parent, b); err != nil {
+		return nil, nil, err
+	}
 	if b.ReleaseChannel == "gray" {
 		b.EdgeGroupIDs, err = ResolveTrafficCanary(pub.Parent, b.CanaryRuleRef)
 	}
