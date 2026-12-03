@@ -11,6 +11,39 @@ SHA = r"[a-f0-9]{40}"
 DIGEST = r"sha256:[a-f0-9]{64}"
 IMAGE = r"ghcr\.io/yym68686/fugue-api@" + DIGEST
 IMAGE_ID = r"(?:(?:docker-pullable|docker|containerd)://)?(?:" + IMAGE + "|" + DIGEST + ")"
+API_RECOVERY_LOG = re.compile(
+    r"^(?:\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} )?"
+    r"release guardian reconcile api/global: reconcile committed release monitor:\s*(.*)$"
+)
+API_RECOVERY_STAGES = (
+    ("Deployment does not prove the exact in-place successor", "successor_identity"),
+    ("lacks declarative ownership of the exact runtime allowlist", "ownership"),
+    ("Deployment resources changed during committed verification", "concurrent_resource_update"),
+    ("Guardian Deployment fence changed before monitor activation", "concurrent_fence_update"),
+    ("committed authority reconciliation ended with status=", "workload_reconciliation"),
+    ("immutable published Guardian candidate is unavailable", "candidate_unavailable"),
+)
+
+
+def guardian_recovery_stage(logs):
+    # The executor can include Kubernetes errors with arbitrary text.
+    # Emit only an enum for the exact component and recovery operation.
+    for line in reversed(logs.splitlines()):
+        match = API_RECOVERY_LOG.fullmatch(line)
+        if match:
+            return next((stage for phrase, stage in API_RECOVERY_STAGES if phrase in match[1]),
+                        "unclassified")
+    return "no_recent_attempt"
+
+
+def read_guardian_recovery_stage():
+    args = ["kubectl", "--request-timeout=12s", "-n", "fugue-system", "logs",
+            "deployment/fugue-release-guardian", "--since=30m", "--tail=500", "--limit-bytes=262144"]
+    try:
+        result = subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        return "read_unavailable"
+    return guardian_recovery_stage(result.stdout) if result.returncode == 0 else "read_unavailable"
 
 
 class ObservationError(ValueError):
@@ -264,7 +297,11 @@ def runtime_snapshot(checked_read, require_unchanged):
 
 if __name__ == "__main__":
     try:
-        print(json.dumps(snapshot(), sort_keys=True))
+        report = snapshot()
+        if report["guardian"]["state"] == "recovery_required":
+            # Bounded diagnostics are not a release or recovery receipt.
+            report["recentGuardianRecoveryStage"] = read_guardian_recovery_stage()
+        print(json.dumps(report, sort_keys=True))
     except IncompleteIdentity as error:
         print(json.dumps({**error.report, "releaseRecordsVerified": False,
                           "releaseRecordsError": str(error)}, sort_keys=True))

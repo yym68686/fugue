@@ -3,10 +3,28 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from scripts.observe_api_release_identity import IncompleteIdentity, ObservationError, get, snapshot
+from scripts.observe_api_release_identity import (
+    IncompleteIdentity, ObservationError, get, guardian_recovery_stage, read_guardian_recovery_stage, snapshot,
+)
 
 
 class APIReleaseIdentityTests(unittest.TestCase):
+    def test_guardian_diagnostics_use_only_an_allowlisted_stage_for_api_recovery(self):
+        prefix = "2026/12/03 01:30:00 release guardian reconcile api/global: reconcile committed release monitor: "
+        logs = (prefix + "Guardian adopt-committed-monitor result is unknown: Deployment does not prove the exact "
+                "in-place successor; private-fixture\n" + prefix.replace("api/global", "controller/global") +
+                "Guardian Deployment fence changed before monitor activation\n")
+        self.assertEqual("successor_identity", guardian_recovery_stage(logs))
+        self.assertEqual("unclassified", guardian_recovery_stage(logs + prefix + "new detail: private-fixture"))
+        self.assertEqual("no_recent_attempt", guardian_recovery_stage("private-fixture"))
+
+    def test_guardian_log_read_is_bounded_and_drops_errors(self):
+        result = subprocess.CompletedProcess([], 1, "private-stdout", "private-stderr")
+        with patch("subprocess.run", return_value=result) as run:
+            self.assertEqual("read_unavailable", read_guardian_recovery_stage())
+        self.assertIn("--limit-bytes=262144", run.call_args.args[0])
+        self.assertEqual(15, run.call_args.kwargs["timeout"])
+
     def fixture(self, *, drift=False, move=False):
         stable, desired = ("sha256:" + char * 64 for char in "ab")
         manifest_digest = "sha256:" + "c" * 64
