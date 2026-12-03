@@ -17,6 +17,15 @@ type deploymentRecoveryObserver struct {
 	ownership   error
 }
 
+type deploymentRetirementObserver struct {
+	deploymentRecoveryObserver
+	retirement error
+}
+
+func (o deploymentRetirementObserver) VerifyCommittedEnvironmentRetirement(context.Context, declarativerelease.PlanRelease, declarativerelease.Observation, []byte, []byte) error {
+	return o.retirement
+}
+
 func (o deploymentRecoveryObserver) Observe(context.Context, declarativerelease.PlanRelease, declarativerelease.TargetIdentity, []byte) (declarativerelease.Observation, error) {
 	return o.observation, nil
 }
@@ -35,17 +44,34 @@ func TestVerifyCommittedDeploymentRequiresExactSuccessorAndFreshOwnership(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"exact", "recreated", "other generation", "partial", "ownership drift", "resource drift"} {
+	for _, name := range []string{"exact", "reviewed retirement", "retirement without proof", "retirement rejected", "third generation", "recreated", "other generation", "partial", "ownership drift", "resource drift", "prepared resource replaced"} {
 		t.Run(name, func(t *testing.T) {
 			final := terminal.Final
 			final.Generation, final.ObservedGeneration = prepared.Prewrite.Generation+1, prepared.Prewrite.Generation+1
+			final.Resources = append([]declarativerelease.ResourceObservation(nil), final.Resources...)
+			final.Resources[0].Generation = final.Generation
 			observer := deploymentRecoveryObserver{observation: final}
+			var proof error
 			switch name {
 			case "recreated":
 				final.UID = "recreated"
 			case "other generation":
+				final.Generation--
+				final.ObservedGeneration--
+			case "reviewed retirement", "retirement without proof", "retirement rejected", "third generation":
 				final.Generation++
 				final.ObservedGeneration++
+				final.Resources[0].Generation = final.Generation
+				observer.observation = final
+				if name == "retirement rejected" {
+					proof = errors.New("retirement proof rejected")
+				}
+				if name == "third generation" {
+					final.Generation++
+					final.ObservedGeneration++
+					final.Resources[0].Generation = final.Generation
+					observer.observation = final
+				}
 			case "partial":
 				final.Ready--
 			case "ownership drift":
@@ -53,9 +79,19 @@ func TestVerifyCommittedDeploymentRequiresExactSuccessorAndFreshOwnership(t *tes
 			case "resource drift":
 				observer.observation.Resources = append([]declarativerelease.ResourceObservation(nil), final.Resources...)
 				observer.observation.Resources[0].UID = "recreated resource"
+			case "prepared resource replaced":
+				predecessor := declarativerelease.ResourceObservation{
+					Identity: declarativerelease.ResourceIdentity{APIVersion: "v1", Kind: "Service", Namespace: "fugue-system", Name: "service"},
+					Present:  true, UID: "original-service",
+				}
+				prepared.Prewrite.Resources = append(prepared.Prewrite.Resources, predecessor)
 			}
-			err := verifyCommittedDeployment(t.Context(), observer, release, prepared, final, files["forward.json"])
-			if (err == nil) != (name == "exact") {
+			var cluster declarativerelease.Cluster = observer
+			if name != "retirement without proof" {
+				cluster = deploymentRetirementObserver{deploymentRecoveryObserver: observer, retirement: proof}
+			}
+			err := verifyCommittedDeployment(t.Context(), cluster, release, prepared, final, files["forward.json"], files["lkg.json"])
+			if (err == nil) != (name == "exact" || name == "reviewed retirement") {
 				t.Fatalf("unexpected successor verification result: %v", err)
 			}
 		})

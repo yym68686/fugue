@@ -332,3 +332,63 @@ func completedRetirementReplay(desired, live map[string]any, retired []retiredEn
 	}
 	return rebound, true
 }
+
+// VerifyCommittedEnvironmentRetirement is read-only. The original prepared
+// execution and the final observation have already been independently
+// authenticated. Reuse the same manifest-bound retirement rules as Apply,
+// then bind the live object to the final observation and require every
+// reviewed retired literal to be absent, with the full declaration converged.
+func (cluster *kubectlCluster) VerifyCommittedEnvironmentRetirement(ctx context.Context, release declarativerelease.PlanRelease, final declarativerelease.Observation, forward, lkg []byte) error {
+	// Keep recovery isolated from the adapter's execution-only retirement map.
+	bound := &kubectlCluster{}
+	if err := bound.BindManifestTransition(release, forward, lkg); err != nil {
+		return err
+	}
+	desired, err := declarativerelease.ResourceSetItem(forward, final.Primary)
+	if err != nil {
+		return err
+	}
+	retired := bound.envRetirements[retirementResourceKey(desired)]
+	if len(retired) == 0 {
+		return errors.New("Deployment extra generation lacks a reviewed environment retirement")
+	}
+	raw, err := cluster.getResource(ctx, final.Primary)
+	if err != nil {
+		return err
+	}
+	live, err := decodeJSONObject(raw)
+	if err != nil {
+		return err
+	}
+	meta := mapField(live, "metadata")
+	if stringValue(meta["uid"]) != final.UID || int64Value(meta["generation"]) != final.Generation ||
+		!validKubernetesResourceVersion(stringValue(meta["resourceVersion"])) {
+		return errors.New("Deployment changed during environment retirement proof")
+	}
+	observedPrimary := false
+	for _, observed := range final.Resources {
+		if observed.Identity != final.Primary {
+			continue
+		}
+		observedPrimary = observed.Present && observed.UID == final.UID &&
+			observed.Generation == final.Generation &&
+			observed.ObjectDigest == digestJSON(sanitizeObservedResource(live))
+	}
+	if !observedPrimary {
+		return errors.New("Deployment resource differs from environment retirement observation")
+	}
+	if !declarativerelease.ResourceDesiredSubset(desired, live) {
+		return errors.New("Deployment environment retirement target has not converged")
+	}
+	for _, entry := range retired {
+		container, _, err := retirementContainer(live, entry.Field, entry.Container)
+		if err != nil {
+			return err
+		}
+		entries, err := retirementEnvIndex(container)
+		if err != nil || entries[stringValue(entry.Entry["name"])] != nil {
+			return errors.New("Deployment reviewed retired environment remains present")
+		}
+	}
+	return nil
+}

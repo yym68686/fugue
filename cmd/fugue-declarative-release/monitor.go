@@ -203,7 +203,7 @@ func runAdoptCommittedMonitorContext(parent context.Context, args []string, outp
 		return releaseHeld(fmt.Errorf("committed authority reconciliation ended with status=%s reason=%s detail=%s", result.Status, result.Reason, result.FailureDetail))
 	}
 	if deploymentRecovery {
-		if err := verifyCommittedDeployment(ctx, cluster, release, prepared, result.Final, files["forward.json"]); err != nil {
+		if err := verifyCommittedDeployment(ctx, cluster, release, prepared, result.Final, files["forward.json"], files["lkg.json"]); err != nil {
 			return releaseHeld(err)
 		}
 		current, err := guardian.Load(ctx, key)
@@ -253,13 +253,50 @@ func exactCommittedDeploymentFence(snapshot releaseguardian.Snapshot, candidate 
 		snapshot.Bundle.Artifact.ReceiptDigest == candidate.Artifact.ReceiptDigest
 }
 
-func verifyCommittedDeployment(ctx context.Context, cluster declarativerelease.Cluster, release declarativerelease.PlanRelease, prepared declarativerelease.ExecutionPlan, final declarativerelease.Observation, manifest []byte) error {
+func verifyCommittedDeployment(ctx context.Context, cluster declarativerelease.Cluster, release declarativerelease.PlanRelease, prepared declarativerelease.ExecutionPlan, final declarativerelease.Observation, manifest, lkg []byte) error {
 	if err := final.Validate(release); err != nil {
 		return err
 	}
 	if !final.Matches(prepared.Forward, release, false) || final.Primary != prepared.Prewrite.Primary ||
-		final.UID != prepared.Prewrite.UID || final.Generation-1 != prepared.Prewrite.Generation {
+		final.UID != prepared.Prewrite.UID || final.Generation <= prepared.Prewrite.Generation {
 		return errors.New("Deployment does not prove the exact in-place successor of the prepared workload")
+	}
+	switch final.Generation - prepared.Prewrite.Generation {
+	case 1:
+	case 2:
+		// The ordinary executor can perform one UID/RV-bound environment
+		// retirement patch before SSA. It is not a second release. Admit
+		// this bounded exception only if the immutable manifests authorize
+		// that patch and the live successor proves the deletion actually
+		// converged. Never infer retirement from a generation gap alone.
+		proof, ok := cluster.(interface {
+			VerifyCommittedEnvironmentRetirement(context.Context, declarativerelease.PlanRelease, declarativerelease.Observation, []byte, []byte) error
+		})
+		if !ok {
+			return errors.New("Deployment retirement proof unavailable")
+		}
+		if err := proof.VerifyCommittedEnvironmentRetirement(ctx, release, final, manifest, lkg); err != nil {
+			return err
+		}
+	default:
+		return errors.New("Deployment does not prove the exact in-place successor of the prepared workload")
+	}
+	// An interrupted rollout must not adopt a replacement of an existing
+	// declared resource, even if the replacement happens to be healthy.
+	for _, before := range prepared.Prewrite.Resources {
+		if !before.Present {
+			continue
+		}
+		found := false
+		for _, after := range final.Resources {
+			if after.Identity == before.Identity {
+				found = after.Present && after.UID == before.UID
+				break
+			}
+		}
+		if !found {
+			return errors.New("Deployment successor replaced a prepared resource")
+		}
 	}
 	if err := cluster.VerifyOwnershipConverged(ctx, release, manifest); err != nil {
 		return err

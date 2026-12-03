@@ -116,6 +116,64 @@ func TestEnvironmentRetirementPatchAndRollbackAreManifestBound(t *testing.T) {
 	}
 }
 
+func TestCommittedEnvironmentRetirementRequiresBoundLiveTarget(t *testing.T) {
+	for _, scenario := range []string{"retired", "no retirement", "retired value remains", "foreign spec", "foreign generation", "foreign UID", "changed object", "missing observation", "read failure"} {
+		t.Run(scenario, func(t *testing.T) {
+			r, old, next, _ := retirementFixture(t)
+			r.Workload.Kind = "Deployment"
+			old["kind"], next["kind"] = "Deployment", "Deployment"
+			id := declarativerelease.ResourceIdentity{APIVersion: "apps/v1", Kind: "Deployment", Namespace: r.Workload.Namespace, Name: r.Workload.Name}
+			set := func(item map[string]any) []byte {
+				return mustJSON(t, map[string]any{"apiVersion": "release.fugue.dev/v2", "kind": "ComponentResourceSet", "items": []any{item}})
+			}
+			live := retirementLive(t, r, next)
+			meta := mapField(live, "metadata")
+			meta["generation"], meta["resourceVersion"] = json.Number("9"), "43"
+			if scenario == "retired value remains" {
+				container, _, _ := retirementContainer(live, "containers", "dns")
+				container["env"] = append(anySlice(container["env"]), map[string]any{"name": "RETIRED_A", "value": "old-a"})
+			}
+			if scenario == "foreign spec" {
+				container, _, _ := retirementContainer(live, "containers", "dns")
+				container["image"] = "foreign"
+			}
+			final := declarativerelease.Observation{Primary: id, UID: "uid-one", Generation: 9, Resources: []declarativerelease.ResourceObservation{
+				{Identity: id, UID: "uid-one", Present: true, Generation: 9, ObjectDigest: digestJSON(sanitizeObservedResource(live))},
+			}}
+			switch scenario {
+			case "no retirement":
+				old = deepCopyJSONMap(t, next)
+			case "foreign generation":
+				meta["generation"] = json.Number("10")
+			case "foreign UID":
+				meta["uid"] = "foreign"
+			case "changed object":
+				meta["labels"] = map[string]any{"unreviewed": "change"}
+			case "missing observation":
+				final.Resources = nil
+			}
+			calls := 0
+			cluster := &kubectlCluster{readAttempts: 1, readCommand: func(_ context.Context, _ []byte, _ string, args ...string) ([]byte, error) {
+				calls++
+				if len(args) < 3 || args[0] != "get" || args[1] != "deployment" || args[2] != id.Name {
+					t.Fatalf("unexpected recovery command: %v", args)
+				}
+				if scenario == "read failure" {
+					return nil, errors.New("unavailable")
+				}
+				return mustJSON(t, live), nil
+			}}
+			err := cluster.VerifyCommittedEnvironmentRetirement(t.Context(), r, final, set(next), set(old))
+			if (err == nil) != (scenario == "retired") {
+				t.Fatalf("unexpected retirement verification result: %v", err)
+			}
+			if scenario == "retired" && calls != 1 {
+				t.Fatalf("expected one read, got %d", calls)
+			}
+		})
+	}
+}
+
 func TestEnvironmentRetirementRejectsDriftAndForeignOwnership(t *testing.T) {
 	r, old, next, cluster := retirementFixture(t)
 	base := retirementLive(t, r, old)
