@@ -7,12 +7,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/servingidentity"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 )
@@ -46,37 +46,11 @@ func (s *Server) privateDNSReceiptMember(claims platformcontrol.PlatformComponen
 }
 
 func dnsServiceSelectsPod(svc corev1.Service, pod corev1.Pod) bool {
-	if len(svc.Spec.Selector) == 0 {
-		return false
-	}
-	for key, value := range svc.Spec.Selector {
-		if pod.Labels[key] != value {
-			return false
-		}
-	}
-	return true
+	return servingidentity.ServiceSelectsPod(svc, pod)
 }
 
 func publicDNSTransportForNode(services []corev1.Service, node corev1.Node, namespace string) (*corev1.Service, int) {
-	var selected *corev1.Service
-	for i := range services {
-		svc := &services[i]
-		public, local := false, false
-		for _, port := range svc.Spec.Ports {
-			public = public || port.Port == 53
-		}
-		for _, address := range node.Status.Addresses {
-			local = local || slices.Contains(svc.Spec.ExternalIPs, address.Address)
-		}
-		if !public || !local {
-			continue
-		}
-		if selected != nil || !validDNSPublicTransport(*svc, namespace) {
-			return nil, http.StatusConflict
-		}
-		selected = svc
-	}
-	return selected, http.StatusOK
+	return servingidentity.PublicDNSTransportForNode(services, node, namespace)
 }
 
 type dnsPrivatePublicGuard struct {

@@ -2,28 +2,22 @@ package api
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"fugue/internal/kubeauth"
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/servingidentity"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
-const dnsTransportManager = "fugue-dns-transport"
+const dnsTransportManager = servingidentity.DNSTransportManager
 
 // The physical process owner remains node-scoped; neutral consumer receipts
 // additionally bind their explicit cell. Only the uniquely selected public
@@ -222,83 +216,9 @@ func observeDNSBackendMetadataRead(ctx context.Context, node, stage string, read
 }
 
 func dnsBackendPodReady(pod corev1.Pod) bool {
-	for _, condition := range pod.Status.Conditions {
-		if condition.Type == corev1.PodReady {
-			return condition.Status == corev1.ConditionTrue
-		}
-	}
-	return false
-}
-
-// Match the fields owned by the independent transport reconciler. An unrelated
-// live edit must not silently become new heartbeat authority.
-func validDNSPublicTransport(svc corev1.Service, namespace string) bool {
-	generation, err := strconv.ParseInt(svc.Annotations["transport.fugue.dev/generation"], 10, 64)
-	if err != nil || generation <= 0 || svc.Name == "" || svc.UID == "" || svc.ResourceVersion == "" || svc.Namespace != namespace || svc.DeletionTimestamp != nil || svc.Labels["app.kubernetes.io/managed-by"] != dnsTransportManager || svc.Spec.Type != corev1.ServiceTypeClusterIP || svc.Spec.ExternalTrafficPolicy != corev1.ServiceExternalTrafficPolicyLocal || svc.Spec.InternalTrafficPolicy == nil || *svc.Spec.InternalTrafficPolicy != corev1.ServiceInternalTrafficPolicyLocal || svc.Spec.PublishNotReadyAddresses || len(svc.Spec.Selector) == 0 || len(svc.Spec.ExternalIPs) != 1 || len(svc.Spec.Ports) != 2 {
-		return false
-	}
-	ports := make([]map[string]any, 0, 2)
-	protocols := map[corev1.Protocol]bool{}
-	for _, port := range svc.Spec.Ports {
-		if port.Port != 53 || port.TargetPort.Type != intstr.Int || port.TargetPort.IntVal <= 0 || port.TargetPort.IntVal > 65535 || port.Name == "" || (port.Protocol != corev1.ProtocolTCP && port.Protocol != corev1.ProtocolUDP) || protocols[port.Protocol] {
-			return false
-		}
-		protocols[port.Protocol] = true
-		ports = append(ports, map[string]any{"name": port.Name, "protocol": port.Protocol, "port": port.Port, "targetPort": port.TargetPort.IntVal})
-	}
-	spec := map[string]any{"type": svc.Spec.Type, "externalIPs": svc.Spec.ExternalIPs, "externalTrafficPolicy": svc.Spec.ExternalTrafficPolicy, "internalTrafficPolicy": *svc.Spec.InternalTrafficPolicy, "publishNotReadyAddresses": false, "selector": svc.Spec.Selector, "ports": ports}
-	raw, err := json.Marshal(spec)
-	digest := sha256.Sum256(raw)
-	return err == nil && svc.Annotations["transport.fugue.dev/digest"] == "sha256:"+hex.EncodeToString(digest[:])
+	return servingidentity.PodReady(pod)
 }
 
 func dnsBackendEndpointsMatch(svc corev1.Service, pod corev1.Pod, slices []discoveryv1.EndpointSlice, positive bool) bool {
-	addresses := map[string]bool{}
-	for _, ip := range pod.Status.PodIPs {
-		addresses[ip.IP] = true
-	}
-	addresses[pod.Status.PodIP] = true
-	seen := map[string]bool{}
-	matched := false
-	for _, slice := range slices {
-		owner := metav1.GetControllerOf(&slice)
-		if slice.UID == "" || slice.Namespace != svc.Namespace || slice.DeletionTimestamp != nil || slice.Labels[discoveryv1.LabelServiceName] != svc.Name || owner == nil || owner.APIVersion != "v1" || owner.Kind != "Service" || owner.Name != svc.Name || owner.UID != svc.UID || len(slice.Ports) != len(svc.Spec.Ports) {
-			return false
-		}
-		for _, required := range svc.Spec.Ports {
-			found := 0
-			for _, port := range slice.Ports {
-				if port.Name != nil && *port.Name == required.Name && port.Protocol != nil && *port.Protocol == required.Protocol && port.Port != nil && *port.Port == required.TargetPort.IntVal {
-					found++
-				}
-			}
-			if found != 1 {
-				return false
-			}
-		}
-		for _, endpoint := range slice.Endpoints {
-			if endpoint.NodeName == nil {
-				return false
-			}
-			if *endpoint.NodeName != pod.Spec.NodeName {
-				continue // Local traffic never selects a backend on another node.
-			}
-			ref := endpoint.TargetRef
-			if ref == nil || ref.Kind != "Pod" || (ref.APIVersion != "" && ref.APIVersion != "v1") || ref.Namespace != pod.Namespace || ref.Name != pod.Name || ref.UID != pod.UID || len(endpoint.Addresses) == 0 || endpoint.Conditions.Terminating != nil && *endpoint.Conditions.Terminating {
-				return false
-			}
-			if positive && (endpoint.Conditions.Ready == nil || !*endpoint.Conditions.Ready || endpoint.Conditions.Serving != nil && !*endpoint.Conditions.Serving) {
-				return false
-			}
-			for _, address := range endpoint.Addresses {
-				ip, err := netip.ParseAddr(address)
-				if err != nil || !addresses[address] || seen[address] || (slice.AddressType == discoveryv1.AddressTypeIPv4) != ip.Is4() || (slice.AddressType != discoveryv1.AddressTypeIPv4 && slice.AddressType != discoveryv1.AddressTypeIPv6) {
-					return false
-				}
-				seen[address] = true
-			}
-			matched = true
-		}
-	}
-	return matched
+	return servingidentity.EndpointsMatch(svc, pod, slices, positive)
 }

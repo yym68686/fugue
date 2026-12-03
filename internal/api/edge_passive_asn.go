@@ -9,11 +9,12 @@ import (
 	"time"
 
 	"fugue/internal/api/internal/passiveobservation"
-	"fugue/internal/dnsserver"
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/passiveasn"
+	"fugue/internal/passiveasn/backendproof"
 	"fugue/internal/passiveasn/checkpoint"
+	"fugue/internal/passiveasn/evidence"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformsafety"
@@ -75,8 +76,7 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 	var edgeIDs []string
 	var eligible []model.EdgeNode
 	for _, node := range nodes {
-		if !node.Healthy || !edgeNodeHeartbeatFresh(node, now) || node.Draining || node.RouteBundleVersion == "" ||
-			node.PublicIPv4 == "" && node.PublicIPv6 == "" {
+		if !evidence.EligibleFront(node, now) {
 			continue
 		}
 		if _, exists := identities[node.ID]; exists {
@@ -365,42 +365,12 @@ func (s *Server) observePassiveASNDNS(ctx context.Context, policies []platformco
 			continue
 		}
 		window.DNSReads++
-		loaded := read.Snapshot.Publication.Loaded
-		proof := passiveASNDNSProof{Process: read.Snapshot.ProcessID, PodUID: read.Backend.PodUID, ScopeKey: read.scopeKey}
-		if loaded != nil && loaded.ArtifactID != "" && loaded.Digest != "" && loaded.ReleaseSetID != "" &&
-			loaded.ReleaseChannel == model.PlatformArtifactReleaseChannelFull && !read.Snapshot.Publication.ServingLKG {
-			proof.Publication = *loaded
-		}
-		for _, receipt := range read.Snapshot.Receipts {
-			if receipt.ProcessID != read.Snapshot.ProcessID || receipt.ObservedAt.Before(window.ObservedAt.Add(-10*time.Minute)) ||
-				receipt.ObservedAt.After(read.EvaluatedAt) {
-				continue
-			}
-			ecs, hint, valid := dnsserver.DecisionECSCoverage(receipt)
-			if valid {
-				window.DNSAnswers++
-			}
-			if ecs {
-				window.DNSECS++
-			}
-			if hint {
-				window.DNSASNHints++
-			}
-			if valid && proof.Publication.ArtifactID != "" && receipt.AnswerPublication != nil &&
-				*receipt.AnswerPublication == proof.Publication {
-				proof.WireVerified = true
-				if ecs {
-					for _, record := range receipt.Records {
-						if record.PassiveASN != nil && record.PassiveASN.ASN != 0 && record.PassiveASN.ObservationDigest != "" {
-							proof.Verified = true
-							break
-						}
-					}
-				}
-			}
-		}
-		if proof.Publication.ArtifactID != "" && proof.PodUID != "" {
-			window.dnsProofs[policy.NodeID] = proof
+		observed := backendproof.ObserveDNS(read.Snapshot, read.Backend.PodUID, read.scopeKey, window.ObservedAt, read.EvaluatedAt)
+		window.DNSAnswers += observed.Answers
+		window.DNSECS += observed.ECS
+		window.DNSASNHints += observed.ASNHints
+		if observed.Proof.Publication.ArtifactID != "" && observed.Proof.PodUID != "" {
+			window.dnsProofs[policy.NodeID] = observed.Proof
 		}
 	}
 }

@@ -49,6 +49,27 @@ Pod-scoped server certificate, while wrong audiences, missing Pod bindings,
 and unapproved workload or image identities are denied. This does not prove
 production RBAC, network isolation, or serving workload enrollment.
 
+The observation worker can run a disabled-by-default collection shadow
+with `FUGUE_OBSERVATION_PASSIVE_ASN_SHADOW_CREDENTIAL_DIR` and
+`FUGUE_OBSERVATION_PASSIVE_ASN_SHADOW_NAMESPACE`. This path does not extend
+the serving API, acquire its scheduler lock, write a Passive ASN checkpoint,
+or collect when the committed owner is not the API. It requires the bounded
+owner, route inventory, signed client mapping and DNS candidate database
+functions, not direct consumer table access or checkpoint write permission.
+It reads Service, Pod and EndpointSlice metadata in the declared namespace
+and individual Node metadata for DNS, without Pod proxy or Kubernetes write
+access. Direct diagnostic connections require mTLS and an EndpointSlice
+address for the selected local Pod. Replace or change the selected metadata
+during a read and the result is discarded.
+
+`/passive-asn-shadow/metrics` on the worker exports only collection state and
+counts. A stale projection, empty fleet and incomplete pass are distinct.
+A DNS journal read, wire-verified receipt and ASN-verified receipt are
+separate counts. A complete collection pass is not classification parity,
+an authorization to publish, or a reason to transfer the writer. Enabling a
+production canary also requires Pod-scoped enrollment, explicit production
+network policy, and a separate declaration that leaves the API as writer.
+
 ### Automation Shadow compatibility
 
 The API-owned scheduler saves completed policy windows to PostgreSQL under its

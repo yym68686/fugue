@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"reflect"
 	"strconv"
-	"strings"
 	"time"
 
 	"fugue/internal/frontnetwork"
@@ -17,10 +16,10 @@ import (
 	"fugue/internal/kubeauth"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/servingidentity"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	"k8s.io/apimachinery/pkg/labels"
-	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
 var errPublicFrontConnectionMissing = errors.New("connection_missing")
@@ -88,78 +87,11 @@ func (s *Server) handleReadEdgePublicNetworkObservation(writer http.ResponseWrit
 }
 
 func publicFrontService(services []corev1.Service, node model.EdgeNode, namespace string) (*corev1.Service, error) {
-	var selected *corev1.Service
-	for index := range services {
-		service := &services[index]
-		public := false
-		for _, address := range service.Spec.ExternalIPs {
-			public = public || address != "" && (address == node.PublicIPv4 || address == node.PublicIPv6)
-		}
-		https := false
-		for _, port := range service.Spec.Ports {
-			https = https || port.Port == 443 && port.Protocol == corev1.ProtocolTCP
-		}
-		if !public || !https {
-			continue
-		}
-		if selected != nil || service.Namespace != namespace || service.UID == "" || service.ResourceVersion == "" || service.DeletionTimestamp != nil || service.Spec.Type != corev1.ServiceTypeClusterIP || service.Spec.ExternalTrafficPolicy != corev1.ServiceExternalTrafficPolicyLocal || service.Spec.PublishNotReadyAddresses || len(service.Spec.Selector) == 0 || service.Labels["app.kubernetes.io/managed-by"] != "fugue-front-serving-transport" || service.Annotations["transport.fugue.dev/phase"] != "serving" {
-			return nil, errors.New("ambiguous or invalid public Front transport")
-		}
-		generation, err := strconv.ParseUint(service.Annotations["transport.fugue.dev/generation"], 10, 64)
-		if err != nil || generation == 0 {
-			return nil, errors.New("public Front transport generation unavailable")
-		}
-		ports := []map[string]any{}
-		for _, port := range service.Spec.Ports {
-			if port.TargetPort.Type != intstr.Int || port.TargetPort.IntVal != port.Port || port.Protocol != corev1.ProtocolTCP || port.Name == "" || (port.Port != 80 && port.Port != 443) || port.NodePort != 0 || port.AppProtocol != nil {
-				return nil, errors.New("public Front transport ports invalid")
-			}
-			ports = append(ports, map[string]any{"name": port.Name, "protocol": port.Protocol, "port": port.Port, "targetPort": port.TargetPort.IntVal})
-		}
-		projection := map[string]any{"type": service.Spec.Type, "selector": service.Spec.Selector, "ports": ports, "externalIPs": service.Spec.ExternalIPs, "externalTrafficPolicy": service.Spec.ExternalTrafficPolicy, "publishNotReadyAddresses": false}
-		digest, err := platformconfig.Digest(projection)
-		if err != nil || digest != service.Annotations["transport.fugue.dev/digest"] {
-			return nil, errors.New("public Front transport declaration mismatch")
-		}
-		selected = service
-	}
-	if selected == nil {
-		return nil, errors.New("public Front transport unavailable")
-	}
-	return selected, nil
+	return servingidentity.FrontService(services, node, namespace)
 }
 
 func publicFrontPod(service corev1.Service, pods []corev1.Pod, node model.EdgeNode) (*corev1.Pod, int, error) {
-	var selected *corev1.Pod
-	port := 0
-	for index := range pods {
-		pod := &pods[index]
-		if pod.Spec.NodeName != node.ID || !dnsServiceSelectsPod(service, *pod) {
-			continue
-		}
-		if selected != nil || pod.DeletionTimestamp != nil || pod.UID == "" || pod.ResourceVersion == "" || pod.Namespace != service.Namespace || !dnsBackendPodReady(*pod) || pod.Labels["fugue.io/edge-group-id"] != node.EdgeGroupID {
-			return nil, 0, errors.New("ambiguous or unready public Front pod")
-		}
-		for _, container := range pod.Spec.Containers {
-			if container.Name != "edge-front" || len(container.Command) != 1 || container.Command[0] != "/usr/local/bin/fugue-edge-front" || !strings.Contains(container.Image, "@sha256:") {
-				continue
-			}
-			for _, status := range pod.Status.ContainerStatuses {
-				if status.Name == container.Name && status.Ready && status.State.Running != nil && strings.TrimPrefix(status.ImageID, "docker-pullable://") == container.Image {
-					for _, listener := range container.Ports {
-						if listener.Name == "health" && listener.Protocol == corev1.ProtocolTCP && listener.ContainerPort > 0 && listener.ContainerPort <= 65535 {
-							port = int(listener.ContainerPort)
-						}
-					}
-				}
-			}
-		}
-		selected = pod
-	}
-	if selected == nil || port == 0 {
-		return nil, 0, errors.New("public Front process identity unavailable")
-	}
-	return selected, port, nil
+	return servingidentity.FrontPod(service, pods, node)
 }
 
 type publicFrontBinding struct {

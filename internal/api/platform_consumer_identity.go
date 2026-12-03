@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -16,39 +15,17 @@ import (
 
 	"fugue/internal/httpx"
 	"fugue/internal/model"
-	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/servingidentity"
 )
 
-const platformConsumerIdentityAnnotation = "fugue.pro/consumer-identity"
+const platformConsumerIdentityAnnotation = servingidentity.ConsumerPolicyAnnotation
 const platformConsumerIdentityTTL = 2 * time.Minute
 
-// Operator-managed Pod metadata authorizes component capabilities;
-// callers cannot choose their component, node, scope or artifact kinds.
-type platformConsumerIdentityPolicy struct {
-	Version       string   `json:"version"`
-	Component     string   `json:"component"`
-	ScopeKey      string   `json:"scope_key"`
-	ArtifactKinds []string `json:"artifact_kinds"`
-	AuthorityID   string   `json:"authority_id,omitempty"`
-}
+type platformConsumerIdentityPolicy = servingidentity.ConsumerPolicy
 
 func decodePlatformConsumerIdentityPolicy(raw string) (platformConsumerIdentityPolicy, bool) {
-	var policy platformConsumerIdentityPolicy
-	decoder := json.NewDecoder(bytes.NewBufferString(raw))
-	decoder.DisallowUnknownFields()
-	valid := len(raw) <= 4096 && decoder.Decode(&policy) == nil && decoder.Decode(&struct{}{}) == io.EOF && policy.Version == "v1" && policy.Component != "" && policy.ScopeKey != "" && policy.ScopeKey == strings.ToLower(strings.TrimSpace(policy.ScopeKey)) && len(policy.ArtifactKinds) > 0
-	if policy.AuthorityID != "" {
-		_, err := platformcontrol.PlatformConsumerID(policy.Component, "validation-node", policy.AuthorityID)
-		valid = valid && err == nil && (policy.Component == model.PlatformConsumerComponentEdgeWorker || policy.Component == model.PlatformConsumerComponentEdgeControl || policy.Component == model.PlatformConsumerComponentDNSServer)
-	}
-	if strings.HasPrefix(policy.ScopeKey, "authority-cell:") {
-		valid = valid && policy.AuthorityID != "" && policy.ScopeKey == platformconfig.AuthorityCellScope(policy.AuthorityID)
-	}
-	if policy.Component == model.PlatformConsumerComponentEdgeControl {
-		valid = valid && policy.AuthorityID != "" && (policy.ScopeKey == "global" || policy.ScopeKey == platformconfig.AuthorityCellScope(policy.AuthorityID)) && len(policy.ArtifactKinds) == 1 && policy.ArtifactKinds[0] == model.PlatformArtifactKindEdgeRouteIntent
-	}
-	return policy, valid
+	return servingidentity.DecodeConsumerPolicy(raw)
 }
 
 func (s *Server) handleExchangePlatformConsumerIdentity(w http.ResponseWriter, r *http.Request) {

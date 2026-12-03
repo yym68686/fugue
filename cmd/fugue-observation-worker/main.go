@@ -43,6 +43,10 @@ func run(ctx context.Context, addr, dsn string, logger *log.Logger) error {
 	samplePolicyPath := os.Getenv("FUGUE_OBSERVATION_SAMPLE_RETENTION_POLICY_FILE")
 	heartbeatPolicyPath := os.Getenv("FUGUE_OBSERVATION_HEARTBEAT_RETENTION_POLICY_FILE")
 	heartbeatKeysPath := os.Getenv("FUGUE_OBSERVATION_HEARTBEAT_AUDIT_KEYS_FILE")
+	var passiveShadow *passiveASNShadow
+	if directory := os.Getenv("FUGUE_OBSERVATION_PASSIVE_ASN_SHADOW_CREDENTIAL_DIR"); directory != "" {
+		passiveShadow = newPassiveASNShadow(storage, os.Getenv("FUGUE_OBSERVATION_PASSIVE_ASN_SHADOW_NAMESPACE"), directory)
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ok\n"))
@@ -64,6 +68,9 @@ func run(ctx context.Context, addr, dsn string, logger *log.Logger) error {
 		progress, err := storage.ReadEdgeQualityRollupWorkerProgress(read)
 		writeProgressMetrics(w, progress, err)
 	})
+	if passiveShadow != nil {
+		mux.HandleFunc("GET /passive-asn-shadow/metrics", passiveShadow.metrics)
+	}
 	if qualityRetention {
 		mux.HandleFunc("GET /maintenance/metrics", evidenceRetentionMetrics(storage))
 		mux.HandleFunc("GET /maintenance/readyz", func(w http.ResponseWriter, r *http.Request) {
@@ -120,6 +127,14 @@ func run(ctx context.Context, addr, dsn string, logger *log.Logger) error {
 	defer stopWorker()
 	done := make(chan struct{})
 	var maintenanceDone []<-chan struct{}
+	if passiveShadow != nil {
+		shadowDone := make(chan struct{})
+		maintenanceDone = append(maintenanceDone, shadowDone)
+		go func() {
+			defer close(shadowDone)
+			passiveShadow.run(workerCtx)
+		}()
+	}
 	if qualityRetention {
 		retentionDone := make(chan struct{})
 		maintenanceDone = append(maintenanceDone, retentionDone)

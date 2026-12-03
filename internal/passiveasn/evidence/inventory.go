@@ -20,6 +20,21 @@ type RouteNode struct {
 	LastHeartbeatAt    *time.Time `json:"last_heartbeat_at,omitempty"`
 }
 
+// EligibleFront uses successful route-sync activity or a fresh heartbeat.
+// A route need not be re-published to observe an already serving Front.
+func EligibleFront(node model.EdgeNode, now time.Time) bool {
+	if !node.Healthy || node.Draining || node.RouteBundleVersion == "" ||
+		node.PublicIPv4 == "" && node.PublicIPv6 == "" {
+		return false
+	}
+	for _, seen := range []*time.Time{node.LastHeartbeatAt, node.LastSeenAt} {
+		if seen != nil && !seen.IsZero() && now.Sub(*seen) <= 90*time.Second {
+			return true
+		}
+	}
+	return false
+}
+
 func ProjectRouteNode(node model.EdgeNode) RouteNode {
 	return RouteNode{ID: node.ID, GroupID: node.EdgeGroupID, IPv4: node.PublicIPv4, IPv6: node.PublicIPv6,
 		RouteBundleVersion: node.RouteBundleVersion, Healthy: node.Healthy, Draining: node.Draining,
