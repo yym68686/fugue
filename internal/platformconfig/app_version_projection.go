@@ -27,46 +27,12 @@ func PlanAppVersionReadiness(base *DNSReadinessPlan, policy PolicySnapshot, cach
 	if policy.PublicationRole != "" || policy.Scope != GlobalScopeKey {
 		return nil, bad
 	}
-	next := policy
-	next.TrafficConstraints = slices.Clone(policy.TrafficConstraints)
-	i := slices.IndexFunc(next.TrafficConstraints, func(r TrafficPolicyConstraint) bool { return r.AppID == desired.AppID })
-	if i < 0 {
-		return nil, bad
-	}
-	old := next.TrafficConstraints[i]
-	sameBoundary := desired
-	sameBoundary.Mode, sameBoundary.StableReleaseID, sameBoundary.CandidateReleaseID = old.Mode, old.StableReleaseID, old.CandidateReleaseID
-	sameBoundary.StableWeight, sameBoundary.CandidateWeight = old.StableWeight, old.CandidateWeight
-	if old != sameBoundary {
-		return nil, bad
-	}
-	next.TrafficConstraints[i] = desired
-	project := func(rows []CompiledRoute, p PolicySnapshot) (model.EdgeRouteIntentSnapshot, error) {
-		content := map[string]any{"routes": rows, "policy": p}
-		if cachePolicies != nil {
-			content["cache_policies"] = cachePolicies
-		}
-		return ProjectRouteArtifact(model.PlatformArtifact{Content: content})
-	}
-	prior, err := project(before, policy)
-	if err != nil {
-		return nil, err
-	}
-	successor, err := project(after, next)
+	scope, err := projectAppVersionProofs(policy, cachePolicies, desired, before, after)
 	if err != nil {
 		return nil, err
 	}
 	if base == nil {
 		return nil, nil
-	}
-	type pair struct{ prior, next model.EdgeRouteIntent }
-	scope := make(map[appVersionPath]pair, len(prior.Routes))
-	for i, r := range prior.Routes {
-		n := successor.Routes[i]
-		if n.Hostname != r.Hostname || n.PathPrefix != r.PathPrefix {
-			return nil, bad
-		}
-		scope[appVersionPath{r.Hostname, r.PathPrefix}] = pair{r, n}
 	}
 	type target struct {
 		appVersionPath
@@ -82,11 +48,7 @@ func PlanAppVersionReadiness(base *DNSReadinessPlan, policy PolicySnapshot, cach
 		k := target{path, p.EdgeGroupID}
 		edit, exists := edits[k]
 		if !exists {
-			beforeDigest, err := routeproof.Digest(routebinding.FromIntent(r.prior, p.EdgeGroupID))
-			if err != nil {
-				return nil, err
-			}
-			afterDigest, err := routeproof.Digest(routebinding.FromIntent(r.next, p.EdgeGroupID))
+			beforeDigest, afterDigest, err := appVersionProofDigests(r, p.EdgeGroupID)
 			if err != nil {
 				return nil, err
 			}
@@ -107,6 +69,65 @@ func PlanAppVersionReadiness(base *DNSReadinessPlan, policy PolicySnapshot, cach
 		return cloneAppVersionReadinessPlan(base), nil
 	}
 	return ComposeAppVersionReadiness(base, policy.DNSReadiness, changes)
+}
+
+type appVersionProofPair struct{ prior, next model.EdgeRouteIntent }
+
+func appVersionSuccessorPolicy(policy PolicySnapshot, desired TrafficPolicyConstraint) (PolicySnapshot, error) {
+	i := slices.IndexFunc(policy.TrafficConstraints, func(r TrafficPolicyConstraint) bool { return r.AppID == desired.AppID })
+	if i < 0 {
+		return PolicySnapshot{}, ErrAppVersionChangeNotIsolated
+	}
+	old := policy.TrafficConstraints[i]
+	sameBoundary := desired
+	sameBoundary.Mode, sameBoundary.StableReleaseID, sameBoundary.CandidateReleaseID = old.Mode, old.StableReleaseID, old.CandidateReleaseID
+	sameBoundary.StableWeight, sameBoundary.CandidateWeight = old.StableWeight, old.CandidateWeight
+	if old != sameBoundary {
+		return PolicySnapshot{}, ErrAppVersionChangeNotIsolated
+	}
+	policy.TrafficConstraints = slices.Clone(policy.TrafficConstraints)
+	policy.TrafficConstraints[i] = desired
+	return policy, nil
+}
+
+func projectAppVersionProofs(policy PolicySnapshot, cachePolicies any, desired TrafficPolicyConstraint, before, after []CompiledRoute) (map[appVersionPath]appVersionProofPair, error) {
+	next, err := appVersionSuccessorPolicy(policy, desired)
+	if err != nil {
+		return nil, err
+	}
+	project := func(rows []CompiledRoute, p PolicySnapshot) (model.EdgeRouteIntentSnapshot, error) {
+		content := map[string]any{"routes": rows, "policy": p}
+		if cachePolicies != nil {
+			content["cache_policies"] = cachePolicies
+		}
+		return ProjectRouteArtifact(model.PlatformArtifact{Content: content})
+	}
+	prior, err := project(before, policy)
+	if err != nil {
+		return nil, err
+	}
+	successor, err := project(after, next)
+	if err != nil {
+		return nil, err
+	}
+	scope := make(map[appVersionPath]appVersionProofPair, len(prior.Routes))
+	for i, r := range prior.Routes {
+		n := successor.Routes[i]
+		if n.Hostname != r.Hostname || n.PathPrefix != r.PathPrefix {
+			return nil, ErrAppVersionChangeNotIsolated
+		}
+		scope[appVersionPath{r.Hostname, r.PathPrefix}] = appVersionProofPair{r, n}
+	}
+	return scope, nil
+}
+
+func appVersionProofDigests(p appVersionProofPair, group string) (string, string, error) {
+	before, err := routeproof.Digest(routebinding.FromIntent(p.prior, group))
+	if err != nil {
+		return "", "", err
+	}
+	after, err := routeproof.Digest(routebinding.FromIntent(p.next, group))
+	return before, after, err
 }
 
 // AppVersionReadinessDigest compares the application requirements and every

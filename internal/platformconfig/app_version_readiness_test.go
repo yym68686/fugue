@@ -115,7 +115,7 @@ func TestPlanAppVersionReadinessMatchesFullCompiler(t *testing.T) {
 	route.ServicePort = 8080
 	sibling := RouteIntent{Hostname: route.Hostname, PathPrefix: "/", AppID: "sibling", TenantID: route.TenantID,
 		Enabled: true, Status: model.EdgeRouteStatusActive, RoutePolicy: model.EdgeRoutePolicyEnabled, UpstreamURL: "http://sibling:8080"}
-	compile := func() ([]CompiledRoute, DNSArtifactPayload) {
+	compile := func() ([]CompiledRoute, DNSArtifactPayload, model.PlatformArtifact) {
 		t.Helper()
 		result, err := Compile(req)
 		if err != nil {
@@ -134,9 +134,10 @@ func TestPlanAppVersionReadinessMatchesFullCompiler(t *testing.T) {
 		if err != nil || json.Unmarshal(raw, &rows) != nil || len(rows) != 2 || rows[1].AppID != route.AppID {
 			t.Fatal("unexpected compiled application path", err)
 		}
-		return rows[1:], dns
+		return rows[1:], dns, result.RouteArtifact
 	}
 	req.Policy.Scope = GlobalScopeKey
+	req.Intent.Scope = GlobalScopeKey
 	req.Intent.DNS[0].Application.IPv4Policy = "dual_stack_required"
 	req.Intent.DNS[0].Application.IPv6Policy = "dual_stack_required"
 	rec := req.Intent.DNS[0]
@@ -182,7 +183,7 @@ func TestPlanAppVersionReadinessMatchesFullCompiler(t *testing.T) {
 	promoted := stable
 	promoted.StableReleaseID = "candidate"
 	req.Policy.TrafficConstraints = []TrafficPolicyConstraint{stable}
-	rows, prior := compile()
+	rows, prior, baseline := compile()
 	plan := prior.ReadinessPlan
 	if len(plan.Probes) != 8 || len(plan.Records) != 2 || len(prior.Records) != 4 {
 		t.Fatalf("fixture did not exercise both names, address families and paths: %+v", plan)
@@ -195,12 +196,13 @@ func TestPlanAppVersionReadinessMatchesFullCompiler(t *testing.T) {
 		t.Run(phase.name, func(t *testing.T) {
 			req.Policy.TrafficConstraints = []TrafficPolicyConstraint{phase.policy}
 			route.DeploymentGeneration, route.CacheNamespace = phase.epoch, route.AppID+"_"+phase.epoch
-			nextRows, next := compile()
+			nextRows, next, successor := compile()
 			full := next.ReadinessPlan
-			delta, err := PlanAppVersionReadiness(plan, prior.Policy, req.Intent.CachePolicies, phase.policy, route.RuntimeID, phase.epoch, rows, nextRows)
+			proofs, err := PlanAppVersionProofs(req.Intent, baseline, prior, phase.policy, route.RuntimeID, phase.epoch, rows, nextRows)
 			if err != nil {
 				t.Fatal(err)
 			}
+			delta := proofs.DNS
 			if !reflect.DeepEqual(delta, full) {
 				t.Fatalf("scoped requirements differ from full compiler\n got %+v\nwant %+v", delta, full)
 			}
@@ -211,7 +213,10 @@ func TestPlanAppVersionReadinessMatchesFullCompiler(t *testing.T) {
 			if reflect.DeepEqual(plan, delta) {
 				t.Fatal("DNS readiness still expects the predecessor's route")
 			}
-			plan, rows, prior = full, nextRows, next
+			if _, err := PlanAppVersionProofs(req.Intent, successor, prior, phase.policy, route.RuntimeID, phase.epoch, rows, nextRows); !errors.Is(err, ErrAppVersionChangeNotIsolated) {
+				t.Fatal("route from a different publication was accepted", err)
+			}
+			plan, rows, prior, baseline = full, nextRows, next, successor
 		})
 	}
 }
