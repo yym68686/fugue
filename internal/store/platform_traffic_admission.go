@@ -48,6 +48,10 @@ func validateLeasedTrafficAdmissionWithTrace(state *storeProjection, parent mode
 		return nil
 	}
 	ids, _ := parent.Content["artifact_ids"].([]any)
+	version, err := platformconfig.AppVersionPublicationFromArtifact(parent)
+	if err != nil || version != nil && !version.ValidUntil.After(now) {
+		return fail("application version evidence is invalid or expired")
+	}
 	role, _ := parent.Content["publication_role"].(string)
 	cellRoutes := role == platformconfig.PublicationRoleCellRoutes
 	cellDNS := role == platformconfig.PublicationRoleCellDNS
@@ -83,7 +87,7 @@ func validateLeasedTrafficAdmissionWithTrace(state *storeProjection, parent mode
 			sharedHostTLS = sharedHostTLS || required
 		}
 	}
-	if !leased && !cellRoutes && !cellDNS && !sharedHostTLS {
+	if !leased && !cellRoutes && !cellDNS && !sharedHostTLS && version == nil {
 		return nil
 	}
 	kinds, _ := parent.Content["artifact_kinds"].([]any)
@@ -169,7 +173,7 @@ func validateLeasedTrafficAdmissionWithTrace(state *storeProjection, parent mode
 		}
 		count, cohorts := 0, map[string]bool{}
 		for _, expected := range platformcontrol.ProjectExpectedConsumerOwners(*latest).Consumers {
-			if !expected.Required || len(groups) > 0 && !platformconfig.TrafficCanaryContains(groups, expected.Cohort) {
+			if !expected.Required || version == nil && len(groups) > 0 && !platformconfig.TrafficCanaryContains(groups, expected.Cohort) {
 				continue
 			}
 			if trace != nil {
@@ -202,6 +206,9 @@ func validateLeasedTrafficAdmissionWithTrace(state *storeProjection, parent mode
 				// A historical process version cannot veto a recovered reader.
 				if !trafficCapabilityFactFresh(expected, fact, now) {
 					continue
+				}
+				if version != nil && !slices.Contains(fact.CompatibilityCapabilities, platformcontrol.AppVersionReleaseCapabilityV1) {
+					return platformReleaseRejected(PlatformReleaseStageTrafficCapabilityPending, fail("required consumer lacks signed application version evidence capability"))
 				}
 				if sharedHostTLS && component == model.PlatformConsumerComponentEdgeWorker && !slices.Contains(fact.CompatibilityCapabilities, platformcontrol.SharedCustomHostTLSCapabilityV1) {
 					return platformReleaseRejected(PlatformReleaseStageTrafficCapabilityPending, fail("required worker lacks shared custom-host TLS capability"))

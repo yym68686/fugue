@@ -34,6 +34,7 @@ type platformCompilationSource struct {
 	hostedClaim        string
 	isolatedInput      string
 	offlinePredecessor model.PlatformPublicationPrecondition
+	appVersion         string
 }
 
 func (err *platformConfigReferenceError) Error() string { return err.reason }
@@ -95,6 +96,7 @@ func (s *Server) materializePlatformCompilation(ctx context.Context, compiled pl
 			bindingOnly.hostedClaim = ""
 			bindingOnly.isolatedInput = ""
 			bindingOnly.offlinePredecessor = model.PlatformPublicationPrecondition{}
+			bindingOnly.appVersion = ""
 			if bindingOnly != source {
 				return platformConfigCompileResponse{}, store.ErrConflict
 			}
@@ -210,6 +212,13 @@ func (s *Server) materializePlatformCompilation(ctx context.Context, compiled pl
 	}
 	if len(sources) == 1 {
 		parent.Metadata[platformproducer.PolicyReleaseMetadata] = sources[0].PolicyReleaseID
+		if binding := sources[0].appVersion; binding != "" {
+			parent.Metadata[platformconfig.AppVersionPublicationMetadata] = binding
+			if _, err := platformconfig.AppVersionPublicationFromArtifact(parent); err != nil ||
+				principal.ActorType != model.ActorTypeBootstrap || principal.ActorID != platformproducer.Actor {
+				return platformConfigCompileResponse{}, store.ErrConflict
+			}
+		}
 		if sources[0].hostedClaim != "" {
 			parent.Metadata[store.HostedSuccessorMetadata] = sources[0].hostedClaim
 		}

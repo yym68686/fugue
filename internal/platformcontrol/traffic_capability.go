@@ -13,6 +13,10 @@ const StaticEdgePolicyCapabilityV1 = "static_edge_policy_v1"
 // the reported artifact has been applied, probed or verified as an LKG.
 const TrafficReleaseCapabilityV1 = "traffic_release_v1"
 
+// AppVersionReleaseCapabilityV1 understands the signed, nonrenewable
+// deadline on an application-version ReleaseSet and its route proof.
+const AppVersionReleaseCapabilityV1 = "app_version_release_v1"
+
 // CellRoutesCapabilityV1 adds the explicitly signed route/TLS-only publication
 // boundary. It never authorizes removal of DNS from a complete traffic set.
 const CellRoutesCapabilityV1 = "cell_routes_v1"

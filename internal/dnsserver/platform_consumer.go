@@ -59,7 +59,7 @@ func dnsExecutionCapabilities() []string {
 
 func dnsPlatformExecutionCapabilities() []string {
 	return append(dnsLegacyPlatformExecutionCapabilities(), platformcontrol.PhysicalLastValidCapabilityV8,
-		platformconfig.DNSManagedHostContinuityCapabilityV1, platformconfig.DNSHostedPathTransitionCapabilityV1)
+		platformconfig.DNSManagedHostContinuityCapabilityV1, platformconfig.DNSHostedPathTransitionCapabilityV1, platformcontrol.AppVersionReleaseCapabilityV1)
 }
 
 func dnsLegacyPlatformExecutionCapabilities() []string {

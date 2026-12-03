@@ -296,6 +296,19 @@ func (s *Server) reconcilePlatformConfigurationScope(ctx context.Context, scope 
 		decision = "offline_consumer_contraction"
 		return interval, s.persistProducedCompilation(ctx, policy, authority, previous, principal, *contraction, provenance, "", advance)
 	}
+	if scope == platformproducer.Scope && capture == nil {
+		advance("app_version_candidate")
+		if compiled, source := s.prepareProducedAppVersion(ctx, policy, authority); compiled != nil {
+			decision = "app_version_candidate"
+			err := s.persistProducedCompilation(ctx, policy, authority, previous, principal, *compiled, source, "", advance)
+			// A published shadow must have a chance to receive its own ACKs.
+			// The next pass either resumes that exact parent or falls back.
+			if err == nil || ctx.Err() != nil || store.PlatformReleaseFailureStage(err) != store.PlatformReleaseStageTrafficCapabilityPending {
+				return interval, err
+			}
+			return interval, nil
+		}
+	}
 	// Runtime capture includes several independently bounded network probes.
 	// Neither a new phase nor a new deadline renews evidence timestamps or
 	// relaxes policy, integrity, convergence or LKG checks.
@@ -585,6 +598,12 @@ func (s *Server) persistProducedCompilation(ctx context.Context, policy platform
 	}
 	cancelPrepare()
 	s.appendAudit(principal, "platform_config.shadow_produced", "platform_release_set", result.ReleaseArtifact.ID, "", map[string]string{"policy_release_id": authority.ID, "source_digest": provenance.SourceDigest, "business_snapshot_revision": businessRevision, "release_id": release.ID})
+	if provenance.appVersion != "" && s.log != nil {
+		binding, _ := platformconfig.AppVersionPublicationFromArtifact(result.ReleaseArtifact)
+		if binding != nil {
+			s.log.Printf("app version producer shadow app=%s revision=%d artifact=%s release=%s predecessor=%s valid_until=%s", binding.AppID, binding.Revision, result.ReleaseArtifact.ID, release.ID, binding.Predecessor.ReleaseID, binding.ValidUntil)
+		}
+	}
 	if s.log != nil {
 		s.log.Printf("platform configuration producer published policy_release=%s release=%s artifact=%s source_digest=%s business_revision=%s", authority.ID, release.ID, result.ReleaseArtifact.ID, provenance.SourceDigest, businessRevision)
 	}

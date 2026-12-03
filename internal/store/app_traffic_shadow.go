@@ -33,6 +33,19 @@ ORDER BY next_attempt_at,revision LIMIT 1`).Scan(&w.TenantID, &w.AppID, &w.Revis
 	return w, mapDBErr(err)
 }
 
+// A serving publisher can observe a new revision itself. It must not wait for
+// the independent shadow comparator's retry schedule or trust its outcome as
+// evidence of live readiness.
+func (s *Store) RecentAppTrafficPublicationWork(ctx context.Context, since time.Time) ([]AppTrafficShadowWork, error) {
+	return readRouteBusinessRows(ctx, s.db, `SELECT tenant_id,app_id,revision,enqueued_at
+FROM fugue_app_traffic_shadow WHERE outcome IN ('pending','computed','baseline_changed') AND enqueued_at >= $1
+ORDER BY enqueued_at DESC, revision DESC LIMIT 4`, func(row sqlScanner) (AppTrafficShadowWork, error) {
+		var w AppTrafficShadowWork
+		err := row.Scan(&w.TenantID, &w.AppID, &w.Revision, &w.EnqueuedAt)
+		return w, err
+	}, since)
+}
+
 func (s *Store) CaptureAppTrafficShadow(ctx context.Context, w AppTrafficShadowWork) (model.App, model.Runtime, model.AppTrafficPolicy, []model.AppRelease, error) {
 	var app model.App
 	var rt model.Runtime

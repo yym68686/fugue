@@ -136,6 +136,11 @@ func (s *Server) reconcilePendingProducedTraffic(ctx context.Context, policy pla
 	if parent.Metadata[platformproducer.PolicyReleaseMetadata] != authority.ID {
 		return recoverBaseline("producer policy revision changed", false)
 	}
+	if version, err := platformconfig.AppVersionPublicationFromArtifact(parent); err != nil {
+		return true, err
+	} else if version != nil && !version.ValidUntil.After(time.Now().Add(time.Duration(2*policy.IntervalSeconds)*time.Second)) {
+		return recoverBaseline("application version evidence is about to expire", false)
+	}
 	if time.Since(current.ReleasedAt) >= time.Duration(settings.RolloutTimeoutSeconds)*time.Second {
 		return recoverBaseline(trafficPublicationTimeoutReason, false)
 	}
@@ -246,11 +251,12 @@ func (s *Server) resumeProducedShadow(ctx context.Context, policy platformproduc
 			}
 			return true, nil
 		}
-		if keepDNSShadowForRetryableAdmission(policy, shadow, stage, time.Now()) && ctx.Err() == nil {
+		if (keepDNSShadowForRetryableAdmission(policy, shadow, stage, time.Now()) ||
+			keepAppVersionShadowForRetryableAdmission(policy, parent, shadow, stage, time.Now())) && ctx.Err() == nil {
 			// The next reconcile checks the same signed candidate. Do not
 			// repeatedly move the fence while the consumers are still probing.
 			if s.log != nil {
-				s.log.Printf("DNS producer waiting on shadow admission stage=%s artifact=%s release=%s", stage, parent.ID, shadow.ID)
+				s.log.Printf("producer waiting on shadow admission stage=%s artifact=%s release=%s", stage, parent.ID, shadow.ID)
 			}
 			return true, nil
 		}

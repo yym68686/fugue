@@ -24,7 +24,7 @@ import (
 func CompileAppVersionCandidate(before CompileRequest, priorRoute, priorDNS, priorTLS model.PlatformArtifact,
 	desired TrafficPolicyConstraint, runtime, generation string, oldRoutes, newRoutes []CompiledRoute,
 	observed []ReleaseObservation, at time.Time) (CompileResult, error) {
-	return compileAppVersionCandidate(before, priorRoute, priorDNS, priorTLS, desired, runtime, generation, oldRoutes, newRoutes, observed, at, nil)
+	return compileAppVersionCandidate(before, priorRoute, priorDNS, priorTLS, desired, runtime, generation, oldRoutes, newRoutes, observed, at, nil, nil)
 }
 
 // CompileAppVersionCandidateWithCustody uses the normal hosted publisher's
@@ -33,12 +33,20 @@ func CompileAppVersionCandidate(before CompileRequest, priorRoute, priorDNS, pri
 func CompileAppVersionCandidateWithCustody(before CompileRequest, priorRoute, priorDNS, priorTLS model.PlatformArtifact,
 	desired TrafficPolicyConstraint, runtime, generation string, oldRoutes, newRoutes []CompiledRoute,
 	observed []ReleaseObservation, at time.Time, source HostedAddressSource) (CompileResult, error) {
-	return compileAppVersionCandidate(before, priorRoute, priorDNS, priorTLS, desired, runtime, generation, oldRoutes, newRoutes, observed, at, &source)
+	return compileAppVersionCandidate(before, priorRoute, priorDNS, priorTLS, desired, runtime, generation, oldRoutes, newRoutes, observed, at, &source, nil)
+}
+
+// CompileProducedAppVersionCandidate also pins the selected producer's
+// provenance in the successor's input; none of these are predecessor facts.
+func CompileProducedAppVersionCandidate(before CompileRequest, priorRoute, priorDNS, priorTLS model.PlatformArtifact,
+	desired TrafficPolicyConstraint, runtime, generation string, oldRoutes, newRoutes []CompiledRoute,
+	observed []ReleaseObservation, at time.Time, custody *HostedAddressSource, facts map[string]any) (CompileResult, error) {
+	return compileAppVersionCandidate(before, priorRoute, priorDNS, priorTLS, desired, runtime, generation, oldRoutes, newRoutes, observed, at, custody, facts)
 }
 
 func compileAppVersionCandidate(before CompileRequest, priorRoute, priorDNS, priorTLS model.PlatformArtifact,
 	desired TrafficPolicyConstraint, runtime, generation string, oldRoutes, newRoutes []CompiledRoute,
-	observed []ReleaseObservation, at time.Time, custody *HostedAddressSource) (CompileResult, error) {
+	observed []ReleaseObservation, at time.Time, custody *HostedAddressSource, facts map[string]any) (CompileResult, error) {
 	var empty CompileResult
 	reject := func(reason string) (CompileResult, error) {
 		return empty, fmt.Errorf("application version candidate: %s: %w", reason, ErrAppVersionChangeNotIsolated)
@@ -119,6 +127,9 @@ func compileAppVersionCandidate(before CompileRequest, priorRoute, priorDNS, pri
 	}
 	r.CapturedAt = &at
 	r.IntentGeneration, r.PolicyGeneration = intent.Generation, policy.Generation
+	if facts != nil {
+		r.Facts = facts
+	}
 	r.Releases = slices.DeleteFunc(slices.Clone(r.Releases), func(o ReleaseObservation) bool {
 		return o.TenantID == desired.TenantID && o.AppID == desired.AppID
 	})
@@ -133,7 +144,8 @@ func compileAppVersionCandidate(before CompileRequest, priorRoute, priorDNS, pri
 		u, exists := targets[o.ID]
 		if o.TenantID != desired.TenantID || o.AppID != desired.AppID || o.RuntimeID != runtime ||
 			!exists || o.Status != model.EdgeRouteStatusActive || o.UpstreamURL != u.UpstreamURL ||
-			o.DeploymentGeneration != u.DeploymentGeneration || o.ObservedAt.Before(*before.RuntimeSnapshot.CapturedAt) {
+			o.DeploymentGeneration != u.DeploymentGeneration || o.ObservedAt.Before(*before.RuntimeSnapshot.CapturedAt) ||
+			o.ObservedAt.After(at) || at.Sub(o.ObservedAt) > time.Minute {
 			return reject("target evidence identity or time")
 		}
 		delete(targets, o.ID)
