@@ -125,8 +125,8 @@ class DNSObservationRejected(ValueError):
         super().__init__('DNS recovery observation failed cryptographic or readiness verification: ' + category)
 
 
-def verify_candidate(candidate, config, verifier=None):
-    _verify_observation(candidate, config, verifier, [], '{"verified":true}')
+def verify_candidate(candidate, config, verifier=None, *, ordinary_handoff=False):
+    _verify_observation(candidate, config, verifier, [], '{"verified":true}', ordinary_handoff=ordinary_handoff)
 
 
 def verify_unready_predecessor(candidate, config, verifier=None):
@@ -141,7 +141,7 @@ def verify_expired_predecessor(candidate, config, verifier=None):
                         '{"verified_expired_predecessor":true,"authorizes_traffic":false}')
 
 
-def _verify_observation(candidate, config, verifier, mode, expected):
+def _verify_observation(candidate, config, verifier, mode, expected, *, ordinary_handoff=False):
     verifier = observation_verifier(verifier)
     request = candidate_request(candidate, config)
     try:
@@ -150,8 +150,8 @@ def _verify_observation(candidate, config, verifier, mode, expected):
         if mode or error.category != 'authority_mismatch':
             raise
         # A listener publishes the new in-memory observation before persisting
-        # its signed checkpoint. Retry only a forward, same-publication renewal,
-        # and never pass any facts from the rejected pair to the second check.
+        # its signed checkpoint. Never retry trust, proof or readiness errors,
+        # and never pass any facts from the rejected pair to the fresh check.
         from scripts.dns_transport_rollback_authority import utc_timestamp
         pod = candidate['pod']['metadata']
         def same_pod():
@@ -163,14 +163,17 @@ def _verify_observation(candidate, config, verifier, mode, expected):
         time.sleep(2)
         fresh = candidate_request(candidate, config)
         a, b = request['checkpoint'], fresh['checkpoint']
+        old, new = request['snapshot'], fresh['snapshot']
         if (utc_timestamp(b['applied_at']) <= utc_timestamp(a['applied_at']) or
                 {k:v for k,v in request.items() if k not in ('checkpoint','snapshot')} !=
                 {k:v for k,v in fresh.items() if k not in ('checkpoint','snapshot')} or
-                {k:v for k,v in a.items() if k not in ('signature','applied_at')} !=
-                {k:v for k,v in b.items() if k not in ('signature','applied_at')} or
-                any(request['snapshot'].get(k) != fresh['snapshot'].get(k) for k in
+                any(old.get(k) != new.get(k) for k in
                     ('node_id','edge_group_id','parent_digest','assignment','route_artifact_id',
                      'plan_digest','route_sources','checkpoint_valid_until'))):
+            raise
+        same_publication = ({k:v for k,v in a.items() if k not in ('signature','applied_at')} ==
+                            {k:v for k,v in b.items() if k not in ('signature','applied_at')})
+        if not same_publication and not (ordinary_handoff and forward_checkpoint_assignment(a, b)):
             raise
         # Prove that changing ONLY the checkpoint resolves the original
         # rejection. Both snapshots and all their deadlines are untouched;
@@ -179,6 +182,22 @@ def _verify_observation(candidate, config, verifier, mode, expected):
         verify_observation_input(fresh, verifier, mode, expected)
         if not same_pod():
             raise
+
+
+def forward_checkpoint_assignment(previous, fresh):
+    old = previous.get('candidate', {}).get('assignment', {})
+    new = fresh.get('candidate', {}).get('assignment', {})
+    # This is a re-read condition, not verification. The standard verifier
+    # still authenticates the new checkpoint and both snapshots. A recovery,
+    # cross-lane change, replay or substituted executor cannot use this branch.
+    return (all(previous.get(k) and previous[k] == fresh.get(k) for k in ('schema', 'node_id', 'group_id', 'key_id')) and
+            old.get('artifact_kind') == new.get('artifact_kind') == 'dns_answer_bundle' and
+            old.get('scope_key') == new.get('scope_key') == 'global' and
+            old.get('release_channel') == new.get('release_channel') in ('gray', 'full') and
+            type(old.get('fencing_token')) is int and type(new.get('fencing_token')) is int and
+            0 < old['fencing_token'] < new['fencing_token'] and
+            old.get('artifact_release_id') and new.get('artifact_release_id') and
+            old['artifact_release_id'] != new['artifact_release_id'])
 
 
 def observation_verifier(verifier):

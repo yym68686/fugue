@@ -357,13 +357,16 @@ def staged_backend_binding(candidate, namespace, port):
                "candidate_pod_uid": pod["metadata"]["uid"]}}
 
 
-def verify_staged_backend(candidate, namespace, port, verifier=None, *, degraded_predecessor=False):
+def verify_staged_backend(candidate, namespace, port, verifier=None, *, degraded_predecessor=False, ordinary_handoff=False):
     from scripts.recover_dns_transport import DNSObservationRejected, verify_candidate
 
     pod = candidate["pod"]
     binding = staged_backend_binding(candidate, namespace, port)
     try:
-        verify_candidate(candidate, binding, verifier)
+        if ordinary_handoff:
+            verify_candidate(candidate, binding, verifier, ordinary_handoff=True)
+        else:
+            verify_candidate(candidate, binding, verifier)
     except DNSObservationRejected as error:
         # The verifier already authenticated the authority, complete probe
         # membership, and every positive proof before testing materialization.
@@ -383,6 +386,8 @@ def verify_handoff_backend(role, backend, namespace, port, *, recovery=False):
     try:
         if recovery and role == "predecessor":
             verify_staged_backend(backend, namespace, port, degraded_predecessor=True)
+        elif not recovery:
+            verify_staged_backend(backend, namespace, port, ordinary_handoff=True)
         else:
             verify_staged_backend(backend, namespace, port)
     except DNSObservationRejected as error:
