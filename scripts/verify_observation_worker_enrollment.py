@@ -110,12 +110,15 @@ def read_enrollment_metrics(raw, now, *, expect_usable):
         if metric in rows or not re.fullmatch(r"(0|[1-9][0-9]{0,12})\.0{6}", value):
             raise ProvisionError("malformed or duplicate enrollment metric")
         rows[metric] = int(value.partition(".")[0])
+    usable = rows.get("credential_usable")
+    if usable not in (0, 1) or expect_usable is not None and usable != int(expect_usable):
+        raise ProvisionError("Worker did not report the expected certificate usability")
     required = {
         'status{status="enrollment_only"}': 1,
         'classification{status="not_compared"}': 1,
         "last_complete_timestamp_seconds": 0,
         "reference_timestamp_seconds": 0,
-        "credential_usable": int(expect_usable),
+        "credential_usable": usable,
         **{f'backends{{role="{role}",state="{state}"}}': 0
            for role, states in (("front", ("expected", "read")), ("dns", ("expected", "read", "wire_verified", "asn_verified")))
            for state in states},
@@ -123,7 +126,7 @@ def read_enrollment_metrics(raw, now, *, expect_usable):
     checked_at = rows.pop("credential_checked_timestamp_seconds", 0)
     if rows != required or checked_at == 0 or not -5 <= now - checked_at <= 65:
         raise ProvisionError("Worker did not report fresh enrollment-only evidence")
-    return {"credentialUsable": expect_usable, "checkedAt": checked_at, "collectionEnabled": False}
+    return {"credentialUsable": bool(usable), "checkedAt": checked_at, "collectionEnabled": False}
 
 
 def verify_manifest(before, forward, helper_image):
@@ -144,15 +147,18 @@ BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL statement_timeout = '3s';
 {provision.identity_sql()}
 SELECT 1 / CASE WHEN fugue_passive_asn.owner_v1() = 'api'
-  AND NOT has_function_privilege('{role}', 'fugue_passive_asn.route_inventory_v1()', 'EXECUTE')
-  AND NOT has_function_privilege('{role}', 'fugue_passive_asn.client_mapping_v1()', 'EXECUTE')
-  AND NOT has_function_privilege('{role}', 'fugue_passive_asn.dns_candidates_v1(text)', 'EXECUTE')
-  AND NOT has_function_privilege('{role}', 'fugue_passive_asn.claim_checkpoint_v1()', 'EXECUTE')
+  AND NOT has_schema_privilege('{role}', 'fugue_passive_asn', 'USAGE,CREATE')
+  AND NOT EXISTS (SELECT FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+      WHERE n.nspname='fugue_passive_asn' AND has_function_privilege('{role}', p.oid, 'EXECUTE'))
+  AND NOT EXISTS (SELECT FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname='fugue_passive_asn' AND c.relkind IN ('r','v','m','p','f')
+        AND (has_table_privilege('{role}', c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+             OR has_any_column_privilege('{role}', c.oid, 'SELECT,INSERT,UPDATE,REFERENCES')))
   THEN 1 ELSE 0 END;
 COMMIT;
 """).splitlines()
     if results != ["1", "1"]:
-        raise ProvisionError("Worker acquired a Passive ASN inventory or coordination capability")
+        raise ProvisionError("Worker acquired a Passive ASN schema, relation or routine capability")
 
 
 def verify_issuer(provision, release, network, helper_image, revision):
@@ -211,7 +217,7 @@ def observe(provision, rendered, release, candidate, helper_image, previous_pod_
     if check_pods() != live or provision.find_primary() != primary:
         raise ProvisionError("enrollment Worker or database changed while gathering evidence")
     check_rollback()
-    return {**metrics, "podUID": uid, "deploymentUID": live[0], "workerRevision": candidate["revision"],
+    return {**metrics, "podUID": uid, "podName": name, "deploymentUID": live[0], "workerRevision": candidate["revision"],
             "workerImage": candidate["image"], "renewerImage": helper_image, "passiveASNOwner": "api",
             "generation": live[1]}
 

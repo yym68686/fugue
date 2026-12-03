@@ -26,8 +26,8 @@ def parse_target(raw, workload, expected, verify_template=None):
         verify_template(deployments[0]["spec"]["template"], expected)
 
 
-def checked_rollback(provision, component, workload, *, verify_template=None, allow_absent=False):
-    if component not in {"api", "controller", "observation-worker", "storage-audit-worker", "hosted-dns-worker", "backup-inventory-worker", "backup-execution-worker",
+def checked_rollback(provision, component, workload, *, verify_template=None, verify_lkg_template=None, allow_absent=False):
+    if component not in {"api", "controller", "observation-identity", "observation-worker", "storage-audit-worker", "hosted-dns-worker", "backup-inventory-worker", "backup-execution-worker",
                          "database-import-worker", "ssh-control", "tls-issuer", "automation-shadow-worker"}:
         raise ProvisionError("unsupported rollback component")
     name = f"fugue-release-monitor-{component}"
@@ -79,7 +79,8 @@ def checked_rollback(provision, component, workload, *, verify_template=None, al
                     or not matches(target["ociRevision"], COMMIT)):
                 raise ProvisionError("release monitor target lacks a pinned manifest and image")
             expected = {**workload, "revision": target["ociRevision"], "image": target["imageRef"]}
-            parse_target(json.loads(data[manifest]), workload, expected, verify_template)
+            check = verify_lkg_template if field == "lkg" and verify_lkg_template is not None else verify_template
+            parse_target(json.loads(data[manifest]), workload, expected, check)
         forward = execution["forward"]
         if forward["ociRevision"] != workload["revision"] or forward["imageRef"] != workload["image"]:
             raise ProvisionError("release monitor is tracking a different live revision")

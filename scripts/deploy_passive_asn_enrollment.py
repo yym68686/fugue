@@ -21,6 +21,7 @@ NAMESPACE = gate.NAMESPACE
 GENERATION = "r1"
 TRUST = WORKLOAD + "-" + GENERATION
 BINDINGS = WORKLOAD + "-bindings-" + GENERATION
+WORKER_V2_BINDINGS = BINDINGS + "-worker-v2"
 REVIEW = WORKLOAD + "-review"
 READ = WORKLOAD + "-read"
 ACTIVE_LABELS = {**standby.LABELS, "fugue.pro/diagnostic-enrollment": "active"}
@@ -68,7 +69,7 @@ class EnrollmentProvision(Provision):
         if len(args) < 2 or args[0] != "get" or body is not None or busy_messages is not None:
             return super().kube(*args, body=body, busy_messages=busy_messages)
         resource = args[1] if re.fullmatch(r"[a-z][a-z0-9.]{0,63}", args[1]) else "resource"
-        if resource == "configmap" and len(args) > 2 and args[2] in {TRUST, BINDINGS}:
+        if resource == "configmap" and len(args) > 2 and args[2] in {TRUST, BINDINGS, WORKER_V2_BINDINGS}:
             resource += "/" + args[2]
         command = [self.kubectl, "--request-timeout=8s", "-n", self.config["namespace"], *args]
         for attempt in range(3):
@@ -127,7 +128,7 @@ def verify_network_peer(provision, network):
 
 def binding_map(release):
     worker = release["worker"]
-    # The rollback image uses a different ServiceAccount and stays unenrolled.
+    # Binding an exact immutable image also excludes another revision using this account.
     return {"schema": "fugue.passive-asn-diagnostic-binding/v1", "bindings": [{
         "namespace": NAMESPACE, "serviceAccount": gate.WORKER, "serviceAccountUID": worker["accountUID"],
         "kind": "Deployment", "name": gate.WORKER, "uid": worker["workloadUID"], "container": "observation-worker",
@@ -139,7 +140,7 @@ def exact_keys(items, files):
     return len(items) == len(files) and all(item.keys() == {"key", "path"} and item["key"] == item["path"] for item in items) and {item["key"] for item in items} == files
 
 
-def active_template(template, _):
+def active_template(template, _, *, binding_name=BINDINGS):
     spec = template["spec"]
     containers = spec["containers"]
     if (any(template["metadata"].get("labels", {}).get(k) != v for k, v in ACTIVE_LABELS.items())
@@ -166,7 +167,7 @@ def active_template(template, _):
             ("bindings", "configMap"), ("signer", "secret"), ("kubernetes", "projected")) for v in [volumes[name]]):
         raise ProvisionError("signer has an undeclared volume")
     conf, secret, token = (volumes["bindings"]["configMap"], volumes["signer"]["secret"], volumes["kubernetes"]["projected"])
-    if (conf.get("name") != BINDINGS or conf.get("optional") or not exact_keys(conf["items"], FILES)
+    if (conf.get("name") != binding_name or conf.get("optional") or not exact_keys(conf["items"], FILES)
             or secret.get("secretName") != TRUST or secret.get("optional") or secret.get("defaultMode") != 288
             or not exact_keys(secret["items"], SIGNER_FILES) or token != {"defaultMode": 288, "sources": [
                 {"serviceAccountToken": {"expirationSeconds": 600, "path": "token"}},
@@ -175,7 +176,7 @@ def active_template(template, _):
         raise ProvisionError("signer must project only its CA, keys, binding and Kubernetes API identity")
 
 
-def check_objects(resources, release, network, live=False):
+def check_objects(resources, release, network, live=False, *, binding_name=BINDINGS):
     for (kind, name), fields in ROLES.items():
         obj = resources[kind, name]
         if any(obj.get(k) != v for k, v in fields.items()) or obj.get("aggregationRule") is not None:
@@ -190,11 +191,14 @@ def check_objects(resources, release, network, live=False):
         raise ProvisionError("issuer ServiceAccount contains an implicit credential")
     if resources["NetworkPolicy", WORKLOAD]["spec"] != policy(network):
         raise ProvisionError("issuer ingress or egress is outside the exact declared peers")
-    config = resources["ConfigMap", BINDINGS]
+    check_binding(resources["ConfigMap", binding_name], release)
+    active_template(resources["Deployment", WORKLOAD]["spec"]["template"], None, binding_name=binding_name)
+
+
+def check_binding(config, release):
     if (config.get("immutable") is not True or config.get("binaryData") or set(config["data"]) != FILES
             or json.loads(config["data"]["bindings.json"]) != binding_map(release)):
         raise ProvisionError("issuer must admit only the exact authorized worker runtime")
-    active_template(resources["Deployment", WORKLOAD]["spec"]["template"], None)
 
 
 KEYS = {("Deployment", WORKLOAD), ("NetworkPolicy", WORKLOAD), ("ServiceAccount", WORKLOAD),
@@ -288,14 +292,19 @@ def preflight(provision, release, network, intent, predecessor="deny-all"):
     return {"apiCustody": custody, "issuerDeploymentUID": live[0], "issuerGeneration": live[1], "previousPodUID": live[2][0][1]}
 
 
-def verified_public_trust(provision):
+def verified_public_trust_object(provision):
     public = provision.get("configmap", TRUST)
-    if public.get("immutable") is not True or public.get("binaryData") or set(public["data"]) != TRUST_FILES:
+    if (public.get("immutable") is not True or public.get("binaryData") or set(public["data"]) != TRUST_FILES
+            or public.get("metadata", {}).get("deletionTimestamp")):
         raise ProvisionError("issuer public roots do not agree with the prepared generation")
     for data in public["data"].values():
         if not 1 <= len(data) <= 4096 or not data.startswith("-----BEGIN CERTIFICATE-----\n"):
             raise ProvisionError("issuer public roots are malformed")
-    return public["data"]
+    return public
+
+
+def verified_public_trust(provision):
+    return verified_public_trust_object(provision)["data"]
 
 
 def probe(provision, worker, issuer_pod, tool):

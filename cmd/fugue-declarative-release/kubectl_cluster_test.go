@@ -2835,8 +2835,14 @@ func TestObservationIssuerBindingReadAndConditionalRollbackAreScoped(t *testing.
 		if got, err := route(binding); got != want || err != nil {
 			t.Fatalf("binding has no scoped read/rollback mapping: %+v %v", got, err)
 		}
+		next := binding
+		next.Name = "fugue-observation-identity-bindings-r1-worker-v2"
+		if got, err := route(next); got != want || err != nil {
+			t.Fatalf("versioned Worker binding has no scoped read/rollback mapping: %+v %v", got, err)
+		}
 		for _, other := range []declarativerelease.ResourceIdentity{
 			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-r1"},
+			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-bindings-r1-worker-v3"},
 			{APIVersion: "v1", Kind: "ConfigMap", Namespace: "other", Name: binding.Name},
 			{APIVersion: "v1", Kind: "Secret", Namespace: binding.Namespace, Name: binding.Name},
 		} {

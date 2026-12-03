@@ -56,7 +56,7 @@
               }
             ],
             "volumes": [
-              {"name": "bindings", "configMap": {"name": "fugue-observation-identity-bindings-r1", "items": [{"key": "bindings.json", "path": "bindings.json"}]}},
+              {"name": "bindings", "configMap": {"name": "fugue-observation-identity-bindings-r1-worker-v2", "items": [{"key": "bindings.json", "path": "bindings.json"}]}},
               {"name": "signer", "secret": {"secretName": "fugue-observation-identity-r1", "defaultMode": 288, "items": [
                 {"key": "issuer-tls.crt", "path": "issuer-tls.crt"}, {"key": "issuer-tls.key", "path": "issuer-tls.key"},
                 {"key": "diagnostic-ca.crt", "path": "diagnostic-ca.crt"}, {"key": "diagnostic-ca.key", "path": "diagnostic-ca.key"}
@@ -119,6 +119,13 @@
       "metadata": {"name": "fugue-observation-identity-bindings-r1", "namespace": "fugue-system"},
       "immutable": true,
       "data": {"bindings.json": "{\"schema\":\"fugue.passive-asn-diagnostic-binding/v1\",\"bindings\":[{\"namespace\":\"fugue-system\",\"serviceAccount\":\"fugue-observation-worker\",\"serviceAccountUID\":\"e2b92adc-68e5-48e3-87a3-2e8c843c26bb\",\"kind\":\"Deployment\",\"name\":\"fugue-observation-worker\",\"uid\":\"7cd42b4a-dc0d-4888-b4ad-3ea2249b25ad\",\"container\":\"observation-worker\",\"image\":\"ghcr.io/yym68686/fugue-observation-worker@sha256:a760365d74fabf4730d77913696d1b1ef33dcd4ab121c8e030fdc6fd6a18e4f8\",\"role\":\"worker\"}]}"}
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {"name": "fugue-observation-identity-bindings-r1-worker-v2", "namespace": "fugue-system"},
+      "immutable": true,
+      "data": {"bindings.json": "{\"bindings\":[{\"container\":\"observation-worker\",\"image\":\"ghcr.io/yym68686/fugue-observation-worker@sha256:fad32e791e0aac835a3bb0fe8cef1101b010ed1ba07c4b935f8ee7fbf9104e79\",\"kind\":\"Deployment\",\"name\":\"fugue-observation-worker\",\"namespace\":\"fugue-system\",\"role\":\"worker\",\"serviceAccount\":\"fugue-observation-worker\",\"serviceAccountUID\":\"e2b92adc-68e5-48e3-87a3-2e8c843c26bb\",\"uid\":\"7cd42b4a-dc0d-4888-b4ad-3ea2249b25ad\"}],\"schema\":\"fugue.passive-asn-diagnostic-binding/v1\"}"}
     },
     {
       "apiVersion": "v1",

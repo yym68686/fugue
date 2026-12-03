@@ -1610,10 +1610,20 @@ jobs:
             Dockerfile.observation-identity deploy/releases/observation-identity \
             scripts/verify_observation_identity_standby.py scripts/test_verify_observation_identity_standby.py \
             scripts/observe_passive_asn_enrollment_prerequisites.py scripts/test_observe_passive_asn_enrollment_prerequisites.py \
-            scripts/deploy_passive_asn_enrollment.py scripts/test_deploy_passive_asn_enrollment.py; then exit 0; fi
+            scripts/deploy_passive_asn_enrollment.py scripts/test_deploy_passive_asn_enrollment.py \
+            scripts/verify_passive_asn_worker_binding.py scripts/test_verify_passive_asn_worker_binding.py; then exit 0; fi
           go test -race ./cmd/fugue-observation-identity ./internal/observationdiagnostics/...
           python3 -B -m unittest scripts.test_verify_observation_identity_standby scripts.test_observe_passive_asn_enrollment_prerequisites scripts.test_deploy_passive_asn_enrollment
-          python3 -B -m scripts.deploy_passive_asn_enrollment validate-manifest
+          config=deploy/releases/observation-identity
+          if test -f "$config/worker-binding-v2.json"; then
+            python3 -B -m unittest scripts.test_verify_passive_asn_worker_binding scripts.test_verify_observation_rollback_floor
+            previous="$(jq -er '.expectedPreviousManifestSha | select(test("^[a-f0-9]{40}$"))' "$config/intent.json")"
+            predecessor="$(mktemp "$RUNNER_TEMP/fugue-observer-binding-lkg.XXXXXXXX")"
+            git show "$previous:$config/resources.json" >"$predecessor"
+            python3 -B -m scripts.verify_passive_asn_worker_binding validate --rollback-manifest "$predecessor"
+          else
+            python3 -B -m scripts.deploy_passive_asn_enrollment validate-manifest
+          fi
       - name: Rehearse Passive ASN trust and enrollment with real Kubernetes
         timeout-minutes: 5
         env:
@@ -5100,7 +5110,7 @@ jobs:
   deploy_observation_identity:
     needs: [prepush, component-build]
     if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && needs.component-build.result == 'success' && contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'observation-identity') }}
-    timeout-minutes: 12
+    timeout-minutes: 26
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
     concurrency: {group: fugue-production-observation-identity, cancel-in-progress: false, queue: max}
@@ -5112,6 +5122,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
       - name: Prove that only the exact verified standby can enroll
+        id: binding_mode
         env:
           SELECTED: ${{ needs.prepush.outputs.release_components }}
         run: |
@@ -5123,19 +5134,35 @@ jobs:
             scripts/verify_observation_identity_standby.py scripts/deploy_passive_asn_enrollment.py \
             scripts/observe_passive_asn_enrollment_prerequisites.py scripts/provision_observation_worker_database.py \
             scripts/verify_observation_rollback_floor.py scripts/verify_observation_writer_handoff.py \
+            scripts/verify_passive_asn_worker_binding.py scripts/test_verify_passive_asn_worker_binding.py \
+            scripts/verify_observation_worker_enrollment.py scripts/prepare_observation_worker_diagnostic_wiring.py \
+            cmd/fugue-declarative-release internal/declarativerelease \
             .github/workflows/ci.yml .github/actions/deploy-declarative-component
           python3 -B -m unittest scripts.test_verify_observation_identity_standby scripts.test_deploy_passive_asn_enrollment
-          kubectl auth can-i create pods --subresource=portforward -n fugue-system --quiet
-          kubectl auth can-i create serviceaccounts --subresource=token -n fugue-system --quiet
           config=deploy/releases/observation-identity
           previous="$(jq -er '.expectedPreviousManifestSha | select(test("^[a-f0-9]{40}$"))' "$config/intent.json")"
           mkdir -m 0700 "$RUNNER_TEMP/fugue-enrollment-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           work="$RUNNER_TEMP/fugue-enrollment-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           git show "$previous:$config/resources.json" >"$work/rollback.json"
-          python3 -B -m scripts.deploy_passive_asn_enrollment preflight --rollback-manifest "$work/rollback.json" >"$work/before.json"
+          if test -f "$config/worker-binding-v2.json"; then
+            test ! -L "$config/worker-binding-v2.json"
+            git diff --quiet "$previous" HEAD -- "$config/enrollment-observation.json" "$config/enrollment-network.json"
+            previous_worker="$(jq -er '.worker.revision | select(test("^[a-f0-9]{40}$"))' "$config/enrollment-observation.json")"
+            git show "$previous_worker:deploy/releases/observation-worker/resources.json" >"$work/worker-rollback.json"
+            python3 -B -m unittest scripts.test_verify_passive_asn_worker_binding scripts.test_verify_observation_worker_enrollment \
+              scripts.test_verify_observation_rollback_floor
+            python3 -B -m scripts.verify_passive_asn_worker_binding preflight --rollback-manifest "$work/rollback.json" \
+              --worker-rollback-manifest "$work/worker-rollback.json" >"$work/before.json"
+            echo 'worker_v2=true' >>"$GITHUB_OUTPUT"
+          else
+            kubectl auth can-i create pods --subresource=portforward -n fugue-system --quiet
+            kubectl auth can-i create serviceaccounts --subresource=token -n fugue-system --quiet
+            python3 -B -m scripts.deploy_passive_asn_enrollment preflight --rollback-manifest "$work/rollback.json" >"$work/before.json"
+          fi
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with: {go-version-file: go.mod, cache: false}
       - name: Bind the private issuer trust generation without persisting it to a release artifact
+        if: steps.binding_mode.outputs.worker_v2 != 'true'
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/fugue-enrollment-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
@@ -5152,9 +5179,27 @@ jobs:
             --namespace-uid "$(jq -er '.namespaceUID' "$config")" --kubeconfig "$issuer_kubeconfig")
           "$work/identity" provision-material "${params[@]}"
           "$work/identity" provision-material "${params[@]}" --apply
+      - name: Recheck the immutable binding predecessor immediately before delivery
+        if: steps.binding_mode.outputs.worker_v2 == 'true'
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/fugue-enrollment-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          git fetch origin main
+          git diff --quiet HEAD origin/main -- deploy/releases/observation-identity deploy/releases/components.json deploy/releases/observation-worker \
+            Dockerfile.observation-identity cmd/fugue-observation-identity internal/observationdiagnostics \
+            scripts/verify_observation_identity_standby.py scripts/deploy_passive_asn_enrollment.py \
+            scripts/observe_passive_asn_enrollment_prerequisites.py scripts/provision_observation_worker_database.py \
+            scripts/verify_observation_rollback_floor.py scripts/verify_observation_writer_handoff.py \
+            scripts/verify_passive_asn_worker_binding.py scripts/test_verify_passive_asn_worker_binding.py \
+            scripts/verify_observation_worker_enrollment.py scripts/prepare_observation_worker_diagnostic_wiring.py \
+            cmd/fugue-declarative-release internal/declarativerelease \
+            .github/workflows/ci.yml .github/actions/deploy-declarative-component
+          python3 -B -m scripts.verify_passive_asn_worker_binding preflight --rollback-manifest "$work/rollback.json" \
+            --worker-rollback-manifest "$work/worker-rollback.json" >"$work/before.json"
       - uses: ./.github/actions/deploy-declarative-component
         with: {component: observation-identity, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
       - name: Verify bounded Pod enrollment and denial over trusted TLS
+        if: steps.binding_mode.outputs.worker_v2 != 'true'
         env:
           KUBECTL_PORT_FORWARD_WEBSOCKETS: "false"
         run: |
@@ -5164,9 +5209,26 @@ jobs:
             --receipt "$RUNNER_TEMP/fugue-component-artifact/fugue-observation-identity-artifact-receipt.json" \
             --revision "$GITHUB_SHA" --identity-tool "$work/identity" >"$work/enrollment.json"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: steps.binding_mode.outputs.worker_v2 != 'true'
         with:
           name: fugue-observation-identity-enrollment-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fugue-enrollment-${{ github.run_id }}-${{ github.run_attempt }}/enrollment.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Prove that the existing Worker renews without collection authority
+        if: steps.binding_mode.outputs.worker_v2 == 'true'
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/fugue-enrollment-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          receipt="$RUNNER_TEMP/fugue-component-artifact/fugue-observation-identity-artifact-receipt.json"
+          args=(--rollback-manifest "$work/rollback.json" --worker-rollback-manifest "$work/worker-rollback.json" --receipt "$receipt" --revision "$GITHUB_SHA")
+          python3 -B -m scripts.verify_passive_asn_worker_binding verify "${args[@]}" --before "$work/before.json" >"$work/binding.json"
+          python3 -B -m scripts.verify_passive_asn_worker_binding renewal "${args[@]}" --before "$work/binding.json" >"$work/renewal.json"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: steps.binding_mode.outputs.worker_v2 == 'true'
+        with:
+          name: fugue-observation-identity-worker-renewal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fugue-enrollment-${{ github.run_id }}-${{ github.run_attempt }}/renewal.json
           if-no-files-found: error
           retention-days: 30
 

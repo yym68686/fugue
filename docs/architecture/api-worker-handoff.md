@@ -168,6 +168,16 @@ usable leaf across the maximum lease lifetime after a separate exact image
 admission. A usable credential does not prove inventory or live workload
 reachability, or that either classifier made the same decision.
 
+The binding-only admission uses the verified replacement Worker's immutable
+image and the existing workload and ServiceAccount incarnations. It retains
+the old immutable binding for rollback and does not change the trust roots,
+network policy, Worker Deployment or database grants. The release records
+that the Service selects the exact issuer Pod, the issuer rollback mounts the
+previous binding, and the same two Worker processes report fresh valid client
+credentials across more than a full ten-minute leaf lifetime. This proves
+renewal only; the Worker has no Passive ASN data authority and the API remains
+the committed writer.
+
 ### Automation Shadow compatibility
 
 The API-owned scheduler saves completed policy windows to PostgreSQL under its

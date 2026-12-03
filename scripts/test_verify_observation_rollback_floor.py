@@ -53,6 +53,19 @@ class ObservationRollbackFloorTest(unittest.TestCase):
         provision, component, workload, _, expected = self.fixture()
         self.assertEqual(checked_rollback(provision, component, workload), expected)
 
+    def test_binding_rollout_checks_forward_and_rollback_templates_separately(self):
+        provision, component, workload, _, expected = self.fixture("observation-identity")
+        forward, rollback = Mock(), Mock()
+        self.assertEqual(checked_rollback(provision, component, workload,
+                                          verify_template=forward, verify_lkg_template=rollback), expected)
+        self.assertEqual(forward.call_count, 1)
+        self.assertEqual(rollback.call_count, 1)
+        self.assertEqual(forward.call_args.args[1], workload)
+        self.assertEqual(rollback.call_args.args[1], {**workload, "revision": expected[0], "image": expected[1]})
+        rollback.side_effect = ProvisionError("unapproved rollback template")
+        with self.assertRaises(ProvisionError):
+            checked_rollback(provision, component, workload, verify_template=forward, verify_lkg_template=rollback)
+
     def test_initial_storage_audit_rollback_is_proven_absent(self):
         provision, component, workload, objects, _ = self.fixture("storage-audit-worker")
         data = next(value["data"] for value in objects.values() if value.get("immutable"))

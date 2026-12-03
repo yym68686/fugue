@@ -8,6 +8,10 @@ from scripts import deploy_passive_asn_enrollment as run
 class IssuerReleaseCase(TestCase):
     def setUp(self):
         self.manifest = json.loads((run.BASE / "resources.json").read_text())
+        if any(obj["metadata"]["name"] == run.WORKER_V2_BINDINGS for obj in self.manifest["items"]):
+            self.manifest["items"] = [obj for obj in self.manifest["items"] if obj["metadata"]["name"] != run.WORKER_V2_BINDINGS]
+            template = next(obj for obj in self.manifest["items"] if obj["kind"] == "Deployment")["spec"]["template"]["spec"]
+            next(obj for obj in template["volumes"] if obj["name"] == "bindings")["configMap"]["name"] = run.BINDINGS
         self.release = run.gate.load_declaration(json.loads((run.BASE / "enrollment-observation.json").read_text()))
         self.network = run.load_network(json.loads((run.BASE / "enrollment-network.json").read_text()))
 
