@@ -111,12 +111,25 @@ func projectAppVersionProofs(policy PolicySnapshot, cachePolicies any, desired T
 		return nil, err
 	}
 	scope := make(map[appVersionPath]appVersionProofPair, len(prior.Routes))
-	for i, r := range prior.Routes {
-		n := successor.Routes[i]
-		if n.Hostname != r.Hostname || n.PathPrefix != r.PathPrefix {
+	if len(prior.Routes) != len(before) || len(successor.Routes) != len(after) {
+		return nil, ErrAppVersionChangeNotIsolated
+	}
+	nextByPath := make(map[appVersionPath]model.EdgeRouteIntent, len(successor.Routes))
+	for _, r := range successor.Routes {
+		k := appVersionPath{r.Hostname, r.PathPrefix}
+		if _, ok := nextByPath[k]; ok {
 			return nil, ErrAppVersionChangeNotIsolated
 		}
-		scope[appVersionPath{r.Hostname, r.PathPrefix}] = appVersionProofPair{r, n}
+		nextByPath[k] = r
+	}
+	for _, r := range prior.Routes {
+		k := appVersionPath{r.Hostname, r.PathPrefix}
+		n, ok := nextByPath[k]
+		if !ok {
+			return nil, ErrAppVersionChangeNotIsolated
+		}
+		delete(nextByPath, k)
+		scope[k] = appVersionProofPair{r, n}
 	}
 	return scope, nil
 }
