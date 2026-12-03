@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"fugue/internal/model"
 )
@@ -165,7 +166,7 @@ func TestPlanAppVersionReadinessMatchesFullCompiler(t *testing.T) {
 	route.ServicePort = 8080
 	sibling := RouteIntent{Hostname: route.Hostname, PathPrefix: "/", AppID: "sibling", TenantID: route.TenantID,
 		Enabled: true, Status: model.EdgeRouteStatusActive, RoutePolicy: model.EdgeRoutePolicyEnabled, UpstreamURL: "http://sibling:8080"}
-	compile := func() ([]CompiledRoute, DNSArtifactPayload, model.PlatformArtifact) {
+	compile := func() ([]CompiledRoute, DNSArtifactPayload, CompileResult) {
 		t.Helper()
 		result, err := Compile(req)
 		if err != nil {
@@ -175,6 +176,7 @@ func TestPlanAppVersionReadinessMatchesFullCompiler(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		result.DNSArtifact = artifact
 		dns, err := DecodeDNSArtifact(artifact)
 		if err != nil {
 			t.Fatal(err)
@@ -184,7 +186,7 @@ func TestPlanAppVersionReadinessMatchesFullCompiler(t *testing.T) {
 		if err != nil || json.Unmarshal(raw, &rows) != nil || len(rows) != 2 || rows[1].AppID != route.AppID {
 			t.Fatal("unexpected compiled application path", err)
 		}
-		return rows[1:], dns, result.RouteArtifact
+		return rows[1:], dns, result
 	}
 	req.Policy.Scope = GlobalScopeKey
 	req.Intent.Scope = GlobalScopeKey
@@ -249,7 +251,7 @@ func TestPlanAppVersionReadinessMatchesFullCompiler(t *testing.T) {
 			route.DeploymentGeneration, route.CacheNamespace = phase.epoch, route.AppID+"_"+phase.epoch
 			nextRows, next, successor := compile()
 			full := next.ReadinessPlan
-			proofs, err := PlanAppVersionProofs(priorIntent, baseline, prior, phase.policy, route.RuntimeID, phase.epoch, rows, nextRows)
+			proofs, err := PlanAppVersionProofs(priorIntent, baseline.RouteArtifact, prior, phase.policy, route.RuntimeID, phase.epoch, rows, nextRows)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -265,7 +267,7 @@ func TestPlanAppVersionReadinessMatchesFullCompiler(t *testing.T) {
 				t.Fatalf("DNS delta failed to replay all alias and family proofs: %+v %v", observe, err)
 			}
 			routes, err := json.Marshal(proofs.Route)
-			wantRoutes, marshalErr := json.Marshal(successor.Content["routes"])
+			wantRoutes, marshalErr := json.Marshal(successor.RouteArtifact.Content["routes"])
 			var want []CompiledRoute
 			if err != nil || marshalErr != nil || json.Unmarshal(wantRoutes, &want) != nil || !reflect.DeepEqual(proofs.Route, want) {
 				t.Fatalf("scoped routes differ from full compiler: %s", routes)
@@ -280,19 +282,54 @@ func TestPlanAppVersionReadinessMatchesFullCompiler(t *testing.T) {
 			if reflect.DeepEqual(plan, delta) {
 				t.Fatal("DNS readiness still expects the predecessor's route")
 			}
-			if _, err := PlanAppVersionProofs(priorIntent, successor, prior, phase.policy, route.RuntimeID, phase.epoch, rows, nextRows); !errors.Is(err, ErrAppVersionChangeNotIsolated) {
+			if _, err := PlanAppVersionProofs(priorIntent, successor.RouteArtifact, prior, phase.policy, route.RuntimeID, phase.epoch, rows, nextRows); !errors.Is(err, ErrAppVersionChangeNotIsolated) {
 				t.Fatal("route from a different publication was accepted", err)
 			}
 			foreignIntent := NormalizePlatformIntent(req.Intent)
 			foreignIntent.Generation += "-foreign"
-			if _, err := PlanAppVersionProofs(foreignIntent, baseline, prior, phase.policy, route.RuntimeID, phase.epoch, rows, nextRows); !errors.Is(err, ErrAppVersionChangeNotIsolated) {
+			if _, err := PlanAppVersionProofs(foreignIntent, baseline.RouteArtifact, prior, phase.policy, route.RuntimeID, phase.epoch, rows, nextRows); !errors.Is(err, ErrAppVersionChangeNotIsolated) {
 				t.Fatal("intent from a different publication was accepted", err)
 			}
 			wrongRelease := slices.Clone(nextRows)
 			wrongRelease[0].Upstreams = slices.Clone(nextRows[0].Upstreams)
 			wrongRelease[0].Upstreams[0].ReleaseID = "unrequested-release"
-			if _, err := PlanAppVersionProofs(priorIntent, baseline, prior, phase.policy, route.RuntimeID, phase.epoch, rows, wrongRelease); !errors.Is(err, ErrAppVersionChangeNotIsolated) {
+			if _, err := PlanAppVersionProofs(priorIntent, baseline.RouteArtifact, prior, phase.policy, route.RuntimeID, phase.epoch, rows, wrongRelease); !errors.Is(err, ErrAppVersionChangeNotIsolated) {
 				t.Fatal("route not selected by the desired traffic policy was accepted", err)
+			}
+			baseRequest := CompileRequest{Intent: priorIntent, RuntimeSnapshot: baseline.InputSnapshot}
+			at := now.Add(time.Second)
+			facts := slices.Clone(req.RuntimeSnapshot.Releases)
+			facts = slices.DeleteFunc(facts, func(o ReleaseObservation) bool {
+				return (phase.policy.StableWeight == 0 || o.ID != phase.policy.StableReleaseID) &&
+					(phase.policy.CandidateWeight == 0 || o.ID != phase.policy.CandidateReleaseID)
+			})
+			for i := range facts {
+				facts[i].ObservedAt = at
+			}
+			candidate, err := CompileAppVersionCandidate(baseRequest, baseline.RouteArtifact, baseline.DNSArtifact, baseline.TLSArtifact,
+				phase.policy, route.RuntimeID, phase.epoch, rows, nextRows, facts, at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(candidate.InputSnapshot.DNSEdgeEndpoints, baseline.InputSnapshot.DNSEdgeEndpoints) ||
+				!reflect.DeepEqual(candidate.InputSnapshot.DNSSelections, baseline.InputSnapshot.DNSSelections) {
+				t.Fatal("app compile renewed unrelated observation evidence")
+			}
+			expiry := now.Add(time.Duration(prior.Policy.MaxStaleSeconds) * time.Second)
+			if _, err := CompileAppVersionCandidate(baseRequest, baseline.RouteArtifact, baseline.DNSArtifact, baseline.TLSArtifact,
+				phase.policy, route.RuntimeID, phase.epoch, rows, nextRows, facts, expiry); !errors.Is(err, ErrAppVersionChangeNotIsolated) {
+				t.Fatal("app compile accepted expired global inputs", err)
+			}
+			foreignFacts := slices.Clone(facts)
+			foreignFacts[0].DeploymentGeneration = "different-workload"
+			if _, err := CompileAppVersionCandidate(baseRequest, baseline.RouteArtifact, baseline.DNSArtifact, baseline.TLSArtifact,
+				phase.policy, route.RuntimeID, phase.epoch, rows, nextRows, foreignFacts, at); !errors.Is(err, ErrAppVersionChangeNotIsolated) {
+				t.Fatal("app compile accepted evidence for another workload", err)
+			}
+			baseRequest.RuntimeSnapshot.DNSEdgeEndpoints = nil
+			if _, err := CompileAppVersionCandidate(baseRequest, baseline.RouteArtifact, baseline.DNSArtifact, baseline.TLSArtifact,
+				phase.policy, route.RuntimeID, phase.epoch, rows, nextRows, facts, at); !errors.Is(err, ErrAppVersionChangeNotIsolated) {
+				t.Fatal("app compile accepted unbound observations", err)
 			}
 			plan, rows, prior, baseline = full, nextRows, next, successor
 			priorIntent = NormalizePlatformIntent(req.Intent)
