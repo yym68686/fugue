@@ -1,0 +1,230 @@
+// fugue-observation-identity runs the Passive ASN diagnostic issuer or the
+// credential refresh helper. Neither mode opens the Fugue database or API.
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"flag"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"fugue/internal/observationdiagnostics"
+	"fugue/internal/observationdiagnostics/issuer"
+	"fugue/internal/staticedgecontract"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	if err := run(ctx, os.Args[1:], log.Default()); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run(ctx context.Context, args []string, logger *log.Logger) error {
+	if len(args) == 0 {
+		return errors.New("expected issuer or renew")
+	}
+	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	// Malformed arguments must not be copied to process logs.
+	flags.SetOutput(io.Discard)
+	switch args[0] {
+	case "issuer":
+		addr := flags.String("listen", "", "TLS bind address")
+		bindings := flags.String("bindings", "", "admitted workload declarations")
+		tlsCert := flags.String("tls-cert", "", "issuer server certificate chain")
+		tlsKey := flags.String("tls-key", "", "issuer server key")
+		caCert := flags.String("signing-ca", "", "dedicated diagnostic leaf signing CA")
+		caKey := flags.String("signing-key", "", "PKCS#8 signing key")
+		if flags.Parse(args[1:]) != nil || flags.NArg() != 0 || *addr == "" {
+			return errors.New("invalid diagnostic issuer arguments")
+		}
+		return serveIssuer(ctx, *addr, *bindings, *tlsCert, *tlsKey, *caCert, *caKey)
+	case "renew":
+		origin := flags.String("issuer-origin", "", "trusted HTTPS issuer origin")
+		ca := flags.String("issuer-tls-ca", "", "issuer HTTPS trust bundle")
+		token := flags.String("token", "", "projected enrollment audience token")
+		dir := flags.String("credentials", "", "private destination with diagnostic ca.crt")
+		role := flags.String("role", "", "worker, front or dns")
+		namespace := flags.String("namespace", "", "server Pod namespace")
+		uid := flags.String("pod-uid", "", "server Pod UID")
+		if flags.Parse(args[1:]) != nil || flags.NArg() != 0 {
+			return errors.New("invalid diagnostic renewal arguments")
+		}
+		return renew(ctx, logger, *origin, *ca, *token, *dir, *role, *namespace, *uid)
+	default:
+		return errors.New("expected issuer or renew")
+	}
+}
+
+func readFile(path string, limit int64) ([]byte, error) {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" {
+		return nil, errors.New("invalid diagnostic identity file path")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, errors.New("diagnostic identity file unavailable")
+	}
+	defer f.Close()
+	if stat, err := f.Stat(); err != nil || !stat.Mode().IsRegular() {
+		return nil, errors.New("invalid diagnostic identity file")
+	}
+	out, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || len(out) == 0 || int64(len(out)) > limit {
+		return nil, errors.New("invalid diagnostic identity file")
+	}
+	return out, nil
+}
+
+func parseBindings(data []byte) ([]issuer.Binding, error) {
+	const schema = "fugue.passive-asn-diagnostic-binding/v1"
+	var config struct {
+		Schema   string           `json:"schema"`
+		Bindings []issuer.Binding `json:"bindings"`
+	}
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	if _, err := staticedgecontract.CanonicalJSON(data); err != nil {
+		return nil, errors.New("invalid diagnostic enrollment bindings")
+	}
+	if d.Decode(&config) != nil || d.Decode(&struct{}{}) != io.EOF || config.Schema != schema ||
+		len(config.Bindings) == 0 || len(config.Bindings) > 64 {
+		return nil, errors.New("invalid diagnostic enrollment bindings")
+	}
+	return config.Bindings, nil
+}
+
+func readSigner(certPath, keyPath string) (*x509.Certificate, crypto.Signer, error) {
+	certPEM, err := readFile(certPath, 16<<10)
+	if err != nil {
+		return nil, nil, err
+	}
+	keyPEM, err := readFile(keyPath, 16<<10)
+	if err != nil {
+		return nil, nil, err
+	}
+	certBlock, certRest := pem.Decode(certPEM)
+	keyBlock, keyRest := pem.Decode(keyPEM)
+	invalid := errors.New("invalid diagnostic signing credential")
+	if certBlock == nil || certBlock.Type != "CERTIFICATE" || len(bytes.TrimSpace(certRest)) != 0 ||
+		keyBlock == nil || keyBlock.Type != "PRIVATE KEY" || len(bytes.TrimSpace(keyRest)) != 0 {
+		return nil, nil, invalid
+	}
+	ca, err := x509.ParseCertificate(certBlock.Bytes)
+	if err != nil {
+		return nil, nil, invalid
+	}
+	key, err := x509.ParsePKCS8PrivateKey(keyBlock.Bytes)
+	signer, ok := key.(crypto.Signer)
+	if err != nil || !ok {
+		return nil, nil, invalid
+	}
+	return ca, signer, nil
+}
+
+func serveIssuer(ctx context.Context, addr, bindingPath, tlsCertPath, tlsKeyPath, caPath, keyPath string) error {
+	raw, err := readFile(bindingPath, 64<<10)
+	if err != nil {
+		return err
+	}
+	bindings, err := parseBindings(raw)
+	if err != nil {
+		return err
+	}
+	ca, key, err := readSigner(caPath, keyPath)
+	if err != nil {
+		return err
+	}
+	certPEM, err := readFile(tlsCertPath, 32<<10)
+	if err != nil {
+		return err
+	}
+	keyPEM, err := readFile(tlsKeyPath, 16<<10)
+	if err != nil {
+		return err
+	}
+	tlsPair, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil || tlsPair.Leaf == nil || tlsPair.Leaf.IsCA ||
+		bytes.Equal(ca.RawSubjectPublicKeyInfo, tlsPair.Leaf.RawSubjectPublicKeyInfo) {
+		return errors.New("issuer HTTPS must use a separate TLS leaf and key")
+	}
+	cluster, err := issuer.InCluster()
+	if err != nil {
+		return err
+	}
+	enrollment, err := issuer.New(cluster, ca, key, bindings)
+	if err != nil {
+		return err
+	}
+	listen, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
+	if err != nil {
+		return errors.New("diagnostic issuer could not listen")
+	}
+	defer listen.Close()
+	server := enrollment.Server(addr)
+	server.TLSConfig.Certificates = []tls.Certificate{tlsPair}
+	done := make(chan error, 1)
+	go func() { done <- server.ServeTLS(listen, "", "") }()
+	select {
+	case err := <-done:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			return errors.New("diagnostic issuer could not serve")
+		}
+	case <-ctx.Done():
+		shutdown, cancel := context.WithTimeout(context.Background(), 7*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutdown); err != nil {
+			_ = server.Close()
+			return errors.New("diagnostic issuer did not drain")
+		}
+	}
+	return nil
+}
+
+func renew(ctx context.Context, logger *log.Logger, origin, caPath, tokenPath, dir, role, namespace, uid string) error {
+	ca, err := readFile(caPath, 32<<10)
+	if err != nil {
+		return err
+	}
+	fetch, err := observationdiagnostics.HTTPSCertificateFetcher(origin, ca, func() ([]byte, error) {
+		return readFile(tokenPath, observationdiagnostics.EnrollmentTokenLimit)
+	})
+	if err != nil {
+		return err
+	}
+	var renewal *observationdiagnostics.Renewal
+	switch role {
+	case issuer.Worker:
+		if namespace != "" || uid != "" {
+			return errors.New("worker renewal does not take a server identity")
+		}
+		renewal, err = observationdiagnostics.NewWorkerRenewal(dir, fetch)
+	case observationdiagnostics.Front, observationdiagnostics.DNS:
+		renewal, err = observationdiagnostics.NewServerRenewal(dir, namespace, uid, role, fetch)
+	default:
+		return errors.New("invalid diagnostic renewal role")
+	}
+	if err != nil {
+		return err
+	}
+	renewal.Run(ctx, func(err error) {
+		if err != nil {
+			logger.Print("diagnostic credential renewal unavailable; retrying")
+		}
+	})
+	return nil
+}
