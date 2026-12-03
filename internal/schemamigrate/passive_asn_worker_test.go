@@ -32,9 +32,25 @@ func TestPassiveASNWorkerMigrationPreservesExistingWriterAndCheckpoint(t *testin
 		t.Fatal(err)
 	}
 	exec(seed, key, checkpoint)
-	for range 2 {
+	for pass := range 2 {
 		if err := MigratePassiveASNWorker(ctx, dsn); err != nil {
 			t.Fatal(err)
+		}
+		if pass == 0 {
+			// Model an old active-epoch publisher and a new legacy publisher
+			// independently retaining progress when the schema job is retried.
+			exec(`INSERT INTO fugue_passive_asn.route_inventory VALUES
+				(true, 3, now(), '[{"id":"epoch-fixture"}]'::jsonb)`)
+			exec(`INSERT INTO fugue_passive_asn.legacy_route_inventory VALUES
+				(true, 4, now(), '[{"id":"legacy-fixture"}]'::jsonb)`)
+		}
+		var preserved bool
+		if err := db.QueryRowContext(ctx, `SELECT
+			EXISTS (SELECT FROM fugue_passive_asn.route_inventory WHERE singleton AND activation_generation=3
+				AND nodes='[{"id":"epoch-fixture"}]'::jsonb)
+			AND EXISTS (SELECT FROM fugue_passive_asn.legacy_route_inventory WHERE singleton AND activation_generation=4
+				AND nodes='[{"id":"legacy-fixture"}]'::jsonb)`).Scan(&preserved); err != nil || !preserved {
+			t.Fatalf("route inventory was not preserved: %v", err)
 		}
 		var owner, stored string
 		var observed time.Time

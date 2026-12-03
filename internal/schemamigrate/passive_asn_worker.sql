@@ -18,6 +18,12 @@ CREATE TABLE IF NOT EXISTS fugue_passive_asn.route_inventory (
 );
 REVOKE ALL ON TABLE fugue_passive_asn.route_inventory FROM PUBLIC;
 
+-- Keep legacy observations separate so an older publisher can still write
+-- its original table without ever making that row readable as legacy input.
+CREATE TABLE IF NOT EXISTS fugue_passive_asn.legacy_route_inventory
+    (LIKE fugue_passive_asn.route_inventory INCLUDING ALL);
+REVOKE ALL ON TABLE fugue_passive_asn.legacy_route_inventory FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION fugue_passive_asn.route_inventory_v1()
 RETURNS TABLE(nodes jsonb)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
@@ -26,6 +32,12 @@ AS $function$
     JOIN public.fugue_edge_activation a ON a.singleton = i.singleton
         AND a.generation = i.activation_generation
         AND a.state_json->>'route_authority' = 'active-epoch'
+    WHERE i.observed_at BETWEEN statement_timestamp()-interval '45 seconds' AND statement_timestamp()
+    UNION ALL
+    SELECT i.nodes FROM fugue_passive_asn.legacy_route_inventory i
+    JOIN public.fugue_edge_activation a ON a.singleton = i.singleton
+        AND a.generation = i.activation_generation
+        AND a.state_json->>'route_authority' = 'legacy'
     WHERE i.observed_at BETWEEN statement_timestamp()-interval '45 seconds' AND statement_timestamp()
 $function$;
 
