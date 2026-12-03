@@ -56,6 +56,56 @@ func TestAppVersionReadinessReplacesExactProofAcrossAliasesAndFamilies(t *testin
 		!got.Records[0].RequireDualStack || !got.Records[1].Targets[0].RequireSinglePublication {
 		t.Fatalf("lost alias or address-family requirement: %+v", got.Records)
 	}
+	planned, delta, err := planAppVersionDNSDelta(base, policy, []AppVersionReadinessEdit{edit})
+	if err != nil || !reflect.DeepEqual(planned, got) {
+		t.Fatal(err)
+	}
+	replayed, scope, err := ApplyAppVersionDNSDelta(base, policy, *delta)
+	if err != nil || !reflect.DeepEqual(replayed, got) || len(scope.Records) != 2 || len(scope.Probes) != 3 ||
+		!slices.Contains(scope.Probes, sibling) {
+		t.Fatalf("replay lost an alias, address family or unchanged quorum sibling: %+v (%v)", scope, err)
+	}
+	for _, alter := range []struct {
+		name string
+		edit func(*DNSReadinessPlan)
+	}{
+		{"missing alias", func(p *DNSReadinessPlan) { p.Records = p.Records[:1] }},
+		{"missing AAAA", func(p *DNSReadinessPlan) {
+			p.Records[0].Targets = p.Records[0].Targets[:1]
+			p.Probes = slices.DeleteFunc(p.Probes, func(p DNSReadinessProbe) bool { return p.ID == v6.ID })
+		}},
+		{"missing sibling", func(p *DNSReadinessPlan) {
+			for i := range p.Records {
+				p.Records[i].Targets[0].ProbeIDs = []string{v4.ID}
+			}
+			p.Probes = slices.DeleteFunc(p.Probes, func(p DNSReadinessProbe) bool { return p.ID == sibling.ID })
+		}},
+		{"different quorum", func(p *DNSReadinessPlan) {
+			p.Records[1].MinimumHealthyEdges++
+		}},
+	} {
+		t.Run(alter.name, func(t *testing.T) {
+			foreign := cloneAppVersionReadinessPlan(base)
+			alter.edit(foreign)
+			if err := ValidateDNSReadinessPlan(foreign, policy); err != nil {
+				t.Fatal("invalid test fixture:", err)
+			}
+			if next, observe, err := ApplyAppVersionDNSDelta(foreign, policy, *delta); next != nil || observe != nil ||
+				!errors.Is(err, ErrAppVersionChangeNotIsolated) {
+				t.Fatalf("incomplete predecessor accepted: %v %v %v", next, observe, err)
+			}
+		})
+	}
+	tampered := *delta
+	tampered.AfterDigest = tampered.BeforeDigest
+	if next, observe, err := ApplyAppVersionDNSDelta(base, policy, tampered); next != nil || observe != nil ||
+		!errors.Is(err, ErrAppVersionChangeNotIsolated) {
+		t.Fatal("forged successor closure accepted:", err)
+	}
+	scope.Records[0].Targets[0].ProbeIDs[0] = "tampered"
+	if !reflect.DeepEqual(replayed, got) {
+		t.Fatal("mutating the observation closure changed the full plan")
+	}
 	inverse := AppVersionReadinessEdit{host, "/api", group, after, before}
 	back, err := ComposeAppVersionReadiness(got, policy, []AppVersionReadinessEdit{inverse})
 	want := cloneAppVersionReadinessPlan(base)
@@ -206,6 +256,13 @@ func TestPlanAppVersionReadinessMatchesFullCompiler(t *testing.T) {
 			delta := proofs.DNS
 			if !reflect.DeepEqual(delta, full) {
 				t.Fatalf("scoped requirements differ from full compiler\n got %+v\nwant %+v", delta, full)
+			}
+			if proofs.DNSDelta == nil {
+				t.Fatal("changed DNS proofs have no executable delta")
+			}
+			replayed, observe, err := ApplyAppVersionDNSDelta(plan, prior.Policy.DNSReadiness, *proofs.DNSDelta)
+			if err != nil || !reflect.DeepEqual(replayed, full) || len(observe.Records) != 2 || len(observe.Probes) != 8 {
+				t.Fatalf("DNS delta failed to replay all alias and family proofs: %+v %v", observe, err)
 			}
 			routes, err := json.Marshal(proofs.Route)
 			wantRoutes, marshalErr := json.Marshal(successor.Content["routes"])

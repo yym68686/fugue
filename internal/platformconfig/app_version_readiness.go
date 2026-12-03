@@ -12,8 +12,11 @@ import (
 // host/path and physical Edge group. Its digests must be derived from the
 // independently authenticated predecessor and validated application edit.
 type AppVersionReadinessEdit struct {
-	Hostname, Path, EdgeGroupID string
-	BeforeDigest, AfterDigest   string
+	Hostname     string `json:"hostname"`
+	Path         string `json:"path"`
+	EdgeGroupID  string `json:"edge_group_id"`
+	BeforeDigest string `json:"before_digest"`
+	AfterDigest  string `json:"after_digest"`
 }
 
 // ComposeAppVersionReadiness changes requirements, not DNS records, topology,
@@ -68,12 +71,16 @@ func ComposeAppVersionReadiness(base *DNSReadinessPlan, policy *DNSReadinessPoli
 	for i := range view.Records {
 		for j := range view.Records[i].Targets {
 			ids := view.Records[i].Targets[j].ProbeIDs
+			changed := false
 			for k, id := range ids {
 				if replacement, ok := replacements[id]; ok {
 					ids[k] = replacement
+					changed = true
 				}
 			}
-			slices.Sort(ids)
+			if changed {
+				slices.Sort(ids)
+			}
 		}
 	}
 	if ValidateDNSReadinessPlan(view, policy) != nil {

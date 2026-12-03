@@ -11,12 +11,12 @@ import (
 
 type appVersionPath struct{ host, path string }
 
-// PlanAppVersionReadiness derives requirements with the same projection and
+// planAppVersionReadinessEdits derives requirements with the same projection and
 // binding functions as Edge and the DNS compiler. The only policy change
 // permitted here is one existing application's release partition. The result
 // is a plan, not a signed artifact, lease, or observation.
-func PlanAppVersionReadiness(base *DNSReadinessPlan, policy PolicySnapshot, cachePolicies any,
-	desired TrafficPolicyConstraint, runtime, generation string, before, after []CompiledRoute) (*DNSReadinessPlan, error) {
+func planAppVersionReadinessEdits(base *DNSReadinessPlan, policy PolicySnapshot, cachePolicies any,
+	desired TrafficPolicyConstraint, runtime, generation string, before, after []CompiledRoute) ([]AppVersionReadinessEdit, error) {
 	bad := ErrAppVersionChangeNotIsolated
 	if err := ValidateAppVersionRouteEdit(desired.TenantID, desired.AppID, runtime, generation, before, after); err != nil {
 		return nil, err
@@ -65,10 +65,7 @@ func PlanAppVersionReadiness(base *DNSReadinessPlan, policy PolicySnapshot, cach
 			changes = append(changes, e)
 		}
 	}
-	if len(changes) == 0 {
-		return cloneAppVersionReadinessPlan(base), nil
-	}
-	return ComposeAppVersionReadiness(base, policy.DNSReadiness, changes)
+	return changes, nil
 }
 
 type appVersionProofPair struct{ prior, next model.EdgeRouteIntent }

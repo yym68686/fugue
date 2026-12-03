@@ -14,6 +14,13 @@ reference to an affected probe follows that proof, for both A and AAAA.
 Unchanged sibling paths still participate in quorum. A recomputed plan never
 reuses a positive observation for the predecessor's digest.
 
+The DNS edit can be replayed against the exact signed predecessor. Its
+before and after digests cover all affected records and complete target
+requirements, while records, TTLs, selector and quorum are unchanged. When
+available, the signed proposal is retained only as shadow evidence. It
+expires no later than its verified full checkpoint and does not authorize
+Edge or DNS to serve it.
+
 The queue is coalesced by app. An unchanged policy or rolled-back transaction
 does not produce work. If a newer revision supersedes a pending one, the older
 observation cannot overwrite the new row. No existing app is enqueued at
@@ -39,3 +46,12 @@ Before allowing any application-local binding to affect traffic, compare real
 deploys, weighted transitions, and rollbacks. Measure public version proof
 separately from shadow computation: even an equivalent proposal is not an Edge
 apply receipt, a public HTTPS probe, or rollback proof.
+
+Production activation requires a durable publisher that atomically compares
+the desired policy revision, predecessor and live assignment before selection.
+Require exact Edge apply receipts and fresh successor DNS proofs for every
+affected record, including aliases and both address families where declared.
+The controller must not drain the old release until ingress confirms the
+transition; expiry or restart must not restore a drained release. Independent
+Cell, static Edge and hosted authorities must remain on their existing paths
+unless explicitly supported and verified.

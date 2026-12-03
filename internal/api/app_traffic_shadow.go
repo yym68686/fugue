@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformsafety"
+	"fugue/internal/routeartifact"
 	"fugue/internal/store"
 	"fugue/internal/trafficepoch"
 
@@ -27,6 +29,23 @@ const (
 
 var errAppTrafficShadowIneligible = errors.New("unsupported application traffic change")
 
+type appTrafficShadowEligibilityError struct{ reason string }
+
+func (e *appTrafficShadowEligibilityError) Error() string {
+	return errAppTrafficShadowIneligible.Error() + ": " + e.reason
+}
+func (e *appTrafficShadowEligibilityError) Unwrap() error { return errAppTrafficShadowIneligible }
+func appTrafficShadowIneligible(reason string) error {
+	return &appTrafficShadowEligibilityError{reason: reason}
+}
+
+func earlierAppTrafficTime(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+	return a
+}
+
 type appTrafficShadowProposal struct {
 	Baseline   model.PlatformPublicationPrecondition `json:"baseline"`
 	ComputedAt time.Time                             `json:"computed_at"`
@@ -34,14 +53,31 @@ type appTrafficShadowProposal struct {
 	Readiness  string                                `json:"readiness_digest"`
 	Selection  string                                `json:"edge_selection_digest"`
 	Routes     []platformconfig.CompiledRoute        `json:"routes"`
+	Plan       *model.PlatformArtifact               `json:"signed_plan,omitempty"`
+}
+
+func decodeAppTrafficShadowProposal(raw json.RawMessage) (appTrafficShadowProposal, error) {
+	var p appTrafficShadowProposal
+	if !json.Valid(raw) {
+		return p, errors.New("invalid shadow proposal JSON")
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	// The embedded signed artifact stores its content in map[string]any. A
+	// JSONB round trip must not round an exact revision through float64.
+	d.UseNumber()
+	err := d.Decode(&p)
+	return p, err
 }
 
 type appTrafficShadowBaseline struct {
-	Release   model.PlatformPublicationPrecondition
-	Authority string
-	Routes    []platformconfig.CompiledRoute
-	DNS       platformconfig.DNSArtifactPayload
-	Route     model.PlatformArtifact
+	Release             model.PlatformPublicationPrecondition
+	Authority           string
+	Routes              []platformconfig.CompiledRoute
+	DNS                 platformconfig.DNSArtifactPayload
+	Route               model.PlatformArtifact
+	DNSArtifact, Parent model.PlatformArtifact
+	Full                model.PlatformArtifactRelease
+	LKG                 model.PlatformLKGSnapshot
 }
 
 // The worker has no serving write port. It exercises the application-local
@@ -140,13 +176,13 @@ func (s *Server) runAppTrafficShadow(ctx context.Context, databaseURL string) {
 
 func (s *Server) processAppTrafficShadow(ctx context.Context, w store.AppTrafficShadowWork) error {
 	workCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	outcome, proposal, err := s.evaluateAppTrafficShadow(workCtx, w)
+	outcome, proposal, evalErr := s.evaluateAppTrafficShadow(workCtx, w)
 	cancel()
-	if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrNotFound) {
+	if errors.Is(evalErr, store.ErrConflict) || errors.Is(evalErr, store.ErrNotFound) {
 		outcome = "superseded"
-	} else if errors.Is(err, errAppTrafficShadowIneligible) {
+	} else if errors.Is(evalErr, errAppTrafficShadowIneligible) {
 		outcome = "ineligible"
-	} else if err != nil {
+	} else if evalErr != nil {
 		outcome, proposal = "pending", w.Proposal
 		if len(proposal) != 0 {
 			outcome = "computed"
@@ -158,9 +194,14 @@ func (s *Server) processAppTrafficShadow(ctx context.Context, w store.AppTraffic
 	next := time.Now().UTC().Add(time.Duration(5<<min(w.Attempts, 3)) * time.Second)
 	saved, err := s.store.RecordAppTrafficShadow(ctx, w, outcome, proposal, next)
 	if saved && (outcome != "pending" && (outcome != "computed" || len(w.Proposal) == 0)) {
+		reason := "none"
+		var eligibility *appTrafficShadowEligibilityError
+		if errors.As(evalErr, &eligibility) {
+			reason = eligibility.reason
+		}
 		// Enqueue time comes from PostgreSQL and observation time comes from
 		// the API host. Small clock skew must not produce negative latency.
-		s.log.Printf("app traffic shadow app=%s revision=%d outcome=%s elapsed_ms=%d", w.AppID, w.Revision, outcome, max(0, time.Since(w.EnqueuedAt).Milliseconds()))
+		s.log.Printf("app traffic shadow app=%s revision=%d outcome=%s reason=%s elapsed_ms=%d", w.AppID, w.Revision, outcome, reason, max(0, time.Since(w.EnqueuedAt).Milliseconds()))
 	}
 	return err
 }
@@ -170,12 +211,15 @@ func (s *Server) evaluateAppTrafficShadow(ctx context.Context, w store.AppTraffi
 	if err != nil {
 		return "", nil, err
 	}
-	if !appTrafficShadowUsesLocalRuntime(app, rt) || appUsesKnownNonHTTPRouteProtocol(app) {
-		return "", nil, errAppTrafficShadowIneligible
+	if !appTrafficShadowUsesLocalRuntime(app, rt) {
+		return "", nil, appTrafficShadowIneligible("runtime")
+	}
+	if appUsesKnownNonHTTPRouteProtocol(app) {
+		return "", nil, appTrafficShadowIneligible("non_http")
 	}
 	for _, target := range appTrafficShadowReleaseTargets(policy, releases) {
 		if target.RuntimeID != rt.ID {
-			return "", nil, errAppTrafficShadowIneligible
+			return "", nil, appTrafficShadowIneligible("release_placement")
 		}
 	}
 	baseline, err := s.readAppTrafficShadowBaseline(ctx, w)
@@ -184,8 +228,8 @@ func (s *Server) evaluateAppTrafficShadow(ctx context.Context, w store.AppTraffi
 	}
 	routes := baseline.Routes
 	if len(w.Proposal) != 0 {
-		var p appTrafficShadowProposal
-		if err := json.Unmarshal(w.Proposal, &p); err != nil {
+		p, err := decodeAppTrafficShadowProposal(w.Proposal)
+		if err != nil {
 			return "invalid", nil, nil
 		}
 		if p.Readiness != "" && p.Selection != "" {
@@ -224,13 +268,13 @@ func (s *Server) evaluateAppTrafficShadow(ctx context.Context, w store.AppTraffi
 		// Recompute from the current authenticated baseline instead.
 	}
 	if len(routes) == 0 || len(routes) > 32 {
-		return "", nil, errAppTrafficShadowIneligible
+		return "", nil, appTrafficShadowIneligible("route_count")
 	}
 	for _, r := range routes {
 		if !r.Enabled || r.Status != model.EdgeRouteStatusActive || r.RuntimeID != app.Spec.RuntimeID ||
 			r.UpstreamKind != model.EdgeRouteUpstreamKindKubernetesService ||
 			(r.RoutePolicy != "" && !model.EdgeRoutePolicyAllowsTraffic(r.RoutePolicy)) || len(r.Upstreams) == 0 {
-			return "", nil, errAppTrafficShadowIneligible
+			return "", nil, appTrafficShadowIneligible("route_not_version_only")
 		}
 	}
 	facts, err := s.observeAppTrafficReleases(ctx, app, policy, releases)
@@ -245,7 +289,7 @@ func (s *Server) evaluateAppTrafficShadow(ctx context.Context, w store.AppTraffi
 	if !reflect.DeepEqual(proposed, routes) {
 		projected, err := platformconfig.ProjectPolicySnapshot(baseline.DNS.Policy, nil, []model.AppTrafficPolicy{policy}, "app-traffic-shadow")
 		if err != nil {
-			return "", nil, errAppTrafficShadowIneligible
+			return "", nil, appTrafficShadowIneligible("policy")
 		}
 		dns := baseline.DNS
 		intent, err := s.readAppTrafficShadowIntent(baseline.Route, dns.Lineage)
@@ -254,7 +298,7 @@ func (s *Server) evaluateAppTrafficShadow(ctx context.Context, w store.AppTraffi
 		}
 		plan, err := platformconfig.PlanAppVersionProofs(intent, baseline.Route, dns, projected.TrafficConstraints[0], rt.ID, edgeRouteDeploymentGeneration(app), routes, proposed)
 		if err != nil {
-			return "", nil, errAppTrafficShadowIneligible
+			return "", nil, appTrafficShadowIneligible("paired_proof")
 		}
 		readiness, err := platformconfig.AppVersionReadinessDigest(plan.DNS, proposed)
 		if err != nil {
@@ -264,7 +308,22 @@ func (s *Server) evaluateAppTrafficShadow(ctx context.Context, w store.AppTraffi
 		if err != nil {
 			return "", nil, err
 		}
-		payload, err := json.Marshal(appTrafficShadowProposal{Baseline: baseline.Release, ComputedAt: now, Authority: baseline.Authority, Readiness: readiness, Selection: selection, Routes: proposed})
+		proposal := appTrafficShadowProposal{Baseline: baseline.Release, ComputedAt: now, Authority: baseline.Authority, Readiness: readiness, Selection: selection, Routes: proposed}
+		if plan.DNSDelta != nil {
+			base := routeartifact.AppVersionBase{Parent: baseline.Parent, Route: baseline.Route, DNS: baseline.DNSArtifact, Release: baseline.Full, LKG: baseline.LKG, Intent: intent}
+			signed, signErr := routeartifact.SignAppVersionPlan(routeartifact.AppVersionPlan{
+				Parent: baseline.Release, LKGID: baseline.LKG.ID, LKGEvidence: baseline.LKG.VerificationEvidenceHash,
+				RouteDigest: baseline.Route.ContentHash, DNSDigest: baseline.DNSArtifact.ContentHash,
+				Revision: w.Revision, Runtime: rt.ID, Epoch: edgeRouteDeploymentGeneration(app), Policy: projected.TrafficConstraints[0],
+				Routes: proposed, DNS: *plan.DNSDelta, EdgeDigest: selection,
+				ObservedAt: now, ExpiresAt: earlierAppTrafficTime(now.Add(time.Minute), baseline.LKG.ExpiresAt),
+			}, base, s.bundleKeyring(), time.Now().UTC())
+			if signErr != nil {
+				return "", nil, signErr
+			}
+			proposal.Plan = &signed
+		}
+		payload, err := json.Marshal(proposal)
 		return "computed", payload, err
 	}
 	return "already_published", nil, nil
@@ -338,7 +397,7 @@ func (s *Server) readAppTrafficShadowBaseline(ctx context.Context, w store.AppTr
 	dns, err := platformconfig.DecodeDNSArtifact(dnsArtifact)
 	if err != nil || dns.Policy.PublicationRole != "" || dns.PreviousTrafficPublication != nil ||
 		len(dns.CellRoutePublications) != 0 || dns.CellDNSSource != nil {
-		return appTrafficShadowBaseline{}, errAppTrafficShadowIneligible
+		return appTrafficShadowBaseline{}, appTrafficShadowIneligible("dns_authority")
 	}
 	// Lineage is hashed from the typed policy, not the JSONB map (whose
 	// field order differs). Decode using the same wire contract as Edge.
@@ -370,7 +429,7 @@ func (s *Server) readAppTrafficShadowBaseline(ctx context.Context, w store.AppTr
 		return appTrafficShadowBaseline{}, errors.New("traffic baseline changed during read")
 	}
 	baseline := model.PlatformPublicationPrecondition{ArtifactID: parent.ID, ContentHash: parent.ContentHash, ReleaseID: release.ID, FencingToken: release.FencingToken}
-	return appTrafficShadowBaseline{Release: baseline, Authority: authority, Routes: routes, DNS: dns, Route: route}, nil
+	return appTrafficShadowBaseline{Release: baseline, Authority: authority, Routes: routes, DNS: dns, Route: route, DNSArtifact: dnsArtifact, Parent: parent, Full: release, LKG: *lkg}, nil
 }
 
 func (s *Server) readAppTrafficShadowIntent(route model.PlatformArtifact, lineage platformconfig.Lineage) (platformconfig.PlatformIntent, error) {

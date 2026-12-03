@@ -14,6 +14,17 @@ import (
 	"fugue/internal/store"
 )
 
+func TestAppTrafficShadowProposalPreservesExactSignedRevision(t *testing.T) {
+	const revision = "9007199254740993" // Not exactly representable as float64.
+	proposal, err := decodeAppTrafficShadowProposal(json.RawMessage(`{"signed_plan":{"content":{"policy_revision":` + revision + `}}}`))
+	if err != nil || proposal.Plan == nil || proposal.Plan.Content["policy_revision"] != json.Number(revision) {
+		t.Fatalf("signed revision changed on decode: %+v, %v", proposal.Plan, err)
+	}
+	if _, err := decodeAppTrafficShadowProposal(json.RawMessage(`{} {}`)); err == nil {
+		t.Fatal("accepted multiple shadow proposal documents")
+	}
+}
+
 func TestAppTrafficShadowPreservesRouteAndUsesObservedVersions(t *testing.T) {
 	now := time.Now().UTC()
 	app := model.App{ID: "app", TenantID: "tenant", Status: model.AppStatus{LastOperationID: "deploy-next"}}

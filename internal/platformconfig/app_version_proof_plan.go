@@ -12,8 +12,9 @@ import (
 // AppVersionProofPlan is a deterministic change to requirements. It contains
 // no observations and cannot select a consumer assignment or renew a lease.
 type AppVersionProofPlan struct {
-	DNS  *DNSReadinessPlan
-	Edge []edgetopology.RouteGrant
+	DNS      *DNSReadinessPlan
+	DNSDelta *AppVersionDNSDelta
+	Edge     []edgetopology.RouteGrant
 	// Route contains the complete successor route rows in predecessor order;
 	// Policy preserves all authority except the requested release partition.
 	Route  []CompiledRoute
@@ -66,7 +67,11 @@ func PlanAppVersionProofs(intent PlatformIntent, route model.PlatformArtifact, d
 			return out, ErrAppVersionChangeNotIsolated
 		}
 	}
-	readiness, err := PlanAppVersionReadiness(dns.ReadinessPlan, dns.Policy, route.Content["cache_policies"], desired, runtime, generation, before, after)
+	edits, err := planAppVersionReadinessEdits(dns.ReadinessPlan, dns.Policy, route.Content["cache_policies"], desired, runtime, generation, before, after)
+	if err != nil {
+		return out, err
+	}
+	readiness, delta, err := planAppVersionDNSDelta(dns.ReadinessPlan, dns.Policy.DNSReadiness, edits)
 	if err != nil {
 		return out, err
 	}
@@ -89,7 +94,7 @@ func PlanAppVersionProofs(intent PlatformIntent, route model.PlatformArtifact, d
 			prior.Routes[i] = replacement[key(r)]
 		}
 	}
-	return AppVersionProofPlan{DNS: readiness, Edge: grants, Route: prior.Routes, Policy: nextPolicy}, nil
+	return AppVersionProofPlan{DNS: readiness, DNSDelta: delta, Edge: grants, Route: prior.Routes, Policy: nextPolicy}, nil
 }
 
 func appVersionRouteMatchesTrafficPolicy(route CompiledRoute, policy TrafficPolicyConstraint) bool {
