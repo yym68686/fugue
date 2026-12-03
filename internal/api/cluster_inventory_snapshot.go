@@ -29,6 +29,8 @@ func detachClusterInventory(in []clusterNodeSnapshot) []clusterNodeSnapshot {
 			pod.Metadata.Labels = maps.Clone(pod.Metadata.Labels)
 			pod.Spec.InitContainers = detachClusterContainers(pod.Spec.InitContainers)
 			pod.Spec.Containers = detachClusterContainers(pod.Spec.Containers)
+			pod.Spec.Resources = pod.Spec.Resources.DeepCopy()
+			pod.Spec.Overhead = pod.Spec.Overhead.DeepCopy()
 		}
 		snapshot.summary = detachKubeSummary(snapshot.summary)
 	}
@@ -68,7 +70,12 @@ func detachClusterNodeView(node model.ClusterNode) model.ClusterNode {
 	node.Machine, node.Policy = clusterValueCopy(node.Machine), clusterValueCopy(node.Policy)
 	node.Workloads = slices.Clone(node.Workloads)
 	for i := range node.Workloads {
-		node.Workloads[i].Pods = slices.Clone(node.Workloads[i].Pods)
+		workload := &node.Workloads[i]
+		workload.Pods = slices.Clone(workload.Pods)
+		workload.RequestedCPUMilliCores = clusterValueCopy(workload.RequestedCPUMilliCores)
+		workload.UsedCPUMilliCores = clusterValueCopy(workload.UsedCPUMilliCores)
+		workload.RequestedMemoryBytes = clusterValueCopy(workload.RequestedMemoryBytes)
+		workload.UsedMemoryBytes = clusterValueCopy(workload.UsedMemoryBytes)
 	}
 	return node
 }

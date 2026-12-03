@@ -48,10 +48,13 @@ func decodeClusterPodInventory(raw []byte, contentType string, out *clusterNodeP
 		src, dst := &pods.Items[i], &out.Items[i]
 		dst.Metadata.Name = src.Name
 		dst.Metadata.Namespace = src.Namespace
+		dst.Metadata.UID = string(src.UID)
 		dst.Metadata.Labels = src.Labels
 		dst.Spec.NodeName = src.Spec.NodeName
 		dst.Spec.InitContainers = projectClusterPodContainers(src.Spec.InitContainers)
 		dst.Spec.Containers = projectClusterPodContainers(src.Spec.Containers)
+		dst.Spec.Resources = src.Spec.Resources
+		dst.Spec.Overhead = src.Spec.Overhead
 		dst.Status.Phase = string(src.Status.Phase)
 	}
 	return nil

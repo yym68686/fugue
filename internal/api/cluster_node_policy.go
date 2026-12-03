@@ -379,7 +379,7 @@ func (s *Server) loadManagedClusterNodeView(ctx context.Context, principal model
 	for _, snapshot := range snapshots {
 		resolvedSnapshots = append(resolvedSnapshots, resolvedClusterNodeSnapshot{
 			snapshot:  snapshot,
-			workloads: workloadResolver.resolve(snapshot.pods),
+			workloads: workloadResolver.resolve(snapshot),
 		})
 	}
 	nodes := buildVisibleClusterNodesFromResolved(

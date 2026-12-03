@@ -29,6 +29,7 @@ import (
 	"fugue/internal/runtime"
 
 	"golang.org/x/sync/errgroup"
+	corev1 "k8s.io/api/core/v1"
 )
 
 const (
@@ -177,12 +178,15 @@ type clusterNodePod struct {
 	Metadata struct {
 		Name      string            `json:"name"`
 		Namespace string            `json:"namespace"`
+		UID       string            `json:"uid"`
 		Labels    map[string]string `json:"labels"`
 	} `json:"metadata"`
 	Spec struct {
-		NodeName       string                 `json:"nodeName,omitempty"`
-		InitContainers []clusterNodeContainer `json:"initContainers,omitempty"`
-		Containers     []clusterNodeContainer `json:"containers,omitempty"`
+		NodeName       string                       `json:"nodeName,omitempty"`
+		InitContainers []clusterNodeContainer       `json:"initContainers,omitempty"`
+		Containers     []clusterNodeContainer       `json:"containers,omitempty"`
+		Resources      *corev1.ResourceRequirements `json:"resources,omitempty"`
+		Overhead       corev1.ResourceList          `json:"overhead,omitempty"`
 	} `json:"spec"`
 	Status struct {
 		Phase string `json:"phase,omitempty"`
@@ -252,6 +256,7 @@ type kubeNodeSummaryContainer struct {
 type kubeNodeSummaryPodRef struct {
 	Name      string `json:"name,omitempty"`
 	Namespace string `json:"namespace,omitempty"`
+	UID       string `json:"uid,omitempty"`
 }
 
 type kubeNodeSummaryVolume struct {
@@ -578,7 +583,7 @@ func (s *Server) handleListClusterNodes(w http.ResponseWriter, r *http.Request) 
 	for _, snapshot := range snapshots {
 		resolvedSnapshots = append(resolvedSnapshots, resolvedClusterNodeSnapshot{
 			snapshot:  snapshot,
-			workloads: workloadResolver.resolve(snapshot.pods),
+			workloads: workloadResolver.resolve(snapshot),
 		})
 	}
 	filtered := buildVisibleClusterNodesFromResolved(
@@ -1142,11 +1147,26 @@ func clusterNodePodRequests(pods []clusterNodePod) clusterNodeResourceRequests {
 func clusterNodeSinglePodRequests(pod clusterNodePod) clusterNodeResourceRequests {
 	regular := clusterNodeContainerRequests(pod.Spec.Containers)
 	restartableInit, peakInit := clusterNodeInitContainerRequests(pod.Spec.InitContainers)
-	return clusterNodeResourceRequests{
+	requests := clusterNodeResourceRequests{
 		cpuMilliCores:         maxInt64(regular.cpuMilliCores+restartableInit.cpuMilliCores, peakInit.cpuMilliCores),
 		memoryBytes:           maxInt64(regular.memoryBytes+restartableInit.memoryBytes, peakInit.memoryBytes),
 		ephemeralStorageBytes: maxInt64(regular.ephemeralStorageBytes+restartableInit.ephemeralStorageBytes, peakInit.ephemeralStorageBytes),
 	}
+	if pod.Spec.Resources != nil {
+		if value, ok := pod.Spec.Resources.Requests[corev1.ResourceCPU]; ok {
+			requests.cpuMilliCores = value.MilliValue()
+		}
+		if value, ok := pod.Spec.Resources.Requests[corev1.ResourceMemory]; ok {
+			requests.memoryBytes = value.Value()
+		}
+	}
+	if value, ok := pod.Spec.Overhead[corev1.ResourceCPU]; ok {
+		requests.cpuMilliCores += value.MilliValue()
+	}
+	if value, ok := pod.Spec.Overhead[corev1.ResourceMemory]; ok {
+		requests.memoryBytes += value.Value()
+	}
+	return requests
 }
 
 func clusterNodeInitContainerRequests(containers []clusterNodeContainer) (clusterNodeResourceRequests, clusterNodeResourceRequests) {
@@ -1876,13 +1896,18 @@ func newClusterWorkloadResolver(apps []model.App, services []model.BackingServic
 	return resolver
 }
 
-func (r clusterWorkloadResolver) resolve(pods []clusterNodePod) []model.ClusterNodeWorkload {
-	if len(pods) == 0 {
+func (r clusterWorkloadResolver) resolve(snapshot clusterNodeSnapshot) []model.ClusterNodeWorkload {
+	if len(snapshot.pods) == 0 {
 		return nil
 	}
 
-	workloads := make(map[string]*model.ClusterNodeWorkload)
-	for _, pod := range pods {
+	type workloadEntry struct {
+		model.ClusterNodeWorkload
+		resources clusterWorkloadResources
+	}
+	workloads := make(map[string]*workloadEntry)
+	usageByPod := kubeNodeSummaryPodUsageIndex(snapshot.summary)
+	for _, pod := range snapshot.pods {
 		workload, ok := r.resolvePod(pod)
 		if !ok {
 			continue
@@ -1893,15 +1918,14 @@ func (r clusterWorkloadResolver) resolve(pods []clusterNodePod) []model.ClusterN
 		}
 		entry, exists := workloads[workloadKey]
 		if !exists {
-			copied := workload
-			entry = &copied
+			entry = &workloadEntry{ClusterNodeWorkload: workload}
 			workloads[workloadKey] = entry
 		}
 		entry.Pods = append(entry.Pods, model.ClusterNodeWorkloadPod{
 			Name:  strings.TrimSpace(pod.Metadata.Name),
 			Phase: strings.TrimSpace(pod.Status.Phase),
 		})
-		entry.PodCount = len(entry.Pods)
+		entry.resources.addPod(pod, usageByPod[clusterNamespacedResourceKey(pod.Metadata.Namespace, pod.Metadata.Name)])
 	}
 
 	if len(workloads) == 0 {
@@ -1917,7 +1941,8 @@ func (r clusterWorkloadResolver) resolve(pods []clusterNodePod) []model.ClusterN
 			return workload.Pods[i].Name < workload.Pods[j].Name
 		})
 		workload.PodCount = len(workload.Pods)
-		out = append(out, *workload)
+		workload.resources.apply(&workload.ClusterNodeWorkload)
+		out = append(out, workload.ClusterNodeWorkload)
 	}
 
 	sort.Slice(out, func(i, j int) bool {

@@ -13,10 +13,13 @@ func TestTenantSharedNodeMergesWorkloadsWithoutChangingSnapshots(t *testing.T) {
 	pods := make([]model.ClusterNodeWorkloadPod, 2, 3)
 	pods[0].Name, pods[1].Name = "pod-c", "pod-b"
 	workload := model.ClusterNodeWorkload{Kind: "app", ID: "test-app", Name: "test-app", PodCount: 2, Pods: pods}
+	reqFirst, reqSecond, memFirst := int64(200), int64(100), int64(400)
+	workload.RequestedCPUMilliCores, workload.UsedMemoryBytes = &reqFirst, &memFirst
 	snapshots := []SharedNode{
 		{Status: "not-ready", Region: "West", CountryCode: "us", CreatedAt: &later, Workloads: []model.ClusterNodeWorkload{workload}},
 		{Status: "ready", Region: "East", CountryCode: "ca", CreatedAt: &earliest, Workloads: []model.ClusterNodeWorkload{{
 			Kind: "app", ID: "test-app", Name: "test-app", PodCount: 1, Pods: []model.ClusterNodeWorkloadPod{{Name: "pod-a"}},
+			RequestedCPUMilliCores: &reqSecond,
 		}}},
 	}
 	view, ok := TenantSharedNode(snapshots, model.Runtime{}, "default")
@@ -29,5 +32,10 @@ func TestTenantSharedNodeMergesWorkloadsWithoutChangingSnapshots(t *testing.T) {
 	}
 	if pods[0].Name != "pod-c" || pods[1].Name != "pod-b" || pods[:3][2].Name != "" {
 		t.Fatalf("projection changed the source Pod summaries %#v", pods[:3])
+	}
+	merged := view.Workloads[0]
+	if merged.RequestedCPUMilliCores == nil || *merged.RequestedCPUMilliCores != 300 ||
+		merged.UsedMemoryBytes != nil || *workload.RequestedCPUMilliCores != 200 {
+		t.Fatalf("unexpected merged resource metrics %#v", merged)
 	}
 }

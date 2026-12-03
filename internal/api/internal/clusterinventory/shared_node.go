@@ -54,8 +54,13 @@ func TenantSharedNode(snapshots []SharedNode, runtimeObj model.Runtime, defaultD
 		for _, workload := range snapshot.Workloads {
 			key := workload.Kind + "\x00" + workload.ID
 			if index, ok := workloadIndexes[key]; ok {
-				mergedWorkloads[index].PodCount += workload.PodCount
-				mergedWorkloads[index].Pods = append(mergedWorkloads[index].Pods, workload.Pods...)
+				merged := &mergedWorkloads[index]
+				merged.PodCount += workload.PodCount
+				merged.Pods = append(merged.Pods, workload.Pods...)
+				merged.RequestedCPUMilliCores = sumKnown(merged.RequestedCPUMilliCores, workload.RequestedCPUMilliCores)
+				merged.UsedCPUMilliCores = sumKnown(merged.UsedCPUMilliCores, workload.UsedCPUMilliCores)
+				merged.RequestedMemoryBytes = sumKnown(merged.RequestedMemoryBytes, workload.RequestedMemoryBytes)
+				merged.UsedMemoryBytes = sumKnown(merged.UsedMemoryBytes, workload.UsedMemoryBytes)
 				continue
 			}
 
@@ -99,6 +104,14 @@ func TenantSharedNode(snapshots []SharedNode, runtimeObj model.Runtime, defaultD
 		Workloads: mergedWorkloads,
 		CreatedAt: createdAt,
 	}, true
+}
+
+func sumKnown(a, b *int64) *int64 {
+	if a == nil || b == nil {
+		return nil
+	}
+	sum := *a + *b
+	return &sum
 }
 
 func hasLocation(snapshot SharedNode) bool {

@@ -201,6 +201,18 @@ func TestListClusterNodesIncludesMetricsConditionsAndWorkloads(t *testing.T) {
 			})
 		case "/api/v1/nodes/worker-1/proxy/stats/summary":
 			_ = json.NewEncoder(w).Encode(map[string]any{
+				"pods": []map[string]any{
+					{
+						"podRef": map[string]string{"namespace": namespace, "name": "demo-7b95d6b54f-z2f4g"},
+						"cpu":    map[string]uint64{"usageNanoCores": 20_000_000},
+						"memory": map[string]uint64{"workingSetBytes": 96 << 20},
+					},
+					{
+						"podRef": map[string]string{"namespace": namespace, "name": "demo-postgres-65b74ff98f-9hf6x"},
+						"cpu":    map[string]uint64{"usageNanoCores": 130_000_000},
+						"memory": map[string]uint64{"workingSetBytes": 384 << 20},
+					},
+				},
 				"node": map[string]any{
 					"nodeName": "worker-1",
 					"cpu": map[string]any{
@@ -345,6 +357,14 @@ func TestListClusterNodesIncludesMetricsConditionsAndWorkloads(t *testing.T) {
 	if serviceWorkload.PodCount != 1 || len(serviceWorkload.Pods) != 1 {
 		t.Fatalf("expected one backing service pod, got %#v", serviceWorkload)
 	}
+	requireWorkloadMetric(t, appWorkload.RequestedCPUMilliCores, int64Ptr(100))
+	requireWorkloadMetric(t, appWorkload.UsedCPUMilliCores, int64Ptr(20))
+	requireWorkloadMetric(t, appWorkload.RequestedMemoryBytes, int64Ptr(128<<20))
+	requireWorkloadMetric(t, appWorkload.UsedMemoryBytes, int64Ptr(96<<20))
+	requireWorkloadMetric(t, serviceWorkload.RequestedCPUMilliCores, int64Ptr(250))
+	requireWorkloadMetric(t, serviceWorkload.UsedCPUMilliCores, int64Ptr(130))
+	requireWorkloadMetric(t, serviceWorkload.RequestedMemoryBytes, int64Ptr(512<<20))
+	requireWorkloadMetric(t, serviceWorkload.UsedMemoryBytes, int64Ptr(384<<20))
 }
 
 func TestListClusterNodesIncludesSharedNodesHostingTenantWorkloads(t *testing.T) {

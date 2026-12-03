@@ -26837,6 +26837,26 @@ components:
         pod_count:
           type: integer
           format: int32
+        requested_cpu_millicores:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Sum of effective CPU requests for the workload's Pods on this node.
+        used_cpu_millicores:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Sum of observed Pod CPU usage on this node. Omitted when any included Pod lacks a CPU measurement.
+        requested_memory_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Sum of effective memory requests for the workload's Pods on this node.
+        used_memory_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Sum of observed Pod memory working set (or usage when working set is unavailable) on this node. Omitted when any included Pod lacks a memory measurement.
     ClusterNode:
       type: object
       additionalProperties: false

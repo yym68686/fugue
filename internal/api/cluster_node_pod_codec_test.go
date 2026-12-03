@@ -28,7 +28,7 @@ func inventoryPodFixture() *corev1.PodList {
 		}},
 	}}
 	pod := corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "tenant", Name: "app-a", Labels: map[string]string{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "tenant", Name: "app-a", UID: "fixture-pod-uid", Labels: map[string]string{
 			"app.kubernetes.io/managed-by": "fugue", "app.kubernetes.io/name": "app-a",
 		}},
 		Spec: corev1.PodSpec{NodeName: "node-a", Containers: containers, InitContainers: []corev1.Container{{
@@ -37,6 +37,8 @@ func inventoryPodFixture() *corev1.PodList {
 		}}},
 		Status: corev1.PodStatus{Phase: corev1.PodRunning},
 	}
+	pod.Spec.Resources = &corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("2Gi")}}
+	pod.Spec.Overhead = corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("10m")}
 	done := *pod.DeepCopy()
 	done.Name, done.Status.Phase = "app-done", corev1.PodSucceeded
 	pending := *pod.DeepCopy()
@@ -126,7 +128,9 @@ func TestClusterPodInventoryNegotiationPreservesInventory(t *testing.T) {
 				if scenario == "json" {
 					want = got
 				}
-				if !reflect.DeepEqual(got, want) || clusterNodePodRequests(got["node-a"]).cpuMilliCores != 1400 ||
+				requests := clusterNodePodRequests(got["node-a"])
+				if !reflect.DeepEqual(got, want) || requests.cpuMilliCores != 1410 || requests.memoryBytes != 2<<30 ||
+					got["node-a"][0].Metadata.UID != "fixture-pod-uid" ||
 					len(managedPodsFromActiveSnapshot(got)["node-a"]) != 1 {
 					t.Fatalf("transport changed resource or ownership projection: got %#v want %#v", got, want)
 				}

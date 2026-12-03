@@ -981,17 +981,21 @@ type ClusterNodeWorkloadPod struct {
 }
 
 type ClusterNodeWorkload struct {
-	Kind        string                   `json:"kind"`
-	ID          string                   `json:"id"`
-	Name        string                   `json:"name"`
-	TenantID    string                   `json:"tenant_id,omitempty"`
-	ProjectID   string                   `json:"project_id,omitempty"`
-	RuntimeID   string                   `json:"runtime_id,omitempty"`
-	ServiceType string                   `json:"service_type,omitempty"`
-	OwnerAppID  string                   `json:"owner_app_id,omitempty"`
-	Namespace   string                   `json:"namespace,omitempty"`
-	Pods        []ClusterNodeWorkloadPod `json:"pods,omitempty"`
-	PodCount    int                      `json:"pod_count"`
+	Kind                   string                   `json:"kind"`
+	ID                     string                   `json:"id"`
+	Name                   string                   `json:"name"`
+	TenantID               string                   `json:"tenant_id,omitempty"`
+	ProjectID              string                   `json:"project_id,omitempty"`
+	RuntimeID              string                   `json:"runtime_id,omitempty"`
+	ServiceType            string                   `json:"service_type,omitempty"`
+	OwnerAppID             string                   `json:"owner_app_id,omitempty"`
+	Namespace              string                   `json:"namespace,omitempty"`
+	Pods                   []ClusterNodeWorkloadPod `json:"pods,omitempty"`
+	PodCount               int                      `json:"pod_count"`
+	RequestedCPUMilliCores *int64                   `json:"requested_cpu_millicores,omitempty"`
+	UsedCPUMilliCores      *int64                   `json:"used_cpu_millicores,omitempty"`
+	RequestedMemoryBytes   *int64                   `json:"requested_memory_bytes,omitempty"`
+	UsedMemoryBytes        *int64                   `json:"used_memory_bytes,omitempty"`
 }
 
 type ClusterNode struct {

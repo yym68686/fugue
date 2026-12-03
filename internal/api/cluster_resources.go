@@ -309,22 +309,9 @@ func clusterPodResourceRequests(pod corev1.Pod, target *model.ResourceSpec, cpu,
 	for _, container := range pod.Spec.InitContainers {
 		copy.Spec.InitContainers = append(copy.Spec.InitContainers, convert(container))
 	}
-	requests := clusterNodeSinglePodRequests(copy)
-	if pod.Spec.Resources != nil {
-		if value, ok := pod.Spec.Resources.Requests[corev1.ResourceCPU]; ok {
-			requests.cpuMilliCores = value.MilliValue()
-		}
-		if value, ok := pod.Spec.Resources.Requests[corev1.ResourceMemory]; ok {
-			requests.memoryBytes = value.Value()
-		}
-	}
-	if value, ok := pod.Spec.Overhead[corev1.ResourceCPU]; ok {
-		requests.cpuMilliCores += value.MilliValue()
-	}
-	if value, ok := pod.Spec.Overhead[corev1.ResourceMemory]; ok {
-		requests.memoryBytes += value.Value()
-	}
-	return requests
+	copy.Spec.Resources = pod.Spec.Resources
+	copy.Spec.Overhead = pod.Spec.Overhead
+	return clusterNodeSinglePodRequests(copy)
 }
 
 type clusterPodUsage struct {

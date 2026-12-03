@@ -1020,7 +1020,7 @@ func (s *Server) loadConsoleProjectClusterNodes(
 	for _, snapshot := range snapshots {
 		resolvedSnapshots = append(resolvedSnapshots, resolvedClusterNodeSnapshot{
 			snapshot:  snapshot,
-			workloads: workloadResolver.resolve(snapshot.pods),
+			workloads: workloadResolver.resolve(snapshot),
 		})
 	}
 	resolvedSnapshots = collapseClusterNodeSnapshots(resolvedSnapshots, runtimeByClusterNode)
