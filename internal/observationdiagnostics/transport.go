@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"fugue/internal/frontnetwork"
@@ -78,9 +79,65 @@ func ServerName(namespace, uid, role string) (string, error) {
 }
 
 func credentials(directory string) (*x509.CertPool, tls.Certificate, error) {
-	if directory == "" {
+	return credentialFiles{directory: directory}.load()
+}
+
+// An explicit trust file takes precedence over any file in the bundle
+// directory. Kubernetes workloads mount it read-only from a public
+// ConfigMap; only the renewal helper can write the separate bundle volume.
+type credentialFiles struct {
+	directory, trustFile string
+}
+
+func canonicalAbsolute(path string) bool {
+	return filepath.IsAbs(path) && filepath.Clean(path) == path && path != string(filepath.Separator)
+}
+
+func (files credentialFiles) validate() bool {
+	if !canonicalAbsolute(files.directory) {
+		return false
+	}
+	if files.trustFile == "" {
+		return true
+	}
+	if !canonicalAbsolute(files.trustFile) {
+		return false
+	}
+	relative, err := filepath.Rel(files.directory, files.trustFile)
+	return err == nil && strings.HasPrefix(relative, ".."+string(filepath.Separator))
+}
+
+func (files credentialFiles) trustPath(directory string) string {
+	if files.trustFile != "" {
+		return files.trustFile
+	}
+	return filepath.Join(directory, "ca.crt")
+}
+
+func loadRoots(path string) (*x509.CertPool, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, errors.New("diagnostic CA unavailable")
+	}
+	defer file.Close()
+	const maxCA = 32 << 10
+	stat, err := file.Stat()
+	if err != nil || !stat.Mode().IsRegular() || stat.Size() > maxCA {
+		return nil, errors.New("invalid diagnostic CA")
+	}
+	caPEM, err := io.ReadAll(io.LimitReader(file, maxCA+1))
+	roots := x509.NewCertPool()
+	if err != nil || len(caPEM) > maxCA || !roots.AppendCertsFromPEM(caPEM) {
+		return nil, errors.New("invalid diagnostic CA")
+	}
+	return roots, nil
+}
+
+func (files credentialFiles) load() (*x509.CertPool, tls.Certificate, error) {
+	if !files.validate() {
 		return nil, tls.Certificate{}, errors.New("diagnostic credentials not configured")
 	}
+	directory := files.directory
 	// Projected volumes publish an entire generation via the ..data
 	// symlink. Resolve it once to avoid mixing CA, cert and key generations.
 	if projected, err := filepath.EvalSymlinks(filepath.Join(directory, "..data")); err == nil {
@@ -88,13 +145,9 @@ func credentials(directory string) (*x509.CertPool, tls.Certificate, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, tls.Certificate{}, errors.New("diagnostic credential generation unavailable")
 	}
-	ca, err := os.ReadFile(filepath.Join(directory, "ca.crt"))
+	roots, err := loadRoots(files.trustPath(directory))
 	if err != nil {
-		return nil, tls.Certificate{}, errors.New("diagnostic CA unavailable")
-	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(ca) {
-		return nil, tls.Certificate{}, errors.New("invalid diagnostic CA")
+		return nil, tls.Certificate{}, err
 	}
 	// The kubelet-style bundle publishes the key and chain in one file.
 	// Parsing only that generation also works when the file is replaced
@@ -124,11 +177,15 @@ func requireExactName(cert *x509.Certificate, name string) error {
 }
 
 type Client struct {
-	directory string
+	files credentialFiles
 }
 
 func NewClient(directory string) (*Client, error) {
-	c := &Client{directory: directory}
+	return NewClientWithTrust(directory, "")
+}
+
+func NewClientWithTrust(directory, trustFile string) (*Client, error) {
+	c := &Client{files: credentialFiles{directory, trustFile}}
 	if err := c.Ready(); err != nil {
 		return nil, err
 	}
@@ -136,12 +193,16 @@ func NewClient(directory string) (*Client, error) {
 }
 
 func (c *Client) Ready() error {
-	_, _, err := verifiedCredentials(c.directory, WorkerName, x509.ExtKeyUsageClientAuth)
+	_, _, err := c.files.verified(WorkerName, x509.ExtKeyUsageClientAuth)
 	return err
 }
 
 func verifiedCredentials(directory, name string, usage x509.ExtKeyUsage) (*x509.CertPool, tls.Certificate, error) {
-	roots, pair, err := credentials(directory)
+	return credentialFiles{directory: directory}.verified(name, usage)
+}
+
+func (files credentialFiles) verified(name string, usage x509.ExtKeyUsage) (*x509.CertPool, tls.Certificate, error) {
+	roots, pair, err := files.load()
 	if err != nil {
 		return nil, tls.Certificate{}, err
 	}
@@ -182,7 +243,7 @@ func (c *Client) read(ctx context.Context, ep Endpoint, path, query string, out 
 	if err != nil || addrErr != nil || addr.Zone() != "" || !addr.IsGlobalUnicast() || ep.Port <= 0 || ep.Port > 65535 {
 		return errors.New("invalid diagnostic endpoint")
 	}
-	roots, pair, err := verifiedCredentials(c.directory, WorkerName, x509.ExtKeyUsageClientAuth)
+	roots, pair, err := c.files.verified(WorkerName, x509.ExtKeyUsageClientAuth)
 	if err != nil {
 		return err
 	}
@@ -220,11 +281,16 @@ func (c *Client) read(ctx context.Context, ep Endpoint, path, query string, out 
 // Listen serves exactly one diagnostic method/path/query. The caller owns
 // lifecycle; the legacy health listeners are not exposed on this transport.
 func Listen(address, directory, namespace, uid, role string, handler http.Handler) (*http.Server, net.Listener, error) {
+	return ListenWithTrust(address, directory, "", namespace, uid, role, handler)
+}
+
+func ListenWithTrust(address, directory, trustFile, namespace, uid, role string, handler http.Handler) (*http.Server, net.Listener, error) {
+	files := credentialFiles{directory, trustFile}
 	name, err := serverName(namespace, uid, role)
 	if err != nil || handler == nil || address == "" {
 		return nil, nil, errors.New("invalid diagnostic listener configuration")
 	}
-	if directory == "" {
+	if !files.validate() {
 		return nil, nil, errors.New("diagnostic credentials not configured")
 	}
 	path, query := frontnetwork.PassivePath, frontnetwork.PassiveStatsQuery
@@ -234,7 +300,7 @@ func Listen(address, directory, namespace, uid, role string, handler http.Handle
 	server := &http.Server{ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, MaxHeaderBytes: 8192,
 		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, SessionTicketsDisabled: true, ClientAuth: tls.RequireAndVerifyClientCert,
 			GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
-				roots, pair, err := verifiedCredentials(directory, name, x509.ExtKeyUsageServerAuth)
+				roots, pair, err := files.verified(name, x509.ExtKeyUsageServerAuth)
 				if err != nil {
 					return nil, err
 				}

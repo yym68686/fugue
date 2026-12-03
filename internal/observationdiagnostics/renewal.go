@@ -21,29 +21,37 @@ type FetchCertificate func(ctx context.Context, derCSR []byte) (derLeaf []byte, 
 // private to this workload, with ca.crt provisioned out of band, and shared
 // read-only with the process that uses the diagnostics certificate.
 type Renewal struct {
-	directory string
-	name      string
-	usage     x509.ExtKeyUsage
-	fetch     FetchCertificate
+	files credentialFiles
+	name  string
+	usage x509.ExtKeyUsage
+	fetch FetchCertificate
 }
 
 func NewWorkerRenewal(directory string, fetch FetchCertificate) (*Renewal, error) {
-	return newRenewal(directory, WorkerName, x509.ExtKeyUsageClientAuth, fetch)
+	return NewWorkerRenewalWithTrust(directory, "", fetch)
+}
+
+func NewWorkerRenewalWithTrust(directory, trustFile string, fetch FetchCertificate) (*Renewal, error) {
+	return newRenewal(credentialFiles{directory, trustFile}, WorkerName, x509.ExtKeyUsageClientAuth, fetch)
 }
 
 func NewServerRenewal(directory, namespace, uid, role string, fetch FetchCertificate) (*Renewal, error) {
+	return NewServerRenewalWithTrust(directory, "", namespace, uid, role, fetch)
+}
+
+func NewServerRenewalWithTrust(directory, trustFile, namespace, uid, role string, fetch FetchCertificate) (*Renewal, error) {
 	name, err := serverName(namespace, uid, role)
 	if err != nil {
 		return nil, err
 	}
-	return newRenewal(directory, name, x509.ExtKeyUsageServerAuth, fetch)
+	return newRenewal(credentialFiles{directory, trustFile}, name, x509.ExtKeyUsageServerAuth, fetch)
 }
 
-func newRenewal(directory, name string, usage x509.ExtKeyUsage, fetch FetchCertificate) (*Renewal, error) {
-	if !filepath.IsAbs(directory) || filepath.Clean(directory) != directory || directory == "/" || fetch == nil {
+func newRenewal(files credentialFiles, name string, usage x509.ExtKeyUsage, fetch FetchCertificate) (*Renewal, error) {
+	if !files.validate() || fetch == nil {
 		return nil, errors.New("invalid diagnostic renewal configuration")
 	}
-	return &Renewal{directory: directory, name: name, usage: usage, fetch: fetch}, nil
+	return &Renewal{files: files, name: name, usage: usage, fetch: fetch}, nil
 }
 
 const (
@@ -56,7 +64,7 @@ const (
 // deadline of the retained or newly issued certificate on success.
 func (r *Renewal) Refresh(ctx context.Context) (time.Time, error) {
 	now := time.Now()
-	if _, pair, err := verifiedCredentials(r.directory, r.name, r.usage); err == nil &&
+	if _, pair, err := r.files.verified(r.name, r.usage); err == nil &&
 		pair.Leaf.NotAfter.Sub(now) > renewBefore &&
 		pair.Leaf.NotAfter.Sub(pair.Leaf.NotBefore) <= maxRenewedLifetime &&
 		exactLeafUsage(pair.Leaf, r.usage) {
@@ -64,13 +72,9 @@ func (r *Renewal) Refresh(ctx context.Context) (time.Time, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	caPEM, err := os.ReadFile(filepath.Join(r.directory, "ca.crt"))
+	roots, err := loadRoots(r.files.trustPath(r.files.directory))
 	if err != nil {
 		return time.Time{}, errors.New("diagnostic renewal trust unavailable")
-	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(caPEM) {
-		return time.Time{}, errors.New("invalid diagnostic renewal trust")
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -100,7 +104,7 @@ func (r *Renewal) Refresh(ctx context.Context) (time.Time, error) {
 	}
 	bundle := append(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}),
 		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...)
-	if ctx.Err() != nil || commitBundle(r.directory, bundle) != nil {
+	if ctx.Err() != nil || commitBundle(r.files.directory, bundle) != nil {
 		return time.Time{}, errors.New("diagnostic bundle was not updated")
 	}
 	return leaf.NotAfter, nil

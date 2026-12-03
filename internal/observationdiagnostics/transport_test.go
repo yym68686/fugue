@@ -19,6 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/frontnetwork"
+
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -163,6 +165,53 @@ func TestDiagnosticListenerMutualIdentityAndScope(t *testing.T) {
 	}
 	if _, err := NewClient(wrongWorker); err == nil {
 		t.Fatal("accepted mismatched worker certificate")
+	}
+}
+
+func TestListenerRefusesBeforeEnrollmentAndLoadsFirstBundleWithoutRestart(t *testing.T) {
+	a := newTestAuthority(t)
+	name, err := serverName("system", "uid-a", Front)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := a.issue(t, name, x509.ExtKeyUsageServerAuth)
+	trustFile := filepath.Join(source, "ca.crt")
+	directory := t.TempDir()
+	roots, cert, err := credentials(a.issue(t, WorkerName, x509.ExtKeyUsageClientAuth))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, listener, err := ListenWithTrust("127.0.0.1:0", directory, trustFile, "system", "uid-a", Front,
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	if err != nil {
+		t.Fatalf("missing diagnostic leaf prevented starting the isolated listener: %v", err)
+	}
+	defer server.Close()
+	go func() { _ = server.Serve(listener) }()
+	transport := &http.Transport{DisableKeepAlives: true, TLSClientConfig: &tls.Config{
+		MinVersion: tls.VersionTLS13, RootCAs: roots, ServerName: name, Certificates: []tls.Certificate{cert},
+	}}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 3 * time.Second}
+	target := "https://" + listener.Addr().String() + frontnetwork.PassivePath + "?" + frontnetwork.PassiveStatsQuery
+	if resp, err := client.Get(target); err == nil {
+		resp.Body.Close()
+		t.Fatal("accepted a request before a server leaf was issued")
+	}
+	initial, err := os.ReadFile(filepath.Join(source, credentialBundle))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := commitBundle(directory, initial); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Get(target)
+	if err != nil {
+		t.Fatalf("could not authenticate after bundle publication without restarting the listener: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("unexpected diagnostic status: %d", resp.StatusCode)
 	}
 }
 

@@ -270,13 +270,9 @@ func rehearseMutualTLS(t *testing.T, ctx context.Context, signer *Issuer, namesp
 	enrollment.TLS = cfg.TLSConfig.Clone()
 	enrollment.StartTLS()
 	defer enrollment.Close()
-	writeTrust := func() string {
-		t.Helper()
-		dir := t.TempDir()
-		err := os.WriteFile(filepath.Join(dir, "ca.crt"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: signer.ca.Raw}), 0600)
-		mustRehearse(t, "write disposable diagnostic trust", err)
-		return dir
-	}
+	trustFile := filepath.Join(t.TempDir(), "diagnostic-ca.crt")
+	err := os.WriteFile(trustFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: signer.ca.Raw}), 0400)
+	mustRehearse(t, "write disposable diagnostic trust separately from bundles", err)
 	fetch := func(token string) observationdiagnostics.FetchCertificate {
 		t.Helper()
 		issuerCA := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: enrollment.Certificate().Raw})
@@ -285,22 +281,22 @@ func rehearseMutualTLS(t *testing.T, ctx context.Context, signer *Issuer, namesp
 		mustRehearse(t, "create enrollment HTTPS client", err)
 		return get
 	}
-	frontDir, workerDir := writeTrust(), writeTrust()
-	frontRefresh, err := observationdiagnostics.NewServerRenewal(frontDir, namespace, uid, observationdiagnostics.Front, fetch(frontToken))
+	frontDir, workerDir := t.TempDir(), t.TempDir()
+	frontRefresh, err := observationdiagnostics.NewServerRenewalWithTrust(frontDir, trustFile, namespace, uid, observationdiagnostics.Front, fetch(frontToken))
 	mustRehearse(t, "configure Front renewal", err)
-	workerRefresh, err := observationdiagnostics.NewWorkerRenewal(workerDir, fetch(workerToken))
+	workerRefresh, err := observationdiagnostics.NewWorkerRenewalWithTrust(workerDir, trustFile, fetch(workerToken))
 	mustRehearse(t, "configure observer renewal", err)
 	_, err = frontRefresh.Refresh(ctx)
 	mustRehearse(t, "enroll Front over HTTPS via real TokenReview", err)
 	_, err = workerRefresh.Refresh(ctx)
 	mustRehearse(t, "enroll observer over HTTPS via real TokenReview", err)
-	wrongRole, err := observationdiagnostics.NewWorkerRenewal(writeTrust(), fetch(frontToken))
+	wrongRole, err := observationdiagnostics.NewWorkerRenewalWithTrust(t.TempDir(), trustFile, fetch(frontToken))
 	mustRehearse(t, "configure role mismatch test", err)
 	if _, err := wrongRole.Refresh(ctx); err == nil {
 		t.Fatal("a genuine Front token produced an accepted observer credential")
 	}
 
-	server, listener, err := observationdiagnostics.Listen("127.0.0.1:0", frontDir, namespace, uid, observationdiagnostics.Front,
+	server, listener, err := observationdiagnostics.ListenWithTrust("127.0.0.1:0", frontDir, trustFile, namespace, uid, observationdiagnostics.Front,
 		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "{\"ready\":true}\n") }))
 	mustRehearse(t, "open the scoped Front diagnostic listener", err)
 	server.ErrorLog = log.New(io.Discard, "", 0) // Negative test handshakes are expected.

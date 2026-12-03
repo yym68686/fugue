@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"math/big"
 	"os"
@@ -113,5 +114,48 @@ func TestRenewalRetainsUsableBundleUntilVerifiedReplacement(t *testing.T) {
 	}
 	if reused, err := renewal.Refresh(t.Context()); err != nil || !reused.Equal(expires) || requests != 1 {
 		t.Fatal("fresh certificate should be reused")
+	}
+}
+
+func TestRenewalAndClientUseSeparateReadOnlyTrust(t *testing.T) {
+	trusted, wrong := newTestAuthority(t), newTestAuthority(t)
+	bundleDir := wrong.issue(t, WorkerName, x509.ExtKeyUsageClientAuth)
+	trustFile := filepath.Join(t.TempDir(), "diagnostic-ca.crt")
+	if err := os.WriteFile(trustFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: trusted.raw}), 0400); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewClientWithTrust(bundleDir, trustFile); err == nil {
+		t.Fatal("used the CA file from the writable bundle volume")
+	}
+	if _, err := NewClientWithTrust(bundleDir, filepath.Join(bundleDir, "ca.crt")); err == nil {
+		t.Fatal("explicit trust must not be inside the writable bundle volume")
+	}
+	usage := []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
+	original, err := os.ReadFile(filepath.Join(bundleDir, credentialBundle))
+	if err != nil {
+		t.Fatal(err)
+	}
+	authority := wrong
+	renewal, err := NewWorkerRenewalWithTrust(bundleDir, trustFile, func(_ context.Context, csr []byte) ([]byte, error) {
+		return renewedLeaf(t, authority, csr, WorkerName, usage, 9*time.Minute, false), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := renewal.Refresh(t.Context()); err == nil {
+		t.Fatal("renewed against the writable bundle's CA")
+	}
+	if current, err := os.ReadFile(filepath.Join(bundleDir, credentialBundle)); err != nil || !bytes.Equal(original, current) {
+		t.Fatal("rejected certificate replaced the original bundle")
+	}
+	authority = trusted
+	if _, err := renewal.Refresh(t.Context()); err != nil {
+		t.Fatalf("renewal failed against the mounted CA: %v", err)
+	}
+	if _, err := NewClientWithTrust(bundleDir, trustFile); err != nil {
+		t.Fatalf("could not verify the renewed certificate: %v", err)
+	}
+	if _, err := NewClientWithTrust(bundleDir, filepath.Join(t.TempDir(), "missing.crt")); err == nil {
+		t.Fatal("missing mounted trust should fail closed")
 	}
 }

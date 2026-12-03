@@ -183,6 +183,16 @@ def verify_rollback_manifest(raw):
     standby.verify_isolation(Expected())
 
 
+def predecessor_mode(previous, forward):
+    # A binary-only renewal-helper update can use the already active
+    # predecessor only when its full resource declaration is unchanged.
+    # Changing bindings or network access still needs a separate handoff.
+    if previous == forward:
+        return "active"
+    verify_rollback_manifest(previous)
+    return "deny-all"
+
+
 def running_identity(provision, workload, template):
     live = verify_workload(provision, workload, verify_template=template)
     pod_name, pod_uid = live[2][0]
@@ -208,33 +218,49 @@ def standby_predecessor(intent):
             "image": "ghcr.io/yym68686/" + WORKLOAD + "@" + image}
 
 
-def preflight(provision, release, network, intent):
+def active_identity(provision, release, network, workload):
+    check_objects({(kind, name): provision.get(kind.lower(), name) for kind, name in KEYS}, release, network, live=True)
+    return running_identity(provision, workload, active_template)
+
+
+def preflight(provision, release, network, intent, predecessor="deny-all"):
     previous = standby_predecessor(intent)
     verify_network_peer(provision, network)
     custody = gate.observe(provision, release)
-    standby.verify_isolation(provision)
-    live = running_identity(provision, previous, standby.verify_template)
+    if predecessor == "active":
+        live = active_identity(provision, release, network, previous)
+        verified_public_trust(provision)
+    elif predecessor == "deny-all":
+        standby.verify_isolation(provision)
+        live = running_identity(provision, previous, standby.verify_template)
+        for kind, name in [("service", WORKLOAD), ("configmap", BINDINGS), *ROLES]:
+            if provision.get(kind.lower(), name, optional=True) is not None:
+                raise ProvisionError("new enrollment resources unexpectedly existed before activation")
+    else:
+        raise ProvisionError("unknown issuer predecessor mode")
     deployment = provision.get("deployment", WORKLOAD)
     if (deployment["metadata"]["uid"], deployment["metadata"]["generation"]) != tuple(live[:2]) or deployment["metadata"].get("annotations", {}).get("fugue.pro/production-config-sha") != previous["revision"]:
-        raise ProvisionError("the credential-free issuer release changed during verification")
-    for kind, name in [("service", WORKLOAD), ("configmap", BINDINGS), *ROLES]:
-        if provision.get(kind.lower(), name, optional=True) is not None:
-            raise ProvisionError("new enrollment resources unexpectedly existed before activation")
+        raise ProvisionError("the exact issuer predecessor changed during verification")
     return {"apiCustody": custody, "issuerDeploymentUID": live[0], "issuerGeneration": live[1], "previousPodUID": live[2][0][1]}
+
+
+def verified_public_trust(provision):
+    public = provision.get("configmap", TRUST)
+    if public.get("immutable") is not True or public.get("binaryData") or set(public["data"]) != TRUST_FILES:
+        raise ProvisionError("issuer public roots do not agree with the prepared generation")
+    for data in public["data"].values():
+        if not 1 <= len(data) <= 4096 or not data.startswith("-----BEGIN CERTIFICATE-----\n"):
+            raise ProvisionError("issuer public roots are malformed")
+    return public["data"]
 
 
 def probe(provision, worker, issuer_pod, tool):
     if not matches(worker["pod"], NAME) or not matches(worker["podUID"], UID):
         raise ProvisionError("unverified observer Pod for the enrollment probe")
-    public = provision.get("configmap", TRUST)
-    if public.get("immutable") is not True or public.get("binaryData") or set(public["data"]) != TRUST_FILES:
-        raise ProvisionError("issuer public roots do not agree with the prepared generation")
+    public = verified_public_trust(provision)
     with TemporaryDirectory(prefix="fugue-enrollment-public-") as tmp:
         directory = Path(tmp)
-        for name in TRUST_FILES:
-            data = public["data"][name]
-            if not 1 <= len(data) <= 4096 or not data.startswith("-----BEGIN CERTIFICATE-----\n"):
-                raise ProvisionError("issuer public roots are malformed")
+        for name, data in public.items():
             (directory / name).write_text(data)
         with standby.pod_tunnel(standby.Cluster(), issuer_pod) as port:
             def token(audience, bound):
@@ -257,8 +283,7 @@ def probe(provision, worker, issuer_pod, tool):
 def verify_after(provision, release, network, before, candidate, tool):
     def verify_live():
         verify_network_peer(provision, network)
-        check_objects({(kind, name): provision.get(kind.lower(), name) for kind, name in KEYS}, release, network, live=True)
-        return running_identity(provision, candidate, active_template)
+        return active_identity(provision, release, network, candidate)
 
     live = verify_live()
     if live[0] != before["issuerDeploymentUID"] or live[1] <= before["issuerGeneration"] or live[2][0][1] == before["previousPodUID"]:
@@ -287,14 +312,18 @@ def main():
     try:
         release = gate.load_declaration(json.loads((BASE / "enrollment-observation.json").read_text()))
         network = load_network(json.loads((BASE / "enrollment-network.json").read_text()))
-        check_manifest(json.loads((BASE / "resources.json").read_text()), release, network)
+        forward = json.loads((BASE / "resources.json").read_text())
+        check_manifest(forward, release, network)
+        previous = None
         if args.rollback_manifest:
-            verify_rollback_manifest(json.loads(args.rollback_manifest.read_text()))
+            previous = predecessor_mode(json.loads(args.rollback_manifest.read_text()), forward)
         if args.mode == "validate-manifest":
             return
         provision = Provision(json.loads(Path("deploy/releases/observation-worker/database.json").read_text()))
         if args.mode == "preflight":
-            output = preflight(provision, release, network, json.loads((BASE / "intent.json").read_text()))
+            if previous is None:
+                raise ProvisionError("the exact Git predecessor resource set is required")
+            output = preflight(provision, release, network, json.loads((BASE / "intent.json").read_text()), previous)
         else:
             if not args.before or not args.receipt or not args.revision or not args.identity_tool or not args.identity_tool.is_absolute():
                 raise ProvisionError("exact preflight, artifact receipt, revision and probe tool are required")

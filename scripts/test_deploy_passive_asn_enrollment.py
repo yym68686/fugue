@@ -22,8 +22,42 @@ class IssuerReleaseCase(TestCase):
         container["args"] = ["issuer", "--deny-all", "--listen=:8443"]
         mapping["NetworkPolicy"]["spec"] = {"podSelector": {"matchLabels": run.standby.LABELS}, "policyTypes": ["Ingress", "Egress"]}
         run.verify_rollback_manifest({"items": resources})
+        self.assertEqual("deny-all", run.predecessor_mode({"items": resources}, self.manifest))
         with self.assertRaises(run.ProvisionError):
             run.verify_rollback_manifest(self.manifest)
+
+    def test_active_predecessor_does_not_allow_a_binding_or_policy_change(self):
+        self.assertEqual("active", run.predecessor_mode(deepcopy(self.manifest), self.manifest))
+        for kind, edit in (
+            ("NetworkPolicy", lambda obj: obj["spec"]["egress"].append({})),
+            ("ConfigMap", lambda obj: obj["data"].update({"bindings.json": '{"bindings":[{"role":"dns"}]}'})),
+            ("Deployment", lambda obj: obj["spec"].update(replicas=2)),
+        ):
+            changed = deepcopy(self.manifest)
+            edit(next(obj for obj in changed["items"] if obj["kind"] == kind))
+            with self.subTest(kind=kind), self.assertRaises(run.ProvisionError):
+                run.predecessor_mode(changed, self.manifest)
+
+    def test_active_preflight_requires_the_live_predecessor_and_existing_public_roots(self):
+        fixture = mock.Mock()
+        intent = json.loads((run.BASE / "intent.json").read_text())
+        accepted = run.standby_predecessor(intent)
+        fixture.get.return_value = {"metadata": {"uid": "same-uid", "generation": 8,
+            "annotations": {"fugue.pro/production-config-sha": accepted["revision"]}}}
+        old = ("same-uid", 8, [("pod", "old-pod-uid")])
+        with mock.patch.object(run, "verify_network_peer") as peers, mock.patch.object(
+                run.gate, "observe", return_value={"custody": "api"}) as custody, mock.patch.object(
+                run, "active_identity", return_value=old) as serving, mock.patch.object(
+                run, "verified_public_trust") as trust:
+            evidence = run.preflight(fixture, self.release, self.network, intent, "active")
+            peers.assert_called_once_with(fixture, self.network)
+            custody.assert_called_once_with(fixture, self.release)
+            serving.assert_called_once_with(fixture, self.release, self.network, accepted)
+            trust.assert_called_once_with(fixture)
+            self.assertEqual(evidence["previousPodUID"], "old-pod-uid")
+            trust.side_effect = run.ProvisionError("missing roots")
+            with self.assertRaises(run.ProvisionError):
+                run.preflight(fixture, self.release, self.network, intent, "active")
 
     def test_refuses_undeclared_role_mount_binding_or_network(self):
         for kind, mutate in (

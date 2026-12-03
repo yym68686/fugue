@@ -63,14 +63,15 @@ func run(ctx context.Context, args []string, logger *log.Logger) error {
 		origin := flags.String("issuer-origin", "", "trusted HTTPS issuer origin")
 		ca := flags.String("issuer-tls-ca", "", "issuer HTTPS trust bundle")
 		token := flags.String("token", "", "projected enrollment audience token")
-		dir := flags.String("credentials", "", "private destination with diagnostic ca.crt")
+		dir := flags.String("credentials", "", "private bundle destination")
+		trust := flags.String("diagnostic-ca", "", "read-only diagnostic trust bundle, defaults to ca.crt in credentials")
 		role := flags.String("role", "", "worker, front or dns")
 		namespace := flags.String("namespace", "", "server Pod namespace")
 		uid := flags.String("pod-uid", "", "server Pod UID")
 		if flags.Parse(args[1:]) != nil || flags.NArg() != 0 {
 			return errors.New("invalid diagnostic renewal arguments")
 		}
-		return renew(ctx, logger, *origin, *ca, *token, *dir, *role, *namespace, *uid)
+		return renew(ctx, logger, *origin, *ca, *token, *dir, *trust, *role, *namespace, *uid)
 	case "bootstrap-material":
 		dir := flags.String("output", "", "new private directory, outside all release artifacts")
 		service := flags.String("service", "", "the exact issuer Service name")
@@ -291,7 +292,7 @@ func independentTLSLeaf(signingCA, serving *x509.Certificate) bool {
 		serving.CheckSignatureFrom(signingCA) != nil
 }
 
-func renew(ctx context.Context, logger *log.Logger, origin, caPath, tokenPath, dir, role, namespace, uid string) error {
+func renew(ctx context.Context, logger *log.Logger, origin, caPath, tokenPath, dir, trust, role, namespace, uid string) error {
 	ca, err := readFile(caPath, 32<<10)
 	if err != nil {
 		return err
@@ -308,9 +309,9 @@ func renew(ctx context.Context, logger *log.Logger, origin, caPath, tokenPath, d
 		if namespace != "" || uid != "" {
 			return errors.New("worker renewal does not take a server identity")
 		}
-		renewal, err = observationdiagnostics.NewWorkerRenewal(dir, fetch)
+		renewal, err = observationdiagnostics.NewWorkerRenewalWithTrust(dir, trust, fetch)
 	case observationdiagnostics.Front, observationdiagnostics.DNS:
-		renewal, err = observationdiagnostics.NewServerRenewal(dir, namespace, uid, role, fetch)
+		renewal, err = observationdiagnostics.NewServerRenewalWithTrust(dir, trust, namespace, uid, role, fetch)
 	default:
 		return errors.New("invalid diagnostic renewal role")
 	}
