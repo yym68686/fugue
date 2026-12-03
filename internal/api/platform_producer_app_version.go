@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
+	"fugue/internal/platformcontrol"
 	"fugue/internal/platformproducer"
 	"fugue/internal/routeartifact"
 	"fugue/internal/store"
@@ -116,6 +117,9 @@ func (s *Server) compileProducedAppVersion(ctx context.Context, p platformproduc
 		base.Parent.Metadata[platformconfig.AppVersionPublicationMetadata] != "" ||
 		base.DNS.Lineage.CompilerVersion != platformconfig.CompactOnlyInputCompilerVersion {
 		return fail("predecessor authority, recovery state or compiler differs")
+	}
+	if !s.appVersionReadersReady(base.Parent, base.Full.ID, time.Now().UTC()) {
+		return fail("current serving DNS or Edge reader has no fresh application version capability")
 	}
 	intent, err := s.readAppTrafficShadowIntent(base.Route, base.DNS.Lineage)
 	if err != nil {
@@ -248,6 +252,39 @@ func (s *Server) compileProducedAppVersion(ctx context.Context, p platformproduc
 		return fail("capture budget exhausted")
 	}
 	return &compiled, source, nil
+}
+
+// This preflight is an optimization only. Admission still checks the exact
+// candidate's signed membership and fresh executable capabilities in SQL.
+func (s *Server) appVersionReadersReady(parent model.PlatformArtifact, release string, now time.Time) bool {
+	sets, err := s.currentReleaseSetExpectations(parent)
+	if err != nil || len(sets) != 3 {
+		return false
+	}
+	for _, set := range sets {
+		if set.ArtifactReleaseID != release {
+			return false
+		}
+		facts, err := s.store.ListPlatformConsumers(set.ArtifactKind, set.ScopeKey)
+		if err != nil {
+			return false
+		}
+		binding := s.platformConvergenceBinding(set)
+		if binding == nil {
+			return false
+		}
+		state := platformcontrol.EvaluateConsumerConvergence(platformcontrol.ProjectExpectedConsumerOwners(set), facts, now, binding)
+		if !state.Pass {
+			return false
+		}
+		for _, member := range state.Assessments {
+			if member.Required && (member.Observed == nil ||
+				!slices.Contains(member.Observed.CompatibilityCapabilities, platformcontrol.AppVersionReleaseCapabilityV1)) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func sameAppVersionDeclarations(before, live platformconfig.PlatformIntent, w store.AppTrafficShadowWork) bool {
