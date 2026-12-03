@@ -93,17 +93,38 @@ func (scheduler *dnsReadinessScheduler) clearQueryBlockers(a model.PlatformConsu
 	}
 }
 
-func (scheduler *dnsReadinessScheduler) candidatePriority(plan *platformconfig.DNSReadinessPlan, indices []int, now time.Time, freshness time.Duration) (map[int]int, int) {
+// A failed wire query names a DNS record, not necessarily the HTTP hostname
+// of its probes. Follow the signed record's target references, including both
+// families and shared paths. Unknown records have no scoped priority.
+func (scheduler *dnsReadinessScheduler) blockedProbeIDs(plan *platformconfig.DNSReadinessPlan, now time.Time, freshness time.Duration) map[string]bool {
+	if scheduler.scope != scheduler.blockerScope || len(scheduler.blockers) == 0 {
+		return nil
+	}
+	out := map[string]bool{}
+	for _, record := range plan.Records {
+		at := scheduler.blockers[record.Hostname]
+		if at.IsZero() || at.After(now) || now.Sub(at) >= freshness {
+			continue
+		}
+		for _, target := range record.Targets {
+			for _, id := range target.ProbeIDs {
+				out[id] = true
+			}
+		}
+	}
+	return out
+}
+
+func (scheduler *dnsReadinessScheduler) candidatePriority(plan *platformconfig.DNSReadinessPlan, indices []int, blockedIDs map[string]bool) (map[int]int, int) {
 	// All classes share the original eight-slot priority budget. Leave
 	// reserved slots for availability and ranked work even when an exact
 	// publication blocker is present, and keep oldest-attempt rotation.
 	const maxPriority = 8
 	const maxBlocked = 2
 	var blocked, availability, ranked []int
-	if scheduler.scope == scheduler.blockerScope && len(scheduler.blockers) > 0 {
+	if len(blockedIDs) > 0 {
 		for _, i := range indices {
-			at := scheduler.blockers[plan.Probes[i].Hostname]
-			if !at.IsZero() && !at.After(now) && now.Sub(at) < freshness {
+			if blockedIDs[plan.Probes[i].ID] {
 				blocked = append(blocked, i)
 			}
 		}
@@ -260,13 +281,14 @@ func (scheduler *dnsReadinessScheduler) collectWindow(ctx context.Context, plan 
 	}
 	sort.Strings(addresses)
 	queues := make([]dnsProbeTargetQueue, 0, len(addresses))
+	blockedIDs := scheduler.blockedProbeIDs(plan, started, time.Duration(policy.FactFreshnessSeconds)*time.Second)
 	for _, address := range addresses {
 		indices := byAddress[address]
 		// Prioritize a bounded batch of explicitly ordered candidate probes
 		// in every sweep, even when ordinary proofs have the same deadline.
 		// Rotating the oldest attempts first prevents a large pool pinning its
 		// same members to the head. The remaining queue keeps normal fairness.
-		priority, blockerProbes := scheduler.candidatePriority(plan, indices, started, time.Duration(policy.FactFreshnessSeconds)*time.Second)
+		priority, blockerProbes := scheduler.candidatePriority(plan, indices, blockedIDs)
 		sort.SliceStable(indices, func(left, right int) bool {
 			if first, second := priority[indices[left]], priority[indices[right]]; first != second {
 				return first != 0 && (second == 0 || first < second)

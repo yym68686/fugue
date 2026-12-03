@@ -458,6 +458,13 @@ func TestDNSReadinessPublicationBlockerIsBoundedAndAssignmentScoped(t *testing.T
 	add("blocked-fallback", "blocked", "/alternate", true, false, false)
 	add("blocked-primary", "blocked", "/primary", true, false, true)
 	add("blocked-extra", "blocked", "/extra", true, false, false)
+	plan.Records = []platformconfig.DNSReadinessRecord{{
+		Hostname: "alias.example.test", RequireDualStack: true,
+		Targets: []platformconfig.DNSReadinessTarget{
+			{Family: "A", ProbeIDs: []string{"blocked-primary", "blocked-extra"}},
+			{Family: "AAAA", ProbeIDs: []string{"blocked-fallback"}},
+		},
+	}}
 	for _, scenario := range []string{"exact", "changed-fence", "expired", "cleared"} {
 		t.Run(scenario, func(t *testing.T) {
 			a := model.PlatformConsumerAssignment{ExpectedConsumerSetID: "set", ArtifactID: "dns", ReleaseChannel: "gray", FencingToken: 3}
@@ -469,8 +476,8 @@ func TestDNSReadinessPublicationBlockerIsBoundedAndAssignmentScoped(t *testing.T
 			for _, name := range []string{"irrelevant-one", "irrelevant-two", "irrelevant-three", "irrelevant-four"} {
 				scheduler.noteQueryBlocker(a, name+".example.test", at.Add(-time.Second))
 			}
-			scheduler.noteQueryBlocker(a, "blocked.example.test.", at)
-			if len(scheduler.blockers) != 4 || !scheduler.blockers["blocked.example.test"].Equal(at) {
+			scheduler.noteQueryBlocker(a, "alias.example.test.", at)
+			if len(scheduler.blockers) != 4 || !scheduler.blockers["alias.example.test"].Equal(at) {
 				t.Fatal("unbounded blocker history")
 			}
 			if scenario == "changed-fence" {
@@ -514,6 +521,34 @@ func TestDNSReadinessPublicationBlockerIsBoundedAndAssignmentScoped(t *testing.T
 				}
 			}
 		})
+	}
+}
+
+func TestDNSReadinessAliasBlockerPrioritizesOnlyItsDeclaredTargets(t *testing.T) {
+	now := time.Now().UTC()
+	plan := &platformconfig.DNSReadinessPlan{
+		Probes: []platformconfig.DNSReadinessProbe{
+			{ID: "v4", Hostname: "route.example.test", Address: "192.0.2.1", Path: "/api"},
+			{ID: "v6", Hostname: "route.example.test", Address: "2001:db8::1", Path: "/api"},
+			{ID: "other", Hostname: "route.example.test", Address: "192.0.2.1", Path: "/other"},
+		},
+		Records: []platformconfig.DNSReadinessRecord{{
+			Hostname: "alias.example.test", RequireDualStack: true,
+			Targets: []platformconfig.DNSReadinessTarget{
+				{Family: "A", Address: "192.0.2.1", ProbeIDs: []string{"v4"}},
+				{Family: "AAAA", Address: "2001:db8::1", ProbeIDs: []string{"v6"}},
+			},
+		}},
+	}
+	a := model.PlatformConsumerAssignment{ExpectedConsumerSetID: "set", ArtifactID: "dns", FencingToken: 4}
+	s := (&dnsReadinessScheduler{}).bind(a, nil)
+	s.noteQueryBlocker(a, "route.example.test", now)
+	if blocked := s.blockedProbeIDs(plan, now, time.Minute); len(blocked) != 0 {
+		t.Fatalf("unrelated address owner borrowed an alias's probe targets: %v", blocked)
+	}
+	s.noteQueryBlocker(a, "alias.example.test.", now)
+	if blocked := s.blockedProbeIDs(plan, now, time.Minute); len(blocked) != 2 || !blocked["v4"] || !blocked["v6"] {
+		t.Fatalf("alias did not resolve to exactly its signed address-family probes: %v", blocked)
 	}
 }
 
