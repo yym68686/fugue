@@ -45,7 +45,9 @@ func run(ctx context.Context, addr, dsn string, logger *log.Logger) error {
 	heartbeatKeysPath := os.Getenv("FUGUE_OBSERVATION_HEARTBEAT_AUDIT_KEYS_FILE")
 	var passiveShadow *passiveASNShadow
 	if directory := os.Getenv("FUGUE_OBSERVATION_PASSIVE_ASN_SHADOW_CREDENTIAL_DIR"); directory != "" {
-		passiveShadow = newPassiveASNShadow(storage, os.Getenv("FUGUE_OBSERVATION_PASSIVE_ASN_SHADOW_NAMESPACE"), directory)
+		mode := os.Getenv("FUGUE_OBSERVATION_PASSIVE_ASN_SHADOW_MODE")
+		passiveShadow = newPassiveASNShadow(storage, os.Getenv("FUGUE_OBSERVATION_PASSIVE_ASN_SHADOW_NAMESPACE"),
+			directory, os.Getenv("FUGUE_OBSERVATION_PASSIVE_ASN_SHADOW_CA_FILE"), mode != "" && mode != "compare")
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {

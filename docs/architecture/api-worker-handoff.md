@@ -57,8 +57,10 @@ as its replacement. This rehearsal uses synthetic serving payloads and a
 local TLS listener; it does not prove the production network policy or
 serving workload enrollment.
 
-The observation worker can run a disabled-by-default collection shadow
-with `FUGUE_OBSERVATION_PASSIVE_ASN_SHADOW_CREDENTIAL_DIR` and
+The observation worker can run a disabled-by-default collection shadow.
+Configure its credential directory, separate CA file and watched namespace
+using `FUGUE_OBSERVATION_PASSIVE_ASN_SHADOW_CREDENTIAL_DIR`,
+`FUGUE_OBSERVATION_PASSIVE_ASN_SHADOW_CA_FILE` and
 `FUGUE_OBSERVATION_PASSIVE_ASN_SHADOW_NAMESPACE`. This path does not extend
 the serving API, acquire its scheduler lock, write a Passive ASN checkpoint,
 or collect when the committed owner is not the API. It requires the bounded
@@ -105,13 +107,18 @@ separates issuance from consumer connectivity. The issuer-only atom checks
 the real Pod-bound observer using an authenticated Pod tunnel from the
 release runner. It must issue a short-lived client leaf and reject the wrong
 audience, an unbound token, and unauthenticated or non-enrollment requests.
-It does not mount any token on the observer. The subsequent consumer atom
-must demonstrate an actual diagnostic GET from the approved observer and
-reject unadmitted peers, other paths and connections without its identity. No runtime
-needs the leaf signer key except the issuer. Verify that isolation also
-holds for the rollback template and confirm the committed API owner before
-and after the canary. Expanding to serving Front and DNS Pods, comparing
-observations and transferring the writer are separate release transitions.
+It does not mount any token on the observer. The first consumer rollout can
+run in `enrollment-only` mode. Only the renewer receives the Pod-bound
+enrollment token. The worker verifies the local leaf against the separate
+read-only public roots, receives no Kubernetes API token, and makes no
+shadow database, diagnostic, or RIPE query. Its enrollment metric does not
+announce a successful collection. The subsequent comparison atom must
+demonstrate an actual diagnostic GET from the approved observer and reject
+unadmitted peers, other paths and connections without its identity. Only the
+issuer needs the signer key. Verify the isolation of the rollback template
+and confirm the committed API owner before and after the canary. Expanding
+to serving Front and DNS Pods, comparing observations and transferring the
+writer are separate release transitions.
 
 Issuer key material uses a create-only, generation-specific immutable Secret
 bound to the declared cluster and namespace incarnations. The matching
@@ -138,6 +145,19 @@ release must never include the generated private files in Git, rendered
 release manifests, release artifacts, or logs; only the pinned issuer may
 receive those keys from its scoped Secret. Rotate the trust before expiry
 under a separately verified overlapping trust transition.
+
+Mount the public diagnostic root read-only from a separate ConfigMap volume
+in the worker and the renewal helper. Pass that path to the helper with
+`--diagnostic-ca`. The private bundle directory is an
+independent volume which only the helper may write, and cannot supply a
+replacement trust root. Only the helper needs the separately mounted
+enrollment-audience token. The first credential-only Worker release
+intentionally keeps the issuer bound to the previous image. It checks the
+replacement and both running images, requires a fresh checked-but-unusable
+leaf signal, and preserves the old Pod template as rollback. Verify a
+usable leaf across the maximum lease lifetime after a separate exact image
+admission. A usable credential does not prove inventory or live workload
+reachability, or that either classifier made the same decision.
 
 ### Automation Shadow compatibility
 

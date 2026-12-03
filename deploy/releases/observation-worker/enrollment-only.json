@@ -1,0 +1,5 @@
+{
+  "issuerImage": "ghcr.io/yym68686/fugue-observation-identity@sha256:67a4b24faa5e874d92895ab7d81ba616f48df40f92595c743645a447c714a862",
+  "issuerRevision": "19ea3e8f157b7822139ff27be1a3db779f208adb",
+  "schema": "fugue.observation-worker.enrollment-only/v1"
+}

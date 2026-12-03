@@ -83,6 +83,42 @@ func TestPassiveASNShadowRequiresAPIOwnershipAndFreshInputs(t *testing.T) {
 	}
 }
 
+func TestPassiveASNShadowEnrollmentStatusDoesNotRequireDataGrants(t *testing.T) {
+	now := time.Now().UTC()
+	checks := 0
+	shadow := &passiveASNShadow{
+		store: shadowStoreStub{err: errors.New("test: database grant absent")},
+		credentialUsable: func() bool {
+			checks++
+			return true
+		},
+		connect: func() passiveShadowBackends {
+			t.Fatal("no backend reads are allowed without the data grant")
+			return nil
+		},
+	}
+	state := shadow.collectWithCredentialStatus(t.Context(), now)
+	if checks != 1 || state.status != "input_unavailable" || !state.credentialUsable || state.credentialCheckedAt != now.Unix() {
+		t.Fatalf("missing data privilege obscured independent enrollment: %+v", state)
+	}
+	var out strings.Builder
+	writePassiveShadowMetrics(&out, &state)
+	if !strings.Contains(out.String(), "fugue_passive_asn_shadow_credential_usable 1.000000\n") ||
+		!strings.Contains(out.String(), fmt.Sprintf("fugue_passive_asn_shadow_credential_checked_timestamp_seconds %d.000000\n", now.Unix())) ||
+		strings.Contains(out.String(), "grant absent") {
+		t.Fatalf("incorrect or unsafe enrollment metrics: %s", out.String())
+	}
+}
+
+func TestPassiveASNEnrollmentOnlyDoesNotRequireAnyDataPorts(t *testing.T) {
+	now := time.Now().UTC()
+	shadow := &passiveASNShadow{enrollmentOnly: true, credentialUsable: func() bool { return true }}
+	state := shadow.collectWithCredentialStatus(t.Context(), now)
+	if state != (passiveShadowResult{status: "enrollment_only", credentialUsable: true, credentialCheckedAt: now.Unix()}) {
+		t.Fatalf("enrollment check must not produce any collection evidence: %+v", state)
+	}
+}
+
 func shadowRoute(now time.Time, id string) evidence.RouteNode {
 	return evidence.RouteNode{ID: id, GroupID: "test-group", IPv4: "192.0.2.10",
 		RouteBundleVersion: "fixture", Healthy: true, LastHeartbeatAt: &now}

@@ -37,6 +37,7 @@
               "runAsNonRoot": true,
               "runAsUser": 65532,
               "runAsGroup": 65532,
+              "fsGroup": 65532,
               "seccompProfile": {"type": "RuntimeDefault"}
             },
             "containers": [
@@ -73,11 +74,25 @@
                   {
                     "name": "FUGUE_OBSERVATION_HEARTBEAT_AUDIT_KEYS_FILE",
                     "value": "/etc/fugue-heartbeat/keys.json"
+                  },
+                  {
+                    "name": "FUGUE_OBSERVATION_PASSIVE_ASN_SHADOW_CREDENTIAL_DIR",
+                    "value": "/var/run/fugue-passive-asn/bundle"
+                  },
+                  {
+                    "name": "FUGUE_OBSERVATION_PASSIVE_ASN_SHADOW_CA_FILE",
+                    "value": "/var/run/fugue-passive-asn/trust/diagnostic-ca.crt"
+                  },
+                  {
+                    "name": "FUGUE_OBSERVATION_PASSIVE_ASN_SHADOW_MODE",
+                    "value": "enrollment-only"
                   }
                 ],
                 "volumeMounts": [
                   {"name": "sample-retention-policy", "mountPath": "/etc/fugue-observation", "readOnly": true},
-                  {"name": "heartbeat-audit", "mountPath": "/etc/fugue-heartbeat", "readOnly": true}
+                  {"name": "heartbeat-audit", "mountPath": "/etc/fugue-heartbeat", "readOnly": true},
+                  {"name": "passive-asn-bundle", "mountPath": "/var/run/fugue-passive-asn/bundle", "readOnly": true},
+                  {"name": "passive-asn-trust", "mountPath": "/var/run/fugue-passive-asn/trust", "readOnly": true}
                 ],
                 "securityContext": {
                   "allowPrivilegeEscalation": false,
@@ -104,6 +119,31 @@
                   "timeoutSeconds": 3,
                   "periodSeconds": 10
                 }
+              },
+              {
+                "name": "diagnostic-renewer",
+                "image": "ghcr.io/yym68686/fugue-observation-identity@sha256:67a4b24faa5e874d92895ab7d81ba616f48df40f92595c743645a447c714a862",
+                "imagePullPolicy": "IfNotPresent",
+                "args": [
+                  "renew",
+                  "--role=worker",
+                  "--issuer-origin=https://fugue-observation-identity.fugue-system.svc:8443",
+                  "--issuer-tls-ca=/var/run/fugue-passive-asn/trust/issuer-tls-ca.crt",
+                  "--diagnostic-ca=/var/run/fugue-passive-asn/trust/diagnostic-ca.crt",
+                  "--token=/var/run/fugue-passive-asn/enrollment/token",
+                  "--credentials=/var/run/fugue-passive-asn/bundle"
+                ],
+                "volumeMounts": [
+                  {"name": "passive-asn-bundle", "mountPath": "/var/run/fugue-passive-asn/bundle", "readOnly": false},
+                  {"name": "passive-asn-trust", "mountPath": "/var/run/fugue-passive-asn/trust", "readOnly": true},
+                  {"name": "passive-asn-enrollment", "mountPath": "/var/run/fugue-passive-asn/enrollment", "readOnly": true}
+                ],
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "readOnlyRootFilesystem": true,
+                  "capabilities": {"drop": ["ALL"]}
+                },
+                "resources": {"requests": {"cpu": "5m", "memory": "16Mi"}, "limits": {"cpu": "100m", "memory": "48Mi"}}
               }
             ],
             "volumes": [
@@ -119,6 +159,27 @@
                 "secret": {
                   "secretName": "fugue-observation-heartbeat-audit",
                   "items": [{"key": "keys.json", "path": "keys.json"}]
+                }
+              },
+              {"name": "passive-asn-bundle", "emptyDir": {"medium": "Memory", "sizeLimit": "1Mi"}},
+              {
+                "name": "passive-asn-trust",
+                "configMap": {
+                  "name": "fugue-observation-identity-r1",
+                  "defaultMode": 292,
+                  "items": [
+                    {"key": "diagnostic-ca.crt", "path": "diagnostic-ca.crt"},
+                    {"key": "issuer-tls-ca.crt", "path": "issuer-tls-ca.crt"}
+                  ]
+                }
+              },
+              {
+                "name": "passive-asn-enrollment",
+                "projected": {
+                  "defaultMode": 288,
+                  "sources": [{"serviceAccountToken": {
+                    "audience": "passive-asn-diagnostic-issuer.fugue.internal", "expirationSeconds": 600, "path": "token"
+                  }}]
                 }
               }
             ]

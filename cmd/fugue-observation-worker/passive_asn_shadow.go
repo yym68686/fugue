@@ -38,27 +38,39 @@ type passiveShadowResult struct {
 	dnsExpected, dnsReady, dnsWire, dnsASN int
 	completedAt                            int64
 	referenceAt                            int64
+	credentialCheckedAt                    int64
+	credentialUsable                       bool
 	needsRIS                               bool
 }
 
 // The shadow does not receive a checkpoint writer, scheduler lock, API
 // credential or source mutation interface. Metrics contain no target IDs.
 type passiveASNShadow struct {
-	store   passiveShadowStore
-	connect func() passiveShadowBackends
-	latest  atomic.Pointer[passiveShadowResult]
-	ris     atomic.Pointer[passiveasn.Index]
+	store            passiveShadowStore
+	connect          func() passiveShadowBackends
+	credentialUsable func() bool
+	enrollmentOnly   bool
+	latest           atomic.Pointer[passiveShadowResult]
+	ris              atomic.Pointer[passiveasn.Index]
 }
 
-func newPassiveASNShadow(store passiveShadowStore, namespace, directory string) *passiveASNShadow {
+func newPassiveASNShadow(store passiveShadowStore, namespace, directory, trust string, enrollmentOnly bool) *passiveASNShadow {
 	var client *observationdiagnostics.Client
 	var backends *backendreader.Reader
-	return &passiveASNShadow{store: store, connect: func() passiveShadowBackends {
-		if !filepath.IsAbs(directory) || filepath.Clean(directory) != directory || directory == string(filepath.Separator) {
+	validPaths := filepath.IsAbs(directory) && filepath.Clean(directory) == directory && directory != string(filepath.Separator) &&
+		filepath.IsAbs(trust) && filepath.Clean(trust) == trust && trust != string(filepath.Separator)
+	return &passiveASNShadow{store: store, enrollmentOnly: enrollmentOnly, credentialUsable: func() bool {
+		if !validPaths {
+			return false
+		}
+		_, err := observationdiagnostics.NewClientWithTrust(directory, trust)
+		return err == nil
+	}, connect: func() passiveShadowBackends {
+		if !validPaths {
 			return nil
 		}
 		if client == nil {
-			current, err := observationdiagnostics.NewClient(directory)
+			current, err := observationdiagnostics.NewClientWithTrust(directory, trust)
 			if err != nil {
 				return nil
 			}
@@ -79,11 +91,13 @@ func (s *passiveASNShadow) run(ctx context.Context) {
 	ticks := time.NewTicker(30 * time.Second)
 	defer ticks.Stop()
 	refresh := make(chan struct{}, 1)
-	go s.refreshRIS(ctx, refresh)
+	if !s.enrollmentOnly {
+		go s.refreshRIS(ctx, refresh)
+	}
 	for ctx.Err() == nil {
 		pass, cancel := context.WithTimeout(ctx, 24*time.Second)
 		now := time.Now().UTC()
-		result := s.collect(pass, now)
+		result := s.collectWithCredentialStatus(pass, now)
 		cancel()
 		if result.needsRIS {
 			select {
@@ -106,6 +120,21 @@ func (s *passiveASNShadow) run(ctx context.Context) {
 		case <-ticks.C:
 		}
 	}
+}
+
+// Observe local enrollment independently of database grants and backend
+// reachability. This supplies no identity, key material or serving authority.
+func (s *passiveASNShadow) collectWithCredentialStatus(ctx context.Context, now time.Time) passiveShadowResult {
+	checked := s.credentialUsable != nil
+	usable := checked && s.credentialUsable()
+	result := passiveShadowResult{status: "enrollment_only"}
+	if !s.enrollmentOnly {
+		result = s.collect(ctx, now)
+	}
+	if checked {
+		result.credentialCheckedAt, result.credentialUsable = now.Unix(), usable
+	}
+	return result
 }
 
 // RIS uses only public bulk downloads. No observed prefix or workload
@@ -280,6 +309,12 @@ func writePassiveShadowMetrics(w io.Writer, result *passiveShadowResult) {
 	}
 	observability.WriteGaugeMetric(w, "fugue_passive_asn_shadow_classification", "Comparison with the incumbent API's committed closed-window classification.", map[string]string{"status": classification}, 1)
 	observability.WriteGaugeMetric(w, "fugue_passive_asn_shadow_reference_timestamp_seconds", "Timestamp of the incumbent observation used for the last shadow attempt.", nil, float64(result.referenceAt))
+	var credentialUsable float64
+	if result.credentialUsable {
+		credentialUsable = 1
+	}
+	observability.WriteGaugeMetric(w, "fugue_passive_asn_shadow_credential_usable", "A trust-verified local client credential was available at the last check.", nil, credentialUsable)
+	observability.WriteGaugeMetric(w, "fugue_passive_asn_shadow_credential_checked_timestamp_seconds", "Timestamp of the last local credential check.", nil, float64(result.credentialCheckedAt))
 	const backends = "fugue_passive_asn_shadow_backends"
 	observability.WriteMetricHeader(w, backends, "Target counts for the last read-only Passive ASN pass.", "gauge")
 	for _, x := range []struct {

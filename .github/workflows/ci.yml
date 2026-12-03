@@ -5184,6 +5184,34 @@ jobs:
         run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
+      - name: Verify unchanged custody before the enrollment-only Worker rollout
+        id: enrollment_only
+        env:
+          BASE_SHA: '${{ github.event.before }}'
+          SELECTED: '${{ needs.prepush.outputs.release_components }}'
+        run: |
+          set -euo pipefail
+          worker=deploy/releases/observation-worker
+          issuer=deploy/releases/observation-identity
+          declaration="$worker/enrollment-only.json"
+          if git diff --quiet "$BASE_SHA" HEAD -- "$declaration"; then exit 0; fi
+          test "$(git rev-parse HEAD^)" = "$BASE_SHA"
+          test -f "$declaration" && test ! -L "$declaration"
+          jq -e '. == ["observation-worker"]' <<<"$SELECTED" >/dev/null
+          jq -e 'keys == ["issuerImage","issuerRevision","schema"] and .schema == "fugue.observation-worker.enrollment-only/v1"' "$declaration" >/dev/null
+          git fetch origin main
+          python3 -B -m scripts.verify_observation_release_revision HEAD origin/main
+          python3 -B -m unittest scripts.test_prepare_observation_worker_diagnostic_wiring scripts.test_verify_observation_worker_enrollment
+          previous="$(jq -er '.expectedPreviousManifestSha | select(test("^[a-f0-9]{40}$"))' "$worker/intent.json")"
+          test "$previous" = "$(jq -er '.worker.revision' "$issuer/enrollment-observation.json")"
+          work="$RUNNER_TEMP/fugue-worker-enrollment-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          mkdir -m 0700 "$work"
+          git show "$previous:$worker/resources.json" >"$work/rollback.json"
+          python3 -B -m scripts.verify_observation_worker_enrollment "$work/rollback.json" "$worker/resources.json" \
+            --phase preflight --database "$worker/database.json" --enrollment "$issuer/enrollment-observation.json" \
+            --network "$issuer/enrollment-network.json" --issuer-revision "$(jq -er '.issuerRevision' "$declaration")" \
+            --helper-image "$(jq -er '.issuerImage' "$declaration")" >"$work/before.json"
+          echo 'selected=true' >>"$GITHUB_OUTPUT"
       - name: Provision the declared standby database credential
         run: |
           set -euo pipefail
@@ -5238,6 +5266,29 @@ jobs:
           python3 -B -m scripts.verify_observation_heartbeat_worker_recovery deploy/releases/observation-worker/database.json \
             verify "$RUNNER_TEMP/fugue-heartbeat-retention-before-worker.json" "$RUNNER_TEMP/fugue-heartbeat-retention-worker.json" \
             > "$RUNNER_TEMP/fugue-heartbeat-retention-after-worker.json"
+      - name: Verify the replacement Worker still has no leaf or shadow access
+        if: steps.enrollment_only.outputs.selected == 'true'
+        run: |
+          set -euo pipefail
+          worker=deploy/releases/observation-worker
+          issuer=deploy/releases/observation-identity
+          declaration="$worker/enrollment-only.json"
+          work="$RUNNER_TEMP/fugue-worker-enrollment-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          git fetch origin main
+          python3 -B -m scripts.verify_observation_release_revision HEAD origin/main
+          python3 -B -m scripts.verify_observation_worker_enrollment "$work/rollback.json" "$worker/resources.json" \
+            --phase verify --database "$worker/database.json" --enrollment "$issuer/enrollment-observation.json" \
+            --network "$issuer/enrollment-network.json" --issuer-revision "$(jq -er '.issuerRevision' "$declaration")" \
+            --helper-image "$(jq -er '.issuerImage' "$declaration")" --before "$work/before.json" \
+            --receipt "$RUNNER_TEMP/fugue-component-artifact/fugue-observation-worker-artifact-receipt.json" \
+            --revision "$GITHUB_SHA" >"$work/result.json"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: steps.enrollment_only.outputs.selected == 'true'
+        with:
+          name: fugue-observation-worker-enrollment-only-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fugue-worker-enrollment-${{ github.run_id }}-${{ github.run_attempt }}/result.json
+          if-no-files-found: error
+          retention-days: 30
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: ${{ !cancelled() }}
         with:
