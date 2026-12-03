@@ -1,5 +1,6 @@
 {
   "schema": "fugue.passive-asn-input-observation/v1",
   "revision": "f0b8aa6d5e667910727a81a74b460f6cddf9172f",
-  "imageDigest": "sha256:a586faeb370b5f0500735a7513ae12adf9e8398715b73cd2a3cc013bad1ab00c"
+  "imageDigest": "sha256:a586faeb370b5f0500735a7513ae12adf9e8398715b73cd2a3cc013bad1ab00c",
+  "request": 2
 }

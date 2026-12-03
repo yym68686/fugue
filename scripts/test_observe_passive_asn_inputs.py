@@ -8,13 +8,14 @@ from scripts import observe_passive_asn_inputs as observation
 from scripts.provision_observation_worker_database import ProvisionError
 
 
-RELEASE = {"schema": observation.SCHEMA, "revision": "a" * 40, "imageDigest": "sha256:" + "b" * 64}
+RELEASE = {"schema": observation.SCHEMA, "revision": "a" * 40, "imageDigest": "sha256:" + "b" * 64, "request": 2}
 
 
 class FakeCluster:
     def __init__(self):
         self.workload = observation.load_release(RELEASE)
         self.projection = {"owner": "api", "inventory": 100, "mapping": 101,
+                           "routeAuthorityPresent": True, "mappingAuthorityPresent": True,
                            "inventoryFresh": True, "mappingFresh": True}
         self.primary = ("primary-0", "primary-uid")
         self.renewal = datetime.now(timezone.utc) - timedelta(seconds=2)
@@ -57,7 +58,8 @@ class InputObservationTest(unittest.TestCase):
         self.assertEqual(observation.load_release(RELEASE)["image"],
                          observation.REPOSITORY + "@" + RELEASE["imageDigest"])
         for bad in (None, {**RELEASE, "image": "other.invalid/example"},
-                    {**RELEASE, "revision": "main"}, {**RELEASE, "imageDigest": "latest"}):
+                    {**RELEASE, "revision": "main"}, {**RELEASE, "imageDigest": "latest"},
+                    {**RELEASE, "request": True}, {**RELEASE, "request": 0}):
             with self.subTest(bad=bad), self.assertRaises(ProvisionError):
                 observation.load_release(bad)
 
@@ -104,6 +106,15 @@ class InputObservationTest(unittest.TestCase):
                 with self.assertRaises(ProvisionError):
                     cluster.verify(cluster.advance)
                 self.assertEqual(cluster.provision.sql.call_count, 1)
+
+    def test_reports_fixed_failure_categories_without_source_data(self):
+        cluster = FakeCluster()
+        cluster.projection.update(owner="unexpected-private-owner", mapping=None,
+                                  routeAuthorityPresent=False, inventoryFresh=False)
+        with self.assertRaises(ProvisionError) as err:
+            cluster.verify(cluster.advance)
+        self.assertEqual(str(err.exception), "ownership is not API; inventory source authority absent; "
+                         "inventory projection stale or authority binding invalid; mapping projection absent")
 
     def test_refuses_replacement_stalled_lease_or_stalled_projection(self):
         for failure in ("primary", "lease", "lease-stalled", "pod", "inventory", "mapping"):

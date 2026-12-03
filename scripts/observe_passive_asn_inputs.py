@@ -17,9 +17,10 @@ REPOSITORY = "ghcr.io/yym68686/fugue-controller"
 
 
 def load_release(raw):
-    if (not isinstance(raw, dict) or raw.keys() != {"schema", "revision", "imageDigest"}
+    if (not isinstance(raw, dict) or raw.keys() != {"schema", "revision", "imageDigest", "request"}
             or raw["schema"] != SCHEMA or not matches(raw["revision"], COMMIT)
-            or not matches(raw["imageDigest"], DIGEST)):
+            or not matches(raw["imageDigest"], DIGEST)
+            or type(raw["request"]) is not int or raw["request"] < 1):
         raise ProvisionError("invalid Passive ASN observation declaration")
     return {"deployment": DEPLOYMENT, "container": "controller", "replicas": 2,
             "revision": raw["revision"], "image": REPOSITORY + "@" + raw["imageDigest"]}
@@ -64,6 +65,11 @@ SET LOCAL statement_timeout = '3s';
 {provision.identity_sql()}
 SELECT json_build_object(
   'owner', fugue_passive_asn.owner_v1(),
+  'routeAuthorityPresent', EXISTS (SELECT FROM public.fugue_edge_activation
+     WHERE singleton AND state_json->>'route_authority' = 'active-epoch'),
+  'mappingAuthorityPresent', EXISTS (SELECT FROM public.fugue_platform_artifact_releases
+     WHERE artifact_kind = 'policy_snapshot' AND scope_key = 'platform-config-producer'
+       AND release_channel = 'shadow' AND status = 'active'),
   'inventory', (SELECT extract(epoch FROM observed_at)::bigint FROM fugue_passive_asn.route_inventory),
   'mapping', (SELECT extract(epoch FROM observed_at)::bigint FROM fugue_passive_asn.client_mapping),
   'inventoryFresh', EXISTS (SELECT FROM fugue_passive_asn.route_inventory_v1()),
@@ -73,10 +79,20 @@ COMMIT;
 """)
     identity, raw = text.splitlines()
     value = json.loads(raw)
-    if (identity != "1" or value["owner"] != "api"
-            or value["inventoryFresh"] is not True or value["mappingFresh"] is not True
-            or any(type(value[key]) is not int or value[key] <= 0 for key in ("inventory", "mapping"))):
-        raise ProvisionError("expected API ownership and both fresh authority-bound projections")
+    if identity != "1":
+        raise ProvisionError("database system identity did not match")
+    issues = []
+    if value["owner"] != "api":
+        issues.append("ownership is not API")
+    for name, authority_key in (("inventory", "routeAuthorityPresent"), ("mapping", "mappingAuthorityPresent")):
+        if value[authority_key] is not True:
+            issues.append(f"{name} source authority absent")
+        if value[name] is None:
+            issues.append(f"{name} projection absent")
+        elif type(value[name]) is not int or value[name] <= 0 or value[name + "Fresh"] is not True:
+            issues.append(f"{name} projection stale or authority binding invalid")
+    if issues:
+        raise ProvisionError("; ".join(issues))
     return value
 
 
