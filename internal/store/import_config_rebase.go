@@ -93,6 +93,7 @@ func rebaseImportDeployConfiguration(op *model.Operation, current model.App, bas
 	// the old immutable-template snapshot must not be resurrected by the merge.
 	spec.CPURequestTemplateMilliCores = nil
 	spec.MemoryRequestTemplateMebibytes = nil
+	spec.MemoryLimitTemplateMebibytes = nil
 	if err := normalizeAppSpecResources(&spec); err != nil {
 		return err
 	}

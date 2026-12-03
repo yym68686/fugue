@@ -21,6 +21,8 @@ const (
 
 type Termination struct {
 	Pod, Container, State, Reason string
+	PodUID                        string
+	Ready                         bool
 	Restarts                      int
 	PodCreatedAt                  time.Time
 	FinishedAt                    *time.Time
@@ -44,6 +46,7 @@ type SweepPorts struct {
 	Open      func(string) (Observer, error)
 	HasActive func(model.App) (bool, error)
 	Enqueue   func(model.App, []Target) error
+	AppLimit  func(model.App, []Termination, time.Time) (bool, error)
 	Logf      func(string, ...any)
 }
 
@@ -110,6 +113,16 @@ func (s *Service) Sweep(ctx context.Context, ports SweepPorts) {
 			}
 			observers[namespace] = observer
 		}
+		if ports.AppLimit != nil && app.Spec.Replicas > 0 && app.Status.CurrentReplicas == app.Spec.Replicas {
+			observations, observeErr := observer.Terminations(ctx, app, "app")
+			if observeErr != nil {
+				logf("inspect app memory limit OOM evidence app=%s failed: %v", app.ID, observeErr)
+			} else if queued, resizeErr := ports.AppLimit(app, observations, now); resizeErr != nil {
+				logf("automatic app memory limit resize app=%s deferred: %v", app.ID, resizeErr)
+			} else if queued {
+				continue
+			}
+		}
 		targets, err := targetsForApp(ctx, observer, app, now)
 		if ctx.Err() != nil {
 			return
@@ -149,9 +162,6 @@ func targetsForApp(ctx context.Context, observer Observer, app model.App, now ti
 			targets = append(targets, Target{Kind: kind, ID: id, EventKeys: keys})
 		}
 		return nil
-	}
-	if err := appendTarget("app", model.ClusterNodeWorkloadKindApp, app.ID); err != nil {
-		return nil, err
 	}
 	if postgres := firstOwnedPostgresService(app); postgres != nil {
 		if err := appendTarget("postgres", model.ClusterNodeWorkloadKindBackingService, postgres.ID); err != nil {

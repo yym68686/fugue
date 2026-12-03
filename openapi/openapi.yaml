@@ -10257,7 +10257,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/AppResourceRecommendationApplyResponse"
         '202':
-          description: Resource operation queued. Eligible CPU-only or memory-only request changes use app-cpu-resize or app-memory-resize without replacing Pods; other changes use a deploy operation. Limits remain unchanged during in-place resizing.
+          description: Resource operation queued. Eligible CPU-only or memory-only request changes use app-cpu-resize or app-memory-resize without replacing Pods; other changes use a deploy operation. This endpoint does not resize limits in place; automatic application OOM recovery is separate.
           content:
             application/json:
               schema:
@@ -25758,6 +25758,11 @@ components:
           minimum: 1
           readOnly: true
           description: Server-owned memory request in the current immutable deployment template. When present, resources.memory_mebibytes is the verified in-place runtime target. The next normal deployment uses that target and clears this snapshot. Memory limits and release identity are unchanged.
+        memory_limit_template_mebibytes:
+          type: integer
+          format: int64
+          readOnly: true
+          description: Memory limit in the immutable workload template when a verified automatic in-place increase is active. Resources reports the effective target. The next deployment consumes this snapshot.
         right_sizing:
           $ref: "#/components/schemas/AppRightSizingSpec"
         runtime_id:
@@ -27276,6 +27281,7 @@ components:
           type: string
         type:
           type: string
+          description: Includes app-memory-limit-resize for automatic no-restart application memory-limit increases and restoration on replacement Pods.
         status:
           type: string
         execution_mode:

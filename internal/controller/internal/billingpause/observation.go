@@ -47,7 +47,7 @@ func OperationStartsWorkload(app model.App, op model.Operation) bool {
 	case model.OperationTypeScale:
 		return op.DesiredReplicas != nil && *op.DesiredReplicas > 0
 	case model.OperationTypeFailover, model.OperationTypeMigrate,
-		model.OperationTypeAppCPUResize, model.OperationTypeAppMemoryResize:
+		model.OperationTypeAppCPUResize, model.OperationTypeAppMemoryResize, model.OperationTypeAppMemoryLimitResize:
 		return app.Spec.Replicas > 0 || app.Status.CurrentReplicas > 0
 	default:
 		return false

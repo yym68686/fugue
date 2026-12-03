@@ -21,7 +21,7 @@ func RetryReady(op model.Operation, now time.Time) bool {
 }
 
 func pendingOperationMatchesLane(op model.Operation, lane Lane) bool {
-	restoring := model.IsAppRequestResize(op.Type) && op.RequestedByType == model.ActorTypeSystem && (op.RequestedByID == "app-cpu-resize-reconcile" || op.RequestedByID == "app-memory-resize-reconcile")
+	restoring := model.IsAppInPlaceResize(op.Type) && op.RequestedByType == model.ActorTypeSystem && (op.RequestedByID == "app-cpu-resize-reconcile" || op.RequestedByID == "app-memory-resize-reconcile" || op.RequestedByID == model.AppMemoryLimitRestoreActor)
 	if restoring || lane == CPURequestRestore {
 		return restoring && lane == CPURequestRestore
 	}

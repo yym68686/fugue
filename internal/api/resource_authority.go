@@ -56,6 +56,7 @@ func preservePlatformResourceSpec(spec *model.AppSpec, current model.AppSpec) {
 	}
 	spec.CPURequestTemplateMilliCores = current.CPURequestTemplateMilliCores
 	spec.MemoryRequestTemplateMebibytes = current.MemoryRequestTemplateMebibytes
+	spec.MemoryLimitTemplateMebibytes = current.MemoryLimitTemplateMebibytes
 	if spec.Postgres == nil {
 		return
 	}

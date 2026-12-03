@@ -65,6 +65,7 @@ type kubePodInfo struct {
 		Name              string            `json:"name"`
 		UID               string            `json:"uid,omitempty"`
 		CreationTimestamp time.Time         `json:"creationTimestamp"`
+		DeletionTimestamp string            `json:"deletionTimestamp,omitempty"`
 		Labels            map[string]string `json:"labels,omitempty"`
 		Annotations       map[string]string `json:"annotations,omitempty"`
 		OwnerReferences   []struct {

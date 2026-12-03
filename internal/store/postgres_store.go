@@ -2439,6 +2439,7 @@ func (s *Store) pgSyncObservedManagedPostgresSpec(id string, desiredSpec model.A
 	}
 	model.PreserveVerifiedAppCPURequest(spec, app.Spec)
 	model.PreserveVerifiedAppMemoryRequest(spec, app.Spec)
+	model.PreserveVerifiedAppMemoryLimit(spec, app.Spec)
 	model.PreserveAppNodeLossPolicy(spec, app.Spec)
 	if err := applyGeneratedEnvSpec(spec, &app.Spec); err != nil {
 		return model.App{}, err
@@ -2505,6 +2506,7 @@ func (s *Store) pgSyncObservedManagedAppBaseline(id string, desiredSpec model.Ap
 	}
 	model.PreserveVerifiedAppCPURequest(spec, app.Spec)
 	model.PreserveVerifiedAppMemoryRequest(spec, app.Spec)
+	model.PreserveVerifiedAppMemoryLimit(spec, app.Spec)
 	model.PreserveAppNodeLossPolicy(spec, app.Spec)
 	if err := applyGeneratedEnvSpec(spec, &app.Spec); err != nil {
 		return model.App{}, err
@@ -2888,7 +2890,7 @@ func (s *Store) pgCreateOperation(op model.Operation, policy operationCreatePoli
 	if err := validateStorageUnmountOperation(op, app, policy.ExpectedAppSpecHash); err != nil {
 		return model.Operation{}, operationCreateOutcome{}, err
 	}
-	if op.DesiredSpec != nil && op.Type != model.OperationTypeAppStorageUnmount && op.Type != model.OperationTypeDatabaseSourceRetire && op.Type != model.OperationTypeDatabaseReplicaRetire && op.Type != pgimage.OperationType && op.Type != model.OperationTypeDatabaseResize && !model.IsAppRequestResize(op.Type) {
+	if op.DesiredSpec != nil && op.Type != model.OperationTypeAppStorageUnmount && op.Type != model.OperationTypeDatabaseSourceRetire && op.Type != model.OperationTypeDatabaseReplicaRetire && op.Type != pgimage.OperationType && op.Type != model.OperationTypeDatabaseResize && !model.IsAppInPlaceResize(op.Type) {
 		if err := reconcileManagedPostgresRuntimeResources(op.DesiredSpec.Postgres, ManagedPostgresSpecForOperation(app, op.ServiceID)); err != nil {
 			return model.Operation{}, operationCreateOutcome{}, err
 		}
@@ -3447,7 +3449,7 @@ WHERE app_id = $1
 				return model.Operation{}, operationCreateOutcome{}, ErrManagedPostgresImportInProgressConflict
 			}
 		}
-	case model.OperationTypeAppCPUResize, model.OperationTypeAppMemoryResize:
+	case model.OperationTypeAppCPUResize, model.OperationTypeAppMemoryResize, model.OperationTypeAppMemoryLimitResize:
 		var active bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM fugue_operations WHERE app_id=$1 AND status IN ('pending','running','waiting-agent'))`, app.ID).Scan(&active); err != nil {
 			return model.Operation{}, operationCreateOutcome{}, err
@@ -3551,7 +3553,11 @@ WHERE app_id = $1
 	); err != nil {
 		return model.Operation{}, operationCreateOutcome{}, err
 	}
-	if operationWouldRunApp(app, op) || op.Type == model.OperationTypeAppCPUResize || op.Type == model.OperationTypeAppMemoryResize {
+	if op.Type == model.OperationTypeAppMemoryLimitResize && isOOMRightSizingActor(op) &&
+		(billing.ManagedCap.MemoryMebibytes <= 0 || op.DesiredSpec.Resources.MemoryLimitMebibytes > billing.ManagedCap.MemoryMebibytes/int64(app.Spec.Replicas)) {
+		return model.Operation{}, operationCreateOutcome{}, ErrBillingCapExceeded
+	}
+	if operationWouldRunApp(app, op) || model.IsAppInPlaceResize(op.Type) {
 		if held, err := billingpausepg.Held(ctx, tx, app.TenantID, app.ID); err != nil {
 			return model.Operation{}, operationCreateOutcome{}, err
 		} else if held {
@@ -4325,7 +4331,7 @@ func (s *Store) pgCompleteOperationGuarded(id, runtimeID, manifestPath, message 
 		}
 	}
 	immutableDesiredOperation := isManagedPostgresLifecycleOperationType(op.Type) ||
-		op.Type == model.OperationTypeDatabaseSourceRetire || op.Type == pgimage.OperationType || op.Type == model.OperationTypeDatabaseResize || model.IsAppRequestResize(op.Type)
+		op.Type == model.OperationTypeDatabaseSourceRetire || op.Type == pgimage.OperationType || op.Type == model.OperationTypeDatabaseResize || model.IsAppInPlaceResize(op.Type)
 	if desiredSpec != nil && !immutableDesiredOperation {
 		op.DesiredSpec = cloneAppSpec(desiredSpec)
 	}
@@ -5958,7 +5964,7 @@ func applyOperationToAppModel(app *model.App, op *model.Operation) error {
 		// The exact runtime target is applied to the backing service in the same
 		// transaction. Do not change AppSpec, status, or timestamps.
 		return nil
-	case model.OperationTypeAppCPUResize, model.OperationTypeAppMemoryResize:
+	case model.OperationTypeAppCPUResize, model.OperationTypeAppMemoryResize, model.OperationTypeAppMemoryLimitResize:
 		return applyAppRequestResize(app, op)
 	default:
 		return ErrInvalidInput
@@ -5976,7 +5982,7 @@ func applyInFlightOperationToAppModel(app *model.App, op *model.Operation) error
 	if operationOnlyChangesRolloutConstraints(*app, *op) {
 		return nil
 	}
-	if isManagedPostgresServiceOperation(op.Type) || model.IsAppRequestResize(op.Type) || op.Type == model.OperationTypeAppStorageUnmount {
+	if isManagedPostgresServiceOperation(op.Type) || model.IsAppInPlaceResize(op.Type) || op.Type == model.OperationTypeAppStorageUnmount {
 		return nil
 	}
 	if isDeletedApp(*app) && op.Type != model.OperationTypeDelete {
@@ -5996,7 +6002,7 @@ func applyInFlightOperationToAppModel(app *model.App, op *model.Operation) error
 }
 
 func applyFailedOperationToAppModel(app *model.App, op *model.Operation) {
-	if isManagedPostgresServiceOperation(op.Type) || model.IsAppRequestResize(op.Type) {
+	if isManagedPostgresServiceOperation(op.Type) || model.IsAppInPlaceResize(op.Type) {
 		return
 	}
 	if isDeletedApp(*app) && op.Type != model.OperationTypeDelete {
@@ -6014,7 +6020,7 @@ func applyFailedOperationToAppModel(app *model.App, op *model.Operation) {
 }
 
 func applyCanceledOperationToAppModel(app *model.App, op *model.Operation) {
-	if app == nil || isManagedPostgresServiceOperation(op.Type) || model.IsAppRequestResize(op.Type) ||
+	if app == nil || isManagedPostgresServiceOperation(op.Type) || model.IsAppInPlaceResize(op.Type) ||
 		op.Type == model.OperationTypeAppStorageUnmount || isDeletedApp(*app) {
 		return
 	}

@@ -104,7 +104,7 @@ func TestQueueOOMRightSizingDeployHonorsTenantEnvelopeOnOwnedRuntime(t *testing.
 	}
 }
 
-func TestQueueOOMRightSizingDeployGrowsAppAndPostgres(t *testing.T) {
+func TestQueueOOMRightSizingDeployGrowsOnlyPostgres(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
@@ -177,8 +177,8 @@ func TestQueueOOMRightSizingDeployGrowsAppAndPostgres(t *testing.T) {
 		t.Fatalf("expected one deploy operation, got %+v", operations)
 	}
 	desired := operations[0].DesiredSpec
-	if desired.Resources == nil || desired.Resources.MemoryMebibytes != 768 || desired.Resources.MemoryLimitMebibytes != 896 {
-		t.Fatalf("unexpected app OOM resources: %+v", desired.Resources)
+	if desired.Resources == nil || *desired.Resources != *app.Spec.Resources {
+		t.Fatalf("PostgreSQL OOM changed application resources: %+v", desired.Resources)
 	}
 	if desired.Postgres == nil || desired.Postgres.Resources == nil ||
 		desired.Postgres.Resources.MemoryMebibytes != 1536 ||
@@ -190,7 +190,7 @@ func TestQueueOOMRightSizingDeployGrowsAppAndPostgres(t *testing.T) {
 	}
 }
 
-func TestQueueOOMRightSizingDeployDeduplicatesEventAcrossServers(t *testing.T) {
+func TestQueueOOMAppMemoryLimitResizeDeduplicatesEventAcrossServers(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
@@ -220,21 +220,27 @@ func TestQueueOOMRightSizingDeployDeduplicatesEventAcrossServers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create app: %v", err)
 	}
-	targets := []oomrightsizing.Target{{
-		Kind: model.ClusterNodeWorkloadKindApp,
-		ID:   app.ID,
-		EventKeys: []string{
-			"demo-abc/demo/last-state/1/2026-06-10T11:58:00Z",
-		},
+	if err := stateStore.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	app, err = stateStore.GetApp(app.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	finished := now.Add(-time.Minute)
+	targets := []oomrightsizing.Termination{{
+		Pod: "demo-rs-1", PodUID: "pod-uid", Container: "demo", State: "last-state", Reason: "OOMKilled",
+		Ready: true, Restarts: 1, FinishedAt: &finished,
 	}}
 
 	first := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	second := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
-	if err := first.queueOOMRightSizingDeploy(app, targets); err != nil {
-		t.Fatalf("first queue OOM right-sizing deploy: %v", err)
+	if queued, err := first.queueOOMAppMemoryLimitResize(app, targets, now); err != nil || !queued {
+		t.Fatalf("first enqueue OOM limit resize: queued=%v err=%v", queued, err)
 	}
-	if err := second.queueOOMRightSizingDeploy(app, targets); err != nil {
-		t.Fatalf("duplicate queue OOM right-sizing deploy: %v", err)
+	if queued, err := second.queueOOMAppMemoryLimitResize(app, targets, now); err != nil || queued {
+		t.Fatalf("duplicate enqueue OOM limit resize: queued=%v err=%v", queued, err)
 	}
 
 	operations, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
@@ -245,10 +251,42 @@ func TestQueueOOMRightSizingDeployDeduplicatesEventAcrossServers(t *testing.T) {
 		t.Fatalf("expected one operation for the shared event, got %+v", operations)
 	}
 	duplicate := operations[0]
+	desired := *duplicate.DesiredSpec.Resources
+	if duplicate.Type != model.OperationTypeAppMemoryLimitResize || desired.MemoryLimitMebibytes != 768 ||
+		desired.MemoryMebibytes != 512 || desired.CPUMilliCores != 500 {
+		t.Fatalf("operation changed more than the limit: %s %+v", duplicate.Type, desired)
+	}
 	if _, err := stateStore.CreateOperation(duplicate); !errors.Is(err, store.ErrInvalidInput) {
 		t.Fatalf("generic operation writer accepted OOM actor, got %v", err)
 	}
-	if _, err := stateStore.EnqueueOOMRightSizingDeploy(app, duplicate.RequestedByID, *duplicate.DesiredSpec, duplicate.DesiredSource); !errors.Is(err, store.ErrConflict) {
+	if _, err := stateStore.EnqueueOOMAppMemoryLimitResize(app, duplicate.RequestedByID); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("expected durable event fingerprint conflict through scoped admission, got %v", err)
+	}
+}
+
+func TestLatestAppOOMLimitEventRequiresHealthyMainContainerAndExactTime(t *testing.T) {
+	now := time.Now().UTC()
+	fresh, earlier, expired, future := now.Add(-time.Minute), now.Add(-2*time.Minute), now.Add(-20*time.Minute), now.Add(time.Minute)
+	app := model.App{ID: "app", Name: "sample"}
+	base := oomrightsizing.Termination{PodUID: "uid", Container: "sample", State: "last-state", Reason: "OOMKilled", Restarts: 1, Ready: true, FinishedAt: &fresh}
+	for _, change := range []func(*oomrightsizing.Termination){
+		func(e *oomrightsizing.Termination) { e.Container = "sidecar" },
+		func(e *oomrightsizing.Termination) { e.State = "state" },
+		func(e *oomrightsizing.Termination) { e.Ready = false },
+		func(e *oomrightsizing.Termination) { e.FinishedAt = nil },
+		func(e *oomrightsizing.Termination) { e.FinishedAt = &expired },
+		func(e *oomrightsizing.Termination) { e.FinishedAt = &future },
+		func(e *oomrightsizing.Termination) { e.PodUID = "" },
+	} {
+		event := base
+		change(&event)
+		if _, actor := latestAppOOMLimitEvent(app, []oomrightsizing.Termination{event}, now); actor != "" {
+			t.Fatalf("ineligible OOM: %+v", event)
+		}
+	}
+	older := base
+	older.FinishedAt = &earlier
+	if _, actor := latestAppOOMLimitEvent(app, []oomrightsizing.Termination{base, older}, now); actor != model.AppMemoryLimitOOMActor(app.ID, "uid", fresh) {
+		t.Fatalf("wrong OOM identity: %s", actor)
 	}
 }

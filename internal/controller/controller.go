@@ -864,7 +864,7 @@ func (s *Service) executeManagedOperation(ctx context.Context, op model.Operatio
 	switch op.Type {
 	case model.OperationTypeAppStorageUnmount:
 		return s.executeAppStorageUnmount(ctx, op, app)
-	case model.OperationTypeAppCPUResize, model.OperationTypeAppMemoryResize:
+	case model.OperationTypeAppCPUResize, model.OperationTypeAppMemoryResize, model.OperationTypeAppMemoryLimitResize:
 		return s.executeAppRequestResize(ctx, op, app)
 	case model.OperationTypeImport:
 		return s.executeManagedImportOperation(ctx, op, app)

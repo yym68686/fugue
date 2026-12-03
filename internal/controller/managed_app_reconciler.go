@@ -294,6 +294,16 @@ func (s *Service) reconcileManagedAppObject(ctx context.Context, client *kubeCli
 					return nil
 				}
 			}
+			if managed.Metadata.DeletionTimestamp == "" && storedApp.Spec.MemoryLimitTemplateMebibytes != nil {
+				queued, err := s.reconcileAppMemoryLimitResizeTarget(ctx, client, storedApp)
+				if err != nil {
+					if s.Logger != nil {
+						s.Logger.Printf("app memory limit restore deferred app=%s: %v", storedApp.ID, err)
+					}
+				} else if queued {
+					return nil
+				}
+			}
 			if managed.Metadata.DeletionTimestamp == "" && storedApp.Spec.MemoryRequestTemplateMebibytes != nil && s.Config.AppMemoryRequestResizeEnabled {
 				queued, err := s.reconcileAppMemoryResizeTarget(ctx, client, storedApp)
 				if message, waiting := appMemoryResizeWaitingCondition(err); waiting {
@@ -1131,6 +1141,7 @@ func selectManagedAppDesiredApp(managedSnapshot, stored model.App, hasActiveOper
 		app := managedSnapshot
 		model.PreserveVerifiedAppCPURequest(&app.Spec, stored.Spec)
 		model.PreserveVerifiedAppMemoryRequest(&app.Spec, stored.Spec)
+		model.PreserveVerifiedAppMemoryLimit(&app.Spec, stored.Spec)
 		backfillManagedAppSource(&app, stored)
 		backfillManagedAppBackingServices(&app, stored)
 		return app, false
@@ -1139,6 +1150,7 @@ func selectManagedAppDesiredApp(managedSnapshot, stored model.App, hasActiveOper
 		app := managedSnapshot
 		model.PreserveVerifiedAppCPURequest(&app.Spec, stored.Spec)
 		model.PreserveVerifiedAppMemoryRequest(&app.Spec, stored.Spec)
+		model.PreserveVerifiedAppMemoryLimit(&app.Spec, stored.Spec)
 		backfillManagedAppSource(&app, stored)
 		backfillManagedAppBackingServices(&app, stored)
 		return app, false

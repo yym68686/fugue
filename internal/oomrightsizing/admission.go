@@ -38,14 +38,6 @@ func Enqueue(app model.App, targets []Target, ports AdmissionPorts) error {
 	changed := false
 	for _, target := range targets {
 		switch target.Kind {
-		case model.ClusterNodeWorkloadKindApp:
-			current := spec.Resources
-			if current == nil {
-				defaults := model.DefaultManagedAppResources()
-				current = &defaults
-			}
-			spec.Resources = oomExpandedResourceSpec(current, "")
-			changed = true
 		case model.ClusterNodeWorkloadKindBackingService:
 			service := findBackingServiceByID(app.BackingServices, target.ID)
 			if service == nil || service.Spec.Postgres == nil {

@@ -89,8 +89,17 @@ func TestAppMemoryResizeExecutorRecoversAcceptedPatchWithoutReplayingOrRedeployi
 	testAppRequestResizeExecutor(t, "memory")
 }
 
+func TestAppMemoryLimitResizeExecutorNeverRedeploysOrCompensatesByLoweringLimit(t *testing.T) {
+	testAppRequestResizeExecutor(t, appMemoryLimitDimension)
+}
+
 func testAppRequestResizeExecutor(t *testing.T, dimension string) {
-	for _, scenario := range []string{"normal", "legacy", "lost-response", "legacy-lost-response", "restart-compensation", "deadline-compensation", "disable-after-acceptance"} {
+	scenarios := []string{"normal", "legacy", "lost-response", "legacy-lost-response", "restart-compensation", "deadline-compensation", "disable-after-acceptance"}
+	limit := dimension == appMemoryLimitDimension
+	if limit {
+		scenarios = append(scenarios, "headroom-blocked", "non-serving-oom", "spec-only-acceptance")
+	}
+	for _, scenario := range scenarios {
 		t.Run(scenario, func(t *testing.T) {
 			lostResponse := strings.Contains(scenario, "lost-response") || strings.HasSuffix(scenario, "compensation") || scenario == "disable-after-acceptance"
 			s := newStoreTestDatabase(t, "")
@@ -116,6 +125,8 @@ func testAppRequestResizeExecutor(t *testing.T, dimension string) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			pod := appResizeTestPod(t)
+			now := time.Now().UTC()
 			desired := app.Spec
 			desired.Resources = model.CloneResourceSpec(app.Spec.Resources)
 			desired.Resources.CPUMilliCores = 75
@@ -125,7 +136,24 @@ func testAppRequestResizeExecutor(t *testing.T, dimension string) {
 				desired.Resources.CPUMilliCores = 100
 				desired.Resources.MemoryMebibytes = 96
 			}
-			op, err := s.CreateAppRequestResizeOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: opType, DesiredSpec: &desired}, app.Spec)
+			var op model.Operation
+			if limit {
+				cs := &pod.Status.ContainerStatuses[0]
+				cs.ContainerID = "containerd://identity"
+				cs.RestartCount = 1
+				if err := json.Unmarshal([]byte(`{"terminated":{"reason":"OOMKilled","finishedAt":"`+now.Add(-time.Minute).Format(time.RFC3339Nano)+`"}}`), &cs.LastState); err != nil {
+					t.Fatal(err)
+				}
+				triggerPod := pod.Metadata.UID
+				if scenario == "non-serving-oom" {
+					triggerPod = "retired-pod-uid"
+				}
+				op, err = s.EnqueueOOMAppMemoryLimitResize(app, model.AppMemoryLimitOOMActor(app.ID, triggerPod, cs.LastState.Terminated.FinishedAt))
+				desired.Resources.CPUMilliCores = 100
+				desired.Resources.MemoryLimitMebibytes = 384
+			} else {
+				op, err = s.CreateAppRequestResizeOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: opType, DesiredSpec: &desired}, app.Spec)
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -134,7 +162,6 @@ func testAppRequestResizeExecutor(t *testing.T, dimension string) {
 				t.Fatal(err)
 			}
 			workload := runtime.RuntimeAppResourceName(app)
-			pod := appResizeTestPod(t)
 			pod.Metadata.Labels = map[string]string{runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelTenantID: tenant.ID, runtime.FugueLabelAppID: app.ID, runtime.FugueLabelAppWorkload: workload}
 			if strings.HasPrefix(scenario, "legacy") {
 				delete(pod.Metadata.Labels, runtime.FugueLabelAppWorkload)
@@ -172,11 +199,22 @@ func testAppRequestResizeExecutor(t *testing.T, dimension string) {
 					json.NewEncoder(w).Encode(map[string]any{"items": items})
 				case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/pods/"+pod.Metadata.Name):
 					json.NewEncoder(w).Encode(pod)
+				case limit && r.Method == http.MethodGet && r.URL.Path == "/api/v1/nodes/worker-a":
+					json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": "worker-a"}, "status": map[string]any{"allocatable": map[string]string{"memory": "8Gi"}, "conditions": []kubeNodeCondition{{Type: "Ready", Status: "True"}, {Type: "MemoryPressure", Status: "False"}}}})
+				case limit && r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/proxy/stats/summary"):
+					available := 2 * 1024 * mebibyte
+					if scenario == "headroom-blocked" {
+						available = 20 * mebibyte
+					}
+					json.NewEncoder(w).Encode(map[string]any{"node": map[string]any{"memory": map[string]any{"time": now, "availableBytes": available}}})
 				case r.Method == http.MethodPatch && strings.HasSuffix(r.URL.Path, "/resize"):
 					patches++
 					kind := appCPUResizePreflight
 					if dimension == "memory" {
 						kind = "app_memory_resize_preflight"
+					}
+					if limit {
+						kind = "app_memory_limit_resize_preflight"
 					}
 					evidence, err := s.ListOperationEvidence(model.OperationEvidenceFilter{TenantID: tenant.ID, OperationID: op.ID, Types: []string{kind}})
 					if err != nil || len(evidence) < 1 {
@@ -189,6 +227,7 @@ func testAppRequestResizeExecutor(t *testing.T, dimension string) {
 					resources := patch.Spec.Containers[0].Resources
 					expectedCPU := "75m"
 					expectedMemory := "128Mi"
+					expectedLimit := "256Mi"
 					if dimension == "memory" {
 						expectedCPU, expectedMemory = "100m", "96Mi"
 					}
@@ -196,14 +235,19 @@ func testAppRequestResizeExecutor(t *testing.T, dimension string) {
 						expectedCPU = "100m"
 						expectedMemory = "128Mi"
 					}
-					if resources.Requests["cpu"] != expectedCPU || resources.Requests["memory"] != expectedMemory || resources.Requests["ephemeral-storage"] != "1Gi" || resources.Limits["memory"] != "256Mi" || patch.Metadata.ResourceVersion != pod.Metadata.ResourceVersion {
+					if limit {
+						expectedCPU, expectedLimit = "100m", "384Mi"
+					}
+					if resources.Requests["cpu"] != expectedCPU || resources.Requests["memory"] != expectedMemory || resources.Requests["ephemeral-storage"] != "1Gi" || resources.Limits["memory"] != expectedLimit || patch.Metadata.ResourceVersion != pod.Metadata.ResourceVersion {
 						t.Error("unsafe resize payload", patch)
 					}
 					pod.Spec.Containers[0].Resources = resources
 					pod.Metadata.ResourceVersion += "1"
 					pod.Metadata.Generation++
 					pod.Status.ObservedGeneration = pod.Metadata.Generation
-					pod.Status.ContainerStatuses[0].Resources = &resources
+					if scenario != "spec-only-acceptance" {
+						pod.Status.ContainerStatuses[0].Resources = &resources
+					}
 					pod.Status.ContainerStatuses[0].AllocatedResources = map[string]string{"cpu": expectedCPU, "memory": expectedMemory}
 					if lostResponse && patches == 1 {
 						http.Error(w, "response lost after acceptance", http.StatusBadGateway)
@@ -216,10 +260,29 @@ func testAppRequestResizeExecutor(t *testing.T, dimension string) {
 				}
 			}))
 			defer server.Close()
-			svc := &Service{Store: s, Config: config.ControllerConfig{KubectlApply: true, AppCPURequestResizeEnabled: true, AppMemoryRequestResizeEnabled: true}, newKubeClient: func(string) (*kubeClient, error) {
+			svc := &Service{Store: s, Config: config.ControllerConfig{KubectlApply: true, AppCPURequestResizeEnabled: true, AppMemoryRequestResizeEnabled: true, AppMemoryLimitResizeEnabled: limit}, newKubeClient: func(string) (*kubeClient, error) {
 				return &kubeClient{baseURL: server.URL, client: server.Client(), bearerToken: "test"}, nil
 			}}
+			if scenario == "spec-only-acceptance" {
+				svc.Config.ManagedAppRolloutTimeout = 100 * time.Millisecond
+			}
 			err = svc.executeAppRequestResize(context.Background(), op, app)
+			if scenario == "headroom-blocked" || scenario == "non-serving-oom" {
+				if err == nil || errors.Is(err, errAppRequestResizeUnsettled) || patches != 0 {
+					t.Fatalf("unsafe resize was not blocked before mutation: %d %v", patches, err)
+				}
+				return
+			}
+			if scenario == "spec-only-acceptance" {
+				if !errors.Is(err, errAppRequestResizeUnsettled) || patches != 1 {
+					t.Fatalf("spec-only acceptance was treated as success: %d %v", patches, err)
+				}
+				actual, _ := s.GetApp(app.ID)
+				if actual.Spec.Resources.MemoryLimitMebibytes != 256 {
+					t.Fatal("unverified limit persisted")
+				}
+				return
+			}
 			if lostResponse {
 				if !errors.Is(err, errAppRequestResizeUnsettled) {
 					t.Fatal("ambiguous PATCH lost interlock", err)
@@ -234,6 +297,7 @@ func testAppRequestResizeExecutor(t *testing.T, dimension string) {
 				if scenario == "disable-after-acceptance" {
 					svc.Config.AppCPURequestResizeEnabled = false
 					svc.Config.AppMemoryRequestResizeEnabled = false
+					svc.Config.AppMemoryLimitResizeEnabled = false
 				}
 				if scenario == "deadline-compensation" {
 					journal, _, err := svc.loadAppRequestResizeJournal(op)
@@ -244,10 +308,26 @@ func testAppRequestResizeExecutor(t *testing.T, dimension string) {
 					if err := svc.recordAppRequestResizeEvidence(op, app, appCPUResizePreflight, "expired preflight", journal); err != nil {
 						t.Fatal(err)
 					}
+					if limit {
+						svc.newKubeClient = func(string) (*kubeClient, error) {
+							t.Error("aborting a memory limit increase must not depend on Kubernetes access")
+							return nil, errors.New("client unavailable")
+						}
+					}
 				}
 				err = svc.executeAppRequestResize(context.Background(), op, app)
 			}
 			if strings.HasSuffix(scenario, "compensation") {
+				if limit {
+					if !errors.Is(err, errAppRequestResizeAborted) || patches != 1 || pod.Spec.Containers[0].Resources.Limits["memory"] != "384Mi" {
+						t.Fatalf("interrupted limit resize lowered the limit or reported success: %d %v", patches, err)
+					}
+					journal, recorded, err := svc.loadAppRequestResizeJournal(op)
+					if err != nil || !recorded || journal.AbortReason == "" {
+						t.Fatalf("abort not retained across operation recovery: %t %v %v", recorded, journal.AbortReason, err)
+					}
+					return
+				}
 				if !errors.Is(err, errAppRequestResizeUnsettled) {
 					t.Fatal("compensation finalized before actual resource verification", err)
 				}
@@ -278,7 +358,7 @@ func testAppRequestResizeExecutor(t *testing.T, dimension string) {
 				t.Fatal(current.Status)
 			}
 			actual, _ := s.GetApp(app.ID)
-			if actual.Spec.Resources.CPUMilliCores != desired.Resources.CPUMilliCores || actual.Spec.Resources.MemoryMebibytes != desired.Resources.MemoryMebibytes || !reflect.DeepEqual(actual.Status, app.Status) {
+			if actual.Spec.Resources.CPUMilliCores != desired.Resources.CPUMilliCores || actual.Spec.Resources.MemoryMebibytes != desired.Resources.MemoryMebibytes || actual.Spec.Resources.MemoryLimitMebibytes != desired.Resources.MemoryLimitMebibytes || !reflect.DeepEqual(actual.Status, app.Status) {
 				t.Fatal("resize lost serving state")
 			}
 		})

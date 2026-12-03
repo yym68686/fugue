@@ -62,6 +62,7 @@ func (s *Service) candidateStartupFingerprint(app model.App, digest string) stri
 	app.Spec.RestartToken, app.Spec.RolloutIntent = "", ""
 	app.Spec.CPURequestTemplateMilliCores = nil
 	app.Spec.MemoryRequestTemplateMebibytes = nil
+	app.Spec.MemoryLimitTemplateMebibytes = nil
 	if app.Spec.Workspace != nil {
 		app.Spec.Workspace.ResetToken = ""
 	}

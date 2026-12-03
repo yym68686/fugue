@@ -693,7 +693,7 @@ func (s *Store) createApp(tenantID, projectID, name, description string, spec mo
 	if route != nil && route.DNSRouting != nil {
 		return model.App{}, ErrInvalidInput
 	}
-	if spec.CPURequestTemplateMilliCores != nil || spec.MemoryRequestTemplateMebibytes != nil {
+	if spec.CPURequestTemplateMilliCores != nil || spec.MemoryRequestTemplateMebibytes != nil || spec.MemoryLimitTemplateMebibytes != nil {
 		return model.App{}, ErrInvalidInput
 	}
 	name = strings.TrimSpace(name)
@@ -786,6 +786,9 @@ func (s *Store) createOperationWithPolicy(op model.Operation, policy operationCr
 		return model.Operation{}, operationCreateOutcome{}, ErrInvalidInput
 	}
 	if isOOMRightSizingActor(op) && !policy.AllowOOMRightSizingDeploy {
+		return model.Operation{}, operationCreateOutcome{}, ErrInvalidInput
+	}
+	if op.Type == model.OperationTypeAppMemoryLimitResize && !policy.AllowAppMemoryLimitResize {
 		return model.Operation{}, operationCreateOutcome{}, ErrInvalidInput
 	}
 	if isAutomaticResourceSizingActor(op) && !policy.AllowAutomaticResourceSizing {
@@ -1398,7 +1401,7 @@ func applyOperationToApp(state *storeProjection, op *model.Operation) error {
 		if err := applyManagedPostgresLifecycleState(state, app, op); err != nil {
 			return err
 		}
-	case model.OperationTypeAppCPUResize, model.OperationTypeAppMemoryResize:
+	case model.OperationTypeAppCPUResize, model.OperationTypeAppMemoryResize, model.OperationTypeAppMemoryLimitResize:
 		return applyAppRequestResize(app, op)
 	case model.OperationTypeDatabaseResize:
 		return applyManagedPostgresResizeState(state, app, op)
@@ -1440,7 +1443,7 @@ func isRequeueableManagedOperation(op model.Operation) bool {
 	// Resize recovery must retain the original attempt and its durable journal.
 	// Requeueing would make an already accepted mutation cancellable as pending.
 	return op.Status == model.OperationStatusRunning && op.ExecutionMode == model.ExecutionModeManaged &&
-		!model.IsAppRequestResize(op.Type) &&
+		!model.IsAppInPlaceResize(op.Type) &&
 		!(op.Type == model.OperationTypeDatabaseResize && IsManagedPostgresAutomaticCPURequest(op)) &&
 		op.Type != pgimage.OperationType && op.Type != model.OperationTypeDatabaseSourceRetire &&
 		op.Type != model.OperationTypeDatabaseReplicaRetire && op.Type != model.OperationTypeAppStorageUnmount
@@ -1498,7 +1501,7 @@ func inFlightOperationPhase(op model.Operation) (string, error) {
 		return model.OperationTypeDatabaseSourceRetire, nil
 	case model.OperationTypeDatabaseReplicaRetire:
 		return model.OperationTypeDatabaseReplicaRetire, nil
-	case model.OperationTypeAppCPUResize, model.OperationTypeAppMemoryResize:
+	case model.OperationTypeAppCPUResize, model.OperationTypeAppMemoryResize, model.OperationTypeAppMemoryLimitResize:
 		return op.Type, nil
 	default:
 		return "", ErrInvalidInput
@@ -1563,6 +1566,8 @@ func operationActionLabel(op model.Operation) string {
 		return "database replica retirement"
 	case model.OperationTypeAppCPUResize, model.OperationTypeAppMemoryResize:
 		return "app resource request resize"
+	case model.OperationTypeAppMemoryLimitResize:
+		return "app memory limit resize"
 	default:
 		return "operation"
 	}

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"k8s.io/apimachinery/pkg/api/resource"
 )
@@ -44,6 +45,26 @@ type kubeResizeOwnerReference struct {
 	Controller *bool  `json:"controller,omitempty"`
 }
 
+type kubeResizeContainerStatus struct {
+	Name               string                    `json:"name"`
+	Ready              bool                      `json:"ready,omitempty"`
+	RestartCount       int                       `json:"restartCount,omitempty"`
+	ContainerID        string                    `json:"containerID,omitempty"`
+	Resources          *kubeResourceRequirements `json:"resources,omitempty"`
+	AllocatedResources map[string]string         `json:"allocatedResources,omitempty"`
+	State              struct {
+		Running *struct {
+			StartedAt string `json:"startedAt,omitempty"`
+		} `json:"running,omitempty"`
+	} `json:"state,omitempty"`
+	LastState struct {
+		Terminated *struct {
+			Reason     string    `json:"reason,omitempty"`
+			FinishedAt time.Time `json:"finishedAt,omitempty"`
+		} `json:"terminated,omitempty"`
+	} `json:"lastState,omitempty"`
+}
+
 type kubeResizePod struct {
 	Metadata struct {
 		Namespace         string                     `json:"namespace,omitempty"`
@@ -62,21 +83,10 @@ type kubeResizePod struct {
 		Resources      *kubeResourceRequirements `json:"resources,omitempty"`
 	} `json:"spec"`
 	Status struct {
-		ObservedGeneration int64              `json:"observedGeneration,omitempty"`
-		Phase              string             `json:"phase,omitempty"`
-		Conditions         []kubePodCondition `json:"conditions,omitempty"`
-		ContainerStatuses  []struct {
-			Name               string                    `json:"name"`
-			Ready              bool                      `json:"ready,omitempty"`
-			RestartCount       int                       `json:"restartCount,omitempty"`
-			Resources          *kubeResourceRequirements `json:"resources,omitempty"`
-			AllocatedResources map[string]string         `json:"allocatedResources,omitempty"`
-			State              struct {
-				Running *struct {
-					StartedAt string `json:"startedAt,omitempty"`
-				} `json:"running,omitempty"`
-			} `json:"state,omitempty"`
-		} `json:"containerStatuses,omitempty"`
+		ObservedGeneration int64                       `json:"observedGeneration,omitempty"`
+		Phase              string                      `json:"phase,omitempty"`
+		Conditions         []kubePodCondition          `json:"conditions,omitempty"`
+		ContainerStatuses  []kubeResizeContainerStatus `json:"containerStatuses,omitempty"`
 	} `json:"status"`
 }
 

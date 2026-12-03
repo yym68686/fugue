@@ -20,6 +20,7 @@ type operationCreatePolicy struct {
 	ReuseActiveImageRebuildForApp                 bool
 	RejectActiveImportForApp                      bool
 	AllowOOMRightSizingDeploy                     bool
+	AllowAppMemoryLimitResize                     bool
 	AllowAutomaticResourceSizing                  bool
 }
 

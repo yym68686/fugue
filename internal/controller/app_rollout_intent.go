@@ -22,8 +22,10 @@ func rolloutIntentForManagedOperation(op model.Operation, currentApp, desiredApp
 	// the actual requested CPU/memory change and participates in the plan.
 	currentApp.Spec.CPURequestTemplateMilliCores = nil
 	currentApp.Spec.MemoryRequestTemplateMebibytes = nil
+	currentApp.Spec.MemoryLimitTemplateMebibytes = nil
 	desiredApp.Spec.CPURequestTemplateMilliCores = nil
 	desiredApp.Spec.MemoryRequestTemplateMebibytes = nil
+	desiredApp.Spec.MemoryLimitTemplateMebibytes = nil
 	if !appSupportsOnlineRolloutIntent(desiredApp) {
 		return ""
 	}

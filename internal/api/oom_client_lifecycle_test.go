@@ -46,6 +46,9 @@ func TestOOMScanReusesNamespaceConnectionsAndClosesEachPass(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
+					if err := stateStore.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", nil, nil, nil); err != nil {
+						t.Fatal(err)
+					}
 					selector, _, err := runtimeLogTarget(app, "app")
 					if err != nil {
 						t.Fatal(err)

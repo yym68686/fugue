@@ -959,13 +959,16 @@ func isFugueManagedImmutableTag(image string) bool {
 }
 
 func runtimeAppResourceRequirements(spec model.AppSpec) map[string]any {
-	if (spec.CPURequestTemplateMilliCores != nil || spec.MemoryRequestTemplateMebibytes != nil) && spec.Resources != nil {
+	if (spec.CPURequestTemplateMilliCores != nil || spec.MemoryRequestTemplateMebibytes != nil || spec.MemoryLimitTemplateMebibytes != nil) && spec.Resources != nil {
 		resources := *spec.Resources
 		if spec.CPURequestTemplateMilliCores != nil {
 			resources.CPUMilliCores = *spec.CPURequestTemplateMilliCores
 		}
 		if spec.MemoryRequestTemplateMebibytes != nil {
 			resources.MemoryMebibytes = *spec.MemoryRequestTemplateMebibytes
+		}
+		if spec.MemoryLimitTemplateMebibytes != nil {
+			resources.MemoryLimitMebibytes = *spec.MemoryLimitTemplateMebibytes
 		}
 		return runtimeResourceRequirementsForClass(&resources, model.EffectiveWorkloadClass(spec))
 	}

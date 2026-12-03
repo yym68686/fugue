@@ -171,6 +171,7 @@ const (
 	OperationTypeDeploy                   = "deploy"
 	OperationTypeAppCPUResize             = "app-cpu-resize"
 	OperationTypeAppMemoryResize          = "app-memory-resize"
+	OperationTypeAppMemoryLimitResize     = "app-memory-limit-resize"
 	OperationTypeScale                    = "scale"
 	OperationTypeMigrate                  = "migrate"
 	OperationTypeFailover                 = "failover"
@@ -1805,6 +1806,7 @@ type AppSpec struct {
 	// Resources records verified runtime targets. Only resize operations write them.
 	CPURequestTemplateMilliCores   *int64                      `json:"cpu_request_template_millicores,omitempty"`
 	MemoryRequestTemplateMebibytes *int64                      `json:"memory_request_template_mebibytes,omitempty"`
+	MemoryLimitTemplateMebibytes   *int64                      `json:"memory_limit_template_mebibytes,omitempty"`
 	RightSizing                    *AppRightSizingSpec         `json:"right_sizing,omitempty"`
 	RuntimeID                      string                      `json:"runtime_id"`
 	Files                          []AppFile                   `json:"files,omitempty"`

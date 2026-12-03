@@ -19,6 +19,10 @@ func SnapshotSpec(in *model.AppSpec) *model.AppSpec {
 		memory := *in.MemoryRequestTemplateMebibytes
 		out.MemoryRequestTemplateMebibytes = &memory
 	}
+	if in.MemoryLimitTemplateMebibytes != nil {
+		memory := *in.MemoryLimitTemplateMebibytes
+		out.MemoryLimitTemplateMebibytes = &memory
+	}
 	if len(in.Command) > 0 {
 		out.Command = append([]string(nil), in.Command...)
 	}

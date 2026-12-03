@@ -61,7 +61,9 @@ func (s *Service) planAppRequestResize(ctx context.Context, c *kubeClient, app m
 		return wait(fmt.Sprintf("app resource request resize requires the complete replica set (%d/%d)", len(pods), app.Spec.Replicas))
 	}
 	plan = appRequestResizeJournal{CreatedAt: s.cpuResizeNow(), Workload: workload, DeploymentUID: deployment.Metadata.UID, Generation: deployment.Metadata.Generation}
-	if target.Resource == "memory" {
+	if target.isMemoryLimit() {
+		plan.MemoryLimit = target.Value
+	} else if target.Resource == "memory" {
 		plan.Memory = target.Value
 	} else {
 		plan.CPU = target.Value
@@ -79,13 +81,29 @@ func (s *Service) planAppRequestResize(ctx context.Context, c *kubeClient, app m
 			return plan, fingerprint, false, err
 		}
 		restoring := app.Spec.Resources != nil && ((target.Resource == "cpu" && app.Spec.CPURequestTemplateMilliCores != nil && app.Spec.Resources.CPUMilliCores == target.Value) ||
-			(target.Resource == "memory" && app.Spec.MemoryRequestTemplateMebibytes != nil && app.Spec.Resources.MemoryMebibytes == target.Value))
+			(target.Resource == "memory" && app.Spec.MemoryRequestTemplateMebibytes != nil && app.Spec.Resources.MemoryMebibytes == target.Value) ||
+			(target.isMemoryLimit() && app.Spec.MemoryLimitTemplateMebibytes != nil && app.Spec.Resources.MemoryLimitMebibytes == target.Value))
 		pending := restoring && ob.Phase == "Pending"
+		if target.isMemoryLimit() && pending && (ob.NodeName == "" || ob.RestartCount != 0 || ob.ContainerStartedAt != "") {
+			return wait("waiting for a bound, unstarted replacement Pod or a healthy running Pod")
+		}
 		if err = assessAppRequestResize(ob, target, pending); err != nil {
 			return wait(err.Error())
 		}
-		needed = needed || !resizeQuantitiesEqual(ob.DesiredResources.Requests[target.Resource], target.quantity())
-		plan.Pods = append(plan.Pods, appRequestResizePodBaseline{Name: ob.PodName, UID: ob.PodUID, Node: ob.NodeName, Restarts: ob.RestartCount, StartedAt: ob.ContainerStartedAt, Resources: ob.DesiredResources, Pending: pending})
+		needed = needed || !resizeQuantitiesEqual(target.value(ob.DesiredResources), target.quantity())
+		baseline := appRequestResizePodBaseline{Name: ob.PodName, UID: ob.PodUID, Node: ob.NodeName, Restarts: ob.RestartCount, StartedAt: ob.ContainerStartedAt, Resources: ob.DesiredResources, Pending: pending}
+		if target.isMemoryLimit() && !pending {
+			baseline.ContainerID = appResizeContainerStatus(pod, ob.ContainerName).ContainerID
+			if baseline.ContainerID == "" {
+				return wait("memory limit resize requires an observed running container ID")
+			}
+		}
+		plan.Pods = append(plan.Pods, baseline)
+	}
+	if target.isMemoryLimit() {
+		// Retained, candidate, and preview deployments neither trigger a
+		// serving limit increase nor inherit its additional burst capacity.
+		return plan, fingerprint, needed, nil
 	}
 	additional, deferred, err := additionalAppRequestResizeBaselines(ctx, c, app, workload, target)
 	if err != nil {
@@ -115,6 +133,9 @@ func (s *Service) cpuResizeNow() time.Time {
 }
 func appCPUResizeRetryKey(app model.App, dimension ...string) string {
 	resource := "cpu"
+	if len(dimension) > 0 && dimension[0] == appMemoryLimitDimension {
+		return "app-memory-limit-reconcile/v1/" + app.TenantID + "/" + app.ID
+	}
 	if len(dimension) > 0 && dimension[0] == "memory" {
 		resource = "memory"
 	}

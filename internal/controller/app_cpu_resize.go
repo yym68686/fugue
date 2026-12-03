@@ -20,7 +20,7 @@ import (
 
 var errAppRequestResizeUnsettled = errors.New("app resource request resize is not terminally verified")
 var errAppRequestResizeDrift = errors.New("app resource request resize runtime identity drifted")
-var errAppRequestResizeAborted = errors.New("app resource request resize aborted after verified compensation")
+var errAppRequestResizeAborted = errors.New("app in-place resource resize aborted")
 
 // ReplicaSet replacements inherit the immutable release template. Restore the
 // durable request target through the same guarded operation, including while a
@@ -62,13 +62,14 @@ const appCPUResizeAborting = "app_cpu_resize_aborting"
 // The journal is durable before the first mutation, including on controller
 // failover. It contains identity/resource facts only, never workload env or args.
 type appRequestResizePodBaseline struct {
-	Name      string                   `json:"name"`
-	UID       string                   `json:"uid"`
-	Node      string                   `json:"node"`
-	Restarts  int                      `json:"restarts"`
-	StartedAt string                   `json:"started_at"`
-	Resources kubeResourceRequirements `json:"resources"`
-	Pending   bool                     `json:"pending,omitempty"`
+	Name        string                   `json:"name"`
+	UID         string                   `json:"uid"`
+	Node        string                   `json:"node"`
+	Restarts    int                      `json:"restarts"`
+	StartedAt   string                   `json:"started_at"`
+	ContainerID string                   `json:"container_id,omitempty"`
+	Resources   kubeResourceRequirements `json:"resources"`
+	Pending     bool                     `json:"pending,omitempty"`
 	// Empty workload fields identify serving Pods in journals from older controllers.
 	Workload      string `json:"workload,omitempty"`
 	DeploymentUID string `json:"deployment_uid,omitempty"`
@@ -84,6 +85,7 @@ type appRequestResizeJournal struct {
 	Generation    int64                         `json:"generation"`
 	CPU           int64                         `json:"cpu_millicores"`
 	Memory        int64                         `json:"memory_mebibytes,omitempty"`
+	MemoryLimit   int64                         `json:"memory_limit_mebibytes,omitempty"`
 	Pods          []appRequestResizePodBaseline `json:"pods"`
 	Deferred      []appRequestResizeDeferredPod `json:"deferred,omitempty"`
 }
@@ -99,14 +101,24 @@ func (s *Service) executeAppRequestResize(ctx context.Context, op model.Operatio
 			result = fmt.Errorf("%w: %v", errAppRequestResizeUnsettled, result)
 		}
 	}()
+	// An upscale never needs a compensating PATCH. Settle an interrupted
+	// memory-limit operation even if discovery, RBAC, or the client is now
+	// unavailable; otherwise it could block future releases indefinitely.
+	if recorded && op.Type == model.OperationTypeAppMemoryLimitResize && journal.target().isMemoryLimit() {
+		if journal.AbortReason = s.appRequestResizeAbortReason(journal); journal.AbortReason != "" {
+			return s.abortAppMemoryLimitResize(op, app, journal)
+		}
+	}
 	enabled := s.Config.AppCPURequestResizeEnabled
 	if op.Type == model.OperationTypeAppMemoryResize {
 		enabled = s.Config.AppMemoryRequestResizeEnabled
+	} else if op.Type == model.OperationTypeAppMemoryLimitResize {
+		enabled = s.Config.AppMemoryLimitResizeEnabled || op.RequestedByID == model.AppMemoryLimitRestoreActor
 	}
 	// Once journaled, recovery must still settle accepted mutations after an
 	// operator disables new resizes. A feature flag is not cancellation proof.
 	if !s.Config.KubectlApply || (!enabled && !recorded) {
-		return fmt.Errorf("app request in-place resize is disabled; no rolling fallback")
+		return fmt.Errorf("app in-place resource resize is disabled; no rolling fallback")
 	}
 	if op.DesiredSpec == nil || op.DesiredSpec.Resources == nil || op.ConfigBaseSpec == nil ||
 		model.AppSpecSHA256(app.Spec) != model.AppSpecSHA256(*op.ConfigBaseSpec) {
@@ -131,25 +143,35 @@ func (s *Service) executeAppRequestResize(ctx context.Context, op model.Operatio
 		if err != nil {
 			return err
 		}
+		if target.isMemoryLimit() {
+			if err := s.preflightAppMemoryLimitResize(ctx, client, op, app, journal); err != nil {
+				return err
+			}
+		}
 		if err := s.recordAppRequestResizeEvidence(op, app, appCPUResizePreflight, "preflight verified", journal); err != nil {
 			return err
 		}
 		recorded = true
 	}
-	if journal.target() != target || (journal.CPU > 0 && journal.Memory > 0) || target.Value <= 0 || appRequestResizeServingPodCount(journal) != app.Spec.Replicas || journal.Workload == "" {
-		return fmt.Errorf("invalid persisted resource request resize journal")
+	if journal.target() != target || (journal.CPU > 0 && journal.Memory > 0) ||
+		(journal.MemoryLimit > 0 && (journal.CPU > 0 || journal.Memory > 0 || len(journal.Deferred) > 0 || len(journal.Pods) != appRequestResizeServingPodCount(journal))) ||
+		target.Value <= 0 || appRequestResizeServingPodCount(journal) != app.Spec.Replicas || journal.Workload == "" {
+		return fmt.Errorf("invalid persisted resource resize journal")
 	}
 	// Abort is also journaled before mutation. A replacement or a persistently
 	// deferred upscale must not hold code/configuration releases indefinitely.
-	deadline := s.Config.ManagedAppRolloutTimeout
-	if deadline <= 0 {
-		deadline = 5 * time.Minute
-	}
-	if journal.AbortReason == "" && !journal.CreatedAt.IsZero() && time.Since(journal.CreatedAt) > deadline {
-		journal.AbortReason = "resource request resize convergence deadline exceeded"
-	}
-	if journal.AbortReason != "" {
+	if journal.AbortReason = s.appRequestResizeAbortReason(journal); journal.AbortReason != "" {
 		return s.abortAppRequestResize(ctx, client, op, app, container, journal)
+	}
+	if target.isMemoryLimit() {
+		workload, err := appRequestResizeWorkload(ctx, client, app)
+		if err != nil {
+			return err
+		}
+		if workload != journal.Workload {
+			journal.AbortReason = "serving workload changed before applying the memory limit"
+			return s.abortAppRequestResize(ctx, client, op, app, container, journal)
+		}
 	}
 	// From this point any failure retains the mutation interlock. Accepted is
 	// never success, and neither a timeout nor a lost PATCH response redeploys.
@@ -160,14 +182,25 @@ func (s *Service) executeAppRequestResize(ctx context.Context, op model.Operatio
 		}
 		return fmt.Errorf("%w: %v", errAppRequestResizeUnsettled, err)
 	}
-	if err := s.recordAppRequestResizeEvidence(op, app, "app_cpu_resize_verified", target.Resource+" request applied without replacing or restarting Pods", journal); err != nil {
+	if err := s.recordAppRequestResizeEvidence(op, app, "app_cpu_resize_verified", target.name()+" applied without replacing or restarting Pods", journal); err != nil {
 		return fmt.Errorf("%w: %v", errAppRequestResizeUnsettled, err)
 	}
-	_, err = s.Store.CompleteManagedOperationGuarded(op, &app, "", fmt.Sprintf("%s request target verified in place; %d serving/revision Pods journaled, %d revision Pods deferred; removed revisions excluded", target.Resource, len(journal.Pods), len(journal.Deferred)), nil, nil, nil)
+	_, err = s.Store.CompleteManagedOperationGuarded(op, &app, "", fmt.Sprintf("%s target verified in place; %d serving/revision Pods journaled, %d revision Pods deferred; removed revisions excluded", target.name(), len(journal.Pods), len(journal.Deferred)), nil, nil, nil)
 	if err != nil {
 		return fmt.Errorf("%w: %v", errAppRequestResizeUnsettled, err)
 	}
 	return nil
+}
+
+func (s *Service) appRequestResizeAbortReason(journal appRequestResizeJournal) string {
+	deadline := s.Config.ManagedAppRolloutTimeout
+	if deadline <= 0 {
+		deadline = 5 * time.Minute
+	}
+	if journal.AbortReason == "" && !journal.CreatedAt.IsZero() && s.cpuResizeNow().Sub(journal.CreatedAt) > deadline {
+		return "resource resize convergence deadline exceeded"
+	}
+	return journal.AbortReason
 }
 
 func (s *Service) convergeAppRequestResize(ctx context.Context, client *kubeClient, op model.Operation, app model.App, container string, journal appRequestResizeJournal) error {
@@ -195,21 +228,29 @@ func (s *Service) convergeAppRequestResize(ctx context.Context, client *kubeClie
 		if err := validateAppRequestResizeIdentity(ob, baseline); err != nil {
 			return err
 		}
+		if err := verifyAppMemoryLimitContainerID(pod, container, baseline); err != nil {
+			return err
+		}
 		workload, uid := appRequestResizeBaselineOwner(journal, baseline)
 		if err := verifyAppRequestResizeOwner(ctx, client, app, pod, workload, uid); err != nil {
 			return err
 		}
-		target := cloneKubeResourceRequirements(baseline.Resources)
-		target.Requests[requestTarget.Resource] = requestTarget.quantity()
 		if !appRequestResizeEnvelopeMatches(ob.DesiredResources, baseline.Resources, requestTarget) {
-			return fmt.Errorf("Pod resources changed outside the request operation")
+			return fmt.Errorf("%w: Pod resources changed outside the resize operation", errAppRequestResizeDrift)
 		}
-		if !resizeQuantitiesEqual(ob.DesiredResources.Requests[requestTarget.Resource], target.Requests[requestTarget.Resource]) {
+		if !resizeQuantitiesEqual(requestTarget.value(ob.DesiredResources), requestTarget.quantity()) {
 			if err := assessAppRequestResizeBaseline(ob, requestTarget, baseline); err != nil {
 				return err
 			}
+			if requestTarget.isMemoryLimit() {
+				want, _ := parseResizeQuantity(requestTarget.quantity())
+				before, _ := parseResizeQuantity(requestTarget.value(ob.DesiredResources))
+				if err := s.checkAppMemoryLimitHeadroom(ctx, client, ob.NodeName, requestTarget, uint64(want.Value()-before.Value())); err != nil {
+					return err
+				}
+			}
 			if !applyingRecorded {
-				if err := s.recordAppRequestResizeEvidence(op, app, "app_cpu_resize_applying", "applying "+requestTarget.Resource+" request through pods/resize", journal); err != nil {
+				if err := s.recordAppRequestResizeEvidence(op, app, "app_cpu_resize_applying", "applying "+requestTarget.name()+" through pods/resize", journal); err != nil {
 					return err
 				}
 				applyingRecorded = true
@@ -271,6 +312,9 @@ func (s *Service) convergeAppRequestResize(ctx context.Context, client *kubeClie
 				return err
 			}
 			if err := validateAppRequestResizeIdentity(ob, baseline); err != nil {
+				return err
+			}
+			if err := verifyAppMemoryLimitContainerID(pod, container, baseline); err != nil {
 				return err
 			}
 			if !appRequestResizeEnvelopeMatches(ob.DesiredResources, baseline.Resources, requestTarget) {
@@ -355,18 +399,7 @@ func observeAppRequestResizePod(pod kubeResizePod, container string) (managedPos
 	// spec without inventing a running container or a successful allocation.
 	for _, spec := range pod.Spec.Containers {
 		if spec.Name == container {
-			pod.Status.ContainerStatuses = append(pod.Status.ContainerStatuses, struct {
-				Name               string                    `json:"name"`
-				Ready              bool                      `json:"ready,omitempty"`
-				RestartCount       int                       `json:"restartCount,omitempty"`
-				Resources          *kubeResourceRequirements `json:"resources,omitempty"`
-				AllocatedResources map[string]string         `json:"allocatedResources,omitempty"`
-				State              struct {
-					Running *struct {
-						StartedAt string `json:"startedAt,omitempty"`
-					} `json:"running,omitempty"`
-				} `json:"state,omitempty"`
-			}{Name: container})
+			pod.Status.ContainerStatuses = append(pod.Status.ContainerStatuses, kubeResizeContainerStatus{Name: container})
 			return observeManagedPostgresResize(pod, container)
 		}
 	}
@@ -481,6 +514,8 @@ func verifyAppRequestResizeOwner(ctx context.Context, c *kubeClient, app model.A
 func (s *Service) recordAppRequestResizeEvidence(op model.Operation, app model.App, kind, message string, journal appRequestResizeJournal) error {
 	if op.Type == model.OperationTypeAppMemoryResize {
 		kind = strings.Replace(kind, "app_cpu_resize_", "app_memory_resize_", 1)
+	} else if op.Type == model.OperationTypeAppMemoryLimitResize {
+		kind = strings.Replace(kind, "app_cpu_resize_", "app_memory_limit_resize_", 1)
 	}
 	raw, err := json.Marshal(journal)
 	if err != nil {
@@ -503,6 +538,8 @@ func (s *Service) loadAppRequestResizeJournal(op model.Operation) (appRequestRes
 	preflight, aborting := appCPUResizePreflight, appCPUResizeAborting
 	if op.Type == model.OperationTypeAppMemoryResize {
 		preflight, aborting = "app_memory_resize_preflight", "app_memory_resize_aborting"
+	} else if op.Type == model.OperationTypeAppMemoryLimitResize {
+		preflight, aborting = "app_memory_limit_resize_preflight", "app_memory_limit_resize_aborted"
 	}
 	evidence, err := s.Store.ListOperationEvidence(model.OperationEvidenceFilter{TenantID: op.TenantID, OperationID: op.ID, Types: []string{preflight, aborting}, Limit: 1})
 	if err != nil {
@@ -522,12 +559,22 @@ func (s *Service) loadAppRequestResizeJournal(op model.Operation) (appRequestRes
 	return appRequestResizeJournal{}, false, nil
 }
 
+func (s *Service) abortAppMemoryLimitResize(op model.Operation, app model.App, journal appRequestResizeJournal) error {
+	if err := s.recordAppRequestResizeEvidence(op, app, "app_cpu_resize_aborted", "memory limit convergence not verified; accepted increases may remain, no downscale or rollout attempted", journal); err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: %s; any accepted memory limit increases retained", errAppRequestResizeAborted, journal.AbortReason)
+}
+
 // Compensate only surviving, original Pod UIDs and only the request value this
 // operation owns. Replaced Pods cannot carry an outstanding PATCH for an old UID
 // (the resize request has UID/resourceVersion preconditions). Never claim an
 // in-place success if a container restarted or a rollout replaced it.
 func (s *Service) abortAppRequestResize(ctx context.Context, client *kubeClient, op model.Operation, app model.App, container string, journal appRequestResizeJournal) error {
 	requestTarget := journal.target()
+	if requestTarget.isMemoryLimit() {
+		return s.abortAppMemoryLimitResize(op, app, journal)
+	}
 	if err := s.recordAppRequestResizeEvidence(op, app, appCPUResizeAborting, "compensating interrupted "+requestTarget.Resource+" resize", journal); err != nil {
 		return err
 	}

@@ -19,11 +19,7 @@ func isOOMRightSizingActor(op model.Operation) bool {
 // historical event fingerprint. It uses the same app lock, checks and unique
 // index as the former general-purpose operation write.
 func (s *Store) EnqueueOOMRightSizingDeploy(app model.App, requestID string, spec model.AppSpec, source *model.AppSource) (model.Operation, error) {
-	fingerprint, prefixed := strings.CutPrefix(requestID, oomRightSizingPrefix)
-	if !prefixed || len(fingerprint) != 24 {
-		return model.Operation{}, ErrInvalidInput
-	}
-	if _, err := hex.DecodeString(fingerprint); err != nil || fingerprint != strings.ToLower(fingerprint) {
+	if !validOOMRightSizingID(requestID) {
 		return model.Operation{}, ErrInvalidInput
 	}
 	op, _, err := s.createOperationWithPolicy(model.Operation{
@@ -36,5 +32,32 @@ func (s *Store) EnqueueOOMRightSizingDeploy(app model.App, requestID string, spe
 		DesiredSource:       source,
 		DesiredOriginSource: model.AppOriginSource(app),
 	}, operationCreatePolicy{AllowOOMRightSizingDeploy: true})
+	return op, err
+}
+
+func validOOMRightSizingID(requestID string) bool {
+	fingerprint, prefixed := strings.CutPrefix(requestID, oomRightSizingPrefix)
+	if !prefixed || len(fingerprint) != 24 {
+		return false
+	}
+	if _, err := hex.DecodeString(fingerprint); err != nil || fingerprint != strings.ToLower(fingerprint) {
+		return false
+	}
+	return true
+}
+
+func (s *Store) EnqueueOOMAppMemoryLimitResize(app model.App, requestID string) (model.Operation, error) {
+	current := model.EffectiveAppMemoryLimitMebibytes(app.Spec)
+	target := model.NextAutomaticAppMemoryLimitMebibytes(current)
+	if !validOOMRightSizingID(requestID) || target <= current || app.Spec.Resources == nil {
+		return model.Operation{}, ErrInvalidInput
+	}
+	spec := app.Spec.DeepCopy()
+	spec.Resources.MemoryLimitMebibytes = target
+	op, _, err := s.createOperationWithPolicy(model.Operation{
+		TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeAppMemoryLimitResize,
+		RequestedByType: model.ActorTypeSystem, RequestedByID: requestID, DesiredSpec: &spec,
+	}, operationCreatePolicy{AllowOOMRightSizingDeploy: true, AllowAppMemoryLimitResize: true,
+		ExpectedAppSpecHash: model.AppSpecSHA256(app.Spec)})
 	return op, err
 }

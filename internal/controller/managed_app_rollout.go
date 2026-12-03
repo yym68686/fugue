@@ -1428,12 +1428,14 @@ func deploymentReadyPodsMatchTemplate(ctx context.Context, client *kubeClient, n
 // consumed by normal releases, which keep the strict ordinary template check.
 func podMatchesManagedAppDeploymentTemplate(pod kubePod, deployment kubeDeployment, app model.App) bool {
 	marker, memoryMarker := app.Spec.CPURequestTemplateMilliCores, app.Spec.MemoryRequestTemplateMebibytes
-	if marker == nil && memoryMarker == nil {
+	limitMarker := app.Spec.MemoryLimitTemplateMebibytes
+	if marker == nil && memoryMarker == nil && limitMarker == nil {
 		return podMatchesDeploymentTemplate(pod, deployment)
 	}
 	if app.Spec.Resources == nil || pod.ObservedResizeState == nil ||
 		(marker != nil && (*marker <= 0 || app.Spec.Resources.CPUMilliCores <= 0)) ||
-		(memoryMarker != nil && (*memoryMarker <= 0 || app.Spec.Resources.MemoryMebibytes <= 0)) {
+		(memoryMarker != nil && (*memoryMarker <= 0 || app.Spec.Resources.MemoryMebibytes <= 0)) ||
+		(limitMarker != nil && (*limitMarker <= 0 || app.Spec.Resources.MemoryLimitMebibytes <= 0)) {
 		return false
 	}
 	containerName := runtime.RuntimeResourceName(app.Name)
@@ -1449,12 +1451,18 @@ func podMatchesManagedAppDeploymentTemplate(pod kubePod, deployment kubeDeployme
 		if memoryMarker != nil && !resizeQuantitiesEqual(containers[i].Resources.Requests["memory"], strconv.FormatInt(*memoryMarker, 10)+"Mi") {
 			return false
 		}
+		if limitMarker != nil && !resizeQuantitiesEqual(containers[i].Resources.Limits["memory"], strconv.FormatInt(*limitMarker, 10)+"Mi") {
+			return false
+		}
 		containers[i].Resources = cloneKubeResourceRequirements(containers[i].Resources)
 		if marker != nil {
 			containers[i].Resources.Requests["cpu"] = strconv.FormatInt(app.Spec.Resources.CPUMilliCores, 10) + "m"
 		}
 		if memoryMarker != nil {
 			containers[i].Resources.Requests["memory"] = strconv.FormatInt(app.Spec.Resources.MemoryMebibytes, 10) + "Mi"
+		}
+		if limitMarker != nil {
+			containers[i].Resources.Limits["memory"] = strconv.FormatInt(app.Spec.Resources.MemoryLimitMebibytes, 10) + "Mi"
 		}
 		found = true
 	}
@@ -1468,7 +1476,8 @@ func podMatchesManagedAppDeploymentTemplate(pod kubePod, deployment kubeDeployme
 	observation, err := observeAppRequestResizePod(*pod.ObservedResizeState, containerName)
 	return err == nil && observation.PodResources == nil &&
 		(marker == nil || appRequestResizeConverged(observation, appRequestResizeTarget{"cpu", app.Spec.Resources.CPUMilliCores})) &&
-		(memoryMarker == nil || appRequestResizeConverged(observation, appRequestResizeTarget{"memory", app.Spec.Resources.MemoryMebibytes}))
+		(memoryMarker == nil || appRequestResizeConverged(observation, appRequestResizeTarget{"memory", app.Spec.Resources.MemoryMebibytes})) &&
+		(limitMarker == nil || appRequestResizeConverged(observation, appRequestResizeTarget{"memory-limit", app.Spec.Resources.MemoryLimitMebibytes}))
 }
 
 func deploymentTemplatePodFailureMessage(pods []kubePod, deployment kubeDeployment) string {

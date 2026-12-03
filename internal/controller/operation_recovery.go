@@ -89,7 +89,7 @@ func (s *Service) recoverCompletedManagedDeploys(ctx context.Context) error {
 			}
 			continue
 		}
-		if model.IsAppRequestResize(op.Type) && op.Status == model.OperationStatusRunning && op.ExecutionMode == model.ExecutionModeManaged {
+		if model.IsAppInPlaceResize(op.Type) && op.Status == model.OperationStatusRunning && op.ExecutionMode == model.ExecutionModeManaged {
 			if release, acquired := s.operationQueue.ReserveRecovery(op.ID); acquired {
 				call, cancel := context.WithTimeout(ctx, 20*time.Second)
 				app, err := s.Store.GetApp(op.AppID)

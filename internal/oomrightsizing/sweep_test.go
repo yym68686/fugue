@@ -27,7 +27,10 @@ func TestRecentOOMEvidenceKeepsExistingKeys(t *testing.T) {
 
 func TestSweepReleasesFailedClaimsAndClosesEachObserver(t *testing.T) {
 	var service Service
-	app := model.App{ID: "app", TenantID: "tenant"}
+	app := model.App{ID: "app", TenantID: "tenant", BackingServices: []model.BackingService{{
+		ID: "db", OwnerAppID: "app", Type: model.BackingServiceTypePostgres,
+		Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{}},
+	}}}
 	opened, closed, attempts := 0, 0, 0
 	seen := time.Now().UTC()
 	ports := SweepPorts{
@@ -41,7 +44,7 @@ func TestSweepReleasesFailedClaimsAndClosesEachObserver(t *testing.T) {
 			}
 			return Observer{
 				Terminations: func(_ context.Context, got model.App, target string) ([]Termination, error) {
-					if got.ID != app.ID || target != "app" {
+					if got.ID != app.ID || target != "postgres" {
 						t.Fatalf("unexpected source %q/%q", got.ID, target)
 					}
 					return []Termination{{Pod: "pod", State: "state", Reason: "OOMKilled", FinishedAt: &seen}}, nil
@@ -52,7 +55,7 @@ func TestSweepReleasesFailedClaimsAndClosesEachObserver(t *testing.T) {
 		HasActive: func(model.App) (bool, error) { return false, nil },
 		Enqueue: func(got model.App, targets []Target) error {
 			attempts++
-			if got.ID != app.ID || len(targets) != 1 || targets[0].ID != app.ID {
+			if got.ID != app.ID || len(targets) != 1 || targets[0].ID != "db" {
 				t.Fatalf("wrong enqueue: %q %+v", got.ID, targets)
 			}
 			if attempts == 1 {

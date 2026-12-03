@@ -28,6 +28,10 @@ func (spec AppSpec) DeepCopy() AppSpec {
 		v := *spec.MemoryRequestTemplateMebibytes
 		out.MemoryRequestTemplateMebibytes = &v
 	}
+	if spec.MemoryLimitTemplateMebibytes != nil {
+		v := *spec.MemoryLimitTemplateMebibytes
+		out.MemoryLimitTemplateMebibytes = &v
+	}
 	if spec.RightSizing != nil {
 		v := *spec.RightSizing
 		out.RightSizing = &v

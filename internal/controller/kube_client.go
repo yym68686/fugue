@@ -182,6 +182,12 @@ type kubeStorageClass struct {
 }
 
 type kubeNodeSummary struct {
+	Node struct {
+		Memory *struct {
+			Time           time.Time `json:"time"`
+			AvailableBytes *uint64   `json:"availableBytes"`
+		} `json:"memory,omitempty"`
+	} `json:"node,omitempty"`
 	Pods []kubeNodeSummaryPod `json:"pods,omitempty"`
 }
 
