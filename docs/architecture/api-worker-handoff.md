@@ -62,6 +62,12 @@ or collect when the committed owner is not the API. It requires the bounded
 owner, route inventory, signed client mapping, DNS candidate, sample window
 and classification witness database functions, not direct consumer table
 access or checkpoint write permission.
+The shadow's sample port is restricted even if its caller is replaced: it
+requires a read-only repeatable-read transaction, the exact current witness
+under API custody, and healthy Edge IDs in the corresponding fresh route
+projection. It does not grant the general historical sample reader. Do not
+grant the shadow database entry points until the exact worker image and its
+rollback floor are verified for the canary.
 It reads Service, Pod and EndpointSlice metadata in the declared namespace
 and individual Node metadata for DNS, without Pod proxy or Kubernetes write
 access. Direct diagnostic connections require mTLS and an EndpointSlice
@@ -83,6 +89,12 @@ retained checkpoint transition, DNS decision parity, or authorizes a writer
 transfer. Enabling a production canary still requires Pod-scoped enrollment,
 explicit production network policy, and a separate declaration leaving the
 API as writer.
+
+The worker has a dedicated ServiceAccount so the signer can pin a unique
+account UID before the enrollment release. Standby gives that account no
+RBAC, no projected token and no diagnostic credential or signing material.
+The Pod and account both disable the default token mount; publishing the
+account is not approval to contact the Kubernetes API or enrollment service.
 
 The first enrollment canary should bind only its exact namespaced workload,
 service-account UID, owning workload UID and immutable image. The release

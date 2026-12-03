@@ -71,7 +71,7 @@ func TestPassiveASNInputsPostgresReadScopeAndFreshness(t *testing.T) {
 	exec(`GRANT USAGE ON SCHEMA fugue_passive_asn TO ` + role + `;
 		GRANT EXECUTE ON FUNCTION fugue_passive_asn.owner_v1(),
 			fugue_passive_asn.route_inventory_v1(), fugue_passive_asn.client_mapping_v1(),
-			fugue_passive_asn.dns_candidates_v1(text), fugue_passive_asn.samples_v1(text[],timestamptz,timestamptz,integer),
+			fugue_passive_asn.dns_candidates_v1(text), fugue_passive_asn.classification_samples_v1(text[],text,timestamptz),
 			fugue_passive_asn.classification_witness_v1() TO ` + role)
 	exec(`
 		INSERT INTO public.fugue_meta(key,value) VALUES('edge-passive-asn-writer/v1','api')
@@ -107,6 +107,7 @@ func TestPassiveASNInputsPostgresReadScopeAndFreshness(t *testing.T) {
 		`SELECT * FROM public.fugue_platform_consumer_instances`,
 		`SELECT * FROM public.fugue_platform_expected_consumer_sets`,
 		`SELECT * FROM public.fugue_edge_network_samples`,
+		`SELECT * FROM fugue_passive_asn.samples_v1('{}',now()-interval '30 minutes',now(),1)`,
 		`SELECT fugue_passive_asn.save_checkpoint_v1('{}')`,
 	} {
 		if _, err := db.ExecContext(ctx, denied); err == nil {
@@ -152,10 +153,14 @@ func TestPassiveASNInputsPostgresReadScopeAndFreshness(t *testing.T) {
 		t.Fatalf("an out-of-scope node returned candidates: count=%d err=%v", len(got), err)
 	}
 	now := time.Now().UTC().Truncate(time.Second)
+	// PostgreSQL would round an ordinary timestamptz cast into the next
+	// five-minute bucket; the public observation's cutoff must stay exact.
+	observed := now.Truncate(5 * time.Minute).Add(-time.Nanosecond)
+	witnessCutoff := observed.Truncate(5 * time.Minute)
 	if _, err := admin.ExecContext(ctx, `
 		UPDATE fugue_passive_asn.legacy_route_inventory
 		SET nodes=jsonb_build_array(jsonb_build_object('id','edge-fixture','edge_group_id','group-a','public_ipv4','192.0.2.1',
-			'healthy',true,'route_bundle_version','fixture','last_heartbeat_at',$1::timestamptz)) WHERE singleton
+			'healthy',true,'draining',false,'route_bundle_version','fixture','last_heartbeat_at',$1::timestamptz)) WHERE singleton
 	`, now); err != nil {
 		t.Fatal(err)
 	}
@@ -169,14 +174,13 @@ func TestPassiveASNInputsPostgresReadScopeAndFreshness(t *testing.T) {
 			('edge-fixture','other-source',$1::timestamptz-interval '1 second','active_probe'),
 			('edge-other','outside',$1::timestamptz-interval '1 second','public_front_tcp_info_v1')
 		) AS t(edge,id,at,source)
-	`, now.Truncate(5*time.Minute)); err != nil {
+	`, witnessCutoff); err != nil {
 		t.Fatal(err)
 	}
 	snapshot, windows, ready, err := worker.ReadPassiveASNComparisonInputs(ctx, now)
 	if err != nil || !ready || snapshot.Witness != nil || len(windows.Current)+len(windows.Prior) != 0 {
 		t.Fatal("an old checkpoint without a witness must allow only transport checks", ready, err)
 	}
-	observed := now.Truncate(5 * time.Minute)
 	digest := "sha256:" + strings.Repeat("a", 64)
 	if _, err := admin.ExecContext(ctx, `INSERT INTO public.fugue_meta(key,value) VALUES(fugue_passive_asn.checkpoint_key_v1(),
 		jsonb_build_object('observed_at',$1::text,'private_checkpoint_field','must-not-leak',
@@ -189,6 +193,29 @@ func TestPassiveASNInputsPostgresReadScopeAndFreshness(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT fugue_passive_asn.classification_witness_v1()::text`).Scan(&witnessJSON); err != nil ||
 		strings.Contains(witnessJSON, "must-not-leak") {
 		t.Fatal("the SQL witness projection exposed hidden fields or failed to read", err)
+	}
+	for _, tc := range []struct {
+		name      string
+		readOnly  bool
+		ids       []string
+		reference string
+		cutoff    time.Time
+	}{
+		{"read-write", false, []string{"edge-fixture"}, observed.Format(time.RFC3339Nano), witnessCutoff},
+		{"unprojected edge", true, []string{"edge-other"}, observed.Format(time.RFC3339Nano), witnessCutoff},
+		{"forged reference", true, []string{"edge-fixture"}, observed.Add(-time.Nanosecond).Format(time.RFC3339Nano), witnessCutoff},
+		{"arbitrary older window", true, []string{"edge-fixture"}, observed.Format(time.RFC3339Nano), witnessCutoff.Add(-35 * time.Minute)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: tc.readOnly})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			if _, err := tx.ExecContext(ctx, "SELECT sample FROM fugue_passive_asn.classification_samples_v1($1,$2,$3)", tc.ids, tc.reference, tc.cutoff); err == nil {
+				t.Fatal("shadow sample access escaped the approved snapshot")
+			}
+		})
 	}
 	// Compare the incumbent's declared cutoff even if the worker's clock is
 	// already in the following closed window.

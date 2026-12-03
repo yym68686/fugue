@@ -15,12 +15,22 @@ func TestObservationWorkerManifestUsesOnlyItsOwnCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(set.Items) != 1 {
-		t.Fatal("the standby release must not install any permissions or extra resources")
+	if len(set.Items) != 2 {
+		t.Fatal("the standby release may add only its dedicated, unprivileged ServiceAccount")
 	}
-	pod := apiTLSObject(t, apiTLSObject(t, apiTLSObject(t, set.Items[0], "spec"), "template"), "spec")
-	if pod["automountServiceAccountToken"] != false || pod["serviceAccountName"] != nil {
-		t.Fatalf("worker must not inherit service account or API credential mounts: %#v", pod)
+	deployment, account := set.Items[0], set.Items[1]
+	meta := apiTLSObject(t, account, "metadata")
+	const accountName = "fugue-observation-worker"
+	if len(account) != 4 || len(meta) != 2 || account["apiVersion"] != "v1" || account["kind"] != "ServiceAccount" ||
+		account["automountServiceAccountToken"] != false || meta["name"] != accountName || meta["namespace"] != "fugue-system" {
+		t.Fatal("the worker account must not have token automount, bindings, or Secret references")
+	}
+	if deployment["kind"] != "Deployment" {
+		t.Fatal("the resource set must contain the active worker Deployment")
+	}
+	pod := apiTLSObject(t, apiTLSObject(t, apiTLSObject(t, deployment, "spec"), "template"), "spec")
+	if pod["automountServiceAccountToken"] != false || pod["serviceAccountName"] != accountName {
+		t.Fatal("worker needs a dedicated identity without Kubernetes tokens or API credential mounts")
 	}
 	container := apiTLSNamedObject(t, apiTLSArray(t, pod, "containers"), "name", "observation-worker")
 	startup := apiTLSObject(t, apiTLSObject(t, container, "startupProbe"), "httpGet")

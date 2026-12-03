@@ -248,6 +248,56 @@ BEGIN
 END
 $function$;
 
+-- Unlike the writer's sample reader, this entry point cannot read another
+-- historical hour or an edge outside the currently verified route inventory.
+-- Only grant the shadow this entry point. Its caller must use a read-only
+-- repeatable-read snapshot for the exact incumbent reference it first read.
+CREATE OR REPLACE FUNCTION fugue_passive_asn.classification_samples_v1(
+    p_edges text[],p_reference text,p_before timestamptz)
+RETURNS TABLE(sample jsonb)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog
+AS $function$
+DECLARE
+    w jsonb;
+    reference_at timestamptz;
+    cutoff timestamptz;
+BEGIN
+    IF current_setting('transaction_isolation') <> 'repeatable read'
+       OR current_setting('transaction_read_only') <> 'on' THEN
+        RAISE EXCEPTION 'Passive ASN shadow samples require a read-only repeatable-read snapshot';
+    END IF;
+    w := fugue_passive_asn.classification_witness_v1();
+    IF w IS NULL OR p_reference IS NULL OR p_reference IS DISTINCT FROM w->>'observed_at'
+       OR p_before IS NULL OR NOT isfinite(p_before) OR NOT EXISTS (SELECT 1 FROM fugue_passive_asn.client_mapping_v1()) THEN
+        RAISE EXCEPTION 'Passive ASN shadow reference unavailable';
+    END IF;
+    -- Compare the exact source text above. Cast by truncation, not rounding,
+    -- to stop nanoseconds just before a bucket boundary rolling into the next.
+    reference_at := regexp_replace(p_reference,'([.][0-9]{6})[0-9]{1,3}Z$','\1Z')::timestamptz;
+    IF reference_at NOT BETWEEN statement_timestamp()-interval '6 minutes' AND statement_timestamp() THEN
+        RAISE EXCEPTION 'Passive ASN shadow reference is stale';
+    END IF;
+    cutoff := date_bin(interval '5 minutes',reference_at,'2000-01-01 00:00:00+00');
+    IF p_before<>cutoff AND p_before<>cutoff-interval '30 minutes' THEN
+        RAISE EXCEPTION 'Passive ASN shadow window not admitted';
+    END IF;
+    IF p_edges IS NULL OR cardinality(p_edges)>32 OR EXISTS (
+        SELECT FROM unnest(p_edges) AS requested(id)
+        WHERE NOT EXISTS (
+            SELECT FROM fugue_passive_asn.route_inventory_v1() AS inv,
+                LATERAL jsonb_array_elements(inv.nodes) AS route(node)
+            WHERE node->>'id'=requested.id AND node->'healthy'='true'::jsonb
+              AND node->'draining'='false'::jsonb AND node->>'route_bundle_version'<>''
+              AND (node->>'public_ipv4'<>'' OR node->>'public_ipv6'<>'')
+              AND greatest((node->>'last_heartbeat_at')::timestamptz,(node->>'last_seen_at')::timestamptz,
+                           '-infinity'::timestamptz)>=reference_at-interval '90 seconds'
+        )) THEN
+        RAISE EXCEPTION 'Passive ASN shadow edge not admitted';
+    END IF;
+    RETURN QUERY SELECT s.sample FROM fugue_passive_asn.samples_v1(p_edges,p_before-interval '30 minutes',p_before,1024) AS s;
+END
+$function$;
+
 CREATE OR REPLACE FUNCTION fugue_passive_asn.record_samples_v1(p_samples jsonb)
 RETURNS boolean
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog

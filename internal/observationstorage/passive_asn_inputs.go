@@ -103,7 +103,7 @@ func (s *Worker) ReadPassiveASNComparisonInputs(ctx context.Context, now time.Ti
 		if len(edges) == 0 {
 			return nil, nil
 		}
-		return readPassiveASNSamples(ctx, tx, edges, since, before, limit, &remainingBytes)
+		return readPassiveASNSamples(ctx, tx, edges, witness.ObservedAt, since, before, limit, &remainingBytes)
 	})
 	if err != nil {
 		return PassiveASNInputs{}, evidence.ClosedWindows{}, false, err
@@ -133,8 +133,8 @@ func decodeClassificationWitness(raw []byte, now time.Time) (*evidence.Classific
 	return &witness, nil
 }
 
-func readPassiveASNSamples(ctx context.Context, tx *sql.Tx, edges []string, since, before time.Time, limit int, remainingBytes *int) ([]model.EdgeNetworkSample, error) {
-	rows, err := tx.QueryContext(ctx, "SELECT sample FROM fugue_passive_asn.samples_v1($1,$2,$3,$4)", edges, since, before, limit)
+func readPassiveASNSamples(ctx context.Context, tx *sql.Tx, edges []string, reference, since, before time.Time, limit int, remainingBytes *int) ([]model.EdgeNetworkSample, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT sample FROM fugue_passive_asn.classification_samples_v1($1,$2,$3)", edges, reference.UTC().Format(time.RFC3339Nano), before)
 	if err != nil {
 		return nil, err
 	}
