@@ -3,6 +3,7 @@ package platformconfig
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -325,6 +326,13 @@ func TestPlanAppVersionReadinessMatchesFullCompiler(t *testing.T) {
 			if _, err := CompileAppVersionCandidate(baseRequest, baseline.RouteArtifact, baseline.DNSArtifact, baseline.TLSArtifact,
 				phase.policy, route.RuntimeID, phase.epoch, rows, nextRows, foreignFacts, at); !errors.Is(err, ErrAppVersionChangeNotIsolated) {
 				t.Fatal("app compile accepted evidence for another workload", err)
+			}
+			missingQuality := baseline.DNSArtifact
+			missingQuality.Metadata = maps.Clone(missingQuality.Metadata)
+			missingQuality.Metadata[QualityEvidenceDigestMetadata] = "sha256:" + strings.Repeat("e", 64)
+			if _, err := CompileAppVersionCandidate(baseRequest, baseline.RouteArtifact, missingQuality, baseline.TLSArtifact,
+				phase.policy, route.RuntimeID, phase.epoch, rows, nextRows, facts, at); !errors.Is(err, ErrAppVersionChangeNotIsolated) {
+				t.Fatal("app compile dropped signed predecessor quality evidence", err)
 			}
 			baseRequest.RuntimeSnapshot.DNSEdgeEndpoints = nil
 			if _, err := CompileAppVersionCandidate(baseRequest, baseline.RouteArtifact, baseline.DNSArtifact, baseline.TLSArtifact,

@@ -49,6 +49,12 @@ func CompileAppVersionCandidate(before CompileRequest, priorRoute, priorDNS, pri
 	if err != nil || (runtimeDigest != dns.Lineage.InputSnapshotDigest && runtimeDigest != dns.Lineage.RuntimeInputDigest) {
 		return reject("predecessor runtime input digest")
 	}
+	if quality := priorDNS.Metadata[QualityEvidenceDigestMetadata]; quality != "" {
+		qualityDigest, err := RuntimeSnapshotDigest(QualityEvidenceInput(r))
+		if err != nil || qualityDigest != quality {
+			return reject("predecessor quality evidence unavailable")
+		}
+	}
 	intent := before.Intent
 	intent.Routes = slices.Clone(intent.Routes)
 	for i := range intent.Routes {
