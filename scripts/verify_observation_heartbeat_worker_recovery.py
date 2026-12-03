@@ -10,18 +10,22 @@ from scripts.verify_observation_rollback_floor import checked_rollback
 from scripts.verify_observation_writer_handoff import verify_workload
 
 
-def capture(provision, intent, repo):
+def capture(provision, intent, repo, *, failed_worker=None):
     primary = provision.find_primary()
     progress = read_progress(provision, primary[0])
     if not eligible(progress):
         raise ProvisionError("heartbeat retention owner or fence is unavailable before the worker rollout")
     if progress["owner"] == "api":
+        if failed_worker is not None:
+            raise ProvisionError("recovery must preserve the established heartbeat retention Worker owner")
         return {"owner": "api"}
     worker = {"deployment": "fugue-observation-worker", "container": "observation-worker", "replicas": 1,
               "revision": intent["expectedPreviousOciRevision"], "image": repo + "@" + intent["expectedPreviousImageDigest"]}
-    live = verify_workload(provision, worker)
     checked_rollback(provision, "observation-worker", worker)
-    return {"owner": "worker", "database": list(primary), "worker": worker, "live": list(live), "progress": progress}
+    active = failed_worker or worker
+    live = verify_workload(provision, active)
+    return {"owner": "worker", "database": list(primary), "worker": active, "live": list(live), "progress": progress,
+            "rollback": [worker["revision"], worker["image"]]}
 
 
 def verify(provision, baseline, receipt):
@@ -39,7 +43,7 @@ def verify(provision, baseline, receipt):
             or {uid for _, uid in live[2]} & {uid for _, uid in baseline["live"][2]}
             or [list(pod) for pod in live[2]] != receipt["pods"]):
         raise ProvisionError("exact worker replacement or database continuity was not observed")
-    previous = (baseline["worker"]["revision"], baseline["worker"]["image"])
+    previous = tuple(baseline.get("rollback", (baseline["worker"]["revision"], baseline["worker"]["image"])))
     if tuple(receipt["rollback"]) != previous or checked_rollback(provision, "observation-worker", worker) != previous:
         raise ProvisionError("worker rollback artifact differs from the previous writer")
 

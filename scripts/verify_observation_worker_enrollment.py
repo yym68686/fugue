@@ -1,6 +1,7 @@
 """Verify enrollment-only Pods without granting them inventory or data access."""
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -9,6 +10,8 @@ import time
 from scripts import deploy_passive_asn_enrollment as issuer
 from scripts import observe_passive_asn_enrollment_prerequisites as gate
 from scripts import prepare_observation_worker_diagnostic_wiring as wiring
+from scripts import verify_observation_heartbeat_worker_recovery as heartbeat
+from scripts.apply_observation_heartbeat_retention_handoff import verify_worker_template as verify_retention_template
 from scripts.provision_observation_worker_database import ProvisionError, UID
 from scripts.verify_observation_rollback_floor import checked_rollback
 from scripts.verify_observation_writer_handoff import COMMIT, matches, verify_workload
@@ -167,7 +170,7 @@ def verify_issuer(provision, release, network, helper_image, revision):
     return live
 
 
-def observe(provision, rendered, release, candidate, helper_image, previous_pod_uid, *, expect_usable=False):
+def observe(provision, rendered, release, candidate, helper_image, previous_pod_uid, *, expect_usable=False, check_rollback=None):
     gate.verify_cluster(provision, release)
     primary = provision.find_primary()
 
@@ -195,8 +198,11 @@ def observe(provision, rendered, release, candidate, helper_image, previous_pod_
 
     live = check_pods()
     previous = release["worker"]
-    if checked_rollback(provision, "observation-worker", candidate) != (previous["revision"], previous["image"]):
-        raise ProvisionError("enrollment-only release does not preserve the exact verified standby rollback")
+    if check_rollback is None:
+        def check_rollback():
+            if checked_rollback(provision, "observation-worker", candidate) != (previous["revision"], previous["image"]):
+                raise ProvisionError("enrollment-only release does not preserve the exact verified standby rollback")
+    check_rollback()
     name, uid = live[2][0]
     path = f"/api/v1/namespaces/{gate.NAMESPACE}/pods/{name}:9090/proxy/passive-asn-shadow/metrics"
     metrics = read_enrollment_metrics(provision.kube("get", "--raw", path), int(time.time()), expect_usable=expect_usable)
@@ -204,8 +210,80 @@ def observe(provision, rendered, release, candidate, helper_image, previous_pod_
     gate.verify_cluster(provision, release)
     if check_pods() != live or provision.find_primary() != primary:
         raise ProvisionError("enrollment Worker or database changed while gathering evidence")
+    check_rollback()
     return {**metrics, "podUID": uid, "deploymentUID": live[0], "workerRevision": candidate["revision"],
-            "workerImage": candidate["image"], "renewerImage": helper_image, "passiveASNOwner": "api"}
+            "workerImage": candidate["image"], "renewerImage": helper_image, "passiveASNOwner": "api",
+            "generation": live[1]}
+
+
+def failed_worker_from_receipts(recovery, execution_raw, terminal_raw, intent, release):
+    if (recovery.keys() != {"schema", "failedRun", "failedAttempt", "executionArtifactSha256", "terminalArtifactSha256"}
+            or recovery["schema"] != "fugue.observation-worker.enrollment-recovery/v1"
+            or not matches(recovery["failedRun"], r"[1-9][0-9]{5,19}")
+            or not matches(recovery["failedAttempt"], r"[1-9][0-9]{0,4}")
+            or hashlib.sha256(execution_raw).hexdigest() != recovery["executionArtifactSha256"]
+            or hashlib.sha256(terminal_raw).hexdigest() != recovery["terminalArtifactSha256"]):
+        raise ProvisionError("failed enrollment evidence differs from the reviewed Actions artifacts")
+    execution = json.loads(execution_raw)
+    terminal = json.loads(terminal_raw)
+    failed = intent["supersedesFailedConfigSha"]
+    previous = release["worker"]
+    forward, rollback = execution["forward"], execution["lkg"]
+    if (not matches(failed, COMMIT) or not intent["expectedPreviousPresent"]
+            or any(intent[key] != previous["revision"] for key in (
+                "expectedPreviousConfigSha", "expectedPreviousManifestSha", "expectedPreviousOciRevision"))
+            or not previous["image"].endswith("@" + intent["expectedPreviousImageDigest"])
+            or any(doc["apiVersion"] != "release.fugue.dev/v2" or doc["component"] != "observation-worker"
+                   or doc["configSha"] != failed for doc in (execution, terminal))
+            or execution["kind"] != "DeclarativeComponentExecutionPlan"
+            or terminal["kind"] != "DeclarativeComponentExecutionResult"
+            or execution["planDigest"] != terminal["executionPlanDigest"]
+            or not matches(execution["planDigest"], r"sha256:[a-f0-9]{64}")
+            or terminal["status"] != "recovery-required" or terminal["reason"] != "lkg-unproven"
+            or terminal["failureClass"] != "forward_convergence"
+            or (terminal["forwardApplyCount"], terminal["lkgApplyCount"]) != (1, 1)
+            or execution["prewrite"]["uid"] != previous["workloadUID"]):
+        raise ProvisionError("receipt does not authorize replacing the declared failed enrollment release")
+    for target, revision in ((forward, failed), (rollback, previous["revision"])):
+        if (target["present"] is not True or not matches(target["imageRef"], gate.IMAGE)
+                or any(target[key] != revision for key in ("configSha", "manifestSha", "ociRevision"))):
+            raise ProvisionError("failed enrollment execution does not bind the exact image revisions")
+    if rollback["imageRef"] != previous["image"] or forward["imageRef"] == previous["image"]:
+        raise ProvisionError("failed enrollment execution does not retain the verified Worker rollback")
+    return {"deployment": wiring.WORKER, "container": wiring.CONTAINER, "replicas": 1,
+            "revision": failed, "image": forward["imageRef"]}
+
+
+def observe_failed_enrollment(provision, rendered, release, candidate, helper_image, intent):
+    previous = release["worker"]
+    recorded = {**candidate, "revision": previous["revision"], "image": previous["image"]}
+
+    def verify_standby_target(template, target):
+        verify_retention_template(template, target, provision.config["secret"])
+        if target["revision"] == previous["revision"]:
+            gate.verify_standby_template(template, target)
+            return
+        spec = template["spec"]
+        if (target["revision"] != release["rollback"]["revision"]
+                or spec.get("serviceAccountName", "default") != "default"
+                or any(spec.get(k) for k in ("hostNetwork", "hostPID", "hostIPC", "initContainers",
+                                             "ephemeralContainers", "imagePullSecrets", "shareProcessNamespace"))
+                or any(set(v) - {"name", "secret", "configMap"} for v in spec["volumes"])):
+            raise ProvisionError("historical Worker rollback lacks token-free retention isolation")
+
+    def check_monitor():
+        if checked_rollback(provision, "observation-worker", recorded,
+                            verify_template=verify_standby_target) != (
+                release["rollback"]["revision"], release["rollback"]["image"]):
+            raise ProvisionError("failed enrollment recovery does not retain the verified standby monitor")
+
+    observed = observe(provision, rendered, release, candidate, helper_image, None, check_rollback=check_monitor)
+    baseline = heartbeat.capture(provision, intent, candidate["image"].split("@")[0], failed_worker=candidate)
+    if (baseline["live"][0] != observed["deploymentUID"] or baseline["live"][1] != observed["generation"]
+            or baseline["live"][2][0][1] != observed["podUID"]):
+        raise ProvisionError("failed enrollment Worker changed during heartbeat capture")
+    check_monitor()
+    return observed, baseline
 
 
 def main():
@@ -221,6 +299,11 @@ def main():
     parser.add_argument("--before", type=Path)
     parser.add_argument("--receipt", type=Path)
     parser.add_argument("--revision")
+    parser.add_argument("--recovery", type=Path)
+    parser.add_argument("--failed-execution", type=Path)
+    parser.add_argument("--failed-terminal", type=Path)
+    parser.add_argument("--intent", type=Path)
+    parser.add_argument("--heartbeat-before", type=Path)
     args = parser.parse_args()
     try:
         rendered = verify_manifest(json.loads(args.before_manifest.read_text()), json.loads(args.forward_manifest.read_text()),
@@ -232,11 +315,20 @@ def main():
         network = issuer.load_network(json.loads(args.network.read_text()))
         issuer_before = verify_issuer(provision, release, network, args.helper_image, args.issuer_revision)
         if args.phase == "preflight":
-            worker_before = gate.observe(provision, release)["worker"]
-            primary = provision.find_primary()
-            verify_no_shadow_grants(provision, primary)
+            if args.recovery is not None:
+                intent = json.loads(args.intent.read_text())
+                candidate = failed_worker_from_receipts(json.loads(args.recovery.read_text()), args.failed_execution.read_bytes(),
+                                                        args.failed_terminal.read_bytes(), intent, release)
+                worker_before, baseline = observe_failed_enrollment(provision, rendered, release, candidate, args.helper_image, intent)
+                primary = tuple(baseline["database"])
+            else:
+                worker_before = gate.observe(provision, release)["worker"]
+                primary = provision.find_primary()
+                verify_no_shadow_grants(provision, primary)
             if provision.find_primary() != primary or verify_issuer(provision, release, network, args.helper_image, args.issuer_revision) != issuer_before:
                 raise ProvisionError("issuer or primary changed while gathering rollout prerequisites")
+            if args.recovery is not None:
+                args.heartbeat_before.write_text(json.dumps(baseline, sort_keys=True) + "\n")
             print(json.dumps({"previousPodUID": worker_before["podUID"], "issuerPodUID": issuer_before[2][0][1]}, sort_keys=True))
             return
         receipt = json.loads(args.receipt.read_text())

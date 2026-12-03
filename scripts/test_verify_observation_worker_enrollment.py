@@ -1,4 +1,6 @@
 from copy import deepcopy
+from hashlib import sha256
+import json
 from unittest import TestCase
 
 from scripts import prepare_observation_worker_diagnostic_wiring as wiring
@@ -65,6 +67,49 @@ class EnrollmentOnlyVerificationTest(TestCase):
         pod["status"]["containerStatuses"][1]["imageID"] = main_image
         with self.assertRaises(ProvisionError):
             verify.verify_running_images(pod, main_image, self.helper_image)
+
+    def test_recovery_binds_the_failed_actions_atom_and_preserves_its_original_lkg(self):
+        def image(char):
+            return "ghcr.io/yym68686/fugue-observation-worker@sha256:" + char * 64
+
+        def target(char):
+            return {"present": True, "configSha": char * 40, "ociRevision": char * 40,
+                    "manifestSha": char * 40, "imageRef": image(char)}
+
+        intent = {"supersedesFailedConfigSha": "f" * 40, "expectedPreviousPresent": True,
+                  "expectedPreviousConfigSha": "a" * 40, "expectedPreviousManifestSha": "a" * 40,
+                  "expectedPreviousOciRevision": "a" * 40, "expectedPreviousImageDigest": image("a").split("@")[1]}
+        release = {"worker": {"revision": "a" * 40, "image": image("a"), "workloadUID": "worker-uid"}}
+        common = {"apiVersion": "release.fugue.dev/v2", "component": "observation-worker", "configSha": "f" * 40}
+        plan_digest = "sha256:" + "c" * 64
+        execution = {**common, "kind": "DeclarativeComponentExecutionPlan", "planDigest": plan_digest,
+                     "forward": target("f"), "lkg": target("a"), "prewrite": {"uid": "worker-uid"}}
+        terminal = {**common, "kind": "DeclarativeComponentExecutionResult", "executionPlanDigest": plan_digest,
+                    "status": "recovery-required", "reason": "lkg-unproven", "failureClass": "forward_convergence",
+                    "forwardApplyCount": 1, "lkgApplyCount": 1}
+
+        def load(prepared, outcome, *, altered=False):
+            prepared_raw, outcome_raw = (json.dumps(v).encode() for v in (prepared, outcome))
+            recovery = {"schema": "fugue.observation-worker.enrollment-recovery/v1",
+                        "failedRun": "123456", "failedAttempt": "1",
+                        "executionArtifactSha256": sha256(prepared_raw).hexdigest(),
+                        "terminalArtifactSha256": sha256(outcome_raw).hexdigest()}
+            if altered:
+                outcome_raw += b"\n"
+            return verify.failed_worker_from_receipts(recovery, prepared_raw, outcome_raw, intent, release)
+
+        self.assertEqual(load(execution, terminal)["image"], image("f"))
+        for rejected in (
+            ({**execution, "lkg": target("f")}, terminal),
+            ({**execution, "prewrite": {"uid": "other"}}, terminal),
+            (execution, {**terminal, "executionPlanDigest": "sha256:" + "d" * 64}),
+            (execution, {**terminal, "status": "verified"}),
+            (execution, {**terminal, "forwardApplyCount": 0}),
+        ):
+            with self.assertRaises(ProvisionError):
+                load(*rejected)
+        with self.assertRaisesRegex(ProvisionError, "reviewed Actions artifacts"):
+            load(execution, terminal, altered=True)
 
     def test_only_fresh_exact_metrics_count_as_enrollment_only(self):
         raw = '''fugue_passive_asn_shadow_status{status="enrollment_only"} 1.000000

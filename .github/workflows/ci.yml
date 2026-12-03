@@ -5184,35 +5184,85 @@ jobs:
         run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
-      - name: Verify unchanged custody before the enrollment-only Worker rollout
-        id: enrollment_only
+      - name: Select the exact enrollment-only rollout or failed release recovery
+        id: enrollment_selection
         env:
           BASE_SHA: '${{ github.event.before }}'
           SELECTED: '${{ needs.prepush.outputs.release_components }}'
         run: |
           set -euo pipefail
           worker=deploy/releases/observation-worker
-          issuer=deploy/releases/observation-identity
           declaration="$worker/enrollment-only.json"
-          if git diff --quiet "$BASE_SHA" HEAD -- "$declaration"; then exit 0; fi
+          recovery="$worker/enrollment-recovery.json"
+          if git diff --quiet "$BASE_SHA" HEAD -- "$declaration" "$recovery"; then exit 0; fi
           test "$(git rev-parse HEAD^)" = "$BASE_SHA"
           test -f "$declaration" && test ! -L "$declaration"
           jq -e '. == ["observation-worker"]' <<<"$SELECTED" >/dev/null
           jq -e 'keys == ["issuerImage","issuerRevision","schema"] and .schema == "fugue.observation-worker.enrollment-only/v1"' "$declaration" >/dev/null
+          if ! git diff --quiet "$BASE_SHA" HEAD -- "$recovery"; then
+            test -f "$recovery" && test ! -L "$recovery"
+            failed="$(jq -er '.supersedesFailedConfigSha | strings | select(test("^[a-f0-9]{40}$"))' "$worker/intent.json")"
+            git merge-base --is-ancestor "$failed" "$BASE_SHA"
+            git diff --exit-code "$failed" HEAD -- "$declaration" "$worker/resources.json" "$worker/database.json" \
+              Dockerfile.observation-worker cmd/fugue-observation-worker internal/observationstorage \
+              internal/schemamigrate scripts/provision_observation_worker_database.py \
+              scripts/provision_observation_heartbeat_retention.py scripts/provision_observation_sample_retention.py \
+              scripts/provision_quality_evidence_retention.py
+            jq -e '.schema == "fugue.observation-worker.enrollment-recovery/v1" and
+              (.failedRun | type == "string" and test("^[1-9][0-9]{5,19}$")) and
+              (.failedAttempt | type == "string" and test("^[1-9][0-9]{0,4}$"))' "$recovery" >/dev/null
+            printf 'run=%s\nattempt=%s\n' "$(jq -er .failedRun "$recovery")" "$(jq -er .failedAttempt "$recovery")" >>"$GITHUB_OUTPUT"
+            echo 'recovery=true' >>"$GITHUB_OUTPUT"
+          else
+            jq -e 'has("supersedesFailedConfigSha") | not' "$worker/intent.json" >/dev/null
+          fi
+          echo 'selected=true' >>"$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: steps.enrollment_selection.outputs.recovery == 'true'
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.enrollment_selection.outputs.run }}
+          name: fugue-observation-worker-execution-${{ steps.enrollment_selection.outputs.run }}-${{ steps.enrollment_selection.outputs.attempt }}
+          path: ${{ runner.temp }}/fugue-observation-failed-execution-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: steps.enrollment_selection.outputs.recovery == 'true'
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.enrollment_selection.outputs.run }}
+          name: fugue-observation-worker-terminal-${{ steps.enrollment_selection.outputs.run }}-${{ steps.enrollment_selection.outputs.attempt }}
+          path: ${{ runner.temp }}/fugue-observation-failed-terminal-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Verify unchanged custody before the enrollment-only Worker rollout
+        if: steps.enrollment_selection.outputs.selected == 'true'
+        env:
+          RECOVERY: ${{ steps.enrollment_selection.outputs.recovery }}
+        run: |
+          set -euo pipefail
+          worker=deploy/releases/observation-worker
+          issuer=deploy/releases/observation-identity
+          declaration="$worker/enrollment-only.json"
           git fetch origin main
           python3 -B -m scripts.verify_observation_release_revision HEAD origin/main
-          python3 -B -m unittest scripts.test_prepare_observation_worker_diagnostic_wiring scripts.test_verify_observation_worker_enrollment
+          python3 -B -m unittest scripts.test_prepare_observation_worker_diagnostic_wiring scripts.test_verify_observation_worker_enrollment \
+            scripts.test_apply_observation_heartbeat_retention_handoff
           previous="$(jq -er '.expectedPreviousManifestSha | select(test("^[a-f0-9]{40}$"))' "$worker/intent.json")"
           test "$previous" = "$(jq -er '.worker.revision' "$issuer/enrollment-observation.json")"
           work="$RUNNER_TEMP/fugue-worker-enrollment-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           mkdir -m 0700 "$work"
           git show "$previous:$worker/resources.json" >"$work/rollback.json"
+          options=()
+          if [[ "$RECOVERY" == true ]]; then
+            suffix="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+            options=(--recovery "$worker/enrollment-recovery.json" --intent "$worker/intent.json"
+              --failed-execution "$RUNNER_TEMP/fugue-observation-failed-execution-$suffix/execution-plan.json"
+              --failed-terminal "$RUNNER_TEMP/fugue-observation-failed-terminal-$suffix/fugue-observation-worker-execution-result.json"
+              --heartbeat-before "$RUNNER_TEMP/fugue-heartbeat-retention-before-worker.json")
+          fi
           python3 -B -m scripts.verify_observation_worker_enrollment "$work/rollback.json" "$worker/resources.json" \
             --phase preflight --database "$worker/database.json" --enrollment "$issuer/enrollment-observation.json" \
             --network "$issuer/enrollment-network.json" --issuer-revision "$(jq -er '.issuerRevision' "$declaration")" \
-            --helper-image "$(jq -er '.issuerImage' "$declaration")" >"$work/before.json"
-          echo 'selected=true' >>"$GITHUB_OUTPUT"
+            --helper-image "$(jq -er '.issuerImage' "$declaration")" "${options[@]}" >"$work/before.json"
       - name: Provision the declared standby database credential
+        if: steps.enrollment_selection.outputs.recovery != 'true'
         run: |
           set -euo pipefail
           declaration=deploy/releases/observation-worker/database.json
@@ -5221,6 +5271,7 @@ jobs:
           python3 -m unittest scripts.test_provision_observation_worker_database scripts.test_verify_observation_release_revision
           python3 -m scripts.provision_observation_worker_database "$declaration"
       - name: Provision the rehearsed quality evidence retention capability
+        if: steps.enrollment_selection.outputs.recovery != 'true'
         env:
           QUALITY_EVIDENCE_REHEARSED: ${{ needs.prepush.outputs.quality_evidence_rehearsed }}
         run: |
@@ -5230,6 +5281,7 @@ jobs:
           python3 -B -m scripts.verify_observation_release_revision HEAD origin/main
           python3 -m scripts.provision_quality_evidence_retention deploy/releases/observation-worker/database.json --apply
       - name: Provision the rehearsed sample retention capability in standby
+        if: steps.enrollment_selection.outputs.recovery != 'true'
         env:
           OBSERVATION_RETENTION_REHEARSED: ${{ needs.prepush.outputs.quality_evidence_rehearsed }}
         run: |
@@ -5244,12 +5296,14 @@ jobs:
           git fetch origin main
           python3 -B -m scripts.verify_observation_release_revision HEAD origin/main
       - name: Provision the signed heartbeat retention standby capability
+        if: steps.enrollment_selection.outputs.recovery != 'true'
         run: |
           set -euo pipefail
           git fetch origin main
           python3 -B -m scripts.verify_observation_release_revision HEAD origin/main
           python3 -B -m scripts.provision_observation_heartbeat_retention deploy/releases/observation-worker/database.json
       - name: Capture heartbeat retention before replacing its worker
+        if: steps.enrollment_selection.outputs.recovery != 'true'
         run: |
           set -euo pipefail
           python3 -B -m scripts.verify_observation_heartbeat_worker_recovery deploy/releases/observation-worker/database.json \
@@ -5267,7 +5321,7 @@ jobs:
             verify "$RUNNER_TEMP/fugue-heartbeat-retention-before-worker.json" "$RUNNER_TEMP/fugue-heartbeat-retention-worker.json" \
             > "$RUNNER_TEMP/fugue-heartbeat-retention-after-worker.json"
       - name: Verify the replacement Worker still has no leaf or shadow access
-        if: steps.enrollment_only.outputs.selected == 'true'
+        if: steps.enrollment_selection.outputs.selected == 'true'
         run: |
           set -euo pipefail
           worker=deploy/releases/observation-worker
@@ -5283,7 +5337,7 @@ jobs:
             --receipt "$RUNNER_TEMP/fugue-component-artifact/fugue-observation-worker-artifact-receipt.json" \
             --revision "$GITHUB_SHA" >"$work/result.json"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: steps.enrollment_only.outputs.selected == 'true'
+        if: steps.enrollment_selection.outputs.selected == 'true'
         with:
           name: fugue-observation-worker-enrollment-only-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fugue-worker-enrollment-${{ github.run_id }}-${{ github.run_attempt }}/result.json

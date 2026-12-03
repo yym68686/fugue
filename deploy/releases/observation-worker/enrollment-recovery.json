@@ -1,0 +1,7 @@
+{
+  "schema": "fugue.observation-worker.enrollment-recovery/v1",
+  "failedRun": "47162878813",
+  "failedAttempt": "1",
+  "executionArtifactSha256": "5f922e19268e0fce705da73bb6b3f5eef472934856c4ee12f3c85c325add9e56",
+  "terminalArtifactSha256": "14d13df1a8a19d0650896cee8748fc29b053b7375c31b102b74e9b6e26a36b5a"
+}

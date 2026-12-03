@@ -120,6 +120,15 @@ and confirm the committed API owner before and after the canary. Expanding
 to serving Front and DNS Pods, comparing observations and transferring the
 writer are separate release transitions.
 
+If the enrollment-only rollout reached a Ready Pod but its declarative
+release receipt could not prove either convergence or compensation, keep the
+existing verified monitor as the rollback floor. An explicit failed-release
+successor must prove the original execution and terminal artifact digests,
+both running image identities, denied shadow access, and the exact monitor
+before replacing the failed Pod. Capture retention progress from the live
+Worker, not the older rollback image. Only a new verified release and a
+fresh, durable retention pass from its replacement Pod can unblock enrollment.
+
 Issuer key material uses a create-only, generation-specific immutable Secret
 bound to the declared cluster and namespace incarnations. The matching
 immutable ConfigMap contains only the two public roots. The HTTPS endpoint

@@ -26,7 +26,14 @@ def progress(**values):
 
 class SignedHeartbeatHandoffTest(TestCase):
     def test_worker_rollback_requires_scoped_credentials_and_the_live_policy_mount(self):
-        manifest = json.loads(Path("deploy/releases/observation-worker/resources.json").read_text())
+        # The one-time handoff admits the exact pre-enrollment Worker. Later
+        # manifests can legitimately include a sidecar and must not silently
+        # replace the historical template being evaluated here.
+        root = "deploy/releases/observation-worker"
+        handoff = load_declaration(json.loads(Path(root, "signed-heartbeat-retention-handoff.json").read_text()))
+        manifest = json.loads(subprocess.check_output([
+            "git", "show", f"{handoff['worker']['revision']}:{root}/resources.json",
+        ]))
         deployment, = [item for item in manifest["items"] if item["kind"] == "Deployment"]
         template = deployment["spec"]["template"]
         secret = "fugue-observation-worker-database"
@@ -122,3 +129,27 @@ class SignedHeartbeatHandoffTest(TestCase):
             read.return_value = observed
             self.assertEqual(verify_recovery(db, baseline, receipt)["after"], {"committed": True})
             wait.assert_called_once_with(db, primary, observed, 90)
+
+    def test_recovery_of_failed_rollout_keeps_the_preexisting_verified_rollback(self):
+        baseline = {"owner": "worker", "database": ["db", "db-uid"], "worker": artifact("worker", "f"),
+                    "live": ["workload", 3, [["previous", "old-uid"]]],
+                    "progress": progress(owner="worker", transferAt="epoch", completedPasses=10)}
+        rollback = artifact("worker", "a")
+        baseline["rollback"] = [rollback["revision"], rollback["image"]]
+        replacement = {"owner": "worker", "worker": artifact("worker", "b"), "database": baseline["database"],
+                       "deploymentUID": "workload", "generation": 4, "pods": [["next", "new-uid"]],
+                       "rollback": list(baseline["rollback"]), "completedPasses": 11}
+        db = Mock()
+        db.find_primary.return_value = tuple(baseline["database"])
+        observed = {**baseline["progress"], "completedPasses": 11}
+        with (patch("scripts.verify_observation_heartbeat_worker_recovery.verify_workload",
+                    return_value=("workload", 4, [("next", "new-uid")])),
+              patch("scripts.verify_observation_heartbeat_worker_recovery.checked_rollback",
+                    return_value=tuple(baseline["rollback"])),
+              patch("scripts.verify_observation_heartbeat_worker_recovery.read_progress", return_value=observed),
+              patch("scripts.verify_observation_heartbeat_worker_recovery.wait_progress", return_value={"committed": True})):
+            self.assertEqual(verify_recovery(db, baseline, replacement)["after"], {"committed": True})
+            with self.assertRaisesRegex(ProvisionError, "rollback artifact"):
+                verify_recovery(db, baseline, {**replacement, "rollback": [
+                    baseline["worker"]["revision"], baseline["worker"]["image"],
+                ]})
