@@ -31,6 +31,7 @@ type appTrafficShadowProposal struct {
 	Baseline   model.PlatformPublicationPrecondition `json:"baseline"`
 	ComputedAt time.Time                             `json:"computed_at"`
 	Authority  string                                `json:"authority"`
+	Readiness  string                                `json:"readiness_digest"`
 	Routes     []platformconfig.CompiledRoute        `json:"routes"`
 }
 
@@ -38,6 +39,8 @@ type appTrafficShadowBaseline struct {
 	Release   model.PlatformPublicationPrecondition
 	Authority string
 	Routes    []platformconfig.CompiledRoute
+	DNS       platformconfig.DNSArtifactPayload
+	Cache     any
 }
 
 // The worker has no serving write port. It exercises the application-local
@@ -154,7 +157,9 @@ func (s *Server) processAppTrafficShadow(ctx context.Context, w store.AppTraffic
 	next := time.Now().UTC().Add(time.Duration(5<<min(w.Attempts, 3)) * time.Second)
 	saved, err := s.store.RecordAppTrafficShadow(ctx, w, outcome, proposal, next)
 	if saved && (outcome != "pending" && (outcome != "computed" || len(w.Proposal) == 0)) {
-		s.log.Printf("app traffic shadow app=%s revision=%d outcome=%s elapsed_ms=%d", w.AppID, w.Revision, outcome, time.Since(w.EnqueuedAt).Milliseconds())
+		// Enqueue time comes from PostgreSQL and observation time comes from
+		// the API host. Small clock skew must not produce negative latency.
+		s.log.Printf("app traffic shadow app=%s revision=%d outcome=%s elapsed_ms=%d", w.AppID, w.Revision, outcome, max(0, time.Since(w.EnqueuedAt).Milliseconds()))
 	}
 	return err
 }
@@ -182,21 +187,32 @@ func (s *Server) evaluateAppTrafficShadow(ctx context.Context, w store.AppTraffi
 		if err := json.Unmarshal(w.Proposal, &p); err != nil {
 			return "invalid", nil, nil
 		}
-		if p.Baseline == baseline.Release {
-			return "computed", w.Proposal, nil
+		if p.Readiness != "" {
+			if p.Baseline == baseline.Release {
+				return "computed", w.Proposal, nil
+			}
+			if p.Baseline.FencingToken >= baseline.Release.FencingToken || p.ComputedAt.IsZero() || p.Authority != baseline.Authority {
+				return "baseline_changed", w.Proposal, nil
+			}
+			if reflect.DeepEqual(p.Routes, routes) {
+				digest, err := platformconfig.AppVersionReadinessDigest(baseline.DNS.ReadinessPlan, routes)
+				if err != nil {
+					return "", nil, err
+				}
+				if digest == p.Readiness {
+					return "equivalent", w.Proposal, nil
+				}
+				return "different", w.Proposal, nil
+			}
+			// A successor can be an unrelated periodic refresh. Keep waiting
+			// unless it selected the proposed release IDs and weights.
+			if !appTrafficTargetsEqual(p.Routes, routes) {
+				return "computed", w.Proposal, nil
+			}
+			return "different", w.Proposal, nil
 		}
-		if p.Baseline.FencingToken >= baseline.Release.FencingToken || p.ComputedAt.IsZero() || p.Authority != baseline.Authority {
-			return "baseline_changed", w.Proposal, nil
-		}
-		if reflect.DeepEqual(p.Routes, routes) {
-			return "equivalent", w.Proposal, nil
-		}
-		// A successor can be an unrelated periodic refresh. Keep waiting unless
-		// it actually selected the same release IDs and weights as the proposal.
-		if !appTrafficTargetsEqual(p.Routes, routes) {
-			return "computed", w.Proposal, nil
-		}
-		return "different", w.Proposal, nil
+		// Proposals from before readiness parity cannot establish equivalence.
+		// Recompute from the current authenticated baseline instead.
 	}
 	if len(routes) == 0 || len(routes) > 32 {
 		return "", nil, errAppTrafficShadowIneligible
@@ -218,7 +234,21 @@ func (s *Server) evaluateAppTrafficShadow(ctx context.Context, w store.AppTraffi
 		return "", nil, err
 	}
 	if !reflect.DeepEqual(proposed, routes) {
-		payload, err := json.Marshal(appTrafficShadowProposal{Baseline: baseline.Release, ComputedAt: now, Authority: baseline.Authority, Routes: proposed})
+		projected, err := platformconfig.ProjectPolicySnapshot(baseline.DNS.Policy, nil, []model.AppTrafficPolicy{policy}, "app-traffic-shadow")
+		if err != nil {
+			return "", nil, errAppTrafficShadowIneligible
+		}
+		dns := baseline.DNS
+		dns.ReadinessPlan, err = platformconfig.PlanAppVersionReadiness(dns.ReadinessPlan, dns.Policy, baseline.Cache,
+			projected.TrafficConstraints[0], rt.ID, edgeRouteDeploymentGeneration(app), routes, proposed)
+		if err != nil || platformconfig.ValidateDNSQueryViews(dns.QueryViews, dns.Records, dns.ConsumerViews, dns.ReadinessPlan, dns.Policy) != nil {
+			return "", nil, errAppTrafficShadowIneligible
+		}
+		readiness, err := platformconfig.AppVersionReadinessDigest(dns.ReadinessPlan, proposed)
+		if err != nil {
+			return "", nil, err
+		}
+		payload, err := json.Marshal(appTrafficShadowProposal{Baseline: baseline.Release, ComputedAt: now, Authority: baseline.Authority, Readiness: readiness, Routes: proposed})
 		return "computed", payload, err
 	}
 	return "already_published", nil, nil
@@ -283,6 +313,28 @@ func (s *Server) readAppTrafficShadowBaseline(ctx context.Context, w store.AppTr
 		!platformsafety.EvaluateArtifactIntegrity(route, keyring).Pass {
 		return appTrafficShadowBaseline{}, errors.New("signed route baseline unavailable")
 	}
+	dnsArtifact, err := consumerAssignmentChild(parent, model.PlatformArtifactKindDNSAnswerBundle, read)
+	if err != nil || dnsArtifact.ScopeKey != scope || dnsArtifact.Status != model.PlatformArtifactStatusValidated ||
+		dnsArtifact.Metadata["release_set_generation"] != parent.Generation || platformconfig.LineageFromArtifact(dnsArtifact) != platformconfig.LineageFromArtifact(parent) ||
+		!platformsafety.EvaluateArtifactIntegrity(dnsArtifact, keyring).Pass {
+		return appTrafficShadowBaseline{}, errors.New("signed DNS baseline unavailable")
+	}
+	dns, err := platformconfig.DecodeDNSArtifact(dnsArtifact)
+	if err != nil || dns.Policy.PublicationRole != "" || dns.PreviousTrafficPublication != nil ||
+		len(dns.CellRoutePublications) != 0 || dns.CellDNSSource != nil {
+		return appTrafficShadowBaseline{}, errAppTrafficShadowIneligible
+	}
+	// Lineage is hashed from the typed policy, not the JSONB map (whose
+	// field order differs). Decode using the same wire contract as Edge.
+	var routePolicy platformconfig.PolicySnapshot
+	rawPolicy, err := json.Marshal(route.Content["policy"])
+	if err != nil || json.Unmarshal(rawPolicy, &routePolicy) != nil {
+		return appTrafficShadowBaseline{}, errors.New("signed route policy unavailable")
+	}
+	routePolicyDigest, err := platformconfig.Digest(routePolicy)
+	if err != nil || routePolicyDigest != dns.Lineage.PolicyDigest {
+		return appTrafficShadowBaseline{}, errors.New("DNS and route baselines have different policies")
+	}
 	routes, authority, err := appTrafficShadowRouteScope(w, parent, route)
 	if err != nil {
 		return appTrafficShadowBaseline{}, err
@@ -302,7 +354,7 @@ func (s *Server) readAppTrafficShadowBaseline(ctx context.Context, w store.AppTr
 		return appTrafficShadowBaseline{}, errors.New("traffic baseline changed during read")
 	}
 	baseline := model.PlatformPublicationPrecondition{ArtifactID: parent.ID, ContentHash: parent.ContentHash, ReleaseID: release.ID, FencingToken: release.FencingToken}
-	return appTrafficShadowBaseline{Release: baseline, Authority: authority, Routes: routes}, nil
+	return appTrafficShadowBaseline{Release: baseline, Authority: authority, Routes: routes, DNS: dns, Cache: route.Content["cache_policies"]}, nil
 }
 
 // A version-only signal is comparable only while the signed host/path owners,

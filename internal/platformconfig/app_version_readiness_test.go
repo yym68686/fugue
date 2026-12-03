@@ -1,0 +1,217 @@
+package platformconfig
+
+import (
+	"encoding/json"
+	"errors"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"fugue/internal/model"
+)
+
+func TestAppVersionReadinessReplacesExactProofAcrossAliasesAndFamilies(t *testing.T) {
+	const host, group = "owner.example.test", "edge-group-a"
+	policy := &DNSReadinessPolicy{ProbeIntervalSeconds: 10, ProbeTimeoutSeconds: 2, FactFreshnessSeconds: 30, MaxConcurrency: 2, MaxProbes: 8}
+	before, after := "sha256:"+strings.Repeat("a", 64), "sha256:"+strings.Repeat("b", 64)
+	probe := func(path, family string) DNSReadinessProbe {
+		a := "93.184.216.34"
+		if family == "AAAA" {
+			a = "2606:4700:4700::1111"
+		}
+		p := DNSReadinessProbe{EdgeID: "edge-a", EdgeGroupID: group, Address: a, Hostname: host, Path: path,
+			RouteDigest: before, FactMaxAgeSeconds: 20}
+		p.ID, _ = DNSReadinessProbeID(p)
+		return p
+	}
+	v4, v6, sibling := probe("/api", "A"), probe("/api", "AAAA"), probe("/", "A")
+	records := func() []DNSReadinessRecord {
+		t4 := DNSReadinessTarget{EdgeID: v4.EdgeID, EdgeGroupID: group, Address: v4.Address, Family: "A",
+			ProbeIDs: []string{sibling.ID, v4.ID}, FailureDomains: map[string]string{"provider": "alpha"}, RequireSinglePublication: true}
+		t6 := DNSReadinessTarget{EdgeID: v6.EdgeID, EdgeGroupID: group, Address: v6.Address, Family: "AAAA", ProbeIDs: []string{v6.ID}}
+		return []DNSReadinessRecord{
+			{Hostname: host, MinimumHealthyEdges: 1, RequireDualStack: true, Targets: []DNSReadinessTarget{t4, t6}},
+			{Hostname: "alias.example.test", MinimumHealthyEdges: 1, Targets: []DNSReadinessTarget{t4}},
+		}
+	}
+	base := &DNSReadinessPlan{Probes: []DNSReadinessProbe{v4, v6, sibling}, Records: records()}
+	edit := AppVersionReadinessEdit{host, "/api", group, before, after}
+	got, err := ComposeAppVersionReadiness(base, policy, []AppVersionReadinessEdit{edit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p4, p6 := v4, v6
+	for _, p := range []*DNSReadinessProbe{&p4, &p6} {
+		p.RouteDigest = after
+		p.ID, _ = DNSReadinessProbeID(*p)
+	}
+	if p4.ID == v4.ID || p6.ID == v6.ID || p4.RouteDigest != after || p6.RouteDigest != after ||
+		!slices.Contains(got.Probes, p4) || !slices.Contains(got.Probes, p6) || !slices.Contains(got.Probes, sibling) {
+		t.Fatalf("not an exact version-only substitution: %+v", got.Probes)
+	}
+	if !slices.Equal(got.Records[0].Targets[0].ProbeIDs, uniqueSorted([]string{sibling.ID, p4.ID})) ||
+		!slices.Equal(got.Records[0].Targets[1].ProbeIDs, []string{p6.ID}) ||
+		!slices.Equal(got.Records[1].Targets[0].ProbeIDs, uniqueSorted([]string{sibling.ID, p4.ID})) ||
+		!got.Records[0].RequireDualStack || !got.Records[1].Targets[0].RequireSinglePublication {
+		t.Fatalf("lost alias or address-family requirement: %+v", got.Records)
+	}
+	inverse := AppVersionReadinessEdit{host, "/api", group, after, before}
+	back, err := ComposeAppVersionReadiness(got, policy, []AppVersionReadinessEdit{inverse})
+	want := cloneAppVersionReadinessPlan(base)
+	slices.SortFunc(want.Probes, func(a, b DNSReadinessProbe) int { return strings.Compare(a.ID, b.ID) })
+	for i := range want.Records {
+		for j := range want.Records[i].Targets {
+			slices.Sort(want.Records[i].Targets[j].ProbeIDs)
+		}
+	}
+	if err != nil || !reflect.DeepEqual(back, want) {
+		t.Fatalf("failed to recover exact requirements: %v", err)
+	}
+	got.Records[0].Targets[0].FailureDomains["provider"] = "different"
+	got.Records[1].Targets[0].ProbeIDs[0] = "different"
+	if !reflect.DeepEqual(base.Records, records()) {
+		t.Fatal("mutating the result altered the signed baseline")
+	}
+
+	for name, edits := range map[string][]AppVersionReadinessEdit{
+		"wrong predecessor": {{host, "/api", group, after, before}},
+		"extra group":       {edit, {host, "/api", "edge-group-b", before, after}},
+		"wrong group":       {{host, "/api", "edge-group-b", before, after}},
+		"unknown path":      {{host, "/missing", group, before, after}},
+		"duplicate":         {edit, edit},
+		"no-op":             {{host, "/api", group, before, before}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if out, err := ComposeAppVersionReadiness(base, policy, edits); out != nil || !errors.Is(err, ErrAppVersionChangeNotIsolated) {
+				t.Fatalf("unsafe predecessor accepted: %v %v", out, err)
+			}
+		})
+	}
+
+	// A mixed authority must not inherit the ordinary application's proof.
+	foreign := v6
+	foreign.CellPublicationDigest = before
+	foreign.ID, _ = DNSReadinessProbeID(foreign)
+	base.Probes[1] = foreign
+	base.Records[0].Targets[1].ProbeIDs[0] = foreign.ID
+	if err := ValidateDNSReadinessPlan(base, policy); err != nil {
+		t.Fatalf("invalid mixed-authority test fixture: %v", err)
+	}
+	if out, err := ComposeAppVersionReadiness(base, policy, []AppVersionReadinessEdit{edit}); out != nil || !errors.Is(err, ErrAppVersionChangeNotIsolated) {
+		t.Fatalf("independent cell proof replaced: %v %v", out, err)
+	}
+}
+
+func TestPlanAppVersionReadinessMatchesFullCompiler(t *testing.T) {
+	req := consumerPlacementFixture()
+	now := *req.RuntimeSnapshot.CapturedAt
+	route := &req.Intent.Routes[0]
+	route.PathPrefix = "/api"
+	route.Status = model.EdgeRouteStatusActive
+	route.UpstreamKind = model.EdgeRouteUpstreamKindKubernetesService
+	route.UpstreamScope = model.EdgeRouteUpstreamScopeCluster
+	route.RuntimeID = "cluster"
+	route.ServicePort = 8080
+	sibling := RouteIntent{Hostname: route.Hostname, PathPrefix: "/", AppID: "sibling", TenantID: route.TenantID,
+		Enabled: true, Status: model.EdgeRouteStatusActive, RoutePolicy: model.EdgeRoutePolicyEnabled, UpstreamURL: "http://sibling:8080"}
+	compile := func() ([]CompiledRoute, DNSArtifactPayload) {
+		t.Helper()
+		result, err := Compile(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		artifact, err := globalProposalArtifact(result.DNSArtifact, model.PlatformArtifactKindDNSAnswerBundle)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dns, err := DecodeDNSArtifact(artifact)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(result.RouteArtifact.Content["routes"])
+		var rows []CompiledRoute
+		if err != nil || json.Unmarshal(raw, &rows) != nil || len(rows) != 2 || rows[1].AppID != route.AppID {
+			t.Fatal("unexpected compiled application path", err)
+		}
+		return rows[1:], dns
+	}
+	req.Policy.Scope = GlobalScopeKey
+	req.Intent.DNS[0].Application.IPv4Policy = "dual_stack_required"
+	req.Intent.DNS[0].Application.IPv6Policy = "dual_stack_required"
+	rec := req.Intent.DNS[0]
+	alias := DNSIntent{Hostname: "alias.example.test", Type: "FUGUE_ROUTE", TTL: rec.TTL, AppID: rec.AppID, TenantID: rec.TenantID,
+		Route: &DNSRouteIntent{DNSApplicationIntent: *rec.Application, Hostnames: []string{route.Hostname},
+			Bindings: []DNSRouteBinding{{Hostname: route.Hostname, PathPrefix: "/api", AppID: route.AppID},
+				{Hostname: route.Hostname, PathPrefix: "/", AppID: sibling.AppID}}}}
+	primary := alias
+	primary.Hostname = route.Hostname
+	req.Intent.DNS = []DNSIntent{primary, alias}
+	rule, selection := req.Policy.DNSAnswerRules[0], req.RuntimeSnapshot.DNSSelections[0]
+	req.Policy.DNSAnswerRules, req.RuntimeSnapshot.DNSSelections = nil, nil
+	for _, name := range []string{primary.Hostname, alias.Hostname} {
+		for _, family := range []string{"A", "AAAA"} {
+			r, s := rule, selection
+			r.Hostname, r.Type, s.Hostname, s.Type = name, family, name, family
+			if family == "AAAA" {
+				s.Candidates, s.ScopedCandidates = slices.Clone(s.Candidates), nil
+				for i := range s.Candidates {
+					s.Candidates[i].IP = req.RuntimeSnapshot.DNSEdgeEndpoints[i].AAAA[0]
+				}
+			}
+			req.Policy.DNSAnswerRules = append(req.Policy.DNSAnswerRules, r)
+			req.RuntimeSnapshot.DNSSelections = append(req.RuntimeSnapshot.DNSSelections, s)
+		}
+	}
+	req.RuntimeSnapshot.Releases = []ReleaseObservation{
+		{ID: "stable", AppID: route.AppID, TenantID: route.TenantID, RuntimeID: route.RuntimeID, Status: model.EdgeRouteStatusActive,
+			UpstreamURL: "http://stable:8080", DeploymentGeneration: "stable-image", ObservedAt: now},
+		{ID: "candidate", AppID: route.AppID, TenantID: route.TenantID, RuntimeID: route.RuntimeID, Status: model.EdgeRouteStatusActive,
+			UpstreamURL: "http://candidate:8080", DeploymentGeneration: "candidate-image", ObservedAt: now},
+	}
+	route.CachePolicyID = "asset-cache"
+	req.Intent.CachePolicies = []model.CachePolicy{{ID: route.CachePolicyID, Kind: model.CachePolicyKindStaticAssets}}
+	route.DeploymentGeneration, route.CacheNamespace = "stable-image", route.AppID+"_stable-image"
+	req.Intent.Routes = append(req.Intent.Routes, sibling)
+	route = &req.Intent.Routes[0]
+	stable := TrafficPolicyConstraint{ID: "traffic", AppID: route.AppID, TenantID: route.TenantID, Mode: model.AppTrafficModeSingle, StableReleaseID: "stable", StableWeight: 100}
+	canary := stable
+	canary.Mode, canary.CandidateReleaseID, canary.CandidateWeight, canary.StableWeight = model.AppTrafficModeCanary, "candidate", 20, 80
+	fullCanary := canary
+	fullCanary.CandidateWeight, fullCanary.StableWeight = 100, 0
+	promoted := stable
+	promoted.StableReleaseID = "candidate"
+	req.Policy.TrafficConstraints = []TrafficPolicyConstraint{stable}
+	rows, prior := compile()
+	plan := prior.ReadinessPlan
+	if len(plan.Probes) != 8 || len(plan.Records) != 2 || len(prior.Records) != 4 {
+		t.Fatalf("fixture did not exercise both names, address families and paths: %+v", plan)
+	}
+	for _, phase := range []struct {
+		name, epoch string
+		policy      TrafficPolicyConstraint
+	}{{"canary", "candidate-image", canary}, {"adjust", "candidate-image", fullCanary},
+		{"promote", "candidate-image", promoted}, {"rollback", "stable-image", stable}} {
+		t.Run(phase.name, func(t *testing.T) {
+			req.Policy.TrafficConstraints = []TrafficPolicyConstraint{phase.policy}
+			route.DeploymentGeneration, route.CacheNamespace = phase.epoch, route.AppID+"_"+phase.epoch
+			nextRows, next := compile()
+			full := next.ReadinessPlan
+			delta, err := PlanAppVersionReadiness(plan, prior.Policy, req.Intent.CachePolicies, phase.policy, route.RuntimeID, phase.epoch, rows, nextRows)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(delta, full) {
+				t.Fatalf("scoped requirements differ from full compiler\n got %+v\nwant %+v", delta, full)
+			}
+			if !reflect.DeepEqual(prior.Records, next.Records) || !reflect.DeepEqual(prior.QueryViews, next.QueryViews) ||
+				!reflect.DeepEqual(prior.ConsumerViews, next.ConsumerViews) {
+				t.Fatal("version edit changed DNS wire records or query selection")
+			}
+			if reflect.DeepEqual(plan, delta) {
+				t.Fatal("DNS readiness still expects the predecessor's route")
+			}
+			plan, rows, prior = full, nextRows, next
+		})
+	}
+}
