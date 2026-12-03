@@ -54,3 +54,12 @@ class IssuerReleaseCase(TestCase):
         slice_data["items"][0]["endpoints"][0]["addresses"].append("192.0.2.9")
         with self.assertRaises(run.ProvisionError):
             run.verify_network_peer(fixture, self.network)
+
+    def test_preflight_retry_still_requires_the_exact_standby_predecessor(self):
+        atom = json.loads((run.BASE / "intent.json").read_text())
+        predecessor = run.standby_predecessor(atom)
+        self.assertEqual(predecessor, run.standby_predecessor({**atom, "generation": atom["generation"] + 1}))
+        for changed in ({"generation": True}, {"generation": 2}, {"expectedPreviousPresent": False},
+                        {"expectedPreviousManifestSha": "9" * 40}, {"expectedPreviousImageDigest": "mutable"}):
+            with self.subTest(changed=changed), self.assertRaises(run.ProvisionError):
+                run.standby_predecessor({**atom, **changed})

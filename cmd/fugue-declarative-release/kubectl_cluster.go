@@ -928,6 +928,14 @@ func createdResourceDeletions(identities []declarativerelease.ResourceIdentity, 
 }
 
 func resourceGVR(identity declarativerelease.ResourceIdentity) (schema.GroupVersionResource, error) {
+	// The issuer's public workload binding belongs to this exact release
+	// atom. Read it for prewrite CAS and permit conditional rollback of an
+	// object the executor created. Other ConfigMaps, including external
+	// trust/material objects, are not part of this release capability.
+	if identity.APIVersion == "v1" && identity.Kind == "ConfigMap" &&
+		identity.Namespace == "fugue-system" && identity.Name == "fugue-observation-identity-bindings-r1" {
+		return schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}, nil
+	}
 	known := map[string]schema.GroupVersionResource{
 		"rbac.authorization.k8s.io/v1/ClusterRole":        {Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "clusterroles"},
 		"rbac.authorization.k8s.io/v1/ClusterRoleBinding": {Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "clusterrolebindings"},

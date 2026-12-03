@@ -197,20 +197,25 @@ def running_identity(provision, workload, template):
     return live
 
 
-def preflight(provision, release, network, intent):
-    verify_network_peer(provision, network)
-    custody = gate.observe(provision, release)
+def standby_predecessor(intent):
     rev, image = intent["expectedPreviousOciRevision"], intent["expectedPreviousImageDigest"]
     if (intent["component"] != standby.COMPONENT or intent["expectedPreviousPresent"] is not True
             or not matches(rev, COMMIT) or intent["expectedPreviousManifestSha"] != rev or intent["expectedPreviousConfigSha"] != rev
-            or not matches(image, r"sha256:[a-f0-9]{64}") or intent["generation"] != 3 or intent["rollback"] != "previous-git-lkg"):
+            or not matches(image, r"sha256:[a-f0-9]{64}") or type(intent["generation"]) is not int
+            or intent["generation"] < 3 or intent["rollback"] != "previous-git-lkg"):
         raise ProvisionError("enrollment requires the exact credential-free rollback revision")
-    previous = {"deployment": WORKLOAD, "container": standby.COMPONENT, "revision": rev, "replicas": 1,
-                "image": "ghcr.io/yym68686/" + WORKLOAD + "@" + image}
+    return {"deployment": WORKLOAD, "container": standby.COMPONENT, "revision": rev, "replicas": 1,
+            "image": "ghcr.io/yym68686/" + WORKLOAD + "@" + image}
+
+
+def preflight(provision, release, network, intent):
+    previous = standby_predecessor(intent)
+    verify_network_peer(provision, network)
+    custody = gate.observe(provision, release)
     standby.verify_isolation(provision)
     live = running_identity(provision, previous, standby.verify_template)
     deployment = provision.get("deployment", WORKLOAD)
-    if (deployment["metadata"]["uid"], deployment["metadata"]["generation"]) != tuple(live[:2]) or deployment["metadata"].get("annotations", {}).get("fugue.pro/production-config-sha") != rev:
+    if (deployment["metadata"]["uid"], deployment["metadata"]["generation"]) != tuple(live[:2]) or deployment["metadata"].get("annotations", {}).get("fugue.pro/production-config-sha") != previous["revision"]:
         raise ProvisionError("the credential-free issuer release changed during verification")
     for kind, name in [("service", WORKLOAD), ("configmap", BINDINGS), *ROLES]:
         if provision.get(kind.lower(), name, optional=True) is not None:

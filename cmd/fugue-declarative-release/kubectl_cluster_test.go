@@ -2824,3 +2824,49 @@ func TestRBACResourcesSupportExactRollbackDeletion(t *testing.T) {
 		}
 	}
 }
+
+func TestObservationIssuerBindingReadAndConditionalRollbackAreScoped(t *testing.T) {
+	ctx := t.Context()
+	binding := declarativerelease.ResourceIdentity{
+		APIVersion: "v1", Kind: "ConfigMap", Namespace: "fugue-system", Name: "fugue-observation-identity-bindings-r1",
+	}
+	want := schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}
+	for _, route := range []func(declarativerelease.ResourceIdentity) (schema.GroupVersionResource, error){resourceReadGVR, resourceGVR} {
+		if got, err := route(binding); got != want || err != nil {
+			t.Fatalf("binding has no scoped read/rollback mapping: %+v %v", got, err)
+		}
+		for _, other := range []declarativerelease.ResourceIdentity{
+			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-r1"},
+			{APIVersion: "v1", Kind: "ConfigMap", Namespace: "other", Name: binding.Name},
+			{APIVersion: "v1", Kind: "Secret", Namespace: binding.Namespace, Name: binding.Name},
+		} {
+			if _, err := route(other); err == nil {
+				t.Fatalf("unrelated credential or ConfigMap entered the release allowlist: %+v", other)
+			}
+		}
+	}
+	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+	cluster := &kubectlCluster{resources: client}
+	if raw, err := cluster.getResource(ctx, binding); err != nil || !resourceAbsent(raw) {
+		t.Fatalf("absent binding cannot participate in forward prewrite CAS: %s, %v", raw, err)
+	}
+	resource := client.Resource(want).Namespace(binding.Namespace)
+	config := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1", "kind": binding.Kind, "immutable": true,
+		"metadata": map[string]any{"name": binding.Name, "namespace": binding.Namespace, "uid": "created-uid", "resourceVersion": "8"},
+	}}
+	if _, err := resource.Create(ctx, config, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := cluster.getResource(ctx, binding); err != nil || resourceAbsent(raw) {
+		t.Fatalf("created ConfigMap cannot be observed: %s, %v", raw, err)
+	}
+	observed := declarativerelease.ResourceObservation{Identity: binding, Present: true, UID: "created-uid", ResourceVersion: "8"}
+	if uid, rv, present, err := freshDeletionPreconditions(ctx, resource, observed); uid != "created-uid" || rv != "8" || !present || err != nil {
+		t.Fatalf("binding rollback bypassed or lacked the exact live preconditions: %q %q %v %v", uid, rv, present, err)
+	}
+	observed.UID = "different-incarnation"
+	if _, _, _, err := freshDeletionPreconditions(ctx, resource, observed); err == nil {
+		t.Fatal("rollback accepted a replacement ConfigMap")
+	}
+}
