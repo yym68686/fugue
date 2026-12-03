@@ -4,8 +4,10 @@ import argparse
 from ipaddress import IPv4Address
 import json
 from pathlib import Path
+import re
 import subprocess
 from tempfile import TemporaryDirectory
+import time
 
 from scripts import observe_passive_asn_enrollment_prerequisites as gate
 from scripts import verify_observation_identity_standby as standby
@@ -41,6 +43,48 @@ PATHS = {"bindings": "/etc/diagnostic-bindings", "signer": "/etc/diagnostic-sign
 FILES = {"bindings.json"}
 SIGNER_FILES = {"issuer-tls.crt", "issuer-tls.key", "diagnostic-ca.crt", "diagnostic-ca.key"}
 TRUST_FILES = {"issuer-tls-ca.crt", "diagnostic-ca.crt"}
+
+
+def read_failure(stderr):
+    error = stderr.lower()
+    for category, markers, transient in (
+        ("not authorized", ("forbidden", "unauthorized", "you must be logged in"), False),
+        ("not found", ("notfound", "not found", "doesn't have a resource type"), False),
+        ("temporarily unavailable", ("serviceunavailable", "service unavailable",
+                                     "unable to handle the request", "too many requests",
+                                     "toomanyrequests", "503 service"), True),
+        ("timed out", ("deadline exceeded", "timeout", "timed out"), True),
+        ("connection interrupted", ("connection reset", "connection refused", "unexpected eof"), True),
+    ):
+        if any(marker in error for marker in markers):
+            return category, transient
+    return "unclassified error", False
+
+
+class EnrollmentProvision(Provision):
+    """Only GET transport errors can be retried; identity and grants stay exact."""
+
+    def kube(self, *args, body=None, busy_messages=None):
+        if len(args) < 2 or args[0] != "get" or body is not None or busy_messages is not None:
+            return super().kube(*args, body=body, busy_messages=busy_messages)
+        resource = args[1] if re.fullmatch(r"[a-z][a-z0-9.]{0,63}", args[1]) else "resource"
+        if resource == "configmap" and len(args) > 2 and args[2] in {TRUST, BINDINGS}:
+            resource += "/" + args[2]
+        command = [self.kubectl, "--request-timeout=8s", "-n", self.config["namespace"], *args]
+        for attempt in range(3):
+            try:
+                result = subprocess.run(command, capture_output=True, text=True, timeout=13)
+            except subprocess.TimeoutExpired:
+                category, transient = "timed out", True
+            except OSError:
+                category, transient = "kubectl unavailable", False
+            else:
+                if result.returncode == 0:
+                    return result.stdout.strip()
+                category, transient = read_failure(result.stderr)
+            if not transient or attempt == 2:
+                raise ProvisionError(f"Kubernetes read failed ({resource}): {category} after {attempt + 1} attempt(s)")
+            time.sleep(attempt + 1)
 
 
 def load_network(raw):
@@ -319,7 +363,7 @@ def main():
             previous = predecessor_mode(json.loads(args.rollback_manifest.read_text()), forward)
         if args.mode == "validate-manifest":
             return
-        provision = Provision(json.loads(Path("deploy/releases/observation-worker/database.json").read_text()))
+        provision = EnrollmentProvision(json.loads(Path("deploy/releases/observation-worker/database.json").read_text()))
         if args.mode == "preflight":
             if previous is None:
                 raise ProvisionError("the exact Git predecessor resource set is required")

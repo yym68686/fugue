@@ -97,3 +97,44 @@ class IssuerReleaseCase(TestCase):
                         {"expectedPreviousManifestSha": "9" * 40}, {"expectedPreviousImageDigest": "mutable"}):
             with self.subTest(changed=changed), self.assertRaises(run.ProvisionError):
                 run.standby_predecessor({**atom, **changed})
+
+    def new_provision(self):
+        return run.EnrollmentProvision(json.loads(run.Path("deploy/releases/observation-worker/database.json").read_text()))
+
+    def test_only_transient_gets_retry_without_changing_the_observed_resource(self):
+        provision = self.new_provision()
+        unavailable = run.subprocess.CompletedProcess([], 1, "", "Error from server (ServiceUnavailable): redacted")
+        ok = run.subprocess.CompletedProcess([], 0, '{"immutable":true}\n', "")
+        with mock.patch.object(run.subprocess, "run", side_effect=[unavailable, ok]) as command, mock.patch.object(run.time, "sleep") as delay:
+            self.assertEqual(provision.get("configmap", run.TRUST), {"immutable": True})
+            self.assertEqual(command.call_count, 2)
+            self.assertEqual(command.call_args_list[0], command.call_args_list[1])
+            delay.assert_called_once_with(1)
+
+    def test_unavailable_and_denied_reads_never_report_a_secret_or_retry_writes(self):
+        provision = self.new_provision()
+        for reason, count, category in (
+            ("Forbidden: synthetic-private-content", 1, "not authorized"),
+            ("NotFound: synthetic-private-content", 1, "not found"),
+            ("ServiceUnavailable: synthetic-private-content", 3, "temporarily unavailable"),
+            ("unrecognized synthetic-private-content", 1, "unclassified error"),
+        ):
+            result = run.subprocess.CompletedProcess([], 1, "synthetic-private-content", reason)
+            with self.subTest(category=category), mock.patch.object(run.subprocess, "run", return_value=result) as command, mock.patch.object(run.time, "sleep"):
+                with self.assertRaisesRegex(run.ProvisionError, rf"configmap/{run.BINDINGS}.*{category}") as err:
+                    provision.get("configmap", run.BINDINGS)
+                self.assertEqual(command.call_count, count)
+                self.assertNotIn("synthetic-private-content", str(err.exception))
+        with mock.patch.object(run.Provision, "kube", side_effect=run.ProvisionError("denied mutation")) as fallback:
+            with self.assertRaises(run.ProvisionError):
+                provision.kube("create", "token", "fixture")
+            fallback.assert_called_once()
+
+    def test_subprocess_timeout_has_a_fixed_attempt_bound(self):
+        provision = self.new_provision()
+        timeout = run.subprocess.TimeoutExpired(["kubectl"], 13)
+        with mock.patch.object(run.subprocess, "run", side_effect=timeout) as command, mock.patch.object(run.time, "sleep") as delay:
+            with self.assertRaisesRegex(run.ProvisionError, "service.*timed out after 3"):
+                provision.get("service", "fixture")
+            self.assertEqual(command.call_count, 3)
+            self.assertEqual(delay.call_args_list, [mock.call(1), mock.call(2)])
