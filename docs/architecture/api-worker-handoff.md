@@ -46,7 +46,10 @@ The enrollment rehearsal uses a disposable Kubernetes API server and genuine
 Pod-bound tokens. The issuer fixture has only TokenReview and namespaced Pod
 and ReplicaSet reads. It proves that the approved Deployment gets the exact
 Pod-scoped server certificate, while wrong audiences, missing Pod bindings,
-and unapproved workload or image identities are denied. A second workload
+and unapproved workload or image identities are denied. Both the Pod spec
+and the running container must report the same permitted named image digest.
+The renewal helper cannot block container startup: it may enroll only after
+the container is running, including before readiness. A second workload
 obtains its observer certificate through real TokenReview and mutual TLS
 admits only the designated GET. The Front certificate cannot be used as an
 observer client, and a certificate minted for the original Pod cannot answer
@@ -98,13 +101,43 @@ account is not approval to contact the Kubernetes API or enrollment service.
 
 The first enrollment canary should bind only its exact namespaced workload,
 service-account UID, owning workload UID and immutable image. The release
-must demonstrate a valid short-lived leaf and an actual diagnostic GET from
-the approved observer, and deny an unadmitted workload, wrong audience,
-non-diagnostic path and connection without the observer identity. No runtime
+separates issuance from consumer connectivity. The issuer-only atom checks
+the real Pod-bound observer using an authenticated Pod tunnel from the
+release runner. It must issue a short-lived client leaf and reject the wrong
+audience, an unbound token, and unauthenticated or non-enrollment requests.
+It does not mount any token on the observer. The subsequent consumer atom
+must demonstrate an actual diagnostic GET from the approved observer and
+reject unadmitted peers, other paths and connections without its identity. No runtime
 needs the leaf signer key except the issuer. Verify that isolation also
 holds for the rollback template and confirm the committed API owner before
 and after the canary. Expanding to serving Front and DNS Pods, comparing
 observations and transferring the writer are separate release transitions.
+
+Issuer key material uses a create-only, generation-specific immutable Secret
+bound to the declared cluster and namespace incarnations. The matching
+immutable ConfigMap contains only the two public roots. The HTTPS endpoint
+and the diagnostic leaves do not share a signer; the HTTPS root private key
+is never retained. Retry may finish projecting public trust from an already
+created Secret, but must refuse missing keys under an existing trust name or
+any divergence. The runner must not place either private key in Git, logs,
+release manifests, or uploaded evidence. Rotate trust in a distinct generation
+before expiry; old consumer trust must remain usable until migration settles.
+An unsuccessful issuer rollout can reapply the exact deny-all predecessor
+and remove only the Service and authorization objects created by the forward
+atom. A provisioned trust generation can remain for a retry, but the
+rollback mounts neither its private material nor an API token. A leaf issued
+before rollback expires within ten minutes; this first atom activates no
+consumer that would trust that leaf.
+
+`fugue-observation-identity bootstrap-material` prepares time-limited trust
+for one exact Kubernetes Service DNS name in a fresh private directory.
+The HTTPS endpoint leaf and the diagnostic CA have separate keys and
+independent roots; the HTTPS CA's private key is not persisted. This
+command never publishes configuration or enrolls a workload. An enrollment
+release must never include the generated private files in Git, rendered
+release manifests, release artifacts, or logs; only the pinned issuer may
+receive those keys from its scoped Secret. Rotate the trust before expiry
+under a separately verified overlapping trust transition.
 
 ### Automation Shadow compatibility
 

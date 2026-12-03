@@ -1,23 +1,25 @@
 import copy
-import json
-from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
 
 from scripts.verify_observation_identity_standby import (
-    COMPONENT, ProvisionError, WORKLOAD, exact_component, probe, verify_isolation, verify_template,
+    COMPONENT, LABELS, ProvisionError, WORKLOAD, exact_component, probe, verify_isolation, verify_template,
 )
-
-
-MANIFEST = Path(__file__).resolve().parents[1] / "deploy/releases/observation-identity/resources.json"
 
 
 class ObservationIdentityStandbyTest(unittest.TestCase):
     def setUp(self):
-        self.items = {item["kind"]: item for item in json.loads(MANIFEST.read_text())["items"]}
+        self.items = {
+            "Deployment": {"spec": {"template": {"metadata": {"labels": dict(LABELS)}, "spec": {
+                "serviceAccountName": WORKLOAD, "automountServiceAccountToken": False,
+                "containers": [{"args": ["issuer", "--deny-all", "--listen=:8443"],
+                                "securityContext": {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True}}],
+            }}}},
+            "NetworkPolicy": {"spec": {"podSelector": {"matchLabels": dict(LABELS)}, "policyTypes": ["Ingress", "Egress"]}},
+            "ServiceAccount": {"automountServiceAccountToken": False},
+        }
 
-    def test_release_contains_no_service_rbac_or_credentials(self):
-        self.assertEqual(self.items.keys(), {"Deployment", "NetworkPolicy", "ServiceAccount"})
+    def test_template_contains_no_service_rbac_or_credentials(self):
         template = self.items["Deployment"]["spec"]["template"]
         verify_template(template, None)
         for field in ("volumes", "initContainers", "ephemeralContainers", "hostNetwork"):

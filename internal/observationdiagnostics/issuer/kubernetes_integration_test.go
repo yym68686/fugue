@@ -156,10 +156,11 @@ func TestRealKubernetesPodBoundEnrollment(t *testing.T) {
 	kube, err := newKubeCluster(reviewCfg)
 	mustRehearse(t, "open issuer Kubernetes client", err)
 
-	// Scheduling and actual Deployment/ReplicaSet ownership matter; workload
-	// code does not run, and this fixture does not depend on a registry.
+	// The pinned Kind node already contains this multi-platform pause image.
+	// The rehearsal setup exposes its exact repo digest locally, without an
+	// external registry. The application container itself must be running.
 	labels := map[string]string{"app": "diagnostic-fixture"}
-	image := "registry.invalid/proof@sha256:" + strings.Repeat("a", 64)
+	image := "registry.k8s.io/pause@sha256:ee6521f290b2168b6e0935a181d4cff9be1ac3f505666ef0e3c98fae8199917a"
 	no := false
 	template := corev1.PodSpec{ServiceAccountName: frontend.Name, AutomountServiceAccountToken: &no,
 		Containers: []corev1.Container{{Name: "front", Image: image, ImagePullPolicy: corev1.PullNever}}}
@@ -170,7 +171,7 @@ func TestRealKubernetesPodBoundEnrollment(t *testing.T) {
 	}, create)
 	mustRehearse(t, "create fixture Deployment", err)
 	pods := admin.CoreV1().Pods(ns.Name)
-	scheduled := func(selector string) corev1.Pod {
+	running := func(selector, container string) corev1.Pod {
 		t.Helper()
 		var pod corev1.Pod
 		err := wait.PollUntilContextTimeout(ctx, 250*time.Millisecond, 30*time.Second, true, func(ctx context.Context) (bool, error) {
@@ -179,12 +180,12 @@ func TestRealKubernetesPodBoundEnrollment(t *testing.T) {
 				return false, err
 			}
 			pod = found.Items[0]
-			return true, nil
+			return pod.Status.Phase == corev1.PodRunning && runningBoundImage(&pod, Binding{Container: container, Image: image}), nil
 		})
-		mustRehearse(t, "wait for the owning workload Pod and scheduler", err)
+		mustRehearse(t, "wait for the owning workload Pod to run the pinned fixture image", err)
 		return pod
 	}
-	pod := scheduled("app=diagnostic-fixture")
+	pod := running("app=diagnostic-fixture", "front")
 
 	ownedToken := func(pod corev1.Pod, audience ...string) string {
 		return mint(frontend.Name, audience, &authv1.BoundObjectReference{
@@ -250,7 +251,7 @@ func TestRealKubernetesPodBoundEnrollment(t *testing.T) {
 			}}},
 	}, create)
 	mustRehearse(t, "create the observer workload fixture", err)
-	workerPod := scheduled("app=observer-fixture")
+	workerPod := running("app=observer-fixture", "observation")
 	workerToken := mint(worker.Name, []string{Audience}, &authv1.BoundObjectReference{
 		APIVersion: "v1", Kind: "Pod", Name: workerPod.Name, UID: workerPod.UID,
 	})

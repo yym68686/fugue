@@ -124,6 +124,10 @@ func fixture(t *testing.T, kind, role string) (*Issuer, *testCluster, Binding) {
 			ObjectMeta: metav1.ObjectMeta{Name: "fixture-pod", Namespace: "system", UID: "pod-uid", OwnerReferences: []metav1.OwnerReference{owner}},
 			Spec: corev1.PodSpec{ServiceAccountName: binding.ServiceAccount, NodeName: "fixture-node",
 				Containers: []corev1.Container{{Name: binding.Container, Image: binding.Image}}},
+			Status: corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{{
+				Name: binding.Container, ImageID: binding.Image, ContainerID: "containerd://fixture",
+				State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
+			}}},
 		},
 	}
 	if kind == "Deployment" {
@@ -197,6 +201,19 @@ func TestIssueRefusesUnapprovedOrReplacedWorkload(t *testing.T) {
 		{"replaced pod", func(c *testCluster) { c.pod.UID = "replacement-pod" }},
 		{"terminating pod", func(c *testCluster) { when := metav1.Now(); c.pod.DeletionTimestamp = &when }},
 		{"terminated pod", func(c *testCluster) { c.pod.Status.Phase = corev1.PodSucceeded }},
+		{"pending pod", func(c *testCluster) { c.pod.Status.Phase = corev1.PodPending }},
+		{"missing container status", func(c *testCluster) { c.pod.Status.ContainerStatuses = nil }},
+		{"container not running", func(c *testCluster) { c.pod.Status.ContainerStatuses[0].State = corev1.ContainerState{} }},
+		{"no runtime container identity", func(c *testCluster) { c.pod.Status.ContainerStatuses[0].ContainerID = "" }},
+		{"runtime reports hash only", func(c *testCluster) {
+			c.pod.Status.ContainerStatuses[0].ImageID = "sha256:" + strings.Repeat("a", 64)
+		}},
+		{"different runtime image", func(c *testCluster) {
+			c.pod.Status.ContainerStatuses[0].ImageID = "registry.example/other@sha256:" + strings.Repeat("a", 64)
+		}},
+		{"ambiguous runtime status", func(c *testCluster) {
+			c.pod.Status.ContainerStatuses = append(c.pod.Status.ContainerStatuses, c.pod.Status.ContainerStatuses[0])
+		}},
 		{"pod account changed", func(c *testCluster) { c.pod.Spec.ServiceAccountName = "other" }},
 		{"recreated replica set", func(c *testCluster) { c.rs.UID = "replacement-rs" }},
 		{"replaced workload", func(c *testCluster) { c.rs.OwnerReferences[0].UID = "replacement-deployment" }},
@@ -276,6 +293,10 @@ func TestIssueAdmitsOnlyExplicitRollbackImage(t *testing.T) {
 	if _, err := i.Issue(t.Context(), valid, der); !errors.Is(err, ErrDenied) {
 		t.Fatal("undeclared rollback image admitted")
 	}
+	if _, err := withRollback.Issue(t.Context(), valid, der); !errors.Is(err, ErrDenied) {
+		t.Fatal("issued while the running image still differed from the spec")
+	}
+	cluster.pod.Status.ContainerStatuses[0].ImageID = "docker-pullable://" + binding.RollbackImage
 	if _, err := withRollback.Issue(t.Context(), valid, der); err != nil {
 		t.Fatalf("declared rollback image rejected: %v", err)
 	}

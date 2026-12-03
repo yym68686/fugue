@@ -1608,10 +1608,13 @@ jobs:
           if [[ ! "$base" =~ ^[0-9a-f]{40}$ ]] || [[ "$base" == 0000000000000000000000000000000000000000 ]]; then base="$(git rev-parse HEAD^)"; fi
           if git diff --quiet "$base" HEAD -- cmd/fugue-observation-identity internal/observationdiagnostics \
             Dockerfile.observation-identity deploy/releases/observation-identity \
-            scripts/verify_observation_identity_standby.py scripts/test_verify_observation_identity_standby.py; then exit 0; fi
+            scripts/verify_observation_identity_standby.py scripts/test_verify_observation_identity_standby.py \
+            scripts/observe_passive_asn_enrollment_prerequisites.py scripts/test_observe_passive_asn_enrollment_prerequisites.py \
+            scripts/deploy_passive_asn_enrollment.py scripts/test_deploy_passive_asn_enrollment.py; then exit 0; fi
           go test -race ./cmd/fugue-observation-identity ./internal/observationdiagnostics/...
-          python3 -B -m unittest scripts.test_verify_observation_identity_standby
-      - name: Rehearse Passive ASN enrollment with real Kubernetes TokenReview
+          python3 -B -m unittest scripts.test_verify_observation_identity_standby scripts.test_observe_passive_asn_enrollment_prerequisites scripts.test_deploy_passive_asn_enrollment
+          python3 -B -m scripts.deploy_passive_asn_enrollment validate-manifest
+      - name: Rehearse Passive ASN trust and enrollment with real Kubernetes
         timeout-minutes: 5
         env:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
@@ -1619,7 +1622,7 @@ jobs:
           set -euo pipefail
           base="$BASE_SHA"
           if [[ ! "$base" =~ ^[0-9a-f]{40}$ ]] || [[ "$base" == 0000000000000000000000000000000000000000 ]]; then base="$(git rev-parse HEAD^)"; fi
-          if git diff --quiet "$base" HEAD -- internal/observationdiagnostics/issuer; then exit 0; fi
+          if git diff --quiet "$base" HEAD -- cmd/fugue-observation-identity internal/observationdiagnostics/issuer; then exit 0; fi
           dir="$(mktemp -d "$RUNNER_TEMP/fugue-diagnostic.XXXXXX")"
           cluster="fugue-diagnostic-${GITHUB_SHA:0:12}"
           export FUGUE_TEST_DIAGNOSTIC_KIND_KUBECONFIG="$dir/kubeconfig"
@@ -1629,7 +1632,31 @@ jobs:
           trap '"$dir/kind" delete cluster --name "$cluster" --kubeconfig "$FUGUE_TEST_DIAGNOSTIC_KIND_KUBECONFIG"' EXIT
           "$dir/kind" create cluster --name "$cluster" --kubeconfig "$FUGUE_TEST_DIAGNOSTIC_KIND_KUBECONFIG" \
             --image kindest/node:v1.32.2@sha256:142f543559cc55d64e1ab9341df08e5ced84bd2e893736da8f51320f26f5950b --wait 120s
+          pause_ref='registry.k8s.io/pause:3.10'
+          pause_digest='sha256:ee6521f290b2168b6e0935a181d4cff9be1ac3f505666ef0e3c98fae8199917a'
+          ctr=(docker exec "$cluster-control-plane" ctr --namespace k8s.io images)
+          test "$("${ctr[@]}" ls | awk -v ref="$pause_ref" '$1 == ref { print $3 }')" = "$pause_digest"
+          "${ctr[@]}" tag "$pause_ref" "registry.k8s.io/pause@$pause_digest"
           go test -race ./internal/observationdiagnostics/issuer -run '^TestRealKubernetesPodBoundEnrollment$' -count=1
+          kube=(kubectl --kubeconfig "$FUGUE_TEST_DIAGNOSTIC_KIND_KUBECONFIG")
+          test "$("${kube[@]}" config current-context)" = "kind-$cluster"
+          "${kube[@]}" create namespace fugue-system
+          cluster_uid="$("${kube[@]}" get namespace kube-system -o 'jsonpath={.metadata.uid}')"
+          namespace_uid="$("${kube[@]}" get namespace fugue-system -o 'jsonpath={.metadata.uid}')"
+          go build -o "$dir/identity" ./cmd/fugue-observation-identity
+          material=("$dir/identity" provision-material --kubeconfig "$FUGUE_TEST_DIAGNOSTIC_KIND_KUBECONFIG"
+            --generation=r1 --cluster-uid "$cluster_uid" --namespace-uid "$namespace_uid")
+          name=fugue-observation-identity-r1
+          "${material[@]}"
+          for kind in secret configmap; do
+            test -z "$("${kube[@]}" -n fugue-system get "$kind" "$name" --ignore-not-found -o name)"
+          done
+          "${material[@]}" --apply
+          secret_uid="$("${kube[@]}" -n fugue-system get secret "$name" -o 'jsonpath={.metadata.uid}')"
+          "${material[@]}" --apply
+          test "$secret_uid" = "$("${kube[@]}" -n fugue-system get secret "$name" -o 'jsonpath={.metadata.uid}')"
+          "${kube[@]}" -n fugue-system get configmap "$name" -o json \
+            | jq -e '.immutable == true and (.data | keys) == ["diagnostic-ca.crt", "issuer-tls-ca.crt"]' >/dev/null
       - name: Materialize the exact declarative component plan
         id: release
         env:
@@ -5084,34 +5111,62 @@ jobs:
         run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
-      - name: Require this exact isolated standby before any production write
+      - name: Prove that only the exact verified standby can enroll
         env:
           SELECTED: ${{ needs.prepush.outputs.release_components }}
         run: |
           set -euo pipefail
           jq -e '. == ["observation-identity"]' <<<"$SELECTED" >/dev/null
           git fetch origin main
-          git diff --exit-code HEAD origin/main -- deploy/releases/observation-identity deploy/releases/components.json \
+          git diff --exit-code HEAD origin/main -- deploy/releases/observation-identity deploy/releases/components.json deploy/releases/observation-worker \
             Dockerfile.observation-identity cmd/fugue-observation-identity internal/observationdiagnostics \
-            scripts/verify_observation_identity_standby.py scripts/test_verify_observation_identity_standby.py \
-            .github/workflows/ci.yml .github/actions/deploy-declarative-component/action.yml
-          python3 -B -m unittest scripts.test_verify_observation_identity_standby
+            scripts/verify_observation_identity_standby.py scripts/deploy_passive_asn_enrollment.py \
+            scripts/observe_passive_asn_enrollment_prerequisites.py scripts/provision_observation_worker_database.py \
+            scripts/verify_observation_rollback_floor.py scripts/verify_observation_writer_handoff.py \
+            .github/workflows/ci.yml .github/actions/deploy-declarative-component
+          python3 -B -m unittest scripts.test_verify_observation_identity_standby scripts.test_deploy_passive_asn_enrollment
           kubectl auth can-i create pods --subresource=portforward -n fugue-system --quiet
-          command -v openssl >/dev/null
+          kubectl auth can-i create serviceaccounts --subresource=token -n fugue-system --quiet
+          config=deploy/releases/observation-identity
+          previous="$(jq -er '.expectedPreviousManifestSha | select(test("^[a-f0-9]{40}$"))' "$config/intent.json")"
+          mkdir -m 0700 "$RUNNER_TEMP/fugue-enrollment-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          work="$RUNNER_TEMP/fugue-enrollment-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          git show "$previous:$config/resources.json" >"$work/rollback.json"
+          python3 -B -m scripts.deploy_passive_asn_enrollment preflight --rollback-manifest "$work/rollback.json" >"$work/before.json"
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with: {go-version-file: go.mod, cache: false}
+      - name: Bind the private issuer trust generation without persisting it to a release artifact
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/fugue-enrollment-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          config=deploy/releases/observation-identity/enrollment-observation.json
+          runner_dir="$(getent passwd "$(id -u)" | cut -d: -f6)"
+          issuer_kubeconfig="${KUBECONFIG:-$runner_dir/.kube/config}"
+          go build -trimpath -o "$work/identity" ./cmd/fugue-observation-identity
+          git fetch origin main
+          git diff --quiet HEAD origin/main -- deploy/releases/observation-identity deploy/releases/observation-worker \
+            cmd/fugue-observation-identity internal/observationdiagnostics scripts/deploy_passive_asn_enrollment.py \
+            scripts/observe_passive_asn_enrollment_prerequisites.py .github/workflows/ci.yml
+          python3 -B -m scripts.deploy_passive_asn_enrollment preflight --rollback-manifest "$work/rollback.json" >"$work/before.json"
+          params=(--generation r1 --cluster-uid "$(jq -er '.clusterUID' "$config")" \
+            --namespace-uid "$(jq -er '.namespaceUID' "$config")" --kubeconfig "$issuer_kubeconfig")
+          "$work/identity" provision-material "${params[@]}"
+          "$work/identity" provision-material "${params[@]}" --apply
       - uses: ./.github/actions/deploy-declarative-component
         with: {component: observation-identity, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
-      - name: Prove the exact deployed Pod rejects enrollment over TLS
+      - name: Verify bounded Pod enrollment and denial over trusted TLS
         env:
           KUBECTL_PORT_FORWARD_WEBSOCKETS: "false"
         run: |
           set -euo pipefail
-          python3 -B -m scripts.verify_observation_identity_standby \
-            "$RUNNER_TEMP/fugue-component-artifact/fugue-observation-identity-artifact-receipt.json" "$GITHUB_SHA" \
-            > "$RUNNER_TEMP/fugue-observation-identity-standby.json"
+          work="$RUNNER_TEMP/fugue-enrollment-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          python3 -B -m scripts.deploy_passive_asn_enrollment verify --before "$work/before.json" \
+            --receipt "$RUNNER_TEMP/fugue-component-artifact/fugue-observation-identity-artifact-receipt.json" \
+            --revision "$GITHUB_SHA" --identity-tool "$work/identity" >"$work/enrollment.json"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: fugue-observation-identity-standby-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/fugue-observation-identity-standby.json
+          name: fugue-observation-identity-enrollment-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fugue-enrollment-${{ github.run_id }}-${{ github.run_attempt }}/enrollment.json
           if-no-files-found: error
           retention-days: 30
 

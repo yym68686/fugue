@@ -17,7 +17,7 @@
         "template": {
           "metadata": {
             "annotations": {"fugue.pro/source-commit": "git-source"},
-            "labels": {"app.kubernetes.io/component": "observation-identity"}
+            "labels": {"app.kubernetes.io/component": "observation-identity", "fugue.pro/diagnostic-enrollment": "active"}
           },
           "spec": {
             "serviceAccountName": "fugue-observation-identity",
@@ -27,6 +27,7 @@
               "runAsNonRoot": true,
               "runAsUser": 65532,
               "runAsGroup": 65532,
+              "fsGroup": 65532,
               "seccompProfile": {"type": "RuntimeDefault"}
             },
             "containers": [
@@ -34,7 +35,12 @@
                 "name": "observation-identity",
                 "image": "ghcr.io/yym68686/fugue-observation-identity:git-source",
                 "imagePullPolicy": "IfNotPresent",
-                "args": ["issuer", "--deny-all", "--listen=:8443"],
+                "args": ["issuer", "--listen=:8443", "--bindings=/etc/diagnostic-bindings/bindings.json", "--tls-cert=/etc/diagnostic-signer/issuer-tls.crt", "--tls-key=/etc/diagnostic-signer/issuer-tls.key", "--signing-ca=/etc/diagnostic-signer/diagnostic-ca.crt", "--signing-key=/etc/diagnostic-signer/diagnostic-ca.key"],
+                "volumeMounts": [
+                  {"name": "bindings", "mountPath": "/etc/diagnostic-bindings", "readOnly": true},
+                  {"name": "signer", "mountPath": "/etc/diagnostic-signer", "readOnly": true},
+                  {"name": "kubernetes", "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount", "readOnly": true}
+                ],
                 "ports": [{"name": "https", "containerPort": 8443, "protocol": "TCP"}],
                 "securityContext": {
                   "allowPrivilegeEscalation": false,
@@ -48,6 +54,17 @@
                 "livenessProbe": {"httpGet": {"scheme": "HTTPS", "path": "/readyz", "port": "https"}, "periodSeconds": 10},
                 "readinessProbe": {"httpGet": {"scheme": "HTTPS", "path": "/readyz", "port": "https"}, "periodSeconds": 5}
               }
+            ],
+            "volumes": [
+              {"name": "bindings", "configMap": {"name": "fugue-observation-identity-bindings-r1", "items": [{"key": "bindings.json", "path": "bindings.json"}]}},
+              {"name": "signer", "secret": {"secretName": "fugue-observation-identity-r1", "defaultMode": 288, "items": [
+                {"key": "issuer-tls.crt", "path": "issuer-tls.crt"}, {"key": "issuer-tls.key", "path": "issuer-tls.key"},
+                {"key": "diagnostic-ca.crt", "path": "diagnostic-ca.crt"}, {"key": "diagnostic-ca.key", "path": "diagnostic-ca.key"}
+              ]}},
+              {"name": "kubernetes", "projected": {"defaultMode": 288, "sources": [
+                {"serviceAccountToken": {"expirationSeconds": 600, "path": "token"}},
+                {"configMap": {"name": "kube-root-ca.crt", "items": [{"key": "ca.crt", "path": "ca.crt"}]}}
+              ]}}
             ]
           }
         }
@@ -59,7 +76,58 @@
       "metadata": {"name": "fugue-observation-identity", "namespace": "fugue-system"},
       "spec": {
         "podSelector": {"matchLabels": {"app.kubernetes.io/component": "observation-identity"}},
-        "policyTypes": ["Ingress", "Egress"]
+        "policyTypes": ["Ingress", "Egress"],
+        "ingress": [{
+          "from": [{"podSelector": {"matchLabels": {"app.kubernetes.io/name": "fugue-observation-worker", "app.kubernetes.io/component": "observation-worker"}}}],
+          "ports": [{"protocol": "TCP", "port": 8443}]
+        }],
+        "egress": [
+          {"to": [{"ipBlock": {"cidr": "10.43.0.1/32"}}], "ports": [{"protocol": "TCP", "port": 443}]},
+          {"to": [{"ipBlock": {"cidr": "15.204.88.101/32"}}], "ports": [{"protocol": "TCP", "port": 6443}]}
+        ]
+      }
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "ClusterRole",
+      "metadata": {"name": "fugue-observation-identity-review"},
+      "rules": [{"apiGroups": ["authentication.k8s.io"], "resources": ["tokenreviews"], "verbs": ["create"]}]
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "ClusterRoleBinding",
+      "metadata": {"name": "fugue-observation-identity-review"},
+      "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "fugue-observation-identity-review"},
+      "subjects": [{"kind": "ServiceAccount", "name": "fugue-observation-identity", "namespace": "fugue-system"}]
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "Role",
+      "metadata": {"name": "fugue-observation-identity-read", "namespace": "fugue-system"},
+      "rules": [{"apiGroups": [""], "resources": ["pods"], "verbs": ["get"]}, {"apiGroups": ["apps"], "resources": ["replicasets"], "verbs": ["get"]}]
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "RoleBinding",
+      "metadata": {"name": "fugue-observation-identity-read", "namespace": "fugue-system"},
+      "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "fugue-observation-identity-read"},
+      "subjects": [{"kind": "ServiceAccount", "name": "fugue-observation-identity", "namespace": "fugue-system"}]
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {"name": "fugue-observation-identity-bindings-r1", "namespace": "fugue-system"},
+      "immutable": true,
+      "data": {"bindings.json": "{\"schema\":\"fugue.passive-asn-diagnostic-binding/v1\",\"bindings\":[{\"namespace\":\"fugue-system\",\"serviceAccount\":\"fugue-observation-worker\",\"serviceAccountUID\":\"e2b92adc-68e5-48e3-87a3-2e8c843c26bb\",\"kind\":\"Deployment\",\"name\":\"fugue-observation-worker\",\"uid\":\"7cd42b4a-dc0d-4888-b4ad-3ea2249b25ad\",\"container\":\"observation-worker\",\"image\":\"ghcr.io/yym68686/fugue-observation-worker@sha256:a760365d74fabf4730d77913696d1b1ef33dcd4ab121c8e030fdc6fd6a18e4f8\",\"role\":\"worker\"}]}"}
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {"name": "fugue-observation-identity", "namespace": "fugue-system"},
+      "spec": {
+        "type": "ClusterIP",
+        "selector": {"app.kubernetes.io/component": "observation-identity", "fugue.pro/diagnostic-enrollment": "active"},
+        "ports": [{"name": "https", "port": 8443, "targetPort": "https", "protocol": "TCP"}]
       }
     },
     {

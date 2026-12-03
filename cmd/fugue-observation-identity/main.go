@@ -41,7 +41,7 @@ func main() {
 
 func run(ctx context.Context, args []string, logger *log.Logger) error {
 	if len(args) == 0 {
-		return errors.New("expected issuer or renew")
+		return errors.New("expected issuer, renew, bootstrap-material or provision-material")
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	// Malformed arguments must not be copied to process logs.
@@ -71,8 +71,34 @@ func run(ctx context.Context, args []string, logger *log.Logger) error {
 			return errors.New("invalid diagnostic renewal arguments")
 		}
 		return renew(ctx, logger, *origin, *ca, *token, *dir, *role, *namespace, *uid)
+	case "bootstrap-material":
+		dir := flags.String("output", "", "new private directory, outside all release artifacts")
+		service := flags.String("service", "", "the exact issuer Service name")
+		namespace := flags.String("namespace", "", "the issuer Service namespace")
+		if flags.Parse(args[1:]) != nil || flags.NArg() != 0 {
+			return errors.New("invalid diagnostic material arguments")
+		}
+		return bootstrapMaterial(*dir, *service, *namespace, time.Now())
+	case "provision-material":
+		version := flags.String("generation", "", "immutable material generation")
+		cluster := flags.String("cluster-uid", "", "expected kube-system namespace UID")
+		namespace := flags.String("namespace-uid", "", "expected fugue-system namespace UID")
+		kubeconfig := flags.String("kubeconfig", "", "explicit secure deployment kubeconfig")
+		apply := flags.Bool("apply", false, "create the missing generation through the declarative release lane")
+		if flags.Parse(args[1:]) != nil || flags.NArg() != 0 {
+			return errMaterial
+		}
+		return runProvisionMaterial(ctx, *kubeconfig, materialDeclaration{*version, *cluster, *namespace}, *apply)
+	case "verify-enrollment":
+		port := flags.Int("tunnel-port", 0, "local tunnel to the verified issuer Pod")
+		https := flags.String("issuer-tls-ca", "", "public issuer HTTPS trust path")
+		diagnostic := flags.String("diagnostic-ca", "", "public workload certificate trust path")
+		if flags.Parse(args[1:]) != nil || flags.NArg() != 0 {
+			return errProbe
+		}
+		return verifyEnrollment(ctx, *port, *https, *diagnostic, os.Stdin)
 	default:
-		return errors.New("expected issuer or renew")
+		return errors.New("expected issuer, renew, bootstrap-material or provision-material")
 	}
 }
 
@@ -162,6 +188,9 @@ func serveIssuer(ctx context.Context, addr, bindingPath, tlsCertPath, tlsKeyPath
 		if err != nil {
 			return err
 		}
+		if err := enrollment.VerifyReviewer(ctx); err != nil {
+			return err
+		}
 	}
 	listen, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 	if err != nil {
@@ -246,7 +275,7 @@ func configuredIssuer(bindingPath, caPath, keyPath string, tlsLeaf *x509.Certifi
 	if err != nil {
 		return nil, err
 	}
-	if bytes.Equal(ca.RawSubjectPublicKeyInfo, tlsLeaf.RawSubjectPublicKeyInfo) {
+	if !independentTLSLeaf(ca, tlsLeaf) {
 		return nil, errors.New("issuer HTTPS must use a separate TLS leaf and key")
 	}
 	cluster, err := issuer.InCluster()
@@ -254,6 +283,12 @@ func configuredIssuer(bindingPath, caPath, keyPath string, tlsLeaf *x509.Certifi
 		return nil, err
 	}
 	return issuer.New(cluster, ca, key, bindings)
+}
+
+func independentTLSLeaf(signingCA, serving *x509.Certificate) bool {
+	return signingCA != nil && serving != nil && !serving.IsCA &&
+		!bytes.Equal(signingCA.RawSubjectPublicKeyInfo, serving.RawSubjectPublicKeyInfo) &&
+		serving.CheckSignatureFrom(signingCA) != nil
 }
 
 func renew(ctx context.Context, logger *log.Logger, origin, caPath, tokenPath, dir, role, namespace, uid string) error {

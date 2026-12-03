@@ -2,6 +2,7 @@
 
 import argparse
 import base64
+from contextlib import contextmanager
 import http.client
 import json
 from pathlib import Path
@@ -93,33 +94,39 @@ def probe(port, csr):
             conn.close()
 
 
-def observe(cluster, component):
-    verify_isolation(cluster)
-    uid, generation, pods = verify_workload(cluster, component, verify_template=verify_template)
-    pod, pod_uid = pods[0]
+@contextmanager
+def pod_tunnel(cluster, pod):
     if not matches(pod, NAME):
-        raise ProvisionError("standby issuer Pod name is invalid")
-    csr = subprocess.run(["openssl", "req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
-                          "-nodes", "-subj", "/", "-keyout", "/dev/null", "-outform", "DER"],
-                         timeout=10, check=True, capture_output=True).stdout
-    if not 1 <= len(csr) <= 1024:
-        raise ProvisionError("standby verification CSR is invalid")
+        raise ProvisionError("issuer Pod name is invalid")
     with subprocess.Popen([*cluster.command, "port-forward", "--address=127.0.0.1", "pod/" + pod, ":8443"],
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as tunnel:
         try:
             with selectors.DefaultSelector() as selector:
                 selector.register(tunnel.stdout, selectors.EVENT_READ)
                 if not selector.select(timeout=15):
-                    raise ProvisionError("standby issuer Pod tunnel did not start")
+                    raise ProvisionError("issuer Pod tunnel did not start")
                 line = tunnel.stdout.readline(256)
             match = re.fullmatch(rb"Forwarding from 127\.0\.0\.1:([1-9][0-9]{0,4}) -> 8443\r?\n", line)
             if not match:
-                raise ProvisionError("standby issuer Pod tunnel did not bind the expected endpoint")
-            probe(int(match[1]), csr)
+                raise ProvisionError("issuer Pod tunnel did not bind the expected endpoint")
+            yield int(match[1])
         finally:
             if tunnel.poll() is None:
                 tunnel.kill()
             tunnel.wait(timeout=5)
+
+
+def observe(cluster, component):
+    verify_isolation(cluster)
+    uid, generation, pods = verify_workload(cluster, component, verify_template=verify_template)
+    pod, pod_uid = pods[0]
+    csr = subprocess.run(["openssl", "req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+                          "-nodes", "-subj", "/", "-keyout", "/dev/null", "-outform", "DER"],
+                         timeout=10, check=True, capture_output=True).stdout
+    if not 1 <= len(csr) <= 1024:
+        raise ProvisionError("standby verification CSR is invalid")
+    with pod_tunnel(cluster, pod) as port:
+        probe(port, csr)
     verify_isolation(cluster)
     if verify_workload(cluster, component, verify_template=verify_template) != (uid, generation, pods):
         raise ProvisionError("standby workload changed during the HTTPS check")

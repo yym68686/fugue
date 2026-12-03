@@ -72,6 +72,24 @@ type Issuer struct {
 // client, admitted workloads, or a signing key. It cannot issue a leaf.
 func NewDenyAll() *Issuer { return &Issuer{} }
 
+// VerifyReviewer fails readiness before exposing the network listener when
+// the selected enrollment workload cannot reach the authenticated review API.
+// This uses a synthetic invalid credential and cannot mint a leaf.
+func (i *Issuer) VerifyReviewer(ctx context.Context) error {
+	if i.cluster == nil || len(i.bindings) == 0 {
+		return ErrUnavailable
+	}
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	status, err := i.cluster.ReviewToken(ctx, authv1.TokenReviewSpec{
+		Token: "invalid-diagnostic-review-readiness-check", Audiences: []string{Audience},
+	})
+	if err != nil || status.Authenticated || ctx.Err() != nil {
+		return ErrUnavailable
+	}
+	return nil
+}
+
 func New(cluster Cluster, ca *x509.Certificate, key crypto.Signer, bindings []Binding) (*Issuer, error) {
 	if cluster == nil || ca == nil || key == nil || !ca.BasicConstraintsValid || !ca.IsCA ||
 		ca.KeyUsage&x509.KeyUsageCertSign == 0 || !publicKeysEqual(key.Public(), ca.PublicKey) ||
@@ -129,6 +147,38 @@ func owner(object metav1.Object) (metav1.OwnerReference, bool) {
 	return result, result.UID != ""
 }
 
+func runningBoundImage(pod *corev1.Pod, b Binding) bool {
+	var image string
+	for _, container := range pod.Spec.Containers {
+		if container.Name != b.Container {
+			continue
+		}
+		if image != "" || !(container.Image == b.Image || b.RollbackImage != "" && container.Image == b.RollbackImage) {
+			return false
+		}
+		image = container.Image
+	}
+	if image == "" {
+		return false
+	}
+	matched := false
+	for _, status := range pod.Status.ContainerStatuses {
+		if status.Name != b.Container {
+			continue
+		}
+		// Require runtime confirmation of the very same named image, not a
+		// local config hash or an independently authorized rollback image.
+		// Readiness may depend on obtaining a diagnostic leaf, so require
+		// Running, but not Ready. Enrollment cannot gate container startup.
+		if matched || status.State.Running == nil || status.ContainerID == "" ||
+			strings.TrimPrefix(status.ImageID, "docker-pullable://") != image {
+			return false
+		}
+		matched = true
+	}
+	return matched
+}
+
 func (i *Issuer) admitted(ctx context.Context, status authv1.TokenReviewStatus) (Binding, string, error) {
 	parts := strings.Split(status.User.Username, ":")
 	podName, podUID := oneExtra(status, "pod-name"), oneExtra(status, "pod-uid")
@@ -154,7 +204,7 @@ func (i *Issuer) admitted(ctx context.Context, status authv1.TokenReviewStatus) 
 	}
 	if pod == nil || pod.Namespace != namespace || pod.Name != podName || string(pod.UID) != podUID ||
 		pod.DeletionTimestamp != nil || pod.Spec.ServiceAccountName != account || pod.Spec.NodeName == "" ||
-		pod.Status.Phase == corev1.PodFailed || pod.Status.Phase == corev1.PodSucceeded {
+		pod.Status.Phase != corev1.PodRunning {
 		return Binding{}, "", ErrDenied
 	}
 	ref, ok := owner(pod)
@@ -180,10 +230,8 @@ func (i *Issuer) admitted(ctx context.Context, status authv1.TokenReviewStatus) 
 		if ref.Kind != b.Kind || ref.Name != b.Name || string(ref.UID) != b.UID {
 			continue
 		}
-		for _, container := range pod.Spec.Containers {
-			if container.Name == b.Container && (container.Image == b.Image || b.RollbackImage != "" && container.Image == b.RollbackImage) {
-				return b, podUID, nil
-			}
+		if runningBoundImage(pod, b) {
+			return b, podUID, nil
 		}
 	}
 	return Binding{}, "", ErrDenied

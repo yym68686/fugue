@@ -1,0 +1,15 @@
+{
+  "schema": "fugue.passive-asn-observer-enrollment/v1",
+  "clusterUID": "1a08cd00-258e-44e6-a179-5d9d6fa8a1e9",
+  "namespaceUID": "b2336702-5335-4834-9146-05148da5868d",
+  "worker": {
+    "revision": "a1d2cf82c17e83f624c0432a88d7959f03cf4d4b",
+    "image": "ghcr.io/yym68686/fugue-observation-worker@sha256:a760365d74fabf4730d77913696d1b1ef33dcd4ab121c8e030fdc6fd6a18e4f8",
+    "workloadUID": "7cd42b4a-dc0d-4888-b4ad-3ea2249b25ad",
+    "accountUID": "e2b92adc-68e5-48e3-87a3-2e8c843c26bb"
+  },
+  "rollback": {
+    "revision": "746223aa5760e86e3bac4960f9ed1b8f297c939f",
+    "image": "ghcr.io/yym68686/fugue-observation-worker@sha256:a896eb4e934fa17b662687db0962a64764e9c796c3b19e7b5910e0ee8b130b9d"
+  }
+}

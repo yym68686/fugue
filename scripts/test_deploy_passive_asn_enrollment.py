@@ -1,0 +1,56 @@
+import json
+from copy import deepcopy
+from unittest import TestCase, mock
+
+from scripts import deploy_passive_asn_enrollment as run
+
+
+class IssuerReleaseCase(TestCase):
+    def setUp(self):
+        self.manifest = json.loads((run.BASE / "resources.json").read_text())
+        self.release = run.gate.load_declaration(json.loads((run.BASE / "enrollment-observation.json").read_text()))
+        self.network = run.load_network(json.loads((run.BASE / "enrollment-network.json").read_text()))
+
+    def test_exact_manifest_and_scoped_rollback(self):
+        run.check_manifest(self.manifest, self.release, self.network)
+        resources = [deepcopy(obj) for obj in self.manifest["items"] if obj["kind"] in {"Deployment", "ServiceAccount", "NetworkPolicy"}]
+        mapping = {obj["kind"]: obj for obj in resources}
+        data = mapping["Deployment"]["spec"]["template"]
+        data["spec"].pop("volumes")
+        container = data["spec"]["containers"][0]
+        container.pop("volumeMounts")
+        container["args"] = ["issuer", "--deny-all", "--listen=:8443"]
+        mapping["NetworkPolicy"]["spec"] = {"podSelector": {"matchLabels": run.standby.LABELS}, "policyTypes": ["Ingress", "Egress"]}
+        run.verify_rollback_manifest({"items": resources})
+        with self.assertRaises(run.ProvisionError):
+            run.verify_rollback_manifest(self.manifest)
+
+    def test_refuses_undeclared_role_mount_binding_or_network(self):
+        for kind, mutate in (
+            ("ClusterRole", lambda obj: obj["rules"][0]["verbs"].append("get")),
+            ("ClusterRoleBinding", lambda obj: obj["subjects"].append({"kind": "Group", "name": "system:authenticated"})),
+            ("Role", lambda obj: obj["rules"][0]["resources"].append("secrets")),
+            ("Service", lambda obj: obj["spec"].update(type="LoadBalancer")),
+            ("NetworkPolicy", lambda obj: obj["spec"]["egress"].append({})),
+            ("Deployment", lambda obj: obj["spec"]["template"]["spec"]["containers"][0].update(envFrom=[{"secretRef": {"name": "other"}}])),
+            ("Deployment", lambda obj: obj["spec"]["template"]["spec"]["volumes"][2]["projected"]["sources"][0]["serviceAccountToken"].update(expirationSeconds=3600)),
+            ("ConfigMap", lambda obj: obj["data"].update({"bindings.json": '{"bindings":[{"role":"front"}]}'})),
+        ):
+            with self.subTest(kind=kind, mutate=mutate):
+                altered = deepcopy(self.manifest)
+                mutate(next(obj for obj in altered["items"] if obj["kind"] == kind))
+                with self.assertRaises(run.ProvisionError):
+                    run.check_manifest(altered, self.release, self.network)
+
+    def test_api_peer_drift_is_rejected(self):
+        service = {"metadata": {"uid": self.network["serviceUID"]}, "spec": {"clusterIPs": [self.network["serviceIP"]],
+                   "ports": [{"name": "https", "port": 443, "protocol": "TCP", "targetPort": 6443}]}}
+        slice_data = {"items": [{"metadata": {"uid": self.network["endpointUID"]}, "addressType": "IPv4",
+                      "ports": [{"name": "https", "port": 6443, "protocol": "TCP"}],
+                      "endpoints": [{"conditions": {"ready": True}, "addresses": [self.network["endpointIP"]]}]}]}
+        fixture = mock.Mock()
+        fixture.kube.side_effect = lambda *args: json.dumps(service if args[1] == "service" else slice_data)
+        run.verify_network_peer(fixture, self.network)
+        slice_data["items"][0]["endpoints"][0]["addresses"].append("192.0.2.9")
+        with self.assertRaises(run.ProvisionError):
+            run.verify_network_peer(fixture, self.network)
