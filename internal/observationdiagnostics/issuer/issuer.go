@@ -68,6 +68,10 @@ type Issuer struct {
 	now      func() time.Time
 }
 
+// NewDenyAll serves the same enrollment protocol without a Kubernetes
+// client, admitted workloads, or a signing key. It cannot issue a leaf.
+func NewDenyAll() *Issuer { return &Issuer{} }
+
 func New(cluster Cluster, ca *x509.Certificate, key crypto.Signer, bindings []Binding) (*Issuer, error) {
 	if cluster == nil || ca == nil || key == nil || !ca.BasicConstraintsValid || !ca.IsCA ||
 		ca.KeyUsage&x509.KeyUsageCertSign == 0 || !publicKeysEqual(key.Public(), ca.PublicKey) ||
@@ -188,7 +192,8 @@ func (i *Issuer) admitted(ctx context.Context, status authv1.TokenReviewStatus) 
 // Issue accepts only an identity-free, self-signed P-256 CSR. The response is
 // one DER leaf; the caller retains its key and obtains the CA out of band.
 func (i *Issuer) Issue(ctx context.Context, token string, derCSR []byte) ([]byte, error) {
-	if !inputarchive.PodTokenHasExclusiveAudience(token, Audience) || len(derCSR) == 0 || len(derCSR) > 1024 {
+	if len(i.bindings) == 0 || !inputarchive.PodTokenHasExclusiveAudience(token, Audience) ||
+		len(derCSR) == 0 || len(derCSR) > 1024 {
 		return nil, ErrDenied
 	}
 	csr, err := x509.ParseCertificateRequest(derCSR)

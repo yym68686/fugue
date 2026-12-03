@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/x509"
 	"io"
 	"log"
 	"os"
@@ -8,6 +9,39 @@ import (
 	"strings"
 	"testing"
 )
+
+func TestStandbyTLSLeafCannotAuthorizeEnrollment(t *testing.T) {
+	first, err := standbyTLSPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := standbyTLSPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := x509.ParseCertificate(first.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if leaf.IsCA || leaf.KeyUsage != x509.KeyUsageDigitalSignature ||
+		len(leaf.ExtKeyUsage) != 1 || leaf.ExtKeyUsage[0] != x509.ExtKeyUsageServerAuth ||
+		first.PrivateKey == second.PrivateKey || leaf.Equal(mustParseLeaf(t, second.Certificate[0])) {
+		t.Fatal("standby must use an ephemeral server-only certificate")
+	}
+	err = run(t.Context(), []string{"issuer", "--listen=127.0.0.1:0", "--deny-all", "--signing-key=/signing.key"}, log.New(io.Discard, "", 0))
+	if err == nil || !strings.Contains(err.Error(), "cannot load credentials or bindings") {
+		t.Fatalf("standby accepted a signing-key path: %v", err)
+	}
+}
+
+func mustParseLeaf(t *testing.T, der []byte) *x509.Certificate {
+	t.Helper()
+	leaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return leaf
+}
 
 func TestBindingsRequireOneStrictDeclaration(t *testing.T) {
 	const entry = `{"namespace":"system","serviceAccount":"observer","serviceAccountUID":"identity",

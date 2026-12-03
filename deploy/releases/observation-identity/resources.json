@@ -1,0 +1,74 @@
+{
+  "apiVersion": "release.fugue.dev/v2",
+  "kind": "ComponentResourceSet",
+  "items": [
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "fugue-observation-identity",
+        "namespace": "fugue-system"
+      },
+      "spec": {
+        "replicas": 1,
+        "revisionHistoryLimit": 3,
+        "selector": {"matchLabels": {"app.kubernetes.io/component": "observation-identity"}},
+        "strategy": {"type": "RollingUpdate", "rollingUpdate": {"maxSurge": 1, "maxUnavailable": 0}},
+        "template": {
+          "metadata": {
+            "annotations": {"fugue.pro/source-commit": "git-source"},
+            "labels": {"app.kubernetes.io/component": "observation-identity"}
+          },
+          "spec": {
+            "serviceAccountName": "fugue-observation-identity",
+            "automountServiceAccountToken": false,
+            "terminationGracePeriodSeconds": 15,
+            "securityContext": {
+              "runAsNonRoot": true,
+              "runAsUser": 65532,
+              "runAsGroup": 65532,
+              "seccompProfile": {"type": "RuntimeDefault"}
+            },
+            "containers": [
+              {
+                "name": "observation-identity",
+                "image": "ghcr.io/yym68686/fugue-observation-identity:git-source",
+                "imagePullPolicy": "IfNotPresent",
+                "args": ["issuer", "--deny-all", "--listen=:8443"],
+                "ports": [{"name": "https", "containerPort": 8443, "protocol": "TCP"}],
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "readOnlyRootFilesystem": true,
+                  "capabilities": {"drop": ["ALL"]}
+                },
+                "resources": {
+                  "requests": {"cpu": "10m", "memory": "24Mi"},
+                  "limits": {"cpu": "200m", "memory": "96Mi"}
+                },
+                "livenessProbe": {"httpGet": {"scheme": "HTTPS", "path": "/readyz", "port": "https"}, "periodSeconds": 10},
+                "readinessProbe": {"httpGet": {"scheme": "HTTPS", "path": "/readyz", "port": "https"}, "periodSeconds": 5}
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "networking.k8s.io/v1",
+      "kind": "NetworkPolicy",
+      "metadata": {"name": "fugue-observation-identity", "namespace": "fugue-system"},
+      "spec": {
+        "podSelector": {"matchLabels": {"app.kubernetes.io/component": "observation-identity"}},
+        "policyTypes": ["Ingress", "Egress"],
+        "ingress": [],
+        "egress": []
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "ServiceAccount",
+      "metadata": {"name": "fugue-observation-identity", "namespace": "fugue-system"},
+      "automountServiceAccountToken": false
+    }
+  ]
+}

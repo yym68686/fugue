@@ -6,6 +6,9 @@ import (
 	"bytes"
 	"context"
 	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -14,6 +17,7 @@ import (
 	"flag"
 	"io"
 	"log"
+	"math/big"
 	"net"
 	"net/http"
 	"os"
@@ -45,6 +49,7 @@ func run(ctx context.Context, args []string, logger *log.Logger) error {
 	switch args[0] {
 	case "issuer":
 		addr := flags.String("listen", "", "TLS bind address")
+		denyAll := flags.Bool("deny-all", false, "refuse all requests without loading a signer or a Kubernetes client")
 		bindings := flags.String("bindings", "", "admitted workload declarations")
 		tlsCert := flags.String("tls-cert", "", "issuer server certificate chain")
 		tlsKey := flags.String("tls-key", "", "issuer server key")
@@ -53,7 +58,7 @@ func run(ctx context.Context, args []string, logger *log.Logger) error {
 		if flags.Parse(args[1:]) != nil || flags.NArg() != 0 || *addr == "" {
 			return errors.New("invalid diagnostic issuer arguments")
 		}
-		return serveIssuer(ctx, *addr, *bindings, *tlsCert, *tlsKey, *caCert, *caKey)
+		return serveIssuer(ctx, *addr, *bindings, *tlsCert, *tlsKey, *caCert, *caKey, *denyAll)
 	case "renew":
 		origin := flags.String("issuer-origin", "", "trusted HTTPS issuer origin")
 		ca := flags.String("issuer-tls-ca", "", "issuer HTTPS trust bundle")
@@ -136,39 +141,27 @@ func readSigner(certPath, keyPath string) (*x509.Certificate, crypto.Signer, err
 	return ca, signer, nil
 }
 
-func serveIssuer(ctx context.Context, addr, bindingPath, tlsCertPath, tlsKeyPath, caPath, keyPath string) error {
-	raw, err := readFile(bindingPath, 64<<10)
-	if err != nil {
-		return err
+func serveIssuer(ctx context.Context, addr, bindingPath, tlsCertPath, tlsKeyPath, caPath, keyPath string, denyAll bool) error {
+	if denyAll && (bindingPath != "" || caPath != "" || keyPath != "" || tlsCertPath != "" || tlsKeyPath != "") {
+		return errors.New("deny-all diagnostic issuer cannot load credentials or bindings")
 	}
-	bindings, err := parseBindings(raw)
-	if err != nil {
-		return err
-	}
-	ca, key, err := readSigner(caPath, keyPath)
-	if err != nil {
-		return err
-	}
-	certPEM, err := readFile(tlsCertPath, 32<<10)
-	if err != nil {
-		return err
-	}
-	keyPEM, err := readFile(tlsKeyPath, 16<<10)
-	if err != nil {
-		return err
-	}
-	tlsPair, err := tls.X509KeyPair(certPEM, keyPEM)
-	if err != nil || tlsPair.Leaf == nil || tlsPair.Leaf.IsCA ||
-		bytes.Equal(ca.RawSubjectPublicKeyInfo, tlsPair.Leaf.RawSubjectPublicKeyInfo) {
-		return errors.New("issuer HTTPS must use a separate TLS leaf and key")
-	}
-	cluster, err := issuer.InCluster()
-	if err != nil {
-		return err
-	}
-	enrollment, err := issuer.New(cluster, ca, key, bindings)
-	if err != nil {
-		return err
+	enrollment := issuer.NewDenyAll()
+	var tlsPair tls.Certificate
+	var err error
+	if denyAll {
+		tlsPair, err = standbyTLSPair()
+		if err != nil {
+			return err
+		}
+	} else {
+		tlsPair, err = readTLSPair(tlsCertPath, tlsKeyPath)
+		if err != nil {
+			return err
+		}
+		enrollment, err = configuredIssuer(bindingPath, caPath, keyPath, tlsPair.Leaf)
+		if err != nil {
+			return err
+		}
 	}
 	listen, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 	if err != nil {
@@ -193,6 +186,74 @@ func serveIssuer(ctx context.Context, addr, bindingPath, tlsCertPath, tlsKeyPath
 		}
 	}
 	return nil
+}
+
+// This in-memory, self-signed server leaf is for Pod health and the release
+// runner's Kubernetes-authenticated Pod tunnel only. No client trusts it.
+func standbyTLSPair() (tls.Certificate, error) {
+	unavailable := errors.New("standby HTTPS keypair unavailable")
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return tls.Certificate{}, unavailable
+	}
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	if err != nil {
+		return tls.Certificate{}, unavailable
+	}
+	now := time.Now()
+	leaf := &x509.Certificate{
+		SerialNumber: serial.Add(serial, big.NewInt(1)), NotBefore: now.Add(-time.Minute), NotAfter: now.AddDate(1, 0, 0),
+		BasicConstraintsValid: true, DNSNames: []string{"localhost"},
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, leaf, leaf, &key.PublicKey, key)
+	if err != nil {
+		return tls.Certificate{}, unavailable
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, nil
+}
+
+func readTLSPair(certPath, keyPath string) (tls.Certificate, error) {
+	certPEM, err := readFile(certPath, 32<<10)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	keyPEM, err := readFile(keyPath, 16<<10)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	pair, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil || pair.Leaf == nil || pair.Leaf.IsCA {
+		return tls.Certificate{}, errors.New("issuer HTTPS must use a separate TLS leaf and key")
+	}
+	now := time.Now()
+	if now.Before(pair.Leaf.NotBefore) || !now.Before(pair.Leaf.NotAfter) {
+		return tls.Certificate{}, errors.New("issuer HTTPS leaf is not currently valid")
+	}
+	return pair, nil
+}
+
+func configuredIssuer(bindingPath, caPath, keyPath string, tlsLeaf *x509.Certificate) (*issuer.Issuer, error) {
+	raw, err := readFile(bindingPath, 64<<10)
+	if err != nil {
+		return nil, err
+	}
+	bindings, err := parseBindings(raw)
+	if err != nil {
+		return nil, err
+	}
+	ca, key, err := readSigner(caPath, keyPath)
+	if err != nil {
+		return nil, err
+	}
+	if bytes.Equal(ca.RawSubjectPublicKeyInfo, tlsLeaf.RawSubjectPublicKeyInfo) {
+		return nil, errors.New("issuer HTTPS must use a separate TLS leaf and key")
+	}
+	cluster, err := issuer.InCluster()
+	if err != nil {
+		return nil, err
+	}
+	return issuer.New(cluster, ca, key, bindings)
 }
 
 func renew(ctx context.Context, logger *log.Logger, origin, caPath, tokenPath, dir, role, namespace, uid string) error {

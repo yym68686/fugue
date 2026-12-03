@@ -1599,6 +1599,18 @@ jobs:
         env:
           FUGUE_TEST_BUILDER_MEMORY_CONTAINER: "1"
         run: go test ./internal/sourceimport -run '^TestBuilderMemory(ContainerContract|NestedDockerContract)$' -count=1 -v
+      - name: Verify isolated Passive ASN diagnostic identity changes
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
+        run: |
+          set -euo pipefail
+          base="$BASE_SHA"
+          if [[ ! "$base" =~ ^[0-9a-f]{40}$ ]] || [[ "$base" == 0000000000000000000000000000000000000000 ]]; then base="$(git rev-parse HEAD^)"; fi
+          if git diff --quiet "$base" HEAD -- cmd/fugue-observation-identity internal/observationdiagnostics \
+            Dockerfile.observation-identity deploy/releases/observation-identity \
+            scripts/verify_observation_identity_standby.py scripts/test_verify_observation_identity_standby.py; then exit 0; fi
+          go test -race ./cmd/fugue-observation-identity ./internal/observationdiagnostics/...
+          python3 -B -m unittest scripts.test_verify_observation_identity_standby
       - name: Materialize the exact declarative component plan
         id: release
         env:
@@ -5038,6 +5050,51 @@ jobs:
         with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
       - uses: ./.github/actions/deploy-declarative-component
         with: {component: telemetry, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
+
+  deploy_observation_identity:
+    needs: [prepush, component-build]
+    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && needs.component-build.result == 'success' && contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'observation-identity') }}
+    timeout-minutes: 12
+    runs-on: [self-hosted, linux, x64, fugue, control-plane]
+    environment: production
+    concurrency: {group: fugue-production-observation-identity, cancel-in-progress: false, queue: max}
+    permissions: {actions: read, contents: read, packages: read}
+    steps:
+      - name: Inspect generated metadata before checkout
+        working-directory: ${{ runner.temp }}
+        run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
+      - name: Require this exact isolated standby before any production write
+        env:
+          SELECTED: ${{ needs.prepush.outputs.release_components }}
+        run: |
+          set -euo pipefail
+          jq -e '. == ["observation-identity"]' <<<"$SELECTED" >/dev/null
+          git fetch origin main
+          git diff --exit-code HEAD origin/main -- deploy/releases/observation-identity deploy/releases/components.json \
+            Dockerfile.observation-identity cmd/fugue-observation-identity internal/observationdiagnostics \
+            scripts/verify_observation_identity_standby.py scripts/test_verify_observation_identity_standby.py \
+            .github/workflows/ci.yml .github/actions/deploy-declarative-component/action.yml
+          python3 -B -m unittest scripts.test_verify_observation_identity_standby
+          kubectl auth can-i create pods --subresource=portforward -n fugue-system --quiet
+          command -v openssl >/dev/null
+      - uses: ./.github/actions/deploy-declarative-component
+        with: {component: observation-identity, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
+      - name: Prove the exact deployed Pod rejects enrollment over TLS
+        env:
+          KUBECTL_PORT_FORWARD_WEBSOCKETS: "false"
+        run: |
+          set -euo pipefail
+          python3 -B -m scripts.verify_observation_identity_standby \
+            "$RUNNER_TEMP/fugue-component-artifact/fugue-observation-identity-artifact-receipt.json" "$GITHUB_SHA" \
+            > "$RUNNER_TEMP/fugue-observation-identity-standby.json"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: fugue-observation-identity-standby-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fugue-observation-identity-standby.json
+          if-no-files-found: error
+          retention-days: 30
 
   deploy_observation_worker:
     needs: [prepush, component-build, deploy_schema, observability_configuration, storage_policy]

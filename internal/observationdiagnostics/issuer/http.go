@@ -11,7 +11,7 @@ import (
 	"fugue/internal/observationdiagnostics"
 )
 
-// Server exposes only enrollment and requires TLS all the way to the signer.
+// Server exposes enrollment and readiness and requires TLS on both paths.
 // The serving key belongs to this endpoint; it is not the leaf-signing key.
 func (i *Issuer) Server(address string) *http.Server {
 	return &http.Server{
@@ -27,8 +27,20 @@ func (i *Issuer) handler() http.Handler {
 	inflight := make(chan struct{}, 8)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if r.TLS == nil || r.Method != http.MethodPost || r.URL.Path != observationdiagnostics.EnrollmentPath ||
-			r.URL.RawPath != "" || r.URL.RawQuery != "" || r.URL.ForceQuery {
+		if r.TLS == nil || r.URL.RawPath != "" || r.URL.RawQuery != "" || r.URL.ForceQuery {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method == http.MethodGet && r.URL.Path == "/readyz" {
+			mode := "issuer"
+			if len(i.bindings) == 0 {
+				mode = "deny-all"
+			}
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			_, _ = io.WriteString(w, mode+"\n")
+			return
+		}
+		if r.Method != http.MethodPost || r.URL.Path != observationdiagnostics.EnrollmentPath {
 			http.NotFound(w, r)
 			return
 		}

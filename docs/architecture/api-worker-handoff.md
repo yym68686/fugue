@@ -28,6 +28,20 @@ connection preparation are not durable background operations.
 
 Record production ownership against an exact release receipt for each transfer.
 
+### Passive ASN diagnostic identity standby
+
+The initial `observation-identity` Deployment is an isolated denial target, not
+an enrolled production signer. It has no Service, token projection, RBAC grant,
+credential mount, enrollment bindings, or database access. Its in-memory
+HTTPS leaf is not a Fugue trust root and cannot issue diagnostic certificates.
+The existing routing, captures, and persisted writer are unchanged.
+
+The declarative release checks the exact image and Pod ownership, the live
+credential-free template and isolation policy, and both HTTPS readiness and
+enrollment denial through a tunnel to that Pod. First-release rollback has no
+previous signer to restore. Trusted enrollment, consumer wiring, and transfer
+of the persisted writer require separate releases and their own evidence.
+
 ### Automation Shadow compatibility
 
 The API-owned scheduler saves completed policy windows to PostgreSQL under its

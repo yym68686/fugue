@@ -5,6 +5,8 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -13,6 +15,44 @@ import (
 
 	"fugue/internal/observationdiagnostics"
 )
+
+func TestDenyAllHasTLSReadinessButNoSigningCapability(t *testing.T) {
+	i := NewDenyAll()
+	if i.cluster != nil || i.ca != nil || i.key != nil {
+		t.Fatal("standby has a signing capability")
+	}
+	cfg := i.Server("")
+	server := httptest.NewUnstartedServer(cfg.Handler)
+	server.TLS = cfg.TLSConfig.Clone()
+	server.StartTLS()
+	defer server.Close()
+	body := csrFor(t, newKey(t), &x509.CertificateRequest{})
+	for _, tc := range []struct {
+		method, path string
+		status       int
+		response     string
+	}{
+		{http.MethodGet, "/readyz", 200, "deny-all\n"},
+		{http.MethodGet, "/readyz?mode=writer", 404, "404 page not found\n"},
+		{http.MethodPost, observationdiagnostics.EnrollmentPath, 403, "credential request denied\n"},
+	} {
+		req, err := http.NewRequestWithContext(t.Context(), tc.method, server.URL+tc.path, bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", observationdiagnostics.EnrollmentCSRType)
+		req.Header.Set("Authorization", "Bearer "+token(`["`+Audience+`"]`))
+		response, err := server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, readErr := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		if readErr != nil || response.StatusCode != tc.status || string(data) != tc.response {
+			t.Fatalf("%s %s: unexpected response %d %q (%v)", tc.method, tc.path, response.StatusCode, data, readErr)
+		}
+	}
+}
 
 func TestEnrollmentOverTLSBootstrapsAndReusesCredential(t *testing.T) {
 	i, cluster, _ := fixture(t, "Deployment", Worker)
