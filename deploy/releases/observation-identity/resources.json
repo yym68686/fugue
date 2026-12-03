@@ -59,9 +59,7 @@
       "metadata": {"name": "fugue-observation-identity", "namespace": "fugue-system"},
       "spec": {
         "podSelector": {"matchLabels": {"app.kubernetes.io/component": "observation-identity"}},
-        "policyTypes": ["Ingress", "Egress"],
-        "ingress": [],
-        "egress": []
+        "policyTypes": ["Ingress", "Egress"]
       }
     },
     {

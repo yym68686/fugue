@@ -36,11 +36,15 @@ class ObservationIdentityStandbyTest(unittest.TestCase):
             verify_template(drift, None)
 
     def test_isolation_policy_must_deny_in_both_directions(self):
+        policy = self.items["NetworkPolicy"]["spec"]
+        # Kubernetes does not serialize empty rule arrays; desired and live
+        # policy must agree without relaxing either direction.
+        self.assertEqual(policy.keys(), {"podSelector", "policyTypes"})
         cluster = Mock()
         cluster.get.side_effect = lambda kind, _: self.items[
             {"networkpolicy": "NetworkPolicy", "serviceaccount": "ServiceAccount"}[kind]]
         verify_isolation(cluster)
-        self.items["NetworkPolicy"]["spec"]["egress"] = [{}]
+        policy["egress"] = [{}]
         with self.assertRaises(ProvisionError):
             verify_isolation(cluster)
 
