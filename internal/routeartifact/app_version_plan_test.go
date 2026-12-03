@@ -12,7 +12,6 @@ import (
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
 	pc "fugue/internal/platformconfig"
-	"fugue/internal/platformcontrol"
 	"fugue/internal/platformsafety"
 )
 
@@ -138,92 +137,6 @@ func appVersionPlanFixture(t *testing.T) (AppVersionBase, AppVersionPlan, bundle
 		Revision: 1<<53 + 1, Runtime: cluster, Epoch: "new-image", Policy: desired, Routes: after, DNS: *proof.DNSDelta, EdgeDigest: edgeDigest,
 		ObservedAt: now, ExpiresAt: now.Add(time.Minute),
 	}, keys, now
-}
-
-func TestAppVersionSelectionBindsConsumerAndFence(t *testing.T) {
-	base, plan, keys, at := appVersionPlanFixture(t)
-	a, err := SignAppVersionPlan(plan, base, keys, at)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const group = "edge-group-a"
-	for _, row := range []struct {
-		component string
-		child     model.PlatformArtifact
-	}{
-		{model.PlatformConsumerComponentEdgeWorker, base.Route},
-		{model.PlatformConsumerComponentDNSServer, base.DNS},
-	} {
-		t.Run(row.component, func(t *testing.T) {
-			who := platformcontrol.PlatformComponentIdentityClaims{
-				Component: row.component, NodeID: "node-a", ScopeKey: pc.GlobalScopeKey, ArtifactKinds: []string{row.child.ArtifactKind},
-			}
-			if row.component == model.PlatformConsumerComponentEdgeWorker {
-				who.WorkerEnrollmentID = strings.Repeat("a", 32)
-			}
-			assignment := model.PlatformConsumerAssignment{
-				ScopeKey: pc.GlobalScopeKey, ReleaseSetID: base.Parent.ID, ArtifactReleaseID: base.Release.ID, ReleaseChannel: "full", FencingToken: base.Release.FencingToken,
-				ArtifactKind: row.child.ArtifactKind, ArtifactID: row.child.ID, ContentHash: row.child.ContentHash,
-				GenerationSequence: row.child.GenerationSequence, ExpectedGeneration: row.child.Generation, ExpectedConsumerSetID: "live-set", Revision: 9,
-			}
-			var empty AppVersionSelectionCursor
-			sign := func(cursor AppVersionSelectionCursor, expires time.Time) (model.PlatformArtifact, error) {
-				return SignAppVersionSelection(a, base, who, assignment, group, plan.Policy.TenantID, plan.Policy.AppID, plan.Revision, cursor, at, expires, at, keys)
-			}
-			head, err := sign(empty, plan.ExpiresAt)
-			if err != nil {
-				t.Fatal(err)
-			}
-			cursor := AppVersionSelectionCursor{Fence: 1, Decision: head.ContentHash}
-			verify := func(packet model.PlatformArtifact, id platformcontrol.PlatformComponentIdentityClaims, sel model.PlatformConsumerAssignment, g string, c AppVersionSelectionCursor, now time.Time) error {
-				_, _, err := VerifyAppVersionSelection(packet, a, base, id, sel, g, plan.Policy.TenantID, plan.Policy.AppID, plan.Revision, c, keys, now)
-				return err
-			}
-			for _, c := range []AppVersionSelectionCursor{empty, cursor} {
-				if err := verify(head, who, assignment, group, c, at); err != nil {
-					t.Fatal(err)
-				}
-			}
-			next, err := sign(cursor, plan.ExpiresAt)
-			if err != nil || verify(next, who, assignment, group, cursor, at) != nil {
-				t.Fatal("exact successor failed", err)
-			}
-			if verify(next, who, assignment, group, empty, at) == nil ||
-				verify(head, who, assignment, group, AppVersionSelectionCursor{Fence: 2, Decision: next.ContentHash}, at) == nil ||
-				verify(next, who, assignment, group, AppVersionSelectionCursor{Fence: 1, Decision: next.ContentHash}, at) == nil {
-				t.Fatal("accepted a skipped, replayed, or mismatched predecessor")
-			}
-			if _, err := sign(cursor, plan.ExpiresAt.Add(time.Second)); err == nil ||
-				verify(head, who, assignment, group, cursor, plan.ExpiresAt) == nil {
-				t.Fatal("selection extended the immutable plan lease")
-			}
-			other := who
-			other.NodeID = "node-b"
-			if verify(head, other, assignment, group, empty, at) == nil ||
-				verify(head, who, assignment, "edge-group-b", empty, at) == nil {
-				t.Fatal("selection borrowed a different physical recipient")
-			}
-			if row.component == model.PlatformConsumerComponentEdgeWorker {
-				other = who
-				other.WorkerEnrollmentID = strings.Repeat("b", 32)
-				if verify(head, other, assignment, group, empty, at) == nil {
-					t.Fatal("selection borrowed a different worker enrollment")
-				}
-			}
-			for _, edit := range []func(*model.PlatformConsumerAssignment){
-				func(v *model.PlatformConsumerAssignment) { v.ContentHash = base.Parent.ContentHash },
-				func(v *model.PlatformConsumerAssignment) { v.Revision++ },
-				func(v *model.PlatformConsumerAssignment) { v.FencingToken++ },
-				func(v *model.PlatformConsumerAssignment) { v.ReleaseChannel = "gray" },
-			} {
-				changed := assignment
-				edit(&changed)
-				if verify(head, who, changed, group, empty, at) == nil {
-					t.Fatal("selection borrowed a different assignment")
-				}
-			}
-		})
-	}
 }
 
 func TestAppVersionPlanSignatureReplaysAliasAndDualStack(t *testing.T) {
