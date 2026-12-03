@@ -184,6 +184,7 @@ func TestPlanAppVersionReadinessMatchesFullCompiler(t *testing.T) {
 	promoted.StableReleaseID = "candidate"
 	req.Policy.TrafficConstraints = []TrafficPolicyConstraint{stable}
 	rows, prior, baseline := compile()
+	priorIntent := NormalizePlatformIntent(req.Intent)
 	plan := prior.ReadinessPlan
 	if len(plan.Probes) != 8 || len(plan.Records) != 2 || len(prior.Records) != 4 {
 		t.Fatalf("fixture did not exercise both names, address families and paths: %+v", plan)
@@ -198,13 +199,22 @@ func TestPlanAppVersionReadinessMatchesFullCompiler(t *testing.T) {
 			route.DeploymentGeneration, route.CacheNamespace = phase.epoch, route.AppID+"_"+phase.epoch
 			nextRows, next, successor := compile()
 			full := next.ReadinessPlan
-			proofs, err := PlanAppVersionProofs(req.Intent, baseline, prior, phase.policy, route.RuntimeID, phase.epoch, rows, nextRows)
+			proofs, err := PlanAppVersionProofs(priorIntent, baseline, prior, phase.policy, route.RuntimeID, phase.epoch, rows, nextRows)
 			if err != nil {
 				t.Fatal(err)
 			}
 			delta := proofs.DNS
 			if !reflect.DeepEqual(delta, full) {
 				t.Fatalf("scoped requirements differ from full compiler\n got %+v\nwant %+v", delta, full)
+			}
+			routes, err := json.Marshal(proofs.Route)
+			wantRoutes, marshalErr := json.Marshal(successor.Content["routes"])
+			var want []CompiledRoute
+			if err != nil || marshalErr != nil || json.Unmarshal(wantRoutes, &want) != nil || !reflect.DeepEqual(proofs.Route, want) {
+				t.Fatalf("scoped routes differ from full compiler: %s", routes)
+			}
+			if !reflect.DeepEqual(proofs.Policy, next.Policy) {
+				t.Fatal("scoped policy differs from full compiler")
 			}
 			if !reflect.DeepEqual(prior.Records, next.Records) || !reflect.DeepEqual(prior.QueryViews, next.QueryViews) ||
 				!reflect.DeepEqual(prior.ConsumerViews, next.ConsumerViews) {
@@ -213,10 +223,22 @@ func TestPlanAppVersionReadinessMatchesFullCompiler(t *testing.T) {
 			if reflect.DeepEqual(plan, delta) {
 				t.Fatal("DNS readiness still expects the predecessor's route")
 			}
-			if _, err := PlanAppVersionProofs(req.Intent, successor, prior, phase.policy, route.RuntimeID, phase.epoch, rows, nextRows); !errors.Is(err, ErrAppVersionChangeNotIsolated) {
+			if _, err := PlanAppVersionProofs(priorIntent, successor, prior, phase.policy, route.RuntimeID, phase.epoch, rows, nextRows); !errors.Is(err, ErrAppVersionChangeNotIsolated) {
 				t.Fatal("route from a different publication was accepted", err)
 			}
+			foreignIntent := NormalizePlatformIntent(req.Intent)
+			foreignIntent.Generation += "-foreign"
+			if _, err := PlanAppVersionProofs(foreignIntent, baseline, prior, phase.policy, route.RuntimeID, phase.epoch, rows, nextRows); !errors.Is(err, ErrAppVersionChangeNotIsolated) {
+				t.Fatal("intent from a different publication was accepted", err)
+			}
+			wrongRelease := slices.Clone(nextRows)
+			wrongRelease[0].Upstreams = slices.Clone(nextRows[0].Upstreams)
+			wrongRelease[0].Upstreams[0].ReleaseID = "unrequested-release"
+			if _, err := PlanAppVersionProofs(priorIntent, baseline, prior, phase.policy, route.RuntimeID, phase.epoch, rows, wrongRelease); !errors.Is(err, ErrAppVersionChangeNotIsolated) {
+				t.Fatal("route not selected by the desired traffic policy was accepted", err)
+			}
 			plan, rows, prior, baseline = full, nextRows, next, successor
+			priorIntent = NormalizePlatformIntent(req.Intent)
 		})
 	}
 }

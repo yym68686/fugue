@@ -248,12 +248,9 @@ func (s *Server) evaluateAppTrafficShadow(ctx context.Context, w store.AppTraffi
 			return "", nil, errAppTrafficShadowIneligible
 		}
 		dns := baseline.DNS
-		intent := platformconfig.PlatformIntent{Scope: platformconfig.GlobalScopeKey}
-		if len(dns.Policy.EdgeSelectionConstraints) > 0 {
-			intent, err = s.readAppTrafficShadowIntent(baseline.Route, dns.Lineage)
-			if err != nil {
-				return "", nil, err
-			}
+		intent, err := s.readAppTrafficShadowIntent(baseline.Route, dns.Lineage)
+		if err != nil {
+			return "", nil, err
 		}
 		plan, err := platformconfig.PlanAppVersionProofs(intent, baseline.Route, dns, projected.TrafficConstraints[0], rt.ID, edgeRouteDeploymentGeneration(app), routes, proposed)
 		if err != nil {
