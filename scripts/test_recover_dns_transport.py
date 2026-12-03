@@ -12,36 +12,40 @@ from scripts import test_reconcile_dns_transport as fixtures
 
 
 class RecoveryTests(unittest.TestCase):
-    def test_ordinary_handoff_recaptures_only_a_proven_forward_checkpoint(self):
+    def test_ordinary_handoff_recaptures_and_verifies_independent_forward_pair(self):
         pod = {'metadata': {'name':'receiver','uid':'id','resourceVersion':'8'},
                'status': {'phase':'Running','conditions':[{'type':'Ready','status':'True'}]}}
         old = {'artifact_kind':'dns_answer_bundle', 'scope_key':'global', 'release_channel':'full',
-               'artifact_release_id':'old', 'fencing_token':40}
-        new = dict(old, artifact_release_id='new', fencing_token=41)
+               'artifact_release_id':'old', 'fencing_token':40, 'generation_sequence':9}
+        new = dict(old, artifact_release_id='new', fencing_token=41, generation_sequence=10)
         base = {'schema':'checkpoint', 'node_id':'node', 'group_id':'group', 'key_id':'key'}
-        for scenario in ('success', 'strict', 'older_fence', 'changed_lane', 'changed_pod',
-                         'different_snapshot', 'forged_checkpoint', 'not_a_checkpoint_race'):
+        for scenario in ('success', 'strict', 'older_fence', 'older_sequence', 'foreign_scope',
+                         'changed_pod', 'changed_node', 'different_checkpoint', 'forged_checkpoint'):
             with self.subTest(scenario=scenario):
                 before = {'checkpoint':dict(base, applied_at='2026-12-03T11:00:00Z', signature='before',
                                             candidate={'assignment':old}),
-                          'snapshot':{'assignment':new, 'parent_digest':'new-parent', 'facts':['read-1']}}
+                          'snapshot':{'assignment':new, 'parent_digest':'new-parent',
+                                      'node_id':'node', 'edge_group_id':'group', 'facts':['read-1']}}
                 after = {'checkpoint':dict(base, applied_at='2026-12-03T11:05:00Z', signature='after',
                                            candidate={'assignment':dict(new)}),
                          'snapshot':dict(before['snapshot'], facts=['read-2'])}
                 if scenario == 'older_fence':
-                    after['checkpoint']['candidate']['assignment']['fencing_token'] = 39
-                if scenario == 'changed_lane':
-                    after['checkpoint']['candidate']['assignment']['release_channel'] = 'gray'
-                if scenario == 'different_snapshot':
-                    after['snapshot']['parent_digest'] = 'other-parent'
+                    after['snapshot']['assignment'] = dict(new, fencing_token=39)
+                if scenario == 'older_sequence':
+                    after['snapshot']['assignment'] = dict(new, artifact_release_id='older', fencing_token=42, generation_sequence=8)
+                if scenario == 'foreign_scope':
+                    before['snapshot']['assignment'] = dict(new, scope_key='elsewhere')
+                if scenario == 'changed_node':
+                    before['snapshot']['node_id'] = 'other'
+                if scenario == 'different_checkpoint':
+                    after['checkpoint']['applied_at'] = '2026-12-03T10:59:00Z'
                 pods = [pod, copy.deepcopy(pod)]
                 if scenario == 'changed_pod':
                     pods[-1]['metadata']['resourceVersion'] = '9'
                 mismatch = recovery.DNSObservationRejected('authority_mismatch')
-                bridge_error = {'not_a_checkpoint_race':mismatch, 'forged_checkpoint':
-                                recovery.DNSObservationRejected('artifact_authentication')}.get(scenario)
+                final_error = recovery.DNSObservationRejected('artifact_authentication') if scenario == 'forged_checkpoint' else None
                 with patch.object(recovery,'candidate_request',side_effect=[before,after]), \
-                     patch.object(recovery,'verify_observation_input',side_effect=[mismatch,bridge_error,None]) as verify, \
+                     patch.object(recovery,'verify_observation_input',side_effect=[mismatch,final_error]) as verify, \
                      patch.object(transport,'read_json',side_effect=pods),patch.object(recovery.time,'sleep'):
                     def verify_backend():
                         recovery.verify_candidate({'pod':pod},{'namespace':'dns'},'/protected/verify',
@@ -51,13 +55,27 @@ class RecoveryTests(unittest.TestCase):
                     else:
                         with self.assertRaises(recovery.DNSObservationRejected):
                             verify_backend()
-                    self.assertEqual(verify.call_count, 3 if scenario in ('success','changed_pod') else
-                                     2 if bridge_error else 1)
-                    if verify.call_count >= 2:
-                        self.assertIs(verify.call_args_list[1].args[0]['snapshot'],before['snapshot'])
-                        self.assertIs(verify.call_args_list[1].args[0]['checkpoint'],after['checkpoint'])
-                    if verify.call_count == 3:
+                    self.assertEqual(verify.call_count, 2 if scenario in ('success','changed_pod','forged_checkpoint') else 1)
+                    if verify.call_count == 2:
                         self.assertIs(verify.call_args.args[0],after)
+
+    def test_ordinary_pair_detection_preserves_lane_fence_and_original_deadline(self):
+        old = {'artifact_kind':'dns_answer_bundle','scope_key':'global','release_channel':'gray',
+               'artifact_release_id':'gray','release_set_id':'parent','fencing_token':40,'generation_sequence':9}
+        self.assertTrue(recovery.ordinary_assignment_at_least(
+            old, dict(old, release_channel='full', artifact_release_id='full', fencing_token=41)))
+        self.assertFalse(recovery.ordinary_assignment_at_least(
+            old, dict(old, release_channel='full', release_set_id='foreigner', artifact_release_id='full', fencing_token=41)))
+        request = {'checkpoint':{'node_id':'node','group_id':'group','applied_at':'2026-01-01T00:00:00Z',
+                                 'parent':{'content_hash':'parent'},'candidate':{'assignment':old,
+                                 'artifact':{'content':{'policy':{'max_stale_seconds':60}}}}},
+                   'snapshot':{'node_id':'node','edge_group_id':'group','parent_digest':'parent','assignment':old,
+                               'checkpoint_valid_until':'2026-01-01T00:01:01Z'}}
+        self.assertTrue(recovery.ordinary_pair_in_transition(request))
+        request['snapshot']['checkpoint_valid_until'] = '2026-01-01T00:01:00Z'
+        self.assertFalse(recovery.ordinary_pair_in_transition(request))
+        request['snapshot'].update(checkpoint_valid_until='2026-01-01T00:01:01Z', route_sources={'unknown':'unexpected'})
+        self.assertFalse(recovery.ordinary_pair_in_transition(request))
 
     def test_only_same_publication_forward_renewal_can_repeat_complete_serving_verification(self):
         pod = {'metadata': {'name':'receiver','uid':'id','resourceVersion':'8'},

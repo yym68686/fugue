@@ -12,6 +12,20 @@ from scripts import reconcile_dns_transport as transport
 
 
 class TransportTests(unittest.TestCase):
+    def test_inventory_retries_only_temporary_read_errors(self):
+        temporary = transport.ObservationUnavailable('temporary kube API response')
+        with patch.object(transport, 'read_json', side_effect=[temporary, {'items': []}]) as read, \
+             patch.object(transport.time, 'sleep') as wait:
+            self.assertEqual(transport.prepare_transport_steps({'listeners': []}, {}, []), [])
+            self.assertEqual(read.call_count, 2)
+            wait.assert_called_once_with(2)
+        with patch.object(transport, 'read_json', side_effect=RuntimeError('Forbidden')) as read, \
+             patch.object(transport.time, 'sleep') as wait:
+            with self.assertRaisesRegex(RuntimeError, 'Forbidden'):
+                transport.prepare_transport_steps({'listeners': []}, {}, [])
+            read.assert_called_once()
+            wait.assert_not_called()
+
     def test_checkpoint_transport_failure_is_retryable_only_for_read_commands(self):
         failure = RuntimeError('error sending request: Post "https://node/exec": EOF')
         for args in [('get', 'pod', 'dns'), ('exec', 'dns', '--', 'cat', '/state/checkpoint')]:

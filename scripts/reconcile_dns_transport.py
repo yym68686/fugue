@@ -233,6 +233,7 @@ def read_json(*args):
         message = str(error)
         if read_only and (isinstance(error, subprocess.TimeoutExpired) or
                           'error sending request:' in message and message.rstrip().endswith('EOF') or
+                          'The connection to the server ' in message and ' was refused' in message or
                           'connection reset by peer' in message or 'TLS handshake timeout' in message):
             raise ObservationUnavailable('DNS observation read transport temporarily unavailable') from error
         raise
@@ -1072,7 +1073,14 @@ def apply_transport_steps(config, planned, evidence, save_evidence, verify_stage
 
 def prepare_transport_steps(config, preflight, operations):
     planned = []
-    inventory = json.loads(kubectl("get", "services", "--all-namespaces", "-o", "json"))["items"]
+    for attempt in range(3):
+        try:
+            inventory = read_json("get", "services", "--all-namespaces", "-o", "json")["items"]
+            break
+        except ObservationUnavailable:
+            if attempt == 2:
+                raise
+            time.sleep(2)
     for listener in config["listeners"]:
         preflight.update(listener=listener["name"], gate="service_contract")
         desired = service(config, listener)

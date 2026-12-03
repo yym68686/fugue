@@ -143,6 +143,8 @@ def verify_expired_predecessor(candidate, config, verifier=None):
 
 def _verify_observation(candidate, config, verifier, mode, expected, *, ordinary_handoff=False):
     verifier = observation_verifier(verifier)
+    if ordinary_handoff and not mode:
+        return verify_ordinary_backend(candidate, config, verifier, expected)
     request = candidate_request(candidate, config)
     try:
         verify_observation_input(request, verifier, mode, expected)
@@ -173,7 +175,7 @@ def _verify_observation(candidate, config, verifier, mode, expected, *, ordinary
             raise
         same_publication = ({k:v for k,v in a.items() if k not in ('signature','applied_at')} ==
                             {k:v for k,v in b.items() if k not in ('signature','applied_at')})
-        if not same_publication and not (ordinary_handoff and forward_checkpoint_assignment(a, b)):
+        if not same_publication:
             raise
         # Prove that changing ONLY the checkpoint resolves the original
         # rejection. Both snapshots and all their deadlines are untouched;
@@ -184,20 +186,87 @@ def _verify_observation(candidate, config, verifier, mode, expected, *, ordinary
             raise
 
 
-def forward_checkpoint_assignment(previous, fresh):
-    old = previous.get('candidate', {}).get('assignment', {})
-    new = fresh.get('candidate', {}).get('assignment', {})
-    # This is a re-read condition, not verification. The standard verifier
-    # still authenticates the new checkpoint and both snapshots. A recovery,
-    # cross-lane change, replay or substituted executor cannot use this branch.
-    return (all(previous.get(k) and previous[k] == fresh.get(k) for k in ('schema', 'node_id', 'group_id', 'key_id')) and
-            old.get('artifact_kind') == new.get('artifact_kind') == 'dns_answer_bundle' and
-            old.get('scope_key') == new.get('scope_key') == 'global' and
-            old.get('release_channel') == new.get('release_channel') in ('gray', 'full') and
-            type(old.get('fencing_token')) is int and type(new.get('fencing_token')) is int and
-            0 < old['fencing_token'] < new['fencing_token'] and
-            old.get('artifact_release_id') and new.get('artifact_release_id') and
-            old['artifact_release_id'] != new['artifact_release_id'])
+def verify_ordinary_backend(candidate, config, verifier, expected):
+    # Ordinary handoff also compares BOTH fully verified backends, and then
+    # matches them to a wire challenge and the exact Service CAS. On a
+    # recognized disk/runtime read race, redo the complete verification
+    # against a new pair, not a checkpoint spliced onto the preceding facts.
+    from scripts.dns_transport_rollback_authority import utc_timestamp
+    pod = candidate['pod']['metadata']
+    def same_pod():
+        actual = transport.read_json('get', 'pod', pod['name'], '-n', config['namespace'], '-o', 'json')
+        return transport.ready_pod(actual) and all(pod.get(k) and actual['metadata'].get(k) == pod[k]
+                                                   for k in ('uid', 'resourceVersion'))
+
+    retry = None
+    for attempt in range(3):
+        request = candidate_request(candidate, config)
+        if retry is not None:
+            previous, rejected = retry
+            keys = lambda req: {k:v for k,v in req.items() if k not in ('checkpoint', 'snapshot')}
+            try:
+                if (keys(previous) != keys(request) or
+                    utc_timestamp(request['checkpoint']['applied_at']) < utc_timestamp(previous['checkpoint']['applied_at']) or
+                    not ordinary_assignment_at_least(previous['snapshot']['assignment'], request['snapshot']['assignment'])):
+                    raise rejected
+            except (KeyError, TypeError):
+                raise rejected from None
+        try:
+            verify_observation_input(request, verifier, [], expected)
+        except DNSObservationRejected as error:
+            if error.category != 'authority_mismatch' or attempt == 2 or not ordinary_pair_in_transition(request):
+                raise
+            if not same_pod():
+                raise
+            retry = (request, error)
+            time.sleep(2)
+        else:
+            if retry is not None and not same_pod():
+                raise retry[1]
+            return
+
+
+def ordinary_assignment_at_least(old, new):
+    if any(a.get('artifact_kind') != 'dns_answer_bundle' or a.get('scope_key') != 'global' or
+           a.get('release_channel') not in ('gray', 'full') or type(a.get('fencing_token')) is not int or
+           type(a.get('generation_sequence')) is not int or not a.get('artifact_release_id') or
+           a['fencing_token'] <= 0 or a['generation_sequence'] <= 0 for a in (old, new)):
+        return False
+    if old == new:
+        return True
+    if old['artifact_release_id'] == new['artifact_release_id'] or new['fencing_token'] <= old['fencing_token']:
+        return False
+    # Gray and full are different assignments of the same compiled program.
+    # The sequence is nondecreasing; equality is only a gray-to-full promotion.
+    return (new['generation_sequence'] > old['generation_sequence'] or
+            (old['generation_sequence'] == new['generation_sequence'] and
+             old['release_channel'] == 'gray' and new['release_channel'] == 'full' and
+             old.get('release_set_id') and old['release_set_id'] == new.get('release_set_id')))
+
+
+def ordinary_pair_in_transition(request):
+    import datetime
+    from scripts.dns_transport_rollback_authority import utc_timestamp
+    # The caller only reaches this after the verifier authenticated the disk
+    # checkpoint. These structural checks can request a re-read, but never
+    # authenticate the runtime snapshot or make it eligible for selection.
+    try:
+        disk, live = request['checkpoint'], request['snapshot']
+        old, new = disk['candidate']['assignment'], live['assignment']
+        if (disk['node_id'] != live['node_id'] or disk['group_id'] != live['edge_group_id'] or
+            disk.get('route_sources') is not None or live.get('route_sources') is not None or
+            not ordinary_assignment_at_least(old, new)):
+            return False
+        if old != new:
+            return True
+        if disk['parent']['content_hash'] != live['parent_digest']:
+            return False
+        seconds = disk['candidate']['artifact']['content']['policy']['max_stale_seconds']
+        return (type(seconds) is int and 0 < seconds <= 86400 and
+                utc_timestamp(live['checkpoint_valid_until']) >
+                utc_timestamp(disk['applied_at']) + datetime.timedelta(seconds=seconds))
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return False
 
 
 def observation_verifier(verifier):
