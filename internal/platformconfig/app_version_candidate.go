@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"time"
 
@@ -23,6 +24,21 @@ import (
 func CompileAppVersionCandidate(before CompileRequest, priorRoute, priorDNS, priorTLS model.PlatformArtifact,
 	desired TrafficPolicyConstraint, runtime, generation string, oldRoutes, newRoutes []CompiledRoute,
 	observed []ReleaseObservation, at time.Time) (CompileResult, error) {
+	return compileAppVersionCandidate(before, priorRoute, priorDNS, priorTLS, desired, runtime, generation, oldRoutes, newRoutes, observed, at, nil)
+}
+
+// CompileAppVersionCandidateWithCustody uses the normal hosted publisher's
+// independently verified predecessor. It can re-pin existing reservations
+// to that predecessor but cannot create, remove, or change any reservation.
+func CompileAppVersionCandidateWithCustody(before CompileRequest, priorRoute, priorDNS, priorTLS model.PlatformArtifact,
+	desired TrafficPolicyConstraint, runtime, generation string, oldRoutes, newRoutes []CompiledRoute,
+	observed []ReleaseObservation, at time.Time, source HostedAddressSource) (CompileResult, error) {
+	return compileAppVersionCandidate(before, priorRoute, priorDNS, priorTLS, desired, runtime, generation, oldRoutes, newRoutes, observed, at, &source)
+}
+
+func compileAppVersionCandidate(before CompileRequest, priorRoute, priorDNS, priorTLS model.PlatformArtifact,
+	desired TrafficPolicyConstraint, runtime, generation string, oldRoutes, newRoutes []CompiledRoute,
+	observed []ReleaseObservation, at time.Time, custody *HostedAddressSource) (CompileResult, error) {
 	var empty CompileResult
 	reject := func(reason string) (CompileResult, error) {
 		return empty, fmt.Errorf("application version candidate: %s: %w", reason, ErrAppVersionChangeNotIsolated)
@@ -36,17 +52,20 @@ func CompileAppVersionCandidate(before CompileRequest, priorRoute, priorDNS, pri
 		return reject("version-only proof")
 	}
 	r := before.RuntimeSnapshot
-	// Hosted custody and retained traffic have separate authority and expiry
-	// contracts. They must be rebased explicitly before this lane supports them.
-	if len(r.HostedAddressReservations) != 0 || len(r.RetainedTrafficPartitions) != 0 || before.PreviousTrafficPublication != nil ||
-		len(before.CellRoutePublications) != 0 || r.CapturedAt == nil || r.CapturedAt.IsZero() || at.Before(*r.CapturedAt) ||
-		!at.Before(r.CapturedAt.Add(time.Duration(dns.Policy.MaxStaleSeconds)*time.Second)) {
+	// Do not pick up the separate retained-traffic or authority-transition lanes.
+	if len(r.RetainedTrafficPartitions) != 0 || before.PreviousTrafficPublication != nil ||
+		len(before.CellRoutePublications) != 0 || r.CapturedAt == nil || at.Before(*r.CapturedAt) ||
+		!AppVersionEvidenceDeadline(r, dns.Policy, desired, time.Time{}).After(at) {
 		return reject("ineligible or expired predecessor input")
 	}
 	runtimeDigest, err := RuntimeSnapshotDigest(r)
-	// Physical quality can be stored separately; a compact read is accepted only
-	// when it exactly matches the predecessor's signed compiler input digest.
-	if err != nil || (runtimeDigest != dns.Lineage.InputSnapshotDigest && runtimeDigest != dns.Lineage.RuntimeInputDigest) {
+	compactDigest, compactErr := RuntimeSnapshotDigest(ConfigurationRuntimeInput(r))
+	// When v38 stores physical quality separately, both parts must be
+	// authenticated independently; joining them does not re-create the
+	// omitted arbitrary Facts from the original input.
+	if err != nil || compactErr != nil || (runtimeDigest != dns.Lineage.InputSnapshotDigest &&
+		(dns.Lineage.CompilerVersion != CompactOnlyInputCompilerVersion || r.Facts != nil ||
+			dns.Lineage.RuntimeInputDigest == "" || compactDigest != dns.Lineage.RuntimeInputDigest)) {
 		return reject("predecessor runtime input digest")
 	}
 	if quality := priorDNS.Metadata[QualityEvidenceDigestMetadata]; quality != "" {
@@ -54,6 +73,28 @@ func CompileAppVersionCandidate(before CompileRequest, priorRoute, priorDNS, pri
 		if err != nil || qualityDigest != quality {
 			return reject("predecessor quality evidence unavailable")
 		}
+	}
+	priorCustody, custodyDigest, custodyErr := HostedAddressAuthority(priorDNS)
+	if custodyErr != nil || (priorCustody == nil) != (len(r.HostedAddressReservations) == 0) ||
+		(priorCustody == nil) != (custody == nil) {
+		return reject("hosted address custody missing or unexpected")
+	}
+	if custody != nil {
+		digest, err := Digest(r.HostedAddressReservations)
+		ref := custody.Publication
+		if err != nil || digest != custodyDigest || ref.Validate() != nil || !custody.Authority.ExpiresAt.After(at) ||
+			ref.RouteArtifactID != priorRoute.ID || ref.RouteArtifactDigest != priorRoute.ContentHash ||
+			ref.DNSArtifactID != priorDNS.ID || ref.DNSArtifactDigest != priorDNS.ContentHash ||
+			ref.TLSArtifactID != priorTLS.ID || ref.TLSArtifactDigest != priorTLS.ContentHash ||
+			!reflect.DeepEqual(custody.Prior, dns) || !reflect.DeepEqual(custody.PriorIntent, before.Intent) ||
+			!reflect.DeepEqual(custody.Inherited, r.HostedAddressReservations) ||
+			!slices.Equal(custody.PriorHolds, custody.EffectiveHolds) ||
+			slices.ContainsFunc(r.HostedAddressReservations, func(x HostedAddressReservation) bool { return x.Source != *priorCustody }) {
+			return reject("hosted address custody binding or holds changed")
+		}
+		// Re-pin through the dedicated custody compiler. Do not present the
+		// old reservations as the output of the new invocation.
+		r.HostedAddressReservations = nil
 	}
 	intent := before.Intent
 	intent.Routes = slices.Clone(intent.Routes)
@@ -98,7 +139,16 @@ func CompileAppVersionCandidate(before CompileRequest, priorRoute, priorDNS, pri
 		delete(targets, o.ID)
 		r.Releases = append(r.Releases, o)
 	}
-	out, err := Compile(CompileRequest{Intent: intent, Policy: policy, RuntimeSnapshot: r, CreatedAt: at, OmitOriginalInput: before.OmitOriginalInput})
+	req := CompileRequest{Intent: intent, Policy: policy, RuntimeSnapshot: r, CreatedAt: at, OmitOriginalInput: before.OmitOriginalInput}
+	var out CompileResult
+	if custody != nil {
+		out, err = compileWithInheritedCustody(req, *custody)
+		if err == nil && !sameHostedFleetCustody(custody.Inherited, out.InputSnapshot.HostedAddressReservations, custody.Publication) {
+			return reject("hosted address custody drift")
+		}
+	} else {
+		out, err = Compile(req)
+	}
 	if err != nil {
 		return empty, err
 	}
@@ -106,6 +156,100 @@ func CompileAppVersionCandidate(before CompileRequest, priorRoute, priorDNS, pri
 		!matchesAppVersionProgram(priorDNS, out.DNSArtifact, policy, map[string]any{"readiness_plan": proof.DNS}) ||
 		!matchesAppVersionProgram(priorTLS, out.TLSArtifact, policy, nil) {
 		return reject("compiler output drift")
+	}
+	return out, nil
+}
+
+// AppVersionEvidenceDeadline returns an absolute upper bound for the retained
+// compiler input, not a lease issued at successor capture or consumer apply.
+// A publisher also supplies its positive LKG expiry and enforces the bound
+// after recapture, at publication, and throughout the successor's lifetime.
+func AppVersionEvidenceDeadline(in RuntimeSnapshot, policy PolicySnapshot, app TrafficPolicyConstraint, verifiedUntil time.Time) time.Time {
+	if in.CapturedAt == nil || in.CapturedAt.IsZero() || policy.MaxStaleSeconds <= 0 || policy.MaxStaleSeconds > 86400 {
+		return time.Time{}
+	}
+	age := time.Duration(policy.MaxStaleSeconds) * time.Second
+	until := in.CapturedAt.Add(age)
+	if !verifiedUntil.IsZero() && verifiedUntil.Before(until) {
+		until = verifiedUntil
+	}
+	observe := func(at time.Time) {
+		if at.IsZero() || at.After(*in.CapturedAt) {
+			until = time.Time{}
+		} else if expires := at.Add(age); expires.Before(until) {
+			until = expires
+		}
+	}
+	for _, f := range in.Origins {
+		observe(f.ObservedAt)
+	}
+	for _, f := range in.Releases {
+		if f.AppID != app.AppID || f.TenantID != app.TenantID {
+			observe(f.ObservedAt)
+		}
+	}
+	for _, f := range in.DNSEdgeEndpoints {
+		observe(f.ObservedAt)
+	}
+	for _, f := range in.DNSConsumers {
+		observe(f.ObservedAt)
+	}
+	for _, f := range in.DNSSelections {
+		observe(f.ObservedAt)
+	}
+	for _, f := range in.DNSFlatten {
+		observe(f.CheckedAt)
+		observe(f.ObservedAt)
+	}
+	for _, f := range in.DNSPlacements {
+		observe(f.CheckedAt)
+		for _, c := range f.Candidates {
+			observe(c.ObservedAt)
+		}
+	}
+	return until
+}
+
+// RestoreAppVersionQualityInput joins v38's split compiler inputs without
+// changing the operational snapshot. Only the two signed receipt fields may
+// come from quality history; a receipt cannot substitute a new selection.
+func RestoreAppVersionQualityInput(in RuntimeSnapshot, receipts []DNSSelectionObservation, artifact model.PlatformArtifact) (RuntimeSnapshot, error) {
+	if artifact.Metadata["compiler_version"] != CompactOnlyInputCompilerVersion || in.Facts != nil {
+		return RuntimeSnapshot{}, ErrAppVersionChangeNotIsolated
+	}
+	digest, err := RuntimeSnapshotDigest(in)
+	if err != nil || digest != artifact.Metadata["runtime_input_digest"] || len(receipts) > len(in.DNSSelections) {
+		return RuntimeSnapshot{}, ErrAppVersionChangeNotIsolated
+	}
+	out := in
+	out.DNSSelections = slices.Clone(in.DNSSelections)
+	type key struct{ node, host, family string }
+	positions := make(map[key]int, len(in.DNSSelections))
+	for i, f := range in.DNSSelections {
+		k := key{f.NodeID, f.Hostname, f.Type}
+		if _, exists := positions[k]; exists {
+			return RuntimeSnapshot{}, ErrAppVersionChangeNotIsolated
+		}
+		positions[k] = i
+	}
+	for _, f := range receipts {
+		k := key{f.NodeID, f.Hostname, f.Type}
+		i, present := positions[k]
+		if !present || len(f.PhysicalEvidence) == 0 && len(f.RetainedPhysicalEvidence) == 0 {
+			return RuntimeSnapshot{}, ErrAppVersionChangeNotIsolated
+		}
+		receipt, retained := f.PhysicalEvidence, f.RetainedPhysicalEvidence
+		f.PhysicalEvidence, f.RetainedPhysicalEvidence = nil, nil
+		if !reflect.DeepEqual(f, in.DNSSelections[i]) {
+			return RuntimeSnapshot{}, ErrAppVersionChangeNotIsolated
+		}
+		out.DNSSelections[i].PhysicalEvidence = slices.Clone(receipt)
+		out.DNSSelections[i].RetainedPhysicalEvidence = slices.Clone(retained)
+		delete(positions, k)
+	}
+	digest, err = RuntimeSnapshotDigest(QualityEvidenceInput(out))
+	if err != nil || digest != artifact.Metadata[QualityEvidenceDigestMetadata] {
+		return RuntimeSnapshot{}, ErrAppVersionChangeNotIsolated
 	}
 	return out, nil
 }
