@@ -3,8 +3,10 @@ package store
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // WithAdvisoryLock runs fn only when this process acquires the named global
@@ -45,12 +47,21 @@ func (s *Store) withAdvisoryLock(ctx context.Context, name string, fn func(conte
 
 	var acquired bool
 	if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1, 0))`, name).Scan(&acquired); err != nil {
+		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 		return false, fmt.Errorf("acquire advisory lock %q: %w", name, err)
 	}
 	if !acquired {
 		return false, nil
 	}
-	defer conn.ExecContext(context.Background(), `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, name)
+	defer func() {
+		releaseCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		var released bool
+		if err := conn.QueryRowContext(releaseCtx, `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, name).Scan(&released); err != nil || !released {
+			// Do not return an unproven session lock to the shared pool.
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		}
+	}()
 
 	if err := fn(ctx, conn); err != nil {
 		return true, err

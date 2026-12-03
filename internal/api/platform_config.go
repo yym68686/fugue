@@ -28,17 +28,6 @@ type platformConfigCompileRequest struct {
 	InputSnapshot              map[string]any                                  `json:"input_snapshot,omitempty"`
 }
 
-type platformConfigCompileResponse struct {
-	Lineage         platformconfig.Lineage    `json:"lineage"`
-	ReleaseSet      platformconfig.ReleaseSet `json:"release_set"`
-	IntentArtifact  model.PlatformArtifact    `json:"intent_artifact"`
-	PolicyArtifact  model.PlatformArtifact    `json:"policy_artifact"`
-	RouteArtifact   model.PlatformArtifact    `json:"route_artifact,omitzero"`
-	DNSArtifact     model.PlatformArtifact    `json:"dns_artifact,omitzero"`
-	TLSArtifact     model.PlatformArtifact    `json:"tls_artifact,omitzero"`
-	ReleaseArtifact model.PlatformArtifact    `json:"release_artifact"`
-}
-
 type platformConfigLineageResponse struct {
 	Artifact     model.PlatformArtifact            `json:"artifact"`
 	Lineage      platformconfig.Lineage            `json:"lineage"`

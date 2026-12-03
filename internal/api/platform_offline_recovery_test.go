@@ -13,6 +13,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
+	"fugue/internal/platformproducer/materialization"
 	"fugue/internal/routeprobe"
 	"fugue/internal/store"
 )
@@ -207,7 +208,7 @@ func TestOfflineRecoveryRestoresCandidatesAndRetractsOnFailedProof(t *testing.T)
 		t.Fatal(err)
 	}
 	parent := model.PlatformArtifact{Metadata: map[string]string{}, Provenance: model.PlatformArtifactProvenance{SignedAt: time.Now().UTC()}}
-	if err := pinOfflineRecoveryEvidence(&parent, projection.RuntimeSnapshot); err != nil {
+	if err := materialization.PinOfflineRecoveryEvidence(&parent, projection.RuntimeSnapshot); err != nil {
 		t.Fatal(err)
 	}
 	frozen, err := platformproducer.PublicationOfflineHolds(parent, []platformproducer.OfflineEdge{hold})
@@ -294,7 +295,7 @@ func TestOfflineRecoveryRetainsSignedHoldForRetiredRouteEnrollment(t *testing.T)
 				}
 			}
 			parent := model.PlatformArtifact{Metadata: map[string]string{}, Provenance: model.PlatformArtifactProvenance{SignedAt: at}}
-			if err := pinOfflineRecoveryEvidence(&parent, projection.RuntimeSnapshot); err != nil {
+			if err := materialization.PinOfflineRecoveryEvidence(&parent, projection.RuntimeSnapshot); err != nil {
 				t.Fatal(err)
 			}
 			holds, err := platformproducer.PublicationOfflineHolds(parent, input.OfflineEdges)

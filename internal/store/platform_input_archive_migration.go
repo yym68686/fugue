@@ -581,6 +581,10 @@ func beginInputArchiveClaimTx(ctx context.Context, db *sql.DB, apply bool) (*sql
 // A try-lock reports normal contention without generating a database ERROR.
 // This preserves fencing, pin, epoch, compare-and-swap and the five-second bound.
 func beginInputArchiveLockedTx(ctx context.Context, db *sql.DB, readOnly, shared, workMem bool) (*sql.Tx, error) {
+	return beginInputArchiveLockedTxWithBegin(ctx, db.BeginTx, readOnly, shared, workMem)
+}
+
+func beginInputArchiveLockedTxWithBegin(ctx context.Context, begin func(context.Context, *sql.TxOptions) (*sql.Tx, error), readOnly, shared, workMem bool) (*sql.Tx, error) {
 	lock := `SELECT pg_try_advisory_xact_lock_shared(315609238744290)`
 	if !shared {
 		lock = `SELECT pg_try_advisory_xact_lock(315609238744290)`
@@ -588,7 +592,7 @@ func beginInputArchiveLockedTx(ctx context.Context, db *sql.DB, readOnly, shared
 	deadline := time.Now().Add(5 * time.Second)
 	delay := 100 * time.Millisecond
 	for {
-		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: readOnly})
+		tx, err := begin(ctx, &sql.TxOptions{ReadOnly: readOnly})
 		if err != nil {
 			return nil, err
 		}

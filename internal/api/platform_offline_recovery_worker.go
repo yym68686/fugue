@@ -14,12 +14,15 @@ import (
 // member never holds the global configuration producer's publication lock.
 func (s *Server) runOfflineEdgeRecovery(ctx context.Context) {
 	for ctx.Err() == nil {
-		_, err := s.store.WithAdvisoryLock(ctx, platformproducer.Actor+"|offline-recovery", func() error {
+		_, err := s.store.WithPlatformOfflineRecovery(ctx, func(ctx context.Context, checkSession func() error) error {
 			for ctx.Err() == nil {
+				if err := checkSession(); err != nil {
+					return err
+				}
 				if err := s.reconcileActiveOfflineRecovery(ctx); err != nil && s.log != nil {
 					s.log.Printf("offline Edge recovery unavailable; retaining holds: %v", err)
 				}
-				if !waitPlatformProducer(ctx, 30*time.Second) {
+				if !platformproducer.WaitForPoll(ctx, 30*time.Second) {
 					break
 				}
 			}
@@ -28,7 +31,7 @@ func (s *Server) runOfflineEdgeRecovery(ctx context.Context) {
 		if err != nil && ctx.Err() == nil && s.log != nil {
 			s.log.Printf("offline Edge recovery election unavailable: %v", err)
 		}
-		if !waitPlatformProducer(ctx, 30*time.Second) {
+		if !platformproducer.WaitForPoll(ctx, 30*time.Second) {
 			return
 		}
 	}

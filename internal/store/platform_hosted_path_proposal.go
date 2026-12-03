@@ -69,7 +69,7 @@ func (s *Store) EnsureCompiledHostedPathProposals(ctx context.Context, src pc.Ho
 		if err != nil {
 			return nil, err
 		}
-		stored, _, err := s.ensurePlatformArtifact(draft)
+		stored, _, err := s.ensurePlatformArtifact(ctx, draft)
 		if err != nil {
 			return nil, err
 		}

@@ -352,7 +352,12 @@ func (s *Store) pgEnsureChunkedInput(parent context.Context, snapshot platformco
 	observation.setWriterContext(ctx)
 	// Bound append concurrency independently of the shared lifecycle barrier.
 	observation.advance(compilerInputWriterBeginTx)
-	tx, err := s.db.BeginTx(ctx, nil)
+	release, err := s.holdProducerWriteLane(ctx, true)
+	if err != nil {
+		return err
+	}
+	defer release()
+	tx, err := s.beginProducerPublicationTx(ctx, true)
 	if err != nil {
 		return err
 	}

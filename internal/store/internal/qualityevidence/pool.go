@@ -144,7 +144,11 @@ func qualityEvidenceVictims(rows []model.PlatformQualityEvidence, incoming *mode
 	return victims
 }
 
-func (p *Pool) Admit(ctx context.Context, db *sql.DB, snapshot platformconfig.RuntimeSnapshot, digest string, now time.Time) error {
+type transactionStarter interface {
+	BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
+}
+
+func (p *Pool) Admit(ctx context.Context, db transactionStarter, snapshot platformconfig.RuntimeSnapshot, digest string, now time.Time) error {
 	object, retain, err := qualityEvidenceObject(snapshot, digest, now)
 	if err != nil {
 		return err
@@ -158,7 +162,7 @@ func (p *Pool) Admit(ctx context.Context, db *sql.DB, snapshot platformconfig.Ru
 
 // maintain admits a new object or an immutable replay.
 // Periodic expiry is the observation worker's responsibility.
-func (p *Pool) maintain(ctx context.Context, db *sql.DB, incoming *model.PlatformQualityEvidence, now time.Time) (resultErr error) {
+func (p *Pool) maintain(ctx context.Context, db transactionStarter, incoming *model.PlatformQualityEvidence, now time.Time) (resultErr error) {
 	if incoming == nil {
 		return storecontract.ErrInvalidInput
 	}

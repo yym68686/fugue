@@ -10,6 +10,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
+	"fugue/internal/platformproducer/materialization"
 	"fugue/internal/store"
 )
 
@@ -116,7 +117,7 @@ func (p hostedCapturePlan) sourceDigest(ordinary string) (string, error) {
 // renewal is not a new business input solely because that full got a new ID.
 // Keep the scheduling key separate from the source/parent CAS and failed
 // candidate identity. Never reuse a historical reservation or scoped phase.
-const isolatedBaselineInput = "producer_isolated_baseline_input_v1"
+const isolatedBaselineInput = materialization.IsolatedBaselineInput
 
 func (p hostedCapturePlan) ordinaryPathOffers() bool {
 	return (p.phase == "external" || p.phase == "retained") && len(p.managed)+len(p.external) > 0

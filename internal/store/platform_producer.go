@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -13,6 +14,58 @@ import (
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformsafety"
 )
+
+type PlatformProducerInputs struct {
+	Intent model.PlatformArtifact
+	Policy model.PlatformArtifact
+}
+
+// EnsurePlatformProducerInputs validates deterministic drafts and retains the original author on replay.
+func (s *Store) EnsurePlatformProducerInputs(ctx context.Context, compiled platformconfig.CompileResult, principal model.Principal) (PlatformProducerInputs, error) {
+	inputs := []model.PlatformArtifact{compiled.IntentArtifact, compiled.PolicyArtifact}
+	for i, a := range inputs {
+		if err := ctx.Err(); err != nil {
+			return PlatformProducerInputs{}, err
+		}
+		a.CreatedByType, a.CreatedByID = principal.ActorType, principal.ActorID
+		_, scope := NormalizePlatformArtifactScope(a.Scope)
+		if existing, err := s.GetPlatformArtifactByIdentity(a.ArtifactKind, scope, a.Generation); err == nil {
+			if existing.ArtifactKind != a.ArtifactKind || existing.ScopeKey != a.Scope.Key {
+				return PlatformProducerInputs{}, ErrConflict
+			}
+			// Preserve the first creator. Ensure still compares every immutable
+			// content/metadata field and verifies the stored artifact's signature.
+			a.CreatedByType, a.CreatedByID = existing.CreatedByType, existing.CreatedByID
+		} else if !errors.Is(err, ErrNotFound) {
+			return PlatformProducerInputs{}, err
+		}
+		stored, _, err := s.EnsurePlatformArtifactContext(ctx, a)
+		if err != nil {
+			return PlatformProducerInputs{}, err
+		}
+		inputs[i], err = s.ValidatePlatformArtifactContext(ctx, stored.ID, []model.PlatformArtifactValidationResult{{Name: "platform_config.producer_input", Pass: true, Severity: model.RobustnessSeverityBlockPublish, Message: "deterministic compiler input validated"}})
+		if err != nil {
+			return PlatformProducerInputs{}, err
+		}
+	}
+	return PlatformProducerInputs{Intent: inputs[0], Policy: inputs[1]}, nil
+}
+
+func (s *Store) PreservePlatformArtifactCreator(a *model.PlatformArtifact) error {
+	_, scope := NormalizePlatformArtifactScope(a.Scope)
+	existing, err := s.GetPlatformArtifactByIdentity(a.ArtifactKind, scope, a.Generation)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if existing.ArtifactKind != a.ArtifactKind || existing.ScopeKey != scope {
+		return ErrConflict
+	}
+	a.CreatedByType, a.CreatedByID = existing.CreatedByType, existing.CreatedByID
+	return nil
+}
 
 type platformProducerReleaseGuard struct {
 	PolicyReleaseID       string
@@ -25,16 +78,24 @@ type platformProducerReleaseGuard struct {
 }
 
 func (s *Store) ReleaseProducedPlatformArtifact(id, policyReleaseID, previousReleaseID string, principal model.Principal) (model.PlatformArtifact, model.PlatformArtifactRelease, model.PlatformReleaseMessage, *model.PlatformLKGSnapshot, error) {
+	return s.ReleaseProducedPlatformArtifactContext(context.Background(), id, policyReleaseID, previousReleaseID, principal)
+}
+
+func (s *Store) ReleaseProducedPlatformArtifactContext(ctx context.Context, id, policyReleaseID, previousReleaseID string, principal model.Principal) (model.PlatformArtifact, model.PlatformArtifactRelease, model.PlatformReleaseMessage, *model.PlatformLKGSnapshot, error) {
 	req, guard := producedShadowIntent(id, policyReleaseID, previousReleaseID)
-	return s.releasePlatformArtifact(id, req, principal, guard)
+	return s.releasePlatformArtifact(ctx, id, req, principal, guard)
 }
 
 func (s *Store) ReleaseProducedTrafficArtifact(id, policyReleaseID, channel, previousReleaseID, previousFullReleaseID, baselineArtifactID, canaryRef string, principal model.Principal) (model.PlatformArtifact, model.PlatformArtifactRelease, model.PlatformReleaseMessage, *model.PlatformLKGSnapshot, error) {
+	return s.ReleaseProducedTrafficArtifactContext(context.Background(), id, policyReleaseID, channel, previousReleaseID, previousFullReleaseID, baselineArtifactID, canaryRef, principal)
+}
+
+func (s *Store) ReleaseProducedTrafficArtifactContext(ctx context.Context, id, policyReleaseID, channel, previousReleaseID, previousFullReleaseID, baselineArtifactID, canaryRef string, principal model.Principal) (model.PlatformArtifact, model.PlatformArtifactRelease, model.PlatformReleaseMessage, *model.PlatformLKGSnapshot, error) {
 	req, guard, err := producedTrafficIntent(id, policyReleaseID, channel, previousReleaseID, previousFullReleaseID, baselineArtifactID, canaryRef)
 	if err != nil {
 		return model.PlatformArtifact{}, model.PlatformArtifactRelease{}, model.PlatformReleaseMessage{}, nil, err
 	}
-	return s.releasePlatformArtifact(id, req, principal, guard)
+	return s.releasePlatformArtifact(ctx, id, req, principal, guard)
 }
 
 func validateProducerPolicyPublication(a model.PlatformArtifact, channel string) error {

@@ -51,8 +51,14 @@ func (s *Store) UpdateObservationCheckpoint(ctx context.Context, key string, fn 
 type observationWriteGuard func(context.Context, *sql.Tx) (bool, error)
 
 func (s *Store) updateObservationCheckpoint(ctx context.Context, key string, fn func([]byte) ([]byte, error), guard observationWriteGuard) (bool, error) {
+	bound := isProducerOfflineRecoveryCheckpoint(ctx, key)
 	key = observationCheckpointKey(key)
-	tx, err := s.db.BeginTx(ctx, nil)
+	release, err := s.holdProducerWriteLane(ctx, bound)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	tx, err := s.beginProducerPublicationTx(ctx, bound)
 	if err != nil {
 		return false, err
 	}

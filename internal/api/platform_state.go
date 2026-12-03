@@ -20,6 +20,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformproducer"
+	"fugue/internal/platformproducer/materialization"
 	"fugue/internal/platformsafety"
 	"fugue/internal/routeartifact"
 	"fugue/internal/runtimeobservation"
@@ -224,83 +225,7 @@ func (s *Server) validateReleaseSetReferences(artifact model.PlatformArtifact) m
 }
 
 func validateReleaseSetReferences(artifact model.PlatformArtifact, readArtifact func(string) (model.PlatformArtifact, error)) model.PlatformArtifactValidationResult {
-	if _, explicitRole := artifact.Content["publication_role"]; explicitRole {
-		if _, err := platformconfig.ValidateReleaseComposition(artifact); err != nil {
-			return model.PlatformArtifactValidationResult{Name: "release_set.composition", Pass: false, Severity: model.RobustnessSeverityBlockPublish, Message: err.Error()}
-		}
-	}
-	ids, idsOK := artifact.Content["artifact_ids"].([]any)
-	kinds, kindsOK := artifact.Content["artifact_kinds"].([]any)
-	if !idsOK || !kindsOK || len(ids) == 0 || len(ids) != len(kinds) {
-		return model.PlatformArtifactValidationResult{Name: "release_set.references", Pass: false, Severity: model.RobustnessSeverityBlockPublish, Message: "release set artifact references must be parallel non-empty arrays"}
-	}
-	if dependencies, exists := artifact.Content["dependencies"].([]any); exists {
-		allowed := map[string]struct{}{}
-		for _, rawKind := range kinds {
-			if kind, ok := rawKind.(string); ok {
-				allowed[kind] = struct{}{}
-			}
-		}
-		seenEdges := map[string]struct{}{}
-		for _, rawDependency := range dependencies {
-			dependency, ok := rawDependency.(map[string]any)
-			if !ok {
-				return model.PlatformArtifactValidationResult{Name: "release_set.dependencies", Pass: false, Severity: model.RobustnessSeverityBlockPublish, Message: "release set dependency graph is malformed"}
-			}
-			from, fromOK := dependency["from"].(string)
-			to, toOK := dependency["to"].(string)
-			relation, relationOK := dependency["relation"].(string)
-			if !fromOK || !toOK || !relationOK || relation != "requires" {
-				return model.PlatformArtifactValidationResult{Name: "release_set.dependencies", Pass: false, Severity: model.RobustnessSeverityBlockPublish, Message: "release set dependency relation must be requires"}
-			}
-			if _, ok := allowed[from]; !ok {
-				return model.PlatformArtifactValidationResult{Name: "release_set.dependencies", Pass: false, Severity: model.RobustnessSeverityBlockPublish, Message: "release set dependency references an unknown source kind"}
-			}
-			if _, ok := allowed[to]; !ok {
-				return model.PlatformArtifactValidationResult{Name: "release_set.dependencies", Pass: false, Severity: model.RobustnessSeverityBlockPublish, Message: "release set dependency references an unknown target kind"}
-			}
-			key := from + "\x00" + to + "\x00" + relation
-			if _, exists := seenEdges[key]; exists {
-				return model.PlatformArtifactValidationResult{Name: "release_set.dependencies", Pass: false, Severity: model.RobustnessSeverityBlockPublish, Message: "release set dependency graph contains duplicate edges"}
-			}
-			seenEdges[key] = struct{}{}
-		}
-	}
-	seen := map[string]struct{}{}
-	intentDigest := artifact.Metadata["intent_digest"]
-	policyDigest := artifact.Metadata["policy_digest"]
-	releaseSetGeneration := strings.TrimSpace(artifact.Generation)
-	for index, rawID := range ids {
-		id, ok := rawID.(string)
-		if !ok || strings.TrimSpace(id) == "" {
-			return model.PlatformArtifactValidationResult{Name: "release_set.references", Pass: false, Severity: model.RobustnessSeverityBlockPublish, Message: "release set contains an invalid artifact id"}
-		}
-		if _, exists := seen[id]; exists {
-			return model.PlatformArtifactValidationResult{Name: "release_set.references", Pass: false, Severity: model.RobustnessSeverityBlockPublish, Message: "release set contains duplicate artifact ids", Evidence: map[string]string{"artifact_id": id}}
-		}
-		seen[id] = struct{}{}
-		child, err := readArtifact(id)
-		if err != nil {
-			return model.PlatformArtifactValidationResult{Name: "release_set.references", Pass: false, Severity: model.RobustnessSeverityBlockPublish, Message: "release set references an unknown artifact", Evidence: map[string]string{"artifact_id": id}}
-		}
-		expectedKind, ok := kinds[index].(string)
-		if !ok || strings.TrimSpace(expectedKind) != child.ArtifactKind || child.Status != model.PlatformArtifactStatusValidated {
-			return model.PlatformArtifactValidationResult{Name: "release_set.references", Pass: false, Severity: model.RobustnessSeverityBlockPublish, Message: "release set child artifact kind or validation status does not match", Evidence: map[string]string{"artifact_id": id, "expected_kind": fmt.Sprint(expectedKind), "actual_kind": child.ArtifactKind, "status": child.Status}}
-		}
-		if intentDigest != "" && child.Metadata["intent_digest"] != "" && child.Metadata["intent_digest"] != intentDigest {
-			return model.PlatformArtifactValidationResult{Name: "release_set.lineage", Pass: false, Severity: model.RobustnessSeverityBlockPublish, Message: "release set child intent digest does not match", Evidence: map[string]string{"artifact_id": id}}
-		}
-		if policyDigest != "" && child.Metadata["policy_digest"] != "" && child.Metadata["policy_digest"] != policyDigest {
-			return model.PlatformArtifactValidationResult{Name: "release_set.lineage", Pass: false, Severity: model.RobustnessSeverityBlockPublish, Message: "release set child policy digest does not match", Evidence: map[string]string{"artifact_id": id}}
-		}
-		if err := platformconfig.ValidateTrafficCohortProjection(artifact, child); err != nil {
-			return model.PlatformArtifactValidationResult{Name: "release_set.cohorts", Pass: false, Severity: model.RobustnessSeverityBlockPublish, Message: err.Error()}
-		}
-		if child.Metadata["release_set_generation"] != releaseSetGeneration {
-			return model.PlatformArtifactValidationResult{Name: "release_set.lineage", Pass: false, Severity: model.RobustnessSeverityBlockPublish, Message: "release set child release generation does not match", Evidence: map[string]string{"artifact_id": id, "expected_release_set_generation": releaseSetGeneration, "actual_release_set_generation": child.Metadata["release_set_generation"]}}
-		}
-	}
-	return model.PlatformArtifactValidationResult{Name: "release_set.references", Pass: true, Severity: model.RobustnessSeverityBlockPublish, Message: "all release set child artifacts exist, are validated, and match lineage"}
+	return platformconfig.ValidateReleaseSetReferences(artifact, readArtifact)
 }
 
 func (s *Server) handleReleasePlatformArtifact(w http.ResponseWriter, r *http.Request) {
@@ -806,123 +731,17 @@ func (s *Server) handlePreparePlatformReleaseSetConsumers(w http.ResponseWriter,
 }
 
 func (s *Server) preparePlatformReleaseSetConsumers(ctx context.Context, principal model.Principal, releaseSet model.PlatformArtifact, release model.PlatformArtifactRelease) ([]model.PlatformExpectedConsumerSet, error) {
-	if releaseSet.Status != model.PlatformArtifactStatusValidated || release.ArtifactID != releaseSet.ID || release.ArtifactKind != model.PlatformArtifactKindReleaseSet ||
-		release.ScopeKey != releaseSet.ScopeKey || release.Generation != releaseSet.Generation ||
-		release.Status != model.PlatformArtifactReleaseStatusActive || release.FencingToken <= 0 {
-		return nil, &platformConfigReferenceError{"artifact release does not match the active release set"}
+	preparation := materialization.ConsumerPreparation{
+		Store:              s.store,
+		ValidateReferences: func(artifact model.PlatformArtifact) bool { return s.validateReleaseSetReferences(artifact).Pass },
+		Topology:           s.releaseConsumerTopology,
 	}
-	if s.store.VerifyPlatformArtifactIntegrity(releaseSet) != nil || !s.validateReleaseSetReferences(releaseSet).Pass {
-		return nil, &platformConfigReferenceError{"release set references or integrity are invalid"}
+	sets, err := preparation.Prepare(ctx, principal, releaseSet, release)
+	var referenceError *materialization.ReferenceError
+	if errors.As(err, &referenceError) {
+		return nil, &platformConfigReferenceError{referenceError.Reason}
 	}
-	activeParent, activeRelease, found, activeErr := s.store.GetActivePlatformArtifact(releaseSet.ArtifactKind, releaseSet.ScopeKey, release.ReleaseChannel)
-	if activeErr != nil || !found || activeParent.ID != releaseSet.ID || activeRelease.ID != release.ID || activeRelease.FencingToken != release.FencingToken {
-		return nil, &platformConfigReferenceError{"consumer expectations require the active release authority"}
-	}
-	topology, err := s.releaseConsumerTopology(ctx, principal, releaseSet)
-	if err != nil {
-		return nil, err
-	}
-	if release.ReleaseChannel == model.PlatformArtifactReleaseChannelGray {
-		groups, err := platformconfig.ResolveTrafficCanary(releaseSet, release.CanaryRuleRef)
-		if err != nil {
-			return nil, &platformConfigReferenceError{err.Error()}
-		}
-		for _, group := range groups {
-			edge, dns := false, false
-			for _, n := range topology.EdgeNodes {
-				edge = edge || n.EdgeGroupID == group
-			}
-			for _, n := range topology.DNSNodes {
-				dns = dns || n.EdgeGroupID == group
-			}
-			if (!edge && releaseSet.Content["publication_role"] != platformconfig.PublicationRoleCellDNS) || (!dns && releaseSet.Content["publication_role"] != platformconfig.PublicationRoleCellRoutes) {
-				return nil, &platformConfigReferenceError{"traffic canary group lacks complete declared topology for its publication role"}
-			}
-		}
-	}
-	ids, okIDs := releaseSet.Content["artifact_ids"].([]any)
-	kinds, okKinds := releaseSet.Content["artifact_kinds"].([]any)
-	if !okIDs || !okKinds || len(ids) != len(kinds) {
-		return nil, &platformConfigReferenceError{"release set references are invalid"}
-	}
-	sets := make([]model.PlatformExpectedConsumerSet, 0, len(kinds))
-	history, err := s.store.ListPlatformExpectedConsumerSets(model.PlatformExpectedConsumerSetFilter{ReleaseSetID: releaseSet.ID})
-	if err != nil {
-		return nil, err
-	}
-	var revision int64
-	latest := map[string]model.PlatformExpectedConsumerSet{}
-	for _, set := range history {
-		if set.Revision > revision {
-			revision = set.Revision
-		}
-		if set.ArtifactReleaseID == release.ID && set.Revision > latest[set.ArtifactKind].Revision {
-			latest[set.ArtifactKind] = set
-		}
-	}
-	for i, rawKind := range kinds {
-		kind, ok := rawKind.(string)
-		if !ok {
-			return nil, &platformConfigReferenceError{"release set artifact kind is invalid"}
-		}
-		artifactID, ok := ids[i].(string)
-		if !ok {
-			return nil, &platformConfigReferenceError{"release set artifact ID is invalid"}
-		}
-		child, childErr := s.store.GetPlatformArtifact(artifactID)
-		if childErr != nil {
-			return nil, childErr
-		}
-		if revision == math.MaxInt64 {
-			return nil, &platformConfigReferenceError{"expected consumer revision exhausted"}
-		}
-		set, buildErr := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: releaseSet.ID, ArtifactReleaseID: release.ID, ArtifactKind: kind, Scope: child.Scope, ScopeKey: child.ScopeKey, Generation: child.Generation, Revision: revision + 1, PreparedAt: time.Now().UTC(), Topology: topology})
-		if buildErr != nil {
-			return nil, &platformConfigReferenceError{buildErr.Error()}
-		}
-		if prior, ok := latest[kind]; ok && prior.TopologyRevision == set.TopologyRevision && prior.ExpectedGeneration == set.ExpectedGeneration && prior.ScopeKey == set.ScopeKey {
-			if err := platformcontrol.ValidateDeclaredTrafficConsumerSet(releaseSet, prior); err != nil {
-				return nil, &platformConfigReferenceError{err.Error()}
-			}
-			sets = append(sets, prior)
-			continue
-		}
-		created, createErr := s.store.CreatePlatformExpectedConsumerSet(set)
-		if createErr != nil {
-			if errors.Is(createErr, store.ErrPlatformConsumerRetired) {
-				return nil, &platformConfigReferenceError{fmt.Sprintf("%s: artifact kind %s, scope %s", createErr, set.ArtifactKind, set.ScopeKey)}
-			}
-			if errors.Is(createErr, store.ErrConflict) {
-				existing, listErr := s.store.ListPlatformExpectedConsumerSetsContext(ctx, model.PlatformExpectedConsumerSetFilter{ReleaseSetID: releaseSet.ID, ArtifactReleaseID: release.ID, ArtifactKind: kind})
-				if listErr != nil {
-					return nil, errors.Join(createErr, listErr)
-				}
-				var same *model.PlatformExpectedConsumerSet
-				for i := range existing {
-					if same == nil || existing[i].Revision > same.Revision {
-						same = &existing[i]
-					}
-				}
-				if same == nil {
-					return nil, createErr
-				}
-				if same.TopologyRevision != set.TopologyRevision || same.ExpectedGeneration != set.ExpectedGeneration || same.ScopeKey != set.ScopeKey {
-					if same.Revision == set.Revision {
-						return nil, &platformConfigReferenceError{"expected consumer set already exists with conflicting identity"}
-					}
-					return nil, createErr
-				}
-				created = *same
-			} else {
-				return nil, createErr
-			}
-		}
-		if created.Revision > revision {
-			revision = created.Revision
-		}
-		sets = append(sets, created)
-	}
-	return sets, nil
+	return sets, err
 }
 
 func (s *Server) handleListPlatformConsumerConvergence(w http.ResponseWriter, r *http.Request) {

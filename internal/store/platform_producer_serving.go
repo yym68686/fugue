@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -13,29 +14,41 @@ import (
 )
 
 func (s *Store) VerifyProducedTrafficLKG(releaseID, policyReleaseID, baselineArtifactID string, request model.PlatformArtifactVerifyLKGRequest, principal model.Principal) (model.PlatformArtifact, model.PlatformArtifactRelease, model.PlatformReleaseMessage, *model.PlatformLKGSnapshot, error) {
+	return s.VerifyProducedTrafficLKGContext(context.Background(), releaseID, policyReleaseID, baselineArtifactID, request, principal)
+}
+
+func (s *Store) VerifyProducedTrafficLKGContext(ctx context.Context, releaseID, policyReleaseID, baselineArtifactID string, request model.PlatformArtifactVerifyLKGRequest, principal model.Principal) (model.PlatformArtifact, model.PlatformArtifactRelease, model.PlatformReleaseMessage, *model.PlatformLKGSnapshot, error) {
 	guard, err := producedVerificationIntent(releaseID, policyReleaseID, baselineArtifactID, "verify", request)
 	if err != nil {
 		return model.PlatformArtifact{}, model.PlatformArtifactRelease{}, model.PlatformReleaseMessage{}, nil, err
 	}
-	return s.verifyPlatformArtifactReleaseLKG(releaseID, request, principal, guard)
+	return s.verifyPlatformArtifactReleaseLKG(ctx, releaseID, request, principal, guard)
 }
 
 // VerifyProducedTrafficRecoveryLKG verifies a new full publication of the exact
 // positive baseline, using new consumer evidence and the current policy fence.
 func (s *Store) VerifyProducedTrafficRecoveryLKG(releaseID, policyReleaseID, baselineArtifactID string, request model.PlatformArtifactVerifyLKGRequest, principal model.Principal) (model.PlatformArtifact, model.PlatformArtifactRelease, model.PlatformReleaseMessage, *model.PlatformLKGSnapshot, error) {
+	return s.VerifyProducedTrafficRecoveryLKGContext(context.Background(), releaseID, policyReleaseID, baselineArtifactID, request, principal)
+}
+
+func (s *Store) VerifyProducedTrafficRecoveryLKGContext(ctx context.Context, releaseID, policyReleaseID, baselineArtifactID string, request model.PlatformArtifactVerifyLKGRequest, principal model.Principal) (model.PlatformArtifact, model.PlatformArtifactRelease, model.PlatformReleaseMessage, *model.PlatformLKGSnapshot, error) {
 	guard, err := producedVerificationIntent(releaseID, policyReleaseID, baselineArtifactID, "verify-recovery", request)
 	if err != nil {
 		return model.PlatformArtifact{}, model.PlatformArtifactRelease{}, model.PlatformReleaseMessage{}, nil, err
 	}
-	return s.verifyPlatformArtifactReleaseLKG(releaseID, request, principal, guard)
+	return s.verifyPlatformArtifactReleaseLKG(ctx, releaseID, request, principal, guard)
 }
 
 func (s *Store) RollbackProducedTraffic(id, failedReleaseID, policyReleaseID, previousFullReleaseID, baselineArtifactID string, req model.PlatformArtifactRollbackRequest, principal model.Principal) (model.PlatformArtifact, model.PlatformArtifactRelease, model.PlatformReleaseMessage, *model.PlatformLKGSnapshot, error) {
+	return s.RollbackProducedTrafficContext(context.Background(), id, failedReleaseID, policyReleaseID, previousFullReleaseID, baselineArtifactID, req, principal)
+}
+
+func (s *Store) RollbackProducedTrafficContext(ctx context.Context, id, failedReleaseID, policyReleaseID, previousFullReleaseID, baselineArtifactID string, req model.PlatformArtifactRollbackRequest, principal model.Principal) (model.PlatformArtifact, model.PlatformArtifactRelease, model.PlatformReleaseMessage, *model.PlatformLKGSnapshot, error) {
 	guard, err := producedRollbackIntent(failedReleaseID, policyReleaseID, previousFullReleaseID, baselineArtifactID, req)
 	if err != nil {
 		return model.PlatformArtifact{}, model.PlatformArtifactRelease{}, model.PlatformReleaseMessage{}, nil, err
 	}
-	return s.rollbackPlatformArtifact(id, req, principal, guard)
+	return s.rollbackPlatformArtifact(ctx, id, req, principal, guard)
 }
 
 // RollbackObsoleteProducedGray is for the internal producer after a live
@@ -43,12 +56,16 @@ func (s *Store) RollbackProducedTraffic(id, failedReleaseID, policyReleaseID, pr
 // the verified full baseline must still agree in the rollback transaction.
 // Unlike the usual timeout path, this cannot recover a full publication.
 func (s *Store) RollbackObsoleteProducedGray(id, contentHash, failedReleaseID, policyReleaseID, previousFullReleaseID, baselineArtifactID string, req model.PlatformArtifactRollbackRequest, principal model.Principal) (model.PlatformArtifact, model.PlatformArtifactRelease, model.PlatformReleaseMessage, *model.PlatformLKGSnapshot, error) {
+	return s.RollbackObsoleteProducedGrayContext(context.Background(), id, contentHash, failedReleaseID, policyReleaseID, previousFullReleaseID, baselineArtifactID, req, principal)
+}
+
+func (s *Store) RollbackObsoleteProducedGrayContext(ctx context.Context, id, contentHash, failedReleaseID, policyReleaseID, previousFullReleaseID, baselineArtifactID string, req model.PlatformArtifactRollbackRequest, principal model.Principal) (model.PlatformArtifact, model.PlatformArtifactRelease, model.PlatformReleaseMessage, *model.PlatformLKGSnapshot, error) {
 	guard, err := producedRollbackIntent(failedReleaseID, policyReleaseID, previousFullReleaseID, baselineArtifactID, req)
 	if err != nil || !platformproducer.ValidDigest(contentHash) {
 		return model.PlatformArtifact{}, model.PlatformArtifactRelease{}, model.PlatformReleaseMessage{}, nil, ErrInvalidInput
 	}
 	guard.ObsoleteGrayHash = contentHash
-	return s.rollbackPlatformArtifact(id, req, principal, guard)
+	return s.rollbackPlatformArtifact(ctx, id, req, principal, guard)
 }
 
 func producerActivePublication(state *storeProjection, scope, channel string) (model.PlatformArtifactRelease, bool) {

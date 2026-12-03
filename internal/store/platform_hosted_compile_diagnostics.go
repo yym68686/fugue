@@ -81,7 +81,19 @@ func (s *Store) rememberHostedExternalRefusals(ctx context.Context, src pc.Hoste
 		}
 		body = string(raw)
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value,updated_at) VALUES($1,$2,$3)
+	if err := checkProducerTargetScope(ctx, pc.GlobalScopeKey); err != nil {
+		return err
+	}
+	release, err := s.holdProducerWriteLane(ctx, true)
+	if err != nil {
+		return err
+	}
+	defer release()
+	var db platformStateDB = s.db
+	if session, ok := ctx.Value(producerPublicationSessionKey{}).(producerPublicationSession); ok {
+		db = session.conn
+	}
+	_, err = db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value,updated_at) VALUES($1,$2,$3)
  ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=EXCLUDED.updated_at
  WHERE fugue_meta.updated_at<EXCLUDED.updated_at`, hostedCompileDiagnosticsKey, body, captured)
 	return err

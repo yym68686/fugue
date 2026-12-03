@@ -4,21 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
-	"sync"
 	"time"
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformproducer/hostedpaths"
+	"fugue/internal/platformproducer/materialization"
 	"fugue/internal/platformsafety"
 	"fugue/internal/store"
 )
-
-// Includes the Store's independently bounded compiler-input write plus
-// validation, immutable artifact readback and materialization.
-const platformProducerPersistenceTimeout = 3 * time.Minute
 
 func platformProducerPrincipal() model.Principal {
 	return platformproducer.Principal()
@@ -35,127 +30,22 @@ func (s *Server) StartBackgroundPlatformConfiguration(ctx context.Context) {
 	// Registered participants close only after scope workers have returned.
 	// Loss of the leader-lock connection is not evidence of that return.
 	defer s.closePlatformProducerCaptureParticipant(ctx)
-	// Each authority has its own scheduling and lock. A cell's unavailable
-	// dependencies cannot stall legacy publication or another cell's recovery.
-	var workers sync.WaitGroup
-	defer workers.Wait()
-	started := map[string]context.CancelFunc{}
-	defer func() {
-		for _, cancel := range started {
-			cancel()
-		}
-	}()
-	start := func(scope string) {
-		workerCtx, cancel := context.WithCancel(ctx)
-		started[scope] = cancel
-		returned := s.platformProducerRuntime().Worker(workerCtx, scope)
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
-			defer returned()
-			s.runPlatformConfigurationScope(workerCtx, scope)
-		}()
+	scheduler := platformproducer.Scheduler{
+		Log:           s.log,
+		ListScopes:    s.store.ListPlatformProducerScopes,
+		WithScopeLock: s.store.WithPlatformProducerScope,
+		CurrentPolicyRelease: func(scope string) (string, error) {
+			_, release, _, err := s.store.GetActivePlatformArtifact(model.PlatformArtifactKindPolicySnapshot, scope, "shadow")
+			return release.ID, err
+		},
+		Reconcile: func(ctx context.Context, scope string, capture platformproducer.PendingHostCapture) (time.Duration, error) {
+			return s.reconcilePlatformConfigurationScope(ctx, scope, nil, capture)
+		},
+		StartPendingCapture: s.pendingHostWorker,
+		TrackScope:          s.platformProducerRuntime().Worker,
+		RunOfflineRecovery:  s.runOfflineEdgeRecovery,
 	}
-	start(platformproducer.Scope)
-	workers.Add(1)
-	go func() { defer workers.Done(); s.runOfflineEdgeRecovery(ctx) }()
-	for ctx.Err() == nil {
-		scopes, err := s.store.ListPlatformProducerScopes()
-		if err != nil {
-			if s.log != nil {
-				s.log.Printf("platform producer discovery unavailable; retaining existing workers: %v", err)
-			}
-		} else {
-			wanted := map[string]bool{platformproducer.Scope: true}
-			for _, scope := range scopes {
-				wanted[scope] = true
-			}
-			for scope, cancel := range started {
-				if !wanted[scope] {
-					cancel()
-					delete(started, scope)
-				}
-			}
-			for _, scope := range scopes {
-				if _, exists := started[scope]; exists {
-					continue
-				}
-				start(scope)
-			}
-		}
-		if !waitPlatformProducer(ctx, 30*time.Second) {
-			return
-		}
-	}
-}
-
-func (s *Server) runPlatformConfigurationScope(ctx context.Context, scope string) {
-	lock := platformproducer.Actor
-	if scope != platformproducer.Scope {
-		lock += "|" + scope
-	}
-	for ctx.Err() == nil {
-		_, err := s.store.WithAdvisoryLock(ctx, lock, func() error {
-			if s.log != nil {
-				s.log.Printf("platform configuration producer leadership acquired scope=%s", scope)
-			}
-			var nextRun time.Time
-			// Pending whole-release observation must keep its own cadence.
-			// Host captures are coalesced, canceled and joined with this leader.
-			kick, stop := s.pendingHostWorker(ctx, scope)
-			defer stop()
-			lastAuthority := ""
-			failures := 0
-			for ctx.Err() == nil {
-				_, authority, _, readErr := s.store.GetActivePlatformArtifact(model.PlatformArtifactKindPolicySnapshot, scope, "shadow")
-				if readErr != nil {
-					if s.log != nil {
-						s.log.Printf("platform configuration producer policy unavailable scope=%s: %v", scope, readErr)
-					}
-				} else if authority.ID != lastAuthority || !time.Now().Before(nextRun) {
-					if authority.ID != lastAuthority {
-						failures = 0
-					}
-					interval, err := s.reconcilePlatformConfigurationScope(ctx, scope, nil, kick)
-					if err != nil {
-						failures = min(failures+1, 4)
-					} else {
-						failures = 0
-					}
-					if err != nil && s.log != nil {
-						s.log.Printf("platform configuration producer failed scope=%s; retaining release: %v", scope, err)
-					}
-					lastAuthority, nextRun = authority.ID, time.Now().Add(platformProducerNextInterval(interval, scope, failures))
-				}
-				// Policy changes are noticed within this poll interval even when
-				// the previous policy requested infrequent compilation.
-				if !waitPlatformProducer(ctx, 30*time.Second) {
-					break
-				}
-			}
-			return nil
-		})
-		if err != nil && ctx.Err() == nil && s.log != nil {
-			s.log.Printf("platform configuration producer leadership unavailable scope=%s: %v", scope, err)
-		}
-		if !waitPlatformProducer(ctx, 30*time.Second) {
-			return
-		}
-	}
-}
-
-func waitPlatformProducer(ctx context.Context, interval time.Duration) bool {
-	if interval < 30*time.Second {
-		interval = 30 * time.Second
-	}
-	timer := time.NewTimer(interval)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-timer.C:
-		return true
-	}
+	scheduler.Run(ctx)
 }
 
 func (s *Server) reconcilePlatformConfiguration(ctx context.Context) (time.Duration, error) {
@@ -335,29 +225,12 @@ func (s *Server) reconcilePlatformConfigurationScope(ctx context.Context, scope 
 	s.reconcileHostedWithdrawals(ctx, policy, authority, projection)
 	s.rememberProducerQualityPlan(policy, projection)
 	advance("source_digest")
-	var sourceDigest string
-	if policy.InputSource == platformproducer.DNSProducerInputSource {
-		sourceDigest, err = platformconfig.Digest(struct {
-			Authority string
-			Request   platformconfig.CompileRequest
-		}{authority.ID, dnsRequest})
-	} else {
-		sourceDigest, err = platformProducerSourceDigest(projection, authority.ID)
+	captured := platformconfig.CompileRequest{
+		OmitOriginalInput: s.compilerInputOmitOriginal, Intent: projection.Intent,
+		Policy: projection.Policy, RuntimeSnapshot: projection.RuntimeSnapshot,
+		PreviousTrafficPublication: dnsRequest.PreviousTrafficPublication,
 	}
-	if err != nil {
-		return interval, err
-	}
-	// Failed-source suppression is scoped to a compiler contract. A legacy
-	// failed invocation must not suppress a fresh compact-only compilation;
-	// its original observations and signature are never reused or rewritten.
-	compiler := platformconfig.CompilerVersion
-	if projection.Policy.RuntimeInputMode == platformconfig.RuntimeInputConfigurationV1 {
-		compiler = platformconfig.ConfigurationInputCompilerVersion
-	}
-	if s.compilerInputOmitOriginal {
-		compiler = platformconfig.CompactOnlyInputCompilerVersion
-	}
-	sourceDigest, err = platformconfig.Digest(struct{ Compiler, Source string }{compiler, sourceDigest})
+	compiler, sourceDigest, err := platformproducer.CompilationFingerprint(policy, authority.ID, captured, dnsRequest)
 	if err != nil {
 		return interval, err
 	}
@@ -421,22 +294,11 @@ func (s *Server) reconcilePlatformConfigurationScope(ctx context.Context, scope 
 			decision = "refresh_due"
 		}
 	}
-	if projection.Intent.Scope != policy.TargetScope || projection.Policy.Scope != policy.TargetScope {
-		return interval, fmt.Errorf("producer capture scope differs")
-	}
-	if projection.RuntimeSnapshot.Facts == nil {
-		projection.RuntimeSnapshot.Facts = map[string]any{}
-	}
-	projection.RuntimeSnapshot.Facts["configuration_producer"] = map[string]any{"policy_release_id": authority.ID, "source_digest": sourceDigest}
-	if policy.InputSource == "business-static-intent" {
-		binding := projection.RuntimeSnapshot.Facts["configuration_producer"].(map[string]any)
-		binding["static_intent_artifact_id"], binding["static_intent_digest"] = policy.StaticIntentArtifactID, policy.StaticIntentDigest
-		if policy.DNSPolicyArtifactID != "" {
-			binding["dns_policy_artifact_id"], binding["dns_policy_digest"] = policy.DNSPolicyArtifactID, policy.DNSPolicyDigest
-		}
+	req, err := platformproducer.BindCompilationInput(policy, authority.ID, sourceDigest, captured)
+	if err != nil {
+		return interval, err
 	}
 	advance("compile")
-	req := platformconfig.CompileRequest{OmitOriginalInput: s.compilerInputOmitOriginal, Intent: projection.Intent, Policy: projection.Policy, RuntimeSnapshot: projection.RuntimeSnapshot, PreviousTrafficPublication: dnsRequest.PreviousTrafficPublication}
 	var compiled platformconfig.CompileResult
 	provenance = platformCompilationSource{PolicyReleaseID: authority.ID, SourceDigest: sourceDigest, StaticIntentID: policy.StaticIntentArtifactID, StaticIntentDigest: policy.StaticIntentDigest, DNSPolicyID: policy.DNSPolicyArtifactID, DNSPolicyDigest: policy.DNSPolicyDigest}
 	if handoff {
@@ -449,10 +311,10 @@ func (s *Server) reconcilePlatformConfigurationScope(ctx context.Context, scope 
 			return interval, fmt.Errorf("hosted fleet handoff base changed before compilation")
 		}
 		compiled, err = platformconfig.CompileHostedFleetHandoff(req, source)
-		provenance.hostedSource = source.Publication
+		provenance.HostedSource = source.Publication
 	} else if restore != nil {
 		advance("compile_hosted_declaration_restore")
-		compiled, provenance.hostedSource, err = s.compileHostedDeclarationRestore(ctx, policy, authority, restoreBase, projection.hostedAddressHolds, req, *restore)
+		compiled, provenance.HostedSource, err = s.compileHostedDeclarationRestore(ctx, policy, authority, restoreBase, projection.hostedAddressHolds, req, *restore)
 	} else if hosted.phase == "" {
 		compiled, err = platformconfig.Compile(req)
 	} else {
@@ -495,7 +357,7 @@ func (s *Server) reconcilePlatformConfigurationScope(ctx context.Context, scope 
 			if err != nil {
 				return interval, errors.Join(globalGate, err)
 			}
-			provenance.offlinePredecessor = model.PlatformPublicationPrecondition{
+			provenance.OfflinePredecessor = model.PlatformPublicationPrecondition{
 				ArtifactID: source.Publication.ReleaseSetID, ContentHash: source.Publication.ReleaseSetDigest,
 				ReleaseID: source.Publication.ReleaseID, FencingToken: source.Publication.FencingToken,
 			}
@@ -524,7 +386,7 @@ func (s *Server) reconcilePlatformConfigurationScope(ctx context.Context, scope 
 				return interval, s.stageProducedTraffic(ctx, policy, authority, current)
 			}
 			compiled, err = platformconfig.CompileIndependentManagedBaseline(source, baseline)
-			provenance.isolatedInput = ordinaryInput
+			provenance.IsolatedInput = ordinaryInput
 		} else if err == nil {
 			advance("compile_scoped_host_successor")
 			successor, claim, selected, e := s.compileOfferedHostedSuccessor(ctx, req, source, scoped)
@@ -542,11 +404,11 @@ func (s *Server) reconcilePlatformConfigurationScope(ctx context.Context, scope 
 				}
 			}
 			if selected {
-				compiled, provenance.hostedClaim = successor, claim
+				compiled, provenance.HostedClaim = successor, claim
 			}
 		}
 		if err == nil && len(compiled.InputSnapshot.HostedAddressReservations) > 0 {
-			provenance.hostedSource = source.Publication
+			provenance.HostedSource = source.Publication
 		}
 	}
 	if err == nil && policy.InputSource == platformproducer.DNSProducerInputSource {
@@ -559,145 +421,19 @@ func (s *Server) reconcilePlatformConfigurationScope(ctx context.Context, scope 
 }
 
 func (s *Server) persistProducedCompilation(ctx context.Context, policy platformproducer.Policy, authority, previous model.PlatformArtifactRelease, principal model.Principal, compiled platformconfig.CompileResult, provenance platformCompilationSource, businessRevision string, advance func(string)) error {
-	if err := ctx.Err(); err != nil {
-		return err
+	publisher := materialization.Publisher{
+		Store: s.store, Log: s.log, Persist: s.materializePlatformCompilation,
+		Warm: s.warmDNSProducerPublication, Prepare: s.preparePlatformReleaseSetConsumers,
+		Audit: s.appendAudit, Stage: s.stageProducedTraffic,
 	}
-	// The verified compiler-input write has its own two-minute ceiling. Start
-	// the outer deadline only now, so digesting and compilation cannot consume
-	// the write's allowance or the time required to verify child artifacts.
-	persistCtx, cancelPersist := context.WithTimeout(ctx, platformProducerPersistenceTimeout)
-	defer cancelPersist()
-	advance("persist_inputs")
-	inputs, err := s.ensurePlatformProducerInputs(persistCtx, compiled, principal)
-	if err != nil {
-		return err
-	}
-	advance("persist_artifacts")
-	result, err := s.materializePlatformCompilation(persistCtx, compiled, principal, &inputs, provenance)
-	if err != nil {
-		return err
-	}
-	if err = persistCtx.Err(); err != nil {
-		return err
-	}
-	cancelPersist()
-	advance("publish_shadow")
-	s.warmDNSProducerPublication(ctx, policy, result.ReleaseArtifact)
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	_, release, _, _, err := s.store.ReleaseProducedPlatformArtifact(result.ReleaseArtifact.ID, authority.ID, previous.ID, principal)
-	if err != nil {
-		return err
-	}
-	advance("prepare_consumers")
-	prepareCtx, cancelPrepare := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancelPrepare()
-	if _, err = s.preparePlatformReleaseSetConsumers(prepareCtx, principal, result.ReleaseArtifact, release); err != nil {
-		return err
-	}
-	cancelPrepare()
-	s.appendAudit(principal, "platform_config.shadow_produced", "platform_release_set", result.ReleaseArtifact.ID, "", map[string]string{"policy_release_id": authority.ID, "source_digest": provenance.SourceDigest, "business_snapshot_revision": businessRevision, "release_id": release.ID})
-	if provenance.appVersion != "" && s.log != nil {
-		binding, _ := platformconfig.AppVersionPublicationFromArtifact(result.ReleaseArtifact)
-		if binding != nil {
-			s.log.Printf("app version producer shadow app=%s revision=%d artifact=%s release=%s predecessor=%s valid_until=%s", binding.AppID, binding.Revision, result.ReleaseArtifact.ID, release.ID, binding.Predecessor.ReleaseID, binding.ValidUntil)
-		}
-	}
-	if s.log != nil {
-		s.log.Printf("platform configuration producer published policy_release=%s release=%s artifact=%s source_digest=%s business_revision=%s", authority.ID, release.ID, result.ReleaseArtifact.ID, provenance.SourceDigest, businessRevision)
-	}
-	if policy.Mode == "serving" {
-		advance("stage_traffic")
-		return s.stageProducedTraffic(ctx, policy, authority, result.ReleaseArtifact)
-	}
-	return nil
+	return publisher.Publish(ctx, materialization.Publication{
+		Policy: policy, Authority: authority, Previous: previous, Principal: principal,
+		Compilation: compiled, Source: provenance, BusinessRevision: businessRevision,
+	}, advance)
 }
 
-// Compare the route behavior resolved from fixed runtime facts as well as
-// configuration. A newly ready origin must replace a startup error route on
-// the next check, not wait for the periodic artifact renewal. The resolvers
-// validate freshness before hashing; timestamps alone do not cause churn.
-// This fingerprint schedules compilation, never changes intent or grants
-// permission to bypass signed policy, consumer convergence, or the LKG gates.
 func platformProducerSourceDigest(projection platformIntentProjectionResponse, authority string) (string, error) {
-	policy := platformconfig.NormalizePolicySnapshot(projection.Policy)
-	routes, err := platformconfig.ResolveRouteOrigins(projection.Intent.Routes, projection.RuntimeSnapshot, policy)
-	if err != nil {
-		return "", err
-	}
-	routes, err = platformconfig.ApplyRoutePolicyConstraints(routes, policy, projection.RuntimeSnapshot.CapturedAt)
-	if err != nil {
-		return "", err
-	}
-	routes, err = platformconfig.ApplyTrafficPolicyConstraints(routes, policy, projection.RuntimeSnapshot)
-	if err != nil {
-		return "", err
-	}
-	sort.Slice(routes, func(i, j int) bool {
-		if routes[i].Hostname != routes[j].Hostname {
-			return routes[i].Hostname < routes[j].Hostname
-		}
-		return routes[i].PathPrefix < routes[j].PathPrefix
-	})
-	// Endpoint eligibility can change when recovery evidence passes even when
-	// the current winner has not changed. Fingerprint identities, not heartbeat
-	// timestamps, so recovery is compiled on the next producer cycle.
-	type endpointIdentity struct {
-		EdgeID, EdgeGroupID string
-		A, AAAA             []string
-	}
-	endpoints := make([]endpointIdentity, 0, len(projection.RuntimeSnapshot.DNSEdgeEndpoints))
-	for _, endpoint := range projection.RuntimeSnapshot.DNSEdgeEndpoints {
-		addresses, addresses6 := append([]string(nil), endpoint.A...), append([]string(nil), endpoint.AAAA...)
-		sort.Strings(addresses)
-		sort.Strings(addresses6)
-		endpoints = append(endpoints, endpointIdentity{endpoint.EdgeID, endpoint.EdgeGroupID, addresses, addresses6})
-	}
-	sort.Slice(endpoints, func(i, j int) bool { return endpoints[i].EdgeID < endpoints[j].EdgeID })
-	source := struct {
-		Intent    platformconfig.PlatformIntent
-		Policy    platformconfig.PolicySnapshot
-		Authority string
-		Routes    []platformconfig.CompiledRoute
-		Endpoints []endpointIdentity
-	}{projection.Intent, projection.Policy, authority, routes, endpoints}
-	type assignment struct {
-		QualityState   string `json:"QualityState,omitempty"`
-		NodeID         string
-		Hostname       string
-		Type           string
-		Version        string
-		PrimaryEdgeID  string
-		OrderedEdgeIDs []string
-		Scope          string
-		PrimarySince   *time.Time
-	}
-	assignments := []assignment{}
-	for _, fact := range projection.RuntimeSnapshot.DNSSelections {
-		selection := fact.PhysicalSelection
-		if selection == nil {
-			continue
-		}
-		if err := model.ValidateDNSPhysicalSelection(selection); err != nil {
-			return "", err
-		}
-		assignments = append(assignments, assignment{NodeID: fact.NodeID, Hostname: fact.Hostname, Type: fact.Type,
-			QualityState: selection.QualityState,
-			Version:      selection.Version, PrimaryEdgeID: selection.PrimaryEdgeID, OrderedEdgeIDs: selection.OrderedEdgeIDs,
-			Scope: selection.Scope, PrimarySince: selection.PrimarySince})
-	}
-	if len(assignments) == 0 {
-		return platformconfig.Digest(source)
-	}
-	sort.Slice(assignments, func(left, right int) bool {
-		first, second := assignments[left], assignments[right]
-		return first.NodeID+"\x00"+first.Hostname+"\x00"+first.Type < second.NodeID+"\x00"+second.Hostname+"\x00"+second.Type
-	})
-	return platformconfig.Digest(struct {
-		Source              any
-		PhysicalAssignments []assignment
-	}{source, assignments})
+	return platformproducer.SourceDigest(projection.Intent, projection.Policy, projection.RuntimeSnapshot, authority)
 }
 
 func (s *Server) loadStaticPlatformIntent(id, digest string) (platformproducer.StaticIntentInput, error) {
@@ -709,50 +445,4 @@ func (s *Server) loadStaticPlatformIntent(id, digest string) (platformproducer.S
 		return platformproducer.StaticIntentInput{}, fmt.Errorf("static intent reference is not trusted")
 	}
 	return platformproducer.DecodeStaticIntent(a)
-}
-
-func (s *Server) ensurePlatformProducerInputs(ctx context.Context, compiled platformconfig.CompileResult, principal model.Principal) (platformConfigStoredInputs, error) {
-	inputs := []model.PlatformArtifact{compiled.IntentArtifact, compiled.PolicyArtifact}
-	for i, a := range inputs {
-		if err := ctx.Err(); err != nil {
-			return platformConfigStoredInputs{}, err
-		}
-		a.CreatedByType, a.CreatedByID = principal.ActorType, principal.ActorID
-		_, scope := store.NormalizePlatformArtifactScope(a.Scope)
-		if existing, err := s.store.GetPlatformArtifactByIdentity(a.ArtifactKind, scope, a.Generation); err == nil {
-			if existing.ArtifactKind != a.ArtifactKind || existing.ScopeKey != a.Scope.Key {
-				return platformConfigStoredInputs{}, store.ErrConflict
-			}
-			// Preserve the first creator. Ensure still compares every immutable
-			// content/metadata field and verifies the stored artifact's signature.
-			a.CreatedByType, a.CreatedByID = existing.CreatedByType, existing.CreatedByID
-		} else if !errors.Is(err, store.ErrNotFound) {
-			return platformConfigStoredInputs{}, err
-		}
-		stored, _, err := s.store.EnsurePlatformArtifact(a)
-		if err != nil {
-			return platformConfigStoredInputs{}, err
-		}
-		inputs[i], err = s.store.ValidatePlatformArtifact(stored.ID, []model.PlatformArtifactValidationResult{{Name: "platform_config.producer_input", Pass: true, Severity: model.RobustnessSeverityBlockPublish, Message: "deterministic compiler input validated"}})
-		if err != nil {
-			return platformConfigStoredInputs{}, err
-		}
-	}
-	return platformConfigStoredInputs{Intent: inputs[0], Policy: inputs[1]}, nil
-}
-
-func (s *Server) preservePlatformArtifactCreator(a *model.PlatformArtifact) error {
-	_, scope := store.NormalizePlatformArtifactScope(a.Scope)
-	existing, err := s.store.GetPlatformArtifactByIdentity(a.ArtifactKind, scope, a.Generation)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if existing.ArtifactKind != a.ArtifactKind || existing.ScopeKey != scope {
-		return store.ErrConflict
-	}
-	a.CreatedByType, a.CreatedByID = existing.CreatedByType, existing.CreatedByID
-	return nil
 }

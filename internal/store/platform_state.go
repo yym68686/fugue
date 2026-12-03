@@ -119,25 +119,29 @@ func (s *Store) CreatePlatformArtifact(in model.PlatformArtifact) (model.Platfor
 	if err != nil {
 		return model.PlatformArtifact{}, err
 	}
-	return s.pgCreatePlatformArtifact(artifact)
+	return s.pgCreatePlatformArtifact(context.Background(), artifact)
 }
 
 // EnsurePlatformArtifact creates an immutable generation once and otherwise
 // returns the existing equivalent artifact. A reused generation with different
 // signed inputs is a conflict rather than an update.
 func (s *Store) EnsurePlatformArtifact(in model.PlatformArtifact) (model.PlatformArtifact, bool, error) {
+	return s.EnsurePlatformArtifactContext(context.Background(), in)
+}
+
+func (s *Store) EnsurePlatformArtifactContext(ctx context.Context, in model.PlatformArtifact) (model.PlatformArtifact, bool, error) {
 	if NormalizePlatformArtifactKind(in.ArtifactKind) == model.PlatformArtifactKindHostedPathProposal {
 		return model.PlatformArtifact{}, false, ErrInvalidInput
 	}
-	return s.ensurePlatformArtifact(in)
+	return s.ensurePlatformArtifact(ctx, in)
 }
 
-func (s *Store) ensurePlatformArtifact(in model.PlatformArtifact) (model.PlatformArtifact, bool, error) {
+func (s *Store) ensurePlatformArtifact(ctx context.Context, in model.PlatformArtifact) (model.PlatformArtifact, bool, error) {
 	artifact, err := normalizePlatformArtifactForStore(in)
 	if err != nil {
 		return model.PlatformArtifact{}, false, err
 	}
-	return s.pgEnsurePlatformArtifact(artifact)
+	return s.pgEnsurePlatformArtifact(ctx, artifact)
 }
 
 func (s *Store) GetPlatformArtifactByIdentity(kind, scope, generation string) (model.PlatformArtifact, error) {
@@ -222,31 +226,35 @@ func (s *Store) GetPlatformArtifactContent(contentHash string) (model.PlatformAr
 }
 
 func (s *Store) ValidatePlatformArtifact(id string, results []model.PlatformArtifactValidationResult) (model.PlatformArtifact, error) {
+	return s.ValidatePlatformArtifactContext(context.Background(), id, results)
+}
+
+func (s *Store) ValidatePlatformArtifactContext(ctx context.Context, id string, results []model.PlatformArtifactValidationResult) (model.PlatformArtifact, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return model.PlatformArtifact{}, ErrInvalidInput
 	}
 	results = normalizePlatformArtifactValidationResults(results)
-	return s.pgValidatePlatformArtifact(id, results)
+	return s.pgValidatePlatformArtifact(ctx, id, results)
 }
 
 func (s *Store) ReleasePlatformArtifact(id string, req model.PlatformArtifactReleaseRequest, principal model.Principal) (model.PlatformArtifact, model.PlatformArtifactRelease, model.PlatformReleaseMessage, *model.PlatformLKGSnapshot, error) {
-	return s.releasePlatformArtifact(id, req, principal, nil)
+	return s.releasePlatformArtifact(context.Background(), id, req, principal, nil)
 }
 
-func (s *Store) releasePlatformArtifact(id string, req model.PlatformArtifactReleaseRequest, principal model.Principal, guard *platformProducerReleaseGuard) (model.PlatformArtifact, model.PlatformArtifactRelease, model.PlatformReleaseMessage, *model.PlatformLKGSnapshot, error) {
+func (s *Store) releasePlatformArtifact(ctx context.Context, id string, req model.PlatformArtifactReleaseRequest, principal model.Principal, guard *platformProducerReleaseGuard) (model.PlatformArtifact, model.PlatformArtifactRelease, model.PlatformReleaseMessage, *model.PlatformLKGSnapshot, error) {
 	channel := NormalizePlatformReleaseChannel(req.ReleaseChannel)
 	if channel == "" {
 		return model.PlatformArtifact{}, model.PlatformArtifactRelease{}, model.PlatformReleaseMessage{}, nil, ErrInvalidInput
 	}
-	return s.pgReleasePlatformArtifact(id, req, principal, guard)
+	return s.pgReleasePlatformArtifact(ctx, id, req, principal, guard)
 }
 
 func (s *Store) RollbackPlatformArtifact(id string, req model.PlatformArtifactRollbackRequest, principal model.Principal) (model.PlatformArtifact, model.PlatformArtifactRelease, model.PlatformReleaseMessage, *model.PlatformLKGSnapshot, error) {
-	return s.rollbackPlatformArtifact(id, req, principal, nil)
+	return s.rollbackPlatformArtifact(context.Background(), id, req, principal, nil)
 }
 
-func (s *Store) rollbackPlatformArtifact(id string, req model.PlatformArtifactRollbackRequest, principal model.Principal, guard *platformProducerReleaseGuard) (model.PlatformArtifact, model.PlatformArtifactRelease, model.PlatformReleaseMessage, *model.PlatformLKGSnapshot, error) {
+func (s *Store) rollbackPlatformArtifact(ctx context.Context, id string, req model.PlatformArtifactRollbackRequest, principal model.Principal, guard *platformProducerReleaseGuard) (model.PlatformArtifact, model.PlatformArtifactRelease, model.PlatformReleaseMessage, *model.PlatformLKGSnapshot, error) {
 	if strings.TrimSpace(req.ToGeneration) == "" || strings.TrimSpace(req.Reason) == "" {
 		return model.PlatformArtifact{}, model.PlatformArtifactRelease{}, model.PlatformReleaseMessage{}, nil, ErrInvalidInput
 	}
@@ -254,19 +262,19 @@ func (s *Store) rollbackPlatformArtifact(id string, req model.PlatformArtifactRo
 	if channel == "" {
 		return model.PlatformArtifact{}, model.PlatformArtifactRelease{}, model.PlatformReleaseMessage{}, nil, ErrInvalidInput
 	}
-	return s.pgRollbackPlatformArtifact(id, req, principal, guard)
+	return s.pgRollbackPlatformArtifact(ctx, id, req, principal, guard)
 }
 
 func (s *Store) VerifyPlatformArtifactReleaseLKG(releaseID string, req model.PlatformArtifactVerifyLKGRequest, principal model.Principal) (model.PlatformArtifact, model.PlatformArtifactRelease, model.PlatformReleaseMessage, *model.PlatformLKGSnapshot, error) {
-	return s.verifyPlatformArtifactReleaseLKG(releaseID, req, principal, nil)
+	return s.verifyPlatformArtifactReleaseLKG(context.Background(), releaseID, req, principal, nil)
 }
 
-func (s *Store) verifyPlatformArtifactReleaseLKG(releaseID string, req model.PlatformArtifactVerifyLKGRequest, principal model.Principal, guard *platformProducerReleaseGuard) (model.PlatformArtifact, model.PlatformArtifactRelease, model.PlatformReleaseMessage, *model.PlatformLKGSnapshot, error) {
+func (s *Store) verifyPlatformArtifactReleaseLKG(ctx context.Context, releaseID string, req model.PlatformArtifactVerifyLKGRequest, principal model.Principal, guard *platformProducerReleaseGuard) (model.PlatformArtifact, model.PlatformArtifactRelease, model.PlatformReleaseMessage, *model.PlatformLKGSnapshot, error) {
 	releaseID = strings.TrimSpace(releaseID)
 	if releaseID == "" {
 		return model.PlatformArtifact{}, model.PlatformArtifactRelease{}, model.PlatformReleaseMessage{}, nil, ErrInvalidInput
 	}
-	return s.pgVerifyPlatformArtifactReleaseLKG(releaseID, req, principal, guard)
+	return s.pgVerifyPlatformArtifactReleaseLKG(ctx, releaseID, req, principal, guard)
 }
 
 func (s *Store) GetActivePlatformArtifact(kind, scopeKey, channel string) (model.PlatformArtifact, model.PlatformArtifactRelease, bool, error) {
@@ -438,11 +446,15 @@ func (s *Store) ListPlatformAuthorityConsumersContext(ctx context.Context, kind,
 }
 
 func (s *Store) CreatePlatformExpectedConsumerSet(in model.PlatformExpectedConsumerSet) (model.PlatformExpectedConsumerSet, error) {
+	return s.CreatePlatformExpectedConsumerSetContext(context.Background(), in)
+}
+
+func (s *Store) CreatePlatformExpectedConsumerSetContext(ctx context.Context, in model.PlatformExpectedConsumerSet) (model.PlatformExpectedConsumerSet, error) {
 	set, err := normalizePlatformExpectedConsumerSetForStore(in)
 	if err != nil {
 		return model.PlatformExpectedConsumerSet{}, err
 	}
-	return s.pgCreatePlatformExpectedConsumerSet(set)
+	return s.pgCreatePlatformExpectedConsumerSet(ctx, set)
 }
 
 func (s *Store) GetPlatformExpectedConsumerSet(id string) (model.PlatformExpectedConsumerSet, error) {

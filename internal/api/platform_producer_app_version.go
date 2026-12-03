@@ -165,7 +165,7 @@ func (s *Server) compileProducedAppVersion(ctx context.Context, p platformproduc
 			return fail("current hosted custody unavailable")
 		}
 		custody, snapshot, tls = &old, old.PriorRuntime, *old.PriorTLS
-		source.hostedSource = old.Publication
+		source.HostedSource = old.Publication
 	} else {
 		tls, err = s.consumerAssignmentChild(base.Parent, model.PlatformArtifactKindCaddyRouteConfig)
 		if err != nil || tls.Status != model.PlatformArtifactStatusValidated || s.store.VerifyPlatformArtifactIntegrity(tls) != nil {
@@ -224,7 +224,7 @@ func (s *Server) compileProducedAppVersion(ctx context.Context, p platformproduc
 	if err != nil {
 		return nil, source, err
 	}
-	source.appVersion, err = (platformconfig.AppVersionPublication{
+	source.AppVersion, err = (platformconfig.AppVersionPublication{
 		TenantID: w.TenantID, AppID: w.AppID, Revision: w.Revision, BusinessDigest: business,
 		Predecessor: base.Release, LKGID: base.LKG.ID, LKGEvidence: base.LKG.VerificationEvidenceHash, ValidUntil: expires,
 	}).Encode()
@@ -233,7 +233,7 @@ func (s *Server) compileProducedAppVersion(ctx context.Context, p platformproduc
 	}
 	source.PolicyReleaseID, source.StaticIntentID, source.StaticIntentDigest = authority.ID, p.StaticIntentArtifactID, p.StaticIntentDigest
 	source.DNSPolicyID, source.DNSPolicyDigest = p.DNSPolicyArtifactID, p.DNSPolicyDigest
-	source.SourceDigest, err = platformconfig.Digest([]string{platformconfig.AppVersionPublicationMetadata, authority.ID, plan.ContentHash, source.appVersion})
+	source.SourceDigest, err = platformconfig.Digest([]string{platformconfig.AppVersionPublicationMetadata, authority.ID, plan.ContentHash, source.AppVersion})
 	if err != nil {
 		return nil, source, err
 	}

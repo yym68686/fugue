@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"io"
 	"time"
 
@@ -43,7 +44,18 @@ func (s *Store) EnsurePlatformCompilationInputsContext(ctx context.Context, c pl
 	// Comparison history is optional. Its bounded transaction reports failures
 	// through metrics, but cannot make an otherwise durable operational input
 	// unavailable or force a producer to reuse old observations.
-	_ = s.qualityEvidence.Admit(ctx, s.db, *c.QualityInput, c.ReleaseArtifact.Metadata[platformconfig.QualityEvidenceDigestMetadata], time.Now().UTC())
+	release, err := s.holdProducerWriteLane(ctx, true)
+	if err != nil {
+		return err
+	}
+	defer release()
+	var db interface {
+		BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
+	} = s.db
+	if session, ok := ctx.Value(producerPublicationSessionKey{}).(producerPublicationSession); ok {
+		db = session.conn
+	}
+	_ = s.qualityEvidence.Admit(ctx, db, *c.QualityInput, c.ReleaseArtifact.Metadata[platformconfig.QualityEvidenceDigestMetadata], time.Now().UTC())
 	return nil
 }
 

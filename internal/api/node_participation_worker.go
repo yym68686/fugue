@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"strconv"
 	"time"
+
+	"fugue/internal/platformproducer"
 )
 
 // StartBackgroundNodeParticipation executes the same UID-bound, lease-fenced
@@ -64,7 +66,7 @@ func (s *Server) StartBackgroundNodeParticipation(ctx context.Context, policyFil
 			})
 			cancel()
 		}
-		if !waitPlatformProducer(ctx, 2*time.Minute) {
+		if !platformproducer.WaitForPoll(ctx, 2*time.Minute) {
 			return
 		}
 	}

@@ -40,7 +40,14 @@ func (s *Store) EnsurePlatformCompilerInputPairContext(ctx context.Context, orig
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	tx, err := beginInputArchiveLockedTx(ctx, s.db, false, true, true)
+	release, err := s.holdProducerWriteLane(ctx, true)
+	if err != nil {
+		return err
+	}
+	defer release()
+	tx, err := beginInputArchiveLockedTxWithBegin(ctx, func(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error) {
+		return s.beginProducerWriteTx(ctx, opts, true)
+	}, false, true, true)
 	if err != nil {
 		return err
 	}

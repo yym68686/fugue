@@ -372,16 +372,3 @@ func setOfflineRecoveryFact(snapshot *platformconfig.RuntimeSnapshot, observatio
 	}
 	return nil
 }
-
-func pinOfflineRecoveryEvidence(parent *model.PlatformArtifact, snapshot platformconfig.RuntimeSnapshot) error {
-	fact, ok := snapshot.Facts[platformproducer.OfflineRecoveryFact]
-	if !ok {
-		return nil
-	}
-	raw, err := json.Marshal(fact)
-	if err != nil || len(raw) > platformproducer.MaxOfflineRecoveryEvidenceBytes {
-		return fmt.Errorf("recovery evidence exceeds bound")
-	}
-	parent.Metadata[platformproducer.OfflineRecoveryMetadata] = string(raw)
-	return nil
-}

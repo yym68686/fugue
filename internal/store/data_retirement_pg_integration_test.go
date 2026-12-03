@@ -32,8 +32,8 @@ func TestWorkspaceRetirementPolicyEnableRechecksTargetInsideFence(t *testing.T) 
 	}
 	mock.ExpectQuery(`SELECT body FROM fugue_storage_maintenance_jobs`).WithArgs("retiring-dataset").
 		WillReturnRows(sqlmock.NewRows([]string{"body"}).AddRow(raw))
-	mock.ExpectExec(`SELECT pg_advisory_unlock`).WithArgs(DataReferenceLock).
-		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery(`SELECT pg_advisory_unlock`).WithArgs(DataReferenceLock).
+		WillReturnRows(sqlmock.NewRows([]string{"released"}).AddRow(true))
 	if _, err = s.SetBackupPolicyEnabled(policy.ID, "", true, true, ""); !errors.Is(err, ErrDataWorkspaceRetiring) {
 		t.Fatal("changed target escaped the retirement fence", err)
 	}

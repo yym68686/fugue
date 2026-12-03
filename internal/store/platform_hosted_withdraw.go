@@ -87,7 +87,15 @@ func (s *Store) WithdrawHostedSelection(ctx context.Context, source pc.HostedAdd
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
+	if err := checkProducerTargetScope(ctx, pc.GlobalScopeKey); err != nil {
+		return 0, err
+	}
+	release, err := s.holdProducerWriteLane(ctx, true)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+	tx, err := s.beginProducerPublicationTx(ctx, true)
 	if err != nil {
 		return 0, err
 	}

@@ -210,7 +210,7 @@ func TestProducerPreservesInputAuthorsAndRejectsConflictingContent(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	inputs, err := server.ensurePlatformProducerInputs(context.Background(), compiled, platformProducerPrincipal())
+	inputs, err := state.EnsurePlatformProducerInputs(t.Context(), compiled, platformProducerPrincipal())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestProducerPreservesInputAuthorsAndRejectsConflictingContent(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = server.ensurePlatformProducerInputs(context.Background(), changed, platformProducerPrincipal()); !errors.Is(err, store.ErrConflict) {
+	if _, err = state.EnsurePlatformProducerInputs(t.Context(), changed, platformProducerPrincipal()); !errors.Is(err, store.ErrConflict) {
 		t.Fatal("same input generation accepted other content", err)
 	}
 	a, err := state.GetPlatformArtifact(original.IntentArtifact.ID)

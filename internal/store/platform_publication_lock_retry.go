@@ -13,7 +13,14 @@ import (
 // apply or commit error is classified at this boundary.
 func (s *Store) consumePreparedPublicationInput(ctx context.Context, guard *platformProducerReleaseGuard, proof *compilerInputActivationProof, pins []compilerInputPinBinding, lock, apply func(context.Context, *sql.Tx) error) error {
 	admit := func(ctx context.Context) error {
-		return s.consumePreparedCompilerInput(ctx, proof, pins, false, lock, apply)
+		release, err := s.holdProducerWriteLane(ctx, guard != nil)
+		if err != nil {
+			return err
+		}
+		defer release()
+		return s.consumePreparedCompilerInputWithBegin(ctx, proof, pins, false, func(ctx context.Context) (*sql.Tx, error) {
+			return s.beginProducerPublicationTx(ctx, guard != nil)
+		}, lock, apply)
 	}
 	if guard == nil {
 		return admit(ctx)
@@ -61,6 +68,9 @@ func pgLockPublicationAdmissionPolicy(ctx context.Context, tx *sql.Tx, guard *pl
 	scope, err := pgProducerPolicyScope(ctx, tx, guard)
 	if err != nil {
 		return err
+	}
+	if session, ok := ctx.Value(producerPublicationSessionKey{}).(producerPublicationSession); ok && session.scope != scope {
+		return ErrConflict
 	}
 	return pgLockPublicationAdmissionScope(ctx, tx, scope, true, true, "admission-producer-policy-lock")
 }

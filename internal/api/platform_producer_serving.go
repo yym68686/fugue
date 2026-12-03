@@ -91,7 +91,7 @@ func (s *Server) reconcilePendingProducedTraffic(ctx context.Context, policy pla
 				if err := ctx.Err(); err != nil {
 					return true, err
 				}
-				_, _, _, _, err := s.store.VerifyProducedTrafficRecoveryLKG(state.full.ID, authority.ID, state.lkg.ArtifactID,
+				_, _, _, _, err := s.store.VerifyProducedTrafficRecoveryLKGContext(ctx, state.full.ID, authority.ID, state.lkg.ArtifactID,
 					model.PlatformArtifactVerifyLKGRequest{FencingToken: state.full.FencingToken, Reason: "producer recovery verified by fresh actual consumer evidence", Evidence: model.PlatformArtifactVerificationEvidence{ConsumerConvergence: true, LocalProbe: true, PlatformEvidence: true, WatchWindow: true, BaselineMonotonic: true, DatabaseRollbackCompatible: true, EvidenceRefs: []string{state.fullArtifact.ID, state.full.ID}}}, principal)
 				if err == nil {
 					s.appendAudit(principal, "platform_config.recovery_verified", "platform_release_set", state.fullArtifact.ID, "", map[string]string{"policy_release_id": authority.ID, "release_id": state.full.ID})
@@ -114,9 +114,9 @@ func (s *Server) reconcilePendingProducedTraffic(ctx context.Context, policy pla
 		var release model.PlatformArtifactRelease
 		var err error
 		if obsoleteGray {
-			artifact, release, _, _, err = s.store.RollbackObsoleteProducedGray(parent.ID, parent.ContentHash, current.ID, authority.ID, state.full.ID, state.lkg.ArtifactID, request, principal)
+			artifact, release, _, _, err = s.store.RollbackObsoleteProducedGrayContext(ctx, parent.ID, parent.ContentHash, current.ID, authority.ID, state.full.ID, state.lkg.ArtifactID, request, principal)
 		} else {
-			artifact, release, _, _, err = s.store.RollbackProducedTraffic(parent.ID, current.ID, authority.ID, state.full.ID, state.lkg.ArtifactID, request, principal)
+			artifact, release, _, _, err = s.store.RollbackProducedTrafficContext(ctx, parent.ID, current.ID, authority.ID, state.full.ID, state.lkg.ArtifactID, request, principal)
 		}
 		if err != nil {
 			return true, err
@@ -186,7 +186,7 @@ func (s *Server) reconcilePendingProducedTraffic(ctx context.Context, policy pla
 		if err := ctx.Err(); err != nil {
 			return true, err
 		}
-		artifact, release, _, _, err := s.store.ReleaseProducedTrafficArtifact(parent.ID, authority.ID, model.PlatformArtifactReleaseChannelFull, state.full.ID, state.full.ID, state.lkg.ArtifactID, "", principal)
+		artifact, release, _, _, err := s.store.ReleaseProducedTrafficArtifactContext(ctx, parent.ID, authority.ID, model.PlatformArtifactReleaseChannelFull, state.full.ID, state.full.ID, state.lkg.ArtifactID, "", principal)
 		if err != nil {
 			return true, err
 		}
@@ -200,7 +200,7 @@ func (s *Server) reconcilePendingProducedTraffic(ctx context.Context, policy pla
 	if err := ctx.Err(); err != nil {
 		return true, err
 	}
-	_, _, _, _, err = s.store.VerifyProducedTrafficLKG(current.ID, authority.ID, state.lkg.ArtifactID, model.PlatformArtifactVerifyLKGRequest{FencingToken: current.FencingToken, Reason: "producer full publication verified by fresh actual consumer evidence", Evidence: model.PlatformArtifactVerificationEvidence{ConsumerConvergence: true, LocalProbe: true, PlatformEvidence: true, WatchWindow: true, BaselineMonotonic: true, DatabaseRollbackCompatible: true, EvidenceRefs: []string{parent.ID, current.ID}}}, principal)
+	_, _, _, _, err = s.store.VerifyProducedTrafficLKGContext(ctx, current.ID, authority.ID, state.lkg.ArtifactID, model.PlatformArtifactVerifyLKGRequest{FencingToken: current.FencingToken, Reason: "producer full publication verified by fresh actual consumer evidence", Evidence: model.PlatformArtifactVerificationEvidence{ConsumerConvergence: true, LocalProbe: true, PlatformEvidence: true, WatchWindow: true, BaselineMonotonic: true, DatabaseRollbackCompatible: true, EvidenceRefs: []string{parent.ID, current.ID}}}, principal)
 	if err == nil {
 		s.appendAudit(principal, "platform_config.serving_verified", "platform_release_set", parent.ID, "", map[string]string{"policy_release_id": authority.ID, "release_id": current.ID})
 	}
@@ -298,7 +298,7 @@ func (s *Server) stageProducedTraffic(ctx context.Context, policy platformproduc
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	artifact, release, _, _, err := s.store.ReleaseProducedTrafficArtifact(parent.ID, authority.ID, model.PlatformArtifactReleaseChannelGray, state.gray.ID, state.full.ID, state.lkg.ArtifactID, policy.Serving.CanaryRuleRef, platformProducerPrincipal())
+	artifact, release, _, _, err := s.store.ReleaseProducedTrafficArtifactContext(ctx, parent.ID, authority.ID, model.PlatformArtifactReleaseChannelGray, state.gray.ID, state.full.ID, state.lkg.ArtifactID, policy.Serving.CanaryRuleRef, platformProducerPrincipal())
 	if err != nil {
 		return err
 	}

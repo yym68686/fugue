@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -13,8 +12,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
-	"fugue/internal/platformsafety"
-	"fugue/internal/store"
+	"fugue/internal/platformproducer/retainedtraffic"
 )
 
 type retainedTrafficSource struct {
@@ -50,36 +48,21 @@ func (s *Server) readRetainedTrafficSource(ctx context.Context, scope string) (r
 type trafficSourceObservation func(context.Context, string) (retainedTrafficSource, error)
 
 func (s *Server) readBoundTrafficSource(ctx context.Context, scope string, observe trafficSourceObservation) (retainedTrafficSource, error) {
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-	source, err := observe(ctx, scope)
-	if err != nil {
-		return source, err
-	}
-	reads := []store.PlatformInputReadSelection{{ArtifactID: source.parent.ID, ContentHash: source.parent.ContentHash,
-		ReleaseID: source.release.ID, LKGKind: source.lkg.ArtifactKind, LKGScope: source.lkg.ScopeKey, LKG: &source.lkg},
-		{ArtifactID: source.route.ID, ContentHash: source.route.ContentHash}}
-	for _, input := range source.inputs {
-		reads = append(reads, store.PlatformInputReadSelection{ArtifactID: input.ID, ContentHash: input.ContentHash})
-	}
-	if err := s.store.CheckPlatformInputRead(ctx, reads); err != nil {
-		return source, fmt.Errorf("retained partition complete input proof unavailable: %w", err)
-	}
-	// Re-run the original full selection, convergence, lineage and input read.
-	// A still-signed old publication cannot borrow a successor's current LKG,
-	// and rereading never renews the original input observation timestamps.
-	current, err := observe(ctx, scope)
-	if err != nil || !reflect.DeepEqual(source, current) || ctx.Err() != nil {
-		return source, fmt.Errorf("retained partition source changed during read")
-	}
-	return source, nil
+	source, err := retainedtraffic.ReadBound(ctx, scope, func(ctx context.Context, scope string) (retainedtraffic.Source, error) {
+		old, err := observe(ctx, scope)
+		return retainedtraffic.Source{
+			Parent: old.parent, Route: old.route, Release: old.release, LKG: old.lkg,
+			Intent: old.intent, Policy: old.policy, Snapshot: old.snapshot, Routes: old.routes, Inputs: old.inputs,
+		}, err
+	}, s.store.CheckPlatformInputRead)
+	return fromRetainedTrafficSource(source), err
 }
 
 func (s *Server) observeRetainedTrafficSource(ctx context.Context, scope string) (retainedTrafficSource, error) {
 	return s.observeBoundTrafficSource(ctx, scope, true)
 }
 
-var errFullConsumerNotConverged = errors.New("retained partition current consumer evidence unavailable")
+var errFullConsumerNotConverged = retainedtraffic.ErrFullConsumerNotConverged
 
 func (s *Server) observeHostedDraftBase(ctx context.Context, scope string) (retainedTrafficSource, error) {
 	if scope != platformconfig.GlobalScopeKey {
@@ -89,69 +72,18 @@ func (s *Server) observeHostedDraftBase(ctx context.Context, scope string) (reta
 }
 
 func (s *Server) observeBoundTrafficSource(ctx context.Context, scope string, requireLiveConvergence bool) (retainedTrafficSource, error) {
-	var source retainedTrafficSource
-	parent, release, found, err := s.store.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, scope, "full")
-	if err != nil || !found || release.VerificationState != model.PlatformArtifactVerificationStateVerified || release.VerifiedLKGGeneration != parent.Generation || !s.validateReleaseSetReferences(parent).Pass {
-		return source, fmt.Errorf("retained partition has no verified full source")
+	source, err := (retainedtraffic.Observer{
+		Store: s.store, Keyring: s.bundleKeyring(), CheckConsumers: s.checkReleaseConsumerSets,
+	}).Observe(ctx, scope, requireLiveConvergence)
+	return fromRetainedTrafficSource(source), err
+}
+
+func fromRetainedTrafficSource(source retainedtraffic.Source) retainedTrafficSource {
+	return retainedTrafficSource{
+		parent: source.Parent, route: source.Route, release: source.Release, lkg: source.LKG,
+		intent: source.Intent, policy: source.Policy, snapshot: source.Snapshot,
+		routes: source.Routes, inputs: source.Inputs,
 	}
-	lkg, err := s.store.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, scope)
-	if err != nil || lkg == nil || lkg.VerifiedByReleaseID != release.ID || !platformsafety.EvaluatePlatformLKGSnapshot(*lkg, parent, s.bundleKeyring(), time.Now().UTC()).Pass {
-		return source, fmt.Errorf("retained partition positive LKG unavailable")
-	}
-	route, err := s.consumerAssignmentChild(parent, model.PlatformArtifactKindEdgeRouteBundle)
-	if err != nil || !platformsafety.EvaluateArtifactIntegrity(route, s.bundleKeyring()).Pass {
-		return source, fmt.Errorf("retained partition route signature unavailable")
-	}
-	for _, in := range []struct {
-		kind, generation string
-		target           any
-	}{
-		{model.PlatformArtifactKindPlatformIntent, parent.Metadata["intent_generation"], &source.intent},
-		{model.PlatformArtifactKindPolicySnapshot, parent.Metadata["policy_generation"], &source.policy},
-	} {
-		a, err := s.store.GetPlatformArtifactByIdentity(in.kind, scope, in.generation)
-		if err != nil || a.Status != model.PlatformArtifactStatusValidated || !platformsafety.EvaluateArtifactIntegrity(a, s.bundleKeyring()).Pass {
-			return source, fmt.Errorf("retained partition source input unavailable")
-		}
-		raw, err := json.Marshal(a.Content)
-		if err != nil || json.Unmarshal(raw, in.target) != nil {
-			return source, fmt.Errorf("retained partition source input invalid")
-		}
-		source.inputs = append(source.inputs, a)
-	}
-	if digest, _ := platformconfig.Digest(source.intent); digest != parent.Metadata["intent_digest"] {
-		return source, fmt.Errorf("retained partition intent lineage differs")
-	}
-	if digest, _ := platformconfig.Digest(source.policy); digest != parent.Metadata["policy_digest"] {
-		return source, fmt.Errorf("retained partition policy lineage differs")
-	}
-	var routes []platformconfig.CompiledRoute
-	raw, _ := json.Marshal(route.Content["routes"])
-	if json.Unmarshal(raw, &routes) != nil {
-		return source, fmt.Errorf("retained partition route payload invalid")
-	}
-	source.routes = map[string][]platformconfig.CompiledRoute{}
-	for _, r := range routes {
-		source.routes[r.TenantID+"\x00"+r.AppID] = append(source.routes[r.TenantID+"\x00"+r.AppID], r)
-	}
-	source.parent, source.route, source.release, source.lkg = parent, route, release, *lkg
-	if gate := s.checkReleaseConsumerSets(ctx, parent, requireLiveConvergence); !gate.Pass {
-		if requireLiveConvergence && gate.Evidence["expected_consumer_set_id"] != "" {
-			return source, errFullConsumerNotConverged
-		}
-		return source, fmt.Errorf("retained partition current consumer evidence unavailable: %s", gate.Message)
-	}
-	// Preserve the independently checked authority and signed route on a body
-	// read failure. This partial result never authorizes reuse: it only lets the
-	// handoff guard distinguish an unreadable positive source from no source.
-	source.snapshot, err = s.store.GetPlatformArtifactRuntimeInputContext(ctx, parent)
-	if err != nil {
-		return source, fmt.Errorf("retained partition source observations unavailable: %w", err)
-	}
-	if source.snapshot.IntentGeneration != source.intent.Generation || source.snapshot.PolicyGeneration != source.policy.Generation {
-		return source, fmt.Errorf("retained partition source observation lineage differs")
-	}
-	return source, nil
 }
 
 // The oldest input timestamp is not renewed by capture or by a new publication.

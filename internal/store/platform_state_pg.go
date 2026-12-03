@@ -42,11 +42,16 @@ func (s *Store) deduplicatePlatformArtifactContent(ctx context.Context) (int, er
 // bounded, and this does not extend any proof, heartbeat or LKG validity.
 const platformPublicationTransactionTimeout = 30 * time.Second
 
-func (s *Store) pgCreatePlatformArtifact(artifact model.PlatformArtifact) (model.PlatformArtifact, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (s *Store) pgCreatePlatformArtifact(parent context.Context, artifact model.PlatformArtifact) (model.PlatformArtifact, error) {
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
+	release, err := s.holdProducerWriteLane(ctx, true)
+	if err != nil {
+		return model.PlatformArtifact{}, err
+	}
+	defer release()
 	reference := s.storagePolicy.ArtifactReferencesEnabled()
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginProducerPublicationTx(ctx, true)
 	if err != nil {
 		return model.PlatformArtifact{}, err
 	}
@@ -78,7 +83,10 @@ func (s *Store) pgCreatePlatformArtifact(artifact model.PlatformArtifact) (model
 	return out, nil
 }
 
-func (s *Store) pgEnsurePlatformArtifact(artifact model.PlatformArtifact) (model.PlatformArtifact, bool, error) {
+func (s *Store) pgEnsurePlatformArtifact(ctx context.Context, artifact model.PlatformArtifact) (model.PlatformArtifact, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return model.PlatformArtifact{}, false, err
+	}
 	existing, err := s.pgGetPlatformArtifactByIdentity(artifact.ArtifactKind, artifact.ScopeKey, artifact.Generation)
 	if err == nil {
 		if err := ensurePlatformArtifactEquivalent(existing, artifact, s.platformArtifactSigningKeyring()); err != nil {
@@ -90,7 +98,7 @@ func (s *Store) pgEnsurePlatformArtifact(artifact model.PlatformArtifact) (model
 		return model.PlatformArtifact{}, false, err
 	}
 
-	created, createErr := s.pgCreatePlatformArtifact(artifact)
+	created, createErr := s.pgCreatePlatformArtifact(ctx, artifact)
 	if createErr == nil {
 		return created, true, nil
 	}
@@ -317,15 +325,26 @@ LIMIT 1`
 	return scan(db.QueryRowContext(ctx, query, idOrGeneration))
 }
 
-func (s *Store) pgValidatePlatformArtifact(id string, results []model.PlatformArtifactValidationResult) (model.PlatformArtifact, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (s *Store) pgValidatePlatformArtifact(parent context.Context, id string, results []model.PlatformArtifactValidationResult) (model.PlatformArtifact, error) {
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	validationJSON, err := marshalJSON(results)
 	if err != nil {
 		return model.PlatformArtifact{}, err
 	}
 	status := platformArtifactStatusFromValidation(results)
-	out, err := scanPlatformArtifact(s.db.QueryRowContext(ctx, `
+	var db platformStateDB = s.db
+	// On the producer path this write is performed on the election session,
+	// never on a replacement connection. HTTP and other callers are unchanged.
+	if session, ok := ctx.Value(producerPublicationSessionKey{}).(producerPublicationSession); ok {
+		release, err := s.holdProducerWriteLane(ctx, true)
+		if err != nil {
+			return model.PlatformArtifact{}, err
+		}
+		defer release()
+		db = session.conn
+	}
+	out, err := scanPlatformArtifact(db.QueryRowContext(ctx, `
 UPDATE fugue_platform_artifacts
 SET status = $2, validation_results_json = $3::jsonb, updated_at = $4
 WHERE (id = $1 OR generation = $1) AND artifact_kind <> $5
@@ -338,8 +357,8 @@ RETURNING id, artifact_kind, scope_key, scope_json, schema_version, generation, 
 	return out, nil
 }
 
-func (s *Store) pgReleasePlatformArtifact(id string, req model.PlatformArtifactReleaseRequest, principal model.Principal, guard *platformProducerReleaseGuard) (resultArtifact model.PlatformArtifact, resultRelease model.PlatformArtifactRelease, resultMessage model.PlatformReleaseMessage, resultLKG *model.PlatformLKGSnapshot, resultErr error) {
-	ctx, cancel := context.WithTimeout(context.Background(), platformPublicationTransactionTimeout)
+func (s *Store) pgReleasePlatformArtifact(parent context.Context, id string, req model.PlatformArtifactReleaseRequest, principal model.Principal, guard *platformProducerReleaseGuard) (resultArtifact model.PlatformArtifact, resultRelease model.PlatformArtifactRelease, resultMessage model.PlatformReleaseMessage, resultLKG *model.PlatformLKGSnapshot, resultErr error) {
+	ctx, cancel := context.WithTimeout(parent, platformPublicationTransactionTimeout)
 	defer cancel()
 	ctx, trace := startPlatformMutationTrace(ctx, "platform-release")
 	defer func() { resultErr = trace.finish(resultErr) }()
@@ -605,8 +624,8 @@ func (s *Store) pgReleasePlatformArtifactInTransaction(ctx context.Context, tx *
 	return artifact, release, message, lkg, nil
 }
 
-func (s *Store) pgRollbackPlatformArtifact(id string, req model.PlatformArtifactRollbackRequest, principal model.Principal, guard *platformProducerReleaseGuard) (resultArtifact model.PlatformArtifact, resultRelease model.PlatformArtifactRelease, resultMessage model.PlatformReleaseMessage, resultLKG *model.PlatformLKGSnapshot, resultErr error) {
-	ctx, cancel := context.WithTimeout(context.Background(), platformPublicationTransactionTimeout)
+func (s *Store) pgRollbackPlatformArtifact(parent context.Context, id string, req model.PlatformArtifactRollbackRequest, principal model.Principal, guard *platformProducerReleaseGuard) (resultArtifact model.PlatformArtifact, resultRelease model.PlatformArtifactRelease, resultMessage model.PlatformReleaseMessage, resultLKG *model.PlatformLKGSnapshot, resultErr error) {
+	ctx, cancel := context.WithTimeout(parent, platformPublicationTransactionTimeout)
 	defer cancel()
 	ctx, trace := startPlatformMutationTrace(ctx, "platform-rollback")
 	defer func() { resultErr = trace.finish(resultErr) }()
@@ -850,8 +869,8 @@ func (s *Store) pgRollbackPlatformArtifactInTransaction(ctx context.Context, tx 
 	return target, release, message, lkg, nil
 }
 
-func (s *Store) pgVerifyPlatformArtifactReleaseLKG(releaseID string, req model.PlatformArtifactVerifyLKGRequest, principal model.Principal, guard *platformProducerReleaseGuard) (resultArtifact model.PlatformArtifact, resultRelease model.PlatformArtifactRelease, resultMessage model.PlatformReleaseMessage, resultLKG *model.PlatformLKGSnapshot, resultErr error) {
-	ctx, cancel := context.WithTimeout(context.Background(), platformPublicationTransactionTimeout)
+func (s *Store) pgVerifyPlatformArtifactReleaseLKG(parent context.Context, releaseID string, req model.PlatformArtifactVerifyLKGRequest, principal model.Principal, guard *platformProducerReleaseGuard) (resultArtifact model.PlatformArtifact, resultRelease model.PlatformArtifactRelease, resultMessage model.PlatformReleaseMessage, resultLKG *model.PlatformLKGSnapshot, resultErr error) {
+	ctx, cancel := context.WithTimeout(parent, platformPublicationTransactionTimeout)
 	defer cancel()
 	ctx, trace := startPlatformMutationTrace(ctx, "platform-lkg-verify")
 	defer func() { resultErr = trace.finish(resultErr) }()
@@ -1726,7 +1745,7 @@ WHERE artifact_kind = $1 AND scope_key = $2`
 	return messages, nil
 }
 
-func (s *Store) pgCreatePlatformExpectedConsumerSet(set model.PlatformExpectedConsumerSet) (model.PlatformExpectedConsumerSet, error) {
+func (s *Store) pgCreatePlatformExpectedConsumerSet(parent context.Context, set model.PlatformExpectedConsumerSet) (model.PlatformExpectedConsumerSet, error) {
 	raw, err := json.Marshal(set)
 	if err != nil || len(raw) > compilerInputHotArtifactBytes {
 		return model.PlatformExpectedConsumerSet{}, ErrInvalidInput
@@ -1735,14 +1754,32 @@ func (s *Store) pgCreatePlatformExpectedConsumerSet(set model.PlatformExpectedCo
 	if err := json.Unmarshal(raw, &intentSet); err != nil {
 		return model.PlatformExpectedConsumerSet{}, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(parent, time.Minute)
 	defer cancel()
 	proof, pins, err := s.prepareCompilerInputConsumer(ctx, compilerInputConsumerIntent{prospective: &intentSet, expectedID: intentSet.ID, bytes: len(raw)})
 	if err != nil {
 		return model.PlatformExpectedConsumerSet{}, err
 	}
+	releaseLane, err := s.holdProducerWriteLane(ctx, true)
+	if err != nil {
+		return model.PlatformExpectedConsumerSet{}, err
+	}
+	defer releaseLane()
 	var out model.PlatformExpectedConsumerSet
-	err = s.consumePreparedCompilerInput(ctx, proof, pins, false, func(ctx context.Context, tx *sql.Tx) error {
+	err = s.consumePreparedCompilerInputWithBegin(ctx, proof, pins, false, func(ctx context.Context) (*sql.Tx, error) {
+		return s.beginProducerPublicationTx(ctx, true)
+	}, func(ctx context.Context, tx *sql.Tx) error {
+		if _, ok := ctx.Value(producerPublicationSessionKey{}).(producerPublicationSession); ok {
+			// Bind the producer to the parent publication's authority, not the
+			// child artifact scope. A release can contain scoped consumers.
+			release, err := pgGetPlatformArtifactRelease(ctx, tx, intentSet.ArtifactReleaseID, false)
+			if err != nil {
+				return mapDBErr(err)
+			}
+			if checkProducerTargetScope(ctx, release.ScopeKey) != nil || release.ArtifactID != intentSet.ReleaseSetID || release.ArtifactKind != model.PlatformArtifactKindReleaseSet {
+				return ErrConflict
+			}
+		}
 		return pgLockPromotionScope(ctx, tx, intentSet.ScopeKey, false)
 	}, func(ctx context.Context, tx *sql.Tx) error {
 		if err := s.validateHostedRouteTLSExpectations(pgDNSRouteSourceReader(ctx, tx), intentSet); err != nil {

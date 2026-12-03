@@ -12,6 +12,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
+	"fugue/internal/platformproducer/materialization"
 )
 
 func TestSingleCapacityRoundRestoresPublishedMembershipAndSurvivesRestart(t *testing.T) {
@@ -43,7 +44,7 @@ func TestSingleCapacityRoundRestoresPublishedMembershipAndSurvivesRestart(t *tes
 		t.Fatal("single success did not restore candidate membership", err)
 	}
 	parent := model.PlatformArtifact{Metadata: map[string]string{}, Provenance: model.PlatformArtifactProvenance{SignedAt: later}}
-	if err := pinOfflineRecoveryEvidence(&parent, projection.RuntimeSnapshot); err != nil {
+	if err := materialization.PinOfflineRecoveryEvidence(&parent, projection.RuntimeSnapshot); err != nil {
 		t.Fatal(err)
 	}
 	if frozen, err := platformproducer.PublicationOfflineHolds(parent, input.OfflineEdges); err != nil || len(frozen) != 0 {

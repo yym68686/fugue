@@ -19,7 +19,7 @@ func TestHostedAddressProducerPersistsAuthenticatedOperationalInput(t *testing.T
 	req.Policy.RuntimeInputMode = pc.RuntimeInputConfigurationV1
 	req.OmitOriginalInput = true
 	pin := cell.PreviousTrafficPublication.Reference
-	src := platformCompilationSource{PolicyReleaseID: "policy-source", SourceDigest: pin.RouteArtifactDigest, StaticIntentID: "static-source", StaticIntentDigest: pin.TLSArtifactDigest, DNSPolicyID: "dns-policy-source", DNSPolicyDigest: pin.DNSArtifactDigest, hostedSource: pin}
+	src := platformCompilationSource{PolicyReleaseID: "policy-source", SourceDigest: pin.RouteArtifactDigest, StaticIntentID: "static-source", StaticIntentDigest: pin.TLSArtifactDigest, DNSPolicyID: "dns-policy-source", DNSPolicyDigest: pin.DNSArtifactDigest, HostedSource: pin}
 	req.RuntimeSnapshot.Facts = map[string]any{"configuration_producer": map[string]any{"policy_release_id": src.PolicyReleaseID, "source_digest": src.SourceDigest, "static_intent_artifact_id": src.StaticIntentID, "static_intent_digest": src.StaticIntentDigest, "dns_policy_artifact_id": src.DNSPolicyID, "dns_policy_digest": src.DNSPolicyDigest}}
 	ordinary, e := pc.Compile(req)
 	if e != nil {

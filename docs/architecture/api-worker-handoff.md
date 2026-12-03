@@ -28,6 +28,33 @@ connection preparation are not durable background operations.
 
 Record production ownership against an exact release receipt for each transfer.
 
+### Platform producer compatibility
+
+The API remains the platform producer during the session-fence step. The
+existing global and per-policy PostgreSQL elections are unchanged. Automatic
+release, rollback, LKG verification, compiler persistence, consumer preparation
+and hosted offer/withdrawal use the exact connection owning that election.
+An obsolete round cannot continue those effects through another pooled
+connection. The offline recovery scheduler has a separate election, linked
+to its checkpoint writes; independent capacity reporting keeps its existing
+admission protocol. Interactive publication calls do not inherit scheduler
+authority.
+
+The release lane and its verified LKG remain the publication cursor. After
+session loss a new leader rereads them and continues the exact eligible
+release; it does not promote a candidate merely because a prior operation
+timed out. Compiler outputs are immutable or replay-checked. Offline recovery
+keeps its last persisted attempt; an interrupted probe has no success to
+count and can be retried when the existing tick permits it.
+
+This compatibility boundary is not an ownership transfer. Before Guardian
+writes, every old API that can bypass the boundary must be excluded from the
+rollback floor, and the handoff and its reversal must be enforced by durable
+database authority. Guardian must use separately scoped reads and writes
+and publication signing, not the API's general database credentials. Monitor
+independent API rollouts, producer session loss, and handoff reversal before
+removing API execution and access.
+
 ### Passive ASN diagnostic identity standby
 
 The initial `observation-identity` Deployment is an isolated denial target, not

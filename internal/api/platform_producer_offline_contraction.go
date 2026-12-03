@@ -644,10 +644,10 @@ func (s *Server) prepareOfflineContraction(ctx context.Context, policy platformp
 	}
 	provenance = platformCompilationSource{PolicyReleaseID: authority.ID, SourceDigest: digest, StaticIntentID: policy.StaticIntentArtifactID,
 		StaticIntentDigest: policy.StaticIntentDigest, DNSPolicyID: policy.DNSPolicyArtifactID, DNSPolicyDigest: policy.DNSPolicyDigest,
-		offlinePredecessor: model.PlatformPublicationPrecondition{ArtifactID: source.Publication.ReleaseSetID, ContentHash: source.Publication.ReleaseSetDigest,
+		OfflinePredecessor: model.PlatformPublicationPrecondition{ArtifactID: source.Publication.ReleaseSetID, ContentHash: source.Publication.ReleaseSetDigest,
 			ReleaseID: source.Publication.ReleaseID, FencingToken: source.Publication.FencingToken}}
 	if len(compiled.InputSnapshot.HostedAddressReservations) > 0 {
-		provenance.hostedSource = source.Publication
+		provenance.HostedSource = source.Publication
 	}
 	return &compiled, provenance, nil
 }

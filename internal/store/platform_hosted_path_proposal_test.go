@@ -38,7 +38,7 @@ func TestHostedProposalPureDraftCannotBecomeAnAssignment(t *testing.T) {
 	if _, _, err = s.EnsurePlatformArtifact(draft); err == nil {
 		t.Fatal("generic ensure accepted")
 	}
-	a, created, err := s.ensurePlatformArtifact(draft)
+	a, created, err := s.ensurePlatformArtifact(t.Context(), draft)
 	if err != nil || !created || s.VerifyPlatformArtifactIntegrity(a) != nil {
 		t.Fatal("signed draft", err)
 	}
@@ -46,7 +46,7 @@ func TestHostedProposalPureDraftCannotBecomeAnAssignment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, created, err := s.ensurePlatformArtifact(retried)
+	b, created, err := s.ensurePlatformArtifact(t.Context(), retried)
 	if err != nil || created || a.ID != b.ID || !a.CreatedAt.Equal(b.CreatedAt) {
 		t.Fatal("refreshed evidence on retry", err)
 	}

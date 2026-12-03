@@ -52,7 +52,15 @@ func (s *Store) OfferCompiledHostedPreparation(parent context.Context, source pc
 	if err != nil {
 		return 0, fmt.Errorf("materialize reversible host program: %w", err)
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	if err := checkProducerTargetScope(ctx, pc.GlobalScopeKey); err != nil {
+		return 0, err
+	}
+	release, err := s.holdProducerWriteLane(ctx, true)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+	tx, err := s.beginProducerPublicationTx(ctx, true)
 	if err != nil {
 		return 0, err
 	}

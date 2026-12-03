@@ -30,7 +30,7 @@ func TestPlatformProducerGuardPostgres(t *testing.T) {
 }
 
 func testPlatformProducerGuard(t *testing.T, dsn string) {
-	for _, scenario := range []string{"complete", "retry", "paused", "superseded", "policy frozen", "target frozen", "target changed", "tampered member", "member lineage", "wrong actor", "queued policy freeze", "queued target freeze", "static domains complete", "static domains missing", "static domains invalid", "static complete", "static digest", "static revoked validation", "static binding", "static tampered", "queued static invalidation", "dns query complete", "dns query missing", "dns query invalid", "dns defaults complete", "dns defaults missing", "dns defaults invalid", "dns complete", "dns digest", "dns invalidated", "dns tampered", "dns binding", "dns missing authority", "dns template", "queued dns invalidation"} {
+	for _, scenario := range []string{"complete", "retry", "session replacement", "paused", "superseded", "policy frozen", "target frozen", "target changed", "tampered member", "member lineage", "wrong actor", "queued policy freeze", "queued target freeze", "static domains complete", "static domains missing", "static domains invalid", "static complete", "static digest", "static revoked validation", "static binding", "static tampered", "queued static invalidation", "dns query complete", "dns query missing", "dns query invalid", "dns defaults complete", "dns defaults missing", "dns defaults invalid", "dns complete", "dns digest", "dns invalidated", "dns tampered", "dns binding", "dns missing authority", "dns template", "queued dns invalidation"} {
 		t.Run(scenario, func(t *testing.T) {
 			if strings.HasPrefix(scenario, "queued") && dsn == "" {
 				t.Skip("real PostgreSQL queue")
@@ -282,6 +282,10 @@ func testPlatformProducerGuard(t *testing.T, dsn string) {
 				_, _, _, _, err := s.ReleaseProducedPlatformArtifact(parent.ID, authority.ID, baseline.ID, principal)
 				return err
 			}
+			if scenario == "session replacement" {
+				testProducerPublicationSessionReplacement(t, s, parent, authority, baseline, principal)
+				return
+			}
 			if strings.HasPrefix(scenario, "queued") {
 				scope := "global"
 				if scenario == "queued policy freeze" {
@@ -359,5 +363,77 @@ func testPlatformProducerGuard(t *testing.T, dsn string) {
 				t.Fatal("failed producer mutated ledger", err)
 			}
 		})
+	}
+}
+
+func testProducerPublicationSessionReplacement(t *testing.T, s *Store, parent model.PlatformArtifact, authority, baseline model.PlatformArtifactRelease, principal model.Principal) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	publish := func(ctx context.Context) (model.PlatformArtifactRelease, error) {
+		_, r, _, _, err := s.ReleaseProducedPlatformArtifactContext(ctx, parent.ID, authority.ID, baseline.ID, principal)
+		return r, err
+	}
+	otherScope := platformproducer.Scope + ":cell-other"
+	if held, err := s.WithPlatformProducerScope(ctx, otherScope, func(wrong context.Context, _ func() error) error {
+		if _, err := publish(wrong); !errors.Is(err, ErrConflict) {
+			t.Fatalf("wrong-scope lock permitted publication: %v", err)
+		}
+		return nil
+	}); !held || err != nil {
+		t.Fatalf("wrong-scope test election failed: held=%t err=%v", held, err)
+	}
+	if held, err := s.WithPlatformProducerScope(ctx, platformproducer.Scope, func(old context.Context, check func() error) error {
+		if held, err := s.WithAdvisoryLock(ctx, platformproducer.Actor, nil); held || err != nil {
+			t.Fatalf("compatibility lock failed to exclude a previous binary: held=%t err=%v", held, err)
+		}
+		if err := check(); err != nil {
+			t.Fatal(err)
+		}
+		session := old.Value(producerPublicationSessionKey{}).(producerPublicationSession)
+		var pid int
+		if err := session.conn.QueryRowContext(old, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+			t.Fatal(err)
+		}
+		var ended bool
+		if err := s.db.QueryRowContext(ctx, `SELECT pg_terminate_backend($1,5000)`, pid).Scan(&ended); err != nil || !ended {
+			t.Fatalf("terminate old lock session: terminated=%t err=%v", ended, err)
+		}
+		if _, err := publish(old); err == nil {
+			t.Fatal("lost session published through the pool")
+		}
+		if _, err := s.ValidatePlatformArtifactContext(old, parent.ID, []model.PlatformArtifactValidationResult{{Name: "stale", Pass: false}}); err == nil {
+			t.Fatal("lost session could change validation through the pool")
+		}
+		draft := model.PlatformArtifact{
+			ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "global"},
+			Generation: model.NewID("stale-producer"), Content: map[string]any{"test": true},
+		}
+		if _, _, err := s.EnsurePlatformArtifactContext(old, draft); err == nil {
+			t.Fatal("lost session could sign a draft through the pool")
+		}
+		if err := check(); err == nil {
+			t.Fatal("scheduler would continue using its dead session")
+		}
+		_, active, found, err := s.GetActivePlatformArtifact(parent.ArtifactKind, parent.ScopeKey, "shadow")
+		if err != nil || !found || active.ID != baseline.ID {
+			t.Fatalf("old round changed the active publication: found=%t active=%s err=%v", found, active.ID, err)
+		}
+		if held, err := s.WithPlatformProducerScope(ctx, platformproducer.Scope, func(next context.Context, _ func() error) error {
+			r, err := publish(next)
+			if err != nil || r.ArtifactID != parent.ID || r.FencingToken != baseline.FencingToken+1 {
+				t.Fatalf("replacement could not continue from exact predecessor %s: release=%+v err=%v", baseline.ID, r, err)
+			}
+			retry, err := publish(next)
+			if err != nil || retry.ID != r.ID {
+				t.Fatalf("replacement replay changed release: id=%s want=%s err=%v", retry.ID, r.ID, err)
+			}
+			return nil
+		}); !held || err != nil {
+			t.Fatalf("replacement election failed: held=%t err=%v", held, err)
+		}
+		return nil
+	}); !held || err != nil {
+		t.Fatalf("initial election failed: held=%t err=%v", held, err)
 	}
 }

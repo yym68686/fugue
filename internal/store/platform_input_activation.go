@@ -720,6 +720,12 @@ func (s *Store) withPreparedCompilerInputTaskCreation(ctx context.Context, proof
 const compilerInputAdmissionTimeout = 10 * time.Second
 
 func (s *Store) consumePreparedCompilerInput(ctx context.Context, proof *compilerInputActivationProof, pins []compilerInputPinBinding, pendingOnly bool, beforeInputLocks, apply func(context.Context, *sql.Tx) error) (returnedErr error) {
+	return s.consumePreparedCompilerInputWithBegin(ctx, proof, pins, pendingOnly, func(ctx context.Context) (*sql.Tx, error) {
+		return s.db.BeginTx(ctx, nil)
+	}, beforeInputLocks, apply)
+}
+
+func (s *Store) consumePreparedCompilerInputWithBegin(ctx context.Context, proof *compilerInputActivationProof, pins []compilerInputPinBinding, pendingOnly bool, begin func(context.Context) (*sql.Tx, error), beforeInputLocks, apply func(context.Context, *sql.Tx) error) (returnedErr error) {
 	check := "proof_and_pins"
 	defer func() { observePlatformInputReadFailure(ctx, "admission", check, nil, nil, returnedErr) }()
 	if s == nil || proof == nil || proof.store != s || proof.database != s.db || apply == nil ||
@@ -761,7 +767,7 @@ func (s *Store) consumePreparedCompilerInput(ctx context.Context, proof *compile
 		return ErrConflict
 	}
 	check = "begin_transaction"
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := begin(ctx)
 	if err != nil {
 		return err
 	}
