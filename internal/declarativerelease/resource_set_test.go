@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -193,6 +194,59 @@ func TestServiceDefaultConvergenceUsesKubernetesEncodingAndExactSchema(t *testin
 	if mismatch := ResourceDesiredMismatch(desired, live); mismatch != "spec.selector.app" {
 		t.Fatalf("wrong drift diagnostic after default normalization: %s", mismatch)
 	}
+}
+
+func TestVolumeMountDefaultConvergenceUsesKubernetesEncodingAndExactSchema(t *testing.T) {
+	const declaration = `{"apiVersion":"apps/v1","kind":"Deployment","spec":{"template":{"spec":{"containers":[{"name":"renew","volumeMounts":[{"name":"bundle","mountPath":"/bundle","readOnly":false},{"name":"trust","mountPath":"/trust","readOnly":true}]}]}}}}`
+	var deployment appsv1.Deployment
+	if err := json.Unmarshal([]byte(declaration), &deployment); err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(deployment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, got := decodeTestObject(t, []byte(declaration)), decodeTestObject(t, encoded)
+	mounts := func(obj map[string]any) []any {
+		return obj["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)["containers"].([]any)[0].(map[string]any)["volumeMounts"].([]any)
+	}
+	if _, present := mounts(got)[0].(map[string]any)["readOnly"]; present {
+		t.Fatal("Kubernetes encoding no longer omits false; revisit compatibility")
+	}
+	mounts(got)[0], mounts(got)[1] = mounts(got)[1], mounts(got)[0]
+	if mismatch := ResourceDesiredMismatch(want, got); mismatch != "" {
+		t.Fatalf("writable mount default is treated as drift: %s", mismatch)
+	}
+	for name, modify := range map[string]func(map[string]any, map[string]any){
+		"read-only mount lost": func(_, live map[string]any) { delete(mounts(live)[0].(map[string]any), "readOnly") },
+		"not writable":         func(_, live map[string]any) { mounts(live)[1].(map[string]any)["readOnly"] = true },
+		"not a boolean":        func(_, live map[string]any) { mounts(live)[1].(map[string]any)["readOnly"] = "false" },
+		"null":                 func(_, live map[string]any) { mounts(live)[1].(map[string]any)["readOnly"] = nil },
+		"wrong kind":           func(desired, live map[string]any) { desired["kind"], live["kind"] = "Unknown", "Unknown" },
+		"nested field": func(desired, live map[string]any) {
+			mounts(desired)[0].(map[string]any)["arbitrary"] = map[string]any{"readOnly": false}
+			mounts(live)[1].(map[string]any)["arbitrary"] = map[string]any{}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			desired, live := deepCopyMap(want), deepCopyMap(got)
+			modify(desired, live)
+			if mismatch := ResourceDesiredMismatch(desired, live); !strings.HasSuffix(mismatch, ".readOnly") {
+				t.Fatalf("mount drift not detected at readOnly: %q", mismatch)
+			}
+		})
+	}
+}
+
+func decodeTestObject(t *testing.T, raw []byte) map[string]any {
+	t.Helper()
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var object map[string]any
+	if err := decoder.Decode(&object); err != nil {
+		t.Fatal(err)
+	}
+	return object
 }
 
 func TestResourceDesiredMismatchSharesComparisonWithoutLeakingValues(t *testing.T) {

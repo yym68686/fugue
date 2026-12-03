@@ -22,6 +22,7 @@ type fakeCluster struct {
 	verifyErrors         []error
 	dryRuns              int
 	applies              int
+	appliedManifests     [][]byte
 	applyErrors          []error
 	deleteCreated        int
 	health               []Observation
@@ -100,8 +101,9 @@ func (fake *fakeCluster) DryRunApply(context.Context, PlanRelease, []byte) error
 	return nil
 }
 
-func (fake *fakeCluster) Apply(context.Context, PlanRelease, TargetIdentity, []byte) error {
+func (fake *fakeCluster) Apply(_ context.Context, _ PlanRelease, _ TargetIdentity, manifest []byte) error {
 	fake.applies++
+	fake.appliedManifests = append(fake.appliedManifests, manifest)
 	if len(fake.applyErrors) == 0 {
 		return nil
 	}
@@ -1026,12 +1028,36 @@ func TestExecuteCompensatesUnhealthyForwardExactlyOnce(t *testing.T) {
 	}
 	unhealthy := forward
 	unhealthy.Ready = 1
-	fake.observations = []Observation{lkg}
+	fresh := casOnlyObservation(forward)
+	fresh.ResourceVersion, fresh.Resources[0].ResourceVersion = "12", "12"
+	fake.cas = []Observation{casOnlyObservation(lkg), fresh}
 	fake.health = []Observation{unhealthy, lkg}
 	fake.healthErrors = []error{errors.New("rollout unhealthy"), nil}
 	result := Execute(context.Background(), fake, plan, prepared, rendered.Forward, rendered.LKG)
 	if result.Status != "compensated" || result.ForwardApplyCount != 1 || result.LKGApplyCount != 1 || fake.applies != 2 {
 		t.Fatalf("unexpected compensation result: %+v applies=%d", result, fake.applies)
+	}
+	item, err := ResourceSetItem(fake.appliedManifests[1], fresh.Primary)
+	if err != nil || item["metadata"].(map[string]any)["resourceVersion"] != "12" {
+		t.Fatalf("compensation failed to use the fresh status-only CAS: %v", err)
+	}
+}
+
+func TestRefreshRollbackCASRefusesSpecOwnershipOrWorkloadDrift(t *testing.T) {
+	plan, _, rendered, _, forward := executionFixture(t)
+	for name, modify := range map[string]func(*Observation){
+		"spec":      func(o *Observation) { o.Resources[0].ObjectDigest = testDigest },
+		"owner":     func(o *Observation) { o.Resources[0].FieldManagers = []string{"other"} },
+		"recreated": func(o *Observation) { o.UID, o.Resources[0].UID = "replacement", "replacement" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			fresh := casOnlyObservation(forward)
+			modify(&fresh)
+			cluster := &fakeCluster{cas: []Observation{fresh}}
+			if _, err := refreshRollbackCAS(context.Background(), cluster, plan.Releases[0], rendered.Forward, forward); err == nil {
+				t.Fatal("drift was accepted as a status-only update")
+			}
+		})
 	}
 }
 
@@ -1108,7 +1134,7 @@ func TestExecuteRetainsRecoveryRequiredWhenLKGUnproven(t *testing.T) {
 	}
 	unhealthy := forward
 	unhealthy.Ready = 0
-	fake.observations = []Observation{lkg}
+	fake.cas = []Observation{casOnlyObservation(lkg), casOnlyObservation(forward)}
 	fake.health = []Observation{unhealthy, unhealthy}
 	fake.healthErrors = []error{errors.New("forward unhealthy"), errors.New("LKG unknown")}
 	fake.applyErrors = []error{nil, errors.New("rollback write did not commit")}
@@ -1130,7 +1156,7 @@ func TestExecuteRollbackConvergenceIgnoresRendererEvidence(t *testing.T) {
 
 	unhealthy := forward
 	unhealthy.Ready = 0
-	fake.observations = []Observation{lkg}
+	fake.cas = []Observation{casOnlyObservation(lkg), casOnlyObservation(forward)}
 	fake.health = []Observation{unhealthy, lkg}
 	fake.healthErrors = []error{errors.New("forward unhealthy"), nil}
 	fake.converged = nil
@@ -1201,7 +1227,8 @@ func TestFirstInstallCompensatesToUIDBoundAbsentLKG(t *testing.T) {
 	}
 	forward := stableObservation("new-uid", "10", receipt.ImmutableRef, testSHA2)
 	forward.Ready = 0
-	fake.observations = []Observation{absent, absent}
+	fake.cas = []Observation{absent, casOnlyObservation(forward)}
+	fake.observations = []Observation{absent}
 	fake.health = []Observation{forward}
 	fake.healthErrors = []error{errors.New("new component unhealthy")}
 	result := Execute(context.Background(), fake, plan, prepared, rendered.Forward, rendered.LKG)

@@ -834,12 +834,11 @@ func Execute(ctx context.Context, cluster Cluster, releasePlan Plan, prepared Ex
 	rollbackBase := forwardObservation
 	result.FailureClass = forwardFailureClass(applyErr, healthErr, convergedErr, forwardObservation, prepared.Forward, release)
 	result.FailureDetail = forwardFailureDetail(applyErr, healthErr, convergedErr)
-	if !rollbackBase.Present || rollbackBase.UID == "" || !resourceVersionPattern.MatchString(rollbackBase.ResourceVersion) {
-		rollbackBase, err = cluster.ObserveCAS(ctx, release, forwardManifest)
-		if err != nil {
-			result.Reason = "rollback-prewrite-observation-failed"
-			return sealResult(result)
-		}
+	rollbackBase, err = refreshRollbackCAS(ctx, cluster, release, forwardManifest, rollbackBase)
+	if err != nil {
+		result.Reason = "rollback-prewrite-observation-failed"
+		result.FailureDetail = combinedFailureDetail(result.FailureDetail, err.Error())
+		return sealResult(result)
 	}
 	result.LKGApplyCount = 1
 	var rollbackErr error
@@ -895,6 +894,34 @@ func Execute(ctx context.Context, cluster Cluster, releasePlan Plan, prepared Ex
 	)
 	result.Final = lkgObservation
 	return sealResult(result)
+}
+
+// Health and convergence checks may outlive the resourceVersion captured
+// before the probes, even when a workload only receives a status update.
+// Fetch a fresh CAS immediately before compensation. Where we have an
+// earlier resource witness, accept only the same object/spec and owners.
+// The write still carries the exact fresh UID and RV and is never forced.
+func refreshRollbackCAS(ctx context.Context, cluster Cluster, release PlanRelease, manifest []byte, prior Observation) (Observation, error) {
+	fresh, err := cluster.ObserveCAS(ctx, release, manifest)
+	if err != nil {
+		return Observation{}, err
+	}
+	if err := fresh.validateResourceCAS(); err != nil {
+		return Observation{}, err
+	}
+	if len(prior.Resources) == 0 {
+		return fresh, nil
+	}
+	if prior.Present != fresh.Present || prior.Primary != fresh.Primary || prior.UID != fresh.UID ||
+		prior.Generation != fresh.Generation || len(prior.Resources) != len(fresh.Resources) {
+		return Observation{}, errors.New("workload changed before rollback CAS")
+	}
+	for i, observed := range prior.Resources {
+		if !sameResourceSpecIdentity(observed, fresh.Resources[i]) {
+			return Observation{}, errors.New("resource spec or ownership changed before rollback CAS")
+		}
+	}
+	return fresh, nil
 }
 
 func specIdentityMismatch(expected, actual Observation) string {

@@ -371,8 +371,18 @@ func ResourceDesiredSubset(desired, live map[string]any) bool {
 // terminal receipts can locate drift after compensation without exposing
 // credentials or configuration content.
 func ResourceDesiredMismatch(desired, live map[string]any) string {
-	service := stringField(desired, "apiVersion") == "v1" && stringField(desired, "kind") == "Service"
-	return desiredMismatch(desired, live, "", service)
+	var defaults convergenceDefaults
+	switch stringField(desired, "apiVersion") + "/" + stringField(desired, "kind") {
+	case "v1/Service":
+		defaults.service = true
+	case "apps/v1/Deployment", "apps/v1/DaemonSet", "apps/v1/StatefulSet", "batch/v1/Job":
+		defaults.podSpecPath = "spec.template.spec"
+	case "batch/v1/CronJob":
+		defaults.podSpecPath = "spec.jobTemplate.spec.template.spec"
+	case "v1/Pod":
+		defaults.podSpecPath = "spec"
+	}
+	return desiredMismatch(desired, live, "", defaults)
 }
 
 // RuntimeResourcesRollbackWitness removes only explicitly reviewed container
@@ -663,7 +673,40 @@ func RetryPredecessorConvergenceManifest(manifest []byte, release PlanRelease) (
 	return CanonicalJSON(set)
 }
 
-func desiredMismatch(desired, live any, path string, service bool) string {
+type convergenceDefaults struct {
+	service     bool
+	podSpecPath string
+}
+
+func (d convergenceDefaults) omitsFalse(path, field string) bool {
+	if d.service && path == "spec" && field == "publishNotReadyAddresses" {
+		return true
+	}
+	if d.podSpecPath == "" || field != "readOnly" {
+		return false
+	}
+	// Match PodSpec.Container.VolumeMount.ReadOnly exactly, not arbitrary
+	// resource fields or objects nested inside a mount.
+	for _, list := range []string{"containers", "initContainers", "ephemeralContainers"} {
+		if tail, ok := stripPathIndex(path, d.podSpecPath+"."+list); ok {
+			if rest, ok := stripPathIndex(tail, ".volumeMounts"); ok && rest == "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func stripPathIndex(path, prefix string) (string, bool) {
+	tail, ok := strings.CutPrefix(path, prefix+"[")
+	if !ok {
+		return "", false
+	}
+	index, rest, ok := strings.Cut(tail, "]")
+	return rest, ok && index != "" && strings.IndexFunc(index, func(r rune) bool { return r < '0' || r > '9' }) == -1
+}
+
+func desiredMismatch(desired, live any, path string, defaults convergenceDefaults) string {
 	switch typed := desired.(type) {
 	case map[string]any:
 		candidate, ok := live.(map[string]any)
@@ -682,14 +725,22 @@ func desiredMismatch(desired, live any, path string, service bool) string {
 			}
 			liveValue, exists := candidate[key]
 			if !exists {
-				// ServiceSpec's false zero value is omitted by Kubernetes JSON
-				// encoding. Other schemas and explicit null still indicate drift.
-				if service && path == "spec" && key == "publishNotReadyAddresses" && value == false {
+				// Kubernetes omits these typed zero values. Explicit null and
+				// any non-default value still indicate drift.
+				if value == false && defaults.omitsFalse(path, key) {
 					continue
 				}
 				return joinJSONPath(path, key)
 			}
-			if mismatch := desiredMismatch(value, liveValue, joinJSONPath(path, key), service); mismatch != "" {
+			if key == "readOnly" && defaults.omitsFalse(path, key) {
+				want, wantOK := value.(bool)
+				got, gotOK := liveValue.(bool)
+				if !wantOK || !gotOK || got != want {
+					return joinJSONPath(path, key)
+				}
+				continue
+			}
+			if mismatch := desiredMismatch(value, liveValue, joinJSONPath(path, key), defaults); mismatch != "" {
 				return mismatch
 			}
 		}
@@ -703,10 +754,10 @@ func desiredMismatch(desired, live any, path string, service bool) string {
 			return path + ".length"
 		}
 		if key := kubernetesMapListKey(path); key != "" && mapListHasNonEmptyKey(typed, candidate, key) {
-			return desiredMapListMismatch(typed, candidate, path, key, service)
+			return desiredMapListMismatch(typed, candidate, path, key, defaults)
 		}
 		for index := range typed {
-			if mismatch := desiredMismatch(typed[index], candidate[index], fmt.Sprintf("%s[%d]", path, index), service); mismatch != "" {
+			if mismatch := desiredMismatch(typed[index], candidate[index], fmt.Sprintf("%s[%d]", path, index), defaults); mismatch != "" {
 				return mismatch
 			}
 		}
@@ -754,7 +805,7 @@ func kubernetesMapListKey(path string) string {
 	}
 }
 
-func desiredMapListMismatch(desired, live []any, path, key string, service bool) string {
+func desiredMapListMismatch(desired, live []any, path, key string, defaults convergenceDefaults) string {
 	indexed := make(map[string]map[string]any, len(live))
 	for _, raw := range live {
 		item, ok := raw.(map[string]any)
@@ -783,7 +834,7 @@ func desiredMapListMismatch(desired, live []any, path, key string, service bool)
 		if !exists {
 			return joinJSONPath(itemPath, key)
 		}
-		if mismatch := desiredMismatch(item, candidate, itemPath, service); mismatch != "" {
+		if mismatch := desiredMismatch(item, candidate, itemPath, defaults); mismatch != "" {
 			return mismatch
 		}
 	}
