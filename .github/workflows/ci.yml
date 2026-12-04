@@ -1217,6 +1217,8 @@ jobs:
         # Cold compilation is separately bounded. The prepush step below still
         # runs every selected test; an empty run here never substitutes for it.
         run: go test ./... -run '^$'
+      - name: Validate origin VIP trust generation handling
+        run: go test ./cmd/fugue-origin-vip-trust
       - name: Run the repository prepush contract
         env:
           PREPUSH_BASE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
@@ -4615,6 +4617,57 @@ jobs:
       - name: Install admission policies without enrolling applications
         if: steps.origin_vip.outputs.selected == 'true'
         run: bash scripts/reconcile_origin_vip_admission_foundation.sh --apply
+
+  origin_vip_authority_trust:
+    needs: prepush
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' }}
+    runs-on: [self-hosted, linux, x64, fugue, control-plane]
+    environment: production
+    concurrency: {group: fugue-production-origin-vip-authority-trust, cancel-in-progress: false, queue: max}
+    timeout-minutes: 10
+    permissions: {contents: read}
+    steps:
+      - name: Inspect generated metadata before checkout
+        working-directory: ${{ runner.temp }}
+        run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
+      - name: Select a changed trust declaration
+        id: trust
+        env:
+          BASE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          config=deploy/environments/production/origin-vip/authority-trust.json
+          if git diff --quiet "$BASE_SHA" HEAD -- "$config"; then exit 0; fi
+          git ls-files --error-unmatch "$config" >/dev/null
+          test -f "$config" && test ! -L "$config"
+          echo 'selected=true' >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        if: steps.trust.outputs.selected == 'true'
+        with: {go-version-file: go.mod, cache: false}
+      - name: Stage immutable authority TLS material without changing traffic
+        if: steps.trust.outputs.selected == 'true'
+        run: |
+          set -euo pipefail
+          config=deploy/environments/production/origin-vip/authority-trust.json
+          runner_dir="$(getent passwd "$(id -u)" | cut -d: -f6)"
+          kubeconfig="${KUBECONFIG:-$runner_dir/.kube/config}"
+          trust_bin="$RUNNER_TEMP/fugue-origin-vip-trust-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          go build -trimpath -o "$trust_bin" ./cmd/fugue-origin-vip-trust
+          git fetch origin main
+          git diff --quiet HEAD origin/main -- "$config" cmd/fugue-origin-vip-trust go.mod go.sum \
+            scripts/verify_dns_configuration_revision.py scripts/select_dns_configuration.py
+          python3 -B - "$GITHUB_SHA" <<'PY'
+          import subprocess, sys
+          from scripts.verify_dns_configuration_revision import workflow_projection
+          job = ['origin_vip_authority_trust']
+          a, b = [subprocess.check_output(['git', 'show', rev + ':.github/workflows/ci.yml'], text=True) for rev in [sys.argv[1], 'origin/main']]
+          if workflow_projection(a, job) != workflow_projection(b, job):
+              raise SystemExit('origin VIP trust execution declaration changed')
+          PY
+          "$trust_bin" --declaration "$config" --kubeconfig "$kubeconfig"
+          "$trust_bin" --declaration "$config" --kubeconfig "$kubeconfig" --apply
 
   workload_memory_policy:
     # Admission configuration remains recoverable if a component build fails.
