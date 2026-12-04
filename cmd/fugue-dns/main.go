@@ -11,6 +11,8 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/dnsserver"
 	"fugue/internal/livediagnostics/runtimeprofile"
+	"fugue/internal/observationdiagnostics"
+	"fugue/internal/passivebackend"
 )
 
 func main() {
@@ -25,6 +27,12 @@ func main() {
 
 	service := dnsserver.NewService(cfg, logger)
 	service.PlatformTokenFile = os.Getenv("FUGUE_DNS_PLATFORM_TOKEN_FILE")
+	reportDiagnostic := func(err error) { logger.Printf("DNS Passive ASN diagnostics: %v", err) }
+	if stopDiagnostic, err := passivebackend.StartBackendFromEnv(observationdiagnostics.DNS, service.PassiveDiagnosticHandler(), reportDiagnostic); err != nil {
+		reportDiagnostic(err)
+	} else {
+		defer stopDiagnostic()
+	}
 	if err := service.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		logger.Fatalf("dns exited: %v", err)
 	}

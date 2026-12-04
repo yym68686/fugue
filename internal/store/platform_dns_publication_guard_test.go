@@ -155,12 +155,24 @@ func testDNSPublicationSuccessorGuard(t *testing.T, s *Store, input platformconf
 	for _, err := range errorsSeen {
 		if err == nil {
 			passed++
-		} else if !errors.Is(err, ErrConflict) {
-			t.Fatal("unexpected competing publication error", err)
 		}
 	}
 	if passed != 1 {
 		t.Fatal("competing DNS successors did not have exactly one winner", errorsSeen)
+	}
+	for i, err := range errorsSeen {
+		if err == nil {
+			continue
+		}
+		if isAdmissionLockTimeout(err) {
+			// Manual publication can hit its bounded PostgreSQL lock wait before
+			// reaching the guard. Now that the winner has committed, retry the
+			// exact same stale precondition and require it to reject the loser.
+			_, _, _, _, err = s.ReleasePlatformArtifact(values[i].ID, requests[i], testPlatformPrincipal())
+		}
+		if !errors.Is(err, ErrConflict) {
+			t.Fatal("competing publication was not fenced by the committed winner", err)
+		}
 	}
 	if _, _, _, _, err := s.ReleasePlatformArtifact(next.ID, req, testPlatformPrincipal()); !errors.Is(err, ErrConflict) {
 		t.Fatal("superseded retry accepted", err)

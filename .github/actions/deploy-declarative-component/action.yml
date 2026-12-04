@@ -120,6 +120,25 @@ runs:
           git diff --exit-code HEAD origin/main -- "deploy/releases/${COMPONENT}" .github/actions/deploy-declarative-component/action.yml scripts/check_unselected_front_roll.py scripts/retire_front_hostport.py scripts/observe_front_candidate.py scripts/reconcile_front_probe_transport.py scripts/replace_front_executor.py scripts/stage_front_serving_transport.py
           python3 -m scripts.check_unselected_front_roll "$guard"
         fi
+    - name: Verify the optional unselected DNS rollout boundary
+      if: steps.delivery.outputs.writer == 'direct' && startsWith(inputs.component, 'edge-client-dns-')
+      shell: bash
+      env:
+        COMPONENT: ${{ inputs.component }}
+        PLAN: ${{ runner.temp }}/fugue-release-plan/fugue-production-release-plan.json
+      run: |
+        set -euo pipefail
+        guard="deploy/releases/${COMPONENT}/unselected-dns.json"
+        if [[ -e "$guard" || -L "$guard" ]]; then
+          test -f "$guard" && test ! -L "$guard"
+          git fetch origin main
+          git diff --exit-code HEAD origin/main -- "deploy/releases/${COMPONENT}" .github/actions/deploy-declarative-component/action.yml \
+            scripts/check_unselected_dns_roll.py scripts/test_check_unselected_dns_roll.py
+          python3 -B -m unittest scripts.test_check_unselected_dns_roll
+          target="$(jq -er --arg component "$COMPONENT" '.releases[] | select(.component == $component) | .workload.name' "$PLAN")"
+          ns="$(jq -er --arg component "$COMPONENT" '.releases[] | select(.component == $component) | .workload.namespace' "$PLAN")"
+          python3 -B -m scripts.check_unselected_dns_roll "$guard" --target "$target" --namespace "$ns"
+        fi
     - name: Execute one direct declarative component atom
       if: steps.delivery.outputs.writer == 'direct'
       id: execute_direct

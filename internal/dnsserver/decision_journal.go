@@ -250,6 +250,12 @@ func (journal *dnsDecisionJournal) snapshot(hostname, decisionID string, limit i
 	return result
 }
 
+// PassiveDiagnosticHandler serves the read-only DNS decision journal without
+// exposing the rest of the DNS health mux.
+func (s *Service) PassiveDiagnosticHandler() http.Handler {
+	return http.HandlerFunc(s.handleDNSDecisions)
+}
+
 func (s *Service) handleDNSDecisions(writer http.ResponseWriter, request *http.Request) {
 	limit := 5
 	if raw := request.URL.Query().Get("limit"); raw != "" {
