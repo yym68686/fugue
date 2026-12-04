@@ -186,7 +186,7 @@ class NodeWorkerDriverTests(unittest.TestCase):
                           {"name": "https", "port": 443, "targetPort": 443, "protocol": "TCP"}]}
         svc = {"metadata": {"name": "peer-service", "uid": "service-peer", "annotations": {
             "transport.fugue.dev/phase": "serving", driver.stage.GENERATION: "1",
-            driver.stage.DIGEST: driver.kube.digest(driver.replacement.projection(spec))}},
+                            driver.stage.DIGEST: driver.kube.digest(driver.kube.service_projection(spec))}},
                "spec": spec}
         edge = {"public_ipv4": "9.9.9.9", "observation": {"reason": "heartbeat_stale", "heartbeat_fresh": False,
                 "dns_admission_intent": {"state": "suspended", "reason": "network_unavailable", "serving_evidence": "excluded_from_verified_full"}}}

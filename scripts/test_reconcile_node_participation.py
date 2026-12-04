@@ -2,6 +2,11 @@ import contextlib
 import copy
 import datetime as dt
 import json
+from pathlib import Path
+from shutil import copyfile
+import subprocess
+import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -67,6 +72,28 @@ class FinalRecovery:
 
 
 class ParticipationTests(unittest.TestCase):
+    def test_api_runtime_can_start_without_front_release_entrypoints(self):
+        repo = Path(__file__).resolve().parents[1]
+        copy = next(line.split() for line in (repo / "Dockerfile.api").read_text().splitlines()
+                    if line.startswith("COPY scripts/") and line.endswith(" ./scripts/"))
+        shipped = set(copy[1:-1])
+        release_only = {"scripts/replace_front_executor.py", "scripts/handoff_front_serving_transport.py"}
+        self.assertTrue(shipped.isdisjoint(release_only))
+        registry = json.loads((repo / "deploy/releases/components.json").read_text())
+        api_roots = next(item["sourceRoots"] for item in registry["components"] if item["id"] == "api")
+        self.assertTrue(shipped <= set(api_roots))
+        self.assertTrue(release_only.isdisjoint(api_roots))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "scripts").mkdir()
+            for path in shipped:
+                copyfile(repo / path, root / path)
+            for module in ("reconcile_node_participation", "run_node_worker_handoff"):
+                with self.subTest(module=module):
+                    run = subprocess.run([sys.executable, "-E", "-B", "-m", "scripts." + module, "--help"],
+                                         cwd=root, capture_output=True, text=True, timeout=10)
+                    self.assertEqual(run.returncode, 0, run.stderr)
+
     def test_policy_requires_bounded_uid_bound_automatic_intent(self):
         p.validate(policy())
         mutations=[lambda c:c.update(generation=True),lambda c:c.update(origin='http://api.example.test'),lambda c:c.update(origin='https://user:secret@api.example.test'),lambda c:c['members'][0].update(reason='maintenance'),lambda c:c['members'][0].update(stable_seconds=0),lambda c:c['members'][0].update(node_uid=''),lambda c:c['members'].append(copy.deepcopy(c['members'][0])),lambda c:c['members'][0]['probes'].pop(),lambda c:c['members'][0]['probes'][0].update(path='/\nunsafe')]
