@@ -317,7 +317,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	expectedJobs = append(expectedJobs, "deploy_automation_shadow_worker", "automation_shadow_analytics_recovery", "automation_shadow_writer_handoff")
 	expectedJobs = append(expectedJobs, "node_worker_handoff", "node_worker_handoff_plan", "front_hostport_retirement", "idle_front_standby_release")
 	expectedJobs = append(expectedJobs, "control_plane_cpu")
-	expectedJobs = append(expectedJobs, "origin_vip_admission_foundation")
+	expectedJobs = append(expectedJobs, "origin_vip_admission_foundation", "origin_vip_authority_trust")
 	sort.Strings(expectedJobs)
 	if !reflect.DeepEqual(jobKeys, expectedJobs) {
 		t.Fatalf("CI job inventory is not the single component pipeline: %v", jobKeys)
@@ -331,6 +331,21 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	for _, marker := range []string{"admission-foundation.json", "git diff --exit-code HEAD origin/main", "steps.origin_vip.outputs.selected == 'true'", "reconcile_origin_vip_admission_foundation.sh --apply"} {
 		if !strings.Contains(string(encodedOriginAdmission), marker) {
 			t.Fatalf("origin VIP admission must require its current exact production declaration: %s", marker)
+		}
+	}
+	originTrust := yamlMappingValue(t, jobs, "origin_vip_authority_trust")
+	if yamlMappingValue(t, originTrust, "needs").Value != "prepush" || yamlMappingValue(t, originTrust, "environment").Value != "production" ||
+		!strings.Contains(yamlMappingValue(t, originTrust, "if").Value, "github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success'") {
+		t.Fatal("origin VIP authority trust must use the existing production CI boundary")
+	}
+	trustSteps, err := yaml.Marshal(yamlMappingValue(t, originTrust, "steps"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, marker := range []string{"origin-vip/authority-trust.json", `git diff --quiet "$BASE_SHA" HEAD -- "$config"`,
+		"git diff --quiet HEAD origin/main", "workflow_projection", "steps.trust.outputs.selected == 'true'", `--kubeconfig "$kubeconfig" --apply`} {
+		if !strings.Contains(string(trustSteps), marker) {
+			t.Fatalf("origin VIP authority trust lacks a production guard: %s", marker)
 		}
 	}
 	frontAccounts := yamlMappingValue(t, jobs, "passive_asn_front_account_prestage")

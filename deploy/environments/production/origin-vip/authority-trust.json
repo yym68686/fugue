@@ -2,7 +2,7 @@
   "schema": "fugue.origin-vip-trust/v1",
   "clusterUID": "1a08cd00-258e-44e6-a179-5d9d6fa8a1e9",
   "namespaceUID": "b2336702-5335-4834-9146-05148da5868d",
-  "generation": "r1",
+  "generation": "r2",
   "authorities": [
     {
       "name": "edge-control-us",
