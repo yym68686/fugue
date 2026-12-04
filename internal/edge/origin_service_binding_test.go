@@ -239,5 +239,5 @@ func TestOriginVIPIsolatedCluster(t *testing.T) {
 		t.Fatal(err)
 	}
 	route := vipTestRoute(ip, port, time.Now())
-	exerciseVIPDispatch(t, route, os.Getenv("FUGUE_TEST_ISOLATED_ORIGIN_POD"))
+	exerciseVIPDispatch(t, route, os.Getenv("FUGUE_TEST_ISOLATED_ORIGIN_POD"), os.Getenv("FUGUE_TEST_ISOLATED_ORIGIN_UNREACHABLE") == "1")
 }

@@ -1748,6 +1748,16 @@ func newEdgeReverseProxy(host string, target *url.URL, route model.EdgeRouteBind
 					http.Error(rw, "request body too large", http.StatusRequestEntityTooLarge)
 					return
 				}
+				// A timeout reaching an enrolled Service VIP is an upstream
+				// failure, not a slow client upload. Keep its status in 5xx
+				// so rollout health and client retry policy see the failure.
+				if observed.OriginResolutionMode == "service_vip" && originTransportErrorKind(proxyErr) == "timeout" &&
+					!errors.Is(proxyErr, errEdgeRequestBodyPolicyReadTimeout) && !edgeRequestBodyPolicyDeadlineExpired(req) &&
+					!edgeProxyErrorIsClientCanceled(req, proxyErr) {
+					observed.StatusCode = http.StatusGatewayTimeout
+					http.Error(rw, "upstream app timed out", http.StatusGatewayTimeout)
+					return
+				}
 				if edgeRequestBodyPolicyErrorIsTimeout(req, proxyErr) {
 					observed.StatusCode = http.StatusRequestTimeout
 					http.Error(rw, "request timeout", http.StatusRequestTimeout)

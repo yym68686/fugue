@@ -15,6 +15,7 @@ import (
 )
 
 var errEdgeRequestBodyPolicyTooLarge = errors.New("edge request body policy limit exceeded")
+var errEdgeRequestBodyPolicyReadTimeout = fmt.Errorf("edge request body policy read timeout: %w", context.DeadlineExceeded)
 
 type edgeRequestBodyPolicyDeadlineContextKey struct{}
 
@@ -153,11 +154,11 @@ func (r *edgePolicyLimitedReadCloser) normalizeReadError(err error) error {
 		return nil
 	}
 	if r != nil && r.ctx != nil && errors.Is(r.ctx.Err(), context.DeadlineExceeded) {
-		return context.DeadlineExceeded
+		return errEdgeRequestBodyPolicyReadTimeout
 	}
 	var timeout interface{ Timeout() bool }
 	if errors.As(err, &timeout) && timeout.Timeout() {
-		return context.DeadlineExceeded
+		return errEdgeRequestBodyPolicyReadTimeout
 	}
 	return err
 }
@@ -185,6 +186,13 @@ func edgeRequestBodyPolicyErrorIsTimeout(req *http.Request, err error) bool {
 	}
 	if errors.Is(req.Context().Err(), context.DeadlineExceeded) {
 		return true
+	}
+	return edgeRequestBodyPolicyDeadlineExpired(req)
+}
+
+func edgeRequestBodyPolicyDeadlineExpired(req *http.Request) bool {
+	if req == nil {
+		return false
 	}
 	deadline, ok := req.Context().Value(edgeRequestBodyPolicyDeadlineContextKey{}).(time.Time)
 	return ok && !deadline.IsZero() && !time.Now().Before(deadline)

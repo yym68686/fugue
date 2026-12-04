@@ -42,13 +42,18 @@ func TestOriginDispatchThroughRealHTTPHeaders(t *testing.T) {
 	})}
 	defer server.Close()
 	go server.Serve(listener)
-	exerciseVIPDispatch(t, vipTestRoute(ip.String(), listener.Addr().(*net.TCPAddr).Port, time.Now()), "next-release-pod")
+	exerciseVIPDispatch(t, vipTestRoute(ip.String(), listener.Addr().(*net.TCPAddr).Port, time.Now()), "next-release-pod", false)
 }
 
-func exerciseVIPDispatch(t *testing.T, route model.EdgeRouteBinding, wantPod string) {
+func exerciseVIPDispatch(t *testing.T, route model.EdgeRouteBinding, wantPod string, unreachable bool) {
 	t.Helper()
 	s := originProbeService(t)
 	s.RouteBundleSource = vipTestConfig()
+	if unreachable {
+		// Exercise a real literal-IP dial timeout before the inbound
+		// request deadline, so a stalled fixture cannot mimic the fault.
+		s.originServiceLiteralDial = (&net.Dialer{Timeout: 2 * time.Second}).DialContext
+	}
 	route.EdgeGroupID, route.RoutePolicy = "group-a", model.EdgeRoutePolicyEnabled
 	route.PathPrefix = "/"
 	publish := func(version string) {
@@ -81,11 +86,12 @@ func exerciseVIPDispatch(t *testing.T, route model.EdgeRouteBinding, wantPod str
 	req := httptest.NewRequest(http.MethodGet, "http://app.example.test/", nil).WithContext(ctx)
 	resp := httptest.NewRecorder()
 	s.ProxyHandler().ServeHTTP(resp, req)
-	if os.Getenv("FUGUE_TEST_ISOLATED_ORIGIN_UNREACHABLE") == "1" {
-		if resp.Code != http.StatusBadGateway || probe(true).Header().Get(routeproof.OriginDispatchHeader) != "" {
-			t.Fatalf("unreachable VIP yielded dispatch evidence: status=%d", resp.Code)
+	if unreachable {
+		proof := probe(true)
+		if resp.Code != http.StatusGatewayTimeout || proof.Code != http.StatusNoContent || proof.Header().Get(routeproof.OriginDispatchHeader) != "" {
+			t.Fatalf("unreachable VIP: request status=%d, proof status=%d headers=%v", resp.Code, proof.Code, proof.Header())
 		}
-		t.Log("unreachable VIP did not yield a positive dispatch proof")
+		t.Log("unreachable VIP returned 504 and did not yield a positive dispatch proof")
 		return
 	}
 	if resp.Code != http.StatusOK || strings.TrimSpace(resp.Body.String()) != wantPod {

@@ -32,6 +32,13 @@ port 53 blocked, then received the replacement's HTTP response and exposed
 an authenticated dispatch receipt. The test did not run production Caddy,
 the remote authority or the full old-workload retirement loop.
 
+With the same route and EndpointSlice still present, dropping TCP to the
+VIP produced a 504 and no receipt. Restoring forwarding while DNS remained
+blocked produced a 200 from the replacement and an authenticated receipt.
+Separately, Controller handoff tests cover the initial proof gate and the
+last check before scaling and deleting the old Pods. These checks do not
+replace a full-stack handoff rehearsal.
+
 The Controller requires an unexpired receipt for the same VIP identity from
 every serving Edge that is not explicitly excluded. Receipts are local to a
 Worker, scoped to its current applied publication, and only come from
