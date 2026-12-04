@@ -11,6 +11,7 @@ namespace="vip-handoff-$(date +%s)"
 kube create namespace "$namespace"
 helm template fugue deploy/helm/fugue --namespace fugue-system \
   --set originServiceLeaseAdmission.enabled=true \
+  --set 'originServiceLeaseAdmission.targets={tenant/app}' \
   --api-versions admissionregistration.k8s.io/v1beta1/MutatingAdmissionPolicy \
   --show-only templates/origin-service-admission.yaml | kube apply -f -
 kube -n "$namespace" apply -f - <<'YAML'
@@ -51,8 +52,35 @@ YAML
 kube -n "$namespace" rollout status deploy/sample-origin --timeout=60s
 old_pod="$(kube -n "$namespace" get pods -l app=sample-origin -o jsonpath='{.items[0].metadata.name}')"
 rs_uid="$(kube -n "$namespace" get rs -l app=sample-origin -o jsonpath='{.items[0].metadata.uid}')"
+rs_name="$(kube -n "$namespace" get rs -l app=sample-origin -o jsonpath='{.items[0].metadata.name}')"
 cohort() { kube -n "$namespace" get pod "$1" -o json | jq -er '.metadata.labels["fugue.pro/origin-replicaset-uid"]'; }
 [[ "$(cohort "$old_pod")" == "$rs_uid" ]]
+
+# Probe the actual admission chain without creating or running another Pod.
+# A single matching half of the tenant/app pair must not enroll a Pod, and
+# a supplied label must not grant an unenrolled application cohort identity.
+cohort_dry_run() {
+  jq -n --arg ns "$namespace" --arg owner "$rs_name" --arg uid "$rs_uid" \
+    --arg tenant "$1" --arg app "$2" --arg cohort "${3:-}" '
+    {apiVersion:"v1",kind:"Pod",metadata:{name:"cohort-dry-run",namespace:$ns,
+      labels:({"app.kubernetes.io/managed-by":"fugue","fugue.pro/app-workload":"sample-origin",
+        "fugue.pro/tenant-id":$tenant,"fugue.pro/app-id":$app} +
+        (if $cohort == "" then {} else {"fugue.pro/origin-replicaset-uid":$cohort} end)),
+      ownerReferences:[{apiVersion:"apps/v1",kind:"ReplicaSet",name:$owner,uid:$uid,controller:true}]},
+      spec:{containers:[{name:"origin",image:"alpine:3.22"}]}}' |
+    kube --as=system:serviceaccount:kube-system:replicaset-controller --as-group=system:masters \
+      -n "$namespace" create --dry-run=server -f - -o json
+}
+[[ "$(cohort_dry_run tenant app | jq -er '.metadata.labels["fugue.pro/origin-replicaset-uid"]')" == "$rs_uid" ]]
+cohort_dry_run tenant other-app | jq -e '.metadata.labels | has("fugue.pro/origin-replicaset-uid") | not' >/dev/null
+cohort_dry_run other-tenant app | jq -e '.metadata.labels | has("fugue.pro/origin-replicaset-uid") | not' >/dev/null
+if refused=$(cohort_dry_run other-tenant app "$rs_uid" 2>&1); then
+  echo 'Unenrolled Pod could claim cohort identity' >&2
+  exit 1
+fi
+[[ "$refused" == *'only the cohort authority can attest an unchanged enrolled Pod owner'* ]]
+echo 'admission scope: exact pair tagged; partial matches unchanged; unenrolled label refused'
+
 kube -n "$namespace" --as=system:serviceaccount:fugue-system:fugue-fugue-control-plane-sa --as-group=system:masters create -f - <<YAML
 apiVersion: v1
 kind: Service

@@ -2,6 +2,21 @@
 {{- if not (.Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1beta1/MutatingAdmissionPolicy") }}
 {{- fail "origin Service VIP requires the Pod cohort mutating admission API (admissionregistration.k8s.io/v1beta1/MutatingAdmissionPolicy)" }}
 {{- end }}
+{{- $targets := .Values.originServiceLeaseAdmission.targets | default (list) }}
+{{- if not (kindIs "slice" $targets) }}
+{{- fail "origin Service VIP targets must be a list of exact tenant/app pairs" }}
+{{- end }}
+{{- if or (gt (len (join "," $targets)) 8192) (ne (len $targets) (len (uniq $targets))) }}
+{{- fail "origin Service VIP targets must be bounded and unique" }}
+{{- end }}
+{{- range $target := $targets }}
+{{- if or (not (kindIs "string" $target)) (not (regexMatch `^[A-Za-z0-9]([A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?/[A-Za-z0-9]([A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?$` (toString $target))) }}
+{{- fail "origin Service VIP targets must be exact tenant/app pairs" }}
+{{- end }}
+{{- end }}
+{{- $issuer := printf "request.userInfo.username == 'system:serviceaccount:%s:%s'" .Release.Namespace (include "fugue.controlPlaneServiceAccountName" .) }}
+{{- $controller := "request.userInfo.username in ['system:kube-controller-manager', 'system:serviceaccount:kube-system:replicaset-controller']" }}
+{{- $enrolled := printf "has(object.metadata.labels) && 'fugue.pro/tenant-id' in object.metadata.labels && 'fugue.pro/app-id' in object.metadata.labels && (object.metadata.labels['fugue.pro/tenant-id'] + '/' + object.metadata.labels['fugue.pro/app-id']) in %s" ($targets | toJson) }}
 apiVersion: admissionregistration.k8s.io/v1beta1
 kind: MutatingAdmissionPolicy
 metadata:
@@ -29,9 +44,11 @@ spec:
     - name: owners
       expression: "has(object.metadata.ownerReferences) ? object.metadata.ownerReferences.filter(r, has(r.controller) && r.controller) : []"
   matchConditions:
+    - name: enrolled-origin-application
+      expression: {{ $enrolled | quote }}
     - name: replica-set-controller
       expression: >-
-        request.userInfo.username in ['system:kube-controller-manager', 'system:serviceaccount:kube-system:replicaset-controller'] &&
+        {{ $controller }} &&
         has(object.metadata.ownerReferences) &&
         object.metadata.ownerReferences.filter(r, has(r.controller) && r.controller).size() == 1 &&
         object.metadata.ownerReferences.exists(r, has(r.controller) && r.controller &&
@@ -85,7 +102,7 @@ spec:
     - name: until
       expression: "has(object.metadata.annotations) && variables.lease in object.metadata.annotations ? object.metadata.annotations[variables.lease] : ''"
     - name: issuer
-      expression: {{ printf "request.userInfo.username == 'system:serviceaccount:%s:%s'" .Release.Namespace (include "fugue.controlPlaneServiceAccountName" .) | quote }}
+      expression: {{ $issuer | quote }}
     - name: oldRevision
       expression: "oldObject != null && has(oldObject.metadata.labels) && 'fugue.pro/origin-service-revision' in oldObject.metadata.labels"
     - name: revision
@@ -135,9 +152,8 @@ spec:
         (oldObject != null && has(oldObject.metadata.labels) && 'fugue.pro/origin-replicaset-uid' in oldObject.metadata.labels) ||
         (oldObject == null && has(object.metadata.labels) &&
         'app.kubernetes.io/managed-by' in object.metadata.labels && object.metadata.labels['app.kubernetes.io/managed-by'] == 'fugue' &&
-        'fugue.pro/app-id' in object.metadata.labels && 'fugue.pro/tenant-id' in object.metadata.labels &&
         'fugue.pro/app-workload' in object.metadata.labels &&
-        request.userInfo.username in ['system:kube-controller-manager', 'system:serviceaccount:kube-system:replicaset-controller'])
+        {{ $controller }} && {{ $enrolled }})
   variables:
     - name: key
       expression: "'fugue.pro/origin-replicaset-uid'"
@@ -148,7 +164,7 @@ spec:
     - name: owners
       expression: "has(object.metadata.ownerReferences) ? object.metadata.ownerReferences.filter(r, has(r.controller) && r.controller) : []"
     - name: issuer
-      expression: {{ printf "request.userInfo.username == 'system:serviceaccount:%s:%s'" .Release.Namespace (include "fugue.controlPlaneServiceAccountName" .) | quote }}
+      expression: {{ $issuer | quote }}
   validations:
     - expression: >-
         oldObject != null || variables.owners.size() != 1 || variables.owners[0].kind != 'ReplicaSet' ||
@@ -159,9 +175,10 @@ spec:
       message: "origin cohort identity cannot be empty"
     - expression: >-
         variables.previous == variables.current || (variables.current != '' &&
-        ((oldObject == null && request.userInfo.username in ['system:kube-controller-manager', 'system:serviceaccount:kube-system:replicaset-controller']) ||
+        ({{ $enrolled }}) &&
+        ((oldObject == null && {{ $controller }}) ||
         (oldObject != null && variables.previous == '' && variables.issuer && object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences)))
-      message: "only the cohort authority can attest an unchanged Pod owner"
+      message: "only the cohort authority can attest an unchanged enrolled Pod owner"
     - expression: >-
         variables.current == '' || (variables.owners.size() == 1 && variables.owners[0].kind == 'ReplicaSet' &&
         variables.owners[0].apiVersion == 'apps/v1' && variables.owners[0].uid == variables.current)

@@ -52,13 +52,15 @@ workload identity, drain and compare-and-swap requirements still apply.
 
 Production prerequisite: Kubernetes API discovery must show the mutating
 admission policy and binding resources on each API server. Installation
-fails when the resource is unavailable. As of the 2026-12-04 read-only
-production discovery, the current control plane did not advertise these
-resources. Policy installation, direct app enrollment, and traffic changes
-are not authorized by a successful isolated test alone.
+fails when the resource is unavailable. On 2026-12-04, the production K3s
+control plane was restarted with the feature gate and API version enabled.
+Readiness and discovery passed; no production policy or binding was
+installed by that restart. API discovery is not policy enforcement.
 
-The issuer, Controller and direct Workers must use the same explicit
-`FUGUE_EDGE_ORIGIN_DIRECT_TARGETS` tenant/application selection. The
+Admission `originServiceLeaseAdmission.targets` and the issuer, Controller
+and direct Workers' `FUGUE_EDGE_ORIGIN_DIRECT_TARGETS` must name the same
+exact tenant/application pairs. With no pairs, the chart does not tag any
+new Pods. Previously attested Pods remain protected after unenrollment. The
 Controller and Workers must receive a separately provisioned, non-bundle
 secret via `FUGUE_EDGE_ORIGIN_DISPATCH_PROOF_KEY`. Keep these disabled by
 default. Only enroll independently revisioned safe-rollout applications.
