@@ -2,7 +2,9 @@ package declarativerelease
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
+	"reflect"
 	"testing"
 )
 
@@ -49,7 +51,33 @@ func TestObservationWorkerManifestUsesOnlyItsOwnCredentials(t *testing.T) {
 		t.Fatal("release health checks must be supported by the previous worker")
 	}
 	env := apiTLSArray(t, container, "env")
-	if len(env) != 9 || container["envFrom"] != nil {
+	mode := stringField(apiTLSNamedObject(t, env, "name", "FUGUE_OBSERVATION_PASSIVE_ASN_SHADOW_MODE"), "value")
+	if mode != "enrollment-only" && mode != "compare" {
+		t.Fatalf("unexpected shadow mode: %q", mode)
+	}
+	comparison := mode == "compare"
+	envCount, volumeCount, mountCount := 9, 5, 4
+	if comparison {
+		envCount++
+		volumeCount++
+		mountCount++
+		// The comparison release must be declared explicitly. The separate
+		// stage preflight verifies that no inventory or database grants exist.
+		stageRaw, err := os.ReadFile("../../deploy/releases/observation-worker/comparison-stage.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var stage struct {
+			Schema   string   `json:"schema"`
+			DNSNodes []string `json:"dnsNodes"`
+		}
+		if err := json.Unmarshal(stageRaw, &stage); err != nil || stage.Schema != "fugue.passive-asn-comparison-stage/v1" || len(stage.DNSNodes) == 0 {
+			t.Fatal("comparison requires an explicit staging declaration")
+		}
+		assertObservationProjection(t, apiTLSNamedObject(t, env, "name", "FUGUE_OBSERVATION_PASSIVE_ASN_SHADOW_NAMESPACE"),
+			`{"name":"FUGUE_OBSERVATION_PASSIVE_ASN_SHADOW_NAMESPACE","valueFrom":{"fieldRef":{"apiVersion":"v1","fieldPath":"metadata.namespace"}}}`)
+	}
+	if len(env) != envCount || container["envFrom"] != nil {
 		t.Fatalf("unexpected extra worker environment: %#v", env)
 	}
 	memory := apiTLSNamedObject(t, env, "name", "GOMEMLIMIT")
@@ -77,7 +105,7 @@ func TestObservationWorkerManifestUsesOnlyItsOwnCredentials(t *testing.T) {
 	}
 	volumes := apiTLSArray(t, pod, "volumes")
 	mounts := apiTLSArray(t, container, "volumeMounts")
-	if len(volumes) != 5 || len(mounts) != 4 {
+	if len(volumes) != volumeCount || len(mounts) != mountCount {
 		t.Fatal("the main worker may mount retention inputs, public roots and its read-only leaf bundle")
 	}
 	volume := apiTLSNamedObject(t, volumes, "name", "sample-retention-policy")
@@ -102,13 +130,13 @@ func TestObservationWorkerManifestUsesOnlyItsOwnCredentials(t *testing.T) {
 		t.Fatal("heartbeat retention may only read its hot-reloadable derived key projection")
 	}
 	for name, value := range map[string]string{
-		"FUGUE_OBSERVATION_PASSIVE_ASN_SHADOW_MODE":           "enrollment-only",
+		"FUGUE_OBSERVATION_PASSIVE_ASN_SHADOW_MODE":           mode,
 		"FUGUE_OBSERVATION_PASSIVE_ASN_SHADOW_CREDENTIAL_DIR": "/var/run/fugue-passive-asn/bundle",
 		"FUGUE_OBSERVATION_PASSIVE_ASN_SHADOW_CA_FILE":        "/var/run/fugue-passive-asn/trust/diagnostic-ca.crt",
 	} {
 		entry := apiTLSNamedObject(t, env, "name", name)
 		if len(entry) != 2 || stringField(entry, "value") != value {
-			t.Fatal("the worker must run certificate observation without Kubernetes inventory or database access for shadowing")
+			t.Fatal("the worker must use only its declared shadow mode and diagnostic paths")
 		}
 	}
 	for _, name := range []string{"passive-asn-bundle", "passive-asn-trust"} {
@@ -116,6 +144,12 @@ func TestObservationWorkerManifestUsesOnlyItsOwnCredentials(t *testing.T) {
 		if mount["readOnly"] != true || mount["subPath"] != nil {
 			t.Fatalf("main worker mount %q is not an independent read-only volume", name)
 		}
+	}
+	if comparison {
+		assertObservationProjection(t, apiTLSNamedObject(t, volumes, "name", "passive-asn-inventory"),
+			`{"name":"passive-asn-inventory","projected":{"defaultMode":288,"sources":[{"serviceAccountToken":{"expirationSeconds":600,"path":"token"}},{"configMap":{"name":"kube-root-ca.crt","items":[{"key":"ca.crt","path":"ca.crt"}]}}]}}`)
+		assertObservationProjection(t, apiTLSNamedObject(t, mounts, "name", "passive-asn-inventory"),
+			`{"name":"passive-asn-inventory","mountPath":"/var/run/secrets/kubernetes.io/serviceaccount","readOnly":true}`)
 	}
 	renewer := apiTLSNamedObject(t, containers, "name", "diagnostic-renewer")
 	if renewer["env"] != nil || renewer["envFrom"] != nil {
@@ -140,5 +174,18 @@ func TestObservationWorkerManifestUsesOnlyItsOwnCredentials(t *testing.T) {
 	if len(accountToken) != 3 || stringField(accountToken, "audience") != "passive-asn-diagnostic-issuer.fugue.internal" ||
 		stringField(accountToken, "path") != "token" {
 		t.Fatal("renewer received an unexpected token")
+	}
+}
+
+func assertObservationProjection(t *testing.T, actual map[string]any, expected string) {
+	t.Helper()
+	decoder := json.NewDecoder(bytes.NewBufferString(expected))
+	decoder.UseNumber()
+	var want map[string]any
+	if err := decoder.Decode(&want); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(actual, want) {
+		t.Fatalf("unexpected observation projection: %s", actual["name"])
 	}
 }
