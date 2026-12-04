@@ -1,9 +1,9 @@
 {
   "apiVersion": "ssh.fugue.dev/v1",
   "kind": "ManagedSSHRuntimeIntent",
-  "generation": 14,
-  "expectedPreviousGeneration": 13,
-  "expectedPreviousDigest": "sha256:de7924aaccd4b0adc1c02d62230156e62837e054c8fac25e1ff2c5b53b58bc6f",
+  "generation": 15,
+  "expectedPreviousGeneration": 14,
+  "expectedPreviousDigest": "sha256:1a877a62a30779ada357aa7607bbd2364f662914d27f78928cc86a133fad1da7",
   "controllerNamespace": "fugue-system",
   "controllerAccount": "fugue-ssh-control",
   "runtimeConfigMap": "fugue-ssh-runtime",
@@ -14,8 +14,8 @@
     "runtime_ids": ["runtime_managed_shared_loc_country-us-ee6bbcaf", "runtime_1777592665_cd4d8fd98d0c"],
     "releases": {
       "amd64": {
-        "image": "ghcr.io/yym68686/fugue-managed-ssh@sha256:23bb759bd7bd41f11ac1052ef446d75b8092c9c9cd477ce41bbfceca0d0c2cad",
-        "helper_digest": "sha256:3a20ec84dff6ddfc6efb25ef76ba15a17147a23a6f510ad80e110545da04721b",
+        "image": "ghcr.io/yym68686/fugue-managed-ssh@sha256:d70d42f80ba82b2fec6d5e85944ef4baf7bd3e69f52818d597b1a1e591b751f4",
+        "helper_digest": "sha256:23096b26769e3aa10864ff733195b11a6f84d9e8e4a146da7db110df5d06352f",
         "architecture": "amd64"
       }
     },
@@ -70,7 +70,7 @@
     ],
     "rollback_retention_seconds": 3600
   },
-  "artifactReceiptDigest": "sha256:2c133c356500b0559dd3958b84d178035734bc230def606f4a44b97cdfb6825e",
-  "artifactSourceCommit": "3989ecc43ad7163c904abdc8e4961aa83ddb8edc",
-  "artifactRunID": 38234766610
+  "artifactReceiptDigest": "sha256:7d742744dba7bf610243fd928cbddf53543134225cc0daafae2cf2a98a13da0b",
+  "artifactSourceCommit": "e34552f5ec095ce46f1db13420226968f344bc50",
+  "artifactRunID": 47311736614
 }
