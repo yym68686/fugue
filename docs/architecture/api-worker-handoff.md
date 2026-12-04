@@ -140,6 +140,12 @@ admitted serving fleet. After rollout, the runtime proof brackets the Worker
 metrics with independent fleet observations and rejects a smaller comparison
 or a changed serving fleet even when the Worker reports a classification match.
 
+Before deploying a comparison-Mode Worker image, render a separate immutable
+issuer binding with that exact digest and the current enrollment-only digest
+as its rollback image. Keep the prior binding, backend identities, network
+peers and permissions unchanged. The rendering check alone does not verify an
+image artifact, roll out the issuer or confer comparison data access.
+
 For an otherwise unisolated DaemonSet, `scripts/passive_asn_backend_policy.py`
 plans a diagnostic ingress policy against the current Pod inventory and existing
 policies. It preserves the explicitly reviewed public and health ports, adds
