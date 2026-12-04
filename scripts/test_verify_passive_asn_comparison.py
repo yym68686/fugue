@@ -22,13 +22,45 @@ class StagedComparisonTest(TestCase):
         self.admission = {**binding_fixtures.WorkerBindingTest.declaration, "continuousRenewalObservation": "skipped"}
         revision = "b" * 40
         image = "ghcr.io/yym68686/fugue-observation-worker@sha256:" + "c" * 64
-        self.receipt = {"component": "observation-worker", "configSha": revision, "ociRevision": revision,
-                        "immutableRef": image}
+        repository, digest = image.split("@")
+        self.receipt = {"apiVersion": "release.fugue.dev/v2", "kind": "ImmutableComponentArtifactReceipt",
+                        "component": "observation-worker", "configSha": revision, "ociRevision": revision,
+                        "sourceSha": revision, "repository": repository, "topDigest": digest, "immutableRef": image}
         self.args = dict(standby_manifest=wiring.standby, enrolled_manifest=wiring.rendered,
                          comparison_manifest=compare.enrolled.wiring.prepare_comparison(
                              wiring.standby, wiring.rendered, **wiring.options),
                          release=issuer.release, admission=self.admission, receipt=self.receipt,
-                         revision=revision, helper_image=wiring.helper_image, dns_nodes=("dns-a",), expect_usable=True)
+                         revision=revision, helper_image=wiring.helper_image, dns_nodes=("dns-a",), expect_usable=True,
+                         before={"owner": "api", "worker": {
+                             "workerRevision": self.admission["workerRevision"], "workerImage": self.admission["workerImage"],
+                             "renewerImage": wiring.helper_image, "deploymentUID": issuer.release["worker"]["workloadUID"],
+                             "podUID": self.admission["workerReleasePodUID"], "generation": 5,
+                         }})
+
+    @patch.object(compare.enrolled, "observe", return_value={"credentialUsable": True})
+    @patch.object(compare, "observe_access", return_value="api")
+    @patch.object(compare, "verify_no_inventory")
+    def test_preflight_checks_the_predecessor_and_brackets_current_denials(self, inventory, access, worker):
+        provision = Mock()
+        provision.find_primary.return_value = ("primary", "database")
+        fields = ("expectedPreviousConfigSha", "expectedPreviousManifestSha", "expectedPreviousOciRevision")
+        intent = {field: self.admission["workerRevision"] for field in fields}
+        intent.update(component="observation-worker", expectedPreviousPresent=True, rollback="previous-git-lkg",
+                      expectedPreviousImageDigest=self.admission["workerImage"].split("@")[1])
+        args = {key: value for key, value in self.args.items() if key not in ("receipt", "revision", "expect_usable", "before")}
+        result = compare.preflight_stage(provision, **args, intent=intent)
+        self.assertEqual(result["owner"], "api")
+        self.assertEqual(result["continuousCredentialRenewal"], "not_checked")
+        self.assertEqual(access.call_args_list, [call(provision, ("primary", "database"), enabled=False)] * 2)
+        self.assertEqual(inventory.call_count, 2)
+        self.assertEqual(worker.call_args.kwargs, {"expect_usable": True})
+        for update in ({"expectedPreviousOciRevision": "d" * 40}, {"supersedesFailedConfigSha": "d" * 40},
+                       {"expectedPreviousImageDigest": "sha256:" + "d" * 64}):
+            with self.subTest(update=update), self.assertRaisesRegex(ProvisionError, "exact enrolled Worker"):
+                compare.preflight_stage(provision, **args, intent={**intent, **update})
+        provision.find_primary.side_effect = [("primary", "database"), ("primary", "replacement")]
+        with self.assertRaisesRegex(ProvisionError, "primary or authority changed"):
+            compare.preflight_stage(provision, **args, intent=intent)
 
     @patch.object(compare.inventory, "verify_permissions")
     @patch.object(compare, "checked_rollback")
@@ -55,7 +87,7 @@ class StagedComparisonTest(TestCase):
             verify(rendered, candidate)
             with self.assertRaises(ProvisionError):
                 rollback.call_args.kwargs["verify_lkg_template"](rendered, candidate)
-            return {"podUID": "replacement", "owner": "api"}
+            return {"podUID": "replacement", "owner": "api", "generation": 6}
 
         observe.side_effect = sample
         result = compare.observe_staged(provision, **self.args)
@@ -71,13 +103,20 @@ class StagedComparisonTest(TestCase):
         for update in (
             {"ociRevision": "a" * 40}, {"component": "api"},
             {"immutableRef": self.admission["workerImage"]}, {"configSha": self.admission["workerRevision"]},
+            {"sourceSha": "a" * 40}, {"kind": "Fixture"}, {"apiVersion": "release.fugue.dev/v1"},
+            {"repository": "registry.example/incorrect"}, {"topDigest": "sha256:" + "a" * 64},
         ):
             with self.subTest(update=update), self.assertRaisesRegex(ProvisionError, "exact Observation Worker build"):
                 compare.observe_staged(Mock(), **{**self.args, "receipt": {**self.receipt, **update}})
         with self.assertRaisesRegex(ProvisionError, "isolated inventory projection"):
             compare.observe_staged(Mock(), **{**self.args, "comparison_manifest": self.args["enrolled_manifest"]})
+        with self.assertRaisesRegex(ProvisionError, "current preflight evidence"):
+            compare.observe_staged(Mock(), **{**self.args, "before": {**self.args["before"], "owner": "worker"}})
         observe.assert_not_called()
         observe.return_value = {"podUID": self.admission["workerReleasePodUID"]}
+        with self.assertRaisesRegex(ProvisionError, "did not replace"):
+            compare.observe_staged(Mock(), **self.args)
+        observe.return_value = {"podUID": "other", "generation": 5}
         with self.assertRaisesRegex(ProvisionError, "did not replace"):
             compare.observe_staged(Mock(), **self.args)
 

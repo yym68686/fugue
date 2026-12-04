@@ -78,6 +78,28 @@ class ObservationReleaseRevisionTests(unittest.TestCase):
             self.assertIn('git fetch origin main\n', body)
             self.assertIn('python3 -B -m scripts.verify_observation_release_revision HEAD origin/main\n', body)
 
+    def test_comparison_stage_reuses_rollout_and_heartbeat_checks_without_provisioning(self):
+        job = release.workflow_projection(self.workflow, ['deploy_observation_worker'])[1]
+        before = job.index('bash scripts/passive_asn_comparison_stage.sh preflight')
+        deploy = job.index('uses: ./.github/actions/deploy-declarative-component')
+        after = job.index('bash scripts/passive_asn_comparison_stage.sh verify')
+        self.assertLess(job.index('verify_observation_heartbeat_worker_recovery'), before)
+        self.assertLess(before, deploy)
+        self.assertLess(deploy, job.index('verify_observation_heartbeat_standby'))
+        self.assertLess(job.index('verify_observation_heartbeat_standby'), after)
+        script = 'scripts/passive_asn_comparison_stage.sh'
+        self.assertIn(script, release.FENCE_PATHS)
+        self.assertIn('--credential unavailable', (ROOT / script).read_text())
+        for name in ('Provision the declared standby database credential',
+                     'Provision the rehearsed quality evidence retention capability',
+                     'Provision the rehearsed sample retention capability in standby',
+                     'Provision the signed heartbeat retention standby capability'):
+            step = job.split(f'- name: {name}\n', 1)[1].split('      - ', 1)[0]
+            self.assertIn("steps.comparison_stage.outputs.selected != 'true'", step)
+
+    def test_release_entrypoint_fits_github_workflow_file_limit(self):
+        self.assertLessEqual((ROOT / release.WORKFLOW).stat().st_size, 500 * 1024)
+
 
 if __name__ == '__main__':
     unittest.main()

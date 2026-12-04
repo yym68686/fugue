@@ -140,13 +140,17 @@ admitted serving fleet. After rollout, the runtime proof brackets the Worker
 metrics with independent fleet observations and rejects a smaller comparison
 or a changed serving fleet even when the Worker reports a classification match.
 
-Before deploying an image for the Worker in comparison mode, render a separate immutable
-issuer binding with that exact digest and the current enrollment-only digest
+Before admitting the staged Worker to the issuer, render a separate immutable
+binding with the exact staged digest and the current enrollment-only digest
 as its rollback image. Keep the prior binding, backend identities, network
 peers and permissions unchanged. The rendering check alone does not verify an
 image artifact, roll out the issuer or confer comparison data access.
 
-To verify a staged comparison Worker before granting reads, use
+The separate Worker deployment lane stages the exact comparison pod without
+provisioning any capabilities. It verifies the old enrollment-only deployment,
+denied permissions and current API ownership before applying its single
+release, then verifies continued heartbeat retention. To verify a staged
+Worker before granting reads, use
 `python3 -m scripts.verify_passive_asn_comparison staged --help`. The check
 binds the current Pod to the exact component artifact and the enrollment-only
 rollback, then checks effective database and Kubernetes denials and fresh
