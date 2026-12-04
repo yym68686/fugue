@@ -2,8 +2,10 @@
 
 import argparse
 from copy import deepcopy
+import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 
 from scripts import check_unselected_dns_roll as inventory
@@ -11,6 +13,8 @@ from scripts import deploy_passive_asn_enrollment as enrollment
 from scripts import passive_asn_backend_policy as network
 from scripts import prepare_passive_asn_server_diagnostics as wiring
 from scripts import prestage_passive_asn_front_accounts as accounts
+from scripts.prepare_observation_worker_diagnostic_wiring import DNS_NAME
+from scripts.provision_observation_worker_database import UID
 from scripts.verify_observation_writer_handoff import COMMIT, matches
 from scripts.verify_observation_worker_enrollment import HELPER
 
@@ -18,15 +22,56 @@ from scripts.verify_observation_worker_enrollment import HELPER
 CONTAINERS = {"front": "edge-front", "dns": "dns"}
 ISSUER = "fugue-observation-identity"
 TRUST = ISSUER + "-r1"
+SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
-def plan(previous, declaration, daemonset, pods, policies, account, issuer, trust):
+def load_declaration(declaration):
     fields = {"schema", "role", "issuerRevision", "renewerImage"}
-    if (not isinstance(declaration, dict) or declaration.keys() != fields
-            or declaration["schema"] != "fugue.passive-asn-backend-stage/v1"
+    if not isinstance(declaration, dict):
+        raise ValueError("invalid diagnostic backend stage declaration")
+    schema = declaration.get("schema")
+    if schema == "fugue.passive-asn-backend-stage/v2":
+        fields.update(("issuerImage", "issuerBinding"))
+    elif schema != "fugue.passive-asn-backend-stage/v1":
+        raise ValueError("invalid diagnostic backend stage declaration")
+    if (declaration.keys() != fields
             or declaration["role"] not in CONTAINERS or not matches(declaration["issuerRevision"], COMMIT)
             or not matches(declaration["renewerImage"], HELPER)):
         raise ValueError("invalid diagnostic backend stage declaration")
+    if schema == "fugue.passive-asn-backend-stage/v1":
+        return enrollment.WORKER_V2_BINDINGS, declaration["renewerImage"], None
+    binding = declaration["issuerBinding"]
+    if (not matches(declaration["issuerImage"], HELPER) or not isinstance(binding, dict)
+            or binding.keys() != {"name", "sha256"} or not matches(binding["name"], DNS_NAME)
+            or not binding["name"].startswith(enrollment.WORKER_V2_BINDINGS + "-")
+            or not matches(binding["sha256"], SHA256)):
+        raise ValueError("invalid diagnostic backend stage issuer binding")
+    return binding["name"], declaration["issuerImage"], binding["sha256"]
+
+
+def verify_issuer_binding(binding, name, digest, namespace, workload, workload_uid):
+    metadata = binding["metadata"]
+    data = binding.get("data", {})
+    raw = data.get("bindings.json")
+    if (binding.get("kind") != "ConfigMap" or (metadata["namespace"], metadata["name"]) != (namespace, name)
+            or metadata.get("deletionTimestamp") or not matches(metadata.get("uid"), UID) or binding.get("immutable") is not True
+            or binding.get("binaryData") or data.keys() != {"bindings.json"} or not isinstance(raw, str)
+            or len(raw) > 65536 or hashlib.sha256(raw.encode("utf-8")).hexdigest() != digest):
+        raise ValueError("deployed issuer binding is not the exact reviewed immutable projection")
+    payload = json.loads(raw)
+    entries = payload["bindings"]
+    if (payload.keys() != {"schema", "bindings"} or payload["schema"] != "fugue.passive-asn-diagnostic-binding/v1"
+            or not isinstance(entries, list) or not 1 <= len(entries) <= 64
+            or any(row["namespace"] == namespace and (
+                row["uid"] == workload_uid or (row["kind"] == "DaemonSet" and row["name"] == workload)
+                or row["serviceAccount"] == workload)
+                for row in entries)):
+        raise ValueError("diagnostic backend is already admitted or the issuer binding is invalid")
+    return metadata["uid"]
+
+
+def plan(previous, declaration, daemonset, pods, policies, account, issuer, trust, binding=None):
+    binding_name, issuer_image, binding_digest = load_declaration(declaration)
     role = declaration["role"]
     meta, status, current = (daemonset[k] for k in ("metadata", "status", "spec"))
     namespace, workload = meta["namespace"], meta["name"]
@@ -42,10 +87,15 @@ def plan(previous, declaration, daemonset, pods, policies, account, issuer, trus
             or issuer_status.get("observedGeneration") != issuer_meta["generation"]
             or any(issuer_status.get(k) != 1 for k in ("replicas", "readyReplicas", "updatedReplicas"))
             or [(c["name"], c["image"]) for c in issuer_spec["containers"]] !=
-               [("observation-identity", declaration["renewerImage"])]
+               [("observation-identity", issuer_image)]
             or [volume["configMap"]["name"] for volume in issuer_spec["volumes"] if volume["name"] == "bindings"] !=
-               [enrollment.WORKER_V2_BINDINGS]):
+               [binding_name]):
         raise ValueError("diagnostic helper is not the verified deployed issuer image")
+    binding_uid = None
+    if binding_digest is not None:
+        if binding is None:
+            raise ValueError("exact deployed issuer binding is missing")
+        binding_uid = verify_issuer_binding(binding, binding_name, binding_digest, namespace, workload, meta["uid"])
     if (trust.get("kind") != "ConfigMap" or trust["metadata"]["name"] != TRUST or trust["metadata"]["namespace"] != namespace
             or trust["metadata"].get("deletionTimestamp") or trust.get("immutable") is not True
             or trust.get("binaryData") or set(trust["data"]) != {"diagnostic-ca.crt", "issuer-tls-ca.crt"}
@@ -83,20 +133,30 @@ def plan(previous, declaration, daemonset, pods, policies, account, issuer, trus
     # Match the release decoder's canonical resource identity order.
     expected["items"].sort(key=lambda obj: (obj["apiVersion"], obj["kind"],
                                             obj["metadata"]["namespace"], obj["metadata"]["name"]))
-    return expected, {"backendUID": meta["uid"], "generation": meta["generation"], "policy": policy["metadata"]["name"],
-                      "issuerUID": issuer_meta["uid"], "issuerGeneration": issuer_meta["generation"],
-                      "trustUID": trust["metadata"]["uid"],
-                      "accountUID": account["metadata"]["uid"] if account is not None else None}
+    evidence = {"backendUID": meta["uid"], "generation": meta["generation"], "policy": policy["metadata"]["name"],
+                "issuerUID": issuer_meta["uid"], "issuerGeneration": issuer_meta["generation"],
+                "trustUID": trust["metadata"]["uid"], "accountUID": account["metadata"]["uid"] if account is not None else None}
+    if binding_uid is not None:
+        evidence["issuerBindingUID"] = binding_uid
+    return expected, evidence
 
 
-def verify(previous, forward, declaration, daemonset, pods, policies, account, issuer, trust):
-    expected, evidence = plan(previous, declaration, daemonset, pods, policies, account, issuer, trust)
+def verify(previous, forward, declaration, daemonset, pods, policies, account, issuer, trust, binding=None):
+    expected, evidence = plan(previous, declaration, daemonset, pods, policies, account, issuer, trust, binding)
     if expected != forward:
         raise ValueError("backend rollout changes resources beyond the reviewed diagnostic wiring")
     return evidence
 
 
 def observe(previous, forward, declaration, namespace, workload, *, read=inventory.kubectl, access=accounts.kube):
+    binding_name, _, binding_digest = load_declaration(declaration)
+    if binding_digest is not None:
+        deployed_admission = json.loads((enrollment.BASE / "backend-admission.json").read_text())
+        if (deployed_admission.get("schema") != "fugue.passive-asn-backend-admission/v1"
+                or deployed_admission.get("bindingName") != binding_name
+                or deployed_admission.get("renewerImage") != declaration["renewerImage"]):
+            raise ValueError("diagnostic helper differs from the reviewed backend admission")
+
     def get(resource, name):
         return read("get", resource, name, "-n", namespace, "-o", "json")
 
@@ -112,7 +172,8 @@ def observe(previous, forward, declaration, namespace, workload, *, read=invento
         if service_accounts.get("metadata", {}).get("continue") or len(service_accounts["items"]) > 1:
             raise ValueError("diagnostic ServiceAccount inventory is ambiguous")
         return verify(previous, forward, declaration, get("daemonset", workload), pod_list["items"], policy_list["items"],
-                      next(iter(service_accounts["items"]), None), get("deployment", ISSUER), get("configmap", TRUST))
+                      next(iter(service_accounts["items"]), None), get("deployment", ISSUER), get("configmap", TRUST),
+                      get("configmap", binding_name) if binding_digest is not None else None)
 
     accounts.no_access(namespace, workload, access)
     first = snapshot()

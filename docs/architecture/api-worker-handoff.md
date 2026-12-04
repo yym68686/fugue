@@ -224,6 +224,11 @@ Worker-only binding. This is not evidence of a diagnostic GET or comparable
 production classification. Those checks must use the backends selected by
 the actual serving Services, not dormant standbys.
 
+Additional dormant backends can be staged after the first admission without
+changing who the issuer trusts. Pin the running issuer revision and image,
+the active immutable binding contents, and the existing admission's renewer
+image. Refuse to stage a backend already present in the issuer binding.
+
 ### Automation Shadow compatibility
 
 The API-owned scheduler saves completed policy windows to PostgreSQL under its

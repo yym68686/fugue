@@ -1,8 +1,13 @@
 from copy import deepcopy
+import hashlib
+import json
 import unittest
 
 from scripts import check_passive_asn_backend_stage as stage
 from scripts import test_prepare_passive_asn_server_diagnostics as fixture
+
+
+ADMISSION_UID = "11111111-1111-1111-1111-111111111111"
 
 
 class BackendStageTest(unittest.TestCase):
@@ -72,6 +77,51 @@ class BackendStageTest(unittest.TestCase):
                     "spec": {"podSelector": {}}}
         with self.assertRaisesRegex(ValueError, "additive ingress"):
             stage.plan(previous, declaration, daemonset, pods, [existing], account, issuer, trust)
+
+    def admitted_fixture(self):
+        previous, declaration, daemonset, pods, policies, account, issuer, trust = self.fixture("dns")
+        name = stage.enrollment.WORKER_V2_BINDINGS + "-standby-1"
+        issuer_image = declaration["renewerImage"].rsplit(":", 1)[0] + ":" + "c" * 64
+        spec = issuer["spec"]["template"]["spec"]
+        spec["containers"][0]["image"] = issuer_image
+        spec["volumes"][0]["configMap"]["name"] = name
+        binding = {"kind": "ConfigMap", "immutable": True, "metadata": {
+            "name": name, "namespace": daemonset["metadata"]["namespace"], "uid": ADMISSION_UID}}
+        declaration.update(schema="fugue.passive-asn-backend-stage/v2", issuerImage=issuer_image)
+        self.set_binding(binding, declaration, "other-dns", "other-daemonset")
+        return previous, declaration, daemonset, pods, policies, account, issuer, trust, binding
+
+    def set_binding(self, binding, declaration, workload, uid, service_account="other-dns"):
+        raw = json.dumps({"schema": "fugue.passive-asn-diagnostic-binding/v1", "bindings": [{
+            "namespace": binding["metadata"]["namespace"], "kind": "DaemonSet", "name": workload,
+            "uid": uid, "serviceAccount": service_account,
+        }]})
+        binding["data"] = {"bindings.json": raw}
+        declaration["issuerBinding"] = {"name": binding["metadata"]["name"],
+                                        "sha256": hashlib.sha256(raw.encode()).hexdigest()}
+
+    def test_stage_after_an_exact_issuer_admission_keeps_the_reviewed_renewer(self):
+        previous, *state = self.admitted_fixture()
+        desired, evidence = stage.plan(previous, *state)
+        self.assertEqual(evidence["issuerBindingUID"], ADMISSION_UID)
+        self.assertEqual(stage.verify(previous, desired, *state), evidence)
+        target = next(row for row in desired["items"] if row["kind"] == "DaemonSet")
+        containers = target["spec"]["template"]["spec"]["containers"]
+        self.assertEqual(next(c for c in containers if c["name"] == "diagnostic-renewer")["image"],
+                         state[0]["renewerImage"])
+
+    def test_rejects_binding_drift_or_an_already_admitted_backend(self):
+        previous, *state, binding = self.admitted_fixture()
+        for invalid in (None, {**binding, "immutable": False},
+                        {**binding, "data": {"bindings.json": binding["data"]["bindings.json"] + "\n"}}):
+            with self.subTest(binding=invalid), self.assertRaisesRegex(ValueError, "binding"):
+                stage.plan(previous, *state, invalid)
+        for name, uid, account in ((state[1]["metadata"]["name"], "old-uid", "other-dns"),
+                                   ("other-dns", state[1]["metadata"]["uid"], "other-dns"),
+                                   ("other-dns", "old-uid", state[1]["metadata"]["name"])):
+            self.set_binding(binding, state[0], name, uid, account)
+            with self.assertRaisesRegex(ValueError, "already admitted"):
+                stage.plan(previous, *state, binding)
 
     def test_component_resource_set_is_strictly_identity_ordered(self):
         for role in ("dns", "front"):
