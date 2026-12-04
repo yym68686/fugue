@@ -1,4 +1,5 @@
 from copy import deepcopy
+import subprocess
 import unittest
 
 from scripts import prestage_passive_asn_front_accounts as accounts
@@ -9,7 +10,7 @@ NS_UID, CLUSTER_UID, DS_UID, SVC_UID, POD_UID, SLICES_UID, SA_UID = (
     f"10000000-1000-1000-1000-{i:012d}" for i in range(7))
 TARGET = {"workload": "front-test", "workloadUID": DS_UID, "service": "public-test",
           "serviceUID": SVC_UID, "image": "registry.example/front@sha256:" + "f" * 64}
-CONFIG = {"schema": "fugue.passive-asn-front-accounts/v1", "namespace": NS,
+CONFIG = {"schema": "fugue.passive-asn-front-accounts/v1", "request": 1, "namespace": NS,
           "namespaceUID": NS_UID, "clusterUID": CLUSTER_UID, "targets": [TARGET]}
 REF = {"name": "pod-test", "uid": POD_UID, "namespace": NS, "kind": "Pod"}
 
@@ -67,6 +68,32 @@ class Cluster:
 
 
 class FrontAccountPrestageTest(unittest.TestCase):
+    def test_only_newer_unrelated_main_changes_are_accepted(self):
+        revision, newer = "a" * 40, "b" * 40
+        for drift in ("none", "related", "not-descendant"):
+            commands = []
+
+            def git(argv, **kwargs):
+                commands.append(argv)
+                operation = argv[1]
+                if operation == "rev-parse":
+                    return revision + "\n"
+                if operation == "ls-remote":
+                    return newer + "\trefs/heads/main\n"
+                if ((drift == "related" and operation == "diff")
+                        or (drift == "not-descendant" and operation == "merge-base")):
+                    raise subprocess.CalledProcessError(1, argv)
+                return ""
+
+            with self.subTest(drift=drift):
+                if drift == "none":
+                    accounts.require_current_release(revision, git=git)
+                    self.assertEqual(commands[-1], ["git", "diff", "--quiet", revision, newer, "--",
+                                                    *accounts.RELEASE_INPUTS])
+                else:
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        accounts.require_current_release(revision, git=git)
+
     def test_non_mutating_plan_and_create_only_exact_account(self):
         cluster = Cluster()
         config = accounts.declaration(CONFIG)

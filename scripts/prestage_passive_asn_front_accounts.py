@@ -11,6 +11,12 @@ NAME = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 UID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 IMAGE = re.compile(r"[a-z0-9][a-z0-9./_-]+@sha256:[a-f0-9]{64}")
 MANAGER = "fugue-passive-asn-front"
+RELEASE_INPUTS = (
+    "deploy/environments/production/passive-asn-front-accounts/targets.json",
+    "scripts/prestage_passive_asn_front_accounts.py",
+    "scripts/test_prestage_passive_asn_front_accounts.py",
+    ".github/workflows/ci.yml",
+)
 
 
 def valid(expr, value):
@@ -18,8 +24,9 @@ def valid(expr, value):
 
 
 def declaration(raw):
-    if (raw.keys() != {"schema", "namespace", "namespaceUID", "clusterUID", "targets"}
+    if (raw.keys() != {"schema", "request", "namespace", "namespaceUID", "clusterUID", "targets"}
             or raw["schema"] != "fugue.passive-asn-front-accounts/v1"
+            or type(raw["request"]) is not int or not 1 <= raw["request"] <= 1000000
             or not valid(NAME, raw["namespace"]) or not valid(UID, raw["namespaceUID"])
             or not valid(UID, raw["clusterUID"]) or not isinstance(raw["targets"], list)
             or not 1 <= len(raw["targets"]) <= 8):
@@ -136,6 +143,21 @@ def no_access(ns, name, run):
         run(*args, verb, target, *scope, denial=True)
 
 
+def require_current_release(revision, *, git=subprocess.check_output):
+    if not valid(re.compile(r"[a-f0-9]{40}"), revision):
+        raise ValueError("missing exact checked-out revision")
+    head = git(["git", "rev-parse", "HEAD"], text=True, timeout=5).strip()
+    live = git(["git", "ls-remote", "--exit-code", "origin", "refs/heads/main"], text=True, timeout=15).split()
+    if (head != revision or len(live) != 2 or live[1] != "refs/heads/main"
+            or not valid(re.compile(r"[a-f0-9]{40}"), live[0])):
+        raise ValueError("cannot identify the checked-out release or current main")
+    git(["git", "diff", "--quiet", revision, "--", *RELEASE_INPUTS], text=True, timeout=10)
+    if live[0] != revision:
+        git(["git", "fetch", "--no-tags", "origin", live[0]], text=True, timeout=20)
+        git(["git", "merge-base", "--is-ancestor", revision, live[0]], text=True, timeout=10)
+        git(["git", "diff", "--quiet", revision, live[0], "--", *RELEASE_INPUTS], text=True, timeout=10)
+
+
 def prestage(config, *, apply=False, run=kube, before_write=None):
     ns = config["namespace"]
     targets = config["targets"]
@@ -184,7 +206,7 @@ def prestage(config, *, apply=False, run=kube, before_write=None):
     check_cluster()
     if {t["workload"]: serving_snapshot(t, ns, run) for t in targets} != before:
         raise ValueError("serving snapshot changed during account prestage")
-    return {"mode": "applied" if apply else "dry-run", "created": created,
+    return {"mode": "applied" if apply else "dry-run", "request": config["request"], "created": created,
             "existing": preexisting, "unchangedServing": before}
 
 
@@ -195,20 +217,14 @@ def main():
     parser.add_argument("--revision")
     args = parser.parse_args()
 
-    def current_release():
-        if not valid(re.compile(r"[a-f0-9]{40}"), args.revision):
-            raise ValueError("missing exact main revision")
-        head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, timeout=5).strip()
-        live = subprocess.check_output(["git", "ls-remote", "--exit-code", "origin", "refs/heads/main"],
-                                       text=True, timeout=15).split()
-        if head != args.revision or live != [args.revision, "refs/heads/main"]:
-            raise ValueError("Front account declaration is not on current main")
-
     try:
         if args.declaration.is_symlink() or not args.declaration.is_file():
             raise ValueError("release declaration must be a regular file")
+        if args.apply and args.declaration != Path(RELEASE_INPUTS[0]):
+            raise ValueError("application requires the tracked release declaration")
         config = declaration(json.loads(args.declaration.read_text()))
-        print(json.dumps(prestage(config, apply=args.apply, before_write=current_release), sort_keys=True))
+        result = prestage(config, apply=args.apply, before_write=lambda: require_current_release(args.revision))
+        print(json.dumps(result, sort_keys=True))
     except subprocess.CalledProcessError:
         parser.exit(1, "Front diagnostic account prestage refused: cannot verify current main\n")
     except (KeyError, TypeError, OSError, ValueError, AttributeError, subprocess.TimeoutExpired) as err:
