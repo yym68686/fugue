@@ -192,7 +192,7 @@ func (s *Server) compileProducedAppVersion(ctx context.Context, p platformproduc
 	if err != nil {
 		return nil, source, err
 	}
-	facts, err := s.observeAppTrafficReleases(ctx, app, traffic, releases)
+	facts, err := s.captureAppTrafficReleaseFacts(ctx, app, traffic, releases, true)
 	if err != nil {
 		return fail("target workload evidence unavailable")
 	}

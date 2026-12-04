@@ -1,0 +1,83 @@
+# Managed-origin VIP rollout gates
+
+Status: not enrolled in production. The Helm reservation policies and lease
+issuance default to off. A ready Pod, a signed bundle, or a passing HTTP
+health check is not evidence that production requests use the VIP.
+
+## Isolated evidence
+
+On a Kubernetes 1.32.2 kind cluster, a fresh Worker transport reached a
+revision Service with both TCP and UDP DNS blocked in the client's network
+namespace. The response identified the expected backing Pod and the DNS
+drop counters did not change during the request. This tests the origin
+transport, not the entire production startup or rollout.
+
+An identically rendered Deployment can reuse the previous
+`pod-template-hash` under a different ReplicaSet UID. A hash-selected VIP
+actually reached the reconstructed workload. An admission-protected
+ReplicaSet-UID-selected VIP did not: the retired address had no endpoints
+and a real request returned 502, never the wrong Pod.
+
+Deleting just one test Pod reproduced a second gap without replacing its
+ReplicaSet. The replacement was Ready but did not inherit the UID label, so
+the previously reachable VIP returned 502 until attestation and forwarding
+converged. A ready EndpointSlice alone did not immediately prove that the
+client's node could connect. The fixture used no production workloads.
+
+On local k3s 1.35.10 with MutatingAdmissionPolicy enabled, the same test
+observed the expected label on the replacement before waiting on Pod
+readiness, and the unchanged VIP reached the replacement without any label
+patch. A Worker process in the cluster network, with outbound UDP and TCP
+port 53 blocked, then received the replacement's HTTP response and exposed
+an authenticated dispatch receipt. The test did not run production Caddy,
+the remote authority or the full old-workload retirement loop.
+
+The Controller requires an unexpired receipt for the same VIP identity from
+every serving Edge that is not explicitly excluded. Receipts are local to a
+Worker, scoped to its current applied publication, and only come from
+successful real requests to the promoted 100% stable route. A cold slot or
+an idle Edge has no receipt and will hold retirement. An Edge proof request
+does not send a request to the application. After a clean proof the ordinary
+workload identity, drain and compare-and-swap requirements still apply.
+
+Production prerequisite: Kubernetes API discovery must show the mutating
+admission policy and binding resources on each API server. Installation
+fails when the resource is unavailable. As of the 2026-12-04 read-only
+production discovery, the current control plane did not advertise these
+resources. Policy installation, direct app enrollment, and traffic changes
+are not authorized by a successful isolated test alone.
+
+The issuer, Controller and direct Workers must use the same explicit
+`FUGUE_EDGE_ORIGIN_DIRECT_TARGETS` tenant/application selection. The
+Controller and Workers must receive a separately provisioned, non-bundle
+secret via `FUGUE_EDGE_ORIGIN_DISPATCH_PROOF_KEY`. Keep these disabled by
+default. Only enroll independently revisioned safe-rollout applications.
+Do not enroll a tenant app while any of its serving Edges cannot supply the
+new proof, and do not weaken the gate just to finish a canary.
+
+## Before enabling any direct target
+
+1. Integrate provenance at Pod creation so a replacement in the same
+   ReplicaSet is reachable when it is ready. Show that version, ownership,
+   and endpoint provenance remain correct, including after same-name
+   Deployment reconstruction and during stale snapshot recovery.
+2. For a revision handoff, make the next VIP available before withdrawing
+   the old Pod cohort. Reuse the existing authorized release/drain workflow
+   only where it can enforce this order. Require positive, current edge
+   dispatch evidence for the new VIP, not just a logical release digest or
+   an EndpointSlice listing. Do not add replicas or spend capacity outside
+   an app's policy. Keep ineligible applications on the legacy transport.
+3. Release compatible consumers first. Deliver admission enforcement and
+   trusted DNS-independent bootstrap for Worker and route authority through
+   the production GitHub Actions lanes. Verify admission on each API
+   server, stable/candidate origin evidence, bundle refresh and expiry,
+   signed-cache cold start, and the relay's final data-plane hop.
+4. Exercise DNS outage, Pod replacement, release change, address reuse,
+   rollback, and request streaming against the complete stack. Check that a
+   POST executes exactly once, the wrong release and tenant receive zero
+   requests, and no new 502/503 replaces a DNS failure.
+5. Use a Guardian A/B rotation for explicit tenant/app targets. Require
+   observed traffic on the intended slot and exact revision, zero
+   synchronous origin DNS for enrolled dispatch, and no degradation in
+   end-to-end success. Shadow mode uses bounded TCP connects without
+   duplicating application traffic and is not production activation.

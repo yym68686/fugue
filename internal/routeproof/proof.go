@@ -43,8 +43,9 @@ func ValidNonce(nonce string) bool {
 	return err == nil && len(decoded) == 16 && nonce == strings.ToLower(nonce)
 }
 
-// Digest binds all route fields except publication bookkeeping and diagnostic
-// prose. Weighted upstream order is significant to the executor and preserved.
+// Digest identifies a logical route, excluding publication bookkeeping,
+// diagnostic prose and independently signed short-lived dial authority.
+// Weighted upstream order is significant to the executor and preserved.
 // It does not expose the payload or change the caller's slices.
 func Digest(route model.EdgeRouteBinding) (string, error) {
 	route.Hostname = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(route.Hostname)), ".")
@@ -60,6 +61,10 @@ func Digest(route model.EdgeRouteBinding) (string, error) {
 	route.Upstreams = append([]model.EdgeRouteUpstream(nil), route.Upstreams...)
 	for i := range route.Upstreams {
 		route.Upstreams[i].StatusReason = ""
+		// Relay authorization and route equality describe the logical release,
+		// not a grant to use any particular address. The serving Worker still
+		// verifies the signed bundle and the current dial grant independently.
+		route.Upstreams[i].OriginBinding = nil
 	}
 	raw, err := json.Marshal(struct {
 		Schema string                 `json:"schema"`

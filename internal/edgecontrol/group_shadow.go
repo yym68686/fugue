@@ -704,7 +704,14 @@ func cloneRouteUpstreams(values []model.EdgeRouteUpstream) []model.EdgeRouteUpst
 	if len(values) == 0 {
 		return nil
 	}
-	return append([]model.EdgeRouteUpstream(nil), values...)
+	out := append([]model.EdgeRouteUpstream(nil), values...)
+	for i := range out {
+		if binding := out[i].OriginBinding; binding != nil {
+			copied := *binding
+			out[i].OriginBinding = &copied
+		}
+	}
+	return out
 }
 
 func filterTLSAllowlist(values []model.EdgeTLSAllowlistEntry, hostnames map[string]struct{}) []model.EdgeTLSAllowlistEntry {

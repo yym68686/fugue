@@ -15,6 +15,12 @@ import (
 	"fugue/internal/tcpdiag"
 )
 
+type originProbeJob struct {
+	sample   model.EdgeNetworkSample
+	route    model.EdgeRouteBinding
+	upstream model.EdgeRouteUpstream
+}
+
 func (s *Service) originNetworkProbeEnabled() bool {
 	if s.Config.OriginNetworkProbeAllRoutes {
 		return s.Config.OriginNetworkProbeInterval >= 5*time.Second && s.Config.OriginNetworkProbeInterval <= 5*time.Minute && s.Config.OriginNetworkProbeBatchSize >= 1 && s.Config.OriginNetworkProbeBatchSize <= 16
@@ -54,7 +60,7 @@ func (s *Service) probeOriginNetworkOnce(ctx context.Context, now time.Time, dia
 	if !active || !known || !s.appTrafficProofApplied(index) {
 		return
 	}
-	targets := map[string]model.EdgeNetworkSample{}
+	targets := map[string]originProbeJob{}
 	hostnames := s.Config.OriginNetworkProbeHostnames
 	if s.Config.OriginNetworkProbeAllRoutes {
 		hostnames = make([]string, 0, len(index.byHost))
@@ -68,8 +74,20 @@ func (s *Service) probeOriginNetworkOnce(ctx context.Context, now time.Time, dia
 			if !ok || fallback {
 				continue
 			}
-			if sample, ok := originNetworkProbeTarget(route, index.bundleVersion, s.Config.EdgeID, s.Config.EdgeGroupID, now); ok {
-				targets[sample.Hostname+"\x00"+sample.PathPrefix] = sample
+			key := normalizeRouteHost(route.Hostname) + "\x00" + model.NormalizeAppRoutePathPrefix(route.PathPrefix)
+			sample, single := originNetworkProbeTarget(route, index.bundleVersion, s.Config.EdgeID, s.Config.EdgeGroupID, now)
+			if single {
+				targets[key] = originProbeJob{sample: sample}
+			}
+			if !originNetworkProbeRouteAllowed(route, s.Config.EdgeID, s.Config.EdgeGroupID) {
+				continue
+			}
+			for _, upstream := range route.Upstreams {
+				selected := edgeRouteWithUpstream(route, upstream)
+				if !s.shouldScheduleReleaseOriginProbe(selected, upstream, single) {
+					continue
+				}
+				targets[key+"\x00"+upstream.ReleaseID] = originProbeJob{route: selected, upstream: upstream}
 			}
 		}
 	}
@@ -94,7 +112,7 @@ func (s *Service) probeOriginNetworkOnce(ctx context.Context, now time.Time, dia
 		batch = min(s.Config.OriginNetworkProbeBatchSize, len(keys))
 	}
 	s.originNetworkProbeLast = now
-	queue := make(chan model.EdgeNetworkSample, batch)
+	queue := make(chan originProbeJob, batch)
 	for offset := 0; offset < batch; offset++ {
 		if ctx.Err() != nil || s.currentRouteIndex() != index {
 			return
@@ -109,15 +127,58 @@ func (s *Service) probeOriginNetworkOnce(ctx context.Context, now time.Time, dia
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
-			for sample := range queue {
+			for job := range queue {
 				if ctx.Err() != nil || s.currentRouteIndex() != index {
 					return
 				}
-				s.probeOriginNetworkTarget(ctx, index, sample, dial, inspect)
+				if job.upstream.ReleaseID == "" {
+					s.probeOriginNetworkTarget(ctx, index, job.sample, dial, inspect)
+				} else {
+					s.probeOriginRelease(ctx, job.route, job.upstream, dial)
+				}
 			}
 		}()
 	}
 	workers.Wait()
+}
+
+func (s *Service) shouldScheduleReleaseOriginProbe(route model.EdgeRouteBinding, upstream model.EdgeRouteUpstream, single bool) bool {
+	if upstream.ReleaseID == "" || upstream.Weight <= 0 || (upstream.Status != "" && upstream.Status != model.EdgeRouteStatusActive) ||
+		route.AppID == "" || route.UpstreamKind != model.EdgeRouteUpstreamKindKubernetesService ||
+		route.UpstreamScope != model.EdgeRouteUpstreamScopeLocalService {
+		return false
+	}
+	switch s.RouteBundleSource.OriginBindingMode {
+	case edgeOriginBindingShadow:
+		return upstream.OriginBinding != nil
+	case edgeOriginBindingDirect:
+		return !single && s.originDirectApplication(route)
+	default:
+		return false
+	}
+}
+
+// Version-specific probes must not become the unweighted route RTT signal used
+// by placement. They consume the same budget and never send application bytes.
+func (s *Service) probeOriginRelease(ctx context.Context, route model.EdgeRouteBinding, upstream model.EdgeRouteUpstream, dial edgeOriginDialFunc) {
+	if s.RouteBundleSource.OriginBindingMode == edgeOriginBindingShadow {
+		s.probeOriginServiceBinding(ctx, route, upstream, dial)
+		return
+	}
+	binding, direct, err := s.originServiceDial(route, upstream.ReleaseID, time.Now())
+	if !direct {
+		return
+	}
+	if err != nil {
+		recordOriginProbeRejection(err)
+		return
+	}
+	probeContext, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	conn, _ := probeDirectOriginService(probeContext, dial, binding.logical, binding)
+	if conn != nil {
+		_ = conn.Close()
+	}
 }
 
 func (s *Service) probeOriginNetworkTarget(ctx context.Context, index *edgeRouteIndex, sample model.EdgeNetworkSample, dial func(context.Context, string, string) (net.Conn, error), inspect func(net.Conn) tcpdiag.Snapshot) {
@@ -131,9 +192,35 @@ func (s *Service) probeOriginNetworkTarget(ctx context.Context, index *edgeRoute
 }
 
 func (s *Service) measureOriginNetworkTarget(ctx context.Context, index *edgeRouteIndex, sample model.EdgeNetworkSample, dial func(context.Context, string, string) (net.Conn, error), inspect func(net.Conn) tcpdiag.Snapshot) (model.EdgeNetworkSample, bool) {
+	route, ok, fallback, version, _ := index.routeForRequest(sample.Hostname, sample.PathPrefix)
+	if !ok || fallback || version != sample.BundleVersion {
+		return model.EdgeNetworkSample{}, false
+	}
 	probeContext, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	connection, err := dial(probeContext, "tcp", sample.ServiceTarget)
+	var connection net.Conn
+	var err error
+	var releaseID string
+	if len(route.Upstreams) == 1 {
+		releaseID = route.Upstreams[0].ReleaseID
+		probeRoute := edgeRouteWithUpstream(route, route.Upstreams[0])
+		if probeRoute.UpstreamURL != route.UpstreamURL {
+			return model.EdgeNetworkSample{}, false
+		}
+		route = probeRoute
+	}
+	binding, direct, bindingErr := s.originServiceDial(route, releaseID, time.Now())
+	switch {
+	case bindingErr != nil:
+		// No point testing DNS when the selected route requires a live
+		// binding. Preserve the logical Service target in the observation.
+		err = bindingErr
+		recordOriginProbeRejection(err)
+	case direct:
+		connection, err = probeDirectOriginService(probeContext, dial, sample.ServiceTarget, binding)
+	default:
+		connection, err = dial(probeContext, "tcp", sample.ServiceTarget)
+	}
 	if connection != nil {
 		defer connection.Close()
 	}
@@ -145,10 +232,6 @@ func (s *Service) measureOriginNetworkTarget(ctx context.Context, index *edgeRou
 	sample.ObservedAt = time.Now().UTC()
 	if !failed {
 		observation := edgeProxyObservation{BundleVersion: sample.BundleVersion}
-		route, ok, fallback, version, _ := index.routeForRequest(sample.Hostname, sample.PathPrefix)
-		if !ok || fallback || version != sample.BundleVersion {
-			return model.EdgeNetworkSample{}, false
-		}
 		observation.Route = route
 		measured, ok := originNetworkSample(&observation, connection.RemoteAddr(), inspect(connection), s.Config.EdgeID, s.Config.EdgeGroupID, sample.ObservedAt)
 		if !ok {
@@ -163,9 +246,14 @@ func (s *Service) measureOriginNetworkTarget(ctx context.Context, index *edgeRou
 	return sample, true
 }
 
+func originNetworkProbeRouteAllowed(route model.EdgeRouteBinding, edgeID, groupID string) bool {
+	return route.Status == model.EdgeRouteStatusActive && model.EdgeRoutePolicyAllowsTraffic(route.RoutePolicy) &&
+		routeMatchesCurrentEdgeGroup(route, groupID) && !slices.Contains(route.ExcludedEdgeIDs, edgeID) &&
+		!slices.Contains(route.ExcludedEdgeGroupIDs, groupID)
+}
+
 func originNetworkProbeTarget(route model.EdgeRouteBinding, version, edgeID, groupID string, now time.Time) (model.EdgeNetworkSample, bool) {
-	if route.Status != model.EdgeRouteStatusActive || !model.EdgeRoutePolicyAllowsTraffic(route.RoutePolicy) || !routeMatchesCurrentEdgeGroup(route, groupID) ||
-		slices.Contains(route.ExcludedEdgeIDs, edgeID) || slices.Contains(route.ExcludedEdgeGroupIDs, groupID) || !singleOriginNetworkRoute(route) ||
+	if !originNetworkProbeRouteAllowed(route, edgeID, groupID) || !singleOriginNetworkRoute(route) ||
 		route.UpstreamKind != model.EdgeRouteUpstreamKindKubernetesService || route.UpstreamScope != model.EdgeRouteUpstreamScopeLocalService {
 		return model.EdgeNetworkSample{}, false
 	}

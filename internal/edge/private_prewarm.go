@@ -59,6 +59,9 @@ func (s *Service) CheckPrivatePrewarm(ctx context.Context, hosts []string) (*Pri
 	if err != nil || !edgeProxyListenAddrIsLoopback(admin.Host) {
 		return nil, errors.New("private check requires a loopback Caddy admin endpoint")
 	}
+	if err := s.installRouteBundleBootstrap(); err != nil {
+		return nil, err
+	}
 	req, sel, err := s.newRoutesRequestWithSelection(ctx)
 	if err != nil {
 		return nil, err

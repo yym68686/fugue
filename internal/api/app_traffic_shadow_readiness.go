@@ -16,6 +16,10 @@ import (
 )
 
 func (s *Server) observeAppTrafficReleases(ctx context.Context, app model.App, policy model.AppTrafficPolicy, releases []model.AppRelease) ([]platformconfig.ReleaseObservation, error) {
+	return s.captureAppTrafficReleaseFacts(ctx, app, policy, releases, false)
+}
+
+func (s *Server) captureAppTrafficReleaseFacts(ctx context.Context, app model.App, policy model.AppTrafficPolicy, releases []model.AppRelease, issuer bool) ([]platformconfig.ReleaseObservation, error) {
 	targets := appTrafficShadowReleaseTargets(policy, releases)
 	client, err := s.managedAppStatusClient()
 	if err != nil {
@@ -40,7 +44,13 @@ func (s *Server) observeAppTrafficReleases(ctx context.Context, app model.App, p
 			if err != nil {
 				return err
 			}
-			facts[i], _ = s.observeReleaseRuntimeReadiness(app, release, stable, snapshot, observedAt)
+			fact, proof := s.observeReleaseRuntimeReadiness(app, release, stable, snapshot, observedAt)
+			if issuer && originServiceIssuanceEnabled(app) {
+				if err := client.reserveOriginServiceBinding(probeCtx, cluster, snapshot, proof, &fact); err != nil {
+					return err
+				}
+			}
+			facts[i] = fact
 			return nil
 		})
 	}

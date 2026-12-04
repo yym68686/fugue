@@ -2,16 +2,30 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"fugue/internal/controller/internal/edgeevidence"
 	"fugue/internal/model"
+	"fugue/internal/originbinding"
 )
 
 const safeRolloutDrainMetricsLookback = 20 * time.Minute
 
 type safeRolloutEdgeBundleObserver interface {
 	WaitForSafeRolloutEdgeRouteBundle(ctx context.Context, app model.App, release model.AppRelease, targetCandidateWeight int, since time.Time) (safeRolloutEdgeBundleObservation, error)
+}
+
+func (s *Service) recheckCanonicalOriginDispatch(ctx context.Context, app model.App, release model.AppRelease, since time.Time) error {
+	selected, err := originbinding.SelectApplication(s.Config.OriginDirectTargets, app.TenantID, app.ID)
+	if err != nil || !selected {
+		return err
+	}
+	proof, err := s.observeSafeRolloutRetirementTraffic(context.WithValue(ctx, backgroundReleaseRetirementKey{}, true), app, release, since)
+	if err != nil || !proof.Ready {
+		return errors.New("current edge dispatch through the promoted Service VIP is unconfirmed")
+	}
+	return nil
 }
 
 type backgroundReleaseRetirementKey struct{}

@@ -13,6 +13,7 @@ import (
 
 	"fugue/internal/controller/internal/releaseinventory"
 	"fugue/internal/model"
+	"fugue/internal/originbinding"
 	"fugue/internal/releaseretirement"
 	retirement "fugue/internal/releaseretirement/contract"
 	"fugue/internal/runtime"
@@ -3414,7 +3415,10 @@ func (s *Service) listOwnedCloudNativePGClusterNames(ctx context.Context, client
 
 func (s *Service) listOwnedServiceNames(ctx context.Context, client *kubeClient, namespace, appID string) ([]string, error) {
 	return listOwnedNames(ctx, appID, func(selector string) ([]string, error) {
-		return client.listServiceNamesByLabel(ctx, namespace, selector)
+		// Origin VIPs share app ownership labels for verification, but their
+		// lifetime is owned by the lease issuer. Pruning marks them terminating
+		// and prevents renewal even when the reservation delays IP reuse.
+		return client.listServiceNamesByLabel(ctx, namespace, selector+",!"+originbinding.RevisionServiceLabel)
 	})
 }
 

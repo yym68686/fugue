@@ -277,6 +277,7 @@ func (e *edgeOriginRelay) receiveForward(w http.ResponseWriter, r *http.Request,
 				"origin_write_ms": hop.OriginRequestWrite.Milliseconds(), "origin_ttfb_ms": hop.OriginTTFB.Milliseconds(),
 				"duration_ms": time.Since(now).Milliseconds(), "status": writer.statusCode(),
 				"origin_transport_error_kind": hop.OriginTransportErrorKind, "origin_body_error_kind": hop.OriginResponseBodyErrorKind,
+				"origin_resolution_mode":    hop.OriginResolutionMode,
 				"response_write_error_kind": hop.ResponseWriteErrorKind, "canceled": r.Context().Err() != nil,
 			})
 		}

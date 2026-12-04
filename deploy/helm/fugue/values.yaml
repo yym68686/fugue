@@ -18,6 +18,9 @@ edgeActivation:
 edgeExclusions:
   clearEnabled: false
 
+originServiceLeaseAdmission:
+  enabled: false
+
 configSecret:
   existingSecretName: ""
 

@@ -768,6 +768,7 @@ func (s *Service) edgeBundleObserverForSafeRollout() safeRolloutEdgeBundleObserv
 	return edgeevidence.Observer{
 		Nodes: s.Store, Traffic: s.Store, Membership: s.Store, ServingEdges: s.Store, Sleep: sleep,
 		AcquireRead: acquireReleaseRetirementRead, PublicationPending: store.ErrSafeRolloutServingPublicationPending,
+		OriginDirectTargets: s.Config.OriginDirectTargets, OriginDispatchProofKey: s.Config.OriginDispatchProofKey,
 	}
 }
 

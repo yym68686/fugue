@@ -757,6 +757,11 @@ func (s *Service) prepareSafeCanonicalHandoffMode(ctx context.Context, client *k
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
+	// Endpoint and drain observations may take long enough to lose Edge
+	// dispatch proof. Do not stop on the strength of the earlier observation.
+	if err := s.recheckCanonicalOriginDispatch(ctx, app, release, edgeSince); err != nil {
+		return nil, fmt.Errorf("%w: %v", errSafeCanonicalHandoffPending, err)
+	}
 	if err := s.stopWithdrawnCanonicalPods(ctx, client, app, handoff, marker, quietDrain); err != nil {
 		return nil, err
 	}

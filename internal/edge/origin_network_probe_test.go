@@ -56,6 +56,59 @@ func TestOriginProbeAllRoutesUsesBoundedRoundRobinWithoutBusinessBytes(t *testin
 	}
 }
 
+func TestOriginProbeSeparatesWeightedReleasesWithoutBusinessBytes(t *testing.T) {
+	for _, mode := range []edgeOriginBindingMode{edgeOriginBindingShadow, edgeOriginBindingDirect} {
+		t.Run(string(mode), func(t *testing.T) {
+			service := originProbeService(t)
+			service.RouteBundleSource.OriginBindingMode = mode
+			service.RouteBundleSource.OriginClusterID = "fixture-cluster"
+			if mode == edgeOriginBindingDirect {
+				service.RouteBundleSource.OriginDirectTargets = "tenant/app"
+			}
+			service.Config.OriginNetworkProbeAllRoutes = true
+			service.Config.OriginNetworkProbeBatchSize = 1
+			now := time.Now()
+			route := vipTestRoute("192.0.2.21", 8080, now)
+			route.EdgeGroupID, route.RoutePolicy = "group-a", model.EdgeRoutePolicyEnabled
+			route.Upstreams[0].Weight = 70
+			candidate := route.Upstreams[0]
+			candidate.Role, candidate.ReleaseID, candidate.Weight = "candidate", "candidate", 30
+			candidate.UpstreamURL = "http://candidate.default.svc.cluster.local:8080"
+			binding := *candidate.OriginBinding
+			binding.ReleaseID, binding.ClusterIP = "candidate", "192.0.2.22"
+			candidate.OriginBinding = &binding
+			route.Upstreams = append(route.Upstreams, candidate)
+			bundle := model.EdgeRouteBundle{Version: "weighted", ValidUntil: now.Add(time.Hour), Routes: []model.EdgeRouteBinding{route}}
+			service.recordSyncSuccess(bundle, "", now, false)
+			service.mu.Lock()
+			service.snapshot.Healthy, service.snapshot.CaddyAppliedVersion = true, bundle.Version
+			service.mu.Unlock()
+			var attempts []string
+			var connections []*originProbeConn
+			dial := func(ctx context.Context, network, address string) (net.Conn, error) {
+				attempts = append(attempts, address)
+				conn := &originProbeConn{}
+				connections = append(connections, conn)
+				return conn, nil
+			}
+			for cycle := 0; cycle < 2; cycle++ {
+				service.probeOriginNetworkOnce(context.Background(), now.Add(time.Duration(cycle)*30*time.Second), dial, func(net.Conn) tcpdiag.Snapshot { return tcpdiag.Snapshot{} })
+				if len(attempts) != cycle+1 {
+					t.Fatal("version-specific probe exceeded or lost its round-robin budget", attempts)
+				}
+			}
+			if strings.Join(attempts, ",") != "192.0.2.22:8080,192.0.2.21:8080" || len(service.originNetworkSamples()) != 0 {
+				t.Fatal("weighted probe used the wrong address or polluted route-level metrics", attempts)
+			}
+			for _, conn := range connections {
+				if conn.writes.Load() != 0 || !conn.closed.Load() {
+					t.Fatal("shadow/direct probe sent business bytes or leaked a socket")
+				}
+			}
+		})
+	}
+}
+
 func TestOriginProbeUniversalBatchBoundsConcurrentSockets(t *testing.T) {
 	service := originProbeService(t)
 	service.Config.OriginNetworkProbeAllRoutes = true

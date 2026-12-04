@@ -10,9 +10,55 @@ import (
 
 	"fugue/internal/config"
 	"fugue/internal/model"
+	"fugue/internal/originbinding"
 	"fugue/internal/routeprobe"
 	"fugue/internal/routeproof"
 )
+
+func TestDirectOriginProofCannotOutliveSelectedGrants(t *testing.T) {
+	service := originProbeService(t)
+	service.RouteBundleSource = vipTestConfig()
+	now := time.Now().UTC()
+	for _, scenario := range []string{"valid", "missing", "expired", "unselected"} {
+		t.Run(scenario, func(t *testing.T) {
+			route := vipTestRoute("192.0.2.21", 8080, now)
+			route.EdgeGroupID, route.RoutePolicy = "group-a", model.EdgeRoutePolicyEnabled
+			switch scenario {
+			case "missing":
+				route.Upstreams[0].OriginBinding = nil
+			case "expired":
+				route.Upstreams[0].OriginBinding.IssuedAt = now.Add(-time.Minute)
+				route.Upstreams[0].OriginBinding.ValidUntil = now
+			case "unselected":
+				route.TenantID = "other"
+				route.Upstreams[0].OriginBinding = nil
+			}
+			bundle := model.EdgeRouteBundle{Version: scenario, ValidUntil: now.Add(time.Hour), Routes: []model.EdgeRouteBinding{route}}
+			service.recordSyncSuccess(bundle, "", now, false)
+			service.mu.Lock()
+			service.snapshot.Healthy, service.snapshot.CaddyAppliedVersion = true, bundle.Version
+			service.mu.Unlock()
+			req := httptest.NewRequest(http.MethodHead, "https://app.example.test/", nil)
+			req.Header.Set(routeproof.RequestHeader, "1")
+			req.Header.Set(routeproof.NonceHeader, "0123456789abcdef0123456789abcdef")
+			res := httptest.NewRecorder()
+			service.ProxyHandler().ServeHTTP(res, req)
+			if scenario == "missing" || scenario == "expired" {
+				if res.Code != http.StatusServiceUnavailable || res.Header().Get(routeproof.AppTrafficHeader) != "" {
+					t.Fatal("an unusable direct grant attested serving", res)
+				}
+				return
+			}
+			want := bundle.ValidUntil
+			if scenario == "valid" {
+				want = route.Upstreams[0].OriginBinding.ValidUntil.Add(-originbinding.ClockMargin)
+			}
+			if res.Code != http.StatusNoContent || res.Header().Get(routeproof.ExpiryHeader) != want.Format(time.RFC3339Nano) {
+				t.Fatalf("incorrect proof status or lifetime, want expiry %s: %v", want, res)
+			}
+		})
+	}
+}
 
 func TestExcludedRouteProofCannotAuthorizeServingOrContactOrigin(t *testing.T) {
 	for _, scenario := range []string{"edge", "group", "omitted", "wrong_edge", "wrong_group", "foreign", "candidate", "expired", "inactive_request"} {

@@ -36,6 +36,7 @@ import (
 	"fugue/internal/httpx"
 	"fugue/internal/lkgcache"
 	"fugue/internal/model"
+	"fugue/internal/originbinding"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/routeproof"
 	"fugue/internal/tcpdiag"
@@ -92,6 +93,10 @@ type Service struct {
 	caddyImportedTLSRoots         *x509.CertPool
 	cacheWarmupClientFactory      func(string, string) *http.Client
 	proxyBase                     http.RoundTripper
+	originServiceLiteralDial      edgeOriginDialFunc
+	originDispatchMu              sync.Mutex
+	originDispatches              map[string]time.Time
+	originDispatchSweepAfter      time.Time
 	originRelay                   *edgeOriginRelay // assigned before serving starts
 	proxyTransportMu              sync.Mutex
 	proxyTransportPrototype       *http.Transport
@@ -481,6 +486,8 @@ type edgeProxyObservation struct {
 	OriginConnectionWasIdle     bool
 	OriginConnectionIdle        time.Duration
 	OriginTransportErrorKind    string
+	OriginResolutionMode        string
+	OriginDispatch              string
 	OriginTLSProtocol           string
 	OriginTLSErrorKind          string
 	OriginResponseBodyErrorKind string
@@ -635,6 +642,9 @@ func (s *Service) Run(ctx context.Context) error {
 	}
 	if s.RouteBundleHTTPClient == nil {
 		s.RouteBundleHTTPClient = newEdgeRouteBundleHTTPClient(s.Config.HTTPTimeout)
+	}
+	if err := s.installRouteBundleBootstrap(); err != nil {
+		return err
 	}
 	if s.InventoryProducerHTTPClient == nil {
 		s.InventoryProducerHTTPClient = newInventoryProducerHTTPClient(s.Config.HTTPTimeout)
@@ -1379,6 +1389,9 @@ func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
 			completed.ClientCanceled = true
 		}
 		completed.Duration = time.Since(startedAt)
+		if !publication.Candidate && publication.HostedDecision == "" {
+			s.recordOriginDispatch(completed)
+		}
 		if !completed.InternalWarmup {
 			s.recordProxyObservation(completed)
 		}
@@ -1417,7 +1430,17 @@ func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
 	var releaseRequestBodyPolicy func()
 	// Body instrumentation can wrap http.NoBody. Determine eligibility from
 	// the original request before applying either wrapper.
-	peerFallbackAllowed := publication.HostedDecision == "" && s.peerFallbackAllowed(r, observed)
+	_, directOrigin, bindingErr := s.originServiceDial(selectedRoute, observed.ReleaseID, time.Now())
+	if bindingErr != nil {
+		recordEdgeOriginBindingError(bindingErr)
+		observed.OriginResolutionMode = "service_vip_rejected"
+		observed.StatusCode = http.StatusServiceUnavailable
+		observed.UpstreamError = bindingErr.Error()
+		observed.OriginTransportErrorKind = originTransportErrorKind(bindingErr)
+		http.Error(w, bindingErr.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	peerFallbackAllowed := !directOrigin && publication.HostedDecision == "" && s.peerFallbackAllowed(r, observed)
 	r, releaseRequestBodyPolicy, handled, policyStatus := s.applyEdgeRequestBodyPolicy(w, r, selectedRoute)
 	if handled {
 		observed.StatusCode = policyStatus
@@ -1444,7 +1467,7 @@ func (s *Service) handleProxy(w http.ResponseWriter, r *http.Request) {
 		if ok {
 			if served, status, cacheStatus := s.edgeCacheServeIfFresh(observedWriter, cacheDecision, entry, edgeProxyServerTiming(observed, false)); served {
 				if cacheStatus == edgeCacheStatusStale {
-					s.edgeCacheRevalidateAsync(r, target, selectedRoute, cacheDecision, host)
+					s.edgeCacheRevalidateAsync(r, target, selectedRoute, observed.ReleaseID, cacheDecision, host)
 				}
 				observed.Proxied = false
 				observed.StatusCode = status
@@ -1531,7 +1554,7 @@ func writeCandidateRouteAttestationHeaders(w http.ResponseWriter, publication ro
 	w.Header().Set(edgeControlCandidateSlotHeader, publication.WorkerSlot)
 }
 
-func (s *Service) edgeCacheRevalidateAsync(r *http.Request, target *url.URL, route model.EdgeRouteBinding, decision edgeHTTPCacheDecision, host string) {
+func (s *Service) edgeCacheRevalidateAsync(r *http.Request, target *url.URL, route model.EdgeRouteBinding, releaseID string, decision edgeHTTPCacheDecision, host string) {
 	if s == nil || r == nil || target == nil || strings.TrimSpace(decision.KeyHash) == "" {
 		return
 	}
@@ -1544,13 +1567,13 @@ func (s *Service) edgeCacheRevalidateAsync(r *http.Request, target *url.URL, rou
 	host = strings.TrimSpace(host)
 	go func() {
 		defer s.finishEdgeCacheRevalidation(decisionCopy.KeyHash)
-		if err := s.edgeCacheRevalidate(r, &targetCopy, routeCopy, decisionCopy, host); err != nil && s.Logger != nil {
+		if err := s.edgeCacheRevalidate(r, &targetCopy, routeCopy, releaseID, decisionCopy, host); err != nil && s.Logger != nil {
 			s.Logger.Printf("edge http cache revalidation failed; host=%s policy=%s key=%s error=%v", host, decisionCopy.PolicyID, decisionCopy.KeyHash, err)
 		}
 	}()
 }
 
-func (s *Service) edgeCacheRevalidate(r *http.Request, target *url.URL, route model.EdgeRouteBinding, decision edgeHTTPCacheDecision, host string) error {
+func (s *Service) edgeCacheRevalidate(r *http.Request, target *url.URL, route model.EdgeRouteBinding, releaseID string, decision edgeHTTPCacheDecision, host string) error {
 	timeout := s.edgeCacheRevalidationTimeout()
 	ctx := context.Background()
 	cancel := func() {}
@@ -1572,6 +1595,7 @@ func (s *Service) edgeCacheRevalidate(r *http.Request, target *url.URL, route mo
 		ReceivedAt:    time.Now().UTC(),
 		Host:          host,
 		Route:         route,
+		ReleaseID:     releaseID,
 		Method:        req.Method,
 		Path:          safeProxyLogPath(req),
 		TraceID:       edgeTraceIDForProxy(req),
@@ -1664,6 +1688,7 @@ func newEdgeReverseProxy(host string, target *url.URL, route model.EdgeRouteBind
 			req.Out.Header.Del(edgeCacheWarmupDiscoveryHeader)
 			req.Out.Header.Del(edgeCacheWarmupIDHeader)
 			req.Out.Header.Del(edgeCacheWarmupSourceHeader)
+			req.Out.Header.Del(routeproof.OriginDispatchAuthorizationHeader)
 			if observed != nil && observed.InternalWarmup {
 				req.Out.Header.Set(edgeCacheWarmupHeader, "1")
 				if strings.TrimSpace(req.In.Header.Get(edgeCacheWarmupDiscoveryHeader)) == "1" {
@@ -1707,6 +1732,15 @@ func newEdgeReverseProxy(host string, target *url.URL, route model.EdgeRouteBind
 		},
 		Transport: transport,
 		ErrorHandler: func(rw http.ResponseWriter, req *http.Request, proxyErr error) {
+			if edgeOriginBindingError(proxyErr) {
+				if observed != nil {
+					observed.UpstreamError = proxyErr.Error()
+					observed.StatusCode = http.StatusServiceUnavailable
+					observed.OriginTransportErrorKind = originTransportErrorKind(proxyErr)
+				}
+				http.Error(rw, proxyErr.Error(), http.StatusServiceUnavailable)
+				return
+			}
 			if observed != nil {
 				observed.UpstreamError = strings.TrimSpace(proxyErr.Error())
 				if edgeRequestBodyPolicyErrorIsTooLarge(proxyErr) {
@@ -1734,6 +1768,9 @@ func newEdgeReverseProxy(host string, target *url.URL, route model.EdgeRouteBind
 			http.Error(rw, "upstream app is unavailable", http.StatusBadGateway)
 		},
 		ModifyResponse: func(resp *http.Response) error {
+			if resp != nil {
+				resp.Header.Del(routeproof.OriginDispatchHeader)
+			}
 			if observed != nil && resp != nil {
 				// The client may omit Accept (or use */*); classify the actual
 				// response before release-gate metrics are recorded. This keeps
@@ -2563,6 +2600,7 @@ type edgeProxyTransport struct {
 	base        http.RoundTripper
 	observation *edgeProxyObservation
 	service     *Service
+	serviceDial bool
 }
 
 func (s *Service) newEdgeProxyTransport(observation *edgeProxyObservation) http.RoundTripper {
@@ -2580,7 +2618,14 @@ func (s *Service) newEdgeProxyTransport(observation *edgeProxyObservation) http.
 		base:        base,
 		observation: observation,
 		service:     s,
+		serviceDial: s != nil && s.RouteBundleSource.OriginBindingMode == edgeOriginBindingDirect &&
+			observation != nil && !observation.PeerFallback && edgeOriginIsAppService(observation.Route) && s.proxyBaseIsHTTPTransport(),
 	}
+}
+
+func (s *Service) proxyBaseIsHTTPTransport() bool {
+	_, ok := s.proxyBase.(*http.Transport)
+	return ok
 }
 
 func (s *Service) edgeProxyBaseForObservation(observation *edgeProxyObservation) http.RoundTripper {
@@ -2617,6 +2662,27 @@ func (s *Service) edgeProxyBaseForObservation(observation *edgeProxyObservation)
 			transport.Protocols = new(http.Protocols)
 			transport.Protocols.SetHTTP1(true)
 			transport.MaxIdleConnsPerHost = -1
+			if s.RouteBundleSource.OriginBindingMode == edgeOriginBindingDirect {
+				// For bound requests, only this transport owns the dial.
+				// Stale sockets, proxies and custom TLS hooks must not bypass it.
+				transport.Proxy = nil
+				transport.DialTLS = nil
+				transport.DialTLSContext = nil
+				dial := transport.DialContext
+				if dial == nil {
+					dial = edgeOriginNetworkDialer(5*time.Second, 30*time.Second)
+				}
+				literalDial := s.originServiceLiteralDial
+				if literalDial == nil {
+					literalDial = (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+				}
+				transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+					if binding, ok := ctx.Value(edgeOriginServiceDialKey{}).(edgeOriginServiceDial); ok {
+						return dialEdgeOriginService(ctx, literalDial, network, address, binding)
+					}
+					return dial(ctx, network, address)
+				}
+			}
 			s.proxyAppServiceTransport = transport
 		}
 		return s.proxyAppServiceTransport
@@ -2827,13 +2893,45 @@ func (t *edgeProxyTransport) RoundTrip(req *http.Request) (*http.Response, error
 		}
 		req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
 	}
-	resp, err := t.base.RoundTrip(req)
+	var resp *http.Response
+	var err error
+	var directTarget netip.AddrPort
+	if t.observation != nil && !t.observation.PeerFallback {
+		binding, direct, bindingErr := t.service.originServiceDial(t.observation.Route, t.observation.ReleaseID, time.Now())
+		err = bindingErr
+		if direct && err == nil {
+			if !t.serviceDial {
+				err = originbinding.ErrInvalid
+			} else {
+				req = prepareEdgeOriginRequest(req, binding)
+				directTarget = binding.target
+			}
+		}
+		if direct {
+			t.observation.withOriginTraceUpdate(func(observed *edgeProxyObservation) {
+				observed.OriginResolutionMode = "service_vip"
+				if err != nil {
+					observed.OriginResolutionMode = "service_vip_rejected"
+				}
+			})
+		}
+	}
+	if err == nil {
+		resp, err = t.base.RoundTrip(req)
+	}
+	recordEdgeOriginBindingError(err)
 	if t.observation != nil {
 		t.observation.withOriginTraceUpdate(func(observed *edgeProxyObservation) {
 			observed.Upstream = time.Since(started)
 			observed.OriginTransportErrorKind = originTransportErrorKind(err)
 			if resp != nil && observed.OriginTTFB <= 0 {
 				observed.OriginTTFB = observed.Upstream
+			}
+			if err == nil && resp != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 &&
+				directTarget.IsValid() && observed.OriginGotConn && !observed.OriginConnectionReused &&
+				observed.OriginWroteRequest && observed.OriginRequestWriteErr == "" && observed.OriginRemoteAddr == directTarget.String() {
+				upstream := selectedOriginUpstream(observed.Route, observed.ReleaseID)
+				observed.OriginDispatch = routeproof.OriginDispatchIdentity(observed.Route, upstream)
 			}
 		})
 		if resp != nil && resp.StatusCode != http.StatusSwitchingProtocols && resp.Body != nil {
@@ -2932,6 +3030,14 @@ func (s *Service) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintln(w, "# HELP fugue_edge_origin_dns_tcp_fallback_attempts_total Kubernetes origin DNS retries over TCP after a UDP transport failure.")
 	fmt.Fprintln(w, "# TYPE fugue_edge_origin_dns_tcp_fallback_attempts_total counter")
 	fmt.Fprintf(w, "fugue_edge_origin_dns_tcp_fallback_attempts_total %d\n", edgeOriginDNSTCPAttempts.Load())
+	fmt.Fprintf(w, "fugue_edge_origin_service_direct_dials_total %d\n", edgeOriginDirectDials.Load())
+	fmt.Fprintf(w, "fugue_edge_origin_service_direct_probes_total %d\n", edgeOriginDirectProbes.Load())
+	fmt.Fprintf(w, "fugue_edge_origin_service_direct_probe_failures_total %d\n", edgeOriginDirectProbeFailures.Load())
+	fmt.Fprintf(w, "fugue_edge_origin_service_binding_rejections_total{reason=\"expired\"} %d\n", edgeOriginDirectExpired.Load())
+	fmt.Fprintf(w, "fugue_edge_origin_service_binding_rejections_total{reason=\"invalid\"} %d\n", edgeOriginDirectInvalid.Load())
+	fmt.Fprintf(w, "fugue_edge_origin_service_binding_rejections_total{reason=\"missing\"} %d\n", edgeOriginDirectMissing.Load())
+	fmt.Fprintf(w, "fugue_edge_origin_service_shadow_probes_total %d\n", edgeOriginShadowProbes.Load())
+	fmt.Fprintf(w, "fugue_edge_origin_service_shadow_probe_failures_total %d\n", edgeOriginShadowFailures.Load())
 	fmt.Fprintln(w, "# HELP fugue_edge_info Static low-cardinality fugue-edge identity labels.")
 	fmt.Fprintln(w, "# TYPE fugue_edge_info gauge")
 	fmt.Fprintf(w, "fugue_edge_info{component=\"worker\",group=\"%s\",slot=\"%s\",release_epoch=\"%s\"} 1\n", prometheusLabelValue(status.EdgeGroupID), prometheusLabelValue(s.Config.EdgeSlot), prometheusLabelValue(s.Config.EdgeReleaseEpoch))
@@ -3921,6 +4027,21 @@ func (s *Service) validateConfig() error {
 	}
 	if err := validateEdgeControlRouteSourceConfig(s.edgeRouteSourceConfig()); err != nil {
 		return err
+	}
+	switch s.RouteBundleSource.OriginBindingMode {
+	case "":
+	case edgeOriginBindingShadow, edgeOriginBindingDirect:
+		if !s.edgeControlRouteSourceEnabled() || s.RouteBundleSource.OriginClusterID == "" {
+			return errors.New("origin service bindings require a signed group route source and FUGUE_EDGE_ORIGIN_CLUSTER_ID")
+		}
+	default:
+		return errors.New("FUGUE_EDGE_ORIGIN_BINDING_MODE must be shadow or direct")
+	}
+	if err := validateOriginDirectTargets(s.RouteBundleSource.OriginBindingMode, s.RouteBundleSource.OriginDirectTargets); err != nil {
+		return err
+	}
+	if s.RouteBundleSource.OriginBindingMode == edgeOriginBindingDirect && len(s.RouteBundleSource.OriginDispatchProofKey) < 32 {
+		return errors.New("direct origin mode requires FUGUE_EDGE_ORIGIN_DISPATCH_PROOF_KEY (at least 32 bytes)")
 	}
 	if s.requireEdgeControlRouteSource && !s.edgeControlRouteSourceEnabled() {
 		return errors.New("production edge worker requires the Edge Control route bundle source")

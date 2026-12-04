@@ -2,12 +2,17 @@ package edge
 
 import (
 	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -75,11 +80,17 @@ type edgeRouteVerifierKeyring struct {
 // RouteBundleSourceConfig is owned by the Edge worker and remains independent
 // from the Core API configuration used for heartbeat and desired state.
 type RouteBundleSourceConfig struct {
-	URL                 string
-	CandidateURL        string
-	TokenFile           string
-	VerifierKeyringFile string
-	ActivationStateFile string
+	URL                    string
+	CandidateURL           string
+	TokenFile              string
+	VerifierKeyringFile    string
+	ActivationStateFile    string
+	OriginBindingMode      edgeOriginBindingMode
+	OriginClusterID        string
+	OriginDirectTargets    string
+	OriginDispatchProofKey string
+	BootstrapIP            string
+	BootstrapCAFile        string
 	// Present only on a Worker with an explicitly declared physical listener.
 	// nil is the legacy A/B protocol, not an empty or missing image projection.
 	ReporterImageRef *string
@@ -99,13 +110,19 @@ func RouteBundleSourceFromEnv() RouteBundleSourceConfig {
 		predecessor = &v
 	}
 	return RouteBundleSourceConfig{
-		ReporterImageRef:    image,
-		PrewarmPredecessor:  predecessor,
-		URL:                 strings.TrimSpace(os.Getenv("FUGUE_EDGE_ROUTE_BUNDLE_URL")),
-		CandidateURL:        strings.TrimSpace(os.Getenv("FUGUE_EDGE_CANDIDATE_ROUTE_BUNDLE_URL")),
-		TokenFile:           strings.TrimSpace(os.Getenv("FUGUE_EDGE_ROUTE_BUNDLE_TOKEN_FILE")),
-		VerifierKeyringFile: strings.TrimSpace(os.Getenv("FUGUE_EDGE_ROUTE_BUNDLE_VERIFIER_KEYRING_FILE")),
-		ActivationStateFile: strings.TrimSpace(os.Getenv("FUGUE_EDGE_INVENTORY_ACTIVATION_STATE_FILE")),
+		ReporterImageRef:       image,
+		PrewarmPredecessor:     predecessor,
+		URL:                    strings.TrimSpace(os.Getenv("FUGUE_EDGE_ROUTE_BUNDLE_URL")),
+		CandidateURL:           strings.TrimSpace(os.Getenv("FUGUE_EDGE_CANDIDATE_ROUTE_BUNDLE_URL")),
+		TokenFile:              strings.TrimSpace(os.Getenv("FUGUE_EDGE_ROUTE_BUNDLE_TOKEN_FILE")),
+		VerifierKeyringFile:    strings.TrimSpace(os.Getenv("FUGUE_EDGE_ROUTE_BUNDLE_VERIFIER_KEYRING_FILE")),
+		ActivationStateFile:    strings.TrimSpace(os.Getenv("FUGUE_EDGE_INVENTORY_ACTIVATION_STATE_FILE")),
+		OriginBindingMode:      edgeOriginBindingMode(strings.TrimSpace(os.Getenv("FUGUE_EDGE_ORIGIN_BINDING_MODE"))),
+		OriginClusterID:        strings.TrimSpace(os.Getenv("FUGUE_EDGE_ORIGIN_CLUSTER_ID")),
+		OriginDirectTargets:    strings.TrimSpace(os.Getenv("FUGUE_EDGE_ORIGIN_DIRECT_TARGETS")),
+		OriginDispatchProofKey: strings.TrimSpace(os.Getenv("FUGUE_EDGE_ORIGIN_DISPATCH_PROOF_KEY")),
+		BootstrapIP:            strings.TrimSpace(os.Getenv("FUGUE_EDGE_ROUTE_BUNDLE_BOOTSTRAP_IP")),
+		BootstrapCAFile:        strings.TrimSpace(os.Getenv("FUGUE_EDGE_ROUTE_BUNDLE_BOOTSTRAP_CA_FILE")),
 	}
 }
 
@@ -192,6 +209,61 @@ func newEdgeRouteBundleHTTPClient(timeout time.Duration) *http.Client {
 			return errors.New("edge route bundle redirect is forbidden")
 		},
 	}
+}
+
+// Only the explicitly configured authority can use the bootstrap address.
+// HTTPS verifies that authority before a bearer token is written.
+func (s *Service) routeBundleBootstrapTransport() (*http.Transport, error) {
+	cfg := s.RouteBundleSource
+	if cfg.BootstrapIP == "" && cfg.BootstrapCAFile == "" {
+		if cfg.OriginBindingMode == edgeOriginBindingDirect {
+			return nil, errors.New("direct origin service mode requires a DNS-independent HTTPS route authority")
+		}
+		return nil, nil
+	}
+	addr, err := netip.ParseAddr(cfg.BootstrapIP)
+	u, urlErr := url.Parse(cfg.URL)
+	if err != nil || addr.Is4In6() || addr.Zone() != "" || (!addr.IsGlobalUnicast() && !addr.IsLoopback()) ||
+		urlErr != nil || u.Scheme != "https" || u.Hostname() == "" ||
+		!filepath.IsAbs(cfg.BootstrapCAFile) || filepath.Clean(cfg.BootstrapCAFile) != cfg.BootstrapCAFile {
+		return nil, errors.New("route authority bootstrap requires a literal IP and a CA file for the HTTPS authority")
+	}
+	if _, err := netip.ParseAddr(u.Hostname()); err == nil {
+		return nil, errors.New("route authority bootstrap requires a named TLS identity")
+	}
+	pem, err := os.ReadFile(cfg.BootstrapCAFile)
+	if err != nil {
+		return nil, fmt.Errorf("read route authority bootstrap CA: %w", err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(pem) {
+		return nil, errors.New("invalid route authority bootstrap CA")
+	}
+	port := u.Port()
+	if port == "" {
+		port = "443"
+	}
+	transport := newEdgeRouteBundleHTTPClient(s.Config.HTTPTimeout).Transport.(*http.Transport)
+	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, ServerName: u.Hostname()}
+	dial := transport.DialContext
+	logical := net.JoinHostPort(u.Hostname(), port)
+	physical := net.JoinHostPort(addr.String(), port)
+	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if network != "tcp" || address != logical {
+			return nil, errors.New("route authority bootstrap dial target differs from configured identity")
+		}
+		return dial(ctx, network, physical)
+	}
+	return transport, nil
+}
+
+func (s *Service) installRouteBundleBootstrap() error {
+	transport, err := s.routeBundleBootstrapTransport()
+	if err == nil && transport != nil {
+		s.RouteBundleHTTPClient = newEdgeRouteBundleHTTPClient(s.Config.HTTPTimeout)
+		s.RouteBundleHTTPClient.Transport = transport
+	}
+	return err
 }
 
 func (s *Service) edgeRouteSourceConfig() configEdgeRouteSource {

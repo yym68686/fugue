@@ -128,6 +128,9 @@ func edgeProxyObservationRequestFactFields(observed edgeProxyObservation, cfg co
 	if observed.OriginTransportErrorKind != "" {
 		summary["origin_transport_error_kind"] = observed.OriginTransportErrorKind
 	}
+	if observed.OriginResolutionMode != "" {
+		summary["origin_resolution_mode"] = observed.OriginResolutionMode
+	}
 	if observed.PeerFallback {
 		summary["origin_resolution_mode"] = "peer_https"
 		summary["origin_attempts"] = observed.originAttempts

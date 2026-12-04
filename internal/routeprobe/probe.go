@@ -30,6 +30,7 @@ type Proof struct {
 	// ValidUntil then bounds offline observation, not a renewed bundle lease.
 	BundleValidUntil time.Time                    `json:"bundle_valid_until,omitzero"`
 	AppTrafficDigest string                       `json:"app_traffic_digest,omitempty"`
+	OriginDispatch   *routeproof.OriginDispatch   `json:"origin_dispatch,omitempty"`
 	TrafficRelease   *model.TrafficReleaseBinding `json:"traffic_release,omitempty"`
 	Digest           string                       `json:"digest"`
 	Version          string                       `json:"version"`
@@ -48,6 +49,11 @@ var ErrUnavailable = errors.New("placement probe transport timed out")
 var ErrConnectionUnavailable = errors.New("placement probe connection unavailable")
 
 type retainedLKGContextKey struct{}
+type originDispatchKey struct{}
+
+func WithOriginDispatchAuthorization(ctx context.Context, key string) context.Context {
+	return context.WithValue(ctx, originDispatchKey{}, key)
+}
 
 // WithRetainedLKG is used only when re-observing an already accepted positive
 // DNS checkpoint. Candidate probes and rollout proofs remain strict.
@@ -145,6 +151,14 @@ func probeDecisionWithPool(ctx context.Context, host, path, address, expectedSta
 	}
 	req.Header.Set(routeproof.RequestHeader, "1")
 	req.Header.Set(routeproof.NonceHeader, nonce)
+	originKey, _ := ctx.Value(originDispatchKey{}).(string)
+	originAuthorization := ""
+	if decision == "" && expectedState == "" && !RetainedLKGAllowed(ctx) {
+		originAuthorization = routeproof.OriginDispatchAuthorization(originKey, nonce, host, req.URL.Path)
+		if originAuthorization != "" {
+			req.Header.Set(routeproof.OriginDispatchAuthorizationHeader, originAuthorization)
+		}
+	}
 	if decision != "" {
 		req.Header.Set(routeproof.HostedDecisionHeader, decision)
 	}
@@ -172,6 +186,9 @@ func probeDecisionWithPool(ctx context.Context, host, path, address, expectedSta
 	}
 	if proof.State != expectedState {
 		return Proof{}, errors.New("placement route state proof mismatch")
+	}
+	if proof.OriginDispatch != nil && originAuthorization == "" {
+		return Proof{}, errors.New("unexpected origin dispatch proof")
 	}
 	// A route lease cannot outlive the certificate chain that authenticated it.
 	if response.TLS == nil || len(response.TLS.VerifiedChains) == 0 {
@@ -244,6 +261,19 @@ func parseResponse(response *http.Response, nonce string, now time.Time, allowRe
 			return Proof{}, fail
 		}
 	}
+	var originDispatch *routeproof.OriginDispatch
+	if values := response.Header.Values(routeproof.OriginDispatchHeader); len(values) != 0 {
+		if len(values) != 1 || len(values[0]) > 128 || appTraffic == "" || state != "" || hasMode {
+			return Proof{}, fail
+		}
+		identity, stamp, found := strings.Cut(values[0], " ")
+		observedAt, err := time.Parse(time.RFC3339Nano, stamp)
+		p := routeproof.OriginDispatch{Identity: identity, ObservedAt: observedAt}
+		if !found || err != nil || !p.Valid(now, time.Time{}) {
+			return Proof{}, fail
+		}
+		originDispatch = &p
+	}
 	if values, ok := response.Header[http.CanonicalHeaderKey(routeproof.TrafficHeader)]; ok {
 		if len(values) != 1 || len(values[0]) > 8192 {
 			return Proof{}, fail
@@ -258,7 +288,7 @@ func parseResponse(response *http.Response, nonce string, now time.Time, allowRe
 			return Proof{}, fail
 		}
 	}
-	return Proof{BundleValidUntil: bundleExpiry, AppTrafficDigest: appTraffic, TrafficRelease: binding, Digest: digest, Version: response.Header.Get(routeproof.VersionHeader), EdgeID: response.Header.Get(routeproof.EdgeHeader), GroupID: response.Header.Get(routeproof.GroupHeader), ValidUntil: expires, State: state}, nil
+	return Proof{BundleValidUntil: bundleExpiry, AppTrafficDigest: appTraffic, OriginDispatch: originDispatch, TrafficRelease: binding, Digest: digest, Version: response.Header.Get(routeproof.VersionHeader), EdgeID: response.Header.Get(routeproof.EdgeHeader), GroupID: response.Header.Get(routeproof.GroupHeader), ValidUntil: expires, State: state}, nil
 }
 
 // A host result has no global release attribution. Do not expose it to
@@ -272,7 +302,7 @@ func ParseHostedResponse(resp *http.Response, nonce, decision string, now time.T
 	if resp == nil || !validHostedDecision(decision) || len(resp.Header.Values(routeproof.HostedDecisionHeader)) != 1 || resp.Header.Get(routeproof.HostedDecisionHeader) != decision || resp.Header.Get(routeproof.VersionHeader) != decision {
 		return Proof{}, errors.New("invalid scoped decision")
 	}
-	for _, h := range []string{routeproof.TrafficHeader, routeproof.ModeHeader, routeproof.AppTrafficHeader, routeproof.BundleExpiryHeader} {
+	for _, h := range []string{routeproof.TrafficHeader, routeproof.ModeHeader, routeproof.AppTrafficHeader, routeproof.BundleExpiryHeader, routeproof.OriginDispatchHeader} {
 		if len(resp.Header.Values(h)) != 0 {
 			return Proof{}, errors.New("mixed scoped and global proof")
 		}
