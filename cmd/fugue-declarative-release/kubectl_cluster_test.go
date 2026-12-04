@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -2827,22 +2828,37 @@ func TestRBACResourcesSupportExactRollbackDeletion(t *testing.T) {
 
 func TestObservationIssuerBindingReadAndConditionalRollbackAreScoped(t *testing.T) {
 	ctx := t.Context()
-	binding := declarativerelease.ResourceIdentity{
-		APIVersion: "v1", Kind: "ConfigMap", Namespace: "fugue-system", Name: "fugue-observation-identity-bindings-r1",
+	resources, err := os.ReadFile("../../deploy/releases/observation-identity/resources.json")
+	if err != nil {
+		t.Fatal(err)
 	}
+	identities, err := declarativerelease.ResourceSetIdentities(resources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bindings := make([]declarativerelease.ResourceIdentity, 0, 3)
 	want := schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}
-	for _, route := range []func(declarativerelease.ResourceIdentity) (schema.GroupVersionResource, error){resourceReadGVR, resourceGVR} {
-		if got, err := route(binding); got != want || err != nil {
-			t.Fatalf("binding has no scoped read/rollback mapping: %+v %v", got, err)
+	for _, identity := range identities {
+		if identity.Kind == "ConfigMap" {
+			bindings = append(bindings, identity)
 		}
-		next := binding
-		next.Name = "fugue-observation-identity-bindings-r1-worker-v2"
-		if got, err := route(next); got != want || err != nil {
-			t.Fatalf("versioned Worker binding has no scoped read/rollback mapping: %+v %v", got, err)
+	}
+	binding := declarativerelease.ResourceIdentity{
+		APIVersion: "v1", Kind: "ConfigMap", Namespace: "fugue-system", Name: "fugue-observation-identity-bindings-r1-worker-v2-standby-1",
+	}
+	if !slices.Contains(bindings, binding) {
+		t.Fatal("production backend admission no longer exercises the new immutable binding")
+	}
+	for _, route := range []func(declarativerelease.ResourceIdentity) (schema.GroupVersionResource, error){resourceReadGVR, resourceGVR} {
+		for _, id := range bindings {
+			if got, err := route(id); got != want || err != nil {
+				t.Fatalf("production binding %s has no scoped read/rollback mapping: %+v %v", id.Name, got, err)
+			}
 		}
 		for _, other := range []declarativerelease.ResourceIdentity{
 			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-r1"},
 			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-bindings-r1-worker-v3"},
+			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-bindings-r1-worker-v2-standby-2"},
 			{APIVersion: "v1", Kind: "ConfigMap", Namespace: "other", Name: binding.Name},
 			{APIVersion: "v1", Kind: "Secret", Namespace: binding.Namespace, Name: binding.Name},
 		} {

@@ -932,10 +932,13 @@ func resourceGVR(identity declarativerelease.ResourceIdentity) (schema.GroupVers
 	// atom. Read it for prewrite CAS and permit conditional rollback of an
 	// object the executor created. Other ConfigMaps, including external
 	// trust/material objects, are not part of this release capability.
-	if identity.APIVersion == "v1" && identity.Kind == "ConfigMap" &&
-		identity.Namespace == "fugue-system" && (identity.Name == "fugue-observation-identity-bindings-r1" ||
-		identity.Name == "fugue-observation-identity-bindings-r1-worker-v2") {
-		return schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}, nil
+	if identity.APIVersion == "v1" && identity.Kind == "ConfigMap" && identity.Namespace == "fugue-system" {
+		switch identity.Name {
+		case "fugue-observation-identity-bindings-r1",
+			"fugue-observation-identity-bindings-r1-worker-v2",
+			"fugue-observation-identity-bindings-r1-worker-v2-standby-1":
+			return schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}, nil
+		}
 	}
 	known := map[string]schema.GroupVersionResource{
 		"rbac.authorization.k8s.io/v1/ClusterRole":        {Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "clusterroles"},
