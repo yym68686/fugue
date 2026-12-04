@@ -1208,6 +1208,8 @@ jobs:
         uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
         with:
           version: v4.2.0
+      - name: Validate the inactive origin VIP admission foundation
+        run: bash scripts/reconcile_origin_vip_admission_foundation.sh --check
       - name: Download Go modules before the bounded test budget
         run: go mod download
       - name: Compile test binaries before the bounded test budget
@@ -4574,6 +4576,38 @@ jobs:
           git diff --exit-code HEAD origin/main -- scripts/compiler_input_storage.py scripts/compiler_input_deadline.py scripts/test_compiler_input_deadline.py scripts/compiler_input_history_compatibility.py scripts/test_compiler_input_history_compatibility.py deploy/releases deploy/environments/production/storage-policy .github/workflows/ci.yml
           python3 -m unittest scripts.test_compiler_input_storage scripts.test_compiler_input_history_compatibility
           python3 -m scripts.compiler_input_storage --operation "$operation"
+
+  origin_vip_admission_foundation:
+    needs: prepush
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' }}
+    runs-on: [self-hosted, linux, x64, fugue, control-plane]
+    environment: production
+    concurrency: {group: fugue-production-origin-vip-admission, cancel-in-progress: false, queue: max}
+    timeout-minutes: 5
+    permissions: {contents: read}
+    steps:
+      - name: Inspect generated metadata before checkout
+        working-directory: ${{ runner.temp }}
+        run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
+      - name: Select the explicit foundation declaration
+        id: origin_vip
+        env:
+          BASE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          config=deploy/environments/production/origin-vip/admission-foundation.json
+          if git diff --quiet "$BASE_SHA" HEAD -- "$config"; then exit 0; fi
+          git fetch origin main
+          git diff --exit-code HEAD origin/main -- "$config" scripts/reconcile_origin_vip_admission_foundation.sh deploy/helm/fugue .github/workflows/ci.yml
+          echo 'selected=true' >> "$GITHUB_OUTPUT"
+      - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310
+        if: steps.origin_vip.outputs.selected == 'true'
+        with: {version: v4.2.0}
+      - name: Install admission policies without enrolling applications
+        if: steps.origin_vip.outputs.selected == 'true'
+        run: bash scripts/reconcile_origin_vip_admission_foundation.sh --apply
 
   workload_memory_policy:
     # Admission configuration remains recoverable if a component build fails.

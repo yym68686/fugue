@@ -18,6 +18,11 @@ edgeActivation:
 edgeExclusions:
   clearEnabled: false
 
+originServiceLeaseAdmission:
+  enabled: false
+  # Exact tenant/app pairs, matching FUGUE_EDGE_ORIGIN_DIRECT_TARGETS.
+  targets: []
+
 configSecret:
   existingSecretName: ""
 

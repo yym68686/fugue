@@ -317,9 +317,21 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	expectedJobs = append(expectedJobs, "deploy_automation_shadow_worker", "automation_shadow_analytics_recovery", "automation_shadow_writer_handoff")
 	expectedJobs = append(expectedJobs, "node_worker_handoff", "node_worker_handoff_plan", "front_hostport_retirement", "idle_front_standby_release")
 	expectedJobs = append(expectedJobs, "control_plane_cpu")
+	expectedJobs = append(expectedJobs, "origin_vip_admission_foundation")
 	sort.Strings(expectedJobs)
 	if !reflect.DeepEqual(jobKeys, expectedJobs) {
 		t.Fatalf("CI job inventory is not the single component pipeline: %v", jobKeys)
+	}
+	originAdmission := yamlMappingValue(t, jobs, "origin_vip_admission_foundation")
+	if yamlMappingValue(t, originAdmission, "needs").Value != "prepush" || yamlMappingValue(t, originAdmission, "environment").Value != "production" ||
+		!strings.Contains(yamlMappingValue(t, originAdmission, "if").Value, "github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success'") {
+		t.Fatal("origin VIP admission installation requires the existing production CI boundary")
+	}
+	encodedOriginAdmission, _ := yaml.Marshal(originAdmission)
+	for _, marker := range []string{"admission-foundation.json", "git diff --exit-code HEAD origin/main", "steps.origin_vip.outputs.selected == 'true'", "reconcile_origin_vip_admission_foundation.sh --apply"} {
+		if !strings.Contains(string(encodedOriginAdmission), marker) {
+			t.Fatalf("origin VIP admission must require its current exact production declaration: %s", marker)
+		}
 	}
 	frontAccounts := yamlMappingValue(t, jobs, "passive_asn_front_account_prestage")
 	frontStage := yamlMappingValue(t, jobs, "front_serving_stage")

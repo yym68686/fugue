@@ -1,0 +1,231 @@
+{{- if .Values.originServiceLeaseAdmission.enabled }}
+{{- if not (.Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1beta1/MutatingAdmissionPolicy") }}
+{{- fail "origin Service VIP requires the Pod cohort mutating admission API (admissionregistration.k8s.io/v1beta1/MutatingAdmissionPolicy)" }}
+{{- end }}
+{{- $targets := .Values.originServiceLeaseAdmission.targets | default (list) }}
+{{- if not (kindIs "slice" $targets) }}
+{{- fail "origin Service VIP targets must be a list of exact tenant/app pairs" }}
+{{- end }}
+{{- if or (gt (len (join "," $targets)) 8192) (ne (len $targets) (len (uniq $targets))) }}
+{{- fail "origin Service VIP targets must be bounded and unique" }}
+{{- end }}
+{{- range $target := $targets }}
+{{- if or (not (kindIs "string" $target)) (not (regexMatch `^[A-Za-z0-9]([A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?/[A-Za-z0-9]([A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?$` (toString $target))) }}
+{{- fail "origin Service VIP targets must be exact tenant/app pairs" }}
+{{- end }}
+{{- end }}
+{{- $issuer := printf "request.userInfo.username == 'system:serviceaccount:%s:%s'" .Release.Namespace (include "fugue.controlPlaneServiceAccountName" .) }}
+{{- $controller := "request.userInfo.username in ['system:kube-controller-manager', 'system:serviceaccount:kube-system:replicaset-controller']" }}
+{{- $enrolled := printf "has(object.metadata.labels) && 'fugue.pro/tenant-id' in object.metadata.labels && 'fugue.pro/app-id' in object.metadata.labels && (object.metadata.labels['fugue.pro/tenant-id'] + '/' + object.metadata.labels['fugue.pro/app-id']) in %s" ($targets | toJson) }}
+apiVersion: admissionregistration.k8s.io/v1beta1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: {{ include "fugue.fullname" . }}-origin-pod-cohort
+spec:
+  failurePolicy: Fail
+  reinvocationPolicy: IfNeeded
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+    objectSelector:
+      matchLabels:
+        app.kubernetes.io/managed-by: fugue
+      matchExpressions:
+        - key: fugue.pro/app-id
+          operator: Exists
+        - key: fugue.pro/tenant-id
+          operator: Exists
+        - key: fugue.pro/app-workload
+          operator: Exists
+  variables:
+    - name: owners
+      expression: "has(object.metadata.ownerReferences) ? object.metadata.ownerReferences.filter(r, has(r.controller) && r.controller) : []"
+  matchConditions:
+    - name: enrolled-origin-application
+      expression: {{ $enrolled | quote }}
+    - name: replica-set-controller
+      expression: >-
+        {{ $controller }} &&
+        has(object.metadata.ownerReferences) &&
+        object.metadata.ownerReferences.filter(r, has(r.controller) && r.controller).size() == 1 &&
+        object.metadata.ownerReferences.exists(r, has(r.controller) && r.controller &&
+          r.kind == 'ReplicaSet' && r.apiVersion == 'apps/v1' && r.uid != '')
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{metadata: Object.metadata{labels: {'fugue.pro/origin-replicaset-uid': variables.owners[0].uid}}}
+---
+apiVersion: admissionregistration.k8s.io/v1beta1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "fugue.fullname" . }}-origin-pod-cohort
+spec:
+  policyName: {{ include "fugue.fullname" . }}-origin-pod-cohort
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "fugue.fullname" . }}-origin-service
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["services"]
+  matchConditions:
+    - name: has-origin-reservation
+      expression: >-
+        (has(object.metadata.name) && object.metadata.name.startsWith('fugue-origin-')) ||
+        (has(object.metadata.finalizers) && 'fugue.pro/origin-service-vip' in object.metadata.finalizers) ||
+        (has(object.metadata.annotations) && 'fugue.pro/origin-service-vip-until' in object.metadata.annotations) ||
+        (has(object.metadata.labels) && 'fugue.pro/origin-service-revision' in object.metadata.labels) ||
+        (oldObject != null && ((has(oldObject.metadata.finalizers) && 'fugue.pro/origin-service-vip' in oldObject.metadata.finalizers) ||
+        (has(oldObject.metadata.annotations) && 'fugue.pro/origin-service-vip-until' in oldObject.metadata.annotations) ||
+        (has(oldObject.metadata.labels) && 'fugue.pro/origin-service-revision' in oldObject.metadata.labels)))
+  variables:
+    - name: finalizer
+      expression: "'fugue.pro/origin-service-vip'"
+    - name: lease
+      expression: "'fugue.pro/origin-service-vip-until'"
+    - name: oldProtected
+      expression: "oldObject != null && has(oldObject.metadata.finalizers) && variables.finalizer in oldObject.metadata.finalizers"
+    - name: protected
+      expression: "has(object.metadata.finalizers) && variables.finalizer in object.metadata.finalizers"
+    - name: oldUntil
+      expression: "oldObject != null && has(oldObject.metadata.annotations) && variables.lease in oldObject.metadata.annotations ? oldObject.metadata.annotations[variables.lease] : ''"
+    - name: until
+      expression: "has(object.metadata.annotations) && variables.lease in object.metadata.annotations ? object.metadata.annotations[variables.lease] : ''"
+    - name: issuer
+      expression: {{ $issuer | quote }}
+    - name: oldRevision
+      expression: "oldObject != null && has(oldObject.metadata.labels) && 'fugue.pro/origin-service-revision' in oldObject.metadata.labels"
+    - name: revision
+      expression: "has(object.metadata.labels) && 'fugue.pro/origin-service-revision' in object.metadata.labels"
+  validations:
+    - expression: "!object.metadata.name.startsWith('fugue-origin-') || variables.revision"
+      message: "the origin revision Service prefix is reserved"
+    - expression: "variables.revision == variables.oldRevision || (oldObject == null && variables.issuer)"
+      message: "only the origin lease issuer can create a revision Service"
+    - expression: "!variables.revision || (has(object.spec.selector) && 'fugue.pro/origin-replicaset-uid' in object.spec.selector && object.spec.selector['fugue.pro/origin-replicaset-uid'] != '' && object.metadata.name.startsWith('fugue-origin-'))"
+      message: "origin revision Service requires an immutable ReplicaSet UID selector"
+    - expression: "variables.protected == (variables.until != '')"
+      message: "origin service lease and finalizer must be persisted together"
+    - expression: "(variables.protected == variables.oldProtected && variables.oldUntil == variables.until) || variables.issuer"
+      message: "only the origin lease issuer can change a reservation"
+    - expression: "!(variables.oldProtected || variables.oldRevision) || (object.spec == oldObject.spec && object.metadata.?labels == oldObject.metadata.?labels && object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences)"
+      message: "protected origin Service identity and forwarding shape are immutable"
+    - expression: "!variables.protected || variables.oldProtected || (oldObject != null && !has(oldObject.metadata.deletionTimestamp) && !has(object.metadata.deletionTimestamp) && object.spec == oldObject.spec && object.metadata.?labels == oldObject.metadata.?labels && object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences)"
+      message: "a reservation must protect an existing unmodified non-terminating Service"
+    - expression: "!variables.oldProtected || (variables.protected ? (has(oldObject.metadata.deletionTimestamp) ? variables.oldUntil == variables.until : timestamp(variables.until) >= timestamp(variables.oldUntil)) : has(oldObject.metadata.deletionTimestamp))"
+      message: "a terminating origin Service cannot renew and a live origin Service cannot release"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "fugue.fullname" . }}-origin-service
+spec:
+  policyName: {{ include "fugue.fullname" . }}-origin-service
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "fugue.fullname" . }}-origin-pod-cohort
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: has-origin-cohort
+      expression: >-
+        (has(object.metadata.labels) && 'fugue.pro/origin-replicaset-uid' in object.metadata.labels) ||
+        (oldObject != null && has(oldObject.metadata.labels) && 'fugue.pro/origin-replicaset-uid' in oldObject.metadata.labels) ||
+        (oldObject == null && has(object.metadata.labels) &&
+        'app.kubernetes.io/managed-by' in object.metadata.labels && object.metadata.labels['app.kubernetes.io/managed-by'] == 'fugue' &&
+        'fugue.pro/app-workload' in object.metadata.labels &&
+        {{ $controller }} && {{ $enrolled }})
+  variables:
+    - name: key
+      expression: "'fugue.pro/origin-replicaset-uid'"
+    - name: current
+      expression: "has(object.metadata.labels) && variables.key in object.metadata.labels ? object.metadata.labels[variables.key] : ''"
+    - name: previous
+      expression: "oldObject != null && has(oldObject.metadata.labels) && variables.key in oldObject.metadata.labels ? oldObject.metadata.labels[variables.key] : ''"
+    - name: owners
+      expression: "has(object.metadata.ownerReferences) ? object.metadata.ownerReferences.filter(r, has(r.controller) && r.controller) : []"
+    - name: issuer
+      expression: {{ $issuer | quote }}
+  validations:
+    - expression: >-
+        oldObject != null || variables.owners.size() != 1 || variables.owners[0].kind != 'ReplicaSet' ||
+        variables.owners[0].apiVersion != 'apps/v1' || variables.current != ''
+      message: "managed ReplicaSet Pods require cohort identity at creation"
+    - expression: >-
+        !has(object.metadata.labels) || !(variables.key in object.metadata.labels) || variables.current != ''
+      message: "origin cohort identity cannot be empty"
+    - expression: >-
+        variables.previous == variables.current || (variables.current != '' &&
+        ({{ $enrolled }}) &&
+        ((oldObject == null && {{ $controller }}) ||
+        (oldObject != null && variables.previous == '' && variables.issuer && object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences)))
+      message: "only the cohort authority can attest an unchanged enrolled Pod owner"
+    - expression: >-
+        variables.current == '' || (variables.owners.size() == 1 && variables.owners[0].kind == 'ReplicaSet' &&
+        variables.owners[0].apiVersion == 'apps/v1' && variables.owners[0].uid == variables.current)
+      message: "origin cohort label must match the Pod's ReplicaSet UID"
+    - expression: >-
+        oldObject == null || variables.current == '' ||
+        (object.spec.containers.map(c, c.name + ':' + c.image) == oldObject.spec.containers.map(c, c.name + ':' + c.image) &&
+        object.spec.?initContainers.orValue([]).map(c, c.name + ':' + c.image) == oldObject.spec.?initContainers.orValue([]).map(c, c.name + ':' + c.image))
+      message: "attested origin Pods must not change container images in place"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "fugue.fullname" . }}-origin-pod-cohort
+spec:
+  policyName: {{ include "fugue.fullname" . }}-origin-pod-cohort
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "fugue.fullname" . }}-origin-endpoints
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["discovery.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["endpointslices"]
+  matchConditions:
+    - name: origin-service
+      expression: >-
+        (has(object.metadata.labels) && 'kubernetes.io/service-name' in object.metadata.labels && object.metadata.labels['kubernetes.io/service-name'].startsWith('fugue-origin-')) ||
+        (oldObject != null && has(oldObject.metadata.labels) && 'kubernetes.io/service-name' in oldObject.metadata.labels && oldObject.metadata.labels['kubernetes.io/service-name'].startsWith('fugue-origin-'))
+  validations:
+    - expression: >-
+        request.userInfo.username in ['system:kube-controller-manager', 'system:serviceaccount:kube-system:endpointslice-controller'] &&
+        has(object.metadata.labels) && 'endpointslice.kubernetes.io/managed-by' in object.metadata.labels &&
+        object.metadata.labels['endpointslice.kubernetes.io/managed-by'] == 'endpointslice-controller.k8s.io'
+      message: "only the Kubernetes EndpointSlice controller may publish origin endpoints"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "fugue.fullname" . }}-origin-endpoints
+spec:
+  policyName: {{ include "fugue.fullname" . }}-origin-endpoints
+  validationActions: [Deny]
+{{- end }}

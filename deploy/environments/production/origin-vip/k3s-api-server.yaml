@@ -1,0 +1,5 @@
+# Reference for the separate, operator-controlled K3s restart on the server.
+# The declarative admission job does not edit or restart the API server.
+kube-apiserver-arg+:
+  - "feature-gates=MutatingAdmissionPolicy=true"
+  - "runtime-config=admissionregistration.k8s.io/v1beta1=true"
