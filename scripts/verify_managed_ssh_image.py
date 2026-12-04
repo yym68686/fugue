@@ -125,6 +125,15 @@ def validate_native_acceptance(output):
         raise ValueError("native SSH/SCP or detached Unix socket acceptance did not verify")
 
 
+def validate_direct_acceptance(output):
+    required = (
+        b"--- PASS: TestNodeSSHIsolatedContainerd",
+        b"verified existing SSH I/O across 60 seconds of unavailable API reads, denied new exec, and revoked old SSH during outage",
+    )
+    if any(marker not in output for marker in required):
+        raise ValueError("direct runtime continuity, fail-closed admission, or revocation did not verify")
+
+
 def verify(image, source):
     if not re.fullmatch(r"[^\s]+@sha256:[a-f0-9]{64}", image) or not re.fullmatch(r"[a-f0-9]{40}", source):
         raise ValueError("digest-addressed image and exact source commit required")
@@ -187,8 +196,7 @@ def verify(image, source):
             run(["docker", "cp", str(node_binary), node+":/root/sshnode.test"])
             run(["docker", "cp", str(helper), node+":/root/fugue-ssh-helper"])
             direct = run(["docker", "exec", "-e", "FUGUE_SSH_NODE_LAB_HELPER=/root/fugue-ssh-helper", node, "/root/sshnode.test", "-test.run", "^TestNodeSSHIsolatedContainerd$", "-test.v", "-test.timeout=140s"], timeout=150)
-            if b"--- PASS: TestNodeSSHIsolatedContainerd" not in direct:
-                raise ValueError("direct runtime continuity acceptance did not pass")
+            validate_direct_acceptance(direct)
             return {"schema": "fugue.managed-ssh-image-receipt/v1", "image": image, "source_commit": source, "architecture": architecture, "helper_digest": helper_digest, "verified": True, "checks": ["candidate-publication", "pod-and-service-host-identity", "target-execution", "authorization-refresh", "graceful-retirement", "unchanged-workload", "native-ssh", "native-detached-bootstrap", "cross-session-unix-socket", "native-interactive-account-login", "native-scp", "pty", "sftp", "loopback-forward", "network-policy-allow-and-deny", "direct-runtime-api-outage-60s"], "network_policy_enforced": True, "network_policy_manifest_sha256": CALICO_MANIFEST_SHA256, "elapsed_seconds": round(time.time()-started, 2)}
         except Exception:
             for command in [["docker", "exec", node, "ctr", "-n", "k8s.io", "images", "list"], ["kubectl", "--kubeconfig", str(kubeconfig), "get", "pods", "-A", "-o", "wide"]]:

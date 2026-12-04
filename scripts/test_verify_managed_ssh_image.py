@@ -42,6 +42,14 @@ class ManagedSSHImageTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 artifact.validate_native_acceptance(incomplete)
 
+    def test_direct_acceptance_requires_continuity_and_authorization_evidence(self):
+        passed = b"--- PASS: TestNodeSSHIsolatedContainerd"
+        witness = b"verified existing SSH I/O across 60 seconds of unavailable API reads, denied new exec, and revoked old SSH during outage"
+        artifact.validate_direct_acceptance(witness + b"\n" + passed)
+        for incomplete in (b"", passed, witness, b"--- SKIP: TestNodeSSHIsolatedContainerd"):
+            with self.assertRaises(ValueError):
+                artifact.validate_direct_acceptance(incomplete)
+
     def test_timeout_cleans_descendants_holding_output_pipes(self):
         started=time.monotonic()
         child='import time; time.sleep(5)'
