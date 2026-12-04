@@ -122,6 +122,16 @@ transfer. Enabling a production canary still requires Pod-scoped enrollment,
 explicit production network policy, and a separate declaration leaving the
 API as writer.
 
+For read-only comparison, `scripts/passive_asn_comparison_access.py` builds
+the database grant and its exact compensation. The release must verify the
+running Worker and rollback floor before granting schema usage and only the
+six read functions. The transaction rejects excess rights and leaves the
+checkpoint owner unchanged. Compare against the Pods selected by production
+Front and public DNS Services, not ready but unselected candidates. A current
+usable diagnostic identity is required to read a backend; a comparison
+snapshot is neither evidence of continuous certificate renewal nor a
+substitute for DNS decision parity.
+
 The worker has a dedicated ServiceAccount so the signer can pin a unique
 account UID before the enrollment release. Standby gives that account no
 RBAC, no projected token and no diagnostic credential or signing material.

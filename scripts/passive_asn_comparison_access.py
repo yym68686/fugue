@@ -1,0 +1,87 @@
+"""Build the bound SQL for Passive ASN comparison and its exact compensation.
+
+No entry point here can grant write authority or activate a comparison.
+The release lane must first verify the running Worker and its rollback floor.
+"""
+
+from scripts.provision_observation_worker_database import ProvisionError
+from scripts.provision_quality_evidence_retention import worker_binding_sql
+
+
+SCHEMA = "fugue_passive_asn"
+READ_FUNCTIONS = (
+    "owner_v1()",
+    "route_inventory_v1()",
+    "client_mapping_v1()",
+    "dns_candidates_v1(text)",
+    "classification_witness_v1()",
+    "classification_samples_v1(text[],text,timestamptz)",
+)
+
+
+def comparison_access_sql(provision, secret_uid, *, enabled):
+    """Grant or revoke exactly the six read entry points; never change custody."""
+    if type(enabled) is not bool:
+        raise ProvisionError("expected explicit Passive ASN comparison access mode")
+    role = provision.config["role"]
+    functions = ", ".join(f"{SCHEMA}.{name}" for name in READ_FUNCTIONS)
+    admitted = ", ".join(f"to_regprocedure('{SCHEMA}.{name}')" for name in READ_FUNCTIONS)
+    privileges = "SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER"
+    columns = "SELECT,INSERT,UPDATE,REFERENCES"
+    if enabled:
+        acl = f"GRANT USAGE ON SCHEMA {SCHEMA} TO {role};\nGRANT EXECUTE ON FUNCTION {functions} TO {role};"
+    else:
+        acl = f"REVOKE EXECUTE ON FUNCTION {functions} FROM {role};\nREVOKE USAGE ON SCHEMA {SCHEMA} FROM {role};"
+    expected = "true" if enabled else "false"
+    return f"""BEGIN;
+SET LOCAL search_path = pg_catalog;
+SET LOCAL statement_timeout = '5s';
+SET LOCAL lock_timeout = '250ms';
+{worker_binding_sql(provision, secret_uid)}
+DO $preflight$
+DECLARE
+    reader_functions regprocedure[] := ARRAY[{admitted}];
+BEGIN
+    -- Same writer exclusion as the activation path. It must not race this ACL.
+    IF NOT pg_try_advisory_xact_lock(hashtextextended('edge-passive-asn-writer/v1',0)) THEN
+        RAISE EXCEPTION 'Passive ASN writer lock is busy';
+    END IF;
+    IF fugue_passive_asn.owner_v1() <> 'api' THEN
+        RAISE EXCEPTION 'Passive ASN comparison requires stable API custody';
+    END IF;
+    IF array_position(reader_functions, NULL) IS NOT NULL OR EXISTS (
+        SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE p.oid = ANY(reader_functions) AND
+        (NOT p.prosecdef OR p.prokind <> 'f' OR p.proowner <> n.nspowner
+         OR p.proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog'])
+    ) THEN
+        RAISE EXCEPTION 'Passive ASN reader capabilities are absent or not bound to the schema owner';
+    END IF;
+    IF has_schema_privilege('{role}', '{SCHEMA}', 'CREATE') OR EXISTS (
+        SELECT FROM pg_class c
+        WHERE c.relnamespace = to_regnamespace('{SCHEMA}') AND c.relkind IN ('r','p','v','m','f')
+        AND (has_table_privilege('{role}', c.oid, '{privileges}')
+             OR has_any_column_privilege('{role}', c.oid, '{columns}'))
+    ) OR EXISTS (
+        SELECT FROM pg_proc p WHERE p.pronamespace = to_regnamespace('{SCHEMA}')
+        AND p.oid <> ALL(reader_functions) AND has_function_privilege('{role}', p.oid, 'EXECUTE')
+    ) THEN
+        RAISE EXCEPTION 'Passive ASN observation role already has excess authority';
+    END IF;
+END
+$preflight$;
+{acl}
+DO $postflight$
+DECLARE
+    reader_functions regprocedure[] := ARRAY[{admitted}];
+BEGIN
+    IF has_schema_privilege('{role}', '{SCHEMA}', 'USAGE') IS DISTINCT FROM {expected}
+       OR EXISTS (SELECT FROM unnest(reader_functions) AS reader(oid)
+                  WHERE has_function_privilege('{role}', reader.oid, 'EXECUTE') IS DISTINCT FROM {expected})
+       OR fugue_passive_asn.owner_v1() <> 'api' THEN
+        RAISE EXCEPTION 'Passive ASN comparison ACL or owner did not converge';
+    END IF;
+END
+$postflight$;
+COMMIT;
+"""
