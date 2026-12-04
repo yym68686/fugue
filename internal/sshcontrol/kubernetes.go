@@ -356,6 +356,13 @@ func (runtime *KubernetesRuntime) PublishAuthorization(ctx context.Context, slot
 	if namespace.Labels["fugue.pro/managed-ssh-control"] != "true" || namespace.DeletionTimestamp != nil {
 		return managedssh.ErrUnauthorized
 	}
+	// Keep the agent on the same authorization clock as the gateway. Deliver
+	// the signed gateway artifact even if updating its node binding fails:
+	// delaying a revocation to preserve availability would be unsafe.
+	var nodeAuthorizationError error
+	if slot.Release.NodeAddress == managedssh.LocalNodeAddress && slot.PendingApply != nil {
+		nodeAuthorizationError = runtime.publishNodeAuthorization(ctx, slot)
+	}
 	artifact, err := json.Marshal(slot.Artifact)
 	if err != nil {
 		return err
@@ -373,10 +380,10 @@ func (runtime *KubernetesRuntime) PublishAuthorization(ctx context.Context, slot
 		{ObjectMeta: metav1.ObjectMeta{Name: slot.ID + "-artifact", Namespace: slot.Namespace, Labels: slotLabels(slot)}, Data: map[string][]byte{"artifact.json": artifact}},
 	} {
 		if err := runtime.updateSecret(ctx, slot, secret, false); err != nil {
-			return err
+			return errors.Join(nodeAuthorizationError, err)
 		}
 	}
-	return nil
+	return nodeAuthorizationError
 }
 
 func slotLabels(slot managedssh.ServingSlot) map[string]string {

@@ -42,6 +42,30 @@ type Reconciler struct {
 	Now            func() time.Time
 }
 
+// A local slot has two asynchronously projected authorization inputs: the
+// gateway artifact and the node binding. Leave a full apply window plus time
+// for the next sweep. This is a renewal threshold, not a grant extension.
+const localNodeRenewalHeadroom = managedssh.ApplyTimeout + time.Minute
+
+func authorizationNeedsRenewal(slot managedssh.ServingSlot, now time.Time) bool {
+	remaining := slot.Artifact.Configuration.ValidUntil.Sub(now)
+	if slot.Release.NodeAddress == managedssh.LocalNodeAddress && remaining <= localNodeRenewalHeadroom {
+		// A staged slot intentionally cannot acknowledge its applied generation
+		// before activation. A pending observation must not keep its node binding
+		// unchanged until the old grant has already expired.
+		return true
+	}
+	if slot.PendingApply != nil && remaining > 0 {
+		return false
+	}
+	return remaining <= managedssh.GrantLifetime-time.Minute
+}
+
+func activationHasAuthorizationHeadroom(slot managedssh.ServingSlot, now time.Time) bool {
+	return slot.Release.NodeAddress != managedssh.LocalNodeAddress ||
+		slot.Artifact.Configuration.ValidUntil.After(now.Add(localNodeRenewalHeadroom))
+}
+
 func (reconciler *Reconciler) Reconcile(ctx context.Context, tenantID, appID string) error {
 	if reconciler.Store == nil || reconciler.Runtime == nil || reconciler.Namespace == "" {
 		return managedssh.ErrConfiguration
@@ -125,7 +149,7 @@ func (reconciler *Reconciler) reconcile(ctx context.Context, tenantID, appID str
 		for index := range comparison.Keys {
 			comparison.Keys[index].ExpiresAt = previous.ValidUntil
 		}
-		if reflect.DeepEqual(comparison, previous) && ((slot.PendingApply != nil && previous.ValidUntil.After(now)) || previous.ValidUntil.Sub(now) > managedssh.GrantLifetime-time.Minute) {
+		if reflect.DeepEqual(comparison, previous) && !authorizationNeedsRenewal(*slot, now) {
 			return nil
 		}
 		artifact, err := managedssh.SignArtifact(configuration, signer.KeyID, signer.PrivateKey)
@@ -300,7 +324,9 @@ func (reconciler *Reconciler) reconcile(ctx context.Context, tenantID, appID str
 			return err
 		}
 	}
-	if intent.Spec.Enabled && state.Active != nil && state.Candidate != nil && canSelect(*state.Candidate) && state.Candidate.Verified(reconciler.currentTime()) && !state.RollbackHold {
+	activationTime := reconciler.currentTime()
+	if intent.Spec.Enabled && state.Active != nil && state.Candidate != nil && canSelect(*state.Candidate) &&
+		state.Candidate.Verified(activationTime) && activationHasAuthorizationHeadroom(*state.Candidate, activationTime) && !state.RollbackHold {
 		binding, err := reconciler.Store.GetManagedSSHBinding(tenantID, appID)
 		if err == nil {
 			var activated managedssh.ControlState

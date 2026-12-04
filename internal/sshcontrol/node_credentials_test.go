@@ -2,10 +2,12 @@ package sshcontrol
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +15,9 @@ import (
 	"fugue/internal/managedssh"
 	"fugue/internal/sshdeployment"
 	"fugue/internal/sshnode"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
 )
 
 func TestNodeCredentialsRemainScopedThroughRotation(test *testing.T) {
@@ -84,5 +89,60 @@ func TestNodeCredentialsRemainScopedThroughRotation(test *testing.T) {
 	fresh, _, err := nodeTLSResources(slot, rotation, nil)
 	if err != nil || fingerprint(fresh["gateway.crt"], fresh["gateway.key"]) == previousPin {
 		test.Fatal("successor slot reused gateway key", err)
+	}
+}
+
+func TestPublishLocalNodeAuthorizationKeepsExactBinding(test *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	slot := managedssh.ServingSlot{ID: "ssh-" + strings.Repeat("a", 32), Namespace: "serving",
+		Release: managedssh.RuntimeRelease{NodeIdentity: "node.fixture.invalid"},
+		Artifact: managedssh.Artifact{Configuration: managedssh.Configuration{
+			Target: managedssh.Target{TenantID: "tenant-a", AppID: "app-a", Namespace: "tenant-ns", PodName: "sandbox",
+				PodUID: "pod-uid", Container: "workspace", ContainerID: "containerd://" + strings.Repeat("a", 64), User: "root", WorkingDirectory: "/workspace"},
+			ValidUntil: now.Add(managedssh.GrantLifetime),
+		}},
+	}
+	_, secrets, err := nodeTLSResources(slot, now, nil)
+	if err != nil {
+		test.Fatal(err)
+	}
+	agent := secrets[0]
+	cluster := fake.NewClientset(&agent)
+	runtime := &KubernetesRuntime{client: cluster}
+	ctx := context.Background()
+	slot.Artifact.Configuration.ValidUntil = slot.Artifact.Configuration.ValidUntil.Add(2 * time.Minute)
+	if err := runtime.publishNodeAuthorization(ctx, slot); err != nil {
+		test.Fatal(err)
+	}
+	saved, err := cluster.CoreV1().Secrets(slot.Namespace).Get(ctx, agent.Name, metav1.GetOptions{})
+	if err != nil {
+		test.Fatal(err)
+	}
+	for _, k := range []string{"ca.pem", "tls.crt", "tls.key"} {
+		if !bytes.Equal(saved.Data[k], agent.Data[k]) {
+			test.Fatal("authorization renewal changed a credential")
+		}
+	}
+	var before, after sshnode.Policy
+	if json.Unmarshal(agent.Data["policy.json"], &before) != nil || json.Unmarshal(saved.Data["policy.json"], &after) != nil ||
+		len(after.Bindings) != 1 || !after.Bindings[0].ExpiresAt.Equal(slot.Artifact.Configuration.ValidUntil) {
+		test.Fatal("policy did not get the renewed artifact's exact deadline")
+	}
+	before.Bindings[0].ExpiresAt = after.Bindings[0].ExpiresAt
+	if before.Bindings[0] != after.Bindings[0] {
+		test.Fatal("renewed policy changed its pin or target")
+	}
+	cluster.ClearActions()
+	if err := runtime.publishNodeAuthorization(ctx, slot); err != nil || len(cluster.Actions()) != 1 ||
+		cluster.Actions()[0].GetVerb() != "get" {
+		test.Fatal("identical renewal wrote a new Secret", err)
+	}
+	slot.Artifact.Configuration.ValidUntil = slot.Artifact.Configuration.ValidUntil.Add(-time.Minute)
+	if err := runtime.publishNodeAuthorization(ctx, slot); !errors.Is(err, managedssh.ErrGeneration) {
+		test.Fatal("stale policy update was not fenced", err)
+	}
+	slot.Artifact.Configuration.Target.PodUID = "replacement"
+	if err := runtime.publishNodeAuthorization(ctx, slot); !errors.Is(err, managedssh.ErrConfiguration) {
+		test.Fatal("changed workload was not rejected", err)
 	}
 }

@@ -342,3 +342,63 @@ func TestProjectionRestartAfterAuthorizationExpiryCanRecoverExactly(test *testin
 		test.Fatal("renewed artifact did not converge")
 	}
 }
+
+func TestStagedLocalNodeRenewsAcrossUnobservedProjection(test *testing.T) {
+	ctx := context.Background()
+	reconciler, runtime, tenantID, appID := projectionFixture(test)
+	runtime.release.NodeAddress = managedssh.LocalNodeAddress
+	runtime.release.NodeName = "node-fixture"
+	runtime.release.NodeIdentity = "node.fixture.invalid"
+	runtime.delay = 110 * time.Second
+
+	if err := reconciler.Reconcile(ctx, tenantID, appID); err != nil {
+		test.Fatal(err)
+	}
+	state, _ := reconciler.Store.GetManagedSSHControl(tenantID, appID)
+	if state.Candidate == nil || state.Candidate.Evidence != nil || state.Candidate.PendingApply == nil {
+		test.Fatal("expected an unobserved staged candidate")
+	}
+	slotID := state.Candidate.ID
+	initial := state.Candidate.Artifact
+	deadline := state.Candidate.PendingApply.Deadline
+
+	// The first grant still has three minutes left when the next one is
+	// published, even though the staged slot has not produced route evidence.
+	runtime.now = initial.Configuration.ValidUntil.Add(-localNodeRenewalHeadroom)
+	if err := reconciler.Reconcile(ctx, tenantID, appID); err != nil {
+		test.Fatal(err)
+	}
+	state, _ = reconciler.Store.GetManagedSSHControl(tenantID, appID)
+	if state.Candidate.Artifact.Digest == initial.Digest || state.Candidate.PendingApply.Deadline != deadline ||
+		state.Candidate.Evidence != nil || runtime.loaded[slotID].Artifact.Digest != initial.Digest {
+		test.Fatal("renewal lost the projection deadline, loaded policy, or staging gate")
+	}
+
+	runtime.now = runtime.now.Add(runtime.delay)
+	if err := reconciler.Reconcile(ctx, tenantID, appID); err != nil {
+		test.Fatal(err)
+	}
+	state, _ = reconciler.Store.GetManagedSSHControl(tenantID, appID)
+	loaded := runtime.loaded[slotID].Artifact
+	if loaded.Digest != state.Candidate.Artifact.Digest || !initial.Configuration.ValidUntil.After(runtime.now) ||
+		loaded.Configuration.ValidUntil.Sub(runtime.now.Add(-runtime.delay)) != managedssh.GrantLifetime ||
+		state.Candidate.Evidence != nil {
+		test.Fatal("renewal did not project before the old grant expired without extending its lifetime")
+	}
+}
+
+func TestLocalNodeActivationRequiresAuthorizationHeadroom(test *testing.T) {
+	now := time.Now().UTC()
+	slot := managedssh.ServingSlot{Release: managedssh.RuntimeRelease{NodeAddress: managedssh.LocalNodeAddress}}
+	slot.Artifact.Configuration.ValidUntil = now.Add(localNodeRenewalHeadroom)
+	if activationHasAuthorizationHeadroom(slot, now) {
+		test.Fatal("must not activate a local candidate already due for renewal")
+	}
+	if !activationHasAuthorizationHeadroom(slot, now.Add(-time.Second)) {
+		test.Fatal("local candidate with sufficient projection headroom rejected")
+	}
+	slot.Release.NodeAddress = ""
+	if !activationHasAuthorizationHeadroom(slot, now) {
+		test.Fatal("changed legacy activation policy")
+	}
+}

@@ -161,6 +161,51 @@ func nodeLeaf(encoded []byte, ca *x509.Certificate, usage x509.ExtKeyUsage) (*x5
 	return leaf, nil
 }
 
+// Refresh an already provisioned binding before workload resolution or readiness
+// can delay the full apply path. Only the expiry of this exact, pinned target
+// changes. Creation and key rotation still belong to provisionNodeCredentials.
+func (runtime *KubernetesRuntime) publishNodeAuthorization(ctx context.Context, slot managedssh.ServingSlot) error {
+	client := runtime.client.CoreV1().Secrets(slot.Namespace)
+	name := sshdeployment.NodeSecretName(slot.ID)
+	current, err := client.Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return safeResourceError("Secret", name, err)
+	}
+	if !ownedSlotLabels(current.Labels, slot) || current.DeletionTimestamp != nil {
+		return managedssh.ErrUnauthorized
+	}
+	var policy sshnode.Policy
+	if err := json.Unmarshal(current.Data["policy.json"], &policy); err != nil ||
+		policy.Schema != sshnode.LocalPolicySchema || len(policy.Bindings) != 1 ||
+		policy.Bindings[0].Target != slot.Artifact.Configuration.Target || policy.Bindings[0].ExpiresAt.IsZero() {
+		return managedssh.ErrConfiguration
+	}
+	binding := &policy.Bindings[0]
+	pin, err := hex.DecodeString(binding.PeerSHA256)
+	if err != nil || len(pin) != sha256.Size || hex.EncodeToString(pin) != binding.PeerSHA256 {
+		return managedssh.ErrConfiguration
+	}
+	deadline := slot.Artifact.Configuration.ValidUntil
+	if binding.ExpiresAt.Equal(deadline) {
+		return nil
+	}
+	if deadline.Before(binding.ExpiresAt) {
+		return managedssh.ErrGeneration
+	}
+	binding.ExpiresAt = deadline
+	encoded, err := json.Marshal(policy)
+	if err != nil {
+		return err
+	}
+	updated := current.DeepCopy()
+	updated.Data["policy.json"] = encoded
+	_, err = client.Update(ctx, updated, metav1.UpdateOptions{FieldManager: "fugue-managed-ssh"})
+	return safeResourceError("Secret", name, err)
+}
+
 // Persist issuance first. A renewal retains the slot-specific public key so
 // either still-valid leaf is accepted even if the kubelet projects the agent
 // and gateway Secrets in different orders. Replacing a key requires a new slot.

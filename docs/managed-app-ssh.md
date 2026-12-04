@@ -333,6 +333,12 @@ selection. Stage a new enrollment on Pod replacement rather than altering a
 running slot's target. Stop a retiring agent only after its gateway has
 drained and stopped.
 
+The agent binding and gateway authorization are projected independently.
+Refresh both ahead of expiry, including when a staged local slot intentionally
+has no activation evidence. A local candidate needs a full projection window
+plus one sweep of unexpired authorization before automatic promotion. Renewal
+does not extend the grant lifetime or relax exact workload verification.
+
 Use only the declarative release lane: artifact receipt with 60-second API
 outage continuity, compatible SSH controller release, independent enrollment
 and candidate verification, then route activation and drain. Treat publication
