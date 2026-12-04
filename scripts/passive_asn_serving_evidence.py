@@ -115,9 +115,13 @@ def select_transport(services, role, addresses):
     return candidates[0]
 
 
-def discover(provision, primary, reference_at, backends):
+def discover(provision, primary, reference_at, backends, *, approved_dns_nodes):
     """Bind independently observed serving endpoints to the already admitted fleet."""
     fronts, dns = authority_snapshot(provision, primary, reference_at)
+    if (type(approved_dns_nodes) not in (list, tuple) or not 1 <= len(approved_dns_nodes) <= 8
+            or not all(map(valid_node, approved_dns_nodes)) or len(dns) != len(approved_dns_nodes)
+            or set(dns) != set(approved_dns_nodes)):
+        raise ProvisionError("signed DNS mapping differs from the Worker inventory grant")
     listing = json.loads(provision.kube("get", "services", "-o", "json"))
     services = listing["items"]
     if (listing.get("metadata", {}).get("continue") or not isinstance(services, list)
@@ -130,7 +134,7 @@ def discover(provision, primary, reference_at, backends):
         selector = service["spec"]["selector"]
         admitted = [binding for binding, labels in backends if binding["role"] == role
                     and (not group or selector.get("fugue.io/edge-group-id", group) == group)
-                    and all(labels["matchLabels"].get(k, v) == v for k, v in selector.items())
+            and all(labels["matchLabels"].get(k, v) == v for k, v in selector.items())
                     and labels["matchLabels"]["app.kubernetes.io/component"] == selector.get("app.kubernetes.io/component")]
         if len(admitted) != 1:
             raise ProvisionError("Passive ASN serving Service does not select a uniquely admitted backend")

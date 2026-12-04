@@ -78,7 +78,7 @@ COMMIT;
 
 
 def observe_current(provision, rendered, release, candidate, helper_image, check_rollback, *,
-                    backends, observe_serving=serving.discover, clock=time.time):
+                    backends, approved_dns_nodes, observe_serving=serving.discover, clock=time.time):
     """Capture one real snapshot from a pinned comparison Pod, not a renewal run."""
     gate.verify_cluster(provision, release)
     primary = provision.find_primary()
@@ -112,7 +112,7 @@ def observe_current(provision, rendered, release, candidate, helper_image, check
     # The production release supplies an independent, exact Service and Pod
     # snapshot. The worker must not define its own required coverage.
     def serving_snapshot(reference_at):
-        fleet = observe_serving(provision, primary[0], reference_at, backends)
+        fleet = observe_serving(provision, primary[0], reference_at, backends, approved_dns_nodes=approved_dns_nodes)
         if (not isinstance(fleet, dict) or fleet.keys() != {"front", "dns"}
                 or any(not isinstance(pods, tuple) or not pods or len(set(pods)) != len(pods)
                        for pods in fleet.values()) or not set(fleet["front"]).isdisjoint(fleet["dns"])):

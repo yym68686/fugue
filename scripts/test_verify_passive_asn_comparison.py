@@ -88,7 +88,8 @@ class ComparisonSnapshotTest(TestCase):
         opts = (provision, {}, {"worker": worker}, candidate, "immutable-helper", rollback)
         fleet = {"front": ("front-a-uid", "front-b-uid"), "dns": ("dns-a-uid",)}
         serving = Mock(return_value=fleet)
-        kwargs = {"backends": ("admitted-backend",), "observe_serving": serving, "clock": lambda: self.now}
+        kwargs = {"backends": ("admitted-backend",), "approved_dns_nodes": ("dns-node",),
+                  "observe_serving": serving, "clock": lambda: self.now}
         result = compare.observe_current(*opts, **kwargs)
         self.assertEqual(result["podUID"], "pod-uid")
         self.assertEqual(result["continuousCredentialRenewal"], "not_checked")
@@ -103,7 +104,7 @@ class ComparisonSnapshotTest(TestCase):
         self.assertEqual(cluster.call_count, 2)
         self.assertEqual(workload.call_count, 2)
         self.assertEqual(serving.call_count, 2)
-        serving.assert_called_with(provision, "pg-primary", 914, ("admitted-backend",))
+        serving.assert_called_with(provision, "pg-primary", 914, ("admitted-backend",), approved_dns_nodes=("dns-node",))
 
         provision.kube.side_effect = (render(self.metrics), render({**self.metrics, "reference_timestamp_seconds": 944}))
         with self.assertRaisesRegex(ProvisionError, "reference changed"):

@@ -121,19 +121,22 @@ class ServingEvidenceTest(TestCase):
         self.provision.kube.side_effect = kube
         routes = [{"id": front.node, "public_ipv4": address, "edge_group_id": "test-group"}]
         with patch.object(evidence, "authority_snapshot", return_value=(routes, [dns.node])) as authority:
-            result = evidence.discover(self.provision, "primary", 914, backends)
+            opts = {"approved_dns_nodes": (dns.node,)}
+            with self.assertRaisesRegex(ProvisionError, "differs from the Worker inventory grant"):
+                evidence.discover(self.provision, "primary", 914, backends, approved_dns_nodes=("different-node",))
+            result = evidence.discover(self.provision, "primary", 914, backends, **opts)
             self.assertEqual(result["front"][0][2], uid(5))
             self.assertEqual(result["dns"][0][2], uid(7))
             authority.assert_called_with(self.provision, "primary", 914)
             standby = backends[0][0], {"matchLabels": {"app.kubernetes.io/component": "front-standby"}}
             with self.assertRaisesRegex(ProvisionError, "uniquely admitted"):
-                evidence.discover(self.provision, "primary", 914, [standby, backends[1]])
+                evidence.discover(self.provision, "primary", 914, [standby, backends[1]], **opts)
             self.objects["pod", "front-pod"]["status"]["containerStatuses"][0]["imageID"] = "different"
             with self.assertRaisesRegex(ProvisionError, "admitted image"):
-                evidence.discover(self.provision, "primary", 914, backends)
+                evidence.discover(self.provision, "primary", 914, backends, **opts)
             services[1]["metadata"]["annotations"]["transport.fugue.dev/digest"] = "unreviewed"
             with self.assertRaisesRegex(ProvisionError, "published declaration"):
-                evidence.discover(self.provision, "primary", 914, backends)
+                evidence.discover(self.provision, "primary", 914, backends, **opts)
 
     def test_authority_requires_current_owner_and_comparison_reference(self):
         self.provision.identity_sql.return_value = "SELECT 1;"
