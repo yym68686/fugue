@@ -5,7 +5,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
-	"strings"
+	"regexp"
 	"time"
 
 	"fugue/internal/edgecontrol"
@@ -19,13 +19,15 @@ type workerTLSConfig struct {
 	addr, directory, name string
 }
 
+var workerTLSServiceName = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.svc$`)
+
 func (c workerTLSConfig) validate() error {
 	if c == (workerTLSConfig{}) {
 		return nil
 	}
 	if _, port, err := net.SplitHostPort(c.addr); err != nil || port == "" ||
 		!filepath.IsAbs(c.directory) || filepath.Clean(c.directory) != c.directory ||
-		!strings.HasSuffix(c.name, ".svc") || !edgeGroupIDPattern.MatchString(strings.ReplaceAll(c.name, ".", "-")) {
+		!workerTLSServiceName.MatchString(c.name) {
 		return errors.New("edge-control Worker TLS requires a listen address, private projection and exact Service identity")
 	}
 	return nil

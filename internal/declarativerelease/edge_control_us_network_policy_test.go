@@ -5,10 +5,11 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 )
 
-func TestEdgeControlUSNetworkPolicyAddsOnlyExactAPIAuthorityReader(t *testing.T) {
+func TestEdgeControlUSNetworkPolicyAddsOnlyExactAuthorityReaders(t *testing.T) {
 	baseFile, err := os.Open("../../deploy/releases/components.json")
 	if err != nil {
 		t.Fatal(err)
@@ -45,6 +46,20 @@ func TestEdgeControlUSNetworkPolicyAddsOnlyExactAPIAuthorityReader(t *testing.T)
 		t.Fatalf("US authority prerequisite changed resource count: shared=%d US=%d", len(sharedItems), len(usItems))
 	}
 	for index := range sharedItems {
+		if sharedItems[index]["kind"] == "Service" {
+			copyUS := cloneJSONMap(t, usItems[index])
+			spec := copyUS["spec"].(map[string]any)
+			ports := spec["ports"].([]any)
+			want := map[string]any{"name": "worker-tls", "port": json.Number("8443"), "protocol": "TCP", "targetPort": "worker-tls"}
+			if len(ports) != 2 || !equalCanonicalJSON(ports[1], want) {
+				t.Fatalf("US authority must add a separate Worker TLS port: %v", ports)
+			}
+			spec["ports"] = ports[:1]
+			if !equalCanonicalJSON(copyUS, sharedItems[index]) {
+				t.Fatal("original US Service or its selector changed")
+			}
+			continue
+		}
 		if sharedItems[index]["kind"] != "NetworkPolicy" {
 			if sharedItems[index]["kind"] != "Deployment" {
 				if !reflect.DeepEqual(sharedItems[index], usItems[index]) {
@@ -69,7 +84,10 @@ func TestEdgeControlUSNetworkPolicyAddsOnlyExactAPIAuthorityReader(t *testing.T)
 				t.Fatalf("US Control memory request=%v, want 512Mi", got)
 			}
 			copyUS := cloneJSONMap(t, usItems[index])
-			copyContainer := copyUS["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)["containers"].([]any)[0].(map[string]any)
+			copyPod := copyUS["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
+			basePod := sharedItems[index]["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
+			copyContainer := copyPod["containers"].([]any)[0].(map[string]any)
+			stripUSWorkerTLSProjection(t, copyPod, basePod)
 			var copiedEnv []any
 			memoryBudget := ""
 			compressedStateWrites := 0
@@ -130,7 +148,7 @@ func TestEdgeControlUSNetworkPolicyAddsOnlyExactAPIAuthorityReader(t *testing.T)
 		usSpec := usItems[index]["spec"].(map[string]any)
 		sharedIngress := sharedSpec["ingress"].([]any)
 		usIngress := usSpec["ingress"].([]any)
-		if len(usIngress) != len(sharedIngress)+1 || !reflect.DeepEqual(usIngress[:len(sharedIngress)], sharedIngress) {
+		if len(usIngress) != len(sharedIngress)+2 || !reflect.DeepEqual(usIngress[:len(sharedIngress)], sharedIngress) {
 			t.Fatalf("US NetworkPolicy changed existing ingress rules: shared=%#v US=%#v", sharedIngress, usIngress)
 		}
 		want := map[string]any{
@@ -142,6 +160,18 @@ func TestEdgeControlUSNetworkPolicyAddsOnlyExactAPIAuthorityReader(t *testing.T)
 		}
 		if !reflect.DeepEqual(usIngress[len(sharedIngress)], want) {
 			t.Fatalf("US API authority reader ingress=%#v, want %#v", usIngress[len(sharedIngress)], want)
+		}
+		workerRead := map[string]any{
+			"from": []any{map[string]any{
+				"namespaceSelector": map[string]any{"matchLabels": map[string]any{"kubernetes.io/metadata.name": "fugue-system"}},
+				"podSelector": map[string]any{"matchLabels": map[string]any{
+					"fugue.io/edge-control-client": "true", "fugue.io/edge-group-id": "edge-group-country-us",
+				}},
+			}},
+			"ports": []any{map[string]any{"port": json.Number("8443"), "protocol": "TCP"}},
+		}
+		if !reflect.DeepEqual(usIngress[len(sharedIngress)+1], workerRead) {
+			t.Fatalf("US Worker TLS port allowed an unexpected peer: %#v", usIngress[len(sharedIngress)+1])
 		}
 		copyUS := cloneJSONMap(t, usItems[index])
 		copyUS["spec"].(map[string]any)["ingress"] = sharedIngress
@@ -188,6 +218,63 @@ func TestEdgeControlUSNetworkPolicyAddsOnlyExactAPIAuthorityReader(t *testing.T)
 	if err != nil || len(bound.Releases) != 1 || bound.Releases[0].ComponentID != "edge-control-us" {
 		t.Fatalf("US Edge Control prerequisite planner expanded: releases=%+v err=%v", bound.Releases, err)
 	}
+}
+
+func stripUSWorkerTLSProjection(t *testing.T, pod, base map[string]any) {
+	t.Helper()
+	const out = "/var/run/fugue-worker-tls"
+	const input = "/var/run/fugue-worker-tls-input"
+	container := pod["containers"].([]any)[0].(map[string]any)
+	init := pod["initContainers"].([]any)[0].(map[string]any)
+	baseInit := base["initContainers"].([]any)[0].(map[string]any)
+	strip := func(obj map[string]any, key string, want ...any) {
+		t.Helper()
+		values := obj[key].([]any)
+		if len(values) < len(want) || !equalCanonicalJSON(values[len(values)-len(want):], want) {
+			t.Fatalf("US Worker TLS %s suffix differs: %v", key, values)
+		}
+		obj[key] = values[:len(values)-len(want)]
+	}
+	strip(container, "env",
+		map[string]any{"name": "FUGUE_EDGE_CONTROL_WORKER_TLS_BIND_ADDR", "value": "0.0.0.0:8443"},
+		map[string]any{"name": "FUGUE_EDGE_CONTROL_WORKER_TLS_PROJECTION_DIR", "value": out},
+		map[string]any{"name": "FUGUE_EDGE_CONTROL_WORKER_TLS_SERVER_NAME", "value": "edge-control-us.fugue-system.svc"},
+	)
+	strip(container, "ports", map[string]any{"name": "worker-tls", "protocol": "TCP", "containerPort": json.Number("8443")})
+	strip(container, "volumeMounts", map[string]any{"name": "worker-authority-tls", "mountPath": out, "readOnly": true})
+	strip(init, "volumeMounts",
+		map[string]any{"name": "worker-authority-tls-input", "mountPath": input, "readOnly": true},
+		map[string]any{"name": "worker-authority-tls", "mountPath": out},
+	)
+	volumes := pod["volumes"].([]any)
+	source := volumes[len(volumes)-1].(map[string]any)
+	secret := source["secret"].(map[string]any)
+	expectedFiles := []any{
+		map[string]any{"key": "ca.crt", "path": "ca.crt"},
+		map[string]any{"key": "tls.crt", "path": "tls.crt"},
+		map[string]any{"key": "tls.key", "path": "tls.key"},
+	}
+	if source["name"] != "worker-authority-tls-input" || secret["secretName"] != "edge-control-us-worker-tls-r2" ||
+		!equalCanonicalJSON(secret["defaultMode"], json.Number("256")) || !reflect.DeepEqual(secret["items"], expectedFiles) || secret["optional"] != nil ||
+		!reflect.DeepEqual(volumes[len(volumes)-2], map[string]any{"name": "worker-authority-tls", "emptyDir": map[string]any{"medium": "Memory", "sizeLimit": "1Mi"}}) {
+		t.Fatal("US Worker TLS requires the exact private, generation-specific Secret and memory-only projection")
+	}
+	pod["volumes"] = volumes[:len(volumes)-2]
+	command := init["command"].([]any)
+	baseCommand := baseInit["command"].([]any)
+	script, ok := command[2].(string)
+	if len(command) != 3 || !reflect.DeepEqual(command[:2], baseCommand[:2]) || !ok ||
+		!strings.HasPrefix(script, baseCommand[2].(string)+"\n") || !strings.Contains(script, `chmod 0400 "$generation/$file"`) ||
+		!strings.Contains(script, `chown 65532:65532 "$generation/$file"`) || !strings.Contains(script, `ln -sfn "${generation##*/}" "$output/..data"`) {
+		t.Fatal("the non-root server must receive the private key as an owner-only file")
+	}
+	init["command"] = baseCommand
+}
+
+func equalCanonicalJSON(left, right any) bool {
+	a, errA := CanonicalJSON(left)
+	b, errB := CanonicalJSON(right)
+	return errA == nil && errB == nil && bytes.Equal(a, b)
 }
 
 func materializedResourceSetItems(t *testing.T, path string, variables map[string]string) []map[string]any {
