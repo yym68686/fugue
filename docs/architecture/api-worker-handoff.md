@@ -140,7 +140,7 @@ admitted serving fleet. After rollout, the runtime proof brackets the Worker
 metrics with independent fleet observations and rejects a smaller comparison
 or a changed serving fleet even when the Worker reports a classification match.
 
-Before deploying a comparison-Mode Worker image, render a separate immutable
+Before deploying an image for the Worker in comparison mode, render a separate immutable
 issuer binding with that exact digest and the current enrollment-only digest
 as its rollback image. Keep the prior binding, backend identities, network
 peers and permissions unchanged. The rendering check alone does not verify an
