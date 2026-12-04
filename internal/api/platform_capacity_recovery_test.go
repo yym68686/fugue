@@ -13,6 +13,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
+	"fugue/internal/platformproducer/offlinerecovery/edgecode"
 	"fugue/internal/routeprobe"
 )
 
@@ -351,7 +352,7 @@ func TestCapacityCodeFailuresCannotInventOrRetainACatchupPlan(t *testing.T) {
 			}
 			s.offlineCapacityCode = func(context.Context, model.EdgeNode) (platformproducer.CapacityCodeIdentity, error) {
 				if scenario == "code-old" {
-					return testCapacityCode(), &capacityCodeError{reason: "code_not_current", detail: "code_binding", plan: &plan}
+					return testCapacityCode(), &edgecode.Error{Reason: "code_not_current", Detail: "code_binding", Plan: &plan}
 				}
 				if scenario == "conflict" {
 					return testCapacityCode(), codeObservationError("code_identity_conflict", "worker_target")

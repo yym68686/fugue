@@ -437,7 +437,11 @@ func platformProducerSourceDigest(projection platformIntentProjectionResponse, a
 }
 
 func (s *Server) loadStaticPlatformIntent(id, digest string) (platformproducer.StaticIntentInput, error) {
-	a, err := s.store.GetPlatformArtifact(id)
+	return s.loadStaticPlatformIntentContext(context.Background(), id, digest)
+}
+
+func (s *Server) loadStaticPlatformIntentContext(ctx context.Context, id, digest string) (platformproducer.StaticIntentInput, error) {
+	a, err := s.store.GetPlatformArtifactContext(ctx, id)
 	if err != nil {
 		return platformproducer.StaticIntentInput{}, err
 	}

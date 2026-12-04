@@ -1,31 +1,20 @@
 package api
 
 import (
-	"strings"
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/platformproducer/offlinerecovery"
 )
 
-const platformNodeHeartbeatStaleAfter = 90 * time.Second
+const platformNodeHeartbeatStaleAfter = offlinerecovery.HeartbeatStaleAfter
 
 func edgeNodeHeartbeatFresh(node model.EdgeNode, now time.Time) bool {
 	return nodeHeartbeatFresh(node.LastHeartbeatAt, node.LastSeenAt, now)
 }
 
 func edgeNodeRouteServingCapable(node model.EdgeNode, now time.Time) bool {
-	if node.Draining || !node.Healthy || !edgeNodeHeartbeatFresh(node, now) {
-		return false
-	}
-	status := model.NormalizeEdgeHealthStatus(strings.TrimSpace(node.Status))
-	switch status {
-	case model.EdgeHealthHealthy:
-		return true
-	case model.EdgeHealthDegraded:
-		return strings.TrimSpace(node.CaddyLastError) == "" && node.CaddyRouteCount > 0
-	default:
-		return false
-	}
+	return offlinerecovery.EdgeRouteServingCapable(node, now)
 }
 
 func edgeNodeRouteBootstrapCapable(node model.EdgeNode, now time.Time) bool {
@@ -71,34 +60,9 @@ func freshDNSNodes(nodes []model.DNSNode, now time.Time) []model.DNSNode {
 }
 
 func nodeHeartbeatFresh(lastHeartbeatAt, lastSeenAt *time.Time, now time.Time) bool {
-	if now.IsZero() {
-		now = time.Now().UTC()
-	}
-	// last_seen_at is advanced only after a node successfully receives a valid
-	// route bundle. Failed authentication or route fetches must never update it.
-	seen := latestNodeActivity(lastHeartbeatAt, lastSeenAt)
-	if seen == nil || seen.IsZero() {
-		return false
-	}
-	seenAt := seen.UTC()
-	now = now.UTC()
-	if seenAt.After(now) {
-		return true
-	}
-	return now.Sub(seenAt) <= platformNodeHeartbeatStaleAfter
+	return offlinerecovery.HeartbeatFresh(lastHeartbeatAt, lastSeenAt, now)
 }
 
 func latestNodeActivity(values ...*time.Time) *time.Time {
-	var latest *time.Time
-	for _, value := range values {
-		if value == nil || value.IsZero() {
-			continue
-		}
-		candidate := value.UTC()
-		if latest == nil || candidate.After(*latest) {
-			copy := candidate
-			latest = &copy
-		}
-	}
-	return latest
+	return offlinerecovery.LatestNodeActivity(values...)
 }

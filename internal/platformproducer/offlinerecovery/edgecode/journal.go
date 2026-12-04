@@ -1,4 +1,4 @@
-package api
+package edgecode
 
 import (
 	"context"
@@ -20,10 +20,10 @@ type nodeWorkerRecoveryAuthority struct {
 // A node-local Worker transition deliberately does not move the group slot.
 // Recover against the latest completed authority for this physical node,
 // not against whichever group-level DaemonSet happens to share its slot.
-func (s *Server) capacityNodeWorkerTarget(ctx context.Context, client *clusterNodeClient, base string, node corev1.Node, service corev1.Service, group string) (nodeWorkerRecoveryAuthority, error) {
+func (r Reader) nodeWorkerTarget(ctx context.Context, base string, node corev1.Node, service corev1.Service, group string) (nodeWorkerRecoveryAuthority, error) {
 	var target nodeWorkerRecoveryAuthority
 	var marker corev1.ConfigMap
-	err := readCapacityMetadata(ctx, client, base+"/configmaps/"+url.PathEscape(releaseguardian.NodeWorkerModeName(group)), &marker)
+	err := r.readMetadata(ctx, base+"/configmaps/"+url.PathEscape(releaseguardian.NodeWorkerModeName(group)), &marker)
 	if errors.Is(err, errCapacityMetadataNotFound) {
 		return target, nil
 	}
@@ -38,7 +38,7 @@ func (s *Server) capacityNodeWorkerTarget(ctx context.Context, client *clusterNo
 		return target, errors.New("Guardian node-mode identity differs")
 	}
 	read := func(name string, into *corev1.ConfigMap) error {
-		return readCapacityMetadata(ctx, client, base+"/configmaps/"+url.PathEscape(name), into)
+		return r.readMetadata(ctx, base+"/configmaps/"+url.PathEscape(name), into)
 	}
 	var headObject corev1.ConfigMap
 	indexName := releaseguardian.NodeWorkerIndexName(group)

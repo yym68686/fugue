@@ -1,4 +1,4 @@
-package api
+package edgecode
 
 import (
 	"context"
@@ -83,14 +83,14 @@ func TestNodeLocalCapacityRecoveryUsesExactCompletedRollback(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(cm)
 		}))
 		defer kube.Close()
-		client := &clusterNodeClient{baseURL: kube.URL, client: kube.Client()}
+		client := Reader{BaseURL: kube.URL, Client: kube.Client(), Namespace: "system"}
 		other := corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "edge-peer", UID: "peer-uid"}}
 		replacement := corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: node.Name, UID: "replacement-uid"}}
 		for _, tc := range []struct {
 			node    *corev1.Node
 			pending bool
 		}{{&other, false}, {&node, true}, {&replacement, true}, {nil, true}} {
-			got, err := edgeAuthorityTransitionPending(context.Background(), client, "system", group, tc.node)
+			got, err := client.TransitionPending(context.Background(), group, tc.node)
 			if err != nil || got != tc.pending {
 				t.Fatalf("node %v: pending=%t, want %t: %v", tc.node, got, tc.pending, err)
 			}
@@ -153,8 +153,8 @@ func TestNodeLocalCapacityRecoveryUsesExactCompletedRollback(t *testing.T) {
 			if scenario == "foreign node UID" {
 				n.UID = "replacement-node"
 			}
-			client := &clusterNodeClient{client: kube.Client(), baseURL: kube.URL, bearerToken: "metadata-reader"}
-			got, err := (&Server{}).capacityNodeWorkerTarget(t.Context(), client, base, n, svc, group)
+			client := Reader{Client: kube.Client(), BaseURL: kube.URL, Token: "metadata-reader", Namespace: "system"}
+			got, err := client.nodeWorkerTarget(t.Context(), base, n, svc, group)
 			switch scenario {
 			case "verified":
 				if err != nil || got.journalDigest != j.Digest || got.releaseDigest != j.ReleaseDigest || got.target.FrontGeneration != 12 || got.target.Slot != "b" {

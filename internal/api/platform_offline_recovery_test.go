@@ -14,6 +14,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformproducer"
 	"fugue/internal/platformproducer/materialization"
+	"fugue/internal/platformproducer/offlinerecovery"
 	"fugue/internal/routeprobe"
 	"fugue/internal/store"
 )
@@ -94,6 +95,46 @@ func TestOfflineRecoveryProbeBudgetAndConcurrentReplicas(t *testing.T) {
 	o, err := s.readOfflineRecovery(context.Background(), hold)
 	if err != nil || calls.Load() != 1 || o.Successes != 1 || o.Admitted {
 		t.Fatal("replicas or retries inflated recovery", calls.Load(), o, err)
+	}
+}
+
+func TestOfflineRecoveryReplacementResumesPersistedClaim(t *testing.T) {
+	s, policy, hold, _ := offlineRecoveryFixture(t)
+	key := platformproducer.OfflineRecoveryKey(hold)
+	now := time.Now().UTC()
+	prior := platformproducer.OfflineRecoveryObservation{
+		EdgeID: hold.EdgeID, DeclarationDigest: platformproducer.OfflineRecoveryDigest(hold),
+		LastAttempt: now.Add(-time.Minute), LastSuccess: now.Add(-7 * time.Minute),
+		ProofValidUntil: now.Add(time.Hour), Successes: 1,
+	}
+	save := func(o platformproducer.OfflineRecoveryObservation) {
+		t.Helper()
+		locked, err := s.store.UpdateObservationCheckpoint(t.Context(), key, func([]byte) ([]byte, error) { return json.Marshal(o) })
+		if err != nil || !locked {
+			t.Fatalf("persist recovery checkpoint: locked=%v err=%v", locked, err)
+		}
+	}
+	// A departed scheduler recorded a claim but no result. The replacement
+	// sees no in-memory state, only the original Postgres checkpoint.
+	save(prior)
+	replacement := s.offlineRecoveryReconciler()
+	probes := 0
+	replacement.ProbeRoute = func(context.Context, string, string, string, string, time.Duration) (routeprobe.Proof, error) {
+		probes++
+		at := time.Now().UTC()
+		return routeprobe.Proof{EdgeID: hold.EdgeID, GroupID: hold.EdgeGroupID, CheckedAt: at, ValidUntil: at.Add(time.Hour)}, nil
+	}
+	if err := replacement.Reconcile(t.Context(), policy); err != nil || probes != 0 {
+		t.Fatalf("replacement retried a live claim: probes=%d err=%v", probes, err)
+	}
+	prior.LastAttempt = now.Add(-6 * time.Minute)
+	save(prior)
+	if err := replacement.Reconcile(t.Context(), policy); err != nil {
+		t.Fatal(err)
+	}
+	result, err := offlinerecovery.ReadObservation(t.Context(), s.store.ReadObservationCheckpoint, hold)
+	if err != nil || probes != 1 || result.Successes != 2 || result.Admitted || !result.LastAttempt.After(now) {
+		t.Fatalf("replacement did not continue from the original checkpoint: probes=%d result=%+v err=%v", probes, result, err)
 	}
 }
 

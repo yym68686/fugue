@@ -12,6 +12,7 @@ import (
 
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/platformproducer"
+	"fugue/internal/platformproducer/offlinerecovery/edgecode"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -30,7 +31,7 @@ func TestCapacityCodeUsesSelectedPublicFrontAndItsExactCurrentWorker(t *testing.
 			worker.Spec.Containers[0].Ports = []corev1.ContainerPort{{Name: "health", ContainerPort: 7832, Protocol: corev1.ProtocolTCP}}
 			worker.Spec.Containers = append(worker.Spec.Containers, corev1.Container{Name: "caddy", Image: proxyImage, Ports: []corev1.ContainerPort{{Name: "https-slot", ContainerPort: 18443, Protocol: corev1.ProtocolTCP}}})
 			worker.Status.ContainerStatuses = append(worker.Status.ContainerStatuses, corev1.ContainerStatus{Name: "caddy", ImageID: proxyImage, Ready: true, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}})
-			state := capacityFrontState{Status: "ok", Slot: "a", Target: "10.0.0.4:18443", Fence: code.Fence, Bundle: code.Bundle, Source: code.WorkerSourceSHA, Image: code.WorkerImageDigest, Authority: edgegroupfront.ActivationAuthority}
+			state := edgecode.FrontState{Status: "ok", Slot: "a", Target: "10.0.0.4:18443", Fence: code.Fence, Bundle: code.Bundle, Source: code.WorkerSourceSHA, Image: code.WorkerImageDigest, Authority: edgegroupfront.ActivationAuthority}
 			current := edgeEnrollmentAuthority{GroupID: node.EdgeGroupID, Record: code.AuthorityRecordDigest, Slot: code.Slot, Fence: code.Fence, Bundle: code.Bundle, Source: code.WorkerSourceSHA, Image: code.WorkerImageDigest}
 			kubeNode := corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: node.ID, UID: "node-uid"}}
 			switch scenario {
@@ -177,7 +178,7 @@ func TestCapacityCodeUsesSelectedPublicFrontAndItsExactCurrentWorker(t *testing.
 				t.Fatal(scenario, got, err)
 			}
 			if scenario == "node_unavailable" || scenario == "front_unavailable" || scenario == "transition_in_progress" || scenario == "authority_changed" || scenario == "activated_transition" || scenario == "journal_forbidden" || scenario == "older_same_slot" || scenario == "older_other_slot" {
-				var diagnostic *capacityCodeError
+				var diagnostic *edgecode.Error
 				if !errors.As(err, &diagnostic) {
 					t.Fatal("missing typed code observation failure", err)
 				}
@@ -194,11 +195,11 @@ func TestCapacityCodeUsesSelectedPublicFrontAndItsExactCurrentWorker(t *testing.
 					if scenario == "older_same_slot" {
 						count = 2
 					}
-					if diagnostic.plan == nil || len(diagnostic.plan.Stages) != count || diagnostic.plan.ExecutionAuthorized {
+					if diagnostic.Plan == nil || len(diagnostic.Plan.Stages) != count || diagnostic.Plan.ExecutionAuthorized {
 						t.Fatal("verified old worker lacks correct recovery path", diagnostic)
 					}
 				}
-				if diagnostic.reason != want {
+				if diagnostic.Reason != want {
 					t.Fatal("unknown observation mislabeled as old code", diagnostic)
 				}
 			}

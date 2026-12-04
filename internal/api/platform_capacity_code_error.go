@@ -2,24 +2,18 @@ package api
 
 import (
 	"errors"
-	"fugue/internal/model"
+
+	"fugue/internal/platformproducer/offlinerecovery/edgecode"
 )
 
-type capacityCodeError struct {
-	reason string
-	detail string
-	plan   *model.EdgeCodeRecoveryPlan
-}
-
-func (e *capacityCodeError) Error() string { return e.reason + ":" + e.detail }
-func codeObservationError(reason, detail string) *capacityCodeError {
-	return &capacityCodeError{reason: reason, detail: detail}
+func codeObservationError(reason, detail string) *edgecode.Error {
+	return &edgecode.Error{Reason: reason, Detail: detail}
 }
 
 func capacityCodeFailureResult(err error) capacityRecoveryResult {
-	var code *capacityCodeError
+	var code *edgecode.Error
 	if errors.As(err, &code) {
-		return capacityRecoveryResult{reason: code.reason, codeDetail: code.detail, codePlan: code.plan}
+		return capacityRecoveryResult{reason: code.Reason, codeDetail: code.Detail, codePlan: code.Plan}
 	}
 	// An unclassified transport, cancellation or decoding failure is unknown,
 	// never proof that an old executable is running.
