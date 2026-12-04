@@ -15,7 +15,7 @@ from scripts import verify_passive_asn_worker_binding as binding
 from scripts.passive_asn_comparison_access import (
     COLUMN_PRIVILEGES, READ_FUNCTIONS, SCHEMA, TABLE_PRIVILEGES, direct_table_privilege_sql,
 )
-from scripts.provision_observation_worker_database import ProvisionError
+from scripts.provision_observation_worker_database import ProvisionError, UID
 from scripts.verify_observation_worker_enrollment import parse_passive_metrics
 from scripts.verify_observation_rollback_floor import checked_rollback
 from scripts.verify_observation_writer_handoff import COMMIT, matches
@@ -162,23 +162,70 @@ def observe_denied_current(provision, rendered, release, candidate, helper_image
 
 
 def staged_candidate(receipt, revision, incumbent):
-    if (not matches(revision, COMMIT) or revision == incumbent["revision"]
-            or receipt["component"] != "observation-worker" or receipt["configSha"] != revision
-            or receipt["ociRevision"] != revision or not matches(receipt["immutableRef"], gate.IMAGE)
+    if (not isinstance(receipt, dict) or not matches(revision, COMMIT) or revision == incumbent["revision"]
+            or receipt.get("apiVersion") != "release.fugue.dev/v2"
+            or receipt.get("kind") != "ImmutableComponentArtifactReceipt"
+            or receipt.get("component") != "observation-worker"
+            or any(receipt.get(key) != revision for key in ("sourceSha", "configSha", "ociRevision"))
+            or not matches(receipt.get("immutableRef"), gate.IMAGE)
+            or receipt["immutableRef"].split("@") != [receipt.get("repository"), receipt.get("topDigest")]
             or receipt["immutableRef"] == incumbent["image"]):
         raise ProvisionError("staged comparison must identify a distinct exact Observation Worker build")
     return {**incumbent, "revision": revision, "image": receipt["immutableRef"]}
 
 
-def observe_staged(provision, *, standby_manifest, enrolled_manifest, comparison_manifest, release,
-                   admission, receipt, revision, helper_image, dns_nodes, expect_usable):
-    """Verify the exact comparison image and rollback template with no grants."""
+def staging_inputs(standby_manifest, enrolled_manifest, comparison_manifest, release, admission, helper_image):
     enrollment = gate.load_declaration(release)
     admission = binding.load_declaration(admission)
     incumbent = binding.exact_worker(enrollment, admission)
-    candidate = staged_candidate(receipt, revision, incumbent)
     enrolled_template = enrolled.verify_manifest(standby_manifest, enrolled_manifest, helper_image)
     rendered = enrolled.verify_comparison_manifest(standby_manifest, enrolled_manifest, comparison_manifest, helper_image)
+    return enrollment, incumbent, enrolled_template, rendered
+
+
+def verify_no_inventory(provision, account_uid, dns_nodes):
+    def review(request):
+        # SubjectAccessReview does not persist state or issue a credential.
+        return json.loads(provision.kube("create", "-f", "-", "-o", "json", body=json.dumps(request)))
+
+    account = provision.get("serviceaccount", enrolled.wiring.WORKER)
+    inventory.verify_permissions(gate.NAMESPACE, account, account_uid, dns_nodes, enabled=False, review=review)
+
+
+def preflight_stage(provision, *, standby_manifest, enrolled_manifest, comparison_manifest, release,
+                    admission, intent, helper_image, dns_nodes):
+    """Check the enrolled predecessor and denied privileges before staging."""
+    enrollment, incumbent, template, _ = staging_inputs(
+        standby_manifest, enrolled_manifest, comparison_manifest, release, admission, helper_image)
+    if (intent.get("component") != "observation-worker" or intent.get("expectedPreviousPresent") is not True
+            or intent.get("supersedesFailedConfigSha") or intent.get("rollback") != "previous-git-lkg"
+            or any(intent.get(field) != incumbent["revision"] for field in (
+                    "expectedPreviousConfigSha", "expectedPreviousManifestSha", "expectedPreviousOciRevision"))
+            or intent.get("expectedPreviousImageDigest") != incumbent["image"].split("@", 1)[1]):
+        raise ProvisionError("comparison stage must name the exact enrolled Worker as its rollback")
+    primary = provision.find_primary()
+    owner = observe_access(provision, primary, enabled=False)
+    verify_no_inventory(provision, enrollment["worker"]["accountUID"], dns_nodes)
+    worker = enrolled.observe(provision, template, enrollment, incumbent, helper_image, "", expect_usable=True)
+    verify_no_inventory(provision, enrollment["worker"]["accountUID"], dns_nodes)
+    if provision.find_primary() != primary or observe_access(provision, primary, enabled=False) != owner:
+        raise ProvisionError("Passive ASN primary or authority changed during staging preflight")
+    return {"owner": owner, "worker": worker, "comparisonRead": False, "checkpointWrite": False,
+            "continuousCredentialRenewal": "not_checked"}
+
+
+def observe_staged(provision, *, standby_manifest, enrolled_manifest, comparison_manifest, release,
+                   admission, receipt, revision, helper_image, dns_nodes, expect_usable, before):
+    """Verify the exact comparison image and rollback template with no grants."""
+    enrollment, incumbent, enrolled_template, rendered = staging_inputs(
+        standby_manifest, enrolled_manifest, comparison_manifest, release, admission, helper_image)
+    candidate = staged_candidate(receipt, revision, incumbent)
+    prior = before["worker"]
+    if (before["owner"] != "api" or prior["workerRevision"] != incumbent["revision"]
+            or prior["workerImage"] != incumbent["image"] or prior["renewerImage"] != helper_image
+            or prior["deploymentUID"] != enrollment["worker"]["workloadUID"]
+            or not matches(prior["podUID"], UID) or type(prior["generation"]) is not int or prior["generation"] < 1):
+        raise ProvisionError("staged comparison requires current preflight evidence for the enrolled Worker")
 
     def rollback():
         floor = checked_rollback(
@@ -189,18 +236,12 @@ def observe_staged(provision, *, standby_manifest, enrolled_manifest, comparison
         if floor != (incumbent["revision"], incumbent["image"]):
             raise ProvisionError("staged comparison does not roll back to the exact enrolled Worker")
 
-    def review(request):
-        # SubjectAccessReview does not persist state or issue a credential.
-        return json.loads(provision.kube("create", "-f", "-", "-o", "json", body=json.dumps(request)))
-
     def inventory_denied():
-        account = provision.get("serviceaccount", enrolled.wiring.WORKER)
-        inventory.verify_permissions(gate.NAMESPACE, account, release["worker"]["accountUID"], dns_nodes,
-                                     enabled=False, review=review)
+        verify_no_inventory(provision, enrollment["worker"]["accountUID"], dns_nodes)
 
     result = observe_denied_current(provision, rendered, enrollment, candidate, helper_image, rollback,
                                     check_inventory_denied=inventory_denied, expect_usable=expect_usable)
-    if result["podUID"] == admission["workerReleasePodUID"]:
+    if result["podUID"] == prior["podUID"] or result["generation"] <= prior["generation"]:
         raise ProvisionError("staged comparison did not replace the enrolled Worker Pod")
     return {**result, "image": candidate["image"], "rollbackRevision": incumbent["revision"],
             "rollbackImage": incumbent["image"], "comparisonRead": False, "checkpointWrite": False,
@@ -262,28 +303,34 @@ def main():
         parser.exit(1, "Passive ASN comparison snapshot is unreadable\n")
 
 
-def staged_main(argv):
-    parser = argparse.ArgumentParser(description=observe_staged.__doc__)
+def staged_main(argv, *, preflight=False):
+    parser = argparse.ArgumentParser(description=(preflight_stage if preflight else observe_staged).__doc__)
     for name in ("database", "standby-manifest", "enrolled-manifest", "comparison-manifest",
-                 "release", "admission", "receipt"):
+                 "release", "admission", "intent" if preflight else "receipt"):
         parser.add_argument("--" + name, required=True, type=Path)
-    parser.add_argument("--revision", required=True)
     parser.add_argument("--helper-image", required=True)
     parser.add_argument("--dns-node", required=True, action="append")
-    parser.add_argument("--credential", required=True, choices=("usable", "unavailable"))
+    if not preflight:
+        parser.add_argument("--before", required=True, type=Path)
+        parser.add_argument("--revision", required=True)
+        parser.add_argument("--credential", required=True, choices=("usable", "unavailable"))
     args = parser.parse_args(argv)
 
     def read(path):
         return json.loads(path.read_text())
 
     try:
-        result = observe_staged(
-            issuer.EnrollmentProvision(read(args.database)), standby_manifest=read(args.standby_manifest),
-            enrolled_manifest=read(args.enrolled_manifest), comparison_manifest=read(args.comparison_manifest),
-            release=read(args.release), admission=read(args.admission), receipt=read(args.receipt),
-            revision=args.revision, helper_image=args.helper_image, dns_nodes=args.dns_node,
-            expect_usable=args.credential == "usable",
+        provision = issuer.EnrollmentProvision(read(args.database))
+        common = dict(
+            standby_manifest=read(args.standby_manifest), enrolled_manifest=read(args.enrolled_manifest),
+            comparison_manifest=read(args.comparison_manifest), release=read(args.release),
+            admission=read(args.admission), helper_image=args.helper_image, dns_nodes=args.dns_node,
         )
+        if preflight:
+            result = preflight_stage(provision, **common, intent=read(args.intent))
+        else:
+            result = observe_staged(provision, **common, receipt=read(args.receipt), revision=args.revision,
+                                    expect_usable=args.credential == "usable", before=read(args.before))
         print(json.dumps(result, sort_keys=True))
     except ProvisionError as err:
         parser.exit(1, f"Passive ASN staging observation refused: {err}\n")
@@ -292,7 +339,7 @@ def staged_main(argv):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["staged"]:
-        staged_main(sys.argv[2:])
+    if sys.argv[1:2] in (["stage-preflight"], ["staged"]):
+        staged_main(sys.argv[2:], preflight=sys.argv[1] == "stage-preflight")
     else:
         main()

@@ -5460,8 +5460,36 @@ jobs:
         run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
+      - name: Select the isolated Passive ASN Worker staging release
+        id: comparison_stage
+        env:
+          BASE_SHA: '${{ github.event.before }}'
+          SELECTED: '${{ needs.prepush.outputs.release_components }}'
+        run: |
+          set -euo pipefail
+          worker=deploy/releases/observation-worker
+          stage="$worker/comparison-stage.json"
+          if git diff --quiet "$BASE_SHA" HEAD -- "$stage"; then
+            jq -e '[.items[] | select(.kind == "Deployment") |
+              .spec.template.spec.containers[].env[]? |
+              select(.name == "FUGUE_OBSERVATION_PASSIVE_ASN_SHADOW_MODE" and .value == "compare")] | length == 0' "$worker/resources.json" >/dev/null
+            exit 0
+          fi
+          test "$(git rev-parse HEAD^)" = "$BASE_SHA"
+          test -f "$stage" && test ! -L "$stage"
+          jq -e '. == ["observation-worker"]' <<<"$SELECTED" >/dev/null
+          mapfile -t changed < <(git diff --name-only "$BASE_SHA" HEAD)
+          test "${#changed[@]}" = 3
+          test "${changed[0]}" = "$stage"
+          test "${changed[1]}" = "$worker/intent.json"
+          test "${changed[2]}" = "$worker/resources.json"
+          jq -e 'keys == ["dnsNodes","schema"] and .schema == "fugue.passive-asn-comparison-stage/v1" and
+            (.dnsNodes | type == "array" and length >= 1 and length <= 8 and length == (unique | length)
+              and all(.[]; strings and test("^[a-z0-9.-]{1,253}$")))' "$stage" >/dev/null
+          echo 'selected=true' >>"$GITHUB_OUTPUT"
       - name: Select the exact enrollment-only rollout or failed release recovery
         id: enrollment_selection
+        if: steps.comparison_stage.outputs.selected != 'true'
         env:
           BASE_SHA: '${{ github.event.before }}'
           SELECTED: '${{ needs.prepush.outputs.release_components }}'
@@ -5538,7 +5566,7 @@ jobs:
             --network "$issuer/enrollment-network.json" --issuer-revision "$(jq -er '.issuerRevision' "$declaration")" \
             --helper-image "$(jq -er '.issuerImage' "$declaration")" "${options[@]}" >"$work/before.json"
       - name: Provision the declared standby database credential
-        if: steps.enrollment_selection.outputs.recovery != 'true'
+        if: steps.enrollment_selection.outputs.recovery != 'true' && steps.comparison_stage.outputs.selected != 'true'
         run: |
           set -euo pipefail
           declaration=deploy/releases/observation-worker/database.json
@@ -5547,7 +5575,7 @@ jobs:
           python3 -m unittest scripts.test_provision_observation_worker_database scripts.test_verify_observation_release_revision
           python3 -m scripts.provision_observation_worker_database "$declaration"
       - name: Provision the rehearsed quality evidence retention capability
-        if: steps.enrollment_selection.outputs.recovery != 'true'
+        if: steps.enrollment_selection.outputs.recovery != 'true' && steps.comparison_stage.outputs.selected != 'true'
         env:
           QUALITY_EVIDENCE_REHEARSED: ${{ needs.prepush.outputs.quality_evidence_rehearsed }}
         run: |
@@ -5557,7 +5585,7 @@ jobs:
           python3 -B -m scripts.verify_observation_release_revision HEAD origin/main
           python3 -m scripts.provision_quality_evidence_retention deploy/releases/observation-worker/database.json --apply
       - name: Provision the rehearsed sample retention capability in standby
-        if: steps.enrollment_selection.outputs.recovery != 'true'
+        if: steps.enrollment_selection.outputs.recovery != 'true' && steps.comparison_stage.outputs.selected != 'true'
         env:
           OBSERVATION_RETENTION_REHEARSED: ${{ needs.prepush.outputs.quality_evidence_rehearsed }}
         run: |
@@ -5572,7 +5600,7 @@ jobs:
           git fetch origin main
           python3 -B -m scripts.verify_observation_release_revision HEAD origin/main
       - name: Provision the signed heartbeat retention standby capability
-        if: steps.enrollment_selection.outputs.recovery != 'true'
+        if: steps.enrollment_selection.outputs.recovery != 'true' && steps.comparison_stage.outputs.selected != 'true'
         run: |
           set -euo pipefail
           git fetch origin main
@@ -5585,6 +5613,27 @@ jobs:
           python3 -B -m scripts.verify_observation_heartbeat_worker_recovery deploy/releases/observation-worker/database.json \
             capture deploy/releases/observation-worker/intent.json deploy/releases/components.json \
             > "$RUNNER_TEMP/fugue-heartbeat-retention-before-worker.json"
+      - name: Verify the enrolled predecessor and denied Passive ASN privileges before deployment
+        if: steps.comparison_stage.outputs.selected == 'true'
+        run: |
+          set -euo pipefail
+          worker=deploy/releases/observation-worker
+          issuer=deploy/releases/observation-identity
+          work="$RUNNER_TEMP/fugue-passive-asn-stage-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          mkdir -m 0700 "$work"
+          git fetch origin main
+          python3 -B -m scripts.verify_observation_release_revision HEAD origin/main
+          standby="$(jq -er '.worker.revision | select(test("^[a-f0-9]{40}$"))' "$issuer/enrollment-observation.json")"
+          predecessor="$(jq -er '.workerRevision | select(test("^[a-f0-9]{40}$"))' "$issuer/worker-binding-v2.json")"
+          git show "$standby:$worker/resources.json" >"$work/standby.json"
+          git show "$predecessor:$worker/resources.json" >"$work/enrolled.json"
+          nodes=()
+          while IFS= read -r node; do nodes+=(--dns-node "$node"); done < <(jq -er '.dnsNodes[]' "$worker/comparison-stage.json")
+          python3 -B -m scripts.verify_passive_asn_comparison stage-preflight --database "$worker/database.json" \
+            --standby-manifest "$work/standby.json" --enrolled-manifest "$work/enrolled.json" \
+            --comparison-manifest "$worker/resources.json" --release "$issuer/enrollment-observation.json" \
+            --admission "$issuer/worker-binding-v2.json" --intent "$worker/intent.json" \
+            --helper-image "$(jq -er '.issuerImage' "$worker/enrollment-only.json")" "${nodes[@]}" >"$work/before.json"
       - uses: ./.github/actions/deploy-declarative-component
         with: {component: observation-worker, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
       - name: Verify signed heartbeat retention and independent metrics
@@ -5612,6 +5661,32 @@ jobs:
             --helper-image "$(jq -er '.issuerImage' "$declaration")" --before "$work/before.json" \
             --receipt "$RUNNER_TEMP/fugue-component-artifact/fugue-observation-worker-artifact-receipt.json" \
             --revision "$GITHUB_SHA" >"$work/result.json"
+      - name: Verify the staged comparison Worker still has no leaf or read authority
+        if: steps.comparison_stage.outputs.selected == 'true'
+        run: |
+          set -euo pipefail
+          worker=deploy/releases/observation-worker
+          issuer=deploy/releases/observation-identity
+          work="$RUNNER_TEMP/fugue-passive-asn-stage-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          git fetch origin main
+          python3 -B -m scripts.verify_observation_release_revision HEAD origin/main
+          nodes=()
+          while IFS= read -r node; do nodes+=(--dns-node "$node"); done < <(jq -er '.dnsNodes[]' "$worker/comparison-stage.json")
+          python3 -B -m scripts.verify_passive_asn_comparison staged --database "$worker/database.json" \
+            --standby-manifest "$work/standby.json" --enrolled-manifest "$work/enrolled.json" \
+            --comparison-manifest "$worker/resources.json" --release "$issuer/enrollment-observation.json" \
+            --admission "$issuer/worker-binding-v2.json" --credential unavailable --before "$work/before.json" \
+            --revision "$GITHUB_SHA" --receipt "$RUNNER_TEMP/fugue-component-artifact/fugue-observation-worker-artifact-receipt.json" \
+            --helper-image "$(jq -er '.issuerImage' "$worker/enrollment-only.json")" "${nodes[@]}" >"$work/result.json"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: steps.comparison_stage.outputs.selected == 'true'
+        with:
+          name: fugue-passive-asn-stage-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/fugue-passive-asn-stage-${{ github.run_id }}-${{ github.run_attempt }}/before.json
+            ${{ runner.temp }}/fugue-passive-asn-stage-${{ github.run_id }}-${{ github.run_attempt }}/result.json
+          if-no-files-found: error
+          retention-days: 30
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: steps.enrollment_selection.outputs.selected == 'true'
         with:

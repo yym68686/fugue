@@ -78,6 +78,23 @@ class ObservationReleaseRevisionTests(unittest.TestCase):
             self.assertIn('git fetch origin main\n', body)
             self.assertIn('python3 -B -m scripts.verify_observation_release_revision HEAD origin/main\n', body)
 
+    def test_comparison_stage_reuses_rollout_and_heartbeat_checks_without_provisioning(self):
+        job = release.workflow_projection(self.workflow, ['deploy_observation_worker'])[1]
+        before = job.index('scripts.verify_passive_asn_comparison stage-preflight')
+        deploy = job.index('uses: ./.github/actions/deploy-declarative-component')
+        after = job.index('scripts.verify_passive_asn_comparison staged')
+        self.assertLess(job.index('verify_observation_heartbeat_worker_recovery'), before)
+        self.assertLess(before, deploy)
+        self.assertLess(deploy, job.index('verify_observation_heartbeat_standby'))
+        self.assertLess(job.index('verify_observation_heartbeat_standby'), after)
+        self.assertIn('--credential unavailable', job[after:])
+        for name in ('Provision the declared standby database credential',
+                     'Provision the rehearsed quality evidence retention capability',
+                     'Provision the rehearsed sample retention capability in standby',
+                     'Provision the signed heartbeat retention standby capability'):
+            step = job.split(f'- name: {name}\n', 1)[1].split('      - ', 1)[0]
+            self.assertIn("steps.comparison_stage.outputs.selected != 'true'", step)
+
 
 if __name__ == '__main__':
     unittest.main()
