@@ -1,11 +1,38 @@
+import base64
 import copy
 import json
+from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 
 from scripts import reconcile_managed_ssh_runtime as runtime
 
 
 class ManagedSSHRuntimeTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        directory = tempfile.TemporaryDirectory(prefix="fugue-ssh-test-pki-")
+        cls.addClassCleanup(directory.cleanup)
+        path = Path(directory.name)
+
+        def openssl(*args):
+            subprocess.run(["openssl", *args], cwd=path, check=True, timeout=10,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        openssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-noenc",
+                "-days", "2", "-subj", "/CN=fixture-ca", "-keyout", "ca.key", "-out", "ca.pem",
+                "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign")
+        openssl("req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-noenc",
+                "-subj", "/CN=fixture-gateway", "-keyout", "tls.key", "-out", "gateway.csr")
+        (path / "extensions.cnf").write_text("basicConstraints=critical,CA:FALSE\n"
+                                            "keyUsage=critical,digitalSignature\n"
+                                            "extendedKeyUsage=clientAuth\n")
+        openssl("x509", "-req", "-in", "gateway.csr", "-CA", "ca.pem", "-CAkey", "ca.key",
+                "-set_serial", "2", "-days", "1", "-extfile", "extensions.cnf", "-out", "tls.crt")
+        cls.gateway_data = {name: base64.b64encode((path / name).read_bytes()).decode()
+                            for name in ("ca.pem", "tls.crt", "tls.key")}
+
     def test_service_backed_retirement_requires_complete_transport_identity(self):
         config,receipt,state,writes,kube=self.fixture()
         edge={'edge_id':'edge-a','edge_group_id':'group-a','namespace':'test-system','pod_labels':{'slot':'front-a'},'public_address':'192.0.2.10','public_service':'public-ssh','service_uid':'service-a','image':'registry.example/front@sha256:'+'d'*64}
@@ -70,12 +97,37 @@ class ManagedSSHRuntimeTest(unittest.TestCase):
             runtime.reconcile(config,receipt,kube)
         self.assertEqual(writes,[])
 
-    def test_node_transport_requires_exact_enrollment_and_continuity_receipt(self):
-        config, receipt, _, _, _ = self.fixture()
-        enrollment = {"node": "worker-a", "tls_identity": "worker-a.ssh.internal", "tls_secret": "ssh-fixture-gateway", "address": "10.1.2.3:8443",
-                      "target": {"tenant_id": "tenant", "app_id": "app", "namespace": "test-tenant", "pod_name": "sandbox", "pod_uid": "pod-uid",
-                                 "container": "workspace", "container_id": "containerd://" + "a"*64, "user": "root", "working_directory": "/workspace"}}
+    def node_fixture(self, previous=False):
+        config, receipt, state, writes, kube = self.fixture()
+        if previous:
+            runtime.reconcile(config, receipt, kube)
+            config.update(generation=2, expectedPreviousGeneration=1, expectedPreviousDigest=runtime.digest(config))
+            writes.clear()
+        enrollment = {"node": "worker-a", "tls_identity": "worker-a.ssh.internal", "tls_secret": "ssh-fixture-gateway",
+                      "address": "10.1.2.3:8443", "target": {"tenant_id": "tenant", "app_id": "app", "namespace": "test-tenant",
+                      "pod_name": "sandbox", "pod_uid": "pod-uid", "container": "workspace", "container_id": "containerd://" + "a"*64,
+                      "user": "root", "working_directory": "/workspace"}}
         config["runtime"]["node_executors"] = [enrollment]
+        state["pod", "test-tenant", "sandbox"] = {
+            "metadata": {"name": "sandbox", "namespace": "test-tenant", "uid": "pod-uid",
+                         "labels": {"fugue.pro/tenant-id": "tenant", "fugue.pro/app-id": "app"}},
+            "spec": {"nodeName": "worker-a", "containers": [{"name": "workspace"}]},
+            "status": {"containerStatuses": [{"name": "workspace", "containerID": enrollment["target"]["container_id"],
+                                             "state": {"running": {}}}]},
+        }
+        state["node", "", "worker-a"] = {
+            "metadata": {"name": "worker-a"},
+            "status": {"nodeInfo": {"operatingSystem": "linux", "architecture": "amd64", "containerRuntimeVersion": "containerd://2.2"},
+                       "conditions": [{"type": "Ready", "status": "True"}]},
+        }
+        state["secret", "test-ssh", "ssh-fixture-gateway"] = {
+            "metadata": {"name": "ssh-fixture-gateway", "namespace": "test-ssh"}, "type": "Opaque",
+            "data": copy.deepcopy(self.gateway_data),
+        }
+        return config, receipt, state, writes, kube
+
+    def test_node_transport_requires_exact_enrollment_and_continuity_receipt(self):
+        config, receipt, _, _, _ = self.node_fixture()
         with self.assertRaisesRegex(ValueError, "API outage continuity"):
             runtime.validate(config, receipt)
         receipt["checks"].append("direct-runtime-api-outage-60s")
@@ -86,9 +138,77 @@ class ManagedSSHRuntimeTest(unittest.TestCase):
             wrong["runtime"]["node_executors"][0]["address"] = address
             with self.assertRaises(ValueError):
                 runtime.validate(wrong, receipt)
-        config["runtime"]["node_executors"].append(enrollment)
+        config["runtime"]["node_executors"].extend(config["runtime"]["node_executors"][:])
         with self.assertRaisesRegex(ValueError, "target-specific"):
             runtime.validate(config, receipt)
+
+    def test_node_prerequisite_failures_keep_previous_production_intent_unchanged(self):
+        for problem in ("pod missing", "pod replaced", "container restarted", "pod moved", "pod privileged", "node not ready",
+                        "node architecture", "secret missing", "secret terminating", "invalid key", "wrong CA"):
+            with self.subTest(problem=problem):
+                config, receipt, state, writes, kube = self.node_fixture(previous=True)
+                receipt["checks"].append("direct-runtime-api-outage-60s")
+                config["artifactReceiptDigest"] = runtime.digest(receipt)
+                pod_key = ("pod", "test-tenant", "sandbox")
+                node = state["node", "", "worker-a"]
+                secret_key = ("secret", "test-ssh", "ssh-fixture-gateway")
+                pod, secret = state[pod_key], state[secret_key]
+                if problem == "pod missing":
+                    del state[pod_key]
+                elif problem == "pod replaced":
+                    pod["metadata"]["uid"] = "next-uid"
+                elif problem == "container restarted":
+                    pod["status"]["containerStatuses"][0]["containerID"] = "containerd://" + "b"*64
+                elif problem == "pod moved":
+                    pod["spec"]["nodeName"] = "worker-b"
+                elif problem == "pod privileged":
+                    pod["spec"]["containers"][0]["securityContext"] = {"privileged": True}
+                elif problem == "node not ready":
+                    node["status"]["conditions"][0]["status"] = "False"
+                elif problem == "node architecture":
+                    node["status"]["nodeInfo"]["architecture"] = "arm64"
+                elif problem == "secret missing":
+                    del state[secret_key]
+                elif problem == "secret terminating":
+                    secret["metadata"]["deletionTimestamp"] = "2026-01-01T00:00:00Z"
+                elif problem == "invalid key":
+                    secret["data"]["tls.key"] = base64.b64encode(b"DO NOT LOG THIS KEY").decode()
+                elif problem == "wrong CA":
+                    secret["data"]["ca.pem"] = secret["data"]["tls.crt"]
+                old_intent = copy.deepcopy(state["configmap", "test-system", "test-runtime"])
+                with self.assertRaisesRegex(ValueError, "^node enrollment:") as error:
+                    runtime.reconcile(config, receipt, kube)
+                self.assertNotIn("DO NOT LOG", str(error.exception))
+                self.assertEqual(writes, [])
+                self.assertEqual(state["configmap", "test-system", "test-runtime"], old_intent)
+
+    def test_verified_prerequisites_publish_intent_but_not_node_resources(self):
+        config, receipt, _, writes, kube = self.node_fixture(previous=True)
+        receipt["checks"].append("direct-runtime-api-outage-60s")
+        config["artifactReceiptDigest"] = runtime.digest(receipt)
+        result = runtime.reconcile(config, receipt, kube)
+        self.assertEqual(result["generation"], 2)
+        self.assertEqual(writes[-1]["kind"], "ConfigMap")
+        self.assertFalse({"Deployment", "Node", "Pod", "Secret"} & {resource["kind"] for resource in writes})
+
+    def test_different_secrets_cannot_share_the_same_gateway_leaf(self):
+        config, receipt, state, writes, kube = self.node_fixture(previous=True)
+        receipt["checks"].append("direct-runtime-api-outage-60s")
+        config["artifactReceiptDigest"] = runtime.digest(receipt)
+        enrollment = copy.deepcopy(config["runtime"]["node_executors"][0])
+        enrollment["target"].update(app_id="app-b", pod_name="sandbox-b", pod_uid="pod-uid-b")
+        enrollment["tls_secret"] = "ssh-fixture-gateway-b"
+        config["runtime"]["node_executors"].append(enrollment)
+        second_pod = copy.deepcopy(state["pod", "test-tenant", "sandbox"])
+        second_pod["metadata"].update(name="sandbox-b", uid="pod-uid-b")
+        second_pod["metadata"]["labels"]["fugue.pro/app-id"] = "app-b"
+        state["pod", "test-tenant", "sandbox-b"] = second_pod
+        second_secret = copy.deepcopy(state["secret", "test-ssh", "ssh-fixture-gateway"])
+        second_secret["metadata"]["name"] = enrollment["tls_secret"]
+        state["secret", "test-ssh", enrollment["tls_secret"]] = second_secret
+        with self.assertRaisesRegex(ValueError, "leaf reused across targets"):
+            runtime.reconcile(config, receipt, kube)
+        self.assertEqual(writes, [])
 
     def test_runtime_identity_accepts_location_ids_and_rejects_invalid_types(self):
         config,receipt,state,writes,kube=self.fixture()

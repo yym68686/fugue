@@ -301,9 +301,21 @@ two exact leaf bindings through drain, and remove the old one only when
 intended. Never enroll wildcard targets or use the general cluster CA as an
 execution authority.
 
+The runtime publisher checks live Pod UID, container ID, tenant/app and node
+before modifying any resources. It requires a Ready Linux containerd node and
+valid, distinct gateway client certificates in the named TLS Secrets. This
+check does not deploy the node service, renew credentials, or prove that a
+gateway can reach the agent. Stage the platform-owned listener and credential
+rotation first. A private address on a worker does not by itself establish
+either reachability or network isolation from the gateway Pod.
+
 Use only the declarative release lane: artifact receipt with 60-second API
 outage continuity, compatible SSH controller release, independent enrollment
-and candidate verification, then explicit route activation and drain. In
+and candidate verification, then route activation and drain. Treat publication
+of a direct enrollment for an already active binding as a cutover request:
+the controller can select a verified successor automatically. Verify the
+active route and actual SSH dispatch through the node agent after publication;
+a successful Actions run or a Ready Pod does not prove cutover. In
 isolation, `TestNodeSSHIsolatedContainerd` runs native SSH against a real
 containerd target, denies a new exec while API reads are unavailable, sends
 bidirectional heartbeats for 60 seconds, and checks that user revocation

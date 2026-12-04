@@ -1,10 +1,14 @@
 import argparse
+import base64
 import hashlib
 import ipaddress
 import json
 import os
 from pathlib import Path
 import re
+import ssl
+import subprocess
+import tempfile
 import urllib.request
 
 from scripts.reconcile_agent_edge_trust import canonical, kubectl, strict_json
@@ -183,6 +187,91 @@ def exact_address(cidr):
         raise ValueError("network access must be limited to exact addresses")
 
 
+def get_enrollment_resource(kube, kind, resource, namespace=None):
+    args = ["get", kind, resource, "--ignore-not-found", "-o", "json"]
+    if namespace:
+        args.extend(["-n", namespace])
+    try:
+        raw = kube(args)
+        value = strict_json(raw) if raw.strip() else {}
+    except (ValueError, RuntimeError, subprocess.SubprocessError):
+        raise ValueError(f"node enrollment: could not read {kind} {resource}") from None
+    if not isinstance(value, dict):
+        raise ValueError(f"node enrollment: invalid {kind} {resource}")
+    meta = value.get("metadata", {})
+    if meta.get("name") != resource or (namespace and meta.get("namespace") != namespace) or meta.get("deletionTimestamp"):
+        raise ValueError(f"node enrollment: {kind} {resource} is missing, mismatched or terminating")
+    return value
+
+
+def verify_gateway_certificate(secret):
+    # Never include data, validation output or private file paths in workflow logs.
+    identity = secret["metadata"]["name"]
+    try:
+        if secret.get("type") not in {"Opaque", "kubernetes.io/tls"}:
+            raise ValueError
+        data = secret.get("data", {})
+        files = {}
+        for key in ("ca.pem", "tls.crt", "tls.key"):
+            encoded = data.get(key)
+            if not isinstance(encoded, str) or not 1 <= len(encoded) <= 65536:
+                raise ValueError
+            files[key] = base64.b64decode(encoded, validate=True)
+        first_certificate = re.search(rb"-----BEGIN CERTIFICATE-----\r?\n.*?-----END CERTIFICATE-----", files["tls.crt"], re.DOTALL)
+        if first_certificate is None:
+            raise ValueError
+        leaf = ssl.PEM_cert_to_DER_cert(first_certificate[0].decode("ascii"))
+        with tempfile.TemporaryDirectory(prefix="fugue-managed-ssh-tls-") as directory:
+            paths = {key: Path(directory) / key for key in files}
+            for key, payload in files.items():
+                with os.fdopen(os.open(paths[key], os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as stream:
+                    stream.write(payload)
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            context.load_cert_chain(paths["tls.crt"], paths["tls.key"], password=lambda: b"")
+            # Explicit trust and client purpose, no trust inherited from the runner.
+            subprocess.run(
+                ["openssl", "verify", "-purpose", "sslclient", "-trusted", paths["ca.pem"],
+                 "-untrusted", paths["tls.crt"], paths["tls.crt"]],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=5,
+            )
+    except (OSError, ValueError, subprocess.SubprocessError):
+        raise ValueError(f"node enrollment: invalid or unusable gateway TLS Secret {identity}") from None
+    return hashlib.sha256(leaf).digest()
+
+
+def verify_node_enrollments(options, kube):
+    nodes, client_certificates = set(), set()
+    for enrollment in options.get("node_executors", []):
+        target = enrollment["target"]
+        pod = get_enrollment_resource(kube, "pod", target["pod_name"], target["namespace"])
+        meta, spec, status = (pod.get(field, {}) for field in ("metadata", "spec", "status"))
+        labels = meta.get("labels", {})
+        containers = [container for container in spec.get("containers", []) if container.get("name") == target["container"]]
+        matching_status = [entry for entry in status.get("containerStatuses", []) if entry.get("name") == target["container"]]
+        if (meta.get("uid") != target["pod_uid"] or spec.get("nodeName") != enrollment["node"]
+                or labels.get("fugue.pro/tenant-id") != target["tenant_id"] or labels.get("fugue.pro/app-id") != target["app_id"]
+                or any(spec.get(field) for field in ("hostNetwork", "hostPID", "hostIPC"))
+                or len(containers) != 1 or containers[0].get("securityContext", {}).get("privileged")
+                or len(matching_status) != 1 or matching_status[0].get("containerID") != target["container_id"]
+                or not isinstance(matching_status[0].get("state", {}).get("running"), dict)):
+            raise ValueError(f"node enrollment: Pod {target['pod_name']} does not match the approved running incarnation")
+        node_name = enrollment["node"]
+        if node_name not in nodes:
+            node = get_enrollment_resource(kube, "node", node_name)
+            status = node.get("status", {})
+            info = status.get("nodeInfo", {})
+            if (info.get("operatingSystem") != "linux" or info.get("architecture") not in options["releases"]
+                    or not info.get("containerRuntimeVersion", "").startswith("containerd://")
+                    or not any(condition.get("type") == "Ready" and condition.get("status") == "True" for condition in status.get("conditions", []))):
+                raise ValueError(f"node enrollment: node {node_name} is not Ready with a supported Linux containerd runtime")
+            nodes.add(node_name)
+        secret = get_enrollment_resource(kube, "secret", enrollment["tls_secret"], options["namespace"])
+        fingerprint = verify_gateway_certificate(secret)
+        if fingerprint in client_certificates:
+            raise ValueError("node enrollment: gateway TLS leaf reused across targets")
+        client_certificates.add(fingerprint)
+
+
 def objects(config):
     options = config["runtime"]
     namespace, controller_namespace, account = options["namespace"], config["controllerNamespace"], config["controllerAccount"]
@@ -232,6 +321,9 @@ def reconcile(config, receipt, kube=kubectl):
             raise ValueError("runtime configuration predecessor changed")
     elif config["expectedPreviousGeneration"] != 0:
         raise ValueError("existing runtime configuration missing; explicit restoration required")
+    # The controller can automatically select a verified successor. Reject bad
+    # live enrollment inputs before touching RBAC or publishing any intent.
+    verify_node_enrollments(config["runtime"], kube)
     for tenant in config["tenantNamespaces"]:
         metadata = strict_json(kube(["get", "namespace", tenant, "-o", "json"])).get("metadata", {})
         if metadata.get("name") != tenant or metadata.get("deletionTimestamp"):
