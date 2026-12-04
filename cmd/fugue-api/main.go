@@ -68,6 +68,25 @@ func main() {
 		logger.Fatal(err)
 	}
 	store := store.New(cfg.DatabaseURL)
+	switch os.Getenv("FUGUE_REQUIRE_PLATFORM_PRODUCER_WRITER_FENCE") {
+	case "true":
+		store.ConfigurePlatformProducerWriterFence(true)
+	case "", "false": // Compatible rollout; no custody change yet.
+	default:
+		logger.Fatal("FUGUE_REQUIRE_PLATFORM_PRODUCER_WRITER_FENCE must be true or false")
+	}
+	switch os.Getenv("FUGUE_ROUTE_RECOVERY_CHECKPOINT") {
+	case "fenced":
+		if os.Getenv("FUGUE_EDGE_CAPACITY_OBSERVER") != "external" {
+			logger.Fatal("fenced route recovery requires the independent external capacity observer")
+		}
+		if err := store.ConfigurePlatformRouteRecoveryCheckpoint(); err != nil {
+			logger.Fatal("fenced route recovery requires FUGUE_REQUIRE_PLATFORM_PRODUCER_WRITER_FENCE=true")
+		}
+	case "": // Do not activate without the declared database capability.
+	default:
+		logger.Fatal("FUGUE_ROUTE_RECOVERY_CHECKPOINT must be empty or fenced")
+	}
 	store.ConfigureDataBlobDir(os.Getenv("FUGUE_DATA_BLOB_DIR"))
 	if err := store.ConfigureBackupCredentials(os.Getenv(backupcredential.EnvKey)); err != nil {
 		logger.Fatalf("configure backup credentials: %v", err)

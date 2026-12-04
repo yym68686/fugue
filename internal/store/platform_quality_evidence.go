@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"io"
 	"time"
 
@@ -49,13 +48,7 @@ func (s *Store) EnsurePlatformCompilationInputsContext(ctx context.Context, c pl
 		return err
 	}
 	defer release()
-	var db interface {
-		BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
-	} = s.db
-	if session, ok := ctx.Value(producerPublicationSessionKey{}).(producerPublicationSession); ok {
-		db = session.conn
-	}
-	_ = s.qualityEvidence.Admit(ctx, db, *c.QualityInput, c.ReleaseArtifact.Metadata[platformconfig.QualityEvidenceDigestMetadata], time.Now().UTC())
+	_ = s.qualityEvidence.Admit(ctx, producerWriteStarter{s}, *c.QualityInput, c.ReleaseArtifact.Metadata[platformconfig.QualityEvidenceDigestMetadata], time.Now().UTC())
 	return nil
 }
 

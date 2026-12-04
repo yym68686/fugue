@@ -89,14 +89,17 @@ func (s *Store) rememberHostedExternalRefusals(ctx context.Context, src pc.Hoste
 		return err
 	}
 	defer release()
-	var db platformStateDB = s.db
-	if session, ok := ctx.Value(producerPublicationSessionKey{}).(producerPublicationSession); ok {
-		db = session.conn
+	tx, err := s.beginProducerPublicationTx(ctx, true)
+	if err != nil {
+		return err
 	}
-	_, err = db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value,updated_at) VALUES($1,$2,$3)
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO fugue_meta(key,value,updated_at) VALUES($1,$2,$3)
  ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=EXCLUDED.updated_at
- WHERE fugue_meta.updated_at<EXCLUDED.updated_at`, hostedCompileDiagnosticsKey, body, captured)
-	return err
+ WHERE fugue_meta.updated_at<EXCLUDED.updated_at`, hostedCompileDiagnosticsKey, body, captured); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) pgHostedExternalRefusalStatus(ctx context.Context, tx *sql.Tx, project model.Project, plan model.ProjectHostRoutePlan, key string) (model.ProjectHostRoutePublicationStatus, error) {

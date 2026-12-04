@@ -156,33 +156,62 @@ func (r Reconciler) Reconcile(ctx context.Context, policy platformproducer.Polic
 	if err != nil {
 		return err
 	}
+	holds, err := authorizedHolds(input.OfflineEdges, static.Routes, r.ExternalCapacity)
+	if err != nil {
+		return err
+	}
+	return r.reconcileHolds(ctx, holds, input.OfflineEdges)
+}
+
+// ReconcileVerifiedRoutes applies a route-only projection whose signature and
+// current release identity have already been checked by the caller.
+func (r Reconciler) ReconcileVerifiedRoutes(ctx context.Context, holds []platformproducer.OfflineEdge) error {
+	if err := platformproducer.ValidateOfflineEdges(holds); err != nil {
+		return err
+	}
+	for _, hold := range holds {
+		if hold.Recovery == nil || hold.Recovery.Capacity != nil {
+			return errors.New("verified route projection contains a non-route recovery task")
+		}
+	}
+	return r.reconcileHolds(ctx, holds, nil)
+}
+
+func authorizedHolds(holds []platformproducer.OfflineEdge, routes []model.PlatformRoute, externalCapacity bool) ([]platformproducer.OfflineEdge, error) {
+	var enabled []platformproducer.OfflineEdge
+	for _, hold := range holds {
+		if hold.Recovery == nil || hold.Recovery.Capacity != nil && externalCapacity {
+			continue
+		}
+		authorized := false
+		for _, route := range routes {
+			if route.Hostname == hold.Recovery.Hostname && route.Status != model.EdgeRouteStatusDisabled && model.EdgeRoutePolicyAllowsTraffic(route.RoutePolicy) && (hold.Recovery.Capacity == nil || hold.Recovery.Capacity.TrafficClass == "streaming") {
+				authorized = true
+				break
+			}
+		}
+		if !authorized {
+			return nil, fmt.Errorf("recovery probe is not an enabled pinned static route")
+		}
+		enabled = append(enabled, hold)
+	}
+	return enabled, nil
+}
+
+func (r Reconciler) reconcileHolds(ctx context.Context, holds, capacityReferences []platformproducer.OfflineEdge) error {
+	if r.Checkpoints == nil {
+		return errUnconfigured
+	}
 	type task struct {
 		hold        platformproducer.OfflineEdge
 		observation platformproducer.OfflineRecoveryObservation
 	}
 	tasks := []task{}
-	for _, hold := range input.OfflineEdges {
-		if hold.Recovery == nil {
-			continue
-		}
-		// The external observer owns interval claims for capacity rounds. A
-		// cluster-local rejection must not reset its consecutive successes.
-		if hold.Recovery.Capacity != nil && r.ExternalCapacity {
-			continue
-		}
+	for _, hold := range holds {
 		if hold.Recovery.Capacity != nil && r.ProbeCapacity == nil ||
 			hold.Recovery.Capacity == nil && (r.EdgeNode == nil || r.RouteServingCapable == nil) ||
 			RequiresRouteCode(hold) && (r.ReadCode == nil || r.ClassifyCodeFailure == nil) {
 			return errUnconfigured
-		}
-		authorized := false
-		for _, route := range static.Routes {
-			if route.Hostname == hold.Recovery.Hostname && route.Status != model.EdgeRouteStatusDisabled && model.EdgeRoutePolicyAllowsTraffic(route.RoutePolicy) && (hold.Recovery.Capacity == nil || hold.Recovery.Capacity.TrafficClass == "streaming") {
-				authorized = true
-			}
-		}
-		if !authorized {
-			return fmt.Errorf("recovery probe is not an enabled pinned static route")
 		}
 		o, err := ReadObservation(ctx, r.Checkpoints.ReadObservationCheckpoint, hold)
 		if err != nil {
@@ -240,7 +269,7 @@ func (r Reconciler) Reconcile(ctx context.Context, policy platformproducer.Polic
 		var codePlan *model.EdgeCodeRecoveryPlan
 		observedAt := time.Time{}
 		if hold.Recovery.Capacity != nil {
-			outcome := r.ProbeCapacity(ctx, hold, input.OfflineEdges)
+			outcome := r.ProbeCapacity(ctx, hold, capacityReferences)
 			capacity, result, validUntil = outcome.Evidence, outcome.Reason, outcome.ValidUntil
 			codeDetail, codePlan = outcome.CodeDetail, outcome.CodePlan
 			passed = capacity != nil && result == "capacity_verified"

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -53,6 +54,89 @@ func offlineRecoveryFixture(t *testing.T) (*Server, platformproducer.Policy, pla
 		t.Fatal(err)
 	}
 	return s, platformproducer.Policy{TargetScope: "global", StaticIntentArtifactID: static.ID, StaticIntentDigest: static.ContentHash, DNSPolicyArtifactID: source.ID, DNSPolicyDigest: source.ContentHash}, hold, input
+}
+
+func TestOfflineRecoveryProjectionVerifiesPinnedInputsAndRejectsReplay(t *testing.T) {
+	s, policy, hold, _ := offlineRecoveryFixture(t)
+	policy.SchemaVersion = platformproducer.Schema
+	policy.Generation = "policy-v1"
+	policy.Mode = "shadow"
+	policy.InputSource = "business-static-intent"
+	policy.IntervalSeconds, policy.RefreshSeconds = 30, 120
+	body, err := json.Marshal(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var content map[string]any
+	if err := json.Unmarshal(body, &content); err != nil {
+		t.Fatal(err)
+	}
+	gate, err := s.store.CreatePlatformArtifact(model.PlatformArtifact{
+		ArtifactKind: model.PlatformArtifactKindPolicySnapshot,
+		Scope:        model.PlatformArtifactScope{ScopeType: "global", Key: platformproducer.Scope},
+		Generation:   policy.Generation,
+		Content:      content,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate, err = s.store.ValidatePlatformArtifact(gate.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dns, err := s.store.GetPlatformArtifact(policy.DNSPolicyArtifactID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	static, err := s.store.GetPlatformArtifact(policy.StaticIntentArtifactID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := model.PlatformArtifactRelease{
+		ID: "fixture-release", ArtifactID: gate.ID, ArtifactKind: gate.ArtifactKind, ScopeKey: gate.ScopeKey,
+		Generation: gate.Generation, ReleaseChannel: "shadow", Status: model.PlatformArtifactReleaseStatusActive,
+		Version: 4, FencingToken: 6,
+	}
+	current := offlinerecovery.ReleaseBinding{
+		ReleaseID: release.ID, ReleaseVersion: release.Version, ReleaseFence: release.FencingToken,
+		PolicyID: gate.ID, PolicyDigest: gate.ContentHash, DNSPolicyDigest: dns.ContentHash, StaticIntentDigest: static.ContentHash,
+	}
+	public, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	verifyArtifact := s.offlineRecoveryReconciler().VerifyArtifact
+	raw, signature, err := offlinerecovery.SignRouteProjection(private, now, release, gate, dns, static, verifyArtifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := offlinerecovery.VerifyRouteProjection(public, now, current, raw, signature)
+	if err != nil || len(got.RouteHolds) != 1 || platformproducer.OfflineRecoveryDigest(got.RouteHolds[0]) != platformproducer.OfflineRecoveryDigest(hold) {
+		t.Fatalf("Guardian projection differs from API inputs: %+v, %v", got, err)
+	}
+	if strings.Contains(string(raw), "127.0.0.1") {
+		t.Fatal("projected a static route origin")
+	}
+	superseded := current
+	superseded.ReleaseFence++
+	if _, err := offlinerecovery.VerifyRouteProjection(public, now, superseded, raw, signature); err == nil {
+		t.Fatal("replayed a signed projection after its release was superseded")
+	}
+	if _, err := offlinerecovery.VerifyRouteProjection(public, now.Add(-time.Second), current, raw, signature); err == nil {
+		t.Fatal("accepted a projection from the future")
+	}
+	if _, err := offlinerecovery.VerifyRouteProjection(public, now.Add(time.Hour), current, raw, signature); err != nil {
+		t.Fatal("unchanged active intent must not depend on a signer heartbeat", err)
+	}
+	raw[1] ^= 1
+	if _, err := offlinerecovery.VerifyRouteProjection(public, now, current, raw, signature); err == nil {
+		t.Fatal("accepted tampered scheduling input")
+	}
+	static.Content["routes"] = []any{}
+	if _, _, err := offlinerecovery.SignRouteProjection(private, now, release, gate, dns, static, verifyArtifact); err == nil {
+		t.Fatal("signed input after artifact validation no longer matched")
+	}
 }
 
 func TestOfflineRecoveryProbeBudgetAndConcurrentReplicas(t *testing.T) {

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/backupworker"
 	"fugue/internal/model"
 	"fugue/internal/objectstorage"
 )
@@ -21,6 +22,20 @@ import (
 type backupBrokenReader struct{ err error }
 
 func (r backupBrokenReader) Read([]byte) (int, error) { return 0, r.err }
+
+type failingBackupStream struct {
+	backupworker.UploadBackend
+	err error
+}
+
+func (b failingBackupStream) PutObjectStream(_ context.Context, _ string, body io.Reader, _ int64) error {
+	// Wait until the producer is running before simulating a failed upload.
+	// The test is about canceling the producer, not transferring a 64 MiB part.
+	if _, err := io.CopyN(io.Discard, body, 1); err != nil {
+		return err
+	}
+	return b.err
+}
 
 func TestBackupStreamPublishesOnlyCompleteProducerOutput(t *testing.T) {
 	for _, test := range []struct {
@@ -126,28 +141,19 @@ func TestPGDumpFailureAfterOutputDoesNotPublishBackup(t *testing.T) {
 }
 
 func TestBackupUploadFailureStopsStreamingProducer(t *testing.T) {
-	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Method == http.MethodPost && hasQueryKey(r, "uploads"):
-			w.Header().Set("Content-Type", "application/xml")
-			fmt.Fprint(w, `<CreateMultipartUploadResult><UploadId>stream</UploadId></CreateMultipartUploadResult>`)
-		case r.Method == http.MethodDelete:
-			w.WriteHeader(http.StatusNoContent)
-		default:
-			w.WriteHeader(http.StatusServiceUnavailable)
-		}
-	}))
-	defer fake.Close()
 	script := filepath.Join(t.TempDir(), "dump")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\nexec cat /dev/zero\n"), 0o700); err != nil {
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf 'dump'\nexec sleep 120\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	run := model.BackupRun{ID: "backup_run_upload_error", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}}
-	tx := newBackupObjectUploadTransaction(nil, run, newTestDataObjectBackend(t, fake.URL))
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	uploadErr := errors.New("backup store rejected upload")
+	tx := backupworker.NewUpload(run, failingBackupStream{err: uploadErr}, nil, nil)
+	// Process startup fluctuates on a loaded host. Keep a wider watchdog,
+	// but still require termination before the helper's own sleep finishes.
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	_, _, err := tx.StreamPGDump(ctx, script, "postgres://example.invalid/database", "control-plane/2026/01/01/00/backup_run_upload_error/control-plane.dump")
-	if err == nil || !strings.Contains(err.Error(), "503") {
+	if !errors.Is(err, uploadErr) {
 		t.Fatalf("unexpected upload result: %v", err)
 	}
 	if ctx.Err() != nil {

@@ -22,7 +22,7 @@ func (s *Store) checkHostedLiveHolds(ctx context.Context, tx *sql.Tx, read dnsRo
 	if err != nil {
 		return err
 	}
-	return pgCheckHostedPhysical(ctx, tx, p, declared, at)
+	return pgCheckHostedPhysicalWithRecovery(ctx, tx, p, declared, at, s.platformRouteRecoveryCheckpoint)
 }
 
 func (s *Store) readHostedOfflinePolicy(read dnsRouteSourceReader, full model.PlatformArtifact) ([]platformproducer.OfflineEdge, error) {
@@ -100,7 +100,11 @@ func (s *Store) validateHostedRouteTLSExpectations(read dnsRouteSourceReader, se
 }
 
 func pgCheckHostedPhysical(ctx context.Context, tx *sql.Tx, p pc.HostedScopeProposal, declared []platformproducer.OfflineEdge, at time.Time) error {
-	type request struct{ Node, Key, Member string }
+	return pgCheckHostedPhysicalWithRecovery(ctx, tx, p, declared, at, false)
+}
+
+func pgCheckHostedPhysicalWithRecovery(ctx context.Context, tx *sql.Tx, p pc.HostedScopeProposal, declared []platformproducer.OfflineEdge, at time.Time, fenced bool) error {
+	type request struct{ Node, Key, Member, Declaration string }
 	byNode := map[string][]pc.HostedAddressHold{}
 	holds := map[string]platformproducer.OfflineEdge{}
 	for _, h := range declared {
@@ -131,6 +135,9 @@ func pgCheckHostedPhysical(ctx context.Context, tx *sql.Tx, p pc.HostedScopeProp
 				return ErrConflict
 			}
 			q.Key = observationCheckpointKey(platformproducer.OfflineRecoveryKey(h))
+			if h.Recovery.Capacity == nil {
+				q.Declaration = platformproducer.OfflineRecoveryDigest(h)
+			}
 		}
 		req = append(req, q)
 	}
@@ -143,11 +150,17 @@ func pgCheckHostedPhysical(ctx context.Context, tx *sql.Tx, p pc.HostedScopeProp
 	}
 	// One statement observes only this host's physical inventory, eligible
 	// recovery checkpoint and permanent enrollment retirement together.
+	checkpoint := "m.value"
+	join := ""
+	if fenced {
+		checkpoint = "CASE WHEN recovered.revision IS NOT NULL THEN recovered.payload ELSE m.value END"
+		join = ` LEFT JOIN LATERAL fugue_platform_ownership.read_route_checkpoint_v1(NULLIF(q."Declaration",'')) AS recovered ON true`
+	}
 	rows, e := tx.QueryContext(ctx, `SELECT n.id,n.edge_group_id,n.public_ipv4,n.public_ipv6,
- COALESCE(CASE WHEN octet_length(m.value)<=4096 THEN m.value END,''),EXISTS(
+ COALESCE(CASE WHEN octet_length(`+checkpoint+`)<=4096 THEN `+checkpoint+` END,''),EXISTS(
  SELECT 1 FROM fugue_platform_consumer_retirements r WHERE r.consumer_id=q."Member" AND r.scope_key='global' AND r.artifact_kind IN ($2,$3))
- FROM jsonb_to_recordset($1::jsonb) q("Node" text,"Key" text,"Member" text)
- JOIN fugue_edge_nodes n ON n.id=q."Node" LEFT JOIN fugue_meta m ON m.key=q."Key" AND q."Key"<>''`,
+ FROM jsonb_to_recordset($1::jsonb) q("Node" text,"Key" text,"Member" text,"Declaration" text)
+ JOIN fugue_edge_nodes n ON n.id=q."Node" LEFT JOIN fugue_meta m ON m.key=q."Key" AND q."Key"<>''`+join,
 		string(raw), model.PlatformArtifactKindEdgeRouteBundle, model.PlatformArtifactKindCaddyRouteConfig)
 	if e != nil {
 		return e

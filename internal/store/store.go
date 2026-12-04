@@ -59,6 +59,8 @@ type Store struct {
 	compilerInputArchiveReadLeaseEnabled bool
 	backupCredentialEnvelope             *backupcredential.Envelope
 	backupExecutionFence                 backupfence.Fence
+	platformProducerWriterFence          bool
+	platformRouteRecoveryCheckpoint      bool
 
 	platformArtifactTrust artifacttrust.State
 	sshIdentity           appsshidentity.Repository

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 
+	"fugue/internal/platformproducer/offlinerecovery/checkpointpg"
+	"fugue/internal/platformproducer/writerfence"
 	"fugue/internal/qualityrollup/contract"
 )
 
@@ -15,6 +17,12 @@ var errBuilderAdmissionCheckpointScope = errors.New("builder admission checkpoin
 // Observation checkpoints contain only rebuildable runtime facts. They never
 // change configuration, release authority, backup metadata, or serving LKG.
 func (s *Store) ReadObservationCheckpoint(ctx context.Context, key string) ([]byte, error) {
+	if declaration, ok := checkpointpg.Declaration(key); ok && s.platformRouteRecoveryCheckpoint {
+		checkpoint, err := checkpointpg.Read(ctx, s.db, declaration)
+		if checkpoint.Armed || err != nil {
+			return checkpoint.Payload, err
+		}
+	}
 	key = observationCheckpointKey(key)
 	var b string
 	err := s.db.QueryRowContext(ctx, `SELECT value FROM fugue_meta WHERE key=$1`, key).Scan(&b)
@@ -52,6 +60,7 @@ type observationWriteGuard func(context.Context, *sql.Tx) (bool, error)
 
 func (s *Store) updateObservationCheckpoint(ctx context.Context, key string, fn func([]byte) ([]byte, error), guard observationWriteGuard) (bool, error) {
 	bound := isProducerOfflineRecoveryCheckpoint(ctx, key)
+	declaration, routeCandidate := checkpointpg.Declaration(key)
 	key = observationCheckpointKey(key)
 	release, err := s.holdProducerWriteLane(ctx, bound)
 	if err != nil {
@@ -66,6 +75,29 @@ func (s *Store) updateObservationCheckpoint(ctx context.Context, key string, fn 
 	if guard != nil {
 		if allowed, err := guard(ctx, tx); err != nil || !allowed {
 			return false, err
+		}
+	}
+	if routeCandidate && s.platformRouteRecoveryCheckpoint {
+		checkpoint, err := checkpointpg.Read(ctx, tx, declaration)
+		if err != nil {
+			return false, err
+		}
+		if checkpoint.Armed {
+			session, ok := ctx.Value(producerPublicationSessionKey{}).(producerPublicationSession)
+			if !bound || !ok || session.store != s || session.ownerLane != writerfence.OfflineRecovery || session.epoch < 1 {
+				return false, writerfence.ErrNotAdmitted
+			}
+			next, err := fn(checkpoint.Payload)
+			if err != nil {
+				return true, err
+			}
+			if next != nil {
+				updated, err := checkpointpg.Put(ctx, tx, declaration, session.epoch, checkpoint, next)
+				if err != nil || !updated {
+					return false, err
+				}
+			}
+			return true, tx.Commit()
 		}
 	}
 	var locked bool
