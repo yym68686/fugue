@@ -18,6 +18,10 @@ import (
 type releaseRuntimeReadiness = releaseproof.Readiness
 
 func (s *Server) captureReleaseRuntimeReadiness(ctx context.Context, projection *platformIntentProjectionResponse, business store.RouteBusinessSnapshot, retentionBudgets ...time.Duration) error {
+	return s.captureReleaseRuntimeReadinessWithIssuer(ctx, projection, business, false, retentionBudgets...)
+}
+
+func (s *Server) captureReleaseRuntimeReadinessWithIssuer(ctx context.Context, projection *platformIntentProjectionResponse, business store.RouteBusinessSnapshot, issuer bool, retentionBudgets ...time.Duration) error {
 	if len(projection.RuntimeSnapshot.Releases) == 0 {
 		return nil
 	}
@@ -86,6 +90,11 @@ func (s *Server) captureReleaseRuntimeReadiness(ctx context.Context, projection 
 		app := apps[release.AppID]
 		isStable := stable[release.AppID] == release.ID
 		fact, proof := s.observeReleaseRuntimeReadiness(app, release, isStable, snapshot, observedAt)
+		if issuer && originServiceIssuanceEnabled(app) {
+			if err := client.reserveOriginServiceBinding(ctx, cluster, snapshot, proof, &fact); err != nil {
+				return fmt.Errorf("reserve managed origin service lease: %w", err)
+			}
+		}
 		if isStable && !proof.Ready && platformconfig.IsManagedHandoffPendingReason(proof.Reason) {
 			handoffs = append(handoffs, routeServingIdentity(app, release.ID))
 		}

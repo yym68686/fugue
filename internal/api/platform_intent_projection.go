@@ -219,12 +219,14 @@ func (s *Server) projectPlatformIntentWithInputs(ctx context.Context, principal 
 	advance("release_readiness")
 	if collectRuntime {
 		var retentionBudget time.Duration
+		issueOriginBindings := false
 		for _, policy := range producerPolicies {
 			if policy.Serving != nil {
 				retentionBudget = time.Duration(policy.Serving.GrayMinSeconds+policy.Serving.FullMinSeconds+3*policy.IntervalSeconds) * time.Second
 			}
+			issueOriginBindings = issueOriginBindings || policy.Mode == "serving"
 		}
-		if err := s.captureReleaseRuntimeReadiness(ctx, &projection, business, retentionBudget); err != nil {
+		if err := s.captureReleaseRuntimeReadinessWithIssuer(ctx, &projection, business, issueOriginBindings, retentionBudget); err != nil {
 			return platformIntentProjectionResponse{}, err
 		}
 	}

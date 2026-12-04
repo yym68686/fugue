@@ -20915,6 +20915,8 @@ components:
       additionalProperties: false
       required: [weight, upstream_url]
       properties:
+        origin_binding:
+          $ref: "#/components/schemas/EdgeOriginServiceBinding"
         role:
           type: string
         release_id:
@@ -20943,6 +20945,22 @@ components:
           enum: [active, disabled, unavailable, runtime-missing]
         status_reason:
           type: string
+    EdgeOriginServiceBinding:
+      type: object
+      additionalProperties: false
+      description: Authority-issued authorization to dial an exact protected Service while retaining the upstream URL as its HTTP/TLS identity.
+      required: [cluster_id, tenant_id, app_id, release_id, runtime_id, service_uid, cluster_ip, port, issued_at, valid_until]
+      properties:
+        cluster_id: {type: string}
+        tenant_id: {type: string}
+        app_id: {type: string}
+        release_id: {type: string}
+        runtime_id: {type: string}
+        service_uid: {type: string}
+        cluster_ip: {type: string}
+        port: {type: integer, minimum: 1, maximum: 65535}
+        issued_at: {type: string, format: date-time}
+        valid_until: {type: string, format: date-time}
     EdgeRoutePolicy:
       type: object
       additionalProperties: false
@@ -39217,6 +39235,10 @@ components:
       additionalProperties: false
       required: [weight, upstream_url]
       properties:
+        origin_binding:
+          readOnly: true
+          allOf:
+            - $ref: "#/components/schemas/EdgeOriginServiceBinding"
         role:
           type: string
         release_id:
@@ -40754,6 +40776,10 @@ components:
       description: Fixed release readiness evidence. Managed stable and candidate releases are observed independently from exact Kubernetes deployment, image, owner, service selector and current service-owned EndpointSlices. Endpoint target UIDs, addresses, Pod readiness and Pod-to-ReplicaSet-to-Deployment ownership must match the workload and executable release key; distinct ready Pods, not address count, establish replica coverage. Active means ready to receive traffic, not already serving. The capture keeps cluster and resource identities in runtime_snapshot.facts.release_readiness. App-level serving status, desired weights and business-row timestamps cannot establish readiness. Transport or cluster-identity failure preserves unknown evidence; authoritative absent or unready resources produce a fresh unavailable observation. Actual serving still requires the separate trusted consumer apply and probe gates.
       required: [id, app_id, tenant_id, observed_at, status, upstream_url]
       properties:
+        origin_binding:
+          readOnly: true
+          allOf:
+            - $ref: "#/components/schemas/EdgeOriginServiceBinding"
         id: {type: string}
         app_id: {type: string}
         tenant_id: {type: string}

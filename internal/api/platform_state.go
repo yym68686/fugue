@@ -62,6 +62,10 @@ func (s *Server) handleCreatePlatformArtifact(w http.ResponseWriter, r *http.Req
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if containsOriginServiceBinding(req.Content) {
+		httpx.WriteError(w, http.StatusBadRequest, "drafts cannot supply an origin service binding")
+		return
+	}
 	artifact := model.PlatformArtifact{
 		ArtifactKind:       req.ArtifactKind,
 		Scope:              req.Scope,

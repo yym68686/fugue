@@ -52,6 +52,10 @@ func (s *Server) handleCompilePlatformConfig(w http.ResponseWriter, r *http.Requ
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if hasCallerSuppliedOriginLease(request.RuntimeSnapshot) {
+		httpx.WriteError(w, http.StatusBadRequest, "origin service bindings require live control-plane issuance")
+		return
+	}
 	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{
 		OmitOriginalInput:          s.compilerInputOmitOriginal,
 		PreviousTrafficPublication: request.PreviousTrafficPublication, CellRoutePublications: request.CellRoutePublications,
@@ -93,6 +97,10 @@ func (s *Server) handleCompilePlatformConfigFromArtifacts(w http.ResponseWriter,
 	var request platformConfigCompileArtifactsRequest
 	if err := httpx.DecodeJSON(r, &request); err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if hasCallerSuppliedOriginLease(request.RuntimeSnapshot) {
+		httpx.WriteError(w, http.StatusBadRequest, "origin service bindings require live control-plane issuance")
 		return
 	}
 	if strings.TrimSpace(request.IntentArtifactID) == "" || strings.TrimSpace(request.PolicyArtifactID) == "" {

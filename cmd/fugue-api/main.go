@@ -201,6 +201,7 @@ func main() {
 	go server.StartBackgroundPassiveASN(ctx)
 	go server.StartBackgroundDNSObservations(ctx)
 	go server.StartBackgroundPlatformConfiguration(ctx)
+	go server.StartBackgroundOriginServiceCleanup(ctx)
 	go server.StartBackgroundAppTrafficShadow(ctx, cfg.DatabaseURL)
 	go server.StartBackgroundNodeParticipation(ctx, os.Getenv("FUGUE_AUTOMATIC_NODE_PARTICIPATION_POLICY"), cfg.BindAddr, cfg.BootstrapAdminKey)
 	go server.StartBackgroundStorageMaintenance(ctx)
