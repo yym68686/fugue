@@ -54,6 +54,11 @@ jobs:
           FUGUE_STORE_TEST_POSTGRES: postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test?sslmode=disable
         run: |
           set -euo pipefail
+          # Match the initialized template used by make test-postgres. The
+          # controller fixtures clone it rather than migrating each database.
+          FUGUE_DATABASE_URL="$FUGUE_STORE_TEST_POSTGRES" go run ./cmd/fugue-store-setup
+          psql "$FUGUE_STORE_TEST_POSTGRES" -Xq -v ON_ERROR_STOP=1 -f internal/schemamigrate/compiler_input_zero_temp.sql
+          export FUGUE_DATA_CREDENTIAL_ENCRYPTION_KEY=local-disposable-postgres-fixture-key
           go test ./internal/controller/internal/edgeevidence -count=1 -v -run '^TestOriginVIPRetirementRequiresCurrentDispatchAcrossAllServingEdges$'
           go test ./internal/controller -count=1 -v -run '^TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof$/^vip_dispatch_'
       - name: Exercise Pod replacement, DNS loss and real VIP dispatch
