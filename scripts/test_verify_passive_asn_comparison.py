@@ -42,6 +42,8 @@ class ComparisonSnapshotTest(TestCase):
             {"credential_usable": 0},
             {'backends{role="front",state="read"}': 1},
             {'backends{role="dns",state="read"}': 0, 'backends{role="dns",state="expected"}': 0},
+            {'backends{role="front",state="read"}': 33, 'backends{role="front",state="expected"}': 33},
+            {'backends{role="dns",state="read"}': 9, 'backends{role="dns",state="expected"}': 9},
             {'backends{role="dns",state="wire_verified"}': 2},
             {'classification{status="matched"}': 0, 'classification{status="matched_without_comparison"}': 1},
         ):

@@ -30,7 +30,8 @@ def verify_snapshot(raw, now, *, owner):
         raise ProvisionError("Passive ASN has not completed a meaningful comparison")
     front, dns = backend("front", "expected"), backend("dns", "expected")
     wire, asn = backend("dns", "wire_verified"), backend("dns", "asn_verified")
-    if (front < 1 or dns < 1 or backend("front", "read") != front or backend("dns", "read") != dns
+    # These are the maximum admitted route and policy projection sizes.
+    if (not 1 <= front <= 32 or not 1 <= dns <= 8 or backend("front", "read") != front or backend("dns", "read") != dns
             or not 0 <= asn <= wire <= dns):
         raise ProvisionError("Passive ASN did not read all expected DNS and Front backends")
     complete_at = fresh("last_complete_timestamp_seconds", 65)
