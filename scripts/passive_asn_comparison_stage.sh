@@ -20,10 +20,22 @@ case "$phase" in
     test -f "$stage" && test ! -L "$stage"
     printf '%s\n' "$SELECTED" | jq -e '. == ["observation-worker"]' >/dev/null
     changed=$(git diff --name-only "$BASE_SHA" HEAD)
-    test "$changed" = "$(printf '%s\n' "$stage" "$worker/intent.json" "$worker/resources.json")"
-    jq -e 'keys == ["dnsNodes","schema"] and .schema == "fugue.passive-asn-comparison-stage/v1" and
+    jq -e '(keys == ["dnsNodes","schema"] or keys == ["attempt","dnsNodes","schema"]) and
+      .schema == "fugue.passive-asn-comparison-stage/v1" and
       (.dnsNodes | type == "array" and length >= 1 and length <= 8 and length == (unique | length)
         and all(.[]; strings and test("^[a-z0-9.-]{1,253}$")))' "$stage" >/dev/null
+    if jq -e 'has("attempt")' "$stage" >/dev/null; then
+      # A stale-before-write release can be reissued without altering its
+      # workload, predecessor, DNS review or writer permission boundary.
+      test "$changed" = "$(printf '%s\n' "$stage" "$worker/intent.json")"
+      git show "$BASE_SHA:$stage" | jq -e --slurpfile next "$stage" '
+        ((.attempt // 1) + 1) as $attempt | $attempt <= 100 and
+        $next == [(. + {attempt: $attempt})]' >/dev/null
+      git show "$BASE_SHA:$worker/intent.json" | jq -e --slurpfile next "$worker/intent.json" '
+        (has("supersedesFailedConfigSha") | not) and $next == [(.generation += 1)]' >/dev/null
+    else
+      test "$changed" = "$(printf '%s\n' "$stage" "$worker/intent.json" "$worker/resources.json")"
+    fi
     printf 'selected=true\n' >>"$GITHUB_OUTPUT"
     exit 0
     ;;
