@@ -132,6 +132,23 @@ usable diagnostic identity is required to read a backend; a comparison
 snapshot is neither evidence of continuous certificate renewal nor a
 substitute for DNS decision parity.
 
+For an otherwise unisolated DaemonSet, `scripts/passive_asn_backend_policy.py`
+plans a diagnostic ingress policy against the current Pod inventory and existing
+policies. It preserves the explicitly reviewed public and health ports, adds
+TCP 9443 only for the same-namespace observer selector, and rejects an existing
+additive ingress policy that could invalidate the plan. The policy does not
+replace mutual TLS. `scripts.test_passive_asn_backend_policy_k3s` exercises the
+DNS policy with real traffic in an explicitly selected disposable K3s container;
+it does not replace the production endpoint and rollback checks.
+
+`scripts/passive_asn_inventory_access.py` plans the corresponding Worker
+inventory grants: namespace-local Service, Pod and EndpointSlice lists plus
+`get` for the explicitly reviewed DNS Node names. It grants no Pod proxy,
+secret reads, wildcard Nodes, watch, or Kubernetes writes. Kubernetes binds
+this access by account name, so the release must verify the expected account
+UID against the cluster, check effective permissions, and remove the exact
+bindings during rollback rather than relying on account replacement.
+
 The worker has a dedicated ServiceAccount so the signer can pin a unique
 account UID before the enrollment release. Standby gives that account no
 RBAC, no projected token and no diagnostic credential or signing material.
