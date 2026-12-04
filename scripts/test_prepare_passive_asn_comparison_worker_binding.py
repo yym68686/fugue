@@ -170,6 +170,10 @@ class ComparisonWorkerBindingTest(TestCase):
 
             (config / worker_admission.DECLARATION).write_text(json.dumps(self.declaration))
             for number, mode in enumerate(("worker", "backends", "mixed"), start=1):
+                if mode == "worker":
+                    release_tool = checkout / "cmd/fugue-declarative-release"
+                    release_tool.mkdir(parents=True)
+                    (release_tool / "kubectl_cluster.go").write_text("scoped mapping\n")
                 if mode != "worker":
                     (config / backend_admission.DECLARATION).write_text(str(number))
                 if mode == "mixed":

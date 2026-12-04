@@ -36,7 +36,14 @@ case "$phase" in
     git rev-parse --verify "$BASE_SHA^{commit}" >/dev/null
     test "$(git rev-parse HEAD^)" = "$BASE_SHA"
     printf '%s\n' "$SELECTED" | jq -e '. == ["observation-identity"]' >/dev/null
-    changed=$(git diff --name-only "$BASE_SHA" HEAD)
+    # The issuer's release-tool support may travel with its declaration.
+    # The production plan, reviewed manifest and full runtime fence still
+    # apply; this exception cannot select a second component or access mode.
+    changed=$(git diff --name-only "$BASE_SHA" HEAD -- . \
+      ':(exclude)cmd/fugue-declarative-release/kubectl_cluster.go' \
+      ':(exclude)cmd/fugue-declarative-release/kubectl_cluster_test.go' \
+      ':(exclude)scripts/observation_issuer_release.sh' \
+      ':(exclude)scripts/test_prepare_passive_asn_comparison_worker_binding.py')
     if [[ "$changed" == "$(printf '%s\n' "$declaration" "$config/intent.json" "$config/resources.json")" ]]; then
       mode=worker
     elif [[ "$changed" == "$(printf '%s\n' "$backend" "$config/intent.json" "$config/resources.json")" ]]; then

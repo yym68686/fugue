@@ -1,6 +1,6 @@
 {
   "schema": "fugue.passive-asn-comparison-binding/v1",
-  "bindingName": "fugue-observation-identity-bindings-r1-worker-v2-compare-3",
+  "bindingName": "fugue-observation-identity-bindings-r1-worker-v2-compare-4",
   "workerRevision": "0569dc1a1006e3e20c28277108cedeb703004145",
   "workerImage": "ghcr.io/yym68686/fugue-observation-worker@sha256:aeb58f5c3d29ccb688c09e31d3404077e2ea95ba16dc4ba2b0850ef7ff9925e1",
   "stageRun": "47436137301",
