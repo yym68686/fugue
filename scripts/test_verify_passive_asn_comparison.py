@@ -92,9 +92,9 @@ class ComparisonSnapshotTest(TestCase):
         result = compare.observe_current(*opts, **kwargs)
         self.assertEqual(result["podUID"], "pod-uid")
         self.assertEqual(result["continuousCredentialRenewal"], "not_checked")
-        self.assertEqual(provision.kube.call_args_list, [
-            call("get", "--raw", "/api/v1/namespaces/fugue-system/pods/test-worker:9090/proxy/passive-asn-shadow/metrics"),
-        ])
+        metrics_read = call("get", "--raw",
+                            "/api/v1/namespaces/fugue-system/pods/test-worker:9090/proxy/passive-asn-shadow/metrics")
+        self.assertEqual(provision.kube.call_args_list, [metrics_read, metrics_read])
         self.assertEqual(rollback.call_count, 2)
         self.assertEqual(provision.sql.call_count, 2)
         self.assertIn("REPEATABLE READ READ ONLY", provision.sql.call_args.args[1])
@@ -104,6 +104,15 @@ class ComparisonSnapshotTest(TestCase):
         self.assertEqual(workload.call_count, 2)
         self.assertEqual(serving.call_count, 2)
         serving.assert_called_with(provision, "pg-primary", 914, ("admitted-backend",))
+
+        provision.kube.side_effect = (render(self.metrics), render({**self.metrics, "reference_timestamp_seconds": 944}))
+        with self.assertRaisesRegex(ProvisionError, "reference changed"):
+            compare.observe_current(*opts, **kwargs)
+        provision.kube.side_effect = None
+
+        stale_after_checks = iter([self.now, self.now, self.now + 65])
+        with self.assertRaisesRegex(ProvisionError, "missing or stale"):
+            compare.observe_current(*opts, **{**kwargs, "clock": lambda: next(stale_after_checks)})
 
         serving.side_effect = (fleet, {**fleet, "dns": ("replacement-dns-uid",)})
         with self.assertRaisesRegex(ProvisionError, "changed while gathering"):

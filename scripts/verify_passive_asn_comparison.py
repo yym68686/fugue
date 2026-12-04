@@ -118,15 +118,22 @@ def observe_current(provision, rendered, release, candidate, helper_image, check
 
     name, uid = before[2][0]
     path = f"/api/v1/namespaces/{gate.NAMESPACE}/pods/{name}:9090/proxy/passive-asn-shadow/metrics"
+    # The first GET identifies the witness; only accept a second GET bracketed
+    # by independent fleet snapshots made for that same witness. A later pass
+    # that saw a different witness needs a new observation, not the old fleet.
+    seed = verify_snapshot(provision.kube("get", "--raw", path), int(clock()), owner=owner)
+    fleet = serving_snapshot(seed["referenceAt"])
     raw = provision.kube("get", "--raw", path)
-    result = verify_snapshot(raw, int(clock()), owner=owner)
-    fleet = serving_snapshot(result["referenceAt"])
-    result = verify_snapshot(raw, int(clock()), owner=owner, expected_counts=tuple(len(role) for role in fleet))
+    counts = tuple(len(role) for role in fleet)
+    result = verify_snapshot(raw, int(clock()), owner=owner, expected_counts=counts)
+    if result["referenceAt"] != seed["referenceAt"]:
+        raise ProvisionError("Passive ASN comparison reference changed while gathering evidence")
     if (check_worker() != (before, runtime) or provision.find_primary() != primary
             or observe_access(provision, primary) != owner or serving_snapshot(result["referenceAt"]) != fleet):
         raise ProvisionError("Passive ASN comparison inputs changed while gathering evidence")
     gate.verify_cluster(provision, release)
     check_rollback()
+    verify_snapshot(raw, int(clock()), owner=owner, expected_counts=counts)
     return {**result, "podUID": uid, "generation": before[1], "revision": candidate["revision"]}
 
 
