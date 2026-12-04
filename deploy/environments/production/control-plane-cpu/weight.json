@@ -1,5 +1,5 @@
 {
   "schema": "fugue.control-plane-cpu-weight/v1",
-  "previousWeight": 100,
-  "weight": 150
+  "previousWeight": 150,
+  "weight": 100
 }
