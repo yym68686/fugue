@@ -36,6 +36,7 @@ const (
 var edgeGroupIDPattern = regexp.MustCompile(edgetopology.AuthorityIDPattern)
 
 type config struct {
+	WorkerTLS                workerTLSConfig
 	Enabled                  bool
 	BindAddr                 string
 	ShutdownTimeout          time.Duration
@@ -45,6 +46,7 @@ type config struct {
 	RouteIntentPodTokenFile  string
 	RouteIntentIdentityNode  string
 	RouteIntentCAFile        string
+	RouteIntentBootstrapIP   string
 	RouteIntentServerName    string
 	InventoryKeyringDir      string
 	DeferInventoryEpochWrite bool
@@ -111,7 +113,16 @@ func run(ctx context.Context, cfg config, logger *log.Logger) error {
 	}
 	server := edgecontrol.Server(cfg.BindAddr, handler)
 	defer server.Close()
-	serverDone := make(chan error, 1)
+	workerTLS, listener, err := newWorkerTLSServer(cfg.WorkerTLS, handler)
+	if err != nil {
+		return fmt.Errorf("edge-control Worker TLS: %w", err)
+	}
+	serverDone := make(chan error, 2)
+	if workerTLS != nil {
+		defer workerTLS.Close()
+		defer listener.Close()
+		go func() { serverDone <- workerTLS.ServeTLS(listener, "", "") }()
+	}
 	go func() { serverDone <- server.ListenAndServe() }()
 	authority := "none"
 	if authorityRuntime != nil {
@@ -142,6 +153,11 @@ func run(ctx context.Context, cfg config, logger *log.Logger) error {
 		cancelRun()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 		defer cancel()
+		if workerTLS != nil {
+			if err := workerTLS.Shutdown(shutdownCtx); err != nil && !errors.Is(err, context.Canceled) {
+				return fmt.Errorf("shutdown Worker TLS: %w", err)
+			}
+		}
 		if err := server.Shutdown(shutdownCtx); err != nil && !errors.Is(err, context.Canceled) {
 			return fmt.Errorf("shutdown: %w", err)
 		}
@@ -183,6 +199,11 @@ func configFromEnv(getenv func(string) string) (config, error) {
 		return config{}, fmt.Errorf("FUGUE_EDGE_CONTROL_AUTHORITY_RUNTIME_ENABLED: %w", err)
 	}
 	cfg := config{Enabled: enabled, BindAddr: bindAddr, ShutdownTimeout: shutdownTimeout, AuthorityRuntimeEnabled: authorityRuntimeEnabled}
+	cfg.WorkerTLS = workerTLSConfig{
+		addr:      strings.TrimSpace(getenv("FUGUE_EDGE_CONTROL_WORKER_TLS_BIND_ADDR")),
+		directory: strings.TrimSpace(getenv("FUGUE_EDGE_CONTROL_WORKER_TLS_PROJECTION_DIR")),
+		name:      strings.TrimSpace(getenv("FUGUE_EDGE_CONTROL_WORKER_TLS_SERVER_NAME")),
+	}
 	if authorityRuntimeEnabled {
 		cfg.RouteIntentURL = strings.TrimSpace(getenv("FUGUE_EDGE_CONTROL_ROUTE_INTENT_URL"))
 		cfg.PlatformScopeKey = strings.TrimSpace(getenv("FUGUE_PLATFORM_ARTIFACT_SCOPE"))
@@ -190,6 +211,7 @@ func configFromEnv(getenv func(string) string) (config, error) {
 		cfg.RouteIntentPodTokenFile = strings.TrimSpace(getenv("FUGUE_EDGE_CONTROL_ROUTE_INTENT_POD_TOKEN_FILE"))
 		cfg.RouteIntentIdentityNode = strings.TrimSpace(getenv("FUGUE_EDGE_CONTROL_ROUTE_INTENT_IDENTITY_NODE_ID"))
 		cfg.RouteIntentCAFile = strings.TrimSpace(getenv("FUGUE_EDGE_CONTROL_ROUTE_INTENT_CA_FILE"))
+		cfg.RouteIntentBootstrapIP = strings.TrimSpace(getenv("FUGUE_EDGE_CONTROL_ROUTE_INTENT_BOOTSTRAP_IP"))
 		cfg.RouteIntentServerName = strings.TrimSpace(getenv("FUGUE_EDGE_CONTROL_ROUTE_INTENT_SERVER_NAME"))
 	}
 	if authorityRuntimeEnabled {
@@ -253,6 +275,12 @@ func configFromEnv(getenv func(string) string) (config, error) {
 }
 
 func (cfg config) validate() error {
+	if err := cfg.WorkerTLS.validate(); err != nil {
+		return err
+	}
+	if cfg.WorkerTLS != (workerTLSConfig{}) && !cfg.AuthorityRuntimeEnabled {
+		return errors.New("Worker TLS requires the route authority")
+	}
 	host, port, err := net.SplitHostPort(cfg.BindAddr)
 	if err != nil {
 		return errors.New("bind address must be host:port")
@@ -306,7 +334,7 @@ func (cfg config) validate() error {
 	}
 	if err := edgecontrol.ValidateRouteIntentClientConfig(edgecontrol.RouteIntentClientConfig{
 		ScopeKey:    cfg.PlatformScopeKey,
-		EdgeGroupID: cfg.AuthorityGroupIDs[0], Endpoint: cfg.RouteIntentURL, IssuerFile: cfg.RouteIntentIssuerFile, PodTokenFile: cfg.RouteIntentPodTokenFile, IdentityNodeID: cfg.RouteIntentIdentityNode, CAFile: cfg.RouteIntentCAFile, ServerName: cfg.RouteIntentServerName,
+		EdgeGroupID: cfg.AuthorityGroupIDs[0], Endpoint: cfg.RouteIntentURL, IssuerFile: cfg.RouteIntentIssuerFile, PodTokenFile: cfg.RouteIntentPodTokenFile, IdentityNodeID: cfg.RouteIntentIdentityNode, CAFile: cfg.RouteIntentCAFile, ServerName: cfg.RouteIntentServerName, BootstrapIP: cfg.RouteIntentBootstrapIP,
 	}); err != nil {
 		return err
 	}
@@ -327,7 +355,7 @@ func buildAuthorityProcess(cfg config) (*edgecontrol.AuthorityRuntime, http.Hand
 	client, err := edgecontrol.NewRouteIntentClient(edgecontrol.RouteIntentClientConfig{
 		ScopeKey:    cfg.PlatformScopeKey,
 		EdgeGroupID: cfg.AuthorityGroupIDs[0],
-		Endpoint:    cfg.RouteIntentURL, IssuerFile: cfg.RouteIntentIssuerFile, PodTokenFile: cfg.RouteIntentPodTokenFile, IdentityNodeID: cfg.RouteIntentIdentityNode, CAFile: cfg.RouteIntentCAFile, ServerName: cfg.RouteIntentServerName,
+		Endpoint:    cfg.RouteIntentURL, IssuerFile: cfg.RouteIntentIssuerFile, PodTokenFile: cfg.RouteIntentPodTokenFile, IdentityNodeID: cfg.RouteIntentIdentityNode, CAFile: cfg.RouteIntentCAFile, ServerName: cfg.RouteIntentServerName, BootstrapIP: cfg.RouteIntentBootstrapIP,
 	})
 	if err != nil {
 		return nil, nil, err

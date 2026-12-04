@@ -89,6 +89,38 @@ func TestRouteIntentClientAuthenticatesAndBindsVersion(t *testing.T) {
 	}
 }
 
+func TestRouteIntentBootstrapBindsLiteralAddressWithoutChangingAuthority(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 8, 4, 13, 0, 0, 0, time.UTC)
+	_, issuer := routeIntentIdentityFixture(t, now, time.Minute, model.PlatformConsumerComponentEdgeControl)
+	server, caFile, serverName, _ := newRouteIntentTLSServer(t, now, http.NotFoundHandler())
+	defer server.Close()
+	base := RouteIntentClientConfig{
+		Endpoint: server.URL + RouteIntentPathV1, EdgeGroupID: "edge-group-test-a",
+		IssuerFile: writeRouteIntentIssuerFixture(t, issuer), IdentityNodeID: "edge-control-test",
+		CAFile: caFile, ServerName: serverName, BootstrapIP: "10.43.0.12",
+	}
+	client, err := NewRouteIntentClient(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport := client.client.Transport.(*http.Transport)
+	if transport.TLSClientConfig.InsecureSkipVerify || transport.TLSClientConfig.ServerName != serverName {
+		t.Fatal("literal address changed trusted authority identity")
+	}
+	if conn, err := transport.DialContext(context.Background(), "tcp", "other.invalid:443"); err == nil {
+		_ = conn.Close()
+		t.Fatal("bootstrap accepted a different authority")
+	}
+	for _, bad := range []string{"other.invalid", "0.0.0.0", "::", "::ffff:10.43.0.12", "ff02::1", "10.43.0.12:443"} {
+		cfg := base
+		cfg.BootstrapIP = bad
+		if err := ValidateRouteIntentClientConfig(cfg); err == nil {
+			t.Errorf("accepted invalid bootstrap address %q", bad)
+		}
+	}
+}
+
 func TestRouteIntentClientCredentialFailuresAreClosedBeforeLedger(t *testing.T) {
 	t.Parallel()
 

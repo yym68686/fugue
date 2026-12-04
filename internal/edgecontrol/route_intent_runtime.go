@@ -13,6 +13,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -58,6 +59,7 @@ type RouteIntentClientConfig struct {
 	IdentityNodeID string
 	CAFile         string
 	ServerName     string
+	BootstrapIP    string
 	Now            func() time.Time
 }
 
@@ -97,9 +99,24 @@ func NewRouteIntentClient(config RouteIntentClientConfig) (*RouteIntentClient, e
 		NextProtos: []string{"http/1.1"},
 	}
 	dialer := &net.Dialer{Timeout: defaultRouteIntentDialTime, KeepAlive: 30 * time.Second}
+	dialContext := dialer.DialContext
+	if config.BootstrapIP != "" {
+		port := endpoint.Port()
+		if port == "" {
+			port = "443"
+		}
+		logical := net.JoinHostPort(endpoint.Hostname(), port)
+		literal := net.JoinHostPort(config.BootstrapIP, port)
+		dialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+			if network != "tcp" || address != logical {
+				return nil, errors.New("RouteIntent dial does not match the configured TLS authority")
+			}
+			return dialer.DialContext(ctx, network, literal)
+		}
+	}
 	transport := &http.Transport{
 		Proxy:                 nil,
-		DialContext:           dialer.DialContext,
+		DialContext:           dialContext,
 		ForceAttemptHTTP2:     false,
 		TLSClientConfig:       tlsConfig,
 		TLSHandshakeTimeout:   defaultRouteIntentDialTime,
@@ -124,6 +141,12 @@ func NewRouteIntentClient(config RouteIntentClientConfig) (*RouteIntentClient, e
 // reading credentials. NewRouteIntentClient additionally loads and validates
 // the explicit private CA at process startup.
 func ValidateRouteIntentClientConfig(config RouteIntentClientConfig) error {
+	if config.BootstrapIP != "" {
+		ip, err := netip.ParseAddr(config.BootstrapIP)
+		if err != nil || !ip.IsGlobalUnicast() || ip.Is4In6() || ip.Zone() != "" || ip.String() != config.BootstrapIP {
+			return errors.New("edge-control RouteIntent bootstrap requires a canonical literal IP")
+		}
+	}
 	if err := platformcontrol.ValidateConsumerScope(config.ScopeKey, config.EdgeGroupID); err != nil {
 		return err
 	}

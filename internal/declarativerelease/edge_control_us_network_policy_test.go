@@ -73,6 +73,7 @@ func TestEdgeControlUSNetworkPolicyAddsOnlyExactAPIAuthorityReader(t *testing.T)
 			var copiedEnv []any
 			memoryBudget := ""
 			compressedStateWrites := 0
+			bootstrapAddresses := 0
 			for _, raw := range copyContainer["env"].([]any) {
 				env := raw.(map[string]any)
 				if env["name"] == "FUGUE_EDGE_CONTROL_AUTHORITY_RECONCILE_INTERVAL" {
@@ -94,6 +95,13 @@ func TestEdgeControlUSNetworkPolicyAddsOnlyExactAPIAuthorityReader(t *testing.T)
 					compressedStateWrites++
 					continue
 				}
+				if env["name"] == "FUGUE_EDGE_CONTROL_ROUTE_INTENT_BOOTSTRAP_IP" {
+					if !reflect.DeepEqual(env, map[string]any{"name": "FUGUE_EDGE_CONTROL_ROUTE_INTENT_BOOTSTRAP_IP", "value": "10.43.125.37"}) {
+						t.Fatalf("US route-intent bootstrap must bind the installed API TLS Service: %v", env)
+					}
+					bootstrapAddresses++
+					continue
+				}
 				copiedEnv = append(copiedEnv, raw)
 			}
 			if memoryBudget != "1400MiB" {
@@ -101,6 +109,9 @@ func TestEdgeControlUSNetworkPolicyAddsOnlyExactAPIAuthorityReader(t *testing.T)
 			}
 			if compressedStateWrites != 1 {
 				t.Fatalf("US compressed state writes entries=%d, want 1", compressedStateWrites)
+			}
+			if bootstrapAddresses != 1 {
+				t.Fatalf("US route-intent bootstrap entries=%d, want 1", bootstrapAddresses)
 			}
 			copyContainer["env"] = copiedEnv
 			copyResources := copyContainer["resources"].(map[string]any)
