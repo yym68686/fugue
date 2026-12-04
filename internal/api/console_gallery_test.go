@@ -9,32 +9,66 @@ import (
 
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/runtime"
 )
 
-func TestConsoleLifecycleDoesNotCallIncompleteDeployedObservationRunning(t *testing.T) {
+func TestConsoleGalleryDistinguishesObservationUnknownFromConfirmedUnavailable(t *testing.T) {
 	t.Parallel()
 
+	now := time.Now().UTC()
+	one, yes := 1, true
 	app := model.App{
-		ID:     "app_console_observed",
-		Spec:   model.AppSpec{Image: "registry.example/app:v1", Ports: []int{8080}, Replicas: 1},
-		Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 1},
-		ObservedStatus: &model.AppObservedStatus{
-			Phase:      "deployed",
-			Fresh:      true,
-			ObservedAt: time.Now().UTC(),
-			ClusterID:  "cluster-a",
-			Generation: 2, ObservedGeneration: 2,
-			ReadyReplicas:    intPointerForConsoleTest(0),
-			PhysicalReplicas: intPointerForConsoleTest(0),
-		},
+		ID: "app_demo", ProjectID: "project_demo",
+		Spec:   model.AppSpec{Image: "registry.example/app:v1", Ports: []int{8080}, Replicas: one},
+		Status: model.AppStatus{Phase: "deployed", CurrentReplicas: one},
 	}
-	got := consoleLifecyclePhase(app)
-	if got != "unavailable" {
-		t.Fatalf("incomplete deployed observation must be unavailable in Console lifecycle, got %q", got)
+	ready := runtime.AppRuntimeObservation{
+		Complete: true, Fresh: true, Found: true, ObservedAt: now, ClusterID: "cluster-a",
+		NamespacePresent: &yes, ServicePresent: &yes, EndpointPresent: &yes, EndpointReady: &yes, ImagePresent: &yes,
+		PhysicalReplicas: &one, PhysicalDesiredReplicas: &one,
 	}
-	lifecycle := buildConsoleProjectLifecycle([]string{got}, 1, 1, false, false, false)
-	if lifecycle.Label != "Unavailable" || lifecycle.Tone != "warning" {
-		t.Fatalf("incomplete observation must not produce green Running lifecycle: %+v", lifecycle)
+	ready.ManagedApp.Metadata.Generation = 2
+	ready.ManagedApp.Status.ObservedGeneration = 2
+	ready.ManagedApp.Status.Phase = runtime.ManagedAppPhaseReady
+	ready.ManagedApp.Status.ReadyReplicas = one
+	notFound := ready
+	notFound.Found = false
+	notReady := ready
+	no := false
+	notReady.EndpointReady = &no
+	timeout := runtime.AppRuntimeObservation{ObservedAt: now, ErrorMessage: context.DeadlineExceeded.Error()}
+	stale := notFound
+	stale.ObservedAt = now.Add(-time.Hour)
+	incomplete := ready
+	incomplete.EndpointReady = nil
+	for _, step := range []struct {
+		name     string
+		evidence runtime.AppRuntimeObservation
+		phase    string
+		want     consoleProjectLifecycle
+	}{
+		{"serving", ready, "deployed", consoleProjectLifecycle{Label: "Running", SyncMode: "idle", Tone: "positive"}},
+		{"timed out", timeout, "unknown", consoleProjectLifecycle{Label: "Unknown", SyncMode: "passive", Tone: "warning"}},
+		{"missing readiness evidence", incomplete, "deployed", consoleProjectLifecycle{Label: "Unknown", SyncMode: "passive", Tone: "warning"}},
+		{"expired negative evidence", stale, "unavailable", consoleProjectLifecycle{Label: "Unknown", SyncMode: "passive", Tone: "warning"}},
+		{"confirmed missing app", notFound, "unavailable", consoleProjectLifecycle{Label: "Unavailable", SyncMode: "passive", Tone: "warning"}},
+		{"confirmed unready endpoint", notReady, "unavailable", consoleProjectLifecycle{Label: "Unavailable", SyncMode: "passive", Tone: "warning"}},
+		{"recovered", ready, "deployed", consoleProjectLifecycle{Label: "Running", SyncMode: "idle", Tone: "positive"}},
+	} {
+		t.Run(step.name, func(t *testing.T) {
+			observed := runtime.CalculateAppObservedStatus(app, step.evidence)
+			if observed.Phase != step.phase {
+				t.Fatalf("fixture produced phase %q, want %q", observed.Phase, step.phase)
+			}
+			app = runtime.ApplyAppObservedStatus(app, observed)
+			response := buildConsoleGalleryResponseFromInputs(nil, []model.App{app}, nil)
+			if len(response.Projects) != 1 {
+				t.Fatalf("got %d projects, want 1", len(response.Projects))
+			}
+			if got := response.Projects[0]; got.Lifecycle != step.want || got.AppCount != 1 || got.ServiceCount != 1 {
+				t.Fatalf("unexpected summary: %+v; want lifecycle %+v and one service", got, step.want)
+			}
+		})
 	}
 }
 
@@ -45,8 +79,8 @@ func TestConsoleLifecycleDoesNotCallLegacyDeployedStateRunning(t *testing.T) {
 		Spec:   model.AppSpec{Replicas: 1},
 		Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 1},
 	}
-	if got := consoleLifecyclePhase(app); got != "unavailable" {
-		t.Fatalf("legacy deployed state without observed evidence must be unavailable, got %q", got)
+	if got := consoleLifecyclePhase(app); got != "unknown" {
+		t.Fatalf("legacy deployed state without observed evidence must be unknown, got %q", got)
 	}
 	if hasConsoleLiveRelease(app) {
 		t.Fatal("legacy deployed state without observed evidence must not be a live Console release")
@@ -80,7 +114,25 @@ func TestConsoleHandoffWarningRequiresFreshEvidenceForTheSameOperation(t *testin
 	}
 }
 
-func intPointerForConsoleTest(value int) *int { return &value }
+func TestBuildConsoleProjectLifecycleObservationPrecedence(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		statuses []string
+		label    string
+	}{
+		{[]string{"deployed", "unknown"}, "Unknown"},
+		{[]string{"unknown", "unavailable"}, "Unavailable"},
+		{[]string{"unknown", "deploying"}, "Deploying"},
+		{[]string{"unknown", "failed"}, "Error"},
+		{[]string{"unknown", consoleHandoffPendingPhase}, "Unknown"},
+		{[]string{"unknown", "unavailable", consoleHandoffPendingPhase}, "Unavailable"},
+	} {
+		if got := buildConsoleProjectLifecycle(tc.statuses, 2, len(tc.statuses), false, false, false); got.Label != tc.label {
+			t.Errorf("statuses %v: got %q, want %q", tc.statuses, got.Label, tc.label)
+		}
+	}
+}
 
 func TestBuildConsoleProjectLifecycleUsesUpdatingForMixedLiveAndPending(t *testing.T) {
 	t.Parallel()

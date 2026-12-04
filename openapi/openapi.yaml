@@ -29072,7 +29072,13 @@ components:
       properties:
         label:
           type: string
-          description: An active rollout awaiting handoff may report Handoff pending when its destination was recently verified; unverified or unrelated failures retain their own state.
+          description: >-
+            Unknown means the current lifecycle could not be determined from runtime
+            observations, for example when they timed out, were stale, or lacked
+            readiness evidence. Unavailable means unavailability was confirmed,
+            not merely that an observation failed. An active rollout awaiting
+            handoff may report Handoff pending when its destination was recently
+            verified; unrelated failures retain their own state.
         live:
           type: boolean
         sync_mode:

@@ -397,21 +397,27 @@ func consoleObservedReadyForServing(app model.App) bool {
 }
 
 func consoleLifecyclePhase(app model.App) string {
-	if app.ObservedStatus == nil {
+	observed := app.ObservedStatus
+	if observed == nil {
 		phase := strings.TrimSpace(app.Status.Phase)
 		switch strings.ToLower(phase) {
-		case "deployed", "running", "ready", "active":
-			// The Console requests the live contract for lifecycle decisions. A
-			// legacy deployed field without an observed envelope is not enough to
-			// call the project Running.
-			return "unavailable"
+		case "", "deployed", "running", "ready", "active", "unavailable":
+			// Durable state alone cannot confirm current availability.
+			return "unknown"
 		default:
 			return phase
 		}
 	}
-	phase := strings.TrimSpace(app.ObservedStatus.Phase)
-	if phase == "deployed" && !consoleObservedReadyForServing(app) {
-		return "unavailable"
+	now := time.Now().UTC()
+	if !appobservation.StatusFresh(observed, now) ||
+		strings.TrimSpace(observed.ClusterID) == "" || strings.TrimSpace(observed.EvidenceSource) == "" {
+		return "unknown"
+	}
+	phase := normalizeConsoleText(observed.Phase)
+	if phase == "" || (phase == "deployed" && !appobservation.ReadyForServing(app, now)) {
+		// Failing the positive publication gate isn't proof of an outage.
+		// Preserve Unavailable only when the observer explicitly reports it.
+		return "unknown"
 	}
 	return phase
 }
@@ -425,15 +431,23 @@ func buildConsoleProjectLifecycle(statuses []string, appCount, serviceCount int,
 		}
 	}
 
+	observationLabel := ""
+	switch {
+	case containsConsoleStatus(normalized, "unavailable"):
+		observationLabel = "Unavailable"
+	case containsConsoleStatus(normalized, "unknown"):
+		observationLabel = "Unknown"
+	}
+	handoffPending := containsConsoleStatus(normalized, consoleHandoffPendingPhase)
+
 	switch {
 	case containsConsoleStatus(normalized, "deleting"):
 		return consoleProjectLifecycle{Label: "Deleting", Live: true, SyncMode: "active", Tone: "danger"}
 	case containsAnyConsoleStatus(normalized, []string{"error", "fail", "stopped"}):
 		return consoleProjectLifecycle{Label: "Error", Live: false, SyncMode: "passive", Tone: "danger"}
-	case containsAnyConsoleStatus(normalized, []string{"unknown", "unavailable"}) &&
-		containsConsoleStatus(normalized, consoleHandoffPendingPhase):
-		return consoleProjectLifecycle{Label: "Unavailable", Live: false, SyncMode: "passive", Tone: "warning"}
-	case containsConsoleStatus(normalized, consoleHandoffPendingPhase):
+	case handoffPending && observationLabel != "":
+		return consoleProjectLifecycle{Label: observationLabel, Live: false, SyncMode: "passive", Tone: "warning"}
+	case handoffPending:
 		return consoleProjectLifecycle{Label: "Handoff pending", Live: true, SyncMode: "active", Tone: "warning"}
 	case hasLiveApp && hasPendingApp:
 		return consoleProjectLifecycle{Label: "Updating", Live: true, SyncMode: "active", Tone: "info"}
@@ -443,8 +457,8 @@ func buildConsoleProjectLifecycle(statuses []string, appCount, serviceCount int,
 		return consoleProjectLifecycle{Label: "Building", Live: true, SyncMode: "active", Tone: "positive"}
 	case containsConsoleStatus(normalized, "deploying"):
 		return consoleProjectLifecycle{Label: "Deploying", Live: true, SyncMode: "active", Tone: "positive"}
-	case containsAnyConsoleStatus(normalized, []string{"unknown", "unavailable"}):
-		return consoleProjectLifecycle{Label: "Unavailable", Live: false, SyncMode: "passive", Tone: "warning"}
+	case observationLabel != "":
+		return consoleProjectLifecycle{Label: observationLabel, Live: false, SyncMode: "passive", Tone: "warning"}
 	case containsAnyConsoleStatus(normalized, []string{"queued", "pending", "migrating"}):
 		return consoleProjectLifecycle{Label: "Queued", Live: true, SyncMode: "active", Tone: "positive"}
 	case len(normalized) > 0 && everyConsoleStatusPaused(normalized):
