@@ -1,0 +1,26 @@
+{
+  "schema": "fugue.unselected-front-roll/v2",
+  "namespace": "fugue-system",
+  "group": "edge-group-country-de",
+  "node": "vps-84c8f0a9",
+  "address": "51.38.126.103",
+  "daemonSet": "fugue-edge-front-public-a-quality",
+  "daemonSetUID": "20d6ef69-23e2-42cd-8d8b-373572c89147",
+  "daemonSetGeneration": 2,
+  "oldUID": "0f5bf037-3bb4-4bda-8679-e4fcc193c2df",
+  "frontUID": "62f94d17-27c1-497f-a8df-344c2b6adf78",
+  "maxSessions": 0,
+  "probeFollowsServing": false,
+  "serving": {
+    "name": "fugue-front-serving-public-a",
+    "uid": "935d3d0b-7a46-434e-9054-185fa8f3a017",
+    "generation": 6,
+    "digest": "sha256:44ec8ad5bc502301e5b5e40096437705ff55eda43133b5ff382870109637beac"
+  },
+  "probe": {
+    "name": "fugue-front-probe-public-a",
+    "uid": "42e6c3fa-7159-4bd6-be9b-15eb8baf4173",
+    "generation": 1,
+    "digest": "sha256:c6df10700bc85fcc3e6d28119c5d94c836a394ab8dd76615d8b7f97abb4b282f"
+  }
+}

@@ -3,16 +3,23 @@ import argparse
 import ipaddress
 import json
 from pathlib import Path
+import re
 import subprocess
 
 from scripts import retire_front_hostport as transport
 
 
+PINNED_TRANSPORT = "fugue.unselected-front-roll/v2"
+
+
 def validate(config):
     require = transport.require
-    require(type(config) is dict and set(config) == set(
-        "schema namespace group node address daemonSet daemonSetUID daemonSetGeneration oldUID frontUID maxSessions serving probe".split()
-    ) and config["schema"] == "fugue.unselected-front-roll/v1", "exact unselected Front declaration required")
+    require(type(config) is dict, "exact unselected Front declaration required")
+    fields = set("schema namespace group node address daemonSet daemonSetUID daemonSetGeneration oldUID frontUID maxSessions serving probe".split())
+    pinned = config.get("schema") == PINNED_TRANSPORT
+    require(set(config) == fields | ({"probeFollowsServing"} if pinned else set())
+            and (type(config["probeFollowsServing"]) is bool if pinned else config["schema"] == "fugue.unselected-front-roll/v1"),
+            "exact unselected Front declaration required")
     require(all(transport.NAME.fullmatch(config[key]) for key in ("namespace", "group", "node", "daemonSet"))
             and all(transport.UID.fullmatch(config[key]) for key in ("daemonSetUID", "oldUID", "frontUID"))
             and config["oldUID"] != config["frontUID"], "invalid Front identities")
@@ -22,7 +29,9 @@ def validate(config):
     require(address.version == 4 and address.is_global and str(address) == config["address"], "invalid public ingress address")
     for key in ("serving", "probe"):
         item = config[key]
-        require(set(item) == {"name", "uid", "generation"} and transport.NAME.fullmatch(item["name"])
+        require(set(item) == {"name", "uid", "generation"} | ({"digest"} if pinned else set())
+                and (not pinned or re.fullmatch(r"sha256:[a-f0-9]{64}", item["digest"]))
+                and transport.NAME.fullmatch(item["name"])
                 and transport.UID.fullmatch(item["uid"]) and type(item["generation"]) is int and item["generation"] > 0,
                 "exact ingress generations required")
     require(config["serving"]["uid"] != config["probe"]["uid"] and config["serving"]["name"] != config["probe"]["name"],
@@ -64,6 +73,54 @@ def check_sessions(raw, maximum):
     return sessions
 
 
+def pinned_ingress(cluster, isolated_labels, old):
+    """Check the exact older transport shape without changing host-port retirement."""
+    c = cluster.c
+    svc, probe = (cluster.get("service", c[k]["name"]) for k in ("serving", "probe"))
+    selected = None
+    kube, stage, require = transport.kube, transport.stage, transport.require
+    for key, service in (("serving", svc), ("probe", probe)):
+        p, meta, spec = c[key], service["metadata"], service["spec"]
+        is_probe = key == "probe"
+        projected = transport.replacement.projection(spec, probe=is_probe)
+        annotations = meta["annotations"]
+        digest = kube.digest(projected)
+        require(meta["uid"] == p["uid"] and not meta.get("deletionTimestamp") and annotations[kube.GENERATION] == str(p["generation"])
+                and annotations[kube.DIGEST] == digest and spec["externalIPs"] == [c["address"]]
+                and meta["labels"]["app.kubernetes.io/managed-by"] == (kube.MANAGER if is_probe else stage.MANAGER)
+                and p["digest"] == digest,
+                "serving/probe immutable binding changed")
+        if not is_probe:
+            require(annotations["transport.fugue.dev/phase"] == "serving", "public Service is not serving")
+            picked = cluster.list("pods", "-n", cluster.ns, "-l", ",".join(f"{k}={v}" for k, v in spec["selector"].items()))
+            require(len(picked) == 1 and picked[0]["metadata"]["uid"] == c["frontUID"], "public Front Pod changed")
+            selected = picked[0]
+        else:
+            follows = annotations.get(kube.FOLLOWS_SERVING)
+            require(follows == (c["serving"]["uid"] if c["probeFollowsServing"] else None)
+                    and (follows is not None or kube.FOLLOWS_SERVING not in annotations) and spec["selector"] == svc["spec"]["selector"]
+                    and len(spec["ports"]) == 1 and spec["ports"][0]["port"] == 15443, "probe Service selected a different Front")
+        stage.selected_endpoint_witness(cluster.profile, {"name": meta["name"]}, cluster.profile, selected, service, probe=is_probe)
+    for service in cluster.list("services", "-A"):
+        meta, spec = service["metadata"], service["spec"]
+        selector = spec.get("selector")
+        public = set(spec.get("externalIPs") or [])
+        public.update(x["ip"] for x in (service.get("status") or {}).get("loadBalancer", {}).get("ingress", []) if x.get("ip"))
+        if c["address"] in public and meta["uid"] not in {c["serving"]["uid"], c["probe"]["uid"]}:
+            require(not any(p.get("protocol") == "TCP" and p["port"] in (80, 443, 15443) for p in spec.get("ports", [])),
+                    "another Service overlaps a current public listener")
+        if meta["namespace"] == cluster.ns and selector:
+            require(not all(isolated_labels.get(k) == v for k, v in selector.items()),
+                    "a Service selector could admit the isolated Front")
+            require(not all(old["metadata"]["labels"].get(k) == v for k, v in selector.items()),
+                        "a Service selector still targets the old Front")
+    for s in cluster.list("endpointslices", "-A"):
+        require(not any((x.get("targetRef") or {}).get("uid") == c["oldUID"] or old["status"]["podIP"] in x.get("addresses", [])
+                        for x in (s.get("endpoints") or [])),
+                "an EndpointSlice still targets the old Front")
+    return selected
+
+
 def observe(config, cluster):
     workload = cluster.get("daemonset", config["daemonSet"])
     labels = workload["spec"]["selector"]["matchLabels"]
@@ -71,7 +128,11 @@ def observe(config, cluster):
     selected = ",".join(f"{k}={v}" for k, v in sorted(labels.items()))
     old = check_workload(config, workload, cluster.list("pods", "-l", selected))
     cluster.no_worker_transaction()
-    current, _ = cluster.ingress(workload["spec"]["template"]["metadata"]["labels"], old)
+    labels = workload["spec"]["template"]["metadata"]["labels"]
+    if config["schema"] == PINNED_TRANSPORT:
+        current = pinned_ingress(cluster, labels, old)
+    else:
+        current, _ = cluster.ingress(labels, old)
     # Verify the old Front after probing the current public and probe inventory,
     # as close to the write as possible. The direct writer also checks the
     # prepared resource identity and immutable predecessor.
@@ -88,8 +149,12 @@ def observe(config, cluster):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("declaration", type=Path)
+    parser.add_argument("--target", required=True)
+    parser.add_argument("--namespace", required=True)
     args = parser.parse_args()
     config = validate(json.loads(args.declaration.read_text()))
+    transport.require((args.target, args.namespace) == (config["daemonSet"], config["namespace"]),
+                      "unselected Front declaration differs from the release target")
     print(json.dumps(observe(config, transport.Cluster(config)), sort_keys=True))
 
 
