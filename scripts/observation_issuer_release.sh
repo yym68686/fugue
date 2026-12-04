@@ -4,6 +4,7 @@ set -euo pipefail
 
 config=deploy/releases/observation-identity
 declaration="$config/comparison-worker-binding.json"
+backend="$config/backend-admission.json"
 phase=${1:?expected fence, select-comparison, comparison-preflight or comparison-verify}
 
 fence() {
@@ -22,7 +23,8 @@ fence() {
     scripts/test_prepare_passive_asn_comparison_worker_binding.py scripts/verify_passive_asn_comparison.py \
     scripts/passive_asn_comparison_access.py scripts/passive_asn_inventory_access.py scripts/passive_asn_serving_evidence.py \
     cmd/fugue-declarative-release internal/declarativerelease \
-    .github/workflows/ci.yml .github/actions/deploy-declarative-component
+    .github/workflows/ci.yml .github/actions/deploy-declarative-component \
+    ':(exclude,glob)internal/declarativerelease/**/*_test.go'
 }
 
 case "$phase" in
@@ -35,11 +37,20 @@ case "$phase" in
     test "$(git rev-parse HEAD^)" = "$BASE_SHA"
     printf '%s\n' "$SELECTED" | jq -e '. == ["observation-identity"]' >/dev/null
     changed=$(git diff --name-only "$BASE_SHA" HEAD)
-    test "$changed" = "$(printf '%s\n' "$declaration" "$config/intent.json" "$config/resources.json")"
+    if [[ "$changed" == "$(printf '%s\n' "$declaration" "$config/intent.json" "$config/resources.json")" ]]; then
+      mode=worker
+    elif [[ "$changed" == "$(printf '%s\n' "$backend" "$config/intent.json" "$config/resources.json")" ]]; then
+      test -f "$backend" && test ! -L "$backend"
+      mode=backends
+    else
+      echo 'expected exactly one issuer binding or backend-extension atom' >&2
+      exit 1
+    fi
     fence
     python3 -B -c 'import json,sys; from scripts.prepare_passive_asn_comparison_worker_binding import load_declaration; d=load_declaration(json.load(sys.stdin)); print("run="+d["stageRun"], "attempt="+d["stageAttempt"], "revision="+d["workerRevision"], sep="\n")' \
       <"$declaration" >>"$GITHUB_OUTPUT"
     printf 'selected=true\n' >>"$GITHUB_OUTPUT"
+    printf 'mode=%s\n' "$mode" >>"$GITHUB_OUTPUT"
     exit 0
     ;;
   comparison-preflight|comparison-verify) ;;
@@ -51,6 +62,11 @@ work="$RUNNER_TEMP/fugue-enrollment-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 source="$RUNNER_TEMP/fugue-comparison-stage-source-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 args=(--rollback-manifest "$work/rollback.json" --stage-receipt "$source/oci/fugue-observation-worker-artifact-receipt.json"
   --stage-result "$source/evidence/result.json")
+case "${COMPARISON_ADMISSION_MODE:?missing exact comparison admission mode}" in
+  worker) ;;
+  backends) args+=(--extend-backends) ;;
+  *) exit 2 ;;
+esac
 proof=scripts.prepare_passive_asn_comparison_worker_binding
 
 if [[ "$phase" == comparison-preflight ]]; then

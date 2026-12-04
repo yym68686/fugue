@@ -23,6 +23,7 @@ BACKEND_FIELDS = {"namespace", "serviceAccount", "serviceAccountUID", "kind", "n
 CONTAINERS = {"front": "edge-front", "dns": "dns"}
 DECLARATION = "backend-admission.json"
 MAX_PRIOR_ADMISSIONS = 7
+COMPARISON_BINDING_PREFIX = issuer.WORKER_V2_BINDINGS + "-compare-"
 
 
 def valid_backend(binding, selector, namespace):
@@ -209,6 +210,7 @@ def mounted_binding(manifest):
 def add_backends(previous, network, *, binding_name, backends, retained=()):
     """Add exact server identities only, retaining each prior immutable binding."""
     if (not DNS_NAME.fullmatch(binding_name) or not binding_name.startswith(issuer.WORKER_V2_BINDINGS + "-")
+            or binding_name.startswith(COMPARISON_BINDING_PREFIX)
             or type(backends) not in (list, tuple) or not 2 <= len(backends) <= 62):
         raise ProvisionError("backend admission requires a separate immutable binding and a bounded fleet")
 
@@ -217,7 +219,20 @@ def add_backends(previous, network, *, binding_name, backends, retained=()):
     ns = issuer.NAMESPACE
     baseline = by_key["ConfigMap", issuer.WORKER_V2_BINDINGS]
     document = json.loads(baseline["data"]["bindings.json"])
-    worker = document["bindings"][0]
+    incumbent = document["bindings"][0]
+    active = by_key["ConfigMap", mounted_binding(previous)]
+    installed = json.loads(active["data"]["bindings.json"])
+    worker = installed["bindings"][0]
+    expected_worker = incumbent
+    if "rollbackImage" in worker:
+        if (worker["rollbackImage"] != incumbent["image"] or worker["image"] == incumbent["image"]
+                or not PINNED_IMAGE.fullmatch(worker["image"])):
+            raise ProvisionError("backend admission cannot change the exact admitted Worker or its rollback")
+        expected_worker = {**incumbent, "image": worker["image"], "rollbackImage": incumbent["image"]}
+    if installed != {**document, "bindings": [
+            expected_worker, *(binding for binding, _ in sorted(retained, key=lambda entry: entry[0]["name"]))]}:
+        raise ProvisionError("active issuer binding differs from the reviewed Worker and backend history")
+    document["bindings"] = [worker]
 
     if ("ConfigMap", binding_name) in by_key:
         raise ProvisionError("backend admission must use a new immutable binding name")
@@ -280,20 +295,30 @@ def read_predecessor(revision, previous, standby, network, admission):
                                             text=True, timeout=10).strip()
         if not matches(installed, COMMIT) or git_json(installed, path) != manifest:
             raise ProvisionError("issuer predecessor differs from its installed manifest")
-        declared = load_declaration(git_json(installed, issuer.BASE / DECLARATION))
-        history.append((manifest, declared))
+        is_comparison = mounted_binding(manifest).startswith(COMPARISON_BINDING_PREFIX)
+        history.append((manifest, installed, is_comparison))
         revision = issuer.standby_predecessor(git_json(installed, issuer.BASE / "intent.json"))["revision"]
         manifest = git_json(revision, path)
     original = existing.read_binding_origin(revision)
     existing.verify_manifest(original, manifest, standby, network, admission)
-    retained, renewer = [], None
-    for expected, (name, helper, backends) in reversed(history):
-        if renewer is not None and helper != renewer:
-            raise ProvisionError("an incremental admission cannot change the renewer image")
-        manifest = add_backends(manifest, network, binding_name=name, backends=backends, retained=retained)
+    retained, renewer, worker_admitted = [], None, False
+    for expected, installed, is_comparison in reversed(history):
+        if is_comparison:
+            from scripts import prepare_passive_asn_comparison_worker_binding as worker_binding
+            if worker_admitted or not retained:
+                raise ProvisionError("comparison admission must follow the exact backend binding once")
+            declaration = worker_binding.load_declaration(git_json(installed, issuer.BASE / worker_binding.DECLARATION))
+            manifest = worker_binding.render(manifest, existing.binding_release(standby, admission), retained,
+                                             name=declaration["bindingName"], image=declaration["workerImage"])
+            worker_admitted = True
+        else:
+            name, helper, backends = load_declaration(git_json(installed, issuer.BASE / DECLARATION))
+            if renewer is not None and helper != renewer:
+                raise ProvisionError("an incremental admission cannot change the renewer image")
+            manifest = add_backends(manifest, network, binding_name=name, backends=backends, retained=retained)
+            retained, renewer = backends, helper
         if manifest != expected:
             raise ProvisionError("installed issuer predecessor exceeds its exact declaration")
-        retained, renewer = backends, helper
     return retained, renewer
 
 

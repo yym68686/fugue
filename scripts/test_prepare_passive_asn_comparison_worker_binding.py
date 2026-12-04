@@ -1,5 +1,9 @@
 from copy import deepcopy
 import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
@@ -15,11 +19,17 @@ class ComparisonWorkerBindingTest(TestCase):
     def setUp(self):
         setup = fixtures.ComparisonIssuerTest()
         setup.setUp()
+        self.setup = setup
+        setup.name = worker_admission.issuer.WORKER_V2_BINDINGS + "-backends"
         self.previous = setup.render()
         self.release = enrolled.binding_release(setup.standby, setup.admission)
         self.backends = setup.backends
         self.name = worker_admission.SUFFIX + "1"
         self.image = self.release["worker"]["image"].split("@")[0] + "@sha256:" + "a" * 64
+        self.declaration = {"schema": "fugue.passive-asn-comparison-binding/v1", "bindingName": self.name,
+                            "workerRevision": "f" * 40, "workerImage": self.image,
+                            "stageRun": "123456", "stageAttempt": "1"}
+        self.helper = "ghcr.io/yym68686/fugue-observation-identity@sha256:" + "5" * 64
 
     def render(self, previous=None, **options):
         return worker_admission.render(self.previous if previous is None else previous, self.release, self.backends,
@@ -57,6 +67,145 @@ class ComparisonWorkerBindingTest(TestCase):
         binding["data"]["bindings.json"] = json.dumps(body)
         with self.assertRaisesRegex(ProvisionError, "does not match"):
             self.render(changed)
+
+    def backend_declaration(self, name, backends):
+        return {"schema": "fugue.passive-asn-backend-admission/v1", "bindingName": name,
+                "renewerImage": self.helper,
+                "backends": [{"binding": binding, "selector": selector} for binding, selector in backends]}
+
+    def test_backend_extension_preserves_exact_worker_and_all_rollback_bindings(self):
+        installed = self.render()
+        extra = fixtures.backend("additional-front", "front", "6", "7")
+        all_backends = self.backends + [extra]
+        name = self.setup.name + "-inc"
+        options = {"backend_declaration": self.backend_declaration(name, all_backends)}
+        args = installed, {"revision": "e" * 40}, self.setup.standby, self.setup.network, self.setup.admission
+        with patch.object(backend_admission, "read_predecessor", return_value=(self.backends, self.helper)):
+            actual, forward, admitted, helper = worker_admission.release_manifest(*args, self.declaration, **options)
+            self.assertEqual((actual, admitted, helper), (name, all_backends, self.helper))
+            before, after = map(backend_admission.resource_index, (installed, forward))
+            self.assertEqual(backend_admission.mounted_binding(forward), name)
+            self.assertEqual({key: after[key] for key in before if key[0] == "ConfigMap"},
+                             {key: before[key] for key in before if key[0] == "ConfigMap"})
+            old, new = (json.loads(after["ConfigMap", key]["data"]["bindings.json"]) for key in (self.name, name))
+            self.assertEqual(new["bindings"][0], old["bindings"][0])
+            self.assertCountEqual(new["bindings"][1:], old["bindings"][1:] + [extra[0]])
+            with self.assertRaisesRegex(ProvisionError, "preserve the admitted Worker"):
+                worker_admission.release_manifest(*args, {**self.declaration, "workerImage": "other"}, **options)
+            with self.assertRaisesRegex(ProvisionError, "preserve the admitted renewer"):
+                worker_admission.release_manifest(*args, self.declaration, backend_declaration={
+                    **options["backend_declaration"], "renewerImage": self.helper[:-1] + "6"})
+            with self.assertRaisesRegex(ProvisionError, "retain existing"):
+                worker_admission.release_manifest(*args, self.declaration, backend_declaration=
+                                                  self.backend_declaration(name, [self.backends[1], extra]))
+
+    def test_replays_backend_then_worker_then_backend_without_accepting_changed_history(self):
+        base, first, enrolled_worker, extension = (str(i) * 40 for i in range(1, 5))
+        extra = fixtures.backend("additional-front", "front", "6", "7")
+        all_backends = self.backends + [extra]
+        final_name = self.setup.name + "-again"
+        intermediate = self.render()
+        final = backend_admission.add_backends(intermediate, self.setup.network, binding_name=final_name,
+                                               backends=all_backends, retained=self.backends)
+        path = worker_admission.issuer.BASE / "resources.json"
+        files = {(base, path): self.setup.previous, (first, path): self.previous,
+                 (enrolled_worker, path): intermediate, (extension, path): final,
+                 (first, path.parent / backend_admission.DECLARATION):
+                     self.backend_declaration(self.setup.name, self.backends),
+                 (enrolled_worker, path.parent / worker_admission.DECLARATION): self.declaration,
+                 (extension, path.parent / backend_admission.DECLARATION):
+                     self.backend_declaration(final_name, all_backends)}
+        for rev, predecessor in ((first, base), (enrolled_worker, first), (extension, enrolled_worker)):
+            files[rev, path.parent / "intent.json"] = {
+                "component": "observation-identity", "expectedPreviousPresent": True,
+                "expectedPreviousOciRevision": predecessor, "expectedPreviousConfigSha": predecessor,
+                "expectedPreviousManifestSha": predecessor, "expectedPreviousImageDigest": "sha256:" + "0" * 64,
+                "generation": 5, "rollback": "previous-git-lkg",
+            }
+        options = self.setup.standby, self.setup.network, self.setup.admission
+        with (patch.object(backend_admission, "git_json", side_effect=lambda *key: files[key]),
+              patch.object(backend_admission.subprocess, "check_output", side_effect=lambda argv, **_: argv[-3] + "\n"),
+              patch.object(enrolled, "read_binding_origin", return_value=self.setup.original)):
+            self.assertEqual(backend_admission.read_predecessor(extension, final, *options),
+                             (all_backends, self.helper))
+            files[enrolled_worker, path.parent / worker_admission.DECLARATION] = {
+                **self.declaration, "workerImage": self.image[:-1] + "c"}
+            with self.assertRaisesRegex(ProvisionError, "exceeds its exact declaration"):
+                backend_admission.read_predecessor(extension, final, *options)
+
+    def test_selector_accepts_distinct_git_atoms_and_rejects_mixed_changes(self):
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as temporary:
+            checkout = Path(temporary)
+
+            def git(*args):
+                return subprocess.run(["git", *args], cwd=checkout, text=True, capture_output=True,
+                                      check=True, timeout=10).stdout.strip()
+
+            git("init", "-q", "-b", "main")
+            git("remote", "add", "origin", ".")
+            config = checkout / worker_admission.issuer.BASE
+            config.mkdir(parents=True)
+            files = {"intent.json": "0", "resources.json": "0", backend_admission.DECLARATION: "0"}
+            for name, value in files.items():
+                (config / name).write_text(value)
+
+            def commit():
+                git("add", ".")
+                git("-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture",
+                    "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
+                return git("rev-parse", "HEAD")
+
+            base = commit()
+            output = checkout / "github-output"
+
+            def select(base, components='["observation-identity"]'):
+                output.unlink(missing_ok=True)
+                return subprocess.run(
+                    ["bash", str(root / "scripts/observation_issuer_release.sh"), "select-comparison"],
+                    cwd=checkout, env={**os.environ, "PYTHONPATH": str(root), "BASE_SHA": base,
+                                       "SELECTED": components, "GITHUB_OUTPUT": str(output)},
+                    text=True, capture_output=True, timeout=15,
+                )
+
+            (config / worker_admission.DECLARATION).write_text(json.dumps(self.declaration))
+            for number, mode in enumerate(("worker", "backends", "mixed"), start=1):
+                if mode != "worker":
+                    (config / backend_admission.DECLARATION).write_text(str(number))
+                if mode == "mixed":
+                    (config / worker_admission.DECLARATION).write_text(json.dumps({
+                        **self.declaration, "bindingName": self.name + "-new"}))
+                for name in ("intent.json", "resources.json"):
+                    (config / name).write_text(str(number))
+                candidate = commit()
+                result = select(base)
+                if mode == "mixed":
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("expected exactly one issuer", result.stderr)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("mode=" + mode + "\n", output.read_text())
+                    self.assertNotEqual(select(base, '["api","observation-identity"]').returncode, 0)
+                base = candidate
+
+            def fence():
+                return subprocess.run(
+                    ["bash", str(root / "scripts/observation_issuer_release.sh"), "fence"],
+                    cwd=checkout, text=True, capture_output=True, timeout=15,
+                )
+
+            shared = checkout / "internal/declarativerelease"
+            shared.mkdir(parents=True)
+            (shared / "other_release_test.go").write_text("test fixture\n")
+            fixture_revision = commit()
+            git("checkout", "-q", "--detach", base)
+            safe = fence()
+            self.assertEqual(safe.returncode, 0, safe.stderr)
+            git("checkout", "-q", "main")
+            (shared / "runtime.go").write_text("runtime input\n")
+            commit()
+            git("checkout", "-q", "--detach", fixture_revision)
+            self.assertNotEqual(fence().returncode, 0)
 
     def test_pins_the_stage_evidence_artifact_and_unchanged_api_writer(self):
         setup = stage_fixtures.StagedComparisonTest()

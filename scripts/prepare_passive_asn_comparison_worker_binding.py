@@ -17,7 +17,7 @@ from scripts.verify_observation_rollback_floor import checked_rollback
 from scripts.verify_observation_writer_handoff import COMMIT, matches
 
 
-SUFFIX = issuer.WORKER_V2_BINDINGS + "-compare-"
+SUFFIX = comparison.COMPARISON_BINDING_PREFIX
 DECLARATION = "comparison-worker-binding.json"
 RUN = r"[1-9][0-9]{5,19}"
 ATTEMPT = r"[1-9][0-9]{0,4}"
@@ -109,7 +109,8 @@ def verify_issuer_replacement(before, after, binding_name):
 
 
 def observe_worker(provision, *, template, rollback_template, release, candidate, incumbent, helper, dns_nodes,
-                   evidence, usable, clock=time.time, monotonic=time.monotonic, sleep=time.sleep):
+                   evidence, usable, require_stage_pod=True, clock=time.time, monotonic=time.monotonic,
+                   sleep=time.sleep):
     def rollback():
         floor = checked_rollback(
             provision, "observation-worker", candidate,
@@ -126,7 +127,7 @@ def observe_worker(provision, *, template, rollback_template, release, candidate
     before = stage.worker_snapshot(*args)
     live, runtime = before
     pod, uid = live[2][0]
-    if uid != evidence["podUID"] or live[1] != evidence["generation"]:
+    if require_stage_pod and (uid != evidence["podUID"] or live[1] != evidence["generation"]):
         raise ProvisionError("active Worker does not match the exact no-grant rollout evidence")
     if usable:
         # Wait for initial acquisition only. One fresh usable sample is enough;
@@ -156,7 +157,33 @@ def check_issuer_floor(provision, live, previous_name, binding_name, predecessor
         verify_lkg_template=lambda obj, _: issuer.active_template(obj, None, binding_name=previous_name),
     )
     if floor != (predecessor["revision"], predecessor["image"]):
-        raise ProvisionError("comparison issuer rollback differs from the exact backend admission")
+        raise ProvisionError("comparison issuer rollback differs from its exact predecessor")
+
+
+def release_manifest(previous, predecessor, original, network, admission, declaration, backend_declaration=None):
+    backends, helper = comparison.read_predecessor(predecessor["revision"], previous, original, network, admission)
+    release = stage.binding.binding_release(original, admission)
+    if backend_declaration is None:
+        name = declaration["bindingName"]
+        return name, render(previous, release, backends, name=name, image=declaration["workerImage"]), (), None
+
+    # An added backend must not remove the existing comparison recipient or
+    # widen its Worker privileges. Prove the active binding independently of
+    # the commit selecting the next batch.
+    indexed = comparison.resource_index(previous)
+    origin = indexed["ConfigMap", declaration["bindingName"]]
+    active = indexed["ConfigMap", comparison.mounted_binding(previous)]
+    worker = issuer.binding_map(release)["bindings"][0]
+    worker = {**worker, "image": declaration["workerImage"], "rollbackImage": worker["image"]}
+    for configmap in (origin, active):
+        if json.loads(configmap["data"]["bindings.json"])["bindings"][0] != worker:
+            raise ProvisionError("backend extension must preserve the admitted Worker and enrollment rollback")
+
+    name, renewer, complete = comparison.load_declaration(backend_declaration)
+    if renewer != helper:
+        raise ProvisionError("backend extension must preserve the admitted renewer image")
+    forward = comparison.add_backends(previous, network, binding_name=name, backends=complete, retained=backends)
+    return name, forward, complete, renewer
 
 
 def main():
@@ -168,6 +195,7 @@ def main():
     parser.add_argument("--before")
     parser.add_argument("--receipt")
     parser.add_argument("--revision")
+    parser.add_argument("--extend-backends", action="store_true")
     args = parser.parse_args()
 
     def read(path):
@@ -182,11 +210,10 @@ def main():
         if stage.binding.requires_continuous_renewal(initial_admission):
             raise ProvisionError("comparison issuer release must preserve the recorded renewal decision")
         declaration = load_declaration(read(base / DECLARATION))
-        name = declaration["bindingName"]
         prior_name = comparison.mounted_binding(previous)
-        backends, _ = comparison.read_predecessor(predecessor["revision"], previous, original, network, initial_admission)
-        forward = render(previous, stage.binding.binding_release(original, initial_admission), backends,
-                         name=name, image=declaration["workerImage"])
+        backend_declaration = read(base / comparison.DECLARATION) if args.extend_backends else None
+        name, forward, extended, server_helper = release_manifest(
+            previous, predecessor, original, network, initial_admission, declaration, backend_declaration)
         if args.mode == "render":
             print(json.dumps(forward, separators=(",", ":")))
             return
@@ -213,21 +240,28 @@ def main():
         candidate = staged_target(declaration, read(args.stage_receipt), evidence, incumbent)
         provision = issuer.EnrollmentProvision(read(worker_dir / "database.json"))
         worker_inputs = dict(template=template, rollback_template=rollback_template, release=release,
-                             candidate=candidate, incumbent=incumbent, helper=helper, dns_nodes=dns_nodes, evidence=evidence)
+                             candidate=candidate, incumbent=incumbent, helper=helper, dns_nodes=dns_nodes,
+                             evidence=evidence, require_stage_pod=not args.extend_backends)
 
         def issuer_snapshot(manifest, binding_name, workload):
             return comparison.hydrate_live(provision, previous, manifest, original, network, initial_admission,
                                            binding_name, workload)
 
+        def backend_snapshot():
+            return comparison.observe_backends(provision, original, extended, server_helper) if extended else None
+
+        backends = backend_snapshot()
         if args.mode == "preflight":
             live = issuer_snapshot(previous, prior_name, predecessor)
-            worker = observe_worker(provision, **worker_inputs, usable=False)
+            worker = observe_worker(provision, **worker_inputs, usable=args.extend_backends)
             if provision.get("configmap", name, optional=True) is not None:
                 raise ProvisionError("comparison binding exists outside the checked predecessor")
             if issuer_snapshot(previous, prior_name, predecessor) != live:
                 raise ProvisionError("issuer changed while gathering the comparison admission baseline")
         else:
             before = read(args.before)
+            if before.get("backends") != backends:
+                raise ProvisionError("diagnostic backends changed during issuer delivery")
             delivered = issuer.standby.exact_component(read(args.receipt), args.revision)
             live = issuer_snapshot(forward, name, delivered)
             verify_issuer_replacement(before["issuer"], live, name)
@@ -239,8 +273,13 @@ def main():
                 raise ProvisionError("issuer changed after verifying current credential availability")
             check_issuer_floor(provision, delivered, prior_name, name, predecessor)
 
-        print(json.dumps({"issuer": live, "worker": worker, "passiveASNOwner": "api",
-                          "continuousRenewalObservation": "skipped"}, sort_keys=True))
+        if extended and backend_snapshot() != backends:
+            raise ProvisionError("diagnostic backends changed while verifying the issuer")
+        result = {"issuer": live, "worker": worker, "passiveASNOwner": "api",
+                  "continuousRenewalObservation": "skipped"}
+        if extended:
+            result["backends"] = backends
+        print(json.dumps(result, sort_keys=True))
     except ProvisionError as exc:
         parser.exit(1, f"Passive ASN comparison issuer release stopped: {exc}\n")
     except (KeyError, TypeError, ValueError, OSError, AttributeError, StopIteration, subprocess.SubprocessError):

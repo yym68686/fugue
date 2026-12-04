@@ -157,6 +157,12 @@ rollback, then checks effective database and Kubernetes denials and fresh
 metrics showing zero backend reads. An explicit current credential observation
 does not reopen the skipped continuous renewal window.
 
+Later backend-only issuer releases preserve the exact comparison Worker and
+its enrollment-only rollback image, and retain all previously installed
+binding maps unchanged. They verify a currently usable credential on the
+same live Worker across the issuer release, and still grant no comparison
+data access. Do not treat issuer admission as a successful comparison.
+
 For an otherwise unisolated DaemonSet, `scripts/passive_asn_backend_policy.py`
 plans a diagnostic ingress policy against the current Pod inventory and existing
 policies. It preserves the explicitly reviewed public and health ports, adds
