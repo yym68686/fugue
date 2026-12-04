@@ -17,6 +17,9 @@ READ_FUNCTIONS = (
     "classification_witness_v1()",
     "classification_samples_v1(text[],text,timestamptz)",
 )
+TABLE_PRIVILEGES = "SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER"
+COLUMN_PRIVILEGES = "SELECT,INSERT,UPDATE,REFERENCES"
+SAMPLE_TABLE = "public.fugue_edge_network_samples"
 
 
 def comparison_access_sql(provision, secret_uid, *, enabled):
@@ -26,8 +29,6 @@ def comparison_access_sql(provision, secret_uid, *, enabled):
     role = provision.config["role"]
     functions = ", ".join(f"{SCHEMA}.{name}" for name in READ_FUNCTIONS)
     admitted = ", ".join(f"to_regprocedure('{SCHEMA}.{name}')" for name in READ_FUNCTIONS)
-    privileges = "SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER"
-    columns = "SELECT,INSERT,UPDATE,REFERENCES"
     if enabled:
         acl = f"GRANT USAGE ON SCHEMA {SCHEMA} TO {role};\nGRANT EXECUTE ON FUNCTION {functions} TO {role};"
     else:
@@ -60,12 +61,13 @@ BEGIN
     IF has_schema_privilege('{role}', '{SCHEMA}', 'CREATE') OR EXISTS (
         SELECT FROM pg_class c
         WHERE c.relnamespace = to_regnamespace('{SCHEMA}') AND c.relkind IN ('r','p','v','m','f')
-        AND (has_table_privilege('{role}', c.oid, '{privileges}')
-             OR has_any_column_privilege('{role}', c.oid, '{columns}'))
+        AND (has_table_privilege('{role}', c.oid, '{TABLE_PRIVILEGES}')
+             OR has_any_column_privilege('{role}', c.oid, '{COLUMN_PRIVILEGES}'))
     ) OR EXISTS (
         SELECT FROM pg_proc p WHERE p.pronamespace = to_regnamespace('{SCHEMA}')
         AND p.oid <> ALL(reader_functions) AND has_function_privilege('{role}', p.oid, 'EXECUTE')
-    ) THEN
+    ) OR has_table_privilege('{role}', '{SAMPLE_TABLE}', '{TABLE_PRIVILEGES}')
+      OR has_any_column_privilege('{role}', '{SAMPLE_TABLE}', '{COLUMN_PRIVILEGES}') THEN
         RAISE EXCEPTION 'Passive ASN observation role already has excess authority';
     END IF;
 END

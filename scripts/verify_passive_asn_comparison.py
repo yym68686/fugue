@@ -8,7 +8,7 @@ import time
 from scripts import observe_passive_asn_enrollment_prerequisites as gate
 from scripts import passive_asn_serving_evidence as serving
 from scripts import verify_observation_worker_enrollment as enrolled
-from scripts.passive_asn_comparison_access import READ_FUNCTIONS, SCHEMA
+from scripts.passive_asn_comparison_access import COLUMN_PRIVILEGES, READ_FUNCTIONS, SAMPLE_TABLE, SCHEMA, TABLE_PRIVILEGES
 from scripts.provision_observation_worker_database import ProvisionError
 from scripts.verify_observation_worker_enrollment import parse_passive_metrics
 
@@ -60,13 +60,16 @@ WITH required AS (SELECT unnest(ARRAY[{admitted}]) AS oid)
 SELECT fugue_passive_asn.owner_v1()
 WHERE has_schema_privilege('{role}', '{SCHEMA}', 'USAGE')
   AND NOT has_schema_privilege('{role}', '{SCHEMA}', 'CREATE')
+  AND NOT EXISTS (SELECT FROM (VALUES ('{SAMPLE_TABLE}'), ('public.fugue_meta')) AS private(name)
+      WHERE has_table_privilege('{role}', private.name, '{TABLE_PRIVILEGES}')
+         OR has_any_column_privilege('{role}', private.name, '{COLUMN_PRIVILEGES}'))
   AND NOT EXISTS (SELECT FROM required WHERE oid IS NULL OR NOT has_function_privilege('{role}', oid, 'EXECUTE'))
   AND NOT EXISTS (SELECT FROM pg_catalog.pg_proc p WHERE p.pronamespace=to_regnamespace('{SCHEMA}')
       AND p.oid NOT IN (SELECT oid FROM required) AND has_function_privilege('{role}', p.oid, 'EXECUTE'))
   AND NOT EXISTS (SELECT FROM pg_catalog.pg_class c
       WHERE c.relnamespace=to_regnamespace('{SCHEMA}') AND c.relkind IN ('r','p','m','v','f')
-        AND (has_table_privilege('{role}', c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
-          OR has_any_column_privilege('{role}', c.oid, 'SELECT,INSERT,UPDATE,REFERENCES')));
+        AND (has_table_privilege('{role}', c.oid, '{TABLE_PRIVILEGES}')
+          OR has_any_column_privilege('{role}', c.oid, '{COLUMN_PRIVILEGES}')));
 COMMIT;
 """).splitlines()
     if records != ["1", "api"]:

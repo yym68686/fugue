@@ -62,6 +62,7 @@ CREATE TABLE public.fugue_meta (owner text);
 INSERT INTO public.fugue_meta VALUES ('api');
 GRANT SELECT ON public.fugue_meta TO {SCHEMA_OWNER};
 CREATE TABLE public.fugue_platform_quality_evidence (id text);
+CREATE TABLE public.fugue_edge_network_samples (id text);
 CREATE SCHEMA fugue_passive_asn;
 CREATE TABLE fugue_passive_asn.inventory (id text);
 CREATE FUNCTION fugue_passive_asn.owner_v1() RETURNS text LANGUAGE sql SECURITY DEFINER
@@ -86,6 +87,9 @@ CREATE FUNCTION fugue_passive_asn.owner_v1() RETURNS text LANGUAGE sql SECURITY 
         run(f"GRANT SELECT(id) ON fugue_passive_asn.inventory TO {ROLE};")
         self.assertIn("excess authority", run(grant, ok=False))
         run(f"REVOKE SELECT(id) ON fugue_passive_asn.inventory FROM {ROLE};")
+        run(f"GRANT SELECT(id) ON public.fugue_edge_network_samples TO {ROLE};")
+        self.assertIn("excess authority", run(grant, ok=False))
+        run(f"REVOKE SELECT(id) ON public.fugue_edge_network_samples FROM {ROLE};")
         run(f"GRANT EXECUTE ON FUNCTION fugue_passive_asn.samples_v1() TO {ROLE};")
         self.assertIn("excess authority", run(grant, ok=False))
         run(f"REVOKE EXECUTE ON FUNCTION fugue_passive_asn.samples_v1() FROM {ROLE};")
@@ -107,15 +111,20 @@ CREATE FUNCTION fugue_passive_asn.owner_v1() RETURNS text LANGUAGE sql SECURITY 
                         observe_access(provision, primary)
             self.assertEqual(run(f"SET ROLE {ROLE}; SELECT fugue_passive_asn.owner_v1();"), "api")
             for statement in ("SELECT * FROM fugue_passive_asn.inventory",
+                              "SELECT * FROM public.fugue_edge_network_samples",
                               "SELECT fugue_passive_asn.save_checkpoint_v1('{}')",
                               "SELECT fugue_passive_asn.samples_v1()"):
                 self.assertIn("permission denied", run(f"SET ROLE {ROLE}; {statement};", ok=False))
+            run(f"GRANT UPDATE(id) ON public.fugue_edge_network_samples TO {ROLE};")
+            with self.assertRaisesRegex(ProvisionError, "permissions or API custody"):
+                observe_access(provision, primary)
+            run(f"REVOKE UPDATE(id) ON public.fugue_edge_network_samples FROM {ROLE};")
             run(revoke)
             self.assertIn("permission denied", run(f"SET ROLE {ROLE}; SELECT fugue_passive_asn.owner_v1();", ok=False))
             self.assertEqual(run("SELECT fugue_passive_asn.owner_v1();"), "api")
         finally:
             run(f"""DROP SCHEMA fugue_passive_asn CASCADE;
-DROP TABLE public.fugue_meta, public.fugue_platform_quality_evidence;
+DROP TABLE public.fugue_meta, public.fugue_platform_quality_evidence, public.fugue_edge_network_samples;
 DROP ROLE {ROLE}, {SCHEMA_OWNER};""")
 
 
