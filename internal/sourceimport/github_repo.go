@@ -21,16 +21,21 @@ type clonedGitHubRepo struct {
 	DefaultAppName    string
 }
 
-func gitHubAuthConfigArgs(repoAuthToken string) []string {
+const gitHubAuthConfigKey = "http.https://github.com/.extraheader"
+
+func gitHubAuthHeader(repoAuthToken string) string {
 	repoAuthToken = strings.TrimSpace(repoAuthToken)
 	if repoAuthToken == "" {
-		return nil
+		return ""
 	}
-	header := "AUTHORIZATION: basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+repoAuthToken))
-	return []string{
-		"-c",
-		"http.https://github.com/.extraheader=" + header,
+	return "AUTHORIZATION: basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+repoAuthToken))
+}
+
+func gitHubAuthConfigArgs(repoAuthToken string) []string {
+	if header := gitHubAuthHeader(repoAuthToken); header != "" {
+		return []string{"-c", gitHubAuthConfigKey + "=" + header}
 	}
+	return nil
 }
 
 func gitCommandArgsWithGitHubAuth(repoAuthToken string, args ...string) []string {
@@ -43,26 +48,60 @@ func gitCommandEnv() map[string]string {
 	}
 }
 
+// The controller has already resolved the source SHA. Fetch that object rather
+// than cloning the branch tip again, which may have changed while queued. Only
+// initialize submodules after checking out the pinned tree and its gitlinks.
+const pinnedGitHubCheckout = `set -eu
+repo_url=$1
+repo_dir=$2
+commit=$3
+case "$commit" in
+  *[!0-9a-f]*|'') echo >&2 'invalid pinned Git commit ID'; exit 1 ;;
+esac
+if [ "${#commit}" -ne 40 ]; then
+  echo >&2 'invalid pinned Git commit ID'
+  exit 1
+fi
+git init -q -- "$repo_dir"
+git -C "$repo_dir" remote add -- origin "$repo_url"
+git -C "$repo_dir" fetch --no-tags --no-recurse-submodules --depth=1 origin "$commit"
+actual=$(git -C "$repo_dir" rev-parse --verify 'FETCH_HEAD^{commit}')
+if [ "$actual" != "$commit" ]; then
+  echo >&2 'fetched Git commit does not match pinned commit'
+  exit 1
+fi
+git -C "$repo_dir" checkout --quiet --detach "$actual"
+git -C "$repo_dir" submodule update --init --recursive --depth 1 --checkout
+printf 'Fugue checked out pinned Git commit %s\n' "$actual"
+`
+
 func buildGitCloneInitContainers(repoURL, branch, commitSHA, repoAuthToken string) []map[string]any {
-	containers := []map[string]any{
-		{
-			"name":         "git-clone",
-			"image":        defaultGitCloneImage,
-			"command":      append([]string{"git"}, gitCommandArgsWithGitHubAuth(repoAuthToken, gitCloneArgs(repoURL, "/workspace/repo", branch)...)...),
-			"env":          []map[string]any{{"name": "GIT_TERMINAL_PROMPT", "value": "0"}},
-			"volumeMounts": []map[string]any{{"name": "workspace", "mountPath": "/workspace"}},
-		},
+	const repoDir = "/workspace/repo"
+	name := "git-clone"
+	var command []string
+	env := []map[string]any{{"name": "GIT_TERMINAL_PROMPT", "value": "0"}}
+	if commit := strings.TrimSpace(commitSHA); commit != "" {
+		name = "git-checkout"
+		command = []string{"/bin/sh", "-c", pinnedGitHubCheckout, "fugue-git-checkout", repoURL, repoDir, commit}
+	} else {
+		command = append([]string{"git"}, gitCloneArgs(repoURL, repoDir, branch)...)
 	}
-	if strings.TrimSpace(commitSHA) == "" {
-		return containers
+	if header := gitHubAuthHeader(repoAuthToken); header != "" {
+		// Pass the same GitHub-scoped credential to fetch and recursive submodule
+		// Git processes without putting it in command arguments or .git/config.
+		env = append(env,
+			map[string]any{"name": "GIT_CONFIG_COUNT", "value": "1"},
+			map[string]any{"name": "GIT_CONFIG_KEY_0", "value": gitHubAuthConfigKey},
+			map[string]any{"name": "GIT_CONFIG_VALUE_0", "value": header},
+		)
 	}
-	return append(containers, map[string]any{
-		"name":         "git-checkout",
+	return []map[string]any{{
+		"name":         name,
 		"image":        defaultGitCloneImage,
-		"command":      []string{"git", "-C", "/workspace/repo", "checkout", strings.TrimSpace(commitSHA)},
-		"env":          []map[string]any{{"name": "GIT_TERMINAL_PROMPT", "value": "0"}},
+		"command":      command,
+		"env":          env,
 		"volumeMounts": []map[string]any{{"name": "workspace", "mountPath": "/workspace"}},
-	})
+	}}
 }
 
 func (i *Importer) cloneGitHubRepo(ctx context.Context, repoURL, repoAuthToken, branch, tempPrefix string) (clonedGitHubRepo, error) {
