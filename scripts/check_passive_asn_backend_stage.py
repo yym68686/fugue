@@ -1,0 +1,138 @@
+"""Verify the proposed dormant backend wiring against its live predecessor."""
+
+import argparse
+from copy import deepcopy
+import json
+from pathlib import Path
+import subprocess
+
+from scripts import check_unselected_dns_roll as inventory
+from scripts import deploy_passive_asn_enrollment as enrollment
+from scripts import passive_asn_backend_policy as network
+from scripts import prepare_passive_asn_server_diagnostics as wiring
+from scripts import prestage_passive_asn_front_accounts as accounts
+from scripts.verify_observation_writer_handoff import COMMIT, matches
+from scripts.verify_observation_worker_enrollment import HELPER
+
+
+CONTAINERS = {"front": "edge-front", "dns": "dns"}
+ISSUER = "fugue-observation-identity"
+TRUST = ISSUER + "-r1"
+
+
+def plan(previous, declaration, daemonset, pods, policies, account, issuer, trust):
+    fields = {"schema", "role", "issuerRevision", "renewerImage"}
+    if (not isinstance(declaration, dict) or declaration.keys() != fields
+            or declaration["schema"] != "fugue.passive-asn-backend-stage/v1"
+            or declaration["role"] not in CONTAINERS or not matches(declaration["issuerRevision"], COMMIT)
+            or not matches(declaration["renewerImage"], HELPER)):
+        raise ValueError("invalid diagnostic backend stage declaration")
+    role = declaration["role"]
+    meta, status, current = (daemonset[k] for k in ("metadata", "status", "spec"))
+    namespace, workload = meta["namespace"], meta["name"]
+    if (meta.get("deletionTimestamp") or status.get("observedGeneration") != meta["generation"]
+            or any(status.get(k) != 1 for k in ("desiredNumberScheduled", "numberReady", "updatedNumberScheduled"))):
+        raise ValueError("diagnostic predecessor is not a settled standby")
+    issuer_meta = issuer["metadata"]
+    issuer_status = issuer["status"]
+    issuer_spec = issuer["spec"]["template"]["spec"]
+    if (issuer.get("kind") != "Deployment" or issuer_meta["name"] != ISSUER
+            or issuer_meta["namespace"] != namespace or issuer_meta.get("deletionTimestamp")
+            or issuer_meta.get("annotations", {}).get("fugue.pro/production-config-sha") != declaration["issuerRevision"]
+            or issuer_status.get("observedGeneration") != issuer_meta["generation"]
+            or any(issuer_status.get(k) != 1 for k in ("replicas", "readyReplicas", "updatedReplicas"))
+            or [(c["name"], c["image"]) for c in issuer_spec["containers"]] !=
+               [("observation-identity", declaration["renewerImage"])]
+            or [volume["configMap"]["name"] for volume in issuer_spec["volumes"] if volume["name"] == "bindings"] !=
+               [enrollment.WORKER_V2_BINDINGS]):
+        raise ValueError("diagnostic helper is not the verified deployed issuer image")
+    if (trust.get("kind") != "ConfigMap" or trust["metadata"]["name"] != TRUST or trust["metadata"]["namespace"] != namespace
+            or trust["metadata"].get("deletionTimestamp") or trust.get("immutable") is not True
+            or trust.get("binaryData") or set(trust["data"]) != {"diagnostic-ca.crt", "issuer-tls-ca.crt"}
+            or any(not data.startswith("-----BEGIN CERTIFICATE-----") or len(data) > 4096 for data in trust["data"].values())):
+        raise ValueError("diagnostic public roots do not match the immutable trust projection")
+
+    expected = deepcopy(previous)
+    [base] = [obj for obj in expected["items"] if obj["kind"] == "DaemonSet"]
+    if (base["metadata"]["name"] != workload or base["metadata"]["namespace"] != namespace
+            or base["spec"]["selector"] != current["selector"]):
+        raise ValueError("backend release selector or identity differs from the live predecessor")
+    spec = base["spec"]["template"]["spec"]
+    live_spec = current["template"]["spec"]
+    if live_spec.get("serviceAccountName", "default") != spec.get("serviceAccountName", "default"):
+        raise ValueError("backend predecessor account changed")
+    if spec.get("serviceAccountName", "default") == "default":
+        if role != "front" or account is not None or any(obj["kind"] == "ServiceAccount" for obj in expected["items"]):
+            raise ValueError("cannot adopt an unexpected diagnostic ServiceAccount")
+        spec["serviceAccountName"] = workload
+        expected["items"].append(accounts.resource(namespace, {"workload": workload, "workloadUID": meta["uid"]}))
+    else:
+        if (spec["serviceAccountName"] != workload or account is None or account["metadata"]["name"] != workload
+                or account["metadata"]["namespace"] != namespace or account["metadata"].get("deletionTimestamp")
+                or account.get("automountServiceAccountToken") is not False
+                or account.get("secrets") or account.get("imagePullSecrets")):
+            raise ValueError("diagnostic backend account is not credential-free")
+
+    expected = wiring.prepare(expected, kind="DaemonSet", workload=workload, container=CONTAINERS[role],
+                              role=role, account=workload, renewer_image=declaration["renewerImage"],
+                              trust=TRUST, origin=f"https://{ISSUER}.{namespace}.svc:8443")
+    target = deepcopy(next(obj for obj in expected["items"] if obj["kind"] == "DaemonSet"))
+    target["metadata"]["uid"] = meta["uid"]
+    policy = network.plan(target, policies, pods, role=role)
+    expected["items"].append(policy)
+    return expected, {"backendUID": meta["uid"], "generation": meta["generation"], "policy": policy["metadata"]["name"],
+                      "issuerUID": issuer_meta["uid"], "issuerGeneration": issuer_meta["generation"],
+                      "trustUID": trust["metadata"]["uid"],
+                      "accountUID": account["metadata"]["uid"] if account is not None else None}
+
+
+def verify(previous, forward, declaration, daemonset, pods, policies, account, issuer, trust):
+    expected, evidence = plan(previous, declaration, daemonset, pods, policies, account, issuer, trust)
+    if expected != forward:
+        raise ValueError("backend rollout changes resources beyond the reviewed diagnostic wiring")
+    return evidence
+
+
+def observe(previous, forward, declaration, namespace, workload, *, read=inventory.kubectl, access=accounts.kube):
+    def get(resource, name):
+        return read("get", resource, name, "-n", namespace, "-o", "json")
+
+    def snapshot():
+        pod_list = read("get", "pods", "-n", namespace, "-o", "json")
+        policy_list = read("get", "networkpolicies", "-n", namespace, "-o", "json")
+        if any(obj.get("metadata", {}).get("continue") for obj in (pod_list, policy_list)):
+            raise ValueError("diagnostic backend inventory is incomplete")
+        # An absent ServiceAccount is permitted only for an unselected Front
+        # whose reviewed resource set creates it before the DaemonSet rolls.
+        service_accounts = read("get", "serviceaccounts", "-n", namespace,
+                                "--field-selector=metadata.name=" + workload, "-o", "json")
+        if service_accounts.get("metadata", {}).get("continue") or len(service_accounts["items"]) > 1:
+            raise ValueError("diagnostic ServiceAccount inventory is ambiguous")
+        return verify(previous, forward, declaration, get("daemonset", workload), pod_list["items"], policy_list["items"],
+                      next(iter(service_accounts["items"]), None), get("deployment", ISSUER), get("configmap", TRUST))
+
+    accounts.no_access(namespace, workload, access)
+    first = snapshot()
+    if snapshot() != first:
+        raise ValueError("diagnostic backend stage changed during verification")
+    return first
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("previous", type=Path)
+    parser.add_argument("forward", type=Path)
+    parser.add_argument("declaration", type=Path)
+    parser.add_argument("--namespace", required=True)
+    parser.add_argument("--workload", required=True)
+    args = parser.parse_args()
+    try:
+        result = observe(*(json.loads(path.read_text()) for path in (args.previous, args.forward, args.declaration)),
+                         args.namespace, args.workload)
+        print(json.dumps(result, sort_keys=True))
+    except (KeyError, TypeError, OSError, ValueError, AttributeError, subprocess.SubprocessError) as exc:
+        parser.exit(1, f"diagnostic backend stage refused: {exc}\n")
+
+
+if __name__ == "__main__":
+    main()

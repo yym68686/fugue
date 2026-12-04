@@ -1,0 +1,6 @@
+{
+  "schema": "fugue.passive-asn-backend-stage/v1",
+  "role": "front",
+  "issuerRevision": "4011b8ec0a46caed4389b5eb2e6f634e33049e3d",
+  "renewerImage": "ghcr.io/yym68686/fugue-observation-identity@sha256:b0ea42ed96f2559d282efebc41c484b954ff2be1f68c32ba67a6f42c7927ea76"
+}
