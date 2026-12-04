@@ -1,0 +1,62 @@
+# Removing non-control traffic from the Kubernetes API
+
+Keep the Kubernetes API authoritative for workload identity, admission,
+scheduling, and storage fencing. Decouple the bytes, not these checks.
+
+## Runtime logs and durable progress
+
+Runtime SSE followers share Pod discovery by authorized namespace and selector,
+per API replica. A viewer's cursor, container filters and stream are not
+shared. Each source snapshots its resume position before the goroutine starts;
+only the request's SSE loop accesses the live cursor map. One-shot snapshots
+remain uncached. This does not yet remove log
+payloads from the Kubernetes API.
+
+The telemetry binary supports an optional
+`FUGUE_TELEMETRY_LOG_CHECKPOINT_DIRECTORY`. Leave it unset for existing
+deployments. An opt-in deployment must mount the same dedicated, persistent,
+owner-writable volume across restarts and successors. The filesystem must
+support local file locking, atomic rename and durable file/directory fsync.
+Do not put this directory on a tenant mount, emptyDir, or per-Pod overlay.
+
+On its first successful save, the new collector imports the existing Lease
+annotation, writes the inactive disk slot and commits the checksum and slot
+through the renewed ownership Lease. A lost CAS preserves the previous slot.
+The collector will not initialize from an absent Lease or an absent or
+corrupt committed file. The data path is unchanged until node-local
+collection is available.
+
+The previous image cannot read an external pointer. For rollback, stop the
+disk-backed collector and use the current binary's one-shot
+`restore-log-checkpoint-to-lease` command in an approved maintenance Job with
+the same directory, Lease settings and service account. The command starts no
+collection, rejects a live holder, verifies the checksum and uses the Lease
+resource version to restore the exact committed bytes. Do not start an older
+image until the command has succeeded. Before enabling this mode in a live
+rollout, rehearse this handoff on the actual storage class with a stale
+predecessor, unavailable volume and unavailable API. Then compare covered log sources including old container incarnations
+and rotations. Only after that should node-local collectors take over
+sources one cohort at a time. Each cohort must demonstrate a bounded
+local spool, resume from delivered offsets, and distinguish missing logs
+from a healthy empty stream.
+
+## Release boundaries for the remaining paths
+
+- **Metrics:** add a separate private authenticated scrape path for the
+  control node and etcd. Keep the existing Prometheus targets and alerts
+  while comparing both paths for the same nodes. During a 60-second API
+  outage, show that local process, CPU pressure, and etcd WAL metrics
+  continue while the old proxy scrape fails. Do not expose kubelet or
+  provision an etcd write credential to a monitoring client.
+- **Filesystem bytes:** use a typed file operation protocol, not arbitrary
+  remote commands. Enforce tenant authorization, exact Pod UID and
+  container identity, path confinement and expiry at dispatch. When
+  the mutation reply is lost, return a non-retryable unknown result.
+  Prove replacement and revocation fail closed before selection.
+- **PostgreSQL cold copy:** activate a dedicated authenticated source-to-seed
+  transfer only after proving the source is stopped and fenced. Bind it to
+  the operation, source identity, and destination seed, and compare both
+  stream and persisted-file evidence before promotion. A failed or
+  unacknowledged copy cannot make a partial seed eligible for use. An API
+  interruption must not authorize a writer or cause an automatic rollback
+  to an unproven source.

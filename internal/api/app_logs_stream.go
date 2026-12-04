@@ -56,6 +56,11 @@ type logStreamCursorSource struct {
 	Skip      int    `json:"skip,omitempty"`
 }
 
+type logStreamResume struct {
+	at   time.Time
+	skip int
+}
+
 func newLogStreamCursor() logStreamCursor {
 	return logStreamCursor{
 		Version: logStreamCursorVersion,
@@ -107,16 +112,16 @@ func (c logStreamCursor) encode() string {
 	return base64.RawURLEncoding.EncodeToString(payload)
 }
 
-func (c logStreamCursor) position(sourceID string) (time.Time, int, bool) {
+func (c logStreamCursor) resume(sourceID string) logStreamResume {
 	state, ok := c.Sources[sourceID]
 	if !ok || strings.TrimSpace(state.Timestamp) == "" {
-		return time.Time{}, 0, false
+		return logStreamResume{}
 	}
 	timestamp, err := time.Parse(time.RFC3339Nano, state.Timestamp)
 	if err != nil {
-		return time.Time{}, 0, false
+		return logStreamResume{}
 	}
-	return timestamp.UTC(), state.Skip, true
+	return logStreamResume{at: timestamp.UTC(), skip: state.Skip}
 }
 
 func (c *logStreamCursor) advance(sourceID string, timestamp time.Time) string {
@@ -364,6 +369,11 @@ func discoverRuntimeLogSources(ctx context.Context, client appLogsClient, namesp
 	if err != nil {
 		return nil, nil, err
 	}
+	sources, names := runtimeLogSourcesFromPods(pods, namespace, component, containerName, requestedPod, previous, currentOnly)
+	return sources, names, nil
+}
+
+func runtimeLogSourcesFromPods(pods []kubePodInfo, namespace, component, containerName, requestedPod string, previous, currentOnly bool) ([]logStreamSourceSpec, []string) {
 	sortPodsByCreation(pods)
 	pods = filterPodsByName(pods, requestedPod)
 	if currentOnly {
@@ -381,7 +391,7 @@ func discoverRuntimeLogSources(ctx context.Context, client appLogsClient, namesp
 			Phase:     pod.Status.Phase,
 		})
 	}
-	return sources, runtimeLogPodNames(pods), nil
+	return sources, runtimeLogPodNames(pods)
 }
 
 func currentRuntimeLogPods(pods []kubePodInfo) []kubePodInfo {
@@ -499,7 +509,7 @@ func buildStreamEndReason(status string) string {
 	}
 }
 
-func pumpLogSource(ctx context.Context, client appLogsClient, source logStreamSourceSpec, follow bool, tailLines int, cursor logStreamCursor, lines chan<- logStreamLine, done chan<- logStreamSourceDone) {
+func pumpLogSource(ctx context.Context, client appLogsClient, source logStreamSourceSpec, follow bool, tailLines int, resume logStreamResume, lines chan<- logStreamLine, done chan<- logStreamSourceDone) {
 	options := kubeLogOptions{
 		Container:  source.Container,
 		TailLines:  tailLines,
@@ -507,8 +517,9 @@ func pumpLogSource(ctx context.Context, client appLogsClient, source logStreamSo
 		Follow:     follow,
 		Timestamps: true,
 	}
-	cursorTimestamp, skipCount, ok := cursor.position(source.ID())
-	if ok {
+	cursorTimestamp, skipCount := resume.at, resume.skip
+	resuming := !cursorTimestamp.IsZero()
+	if resuming {
 		sinceTime := cursorTimestamp.Add(-time.Nanosecond)
 		options.SinceTime = &sinceTime
 		options.TailLines = 0
@@ -540,7 +551,7 @@ func pumpLogSource(ctx context.Context, client appLogsClient, source logStreamSo
 			return
 		}
 		timestamp, line := parseTimedLogLine(raw)
-		if ok {
+		if resuming {
 			if !timestamp.IsZero() {
 				if timestamp.Before(cursorTimestamp) {
 					continue
@@ -713,7 +724,9 @@ func (s *Server) handleStreamAppBuildLogs(w http.ResponseWriter, r *http.Request
 			}
 			sourceCtx, cancel := context.WithCancel(r.Context())
 			active[sourceID] = cancel
-			go pumpLogSource(sourceCtx, client, source, follow, tailLines, cursor, lines, done)
+			// Snapshot this source's position before starting the goroutine;
+			// only the SSE loop may access the live cursor map.
+			go pumpLogSource(sourceCtx, client, source, follow, tailLines, cursor.resume(sourceID), lines, done)
 		}
 	}
 	attachSources(initialSources)
@@ -915,7 +928,18 @@ func (s *Server) handleStreamAppRuntimeLogs(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	currentOnly := follow && requestedPod == "" && !previous
-	initialSources, initialPods, err := discoverRuntimeLogSources(r.Context(), client, namespace, selector, component, containerName, requestedPod, previous, currentOnly)
+	discover := func() ([]logStreamSourceSpec, []string, error) {
+		if !follow {
+			return discoverRuntimeLogSources(r.Context(), client, namespace, selector, component, containerName, requestedPod, previous, currentOnly)
+		}
+		pods, err := s.runtimeLogDiscovery.list(r.Context(), client, namespace, selector, s.logStreamTuning.normalized().PollInterval)
+		if err != nil {
+			return nil, nil, err
+		}
+		sources, names := runtimeLogSourcesFromPods(pods, namespace, component, containerName, requestedPod, previous, currentOnly)
+		return sources, names, nil
+	}
+	initialSources, initialPods, err := discover()
 	if err != nil {
 		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -984,7 +1008,7 @@ func (s *Server) handleStreamAppRuntimeLogs(w http.ResponseWriter, r *http.Reque
 			}
 			sourceCtx, cancel := context.WithCancel(r.Context())
 			active[sourceID] = cancel
-			go pumpLogSource(sourceCtx, client, source, follow, tailLines, cursor, lines, done)
+			go pumpLogSource(sourceCtx, client, source, follow, tailLines, cursor.resume(sourceID), lines, done)
 		}
 	}
 	attachSources(initialSources)
@@ -1037,7 +1061,7 @@ func (s *Server) handleStreamAppRuntimeLogs(w http.ResponseWriter, r *http.Reque
 				return
 			}
 		case <-ticker.C:
-			sources, pods, err := discoverRuntimeLogSources(r.Context(), client, namespace, selector, component, containerName, requestedPod, previous, currentOnly)
+			sources, pods, err := discover()
 			if err != nil {
 				if err := stream.writeEvent("warning", cursorID, logStreamWarningEvent{
 					Cursor:  cursorID,

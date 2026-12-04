@@ -23,17 +23,18 @@ import (
 )
 
 const (
-	logCheckpointAnnotation         = "fugue.pro/log-checkpoint"
-	logCheckpointLimit              = 240 << 10 // Below the Kubernetes annotation total limit.
-	logCheckpointSources            = 2048
-	logCheckpointFilterBytes        = 8192
-	logCheckpointLeaseSeconds int32 = 60
+	logCheckpointAnnotation              = "fugue.pro/log-checkpoint"
+	logCheckpointPointerAnnotation       = "fugue.pro/log-checkpoint-pointer"
+	logCheckpointLimit                   = 240 << 10 // Below the Kubernetes annotation total limit.
+	logCheckpointSources                 = 2048
+	logCheckpointFilterBytes             = 8192
+	logCheckpointLeaseSeconds      int32 = 60
 )
 
 var errLogCheckpointOwnership = errors.New("log checkpoint ownership lost")
 
-// The Lease is both the writer fence and its checkpoint: they change in one
-// resourceVersion-CAS update. A paused predecessor cannot overwrite a successor.
+// The Lease fences the writer and selects the last committed checkpoint in
+// one resourceVersion-CAS update. A paused predecessor cannot overwrite a successor.
 // Values contain only inclusive source positions and hashed boundary witnesses.
 // Source identities are hashed; no log text, attributes or credentials are stored.
 type logCheckpointState struct {
@@ -58,6 +59,7 @@ type logCheckpointPosition struct {
 type logCheckpoint struct {
 	client       coordinationclient.LeaseInterface
 	name, holder string
+	directory    string
 	lease        *coordinationv1.Lease
 	acquired     bool
 }
@@ -102,11 +104,21 @@ func decodeLogCheckpoint(raw string) (logCheckpointState, error) {
 // A contender waits without reading logs. Invalid or missing state on an
 // existing Lease fails closed; a storage failure must never reset to five minutes.
 func (s *logCheckpoint) acquire(ctx context.Context, now time.Time) (logCheckpointState, bool, error) {
+	unlock, err := s.lockCheckpointDirectory()
+	if err != nil {
+		return logCheckpointState{}, false, err
+	}
+	defer unlock()
 	state := logCheckpointState{Version: 1, Sources: map[string]logCheckpointPosition{}}
 	current, err := s.client.Get(ctx, s.name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		if s.acquired {
 			return state, false, errLogCheckpointOwnership
+		}
+		// An externalized checkpoint cannot be reinitialized from an empty
+		// Lease. Require a reviewed predecessor even on first enrollment.
+		if s.directory != "" {
+			return state, false, fmt.Errorf("log checkpoint migration requires the existing ownership Lease: %w", err)
 		}
 		raw, _ := json.Marshal(state)
 		current = &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: s.name, Annotations: map[string]string{logCheckpointAnnotation: string(raw)}}}
@@ -124,7 +136,7 @@ func (s *logCheckpoint) acquire(ctx context.Context, now time.Time) (logCheckpoi
 	if err != nil {
 		return state, false, err
 	}
-	state, err = decodeLogCheckpoint(current.Annotations[logCheckpointAnnotation])
+	state, err = s.readCommittedCheckpoint(current)
 	if err != nil {
 		return state, false, err
 	}
@@ -169,7 +181,34 @@ func (s *logCheckpoint) save(ctx context.Context, state logCheckpointState, now 
 		return err
 	}
 	current := s.lease.DeepCopy()
-	current.Annotations[logCheckpointAnnotation] = string(raw)
+	if s.directory != "" {
+		unlock, lockErr := s.lockCheckpointDirectory()
+		if lockErr != nil {
+			return lockErr
+		}
+		defer unlock()
+		// Validate our CAS base while holding the same disk lock as other
+		// writers, before touching either disk slot. A fenced predecessor
+		// must not overwrite a slot that is now committed by its successor.
+		live, getErr := s.client.Get(ctx, s.name, metav1.GetOptions{})
+		if getErr != nil {
+			return getErr
+		}
+		if live.UID != current.UID || live.ResourceVersion != current.ResourceVersion {
+			return errLogCheckpointOwnership
+		}
+		pointer, writeErr := s.stageDiskCheckpoint(current, raw)
+		if writeErr != nil {
+			return writeErr
+		}
+		current.Annotations[logCheckpointPointerAnnotation] = pointer
+		delete(current.Annotations, logCheckpointAnnotation)
+	} else {
+		if current.Annotations[logCheckpointPointerAnnotation] != "" {
+			return errors.New("refusing to overwrite external log checkpoint without its directory")
+		}
+		current.Annotations[logCheckpointAnnotation] = string(raw)
+	}
 	s.renew(current, now)
 	if release {
 		empty := ""

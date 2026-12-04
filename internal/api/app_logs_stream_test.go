@@ -18,6 +18,19 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 )
 
+func TestLogStreamResumeIsIndependentOfLiveCursor(t *testing.T) {
+	t.Parallel()
+	cursor := newLogStreamCursor()
+	const source = "source"
+	at := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
+	cursor.advance(source, at)
+	resume := cursor.resume(source)
+	cursor.advance(source, at)
+	if !resume.at.Equal(at) || resume.skip != 1 || cursor.resume(source).skip != 2 {
+		t.Fatalf("resume changed with the live cursor: %+v", resume)
+	}
+}
+
 func TestRuntimeLogsStreamReturnsSSESnapshot(t *testing.T) {
 	t.Parallel()
 

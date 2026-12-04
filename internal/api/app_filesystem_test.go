@@ -5,15 +5,21 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"fugue/internal/auth"
+	"fugue/internal/httpx"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 	"fugue/internal/store"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/remotecommand"
 )
 
 type fakeFilesystemPodLister struct {
@@ -36,6 +42,7 @@ type fakeFilesystemExecCall struct {
 	container string
 	stdin     []byte
 	command   []string
+	mutation  bool
 }
 
 type fakeFilesystemExecRunner struct {
@@ -44,13 +51,15 @@ type fakeFilesystemExecRunner struct {
 	calls   []fakeFilesystemExecCall
 }
 
-func (f *fakeFilesystemExecRunner) Run(_ context.Context, namespace, podName, containerName string, stdin []byte, command ...string) ([]byte, error) {
+func (f *fakeFilesystemExecRunner) Run(ctx context.Context, namespace, podName, containerName string, stdin []byte, command ...string) ([]byte, error) {
+	mutation, _ := ctx.Value(filesystemMutationContextKey{}).(bool)
 	call := fakeFilesystemExecCall{
 		namespace: namespace,
 		podName:   podName,
 		container: containerName,
 		stdin:     append([]byte(nil), stdin...),
 		command:   append([]string(nil), command...),
+		mutation:  mutation,
 	}
 	f.calls = append(f.calls, call)
 
@@ -502,6 +511,68 @@ func TestAppFilesystemReturnsConflictWhenFilesystemContainerIsNotReady(t *testin
 	mustDecodeJSON(t, recorder, &response)
 	if !strings.Contains(strings.ToLower(response.Error), "not ready") {
 		t.Fatalf("expected not ready error, got %q", response.Error)
+	}
+}
+
+func TestRunAppFilesystemMutationDoesNotReplay(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		data []byte
+	}{
+		{name: "write", data: []byte("content")},
+		{name: "mkdir"},
+		{name: "recursive delete"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lost := filesystemOutcomeUnknown{cause: errors.New("execution acknowledgement lost")}
+			runner := &fakeFilesystemExecRunner{errs: []error{lost}, outputs: [][]byte{[]byte("would run twice")}}
+			server := &Server{filesystemExecRunner: runner}
+			_, err := server.runAppFilesystemMutation(context.Background(), appFilesystemTarget{}, tc.data, tc.name)
+			var apiError *filesystemAPIError
+			if !errors.As(err, &apiError) || !strings.Contains(apiError.Message, "outcome is unknown") {
+				t.Fatalf("want explicit unknown outcome, got %v", err)
+			}
+			if len(runner.calls) != 1 || !runner.calls[0].mutation {
+				t.Fatalf("want one mutation dispatch, got %+v", runner.calls)
+			}
+			response := httptest.NewRecorder()
+			writeFilesystemError(response, err)
+			var body httpx.ErrorResponse
+			mustDecodeJSON(t, response, &body)
+			if response.Code != http.StatusConflict || body.Code != "filesystem_outcome_unknown" || body.Retryable {
+				t.Fatalf("must not advertise the unknown operation as retryable: %d %+v", response.Code, body)
+			}
+		})
+	}
+}
+
+func TestFilesystemMutationTransportDoesNotFollowRedirect(t *testing.T) {
+	t.Parallel()
+	var source, redirect atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/other" {
+			redirect.Add(1)
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		source.Add(1)
+		http.Redirect(w, r, "/other", http.StatusTemporaryRedirect)
+	}))
+	defer server.Close()
+	dest, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, err := newKubeFilesystemExecExecutor(&rest.Config{Host: server.URL}, dest, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.StreamWithContext(t.Context(), remotecommand.StreamOptions{}); err == nil {
+		t.Fatal("redirect must not be accepted")
+	}
+	if source.Load() != 1 || redirect.Load() != 0 {
+		t.Fatalf("want a single POST and no redirect, got %d POST and %d redirects", source.Load(), redirect.Load())
 	}
 }
 

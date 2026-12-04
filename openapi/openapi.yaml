@@ -11793,6 +11793,7 @@ paths:
     put:
       operationId: putAppFilesystemFile
       summary: Put App Filesystem File
+      description: Fugue does not replay a mutation whose execution outcome is unknown. A 409 with code filesystem_outcome_unknown means the change may already have happened; inspect the target before retrying.
       tags: [Apps]
       x-fugue-handler: handlePutAppFilesystemFile
       security:
@@ -11820,6 +11821,7 @@ paths:
     post:
       operationId: createAppFilesystemDirectory
       summary: Create App Filesystem Directory
+      description: Fugue does not replay a mutation whose execution outcome is unknown. A 409 with code filesystem_outcome_unknown means the change may already have happened; inspect the target before retrying.
       tags: [Apps]
       x-fugue-handler: handleCreateAppFilesystemDirectory
       security:
@@ -11847,6 +11849,7 @@ paths:
     delete:
       operationId: deleteAppFilesystemPath
       summary: Delete App Filesystem Path
+      description: Fugue does not replay a mutation whose execution outcome is unknown. A 409 with code filesystem_outcome_unknown means the change may already have happened; inspect the target before retrying.
       tags: [Apps]
       x-fugue-handler: handleDeleteAppFilesystemPath
       security:

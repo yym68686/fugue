@@ -185,6 +185,7 @@ type Server struct {
 	dnsParentNSLookup                      dnsParentNSLookupFunc
 	dnsOwnershipTXTLookup                  func(context.Context, string) ([]string, error)
 	logStreamTuning                        logStreamTuning
+	runtimeLogDiscovery                    runtimeLogDiscoveryCache
 	oomRightSizing                         oomrightsizing.Service
 	passiveASN                             passiveobservation.State
 	dnsObservation                         dnsobservation.Observer

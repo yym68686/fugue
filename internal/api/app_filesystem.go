@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"path"
@@ -25,6 +26,8 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/remotecommand"
+	"k8s.io/client-go/transport/spdy"
+	utilexec "k8s.io/client-go/util/exec"
 )
 
 const (
@@ -46,6 +49,13 @@ type filesystemPodExecRunner interface {
 }
 
 type kubeFilesystemExecRunner struct{}
+
+type filesystemMutationContextKey struct{}
+
+type filesystemOutcomeUnknown struct{ cause error }
+
+func (e filesystemOutcomeUnknown) Error() string { return e.cause.Error() }
+func (e filesystemOutcomeUnknown) Unwrap() error { return e.cause }
 
 type filesystemAPIError struct {
 	StatusCode int
@@ -104,7 +114,8 @@ func (r kubeFilesystemExecRunner) Run(ctx context.Context, namespace, podName, c
 			TTY:       false,
 		}, clientgoscheme.ParameterCodec)
 
-	executor, err := newKubeFilesystemExecExecutor(config, request.URL())
+	mutation, _ := ctx.Value(filesystemMutationContextKey{}).(bool)
+	executor, err := newKubeFilesystemExecExecutor(config, request.URL(), mutation)
 	if err != nil {
 		return nil, fmt.Errorf("create kubernetes exec stream for pod %s container %s: %w", podName, containerName, err)
 	}
@@ -121,6 +132,12 @@ func (r kubeFilesystemExecRunner) Run(ctx context.Context, namespace, podName, c
 	}
 
 	if err := executor.StreamWithContext(ctx, streamOptions); err != nil {
+		var exit utilexec.ExitError
+		if mutation && !errors.As(err, &exit) {
+			// A transport error is not an acknowledgement from the remote process.
+			// Do not infer success or a retryable rejection from partial stdout.
+			return nil, filesystemOutcomeUnknown{cause: err}
+		}
 		parts := make([]string, 0, 2)
 		if text := strings.TrimSpace(stdout.String()); text != "" {
 			parts = append(parts, text)
@@ -138,7 +155,16 @@ func (r kubeFilesystemExecRunner) Run(ctx context.Context, namespace, podName, c
 	return append([]byte(nil), stdout.Bytes()...), nil
 }
 
-func newKubeFilesystemExecExecutor(config *rest.Config, requestURL *url.URL) (remotecommand.Executor, error) {
+func newKubeFilesystemExecExecutor(config *rest.Config, requestURL *url.URL, mutation bool) (remotecommand.Executor, error) {
+	if mutation {
+		// A mutating command is sent by one transport only. Never switch
+		// transport or follow a redirect after a potentially accepted request.
+		transport, upgrader, err := spdy.RoundTripperFor(config)
+		if err != nil {
+			return nil, err
+		}
+		return remotecommand.NewSPDYExecutorRejectRedirects(transport, upgrader, http.MethodPost, requestURL)
+	}
 	websocketExecutor, err := remotecommand.NewWebSocketExecutor(config, http.MethodPost, requestURL.String())
 	if err != nil {
 		return nil, fmt.Errorf("create websocket executor: %w", err)
@@ -340,7 +366,7 @@ func (s *Server) handlePutAppFilesystemFile(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	out, err := s.runAppFilesystemCommand(r.Context(), target, contentBytes, filesystemWriteFileCommand(requestPath, req.MkdirParents, req.Mode)...)
+	out, err := s.runAppFilesystemMutation(r.Context(), target, contentBytes, filesystemWriteFileCommand(requestPath, req.MkdirParents, req.Mode)...)
 	if err != nil {
 		writeFilesystemError(w, err)
 		return
@@ -406,7 +432,7 @@ func (s *Server) handleCreateAppFilesystemDirectory(w http.ResponseWriter, r *ht
 		return
 	}
 
-	out, err := s.runAppFilesystemCommand(r.Context(), target, nil, filesystemCreateDirectoryCommand(requestPath, req.Parents, req.Mode)...)
+	out, err := s.runAppFilesystemMutation(r.Context(), target, nil, filesystemCreateDirectoryCommand(requestPath, req.Parents, req.Mode)...)
 	if err != nil {
 		writeFilesystemError(w, err)
 		return
@@ -468,7 +494,7 @@ func (s *Server) handleDeleteAppFilesystemPath(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	if _, err := s.runAppFilesystemCommand(r.Context(), target, nil, filesystemDeletePathCommand(requestPath, recursive)...); err != nil {
+	if _, err := s.runAppFilesystemMutation(r.Context(), target, nil, filesystemDeletePathCommand(requestPath, recursive)...); err != nil {
 		writeFilesystemError(w, err)
 		return
 	}
@@ -693,6 +719,28 @@ func filesystemContainerAvailability(pod kubePodInfo, containerName string) (boo
 	return false, false, ""
 }
 
+func (s *Server) runAppFilesystemMutation(ctx context.Context, target appFilesystemTarget, stdin []byte, command ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	runner := s.filesystemExecRunner
+	if runner == nil {
+		runner = kubeFilesystemExecRunner{}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	out, err := runner.Run(context.WithValue(ctx, filesystemMutationContextKey{}, true), target.namespace, target.podName, target.containerName, stdin, command...)
+	if err == nil {
+		return out, nil
+	}
+	var unknown filesystemOutcomeUnknown
+	status, ambiguous := transientFilesystemExecStatus(err.Error())
+	if errors.As(err, &unknown) || (ambiguous && status == http.StatusServiceUnavailable) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || errors.Is(err, io.EOF) {
+		return nil, &filesystemAPIError{StatusCode: http.StatusConflict, Message: "filesystem mutation outcome is unknown; inspect the target before retrying", Err: filesystemOutcomeUnknown{cause: err}}
+	}
+	return out, mapFilesystemExecError(err)
+}
+
 func (s *Server) runAppFilesystemCommand(ctx context.Context, target appFilesystemTarget, stdin []byte, command ...string) ([]byte, error) {
 	runner := s.filesystemExecRunner
 	if runner == nil {
@@ -726,7 +774,12 @@ func (s *Server) runAppFilesystemCommand(ctx context.Context, target appFilesyst
 
 func writeFilesystemError(w http.ResponseWriter, err error) {
 	var apiErr *filesystemAPIError
+	var unknown filesystemOutcomeUnknown
 	switch {
+	case errors.As(err, &apiErr) && errors.As(apiErr.Err, &unknown):
+		httpx.WriteJSON(w, http.StatusConflict, httpx.ErrorResponse{
+			Error: apiErr.Message, Code: "filesystem_outcome_unknown", Category: "conflict",
+		})
 	case errors.As(err, &apiErr):
 		httpx.WriteError(w, apiErr.StatusCode, apiErr.Message)
 	case errors.Is(err, errKubeFilesystemExecUnavailable):

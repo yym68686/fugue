@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -95,7 +96,10 @@ func newKubernetesLogCollector(p *Pipeline) (*kubernetesLogCollector, error) {
 		if err != nil {
 			return nil, err
 		}
+		collector.checkpoint.directory = p.cfg.LogCheckpointDirectory
 		collector.deliveries = &logDeliveryTracker{}
+	} else if p.cfg.LogCheckpointDirectory != "" {
+		return nil, errors.New("log checkpoint directory requires an ownership Lease")
 	}
 	return collector, nil
 }

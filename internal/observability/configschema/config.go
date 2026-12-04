@@ -3,6 +3,7 @@ package configschema
 import (
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -55,6 +56,7 @@ type Config struct {
 	KubernetesLogMaxLinesPerCycle  int
 	LogCheckpointNamespace         string
 	LogCheckpointName              string
+	LogCheckpointDirectory         string
 	BatchSize                      int
 	MaxPayloadBytes                int64
 	ClickHouseQueryMaxPayloadBytes int64
@@ -114,6 +116,7 @@ func (c Config) Normalize() Config {
 	c.KubernetesLogLabelSelector = strings.TrimSpace(c.KubernetesLogLabelSelector)
 	c.LogCheckpointNamespace = strings.TrimSpace(c.LogCheckpointNamespace)
 	c.LogCheckpointName = strings.TrimSpace(c.LogCheckpointName)
+	c.LogCheckpointDirectory = strings.TrimSpace(c.LogCheckpointDirectory)
 	c.Identity = c.Identity.Normalize()
 	if c.Retention <= 0 {
 		c.Retention = DefaultRetention
@@ -289,6 +292,9 @@ func (c Config) Validate() error {
 	c = c.Normalize()
 	if (c.LogCheckpointNamespace == "") != (c.LogCheckpointName == "") {
 		return fmt.Errorf("log checkpoint namespace and name must be configured together")
+	}
+	if d := c.LogCheckpointDirectory; d != "" && (c.LogCheckpointName == "" || !filepath.IsAbs(d) || filepath.Clean(d) != d || filepath.Dir(d) == d) {
+		return fmt.Errorf("log checkpoint directory must be an absolute dedicated directory with a configured Lease")
 	}
 	if c.LogCheckpointName != "" && c.KubernetesLogsEnabled && !c.HasExporters() {
 		return fmt.Errorf("durable Kubernetes log collection requires an exporter")

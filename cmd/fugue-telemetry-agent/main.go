@@ -36,6 +36,20 @@ func main() {
 	// Only the standalone cluster collector owns this durable source position.
 	observabilityConfig.LogCheckpointNamespace = strings.TrimSpace(os.Getenv("FUGUE_TELEMETRY_LOG_CHECKPOINT_NAMESPACE"))
 	observabilityConfig.LogCheckpointName = strings.TrimSpace(os.Getenv("FUGUE_TELEMETRY_LOG_CHECKPOINT_NAME"))
+	observabilityConfig.LogCheckpointDirectory = strings.TrimSpace(os.Getenv("FUGUE_TELEMETRY_LOG_CHECKPOINT_DIRECTORY"))
+	if len(os.Args) > 1 {
+		if len(os.Args) != 2 || os.Args[1] != "restore-log-checkpoint-to-lease" {
+			log.Fatal("unsupported telemetry agent argument")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		err := observability.RestoreKubernetesLogCheckpointToLease(ctx, observabilityConfig.LogCheckpointNamespace, observabilityConfig.LogCheckpointName, observabilityConfig.LogCheckpointDirectory)
+		cancel()
+		if err != nil {
+			log.Fatalf("could not restore log checkpoint: %v", err)
+		}
+		log.Print("verified legacy log checkpoint is present in its ownership Lease")
+		return
+	}
 	logger := log.Default()
 	if requested := cfg.Observability.Normalize().KubernetesLogMaxPods; requested != observabilityConfig.KubernetesLogMaxPods {
 		logger.Printf("Kubernetes log per-cycle pod budget bounded configured=%d effective=%d; discovery remains complete and sources rotate across cycles", requested, observabilityConfig.KubernetesLogMaxPods)
