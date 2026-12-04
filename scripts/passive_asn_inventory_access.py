@@ -10,6 +10,11 @@ NAME = WORKER + "-passive-asn-inventory"
 NODE = re.compile(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?")
 
 
+def valid_node(node):
+    return (isinstance(node, str) and NODE.fullmatch(node) is not None
+            and all(DNS_NAME.fullmatch(label) for label in node.split(".")))
+
+
 def plan(namespace, account, account_uid, dns_nodes):
     """Pin the existing account incarnation and approved DNS nodes before grants.
 
@@ -24,9 +29,8 @@ def plan(namespace, account, account_uid, dns_nodes):
             != (namespace, WORKER, account_uid) or meta.get("deletionTimestamp") or account.get("secrets")
             or account.get("imagePullSecrets") or account.get("automountServiceAccountToken") is not False):
         raise ValueError("inventory requires the dedicated token-opt-in Worker account")
-    if type(dns_nodes) not in (list, tuple) or not 1 <= len(dns_nodes) <= 64 or any(
-            not isinstance(node, str) or not NODE.fullmatch(node) or not all(DNS_NAME.fullmatch(label)
-            for label in node.split(".")) for node in dns_nodes) or len(set(dns_nodes)) != len(dns_nodes):
+    if (type(dns_nodes) not in (list, tuple) or not 1 <= len(dns_nodes) <= 64
+            or not all(map(valid_node, dns_nodes)) or len(set(dns_nodes)) != len(dns_nodes)):
         raise ValueError("DNS Node lookup must be bounded to approved exact names")
 
     def resource(kind, *, namespaced, body):

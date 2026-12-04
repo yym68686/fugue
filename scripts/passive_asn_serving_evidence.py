@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from ipaddress import ip_address
 import json
 
+from scripts.passive_asn_inventory_access import valid_node
 from scripts.provision_observation_worker_database import NAME, UID, ProvisionError
 from scripts.verify_observation_writer_handoff import controlled_by, matches
 
@@ -27,7 +28,7 @@ def observe(provision, targets):
     if (not isinstance(targets, (tuple, list)) or not 2 <= len(targets) <= 40
             or any(not isinstance(row, Target) or row.role not in {"front", "dns"}
                    or not matches(row.service, NAME) or not matches(row.service_uid, UID)
-                   or not matches(row.workload_uid, UID) or not matches(row.node, NAME) for row in targets)
+                   or not matches(row.workload_uid, UID) or not valid_node(row.node) for row in targets)
             or len({row.service for row in targets}) != len(targets)
             or len({row.service_uid for row in targets}) != len(targets)):
         raise ProvisionError("invalid Passive ASN serving Service set")

@@ -16,7 +16,7 @@ class ServingEvidenceTest(TestCase):
         ns = "fixture-zone"
         self.provision = Mock(config={"namespace": ns})
         self.targets = [evidence.Target("front", "front-transport", uid(1), uid(2), "front-node"),
-                        evidence.Target("dns", "dns-transport", uid(3), uid(4), "dns-node")]
+                        evidence.Target("dns", "dns-transport", uid(3), uid(4), "2-dns-node.example")]
         self.objects, self.slices = {}, {}
 
         def obj(name, uuid, **meta):
