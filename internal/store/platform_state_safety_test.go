@@ -68,7 +68,7 @@ func TestGrayReleaseCannotEscapeBoundedCanaryScope(t *testing.T) {
 		s,
 		model.PlatformArtifactKindEdgeRouteBundle,
 		"gray-scope-test",
-		map[string]any{"routes": []any{"candidate"}},
+		testPlatformRouteBundle("candidate"),
 	)
 	for _, canaryRef := range []string{"", "*", "global", "edge=*", "edge=a,b"} {
 		if _, _, _, _, err := s.ReleasePlatformArtifact(artifact.ID, model.PlatformArtifactReleaseRequest{

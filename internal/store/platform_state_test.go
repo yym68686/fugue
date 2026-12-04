@@ -8,6 +8,7 @@ import (
 
 	"fugue/internal/bundleauth"
 	"fugue/internal/model"
+	"fugue/internal/platformconfig"
 	"fugue/internal/platformsafety"
 )
 
@@ -530,8 +531,8 @@ func TestPlatformBadFullReleaseDoesNotOverwriteVerifiedLKG(t *testing.T) {
 	if err := s.Init(); err != nil {
 		t.Fatalf("init store: %v", err)
 	}
-	stable := createValidatedPlatformArtifact(t, s, model.PlatformArtifactKindEdgeRouteBundle, "stable", map[string]any{"routes": []any{"stable"}})
-	candidate := createValidatedPlatformArtifact(t, s, model.PlatformArtifactKindEdgeRouteBundle, "candidate", map[string]any{"routes": []any{"candidate"}})
+	stable := createValidatedPlatformArtifact(t, s, model.PlatformArtifactKindEdgeRouteBundle, "stable", testPlatformRouteBundle("stable"))
+	candidate := createValidatedPlatformArtifact(t, s, model.PlatformArtifactKindEdgeRouteBundle, "candidate", testPlatformRouteBundle("candidate"))
 	seedVerifiedPlatformLKG(t, s, stable)
 
 	_, release, _, lkg, err := s.ReleasePlatformArtifact(candidate.ID, model.PlatformArtifactReleaseRequest{
@@ -747,6 +748,13 @@ func completePlatformVerificationRequest(fencingToken int64, allowInitial bool) 
 			EvidenceRefs:               []string{"test:evidence"},
 		},
 	}
+}
+
+func testPlatformRouteBundle(origin string) map[string]any {
+	return map[string]any{"routes": []platformconfig.CompiledRoute{{RouteIntent: platformconfig.RouteIntent{
+		TenantID: "test-tenant", AppID: "test-app", Hostname: "route.example.test",
+		Enabled: true, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://" + origin + ".example.test",
+	}}}}
 }
 
 func createValidatedPlatformArtifact(t *testing.T, s *Store, kind, generation string, content map[string]any) model.PlatformArtifact {
