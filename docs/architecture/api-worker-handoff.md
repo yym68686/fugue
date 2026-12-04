@@ -190,20 +190,21 @@ replacement trust root. Only the helper needs the separately mounted
 enrollment-audience token. The first credential-only Worker release
 intentionally keeps the issuer bound to the previous image. It checks the
 replacement and both running images, requires a fresh checked-but-unusable
-leaf signal, and preserves the old Pod template as rollback. Verify a
-usable leaf across the maximum lease lifetime after a separate exact image
-admission. A usable credential does not prove inventory or live workload
+leaf signal, and preserves the old Pod template as rollback. Continuous
+observation normally checks leaf usability across its maximum lifetime after
+a separate exact image admission. A usable credential does not prove inventory or live workload
 reachability, or that either classifier made the same decision.
 
 The binding-only admission uses the verified replacement Worker's immutable
 image and the existing workload and ServiceAccount incarnations. It retains
 the old immutable binding for rollback and does not change the trust roots,
-network policy, Worker Deployment or database grants. The release records
-that the Service selects the exact issuer Pod, the issuer rollback mounts the
-previous binding, and the same two Worker processes report fresh valid client
-credentials across more than a full ten-minute leaf lifetime. This proves
-renewal only; the Worker has no Passive ASN data authority and the API remains
-the committed writer.
+network policy, Worker Deployment or database grants. Binding verification
+checks the exact selected issuer Pod, the previous binding on issuer rollback,
+and the unchanged Worker processes. The separate continuous observation is
+skipped for the explicit Worker revision, image and Pod UID in
+`worker-binding-v2.json`. The binding evidence records the skip, not a renewal
+success. Runtime renewal is unchanged; the Worker has no Passive ASN data
+authority and the API remains the committed writer.
 
 ### Automation Shadow compatibility
 

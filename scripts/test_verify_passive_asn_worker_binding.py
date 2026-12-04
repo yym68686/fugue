@@ -1,22 +1,61 @@
 from copy import deepcopy
 import json
 from unittest import TestCase
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from scripts import test_deploy_passive_asn_enrollment as fixtures
 from scripts import verify_passive_asn_worker_binding as binding
 
 
 class WorkerBindingTest(TestCase):
+    declaration = {
+        "schema": "fugue.passive-asn-worker-binding/v1", "workerRevision": "f" * 40,
+        "workerImage": "ghcr.io/yym68686/fugue-observation-worker@sha256:" + "e" * 64,
+        "workerReleasePodUID": "11aa2222-3333-4444-5555-66667777aaaa",
+    }
+
+    def test_continuous_observation_is_required_without_an_explicit_skip(self):
+        self.assertTrue(binding.requires_continuous_renewal(binding.load_declaration(self.declaration)))
+        for mode in ("required", "skipped"):
+            admission = binding.load_declaration({**self.declaration, "continuousRenewalObservation": mode})
+            self.assertEqual(binding.requires_continuous_renewal(admission), mode == "required")
+        for invalid in (False, None, "", "passed"):
+            with self.subTest(mode=invalid), self.assertRaises(binding.ProvisionError):
+                binding.load_declaration({**self.declaration, "continuousRenewalObservation": invalid})
+
+    def test_skip_refuses_to_start_continuous_observation(self):
+        admission = binding.load_declaration({**self.declaration, "continuousRenewalObservation": "skipped"})
+        with patch.object(binding, "wait_for_renewal") as poll:
+            with self.assertRaisesRegex(binding.ProvisionError, "skipped"):
+                binding.continue_after(None, None, None, admission, None, None, None, None)
+            poll.assert_not_called()
+
+    def test_binding_proof_records_skip_without_claiming_renewal(self):
+        prior = {"deploymentUID": "issuer", "originalBindingUID": "original", "trustUID": "trust",
+                 "serviceUID": "service", "generation": 1, "podUID": "previous", "activeBindingUID": "original"}
+        active = {**prior, "generation": 2, "podUID": "new", "activeBindingUID": "new-binding"}
+        worker = {"podUID": "worker-pod", "deploymentUID": "worker", "workerRevision": "worker-revision",
+                  "workerImage": "worker-image", "renewerImage": "renewer", "runtimeFingerprint": "worker-process",
+                  "credentialUsable": True, "collectionEnabled": False}
+        before = {"issuer": prior, "worker": worker, "issuerRollback": ["revision", "image"]}
+        with (patch.object(binding, "verify_active", return_value=active),
+              patch.object(binding, "observe_worker", return_value=worker),
+              patch.object(binding, "check_issuer_rollback") as rollback,
+              patch.object(binding, "wait_for_renewal") as poll):
+            for mode, expected in (("required", "not_checked"), ("skipped", "skipped")):
+                admission = binding.load_declaration({**self.declaration, "continuousRenewalObservation": mode})
+                result = binding.verify_after(None, None, None, admission, None, None, None, before)
+                self.assertEqual(result["continuousCredentialRenewal"], expected)
+                self.assertNotIn("renewal", result)
+                self.assertFalse(result["worker"]["collectionEnabled"])
+            self.assertEqual(rollback.call_count, 2)
+            poll.assert_not_called()
+
     def test_render_pins_only_the_new_worker_and_preserves_the_original_configmap(self):
         setup = fixtures.IssuerReleaseCase()
         setup.setUp()
         previous, standby, network = setup.manifest, setup.release, setup.network
-        declaration = binding.load_declaration({
-            "schema": "fugue.passive-asn-worker-binding/v1", "workerRevision": "f" * 40,
-            "workerImage": "ghcr.io/yym68686/fugue-observation-worker@sha256:" + "e" * 64,
-            "workerReleasePodUID": "11aa2222-3333-4444-5555-66667777aaaa",
-        })
+        declaration = binding.load_declaration(self.declaration)
         forward = binding.render(previous, standby, network, declaration)
         binding.verify_manifest(previous, forward, standby, network, declaration)
         original = next(obj for obj in previous["items"] if obj["metadata"]["name"] == binding.issuer.BINDINGS)

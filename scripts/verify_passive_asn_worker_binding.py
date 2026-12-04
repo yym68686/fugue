@@ -17,14 +17,20 @@ from scripts.verify_observation_writer_handoff import COMMIT, controlled_by, mat
 
 
 def load_declaration(value):
+    required = {"schema", "workerRevision", "workerImage", "workerReleasePodUID"}
     if (not isinstance(value, dict)
-            or value.keys() != {"schema", "workerRevision", "workerImage", "workerReleasePodUID"}
+            or not required <= value.keys() <= required | {"continuousRenewalObservation"}
+            or value.get("continuousRenewalObservation", "required") not in ("required", "skipped")
             or value["schema"] != "fugue.passive-asn-worker-binding/v1"
             or not matches(value["workerRevision"], COMMIT)
             or not matches(value["workerImage"], gate.IMAGE)
             or not matches(value["workerReleasePodUID"], UID)):
         raise ProvisionError("Worker binding does not identify a verified rollout")
     return value
+
+
+def requires_continuous_renewal(admission):
+    return admission.get("continuousRenewalObservation", "required") == "required"
 
 
 def exact_worker(standby, admission):
@@ -181,7 +187,8 @@ def preflight(provision, standby, network, admission, predecessor, rendered, hel
     active = observe_worker(provision, rendered, standby, admission, helper, usable=False)
     if verify_active(provision, standby, network, admission, predecessor, new=False) != before:
         raise ProvisionError("issuer changed during Worker binding preflight")
-    return {"issuer": before, "worker": active, "issuerRollback": [predecessor["revision"], predecessor["image"]]}
+    return {"issuer": before, "worker": active, "issuerRollback": [predecessor["revision"], predecessor["image"]],
+            "continuousRenewalObservation": "required" if requires_continuous_renewal(admission) else "skipped"}
 
 
 def check_issuer_rollback(provision, candidate, expected):
@@ -206,10 +213,14 @@ def verify_after(provision, standby, network, admission, candidate, rendered, he
                                          "runtimeFingerprint")):
         raise ProvisionError("binding release changed the observation Worker")
     check_issuer_rollback(provision, candidate, before["issuerRollback"])
-    return {"issuer": active, "worker": current, "issuerRollback": before["issuerRollback"]}
+    return {"issuer": active, "worker": current, "issuerRollback": before["issuerRollback"],
+            "continuousCredentialRenewal": "not_checked" if requires_continuous_renewal(admission) else "skipped"}
 
 
 def continue_after(provision, standby, network, admission, candidate, rendered, helper, before):
+    if not requires_continuous_renewal(admission):
+        raise ProvisionError("continuous renewal observation was skipped for this declared Worker rollout")
+
     def read():
         return worker_metrics(provision, before["worker"])
     renewal = wait_for_renewal(read)

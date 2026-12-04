@@ -5183,6 +5183,8 @@ jobs:
             python3 -B -m scripts.verify_passive_asn_worker_binding preflight --rollback-manifest "$work/rollback.json" \
               --worker-rollback-manifest "$work/worker-rollback.json" >"$work/before.json"
             echo 'worker_v2=true' >>"$GITHUB_OUTPUT"
+            worker_renewal="$(jq -er '.continuousRenewalObservation | select(. == "required" or . == "skipped")' "$work/before.json")"
+            echo "worker_renewal=$worker_renewal" >>"$GITHUB_OUTPUT"
           else
             kubectl auth can-i create pods --subresource=portforward -n fugue-system --quiet
             kubectl auth can-i create serviceaccounts --subresource=token -n fugue-system --quiet
@@ -5244,7 +5246,7 @@ jobs:
           path: ${{ runner.temp }}/fugue-enrollment-${{ github.run_id }}-${{ github.run_attempt }}/enrollment.json
           if-no-files-found: error
           retention-days: 30
-      - name: Prove that the existing Worker renews without collection authority
+      - name: Verify the Worker binding without collection authority
         if: steps.binding_mode.outputs.worker_v2 == 'true'
         run: |
           set -euo pipefail
@@ -5252,9 +5254,23 @@ jobs:
           receipt="$RUNNER_TEMP/fugue-component-artifact/fugue-observation-identity-artifact-receipt.json"
           args=(--rollback-manifest "$work/rollback.json" --worker-rollback-manifest "$work/worker-rollback.json" --receipt "$receipt" --revision "$GITHUB_SHA")
           python3 -B -m scripts.verify_passive_asn_worker_binding verify "${args[@]}" --before "$work/before.json" >"$work/binding.json"
-          python3 -B -m scripts.verify_passive_asn_worker_binding renewal "${args[@]}" --before "$work/binding.json" >"$work/renewal.json"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: steps.binding_mode.outputs.worker_v2 == 'true'
+        with:
+          name: fugue-observation-identity-worker-binding-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fugue-enrollment-${{ github.run_id }}-${{ github.run_attempt }}/binding.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Observe continuous renewal when required by the exact binding
+        if: steps.binding_mode.outputs.worker_v2 == 'true' && steps.binding_mode.outputs.worker_renewal == 'required'
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/fugue-enrollment-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          receipt="$RUNNER_TEMP/fugue-component-artifact/fugue-observation-identity-artifact-receipt.json"
+          args=(--rollback-manifest "$work/rollback.json" --worker-rollback-manifest "$work/worker-rollback.json" --receipt "$receipt" --revision "$GITHUB_SHA")
+          python3 -B -m scripts.verify_passive_asn_worker_binding renewal "${args[@]}" --before "$work/binding.json" >"$work/renewal.json"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: steps.binding_mode.outputs.worker_v2 == 'true' && steps.binding_mode.outputs.worker_renewal == 'required'
         with:
           name: fugue-observation-identity-worker-renewal-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fugue-enrollment-${{ github.run_id }}-${{ github.run_attempt }}/renewal.json

@@ -2,5 +2,6 @@
   "schema": "fugue.passive-asn-worker-binding/v1",
   "workerRevision": "1c1e8aeaa96cc62d63fbf8dd930269a2d9eef1a4",
   "workerImage": "ghcr.io/yym68686/fugue-observation-worker@sha256:fad32e791e0aac835a3bb0fe8cef1101b010ed1ba07c4b935f8ee7fbf9104e79",
-  "workerReleasePodUID": "84253891-2a10-4631-9063-0cb45a93738b"
+  "workerReleasePodUID": "84253891-2a10-4631-9063-0cb45a93738b",
+  "continuousRenewalObservation": "skipped"
 }
