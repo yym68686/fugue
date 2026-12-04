@@ -1,10 +1,12 @@
 from copy import deepcopy
 import json
 from unittest import TestCase
+from unittest.mock import Mock, patch
 
 from scripts import prepare_passive_asn_comparison_issuer as backend_admission
 from scripts import prepare_passive_asn_comparison_worker_binding as worker_admission
 from scripts import test_prepare_passive_asn_comparison_issuer as fixtures
+from scripts import test_verify_passive_asn_comparison as stage_fixtures
 from scripts import verify_passive_asn_worker_binding as enrolled
 from scripts.provision_observation_worker_database import ProvisionError
 
@@ -55,3 +57,53 @@ class ComparisonWorkerBindingTest(TestCase):
         binding["data"]["bindings.json"] = json.dumps(body)
         with self.assertRaisesRegex(ProvisionError, "does not match"):
             self.render(changed)
+
+    def test_pins_the_stage_evidence_artifact_and_unchanged_api_writer(self):
+        setup = stage_fixtures.StagedComparisonTest()
+        setup.setUp()
+        image, rev = setup.receipt['immutableRef'], setup.receipt['ociRevision']
+        prior = {'revision': setup.admission['workerRevision'], 'image': setup.admission['workerImage']}
+        declaration = {'schema': 'fugue.passive-asn-comparison-binding/v1', 'bindingName': self.name,
+                       'workerRevision': rev, 'workerImage': image}
+        result = {'owner': 'api', 'revision': rev, 'image': image, 'rollbackRevision': prior['revision'],
+                  'rollbackImage': prior['image'], 'continuousCredentialRenewal': 'not_checked',
+                  'credentialUsable': False, 'comparisonRead': False, 'checkpointWrite': False,
+                  'podUID': setup.admission['workerReleasePodUID'], 'generation': 6}
+        self.assertEqual(worker_admission.staged_target(declaration, setup.receipt, result, prior)['image'], image)
+        for changed in ({'owner': 'worker'}, {'image': prior['image']}, {'checkpointWrite': True},
+                        {'comparisonRead': True}, {'credentialUsable': True},
+                        {'continuousCredentialRenewal': 'verified'}, {'generation': True}, {'podUID': ''}):
+            with self.subTest(changed=changed), self.assertRaisesRegex(ProvisionError, 'exact verified no-grant'):
+                worker_admission.staged_target(declaration, setup.receipt, {**result, **changed}, prior)
+
+    @patch.object(worker_admission.stage, 'observe_denied_current', return_value={'credentialUsable': True})
+    @patch.object(worker_admission.stage, 'worker_metrics', side_effect=('unavailable', 'current'))
+    @patch.object(worker_admission.stage, 'verify_denied_snapshot',
+                  side_effect=({'credentialUsable': False}, {'credentialUsable': True}))
+    @patch.object(worker_admission.stage, 'parse_passive_metrics', side_effect=({'credential_usable': 0}, {'credential_usable': 1}))
+    @patch.object(worker_admission.stage, 'worker_snapshot', return_value=(('deploy', 6, [('pod', 'uid')]), {'worker': ('container', 0, 'start')}))
+    def test_initial_acquisition_does_not_require_continuous_renewal(self, snapshot, parse, check, metrics, observe):
+        options = dict(template={}, rollback_template={}, release={}, candidate={}, incumbent={}, helper='helper',
+                       dns_nodes=('dns',), evidence={'podUID': 'uid', 'generation': 6}, usable=True,
+                       clock=lambda: 1000, monotonic=lambda: 0, sleep=Mock())
+        result = worker_admission.observe_worker(Mock(), **options)
+        self.assertEqual(result['continuousCredentialRenewal'], 'skipped')
+        self.assertFalse(result['comparisonRead'])
+        self.assertFalse(result['checkpointWrite'])
+        self.assertEqual(result['runtime'], {'worker': ['container', 0, 'start']})
+        self.assertEqual(metrics.call_count, 2)
+        self.assertEqual(snapshot.call_count, 2)
+        options['sleep'].assert_called_once_with(5)
+        self.assertTrue(observe.call_args.kwargs['expect_usable'])
+
+    def test_issuer_replacement_preserves_trust_service_and_retained_binding(self):
+        before = dict(deploymentUID='deployment', originalBindingUID='original', trustUID='trust',
+                      serviceUID='service', previousBindingUID='original', activeBindingUID='prior',
+                      bindingUIDs={'old': 'prior'}, generation=1, podUID='first')
+        after = {**before, 'previousBindingUID': 'prior', 'activeBindingUID': 'new',
+                 'bindingUIDs': {'old': 'prior', self.name: 'new'}, 'generation': 2, 'podUID': 'second'}
+        worker_admission.verify_issuer_replacement(before, after, self.name)
+        for changed in ({'trustUID': 'other'}, {'bindingUIDs': {self.name: 'new'}}, {'podUID': 'first'},
+                        {'previousBindingUID': 'unknown'}, {'generation': 1}):
+            with self.subTest(changed=changed), self.assertRaisesRegex(ProvisionError, 'changed the issuer lineage'):
+                worker_admission.verify_issuer_replacement(before, {**after, **changed}, self.name)

@@ -1,17 +1,49 @@
-"""Render the exact worker image admission for a read-only comparison release."""
+"""Admit one staged Worker image without granting comparison or write access."""
 
+import argparse
 from copy import deepcopy
 import json
+from pathlib import Path
+import subprocess
+import time
 
 from scripts import deploy_passive_asn_enrollment as issuer
 from scripts import observe_passive_asn_enrollment_prerequisites as gate
 from scripts import prepare_passive_asn_comparison_issuer as comparison
+from scripts import verify_passive_asn_comparison as stage
 from scripts.prepare_observation_worker_diagnostic_wiring import DNS_NAME
-from scripts.provision_observation_worker_database import ProvisionError
-from scripts.verify_observation_writer_handoff import matches
+from scripts.provision_observation_worker_database import ProvisionError, UID
+from scripts.verify_observation_rollback_floor import checked_rollback
+from scripts.verify_observation_writer_handoff import COMMIT, matches
 
 
 SUFFIX = issuer.WORKER_V2_BINDINGS + "-compare-"
+DECLARATION = "comparison-worker-binding.json"
+
+
+def load_declaration(raw):
+    if (not isinstance(raw, dict) or raw.keys() != {"schema", "bindingName", "workerRevision", "workerImage"}
+            or raw["schema"] != "fugue.passive-asn-comparison-binding/v1"
+            or not isinstance(raw["bindingName"], str) or not DNS_NAME.fullmatch(raw["bindingName"])
+            or not raw["bindingName"].startswith(SUFFIX) or raw["bindingName"] == SUFFIX
+            or not matches(raw["workerRevision"], COMMIT) or not matches(raw["workerImage"], gate.IMAGE)):
+        raise ProvisionError("comparison binding must identify a fresh immutable Worker artifact")
+    return raw
+
+
+def staged_target(declaration, receipt, evidence, incumbent):
+    declaration = load_declaration(declaration)
+    candidate = stage.staged_candidate(receipt, declaration["workerRevision"], incumbent)
+    if (not isinstance(evidence, dict) or candidate["image"] != declaration["workerImage"]
+            or any(evidence.get(key) != expected for key, expected in (
+                ("owner", "api"), ("revision", candidate["revision"]), ("image", candidate["image"]),
+                ("rollbackRevision", incumbent["revision"]), ("rollbackImage", incumbent["image"]),
+                ("continuousCredentialRenewal", "not_checked")))
+            or any(evidence.get(key) is not False for key in ("credentialUsable", "comparisonRead", "checkpointWrite"))
+            or not matches(evidence.get("podUID"), UID)
+            or type(evidence.get("generation")) is not int or evidence["generation"] < 1):
+        raise ProvisionError("comparison binding requires the exact verified no-grant Worker stage")
+    return candidate
 
 
 def render(previous, worker_release, backends, *, name, image):
@@ -61,3 +93,155 @@ def render(previous, worker_release, backends, *, name, image):
     volumes = deployment["spec"]["template"]["spec"]["volumes"]
     next(volume for volume in volumes if volume["name"] == "bindings")["configMap"]["name"] = name
     return updated
+
+
+def verify_issuer_replacement(before, after, binding_name):
+    if (any(after[key] != before[key] for key in ("deploymentUID", "originalBindingUID", "trustUID", "serviceUID"))
+            or after["previousBindingUID"] != before["activeBindingUID"]
+            or after["activeBindingUID"] in before["bindingUIDs"].values()
+            or after["bindingUIDs"] != {**before["bindingUIDs"], binding_name: after["activeBindingUID"]}
+            or after["generation"] <= before["generation"] or after["podUID"] == before["podUID"]):
+        raise ProvisionError("comparison binding changed the issuer lineage, trust, or serving boundary")
+
+
+def observe_worker(provision, *, template, rollback_template, release, candidate, incumbent, helper, dns_nodes,
+                   evidence, usable, clock=time.time, monotonic=time.monotonic, sleep=time.sleep):
+    def rollback():
+        floor = checked_rollback(
+            provision, "observation-worker", candidate,
+            verify_template=lambda obj, _: stage.enrolled.verify_template(obj, template, inventory=True),
+            verify_lkg_template=lambda obj, _: stage.enrolled.verify_template(obj, rollback_template),
+        )
+        if floor != (incumbent["revision"], incumbent["image"]):
+            raise ProvisionError("comparison binding requires its admitted enrollment-only Worker rollback")
+
+    def inventory_denied():
+        stage.verify_no_inventory(provision, release["worker"]["accountUID"], dns_nodes)
+
+    args = provision, template, release, candidate, helper
+    before = stage.worker_snapshot(*args)
+    live, runtime = before
+    pod, uid = live[2][0]
+    if uid != evidence["podUID"] or live[1] != evidence["generation"]:
+        raise ProvisionError("active Worker does not match the exact no-grant rollout evidence")
+    if usable:
+        # Wait for initial acquisition only. One fresh usable sample is enough;
+        # no observation window extends across a certificate lifetime.
+        deadline = monotonic() + 90
+        while True:
+            raw = stage.worker_metrics(provision, pod)
+            metrics = stage.parse_passive_metrics(raw)
+            sample = stage.verify_denied_snapshot(raw, int(clock()), expect_usable=metrics.get("credential_usable") == 1)
+            if sample["credentialUsable"]:
+                break
+            if monotonic() >= deadline:
+                raise ProvisionError("staged Worker did not acquire a currently usable credential")
+            sleep(min(5, max(0, deadline - monotonic())))
+    result = stage.observe_denied_current(*args, rollback, check_inventory_denied=inventory_denied,
+                                         expect_usable=usable, clock=clock)
+    if stage.worker_snapshot(*args) != before:
+        raise ProvisionError("comparison Worker processes changed during the issuer verification")
+    return {**result, "runtime": {name: list(state) for name, state in runtime.items()},
+            "comparisonRead": False, "checkpointWrite": False, "continuousCredentialRenewal": "skipped"}
+
+
+def check_issuer_floor(provision, live, previous_name, binding_name, predecessor):
+    floor = checked_rollback(
+        provision, issuer.standby.COMPONENT, live,
+        verify_template=lambda obj, _: issuer.active_template(obj, None, binding_name=binding_name),
+        verify_lkg_template=lambda obj, _: issuer.active_template(obj, None, binding_name=previous_name),
+    )
+    if floor != (predecessor["revision"], predecessor["image"]):
+        raise ProvisionError("comparison issuer rollback differs from the exact backend admission")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=("render", "validate", "preflight", "verify"))
+    parser.add_argument("--rollback-manifest", required=True)
+    parser.add_argument("--stage-receipt")
+    parser.add_argument("--stage-result")
+    parser.add_argument("--before")
+    parser.add_argument("--receipt")
+    parser.add_argument("--revision")
+    args = parser.parse_args()
+
+    def read(path):
+        return json.loads(Path(path).read_text())
+
+    try:
+        base, worker_dir = issuer.BASE, Path("deploy/releases/observation-worker")
+        previous, predecessor = read(args.rollback_manifest), issuer.standby_predecessor(read(base / "intent.json"))
+        original = gate.load_declaration(read(base / "enrollment-observation.json"))
+        network = issuer.load_network(read(base / "enrollment-network.json"))
+        initial_admission = stage.binding.load_declaration(read(base / "worker-binding-v2.json"))
+        if stage.binding.requires_continuous_renewal(initial_admission):
+            raise ProvisionError("comparison issuer release must preserve the recorded renewal decision")
+        declaration = load_declaration(read(base / DECLARATION))
+        name = declaration["bindingName"]
+        prior_name = comparison.mounted_binding(previous)
+        backends, _ = comparison.read_predecessor(predecessor["revision"], previous, original, network, initial_admission)
+        forward = render(previous, stage.binding.binding_release(original, initial_admission), backends,
+                         name=name, image=declaration["workerImage"])
+        if args.mode == "render":
+            print(json.dumps(forward, separators=(",", ":")))
+            return
+        if forward != read(base / "resources.json"):
+            raise ProvisionError("comparison issuer release exceeds the exact Worker binding change")
+        enrolled_revision = initial_admission["workerRevision"]
+        worker_resources = worker_dir / "resources.json"
+        worker_intent = worker_dir / "intent.json"
+        stage_config = worker_dir / "comparison-stage.json"
+        revision = declaration["workerRevision"]
+        # The staged Worker and the two exact historical templates are Git-bound
+        # before the live snapshot or a potential production release.
+        for resource in (worker_resources, worker_intent, stage_config, worker_dir / "enrollment-only.json"):
+            if comparison.git_json(revision, resource) != read(resource):
+                raise ProvisionError("staged Observation Worker inputs changed after the declared rollout")
+        helper = read(worker_dir / "enrollment-only.json")["issuerImage"]
+        release, incumbent, rollback_template, template = stage.staging_inputs(
+            comparison.git_json(original["worker"]["revision"], worker_resources),
+            comparison.git_json(enrolled_revision, worker_resources), read(worker_resources), original, initial_admission, helper)
+        dns_nodes = read(stage_config)["dnsNodes"]
+        if args.mode == "validate":
+            return
+        evidence = read(args.stage_result)
+        candidate = staged_target(declaration, read(args.stage_receipt), evidence, incumbent)
+        provision = issuer.EnrollmentProvision(read(worker_dir / "database.json"))
+        worker_inputs = dict(template=template, rollback_template=rollback_template, release=release,
+                             candidate=candidate, incumbent=incumbent, helper=helper, dns_nodes=dns_nodes, evidence=evidence)
+
+        def issuer_snapshot(manifest, binding_name, workload):
+            return comparison.hydrate_live(provision, previous, manifest, original, network, initial_admission,
+                                           binding_name, workload)
+
+        if args.mode == "preflight":
+            live = issuer_snapshot(previous, prior_name, predecessor)
+            worker = observe_worker(provision, **worker_inputs, usable=False)
+            if provision.get("configmap", name, optional=True) is not None:
+                raise ProvisionError("comparison binding exists outside the checked predecessor")
+            if issuer_snapshot(previous, prior_name, predecessor) != live:
+                raise ProvisionError("issuer changed while gathering the comparison admission baseline")
+        else:
+            before = read(args.before)
+            delivered = issuer.standby.exact_component(read(args.receipt), args.revision)
+            live = issuer_snapshot(forward, name, delivered)
+            verify_issuer_replacement(before["issuer"], live, name)
+            check_issuer_floor(provision, delivered, prior_name, name, predecessor)
+            worker = observe_worker(provision, **worker_inputs, usable=True)
+            if any(worker[key] != before["worker"][key] for key in ("podUID", "generation", "revision", "runtime")):
+                raise ProvisionError("issuer release changed the exact staged Worker process")
+            if issuer_snapshot(forward, name, delivered) != live:
+                raise ProvisionError("issuer changed after verifying current credential availability")
+            check_issuer_floor(provision, delivered, prior_name, name, predecessor)
+
+        print(json.dumps({"issuer": live, "worker": worker, "passiveASNOwner": "api",
+                          "continuousRenewalObservation": "skipped"}, sort_keys=True))
+    except ProvisionError as exc:
+        parser.exit(1, f"Passive ASN comparison issuer release stopped: {exc}\n")
+    except (KeyError, TypeError, ValueError, OSError, AttributeError, StopIteration, subprocess.SubprocessError):
+        parser.exit(1, "Passive ASN comparison issuer evidence is missing or malformed\n")
+
+
+if __name__ == "__main__":
+    main()
