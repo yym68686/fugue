@@ -109,6 +109,10 @@ func (state *snapshot) authorize(user, fingerprint string, now time.Time) bool {
 	return found && grant.ExpiresAt.After(now)
 }
 
+func (state *snapshot) authorizeTarget(target Target, fingerprint string, now time.Time) bool {
+	return state.authorize(target.User, fingerprint, now) && state.configuration.Target == target
+}
+
 func safeToken(value string) bool {
 	if value == "" || len(value) > 256 {
 		return false

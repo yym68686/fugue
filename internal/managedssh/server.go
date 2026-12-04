@@ -230,7 +230,7 @@ func (server *Server) handleConnection(ctx context.Context, initial *snapshot, t
 	}
 	connectionContext, cancel := context.WithCancel(ctx)
 	defer cancel()
-	go server.watchAuthorization(connectionContext, connection, connection.User(), fingerprint)
+	go server.watchAuthorization(connectionContext, connection, initial.configuration.Target, fingerprint)
 	go func() {
 		for request := range requests {
 			_ = request.Reply(request.Type == "keepalive@openssh.com", nil)
@@ -269,7 +269,7 @@ func (server *Server) handleConnection(ctx context.Context, initial *snapshot, t
 	_ = server.record(context.WithoutCancel(ctx), initial, "connection_closed", connectionID, "", fingerprint, "", 0)
 }
 
-func (server *Server) watchAuthorization(ctx context.Context, connection *ssh.ServerConn, user, fingerprint string) {
+func (server *Server) watchAuthorization(ctx context.Context, connection *ssh.ServerConn, target Target, fingerprint string) {
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -278,7 +278,7 @@ func (server *Server) watchAuthorization(ctx context.Context, connection *ssh.Se
 			_ = connection.Close()
 			return
 		case <-ticker.C:
-			if !server.state.Load().authorize(user, fingerprint, time.Now().UTC()) {
+			if !server.state.Load().authorizeTarget(target, fingerprint, time.Now().UTC()) {
 				_ = connection.Close()
 				return
 			}

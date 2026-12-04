@@ -43,6 +43,30 @@ func TestManagedSSHDeploymentLimitsRuntimeAuthority(test *testing.T) {
 	if err != nil || !strings.Contains(string(first), "NetworkPolicy") {
 		test.Fatal("SSH workload could start before its network policy", err)
 	}
+	nodePlan := plan
+	nodePlan.NodeAddress, nodePlan.NodeIdentity, nodePlan.NodeTLSSecret = "10.1.2.3:4443", "node.ssh.example", "ssh-client-exact"
+	objects, err = DeploymentObjects(nodePlan)
+	if err != nil {
+		test.Fatal(err)
+	}
+	direct, err := json.Marshal(objects)
+	if err != nil {
+		test.Fatal(err)
+	}
+	for _, forbidden := range []string{"pods/exec", "\"kind\":\"RoleBinding\"", "192.0.2.10", "hostPath"} {
+		if strings.Contains(string(direct), forbidden) {
+			test.Fatal("node-backed gateway gained unexpected authority", forbidden)
+		}
+	}
+	for _, required := range []string{"10.1.2.3/32", "ssh-client-exact", "\"automountServiceAccountToken\":false"} {
+		if !strings.Contains(string(direct), required) {
+			test.Fatal("node-backed gateway misses explicit transport boundary", required)
+		}
+	}
+	nodePlan.NodeAddress = "192.0.2.10:4443"
+	if _, err := DeploymentObjects(nodePlan); err == nil {
+		test.Fatal("non-private node transport accepted")
+	}
 	plan.APIServerCIDR = "0.0.0.0/0"
 	if _, err := DeploymentObjects(plan); err == nil {
 		test.Fatal("unbounded API egress accepted")

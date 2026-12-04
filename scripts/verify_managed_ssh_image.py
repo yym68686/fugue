@@ -151,6 +151,9 @@ def verify(image, source):
         environment = dict(os.environ, GOOS="linux", GOARCH=architecture, CGO_ENABLED="0")
         binary = work/"sshcontrol.test"
         run(["go", "test", "-c", "-o", str(binary), "./internal/sshcontrol"], timeout=300, env=environment)
+        node_binary = work/"sshnode.test"
+        run(["go", "test", "-c", "-o", str(node_binary), "./internal/sshnode"], timeout=300, env=environment)
+        run(["docker", "run", "--rm", "--entrypoint", "/usr/local/bin/fugue-ssh-node", image, "-h"], timeout=30)
         kind_config = work/"kind.json"
         kind_config.write_text(json.dumps({"kind":"Cluster", "apiVersion":"kind.x-k8s.io/v1alpha4", "nodes":[{"role":"control-plane"}], "networking":{"disableDefaultCNI":True, "podSubnet":"10.244.0.0/16"}}))
         with urllib.request.urlopen(CALICO_MANIFEST_URL, timeout=60) as response:
@@ -181,7 +184,12 @@ def verify(image, source):
             native_env = dict(os.environ, FUGUE_SSH_TEST_KUBECONFIG=str(kubeconfig), FUGUE_SSH_TEST_HELPER=str(helper))
             native = run(["go", "test", "./internal/sshkube", "-run", "^TestManagedSSHIsolatedKubernetes$", "-count=1", "-v"], timeout=180, env=native_env)
             validate_native_acceptance(native)
-            return {"schema": "fugue.managed-ssh-image-receipt/v1", "image": image, "source_commit": source, "architecture": architecture, "helper_digest": helper_digest, "verified": True, "checks": ["candidate-publication", "pod-and-service-host-identity", "target-execution", "authorization-refresh", "graceful-retirement", "unchanged-workload", "native-ssh", "native-detached-bootstrap", "cross-session-unix-socket", "native-interactive-account-login", "native-scp", "pty", "sftp", "loopback-forward", "network-policy-allow-and-deny"], "network_policy_enforced": True, "network_policy_manifest_sha256": CALICO_MANIFEST_SHA256, "elapsed_seconds": round(time.time()-started, 2)}
+            run(["docker", "cp", str(node_binary), node+":/root/sshnode.test"])
+            run(["docker", "cp", str(helper), node+":/root/fugue-ssh-helper"])
+            direct = run(["docker", "exec", "-e", "FUGUE_SSH_NODE_LAB_HELPER=/root/fugue-ssh-helper", node, "/root/sshnode.test", "-test.run", "^TestNodeSSHIsolatedContainerd$", "-test.v", "-test.timeout=140s"], timeout=150)
+            if b"--- PASS: TestNodeSSHIsolatedContainerd" not in direct:
+                raise ValueError("direct runtime continuity acceptance did not pass")
+            return {"schema": "fugue.managed-ssh-image-receipt/v1", "image": image, "source_commit": source, "architecture": architecture, "helper_digest": helper_digest, "verified": True, "checks": ["candidate-publication", "pod-and-service-host-identity", "target-execution", "authorization-refresh", "graceful-retirement", "unchanged-workload", "native-ssh", "native-detached-bootstrap", "cross-session-unix-socket", "native-interactive-account-login", "native-scp", "pty", "sftp", "loopback-forward", "network-policy-allow-and-deny", "direct-runtime-api-outage-60s"], "network_policy_enforced": True, "network_policy_manifest_sha256": CALICO_MANIFEST_SHA256, "elapsed_seconds": round(time.time()-started, 2)}
         except Exception:
             for command in [["docker", "exec", node, "ctr", "-n", "k8s.io", "images", "list"], ["kubectl", "--kubeconfig", str(kubeconfig), "get", "pods", "-A", "-o", "wide"]]:
                 try:

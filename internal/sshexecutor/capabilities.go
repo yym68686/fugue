@@ -40,6 +40,11 @@ func (process *Process) ProbeCapabilities(ctx context.Context) (managedssh.Capab
 	if err != nil {
 		return managedssh.Capabilities{}, managedssh.ErrCapabilities
 	}
+	return runtimeCapabilities(capabilities), nil
+}
+
+// These checks do not launch a login shell or a client-supplied command.
+func runtimeCapabilities(capabilities managedssh.Capabilities) managedssh.Capabilities {
 	master, slave, err := pty.Open()
 	capabilities.PTY = err == nil
 	if err == nil {
@@ -53,6 +58,30 @@ func (process *Process) ProbeCapabilities(ctx context.Context) (managedssh.Capab
 		_ = syscall.Close(socket)
 	}
 	capabilities.Signals = syscall.Kill(os.Getpid(), 0) == nil
+	return capabilities
+}
+
+func PrepareHelper(stream io.ReadWriter, target managedssh.Target) (managedssh.Capabilities, error) {
+	payload, err := json.Marshal(Invocation{Schema: "fugue.ssh-execution/v1", Target: target, Kind: "prepare"})
+	if err != nil {
+		return managedssh.Capabilities{}, err
+	}
+	writer := &frameWriter{writer: stream}
+	if err := writer.send(framePrepare, payload); err != nil {
+		return managedssh.Capabilities{}, err
+	}
+	return readCapabilities(stream)
+}
+
+func readCapabilities(stream io.Reader) (managedssh.Capabilities, error) {
+	kind, payload, err := readFrame(stream)
+	if err != nil {
+		return managedssh.Capabilities{}, err
+	}
+	var capabilities managedssh.Capabilities
+	if kind != frameCapabilities || json.Unmarshal(payload, &capabilities) != nil {
+		return managedssh.Capabilities{}, managedssh.ErrCapabilities
+	}
 	return capabilities, nil
 }
 
@@ -68,13 +97,5 @@ func ProbeHelper(ctx context.Context, stream io.ReadWriteCloser, target manageds
 	if err := writer.send(frameStart, payload); err != nil {
 		return managedssh.Capabilities{}, err
 	}
-	kind, payload, err := readFrame(stream)
-	if err != nil {
-		return managedssh.Capabilities{}, err
-	}
-	var capabilities managedssh.Capabilities
-	if kind != frameCapabilities || json.Unmarshal(payload, &capabilities) != nil {
-		return managedssh.Capabilities{}, managedssh.ErrCapabilities
-	}
-	return capabilities, nil
+	return readCapabilities(stream)
 }

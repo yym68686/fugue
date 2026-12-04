@@ -22,12 +22,12 @@ func (failure *runtimeCheckError) Unwrap() error {
 
 func RuntimeCheckFailure(stage, reason string, cause error) error {
 	switch stage {
-	case "bound_before", "capability_probe", "capability_output", "helper_probe", "bound_after":
+	case "bound_before", "capability_probe", "capability_output", "helper_probe", "bound_after", "transport_open", "helper_prepare", "execution":
 	default:
 		stage = "unknown"
 	}
 	switch reason {
-	case "deadline", "canceled", "forbidden", "not_found", "binding", "eof", "unavailable", "empty", "malformed", "architecture", "user":
+	case "deadline", "canceled", "forbidden", "not_found", "binding", "eof", "unavailable", "empty", "malformed", "architecture", "user", "throttled", "service_unavailable", "transport_lost", "busy":
 	default:
 		code, err := strconv.Atoi(strings.TrimPrefix(reason, "exit_"))
 		if !strings.HasPrefix(reason, "exit_") || err != nil || code < 0 || code > 255 || reason != "exit_"+strconv.Itoa(code) {

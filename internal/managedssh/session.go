@@ -137,38 +137,103 @@ func (server *Server) handleSession(ctx context.Context, connectionState, policy
 					_ = server.record(sessionContext, current, "session_request_rejected", connectionID, request.ID, fingerprint, "invalid_request", 0)
 					break
 				}
-				capabilities, err := server.executor.Validate(sessionContext, connectionState.configuration.Target)
+				target := connectionState.configuration.Target
+				prepared, capabilities, err := server.prepareExecution(sessionContext, target)
 				if err != nil {
 					_ = server.record(context.WithoutCancel(sessionContext), current, "session_request_rejected", connectionID, request.ID, fingerprint, RuntimeFailureReason(err), 0)
 					break
 				}
 				if !sessionSupported(capabilities, request) {
+					closePrepared(prepared)
 					_ = server.record(sessionContext, current, "session_request_rejected", connectionID, request.ID, fingerprint, "capability_not_supported", 0)
 					break
 				}
+				current = server.state.Load()
+				if !current.authorizeTarget(target, fingerprint, time.Now()) || !sessionPolicyAllows(current.configuration, request) {
+					closePrepared(prepared)
+					_ = server.record(context.WithoutCancel(sessionContext), connectionState, "session_request_rejected", connectionID, request.ID, fingerprint, "authorization_or_target_changed", 0)
+					break
+				}
 				if err := server.record(sessionContext, current, "session_opened", connectionID, request.ID, fingerprint, request.Kind, 0); err != nil {
+					closePrepared(prepared)
+					break
+				}
+				current = server.state.Load()
+				if !current.authorizeTarget(target, fingerprint, time.Now()) || !sessionPolicyAllows(current.configuration, request) {
+					closePrepared(prepared)
+					_ = server.record(context.WithoutCancel(sessionContext), connectionState, "session_request_rejected", connectionID, request.ID, fingerprint, "authorization_or_target_changed", 0)
 					break
 				}
 				started = true
-				accepted = true
 				initialTimer.Stop()
+				if err := message.Reply(true, nil); err != nil {
+					closePrepared(prepared)
+					return
+				}
 				frozen := request
 				go func() {
+					defer closePrepared(prepared)
 					standardError := io.Writer(channel.Stderr())
 					if frozen.Terminal != nil {
 						standardError = channel
 					}
-					exit, err := server.executor.Run(sessionContext, connectionState.configuration.Target, frozen, SessionIO{Stdin: channel, Stdout: channel, Stderr: standardError})
+					streams := SessionIO{Stdin: channel, Stdout: channel, Stderr: standardError}
+					var exit Exit
+					var err error
+					latest := server.state.Load()
+					if !latest.authorizeTarget(target, fingerprint, time.Now()) || !sessionPolicyAllows(latest.configuration, frozen) {
+						err = ErrUnauthorized
+					} else if prepared != nil {
+						exit, err = prepared.Run(sessionContext, frozen, streams)
+					} else {
+						exit, err = server.executor.Run(sessionContext, target, frozen, streams)
+					}
 					if err != nil {
 						exit = Exit{Code: 255}
+						reason := RuntimeFailureReason(err)
+						if err == ErrUnauthorized {
+							reason = "authorization_or_target_changed"
+						}
+						_ = server.record(context.WithoutCancel(sessionContext), connectionState, "session_execution_failed", connectionID, frozen.ID, fingerprint, reason, exit.Code)
 						_, _ = io.WriteString(channel.Stderr(), "managed SSH execution failed\n")
 					}
 					completed <- exit
 				}()
+				continue
 			}
 			_ = message.Reply(accepted, nil)
 		}
 	}
+}
+
+func (server *Server) prepareExecution(ctx context.Context, target Target) (PreparedExecution, Capabilities, error) {
+	if executor, ok := server.executor.(PreparingExecutor); ok {
+		prepared, err := executor.Prepare(ctx, target)
+		if err != nil {
+			return nil, Capabilities{}, err
+		}
+		return prepared, prepared.Capabilities(), nil
+	}
+	capabilities, err := server.executor.Validate(ctx, target)
+	return nil, capabilities, err
+}
+
+func closePrepared(prepared PreparedExecution) {
+	if prepared != nil {
+		_ = prepared.Close()
+	}
+}
+
+func sessionPolicyAllows(configuration Configuration, request SessionRequest) bool {
+	if (request.Terminal != nil && !configuration.AllowPTY) || (request.Kind == "sftp" && !configuration.AllowSFTP) {
+		return false
+	}
+	for name := range request.Environment {
+		if !environmentAllowed(configuration, name) {
+			return false
+		}
+	}
+	return true
 }
 
 func sessionSupported(capabilities Capabilities, request SessionRequest) bool {

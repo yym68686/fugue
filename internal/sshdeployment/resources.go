@@ -1,10 +1,12 @@
 package sshdeployment
 
 import (
+	"cmp"
 	"fmt"
 	"fugue/internal/managedssh"
 	"net"
 	"regexp"
+	"strconv"
 
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -31,6 +33,9 @@ type DeploymentPlan struct {
 	ControllerPodLabels  map[string]string
 	IngressCIDRs         []string
 	AdditionalAPIServers []APIServerPeer
+	NodeAddress          string
+	NodeIdentity         string
+	NodeTLSSecret        string
 }
 
 type APIServerPeer struct {
@@ -46,6 +51,11 @@ func RuntimePermissions(plan DeploymentPlan) (corev1.ServiceAccount, rbacv1.Role
 		return corev1.ServiceAccount{}, rbacv1.Role{}, rbacv1.RoleBinding{}, err
 	}
 	account := corev1.ServiceAccount{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "ServiceAccount"}, ObjectMeta: metav1.ObjectMeta{Name: plan.Name, Namespace: plan.Namespace}}
+	if plan.NodeAddress != "" {
+		disabled := false
+		account.AutomountServiceAccountToken = &disabled
+		return account, rbacv1.Role{}, rbacv1.RoleBinding{}, nil
+	}
 	role := rbacv1.Role{TypeMeta: metav1.TypeMeta{APIVersion: "rbac.authorization.k8s.io/v1", Kind: "Role"}, ObjectMeta: metav1.ObjectMeta{Name: plan.Name, Namespace: plan.Target.Namespace}, Rules: []rbacv1.PolicyRule{
 		{APIGroups: []string{""}, Resources: []string{"pods"}, ResourceNames: []string{plan.Target.PodName}, Verbs: []string{"get"}},
 		{APIGroups: []string{""}, Resources: []string{"pods/exec"}, ResourceNames: []string{plan.Target.PodName}, Verbs: []string{"get", "create"}},
@@ -111,10 +121,43 @@ func DeploymentObjects(plan DeploymentPlan) ([]any, error) {
 		egress = append(egress, map[string]any{"to": []any{map[string]any{"ipBlock": map[string]any{"cidr": peer.CIDR}}}, "ports": []any{map[string]any{"protocol": "TCP", "port": peer.Port}}})
 	}
 	policySpec["egress"] = egress
+	if plan.NodeAddress != "" {
+		podSpec := deployment["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
+		podSpec["automountServiceAccountToken"] = false
+		container := podSpec["containers"].([]any)[0].(map[string]any)
+		container["args"] = append(container["args"].([]string),
+			"--node-executor="+plan.NodeAddress, "--node-executor-name="+plan.NodeIdentity,
+			"--node-executor-ca=/run/fugue/node/ca.pem", "--node-executor-cert=/run/fugue/node/tls.crt", "--node-executor-key=/run/fugue/node/tls.key")
+		container["volumeMounts"] = append(container["volumeMounts"].([]any),
+			map[string]any{"name": "node-tls", "mountPath": "/run/fugue/node", "readOnly": true})
+		podSpec["volumes"] = append(podSpec["volumes"].([]any), secretVolume("node-tls", plan.NodeTLSSecret))
+		host, portText, _ := net.SplitHostPort(plan.NodeAddress)
+		port, _ := strconv.Atoi(portText)
+		mask := "/128"
+		if net.ParseIP(host).To4() != nil {
+			mask = "/32"
+		}
+		policySpec["egress"] = []any{map[string]any{
+			"to":    []any{map[string]any{"ipBlock": map[string]any{"cidr": host + mask}}},
+			"ports": []any{map[string]any{"protocol": "TCP", "port": port}},
+		}}
+		return []any{policy, account, service, deployment}, nil
+	}
 	return []any{policy, account, role, binding, service, deployment}, nil
 }
 
 func validateDeploymentPlan(plan DeploymentPlan) error {
+	if err := managedssh.ValidateRuntimeRelease(managedssh.RuntimeRelease{
+		Image: plan.Image, HelperDigest: plan.HelperDigest, Architecture: cmp.Or(plan.Architecture, "amd64"),
+		NodeAddress: plan.NodeAddress, NodeIdentity: plan.NodeIdentity, NodeTLSSecret: plan.NodeTLSSecret,
+	}); err != nil {
+		return err
+	}
+	if plan.NodeAddress != "" && (len(validation.IsDNS1123Subdomain(plan.NodeIdentity)) != 0 ||
+		len(validation.IsDNS1123Subdomain(plan.NodeTLSSecret)) != 0 || plan.NodeTLSSecret == plan.HostKeySecret ||
+		plan.NodeTLSSecret == plan.ArtifactSecret || plan.NodeTLSSecret == plan.TrustSecret) {
+		return managedssh.ErrConfiguration
+	}
 	for _, name := range []string{plan.Name, plan.Namespace, plan.ArtifactSecret, plan.TrustSecret, plan.HostKeySecret, plan.StateClaim, plan.Target.Namespace, plan.Target.PodName, plan.IngressNamespace} {
 		if len(validation.IsDNS1123Subdomain(name)) != 0 {
 			return managedssh.ErrConfiguration

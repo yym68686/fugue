@@ -17,6 +17,7 @@ import (
 
 	"fugue/internal/managedssh"
 	"fugue/internal/sshkube"
+	"fugue/internal/sshnode"
 
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -24,6 +25,8 @@ import (
 
 func main() {
 	var listen, health, artifact, trust, private, lkg, auditPath, helperPath, helperDigest, kubeconfig, shell string
+	var nodeAddress, nodeName string
+	var nodeTLS sshnode.Files
 	flag.StringVar(&listen, "listen", ":2222", "SSH listener")
 	flag.StringVar(&health, "health-listen", "127.0.0.1:7837", "Health listener")
 	flag.StringVar(&artifact, "artifact", "", "Signed managed SSH serving artifact")
@@ -35,6 +38,11 @@ func main() {
 	flag.StringVar(&helperDigest, "helper-digest", "", "Expected helper SHA256 digest")
 	flag.StringVar(&kubeconfig, "kubeconfig", "", "Explicit Kubernetes credentials; empty uses in-cluster credentials")
 	flag.StringVar(&shell, "shell", "/bin/sh", "Bootstrap shell for staging the helper; sessions use the target account login shell")
+	flag.StringVar(&nodeAddress, "node-executor", "", "Opt in to a provisioned private node executor (no Kubernetes exec fallback)")
+	flag.StringVar(&nodeName, "node-executor-name", "", "Expected node TLS DNS identity")
+	flag.StringVar(&nodeTLS.CA, "node-executor-ca", "", "Private node executor CA")
+	flag.StringVar(&nodeTLS.Certificate, "node-executor-cert", "", "Target-scoped gateway certificate")
+	flag.StringVar(&nodeTLS.Key, "node-executor-key", "", "Target-scoped gateway private key")
 	flag.Parse()
 	for _, value := range []string{artifact, trust, private, lkg, auditPath, helperPath, helperDigest} {
 		if strings.TrimSpace(value) == "" {
@@ -43,13 +51,30 @@ func main() {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
-	if err := run(ctx, listen, health, artifact, trust, private, lkg, auditPath, helperPath, helperDigest, kubeconfig, shell); err != nil {
+	var executor managedssh.Executor
+	var err error
+	if nodeAddress != "" {
+		open, openErr := sshnode.Dialer(nodeAddress, nodeName, nodeTLS)
+		if openErr != nil {
+			log.Fatal("private node execution credentials rejected")
+		}
+		executor = sshkube.NewDirectExecutor(open)
+	} else {
+		if nodeName != "" || nodeTLS != (sshnode.Files{}) {
+			log.Fatal("private node execution credentials require an explicit endpoint")
+		}
+		executor, err = kubernetesExecutor(helperPath, helperDigest, kubeconfig, shell)
+		if err != nil {
+			log.Fatal("Kubernetes SSH executor configuration rejected")
+		}
+	}
+	if err := run(ctx, executor, listen, health, artifact, trust, private, lkg, auditPath); err != nil {
 		log.Printf("managed SSH stopped: %v", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, listen, health, artifact, trust, private, lkg, auditPath, helperPath, helperDigest, kubeconfig, shell string) error {
+func kubernetesExecutor(helperPath, helperDigest, kubeconfig, shell string) (managedssh.Executor, error) {
 	var configuration *rest.Config
 	var err error
 	if kubeconfig != "" {
@@ -58,16 +83,16 @@ func run(ctx context.Context, listen, health, artifact, trust, private, lkg, aud
 		configuration, err = rest.InClusterConfig()
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	helper, err := os.ReadFile(helperPath)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	executor, err := sshkube.NewKubernetes(configuration, helper, helperDigest, shell)
-	if err != nil {
-		return err
-	}
+	return sshkube.NewKubernetes(configuration, helper, helperDigest, shell)
+}
+
+func run(ctx context.Context, executor managedssh.Executor, listen, health, artifact, trust, private, lkg, auditPath string) error {
 	audit, err := managedssh.OpenFileAudit(auditPath)
 	if err != nil {
 		return err
@@ -96,6 +121,8 @@ func run(ctx context.Context, listen, health, artifact, trust, private, lkg, aud
 	defer healthListener.Close()
 	mux := http.NewServeMux()
 	verificationSlots := make(chan struct{}, 1)
+	var verified managedssh.CandidateEvidence // Access is serialized by verificationSlots.
+	var retryAfter time.Time
 	mux.HandleFunc("GET /readyz", func(writer http.ResponseWriter, request *http.Request) {
 		select {
 		case verificationSlots <- struct{}{}:
@@ -104,16 +131,30 @@ func run(ctx context.Context, listen, health, artifact, trust, private, lkg, aud
 			http.Error(writer, "runtime verification is busy", http.StatusTooManyRequests)
 			return
 		}
-		verificationContext, cancel := context.WithTimeout(request.Context(), 10*time.Second)
-		defer cancel()
-		evidence, err := server.VerifyRuntime(verificationContext, os.Getenv("FUGUE_SSH_SERVER_POD_UID"))
-		if err != nil {
+		now := time.Now()
+		digest := server.ConfigurationDigest()
+		if verified.ArtifactDigest != digest || now.Sub(verified.ObservedAt) >= 10*time.Second || !verified.ExpiresAt.After(now) {
+			if now.Before(retryAfter) {
+				http.Error(writer, "runtime verification unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			verificationContext, cancel := context.WithTimeout(request.Context(), 10*time.Second)
+			defer cancel()
+			evidence, err := server.VerifyRuntime(verificationContext, os.Getenv("FUGUE_SSH_SERVER_POD_UID"))
+			if err != nil {
+				retryAfter = time.Now().Add(2 * time.Second)
+				http.Error(writer, "runtime verification unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			verified = evidence
+		}
+		if verified.ArtifactDigest != server.ConfigurationDigest() {
 			http.Error(writer, "runtime verification unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		writer.Header().Set("Content-Type", "application/json")
 		writer.Header().Set("Cache-Control", "no-store")
-		_ = json.NewEncoder(writer).Encode(evidence)
+		_ = json.NewEncoder(writer).Encode(verified)
 	})
 	mux.HandleFunc("GET /healthz", func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")

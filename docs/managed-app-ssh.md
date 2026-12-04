@@ -263,6 +263,52 @@ in-place zero-downtime upgrade mechanism: a second independently validated slot,
 route activation, and old-session draining must be completed before production
 rollout. Application Deployments are not emitted or edited by this renderer.
 
+### Session establishment and optional node-side execution
+
+The default adapter prepares one bound helper stream per SSH channel: two
+exact Pod reads and one logical `pods/exec` upgrade on the successful path.
+Capabilities and user dispatch share that stream. One bounded, jittered retry
+is available only for transient preparation failures, before the user command
+has been sent. Audit events distinguish admission and execution failure.
+`/healthz` remains lightweight; `/readyz` limits expensive verification to one
+at a time and can reuse recent evidence without advancing its observation or
+expiry timestamps.
+
+The opt-in `fugue-ssh-node` transport uses a private TLS 1.3 endpoint with
+mutual authentication. A platform-owned policy pins one gateway leaf
+certificate to one exact target and an expiry. A fresh, named Pod read is
+required to open a channel; the node then checks containerd metadata and
+opens the local CRI stream by full container ID. The node cannot forward
+arbitrary CRI requests, and the gateway has no Kubernetes token or
+`pods/exec` permission in this mode. No Kubernetes API request is required to
+carry bytes on an established channel. Revoked or expired user grants are
+still enforced by the SSH gateway; revoked or expired node bindings end the
+corresponding node stream. A node/container failure is not masked or migrated.
+
+Production activation is a separate release decision. A node needs a
+platform-owned executor service, local containerd socket, a private listener
+reachable only from managed SSH, and a scoped Pod-read credential. Treat the
+service and its socket as part of the trusted node, not as a tenant deployment.
+Provision the private CA, server certificate with the exact DNS SAN, and
+per-target client leaf; pin that leaf and exact Pod/container identity in the
+node policy. Do not commit private keys. The gateway slot's namespaced TLS
+Secret contains `ca.pem`, `tls.crt`, and `tls.key`. The optional
+`node_executors` runtime declarations bind `target`, `node`, literal private
+`address` (including port), `tls_identity`, and `tls_secret`. An enrolled
+workload with a different container incarnation requires fresh enrollment;
+it cannot fall back to Kubernetes exec. For credential rotation, overlap the
+two exact leaf bindings through drain, and remove the old one only when
+intended. Never enroll wildcard targets or use the general cluster CA as an
+execution authority.
+
+Use only the declarative release lane: artifact receipt with 60-second API
+outage continuity, compatible SSH controller release, independent enrollment
+and candidate verification, then explicit route activation and drain. In
+isolation, `TestNodeSSHIsolatedContainerd` runs native SSH against a real
+containerd target, denies a new exec while API reads are unavailable, sends
+bidirectional heartbeats for 60 seconds, and checks that user revocation
+still terminates the stream during the outage.
+
 ## Isolated acceptance evidence
 
 The managed implementation passed race tests for authentication, rejected config

@@ -24,24 +24,44 @@ func (server *Server) handleForward(ctx context.Context, connectionState, policy
 	forwardContext, cancel := context.WithCancel(ctx)
 	defer cancel()
 	current := server.state.Load()
-	if !current.authorize(connectionState.configuration.Target.User, fingerprint, time.Now()) || !forwardAllowed(current.configuration, destination.Host, destination.Port) {
+	target := connectionState.configuration.Target
+	if !current.authorizeTarget(target, fingerprint, time.Now()) || !forwardAllowed(current.configuration, destination.Host, destination.Port) {
 		_ = incoming.Reject(ssh.Prohibited, "forward denied")
 		return
 	}
-	if _, err := server.executor.Validate(forwardContext, connectionState.configuration.Target); err != nil {
+	prepared, capabilities, err := server.prepareExecution(forwardContext, target)
+	if err != nil {
+		_ = server.record(context.WithoutCancel(ctx), current, "forward_request_rejected", connectionID, "", fingerprint, RuntimeFailureReason(err), 0)
 		_ = incoming.Reject(ssh.ConnectionFailed, "target changed")
 		return
 	}
-	upstream, err := server.executor.Forward(forwardContext, connectionState.configuration.Target, destination.Host, destination.Port)
-	if err != nil {
-		_ = incoming.Reject(ssh.ConnectionFailed, "forward target unavailable")
+	defer closePrepared(prepared)
+	current = server.state.Load()
+	if !capabilities.Forward || !current.authorizeTarget(target, fingerprint, time.Now()) || !forwardAllowed(current.configuration, destination.Host, destination.Port) {
+		_ = incoming.Reject(ssh.Prohibited, "forward denied")
 		return
 	}
-	defer upstream.Close()
 	if err := server.record(ctx, current, "forward_opened", connectionID, "", fingerprint, "authorized loopback target", 0); err != nil {
 		_ = incoming.Reject(ssh.Prohibited, "audit unavailable")
 		return
 	}
+	current = server.state.Load()
+	if !current.authorizeTarget(target, fingerprint, time.Now()) || !forwardAllowed(current.configuration, destination.Host, destination.Port) {
+		_ = incoming.Reject(ssh.Prohibited, "forward denied")
+		return
+	}
+	var upstream net.Conn
+	if prepared != nil {
+		upstream, err = prepared.Forward(forwardContext, destination.Host, destination.Port)
+	} else {
+		upstream, err = server.executor.Forward(forwardContext, target, destination.Host, destination.Port)
+	}
+	if err != nil {
+		_ = server.record(context.WithoutCancel(ctx), current, "forward_execution_failed", connectionID, "", fingerprint, RuntimeFailureReason(err), 0)
+		_ = incoming.Reject(ssh.ConnectionFailed, "forward target unavailable")
+		return
+	}
+	defer upstream.Close()
 	channel, requests, err := incoming.Accept()
 	if err != nil {
 		return
@@ -59,7 +79,7 @@ func (server *Server) handleForward(ctx context.Context, connectionState, policy
 				return
 			case <-ticker.C:
 				latest := server.state.Load()
-				if !latest.authorize(connectionState.configuration.Target.User, fingerprint, time.Now()) || !forwardAllowed(latest.configuration, destination.Host, destination.Port) {
+				if !latest.authorizeTarget(target, fingerprint, time.Now()) || !forwardAllowed(latest.configuration, destination.Host, destination.Port) {
 					cancel()
 					return
 				}
@@ -67,6 +87,7 @@ func (server *Server) handleForward(ctx context.Context, connectionState, policy
 		}
 	}()
 	var copies sync.WaitGroup
+	var receiveErr error
 	copies.Add(2)
 	go func() {
 		defer copies.Done()
@@ -77,8 +98,11 @@ func (server *Server) handleForward(ctx context.Context, connectionState, policy
 			_ = upstream.Close()
 		}
 	}()
-	go func() { defer copies.Done(); _, _ = io.Copy(channel, upstream); _ = channel.CloseWrite() }()
+	go func() { defer copies.Done(); _, receiveErr = io.Copy(channel, upstream); _ = channel.CloseWrite() }()
 	copies.Wait()
+	if receiveErr != nil && forwardContext.Err() == nil {
+		_ = server.record(context.WithoutCancel(ctx), current, "forward_execution_failed", connectionID, "", fingerprint, RuntimeFailureReason(receiveErr), 255)
+	}
 	_ = server.record(context.WithoutCancel(ctx), current, "forward_closed", connectionID, "", fingerprint, "", 0)
 }
 

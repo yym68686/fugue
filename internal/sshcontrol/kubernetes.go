@@ -54,6 +54,15 @@ type KubernetesOptions struct {
 	ControllerPodLabels      map[string]string                    `json:"controller_pod_labels"`
 	RequiredEdges            []EdgeConsumer                       `json:"required_edges,omitempty"`
 	RollbackRetentionSeconds int                                  `json:"rollback_retention_seconds,omitempty"`
+	NodeExecutors            []NodeExecutorEnrollment             `json:"node_executors,omitempty"`
+}
+
+type NodeExecutorEnrollment struct {
+	Target      managedssh.Target `json:"target"`
+	Node        string            `json:"node"`
+	Address     string            `json:"address"`
+	TLSIdentity string            `json:"tls_identity"`
+	TLSSecret   string            `json:"tls_secret"`
 }
 
 type EdgeConsumer struct {
@@ -131,9 +140,25 @@ func (runtime *KubernetesRuntime) options() (KubernetesOptions, error) {
 		}
 	}
 	for architecture, release := range options.Releases {
-		if release.Architecture != architecture || managedssh.ValidateRuntimeRelease(release) != nil {
+		if release.Architecture != architecture || release.NodeAddress != "" || managedssh.ValidateRuntimeRelease(release) != nil {
 			return options, managedssh.ErrConfiguration
 		}
+	}
+	seen := map[[2]string]bool{}
+	secrets := map[string]bool{}
+	if len(options.NodeExecutors) > 64 {
+		return options, managedssh.ErrConfiguration
+	}
+	for _, enrollment := range options.NodeExecutors {
+		key := [2]string{enrollment.Target.TenantID, enrollment.Target.AppID}
+		if key[0] == "" || key[1] == "" || seen[key] || secrets[enrollment.TLSSecret] ||
+			enrollment.Target.PodUID == "" || enrollment.Target.ContainerID == "" || enrollment.Address == "" ||
+			len(validation.IsDNS1123Subdomain(enrollment.Node)) != 0 ||
+			len(validation.IsDNS1123Subdomain(enrollment.TLSIdentity)) != 0 ||
+			len(validation.IsDNS1123Subdomain(enrollment.TLSSecret)) != 0 {
+			return options, managedssh.ErrConfiguration
+		}
+		seen[key], secrets[enrollment.TLSSecret] = true, true
 	}
 	return options, nil
 }
@@ -171,6 +196,19 @@ func (runtime *KubernetesRuntime) Resolve(ctx context.Context, app model.App, in
 	if !exists || node.Status.NodeInfo.OperatingSystem != "linux" {
 		return target, release, managedssh.ErrCapabilities
 	}
+	for _, enrollment := range options.NodeExecutors {
+		if enrollment.Target.TenantID != target.TenantID || enrollment.Target.AppID != target.AppID {
+			continue
+		}
+		if enrollment.Target != target || enrollment.Node != pod.Spec.NodeName {
+			return target, managedssh.RuntimeRelease{}, managedssh.ErrUnauthorized
+		}
+		release.NodeAddress, release.NodeIdentity, release.NodeTLSSecret = enrollment.Address, enrollment.TLSIdentity, enrollment.TLSSecret
+		if err := managedssh.ValidateRuntimeRelease(release); err != nil {
+			return target, managedssh.RuntimeRelease{}, err
+		}
+		break
+	}
 	return target, release, nil
 }
 
@@ -198,6 +236,7 @@ func (runtime *KubernetesRuntime) Apply(ctx context.Context, slot managedssh.Ser
 		return managedssh.ErrUnauthorized
 	}
 	plan := sshdeployment.DeploymentPlan{Name: slot.ID, Namespace: slot.Namespace, Image: slot.Release.Image, HelperDigest: slot.Release.HelperDigest, Architecture: slot.Release.Architecture, ArtifactSecret: slot.ID + "-artifact", TrustSecret: slot.ID + "-trust", HostKeySecret: slot.ID + "-identity", StateClaim: slot.ID + "-state", APIServerCIDR: options.APIServers[0].CIDR, APIServerPort: options.APIServers[0].Port, AdditionalAPIServers: options.APIServers[1:], IngressNamespace: options.IngressNamespace, IngressPodLabels: options.IngressPodLabels, IngressCIDRs: options.IngressCIDRs, ControllerNamespace: options.ControllerNamespace, ControllerPodLabels: options.ControllerPodLabels, Target: configuration.Target}
+	plan.NodeAddress, plan.NodeIdentity, plan.NodeTLSSecret = slot.Release.NodeAddress, slot.Release.NodeIdentity, slot.Release.NodeTLSSecret
 	objects, err := sshdeployment.DeploymentObjects(plan)
 	if err != nil {
 		return err

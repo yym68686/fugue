@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"io"
 	"net"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -61,5 +62,48 @@ func TestExecutionProtocolRejectsOversizedFrames(test *testing.T) {
 	}
 	if _, _, err := readFrame(&encoded); err == nil {
 		test.Fatal("unbounded frame accepted")
+	}
+}
+
+func TestPreparedHelperBindsTargetAndDispatchesAtMostOnce(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("bound helper resolves a Linux container account from /etc/passwd")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	target := processTarget(t)
+	client, helper := net.Pipe()
+	defer client.Close()
+	done := make(chan error, 1)
+	go func() { done <- ServeBoundHelper(ctx, helper, &target) }()
+	capabilities, err := PrepareHelper(client, target)
+	if err != nil || !capabilities.Exec {
+		t.Fatalf("prepare=%+v: %v", capabilities, err)
+	}
+	invocation := Invocation{Schema: "fugue.ssh-execution/v1", Target: target, Kind: "exec", Command: "printf started"}
+	var output strings.Builder
+	streams := managedssh.SessionIO{Stdin: strings.NewReader(""), Stdout: &output, Stderr: io.Discard}
+	if exit, err := ExecuteHelper(ctx, client, invocation, managedssh.SessionRequest{Kind: "exec"}, streams); err != nil || exit.Code != 0 || output.String() != "started" {
+		t.Fatalf("execution=%+v %v output=%q", exit, err, output.String())
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ExecuteHelper(ctx, client, invocation, managedssh.SessionRequest{Kind: "exec"}, streams); err == nil || output.String() != "started" {
+		t.Fatal("a prepared stream accepted a second command")
+	}
+
+	client, helper = net.Pipe()
+	defer client.Close()
+	go func() { done <- ServeBoundHelper(ctx, helper, &target) }()
+	if _, err := PrepareHelper(client, target); err != nil {
+		t.Fatal(err)
+	}
+	invocation.Target.ContainerID = "replacement"
+	if _, err := ExecuteHelper(ctx, client, invocation, managedssh.SessionRequest{Kind: "exec"}, streams); err == nil || output.String() != "started" {
+		t.Fatal("changed target was accepted")
+	}
+	if err := <-done; err != managedssh.ErrUnauthorized {
+		t.Fatalf("helper rejected target with: %v", err)
 	}
 }

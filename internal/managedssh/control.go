@@ -5,16 +5,21 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net"
 	"regexp"
+	"strconv"
 	"time"
 )
 
 var ErrCandidateUnverified = errors.New("managed SSH candidate lacks fresh bound serving evidence")
 
 type RuntimeRelease struct {
-	Image        string `json:"image"`
-	HelperDigest string `json:"helper_digest"`
-	Architecture string `json:"architecture"`
+	Image         string `json:"image"`
+	HelperDigest  string `json:"helper_digest"`
+	Architecture  string `json:"architecture"`
+	NodeAddress   string `json:"node_address,omitempty"`
+	NodeIdentity  string `json:"node_identity,omitempty"`
+	NodeTLSSecret string `json:"node_tls_secret,omitempty"`
 }
 
 type CandidateEvidence struct {
@@ -70,6 +75,15 @@ var sha256DigestPattern = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 func ValidateRuntimeRelease(release RuntimeRelease) error {
 	if !imageDigestPattern.MatchString(release.Image) || !sha256DigestPattern.MatchString(release.HelperDigest) || (release.Architecture != "amd64" && release.Architecture != "arm64") {
 		return ErrConfiguration
+	}
+	if release.NodeAddress != "" || release.NodeIdentity != "" || release.NodeTLSSecret != "" {
+		address, portText, err := net.SplitHostPort(release.NodeAddress)
+		ip := net.ParseIP(address)
+		port, portErr := strconv.Atoi(portText)
+		if err != nil || portErr != nil || port < 1 || port > 65535 || ip == nil || !ip.IsPrivate() ||
+			!safeToken(release.NodeIdentity) || !safeToken(release.NodeTLSSecret) {
+			return ErrConfiguration
+		}
 	}
 	return nil
 }

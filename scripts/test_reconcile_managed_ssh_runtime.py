@@ -70,6 +70,26 @@ class ManagedSSHRuntimeTest(unittest.TestCase):
             runtime.reconcile(config,receipt,kube)
         self.assertEqual(writes,[])
 
+    def test_node_transport_requires_exact_enrollment_and_continuity_receipt(self):
+        config, receipt, _, _, _ = self.fixture()
+        enrollment = {"node": "worker-a", "tls_identity": "worker-a.ssh.internal", "tls_secret": "ssh-fixture-gateway", "address": "10.1.2.3:8443",
+                      "target": {"tenant_id": "tenant", "app_id": "app", "namespace": "test-tenant", "pod_name": "sandbox", "pod_uid": "pod-uid",
+                                 "container": "workspace", "container_id": "containerd://" + "a"*64, "user": "root", "working_directory": "/workspace"}}
+        config["runtime"]["node_executors"] = [enrollment]
+        with self.assertRaisesRegex(ValueError, "API outage continuity"):
+            runtime.validate(config, receipt)
+        receipt["checks"].append("direct-runtime-api-outage-60s")
+        config["artifactReceiptDigest"] = runtime.digest(receipt)
+        runtime.validate(config, receipt)
+        for address in ("192.0.2.3:8443", "127.0.0.1:8443", "10.1.2.3:0", "node.example:8443"):
+            wrong = copy.deepcopy(config)
+            wrong["runtime"]["node_executors"][0]["address"] = address
+            with self.assertRaises(ValueError):
+                runtime.validate(wrong, receipt)
+        config["runtime"]["node_executors"].append(enrollment)
+        with self.assertRaisesRegex(ValueError, "target-specific"):
+            runtime.validate(config, receipt)
+
     def test_runtime_identity_accepts_location_ids_and_rejects_invalid_types(self):
         config,receipt,state,writes,kube=self.fixture()
         config['runtime']['runtime_ids']=['runtime_managed_shared_loc_country-zz_ab12cd34']

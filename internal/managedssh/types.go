@@ -94,6 +94,19 @@ type Executor interface {
 	Forward(context.Context, Target, string, uint32) (net.Conn, error)
 }
 
+// PreparingExecutor keeps validation and execution on the same runtime stream.
+// Prepare must not deliver a user command; a prepared stream is single-use.
+type PreparingExecutor interface {
+	Prepare(context.Context, Target) (PreparedExecution, error)
+}
+
+type PreparedExecution interface {
+	io.Closer
+	Capabilities() Capabilities
+	Run(context.Context, SessionRequest, SessionIO) (Exit, error)
+	Forward(context.Context, string, uint32) (net.Conn, error)
+}
+
 type AuditEvent struct {
 	Type              string    `json:"type"`
 	TenantID          string    `json:"tenant_id"`

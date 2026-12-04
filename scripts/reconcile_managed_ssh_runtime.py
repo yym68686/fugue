@@ -71,7 +71,7 @@ def validate(config, receipt):
         name(config[field])
     options = config["runtime"]
     option_fields = {"schema", "namespace", "runtime_ids", "releases", "state_storage_class", "api_servers", "ingress_namespace", "ingress_pod_labels", "controller_namespace", "controller_pod_labels", "ingress_cidrs", "required_edges", "rollback_retention_seconds"}
-    if not isinstance(options, dict) or set(options) != option_fields or options["schema"] != "fugue.managed-ssh-runtime/v1":
+    if not isinstance(options, dict) or not option_fields.issubset(options) or set(options) - option_fields - {"node_executors"} or options["schema"] != "fugue.managed-ssh-runtime/v1":
         raise ValueError("complete runtime configuration required")
     for field in ["namespace", "state_storage_class", "ingress_namespace", "controller_namespace"]:
         name(options[field])
@@ -93,6 +93,46 @@ def validate(config, receipt):
     required_checks = {"candidate-publication", "native-ssh", "native-scp", "authorization-refresh", "graceful-retirement", "network-policy-allow-and-deny", "unchanged-workload"}
     if not required_checks.issubset(receipt.get("checks", [])) or not re.fullmatch(r"[a-f0-9]{40}", receipt.get("source_commit", "")):
         raise ValueError("artifact receipt omits required acceptance")
+    enrollments = options.get("node_executors", [])
+    if not isinstance(enrollments, list) or len(enrollments) > 64:
+        raise ValueError("bounded explicit node enrollment required")
+    if enrollments and "direct-runtime-api-outage-60s" not in receipt["checks"]:
+        raise ValueError("node transport requires verified API outage continuity")
+    seen, secrets = set(), set()
+    target_keys = {"tenant_id", "app_id", "namespace", "pod_name", "pod_uid", "container", "container_id", "user", "working_directory"}
+    for enrollment in enrollments:
+        if not isinstance(enrollment, dict) or set(enrollment) != {"target", "node", "address", "tls_identity", "tls_secret"}:
+            raise ValueError("complete node executor binding required")
+        target = enrollment["target"]
+        if not isinstance(target, dict) or set(target) != target_keys or any(not isinstance(value, str) or not value or len(value) > 512 or any(ord(c) < 32 for c in value) for value in target.values()):
+            raise ValueError("exact workload identity required for node executor")
+        if target["namespace"] not in tenants or not re.fullmatch(r"containerd://[a-f0-9]{64}", target["container_id"]) or not target["working_directory"].startswith("/"):
+            raise ValueError("node executor must bind an enrolled tenant container")
+        for field in ("namespace", "pod_name", "container"):
+            name(target[field])
+        for field in ("node", "tls_identity", "tls_secret"):
+            if not isinstance(enrollment[field], str):
+                raise ValueError("invalid node transport identity")
+            labels = enrollment[field].split(".")
+            if len(enrollment[field]) > 253:
+                raise ValueError("invalid node transport identity")
+            for label in labels:
+                name(label)
+        value = enrollment["address"]
+        if not isinstance(value, str):
+            raise ValueError("node transport requires a private address")
+        host, sep, port = value.rpartition(":")
+        if not sep or not re.fullmatch(r"[1-9][0-9]{0,4}", port) or not 1 <= int(port) <= 65535:
+            raise ValueError("node transport requires an explicit port")
+        address = ipaddress.ip_address(host[1:-1] if host.startswith("[") and host.endswith("]") else host)
+        private = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")
+        if (address.version == 6) != (host.startswith("[") and host.endswith("]")) or not any(address in ipaddress.ip_network(cidr) for cidr in private):
+            raise ValueError("node transport requires a private numeric address")
+        key = (target["tenant_id"], target["app_id"])
+        if key in seen or enrollment["tls_secret"] in secrets:
+            raise ValueError("node enrollment and client credentials must be target-specific")
+        seen.add(key)
+        secrets.add(enrollment["tls_secret"])
     expected_release = {"image":receipt.get("image"), "helper_digest":receipt.get("helper_digest"), "architecture":receipt.get("architecture")}
     if options["releases"] != {receipt.get("architecture"):expected_release} or not re.fullmatch(r"[^\s]+@sha256:[a-f0-9]{64}", expected_release["image"]) or not re.fullmatch(r"sha256:[a-f0-9]{64}", expected_release["helper_digest"]):
         raise ValueError("runtime release differs from verified immutable artifact")

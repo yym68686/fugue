@@ -23,6 +23,7 @@ const (
 	frameFailure     byte = 9
 	frameAck         byte = 10
 	frameReady       byte = 11
+	framePrepare     byte = 13
 	maxFrameSize          = 65536
 )
 
@@ -95,17 +96,26 @@ func (output outputFrames) Write(payload []byte) (int, error) {
 }
 
 func ServeHelper(ctx context.Context, stream io.ReadWriteCloser) error {
+	return ServeBoundHelper(ctx, stream, nil)
+}
+
+func ServeBoundHelper(ctx context.Context, stream io.ReadWriteCloser, target *managedssh.Target) error {
 	defer stream.Close()
+	stopRead := context.AfterFunc(ctx, func() { _ = stream.Close() })
+	defer stopRead()
 	kind, payload, err := readFrame(stream)
 	if err != nil {
 		return err
 	}
-	if kind != frameStart {
+	if kind != frameStart && kind != framePrepare {
 		return errors.New("managed SSH helper requires invocation")
 	}
 	var invocation Invocation
 	if err := json.Unmarshal(payload, &invocation); err != nil || invocation.Schema != "fugue.ssh-execution/v1" {
 		return managedssh.ErrConfiguration
+	}
+	if target != nil && (invocation.Target != *target || invocation.Shell != "" || (kind == frameStart && invocation.Kind != "probe")) {
+		return managedssh.ErrUnauthorized
 	}
 	writer := &frameWriter{writer: stream}
 	process, err := NewProcess(invocation.Target, invocation.Shell)
@@ -113,8 +123,33 @@ func ServeHelper(ctx context.Context, stream io.ReadWriteCloser) error {
 		_ = writer.send(frameFailure, []byte("runtime capability or user mismatch"))
 		return err
 	}
+	if kind == framePrepare {
+		if invocation.Kind != "prepare" || invocation.Shell != "" || !invocation.probeOnly() {
+			return managedssh.ErrConfiguration
+		}
+		capabilities, err := process.Validate(ctx, invocation.Target)
+		if err != nil {
+			return err
+		}
+		payload, err := json.Marshal(runtimeCapabilities(capabilities))
+		if err != nil {
+			return err
+		}
+		if err := writer.send(frameCapabilities, payload); err != nil {
+			return err
+		}
+		kind, payload, err = readFrame(stream)
+		if err != nil {
+			return err
+		}
+		target := invocation.Target
+		invocation = Invocation{}
+		if kind != frameStart || json.Unmarshal(payload, &invocation) != nil || invocation.Schema != "fugue.ssh-execution/v1" || invocation.Target != target || invocation.Shell != "" || invocation.Kind == "probe" {
+			return managedssh.ErrUnauthorized
+		}
+	}
 	if invocation.Kind == "probe" {
-		if invocation.Command != "" || invocation.Terminal != nil || len(invocation.Environment) != 0 || invocation.ForwardHost != "" || invocation.ForwardPort != 0 {
+		if !invocation.probeOnly() {
 			return managedssh.ErrConfiguration
 		}
 		capabilities, err := process.ProbeCapabilities(ctx)
@@ -251,12 +286,19 @@ func ServeHelper(ctx context.Context, stream io.ReadWriteCloser) error {
 	return writer.send(frameExit, payload)
 }
 
+func (invocation Invocation) probeOnly() bool {
+	return invocation.Command == "" && invocation.Terminal == nil && len(invocation.Environment) == 0 && invocation.ForwardHost == "" && invocation.ForwardPort == 0
+}
+
 func ExecuteHelper(ctx context.Context, stream io.ReadWriteCloser, invocation Invocation, request managedssh.SessionRequest, streams managedssh.SessionIO) (managedssh.Exit, error) {
 	defer stream.Close()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = stream.Close() })
 	defer stop()
+	if err := ctx.Err(); err != nil {
+		return managedssh.Exit{}, err
+	}
 	writer := &frameWriter{writer: stream}
 	payload, err := json.Marshal(invocation)
 	if err != nil {
