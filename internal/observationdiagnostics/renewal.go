@@ -21,11 +21,16 @@ type FetchCertificate func(ctx context.Context, derCSR []byte) (derLeaf []byte, 
 // private to this workload, with ca.crt provisioned out of band, and shared
 // read-only with the process that uses the diagnostics certificate.
 type Renewal struct {
-	files credentialFiles
-	name  string
-	usage x509.ExtKeyUsage
-	fetch FetchCertificate
+	files              credentialFiles
+	name               string
+	usage              x509.ExtKeyUsage
+	fetch              FetchCertificate
+	sharedServerBundle bool
 }
+
+// SharedServerBundleSubdir is a private group directory inside the
+// Pod-scoped emptyDir. Kubelet's volume root need not itself be private.
+const SharedServerBundleSubdir = "server"
 
 func NewWorkerRenewal(directory string, fetch FetchCertificate) (*Renewal, error) {
 	return NewWorkerRenewalWithTrust(directory, "", fetch)
@@ -45,6 +50,46 @@ func NewServerRenewalWithTrust(directory, trustFile, namespace, uid, role string
 		return nil, err
 	}
 	return newRenewal(credentialFiles{directory, trustFile}, name, x509.ExtKeyUsageServerAuth, fetch)
+}
+
+// NewSharedServerRenewalWithTrust is for a dedicated Pod volume whose group
+// is shared with a serving process running under a different UID. Only the
+// sidecar mounts it writable. Worker credentials always remain owner-only.
+func NewSharedServerRenewalWithTrust(directory, trustFile, namespace, uid, role string, fetch FetchCertificate) (*Renewal, error) {
+	if trustFile == "" {
+		return nil, errors.New("shared diagnostic server bundle requires independent trust")
+	}
+	r, err := NewServerRenewalWithTrust(directory, trustFile, namespace, uid, role, fetch)
+	if err != nil {
+		return nil, err
+	}
+	if err := prepareSharedBundleDirectory(directory); err != nil {
+		return nil, err
+	}
+	r.sharedServerBundle = true
+	return r, nil
+}
+
+func prepareSharedBundleDirectory(directory string) error {
+	if filepath.Base(directory) != SharedServerBundleSubdir {
+		return errors.New("invalid diagnostic shared server bundle path")
+	}
+	parent, err := os.Lstat(filepath.Dir(directory))
+	if err != nil || !parent.IsDir() || parent.Mode()&os.ModeSetgid == 0 {
+		return errors.New("diagnostic server bundle volume has no group inheritance")
+	}
+	switch err := os.Mkdir(directory, 0750); {
+	case err == nil:
+		if err := os.Chmod(directory, os.ModeSetgid|0750); err != nil {
+			return errors.New("diagnostic server bundle directory mode unavailable")
+		}
+	case !errors.Is(err, os.ErrExist):
+		return errors.New("diagnostic server bundle directory unavailable")
+	}
+	if !sharedDirectoryMode(directory) {
+		return errors.New("diagnostic server bundle group is not isolated")
+	}
+	return nil
 }
 
 func newRenewal(files credentialFiles, name string, usage x509.ExtKeyUsage, fetch FetchCertificate) (*Renewal, error) {
@@ -67,7 +112,7 @@ func (r *Renewal) Refresh(ctx context.Context) (time.Time, error) {
 	if _, pair, err := r.files.verified(r.name, r.usage); err == nil &&
 		pair.Leaf.NotAfter.Sub(now) > renewBefore &&
 		pair.Leaf.NotAfter.Sub(pair.Leaf.NotBefore) <= maxRenewedLifetime &&
-		exactLeafUsage(pair.Leaf, r.usage) {
+		exactLeafUsage(pair.Leaf, r.usage) && (!r.sharedServerBundle || sharedBundleMode(r.files.directory)) {
 		return pair.Leaf.NotAfter, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -104,7 +149,7 @@ func (r *Renewal) Refresh(ctx context.Context) (time.Time, error) {
 	}
 	bundle := append(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}),
 		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...)
-	if ctx.Err() != nil || commitBundle(r.files.directory, bundle) != nil {
+	if ctx.Err() != nil || commitBundle(r.files.directory, bundle, r.sharedServerBundle) != nil {
 		return time.Time{}, errors.New("diagnostic bundle was not updated")
 	}
 	return leaf.NotAfter, nil
@@ -115,19 +160,38 @@ func exactLeafUsage(leaf *x509.Certificate, usage x509.ExtKeyUsage) bool {
 		len(leaf.ExtKeyUsage) == 1 && leaf.ExtKeyUsage[0] == usage && len(leaf.UnknownExtKeyUsage) == 0
 }
 
-func commitBundle(directory string, bundle []byte) error {
+func sharedBundleMode(directory string) bool {
+	info, err := os.Lstat(filepath.Join(directory, credentialBundle))
+	return err == nil && info.Mode().IsRegular() && info.Mode().Perm() == 0640 && sharedDirectoryMode(directory)
+}
+
+func sharedDirectoryMode(directory string) bool {
+	info, err := os.Lstat(directory)
+	return err == nil && info.IsDir() && info.Mode()&os.ModeSetgid != 0 && info.Mode().Perm() == 0750
+}
+
+func commitBundle(directory string, bundle []byte, shareGroup bool) error {
+	if shareGroup {
+		// Refuse to publish if the dedicated volume group's inheritance
+		// or the private directory's exact permissions have changed.
+		if !sharedDirectoryMode(directory) {
+			return errors.New("diagnostic server bundle group is not isolated")
+		}
+	}
 	f, err := os.CreateTemp(directory, ".new-diagnostic-credentials-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(f.Name())
 	_, writeErr := f.Write(bundle)
+	if writeErr == nil && shareGroup {
+		writeErr = f.Chmod(0640)
+	}
 	closeErr := f.Close()
 	if err := errors.Join(writeErr, closeErr); err != nil {
 		return err
 	}
-	// Both halves of the keypair become visible in one rename. The temp
-	// file stays mode 0600 and untrusted responses never reach this point.
+	// Both halves of a verified keypair become visible in one rename.
 	return os.Rename(f.Name(), filepath.Join(directory, credentialBundle))
 }
 

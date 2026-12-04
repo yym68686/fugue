@@ -206,6 +206,14 @@ skipped for the explicit Worker revision, image and Pod UID in
 success. Runtime renewal is unchanged; the Worker has no Passive ASN data
 authority and the API remains the committed writer.
 
+A subsequent binary-only issuer release must keep the entire active resource
+set and its rollback binding unchanged. It checks a currently usable Worker
+certificate before and after delivery, not the skipped continuous window.
+The diagnostic helper may share a Front or DNS server bundle (never the
+Worker client key) with a sibling container through a dedicated Pod volume.
+This does not admit a Front or DNS workload; backend identity, network
+policy and actual read-only comparison require their own releases.
+
 ### Automation Shadow compatibility
 
 The API-owned scheduler saves completed policy windows to PostgreSQL under its

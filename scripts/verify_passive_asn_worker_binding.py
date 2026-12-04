@@ -6,6 +6,7 @@ import hashlib
 from ipaddress import IPv4Address
 import json
 from pathlib import Path
+import subprocess
 import time
 
 from scripts import deploy_passive_asn_enrollment as issuer
@@ -68,6 +69,32 @@ def render(previous, standby, network, admission):
 def verify_manifest(previous, forward, standby, network, admission):
     if forward != render(previous, standby, network, admission):
         raise ProvisionError("issuer binding rollout changes dependencies beyond the exact Worker enrollment")
+
+
+def verify_transition(previous, forward, standby, network, admission, origin=None):
+    if origin is None:
+        verify_manifest(previous, forward, standby, network, admission)
+        return False
+    if previous != forward:
+        raise ProvisionError("binary-only issuer release must preserve the entire binding resource set")
+    verify_manifest(origin, forward, standby, network, admission)
+    return True
+
+
+def read_binding_origin(rollback_revision):
+    if not matches(rollback_revision, COMMIT):
+        raise ProvisionError("binary-only issuer release requires an exact Git predecessor")
+    resources = str(issuer.BASE / "resources.json")
+    installed = subprocess.check_output(
+        ["git", "log", "-1", "--format=%H", rollback_revision, "--", resources], text=True, timeout=10,
+    ).strip()
+    if not matches(installed, COMMIT):
+        raise ProvisionError("cannot locate the installed issuer binding declaration")
+    intent = json.loads(subprocess.check_output(
+        ["git", "show", f"{installed}:{issuer.BASE / 'intent.json'}"], timeout=10,
+    ))
+    original = issuer.standby_predecessor(intent)["revision"]
+    return json.loads(subprocess.check_output(["git", "show", f"{original}:{resources}"], timeout=10))
 
 
 def verify_service_endpoint(provision, service, pod):
@@ -180,44 +207,44 @@ def worker_metrics(provision, before):
     return worker.read_enrollment_metrics(provision.kube("get", "--raw", path), int(time.time()), expect_usable=None)
 
 
-def preflight(provision, standby, network, admission, predecessor, rendered, helper):
-    before = verify_active(provision, standby, network, admission, predecessor, new=False)
-    if provision.get("configmap", issuer.WORKER_V2_BINDINGS, optional=True) is not None:
+def preflight(provision, standby, network, admission, predecessor, rendered, helper, *, retained=False):
+    before = verify_active(provision, standby, network, admission, predecessor, new=retained)
+    if not retained and provision.get("configmap", issuer.WORKER_V2_BINDINGS, optional=True) is not None:
         raise ProvisionError("candidate binding already exists outside the verified predecessor")
-    active = observe_worker(provision, rendered, standby, admission, helper, usable=False)
-    if verify_active(provision, standby, network, admission, predecessor, new=False) != before:
+    active = observe_worker(provision, rendered, standby, admission, helper, usable=retained)
+    if verify_active(provision, standby, network, admission, predecessor, new=retained) != before:
         raise ProvisionError("issuer changed during Worker binding preflight")
     return {"issuer": before, "worker": active, "issuerRollback": [predecessor["revision"], predecessor["image"]],
             "continuousRenewalObservation": "required" if requires_continuous_renewal(admission) else "skipped"}
 
 
-def check_issuer_rollback(provision, candidate, expected):
+def check_issuer_rollback(provision, candidate, expected, *, retained=False):
     def forward(obj, workload):
         issuer.active_template(obj, workload, binding_name=issuer.WORKER_V2_BINDINGS)
     actual = checked_rollback(provision, issuer.standby.COMPONENT, candidate,
-                              verify_template=forward, verify_lkg_template=issuer.active_template)
+                              verify_template=forward, verify_lkg_template=forward if retained else issuer.active_template)
     if list(actual) != expected:
         raise ProvisionError("issuer binding does not roll back to the verified original admission")
 
 
-def verify_after(provision, standby, network, admission, candidate, rendered, helper, before):
+def verify_after(provision, standby, network, admission, candidate, rendered, helper, before, *, retained=False):
     active = verify_active(provision, standby, network, admission, candidate, new=True)
     prior = before["issuer"]
     if (any(active[k] != prior[k] for k in ("deploymentUID", "originalBindingUID", "trustUID", "serviceUID"))
             or active["generation"] <= prior["generation"] or active["podUID"] == prior["podUID"]
-            or active["activeBindingUID"] == prior["activeBindingUID"]):
-        raise ProvisionError("exact issuer replacement and unchanged trust were not observed")
-    current = observe_worker(provision, rendered, standby, admission, helper, usable=None)
+            or (active["activeBindingUID"] == prior["activeBindingUID"]) != retained):
+        raise ProvisionError("issuer replacement, trust or binding identity does not match the declared transition")
+    current = observe_worker(provision, rendered, standby, admission, helper, usable=True if retained else None)
     old = before["worker"]
     if any(current[k] != old[k] for k in ("podUID", "deploymentUID", "workerRevision", "workerImage", "renewerImage",
                                          "runtimeFingerprint")):
         raise ProvisionError("binding release changed the observation Worker")
-    check_issuer_rollback(provision, candidate, before["issuerRollback"])
+    check_issuer_rollback(provision, candidate, before["issuerRollback"], retained=retained)
     return {"issuer": active, "worker": current, "issuerRollback": before["issuerRollback"],
             "continuousCredentialRenewal": "not_checked" if requires_continuous_renewal(admission) else "skipped"}
 
 
-def continue_after(provision, standby, network, admission, candidate, rendered, helper, before):
+def continue_after(provision, standby, network, admission, candidate, rendered, helper, before, *, retained=False):
     if not requires_continuous_renewal(admission):
         raise ProvisionError("continuous renewal observation was skipped for this declared Worker rollout")
 
@@ -228,7 +255,7 @@ def continue_after(provision, standby, network, admission, candidate, rendered, 
     current = observe_worker(provision, rendered, standby, admission, helper, usable=True)
     if (active != before["issuer"] or any(current[k] != before["worker"][k] for k in ("podUID", "runtimeFingerprint"))):
         raise ProvisionError("issuer or Worker changed during the renewal window")
-    check_issuer_rollback(provision, candidate, before["issuerRollback"])
+    check_issuer_rollback(provision, candidate, before["issuerRollback"], retained=retained)
     return {"issuer": active, "worker": {k: v for k, v in current.items() if k != "runtimeFingerprint"},
             "renewal": renewal, "workerProcessesUnchanged": True, "issuerRollback": before["issuerRollback"]}
 
@@ -254,7 +281,11 @@ def main():
         if args.mode == "render":
             print(json.dumps(render(previous, standby, network, admission), indent=2))
             return
-        verify_manifest(previous, read(issuer.BASE / "resources.json"), standby, network, admission)
+        forward = read(issuer.BASE / "resources.json")
+        intent = read(issuer.BASE / "intent.json")
+        predecessor = issuer.standby_predecessor(intent)
+        origin = read_binding_origin(predecessor["revision"]) if previous == forward else None
+        retained = verify_transition(previous, forward, standby, network, admission, origin)
         if args.mode == "validate":
             return
         worker_dir = Path("deploy/releases/observation-worker")
@@ -262,17 +293,16 @@ def main():
         rendered = worker.verify_manifest(read(args.worker_rollback_manifest), read(worker_dir / "resources.json"), helper)
         provision = issuer.EnrollmentProvision(read(worker_dir / "database.json"))
         if args.mode == "preflight":
-            predecessor = issuer.standby_predecessor(read(issuer.BASE / "intent.json"))
-            result = preflight(provision, standby, network, admission, predecessor, rendered, helper)
+            result = preflight(provision, standby, network, admission, predecessor, rendered, helper, retained=retained)
         else:
             candidate = issuer.standby.exact_component(read(args.receipt), args.revision)
             before = read(args.before)
             verify = verify_after if args.mode == "verify" else continue_after
-            result = verify(provision, standby, network, admission, candidate, rendered, helper, before)
+            result = verify(provision, standby, network, admission, candidate, rendered, helper, before, retained=retained)
         print(json.dumps(result, sort_keys=True))
     except ProvisionError as err:
         parser.exit(1, f"observation Worker binding proof stopped: {err}\n")
-    except (KeyError, TypeError, ValueError, OSError, AttributeError):
+    except (KeyError, TypeError, ValueError, OSError, AttributeError, subprocess.SubprocessError):
         parser.exit(1, "observation Worker binding evidence is missing or malformed\n")
 
 

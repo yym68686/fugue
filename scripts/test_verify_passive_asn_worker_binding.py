@@ -86,6 +86,45 @@ class WorkerBindingTest(TestCase):
         result = binding.wait_for_renewal(read, clock=lambda: elapsed, sleep=sleep)
         self.assertGreater(result["renewedUsableCheckAt"] - result["initialUsableCheckAt"], 600)
 
+    def test_binary_only_transition_must_retain_the_installed_binding(self):
+        setup = fixtures.IssuerReleaseCase()
+        setup.setUp()
+        origin, standby, network = setup.manifest, setup.release, setup.network
+        retained = binding.render(origin, standby, network, self.declaration)
+        self.assertFalse(binding.verify_transition(origin, retained, standby, network, self.declaration))
+        self.assertTrue(binding.verify_transition(retained, retained, standby, network, self.declaration, origin))
+        changed = deepcopy(retained)
+        next(obj for obj in changed["items"] if obj["metadata"]["name"] == binding.issuer.WORKER_V2_BINDINGS)["data"].clear()
+        with self.assertRaises(binding.ProvisionError):
+            binding.verify_transition(retained, changed, standby, network, self.declaration, origin)
+        with self.assertRaises(binding.ProvisionError):
+            binding.verify_transition(changed, changed, standby, network, self.declaration, origin)
+
+    def test_binary_only_transition_needs_current_credential_and_retains_both_bindings(self):
+        prior = {"deploymentUID": "issuer", "originalBindingUID": "original", "trustUID": "trust",
+                 "serviceUID": "service", "generation": 1, "podUID": "previous", "activeBindingUID": "active"}
+        active = {**prior, "generation": 2, "podUID": "new"}
+        worker = {k: k for k in ("podUID", "deploymentUID", "workerRevision", "workerImage",
+                                "renewerImage", "runtimeFingerprint")}
+        worker.update(credentialUsable=True, collectionEnabled=False)
+        predecessor = {"revision": "revision", "image": "image"}
+        admission = {**self.declaration, "continuousRenewalObservation": "skipped"}
+        provision = Mock()
+        with (patch.object(binding, "verify_active", side_effect=[prior, prior, active, {**active, "activeBindingUID": "replacement"}]) as live,
+              patch.object(binding, "observe_worker", return_value=worker) as observe,
+              patch.object(binding, "check_issuer_rollback") as rollback,
+              patch.object(binding, "wait_for_renewal") as poll):
+            before = binding.preflight(provision, None, None, admission, predecessor, None, None, retained=True)
+            provision.get.assert_not_called()
+            result = binding.verify_after(provision, None, None, admission, None, None, None, before, retained=True)
+            self.assertEqual(result["continuousCredentialRenewal"], "skipped")
+            self.assertTrue(all(call.kwargs == {"new": True} for call in live.call_args_list))
+            self.assertEqual([call.kwargs for call in observe.call_args_list], [{"usable": True}, {"usable": True}])
+            rollback.assert_called_once_with(provision, None, ["revision", "image"], retained=True)
+            poll.assert_not_called()
+            with self.assertRaises(binding.ProvisionError):
+                binding.verify_after(provision, None, None, admission, None, None, None, before, retained=True)
+
     def test_renewal_refuses_interruption_or_stale_checks(self):
         for state in ("lost leaf", "gap", "clock regress", "frozen"):
             with self.subTest(state=state), self.assertRaises(binding.ProvisionError):

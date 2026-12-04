@@ -1613,9 +1613,11 @@ jobs:
             scripts/verify_observation_identity_standby.py scripts/test_verify_observation_identity_standby.py \
             scripts/observe_passive_asn_enrollment_prerequisites.py scripts/test_observe_passive_asn_enrollment_prerequisites.py \
             scripts/deploy_passive_asn_enrollment.py scripts/test_deploy_passive_asn_enrollment.py \
+            scripts/prepare_passive_asn_server_diagnostics.py scripts/test_prepare_passive_asn_server_diagnostics.py \
             scripts/verify_passive_asn_worker_binding.py scripts/test_verify_passive_asn_worker_binding.py; then exit 0; fi
           go test -race ./cmd/fugue-observation-identity ./internal/observationdiagnostics/...
           python3 -B -m unittest scripts.test_verify_observation_identity_standby scripts.test_observe_passive_asn_enrollment_prerequisites scripts.test_deploy_passive_asn_enrollment
+          python3 -B -m unittest scripts.test_prepare_passive_asn_server_diagnostics
           config=deploy/releases/observation-identity
           if test -f "$config/worker-binding-v2.json"; then
             python3 -B -m unittest scripts.test_verify_passive_asn_worker_binding scripts.test_verify_observation_rollback_floor

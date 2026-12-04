@@ -87,3 +87,10 @@ func TestInvalidCommandsDoNotExposeArguments(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkerCannotPublishGroupReadableCredentials(t *testing.T) {
+	err := run(t.Context(), []string{"renew", "--role=worker", "--share-server-bundle-with-pod-group"}, log.New(io.Discard, "", 0))
+	if err == nil || !strings.Contains(err.Error(), "only a diagnostic server bundle") {
+		t.Fatalf("worker group sharing must fail before reading any credential material: %v", err)
+	}
+}

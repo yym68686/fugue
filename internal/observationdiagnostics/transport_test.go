@@ -202,7 +202,7 @@ func TestListenerRefusesBeforeEnrollmentAndLoadsFirstBundleWithoutRestart(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := commitBundle(directory, initial); err != nil {
+	if err := commitBundle(directory, initial, false); err != nil {
 		t.Fatal(err)
 	}
 	resp, err := client.Get(target)

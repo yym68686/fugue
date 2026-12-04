@@ -117,6 +117,99 @@ func TestRenewalRetainsUsableBundleUntilVerifiedReplacement(t *testing.T) {
 	}
 }
 
+func TestServerBundleGroupSharingRequiresDedicatedSetgidDirectory(t *testing.T) {
+	directory := t.TempDir()
+	path := filepath.Join(directory, credentialBundle)
+	old, next := []byte("previous"), []byte("next")
+	if err := commitBundle(directory, old, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := commitBundle(directory, next, true); err == nil {
+		t.Fatal("shared a bundle without setgid inheritance")
+	}
+	if err := os.Chmod(directory, os.ModeSetgid|0777); err != nil {
+		t.Fatal(err)
+	}
+	if err := commitBundle(directory, next, true); err == nil {
+		t.Fatal("shared a bundle in a world-writable directory")
+	}
+	if original, err := os.ReadFile(path); err != nil || !bytes.Equal(original, old) {
+		t.Fatal("refused writes must preserve the original bundle")
+	}
+	if err := os.Chmod(directory, os.ModeSetgid|0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := commitBundle(directory, next, true); err != nil {
+		t.Fatal(err)
+	}
+	if current, err := os.ReadFile(path); err != nil || !sharedBundleMode(directory) || !bytes.Equal(current, next) {
+		t.Fatal("expected atomically replaced bundle readable only by owner and group")
+	}
+	if _, err := NewSharedServerRenewalWithTrust(directory, "", "fixture", "example-uid", DNS,
+		func(context.Context, []byte) ([]byte, error) { return nil, nil }); err == nil {
+		t.Fatal("group sharing must require an independent trust source")
+	}
+}
+
+func TestPreparePrivateGroupBundleBelowKubeletVolumeRoot(t *testing.T) {
+	volume := t.TempDir()
+	directory := filepath.Join(volume, SharedServerBundleSubdir)
+	if err := prepareSharedBundleDirectory(directory); err == nil {
+		t.Fatal("accepted a volume without group inheritance")
+	}
+	if err := os.Chmod(volume, os.ModeSetgid|0777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), directory); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepareSharedBundleDirectory(directory); err == nil {
+		t.Fatal("accepted a symlink as the private bundle directory")
+	}
+	if err := os.Remove(directory); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := prepareSharedBundleDirectory(directory); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestSharedServerRenewalPublishesOnlyTheVerifiedPodKeypair(t *testing.T) {
+	authority := newTestAuthority(t)
+	volume := t.TempDir()
+	if err := os.Chmod(volume, os.ModeSetgid|0770); err != nil {
+		t.Fatal(err)
+	}
+	directory := filepath.Join(volume, SharedServerBundleSubdir)
+	trust := filepath.Join(authority.issue(t, WorkerName, x509.ExtKeyUsageClientAuth), "ca.crt")
+	const namespace, uid = "fixture", "11111111-2222-4333-8444-555555555555"
+	name, err := ServerName(namespace, uid, Front)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requests := 0
+	r, err := NewSharedServerRenewalWithTrust(directory, trust, namespace, uid, Front,
+		func(_ context.Context, csr []byte) ([]byte, error) {
+			requests++
+			return renewedLeaf(t, authority, csr, name, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, 9*time.Minute, false), nil
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	validity, err := r.Refresh(t.Context())
+	if err != nil || !sharedBundleMode(directory) {
+		t.Fatalf("shared server credential was not published as 0640: %v", err)
+	}
+	if _, _, err := r.files.verified(name, x509.ExtKeyUsageServerAuth); err != nil {
+		t.Fatal(err)
+	}
+	if reused, err := r.Refresh(t.Context()); err != nil || !reused.Equal(validity) || requests != 1 {
+		t.Fatal("valid shared server credential should be reused")
+	}
+}
+
 func TestRenewalAndClientUseSeparateReadOnlyTrust(t *testing.T) {
 	trusted, wrong := newTestAuthority(t), newTestAuthority(t)
 	bundleDir := wrong.issue(t, WorkerName, x509.ExtKeyUsageClientAuth)
