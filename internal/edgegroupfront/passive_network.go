@@ -261,6 +261,12 @@ func (s *Service) writePassiveNetworkMetrics(w io.Writer, labels string) {
 	}
 }
 
+// PassiveDiagnosticHandler serves the same read-only sample view as the
+// compatibility listener, without exposing the rest of its health mux.
+func (s *Service) PassiveDiagnosticHandler() http.Handler {
+	return http.HandlerFunc(s.handlePassiveNetworkSamples)
+}
+
 func (s *Service) handlePassiveNetworkSamples(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	if r.Method != http.MethodGet || r.URL.RawQuery != "" && r.URL.RawQuery != frontnetwork.PassiveStatsQuery {
