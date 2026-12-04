@@ -286,17 +286,33 @@ type EdgeRouteBinding struct {
 }
 
 type EdgeRouteUpstream struct {
-	Role                 string `json:"role,omitempty"`
-	ReleaseID            string `json:"release_id,omitempty"`
-	Weight               int    `json:"weight"`
-	UpstreamKind         string `json:"upstream_kind,omitempty"`
-	UpstreamScope        string `json:"upstream_scope,omitempty"`
-	UpstreamURL          string `json:"upstream_url"`
-	ServicePort          int    `json:"service_port,omitempty"`
-	RuntimeID            string `json:"runtime_id,omitempty"`
-	DeploymentGeneration string `json:"deployment_generation,omitempty"`
-	Status               string `json:"status,omitempty"`
-	StatusReason         string `json:"status_reason,omitempty"`
+	Role                 string                    `json:"role,omitempty"`
+	ReleaseID            string                    `json:"release_id,omitempty"`
+	Weight               int                       `json:"weight"`
+	UpstreamKind         string                    `json:"upstream_kind,omitempty"`
+	UpstreamScope        string                    `json:"upstream_scope,omitempty"`
+	UpstreamURL          string                    `json:"upstream_url"`
+	ServicePort          int                       `json:"service_port,omitempty"`
+	RuntimeID            string                    `json:"runtime_id,omitempty"`
+	DeploymentGeneration string                    `json:"deployment_generation,omitempty"`
+	Status               string                    `json:"status,omitempty"`
+	StatusReason         string                    `json:"status_reason,omitempty"`
+	OriginBinding        *EdgeOriginServiceBinding `json:"origin_binding,omitempty"`
+}
+
+// EdgeOriginServiceBinding is issued by the route authority, not supplied by
+// application configuration. Revalidating a cached bundle cannot renew it.
+type EdgeOriginServiceBinding struct {
+	ClusterID  string    `json:"cluster_id"`
+	TenantID   string    `json:"tenant_id"`
+	AppID      string    `json:"app_id"`
+	ReleaseID  string    `json:"release_id"`
+	RuntimeID  string    `json:"runtime_id"`
+	ServiceUID string    `json:"service_uid"`
+	ClusterIP  string    `json:"cluster_ip"`
+	Port       int       `json:"port"`
+	IssuedAt   time.Time `json:"issued_at"`
+	ValidUntil time.Time `json:"valid_until"`
 }
 
 type EdgeRoutePolicy struct {

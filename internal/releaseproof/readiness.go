@@ -183,6 +183,7 @@ type Readiness struct {
 	ObservedGeneration   int64                 `json:"observed_generation"`
 	ServiceName          string                `json:"service_name"`
 	ServiceUID           string                `json:"service_uid"`
+	ServicePort          int                   `json:"-"`
 	DesiredReplicas      int                   `json:"desired_replicas"`
 	ReadyReplicas        int                   `json:"ready_replicas"`
 	ReadyEndpoints       int                   `json:"ready_endpoints"`
@@ -294,6 +295,7 @@ func Observe(app model.App, release model.AppRelease, stable bool, snapshot Snap
 	fact.Status = model.EdgeRouteStatusActive
 	fact.StatusReason = ""
 	proof.Ready = true
+	proof.ServicePort = port
 	return fact, proof
 }
 

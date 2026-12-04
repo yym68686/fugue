@@ -87,6 +87,72 @@ func TestSafeRolloutEdgeObserverRequiresExactApplicationTrafficProof(t *testing.
 	}
 }
 
+func TestOriginVIPRetirementRequiresCurrentDispatchAcrossAllServingEdges(t *testing.T) {
+	now := time.Now().UTC()
+	for _, mode := range []string{"valid", "loaded only", "one edge missing", "stale request", "different VIP", "all edges report wrong VIP", "publication missing", "publication changes", "valid separate cells", "wrong cell VIP", "new policy"} {
+		t.Run(mode, func(t *testing.T) {
+			o, app, release, node, proof := appTrafficObserverFixture(t, now)
+			store := o.Traffic.(*safeRolloutTrafficStoreFixture)
+			store.policy.Mode, store.policy.CandidateReleaseID = model.AppTrafficModeSingle, ""
+			store.policy.StableReleaseID, store.policy.StableWeight, store.policy.CandidateWeight = release.ID, 100, 0
+			store.policy.UpdatedAt = now.Add(-time.Minute)
+			o.OriginDirectTargets, o.OriginDispatchProofKey = "tenant/app", "disposable origin proof key for tests"
+			identity := "sha256:" + strings.Repeat("a", 64)
+			reads := map[string]int{}
+			o.ExpectedOriginDispatch = func(_ context.Context, group string, _ model.App, _ model.AppRelease, _ string, _ time.Time) (string, error) {
+				reads[group]++
+				if mode == "publication missing" {
+					return "", nil
+				}
+				if mode == "publication changes" && reads[group] > 1 || group == "cell-other" {
+					return "sha256:" + strings.Repeat("b", 64), nil
+				}
+				return identity, nil
+			}
+			second := node
+			second.ID, second.PublicIPv4 = "edge-2", "203.0.113.10"
+			if mode == "valid separate cells" || mode == "wrong cell VIP" {
+				second.EdgeGroupID = "cell-other"
+			}
+			o.Nodes = staticEdgeNodeLister{nodes: []model.EdgeNode{node, second}}
+			var err error
+			proof.AppTrafficDigest, err = o.ExpectedAppTrafficDigest(app, release, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			o.Probe = func(_ context.Context, _, _, address, _ string, _ time.Duration) (routeprobe.Proof, error) {
+				p := proof
+				p.OriginDispatch = &routeproof.OriginDispatch{ObservedAt: now.Add(-time.Second), Identity: "sha256:" + strings.Repeat("a", 64)}
+				if address == second.PublicIPv4 {
+					p.EdgeID = second.ID
+					p.GroupID = second.EdgeGroupID
+					switch mode {
+					case "one edge missing":
+						p.OriginDispatch = nil
+					case "different VIP", "valid separate cells":
+						p.OriginDispatch.Identity = "sha256:" + strings.Repeat("b", 64)
+					case "new policy":
+						store.policy.UpdatedAt = now
+					}
+				}
+				switch mode {
+				case "all edges report wrong VIP":
+					p.OriginDispatch.Identity = "sha256:" + strings.Repeat("b", 64)
+				case "loaded only":
+					p.OriginDispatch = nil
+				case "stale request":
+					p.OriginDispatch.ObservedAt = store.policy.UpdatedAt.Add(-time.Second)
+				}
+				return p, nil
+			}
+			got, err := o.ObserveOnce(context.Background(), app, release, 0, now.Add(-time.Minute))
+			if got.Ready != (mode == "valid" || mode == "valid separate cells") || (err != nil) != (mode == "new policy") {
+				t.Fatalf("retirement gate: %+v err=%v", got, err)
+			}
+		})
+	}
+}
+
 func TestSafeRolloutEdgeObserverDoesNotDropUnhealthyMembers(t *testing.T) {
 	now := time.Now().UTC()
 	for name, mutate := range map[string]func(*model.EdgeNode){

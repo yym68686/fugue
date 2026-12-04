@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/originbinding"
 	"fugue/internal/routeprobe"
 	"fugue/internal/routeproof"
 )
@@ -50,9 +51,14 @@ type Observer struct {
 	ServingEdges interface {
 		SelectSafeRolloutServingEdges([]model.EdgeNode) ([]model.EdgeNode, error)
 	}
-	Membership         membershipReader
-	AcquireRead        func(context.Context) (func(), error)
-	PublicationPending error
+	Membership             membershipReader
+	AcquireRead            func(context.Context) (func(), error)
+	PublicationPending     error
+	OriginDirectTargets    string
+	OriginDispatchProofKey string
+	// Read the expected physical target from the verified serving publication,
+	// independently of any statement made by the probed Workers.
+	ExpectedOriginDispatch func(context.Context, string, model.App, model.AppRelease, string, time.Time) (string, error)
 }
 
 type membershipReader interface {
@@ -178,13 +184,13 @@ func (o Observer) ReadRequiredNodes(ctx context.Context) ([]model.EdgeNode, erro
 	return o.requiredNodes()
 }
 
-func (o Observer) trafficDigestForObservation(ctx context.Context, app model.App, release model.AppRelease, weight int) (string, error) {
+func (o Observer) trafficDigestForObservation(ctx context.Context, app model.App, release model.AppRelease, weight int, policyAt *time.Time) (string, error) {
 	releaseRead, err := o.acquireRead(ctx)
 	if err != nil {
 		return "", err
 	}
 	defer releaseRead()
-	return o.ExpectedAppTrafficDigest(app, release, weight)
+	return o.expectedAppTrafficDigest(app, release, weight, policyAt)
 }
 
 func (o Observer) ObserveOnce(ctx context.Context, app model.App, release model.AppRelease, weight int, since time.Time) (Observation, error) {
@@ -193,9 +199,28 @@ func (o Observer) ObserveOnce(ctx context.Context, app model.App, release model.
 
 func (o Observer) observeWait(ctx context.Context, app model.App, release model.AppRelease, weight int, since time.Time, wait *safeRolloutEdgeWait) (Observation, error) {
 	observation := Observation{WaitingNodes: []string{}, Summary: map[string]any{"release_id": release.ID, "app_id": app.ID, "target_candidate_weight": weight}}
-	digest, err := o.trafficDigestForObservation(ctx, app, release, weight)
+	enrolled, err := originbinding.SelectApplication(o.OriginDirectTargets, app.TenantID, app.ID)
+	if err != nil {
+		return observation, fmt.Errorf("invalid origin dispatch enrollment")
+	}
+	requireDispatch := enrolled && weight == 0
+	if requireDispatch && len(o.OriginDispatchProofKey) < 32 {
+		return observation, fmt.Errorf("origin dispatch proof authentication is not configured")
+	}
+	var policyAt time.Time
+	digest, err := o.trafficDigestForObservation(ctx, app, release, weight, &policyAt)
 	if err != nil {
 		return observation, err
+	}
+	if requireDispatch && policyAt.IsZero() {
+		return observation, fmt.Errorf("origin dispatch policy has no publication boundary")
+	}
+	if requireDispatch && o.ExpectedOriginDispatch == nil {
+		return observation, fmt.Errorf("verified origin VIP publication reader is not configured")
+	}
+	dispatchSince := policyAt
+	if release.PromotedAt != nil && release.PromotedAt.After(dispatchSince) {
+		dispatchSince = *release.PromotedAt
 	}
 	if wait.trafficDigest == "" {
 		wait.trafficDigest = digest
@@ -204,6 +229,10 @@ func (o Observer) observeWait(ctx context.Context, app model.App, release model.
 		return observation, fmt.Errorf("app traffic target changed during edge confirmation")
 	}
 	observation.Summary["expected_app_traffic_digest"] = digest
+	if requireDispatch {
+		observation.Summary["origin_dispatch_required"] = true
+		observation.Summary["origin_dispatch_since"] = dispatchSince
+	}
 	nodes, err := o.ReadRequiredNodes(ctx)
 	if o.PublicationPending != nil && errors.Is(err, o.PublicationPending) {
 		observation.RequiredNodes = len(wait.groups)
@@ -239,6 +268,7 @@ func (o Observer) observeWait(ctx context.Context, app model.App, release model.
 	observedDigests := make(map[string]string, len(ids))
 	inventoryVersions := make(map[string]string, len(ids))
 	observedVersions := make(map[string]string, len(ids))
+	dispatchIdentities := map[string]string{}
 	for _, id := range ids {
 		if err := ctx.Err(); err != nil {
 			return observation, err
@@ -266,8 +296,22 @@ func (o Observer) observeWait(ctx context.Context, app model.App, release model.
 			}
 		}
 		if reason == "" {
+			group := wait.groups[id]
+			if requireDispatch {
+				if _, ok := dispatchIdentities[group]; !ok {
+					identity, err := o.ExpectedOriginDispatch(ctx, group, app, release, digest, o.now())
+					if err != nil {
+						return observation, err
+					}
+					dispatchIdentities[group] = identity
+				}
+			}
 			started := o.now()
-			proof, probeErr := o.probeNode(ctx, app, node)
+			probeCtx := ctx
+			if requireDispatch {
+				probeCtx = routeprobe.WithOriginDispatchAuthorization(ctx, o.OriginDispatchProofKey)
+			}
+			proof, probeErr := o.probeNode(probeCtx, app, node)
 			observedDigests[id] = proof.AppTrafficDigest
 			observedVersions[id] = proof.Version
 			excluded := proof.State == routeproof.StateExcluded && proof.AppTrafficDigest == ""
@@ -282,6 +326,12 @@ func (o Observer) observeWait(ctx context.Context, app model.App, release model.
 				reason = "app_traffic_bundle_mismatch"
 			case (proof.State != "" && !excluded) || proof.CheckedAt.Before(started) || proof.CheckedAt.After(o.now()) || !proof.ValidUntil.After(o.now()):
 				reason = "app_traffic_proof_stale"
+			case requireDispatch && !excluded && (proof.OriginDispatch == nil || !proof.OriginDispatch.Valid(o.now(), dispatchSince)):
+				reason = "origin_vip_dispatch_unconfirmed"
+			case requireDispatch && !excluded && dispatchIdentities[group] == "":
+				reason = "origin_vip_publication_pending"
+			case requireDispatch && !excluded && proof.OriginDispatch.Identity != dispatchIdentities[group]:
+				reason = "origin_vip_identity_mismatch"
 			default:
 				proofs[id] = proof
 				versions[proof.Version] = struct{}{}
@@ -296,12 +346,23 @@ func (o Observer) observeWait(ctx context.Context, app model.App, release model.
 	}
 	// Recheck desired traffic after the network calls; no ACK may be reused after
 	// the policy or target upstream changed while evidence was being collected.
-	currentDigest, err := o.trafficDigestForObservation(ctx, app, release, weight)
+	var currentPolicyAt time.Time
+	currentDigest, err := o.trafficDigestForObservation(ctx, app, release, weight, &currentPolicyAt)
 	if err != nil {
 		return observation, err
 	}
-	if currentDigest != digest {
+	if currentDigest != digest || (requireDispatch && !currentPolicyAt.Equal(policyAt)) {
 		return observation, fmt.Errorf("app traffic target changed during edge probes")
+	}
+	for group, expected := range dispatchIdentities {
+		current, err := o.ExpectedOriginDispatch(ctx, group, app, release, digest, o.now())
+		if err != nil {
+			return observation, err
+		}
+		if current != expected {
+			observation.WaitingNodes = append(observation.WaitingNodes, "origin_vip_publication_changed")
+			return observation, nil
+		}
 	}
 	// Confirm that the inventory used for this batch still describes serving
 	// nodes. A topology change requires another complete observation batch.
@@ -349,7 +410,8 @@ func (o Observer) observeWait(ctx context.Context, app model.App, release model.
 	// A slow later probe must not make an earlier expired proof count as success.
 	for _, id := range ids {
 		if proof, ok := proofs[id]; ok {
-			if proof.ValidUntil.After(o.now()) {
+			if proof.ValidUntil.After(o.now()) && (!requireDispatch || proof.State == routeproof.StateExcluded ||
+				(proof.OriginDispatch != nil && proof.OriginDispatch.Valid(o.now(), dispatchSince))) {
 				observation.ReadyNodes++
 				if proof.State == routeproof.StateExcluded {
 					excludedNodes++
@@ -371,6 +433,9 @@ func (o Observer) observeWait(ctx context.Context, app model.App, release model.
 	}
 	observation.ServingVersions = sortedStringSet(versions)
 	observation.Summary["serving_nodes"] = servingNodes
+	if requireDispatch && servingNodes > 0 {
+		observation.Summary["origin_dispatch_identities"] = dispatchIdentities
+	}
 	observation.Summary["excluded_nodes"] = excludedNodes
 	observation.Summary["observed_app_traffic_digests"] = observedDigests
 	observation.Summary["inventory_applied_versions"] = inventoryVersions
@@ -421,6 +486,10 @@ func safeRolloutGroupPublicationOrder(version string) (uint64, uint64, bool) {
 }
 
 func (o Observer) ExpectedAppTrafficDigest(app model.App, release model.AppRelease, targetCandidateWeight int) (string, error) {
+	return o.expectedAppTrafficDigest(app, release, targetCandidateWeight, nil)
+}
+
+func (o Observer) expectedAppTrafficDigest(app model.App, release model.AppRelease, targetCandidateWeight int, policyAt *time.Time) (string, error) {
 	if o.Traffic == nil {
 		return "", fmt.Errorf("traffic policy store is not configured")
 	}
@@ -484,6 +553,9 @@ func (o Observer) ExpectedAppTrafficDigest(app model.App, release model.AppRelea
 	digest, err := routeproof.AppTrafficDigest(route)
 	if err != nil {
 		return "", fmt.Errorf("build expected app traffic proof: %w", err)
+	}
+	if policyAt != nil {
+		*policyAt = policy.UpdatedAt
 	}
 	return digest, nil
 }

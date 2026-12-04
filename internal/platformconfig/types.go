@@ -246,15 +246,16 @@ type RuntimeSnapshot struct {
 // traffic policy. Release identity and weights stay in PolicySnapshot;
 // readiness and concrete upstream addresses stay here.
 type ReleaseObservation struct {
-	ObservedAt           time.Time `json:"observed_at"`
-	TenantID             string    `json:"tenant_id"`
-	StatusReason         string    `json:"status_reason,omitempty"`
-	ID                   string    `json:"id"`
-	AppID                string    `json:"app_id"`
-	Status               string    `json:"status"`
-	UpstreamURL          string    `json:"upstream_url"`
-	RuntimeID            string    `json:"runtime_id,omitempty"`
-	DeploymentGeneration string    `json:"deployment_generation,omitempty"`
+	OriginBinding        *model.EdgeOriginServiceBinding `json:"origin_binding,omitempty"`
+	ObservedAt           time.Time                       `json:"observed_at"`
+	TenantID             string                          `json:"tenant_id"`
+	StatusReason         string                          `json:"status_reason,omitempty"`
+	ID                   string                          `json:"id"`
+	AppID                string                          `json:"app_id"`
+	Status               string                          `json:"status"`
+	UpstreamURL          string                          `json:"upstream_url"`
+	RuntimeID            string                          `json:"runtime_id,omitempty"`
+	DeploymentGeneration string                          `json:"deployment_generation,omitempty"`
 }
 
 type CompileResult struct {
@@ -834,6 +835,13 @@ func validateIntent(in PlatformIntent) error {
 	}
 	if in.SchemaVersion != SchemaVersion || strings.TrimSpace(in.Generation) == "" {
 		return fmt.Errorf("platform intent requires schema_version %q and generation", SchemaVersion)
+	}
+	for _, route := range in.Routes {
+		for _, upstream := range route.Upstreams {
+			if upstream.OriginBinding != nil {
+				return fmt.Errorf("route intent cannot supply an origin service binding")
+			}
+		}
 	}
 	if err := ValidateRouteIntents(in.Routes, in.CachePolicies); err != nil {
 		return err

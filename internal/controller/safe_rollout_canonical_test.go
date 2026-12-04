@@ -111,13 +111,23 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 	for _, scenario := range []string{"idle", "legacy_source_selector", "legacy_source_selector_busy", "legacy_source_selector_mismatch", "legacy_source_selector_broad", "retired_source", "retired_logical_source", "busy", "stale_endpoints", "observer_failure", "changed_original", "wrong_selector", "candidate_unhealthy", "resume", "restore_ready", "restore_unready", "restore_stale_endpoints", "restore_wrong_selector", "restore_patch_failure", "restore_wrong_image", "advance_busy", "advance_generation_lag_busy", "advance_interrupted_predecessor_busy", "advance_interrupted_wrong_service_uid", "advance_interrupted_wrong_lineage", "advance_generation_stuck", "advance_resume_busy", "advance_after_replacement_busy", "advance_marker_conflict", "advance_service_conflict", "advance_wrong_predecessor", "advance_wrong_service_uid", "advance_wrong_selector",
 		"deadline", "deadline_terminating", "deadline_stale_endpoints", "deadline_unhealthy", "deadline_wrong_pod", "advance_deadline", "deadline_source_rerouted", "missing_hook",
 		"deadline_worker_pending", "deadline_worker_slow_traffic", "deadline_worker_failed_probe", "deadline_worker_unconfirmed_edge", "deadline_worker_stale_endpoints",
-		"deadline_worker_other_operation", "deadline_worker_source_rerouted", "deadline_slow_observer", "deadline_regular_slow_traffic"} {
+		"deadline_worker_other_operation", "deadline_worker_source_rerouted", "deadline_slow_observer", "deadline_regular_slow_traffic",
+		"vip_dispatch_absent", "vip_dispatch_lost", "vip_dispatch_current"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			s, app, candidate, f := newDrainWorkloadFixtureWithSnapshot(t, false, true)
 			app.Spec.Replicas = 2
 			app.Spec.RuntimeID = candidate.RuntimeID
 			candidate.Role, candidate.Status = model.AppReleaseRoleStable, model.AppReleaseStatusServing
+			vipChecks := 0
+			if strings.HasPrefix(scenario, "vip_dispatch_") {
+				s.Config.OriginDirectTargets = app.TenantID + "/" + app.ID
+				s.safeRolloutEdgeBundleObserver = canonicalHandoffTestEdgeObserver(func(time.Time) safeRolloutEdgeBundleObservation {
+					vipChecks++
+					ready := scenario == "vip_dispatch_current" || (scenario == "vip_dispatch_lost" && vipChecks == 1)
+					return safeRolloutEdgeBundleObservation{Ready: ready}
+				})
+			}
 			if scenario == "deadline_worker_slow_traffic" {
 				promoted := time.Now().UTC().Truncate(time.Microsecond).Add(-25 * time.Second)
 				candidate.PromotedAt = &promoted
@@ -402,7 +412,7 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 			if scenario == "deadline_wrong_pod" {
 				objectMapField(objectMapField(sourcePods[0], "metadata"), "annotations")[runtime.FugueAnnotationReleaseKey] = "unexpected-executable"
 			}
-			normalStop := scenario == "idle" || scenario == "legacy_source_selector" || scenario == "retired_source" || scenario == "retired_logical_source" || scenario == "resume"
+			normalStop := scenario == "idle" || scenario == "legacy_source_selector" || scenario == "retired_source" || scenario == "retired_logical_source" || scenario == "resume" || scenario == "vip_dispatch_current"
 			workerShouldStop := scenario == "deadline_worker_pending" || scenario == "deadline_worker_slow_traffic"
 			expiredStop := scenario == "deadline" || scenario == "advance_deadline" || scenario == "deadline_terminating" || workerShouldStop ||
 				scenario == "deadline_slow_observer" || scenario == "deadline_regular_slow_traffic"
@@ -589,6 +599,15 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 				return
 			}
 			got, err := call(ctx)
+			if scenario == "vip_dispatch_absent" && (vipChecks != 1 || servicePatches != 0 || !errors.Is(err, errSafeCanonicalHandoffPending)) {
+				t.Fatalf("publication without dispatch advanced handoff: checks=%d selector writes=%d, err=%v", vipChecks, servicePatches, err)
+			}
+			if scenario == "vip_dispatch_lost" && (vipChecks != 2 || sourceProbes < len(sourcePods) || !errors.Is(err, errSafeCanonicalHandoffPending)) {
+				t.Fatalf("expected lost dispatch proof to hold immediately before stop: checks=%d probes=%d, err=%v", vipChecks, sourceProbes, err)
+			}
+			if scenario == "vip_dispatch_current" && vipChecks != 2 {
+				t.Fatalf("old Pods stopped without a final check of the current dispatch proof: checks=%d", vipChecks)
+			}
 			if normalStop || expiredStop {
 				if !errors.Is(err, errSafeCanonicalHandoffPending) || !strings.Contains(err.Error(), "canonical_drain_terminating") || scales != 1 || podStops != len(sourcePods) {
 					t.Fatalf("expected the old cohort to enter bounded termination: err=%v scales=%d stops=%d", err, scales, podStops)

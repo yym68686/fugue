@@ -12,15 +12,16 @@ import (
 // UpstreamIntent records desired targets and traffic weights. Observed health
 // and readiness belong to the fixed runtime snapshot, never this input.
 type UpstreamIntent struct {
-	Role                 string `json:"role,omitempty"`
-	ReleaseID            string `json:"release_id,omitempty"`
-	Weight               int    `json:"weight"`
-	UpstreamKind         string `json:"upstream_kind,omitempty"`
-	UpstreamScope        string `json:"upstream_scope,omitempty"`
-	UpstreamURL          string `json:"upstream_url"`
-	ServicePort          int    `json:"service_port,omitempty"`
-	RuntimeID            string `json:"runtime_id,omitempty"`
-	DeploymentGeneration string `json:"deployment_generation,omitempty"`
+	OriginBinding        *model.EdgeOriginServiceBinding `json:"origin_binding,omitempty"`
+	Role                 string                          `json:"role,omitempty"`
+	ReleaseID            string                          `json:"release_id,omitempty"`
+	Weight               int                             `json:"weight"`
+	UpstreamKind         string                          `json:"upstream_kind,omitempty"`
+	UpstreamScope        string                          `json:"upstream_scope,omitempty"`
+	UpstreamURL          string                          `json:"upstream_url"`
+	ServicePort          int                             `json:"service_port,omitempty"`
+	RuntimeID            string                          `json:"runtime_id,omitempty"`
+	DeploymentGeneration string                          `json:"deployment_generation,omitempty"`
 }
 
 func ValidateUpstreamIntents(upstreams []UpstreamIntent) error {
@@ -86,6 +87,7 @@ func ProjectUpstreamIntents(upstreams []UpstreamIntent) []model.EdgeRouteUpstrea
 			UpstreamKind: upstream.UpstreamKind, UpstreamScope: upstream.UpstreamScope,
 			UpstreamURL: upstream.UpstreamURL, ServicePort: upstream.ServicePort,
 			RuntimeID: upstream.RuntimeID, DeploymentGeneration: upstream.DeploymentGeneration,
+			OriginBinding: upstream.OriginBinding,
 		})
 	}
 	return out

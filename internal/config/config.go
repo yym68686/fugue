@@ -155,6 +155,8 @@ func parseManagedPostgresCPULimitTargets(raw string) []ManagedPostgresCPULimitTa
 }
 
 type ControllerConfig struct {
+	OriginDirectTargets                        string
+	OriginDispatchProofKey                     string
 	BillingPauseTenantIDs                      []string
 	BundleSigningKey                           string
 	BundleSigningKeyID                         string
@@ -549,6 +551,8 @@ func ObservabilityFromEnv() observability.Config {
 
 func ControllerFromEnv() ControllerConfig {
 	cfg := ControllerConfig{
+		OriginDirectTargets:                        strings.TrimSpace(os.Getenv("FUGUE_EDGE_ORIGIN_DIRECT_TARGETS")),
+		OriginDispatchProofKey:                     strings.TrimSpace(os.Getenv("FUGUE_EDGE_ORIGIN_DISPATCH_PROOF_KEY")),
 		BundleSigningKey:                           strings.TrimSpace(os.Getenv("FUGUE_BUNDLE_SIGNING_KEY")),
 		BundleSigningKeyID:                         getenv("FUGUE_BUNDLE_SIGNING_KEY_ID", "control-plane"),
 		BundleSigningPreviousKey:                   strings.TrimSpace(os.Getenv("FUGUE_BUNDLE_SIGNING_PREVIOUS_KEY")),

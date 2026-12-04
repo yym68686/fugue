@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"fugue/internal/model"
+	"fugue/internal/originbinding"
 )
 
 const partitionPendingPrefix = "application traffic partition pending: "
@@ -160,7 +161,17 @@ func ApplyTrafficPolicyConstraints(routes []CompiledRoute, policy PolicySnapshot
 			if target.weight <= 0 {
 				continue
 			}
-			upstreams = append(upstreams, UpstreamIntent{Role: target.role, ReleaseID: target.release.ID, Weight: target.weight, UpstreamKind: route.UpstreamKind, UpstreamScope: route.UpstreamScope, UpstreamURL: target.release.UpstreamURL, ServicePort: route.ServicePort, RuntimeID: target.release.RuntimeID, DeploymentGeneration: target.release.DeploymentGeneration})
+			upstream := UpstreamIntent{Role: target.role, ReleaseID: target.release.ID, Weight: target.weight, UpstreamKind: route.UpstreamKind, UpstreamScope: route.UpstreamScope, UpstreamURL: target.release.UpstreamURL, ServicePort: route.ServicePort, RuntimeID: target.release.RuntimeID, DeploymentGeneration: target.release.DeploymentGeneration}
+			if binding := target.release.OriginBinding; binding != nil && route.UpstreamKind == model.EdgeRouteUpstreamKindKubernetesService && route.UpstreamScope == model.EdgeRouteUpstreamScopeLocalService && route.RuntimeID == target.release.RuntimeID && (route.ServicePort == 0 || route.ServicePort == binding.Port) {
+				identity := model.EdgeRouteBinding{AppID: route.AppID, TenantID: route.TenantID, RuntimeID: route.RuntimeID, RouteKind: route.Kind, UpstreamKind: route.UpstreamKind, UpstreamScope: route.UpstreamScope}
+				item := ProjectUpstreamIntents([]UpstreamIntent{upstream})[0]
+				item.OriginBinding = binding
+				if _, _, err := originbinding.Target(identity, item, binding.ClusterID, *snapshot.CapturedAt); err != nil {
+					return nil, fmt.Errorf("release origin service binding: %w", err)
+				}
+				upstream.OriginBinding = binding
+			}
+			upstreams = append(upstreams, upstream)
 		}
 		if err := ValidateUpstreamIntents(upstreams); err != nil {
 			return nil, err
