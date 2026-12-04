@@ -142,6 +142,89 @@ func TestRetainedTrafficHostnameProjectionPreservesMultiHostAndSharedPaths(t *te
 	}
 }
 
+func TestRetainedTrafficDoesNotRestoreReboundReleaseService(t *testing.T) {
+	now := time.Now().UTC()
+	const candidate = "http://revision.tenant-ns.svc.cluster.local:8080"
+	const canonical = "http://canonical.tenant-ns.svc.cluster.local:8080"
+	const peer = "http://peer.tenant-ns.svc.cluster.local:8080"
+	r := platformconfig.CompileRequest{
+		Intent: platformconfig.PlatformIntent{Scope: "global", Generation: "intent", Routes: []platformconfig.RouteIntent{
+			{TenantID: "tenant", AppID: "app", Hostname: "app.example.test", Enabled: true, UpstreamURL: canonical},
+			{TenantID: "tenant", AppID: "peer", Hostname: "peer.example.test", Enabled: true, UpstreamURL: peer},
+		}},
+		Policy: platformconfig.PolicySnapshot{Scope: "global", Generation: "policy", MaxStaleSeconds: 3600, TrafficConstraints: []platformconfig.TrafficPolicyConstraint{
+			{ID: "app-traffic", TenantID: "tenant", AppID: "app", Mode: "single", StableReleaseID: "release", StableWeight: 100},
+			{ID: "peer-traffic", TenantID: "tenant", AppID: "peer", Mode: "single", StableReleaseID: "peer-release", StableWeight: 100},
+		}},
+		RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &now, IsolateTrafficAvailability: true, Releases: []platformconfig.ReleaseObservation{
+			{ID: "release", TenantID: "tenant", AppID: "app", Status: model.EdgeRouteStatusActive, ObservedAt: now, UpstreamURL: candidate},
+			{ID: "peer-release", TenantID: "tenant", AppID: "peer", Status: model.EdgeRouteStatusActive, ObservedAt: now, UpstreamURL: peer},
+		}},
+	}
+	decodeRoutes := func(result platformconfig.CompileResult) []platformconfig.CompiledRoute {
+		t.Helper()
+		raw, err := json.Marshal(result.RouteArtifact.Content["routes"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var routes []platformconfig.CompiledRoute
+		if err := json.Unmarshal(raw, &routes); err != nil {
+			t.Fatal(err)
+		}
+		return routes
+	}
+	old, err := platformconfig.Compile(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := retainedTrafficSource{intent: r.Intent, policy: r.Policy, snapshot: r.RuntimeSnapshot,
+		parent:  model.PlatformArtifact{ID: "parent", ContentHash: "sha256:" + strings.Repeat("a", 64)},
+		route:   model.PlatformArtifact{ID: "route", ContentHash: "sha256:" + strings.Repeat("b", 64)},
+		release: model.PlatformArtifactRelease{ID: "published", FencingToken: 1},
+		lkg:     model.PlatformLKGSnapshot{ExpiresAt: now.Add(time.Minute)}, routes: map[string][]platformconfig.CompiledRoute{},
+	}
+	for _, route := range decodeRoutes(old) {
+		key := route.TenantID + "\x00" + route.AppID
+		previous.routes[key] = append(previous.routes[key], route)
+	}
+	for _, tc := range []struct{ name, origin, status, wantURL string }{
+		{"unchanged origin can be retained", candidate, model.EdgeRouteStatusUnavailable, candidate},
+		{"rebound origin cannot reuse the candidate", canonical, model.EdgeRouteStatusUnavailable, ""},
+		{"rebound and ready uses the canonical Service", canonical, model.EdgeRouteStatusActive, canonical},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := platformIntentProjectionResponse{Intent: r.Intent, Policy: r.Policy, RuntimeSnapshot: r.RuntimeSnapshot, CapturedAt: now}
+			p.RuntimeSnapshot.Releases = append([]platformconfig.ReleaseObservation(nil), r.RuntimeSnapshot.Releases...)
+			p.RuntimeSnapshot.Releases[0].UpstreamURL, p.RuntimeSnapshot.Releases[0].Status = tc.origin, tc.status
+			new(Server).captureRetainedTrafficPartitionsWithSource(t.Context(), &p, func() (retainedTrafficSource, error) { return previous, nil })
+			got, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: p.Intent, Policy: p.Policy, RuntimeSnapshot: p.RuntimeSnapshot})
+			if err != nil {
+				t.Fatal(err)
+			}
+			seen := map[string]bool{}
+			for _, route := range decodeRoutes(got) {
+				seen[route.AppID] = true
+				if route.AppID == "peer" && (len(route.Upstreams) != 1 || route.Upstreams[0].UpstreamURL != peer) {
+					t.Fatalf("unrelated app lost its serving route: %+v", route)
+				}
+				if route.AppID != "app" {
+					continue
+				}
+				if tc.wantURL == "" {
+					if len(route.Upstreams) != 0 || route.Status != model.EdgeRouteStatusUnavailable || len(p.RuntimeSnapshot.RetainedTrafficPartitions) != 0 {
+						t.Fatalf("rebound release republished an unproven origin: %+v", route)
+					}
+				} else if len(route.Upstreams) != 1 || route.Upstreams[0].UpstreamURL != tc.wantURL {
+					t.Fatalf("expected upstream %s; got %+v", tc.wantURL, route.Upstreams)
+				}
+			}
+			if !seen["app"] || !seen["peer"] {
+				t.Fatalf("route membership changed: %v", seen)
+			}
+		})
+	}
+}
+
 func TestRetainedTrafficExpiryCannotBeRenewedOrOutliveRolloutBudget(t *testing.T) {
 	s, r, _, _ := retainedTrafficAPIFixture(t)
 	source, err := s.readRetainedTrafficSource(context.Background(), "global")

@@ -268,11 +268,17 @@ func (s *Server) captureManagedHandoffPartitionsWithSource(ctx context.Context, 
 	if len(candidates) == 0 {
 		return nil
 	}
+	current := indexReleaseOrigins(p.RuntimeSnapshot.Releases)
+	matches := func(source retainedTrafficSource, c candidate) bool {
+		h := c.handoff
+		return retainedTrafficMatchesReleaseOrigins(source.routes[h.TenantID+"\x00"+h.AppID], current) &&
+			managedHandoffMatchesSource(source, p.Intent, p.Policy, b, h, c.runtimeID, c.completed)
+	}
 	source, err := readSource()
 	if err != nil {
 		for _, c := range candidates {
 			h := c.handoff
-			if managedHandoffMatchesSource(source, p.Intent, p.Policy, b, h, c.runtimeID, c.completed) && managedHandoffOriginEligible(*p, h, c.completed) {
+			if matches(source, c) && managedHandoffOriginEligible(*p, h, c.completed) {
 				// A failed complete proof is not a negative workload observation.
 				// Do not publish an empty replacement for a signed positive path.
 				// Retry capture; do not copy the partial proof, renew its expiry or
@@ -289,7 +295,7 @@ func (s *Server) captureManagedHandoffPartitionsWithSource(ctx context.Context, 
 	var facts []platformconfig.ManagedServingHandoff
 	for _, c := range candidates {
 		h := c.handoff
-		if !managedHandoffMatchesSource(source, p.Intent, p.Policy, b, h, c.runtimeID, c.completed) ||
+		if !matches(source, c) ||
 			c.completed && !managedHandoffOriginEligible(*p, h, true) {
 			continue
 		}

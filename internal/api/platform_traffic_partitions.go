@@ -128,6 +128,29 @@ func (source retainedTrafficSource) expiry(tenant, app string) time.Time {
 	return expires
 }
 
+// A release keeps its ID when it moves from a revision Service to the
+// canonical Service. Continuity may retain an earlier release, but cannot
+// republish an earlier Service for a release whose current binding is known.
+func retainedTrafficMatchesReleaseOrigins(routes []platformconfig.CompiledRoute, current map[string]platformconfig.ReleaseObservation) bool {
+	for _, route := range routes {
+		for _, upstream := range route.Upstreams {
+			r, ok := current[upstream.ReleaseID]
+			if ok && r.TenantID == route.TenantID && r.AppID == route.AppID && r.UpstreamURL != "" && r.UpstreamURL != upstream.UpstreamURL {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func indexReleaseOrigins(releases []platformconfig.ReleaseObservation) map[string]platformconfig.ReleaseObservation {
+	current := make(map[string]platformconfig.ReleaseObservation, len(releases))
+	for _, release := range releases {
+		current[release.ID] = release
+	}
+	return current
+}
+
 func (s *Server) captureRetainedTrafficPartitions(ctx context.Context, p *platformIntentProjectionResponse, budgets ...time.Duration) {
 	s.captureRetainedTrafficPartitionsWithSource(ctx, p, s.newRetainedTrafficSourceReader(ctx, p.Intent.Scope), budgets...)
 }
@@ -177,6 +200,7 @@ func (s *Server) captureRetainedTrafficPartitionsWithSource(ctx context.Context,
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
+	current := indexReleaseOrigins(p.RuntimeSnapshot.Releases)
 	for _, key := range keys {
 		facts := bad[key]
 		r := facts[0] // Only the owner is used for retention, never a guessed failing release.
@@ -186,7 +210,7 @@ func (s *Server) captureRetainedTrafficPartitionsWithSource(ctx context.Context,
 		}
 		sort.Strings(reasons)
 		issue := platformProjectionIssue{Code: "traffic_partition_pending", Reason: "app_id=" + r.AppID + " unavailable_observations=[" + strings.Join(reasons, "; ") + "]"}
-		if sourceErr == nil {
+		if sourceErr == nil && retainedTrafficMatchesReleaseOrigins(source.routes[key], current) {
 			before, err := platformconfig.TrafficPartitionInputDigest(source.intent, source.policy, r.TenantID, r.AppID)
 			after, currentErr := platformconfig.TrafficPartitionInputDigest(p.Intent, p.Policy, r.TenantID, r.AppID)
 			expires := source.expiry(r.TenantID, r.AppID)

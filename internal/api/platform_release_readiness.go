@@ -188,10 +188,7 @@ func projectReadyReleaseOrigins(projection *platformIntentProjectionResponse, pr
 	if err != nil {
 		return err
 	}
-	observed := make(map[string]time.Time, len(projection.RuntimeSnapshot.Releases))
-	for _, release := range projection.RuntimeSnapshot.Releases {
-		observed[release.ID] = release.ObservedAt
-	}
+	observed := indexReleaseOrigins(projection.RuntimeSnapshot.Releases)
 	origins := make(map[string]time.Time)
 	for _, route := range routes {
 		if route.OriginRef == "" || len(route.Upstreams) == 0 {
@@ -200,8 +197,10 @@ func projectReadyReleaseOrigins(projection *platformIntentProjectionResponse, pr
 		valid := true
 		var oldest time.Time
 		for _, upstream := range route.Upstreams {
-			valid = valid && ready[upstream.ReleaseID] && upstream.RuntimeID == route.RuntimeID
-			if at := observed[upstream.ReleaseID]; oldest.IsZero() || at.Before(oldest) {
+			fact := observed[upstream.ReleaseID]
+			valid = valid && ready[upstream.ReleaseID] && fact.AppID == route.AppID && fact.TenantID == route.TenantID &&
+				fact.UpstreamURL == upstream.UpstreamURL && fact.RuntimeID == route.RuntimeID && upstream.RuntimeID == route.RuntimeID
+			if at := fact.ObservedAt; oldest.IsZero() || at.Before(oldest) {
 				oldest = at
 			}
 		}

@@ -92,6 +92,7 @@ func (s *Server) guardPendingStableHandoffsWithSource(ctx context.Context, p pla
 	adjusted.TrafficConstraints = append([]platformconfig.TrafficPolicyConstraint(nil), p.Policy.TrafficConstraints...)
 	adjustedIntent := p.Intent
 	protected := []platformconfig.ReleaseObservation{}
+	current := indexReleaseOrigins(p.RuntimeSnapshot.Releases)
 	for _, release := range pending {
 		var oldRule, nextRule platformconfig.TrafficPolicyConstraint
 		for _, rule := range source.policy.TrafficConstraints {
@@ -149,7 +150,7 @@ func (s *Server) guardPendingStableHandoffsWithSource(ctx context.Context, p pla
 		for _, route := range previous {
 			positive = positive && route.Enabled && (route.Status == "" || route.Status == model.EdgeRouteStatusActive) && len(route.Upstreams) == 1 && route.Upstreams[0].ReleaseID == oldRule.StableReleaseID && route.Upstreams[0].Weight == 100
 		}
-		if !positive || !source.expiry(release.TenantID, release.AppID).After(p.CapturedAt) {
+		if !positive || !retainedTrafficMatchesReleaseOrigins(previous, current) || !source.expiry(release.TenantID, release.AppID).After(p.CapturedAt) {
 			continue
 		}
 		adjustedIntent = nextIntent
