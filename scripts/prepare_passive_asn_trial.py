@@ -1,0 +1,177 @@
+"""Verify prerequisites for a Passive ASN comparison without granting reads."""
+
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import time
+
+from scripts import deploy_passive_asn_enrollment as issuer
+from scripts import observe_passive_asn_enrollment_prerequisites as gate
+from scripts import passive_asn_inventory_release as inventory
+from scripts import passive_asn_serving_evidence as serving
+from scripts import prepare_passive_asn_comparison_issuer as server_binding
+from scripts import prepare_passive_asn_comparison_worker_binding as worker_binding
+from scripts import verify_passive_asn_comparison as verify
+from scripts.provision_observation_worker_database import ProvisionError
+from scripts.verify_observation_rollback_floor import checked_rollback
+
+
+WORKER = Path("deploy/releases/observation-worker")
+
+
+class TrialPreflight:
+    def __init__(self, provision, *, issuer_target, issuer_predecessor, issuer_manifest, issuer_rollback,
+                 network, admission, original, release, worker, incumbent, helper, template,
+                 rollback_template, dns_nodes, backends, backend_helper, clock=time.time):
+        self.provision = provision
+        self.issuer_target = issuer_target
+        self.issuer_predecessor = issuer_predecessor
+        self.issuer_manifest = issuer_manifest
+        self.issuer_rollback = issuer_rollback
+        self.network = network
+        self.admission = admission
+        self.original = original
+        self.release = release
+        self.worker = worker
+        self.incumbent = incumbent
+        self.helper = helper
+        self.template = template
+        self.rollback_template = rollback_template
+        self.dns_nodes = dns_nodes
+        self.backends = backends
+        self.backend_helper = backend_helper
+        self.clock = clock
+
+    def worker_rollback(self):
+        floor = checked_rollback(
+            self.provision, "observation-worker", self.worker,
+            verify_template=lambda obj, _: verify.enrolled.verify_template(obj, self.template, inventory=True),
+            verify_lkg_template=lambda obj, _: verify.enrolled.verify_template(obj, self.rollback_template),
+        )
+        if floor != (self.incumbent["revision"], self.incumbent["image"]):
+            raise ProvisionError("Passive ASN comparison has no exact enrollment-only Worker rollback")
+
+    def worker_identity(self):
+        self.worker_rollback()
+        return verify.worker_snapshot(self.provision, self.template, self.release, self.worker, self.helper)
+
+    def issuer_identity(self):
+        name = server_binding.mounted_binding(self.issuer_manifest)
+        live = server_binding.hydrate_live(self.provision, self.issuer_rollback, self.issuer_manifest,
+                                           self.original, self.network, self.admission, name, self.issuer_target)
+        worker_binding.check_issuer_floor(self.provision, self.issuer_target,
+                                         server_binding.mounted_binding(self.issuer_rollback), name, self.issuer_predecessor)
+        return live
+
+    def ready_fleet(self):
+        db = self.provision
+        primary = db.find_primary()
+        reference = serving.current_reference(db, primary[0], int(self.clock()))
+        fleet = serving.discover(db, primary[0], reference, self.backends, approved_dns_nodes=self.dns_nodes)
+        if db.find_primary() != primary or serving.current_reference(db, primary[0], int(self.clock())) != reference:
+            raise ProvisionError("Passive ASN primary or reference changed during fleet preflight")
+        return reference, fleet
+
+    def observe_standby(self, grants):
+        # Checked before any ACL change or metric wait. A dormant backend in
+        # an issuer map must never be counted in place of its serving peer.
+        live_issuer = self.issuer_identity()
+        _, initial_fleet = self.ready_fleet()
+        standby = self.worker_identity()
+        backends = server_binding.observe_backends(self.provision, self.original, self.backends, self.backend_helper)
+        reference, fleet = self.ready_fleet()
+        if fleet != initial_fleet or self.worker_identity() != standby:
+            raise ProvisionError("Passive ASN serving fleet or Worker changed during trial preflight")
+        if (self.issuer_identity() != live_issuer
+                or server_binding.observe_backends(self.provision, self.original, self.backends, self.backend_helper) != backends):
+            raise ProvisionError("Passive ASN trial inputs changed during standby observation")
+        # Read a fresh point-in-time credential metric after the fleet checks.
+        # Do not wait across a certificate lifetime or assert renewal.
+        proof = verify.observe_denied_current(
+            self.provision, self.template, self.release, self.worker, self.helper, self.worker_rollback,
+            check_inventory_denied=lambda: grants.verify(enabled=False), expect_usable=True, clock=self.clock,
+        )
+        deployment, _ = standby
+        if (proof["owner"] != "api" or proof["generation"] != deployment[1] or proof["podUID"] != deployment[2][0][1]
+                or proof["revision"] != self.worker["revision"] or self.worker_identity() != standby):
+            raise ProvisionError("Passive ASN trial credential evidence does not name the verified standby")
+        return standby, {**proof, "referenceAt": reference, "fronts": len(fleet["front"]), "dns": len(fleet["dns"]),
+                         "issuerRevision": self.issuer_target["revision"],
+                         "comparisonRead": False, "checkpointWrite": False, "continuousRenewalObservation": "skipped"}
+
+
+def prepare(*, issuer_revision, issuer_receipt, worker_receipt, worker_stage,
+            git_json=server_binding.git_json, read=lambda path: json.loads(path.read_text()),
+            provision_factory=issuer.EnrollmentProvision):
+    base = issuer.BASE
+    issuer_target = issuer.standby.exact_component(issuer_receipt, issuer_revision)
+    # Require the same reviewed inputs on the protected release checkout, not
+    # an unrelated or superseded issuer receipt supplied by an operator.
+    for name in ("resources.json", "intent.json", "enrollment-observation.json", "enrollment-network.json",
+                 "worker-binding-v2.json", "backend-admission.json", worker_binding.DECLARATION):
+        path = base / name
+        if read(path) != git_json(issuer_revision, path):
+            raise ProvisionError("Passive ASN trial issuer inputs differ from the admitted Git revision")
+    original = gate.load_declaration(read(base / "enrollment-observation.json"))
+    network = issuer.load_network(read(base / "enrollment-network.json"))
+    admission = verify.binding.load_declaration(read(base / "worker-binding-v2.json"))
+    if verify.binding.requires_continuous_renewal(admission):
+        raise ProvisionError("trial does not match the explicit continuous-renewal skip")
+    compare = worker_binding.load_declaration(read(base / worker_binding.DECLARATION))
+    worker_revision = compare["workerRevision"]
+    for name in ("resources.json", "intent.json", "database.json", "enrollment-only.json", "comparison-stage.json"):
+        path = WORKER / name
+        if read(path) != git_json(worker_revision, path):
+            raise ProvisionError("Passive ASN trial Worker inputs differ from the staged Git revision")
+    helper = read(WORKER / "enrollment-only.json")["issuerImage"]
+    release, incumbent, rollback_template, template = verify.staging_inputs(
+        git_json(original["worker"]["revision"], WORKER / "resources.json"),
+        git_json(admission["workerRevision"], WORKER / "resources.json"),
+        read(WORKER / "resources.json"), original, admission, helper,
+    )
+    worker = worker_binding.staged_target(compare, worker_receipt, worker_stage, incumbent)
+    manifest = read(base / "resources.json")
+    predecessor = issuer.standby_predecessor(read(base / "intent.json"))
+    previous = git_json(predecessor["revision"], base / "resources.json")
+    backends, backend_helper = server_binding.read_predecessor(issuer_revision, manifest, original, network, admission)
+    binding_set = server_binding.resource_index(manifest)
+    active_name = server_binding.mounted_binding(manifest)
+    origin_name = compare["bindingName"]
+    recipient = issuer.binding_map(release)["bindings"][0]
+    expected = {**recipient, "image": worker["image"], "rollbackImage": incumbent["image"]}
+    for name in (active_name, origin_name):
+        configmap = binding_set.get(("ConfigMap", name))
+        if configmap is None or json.loads(configmap["data"]["bindings.json"])["bindings"][0] != expected:
+            raise ProvisionError("Passive ASN trial issuer does not admit the exact Worker and enrollment-only rollback")
+    provision = provision_factory(read(WORKER / "database.json"))
+    dns_nodes = read(WORKER / "comparison-stage.json")["dnsNodes"]
+    return TrialPreflight(provision, issuer_target=issuer_target, issuer_predecessor=predecessor,
+                          issuer_manifest=manifest, issuer_rollback=previous, network=network, admission=admission,
+                          original=original, release=release, worker=worker, incumbent=incumbent, helper=helper,
+                          template=template, rollback_template=rollback_template, dns_nodes=dns_nodes,
+                          backends=backends, backend_helper=backend_helper)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--issuer-revision", required=True)
+    parser.add_argument("--issuer-receipt", required=True, type=Path)
+    parser.add_argument("--worker-receipt", required=True, type=Path)
+    parser.add_argument("--worker-stage", required=True, type=Path)
+    parser.add_argument("--trial-revision", required=True)
+    args = parser.parse_args()
+    try:
+        preflight = prepare(issuer_revision=args.issuer_revision, issuer_receipt=json.loads(args.issuer_receipt.read_text()),
+                            worker_receipt=json.loads(args.worker_receipt.read_text()), worker_stage=json.loads(args.worker_stage.read_text()))
+        grants = inventory.InventoryRelease(preflight.provision, preflight.release, preflight.dns_nodes, args.trial_revision)
+        _, result = preflight.observe_standby(grants)
+        print(json.dumps(result, sort_keys=True))
+    except ProvisionError as exc:
+        parser.exit(1, f"Passive ASN trial preflight refused: {exc}\n")
+    except (AttributeError, KeyError, OSError, TypeError, ValueError, StopIteration, subprocess.SubprocessError):
+        parser.exit(1, "Passive ASN trial preflight evidence is missing or malformed\n")
+
+
+if __name__ == "__main__":
+    main()

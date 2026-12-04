@@ -163,6 +163,14 @@ binding maps unchanged. They verify a currently usable credential on the
 same live Worker across the issuer release, and still grant no comparison
 data access. Do not treat issuer admission as a successful comparison.
 
+Before requesting a trial, `python3 -m scripts.prepare_passive_asn_trial --help`
+describes the read-only preflight. Supply the exact issuer OCI receipt and the
+comparison Worker's OCI and no-grant stage receipts from their original Actions
+runs. The preflight checks the running issuer and its rollback against Git,
+the independently discovered serving backends, and the exact staged Worker
+with a current usable credential and denied access. It neither grants access
+nor starts a comparison; it does not repeat continuous renewal observation.
+
 For an otherwise unisolated DaemonSet, `scripts/passive_asn_backend_policy.py`
 plans a diagnostic ingress policy against the current Pod inventory and existing
 policies. It preserves the explicitly reviewed public and health ports, adds
