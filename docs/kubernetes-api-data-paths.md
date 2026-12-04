@@ -60,3 +60,34 @@ from a healthy empty stream.
   unacknowledged copy cannot make a partial seed eligible for use. An API
   interruption must not authorize a writer or cause an automatic rollback
   to an unproven source.
+
+## etcd direct scrape candidate
+
+`cmd/fugue-etcd-metrics-relay` is a host-side candidate with a single
+upstream: `http://127.0.0.1:2381/metrics`. It uses neither kubeconfig nor
+etcd client credentials. It accepts only `GET /metrics` and requires TLS
+1.3 with both a dedicated client trust root and the scraper's exact DNS SAN.
+It refuses wildcard/public bind addresses and bounds connections, upstream
+fetches, response size, and deadlines. It reports a failed scrape rather
+than serving stale samples if etcd cannot respond.
+
+For a test deployment, build `./cmd/fugue-etcd-metrics-relay` and run it as
+an unprivileged host service, with explicit `-listen`, `-tls-cert`,
+`-tls-key`, `-client-ca`, and `-client-name`. Bind only an independently
+routed management address. A Pod-network address is not evidence of an
+independent path. Restrict access to the monitoring source at the host firewall.
+The serving certificate must match the scrape target. Keep serving and client
+keys separate and rotate them before expiry; restarting this candidate does not
+require restarting K3s. Do not use an etcd or Kubernetes client signing CA.
+
+Add a separate HTTPS scrape job with explicit targets (no Kube API discovery)
+and Prometheus `tls_config.ca_file`, `cert_file`, `key_file` and, if using an
+IP target with a DNS certificate, `server_name`. Never disable verification.
+Keep sample and response-size limits and run the new job beside `fugue-etcd`.
+Check the full expected node count and compare fresh WAL fsync, backend
+commit, database size and leader samples for each node. On a disposable
+control-plane fixture, block only the scraper's API path for 60 seconds:
+the new job must continue to produce fresh samples. Also verify that a bad
+target does not interfere with healthy targets and a wrong client identity
+is refused. This candidate does not change any production listener, scrape
+inventory, or alert, and it does not migrate kubelet/cAdvisor metrics.
