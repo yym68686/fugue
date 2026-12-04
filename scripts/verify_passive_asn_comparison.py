@@ -6,6 +6,7 @@ from pathlib import Path
 import time
 
 from scripts import observe_passive_asn_enrollment_prerequisites as gate
+from scripts import passive_asn_serving_evidence as serving
 from scripts import verify_observation_worker_enrollment as enrolled
 from scripts.passive_asn_comparison_access import READ_FUNCTIONS, SCHEMA
 from scripts.provision_observation_worker_database import ProvisionError
@@ -73,7 +74,8 @@ COMMIT;
     return records[1]
 
 
-def observe_current(provision, rendered, release, candidate, helper_image, check_rollback, *, observe_serving, clock=time.time):
+def observe_current(provision, rendered, release, candidate, helper_image, check_rollback, *,
+                    backends, observe_serving=serving.discover, clock=time.time):
     """Capture one real snapshot from a pinned comparison Pod, not a renewal run."""
     gate.verify_cluster(provision, release)
     primary = provision.find_primary()
@@ -106,21 +108,22 @@ def observe_current(provision, rendered, release, candidate, helper_image, check
     owner = observe_access(provision, primary)
     # The production release supplies an independent, exact Service and Pod
     # snapshot. The worker must not define its own required coverage.
-    def serving_snapshot():
-        fleet = observe_serving()
+    def serving_snapshot(reference_at):
+        fleet = observe_serving(provision, primary[0], reference_at, backends)
         if (not isinstance(fleet, dict) or fleet.keys() != {"front", "dns"}
                 or any(not isinstance(pods, tuple) or not pods or len(set(pods)) != len(pods)
                        for pods in fleet.values()) or not set(fleet["front"]).isdisjoint(fleet["dns"])):
             raise ProvisionError("Passive ASN serving fleet evidence is missing or ambiguous")
         return tuple(tuple(sorted(fleet[role])) for role in ("front", "dns"))
 
-    fleet = serving_snapshot()
     name, uid = before[2][0]
     path = f"/api/v1/namespaces/{gate.NAMESPACE}/pods/{name}:9090/proxy/passive-asn-shadow/metrics"
-    result = verify_snapshot(provision.kube("get", "--raw", path), int(clock()), owner=owner,
-                             expected_counts=tuple(len(role) for role in fleet))
+    raw = provision.kube("get", "--raw", path)
+    result = verify_snapshot(raw, int(clock()), owner=owner)
+    fleet = serving_snapshot(result["referenceAt"])
+    result = verify_snapshot(raw, int(clock()), owner=owner, expected_counts=tuple(len(role) for role in fleet))
     if (check_worker() != (before, runtime) or provision.find_primary() != primary
-            or observe_access(provision, primary) != owner or serving_snapshot() != fleet):
+            or observe_access(provision, primary) != owner or serving_snapshot(result["referenceAt"]) != fleet):
         raise ProvisionError("Passive ASN comparison inputs changed while gathering evidence")
     gate.verify_cluster(provision, release)
     check_rollback()

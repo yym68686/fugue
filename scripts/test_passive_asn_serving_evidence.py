@@ -1,7 +1,7 @@
 from copy import deepcopy
 import json
 from unittest import TestCase
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from scripts import passive_asn_serving_evidence as evidence
 from scripts.provision_observation_worker_database import ProvisionError
@@ -77,3 +77,75 @@ class ServingEvidenceTest(TestCase):
                 endpoint["addresses"] = ["192.0.2.42"]
             with self.subTest(condition=condition), self.assertRaises(ProvisionError):
                 evidence.observe(self.provision, self.targets)
+
+    def test_dynamically_resolves_only_admitted_serving_backends(self):
+        front, dns = self.targets
+        address = "192.0.2.4"
+        image = "registry.example/backend@sha256:" + "a" * 64
+        services, backends = [], []
+        for target in self.targets:
+            role = target.role
+            obj = self.objects["service", target.service]
+            labels = {"app.kubernetes.io/component": role + "-active"}
+            obj["metadata"]["labels"] = {"app.kubernetes.io/managed-by": (
+                evidence.front_stage.MANAGER if role == "front" else evidence.dns_transport.MANAGER)}
+            service_ports = [("https", 443, "TCP")] if role == "front" else [("tcp", 53, "TCP"), ("udp", 53, "UDP")]
+            obj["spec"].update(selector=labels, type="ClusterIP", externalIPs=[address],
+                               externalTrafficPolicy="Local",
+                               ports=[{"name": name, "port": port, "targetPort": port, "protocol": proto}
+                                      for name, port, proto in service_ports])
+            if role == "dns":
+                obj["spec"]["internalTrafficPolicy"] = "Local"
+            digest = evidence.transport.digest(evidence.front_transport.projection(obj["spec"], probe=role == "dns"))
+            obj["metadata"]["annotations"] = {"transport.fugue.dev/phase": "serving",
+                                               "transport.fugue.dev/generation": "7",
+                                               "transport.fugue.dev/digest": digest}
+            services.append(obj)
+            backends.append(({"role": role, "uid": target.workload_uid, "container": role, "image": image},
+                             {"matchLabels": labels}))
+            pod = self.objects["pod", role + "-pod"]
+            pod["metadata"]["labels"] = {**labels, "fugue.io/edge-group-id": "test-group"}
+            pod["spec"]["containers"] = [{"name": role, "image": image}]
+            pod["status"]["containerStatuses"] = [{"name": role, "imageID": image, "ready": True,
+                                                    "containerID": "fixture-runtime", "state": {"running": {}}}]
+        node = {"metadata": {"name": dns.node}, "status": {"addresses": [{"address": address}]}}
+        call_kube = self.provision.kube.side_effect
+
+        def kube(*args):
+            if args[:2] == ("get", "services"):
+                return json.dumps({"items": services})
+            if args[:3] == ("get", "node", dns.node):
+                return json.dumps(node)
+            return call_kube(*args)
+
+        self.provision.kube.side_effect = kube
+        routes = [{"id": front.node, "public_ipv4": address, "edge_group_id": "test-group"}]
+        with patch.object(evidence, "authority_snapshot", return_value=(routes, [dns.node])) as authority:
+            result = evidence.discover(self.provision, "primary", 914, backends)
+            self.assertEqual(result["front"][0][2], uid(5))
+            self.assertEqual(result["dns"][0][2], uid(7))
+            authority.assert_called_with(self.provision, "primary", 914)
+            standby = backends[0][0], {"matchLabels": {"app.kubernetes.io/component": "front-standby"}}
+            with self.assertRaisesRegex(ProvisionError, "uniquely admitted"):
+                evidence.discover(self.provision, "primary", 914, [standby, backends[1]])
+            self.objects["pod", "front-pod"]["status"]["containerStatuses"][0]["imageID"] = "different"
+            with self.assertRaisesRegex(ProvisionError, "admitted image"):
+                evidence.discover(self.provision, "primary", 914, backends)
+            services[1]["metadata"]["annotations"]["transport.fugue.dev/digest"] = "unreviewed"
+            with self.assertRaisesRegex(ProvisionError, "published declaration"):
+                evidence.discover(self.provision, "primary", 914, backends)
+
+    def test_authority_requires_current_owner_and_comparison_reference(self):
+        self.provision.identity_sql.return_value = "SELECT 1;"
+        present = {"front": [{"id": "front-node", "edge_group_id": "group"}],
+                   "dns": ["2-dns-node.example"], "ready": True, "reference": True}
+        self.provision.sql.return_value = "1\n" + json.dumps(present)
+        front, dns = evidence.authority_snapshot(self.provision, "primary", 914)
+        self.assertEqual((front, dns), (present["front"], present["dns"]))
+        query = self.provision.sql.call_args.args[1]
+        self.assertIn("REPEATABLE READ READ ONLY", query)
+        self.assertIn("to_timestamp(914)", query)
+        for bad in ({"ready": False}, {"reference": False}, {"front": []}, {"dns": ["invalid/node"]}):
+            self.provision.sql.return_value = "1\n" + json.dumps({**present, **bad})
+            with self.subTest(bad=bad), self.assertRaises(ProvisionError):
+                evidence.authority_snapshot(self.provision, "primary", 914)

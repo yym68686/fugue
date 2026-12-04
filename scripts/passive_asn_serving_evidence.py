@@ -4,6 +4,10 @@ from dataclasses import dataclass
 from ipaddress import ip_address
 import json
 
+from scripts import reconcile_dns_transport as dns_transport
+from scripts import reconcile_front_probe_transport as transport
+from scripts import replace_front_executor as front_transport
+from scripts import stage_front_serving_transport as front_stage
 from scripts.passive_asn_inventory_access import valid_node
 from scripts.provision_observation_worker_database import NAME, UID, ProvisionError
 from scripts.verify_observation_writer_handoff import controlled_by, matches
@@ -16,6 +20,133 @@ class Target:
     service_uid: str
     workload_uid: str
     node: str
+    group: str = ""
+    container: str = ""
+    image: str = ""
+    service_version: str = ""
+
+
+def authority_snapshot(provision, primary, reference_at):
+    """Resolve candidate nodes from the current verified inputs, never the standby fleet."""
+    if type(reference_at) is not int or reference_at <= 0:
+        raise ProvisionError("Passive ASN comparison reference is invalid")
+    lines = provision.sql(primary, f"""
+BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SET LOCAL statement_timeout = '3s';
+{provision.identity_sql()}
+WITH witness AS MATERIALIZED (
+ SELECT (fugue_passive_asn.classification_witness_v1()->>'observed_at')::timestamptz AS observed_at
+)
+SELECT json_build_object(
+  'front', (SELECT coalesce(json_agg(json_build_object('id', n->>'id',
+        'edge_group_id', n->>'edge_group_id', 'public_ipv4', n->>'public_ipv4',
+        'public_ipv6', n->>'public_ipv6') ORDER BY n->>'id'), '[]'::json)
+    FROM fugue_passive_asn.route_inventory_v1() AS i, jsonb_array_elements(i.nodes) AS n
+    WHERE n->>'healthy' = 'true' AND n->>'draining' = 'false'
+      AND coalesce(n->>'route_bundle_version', '') <> ''
+      AND (coalesce(n->>'public_ipv4', '') <> '' OR coalesce(n->>'public_ipv6', '') <> '')
+      AND greatest((n->>'last_seen_at')::timestamptz, (n->>'last_heartbeat_at')::timestamptz)
+          >= (SELECT observed_at FROM witness) - interval '90 seconds'),
+  'dns', (SELECT coalesce(json_agg(p->>'node_id' ORDER BY p->>'node_id'), '[]'::json)
+    FROM fugue_passive_asn.client_mapping_v1() AS m, jsonb_array_elements(m.policies) AS p),
+  'reference', (SELECT observed_at >= to_timestamp({reference_at})
+                   AND observed_at < to_timestamp({reference_at} + 1) FROM witness),
+  'ready', EXISTS (SELECT FROM fugue_passive_asn.route_inventory_v1())
+           AND EXISTS (SELECT FROM fugue_passive_asn.client_mapping_v1())
+           AND fugue_passive_asn.owner_v1() = 'api'
+);
+COMMIT;
+""").splitlines()
+    if len(lines) != 2 or lines[0] != "1" or len(lines[1]) > 131_072:
+        raise ProvisionError("Passive ASN authority snapshot is missing or outside its bound")
+    parsed = json.loads(lines[1])
+    if parsed.get("ready") is not True or parsed.get("reference") is not True:
+        raise ProvisionError("Passive ASN authority or comparison reference changed")
+    fronts, dns = parsed["front"], parsed["dns"]
+    if (not isinstance(fronts, list) or not 1 <= len(fronts) <= 32
+            or not isinstance(dns, list) or not 1 <= len(dns) <= 8
+            or not all(valid_node(node) for node in dns)
+            or any(not isinstance(row, dict) or not valid_node(row.get("id"))
+                   or not isinstance(row.get("edge_group_id"), str) or not row["edge_group_id"] for row in fronts)
+            or len(set(dns)) != len(dns) or len({r["id"] for r in fronts}) != len(fronts)):
+        raise ProvisionError("Passive ASN authority has incomplete or ambiguous candidates")
+    return fronts, dns
+
+
+def select_transport(services, role, addresses):
+    """Select the unique published listener for this role and node."""
+    addresses = set(addresses)
+    if not addresses:
+        raise ProvisionError("Passive ASN serving candidate has no public address")
+    candidates = []
+    for service in services:
+        spec, meta = service["spec"], service["metadata"]
+        if addresses.isdisjoint(spec.get("externalIPs") or ()):
+            continue
+        labels, annotations = meta.get("labels", {}), meta.get("annotations", {})
+        ports = spec.get("ports", [])
+        if role == "front":
+            if not any(p["port"] == 443 and p.get("protocol") == "TCP" for p in ports):
+                continue
+            manager = front_stage.MANAGER
+            projected = front_transport.projection(spec)
+            if annotations.get("transport.fugue.dev/phase") != "serving":
+                raise ProvisionError("Passive ASN Front transport is not serving")
+        else:
+            manager = dns_transport.MANAGER
+            if labels.get("app.kubernetes.io/managed-by") != manager or not any(p["port"] == 53 for p in ports):
+                continue
+            projected = front_transport.projection(spec, probe=True)
+            if (len(spec.get("externalIPs", [])) != 1 or len(ports) != 2 or
+                    {p.get("protocol") for p in ports if p["port"] == 53} != {"TCP", "UDP"}
+                    or spec.get("internalTrafficPolicy") != "Local"):
+                raise ProvisionError("Passive ASN DNS transport is outside the node-local contract")
+        gen = annotations.get("transport.fugue.dev/generation", "")
+        if (meta.get("deletionTimestamp") or labels.get("app.kubernetes.io/managed-by") != manager
+                or not isinstance(gen, str) or len(gen) > 19 or not gen.isascii() or not gen.isdecimal()
+                or not 0 < int(gen) < 2**63
+                or spec.get("type") != "ClusterIP" or spec.get("externalTrafficPolicy") != "Local"
+                or spec.get("publishNotReadyAddresses") or not spec.get("selector")
+                or annotations.get("transport.fugue.dev/digest") != transport.digest(projected)):
+            raise ProvisionError("Passive ASN serving transport differs from its published declaration")
+        candidates.append(service)
+    if len(candidates) != 1:
+        raise ProvisionError("Passive ASN serving transport is missing or ambiguous")
+    return candidates[0]
+
+
+def discover(provision, primary, reference_at, backends):
+    """Bind independently observed serving endpoints to the already admitted fleet."""
+    fronts, dns = authority_snapshot(provision, primary, reference_at)
+    listing = json.loads(provision.kube("get", "services", "-o", "json"))
+    services = listing["items"]
+    if (listing.get("metadata", {}).get("continue") or not isinstance(services, list)
+            or not 1 <= len(services) <= 512):
+        raise ProvisionError("Passive ASN Service inventory is incomplete or outside its bound")
+    targets = []
+
+    def select(role, node, addresses, group=""):
+        service = select_transport(services, role, addresses)
+        selector = service["spec"]["selector"]
+        admitted = [binding for binding, labels in backends if binding["role"] == role
+                    and (not group or selector.get("fugue.io/edge-group-id", group) == group)
+                    and all(labels["matchLabels"].get(k, v) == v for k, v in selector.items())
+                    and labels["matchLabels"]["app.kubernetes.io/component"] == selector.get("app.kubernetes.io/component")]
+        if len(admitted) != 1:
+            raise ProvisionError("Passive ASN serving Service does not select a uniquely admitted backend")
+        meta = service["metadata"]
+        target = admitted[0]
+        targets.append(Target(role, meta["name"], meta["uid"], target["uid"], node, group,
+                              target["container"], target["image"], meta["resourceVersion"]))
+
+    for row in fronts:
+        select("front", row["id"], [row[k] for k in ("public_ipv4", "public_ipv6") if row.get(k)], row["edge_group_id"])
+    for name in dns:
+        node = json.loads(provision.kube("get", "node", name, "-o", "json"))
+        if node["metadata"]["name"] != name or node["metadata"].get("deletionTimestamp"):
+            raise ProvisionError("Passive ASN DNS Node changed")
+        select("dns", name, [row["address"] for row in node["status"].get("addresses", [])])
+    return observe(provision, targets)
 
 
 def observe(provision, targets):
@@ -49,8 +180,8 @@ def observe(provision, targets):
         svc = provision.get("service", target.service)
         svc_meta = metadata(svc, target.service, target.service_uid)
         selector = svc["spec"].get("selector")
-        if not selector:
-            raise ProvisionError("Passive ASN serving Service has no selector")
+        if not selector or target.service_version and svc_meta["resourceVersion"] != target.service_version:
+            raise ProvisionError("Passive ASN serving Service selection changed")
         listing = json.loads(provision.kube("get", "endpointslices", "-l", "kubernetes.io/service-name=" + target.service,
                                           "-o", "json"))
         slices = listing.get("items")
@@ -93,9 +224,17 @@ def observe(provision, targets):
                     for condition in state.get("conditions", []))
         if (meta["uid"] in pods or not controlled_by(pod, "DaemonSet", target.workload_uid)
                 or spec.get("nodeName") != target.node or spec.get("hostNetwork") or not ready
+                or (target.group and meta.get("labels", {}).get("fugue.io/edge-group-id") != target.group)
                 or state.get("phase") != "Running" or not addresses <= pod_addresses
                 or any(meta.get("labels", {}).get(key) != value for key, value in selector.items())):
             raise ProvisionError("Passive ASN serving Pod does not match the reviewed workload")
+        if target.container:
+            spec_images = [c.get("image") for c in spec.get("containers", []) if c["name"] == target.container]
+            processes = [c for c in state.get("containerStatuses", []) if c["name"] == target.container]
+            if (spec_images != [target.image] or len(processes) != 1 or not processes[0].get("ready")
+                    or not processes[0].get("containerID") or processes[0].get("state", {}).get("running") is None
+                    or processes[0].get("imageID", "").removeprefix("docker-pullable://") != target.image):
+                raise ProvisionError("Passive ASN serving container is not running the admitted image")
         pods.add(meta["uid"])
         snapshots[target.role].append((svc_meta["uid"], svc_meta["resourceVersion"], meta["uid"],
                                        meta["resourceVersion"], tuple(sorted(slice_ids))))
