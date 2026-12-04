@@ -100,6 +100,13 @@ class ObservationReleaseRevisionTests(unittest.TestCase):
     def test_release_entrypoint_fits_github_workflow_file_limit(self):
         self.assertLessEqual((ROOT / release.WORKFLOW).stat().st_size, 500 * 1024)
 
+    def test_prewrite_rejection_does_not_upload_a_missing_heartbeat_baseline(self):
+        job = release.workflow_projection(self.workflow, ['deploy_observation_worker'])[1]
+        upload = job.split('name: fugue-heartbeat-retention-worker-${{', 1)[0].rsplit('      - uses:', 1)[1]
+        self.assertIn("steps.heartbeat_capture.outcome == 'success'", upload)
+        self.assertIn("steps.enrollment_selection.outputs.recovery == 'true'", upload)
+        self.assertIn("steps.enrollment_custody.outcome == 'success'", upload)
+
     def test_comparison_issuer_mode_does_not_enter_the_continuous_renewal_gate(self):
         job = release.workflow_projection(self.workflow, ['deploy_observation_identity'])[1]
         compare = 'steps.comparison_binding.outputs.selected'

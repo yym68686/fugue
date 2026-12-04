@@ -5519,6 +5519,7 @@ jobs:
           name: fugue-observation-worker-terminal-${{ steps.enrollment_selection.outputs.run }}-${{ steps.enrollment_selection.outputs.attempt }}
           path: ${{ runner.temp }}/fugue-observation-failed-terminal-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Verify unchanged custody before the enrollment-only Worker rollout
+        id: enrollment_custody
         if: steps.enrollment_selection.outputs.selected == 'true'
         env:
           RECOVERY: ${{ steps.enrollment_selection.outputs.recovery }}
@@ -5590,6 +5591,7 @@ jobs:
           python3 -B -m scripts.verify_observation_release_revision HEAD origin/main
           python3 -B -m scripts.provision_observation_heartbeat_retention deploy/releases/observation-worker/database.json
       - name: Capture heartbeat retention before replacing its worker
+        id: heartbeat_capture
         if: steps.enrollment_selection.outputs.recovery != 'true'
         run: |
           set -euo pipefail
@@ -5646,7 +5648,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (steps.heartbeat_capture.outcome == 'success' || (steps.enrollment_selection.outputs.recovery == 'true' && steps.enrollment_custody.outcome == 'success')) }}
         with:
           name: fugue-heartbeat-retention-worker-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
