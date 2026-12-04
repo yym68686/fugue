@@ -56,7 +56,7 @@
               }
             ],
             "volumes": [
-              {"name": "bindings", "configMap": {"name": "fugue-observation-identity-bindings-r1-worker-v2", "items": [{"key": "bindings.json", "path": "bindings.json"}]}},
+              {"name": "bindings", "configMap": {"name": "fugue-observation-identity-bindings-r1-worker-v2-standby-1", "items": [{"key": "bindings.json", "path": "bindings.json"}]}},
               {"name": "signer", "secret": {"secretName": "fugue-observation-identity-r1", "defaultMode": 288, "items": [
                 {"key": "issuer-tls.crt", "path": "issuer-tls.crt"}, {"key": "issuer-tls.key", "path": "issuer-tls.key"},
                 {"key": "diagnostic-ca.crt", "path": "diagnostic-ca.crt"}, {"key": "diagnostic-ca.key", "path": "diagnostic-ca.key"}
@@ -78,7 +78,11 @@
         "podSelector": {"matchLabels": {"app.kubernetes.io/component": "observation-identity"}},
         "policyTypes": ["Ingress", "Egress"],
         "ingress": [{
-          "from": [{"podSelector": {"matchLabels": {"app.kubernetes.io/name": "fugue-observation-worker", "app.kubernetes.io/component": "observation-worker"}}}],
+          "from": [
+            {"podSelector": {"matchLabels": {"app.kubernetes.io/name": "fugue-observation-worker", "app.kubernetes.io/component": "observation-worker"}}},
+            {"podSelector":{"matchLabels":{"app.kubernetes.io/component":"dns-us-e","app.kubernetes.io/instance":"fugue","app.kubernetes.io/name":"fugue"}}},
+            {"podSelector":{"matchLabels":{"app.kubernetes.io/component":"edge-client-front-public-b-primary-quality","app.kubernetes.io/instance":"fugue","app.kubernetes.io/name":"fugue","fugue.io/edge-node":"vps-591f4447"}}}
+          ],
           "ports": [{"protocol": "TCP", "port": 8443}]
         }],
         "egress": [
@@ -126,6 +130,13 @@
       "metadata": {"name": "fugue-observation-identity-bindings-r1-worker-v2", "namespace": "fugue-system"},
       "immutable": true,
       "data": {"bindings.json": "{\"bindings\":[{\"container\":\"observation-worker\",\"image\":\"ghcr.io/yym68686/fugue-observation-worker@sha256:fad32e791e0aac835a3bb0fe8cef1101b010ed1ba07c4b935f8ee7fbf9104e79\",\"kind\":\"Deployment\",\"name\":\"fugue-observation-worker\",\"namespace\":\"fugue-system\",\"role\":\"worker\",\"serviceAccount\":\"fugue-observation-worker\",\"serviceAccountUID\":\"e2b92adc-68e5-48e3-87a3-2e8c843c26bb\",\"uid\":\"7cd42b4a-dc0d-4888-b4ad-3ea2249b25ad\"}],\"schema\":\"fugue.passive-asn-diagnostic-binding/v1\"}"}
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {"name": "fugue-observation-identity-bindings-r1-worker-v2-standby-1", "namespace": "fugue-system"},
+      "immutable": true,
+      "data": {"bindings.json": "{\"bindings\":[{\"container\":\"observation-worker\",\"image\":\"ghcr.io/yym68686/fugue-observation-worker@sha256:fad32e791e0aac835a3bb0fe8cef1101b010ed1ba07c4b935f8ee7fbf9104e79\",\"kind\":\"Deployment\",\"name\":\"fugue-observation-worker\",\"namespace\":\"fugue-system\",\"role\":\"worker\",\"serviceAccount\":\"fugue-observation-worker\",\"serviceAccountUID\":\"e2b92adc-68e5-48e3-87a3-2e8c843c26bb\",\"uid\":\"7cd42b4a-dc0d-4888-b4ad-3ea2249b25ad\"},{\"container\":\"dns\",\"image\":\"ghcr.io/yym68686/fugue-edge@sha256:cf3115cfb0d5090ea146b9828f4f8c02df7128afed5688016a5b820f2d3d59ff\",\"kind\":\"DaemonSet\",\"name\":\"fugue-dns-us-e\",\"namespace\":\"fugue-system\",\"role\":\"dns\",\"serviceAccount\":\"fugue-dns-us-e\",\"serviceAccountUID\":\"da1f97a1-d0e8-4784-bb32-171b25a4a970\",\"uid\":\"cc01882f-f230-4829-9f75-8c7717c03efb\"},{\"container\":\"edge-front\",\"image\":\"ghcr.io/yym68686/fugue-edge@sha256:20a041ff1c3c1fce939d6cdc58ce3aec83b95a496ed8d36deca25f74490d1a84\",\"kind\":\"DaemonSet\",\"name\":\"fugue-edge-front-public-b-primary-quality\",\"namespace\":\"fugue-system\",\"role\":\"front\",\"serviceAccount\":\"fugue-edge-front-public-b-primary-quality\",\"serviceAccountUID\":\"591719db-bcfd-455a-999c-76ab98f4e10a\",\"uid\":\"86c06f7f-a5dc-475d-a209-1161ab3b517d\"}],\"schema\":\"fugue.passive-asn-diagnostic-binding/v1\"}"}
     },
     {
       "apiVersion": "v1",

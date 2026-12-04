@@ -8,12 +8,23 @@ from scripts import deploy_passive_asn_enrollment as run
 class IssuerReleaseCase(TestCase):
     def setUp(self):
         self.manifest = json.loads((run.BASE / "resources.json").read_text())
-        if any(obj["metadata"]["name"] == run.WORKER_V2_BINDINGS for obj in self.manifest["items"]):
-            self.manifest["items"] = [obj for obj in self.manifest["items"] if obj["metadata"]["name"] != run.WORKER_V2_BINDINGS]
-            template = next(obj for obj in self.manifest["items"] if obj["kind"] == "Deployment")["spec"]["template"]["spec"]
-            next(obj for obj in template["volumes"] if obj["name"] == "bindings")["configMap"]["name"] = run.BINDINGS
         self.release = run.gate.load_declaration(json.loads((run.BASE / "enrollment-observation.json").read_text()))
         self.network = run.load_network(json.loads((run.BASE / "enrollment-network.json").read_text()))
+        # Reconstruct the original single-Worker fixture. New binding stages
+        # have their own exact manifest validator; do not treat them here as
+        # the initial enrollment release or let their peers leak into it.
+        binding_file = run.BASE / "backend-admission.json"
+        later_bindings = {run.WORKER_V2_BINDINGS}
+        if binding_file.exists():
+            later_bindings.add(json.loads(binding_file.read_text())["bindingName"])
+        if any(obj["metadata"]["name"] in later_bindings for obj in self.manifest["items"]):
+            self.manifest["items"] = [obj for obj in self.manifest["items"]
+                                      if not (obj["kind"] == "ConfigMap" and obj["metadata"]["name"] in later_bindings)]
+            template = next(obj for obj in self.manifest["items"] if obj["kind"] == "Deployment")["spec"]["template"]["spec"]
+            next(obj for obj in template["volumes"] if obj["name"] == "bindings")["configMap"]["name"] = run.BINDINGS
+            if binding_file.exists():
+                policy = next(obj for obj in self.manifest["items"] if obj["kind"] == "NetworkPolicy")
+                policy["spec"]["ingress"][0]["from"] = run.policy(self.network)["ingress"][0]["from"]
 
     def test_exact_manifest_and_scoped_rollback(self):
         run.check_manifest(self.manifest, self.release, self.network)

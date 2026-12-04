@@ -214,6 +214,16 @@ Worker client key) with a sibling container through a dedicated Pod volume.
 This does not admit a Front or DNS workload; backend identity, network
 policy and actual read-only comparison require their own releases.
 
+The separate backend admission uses a new immutable ConfigMap. It adds only
+the verified Front and DNS Pod identities and their exact issuer ingress
+selectors. The current Worker binding, CA, signing keys and issuer RBAC do
+not change. The release verifies that the backend processes and private
+NetworkPolicies stayed in place, that the current Worker certificate is
+usable with collection disabled, and that the issuer can roll back to the
+Worker-only binding. This is not evidence of a diagnostic GET or comparable
+production classification. Those checks must use the backends selected by
+the actual serving Services, not dormant standbys.
+
 ### Automation Shadow compatibility
 
 The API-owned scheduler saves completed policy windows to PostgreSQL under its

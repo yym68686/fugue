@@ -1,0 +1,48 @@
+{
+  "schema": "fugue.passive-asn-backend-admission/v1",
+  "bindingName": "fugue-observation-identity-bindings-r1-worker-v2-standby-1",
+  "renewerImage": "ghcr.io/yym68686/fugue-observation-identity@sha256:b0ea42ed96f2559d282efebc41c484b954ff2be1f68c32ba67a6f42c7927ea76",
+  "backends": [
+    {
+      "binding": {
+        "namespace": "fugue-system",
+        "serviceAccount": "fugue-dns-us-e",
+        "serviceAccountUID": "da1f97a1-d0e8-4784-bb32-171b25a4a970",
+        "kind": "DaemonSet",
+        "name": "fugue-dns-us-e",
+        "uid": "cc01882f-f230-4829-9f75-8c7717c03efb",
+        "container": "dns",
+        "image": "ghcr.io/yym68686/fugue-edge@sha256:cf3115cfb0d5090ea146b9828f4f8c02df7128afed5688016a5b820f2d3d59ff",
+        "role": "dns"
+      },
+      "selector": {
+        "matchLabels": {
+          "app.kubernetes.io/component": "dns-us-e",
+          "app.kubernetes.io/instance": "fugue",
+          "app.kubernetes.io/name": "fugue"
+        }
+      }
+    },
+    {
+      "binding": {
+        "namespace": "fugue-system",
+        "serviceAccount": "fugue-edge-front-public-b-primary-quality",
+        "serviceAccountUID": "591719db-bcfd-455a-999c-76ab98f4e10a",
+        "kind": "DaemonSet",
+        "name": "fugue-edge-front-public-b-primary-quality",
+        "uid": "86c06f7f-a5dc-475d-a209-1161ab3b517d",
+        "container": "edge-front",
+        "image": "ghcr.io/yym68686/fugue-edge@sha256:20a041ff1c3c1fce939d6cdc58ce3aec83b95a496ed8d36deca25f74490d1a84",
+        "role": "front"
+      },
+      "selector": {
+        "matchLabels": {
+          "app.kubernetes.io/component": "edge-client-front-public-b-primary-quality",
+          "app.kubernetes.io/instance": "fugue",
+          "app.kubernetes.io/name": "fugue",
+          "fugue.io/edge-node": "vps-591f4447"
+        }
+      }
+    }
+  ]
+}
