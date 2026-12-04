@@ -315,6 +315,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	expectedJobs = append(expectedJobs, "deploy_tls_issuer", "tls_issuer_writer_handoff")
 	expectedJobs = append(expectedJobs, "deploy_automation_shadow_worker", "automation_shadow_analytics_recovery", "automation_shadow_writer_handoff")
 	expectedJobs = append(expectedJobs, "node_worker_handoff", "node_worker_handoff_plan", "front_hostport_retirement", "idle_front_standby_release")
+	expectedJobs = append(expectedJobs, "control_plane_cpu")
 	sort.Strings(expectedJobs)
 	if !reflect.DeepEqual(jobKeys, expectedJobs) {
 		t.Fatalf("CI job inventory is not the single component pipeline: %v", jobKeys)
@@ -604,6 +605,15 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		t.Fatal("private DNS recovery must select an explicit compatible verifier revision")
 	}
 	nodePolicy := yamlMappingValue(t, jobs, "node_resource_policy")
+	controlPlaneCPU := yamlMappingValue(t, jobs, "control_plane_cpu")
+	controlPlaneWhen := yamlMappingValue(t, controlPlaneCPU, "if").Value
+	if yamlMappingValue(t, controlPlaneCPU, "needs").Value != "production_maintenance_plan" ||
+		!strings.Contains(controlPlaneWhen, "github.event_name == 'push' && github.ref == 'refs/heads/main'") ||
+		!strings.Contains(controlPlaneWhen, "needs.production_maintenance_plan.outputs.control_plane_cpu == 'true'") ||
+		yamlMappingValue(t, yamlMappingValue(t, controlPlaneCPU, "concurrency"), "group").Value !=
+			yamlMappingValue(t, yamlMappingValue(t, nodePolicy, "concurrency"), "group").Value {
+		t.Fatal("control-plane CPU policy must run only on a declared production change and share the host-maintenance fence")
+	}
 	if got := yamlMappingValue(t, nodePolicy, "needs").Value; got != "production_maintenance_plan" {
 		t.Fatalf("local node capacity policy publication must remain independent of code builds: %s", got)
 	}
