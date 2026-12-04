@@ -2,6 +2,7 @@ import copy
 import json
 from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -28,7 +29,43 @@ class ObservationReleaseRevisionTests(unittest.TestCase):
             release.verify('before', 'after')
         worker = next(row for row in self.registry['components'] if row['id'] == 'observation-worker')
         paths = dict.fromkeys((*release.FENCE_PATHS, *worker['sourceRoots']))
-        diff.assert_called_once_with(['git', 'diff', '--quiet', 'before', 'after', '--', *paths])
+        diff.assert_called_once_with(['git', 'diff', '--quiet', 'before', 'after', '--', *paths, release.GO_RELEASE_TESTS])
+
+    def test_only_shared_go_release_tests_are_excluded_by_git(self):
+        with tempfile.TemporaryDirectory() as directory:
+            def git(*args):
+                return subprocess.run(['git', '-C', directory, *args], check=True, capture_output=True, text=True).stdout
+
+            git('init', '-q')
+            for path in (release.WORKFLOW, release.REGISTRY):
+                dest = Path(directory, path)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes((ROOT / path).read_bytes())
+            git('add', '.')
+            git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'baseline')
+            before = git('rev-parse', 'HEAD').strip()
+            run, check_output = subprocess.run, subprocess.check_output
+            with patch.object(release.subprocess, 'check_output', side_effect=lambda cmd, **kw: check_output(cmd, cwd=directory, **kw)), \
+                    patch.object(release.subprocess, 'run', side_effect=lambda cmd, **kw: run(cmd, cwd=kw.pop('cwd', directory), **kw)):
+                for path, accepted in (
+                    ('internal/declarativerelease/manifest_test.go', True),
+                    ('internal/declarativerelease/sub/runner_test.go', True),
+                    ('internal/declarativerelease/sub/runner.go', False),
+                    ('internal/declarativerelease/testdata/assets.json', False),
+                    ('scripts/test_verify_observation_worker_enrollment.py', False),
+                ):
+                    with self.subTest(path=path):
+                        dest = Path(directory, path)
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        dest.write_text('new contents\n')
+                        git('add', path)
+                        after = git('write-tree').strip()
+                        if accepted:
+                            release.verify(before, after)
+                        else:
+                            with self.assertRaisesRegex(ValueError, 'production inputs changed'):
+                                release.verify(before, after)
+                        git('rm', '--cached', '-q', path)
 
     def test_missing_worker_sources_fail_closed(self):
         worker = next(row for row in self.registry['components'] if row['id'] == 'observation-worker')

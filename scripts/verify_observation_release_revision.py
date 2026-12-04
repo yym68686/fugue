@@ -57,6 +57,10 @@ FENCE_PATHS = (
     'scripts/verify_dns_configuration_revision.py',
     'scripts/select_dns_configuration.py',
 )
+# The production action builds the Go release executable, not its test
+# package. Keep everything else in the shared implementation directory
+# (including non-Go assets) in the revision fence.
+GO_RELEASE_TESTS = ':(exclude,glob)internal/declarativerelease/**/*_test.go'
 
 
 def registry_projection(raw):
@@ -81,7 +85,7 @@ def verify(before, after):
     if not isinstance(roots, list) or not roots or not all(isinstance(path, str) and path for path in roots):
         raise ValueError('Observation Worker registration has no valid source roots')
     paths = tuple(dict.fromkeys((*FENCE_PATHS, *roots)))
-    diff = subprocess.run(['git', 'diff', '--quiet', before, after, '--', *paths])
+    diff = subprocess.run(['git', 'diff', '--quiet', before, after, '--', *paths, GO_RELEASE_TESTS])
     if diff.returncode:
         raise ValueError('Observation Worker production inputs changed or cannot be verified')
 
