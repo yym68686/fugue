@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Serialize the issuer release against its exact Git and Worker inputs.
+set -euo pipefail
+
+config=deploy/releases/observation-identity
+declaration="$config/comparison-worker-binding.json"
+phase=${1:?expected fence, select-comparison, comparison-preflight or comparison-verify}
+
+fence() {
+  git fetch origin main
+  git diff --exit-code HEAD origin/main -- "$config" deploy/releases/components.json deploy/releases/observation-worker \
+    Dockerfile.observation-identity cmd/fugue-observation-identity internal/observationdiagnostics \
+    scripts/verify_observation_identity_standby.py scripts/deploy_passive_asn_enrollment.py scripts/test_deploy_passive_asn_enrollment.py \
+    scripts/observe_passive_asn_enrollment_prerequisites.py scripts/provision_observation_worker_database.py \
+    scripts/verify_observation_rollback_floor.py scripts/verify_observation_writer_handoff.py \
+    scripts/verify_passive_asn_worker_binding.py scripts/test_verify_passive_asn_worker_binding.py \
+    scripts/prepare_passive_asn_comparison_issuer.py scripts/test_prepare_passive_asn_comparison_issuer.py \
+    scripts/passive_asn_backend_policy.py scripts/prepare_passive_asn_server_diagnostics.py \
+    scripts/prestage_passive_asn_front_accounts.py \
+    scripts/verify_observation_worker_enrollment.py scripts/prepare_observation_worker_diagnostic_wiring.py \
+    scripts/observation_issuer_release.sh scripts/prepare_passive_asn_comparison_worker_binding.py \
+    scripts/test_prepare_passive_asn_comparison_worker_binding.py scripts/verify_passive_asn_comparison.py \
+    scripts/passive_asn_comparison_access.py scripts/passive_asn_inventory_access.py scripts/passive_asn_serving_evidence.py \
+    cmd/fugue-declarative-release internal/declarativerelease \
+    .github/workflows/ci.yml .github/actions/deploy-declarative-component
+}
+
+case "$phase" in
+  fence) fence; exit ;;
+  select-comparison)
+    test ! -L "$declaration"
+    if [[ ! -e "$declaration" ]]; then exit 0; fi
+    test -f "$declaration"
+    git rev-parse --verify "$BASE_SHA^{commit}" >/dev/null
+    test "$(git rev-parse HEAD^)" = "$BASE_SHA"
+    printf '%s\n' "$SELECTED" | jq -e '. == ["observation-identity"]' >/dev/null
+    changed=$(git diff --name-only "$BASE_SHA" HEAD)
+    test "$changed" = "$(printf '%s\n' "$declaration" "$config/intent.json" "$config/resources.json")"
+    fence
+    python3 -B -c 'import json,sys; from scripts.prepare_passive_asn_comparison_worker_binding import load_declaration; d=load_declaration(json.load(sys.stdin)); print("run="+d["stageRun"], "attempt="+d["stageAttempt"], "revision="+d["workerRevision"], sep="\n")' \
+      <"$declaration" >>"$GITHUB_OUTPUT"
+    printf 'selected=true\n' >>"$GITHUB_OUTPUT"
+    exit 0
+    ;;
+  comparison-preflight|comparison-verify) ;;
+  *) exit 2 ;;
+esac
+
+fence
+work="$RUNNER_TEMP/fugue-enrollment-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+source="$RUNNER_TEMP/fugue-comparison-stage-source-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+args=(--rollback-manifest "$work/rollback.json" --stage-receipt "$source/oci/fugue-observation-worker-artifact-receipt.json"
+  --stage-result "$source/evidence/result.json")
+proof=scripts.prepare_passive_asn_comparison_worker_binding
+
+if [[ "$phase" == comparison-preflight ]]; then
+  mkdir -m 0700 "$work"
+  previous=$(jq -er '.expectedPreviousManifestSha | select(test("^[a-f0-9]{40}$"))' "$config/intent.json")
+  git show "$previous:$config/resources.json" >"$work/rollback.json"
+  python3 -B -m unittest scripts.test_prepare_passive_asn_comparison_worker_binding scripts.test_verify_passive_asn_comparison
+  python3 -B -m "$proof" preflight "${args[@]}" >"$work/before.json"
+else
+  python3 -B -m "$proof" verify "${args[@]}" --before "$work/before.json" --revision "$GITHUB_SHA" \
+    --receipt "$RUNNER_TEMP/fugue-component-artifact/fugue-observation-identity-artifact-receipt.json" >"$work/binding.json"
+fi

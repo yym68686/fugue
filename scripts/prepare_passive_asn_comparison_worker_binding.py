@@ -19,14 +19,18 @@ from scripts.verify_observation_writer_handoff import COMMIT, matches
 
 SUFFIX = issuer.WORKER_V2_BINDINGS + "-compare-"
 DECLARATION = "comparison-worker-binding.json"
+RUN = r"[1-9][0-9]{5,19}"
+ATTEMPT = r"[1-9][0-9]{0,4}"
 
 
 def load_declaration(raw):
-    if (not isinstance(raw, dict) or raw.keys() != {"schema", "bindingName", "workerRevision", "workerImage"}
+    if (not isinstance(raw, dict) or raw.keys() != {"schema", "bindingName", "workerRevision", "workerImage",
+                                                  "stageRun", "stageAttempt"}
             or raw["schema"] != "fugue.passive-asn-comparison-binding/v1"
             or not isinstance(raw["bindingName"], str) or not DNS_NAME.fullmatch(raw["bindingName"])
             or not raw["bindingName"].startswith(SUFFIX) or raw["bindingName"] == SUFFIX
-            or not matches(raw["workerRevision"], COMMIT) or not matches(raw["workerImage"], gate.IMAGE)):
+            or not matches(raw["workerRevision"], COMMIT) or not matches(raw["workerImage"], gate.IMAGE)
+            or not matches(raw["stageRun"], RUN) or not matches(raw["stageAttempt"], ATTEMPT)):
         raise ProvisionError("comparison binding must identify a fresh immutable Worker artifact")
     return raw
 
