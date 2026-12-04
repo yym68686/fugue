@@ -1,9 +1,9 @@
 {
   "apiVersion": "ssh.fugue.dev/v1",
   "kind": "ManagedSSHRuntimeIntent",
-  "generation": 15,
-  "expectedPreviousGeneration": 14,
-  "expectedPreviousDigest": "sha256:1a877a62a30779ada357aa7607bbd2364f662914d27f78928cc86a133fad1da7",
+  "generation": 16,
+  "expectedPreviousGeneration": 15,
+  "expectedPreviousDigest": "sha256:02926cdbea1c83f10d2ea265408547ff6e488a228f7201e0666a4f173881616a",
   "controllerNamespace": "fugue-system",
   "controllerAccount": "fugue-ssh-control",
   "runtimeConfigMap": "fugue-ssh-runtime",
@@ -20,6 +20,47 @@
       }
     },
     "state_storage_class": "fugue-local-rwo",
+    "local_node_releases": {
+      "amd64": {
+        "image": "ghcr.io/yym68686/fugue-managed-ssh@sha256:43f25c4a3abe66a22a40dbe39bf312bc16bf4184c36102c79332b360967d81d9",
+        "helper_digest": "sha256:515abdcd329e94d6d21993939590e1e4c8d3ea11d66c3fb6e2af72bafdc17199",
+        "architecture": "amd64"
+      }
+    },
+    "node_executors": [
+      {
+        "target": {
+          "app_id": "app_1781315778_aa8c2716804e",
+          "container": "argus-session-45216b4ecc6f",
+          "container_id": "containerd://7c91e19a84311e123056373e37ad2c6a662ae2d634fe53d76d8cecb42aca11e5",
+          "namespace": "fg-tenant-1774495361-ceff207a44cc",
+          "pod_name": "app-1781315778-aa8c2716804e-dc7f8dfcf-4vw4h",
+          "pod_uid": "76bf7a48-29d2-49fa-a415-595ef0ce6342",
+          "tenant_id": "tenant_1774495361_ceff207a44cc",
+          "user": "root",
+          "working_directory": "/workspace"
+        },
+        "node": "v2202605354515455529",
+        "address": "unix:/run/fugue/node-transport/exec.sock",
+        "tls_identity": "exec-app-1781315778-aa8c2716804e.managed-ssh.fugue.internal"
+      },
+      {
+        "target": {
+          "app_id": "app_1782466554_f459616ec861",
+          "container": "argus-session-4475265ca327",
+          "container_id": "containerd://159f0a485f3d395fc5f240c8962837b49f3de9b1e40c5a1b67032dcc6d318f13",
+          "namespace": "fg-tenant-1774495361-ceff207a44cc",
+          "pod_name": "app-1782466554-f459616ec861-c4b7c79cc-z29pt",
+          "pod_uid": "242a7999-ea15-4ce4-8ce1-77357fbeaa57",
+          "tenant_id": "tenant_1774495361_ceff207a44cc",
+          "user": "root",
+          "working_directory": "/workspace"
+        },
+        "node": "v2202605354515455529",
+        "address": "unix:/run/fugue/node-transport/exec.sock",
+        "tls_identity": "exec-app-1782466554-f459616ec861.managed-ssh.fugue.internal"
+      }
+    ],
     "api_servers": [
       {"cidr": "10.43.0.1/32", "port": 443},
       {"cidr": "15.204.88.101/32", "port": 6443}
@@ -70,7 +111,7 @@
     ],
     "rollback_retention_seconds": 3600
   },
-  "artifactReceiptDigest": "sha256:7d742744dba7bf610243fd928cbddf53543134225cc0daafae2cf2a98a13da0b",
-  "artifactSourceCommit": "e34552f5ec095ce46f1db13420226968f344bc50",
-  "artifactRunID": 47311736614
+  "artifactReceiptDigest": "sha256:77ed13c7dc921496ab1b3a060ac352361f14581c6925207a21baafb750445145",
+  "artifactSourceCommit": "a762e6cdd9ae8b4d1ae89d8d6c2ae32397afd371",
+  "artifactRunID": 47329554578
 }
