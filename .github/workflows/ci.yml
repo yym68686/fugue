@@ -489,6 +489,84 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  origin_vip_rehearsal:
+    # This job has no production credentials or environment. Fault injection
+    # is confined to a disposable K3s container owned by this hosted runner.
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions: {contents: read}
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: fugue-ci-fixture
+          POSTGRES_DB: fugue_test
+        ports: [5432/tcp]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d fugue_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Select changes to managed-origin VIP and retirement
+        id: selected
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && [[ "$BASE_SHA" != 0000000000000000000000000000000000000000 ]] &&
+              git diff --quiet "$BASE_SHA" HEAD -- .github/workflows/ci.yml scripts/rehearse_origin_vip_handoff.sh \
+                deploy/helm/fugue/templates/origin-service-admission.yaml deploy/environments/production/origin-vip \
+                'internal/api/*origin*' 'internal/controller/safe_rollout*' internal/controller/internal/edgeevidence \
+                'internal/edge/*origin*' internal/originbinding internal/routeprobe internal/routeproof 'internal/store/*origin*'; then
+            exit 0
+          fi
+          echo 'run=true' >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        if: steps.selected.outputs.run == 'true'
+        with: {go-version-file: go.mod}
+      - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310
+        if: steps.selected.outputs.run == 'true'
+        with: {version: v4.2.0}
+      - name: Exercise the exact retirement gate
+        if: steps.selected.outputs.run == 'true'
+        env:
+          FUGUE_STORE_TEST_POSTGRES: postgres://postgres:fugue-ci-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/fugue_test?sslmode=disable
+        run: |
+          set -euo pipefail
+          go test ./internal/controller/internal/edgeevidence -count=1 -v -run '^TestOriginVIPRetirementRequiresCurrentDispatchAcrossAllServingEdges$'
+          go test ./internal/controller -count=1 -v -run '^TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof$/^vip_dispatch_'
+      - name: Exercise Pod replacement, DNS loss and real VIP dispatch
+        if: steps.selected.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          node=fugue-vip-admission-rehearsal
+          image=rancher/k3s:v1.35.10-k3s1@sha256:8262ca99a558dca0c0437443421986480b2359f9118f2371359f88a41514522f
+          test_binary="$RUNNER_TEMP/origin-vip.test"
+          CGO_ENABLED=0 go test -c -o "$test_binary" ./internal/edge
+          container=$(docker run -d --name "$node" --privileged --tmpfs /run --tmpfs /var/run "$image" server \
+            --disable=traefik,servicelb,metrics-server,local-storage --write-kubeconfig-mode=0600 \
+            --kube-apiserver-arg=feature-gates=MutatingAdmissionPolicy=true \
+            --kube-apiserver-arg=runtime-config=admissionregistration.k8s.io/v1beta1=true)
+          cleanup() {
+            rc=$?
+            if (( rc != 0 )); then docker logs --tail 100 "$container" >&2 || true; fi
+            docker rm -fv "$container" >/dev/null
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          ready=false
+          for ((i=0; i<45; i++)); do
+            if docker exec "$node" kubectl --request-timeout=3s get --raw=/readyz >/dev/null 2>&1; then ready=true; break; fi
+            sleep 2
+          done
+          test "$ready" = true
+          docker exec "$node" kubectl wait node --all --for=condition=Ready --timeout=90s
+          "$test_binary" -test.v -test.run '^TestOriginVIP(ProxyKeepsHostAndDoesNotReplayPOST|BadOrOldBindingNeverDials|HonorsSelectedReleaseAndDoesNotReactivateDNS)$' -test.timeout=30s
+          bash scripts/rehearse_origin_vip_handoff.sh "$node" "$test_binary"
+
   k3s_transport_integration:
     # Dependency verification runs on a disposable runner without production access.
     needs: prepush

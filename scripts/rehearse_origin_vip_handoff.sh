@@ -139,6 +139,12 @@ for protocol in tcp udp; do
   docker exec "$node" iptables -I OUTPUT 1 -p "$protocol" --dport 53 -m comment --comment "$namespace" -j REJECT
   installed="$installed $protocol"
 done
+dns_packets() {
+  docker exec "$node" iptables -nvxL OUTPUT | awk -v tag="$namespace" '
+    $3 == "REJECT" && index($0, "/* " tag " */") && /dpt:53/ { rules++; packets += $1 }
+    END { if (rules != 2) exit 1; print packets + 0 }'
+}
+dns_before=$(dns_packets)
 test_path="/tmp/$namespace.test"
 docker cp "$test_binary" "$node:$test_path"
 # Keep the same Worker and publication alive across the VIP outage and
@@ -146,3 +152,5 @@ docker cp "$test_binary" "$node:$test_path"
 docker exec -e "FUGUE_TEST_ISOLATED_ORIGIN_SERVICE=$ip:8080" -e "FUGUE_TEST_ISOLATED_ORIGIN_POD=$new_pod" \
   -e "FUGUE_TEST_ISOLATED_ORIGIN_FAULT=$namespace" \
   "$node" "$test_path" -test.run '^TestOriginVIPIsolatedCluster$' -test.v -test.timeout=20s
+[[ "$(dns_packets)" == "$dns_before" ]]
+echo 'isolated Worker run: no UDP or TCP DNS queries during actual VIP dispatch and fault recovery'
