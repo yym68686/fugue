@@ -36,6 +36,14 @@
           },
           "spec": {
             "automountServiceAccountToken": false,
+            "dnsPolicy": "None",
+            "dnsConfig": {
+              "nameservers": ["127.0.0.1"],
+              "options": [
+                {"name": "timeout", "value": "1"},
+                {"name": "attempts", "value": "1"}
+              ]
+            },
             "enableServiceLinks": false,
             "restartPolicy": "Never",
             "terminationGracePeriodSeconds": 10,
@@ -148,11 +156,19 @@
                   },
                   {
                     "name": "FUGUE_EDGE_ROUTE_BUNDLE_URL",
-                    "value": "http://edge-control-us.fugue-system.svc:8092/v1/edge/routes"
+                    "value": "https://edge-control-us.fugue-system.svc:8443/v1/edge/routes"
                   },
                   {
                     "name": "FUGUE_EDGE_CANDIDATE_ROUTE_BUNDLE_URL",
-                    "value": "http://edge-control-us.fugue-system.svc:8092/v1/edge/candidate-routes"
+                    "value": "https://edge-control-us.fugue-system.svc:8443/v1/edge/candidate-routes"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_ROUTE_BUNDLE_BOOTSTRAP_IP",
+                    "value": "10.43.234.32"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_ROUTE_BUNDLE_BOOTSTRAP_CA_FILE",
+                    "value": "/var/run/secrets/fugue-edge/authority-ca/ca.crt"
                   },
                   {
                     "name": "FUGUE_EDGE_ROUTE_BUNDLE_TOKEN_FILE",
@@ -248,6 +264,11 @@
                     "name": "verifier",
                     "mountPath": "/var/run/secrets/fugue-edge/bundle-verifier",
                     "readOnly": true
+                  },
+                  {
+                    "name": "authority-ca",
+                    "mountPath": "/var/run/secrets/fugue-edge/authority-ca",
+                    "readOnly": true
                   }
                 ]
               }
@@ -319,6 +340,13 @@
                       "path": "keyring.json"
                     }
                   ]
+                }
+              },
+              {
+                "name": "authority-ca",
+                "configMap": {
+                  "name": "edge-control-us-worker-tls-r2",
+                  "items": [{"key": "ca.crt", "path": "ca.crt"}]
                 }
               }
             ]

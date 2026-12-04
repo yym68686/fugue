@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	batchv1 "k8s.io/api/batch/v1"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -36,6 +37,40 @@ func TestProductionPhysicalPrewarmOwnsOnlyBoundedPrivateJob(t *testing.T) {
 		t.Fatal("unbounded or publicly exposed prewarm")
 	}
 	c := p.Containers[0]
+	if p.DNSPolicy != "None" || p.DNSConfig == nil || !reflect.DeepEqual(p.DNSConfig.Nameservers, []string{"127.0.0.1"}) {
+		t.Fatal("private prewarm must not use cluster or public DNS")
+	}
+	var trust struct {
+		Generation  string `json:"generation"`
+		Authorities []struct {
+			Name      string `json:"name"`
+			ClusterIP string `json:"clusterIP"`
+		} `json:"authorities"`
+	}
+	trustRaw, err := os.ReadFile("../../deploy/environments/production/origin-vip/authority-trust.json")
+	if err != nil || json.Unmarshal(trustRaw, &trust) != nil || len(trust.Authorities) != 1 {
+		t.Fatal("expected exact origin bootstrap declaration", err)
+	}
+	authority := trust.Authorities[0]
+	const caPath = "/var/run/secrets/fugue-edge/authority-ca"
+	base := "https://" + authority.Name + ".fugue-system.svc:8443"
+	boot := map[string]string{
+		"FUGUE_EDGE_ROUTE_BUNDLE_URL":               base + "/v1/edge/routes",
+		"FUGUE_EDGE_CANDIDATE_ROUTE_BUNDLE_URL":     base + "/v1/edge/candidate-routes",
+		"FUGUE_EDGE_ROUTE_BUNDLE_BOOTSTRAP_IP":      authority.ClusterIP,
+		"FUGUE_EDGE_ROUTE_BUNDLE_BOOTSTRAP_CA_FILE": caPath + "/ca.crt",
+	}
+	for _, e := range c.Env {
+		if want, ok := boot[e.Name]; ok {
+			if e.Value != want || e.ValueFrom != nil {
+				t.Fatalf("wrong private bootstrap environment: %s", e.Name)
+			}
+			delete(boot, e.Name)
+		}
+	}
+	if len(boot) != 0 {
+		t.Fatal("missing DNS-independent TLS bootstrap")
+	}
 	hosts, err := prewarmconfig.Parse(j.Spec.Template.Annotations[prewarmconfig.Annotation])
 	if err != nil || len(c.Args) != 1 || strings.Contains(c.Args[0], "FUGUE_EDGE_PRIVATE_PREWARM_HOSTS") {
 		t.Fatal("targets must be typed data, not command input", err)
@@ -74,6 +109,20 @@ func TestProductionPhysicalPrewarmOwnsOnlyBoundedPrivateJob(t *testing.T) {
 		case v.EmptyDir != nil:
 			if v.EmptyDir.SizeLimit == nil || v.EmptyDir.Medium != "Memory" {
 				t.Fatal("unbounded scratch", v.Name)
+			}
+		case v.ConfigMap != nil:
+			if v.Name != "authority-ca" || !mounts[v.Name] || v.ConfigMap.Name != authority.Name+"-worker-tls-"+trust.Generation ||
+				len(v.ConfigMap.Items) != 1 || v.ConfigMap.Items[0].Key != "ca.crt" || v.ConfigMap.Items[0].Path != "ca.crt" {
+				t.Fatal("unexpected authority CA projection")
+			}
+			found := false
+			for _, mount := range c.VolumeMounts {
+				if mount.Name == v.Name && mount.MountPath == caPath && mount.ReadOnly {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatal("authority CA projection is not read-only and exact")
 			}
 		default:
 			t.Fatal("unexpected private Job volume", v.Name)
