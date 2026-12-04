@@ -81,36 +81,88 @@ COMMIT;
     return records[1]
 
 
+def worker_snapshot(provision, rendered, release, candidate, helper_image):
+    live = enrolled.verify_workload(
+        provision, candidate, verify_template=lambda obj, _: enrolled.verify_template(obj, rendered, inventory=True))
+    metadata = provision.get("deployment", enrolled.wiring.WORKER)["metadata"]
+    if (live[0] != release["worker"]["workloadUID"] or (metadata["uid"], metadata["generation"]) != live[:2]
+            or metadata.get("annotations", {}).get("fugue.pro/production-config-sha") != candidate["revision"]):
+        raise ProvisionError("observation Worker workload incarnation or config changed")
+    pod_name, pod_uid = live[2][0]
+    pod = provision.get("pod", pod_name)
+    if pod["metadata"]["uid"] != pod_uid or pod["metadata"].get("deletionTimestamp"):
+        raise ProvisionError("observation Worker Pod changed")
+    enrolled.verify_template(pod, rendered, inventory=True)
+    enrolled.verify_running_images(pod, candidate["image"], helper_image)
+    account = provision.get("serviceaccount", enrolled.wiring.WORKER)
+    if (account["metadata"]["uid"] != release["worker"]["accountUID"]
+            or account["metadata"].get("deletionTimestamp") or account.get("secrets") or account.get("imagePullSecrets")
+            or account.get("automountServiceAccountToken") is not False):
+        raise ProvisionError("observation Worker account changed")
+    statuses = enrolled.by_name(pod["status"]["containerStatuses"])
+    runtime = {name: (status["containerID"], status["restartCount"], status["state"]["running"]["startedAt"])
+               for name, status in statuses.items()}
+    return live, runtime
+
+
+def worker_metrics(provision, name):
+    path = f"/api/v1/namespaces/{gate.NAMESPACE}/pods/{name}:9090/proxy/passive-asn-shadow/metrics"
+    return provision.kube("get", "--raw", path)
+
+
+def verify_denied_snapshot(raw, now, *, expect_usable):
+    """Observe the comparison binary with no data authority, not enrollment mode."""
+    rows = parse_passive_metrics(raw)
+    checked_at = rows.pop("credential_checked_timestamp_seconds", 0)
+    expected = {
+        'status{status="input_unavailable"}': 1,
+        'classification{status="not_compared"}': 1,
+        "last_complete_timestamp_seconds": 0,
+        "reference_timestamp_seconds": 0,
+        "credential_usable": int(expect_usable),
+        **{f'backends{{role="{role}",state="{state}"}}': 0
+           for role, states in (("front", ("expected", "read")), ("dns", ("expected", "read", "wire_verified", "asn_verified")))
+           for state in states},
+    }
+    if rows != expected or checked_at <= 0 or not -5 <= now - checked_at <= 65:
+        raise ProvisionError("comparison Worker did not report fresh, denied input and zero backend reads")
+    return {"checkedAt": checked_at, "credentialUsable": expect_usable}
+
+
+def observe_denied_current(provision, rendered, release, candidate, helper_image, check_rollback, *,
+                           check_inventory_denied, expect_usable, clock=time.time):
+    """Verify the staged comparison Pod while both authority grants are absent."""
+    if type(expect_usable) is not bool:
+        raise ProvisionError("expected explicit comparison credential usability")
+    gate.verify_cluster(provision, release)
+    primary = provision.find_primary()
+    args = provision, rendered, release, candidate, helper_image
+    before = worker_snapshot(*args)
+    live, _ = before
+    name, uid = live[2][0]
+    check_rollback()
+    check_inventory_denied()
+    owner = observe_access(provision, primary, enabled=False)
+    raw = worker_metrics(provision, name)
+    verify_denied_snapshot(raw, int(clock()), expect_usable=expect_usable)
+    if (worker_snapshot(*args) != before or provision.find_primary() != primary
+            or observe_access(provision, primary, enabled=False) != owner):
+        raise ProvisionError("comparison Worker or authority changed during denied observation")
+    check_inventory_denied()
+    check_rollback()
+    gate.verify_cluster(provision, release)
+    return {**verify_denied_snapshot(raw, int(clock()), expect_usable=expect_usable),
+            "owner": owner, "podUID": uid, "generation": live[1], "revision": candidate["revision"]}
+
+
 def observe_current(provision, rendered, release, candidate, helper_image, check_rollback, *,
                     backends, approved_dns_nodes, observe_serving=serving.discover, clock=time.time):
     """Capture one real snapshot from a pinned comparison Pod, not a renewal run."""
     gate.verify_cluster(provision, release)
     primary = provision.find_primary()
+    args = provision, rendered, release, candidate, helper_image
 
-    def check_worker():
-        live = enrolled.verify_workload(
-            provision, candidate, verify_template=lambda obj, _: enrolled.verify_template(obj, rendered, inventory=True))
-        metadata = provision.get("deployment", enrolled.wiring.WORKER)["metadata"]
-        if (live[0] != release["worker"]["workloadUID"] or (metadata["uid"], metadata["generation"]) != live[:2]
-                or metadata.get("annotations", {}).get("fugue.pro/production-config-sha") != candidate["revision"]):
-            raise ProvisionError("observation Worker workload incarnation or config changed")
-        pod_name, pod_uid = live[2][0]
-        pod = provision.get("pod", pod_name)
-        if pod["metadata"]["uid"] != pod_uid or pod["metadata"].get("deletionTimestamp"):
-            raise ProvisionError("observation Worker Pod changed")
-        enrolled.verify_template(pod, rendered, inventory=True)
-        enrolled.verify_running_images(pod, candidate["image"], helper_image)
-        account = provision.get("serviceaccount", enrolled.wiring.WORKER)
-        if (account["metadata"]["uid"] != release["worker"]["accountUID"]
-                or account["metadata"].get("deletionTimestamp") or account.get("secrets") or account.get("imagePullSecrets")
-                or account.get("automountServiceAccountToken") is not False):
-            raise ProvisionError("observation Worker account changed")
-        statuses = enrolled.by_name(pod["status"]["containerStatuses"])
-        runtime = {name: (status["containerID"], status["restartCount"], status["state"]["running"]["startedAt"])
-                   for name, status in statuses.items()}
-        return live, runtime
-
-    before, runtime = check_worker()
+    before, runtime = worker_snapshot(*args)
     check_rollback()
     owner = observe_access(provision, primary)
     # The production release supplies an independent, exact Service and Pod
@@ -124,18 +176,17 @@ def observe_current(provision, rendered, release, candidate, helper_image, check
         return tuple(tuple(sorted(fleet[role])) for role in ("front", "dns"))
 
     name, uid = before[2][0]
-    path = f"/api/v1/namespaces/{gate.NAMESPACE}/pods/{name}:9090/proxy/passive-asn-shadow/metrics"
     # The first GET identifies the witness; only accept a second GET bracketed
     # by independent fleet snapshots made for that same witness. A later pass
     # that saw a different witness needs a new observation, not the old fleet.
-    seed = verify_snapshot(provision.kube("get", "--raw", path), int(clock()), owner=owner)
+    seed = verify_snapshot(worker_metrics(provision, name), int(clock()), owner=owner)
     fleet = serving_snapshot(seed["referenceAt"])
-    raw = provision.kube("get", "--raw", path)
+    raw = worker_metrics(provision, name)
     counts = tuple(len(role) for role in fleet)
     result = verify_snapshot(raw, int(clock()), owner=owner, expected_counts=counts)
     if result["referenceAt"] != seed["referenceAt"]:
         raise ProvisionError("Passive ASN comparison reference changed while gathering evidence")
-    if (check_worker() != (before, runtime) or provision.find_primary() != primary
+    if (worker_snapshot(*args) != (before, runtime) or provision.find_primary() != primary
             or observe_access(provision, primary) != owner or serving_snapshot(result["referenceAt"]) != fleet):
         raise ProvisionError("Passive ASN comparison inputs changed while gathering evidence")
     gate.verify_cluster(provision, release)

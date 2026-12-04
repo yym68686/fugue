@@ -63,6 +63,44 @@ class ComparisonSnapshotTest(TestCase):
         with self.assertRaises(ProvisionError):
             compare.verify_snapshot(raw, self.now, owner="observation-worker")
 
+    def test_staged_comparison_is_distinct_from_enrollment_or_an_actual_collection(self):
+        denied = {key: (0 if key.startswith("backends") else value) for key, value in self.metrics.items()
+                  if not key.startswith(("status{", "classification{"))}
+        denied.update({'status{status="input_unavailable"}': 1, 'classification{status="not_compared"}': 1,
+                       "last_complete_timestamp_seconds": 0, "reference_timestamp_seconds": 0})
+        for usable in (True, False):
+            rows = {**denied, "credential_usable": int(usable)}
+            self.assertEqual(compare.verify_denied_snapshot(render(rows), self.now, expect_usable=usable),
+                             {"checkedAt": 991, "credentialUsable": usable})
+            for update in ({"credential_checked_timestamp_seconds": 934},
+                           {"credential_usable": int(not usable)}, {"last_complete_timestamp_seconds": 999},
+                           {'backends{role="dns",state="read"}': 1}, {'status{status="enrollment_only"}': 1}):
+                with self.subTest(update=update), self.assertRaises(ProvisionError):
+                    compare.verify_denied_snapshot(render({**rows, **update}), self.now, expect_usable=usable)
+
+    @patch.object(compare.gate, "verify_cluster")
+    @patch.object(compare, "observe_access", return_value="api")
+    @patch.object(compare, "verify_denied_snapshot", return_value={"credentialUsable": False})
+    @patch.object(compare, "worker_snapshot", return_value=(("workload", 2, [("test-worker", "pod")]), {}))
+    def test_staging_checks_database_and_inventory_denials_on_both_sides(self, snap, metrics, access, cluster):
+        provision = Mock()
+        provision.find_primary.return_value = ("primary", "uid")
+        rollback, inventory = Mock(), Mock()
+        args = provision, {}, {}, {"revision": "staged"}, "helper", rollback
+        options = {"check_inventory_denied": inventory, "expect_usable": False, "clock": lambda: self.now}
+        result = compare.observe_denied_current(*args, **options)
+        self.assertEqual(result, {"credentialUsable": False, "owner": "api", "podUID": "pod", "generation": 2,
+                                  "revision": "staged"})
+        self.assertEqual(rollback.call_count, 2)
+        self.assertEqual(inventory.call_count, 2)
+        self.assertEqual(cluster.call_count, 2)
+        self.assertEqual(snap.call_count, 2)
+        self.assertEqual(metrics.call_count, 2)
+        self.assertEqual(access.call_args_list, [call(provision, ("primary", "uid"), enabled=False)] * 2)
+        access.side_effect = ("api", ProvisionError("granted during observation"))
+        with self.assertRaisesRegex(ProvisionError, "granted during observation"):
+            compare.observe_denied_current(*args, **options)
+
     @patch.object(compare.enrolled, "verify_running_images")
     @patch.object(compare.enrolled, "verify_template")
     @patch.object(compare.enrolled, "verify_workload", return_value=("deploy-uid", 4, [("test-worker", "pod-uid")]))
