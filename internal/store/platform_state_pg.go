@@ -555,6 +555,11 @@ func (s *Store) pgReleasePlatformArtifactInTransaction(ctx context.Context, tx *
 	if err := validateLeasedTrafficAdmissionObserved(ctx, promotionSnapshot, artifact, channel, req.CanaryRuleRef, s.platformArtifactSigningKeyring(), time.Now().UTC()); err != nil {
 		return model.PlatformArtifact{}, model.PlatformArtifactRelease{}, model.PlatformReleaseMessage{}, nil, platformReleaseRejected("capability_admission", err)
 	}
+	if channel != model.PlatformArtifactReleaseChannelShadow {
+		if err := pgRejectReboundReleaseOrigins(ctx, tx, artifact, promotionSnapshot); err != nil {
+			return model.PlatformArtifact{}, model.PlatformArtifactRelease{}, model.PlatformReleaseMessage{}, nil, platformReleaseRejected("release_origin_admission", err)
+		}
+	}
 	trace.advance("release-ledger")
 	entry := buildPlatformArtifactReleaseLedgerEntry(
 		artifact,
@@ -790,6 +795,12 @@ func (s *Store) pgRollbackPlatformArtifactInTransaction(ctx context.Context, tx 
 	if err := validateVerifiedTrafficRecoveryAdmissionObserved(ctx, admissionSnapshot, target, channel, canaryRuleRef, s.platformArtifactSigningKeyring(), time.Now().UTC(), lkg, guard); err != nil {
 		return model.PlatformArtifact{}, model.PlatformArtifactRelease{}, model.PlatformReleaseMessage{}, nil, err
 	}
+	if channel != model.PlatformArtifactReleaseChannelShadow &&
+		!verifiedTrafficRecovery(target, channel, s.platformArtifactSigningKeyring(), time.Now().UTC(), lkg, guard) {
+		if err := pgRejectReboundReleaseOrigins(ctx, tx, target, admissionSnapshot); err != nil {
+			return model.PlatformArtifact{}, model.PlatformArtifactRelease{}, model.PlatformReleaseMessage{}, nil, platformReleaseRejected("release_origin_admission", err)
+		}
+	}
 	trace.advance("release-ledger")
 	entry := buildPlatformArtifactReleaseLedgerEntry(
 		target,
@@ -1005,6 +1016,12 @@ func (s *Store) pgVerifyPlatformArtifactReleaseLKGInTransaction(ctx context.Cont
 	now := time.Now().UTC()
 	var memberSnapshots []model.PlatformLKGSnapshot
 	var recoveryState *storeProjection
+	originAdmission := currentLKG == nil || currentLKG.ArtifactID != artifact.ID
+	if originAdmission && artifact.ArtifactKind == model.PlatformArtifactKindEdgeRouteBundle {
+		if err := pgRejectReboundReleaseOrigins(ctx, tx, artifact, nil); err != nil {
+			return model.PlatformArtifact{}, model.PlatformArtifactRelease{}, model.PlatformReleaseMessage{}, nil, platformReleaseRejected("release_origin_admission", err)
+		}
+	}
 	if artifact.ArtifactKind == model.PlatformArtifactKindReleaseSet {
 		trace.advance("verification-snapshot")
 		state, err := s.pgFullReleaseSetSnapshot(ctx, tx, artifact)
@@ -1017,6 +1034,11 @@ func (s *Store) pgVerifyPlatformArtifactReleaseLKGInTransaction(ctx context.Cont
 		}
 		state.PlatformArtifacts = append(state.PlatformArtifacts, policy)
 		recoveryState = state
+		if originAdmission {
+			if err := pgRejectReboundReleaseOrigins(ctx, tx, artifact, state); err != nil {
+				return model.PlatformArtifact{}, model.PlatformArtifactRelease{}, model.PlatformReleaseMessage{}, nil, platformReleaseRejected("release_origin_admission", err)
+			}
+		}
 		trace.advance("verify-members")
 		members, err := trafficLKGMembers(state, artifact, release, s.platformArtifactSigningKeyring(), now)
 		if err != nil {
