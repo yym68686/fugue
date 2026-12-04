@@ -36,7 +36,7 @@
     "candidateSource": "837d69f27ae9faacf834abc67a1ee6bb5db2bd75",
     "activationPath": "/var/lib/fugue-edge-front/activation.json",
     "probes": [{"host": "api.fugue.pro", "path": "/"}, {"host": "fugue.pro", "path": "/"}],
-    "samples": 3,
+    "samples": 4,
     "intervalSeconds": 10
   }
 }
