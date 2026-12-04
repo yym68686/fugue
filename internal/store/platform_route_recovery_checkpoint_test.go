@@ -49,7 +49,7 @@ func TestPlatformRouteRecoveryCheckpointBlocksLegacyWritesAndResumes(t *testing.
 		if err != nil {
 			t.Fatal(err)
 		}
-		u.User = url.User(name)
+		u.User = url.UserPassword(name, routeHandoffFixturePassword)
 		db, err := sql.Open("pgx", u.String())
 		if err != nil {
 			t.Fatal(err)
@@ -60,7 +60,7 @@ func TestPlatformRouteRecoveryCheckpointBlocksLegacyWritesAndResumes(t *testing.
 	apiName, guardianName := model.NewID("route_api"), model.NewID("route_guardian")
 	for _, name := range []string{apiName, guardianName} {
 		role := quotePostgresIntegrationIdentifier(t, name)
-		exec(admin, "CREATE ROLE "+role+" LOGIN NOSUPERUSER NOCREATEROLE NOINHERIT")
+		exec(admin, "CREATE ROLE "+role+" LOGIN NOSUPERUSER NOCREATEROLE NOINHERIT PASSWORD '"+routeHandoffFixturePassword+"'")
 		t.Cleanup(func() {
 			if _, err := admin.ExecContext(context.Background(), "DROP OWNED BY "+role+"; DROP ROLE "+role); err != nil {
 				t.Error(err)

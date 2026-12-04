@@ -17,6 +17,10 @@ import (
 	"fugue/internal/testpostgres"
 )
 
+// Test roles must authenticate on both local trust clusters and the SCRAM CI
+// service; the administrator's password does not carry over to a new role.
+const routeHandoffFixturePassword = "disposable-route-handoff-test-only"
+
 func TestPlatformProducerWriterEpochFencesOldSessionAndRollback(t *testing.T) {
 	address := testpostgres.Database(t, "")
 	admin, err := sql.Open("pgx", address)
@@ -35,7 +39,7 @@ func TestPlatformProducerWriterEpochFencesOldSessionAndRollback(t *testing.T) {
 	apiName, guardianName := model.NewID("producer_api"), model.NewID("producer_guardian")
 	for _, name := range []string{apiName, guardianName} {
 		role := quotePostgresIntegrationIdentifier(t, name)
-		exec(`CREATE ROLE ` + role + ` LOGIN NOSUPERUSER NOCREATEROLE NOINHERIT`)
+		exec(`CREATE ROLE ` + role + ` LOGIN NOSUPERUSER NOCREATEROLE NOINHERIT PASSWORD '` + routeHandoffFixturePassword + "'")
 		t.Cleanup(func() {
 			if _, err := admin.ExecContext(context.Background(), `DROP OWNED BY `+role+`; DROP ROLE `+role); err != nil {
 				t.Error(err)
@@ -50,7 +54,7 @@ func TestPlatformProducerWriterEpochFencesOldSessionAndRollback(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		parsed.User = url.User(name)
+		parsed.User = url.UserPassword(name, routeHandoffFixturePassword)
 		db, err := sql.Open("pgx", parsed.String())
 		if err != nil {
 			t.Fatal(err)

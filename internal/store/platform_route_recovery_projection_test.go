@@ -32,7 +32,7 @@ func TestPlatformRouteRecoveryProjectionExposesOnlyActiveInputs(t *testing.T) {
 	}
 	role := model.NewID("route_projection")
 	quoted := quotePostgresIntegrationIdentifier(t, role)
-	exec("CREATE ROLE " + quoted + " LOGIN NOSUPERUSER NOCREATEROLE NOINHERIT")
+	exec("CREATE ROLE " + quoted + " LOGIN NOSUPERUSER NOCREATEROLE NOINHERIT PASSWORD '" + routeHandoffFixturePassword + "'")
 	defer func() {
 		if _, err := admin.ExecContext(context.Background(), "DROP OWNED BY "+quoted+"; DROP ROLE "+quoted); err != nil {
 			t.Error(err)
@@ -42,7 +42,7 @@ func TestPlatformRouteRecoveryProjectionExposesOnlyActiveInputs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u.User = url.User(role)
+	u.User = url.UserPassword(role, routeHandoffFixturePassword)
 	guardian, err := sql.Open("pgx", u.String())
 	if err != nil {
 		t.Fatal(err)
