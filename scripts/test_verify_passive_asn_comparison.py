@@ -34,6 +34,12 @@ class ComparisonSnapshotTest(TestCase):
         self.assertEqual(result["continuousCredentialRenewal"], "not_checked")
         self.assertEqual(result["dnsDecisionParity"], "not_checked")
 
+    def test_cannot_replace_production_coverage_with_a_smaller_successful_comparison(self):
+        raw = render(self.metrics)
+        compare.verify_snapshot(raw, self.now, owner="api", expected_counts=(2, 1))
+        with self.assertRaisesRegex(ProvisionError, "independently observed serving fleet"):
+            compare.verify_snapshot(raw, self.now, owner="api", expected_counts=(3, 2))
+
     def test_refuses_an_incomplete_stale_or_empty_snapshot(self):
         for update in (
             {"reference_timestamp_seconds": 500},
@@ -80,7 +86,10 @@ class ComparisonSnapshotTest(TestCase):
         }
         provision.get.side_effect = lambda kind, _: objects[kind]
         opts = (provision, {}, {"worker": worker}, candidate, "immutable-helper", rollback)
-        result = compare.observe_current(*opts, clock=lambda: self.now)
+        fleet = {"front": ("front-a-uid", "front-b-uid"), "dns": ("dns-a-uid",)}
+        serving = Mock(return_value=fleet)
+        kwargs = {"observe_serving": serving, "clock": lambda: self.now}
+        result = compare.observe_current(*opts, **kwargs)
         self.assertEqual(result["podUID"], "pod-uid")
         self.assertEqual(result["continuousCredentialRenewal"], "not_checked")
         self.assertEqual(provision.kube.call_args_list, [
@@ -93,6 +102,12 @@ class ComparisonSnapshotTest(TestCase):
         self.assertEqual(images.call_count, 2)
         self.assertEqual(cluster.call_count, 2)
         self.assertEqual(workload.call_count, 2)
+        self.assertEqual(serving.call_count, 2)
+
+        serving.side_effect = (fleet, {**fleet, "dns": ("replacement-dns-uid",)})
+        with self.assertRaisesRegex(ProvisionError, "changed while gathering"):
+            compare.observe_current(*opts, **kwargs)
+        serving.side_effect = None
 
         def restart_during_read(*_):
             objects["pod"]["status"]["containerStatuses"][0]["restartCount"] += 1
@@ -100,7 +115,7 @@ class ComparisonSnapshotTest(TestCase):
 
         provision.kube.side_effect = restart_during_read
         with self.assertRaisesRegex(ProvisionError, "changed while gathering"):
-            compare.observe_current(*opts, clock=lambda: self.now)
+            compare.observe_current(*opts, **kwargs)
         provision.sql.return_value = "1\nobservation-worker"
         with self.assertRaisesRegex(ProvisionError, "permissions or API custody"):
-            compare.observe_current(*opts, clock=lambda: self.now)
+            compare.observe_current(*opts, **kwargs)

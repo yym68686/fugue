@@ -132,6 +132,12 @@ usable diagnostic identity is required to read a backend; a comparison
 snapshot is neither evidence of continuous certificate renewal nor a
 substitute for DNS decision parity.
 
+Derive that target set independently from the current route and DNS mapping
+authorities. `scripts/passive_asn_serving_evidence.py` checks each selected
+Service, its local ready EndpointSlice and the owning workload before and after
+reading the Worker metrics. The runtime proof rejects a smaller comparison or
+a changed serving fleet even when the Worker reports a classification match.
+
 For an otherwise unisolated DaemonSet, `scripts/passive_asn_backend_policy.py`
 plans a diagnostic ingress policy against the current Pod inventory and existing
 policies. It preserves the explicitly reviewed public and health ports, adds

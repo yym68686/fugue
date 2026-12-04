@@ -12,7 +12,7 @@ from scripts.provision_observation_worker_database import ProvisionError
 from scripts.verify_observation_worker_enrollment import parse_passive_metrics
 
 
-def verify_snapshot(raw, now, *, owner):
+def verify_snapshot(raw, now, *, owner, expected_counts=None):
     if owner != "api":
         raise ProvisionError("API must retain the Passive ASN checkpoint")
     rows = parse_passive_metrics(raw)
@@ -34,6 +34,8 @@ def verify_snapshot(raw, now, *, owner):
     if (not 1 <= front <= 32 or not 1 <= dns <= 8 or backend("front", "read") != front or backend("dns", "read") != dns
             or not 0 <= asn <= wire <= dns):
         raise ProvisionError("Passive ASN did not read all expected DNS and Front backends")
+    if expected_counts is not None and (front, dns) != expected_counts:
+        raise ProvisionError("Passive ASN comparison does not cover the independently observed serving fleet")
     complete_at = fresh("last_complete_timestamp_seconds", 65)
     reference_at = fresh("reference_timestamp_seconds", 6 * 60 + 24)
     checked_at = fresh("credential_checked_timestamp_seconds", 65)
@@ -71,7 +73,7 @@ COMMIT;
     return records[1]
 
 
-def observe_current(provision, rendered, release, candidate, helper_image, check_rollback, *, clock=time.time):
+def observe_current(provision, rendered, release, candidate, helper_image, check_rollback, *, observe_serving, clock=time.time):
     """Capture one real snapshot from a pinned comparison Pod, not a renewal run."""
     gate.verify_cluster(provision, release)
     primary = provision.find_primary()
@@ -102,11 +104,23 @@ def observe_current(provision, rendered, release, candidate, helper_image, check
     before, runtime = check_worker()
     check_rollback()
     owner = observe_access(provision, primary)
+    # The production release supplies an independent, exact Service and Pod
+    # snapshot. The worker must not define its own required coverage.
+    def serving_snapshot():
+        fleet = observe_serving()
+        if (not isinstance(fleet, dict) or fleet.keys() != {"front", "dns"}
+                or any(not isinstance(pods, tuple) or not pods or len(set(pods)) != len(pods)
+                       for pods in fleet.values()) or not set(fleet["front"]).isdisjoint(fleet["dns"])):
+            raise ProvisionError("Passive ASN serving fleet evidence is missing or ambiguous")
+        return tuple(tuple(sorted(fleet[role])) for role in ("front", "dns"))
+
+    fleet = serving_snapshot()
     name, uid = before[2][0]
     path = f"/api/v1/namespaces/{gate.NAMESPACE}/pods/{name}:9090/proxy/passive-asn-shadow/metrics"
-    result = verify_snapshot(provision.kube("get", "--raw", path), int(clock()), owner=owner)
+    result = verify_snapshot(provision.kube("get", "--raw", path), int(clock()), owner=owner,
+                             expected_counts=tuple(len(role) for role in fleet))
     if (check_worker() != (before, runtime) or provision.find_primary() != primary
-            or observe_access(provision, primary) != owner):
+            or observe_access(provision, primary) != owner or serving_snapshot() != fleet):
         raise ProvisionError("Passive ASN comparison inputs changed while gathering evidence")
     gate.verify_cluster(provision, release)
     check_rollback()
