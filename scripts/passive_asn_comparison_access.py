@@ -19,7 +19,17 @@ READ_FUNCTIONS = (
 )
 TABLE_PRIVILEGES = "SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER"
 COLUMN_PRIVILEGES = "SELECT,INSERT,UPDATE,REFERENCES"
-SAMPLE_TABLE = "public.fugue_edge_network_samples"
+DIRECT_TABLES = ("public.fugue_edge_network_samples", "public.fugue_meta")
+
+
+def direct_table_privilege_sql(role):
+    """Detect direct privileges on the sample and checkpoint stores."""
+    tables = ", ".join(f"('{name}')" for name in DIRECT_TABLES)
+    return f"""EXISTS (
+        SELECT FROM (VALUES {tables}) AS private(name)
+        WHERE has_table_privilege('{role}', private.name, '{TABLE_PRIVILEGES}')
+           OR has_any_column_privilege('{role}', private.name, '{COLUMN_PRIVILEGES}')
+    )"""
 
 
 def comparison_access_sql(provision, secret_uid, *, enabled):
@@ -66,8 +76,7 @@ BEGIN
     ) OR EXISTS (
         SELECT FROM pg_proc p WHERE p.pronamespace = to_regnamespace('{SCHEMA}')
         AND p.oid <> ALL(reader_functions) AND has_function_privilege('{role}', p.oid, 'EXECUTE')
-    ) OR has_table_privilege('{role}', '{SAMPLE_TABLE}', '{TABLE_PRIVILEGES}')
-      OR has_any_column_privilege('{role}', '{SAMPLE_TABLE}', '{COLUMN_PRIVILEGES}') THEN
+    ) OR {direct_table_privilege_sql(role)} THEN
         RAISE EXCEPTION 'Passive ASN observation role already has excess authority';
     END IF;
 END
@@ -80,6 +89,7 @@ BEGIN
     IF has_schema_privilege('{role}', '{SCHEMA}', 'USAGE') IS DISTINCT FROM {expected}
        OR EXISTS (SELECT FROM unnest(reader_functions) AS reader(oid)
                   WHERE has_function_privilege('{role}', reader.oid, 'EXECUTE') IS DISTINCT FROM {expected})
+       OR {direct_table_privilege_sql(role)}
        OR fugue_passive_asn.owner_v1() <> 'api' THEN
         RAISE EXCEPTION 'Passive ASN comparison ACL or owner did not converge';
     END IF;

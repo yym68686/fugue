@@ -90,6 +90,10 @@ CREATE FUNCTION fugue_passive_asn.owner_v1() RETURNS text LANGUAGE sql SECURITY 
         run(f"GRANT SELECT(id) ON public.fugue_edge_network_samples TO {ROLE};")
         self.assertIn("excess authority", run(grant, ok=False))
         run(f"REVOKE SELECT(id) ON public.fugue_edge_network_samples FROM {ROLE};")
+        run(f"GRANT UPDATE(owner) ON public.fugue_meta TO {ROLE};")
+        self.assertIn("unsafe direct table privileges", run(grant, ok=False))
+        self.assertEqual(run(f"SELECT has_schema_privilege('{ROLE}', 'fugue_passive_asn', 'USAGE');"), "f")
+        run(f"REVOKE UPDATE(owner) ON public.fugue_meta FROM {ROLE};")
         run(f"GRANT EXECUTE ON FUNCTION fugue_passive_asn.samples_v1() TO {ROLE};")
         self.assertIn("excess authority", run(grant, ok=False))
         run(f"REVOKE EXECUTE ON FUNCTION fugue_passive_asn.samples_v1() FROM {ROLE};")
@@ -112,6 +116,7 @@ CREATE FUNCTION fugue_passive_asn.owner_v1() RETURNS text LANGUAGE sql SECURITY 
             self.assertEqual(run(f"SET ROLE {ROLE}; SELECT fugue_passive_asn.owner_v1();"), "api")
             for statement in ("SELECT * FROM fugue_passive_asn.inventory",
                               "SELECT * FROM public.fugue_edge_network_samples",
+                              "UPDATE public.fugue_meta SET owner='observation-worker'",
                               "SELECT fugue_passive_asn.save_checkpoint_v1('{}')",
                               "SELECT fugue_passive_asn.samples_v1()"):
                 self.assertIn("permission denied", run(f"SET ROLE {ROLE}; {statement};", ok=False))
