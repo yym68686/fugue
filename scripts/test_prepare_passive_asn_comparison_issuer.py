@@ -76,6 +76,66 @@ class ComparisonIssuerTest(unittest.TestCase):
         with self.assertRaises(ProvisionError):
             self.render([self.backends[0]])
 
+    def test_incremental_admission_retains_previous_bytes_and_only_adds_identities(self):
+        first = self.render()
+        next_name = self.name + "-next"
+        added = backend("test-extra-dns", "dns", "6", "7")
+        complete = [*self.backends, added]
+
+        def extend(entries, name=next_name):
+            return comparison.add_backends(first, self.network, binding_name=name, backends=entries,
+                                           retained=self.backends)
+
+        forward = extend(complete)
+        self.assertEqual(comparison.mounted_binding(first), self.name)
+        self.assertEqual(comparison.mounted_binding(forward), next_name)
+        prior, current = map(comparison.resource_index, (first, forward))
+        for key, obj in prior.items():
+            if key[0] not in {"Deployment", "NetworkPolicy"}:
+                self.assertEqual(current[key], obj)
+        self.assertEqual(len(current["NetworkPolicy", issuer.WORKLOAD]["spec"]["ingress"][0]["from"]), 4)
+        self.assertEqual(json.loads(current["ConfigMap", next_name]["data"]["bindings.json"])["bindings"][-1],
+                         complete[0][0])
+        with self.assertRaisesRegex(ProvisionError, "new immutable binding"):
+            extend(complete, name=self.name)
+        changed = deepcopy(complete)
+        changed[0][0]["uid"] = "99999999-1111-2222-3333-444444444444"
+        with self.assertRaisesRegex(ProvisionError, "retain existing"):
+            extend(changed)
+        with self.assertRaisesRegex(ProvisionError, "at least one"):
+            extend(self.backends)
+
+    def test_reconstructs_the_manifest_commit_instead_of_an_intent_only_retry(self):
+        prior, installed, retry = "1" * 40, "2" * 40, "3" * 40
+        base, first = self.previous, self.render()
+        path = issuer.BASE / "resources.json"
+        declaration = {
+            "schema": "fugue.passive-asn-backend-admission/v1", "bindingName": self.name,
+            "renewerImage": "ghcr.io/yym68686/fugue-observation-identity@sha256:" + "5" * 64,
+            "backends": [{"binding": binding, "selector": selector} for binding, selector in self.backends],
+        }
+        files = {
+            (prior, path): base, (installed, path): first, (retry, path): first,
+            (installed, issuer.BASE / comparison.DECLARATION): declaration,
+            (installed, issuer.BASE / "intent.json"): {
+                "component": "observation-identity", "expectedPreviousPresent": True,
+                "expectedPreviousOciRevision": prior, "expectedPreviousConfigSha": prior,
+                "expectedPreviousManifestSha": prior, "expectedPreviousImageDigest": "sha256:" + "0" * 64,
+                "generation": 5, "rollback": "previous-git-lkg",
+            },
+        }
+        with (patch.object(comparison, "git_json", side_effect=lambda *key: files[key]),
+              patch.object(comparison.subprocess, "check_output", return_value=installed + "\n") as source,
+              patch.object(existing, "read_binding_origin", return_value=self.original) as origin):
+            self.assertEqual(comparison.read_predecessor(retry, first, self.standby, self.network, self.admission),
+                             (self.backends, declaration["renewerImage"]))
+            source.assert_called_once_with(["git", "log", "-1", "--format=%H", retry, "--", str(path)],
+                                           text=True, timeout=10)
+            origin.assert_called_once_with(prior)
+            files[installed, issuer.BASE / comparison.DECLARATION] = {**declaration, "bindingName": self.name + "-bad"}
+            with self.assertRaisesRegex(ProvisionError, "exceeds its exact declaration"):
+                comparison.read_predecessor(retry, first, self.standby, self.network, self.admission)
+
     def test_validate_checks_resources_without_contacting_cluster(self):
         rollback = Path("rollback.json")
         files = {
@@ -95,6 +155,7 @@ class ComparisonIssuerTest(unittest.TestCase):
               patch.object(existing, "read", side_effect=lambda path: files[Path(path)]),
               patch.object(comparison.gate, "load_declaration", return_value=self.standby),
               patch.object(issuer, "standby_predecessor", return_value={"revision": "c" * 40}),
+              patch.object(comparison, "git_json", return_value=self.previous),
               patch.object(existing, "read_binding_origin", return_value=self.original),
               patch.object(issuer, "EnrollmentProvision") as provision):
             comparison.main()
@@ -125,6 +186,8 @@ class ComparisonIssuerTest(unittest.TestCase):
                                                self.network, self.admission, self.name, workload)
 
         self.assertEqual(verify(objects)["podUID"], "issuer-pod")
+        self.assertEqual(verify(objects)["previousBindingUID"],
+                         objects["configmap", issuer.WORKER_V2_BINDINGS]["metadata"]["uid"])
         for edits in (
             lambda rows: rows["configmap", self.name]["data"].clear(),
             lambda rows: rows["configmap", issuer.WORKER_V2_BINDINGS]["data"].clear(),

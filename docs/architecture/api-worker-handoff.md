@@ -220,7 +220,9 @@ selectors. The current Worker binding, CA, signing keys and issuer RBAC do
 not change. The release verifies that the backend processes and private
 NetworkPolicies stayed in place, that the current Worker certificate is
 usable with collection disabled, and that the issuer can roll back to the
-Worker-only binding. This is not evidence of a diagnostic GET or comparable
+previous binding. Each subsequent batch must preserve the admitted backend
+identities and selectors, use a fresh immutable map, and retain every
+previous map unchanged. This is not evidence of a diagnostic GET or comparable
 production classification. Those checks must use the backends selected by
 the actual serving Services, not dormant standbys.
 

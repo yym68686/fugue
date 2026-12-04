@@ -1,4 +1,5 @@
 import json
+import re
 from copy import deepcopy
 from unittest import TestCase, mock
 
@@ -14,7 +15,13 @@ class IssuerReleaseCase(TestCase):
         # have their own exact manifest validator; do not treat them here as
         # the initial enrollment release or let their peers leak into it.
         binding_file = run.BASE / "backend-admission.json"
-        later_bindings = {run.WORKER_V2_BINDINGS}
+        later_bindings = {
+            obj["metadata"]["name"] for obj in self.manifest["items"]
+            if obj["kind"] == "ConfigMap" and (
+                obj["metadata"]["name"] == run.WORKER_V2_BINDINGS
+                or re.fullmatch(re.escape(run.WORKER_V2_BINDINGS) + r"-standby-[1-9][0-9]*", obj["metadata"]["name"])
+            )
+        }
         if binding_file.exists():
             later_bindings.add(json.loads(binding_file.read_text())["bindingName"])
         if any(obj["metadata"]["name"] in later_bindings for obj in self.manifest["items"]):

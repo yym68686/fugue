@@ -16,12 +16,13 @@ from scripts.prepare_observation_worker_diagnostic_wiring import DNS_NAME, PINNE
 from scripts.provision_observation_worker_database import ProvisionError, UID
 from scripts.verify_observation_rollback_floor import checked_rollback
 from scripts.verify_observation_worker_enrollment import HELPER, by_name, verify_manifest as verify_worker_manifest
-from scripts.verify_observation_writer_handoff import matches
+from scripts.verify_observation_writer_handoff import COMMIT, matches
 
 
 BACKEND_FIELDS = {"namespace", "serviceAccount", "serviceAccountUID", "kind", "name", "uid", "container", "image", "role"}
 CONTAINERS = {"front": "edge-front", "dns": "dns"}
 DECLARATION = "backend-admission.json"
+MAX_PRIOR_ADMISSIONS = 7
 
 
 def valid_backend(binding, selector, namespace):
@@ -190,25 +191,39 @@ def observe_backends(provision, standby, backends, renewer_image):
 
 
 def render(previous, original, standby, network, admission, *, binding_name, backends):
-    """Add server identities; leave the existing observer binding byte-equivalent.
-
-    Call observe_backends before delivery to verify the supplied selectors,
-    UIDs and images against the cluster. An offline render does not establish
-    them, prove that any backend is selected, or update the writer.
-    """
+    """Render the first backend binding from the exact Worker-only manifest."""
     existing.verify_manifest(original, previous, standby, network, admission)
+    return add_backends(previous, network, binding_name=binding_name, backends=backends)
+
+
+def resource_index(manifest):
+    return {(item["kind"], item["metadata"]["name"]): item for item in manifest["items"]}
+
+
+def mounted_binding(manifest):
+    deployment = resource_index(manifest)["Deployment", issuer.WORKLOAD]
+    volumes = deployment["spec"]["template"]["spec"]["volumes"]
+    return next(v for v in volumes if v["name"] == "bindings")["configMap"]["name"]
+
+
+def add_backends(previous, network, *, binding_name, backends, retained=()):
+    """Add exact server identities only, retaining each prior immutable binding."""
     if (not DNS_NAME.fullmatch(binding_name) or not binding_name.startswith(issuer.WORKER_V2_BINDINGS + "-")
             or type(backends) not in (list, tuple) or not 2 <= len(backends) <= 62):
         raise ProvisionError("backend admission requires a separate immutable binding and a bounded fleet")
 
     forward = deepcopy(previous)
-    by_key = {(item["kind"], item["metadata"]["name"]): item for item in forward["items"]}
+    by_key = resource_index(forward)
     ns = issuer.NAMESPACE
-    active = by_key["ConfigMap", issuer.WORKER_V2_BINDINGS]
-    document = json.loads(active["data"]["bindings.json"])
+    baseline = by_key["ConfigMap", issuer.WORKER_V2_BINDINGS]
+    document = json.loads(baseline["data"]["bindings.json"])
     worker = document["bindings"][0]
 
-    policy = by_key["NetworkPolicy", issuer.WORKLOAD]["spec"]
+    if ("ConfigMap", binding_name) in by_key:
+        raise ProvisionError("backend admission must use a new immutable binding name")
+    if len(backends) <= len(retained) or any(entry not in backends for entry in retained):
+        raise ProvisionError("backend admission must retain existing identities and add at least one")
+    policy = by_key["NetworkPolicy", issuer.WORKLOAD]["spec"] = issuer.policy(network)
     peers = policy["ingress"][0]["from"]
     binding_ids = {worker["uid"], worker["serviceAccountUID"]}
     backend_names, backend_accounts, roles = set(), {worker["serviceAccount"]}, set()
@@ -229,7 +244,7 @@ def render(previous, original, standby, network, admission, *, binding_name, bac
     if roles != set(CONTAINERS):
         raise ProvisionError("backend admission must include both Front and DNS roles")
 
-    replacement = deepcopy(active)
+    replacement = deepcopy(baseline)
     replacement["metadata"]["name"] = binding_name
     replacement["data"]["bindings.json"] = json.dumps(document, separators=(",", ":"), sort_keys=True)
     forward["items"].append(replacement)
@@ -241,18 +256,60 @@ def render(previous, original, standby, network, admission, *, binding_name, bac
     return forward
 
 
+def git_json(revision, path):
+    return json.loads(subprocess.check_output(["git", "show", f"{revision}:{path}"], timeout=10))
+
+
+def read_predecessor(revision, previous, standby, network, admission):
+    """Replay exact prior admissions from the Worker-only release.
+
+    Retry commits may change only intent. Resolve the intent that committed
+    each manifest, not the retry's intent or the declaration at HEAD.
+    """
+    path = issuer.BASE / "resources.json"
+    if not matches(revision, COMMIT) or git_json(revision, path) != previous:
+        raise ProvisionError("issuer predecessor must match its exact Git manifest")
+    history = []
+    seen = set()
+    manifest = previous
+    while mounted_binding(manifest) != issuer.WORKER_V2_BINDINGS:
+        if revision in seen or len(history) >= MAX_PRIOR_ADMISSIONS:
+            raise ProvisionError("issuer admission history is cyclic or exceeds its bound")
+        seen.add(revision)
+        installed = subprocess.check_output(["git", "log", "-1", "--format=%H", revision, "--", str(path)],
+                                            text=True, timeout=10).strip()
+        if not matches(installed, COMMIT) or git_json(installed, path) != manifest:
+            raise ProvisionError("issuer predecessor differs from its installed manifest")
+        declared = load_declaration(git_json(installed, issuer.BASE / DECLARATION))
+        history.append((manifest, declared))
+        revision = issuer.standby_predecessor(git_json(installed, issuer.BASE / "intent.json"))["revision"]
+        manifest = git_json(revision, path)
+    original = existing.read_binding_origin(revision)
+    existing.verify_manifest(original, manifest, standby, network, admission)
+    retained, renewer = [], None
+    for expected, (name, helper, backends) in reversed(history):
+        if renewer is not None and helper != renewer:
+            raise ProvisionError("an incremental admission cannot change the renewer image")
+        manifest = add_backends(manifest, network, binding_name=name, backends=backends, retained=retained)
+        if manifest != expected:
+            raise ProvisionError("installed issuer predecessor exceeds its exact declaration")
+        retained, renewer = backends, helper
+    return retained, renewer
+
+
 def hydrate_live(provision, previous, forward, standby, network, worker_admission, binding_name, candidate):
-    """Reapply the existing isolation proof plus the two deliberate backend deltas."""
-    former = {(item["kind"], item["metadata"]["name"]): item for item in previous["items"]}
-    expected = {(item["kind"], item["metadata"]["name"]): item for item in forward["items"]}
-    keys = issuer.KEYS | {("ConfigMap", issuer.WORKER_V2_BINDINGS), ("ConfigMap", binding_name)}
-    objects = {(kind, name): provision.get(kind.lower(), name) for kind, name in sorted(keys)}
+    """Recheck issuer isolation and all retained immutable maps byte-for-byte."""
+    expected = resource_index(forward)
+    objects = {(kind, name): provision.get(kind.lower(), name) for kind, name in sorted(expected)}
     if any(item["metadata"].get("deletionTimestamp") or not item["metadata"].get("uid") for item in objects.values()):
         raise ProvisionError("issuer resource was replaced during backend admission")
-    base_map, new_map = (objects["ConfigMap", name] for name in (issuer.WORKER_V2_BINDINGS, binding_name))
-    if (new_map.get("immutable") is not True or new_map.get("binaryData")
-            or new_map["data"] != expected["ConfigMap", binding_name]["data"]):
-        raise ProvisionError("active issuer binding is not the exact immutable backend admission")
+    binding_uids = {}
+    for key, obj in objects.items():
+        if key[0] != "ConfigMap":
+            continue
+        if obj.get("immutable") is not True or obj.get("binaryData") or obj.get("data") != expected[key]["data"]:
+            raise ProvisionError("issuer binding differs from its exact immutable declaration")
+        binding_uids[key[1]] = obj["metadata"]["uid"]
     policy_key, deploy_key = ("NetworkPolicy", issuer.WORKLOAD), ("Deployment", issuer.WORKLOAD)
     if objects[policy_key]["spec"] != expected[policy_key]["spec"]:
         raise ProvisionError("issuer NetworkPolicy admits peers outside the exact diagnostic declaration")
@@ -267,7 +324,7 @@ def hydrate_live(provision, previous, forward, standby, network, worker_admissio
     # Normalize only the two checked changes and reuse the enrollment isolation
     # proof for the retained Worker, service, account and RBAC objects.
     clean = deepcopy(objects)
-    clean[policy_key]["spec"] = former[policy_key]["spec"]
+    clean[policy_key]["spec"] = issuer.policy(network)
     volumes = clean[deploy_key]["spec"]["template"]["spec"]["volumes"]
     next(v for v in volumes if v["name"] == "bindings")["configMap"]["name"] = issuer.WORKER_V2_BINDINGS
     issuer.check_objects(clean, existing.binding_release(standby, worker_admission), network,
@@ -280,8 +337,8 @@ def hydrate_live(provision, previous, forward, standby, network, worker_admissio
         raise ProvisionError("active issuer revision changed during backend admission")
     trust = issuer.verified_public_trust_object(provision)
     return {"deploymentUID": live[0], "generation": live[1], "podUID": live[2][0][1],
-            "originalBindingUID": original["metadata"]["uid"], "previousBindingUID": base_map["metadata"]["uid"],
-            "activeBindingUID": new_map["metadata"]["uid"], "trustUID": trust["metadata"]["uid"],
+            "originalBindingUID": original["metadata"]["uid"], "previousBindingUID": binding_uids[mounted_binding(previous)],
+            "activeBindingUID": binding_uids[binding_name], "bindingUIDs": binding_uids, "trustUID": trust["metadata"]["uid"],
             "serviceUID": existing.verify_service_endpoint(provision, objects["Service", issuer.WORKLOAD], live[2][0])}
 
 
@@ -302,8 +359,11 @@ def main():
         name, renewer, backends = load_declaration(read(issuer.BASE / DECLARATION))
         predecessor = issuer.standby_predecessor(read(issuer.BASE / "intent.json"))
         previous = read(args.rollback_manifest)
-        original = existing.read_binding_origin(predecessor["revision"])
-        forward = render(previous, original, standby, network, worker_admission, binding_name=name, backends=backends)
+        prior_name = mounted_binding(previous)
+        retained, prior_helper = read_predecessor(predecessor["revision"], previous, standby, network, worker_admission)
+        if prior_helper is not None and prior_helper != renewer:
+            raise ProvisionError("an incremental admission cannot change the renewer image")
+        forward = add_backends(previous, network, binding_name=name, backends=backends, retained=retained)
         if args.mode == "render":
             print(json.dumps(forward, indent=2))
             return
@@ -321,7 +381,7 @@ def main():
         backend_evidence = observe_backends(provision, standby, backends, renewer)
         worker = existing.observe_worker(provision, worker_template, standby, worker_admission, helper, usable=True)
         if args.mode == "preflight":
-            live = existing.verify_active(provision, standby, network, worker_admission, predecessor, new=True)
+            live = hydrate_live(provision, previous, previous, standby, network, worker_admission, prior_name, predecessor)
             if provision.get("configmap", name, optional=True) is not None:
                 raise ProvisionError("new backend binding exists outside the verified issuer predecessor")
             result = {"issuer": live, "backends": backend_evidence, "worker": worker, "continuousRenewalObservation": "skipped",
@@ -333,23 +393,26 @@ def main():
             prior = before["issuer"]
             if (any(live[k] != prior[k] for k in ("deploymentUID", "originalBindingUID", "trustUID", "serviceUID"))
                     or live["previousBindingUID"] != prior["activeBindingUID"] or live["activeBindingUID"] == prior["activeBindingUID"]
+                    or {k: v for k, v in live["bindingUIDs"].items() if k != name} != prior["bindingUIDs"]
                     or live["generation"] <= prior["generation"] or live["podUID"] == prior["podUID"]
                     or backend_evidence != before["backends"]
-                    or any(worker[k] != before["worker"][k] for k in ("podUID", "workerImage", "runtimeFingerprint"))):
+                    or any(worker[k] != before["worker"][k] for k in ("podUID", "deploymentUID", "generation",
+                                                                     "workerRevision", "workerImage", "renewerImage",
+                                                                     "runtimeFingerprint"))):
                 raise ProvisionError("issuer replacement changed the Worker or its admitted backend fleet")
             rollback = checked_rollback(provision, issuer.standby.COMPONENT, candidate,
                                         verify_template=lambda obj, _: issuer.active_template(obj, None, binding_name=name),
                                         verify_lkg_template=lambda obj, _: issuer.active_template(
-                                            obj, None, binding_name=issuer.WORKER_V2_BINDINGS))
+                                            obj, None, binding_name=prior_name))
             if rollback != (predecessor["revision"], predecessor["image"]):
-                raise ProvisionError("backend admission did not retain the exact Worker-only issuer rollback")
+                raise ProvisionError("backend admission did not retain the exact previous issuer binding as rollback")
             result = {"issuer": live, "backends": backend_evidence, "worker": worker,
                       "passiveASNOwner": "api", "continuousCredentialRenewal": "skipped",
                       "backendDiagnosticGET": "not_checked"}
         print(json.dumps(result, sort_keys=True))
     except ProvisionError as exc:
         parser.exit(1, f"diagnostic backend admission stopped: {exc}\n")
-    except (KeyError, TypeError, ValueError, OSError, AttributeError, subprocess.SubprocessError):
+    except (KeyError, TypeError, ValueError, OSError, AttributeError, StopIteration, subprocess.SubprocessError):
         parser.exit(1, "diagnostic backend admission evidence is missing or malformed\n")
 
 
