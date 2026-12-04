@@ -110,9 +110,12 @@ CREATE FUNCTION fugue_passive_asn.owner_v1() RETURNS text LANGUAGE sql SECURITY 
                 self.assertEqual(visible, "t" if sql == grant else "f")
                 if sql == grant:
                     self.assertEqual(observe_access(provision, primary), "api")
+                    with self.assertRaises(ProvisionError):
+                        observe_access(provision, primary, enabled=False)
                 else:
                     with self.assertRaises(ProvisionError):
                         observe_access(provision, primary)
+                    self.assertEqual(observe_access(provision, primary, enabled=False), "api")
             self.assertEqual(run(f"SET ROLE {ROLE}; SELECT fugue_passive_asn.owner_v1();"), "api")
             for statement in ("SELECT * FROM fugue_passive_asn.inventory",
                               "SELECT * FROM public.fugue_edge_network_samples",
@@ -127,6 +130,10 @@ CREATE FUNCTION fugue_passive_asn.owner_v1() RETURNS text LANGUAGE sql SECURITY 
             run(revoke)
             self.assertIn("permission denied", run(f"SET ROLE {ROLE}; SELECT fugue_passive_asn.owner_v1();", ok=False))
             self.assertEqual(run("SELECT fugue_passive_asn.owner_v1();"), "api")
+            run(f"GRANT USAGE ON SCHEMA fugue_passive_asn TO {ROLE};")
+            with self.assertRaises(ProvisionError):
+                observe_access(provision, primary, enabled=False)
+            run(f"REVOKE USAGE ON SCHEMA fugue_passive_asn FROM {ROLE};")
         finally:
             run(f"""DROP SCHEMA fugue_passive_asn CASCADE;
 DROP TABLE public.fugue_meta, public.fugue_platform_quality_evidence, public.fugue_edge_network_samples;

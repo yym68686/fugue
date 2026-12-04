@@ -51,19 +51,23 @@ def verify_snapshot(raw, now, *, owner, expected_counts=None):
             "continuousCredentialRenewal": "not_checked"}
 
 
-def observe_access(provision, primary):
+def observe_access(provision, primary, *, enabled=True):
+    if type(enabled) is not bool:
+        raise ProvisionError("expected explicit Passive ASN comparison access mode")
     role = provision.config["role"]
     admitted = ", ".join(f"to_regprocedure('{SCHEMA}.{name}')" for name in READ_FUNCTIONS)
+    expected = "true" if enabled else "false"
     records = provision.sql(primary[0], f"""
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL statement_timeout = '3s';
 {provision.identity_sql()}
 WITH required AS (SELECT unnest(ARRAY[{admitted}]) AS oid)
 SELECT fugue_passive_asn.owner_v1()
-WHERE has_schema_privilege('{role}', '{SCHEMA}', 'USAGE')
+WHERE has_schema_privilege('{role}', '{SCHEMA}', 'USAGE') IS NOT DISTINCT FROM {expected}
   AND NOT has_schema_privilege('{role}', '{SCHEMA}', 'CREATE')
   AND NOT {direct_table_privilege_sql(role)}
-  AND NOT EXISTS (SELECT FROM required WHERE oid IS NULL OR NOT has_function_privilege('{role}', oid, 'EXECUTE'))
+  AND NOT EXISTS (SELECT FROM required WHERE oid IS NULL
+        OR has_function_privilege('{role}', oid, 'EXECUTE') IS DISTINCT FROM {expected})
   AND NOT EXISTS (SELECT FROM pg_catalog.pg_proc p WHERE p.pronamespace=to_regnamespace('{SCHEMA}')
       AND p.oid NOT IN (SELECT oid FROM required) AND has_function_privilege('{role}', p.oid, 'EXECUTE'))
   AND NOT EXISTS (SELECT FROM pg_catalog.pg_class c
