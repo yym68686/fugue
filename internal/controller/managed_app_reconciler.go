@@ -139,61 +139,6 @@ func (s *Service) deleteManagedAppDesiredState(ctx context.Context, app model.Ap
 	return nil
 }
 
-func (s *Service) reconcileManagedApps(ctx context.Context) error {
-	startedAt := time.Now()
-	client, err := s.kubeClient()
-	if err != nil {
-		return fmt.Errorf("initialize kubernetes managed app client: %w", err)
-	}
-	client.writeStats.reset()
-	ctx = withSkipExistingCloudNativePGWrites(ctx)
-
-	managedApps, err := client.listManagedApps(ctx)
-	if err != nil {
-		return fmt.Errorf("list managed apps: %w", err)
-	}
-
-	firstErr := s.reconcileLivePostgres(ctx, client)
-	for _, managed := range managedApps {
-		if managed.Metadata.DeletionTimestamp == "" {
-			app := runtime.AppFromManagedApp(managed)
-			if err := s.reconcileWorkspaceAppIngress(ctx, client, managed.Metadata.Namespace, managed, app); err != nil {
-				if firstErr == nil {
-					firstErr = err
-				}
-				if s.Logger != nil {
-					s.Logger.Printf("managed app %s/%s workspace ingress reconcile error: %v", managed.Metadata.Namespace, managed.Metadata.Name, err)
-				}
-			}
-		}
-		if err := s.reconcileManagedAppObject(ctx, client, managed); err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
-			s.Logger.Printf("managed app %s/%s reconcile error: %v", managed.Metadata.Namespace, managed.Metadata.Name, err)
-		}
-	}
-	if err := client.reconcileTerminatingPostgresCredentialSecrets(ctx); err != nil {
-		if firstErr == nil {
-			firstErr = err
-		}
-		if s.Logger != nil {
-			s.Logger.Printf("managed postgres credential deletion recovery deferred: %v", err)
-		}
-	}
-	if s.Logger != nil {
-		if summary := client.writeStats.summary(); summary != "" {
-			s.Logger.Printf(
-				"managed app reconcile kubernetes write summary managed_apps=%d duration_ms=%d %s",
-				len(managedApps),
-				time.Since(startedAt).Milliseconds(),
-				summary,
-			)
-		}
-	}
-	return firstErr
-}
-
 func (s *Service) appHasActiveOperation(app model.App) (bool, error) {
 	if strings.TrimSpace(app.ID) == "" {
 		return false, nil

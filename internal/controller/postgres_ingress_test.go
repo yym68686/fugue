@@ -56,13 +56,18 @@ func TestLivePostgresIngressIncludesRetainedGenerations(t *testing.T) {
 	importPolicies := map[string]bool{}
 	backupPolicies := map[string]bool{}
 	handler := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cluster := func(name string) map[string]any {
+			return map[string]any{"metadata": map[string]any{"name": name, "namespace": ns, "uid": "uid-" + name, "labels": labels}}
+		}
 		switch {
 		case r.URL.Path == "/apis/postgresql.cnpg.io/v1/clusters":
 			items := []map[string]any{}
 			for _, name := range names {
-				items = append(items, map[string]any{"metadata": map[string]any{"name": name, "namespace": ns, "labels": labels}})
+				items = append(items, cluster(name))
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
+		case strings.HasPrefix(r.URL.Path, cloudNativePGClusterCollectionAPIPath(ns)+"/"):
+			_ = json.NewEncoder(w).Encode(cluster(strings.TrimPrefix(r.URL.Path, cloudNativePGClusterCollectionAPIPath(ns)+"/")))
 		case strings.HasSuffix(r.URL.Path, "/networkpolicies") && r.Method == "GET":
 			_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"incident-policy"},"spec":{"podSelector":{"matchLabels":{"cnpg.io/cluster":"incident"}},"policyTypes":["Ingress"]}}]}`))
 		case strings.HasSuffix(r.URL.Path, "/networkpolicies") && r.Method == "POST":

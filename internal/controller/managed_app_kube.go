@@ -322,10 +322,10 @@ func (c *kubeClient) applyObject(ctx context.Context, obj map[string]any, out an
 	if action, skip, err := c.shouldSkipApply(ctx, apiPath, obj); err != nil {
 		return err
 	} else if skip {
-		c.writeStats.record(action, obj)
+		c.recordWrite(ctx, action, obj)
 		return nil
 	}
-	c.writeStats.record("apply_attempted", obj)
+	c.recordWrite(ctx, "apply_attempted", obj)
 	if err := c.applyObjectAtPathWithRetry(ctx, apiPath, obj, out); err == nil {
 		return nil
 	} else if shouldRetryDeploymentAfterStaleAppFilesVolumeMounts(obj, err) {
@@ -358,6 +358,26 @@ func (c *kubeClient) applyObject(ctx context.Context, obj map[string]any, out an
 }
 
 func (c *kubeClient) shouldSkipApply(ctx context.Context, apiPath string, obj map[string]any) (string, bool, error) {
+	if canObserveManagedAppChild(ctx, obj) {
+		scope := managedAppWriteObservation(ctx)
+		var current map[string]any
+		var found bool
+		var err error
+		if observed, ok := scope.preflightDeployments.LoadAndDelete(apiPath); ok {
+			current, found = observed.(map[string]any), true
+		} else {
+			current, found, err = c.getRawObject(ctx, apiPath)
+		}
+		if err != nil || !found {
+			return "", false, err
+		}
+		if managedAppChildApplyAlreadyDone(current, obj) {
+			scope.unchanged.Store(apiPath, current)
+			return "apply_skipped_noop", true, nil
+		}
+		scope.unchanged.Delete(apiPath)
+		return "", false, nil
+	}
 	if !guardKubernetesNoopObject(obj) {
 		return "", false, nil
 	}
@@ -611,6 +631,18 @@ func kubeQuantityValueEqual(current, desired any) bool {
 		return false
 	}
 	return currentQuantity.Cmp(desiredQuantity) == 0
+}
+
+func canonicalKubeQuantity(value string) (string, bool) {
+	quantity, err := resource.ParseQuantity(value)
+	if err != nil {
+		return "", false
+	}
+	canonical := quantity.AsDec().String()
+	if strings.Contains(canonical, ".") {
+		canonical = strings.TrimRight(strings.TrimRight(canonical, "0"), ".")
+	}
+	return canonical, true
 }
 
 func desiredMetadataAlreadyApplied(current, desired map[string]any) bool {
@@ -894,23 +926,6 @@ func (c *kubeClient) getManagedApp(ctx context.Context, namespace, name string) 
 	return managed, true, nil
 }
 
-func (c *kubeClient) listManagedApps(ctx context.Context) ([]runtime.ManagedAppObject, error) {
-	var list kubeObjectList
-	if _, err := c.doJSON(ctx, http.MethodGet, "/apis/"+runtime.ManagedAppAPIGroup+"/v1alpha1/"+runtime.ManagedAppPlural, nil, &list); err != nil {
-		return nil, err
-	}
-
-	items := make([]runtime.ManagedAppObject, 0, len(list.Items))
-	for _, raw := range list.Items {
-		managed, err := runtime.ManagedAppObjectFromMap(raw)
-		if err != nil {
-			return nil, err
-		}
-		items = append(items, managed)
-	}
-	return items, nil
-}
-
 func (c *kubeClient) deleteManagedApp(ctx context.Context, namespace, name string) error {
 	_, err := c.doRequest(ctx, http.MethodDelete, managedAppAPIPath(namespace, name), "", nil, nil)
 	if err != nil {
@@ -936,7 +951,21 @@ func (c *kubeClient) replaceObjectSpec(ctx context.Context, obj map[string]any) 
 	if err != nil {
 		return err
 	}
-	if guardKubernetesNoopObject(obj) {
+	if canObserveManagedAppChild(ctx, obj) && isDeploymentObject(obj) {
+		if live, ok := managedAppWriteObservation(ctx).unchanged.LoadAndDelete(apiPath); ok &&
+			managedAppChildSpecEqual(live.(map[string]any), obj) {
+			c.recordWrite(ctx, "replace_spec_skipped_noop", obj)
+			return nil
+		}
+		current, found, err := c.getRawObject(ctx, apiPath)
+		if err != nil {
+			return err
+		}
+		if found && managedAppChildSpecEqual(current, obj) {
+			c.recordWrite(ctx, "replace_spec_skipped_noop", obj)
+			return nil
+		}
+	} else if guardKubernetesNoopObject(obj) {
 		current, found, err := c.getRawObject(ctx, apiPath)
 		if err != nil {
 			return err
@@ -946,7 +975,7 @@ func (c *kubeClient) replaceObjectSpec(ctx context.Context, obj map[string]any) 
 				return nil
 			}
 			if cloudNativePGObject(obj) && skipExistingCloudNativePGWrites(ctx) {
-				c.writeStats.record("replace_spec_skipped_existing", obj)
+				c.recordWrite(ctx, "replace_spec_skipped_existing", obj)
 				return nil
 			}
 			preserveCloudNativePGResizePolicy(current, obj)
@@ -954,7 +983,7 @@ func (c *kubeClient) replaceObjectSpec(ctx context.Context, obj map[string]any) 
 			preservePostgresBootstrap(current, obj)
 			preserveRetiredPostgresReplicaAffinity(current, obj)
 			if desiredSpecAlreadyApplied(current, obj) {
-				c.writeStats.record("replace_spec_skipped_noop", obj)
+				c.recordWrite(ctx, "replace_spec_skipped_noop", obj)
 				return nil
 			}
 		}
@@ -965,7 +994,7 @@ func (c *kubeClient) replaceObjectSpec(ctx context.Context, obj map[string]any) 
 		"path":  "/spec",
 		"value": spec,
 	}}
-	c.writeStats.record("replace_spec_attempted", obj)
+	c.recordWrite(ctx, "replace_spec_attempted", obj)
 	_, err = c.doRequest(ctx, http.MethodPatch, apiPath, "application/json-patch+json", ops, nil)
 	return err
 }
@@ -1068,7 +1097,7 @@ func (c *kubeClient) patchCloudNativePGManagedRoles(
 			"namespace": strings.TrimSpace(namespace),
 		},
 	}
-	c.writeStats.record("patch_managed_roles_attempted", obj)
+	c.recordWrite(ctx, "patch_managed_roles_attempted", obj)
 	_, err := c.doRequest(
 		ctx,
 		http.MethodPatch,
@@ -1105,7 +1134,7 @@ func (c *kubeClient) patchCloudNativePGHibernation(ctx context.Context, namespac
 			"namespace": strings.TrimSpace(namespace),
 		},
 	}
-	c.writeStats.record("patch_managed_orphan_hibernation_attempted", obj)
+	c.recordWrite(ctx, "patch_managed_orphan_hibernation_attempted", obj)
 	_, err := c.doRequest(ctx, http.MethodPatch, cloudNativePGClusterAPIPath(c.effectiveNamespace(namespace), name), "application/merge-patch+json", body, nil)
 	return err
 }
@@ -1698,6 +1727,13 @@ func (c *kubeClient) doRequestWithAccept(ctx context.Context, method, apiPath, c
 		req.Header.Set("Content-Type", contentType)
 	}
 
+	if method != http.MethodGet && method != http.MethodHead {
+		if scope := managedAppWriteObservation(ctx); scope != nil {
+			path, _, _ := strings.Cut(apiPath, "?")
+			scope.preflightDeployments.Delete(path)
+			scope.unchanged.Delete(path)
+		}
+	}
 	resp, err := c.client.Do(req)
 	if err != nil {
 		return 0, fmt.Errorf("kubernetes request %s %s: %w", method, apiPath, err)

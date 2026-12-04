@@ -63,8 +63,7 @@ func listenForOperationEvents(ctx context.Context, logger *log.Logger, databaseU
 					select {
 					case events <- notification.Payload:
 					default:
-						// A full fallback scan will repair any notification that
-						// was dropped while the controller was busy.
+						// The paced audit recovers a dropped hint from live state.
 					}
 				}
 			}

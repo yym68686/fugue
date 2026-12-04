@@ -2231,7 +2231,12 @@ func TestReconcileManagedAppEventTargetsOnlyNotifiesApp(t *testing.T) {
 			return client, nil
 		},
 	}
-	if err := svc.reconcileManagedAppEvent(context.Background(), op.ID); err != nil {
+	ctx := context.Background()
+	key, found, err := svc.managedAppEventKey(ctx, op.ID)
+	if err != nil || !found {
+		t.Fatalf("resolve targeted reconcile key: found=%v err=%v", found, err)
+	}
+	if err := svc.reconcileManagedAppKey(ctx, key, false); err != nil {
 		t.Fatalf("targeted reconcile: %v", err)
 	}
 	if len(requests) != 1 {

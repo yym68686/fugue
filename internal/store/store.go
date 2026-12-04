@@ -911,6 +911,16 @@ func (s *Store) GetOperation(id string) (model.Operation, error) {
 	return s.pgGetOperation(id)
 }
 
+// OperationAppIdentity is the small, cancellable read needed to route a LISTEN
+// hint. Reconciliation reads current state; it does not need the operation
+// payload, desired state, or persisted controller timing segments.
+func (s *Store) OperationAppIdentity(ctx context.Context, id string) (tenantID, appID string, err error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	err = s.db.QueryRowContext(ctx, `SELECT tenant_id, COALESCE(app_id, '') FROM fugue_operations WHERE id = $1`, id).Scan(&tenantID, &appID)
+	return tenantID, appID, mapDBErr(err)
+}
+
 func (s *Store) TryClaimPendingOperation(id string) (model.Operation, bool, error) {
 	return s.pgTryClaimPendingOperation(id)
 }

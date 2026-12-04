@@ -127,7 +127,7 @@ func (c *kubeClient) applyPostgresCredentialSecret(ctx context.Context, desired 
 				metadata["ownerReferences"] = normalizeKubeValue(refs)
 			}
 			if reflect.DeepEqual(credentialSecretData(current), body["data"]) && reflect.DeepEqual(metadata, cm) && current["type"] == body["type"] {
-				c.writeStats.record("credential_unchanged", desired)
+				c.recordWrite(ctx, "credential_unchanged", desired)
 				if out != nil {
 					encoded, _ := json.Marshal(current)
 					return json.Unmarshal(encoded, out)
@@ -146,7 +146,7 @@ func (c *kubeClient) applyPostgresCredentialSecret(ctx context.Context, desired 
 		if err != nil {
 			return fmt.Errorf("write managed postgres credential Secret %s/%s failed (status=%d)", namespace, name, status)
 		}
-		c.writeStats.record("credential_written", desired)
+		c.recordWrite(ctx, "credential_written", desired)
 		return nil
 	}
 	return fmt.Errorf("managed postgres credential Secret %s/%s changed concurrently; retry reconciliation", namespace, name)

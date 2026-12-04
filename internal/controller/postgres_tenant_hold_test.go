@@ -43,6 +43,9 @@ func TestTenantHoldReconcilesAttachedStandaloneAndRetainedPostgres(t *testing.T)
 				items = append(items, obj)
 			}
 			return bootstrapList(t, items...), nil
+		case req.Method == http.MethodGet && req.URL.Path == cloudNativePGClusterAPIPath(ns, path.Base(req.URL.Path)):
+			data, err := json.Marshal(objects[path.Base(req.URL.Path)])
+			return okJSONResponse(string(data)), err
 		case req.Method == http.MethodGet && req.URL.Path == postgresJobPath(ns, ""):
 			if req.URL.Query().Get("labelSelector") == "cnpg.io/cluster="+f.cluster {
 				return bootstrapList(t, f.job), nil

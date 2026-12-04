@@ -12,78 +12,106 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/store"
 )
 
 // Reconcile actual CNPG clusters independently of the parent app. Standalone,
 // restored and quarantined databases can all outlive an executable release.
 func (s *Service) reconcileLivePostgres(ctx context.Context, client *kubeClient) error {
+	work, err := s.loadLivePostgresAudit(ctx, client)
+	if err != nil {
+		return err
+	}
+	return runManagedAppAuditWork(ctx, work)
+}
+
+func (s *Service) loadLivePostgresAudit(ctx context.Context, client *kubeClient) ([]managedAppAuditTask, error) {
 	var clusters struct {
-		Items []struct {
-			Metadata metav1.ObjectMeta `json:"metadata"`
-			Status   struct {
-				Phase string `json:"phase"`
-			} `json:"status"`
-		} `json:"items"`
+		Items []struct{ Metadata metav1.ObjectMeta }
 	}
 	path := "/apis/postgresql.cnpg.io/v1/clusters?labelSelector=" + url.QueryEscape(runtime.FugueLabelManagedBy+"="+runtime.FugueLabelManagedByValue+","+runtime.FugueLabelBackingServiceID)
-	if _, err := client.doJSON(ctx, http.MethodGet, path, nil, &clusters); err != nil {
-		return fmt.Errorf("list live managed postgres clusters: %w", err)
+	if _, err := client.doMetadataList(ctx, path, &clusters); err != nil {
+		return nil, fmt.Errorf("list live managed postgres clusters: %w", err)
 	}
-	services, err := s.Store.ListBackingServices("", true)
-	if err != nil {
-		return fmt.Errorf("list registered managed databases: %w", err)
-	}
-	registered := make(map[string]model.BackingService, len(services))
-	for _, db := range services {
-		if db.Type == model.BackingServiceTypePostgres && db.Provisioner == model.BackingServiceProvisionerManaged && db.Spec.Postgres != nil {
-			registered[db.ID] = db
-		}
-	}
-	var failures []error
-	tenants, err := s.Store.ListTenants()
-	if err != nil {
-		return fmt.Errorf("list postgres tenant holds: %w", err)
-	}
-	tenantStatus := make(map[string]string, len(tenants))
-	for _, tenant := range tenants {
-		tenantStatus[tenant.ID] = tenant.Status
-	}
+	work := make([]managedAppAuditTask, 0, len(clusters.Items))
 	for _, item := range clusters.Items {
 		meta := item.Metadata
 		tenant := meta.Labels[runtime.FugueLabelTenantID]
 		id := meta.Labels[runtime.FugueLabelBackingServiceID]
-		if tenant == "" || id == "" || meta.Namespace != runtime.NamespaceForTenant(tenant) || meta.DeletionTimestamp != nil {
+		if tenant == "" || id == "" || meta.UID == "" || meta.Name == "" ||
+			meta.Namespace != runtime.NamespaceForTenant(tenant) || meta.DeletionTimestamp != nil {
 			continue
 		}
-		db, found := registered[id]
-		if !found || db.TenantID != tenant || db.ProjectID != meta.Labels[runtime.FugueLabelProjectID] ||
-			db.OwnerAppID != meta.Labels[runtime.FugueLabelOwnerAppID] {
-			continue
+		ns, name, uid := meta.Namespace, meta.Name, string(meta.UID)
+		work = append(work, func(ctx context.Context) error {
+			if err := s.reconcileLivePostgresAuditItem(ctx, client, ns, name, uid, id); err != nil {
+				return fmt.Errorf("managed postgres %s/%s: %w", ns, name, err)
+			}
+			return nil
+		})
+	}
+	return work, nil
+}
+
+func (s *Service) reconcileLivePostgresAuditItem(ctx context.Context, client *kubeClient, ns, name, uid, serviceID string) error {
+	var live struct {
+		Metadata metav1.ObjectMeta
+		Status   struct{ Phase string }
+	}
+	status, err := client.doJSON(ctx, http.MethodGet, cloudNativePGClusterAPIPath(ns, name), nil, &live)
+	if status == http.StatusNotFound {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	meta := live.Metadata
+	if uid == "" || string(meta.UID) != uid || meta.DeletionTimestamp != nil ||
+		meta.Labels[runtime.FugueLabelBackingServiceID] != serviceID {
+		return nil
+	}
+	db, err := s.Store.GetBackingService(serviceID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if db.Type != model.BackingServiceTypePostgres || db.Provisioner != model.BackingServiceProvisionerManaged || db.Spec.Postgres == nil ||
+		meta.Namespace != runtime.NamespaceForTenant(db.TenantID) || db.TenantID != meta.Labels[runtime.FugueLabelTenantID] ||
+		db.ProjectID != meta.Labels[runtime.FugueLabelProjectID] || db.OwnerAppID != meta.Labels[runtime.FugueLabelOwnerAppID] {
+		return nil
+	}
+	// A tenant might be held or released while this cluster waits behind
+	// another one. Never base a fresh ingress decision on the old hold bit.
+	tenant, err := s.Store.GetTenant(db.TenantID)
+	if err != nil {
+		return err
+	}
+	var failures []error
+	if status := tenant.Status; status == model.TenantStatusAccessHeld || status == "active" && meta.Annotations[postgresTenantHold] != "" {
+		if err := s.reconcilePostgresTenantHold(ctx, client, meta, live.Status.Phase, db); err != nil {
+			failures = append(failures, fmt.Errorf("managed postgres tenant hold %s/%s: %w", meta.Namespace, meta.Name, err))
 		}
-		if status := tenantStatus[tenant]; status == model.TenantStatusAccessHeld || status == "active" && meta.Annotations[postgresTenantHold] != "" {
-			if err := s.reconcilePostgresTenantHold(ctx, client, meta, item.Status.Phase, db); err != nil {
-				failures = append(failures, fmt.Errorf("managed postgres tenant hold %s/%s: %w", meta.Namespace, meta.Name, err))
+	}
+	billingHeld := false
+	if tenant.Status == "active" && meta.Annotations[postgresTenantHold] == "" {
+		held, err := s.Store.BillingWorkloadHeld(ctx, tenant.ID, db.ID)
+		billingHeld = held
+		_, marked := meta.Annotations[billingPausePostgresAnnotation]
+		if err == nil && !held && marked {
+			cluster, found, readErr := client.getCloudNativePGCluster(ctx, meta.Namespace, meta.Name)
+			err = readErr
+			if readErr == nil && found && cluster.Metadata.UID == string(meta.UID) {
+				err = s.setBillingPostgresHibernation(ctx, client, cluster, db, false)
 			}
 		}
-		billingHeld := false
-		if tenantStatus[tenant] == "active" && meta.Annotations[postgresTenantHold] == "" {
-			held, err := s.Store.BillingWorkloadHeld(ctx, tenant, db.ID)
-			billingHeld = held
-			_, marked := meta.Annotations[billingPausePostgresAnnotation]
-			if err == nil && !held && marked {
-				cluster, found, readErr := client.getCloudNativePGCluster(ctx, meta.Namespace, meta.Name)
-				err = readErr
-				if readErr == nil && found && cluster.Metadata.UID == string(meta.UID) {
-					err = s.setBillingPostgresHibernation(ctx, client, cluster, db, false)
-				}
-			}
-			if err != nil {
-				failures = append(failures, fmt.Errorf("managed postgres billing pause %s/%s: %w", meta.Namespace, meta.Name, err))
-			}
+		if err != nil {
+			failures = append(failures, fmt.Errorf("managed postgres billing pause %s/%s: %w", meta.Namespace, meta.Name, err))
 		}
-		if err := s.reconcilePostgresIngress(ctx, client, meta.Namespace, meta.Name, db, tenantStatus[tenant] == "active" && !billingHeld); err != nil {
-			failures = append(failures, fmt.Errorf("managed postgres ingress %s/%s: %w", meta.Namespace, meta.Name, err))
-		}
+	}
+	if err := s.reconcilePostgresIngress(ctx, client, meta.Namespace, meta.Name, db, tenant.Status == "active" && !billingHeld); err != nil {
+		failures = append(failures, fmt.Errorf("managed postgres ingress %s/%s: %w", meta.Namespace, meta.Name, err))
 	}
 	return errors.Join(failures...)
 }

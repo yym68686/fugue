@@ -135,7 +135,7 @@ func (c *kubeClient) deletePostgresCredentialSecret(ctx context.Context, namespa
 		return err
 	}
 	if len(refs) > 0 {
-		c.writeStats.record("credential_delete_retained_referenced", current)
+		c.recordWrite(ctx, "credential_delete_retained_referenced", current)
 		return nil
 	}
 	metadata := normalizeKubeMap(current["metadata"])
@@ -201,14 +201,15 @@ func managedPostgresCredentialAcknowledged(deployment runtime.ManagedBackingServ
 // A deleted ManagedApp can no longer retry cleanup. Finish GC-requested Secret
 // deletion only after every Cluster reference has disappeared. Healthy Secret
 // objects are never selected by this recovery pass.
-func (c *kubeClient) reconcileTerminatingPostgresCredentialSecrets(ctx context.Context) error {
+func (c *kubeClient) loadTerminatingPostgresCredentialAudit(ctx context.Context) ([]managedAppAuditTask, error) {
 	var list struct {
 		Items []map[string]any `json:"items"`
 	}
 	path := "/api/v1/secrets?labelSelector=" + url.QueryEscape(runtime.FugueLabelBackingServiceType+"=postgres")
-	if _, err := c.doJSON(ctx, "GET", path, nil, &list); err != nil {
-		return err
+	if _, err := c.doMetadataList(ctx, path, &list); err != nil {
+		return nil, err
 	}
+	var work []managedAppAuditTask
 	for _, secret := range list.Items {
 		metadata := normalizeKubeMap(secret["metadata"])
 		if metadata["deletionTimestamp"] == nil {
@@ -225,9 +226,12 @@ func (c *kubeClient) reconcileTerminatingPostgresCredentialSecrets(ctx context.C
 			continue
 		}
 		name, namespace := objectNameAndNamespace(c.namespace, secret)
-		if err := c.deletePostgresCredentialSecret(ctx, namespace, name, secret); err != nil {
-			return err
-		}
+		work = append(work, func(ctx context.Context) error {
+			if err := c.deletePostgresCredentialSecret(ctx, namespace, name, secret); err != nil {
+				return fmt.Errorf("credential cleanup %s/%s: %w", namespace, name, err)
+			}
+			return nil
+		})
 	}
-	return nil
+	return work, nil
 }

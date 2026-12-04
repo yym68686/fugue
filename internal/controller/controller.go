@@ -374,6 +374,13 @@ func (s *Service) runActiveLoop(ctx context.Context) error {
 		}
 	}
 
+	auditInterval := s.Config.ManagedAppReconcileFallbackInterval
+	if !eventDriven {
+		auditInterval = s.Config.PollInterval
+	}
+	appHints, stopManagedApps := s.startManagedAppReconcile(ctx, auditInterval)
+	defer stopManagedApps()
+
 	if !eventDriven {
 		ticker := time.NewTicker(s.Config.PollInterval)
 		defer ticker.Stop()
@@ -488,8 +495,6 @@ func (s *Service) runActiveLoop(ctx context.Context) error {
 	defer staleTicker.Stop()
 	fallbackTicker := time.NewTicker(s.Config.FallbackPollInterval)
 	defer fallbackTicker.Stop()
-	managedAppFallbackTicker := time.NewTicker(s.Config.ManagedAppReconcileFallbackInterval)
-	defer managedAppFallbackTicker.Stop()
 	var imageRetentionSweepTicker *time.Ticker
 	if s.Config.ImageRetentionSweepInterval > 0 {
 		imageRetentionSweepTicker = time.NewTicker(s.Config.ImageRetentionSweepInterval)
@@ -530,21 +535,14 @@ func (s *Service) runActiveLoop(ctx context.Context) error {
 			triggerPendingOperationWorkers(foregroundImports...)
 			triggerPendingOperationWorkers(foregroundActivations...)
 			triggerBackgroundOps()
-			if s.Config.KubectlApply {
-				if err := s.reconcileManagedAppEvent(ctx, operationID); err != nil && !errors.Is(err, context.Canceled) {
-					s.Logger.Printf("managed app reconcile error: %v", err)
-				}
+			select {
+			case appHints <- operationID:
+			default: // A bounded audit is the recovery path for dropped hints.
 			}
 		case <-fallbackTicker.C:
 			triggerPendingOperationWorkers(foregroundImports...)
 			triggerPendingOperationWorkers(foregroundActivations...)
 			triggerBackgroundOps()
-		case <-managedAppFallbackTicker.C:
-			if s.Config.KubectlApply {
-				if err := s.reconcileManagedApps(ctx); err != nil && !errors.Is(err, context.Canceled) {
-					s.Logger.Printf("fallback managed app reconcile error: %v", err)
-				}
-			}
 		case <-githubTickerChan(imageRetentionSweepTicker):
 			if err := s.runManagedAppImageRetentionSweep(ctx); err != nil && !errors.Is(err, context.Canceled) {
 				s.Logger.Printf("managed app image retention sweep error: %v", err)
@@ -590,65 +588,68 @@ func (s *Service) reconcileOnce(ctx context.Context) error {
 	if err := s.reconcileNodeUpdaterVersions(ctx); err != nil {
 		return err
 	}
-	if s.Config.KubectlApply {
-		return s.reconcileManagedApps(ctx)
-	}
 	return nil
 }
 
-// reconcileManagedAppEvent handles the normal event-driven path. Operation
-// notifications carry the operation ID, so only the corresponding
-// ManagedApp needs to be reconciled. A periodic full scan remains as a
-// safety net for dropped notifications or out-of-band drift.
-func (s *Service) reconcileManagedAppEvent(ctx context.Context, operationID string) error {
+func (s *Service) managedAppEventKey(ctx context.Context, operationID string) (managedAppKey, bool, error) {
 	operationID = strings.TrimSpace(operationID)
 	if operationID == "" {
-		// Empty payloads are not actionable. The fallback scan is deliberately
-		// responsible for recovering malformed or legacy notifications.
-		return nil
+		return managedAppKey{}, false, nil
 	}
-	op, err := s.Store.GetOperation(operationID)
+	tenantID, appID, err := s.Store.OperationAppIdentity(ctx, operationID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return nil
+			return managedAppKey{}, false, nil
 		}
-		return fmt.Errorf("load operation %s for targeted reconcile: %w", operationID, err)
+		return managedAppKey{}, false, fmt.Errorf("load operation %s for targeted reconcile: %w", operationID, err)
 	}
-	appID := strings.TrimSpace(op.AppID)
-	tenantID := strings.TrimSpace(op.TenantID)
+	appID, tenantID = strings.TrimSpace(appID), strings.TrimSpace(tenantID)
 	if appID == "" || tenantID == "" {
-		return nil
+		return managedAppKey{}, false, nil
 	}
+	return managedAppKey{runtime.NamespaceForTenant(tenantID), runtime.ManagedAppResourceName(model.App{ID: appID})}, true, nil
+}
+
+func (s *Service) reconcileManagedAppKey(ctx context.Context, key managedAppKey, audit bool) error {
 	client, err := s.kubeClient()
 	if err != nil {
-		return fmt.Errorf("initialize kubernetes targeted reconcile client: %w", err)
+		return fmt.Errorf("initialize kubernetes managed app client: %w", err)
 	}
-	app := model.App{ID: appID, TenantID: tenantID}
-	namespace := runtime.NamespaceForTenant(tenantID)
-	managed, found, err := client.getManagedApp(ctx, namespace, runtime.ManagedAppResourceName(app))
+	// Always read current state. The audit cursor contains only identities, not
+	// a stale desired spec or status captured before a foreground deployment.
+	managed, found, err := client.getManagedApp(ctx, key.namespace, key.name)
 	if err != nil {
-		return fmt.Errorf("read targeted managed app %s/%s: %w", namespace, runtime.ManagedAppResourceName(app), err)
+		return fmt.Errorf("read managed app: %w", err)
 	}
 	if !found {
 		return nil
 	}
 	startedAt := time.Now()
-	client.writeStats.reset()
-	if err := s.reconcileManagedAppObject(ctx, client, managed); err != nil {
-		return err
+	stats, _ := ctx.Value(managedAppAuditStatsKey{}).(*kubeWriteStats)
+	if stats == nil {
+		stats = &kubeWriteStats{}
 	}
-	if s.Logger != nil {
-		if summary := client.writeStats.summary(); summary != "" {
+	ctx = withManagedAppWriteObservation(ctx, stats)
+	var ingressErr error
+	if audit {
+		ctx = withSkipExistingCloudNativePGWrites(ctx)
+		if managed.Metadata.DeletionTimestamp == "" {
+			ingressErr = s.reconcileWorkspaceAppIngress(ctx, client, key.namespace, managed, runtime.AppFromManagedApp(managed))
+		}
+	}
+	reconcileErr := s.reconcileManagedAppObject(ctx, client, managed)
+	if !audit && s.Logger != nil {
+		if summary := stats.summary(); summary != "" {
 			s.Logger.Printf(
-				"managed app targeted reconcile kubernetes write summary app_id=%s operation_id=%s duration_ms=%d %s",
-				appID,
-				operationID,
+				"managed app reconcile kubernetes write summary app_id=%s audit=%v duration_ms=%d %s",
+				managed.Spec.AppID,
+				audit,
 				time.Since(startedAt).Milliseconds(),
 				summary,
 			)
 		}
 	}
-	return nil
+	return errors.Join(ingressErr, reconcileErr)
 }
 
 func (s *Service) markRuntimeOfflineStale(ctx context.Context) error {

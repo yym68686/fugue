@@ -28,7 +28,7 @@ func (s *Service) preserveManagedAppWorkloadSecrets(ctx context.Context, client 
 			return found, err
 		},
 		CreateSecret: func(ctx context.Context, object map[string]any) (int, error) {
-			client.writeStats.record("create_attempted", object)
+			client.recordWrite(ctx, "create_attempted", object)
 			return client.doJSON(ctx, http.MethodPost, path+"/secrets", object, nil)
 		},
 	}

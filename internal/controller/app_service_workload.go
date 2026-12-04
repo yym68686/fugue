@@ -118,6 +118,9 @@ func (c *kubeClient) prepareAppServiceWorkload(ctx context.Context, namespace, n
 		return fmt.Errorf("unknown workload migration state")
 	}
 	if templateLabels[runtime.FugueLabelAppWorkload] == name && migration == "" {
+		if scope := managedAppWriteObservation(ctx); scope != nil {
+			scope.preflightDeployments.Store(path, deployment)
+		}
 		return nil
 	}
 	if templateLabels[runtime.FugueLabelAppWorkload] == "" && migration == "" {
