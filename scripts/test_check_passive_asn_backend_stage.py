@@ -72,3 +72,16 @@ class BackendStageTest(unittest.TestCase):
                     "spec": {"podSelector": {}}}
         with self.assertRaisesRegex(ValueError, "additive ingress"):
             stage.plan(previous, declaration, daemonset, pods, [existing], account, issuer, trust)
+
+    def test_component_resource_set_is_strictly_identity_ordered(self):
+        for role in ("dns", "front"):
+            with self.subTest(role=role):
+                previous, *state = self.fixture(role)
+                previous["items"] = [obj for obj in previous["items"] if obj["kind"] != "Service"]
+                desired, evidence = stage.plan(previous, *state)
+                self.assertEqual([obj["kind"] for obj in desired["items"]],
+                                 ["DaemonSet", "NetworkPolicy", "ServiceAccount"])
+                self.assertEqual(stage.verify(previous, desired, *state), evidence)
+                desired["items"][1:] = reversed(desired["items"][1:])
+                with self.assertRaisesRegex(ValueError, "beyond the reviewed diagnostic wiring"):
+                    stage.verify(previous, desired, *state)

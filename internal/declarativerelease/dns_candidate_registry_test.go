@@ -72,7 +72,7 @@ func TestProductionDNSCandidateHasIsolatedExecutionAndRelease(t *testing.T) {
 				}
 				if candidate {
 					found++
-					if component.Workload.RolloutMode != "rolling" || podSpec["hostNetwork"] == true || len(containers) != 1 {
+					if component.Workload.RolloutMode != "rolling" || podSpec["hostNetwork"] == true {
 						t.Fatal("candidate can replace the live listener or couples unrelated executors", component.ID)
 					}
 					strategy, _ := objectField(spec, "updateStrategy")
@@ -103,6 +103,7 @@ func TestProductionDNSCandidateHasIsolatedExecutionAndRelease(t *testing.T) {
 					}
 					metadata, _ := objectField(template, "metadata")
 					labels := ensureReadStringMap(metadata, "labels")
+					verifyDNSCandidateDiagnosticBoundary(t, component, resources, podSpec, containers, labels)
 					for _, selector := range legacySelectors {
 						matches := true
 						for key, value := range selector {
@@ -123,8 +124,8 @@ func TestProductionDNSCandidateHasIsolatedExecutionAndRelease(t *testing.T) {
 							hasIdentity = stringField(entry, "value") != ""
 						}
 					}
-					if !hasIdentity || len(resources.Items) != 2 || stringField(resources.Items[1], "kind") != "ServiceAccount" {
-						t.Fatal("candidate lacks explicit identity or changes unrelated resources", component.ID)
+					if !hasIdentity {
+						t.Fatal("candidate lacks explicit inventory identity", component.ID)
 					}
 					plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{"internal/dnsserver/service.go", component.IntentPath, component.ManifestPath, component.Artifact.Dockerfile})
 					if err != nil || len(plan.Releases) != 1 || plan.Releases[0].ComponentID != component.ID {
@@ -158,5 +159,69 @@ func TestProductionDNSCandidateHasIsolatedExecutionAndRelease(t *testing.T) {
 	}
 	if found == 0 {
 		t.Fatal("no independently releasable DNS candidate")
+	}
+}
+
+func verifyDNSCandidateDiagnosticBoundary(t *testing.T, component Component, resources ResourceSet, podSpec map[string]any, containers []any, labels map[string]string) {
+	t.Helper()
+	account, policy := 0, 0
+	for _, item := range resources.Items {
+		identity, err := resourceIdentity(item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch identity.Kind {
+		case "DaemonSet":
+			if identity.Name != component.Workload.Name || identity.Namespace != component.Workload.Namespace {
+				t.Fatal("candidate may roll only its declared workload", component.ID)
+			}
+		case "ServiceAccount":
+			account++
+			if identity.Name != stringField(podSpec, "serviceAccountName") || identity.Namespace != component.Workload.Namespace ||
+				item["automountServiceAccountToken"] != false || podSpec["automountServiceAccountToken"] != false {
+				t.Fatal("candidate must use its own account without ambient credentials", component.ID)
+			}
+		case "NetworkPolicy":
+			policy++
+			spec, _ := objectField(item, "spec")
+			selector, _ := objectField(spec, "podSelector")
+			match := ensureReadStringMap(selector, "matchLabels")
+			if identity.Name != component.Workload.Name+"-asn-observation" || identity.Namespace != component.Workload.Namespace ||
+				len(selector) != 1 || len(match) == 0 || match["app.kubernetes.io/component"] == "" {
+				t.Fatal("unexpected candidate diagnostic policy", component.ID)
+			}
+			for key, val := range match {
+				if labels[key] != val {
+					t.Fatal("diagnostic policy does not select its candidate", component.ID)
+				}
+			}
+		default:
+			t.Fatal("candidate changes unrelated resources", component.ID, identity.Kind)
+		}
+	}
+	if account != 1 || policy > 1 || len(resources.Items) != 2+policy || len(containers) != 1+policy {
+		t.Fatal("candidate couples unrelated executors or resources", component.ID)
+	}
+	if policy == 0 {
+		return
+	}
+	renewer := apiTLSNamedObject(t, containers, "name", "diagnostic-renewer")
+	security, _ := objectField(renewer, "securityContext")
+	if len(apiTLSArray(t, renewer, "volumeMounts")) != 3 ||
+		renewer["ports"] != nil || renewer["envFrom"] != nil || renewer["volumeDevices"] != nil ||
+		security["allowPrivilegeEscalation"] != false || security["readOnlyRootFilesystem"] != true ||
+		security["runAsNonRoot"] != true || security["privileged"] == true {
+		t.Fatal("diagnostic renewer must not open listeners or acquire workload privileges", component.ID)
+	}
+	for _, name := range []string{"passive-asn-bundle", "passive-asn-trust", "passive-asn-enrollment"} {
+		apiTLSNamedObject(t, apiTLSArray(t, renewer, "volumeMounts"), "name", name)
+	}
+	for _, raw := range apiTLSArray(t, renewer, "env") {
+		env, _ := raw.(map[string]any)
+		field, _ := objectField(env, "valueFrom")
+		ref, _ := objectField(field, "fieldRef")
+		if len(env) != 2 || len(field) != 1 || (stringField(ref, "fieldPath") != "metadata.namespace" && stringField(ref, "fieldPath") != "metadata.uid") {
+			t.Fatal("diagnostic renewer must not inherit service environment credentials", component.ID)
+		}
 	}
 }

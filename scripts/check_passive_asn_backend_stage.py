@@ -80,6 +80,9 @@ def plan(previous, declaration, daemonset, pods, policies, account, issuer, trus
     target["metadata"]["uid"] = meta["uid"]
     policy = network.plan(target, policies, pods, role=role)
     expected["items"].append(policy)
+    # Match the release decoder's canonical resource identity order.
+    expected["items"].sort(key=lambda obj: (obj["apiVersion"], obj["kind"],
+                                            obj["metadata"]["namespace"], obj["metadata"]["name"]))
     return expected, {"backendUID": meta["uid"], "generation": meta["generation"], "policy": policy["metadata"]["name"],
                       "issuerUID": issuer_meta["uid"], "issuerGeneration": issuer_meta["generation"],
                       "trustUID": trust["metadata"]["uid"],

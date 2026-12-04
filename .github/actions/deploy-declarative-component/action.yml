@@ -149,10 +149,12 @@ runs:
         set -euo pipefail
         dir="deploy/releases/$COMPONENT"
         config="$dir/passive-asn-backend-stage.json"
-        base="$(jq -er '.baseSha|select(test("^[a-f0-9]{40}$"))' "$PLAN")"
-        if git diff --quiet "$base" HEAD -- "$config"; then exit 0; fi
         if [[ -e "$config" || -L "$config" ]]; then
           test -f "$config" && test ! -L "$config"
+          previous="$(jq -er --arg id "$COMPONENT" '.releases[]|select(.component==$id)|.expectedPreviousManifestSha|select(test("^[a-f0-9]{40}$"))' "$PLAN")"
+          # A failed CI attempt may have committed the declaration without
+          # installing it. Keep verifying it until the deployed LKG includes it.
+          if git diff --quiet "$previous" HEAD -- "$config"; then exit 0; fi
           case "$COMPONENT:$(jq -er '.role' "$config")" in
             edge-client-dns-*:dns) transport_guard="$dir/unselected-dns.json" ;;
             edge-client-front-*:front) transport_guard="$dir/unselected-front.json" ;;
@@ -170,7 +172,6 @@ runs:
             scripts/deploy_passive_asn_enrollment.py scripts/verify_observation_worker_enrollment.py
           target="$(jq -er --arg id "$COMPONENT" '.releases[]|select(.component==$id)|.workload.name' "$PLAN")"
           ns="$(jq -er --arg id "$COMPONENT" '.releases[]|select(.component==$id)|.workload.namespace' "$PLAN")"
-          previous="$(jq -er --arg id "$COMPONENT" '.releases[]|select(.component==$id)|.expectedPreviousManifestSha|select(test("^[a-f0-9]{40}$"))' "$PLAN")"
           lkg="$(mktemp "$RUNNER_TEMP/fugue-diagnostic-backend-lkg.XXXXXXXX")"
           git show "$previous:$dir/resources.json" >"$lkg"
           python3 -B -m unittest scripts.test_check_passive_asn_backend_stage scripts.test_passive_asn_backend_policy scripts.test_prepare_passive_asn_server_diagnostics

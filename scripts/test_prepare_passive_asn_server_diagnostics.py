@@ -6,8 +6,8 @@ from scripts import prepare_passive_asn_server_diagnostics as wiring
 
 def fixture():
     meta = {"name": "test-edge", "namespace": "test-system"}
-    return {"kind": "ComponentResourceSet", "items": [
-        {"kind": "DaemonSet", "metadata": dict(meta), "spec": {"selector": {"matchLabels": {"example": "edge"}},
+    return {"apiVersion": "release.fugue.dev/v2", "kind": "ComponentResourceSet", "items": [
+        {"apiVersion": "apps/v1", "kind": "DaemonSet", "metadata": dict(meta), "spec": {"selector": {"matchLabels": {"example": "edge"}},
          "template": {"metadata": {"labels": {"example": "edge"}}, "spec": {
             "serviceAccountName": "test-edge", "automountServiceAccountToken": False,
             "containers": [{"name": "dns", "image": "registry.example/edge:build-source",
@@ -17,8 +17,8 @@ def fixture():
                             "securityContext": {"allowPrivilegeEscalation": False}}],
             "volumes": [{"name": "data", "hostPath": {"path": "/var/lib/edge"}}],
          }}}},
-        {"kind": "ServiceAccount", "metadata": dict(meta), "automountServiceAccountToken": False},
-        {"kind": "Service", "metadata": dict(meta), "spec": {"selector": {"example": "edge"}, "ports": [{"port": 53}]}},
+        {"apiVersion": "v1", "kind": "ServiceAccount", "metadata": dict(meta), "automountServiceAccountToken": False},
+        {"apiVersion": "v1", "kind": "Service", "metadata": dict(meta), "spec": {"selector": {"example": "edge"}, "ports": [{"port": 53}]}},
     ]}
 
 
