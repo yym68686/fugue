@@ -46,7 +46,7 @@ def volume_defaults(config):
     return config
 
 
-def verify_template(template, rendered):
+def verify_template(template, rendered, *, inventory=False):
     """Check the applied Pod as well as its Deployment (admission may differ)."""
     spec, expected = template["spec"], rendered["spec"]
     if (spec.get("serviceAccountName") != wiring.WORKER or spec.get("automountServiceAccountToken") is not False
@@ -65,7 +65,8 @@ def verify_template(template, rendered):
         raise ProvisionError("enrollment Worker has undeclared credential volumes")
     token_sources = [name for name, volume in actual_volumes.items()
                      for source in volume.get("projected", {}).get("sources", []) if "serviceAccountToken" in source]
-    if token_sources != ["passive-asn-enrollment"]:
+    expected_tokens = {"passive-asn-enrollment", "passive-asn-inventory"} if inventory else {"passive-asn-enrollment"}
+    if len(token_sources) != len(expected_tokens) or set(token_sources) != expected_tokens:
         raise ProvisionError("enrollment Worker projects an undeclared token")
 
     actual_containers = by_name(spec["containers"])

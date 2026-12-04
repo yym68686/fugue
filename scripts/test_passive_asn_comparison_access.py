@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 
 from scripts.passive_asn_comparison_access import READ_FUNCTIONS, comparison_access_sql
 from scripts.provision_observation_worker_database import Provision, ProvisionError
+from scripts.verify_passive_asn_comparison import observe_access
 
 
 UID = "aa4b1436-f1e6-49e3-9787-2ae344ae659a"
@@ -74,8 +75,14 @@ CREATE FUNCTION fugue_passive_asn.owner_v1() RETURNS text LANGUAGE sql SECURITY 
                 f"ALTER FUNCTION fugue_passive_asn.{name} OWNER TO {SCHEMA_OWNER};" for name in READ_FUNCTIONS
             ))
         config = {**CONFIG, "systemID": run("SELECT system_identifier FROM pg_control_system();")}
-        grant = comparison_access_sql(Provision(config), UID, enabled=True)
-        revoke = comparison_access_sql(Provision(config), UID, enabled=False)
+        class LocalProvision(Provision):
+            def sql(self, primary, sql):
+                return run(sql)
+
+        provision = LocalProvision(config)
+        primary = ("fixture-primary", UID)
+        grant = comparison_access_sql(provision, UID, enabled=True)
+        revoke = comparison_access_sql(provision, UID, enabled=False)
         run(f"GRANT SELECT(id) ON fugue_passive_asn.inventory TO {ROLE};")
         self.assertIn("excess authority", run(grant, ok=False))
         run(f"REVOKE SELECT(id) ON fugue_passive_asn.inventory FROM {ROLE};")
@@ -93,6 +100,11 @@ CREATE FUNCTION fugue_passive_asn.owner_v1() RETURNS text LANGUAGE sql SECURITY 
                 run(sql)
                 visible = run(f"SELECT has_schema_privilege('{ROLE}', 'fugue_passive_asn', 'USAGE');")
                 self.assertEqual(visible, "t" if sql == grant else "f")
+                if sql == grant:
+                    self.assertEqual(observe_access(provision, primary), "api")
+                else:
+                    with self.assertRaises(ProvisionError):
+                        observe_access(provision, primary)
             self.assertEqual(run(f"SET ROLE {ROLE}; SELECT fugue_passive_asn.owner_v1();"), "api")
             for statement in ("SELECT * FROM fugue_passive_asn.inventory",
                               "SELECT fugue_passive_asn.save_checkpoint_v1('{}')",

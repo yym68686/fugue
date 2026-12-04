@@ -1,4 +1,5 @@
 from unittest import TestCase
+from unittest.mock import Mock, call, patch
 
 from scripts import verify_passive_asn_comparison as compare
 from scripts.provision_observation_worker_database import ProvisionError
@@ -53,3 +54,51 @@ class ComparisonSnapshotTest(TestCase):
             compare.verify_snapshot(raw + "\n" + raw, self.now, owner="api")
         with self.assertRaises(ProvisionError):
             compare.verify_snapshot(raw, self.now, owner="observation-worker")
+
+    @patch.object(compare.enrolled, "verify_running_images")
+    @patch.object(compare.enrolled, "verify_template")
+    @patch.object(compare.enrolled, "verify_workload", return_value=("deploy-uid", 4, [("test-worker", "pod-uid")]))
+    @patch.object(compare.gate, "verify_cluster")
+    def test_capture_is_bound_to_current_exact_process_and_read_access(self, cluster, workload, template, images):
+        provision = Mock()
+        provision.config = {"role": "fugue_observation_fixture"}
+        provision.find_primary.return_value = ("pg-primary", "primary-uid")
+        provision.sql.return_value = "1\napi"
+        provision.kube.return_value = render(self.metrics)
+        rollback = Mock()
+        worker = {"workloadUID": "deploy-uid", "accountUID": "account-uid"}
+        candidate = {"revision": "d" * 40, "image": "immutable-test-image"}
+        objects = {
+            "deployment": {"metadata": {"uid": "deploy-uid", "generation": 4, "annotations": {
+                "fugue.pro/production-config-sha": candidate["revision"]}}},
+            "pod": {"metadata": {"uid": "pod-uid"}, "status": {"containerStatuses": [
+                {"name": "observation-worker", "containerID": "test", "restartCount": 0, "state": {"running": {"startedAt": "x"}}}
+            ]}},
+            "serviceaccount": {"metadata": {"uid": "account-uid"}, "automountServiceAccountToken": False},
+        }
+        provision.get.side_effect = lambda kind, _: objects[kind]
+        opts = (provision, {}, {"worker": worker}, candidate, "immutable-helper", rollback)
+        result = compare.observe_current(*opts, clock=lambda: self.now)
+        self.assertEqual(result["podUID"], "pod-uid")
+        self.assertEqual(result["continuousCredentialRenewal"], "not_checked")
+        self.assertEqual(provision.kube.call_args_list, [
+            call("get", "--raw", "/api/v1/namespaces/fugue-system/pods/test-worker:9090/proxy/passive-asn-shadow/metrics"),
+        ])
+        self.assertEqual(rollback.call_count, 2)
+        self.assertEqual(provision.sql.call_count, 2)
+        self.assertIn("REPEATABLE READ READ ONLY", provision.sql.call_args.args[1])
+        self.assertEqual(template.call_args.kwargs, {"inventory": True})
+        self.assertEqual(images.call_count, 2)
+        self.assertEqual(cluster.call_count, 2)
+        self.assertEqual(workload.call_count, 2)
+
+        def restart_during_read(*_):
+            objects["pod"]["status"]["containerStatuses"][0]["restartCount"] += 1
+            return render(self.metrics)
+
+        provision.kube.side_effect = restart_during_read
+        with self.assertRaisesRegex(ProvisionError, "changed while gathering"):
+            compare.observe_current(*opts, clock=lambda: self.now)
+        provision.sql.return_value = "1\nobservation-worker"
+        with self.assertRaisesRegex(ProvisionError, "permissions or API custody"):
+            compare.observe_current(*opts, clock=lambda: self.now)

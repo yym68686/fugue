@@ -5,6 +5,9 @@ import json
 from pathlib import Path
 import time
 
+from scripts import observe_passive_asn_enrollment_prerequisites as gate
+from scripts import verify_observation_worker_enrollment as enrolled
+from scripts.passive_asn_comparison_access import READ_FUNCTIONS, SCHEMA
 from scripts.provision_observation_worker_database import ProvisionError
 from scripts.verify_observation_worker_enrollment import parse_passive_metrics
 
@@ -40,6 +43,73 @@ def verify_snapshot(raw, now, *, owner):
             "frontReads": front, "dnsReads": dns, "dnsWireVerified": wire, "dnsASNVerified": asn,
             "classification": "matched", "dnsDecisionParity": "not_checked",
             "continuousCredentialRenewal": "not_checked"}
+
+
+def observe_access(provision, primary):
+    role = provision.config["role"]
+    admitted = ", ".join(f"to_regprocedure('{SCHEMA}.{name}')" for name in READ_FUNCTIONS)
+    records = provision.sql(primary[0], f"""
+BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SET LOCAL statement_timeout = '3s';
+{provision.identity_sql()}
+WITH required AS (SELECT unnest(ARRAY[{admitted}]) AS oid)
+SELECT fugue_passive_asn.owner_v1()
+WHERE has_schema_privilege('{role}', '{SCHEMA}', 'USAGE')
+  AND NOT has_schema_privilege('{role}', '{SCHEMA}', 'CREATE')
+  AND NOT EXISTS (SELECT FROM required WHERE oid IS NULL OR NOT has_function_privilege('{role}', oid, 'EXECUTE'))
+  AND NOT EXISTS (SELECT FROM pg_catalog.pg_proc p WHERE p.pronamespace=to_regnamespace('{SCHEMA}')
+      AND p.oid NOT IN (SELECT oid FROM required) AND has_function_privilege('{role}', p.oid, 'EXECUTE'))
+  AND NOT EXISTS (SELECT FROM pg_catalog.pg_class c
+      WHERE c.relnamespace=to_regnamespace('{SCHEMA}') AND c.relkind IN ('r','p','m','v','f')
+        AND (has_table_privilege('{role}', c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+          OR has_any_column_privilege('{role}', c.oid, 'SELECT,INSERT,UPDATE,REFERENCES')));
+COMMIT;
+""").splitlines()
+    if records != ["1", "api"]:
+        raise ProvisionError("Passive ASN reader permissions or API custody do not match")
+    return records[1]
+
+
+def observe_current(provision, rendered, release, candidate, helper_image, check_rollback, *, clock=time.time):
+    """Capture one real snapshot from a pinned comparison Pod, not a renewal run."""
+    gate.verify_cluster(provision, release)
+    primary = provision.find_primary()
+
+    def check_worker():
+        live = enrolled.verify_workload(
+            provision, candidate, verify_template=lambda obj, _: enrolled.verify_template(obj, rendered, inventory=True))
+        metadata = provision.get("deployment", enrolled.wiring.WORKER)["metadata"]
+        if (live[0] != release["worker"]["workloadUID"] or (metadata["uid"], metadata["generation"]) != live[:2]
+                or metadata.get("annotations", {}).get("fugue.pro/production-config-sha") != candidate["revision"]):
+            raise ProvisionError("observation Worker workload incarnation or config changed")
+        pod_name, pod_uid = live[2][0]
+        pod = provision.get("pod", pod_name)
+        if pod["metadata"]["uid"] != pod_uid or pod["metadata"].get("deletionTimestamp"):
+            raise ProvisionError("observation Worker Pod changed")
+        enrolled.verify_template(pod, rendered, inventory=True)
+        enrolled.verify_running_images(pod, candidate["image"], helper_image)
+        account = provision.get("serviceaccount", enrolled.wiring.WORKER)
+        if (account["metadata"]["uid"] != release["worker"]["accountUID"]
+                or account["metadata"].get("deletionTimestamp") or account.get("secrets") or account.get("imagePullSecrets")
+                or account.get("automountServiceAccountToken") is not False):
+            raise ProvisionError("observation Worker account changed")
+        statuses = enrolled.by_name(pod["status"]["containerStatuses"])
+        runtime = {name: (status["containerID"], status["restartCount"], status["state"]["running"]["startedAt"])
+                   for name, status in statuses.items()}
+        return live, runtime
+
+    before, runtime = check_worker()
+    check_rollback()
+    owner = observe_access(provision, primary)
+    name, uid = before[2][0]
+    path = f"/api/v1/namespaces/{gate.NAMESPACE}/pods/{name}:9090/proxy/passive-asn-shadow/metrics"
+    result = verify_snapshot(provision.kube("get", "--raw", path), int(clock()), owner=owner)
+    if (check_worker() != (before, runtime) or provision.find_primary() != primary
+            or observe_access(provision, primary) != owner):
+        raise ProvisionError("Passive ASN comparison inputs changed while gathering evidence")
+    gate.verify_cluster(provision, release)
+    check_rollback()
+    return {**result, "podUID": uid, "generation": before[1], "revision": candidate["revision"]}
 
 
 def main():
