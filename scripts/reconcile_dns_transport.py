@@ -216,7 +216,12 @@ def update_patch(current, desired):
 def kubectl(*args, body=None):
     result = subprocess.run(["kubectl", *args], input=body, capture_output=True, text=True, timeout=45)
     if result.returncode:
-        if args and args[0] == "get" and result.stderr.strip().startswith("Error from server (ServiceUnavailable)"):
+        # A kubectl wrapper can emit startup warnings before the API error.
+        # Require one unambiguous Kubernetes status and only retry reads.
+        errors = [line.strip() for line in result.stderr.splitlines()
+                  if line.lstrip().startswith("Error from server (")]
+        if (args and args[0] == "get" and len(errors) == 1
+                and re.fullmatch(r"Error from server \(ServiceUnavailable\)(?::.*)?", errors[0])):
             raise ObservationUnavailable("DNS handoff observation temporarily unavailable")
         raise RuntimeError(result.stderr.strip())
     return result.stdout

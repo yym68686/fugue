@@ -899,15 +899,22 @@ class TransportTests(unittest.TestCase):
                     sleep.assert_called_once_with(transport.HANDOFF_RETRY_SECONDS)
 
     def test_only_read_unavailability_is_retryable(self):
+        warning = 'time="2026-01-01T00:00:00Z" level=warning msg="startup configuration unavailable"\n'
+        unavailable = 'Error from server (ServiceUnavailable): try again'
         for command, error, expected in [
-            ('get', 'Error from server (ServiceUnavailable): try again', transport.ObservationUnavailable),
-            ('patch', 'Error from server (ServiceUnavailable): try again', RuntimeError),
+            ('get', unavailable, transport.ObservationUnavailable),
+            ('get', warning * 2 + unavailable + '\n', transport.ObservationUnavailable),
+            ('patch', warning + unavailable, RuntimeError),
+            ('get', warning + 'Error from server (Forbidden): denied', RuntimeError),
+            ('get', warning + unavailable + '\nError from server (Forbidden): denied', RuntimeError),
+            ('get', 'wrapper reported: ' + unavailable, RuntimeError),
             ('get', 'Error from server (Forbidden): denied', RuntimeError),
         ]:
             result = subprocess.CompletedProcess([], 1, stdout='', stderr=error)
-            with patch.object(transport.subprocess, 'run', return_value=result):
+            args = ('get', '--raw', '/fixture') if command == 'get' else ('patch', 'service', 'fixture')
+            with self.subTest(command=command, error=error), patch.object(transport.subprocess, 'run', return_value=result):
                 with self.assertRaises(expected) as caught:
-                    transport.kubectl(command, 'service', 'listener')
+                    transport.kubectl(*args)
                 self.assertIs(type(caught.exception), expected)
 
     def test_temporarily_unavailable_snapshot_is_read_again(self):
