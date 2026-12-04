@@ -67,6 +67,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions: {contents: read}
     outputs:
+      control_plane_cpu: ${{ steps.selected.outputs.control_plane_cpu }}
       node_policy: ${{ steps.selected.outputs.node_policy }}
       expansion: ${{ steps.selected.outputs.expansion }}
       protection: ${{ steps.selected.outputs.protection }}
@@ -4373,6 +4374,34 @@ jobs:
           git fetch origin main
           git diff --quiet HEAD origin/main -- "$dir/database.json" scripts/provision_automation_shadow_analytics.py scripts/provision_automation_shadow_worker.py .github/workflows/ci.yml
           python3 -B -m scripts.provision_automation_shadow_analytics "$dir/database.json"
+
+  control_plane_cpu:
+    needs: production_maintenance_plan
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.production_maintenance_plan.outputs.control_plane_cpu == 'true' }}
+    runs-on: [self-hosted, linux, x64, fugue, control-plane]
+    environment: production
+    concurrency: {group: fugue-node-resource-policy, cancel-in-progress: false}
+    timeout-minutes: 5
+    permissions: {contents: read}
+    steps:
+      - name: Inspect generated metadata before checkout
+        working-directory: ${{ runner.temp }}
+        run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
+      - name: Verify and publish bounded control-plane CPU weight
+        run: |
+          set -euo pipefail
+          targets=deploy/environments/production/node-resource-policy/targets.json
+          weight=deploy/environments/production/control-plane-cpu/weight.json
+          paths=("$targets" "$weight" scripts/publish_control_plane_cpu_weight.py scripts/install_local_node_resource_policy.py scripts/test_publish_control_plane_cpu_weight.py .github/workflows/ci.yml)
+          git fetch origin main
+          git diff --exit-code HEAD origin/main -- "${paths[@]}"
+          python3 -m unittest scripts.test_publish_control_plane_cpu_weight scripts.test_install_local_node_resource_policy
+          python3 -m scripts.publish_control_plane_cpu_weight "$targets" "$weight"
+          git fetch origin main
+          git diff --exit-code HEAD origin/main -- "${paths[@]}"
+          python3 -m scripts.publish_control_plane_cpu_weight "$targets" "$weight" --apply
 
   node_resource_policy:
     # The host's enabled systemd timer owns recurring reconciliation.

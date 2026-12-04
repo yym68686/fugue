@@ -24,6 +24,7 @@ LOCAL_NODE_RESOURCE_EXECUTOR = (
     'internal/api/node_resource_policy.py',
 )
 DECLARATIONS = {
+    'control_plane_cpu': ROOT + '/control-plane-cpu/weight.json',
     'node_policy': ROOT + '/node-participation/policy.json',
     'expansion': ROOT + '/postgres-volume-expansion/recovery.json',
     'protection': ROOT + '/control-plane-postgres/protection.json',
@@ -46,6 +47,8 @@ def select(before, after):
     git('merge-base', '--is-ancestor', before, after)
     diff = git('diff', '--name-status', '--no-renames', '-z', before, after).split('\0')
     changes = dict(zip(diff[1::2], diff[::2]))
+    if changes.get(DECLARATIONS['control_plane_cpu']) == 'D':
+        raise ValueError('restore control-plane CPU weight with an explicit declaration rather than deleting it')
     selected = {name: changes.get(path) == 'A' or
                 (changes.get(path) == 'M' and read(before, path) != read(after, path))
                 for name, path in DECLARATIONS.items()}

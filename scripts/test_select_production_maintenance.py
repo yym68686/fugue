@@ -106,6 +106,14 @@ class SelectionTests(unittest.TestCase):
         (self.root / path).write_text(' { "size" : "10Gi" }\n')
         self.assertFalse(plan.select(before, self.commit())['expansion'])
 
+    def test_cpu_weight_rollback_must_be_explicit(self):
+        path = plan.DECLARATIONS['control_plane_cpu']
+        self.write(path, {'previousWeight': 100, 'weight': 150})
+        before = self.commit()
+        (self.root / path).unlink()
+        with self.assertRaisesRegex(ValueError, 'explicit declaration'):
+            plan.select(before, self.commit())
+
     def test_new_approval_targets_exact_declaration_and_cannot_be_modified(self):
         c = {**config(), 'snapshotUID': 'new-snapshot-uid'}
         path = self.request(c)
