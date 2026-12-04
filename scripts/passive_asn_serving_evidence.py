@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from ipaddress import ip_address
 import json
+import time
 
 from scripts import reconcile_dns_transport as dns_transport
 from scripts import reconcile_front_probe_transport as transport
@@ -11,6 +12,9 @@ from scripts import stage_front_serving_transport as front_stage
 from scripts.passive_asn_inventory_access import valid_node
 from scripts.provision_observation_worker_database import NAME, UID, ProvisionError
 from scripts.verify_observation_writer_handoff import controlled_by, matches
+
+
+COMPARISON_REFERENCE_MAX_AGE_SECONDS = 6 * 60 + 24
 
 
 @dataclass(frozen=True)
@@ -24,6 +28,37 @@ class Target:
     container: str = ""
     image: str = ""
     service_version: str = ""
+
+
+def current_reference(provision, primary, now):
+    """Read only the committed reference time, never the classifier digests."""
+    records = provision.sql(primary, f"""
+BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SET LOCAL statement_timeout = '3s';
+{provision.identity_sql()}
+WITH witness AS MATERIALIZED (SELECT fugue_passive_asn.classification_witness_v1() AS doc)
+SELECT floor(extract(epoch FROM (doc->>'observed_at')::timestamptz))::bigint
+FROM witness
+WHERE doc->'meaningful' = 'true'::jsonb AND fugue_passive_asn.owner_v1() = 'api';
+COMMIT;
+""").splitlines()
+    if (len(records) != 2 or records[0] != "1" or len(records[1]) > 12
+            or not records[1].isascii() or not records[1].isdecimal()):
+        raise ProvisionError("no meaningful incumbent Passive ASN reference")
+    reference = int(records[1])
+    if reference <= 0 or not -5 <= now - reference <= COMPARISON_REFERENCE_MAX_AGE_SECONDS:
+        raise ProvisionError("incumbent Passive ASN reference is stale")
+    return reference
+
+
+def verify_ready_fleet(provision, backends, *, approved_dns_nodes, clock=time.time):
+    """Check the actual admitted serving fleet before granting comparison access."""
+    primary = provision.find_primary()
+    reference = current_reference(provision, primary[0], int(clock()))
+    fleet = discover(provision, primary[0], reference, backends, approved_dns_nodes=approved_dns_nodes)
+    if provision.find_primary() != primary or current_reference(provision, primary[0], int(clock())) != reference:
+        raise ProvisionError("Passive ASN primary or reference changed during fleet preflight")
+    return {"referenceAt": reference, "fronts": len(fleet["front"]), "dns": len(fleet["dns"])}
 
 
 def authority_snapshot(provision, primary, reference_at):
@@ -134,7 +169,7 @@ def discover(provision, primary, reference_at, backends, *, approved_dns_nodes):
         selector = service["spec"]["selector"]
         admitted = [binding for binding, labels in backends if binding["role"] == role
                     and (not group or selector.get("fugue.io/edge-group-id", group) == group)
-            and all(labels["matchLabels"].get(k, v) == v for k, v in selector.items())
+                    and all(labels["matchLabels"].get(k, v) == v for k, v in selector.items())
                     and labels["matchLabels"]["app.kubernetes.io/component"] == selector.get("app.kubernetes.io/component")]
         if len(admitted) != 1:
             raise ProvisionError("Passive ASN serving Service does not select a uniquely admitted backend")

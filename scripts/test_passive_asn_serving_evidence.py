@@ -152,3 +152,32 @@ class ServingEvidenceTest(TestCase):
             self.provision.sql.return_value = "1\n" + json.dumps({**present, **bad})
             with self.subTest(bad=bad), self.assertRaises(ProvisionError):
                 evidence.authority_snapshot(self.provision, "primary", 914)
+
+    def test_preflight_binds_current_meaningful_api_reference_and_serving_fleet(self):
+        self.provision.find_primary.return_value = ("primary", uid(18))
+        self.provision.identity_sql.return_value = "SELECT 1;"
+        self.provision.sql.return_value = "1\n914"
+        admitted = ("backend",)
+        options = {"approved_dns_nodes": ("dns-node",), "clock": lambda: 1000}
+        fleet = {"front": ("front-a", "front-b"), "dns": ("dns-a",)}
+        with patch.object(evidence, "discover", return_value=fleet) as discover:
+            self.assertEqual(evidence.verify_ready_fleet(self.provision, admitted, **options),
+                             {"referenceAt": 914, "fronts": 2, "dns": 1})
+            discover.assert_called_once_with(self.provision, "primary", 914, admitted,
+                                             approved_dns_nodes=("dns-node",))
+            sql = self.provision.sql.call_args.args[1]
+            self.assertIn("REPEATABLE READ READ ONLY", sql)
+            self.assertIn("doc->'meaningful' = 'true'::jsonb", sql)
+            self.assertIn("owner_v1() = 'api'", sql)
+            for malformed in ("1", "1\ntext", "1\n500", "1\n1006"):
+                self.provision.sql.return_value = malformed
+                with self.subTest(malformed=malformed), self.assertRaises(ProvisionError):
+                    evidence.verify_ready_fleet(self.provision, admitted, **options)
+            self.provision.sql.side_effect = ("1\n914", "1\n915")
+            with self.assertRaisesRegex(ProvisionError, "reference changed"):
+                evidence.verify_ready_fleet(self.provision, admitted, **options)
+            self.provision.sql.side_effect = None
+            self.provision.sql.return_value = "1\n914"
+            self.provision.find_primary.side_effect = (("primary", uid(18)), ("new-primary", uid(19)))
+            with self.assertRaisesRegex(ProvisionError, "primary or reference changed"):
+                evidence.verify_ready_fleet(self.provision, admitted, **options)

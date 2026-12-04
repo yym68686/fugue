@@ -40,7 +40,7 @@ def verify_snapshot(raw, now, *, owner, expected_counts=None):
     if expected_counts is not None and (front, dns) != expected_counts:
         raise ProvisionError("Passive ASN comparison does not cover the independently observed serving fleet")
     complete_at = fresh("last_complete_timestamp_seconds", 65)
-    reference_at = fresh("reference_timestamp_seconds", 6 * 60 + 24)
+    reference_at = fresh("reference_timestamp_seconds", serving.COMPARISON_REFERENCE_MAX_AGE_SECONDS)
     checked_at = fresh("credential_checked_timestamp_seconds", 65)
     if (not reference_at <= checked_at <= complete_at <= checked_at + 25
             or rows.get("credential_usable") != 1 or len(rows) != 12):

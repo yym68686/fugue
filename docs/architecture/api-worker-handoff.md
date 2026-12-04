@@ -134,9 +134,11 @@ substitute for DNS decision parity.
 
 Derive that target set independently from the current route and DNS mapping
 authorities. `scripts/passive_asn_serving_evidence.py` checks each selected
-Service, its local ready EndpointSlice and the owning workload before and after
-reading the Worker metrics. The runtime proof rejects a smaller comparison or
-a changed serving fleet even when the Worker reports a classification match.
+Service, its local ready EndpointSlice and the owning workload. Before granting
+comparison access, check that the current meaningful API reference has a fully
+admitted serving fleet. After rollout, the runtime proof brackets the Worker
+metrics with independent fleet observations and rejects a smaller comparison
+or a changed serving fleet even when the Worker reports a classification match.
 
 For an otherwise unisolated DaemonSet, `scripts/passive_asn_backend_policy.py`
 plans a diagnostic ingress policy against the current Pod inventory and existing
