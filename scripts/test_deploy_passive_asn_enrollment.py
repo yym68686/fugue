@@ -15,6 +15,7 @@ class IssuerReleaseCase(TestCase):
         # have their own exact manifest validator; do not treat them here as
         # the initial enrollment release or let their peers leak into it.
         binding_file = run.BASE / "backend-admission.json"
+        comparison_file = run.BASE / "comparison-worker-binding.json"
         later_bindings = {
             obj["metadata"]["name"] for obj in self.manifest["items"]
             if obj["kind"] == "ConfigMap" and (
@@ -24,6 +25,8 @@ class IssuerReleaseCase(TestCase):
         }
         if binding_file.exists():
             later_bindings.add(json.loads(binding_file.read_text())["bindingName"])
+        if comparison_file.exists():
+            later_bindings.add(json.loads(comparison_file.read_text())["bindingName"])
         if any(obj["metadata"]["name"] in later_bindings for obj in self.manifest["items"]):
             self.manifest["items"] = [obj for obj in self.manifest["items"]
                                       if not (obj["kind"] == "ConfigMap" and obj["metadata"]["name"] in later_bindings)]
