@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -239,5 +240,25 @@ func TestOriginVIPIsolatedCluster(t *testing.T) {
 		t.Fatal(err)
 	}
 	route := vipTestRoute(ip, port, time.Now())
-	exerciseVIPDispatch(t, route, os.Getenv("FUGUE_TEST_ISOLATED_ORIGIN_POD"), os.Getenv("FUGUE_TEST_ISOLATED_ORIGIN_UNREACHABLE") == "1")
+	faultTag := os.Getenv("FUGUE_TEST_ISOLATED_ORIGIN_FAULT")
+	if _, err := os.Stat("/.dockerenv"); err != nil || !strings.HasPrefix(faultTag, "vip-handoff-") || port != 8080 || net.ParseIP(ip) == nil {
+		t.Fatal("fault test requires the disposable k3s Docker fixture")
+	}
+	installed := false
+	fault := func(add bool) {
+		t.Helper()
+		if installed == add {
+			return
+		}
+		args := []string{"-t", "raw", "-D", "OUTPUT"}
+		if add {
+			args = []string{"-t", "raw", "-I", "OUTPUT", "1"}
+		}
+		args = append(args, "-p", "tcp", "-d", ip, "--dport", rawPort, "-m", "comment", "--comment", faultTag, "-j", "DROP")
+		if output, err := exec.CommandContext(t.Context(), "iptables", args...).CombinedOutput(); err != nil {
+			t.Fatalf("isolated VIP fault %t: %v (%s)", add, err, output)
+		}
+		installed = add
+	}
+	exerciseVIPDispatch(t, route, os.Getenv("FUGUE_TEST_ISOLATED_ORIGIN_POD"), http.StatusGatewayTimeout, func() { fault(true) }, func() { fault(false) })
 }

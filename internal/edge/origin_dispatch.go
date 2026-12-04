@@ -10,6 +10,11 @@ import (
 
 const maxOriginDispatchReceipts = 4096
 
+type originDispatchResult struct {
+	at        time.Time
+	confirmed bool
+}
+
 func originDispatchCacheKey(version, identity string) string {
 	return version + "\x00" + identity
 }
@@ -17,8 +22,11 @@ func originDispatchCacheKey(version, identity string) string {
 func (s *Service) recordOriginDispatch(obs edgeProxyObservation) {
 	if obs.OriginDispatch == "" || obs.BundleVersion == "" || obs.FallbackHit || obs.PeerFallback || obs.RelayDispatched || obs.ReleaseRole != model.AppReleaseRoleStable ||
 		obs.TrafficWeight != 100 || obs.InternalWarmup || obs.HealthProbe || obs.ClientCanceled ||
-		obs.OriginResponseBodyErrorKind != "" || obs.ResponseWriteErrorKind != "" ||
-		obs.StatusCode < 200 || obs.StatusCode >= 300 {
+		obs.OriginResponseBodyErrorKind != "" || obs.ResponseWriteErrorKind != "" {
+		return
+	}
+	confirmed := !obs.OriginDispatchDialFailed && obs.StatusCode >= 200 && obs.StatusCode < 300
+	if !confirmed && (!obs.OriginDispatchDialFailed || obs.StatusCode < 500) {
 		return
 	}
 	// Use the time when the request started, not when a long-lived stream
@@ -31,20 +39,23 @@ func (s *Service) recordOriginDispatch(obs edgeProxyObservation) {
 	s.originDispatchMu.Lock()
 	defer s.originDispatchMu.Unlock()
 	if s.originDispatches == nil {
-		s.originDispatches = make(map[string]time.Time)
+		s.originDispatches = make(map[string]originDispatchResult)
 	}
 	if len(s.originDispatches) >= maxOriginDispatchReceipts && !now.Before(s.originDispatchSweepAfter) {
 		s.originDispatchSweepAfter = now.Add(time.Second)
 		for key, last := range s.originDispatches {
-			if !last.After(now.Add(-routeproof.OriginDispatchMaxAge)) {
+			if !last.at.After(now.Add(-routeproof.OriginDispatchMaxAge)) {
 				delete(s.originDispatches, key)
 			}
 		}
 	}
 	cacheKey := originDispatchCacheKey(obs.BundleVersion, obs.OriginDispatch)
 	previous := s.originDispatches[cacheKey]
-	if (len(s.originDispatches) < maxOriginDispatchReceipts || !previous.IsZero()) && at.After(previous) {
-		s.originDispatches[cacheKey] = at
+	// A later failure to establish a TCP connection invalidates the old
+	// success for this publication; a slow earlier response cannot restore it.
+	if (len(s.originDispatches) < maxOriginDispatchReceipts || !previous.at.IsZero()) &&
+		(at.After(previous.at) || (at.Equal(previous.at) && !confirmed)) {
+		s.originDispatches[cacheKey] = originDispatchResult{at: at, confirmed: confirmed}
 	}
 }
 
@@ -66,7 +77,11 @@ func (s *Service) originDispatchProof(r *http.Request, route model.EdgeRouteBind
 	id := routeproof.OriginDispatchIdentity(selected, upstream)
 	s.originDispatchMu.Lock()
 	defer s.originDispatchMu.Unlock()
-	proof := routeproof.OriginDispatch{Identity: id, ObservedAt: s.originDispatches[originDispatchCacheKey(version, id)]}
+	result := s.originDispatches[originDispatchCacheKey(version, id)]
+	if !result.confirmed {
+		return routeproof.OriginDispatch{}
+	}
+	proof := routeproof.OriginDispatch{Identity: id, ObservedAt: result.at}
 	if !proof.Valid(now, time.Time{}) {
 		return routeproof.OriginDispatch{}
 	}

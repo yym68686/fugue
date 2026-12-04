@@ -98,9 +98,8 @@ echo "replacement reached through the unchanged VIP: $old_pod -> $new_pod"
 
 # DNS injection is limited to the isolated container's OUTPUT chain.
 installed=""
-vip_fault=""
 cleanup() {
-  if [[ -n "$vip_fault" ]]; then
+  if docker exec "$node" iptables -t raw -C OUTPUT -p tcp -d "$ip" --dport 8080 -m comment --comment "$namespace" -j DROP 2>/dev/null; then
     docker exec "$node" iptables -t raw -D OUTPUT -p tcp -d "$ip" --dport 8080 -m comment --comment "$namespace" -j DROP
   fi
   for protocol in $installed; do
@@ -114,16 +113,8 @@ for protocol in tcp udp; do
 done
 test_path="/tmp/$namespace.test"
 docker cp "$test_binary" "$node:$test_path"
-run_dispatch() {
-  docker exec -e "FUGUE_TEST_ISOLATED_ORIGIN_SERVICE=$ip:8080" -e "FUGUE_TEST_ISOLATED_ORIGIN_POD=$new_pod" \
-    -e "FUGUE_TEST_ISOLATED_ORIGIN_UNREACHABLE=$1" \
-    "$node" "$test_path" -test.run '^TestOriginVIPIsolatedCluster$' -test.v -test.timeout=20s
-}
-# EndpointSlice and route remain ready, while the client cannot connect. No
-# successful dispatch may be attested until actual forwarding is restored.
-docker exec "$node" iptables -t raw -I OUTPUT 1 -p tcp -d "$ip" --dport 8080 -m comment --comment "$namespace" -j DROP
-vip_fault=1
-run_dispatch 1
-docker exec "$node" iptables -t raw -D OUTPUT -p tcp -d "$ip" --dport 8080 -m comment --comment "$namespace" -j DROP
-vip_fault=""
-run_dispatch 0
+# Keep the same Worker and publication alive across the VIP outage and
+# restoration so the test can confirm the fate of the previous receipt.
+docker exec -e "FUGUE_TEST_ISOLATED_ORIGIN_SERVICE=$ip:8080" -e "FUGUE_TEST_ISOLATED_ORIGIN_POD=$new_pod" \
+  -e "FUGUE_TEST_ISOLATED_ORIGIN_FAULT=$namespace" \
+  "$node" "$test_path" -test.run '^TestOriginVIPIsolatedCluster$' -test.v -test.timeout=20s

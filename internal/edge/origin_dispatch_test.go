@@ -42,14 +42,18 @@ func TestOriginDispatchThroughRealHTTPHeaders(t *testing.T) {
 	})}
 	defer server.Close()
 	go server.Serve(listener)
-	exerciseVIPDispatch(t, vipTestRoute(ip.String(), listener.Addr().(*net.TCPAddr).Port, time.Now()), "next-release-pod", false)
+	exerciseVIPDispatch(t, vipTestRoute(ip.String(), listener.Addr().(*net.TCPAddr).Port, time.Now()), "next-release-pod", http.StatusBadGateway, func() {
+		if err := server.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}, nil)
 }
 
-func exerciseVIPDispatch(t *testing.T, route model.EdgeRouteBinding, wantPod string, unreachable bool) {
+func exerciseVIPDispatch(t *testing.T, route model.EdgeRouteBinding, wantPod string, faultStatus int, withdraw, restore func()) {
 	t.Helper()
 	s := originProbeService(t)
 	s.RouteBundleSource = vipTestConfig()
-	if unreachable {
+	if faultStatus == http.StatusGatewayTimeout {
 		// Exercise a real literal-IP dial timeout before the inbound
 		// request deadline, so a stalled fixture cannot mimic the fault.
 		s.originServiceLiteralDial = (&net.Dialer{Timeout: 2 * time.Second}).DialContext
@@ -81,36 +85,74 @@ func exerciseVIPDispatch(t *testing.T, route model.EdgeRouteBinding, wantPod str
 		t.Fatalf("route load claimed dispatch before a request: status=%d headers=%v", w.Code, w.Header())
 	}
 	policyAt := time.Now().UTC()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	req := httptest.NewRequest(http.MethodGet, "http://app.example.test/", nil).WithContext(ctx)
-	resp := httptest.NewRecorder()
-	s.ProxyHandler().ServeHTTP(resp, req)
-	if unreachable {
-		proof := probe(true)
-		if resp.Code != http.StatusGatewayTimeout || proof.Code != http.StatusNoContent || proof.Header().Get(routeproof.OriginDispatchHeader) != "" {
-			t.Fatalf("unreachable VIP: request status=%d, proof status=%d headers=%v", resp.Code, proof.Code, proof.Header())
+	requestOrigin := func() *httptest.ResponseRecorder {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		req := httptest.NewRequest(http.MethodGet, "http://app.example.test/", nil).WithContext(ctx)
+		resp := httptest.NewRecorder()
+		s.ProxyHandler().ServeHTTP(resp, req)
+		return resp
+	}
+	confirmOrigin := func() {
+		resp := requestOrigin()
+		if resp.Code != http.StatusOK || strings.TrimSpace(resp.Body.String()) != wantPod {
+			t.Fatalf("direct request reached wrong destination: status=%d body=%q", resp.Code, resp.Body.String())
 		}
-		t.Log("unreachable VIP returned 504 and did not yield a positive dispatch proof")
-		return
+		if w := probe(false); w.Code != http.StatusNoContent || w.Header().Get(routeproof.OriginDispatchHeader) != "" {
+			t.Fatalf("public proof disclosed passive evidence: status=%d", w.Code)
+		}
+		w := probe(true)
+		proof, err := routeprobe.ParseResponse(w.Result(), nonce, time.Now())
+		if err != nil || proof.OriginDispatch == nil || !proof.OriginDispatch.Valid(time.Now(), policyAt) ||
+			proof.OriginDispatch.Identity != routeproof.OriginDispatchIdentity(route, route.Upstreams[0]) {
+			t.Fatalf("successful request did not yield exact VIP evidence: proof=%+v err=%v", proof, err)
+		}
+		if os.Getenv("FUGUE_TEST_ISOLATED_ORIGIN_SERVICE") != "" {
+			t.Logf("isolated dispatch: pod=%s bundle=%s identity=%s", wantPod, proof.Version, proof.OriginDispatch.Identity)
+		}
 	}
-	if resp.Code != http.StatusOK || strings.TrimSpace(resp.Body.String()) != wantPod {
-		t.Fatalf("direct request reached wrong destination: status=%d body=%q", resp.Code, resp.Body.String())
-	}
-	if w := probe(false); w.Code != http.StatusNoContent || w.Header().Get(routeproof.OriginDispatchHeader) != "" {
-		t.Fatalf("public proof disclosed passive evidence: status=%d", w.Code)
-	}
-	w := probe(true)
-	proof, err := routeprobe.ParseResponse(w.Result(), nonce, time.Now())
-	if err != nil || proof.OriginDispatch == nil || !proof.OriginDispatch.Valid(time.Now(), policyAt) ||
-		proof.OriginDispatch.Identity != routeproof.OriginDispatchIdentity(route, route.Upstreams[0]) {
-		t.Fatalf("successful request did not yield exact VIP evidence: proof=%+v err=%v", proof, err)
-	}
-	if os.Getenv("FUGUE_TEST_ISOLATED_ORIGIN_SERVICE") != "" {
-		t.Logf("isolated dispatch: pod=%s bundle=%s identity=%s", wantPod, proof.Version, proof.OriginDispatch.Identity)
+	confirmOrigin()
+	if withdraw != nil {
+		withdraw()
+		if w := requestOrigin(); w.Code != faultStatus {
+			t.Fatalf("withdrawn origin returned %d; want %d", w.Code, faultStatus)
+		}
+		// A previous good response is not proof after a later failed dial.
+		if w := probe(true); w.Code != http.StatusNoContent || w.Header().Get(routeproof.OriginDispatchHeader) != "" {
+			t.Fatalf("withdrawn origin reused a previous dispatch: status=%d headers=%v", w.Code, w.Header())
+		}
+		t.Logf("VIP returned %d and invalidated the previous dispatch proof", faultStatus)
+		if restore != nil {
+			restore()
+			if w := probe(true); w.Code != http.StatusNoContent || w.Header().Get(routeproof.OriginDispatchHeader) != "" {
+				t.Fatal("restoration without a new request issued a dispatch proof")
+			}
+			policyAt = time.Now().UTC()
+			confirmOrigin()
+		}
 	}
 	publish("successor")
 	if w := probe(true); w.Code != http.StatusNoContent || w.Header().Get(routeproof.OriginDispatchHeader) != "" {
 		t.Fatal("new publication inherited old dispatch evidence")
+	}
+}
+
+func TestOriginDispatchDoesNotReinstateAnOlderSuccess(t *testing.T) {
+	s := &Service{}
+	id := "sha256:" + strings.Repeat("a", 64)
+	now := time.Now()
+	obs := edgeProxyObservation{OriginDispatch: id, BundleVersion: "first", ReleaseRole: model.AppReleaseRoleStable, TrafficWeight: 100}
+	key := originDispatchCacheKey("first", id)
+	obs.ReceivedAt, obs.StatusCode, obs.OriginDispatchDialFailed = now.Add(-time.Second), http.StatusBadGateway, true
+	s.recordOriginDispatch(obs)
+	obs.ReceivedAt, obs.StatusCode, obs.OriginDispatchDialFailed = now.Add(-2*time.Second), http.StatusOK, false
+	s.recordOriginDispatch(obs)
+	if got := s.originDispatches[key]; got.confirmed || !got.at.Equal(now.Add(-time.Second)) {
+		t.Fatalf("an earlier success hid a later failure: %+v", got)
+	}
+	obs.ReceivedAt = now
+	s.recordOriginDispatch(obs)
+	if got := s.originDispatches[key]; !got.confirmed || !got.at.Equal(now) {
+		t.Fatalf("a new success failed to restore evidence: %+v", got)
 	}
 }

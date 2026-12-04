@@ -95,7 +95,7 @@ type Service struct {
 	proxyBase                     http.RoundTripper
 	originServiceLiteralDial      edgeOriginDialFunc
 	originDispatchMu              sync.Mutex
-	originDispatches              map[string]time.Time
+	originDispatches              map[string]originDispatchResult
 	originDispatchSweepAfter      time.Time
 	originRelay                   *edgeOriginRelay // assigned before serving starts
 	proxyTransportMu              sync.Mutex
@@ -487,6 +487,7 @@ type edgeProxyObservation struct {
 	OriginConnectionIdle        time.Duration
 	OriginTransportErrorKind    string
 	OriginResolutionMode        string
+	OriginDispatchDialFailed    bool
 	OriginDispatch              string
 	OriginTLSProtocol           string
 	OriginTLSErrorKind          string
@@ -2931,17 +2932,22 @@ func (t *edgeProxyTransport) RoundTrip(req *http.Request) (*http.Response, error
 	}
 	recordEdgeOriginBindingError(err)
 	if t.observation != nil {
+		var dialErr *net.OpError
+		vipDialFailed := directTarget.IsValid() && req.Context().Err() == nil && errors.As(err, &dialErr) &&
+			dialErr.Op == "dial" && !edgeOriginBindingError(err)
 		t.observation.withOriginTraceUpdate(func(observed *edgeProxyObservation) {
 			observed.Upstream = time.Since(started)
 			observed.OriginTransportErrorKind = originTransportErrorKind(err)
 			if resp != nil && observed.OriginTTFB <= 0 {
 				observed.OriginTTFB = observed.Upstream
 			}
-			if err == nil && resp != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 &&
+			vipSucceeded := err == nil && resp != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 &&
 				directTarget.IsValid() && observed.OriginGotConn && !observed.OriginConnectionReused &&
-				observed.OriginWroteRequest && observed.OriginRequestWriteErr == "" && observed.OriginRemoteAddr == directTarget.String() {
+				observed.OriginWroteRequest && observed.OriginRequestWriteErr == "" && observed.OriginRemoteAddr == directTarget.String()
+			if vipSucceeded || (vipDialFailed && !observed.OriginGotConn) {
 				upstream := selectedOriginUpstream(observed.Route, observed.ReleaseID)
 				observed.OriginDispatch = routeproof.OriginDispatchIdentity(observed.Route, upstream)
+				observed.OriginDispatchDialFailed = !vipSucceeded
 			}
 		})
 		if resp != nil && resp.StatusCode != http.StatusSwitchingProtocols && resp.Body != nil {
