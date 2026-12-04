@@ -165,6 +165,7 @@ runs:
           git diff --exit-code HEAD origin/main -- "$dir" deploy/releases/observation-identity \
             .github/actions/deploy-declarative-component/action.yml scripts/check_passive_asn_backend_stage.py \
             scripts/test_check_passive_asn_backend_stage.py scripts/test_passive_asn_backend_policy.py \
+            scripts/test_prestage_passive_asn_front_accounts.py \
             scripts/test_prepare_passive_asn_server_diagnostics.py \
             scripts/passive_asn_backend_policy.py scripts/prepare_passive_asn_server_diagnostics.py \
             scripts/prepare_observation_worker_diagnostic_wiring.py scripts/prestage_passive_asn_front_accounts.py \
@@ -174,7 +175,7 @@ runs:
           ns="$(jq -er --arg id "$COMPONENT" '.releases[]|select(.component==$id)|.workload.namespace' "$PLAN")"
           lkg="$(mktemp "$RUNNER_TEMP/fugue-diagnostic-backend-lkg.XXXXXXXX")"
           git show "$previous:$dir/resources.json" >"$lkg"
-          python3 -B -m unittest scripts.test_check_passive_asn_backend_stage scripts.test_passive_asn_backend_policy scripts.test_prepare_passive_asn_server_diagnostics
+          python3 -B -m unittest scripts.test_check_passive_asn_backend_stage scripts.test_passive_asn_backend_policy scripts.test_prepare_passive_asn_server_diagnostics scripts.test_prestage_passive_asn_front_accounts
           python3 -B -m scripts.check_passive_asn_backend_stage "$lkg" "$dir/resources.json" "$config" --workload "$target" --namespace "$ns"
         fi
     - name: Execute one direct declarative component atom

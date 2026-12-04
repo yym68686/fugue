@@ -1,6 +1,7 @@
 from copy import deepcopy
 import subprocess
 import unittest
+from unittest.mock import Mock, patch
 
 from scripts import prestage_passive_asn_front_accounts as accounts
 
@@ -47,16 +48,14 @@ class Cluster:
         self.denials = []
         self.forbid = False
 
-    def run(self, verb, *args, denial=False, body=None):
+    def run(self, verb, *args, body=None):
         if verb == "get" and args[0] == "endpointslices":
             return deepcopy(self.endpoints)
         if verb == "get":
             return deepcopy(self.live[args[0]].get(args[1]))
-        if verb == "auth" and denial and not self.forbid:
-            self.denials.append(args)
-            return None
-        if verb == "auth":
-            raise ValueError("unexpected authorization")
+        if verb == "create" and body["kind"] == "SubjectAccessReview":
+            self.denials.append(body["spec"])
+            return {**deepcopy(body), "status": {"allowed": self.forbid}}
         if verb == "create" and body["kind"] == "ServiceAccount":
             item = deepcopy(body)
             if "--dry-run=server" not in args:
@@ -108,7 +107,36 @@ class FrontAccountPrestageTest(unittest.TestCase):
         retried = accounts.prestage(config, apply=True, run=cluster.run, before_write=lambda: None)
         self.assertEqual(retried["existing"], applied["created"])
         self.assertEqual(len(cluster.writes), 1)
-        self.assertTrue(any("--subresource=token" in check for check in cluster.denials))
+        self.assertTrue(any(check["resourceAttributes"].get("subresource") == "token" for check in cluster.denials))
+
+    def test_effective_review_uses_exact_account_groups_and_scopes(self):
+        cluster = Cluster()
+        accounts.no_access(NS, TARGET["workload"], cluster.run)
+        self.assertEqual(len(cluster.denials), 8)
+        for check in cluster.denials:
+            self.assertEqual(check["user"], f"system:serviceaccount:{NS}:{TARGET['workload']}")
+            self.assertEqual(check["groups"], ["system:authenticated", "system:serviceaccounts", f"system:serviceaccounts:{NS}"])
+        self.assertEqual(cluster.denials[3]["resourceAttributes"], {"verb": "list", "resource": "secrets"})
+        self.assertEqual(cluster.denials[7]["resourceAttributes"], {"verb": "create", "resource": "tokenreviews",
+                                                                  "group": "authentication.k8s.io"})
+
+    def test_review_backend_error_or_indeterminate_is_not_denial(self):
+        for status in ({}, {"allowed": 0}, {"allowed": True}, {"allowed": False, "evaluationError": "timeout"},
+                       {"allowed": False, "denied": "false"}, None):
+            def run(*_, body):
+                return {**body, "status": status}
+            with self.subTest(status=status), self.assertRaisesRegex(ValueError, "cannot prove effective permission denial"):
+                accounts.no_access(NS, TARGET["workload"], run)
+        with self.assertRaisesRegex(ValueError, "authorization review unavailable"):
+            accounts.no_access(NS, TARGET["workload"], Mock(side_effect=ValueError("forbidden to review")))
+
+    def test_kubectl_only_accepts_successful_api_reviews(self):
+        response = '{"status":{"allowed":false}}'
+        with patch.object(accounts.subprocess, "run", return_value=Mock(returncode=0, stdout=response, stderr="Warning: fixture")):
+            self.assertEqual(accounts.kube("create", "-f", "-"), {"status": {"allowed": False}})
+        with patch.object(accounts.subprocess, "run", return_value=Mock(returncode=1, stdout=response)):
+            with self.assertRaisesRegex(ValueError, "Kubernetes create failed"):
+                accounts.kube("create", "-f", "-")
 
     def test_refuses_drift_bare_apply_and_inherited_authority_before_writing(self):
         for change in ("endpoint", "daemonset", "account", "identity", "authority", "guard", "stale"):

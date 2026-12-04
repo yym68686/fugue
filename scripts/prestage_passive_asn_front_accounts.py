@@ -43,14 +43,10 @@ def declaration(raw):
     return raw
 
 
-def kube(*args, body=None, denial=False):
+def kube(*args, body=None):
     result = subprocess.run(["kubectl", "--request-timeout=8s", *args],
                             input=json.dumps(body) if body is not None else None,
                             text=True, capture_output=True, timeout=12)
-    if denial:
-        if (result.returncode, result.stdout.strip(), result.stderr.strip()) == (1, "no", ""):
-            return
-        raise ValueError("cannot prove effective permission denial: " + " ".join(args[args.index("can-i") + 1:]))
     if result.returncode:
         raise ValueError("Kubernetes " + args[0] + " failed for Front account prestage")
     return json.loads(result.stdout) if result.stdout.strip() else None
@@ -129,18 +125,34 @@ def account_uid(live, desired):
 
 
 def no_access(ns, name, run):
+    if not valid(NAME, ns) or not valid(NAME, name):
+        raise ValueError("invalid diagnostic ServiceAccount identity")
     subject = f"system:serviceaccount:{ns}:{name}"
-    args = ("auth", "can-i", "--as=" + subject, "--as-group=system:authenticated",
-            "--as-group=system:serviceaccounts", "--as-group=system:serviceaccounts:" + ns)
-    for verb, target, scope in (
-        ("list", "services", ("-n", ns)), ("list", "pods", ("-n", ns)),
-        ("get", "secrets", ("-n", ns)), ("list", "secrets", ("--all-namespaces",)),
-        ("create", "serviceaccounts", ("-n", ns, "--subresource=token")),
-        ("create", "pods", ("-n", ns, "--subresource=exec")),
-        ("patch", "daemonsets.apps", ("-n", ns)),
-        ("create", "tokenreviews.authentication.k8s.io", ("--all-namespaces",)),
+    groups = ["system:authenticated", "system:serviceaccounts", "system:serviceaccounts:" + ns]
+    for verb, resource, scope in (
+        ("list", "services", {"namespace": ns}), ("list", "pods", {"namespace": ns}),
+        ("get", "secrets", {"namespace": ns}), ("list", "secrets", {}),
+        ("create", "serviceaccounts", {"namespace": ns, "subresource": "token"}),
+        ("create", "pods", {"namespace": ns, "subresource": "exec"}),
+        ("patch", "daemonsets", {"namespace": ns, "group": "apps"}),
+        ("create", "tokenreviews", {"group": "authentication.k8s.io"}),
     ):
-        run(*args, verb, target, *scope, denial=True)
+        # SubjectAccessReview is an authorization query, not a persisted
+        # resource or a token mint. It distinguishes denial from API errors
+        # without parsing kubectl's stderr or requiring impersonation.
+        request = {"apiVersion": "authorization.k8s.io/v1", "kind": "SubjectAccessReview", "spec": {
+            "user": subject, "groups": groups, "resourceAttributes": {"verb": verb, "resource": resource, **scope},
+        }}
+        check = f"{verb} {resource}" + ("/" + scope["subresource"] if "subresource" in scope else "")
+        try:
+            review = run("create", "-f", "-", "-o", "json", body=request)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            raise ValueError(f"authorization review unavailable for {subject}: {check}") from exc
+        if (not isinstance(review, dict) or any(review.get(k) != request[k] for k in ("apiVersion", "kind", "spec"))
+                or not isinstance(review.get("status"), dict)
+                or review["status"].get("allowed") is not False or review["status"].get("evaluationError", "") != ""
+                or type(review["status"].get("denied", False)) is not bool):
+            raise ValueError(f"cannot prove effective permission denial for {subject}: {check}")
 
 
 def require_current_release(revision, *, git=subprocess.check_output):
