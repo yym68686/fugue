@@ -1,0 +1,90 @@
+"""Execute a bounded read-only comparison and revoke both temporary grants."""
+
+from scripts import verify_passive_asn_comparison as verify
+from scripts.passive_asn_comparison_access import comparison_access_sql
+from scripts.provision_observation_worker_database import ProvisionError
+
+
+class ComparisonTrial:
+    """The declarative release supplies independently verified live inputs.
+
+    `prove_standby` pins the admitted Worker, exact rollback image, usable
+    credential and current serving fleet while data access is denied.
+    `worker_identity` re-observes the same Worker processes and rollback.
+    `observe_match` must call the live comparison verifier with that exact
+    Worker and the independently admitted serving backends. Neither callable
+    is allowed to publish production state.
+    """
+
+    def __init__(self, provision, inventory, *, prove_standby, worker_identity, observe_match):
+        self.provision = provision
+        self.inventory = inventory
+        self.prove_standby = prove_standby
+        self.worker_identity = worker_identity
+        self.observe_match = observe_match
+
+    def database(self):
+        self.inventory.cluster()
+        primary = self.provision.find_primary()
+        secret = self.provision.get("secret", self.provision.config["secret"])
+        secret_uid, _ = self.provision.credential(secret)
+        if self.provision.find_primary() != primary:
+            raise ProvisionError("Passive ASN primary changed before the capability transaction")
+        return primary, secret_uid
+
+    def acl(self, primary, secret_uid, *, enabled):
+        self.provision.sql(primary[0], comparison_access_sql(self.provision, secret_uid, enabled=enabled))
+        if self.provision.find_primary() != primary:
+            raise ProvisionError("Passive ASN primary changed after the capability transaction")
+        return verify.observe_access(self.provision, primary, enabled=enabled)
+
+    def compensate(self, secret_uid, *, database_armed=True):
+        """Can be retried after failover on the same bound cluster and login."""
+        failures = []
+        if database_armed:
+            try:
+                primary, current_secret = self.database()
+                if current_secret != secret_uid:
+                    raise ProvisionError("Passive ASN database login incarnation changed")
+                self.acl(primary, secret_uid, enabled=False)
+            except (KeyError, OSError, TypeError, ValueError, ProvisionError):
+                failures.append("database reads")
+        try:
+            self.inventory.compensate()
+        except (KeyError, OSError, TypeError, ValueError, ProvisionError):
+            failures.append("Kubernetes reads")
+        if failures:
+            raise ProvisionError("Passive ASN trial revocation is unproven for " + " and ".join(failures))
+
+    def run(self):
+        primary, secret_uid = self.database()
+        self.inventory.verify(enabled=False)
+        verify.observe_access(self.provision, primary, enabled=False)
+        expected_worker = self.prove_standby()
+        if expected_worker is None or self.worker_identity() != expected_worker or self.database() != (primary, secret_uid):
+            raise ProvisionError("Passive ASN trial standby identity changed before granting access")
+
+        database_armed = False
+        try:
+            # Install RBAC first. The Worker still cannot retrieve its bounded
+            # comparison input until the separately fenced SQL grant executes.
+            self.inventory.grant()
+            if self.worker_identity() != expected_worker or self.database() != (primary, secret_uid):
+                raise ProvisionError("Passive ASN trial identity changed before granting database access")
+            # A lost SQL response cannot distinguish rollback from commit.
+            database_armed = True
+            if self.acl(primary, secret_uid, enabled=True) != "api":
+                raise ProvisionError("Passive ASN trial changed API custody")
+            result = self.observe_match()
+            if (result.get("owner") != "api" or result.get("classification") != "matched"
+                    or result.get("dnsDecisionParity") != "not_checked"
+                    or self.worker_identity() != expected_worker or self.database() != (primary, secret_uid)):
+                raise ProvisionError("Passive ASN trial did not prove classification under stable API custody")
+            self.inventory.verify(enabled=True)
+        finally:
+            # Report a successful trial only after compensating both grants.
+            # The caller must also arrange separate re-entrant compensation
+            # for a lost Actions process; a Python finally is not crash-safe.
+            self.compensate(secret_uid, database_armed=database_armed)
+
+        return {**result, "comparisonReadAccessRevoked": True, "checkpointWrite": False}

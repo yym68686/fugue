@@ -180,6 +180,16 @@ this access by account name, so the release must verify the expected account
 UID against the cluster, check effective permissions, and remove the exact
 bindings during rollback rather than relying on account replacement.
 
+The bounded comparison helpers in `scripts/passive_asn_comparison_trial.py`
+and `scripts/passive_asn_inventory_release.py` stage those grants only after
+verifying the denied Worker, then revoke both grants after a match or a
+failed comparison. Kubernetes compensation removes only the reviewed atom's
+objects using UID and resource-version preconditions, with bindings removed
+first. The release entrypoint must still serialize comparison attempts, pin
+the database credential incarnation, and arrange independent compensation
+for a lost runner before invoking these helpers in production. A matched
+classification is not DNS decision parity or proof of ownership transfer.
+
 The worker has a dedicated ServiceAccount so the signer can pin a unique
 account UID before the enrollment release. Standby gives that account no
 RBAC, no projected token and no diagnostic credential or signing material.
