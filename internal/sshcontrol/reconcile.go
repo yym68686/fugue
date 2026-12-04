@@ -90,6 +90,7 @@ func (reconciler *Reconciler) reconcile(ctx context.Context, tenantID, appID str
 	}
 	defer clear(privateKey)
 	var inventory []model.SSHKey
+	var resolvedSlot string
 	if intent.Spec.Enabled {
 		inventory, err = reconciler.Store.ListSSHKeys(tenantID, false)
 		if err != nil {
@@ -175,6 +176,7 @@ func (reconciler *Reconciler) reconcile(ctx context.Context, tenantID, appID str
 			reconcileErrors = append(reconcileErrors, err)
 		} else {
 			wanted := managedssh.SlotID(identity.ID, target, release)
+			resolvedSlot = wanted
 			if state.Candidate != nil && state.Candidate.ID != wanted && len(state.Draining) < 8 {
 				obsolete := *state.Candidate
 				obsolete.DrainingSince = &now
@@ -233,9 +235,31 @@ func (reconciler *Reconciler) reconcile(ctx context.Context, tenantID, appID str
 			return err
 		}
 	}
+	canSelect := func(slot managedssh.ServingSlot) bool {
+		if slot.Release.NodeAddress != managedssh.LocalNodeAddress {
+			return true
+		}
+		gate, implemented := reconciler.Runtime.(interface {
+			candidateMayServe(managedssh.ServingSlot) bool
+		})
+		return implemented && resolvedSlot == slot.ID && gate.candidateMayServe(slot)
+	}
 	for _, slot := range state.Slots() {
 		if err := reconciler.Runtime.Apply(ctx, slot, privateKey, signer.PublicKeys); err != nil {
 			reconcileErrors = append(reconcileErrors, fmt.Errorf("apply managed SSH slot %s: %w", slot.ID, err))
+			continue
+		}
+		if state.Candidate != nil && slot.ID == state.Candidate.ID && !canSelect(slot) {
+			// A staged node runtime can boot and run its independent readiness
+			// probe, but must not acquire evidence that the activation API uses.
+			if slot.Verified(reconciler.currentTime()) {
+				state.Candidate.Evidence = nil
+				state.Candidate.LastValidEvidence = nil
+				state.Revision++
+				if err := reconciler.Store.SaveManagedSSHControl(state.Revision-1, state); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		checkTime := reconciler.currentTime()
@@ -276,7 +300,7 @@ func (reconciler *Reconciler) reconcile(ctx context.Context, tenantID, appID str
 			return err
 		}
 	}
-	if intent.Spec.Enabled && state.Active != nil && state.Candidate != nil && state.Candidate.Verified(reconciler.currentTime()) && !state.RollbackHold {
+	if intent.Spec.Enabled && state.Active != nil && state.Candidate != nil && canSelect(*state.Candidate) && state.Candidate.Verified(reconciler.currentTime()) && !state.RollbackHold {
 		binding, err := reconciler.Store.GetManagedSSHBinding(tenantID, appID)
 		if err == nil {
 			var activated managedssh.ControlState

@@ -13,6 +13,9 @@ import (
 
 var ErrCandidateUnverified = errors.New("managed SSH candidate lacks fresh bound serving evidence")
 
+const LocalNodeSocketPath = "/run/fugue/node-transport/exec.sock"
+const LocalNodeAddress = "unix:" + LocalNodeSocketPath
+
 type RuntimeRelease struct {
 	Image         string `json:"image"`
 	HelperDigest  string `json:"helper_digest"`
@@ -20,6 +23,7 @@ type RuntimeRelease struct {
 	NodeAddress   string `json:"node_address,omitempty"`
 	NodeIdentity  string `json:"node_identity,omitempty"`
 	NodeTLSSecret string `json:"node_tls_secret,omitempty"`
+	NodeName      string `json:"node_name,omitempty"`
 }
 
 type CandidateEvidence struct {
@@ -71,9 +75,20 @@ type ControlState struct {
 
 var imageDigestPattern = regexp.MustCompile(`^[^\s]+@sha256:[a-f0-9]{64}$`)
 var sha256DigestPattern = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
+var nodeDNSName = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$`)
 
 func ValidateRuntimeRelease(release RuntimeRelease) error {
 	if !imageDigestPattern.MatchString(release.Image) || !sha256DigestPattern.MatchString(release.HelperDigest) || (release.Architecture != "amd64" && release.Architecture != "arm64") {
+		return ErrConfiguration
+	}
+	if release.NodeAddress == LocalNodeAddress {
+		if len(release.NodeName) > 253 || len(release.NodeIdentity) > 253 || !nodeDNSName.MatchString(release.NodeName) ||
+			!nodeDNSName.MatchString(release.NodeIdentity) || release.NodeTLSSecret != "" {
+			return ErrConfiguration
+		}
+		return nil
+	}
+	if release.NodeName != "" {
 		return ErrConfiguration
 	}
 	if release.NodeAddress != "" || release.NodeIdentity != "" || release.NodeTLSSecret != "" {

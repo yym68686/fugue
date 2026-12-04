@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -55,15 +56,19 @@ type KubernetesOptions struct {
 	RequiredEdges            []EdgeConsumer                       `json:"required_edges,omitempty"`
 	RollbackRetentionSeconds int                                  `json:"rollback_retention_seconds,omitempty"`
 	NodeExecutors            []NodeExecutorEnrollment             `json:"node_executors,omitempty"`
+	LocalNodeReleases        map[string]managedssh.RuntimeRelease `json:"local_node_releases,omitempty"`
 }
 
 type NodeExecutorEnrollment struct {
-	Target      managedssh.Target `json:"target"`
-	Node        string            `json:"node"`
-	Address     string            `json:"address"`
-	TLSIdentity string            `json:"tls_identity"`
-	TLSSecret   string            `json:"tls_secret"`
+	Target       managedssh.Target `json:"target"`
+	Node         string            `json:"node"`
+	Address      string            `json:"address"`
+	TLSIdentity  string            `json:"tls_identity"`
+	TLSSecret    string            `json:"tls_secret,omitempty"`
+	ActivateSlot string            `json:"activate_slot,omitempty"`
 }
+
+var nodeActivationSlot = regexp.MustCompile(`^ssh-[a-f0-9]{32}$`)
 
 type EdgeConsumer struct {
 	EdgeID        string                    `json:"edge_id"`
@@ -139,26 +144,45 @@ func (runtime *KubernetesRuntime) options() (KubernetesOptions, error) {
 			return options, managedssh.ErrConfiguration
 		}
 	}
-	for architecture, release := range options.Releases {
-		if release.Architecture != architecture || release.NodeAddress != "" || managedssh.ValidateRuntimeRelease(release) != nil {
+	for _, releases := range []map[string]managedssh.RuntimeRelease{options.Releases, options.LocalNodeReleases} {
+		if len(releases) > 2 {
 			return options, managedssh.ErrConfiguration
+		}
+		for architecture, release := range releases {
+			if release.Architecture != architecture || release.NodeAddress != "" || managedssh.ValidateRuntimeRelease(release) != nil {
+				return options, managedssh.ErrConfiguration
+			}
 		}
 	}
 	seen := map[[2]string]bool{}
 	secrets := map[string]bool{}
+	activations := map[string]bool{}
 	if len(options.NodeExecutors) > 64 {
 		return options, managedssh.ErrConfiguration
 	}
 	for _, enrollment := range options.NodeExecutors {
 		key := [2]string{enrollment.Target.TenantID, enrollment.Target.AppID}
-		if key[0] == "" || key[1] == "" || seen[key] || secrets[enrollment.TLSSecret] ||
+		if key[0] == "" || key[1] == "" || seen[key] ||
 			enrollment.Target.PodUID == "" || enrollment.Target.ContainerID == "" || enrollment.Address == "" ||
 			len(validation.IsDNS1123Subdomain(enrollment.Node)) != 0 ||
-			len(validation.IsDNS1123Subdomain(enrollment.TLSIdentity)) != 0 ||
-			len(validation.IsDNS1123Subdomain(enrollment.TLSSecret)) != 0 {
+			len(validation.IsDNS1123Subdomain(enrollment.TLSIdentity)) != 0 {
 			return options, managedssh.ErrConfiguration
 		}
-		seen[key], secrets[enrollment.TLSSecret] = true, true
+		seen[key] = true
+		if enrollment.Address == managedssh.LocalNodeAddress {
+			if len(options.LocalNodeReleases) == 0 || enrollment.TLSSecret != "" ||
+				(enrollment.ActivateSlot != "" && (!nodeActivationSlot.MatchString(enrollment.ActivateSlot) || activations[enrollment.ActivateSlot])) {
+				return options, managedssh.ErrConfiguration
+			}
+			if enrollment.ActivateSlot != "" {
+				activations[enrollment.ActivateSlot] = true
+			}
+		} else {
+			if enrollment.ActivateSlot != "" || secrets[enrollment.TLSSecret] || len(validation.IsDNS1123Subdomain(enrollment.TLSSecret)) != 0 {
+				return options, managedssh.ErrConfiguration
+			}
+			secrets[enrollment.TLSSecret] = true
+		}
 	}
 	return options, nil
 }
@@ -203,6 +227,13 @@ func (runtime *KubernetesRuntime) Resolve(ctx context.Context, app model.App, in
 		if enrollment.Target != target || enrollment.Node != pod.Spec.NodeName {
 			return target, managedssh.RuntimeRelease{}, managedssh.ErrUnauthorized
 		}
+		if enrollment.Address == managedssh.LocalNodeAddress {
+			release, exists = options.LocalNodeReleases[node.Status.NodeInfo.Architecture]
+			if !exists {
+				return target, release, managedssh.ErrCapabilities
+			}
+			release.NodeName = pod.Spec.NodeName
+		}
 		release.NodeAddress, release.NodeIdentity, release.NodeTLSSecret = enrollment.Address, enrollment.TLSIdentity, enrollment.TLSSecret
 		if err := managedssh.ValidateRuntimeRelease(release); err != nil {
 			return target, managedssh.RuntimeRelease{}, err
@@ -210,6 +241,21 @@ func (runtime *KubernetesRuntime) Resolve(ctx context.Context, app model.App, in
 		break
 	}
 	return target, release, nil
+}
+
+func (runtime *KubernetesRuntime) candidateMayServe(slot managedssh.ServingSlot) bool {
+	options, err := runtime.options()
+	if err != nil {
+		return false
+	}
+	for _, enrollment := range options.NodeExecutors {
+		if enrollment.Address == managedssh.LocalNodeAddress && enrollment.ActivateSlot == slot.ID &&
+			enrollment.Target == slot.Artifact.Configuration.Target && enrollment.Node == slot.Release.NodeName &&
+			enrollment.TLSIdentity == slot.Release.NodeIdentity {
+			return true
+		}
+	}
+	return false
 }
 
 func (runtime *KubernetesRuntime) Apply(ctx context.Context, slot managedssh.ServingSlot, privateKey []byte, trust map[string]ed25519.PublicKey) error {
@@ -237,6 +283,7 @@ func (runtime *KubernetesRuntime) Apply(ctx context.Context, slot managedssh.Ser
 	}
 	plan := sshdeployment.DeploymentPlan{Name: slot.ID, Namespace: slot.Namespace, Image: slot.Release.Image, HelperDigest: slot.Release.HelperDigest, Architecture: slot.Release.Architecture, ArtifactSecret: slot.ID + "-artifact", TrustSecret: slot.ID + "-trust", HostKeySecret: slot.ID + "-identity", StateClaim: slot.ID + "-state", APIServerCIDR: options.APIServers[0].CIDR, APIServerPort: options.APIServers[0].Port, AdditionalAPIServers: options.APIServers[1:], IngressNamespace: options.IngressNamespace, IngressPodLabels: options.IngressPodLabels, IngressCIDRs: options.IngressCIDRs, ControllerNamespace: options.ControllerNamespace, ControllerPodLabels: options.ControllerPodLabels, Target: configuration.Target}
 	plan.NodeAddress, plan.NodeIdentity, plan.NodeTLSSecret = slot.Release.NodeAddress, slot.Release.NodeIdentity, slot.Release.NodeTLSSecret
+	plan.NodeName = slot.Release.NodeName
 	objects, err := sshdeployment.DeploymentObjects(plan)
 	if err != nil {
 		return err
@@ -262,6 +309,20 @@ func (runtime *KubernetesRuntime) Apply(ctx context.Context, slot managedssh.Ser
 		secret.Labels = slotLabels(slot)
 		if err := runtime.applySecret(ctx, slot, secret); err != nil {
 			return err
+		}
+	}
+	if slot.Release.NodeAddress == managedssh.LocalNodeAddress {
+		if err := runtime.provisionNodeCredentials(ctx, slot); err != nil {
+			return err
+		}
+		agent, err := sshdeployment.NodeExecutorObjects(plan)
+		if err != nil {
+			return err
+		}
+		for _, object := range agent {
+			if err := runtime.applyObject(ctx, slot, object); err != nil {
+				return err
+			}
 		}
 	}
 	claim := corev1.PersistentVolumeClaim{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "PersistentVolumeClaim"}, ObjectMeta: metav1.ObjectMeta{Name: plan.StateClaim, Namespace: slot.Namespace, Labels: slotLabels(slot)}, Spec: corev1.PersistentVolumeClaimSpec{AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}, StorageClassName: &options.StateStorageClass, Resources: corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")}}}}

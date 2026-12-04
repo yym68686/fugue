@@ -45,10 +45,19 @@ class ManagedSSHImageTest(unittest.TestCase):
     def test_direct_acceptance_requires_continuity_and_authorization_evidence(self):
         passed = b"--- PASS: TestNodeSSHIsolatedContainerd"
         witness = b"verified existing SSH I/O across 60 seconds of unavailable API reads, denied new exec, and revoked old SSH during outage"
-        artifact.validate_direct_acceptance(witness + b"\n" + passed)
-        for incomplete in (b"", passed, witness, b"--- SKIP: TestNodeSSHIsolatedContainerd"):
+        socket = b"node-local Unix mTLS transport verified"
+        artifact.validate_direct_acceptance(witness + b"\n" + passed + b"\n" + socket)
+        for incomplete in (b"", passed, witness, witness + passed, b"--- SKIP: TestNodeSSHIsolatedContainerd"):
             with self.assertRaises(ValueError):
                 artifact.validate_direct_acceptance(incomplete)
+
+    def test_local_candidate_acceptance_requires_deployed_gateway(self):
+        passed = b"--- PASS: TestCandidatePublicationIsolatedKubernetes"
+        runtime = b"real node agent and credential-isolated gateway executed through the private Unix socket"
+        artifact.validate_local_candidate(passed + b"\n" + runtime)
+        for incomplete in (b"", passed, runtime):
+            with self.assertRaises(ValueError):
+                artifact.validate_local_candidate(incomplete)
 
     def test_timeout_cleans_descendants_holding_output_pipes(self):
         started=time.monotonic()

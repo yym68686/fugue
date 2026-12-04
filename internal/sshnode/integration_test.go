@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -109,7 +110,8 @@ func TestNodeSSHIsolatedContainerd(t *testing.T) {
 	ca := newAuthority(t)
 	nodeFiles, _ := ca.issue(t, nodeIdentity, 2, x509.ExtKeyUsageServerAuth)
 	gateway, pin := ca.issue(t, "gateway", 3, x509.ExtKeyUsageClientAuth)
-	nodeListener, err := net.Listen("tcp", "127.0.0.1:0")
+	socket := filepath.Join(t.TempDir(), "exec.sock")
+	nodeListener, err := ListenLocal(socket)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +125,7 @@ func TestNodeSSHIsolatedContainerd(t *testing.T) {
 		return stream, err
 	}}
 	go func() { _ = node.Serve(ctx, nodeListener) }()
-	open, err := Dialer(nodeListener.Addr().String(), nodeIdentity, gateway)
+	open, err := dialer("unix", socket, nodeIdentity, gateway)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,4 +236,5 @@ func TestNodeSSHIsolatedContainerd(t *testing.T) {
 		t.Fatal("revocation did not close direct runtime stream")
 	}
 	t.Log("verified existing SSH I/O across 60 seconds of unavailable API reads, denied new exec, and revoked old SSH during outage")
+	t.Log("node-local Unix mTLS transport verified")
 }

@@ -36,6 +36,7 @@ type DeploymentPlan struct {
 	NodeAddress          string
 	NodeIdentity         string
 	NodeTLSSecret        string
+	NodeName             string
 }
 
 type APIServerPeer struct {
@@ -130,6 +131,15 @@ func DeploymentObjects(plan DeploymentPlan) ([]any, error) {
 			"--node-executor-ca=/run/fugue/node/ca.pem", "--node-executor-cert=/run/fugue/node/tls.crt", "--node-executor-key=/run/fugue/node/tls.key")
 		container["volumeMounts"] = append(container["volumeMounts"].([]any),
 			map[string]any{"name": "node-tls", "mountPath": "/run/fugue/node", "readOnly": true})
+		if plan.NodeAddress == managedssh.LocalNodeAddress {
+			podSpec["affinity"] = exactNodeAffinity(plan.NodeName)
+			podSpec["volumes"] = append(podSpec["volumes"].([]any), secretVolume("node-tls", GatewaySecretName(plan.Name)),
+				socketVolume(plan.Name, "Directory"))
+			container["volumeMounts"] = append(container["volumeMounts"].([]any),
+				map[string]any{"name": "node-transport", "mountPath": "/run/fugue/node-transport", "readOnly": true})
+			policySpec["egress"] = []any{}
+			return []any{policy, account, service, deployment}, nil
+		}
 		podSpec["volumes"] = append(podSpec["volumes"].([]any), secretVolume("node-tls", plan.NodeTLSSecret))
 		host, portText, _ := net.SplitHostPort(plan.NodeAddress)
 		port, _ := strconv.Atoi(portText)
@@ -149,11 +159,14 @@ func DeploymentObjects(plan DeploymentPlan) ([]any, error) {
 func validateDeploymentPlan(plan DeploymentPlan) error {
 	if err := managedssh.ValidateRuntimeRelease(managedssh.RuntimeRelease{
 		Image: plan.Image, HelperDigest: plan.HelperDigest, Architecture: cmp.Or(plan.Architecture, "amd64"),
-		NodeAddress: plan.NodeAddress, NodeIdentity: plan.NodeIdentity, NodeTLSSecret: plan.NodeTLSSecret,
+		NodeAddress: plan.NodeAddress, NodeIdentity: plan.NodeIdentity, NodeTLSSecret: plan.NodeTLSSecret, NodeName: plan.NodeName,
 	}); err != nil {
 		return err
 	}
-	if plan.NodeAddress != "" && (len(validation.IsDNS1123Subdomain(plan.NodeIdentity)) != 0 ||
+	if plan.NodeAddress == managedssh.LocalNodeAddress && !localSlotName.MatchString(plan.Name) {
+		return managedssh.ErrConfiguration
+	}
+	if plan.NodeAddress != "" && plan.NodeAddress != managedssh.LocalNodeAddress && (len(validation.IsDNS1123Subdomain(plan.NodeIdentity)) != 0 ||
 		len(validation.IsDNS1123Subdomain(plan.NodeTLSSecret)) != 0 || plan.NodeTLSSecret == plan.HostKeySecret ||
 		plan.NodeTLSSecret == plan.ArtifactSecret || plan.NodeTLSSecret == plan.TrustSecret) {
 		return managedssh.ErrConfiguration

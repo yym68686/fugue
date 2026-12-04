@@ -189,6 +189,19 @@ func TestCandidatePublicationIsolatedKubernetes(test *testing.T) {
 		}
 	}
 	keys := []model.SSHKey{{ID: "test-user", TenantID: app.TenantID, Status: model.SSHKeyStatusActive, PublicKey: user.Identity.PublicKey, Fingerprint: user.Identity.Fingerprint}}
+	localNode := os.Getenv("FUGUE_SSH_TEST_LOCAL_NODE") == "required"
+	if localNode {
+		options.LocalNodeReleases = map[string]managedssh.RuntimeRelease{release.Architecture: release}
+		options.NodeExecutors = []NodeExecutorEnrollment{{Target: target, Node: node.Name, Address: managedssh.LocalNodeAddress, TLSIdentity: "node.fixture.invalid"}}
+		raw, _ = json.Marshal(options)
+		if err := os.WriteFile(runtimeFile, raw, 0o600); err != nil {
+			test.Fatal(err)
+		}
+		target, release, err = runtime.Resolve(ctx, app, intent, target)
+		if err != nil || release.NodeAddress != managedssh.LocalNodeAddress || release.NodeName != node.Name {
+			test.Fatal("node transport did not resolve the exact target", err)
+		}
+	}
 	serving, err := managedssh.CompileConfiguration(intent, identity.Identity, target, keys, 1, time.Now().UTC())
 	if err != nil {
 		test.Fatal(err)
@@ -224,8 +237,31 @@ func TestCandidatePublicationIsolatedKubernetes(test *testing.T) {
 	if !slot.Verified(time.Now().UTC()) {
 		test.Fatal("candidate evidence not bound")
 	}
-	if os.Getenv("FUGUE_SSH_TEST_NETWORK_POLICY") == "required" {
+	if os.Getenv("FUGUE_SSH_TEST_NETWORK_POLICY") == "required" && !localNode {
 		verifyCandidateNetworkIsolation(test, ctx, configuration, client, slot, namespace)
+	}
+	if localNode {
+		if runtime.candidateMayServe(slot) {
+			test.Fatal("stage-only enrollment permitted public selection")
+		}
+		options.NodeExecutors[0].ActivateSlot = slot.ID
+		raw, _ = json.Marshal(options)
+		if err := os.WriteFile(runtimeFile, raw, 0o600); err != nil || !runtime.candidateMayServe(slot) {
+			test.Fatal("explicit exact-slot selection not accepted", err)
+		}
+		agent, err := client.AppsV1().Deployments(platform.Name).Get(ctx, sshdeployment.AgentName(slot.ID), metav1.GetOptions{})
+		if err != nil || !agent.Spec.Template.Spec.HostNetwork {
+			test.Fatal("host-local agent was not deployed", err)
+		}
+		gateway, err := client.AppsV1().Deployments(platform.Name).Get(ctx, slot.ID, metav1.GetOptions{})
+		if err != nil || gateway.Spec.Template.Spec.AutomountServiceAccountToken == nil || *gateway.Spec.Template.Spec.AutomountServiceAccountToken {
+			test.Fatal("node-backed gateway acquired Kubernetes credentials", err)
+		}
+		role, err := client.RbacV1().Roles(namespace).Get(ctx, sshdeployment.AgentName(slot.ID), metav1.GetOptions{})
+		if err != nil || len(role.Rules) != 1 || !reflect.DeepEqual(role.Rules[0].Resources, []string{"pods"}) ||
+			!reflect.DeepEqual(role.Rules[0].ResourceNames, []string{pod.Name}) || !reflect.DeepEqual(role.Rules[0].Verbs, []string{"get"}) {
+			test.Fatal("node agent authority exceeds the named Pod read", err)
+		}
 	}
 	hostSigner, err := keyring.Signer(identity)
 	if err != nil {
@@ -247,6 +283,9 @@ func TestCandidatePublicationIsolatedKubernetes(test *testing.T) {
 	output, err := session.CombinedOutput("pwd")
 	if err != nil || strings.TrimSpace(string(output)) != "/workspace" {
 		test.Fatal("candidate executed in wrong filesystem", string(output), err)
+	}
+	if localNode {
+		test.Log("real node agent and credential-isolated gateway executed through the private Unix socket")
 	}
 	serving.Generation++
 	serving.Keys = []managedssh.KeyGrant{}

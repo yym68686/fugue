@@ -17,6 +17,7 @@ from scripts.reconcile_agent_edge_trust import canonical, kubectl, strict_json
 MANAGER = "fugue-managed-ssh-runtime"
 GENERATION = "ssh.fugue.dev/runtime-generation"
 DIGEST = "ssh.fugue.dev/runtime-digest"
+LOCAL_NODE = "unix:/run/fugue/node-transport/exec.sock"
 
 
 def verify_artifact_run(config, repository, token, request=None, job_name="managed_ssh_artifact"):
@@ -75,7 +76,7 @@ def validate(config, receipt):
         name(config[field])
     options = config["runtime"]
     option_fields = {"schema", "namespace", "runtime_ids", "releases", "state_storage_class", "api_servers", "ingress_namespace", "ingress_pod_labels", "controller_namespace", "controller_pod_labels", "ingress_cidrs", "required_edges", "rollback_retention_seconds"}
-    if not isinstance(options, dict) or not option_fields.issubset(options) or set(options) - option_fields - {"node_executors"} or options["schema"] != "fugue.managed-ssh-runtime/v1":
+    if not isinstance(options, dict) or not option_fields.issubset(options) or set(options) - option_fields - {"node_executors", "local_node_releases"} or options["schema"] != "fugue.managed-ssh-runtime/v1":
         raise ValueError("complete runtime configuration required")
     for field in ["namespace", "state_storage_class", "ingress_namespace", "controller_namespace"]:
         name(options[field])
@@ -102,11 +103,26 @@ def validate(config, receipt):
         raise ValueError("bounded explicit node enrollment required")
     if enrollments and "direct-runtime-api-outage-60s" not in receipt["checks"]:
         raise ValueError("node transport requires verified API outage continuity")
-    seen, secrets = set(), set()
+    seen, secrets, activations = set(), set(), set()
+    local_releases = options.get("local_node_releases")
+    if local_releases is not None and "local-node-socket-api-outage-60s" not in receipt["checks"]:
+        raise ValueError("local node release requires verified Unix socket outage continuity")
     target_keys = {"tenant_id", "app_id", "namespace", "pod_name", "pod_uid", "container", "container_id", "user", "working_directory"}
     for enrollment in enrollments:
-        if not isinstance(enrollment, dict) or set(enrollment) != {"target", "node", "address", "tls_identity", "tls_secret"}:
+        required_fields = {"target", "node", "address", "tls_identity"}
+        if not isinstance(enrollment, dict) or not required_fields.issubset(enrollment):
             raise ValueError("complete node executor binding required")
+        local = enrollment["address"] == LOCAL_NODE
+        if local:
+            if not local_releases or set(enrollment) - required_fields - {"activate_slot"}:
+                raise ValueError("local executor requires its separately verified release")
+            if "activate_slot" in enrollment:
+                activation = enrollment["activate_slot"]
+                if not isinstance(activation, str) or not re.fullmatch(r"ssh-[a-f0-9]{32}", activation) or activation in activations:
+                    raise ValueError("activation must select a distinct staged slot")
+                activations.add(activation)
+        elif set(enrollment) != required_fields | {"tls_secret"}:
+            raise ValueError("externally provisioned executor requires its TLS Secret")
         target = enrollment["target"]
         if not isinstance(target, dict) or set(target) != target_keys or any(not isinstance(value, str) or not value or len(value) > 512 or any(ord(c) < 32 for c in value) for value in target.values()):
             raise ValueError("exact workload identity required for node executor")
@@ -114,7 +130,7 @@ def validate(config, receipt):
             raise ValueError("node executor must bind an enrolled tenant container")
         for field in ("namespace", "pod_name", "container"):
             name(target[field])
-        for field in ("node", "tls_identity", "tls_secret"):
+        for field in ("node", "tls_identity") if local else ("node", "tls_identity", "tls_secret"):
             if not isinstance(enrollment[field], str):
                 raise ValueError("invalid node transport identity")
             labels = enrollment[field].split(".")
@@ -123,6 +139,12 @@ def validate(config, receipt):
             for label in labels:
                 name(label)
         value = enrollment["address"]
+        key = (target["tenant_id"], target["app_id"])
+        if key in seen or (not local and enrollment["tls_secret"] in secrets):
+            raise ValueError("node enrollment and client credentials must be target-specific")
+        seen.add(key)
+        if local:
+            continue
         if not isinstance(value, str):
             raise ValueError("node transport requires a private address")
         host, sep, port = value.rpartition(":")
@@ -132,13 +154,10 @@ def validate(config, receipt):
         private = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")
         if (address.version == 6) != (host.startswith("[") and host.endswith("]")) or not any(address in ipaddress.ip_network(cidr) for cidr in private):
             raise ValueError("node transport requires a private numeric address")
-        key = (target["tenant_id"], target["app_id"])
-        if key in seen or enrollment["tls_secret"] in secrets:
-            raise ValueError("node enrollment and client credentials must be target-specific")
-        seen.add(key)
         secrets.add(enrollment["tls_secret"])
     expected_release = {"image":receipt.get("image"), "helper_digest":receipt.get("helper_digest"), "architecture":receipt.get("architecture")}
-    if options["releases"] != {receipt.get("architecture"):expected_release} or not re.fullmatch(r"[^\s]+@sha256:[a-f0-9]{64}", expected_release["image"]) or not re.fullmatch(r"sha256:[a-f0-9]{64}", expected_release["helper_digest"]):
+    verified_release = options["releases"] if local_releases is None else local_releases
+    if verified_release != {receipt.get("architecture"):expected_release} or not re.fullmatch(r"[^\s]+@sha256:[a-f0-9]{64}", expected_release["image"]) or not re.fullmatch(r"sha256:[a-f0-9]{64}", expected_release["helper_digest"]):
         raise ValueError("runtime release differs from verified immutable artifact")
     if not isinstance(options["api_servers"], list) or not 1 <= len(options["api_servers"]) <= 16:
         raise ValueError("bounded API egress required")
@@ -239,8 +258,36 @@ def verify_gateway_certificate(secret):
     return hashlib.sha256(leaf).digest()
 
 
+def node_candidate_ready(kube, namespace, enrollment, architecture, release):
+    slot = enrollment["activate_slot"]
+    target = enrollment["target"]
+    expected_labels = {"fugue.pro/ssh-instance": slot, "fugue.pro/ssh-app-id": target["app_id"], "fugue.pro/ssh-tenant-id": target["tenant_id"]}
+    for name, entrypoint, host_network in [(slot, None, False), (slot + "-agent", ["/usr/local/bin/fugue-ssh-node"], True)]:
+        workload = get_enrollment_resource(kube, "deployment", name, namespace)
+        meta, spec, status = (workload.get(field, {}) for field in ("metadata", "spec", "status"))
+        pod = spec.get("template", {}).get("spec", {})
+        containers = pod.get("containers", [])
+        match_terms = pod.get("affinity", {}).get("nodeAffinity", {}).get("requiredDuringSchedulingIgnoredDuringExecution", {}).get("nodeSelectorTerms")
+        want_terms = [{"matchFields": [{"key": "metadata.name", "operator": "In", "values": [enrollment["node"]]}]}]
+        args = (containers[0].get("args", []) if len(containers) == 1 else [])
+        arg = ("--listen=" if host_network else "--node-executor=") + LOCAL_NODE
+        if (not all(meta.get("labels", {}).get(k) == v for k, v in expected_labels.items())
+                or not isinstance(meta.get("generation"), int) or status.get("observedGeneration") != meta["generation"]
+                or spec.get("replicas") != 1 or status.get("availableReplicas") != 1 or status.get("updatedReplicas") != 1
+                or bool(pod.get("hostNetwork", False)) != host_network or match_terms != want_terms or len(containers) != 1
+                or pod.get("nodeSelector", {}).get("kubernetes.io/arch") != architecture or containers[0].get("image") != release["image"]
+                or containers[0].get("command") != entrypoint or arg not in args
+                or "--helper-digest=" + release["helper_digest"] not in args
+                or (not host_network and (pod.get("automountServiceAccountToken") is not False or "--node-executor-name=" + enrollment["tls_identity"] not in args))):
+            raise ValueError(f"node enrollment: deployment {name} is not the ready staged local executor")
+    secret = get_enrollment_resource(kube, "secret", slot + "-gateway-tls", namespace)
+    if not all(secret["metadata"].get("labels", {}).get(k) == v for k, v in expected_labels.items()):
+        raise ValueError("node enrollment: gateway Secret ownership differs from staged slot")
+    return secret
+
+
 def verify_node_enrollments(options, kube):
-    nodes, client_certificates = set(), set()
+    nodes, client_certificates = {}, set()
     for enrollment in options.get("node_executors", []):
         target = enrollment["target"]
         pod = get_enrollment_resource(kube, "pod", target["pod_name"], target["namespace"])
@@ -260,12 +307,23 @@ def verify_node_enrollments(options, kube):
             node = get_enrollment_resource(kube, "node", node_name)
             status = node.get("status", {})
             info = status.get("nodeInfo", {})
-            if (info.get("operatingSystem") != "linux" or info.get("architecture") not in options["releases"]
+            if (info.get("operatingSystem") != "linux"
                     or not info.get("containerRuntimeVersion", "").startswith("containerd://")
                     or not any(condition.get("type") == "Ready" and condition.get("status") == "True" for condition in status.get("conditions", []))):
                 raise ValueError(f"node enrollment: node {node_name} is not Ready with a supported Linux containerd runtime")
-            nodes.add(node_name)
-        secret = get_enrollment_resource(kube, "secret", enrollment["tls_secret"], options["namespace"])
+            nodes[node_name] = info.get("architecture")
+        architecture = nodes[node_name]
+        if enrollment["address"] == LOCAL_NODE:
+            release = options["local_node_releases"].get(architecture)
+            if release is None:
+                raise ValueError("node enrollment: node has no matching local runtime artifact")
+            if "activate_slot" not in enrollment:
+                continue  # Only the controller may provision the stage's credentials.
+            secret = node_candidate_ready(kube, options["namespace"], enrollment, architecture, release)
+        else:
+            if architecture not in options["releases"]:
+                raise ValueError("node enrollment: node architecture has no matching runtime artifact")
+            secret = get_enrollment_resource(kube, "secret", enrollment["tls_secret"], options["namespace"])
         fingerprint = verify_gateway_certificate(secret)
         if fingerprint in client_certificates:
             raise ValueError("node enrollment: gateway TLS leaf reused across targets")
@@ -314,12 +372,14 @@ def reconcile(config, receipt, kube=kubectl):
                 raise ValueError("configuration update cannot transfer controller ownership")
         if previous_declaration["runtime"]["namespace"] != config["runtime"]["namespace"] or not set(previous_declaration["tenantNamespaces"]).issubset(config["tenantNamespaces"]):
             raise ValueError("namespace removal requires explicit authorization and serving retirement")
+        if "local_node_releases" in config["runtime"] and previous_declaration["runtime"]["releases"] != config["runtime"]["releases"]:
+            raise ValueError("local node artifact publication cannot change the general runtime image")
         if annotations.get(GENERATION) == str(config["generation"]):
             if annotations.get(DIGEST) != configuration_digest or current.get("data", {}).get("runtime.json") != canonical(config["runtime"]):
                 raise ValueError("same-generation runtime substitution")
         elif annotations.get(GENERATION) != str(config["expectedPreviousGeneration"]) or annotations.get(DIGEST) != config["expectedPreviousDigest"]:
             raise ValueError("runtime configuration predecessor changed")
-    elif config["expectedPreviousGeneration"] != 0:
+    elif config["expectedPreviousGeneration"] != 0 or "local_node_releases" in config["runtime"]:
         raise ValueError("existing runtime configuration missing; explicit restoration required")
     # The controller can automatically select a verified successor. Reject bad
     # live enrollment inputs before touching RBAC or publishing any intent.

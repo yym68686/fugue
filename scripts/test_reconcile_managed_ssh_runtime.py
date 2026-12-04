@@ -191,6 +191,44 @@ class ManagedSSHRuntimeTest(unittest.TestCase):
         self.assertEqual(writes[-1]["kind"], "ConfigMap")
         self.assertFalse({"Deployment", "Node", "Pod", "Secret"} & {resource["kind"] for resource in writes})
 
+    def test_local_candidate_stages_but_activation_requires_live_slot(self):
+        config, receipt, state, writes, kube = self.node_fixture(previous=True)
+        enrollment = config["runtime"]["node_executors"][0]
+        enrollment["address"] = runtime.LOCAL_NODE
+        del enrollment["tls_secret"]
+        config["runtime"]["local_node_releases"] = copy.deepcopy(config["runtime"]["releases"])
+        receipt["checks"].append("direct-runtime-api-outage-60s")
+        config["artifactReceiptDigest"] = runtime.digest(receipt)
+        with self.assertRaisesRegex(ValueError, "Unix socket outage continuity"):
+            runtime.reconcile(config, receipt, kube)
+        self.assertEqual(writes, [])
+        receipt["checks"].append("local-node-socket-api-outage-60s")
+        config["artifactReceiptDigest"] = runtime.digest(receipt)
+        staged = runtime.reconcile(config, receipt, kube)
+        self.assertTrue(staged["verified"])
+        self.assertNotIn("activate_slot", config["runtime"]["node_executors"][0])
+        desired = copy.deepcopy(config)
+        desired.update(generation=3, expectedPreviousGeneration=2, expectedPreviousDigest=staged["digest"])
+        desired["runtime"]["node_executors"][0]["activate_slot"] = "ssh-" + "a"*32
+        writes.clear()
+        with self.assertRaisesRegex(ValueError, "deployment.*missing"):
+            runtime.reconcile(desired, receipt, kube)
+        self.assertEqual(writes, [])
+        self.assertEqual(state["configmap", "test-system", "test-runtime"]["metadata"]["annotations"][runtime.GENERATION], "2")
+
+    def test_local_production_artifact_cannot_change_the_legacy_image(self):
+        config, receipt, _, writes, kube = self.node_fixture(previous=True)
+        # A local-only artifact selection can be staged while retaining the
+        # existing image and route for all workloads.
+        config["runtime"].pop("node_executors")
+        config["runtime"]["local_node_releases"] = copy.deepcopy(config["runtime"]["releases"])
+        config["runtime"]["releases"]["amd64"]["image"] = "registry.example/general@sha256:" + "e"*64
+        receipt["checks"].append("local-node-socket-api-outage-60s")
+        config["artifactReceiptDigest"] = runtime.digest(receipt)
+        with self.assertRaisesRegex(ValueError, "cannot change the general runtime image"):
+            runtime.reconcile(config, receipt, kube)
+        self.assertEqual(writes, [])
+
     def test_different_secrets_cannot_share_the_same_gateway_leaf(self):
         config, receipt, state, writes, kube = self.node_fixture(previous=True)
         receipt["checks"].append("direct-runtime-api-outage-60s")

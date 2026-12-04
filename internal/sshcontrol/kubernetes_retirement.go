@@ -14,6 +14,7 @@ import (
 
 	"fugue/internal/managedssh"
 	"fugue/internal/model"
+	"fugue/internal/sshdeployment"
 	"fugue/internal/sshidentity"
 	"golang.org/x/crypto/ssh"
 	corev1 "k8s.io/api/core/v1"
@@ -194,7 +195,13 @@ func (runtime *KubernetesRuntime) StopDrainedSlot(ctx context.Context, slot mana
 		return false, managedssh.ErrUnavailable
 	}
 	if *deployment.Spec.Replicas == 0 {
-		return len(pods.Items) == 0, nil
+		if len(pods.Items) != 0 {
+			return false, nil
+		}
+		if slot.Release.NodeAddress == managedssh.LocalNodeAddress {
+			return runtime.stopNodeAgent(ctx, slot)
+		}
+		return true, nil
 	}
 	if len(pods.Items) != 1 || *deployment.Spec.Replicas != 1 {
 		return false, managedssh.ErrUnavailable
@@ -225,4 +232,34 @@ func (runtime *KubernetesRuntime) StopDrainedSlot(ctx context.Context, slot mana
 	patch, _ := json.Marshal([]map[string]any{{"op": "test", "path": "/metadata/uid", "value": string(deployment.UID)}, {"op": "test", "path": "/metadata/resourceVersion", "value": deployment.ResourceVersion}, {"op": "replace", "path": "/spec/replicas", "value": 0}})
 	_, err = runtime.client.AppsV1().Deployments(slot.Namespace).Patch(ctx, slot.ID, types.JSONPatchType, patch, metav1.PatchOptions{FieldManager: "fugue-managed-ssh"})
 	return false, safeResourceError("Deployment", slot.ID, err)
+}
+
+func (runtime *KubernetesRuntime) stopNodeAgent(ctx context.Context, slot managedssh.ServingSlot) (bool, error) {
+	name := sshdeployment.AgentName(slot.ID)
+	client := runtime.client.AppsV1().Deployments(slot.Namespace)
+	deployment, err := client.Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return false, safeResourceError("Deployment", name, err)
+	}
+	if !ownedSlotLabels(deployment.Labels, slot) || deployment.DeletionTimestamp != nil || deployment.Spec.Replicas == nil ||
+		deployment.Spec.Template.Labels["fugue.pro/ssh-agent-slot"] != slot.ID ||
+		len(deployment.Spec.Template.Spec.Containers) != 1 || deployment.Spec.Template.Spec.Containers[0].Image != slot.Release.Image {
+		return false, managedssh.ErrUnauthorized
+	}
+	if *deployment.Spec.Replicas == 0 {
+		pods, err := runtime.client.CoreV1().Pods(slot.Namespace).List(ctx, metav1.ListOptions{
+			LabelSelector: labels.Set{"fugue.pro/ssh-agent-slot": slot.ID}.String(), FieldSelector: livePodFields, Limit: 3,
+		})
+		return err == nil && pods.Continue == "" && len(pods.Items) == 0, err
+	}
+	if *deployment.Spec.Replicas != 1 {
+		return false, managedssh.ErrUnauthorized
+	}
+	patch, _ := json.Marshal([]map[string]any{
+		{"op": "test", "path": "/metadata/uid", "value": string(deployment.UID)},
+		{"op": "test", "path": "/metadata/resourceVersion", "value": deployment.ResourceVersion},
+		{"op": "replace", "path": "/spec/replicas", "value": 0},
+	})
+	_, err = client.Patch(ctx, name, types.JSONPatchType, patch, metav1.PatchOptions{FieldManager: "fugue-managed-ssh"})
+	return false, safeResourceError("Deployment", name, err)
 }

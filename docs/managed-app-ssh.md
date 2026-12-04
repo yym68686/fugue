@@ -309,6 +309,30 @@ gateway can reach the agent. Stage the platform-owned listener and credential
 rotation first. A private address on a worker does not by itself establish
 either reachability or network isolation from the gateway Pod.
 
+For platform-managed K3s enrollment, use the reserved
+`unix:/run/fugue/node-transport/exec.sock` address and the separately verified
+`local_node_releases` image. The controller stages a node-affined gateway and
+agent. Only the agent sees the K3s CRI socket and the named-Pod read token.
+Its network namespace is used to reach the CRI server's loopback stream;
+neither a Service nor a TCP listener exposes the agent. The gateway mounts
+only its own socket directory read-only and has no Kubernetes token or network
+egress. A slot-specific CA stays in controller-owned issuer state, the
+controller renews short-lived leaf certificates on the slot's pinned public
+keys, and the agent's binding deadline is capped by the signed serving
+artifact. Asynchronous Secret projection cannot change which key is
+authorized. Replace a CA or private key with an independently staged
+successor slot; a lost issuer Secret cannot silently replace the slot's CA.
+
+Publish the new exact enrollment without `activate_slot` first. This may
+create credentials and a candidate but does not let it obtain evidence used
+for public activation. Test its actual SSH execution in place. Then publish
+the exact observed candidate ID as `activate_slot` in a successor runtime
+generation. The publisher verifies the candidate's live image, placement
+and credential, and the controller repeats runtime verification before
+selection. Stage a new enrollment on Pod replacement rather than altering a
+running slot's target. Stop a retiring agent only after its gateway has
+drained and stopped.
+
 Use only the declarative release lane: artifact receipt with 60-second API
 outage continuity, compatible SSH controller release, independent enrollment
 and candidate verification, then route activation and drain. Treat publication

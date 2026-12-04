@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"fugue/internal/managedssh"
 	"fugue/internal/sshnode"
 
 	"k8s.io/client-go/rest"
@@ -51,14 +52,28 @@ func main() {
 		log.Fatal("node runtime configuration rejected")
 	}
 	defer connection.Close()
-	listener, err := net.Listen("tcp", listen)
+	var listener net.Listener
+	if listen == managedssh.LocalNodeAddress {
+		listener, err = sshnode.ListenLocal(managedssh.LocalNodeSocketPath)
+	} else {
+		host, _, splitErr := net.SplitHostPort(listen)
+		if ip := net.ParseIP(host); splitErr != nil || ip == nil || !ip.IsPrivate() {
+			log.Fatal("node-side SSH requires an explicit private listener")
+		}
+		listener, err = net.Listen("tcp", listen)
+	}
 	if err != nil {
 		log.Fatal("cannot listen for node-side SSH transport")
 	}
 	defer listener.Close()
 	ctx, done := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer done()
-	server := sshnode.Server{Files: files, Policy: func() (sshnode.Policy, error) { return sshnode.ReadPolicy(policyPath) }, Open: runtime.Open}
+	server := sshnode.Server{
+		Files: files, Policy: func() (sshnode.Policy, error) { return sshnode.ReadPolicy(policyPath) }, Open: runtime.Open,
+		Admitted: func(target managedssh.Target) {
+			log.Printf("node-side SSH admitted app=%q tenant=%q pod_uid=%q", target.AppID, target.TenantID, target.PodUID)
+		},
+	}
 	if server.Serve(ctx, listener) != nil {
 		log.Fatal("node-side SSH transport stopped")
 	}

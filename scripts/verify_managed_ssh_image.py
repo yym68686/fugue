@@ -129,9 +129,16 @@ def validate_direct_acceptance(output):
     required = (
         b"--- PASS: TestNodeSSHIsolatedContainerd",
         b"verified existing SSH I/O across 60 seconds of unavailable API reads, denied new exec, and revoked old SSH during outage",
+        b"node-local Unix mTLS transport verified",
     )
     if any(marker not in output for marker in required):
         raise ValueError("direct runtime continuity, fail-closed admission, or revocation did not verify")
+
+
+def validate_local_candidate(output):
+    if (b"--- PASS: TestCandidatePublicationIsolatedKubernetes" not in output
+            or b"real node agent and credential-isolated gateway executed through the private Unix socket" not in output):
+        raise ValueError("deployed local node candidate did not execute")
 
 
 def verify(image, source):
@@ -190,6 +197,15 @@ def verify(image, source):
             result = run(["docker", "exec", "-e", "FUGUE_SSH_TEST_KUBECONFIG=/root/ssh-kubeconfig.json", "-e", "FUGUE_SSH_TEST_IMAGE="+image, "-e", "FUGUE_SSH_TEST_HELPER_DIGEST="+helper_digest, "-e", "FUGUE_SSH_TEST_NETWORK_POLICY=required", node, "/root/sshcontrol.test", "-test.run", "^TestCandidatePublicationIsolatedKubernetes$", "-test.v", "-test.timeout=4m"], timeout=260)
             if b"--- PASS: TestCandidatePublicationIsolatedKubernetes" not in result or b"enforcing network policy verified" not in result:
                 raise ValueError("candidate integration was skipped or did not verify")
+            # Only the task-owned kind node; alias its real CRI socket to the
+            # K3s pathname used by the production renderer.
+            run(["docker", "exec", node, "mkdir", "-p", "/run/k3s/containerd"])
+            run(["docker", "exec", node, "ln", "-s", "/run/containerd/containerd.sock", "/run/k3s/containerd/containerd.sock"])
+            local = run(["docker", "exec", "-e", "FUGUE_SSH_TEST_KUBECONFIG=/root/ssh-kubeconfig.json",
+                         "-e", "FUGUE_SSH_TEST_IMAGE="+image, "-e", "FUGUE_SSH_TEST_HELPER_DIGEST="+helper_digest,
+                         "-e", "FUGUE_SSH_TEST_LOCAL_NODE=required", node, "/root/sshcontrol.test", "-test.run",
+                         "^TestCandidatePublicationIsolatedKubernetes$", "-test.v", "-test.timeout=4m"], timeout=260)
+            validate_local_candidate(local)
             native_env = dict(os.environ, FUGUE_SSH_TEST_KUBECONFIG=str(kubeconfig), FUGUE_SSH_TEST_HELPER=str(helper))
             native = run(["go", "test", "./internal/sshkube", "-run", "^TestManagedSSHIsolatedKubernetes$", "-count=1", "-v"], timeout=180, env=native_env)
             validate_native_acceptance(native)
@@ -197,7 +213,7 @@ def verify(image, source):
             run(["docker", "cp", str(helper), node+":/root/fugue-ssh-helper"])
             direct = run(["docker", "exec", "-e", "FUGUE_SSH_NODE_LAB_HELPER=/root/fugue-ssh-helper", node, "/root/sshnode.test", "-test.run", "^TestNodeSSHIsolatedContainerd$", "-test.v", "-test.timeout=140s"], timeout=150)
             validate_direct_acceptance(direct)
-            return {"schema": "fugue.managed-ssh-image-receipt/v1", "image": image, "source_commit": source, "architecture": architecture, "helper_digest": helper_digest, "verified": True, "checks": ["candidate-publication", "pod-and-service-host-identity", "target-execution", "authorization-refresh", "graceful-retirement", "unchanged-workload", "native-ssh", "native-detached-bootstrap", "cross-session-unix-socket", "native-interactive-account-login", "native-scp", "pty", "sftp", "loopback-forward", "network-policy-allow-and-deny", "direct-runtime-api-outage-60s"], "network_policy_enforced": True, "network_policy_manifest_sha256": CALICO_MANIFEST_SHA256, "elapsed_seconds": round(time.time()-started, 2)}
+            return {"schema": "fugue.managed-ssh-image-receipt/v1", "image": image, "source_commit": source, "architecture": architecture, "helper_digest": helper_digest, "verified": True, "checks": ["candidate-publication", "pod-and-service-host-identity", "target-execution", "authorization-refresh", "graceful-retirement", "unchanged-workload", "native-ssh", "native-detached-bootstrap", "cross-session-unix-socket", "native-interactive-account-login", "native-scp", "pty", "sftp", "loopback-forward", "network-policy-allow-and-deny", "direct-runtime-api-outage-60s", "local-node-socket-api-outage-60s"], "network_policy_enforced": True, "network_policy_manifest_sha256": CALICO_MANIFEST_SHA256, "elapsed_seconds": round(time.time()-started, 2)}
         except Exception:
             for command in [["docker", "exec", node, "ctr", "-n", "k8s.io", "images", "list"], ["kubectl", "--kubeconfig", str(kubeconfig), "get", "pods", "-A", "-o", "wide"]]:
                 try:

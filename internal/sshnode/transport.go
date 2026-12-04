@@ -15,6 +15,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -24,13 +25,16 @@ import (
 )
 
 const (
-	protocol         = "fugue-ssh-node/1"
-	maxRequest       = 8192
-	admissionTimeout = 10 * time.Second
+	PolicySchema      = "fugue-ssh-node/1"
+	LocalPolicySchema = "fugue-ssh-node-local-key/1"
+	protocol          = PolicySchema
+	maxRequest        = 8192
+	admissionTimeout  = 10 * time.Second
 )
 
-// Binding associates one provisioned gateway certificate with exactly one
-// approved target. A certificate is never authority for a tenant or node wildcard.
+// Binding associates one gateway credential with exactly one approved target.
+// PeerSHA256 pins the leaf DER in PolicySchema and the leaf public-key
+// SPKI in LocalPolicySchema, after the certificate is verified by TLS.
 type Binding struct {
 	PeerSHA256 string            `json:"peer_sha256"`
 	Target     managedssh.Target `json:"target"`
@@ -45,6 +49,16 @@ type Policy struct {
 type Files struct{ CA, Certificate, Key string }
 
 func (files Files) load() (*x509.CertPool, tls.Certificate, error) {
+	// A Kubernetes Secret projection replaces its ..data symlink atomically.
+	// Resolve the directory once to avoid mixing a new key with an old leaf.
+	if directory := filepath.Dir(files.CA); filepath.Dir(files.Certificate) == directory && filepath.Dir(files.Key) == directory {
+		if resolved, err := filepath.EvalSymlinks(filepath.Join(directory, "..data")); err == nil {
+			files = Files{
+				CA: filepath.Join(resolved, filepath.Base(files.CA)), Certificate: filepath.Join(resolved, filepath.Base(files.Certificate)),
+				Key: filepath.Join(resolved, filepath.Base(files.Key)),
+			}
+		}
+	}
 	pem, err := os.ReadFile(files.CA)
 	if err != nil {
 		return nil, tls.Certificate{}, managedssh.ErrConfiguration
@@ -61,8 +75,18 @@ func (files Files) load() (*x509.CertPool, tls.Certificate, error) {
 }
 
 func Dialer(address, nodeName string, files Files) (sshkube.OpenRuntime, error) {
+	if address == managedssh.LocalNodeAddress {
+		return dialer("unix", managedssh.LocalNodeSocketPath, nodeName, files)
+	}
 	host, port, err := net.SplitHostPort(address)
-	if err != nil || host == "" || port == "" || nodeName == "" {
+	if err != nil || host == "" || port == "" {
+		return nil, managedssh.ErrConfiguration
+	}
+	return dialer("tcp", address, nodeName, files)
+}
+
+func dialer(network, address, nodeName string, files Files) (sshkube.OpenRuntime, error) {
+	if nodeName == "" {
 		return nil, managedssh.ErrConfiguration
 	}
 	if _, _, err := files.load(); err != nil {
@@ -77,7 +101,7 @@ func Dialer(address, nodeName string, files Files) (sshkube.OpenRuntime, error) 
 			MinVersion: tls.VersionTLS13, RootCAs: roots, ServerName: nodeName,
 			Certificates: []tls.Certificate{pair}, NextProtos: []string{protocol},
 		}}
-		conn, err := dialer.DialContext(setup, "tcp", address)
+		conn, err := dialer.DialContext(setup, network, address)
 		if err != nil {
 			return nil, temporaryFailure("transport_open", err)
 		}
@@ -169,9 +193,10 @@ func setupFailure(ctx context.Context, err error) error {
 }
 
 type Server struct {
-	Files  Files
-	Policy func() (Policy, error)
-	Open   sshkube.OpenRuntime
+	Files    Files
+	Policy   func() (Policy, error)
+	Open     sshkube.OpenRuntime
+	Admitted func(managedssh.Target)
 }
 
 // ReadPolicy expects a platform-owned file, never a tenant-writable volume.
@@ -191,7 +216,7 @@ func ReadPolicy(path string) (Policy, error) {
 }
 
 func (policy Policy) valid() bool {
-	if policy.Schema != protocol || len(policy.Bindings) > 1024 {
+	if (policy.Schema != PolicySchema && policy.Schema != LocalPolicySchema) || len(policy.Bindings) > 1024 {
 		return false
 	}
 	seen := map[string]bool{}
@@ -213,7 +238,11 @@ func (server Server) permits(target managedssh.Target, peer *x509.Certificate) b
 	if err != nil || peer == nil || !peer.NotAfter.After(now) {
 		return false
 	}
-	digest := sha256.Sum256(peer.Raw)
+	pinned := peer.Raw
+	if policy.Schema == LocalPolicySchema {
+		pinned = peer.RawSubjectPublicKeyInfo
+	}
+	digest := sha256.Sum256(pinned)
 	for _, grant := range policy.Bindings {
 		if grant.PeerSHA256 == hex.EncodeToString(digest[:]) && grant.Target == target && grant.ExpiresAt.After(now) {
 			return true
@@ -348,6 +377,9 @@ func (server Server) handle(ctx context.Context, raw net.Conn, opening chan stru
 	}
 	if _, err := conn.Write([]byte{0}); err != nil {
 		return
+	}
+	if server.Admitted != nil {
+		server.Admitted(target)
 	}
 	_ = raw.SetDeadline(time.Time{})
 	stopSetup()
