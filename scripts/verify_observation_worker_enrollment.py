@@ -97,9 +97,9 @@ def verify_running_images(pod, worker_image, helper_image):
         raise ProvisionError("the pinned Worker and renewal images are not both running")
 
 
-def read_enrollment_metrics(raw, now, *, expect_usable):
+def parse_passive_metrics(raw):
     if len(raw) > 16_384:
-        raise ProvisionError("enrollment metrics exceeded the expected response bound")
+        raise ProvisionError("Passive ASN metrics exceeded the expected response bound")
     prefix = "fugue_passive_asn_shadow_"
     rows = {}
     for line in raw.splitlines():
@@ -108,8 +108,13 @@ def read_enrollment_metrics(raw, now, *, expect_usable):
         full_metric, _, value = line.partition(" ")
         metric = full_metric.removeprefix(prefix)
         if metric in rows or not re.fullmatch(r"(0|[1-9][0-9]{0,12})\.0{6}", value):
-            raise ProvisionError("malformed or duplicate enrollment metric")
+            raise ProvisionError("malformed or duplicate Passive ASN metric")
         rows[metric] = int(value.partition(".")[0])
+    return rows
+
+
+def read_enrollment_metrics(raw, now, *, expect_usable):
+    rows = parse_passive_metrics(raw)
     usable = rows.get("credential_usable")
     if usable not in (0, 1) or expect_usable is not None and usable != int(expect_usable):
         raise ProvisionError("Worker did not report the expected certificate usability")
