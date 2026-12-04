@@ -68,8 +68,20 @@ class TransportTests(unittest.TestCase):
 
         def placement(slot):
             manifest = json.loads((resources / ('edge-client-dns-de-' + slot) / 'resources.json').read_text())
-            self.assertEqual({item['kind'] for item in manifest['items']}, {'DaemonSet', 'ServiceAccount'})
-            return next(item['spec']['template'] for item in manifest['items'] if item['kind'] == 'DaemonSet')
+            expected = {'DaemonSet', 'ServiceAccount'}
+            if slot == 'g':
+                # This slot also has scoped ASN observation ingress. It is not
+                # a listener or a rollback target and must select this Pod only.
+                expected.add('NetworkPolicy')
+            self.assertEqual({item['kind'] for item in manifest['items']}, expected)
+            self.assertEqual(len(manifest['items']), len(expected))
+            ds = next(item for item in manifest['items'] if item['kind'] == 'DaemonSet')
+            if slot == 'g':
+                policy = next(item for item in manifest['items'] if item['kind'] == 'NetworkPolicy')
+                self.assertEqual(policy['metadata']['name'], ds['metadata']['name'] + '-asn-observation')
+                self.assertEqual(policy['spec']['podSelector'], ds['spec']['selector'])
+                self.assertEqual(policy['spec']['policyTypes'], ['Ingress'])
+            return ds['spec']['template']
 
         def cache(template):
             return next(v['hostPath']['path'] for v in template['spec']['volumes'] if v['name'] == 'dns-cache')
@@ -81,7 +93,7 @@ class TransportTests(unittest.TestCase):
             return all(slot['metadata']['labels'].get(k) == v for k, v in selector.items())
         for slot in cohort:
             self.assertFalse(slot['spec'].get('hostNetwork'))
-            self.assertFalse(any(p.get('hostPort') for c in slot['spec']['containers'] for p in c['ports']))
+            self.assertFalse(any(p.get('hostPort') for c in slot['spec']['containers'] for p in c.get('ports', [])))
         for slot in cohort[-2:]:
             self.assertTrue(slot['spec']['nodeSelector'].get('kubernetes.io/hostname'))
         # A former spare can become the serving slot. The declared fallback,
