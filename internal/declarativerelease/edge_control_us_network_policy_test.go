@@ -197,7 +197,7 @@ func TestEdgeControlUSNetworkPolicyAddsOnlyExactAuthorityReaders(t *testing.T) {
 	if intent.Generation <= 0 || !shaPattern.MatchString(intent.ExpectedPreviousConfigSHA) || !intent.ExpectedPreviousPresent ||
 		intent.ExpectedPreviousManifestSHA != intent.ExpectedPreviousConfigSHA || intent.ExpectedPreviousOCIRevision != intent.ExpectedPreviousConfigSHA ||
 		!digestPattern.MatchString(intent.ExpectedPreviousImageDigest) ||
-		intent.SupersedesFailedConfigSHA != "" || us.Control.Delivery.Writer != "guardian" || us.Control.Delivery.Group != "us" || us.Control.Delivery.DependencyService != "fugue-fugue" {
+		(intent.SupersedesFailedConfigSHA != "" && !shaPattern.MatchString(intent.SupersedesFailedConfigSHA)) || us.Control.Delivery.Writer != "guardian" || us.Control.Delivery.Group != "us" || us.Control.Delivery.DependencyService != "fugue-fugue" {
 		t.Fatalf("US Edge Control intent does not bind a complete production predecessor: %+v", intent)
 	}
 	registry, err := MergeEdgeGroupRegistry(base, edge)
@@ -212,8 +212,12 @@ func TestEdgeControlUSNetworkPolicyAddsOnlyExactAuthorityReaders(t *testing.T) {
 	lkgSHA := intent.ExpectedPreviousConfigSHA
 	prior.Generation = intent.Generation - 1
 	failed := intent
-	failed.Generation = 32
-	failed.SupersedesFailedConfigSHA = "4a5c93325d8c6aac734ba35d04932f1ed21f25fd"
+	if intent.SupersedesFailedConfigSHA != "" {
+		failed.Generation = intent.Generation - 1
+		failed.SupersedesFailedConfigSHA = ""
+		prior = failed
+		lkgSHA = intent.SupersedesFailedConfigSHA
+	}
 	bound, err := BindIntents(registry, plan, map[string]Intent{us.Control.ID: intent}, map[string]Intent{us.Control.ID: prior}, map[string]string{us.Control.ID: lkgSHA}, SupersededIntents{us.Control.ID: {intent.SupersedesFailedConfigSHA: failed}})
 	if err != nil || len(bound.Releases) != 1 || bound.Releases[0].ComponentID != "edge-control-us" {
 		t.Fatalf("US Edge Control prerequisite planner expanded: releases=%+v err=%v", bound.Releases, err)
@@ -225,8 +229,15 @@ func stripUSWorkerTLSProjection(t *testing.T, pod, base map[string]any) {
 	const out = "/var/run/fugue-worker-tls"
 	const input = "/var/run/fugue-worker-tls-input"
 	container := pod["containers"].([]any)[0].(map[string]any)
-	init := pod["initContainers"].([]any)[0].(map[string]any)
-	baseInit := base["initContainers"].([]any)[0].(map[string]any)
+	inits := pod["initContainers"].([]any)
+	baseInits := base["initContainers"].([]any)
+	if len(inits) != len(baseInits)+1 || !equalCanonicalJSON(inits[:len(baseInits)], baseInits) {
+		t.Fatal("TLS projection must keep all existing init containers unchanged")
+	}
+	init := inits[len(baseInits)].(map[string]any)
+	if init["name"] != "worker-tls-projection" || !immutableImageRef(stringField(init, "image")) {
+		t.Fatal("TLS projection must have its own named init container and pinned image")
+	}
 	strip := func(obj map[string]any, key string, want ...any) {
 		t.Helper()
 		values := obj[key].([]any)
@@ -242,10 +253,16 @@ func stripUSWorkerTLSProjection(t *testing.T, pod, base map[string]any) {
 	)
 	strip(container, "ports", map[string]any{"name": "worker-tls", "protocol": "TCP", "containerPort": json.Number("8443")})
 	strip(container, "volumeMounts", map[string]any{"name": "worker-authority-tls", "mountPath": out, "readOnly": true})
-	strip(init, "volumeMounts",
+	if !equalCanonicalJSON(init["volumeMounts"], []any{
 		map[string]any{"name": "worker-authority-tls-input", "mountPath": input, "readOnly": true},
 		map[string]any{"name": "worker-authority-tls", "mountPath": out},
-	)
+	}) {
+		t.Fatal("TLS projection must not mount unrelated authority state")
+	}
+	baseInit := baseInits[0].(map[string]any)
+	if !equalCanonicalJSON(init["securityContext"], baseInit["securityContext"]) {
+		t.Fatal("TLS projection must preserve the restricted init security context")
+	}
 	volumes := pod["volumes"].([]any)
 	source := volumes[len(volumes)-1].(map[string]any)
 	secret := source["secret"].(map[string]any)
@@ -262,13 +279,15 @@ func stripUSWorkerTLSProjection(t *testing.T, pod, base map[string]any) {
 	pod["volumes"] = volumes[:len(volumes)-2]
 	command := init["command"].([]any)
 	baseCommand := baseInit["command"].([]any)
+	if len(command) != 3 || !reflect.DeepEqual(command[:2], baseCommand[:2]) {
+		t.Fatal("TLS projection must use the fixed init shell")
+	}
 	script, ok := command[2].(string)
-	if len(command) != 3 || !reflect.DeepEqual(command[:2], baseCommand[:2]) || !ok ||
-		!strings.HasPrefix(script, baseCommand[2].(string)+"\n") || !strings.Contains(script, `chmod 0400 "$generation/$file"`) ||
+	if !ok || strings.Contains(script, baseCommand[2].(string)) || !strings.Contains(script, `chmod 0400 "$generation/$file"`) ||
 		!strings.Contains(script, `chown 65532:65532 "$generation/$file"`) || !strings.Contains(script, `ln -sfn "${generation##*/}" "$output/..data"`) {
 		t.Fatal("the non-root server must receive the private key as an owner-only file")
 	}
-	init["command"] = baseCommand
+	pod["initContainers"] = baseInits
 }
 
 func equalCanonicalJSON(left, right any) bool {
