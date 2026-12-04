@@ -82,6 +82,22 @@ class WorkerWiringTest(TestCase):
         self.assertNotIn("passive-asn-enrollment", {m["name"] for m in worker["volumeMounts"]})
         self.assertIn({"name": wiring.SHADOW + "MODE", "value": "compare"}, worker["env"])
 
+    def test_comparison_derives_from_the_exact_enrollment_predecessor(self):
+        enrolled = wiring.prepare(self.standby, **self.options)
+        original = deepcopy(enrolled)
+        self.assertEqual(wiring.prepare_comparison(self.standby, enrolled, **self.options),
+                         wiring.prepare(self.standby, with_inventory=True, **self.options))
+        self.assertEqual(original, enrolled)
+        for change in (
+            lambda obj: obj["items"].append({"kind": "RoleBinding"}),
+            lambda obj: self.spec(obj)["containers"][1]["args"].append("--extra"),
+            lambda obj: self.spec(obj)["containers"][0]["env"].clear(),
+        ):
+            drift = deepcopy(enrolled)
+            change(drift)
+            with self.assertRaisesRegex(ValueError, "exact enrollment-only predecessor"):
+                wiring.prepare_comparison(self.standby, drift, **self.options)
+
     def test_rejects_unbound_transport_and_inherited_token(self):
         for update in ({"renewer_image": "test-renewer:latest"}, {"trust": "../ca"},
                        {"origin": self.options["origin"] + "/"}, {"origin": "https://example.test:8443"}):

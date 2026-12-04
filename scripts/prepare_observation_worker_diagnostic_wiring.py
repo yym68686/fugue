@@ -110,6 +110,19 @@ def prepare(raw, *, renewer_image, trust, origin, with_inventory=False):
     return output
 
 
+def prepare_comparison(standby, enrolled, *, renewer_image, trust, origin):
+    """Authorize only the inventory projection on the exact enrollment manifest.
+
+    A comparison release still needs separate live identity, read grants,
+    connectivity and rollback checks. Never derive a new template from live
+    configuration that could already contain unrelated authority.
+    """
+    options = {"renewer_image": renewer_image, "trust": trust, "origin": origin}
+    if prepare(standby, **options) != enrolled:
+        raise ValueError("comparison requires the exact enrollment-only predecessor")
+    return prepare(standby, with_inventory=True, **options)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("standby", type=Path)

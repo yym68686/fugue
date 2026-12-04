@@ -145,6 +145,20 @@ def verify_manifest(before, forward, helper_image):
     return next(item for item in expected["items"] if item["kind"] == "Deployment")["spec"]["template"]
 
 
+def verify_comparison_manifest(standby, before, forward, helper_image):
+    if not matches(helper_image, HELPER):
+        raise ProvisionError("renewal helper is not pinned to the isolated issuer repository")
+    try:
+        expected = wiring.prepare_comparison(standby, before, renewer_image=helper_image,
+                                             trust="fugue-observation-identity-r1",
+                                             origin=f"https://fugue-observation-identity.{gate.NAMESPACE}.svc:8443")
+    except ValueError as exc:
+        raise ProvisionError("comparison does not start at the exact enrollment rollback floor") from exc
+    if expected != forward:
+        raise ProvisionError("comparison changes resources outside the isolated inventory projection")
+    return next(item for item in expected["items"] if item["kind"] == "Deployment")["spec"]["template"]
+
+
 def verify_no_shadow_grants(provision, primary):
     gate.observe_custody(provision, primary)
     role = provision.config["role"]
