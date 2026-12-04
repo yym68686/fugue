@@ -100,6 +100,19 @@ class ObservationReleaseRevisionTests(unittest.TestCase):
     def test_release_entrypoint_fits_github_workflow_file_limit(self):
         self.assertLessEqual((ROOT / release.WORKFLOW).stat().st_size, 500 * 1024)
 
+    def test_comparison_issuer_mode_does_not_enter_the_continuous_renewal_gate(self):
+        job = release.workflow_projection(self.workflow, ['deploy_observation_identity'])[1]
+        compare = 'steps.comparison_binding.outputs.selected'
+        legacy = job.split('id: binding_mode\n', 1)[1].split('      - ', 1)[0]
+        self.assertIn(compare + " != 'true'", legacy)
+        before = job.index('bash scripts/observation_issuer_release.sh comparison-preflight')
+        deploy = job.index('uses: ./.github/actions/deploy-declarative-component')
+        after = job.index('bash scripts/observation_issuer_release.sh comparison-verify')
+        self.assertLess(before, deploy)
+        self.assertLess(deploy, after)
+        renewed = job.split('name: Observe continuous renewal when required by the exact binding\n', 1)[1]
+        self.assertIn("steps.binding_mode.outputs.worker_renewal == 'required'", renewed.split('      - ', 1)[0])
+
 
 if __name__ == '__main__':
     unittest.main()

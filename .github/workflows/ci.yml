@@ -1631,7 +1631,9 @@ jobs:
             predecessor="$(mktemp "$RUNNER_TEMP/fugue-observer-binding-lkg.XXXXXXXX")"
             git show "$previous:$config/resources.json" >"$predecessor"
             proof=scripts.verify_passive_asn_worker_binding
-            if [[ -e "$config/backend-admission.json" || -L "$config/backend-admission.json" ]]; then
+            if [[ -f "$config/comparison-worker-binding.json" ]]; then
+              proof=scripts.prepare_passive_asn_comparison_worker_binding
+            elif [[ -e "$config/backend-admission.json" || -L "$config/backend-admission.json" ]]; then
               test -f "$config/backend-admission.json" && test ! -L "$config/backend-admission.json"
               proof=scripts.prepare_passive_asn_comparison_issuer
             fi
@@ -5297,26 +5299,34 @@ jobs:
         run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
+      - id: comparison_binding
+        env:
+          BASE_SHA: ${{ github.event.before }}
+          SELECTED: ${{ needs.prepush.outputs.release_components }}
+        run: bash scripts/observation_issuer_release.sh select-comparison
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: steps.comparison_binding.outputs.selected == 'true'
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.comparison_binding.outputs.run }}
+          name: fugue-observation-worker-artifact-${{ steps.comparison_binding.outputs.revision }}
+          path: ${{ runner.temp }}/fugue-comparison-stage-source-${{ github.run_id }}-${{ github.run_attempt }}/oci
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: steps.comparison_binding.outputs.selected == 'true'
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.comparison_binding.outputs.run }}
+          name: fugue-passive-asn-stage-${{ steps.comparison_binding.outputs.run }}-${{ steps.comparison_binding.outputs.attempt }}
+          path: ${{ runner.temp }}/fugue-comparison-stage-source-${{ github.run_id }}-${{ github.run_attempt }}/evidence
       - name: Prove that only the exact verified standby can enroll
         id: binding_mode
+        if: steps.comparison_binding.outputs.selected != 'true'
         env:
           SELECTED: ${{ needs.prepush.outputs.release_components }}
         run: |
           set -euo pipefail
           jq -e '. == ["observation-identity"]' <<<"$SELECTED" >/dev/null
-          git fetch origin main
-          git diff --exit-code HEAD origin/main -- deploy/releases/observation-identity deploy/releases/components.json deploy/releases/observation-worker \
-            Dockerfile.observation-identity cmd/fugue-observation-identity internal/observationdiagnostics \
-            scripts/verify_observation_identity_standby.py scripts/deploy_passive_asn_enrollment.py scripts/test_deploy_passive_asn_enrollment.py \
-            scripts/observe_passive_asn_enrollment_prerequisites.py scripts/provision_observation_worker_database.py \
-            scripts/verify_observation_rollback_floor.py scripts/verify_observation_writer_handoff.py \
-            scripts/verify_passive_asn_worker_binding.py scripts/test_verify_passive_asn_worker_binding.py \
-            scripts/prepare_passive_asn_comparison_issuer.py scripts/test_prepare_passive_asn_comparison_issuer.py \
-            scripts/passive_asn_backend_policy.py scripts/prepare_passive_asn_server_diagnostics.py \
-            scripts/prestage_passive_asn_front_accounts.py \
-            scripts/verify_observation_worker_enrollment.py scripts/prepare_observation_worker_diagnostic_wiring.py \
-            cmd/fugue-declarative-release internal/declarativerelease \
-            .github/workflows/ci.yml .github/actions/deploy-declarative-component
+          bash scripts/observation_issuer_release.sh fence
           python3 -B -m unittest scripts.test_verify_observation_identity_standby scripts.test_deploy_passive_asn_enrollment
           config=deploy/releases/observation-identity
           previous="$(jq -er '.expectedPreviousManifestSha | select(test("^[a-f0-9]{40}$"))' "$config/intent.json")"
@@ -5351,7 +5361,7 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with: {go-version-file: go.mod, cache: false}
       - name: Bind the private issuer trust generation without persisting it to a release artifact
-        if: steps.binding_mode.outputs.worker_v2 != 'true'
+        if: steps.comparison_binding.outputs.selected != 'true' && steps.binding_mode.outputs.worker_v2 != 'true'
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/fugue-enrollment-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
@@ -5375,27 +5385,18 @@ jobs:
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/fugue-enrollment-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          git fetch origin main
-          git diff --quiet HEAD origin/main -- deploy/releases/observation-identity deploy/releases/components.json deploy/releases/observation-worker \
-            Dockerfile.observation-identity cmd/fugue-observation-identity internal/observationdiagnostics \
-            scripts/verify_observation_identity_standby.py scripts/deploy_passive_asn_enrollment.py scripts/test_deploy_passive_asn_enrollment.py \
-            scripts/observe_passive_asn_enrollment_prerequisites.py scripts/provision_observation_worker_database.py \
-            scripts/verify_observation_rollback_floor.py scripts/verify_observation_writer_handoff.py \
-            scripts/verify_passive_asn_worker_binding.py scripts/test_verify_passive_asn_worker_binding.py \
-            scripts/prepare_passive_asn_comparison_issuer.py scripts/test_prepare_passive_asn_comparison_issuer.py \
-            scripts/passive_asn_backend_policy.py scripts/prepare_passive_asn_server_diagnostics.py \
-            scripts/prestage_passive_asn_front_accounts.py \
-            scripts/verify_observation_worker_enrollment.py scripts/prepare_observation_worker_diagnostic_wiring.py \
-            cmd/fugue-declarative-release internal/declarativerelease \
-            .github/workflows/ci.yml .github/actions/deploy-declarative-component
+          bash scripts/observation_issuer_release.sh fence
           proof=scripts.verify_passive_asn_worker_binding
           if [[ "$BACKEND_ADMISSION" == 'true' ]]; then proof=scripts.prepare_passive_asn_comparison_issuer; fi
           python3 -B -m "$proof" preflight --rollback-manifest "$work/rollback.json" \
             --worker-rollback-manifest "$work/worker-rollback.json" >"$work/before.json"
+      - name: Verify the exact staged comparison Worker before issuer delivery
+        if: steps.comparison_binding.outputs.selected == 'true'
+        run: bash scripts/observation_issuer_release.sh comparison-preflight
       - uses: ./.github/actions/deploy-declarative-component
         with: {component: observation-identity, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
       - name: Verify bounded Pod enrollment and denial over trusted TLS
-        if: steps.binding_mode.outputs.worker_v2 != 'true'
+        if: steps.comparison_binding.outputs.selected != 'true' && steps.binding_mode.outputs.worker_v2 != 'true'
         env:
           KUBECTL_PORT_FORWARD_WEBSOCKETS: "false"
         run: |
@@ -5405,7 +5406,7 @@ jobs:
             --receipt "$RUNNER_TEMP/fugue-component-artifact/fugue-observation-identity-artifact-receipt.json" \
             --revision "$GITHUB_SHA" --identity-tool "$work/identity" >"$work/enrollment.json"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: steps.binding_mode.outputs.worker_v2 != 'true'
+        if: steps.comparison_binding.outputs.selected != 'true' && steps.binding_mode.outputs.worker_v2 != 'true'
         with:
           name: fugue-observation-identity-enrollment-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fugue-enrollment-${{ github.run_id }}-${{ github.run_attempt }}/enrollment.json
@@ -5423,8 +5424,11 @@ jobs:
           proof=scripts.verify_passive_asn_worker_binding
           if [[ "$BACKEND_ADMISSION" == 'true' ]]; then proof=scripts.prepare_passive_asn_comparison_issuer; fi
           python3 -B -m "$proof" verify "${args[@]}" --before "$work/before.json" >"$work/binding.json"
+      - name: Verify current comparison credential without granting collection access
+        if: steps.comparison_binding.outputs.selected == 'true'
+        run: bash scripts/observation_issuer_release.sh comparison-verify
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: steps.binding_mode.outputs.worker_v2 == 'true'
+        if: steps.binding_mode.outputs.worker_v2 == 'true' || steps.comparison_binding.outputs.selected == 'true'
         with:
           name: fugue-observation-identity-worker-binding-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fugue-enrollment-${{ github.run_id }}-${{ github.run_attempt }}/binding.json

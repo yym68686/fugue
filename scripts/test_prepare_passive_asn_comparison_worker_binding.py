@@ -64,7 +64,7 @@ class ComparisonWorkerBindingTest(TestCase):
         image, rev = setup.receipt['immutableRef'], setup.receipt['ociRevision']
         prior = {'revision': setup.admission['workerRevision'], 'image': setup.admission['workerImage']}
         declaration = {'schema': 'fugue.passive-asn-comparison-binding/v1', 'bindingName': self.name,
-                       'workerRevision': rev, 'workerImage': image}
+                       'workerRevision': rev, 'workerImage': image, 'stageRun': '123456', 'stageAttempt': '1'}
         result = {'owner': 'api', 'revision': rev, 'image': image, 'rollbackRevision': prior['revision'],
                   'rollbackImage': prior['image'], 'continuousCredentialRenewal': 'not_checked',
                   'credentialUsable': False, 'comparisonRead': False, 'checkpointWrite': False,
