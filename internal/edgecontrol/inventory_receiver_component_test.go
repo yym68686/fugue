@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"fugue/internal/declarativerelease"
@@ -254,10 +253,11 @@ func validateInventoryReceiverResourceSet(t *testing.T, raw []byte, groupID, cou
 			deployment.Template.Spec.Tolerations[0].Value != "" {
 			t.Fatalf("%s deployment is not a group-local authority: %+v", groupID, deployment)
 		}
-		if len(deployment.Template.Spec.InitContainers) != 1 {
+		inits := deployment.Template.Spec.InitContainers
+		if len(inits) == 0 {
 			t.Fatalf("%s state permission initializer is missing", groupID)
 		}
-		initializer := deployment.Template.Spec.InitContainers[0]
+		initializer := inits[0]
 		const statePermissions = "chmod 0770 /var/lib/fugue-edge-control && chown 65532:65532 /var/lib/fugue-edge-control"
 		container := deployment.Template.Spec.Containers[0]
 		environment := make(map[string]string, len(container.Env))
@@ -266,11 +266,12 @@ func validateInventoryReceiverResourceSet(t *testing.T, raw []byte, groupID, cou
 		}
 		if initializer.Name != "state-permissions" || initializer.Image != "fugue-artifact://edge-control" ||
 			len(initializer.Command) != 3 || initializer.Command[0] != "/bin/sh" || initializer.Command[1] != "-ceu" ||
+			initializer.Command[2] != statePermissions ||
 			initializer.SecurityContext.AllowPrivilegeEscalation || !initializer.SecurityContext.ReadOnlyRootFilesystem ||
 			initializer.SecurityContext.RunAsNonRoot || initializer.SecurityContext.RunAsUser != 0 || initializer.SecurityContext.RunAsGroup != 0 ||
 			len(initializer.SecurityContext.Capabilities.Drop) != 1 || initializer.SecurityContext.Capabilities.Drop[0] != "ALL" ||
 			len(initializer.SecurityContext.Capabilities.Add) != 2 || initializer.SecurityContext.Capabilities.Add[0] != "CHOWN" || initializer.SecurityContext.Capabilities.Add[1] != "FOWNER" ||
-			len(initializer.VolumeMounts) == 0 || initializer.VolumeMounts[0].Name != "authority-state" ||
+			len(initializer.VolumeMounts) != 1 || initializer.VolumeMounts[0].Name != "authority-state" ||
 			initializer.VolumeMounts[0].MountPath != "/var/lib/fugue-edge-control" || initializer.VolumeMounts[0].ReadOnly {
 			t.Fatalf("%s state permission initializer drifted: %+v", groupID, initializer)
 		}
@@ -279,11 +280,13 @@ func validateInventoryReceiverResourceSet(t *testing.T, raw []byte, groupID, cou
 			// Here, keep checking the common group/volume boundary for both forms.
 			const source = "worker-authority-tls-input"
 			const target = "worker-authority-tls"
-			mounts := initializer.VolumeMounts
-			if !strings.HasPrefix(initializer.Command[2], statePermissions+"\n") || len(mounts) != 3 ||
-				mounts[1].Name != source || !mounts[1].ReadOnly ||
-				mounts[2].Name != target || mounts[2].MountPath != tlsDir || mounts[2].ReadOnly ||
-				mounts[1].MountPath == "" || mounts[1].MountPath == tlsDir {
+			if len(inits) != 2 || inits[1].Name != "worker-tls-projection" {
+				t.Fatalf("%s Worker TLS must not extend the authority state initializer", groupID)
+			}
+			mounts := inits[1].VolumeMounts
+			if len(mounts) != 2 || mounts[0].Name != source || !mounts[0].ReadOnly ||
+				mounts[1].Name != target || mounts[1].MountPath != tlsDir || mounts[1].ReadOnly ||
+				mounts[0].MountPath == "" || mounts[0].MountPath == tlsDir {
 				t.Fatalf("%s Worker TLS initializer crossed its declared volume boundary", groupID)
 			}
 			projected := 0
@@ -298,8 +301,8 @@ func validateInventoryReceiverResourceSet(t *testing.T, raw []byte, groupID, cou
 			if projected != 1 {
 				t.Fatalf("%s Worker TLS server must mount the prepared projection once, read-only", groupID)
 			}
-		} else if initializer.Command[2] != statePermissions || len(initializer.VolumeMounts) != 1 {
-			t.Fatalf("%s unconfigured state initializer acquired an extra command or mount", groupID)
+		} else if len(inits) != 1 {
+			t.Fatalf("%s unconfigured Pod acquired an extra initializer", groupID)
 		}
 		if container.Name != "edge-control" || container.Image != "fugue-artifact://edge-control" {
 			t.Fatalf("%s deployment artifact drift: %+v", groupID, container)
