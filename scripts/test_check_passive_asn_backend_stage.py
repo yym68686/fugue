@@ -110,6 +110,21 @@ class BackendStageTest(unittest.TestCase):
         self.assertEqual(next(c for c in containers if c["name"] == "diagnostic-renewer")["image"],
                          state[0]["renewerImage"])
 
+    def test_comparison_binding_does_not_change_the_reviewed_backend_helper(self):
+        _, declaration, *_ = self.admitted_fixture()
+        backends = {"schema": "fugue.passive-asn-backend-admission/v1",
+                    "bindingName": declaration["issuerBinding"]["name"], "renewerImage": declaration["renewerImage"]}
+        stage.verify_reviewed_issuer(declaration, backends)
+        name = stage.enrollment.WORKER_V2_BINDINGS + "-compare-1"
+        declaration["issuerBinding"]["name"] = name
+        comparison = {"schema": "fugue.passive-asn-comparison-binding/v1", "bindingName": name}
+        stage.verify_reviewed_issuer(declaration, backends, comparison)
+        for invalid in (None, {**comparison, "bindingName": name + "-other"}, {**comparison, "schema": "wrong"}):
+            with self.subTest(comparison=invalid), self.assertRaisesRegex(ValueError, "reviewed issuer binding"):
+                stage.verify_reviewed_issuer(declaration, backends, invalid)
+        with self.assertRaisesRegex(ValueError, "reviewed backend admission"):
+            stage.verify_reviewed_issuer(declaration, {**backends, "renewerImage": declaration["issuerImage"]}, comparison)
+
     def test_rejects_binding_drift_or_an_already_admitted_backend(self):
         previous, *state, binding = self.admitted_fixture()
         for invalid in (None, {**binding, "immutable": False},

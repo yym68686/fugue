@@ -148,14 +148,31 @@ def verify(previous, forward, declaration, daemonset, pods, policies, account, i
     return evidence
 
 
+def verify_reviewed_issuer(declaration, backend_admission, comparison_admission=None):
+    binding_name, _, _ = load_declaration(declaration)
+    if (not isinstance(backend_admission, dict)
+            or backend_admission.get("schema") != "fugue.passive-asn-backend-admission/v1"
+            or backend_admission.get("renewerImage") != declaration["renewerImage"]):
+        raise ValueError("diagnostic helper differs from the reviewed backend admission")
+    if backend_admission.get("bindingName") == binding_name:
+        return
+    # The comparison-only issuer atom changes the Worker recipient, not the
+    # approved backend helper. plan() still pins the exact live issuer image,
+    # mounted ConfigMap and immutable digest, and forbids already admitted Pods.
+    if (not isinstance(comparison_admission, dict)
+            or comparison_admission.get("schema") != "fugue.passive-asn-comparison-binding/v1"
+            or comparison_admission.get("bindingName") != binding_name
+            or not binding_name.startswith(enrollment.WORKER_V2_BINDINGS + "-compare-")):
+        raise ValueError("diagnostic stage does not name a reviewed issuer binding")
+
+
 def observe(previous, forward, declaration, namespace, workload, *, read=inventory.kubectl, access=accounts.kube):
     binding_name, _, binding_digest = load_declaration(declaration)
     if binding_digest is not None:
-        deployed_admission = json.loads((enrollment.BASE / "backend-admission.json").read_text())
-        if (deployed_admission.get("schema") != "fugue.passive-asn-backend-admission/v1"
-                or deployed_admission.get("bindingName") != binding_name
-                or deployed_admission.get("renewerImage") != declaration["renewerImage"]):
-            raise ValueError("diagnostic helper differs from the reviewed backend admission")
+        backends = enrollment.BASE / "backend-admission.json"
+        compare = enrollment.BASE / "comparison-worker-binding.json"
+        verify_reviewed_issuer(declaration, json.loads(backends.read_text()),
+                               json.loads(compare.read_text()) if compare.is_file() else None)
 
     def get(resource, name):
         return read("get", resource, name, "-n", namespace, "-o", "json")
