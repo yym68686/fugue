@@ -89,6 +89,14 @@ func (s *Service) quiesceAlignedReleaseRevision(ctx context.Context, app model.A
 	if last, err := s.verifyAlignedReleaseCanonical(ctx, client, app, release, policy); err != nil || !reflect.DeepEqual(canonical, last) {
 		return fmt.Errorf("canonical target changed before quiescing: %v", err)
 	}
+	// Edge has proved the current destination, not the destinations that an
+	// independent serving scope or a verified rollback can still select.
+	if err := s.Store.CheckAlignedRevisionUnreferenced(ctx, release); err != nil {
+		return err
+	}
+	if time.Since(metrics.ObservedAt) > 15*time.Second || ctx.Err() != nil {
+		return fmt.Errorf("aligned revision drain evidence expired before quiescing")
+	}
 	_, err = client.doRequest(ctx, http.MethodPatch, path, "application/merge-patch+json", map[string]any{
 		"metadata": map[string]any{"uid": fresh.DeploymentUID, "resourceVersion": fresh.DeploymentVersion,
 			"annotations": map[string]any{alignedRevisionQuiescedAnnotation: release.ID}},
