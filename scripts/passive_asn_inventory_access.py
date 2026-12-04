@@ -1,6 +1,7 @@
 """Render only the Kubernetes read permissions used by the Passive ASN shadow."""
 
 import re
+import subprocess
 
 from scripts.prepare_observation_worker_diagnostic_wiring import DNS_NAME, WORKER
 from scripts.provision_observation_worker_database import UID
@@ -53,3 +54,46 @@ def plan(namespace, account, account_uid, dns_nodes):
         {"apiGroups": [""], "resources": ["nodes"], "verbs": ["get"], "resourceNames": sorted(dns_nodes)},
     ]})
     return [role, node_role, bind(role), bind(node_role)]
+
+
+def verify_permissions(namespace, account, account_uid, dns_nodes, *, enabled, review):
+    """Check effective access (or its revocation) without minting a token."""
+    plan(namespace, account, account_uid, dns_nodes)
+    if type(enabled) is not bool:
+        raise ValueError("expected explicit Passive ASN inventory access mode")
+    subject = {
+        "user": f"system:serviceaccount:{namespace}:{WORKER}",
+        "groups": ["system:authenticated", "system:serviceaccounts", "system:serviceaccounts:" + namespace],
+    }
+    namespaced_lists = (("", "pods"), ("", "services"), ("discovery.k8s.io", "endpointslices"))
+    checks = [
+        ({"verb": "list", "group": group, "resource": resource, "namespace": namespace}, enabled)
+        for group, resource in namespaced_lists
+    ]
+    checks.extend(({"verb": "get", "resource": "nodes", "name": node}, enabled) for node in sorted(dns_nodes))
+    checks.extend(({"verb": "list", "group": group, "resource": resource}, False)
+                  for group, resource in namespaced_lists)
+    checks.extend(({"verb": verb, "resource": "nodes"}, False) for verb in ("get", "list", "watch", "patch"))
+    checks.extend(({"verb": verb, "resource": resource, "namespace": namespace, **fields}, False)
+                  for verb, resource, fields in (
+                      ("get", "pods", {"subresource": "proxy"}), ("create", "pods", {"subresource": "exec"}),
+                      ("create", "pods", {"subresource": "portforward"}), ("patch", "pods", {}),
+                      ("get", "secrets", {}), ("list", "secrets", {}),
+                      ("create", "serviceaccounts", {"subresource": "token"}),
+                      ("create", "rolebindings", {"group": "rbac.authorization.k8s.io"})))
+    for attrs, allowed in checks:
+        request = {"apiVersion": "authorization.k8s.io/v1", "kind": "SubjectAccessReview", "spec": {
+            **subject, "resourceAttributes": {k: v for k, v in attrs.items() if v},
+        }}
+        operation = attrs["verb"] + " " + attrs["resource"]
+        if "subresource" in attrs:
+            operation += "/" + attrs["subresource"]
+        try:
+            response = review(request)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            raise ValueError(f"Passive ASN Worker authorization is unavailable for {operation}") from exc
+        status = response.get("status") if isinstance(response, dict) else None
+        if (not isinstance(status, dict) or any(response.get(key) != value for key, value in request.items())
+                or status.get("allowed") is not allowed or status.get("evaluationError", "") != ""
+                or type(status.get("denied", False)) is not bool or (allowed and status.get("denied", False))):
+            raise ValueError(f"Passive ASN Worker effective permissions do not match for {operation}")
