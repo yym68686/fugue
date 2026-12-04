@@ -1,0 +1,29 @@
+{
+  "schema": "fugue.passive-asn-front-accounts/v1",
+  "namespace": "fugue-system",
+  "namespaceUID": "b2336702-5335-4834-9146-05148da5868d",
+  "clusterUID": "1a08cd00-258e-44e6-a179-5d9d6fa8a1e9",
+  "targets": [
+    {
+      "workload": "fugue-edge-front-public-a",
+      "workloadUID": "b41dfc9f-2859-4a54-9c2e-321ee360eeb2",
+      "service": "fugue-front-serving-public-a",
+      "serviceUID": "935d3d0b-7a46-434e-9054-185fa8f3a017",
+      "image": "ghcr.io/yym68686/fugue-edge@sha256:bf73d4549988fcf06d0c6de72ad7e7484cb958b9b1c5db76a0dcec65c34e252d"
+    },
+    {
+      "workload": "fugue-edge-front-public-b-primary",
+      "workloadUID": "ac6e796c-462e-43ed-b41f-301ab621573f",
+      "service": "fugue-front-serving-public-b-primary",
+      "serviceUID": "50247fef-fbe9-43db-b5c4-5cf6f09e146f",
+      "image": "ghcr.io/yym68686/fugue-edge@sha256:34bc0c473418cfbbeb371e475f02a05da72ac864ea32d7b6aaa61b7dc32b50e8"
+    },
+    {
+      "workload": "fugue-edge-front-us-managed-quality",
+      "workloadUID": "c6562580-43ac-46bb-a09e-44815f6d1803",
+      "service": "fugue-front-serving-us-managed",
+      "serviceUID": "33a28c0e-3dd2-4d49-84d9-c22b5531bfd0",
+      "image": "ghcr.io/yym68686/fugue-edge@sha256:b31ae7b12a6527f6a87afed9a10a16a5adecb87946f5cb11dc0b587c49d24a12"
+    }
+  ]
+}

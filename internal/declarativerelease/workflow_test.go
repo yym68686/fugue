@@ -308,6 +308,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	expectedJobs = append(expectedJobs, "observation_sample_retention_handoff", "signed_heartbeat_retention_handoff", "app_mail_reconcile_handoff", "app_mail_standby_observation")
 	expectedJobs = append(expectedJobs, "observation_worker_recovery_observation")
 	expectedJobs = append(expectedJobs, "api_release_identity_observation", "passive_asn_input_observation")
+	expectedJobs = append(expectedJobs, "passive_asn_front_account_prestage")
 	expectedJobs = append(expectedJobs, "deploy_hosted_dns_worker", "hosted_dns_writer_handoff", "deploy_storage_audit_worker", "storage_audit_activation")
 	expectedJobs = append(expectedJobs, "deploy_database_import_worker", "database_import_handoff_observation", "database_import_writer_handoff")
 	expectedJobs = append(expectedJobs, "deploy_backup_execution_worker", "backup_execution_writer_handoff", "deploy_backup_inventory_worker", "backup_inventory_writer_handoff")
@@ -319,6 +320,21 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	sort.Strings(expectedJobs)
 	if !reflect.DeepEqual(jobKeys, expectedJobs) {
 		t.Fatalf("CI job inventory is not the single component pipeline: %v", jobKeys)
+	}
+	frontAccounts := yamlMappingValue(t, jobs, "passive_asn_front_account_prestage")
+	frontStage := yamlMappingValue(t, jobs, "front_serving_stage")
+	frontWhen := yamlMappingValue(t, frontAccounts, "if").Value
+	for _, gate := range []string{"github.event_name == 'push' && github.ref == 'refs/heads/main'",
+		"needs.prepush.result == 'success'", "needs.prepush.outputs.passive_asn_front_accounts == 'true'"} {
+		if !strings.Contains(frontWhen, gate) {
+			t.Fatalf("Front account prestage is missing its gate: %s", gate)
+		}
+	}
+	for _, key := range []string{"group", "queue", "cancel-in-progress"} {
+		if yamlMappingValue(t, yamlMappingValue(t, frontAccounts, "concurrency"), key).Value !=
+			yamlMappingValue(t, yamlMappingValue(t, frontStage, "concurrency"), key).Value {
+			t.Fatalf("Front account prestage and serving stage must share the same non-canceling queue: %s", key)
+		}
 	}
 	apiIdentity := yamlMappingValue(t, jobs, "api_release_identity_observation")
 	apiIdentityWhen := yamlMappingValue(t, apiIdentity, "if").Value
