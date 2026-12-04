@@ -85,14 +85,19 @@
                   },
                   {
                     "name": "FUGUE_OBSERVATION_PASSIVE_ASN_SHADOW_MODE",
-                    "value": "enrollment-only"
+                    "value": "compare"
+                  },
+                  {
+                    "name": "FUGUE_OBSERVATION_PASSIVE_ASN_SHADOW_NAMESPACE",
+                    "valueFrom": {"fieldRef": {"apiVersion": "v1", "fieldPath": "metadata.namespace"}}
                   }
                 ],
                 "volumeMounts": [
                   {"name": "sample-retention-policy", "mountPath": "/etc/fugue-observation", "readOnly": true},
                   {"name": "heartbeat-audit", "mountPath": "/etc/fugue-heartbeat", "readOnly": true},
                   {"name": "passive-asn-bundle", "mountPath": "/var/run/fugue-passive-asn/bundle", "readOnly": true},
-                  {"name": "passive-asn-trust", "mountPath": "/var/run/fugue-passive-asn/trust", "readOnly": true}
+                  {"name": "passive-asn-trust", "mountPath": "/var/run/fugue-passive-asn/trust", "readOnly": true},
+                  {"name": "passive-asn-inventory", "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount", "readOnly": true}
                 ],
                 "securityContext": {
                   "allowPrivilegeEscalation": false,
@@ -180,6 +185,16 @@
                   "sources": [{"serviceAccountToken": {
                     "audience": "passive-asn-diagnostic-issuer.fugue.internal", "expirationSeconds": 600, "path": "token"
                   }}]
+                }
+              },
+              {
+                "name": "passive-asn-inventory",
+                "projected": {
+                  "defaultMode": 288,
+                  "sources": [
+                    {"serviceAccountToken": {"expirationSeconds": 600, "path": "token"}},
+                    {"configMap": {"name": "kube-root-ca.crt", "items": [{"key": "ca.crt", "path": "ca.crt"}]}}
+                  ]
                 }
               }
             ]
