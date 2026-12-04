@@ -1,12 +1,85 @@
+import json
 from unittest import TestCase
 from unittest.mock import Mock, call, patch
 
+from scripts import test_deploy_passive_asn_enrollment as issuer_fixtures
+from scripts import test_verify_observation_worker_enrollment as worker_fixtures
+from scripts import test_verify_passive_asn_worker_binding as binding_fixtures
 from scripts import verify_passive_asn_comparison as compare
 from scripts.provision_observation_worker_database import ProvisionError
 
 
 def render(rows):
     return "\n".join(f"fugue_passive_asn_shadow_{key} {value}.000000" for key, value in rows.items())
+
+
+class StagedComparisonTest(TestCase):
+    def setUp(self):
+        wiring = worker_fixtures.EnrollmentOnlyVerificationTest()
+        wiring.setUp()
+        issuer = issuer_fixtures.IssuerReleaseCase()
+        issuer.setUp()
+        self.admission = {**binding_fixtures.WorkerBindingTest.declaration, "continuousRenewalObservation": "skipped"}
+        revision = "b" * 40
+        image = "ghcr.io/yym68686/fugue-observation-worker@sha256:" + "c" * 64
+        self.receipt = {"component": "observation-worker", "configSha": revision, "ociRevision": revision,
+                        "immutableRef": image}
+        self.args = dict(standby_manifest=wiring.standby, enrolled_manifest=wiring.rendered,
+                         comparison_manifest=compare.enrolled.wiring.prepare_comparison(
+                             wiring.standby, wiring.rendered, **wiring.options),
+                         release=issuer.release, admission=self.admission, receipt=self.receipt,
+                         revision=revision, helper_image=wiring.helper_image, dns_nodes=("dns-a",), expect_usable=True)
+
+    @patch.object(compare.inventory, "verify_permissions")
+    @patch.object(compare, "checked_rollback")
+    @patch.object(compare, "observe_denied_current")
+    def test_stage_checks_exact_rollback_and_denied_inventory(self, observe, rollback, permissions):
+        provision = Mock()
+        provision.kube.return_value = '{"kind":"SubjectAccessReview","status":{"allowed":false}}'
+        rollback.return_value = (self.admission["workerRevision"], self.admission["workerImage"])
+
+        def sample(_, rendered, release, candidate, helper, check_rollback, *, check_inventory_denied, expect_usable):
+            self.assertEqual(candidate["image"], self.receipt["immutableRef"])
+            self.assertEqual(helper, self.args["helper_image"])
+            self.assertTrue(expect_usable)
+            check_rollback()
+            check_inventory_denied()
+            self.assertEqual(permissions.call_args.args[2:], (release["worker"]["accountUID"], ("dns-a",)))
+            self.assertFalse(permissions.call_args.kwargs["enabled"])
+            review = permissions.call_args.kwargs["review"]
+            request = {"kind": "SubjectAccessReview"}
+            self.assertFalse(review(request)["status"]["allowed"])
+            self.assertEqual(json.loads(provision.kube.call_args.kwargs["body"]), request)
+            self.assertEqual(provision.kube.call_args.args, ("create", "-f", "-", "-o", "json"))
+            verify = rollback.call_args.kwargs["verify_template"]
+            verify(rendered, candidate)
+            with self.assertRaises(ProvisionError):
+                rollback.call_args.kwargs["verify_lkg_template"](rendered, candidate)
+            return {"podUID": "replacement", "owner": "api"}
+
+        observe.side_effect = sample
+        result = compare.observe_staged(provision, **self.args)
+        self.assertEqual(result["continuousCredentialRenewal"], "not_checked")
+        self.assertFalse(result["comparisonRead"])
+        self.assertFalse(result["checkpointWrite"])
+        rollback.return_value = ("changed", "changed")
+        with self.assertRaisesRegex(ProvisionError, "exact enrolled Worker"):
+            compare.observe_staged(provision, **self.args)
+
+    @patch.object(compare, "observe_denied_current")
+    def test_stage_refuses_mismatched_artifact_template_or_pod(self, observe):
+        for update in (
+            {"ociRevision": "a" * 40}, {"component": "api"},
+            {"immutableRef": self.admission["workerImage"]}, {"configSha": self.admission["workerRevision"]},
+        ):
+            with self.subTest(update=update), self.assertRaisesRegex(ProvisionError, "exact Observation Worker build"):
+                compare.observe_staged(Mock(), **{**self.args, "receipt": {**self.receipt, **update}})
+        with self.assertRaisesRegex(ProvisionError, "isolated inventory projection"):
+            compare.observe_staged(Mock(), **{**self.args, "comparison_manifest": self.args["enrolled_manifest"]})
+        observe.assert_not_called()
+        observe.return_value = {"podUID": self.admission["workerReleasePodUID"]}
+        with self.assertRaisesRegex(ProvisionError, "did not replace"):
+            compare.observe_staged(Mock(), **self.args)
 
 
 class ComparisonSnapshotTest(TestCase):

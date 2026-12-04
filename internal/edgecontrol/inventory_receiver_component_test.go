@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"fugue/internal/declarativerelease"
@@ -122,6 +123,7 @@ type inventoryReceiverDeploymentSpec struct {
 				VolumeMounts []struct {
 					Name      string `json:"name"`
 					MountPath string `json:"mountPath"`
+					ReadOnly  bool   `json:"readOnly"`
 				} `json:"volumeMounts"`
 			} `json:"initContainers"`
 			Containers []struct {
@@ -256,23 +258,51 @@ func validateInventoryReceiverResourceSet(t *testing.T, raw []byte, groupID, cou
 			t.Fatalf("%s state permission initializer is missing", groupID)
 		}
 		initializer := deployment.Template.Spec.InitContainers[0]
+		const statePermissions = "chmod 0770 /var/lib/fugue-edge-control && chown 65532:65532 /var/lib/fugue-edge-control"
+		container := deployment.Template.Spec.Containers[0]
+		environment := make(map[string]string, len(container.Env))
+		for _, variable := range container.Env {
+			environment[variable.Name] = variable.Value
+		}
 		if initializer.Name != "state-permissions" || initializer.Image != "fugue-artifact://edge-control" ||
 			len(initializer.Command) != 3 || initializer.Command[0] != "/bin/sh" || initializer.Command[1] != "-ceu" ||
-			initializer.Command[2] != "chmod 0770 /var/lib/fugue-edge-control && chown 65532:65532 /var/lib/fugue-edge-control" ||
 			initializer.SecurityContext.AllowPrivilegeEscalation || !initializer.SecurityContext.ReadOnlyRootFilesystem ||
 			initializer.SecurityContext.RunAsNonRoot || initializer.SecurityContext.RunAsUser != 0 || initializer.SecurityContext.RunAsGroup != 0 ||
 			len(initializer.SecurityContext.Capabilities.Drop) != 1 || initializer.SecurityContext.Capabilities.Drop[0] != "ALL" ||
 			len(initializer.SecurityContext.Capabilities.Add) != 2 || initializer.SecurityContext.Capabilities.Add[0] != "CHOWN" || initializer.SecurityContext.Capabilities.Add[1] != "FOWNER" ||
-			len(initializer.VolumeMounts) != 1 || initializer.VolumeMounts[0].Name != "authority-state" || initializer.VolumeMounts[0].MountPath != "/var/lib/fugue-edge-control" {
+			len(initializer.VolumeMounts) == 0 || initializer.VolumeMounts[0].Name != "authority-state" ||
+			initializer.VolumeMounts[0].MountPath != "/var/lib/fugue-edge-control" || initializer.VolumeMounts[0].ReadOnly {
 			t.Fatalf("%s state permission initializer drifted: %+v", groupID, initializer)
 		}
-		container := deployment.Template.Spec.Containers[0]
+		if tlsDir := environment["FUGUE_EDGE_CONTROL_WORKER_TLS_PROJECTION_DIR"]; tlsDir != "" {
+			// The TLS-specific manifest test checks the projection in detail.
+			// Here, keep checking the common group/volume boundary for both forms.
+			const source = "worker-authority-tls-input"
+			const target = "worker-authority-tls"
+			mounts := initializer.VolumeMounts
+			if !strings.HasPrefix(initializer.Command[2], statePermissions+"\n") || len(mounts) != 3 ||
+				mounts[1].Name != source || !mounts[1].ReadOnly ||
+				mounts[2].Name != target || mounts[2].MountPath != tlsDir || mounts[2].ReadOnly ||
+				mounts[1].MountPath == "" || mounts[1].MountPath == tlsDir {
+				t.Fatalf("%s Worker TLS initializer crossed its declared volume boundary", groupID)
+			}
+			projected := 0
+			for _, mount := range container.VolumeMounts {
+				if mount.Name == source {
+					t.Fatalf("%s Worker TLS source was mounted into the server", groupID)
+				}
+				if mount.Name == target && mount.MountPath == tlsDir && mount.ReadOnly {
+					projected++
+				}
+			}
+			if projected != 1 {
+				t.Fatalf("%s Worker TLS server must mount the prepared projection once, read-only", groupID)
+			}
+		} else if initializer.Command[2] != statePermissions || len(initializer.VolumeMounts) != 1 {
+			t.Fatalf("%s unconfigured state initializer acquired an extra command or mount", groupID)
+		}
 		if container.Name != "edge-control" || container.Image != "fugue-artifact://edge-control" {
 			t.Fatalf("%s deployment artifact drift: %+v", groupID, container)
-		}
-		environment := make(map[string]string, len(container.Env))
-		for _, variable := range container.Env {
-			environment[variable.Name] = variable.Value
 		}
 		if environment["FUGUE_EDGE_CONTROL_AUTHORITY_RUNTIME_ENABLED"] != "true" || environment["FUGUE_EDGE_CONTROL_AUTHORITY_GROUP_IDS"] != groupID ||
 			environment["FUGUE_EDGE_CONTROL_AUTHORITY_STATE_DIR"] != "/var/lib/fugue-edge-control" ||

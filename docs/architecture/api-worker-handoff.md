@@ -146,6 +146,13 @@ as its rollback image. Keep the prior binding, backend identities, network
 peers and permissions unchanged. The rendering check alone does not verify an
 image artifact, roll out the issuer or confer comparison data access.
 
+To verify a staged comparison Worker before granting reads, use
+`python3 -m scripts.verify_passive_asn_comparison staged --help`. The check
+binds the current Pod to the exact component artifact and the enrollment-only
+rollback, then checks effective database and Kubernetes denials and fresh
+metrics showing zero backend reads. An explicit current credential observation
+does not reopen the skipped continuous renewal window.
+
 For an otherwise unisolated DaemonSet, `scripts/passive_asn_backend_policy.py`
 plans a diagnostic ingress policy against the current Pod inventory and existing
 policies. It preserves the explicitly reviewed public and health ports, adds

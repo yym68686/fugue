@@ -3,16 +3,22 @@
 import argparse
 import json
 from pathlib import Path
+import sys
 import time
 
+from scripts import deploy_passive_asn_enrollment as issuer
 from scripts import observe_passive_asn_enrollment_prerequisites as gate
+from scripts import passive_asn_inventory_access as inventory
 from scripts import passive_asn_serving_evidence as serving
 from scripts import verify_observation_worker_enrollment as enrolled
+from scripts import verify_passive_asn_worker_binding as binding
 from scripts.passive_asn_comparison_access import (
     COLUMN_PRIVILEGES, READ_FUNCTIONS, SCHEMA, TABLE_PRIVILEGES, direct_table_privilege_sql,
 )
 from scripts.provision_observation_worker_database import ProvisionError
 from scripts.verify_observation_worker_enrollment import parse_passive_metrics
+from scripts.verify_observation_rollback_floor import checked_rollback
+from scripts.verify_observation_writer_handoff import COMMIT, matches
 
 
 def verify_snapshot(raw, now, *, owner, expected_counts=None):
@@ -155,6 +161,52 @@ def observe_denied_current(provision, rendered, release, candidate, helper_image
             "owner": owner, "podUID": uid, "generation": live[1], "revision": candidate["revision"]}
 
 
+def staged_candidate(receipt, revision, incumbent):
+    if (not matches(revision, COMMIT) or revision == incumbent["revision"]
+            or receipt["component"] != "observation-worker" or receipt["configSha"] != revision
+            or receipt["ociRevision"] != revision or not matches(receipt["immutableRef"], gate.IMAGE)
+            or receipt["immutableRef"] == incumbent["image"]):
+        raise ProvisionError("staged comparison must identify a distinct exact Observation Worker build")
+    return {**incumbent, "revision": revision, "image": receipt["immutableRef"]}
+
+
+def observe_staged(provision, *, standby_manifest, enrolled_manifest, comparison_manifest, release,
+                   admission, receipt, revision, helper_image, dns_nodes, expect_usable):
+    """Verify the exact comparison image and rollback template with no grants."""
+    enrollment = gate.load_declaration(release)
+    admission = binding.load_declaration(admission)
+    incumbent = binding.exact_worker(enrollment, admission)
+    candidate = staged_candidate(receipt, revision, incumbent)
+    enrolled_template = enrolled.verify_manifest(standby_manifest, enrolled_manifest, helper_image)
+    rendered = enrolled.verify_comparison_manifest(standby_manifest, enrolled_manifest, comparison_manifest, helper_image)
+
+    def rollback():
+        floor = checked_rollback(
+            provision, "observation-worker", candidate,
+            verify_template=lambda obj, _: enrolled.verify_template(obj, rendered, inventory=True),
+            verify_lkg_template=lambda obj, _: enrolled.verify_template(obj, enrolled_template),
+        )
+        if floor != (incumbent["revision"], incumbent["image"]):
+            raise ProvisionError("staged comparison does not roll back to the exact enrolled Worker")
+
+    def review(request):
+        # SubjectAccessReview does not persist state or issue a credential.
+        return json.loads(provision.kube("create", "-f", "-", "-o", "json", body=json.dumps(request)))
+
+    def inventory_denied():
+        account = provision.get("serviceaccount", enrolled.wiring.WORKER)
+        inventory.verify_permissions(gate.NAMESPACE, account, release["worker"]["accountUID"], dns_nodes,
+                                     enabled=False, review=review)
+
+    result = observe_denied_current(provision, rendered, enrollment, candidate, helper_image, rollback,
+                                    check_inventory_denied=inventory_denied, expect_usable=expect_usable)
+    if result["podUID"] == admission["workerReleasePodUID"]:
+        raise ProvisionError("staged comparison did not replace the enrolled Worker Pod")
+    return {**result, "image": candidate["image"], "rollbackRevision": incumbent["revision"],
+            "rollbackImage": incumbent["image"], "comparisonRead": False, "checkpointWrite": False,
+            "continuousCredentialRenewal": "not_checked"}
+
+
 def observe_current(provision, rendered, release, candidate, helper_image, check_rollback, *,
                     backends, approved_dns_nodes, observe_serving=serving.discover, clock=time.time):
     """Capture one real snapshot from a pinned comparison Pod, not a renewal run."""
@@ -210,5 +262,37 @@ def main():
         parser.exit(1, "Passive ASN comparison snapshot is unreadable\n")
 
 
+def staged_main(argv):
+    parser = argparse.ArgumentParser(description=observe_staged.__doc__)
+    for name in ("database", "standby-manifest", "enrolled-manifest", "comparison-manifest",
+                 "release", "admission", "receipt"):
+        parser.add_argument("--" + name, required=True, type=Path)
+    parser.add_argument("--revision", required=True)
+    parser.add_argument("--helper-image", required=True)
+    parser.add_argument("--dns-node", required=True, action="append")
+    parser.add_argument("--credential", required=True, choices=("usable", "unavailable"))
+    args = parser.parse_args(argv)
+
+    def read(path):
+        return json.loads(path.read_text())
+
+    try:
+        result = observe_staged(
+            issuer.EnrollmentProvision(read(args.database)), standby_manifest=read(args.standby_manifest),
+            enrolled_manifest=read(args.enrolled_manifest), comparison_manifest=read(args.comparison_manifest),
+            release=read(args.release), admission=read(args.admission), receipt=read(args.receipt),
+            revision=args.revision, helper_image=args.helper_image, dns_nodes=args.dns_node,
+            expect_usable=args.credential == "usable",
+        )
+        print(json.dumps(result, sort_keys=True))
+    except ProvisionError as err:
+        parser.exit(1, f"Passive ASN staging observation refused: {err}\n")
+    except (AttributeError, KeyError, OSError, TypeError, ValueError):
+        parser.exit(1, "Passive ASN staging observation received missing or malformed evidence\n")
+
+
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:2] == ["staged"]:
+        staged_main(sys.argv[2:])
+    else:
+        main()
