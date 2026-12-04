@@ -9,6 +9,8 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"io"
 	"log"
 	"math/big"
@@ -23,6 +25,7 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/edge/relayroute"
 	"fugue/internal/model"
+	"fugue/internal/routeproof"
 )
 
 func relayFixtureCertificates(t *testing.T, now time.Time) (*x509.Certificate, *x509.CertPool, func(string, int64) tls.Certificate) {
@@ -64,11 +67,34 @@ func relayFixtureCertificates(t *testing.T, now time.Time) (*x509.Certificate, *
 }
 
 func TestOriginRelayFirstDispatch(t *testing.T) {
+	for _, direct := range []bool{false, true} {
+		name := "dns"
+		if direct {
+			name = "vip"
+		}
+		t.Run(name, func(t *testing.T) { testOriginRelayFirstDispatch(t, direct) })
+	}
+}
+
+func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 	now := time.Now()
 	_, roots, cert := relayFixtureCertificates(t, now)
 	aID, bID := "edge-a", "edge-b"
 	host, path := "tenant.example.test", "/v1/stream"
-	originURL := "http://service.ns.svc.cluster.local:8000"
+	port := 8000
+	var originIP net.IP
+	var originListener net.Listener
+	if direct {
+		originIP = originDispatchTestIPv4(t)
+		var err error
+		originListener, err = net.Listen("tcp", "0.0.0.0:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer originListener.Close()
+		port = originListener.Addr().(*net.TCPAddr).Port
+	}
+	originURL := fmt.Sprintf("http://service.ns.svc.cluster.local:%d", port)
 	group := "west"
 	route := model.EdgeRouteBinding{
 		Hostname: host, PathPrefix: "/v1", RouteKind: model.EdgeRouteKindCustomDomain, AppID: "app-test", TenantID: "tenant-test", EdgeGroupID: group,
@@ -77,10 +103,25 @@ func TestOriginRelayFirstDispatch(t *testing.T) {
 		Upstreams: []model.EdgeRouteUpstream{{ReleaseID: "release-test", Role: "stable", Weight: 100, UpstreamURL: originURL,
 			UpstreamKind: model.EdgeRouteUpstreamKindKubernetesService, UpstreamScope: model.EdgeRouteUpstreamScopeLocalService}},
 	}
+	if direct {
+		route.RuntimeID = "fixture-runtime"
+		route.Upstreams[0].RuntimeID = route.RuntimeID
+		route.Upstreams[0].ServicePort = port
+		route.Upstreams[0].OriginBinding = &model.EdgeOriginServiceBinding{
+			ClusterID: "fixture-cluster", TenantID: route.TenantID, AppID: route.AppID,
+			ReleaseID: route.Upstreams[0].ReleaseID, RuntimeID: route.RuntimeID,
+			ServiceUID: "fixture-service", ClusterIP: originIP.String(), Port: port,
+			IssuedAt: now.Add(-time.Minute), ValidUntil: now.Add(5 * time.Minute),
+		}
+	}
 	bundle := model.EdgeRouteBundle{Version: "live", ValidUntil: now.Add(time.Hour), Routes: []model.EdgeRouteBinding{route}}
 	makeEdge := func(id, tlsName string, serial int64) *edgeOriginRelay {
 		s := NewService(config.EdgeConfig{CaddyEnabled: true, EdgeID: id, EdgeSlot: "slot-a", EdgeGroupID: group,
 			RequestBodyBufferPath: t.TempDir(), RequestBodyBufferMaxBytes: 2048, RequestBodyBufferTotalMaxBytes: 4096}, log.New(io.Discard, "", 0))
+		if direct {
+			s.RouteBundleSource = vipTestConfig()
+			s.RouteBundleSource.OriginDirectTargets = route.TenantID + "/" + route.AppID
+		}
 		s.bundle, s.snapshot = &bundle, Status{Healthy: true, CaddyAppliedVersion: "live"}
 		s.routeIndex.Store(buildEdgeRouteIndex(bundle, group, routePublicationMetadata{}))
 		return &edgeOriginRelay{s: s, certificate: cert(tlsName, serial), roots: roots, process: relayRandomID(),
@@ -93,7 +134,7 @@ func TestOriginRelayFirstDispatch(t *testing.T) {
 	var drop atomic.Bool
 	var hold atomic.Bool
 	canceled := make(chan struct{}, 1)
-	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	source := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := count.Add(1)
 		raw, err := io.ReadAll(r.Body)
 		if err != nil || string(raw) != "payload" || r.URL.Path != path || r.URL.RawQuery != "z=1&a=x%20y" ||
@@ -118,15 +159,36 @@ func TestOriginRelayFirstDispatch(t *testing.T) {
 		}
 		io.WriteString(w, "data: done\n\n")
 	}))
+	if direct {
+		if err := source.Listener.Close(); err != nil {
+			t.Fatal(err)
+		}
+		source.Listener = originListener
+	}
+	source.Start()
 	defer source.Close()
 	transport := newDefaultEdgeProxyTransport().(*http.Transport)
+	var vipCalls, dnsCalls atomic.Int64
 	transport.DialContext = func(ctx context.Context, _, address string) (net.Conn, error) {
+		if direct {
+			dnsCalls.Add(1)
+			return nil, errors.New("DNS unavailable")
+		}
 		if address != "service.ns.svc.cluster.local:8000" {
 			t.Errorf("unexpected origin address %s", address)
 		}
 		return (&net.Dialer{}).DialContext(ctx, "tcp", source.Listener.Addr().String())
 	}
 	b.s.proxyBase = transport
+	if direct {
+		b.s.originServiceLiteralDial = func(ctx context.Context, network, address string) (net.Conn, error) {
+			if address != net.JoinHostPort(originIP.String(), fmt.Sprint(port)) {
+				return nil, errors.New("unexpected origin binding")
+			}
+			vipCalls.Add(1)
+			return (&net.Dialer{}).DialContext(ctx, network, address)
+		}
+	}
 	defer b.s.closeEdgeProxyTransports()
 	peer := httptest.NewUnstartedServer(b)
 	peer.TLS = &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{b.certificate}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots}
@@ -186,6 +248,15 @@ func TestOriginRelayFirstDispatch(t *testing.T) {
 	}
 	b.policy.Store(p)
 
+	if direct {
+		configured := b.s.RouteBundleSource
+		b.s.RouteBundleSource = RouteBundleSourceConfig{}
+		if chose, _, o := call(); chose || count.Load() != 0 || o.RelayReason != "prepare_unavailable" {
+			t.Fatalf("relay accepted a peer without matching VIP mode: %+v", o)
+		}
+		b.s.RouteBundleSource = configured
+	}
+
 	wrong := makeEdge("edge-wrong", "wrong.example.test", 4)
 	defer wrong.client(bp).CloseIdleConnections()
 	if _, err := wrong.control(t.Context(), bp, "state", relayRequest{
@@ -206,6 +277,13 @@ func TestOriginRelayFirstDispatch(t *testing.T) {
 	drop.Store(false)
 	cmd := relayRequest{Binding: binding.ID, PolicyHash: hex.EncodeToString(p.Hash[:]), Dispatch: relayRandomID(),
 		QueryHash: relayQueryHash("z=1&a=x%20y"), Bytes: 7}
+	bound, ok := a.bound(a.s.currentRouteIndex(), binding, true, now)
+	if !ok {
+		t.Fatal("relay binding unavailable")
+	}
+	if cmd.OriginVIP, ok = a.relayOriginIdentity(bound, now); !ok {
+		t.Fatal("relay origin unavailable")
+	}
 	prepared, err := a.control(t.Context(), bp, "prepare", cmd)
 	if err != nil {
 		t.Fatal(err)
@@ -231,6 +309,15 @@ func TestOriginRelayFirstDispatch(t *testing.T) {
 	if code := request(prepared.Permit); code != http.StatusOK || count.Load() != 3 {
 		t.Fatalf("valid permit: %d, count %d", code, count.Load())
 	}
+	if direct {
+		key := originDispatchCacheKey("live", routeproof.OriginDispatchIdentity(route, route.Upstreams[0]))
+		b.s.originDispatchMu.Lock()
+		got := b.s.originDispatches[key]
+		b.s.originDispatchMu.Unlock()
+		if !got.confirmed || len(a.s.originDispatches) != 0 {
+			t.Fatal("only the final Worker that connected to the literal VIP may attest the dispatch")
+		}
+	}
 	if code := request(prepared.Permit); code != http.StatusForbidden || count.Load() != 3 {
 		t.Fatalf("replayed permit: %d, count %d", code, count.Load())
 	}
@@ -246,6 +333,27 @@ func TestOriginRelayFirstDispatch(t *testing.T) {
 		t.Fatalf("revoked permit started origin: %d, count %d", code, count.Load())
 	}
 	b.policy.Store(p)
+
+	if direct {
+		cmd.Dispatch = relayRandomID()
+		prepared, err = a.control(t.Context(), bp, "prepare", cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rebound := route
+		rebound.Upstreams = append([]model.EdgeRouteUpstream(nil), route.Upstreams...)
+		replacement := *route.Upstreams[0].OriginBinding
+		replacement.ServiceUID = "replacement-service"
+		rebound.Upstreams[0].OriginBinding = &replacement
+		index := b.s.currentRouteIndex()
+		changed := bundle
+		changed.Routes = []model.EdgeRouteBinding{rebound}
+		b.s.routeIndex.Store(buildEdgeRouteIndex(changed, group, routePublicationMetadata{}))
+		if code := request(prepared.Permit); code != http.StatusServiceUnavailable || count.Load() != 3 {
+			t.Fatalf("rebound VIP accepted an old permit: %d, count %d", code, count.Load())
+		}
+		b.s.routeIndex.Store(index)
+	}
 
 	// A genuine public request must reach the relay only after the existing
 	// upload buffer reaches EOF; verify flush and cancellation on real sockets.
@@ -284,5 +392,8 @@ func TestOriginRelayFirstDispatch(t *testing.T) {
 	public.Close()
 	if used := a.s.edgeRequestBodyBufferManager().usedBytes(); used != 0 {
 		t.Fatalf("source failed to release its request buffer: %d", used)
+	}
+	if direct && (vipCalls.Load() != count.Load() || dnsCalls.Load() != 0) {
+		t.Fatalf("VIP relay calls=%d, origin executions=%d, DNS calls=%d", vipCalls.Load(), count.Load(), dnsCalls.Load())
 	}
 }

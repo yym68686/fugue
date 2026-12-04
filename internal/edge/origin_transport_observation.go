@@ -7,6 +7,8 @@ import (
 	"io"
 	"net"
 	"syscall"
+
+	"fugue/internal/originbinding"
 )
 
 // Classify typed transport errors without logging their text, which can contain
@@ -17,6 +19,12 @@ func originTransportErrorKind(err error) string {
 		return ""
 	}
 	switch {
+	case errors.Is(err, originbinding.ErrMissing):
+		return "origin_binding_missing"
+	case errors.Is(err, originbinding.ErrExpired):
+		return "origin_binding_expired"
+	case errors.Is(err, originbinding.ErrInvalid):
+		return "origin_binding_invalid"
 	case errors.Is(err, context.Canceled):
 		return "canceled"
 	case errors.Is(err, context.DeadlineExceeded):

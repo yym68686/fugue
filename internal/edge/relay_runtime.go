@@ -350,6 +350,7 @@ func (e *edgeOriginRelay) originHealth(k relayProbeKey, now time.Time) relayrout
 type relayRequest struct {
 	Binding    string `json:"binding"`
 	PolicyHash string `json:"policy_hash"`
+	OriginVIP  string `json:"origin_vip,omitempty"`
 	Dispatch   string `json:"dispatch,omitempty"`
 	QueryHash  string `json:"query_hash,omitempty"`
 	Bytes      int64  `json:"bytes,omitempty"`

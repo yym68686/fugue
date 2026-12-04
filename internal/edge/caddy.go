@@ -465,7 +465,7 @@ func rejectedRouteProofResponseHandlers() []any {
 
 func caddySecretRedactionEncoder() map[string]any {
 	fields := map[string]any{}
-	for _, header := range []string{"Authorization", "Cookie", "Proxy-Authorization", "X-Api-Key", "Api-Key", "X-Auth-Token", "X-Tailscale-Handshake"} {
+	for _, header := range []string{"Authorization", "Cookie", "Proxy-Authorization", "X-Api-Key", "Api-Key", "X-Auth-Token", "X-Tailscale-Handshake", routeproof.OriginDispatchAuthorizationHeader} {
 		fields["request>headers>"+header] = map[string]string{"filter": "delete"}
 	}
 	return map[string]any{"format": "filter", "wrap": map[string]string{"format": "json"}, "fields": fields}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"fugue/internal/edge/relayroute"
+	"fugue/internal/routeproof"
 )
 
 const relayPermitHeader = "X-Fugue-Origin-Relay-Permit"
@@ -154,7 +155,8 @@ func (e *edgeOriginRelay) receiveControl(w http.ResponseWriter, r *http.Request,
 		_, duplicate := e.dispatches[key]
 		if p.Mode != "active" || request.Bytes < 1 || request.Bytes > binding.MaxBodyBytes || request.BudgetMS < 0 || request.BudgetMS > relayMaxBudgetMS ||
 			!relayValidID(request.Dispatch) || !relayValidHex(request.QueryHash, sha256.Size) ||
-			health.State != relayroute.Healthy || reply.Capacity <= 0 || duplicate {
+			health.State != relayroute.Healthy || reply.Capacity <= 0 || duplicate ||
+			!e.relayOriginMatches(bound, request.OriginVIP, now) {
 			e.mu.Unlock()
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
@@ -187,6 +189,26 @@ func (e *edgeOriginRelay) samePolicy(p *relayroute.Policy, now time.Time) bool {
 	return cur != nil && cur.Hash == p.Hash
 }
 
+// Bind the permit to the actual last-hop transport. A legacy peer may not
+// authorize a VIP request, and the current peer must recheck the lease after
+// consuming the permit in case publication changed between prepare and send.
+func (e *edgeOriginRelay) relayOriginIdentity(bound relayBoundRoute, now time.Time) (string, bool) {
+	_, direct, err := e.s.originServiceDial(bound.route, bound.upstream.ReleaseID, now)
+	if err != nil {
+		return "", false
+	}
+	if !direct {
+		return "", true
+	}
+	identity := routeproof.OriginDispatchIdentity(bound.route, bound.upstream)
+	return identity, identity != ""
+}
+
+func (e *edgeOriginRelay) relayOriginMatches(bound relayBoundRoute, expected string, now time.Time) bool {
+	actual, ok := e.relayOriginIdentity(bound, now)
+	return ok && actual == expected
+}
+
 func (e *edgeOriginRelay) consumePermit(token string, source relayroute.Endpoint, p *relayroute.Policy, r *http.Request, now time.Time) (relayPermit, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -216,7 +238,8 @@ func (e *edgeOriginRelay) receiveForward(w http.ResponseWriter, r *http.Request,
 	defer func() { e.mu.Lock(); e.inbound--; e.mu.Unlock() }()
 	index := e.s.currentRouteIndex()
 	bound, ok := e.bound(index, permit.binding, false, now)
-	if !ok || !e.serving(index) || !e.samePolicy(p, time.Now()) {
+	if !ok || !e.serving(index) || !e.samePolicy(p, time.Now()) ||
+		!e.relayOriginMatches(bound, permit.request.OriginVIP, time.Now()) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
@@ -249,7 +272,8 @@ func (e *edgeOriginRelay) receiveForward(w http.ResponseWriter, r *http.Request,
 	}}
 	stripOriginRelayHeaders(r.Header)
 	observed := edgeProxyObservation{ReceivedAt: now.UTC(), Host: permit.binding.Host, Route: bound.route, BundleVersion: bound.probe.version,
-		ReleaseID: bound.upstream.ReleaseID, ReleaseRole: bound.upstream.Role, Method: r.Method, Path: permit.binding.Path,
+		ReleaseID: bound.upstream.ReleaseID, ReleaseRole: bound.upstream.Role, TrafficWeight: bound.upstream.Weight,
+		Method: r.Method, Path: permit.binding.Path,
 		EdgeRequestID: edgeRequestIDFromRequest(r), TraceID: edgeTraceIDForProxy(r)}
 	// Do not reenter handleProxy. It would rebalance releases, permit a
 	// second relay and count B as another public request.
@@ -269,6 +293,11 @@ func (e *edgeOriginRelay) receiveForward(w http.ResponseWriter, r *http.Request,
 	writer := newEdgeProxyObservationResponseWriter(w, now, &observed)
 	defer func() {
 		hop := observed.originTraceSnapshot()
+		hop.StatusCode = writer.statusCode()
+		hop.ClientCanceled = r.Context().Err() != nil
+		if permit.request.OriginVIP != "" && hop.OriginDispatch == permit.request.OriginVIP {
+			e.s.recordOriginDispatch(hop)
+		}
 		if e.s.Logger != nil {
 			writeEdgeStructuredLog(e.s.Logger.Writer(), map[string]any{
 				"event_type": "origin_relay_egress", "dispatch_id": permit.request.Dispatch, "edge_id": e.s.Config.EdgeID,
@@ -277,6 +306,7 @@ func (e *edgeOriginRelay) receiveForward(w http.ResponseWriter, r *http.Request,
 				"origin_write_ms": hop.OriginRequestWrite.Milliseconds(), "origin_ttfb_ms": hop.OriginTTFB.Milliseconds(),
 				"duration_ms": time.Since(now).Milliseconds(), "status": writer.statusCode(),
 				"origin_transport_error_kind": hop.OriginTransportErrorKind, "origin_body_error_kind": hop.OriginResponseBodyErrorKind,
+				"origin_resolution_mode":    hop.OriginResolutionMode,
 				"response_write_error_kind": hop.ResponseWriteErrorKind, "canceled": r.Context().Err() != nil,
 			})
 		}
@@ -376,9 +406,20 @@ func (e *edgeOriginRelay) tryForward(w *edgeProxyObservationResponseWriter, r *h
 	defer func() { e.mu.Lock(); e.outbound--; e.mu.Unlock() }()
 	peer, _ := p.Endpoint(plan.Peer)
 	b := bindings[peer.Edge]
+	bound, ok := e.bound(index, b, true, time.Now())
+	if !ok {
+		o.RelayReason = "route_binding_mismatch"
+		return false
+	}
+	originVIP, ok := e.relayOriginIdentity(bound, time.Now())
+	if !ok {
+		o.RelayReason = "origin_vip_unavailable"
+		return false
+	}
 	started := time.Now()
 	reply, err := e.control(r.Context(), peer, "prepare", relayRequest{
-		Binding: b.ID, PolicyHash: hex.EncodeToString(p.Hash[:]), Dispatch: id, QueryHash: relayQueryHash(r.URL.RawQuery), Bytes: r.ContentLength, BudgetMS: budgetMS,
+		Binding: b.ID, PolicyHash: hex.EncodeToString(p.Hash[:]), OriginVIP: originVIP,
+		Dispatch: id, QueryHash: relayQueryHash(r.URL.RawQuery), Bytes: r.ContentLength, BudgetMS: budgetMS,
 	})
 	o.RelayPrepare = time.Since(started)
 	if err != nil || !relayValidID(reply.Permit) || r.Context().Err() != nil ||

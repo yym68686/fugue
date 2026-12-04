@@ -144,7 +144,7 @@
                   },
                   {
                     "name": "FUGUE_EDGE_PREWARM_PREDECESSOR",
-                    "value": "vps-591f4447@sha256:b6aa72fb8602f61c940c4ad92fe5b66ab7d69c2daf857bdae7df42ab57fa4651"
+                    "value": "vps-591f4447@sha256:01a95e8859a6d46e6ed869dcf0536104b5d401263590b4fdff430e149631ad19"
                   },
                   {
                     "name": "FUGUE_EDGE_ROUTE_BUNDLE_URL",

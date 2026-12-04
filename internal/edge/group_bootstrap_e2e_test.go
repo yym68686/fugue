@@ -6,8 +6,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -122,7 +124,7 @@ func TestEmptyGroupBootstrapsSignedBundleThenServesRealRoute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bundleServer := httptest.NewServer(bundleHandler)
+	bundleServer := httptest.NewTLSServer(bundleHandler)
 	defer bundleServer.Close()
 	credentialDir := t.TempDir()
 	tokenFile := filepath.Join(credentialDir, "token")
@@ -135,8 +137,25 @@ func TestEmptyGroupBootstrapsSignedBundleThenServesRealRoute(t *testing.T) {
 	// heartbeat. The in-process route assertion below exercises the Edge proxy
 	// directly and therefore does not start an external Caddy admin endpoint.
 	service.Config.CaddyEnabled = false
-	service.RouteBundleSource = RouteBundleSourceConfig{URL: bundleServer.URL + edgecontrol.GroupBundleReadPathV1, TokenFile: tokenFile, VerifierKeyringFile: verifierFile}
-	service.RouteBundleHTTPClient = bundleServer.Client()
+	address, port, err := net.SplitHostPort(bundleServer.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	caFile := filepath.Join(credentialDir, "authority-ca.crt")
+	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: bundleServer.Certificate().Raw})
+	if err := os.WriteFile(caFile, ca, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The certificate has this test SAN, which is not a resolvable name.
+	// The Worker must reach the server by the literal bootstrap address.
+	name := bundleServer.Certificate().DNSNames[0]
+	service.RouteBundleSource = RouteBundleSourceConfig{
+		URL:       "https://" + net.JoinHostPort(name, port) + edgecontrol.GroupBundleReadPathV1,
+		TokenFile: tokenFile, VerifierKeyringFile: verifierFile, BootstrapIP: address, BootstrapCAFile: caFile,
+	}
+	if err := service.installRouteBundleBootstrap(); err != nil {
+		t.Fatal(err)
+	}
 	if err := service.SyncOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -151,6 +170,13 @@ func TestEmptyGroupBootstrapsSignedBundleThenServesRealRoute(t *testing.T) {
 	service.ProxyHandler().ServeHTTP(response, request)
 	if response.Code != http.StatusOK || strings.TrimSpace(response.Body.String()) != "generic-edge-route-ok" {
 		t.Fatalf("real route canary failed: status=%d body=%q", response.Code, response.Body.String())
+	}
+	service.RouteBundleSource.URL = "https://" + net.JoinHostPort("wrong-authority.invalid", port) + edgecontrol.GroupBundleReadPathV1
+	if err := service.installRouteBundleBootstrap(); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.SyncOnce(context.Background()); err == nil || !strings.Contains(err.Error(), "certificate") {
+		t.Fatalf("bootstrap accepted a wrong TLS identity: %v", err)
 	}
 }
 
