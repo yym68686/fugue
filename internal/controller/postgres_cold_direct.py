@@ -100,10 +100,14 @@ def extract(reader, mount, directory):
         # Validate the path and link target before keeping numeric ownership
         # and permission bits from the file evidence. Never accept devices,
         # hardlinks, absolute paths, or another top-level directory.
+        # Kubernetes fsGroup marks volume directories setgid; initdb then
+        # inherits that bit on PGDATA subdirectories. Preserve it on
+        # directories only. Never restore privileged executable bits.
+        forbidden_mode = 0o5000 if member.isdir() else 0o7000
         if (member.name.split("/")[0] != directory or
                 any(part in ("", ".", "..") for part in member.name.split("/")) or
                 not (member.isreg() or member.isdir() or member.issym()) or
-                member.mode & 0o7000 or member.sparse is not None):
+                member.mode & forbidden_mode or member.sparse is not None):
             raise ValueError("unsupported cold archive member")
         tarfile.data_filter(member, destination)
         root = os.path.join(destination, directory)

@@ -93,6 +93,13 @@ func TestColdDirectCopiesStoppedPostgresWithActualSender(t *testing.T) {
 		t.Fatal(err)
 	}
 	database := filepath.Join(dir, "pgdata")
+	if runtime.GOOS == "linux" {
+		// Kubelet gives the parent of PGDATA the setgid bit when applying
+		// fsGroup. initdb creates its directories under that same group.
+		if err := os.Chmod(dir, 0700|os.ModeSetgid); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if out, err := exec.CommandContext(t.Context(), initdb, "-D", database, "-A", "trust", "--no-locale").CombinedOutput(); err != nil {
 		t.Fatalf("initdb: %v: %s", err, out)
 	}
@@ -111,6 +118,12 @@ func TestColdDirectCopiesStoppedPostgresWithActualSender(t *testing.T) {
 		return result
 	}
 	before := probe("offline", database)
+	if runtime.GOOS == "linux" {
+		info, err := os.Stat(database)
+		if err != nil || info.Mode()&os.ModeSetgid == 0 {
+			t.Fatalf("fixture did not reproduce inherited fsGroup on PGDATA: %v", err)
+		}
+	}
 	grant, certificate, key, err := makeColdDirectGrant(before, time.Now())
 	if err != nil {
 		t.Fatal(err)
