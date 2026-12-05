@@ -1,6 +1,7 @@
 package nodefile
 
 import (
+	"bytes"
 	"context"
 	"errors"
 )
@@ -22,7 +23,7 @@ type MutationClaims interface {
 // mount against the exact container incarnation when opening it, must confine
 // every path component, and must never reinterpret the binding as a command.
 type Executor interface {
-	ExecuteFile(context.Context, Binding) ([]byte, error)
+	ExecuteFile(context.Context, Binding, []byte) ([]byte, error)
 }
 
 // Dispatcher is a transport-independent admission boundary. Revocation and
@@ -35,7 +36,25 @@ type Dispatcher struct {
 }
 
 func (d Dispatcher) Execute(ctx context.Context, credential []byte, request Request) ([]byte, error) {
+	return d.ExecutePayload(ctx, credential, request, nil)
+}
+
+func (d Dispatcher) ExecutePayload(ctx context.Context, credential []byte, request Request, data []byte) ([]byte, error) {
 	if d.Executor == nil {
+		return nil, ErrUnauthorized
+	}
+	if request.Operation == Write {
+		if data == nil || len(data) > MaxWriteBytes {
+			return nil, ErrUnauthorized
+		}
+		// Transfer ownership of the bytes before verifying them. The exact
+		// buffer verified here is what reaches the typed executor.
+		data = bytes.Clone(data)
+		spec := request.Options.Write
+		if ValidateWrite(spec, data, spec.Mode, spec.MkdirParents) != nil {
+			return nil, ErrUnauthorized
+		}
+	} else if data != nil {
 		return nil, ErrUnauthorized
 	}
 	bound, err := d.Authorizer.Authorize(ctx, credential, request)
@@ -49,7 +68,7 @@ func (d Dispatcher) Execute(ctx context.Context, credential []byte, request Requ
 	}
 	switch bound.Request.Operation {
 	case List, Read:
-		return d.Executor.ExecuteFile(ctx, bound)
+		return d.Executor.ExecuteFile(ctx, bound, nil)
 	case Write, Mkdir, Remove:
 		if d.Claims == nil {
 			return nil, ErrUnauthorized
@@ -68,7 +87,7 @@ func (d Dispatcher) Execute(ctx context.Context, credential []byte, request Requ
 	if err != nil || !sameBinding(current, bound) || ctx.Err() != nil {
 		return nil, ErrUnauthorized
 	}
-	result, err := d.Executor.ExecuteFile(ctx, bound)
+	result, err := d.Executor.ExecuteFile(ctx, bound, data)
 	if err != nil || ctx.Err() != nil {
 		// Once invoked, neither partial output nor a lost receipt proves that
 		// replay is safe. The grant stays claimed regardless of this result.

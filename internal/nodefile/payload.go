@@ -3,7 +3,17 @@ package nodefile
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"strings"
 )
+
+func validWriteDescription(payload WritePayload) bool {
+	if payload.Bytes < 0 || payload.Bytes > MaxWriteBytes || payload.Mode&^uint32(0777) != 0 ||
+		len(payload.SHA256) != sha256.Size*2 || strings.ToLower(payload.SHA256) != payload.SHA256 {
+		return false
+	}
+	_, err := hex.DecodeString(payload.SHA256)
+	return err == nil
+}
 
 const MaxWriteBytes = 1 << 20
 

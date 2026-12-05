@@ -66,14 +66,18 @@ func TestAuthorizeExactLiveContainerAndMount(t *testing.T) {
 
 func TestRejectUnknownOpcodesAndInvalidPaths(t *testing.T) {
 	for _, request := range []Request{
-		{Read, ""}, {Read, "/absolute"}, {Read, ".fugue/settings"}, {Read, "file/../other"}, {Read, "file/./other"}, {Read, "dir//file"},
-		{Read, "file\x00suffix"}, {Read, `dir\file`}, {Read, strings.Repeat("x", MaxPathBytes+1)}, {Remove, "."}, {Operation("shell"), "valid/file"},
+		{Operation: Read}, {Operation: Read, Path: "/absolute"}, {Operation: Read, Path: ".fugue/settings"},
+		{Operation: Read, Path: "file/../other"}, {Operation: Read, Path: "file/./other"}, {Operation: Read, Path: "dir//file"},
+		{Operation: Read, Path: "file\x00suffix"}, {Operation: Read, Path: `dir\file`},
+		{Operation: Read, Path: strings.Repeat("x", MaxPathBytes+1)}, {Operation: Remove, Path: "."},
+		{Operation: Operation("shell"), Path: "valid/file"},
 	} {
 		if validRequest(request, []string{".fugue"}) {
 			t.Errorf("accepted unsafe file request %#v", request)
 		}
 	}
-	if !validRequest(Request{List, "."}, []string{".fugue"}) || !validRequest(Request{Read, "dir/文件"}, []string{".fugue"}) {
+	if !validRequest(Request{Operation: List, Path: "."}, []string{".fugue"}) ||
+		!validRequest(Request{Operation: Read, Path: "dir/文件"}, []string{".fugue"}) {
 		t.Fatal("rejected a valid scoped read")
 	}
 }
