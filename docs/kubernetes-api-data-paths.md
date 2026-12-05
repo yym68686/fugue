@@ -6,11 +6,13 @@ scheduling, and storage fencing. Decouple the bytes, not these checks.
 ## Runtime logs and durable progress
 
 Runtime SSE followers share Pod discovery by authorized namespace and selector,
-per API replica. A viewer's cursor, container filters and stream are not
-shared. Each source snapshots its resume position before the goroutine starts;
-only the request's SSE loop accesses the live cursor map. One-shot snapshots
-remain uncached. This does not yet remove log
-payloads from the Kubernetes API.
+per API replica. Authorized followers can reuse one upstream stream when the
+application, selector, Pod and container incarnation, tail and resume position
+all match and the requested prefix is still buffered. A viewer retains its own
+cursor. Slow subscribers drain already queued records before receiving a
+warning and resuming; snapshots and incompatible prefixes use a dedicated
+upstream. Compare `fugue_runtime_log_follow_total` outcomes for repeated
+equivalent requests. This does not remove log payloads from the Kubernetes API.
 
 The telemetry binary supports an optional
 `FUGUE_TELEMETRY_LOG_CHECKPOINT_DIRECTORY`. Leave it unset for existing
