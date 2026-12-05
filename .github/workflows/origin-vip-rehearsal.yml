@@ -87,12 +87,22 @@ jobs:
             exit "$rc"
           }
           trap cleanup EXIT
-          ready=false
+          # API readiness can precede registration of the single K3s Node.
+          # Waiting on `node --all` with no objects exits instead of waiting.
+          registered_node=
           for ((i=0; i<45; i++)); do
-            if docker exec "$node" kubectl --request-timeout=3s get --raw=/readyz >/dev/null 2>&1; then ready=true; break; fi
+            if docker exec "$node" kubectl --request-timeout=3s get --raw=/readyz >/dev/null 2>&1 &&
+                registered_node=$(docker exec "$node" kubectl --request-timeout=3s get nodes -o name) &&
+                [[ "$registered_node" =~ ^node/[^[:space:]]+$ ]]; then
+              break
+            fi
+            registered_node=
             sleep 2
           done
-          test "$ready" = true
-          docker exec "$node" kubectl wait node --all --for=condition=Ready --timeout=90s
+          if [[ -z "$registered_node" ]]; then
+            echo 'Disposable K3s API or single Node did not register in time' >&2
+            exit 1
+          fi
+          docker exec "$node" kubectl wait "$registered_node" --for=condition=Ready --timeout=90s
           "$test_binary" -test.v -test.run '^TestOriginVIP(ProxyKeepsHostAndDoesNotReplayPOST|BadOrOldBindingNeverDials|HonorsSelectedReleaseAndDoesNotReactivateDNS)$' -test.timeout=30s
           bash scripts/rehearse_origin_vip_handoff.sh "$node" "$test_binary"
