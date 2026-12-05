@@ -47,7 +47,9 @@ func TestProductionPhysicalPrewarmOwnsOnlyBoundedPrivateJob(t *testing.T) {
 			ClusterIP string `json:"clusterIP"`
 		} `json:"authorities"`
 	}
-	trustRaw, err := os.ReadFile("../../deploy/environments/production/origin-vip/authority-trust.json")
+	// This installed prewarm Job uses the existing immutable r2 authority.
+	// Staging a later trust generation must not retarget a running reader.
+	trustRaw, err := os.ReadFile("../../deploy/environments/production/origin-vip/authority-trust-r2.json")
 	if err != nil || json.Unmarshal(trustRaw, &trust) != nil || len(trust.Authorities) != 1 {
 		t.Fatal("expected exact origin bootstrap declaration", err)
 	}

@@ -1,0 +1,14 @@
+{
+  "schema": "fugue.origin-vip-trust/v1",
+  "clusterUID": "1a08cd00-258e-44e6-a179-5d9d6fa8a1e9",
+  "namespaceUID": "b2336702-5335-4834-9146-05148da5868d",
+  "generation": "r2",
+  "authorities": [
+    {
+      "name": "edge-control-us",
+      "uid": "da174e7b-3773-457d-9d2d-5e5ee5ed9ea7",
+      "clusterIP": "10.43.234.32",
+      "groupID": "edge-group-country-us"
+    }
+  ]
+}
