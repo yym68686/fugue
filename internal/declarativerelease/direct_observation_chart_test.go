@@ -57,6 +57,7 @@ func TestDirectObservationChart(t *testing.T) {
 			Static      []map[string]any `yaml:"static_configs"`
 			Redirects   *bool            `yaml:"follow_redirects"`
 			SampleLimit int              `yaml:"sample_limit"`
+			Relabel     []map[string]any `yaml:"metric_relabel_configs"`
 		} `yaml:"scrape_configs"`
 		RemoteWrite []struct{ URL string } `yaml:"remote_write"`
 	}
@@ -136,6 +137,9 @@ func TestDirectObservationChart(t *testing.T) {
 			job.TLS["cert_file"] == nil || job.TLS["key_file"] == nil || job.TLS["ca_file"] == nil || job.TLS["insecure_skip_verify"] == true {
 			t.Fatalf("scrape job %s lost its static mTLS and resource bounds: %+v", job.Name, job)
 		}
+	}
+	if rules := config.Jobs[0].Relabel; len(rules) != 1 || rules[0]["regex"] != "etcd_.*" || rules[0]["action"] != "keep" {
+		t.Fatal("direct etcd must preserve the legacy etcd metric scope")
 	}
 }
 

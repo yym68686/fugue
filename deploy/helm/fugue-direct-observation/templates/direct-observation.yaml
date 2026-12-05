@@ -29,7 +29,7 @@
 {{- $receiver := printf "http://%s:9090/api/v1/write" $scraper.receiverAddress }}
 {{- $tls := dict "server_name" $relay.serverName "min_version" "TLS13" "ca_file" (printf "%s/server-ca.crt" $access) "cert_file" (printf "%s/tls.crt" $access) "key_file" (printf "%s/tls.key" $access) }}
 {{- $static := list (dict "targets" (list $target) "labels" (dict "node" $relay.node "instance" $relay.node "transport" "direct_mtls")) }}
-{{- $etcd := "etcd_disk_(wal_fsync|backend_commit)_duration_seconds_(bucket|count|sum)|etcd_server_has_leader|etcd_mvcc_db_total_size_in_bytes" }}
+{{- $etcd := "etcd_.*" }}
 {{- $pressure := "fugue_host_pressure_.*" }}
 {{- $jobs := list (dict "job_name" "fugue-etcd-direct-canary" "metrics_path" "/metrics" "scheme" "https" "static_configs" $static "tls_config" $tls "follow_redirects" false "enable_http2" false "body_size_limit" "2MB" "sample_limit" 1200 "metric_relabel_configs" (list (dict "action" "keep" "source_labels" (list "__name__") "regex" $etcd))) (dict "job_name" "fugue-control-node-pressure-direct-canary" "metrics_path" "/host-metrics" "scheme" "https" "static_configs" $static "tls_config" $tls "follow_redirects" false "enable_http2" false "body_size_limit" "16KB" "sample_limit" 80 "metric_relabel_configs" (list (dict "action" "keep" "source_labels" (list "__name__") "regex" $pressure))) }}
 {{- $config := dict "global" (dict "scrape_interval" "30s" "scrape_timeout" "5s") "scrape_configs" $jobs "remote_write" (list (dict "name" "fugue_direct_canary" "url" $receiver "remote_timeout" "5s" "follow_redirects" false "queue_config" (dict "capacity" 1000 "min_shards" 1 "max_shards" 1 "max_samples_per_send" 500 "batch_send_deadline" "3s"))) }}

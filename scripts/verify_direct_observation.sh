@@ -34,6 +34,22 @@ query() {
   "${kube[@]}" get --raw "$proxy?query=$encoded" |
     jq -e '.status=="success" and (.data.result|length)==1 and (.data.result[0].value[1]|tonumber)>0' >/dev/null
 }
+
+etcd_series() {
+  local job="$1" encoded
+  encoded="$(jq -rn --arg job "$job" --arg node "$node" --arg expression \
+    '(time()-timestamp(label_replace({__name__=~"etcd_.+",job="JOB",node="NODE"}, "fugue_verify_metric", "$1", "__name__", "(.+)")))<90' \
+    '$expression | sub("JOB"; $job) | sub("NODE"; $node) | @uri')"
+  "${kube[@]}" get --raw "$proxy?query=$encoded" |
+    jq -ce '.status as $status | .data.result | select($status=="success" and length>0) |
+      map(.metric | if has("fugue_verify_metric") then del(.job,.transport) else error("missing metric name") end) | sort | unique'
+}
+
+etcd_coverage() {
+  local legacy direct
+  legacy="$(etcd_series fugue-etcd)" && direct="$(etcd_series fugue-etcd-direct-canary)" || return 1
+  printf '%s\n' "$legacy" "$direct" | jq -es 'length==2 and (.[0] - .[1] | length)==0' >/dev/null
+}
 if [[ "$mode" == --preflight ]]; then
   query "count(up{job=\"fugue-etcd\",node=\"$node\"}==1)==1"
   echo "Legacy etcd samples and the existing private remote-write receiver are available."
@@ -48,8 +64,8 @@ for attempt in {1..12}; do
      query "count((time()-timestamp(etcd_disk_backend_commit_duration_seconds_count{job=\"fugue-etcd-direct-canary\",node=\"$node\"}))<90)==1" &&
      query "count(etcd_server_has_leader{job=\"fugue-etcd-direct-canary\",node=\"$node\"}==1)==1" &&
      query "count((time()-timestamp(fugue_host_pressure_stall_seconds_total{job=\"fugue-control-node-pressure-direct-canary\",node=\"$node\",scope=\"some\"}))<90)==3" &&
-     query "count(up{job=\"fugue-etcd\",node=\"$node\"}==1)==1"; then
-    echo "Both direct jobs deliver fresh mTLS samples; the original etcd scrape still works."
+     query "count(up{job=\"fugue-etcd\",node=\"$node\"}==1)==1" && etcd_coverage; then
+    echo "Both direct jobs deliver fresh mTLS samples; every fresh legacy etcd series is present on the direct path."
     exit 0
   fi
   if [[ "$attempt" != 12 ]]; then sleep 5; fi
