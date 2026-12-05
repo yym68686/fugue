@@ -1,4 +1,5 @@
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import copy
 import datetime
 import hashlib
@@ -21,6 +22,10 @@ from scripts.reconfigure_physical_dns import SCOPE, baseline, bounded_json, vali
 
 UID = r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}'
 WORKER_TARGET_FIELDS = ('node_uid', 'service_uid', 'release_digest', 'worker_source_sha', 'worker_image_digest')
+
+
+class OfflinePreviewIntentChanged(ValueError):
+    """Complete snapshots span different business transaction content."""
 
 
 def valid_worker_target(value):
@@ -221,8 +226,12 @@ def recovery_declaration_digest(hold):
 
 
 def validate_preview(previous, current, policy):
-    if not previous.get('business_snapshot_revision') or not current.get('business_snapshot_revision') or not previous.get('intent') or previous['intent'] != current.get('intent'):
-        raise ValueError('offline preview changed business intent or unrelated compiled policy')
+    if not previous.get('business_snapshot_revision') or not current.get('business_snapshot_revision') or not previous.get('intent') or not current.get('intent'):
+        raise ValueError('offline preview lacks a complete business snapshot')
+    if previous['intent'] != current['intent']:
+        if previous['business_snapshot_revision'] != current['business_snapshot_revision']:
+            raise OfflinePreviewIntentChanged('offline preview changed exact business intent across captures')
+        raise ValueError('offline preview changed business intent at the same revision')
     old_policy, new_policy = copy.deepcopy(previous.get('policy', {})), copy.deepcopy(current.get('policy', {}))
     for compiled in [old_policy, new_policy]:
         compiled.pop('generation', None)
@@ -284,6 +293,42 @@ def preview_evidence(previous, current):
             'changed_paths': paths, 'changed_paths_omitted': omitted}
 
 
+def capture_preview_pair(api, previous_id, successor_id):
+    path = '/v1/admin/platform-config/routes/project?producer_policy_artifact_id='
+    # Each capture freezes business inputs before running the expensive live
+    # projection. Start together to narrow the drift window, never interpret
+    # two different views as the same business intent.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        before = pool.submit(api, 'GET', path + previous_id + '&view=runtime_summary')
+        after = pool.submit(api, 'GET', path + successor_id + '&view=runtime_summary')
+        return before.result(), after.result()
+
+
+def preview_candidates(config, api, save, evidence, previous_id, successor_id):
+    policy = config['projection_policy']
+    attempts = 2 if config['baseline_mode'] == 'latest_verified_same_policy' else 1
+    comparisons = []
+    for attempt in range(attempts):
+        evidence.update(phase='reading_preview_pair', preview_attempt=attempt + 1)
+        save(evidence)
+        before, after = capture_preview_pair(api, previous_id, successor_id)
+        prior_summary, next_summary = validate_runtime_summary(before), validate_runtime_summary(after)
+        comparison = preview_evidence(before, after)
+        comparisons.append(comparison)
+        evidence.update(phase='validating_previews', preview=comparison, preview_attempts=comparisons,
+                        runtime_summaries={'before': prior_summary, 'after': next_summary})
+        save(evidence)
+        try:
+            return validate_preview(before, after, policy)
+        except OfflinePreviewIntentChanged:
+            if attempt + 1 == attempts:
+                raise
+            # Never accept different intents or reuse half a pair. This retry
+            # is read-only; declaration, artifacts and release CAS are unchanged.
+            del before, after
+    raise AssertionError('offline preview budget exhausted')
+
+
 def publish(config, api, save):
     for attempt in range(3):
         try:
@@ -320,17 +365,9 @@ def publish_once(config, api, save):
         raise ValueError('successor differs')
     artifact = ensure_input(api, 'policy_snapshot', SCOPE, successor)
     evidence = {'schema': config['schema'], 'declaration_digest': declaration, 'resolved_precondition': precondition, 'artifact_id': artifact['id'], 'changed_edge': changed,
-                'offline_edges': holds(config['projection_policy']), 'producer_activated': False, 'routing_acceptance_complete': False, 'automatic_readmission': any(hold.get('recovery') for hold in holds(config['projection_policy'])), 'phase': 'reading_previews'}
-    save(evidence)
-    before = api('GET', '/v1/admin/platform-config/routes/project?producer_policy_artifact_id=' + old['id'] + "&view=runtime_summary")
-    prior_summary = validate_runtime_summary(before)
-    evidence.update(phase='reading_successor_preview', runtime_summaries={'before': prior_summary})
-    save(evidence)
-    preview = api('GET', '/v1/admin/platform-config/routes/project?producer_policy_artifact_id=' + artifact['id'] + "&view=runtime_summary")
-    next_summary = validate_runtime_summary(preview)
-    evidence.update(phase='validating_previews', preview=preview_evidence(before, preview), runtime_summaries={'before': prior_summary, 'after': next_summary})
-    save(evidence)
-    candidates = validate_preview(before, preview, config['projection_policy'])
+                'offline_edges': holds(config['projection_policy']), 'producer_activated': False, 'routing_acceptance_complete': False, 'automatic_readmission': any(hold.get('recovery') for hold in holds(config['projection_policy'])),
+                'preview_capture_mode': 'paired_read_only'}
+    candidates = preview_candidates(config, api, save, evidence, old['id'], artifact['id'])
     config = wait_verified_baseline(config, api)
     precondition = config['precondition']
     evidence.update(phase='publishing_producer', resolved_precondition=precondition, candidate_edge_ids=candidates)

@@ -1,4 +1,5 @@
 import copy
+from threading import Barrier
 import unittest
 from unittest.mock import patch
 
@@ -167,3 +168,50 @@ class OfflineConfigurationTests(unittest.TestCase):
                 changed[field] = {}
             with self.assertRaises(ValueError):
                 offline.validate_preview(before, changed, config['projection_policy'])
+
+    def test_complete_previews_start_together_and_are_read_only(self):
+        started = Barrier(2, timeout=2)
+
+        def api(method, path):
+            self.assertEqual(method, 'GET')
+            self.assertTrue(path.endswith('&view=runtime_summary'))
+            started.wait()
+            return path.split('=', 1)[1].split('&', 1)[0]
+
+        self.assertEqual(offline.capture_preview_pair(api, 'previous', 'successor'), ('previous', 'successor'))
+
+    def test_concurrent_business_deploy_replaces_the_whole_pair_but_never_exempts_route_fields(self):
+        config, _ = self.fixture()
+        before = {'preview_mode': 'runtime_summary', 'business_snapshot_revision': 'r1',
+                  'intent': {'routes': [{'deployment_generation': 'd1', 'cache_namespace': 'n1'}]},
+                  'policy': {'scope': 'global'}, 'issues': [],
+                  'omitted_runtime_fields': ['runtime_snapshot.dns_selections[].physical_evidence'],
+                  'runtime_summary': {'schema': 'fugue.runtime-preview-summary/v1', 'full_snapshot_digest': 'sha256:'+'a'*64,
+                                      'omitted_physical_evidence_count': 0, 'omitted_physical_evidence_bytes': 0},
+                  'runtime_snapshot': {'dns_edge_endpoints': [{'edge_id': 'edge-b'}]}}
+        advanced = copy.deepcopy(before)
+        advanced['business_snapshot_revision'] = 'r2'
+        advanced['intent']['routes'][0].update(deployment_generation='d2', cache_namespace='n2')
+        captured = []
+        fake_api = object()
+        with patch.object(offline, 'capture_preview_pair', side_effect=[(before, advanced), (advanced, advanced)]) as read:
+            result = offline.preview_candidates(config, fake_api, lambda x: captured.append(copy.deepcopy(x)), {}, 'old', 'new')
+            self.assertEqual(result, ['edge-b'])
+            self.assertEqual([call.args for call in read.call_args_list], [(fake_api, 'old', 'new')]*2)
+        history = captured[-1]['preview_attempts']
+        self.assertEqual(len(history), 2)
+        self.assertIn('/intent/routes/0/deployment_generation', history[0]['changed_paths'])
+        self.assertEqual(history[1]['changed_paths'], [])
+
+        for scenario, mode, pairs, error, calls in [
+            ('keeps drifting', 'latest_verified_same_policy', [(before, advanced)]*2, offline.OfflinePreviewIntentChanged, 2),
+            ('manual baseline', 'declared', [(before, advanced)], offline.OfflinePreviewIntentChanged, 1),
+            ('same revision', 'latest_verified_same_policy',
+             [(before, advanced | {'business_snapshot_revision': 'r1'})], ValueError, 1),
+            ('unrelated policy delta', 'latest_verified_same_policy',
+             [(before, before | {'policy': {'scope': 'global', 'minimum_healthy_edges': 2}})], ValueError, 1),
+        ]:
+            with self.subTest(scenario=scenario), patch.object(offline, 'capture_preview_pair', side_effect=pairs) as read:
+                with self.assertRaises(error):
+                    offline.preview_candidates(config | {'baseline_mode': mode}, fake_api, lambda _: None, {}, 'old', 'new')
+                self.assertEqual(read.call_count, calls)
