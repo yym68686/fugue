@@ -112,6 +112,59 @@ func TestLogCheckpointProgressMetricSeparatesSuccessFromReadiness(t *testing.T) 
 	}
 }
 
+func TestLogCheckpointDiscoveryFailureDoesNotReportFreshCoverageOrWriteProgress(t *testing.T) {
+	lease := &checkpointLeaseAPI{}
+	var failDiscovery atomic.Bool
+	c, p := coverageCollector(t, Config{Enabled: true, KubernetesLogNamespaces: []string{"ns"}}, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/pods" {
+			t.Errorf("unexpected log read: %s", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if failDiscovery.Load() {
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(metav1.Status{Code: http.StatusForbidden, Reason: metav1.StatusReasonForbidden})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(corev1.PodList{})
+	})
+	c.checkpoint = checkpointStore(t, lease)
+	c.checkpoint.preReadBudget = 20 * time.Second
+	c.deliveries = &logDeliveryTracker{}
+	now := time.Now().UTC().Truncate(time.Second)
+	c.clock = func() time.Time { return now }
+	var loaded bool
+	if outcome, err := c.collectCheckpointedCycle(t.Context(), &loaded); err != nil || outcome != "saved" {
+		t.Fatalf("healthy cycle: outcome=%s err=%v", outcome, err)
+	}
+	previous, revision := p.sourceCheckpoint.LastSavedAt, lease.revision
+	failDiscovery.Store(true)
+	now = now.Add(15 * time.Second)
+	if outcome, err := c.collectCheckpointedCycle(t.Context(), &loaded); err != nil || outcome != "discovery_unavailable" {
+		t.Fatalf("failed discovery: outcome=%s err=%v", outcome, err)
+	}
+	if lease.revision != revision || !p.sourceCheckpoint.LastSavedAt.Equal(previous) ||
+		p.sourceCheckpoint.State != "discovery_unavailable" || p.kubernetesLogDiscoveryComplete.Load() != 0 {
+		t.Fatalf("failed discovery changed coverage proof or committed positions: state=%+v revision=%d", p.sourceCheckpoint, lease.revision)
+	}
+	// The same outage must not stop time-due ownership renewal. This is one
+	// renewal, not an additional cursor write or evidence of coverage.
+	now = now.Add(30 * time.Second)
+	if outcome, err := c.collectCheckpointedCycle(t.Context(), &loaded); err != nil || outcome != "discovery_unavailable" {
+		t.Fatalf("failed discovery when renewal is due: outcome=%s err=%v", outcome, err)
+	}
+	if lease.revision != revision+1 || !p.sourceCheckpoint.LastSavedAt.Equal(previous) {
+		t.Fatalf("ownership renewal and coverage were conflated: state=%+v revision=%d", p.sourceCheckpoint, lease.revision)
+	}
+	failDiscovery.Store(false)
+	now = now.Add(15 * time.Second)
+	if outcome, err := c.collectCheckpointedCycle(t.Context(), &loaded); err != nil || outcome != "saved" ||
+		!p.sourceCheckpoint.LastSavedAt.Equal(now) || p.kubernetesLogDiscoveryComplete.Load() != 1 {
+		t.Fatalf("recovery not reported: outcome=%s err=%v state=%+v", outcome, err, p.sourceCheckpoint)
+	}
+}
+
 func TestLogCheckpointReusesLeaseOnlyWithSufficientTimeBeforePreReadSave(t *testing.T) {
 	api := &checkpointLeaseAPI{}
 	store := checkpointStore(t, api)

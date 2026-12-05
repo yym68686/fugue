@@ -145,44 +145,18 @@ func newKubernetesLogCollectorWithClient(p *Pipeline, client kubernetes.Interfac
 
 func (c *kubernetesLogCollector) run() {
 	if c.checkpoint == nil {
-		c.runCollectionLoop(c.collectOnce)
+		c.runCollectionLoop(func(ctx context.Context) { c.collectOnce(ctx) })
 		return
 	}
 	loaded, failed := false, false
 	c.runCollectionLoop(func(ctx context.Context) {
-		state, acquired, err := c.acquireLogCollection(ctx)
-		if err == nil && acquired {
-			if !loaded {
-				c.restored = state.Sources
-				c.replayFloor = state.ReplayFloor
-				c.replayFilter = state.ReplayFilter
-				loaded = true
-			}
-			c.collectOnce(ctx)
-			err = c.checkpointErr
-			if err == nil {
-				err = c.saveCheckpoint(ctx, false)
-			}
-			err = c.releaseFencedLogSpool(err)
-		}
-		outcome := "standby"
-		if acquired {
-			outcome = "saved"
-		}
+		_, err := c.collectCheckpointedCycle(ctx, &loaded)
 		if err != nil {
-			outcome = "unavailable"
 			if !failed {
 				c.pipeline.kubernetesLogErrors.Add(1)
 				c.pipeline.recordError(fmt.Errorf("Kubernetes log checkpoint: %w", err))
 			}
 		}
-		c.pipeline.sourceObservationMu.Lock()
-		observation := &c.pipeline.sourceCheckpoint
-		observation.Enabled, observation.State, observation.ObservedAt = true, outcome, c.logNow()
-		if outcome == "saved" {
-			observation.LastSavedAt = c.logNow()
-		}
-		c.pipeline.sourceObservationMu.Unlock()
 		failed = err != nil
 	})
 	if loaded {
@@ -192,6 +166,47 @@ func (c *kubernetesLogCollector) run() {
 			c.pipeline.recordError(err)
 		}
 	}
+}
+
+func (c *kubernetesLogCollector) collectCheckpointedCycle(ctx context.Context, loaded *bool) (outcome string, err error) {
+	defer func() {
+		at := c.logNow()
+		c.pipeline.sourceObservationMu.Lock()
+		defer c.pipeline.sourceObservationMu.Unlock()
+		observation := &c.pipeline.sourceCheckpoint
+		observation.Enabled, observation.State, observation.ObservedAt = true, outcome, at
+		if outcome == "saved" {
+			observation.LastSavedAt = at
+		}
+	}()
+	state, acquired, err := c.acquireLogCollection(ctx)
+	if err != nil {
+		return "unavailable", err
+	}
+	if !acquired {
+		return "standby", nil
+	}
+	if !*loaded {
+		c.restored, c.replayFloor, c.replayFilter = state.Sources, state.ReplayFloor, state.ReplayFilter
+		*loaded = true
+	}
+	if !c.collectOnce(ctx) {
+		// No positions changed. Reporting or writing a checkpoint here hid
+		// discovery outages behind a fresh success timestamp and spent a CAS
+		// on the same API during its outage. Acquisition still renews when due.
+		if c.checkpoint.lastRenewalExpired(c.logNow()) {
+			return "unavailable", c.releaseFencedLogSpool(errLogCheckpointOwnership)
+		}
+		return "discovery_unavailable", nil
+	}
+	err = c.checkpointErr
+	if err == nil {
+		err = c.saveCheckpoint(ctx, false)
+	}
+	if err = c.releaseFencedLogSpool(err); err != nil {
+		return "unavailable", err
+	}
+	return "saved", nil
 }
 
 func (c *kubernetesLogCollector) acquireLogCollection(ctx context.Context) (logCheckpointState, bool, error) {
@@ -230,7 +245,9 @@ func (c *kubernetesLogCollector) runCollectionLoop(collect func(context.Context)
 	}
 }
 
-func (c *kubernetesLogCollector) collectOnce(ctx context.Context) {
+// collectOnce reports whether it obtained a complete inventory. Checkpoint
+// persistence failures after discovery are reported separately.
+func (c *kubernetesLogCollector) collectOnce(ctx context.Context) bool {
 	c.checkpointErr = nil
 	started := time.Now()
 	ctx, cancel := context.WithDeadline(ctx, started.Add(c.pipeline.cfg.KubernetesLogPollInterval))
@@ -239,7 +256,7 @@ func (c *kubernetesLogCollector) collectOnce(ctx context.Context) {
 	c.pipeline.kubernetesLogDiscoveryComplete.Store(0)
 	if !ok {
 		c.pipeline.kubernetesLogCycleMillis.Store(time.Since(started).Milliseconds())
-		return
+		return false
 	}
 	c.observeSelectedLogInventory(targets)
 	c.pipeline.kubernetesLogDiscoveryComplete.Store(1)
@@ -282,7 +299,7 @@ func (c *kubernetesLogCollector) collectOnce(ctx context.Context) {
 		if err := c.saveCheckpoint(ctx, false); err != nil {
 			c.checkpointErr = err
 			c.pipeline.kubernetesLogCycleMillis.Store(time.Since(started).Milliseconds())
-			return
+			return true
 		}
 	}
 	targets = unique
@@ -464,6 +481,7 @@ func (c *kubernetesLogCollector) collectOnce(ctx context.Context) {
 	c.pipeline.sourceObservationMu.Lock()
 	c.pipeline.sourceObservationCycle = logCycleObservation{At: started, Targets: len(targets), Scheduled: scheduled, Visited: visited, CatchupReads: catchupReads, InitialBudget: budget, RemainingBudget: remaining.Load(), PollMillis: c.pipeline.cfg.KubernetesLogPollInterval.Milliseconds(), PerSourceLimit: c.pipeline.cfg.KubernetesLogTailLines, CycleLimit: c.pipeline.cfg.KubernetesLogMaxLinesPerCycle}
 	c.pipeline.sourceObservationMu.Unlock()
+	return true
 }
 
 func (c *kubernetesLogCollector) observeSelectedLogInventory(targets []kubernetesLogTarget) {

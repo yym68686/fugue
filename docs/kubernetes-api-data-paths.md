@@ -41,7 +41,10 @@ disk slot and restore the Lease format through a fenced CAS. Keep the mount
 and contents until rollback has verified the legacy payload and a successful
 log-collection cycle. In either direction verify the format on the Lease
 and that `fugue_telemetry_pipeline_kubernetes_log_checkpoint_last_saved_timestamp_seconds`
-advances on the selected Pod. HTTP readiness only proves it can receive
+advances on the selected Pod together with complete discovery. Incomplete
+inventory leaves the last successful timestamp intact, reports
+`discovery_unavailable` in the source diagnostic, and does not write cursor
+progress. Time-due ownership renewal still runs independently. HTTP readiness only proves it can receive
 telemetry, not that it has acquired the collector Lease. An image without the mount cannot read an external
 pointer. For recovery to such an image, stop the
 disk-backed collector and use the current binary's one-shot
