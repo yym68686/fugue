@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -64,7 +65,7 @@ func TestPostgresRuntimeRestoreSourceEvidence(t *testing.T) {
 }
 
 func TestReconcilePostgresRuntimeRestoreQueuesOnlySafeVerifiedTarget(t *testing.T) {
-	for _, name := range []string{"cpu request", "limit change", "foreign drift", "unproven", "downscale disabled", "memory without fresh evidence", "already current"} {
+	for _, name := range []string{"cpu request", "probe blocked", "limit change", "foreign drift", "unproven", "downscale disabled", "memory without fresh evidence", "already current"} {
 		t.Run(name, func(t *testing.T) {
 			state := newStoreTestDatabase(t, "")
 			if err := state.Init(); err != nil {
@@ -175,18 +176,38 @@ func TestReconcilePostgresRuntimeRestoreQueuesOnlySafeVerifiedTarget(t *testing.
 				Enabled: true, RecoveryEnabled: true, CPURequestDownscaleEnabled: name != "downscale disabled",
 				CPULimitDownscaleEnabled: true, MemoryRequestDownscaleEnabled: true,
 			}}}
+			probeCalls := 0
+			s.managedPostgresResizePreflightProbe = func(_ context.Context, _ *kubeClient, probeNS string, _ model.AppPostgresSpec, live managedPostgresResizeSnapshot) error {
+				probeCalls++
+				if probeNS != ns || live.Cluster.Metadata.UID != f.snapshot.Cluster.Metadata.UID || live.Observation.PodUID != o.PodUID {
+					t.Fatalf("preflight did not probe the expected primary: namespace=%q cluster=%q pod=%q", probeNS, live.Cluster.Metadata.UID, live.Observation.PodUID)
+				}
+				if name == "probe blocked" {
+					return errors.New("connection refused")
+				}
+				return nil
+			}
 			autoApp, queued := s.reconcilePostgresRuntimeResources(context.Background(), c, app)
 			if queued != (name == "cpu request") || (len(autoApp.BackingServices) != 0) != (name == "already current") {
 				t.Fatalf("queued=%v, eligible for a new recommendation=%d", queued, len(autoApp.BackingServices))
+			}
+			if name == "probe blocked" {
+				if _, queued := s.reconcilePostgresRuntimeResources(context.Background(), c, app); queued {
+					t.Fatal("restoration queued while the database probe was blocked")
+				}
+				ops, err := state.ListActiveOperations()
+				if err != nil || len(ops) != 0 || probeCalls != 1 {
+					t.Fatalf("blocked restore: active operations=%d, probe calls=%d, err=%v", len(ops), probeCalls, err)
+				}
 			}
 			if queued {
 				if _, duplicate := s.reconcilePostgresRuntimeResources(context.Background(), c, app); duplicate {
 					t.Fatal("duplicate restoration queued")
 				}
 				ops, err := state.ListActiveOperations()
-				if err != nil || len(ops) != 1 || ops[0].RequestedByID != postgresRuntimeRestoreActor(f.snapshot, resize.ID) ||
+				if err != nil || probeCalls != 1 || len(ops) != 1 || ops[0].RequestedByID != postgresRuntimeRestoreActor(f.snapshot, resize.ID) ||
 					*ops[0].DesiredSpec.Postgres.RuntimeResources != target {
-					t.Fatalf("unexpected active restore: %+v, err=%v", ops, err)
+					t.Fatalf("unexpected active restore: %+v, probe calls=%d, err=%v", ops, probeCalls, err)
 				}
 			}
 		})

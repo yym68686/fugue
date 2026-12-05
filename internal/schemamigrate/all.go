@@ -94,5 +94,5 @@ func MigrateAll(ctx context.Context, databaseURL string) error {
 	if err := MigratePlatformRecoveryStandby(ctx, databaseURL); err != nil {
 		return fmt.Errorf("migrate platform recovery standby: %w", err)
 	}
-	return nil
+	return MigratePostgresResizePreflight(ctx, databaseURL)
 }
