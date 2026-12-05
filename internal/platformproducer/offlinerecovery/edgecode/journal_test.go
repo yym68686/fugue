@@ -96,7 +96,7 @@ func TestNodeLocalCapacityRecoveryUsesExactCompletedRollback(t *testing.T) {
 			}
 		}
 	})
-	for _, scenario := range []string{"verified", "reverted", "missing index", "changed index", "wrong generation", "tampered rollback", "replaced ingress", "foreign node UID"} {
+	for _, scenario := range []string{"verified", "reverted", "missing index", "changed index", "changed peer head", "replaced index", "invalid latest index", "new local head", "wrong generation", "tampered rollback", "replaced ingress", "foreign node UID"} {
 		t.Run(scenario, func(t *testing.T) {
 			a := record(releaseguardian.NodeWorkerArchiveName(j.Digest), "node-worker-archive", "journal.json", j)
 			name := releaseguardian.NodeWorkerResultName(j.Digest)
@@ -130,8 +130,24 @@ func TestNodeLocalCapacityRecoveryUsesExactCompletedRollback(t *testing.T) {
 						return
 					}
 					indexReads++
-					if scenario == "changed index" && indexReads > 1 {
-						index.ResourceVersion = "2"
+					if indexReads > 1 {
+						switch scenario {
+						case "changed index", "changed peer head", "new local head":
+							index.ResourceVersion = "2"
+							var contents releaseguardian.NodeWorkerIndex
+							_ = json.Unmarshal([]byte(index.Data["index.json"]), &contents)
+							if scenario == "changed index" {
+								contents.Nodes[j.NodeUID] = releaseguardian.NodeWorkerIndexHead{JournalDigest: digest("0"), Generation: generation + 1}
+							} else {
+								contents.Nodes[uid("9")] = releaseguardian.NodeWorkerIndexHead{JournalDigest: digest("0"), Generation: generation + 1}
+							}
+							raw, _ := json.Marshal(contents)
+							index.Data["index.json"] = string(raw)
+						case "replaced index":
+							index.UID = "replaced-index-uid"
+						case "invalid latest index":
+							index.Labels["fugue.pro/authority-kind"] = "foreign"
+						}
 					}
 					reply = index
 				case base + "/configmaps/" + a.Name:
@@ -153,6 +169,9 @@ func TestNodeLocalCapacityRecoveryUsesExactCompletedRollback(t *testing.T) {
 			if scenario == "foreign node UID" {
 				n.UID = "replacement-node"
 			}
+			if scenario == "new local head" {
+				n.UID = "00000000-0000-4000-8000-000000000009"
+			}
 			client := Reader{Client: kube.Client(), BaseURL: kube.URL, Token: "metadata-reader", Namespace: "system"}
 			got, err := client.nodeWorkerTarget(t.Context(), base, n, svc, group)
 			switch scenario {
@@ -160,7 +179,7 @@ func TestNodeLocalCapacityRecoveryUsesExactCompletedRollback(t *testing.T) {
 				if err != nil || got.journalDigest != j.Digest || got.releaseDigest != j.ReleaseDigest || got.target.FrontGeneration != 12 || got.target.Slot != "b" {
 					t.Fatal("did not recover the committed release", got, err)
 				}
-			case "reverted":
+			case "reverted", "changed peer head":
 				if err != nil || got.journalDigest != j.Digest || got.releaseDigest != "" || got.target.FrontGeneration != 13 || got.target.Slot != "a" {
 					t.Fatal("rollback did not restore the predecessor or incorrectly attested the candidate", got, err)
 				}

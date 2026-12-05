@@ -52,7 +52,19 @@ func (r Reader) nodeWorkerTarget(ctx context.Context, base string, node corev1.N
 	head, local := index.Nodes[string(node.UID)]
 	checkCurrent := func() error {
 		var latest corev1.ConfigMap
-		if err := read(indexName, &latest); err != nil || latest.UID != headObject.UID || latest.ResourceVersion != headObject.ResourceVersion {
+		if err := read(indexName, &latest); err != nil || latest.UID != headObject.UID {
+			return errors.New("Guardian node Worker head changed during observation")
+		}
+		// The index is shared, but the immutable archive and receipt below
+		// authorize only this physical node. Advancing a different node's
+		// head doesn't invalidate our observation. Revalidate the complete
+		// index envelope and the exact presence/content of our own head.
+		current, err := releaseguardian.ReadNodeWorkerIndex(&latest, group)
+		if err != nil {
+			return err
+		}
+		currentHead, currentLocal := current.Nodes[string(node.UID)]
+		if currentLocal != local || currentHead != head {
 			return errors.New("Guardian node Worker head changed during observation")
 		}
 		return nil

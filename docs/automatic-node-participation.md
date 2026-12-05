@@ -111,6 +111,10 @@ recreating legacy workloads. Guardian indexes completed results by physical
 Node UID before releasing a handoff fence and backfills existing groups under
 the same mutation lease. The API reads only the named index and the exact
 immutable archive and receipt; it does not list namespace ConfigMaps.
+When checking the index again, the reader fences its UID and this physical
+node's exact head (including its absence), not updates to unrelated node heads.
+A replaced or invalid index or a change to the observed node's head remains
+an identity conflict; the whole index's resource version alone is not one.
 If the node-local code differs from the committed
 target, the hold remains; the legacy recovery primitive cannot write that
 activation. The installed API's reconciliation uses its loopback observation
