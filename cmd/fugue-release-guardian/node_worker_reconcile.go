@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"time"
 
@@ -303,11 +304,32 @@ func (a *frontAuthorityActivator) verifyLocalWorkerServing(ctx context.Context, 
 		h.CaddyLastError != "" || h.StaleCache == nil || *h.StaleCache || h.MaxStaleExceeded || !a.now().Add(10*time.Second).Before(h.BundleValidUntil) {
 		return errors.Join(errors.New("Caddy did not apply a fresh signed route publication"), err)
 	}
-	code, payload, _, err := requestCandidateRoute(probeCtx, worker.target, a.config.RouteHost, a.config.RoutePath)
+	listener, err := nodeWorkerLocalCanaryListener(j, worker)
+	if err != nil {
+		return err
+	}
+	code, payload, _, err := requestCandidateRoute(probeCtx, listener, a.config.RouteHost, a.config.RoutePath)
 	if err != nil || code != http.StatusOK || shaDigest(payload) != a.config.RouteBodyDigest {
 		return errors.Join(errors.New("exact Worker listener did not pass the established TLS route canary"), err)
 	}
 	return nil
+}
+
+// Verify the isolated candidate from the cluster network. Dialing the node's
+// public hostPort from another node can SNAT the Guardian, bypassing Pod
+// identity at the candidate's ingress policy. Keep hostPort verification in
+// the runtime ownership check and the independent ingress connection proofs.
+func nodeWorkerLocalCanaryListener(j edgegroupfront.NodeWorkerJournal, worker nodeWorkerProcess) (string, error) {
+	if j.FixedTransport || string(worker.pod.UID) != j.CandidateWorkerUID {
+		return worker.target, nil
+	}
+	ip, err := netip.ParseAddr(worker.pod.Status.PodIP)
+	hostIP, hostErr := netip.ParseAddr(worker.pod.Status.HostIP)
+	if err != nil || !ip.IsGlobalUnicast() || ip.Is4In6() || ip.Zone() != "" ||
+		hostErr != nil || ip == hostIP.Unmap() || worker.pod.Spec.HostNetwork {
+		return "", errors.New("independent Worker has no isolated Pod listener")
+	}
+	return netip.AddrPortFrom(ip, j.CandidateHTTPSPort()).String(), nil
 }
 
 func (a *frontAuthorityActivator) verifyNodeWorkerWitness(ctx context.Context, store *releaseguardian.AuthorityStore, j edgegroupfront.NodeWorkerJournal,
