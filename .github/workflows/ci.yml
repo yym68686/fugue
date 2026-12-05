@@ -4666,7 +4666,7 @@ jobs:
           trust_bin="$RUNNER_TEMP/fugue-origin-vip-trust-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           go build -trimpath -o "$trust_bin" ./cmd/fugue-origin-vip-trust
           git fetch origin main
-          git diff --quiet HEAD origin/main -- "$config" cmd/fugue-origin-vip-trust go.mod go.sum \
+          git diff --quiet HEAD origin/main -- "$config" cmd/fugue-origin-vip-trust internal/edgetopology go.mod go.sum \
             scripts/verify_dns_configuration_revision.py scripts/select_dns_configuration.py
           python3 -B - "$GITHUB_SHA" <<'PY'
           import subprocess, sys

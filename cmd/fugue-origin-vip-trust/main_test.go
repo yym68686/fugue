@@ -36,6 +36,18 @@ func TestDedicatedAuthorityTrust(t *testing.T) {
 	}
 }
 
+func TestDeclarationAcceptsExactCellAuthorityScopes(t *testing.T) {
+	d := declaration{"fugue.origin-vip-trust/v1", "11111111-1111-1111-1111-111111111111",
+		"22222222-2222-2222-2222-222222222222", "r1", []authority{{"edge-control-test", "33333333-3333-3333-3333-333333333333", "10.43.1.1", "cell-test"}}}
+	if !d.valid() {
+		t.Fatal("an exact cell authority must be accepted")
+	}
+	d.Authorities[0].GroupID = "test"
+	if d.valid() {
+		t.Fatal("an unscoped authority must be rejected")
+	}
+}
+
 func TestProvisionPreservesImmutableTrust(t *testing.T) {
 	d := declaration{"fugue.origin-vip-trust/v1", "11111111-1111-1111-1111-111111111111",
 		"22222222-2222-2222-2222-222222222222", "r1", []authority{{"edge-control-test", "33333333-3333-3333-3333-333333333333", "10.43.1.1", "edge-group-test"}}}

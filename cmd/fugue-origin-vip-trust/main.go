@@ -29,6 +29,8 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/edgetopology"
+
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -78,8 +80,7 @@ func (d declaration) valid() bool {
 	for _, a := range d.Authorities {
 		ip, err := netip.ParseAddr(a.ClusterIP)
 		if !authorityPattern.MatchString(a.Name) || len(a.Name) > 42 || !uidPattern.MatchString(a.UID) ||
-			len(a.GroupID) > 63 || !strings.HasPrefix(a.GroupID, "edge-group-") ||
-			!authorityPattern.MatchString("edge-control-"+strings.TrimPrefix(a.GroupID, "edge-group-")) ||
+			len(a.GroupID) > 63 || !edgetopology.ValidAuthorityID(a.GroupID) ||
 			err != nil || !ip.IsPrivate() || !ip.IsGlobalUnicast() || ip.Zone() != "" || ip.String() != a.ClusterIP ||
 			names[a.Name] || ids[a.UID] || ips[a.ClusterIP] || groups[a.GroupID] {
 			return false

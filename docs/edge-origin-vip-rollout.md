@@ -40,6 +40,14 @@ Separately, Controller handoff tests cover the initial proof gate and the
 last check before scaling and deleting the old Pods. These checks do not
 replace a full-stack handoff rehearsal.
 
+Hosted rehearsal at `e6a8986a2` also passed the exact signed-authority,
+Worker, production-pinned Caddy TLS and isolated Kubernetes VIP path with
+TCP and UDP DNS blocked. The replacement Pod was selected by the unchanged
+VIP; loss of forwarding cleared the positive receipt, and a fresh real
+response was required to restore it. The Controller retirement gate passed
+in the same CI run, using a separate initialized PostgreSQL fixture. This
+is not yet evidence that a production Worker has dispatched via a VIP.
+
 The Controller requires an unexpired receipt for the same VIP identity from
 every serving Edge that is not explicitly excluded. Receipts are local to a
 Worker, scoped to its current applied publication, and only come from
