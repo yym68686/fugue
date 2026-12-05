@@ -1,0 +1,56 @@
+{
+  "schema": "fugue.node-worker-handoff/v1",
+  "namespace": "fugue-system",
+  "group": "edge-group-country-us",
+  "node": "vps-591f4447",
+  "nodeUID": "ecc25989-8514-4e16-9a76-ae74608b1c0e",
+  "front": {
+    "service": "fugue-front-serving-public-b-primary",
+    "uid": "50247fef-fbe9-43db-b5c4-5cf6f09e146f",
+    "generation": 10,
+    "address": "15.204.94.71",
+    "source": "86488c546a5ef0ec58091e70ad470e442cc49e1f",
+    "imageDigest": "sha256:34bc0c473418cfbbeb371e475f02a05da72ac864ea32d7b6aaa61b7dc32b50e8"
+  },
+  "probeIngress": {
+    "service": "fugue-front-probe-public-b-primary",
+    "uid": "ed787ee0-e869-4adb-8c11-b7be1cabbabb",
+    "generation": 6,
+    "port": 15443
+  },
+  "guardian": {
+    "deployment": "fugue-release-guardian",
+    "source": "4622226647de306dbe9b2731c6d5820fcc0b701b",
+    "imageDigest": "sha256:9e400af91164de2bf6eef22fca967c1b506dd2067b9b32bde9db34fbba20facf"
+  },
+  "candidate": {
+    "daemonSet": "fugue-edge-worker-us-primary-a-vip",
+    "component": "edge-worker-us-primary-a-vip",
+    "source": "dc016cf401195b75c04530edaaf9c0e15c958722",
+    "imageDigest": "sha256:72bc6a91f710155cdc82e3af6e67012d33b06d194cf152f724da685030a8e533",
+    "slot": "a",
+    "bundleGeneration": "edgegroupbundle_a68cc14bd29c384294283de744fb2cf477d64254b8ef39b3e79dd5938c1bfb55.p69261.r185",
+    "releaseDigest": "sha256:de3a238bc17696eec7d9637a13bf107472bdc5abdabc0fe7782c08f41544e6c0"
+  },
+  "expected": {
+    "schema": "edge-front-group-activation/v1",
+    "edge_group_id": "edge-group-country-us",
+    "generation": 922,
+    "active_slot": "b",
+    "previous_slot": "a",
+    "bundle_generation": "edgegroupbundle_5e13023a847d859564dbd803ffeeaaf779c5843636812c3af7007b8c472b630f.p69256.r185",
+    "worker_source_commit": "03f0e1cbb38baea176c0ffceb52b42834593c990",
+    "worker_image_digest": "sha256:1e916e3ef909457ada5b59a5298df7bedd9667d048bd9ca1f9a9889c5e47869f",
+    "authority": "edge-control",
+    "operation": "promote",
+    "reason": "advance fixed Worker using journal sha256:129768aa78413c6dc5bdf31634b7211bb6d141a249e114dd585e3a8e75c40732",
+    "updated_at": "2026-12-03T17:28:54.710825057Z"
+  },
+  "probe": {
+    "host": "edge-observe-canary-0731-1333.fugue.pro",
+    "path": "/",
+    "bodyDigest": "sha256:fb47468a2cd3953c7131431991afcc6a2703f14640520102eea0a685a7e8d6de"
+  },
+  "verifyDrain": true,
+  "fixedRotation": true
+}
