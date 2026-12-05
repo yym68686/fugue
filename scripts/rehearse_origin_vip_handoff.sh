@@ -69,7 +69,8 @@ with patch.object(enrollment, 'run', isolated):
     enrollment.reconcile(declaration)
     enrollment.reconcile(declaration)  # exact replay is read-only
 PYTHON
-kube -n "$namespace" apply -f - <<'YAML'
+install_fixture_deployment() {
+  kube -n "$namespace" apply -f - <<'YAML'
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -135,6 +136,8 @@ spec:
             tcpSocket:
               port: http
 YAML
+}
+install_fixture_deployment
 kube -n "$namespace" rollout status deploy/sample-origin --timeout=60s
 old_pod="$(kube -n "$namespace" get pods -l app=sample-origin -o jsonpath='{.items[0].metadata.name}')"
 rs_uid="$(kube -n "$namespace" get rs -l app=sample-origin -o jsonpath='{.items[0].metadata.uid}')"
@@ -186,13 +189,14 @@ spec:
 YAML
 ip="$(kube -n "$namespace" get svc fugue-origin-sample -o jsonpath='{.spec.clusterIP}')"
 wait_vip() {
+  local expected_pod=$1 service_ip=${2:-$ip}
   for ((i=0;i<30;i++)); do
-    if [[ "$(docker exec "$node" wget -T 1 -qO- "http://$ip:8080/" || true)" == "$1" ]]; then
+    if [[ "$(docker exec "$node" wget -T 1 -qO- "http://$service_ip:8080/" || true)" == "$expected_pod" ]]; then
       return
     fi
     sleep 1
   done
-  echo "VIP did not reach the expected pod: $1" >&2
+  echo "VIP did not reach the expected pod: $expected_pod" >&2
   return 1
 }
 wait_vip "$old_pod"
@@ -261,3 +265,25 @@ if [[ -n "$caddy_binary" ]]; then
 fi
 [[ "$(dns_packets)" == "$dns_before" ]]
 echo 'isolated Worker run: no UDP or TCP DNS queries during actual VIP dispatch and fault recovery'
+
+# Recreate the same Deployment and template, leaving its old revision VIP
+# in place. The new Ready Pod must serve the ordinary Service but not the
+# old revision Service, even if Kubernetes reuses the template hash.
+kube -n "$namespace" delete deploy/sample-origin --cascade=foreground --wait=true --timeout=40s
+install_fixture_deployment
+kube -n "$namespace" rollout status deploy/sample-origin --timeout=60s
+reconstructed_pod=$(kube -n "$namespace" get pods -l app=sample-origin -o json |
+  jq -er '[.items[] | select(.metadata.deletionTimestamp == null)] | if length == 1 then .[0].metadata.name else error("expected one reconstructed Pod") end')
+reconstructed_uid=$(cohort "$reconstructed_pod")
+[[ "$reconstructed_uid" != "$rs_uid" ]]
+kube -n "$namespace" expose deploy/sample-origin --name=reconstructed-origin --port=8080 --target-port=8080
+fresh_ip=$(kube -n "$namespace" get svc reconstructed-origin -o jsonpath='{.spec.clusterIP}')
+[[ "$fresh_ip" != "$ip" ]]
+wait_vip "$reconstructed_pod" "$fresh_ip"
+kube -n "$namespace" get endpointslices -l kubernetes.io/service-name=fugue-origin-sample -o json |
+  jq -e 'all(.items[]; all(.endpoints[]?; .conditions.ready != true))' >/dev/null
+if docker exec "$node" wget -T 3 -qO- "http://$ip:8080/"; then
+  echo 'Old revision VIP reached a workload after its Deployment was reconstructed' >&2
+  exit 1
+fi
+echo 'reconstructed origin is Ready on its own Service and unreachable through the old revision VIP'
