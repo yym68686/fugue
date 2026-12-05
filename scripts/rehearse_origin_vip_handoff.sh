@@ -14,7 +14,7 @@ helm template fugue deploy/helm/fugue --namespace fugue-system \
   --set originServiceLeaseAdmission.enabled=true \
   --api-versions admissionregistration.k8s.io/v1beta1/MutatingAdmissionPolicy \
   --show-only templates/origin-service-admission.yaml | kube apply -f -
-kube apply -f deploy/helm/fugue/crds/managedapps.fugue.pro.yaml
+kube apply -f - <deploy/helm/fugue/crds/managedapps.fugue.pro.yaml
 kube wait crd/managedapps.fugue.pro --for=condition=Established --timeout=20s
 kube -n "$namespace" apply -f - <<'YAML'
 apiVersion: fugue.pro/v1alpha1
