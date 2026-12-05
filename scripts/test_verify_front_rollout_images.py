@@ -127,7 +127,7 @@ class RolloutImageTest(unittest.TestCase):
         self.assertEqual(len(created), 1)
         self.assertEqual(len(polls), 4)
         now[0] = 0
-        with self.assertRaisesRegex(ValueError, "before the release deadline"):
+        with self.assertRaisesRegex(ValueError, "before the release deadline: no check Pod observed"):
             verify.observe(self.config, self.pinned, self.tolerations, **{**options,
                            "sleep": lambda _: advance(verify.DEADLINE)})
         self.assertEqual(len(created), 2)
@@ -136,3 +136,17 @@ class RolloutImageTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not Ready"):
             verify.observe(self.config, self.pinned, self.tolerations, **options)
         self.assertEqual(len(created), 2)
+
+    def test_reports_only_normalized_check_status_without_raw_details(self):
+        declared = verify.job(self.config, self.pinned, self.tolerations)
+        pod = self.pod(declared)
+        pod["status"] = {"phase": "Pending", "containerStatuses": [
+            {"name": "check-0", "state": {"waiting": {"reason": "ImagePullBackOff", "message": "private details"}}},
+            {"name": "check-1", "state": {"waiting": {"reason": "private unknown status"}}},
+            {"name": "arbitrary", "state": {"waiting": {"reason": "ErrImagePull"}}},
+        ]}
+        self.assertEqual(verify.pending_stage(pod, declared), "check-0: image pull backoff, check-1: unclassified wait")
+        pod["spec"].pop("nodeName")
+        pod["status"]["conditions"] = [{"type": "PodScheduled", "status": "False", "reason": "Unschedulable",
+                                         "message": "private placement details"}]
+        self.assertEqual(verify.pending_stage(pod, declared), "Pod unschedulable")

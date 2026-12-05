@@ -17,6 +17,17 @@ MARKER = "release.fugue.dev/front-image-check"
 DEADLINE = 300
 SHA = re.compile(r"[a-f0-9]{40}")
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
+WAIT_REASONS = {
+    "ErrImagePull": "image pull failed",
+    "ImagePullBackOff": "image pull backoff",
+    "InvalidImageName": "invalid image reference",
+    "ErrImageNeverPull": "image not present",
+    "CreateContainerConfigError": "container configuration error",
+    "CreateContainerError": "container creation error",
+    "RunContainerError": "container start error",
+    "ContainerCreating": "container creation pending",
+    "PodInitializing": "Pod initialization pending",
+}
 
 
 def require(condition, message):
@@ -158,6 +169,29 @@ def create(declared):
     return json.loads(response.stdout)
 
 
+def pending_stage(pod, declared):
+    """Describe only allowlisted status for a verified check Pod."""
+    status = pod["status"]
+    if not pod["spec"].get("nodeName"):
+        for condition in status.get("conditions", []):
+            if (condition.get("type"), condition.get("status"), condition.get("reason")) == (
+                    "PodScheduled", "False", "Unschedulable"):
+                return "Pod unschedulable"
+        return "Pod not yet scheduled"
+    expected = {container["name"] for container in declared["spec"]["template"]["spec"]["containers"]}
+    waits = {}
+    for container in status.get("containerStatuses", []):
+        name = container.get("name")
+        if name not in expected or name in waits:
+            continue
+        reason = container.get("state", {}).get("waiting", {}).get("reason")
+        if reason is not None:
+            waits[name] = WAIT_REASONS.get(reason, "unclassified wait") if isinstance(reason, str) else "unclassified wait"
+    if waits:
+        return ", ".join(f"{name}: {waits[name]}" for name in sorted(waits))
+    return "scheduled Pod has not completed its image checks"
+
+
 def observe(config, pinned, tolerations, *, read_live=kube.kubectl, start=create, clock=time.monotonic, sleep=time.sleep):
     before = node_identity(config, read_live)
     declared = job(config, pinned, tolerations)
@@ -171,18 +205,23 @@ def observe(config, pinned, tolerations, *, read_live=kube.kubectl, start=create
                     for key in ("backoffLimit", "activeDeadlineSeconds", "ttlSecondsAfterFinished")),
             "cannot bind the created Front image check")
     deadline = clock() + DEADLINE
+    stage = "no check Pod observed"
     while clock() < deadline:
         listing = read_live("get", "pods", "-n", ns, "-l", "batch.kubernetes.io/controller-uid=" + uid, "-o", "json")
         require(not listing.get("metadata", {}).get("continue") and len(listing["items"]) <= 1,
                 "Front image check Pod listing is ambiguous")
         if listing["items"]:
-            pod = result(listing["items"][0], declared, config, name, uid, pinned)
+            observed = listing["items"][0]
+            pod = result(observed, declared, config, name, uid, pinned)
             if pod:
                 require(node_identity(config, read_live) == before and clock() < deadline,
                         "Front target node or image check window changed")
                 return {"nodeUID": before[0], "jobUID": uid, "podUID": pod, "images": sorted(pinned)}
+            stage = pending_stage(observed, declared)
+        else:
+            stage = "no check Pod observed"
         sleep(2)
-    raise ValueError("Front images were not available on the target node before the release deadline")
+    raise ValueError("Front images were not verified on the target node before the release deadline: " + stage)
 
 
 def main():
