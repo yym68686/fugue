@@ -58,6 +58,10 @@ func relayTLS(server tls.Certificate, clientRoots *x509.CertPool, clientName str
 }
 
 func relayHandler(localURL string) http.Handler {
+	return relayHandlerWithHostMetrics(localURL, readLinuxPressure)
+}
+
+func relayHandlerWithHostMetrics(localURL string, hostMetrics func() ([]byte, error)) http.Handler {
 	transport := &http.Transport{
 		DialContext:           (&net.Dialer{Timeout: time.Second}).DialContext,
 		ResponseHeaderTimeout: 2 * time.Second, DisableCompression: true,
@@ -65,9 +69,10 @@ func relayHandler(localURL string) http.Handler {
 	}
 	client := &http.Client{Transport: transport, Timeout: 4 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	slots := make(chan struct{}, 2)
+	etcdSlots := make(chan struct{}, 2)
+	hostSlots := make(chan struct{}, 1)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.RequestURI != "/metrics" {
+		if r.RequestURI != "/metrics" && r.RequestURI != "/host-metrics" {
 			http.NotFound(w, r)
 			return
 		}
@@ -76,9 +81,27 @@ func relayHandler(localURL string) http.Handler {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		if r.RequestURI == "/host-metrics" {
+			select {
+			case hostSlots <- struct{}{}:
+				defer func() { <-hostSlots }()
+			default:
+				http.Error(w, "host metrics busy", http.StatusServiceUnavailable)
+				return
+			}
+			body, err := hostMetrics()
+			if err != nil {
+				http.Error(w, "host pressure metrics unavailable", http.StatusBadGateway)
+				return
+			}
+			w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			_, _ = w.Write(body)
+			return
+		}
 		select {
-		case slots <- struct{}{}:
-			defer func() { <-slots }()
+		case etcdSlots <- struct{}{}:
+			defer func() { <-etcdSlots }()
 		default:
 			http.Error(w, "metrics relay busy", http.StatusServiceUnavailable)
 			return

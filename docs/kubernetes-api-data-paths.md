@@ -65,11 +65,14 @@ from a healthy empty stream.
 
 `cmd/fugue-etcd-metrics-relay` is a host-side candidate with a single
 upstream: `http://127.0.0.1:2381/metrics`. It uses neither kubeconfig nor
-etcd client credentials. It accepts only `GET /metrics` and requires TLS
+etcd client credentials. It accepts only `GET /metrics` for etcd and
+`GET /host-metrics` for fresh Linux CPU, memory, and I/O pressure. It requires TLS
 1.3 with both a dedicated client trust root and the scraper's exact DNS SAN.
 It refuses wildcard/public bind addresses and bounds connections, upstream
 fetches, response size, and deadlines. It reports a failed scrape rather
-than serving stale samples if etcd cannot respond.
+than serving stale samples if etcd cannot respond. The host-pressure endpoint
+does not query etcd; scrape it as a separate job so that a busy or failed
+etcd connection does not hide host stalls. Neither endpoint calls kubelet.
 
 For a test deployment, build `./cmd/fugue-etcd-metrics-relay` and run it as
 an unprivileged host service, with explicit `-listen`, `-tls-cert`,
