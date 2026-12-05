@@ -155,6 +155,7 @@ func parseManagedPostgresCPULimitTargets(raw string) []ManagedPostgresCPULimitTa
 }
 
 type ControllerConfig struct {
+	PostgresColdDirectEnabled                  bool
 	OriginDirectTargets                        string
 	OriginDispatchProofKey                     string
 	BillingPauseTenantIDs                      []string
@@ -551,6 +552,7 @@ func ObservabilityFromEnv() observability.Config {
 
 func ControllerFromEnv() ControllerConfig {
 	cfg := ControllerConfig{
+		PostgresColdDirectEnabled:                  getenvBool("FUGUE_CONTROLLER_POSTGRES_COLD_DIRECT", false),
 		OriginDirectTargets:                        strings.TrimSpace(os.Getenv("FUGUE_EDGE_ORIGIN_DIRECT_TARGETS")),
 		OriginDispatchProofKey:                     strings.TrimSpace(os.Getenv("FUGUE_EDGE_ORIGIN_DISPATCH_PROOF_KEY")),
 		BundleSigningKey:                           strings.TrimSpace(os.Getenv("FUGUE_BUNDLE_SIGNING_KEY")),

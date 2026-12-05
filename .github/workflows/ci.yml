@@ -1368,6 +1368,30 @@ jobs:
           test -f "$declaration" && test ! -L "$declaration"
           test "$(git diff --name-only "$BASE_SHA" HEAD --)" = "$declaration"
           echo 'selected=true' >> "$GITHUB_OUTPUT"
+      - name: Verify cold copy in the immutable PostgreSQL runtime
+        timeout-minutes: 8
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
+        run: |
+          set -euo pipefail
+          base="$BASE_SHA"
+          if ! [[ "$base" =~ ^[a-f0-9]{40}$ ]] || [[ "$base" == 0000000000000000000000000000000000000000 ]]; then base="$(git rev-parse HEAD^)"; fi
+          if git diff --quiet "$base" HEAD -- internal/controller ':(glob)deploy/releases/controller/**' deploy/environments/production/cnpg-controller/release.json .github/workflows/ci.yml; then exit 0; fi
+          image="$(jq -er '.candidateReceipt.baked_postgres_verification.postgres_base | strings | select(test("@sha256:[a-f0-9]{64}$"))' deploy/environments/production/cnpg-controller/release.json)"
+          fixture="$(mktemp -d "$RUNNER_TEMP/cold-copy.XXXXXXXX")"
+          chmod 0755 "$fixture"
+          CGO_ENABLED=0 go test -c -o "$fixture/fixture.test" ./internal/controller
+          pg_path="$(docker run --rm --network none --read-only --entrypoint /bin/sh "$image" -ec '
+            if ! command -v initdb >/dev/null; then
+              set -- /usr/lib/postgresql/*/bin/initdb
+              test "$#" = 1 && test -x "$1"
+              PATH="${1%/initdb}:$PATH"
+            fi
+            printf "%s" "$PATH"
+          ')"
+          docker run --rm --network none --read-only --tmpfs /tmp:mode=1777 --user 26:26 --entrypoint /fixture/fixture.test \
+            -e FUGUE_COLD_REQUIRE_FIXTURE=1 -e "PATH=$pg_path" -v "$fixture:/fixture:ro" "$image" \
+            -test.run '^TestColdDirect(TransportEndToEnd|CopiesStoppedPostgresWithActualSender)$' -test.v -test.timeout=4m
       - name: Run store-backed regressions on disposable PostgreSQL
         timeout-minutes: 50
         env:
