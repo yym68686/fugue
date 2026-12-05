@@ -7745,7 +7745,7 @@ jobs:
     timeout-minutes: 12
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
-    permissions: {contents: read}
+    permissions: {actions: read, contents: read}
     steps:
       - name: Inspect generated metadata before checkout
         working-directory: ${{ runner.temp }}
@@ -7777,6 +7777,10 @@ jobs:
           path: ${{ runner.temp }}/fugue-observation-worker-recovery.json
           if-no-files-found: error
           retention-days: 30
+      - uses: ./.github/actions/observe-passive-asn-trial
+        with:
+          before: ${{ github.event.before }}
+          token: ${{ github.token }}
 
   app_mail_standby_observation:
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
