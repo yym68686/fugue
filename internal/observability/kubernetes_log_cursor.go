@@ -451,7 +451,7 @@ func (c *kubernetesLogCollector) collectReservedCursorTarget(parent context.Cont
 			break
 		}
 		delivery := c.deliveries.begin(key, ts)
-		if !c.pipeline.ingestLogLineWithDelivery(ctx, source, msg, attrs, ts, true, &admission, delivery) {
+		if !c.pipeline.ingestLogLineWithTransport(ctx, source, msg, attrs, ts, true, &admission, delivery, local) {
 			delivery.discard()
 			observation.Outcome = "queue_rejected"
 			observation.LastAdmission = &admission

@@ -45,6 +45,7 @@ type queuedEvent struct {
 	payload  []byte
 	critical bool
 	delivery *logDeliveryReceipt
+	localCRI bool
 }
 
 const telemetryCriticalQueueReserveDivisor int64 = 10
@@ -152,11 +153,18 @@ type Pipeline struct {
 	kubernetesLogBackoffTargets    atomic.Int64
 	kubernetesLogMaxWaitMillis     atomic.Int64
 
-	cfg        Config
-	logger     *log.Logger
-	queue      chan queuedEvent
-	exporter   Exporter
-	httpClient *http.Client
+	cfg                    Config
+	logger                 *log.Logger
+	queue                  chan queuedEvent
+	exporter               Exporter
+	httpClient             *http.Client
+	logSpool               atomic.Pointer[logSpool]
+	logSpoolWake           chan struct{}
+	logSpoolQueue          chan queuedEvent
+	logSpoolPendingBytes   atomic.Int64
+	logSpoolPendingBatches atomic.Int64
+	logSpoolAppendErrors   atomic.Uint64
+	logSpoolDrainErrors    atomic.Uint64
 
 	mu      sync.Mutex
 	ctx     context.Context
@@ -236,11 +244,25 @@ func (p *Pipeline) Start(ctx context.Context) error {
 		p.recordError(err)
 		return err
 	}
+	if p.cfg.KubernetesLogSpoolDirectory != "" {
+		p.logSpoolWake = make(chan struct{}, 1)
+	}
+	if p.cfg.KubernetesLogSpoolWrite {
+		p.logSpoolQueue = make(chan queuedEvent, p.cfg.BatchSize)
+	}
 	p.ctx, p.cancel = context.WithCancel(ctx)
 	p.running = true
 
 	p.wg.Add(1)
 	go p.runBatchExporter()
+	if p.logSpoolWake != nil {
+		p.wg.Add(1)
+		go p.runLogSpoolDrain()
+	}
+	if p.logSpoolQueue != nil {
+		p.wg.Add(1)
+		go p.runLogSpoolWriter()
+	}
 
 	for _, path := range p.cfg.RuntimeLogPaths {
 		path := path
@@ -280,8 +302,14 @@ func (p *Pipeline) Stop(ctx context.Context) error {
 	select {
 	case <-done:
 		p.mu.Lock()
-		p.running = false
-		p.mu.Unlock()
+		defer p.mu.Unlock()
+		if p.running {
+			p.running = false
+			p.logSpoolWake, p.logSpoolQueue = nil, nil
+			if spool := p.logSpool.Swap(nil); spool != nil {
+				return spool.close()
+			}
+		}
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
@@ -345,6 +373,10 @@ func (p *Pipeline) ingestWithAdmission(ctx context.Context, event Event, replaya
 }
 
 func (p *Pipeline) ingestWithDelivery(ctx context.Context, event Event, replayable bool, admission *logAdmissionObservation, delivery *logDeliveryReceipt) bool {
+	return p.ingestWithTransport(ctx, event, replayable, admission, delivery, false)
+}
+
+func (p *Pipeline) ingestWithTransport(ctx context.Context, event Event, replayable bool, admission *logAdmissionObservation, delivery *logDeliveryReceipt, localCRI bool) bool {
 	event = classifyPlatformRequestFact(event)
 	criticalDecisionEvidence := edgeRouteDecisionEvidenceEvent(event)
 	if criticalDecisionEvidence {
@@ -385,7 +417,7 @@ func (p *Pipeline) ingestWithDelivery(ctx context.Context, event Event, replayab
 		}
 		return false
 	}
-	queued := queuedEvent{payload: payload, critical: criticalDecisionEvidence, delivery: delivery}
+	queued := queuedEvent{payload: payload, critical: criticalDecisionEvidence, delivery: delivery, localCRI: localCRI && delivery != nil && event.Kind == EventKindLog}
 	size := int64(len(payload))
 	ordinarySlotReserved := false
 	if !criticalDecisionEvidence {
@@ -442,8 +474,12 @@ func (p *Pipeline) ingestWithDelivery(ctx context.Context, event Event, replayab
 		}
 	}
 
+	queue := p.queue
+	if queued.localCRI && p.cfg.KubernetesLogSpoolWrite && len(queued.payload)+2 <= logSpoolMaxBatch {
+		queue = p.logSpoolQueue
+	}
 	select {
-	case p.queue <- queued:
+	case queue <- queued:
 		p.received.Add(1)
 		p.queueDepth.Add(1)
 		p.recordTenantMeter(event, "received")
@@ -608,6 +644,17 @@ func (p *Pipeline) PrometheusMetrics() string {
 	writeMetric("fugue_telemetry_pipeline_kubernetes_log_cursor_gaps_total", p.kubernetesLogCursorGaps.Load())
 	writeMetric("fugue_telemetry_pipeline_kubernetes_log_rotation_replays_total", p.kubernetesLogRotationReplays.Load())
 	writeMetric("fugue_telemetry_pipeline_kubernetes_log_lines_total", snap.KubernetesLogLines)
+	if p.cfg.KubernetesLogSpoolDirectory != "" {
+		ready := 0
+		if p.logSpool.Load() != nil {
+			ready = 1
+		}
+		_, _ = fmt.Fprintf(&b, "fugue_telemetry_pipeline_node_log_spool_acquired %d\n", ready)
+		_, _ = fmt.Fprintf(&b, "fugue_telemetry_pipeline_node_log_spool_pending_bytes %d\n", p.logSpoolPendingBytes.Load())
+		_, _ = fmt.Fprintf(&b, "fugue_telemetry_pipeline_node_log_spool_pending_batches %d\n", p.logSpoolPendingBatches.Load())
+		writeMetric("fugue_telemetry_pipeline_node_log_spool_append_errors_total", p.logSpoolAppendErrors.Load())
+		writeMetric("fugue_telemetry_pipeline_node_log_spool_drain_errors_total", p.logSpoolDrainErrors.Load())
+	}
 	_, _ = fmt.Fprintln(&b, "# HELP fugue_telemetry_pipeline_kubernetes_log_transport_lines_total Log records admitted from each payload transport.")
 	_, _ = fmt.Fprintln(&b, "# TYPE fugue_telemetry_pipeline_kubernetes_log_transport_lines_total counter")
 	_, _ = fmt.Fprintf(&b, "fugue_telemetry_pipeline_kubernetes_log_transport_lines_total{transport=\"local_cri\"} %d\n", p.kubernetesLogLocalLines.Load())
@@ -775,6 +822,10 @@ func (p *Pipeline) ingestLogLineWithAdmission(ctx context.Context, source string
 }
 
 func (p *Pipeline) ingestLogLineWithDelivery(ctx context.Context, source string, line string, attrs map[string]string, timestamp time.Time, replayable bool, admission *logAdmissionObservation, delivery *logDeliveryReceipt) bool {
+	return p.ingestLogLineWithTransport(ctx, source, line, attrs, timestamp, replayable, admission, delivery, false)
+}
+
+func (p *Pipeline) ingestLogLineWithTransport(ctx context.Context, source string, line string, attrs map[string]string, timestamp time.Time, replayable bool, admission *logAdmissionObservation, delivery *logDeliveryReceipt, localCRI bool) bool {
 	event, redacted := EventFromLogLine(source, line)
 	p.redacted.Add(uint64(redacted))
 	if !timestamp.IsZero() {
@@ -791,7 +842,7 @@ func (p *Pipeline) ingestLogLineWithDelivery(ctx context.Context, source string,
 			event.Attributes[key] = value
 		}
 	}
-	return p.ingestWithDelivery(ctx, event, replayable, admission, delivery)
+	return p.ingestWithTransport(ctx, event, replayable, admission, delivery, localCRI)
 }
 
 func EventFromLogLine(source string, line string) (Event, int) {
@@ -925,11 +976,7 @@ func (p *Pipeline) runBatchExporter() {
 			flush()
 			return
 		case queued := <-p.queue:
-			p.queueDepth.Add(-1)
-			p.queuedBytes.Add(-int64(len(queued.payload)))
-			if !queued.critical {
-				p.ordinaryQueuedSlots.Add(-1)
-			}
+			p.releaseQueueReservation(queued)
 			if len(batch) > 0 && batchBytes+int64(len(queued.payload)) > batchByteLimit {
 				flush()
 			}
@@ -949,6 +996,14 @@ func (p *Pipeline) runBatchExporter() {
 		case <-ticker.C:
 			flush()
 		}
+	}
+}
+
+func (p *Pipeline) releaseQueueReservation(queued queuedEvent) {
+	p.queueDepth.Add(-1)
+	p.queuedBytes.Add(-int64(len(queued.payload)))
+	if !queued.critical {
+		p.ordinaryQueuedSlots.Add(-1)
 	}
 }
 

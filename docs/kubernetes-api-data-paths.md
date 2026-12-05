@@ -76,6 +76,25 @@ and rotated records, exporter receipts, and the unchanged remote sources
 before advancing. This mode does not isolate metadata discovery or provide
 durable buffering beyond CRI retention.
 
+A collector can mount the durable buffer in a private subdirectory of its
+retained checkpoint claim with `FUGUE_TELEMETRY_LOG_SPOOL_DIRECTORY` and an
+explicit byte limit `FUGUE_TELEMETRY_LOG_SPOOL_MAX_BYTES`. Roll out with
+`FUGUE_TELEMETRY_LOG_SPOOL_WRITE=false` first: it validates and can drain
+the buffer but doesn't route new records to it. Only the collector holding
+the checkpoint Lease opens the single-writer journal. Before selecting
+writes, confirm the spool-acquired metric and current checkpoint saves.
+Allow capacity for claim metadata and checkpoint slots beyond the byte cap.
+
+With writes selected, local plain and structured log events that fit a
+batch may advance their source checkpoint after their sanitized event is
+committed to the retained journal. A separate worker drains confirmed
+batches in FIFO order. Loss of a backend acknowledgement can replay the
+batch; full storage leaves the source position replayable. Non-log events
+and oversized records retain the previous end-to-end cursor path. Disable
+writes to drain on rollback; keep the claim mounted and do not return to an
+image without a spool reader until the pending batch count is zero.
+This mode is for the single-node cohort, not a full-cluster handoff.
+
 The cursor gap counter counts a continuous retention overrun once per
 source until collection catches up. The source diagnostic keeps the first
 unproven timestamp and extends the interval while the retention floor moves.

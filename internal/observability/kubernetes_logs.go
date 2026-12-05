@@ -154,6 +154,11 @@ func (c *kubernetesLogCollector) run() {
 		state, acquired, err := c.checkpoint.acquire(checkCtx, c.logNow())
 		cancel()
 		if err == nil && acquired {
+			if err = c.pipeline.acquireLogSpool(); err != nil {
+				err = fmt.Errorf("open retained node log spool: %w", err)
+			}
+		}
+		if err == nil && acquired {
 			if !loaded {
 				c.restored = state.Sources
 				c.replayFloor = state.ReplayFloor

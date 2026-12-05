@@ -70,6 +70,33 @@ func TestNodeLogModeRequiresAnExplicitSourceAndDurableDelivery(t *testing.T) {
 	}
 }
 
+func TestNodeLogSpoolConfigurationRequiresLogBackendAndSeparateStorage(t *testing.T) {
+	cfg := Config{
+		Enabled: true, KubernetesLogsEnabled: true,
+		KubernetesLogNodeName: "fixture-node", KubernetesLogNodeRoot: "/fixture/cri",
+		LogCheckpointNamespace: "fixture-system", LogCheckpointName: "node-checkpoint",
+		LogCheckpointDirectory: "/fixture/checkpoints", LokiURL: "https://logs.example.test",
+		KubernetesLogSpoolDirectory: "/fixture/checkpoints/spool", KubernetesLogSpoolMaxBytes: 16 << 20,
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, mutate := range []func(*Config){
+		func(c *Config) { c.KubernetesLogSpoolDirectory = c.LogCheckpointDirectory },
+		func(c *Config) { c.KubernetesLogSpoolDirectory = c.KubernetesLogNodeRoot },
+		func(c *Config) { c.KubernetesLogSpoolDirectory = "/fixture/other-volume/spool" },
+		func(c *Config) { c.KubernetesLogSpoolDirectory = "" },
+		func(c *Config) { c.KubernetesLogSpoolMaxBytes = 0 },
+		func(c *Config) { c.LokiURL = ""; c.ClickHouseDSN = "https://analytics.example.test" },
+	} {
+		invalid := cfg
+		mutate(&invalid)
+		if err := invalid.Validate(); err == nil {
+			t.Fatal("accepted an unsafe spool configuration")
+		}
+	}
+}
+
 func TestConfigStatusDoesNotExposeBackendSecrets(t *testing.T) {
 	cfg := Config{
 		Enabled:                        true,

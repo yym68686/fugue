@@ -41,6 +41,21 @@ func main() {
 	observabilityConfig.LogCheckpointWriteMode = strings.TrimSpace(os.Getenv("FUGUE_TELEMETRY_LOG_CHECKPOINT_WRITE_MODE"))
 	observabilityConfig.KubernetesLogNodeName = strings.TrimSpace(os.Getenv("FUGUE_TELEMETRY_LOG_NODE_NAME"))
 	observabilityConfig.KubernetesLogNodeRoot = strings.TrimSpace(os.Getenv("FUGUE_TELEMETRY_LOG_NODE_ROOT"))
+	observabilityConfig.KubernetesLogSpoolDirectory = strings.TrimSpace(os.Getenv("FUGUE_TELEMETRY_LOG_SPOOL_DIRECTORY"))
+	if raw := strings.TrimSpace(os.Getenv("FUGUE_TELEMETRY_LOG_SPOOL_MAX_BYTES")); raw != "" {
+		var err error
+		observabilityConfig.KubernetesLogSpoolMaxBytes, err = strconv.ParseInt(raw, 10, 64)
+		if err != nil || observabilityConfig.KubernetesLogSpoolMaxBytes <= 0 {
+			log.Fatal("invalid FUGUE_TELEMETRY_LOG_SPOOL_MAX_BYTES")
+		}
+	}
+	if raw := strings.TrimSpace(os.Getenv("FUGUE_TELEMETRY_LOG_SPOOL_WRITE")); raw != "" {
+		var err error
+		observabilityConfig.KubernetesLogSpoolWrite, err = strconv.ParseBool(raw)
+		if err != nil {
+			log.Fatal("invalid FUGUE_TELEMETRY_LOG_SPOOL_WRITE")
+		}
+	}
 	if raw := strings.TrimSpace(os.Getenv("FUGUE_TELEMETRY_LOG_OTHER_NODES_VIA_API")); raw != "" {
 		hybrid, err := strconv.ParseBool(raw)
 		if err != nil {
@@ -104,6 +119,9 @@ func main() {
 		logger.Printf("runtime observations unavailable: %v", err)
 	}
 	if err := agent.pipeline.Start(ctx); err != nil {
+		if observabilityConfig.KubernetesLogSpoolDirectory != "" || observabilityConfig.KubernetesLogSpoolMaxBytes != 0 || observabilityConfig.KubernetesLogSpoolWrite {
+			log.Fatalf("could not start explicitly configured node log spool: %v", err)
+		}
 		logger.Printf("telemetry pipeline degraded: %v", err)
 	}
 

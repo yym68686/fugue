@@ -57,6 +57,9 @@ type Config struct {
 	KubernetesLogNodeName          string
 	KubernetesLogNodeRoot          string
 	KubernetesLogOtherNodesViaAPI  bool
+	KubernetesLogSpoolDirectory    string
+	KubernetesLogSpoolMaxBytes     int64
+	KubernetesLogSpoolWrite        bool
 	LogCheckpointNamespace         string
 	LogCheckpointName              string
 	LogCheckpointDirectory         string
@@ -120,6 +123,7 @@ func (c Config) Normalize() Config {
 	c.KubernetesLogLabelSelector = strings.TrimSpace(c.KubernetesLogLabelSelector)
 	c.KubernetesLogNodeName = strings.TrimSpace(c.KubernetesLogNodeName)
 	c.KubernetesLogNodeRoot = strings.TrimSpace(c.KubernetesLogNodeRoot)
+	c.KubernetesLogSpoolDirectory = strings.TrimSpace(c.KubernetesLogSpoolDirectory)
 	c.LogCheckpointNamespace = strings.TrimSpace(c.LogCheckpointNamespace)
 	c.LogCheckpointName = strings.TrimSpace(c.LogCheckpointName)
 	c.LogCheckpointDirectory = strings.TrimSpace(c.LogCheckpointDirectory)
@@ -305,6 +309,15 @@ func (c Config) Validate() error {
 	}
 	if d := c.KubernetesLogNodeRoot; d != "" && (!filepath.IsAbs(d) || filepath.Clean(d) != d || filepath.Dir(d) == d || c.LogCheckpointDirectory == "" || c.LogCheckpointWriteMode != "" || !c.KubernetesLogsEnabled || (c.LokiURL == "" && c.ClickHouseDSN == "" && c.OTLPEndpoint == "")) {
 		return fmt.Errorf("node log collection requires enabled Kubernetes logs, a dedicated absolute root, a disk-backed checkpoint and a log exporter")
+	}
+	if d := c.KubernetesLogSpoolDirectory; d != "" {
+		budget := c.KubernetesLogSpoolMaxBytes
+		if !c.Enabled || c.KubernetesLogNodeRoot == "" || c.LokiURL == "" || !filepath.IsAbs(d) || filepath.Clean(d) != d || filepath.Dir(d) == d ||
+			d == c.KubernetesLogNodeRoot || filepath.Dir(d) != c.LogCheckpointDirectory || budget < 8<<20 || budget > 8<<30 {
+			return fmt.Errorf("node log spool requires a private subdirectory of the retained checkpoint volume, local collection, Loki, and an 8 MiB to 8 GiB byte budget")
+		}
+	} else if c.KubernetesLogSpoolMaxBytes != 0 || c.KubernetesLogSpoolWrite {
+		return fmt.Errorf("node log spool settings require a directory")
 	}
 	if (c.LogCheckpointNamespace == "") != (c.LogCheckpointName == "") {
 		return fmt.Errorf("log checkpoint namespace and name must be configured together")
