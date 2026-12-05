@@ -40,7 +40,8 @@ func TestNeutralWorkerCandidateCannotReplaceLegacyIdentityOrTransport(t *testing
 				continue
 			}
 			meta := item["metadata"].(map[string]any)
-			if meta["annotations"].(map[string]any)["fugue.pro/authority-transition-role"] != "isolated-candidate" {
+			annotations, _ := meta["annotations"].(map[string]any)
+			if annotations["fugue.pro/authority-transition-role"] != "isolated-candidate" {
 				continue
 			}
 			checked++
@@ -49,7 +50,7 @@ func TestNeutralWorkerCandidateCannotReplaceLegacyIdentityOrTransport(t *testing
 			}
 			cell := meta["labels"].(map[string]any)["fugue.io/authority-cell-id"].(string)
 			template := item["spec"].(map[string]any)["template"].(map[string]any)
-			annotations := template["metadata"].(map[string]any)["annotations"].(map[string]any)
+			annotations = template["metadata"].(map[string]any)["annotations"].(map[string]any)
 			var identity map[string]any
 			if annotations["fugue.io/edge-heartbeat-fenced"] != "true" || json.Unmarshal([]byte(annotations["fugue.pro/consumer-identity"].(string)), &identity) != nil || identity["authority_id"] != cell || identity["component"] != "edge-worker" {
 				t.Fatal("candidate has no fenced cell identity")
