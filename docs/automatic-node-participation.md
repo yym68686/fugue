@@ -192,8 +192,22 @@ An unchanged route digest under a different signed publication does not
 verify the cutover. A disposable loopback rehearsal exercises the native
 Front CAS, real TLS and durable Guardian readback after the submitter process
 is killed, with negative cases for a lost original socket and a publication
-change. This rehearsal uses simulated Kubernetes and ingress routing; it
-does not qualify the production transport or the publication/commit fence.
+change. The default rehearsal uses simulated Kubernetes and ingress routing.
+An opt-in variant runs the same cases against a disposable local K3s API
+server and real Front TCP forwarding. It also observes the real Front's
+natural drain and reads the archived receipt from Kubernetes. The two case
+inputs share a loopback listener in this variant; Worker TLS responses are
+fixtures and the test delivers the signed-transaction projection data
+without a kubelet mount. Neither variant qualifies the production ingress
+or the publication/commit fence.
+
+To run the opt-in variant, use an isolated K3s Docker container named
+`fugue-node-worker-k3s-rehearsal`, labeled
+`fugue.test.node-worker=disposable`, with port 6443 published only on
+`127.0.0.1`. Ports 18443 and 28443 must be free on loopback for the two
+disposable Worker listeners. Run
+`FUGUE_TEST_NODE_WORKER_K3S=1 go test ./cmd/fugue-release-guardian -run '^TestIndependentNodeWorkerWitnessSurvivesRunnerTermination$' -count=1`.
+The test does not read the user's ambient kubeconfig.
 
 This protocol is not enrolled in production. Do not enable it until the
 signed publication and affected-capacity decision is fenced at the action

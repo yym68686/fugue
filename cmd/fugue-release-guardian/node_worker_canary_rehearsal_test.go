@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -27,10 +28,13 @@ import (
 	"fugue/internal/routeproof"
 	"fugue/internal/trafficbinding"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
+	"k8s.io/client-go/tools/clientcmd"
 )
 
 // The child only submits over loopback and stays alive until the test kills
@@ -78,9 +82,101 @@ func TestIndependentNodeWorkerWitnessSurvivesRunnerTermination(t *testing.T) {
 	}
 }
 
+func freeRehearsalAddress(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return addr
+}
+
+func waitRehearsal(t *testing.T, ctx context.Context, description string, ready func() bool) {
+	t.Helper()
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for !ready() {
+		select {
+		case <-ctx.Done():
+			t.Fatalf("%s: %v", description, ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+// The opt-in rehearsal writes only to an explicitly labeled disposable
+// local Docker container, never an ambient kubeconfig or remote cluster.
+func nodeWorkerRehearsalStore(t *testing.T, ctx context.Context, fallbackNamespace string) (*releaseguardian.AuthorityStore, func() *releaseguardian.AuthorityStore) {
+	t.Helper()
+	var client kubernetes.Interface
+	ns := fallbackNamespace
+	if os.Getenv("FUGUE_TEST_NODE_WORKER_K3S") == "1" {
+		const container = "fugue-node-worker-k3s-rehearsal"
+		docker := func(args ...string) string {
+			t.Helper()
+			out, err := exec.CommandContext(ctx, "docker", args...).Output()
+			if err != nil {
+				t.Fatalf("unavailable disposable Kubernetes fixture (docker %s): %v", args[0], err)
+			}
+			return strings.TrimSpace(string(out))
+		}
+		metadata := docker("inspect", "--format", `{{index .Config.Labels "fugue.test.node-worker"}} {{.Config.Image}}`, container)
+		if !strings.HasPrefix(metadata, "disposable rancher/k3s:") {
+			t.Fatal("refusing an unlabeled or non-K3s container")
+		}
+		address, err := netip.ParseAddrPort(docker("port", container, "6443/tcp"))
+		if err != nil || address.Addr() != netip.MustParseAddr("127.0.0.1") {
+			t.Fatal("disposable Kubernetes must be published only on loopback")
+		}
+		cfg, err := clientcmd.RESTConfigFromKubeConfig([]byte(docker("exec", container, "cat", "/etc/rancher/k3s/k3s.yaml")))
+		if err != nil {
+			t.Fatal("cannot parse isolated Kubernetes credentials")
+		}
+		cfg.Host = "https://" + address.String()
+		client, err = kubernetes.NewForConfig(cfg)
+		if err != nil {
+			t.Fatal("cannot open isolated Kubernetes credentials")
+		}
+		namespaces := client.CoreV1().Namespaces()
+		created, err := namespaces.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "node-worker-test-"}}, metav1.CreateOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ns = created.Name
+		t.Cleanup(func() {
+			cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := namespaces.Delete(cleanup, ns, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &created.UID}}); err != nil {
+				t.Error(err)
+			}
+		})
+	} else {
+		f := fake.NewSimpleClientset()
+		f.PrependReactor("create", "configmaps", func(a ktesting.Action) (bool, runtime.Object, error) {
+			m := a.(ktesting.CreateAction).GetObject().(*corev1.ConfigMap)
+			m.UID, m.ResourceVersion = types.UID("test-"+m.Name), "1"
+			return false, nil, nil
+		})
+		client = f
+	}
+	open := func() *releaseguardian.AuthorityStore {
+		store, err := releaseguardian.NewAuthorityStore(client, ns)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store
+	}
+	return open(), open
+}
+
 func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string) {
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
 	defer cancel()
+	realFront := os.Getenv("FUGUE_TEST_NODE_WORKER_K3S") == "1"
 	const ns, group, node = "test-system", "edge-group-test", "test-edge"
 	const body = "same canary response on both Workers"
 	const host = "127.0.0.1"
@@ -121,6 +217,15 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string) {
 		WorkerTransport: fmt.Sprintf(`{"schema":"fugue.worker-transport-fixed/v1","group":%q,"node":%q,"retained":[{"slot":"a","source":%q,"image":%q},{"slot":"b","source":%q,"image":%q}]}`,
 			group, node, j.Candidate.WorkerSourceCommit, j.Candidate.WorkerImageDigest, j.Expected.WorkerSourceCommit, j.Expected.WorkerImageDigest),
 	}
+	if realFront {
+		cfg.HTTPMode = edgegroupfront.HTTPModeDisabled
+		cfg.HTTPSListenAddr = freeRehearsalAddress(t)
+		for cfg.HealthAddr == "" || cfg.HealthAddr == cfg.HTTPSListenAddr {
+			cfg.HealthAddr = freeRehearsalAddress(t)
+		}
+		cfg.WorkerDrainGrantPath = filepath.Join(filepath.Dir(path), "drain.json")
+		cfg.WorkerDrainFrontUID = j.Recipient.PodUID
+	}
 	current := func() (edgegroupfront.ActivationState, error) {
 		s, found, e := edgegroupfront.ReadActivationState(path)
 		if e == nil && !found {
@@ -129,6 +234,11 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string) {
 		return s, e
 	}
 	observe := func() (nodeWorkerFrontHealth, error) {
+		if realFront {
+			var result nodeWorkerFrontHealth
+			err := readAuthorityRuntimeJSON(ctx, "http://"+cfg.HealthAddr+"/healthz", &result)
+			return result, err
+		}
 		s, e := current()
 		return nodeWorkerFrontHealth{
 			observedFront: observedFront{Generation: s.Generation, ActiveSlot: s.ActiveSlot, BundleGeneration: s.BundleGeneration,
@@ -137,16 +247,7 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string) {
 		}, e
 	}
 
-	client := fake.NewSimpleClientset()
-	client.PrependReactor("create", "configmaps", func(a ktesting.Action) (bool, runtime.Object, error) {
-		m := a.(ktesting.CreateAction).GetObject().(*corev1.ConfigMap)
-		m.UID, m.ResourceVersion = types.UID("test-"+m.Name), "1"
-		return false, nil, nil
-	})
-	store, err := releaseguardian.NewAuthorityStore(client, ns)
-	if err != nil {
-		t.Fatal(err)
-	}
+	store, openStore := nodeWorkerRehearsalStore(t, ctx, ns)
 	plan := releaseguardian.NodeWorkerPlan{Schema: releaseguardian.NodeWorkerPlanSchema, JournalDigest: j.Digest,
 		SourceCommit: strings.Repeat("1", 40), DeclarationDigest: digest("5"), TransportDigest: digest("6"),
 		Scope: releaseguardian.NodeWorkerScopeLocal, ProbeProtocol: releaseguardian.NodeWorkerProbeIndependent,
@@ -208,10 +309,10 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string) {
 		ReleaseID: "release", ReleaseChannel: "full", FencingToken: 1, ScopeKey: "global", IntentDigest: d,
 		PolicyDigest: d, InputSnapshotDigest: d, CompilerVersion: "test", ProjectionDigest: d,
 	}
-	ingress := func(name string) *httptest.Server {
+	ingress := func(name, address string) *httptest.Server {
 		s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			entry, ok := r.Context().Value(rehearsalIngressKey{}).(nodeWorkerConnectionEntry)
-			if !ok || entry.Slot == "" || r.URL.Path != "/canary" {
+			if (!realFront && (!ok || entry.Slot == "")) || r.URL.Path != "/canary" {
 				w.WriteHeader(http.StatusBadGateway)
 				return
 			}
@@ -239,7 +340,21 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string) {
 			}
 			_, _ = io.WriteString(w, body)
 		}))
+		if realFront {
+			_ = s.Listener.Close()
+			l, err := net.Listen("tcp4", address)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.Listener = l
+		}
 		s.Config.ConnContext = func(c context.Context, socket net.Conn) context.Context {
+			if realFront {
+				mu.Lock()
+				count++
+				mu.Unlock()
+				return c
+			}
 			a, err := current()
 			if err != nil {
 				t.Error(err)
@@ -263,11 +378,34 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string) {
 		s.StartTLS()
 		return s
 	}
-	pub, aux := ingress("public"), ingress("probe")
+	pub, aux := ingress("public", slot(j.Expected.ActiveSlot).HTTPSAddress), ingress("probe", slot(j.Candidate.Slot).HTTPSAddress)
 	defer pub.Close()
 	defer aux.Close()
 	public := netip.MustParseAddrPort(pub.Listener.Addr().String())
 	probeAddr := netip.MustParseAddrPort(aux.Listener.Addr().String())
+	if realFront {
+		frontCtx, stopFront := context.WithCancel(ctx)
+		frontErr := make(chan error, 1)
+		go func() { frontErr <- edgegroupfront.NewService(cfg, log.New(io.Discard, "", 0)).Run(frontCtx) }()
+		defer func() {
+			stopFront()
+			select {
+			case err := <-frontErr:
+				if !errors.Is(err, context.Canceled) {
+					t.Error(err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Error("disposable Front did not stop")
+			}
+		}()
+		waitRehearsal(t, ctx, "Front readiness", func() bool {
+			s, err := observe()
+			return err == nil && frontRepairLiveMatches(s.observedFront, j.Expected)
+		})
+		public = netip.MustParseAddrPort(cfg.HTTPSListenAddr)
+		// Model two ingress Services resolving to the same real Front.
+		probeAddr = public
+	}
 	roots := pub.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs.Clone()
 	roots.AddCert(aux.Certificate())
 	dial := func(target netip.AddrPort) (*routeprobe.HeldTLS, error) {
@@ -278,18 +416,32 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string) {
 		}
 		return routeprobe.OpenHeldTLS(ctx, target, host, roots)
 	}
-	inventory := func() []nodeWorkerConnectionEntry {
+	inventory := func() ([]nodeWorkerConnectionEntry, error) {
+		if realFront {
+			var view struct {
+				Count  int                         `json:"count"`
+				Active []nodeWorkerConnectionEntry `json:"active"`
+			}
+			err := readAuthorityRuntimeJSON(ctx, "http://"+cfg.HealthAddr+"/edge/tcp-connections", &view)
+			if view.Count != len(view.Active) {
+				err = errors.Join(err, errors.New("disposable Front inventory is incomplete"))
+			}
+			return view.Active, err
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		all := make([]nodeWorkerConnectionEntry, 0, len(active))
 		for _, entry := range active {
 			all = append(all, entry)
 		}
-		return all
+		return all, nil
 	}
 	facts := func(sockets ...*routeprobe.HeldTLS) ([]releaseguardian.NodeWorkerConnection, error) {
 		out := make([]releaseguardian.NodeWorkerConnection, len(sockets))
-		all := inventory()
+		all, err := inventory()
+		if err != nil {
+			return nil, err
+		}
 		for i, s := range sockets {
 			ref, err := nodeWorkerConnectionAtSource(all, j.Recipient.PodUID, s.Source(), public.Addr(), time.Now().UTC())
 			if err != nil {
@@ -342,7 +494,7 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string) {
 	if err := child.Wait(); err == nil {
 		t.Fatal("the disposable runner unexpectedly exited normally")
 	}
-	reader, _ := releaseguardian.NewAuthorityStore(client, ns)
+	reader := openStore()
 	attempt, err := reader.ReadNodeWorkerSubmissionStatus(ctx, group, plan.SourceCommit, plan.DeclarationDigest)
 	if err != nil || attempt.JournalDigest != j.Digest || attempt.Phase != "claimed" {
 		t.Fatalf("runner loss changed the original operation: %+v %v", attempt, err)
@@ -403,14 +555,17 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string) {
 	if err := w.ValidateCutover(fence, arm, a, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
-	all := inventory()
+	all, err := inventory()
+	if err != nil {
+		t.Fatal(err)
+	}
 	inv, err := json.Marshal(map[string]any{"count": len(all), "active": all})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(all) != 3 || !nodeWorkerConnectionInventoryMatches(inv, j.Recipient.PodUID,
 		[]releaseguardian.NodeWorkerConnection{w.Witness.Held, w.Witness.Fresh, *w.Witness.ProbeFresh}) ||
-		!strings.HasPrefix(w.Witness.Fresh.ID, "public-") || !strings.HasPrefix(w.Witness.ProbeFresh.ID, "probe-") {
+		!realFront && (!strings.HasPrefix(w.Witness.Fresh.ID, "public-") || !strings.HasPrefix(w.Witness.ProbeFresh.ID, "probe-")) {
 		t.Fatal("the original public TLS connection and both new ingress sockets were not live together")
 	}
 	if err := reader.RecordNodeWorkerDrainStart(ctx, fence, a, *w.Witness, time.Now().UTC()); err != nil {
@@ -419,6 +574,9 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string) {
 	if err := <-finished; err != nil {
 		t.Fatal(err)
 	}
+	if realFront {
+		rehearseNodeWorkerDrain(t, ctx, cfg, reader, fence)
+	}
 	receipt, err := reader.ReadNodeWorkerSubmissionStatus(ctx, group, plan.SourceCommit, plan.DeclarationDigest)
 	if err != nil || receipt.JournalDigest != j.Digest || receipt.Result == nil || receipt.Result.Outcome != "verified" ||
 		receipt.Result.DrainStart == nil || receipt.Result.Activation.Generation != j.Expected.Generation+1 {
@@ -426,5 +584,39 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string) {
 	}
 	if err := reader.ReserveNodeWorkerSubmission(ctx, j, plan.SourceCommit, digest("9")); err == nil {
 		t.Fatal("changed declaration could reuse the original submission")
+	}
+}
+
+func rehearseNodeWorkerDrain(t *testing.T, ctx context.Context, cfg edgegroupfront.Config, store *releaseguardian.AuthorityStore, fence releaseguardian.NodeWorkerFence) {
+	t.Helper()
+	grant, err := store.ProjectNodeWorkerDrain(ctx, fence, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(grant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg.WorkerDrainGrantPath, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var forced uint64
+	waitRehearsal(t, ctx, "Front natural drain", func() bool {
+		var done bool
+		forced, done, err = observeNodeWorkerDrain(ctx, "http://"+cfg.HealthAddr+"/metrics", grant)
+		return err == nil && done
+	})
+	if forced != 0 {
+		t.Fatalf("expected a natural drain; forced=%d", forced)
+	}
+	if err := store.RecordNodeWorkerFrontDrain(ctx, fence, grant, forced, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.FinalizeNodeWorker(ctx, fence); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.ReadNodeWorkerStatus(ctx, fence.Journal.Recipient.Group, fence.Journal.Digest)
+	if err != nil || got.Phase != "archived" || got.FrontDrain == nil || got.FrontDrain.Forced != 0 {
+		t.Fatalf("archived operation does not contain the natural drain: %+v %v", got, err)
 	}
 }
