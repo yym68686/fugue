@@ -143,6 +143,9 @@ func (s *Service) scheduleCurrentCaddyWarmup(bundle model.EdgeRouteBundle, confi
 	cacheWarmupSignature := s.edgeCacheWarmupSignature(bundle, configSignature)
 	tlsWarmupNeeded := tlsWarmupSignature != "" && s.needsCaddyWarmup(tlsWarmupSignature)
 	cacheWarmupNeeded := cacheWarmupSignature != "" && s.needsEdgeCacheWarmup(cacheWarmupSignature)
+	if cacheWarmupNeeded {
+		_, cacheWarmupNeeded = s.cacheWarmupActivation()
+	}
 	if !tlsWarmupNeeded && !cacheWarmupNeeded {
 		return
 	}

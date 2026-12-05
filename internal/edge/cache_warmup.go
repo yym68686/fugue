@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/edgegroupfront"
 	"fugue/internal/model"
 
 	"golang.org/x/net/html"
@@ -25,6 +26,7 @@ import (
 const (
 	edgeWarmupAcceptEncoding = "br, gzip"
 	edgeWarmupBodyLimit      = 1 << 20
+	edgeWarmupActivationPoll = time.Second
 )
 
 var edgeWarmupCSSURLPattern = regexp.MustCompile(`url\(\s*(?:"([^"]+)"|'([^']+)'|([^)"']+))\s*\)`)
@@ -45,16 +47,26 @@ type edgeWarmupReport struct {
 }
 
 func (s *Service) maybeWarmupCurrentEdgeCache(ctx context.Context, bundle model.EdgeRouteBundle, configSignature string) error {
+	warmupSignature := s.edgeCacheWarmupSignature(bundle, configSignature)
+	if warmupSignature == "" || !s.needsEdgeCacheWarmup(warmupSignature) {
+		return nil
+	}
+	generation, allowed := s.cacheWarmupActivation()
+	if !allowed {
+		return nil
+	}
+	if generation > 0 {
+		// A host can be slow, and the route authority can be unavailable.
+		// Observe the local Front independently of both. Cancellation owns
+		// only the warmup HTTP requests and their private transports.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		go s.watchCacheWarmupActivation(ctx, generation, cancel)
+	}
 	hosts := s.edgeCacheWarmupHosts(bundle)
 	scheme := s.edgeWarmupScheme()
 	dialAddress := caddyProxyDialAddress(s.Config.CaddyListenAddr)
-	warmupSignature := s.edgeCacheWarmupSignature(bundle, configSignature)
-	if warmupSignature == "" {
-		return nil
-	}
-	if !s.needsEdgeCacheWarmup(warmupSignature) {
-		return nil
-	}
 	started := time.Now()
 	report, err := s.runEdgeCacheWarmup(ctx, dialAddress, scheme, hosts)
 	duration := time.Since(started)
@@ -69,6 +81,44 @@ func (s *Service) maybeWarmupCurrentEdgeCache(ctx context.Context, bundle model.
 		s.Logger.Printf("edge cache warmup complete; hosts=%d discovery_targets=%d prime_targets=%d duration=%s", report.Hosts, report.DiscoveryTargets, report.PrimeTargets, duration)
 	}
 	return nil
+}
+
+// HTTP cache priming is serving work, not a candidate readiness check. A
+// retained Worker still applies Caddy config and handles existing streams,
+// TLS preparation, and independent probes. It must not create a new stream
+// for each cached host while the release executor waits for its listeners.
+func (s *Service) cacheWarmupActivation() (generation uint64, allowed bool) {
+	if strings.TrimSpace(s.RouteBundleSource.CandidateURL) == "" && !s.physicalMode() {
+		return 0, true // This Worker has no local A/B activation.
+	}
+	state, exists, err := edgegroupfront.ReadActivationState(strings.TrimSpace(s.RouteBundleSource.ActivationStateFile))
+	if err != nil || !exists {
+		return 0, false
+	}
+	s.mu.Lock()
+	selected := state.GroupID == strings.TrimSpace(s.Config.EdgeGroupID) &&
+		state.ActiveSlot == strings.TrimSpace(s.Config.EdgeSlot) && s.physicalReporterMatches(s.Config, state)
+	s.mu.Unlock()
+	if !selected {
+		return 0, false
+	}
+	return state.Generation, true
+}
+
+func (s *Service) watchCacheWarmupActivation(ctx context.Context, generation uint64, cancel context.CancelFunc) {
+	ticker := time.NewTicker(edgeWarmupActivationPoll)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if current, allowed := s.cacheWarmupActivation(); !allowed || current != generation {
+				cancel()
+				return
+			}
+		}
+	}
 }
 
 func (s *Service) edgeCacheWarmupSignature(bundle model.EdgeRouteBundle, configSignature string) string {

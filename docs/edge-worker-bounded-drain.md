@@ -78,6 +78,14 @@ image or overlap a third Worker.
 
 A new, unselected fixed-slot Worker can be installed on the original two host
 ports after the old inactive Pod is proven idle and excluded from that node.
+An activation-bound Worker starts best-effort HTTP cache priming only while
+selected by its local Front. Demotion or loss of that binding cancels its own
+cache warmup requests and releases their idle connections. This does not
+change the Caddy/TLS configuration, signed candidate checks, independent probes,
+or the socket inventory required to reuse the slot. Older binaries without
+this behavior still require positive drain or a separately verified handoff
+before replacement.
+
 The single-node DaemonSet uses process readiness while parked: the candidate
 bundle endpoint can legitimately be empty between releases. Process readiness
 and the immutable ordinary release receipt are not permission to serve. Before
