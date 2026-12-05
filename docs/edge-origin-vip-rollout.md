@@ -75,6 +75,13 @@ default. Only enroll independently revisioned safe-rollout applications.
 Do not enroll a tenant app while any of its serving Edges cannot supply the
 new proof, and do not weaken the gate just to finish a canary.
 
+Admission enrollment is a separate declaration under `deploy/environments/production/origin-vip/enrollment/`.
+It pins the cluster UID, ManagedApp UID, tenant/application pair and exact previous target list.
+The job admits the label from the trusted ReplicaSet controller first, verifies that admission,
+enables automatic injection next, and only then requires injection at creation. Each policy
+update uses its observed resource version; an unknown intermediate state is rejected, not overwritten.
+This lane does not issue leases, change application capacity or enable Worker direct mode.
+
 ## Before enabling any direct target
 
 1. Integrate provenance at Pod creation so a replacement in the same
