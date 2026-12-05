@@ -129,8 +129,16 @@ class ServingEvidenceTest(TestCase):
             self.assertEqual(result["dns"][0][2], uid(7))
             authority.assert_called_with(self.provision, "primary", 914)
             standby = backends[0][0], {"matchLabels": {"app.kubernetes.io/component": "front-standby"}}
-            with self.assertRaisesRegex(ProvisionError, "uniquely admitted"):
+            with self.assertRaisesRegex(ProvisionError, r"uniquely admitted backend: front/front-transport \(no admission\)"):
                 evidence.discover(self.provision, "primary", 914, [standby, backends[1]], **opts)
+            # Report every missing or ambiguous serving choice from the
+            # admitted inventory rather than stopping after the first Front.
+            with self.assertRaisesRegex(ProvisionError,
+                    r"dns/dns-transport \(ambiguous admission\), front/front-transport \(no admission\)"):
+                evidence.discover(self.provision, "primary", 914, [standby, backends[1], backends[1]], **opts)
+            with patch.dict(services[0]["metadata"], name="front\nnot-safe"):
+                with self.assertRaisesRegex(ProvisionError, r"invalid identity$"):
+                    evidence.discover(self.provision, "primary", 914, [standby, backends[1]], **opts)
             self.objects["pod", "front-pod"]["status"]["containerStatuses"][0]["imageID"] = "different"
             with self.assertRaisesRegex(ProvisionError, "admitted image"):
                 evidence.discover(self.provision, "primary", 914, backends, **opts)
