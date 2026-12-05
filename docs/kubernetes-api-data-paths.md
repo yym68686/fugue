@@ -76,6 +76,12 @@ and rotated records, exporter receipts, and the unchanged remote sources
 before advancing. This mode does not isolate metadata discovery or provide
 durable buffering beyond CRI retention.
 
+The cursor gap counter counts a continuous retention overrun once per
+source until collection catches up. The source diagnostic keeps the first
+unproven timestamp and extends the interval while the retention floor moves.
+This does not recover records outside retention or change the checkpoint
+format. A restarted collector can report an unresolved interval again.
+
 ## Release boundaries for the remaining paths
 
 - **Metrics:** add a separate private authenticated scrape path for the

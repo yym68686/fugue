@@ -334,6 +334,63 @@ func TestCollectionBackpressureDefersReadsUntilQueueDrains(t *testing.T) {
 	}
 }
 
+func TestMovingRetentionFloorReportsOneContinuousGapUntilRecovery(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	first := now.Add(-2 * time.Hour)
+	var reachable atomic.Bool
+	var availableAt atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !reachable.Load() {
+			http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		fmt.Fprintf(w, "%s recovered\n", time.Unix(availableAt.Load(), 0).UTC().Format(time.RFC3339Nano))
+	}))
+	defer server.Close()
+	client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL, QPS: 100, Burst: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := NewPipeline(Config{Enabled: true, Retention: time.Hour}, nil)
+	c := newKubernetesLogCollectorWithClient(p, client)
+	c.clock = func() time.Time { return now }
+	target := kubernetesLogTarget{pod: corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "test", Name: "app"}, Spec: corev1.PodSpec{NodeName: "node"}}, container: "main"}
+	key := logTargetKey(target)
+	c.cursors = map[string]kubernetesLogCursor{key: {Time: first}}
+	poll := func() {
+		t.Helper()
+		var budget atomic.Int64
+		budget.Store(10)
+		c.collectCursorTarget(t.Context(), target, &budget)
+	}
+
+	for i := 0; i < 4; i++ {
+		poll()
+		now = now.Add(5 * time.Minute)
+	}
+	row := p.sourceObservations[key]
+	if p.kubernetesLogCursorGaps.Load() != 1 || row.GapEvents != 1 || row.GapReason != "retention_window" ||
+		!row.GapLowerBound.Equal(first) || !row.GapUpperBound.Equal(now.Add(-65*time.Minute)) {
+		t.Fatalf("continuous outage lost its interval or counted again: %+v", row)
+	}
+	if p.kubernetesLogLines.Load() != 0 {
+		t.Fatal("an unavailable source produced log records")
+	}
+	now = now.Add(5 * time.Minute)
+	availableAt.Store(now.Add(-time.Second).Unix())
+	reachable.Store(true)
+	poll()
+	if cur := c.cursors[key]; !cur.DrainedThrough.Equal(now) || !cur.RetentionGapThrough.IsZero() || p.kubernetesLogLines.Load() != 1 {
+		t.Fatalf("recovery failed to drain and close the previous gap: %+v", cur)
+	}
+	reachable.Store(false)
+	now = now.Add(2 * time.Hour)
+	poll()
+	if row := p.sourceObservations[key]; row.GapEvents != 2 || p.kubernetesLogCursorGaps.Load() != 2 {
+		t.Fatalf("a subsequent outage did not report a distinct gap: %+v", row)
+	}
+}
+
 func TestBacklogUsesUnreadRecordTimeInsteadOfIdleCursor(t *testing.T) {
 	var budget atomic.Int64
 	budget.Store(1)

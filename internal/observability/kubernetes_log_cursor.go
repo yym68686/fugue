@@ -36,6 +36,8 @@ type kubernetesLogCursor struct {
 	RecoveringRotation    bool
 	RecoveryBoundary      map[[32]byte]int
 	RecoveryUnproven      bool
+	RetentionGapSince     time.Time
+	RetentionGapThrough   time.Time
 	RotationGapBoundary   time.Time
 	RotationGapUpperBound time.Time
 }
@@ -143,8 +145,15 @@ func (c *kubernetesLogCollector) collectReservedCursorTarget(parent context.Cont
 		cur.Boundary = map[[32]byte]int{}
 		cur.RecoveryBoundary, cur.RecoveryUnproven = nil, true
 		if cur.DrainedThrough.Before(cur.Time) {
-			c.pipeline.kubernetesLogCursorGaps.Add(1)
-			gap.GapEvents, gap.GapReason, gap.GapLowerBound, gap.GapUpperBound = 1, "retention_window", previous, cur.Time
+			// The retention floor moves on every poll during an outage.
+			// Extending the same unread interval is not a new gap.
+			if cur.RetentionGapThrough.IsZero() || previous.After(cur.RetentionGapThrough) {
+				c.pipeline.kubernetesLogCursorGaps.Add(1)
+				gap.GapEvents = 1
+				cur.RetentionGapSince = previous
+			}
+			cur.RetentionGapThrough = cur.Time
+			gap.GapReason, gap.GapLowerBound, gap.GapUpperBound = "retention_window", cur.RetentionGapSince, cur.RetentionGapThrough
 		}
 	}
 	ticket, retryAt, allowed := c.beginLogNodeRead(target.pod.Spec.NodeName, now)
@@ -529,6 +538,7 @@ func (c *kubernetesLogCollector) collectReservedCursorTarget(parent context.Cont
 		}
 		cur.PendingAt = time.Time{}
 		cur.DrainedThrough = now
+		cur.RetentionGapSince, cur.RetentionGapThrough = time.Time{}, time.Time{}
 		cur.Complete = !finished.IsZero()
 		cur.SourceUnavailable = false
 		cur.NextAttempt = time.Time{}
