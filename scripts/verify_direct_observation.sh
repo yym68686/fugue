@@ -28,6 +28,7 @@ port="$(jq -er '.relay.port' "$values")"
   jq -e '.status.readyReplicas>=1 and any(.spec.template.spec.containers[]; .name=="prometheus" and (.args|index("--web.enable-remote-write-receiver")!=null))' >/dev/null
 
 proxy="/api/v1/namespaces/$ns/services/http:$receiver:http/proxy/api/v1/query"
+config_proxy="${proxy%/query}/status/config"
 query() {
   local encoded
   encoded="$(jq -rn --arg exp "$1" '$exp|@uri')"
@@ -36,10 +37,11 @@ query() {
 }
 
 etcd_series() {
-  local job="$1" encoded
-  encoded="$(jq -rn --arg job "$job" --arg node "$node" --arg expression \
-    '(time()-timestamp(label_replace({__name__=~"etcd_.+",job="JOB",node="NODE"}, "fugue_verify_metric", "$1", "__name__", "(.+)")))<90' \
-    '$expression | sub("JOB"; $job) | sub("NODE"; $node) | @uri')"
+  local job="$1" encoded transport=""
+  [[ "$job" != fugue-etcd-direct-canary ]] || transport=',transport="direct_mtls"'
+  encoded="$(jq -rn --arg job "$job" --arg node "$node" --arg transport "$transport" --arg expression \
+    '(time()-timestamp(label_replace({__name__=~"etcd_.+",job="JOB",node="NODE"TRANSPORT}, "fugue_verify_metric", "$1", "__name__", "(.+)")))<90' \
+    '$expression | sub("JOB"; $job) | sub("NODE"; $node) | sub("TRANSPORT"; $transport) | @uri')"
   "${kube[@]}" get --raw "$proxy?query=$encoded" |
     jq -ce '.status as $status | .data.result | select($status=="success" and length>0) |
       map(.metric | if has("fugue_verify_metric") then del(.job,.transport) else error("missing metric name") end) | sort | unique'
@@ -50,25 +52,46 @@ etcd_coverage() {
   legacy="$(etcd_series fugue-etcd)" && direct="$(etcd_series fugue-etcd-direct-canary)" || return 1
   printf '%s\n' "$legacy" "$direct" | jq -es 'length==2 and (.[0] - .[1] | length)==0' >/dev/null
 }
+legacy_job_configured() {
+  local loaded yaml
+  loaded="$("${kube[@]}" get --raw "$config_proxy")" || return 2
+  yaml="$(jq -er 'select(.status == "success") | .data.yaml | strings | select(length > 0)' <<<"$loaded")" || return 2
+  awk '/^[[:space:]]*- job_name:[[:space:]]*("fugue-etcd"|\047fugue-etcd\047|fugue-etcd)[[:space:]]*$/{found=1} END{exit (found ? 0 : 1)}' <<<"$yaml"
+}
+
+legacy_active=false
+if legacy_job_configured; then
+  legacy_active=true
+else
+  result=$?
+  [[ "$result" == 1 ]] || { echo "Failed to determine the live etcd scrape policy." >&2; exit 1; }
+fi
+direct_etcd_healthy() {
+  query "count((up{job=\"fugue-etcd-direct-canary\",node=\"$node\",transport=\"direct_mtls\"}==1) and ((time()-timestamp(up{job=\"fugue-etcd-direct-canary\",node=\"$node\",transport=\"direct_mtls\"}))<90))==1"
+}
 if [[ "$mode" == --preflight ]]; then
-  query "count(up{job=\"fugue-etcd\",node=\"$node\"}==1)==1"
-  echo "Legacy etcd samples and the existing private remote-write receiver are available."
+  if [[ "$legacy_active" == true ]]; then
+    query "count(up{job=\"fugue-etcd\",node=\"$node\"}==1)==1"
+  else
+    direct_etcd_healthy
+  fi
+  echo "The current etcd scrape path and the private remote-write receiver are available."
   exit 0
 fi
 
 kubectl --request-timeout=150s -n "$ns" rollout status deployment/fugue-direct-observation-scraper --timeout=140s
 both_jobs='fugue-etcd-direct-canary|fugue-control-node-pressure-direct-canary'
 for attempt in {1..12}; do
-  if query "count(up{job=~\"$both_jobs\",node=\"$node\",transport=\"direct_mtls\"}==1)==2" &&
+  if query "count(up{job=~\"$both_jobs\",node=\"$node\",transport=\"direct_mtls\"}==1)==2" && direct_etcd_healthy &&
      query "count((time()-timestamp(etcd_disk_wal_fsync_duration_seconds_count{job=\"fugue-etcd-direct-canary\",node=\"$node\"}))<90)==1" &&
      query "count((time()-timestamp(etcd_disk_backend_commit_duration_seconds_count{job=\"fugue-etcd-direct-canary\",node=\"$node\"}))<90)==1" &&
      query "count(etcd_server_has_leader{job=\"fugue-etcd-direct-canary\",node=\"$node\"}==1)==1" &&
      query "count((time()-timestamp(fugue_host_pressure_stall_seconds_total{job=\"fugue-control-node-pressure-direct-canary\",node=\"$node\",scope=\"some\"}))<90)==3" &&
-     query "count(up{job=\"fugue-etcd\",node=\"$node\"}==1)==1" && etcd_coverage; then
-    echo "Both direct jobs deliver fresh mTLS samples; every fresh legacy etcd series is present on the direct path."
+     { [[ "$legacy_active" == false ]] || { query "count(up{job=\"fugue-etcd\",node=\"$node\"}==1)==1" && etcd_coverage; }; }; then
+    echo "Both direct jobs deliver fresh mTLS samples; coverage verified against the legacy comparator when active."
     exit 0
   fi
   if [[ "$attempt" != 12 ]]; then sleep 5; fi
 done
-echo "Direct observation has not proved fresh delivery; do not remove legacy targets." >&2
+echo "Direct observation has not proved fresh delivery." >&2
 exit 1
