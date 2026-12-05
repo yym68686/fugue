@@ -4,10 +4,54 @@ import re
 import unittest
 from unittest.mock import patch
 from scripts.reconcile_prometheus_scrape_policy import additional_scrapes, project, verify_queries, public_dns_targets_match, lifecycle_rules, lifecycle_rule_path, LIFECYCLE_RULE_PATH
-from scripts.reconcile_prometheus_scrape_policy import managed_rule_path, traffic_rules, TRAFFIC_RULE_PATH
+from scripts.reconcile_prometheus_scrape_policy import managed_rule_path, traffic_rules, TRAFFIC_RULE_PATH, verify_etcd_direct_cutover
 
 
 class ScrapePolicyTest(unittest.TestCase):
+    def test_etcd_retirement_checks_member_and_series_identity_not_counts(self):
+        scope = "scripts.reconcile_prometheus_scrape_policy."
+        old = "scrape_configs:\n  - job_name: fugue-etcd\n"
+        inventory = json.dumps({"items": [{"metadata": {"name": node}} for node in ("member-a", "member-b")]})
+        candidate = {"etcdDirectCutover": True}
+
+        def sample(node, **labels):
+            return {"metric": {"node": node, **labels}}
+
+        def check(*, omit_member=False, wrong_family=False, missing_name=False, previous=old):
+            def query(proxy, expr):
+                self.assertEqual(proxy, "/proxy")
+                self.assertIn("< 90" if "label_replace" not in expr else "<90", expr)
+                direct = "direct_mtls" in expr
+                if "label_replace" not in expr:
+                    return [sample("member-a")] + ([] if omit_member and direct else [sample("member-b")])
+                return [
+                    sample("member-a", fugue_verify_metric="etcd_metric_a", series="first"),
+                    sample("member-b", fugue_verify_metric="" if direct and missing_name else
+                           "etcd_metric_c" if direct and wrong_family else "etcd_metric_b", series="second"),
+                ]
+            with patch(scope + "run", return_value=inventory), patch(scope + "query_prometheus", side_effect=query):
+                verify_etcd_direct_cutover("/proxy", ["kubectl"], candidate, previous)
+
+        check()
+        check(previous="scrape_configs:\n  - job_name: different-job\n")
+        with self.assertRaisesRegex(RuntimeError, "current member inventory"):
+            check(omit_member=True)
+        with self.assertRaisesRegex(RuntimeError, "does not cover"):
+            check(wrong_family=True)
+        with self.assertRaisesRegex(RuntimeError, "missing its series"):
+            check(missing_name=True)
+        with patch(scope + "run") as run:
+            verify_etcd_direct_cutover("/proxy", ["kubectl"], {
+                "additionalScrapeConfigs": [{"job_name": "fugue-etcd"}],
+            }, old)
+            run.assert_not_called()
+        with self.assertRaisesRegex(ValueError, "explicit direct cutover"):
+            verify_etcd_direct_cutover("/proxy", ["kubectl"], {}, old)
+        with self.assertRaisesRegex(ValueError, "legacy job"):
+            verify_etcd_direct_cutover("/proxy", ["kubectl"], {
+                **candidate, "additionalScrapeConfigs": [{"job_name": "fugue-etcd"}],
+            }, old)
+
     def test_heartbeat_runtime_verification_happens_after_worker_deploy(self):
         from scripts.verify_observation_heartbeat_standby import HEARTBEAT_JOB, HEARTBEAT_SCRAPE
 

@@ -19,6 +19,8 @@ LIFECYCLE_RULE_OWNER = '# Managed Fugue storage lifecycle alerts v1\n'
 TRAFFIC_RULE_FILE = 'fugue-traffic-publication-rules.yml'
 TRAFFIC_RULE_PATH = '  - /etc/prometheus/fugue-traffic-publication-*.yml\n'
 TRAFFIC_RULE_OWNER = '# Managed Fugue traffic publication alerts v1\n'
+ETCD_LEGACY_JOB = "fugue-etcd"
+ETCD_DIRECT_JOB = "fugue-etcd-direct-canary"
 
 
 def traffic_rules(policy):
@@ -139,6 +141,10 @@ def additional_scrapes(config, policy):
     return config[:end].rstrip("\n") + "\n" + MANAGED_BEGIN + "".join(blocks) + MANAGED_END + config[end:]
 
 
+def scrape_job_present(config, name):
+    return bool(re.search(r"(?m)^ *- job_name: *[\"']?" + re.escape(name) + r"[\"']?[ \t]*$", config))
+
+
 def run(args, data=None):
     return subprocess.run(args, input=data, text=True, capture_output=True, check=True, timeout=40).stdout
 
@@ -187,6 +193,68 @@ def query_prometheus(proxy, expression):
     if response.get("status") != "success":
         raise RuntimeError("Prometheus verification query failed")
     return response.get("data", {}).get("result", [])
+
+
+def read_loaded_config(proxy):
+    response = json.loads(run(["kubectl", "get", "--raw", proxy + "/api/v1/status/config"]))
+    yaml = response.get("data", {}).get("yaml")
+    if response.get("status") != "success" or not isinstance(yaml, str) or not yaml:
+        raise RuntimeError("Prometheus loaded configuration is unavailable")
+    return yaml
+
+
+def verify_etcd_direct_cutover(proxy, base, policy, old_config):
+    """Fail closed before changing the ConfigMap; never accept a count alone."""
+    cutover = policy.get("etcdDirectCutover", False)
+    if type(cutover) is not bool:
+        raise ValueError("etcdDirectCutover must be boolean")
+    has_legacy = scrape_job_present(old_config, ETCD_LEGACY_JOB)
+    retains_legacy = any(job.get("job_name") == ETCD_LEGACY_JOB for job in policy.get("additionalScrapeConfigs", []))
+    if not cutover:
+        if has_legacy and not retains_legacy:
+            raise ValueError("retiring the etcd proxy requires an explicit direct cutover")
+        return
+    if retains_legacy:
+        raise ValueError("cannot retire etcd proxy while declaring the legacy job")
+    nodes = json.loads(run(base + ["get", "nodes", "-l", "node-role.kubernetes.io/etcd=true", "-o", "json"]))["items"]
+    expected = {item["metadata"]["name"] for item in nodes}
+    if not expected:
+        raise RuntimeError("etcd cutover requires a nonempty member inventory")
+
+    def fresh_nodes(job, metric):
+        transport = ',transport="direct_mtls"' if job == ETCD_DIRECT_JOB else ""
+        selector = f'{metric}{{job="{job}"{transport}}}'
+        records = query_prometheus(proxy, f'({selector} == 1) and ((time()-timestamp({selector})) < 90)' if metric == "up"
+                                   else f'(time()-timestamp({selector})) < 90')
+        return {record["metric"].get("node") for record in records}
+
+    for metric in ("up", "etcd_disk_wal_fsync_duration_seconds_count",
+                   "etcd_disk_backend_commit_duration_seconds_count", "etcd_mvcc_db_total_size_in_bytes",
+                   "etcd_server_has_leader"):
+        if fresh_nodes(ETCD_DIRECT_JOB, metric) != expected:
+            raise RuntimeError("etcd direct targets do not cover the current member inventory: " + metric)
+    if not has_legacy:
+        return
+    if fresh_nodes(ETCD_LEGACY_JOB, "up") != expected:
+        raise RuntimeError("etcd proxy baseline is incomplete; do not retire it")
+
+    def fresh_series(job):
+        transport = ',transport="direct_mtls"' if job == ETCD_DIRECT_JOB else ""
+        records = query_prometheus(proxy,
+            '(time()-timestamp(label_replace({__name__=~"etcd_.+",job="' + job + '"' + transport +
+            '}, "fugue_verify_metric", "$1", "__name__", "(.+)")))<90')
+        series = {}
+        for record in records:
+            labels = record["metric"]
+            if not labels.get("fugue_verify_metric") or labels.get("node") not in expected:
+                raise RuntimeError("etcd sample is missing its series or member identity")
+            series.setdefault(labels["node"], set()).add(tuple(sorted(
+                (k, v) for k, v in labels.items() if k not in {"job", "transport"})))
+        return series
+
+    legacy, direct = fresh_series(ETCD_LEGACY_JOB), fresh_series(ETCD_DIRECT_JOB)
+    if set(legacy) != expected or set(direct) != expected or any(not legacy[n] <= direct[n] for n in expected):
+        raise RuntimeError("etcd direct scrape does not cover every fresh legacy series; keep the proxy")
 
 
 def verify_queries(proxy, queries):
@@ -249,6 +317,8 @@ def main():
     cm = json.loads(run(base + ["get", "configmap", policy["configMap"], "-o", "json"]))
     old = cm["data"]["prometheus.yml"]
     new = project(old, policy)
+    if policy.get("etcdDirectCutover", False) and scrape_job_present(new, ETCD_LEGACY_JOB):
+        raise ValueError("legacy etcd job is owned outside the managed block")
     rules = lifecycle_rules(policy)
     files = {LIFECYCLE_RULE_FILE: (rules, LIFECYCLE_RULE_OWNER),
              TRAFFIC_RULE_FILE: (traffic_rules(policy), TRAFFIC_RULE_OWNER)}
@@ -263,6 +333,9 @@ def main():
     if not pods:
         raise RuntimeError("no Ready Prometheus process to validate and reload")
     for pod in pods:
+        proxy = "/api/v1/namespaces/" + policy["namespace"] + "/pods/" + pod["metadata"]["name"] + ":9090/proxy"
+        check_config = read_loaded_config(proxy) if policy.get("etcdDirectCutover") is True else old
+        verify_etcd_direct_cutover(proxy, base, policy, check_config)
         for body, _ in files.values():
             if body is not None:
                 run(base + ["exec", "-i", pod["metadata"]["name"], "-c", policy["container"], "--", "/bin/promtool", "check", "rules", "/dev/stdin"], body)
@@ -305,21 +378,20 @@ def main():
                                "prometheus_config_last_reload_success_timestamp_seconds > " + str(previous_reload)])
     # Inspect the live loaded configuration, not just the mounted file.
     for pod in pods:
-        proxy = "/api/v1/namespaces/" + policy["namespace"] + "/pods/" + pod["metadata"]["name"] + ":9090/proxy/api/v1/status/config"
+        proxy = "/api/v1/namespaces/" + policy["namespace"] + "/pods/" + pod["metadata"]["name"] + ":9090/proxy"
         deadline = time.monotonic() + 30
         while True:
-            loaded = json.loads(run(["kubectl", "get", "--raw", proxy]))
-            yaml = loaded.get("data", {}).get("yaml", "")
-            extra_loaded = all(re.search(r"(?m)^\s*- job_name: " + re.escape(job["job_name"]) + r"\s*$", yaml)
-                               for job in policy.get("additionalScrapeConfigs", []))
-            if "|".join(policy["componentPorts"]) in yaml and extra_loaded:
+            yaml = read_loaded_config(proxy)
+            extra_loaded = all(scrape_job_present(yaml, job["job_name"]) for job in policy.get("additionalScrapeConfigs", []))
+            retired = not policy.get("etcdDirectCutover", False) or not scrape_job_present(yaml, ETCD_LEGACY_JOB)
+            if "|".join(policy["componentPorts"]) in yaml and extra_loaded and retired:
                 break
             if time.monotonic() >= deadline:
                 raise RuntimeError("Prometheus did not load the new scrape policy")
             time.sleep(2)
-        verify_queries(proxy.removesuffix("/api/v1/status/config"), policy.get("verificationQueries", []))
+        verify_queries(proxy, policy.get("verificationQueries", []))
         if rules is not None or files[TRAFFIC_RULE_FILE][0] is not None:
-            loaded_rules = json.loads(run(['kubectl', 'get', '--raw', proxy.removesuffix('/api/v1/status/config') + '/api/v1/rules']))
+            loaded_rules = json.loads(run(['kubectl', 'get', '--raw', proxy + '/api/v1/rules']))
             groups = loaded_rules.get('data', {}).get('groups', [])
             expected_alerts = {rule['alert'] for rule in json.loads(rules.removeprefix(LIFECYCLE_RULE_OWNER))['groups'][0]['rules']} if rules else set()
             if rules is not None and not any(group.get('name') == 'fugue-storage-lifecycle'
@@ -330,7 +402,7 @@ def main():
                     [r.get('name') for r in g.get('rules', [])] == ['FugueTrafficPublicationTimedOut'] for g in groups):
                 raise RuntimeError('Prometheus did not load traffic publication alert')
         if policy.get("publicDNSTargets"):
-            verify_public_dns_targets(base, proxy.removesuffix("/api/v1/status/config"), policy["publicDNSTargets"])
+            verify_public_dns_targets(base, proxy, policy["publicDNSTargets"])
     print("Prometheus scrape policy loaded without replacing Pods or TSDB")
 
 
