@@ -1210,6 +1210,8 @@ jobs:
           version: v4.2.0
       - name: Validate the inactive origin VIP admission foundation
         run: bash scripts/reconcile_origin_vip_admission_foundation.sh --check
+      - name: Validate sequenced origin VIP enrollment
+        run: python3 -B -m unittest scripts.test_reconcile_origin_vip_enrollment
       - name: Download Go modules before the bounded test budget
         run: go mod download
       - name: Compile test binaries before the bounded test budget
@@ -4627,6 +4629,60 @@ jobs:
       - name: Install admission policies without enrolling applications
         if: steps.origin_vip.outputs.selected == 'true'
         run: bash scripts/reconcile_origin_vip_admission_foundation.sh --apply
+
+  origin_vip_admission_enrollment_plan:
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {contents: read}
+    outputs:
+      config: ${{ steps.plan.outputs.config }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with: {ref: '${{ github.sha }}', fetch-depth: 0}
+      - name: Select one explicit admission-only enrollment
+        id: plan
+        env:
+          BASE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          config="$(git diff --name-only "$BASE_SHA" HEAD -- deploy/environments/production/origin-vip/enrollment)"
+          if [[ -z "$config" ]]; then exit 0; fi
+          [[ "$config" =~ ^deploy/environments/production/origin-vip/enrollment/[a-z0-9][a-z0-9-]*\.json$ ]]
+          test -f "$config" && test ! -L "$config"
+          # No new issuer, consumers, capacity, or traffic change may race enrollment.
+          git diff --quiet "$BASE_SHA" HEAD -- deploy/releases deploy/environments/production/node-worker-handoff \
+            deploy/environments/production/origin-vip/admission-foundation.json deploy/environments/production/cell-route-promotion
+          echo "config=$config" >> "$GITHUB_OUTPUT"
+
+  origin_vip_admission_enrollment:
+    needs: [prepush, origin_vip_admission_enrollment_plan]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && needs.origin_vip_admission_enrollment_plan.outputs.config != '' }}
+    runs-on: [self-hosted, linux, x64, fugue, control-plane]
+    environment: production
+    concurrency: {group: fugue-production-origin-vip-admission, cancel-in-progress: false, queue: max}
+    timeout-minutes: 8
+    permissions: {contents: read}
+    env:
+      CONFIG: ${{ needs.origin_vip_admission_enrollment_plan.outputs.config }}
+    steps:
+      - name: Inspect generated metadata before checkout
+        working-directory: ${{ runner.temp }}
+        run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
+      - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310
+        with: {version: v4.2.0}
+      - name: Check exact live predecessor and enable replacement Pod cohort admission
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          git diff --exit-code HEAD origin/main -- .github/workflows/ci.yml deploy/environments/production/origin-vip \
+            deploy/environments/production/node-worker-handoff deploy/environments/production/cell-route-promotion deploy/releases \
+            scripts/reconcile_origin_vip_enrollment.py scripts/test_reconcile_origin_vip_enrollment.py deploy/helm/fugue
+          python3 -B -m scripts.reconcile_origin_vip_enrollment "$CONFIG"
+          python3 -B -m scripts.reconcile_origin_vip_enrollment "$CONFIG" --apply
 
   origin_vip_authority_trust:
     needs: prepush

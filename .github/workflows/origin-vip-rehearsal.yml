@@ -36,6 +36,7 @@ jobs:
           set -euo pipefail
           if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && [[ "$BASE_SHA" != 0000000000000000000000000000000000000000 ]] &&
               git diff --quiet "$BASE_SHA" HEAD -- .github/workflows/ci.yml .github/workflows/origin-vip-rehearsal.yml scripts/rehearse_origin_vip_handoff.sh \
+                scripts/reconcile_origin_vip_enrollment.py scripts/test_reconcile_origin_vip_enrollment.py \
                 deploy/helm/fugue/templates/origin-service-admission.yaml deploy/environments/production/origin-vip \
                 'internal/api/*origin*' 'internal/controller/safe_rollout*' internal/controller/internal/edgeevidence \
                 'internal/edge/*origin*' internal/originbinding internal/routeprobe internal/routeproof 'internal/store/*origin*'; then
@@ -48,6 +49,9 @@ jobs:
       - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310
         if: steps.selected.outputs.run == 'true'
         with: {version: v4.2.0}
+      - name: Verify enrollment transition guards
+        if: steps.selected.outputs.run == 'true'
+        run: python3 -B -m unittest scripts.test_reconcile_origin_vip_enrollment
       - name: Exercise the exact retirement gate
         if: steps.selected.outputs.run == 'true'
         env:

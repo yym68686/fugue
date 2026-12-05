@@ -12,9 +12,47 @@ namespace="vip-handoff-$(date +%s)"
 kube create namespace "$namespace"
 helm template fugue deploy/helm/fugue --namespace fugue-system \
   --set originServiceLeaseAdmission.enabled=true \
-  --set 'originServiceLeaseAdmission.targets={tenant/app}' \
   --api-versions admissionregistration.k8s.io/v1beta1/MutatingAdmissionPolicy \
   --show-only templates/origin-service-admission.yaml | kube apply -f -
+kube apply -f deploy/helm/fugue/crds/managedapps.fugue.pro.yaml
+kube wait crd/managedapps.fugue.pro --for=condition=Established --timeout=20s
+kube -n "$namespace" apply -f - <<'YAML'
+apiVersion: fugue.pro/v1alpha1
+kind: ManagedApp
+metadata:
+  name: sample-origin
+spec:
+  name: sample-origin
+  tenantID: tenant
+  appID: app
+  appSpec:
+    continuity:
+      zero_downtime:
+        enabled: true
+        mode: safe
+        strategy: stable_candidate
+YAML
+python3 -B - "$node" "$namespace" <<'PYTHON'
+import sys
+from unittest.mock import patch
+from scripts import reconcile_origin_vip_enrollment as enrollment
+
+node, namespace = sys.argv[1:]
+run = enrollment.run
+
+def isolated(argv, *args, **kwargs):
+    if argv[0] == 'kubectl':
+        argv = ['docker', 'exec', '-i', node, *argv]
+    return run(argv, *args, **kwargs)
+
+with patch.object(enrollment, 'run', isolated):
+    declaration = {'schema': 'fugue.origin-vip-enrollment/v1', 'previousTargets': [],
+                   'clusterUID': enrollment.get('namespace', 'kube-system')['metadata']['uid'],
+                   'target': {'tenant': 'tenant', 'app': 'app', 'namespace': namespace, 'managedApp': 'sample-origin',
+                              'uid': enrollment.get('managedapps.fugue.pro', 'sample-origin', '-n', namespace)['metadata']['uid']}}
+    enrollment.reconcile(declaration)
+    enrollment.reconcile(declaration)  # exact replay is read-only
+PYTHON
 kube -n "$namespace" apply -f - <<'YAML'
 apiVersion: apps/v1
 kind: Deployment

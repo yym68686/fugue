@@ -14,9 +14,34 @@
 {{- fail "origin Service VIP targets must be exact tenant/app pairs" }}
 {{- end }}
 {{- end }}
+{{- $mutating := $targets }}
+{{- $required := $targets }}
+{{- if hasKey .Values.originServiceLeaseAdmission "mutationTargets" }}
+{{- $mutating = .Values.originServiceLeaseAdmission.mutationTargets }}
+{{- end }}
+{{- if hasKey .Values.originServiceLeaseAdmission "creationRequiredTargets" }}
+{{- $required = .Values.originServiceLeaseAdmission.creationRequiredTargets }}
+{{- end }}
+{{- if or (not (kindIs "slice" $mutating)) (not (kindIs "slice" $required)) }}
+{{- fail "origin Service VIP mutation and creation requirements must be lists" }}
+{{- end }}
+{{- if or (ne (len $mutating) (len (uniq $mutating))) (ne (len $required) (len (uniq $required))) }}
+{{- fail "origin Service VIP mutation and creation requirements must be unique" }}
+{{- end }}
+{{- range $target := $mutating }}
+{{- if not (has $target $targets) }}
+{{- fail "origin Service VIP mutation requires a previously allowed target" }}
+{{- end }}
+{{- end }}
+{{- range $target := $required }}
+{{- if not (has $target $mutating) }}
+{{- fail "origin Service VIP creation enforcement requires a mutating target" }}
+{{- end }}
+{{- end }}
 {{- $issuer := printf "request.userInfo.username == 'system:serviceaccount:%s:%s'" .Release.Namespace (include "fugue.controlPlaneServiceAccountName" .) }}
 {{- $controller := "request.userInfo.username in ['system:kube-controller-manager', 'system:serviceaccount:kube-system:replicaset-controller']" }}
-{{- $enrolled := printf "has(object.metadata.labels) && 'fugue.pro/tenant-id' in object.metadata.labels && 'fugue.pro/app-id' in object.metadata.labels && (object.metadata.labels['fugue.pro/tenant-id'] + '/' + object.metadata.labels['fugue.pro/app-id']) in %s" ($targets | toJson) }}
+{{- $selectTarget := "has(object.metadata.labels) && 'fugue.pro/tenant-id' in object.metadata.labels && 'fugue.pro/app-id' in object.metadata.labels && (object.metadata.labels['fugue.pro/tenant-id'] + '/' + object.metadata.labels['fugue.pro/app-id']) in %s" }}
+{{- $enrolled := printf $selectTarget ($targets | toJson) }}
 apiVersion: admissionregistration.k8s.io/v1beta1
 kind: MutatingAdmissionPolicy
 metadata:
@@ -45,7 +70,7 @@ spec:
       expression: "has(object.metadata.ownerReferences) ? object.metadata.ownerReferences.filter(r, has(r.controller) && r.controller) : []"
   matchConditions:
     - name: enrolled-origin-application
-      expression: {{ $enrolled | quote }}
+      expression: {{ printf $selectTarget ($mutating | toJson) | quote }}
     - name: replica-set-controller
       expression: >-
         {{ $controller }} &&
@@ -153,7 +178,7 @@ spec:
         (oldObject == null && has(object.metadata.labels) &&
         'app.kubernetes.io/managed-by' in object.metadata.labels && object.metadata.labels['app.kubernetes.io/managed-by'] == 'fugue' &&
         'fugue.pro/app-workload' in object.metadata.labels &&
-        {{ $controller }} && {{ $enrolled }})
+        {{ $controller }} && {{ printf $selectTarget ($required | toJson) }})
   variables:
     - name: key
       expression: "'fugue.pro/origin-replicaset-uid'"
