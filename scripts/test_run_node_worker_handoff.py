@@ -64,6 +64,25 @@ def pinned():
 
 
 class NodeWorkerDriverTests(unittest.TestCase):
+    def test_overlap_retirement_requires_bound_probe_and_explicit_drain(self):
+        config = pinned()
+        config["retirement"] = {"daemonSet": "worker-predecessor",
+                                "uid": "00000000-0000-4000-8000-000000000011",
+                                "generation": 8, "witness": "background"}
+        with self.assertRaisesRegex(ValueError, "retirement must pin"):
+            driver.validate(config)
+        config["verifyDrain"] = True
+        config["probeIngress"] = {"service": "front-probe", "uid": "00000000-0000-4000-8000-000000000010",
+                                  "port": 15443, "generation": 1}
+        config["probe"]["bodyDigest"] = "sha256:" + "a" * 64
+        config["frontDiagnostic"] = {"renewerImage": "registry.example/renewer@sha256:" + "e" * 64,
+                                     "trustConfigMap": "trust-fixture"}
+        self.assertEqual(driver.validate(config), config)
+        with self.assertRaisesRegex(ValueError, "exact renewal image"):
+            driver.validate(dict(config, frontDiagnostic=dict(config["frontDiagnostic"], renewerImage="renewer:latest")))
+        with self.assertRaisesRegex(ValueError, "rearm"):
+            driver.validate(dict(config, rearm={"journalDigest": "sha256:" + "b" * 64}))
+
     def test_independent_resume_consumes_only_guardian_outcome(self):
         config = pinned()
         config.pop("peers")

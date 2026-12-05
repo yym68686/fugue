@@ -2688,28 +2688,47 @@ func (s *Store) pgRepairAppStatuses() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	tx, err := s.db.BeginTx(ctx, nil)
+	// A booting replica may overlap a controller or another API startup.
+	// Read just the status projection, without taking locks on healthy apps.
+	read, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
-		return fmt.Errorf("begin repair app statuses transaction: %w", err)
+		return fmt.Errorf("begin app status repair snapshot: %w", err)
 	}
-	defer tx.Rollback()
-
-	rows, err := tx.QueryContext(ctx, `
-SELECT id, tenant_id, project_id, name, description, source_json, route_json, spec_json, status_json, created_at, updated_at
+	defer read.Rollback()
+	rows, err := read.QueryContext(ctx, `
+SELECT id, name, spec_json, status_json
 FROM fugue_apps
-FOR UPDATE
 `)
 	if err != nil {
 		return fmt.Errorf("list apps for status repair: %w", err)
 	}
-	apps := make([]model.App, 0)
+	type appStatusSnapshot struct {
+		app    model.App
+		spec   []byte
+		status []byte
+	}
+	apps := make([]appStatusSnapshot, 0)
 	for rows.Next() {
-		app, err := scanApp(rows)
+		var snapshot appStatusSnapshot
+		app := &snapshot.app
+		if err := rows.Scan(&app.ID, &app.Name, &snapshot.spec, &snapshot.status); err != nil {
+			rows.Close()
+			return err
+		}
+		app.Status, err = decodeJSONValue[model.AppStatus](snapshot.status)
 		if err != nil {
 			rows.Close()
 			return err
 		}
-		apps = append(apps, app)
+		if strings.EqualFold(strings.TrimSpace(app.Status.Phase), "failed") {
+			app.Spec, err = decodeJSONValue[model.AppSpec](snapshot.spec)
+			if err != nil {
+				rows.Close()
+				return err
+			}
+			model.ApplyAppSpecDefaults(&app.Spec)
+		}
+		apps = append(apps, snapshot)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
@@ -2718,7 +2737,7 @@ FOR UPDATE
 	rows.Close()
 
 	latestFailures := make(map[string]*model.AppOperationFailure)
-	failureRows, err := tx.QueryContext(ctx, `
+	failureRows, err := read.QueryContext(ctx, `
 SELECT DISTINCT ON (app_id)
 	id, app_id, type, error_message, result_message,
 	requested_by_type, requested_by_id, created_at, updated_at, completed_at
@@ -2763,8 +2782,12 @@ ORDER BY app_id, updated_at DESC, created_at DESC, id DESC
 	if err := failureRows.Close(); err != nil {
 		return fmt.Errorf("close failed operations for app status repair: %w", err)
 	}
+	if err := read.Commit(); err != nil {
+		return fmt.Errorf("close app status repair snapshot: %w", err)
+	}
 
-	for _, app := range apps {
+	for _, snapshot := range apps {
+		app := snapshot.app
 		changed := repairFailedAppPhase(&app)
 		failure := latestFailures[strings.TrimSpace(app.ID)]
 		if !appOperationFailureEqual(app.Status.LastFailedOperation, failure) {
@@ -2777,13 +2800,24 @@ ORDER BY app_id, updated_at DESC, created_at DESC, id DESC
 		if !changed {
 			continue
 		}
-		if err := s.pgUpdateAppTx(ctx, tx, app); err != nil {
+		status, err := marshalJSON(app.Status)
+		if err != nil {
 			return err
 		}
-	}
-
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit repair app statuses transaction: %w", err)
+		// Do not wait on an active app operation or replace its newer status.
+		// The repair is idempotent; a contended row remains for a later boot.
+		if _, err := s.db.ExecContext(ctx, `
+WITH owned AS (
+	SELECT id FROM fugue_apps
+	WHERE id = $1 AND status_json IS NOT DISTINCT FROM $2::jsonb
+	  AND name = $4 AND spec_json IS NOT DISTINCT FROM $5::jsonb
+	FOR UPDATE SKIP LOCKED
+)
+UPDATE fugue_apps AS a SET status_json = $3::jsonb
+FROM owned WHERE a.id = owned.id
+`, app.ID, snapshot.status, status, app.Name, snapshot.spec); err != nil {
+			return fmt.Errorf("repair app status %s: %w", app.ID, err)
+		}
 	}
 	return nil
 }

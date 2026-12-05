@@ -62,7 +62,10 @@ func run() error {
 	if len(os.Args) > 1 && os.Args[1] == "node-worker-probe-readonly" {
 		return runNodeWorkerProbeReadOnly(os.Args[2:], os.Stdout)
 	}
-	if len(os.Args) == 2 && os.Args[1] == "node-worker-retirement-version" {
+	if len(os.Args) > 1 && os.Args[1] == "node-worker-retirement-version" {
+		if len(os.Args) != 2 && !(len(os.Args) == 3 && os.Args[2] == "overlap") {
+			return errors.New("usage: node-worker-retirement-version [overlap]")
+		}
 		_, err := fmt.Fprintln(os.Stdout, workerRetirementSchema)
 		return err
 	}

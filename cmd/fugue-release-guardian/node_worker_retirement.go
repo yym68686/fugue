@@ -59,7 +59,7 @@ func (a *frontAuthorityActivator) loadWorkerRetirement(ctx context.Context, j ed
 		return nil, err
 	}
 	var p workerRetirementPlan
-	if !j.FixedTransport || j.ProbeServiceUID == "" || cm.Name != name || cm.UID == "" || cm.ResourceVersion == "" ||
+	if j.ProbeServiceUID == "" || cm.Name != name || cm.UID == "" || cm.ResourceVersion == "" ||
 		cm.DeletionTimestamp != nil || cm.Immutable == nil || !*cm.Immutable || len(cm.BinaryData) != 0 || len(cm.Data) != 1 ||
 		cm.Labels["fugue.pro/group"] != j.Recipient.Group || cm.Labels["fugue.pro/authority-kind"] != "node-worker-retirement" ||
 		decodeStrictJSON([]byte(cm.Data["retirement.json"]), &p) != nil || p.Schema != workerRetirementSchema ||
@@ -257,6 +257,9 @@ func (a *frontAuthorityActivator) reconcileNodeWorkerDrain(ctx context.Context, 
 	}
 	if present && !reflect.DeepEqual(plan.Retirement, p.binding()) {
 		return false, errors.New("Worker retirement cannot be added, removed or changed after claim")
+	}
+	if p != nil && !j.FixedTransport && !present {
+		return false, errors.New("overlap Worker retirement requires the exact claimed mutation plan")
 	}
 	if p == nil {
 		return a.refreshNodeWorkerDrain(ctx, store, fence, result)

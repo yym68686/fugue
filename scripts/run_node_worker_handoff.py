@@ -75,6 +75,7 @@ def validate(config):
            + (" peers" if isinstance(config, dict) and "peers" in config else "")
            + (" probeIngress" if isinstance(config, dict) and "probeIngress" in config else "")
            + (" verifyDrain" if isinstance(config, dict) and "verifyDrain" in config else "")
+           + (" frontDiagnostic" if isinstance(config, dict) and "frontDiagnostic" in config else "")
            + (" fixedRotation" if isinstance(config, dict) and "fixedRotation" in config else "")
            + (" retirement" if isinstance(config, dict) and "retirement" in config else "")
            + (" rearm" if isinstance(config, dict) and "rearm" in config else "")
@@ -86,6 +87,13 @@ def validate(config):
             and matches(UID, config["nodeUID"]), "exact named node Worker handoff required")
     public, guardian, candidate = (config[k] for k in ("front", "guardian", "candidate"))
     fields(public, "service uid generation address source imageDigest")
+    if "frontDiagnostic" in config:
+        from scripts.prepare_observation_worker_diagnostic_wiring import DNS_NAME, PINNED_IMAGE
+
+        diagnostic = config["frontDiagnostic"]
+        fields(diagnostic, "renewerImage trustConfigMap")
+        require(matches(PINNED_IMAGE, diagnostic["renewerImage"]) and matches(DNS_NAME, diagnostic["trustConfigMap"]),
+                "diagnostic Front must pin the exact renewal image and trust ConfigMap")
     fields(guardian, "deployment source imageDigest")
     fixed = isinstance(candidate, dict) and "daemonSet" in candidate
     fields(candidate, ("daemonSet" if fixed else "deployment") + " component source imageDigest slot bundleGeneration releaseDigest")
@@ -99,14 +107,14 @@ def validate(config):
     if "retirement" in config:
         retirement = config["retirement"]
         fields(retirement, "daemonSet uid generation witness")
-        require(fixed and config.get("verifyDrain") is True and matches(NAME, retirement["daemonSet"])
-                and retirement["daemonSet"] != candidate["daemonSet"] and matches(UID, retirement["uid"])
+        require(config.get("verifyDrain") is True and matches(NAME, retirement["daemonSet"])
+                and (not fixed or retirement["daemonSet"] != candidate["daemonSet"]) and matches(UID, retirement["uid"])
                 and type(retirement["generation"]) is int and retirement["generation"] > 0
                 and retirement["witness"] in ("empty", "deadline", "background"),
                 "retirement must pin the exact old Worker controller and witness")
     if "rearm" in config:
         fields(config["rearm"], "journalDigest")
-        require("retirement" in config and matches(DIGEST, config["rearm"]["journalDigest"]),
+        require(fixed and "retirement" in config and matches(DIGEST, config["rearm"]["journalDigest"]),
                 "candidate rearm must pin the prior retirement receipt and a new node-local handoff")
     addr = ipaddress.ip_address(public["address"])
     require(addr.version == 4 and addr.is_global and public["address"] == str(addr)
@@ -534,7 +542,12 @@ class ActiveCluster:
             self.require_probe_ingress(cfg["probeIngress"], svc, selected)
         pin_image(selected, "edge-front", public["source"], public["imageDigest"])
         container = one([c for c in selected["spec"]["containers"] if c["name"] == "edge-front"], "Front container")
-        front.require_node_worker_mounts(self.profile, selected, container)
+        validated = selected
+        if "frontDiagnostic" in cfg:
+            from scripts.observe_diagnostic_front import require_diagnostic_front
+
+            validated, container = require_diagnostic_front(self.profile, selected, cfg["frontDiagnostic"])
+        front.require_node_worker_mounts(self.profile, validated, container)
         recipient = front.node_worker_recipient(self.profile, selected)
         expected = front.state(self.profile, selected)
         require(expected == cfg["expected"], "in-service Front does not match declared predecessor activation")
@@ -899,7 +912,8 @@ def run(config, evidence_path, participation_policy=None):
     failure = None
     try:
         if "retirement" in config:
-            require(cluster.exec_guardian(guardian, "node-worker-retirement-version", b"").strip() == b"edge-node-worker-retirement/v1",
+            transport = () if journal.get("fixed_transport") else ("overlap",)
+            require(cluster.exec_guardian(guardian, "node-worker-retirement-version", b"", *transport).strip() == b"edge-node-worker-retirement/v1",
                     "the live Guardian does not support automatic old-slot retirement")
             cluster.retirement_journal = journal
             adapter.retire(config["retirement"])

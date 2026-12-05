@@ -58,7 +58,7 @@ func (p NodeWorkerPlan) matches(j edgegroupfront.NodeWorkerJournal) bool {
 	if p.Retirement == nil {
 		return p.Scope == NodeWorkerScopeLocal
 	}
-	return p.Scope == NodeWorkerScopeShared && j.FixedTransport && j.ProbeServiceUID != "" &&
+	return p.Scope == NodeWorkerScopeShared && j.ProbeServiceUID != "" &&
 		p.Retirement.DaemonSet != "" && p.Retirement.DaemonSetUID != "" && p.Retirement.Generation > 0
 }
 
