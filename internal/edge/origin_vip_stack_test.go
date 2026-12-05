@@ -162,7 +162,7 @@ func testVIPStreamingPOST(t *testing.T, client *http.Client, host, namespace, wa
 	}
 	// Signal the origin out of band, after the first event arrives. This
 	// does not depend on the fixture listener accepting another connection.
-	gate := exec.CommandContext(ctx, "k3s", "kubectl", "-n", namespace, "exec", "pod/"+wantPod, "--", "touch", "/tmp/stream-release")
+	gate := exec.CommandContext(ctx, "kubectl", "-n", namespace, "exec", "pod/"+wantPod, "--", "touch", "/tmp/stream-release")
 	if output, err := gate.CombinedOutput(); err != nil {
 		t.Fatalf("release fixture stream: %v\n%s", err, output)
 	}
