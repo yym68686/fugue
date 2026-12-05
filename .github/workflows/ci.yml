@@ -5259,20 +5259,10 @@ jobs:
         run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
-      - name: Bind placement, receiver and dedicated credentials
-        run: |
-          set -euo pipefail
-          dir=deploy/releases/direct-observation
-          git fetch origin main
-          git diff --exit-code HEAD origin/main -- "$dir" deploy/helm/fugue-direct-observation scripts/{provision_direct_observation_tls,verify_direct_observation}.sh
-          bash scripts/verify_direct_observation.sh "$dir/values.json" --preflight
-          stem=$(jq -er '.relay.secret | sub("-relay$"; "")' "$dir/values.json")
-          test "$(jq -er '.scraper.secret' "$dir/values.json")" = "$stem-scraper"
-          bash scripts/provision_direct_observation_tls.sh fugue-system "$stem" "$(jq -er '.relay.serverName' "$dir/values.json")" "$(jq -er '.scraper.clientName' "$dir/values.json")" --apply
+      - run: bash scripts/prepare_direct_observation_release.sh
       - uses: ./.github/actions/deploy-declarative-component
         with: {component: direct-observation, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
-      - name: Verify both new sample streams and the legacy scrape
-        run: bash scripts/verify_direct_observation.sh deploy/releases/direct-observation/values.json --verify
+      - run: bash scripts/verify_direct_observation.sh deploy/releases/direct-observation/values.json --verify
 
   deploy_telemetry:
     needs: [prepush, component-build]
@@ -7827,30 +7817,8 @@ jobs:
         run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
-      - name: Observe the exact application mail standby without transferring ownership
-        id: observe
-        env:
-          BASE_SHA: ${{ github.event.before }}
-        run: |
-          set -euo pipefail
-          declaration=deploy/releases/controller/app-mail-standby-observation.json
-          git cat-file -e "${BASE_SHA}^{commit}"
-          if git diff --quiet "$BASE_SHA" HEAD -- "$declaration" scripts/verify_app_mail_provider_runtime.py; then exit 0; fi
-          test -f "$declaration" && test ! -L "$declaration"
-          git fetch origin main
-          git diff --exit-code HEAD origin/main -- deploy/releases/api deploy/releases/controller deploy/releases/observation-worker/database.json .github/workflows/ci.yml scripts/verify_app_mail_standby.py scripts/verify_app_mail_provider_runtime.py scripts/apply_app_mail_reconcile_handoff.py scripts/verify_observation_rollback_floor.py scripts/verify_observation_writer_handoff.py scripts/provision_observation_worker_database.py
-          python3 -m unittest scripts.test_verify_app_mail_standby scripts.test_verify_app_mail_provider_runtime
-          python3 -m scripts.verify_app_mail_standby deploy/releases/observation-worker/database.json "$declaration" \
-            > "$RUNNER_TEMP/fugue-app-mail-standby-observation.json"
-          echo 'verified=true' >> "$GITHUB_OUTPUT"
-      - name: Retain the independent application mail standby observation
-        if: steps.observe.outputs.verified == 'true'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: fugue-app-mail-standby-observation-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/fugue-app-mail-standby-observation.json
-          if-no-files-found: error
-          retention-days: 30
+      - uses: ./.github/actions/observe-app-mail-standby
+        with: {before: '${{ github.event.before }}'}
 
   app_mail_reconcile_handoff:
     needs: prepush

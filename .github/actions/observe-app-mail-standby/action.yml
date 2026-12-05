@@ -1,0 +1,33 @@
+name: Observe application mail standby
+description: Verify the exact standby without transferring ownership
+inputs:
+  before:
+    description: Previous main revision from the push event
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Observe the exact application mail standby without transferring ownership
+      id: observe
+      shell: bash
+      env:
+        BASE_SHA: ${{ inputs.before }}
+      run: |
+        set -euo pipefail
+        declaration=deploy/releases/controller/app-mail-standby-observation.json
+        git cat-file -e "${BASE_SHA}^{commit}"
+        if git diff --quiet "$BASE_SHA" HEAD -- "$declaration" scripts/verify_app_mail_provider_runtime.py; then exit 0; fi
+        test -f "$declaration" && test ! -L "$declaration"
+        git fetch origin main
+        git diff --exit-code HEAD origin/main -- deploy/releases/api deploy/releases/controller deploy/releases/observation-worker/database.json .github/workflows/ci.yml .github/actions/observe-app-mail-standby scripts/verify_app_mail_standby.py scripts/verify_app_mail_provider_runtime.py scripts/apply_app_mail_reconcile_handoff.py scripts/verify_observation_rollback_floor.py scripts/verify_observation_writer_handoff.py scripts/provision_observation_worker_database.py
+        python3 -m unittest scripts.test_verify_app_mail_standby scripts.test_verify_app_mail_provider_runtime
+        python3 -m scripts.verify_app_mail_standby deploy/releases/observation-worker/database.json "$declaration" \
+          > "$RUNNER_TEMP/fugue-app-mail-standby-observation.json"
+        echo 'verified=true' >> "$GITHUB_OUTPUT"
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      if: steps.observe.outputs.verified == 'true'
+      with:
+        name: fugue-app-mail-standby-observation-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/fugue-app-mail-standby-observation.json
+        if-no-files-found: error
+        retention-days: 30
