@@ -260,5 +260,9 @@ func TestOriginVIPIsolatedCluster(t *testing.T) {
 		}
 		installed = add
 	}
-	exerciseVIPDispatch(t, route, os.Getenv("FUGUE_TEST_ISOLATED_ORIGIN_POD"), http.StatusGatewayTimeout, func() { fault(true) }, func() { fault(false) })
+	if binary := os.Getenv("FUGUE_TEST_CADDY_BINARY"); binary != "" {
+		exerciseSignedVIPThroughCaddy(t, binary, route, os.Getenv("FUGUE_TEST_ISOLATED_ORIGIN_POD"), func() { fault(true) }, func() { fault(false) })
+	} else {
+		exerciseVIPDispatch(t, route, os.Getenv("FUGUE_TEST_ISOLATED_ORIGIN_POD"), http.StatusGatewayTimeout, func() { fault(true) }, func() { fault(false) })
+	}
 }

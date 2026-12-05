@@ -1,0 +1,189 @@
+package edge
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"fugue/internal/model"
+	"fugue/internal/routeprobe"
+	"fugue/internal/routeproof"
+)
+
+// Exercise the actual signed publication and Caddy apply path before checking
+// the retirement proof through the same TLS listener as application traffic.
+func exerciseSignedVIPThroughCaddy(t *testing.T, binary string, route model.EdgeRouteBinding, wantPod string, block, unblock func()) {
+	t.Helper()
+	var client *http.Client
+	started := time.Now().UTC()
+	s, _, _ := bootstrapSignedGroupRoute(t, model.EdgeRouteIntent{
+		Hostname: route.Hostname, RouteKind: model.EdgeRouteKindPlatformDomain,
+		TenantID: route.TenantID, AppID: route.AppID, RuntimeID: route.RuntimeID,
+		UpstreamKind: route.UpstreamKind, UpstreamScope: route.UpstreamScope,
+		UpstreamURL: route.UpstreamURL, Upstreams: route.Upstreams, ServicePort: route.Upstreams[0].ServicePort,
+	}, func(s *Service) {
+		direct := vipTestConfig()
+		s.RouteBundleSource.OriginBindingMode = direct.OriginBindingMode
+		s.RouteBundleSource.OriginClusterID = direct.OriginClusterID
+		s.RouteBundleSource.OriginDirectTargets = direct.OriginDirectTargets
+		s.RouteBundleSource.OriginDispatchProofKey = direct.OriginDispatchProofKey
+		s.Config.APIURL = "http://127.0.0.1:1" // unavailable Core, without a DNS lookup
+		s.Config.CachePath = filepath.Join(t.TempDir(), "verified.json")
+		s.originServiceLiteralDial = (&net.Dialer{Timeout: 2 * time.Second}).DialContext
+		client = startSignedVIPCaddy(t, s, binary, route.Hostname)
+	})
+	bundle, ok := s.Bundle()
+	if !ok || len(bundle.Routes) != 1 || len(bundle.Routes[0].Upstreams) != 1 || s.Status().CaddyAppliedVersion != bundle.Version {
+		t.Fatal("signed authority publication was not applied by Caddy", s.Status())
+	}
+	wantIdentity := routeproof.OriginDispatchIdentity(route, route.Upstreams[0])
+	if wantIdentity == "" || routeproof.OriginDispatchIdentity(bundle.Routes[0], bundle.Routes[0].Upstreams[0]) != wantIdentity {
+		t.Fatal("signed publication changed the verified physical binding")
+	}
+	request := func(method string, proof bool) *http.Response {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), method, "https://"+route.Hostname+"/", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if method == http.MethodHead {
+			req.Header.Set(routeproof.RequestHeader, "1")
+			req.Header.Set(routeproof.NonceHeader, "0123456789abcdef0123456789abcdef")
+			if proof {
+				req.Header.Set(routeproof.OriginDispatchAuthorizationHeader, routeproof.OriginDispatchAuthorization(s.RouteBundleSource.OriginDispatchProofKey, req.Header.Get(routeproof.NonceHeader), req.Host, req.URL.Path))
+			}
+		}
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	probe := func(auth, ready bool) {
+		t.Helper()
+		res := request(http.MethodHead, auth)
+		defer res.Body.Close()
+		proof, err := routeprobe.ParseResponse(res, "0123456789abcdef0123456789abcdef", time.Now())
+		if err != nil || res.StatusCode != http.StatusNoContent || proof.Version != bundle.Version || proof.AppTrafficDigest == "" {
+			t.Fatalf("signed route proof through Caddy: status=%d proof=%+v err=%v", res.StatusCode, proof, err)
+		}
+		if ready && (proof.OriginDispatch == nil || !proof.OriginDispatch.Valid(time.Now(), started) || proof.OriginDispatch.Identity != wantIdentity) || !ready && proof.OriginDispatch != nil {
+			t.Fatalf("unexpected retirement evidence through Caddy: ready=%t proof=%+v", ready, proof.OriginDispatch)
+		}
+	}
+	business := func(wantStatus int) {
+		t.Helper()
+		res := request(http.MethodGet, false)
+		defer res.Body.Close()
+		body, err := io.ReadAll(res.Body)
+		if err != nil || res.StatusCode != wantStatus || wantStatus == http.StatusOK && strings.TrimSpace(string(body)) != wantPod {
+			t.Fatalf("VIP through Caddy: status=%d body=%q err=%v", res.StatusCode, body, err)
+		}
+	}
+	probe(true, false)
+	business(http.StatusOK)
+	probe(false, false)
+	probe(true, true)
+	block()
+	business(http.StatusGatewayTimeout)
+	probe(true, false)
+	unblock()
+	probe(true, false)
+	started = time.Now().UTC()
+	business(http.StatusOK)
+	probe(true, true)
+	t.Logf("signed authority -> Worker -> Caddy TLS -> revision VIP: real replacement reply verified; fault cleared dispatch evidence and one new successful request restored it (publication=%s)", bundle.Version)
+}
+
+func startSignedVIPCaddy(t *testing.T, s *Service, binary, host string) *http.Client {
+	t.Helper()
+	var listeners []net.Listener
+	for range 2 {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { l.Close() })
+		listeners = append(listeners, l)
+	}
+	admin, ingress := listeners[0].Addr().String(), listeners[1].Addr().String()
+	for _, l := range listeners {
+		l.Close()
+	}
+	worker := httptest.NewServer(s.ProxyHandler())
+	t.Cleanup(worker.Close)
+	state := t.TempDir()
+	cert, key := testCaddyTLSKeyPairAt(t, host, time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
+	for name, content := range map[string]string{
+		"tls.crt": cert, "tls.key": key,
+		"admin.json": fmt.Sprintf(`{"admin":{"listen":%q,"config":{"persist":false}},"apps":{}}`, admin),
+	} {
+		if err := os.WriteFile(filepath.Join(state, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	logPath := filepath.Join(state, "caddy.log")
+	log, err := os.Create(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { log.Close() })
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(ctx, binary, "run", "--config", filepath.Join(state, "admin.json"))
+	cmd.Dir, cmd.Stdout, cmd.Stderr = state, log, log
+	cmd.Env = append(os.Environ(), "XDG_CONFIG_HOME="+state, "XDG_DATA_HOME="+state)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+		if t.Failed() {
+			if output, err := os.ReadFile(logPath); err == nil {
+				t.Logf("isolated Caddy log: %s", output)
+			}
+		}
+	})
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		conn, err := net.DialTimeout("tcp", admin, 50*time.Millisecond)
+		if err == nil {
+			conn.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("isolated Caddy admin did not start", err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	s.Config.CaddyAdminURL = "http://" + admin
+	s.Config.CaddyListenAddr, s.Config.CaddyProxyListenAddr = ingress, worker.Listener.Addr().String()
+	s.Config.CaddyTLSMode = caddyTLSModeSharedOnly
+	s.Config.CaddyStaticTLSCertFile = filepath.Join(state, "tls.crt")
+	s.Config.CaddyStaticTLSKeyFile = filepath.Join(state, "tls.key")
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM([]byte(cert + "\n")) {
+		t.Fatal("invalid fixture TLS certificate")
+	}
+	transport := &http.Transport{
+		TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, ingress)
+		},
+	}
+	t.Cleanup(transport.CloseIdleConnections)
+	return &http.Client{Transport: transport, Timeout: 6 * time.Second}
+}

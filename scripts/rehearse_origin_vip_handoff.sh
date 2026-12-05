@@ -147,10 +147,16 @@ dns_packets() {
 dns_before=$(dns_packets)
 test_path="/tmp/$namespace.test"
 docker cp "$test_binary" "$node:$test_path"
+caddy_binary=${FUGUE_TEST_CADDY_BINARY:-}
+if [[ -n "$caddy_binary" ]]; then
+  docker cp "$caddy_binary" "$node:/tmp/fugue-rehearsal-caddy"
+  docker exec "$node" chmod 0755 /tmp/fugue-rehearsal-caddy
+  caddy_binary=/tmp/fugue-rehearsal-caddy
+fi
 # Keep the same Worker and publication alive across the VIP outage and
 # restoration so the test can confirm the fate of the previous receipt.
 docker exec -e "FUGUE_TEST_ISOLATED_ORIGIN_SERVICE=$ip:8080" -e "FUGUE_TEST_ISOLATED_ORIGIN_POD=$new_pod" \
-  -e "FUGUE_TEST_ISOLATED_ORIGIN_FAULT=$namespace" \
-  "$node" "$test_path" -test.run '^TestOriginVIPIsolatedCluster$' -test.v -test.timeout=20s
+  -e "FUGUE_TEST_ISOLATED_ORIGIN_FAULT=$namespace" -e "FUGUE_TEST_CADDY_BINARY=$caddy_binary" \
+  "$node" "$test_path" -test.run '^TestOriginVIPIsolatedCluster$' -test.v -test.timeout=60s
 [[ "$(dns_packets)" == "$dns_before" ]]
 echo 'isolated Worker run: no UDP or TCP DNS queries during actual VIP dispatch and fault recovery'

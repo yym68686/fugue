@@ -25,6 +25,33 @@ import (
 )
 
 func TestEmptyGroupBootstrapsSignedBundleThenServesRealRoute(t *testing.T) {
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte("generic-edge-route-ok"))
+	}))
+	defer origin.Close()
+	service, authorityName, authorityPort := bootstrapSignedGroupRoute(t, model.EdgeRouteIntent{
+		Hostname: "bootstrap.example.test", RouteKind: model.EdgeRouteKindPlatform,
+		UpstreamKind: model.EdgeRouteUpstreamKindMesh, UpstreamScope: model.EdgeRouteUpstreamScopeMesh,
+		UpstreamURL: origin.URL, ServicePort: 80, Streaming: true,
+	}, nil)
+	request := httptest.NewRequest(http.MethodGet, "http://bootstrap.example.test/canary", nil)
+	response := httptest.NewRecorder()
+	service.ProxyHandler().ServeHTTP(response, request)
+	if response.Code != http.StatusOK || strings.TrimSpace(response.Body.String()) != "generic-edge-route-ok" {
+		t.Fatalf("real route canary failed: status=%d body=%q", response.Code, response.Body.String())
+	}
+	service.RouteBundleSource.URL = "https://" + net.JoinHostPort("wrong-authority.invalid", authorityPort) + edgecontrol.GroupBundleReadPathV1
+	if err := service.installRouteBundleBootstrap(); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.SyncOnce(t.Context()); err == nil || !strings.Contains(err.Error(), "certificate") {
+		t.Fatalf("bootstrap accepted a wrong TLS identity (%s): %v", authorityName, err)
+	}
+}
+
+func bootstrapSignedGroupRoute(t *testing.T, route model.EdgeRouteIntent, configure func(*Service)) (*Service, string, string) {
+	t.Helper()
 	now := time.Now().UTC().Truncate(time.Second)
 	groupID := "edge-group-test-bootstrap"
 	edgeID := "edge-bootstrap-1"
@@ -80,21 +107,13 @@ func TestEmptyGroupBootstrapsSignedBundleThenServesRealRoute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-		w.Header().Set("Content-Type", "text/plain")
-		_, _ = w.Write([]byte("generic-edge-route-ok"))
-	}))
-	defer origin.Close()
+	route.Generation, route.PathPrefix = "route-bootstrap-1", "/"
+	route.TargetGroupMode, route.PinnedEdgeGroupID, route.MinHealthyEdgeNodes = model.EdgeRouteIntentGroupModePinnedGroup, groupID, 1
+	route.RoutePolicy, route.TLSPolicy, route.OriginStatus = model.EdgeRoutePolicyEnabled, model.EdgeRouteTLSPolicyPlatform, model.EdgeRouteStatusActive
+	route.CreatedAt, route.UpdatedAt = now, now
 	intent := model.EdgeRouteIntentSnapshot{
 		SchemaVersion: model.EdgeRouteIntentSchemaVersionV1, Generation: "route-intent-bootstrap-1", GeneratedAt: now,
-		Routes: []model.EdgeRouteIntent{{
-			Generation: "route-bootstrap-1", Hostname: "bootstrap.example.test", PathPrefix: "/", RouteKind: model.EdgeRouteKindPlatform,
-			TargetGroupMode: model.EdgeRouteIntentGroupModePinnedGroup, PinnedEdgeGroupID: groupID, MinHealthyEdgeNodes: 1,
-			RoutePolicy: model.EdgeRoutePolicyEnabled, UpstreamKind: model.EdgeRouteUpstreamKindMesh,
-			UpstreamScope: model.EdgeRouteUpstreamScopeMesh, UpstreamURL: origin.URL, ServicePort: 80,
-			TLSPolicy: model.EdgeRouteTLSPolicyPlatform, Streaming: true, OriginStatus: model.EdgeRouteStatusActive,
-			CreatedAt: now, UpdatedAt: now,
-		}},
+		Routes: []model.EdgeRouteIntent{route},
 	}
 	compiler := edgecontrol.GroupShadowCompiler{Inventory: store, Ledger: store, Now: func() time.Time { return now }, InventoryMaxAge: edgecontrol.GroupInventoryHeartbeatMaxAge}
 	compiled, err := compiler.Reconcile(context.Background(), intent, []string{groupID})
@@ -125,7 +144,7 @@ func TestEmptyGroupBootstrapsSignedBundleThenServesRealRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	bundleServer := httptest.NewTLSServer(bundleHandler)
-	defer bundleServer.Close()
+	t.Cleanup(bundleServer.Close)
 	credentialDir := t.TempDir()
 	tokenFile := filepath.Join(credentialDir, "token")
 	if err := os.WriteFile(tokenFile, []byte(readerToken), 0o600); err != nil {
@@ -133,10 +152,6 @@ func TestEmptyGroupBootstrapsSignedBundleThenServesRealRoute(t *testing.T) {
 	}
 	verifierFile := filepath.Join(credentialDir, "verifier.json")
 	writeEdgeVerifierKeyring(t, verifierFile, groupID, keyID, signingKey)
-	// The process/Caddy eligibility was already carried by the signed bootstrap
-	// heartbeat. The in-process route assertion below exercises the Edge proxy
-	// directly and therefore does not start an external Caddy admin endpoint.
-	service.Config.CaddyEnabled = false
 	address, port, err := net.SplitHostPort(bundleServer.Listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
@@ -153,6 +168,12 @@ func TestEmptyGroupBootstrapsSignedBundleThenServesRealRoute(t *testing.T) {
 		URL:       "https://" + net.JoinHostPort(name, port) + edgecontrol.GroupBundleReadPathV1,
 		TokenFile: tokenFile, VerifierKeyringFile: verifierFile, BootstrapIP: address, BootstrapCAFile: caFile,
 	}
+	if configure == nil {
+		// The in-process bootstrap smoke test does not start a Caddy listener.
+		service.Config.CaddyEnabled = false
+	} else {
+		configure(service)
+	}
 	if err := service.installRouteBundleBootstrap(); err != nil {
 		t.Fatal(err)
 	}
@@ -163,21 +184,7 @@ func TestEmptyGroupBootstrapsSignedBundleThenServesRealRoute(t *testing.T) {
 	if nodeStatus != model.EdgeHealthHealthy || !nodeHealthy || !servingHealthy || bootstrapEligible {
 		t.Fatalf("worker did not become serving only after signed bundle sync: status=%+v", service.Status())
 	}
-
-	request := httptest.NewRequest(http.MethodGet, "http://bootstrap.example.test/canary", nil)
-	request.Host = "bootstrap.example.test"
-	response := httptest.NewRecorder()
-	service.ProxyHandler().ServeHTTP(response, request)
-	if response.Code != http.StatusOK || strings.TrimSpace(response.Body.String()) != "generic-edge-route-ok" {
-		t.Fatalf("real route canary failed: status=%d body=%q", response.Code, response.Body.String())
-	}
-	service.RouteBundleSource.URL = "https://" + net.JoinHostPort("wrong-authority.invalid", port) + edgecontrol.GroupBundleReadPathV1
-	if err := service.installRouteBundleBootstrap(); err != nil {
-		t.Fatal(err)
-	}
-	if err := service.SyncOnce(context.Background()); err == nil || !strings.Contains(err.Error(), "certificate") {
-		t.Fatalf("bootstrap accepted a wrong TLS identity: %v", err)
-	}
+	return service, name, port
 }
 
 type bootstrapBundleSigner struct {
