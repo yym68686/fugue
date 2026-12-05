@@ -31,8 +31,15 @@ type claimFunc func(context.Context, Binding) (bool, error)
 func (f claimFunc) ClaimMutation(ctx context.Context, b Binding) (bool, error) { return f(ctx, b) }
 
 type executeFunc func(context.Context, Binding) ([]byte, error)
+type payloadExecutor func(context.Context, Binding, []byte) ([]byte, error)
 
-func (f executeFunc) ExecuteFile(ctx context.Context, b Binding) ([]byte, error) { return f(ctx, b) }
+func (f executeFunc) ExecuteFile(ctx context.Context, b Binding, _ []byte) ([]byte, error) {
+	return f(ctx, b)
+}
+
+func (f payloadExecutor) ExecuteFile(ctx context.Context, b Binding, data []byte) ([]byte, error) {
+	return f(ctx, b, data)
+}
 
 func dispatchFixture(op Operation) (*dispatchAuthority, Request, Dispatcher) {
 	now := time.Now()
@@ -120,5 +127,75 @@ func TestDispatchReadDoesNotRequireMutationClaim(t *testing.T) {
 	got, err := d.Execute(t.Context(), []byte("fixture credential"), request)
 	if err != nil || string(got) != "read result" {
 		t.Fatalf("unexpected read outcome: %q, %v", got, err)
+	}
+}
+
+func TestDispatchBindsExactWritePayloadBeforeClaim(t *testing.T) {
+	a, request, d := dispatchFixture(Write)
+	data := []byte("confirmed bytes")
+	expected, err := DescribeWrite(data, 0640, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Options.Write = expected
+	a.binding.Request = request
+	var claims int
+	d.Claims = claimFunc(func(context.Context, Binding) (bool, error) {
+		claims++
+		return true, nil
+	})
+	d.Executor = payloadExecutor(func(_ context.Context, bound Binding, supplied []byte) ([]byte, error) {
+		if !sameBinding(bound, a.binding) || string(supplied) != "confirmed bytes" {
+			t.Fatal("executor received changed bytes or options")
+		}
+		supplied[0] = 'x'
+		return nil, nil
+	})
+	modeChanged, parentChanged := request, request
+	modeChanged.Options.Write.Mode = 0777
+	parentChanged.Options.Write.MkdirParents = false
+	for _, candidate := range []struct {
+		request Request
+		data    []byte
+	}{
+		{request, []byte("modified bytes")},
+		{request, nil},
+		{modeChanged, data},
+		{parentChanged, data},
+	} {
+		if _, err := d.ExecutePayload(t.Context(), []byte("fixture credential"), candidate.request, candidate.data); !errors.Is(err, ErrUnauthorized) {
+			t.Fatalf("changed write was not denied: %v", err)
+		}
+	}
+	if claims != 0 {
+		t.Fatalf("invalid write burned a valid claim: %d", claims)
+	}
+	if _, err := d.ExecutePayload(t.Context(), []byte("fixture credential"), request, data); err != nil || string(data) != "confirmed bytes" || claims != 1 {
+		t.Fatalf("valid write or buffer ownership failed: claims=%d payload=%q err=%v", claims, data, err)
+	}
+}
+
+func TestDispatchDoesNotElevateFileMutationOptions(t *testing.T) {
+	for _, test := range []struct {
+		operation Operation
+		options   Options
+	}{
+		{Remove, Options{Recursive: true}},
+		{Mkdir, Options{Parents: true}},
+		{Mkdir, Options{Mode: 0777}},
+	} {
+		_, request, d := dispatchFixture(test.operation)
+		request.Options = test.options
+		d.Claims = claimFunc(func(context.Context, Binding) (bool, error) {
+			t.Fatal("changed mutation option reached the claim")
+			return false, nil
+		})
+		d.Executor = executeFunc(func(context.Context, Binding) ([]byte, error) {
+			t.Fatal("changed mutation option reached the executor")
+			return nil, nil
+		})
+		if _, err := d.Execute(t.Context(), []byte("fixture credential"), request); !errors.Is(err, ErrUnauthorized) {
+			t.Fatalf("changed mutation option was accepted: %+v %v", request, err)
+		}
 	}
 }
