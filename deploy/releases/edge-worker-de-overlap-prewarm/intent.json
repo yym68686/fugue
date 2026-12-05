@@ -1,0 +1,1 @@
+{"apiVersion":"release.fugue.dev/v2","component":"edge-worker-de-overlap-prewarm","expectedPreviousConfigSha":"","expectedPreviousImageDigest":"","expectedPreviousManifestSha":"","expectedPreviousOciRevision":"","expectedPreviousPresent":false,"generation":1,"kind":"ProductionComponentIntent","rollback":"previous-git-lkg"}

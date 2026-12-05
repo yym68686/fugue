@@ -12,7 +12,22 @@ import (
 )
 
 func TestProductionPhysicalPrewarmOwnsOnlyBoundedPrivateJob(t *testing.T) {
-	raw, err := os.ReadFile("../../deploy/releases/edge-worker-us-primary-prewarm/resources.json")
+	for _, tc := range []struct {
+		component string
+		trustFile string
+	}{
+		{"edge-worker-us-primary-prewarm", "authority-trust-r2.json"},
+		{"edge-worker-de-overlap-prewarm", "authority-trust.json"},
+	} {
+		t.Run(tc.component, func(t *testing.T) {
+			assertBoundedProductionPhysicalPrewarm(t, tc.component, tc.trustFile)
+		})
+	}
+}
+
+func assertBoundedProductionPhysicalPrewarm(t *testing.T, component, trustFile string) {
+	t.Helper()
+	raw, err := os.ReadFile("../../deploy/releases/" + component + "/resources.json")
 	var set struct{ Items []batchv1.Job }
 	if err != nil || json.Unmarshal(raw, &set) != nil || len(set.Items) != 1 {
 		t.Fatal("expected exactly one Job")
@@ -45,21 +60,33 @@ func TestProductionPhysicalPrewarmOwnsOnlyBoundedPrivateJob(t *testing.T) {
 		Authorities []struct {
 			Name      string `json:"name"`
 			ClusterIP string `json:"clusterIP"`
+			GroupID   string `json:"groupID"`
 		} `json:"authorities"`
 	}
-	// This installed prewarm Job uses the existing immutable r2 authority.
-	// Staging a later trust generation must not retarget a running reader.
-	trustRaw, err := os.ReadFile("../../deploy/environments/production/origin-vip/authority-trust-r2.json")
-	if err != nil || json.Unmarshal(trustRaw, &trust) != nil || len(trust.Authorities) != 1 {
-		t.Fatal("expected exact origin bootstrap declaration", err)
+	// An existing Job stays bound to the authority and CA it was released with.
+	trustRaw, err := os.ReadFile("../../deploy/environments/production/origin-vip/" + trustFile)
+	if err != nil || json.Unmarshal(trustRaw, &trust) != nil {
+		t.Fatal("expected origin bootstrap declaration", err)
 	}
-	authority := trust.Authorities[0]
+	group := j.Spec.Template.Labels["fugue.io/edge-group-id"]
+	name, address := "", ""
+	for _, authority := range trust.Authorities {
+		if group != "" && authority.GroupID == group {
+			if name != "" {
+				t.Fatal("ambiguous origin bootstrap declaration")
+			}
+			name, address = authority.Name, authority.ClusterIP
+		}
+	}
+	if name == "" || address == "" {
+		t.Fatal("expected exact origin bootstrap declaration for the Job group")
+	}
 	const caPath = "/var/run/secrets/fugue-edge/authority-ca"
-	base := "https://" + authority.Name + ".fugue-system.svc:8443"
+	base := "https://" + name + ".fugue-system.svc:8443"
 	boot := map[string]string{
 		"FUGUE_EDGE_ROUTE_BUNDLE_URL":               base + "/v1/edge/routes",
 		"FUGUE_EDGE_CANDIDATE_ROUTE_BUNDLE_URL":     base + "/v1/edge/candidate-routes",
-		"FUGUE_EDGE_ROUTE_BUNDLE_BOOTSTRAP_IP":      authority.ClusterIP,
+		"FUGUE_EDGE_ROUTE_BUNDLE_BOOTSTRAP_IP":      address,
 		"FUGUE_EDGE_ROUTE_BUNDLE_BOOTSTRAP_CA_FILE": caPath + "/ca.crt",
 	}
 	for _, e := range c.Env {
@@ -113,7 +140,7 @@ func TestProductionPhysicalPrewarmOwnsOnlyBoundedPrivateJob(t *testing.T) {
 				t.Fatal("unbounded scratch", v.Name)
 			}
 		case v.ConfigMap != nil:
-			if v.Name != "authority-ca" || !mounts[v.Name] || v.ConfigMap.Name != authority.Name+"-worker-tls-"+trust.Generation ||
+			if v.Name != "authority-ca" || !mounts[v.Name] || v.ConfigMap.Name != name+"-worker-tls-"+trust.Generation ||
 				len(v.ConfigMap.Items) != 1 || v.ConfigMap.Items[0].Key != "ca.crt" || v.ConfigMap.Items[0].Path != "ca.crt" {
 				t.Fatal("unexpected authority CA projection")
 			}
