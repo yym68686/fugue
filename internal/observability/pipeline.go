@@ -308,9 +308,7 @@ func (p *Pipeline) Stop(ctx context.Context) error {
 		if p.running {
 			p.running = false
 			p.logSpoolWake, p.logSpoolQueue = nil, nil
-			if spool := p.logSpool.Swap(nil); spool != nil {
-				return spool.close()
-			}
+			return p.releaseLogSpool()
 		}
 		return nil
 	case <-ctx.Done():

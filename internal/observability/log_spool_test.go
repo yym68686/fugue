@@ -12,6 +12,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 func privateLogSpoolDir(t *testing.T) string {
@@ -243,6 +246,66 @@ func TestLogSpoolWaitsForAllBackendReceiptsBeforeReleasingBatch(t *testing.T) {
 	}
 	if got, _, err := spool.head(); got != "" || err != nil {
 		t.Fatalf("confirmed batch stayed in spool: %q %v", got, err)
+	}
+}
+
+func TestLogSpoolFencedCollectorReleasesJournalToSuccessor(t *testing.T) {
+	for _, failure := range []string{"successor acquired Lease", "API partition", "renewal conflict", "Lease deleted during renewal"} {
+		t.Run(failure, func(t *testing.T) {
+			lease := &checkpointLeaseAPI{}
+			now := time.Now()
+			dir := privateLogSpoolDir(t)
+			collector := func() *kubernetesLogCollector {
+				p := NewPipeline(Config{KubernetesLogSpoolDirectory: dir, KubernetesLogSpoolMaxBytes: 4096}, nil)
+				t.Cleanup(func() { _ = p.releaseLogSpool() })
+				return &kubernetesLogCollector{pipeline: p, checkpoint: checkpointStore(t, lease), clock: func() time.Time { return now }}
+			}
+			old, successor := collector(), collector()
+			if _, acquired, err := old.acquireLogCollection(t.Context()); err != nil || !acquired {
+				t.Fatal(acquired, err)
+			}
+			journal := old.pipeline.logSpool.Load()
+			if err := journal.append([]byte(`[{"message":"retain"}]`)); err != nil {
+				t.Fatal(err)
+			}
+			receipt, payload, err := journal.head()
+			if err != nil || receipt == "" {
+				t.Fatal("no recorded batch", err)
+			}
+			if failure == "API partition" {
+				lease.err = errors.New("API unavailable")
+				now = now.Add(10 * time.Second)
+				if _, _, err := old.acquireLogCollection(t.Context()); err == nil || old.pipeline.logSpool.Load() != journal {
+					t.Fatal("transient outage revoked nonexpired ownership", err)
+				}
+			}
+			now = now.Add(61 * time.Second)
+			switch failure {
+			case "renewal conflict":
+				lease.updateErr = apierrors.NewConflict(schema.GroupResource{Resource: "leases"}, "cursor", errors.New("stale renewal"))
+			case "Lease deleted during renewal":
+				lease.updateErr = apierrors.NewNotFound(schema.GroupResource{Resource: "leases"}, "cursor")
+			case "successor acquired Lease":
+				if _, acquired, err := successor.acquireLogCollection(t.Context()); !acquired || err == nil {
+					t.Fatal("successor should own Lease but not the open journal yet", acquired, err)
+				}
+			}
+			if _, acquired, err := old.acquireLogCollection(t.Context()); acquired || err == nil || old.pipeline.logSpool.Load() != nil {
+				t.Fatal("fenced collector still holds the journal", acquired, err)
+			}
+			lease.err = nil
+			lease.updateErr = nil
+			if _, acquired, err := successor.acquireLogCollection(t.Context()); err != nil || !acquired {
+				t.Fatal("successor could not acquire retained journal", acquired, err)
+			}
+			if err := journal.ack(receipt); !errors.Is(err, os.ErrClosed) {
+				t.Fatal("late predecessor could acknowledge retained journal", err)
+			}
+			gotReceipt, gotPayload, err := successor.pipeline.logSpool.Load().head()
+			if err != nil || gotReceipt != receipt || string(gotPayload) != string(payload) {
+				t.Fatal("handoff lost the pending batch", err)
+			}
+		})
 	}
 }
 

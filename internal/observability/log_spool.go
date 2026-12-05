@@ -300,6 +300,13 @@ func (p *Pipeline) acquireLogSpool() error {
 	return nil
 }
 
+func (p *Pipeline) releaseLogSpool() error {
+	if spool := p.logSpool.Swap(nil); spool != nil {
+		return spool.close()
+	}
+	return nil
+}
+
 func (p *Pipeline) runLogSpoolWriter() {
 	defer p.wg.Done()
 	tick := time.NewTicker(time.Second)

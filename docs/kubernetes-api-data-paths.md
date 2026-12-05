@@ -99,6 +99,11 @@ newly journaled records; `fugue_telemetry_pipeline_node_log_spool_confirmed_line
 counts backend-confirmed records after durable removal. Confirmed records can
 come from a predecessor's journal; compare counter increases and pending bytes
 rather than equating the two counters after a rollout.
+The old collector releases the journal lock when it observes a changed
+ownership Lease or renewal has expired while it cannot prove ownership.
+Pending records stay on disk for its successor. An export already started by
+the predecessor can still be replayed, but its late acknowledgement cannot
+remove a batch from the successor's journal.
 
 The cursor gap counter counts a continuous retention overrun once per
 source until collection catches up. The source diagnostic keeps the first

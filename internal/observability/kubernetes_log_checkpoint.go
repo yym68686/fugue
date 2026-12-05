@@ -140,18 +140,18 @@ func (s *logCheckpoint) acquire(ctx context.Context, now time.Time) (logCheckpoi
 	if err != nil {
 		return state, false, err
 	}
-	state, err = s.readCommittedCheckpoint(current)
-	if err != nil {
-		return state, false, err
-	}
 	holder := ""
 	if current.Spec.HolderIdentity != nil {
 		holder = *current.Spec.HolderIdentity
 	}
+	if s.acquired && (s.lease == nil || current.UID != s.lease.UID || holder != s.holder) {
+		return state, false, errLogCheckpointOwnership
+	}
+	state, err = s.readCommittedCheckpoint(current)
+	if err != nil {
+		return state, false, err
+	}
 	if holder != s.holder {
-		if s.acquired {
-			return state, false, errLogCheckpointOwnership
-		}
 		if holder != "" && !kubelease.Expired(*current, now) {
 			return state, false, nil
 		}
@@ -166,7 +166,15 @@ func (s *logCheckpoint) acquire(ctx context.Context, now time.Time) (logCheckpoi
 	}
 	s.renew(current, now)
 	updated, err := s.client.Update(ctx, current, metav1.UpdateOptions{})
+	if apierrors.IsNotFound(err) && s.acquired {
+		return state, false, errLogCheckpointOwnership
+	}
 	if apierrors.IsConflict(err) {
+		if s.acquired {
+			// A lost renewal CAS does not prove the holder changed, but
+			// must not hide an expired last confirmed renewal.
+			return state, false, err
+		}
 		return state, false, nil
 	}
 	if err != nil {
@@ -179,6 +187,10 @@ func (s *logCheckpoint) acquire(ctx context.Context, now time.Time) (logCheckpoi
 func (s *logCheckpoint) renew(lease *coordinationv1.Lease, now time.Time) {
 	holder, duration, at := s.holder, logCheckpointLeaseSeconds, metav1.NewMicroTime(now.UTC())
 	lease.Spec.HolderIdentity, lease.Spec.LeaseDurationSeconds, lease.Spec.RenewTime = &holder, &duration, &at
+}
+
+func (s *logCheckpoint) lastRenewalExpired(now time.Time) bool {
+	return s.lease != nil && kubelease.Expired(*s.lease, now)
 }
 
 func (s *logCheckpoint) save(ctx context.Context, state logCheckpointState, now time.Time, release bool) error {

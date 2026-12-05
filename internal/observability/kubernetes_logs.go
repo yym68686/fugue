@@ -150,14 +150,7 @@ func (c *kubernetesLogCollector) run() {
 	}
 	loaded, failed := false, false
 	c.runCollectionLoop(func(ctx context.Context) {
-		checkCtx, cancel := context.WithTimeout(ctx, logCheckpointAPIBudget)
-		state, acquired, err := c.checkpoint.acquire(checkCtx, c.logNow())
-		cancel()
-		if err == nil && acquired {
-			if err = c.pipeline.acquireLogSpool(); err != nil {
-				err = fmt.Errorf("open retained node log spool: %w", err)
-			}
-		}
+		state, acquired, err := c.acquireLogCollection(ctx)
 		if err == nil && acquired {
 			if !loaded {
 				c.restored = state.Sources
@@ -170,6 +163,7 @@ func (c *kubernetesLogCollector) run() {
 			if err == nil {
 				err = c.saveCheckpoint(ctx, false)
 			}
+			err = c.releaseFencedLogSpool(err)
 		}
 		outcome := "standby"
 		if acquired {
@@ -198,6 +192,28 @@ func (c *kubernetesLogCollector) run() {
 			c.pipeline.recordError(err)
 		}
 	}
+}
+
+func (c *kubernetesLogCollector) acquireLogCollection(ctx context.Context) (logCheckpointState, bool, error) {
+	checkCtx, cancel := context.WithTimeout(ctx, logCheckpointAPIBudget)
+	defer cancel()
+	state, acquired, err := c.checkpoint.acquire(checkCtx, c.logNow())
+	if err == nil && acquired {
+		if err = c.pipeline.acquireLogSpool(); err != nil {
+			err = fmt.Errorf("open retained node log spool: %w", err)
+		}
+	}
+	return state, acquired, c.releaseFencedLogSpool(err)
+}
+
+func (c *kubernetesLogCollector) releaseFencedLogSpool(err error) error {
+	if err == nil || (!errors.Is(err, errLogCheckpointOwnership) && !c.checkpoint.lastRenewalExpired(c.logNow())) {
+		return err
+	}
+	// A running predecessor must not keep the file lock once a successor can
+	// own the Lease. Closing leaves pending frames for the successor, and a
+	// late acknowledgement on the closed journal cannot remove anything.
+	return errors.Join(err, c.pipeline.releaseLogSpool())
 }
 
 func (c *kubernetesLogCollector) runCollectionLoop(collect func(context.Context)) {

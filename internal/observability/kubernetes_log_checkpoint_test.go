@@ -31,10 +31,11 @@ import (
 // tracker does not enforce it and would hide a stale-writer regression.
 type checkpointLeaseAPI struct {
 	coordinationclient.LeaseInterface
-	mu       sync.Mutex
-	lease    *coordinationv1.Lease
-	revision int
-	err      error
+	mu        sync.Mutex
+	lease     *coordinationv1.Lease
+	revision  int
+	err       error
+	updateErr error
 }
 
 func (a *checkpointLeaseAPI) Get(context.Context, string, metav1.GetOptions) (*coordinationv1.Lease, error) {
@@ -69,6 +70,9 @@ func (a *checkpointLeaseAPI) Update(_ context.Context, lease *coordinationv1.Lea
 	defer a.mu.Unlock()
 	if a.err != nil {
 		return nil, a.err
+	}
+	if a.updateErr != nil {
+		return nil, a.updateErr
 	}
 	if a.lease == nil {
 		return nil, apierrors.NewNotFound(schema.GroupResource{Resource: "leases"}, lease.Name)
