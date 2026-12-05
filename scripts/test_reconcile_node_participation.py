@@ -137,6 +137,23 @@ class ParticipationTests(unittest.TestCase):
         member.value['metadata']['uid']='replacement'
         with self.assertRaisesRegex(ValueError,'physical identity'):member.run(True)
 
+    def test_handoff_observation_fails_if_public_service_changed_during_readback(self):
+        member = Participant()
+        before = {"metadata": {"uid": "service-a", "resourceVersion": "10"}}
+        after = {"metadata": {"uid": "service-a", "resourceVersion": "11"}}
+        with patch.object(member, "public_service", side_effect=[(object(), before), (object(), after)]), \
+             patch.object(p, "read_edge_node", return_value={}), \
+             patch.object(p, "observe_handoff_participation", return_value={"global_dns": "excluded"}):
+            with self.assertRaisesRegex(ValueError, "changed across handoff"):
+                member.observe_handoff()
+        self.assertEqual(member.writes, 0)
+
+    def test_handoff_observation_cannot_be_combined_with_apply(self):
+        with patch.object(sys, "argv", ["observe", "unused.json", "--observe-handoff", "--apply"]), \
+             patch.object(sys.stderr, "write") as stderr, self.assertRaises(SystemExit):
+            p.main()
+        self.assertIn("handoff observation cannot apply changes", "".join(c.args[0] for c in stderr.call_args_list))
+
     @patch.object(p,'Recovery',FinalRecovery)
     def test_failed_or_expired_network_evidence_keeps_hold(self):
         member=Participant();member.value['status']['conditions'][0]['status']='True'

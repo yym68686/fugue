@@ -74,6 +74,15 @@ while its signed DNS exclusion and non-serving EndpointSlices both still
 hold. If its direct Front is ready to serve, the Worker lane observes that
 Front and its Worker as a live peer, even before DNS puts it back in rotation.
 
+The installed API also emits a read-only `node Worker handoff shadow`
+observation. It binds the registered node and node-local Service independently
+to the verified global DNS exclusion and the selected EndpointSlices. A result
+can have `global_dns=excluded` and `front_endpoints=serving` simultaneously;
+heartbeat is separate as well. Unknown exclusion, conflicting holds and foreign
+transport identities do not imply exclusion. This preview neither proves that
+direct or existing connections are fenced nor grants any release, readmission
+or retirement. It does not replace the existing handoff gate.
+
 An ongoing producer rollout can retain a previous exclusion only when its
 signed candidate and pinned, verified rollback both exclude the node. This
 is not sufficient evidence for a new exclusion.

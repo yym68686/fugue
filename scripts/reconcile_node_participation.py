@@ -13,7 +13,7 @@ import subprocess
 import urllib.parse
 
 from scripts.configure_edge_release_hold import ANNOTATION, hold, validate_node, validate_reader, validate_retained_workload
-from scripts.edge_node_participation import STATE, STATE_SCHEMA, node_ready, node_service, participation_owner, read_edge_node, serving_services, verified_dns_exclusion
+from scripts.edge_node_participation import STATE, STATE_SCHEMA, node_ready, node_service, observe_handoff_participation, participation_owner, read_edge_node, serving_services, verified_dns_exclusion
 from scripts.reconcile_edge_member import Recovery, canonical, now, timestamp, reconcile, without_time
 from scripts import run_node_worker_handoff as worker_driver
 
@@ -133,6 +133,21 @@ class Participant(Recovery):
                                         generation=int(found['metadata']['annotations']['transport.fugue.dev/generation']),
                                         address=address[0]))
         return cluster, svc
+
+    def observe_handoff(self):
+        node = self.node()
+        public = self.public_service()
+        if public is None:
+            raise ValueError("No unambiguous node-local public Service to observe")
+        _, svc = public
+        result = observe_handoff_participation(self.policy, self.member, node, svc, read_edge_node(self.policy, self.member))
+        current = self.public_service()
+        node_now = self.node()
+        if (current is None or current[1]["metadata"].get("resourceVersion") != svc["metadata"].get("resourceVersion")
+                or current[1]["metadata"]["uid"] != svc["metadata"]["uid"]
+                or node_now["metadata"].get("annotations", {}).get(ANNOTATION) != node["metadata"].get("annotations", {}).get(ANNOTATION)):
+            raise ValueError("Member or public transport changed across handoff participation observations")
+        return result
 
     def recovery_phase(self, node, public, existing):
         if not node_ready(node):
@@ -321,10 +336,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('policy')
     parser.add_argument('--apply', action='store_true')
+    parser.add_argument('--observe-handoff', action='store_true',
+                        help='Only report scoped handoff evidence; never reconcile or write production state')
     parser.add_argument('--evidence')
     parser.add_argument('--member-index', type=int)
     parser.add_argument('--local-origin')
     args = parser.parse_args()
+    if args.observe_handoff and args.apply:
+        parser.error('handoff observation cannot apply changes')
     policy = validate(json.loads(Path(args.policy).read_text()))
     members = policy['members']
     if args.member_index is not None:
@@ -341,7 +360,11 @@ def main():
     results = []
     for member in members:
         try:
-            results.append(Participant(policy, member).run(args.apply))
+            participant = Participant(policy, member)
+            if args.observe_handoff:
+                results.append({'node': member['node'], 'handoff': participant.observe_handoff()})
+            else:
+                results.append(participant.run(args.apply))
         except (ValueError, KeyError, OSError, subprocess.SubprocessError) as exc:
             # Preserve one bounded actionable reason; the scheduled controller
             # retries later without restarting workloads or spamming alerts.

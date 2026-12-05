@@ -34,6 +34,9 @@ func (s *Server) StartBackgroundNodeParticipation(ctx context.Context, policyFil
 		}
 		return
 	}
+	// Shadow-only evidence has its own bounded cadence and cannot delay the
+	// existing mutation reconciler, including when observation is unavailable.
+	go s.runNodeHandoffParticipationShadow(ctx, policyFile, origin, observationToken, len(policy.Members))
 	previous := make([]string, len(policy.Members))
 	for ctx.Err() == nil {
 		for member := range policy.Members {
@@ -45,9 +48,7 @@ func (s *Server) StartBackgroundNodeParticipation(ctx context.Context, policyFil
 				cmd := exec.CommandContext(deadline, "python3", "-B", "-m", "scripts.reconcile_node_participation",
 					policyFile, "--member-index", strconv.Itoa(member), "--local-origin", origin, "--apply")
 				cmd.Dir = "/app"
-				cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "FUGUE_API_KEY=" + observationToken,
-					"KUBERNETES_SERVICE_HOST=" + os.Getenv("KUBERNETES_SERVICE_HOST"),
-					"KUBERNETES_SERVICE_PORT=" + os.Getenv("KUBERNETES_SERVICE_PORT")}
+				cmd.Env = participationCommandEnv(observationToken)
 				out, err := cmd.Output()
 				summary := "no bounded reconciliation result"
 				if err == nil && len(out) <= 4096 && json.Valid(out) {
@@ -70,6 +71,43 @@ func (s *Server) StartBackgroundNodeParticipation(ctx context.Context, policyFil
 			return
 		}
 	}
+}
+
+func (s *Server) runNodeHandoffParticipationShadow(ctx context.Context, policyFile, origin, observationToken string, members int) {
+	previous := make([]string, members)
+	for ctx.Err() == nil {
+		for member := 0; member < members && ctx.Err() == nil; member++ {
+			observeCtx, stop := context.WithTimeout(ctx, 20*time.Second)
+			_, _ = s.store.WithAdvisoryLock(observeCtx, "fugue|automatic-node-participation-shadow", func() error {
+				cmd := exec.CommandContext(observeCtx, "python3", "-B", "-m", "scripts.reconcile_node_participation",
+					policyFile, "--member-index", strconv.Itoa(member), "--local-origin", origin, "--observe-handoff")
+				cmd.Dir = "/app"
+				cmd.Env = participationCommandEnv(observationToken)
+				out, err := cmd.Output()
+				summary := "bounded observation unavailable"
+				if err == nil && len(out) <= 4096 && json.Valid(out) {
+					summary = string(out)
+				}
+				if summary != previous[member] {
+					previous[member] = summary
+					if s.log != nil {
+						s.log.Printf("node Worker handoff shadow: %s", summary)
+					}
+				}
+				return nil
+			})
+			stop()
+		}
+		if !platformproducer.WaitForPoll(ctx, 2*time.Minute) {
+			return
+		}
+	}
+}
+
+func participationCommandEnv(observationToken string) []string {
+	return []string{"PATH=" + os.Getenv("PATH"), "FUGUE_API_KEY=" + observationToken,
+		"KUBERNETES_SERVICE_HOST=" + os.Getenv("KUBERNETES_SERVICE_HOST"),
+		"KUBERNETES_SERVICE_PORT=" + os.Getenv("KUBERNETES_SERVICE_PORT")}
 }
 
 func participationLoopbackOrigin(bind string) string {

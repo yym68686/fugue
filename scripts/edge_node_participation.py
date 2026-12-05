@@ -104,6 +104,39 @@ def verified_dns_exclusion(value, svc):
             bool(value.get("public_ipv4")) and svc["spec"]["externalIPs"] == [value["public_ipv4"]])
 
 
+def observe_handoff_participation(policy, member, node, svc, observed):
+    """Read-only preview. DNS exclusion is scoped; it does not fence direct traffic."""
+    meta, spec = svc["metadata"], svc["spec"]
+    node_meta = node["metadata"]
+    if (node_meta.get("name") != member["node"] or node_meta.get("uid") != member["node_uid"]
+            or node_meta.get("deletionTimestamp") or meta.get("deletionTimestamp") or not meta.get("uid")
+            or spec.get("type") != "ClusterIP" or spec.get("externalTrafficPolicy") != "Local"
+            or spec.get("publishNotReadyAddresses") or meta.get("labels", {}).get("app.kubernetes.io/managed-by") != stage.MANAGER
+            or meta.get("annotations", {}).get("transport.fugue.dev/phase") != "serving"
+            or observed.get("id") != member["node"] or observed.get("edge_group_id") != member["group"]):
+        raise ValueError("Handoff participation observation is not bound to the exact member and transport")
+    owned = node_meta.get("annotations", {}).get(ANNOTATION)
+    observation = observed.get("observation", {})
+    intent = observation.get("dns_admission_intent", {})
+    if owned is not None and json.loads(owned) != hold(member):
+        dns_state = "hold_conflict"
+    elif verified_dns_exclusion(observed, svc) and intent.get("reason") == member["reason"]:
+        dns_state = "excluded"
+    else:
+        dns_state = "exclusion_unproven"
+    slices = require_isolated_service(policy["namespace"], svc, member["node"], allow_serving=True)
+    return {
+        "schema": "fugue.handoff-participation-shadow/v1",
+        "node_uid": node_meta["uid"],
+        "service_uid": meta["uid"],
+        "global_dns": dns_state,
+        "global_dns_evidence": intent.get("serving_evidence", "not_evaluated"),
+        "front_endpoints": "serving" if slices is None else "not_serving",
+        "heartbeat": ("fresh" if observation.get("heartbeat_fresh") is True else
+                      "stale" if observation.get("reason") == "heartbeat_stale" else "unknown"),
+    }
+
+
 def isolation(policy, member, node, svc):
     """Require policy authorization, exact live hold, and verified DNS exclusion."""
     if member is None:

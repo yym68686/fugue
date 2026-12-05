@@ -249,6 +249,51 @@ class NodeWorkerDriverTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "live Front proof"):
                 cluster.peer_snapshot()
 
+    def test_shadow_keeps_verified_dns_exclusion_separate_from_direct_front(self):
+        member = {"node": "peer-node", "node_uid": "physical-uid", "group": "pool-a",
+                  "component": "edge-worker-fixture", "reason": "quota_exhausted"}
+        node = {"metadata": {"name": "peer-node", "uid": "physical-uid"}}
+        policy = {"namespace": "platform"}
+        spec = {"type": "ClusterIP", "selector": {"fugue.io/edge-node": "peer-node"},
+                "externalIPs": ["192.0.2.10"], "externalTrafficPolicy": "Local",
+                "ports": [{"name": "https", "port": 443, "targetPort": 443, "protocol": "TCP"}]}
+        svc = {"metadata": {"name": "peer-service", "uid": "service-uid",
+                            "labels": {"app.kubernetes.io/managed-by": driver.stage.MANAGER},
+                            "annotations": {"transport.fugue.dev/phase": "serving",
+                                            driver.stage.DIGEST: driver.kube.digest(driver.kube.service_projection(spec))}},
+               "spec": spec}
+        intent = {"state": "suspended", "reason": "quota_exhausted", "serving_evidence": "excluded_from_verified_full"}
+        edge = {"id": "peer-node", "edge_group_id": "pool-a", "public_ipv4": "192.0.2.10",
+                "observation": {"heartbeat_fresh": True, "dns_admission_intent": intent}}
+        endpoint = {"nodeName": "peer-node", "conditions": {"ready": True}}
+        slices = {"items": [{"metadata": {"uid": "slice", "ownerReferences": [
+            {"kind": "Service", "uid": "service-uid", "controller": True}]}, "endpoints": [endpoint]}]}
+        with patch.object(driver.front, "read", return_value=slices) as read:
+            def observe():
+                return participation.observe_handoff_participation(policy, member, node, svc, edge)
+
+            live = observe()
+            self.assertEqual(live["global_dns"], "excluded")
+            self.assertEqual(live["front_endpoints"], "serving")
+            self.assertEqual(live["heartbeat"], "fresh")
+            endpoint["conditions"] = {"ready": False, "serving": False}
+            self.assertEqual(observe(), dict(live, front_endpoints="not_serving"))
+            intent["serving_evidence"] = "excluded_across_full_transition"
+            self.assertEqual(observe()["global_dns"], "excluded")
+            intent["serving_evidence"] = "not_evaluated"
+            edge["observation"].update(heartbeat_fresh=False, reason="heartbeat_stale")
+            self.assertEqual(observe()["global_dns"], "exclusion_unproven")
+            intent["serving_evidence"] = "excluded_from_verified_full"
+            edge["public_ipv4"] = "192.0.2.11"
+            self.assertEqual(observe()["global_dns"], "exclusion_unproven")
+            edge["public_ipv4"] = "192.0.2.10"
+            node["metadata"]["annotations"] = {participation.ANNOTATION: json.dumps({"reason": "maintenance"})}
+            self.assertEqual(observe()["global_dns"], "hold_conflict")
+            endpoint["nodeName"] = "another-node"
+            with self.assertRaisesRegex(ValueError, "unproven Front endpoint"):
+                observe()
+            self.assertTrue(all(call.args[:2] == ("get", "endpointslices") for call in read.call_args_list))
+
     def test_candidate_uses_guardian_repair_release_wire_fields(self):
         candidate = pinned()["candidate"]
         self.assertEqual(driver.candidate_wire(candidate), {
