@@ -1,0 +1,12 @@
+{
+  "schema": "fugue.origin-vip-enrollment/v1",
+  "clusterUID": "1a08cd00-258e-44e6-a179-5d9d6fa8a1e9",
+  "target": {
+    "tenant": "tenant_1774393589_e35b60a6fc11",
+    "app": "app_1778958829_7a965e0863ed",
+    "namespace": "fg-tenant-1774393589-e35b60a6fc11",
+    "managedApp": "app-1778958829-7a965e0863ed",
+    "uid": "23a6c787-3108-4049-b5ad-6302e2385a58"
+  },
+  "previousTargets": []
+}
