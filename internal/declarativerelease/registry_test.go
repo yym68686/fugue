@@ -51,7 +51,7 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 	want = append(want, "edge-client-dns-de-g", "edge-client-dns-de-h")
 	want = append(want, "edge-client-dns-independent-a", "edge-client-dns-independent-b")
 	want = append(want, "edge-worker-us-bwg-b-hosted", "edge-worker-us-primary-a", "edge-worker-us-primary-a-hosted", "edge-worker-us-primary-a-vip", "edge-worker-us-primary-b-hosted", "edge-worker-us-primary-prewarm")
-	want = append(want, "edge-worker-de-overlap-prewarm")
+	want = append(want, "edge-worker-de-independent", "edge-worker-de-overlap-prewarm")
 	for _, group := range edgeRegistry.Groups {
 		want = append(want, group.Client.ID, group.Control.ID, group.Worker.ID)
 	}

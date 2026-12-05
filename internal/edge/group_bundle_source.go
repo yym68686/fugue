@@ -97,6 +97,9 @@ type RouteBundleSourceConfig struct {
 	// Optional declarative node@activation-receipt-digest. A private
 	// replacement may read the current stream before any Front write.
 	PrewarmPredecessor *string
+	// A non-loopback overlap listener must not open from an independently
+	// staged slot bundle or from a cache retained across a restart.
+	RequireListenerPreparation bool
 }
 
 // RouteBundleSourceFromEnv reads only the Edge-owned group publication source.
@@ -110,19 +113,20 @@ func RouteBundleSourceFromEnv() RouteBundleSourceConfig {
 		predecessor = &v
 	}
 	return RouteBundleSourceConfig{
-		ReporterImageRef:       image,
-		PrewarmPredecessor:     predecessor,
-		URL:                    strings.TrimSpace(os.Getenv("FUGUE_EDGE_ROUTE_BUNDLE_URL")),
-		CandidateURL:           strings.TrimSpace(os.Getenv("FUGUE_EDGE_CANDIDATE_ROUTE_BUNDLE_URL")),
-		TokenFile:              strings.TrimSpace(os.Getenv("FUGUE_EDGE_ROUTE_BUNDLE_TOKEN_FILE")),
-		VerifierKeyringFile:    strings.TrimSpace(os.Getenv("FUGUE_EDGE_ROUTE_BUNDLE_VERIFIER_KEYRING_FILE")),
-		ActivationStateFile:    strings.TrimSpace(os.Getenv("FUGUE_EDGE_INVENTORY_ACTIVATION_STATE_FILE")),
-		OriginBindingMode:      edgeOriginBindingMode(strings.TrimSpace(os.Getenv("FUGUE_EDGE_ORIGIN_BINDING_MODE"))),
-		OriginClusterID:        strings.TrimSpace(os.Getenv("FUGUE_EDGE_ORIGIN_CLUSTER_ID")),
-		OriginDirectTargets:    strings.TrimSpace(os.Getenv("FUGUE_EDGE_ORIGIN_DIRECT_TARGETS")),
-		OriginDispatchProofKey: strings.TrimSpace(os.Getenv("FUGUE_EDGE_ORIGIN_DISPATCH_PROOF_KEY")),
-		BootstrapIP:            strings.TrimSpace(os.Getenv("FUGUE_EDGE_ROUTE_BUNDLE_BOOTSTRAP_IP")),
-		BootstrapCAFile:        strings.TrimSpace(os.Getenv("FUGUE_EDGE_ROUTE_BUNDLE_BOOTSTRAP_CA_FILE")),
+		ReporterImageRef:           image,
+		PrewarmPredecessor:         predecessor,
+		RequireListenerPreparation: os.Getenv("FUGUE_EDGE_REQUIRE_LISTENER_PREPARATION") == "true",
+		URL:                        strings.TrimSpace(os.Getenv("FUGUE_EDGE_ROUTE_BUNDLE_URL")),
+		CandidateURL:               strings.TrimSpace(os.Getenv("FUGUE_EDGE_CANDIDATE_ROUTE_BUNDLE_URL")),
+		TokenFile:                  strings.TrimSpace(os.Getenv("FUGUE_EDGE_ROUTE_BUNDLE_TOKEN_FILE")),
+		VerifierKeyringFile:        strings.TrimSpace(os.Getenv("FUGUE_EDGE_ROUTE_BUNDLE_VERIFIER_KEYRING_FILE")),
+		ActivationStateFile:        strings.TrimSpace(os.Getenv("FUGUE_EDGE_INVENTORY_ACTIVATION_STATE_FILE")),
+		OriginBindingMode:          edgeOriginBindingMode(strings.TrimSpace(os.Getenv("FUGUE_EDGE_ORIGIN_BINDING_MODE"))),
+		OriginClusterID:            strings.TrimSpace(os.Getenv("FUGUE_EDGE_ORIGIN_CLUSTER_ID")),
+		OriginDirectTargets:        strings.TrimSpace(os.Getenv("FUGUE_EDGE_ORIGIN_DIRECT_TARGETS")),
+		OriginDispatchProofKey:     strings.TrimSpace(os.Getenv("FUGUE_EDGE_ORIGIN_DISPATCH_PROOF_KEY")),
+		BootstrapIP:                strings.TrimSpace(os.Getenv("FUGUE_EDGE_ROUTE_BUNDLE_BOOTSTRAP_IP")),
+		BootstrapCAFile:            strings.TrimSpace(os.Getenv("FUGUE_EDGE_ROUTE_BUNDLE_BOOTSTRAP_CA_FILE")),
 	}
 }
 
@@ -293,7 +297,7 @@ func (s *Service) selectRouteBundleSource() (routeSourceSelection, error) {
 		return routeSourceSelection{}, errors.New("candidate route source requires an exact worker slot identity")
 	}
 	activation, exists, err := edgegroupfront.ReadActivationState(cfg.activationFile)
-	if errors.Is(err, os.ErrNotExist) && s.RouteBundleSource.PrewarmPredecessor == nil {
+	if errors.Is(err, os.ErrNotExist) && s.RouteBundleSource.PrewarmPredecessor == nil && !s.RouteBundleSource.RequireListenerPreparation {
 		enrollment := s.currentEdgeEnrollment()
 		if enrollment != nil && enrollment.Validate(s.Config.EdgeID, s.Config.EdgeGroupID, time.Now().UTC()) == nil {
 			selection.enrollment = *enrollment

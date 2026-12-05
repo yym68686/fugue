@@ -67,6 +67,11 @@ func (s *Service) applyCaddyConfigOnly(ctx context.Context, bundle model.EdgeRou
 	if !s.Config.CaddyEnabled {
 		return "", nil
 	}
+	if s.RouteBundleSource.RequireListenerPreparation {
+		if err := s.checkWorkerListenerPreparation(bundle); err != nil {
+			return "", err
+		}
+	}
 	version := strings.TrimSpace(bundle.Version)
 	if version == "" {
 		version = "unknown"
@@ -99,6 +104,12 @@ func (s *Service) applyCaddyConfigOnly(ctx context.Context, bundle model.EdgeRou
 		s.mu.Unlock()
 		if changed {
 			req.Header.Set("Cache-Control", "must-revalidate")
+		}
+		// Building a configuration can outlive the selected preparation.
+		if s.RouteBundleSource.RequireListenerPreparation {
+			if err := s.checkWorkerListenerPreparation(bundle); err != nil {
+				return "", err
+			}
 		}
 		resp, err := s.HTTPClient.Do(req)
 		if err != nil {

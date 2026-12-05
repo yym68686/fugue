@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,14 +25,12 @@ import (
 )
 
 func TestPreparedWorkerLoadsSignedCurrentBeforeTrafficActivation(t *testing.T) {
-	for _, physical := range []bool{false, true} {
-		t.Run(fmt.Sprintf("physical_%t", physical), func(t *testing.T) {
-			checkWorkerPublicationPreparation(t, physical)
-		})
-	}
+	t.Run("legacy", func(t *testing.T) { checkWorkerPublicationPreparation(t, false, false) })
+	t.Run("private_prewarm", func(t *testing.T) { checkWorkerPublicationPreparation(t, true, false) })
+	t.Run("independent_listener", func(t *testing.T) { checkWorkerPublicationPreparation(t, false, true) })
 }
 
-func checkWorkerPublicationPreparation(t *testing.T, physical bool) {
+func checkWorkerPublicationPreparation(t *testing.T, physical, parked bool) {
 	const group = "edge-group-fixture"
 	const keyID = "edge-fixture-key"
 	key := []byte("0123456789abcdef0123456789abcdef")
@@ -72,7 +72,9 @@ func checkWorkerPublicationPreparation(t *testing.T, physical bool) {
 		json.NewEncoder(w).Encode(b)
 	}))
 	defer server.Close()
+	var caddyLoads atomic.Int32
 	caddy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		caddyLoads.Add(1)
 		if r.Method != http.MethodPost || r.URL.Path != "/load" {
 			t.Error("unexpected Caddy request")
 		}
@@ -82,6 +84,18 @@ func checkWorkerPublicationPreparation(t *testing.T, physical bool) {
 	s := NewServiceWithRouteBundleSource(config.EdgeConfig{APIURL: "http://127.0.0.1:1", EdgeToken: "heartbeat", EdgeID: "edge-fixture", EdgeGroupID: group, EdgeSlot: "b", EdgeReleaseEpoch: source, CachePath: filepath.Join(root, "cache.json"), HTTPTimeout: time.Second,
 		CaddyEnabled: true, CaddyAdminURL: caddy.URL, CaddyListenAddr: "127.0.0.1:18080", CaddyProxyListenAddr: "127.0.0.1:18081", CaddyTLSMode: caddyTLSModeOff}, RouteBundleSourceConfig{URL: server.URL + edgeControlBundlePath, CandidateURL: server.URL + edgeControlCandidateBundlePath, TokenFile: token, VerifierKeyringFile: keyring, ActivationStateFile: activation}, log.New(io.Discard, "", 0))
 	defer s.cancelCurrentCaddyWarmup()
+	if parked {
+		ref := "registry.example.test/edge@sha256:" + strings.Repeat("c", 64)
+		s.Config.EdgeInstanceUID = "pod-physical"
+		s.RouteBundleSource.ReporterImageRef = &ref
+		s.RouteBundleSource.RequireListenerPreparation = true
+		if _, _, err := s.newRoutesRequestWithSelection(t.Context()); !errors.Is(err, errWorkerListenerParked) {
+			t.Fatalf("parked Worker selected an unprepared route feed: %v", err)
+		}
+		if _, err := s.applyCaddyConfigOnly(t.Context(), current); !errors.Is(err, errWorkerListenerParked) {
+			t.Fatalf("parked Worker could restore a cached listener: %v", err)
+		}
+	}
 	if physical {
 		s.Config.EdgeInstanceUID = "pod-physical"
 		ref := "registry.example.test/edge@sha256:" + strings.Repeat("c", 64)
@@ -114,7 +128,10 @@ func checkWorkerPublicationPreparation(t *testing.T, physical bool) {
 	if err := s.SyncOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if proof() != 503 {
+	if parked && caddyLoads.Load() != 0 {
+		t.Fatal("parked Worker opened its listener before preparation")
+	}
+	if code := proof(); (!parked && code != 503) || (parked && code == 204) {
 		t.Fatal("unprepared candidate obtained ordinary route proof")
 	}
 	if physical {
@@ -169,7 +186,7 @@ func checkWorkerPublicationPreparation(t *testing.T, physical bool) {
 		t.Fatal("prepared worker accepted unsigned current publication")
 	}
 	stillOld, _ := os.ReadFile(activation)
-	if string(stillOld) != string(before) || proof() != 503 {
+	if code := proof(); string(stillOld) != string(before) || (!parked && code != 503) || (parked && code == 204) {
 		t.Fatal("failed preparation changed traffic or candidate proof")
 	}
 	current = validCurrent
@@ -191,6 +208,26 @@ func checkWorkerPublicationPreparation(t *testing.T, physical bool) {
 	}
 	if active, known := s.servingActiveForHeartbeat(); !known || !active {
 		t.Fatal("committed traffic not reflected in heartbeat")
+	}
+	if parked {
+		if caddyLoads.Load() != 1 {
+			t.Fatal("independent Worker did not apply its prepared publication")
+		}
+		if err := s.checkWorkerListenerPreparation(current); err != nil {
+			t.Fatalf("selected Worker cannot restore its current publication: %v", err)
+		}
+		rollback := request
+		rollback.Operation, rollback.ExpectedGeneration = edgegroupfront.ActivationOperationRollback, 2
+		rollback.RollbackOfGeneration = 2
+		rollback.ExpectedSlot, rollback.TargetSlot = "b", "a"
+		rollback.BundleGeneration, rollback.WorkerSourceCommit = "config-next.p6.r4", strings.Repeat("1", 40)
+		rollback.WorkerImageDigest, rollback.RequirePublicationPreparation = "sha256:"+strings.Repeat("b", 64), false
+		if _, err := edgegroupfront.ApplyActivationCAS(activation, rollback, now.Add(2*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.applyCaddyConfigOnly(t.Context(), current); !errors.Is(err, errWorkerListenerParked) {
+			t.Fatalf("demoted Worker could reopen its listener: %v", err)
+		}
 	}
 }
 

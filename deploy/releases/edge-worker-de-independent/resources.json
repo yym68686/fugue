@@ -1,0 +1,785 @@
+{
+  "apiVersion": "release.fugue.dev/v2",
+  "kind": "ComponentResourceSet",
+  "items": [
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "fugue-edge-worker-de-independent",
+        "namespace": "fugue-system",
+        "labels": {
+          "app.kubernetes.io/component": "edge-worker-de-independent",
+          "app.kubernetes.io/instance": "fugue",
+          "app.kubernetes.io/name": "fugue",
+          "fugue.io/edge-node": "vps-84c8f0a9",
+          "fugue.io/edge-group-id": "edge-group-country-de",
+          "fugue.io/edge-slot": "b"
+        }
+      },
+      "spec": {
+        "replicas": 1,
+        "revisionHistoryLimit": 2,
+        "selector": {
+          "matchLabels": {
+            "app.kubernetes.io/component": "edge-worker-de-independent",
+            "app.kubernetes.io/instance": "fugue",
+            "app.kubernetes.io/name": "fugue",
+            "fugue.io/edge-node": "vps-84c8f0a9",
+            "fugue.io/edge-group-id": "edge-group-country-de",
+            "fugue.io/edge-slot": "b"
+          }
+        },
+        "strategy": {
+          "type": "Recreate"
+        },
+        "template": {
+          "metadata": {
+            "annotations": {
+              "fugue.io/edge-heartbeat-fenced": "false",
+              "fugue.pro/consumer-identity": "{\"version\":\"v1\",\"component\":\"edge-worker\",\"scope_key\":\"global\",\"artifact_kinds\":[\"edge_route_bundle\",\"caddy_route_config\"]}"
+            },
+            "labels": {
+              "app.kubernetes.io/component": "edge-worker-de-independent",
+              "app.kubernetes.io/instance": "fugue",
+              "app.kubernetes.io/name": "fugue",
+              "fugue.io/edge-node": "vps-84c8f0a9",
+              "fugue.io/edge-group-id": "edge-group-country-de",
+              "fugue.io/edge-slot": "b",
+              "fugue.io/edge-control-client": "true",
+              "fugue.io/edge-control-inventory-writer": "true",
+              "fugue.io/fault-domain-id": "fault-domain-primary-a",
+              "fugue.io/edge-pool-id": "edge-pool-public-a"
+            }
+          },
+          "spec": {
+            "automountServiceAccountToken": false,
+            "containers": [
+              {
+                "env": [
+                  {
+                    "name": "FUGUE_API_URL",
+                    "value": "http://fugue-fugue.fugue-system.svc:80"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_NODE_ENV_FILE",
+                    "value": "/etc/fugue/edge-node.env"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_TOKEN",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "key": "FUGUE_EDGE_TOKEN",
+                        "name": "fugue-edge-token-vps-84c8f0a9"
+                      }
+                    }
+                  },
+                  {
+                    "name": "FUGUE_EDGE_ROUTE_BUNDLE_URL",
+                    "value": "https://edge-control-de.fugue-system.svc:8443/v1/edge/routes"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_CANDIDATE_ROUTE_BUNDLE_URL",
+                    "value": "https://edge-control-de.fugue-system.svc:8443/v1/edge/candidate-routes"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_ROUTE_BUNDLE_TOKEN_FILE",
+                    "value": "/var/run/secrets/fugue-edge/route-reader/token"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_ROUTE_BUNDLE_VERIFIER_KEYRING_FILE",
+                    "value": "/var/run/secrets/fugue-edge/bundle-verifier/keyring.json"
+                  },
+                  {
+                    "name": "FUGUE_BUNDLE_SIGNING_KEY",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "key": "FUGUE_BUNDLE_SIGNING_KEY",
+                        "name": "fugue-fugue-config"
+                      }
+                    }
+                  },
+                  {
+                    "name": "FUGUE_BUNDLE_SIGNING_KEY_ID",
+                    "value": "control-plane"
+                  },
+                  {
+                    "name": "FUGUE_BUNDLE_SIGNING_PREVIOUS_KEY",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "key": "FUGUE_BUNDLE_SIGNING_PREVIOUS_KEY",
+                        "name": "fugue-fugue-config",
+                        "optional": true
+                      }
+                    }
+                  },
+                  {
+                    "name": "FUGUE_BUNDLE_SIGNING_PREVIOUS_KEY_ID"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_INVENTORY_AUTHORITY_SERVICE",
+                    "value": "edge-control-de"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_INVENTORY_HEARTBEAT_URL",
+                    "value": "http://edge-control-de.fugue-system.svc:8092/v1/authority/group-inventory-heartbeats"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_INVENTORY_IDENTITY_KEYRING_FILE",
+                    "value": "/var/run/secrets/fugue-edge/inventory-identity/keyring.json"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_INVENTORY_ACTIVATION_STATE_FILE",
+                    "value": "/var/lib/fugue-edge-front/activation.json"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_INVENTORY_HEARTBEAT_INTERVAL",
+                    "value": "30s"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_LISTEN_ADDR",
+                    "value": "0.0.0.0:7832"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_ROUTES_CACHE_PATH",
+                    "value": "/var/lib/fugue/edge/routes-cache.json"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_AUTONOMY_WAL_PATH",
+                    "value": "/var/lib/fugue/edge/autonomy.wal"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_MAX_STALE",
+                    "value": "24h"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_SYNC_INTERVAL",
+                    "value": "15s"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_HEARTBEAT_INTERVAL",
+                    "value": "30s"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_ORIGIN_NETWORK_PROBE_INTERVAL",
+                    "value": "5s"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_ORIGIN_NETWORK_PROBE_ALL_ROUTES",
+                    "value": "true"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_ORIGIN_NETWORK_PROBE_BATCH_SIZE",
+                    "value": "16"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_HTTP_TIMEOUT",
+                    "value": "10s"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_CADDY_ENABLED",
+                    "value": "true"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_CADDY_ADMIN_URL",
+                    "value": "http://127.0.0.1:2019"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_CADDY_LISTEN_ADDR",
+                    "value": ":38443"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_CADDY_TLS_MODE",
+                    "value": "shared-only"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_CADDY_TLS_ASK_URL",
+                    "value": "http://127.0.0.1:7832/edge/tls/ask"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_PROXY_LISTEN_ADDR",
+                    "value": "127.0.0.1:7833"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_CADDY_STATIC_TLS_CERT_FILE",
+                    "value": "/etc/caddy/static-tls/tls.crt"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_CADDY_STATIC_TLS_KEY_FILE",
+                    "value": "/etc/caddy/static-tls/tls.key"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_PLATFORM_TOKEN_FILE",
+                    "value": "/var/run/secrets/fugue-platform-consumer/token"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_FRONT_NETWORK_SOCKET",
+                    "value": "/var/run/fugue-network/front.sock"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_CADDY_HTTP_LISTEN_ADDR",
+                    "value": ":38080"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_ACME_CHALLENGE_API_URL",
+                    "value": "https://api.fugue.pro"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_ROUTE_BUNDLE_BOOTSTRAP_IP",
+                    "value": "10.43.243.31"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_ROUTE_BUNDLE_BOOTSTRAP_CA_FILE",
+                    "value": "/var/run/secrets/fugue-edge/authority-ca/ca.crt"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_REQUIRE_LISTENER_PREPARATION",
+                    "value": "true"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_PHYSICAL_WORKER_IMAGE",
+                    "valueFrom": {
+                      "fieldRef": {
+                        "fieldPath": "metadata.annotations['fugue.pro/artifact-image']"
+                      }
+                    }
+                  },
+                  {
+                    "name": "FUGUE_EDGE_CACHE_WARMUP_ENABLED",
+                    "value": "false"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_CADDY_PROXY_PROTOCOL_ENABLED",
+                    "value": "true"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_PLATFORM_ARTIFACT_SCOPE",
+                    "value": "global"
+                  }
+                ],
+                "image": "fugue-artifact://edge-worker",
+                "imagePullPolicy": "IfNotPresent",
+                "livenessProbe": {
+                  "failureThreshold": 12,
+                  "httpGet": {
+                    "path": "/livez",
+                    "port": "health"
+                  },
+                  "initialDelaySeconds": 30,
+                  "periodSeconds": 10,
+                  "timeoutSeconds": 3
+                },
+                "name": "edge",
+                "ports": [
+                  {
+                    "containerPort": 7832,
+                    "name": "health",
+                    "protocol": "TCP"
+                  }
+                ],
+                "readinessProbe": {
+                  "failureThreshold": 3,
+                  "httpGet": {
+                    "path": "/livez",
+                    "port": "health"
+                  },
+                  "periodSeconds": 5,
+                  "timeoutSeconds": 3
+                },
+                "resources": {
+                  "limits": {
+                    "ephemeral-storage": "256Mi",
+                    "memory": "1Gi"
+                  },
+                  "requests": {
+                    "cpu": "25m",
+                    "ephemeral-storage": "32Mi",
+                    "memory": "128Mi"
+                  }
+                },
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "capabilities": {
+                    "drop": [
+                      "ALL"
+                    ]
+                  },
+                  "readOnlyRootFilesystem": true
+                },
+                "volumeMounts": [
+                  {
+                    "mountPath": "/var/run/fugue/edge-identity",
+                    "name": "identity",
+                    "readOnly": true
+                  },
+                  {
+                    "mountPath": "/var/run/secrets/fugue-edge/route-reader",
+                    "name": "route-reader",
+                    "readOnly": true
+                  },
+                  {
+                    "mountPath": "/var/run/secrets/fugue-edge/bundle-verifier",
+                    "name": "bundle-verifier",
+                    "readOnly": true
+                  },
+                  {
+                    "mountPath": "/var/run/secrets/fugue-edge/inventory-identity",
+                    "name": "inventory-identity",
+                    "readOnly": true
+                  },
+                  {
+                    "mountPath": "/var/lib/fugue/edge",
+                    "name": "worker-state"
+                  },
+                  {
+                    "mountPath": "/var/lib/fugue-edge-front",
+                    "name": "activation-state",
+                    "readOnly": true
+                  },
+                  {
+                    "mountPath": "/data",
+                    "name": "caddy-data"
+                  },
+                  {
+                    "mountPath": "/etc/fugue/edge-node.env",
+                    "name": "edge-node-credentials",
+                    "readOnly": true
+                  },
+                  {
+                    "name": "caddy-static-tls",
+                    "mountPath": "/etc/caddy/static-tls",
+                    "readOnly": true
+                  },
+                  {
+                    "name": "platform-consumer-identity",
+                    "mountPath": "/var/run/secrets/fugue-platform-consumer",
+                    "readOnly": true
+                  },
+                  {
+                    "name": "network-observations",
+                    "mountPath": "/var/run/fugue-network",
+                    "readOnly": true
+                  },
+                  {
+                    "name": "authority-ca",
+                    "mountPath": "/var/run/secrets/fugue-edge/authority-ca",
+                    "readOnly": true
+                  }
+                ]
+              },
+              {
+                "args": [
+                  "printf '%s\\n' '{' ' admin 127.0.0.1:2019' ' persist_config off' '}' >/config/Caddyfile; exec caddy run --adapter caddyfile --config /config/Caddyfile"
+                ],
+                "command": [
+                  "/bin/sh",
+                  "-ec"
+                ],
+                "image": "fugue-artifact://edge-worker",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "caddy",
+                "ports": [
+                  {
+                    "containerPort": 38080,
+                    "hostPort": 38080,
+                    "name": "http-slot",
+                    "protocol": "TCP"
+                  },
+                  {
+                    "containerPort": 38443,
+                    "hostPort": 38443,
+                    "name": "https-slot",
+                    "protocol": "TCP"
+                  }
+                ],
+                "resources": {
+                  "limits": {
+                    "ephemeral-storage": "256Mi",
+                    "memory": "1Gi"
+                  },
+                  "requests": {
+                    "cpu": "25m",
+                    "ephemeral-storage": "32Mi",
+                    "memory": "128Mi"
+                  }
+                },
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "capabilities": {
+                    "drop": [
+                      "ALL"
+                    ]
+                  },
+                  "readOnlyRootFilesystem": true
+                },
+                "volumeMounts": [
+                  {
+                    "mountPath": "/config",
+                    "name": "caddy-config"
+                  },
+                  {
+                    "mountPath": "/data",
+                    "name": "caddy-data"
+                  },
+                  {
+                    "name": "caddy-static-tls",
+                    "mountPath": "/etc/caddy/static-tls",
+                    "readOnly": true
+                  }
+                ],
+                "env": [
+                  {
+                    "name": "FUGUE_EDGE_CADDY_STATIC_TLS_CERT_FILE",
+                    "value": "/etc/caddy/static-tls/tls.crt"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_CADDY_STATIC_TLS_KEY_FILE",
+                    "value": "/etc/caddy/static-tls/tls.key"
+                  }
+                ]
+              }
+            ],
+            "enableServiceLinks": false,
+            "initContainers": [
+              {
+                "args": [
+                  "umask 022; test -n \"${FUGUE_EDGE_IDENTITY_NODE_NAME}\"; printf '%s\\n' \"${FUGUE_EDGE_IDENTITY_NODE_NAME}\" >/var/run/fugue/edge-identity/edge_id; for field in edge_group_id slot instance_uid release_epoch fault_domain_id edge_pool_id heartbeat_fenced; do test -s \"/var/run/fugue/edge-identity-source/${field}\"; cat \"/var/run/fugue/edge-identity-source/${field}\" >\"/var/run/fugue/edge-identity/${field}\"; done; chmod 0444 /var/run/fugue/edge-identity/*"
+                ],
+                "command": [
+                  "/bin/sh",
+                  "-ec"
+                ],
+                "env": [
+                  {
+                    "name": "FUGUE_EDGE_IDENTITY_NODE_NAME",
+                    "valueFrom": {
+                      "fieldRef": {
+                        "fieldPath": "spec.nodeName"
+                      }
+                    }
+                  }
+                ],
+                "image": "fugue-artifact://edge-worker",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "edge-workload-identity",
+                "resources": {
+                  "limits": {
+                    "ephemeral-storage": "8Mi",
+                    "memory": "32Mi"
+                  },
+                  "requests": {
+                    "cpu": "1m",
+                    "ephemeral-storage": "1Mi",
+                    "memory": "8Mi"
+                  }
+                },
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "capabilities": {
+                    "drop": [
+                      "ALL"
+                    ]
+                  },
+                  "readOnlyRootFilesystem": true
+                },
+                "volumeMounts": [
+                  {
+                    "mountPath": "/var/run/fugue/edge-identity-source",
+                    "name": "identity-source",
+                    "readOnly": true
+                  },
+                  {
+                    "mountPath": "/var/run/fugue/edge-identity",
+                    "name": "identity"
+                  }
+                ]
+              }
+            ],
+            "nodeSelector": {
+              "kubernetes.io/hostname": "vps-84c8f0a9",
+              "fugue.io/role.edge": "true",
+              "fugue.io/schedulable": "true"
+            },
+            "serviceAccountName": "edge-worker-de",
+            "terminationGracePeriodSeconds": 45,
+            "tolerations": [
+              {
+                "effect": "NoSchedule",
+                "key": "fugue.io/dedicated",
+                "operator": "Equal",
+                "value": "edge"
+              },
+              {
+                "effect": "NoSchedule",
+                "key": "fugue.io/tenant",
+                "operator": "Exists"
+              }
+            ],
+            "volumes": [
+              {
+                "downwardAPI": {
+                  "items": [
+                    {
+                      "fieldRef": {
+                        "fieldPath": "metadata.labels['fugue.io/edge-group-id']"
+                      },
+                      "path": "edge_group_id"
+                    },
+                    {
+                      "fieldRef": {
+                        "fieldPath": "metadata.labels['fugue.io/edge-slot']"
+                      },
+                      "path": "slot"
+                    },
+                    {
+                      "fieldRef": {
+                        "fieldPath": "metadata.uid"
+                      },
+                      "path": "instance_uid"
+                    },
+                    {
+                      "fieldRef": {
+                        "fieldPath": "metadata.annotations['fugue.pro/source-commit']"
+                      },
+                      "path": "release_epoch"
+                    },
+                    {
+                      "fieldRef": {
+                        "fieldPath": "metadata.labels['fugue.io/fault-domain-id']"
+                      },
+                      "path": "fault_domain_id"
+                    },
+                    {
+                      "fieldRef": {
+                        "fieldPath": "metadata.labels['fugue.io/edge-pool-id']"
+                      },
+                      "path": "edge_pool_id"
+                    },
+                    {
+                      "fieldRef": {
+                        "fieldPath": "metadata.annotations['fugue.io/edge-heartbeat-fenced']"
+                      },
+                      "path": "heartbeat_fenced"
+                    }
+                  ]
+                },
+                "name": "identity-source"
+              },
+              {
+                "emptyDir": {},
+                "name": "identity"
+              },
+              {
+                "name": "route-reader",
+                "secret": {
+                  "defaultMode": 384,
+                  "items": [
+                    {
+                      "key": "token",
+                      "path": "token"
+                    }
+                  ],
+                  "secretName": "fugue-edge-worker-reader-de"
+                }
+              },
+              {
+                "name": "bundle-verifier",
+                "secret": {
+                  "defaultMode": 384,
+                  "items": [
+                    {
+                      "key": "keyring.json",
+                      "path": "keyring.json"
+                    }
+                  ],
+                  "secretName": "fugue-edge-control-signing-de"
+                }
+              },
+              {
+                "name": "inventory-identity",
+                "secret": {
+                  "defaultMode": 384,
+                  "items": [
+                    {
+                      "key": "keyring.json",
+                      "path": "keyring.json"
+                    }
+                  ],
+                  "secretName": "fugue-edge-control-inventory-writer-de"
+                }
+              },
+              {
+                "hostPath": {
+                  "path": "/var/lib/fugue/edge-owned/edge-group-country-de/independent-b",
+                  "type": "DirectoryOrCreate"
+                },
+                "name": "worker-state"
+              },
+              {
+                "hostPath": {
+                  "path": "/var/lib/fugue/edge-owned/edge-group-country-de/front",
+                  "type": "Directory"
+                },
+                "name": "activation-state"
+              },
+              {
+                "emptyDir": {},
+                "name": "caddy-config"
+              },
+              {
+                "hostPath": {
+                  "path": "/var/lib/fugue/edge-owned/edge-group-country-de/independent-b-caddy",
+                  "type": "DirectoryOrCreate"
+                },
+                "name": "caddy-data"
+              },
+              {
+                "hostPath": {
+                  "path": "/etc/fugue/edge-node.env",
+                  "type": "File"
+                },
+                "name": "edge-node-credentials"
+              },
+              {
+                "name": "caddy-static-tls",
+                "secret": {
+                  "secretName": "fugue-app-wildcard-tls",
+                  "optional": false
+                }
+              },
+              {
+                "name": "platform-consumer-identity",
+                "projected": {
+                  "defaultMode": 256,
+                  "sources": [
+                    {
+                      "serviceAccountToken": {
+                        "path": "token",
+                        "expirationSeconds": 600
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "name": "network-observations",
+                "hostPath": {
+                  "path": "/var/lib/fugue/edge-owned/edge-group-country-de/network-observations",
+                  "type": "Directory"
+                }
+              },
+              {
+                "name": "authority-ca",
+                "configMap": {
+                  "name": "edge-control-de-worker-tls-r3",
+                  "items": [
+                    {
+                      "key": "ca.crt",
+                      "path": "ca.crt"
+                    }
+                  ]
+                }
+              }
+            ],
+            "securityContext": {
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "networking.k8s.io/v1",
+      "kind": "NetworkPolicy",
+      "metadata": {
+        "name": "fugue-edge-worker-de-independent",
+        "namespace": "fugue-system"
+      },
+      "spec": {
+        "podSelector": {
+          "matchLabels": {
+            "app.kubernetes.io/component": "edge-worker-de-independent",
+            "app.kubernetes.io/instance": "fugue",
+            "app.kubernetes.io/name": "fugue",
+            "fugue.io/edge-node": "vps-84c8f0a9",
+            "fugue.io/edge-group-id": "edge-group-country-de",
+            "fugue.io/edge-slot": "b"
+          }
+        },
+        "policyTypes": [
+          "Ingress"
+        ],
+        "ingress": [
+          {
+            "from": [
+              {
+                "podSelector": {
+                  "matchLabels": {
+                    "app.kubernetes.io/instance": "fugue",
+                    "app.kubernetes.io/name": "fugue",
+                    "app.kubernetes.io/component": "edge-client-front-public-a-drain",
+                    "fugue.io/edge-node": "vps-84c8f0a9"
+                  }
+                }
+              }
+            ],
+            "ports": [
+              {
+                "protocol": "TCP",
+                "port": 38080
+              },
+              {
+                "protocol": "TCP",
+                "port": 38443
+              }
+            ]
+          },
+          {
+            "from": [
+              {
+                "podSelector": {
+                  "matchLabels": {
+                    "app.kubernetes.io/instance": "fugue",
+                    "app.kubernetes.io/name": "fugue",
+                    "app.kubernetes.io/component": "release-guardian"
+                  }
+                }
+              }
+            ],
+            "ports": [
+              {
+                "protocol": "TCP",
+                "port": 38443
+              },
+              {
+                "protocol": "TCP",
+                "port": 7832
+              }
+            ]
+          },
+          {
+            "from": [
+              {
+                "podSelector": {
+                  "matchLabels": {
+                    "app.kubernetes.io/instance": "fugue",
+                    "app.kubernetes.io/name": "fugue",
+                    "app.kubernetes.io/component": "api"
+                  }
+                }
+              }
+            ],
+            "ports": [
+              {
+                "protocol": "TCP",
+                "port": 7832
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

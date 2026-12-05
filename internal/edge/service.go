@@ -781,6 +781,10 @@ func (s *Service) SyncOnce(ctx context.Context) (err error) {
 	}
 	req, routeSelection, err := s.newRoutesRequestWithSelection(ctx)
 	if err != nil {
+		if errors.Is(err, errWorkerListenerParked) {
+			result = "not_modified"
+			return nil
+		}
 		s.recordSyncError(err)
 		return err
 	}
@@ -3226,6 +3230,9 @@ func (s *Service) newRoutesRequestWithSelection(ctx context.Context) (*http.Requ
 	if err != nil {
 		return nil, routeSourceSelection{}, err
 	}
+	if s.RouteBundleSource.RequireListenerPreparation && !workerListenerPrepared(selection) {
+		return nil, routeSourceSelection{}, errWorkerListenerParked
+	}
 	routeSource := selection.config
 	baseURL := routeSource.url
 	token, err := s.routeReaderToken(routeSource.tokenFile)
@@ -4043,6 +4050,12 @@ func (s *Service) validateConfig() error {
 	}
 	if err := validateEdgeControlRouteSourceConfig(s.edgeRouteSourceConfig()); err != nil {
 		return err
+	}
+	if s.RouteBundleSource.RequireListenerPreparation &&
+		(!s.Config.CaddyEnabled || s.physicalImageDigest() == "" || s.Config.EdgeInstanceUID == "" ||
+			!physicalSource.MatchString(s.Config.EdgeReleaseEpoch) || s.RouteBundleSource.CandidateURL == "" ||
+			s.RouteBundleSource.PrewarmPredecessor != nil) {
+		return errors.New("Worker listener preparation requires a pinned physical Caddy, slot and activation")
 	}
 	switch s.RouteBundleSource.OriginBindingMode {
 	case "":
