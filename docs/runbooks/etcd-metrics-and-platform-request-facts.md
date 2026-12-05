@@ -1,18 +1,21 @@
 # etcd metrics and platform request ownership
 
-## Confirmed causes
+## etcd observation
 
 The existing `fugue-kubernetes-nodes` job uses the kubelet's default node proxy
 `/metrics` endpoint. It does not contain the embedded etcd storage families.
-The etcd member serves them on port 2381. The existing Prometheus service
-account can read `/api/v1/nodes/<node>:2381/proxy/metrics`; no new listener,
-credentials, RBAC grant, collector, or control-plane restart is necessary.
+The etcd member serves them on port 2381. The legacy `fugue-etcd` job used
+`/api/v1/nodes/<node>:2381/proxy/metrics`, so an API interruption also
+interrupted the evidence used to diagnose it.
 
-The production scrape policy adds `fugue-etcd`, discovers only nodes labelled
-`node-role.kubernetes.io/etcd=true`, and uses that authenticated API proxy.
-It verifies the Kubernetes API certificate, retains only `etcd_.*` metrics,
-and uses a 30-second interval, 5-second timeout, 2 MB response limit and 2,500
-sample limit. Node and instance labels come from discovery, not fixed IPs.
+Production policy selects the private mTLS relay and the independently hosted
+Prometheus Agent's `fugue-etcd-direct-canary` job. The name is retained to
+preserve continuity with comparison samples. The configuration lane retires
+the old job only after every labelled etcd member has fresh direct samples
+and the direct label sets cover all fresh legacy etcd series. It verifies
+the loaded configuration after reload. Kubelet and cAdvisor jobs are unchanged.
+
+## Platform request facts
 
 The original platform request rejection was a separate exporter bug. Platform
 API/mesh routes legitimately have no tenant application. The old completeness
@@ -59,13 +62,15 @@ fsync, database size and leader metrics. Missing metrics fail verification.
 Useful queries:
 
 ```promql
-up{job="fugue-etcd"}
-time() - timestamp(etcd_disk_backend_commit_duration_seconds_count{job="fugue-etcd"})
-histogram_quantile(0.99, sum by (node, le) (rate(etcd_disk_backend_commit_duration_seconds_bucket{job="fugue-etcd"}[5m])))
-histogram_quantile(0.99, sum by (node, le) (rate(etcd_disk_wal_fsync_duration_seconds_bucket{job="fugue-etcd"}[5m])))
-increase(etcd_server_slow_apply_total{job="fugue-etcd"}[5m])
+up{job="fugue-etcd-direct-canary",transport="direct_mtls"}
+time() - timestamp(etcd_disk_backend_commit_duration_seconds_count{job="fugue-etcd-direct-canary",transport="direct_mtls"})
+histogram_quantile(0.99, sum by (node, le) (rate(etcd_disk_backend_commit_duration_seconds_bucket{job="fugue-etcd-direct-canary",transport="direct_mtls"}[5m])))
+histogram_quantile(0.99, sum by (node, le) (rate(etcd_disk_wal_fsync_duration_seconds_bucket{job="fugue-etcd-direct-canary",transport="direct_mtls"}[5m])))
+increase(etcd_server_slow_apply_total{job="fugue-etcd-direct-canary",transport="direct_mtls"}[5m])
 ```
 
-To roll back only this observation job, remove it and its verification
-predicates from the policy and push. Existing serving configuration, other
-scrape jobs, and recorded historical time series remain intact.
+To restore the legacy fallback, revert only the cutover policy change and
+push to main. This restores the old job and verification predicates without
+uninstalling the relay or leaving an observation gap during rollback. Check
+the active target and fresh samples before diagnosing further. Other scrape
+jobs and recorded historical time series should remain intact.

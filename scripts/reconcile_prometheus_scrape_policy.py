@@ -389,6 +389,10 @@ def main():
             if time.monotonic() >= deadline:
                 raise RuntimeError("Prometheus did not load the new scrape policy")
             time.sleep(2)
+        if policy.get("etcdDirectCutover") is True:
+            # Check member identity again after loading. Count-only PromQL
+            # predicates cannot detect an inventory change during projection.
+            verify_etcd_direct_cutover(proxy, base, policy, yaml)
         verify_queries(proxy, policy.get("verificationQueries", []))
         if rules is not None or files[TRAFFIC_RULE_FILE][0] is not None:
             loaded_rules = json.loads(run(['kubectl', 'get', '--raw', proxy + '/api/v1/rules']))
