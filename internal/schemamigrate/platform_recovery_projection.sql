@@ -1,7 +1,3 @@
-BEGIN;
-SET LOCAL statement_timeout = '5s';
-SET LOCAL lock_timeout = '250ms';
-
 CREATE TABLE fugue_platform_ownership.route_projection (
     singleton boolean PRIMARY KEY CHECK (singleton),
     release_id text NOT NULL CHECK (length(release_id) BETWEEN 1 AND 128),
@@ -67,6 +63,46 @@ AS $read$
     )
 $read$;
 
+-- Shadow readers can inspect exactly the scheduling field of an active
+-- declaration without opening the underlying checkpoints or metadata.
+CREATE FUNCTION fugue_platform_ownership.preview_route_last_attempt_v1(declaration_id text)
+RETURNS TABLE(last_attempt text)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog
+AS $preview$
+DECLARE raw text;
+DECLARE parsed jsonb;
+DECLARE attempt text;
+BEGIN
+    IF current_setting('transaction_isolation') <> 'repeatable read' OR
+        current_setting('transaction_read_only') <> 'on' OR
+        declaration_id IS NULL OR declaration_id !~ '^sha256:[a-f0-9]{64}$' THEN
+        RETURN;
+    END IF;
+    SELECT CASE WHEN c.revision IS NOT NULL THEN c.payload ELSE m.value END INTO raw
+    FROM fugue_platform_ownership.read_route_projection_v1() p
+    LEFT JOIN fugue_platform_ownership.recovery_checkpoint c ON c.declaration=declaration_id
+    LEFT JOIN public.fugue_meta m ON m.key='observation/v1/' ||
+        encode(sha256(convert_to('edge-offline-recovery/' || declaration_id,'UTF8')),'hex')
+    WHERE (convert_from(p.body,'UTF8')::jsonb->'route_keys') ? declaration_id;
+    IF NOT FOUND THEN RETURN; END IF;
+    IF raw IS NULL THEN RETURN QUERY SELECT NULL::text; RETURN; END IF;
+    IF octet_length(raw) NOT BETWEEN 1 AND 4096 THEN RETURN; END IF;
+    parsed := raw::jsonb;
+    IF jsonb_typeof(parsed) <> 'object' OR
+        COALESCE(jsonb_typeof(parsed->'last_attempt'), 'null') NOT IN ('null', 'string') THEN
+        RETURN;
+    END IF;
+    attempt := parsed->>'last_attempt';
+    IF attempt IS NOT NULL AND attempt !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$' THEN
+        RETURN;
+    END IF;
+    RETURN QUERY SELECT attempt;
+EXCEPTION WHEN data_exception THEN
+    -- Do not expose malformed JSON from an otherwise private checkpoint.
+    RETURN;
+END
+$preview$;
+
 REVOKE ALL ON FUNCTION fugue_platform_ownership.read_route_projection_v1(),
-    fugue_platform_ownership.read_route_node_v1(text) FROM PUBLIC;
-COMMIT;
+    fugue_platform_ownership.read_route_node_v1(text),
+    fugue_platform_ownership.preview_route_last_attempt_v1(text) FROM PUBLIC;

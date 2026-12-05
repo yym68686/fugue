@@ -46,7 +46,9 @@ func TestPlatformProducerWriterEpochFencesOldSessionAndRollback(t *testing.T) {
 			}
 		})
 	}
-	exec(schemamigrate.PlatformProducerWriterSQL)
+	if err := schemamigrate.MigratePlatformRecoveryStandby(ctx, address); err != nil {
+		t.Fatal(err)
+	}
 	exec(`INSERT INTO fugue_platform_ownership.writer VALUES ('publication','api',1,$1,$2),('offline-recovery','api',1,$1,$2)`, apiName, guardianName)
 	connect := func(name string) *Store {
 		t.Helper()

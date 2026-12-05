@@ -70,6 +70,14 @@ independent API-side baseline bound to the same release, time and inputs.
 The binary preview does not install the SQL, grant a login, publish a signed
 projection, run in production by default, or transfer any writer.
 
+The schema migrator installs the supporting objects as an empty standby in
+one transaction. It never creates a runtime login, grants a privilege,
+attaches a trigger to shared metadata or initializes an owner or projection.
+Unexpected default grants or an unknown existing schema abort installation.
+The previous schema image can run with these additive objects still present.
+Only a separately verified ownership transition may attach the legacy-write
+trigger or move a checkpoint.
+
 ### Passive ASN diagnostic identity standby
 
 The initial `observation-identity` Deployment is an isolated denial target, not

@@ -1,10 +1,6 @@
 -- Standby installation: this creates no owner rows and grants no access.
 -- The release transaction must independently verify deployment and rollback
 -- compatibility before assigning roles or moving a lane.
-BEGIN;
-SET LOCAL statement_timeout = '5s';
-SET LOCAL lock_timeout = '250ms';
-
 CREATE SCHEMA fugue_platform_ownership;
 REVOKE ALL ON SCHEMA fugue_platform_ownership FROM PUBLIC;
 
@@ -97,4 +93,3 @@ BEGIN
 END
 $transfer$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA fugue_platform_ownership FROM PUBLIC;
-COMMIT;

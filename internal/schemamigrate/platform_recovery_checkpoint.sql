@@ -1,7 +1,3 @@
-BEGIN;
-SET LOCAL statement_timeout = '5s';
-SET LOCAL lock_timeout = '250ms';
-
 CREATE TABLE fugue_platform_ownership.recovery_checkpoint (
     declaration text PRIMARY KEY CHECK (declaration ~ '^sha256:[a-f0-9]{64}$'),
     legacy_key text NOT NULL UNIQUE CHECK (legacy_key ~ '^observation/v1/[a-f0-9]{64}$'),
@@ -35,12 +31,8 @@ BEGIN
 END
 $guard$;
 
--- Installing the trigger does not register any checkpoints. Assignments are
--- made in a separate verified release, never as part of a binary rollout.
-CREATE TRIGGER fugue_route_checkpoint_v1
-BEFORE INSERT OR UPDATE OR DELETE ON public.fugue_meta
-FOR EACH ROW EXECUTE FUNCTION fugue_platform_ownership.guard_route_checkpoint_v1();
-ALTER TABLE public.fugue_meta ENABLE ALWAYS TRIGGER fugue_route_checkpoint_v1;
+-- The trigger function stays unattached in standby. The verified handoff
+-- installs the trigger before it can register any legacy checkpoint.
 
 CREATE FUNCTION fugue_platform_ownership.arm_route_checkpoints_v1(declarations text[])
 RETURNS integer LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog
@@ -138,4 +130,3 @@ REVOKE ALL ON FUNCTION fugue_platform_ownership.guard_route_checkpoint_v1(),
     fugue_platform_ownership.arm_route_checkpoints_v1(text[]),
     fugue_platform_ownership.read_route_checkpoint_v1(text),
     fugue_platform_ownership.put_route_checkpoint_v1(text,bigint,bigint,text) FROM PUBLIC;
-COMMIT;

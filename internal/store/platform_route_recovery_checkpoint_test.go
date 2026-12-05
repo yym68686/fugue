@@ -69,8 +69,13 @@ func TestPlatformRouteRecoveryCheckpointBlocksLegacyWritesAndResumes(t *testing.
 	}
 	apiRole := quotePostgresIntegrationIdentifier(t, apiName)
 	guardianRole := quotePostgresIntegrationIdentifier(t, guardianName)
-	exec(admin, schemamigrate.PlatformProducerWriterSQL)
-	exec(admin, schemamigrate.PlatformRecoveryCheckpointSQL)
+	if err := schemamigrate.MigratePlatformRecoveryStandby(ctx, address); err != nil {
+		t.Fatal(err)
+	}
+	exec(admin, `CREATE TRIGGER fugue_route_checkpoint_v1
+		BEFORE INSERT OR UPDATE OR DELETE ON public.fugue_meta
+		FOR EACH ROW EXECUTE FUNCTION fugue_platform_ownership.guard_route_checkpoint_v1();
+		ALTER TABLE public.fugue_meta ENABLE ALWAYS TRIGGER fugue_route_checkpoint_v1;`)
 	exec(admin, `INSERT INTO fugue_platform_ownership.writer VALUES ('offline-recovery','api',1,$1,$2)`, apiName, guardianName)
 	exec(admin, "GRANT USAGE ON SCHEMA fugue_platform_ownership TO "+apiRole+","+guardianRole)
 	exec(admin, `GRANT EXECUTE ON FUNCTION fugue_platform_ownership.admit_v1(text,bigint),
