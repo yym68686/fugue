@@ -729,7 +729,8 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
             "python3", "-m", "unittest", "scripts.test_check_unselected_front_roll", "scripts.test_verify_front_rollout_images",
         ]
     if any(name in {".github/actions/observe-passive-asn-trial/action.yml",
-                    "scripts/prepare_passive_asn_trial.py", "scripts/test_prepare_passive_asn_trial.py"}
+                    "scripts/prepare_passive_asn_trial.py", "scripts/test_prepare_passive_asn_trial.py",
+                    "scripts/verify_passive_asn_comparison.py", "scripts/test_verify_passive_asn_comparison.py"}
            or name.startswith(("scripts/passive_asn_", "scripts/test_passive_asn_")) for name in paths):
         non_go_tasks["passive-asn-trial-tests"] = [
             "python3", "-B", "-m", "unittest", "scripts.test_passive_asn_inventory_release",

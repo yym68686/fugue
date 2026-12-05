@@ -265,6 +265,7 @@ class ComparisonSnapshotTest(TestCase):
     def test_staging_checks_database_and_inventory_denials_on_both_sides(self, snap, metrics, access, cluster):
         provision = Mock()
         provision.find_primary.return_value = ("primary", "uid")
+        provision.kube.side_effect = ["initial", "final"]
         rollback, inventory = Mock(), Mock()
         args = provision, {}, {}, {"revision": "staged"}, "helper", rollback
         options = {"check_inventory_denied": inventory, "expect_usable": False, "clock": lambda: self.now}
@@ -274,12 +275,40 @@ class ComparisonSnapshotTest(TestCase):
         self.assertEqual(rollback.call_count, 2)
         self.assertEqual(inventory.call_count, 2)
         self.assertEqual(cluster.call_count, 2)
-        self.assertEqual(snap.call_count, 2)
-        self.assertEqual(metrics.call_count, 2)
+        self.assertEqual(snap.call_count, 3)
+        self.assertEqual(metrics.call_args_list, [
+            call("initial", self.now, expect_usable=False),
+            call("final", self.now, expect_usable=False),
+        ])
         self.assertEqual(access.call_args_list, [call(provision, ("primary", "uid"), enabled=False)] * 2)
+        provision.kube.side_effect = None
         access.side_effect = ("api", ProvisionError("granted during observation"))
         with self.assertRaisesRegex(ProvisionError, "granted during observation"):
             compare.observe_denied_current(*args, **options)
+
+    @patch.object(compare.gate, "verify_cluster")
+    @patch.object(compare, "observe_access", return_value="api")
+    @patch.object(compare, "worker_snapshot")
+    def test_denial_receipt_uses_fresh_readback_and_refuses_a_restarted_pod(self, snap, _access, _cluster):
+        provision = Mock()
+        provision.find_primary.return_value = ("primary", "uid")
+        old = (("workload", 2, [("test-worker", "pod")]), {"worker": ("process", 0, "start")})
+        restart = (old[0], {"worker": ("replacement", 1, "later")})
+        denied = {key: (0 if key.startswith("backends") else value) for key, value in self.metrics.items()
+                  if not key.startswith(("status{", "classification{"))}
+        denied.update({'status{status="input_unavailable"}': 1, 'classification{status="not_compared"}': 1,
+                       "last_complete_timestamp_seconds": 0, "reference_timestamp_seconds": 0})
+        args = provision, {}, {}, {"revision": "staged"}, "helper", Mock()
+        for identity in (old, restart):
+            snap.side_effect = [old, old, identity]
+            provision.kube.side_effect = [render(denied), render({**denied, "credential_checked_timestamp_seconds": 1088})]
+            now = iter((1000, 1090))
+            options = {"check_inventory_denied": Mock(), "expect_usable": True, "clock": lambda: next(now)}
+            if identity == old:
+                self.assertEqual(compare.observe_denied_current(*args, **options)["checkedAt"], 1088)
+            else:
+                with self.assertRaisesRegex(ProvisionError, "changed at denied observation readback"):
+                    compare.observe_denied_current(*args, **options)
 
     @patch.object(compare.enrolled, "verify_running_images")
     @patch.object(compare.enrolled, "verify_template")

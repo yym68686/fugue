@@ -191,6 +191,12 @@ def observe_denied_current(provision, rendered, release, candidate, helper_image
     check_inventory_denied()
     check_rollback()
     gate.verify_cluster(provision, release)
+    # The access and rollback checks can outlast a metric's freshness
+    # budget. Take a new point-in-time measurement after those checks,
+    # rather than extending the budget on the old sample.
+    raw = worker_metrics(provision, name)
+    if worker_snapshot(*args) != before or provision.find_primary() != primary:
+        raise ProvisionError("comparison Worker or primary changed at denied observation readback")
     return {**verify_denied_snapshot(raw, int(clock()), expect_usable=expect_usable),
             "owner": owner, "podUID": uid, "generation": live[1], "revision": candidate["revision"]}
 
