@@ -18,6 +18,7 @@ import (
 
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/remotecommand"
+	"k8s.io/client-go/transport/spdy"
 )
 
 //go:embed postgres_cold_probe.py
@@ -59,6 +60,10 @@ func coldExecConfig(c *kubeClient) (*rest.Config, error) {
 	return &rest.Config{Host: c.baseURL, BearerToken: c.bearerToken, TLSClientConfig: rest.TLSClientConfig{CAData: ca}}, nil
 }
 func coldExec(ctx context.Context, c *kubeClient, ns, pod, container string, command []string, stdout io.Writer) error {
+	return coldExecWithInput(ctx, c, ns, pod, container, command, nil, stdout)
+}
+
+func coldExecWithInput(ctx context.Context, c *kubeClient, ns, pod, container string, command []string, stdin io.Reader, stdout io.Writer) error {
 	cfg, err := coldExecConfig(c)
 	if err != nil {
 		return err
@@ -69,14 +74,21 @@ func coldExec(ctx context.Context, c *kubeClient, ns, pod, container string, com
 	}
 	u.Path = "/api/v1/namespaces/" + url.PathEscape(ns) + "/pods/" + url.PathEscape(pod) + "/exec"
 	q := url.Values{"container": {container}, "stdout": {"true"}, "stderr": {"true"}, "stdin": {"false"}, "tty": {"false"}}
+	if stdin != nil {
+		q.Set("stdin", "true")
+	}
 	q["command"] = command
 	u.RawQuery = q.Encode()
-	exec, err := remotecommand.NewSPDYExecutor(cfg, http.MethodPost, u)
+	transport, upgrader, err := spdy.RoundTripperFor(cfg)
+	if err != nil {
+		return err
+	}
+	exec, err := remotecommand.NewSPDYExecutorRejectRedirects(transport, upgrader, http.MethodPost, u)
 	if err != nil {
 		return err
 	}
 	var stderr bytes.Buffer
-	if err := exec.StreamWithContext(ctx, remotecommand.StreamOptions{Stdout: stdout, Stderr: &stderr}); err != nil {
+	if err := exec.StreamWithContext(ctx, remotecommand.StreamOptions{Stdin: stdin, Stdout: stdout, Stderr: &stderr}); err != nil {
 		return fmt.Errorf("cold recovery exec %s/%s failed: %w: %.2000s", ns, pod, err, stderr.String())
 	}
 	return nil
@@ -114,6 +126,7 @@ func coldSourceEvidenceCommand(ctx context.Context, c *kubeClient, ns, pod strin
 	}
 	return ev, nil
 }
+
 func execColdPostgresTar(ctx context.Context, c *kubeClient, ns, pod, dataPath, targetIP string) (string, error) {
 	conn, err := (&net.Dialer{Timeout: 15 * time.Second}).DialContext(ctx, "tcp", net.JoinHostPort(targetIP, "8730"))
 	if err != nil {

@@ -286,6 +286,17 @@ func TestAPIFromEnvReadsAutomationShadowLoopConfiguration(t *testing.T) {
 	}
 }
 
+func TestControllerColdDirectTransportIsOptIn(t *testing.T) {
+	t.Setenv("FUGUE_CONTROLLER_POSTGRES_COLD_DIRECT", "")
+	if ControllerFromEnv().PostgresColdDirectEnabled {
+		t.Fatal("cold copy transport changed without an explicit release")
+	}
+	t.Setenv("FUGUE_CONTROLLER_POSTGRES_COLD_DIRECT", "true")
+	if !ControllerFromEnv().PostgresColdDirectEnabled {
+		t.Fatal("direct cold copy could not be selected")
+	}
+}
+
 func TestControllerFromEnvReadsAppObservabilityEndpoint(t *testing.T) {
 	t.Setenv("FUGUE_APP_OBSERVABILITY_ENDPOINT", "http://telemetry-agent.fugue-system.svc.cluster.local:7834")
 

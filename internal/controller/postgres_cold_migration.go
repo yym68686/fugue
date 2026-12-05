@@ -405,6 +405,15 @@ func coldSeedPVC(ns string, st *coldPostgresState) map[string]any {
 	return map[string]any{"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": map[string]any{"name": st.SeedName, "namespace": ns, "labels": map[string]string{coldMigrationAnnotation: coldStateName(st.ServiceID), "cnpg.io/pvcRole": "PG_DATA"}}, "spec": map[string]any{"accessModes": []string{"ReadWriteOnce"}, "storageClassName": st.TargetClass, "resources": map[string]any{"requests": map[string]string{"storage": st.TargetSize}}}}
 }
 func (s *Service) copyColdSeed(ctx context.Context, c *kubeClient, ns string, st *coldPostgresState, ev coldFileEvidence, scheduling runtimepkg.SchedulingConstraints) (string, error) {
+	if s.Config.PostgresColdDirectEnabled {
+		return s.copyColdSeedDirect(ctx, c, ns, st, ev, scheduling)
+	}
+	return s.copyColdSeedLegacy(ctx, c, ns, st, ev, scheduling)
+}
+
+// Changing transport is a release decision, never an on-error fallback after
+// an authenticated receiver might have already started writing its claim.
+func (s *Service) copyColdSeedLegacy(ctx context.Context, c *kubeClient, ns string, st *coldPostgresState, ev coldFileEvidence, scheduling runtimepkg.SchedulingConstraints) (string, error) {
 	names := movableRWOMigrationResourceNames(model.App{ID: st.ServiceID}, st.SeedName)
 	// Only the exact isolated receiver may be replaced before activation.
 	if err := deleteColdPod(ctx, c, ns, names.targetPod, coldStateName(st.ServiceID)); err != nil {
@@ -455,6 +464,118 @@ func (s *Service) copyColdSeed(ctx context.Context, c *kubeClient, ns string, st
 		return "", fmt.Errorf("cold stream digest mismatch")
 	}
 	return digest, nil
+}
+
+func (s *Service) copyColdSeedDirect(ctx context.Context, c *kubeClient, ns string, st *coldPostgresState, ev coldFileEvidence, scheduling runtimepkg.SchedulingConstraints) (string, error) {
+	names := movableRWOMigrationResourceNames(model.App{ID: st.ServiceID}, st.SeedName)
+	plan := coldStateName(st.ServiceID)
+	claim, found, err := c.getPersistentVolumeClaim(ctx, ns, st.SeedName)
+	if err != nil || !found || st.SeedUID == "" || claim.Metadata.UID != st.SeedUID || claim.Metadata.Labels[coldMigrationAnnotation] != plan {
+		return "", fmt.Errorf("cold receive claim identity changed")
+	}
+	// Only the exact isolated receiver may be replaced before activation.
+	if err := deleteColdPod(ctx, c, ns, names.targetPod, plan); err != nil {
+		return "", err
+	}
+	grant, cert, key, err := makeColdDirectGrant(ev, time.Now())
+	if err != nil {
+		return "", err
+	}
+	secret, secretUID, err := createColdDirectSecret(ctx, c, ns, plan, grant, cert, key)
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = c.deleteObjectWithUID(cleanup, "/api/v1/namespaces/"+url.PathEscape(ns)+"/secrets/"+url.PathEscape(secret), secretUID)
+	}()
+	obj := coldDirectReceiver(ns, names.targetPod, secret, st, scheduling)
+	podPath := "/api/v1/namespaces/" + url.PathEscape(ns) + "/pods"
+	var created kubePod
+	if _, err := c.doRequest(ctx, http.MethodPost, podPath, "application/json", obj, &created); err != nil {
+		return "", err
+	}
+	if created.ObservedUID == "" {
+		return "", fmt.Errorf("target receiver Pod creation was not acknowledged")
+	}
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = c.deleteObjectWithUID(cleanup, podPath+"/"+url.PathEscape(names.targetPod), created.ObservedUID)
+	}()
+	if err := waitForMovableRWOPodReady(ctx, c, ns, names.targetPod, 5*time.Minute); err != nil {
+		return "", err
+	}
+	ip, found, err := c.getPodIP(ctx, ns, names.targetPod)
+	if err != nil || !found || ip == "" {
+		return "", fmt.Errorf("target receiver address unavailable")
+	}
+	receiver, found, err := c.getPod(ctx, ns, names.targetPod)
+	if err != nil || !found || receiver.ObservedUID != created.ObservedUID || receiver.Metadata.DeletionTimestamp != "" {
+		return "", fmt.Errorf("target receiver Pod identity changed")
+	}
+	sourcePod := st.SourcePVC
+	if st.OfflineSource {
+		if err := verifyColdOfflineQuiesced(ctx, c, ns, st); err != nil {
+			return "", err
+		}
+		if err := verifyColdOfflineReader(ctx, c, ns, st); err != nil {
+			return "", err
+		}
+		sourcePod = st.SourceReader
+	}
+	source, found, err := c.getPod(ctx, ns, sourcePod)
+	if err != nil || !found || source.ObservedUID == "" || source.Metadata.DeletionTimestamp != "" ||
+		(st.OfflineSource && source.ObservedUID != st.SourceReaderUID) {
+		return "", fmt.Errorf("cold sender Pod identity unavailable")
+	}
+	if !st.OfflineSource && !coldSourcePodOwned(source, st.SourceUID) {
+		return "", fmt.Errorf("cold sender is not owned by the fenced source")
+	}
+	if !st.OfflineSource && source.ObservedUID != st.SourcePodUID {
+		return "", fmt.Errorf("cold sender Pod differs from the original fenced primary")
+	}
+	digest, err := execColdDirectSender(ctx, c, ns, sourcePod, ev.DataPath, ip, grant, st.OfflineSource)
+	if err != nil {
+		return "", err
+	}
+	if err := waitForMovableRWOPodSucceeded(ctx, c, ns, names.targetPod, 10*time.Minute); err != nil {
+		return "", err
+	}
+	receiver, found, err = c.getPod(ctx, ns, names.targetPod)
+	if err != nil || !found || receiver.ObservedUID != created.ObservedUID {
+		return "", fmt.Errorf("target receiver identity changed before digest verification")
+	}
+	targetDigest, err := movableRWOTransferDigest(ctx, c, ns, names.targetPod, "receiver")
+	if err != nil {
+		return "", err
+	}
+	if digest != targetDigest {
+		return "", fmt.Errorf("cold stream digest mismatch")
+	}
+	receiver, found, err = c.getPod(ctx, ns, names.targetPod)
+	if err != nil || !found || receiver.ObservedUID != created.ObservedUID {
+		return "", fmt.Errorf("target receiver identity changed while reading digest")
+	}
+	sender, found, err := c.getPod(ctx, ns, sourcePod)
+	if err != nil || !found || sender.ObservedUID != source.ObservedUID {
+		return "", fmt.Errorf("cold sender identity changed during copy")
+	}
+	claim, found, err = c.getPersistentVolumeClaim(ctx, ns, st.SeedName)
+	if err != nil || !found || claim.Metadata.UID != st.SeedUID {
+		return "", fmt.Errorf("cold receive claim identity changed during copy")
+	}
+	return digest, nil
+}
+
+func coldSourcePodOwned(pod kubePod, uid string) bool {
+	for _, owner := range pod.ObservedOwnerReferences {
+		if uid != "" && owner.UID == uid && owner.Controller && owner.Kind == "Cluster" && owner.APIVersion == runtimepkg.CloudNativePGAPIVersion {
+			return true
+		}
+	}
+	return false
 }
 func deleteColdPod(ctx context.Context, c *kubeClient, ns, name, plan string) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
