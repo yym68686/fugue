@@ -18,6 +18,11 @@ deployments. An opt-in deployment must mount the same dedicated, persistent,
 owner-writable volume across restarts and successors. The filesystem must
 support local file locking, atomic rename and durable file/directory fsync.
 Do not put this directory on a tenant mount, emptyDir, or per-Pod overlay.
+The production Longhorn claim does not convey node placement to the
+scheduler. The release declaration therefore selects the verified storage
+node and its enrollment label, not the previous collector's node. When
+storage membership changes, verify CSI registration, node readiness and
+the existing claim's attachment before changing the declared placement.
 
 On its first successful save, the new collector imports the existing Lease
 annotation, writes the inactive disk slot and commits the checksum and slot

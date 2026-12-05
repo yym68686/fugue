@@ -41,6 +41,10 @@ func TestTelemetryCheckpointReleaseSharesOneRetainedVolumeWithoutAReadinessDeadl
 		t.Fatal("checkpoint release requires one retained RWO claim in the collector namespace")
 	}
 	template := workload.Spec.Template
+	if template.Spec.NodeSelector["kubernetes.io/hostname"] == "" ||
+		template.Spec.NodeSelector["node.longhorn.io/create-default-disk"] != "true" {
+		t.Fatal("retained Longhorn checkpoint collector must target a declared storage node; the claim alone does not constrain placement")
+	}
 	affinity := template.Spec.Affinity
 	if affinity == nil || affinity.PodAffinity == nil ||
 		len(affinity.PodAffinity.RequiredDuringSchedulingIgnoredDuringExecution) != 1 {
