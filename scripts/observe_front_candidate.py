@@ -141,7 +141,22 @@ def node_worker_recipient(config, candidate):
     return recipient
 
 
-def pod(config, selector, candidate, *, singleton_selector=False, node_worker=False):
+def process_identity(pod):
+    status = next(c for c in pod["status"]["containerStatuses"] if c["name"] == "edge-front")
+    result = {
+        "containerID": status.get("containerID"),
+        "restartCount": status.get("restartCount"),
+        "startedAt": (status.get("state", {}).get("running") or {}).get("startedAt"),
+        "imageID": status.get("imageID"),
+    }
+    if (not all(isinstance(result[key], str) and result[key] for key in ("containerID", "startedAt", "imageID"))
+            or type(result["restartCount"]) is not int or result["restartCount"] < 0):
+        raise ValueError("Front runtime identity is missing")
+    timestamp(result["startedAt"])
+    return result
+
+
+def pod(config, selector, candidate, *, singleton_selector=False, node_worker=False, pinned_serving=False):
     query = ",".join(k + "=" + v for k, v in sorted(selector.items()))
     response = read("get", "pods", "-n", config["namespace"], "-l", query, "-o", "json")
     if response.get("metadata", {}).get("continue"):
@@ -164,8 +179,27 @@ def pod(config, selector, candidate, *, singleton_selector=False, node_worker=Fa
     if not status.get("ready") or "@sha256:" not in status.get("imageID", "") or p["metadata"].get("namespace") != config["namespace"]:
         raise ValueError("Front image or runtime identity is invalid")
     if candidate:
-        if p["metadata"]["annotations"].get("fugue.pro/source-commit") != config["candidateSource"] or status.get("restartCount") != 0 or p["spec"].get("hostNetwork") or p["spec"].get("automountServiceAccountToken") is not False or any(x.get("hostPort") for x in c.get("ports", [])):
+        if (p["metadata"]["annotations"].get("fugue.pro/source-commit") != config["candidateSource"]
+                or (not pinned_serving and status.get("restartCount") != 0)
+                or p["spec"].get("hostNetwork") or p["spec"].get("automountServiceAccountToken") is not False
+                or any(x.get("hostPort") for x in c.get("ports", []))):
             raise ValueError("candidate Front changed code, restart state or observation isolation")
+        if pinned_serving:
+            spec, security = p["spec"], c.get("securityContext", {})
+            mounts, volumes = c.get("volumeMounts", []), spec.get("volumes", [])
+            if (node_worker or len(spec["containers"]) != 1
+                    or any(spec.get(key) for key in ("hostPID", "hostIPC", "shareProcessNamespace",
+                                                     "initContainers", "ephemeralContainers"))
+                    or security.get("privileged") or security.get("allowPrivilegeEscalation") is not False
+                    or security.get("readOnlyRootFilesystem") is not True or security.get("capabilities", {}).get("add")
+                    or security.get("capabilities", {}).get("drop") != ["ALL"] or c.get("volumeDevices")
+                    or len(mounts) != 1 or len(volumes) != 1
+                    or mounts[0] != {"name": volumes[0]["name"], "mountPath": "/var/lib/fugue-edge-front", "readOnly": True}
+                    or volumes[0].get("hostPath") != {
+                        "path": "/var/lib/fugue/edge-owned/" + config["group"] + "/front", "type": "Directory"}
+                    or set(volumes[0]) != {"name", "hostPath"}):
+                raise ValueError("pinned in-service Front does not have an isolated read-only process")
+            process_identity(p)
         if node_worker:
             require_node_worker_mounts(config, p, c)
         elif any(m.get("readOnly") is not True for m in c.get("volumeMounts", [])):
@@ -245,11 +279,18 @@ def stable_proof_pair(address, probe_port, host, path, node, group):
     raise ValueError("public/probe publication did not stabilize within the bounded observation")
 
 
-def observe(config, *, node_worker=False):
+def observe(config, *, node_worker=False, pinned_serving=False):
     observations = []
+    candidate_args = {"node_worker": True} if node_worker else {"pinned_serving": True} if pinned_serving else {}
+    incumbent_runtime = None
     for index in range(config["samples"]):
         old = pod(config, config["legacySelector"], False)
-        candidate = pod(config, config["candidateSelector"], True, **({"node_worker": True} if node_worker else {}))
+        candidate = pod(config, config["candidateSelector"], True, **candidate_args)
+        if pinned_serving:
+            runtime = process_identity(candidate)
+            if incumbent_runtime is not None and runtime != incumbent_runtime:
+                raise ValueError("in-service Front process changed between observation samples")
+            incumbent_runtime = runtime
         if old["metadata"]["uid"] == candidate["metadata"]["uid"]:
             raise ValueError("candidate reused the public Front")
         before = state(config, old)
@@ -265,15 +306,20 @@ def observe(config, *, node_worker=False):
         if state(config, old) != before or state(config, candidate) != before:
             raise ValueError("activation changed during observation")
         for observed, selector, is_candidate in [(old, config["legacySelector"], False), (candidate, config["candidateSelector"], True)]:
-            latest = pod(config, selector, is_candidate, **({"node_worker": True} if node_worker and is_candidate else {}))
+            latest = pod(config, selector, is_candidate, **(candidate_args if is_candidate else {}))
             if latest["metadata"]["uid"] != observed["metadata"]["uid"] or latest["spec"] != observed["spec"]:
                 raise ValueError("Front identity changed during observation")
+            if pinned_serving and is_candidate and process_identity(latest) != incumbent_runtime:
+                raise ValueError("in-service Front process changed during observation")
         observations.append({"at": now().isoformat(), "old_uid": old["metadata"]["uid"], "candidate_uid": candidate["metadata"]["uid"], "candidate_image": candidate["status"]["containerStatuses"][0]["imageID"], "activation": before, "proofs": proofs})
         if index + 1 < config["samples"]:
             time.sleep(config["intervalSeconds"])
     if len({o["candidate_uid"] for o in observations}) != 1 or len({o["old_uid"] for o in observations}) != 1:
         raise ValueError("Front changed during observation window")
-    return {"schema": "fugue.front-observation-evidence/v1", "authorizes_traffic": False, "declaration_digest": "sha256:" + hashlib.sha256(canonical(config).encode()).hexdigest(), "observations": observations}
+    result = {"schema": "fugue.front-observation-evidence/v1", "authorizes_traffic": False, "declaration_digest": "sha256:" + hashlib.sha256(canonical(config).encode()).hexdigest(), "observations": observations}
+    if pinned_serving:
+        result["candidate_runtime"] = incumbent_runtime
+    return result
 
 
 def main():

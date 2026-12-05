@@ -19,6 +19,18 @@ def profile():
 
 
 class FrontProbeTransportTests(unittest.TestCase):
+    def test_executor_projection_keeps_the_released_digest_shape(self):
+        spec = {"type": "ClusterIP", "selector": {"slot": "current"}, "ports": [{"port": 443}],
+                "externalIPs": ["192.0.2.1"], "externalTrafficPolicy": "Local",
+                "internalTrafficPolicy": "Local", "clusterIP": "192.0.2.9"}
+        expected = {key: spec[key] for key in ("type", "selector", "ports", "externalIPs", "externalTrafficPolicy")}
+        expected["publishNotReadyAddresses"] = False
+        self.assertEqual(transport.service_projection(spec), expected)
+        probe = transport.service_projection(spec, probe=True)
+        self.assertEqual(probe, {**expected, "internalTrafficPolicy": "Local"})
+        probe["selector"]["slot"] = "next"
+        self.assertEqual(spec["selector"]["slot"], "current")
+
     def test_explicit_selection_retains_peer_declarations_and_rejects_unknown_members(self):
         for collection in ["listeners", "services"]:
             original = {collection: [{"name": "front-a"}, {"name": "front-b"}], "generation": 7}
