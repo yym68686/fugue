@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -99,6 +100,7 @@ func fileHandler(peerName string, dispatcher Dispatcher, slots chan struct{}) ht
 			http.Error(w, "file operation receipt not available", http.StatusBadGateway)
 		default:
 			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Header().Set("Content-Length", strconv.Itoa(len(receipt)))
 			_, _ = w.Write(receipt)
 		}
 	})
