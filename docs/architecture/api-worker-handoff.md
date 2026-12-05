@@ -245,8 +245,11 @@ and its `issuerRun`, and an integer `attempt` (1–100). The job fetches the
 original issuer image receipt, Worker image receipt and verified Worker
 staging result. It rejects stale input and publishes evidence only after
 verifying the current serving fleet, usable credential, and denied shadow
-access. This job cannot grant permission or transfer custody and does not
-observe across a certificate lifetime.
+access. A full pass also checks that the durable trial ACL fence is installed,
+the worker's database reader has no open attempt, and the cluster has no
+outstanding trial journal. The resulting idle-custody observation is not a
+lock or proof of recovery. This job cannot grant permission or transfer
+custody and does not observe across a certificate lifetime.
 If the serving authorities select a Front or DNS backend without unique
 diagnostic admission, the preflight still fails. A separate blocked-standby
 receipt can verify the unchanged Worker, current usable credential, denied

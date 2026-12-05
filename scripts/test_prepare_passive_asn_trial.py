@@ -120,6 +120,8 @@ class TrialInputTest(TestCase):
 class StandbyProofTest(TestCase):
     def setUp(self):
         self.provision = Mock()
+        self.provision.find_primary.return_value = ("primary", "database")
+        self.provision.get.return_value = None
         self.identity = (("deployment", 3, (("worker", "pod-uid"),)), {"worker": ("container", 0, "start")})
         self.fleet = {"front": (("svc1", "front1"),), "dns": (("dns-svc", "dns1"),)}
         self.proof = trial.TrialPreflight(
@@ -134,8 +136,9 @@ class StandbyProofTest(TestCase):
         patches = (
             patch.object(trial.server_binding, "observe_backends", return_value={"item": {"uid": "workload"}}),
             patch.object(trial.verify, "observe_denied_current", side_effect=self.denied),
+            patch.object(trial.verify, "require_closed_trial_acl"),
         )
-        self.observe_backends, self.observe_denied = (mock.start() for mock in patches)
+        self.observe_backends, self.observe_denied, self.check_acl = (mock.start() for mock in patches)
         for mock in patches:
             self.addCleanup(mock.stop)
 
@@ -152,10 +155,25 @@ class StandbyProofTest(TestCase):
         self.assertEqual(proof, {"owner": "api", "credentialUsable": True, "checkedAt": 210, "referenceAt": 201,
                                  "fronts": 1, "dns": 1, "issuerRevision": "issue-new", "revision": "worker-sha",
                                  "podUID": "pod-uid", "generation": 3, "comparisonRead": False,
-                                 "checkpointWrite": False, "continuousRenewalObservation": "skipped"})
+                                 "checkpointWrite": False, "continuousRenewalObservation": "skipped", "trialCustody": "idle"})
         self.inventory.verify.assert_called_once_with(enabled=False)
         self.inventory.grant.assert_not_called()
+        self.check_acl.assert_called_once_with(self.provision, ("primary", "database"))
         self.provision.sql.assert_not_called()
+
+    def test_existing_journal_blocks_preflight_even_if_grants_are_denied(self):
+        for checks in ([{}], [None, {}], [None, None, {}]):
+            with self.subTest(checks=checks), self.assertRaisesRegex(ProvisionError, "trial journal requires recovery"):
+                self.provision.get.side_effect = checks
+                self.proof.observe_standby(self.inventory)
+            self.provision.get.assert_called_with("configmap", trial.trial_journal.NAME, optional=True)
+        self.inventory.grant.assert_not_called()
+
+    def test_custody_preflight_rejects_primary_replacement_before_receipt(self):
+        self.provision.find_primary.side_effect = [("primary", "old"), ("primary", "new")]
+        with self.assertRaisesRegex(ProvisionError, "primary changed during trial custody"):
+            self.proof.observe_standby(self.inventory)
+        self.observe_denied.assert_not_called()
 
     def test_refuses_incomplete_fleet_before_touching_worker(self):
         self.proof.ready_fleet.side_effect = ProvisionError("no uniquely admitted backend")

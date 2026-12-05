@@ -11,6 +11,7 @@ from scripts import observe_passive_asn_enrollment_prerequisites as gate
 from scripts import passive_asn_comparison_trial as comparison
 from scripts import passive_asn_inventory_release as inventory
 from scripts import passive_asn_serving_evidence as serving
+from scripts import passive_asn_trial_journal as trial_journal
 from scripts import prepare_passive_asn_comparison_issuer as server_binding
 from scripts import prepare_passive_asn_comparison_worker_binding as worker_binding
 from scripts import verify_passive_asn_comparison as verify
@@ -92,6 +93,16 @@ class TrialPreflight:
         standby, proof, _ = self._standby(grants, record_blocked_standby=record_blocked_standby)
         return standby, proof
 
+    def require_idle_trial(self, grants):
+        grants.cluster()
+        trial_journal.require_absent(self.provision)
+        primary = self.provision.find_primary()
+        verify.require_closed_trial_acl(self.provision, primary)
+        if self.provision.find_primary() != primary:
+            raise ProvisionError("Passive ASN primary changed during trial custody preflight")
+        grants.cluster()
+        trial_journal.require_absent(self.provision)
+
     def _standby(self, grants, *, record_blocked_standby=None):
         live_issuer = self.issuer_identity()
         try:
@@ -119,8 +130,11 @@ class TrialPreflight:
         if (self.issuer_identity() != live_issuer
                 or server_binding.observe_backends(self.provision, self.original, self.backends, self.backend_helper) != backends):
             raise ProvisionError("Passive ASN trial inputs changed during standby observation")
+        self.require_idle_trial(grants)
         proof = self.observe_worker_denied(grants, standby)
-        return (standby, {**proof, "referenceAt": reference, "fronts": len(fleet["front"]), "dns": len(fleet["dns"])},
+        trial_journal.require_absent(self.provision)
+        return (standby, {**proof, "referenceAt": reference, "fronts": len(fleet["front"]), "dns": len(fleet["dns"]),
+                          "trialCustody": "idle"},
                 (live_issuer, backends, fleet))
 
     def run_comparison(self, grants, journal):

@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 
 from scripts.passive_asn_comparison_access import READ_FUNCTIONS, comparison_access_sql
 from scripts.provision_observation_worker_database import Provision, ProvisionError
-from scripts.verify_passive_asn_comparison import observe_access
+from scripts.verify_passive_asn_comparison import observe_access, require_closed_trial_acl
 
 
 UID = "aa4b1436-f1e6-49e3-9787-2ae344ae659a"
@@ -79,7 +79,8 @@ CREATE FUNCTION fugue_passive_asn.owner_v1() RETURNS text LANGUAGE sql SECURITY 
             "SET search_path = pg_catalog AS $$ SELECT 'fixture'::text $$;"
             for name in (*READ_FUNCTIONS[1:], "save_checkpoint_v1(text)", "samples_v1()")
         ) + "\nREVOKE ALL ON ALL FUNCTIONS IN SCHEMA fugue_passive_asn FROM PUBLIC;\n" +
-            f"ALTER SCHEMA fugue_passive_asn OWNER TO {SCHEMA_OWNER};\n" + "\n".join(
+            f"ALTER SCHEMA fugue_passive_asn OWNER TO {SCHEMA_OWNER};\n"
+            f"ALTER TABLE fugue_passive_asn.comparison_trial_acl OWNER TO {SCHEMA_OWNER};\n" + "\n".join(
                 f"ALTER FUNCTION fugue_passive_asn.{name} OWNER TO {SCHEMA_OWNER};" for name in READ_FUNCTIONS
             ))
         config = {**CONFIG, "systemID": run("SELECT system_identifier FROM pg_control_system();")}
@@ -89,6 +90,7 @@ CREATE FUNCTION fugue_passive_asn.owner_v1() RETURNS text LANGUAGE sql SECURITY 
 
         provision = LocalProvision(config)
         primary = ("fixture-primary", UID)
+        require_closed_trial_acl(provision, primary)
         grant = comparison_access_sql(provision, UID, JOURNAL, enabled=True)
         revoke = comparison_access_sql(provision, UID, JOURNAL, enabled=False)
         grant_later = comparison_access_sql(provision, UID, LATER_JOURNAL, enabled=True)
@@ -121,10 +123,13 @@ CREATE FUNCTION fugue_passive_asn.owner_v1() RETURNS text LANGUAGE sql SECURITY 
                     self.assertEqual(observe_access(provision, primary), "api")
                     with self.assertRaises(ProvisionError):
                         observe_access(provision, primary, enabled=False)
+                    with self.assertRaisesRegex(ProvisionError, "trial ACL requires recovery"):
+                        require_closed_trial_acl(provision, primary)
                 else:
                     with self.assertRaises(ProvisionError):
                         observe_access(provision, primary)
                     self.assertEqual(observe_access(provision, primary, enabled=False), "api")
+                    require_closed_trial_acl(provision, primary)
             self.assertIn("ACL journal is closed", run(grant, ok=False))
             self.assertEqual(observe_access(provision, primary, enabled=False), "api")
             run(grant_later)

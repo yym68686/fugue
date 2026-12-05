@@ -95,6 +95,32 @@ COMMIT;
     return records[1]
 
 
+def require_closed_trial_acl(provision, primary):
+    """Check the durable ACL fence without taking authority or closing a trial."""
+    def read(query):
+        return provision.sql(primary[0], f"""
+BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SET LOCAL search_path = pg_catalog;
+SET LOCAL statement_timeout = '3s';
+{provision.identity_sql()}
+{query}
+COMMIT;
+""").splitlines()
+
+    # Probe the catalog first to distinguish a schema rollout that has not
+    # reached production from a fence present but held by an existing trial.
+    if read(f"""SELECT 'ready' FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE c.oid = to_regclass('{SCHEMA}.comparison_trial_acl')
+  AND c.relkind = 'r' AND c.relpersistence = 'p' AND c.relowner = n.nspowner;""") != ["1", "ready"]:
+        raise ProvisionError("Passive ASN trial ACL fence is not installed on the bound database")
+
+    role = provision.config["role"]
+    if read(f"""SELECT 'closed' WHERE NOT EXISTS (
+    SELECT FROM {SCHEMA}.comparison_trial_acl WHERE reader_role = '{role}' AND NOT closed
+);""") != ["1", "closed"]:
+        raise ProvisionError("an existing Passive ASN trial ACL requires recovery before comparison")
+
+
 def worker_snapshot(provision, rendered, release, candidate, helper_image):
     live = enrolled.verify_workload(
         provision, candidate, verify_template=lambda obj, _: enrolled.verify_template(obj, rendered, inventory=True))

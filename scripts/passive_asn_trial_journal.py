@@ -17,6 +17,11 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
 
 
+def require_absent(provision):
+    if provision.get("configmap", NAME, optional=True) is not None:
+        raise ProvisionError("an existing Passive ASN trial journal requires recovery before comparison")
+
+
 class TrialJournal:
     """An immutable singleton, not a lease. Time alone cannot permit takeover.
 

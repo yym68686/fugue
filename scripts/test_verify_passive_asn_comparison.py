@@ -121,6 +121,32 @@ class StagedComparisonTest(TestCase):
             compare.observe_staged(Mock(), **self.args)
 
 
+class TrialACLPreflightTest(TestCase):
+    def test_reads_the_fence_and_checks_only_the_bound_reader(self):
+        provision = Mock(config={"role": "fugue_observation_test"})
+        provision.identity_sql.return_value = "SELECT 1;"
+        provision.sql.side_effect = ["1\nready", "1\nclosed"]
+        compare.require_closed_trial_acl(provision, ("test-primary", "bound-pod"))
+        catalog, state = [sql for (_, sql), _ in provision.sql.call_args_list]
+        self.assertIn("to_regclass('fugue_passive_asn.comparison_trial_acl')", catalog)
+        self.assertIn("reader_role = 'fugue_observation_test' AND NOT closed", state)
+        for sql in (catalog, state):
+            self.assertIn("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;", sql)
+            self.assertIn("SELECT 1;", sql)
+            self.assertNotRegex(sql, r"\b(?:GRANT|REVOKE|INSERT|UPDATE|DELETE)\b")
+
+    def test_distinguishes_uninstalled_fence_from_unresolved_trial(self):
+        for rows, message, queries in ((["1"], "fence is not installed", 1),
+                                       (["1\nready", "1"], "trial ACL requires recovery", 2),
+                                       (["1\nready", "closed"], "trial ACL requires recovery", 2)):
+            with self.subTest(rows=rows):
+                provision = Mock(config={"role": "fugue_observation_test"})
+                provision.sql.side_effect = rows
+                with self.assertRaisesRegex(ProvisionError, message):
+                    compare.require_closed_trial_acl(provision, ("test-primary", "bound-pod"))
+                self.assertEqual(provision.sql.call_count, queries)
+
+
 class ComparisonSnapshotTest(TestCase):
     def setUp(self):
         self.now = 1000
