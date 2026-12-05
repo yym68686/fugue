@@ -22,6 +22,18 @@ if [[ "$(psql "$FUGUE_STORE_TEST_POSTGRES" -XAtqc "select count(*) from pg_class
 fi
 FUGUE_DATABASE_URL="$FUGUE_STORE_TEST_POSTGRES" go run ./cmd/fugue-store-setup
 psql "$FUGUE_STORE_TEST_POSTGRES" -Xq -v ON_ERROR_STOP=1 -f internal/schemamigrate/compiler_input_zero_temp.sql
+(
+  preview_dsn=$(python3 -B - "$FUGUE_STORE_TEST_POSTGRES" <<'PY'
+import sys
+from urllib.parse import urlsplit, urlunsplit
+
+print(urlunsplit(urlsplit(sys.argv[1])._replace(path="/fugue_guardian_preview_test")))
+PY
+  )
+  psql "$FUGUE_STORE_TEST_POSTGRES" -Xqw -v ON_ERROR_STOP=1 -c 'CREATE DATABASE fugue_guardian_preview_test'
+  trap 'psql "$FUGUE_STORE_TEST_POSTGRES" -Xqw -v ON_ERROR_STOP=1 -c "DROP DATABASE fugue_guardian_preview_test WITH (FORCE)"' EXIT
+  FUGUE_GUARDIAN_PREVIEW_TEST_DSN="$preview_dsn" python3 -B -m unittest scripts.test_provision_guardian_route_recovery_preview
+)
 export FUGUE_DATA_CREDENTIAL_ENCRYPTION_KEY=local-disposable-postgres-fixture-key
 FUGUE_TEST_DATABASE_URL="$FUGUE_STORE_TEST_POSTGRES" \
   go test -count=1 -timeout 1m ./internal/{schemamigrate,store} \

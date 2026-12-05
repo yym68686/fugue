@@ -359,9 +359,18 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	expectedJobs = append(expectedJobs, "control_plane_cpu")
 	expectedJobs = append(expectedJobs, "deploy_direct_observation")
 	expectedJobs = append(expectedJobs, "origin_vip_admission_foundation", "origin_vip_authority_trust")
+	expectedJobs = append(expectedJobs, "guardian_route_preview_database")
 	sort.Strings(expectedJobs)
 	if !reflect.DeepEqual(jobKeys, expectedJobs) {
 		t.Fatalf("CI job inventory is not the single component pipeline: %v", jobKeys)
+	}
+	previewDB := yamlMappingValue(t, jobs, "guardian_route_preview_database")
+	previewGuard := yamlMappingValue(t, previewDB, "if").Value
+	if yamlMappingValue(t, previewDB, "needs").Value != "prepush" ||
+		yamlMappingValue(t, previewDB, "environment").Value != "production" ||
+		!strings.Contains(previewGuard, "github.event_name == 'push' && github.ref == 'refs/heads/main'") ||
+		!strings.Contains(previewGuard, "needs.prepush.result == 'success' && needs.prepush.outputs.guardian_route_preview_database == 'true'") {
+		t.Fatal("route preview database capability must require an explicit declaration on main")
 	}
 	passiveTrial := yamlMappingValue(t, jobs, "passive_asn_comparison_trial")
 	trialQueue := yamlMappingValue(t, passiveTrial, "concurrency")

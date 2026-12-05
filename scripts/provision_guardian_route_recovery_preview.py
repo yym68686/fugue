@@ -1,0 +1,150 @@
+"""Provision only the read capability for Guardian's route schedule comparison."""
+
+import argparse
+import json
+from pathlib import Path
+import re
+
+from scripts.provision_observation_worker_database import Provision, ProvisionError, SCHEMA as BASE_SCHEMA, UID, parse_config
+
+
+SCHEMA = "fugue.guardian-route-recovery-preview-database/v1"
+ROLE = "fugue_guardian_route_preview"
+SECRET = "fugue-guardian-route-preview-database"
+SQL_SCHEMA = "fugue_platform_ownership"
+SIGNATURES = ("read_route_projection_v1()", "preview_route_last_attempt_v1(text)")
+ZERO_TEMP_SQL = Path(__file__).resolve().parents[1] / "internal/schemamigrate/compiler_input_zero_temp.sql"
+
+
+def parse_preview_config(raw):
+    if (not isinstance(raw, dict) or raw.get("schema") != SCHEMA
+            or raw.get("role") != ROLE or raw.get("secret") != SECRET):
+        raise ProvisionError("invalid Guardian route preview database declaration")
+    parse_config({**raw, "schema": BASE_SCHEMA, "role": "fugue_observation_validation"})
+    return raw
+
+
+class PreviewProvision(Provision):
+    validate_config = staticmethod(parse_preview_config)
+    binding_annotation = "fugue.pro/guardian-route-preview-database-binding"
+    success_message = "Guardian route recovery preview reader provisioned; writer ownership unchanged"
+
+    def role_sql(self, uid, verifier):
+        if (not re.fullmatch(UID, uid) or not re.fullmatch(
+                r"SCRAM-SHA-256\$4096:[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+", verifier)):
+            raise ProvisionError("invalid Guardian route preview credential binding")
+        marker = f"{SCHEMA}:{uid}"
+        capabilities = ", ".join(f"'{SQL_SCHEMA}.{name}'" for name in SIGNATURES)
+        grants = ", ".join(f"{SQL_SCHEMA}.{name}" for name in SIGNATURES)
+        # The cluster-wide no-argument compiler guard can only set the
+        # caller's transaction-local temp_file_limit to zero. Reject other
+        # PUBLIC definer functions, including replacements of that guard.
+        raw = ZERO_TEMP_SQL.read_text()
+        if raw.count("$zero_temp$") != 2:
+            raise ProvisionError("invalid compiler input guard definition")
+        zero_temp_body = raw.split("$zero_temp$")[1]
+        return f"""
+BEGIN;
+SET LOCAL lock_timeout = '250ms';
+SET LOCAL statement_timeout = '8s';
+SET LOCAL log_statement = 'none';
+SET LOCAL log_min_error_statement = 'panic';
+SET LOCAL search_path = pg_catalog;
+{self.identity_sql()}
+SELECT 1 / CASE WHEN pg_try_advisory_xact_lock(
+    hashtextextended('fugue/platform-recovery-standby-schema/v1', 0)) THEN 1 ELSE 0 END;
+DO $preview$
+DECLARE
+    saved pg_roles%ROWTYPE;
+    home pg_namespace%ROWTYPE;
+    allowed oid[] := ARRAY[{capabilities}]::regprocedure[]::oid[];
+BEGIN
+    SELECT * INTO STRICT home FROM pg_namespace WHERE nspname = '{SQL_SCHEMA}';
+    IF (SELECT count(*) FROM {SQL_SCHEMA}.standby_installation WHERE version=1) <> 1
+       OR EXISTS (SELECT FROM {SQL_SCHEMA}.writer WHERE lane='offline-recovery')
+       OR EXISTS (SELECT FROM pg_proc p
+           CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) a
+           WHERE p.oid=ANY(allowed) AND a.grantee=0 AND a.privilege_type='EXECUTE')
+       OR (SELECT count(*) FROM pg_proc p WHERE p.oid=ANY(allowed) AND p.pronamespace=home.oid
+           AND p.proowner=home.nspowner AND p.prosecdef AND p.provolatile='s'
+           AND p.proconfig=ARRAY['search_path=pg_catalog']) <> cardinality(allowed) THEN
+        RAISE EXCEPTION 'Guardian route preview requires the database standby';
+    END IF;
+
+    SELECT * INTO saved FROM pg_roles WHERE rolname='{ROLE}';
+    IF NOT FOUND THEN
+        CREATE ROLE {ROLE} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS
+            CONNECTION LIMIT 2 PASSWORD '{verifier}';
+        ALTER ROLE {ROLE} SET default_transaction_read_only TO on;
+        COMMENT ON ROLE {ROLE} IS '{marker}';
+        GRANT USAGE ON SCHEMA {SQL_SCHEMA} TO {ROLE};
+        GRANT EXECUTE ON FUNCTION {grants} TO {ROLE};
+        SELECT * INTO STRICT saved FROM pg_roles WHERE rolname='{ROLE}';
+    END IF;
+
+    IF shobj_description(saved.oid,'pg_authid') IS DISTINCT FROM '{marker}'
+       OR NOT saved.rolcanlogin OR saved.rolconnlimit<>2 OR saved.rolvaliduntil IS NOT NULL
+       OR saved.rolinherit OR saved.rolsuper OR saved.rolcreatedb OR saved.rolcreaterole
+       OR saved.rolbypassrls OR saved.rolreplication
+       OR EXISTS (SELECT FROM pg_auth_members m WHERE saved.oid IN (m.roleid,m.member))
+       OR (SELECT array_agg(setting ORDER BY setting)
+           FROM pg_db_role_setting cfg CROSS JOIN LATERAL unnest(cfg.setconfig) AS setting
+           WHERE cfg.setrole=saved.oid AND cfg.setdatabase=0)
+            IS DISTINCT FROM ARRAY['default_transaction_read_only=on']
+       OR EXISTS (SELECT FROM pg_db_role_setting cfg WHERE cfg.setrole=saved.oid AND cfg.setdatabase<>0)
+       OR NOT has_schema_privilege(saved.oid,home.oid,'USAGE')
+       OR EXISTS (SELECT FROM pg_namespace n WHERE n.nspname NOT LIKE 'pg_temp_%'
+           AND n.nspname NOT LIKE 'pg_toast_temp_%' AND has_schema_privilege(saved.oid,n.oid,'CREATE'))
+       OR has_schema_privilege(saved.oid,home.oid,'USAGE WITH GRANT OPTION')
+       OR has_database_privilege(saved.oid,current_database(),'CREATE')
+       OR EXISTS (SELECT FROM pg_proc p WHERE
+           (p.pronamespace=home.oid AND
+                (p.oid=ANY(allowed)) IS DISTINCT FROM has_function_privilege(saved.oid,p.oid,'EXECUTE'))
+           OR (p.oid=ANY(allowed) AND has_function_privilege(saved.oid,p.oid,'EXECUTE WITH GRANT OPTION'))
+           OR (p.pronamespace<>home.oid AND p.prosecdef
+               AND p.pronamespace NOT IN ('pg_catalog'::regnamespace,'information_schema'::regnamespace)
+               AND has_schema_privilege(saved.oid,p.pronamespace,'USAGE')
+               AND has_function_privilege(saved.oid,p.oid,'EXECUTE')
+               AND NOT (p.oid IS NOT DISTINCT FROM to_regprocedure('fugue_input_safety.zero_temp_v1()')
+                   AND EXISTS (SELECT FROM pg_namespace n JOIN pg_roles r ON r.oid=n.nspowner
+                       WHERE n.oid=p.pronamespace AND r.rolsuper AND p.proowner=r.oid
+                       AND NOT EXISTS (SELECT FROM aclexplode(COALESCE(n.nspacl,acldefault('n',n.nspowner))) acl
+                           LEFT JOIN pg_roles grantee ON grantee.oid=acl.grantee
+                           WHERE acl.privilege_type='CREATE' AND NOT COALESCE(grantee.rolsuper,false)))
+                   AND p.prokind='f' AND p.prorettype='void'::regtype AND p.provolatile='v' AND p.proparallel='u'
+                   AND p.prolang=(SELECT oid FROM pg_language WHERE lanname='plpgsql')
+                   AND p.proconfig=ARRAY['search_path=pg_catalog']
+                   AND p.prosrc=$guard_body${zero_temp_body}$guard_body$)))
+       OR EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+           WHERE n.nspname NOT IN ('pg_catalog','information_schema','pg_toast')
+               AND ((c.relkind IN ('r','p','v','m','f') AND
+                   (has_any_column_privilege(saved.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')
+                        OR has_table_privilege(saved.oid,c.oid,'DELETE,TRUNCATE,TRIGGER')))
+                   OR (c.relkind='S' AND has_sequence_privilege(saved.oid,c.oid,'SELECT,UPDATE,USAGE')))) THEN
+        RAISE EXCEPTION 'Guardian route preview login or read-only capability did not match';
+    END IF;
+END
+$preview$;
+COMMIT;
+"""
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("declaration", type=Path)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--validate", action="store_true")
+    mode.add_argument("--apply", action="store_true")
+    args = parser.parse_args()
+    try:
+        provision = PreviewProvision(json.loads(args.declaration.read_text()))
+        if args.apply:
+            provision.run()
+    except ProvisionError as err:
+        parser.exit(1, f"Guardian route recovery preview provisioning refused: {err}\n")
+    except (KeyError, TypeError, ValueError, OSError):
+        parser.exit(1, "Guardian route recovery preview target is malformed or unavailable\n")
+
+
+if __name__ == "__main__":
+    main()
