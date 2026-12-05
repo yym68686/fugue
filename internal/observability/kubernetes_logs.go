@@ -98,6 +98,7 @@ func newKubernetesLogCollector(p *Pipeline) (*kubernetesLogCollector, error) {
 			return nil, err
 		}
 		collector.checkpoint.directory = p.cfg.LogCheckpointDirectory
+		collector.checkpoint.writeLease = p.cfg.LogCheckpointWriteMode == "lease"
 		collector.checkpoint.preReadBudget = min(p.cfg.KubernetesLogPollInterval, time.Minute) + 2*logCheckpointAPIBudget
 		collector.deliveries = &logDeliveryTracker{}
 	} else if p.cfg.LogCheckpointDirectory != "" {

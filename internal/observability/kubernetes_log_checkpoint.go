@@ -62,6 +62,7 @@ type logCheckpoint struct {
 	directory    string
 	lease        *coordinationv1.Lease
 	acquired     bool
+	writeLease   bool // Volume-backed rollback floor: reads both formats, writes legacy.
 	// Maximum interval until the pre-read checkpoint CAS, including its
 	// API request budget. Zero retains the unconditional acquire renewal.
 	preReadBudget time.Duration
@@ -208,12 +209,20 @@ func (s *logCheckpoint) save(ctx context.Context, state logCheckpointState, now 
 		if live.UID != current.UID || live.ResourceVersion != current.ResourceVersion {
 			return errLogCheckpointOwnership
 		}
-		pointer, writeErr := s.stageDiskCheckpoint(current, raw)
-		if writeErr != nil {
-			return writeErr
+		if s.writeLease {
+			// Use the same lock and resourceVersion fence to hand off from
+			// the selected disk slot. The old pointer remains authoritative
+			// until the API accepts the complete lease-format checkpoint.
+			current.Annotations[logCheckpointAnnotation] = string(raw)
+			delete(current.Annotations, logCheckpointPointerAnnotation)
+		} else {
+			pointer, writeErr := s.stageDiskCheckpoint(current, raw)
+			if writeErr != nil {
+				return writeErr
+			}
+			current.Annotations[logCheckpointPointerAnnotation] = pointer
+			delete(current.Annotations, logCheckpointAnnotation)
 		}
-		current.Annotations[logCheckpointPointerAnnotation] = pointer
-		delete(current.Annotations, logCheckpointAnnotation)
 	} else {
 		if current.Annotations[logCheckpointPointerAnnotation] != "" {
 			return errors.New("refusing to overwrite external log checkpoint without its directory")

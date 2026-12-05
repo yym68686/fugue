@@ -26,7 +26,17 @@ The collector will not initialize from an absent Lease or an absent or
 corrupt committed file. The data path is unchanged until node-local
 collection is available.
 
-The previous image cannot read an external pointer. For rollback, stop the
+Before enabling disk writes, release the same mount with
+`FUGUE_TELEMETRY_LOG_CHECKPOINT_WRITE_MODE=lease`. That predecessor continues
+writing the legacy Lease format and can also read the mounted disk format.
+Rollback to this exact mounted predecessor lets it resume from the committed
+disk slot and restore the Lease format through a fenced CAS. Keep the mount
+and contents until rollback has verified the legacy payload and a successful
+log-collection cycle. In either direction verify the format on the Lease
+and that `fugue_telemetry_pipeline_kubernetes_log_checkpoint_last_saved_timestamp_seconds`
+advances on the selected Pod. HTTP readiness only proves it can receive
+telemetry, not that it has acquired the collector Lease. An image without the mount cannot read an external
+pointer. For recovery to such an image, stop the
 disk-backed collector and use the current binary's one-shot
 `restore-log-checkpoint-to-lease` command in an approved maintenance Job with
 the same directory, Lease settings and service account. The command starts no

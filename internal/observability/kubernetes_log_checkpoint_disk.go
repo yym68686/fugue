@@ -1,6 +1,7 @@
 package observability
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -13,21 +14,56 @@ import (
 	coordinationv1 "k8s.io/api/coordination/v1"
 )
 
+// VerifyLogCheckpointDirectory exercises the real mounted filesystem before
+// the replacement collector becomes ready, without touching the live slots.
+func VerifyLogCheckpointDirectory(directory string) error {
+	if err := validateLogCheckpointDirectory(directory); err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp(directory, ".volume-probe-")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = os.Remove(filepath.Join(tmp, "positions-a.json"))
+		_ = os.Remove(filepath.Join(tmp, ".positions.next"))
+		_ = os.Remove(filepath.Join(tmp, ".writer.lock"))
+		_ = os.Remove(tmp)
+	}()
+	probe := &logCheckpoint{directory: tmp}
+	unlock, err := probe.lockCheckpointDirectory()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	// A filesystem that accepts competing writers cannot safely fence slots.
+	if unexpectedUnlock, err := probe.lockCheckpointDirectory(); err == nil {
+		unexpectedUnlock()
+		return errors.New("log checkpoint volume did not enforce an exclusive lock")
+	}
+	raw := []byte(`{"v":1,"s":{}}`)
+	pointer, err := probe.stageDiskCheckpoint(&coordinationv1.Lease{}, raw)
+	if err != nil {
+		return err
+	}
+	got, err := probe.readDiskCheckpoint(pointer)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(got, raw) {
+		return errors.New("log checkpoint probe read different bytes than it wrote")
+	}
+	return nil
+}
+
 // The directory must be a dedicated, persistent filesystem with reliable
 // flock, atomic rename, and fsync semantics. Never share it between Leases.
 func (s *logCheckpoint) lockCheckpointDirectory() (func(), error) {
 	if s.directory == "" {
 		return func() {}, nil
 	}
-	if !filepath.IsAbs(s.directory) || filepath.Clean(s.directory) != s.directory || s.directory == string(filepath.Separator) {
-		return nil, errors.New("log checkpoint directory must be an absolute dedicated path")
-	}
-	info, err := os.Stat(s.directory)
-	if err != nil {
-		return nil, fmt.Errorf("stat log checkpoint directory: %w", err)
-	}
-	if !info.IsDir() || info.Mode().Perm()&0022 != 0 {
-		return nil, errors.New("log checkpoint directory must not allow group or other writes")
+	if err := validateLogCheckpointDirectory(s.directory); err != nil {
+		return nil, err
 	}
 	f, err := os.OpenFile(filepath.Join(s.directory, ".writer.lock"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
@@ -38,6 +74,20 @@ func (s *logCheckpoint) lockCheckpointDirectory() (func(), error) {
 		return nil, fmt.Errorf("lock log checkpoint directory: %w", err)
 	}
 	return func() { _ = f.Close() }, nil
+}
+
+func validateLogCheckpointDirectory(directory string) error {
+	if !filepath.IsAbs(directory) || filepath.Clean(directory) != directory || directory == string(filepath.Separator) {
+		return errors.New("log checkpoint directory must be an absolute dedicated path")
+	}
+	info, err := os.Lstat(directory)
+	if err != nil {
+		return fmt.Errorf("stat log checkpoint directory: %w", err)
+	}
+	if !info.IsDir() || info.Mode().Perm()&0022 != 0 {
+		return errors.New("log checkpoint directory must be a real directory without group or other writes")
+	}
+	return nil
 }
 
 func logCheckpointSlot(pointer string) (name, digest string, err error) {

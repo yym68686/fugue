@@ -7,12 +7,82 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
 	coordinationv1 "k8s.io/api/coordination/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
+
+func TestLogCheckpointVolumeProbePreservesLiveFiles(t *testing.T) {
+	dir := t.TempDir()
+	name := filepath.Join(dir, "positions-a.json")
+	if err := os.WriteFile(name, []byte("already-committed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyLogCheckpointDirectory(dir); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(name); err != nil || string(raw) != "already-committed" {
+		t.Fatalf("probe changed live data: %s %v", raw, err)
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 1 {
+		t.Fatalf("probe left scratch state: %v %v", files, err)
+	}
+	if err := VerifyLogCheckpointDirectory(filepath.Join(dir, "unmounted")); err == nil {
+		t.Fatal("probe accepted a missing directory")
+	}
+}
+
+func TestLogCheckpointCompatiblePredecessorRecoversFromActivatedSuccessor(t *testing.T) {
+	ctx, now, api := t.Context(), time.Now().UTC(), &checkpointLeaseAPI{}
+	legacy := checkpointStore(t, api)
+	state, ok, err := legacy.acquire(ctx, now)
+	if !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if err := legacy.save(ctx, state, now, true); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	compatible := checkpointStore(t, api)
+	compatible.directory, compatible.writeLease = dir, true
+	if _, ok, err = compatible.acquire(ctx, now); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if err := compatible.save(ctx, state, now, true); err != nil || api.lease.Annotations[logCheckpointPointerAnnotation] != "" {
+		t.Fatalf("compatibility release changed the checkpoint format: %v", err)
+	}
+	disk := checkpointStore(t, api)
+	disk.directory = dir
+	if _, ok, err = disk.acquire(ctx, now); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	state.Sources[logCheckpointKey("acknowledged-after-activation")] = logCheckpointPosition{Time: now.UnixNano(), Visited: now.Unix()}
+	if err := disk.save(ctx, state, now, true); err != nil {
+		t.Fatal(err)
+	}
+	rollback := checkpointStore(t, api)
+	rollback.directory, rollback.writeLease = dir, true
+	got, ok, err := rollback.acquire(ctx, now)
+	if !ok || err != nil || !reflect.DeepEqual(got, state) {
+		t.Fatalf("rollback did not adopt committed disk positions: %v %v %v", got, ok, err)
+	}
+	rollback.client = rejectCheckpointCommit{api, func(*coordinationv1.Lease) bool { return true }}
+	pointer := api.lease.Annotations[logCheckpointPointerAnnotation]
+	if err := rollback.save(ctx, got, now, false); err == nil || api.lease.Annotations[logCheckpointPointerAnnotation] != pointer {
+		t.Fatalf("failed handoff changed durable position: %v", err)
+	}
+	rollback.client = api
+	if err := rollback.save(ctx, got, now, true); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err = checkpointStore(t, api).acquire(ctx, now)
+	if !ok || err != nil || !reflect.DeepEqual(got, state) {
+		t.Fatalf("legacy collector did not receive exact progress: %v %v %v", got, ok, err)
+	}
+}
 
 type rejectCheckpointCommit struct {
 	*checkpointLeaseAPI

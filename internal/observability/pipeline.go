@@ -609,6 +609,21 @@ func (p *Pipeline) PrometheusMetrics() string {
 	_, _ = fmt.Fprintln(&b, "# HELP fugue_telemetry_pipeline_kubernetes_log_pods All namespace/label-matched pods in the last complete discovery, including unstarted pods.")
 	_, _ = fmt.Fprintln(&b, "# TYPE fugue_telemetry_pipeline_kubernetes_log_pods gauge")
 	_, _ = fmt.Fprintf(&b, "fugue_telemetry_pipeline_kubernetes_log_pods %d\n", snap.KubernetesLogPods)
+	// Verify checkpoint progress separately from HTTP readiness. In a rolling
+	// replacement the new Pod must serve OTLP before the old Pod releases the
+	// collector lease, so gating readiness on ownership would deadlock rollout.
+	p.sourceObservationMu.Lock()
+	checkpoint := p.sourceCheckpoint
+	p.sourceObservationMu.Unlock()
+	if p.cfg.LogCheckpointName != "" && p.cfg.KubernetesLogsEnabled {
+		lastSaved := int64(0)
+		if !checkpoint.LastSavedAt.IsZero() {
+			lastSaved = checkpoint.LastSavedAt.Unix()
+		}
+		_, _ = fmt.Fprintln(&b, "# HELP fugue_telemetry_pipeline_kubernetes_log_checkpoint_last_saved_timestamp_seconds Time of the last completed checkpoint save cycle; zero before the first success.")
+		_, _ = fmt.Fprintln(&b, "# TYPE fugue_telemetry_pipeline_kubernetes_log_checkpoint_last_saved_timestamp_seconds gauge")
+		_, _ = fmt.Fprintf(&b, "fugue_telemetry_pipeline_kubernetes_log_checkpoint_last_saved_timestamp_seconds %d\n", lastSaved)
+	}
 	for _, metric := range []struct {
 		name  string
 		help  string

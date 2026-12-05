@@ -57,6 +57,7 @@ type Config struct {
 	LogCheckpointNamespace         string
 	LogCheckpointName              string
 	LogCheckpointDirectory         string
+	LogCheckpointWriteMode         string
 	BatchSize                      int
 	MaxPayloadBytes                int64
 	ClickHouseQueryMaxPayloadBytes int64
@@ -117,6 +118,7 @@ func (c Config) Normalize() Config {
 	c.LogCheckpointNamespace = strings.TrimSpace(c.LogCheckpointNamespace)
 	c.LogCheckpointName = strings.TrimSpace(c.LogCheckpointName)
 	c.LogCheckpointDirectory = strings.TrimSpace(c.LogCheckpointDirectory)
+	c.LogCheckpointWriteMode = strings.TrimSpace(c.LogCheckpointWriteMode)
 	c.Identity = c.Identity.Normalize()
 	if c.Retention <= 0 {
 		c.Retention = DefaultRetention
@@ -295,6 +297,9 @@ func (c Config) Validate() error {
 	}
 	if d := c.LogCheckpointDirectory; d != "" && (c.LogCheckpointName == "" || !filepath.IsAbs(d) || filepath.Clean(d) != d || filepath.Dir(d) == d) {
 		return fmt.Errorf("log checkpoint directory must be an absolute dedicated directory with a configured Lease")
+	}
+	if mode := c.LogCheckpointWriteMode; mode != "" && (mode != "lease" || c.LogCheckpointDirectory == "") {
+		return fmt.Errorf("log checkpoint write mode must be unset or 'lease' with a configured checkpoint directory")
 	}
 	if c.LogCheckpointName != "" && c.KubernetesLogsEnabled && !c.HasExporters() {
 		return fmt.Errorf("durable Kubernetes log collection requires an exporter")

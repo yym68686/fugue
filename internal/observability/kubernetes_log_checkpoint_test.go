@@ -91,6 +91,23 @@ func checkpointStore(t *testing.T, api *checkpointLeaseAPI) *logCheckpoint {
 	return store
 }
 
+func TestLogCheckpointProgressMetricSeparatesSuccessFromReadiness(t *testing.T) {
+	const metric = "fugue_telemetry_pipeline_kubernetes_log_checkpoint_last_saved_timestamp_seconds "
+	p := NewPipeline(Config{KubernetesLogsEnabled: true, LogCheckpointName: "log-cursors", LogCheckpointNamespace: "system"}, nil)
+	if !strings.Contains(p.PrometheusMetrics(), "\n"+metric+"0\n") {
+		t.Fatal("a running but not yet saving collector must report zero")
+	}
+	p.sourceCheckpoint.LastSavedAt = time.Unix(123, 0)
+	p.sourceCheckpoint.State = "unavailable"
+	if !strings.Contains(p.PrometheusMetrics(), "\n"+metric+"123\n") {
+		t.Fatal("a failed cycle must not advance or clear the last success timestamp")
+	}
+	p = NewPipeline(Config{}, nil)
+	if strings.Contains(p.PrometheusMetrics(), metric) {
+		t.Fatal("an exporter without a configured log checkpoint must not emit the metric")
+	}
+}
+
 func TestLogCheckpointReusesLeaseOnlyWithSufficientTimeBeforePreReadSave(t *testing.T) {
 	api := &checkpointLeaseAPI{}
 	store := checkpointStore(t, api)

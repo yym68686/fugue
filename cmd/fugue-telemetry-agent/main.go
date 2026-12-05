@@ -37,6 +37,7 @@ func main() {
 	observabilityConfig.LogCheckpointNamespace = strings.TrimSpace(os.Getenv("FUGUE_TELEMETRY_LOG_CHECKPOINT_NAMESPACE"))
 	observabilityConfig.LogCheckpointName = strings.TrimSpace(os.Getenv("FUGUE_TELEMETRY_LOG_CHECKPOINT_NAME"))
 	observabilityConfig.LogCheckpointDirectory = strings.TrimSpace(os.Getenv("FUGUE_TELEMETRY_LOG_CHECKPOINT_DIRECTORY"))
+	observabilityConfig.LogCheckpointWriteMode = strings.TrimSpace(os.Getenv("FUGUE_TELEMETRY_LOG_CHECKPOINT_WRITE_MODE"))
 	if len(os.Args) > 1 {
 		if len(os.Args) != 2 || os.Args[1] != "restore-log-checkpoint-to-lease" {
 			log.Fatal("unsupported telemetry agent argument")
@@ -49,6 +50,12 @@ func main() {
 		}
 		log.Print("verified legacy log checkpoint is present in its ownership Lease")
 		return
+	}
+	if dir := observabilityConfig.LogCheckpointDirectory; dir != "" {
+		if err := observability.VerifyLogCheckpointDirectory(dir); err != nil {
+			log.Fatalf("log checkpoint volume verification failed: %v", err)
+		}
+		log.Print("verified log checkpoint volume lock, durable rename and readback")
 	}
 	logger := log.Default()
 	if requested := cfg.Observability.Normalize().KubernetesLogMaxPods; requested != observabilityConfig.KubernetesLogMaxPods {
