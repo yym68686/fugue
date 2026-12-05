@@ -6,11 +6,14 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -161,4 +164,83 @@ func TestRelayTLSRequiresTrustedExactScraperIdentity(t *testing.T) {
 			}
 		})
 	}
+	t.Run("replace trust without restarting the listener", func(t *testing.T) {
+		dir := t.TempDir()
+		pair := leaf(7, "relay.example", x509.ExtKeyUsageServerAuth, trusted, trustedKey)
+		key, err := x509.MarshalPKCS8PrivateKey(pair.PrivateKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		publish := func(generation string, ca *x509.Certificate) {
+			t.Helper()
+			path := filepath.Join(dir, generation)
+			if err := os.Mkdir(path, 0700); err != nil {
+				t.Fatal(err)
+			}
+			for name, block := range map[string]*pem.Block{
+				"tls.crt":       {Type: "CERTIFICATE", Bytes: pair.Certificate[0]},
+				"tls.key":       {Type: "PRIVATE KEY", Bytes: key},
+				"client-ca.crt": {Type: "CERTIFICATE", Bytes: ca.Raw},
+			} {
+				if err := os.WriteFile(filepath.Join(path, name), pem.EncodeToMemory(block), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			next := filepath.Join(dir, "..data-next")
+			if err := os.Symlink(generation, next); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(next, filepath.Join(dir, "..data")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		publish("..2026_01_02_00_00_01.1001", trusted)
+		cfg, err := projectedRelayTLS(dir, "scraper.example")
+		if err != nil {
+			t.Fatal(err)
+		}
+		server := httptest.NewUnstartedServer(nil)
+		server.Config = relayServer(cfg, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.ProtoMajor != 1 {
+				t.Error("expected one authenticated HTTP/1.1 scrape per TLS connection")
+			}
+			_, _ = io.WriteString(w, "ok")
+		}))
+		server.TLS = cfg
+		server.StartTLS()
+		defer server.Close()
+		makeClient := func(pair tls.Certificate) *http.Client {
+			transport := &http.Transport{TLSClientConfig: &tls.Config{
+				MinVersion: tls.VersionTLS13, ServerName: "relay.example", RootCAs: roots,
+				Certificates: []tls.Certificate{pair}, ClientSessionCache: tls.NewLRUClientSessionCache(2),
+			}}
+			t.Cleanup(transport.CloseIdleConnections)
+			return &http.Client{Transport: transport, Timeout: 3 * time.Second}
+		}
+		expect := func(client *http.Client, ok bool) {
+			t.Helper()
+			resp, err := client.Get(server.URL + "/metrics")
+			if err == nil {
+				_, readErr := io.ReadAll(resp.Body)
+				_ = resp.Body.Close()
+				if readErr != nil || resp.StatusCode != 200 || !resp.Close {
+					t.Fatalf("invalid authenticated scrape: status=%d close=%v read=%v", resp.StatusCode, resp.Close, readErr)
+				}
+			}
+			if (err == nil) != ok {
+				t.Fatalf("expected authenticated=%v: %v", ok, err)
+			}
+		}
+		oldClient := makeClient(leaf(8, "scraper.example", x509.ExtKeyUsageClientAuth, trusted, trustedKey))
+		newClient := makeClient(leaf(9, "scraper.example", x509.ExtKeyUsageClientAuth, foreign, foreignKey))
+		expect(oldClient, true)
+		expect(newClient, false)
+		publish("..2026_01_02_00_00_02.1002", foreign)
+		expect(oldClient, false)
+		expect(newClient, true)
+		if err := os.Remove(filepath.Join(dir, "..data")); err != nil {
+			t.Fatal(err)
+		}
+		expect(newClient, false)
+	})
 }

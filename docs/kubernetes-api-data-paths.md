@@ -74,6 +74,13 @@ than serving stale samples if etcd cannot respond. The host-pressure endpoint
 does not query etcd; scrape it as a separate job so that a busy or failed
 etcd connection does not hide host stalls. Neither endpoint calls kubelet.
 
+For Kubernetes Secret volumes use `--projected-tls-dir` with the three
+files in the same projection. Every scrape authenticates against a single
+atomic generation; the relay does not keep old CA state or allow a pooled
+TLS connection to carry unlimited scrapes after trust changes. A narrow
+read-only image is defined by `Dockerfile.etcd-metrics-relay`. The build
+definition does not publish an endpoint or enroll a Prometheus target.
+
 For a test deployment, build `./cmd/fugue-etcd-metrics-relay` and run it as
 an unprivileged host service, with explicit `-listen`, `-tls-cert`,
 `-tls-key`, `-client-ca`, and `-client-name`. Bind only an independently

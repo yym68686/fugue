@@ -1,0 +1,14 @@
+FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS build
+ARG TARGETOS
+ARG TARGETARCH
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd/fugue-etcd-metrics-relay ./cmd/fugue-etcd-metrics-relay
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -trimpath -o /out/fugue-etcd-metrics-relay ./cmd/fugue-etcd-metrics-relay
+
+FROM scratch
+USER 65532:65532
+COPY --from=build /out/fugue-etcd-metrics-relay /fugue-etcd-metrics-relay
+ENTRYPOINT ["/fugue-etcd-metrics-relay"]
