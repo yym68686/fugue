@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Declare isolated Front probe listeners; public serving ports are forbidden."""
 import argparse
+import copy
 import datetime
 import hashlib
 import ipaddress
@@ -24,6 +25,15 @@ FOLLOWS_SERVING = "transport.fugue.dev/follows-serving-uid"
 
 def digest(value):
     return "sha256:" + hashlib.sha256(front.canonical(value).encode()).hexdigest()
+
+
+def service_projection(spec, *, probe=False):
+    keys = ["type", "selector", "ports", "externalIPs", "externalTrafficPolicy", "publishNotReadyAddresses"]
+    if probe:
+        keys.append("internalTrafficPolicy")
+    result = {key: copy.deepcopy(spec.get(key)) for key in keys}
+    result["publishNotReadyAddresses"] = bool(result["publishNotReadyAddresses"])
+    return result
 
 
 def kubectl(*args, body=None):

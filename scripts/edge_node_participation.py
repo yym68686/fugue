@@ -8,7 +8,6 @@ import urllib.request
 from scripts.configure_edge_release_hold import ANNOTATION, hold
 from scripts import observe_front_candidate as front
 from scripts import reconcile_front_probe_transport as kube
-from scripts import replace_front_executor as replacement
 from scripts import stage_front_serving_transport as stage
 
 STATE = "fugue.io/automatic-edge-participation"
@@ -74,7 +73,7 @@ def require_isolated_service(namespace, svc, node, *, allow_serving=False):
     """An Unknown Node or one failed HTTP probe alone is not a traffic fence."""
     meta, spec = svc["metadata"], svc["spec"]
     if (spec["selector"].get("fugue.io/edge-node") != node or
-            meta["annotations"].get(stage.DIGEST) != kube.digest(replacement.projection(spec))):
+            meta["annotations"].get(stage.DIGEST) != kube.digest(kube.service_projection(spec))):
         raise ValueError("Cannot isolate a peer without its exact node-local public transport")
     slices = items(front.read("get", "endpointslices", "-n", namespace,
                               "-l", "kubernetes.io/service-name=" + meta["name"], "-o", "json"))

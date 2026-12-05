@@ -7,7 +7,6 @@ import time
 
 from scripts import reconcile_dns_transport as dns_transport
 from scripts import reconcile_front_probe_transport as transport
-from scripts import replace_front_executor as front_transport
 from scripts import stage_front_serving_transport as front_stage
 from scripts.passive_asn_inventory_access import valid_node
 from scripts.provision_observation_worker_database import NAME, UID, ProvisionError
@@ -124,14 +123,14 @@ def select_transport(services, role, addresses):
             if not any(p["port"] == 443 and p.get("protocol") == "TCP" for p in ports):
                 continue
             manager = front_stage.MANAGER
-            projected = front_transport.projection(spec)
+            projected = transport.service_projection(spec)
             if annotations.get("transport.fugue.dev/phase") != "serving":
                 raise ProvisionError("Passive ASN Front transport is not serving")
         else:
             manager = dns_transport.MANAGER
             if labels.get("app.kubernetes.io/managed-by") != manager or not any(p["port"] == 53 for p in ports):
                 continue
-            projected = front_transport.projection(spec, probe=True)
+            projected = transport.service_projection(spec, probe=True)
             if (len(spec.get("externalIPs", [])) != 1 or len(ports) != 2 or
                     {p.get("protocol") for p in ports if p["port"] == 53} != {"TCP", "UDP"}
                     or spec.get("internalTrafficPolicy") != "Local"):

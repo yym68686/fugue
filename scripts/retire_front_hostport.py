@@ -16,7 +16,6 @@ from contextlib import ExitStack, closing
 from scripts import front_connection_witness as connection
 from scripts import observe_front_candidate as front
 from scripts import reconcile_front_probe_transport as kube
-from scripts import replace_front_executor as replacement
 from scripts import stage_front_serving_transport as stage
 
 GEN = "transport.fugue.dev/front-hostport-retirement"
@@ -247,7 +246,7 @@ class Cluster:
         for key, service in (("serving", svc), ("probe", probe)):
             p, meta, spec = c[key], service["metadata"], service["spec"]
             is_probe = key == "probe"
-            projected = replacement.projection(spec, probe=is_probe)
+            projected = kube.service_projection(spec, probe=is_probe)
             require(meta["uid"] == p["uid"] and not meta.get("deletionTimestamp") and meta["annotations"][kube.GENERATION] == str(p["generation"])
                     and meta["annotations"][kube.DIGEST] == kube.digest(projected) and spec["externalIPs"] == [c["address"]]
                     and meta["labels"]["app.kubernetes.io/managed-by"] == (kube.MANAGER if is_probe else stage.MANAGER)
