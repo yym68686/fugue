@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"reflect"
 	"regexp"
 	"sort"
@@ -30,6 +31,15 @@ var rotationSuffix = regexp.MustCompile("^[0-9]{8}-[0-9]{6}$")
 // The Pod UID and container restart number bind retained files to the same
 // source as the API cursor. No caller-supplied path is accepted.
 func rotationLogDirectory(t kubernetesLogTarget) (string, string, bool) {
+	relative, prefix, ok := rotationLogIdentity(t)
+	if !ok {
+		return "", "", false
+	}
+	parts := strings.Split(relative, "/")
+	return "/api/v1/nodes/" + url.PathEscape(t.pod.Spec.NodeName) + "/proxy/logs/pods/" + url.PathEscape(parts[0]) + "/" + url.PathEscape(parts[1]) + "/", prefix, true
+}
+
+func rotationLogIdentity(t kubernetesLogTarget) (string, string, bool) {
 	if len(validation.IsDNS1123Subdomain(t.pod.Spec.NodeName)) != 0 || t.pod.Spec.NodeName == "" ||
 		len(validation.IsDNS1123Subdomain(t.pod.Name)) != 0 || t.pod.Name == "" ||
 		len(validation.IsDNS1123Label(t.pod.Namespace)) != 0 || t.pod.Namespace == "" ||
@@ -52,8 +62,7 @@ func rotationLogDirectory(t kubernetesLogTarget) (string, string, bool) {
 		if restart < 0 {
 			return "", "", false
 		}
-		path := "/api/v1/nodes/" + url.PathEscape(t.pod.Spec.NodeName) + "/proxy/logs/pods/" +
-			url.PathEscape(t.pod.Namespace+"_"+t.pod.Name+"_"+string(t.pod.UID)) + "/" + url.PathEscape(t.container) + "/"
+		path := t.pod.Namespace + "_" + t.pod.Name + "_" + string(t.pod.UID) + "/" + t.container
 		return path, strconv.Itoa(restart) + ".log", true
 	}
 	return "", "", false
@@ -85,7 +94,7 @@ func parseRotationLogFiles(body io.Reader, prefix string) ([]rotationLogFile, er
 	if len(raw) > 64<<10 {
 		return nil, rotationFailure("rotation_inventory_limit", "retained log directory exceeds bound")
 	}
-	files := map[string]string{}
+	names := make([]string, 0, 8)
 	z := html.NewTokenizer(strings.NewReader(string(raw)))
 	for {
 		kind := z.Next()
@@ -106,25 +115,32 @@ func parseRotationLogFiles(body io.Reader, prefix string) ([]rotationLogFile, er
 			if a.Key != "href" {
 				continue
 			}
-			name := a.Val
-			base := strings.TrimSuffix(name, ".gz")
-			if base != prefix {
-				suffix, found := strings.CutPrefix(base, prefix+".")
-				if !found || !rotationSuffix.MatchString(suffix) {
-					continue
-				}
-				if _, err := time.Parse("20060102-150405", suffix); err != nil {
-					continue
-				}
-			} else if name != prefix {
+			names = append(names, a.Val)
+		}
+	}
+	return selectRotationLogFiles(names, prefix)
+}
+
+func selectRotationLogFiles(names []string, prefix string) ([]rotationLogFile, error) {
+	files := map[string]string{}
+	for _, name := range names {
+		base := strings.TrimSuffix(name, ".gz")
+		if base != prefix {
+			suffix, found := strings.CutPrefix(base, prefix+".")
+			if !found || !rotationSuffix.MatchString(suffix) {
 				continue
 			}
-			if old := files[base]; old == "" || !strings.HasSuffix(name, ".gz") {
-				files[base] = name
+			if _, err := time.Parse("20060102-150405", suffix); err != nil {
+				continue
 			}
-			if len(files) > 16 {
-				return nil, rotationFailure("rotation_inventory_limit", "retained log file count exceeds bound")
-			}
+		} else if name != prefix {
+			continue
+		}
+		if old := files[base]; old == "" || !strings.HasSuffix(name, ".gz") {
+			files[base] = name
+		}
+		if len(files) > 16 {
+			return nil, rotationFailure("rotation_inventory_limit", "retained log file count exceeds bound")
 		}
 	}
 	if files[prefix] == "" {
@@ -205,6 +221,7 @@ type rotationLogReader struct {
 	current      io.ReadCloser
 	active       io.ReadCloser
 	get          func(string) (io.ReadCloser, error)
+	release      func() error
 	scanner      *bufio.Scanner
 	gzip         *gzip.Reader
 	maxLine      int
@@ -229,6 +246,10 @@ func (r *rotationLogReader) Close() error {
 		r.current.Close()
 		r.current = nil
 	}
+	if r.release != nil {
+		_ = r.release()
+		r.release = nil
+	}
 	return nil
 }
 
@@ -252,7 +273,7 @@ func (r *rotationLogReader) nextFile() error {
 		body, r.current = r.current, nil
 	} else {
 		body, err = r.get(f.name)
-		if apierrors.IsNotFound(err) {
+		if apierrors.IsNotFound(err) || errors.Is(err, os.ErrNotExist) {
 			if strings.HasSuffix(f.name, ".gz") {
 				f.name = f.base
 			} else {
