@@ -142,9 +142,17 @@ class ComparisonSnapshotTest(TestCase):
     def test_meaningful_comparison_does_not_claim_renewal_or_dns_parity(self):
         result = compare.verify_snapshot(render(self.metrics), self.now, owner="api")
         self.assertEqual(result["classification"], "matched")
+        self.assertEqual(result["collectionStartedAt"], 991)
         self.assertEqual(result["dnsReads"], 1)
         self.assertEqual(result["continuousCredentialRenewal"], "not_checked")
         self.assertEqual(result["dnsDecisionParity"], "not_checked")
+
+    def test_trial_requires_a_collection_started_after_the_acknowledged_grant(self):
+        raw = render(self.metrics)
+        self.assertEqual(compare.verify_snapshot(raw, self.now, owner="api", started_after=990)["collectionStartedAt"], 991)
+        for boundary in (991, 994, 1000, True, "990", 0):
+            with self.subTest(boundary=boundary), self.assertRaisesRegex(ProvisionError, "after the current access grant"):
+                compare.verify_snapshot(raw, self.now, owner="api", started_after=boundary)
 
     def test_cannot_replace_production_coverage_with_a_smaller_successful_comparison(self):
         raw = render(self.metrics)

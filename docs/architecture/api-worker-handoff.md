@@ -199,8 +199,10 @@ grant. The journal is released only after revocation is checked. The production
 entry point is not enabled: it must share one concurrency domain for comparison
 and recovery, and prove the original grant process and any in-flight requests
 have stopped before a replacement process compensates. The journal has no
-time-based takeover or expiry. A matched
-classification is not DNS decision parity or proof of ownership transfer.
+time-based takeover or expiry. Comparison metrics must come from a collection
+that started after the current database grant was confirmed, not merely from
+a recent result. A matched classification is not DNS decision parity or
+proof of ownership transfer.
 
 The production workflow can run the no-grant preflight on a declaration-only
 push to `deploy/environments/production/passive-asn-trial/preflight.json`.

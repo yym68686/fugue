@@ -23,13 +23,16 @@ class TrialTest(unittest.TestCase):
         self.inventory_grant_fails = False
         self.inventory_revocation_fails = False
         self.observation_fails = False
-        self.observation_result = {"owner": "api", "classification": "matched", "dnsDecisionParity": "not_checked"}
+        self.now = 200
+        self.observation_result = {"owner": "api", "classification": "matched", "dnsDecisionParity": "not_checked",
+                                   "collectionStartedAt": 201}
         self.config = {"role": "fugue_observation_test", "secret": "test-login"}
         self.journal = Mock()
         self.record = ({"runAttempt": "1234567/1", "secretUID": self.secret_uid}, {"uid": uid(4), "resourceVersion": "9"})
         self.journal.arm.return_value = self.record
         self.trial = trial.ComparisonTrial(self, self, prove_standby=self.standby,
-                                          worker_identity=lambda: self.worker, observe_match=self.observe, journal=self.journal)
+                                          worker_identity=lambda: self.worker, observe_match=self.observe, journal=self.journal,
+                                          clock=lambda: self.now)
         mock = patch.object(trial.verify, "observe_access", side_effect=self.access)
         mock.start()
         self.addCleanup(mock.stop)
@@ -92,8 +95,10 @@ class TrialTest(unittest.TestCase):
         self.assertFalse(self.inventory_granted)
         return self.worker
 
-    def observe(self):
+    def observe(self, started_after):
         self.events.append("compare")
+        self.assertEqual(started_after, 200)
+        self.now = 204
         self.assertTrue(self.sql_granted)
         self.assertTrue(self.inventory_granted)
         if self.observation_fails:
@@ -187,3 +192,11 @@ class TrialTest(unittest.TestCase):
         with self.assertRaisesRegex(ProvisionError, "did not prove classification"):
             self.trial.run()
         self.assertFalse(self.sql_granted or self.inventory_granted)
+
+    def test_prior_or_future_comparison_metrics_do_not_satisfy_a_new_grant(self):
+        for started_at in (None, 199, 200, 205, 201.0, True):
+            self.now = 200
+            self.observation_result["collectionStartedAt"] = started_at
+            with self.subTest(started_at=started_at), self.assertRaisesRegex(ProvisionError, "did not prove classification"):
+                self.trial.run()
+            self.assertFalse(self.sql_granted or self.inventory_granted)

@@ -21,7 +21,7 @@ from scripts.verify_observation_rollback_floor import checked_rollback
 from scripts.verify_observation_writer_handoff import COMMIT, matches
 
 
-def verify_snapshot(raw, now, *, owner, expected_counts=None):
+def verify_snapshot(raw, now, *, owner, expected_counts=None, started_after=None):
     if owner != "api":
         raise ProvisionError("API must retain the Passive ASN checkpoint")
     rows = parse_passive_metrics(raw)
@@ -51,7 +51,10 @@ def verify_snapshot(raw, now, *, owner, expected_counts=None):
     if (not reference_at <= checked_at <= complete_at <= checked_at + 25
             or rows.get("credential_usable") != 1 or len(rows) != 12):
         raise ProvisionError("Passive ASN comparison snapshot is not internally consistent")
+    if started_after is not None and (type(started_after) is not int or not 0 < started_after < checked_at <= now):
+        raise ProvisionError("Passive ASN comparison did not start after the current access grant")
     return {"owner": owner, "completedAt": complete_at, "referenceAt": reference_at,
+            "collectionStartedAt": checked_at,
             "frontReads": front, "dnsReads": dns, "dnsWireVerified": wire, "dnsASNVerified": asn,
             "classification": "matched", "dnsDecisionParity": "not_checked",
             "continuousCredentialRenewal": "not_checked"}
@@ -249,7 +252,7 @@ def observe_staged(provision, *, standby_manifest, enrolled_manifest, comparison
 
 
 def observe_current(provision, rendered, release, candidate, helper_image, check_rollback, *,
-                    backends, approved_dns_nodes, observe_serving=serving.discover, clock=time.time):
+                    backends, approved_dns_nodes, started_after=None, observe_serving=serving.discover, clock=time.time):
     """Capture one real snapshot from a pinned comparison Pod, not a renewal run."""
     gate.verify_cluster(provision, release)
     primary = provision.find_primary()
@@ -272,11 +275,11 @@ def observe_current(provision, rendered, release, candidate, helper_image, check
     # The first GET identifies the witness; only accept a second GET bracketed
     # by independent fleet snapshots made for that same witness. A later pass
     # that saw a different witness needs a new observation, not the old fleet.
-    seed = verify_snapshot(worker_metrics(provision, name), int(clock()), owner=owner)
+    seed = verify_snapshot(worker_metrics(provision, name), int(clock()), owner=owner, started_after=started_after)
     fleet = serving_snapshot(seed["referenceAt"])
     raw = worker_metrics(provision, name)
     counts = tuple(len(role) for role in fleet)
-    result = verify_snapshot(raw, int(clock()), owner=owner, expected_counts=counts)
+    result = verify_snapshot(raw, int(clock()), owner=owner, expected_counts=counts, started_after=started_after)
     if result["referenceAt"] != seed["referenceAt"]:
         raise ProvisionError("Passive ASN comparison reference changed while gathering evidence")
     if (worker_snapshot(*args) != (before, runtime) or provision.find_primary() != primary
@@ -284,7 +287,7 @@ def observe_current(provision, rendered, release, candidate, helper_image, check
         raise ProvisionError("Passive ASN comparison inputs changed while gathering evidence")
     gate.verify_cluster(provision, release)
     check_rollback()
-    verify_snapshot(raw, int(clock()), owner=owner, expected_counts=counts)
+    verify_snapshot(raw, int(clock()), owner=owner, expected_counts=counts, started_after=started_after)
     return {**result, "podUID": uid, "generation": before[1], "revision": candidate["revision"]}
 
 

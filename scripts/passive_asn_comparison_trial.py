@@ -1,5 +1,7 @@
 """Execute a bounded read-only comparison and revoke both temporary grants."""
 
+import time
+
 from scripts import verify_passive_asn_comparison as verify
 from scripts.passive_asn_comparison_access import comparison_access_sql
 from scripts.provision_observation_worker_database import ProvisionError
@@ -11,18 +13,19 @@ class ComparisonTrial:
     `prove_standby` pins the admitted Worker, exact rollback image, usable
     credential and current serving fleet while data access is denied.
     `worker_identity` re-observes the same Worker processes and rollback.
-    `observe_match` must call the live comparison verifier with that exact
-    Worker and the independently admitted serving backends. Neither callable
-    is allowed to publish production state.
+    `observe_match` must check that exact Worker and the independently
+    admitted serving backends for a comparison started after the acknowledged
+    SQL grant. Neither callable is allowed to publish production state.
     """
 
-    def __init__(self, provision, inventory, *, prove_standby, worker_identity, observe_match, journal):
+    def __init__(self, provision, inventory, *, prove_standby, worker_identity, observe_match, journal, clock=time.time):
         self.provision = provision
         self.inventory = inventory
         self.prove_standby = prove_standby
         self.worker_identity = worker_identity
         self.observe_match = observe_match
         self.journal = journal
+        self.clock = clock
 
     def database(self):
         self.inventory.cluster()
@@ -94,9 +97,15 @@ class ComparisonTrial:
             self.journal.require_current(expected)
             if self.acl(primary, secret_uid, enabled=True) != "api":
                 raise ProvisionError("Passive ASN trial changed API custody")
-            result = self.observe_match()
+            # Metrics have Unix-second resolution. Require a start in a
+            # strictly later second so a prior trial's still-fresh result
+            # cannot satisfy this grant.
+            granted_second = int(self.clock())
+            result = self.observe_match(granted_second)
             if (result.get("owner") != "api" or result.get("classification") != "matched"
                     or result.get("dnsDecisionParity") != "not_checked"
+                    or type(result.get("collectionStartedAt")) is not int
+                    or not granted_second < result["collectionStartedAt"] <= int(self.clock())
                     or self.worker_identity() != expected_worker or self.database() != (primary, secret_uid)):
                 raise ProvisionError("Passive ASN trial did not prove classification under stable API custody")
             self.inventory.verify(enabled=True)
