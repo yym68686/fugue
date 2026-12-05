@@ -176,6 +176,22 @@
                   {
                     "name": "FUGUE_PLATFORM_ARTIFACT_SCOPE",
                     "value": "authority-cell:cell-public-a"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_CONTROL_ROUTE_INTENT_BOOTSTRAP_IP",
+                    "value": "10.43.125.37"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_CONTROL_WORKER_TLS_BIND_ADDR",
+                    "value": "0.0.0.0:8443"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_CONTROL_WORKER_TLS_PROJECTION_DIR",
+                    "value": "/var/run/fugue-worker-tls"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_CONTROL_WORKER_TLS_SERVER_NAME",
+                    "value": "edge-control-public-a.fugue-system.svc"
                   }
                 ],
                 "image": "fugue-artifact://edge-control-public-a",
@@ -194,6 +210,11 @@
                   {
                     "containerPort": 8092,
                     "name": "health",
+                    "protocol": "TCP"
+                  },
+                  {
+                    "containerPort": 8443,
+                    "name": "worker-tls",
                     "protocol": "TCP"
                   }
                 ],
@@ -271,6 +292,11 @@
                     "name": "control-pod-identity",
                     "mountPath": "/var/run/fugue-control-identity",
                     "readOnly": true
+                  },
+                  {
+                    "mountPath": "/var/run/fugue-worker-tls",
+                    "name": "worker-authority-tls",
+                    "readOnly": true
                   }
                 ]
               }
@@ -309,6 +335,55 @@
                   {
                     "mountPath": "/var/lib/fugue-edge-control",
                     "name": "authority-state"
+                  }
+                ]
+              },
+              {
+                "command": [
+                  "/bin/sh",
+                  "-ceu",
+                  "# Copy a single immutable Secret generation to owner-only files for the non-root server.\numask 077\ninput=/var/run/fugue-worker-tls-input\noutput=/var/run/fugue-worker-tls\nsource_generation=$(readlink \"$input/..data\")\ncase \"$source_generation\" in */*|..|.) exit 1 ;; ..?*) ;; *) exit 1 ;; esac\ngeneration=$(mktemp -d \"$output/..tls.XXXXXX\")\nfor file in ca.crt tls.crt tls.key; do\n  cp \"$input/$source_generation/$file\" \"$generation/$file\"\n  chmod 0400 \"$generation/$file\"\n  chown 65532:65532 \"$generation/$file\"\ndone\ntest \"$(readlink \"$input/..data\")\" = \"$source_generation\"\nchmod 0755 \"$generation\"\nln -sfn \"${generation##*/}\" \"$output/..data\""
+                ],
+                "image": "docker.io/library/alpine@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "worker-tls-projection",
+                "resources": {
+                  "limits": {
+                    "memory": "32Mi"
+                  },
+                  "requests": {
+                    "cpu": "5m",
+                    "memory": "8Mi"
+                  }
+                },
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "capabilities": {
+                    "add": [
+                      "CHOWN",
+                      "FOWNER"
+                    ],
+                    "drop": [
+                      "ALL"
+                    ]
+                  },
+                  "readOnlyRootFilesystem": true,
+                  "runAsGroup": 0,
+                  "runAsNonRoot": false,
+                  "runAsUser": 0,
+                  "seccompProfile": {
+                    "type": "RuntimeDefault"
+                  }
+                },
+                "volumeMounts": [
+                  {
+                    "mountPath": "/var/run/fugue-worker-tls-input",
+                    "name": "worker-authority-tls-input",
+                    "readOnly": true
+                  },
+                  {
+                    "mountPath": "/var/run/fugue-worker-tls",
+                    "name": "worker-authority-tls"
                   }
                 ]
               }
@@ -423,6 +498,34 @@
                       }
                     }
                   ]
+                }
+              },
+              {
+                "emptyDir": {
+                  "medium": "Memory",
+                  "sizeLimit": "1Mi"
+                },
+                "name": "worker-authority-tls"
+              },
+              {
+                "name": "worker-authority-tls-input",
+                "secret": {
+                  "defaultMode": 256,
+                  "items": [
+                    {
+                      "key": "ca.crt",
+                      "path": "ca.crt"
+                    },
+                    {
+                      "key": "tls.crt",
+                      "path": "tls.crt"
+                    },
+                    {
+                      "key": "tls.key",
+                      "path": "tls.key"
+                    }
+                  ],
+                  "secretName": "edge-control-public-a-worker-tls-r3"
                 }
               }
             ]
@@ -613,6 +716,29 @@
                 "protocol": "TCP"
               }
             ]
+          },
+          {
+            "from": [
+              {
+                "namespaceSelector": {
+                  "matchLabels": {
+                    "kubernetes.io/metadata.name": "fugue-system"
+                  }
+                },
+                "podSelector": {
+                  "matchLabels": {
+                    "fugue.io/edge-control-client": "true",
+                    "fugue.io/edge-group-id": "cell-public-a"
+                  }
+                }
+              }
+            ],
+            "ports": [
+              {
+                "port": 8443,
+                "protocol": "TCP"
+              }
+            ]
           }
         ],
         "podSelector": {
@@ -719,6 +845,12 @@
             "port": 8092,
             "protocol": "TCP",
             "targetPort": "health"
+          },
+          {
+            "name": "worker-tls",
+            "port": 8443,
+            "protocol": "TCP",
+            "targetPort": "worker-tls"
           }
         ],
         "selector": {
