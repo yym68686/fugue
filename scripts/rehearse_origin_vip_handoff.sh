@@ -14,6 +14,22 @@ helm template fugue deploy/helm/fugue --namespace fugue-system \
   --set originServiceLeaseAdmission.enabled=true \
   --api-versions admissionregistration.k8s.io/v1beta1/MutatingAdmissionPolicy \
   --show-only templates/origin-service-admission.yaml | kube apply -f -
+# API registration and a ready Node do not imply the asynchronous policy
+# type-checker has reconciled the policies that were just created.
+foundation_ready=false
+for ((i=0;i<30;i++)); do
+  if kube --request-timeout=5s get validatingadmissionpolicy \
+      fugue-fugue-origin-service fugue-fugue-origin-pod-cohort fugue-fugue-origin-endpoints -o json |
+      jq -e '.items | length == 3 and all(.[]; .spec.failurePolicy == "Fail" and .status.observedGeneration == .metadata.generation and (.status | has("typeChecking")))' >/dev/null; then
+    foundation_ready=true
+    break
+  fi
+  sleep 1
+done
+if ! "$foundation_ready"; then
+  echo 'Disposable K3s has not type-checked the fail-closed VIP admission policies' >&2
+  exit 1
+fi
 kube apply -f - <deploy/helm/fugue/crds/managedapps.fugue.pro.yaml
 kube wait crd/managedapps.fugue.pro --for=condition=Established --timeout=20s
 kube -n "$namespace" apply -f - <<'YAML'
