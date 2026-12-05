@@ -12,6 +12,7 @@ from scripts.test_replace_front_executor import probe_fixture
 OLD = "00000000-0000-4000-8000-000000000001"
 NEW = "00000000-0000-4000-8000-000000000002"
 JOB = "00000000-0000-4000-8000-000000000003"
+JOB_NAME = witness.JOB_PREFIX + "test1"
 
 
 def fixtures():
@@ -39,7 +40,8 @@ def fixtures():
                   "authority": "edge-control", "operation": "promote", "reason": "Test activated bundle",
                   "updated_at": "2026-11-01T00:00:00Z"}
     reader = {"metadata": {"namespace": profile["namespace"], "labels": {witness.LABEL: "true"},
-                           "ownerReferences": [{"kind": "Job", "uid": JOB, "controller": True}]},
+                           "ownerReferences": [{"apiVersion": "batch/v1", "kind": "Job", "name": JOB_NAME,
+                                                "uid": JOB, "controller": True}]},
               "spec": copy.deepcopy(job["spec"]["template"]["spec"]), "status": {"phase": "Succeeded",
                          "containerStatuses": [{"name": witness.CONTAINER, "restartCount": 0,
                            "imageID": candidate["spec"]["containers"][0]["image"],
@@ -94,12 +96,14 @@ class ActivationWitnessTest(unittest.TestCase):
     def test_only_the_exact_completed_job_can_supply_valid_disk_evidence(self):
         config, old, candidate, reader, activation = fixtures()
         declared = witness.job(config["observation"], old, candidate)
-        self.assertEqual(witness.evidence(reader, declared, JOB), activation)
-        for fault in ("owner", "restart", "exit", "injected token", "sidecar", "duplicate", "partial", "oversize", "wrong type"):
+        self.assertEqual(witness.evidence(reader, declared, JOB_NAME, JOB), activation)
+        for fault in ("owner", "owner name", "restart", "exit", "injected token", "sidecar", "duplicate", "partial", "oversize", "wrong type"):
             changed = copy.deepcopy(reader)
             terminated = changed["status"]["containerStatuses"][0]["state"]["terminated"]
             if fault == "owner":
                 changed["metadata"]["ownerReferences"][0]["uid"] = OLD
+            if fault == "owner name":
+                changed["metadata"]["ownerReferences"][0]["name"] = "different-job"
             if fault == "restart":
                 changed["status"]["containerStatuses"][0]["restartCount"] = 1
             if fault == "exit":
@@ -117,13 +121,13 @@ class ActivationWitnessTest(unittest.TestCase):
             if fault == "wrong type":
                 terminated["message"] = json.dumps(dict(activation, generation=True))
             with self.subTest(fault=fault), self.assertRaises(ValueError):
-                witness.evidence(changed, declared, JOB)
+                witness.evidence(changed, declared, JOB_NAME, JOB)
 
     def test_capture_uses_job_uid_and_requires_both_processes_to_agree(self):
         config, old, candidate, reader, activation = fixtures()
         profile = config["observation"]
         created = SimpleNamespace(stdout=json.dumps({"metadata": {
-            "uid": JOB, "namespace": profile["namespace"], "labels": {witness.LABEL: "true"}}}))
+            "uid": JOB, "name": JOB_NAME, "namespace": profile["namespace"], "labels": {witness.LABEL: "true"}}}))
         with patch.object(witness.subprocess, "run", return_value=created) as run, \
                 patch.object(witness.front, "read", return_value={"items": [reader]}) as read, \
                 patch.object(witness.front, "require_activation_ready") as ready, \
@@ -137,6 +141,15 @@ class ActivationWitnessTest(unittest.TestCase):
             ready.side_effect = ValueError("readiness disagrees with disk")
             with self.assertRaisesRegex(ValueError, "disagrees with disk"):
                 witness.capture(profile, old, candidate)
+
+    def test_observation_rejects_a_new_activation_between_otherwise_valid_snapshots(self):
+        config, old, candidate, _, activation = fixtures()
+        capture = witness.fixed_activation_capture()
+        with patch.object(witness, "capture", side_effect=[activation, activation, dict(activation, generation=3)]):
+            for _ in range(2):
+                self.assertEqual(capture(config["observation"], old, candidate), activation)
+            with self.assertRaisesRegex(ValueError, "changed across probe observation samples"):
+                capture(config["observation"], old, candidate)
 
     def test_opt_in_only_for_non_serving_probe_follow(self):
         config, old, candidate, _, activation = fixtures()

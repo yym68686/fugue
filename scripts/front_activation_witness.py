@@ -13,6 +13,7 @@ ACTIVATION = DIRECTORY + "/activation.json"
 CONTAINER = "activation-witness"
 LABEL = "fugue.dev/front-activation-witness"
 MAX_BYTES = 2048
+JOB_PREFIX = "fugue-front-activation-"
 NAME = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 UID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 IMAGE = re.compile(r"[a-z0-9./_-]+@sha256:[a-f0-9]{64}")
@@ -72,19 +73,20 @@ def job(profile, old, candidate):
            "restartPolicy": "Never", "terminationGracePeriodSeconds": 1, "containers": [container],
            "volumes": [{"name": "activation", "hostPath": {"path": path, "type": "File"}}]}
     return {"apiVersion": "batch/v1", "kind": "Job",
-            "metadata": {"generateName": "fugue-front-activation-", "namespace": profile["namespace"],
+            "metadata": {"generateName": JOB_PREFIX, "namespace": profile["namespace"],
                          "labels": {LABEL: "true"}},
             "spec": {"backoffLimit": 0, "activeDeadlineSeconds": 20, "ttlSecondsAfterFinished": 120,
                      "template": {"metadata": {"labels": {LABEL: "true"}}, "spec": pod}}}
 
 
-def evidence(pod, declared, job_uid):
+def evidence(pod, declared, job_name, job_uid):
     spec = declared["spec"]["template"]["spec"]
     meta, actual = pod["metadata"], pod["spec"]
     owners = [o for o in meta.get("ownerReferences", []) if o.get("controller") is True]
     if (meta.get("namespace") != declared["metadata"]["namespace"] or meta.get("deletionTimestamp")
             or meta.get("labels", {}).get(LABEL) != "true"
             or len(owners) != 1 or owners[0].get("kind") != "Job" or owners[0].get("uid") != job_uid
+            or owners[0].get("name") != job_name or owners[0].get("apiVersion") != "batch/v1"
             or any(actual.get(k) for k in ("hostNetwork", "hostPID", "hostIPC", "initContainers",
                                            "ephemeralContainers", "shareProcessNamespace"))
             or any(actual.get(k) != spec[k] for k in ("nodeName", "automountServiceAccountToken",
@@ -142,13 +144,14 @@ def capture(profile, old, candidate):
     """Create once. A failed or ambiguous capture never becomes reusable evidence."""
     declared = job(profile, old, candidate)
     try:
-        result = subprocess.run(["kubectl", "create", "--request-timeout=7s", "-f", "-", "-o", "json"],
+        result = subprocess.run(["kubectl", "create", "-n", profile["namespace"], "--request-timeout=7s", "-f", "-", "-o", "json"],
                                 input=front.canonical(declared), capture_output=True, text=True, timeout=9, check=True)
         meta = json.loads(result.stdout)["metadata"]
     except (subprocess.SubprocessError, OSError, KeyError, ValueError):
         raise ValueError("could not create the bounded activation witness") from None
-    job_uid = meta.get("uid", "")
+    job_uid, job_name = meta.get("uid", ""), meta.get("name", "")
     if (not UID.fullmatch(job_uid) or meta.get("namespace") != profile["namespace"]
+            or not NAME.fullmatch(job_name) or not job_name.startswith(JOB_PREFIX) or meta.get("deletionTimestamp")
             or meta.get("labels", {}).get(LABEL) != "true"):
         raise ValueError("could not bind the created activation witness")
     deadline = time.monotonic() + 25
@@ -160,7 +163,7 @@ def capture(profile, old, candidate):
         if response.get("metadata", {}).get("continue") or len(items) > 1:
             raise ValueError("activation witness Pod is ambiguous")
         if items:
-            activation = evidence(items[0], declared, job_uid)
+            activation = evidence(items[0], declared, job_name, job_uid)
             if activation is not None:
                 if activation["edge_group_id"] != profile["group"]:
                     raise ValueError("activation witness belongs to another group")
@@ -174,3 +177,18 @@ def capture(profile, old, candidate):
                 return activation
         time.sleep(1)
     raise ValueError("node-local activation witness did not finish")
+
+
+def fixed_activation_capture():
+    """Require one stable durable activation across all independent samples."""
+    baseline = None
+
+    def observe(profile, old, candidate):
+        nonlocal baseline
+        fresh = capture(profile, old, candidate)
+        if baseline is not None and fresh != baseline:
+            raise ValueError("durable activation changed across probe observation samples")
+        baseline = fresh
+        return fresh
+
+    return observe

@@ -19,7 +19,7 @@ from scripts import stage_front_serving_transport as stage
 
 PROBE_FOLLOW = "fugue.front-executor-probe-replacement/v1"
 SERVING_READ_ONLY = "serving-read-only-v1"
-NODE_LOCAL_ACTIVATION = "node-local-witness-v1"
+NODE_LOCAL_ACTIVATION = "node-local-witness-v2"
 projection = transport.service_projection
 
 
@@ -238,7 +238,7 @@ def prepare(config):
     pinned = config.get("candidateAuthority") == SERVING_READ_ONLY
     options = {"pinned_serving": True} if pinned else {}
     if config.get("activationEvidence") == NODE_LOCAL_ACTIVATION:
-        options["shared_state"] = activation_witness.capture
+        options["shared_state"] = activation_witness.fixed_activation_capture()
     observed = front.observe(profile, node_worker=config.get("candidateAuthority") == "node-worker-v1",
                              **options)
     require_candidate_runtime(config, candidate, observed)
