@@ -337,7 +337,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		t.Fatal("origin VIP admission installation requires the existing production CI boundary")
 	}
 	encodedOriginAdmission, _ := yaml.Marshal(originAdmission)
-	for _, marker := range []string{"admission-foundation.json", "git diff --exit-code HEAD origin/main", "steps.origin_vip.outputs.selected == 'true'", "reconcile_origin_vip_admission_foundation.sh --apply"} {
+	for _, marker := range []string{"admission-foundation.json", "git diff --exit-code HEAD origin/main", "steps.origin_vip.outputs.config != ''", "reconcile_origin_vip_admission_foundation.sh --apply", "origin-vip/enrollment", "scripts.reconcile_origin_vip_enrollment", `git diff --quiet "$BASE_SHA" HEAD -- deploy/releases`} {
 		if !strings.Contains(string(encodedOriginAdmission), marker) {
 			t.Fatalf("origin VIP admission must require its current exact production declaration: %s", marker)
 		}
