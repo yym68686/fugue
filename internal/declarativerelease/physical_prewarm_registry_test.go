@@ -125,6 +125,15 @@ func assertBoundedProductionPhysicalPrewarm(t *testing.T, component, trustFile s
 	for _, m := range c.VolumeMounts {
 		mounts[m.Name] = m.ReadOnly
 	}
+	authoritySuffix, ok := strings.CutPrefix(name, "edge-control-")
+	if !ok || authoritySuffix == "" {
+		t.Fatal("missing route authority identity")
+	}
+	secrets := map[string]string{
+		"reader":     "fugue-edge-worker-reader-" + authoritySuffix,
+		"verifier":   "fugue-edge-control-signing-" + authoritySuffix,
+		"static-tls": "fugue-app-wildcard-tls",
+	}
 	for _, v := range p.Volumes {
 		switch {
 		case v.HostPath != nil:
@@ -132,9 +141,10 @@ func assertBoundedProductionPhysicalPrewarm(t *testing.T, component, trustFile s
 				t.Fatal("unexpected or writable host mount", v.Name)
 			}
 		case v.Secret != nil:
-			if !mounts[v.Name] || !(v.Name == "reader" || v.Name == "verifier" || v.Name == "static-tls") {
-				t.Fatal("unexpected credential", v.Name)
+			if expected, ok := secrets[v.Name]; !ok || !mounts[v.Name] || v.Secret.SecretName != expected {
+				t.Fatal("credential is not bound to the Job's route authority", v.Name)
 			}
+			delete(secrets, v.Name)
 		case v.EmptyDir != nil:
 			if v.EmptyDir.SizeLimit == nil || v.EmptyDir.Medium != "Memory" {
 				t.Fatal("unbounded scratch", v.Name)
@@ -156,5 +166,8 @@ func assertBoundedProductionPhysicalPrewarm(t *testing.T, component, trustFile s
 		default:
 			t.Fatal("unexpected private Job volume", v.Name)
 		}
+	}
+	if len(secrets) != 0 {
+		t.Fatal("missing route-reader, verifier, or static TLS credential")
 	}
 }

@@ -341,7 +341,7 @@
                 "name": "verifier",
                 "secret": {
                   "defaultMode": 384,
-                  "secretName": "fugue-edge-control-signing-us",
+                  "secretName": "fugue-edge-control-signing-de",
                   "items": [
                     {
                       "key": "keyring.json",
