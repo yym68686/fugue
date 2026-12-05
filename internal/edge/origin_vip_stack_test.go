@@ -138,7 +138,37 @@ func exerciseSignedVIPThroughCaddy(t *testing.T, binary string, route model.Edge
 	business(http.StatusOK)
 	probe(true, true)
 	observeRetirement(true)
+	testVIPStreamingPOST(t, client, route.Hostname, os.Getenv("FUGUE_TEST_ISOLATED_ORIGIN_FAULT"), wantPod)
 	t.Logf("signed authority -> Worker -> Caddy TLS -> revision VIP: real replacement reply verified; fault cleared dispatch evidence and one new successful request restored it (publication=%s)", bundle.Version)
+}
+
+func testVIPStreamingPOST(t *testing.T, client *http.Client, host, namespace, wantPod string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+host+"/stream", strings.NewReader("one VIP dispatch"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	first := "data: " + wantPod + "\n\n"
+	buf := make([]byte, len(first))
+	if _, err := io.ReadFull(res.Body, buf); err != nil || string(buf) != first || res.StatusCode != http.StatusOK {
+		t.Fatalf("first POST event: status=%d event=%q error=%v", res.StatusCode, buf, err)
+	}
+	// Signal the origin out of band, after the first event arrives. This
+	// does not depend on the fixture listener accepting another connection.
+	gate := exec.CommandContext(ctx, "k3s", "kubectl", "-n", namespace, "exec", "pod/"+wantPod, "--", "touch", "/tmp/stream-release")
+	if output, err := gate.CombinedOutput(); err != nil {
+		t.Fatalf("release fixture stream: %v\n%s", err, output)
+	}
+	if tail, err := io.ReadAll(res.Body); err != nil || string(tail) != "data: complete\n\n" {
+		t.Fatalf("final POST event: event=%q error=%v", tail, err)
+	}
 }
 
 func startSignedVIPCaddy(t *testing.T, s *Service, binary, host, observerCA string) *http.Client {

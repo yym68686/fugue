@@ -78,7 +78,38 @@ spec:
           command: ["/bin/sh", "-ec"]
           args:
             - |
-              printf '#!/bin/sh\nread -r request\nwhile read -r line; do [ "${#line}" -le 1 ] && break; done\nprintf "HTTP/1.1 200 OK\\r\\nConnection: close\\r\\n\\r\\n"\nhostname\n' >/tmp/witness
+              tee /tmp/witness >/dev/null <<'WITNESS'
+              #!/bin/sh
+              IFS=' ' read -r method path protocol || exit 0
+              length=0
+              cr=$(printf '\r')
+              while IFS= read -r line; do
+                line=${line%"$cr"}
+                [ -n "$line" ] || break
+                case "$line" in
+                  [Cc]ontent-[Ll]ength:\ *) length=${line#*: } ;;
+                esac
+              done
+              case "$method $path" in
+                'POST /stream')
+                  printf 'start\n' >>/tmp/stream-attempts
+                  if [ "$length" != 16 ] || [ "$(head -c "$length")" != 'one VIP dispatch' ]; then
+                    printf 'HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n'
+                    exit 1
+                  fi
+                  printf 'HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: %s\n\n' "$(hostname)"
+                  for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+                    if [ -f /tmp/stream-release ]; then
+                      printf 'data: complete\n\n'
+                      exit 0
+                    fi
+                    sleep 1
+                  done
+                  exit 1 ;;
+              esac
+              printf 'HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n'
+              hostname
+              WITNESS
               chmod +x /tmp/witness
               exec nc -lk -p 8080 -e /tmp/witness
           ports:
@@ -208,5 +239,9 @@ docker exec -e "FUGUE_TEST_ISOLATED_ORIGIN_SERVICE=$ip:8080" -e "FUGUE_TEST_ISOL
   -e "FUGUE_TEST_ISOLATED_ORIGIN_FAULT=$namespace" -e "FUGUE_TEST_CADDY_BINARY=$caddy_binary" \
   -e "FUGUE_TEST_VIP_OBSERVER_BINARY=$observer_binary" \
   "$node" "$test_path" -test.run '^TestOriginVIPIsolatedCluster$' -test.v -test.timeout=90s
+if [[ -n "$caddy_binary" ]]; then
+  [[ "$(kube -n "$namespace" exec "$new_pod" -- cat /tmp/stream-attempts)" == 'start' ]]
+  echo 'isolated origin: the streaming POST executed exactly once'
+fi
 [[ "$(dns_packets)" == "$dns_before" ]]
 echo 'isolated Worker run: no UDP or TCP DNS queries during actual VIP dispatch and fault recovery'
