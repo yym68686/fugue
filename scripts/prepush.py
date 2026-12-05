@@ -715,6 +715,11 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
         non_go_tasks["front-executor-replacement-tests"] = ["python3", "-m", "unittest", "scripts.test_replace_front_executor", "scripts.test_front_activation_witness"]
     if any(name in {"scripts/observe_front_candidate.py", "scripts/test_observe_front_candidate.py"} for name in paths):
         non_go_tasks["front-candidate-observation-tests"] = ["python3", "-m", "unittest", "scripts.test_observe_front_candidate"]
+    if any(name in {"scripts/verify_route_recovery_schedule_comparison.py",
+                    "scripts/test_verify_route_recovery_schedule_comparison.py"} for name in paths):
+        non_go_tasks["route-recovery-schedule-comparison-tests"] = [
+            "python3", "-B", "-m", "unittest", "scripts.test_verify_route_recovery_schedule_comparison",
+        ]
     if any(name in {".github/workflows/ci.yml", "scripts/node_worker_handoff.py", "scripts/run_node_worker_handoff.py",
                     "scripts/test_node_worker_handoff.py", "scripts/test_run_node_worker_handoff.py"}
            or name.startswith("deploy/environments/production/node-worker-handoff/") for name in paths):
