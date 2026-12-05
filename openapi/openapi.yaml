@@ -274,6 +274,11 @@ x-fugue-traffic-release-binding:
     one neutral cell with no DNS members. Fresh authenticated cell_routes_v1
     capability from every declared Worker gates gray/full publication. Complete
     traffic releases still require all three artifact kinds and DNS membership.
+    A route member with a signed origin Service binding requires fresh
+    authenticated origin_service_binding_v1 capability from every required
+    route Worker, including outside the gray cohort. Such a route member
+    cannot be published standalone. This capability does not authorize direct
+    dialing or attest that any business request reached the Service VIP.
     Consumers independently verify the signed parent ReleaseSet and child route
     artifact, exact membership, policy and complete lineage before producing a
     group projection. traffic_release binds parent/child digests, generations,

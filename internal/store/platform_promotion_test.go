@@ -23,6 +23,11 @@ func preparePromotionFixture(t *testing.T, s *Store, scope string) promotionFixt
 
 func prepareTrafficLKGFixture(t *testing.T, s *Store, scope, channel string, seed bool, inputs ...platformconfig.CompileRequest) promotionFixture {
 	t.Helper()
+	return prepareTrafficLKGFixtureWithEdgeNodes(t, s, scope, channel, seed, nil, inputs...)
+}
+
+func prepareTrafficLKGFixtureWithEdgeNodes(t *testing.T, s *Store, scope, channel string, seed bool, additionalEdges []model.EdgeNode, inputs ...platformconfig.CompileRequest) promotionFixture {
+	t.Helper()
 	now := time.Now().UTC()
 	requestInput := platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Generation: "intent", Scope: scope, Routes: []platformconfig.RouteIntent{{Hostname: "app.example.test", UpstreamURL: "http://origin:8080", Enabled: true}}}, Policy: platformconfig.PolicySnapshot{Generation: "policy", Scope: scope, TrafficRolloutCohorts: []platformconfig.TrafficRolloutCohort{{ID: "test", EdgeGroupIDs: []string{"edge-group-a"}}}}, RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &now}}
 	if len(inputs) > 0 {
@@ -76,6 +81,7 @@ func prepareTrafficLKGFixture(t *testing.T, s *Store, scope, channel string, see
 	} else if present {
 		topology = declared
 	}
+	topology.EdgeNodes = append(topology.EdgeNodes, additionalEdges...)
 	for childIndex, child := range children {
 		set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: parent.ID, ArtifactReleaseID: release.ID, ArtifactKind: child.ArtifactKind, Scope: child.Scope, ScopeKey: child.ScopeKey, Generation: child.Generation, Revision: int64(childIndex + 1), PreparedAt: now, Topology: topology})
 		if err != nil {

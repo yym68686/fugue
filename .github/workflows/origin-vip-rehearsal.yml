@@ -39,7 +39,8 @@ jobs:
                 scripts/reconcile_origin_vip_enrollment.py scripts/test_reconcile_origin_vip_enrollment.py \
                 deploy/helm/fugue/templates/origin-service-admission.yaml deploy/environments/production/origin-vip \
                 'internal/api/*origin*' 'internal/controller/safe_rollout*' internal/controller/internal/edgeevidence \
-                'internal/edge/*origin*' internal/originbinding internal/routeprobe internal/routeproof 'internal/store/*origin*'; then
+                'internal/edge/*origin*' internal/edge/platform_consumer.go internal/edge/platform_serving.go internal/platformcontrol/traffic_capability.go \
+                internal/originbinding internal/routeprobe internal/routeproof 'internal/store/*origin*' internal/store/platform_traffic_admission{,_test}.go; then
             exit 0
           fi
           echo 'run=true' >> "$GITHUB_OUTPUT"
@@ -63,6 +64,7 @@ jobs:
           FUGUE_DATABASE_URL="$FUGUE_STORE_TEST_POSTGRES" go run ./cmd/fugue-store-setup
           psql "$FUGUE_STORE_TEST_POSTGRES" -Xq -v ON_ERROR_STOP=1 -f internal/schemamigrate/compiler_input_zero_temp.sql
           export FUGUE_DATA_CREDENTIAL_ENCRYPTION_KEY=local-disposable-postgres-fixture-key
+          FUGUE_TEST_DATABASE_URL="$FUGUE_STORE_TEST_POSTGRES" go test ./internal/store -count=1 -v -run '^TestLeasedTrafficAdmissionPostgres$/./^vip_'
           go test ./internal/controller/internal/edgeevidence -count=1 -v -run '^TestOriginVIPRetirementRequiresCurrentDispatchAcrossAllServingEdges$'
           go test ./internal/controller -count=1 -v -run '^TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof$/^vip_dispatch_'
       - name: Exercise Pod replacement, DNS loss and real VIP dispatch
