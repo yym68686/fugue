@@ -21,6 +21,11 @@ from scripts.verify_observation_rollback_floor import checked_rollback
 from scripts.verify_observation_writer_handoff import COMMIT, matches
 
 
+# The staged Worker starts a pass every 30s with a 24s collection budget.
+POST_GRANT_WAIT_SECONDS = 60
+POST_GRANT_POLL_SECONDS = 2
+
+
 def verify_snapshot(raw, now, *, owner, expected_counts=None, started_after=None):
     if owner != "api":
         raise ProvisionError("API must retain the Passive ASN checkpoint")
@@ -251,8 +256,31 @@ def observe_staged(provision, *, standby_manifest, enrolled_manifest, comparison
             "continuousCredentialRenewal": "not_checked"}
 
 
+def comparison_seed(read_metrics, *, owner, started_after, clock, monotonic, sleep):
+    """Wait for the first published pass from this grant, never retry a fresh refusal."""
+    if started_after is None:
+        return verify_snapshot(read_metrics(), int(clock()), owner=owner)
+    if type(started_after) is not int or not 0 < started_after <= int(clock()):
+        raise ProvisionError("Passive ASN comparison needs the current access grant timestamp")
+    deadline = monotonic() + POST_GRANT_WAIT_SECONDS
+    while monotonic() < deadline:
+        raw = read_metrics()
+        now = int(clock())
+        checked = parse_passive_metrics(raw).get("credential_checked_timestamp_seconds", 0)
+        if not 0 < checked <= now:
+            raise ProvisionError("Passive ASN comparison pass timestamp is missing or invalid")
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            break
+        if checked > started_after:
+            return verify_snapshot(raw, now, owner=owner, started_after=started_after)
+        sleep(min(POST_GRANT_POLL_SECONDS, remaining))
+    raise ProvisionError("Passive ASN did not publish a pass after the current access grant within 60 seconds")
+
+
 def observe_current(provision, rendered, release, candidate, helper_image, check_rollback, *,
-                    backends, approved_dns_nodes, started_after=None, observe_serving=serving.discover, clock=time.time):
+                    backends, approved_dns_nodes, started_after=None, observe_serving=serving.discover,
+                    clock=time.time, monotonic=time.monotonic, sleep=time.sleep):
     """Capture one real snapshot from a pinned comparison Pod, not a renewal run."""
     gate.verify_cluster(provision, release)
     primary = provision.find_primary()
@@ -272,10 +300,12 @@ def observe_current(provision, rendered, release, candidate, helper_image, check
         return tuple(tuple(sorted(fleet[role])) for role in ("front", "dns"))
 
     name, uid = before[2][0]
-    # The first GET identifies the witness; only accept a second GET bracketed
-    # by independent fleet snapshots made for that same witness. A later pass
-    # that saw a different witness needs a new observation, not the old fleet.
-    seed = verify_snapshot(worker_metrics(provision, name), int(clock()), owner=owner, started_after=started_after)
+    # Poll only until the Worker publishes a pass started after the grant.
+    # Its pre-grant, denied result can still be served while collecting.
+    # Keep this distinct from the independent fleet check and verify the same
+    # process on both sides. A different witness needs a new observation.
+    seed = comparison_seed(lambda: worker_metrics(provision, name), owner=owner, started_after=started_after,
+                           clock=clock, monotonic=monotonic, sleep=sleep)
     fleet = serving_snapshot(seed["referenceAt"])
     raw = worker_metrics(provision, name)
     counts = tuple(len(role) for role in fleet)

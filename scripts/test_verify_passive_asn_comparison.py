@@ -154,6 +154,40 @@ class ComparisonSnapshotTest(TestCase):
             with self.subTest(boundary=boundary), self.assertRaisesRegex(ProvisionError, "after the current access grant"):
                 compare.verify_snapshot(raw, self.now, owner="api", started_after=boundary)
 
+    def comparison_seed(self, *snapshots, started_after=990):
+        self.elapsed = 0
+        self.sleep = Mock(side_effect=lambda seconds: setattr(self, "elapsed", self.elapsed + seconds))
+        self.read_metrics = Mock(side_effect=[render(snapshot) for snapshot in snapshots])
+        return compare.comparison_seed(self.read_metrics, owner="api", started_after=started_after,
+                                       clock=lambda: self.now + self.elapsed,
+                                       monotonic=lambda: self.elapsed, sleep=self.sleep)
+
+    def test_trial_polls_past_pre_grant_denial_and_same_second_match(self):
+        before = {**self.metrics, 'status{status="complete"}': 0, 'status{status="input_unavailable"}': 1,
+                  "credential_checked_timestamp_seconds": 989}
+        same_second = {**self.metrics, "credential_checked_timestamp_seconds": 990}
+        fresh = self.comparison_seed(before, same_second, self.metrics)
+        self.assertEqual(fresh["collectionStartedAt"], 991)
+        self.assertEqual(self.sleep.call_count, 2)
+
+    def test_trial_never_retries_a_fresh_mismatch_or_invalid_timestamp(self):
+        mismatch = {**self.metrics, 'classification{status="matched"}': 0,
+                    'classification{status="decision_mismatch"}': 1}
+        invalid = {**self.metrics, "credential_checked_timestamp_seconds": 1001}
+        for snapshot, message in ((mismatch, "meaningful comparison"), (invalid, "pass timestamp")):
+            with self.subTest(message=message), self.assertRaisesRegex(ProvisionError, message):
+                self.comparison_seed(snapshot, self.metrics)
+            self.assertEqual(self.read_metrics.call_count, 1)
+            self.sleep.assert_not_called()
+
+    def test_trial_does_not_hold_reads_open_waiting_for_renewal(self):
+        before = {**self.metrics, "credential_checked_timestamp_seconds": 990}
+        tries = compare.POST_GRANT_WAIT_SECONDS // compare.POST_GRANT_POLL_SECONDS
+        with self.assertRaisesRegex(ProvisionError, "within 60 seconds"):
+            self.comparison_seed(*([before] * tries), self.metrics)
+        self.assertEqual(self.elapsed, compare.POST_GRANT_WAIT_SECONDS)
+        self.assertEqual(self.read_metrics.call_count, tries)
+
     def test_cannot_replace_production_coverage_with_a_smaller_successful_comparison(self):
         raw = render(self.metrics)
         compare.verify_snapshot(raw, self.now, owner="api", expected_counts=(2, 1))
