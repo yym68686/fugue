@@ -17,6 +17,11 @@ const TrafficReleaseCapabilityV1 = "traffic_release_v1"
 // deadline on an application-version ReleaseSet and its route proof.
 const AppVersionReleaseCapabilityV1 = "app_version_release_v1"
 
+// OriginServiceBindingCapabilityV1 identifies a Worker that preserves the
+// lease in signed route digests and understands its dispatch semantics. It
+// does not imply that direct dispatch is enabled or has succeeded.
+const OriginServiceBindingCapabilityV1 = "origin_service_binding_v1"
+
 // CellRoutesCapabilityV1 adds the explicitly signed route/TLS-only publication
 // boundary. It never authorizes removal of DNS from a complete traffic set.
 const CellRoutesCapabilityV1 = "cell_routes_v1"
