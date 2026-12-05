@@ -91,6 +91,37 @@ func checkpointStore(t *testing.T, api *checkpointLeaseAPI) *logCheckpoint {
 	return store
 }
 
+func TestLogCheckpointReusesLeaseOnlyWithSufficientTimeBeforePreReadSave(t *testing.T) {
+	api := &checkpointLeaseAPI{}
+	store := checkpointStore(t, api)
+	store.preReadBudget = 20 * time.Second
+	now := time.Now().UTC()
+	ctx := t.Context()
+	state, acquired, err := store.acquire(ctx, now)
+	if err != nil || !acquired {
+		t.Fatal(acquired, err)
+	}
+	initial := api.revision
+	if _, acquired, err := store.acquire(ctx, now.Add(15*time.Second)); err != nil || !acquired || api.revision != initial {
+		t.Fatalf("healthy lease should skip the first write: acquired=%v err=%v writes=%d", acquired, err, api.revision)
+	}
+	if err := store.save(ctx, state, now.Add(20*time.Second), false); err != nil || api.revision != initial+1 {
+		t.Fatalf("pre-read save still must renew: %v writes=%d", err, api.revision)
+	}
+	if _, acquired, err := store.acquire(ctx, now.Add(60*time.Second)); err != nil || !acquired || api.revision != initial+2 {
+		t.Fatalf("lease without margin must renew: acquired=%v err=%v writes=%d", acquired, err, api.revision)
+	}
+	if _, acquired, err := store.acquire(ctx, now.Add(75*time.Second)); err != nil || !acquired || api.revision != initial+2 {
+		t.Fatalf("healthy lease should skip renewal: acquired=%v err=%v writes=%d", acquired, err, api.revision)
+	}
+	if _, acquired, err := checkpointStore(t, api).acquire(ctx, now.Add(121*time.Second)); err != nil || !acquired {
+		t.Fatalf("successor failed to acquire after expiry: acquired=%v err=%v", acquired, err)
+	}
+	if err := store.save(ctx, state, now.Add(122*time.Second), false); !errors.Is(err, errLogCheckpointOwnership) {
+		t.Fatalf("skipping the first write must not let the previous writer commit: %v", err)
+	}
+}
+
 func TestLogCheckpointFencesPausedPredecessorAndPreservesStateOnTakeover(t *testing.T) {
 	api := &checkpointLeaseAPI{}
 	a, b := checkpointStore(t, api), checkpointStore(t, api)

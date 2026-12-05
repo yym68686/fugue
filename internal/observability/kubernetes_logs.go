@@ -22,6 +22,7 @@ import (
 
 const (
 	kubernetesLogDedupWindow = 5 * time.Minute
+	logCheckpointAPIBudget   = 3 * time.Second
 
 	kubernetesLabelName               = "app.kubernetes.io/name"
 	kubernetesLabelComponent          = "app.kubernetes.io/component"
@@ -97,6 +98,7 @@ func newKubernetesLogCollector(p *Pipeline) (*kubernetesLogCollector, error) {
 			return nil, err
 		}
 		collector.checkpoint.directory = p.cfg.LogCheckpointDirectory
+		collector.checkpoint.preReadBudget = min(p.cfg.KubernetesLogPollInterval, time.Minute) + 2*logCheckpointAPIBudget
 		collector.deliveries = &logDeliveryTracker{}
 	} else if p.cfg.LogCheckpointDirectory != "" {
 		return nil, errors.New("log checkpoint directory requires an ownership Lease")
@@ -126,7 +128,7 @@ func (c *kubernetesLogCollector) run() {
 	}
 	loaded, failed := false, false
 	c.runCollectionLoop(func(ctx context.Context) {
-		checkCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		checkCtx, cancel := context.WithTimeout(ctx, logCheckpointAPIBudget)
 		state, acquired, err := c.checkpoint.acquire(checkCtx, c.logNow())
 		cancel()
 		if err == nil && acquired {

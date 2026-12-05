@@ -62,6 +62,9 @@ type logCheckpoint struct {
 	directory    string
 	lease        *coordinationv1.Lease
 	acquired     bool
+	// Maximum interval until the pre-read checkpoint CAS, including its
+	// API request budget. Zero retains the unconditional acquire renewal.
+	preReadBudget time.Duration
 }
 
 func newLogCheckpoint(client coordinationclient.LeaseInterface, namespace, name string) (*logCheckpoint, error) {
@@ -151,6 +154,14 @@ func (s *logCheckpoint) acquire(ctx context.Context, now time.Time) (logCheckpoi
 		if holder != "" && !kubelease.Expired(*current, now) {
 			return state, false, nil
 		}
+	}
+	if s.acquired && s.lease != nil && s.lease.UID == current.UID && holder == s.holder &&
+		s.preReadBudget > 0 && !kubelease.Expired(*current, now.Add(s.preReadBudget)) {
+		// Discovery does not open log streams. Its pre-read checkpoint save
+		// renews with a resourceVersion CAS before any read. Renew here only
+		// when the current lease cannot cover discovery and that save.
+		s.lease = current
+		return state, true, nil
 	}
 	s.renew(current, now)
 	updated, err := s.client.Update(ctx, current, metav1.UpdateOptions{})
@@ -399,7 +410,7 @@ func (c *kubernetesLogCollector) saveCheckpoint(ctx context.Context, release boo
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, logCheckpointAPIBudget)
 	defer cancel()
 	if err := c.checkpoint.save(ctx, state, c.logNow(), release); err != nil {
 		return fmt.Errorf("save Kubernetes log checkpoint: %w", err)
