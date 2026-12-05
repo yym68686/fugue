@@ -75,6 +75,70 @@ class FrontObservationTests(unittest.TestCase):
                 else:
                     self.assertEqual(front.pod(config, config["candidateSelector"], True), base)
 
+    def test_in_service_front_may_have_historical_restarts_but_only_read_local_activation(self):
+        config = fixture()
+        config["activationPath"] = "/var/lib/fugue-edge-front/activation.json"
+        env = [
+            {"name": "FUGUE_EDGE_FRONT_EDGE_GROUP_ID", "value": config["group"]},
+            {"name": "FUGUE_EDGE_FRONT_ACTIVE_SLOT_FILE", "value": config["activationPath"]},
+            {"name": "FUGUE_EDGE_FRONT_REQUIRE_ACTIVATION_STATE", "value": "true"},
+        ]
+        runtime = {"containerID": "containerd://first", "restartCount": 3, "imageID": "front@sha256:" + "a" * 64}
+        container = {"name": "edge-front", "env": env, "securityContext": {
+            "allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True, "capabilities": {"drop": ["ALL"]}},
+            "volumeMounts": [{"name": "activation", "mountPath": "/var/lib/fugue-edge-front", "readOnly": True}]}
+        pod = {"metadata": {"uid": "new", "namespace": config["namespace"],
+                            "annotations": {"fugue.pro/source-commit": config["candidateSource"]}},
+               "spec": {"nodeName": config["node"], "automountServiceAccountToken": False, "containers": [container],
+                        "volumes": [{"name": "activation", "hostPath": {
+                            "path": "/var/lib/fugue/edge-owned/cell-a/front", "type": "Directory"}}]},
+               "status": {"phase": "Running", "podIP": "10.0.0.2", "conditions": [{"type": "Ready", "status": "True"}],
+                          "containerStatuses": [{**runtime, "name": "edge-front", "ready": True,
+                                                 "state": {"running": {"startedAt": "2026-01-01T00:00:00Z"}}}]}}
+        with patch.object(front, "read", return_value={"items": [pod]}):
+            with self.assertRaisesRegex(ValueError, "restart state"):
+                front.pod(config, config["candidateSelector"], True)
+            self.assertIs(front.pod(config, config["candidateSelector"], True, pinned_serving=True), pod)
+        for fault in ("restarted_without_id", "sidecar", "wrong_directory", "writable", "host_pid"):
+            with self.subTest(fault=fault):
+                changed = copy.deepcopy(pod)
+                if fault == "restarted_without_id": del changed["status"]["containerStatuses"][0]["containerID"]
+                if fault == "sidecar": changed["spec"]["containers"].append({"name": "sidecar"})
+                if fault == "wrong_directory": changed["spec"]["volumes"][0]["hostPath"]["path"] = "/var/lib"
+                if fault == "writable": changed["spec"]["containers"][0]["volumeMounts"][0]["readOnly"] = False
+                if fault == "host_pid": changed["spec"]["hostPID"] = True
+                with patch.object(front, "read", return_value={"items": [changed]}), self.assertRaises(ValueError):
+                    front.pod(config, config["candidateSelector"], True, pinned_serving=True)
+
+    def test_in_service_front_rejects_restarts_with_the_same_pod_uid(self):
+        config = fixture()
+        proof = {"edge": config["node"], "group": config["group"]}
+        for restart_at in (None, 2, 3):
+            calls = []
+
+            def pod(_, __, is_candidate, **kwargs):
+                process = "original"
+                if is_candidate:
+                    self.assertTrue(kwargs["pinned_serving"])
+                    calls.append(is_candidate)
+                    if restart_at is not None and len(calls) >= restart_at:
+                        process = "next"
+                return {"metadata": {"uid": "new" if is_candidate else "old"}, "spec": {},
+                        "status": {"podIP": "10.0.0.2", "containerStatuses": [{
+                            "name": "edge-front", "imageID": "registry.test/front@sha256:" + "a" * 64,
+                            "containerID": "containerd://" + process, "restartCount": 3 if process == "original" else 4,
+                            "state": {"running": {"startedAt": "2026-01-01T00:00:00Z"}}}]}}
+
+            with self.subTest(restart_at=restart_at), patch.object(front, "pod", side_effect=pod), \
+                    patch.object(front, "state", return_value={}), patch.object(front, "proof", return_value=proof), \
+                    patch.object(front.time, "sleep"):
+                if restart_at is None:
+                    result = front.observe(config, pinned_serving=True)
+                    self.assertEqual(result["candidate_runtime"]["containerID"], "containerd://original")
+                else:
+                    with self.assertRaisesRegex(ValueError, "process changed"):
+                        front.observe(config, pinned_serving=True)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -96,7 +96,7 @@ class ServingEvidenceTest(TestCase):
                                       for name, port, proto in service_ports])
             if role == "dns":
                 obj["spec"]["internalTrafficPolicy"] = "Local"
-            digest = evidence.transport.digest(evidence.front_transport.projection(obj["spec"], probe=role == "dns"))
+            digest = evidence.transport.digest(evidence.transport.service_projection(obj["spec"], probe=role == "dns"))
             obj["metadata"]["annotations"] = {"transport.fugue.dev/phase": "serving",
                                                "transport.fugue.dev/generation": "7",
                                                "transport.fugue.dev/digest": digest}

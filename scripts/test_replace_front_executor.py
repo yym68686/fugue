@@ -79,6 +79,7 @@ class ReplacementTests(unittest.TestCase):
              patch.object(replacement.front, "node_worker_recipient") as recipient:
             self.assertEqual(replacement.executors(config), (old, candidate))
             self.assertFalse(pod.call_args.kwargs["node_worker"])
+            self.assertTrue(pod.call_args.kwargs["pinned_serving"])
             recipient.assert_not_called()
             candidate["status"]["containerStatuses"][0]["imageID"] = "example.test/front@sha256:" + "1"*64
             with self.assertRaisesRegex(ValueError, "running image"):
@@ -152,13 +153,33 @@ class ReplacementTests(unittest.TestCase):
             replacement.baseline(changed_service, probe)
 
     def test_probe_handoff_preserves_held_connection_and_never_writes_serving(self):
-        for fault in [None, "source_before", "source_after", "worker_after", "candidate_is_not_serving"]:
+        for fault in [None, "source_before", "source_after", "worker_after", "candidate_is_not_serving",
+                      "stable_pinned", "missing_runtime", "restart_before", "restart_prewrite", "restart_after"]:
             with self.subTest(fault=fault), ExitStack() as stack:
                 config, probe, source, evidence = probe_fixture()
                 live, writes, sockets, clock = [copy.deepcopy(probe)], [], [], [0.0]
                 old = {"metadata": {"uid": "old", "name": "old"}, "status": {"podIP": "10.0.0.1"}}
                 candidate = {"metadata": {"uid": "new", "name": "new"}, "status": {"podIP": "10.0.0.2"}}
                 proof = {"edge": "node-a", "group": "group-a"}
+                calls = []
+                pinned = fault in {"stable_pinned", "missing_runtime", "restart_before", "restart_prewrite", "restart_after"}
+                if pinned:
+                    config["candidateAuthority"] = replacement.SERVING_READ_ONLY
+                    candidate["status"]["containerStatuses"] = [{"name": "edge-front", "containerID": "containerd://first",
+                        "imageID": "front@" + config["candidateImageDigest"], "restartCount": 9,
+                        "state": {"running": {"startedAt": "2026-01-01T00:00:00Z"}}}]
+                    if fault != "missing_runtime":
+                        evidence["observations"]["candidate_runtime"] = replacement.front.process_identity(candidate)
+                    evidence["declaration_digest"] = replacement.transport.digest(config)
+                    evidence["digest"] = replacement.transport.digest({k:v for k,v in evidence.items() if k != "digest"})
+
+                def executors(_):
+                    calls.append(1)
+                    if fault == "restart_before" or fault == "restart_prewrite" and len(calls) == 2 or fault == "restart_after" and writes:
+                        changed = copy.deepcopy(candidate)
+                        changed["status"]["containerStatuses"][0].update(containerID="containerd://next", restartCount=10)
+                        return old, changed
+                    return old, candidate
 
                 class Socket:
                     def __init__(self, address, host, port):
@@ -202,17 +223,17 @@ class ReplacementTests(unittest.TestCase):
                     evidence["digest"] = replacement.transport.digest({k:v for k,v in evidence.items() if k != "digest"})
 
                 for module, name, substitute in [
-                        (replacement, "current", read), (replacement, "write", write), (replacement, "executors", lambda _: (old, candidate)),
+                        (replacement, "current", read), (replacement, "write", write), (replacement, "executors", executors),
                         (replacement.stage, "selected_endpoint_witness", endpoint), (replacement.connection, "HeldTLS", Socket),
                         (replacement.connection, "fact", fact), (replacement.front, "proof", route), (replacement.front, "pod", lambda *_, **__: old),
                         (replacement.front, "state", lambda *_: {"generation": 10}), (replacement.handoff, "redirect", lambda *_: self.fail("public redirect touched")),
                         (replacement.time, "monotonic", lambda: clock[0]), (replacement.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))]:
                     stack.enter_context(patch.object(module, name, substitute))
 
-                if fault:
+                if fault and fault != "stable_pinned":
                     with self.assertRaises(ValueError):
                         replacement.apply(config, evidence)
-                    self.assertEqual(writes, ["3", "4"] if fault in {"source_after", "worker_after"} else [])
+                    self.assertEqual(writes, ["3", "4"] if fault in {"source_after", "worker_after", "restart_after"} else [])
                     self.assertEqual(live[0]["spec"], probe["spec"])
                 else:
                     result = replacement.apply(config, evidence)
