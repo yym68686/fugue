@@ -41,6 +41,12 @@ func main() {
 }
 
 func run() error {
+	if len(os.Args) > 1 && os.Args[1] == "route-recovery-preview" {
+		if len(os.Args) != 2 {
+			return errors.New("route-recovery-preview does not take arguments")
+		}
+		return runRecoveryPreview(os.Getenv, os.Stdout)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "worker-front-preflight" {
 		return runWorkerFrontPreflight(os.Args[2:], os.Stdout)
 	}

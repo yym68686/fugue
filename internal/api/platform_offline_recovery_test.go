@@ -115,6 +115,9 @@ func TestOfflineRecoveryProjectionVerifiesPinnedInputsAndRejectsReplay(t *testin
 	if err != nil || len(got.RouteHolds) != 1 || platformproducer.OfflineRecoveryDigest(got.RouteHolds[0]) != platformproducer.OfflineRecoveryDigest(hold) {
 		t.Fatalf("Guardian projection differs from API inputs: %+v, %v", got, err)
 	}
+	if len(got.RouteKeys) != 1 || got.RouteKeys[0] != platformproducer.OfflineRecoveryDigest(hold) {
+		t.Fatalf("Guardian checkpoint scope differs from API inputs: %v", got.RouteKeys)
+	}
 	if strings.Contains(string(raw), "127.0.0.1") {
 		t.Fatal("projected a static route origin")
 	}

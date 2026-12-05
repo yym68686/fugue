@@ -33,6 +33,7 @@ type RouteProjection struct {
 	Binding    ReleaseBinding                 `json:"binding"`
 	IssuedAt   time.Time                      `json:"issued_at"`
 	RouteHolds []platformproducer.OfflineEdge `json:"route_holds"`
+	RouteKeys  []string                       `json:"route_keys,omitempty"`
 }
 
 var errProjection = errors.New("invalid verified route recovery projection")
@@ -76,6 +77,9 @@ func SignRouteProjection(private ed25519.PrivateKey, now time.Time, release mode
 		if err != nil {
 			return nil, nil, err
 		}
+		for _, hold := range projection.RouteHolds {
+			projection.RouteKeys = append(projection.RouteKeys, platformproducer.OfflineRecoveryDigest(hold))
+		}
 	}
 	if err := projection.validate(now, projection.Binding); err != nil {
 		return nil, nil, err
@@ -114,8 +118,12 @@ func (p RouteProjection) validate(now time.Time, current ReleaseBinding) error {
 		platformproducer.ValidateOfflineEdges(p.RouteHolds) != nil {
 		return errProjection
 	}
-	for _, hold := range p.RouteHolds {
-		if hold.Recovery == nil || hold.Recovery.Capacity != nil {
+	if p.RouteKeys != nil && len(p.RouteKeys) != len(p.RouteHolds) {
+		return errProjection
+	}
+	for i, hold := range p.RouteHolds {
+		if hold.Recovery == nil || hold.Recovery.Capacity != nil ||
+			p.RouteKeys != nil && p.RouteKeys[i] != platformproducer.OfflineRecoveryDigest(hold) {
 			return errProjection
 		}
 	}

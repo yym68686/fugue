@@ -166,6 +166,13 @@ func (r Reconciler) Reconcile(ctx context.Context, policy platformproducer.Polic
 // ReconcileVerifiedRoutes applies a route-only projection whose signature and
 // current release identity have already been checked by the caller.
 func (r Reconciler) ReconcileVerifiedRoutes(ctx context.Context, holds []platformproducer.OfflineEdge) error {
+	if err := validateRouteOnlyHolds(holds); err != nil {
+		return err
+	}
+	return r.reconcileHolds(ctx, holds, nil)
+}
+
+func validateRouteOnlyHolds(holds []platformproducer.OfflineEdge) error {
 	if err := platformproducer.ValidateOfflineEdges(holds); err != nil {
 		return err
 	}
@@ -174,7 +181,7 @@ func (r Reconciler) ReconcileVerifiedRoutes(ctx context.Context, holds []platfor
 			return errors.New("verified route projection contains a non-route recovery task")
 		}
 	}
-	return r.reconcileHolds(ctx, holds, nil)
+	return nil
 }
 
 func authorizedHolds(holds []platformproducer.OfflineEdge, routes []model.PlatformRoute, externalCapacity bool) ([]platformproducer.OfflineEdge, error) {
@@ -198,15 +205,25 @@ func authorizedHolds(holds []platformproducer.OfflineEdge, routes []model.Platfo
 	return enabled, nil
 }
 
+type recoveryTask struct {
+	hold        platformproducer.OfflineEdge
+	observation platformproducer.OfflineRecoveryObservation
+}
+
+func sortRecoveryTasks(tasks []recoveryTask) {
+	sort.Slice(tasks, func(i, j int) bool { return tasks[i].observation.LastAttempt.Before(tasks[j].observation.LastAttempt) })
+}
+
+func recoveryDue(task recoveryTask, at time.Time) bool {
+	return task.observation.LastAttempt.IsZero() ||
+		at.Sub(task.observation.LastAttempt) >= time.Duration(task.hold.Recovery.ProbeIntervalSeconds)*time.Second
+}
+
 func (r Reconciler) reconcileHolds(ctx context.Context, holds, capacityReferences []platformproducer.OfflineEdge) error {
 	if r.Checkpoints == nil {
 		return errUnconfigured
 	}
-	type task struct {
-		hold        platformproducer.OfflineEdge
-		observation platformproducer.OfflineRecoveryObservation
-	}
-	tasks := []task{}
+	tasks := []recoveryTask{}
 	for _, hold := range holds {
 		if hold.Recovery.Capacity != nil && r.ProbeCapacity == nil ||
 			hold.Recovery.Capacity == nil && (r.EdgeNode == nil || r.RouteServingCapable == nil) ||
@@ -220,9 +237,9 @@ func (r Reconciler) reconcileHolds(ctx context.Context, holds, capacityReference
 			}
 			continue
 		}
-		tasks = append(tasks, task{hold, o})
+		tasks = append(tasks, recoveryTask{hold, o})
 	}
-	sort.Slice(tasks, func(i, j int) bool { return tasks[i].observation.LastAttempt.Before(tasks[j].observation.LastAttempt) })
+	sortRecoveryTasks(tasks)
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	attempts := 0
@@ -234,7 +251,7 @@ func (r Reconciler) reconcileHolds(ctx context.Context, holds, capacityReference
 		now := time.Now().UTC()
 		claimed := false
 		previous := task.observation
-		if !previous.LastAttempt.IsZero() && now.Sub(previous.LastAttempt) < time.Duration(hold.Recovery.ProbeIntervalSeconds)*time.Second {
+		if !recoveryDue(task, now) {
 			continue
 		}
 		key := platformproducer.OfflineRecoveryKey(hold)
@@ -243,7 +260,7 @@ func (r Reconciler) reconcileHolds(ctx context.Context, holds, capacityReference
 			if err != nil {
 				return nil, err
 			}
-			if !current.LastAttempt.IsZero() && now.Sub(current.LastAttempt) < time.Duration(hold.Recovery.ProbeIntervalSeconds)*time.Second {
+			if !recoveryDue(recoveryTask{hold, current}, now) {
 				return nil, nil
 			}
 			previous = current

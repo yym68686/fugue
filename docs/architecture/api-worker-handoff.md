@@ -55,6 +55,21 @@ and publication signing, not the API's general database credentials. Monitor
 independent API rollouts, producer session loss, and handoff reversal before
 removing API execution and access.
 
+The Guardian's `route-recovery-preview` command prepares a narrower
+route-only scheduling comparison. It requires a dedicated preview login and
+an independently configured verifier public key. It uses a single bounded
+read-only, repeatable-read snapshot. The database exposes only the last
+attempt of a checkpoint named by the current projection; the command checks
+the projection signature and exact active release before using those reads.
+Its output identifies that release, snapshot time, checkpoint input digest
+and the order of due declarations before the pass budget. It starts no
+reconciler, sends no probes and needs no scheduler election, checkpoint
+mutation or shared-table privileges. A result with no due declarations does
+not prove parity for an actual task. Compare a nonempty result with an
+independent API-side baseline bound to the same release, time and inputs.
+The binary preview does not install the SQL, grant a login, publish a signed
+projection, run in production by default, or transfer any writer.
+
 ### Passive ASN diagnostic identity standby
 
 The initial `observation-identity` Deployment is an isolated denial target, not
