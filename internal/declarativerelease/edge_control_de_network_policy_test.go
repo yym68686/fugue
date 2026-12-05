@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestEdgeControlDENetworkPolicyAddsOnlyExactAPIAuthorityReader(t *testing.T) {
+func TestEdgeControlDEStagesDNSIndependentWorkerTLS(t *testing.T) {
 	registryFile, err := os.Open("../../deploy/releases/edge-groups.json")
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +50,7 @@ func TestEdgeControlDENetworkPolicyAddsOnlyExactAPIAuthorityReader(t *testing.T)
 	if importerRules != 1 {
 		t.Fatalf("shared Edge Control NetworkPolicy importer rules=%d want=1: %#v", importerRules, sharedIngress)
 	}
-	if len(deIngress) != len(sharedIngress)+1 || !reflect.DeepEqual(deIngress[:len(sharedIngress)], sharedIngress) {
+	if len(deIngress) != len(sharedIngress)+2 || !reflect.DeepEqual(deIngress[:len(sharedIngress)], sharedIngress) {
 		t.Fatalf("DE NetworkPolicy changed existing ingress rules: DE=%#v shared=%#v", deIngress, sharedIngress)
 	}
 	want := map[string]any{
@@ -62,6 +62,46 @@ func TestEdgeControlDENetworkPolicyAddsOnlyExactAPIAuthorityReader(t *testing.T)
 	}
 	if !reflect.DeepEqual(deIngress[len(sharedIngress)], want) {
 		t.Fatalf("DE API authority reader ingress=%#v, want %#v", deIngress[len(sharedIngress)], want)
+	}
+	workerRule := map[string]any{
+		"from": []any{map[string]any{
+			"namespaceSelector": map[string]any{"matchLabels": map[string]any{"kubernetes.io/metadata.name": "fugue-system"}},
+			"podSelector": map[string]any{"matchLabels": map[string]any{
+				"fugue.io/edge-control-client": "true", "fugue.io/edge-group-id": de.Control.ManifestVariables["GROUP_ID"],
+			}},
+		}},
+		"ports": []any{map[string]any{"port": float64(8443), "protocol": "TCP"}},
+	}
+	if !reflect.DeepEqual(deIngress[len(sharedIngress)+1], workerRule) {
+		t.Fatalf("DE Worker TLS ingress must be limited to its exact group: %#v", deIngress[len(sharedIngress)+1])
+	}
+	baseItems := materializedResourceSetItems(t, "internal/edgecontrol/component/resources.authority.group.json", de.Control.ManifestVariables)
+	deItems := materializedResourceSetItems(t, de.Control.ManifestPath, de.Control.ManifestVariables)
+	for i, item := range deItems {
+		switch item["kind"] {
+		case "Deployment":
+			pod := item["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
+			basePod := baseItems[i]["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
+			stripWorkerTLSProjection(t, pod, basePod, "edge-control-de", "r3")
+			container := pod["containers"].([]any)[0].(map[string]any)
+			env := container["env"].([]any)
+			if !reflect.DeepEqual(env[len(env)-1], map[string]any{
+				"name": "FUGUE_EDGE_CONTROL_ROUTE_INTENT_BOOTSTRAP_IP", "value": "10.43.125.37",
+			}) {
+				t.Fatal("DE must use the verified API TLS ClusterIP without changing its server name")
+			}
+		case "Service":
+			spec := item["spec"].(map[string]any)
+			ports := spec["ports"].([]any)
+			workerPort := map[string]any{"name": "worker-tls", "port": json.Number("8443"), "protocol": "TCP", "targetPort": "worker-tls"}
+			if len(ports) != 2 || !reflect.DeepEqual(ports[1], workerPort) {
+				t.Fatalf("DE requires a dedicated Worker TLS port: %v", ports)
+			}
+			spec["ports"] = ports[:1]
+			if !equalCanonicalJSON(item, baseItems[i]) {
+				t.Fatal("DE original Service or selector changed")
+			}
+		}
 	}
 }
 

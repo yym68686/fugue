@@ -87,7 +87,7 @@ func TestEdgeControlUSNetworkPolicyAddsOnlyExactAuthorityReaders(t *testing.T) {
 			copyPod := copyUS["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 			basePod := sharedItems[index]["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 			copyContainer := copyPod["containers"].([]any)[0].(map[string]any)
-			stripUSWorkerTLSProjection(t, copyPod, basePod)
+			stripWorkerTLSProjection(t, copyPod, basePod, "edge-control-us", "r2")
 			var copiedEnv []any
 			memoryBudget := ""
 			compressedStateWrites := 0
@@ -224,7 +224,7 @@ func TestEdgeControlUSNetworkPolicyAddsOnlyExactAuthorityReaders(t *testing.T) {
 	}
 }
 
-func stripUSWorkerTLSProjection(t *testing.T, pod, base map[string]any) {
+func stripWorkerTLSProjection(t *testing.T, pod, base map[string]any, authority, generation string) {
 	t.Helper()
 	const out = "/var/run/fugue-worker-tls"
 	const input = "/var/run/fugue-worker-tls-input"
@@ -242,14 +242,14 @@ func stripUSWorkerTLSProjection(t *testing.T, pod, base map[string]any) {
 		t.Helper()
 		values := obj[key].([]any)
 		if len(values) < len(want) || !equalCanonicalJSON(values[len(values)-len(want):], want) {
-			t.Fatalf("US Worker TLS %s suffix differs: %v", key, values)
+			t.Fatalf("Worker TLS %s suffix differs: %v", key, values)
 		}
 		obj[key] = values[:len(values)-len(want)]
 	}
 	strip(container, "env",
 		map[string]any{"name": "FUGUE_EDGE_CONTROL_WORKER_TLS_BIND_ADDR", "value": "0.0.0.0:8443"},
 		map[string]any{"name": "FUGUE_EDGE_CONTROL_WORKER_TLS_PROJECTION_DIR", "value": out},
-		map[string]any{"name": "FUGUE_EDGE_CONTROL_WORKER_TLS_SERVER_NAME", "value": "edge-control-us.fugue-system.svc"},
+		map[string]any{"name": "FUGUE_EDGE_CONTROL_WORKER_TLS_SERVER_NAME", "value": authority + ".fugue-system.svc"},
 	)
 	strip(container, "ports", map[string]any{"name": "worker-tls", "protocol": "TCP", "containerPort": json.Number("8443")})
 	strip(container, "volumeMounts", map[string]any{"name": "worker-authority-tls", "mountPath": out, "readOnly": true})
@@ -271,10 +271,10 @@ func stripUSWorkerTLSProjection(t *testing.T, pod, base map[string]any) {
 		map[string]any{"key": "tls.crt", "path": "tls.crt"},
 		map[string]any{"key": "tls.key", "path": "tls.key"},
 	}
-	if source["name"] != "worker-authority-tls-input" || secret["secretName"] != "edge-control-us-worker-tls-r2" ||
+	if source["name"] != "worker-authority-tls-input" || secret["secretName"] != authority+"-worker-tls-"+generation ||
 		!equalCanonicalJSON(secret["defaultMode"], json.Number("256")) || !reflect.DeepEqual(secret["items"], expectedFiles) || secret["optional"] != nil ||
 		!reflect.DeepEqual(volumes[len(volumes)-2], map[string]any{"name": "worker-authority-tls", "emptyDir": map[string]any{"medium": "Memory", "sizeLimit": "1Mi"}}) {
-		t.Fatal("US Worker TLS requires the exact private, generation-specific Secret and memory-only projection")
+		t.Fatal("Worker TLS requires the exact private, generation-specific Secret and memory-only projection")
 	}
 	pod["volumes"] = volumes[:len(volumes)-2]
 	command := init["command"].([]any)
