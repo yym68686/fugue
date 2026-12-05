@@ -248,7 +248,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		workflowFiles = append(workflowFiles, entry.Name())
 	}
 	sort.Strings(workflowFiles)
-	if !reflect.DeepEqual(workflowFiles, []string{"build-cli.yml", "ci.yml", "daily-audit.yml", "release-cli.yml"}) {
+	if !reflect.DeepEqual(workflowFiles, []string{"build-cli.yml", "ci.yml", "daily-audit.yml", "origin-vip-rehearsal.yml", "release-cli.yml"}) {
 		t.Fatalf("legacy or parallel production workflow remains reachable: %v", workflowFiles)
 	}
 
@@ -282,6 +282,15 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		}
 	}
 	checkActionPins(root)
+	rehearsalRaw, err := os.ReadFile("../../.github/workflows/origin-vip-rehearsal.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rehearsal yaml.Node
+	if err := yaml.Unmarshal(rehearsalRaw, &rehearsal); err != nil || len(rehearsal.Content) != 1 {
+		t.Fatalf("invalid VIP rehearsal workflow: %v", err)
+	}
+	checkActionPins(rehearsal.Content[0])
 	on := yamlMappingValue(t, root, "on")
 	triggerKeys := yamlMappingKeys(t, on)
 	if !reflect.DeepEqual(triggerKeys, []string{"pull_request", "push", "schedule"}) {
@@ -1250,6 +1259,53 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		if strings.Contains(source+"\n"+action, forbidden) {
 			t.Fatalf("CI workflow retained legacy release token %q", forbidden)
 		}
+	}
+}
+
+func TestOriginVIPRehearsalHasNoProductionAccess(t *testing.T) {
+	raw, err := os.ReadFile("../../.github/workflows/origin-vip-rehearsal.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document yaml.Node
+	if err := yaml.Unmarshal(raw, &document); err != nil || len(document.Content) != 1 {
+		t.Fatalf("invalid VIP rehearsal workflow: %v", err)
+	}
+	root := document.Content[0]
+	if got := yamlMappingKeys(t, root); !reflect.DeepEqual(got, []string{"jobs", "name", "on", "permissions"}) {
+		t.Fatalf("unexpected VIP rehearsal workflow inputs: %v", got)
+	}
+	if got := yamlMappingKeys(t, yamlMappingValue(t, root, "on")); !reflect.DeepEqual(got, []string{"pull_request", "push"}) {
+		t.Fatalf("VIP rehearsal can only run on push and ordinary pull requests: %v", got)
+	}
+	jobs := yamlMappingValue(t, root, "jobs")
+	if got := yamlMappingKeys(t, jobs); !reflect.DeepEqual(got, []string{"origin_vip_rehearsal"}) {
+		t.Fatalf("unexpected VIP rehearsal jobs: %v", got)
+	}
+	job := yamlMappingValue(t, jobs, "origin_vip_rehearsal")
+	if got := yamlMappingKeys(t, job); !reflect.DeepEqual(got, []string{"permissions", "runs-on", "services", "steps", "timeout-minutes"}) {
+		t.Fatalf("VIP rehearsal job must not inherit a deployment environment or call another workflow: %v", got)
+	}
+	if yamlMappingValue(t, job, "runs-on").Value != "ubuntu-latest" {
+		t.Fatal("VIP fault injection requires a disposable GitHub-hosted runner")
+	}
+	for _, scope := range []*yaml.Node{root, job} {
+		permissions := yamlMappingValue(t, scope, "permissions")
+		if got := yamlMappingKeys(t, permissions); !reflect.DeepEqual(got, []string{"contents"}) || yamlMappingValue(t, permissions, "contents").Value != "read" {
+			t.Fatal("VIP rehearsal only needs read access to source")
+		}
+	}
+	if regexp.MustCompile(`(?i)\bsecrets\s*(?:\.|\[)`).Match(raw) {
+		t.Fatal("VIP rehearsal must not receive deployment secrets")
+	}
+	steps := yamlMappingValue(t, job, "steps")
+	if len(steps.Content) == 0 {
+		t.Fatal("VIP rehearsal is missing checkout")
+	}
+	checkout := steps.Content[0]
+	if !strings.HasPrefix(yamlMappingValue(t, checkout, "uses").Value, "actions/checkout@") ||
+		yamlMappingValue(t, yamlMappingValue(t, checkout, "with"), "persist-credentials").Value != "false" {
+		t.Fatal("VIP rehearsal checkout must not persist credentials")
 	}
 }
 

@@ -103,7 +103,7 @@ class InventoryReleaseTest(unittest.TestCase):
         self.atom.compensate()
         self.assertEqual(self.cluster.objects, {})
 
-    def test_lost_create_response_is_compensated_without_adopting_another_atom(self):
+    def test_lost_create_response_is_compensated_without_claiming_another_atom(self):
         self.cluster.lose_response = "RoleBinding"
         with self.assertRaisesRegex(ProvisionError, "failed and was revoked"):
             self.atom.grant()
