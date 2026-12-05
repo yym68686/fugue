@@ -118,6 +118,35 @@ func TestOfflineRecoveryProjectionVerifiesPinnedInputsAndRejectsReplay(t *testin
 	if len(got.RouteKeys) != 1 || got.RouteKeys[0] != platformproducer.OfflineRecoveryDigest(hold) {
 		t.Fatalf("Guardian checkpoint scope differs from API inputs: %v", got.RouteKeys)
 	}
+	baselineReconciler := s.offlineRecoveryReconciler()
+	baselineReconciler.ExternalCapacity = true
+	baselineReconciler.Checkpoints = nil
+	baseline, err := baselineReconciler.PreviewAPIRoutes(t.Context(), policy, now, func(_ context.Context, key string) ([]byte, error) {
+		if key != platformproducer.OfflineRecoveryKey(hold) {
+			t.Fatal("unexpected checkpoint read")
+		}
+		return json.Marshal(platformproducer.OfflineRecoveryObservation{LastAttempt: now.Add(-5 * time.Minute)})
+	})
+	preview, previewErr := offlinerecovery.PreviewVerifiedRoutes(t.Context(), now, got.RouteHolds, func(context.Context, string) (time.Time, error) {
+		return now.Add(-5 * time.Minute), nil
+	})
+	if err != nil || previewErr != nil || preview.Due != 1 || baseline != preview {
+		t.Fatalf("API and Guardian schedule differ: %+v/%v vs %+v/%v", baseline, err, preview, previewErr)
+	}
+	_, err = baselineReconciler.PreviewAPIRoutes(t.Context(), policy, now, func(context.Context, string) ([]byte, error) {
+		return []byte(`{"last_attempt":"bad"}`), nil
+	})
+	if err == nil {
+		t.Fatal("accepted a corrupt API checkpoint as usable evidence")
+	}
+	baselineReconciler.ExternalCapacity = false
+	_, err = baselineReconciler.PreviewAPIRoutes(t.Context(), policy, now, func(context.Context, string) ([]byte, error) {
+		t.Fatal("must not read checkpoints if capacity is still bundled")
+		return nil, nil
+	})
+	if err == nil {
+		t.Fatal("compared a scheduler still sharing its budget with capacity work")
+	}
 	if strings.Contains(string(raw), "127.0.0.1") {
 		t.Fatal("projected a static route origin")
 	}

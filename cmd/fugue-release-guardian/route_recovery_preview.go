@@ -38,14 +38,21 @@ func runRecoveryPreview(getenv func(string) string, out io.Writer) error {
 	}
 	db := stdlib.OpenDB(*cfg)
 	defer db.Close()
-	preview, err := previewRecovery(db, ed25519.PublicKey(public))
+	var compareAt time.Time
+	if rawAt := getenv("FUGUE_ROUTE_RECOVERY_COMPARE_AT"); rawAt != "" {
+		compareAt, err = time.Parse(time.RFC3339Nano, rawAt)
+		if err != nil || compareAt.IsZero() {
+			return errors.New("route recovery comparison time is invalid")
+		}
+	}
+	preview, err := previewRecovery(db, ed25519.PublicKey(public), compareAt)
 	if err != nil {
 		return err
 	}
 	return json.NewEncoder(out).Encode(preview)
 }
 
-func previewRecovery(db *sql.DB, key ed25519.PublicKey) (recoveryPreview, error) {
+func previewRecovery(db *sql.DB, key ed25519.PublicKey, compareAt time.Time) (recoveryPreview, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	// A single database snapshot binds the active lane and the checkpoints.
@@ -64,6 +71,10 @@ func previewRecovery(db *sql.DB, key ed25519.PublicKey) (recoveryPreview, error)
 	if err != nil || len(projection.RouteKeys) != len(projection.RouteHolds) {
 		return recoveryPreview{}, errors.New("route recovery preview cannot read a verified and keyed active projection")
 	}
+	at, err = routeRecoveryEvaluationTime(at, projection.IssuedAt, compareAt)
+	if err != nil {
+		return recoveryPreview{}, err
+	}
 	schedule, err := offlinerecovery.PreviewVerifiedRoutes(ctx, at, projection.RouteHolds, func(ctx context.Context, key string) (time.Time, error) {
 		return checkpointpg.PreviewLastAttempt(ctx, tx, key)
 	})
@@ -74,4 +85,14 @@ func previewRecovery(db *sql.DB, key ed25519.PublicKey) (recoveryPreview, error)
 		return recoveryPreview{}, errors.New("route recovery preview snapshot did not complete")
 	}
 	return recoveryPreview{Binding: projection.Binding, At: at.UTC(), Schedule: schedule}, nil
+}
+
+func routeRecoveryEvaluationTime(snapshotAt, issuedAt, compareAt time.Time) (time.Time, error) {
+	if compareAt.IsZero() {
+		return snapshotAt, nil
+	}
+	if compareAt.Before(issuedAt) || compareAt.After(snapshotAt) || snapshotAt.Sub(compareAt) > 30*time.Second {
+		return time.Time{}, errors.New("route recovery comparison time is outside the verified snapshot window")
+	}
+	return compareAt, nil
 }

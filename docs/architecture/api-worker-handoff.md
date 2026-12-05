@@ -65,8 +65,17 @@ Its output identifies that release, snapshot time, checkpoint input digest
 and the order of due declarations before the pass budget. It starts no
 reconciler, sends no probes and needs no scheduler election, checkpoint
 mutation or shared-table privileges. A result with no due declarations does
-not prove parity for an actual task. Compare a nonempty result with an
-independent API-side baseline bound to the same release, time and inputs.
+not prove parity for an actual task. For an independent baseline, run
+`fugue-api route-recovery-baseline` with the installed API's database,
+artifact verification and checkpoint settings. It starts no server and
+resolves the active policy and its artifacts without reading the Guardian
+projection. Within 30 seconds, use the baseline's `at` as
+`FUGUE_ROUTE_RECOVERY_COMPARE_AT` for the Guardian command. Compare the entire
+release binding, time, declaration count, input digest, due count and due
+digest. Each process reads its own consistent snapshot; equal input digests
+are required because a checkpoint may change between snapshots. A release or
+input change is not parity evidence. A nonempty due set is required to
+exercise an actual scheduling decision. Neither command changes a checkpoint.
 The binary preview does not install the SQL, grant a login, publish a signed
 projection, run in production by default, or transfer any writer.
 

@@ -17,15 +17,19 @@ var errBuilderAdmissionCheckpointScope = errors.New("builder admission checkpoin
 // Observation checkpoints contain only rebuildable runtime facts. They never
 // change configuration, release authority, backup metadata, or serving LKG.
 func (s *Store) ReadObservationCheckpoint(ctx context.Context, key string) ([]byte, error) {
-	if declaration, ok := checkpointpg.Declaration(key); ok && s.platformRouteRecoveryCheckpoint {
-		checkpoint, err := checkpointpg.Read(ctx, s.db, declaration)
+	return readObservationCheckpoint(ctx, s.db, key, s.platformRouteRecoveryCheckpoint)
+}
+
+func readObservationCheckpoint(ctx context.Context, db checkpointpg.Reader, key string, routeRecoveryCheckpoint bool) ([]byte, error) {
+	if declaration, ok := checkpointpg.Declaration(key); ok && routeRecoveryCheckpoint {
+		checkpoint, err := checkpointpg.Read(ctx, db, declaration)
 		if checkpoint.Armed || err != nil {
 			return checkpoint.Payload, err
 		}
 	}
 	key = observationCheckpointKey(key)
 	var b string
-	err := s.db.QueryRowContext(ctx, `SELECT value FROM fugue_meta WHERE key=$1`, key).Scan(&b)
+	err := db.QueryRowContext(ctx, `SELECT value FROM fugue_meta WHERE key=$1`, key).Scan(&b)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

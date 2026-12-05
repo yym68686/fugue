@@ -129,38 +129,46 @@ func RequiresRouteCode(hold platformproducer.OfflineEdge) bool {
 // Only the independent recovery worker schedules probes. Preview/inventory requests only
 // read checkpoints. Claiming before I/O bounds retries across process restarts.
 func (r Reconciler) Reconcile(ctx context.Context, policy platformproducer.Policy) error {
-	if policy.TargetScope != "global" || policy.DNSPolicyArtifactID == "" {
+	input, holds, err := r.loadRecoveryInputs(ctx, policy)
+	if err != nil {
+		return err
+	}
+	if input == nil {
 		return nil
 	}
+	return r.reconcileHolds(ctx, holds, input.OfflineEdges)
+}
+
+func (r Reconciler) loadRecoveryInputs(ctx context.Context, policy platformproducer.Policy) (*platformproducer.ProjectionPolicyInput, []platformproducer.OfflineEdge, error) {
+	if policy.TargetScope != "global" || policy.DNSPolicyArtifactID == "" {
+		return nil, nil, nil
+	}
 	if r.Artifact == nil || r.VerifyArtifact == nil {
-		return errUnconfigured
+		return nil, nil, errUnconfigured
 	}
 	source, err := r.Artifact(ctx, policy.DNSPolicyArtifactID)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	if source.ContentHash != policy.DNSPolicyDigest || source.Status != model.PlatformArtifactStatusValidated || !r.VerifyArtifact(source) {
-		return fmt.Errorf("recovery input not trusted")
+		return nil, nil, fmt.Errorf("recovery input not trusted")
 	}
 	if source.Content["offline_edges"] == nil {
-		return nil
+		return nil, nil, nil
 	}
-	if r.StaticIntent == nil || r.Checkpoints == nil {
-		return errUnconfigured
+	if r.StaticIntent == nil {
+		return nil, nil, errUnconfigured
 	}
 	static, err := r.StaticIntent(ctx, policy.StaticIntentArtifactID, policy.StaticIntentDigest)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	input, err := platformproducer.DecodeProjectionPolicy(source, static.Consumers, policy.HostedZoneTemplates)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	holds, err := authorizedHolds(input.OfflineEdges, static.Routes, r.ExternalCapacity)
-	if err != nil {
-		return err
-	}
-	return r.reconcileHolds(ctx, holds, input.OfflineEdges)
+	return &input, holds, err
 }
 
 // ReconcileVerifiedRoutes applies a route-only projection whose signature and

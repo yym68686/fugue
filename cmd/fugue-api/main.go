@@ -35,6 +35,16 @@ func main() {
 		return
 	}
 	cfg := config.APIFromEnv()
+	if len(os.Args) > 1 && os.Args[1] == "route-recovery-baseline" {
+		if len(os.Args) != 2 {
+			log.Fatal("route-recovery-baseline does not take arguments")
+		}
+		if err := runRouteRecoveryBaseline(cfg, os.Getenv("FUGUE_EDGE_CAPACITY_OBSERVER"),
+			os.Getenv("FUGUE_ROUTE_RECOVERY_CHECKPOINT"), os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "backfill-backup-credentials" {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
