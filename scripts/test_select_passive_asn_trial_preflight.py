@@ -101,3 +101,27 @@ class SelectPassiveASNTrialPreflightTest(unittest.TestCase):
         declaration.symlink_to(Path("linked.json").resolve())
         with self.assertRaisesRegex(ProvisionError, "regular file"):
             preflight.select(self.before, revision)
+
+    def test_comparison_is_opt_in_and_stale_comparison_cannot_start_after_recovery(self):
+        self.write(preflight.COMPARISON, {**self.declaration, "schema": preflight.COMPARISON_SCHEMA})
+        trial = self.commit("declare comparison")
+        self.assertEqual(preflight.select(self.before, trial), {})
+        self.assertEqual(preflight.select(self.before, trial, mode="comparison")["issuerRun"], "100002")
+        self.write(preflight.RECOVERY, {"schema": "fugue.passive-asn-production-recovery/v1",
+                                        "trialRevision": trial, "trialRun": "100003"})
+        recover = self.commit("revoke prior comparison")
+        self.assertEqual(preflight.select(trial, recover, mode="recovery"),
+                         {"trialRevision": trial, "trialRun": "100003"})
+        self.git("update-ref", "refs/remotes/origin/main", recover)
+        self.git("switch", "--detach", trial)
+        with self.assertRaisesRegex(ProvisionError, "inputs changed on main"):
+            preflight.select(self.before, trial, mode="comparison", latest="origin/main")
+
+    def test_cannot_combine_comparison_and_recovery_or_use_same_commit(self):
+        self.write(preflight.COMPARISON, {**self.declaration, "schema": preflight.COMPARISON_SCHEMA})
+        self.write(preflight.RECOVERY, {"schema": "fugue.passive-asn-production-recovery/v1",
+                                       "trialRevision": self.before, "trialRun": "100003"})
+        bundled = self.commit("bundle requests")
+        for mode in ("comparison", "recovery"):
+            with self.assertRaisesRegex(ProvisionError, "declaration-only"):
+                preflight.select(self.before, bundled, mode=mode)

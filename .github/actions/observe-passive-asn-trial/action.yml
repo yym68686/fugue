@@ -1,5 +1,5 @@
 name: Observe Passive ASN trial prerequisites
-description: Match the live serving fleet and exact standby without granting access
+description: Verify standby or perform one explicitly declared, journaled read-only comparison
 inputs:
   before:
     description: Previous main revision from the push event
@@ -7,6 +7,9 @@ inputs:
   token:
     description: Read-only token for the pinned CI artifacts
     required: true
+  mode:
+    description: Preflight (no grants) or comparison (temporary reads only)
+    default: preflight
 runs:
   using: composite
   steps:
@@ -14,9 +17,11 @@ runs:
       shell: bash
       env:
         BASE_SHA: ${{ inputs.before }}
+        MODE: ${{ inputs.mode }}
       run: |
         set -euo pipefail
-        python3 -B -m scripts.select_passive_asn_trial_preflight "$BASE_SHA" "$GITHUB_SHA" >>"$GITHUB_OUTPUT"
+        if [[ "$MODE" == comparison ]]; then test "$GITHUB_RUN_ATTEMPT" = 1; fi
+        python3 -B -m scripts.select_passive_asn_trial_preflight "$BASE_SHA" "$GITHUB_SHA" --mode "$MODE" >>"$GITHUB_OUTPUT"
     - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
       if: steps.select.outputs.issuerRun != ''
       with:
@@ -38,32 +43,38 @@ runs:
         run-id: ${{ steps.select.outputs.stageRun }}
         name: fugue-passive-asn-stage-${{ steps.select.outputs.stageRun }}-${{ steps.select.outputs.stageAttempt }}
         path: ${{ runner.temp }}/passive-asn-trial-${{ github.run_id }}-${{ github.run_attempt }}/stage
-    - name: Check current serving fleet, credential and denied access
+    - name: Verify exact standby or compare once and revoke both temporary reads
       id: inspect
       if: steps.select.outputs.issuerRun != ''
       shell: bash
       env:
         BASE_SHA: ${{ inputs.before }}
         ISSUER_REVISION: ${{ steps.select.outputs.issuerRevision }}
+        MODE: ${{ inputs.mode }}
       run: |
         set -euo pipefail
         work="$RUNNER_TEMP/passive-asn-trial-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
         git fetch origin main
-        python3 -B -m scripts.select_passive_asn_trial_preflight "$BASE_SHA" "$GITHUB_SHA" --latest origin/main >/dev/null
+        python3 -B -m scripts.select_passive_asn_trial_preflight "$BASE_SHA" "$GITHUB_SHA" --latest origin/main --mode "$MODE" >/dev/null
+        if [[ "$MODE" == comparison ]]; then
+          options=(--execute-comparison)
+        else
+          options=(--blocked-standby-evidence "$work/blocked-standby.json")
+        fi
         python3 -B -m scripts.prepare_passive_asn_trial --issuer-revision "$ISSUER_REVISION" \
           --issuer-receipt "$work/issuer/fugue-observation-identity-artifact-receipt.json" \
           --worker-receipt "$work/worker/fugue-observation-worker-artifact-receipt.json" \
           --worker-stage "$work/stage/result.json" --trial-revision "$GITHUB_SHA" \
-          --blocked-standby-evidence "$work/blocked-standby.json" >"$work/preflight.json"
+          "${options[@]}" >"$work/$MODE.json"
     - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       if: steps.inspect.outcome == 'success'
       with:
-        name: fugue-passive-asn-trial-preflight-${{ github.run_id }}-${{ github.run_attempt }}
-        path: ${{ runner.temp }}/passive-asn-trial-${{ github.run_id }}-${{ github.run_attempt }}/preflight.json
+        name: fugue-passive-asn-trial-${{ inputs.mode }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/passive-asn-trial-${{ github.run_id }}-${{ github.run_attempt }}/${{ inputs.mode }}.json
         if-no-files-found: error
         retention-days: 30
     - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-      if: ${{ !cancelled() && steps.inspect.outcome == 'failure' }}
+      if: ${{ !cancelled() && inputs.mode == 'preflight' && steps.inspect.outcome == 'failure' }}
       with:
         name: fugue-passive-asn-blocked-standby-${{ github.run_id }}-${{ github.run_attempt }}
         path: ${{ runner.temp }}/passive-asn-trial-${{ github.run_id }}-${{ github.run_attempt }}/blocked-standby.json

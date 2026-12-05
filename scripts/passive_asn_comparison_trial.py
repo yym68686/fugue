@@ -7,25 +7,13 @@ from scripts.passive_asn_comparison_access import comparison_access_sql
 from scripts.provision_observation_worker_database import ProvisionError
 
 
-class ComparisonTrial:
-    """The declarative release supplies independently verified live inputs.
+class TrialCustody:
+    """Close the durable journal and revoke only its temporary read grants."""
 
-    `prove_standby` pins the admitted Worker, exact rollback image, usable
-    credential and current serving fleet while data access is denied.
-    `worker_identity` re-observes the same Worker processes and rollback.
-    `observe_match` must check that exact Worker and the independently
-    admitted serving backends for a comparison started after the acknowledged
-    SQL grant. Neither callable is allowed to publish production state.
-    """
-
-    def __init__(self, provision, inventory, *, prove_standby, worker_identity, observe_match, journal, clock=time.time):
+    def __init__(self, provision, inventory, journal):
         self.provision = provision
         self.inventory = inventory
-        self.prove_standby = prove_standby
-        self.worker_identity = worker_identity
-        self.observe_match = observe_match
         self.journal = journal
-        self.clock = clock
 
     def database(self):
         self.inventory.cluster()
@@ -74,6 +62,25 @@ class ComparisonTrial:
         self.compensate(closed)
         self.journal.clear(closed)
         return True
+
+
+class ComparisonTrial(TrialCustody):
+    """The declarative release supplies independently verified live inputs.
+
+    `prove_standby` pins the admitted Worker, exact rollback image, usable
+    credential and current serving fleet while data access is denied.
+    `worker_identity` re-observes the same Worker processes and rollback.
+    `observe_match` must check that exact Worker and the independently
+    admitted serving backends for a comparison started after the acknowledged
+    SQL grant. Neither callable is allowed to publish production state.
+    """
+
+    def __init__(self, provision, inventory, *, prove_standby, worker_identity, observe_match, journal, clock=time.time):
+        super().__init__(provision, inventory, journal)
+        self.prove_standby = prove_standby
+        self.worker_identity = worker_identity
+        self.observe_match = observe_match
+        self.clock = clock
 
     def run(self):
         primary, secret_uid = self.database()

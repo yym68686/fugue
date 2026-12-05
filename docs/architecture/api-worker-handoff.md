@@ -226,8 +226,8 @@ under the closed attempt's names. It cannot affect a later attempt. The
 database revokes the six entry points and closes the exact journal UID under
 the writer lock in one transaction, even if the original grant did not arrive.
 The journal is released only after both revocations are checked. The
-production entry point is not enabled and must put comparison and recovery in
-one concurrency domain. The journal has no time-based takeover or expiry.
+production comparison and recovery entry points share the Worker rollout
+concurrency group. The journal has no time-based takeover or expiry.
 Schema installation grants no role access and does not transfer custody.
 Comparison metrics must come from a collection
 that started after the current database grant was confirmed, not merely from
@@ -255,6 +255,21 @@ If the serving authorities select a Front or DNS backend without unique
 diagnostic admission, the preflight still fails. A separate blocked-standby
 receipt can verify the unchanged Worker, current usable credential, denied
 comparison reads and API custody. It is not a preflight pass or trial grant.
+
+After serving fleet admission is proven, request a single comparison with a
+separate declaration-only push to `deploy/environments/production/passive-asn-trial/comparison.json`.
+Use the same fields as the preflight with schema `fugue.passive-asn-production-comparison/v1`.
+The production job repeats the live preflight immediately before granting reads.
+An Actions rerun cannot grant again; a new comparison needs a new declaration.
+Success requires both grants to be revoked before publishing the comparison
+receipt. An ordinary failure retries cleanup. If the runner is lost, submit
+only `deploy/environments/production/passive-asn-trial/recovery.json` with
+schema `fugue.passive-asn-production-recovery/v1`, the original `trialRevision`
+and `trialRun` (the numeric run ID as a string). Recovery validates the original
+production attempt and reconstructs the exact cleanup identity from Git, not
+the current fleet or expiring artifacts. It cannot grant access, rotate the
+credential, or change the writer. While revocation is unproven, the journal
+must not be removed or replaced.
 
 The worker has a dedicated ServiceAccount so the signer can pin a unique
 account UID before the enrollment release. Standby gives that account no

@@ -1,7 +1,8 @@
-"""Verify prerequisites for a Passive ASN comparison without granting reads."""
+"""Verify Passive ASN standby or run a bounded, journaled read-only comparison."""
 
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import time
@@ -227,6 +228,7 @@ def main():
     parser.add_argument("--worker-receipt", required=True, type=Path)
     parser.add_argument("--worker-stage", required=True, type=Path)
     parser.add_argument("--trial-revision", required=True)
+    parser.add_argument("--execute-comparison", action="store_true", help="temporarily enable only fenced comparison reads")
     parser.add_argument("--blocked-standby-evidence", type=Path,
                         help="write separate Worker-only evidence when serving admission blocks the preflight")
     args = parser.parse_args()
@@ -234,6 +236,15 @@ def main():
         preflight = prepare(issuer_revision=args.issuer_revision, issuer_receipt=json.loads(args.issuer_receipt.read_text()),
                             worker_receipt=json.loads(args.worker_receipt.read_text()), worker_stage=json.loads(args.worker_stage.read_text()))
         grants = inventory.InventoryRelease(preflight.provision, preflight.release, preflight.dns_nodes, args.trial_revision)
+        if args.execute_comparison:
+            if args.blocked_standby_evidence is not None or os.environ.get("GITHUB_RUN_ATTEMPT") != "1":
+                raise ProvisionError("Passive ASN comparison requires a new declaration, not a rerun")
+            attempt = os.environ.get("GITHUB_RUN_ID", "") + "/1"
+            journal = trial_journal.TrialJournal(grants, attempt)
+            result = preflight.run_comparison(grants, journal)
+            print(json.dumps({**result, "trialRevision": args.trial_revision, "runAttempt": attempt}, sort_keys=True))
+            return
+
         def record_blocked_standby(proof):
             with args.blocked_standby_evidence.open("x") as output:
                 json.dump({**proof, "preflightRevision": args.trial_revision}, output, sort_keys=True)

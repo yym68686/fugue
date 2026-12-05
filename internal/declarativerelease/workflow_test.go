@@ -315,7 +315,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	expectedJobs = append(expectedJobs, "longhorn_cleanup_executor_release", "dns_observation_policy", "production_maintenance_plan", "edge_origin_relay_trust", "edge_origin_relay_policy")
 	expectedJobs = append(expectedJobs, "longhorn_cleanup_observer_release", "deploy_observation_identity", "deploy_observation_worker", "observation_writer_handoff", "quality_evidence_retention_handoff")
 	expectedJobs = append(expectedJobs, "observation_sample_retention_handoff", "signed_heartbeat_retention_handoff", "app_mail_reconcile_handoff", "app_mail_standby_observation")
-	expectedJobs = append(expectedJobs, "observation_worker_recovery_observation")
+	expectedJobs = append(expectedJobs, "observation_worker_recovery_observation", "passive_asn_comparison_trial")
 	expectedJobs = append(expectedJobs, "api_release_identity_observation", "passive_asn_input_observation")
 	expectedJobs = append(expectedJobs, "passive_asn_front_account_prestage")
 	expectedJobs = append(expectedJobs, "deploy_hosted_dns_worker", "hosted_dns_writer_handoff", "deploy_storage_audit_worker", "storage_audit_activation")
@@ -330,6 +330,17 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	sort.Strings(expectedJobs)
 	if !reflect.DeepEqual(jobKeys, expectedJobs) {
 		t.Fatalf("CI job inventory is not the single component pipeline: %v", jobKeys)
+	}
+	passiveTrial := yamlMappingValue(t, jobs, "passive_asn_comparison_trial")
+	trialQueue := yamlMappingValue(t, passiveTrial, "concurrency")
+	workerQueue := yamlMappingValue(t, yamlMappingValue(t, jobs, "deploy_observation_worker"), "concurrency")
+	if yamlMappingValue(t, trialQueue, "group").Value != yamlMappingValue(t, workerQueue, "group").Value ||
+		yamlMappingValue(t, trialQueue, "queue").Value != "max" || yamlMappingValue(t, trialQueue, "cancel-in-progress").Value != "false" {
+		t.Fatal("comparison and recovery must serialize with Worker rollout and must not cancel one another")
+	}
+	if yamlMappingValue(t, passiveTrial, "needs").Value != "prepush" || yamlMappingValue(t, passiveTrial, "environment").Value != "production" ||
+		!strings.Contains(yamlMappingValue(t, passiveTrial, "if").Value, "github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.outputs.passive_asn_trial_mode != ''") {
+		t.Fatal("the Passive ASN trial must require protected main and an explicit request")
 	}
 	originAdmission := yamlMappingValue(t, jobs, "origin_vip_admission_foundation")
 	if yamlMappingValue(t, originAdmission, "needs").Value != "prepush" || yamlMappingValue(t, originAdmission, "environment").Value != "production" ||
