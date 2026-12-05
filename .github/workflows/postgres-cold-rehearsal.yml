@@ -1,0 +1,67 @@
+name: postgres-cold-rehearsal
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/postgres-cold-rehearsal.yml', 'scripts/rehearse_postgres_cold_k3s.sh', 'internal/controller/postgres_cold*', 'internal/controller/postgres_movable_rwo*', 'deploy/environments/production/cnpg-controller/release.json', 'deploy/releases/controller/**']
+  pull_request:
+    paths: ['.github/workflows/postgres-cold-rehearsal.yml', 'scripts/rehearse_postgres_cold_k3s.sh', 'internal/controller/postgres_cold*', 'internal/controller/postgres_movable_rwo*', 'deploy/environments/production/cnpg-controller/release.json', 'deploy/releases/controller/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cold_copy_across_nodes:
+    # Do not run this disposable cluster on the production runner.
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with: {go-version-file: go.mod}
+      - name: Verify source fencing and the destination activation gates
+        run: >-
+          go test -count=1 -v ./internal/controller -run
+          '^TestCold(DirectPrimary|DirectBootstrap|SourceFence|OfflineRequires|TargetResume|StorageRetry)'
+      - name: Rehearse authenticated copy and verify the seed on a second node
+        run: |
+          set -euo pipefail
+          image=rancher/k3s:v1.35.10-k3s1@sha256:8262ca99a558dca0c0437443421986480b2359f9118f2371359f88a41514522f
+          server=fugue-cold-copy-rehearsal-ci
+          worker=fugue-cold-copy-fixture-ci
+          network_id=$(docker network create fugue-cold-copy-ci)
+          server_id= worker_id=
+          cleanup() {
+            local rc=$?
+            for id in "$worker_id" "$server_id"; do
+              [[ -n "$id" ]] || continue
+              if (( rc != 0 )); then docker logs --tail 80 "$id" >&2 || true; fi
+              docker rm -fv "$id" >/dev/null || true
+            done
+            docker network rm "$network_id" >/dev/null || true
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          # No published port or host network. Keep local-path storage for the
+          # disposable seed. Mask the ephemeral join token before starting K3s.
+          K3S_TOKEN=$(openssl rand -hex 32)
+          echo "::add-mask::$K3S_TOKEN"
+          export K3S_TOKEN
+          server_id=$(docker run -d --privileged --network "$network_id" --name "$server" --hostname "$server" \
+            --label fugue.test.postgres-cold=disposable --tmpfs /run --tmpfs /var/run -e K3S_TOKEN "$image" server \
+            --disable=traefik,servicelb,metrics-server --write-kubeconfig-mode=0600)
+          worker_id=$(docker run -d --privileged --network "$network_id" --name "$worker" --hostname "$worker" \
+            --label fugue.test.postgres-cold=disposable --tmpfs /run --tmpfs /var/run -e K3S_TOKEN \
+            -e "K3S_URL=https://$server:6443" "$image" agent)
+          unset K3S_TOKEN
+          for ((i=0; i<60; i++)); do
+            if docker exec "$server_id" kubectl --request-timeout=3s get node "$server" "$worker" -o name >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+          docker exec "$server_id" kubectl --request-timeout=95s wait "node/$server" "node/$worker" \
+            --for=condition=Ready --timeout=90s
+          bash scripts/rehearse_postgres_cold_k3s.sh "$server" "$worker"

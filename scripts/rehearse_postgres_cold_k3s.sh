@@ -4,16 +4,24 @@
 set -euo pipefail
 server="${1:?disposable K3s Docker container required}"
 worker="${2:?node name of its second disposable K3s container required}"
+fixture_label=${FUGUE_COLD_FIXTURE_LABEL:-disposable}
+[[ "$fixture_label" == disposable || "$fixture_label" =~ ^[0-9]{10}$ ]]
 [[ "$server" =~ ^fugue-cold-copy-rehearsal-[a-zA-Z0-9-]+$ ]]
 [[ "$worker" =~ ^fugue-cold-copy-fixture-[a-z0-9-]+$ ]]
-[[ "$(docker inspect -f '{{index .Config.Labels "fugue.test.postgres-cold"}}' "$server")" == disposable ]]
+for node in "$server" "$worker"; do
+  [[ "$(docker inspect -f '{{index .Config.Labels "fugue.test.postgres-cold"}}' "$node")" == "$fixture_label" ]]
+  [[ "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$node")" == 0 ]]
+  [[ "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$node")" != host ]]
+done
 image="$(jq -er '.candidateReceipt.baked_postgres_verification.postgres_base | strings | select(test("@sha256:[a-f0-9]{64}$"))' deploy/environments/production/cnpg-controller/release.json)"
 arch=$(docker exec "$server" uname -m)
 case "$arch" in aarch64) arch=arm64 ;; x86_64) arch=amd64 ;; *) exit 1 ;; esac
 ns=fugue-cold-copy-fixture
 kube() { docker exec -i "$server" kubectl "$@"; }
 source_node=$(kube get nodes -l node-role.kubernetes.io/control-plane -o json | jq -er '.items|if length==1 then .[0].metadata.name else error("requires one isolated control node") end')
-[[ "$source_node" != "$worker" ]]
+[[ "$source_node" == "$server" && "$source_node" != "$worker" ]]
+kube get nodes -o json | jq -e --arg server "$server" --arg worker "$worker" \
+  '([.items[].metadata.name]|sort) == ([$server,$worker]|sort)' >/dev/null
 kube wait "node/$worker" --for=condition=Ready --timeout=60s
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/fugue-cold-k3s.XXXXXXXX")
 cleanup() {
