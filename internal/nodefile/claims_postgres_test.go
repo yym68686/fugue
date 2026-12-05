@@ -17,6 +17,10 @@ func TestPostgresMutationClaimRejectsUncertainAndRepeatedClaims(t *testing.T) {
 	defer db.Close()
 	a, _, _ := dispatchFixture(Write)
 	b := a.binding
+	b.Request.Options.Write, err = DescribeWrite([]byte("fixture writes"), 0600, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	hash := sha256.Sum256([]byte(b.GrantID))
 	store := PostgresMutationClaims{DB: db}
 	query := regexp.QuoteMeta(reserveMutationClaim)

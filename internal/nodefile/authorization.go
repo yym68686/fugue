@@ -45,7 +45,19 @@ type Request struct {
 	// Path is relative to the authorized mount, not a host path. Only listing
 	// may address the mount itself ("."). The exact operation and path are
 	// authorized, rather than accepting a reusable ambient filesystem grant.
-	Path string
+	Path    string
+	Options Options
+}
+
+// Options are part of the exact authorized request. Unused fields must be
+// zero so different transports cannot interpret the same grant differently.
+type Options struct {
+	Depth        int
+	ReadMaxBytes int
+	Write        WritePayload
+	Mode         uint32
+	Parents      bool
+	Recursive    bool
 }
 
 type Binding struct {
@@ -104,8 +116,28 @@ func validTarget(t Target) bool {
 }
 
 func validRequest(r Request, reserved []string) bool {
+	options := r.Options
 	switch r.Operation {
-	case List, Read, Write, Mkdir, Remove:
+	case List:
+		if options != (Options{Depth: options.Depth}) || options.Depth < 0 || options.Depth > 20 {
+			return false
+		}
+	case Read:
+		if options != (Options{ReadMaxBytes: options.ReadMaxBytes}) || options.ReadMaxBytes < 0 || options.ReadMaxBytes > MaxWriteBytes {
+			return false
+		}
+	case Write:
+		if options != (Options{Write: options.Write}) || !validWriteDescription(options.Write) {
+			return false
+		}
+	case Mkdir:
+		if options != (Options{Mode: options.Mode, Parents: options.Parents}) || options.Mode&^uint32(0777) != 0 {
+			return false
+		}
+	case Remove:
+		if options != (Options{Recursive: options.Recursive}) {
+			return false
+		}
 	default:
 		return false
 	}
