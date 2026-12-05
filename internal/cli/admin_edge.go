@@ -873,7 +873,7 @@ func writeEdgeRoutePolicyTable(w io.Writer, policies []model.EdgeRoutePolicy) er
 }
 
 func writeEdgeNode(w io.Writer, node model.EdgeNode) error {
-	return writeKeyValues(w,
+	fields := []kvPair{
 		kvPair{Key: "edge_id", Value: strings.TrimSpace(node.ID)},
 		kvPair{Key: "edge_group", Value: strings.TrimSpace(node.EdgeGroupID)},
 		kvPair{Key: "workload_mode", Value: cliEdgeNodeWorkloadMode(node)},
@@ -901,11 +901,13 @@ func writeEdgeNode(w io.Writer, node model.EdgeNode) error {
 		kvPair{Key: "last_seen", Value: formatOptionalEdgeTime(node.LastSeenAt)},
 		kvPair{Key: "last_heartbeat", Value: formatOptionalEdgeTime(node.LastHeartbeatAt)},
 		kvPair{Key: "updated", Value: formatTime(node.UpdatedAt)},
-	)
+	}
+	fields = append(fields, edgeNodeObservationFields(node.Observation)...)
+	return writeKeyValues(w, fields...)
 }
 
 func writeEdgeNodeDesiredState(w io.Writer, state edgeNodeDesiredState) error {
-	return writeKeyValues(w,
+	fields := []kvPair{
 		kvPair{Key: "edge_id", Value: strings.TrimSpace(state.EdgeID)},
 		kvPair{Key: "edge_group", Value: strings.TrimSpace(state.EdgeGroupID)},
 		kvPair{Key: "workload_mode", Value: strings.TrimSpace(state.WorkloadMode)},
@@ -918,7 +920,44 @@ func writeEdgeNodeDesiredState(w io.Writer, state edgeNodeDesiredState) error {
 		kvPair{Key: "tls_ready", Value: fmt.Sprintf("%t", state.TLSReady)},
 		kvPair{Key: "token_prefix", Value: strings.TrimSpace(state.TokenPrefix)},
 		kvPair{Key: "last_heartbeat", Value: formatOptionalEdgeTime(state.LastHeartbeatAt)},
-	)
+	}
+	fields = append(fields, edgeNodeObservationFields(state.Observation)...)
+	return writeKeyValues(w, fields...)
+}
+
+// This is presentation only. Preserve the legacy admission field and display
+// server-provided inventory, current signed exclusion, and recovery separately.
+func edgeNodeObservationFields(o *model.EdgeNodeInventoryObservation) []kvPair {
+	if o == nil {
+		return nil
+	}
+	fields := []kvPair{
+		{Key: "inventory_eligible", Value: fmt.Sprintf("%t", o.Eligible)},
+		{Key: "inventory_reason", Value: o.Reason},
+		{Key: "inventory_heartbeat_fresh", Value: fmt.Sprintf("%t", o.HeartbeatFresh)},
+	}
+	if d := o.DNSAdmissionIntent; d != nil {
+		fields = append(fields,
+			kvPair{Key: "global_dns_intent", Value: d.State},
+			kvPair{Key: "global_dns_serving_evidence", Value: d.ServingEvidence},
+			kvPair{Key: "global_dns_reason", Value: d.Reason},
+			kvPair{Key: "recovery_state", Value: d.RecoveryState},
+			kvPair{Key: "recovery_last_attempt", Value: formatOptionalEdgeTime(d.RecoveryLastProbeAt)},
+			kvPair{Key: "recovery_attempt_result", Value: d.RecoveryLastResult},
+			kvPair{Key: "recovery_last_success", Value: formatOptionalEdgeTime(d.RecoveryLastSuccessAt)},
+		)
+		if d.RecoveryCapacityEvidenceDigest != "" && d.RecoveryLastSuccessAt != nil && d.RecoveryCapacityBytesPerSecond > 0 {
+			fields = append(fields, kvPair{Key: "last_successful_capacity_sample_bytes_per_second", Value: fmt.Sprintf("%.0f", d.RecoveryCapacityBytesPerSecond)})
+		}
+	}
+	return fields
+}
+
+func edgeNodeDNSTableFields(o *model.EdgeNodeInventoryObservation) (intent, evidence string) {
+	if o == nil || o.DNSAdmissionIntent == nil {
+		return "not_observed", "not_evaluated"
+	}
+	return o.DNSAdmissionIntent.State, o.DNSAdmissionIntent.ServingEvidence
 }
 
 func writeEdgeNodeControlResult(w io.Writer, response edgeNodeControlResponse) error {
@@ -1064,13 +1103,14 @@ func writeEdgeNodeTable(w io.Writer, nodes []model.EdgeNode) error {
 		return sorted[i].ID < sorted[j].ID
 	})
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "EDGE_ID\tGROUP\tMODE\tCANARY\tWEIGHT\tPROBE\tDNS_ELIGIBLE\tGATE\tSTATUS\tHEALTHY\tDRAINING\tROUTE_BUNDLE\tTLS\tCADDY_ROUTES\tLAST_SEEN"); err != nil {
+	if _, err := fmt.Fprintln(tw, "EDGE_ID\tGROUP\tMODE\tCANARY\tWEIGHT\tPROBE\tDNS_ELIGIBLE\tGATE\tSTATUS\tHEALTHY\tDRAINING\tROUTE_BUNDLE\tTLS\tCADDY_ROUTES\tLAST_SEEN\tGLOBAL_DNS_INTENT\tGLOBAL_DNS_SERVING_EVIDENCE"); err != nil {
 		return err
 	}
 	for _, node := range sorted {
+		intent, evidence := edgeNodeDNSTableFields(node.Observation)
 		if _, err := fmt.Fprintf(
 			tw,
-			"%s\t%s\t%s\t%s\t%d\t%s\t%t\t%s\t%s\t%t\t%t\t%s\t%s\t%d\t%s\n",
+			"%s\t%s\t%s\t%s\t%d\t%s\t%t\t%s\t%s\t%t\t%t\t%s\t%s\t%d\t%s\t%s\t%s\n",
 			strings.TrimSpace(node.ID),
 			strings.TrimSpace(node.EdgeGroupID),
 			cliEdgeNodeWorkloadMode(node),
@@ -1086,6 +1126,8 @@ func writeEdgeNodeTable(w io.Writer, nodes []model.EdgeNode) error {
 			strings.TrimSpace(node.TLSStatus),
 			node.CaddyRouteCount,
 			formatOptionalEdgeTime(node.LastSeenAt),
+			intent,
+			evidence,
 		); err != nil {
 			return err
 		}
