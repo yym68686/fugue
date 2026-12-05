@@ -64,6 +64,45 @@ def pinned():
 
 
 class NodeWorkerDriverTests(unittest.TestCase):
+    def test_independent_resume_consumes_only_guardian_outcome(self):
+        config = pinned()
+        config.pop("peers")
+        config["evidenceProtocol"] = "independent_canary_v1"
+        config["candidate"]["daemonSet"] = config["candidate"].pop("deployment")
+        config["verifyDrain"] = True
+        config["probe"]["bodyDigest"] = "sha256:" + "a" * 64
+        config["probeIngress"] = {"service": "front-probe", "uid": "00000000-0000-4000-8000-000000000010",
+                                  "port": 15443, "generation": 1}
+        driver.validate(config)
+        with self.assertRaisesRegex(ValueError, "no peer overrides"):
+            driver.validate(dict(config, peers=[]))
+        commit = "b" * 40
+        operation = "sha256:" + "c" * 64
+        declaration = driver.kube.digest(config)
+        terminal = {"phase": "archived", "journal_digest": operation,
+                    "journal": {"digest": operation, "recipient": {"group": config["group"], "node": config["node"]}},
+                    "plan": {"source_commit": commit, "declaration_digest": declaration, "journal_digest": operation,
+                             "probe_protocol": config["evidenceProtocol"], "scope": "node_local_keep_predecessor"},
+                    "result": {"outcome": "verified"}, "front_drain": {"forced_connections": 0}}
+        with TemporaryDirectory() as td, patch.dict(driver.os.environ, {"GITHUB_SHA": commit}), \
+                patch.object(driver, "ActiveCluster") as cluster, patch.object(driver.handoff, "handoff") as old_handoff:
+            path = Path(td) / "receipt.json"
+            c = cluster.return_value
+            c.exec_guardian.return_value = json.dumps(terminal).encode()
+            driver.run(config, path)
+            status = json.loads(path.read_text())
+            self.assertEqual(status["observation"], "verified_and_drained")
+            self.assertEqual(status["guardian"], terminal)
+            c.exec_guardian.assert_called_once_with(c.deployment_actor.return_value, "node-worker-status", b"",
+                                                     config["group"], commit, declaration)
+            c.exact_actors.assert_not_called()
+            c.peer_snapshot.assert_not_called()
+            old_handoff.assert_not_called()
+            terminal.pop("front_drain")
+            c.exec_guardian.return_value = json.dumps(terminal).encode()
+            with self.assertRaisesRegex(ValueError, "no Front drain receipt"):
+                driver.run(config, path)
+
     def test_rearm_write_accepts_only_exact_kubernetes_generation_annotation(self):
         generation = "deprecated.daemonset.template.generation"
         before = {"metadata": {"uid": "controller", "generation": 32}}

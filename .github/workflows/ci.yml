@@ -2357,12 +2357,14 @@ jobs:
           config="${configs[0]}"
           [[ "$config" =~ ^deploy/environments/production/edge-offline/[a-z0-9-]+\.json$ ]]
           git fetch origin main
-          if git diff --quiet HEAD origin/main -- "$config" scripts/configure_edge_offline.py scripts/configure_dynamic_quality.py scripts/configure_business_exploration.py scripts/reconfigure_physical_dns.py scripts/bootstrap_cell_producer.py scripts/publish_agent_edge_shadow.py scripts/reconfigure_cell_producer.py .github/workflows/ci.yml; then
-            python3 -m unittest scripts.test_configure_edge_offline
-            python3 -m scripts.configure_edge_offline "$config" --validate-only
-            echo "config=$config" >> "$GITHUB_OUTPUT"
-            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          if ! git diff --quiet HEAD origin/main -- "$config" scripts/configure_edge_offline.py scripts/configure_dynamic_quality.py scripts/configure_business_exploration.py scripts/reconfigure_physical_dns.py scripts/bootstrap_cell_producer.py scripts/publish_agent_edge_shadow.py scripts/reconfigure_cell_producer.py .github/workflows/ci.yml; then
+            echo "::error title=Superseded endpoint maintenance::Declaration, workflow, or a release dependency changed since checkout. No capacity policy was published."
+            exit 1
           fi
+          python3 -m unittest scripts.test_configure_edge_offline
+          python3 -m scripts.configure_edge_offline "$config" --validate-only
+          echo "config=$config" >> "$GITHUB_OUTPUT"
+          echo 'changed=true' >> "$GITHUB_OUTPUT"
       - name: Publish fenced endpoint maintenance without rebuilding code
         if: steps.selected.outputs.changed == 'true'
         env:
@@ -3209,7 +3211,7 @@ jobs:
           git fetch origin main
           git diff --exit-code HEAD origin/main -- "$CONFIG" .github/workflows/ci.yml deploy/environments/production/node-participation scripts/edge_node_participation.py scripts/reconcile_node_participation.py scripts/configure_edge_release_hold.py scripts/reconcile_edge_member.py scripts/run_node_worker_handoff.py scripts/node_worker_handoff.py scripts/front_connection_witness.py scripts/read_front_conntrack.py scripts/observe_front_node_conntrack.py scripts/observe_front_candidate.py scripts/reconcile_front_probe_transport.py scripts/replace_front_executor.py scripts/stage_front_serving_transport.py scripts/retire_front_hostport.py
           python3 -m unittest scripts.test_run_node_worker_handoff scripts.test_node_worker_handoff scripts.test_front_connection_witness
-      - name: Hold public connections and require Guardian receipt and unchanged peers
+      - name: Submit the declared protocol and display the Guardian receipt
         env:
           FUGUE_API_KEY: ${{ secrets.FUGUE_API_KEY }}
         run: |

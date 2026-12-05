@@ -22,6 +22,7 @@ type NodeWorkerPlan struct {
 	Scope             string                `json:"scope"`
 	TransportDigest   string                `json:"transport_digest"`
 	Retirement        *NodeWorkerRetirement `json:"retirement,omitempty"`
+	ProbeProtocol     string                `json:"probe_protocol,omitempty"`
 }
 
 type NodeWorkerRetirement struct {
@@ -31,10 +32,11 @@ type NodeWorkerRetirement struct {
 }
 
 const (
-	NodeWorkerPlanSchema     = "edge-node-worker-plan/v1"
-	NodeWorkerScopeLocal     = "node_local_keep_predecessor"
-	NodeWorkerScopeShared    = "node_local_with_shared_retirement_controller"
-	nodeWorkerPlanRecordKind = "node-worker-plan"
+	NodeWorkerPlanSchema       = "edge-node-worker-plan/v1"
+	NodeWorkerScopeLocal       = "node_local_keep_predecessor"
+	NodeWorkerScopeShared      = "node_local_with_shared_retirement_controller"
+	NodeWorkerProbeIndependent = "independent_canary_v1"
+	nodeWorkerPlanRecordKind   = "node-worker-plan"
 )
 
 var nodeWorkerSourceCommit = regexp.MustCompile(`^[0-9a-f]{40}$`)
@@ -46,6 +48,11 @@ func ValidNodeWorkerSubmission(commit, declaration string) bool {
 func (p NodeWorkerPlan) matches(j edgegroupfront.NodeWorkerJournal) bool {
 	if p.Schema != NodeWorkerPlanSchema || p.JournalDigest != j.Digest || !digestPattern.MatchString(p.TransportDigest) ||
 		!ValidNodeWorkerSubmission(p.SourceCommit, p.DeclarationDigest) {
+		return false
+	}
+	if p.ProbeProtocol != "" && (p.ProbeProtocol != NodeWorkerProbeIndependent ||
+		p.SourceCommit == "" || !j.FixedTransport || j.ProbeServiceUID == "" ||
+		p.Retirement != nil || p.Scope != NodeWorkerScopeLocal) {
 		return false
 	}
 	if p.Retirement == nil {

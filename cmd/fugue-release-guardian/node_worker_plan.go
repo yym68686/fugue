@@ -62,6 +62,7 @@ func (a *frontAuthorityActivator) requireNodeWorkerPlan(ctx context.Context, sto
 		return err // old journals keep their original protocol
 	}
 	current, err := a.buildNodeWorkerPlan(ctx, j, r, before.SourceCommit, before.DeclarationDigest)
+	current.ProbeProtocol = before.ProbeProtocol
 	if err != nil || !reflect.DeepEqual(current, before) {
 		return errors.Join(errors.New("node Worker transport or retirement declaration diverged from the claimed mutation plan"), err)
 	}

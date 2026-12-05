@@ -89,7 +89,23 @@ func (a *frontAuthorityActivator) reconcileNodeWorker(ctx context.Context, store
 		}
 		return true, "released_terminal_fence", nil
 	}
-	arm, armed, err := store.ReadNodeWorkerArm(ctx, j, a.now())
+	plan, planned, err := store.RequireNodeWorkerPlan(ctx, fence)
+	if err != nil {
+		return true, "", err
+	}
+	independent := planned && plan.ProbeProtocol == releaseguardian.NodeWorkerProbeIndependent
+	var arm releaseguardian.NodeWorkerArm
+	var signedArm releaseguardian.NodeWorkerCanaryEvidence
+	var armed bool
+	if independent {
+		signedArm, armed, err = store.ReadNodeWorkerCanaryEvidence(ctx, fence, a.nodeWorkerCanary, true)
+		if err == nil && armed {
+			arm = *signedArm.Arm
+			err = arm.Validate(j, a.now())
+		}
+	} else {
+		arm, armed, err = store.ReadNodeWorkerArm(ctx, j, a.now())
+	}
 	if err != nil {
 		return true, "", err
 	}
@@ -123,9 +139,24 @@ func (a *frontAuthorityActivator) reconcileNodeWorker(ctx context.Context, store
 		if !armed {
 			return true, "", errors.New("node Worker activation has no surviving authorization; preserve the mutation fence")
 		}
-		witness, available, witnessErr := store.ReadNodeWorkerWitness(ctx, j)
+		var witness releaseguardian.NodeWorkerWitness
+		var available bool
+		var witnessErr error
+		if independent {
+			var evidence releaseguardian.NodeWorkerCanaryEvidence
+			evidence, available, witnessErr = store.ReadNodeWorkerCanaryEvidence(ctx, fence, a.nodeWorkerCanary, false)
+			if witnessErr == nil && available {
+				witness = *evidence.Witness
+				witnessErr = evidence.ValidateCutover(fence, signedArm, state, now)
+			}
+		} else {
+			witness, available, witnessErr = store.ReadNodeWorkerWitness(ctx, j)
+		}
 		if witnessErr == nil && available {
 			witnessErr = a.verifyNodeWorkerWitness(ctx, store, j, arm, witness, state)
+			if independent && witnessErr == nil && !a.now().Before(arm.Deadline) {
+				witnessErr = errors.New("independent node Worker witness expired during live validation")
+			}
 			if witnessErr == nil {
 				if j.ProbeServiceUID != "" {
 					return true, "verified_drain_start", store.RecordNodeWorkerDrainStart(ctx, fence, state, witness, a.now())

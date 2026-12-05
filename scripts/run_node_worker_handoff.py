@@ -77,7 +77,8 @@ def validate(config):
            + (" verifyDrain" if isinstance(config, dict) and "verifyDrain" in config else "")
            + (" fixedRotation" if isinstance(config, dict) and "fixedRotation" in config else "")
            + (" retirement" if isinstance(config, dict) and "retirement" in config else "")
-           + (" rearm" if isinstance(config, dict) and "rearm" in config else ""))
+           + (" rearm" if isinstance(config, dict) and "rearm" in config else "")
+           + (" evidenceProtocol" if isinstance(config, dict) and "evidenceProtocol" in config else ""))
     require("verifyDrain" not in config or (config["verifyDrain"] is True and "probeIngress" in config),
             "drain evidence requires an explicit independent probe ingress")
     require(config["schema"] == "fugue.node-worker-handoff/v1"
@@ -89,6 +90,10 @@ def validate(config):
     fixed = isinstance(candidate, dict) and "daemonSet" in candidate
     fields(candidate, ("daemonSet" if fixed else "deployment") + " component source imageDigest slot bundleGeneration releaseDigest")
     require(not fixed or "probeIngress" in config, "fixed Worker handoff requires the independent probe transport")
+    if "evidenceProtocol" in config:
+        require(config["evidenceProtocol"] == "independent_canary_v1" and fixed and config.get("verifyDrain") is True
+                and not ({"retirement", "rearm", "peers"} & set(config)),
+                "independent canary handoff requires fixed local transport, drain and retained predecessor; no peer overrides")
     require("fixedRotation" not in config or (config["fixedRotation"] is True and fixed and config.get("verifyDrain") is True),
             "fixed rotation requires a fixed Worker and retained-connection drain evidence")
     if "retirement" in config:
@@ -513,7 +518,14 @@ class ActiveCluster:
 
     def exact_actors(self):
         cfg = self.config
-        pilot = self.roster()[cfg["node"]]
+        if cfg.get("evidenceProtocol"):
+            pilot = front.read("get", "node", cfg["node"], "-o", "json")
+            labels = pilot["metadata"].get("labels", {})
+            require(obj_uid(pilot) == cfg["nodeUID"] and not pilot["metadata"].get("deletionTimestamp")
+                    and labels.get("fugue.io/edge-group-id") == cfg["group"] and labels.get("fugue.io/role.edge") == "true",
+                    "target Node does not match the declared identity")
+        else:
+            pilot = self.roster()[cfg["node"]]
         require(participation.node_ready(pilot), "target Node is unavailable")
         public = cfg["front"]
         svc = self.read_service(dict(public, node=cfg["node"]))
@@ -618,14 +630,15 @@ class ActiveCluster:
                                "serving_identity": serving, "serving_worker_uid": selected_worker, "runtimes": snapshot}
         return snapshots
 
-    def exec_guardian(self, pod, command, raw):
-        require(command in ("node-worker-seal", "node-worker-claim", "node-worker-retirement-version"), "unexpected Guardian command")
+    def exec_guardian(self, pod, command, raw, *args):
+        require(command in ("node-worker-seal", "node-worker-claim", "node-worker-status", "node-worker-retirement-version"),
+                "unexpected Guardian command")
         name = pod["metadata"]["name"]
         current = self.get("pod", name)
         require(obj_uid(current) == obj_uid(pod) and process(current, "release-guardian") == process(pod, "release-guardian"),
                 "configured Guardian incarnation changed")
         result = subprocess.run(["kubectl", "-n", self.ns, "exec", "-i", name, "-c", "release-guardian", "--",
-                                 GUARDIAN, command], input=raw, capture_output=True, timeout=49)
+                                 GUARDIAN, command, *args], input=raw, capture_output=True, timeout=49)
         if result.returncode != 0 or not 0 < len(result.stdout) <= 32 << 10:
             detail = result.stderr.decode("utf-8", "replace").strip()
             raise ValueError(f"Guardian {command} did not succeed: {detail[:500]}")
@@ -771,7 +784,88 @@ class ClaimedHandoff:
         raise ValueError("the selected Front did not mount the exact Guardian journal")
 
 
+def run_independent(config, evidence_path):
+    """Submit one exact local handoff and report only Guardian readback."""
+    cluster = ActiveCluster(config)
+    protocol, commit, declaration = config["evidenceProtocol"], os.environ["GITHUB_SHA"], kube.digest(config)
+    evidence = {"schema": "fugue.node-worker-handoff-evidence/v2", "source_commit": commit,
+                "declaration_digest": declaration, "evidence_protocol": protocol}
+
+    def record(**details):
+        evidence.update(details)
+        evidence_path.write_text(front.canonical(evidence) + "\n")
+
+    guardian = cluster.deployment_actor(config["guardian"], "release-guardian")
+
+    def readback():
+        raw = cluster.exec_guardian(guardian, "node-worker-status", b"", config["group"], commit, declaration)
+        status = json.loads(raw)
+        phase = status.get("phase")
+        require(phase in ("not_found", "reserved", "claimed", "archived"), "unknown Guardian status")
+        if phase != "not_found":
+            require(matches(DIGEST, status.get("journal_digest")) and status["journal"]["digest"] == status["journal_digest"]
+                    and status["journal"]["recipient"]["group"] == config["group"]
+                    and status["journal"]["recipient"]["node"] == config["node"],
+                    "Guardian returned another operation")
+        if phase in ("claimed", "archived"):
+            plan = status["plan"]
+            require(plan["source_commit"] == commit and plan["declaration_digest"] == declaration
+                    and plan["journal_digest"] == status["journal_digest"] and plan["probe_protocol"] == protocol
+                    and plan["scope"] == "node_local_keep_predecessor" and not plan.get("retirement"),
+                    "Guardian operation did not bind the exact local release declaration")
+        record(guardian=status)
+        return status
+
+    record(observation="querying_submission")
+    try:
+        status = readback()
+        if status["phase"] in ("not_found", "reserved"):
+            if status["phase"] == "reserved":
+                unsigned = {k: v for k, v in status["journal"].items() if k != "digest"}
+            else:
+                _, observed_guardian, unsigned = cluster.exact_actors()
+                require(obj_uid(observed_guardian) == obj_uid(guardian), "Guardian changed before submission")
+                unsigned["created_at"] = handoff.wire_time(front.now())
+            sealed = cluster.exec_guardian(guardian, "node-worker-seal", front.canonical(unsigned).encode())
+            journal = json.loads(sealed)
+            echoed = {k: v for k, v in journal.items() if k != "digest"}
+            if front.timestamp(echoed["created_at"]) == front.timestamp(unsigned["created_at"]):
+                echoed["created_at"] = unsigned["created_at"]
+            require(matches(DIGEST, journal.get("digest")) and echoed == unsigned, "Guardian sealed another operation")
+            record(submitted_journal_digest=journal["digest"])
+            try:
+                cluster.exec_guardian(guardian, "node-worker-claim", sealed, commit, declaration, protocol)
+            except (ValueError, OSError, subprocess.TimeoutExpired) as err:
+                status = readback()
+                if status["phase"] not in ("claimed", "archived"):
+                    raise err
+                record(submission_reply="recovered_from_durable_claim")
+            else:
+                status = readback()
+            require(status["phase"] in ("claimed", "archived"), "Guardian claim has not been observed")
+        operation = status["journal_digest"]
+        end = time.monotonic() + 17 * 60
+        while True:
+            require(status.get("journal_digest") == operation, "Guardian operation changed across observations")
+            result = status.get("result") or {}
+            if status["phase"] == "archived":
+                require(result.get("outcome") == "verified", f"Guardian recorded {result.get('outcome')} for {operation}")
+                require(status.get("front_drain") is not None, f"Guardian has no Front drain receipt for {operation}")
+                record(observation="verified_and_drained")
+                print(f"Guardian verified and drained {operation}; predecessor retained", flush=True)
+                return
+            if time.monotonic() >= end:
+                raise ValueError(f"CI did not observe a terminal Guardian receipt for {operation}; check the existing operation")
+            time.sleep(6)
+            status = readback()
+    except (ValueError, KeyError, OSError, subprocess.TimeoutExpired) as err:
+        record(observation_error=str(err))
+        raise
+
+
 def run(config, evidence_path, participation_policy=None):
+    if config.get("evidenceProtocol"):
+        return run_independent(config, evidence_path)
     cluster = ActiveCluster(config)
     cluster.participation_policy = participation_policy
     if "rearm" in config:
@@ -861,7 +955,7 @@ def main():
                 "node Worker handoff only runs in the ordinary main GitHub Actions deployment")
         require(args.evidence is not None and not args.evidence.exists(), "new evidence file required")
         policy = None
-        if args.participation_policy:
+        if args.participation_policy and not cfg.get("evidenceProtocol"):
             from scripts.reconcile_node_participation import validate as validate_policy
             policy = validate_policy(json.loads(args.participation_policy.read_text()))
             require(policy["namespace"] == cfg["namespace"], "participation policy belongs to another namespace")

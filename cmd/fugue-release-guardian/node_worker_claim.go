@@ -17,17 +17,21 @@ import (
 // command accepts no kubeconfig, authority endpoint, pod command or alternate
 // state file from the input. Claiming alone cannot arm traffic.
 func runNodeWorkerClaim(args []string, in io.Reader, out io.Writer) error {
-	if (len(args) != 0 && len(args) != 2) || os.Getenv("FUGUE_RELEASE_GUARDIAN_ROLE") != "guardian" ||
+	if (len(args) != 0 && len(args) != 2 && len(args) != 3) || os.Getenv("FUGUE_RELEASE_GUARDIAN_ROLE") != "guardian" ||
 		os.Getenv("FUGUE_RELEASE_GUARDIAN_MODE") != string(releaseguardian.ModeWrite) ||
 		os.Getenv("FUGUE_RELEASE_GUARDIAN_POD_UID") == "" || in == nil || out == nil {
 		return errors.New("node Worker claim requires the normal write Guardian and one canonical stdin journal")
 	}
 	var commit, declaration string
-	if len(args) == 2 {
+	independent := len(args) == 3
+	if len(args) >= 2 {
 		commit, declaration = args[0], args[1]
 		if commit == "" || !releaseguardian.ValidNodeWorkerSubmission(commit, declaration) {
 			return errors.New("node Worker claim has an invalid release submission identity")
 		}
+	}
+	if independent && args[2] != releaseguardian.NodeWorkerProbeIndependent {
+		return errors.New("unknown node Worker evidence protocol")
 	}
 	raw, err := readClaimStdin(in)
 	if err != nil {
@@ -69,6 +73,18 @@ func runNodeWorkerClaim(args []string, in io.Reader, out io.Writer) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 	defer cancel()
+	if independent {
+		status, err := store.ReadNodeWorkerSubmissionStatus(ctx, j.Recipient.Group, commit, declaration)
+		if err != nil {
+			return err
+		}
+		if status.Journal != nil {
+			if status.Phase != "reserved" {
+				return json.NewEncoder(out).Encode(status)
+			}
+			j = *status.Journal
+		}
+	}
 	// The journal digest is a content-addressed operation ID. A retry may
 	// have missed the claim reply or may arrive after archival. Return what
 	// is already durable; do not verify a new predecessor or reopen it.
@@ -76,22 +92,35 @@ func runNodeWorkerClaim(args []string, in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	submissionMatches := func(status releaseguardian.NodeWorkerStatus) bool {
+		return status.Plan != nil && status.Plan.SourceCommit == commit && status.Plan.DeclarationDigest == declaration &&
+			(status.Plan.ProbeProtocol == releaseguardian.NodeWorkerProbeIndependent) == independent
+	}
 	if status.Journal != nil {
-		if commit != "" && (status.Plan == nil || status.Plan.SourceCommit != commit || status.Plan.DeclarationDigest != declaration) {
+		if commit != "" && !submissionMatches(status) {
 			return errors.New("existing node Worker claim binds another submission")
 		}
 		return json.NewEncoder(out).Encode(status)
+	}
+	// Enrollment is deliberately off until the specific canary and
+	// participation gate have been qualified. Never downgrade an already
+	// claimed independent operation: query/reconcile stays available.
+	if independent && os.Getenv("FUGUE_RELEASE_GUARDIAN_NODE_WORKER_INDEPENDENT") != "true" {
+		return errors.New("independent node Worker submission is not enrolled on this Guardian")
 	}
 	component, err := store.FindNodeWorkerComponent(ctx, targets, j.Recipient.Group)
 	if err != nil {
 		return err
 	}
-	_, err = runtime.fronts[j.Recipient.Group].claimNodeWorker(ctx, store, component, os.Getenv("FUGUE_RELEASE_GUARDIAN_POD_UID"), j, commit, declaration)
+	_, err = runtime.fronts[j.Recipient.Group].claimNodeWorker(ctx, store, component, os.Getenv("FUGUE_RELEASE_GUARDIAN_POD_UID"), j, commit, declaration, independent)
 	if err != nil {
 		// Another submitter could have won between the lookup and acquiring
 		// the component and group leases. Recover only this exact journal.
 		status, readErr := store.ReadNodeWorkerStatus(ctx, j.Recipient.Group, j.Digest)
-		if readErr == nil && status.Journal != nil && (commit == "" || status.Plan != nil && status.Plan.SourceCommit == commit && status.Plan.DeclarationDigest == declaration) {
+		if independent {
+			status, readErr = store.ReadNodeWorkerSubmissionStatus(ctx, j.Recipient.Group, commit, declaration)
+		}
+		if readErr == nil && status.Journal != nil && (commit == "" || submissionMatches(status)) {
 			return json.NewEncoder(out).Encode(status)
 		}
 		return errors.Join(err, readErr)
@@ -169,7 +198,7 @@ func waitNodeWorkerComponent(ctx context.Context, recent func() bool, wait, inte
 }
 
 func (a *frontAuthorityActivator) claimNodeWorker(ctx context.Context, store *releaseguardian.AuthorityStore,
-	component releaseguardian.NodeWorkerComponent, podUID string, j edgegroupfront.NodeWorkerJournal, commit, declaration string) (fence releaseguardian.NodeWorkerFence, resultErr error) {
+	component releaseguardian.NodeWorkerComponent, podUID string, j edgegroupfront.NodeWorkerJournal, commit, declaration string, independent bool) (fence releaseguardian.NodeWorkerFence, resultErr error) {
 	// Ordinary slot-template writes hold this component Lease, then take the
 	// group Lease for Front activation. Keep the same order. After the
 	// immutable journal is claimed, ordinary writers see it under their lock.
@@ -224,6 +253,15 @@ func (a *frontAuthorityActivator) claimNodeWorker(ctx context.Context, store *re
 	plan, err := a.buildNodeWorkerPlan(ctx, j, r, commit, declaration)
 	if err != nil {
 		return fence, err
+	}
+	if independent {
+		if plan.Scope != releaseguardian.NodeWorkerScopeLocal || !j.FixedTransport || j.ProbeServiceUID == "" || len(a.nodeWorkerCanary.Key) != 32 {
+			return fence, errors.New("independent node Worker handoff requires a pinned local plan, probe ingress and canary verification key")
+		}
+		plan.ProbeProtocol = releaseguardian.NodeWorkerProbeIndependent
+		if err := store.ReserveNodeWorkerSubmission(ctx, j, commit, declaration); err != nil {
+			return fence, err
+		}
 	}
 	fence, err = store.ClaimPlannedNodeWorker(ctx, j, plan)
 	if err != nil {

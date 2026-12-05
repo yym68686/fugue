@@ -256,15 +256,20 @@ func (result CandidateCanaryResult) Validate(now time.Time) error {
 // signing identity. The private key never needs to be projected into the
 // authority writer: it receives only this public key.
 func CandidateCanaryPublicKey(signingMaterial []byte) (ed25519.PublicKey, error) {
+	privateKey, err := candidateCanaryPrivateKey(signingMaterial)
+	if err != nil {
+		return nil, err
+	}
+	return privateKey.Public().(ed25519.PublicKey), nil
+}
+
+func candidateCanaryPrivateKey(signingMaterial []byte) (ed25519.PrivateKey, error) {
 	if len(signingMaterial) < 32 || len(signingMaterial) > 4096 {
 		return nil, errors.New("candidate canary signing material is invalid")
 	}
 	seedInput := append([]byte("fugue-candidate-canary-ed25519-v1\x00"), signingMaterial...)
 	seed := sha256.Sum256(seedInput)
-	privateKey := ed25519.NewKeyFromSeed(seed[:])
-	publicKey := make(ed25519.PublicKey, ed25519.PublicKeySize)
-	copy(publicKey, privateKey[ed25519.SeedSize:])
-	return publicKey, nil
+	return ed25519.NewKeyFromSeed(seed[:]), nil
 }
 
 // SignCandidateCanaryResult seals a candidate-bound canary result with a
@@ -287,9 +292,11 @@ func SignCandidateCanaryResult(result CandidateCanaryResult, signingMaterial []b
 	if err != nil {
 		return CandidateCanaryResult{}, err
 	}
-	seedInput := append([]byte("fugue-candidate-canary-ed25519-v1\x00"), signingMaterial...)
-	seed := sha256.Sum256(seedInput)
-	result.Signature = base64.RawURLEncoding.EncodeToString(ed25519.Sign(ed25519.NewKeyFromSeed(seed[:]), raw))
+	privateKey, err := candidateCanaryPrivateKey(signingMaterial)
+	if err != nil {
+		return CandidateCanaryResult{}, err
+	}
+	result.Signature = base64.RawURLEncoding.EncodeToString(ed25519.Sign(privateKey, raw))
 	return result.Seal()
 }
 

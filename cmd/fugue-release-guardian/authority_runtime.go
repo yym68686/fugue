@@ -109,6 +109,7 @@ func newAuthorityRuntimeWithActivators(store *releaseguardian.AuthorityStore, cl
 	runtime := &authorityRuntime{controller: controller, store: store, fronts: map[string]*frontAuthorityActivator{}, groups: groups, queues: map[string]chan struct{}{}}
 	for group, activator := range activators {
 		runtime.fronts[group] = activator.(*groupAuthorityActivator).front
+		runtime.fronts[group].nodeWorkerCanary = verifiers[group]
 	}
 	for _, group := range groups {
 		runtime.queues[group] = make(chan struct{}, 1)

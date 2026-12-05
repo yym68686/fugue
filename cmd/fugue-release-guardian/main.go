@@ -108,6 +108,7 @@ func run() error {
 				return err
 			}
 			startCandidateCanaryProbers(ctx, authorityStore, client, targets[0].Namespace, candidateProbes)
+			startNodeWorkerCanaries(ctx, authorityStore, client, targets[0].Namespace, candidateProbes)
 		}
 		return runCanaryProbers(ctx, store, probes)
 	}

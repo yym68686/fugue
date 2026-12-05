@@ -15,8 +15,8 @@ import (
 // This is an operator readback inside the existing Guardian deployment.
 // No new public HTTP endpoint, release authority, or runner permission.
 func runNodeWorkerStatus(args []string, out io.Writer) error {
-	if len(args) != 2 || out == nil || os.Getenv("FUGUE_RELEASE_GUARDIAN_ROLE") != "guardian" {
-		return errors.New("node-worker-status requires a Guardian, group and exact journal digest")
+	if (len(args) != 2 && len(args) != 3) || out == nil || os.Getenv("FUGUE_RELEASE_GUARDIAN_ROLE") != "guardian" {
+		return errors.New("node-worker-status requires a Guardian, group and exact journal or submission identity")
 	}
 	targets, err := parseTargets(os.Getenv("FUGUE_RELEASE_GUARDIAN_TARGETS"))
 	if err != nil || len(targets) == 0 {
@@ -42,7 +42,12 @@ func runNodeWorkerStatus(args []string, out io.Writer) error {
 	}
 	ctx, stop := context.WithTimeout(context.Background(), 10*time.Second)
 	defer stop()
-	status, err := store.ReadNodeWorkerStatus(ctx, args[0], args[1])
+	var status releaseguardian.NodeWorkerStatus
+	if len(args) == 3 {
+		status, err = store.ReadNodeWorkerSubmissionStatus(ctx, args[0], args[1], args[2])
+	} else {
+		status, err = store.ReadNodeWorkerStatus(ctx, args[0], args[1])
+	}
 	if err != nil {
 		return err
 	}

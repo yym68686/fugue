@@ -169,3 +169,23 @@ to verify two distinct pinned ingress sockets, signed route proof and the
 expected response on the same sockets over two rounds. The probe uses the
 installed canary profile and refuses ambiguous or NAT-translated source
 tuples. It does not arm, retain a socket across a cutover, or grant a release.
+
+The opt-in `independent_canary_v1` protocol is staged for a fixed, node-local
+handoff keeping the predecessor. The existing CI lane can submit the exact
+release declaration and query it by `node-worker-status <group> <commit>
+<declaration-sha256>`; it does not hold TLS sockets or compare peer samples on
+that path. Guardian reserves a single journal for that group and submission
+commit before claiming. An exact retry may read or resume that journal but
+does not refresh its predecessor or deadline. The independent canary holds
+the original public TLS socket, opens separate new public and probe sockets,
+and signs each phase with its installed key. Guardian checks the signature,
+plan and Kubernetes fence, and corroborates the references against live Front
+sockets. Unavailable, expired, restarted, or reconnected is not a positive
+witness.
+
+This protocol is not enrolled in production. Do not enable it until the
+signed publication and affected-capacity decision is fenced at the action
+boundary, and a disposable runner-disconnect rehearsal preserves the original
+socket and operation. Existing declarations and in-flight operations retain
+their original protocol. The current read-only canary does not qualify a
+transactional cutover or replacement of the legacy peer gate.
