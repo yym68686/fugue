@@ -180,6 +180,22 @@ class ReplacementTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             replacement.baseline(changed_service, probe)
 
+    def test_probe_can_follow_exact_diagnostic_front_from_unlabelled_legacy_service(self):
+        config, probe, _, _ = probe_fixture()
+        profile = config["observation"]
+        del profile["legacySelector"]["fugue.io/edge-node"]
+        probe["metadata"]["annotations"][replacement.transport.DIGEST] = replacement.transport.digest(
+            replacement.projection(probe["spec"], probe=True))
+        config["candidateDiagnostic"] = {"renewerImage": "example.test/identity@sha256:" + "c" * 64,
+                                         "trustConfigMap": "diagnostic-roots"}
+        replacement.validate(config)
+        replacement.baseline(config, probe)
+        with self.assertRaises(ValueError):
+            replacement.validate(dict(config, candidateAuthority=replacement.SERVING_READ_ONLY))
+        profile["legacySelector"]["fugue.io/edge-node"] = "foreign-node"
+        with self.assertRaises(ValueError):
+            replacement.validate(config)
+
     def test_probe_handoff_preserves_held_connection_and_never_writes_serving(self):
         for fault in [None, "source_before", "source_after", "worker_after", "candidate_is_not_serving",
                       "stable_pinned", "missing_runtime", "restart_before", "restart_prewrite", "restart_after"]:
@@ -335,11 +351,14 @@ class ReplacementTests(unittest.TestCase):
         del helper["volumeMounts"][0]["readOnly"]
         candidate["status"]["containerStatuses"].insert(0, {"name": "diagnostic-renewer", "ready": True,
             "containerID": "containerd://test", "imageID": diagnostic["renewerImage"], "state": {"running": {}}})
+        # A later release appends its own fields after the diagnostic fields.
+        candidate["spec"]["containers"][0]["env"].append({"name": "OTHER_FRONT_FIELD", "value": "true"})
         with patch.object(replacement.front, "read", return_value={"items": [candidate]}):
             with self.assertRaises(ValueError):
                 replacement.front.pod(profile, profile["candidateSelector"], True, node_worker=True)
             self.assertIs(observe_diagnostic_front.pod(profile, diagnostic, config["candidateImageDigest"]), candidate)
-        for fault in ("writable_front_bundle", "helper_activation", "helper_capabilities", "token_audience", "wrong_image"):
+        for fault in ("writable_front_bundle", "helper_activation", "helper_capabilities", "token_audience", "wrong_image",
+                      "env_expansion_order", "diagnostic_env_reorder"):
             invalid = copy.deepcopy(candidate)
             spec = invalid["spec"]
             if fault == "writable_front_bundle":
@@ -350,6 +369,11 @@ class ReplacementTests(unittest.TestCase):
                 spec["containers"][1]["securityContext"]["capabilities"]["add"] = ["NET_ADMIN"]
             elif fault == "token_audience":
                 spec["volumes"][-1]["projected"]["sources"][0]["serviceAccountToken"]["audience"] = "other"
+            elif fault == "env_expansion_order":
+                spec["containers"][0]["env"][-1]["value"] = "$(FUGUE_PASSIVE_ASN_DIAGNOSTIC_PORT)"
+            elif fault == "diagnostic_env_reorder":
+                env = spec["containers"][0]["env"]
+                env[-2], env[-3] = env[-3], env[-2]
             else:
                 invalid["status"]["containerStatuses"][0]["imageID"] = "example.test/identity@sha256:" + "d" * 64
             with self.subTest(diagnostic_fault=fault), patch.object(replacement.front, "read", return_value={"items": [invalid]}), self.assertRaises(ValueError):

@@ -45,6 +45,20 @@ def require_diagnostic_front(config, pod, diagnostic):
                 result.pop(key)
         for item in result.get("volumeMounts", []):
             item.setdefault("readOnly", False)
+        if result["name"] == "edge-front":
+            # The diagnostic renderer appends independent, non-expanding
+            # fields, while a later Front release can append its own env
+            # entries after them. Preserve both relative orders and reject
+            # references whose expansion could depend on the interleaving.
+            ordinary, diagnostic_env = [], []
+            for item in result.get("env", []):
+                if item["name"].startswith(wiring.PREFIX):
+                    diagnostic_env.append(item)
+                else:
+                    if "$(" + wiring.PREFIX in item.get("value", ""):
+                        raise ValueError("Front environment depends on diagnostic field ordering")
+                    ordinary.append(item)
+            result["env"] = ordinary + diagnostic_env
         return result
 
     actual = pod["spec"]

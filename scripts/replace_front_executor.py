@@ -28,7 +28,7 @@ def validate(config):
     mode = config.get("schema")
     if mode in {"fugue.front-executor-replacement/v2", PROBE_FOLLOW}:
         fields.update({"candidateAuthority", "candidateImageDigest"})
-    if mode == "fugue.front-executor-replacement/v2" and "candidateDiagnostic" in config:
+    if mode in {"fugue.front-executor-replacement/v2", PROBE_FOLLOW} and "candidateDiagnostic" in config:
         diagnostic = config["candidateDiagnostic"]
         if (config.get("candidateAuthority") != "node-worker-v1" or not isinstance(diagnostic, dict)
                 or set(diagnostic) != {"renewerImage", "trustConfigMap"}
@@ -76,7 +76,10 @@ def validate(config):
                 or source["service"] == config["service"] or source["serviceUID"] == config["serviceUID"]
                 or type(config["probePort"]) is not int or not 1024 <= config["probePort"] <= 65535
                 or profile["legacySelector"] == profile["candidateSelector"]
-                or profile["legacySelector"].get("fugue.io/edge-node") != profile["node"]):
+                # Older probe selectors omit this label. The exact Service
+                # baseline, singleton Pod lookup and EndpointSlice still
+                # fence that legacy endpoint to the declared node.
+                or profile["legacySelector"].get("fugue.io/edge-node", profile["node"]) != profile["node"]):
             raise ValueError("probe replacement requires a separate serving Service, exact local executors and non-serving port")
     return config
 
