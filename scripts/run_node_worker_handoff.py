@@ -17,7 +17,6 @@ from scripts import edge_node_participation as participation
 from scripts import node_worker_handoff as handoff
 from scripts import observe_front_candidate as front
 from scripts import reconcile_front_probe_transport as kube
-from scripts import replace_front_executor as replacement
 from scripts import retire_front_hostport as parking
 from scripts import stage_front_serving_transport as stage
 
@@ -377,7 +376,7 @@ class ActiveCluster:
                 "foreign or drifted serving Front Service")
         if "generation" in declared:
             require(ann.get(stage.GENERATION) == str(declared["generation"]) and spec["externalIPs"] == [declared["address"]]
-                    and ann.get(stage.DIGEST) == kube.digest(replacement.projection(spec))
+                    and ann.get(stage.DIGEST) == kube.digest(kube.service_projection(spec))
                     and spec["selector"].get("fugue.io/edge-node") == declared["node"],
                     "target Front Service is not on the declared serving generation and node")
         return svc
@@ -393,7 +392,7 @@ class ActiveCluster:
         svc = self.get("service", expected["service"])
         meta, spec = svc["metadata"], svc["spec"]
         ann = meta.get("annotations", {})
-        projected = replacement.projection(spec, probe=True)
+        projected = kube.service_projection(spec, probe=True)
         require(obj_uid(svc) == expected["uid"] and not meta.get("deletionTimestamp")
                 and meta.get("labels", {}).get("app.kubernetes.io/managed-by") == kube.MANAGER
                 and ann.get(kube.FOLLOWS_SERVING) == obj_uid(public)

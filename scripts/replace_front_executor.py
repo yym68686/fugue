@@ -18,6 +18,7 @@ from scripts import stage_front_serving_transport as stage
 
 PROBE_FOLLOW = "fugue.front-executor-probe-replacement/v1"
 SERVING_READ_ONLY = "serving-read-only-v1"
+projection = transport.service_projection
 
 
 def validate(config):
@@ -65,15 +66,6 @@ def validate(config):
 def current(config):
     extra = ["--show-managed-fields"] if "probePort" in config else []
     return front.read("get", "service", config["service"], "-n", config["observation"]["namespace"], "-o", "json", *extra)
-
-
-def projection(spec, *, probe=False):
-    keys = ["type", "selector", "ports", "externalIPs", "externalTrafficPolicy", "publishNotReadyAddresses"]
-    if probe:
-        keys.append("internalTrafficPolicy")
-    result = {key: copy.deepcopy(spec.get(key)) for key in keys}
-    result["publishNotReadyAddresses"] = bool(result["publishNotReadyAddresses"])
-    return result
 
 
 def baseline(config, value):
@@ -154,7 +146,8 @@ def executors(config):
     # selector matches additional Pods on other nodes. Reject before any CAS.
     old = front.pod(profile, profile["legacySelector"], False, singleton_selector=True)
     node_worker = config.get("candidateAuthority") == "node-worker-v1"
-    candidate = front.pod(profile, profile["candidateSelector"], True, singleton_selector=True, node_worker=node_worker)
+    pinned = {"pinned_serving": True} if config.get("candidateAuthority") == SERVING_READ_ONLY else {}
+    candidate = front.pod(profile, profile["candidateSelector"], True, singleton_selector=True, node_worker=node_worker, **pinned)
     if old["metadata"]["uid"] == candidate["metadata"]["uid"]:
         raise ValueError("replacement must retain two independent executors")
     if any(port.get("hostPort") for container in old["spec"]["containers"] for port in container.get("ports", [])) or old["spec"].get("hostNetwork"):
@@ -172,6 +165,13 @@ def executors(config):
 
 def executor_identities(pods):
     return [(pod["metadata"]["uid"], pod["status"]["podIP"]) for pod in pods]
+
+
+def require_candidate_runtime(config, candidate, evidence):
+    if config.get("candidateAuthority") == SERVING_READ_ONLY:
+        expected = evidence.get("candidate_runtime")
+        if not expected or front.process_identity(candidate) != expected:
+            raise ValueError("pinned in-service Front process changed")
 
 
 def endpoint(config, pod, service):
@@ -217,15 +217,20 @@ def prepare(config):
     old, candidate = executors(config)
     endpoint(config, old, previous)
     source = serving_source(config, candidate)
-    observed = front.observe(profile, node_worker=config.get("candidateAuthority") == "node-worker-v1")
+    pinned = config.get("candidateAuthority") == SERVING_READ_ONLY
+    observed = front.observe(profile, node_worker=config.get("candidateAuthority") == "node-worker-v1",
+                             **({"pinned_serving": True} if pinned else {}))
+    require_candidate_runtime(config, candidate, observed)
     for target in profile["probes"]:
         if source is None:
             handoff.redirect(config["address"], target["host"])
             handoff.redirect(candidate["status"]["podIP"], target["host"])
         elif listener_proof(config, target) != front.proof(candidate["status"]["podIP"], target["host"], target["path"]):
             raise ValueError("probe listener and serving candidate have different authority")
-    if executor_identities(executors(config)) != executor_identities((old, candidate)) or current(config) != previous:
+    latest = executors(config)
+    if executor_identities(latest) != executor_identities((old, candidate)) or current(config) != previous:
         raise ValueError("executor or Service changed during replacement preparation")
+    require_candidate_runtime(config, latest[1], observed)
     require_source(config, candidate, source)
     spec, annotations = selected(config, previous)
     write(config, previous, spec, annotations, dry_run=True)
@@ -321,6 +326,8 @@ def apply(config, evidence):
     old, candidate = executors(config)
     if current(config) != previous or old["metadata"]["uid"] != evidence["old_uid"] or candidate["metadata"]["uid"] != evidence["candidate_uid"]:
         raise ValueError("executor or Service changed before replacement")
+    observed = evidence["observations"]
+    require_candidate_runtime(config, candidate, observed)
     source = evidence.get("serving_source")
     require_source(config, candidate, source)
     if source is not None:
@@ -337,8 +344,10 @@ def apply(config, evidence):
         original = connection.fact(profile, old, held)
         if proof != front.proof(candidate["status"]["podIP"], target["host"], target["path"]):
             raise ValueError("candidate authority differs before replacement")
-        if executor_identities(executors(config)) != executor_identities((old, candidate)):
+        latest = executors(config)
+        if executor_identities(latest) != executor_identities((old, candidate)):
             raise ValueError("executor changed during pre-switch connection proof")
+        require_candidate_runtime(config, latest[1], observed)
         require_source(config, candidate, source)
         spec, annotations = selected(config, previous)
         attempted = True
@@ -379,6 +388,7 @@ def apply(config, evidence):
         live = current(config)
         if latest_old["metadata"]["uid"] != evidence["old_uid"] or latest_candidate["metadata"]["uid"] != evidence["candidate_uid"] or not exact_state(live, previous, spec, annotations):
             raise ValueError("executor identity or Service changed during verification")
+        require_candidate_runtime(config, latest_candidate, observed)
         endpoint(config, latest_candidate, live)
         require_source(config, latest_candidate, source)
         result = {"schema": "fugue.front-executor-replacement-result/v1", "result": "verified", "declaration_digest": transport.digest(config), "generation": config["generation"], "both_executors_retained": True, "observations": observations, "publication_retries": publication_retries}
