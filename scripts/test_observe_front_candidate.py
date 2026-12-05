@@ -11,6 +11,28 @@ def fixture():
 
 
 class FrontObservationTests(unittest.TestCase):
+    def test_activation_exec_prefers_spdy_without_changing_other_reads(self):
+        from subprocess import TimeoutExpired
+        from types import SimpleNamespace
+        args = ("-n", "test-system", "exec", "front", "-c", "edge-front", "--", "cat", "/state/activation.json")
+        valid = SimpleNamespace(returncode=0, stdout='{"generation":2}')
+        with patch.object(front.subprocess, "run", side_effect=[TimeoutExpired("kubectl", 20),
+                     TimeoutExpired("kubectl", 20), valid]) as run, patch.object(front.time, "sleep"):
+            self.assertEqual(front.read(*args, activation_exec=True), {"generation": 2})
+            self.assertEqual([call.args[0] for call in run.call_args_list], [["kubectl", *args]] * 3)
+            self.assertEqual([call.kwargs.get("env", {}).get("KUBECTL_REMOTE_COMMAND_WEBSOCKETS")
+                              for call in run.call_args_list], ["false", "false", None])
+
+        with patch.object(front, "read", side_effect=[
+            {"edge_group_id": "cell-a", "authority": "edge-control", "active_slot": "a", "generation": 2,
+             "bundle_generation": "bundle", "worker_source_commit": "source", "worker_image_digest": "image"},
+            {"status": "ok", "active_slot": "a", "activation_generation": 1, "bundle_generation": "bundle",
+             "worker_source_commit": "source", "worker_image_digest": "image", "route_authority": "edge-control"},
+        ]) as read, self.assertRaisesRegex(ValueError, "readiness differs from durable activation"):
+            front.state(fixture(), {"metadata": {"name": "front"}})
+        self.assertEqual(read.call_args_list[0].kwargs, {"activation_exec": True})
+        self.assertFalse(read.call_args_list[1].kwargs)
+
     def test_read_retries_only_failed_transport_with_bounded_attempts(self):
         from types import SimpleNamespace
         failed = SimpleNamespace(returncode=1, stdout="")

@@ -7,6 +7,7 @@ import hashlib
 import http.client
 import ipaddress
 import json
+import os
 from pathlib import Path
 import re
 import secrets
@@ -31,13 +32,20 @@ def timestamp(value):
     return result
 
 
-def read(*args):
+def read(*args, activation_exec=False):
     # Read-only transport failures may be retried; the caller still compares
     # Pod identity and activation before and after the complete observation.
     # Invalid returned data is never replaced with an earlier successful read.
     for attempt in range(3):
         try:
-            result = subprocess.run(["kubectl", *args], capture_output=True, text=True, timeout=20)
+            options = {}
+            if activation_exec and attempt < 2:
+                # A tunnel can upgrade to WebSocket yet stall when streaming
+                # from a remote kubelet. Prefer SPDY for this exact read; the
+                # last attempt retains the runner's normal transport policy.
+                # Never replace the durable file with cached /readyz fields.
+                options["env"] = {**os.environ, "KUBECTL_REMOTE_COMMAND_WEBSOCKETS": "false"}
+            result = subprocess.run(["kubectl", *args], capture_output=True, text=True, timeout=20, **options)
         except subprocess.TimeoutExpired:
             result = None
         if result is not None and result.returncode == 0:
@@ -210,7 +218,8 @@ def pod(config, selector, candidate, *, singleton_selector=False, node_worker=Fa
 
 def state(config, p):
     namespace, name = config["namespace"], p["metadata"]["name"]
-    activation = read("-n", namespace, "exec", name, "-c", "edge-front", "--", "cat", config["activationPath"])
+    activation = read("-n", namespace, "exec", name, "-c", "edge-front", "--", "cat", config["activationPath"],
+                      activation_exec=True)
     health = read("get", "--raw", "/api/v1/namespaces/" + namespace + "/pods/" + name + ":7831/proxy/readyz")
     expected = {"active_slot": activation["active_slot"], "activation_generation": activation["generation"], "bundle_generation": activation["bundle_generation"], "worker_source_commit": activation["worker_source_commit"], "worker_image_digest": activation["worker_image_digest"], "route_authority": "edge-control"}
     if activation.get("edge_group_id") != config["group"] or activation.get("authority") != "edge-control" or health.get("status") != "ok" or any(health.get(k) != v for k, v in expected.items()):
