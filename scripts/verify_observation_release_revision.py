@@ -25,6 +25,8 @@ FENCE_PATHS = (
     'internal/schemamigrate/platform_quality_evidence_retention_activate.sql',
     'internal/schemamigrate/observation_sample_retention*.sql',
     'scripts/rehearse_observation_writer_fence.sh',
+    'scripts/check_passive_asn_diagnostic_identity.sh',
+    'scripts/rehearse_passive_asn_kubernetes.sh',
     'scripts/provision_observation_worker_database.py',
     'scripts/deploy_passive_asn_enrollment.py',
     'scripts/observe_passive_asn_enrollment_prerequisites.py',

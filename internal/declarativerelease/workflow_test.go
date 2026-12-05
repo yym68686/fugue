@@ -257,8 +257,8 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(raw) >= 512_000 {
-		t.Fatalf("ci.yml is %d bytes: extract steps before reaching the GitHub Actions workflow size limit", len(raw))
+	if len(raw) > 508_000 {
+		t.Fatalf("ci.yml is %d bytes: extract steps to stay within the 508000-byte repository budget", len(raw))
 	}
 	var document yaml.Node
 	if err := yaml.Unmarshal(raw, &document); err != nil {

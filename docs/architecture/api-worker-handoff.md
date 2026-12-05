@@ -162,6 +162,12 @@ usable diagnostic identity is required to read a backend; a comparison
 snapshot is neither evidence of continuous certificate renewal nor a
 substitute for DNS decision parity.
 
+The production Passive ASN handoff skips the separate full-lifetime
+certificate renewal observation. The renewer stays enabled, and the trial
+still requires a usable credential on the exact live Worker. Record the
+observation as skipped, not as successful renewal or permission to transfer
+checkpoint ownership.
+
 Derive that target set independently from the current route and DNS mapping
 authorities. `scripts/passive_asn_serving_evidence.py` checks each selected
 Service, its local ready EndpointSlice and the owning workload. Before granting

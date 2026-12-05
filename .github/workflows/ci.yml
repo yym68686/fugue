@@ -1578,90 +1578,12 @@ jobs:
       - name: Verify isolated Passive ASN diagnostic identity changes
         env:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
-        run: |
-          set -euo pipefail
-          base="$BASE_SHA"
-          if [[ ! "$base" =~ ^[0-9a-f]{40}$ ]] || [[ "$base" == 0000000000000000000000000000000000000000 ]]; then base="$(git rev-parse HEAD^)"; fi
-          if git diff --quiet "$base" HEAD -- cmd/fugue-observation-identity internal/observationdiagnostics \
-            Dockerfile.observation-identity deploy/releases/observation-identity \
-            scripts/verify_observation_identity_standby.py scripts/test_verify_observation_identity_standby.py \
-            scripts/observe_passive_asn_enrollment_prerequisites.py scripts/test_observe_passive_asn_enrollment_prerequisites.py \
-            scripts/deploy_passive_asn_enrollment.py scripts/test_deploy_passive_asn_enrollment.py \
-            scripts/prepare_passive_asn_server_diagnostics.py scripts/test_prepare_passive_asn_server_diagnostics.py \
-            scripts/prepare_passive_asn_comparison_issuer.py scripts/test_prepare_passive_asn_comparison_issuer.py \
-            scripts/verify_passive_asn_worker_binding.py scripts/test_verify_passive_asn_worker_binding.py \
-            scripts/prepare_passive_asn_comparison_worker_binding.py scripts/test_prepare_passive_asn_comparison_worker_binding.py \
-            scripts/observation_issuer_release.sh; then exit 0; fi
-          go test -race ./cmd/fugue-observation-identity ./internal/observationdiagnostics/...
-          python3 -B -m unittest scripts.test_verify_observation_identity_standby scripts.test_observe_passive_asn_enrollment_prerequisites scripts.test_deploy_passive_asn_enrollment
-          python3 -B -m unittest scripts.test_prepare_passive_asn_server_diagnostics
-          python3 -B -m unittest scripts.test_prepare_passive_asn_comparison_issuer scripts.test_prepare_passive_asn_comparison_worker_binding
-          config=deploy/releases/observation-identity
-          if git diff --quiet "$base" HEAD -- "$config"; then exit 0; fi
-          if test -f "$config/worker-binding-v2.json"; then
-            python3 -B -m unittest scripts.test_verify_passive_asn_worker_binding scripts.test_verify_observation_rollback_floor
-            previous="$(jq -er '.expectedPreviousManifestSha | select(test("^[a-f0-9]{40}$"))' "$config/intent.json")"
-            predecessor="$(mktemp "$RUNNER_TEMP/fugue-observer-binding-lkg.XXXXXXXX")"
-            git show "$previous:$config/resources.json" >"$predecessor"
-            proof=scripts.verify_passive_asn_worker_binding
-            proof_args=()
-            if [[ -f "$config/comparison-worker-binding.json" ]]; then
-              proof=scripts.prepare_passive_asn_comparison_worker_binding
-              if git diff --quiet "$previous" HEAD -- "$config/comparison-worker-binding.json" &&
-                  ! git diff --quiet "$previous" HEAD -- "$config/backend-admission.json"; then
-                proof_args+=(--extend-backends)
-              fi
-            elif [[ -e "$config/backend-admission.json" || -L "$config/backend-admission.json" ]]; then
-              test -f "$config/backend-admission.json" && test ! -L "$config/backend-admission.json"
-              proof=scripts.prepare_passive_asn_comparison_issuer
-            fi
-            python3 -B -m "$proof" validate --rollback-manifest "$predecessor" "${proof_args[@]}"
-          else
-            python3 -B -m scripts.deploy_passive_asn_enrollment validate-manifest
-          fi
+        run: bash scripts/check_passive_asn_diagnostic_identity.sh
       - name: Rehearse Passive ASN trust and enrollment with real Kubernetes
         timeout-minutes: 5
         env:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
-        run: |
-          set -euo pipefail
-          base="$BASE_SHA"
-          if [[ ! "$base" =~ ^[0-9a-f]{40}$ ]] || [[ "$base" == 0000000000000000000000000000000000000000 ]]; then base="$(git rev-parse HEAD^)"; fi
-          if git diff --quiet "$base" HEAD -- cmd/fugue-observation-identity internal/observationdiagnostics/issuer; then exit 0; fi
-          dir="$(mktemp -d "$RUNNER_TEMP/fugue-diagnostic.XXXXXX")"
-          cluster="fugue-diagnostic-${GITHUB_SHA:0:12}"
-          export FUGUE_TEST_DIAGNOSTIC_KIND_KUBECONFIG="$dir/kubeconfig"
-          curl -fsSL --retry 3 https://github.com/kubernetes-sigs/kind/releases/download/v0.27.0/kind-linux-amd64 -o "$dir/kind"
-          echo "a6875aaea358acf0ac07786b1a6755d08fd640f4c79b7a2e46681cc13f49a04b  $dir/kind" | sha256sum -c -
-          chmod 755 "$dir/kind"
-          trap '"$dir/kind" delete cluster --name "$cluster" --kubeconfig "$FUGUE_TEST_DIAGNOSTIC_KIND_KUBECONFIG"' EXIT
-          "$dir/kind" create cluster --name "$cluster" --kubeconfig "$FUGUE_TEST_DIAGNOSTIC_KIND_KUBECONFIG" \
-            --image kindest/node:v1.32.2@sha256:142f543559cc55d64e1ab9341df08e5ced84bd2e893736da8f51320f26f5950b --wait 120s
-          pause_ref='registry.k8s.io/pause:3.10'
-          pause_digest='sha256:ee6521f290b2168b6e0935a181d4cff9be1ac3f505666ef0e3c98fae8199917a'
-          ctr=(docker exec "$cluster-control-plane" ctr --namespace k8s.io images)
-          test "$("${ctr[@]}" ls | awk -v ref="$pause_ref" '$1 == ref { print $3 }')" = "$pause_digest"
-          "${ctr[@]}" tag "$pause_ref" "registry.k8s.io/pause@$pause_digest"
-          go test -race ./internal/observationdiagnostics/issuer -run '^TestRealKubernetesPodBoundEnrollment$' -count=1
-          kube=(kubectl --kubeconfig "$FUGUE_TEST_DIAGNOSTIC_KIND_KUBECONFIG")
-          test "$("${kube[@]}" config current-context)" = "kind-$cluster"
-          "${kube[@]}" create namespace fugue-system
-          cluster_uid="$("${kube[@]}" get namespace kube-system -o 'jsonpath={.metadata.uid}')"
-          namespace_uid="$("${kube[@]}" get namespace fugue-system -o 'jsonpath={.metadata.uid}')"
-          go build -o "$dir/identity" ./cmd/fugue-observation-identity
-          material=("$dir/identity" provision-material --kubeconfig "$FUGUE_TEST_DIAGNOSTIC_KIND_KUBECONFIG"
-            --generation=r1 --cluster-uid "$cluster_uid" --namespace-uid "$namespace_uid")
-          name=fugue-observation-identity-r1
-          "${material[@]}"
-          for kind in secret configmap; do
-            test -z "$("${kube[@]}" -n fugue-system get "$kind" "$name" --ignore-not-found -o name)"
-          done
-          "${material[@]}" --apply
-          secret_uid="$("${kube[@]}" -n fugue-system get secret "$name" -o 'jsonpath={.metadata.uid}')"
-          "${material[@]}" --apply
-          test "$secret_uid" = "$("${kube[@]}" -n fugue-system get secret "$name" -o 'jsonpath={.metadata.uid}')"
-          "${kube[@]}" -n fugue-system get configmap "$name" -o json \
-            | jq -e '.immutable == true and (.data | keys) == ["diagnostic-ca.crt", "issuer-tls-ca.crt"]' >/dev/null
+        run: bash scripts/rehearse_passive_asn_kubernetes.sh
       - name: Materialize the exact declarative component plan
         id: release
         env:
@@ -1691,16 +1613,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.before }}
           PLAN: ${{ runner.temp }}/fugue-production-release-plan.json
-        run: |
-          set -euo pipefail
-          declaration=deploy/releases/guardian/route-preview-database.json
-          if git diff --quiet "$BASE_SHA" HEAD -- "$declaration"; then exit 0; fi
-          test "$(git rev-parse HEAD^)" = "$BASE_SHA"
-          test "$(git diff --name-only --no-renames "$BASE_SHA" HEAD --)" = "$declaration"
-          test -f "$declaration" && test ! -L "$declaration"
-          jq -e '(.releases // []) == []' "$PLAN" >/dev/null
-          python3 -B -m scripts.provision_guardian_route_recovery_preview "$declaration" --validate
-          echo 'selected=true' >>"$GITHUB_OUTPUT"
+        run: bash scripts/guardian_route_preview_database_release.sh select
       - name: Select the isolated Passive ASN Front account prestage
         id: passive_asn_front_accounts
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -5246,17 +5159,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
       - name: Provision the preview login without changing the committed writer
-        run: |
-          set -euo pipefail
-          declaration=deploy/releases/guardian/route-preview-database.json
-          test -f "$declaration" && test ! -L "$declaration"
-          git fetch origin main
-          git diff --exit-code HEAD origin/main -- "$declaration" deploy/environments/production/cnpg-controller/release.json \
-            scripts/provision_guardian_route_recovery_preview.py scripts/test_provision_guardian_route_recovery_preview.py \
-            scripts/provision_observation_worker_database.py 'internal/schemamigrate/platform_recovery_*' \
-            internal/schemamigrate/platform_producer_writer.sql internal/schemamigrate/compiler_input_zero_temp.sql .github/workflows/ci.yml
-          python3 -B -m unittest scripts.test_provision_guardian_route_recovery_preview
-          python3 -B -m scripts.provision_guardian_route_recovery_preview "$declaration" --apply
+        run: bash scripts/guardian_route_preview_database_release.sh apply
 
   deploy_release_guardian:
     needs: [prepush, component-build]

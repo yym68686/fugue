@@ -134,8 +134,8 @@ class ObservationReleaseRevisionTests(unittest.TestCase):
             step = job.split(f'- name: {name}\n', 1)[1].split('      - ', 1)[0]
             self.assertIn("steps.comparison_stage.outputs.selected != 'true'", step)
 
-    def test_release_entrypoint_fits_github_workflow_file_limit(self):
-        self.assertLessEqual((ROOT / release.WORKFLOW).stat().st_size, 500 * 1024)
+    def test_release_entrypoint_keeps_workflow_admission_headroom(self):
+        self.assertLessEqual((ROOT / release.WORKFLOW).stat().st_size, 508_000)
 
     def test_prewrite_rejection_does_not_upload_a_missing_heartbeat_baseline(self):
         job = release.workflow_projection(self.workflow, ['deploy_observation_worker'])[1]
