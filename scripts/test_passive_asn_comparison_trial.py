@@ -28,8 +28,11 @@ class TrialTest(unittest.TestCase):
                                    "collectionStartedAt": 201}
         self.config = {"role": "fugue_observation_test", "secret": "test-login"}
         self.journal = Mock()
-        self.record = ({"runAttempt": "1234567/1", "secretUID": self.secret_uid}, {"uid": uid(4), "resourceVersion": "9"})
+        self.record = ({"runAttempt": "1234567/1", "secretUID": self.secret_uid},
+                       {"uid": uid(4), "resourceVersion": "9", "phase": "open"})
+        self.closed = (self.record[0], {**self.record[1], "resourceVersion": "10", "phase": "closed"})
         self.journal.arm.return_value = self.record
+        self.journal.close.return_value = self.closed
         self.trial = trial.ComparisonTrial(self, self, prove_standby=self.standby,
                                           worker_identity=lambda: self.worker, observe_match=self.observe, journal=self.journal,
                                           clock=lambda: self.now)
@@ -75,16 +78,19 @@ class TrialTest(unittest.TestCase):
         self.assertEqual(enabled, self.sql_granted)
         return "api"
 
-    def verify(self, *, enabled):
+    def verify(self, *, enabled, journal_uid=None):
         self.assertEqual(enabled, self.inventory_granted)
 
-    def grant(self):
+    def grant(self, journal_uid, require_open):
+        self.assertEqual(journal_uid, self.record[1]["uid"])
+        require_open()
         self.events.append("grant RBAC")
         self.inventory_granted = True
         if self.inventory_grant_fails:
             raise ProvisionError("RBAC response lost")
 
-    def compensate(self):
+    def compensate(self, journal_uid):
+        self.assertEqual(journal_uid, self.record[1]["uid"])
         self.events.append("revoke RBAC")
         if self.inventory_revocation_fails:
             raise ProvisionError("RBAC conflict")
@@ -113,7 +119,8 @@ class TrialTest(unittest.TestCase):
         self.assertFalse(self.inventory_granted)
         self.assertIs(result["comparisonReadAccessRevoked"], True)
         self.assertIs(result["checkpointWrite"], False)
-        self.journal.clear.assert_called_once_with(self.record)
+        self.journal.close.assert_called_once_with(self.record)
+        self.journal.clear.assert_called_once_with(self.closed)
 
     def test_preflight_drift_never_grants_or_revokes(self):
         self.trial.worker_identity = lambda: None
@@ -129,37 +136,21 @@ class TrialTest(unittest.TestCase):
         self.assertEqual(self.events, ["prove standby"])
         self.journal.clear.assert_not_called()
 
-    def test_rbac_failure_does_not_touch_database(self):
+    def test_rbac_failure_closes_both_fences_without_granting_database(self):
         self.inventory_grant_fails = True
-        with self.assertRaisesRegex(ProvisionError, "Kubernetes grant is unconfirmed; trial journal retained"):
+        with self.assertRaisesRegex(ProvisionError, "RBAC response lost"):
             self.trial.run()
-        self.assertEqual(self.events, ["prove standby", "grant RBAC", "revoke RBAC"])
-        self.journal.clear.assert_not_called()
-        self.journal.current.return_value = self.record
-        self.inventory_granted = True  # A late binding create after cleanup.
-        with self.assertRaisesRegex(ProvisionError, "not proven stopped"):
-            self.trial.recover(lambda _: False)
-        self.assertTrue(self.inventory_granted)
-        self.assertTrue(self.trial.recover(lambda _: True))
+        self.assertEqual(self.events, ["prove standby", "grant RBAC", "revoke SQL", "revoke RBAC"])
         self.assertFalse(self.inventory_granted)
-        self.journal.clear.assert_called_once_with(self.record)
+        self.journal.clear.assert_called_once_with(self.closed)
 
     def test_lost_database_response_assumes_it_may_have_committed(self):
         self.lose_sql_reply = True
-        with self.assertRaisesRegex(ProvisionError, "database grant is unconfirmed; trial journal retained"):
+        with self.assertRaisesRegex(ProvisionError, "SQL connection lost"):
             self.trial.run()
         self.assertEqual(self.events, ["prove standby", "grant RBAC", "grant SQL", "revoke SQL", "revoke RBAC"])
         self.assertFalse(self.sql_granted or self.inventory_granted)
-        self.journal.clear.assert_not_called()
-        self.journal.current.return_value = self.record
-        # Model a delayed completion occurring after the first revocation read.
-        self.sql_granted = True
-        with self.assertRaisesRegex(ProvisionError, "not proven stopped"):
-            self.trial.recover(lambda _: False)
-        self.assertTrue(self.sql_granted)
-        self.assertTrue(self.trial.recover(lambda _: True))
-        self.assertFalse(self.sql_granted)
-        self.journal.clear.assert_called_once_with(self.record)
+        self.journal.clear.assert_called_once_with(self.closed)
 
     def test_missing_observation_reverts_both_grants(self):
         self.observation_fails = True
@@ -167,7 +158,7 @@ class TrialTest(unittest.TestCase):
             self.trial.run()
         self.assertEqual(self.events[-2:], ["revoke SQL", "revoke RBAC"])
         self.assertFalse(self.sql_granted or self.inventory_granted)
-        self.journal.clear.assert_called_once_with(self.record)
+        self.journal.clear.assert_called_once_with(self.closed)
 
     def test_cleanup_failure_does_not_hide_independent_cleanup_or_certify_success(self):
         self.sql_revocation_fails = True
@@ -178,33 +169,41 @@ class TrialTest(unittest.TestCase):
         self.journal.clear.assert_not_called()
         self.primary = ("postgres-2", uid(4))
         self.sql_revocation_fails = False
-        self.trial.compensate(self.secret_uid, self.record[1]["uid"])
+        self.trial.compensate(self.closed)
         self.assertFalse(self.sql_granted)
 
     def test_recovery_does_not_revoke_a_replaced_database_login(self):
         self.inventory_granted = True
         with self.assertRaisesRegex(ProvisionError, "revocation is unproven for database reads"):
-            self.trial.compensate(uid(4), self.record[1]["uid"])
+            self.trial.compensate(({**self.closed[0], "secretUID": uid(5)}, self.closed[1]))
         self.assertEqual(self.events, ["revoke RBAC"])
         self.assertFalse(self.inventory_granted)
 
-    def test_recovery_requires_stopped_executor_and_releases_both_grants_first(self):
+    def test_recovery_closes_journal_before_revoking_and_releases_after_both(self):
         self.inventory_granted = self.sql_granted = True
         self.journal.current.return_value = self.record
-        with self.assertRaisesRegex(ProvisionError, "not proven stopped"):
-            self.trial.recover(lambda _: False)
+        def close(expected):
+            self.assertEqual(expected, self.record)
+            self.assertTrue(self.inventory_granted and self.sql_granted)
+            return self.closed
+
+        self.journal.close.side_effect = close
+        self.journal.clear.side_effect = lambda _: self.assertFalse(self.sql_granted or self.inventory_granted)
+        self.assertTrue(self.trial.recover())
+        self.assertEqual(self.events, ["revoke SQL", "revoke RBAC"])
+        self.journal.clear.assert_called_once_with(self.closed)
+
+    def test_recovery_that_cannot_prove_closure_does_not_release_custody(self):
+        self.journal.current.return_value = self.record
+        self.journal.close.side_effect = ProvisionError("closure response lost")
+        with self.assertRaisesRegex(ProvisionError, "closure response lost"):
+            self.trial.recover()
         self.assertEqual(self.events, [])
         self.journal.clear.assert_not_called()
-        stopped = Mock(return_value=True)
-        self.journal.clear.side_effect = lambda _: self.assertFalse(self.sql_granted or self.inventory_granted)
-        self.assertTrue(self.trial.recover(stopped))
-        stopped.assert_called_once_with("1234567/1")
-        self.assertEqual(self.events, ["revoke SQL", "revoke RBAC"])
-        self.journal.clear.assert_called_once_with(self.record)
 
     def test_recovery_without_a_journal_is_a_no_op(self):
         self.journal.current.return_value = None
-        self.assertFalse(self.trial.recover(lambda _: self.fail("no attempt to confirm")))
+        self.assertFalse(self.trial.recover())
         self.assertEqual(self.events, [])
         self.journal.clear.assert_not_called()
 

@@ -16,8 +16,9 @@ RBAC = "/apis/rbac.authorization.k8s.io/v1"
 class InventoryRelease:
     """The release caller must independently verify the Worker and serving fleet.
 
-    Rollback may run after process replacement or a lost create response. It
-    exclusively removes the atom's exact objects, in binding-first order.
+    Each journal UID names independent RBAC objects. Rollback exclusively
+    removes those objects in binding-first order. A late create may leave an
+    inert object, but cannot act on a future trial or grant any access itself.
     """
 
     def __init__(self, provision, enrollment, dns_nodes, revision):
@@ -58,16 +59,31 @@ class InventoryRelease:
     def current(self, expected):
         return self.provision.get(expected["kind"].lower(), expected["metadata"]["name"], optional=True)
 
+    def objects_for(self, journal_uid):
+        if not matches(journal_uid, UID):
+            raise ProvisionError("Passive ASN inventory requires the exact journal UID")
+        objects = deepcopy(self.objects)
+        suffix = "-" + journal_uid.replace("-", "")
+        for obj in objects:
+            obj["metadata"]["name"] += suffix
+            obj["metadata"]["annotations"][ATOM] += "/" + journal_uid
+            if "roleRef" in obj:
+                obj["roleRef"]["name"] += suffix
+        return objects
+
     def verify_object(self, live, expected):
         meta = live["metadata"]
         identity = expected["metadata"]
         if (live.get("kind") != expected["kind"] or live.get("apiVersion") != expected["apiVersion"]
                 or meta.get("name") != identity["name"] or meta.get("namespace", "") != identity.get("namespace", "")
-                or meta.get("annotations", {}).get(ATOM) != self.marker or meta.get("deletionTimestamp")
+                or meta.get("annotations", {}).get(ATOM) != identity["annotations"][ATOM] or meta.get("deletionTimestamp")
                 or meta.get("ownerReferences") or meta.get("finalizers") or not matches(meta.get("uid"), UID)
                 or not isinstance(meta.get("resourceVersion"), str) or not meta["resourceVersion"]):
             raise ProvisionError("Passive ASN inventory object does not belong to the exact release")
         payload = deepcopy({k: v for k, v in live.items() if k not in ("metadata", "kind", "apiVersion")})
+        if expected.get("subjects") == [] and "subjects" not in payload:
+            # Kubernetes omits the empty optional subjects array on readback.
+            payload["subjects"] = []
         for subject in payload.get("subjects", ()):
             # ServiceAccount subjects in the core group may omit their empty API group.
             if subject.get("apiGroup") == "":
@@ -76,48 +92,71 @@ class InventoryRelease:
             raise ProvisionError("Passive ASN inventory object is not the reviewed read grant")
         return {"uid": meta["uid"], "resourceVersion": meta["resourceVersion"]}
 
-    def verify(self, *, enabled):
-        if type(enabled) is not bool:
+    @staticmethod
+    def inert(expected):
+        return {**expected, "subjects": []} if "subjects" in expected else expected
+
+    def verify(self, *, enabled, journal_uid=None):
+        if type(enabled) is not bool or (enabled and journal_uid is None):
             raise ProvisionError("expected explicit Passive ASN inventory release mode")
+        objects = self.objects if journal_uid is None else self.objects_for(journal_uid)
         self.cluster()
         snapshot = []
-        for expected in self.objects:
+        for expected in objects:
             live = self.current(expected)
             if enabled != (live is not None):
                 raise ProvisionError("Passive ASN inventory objects did not converge")
             snapshot.append(self.verify_object(live, expected) if enabled else None)
         self.effective(enabled)
-        for expected, pinned in zip(self.objects, snapshot, strict=True):
+        for expected, pinned in zip(objects, snapshot, strict=True):
             live = self.current(expected)
             if (live is not None) != enabled or (enabled and self.verify_object(live, expected) != pinned):
                 raise ProvisionError("Passive ASN inventory objects changed during verification")
         self.cluster()
 
-    def grant(self):
+    def grant(self, journal_uid, require_open):
         self.verify(enabled=False)
+        stage = "build inventory"
         try:
-            for expected in self.objects:
+            for expected in self.objects_for(journal_uid):
+                stage = "create " + expected["kind"]
                 self.cluster()
                 self.account()
-                raw = self.provision.kube("create", "-f", "-", "-o", "json", body=json.dumps(expected))
-                self.verify_object(json.loads(raw), expected)
-            self.verify(enabled=True)
+                # A create may arrive after cleanup, so it must never grant
+                # the Worker access. Activation requires a separate CAS.
+                require_open()
+                inert = self.inert(expected)
+                raw = self.provision.kube("create", "-f", "-", "-o", "json", body=json.dumps(inert))
+                identity = self.verify_object(json.loads(raw), inert)
+                if "subjects" not in expected:
+                    continue
+                stage = "activate " + expected["kind"]
+                require_open()
+                patch = [{"op": "test", "path": f"/metadata/{key}", "value": value}
+                         for key, value in identity.items()]
+                patch.append({"op": "add", "path": "/subjects", "value": expected["subjects"]})
+                raw = self.provision.kube("patch", expected["kind"].lower(), expected["metadata"]["name"], "--type=json",
+                                          "-p", json.dumps(patch), "-o", "json")
+                active = self.verify_object(json.loads(raw), expected)
+                if active["uid"] != identity["uid"] or active["resourceVersion"] == identity["resourceVersion"]:
+                    raise ProvisionError("Passive ASN inventory activation did not advance the exact binding")
+            stage = "verify effective reads"
+            self.verify(enabled=True, journal_uid=journal_uid)
         except (KeyError, OSError, TypeError, ValueError, ProvisionError):
-            try:
-                self.compensate()
-            except (KeyError, OSError, TypeError, ValueError, ProvisionError):
-                raise ProvisionError("Passive ASN inventory grant failed and revocation is unproven") from None
-            raise ProvisionError("Passive ASN inventory grant failed; immediate cleanup found no remaining grant") from None
+            # Only the coordinator may first close the journal and then clean up.
+            raise ProvisionError(f"Passive ASN inventory grant failed: {stage}") from None
 
-    def compensate(self):
+    def compensate(self, journal_uid):
         failures = []
-        for expected in reversed(self.objects):
+        for expected in reversed(self.objects_for(journal_uid)):
             try:
                 self.cluster()
                 live = self.current(expected)
                 if live is None:
                     continue
-                preconditions = self.verify_object(live, expected)
+                # A partially applied grant may still have an empty binding.
+                reviewed = self.inert(expected) if "subjects" in expected and not live.get("subjects") else expected
+                preconditions = self.verify_object(live, reviewed)
                 meta = expected["metadata"]
                 scope = "/namespaces/" + meta["namespace"] if "namespace" in meta else ""
                 path = f'{RBAC}{scope}/{expected["kind"].lower()}s/{meta["name"]}'
@@ -127,4 +166,4 @@ class InventoryRelease:
                 failures.append(expected["kind"])
         if failures:
             raise ProvisionError("Passive ASN inventory revocation is unproven for " + ", ".join(failures))
-        self.verify(enabled=False)
+        self.verify(enabled=False, journal_uid=journal_uid)

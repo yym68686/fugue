@@ -24,9 +24,10 @@ class JournalTest(unittest.TestCase):
         self.journal = journal.TrialJournal(self.inventory, "1234567/1")
         self.live = None
         self.lose_create = False
+        self.lose_close = False
 
-    def kube(self, *args, body):
-        data = json.loads(body)
+    def kube(self, *args, body=None):
+        data = json.loads(args[5] if args[0] == "patch" else body)
         if args == ("create", "-f", "-", "-o", "json"):
             if self.live is not None:
                 raise ProvisionError("journal already exists")
@@ -35,10 +36,24 @@ class JournalTest(unittest.TestCase):
             if self.lose_create:
                 raise ProvisionError("lost readback")
             return json.dumps(self.live)
+        if args[0] == "patch":
+            self.assertEqual(args[:5], ("patch", "configmap", journal.NAME, "--type=json", "-p"))
+            self.assertEqual(args[6:], ("-o", "json"))
+            self.assertEqual(data, [
+                {"op": "test", "path": "/metadata/uid", "value": uid(3)},
+                {"op": "test", "path": "/metadata/resourceVersion", "value": "9"},
+                {"op": "test", "path": journal.STATE_PATH, "value": "open"},
+                {"op": "replace", "path": journal.STATE_PATH, "value": "closed"},
+            ])
+            self.live["metadata"]["annotations"][journal.STATE] = "closed"
+            self.live["metadata"]["resourceVersion"] = "10"
+            if self.lose_close:
+                raise ProvisionError("lost CAS response")
+            return json.dumps(self.live)
         self.assertEqual(args, ("delete", "--raw",
                                 "/api/v1/namespaces/trial-system/configmaps/" + journal.NAME, "-f", "-"))
         self.assertEqual(data, {"apiVersion": "v1", "kind": "DeleteOptions",
-                                "preconditions": {"uid": uid(3), "resourceVersion": "9"}})
+                                "preconditions": {"uid": uid(3), "resourceVersion": "10"}})
         self.live = None
 
     def test_singleton_create_and_exact_cas_clear(self):
@@ -51,7 +66,13 @@ class JournalTest(unittest.TestCase):
             contender.arm(uid(4))
         with self.assertRaisesRegex(ProvisionError, "recovery identity"):
             contender.current()
-        self.journal.clear(expected)
+        with self.assertRaisesRegex(ProvisionError, "closed before release"):
+            self.journal.clear(expected)
+        closed = self.journal.close(expected)
+        with self.assertRaisesRegex(ProvisionError, "journal changed"):
+            self.journal.require_open(expected)
+        self.assertEqual(self.journal.close(closed), closed)
+        self.journal.clear(closed)
         self.assertIsNone(self.journal.current())
 
     def test_lost_create_reply_is_recoverable_only_by_the_exact_attempt(self):
@@ -71,6 +92,17 @@ class JournalTest(unittest.TestCase):
         with self.assertRaisesRegex(ProvisionError, "journal changed"):
             self.journal.clear(expected)
         self.assertEqual(self.inventory.provision.kube.call_count, 1)
+
+    def test_lost_close_reply_leaves_a_recoverable_closed_journal(self):
+        expected = self.journal.arm(uid(4))
+        self.lose_close = True
+        with self.assertRaisesRegex(ProvisionError, "lost CAS response"):
+            self.journal.close(expected)
+        recovered = journal.TrialJournal(self.inventory, "1234567/1")
+        closed = recovered.current()
+        self.assertEqual(recovered.close(closed), closed)
+        self.assertEqual(closed[1]["phase"], "closed")
+        recovered.clear(closed)
 
     def test_refuses_invalid_run_secret_and_mutable_object(self):
         for attempt in ("12", "0/1", "12/01", "12/1\n"):

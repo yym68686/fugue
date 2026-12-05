@@ -42,37 +42,37 @@ class ComparisonTrial:
             raise ProvisionError("Passive ASN primary changed after the capability transaction")
         return verify.observe_access(self.provision, primary, enabled=enabled)
 
-    def compensate(self, secret_uid, journal_uid, *, database_armed=True):
+    def compensate(self, closed):
         """Can be retried after failover on the same bound cluster and login."""
+        record, custody = closed
+        if custody["phase"] != "closed":
+            raise ProvisionError("Passive ASN trial must be closed before revocation")
+        secret_uid, journal_uid = record["secretUID"], custody["uid"]
         failures = []
-        if database_armed:
-            try:
-                primary, current_secret = self.database()
-                if current_secret != secret_uid:
-                    raise ProvisionError("Passive ASN database login incarnation changed")
-                self.acl(primary, secret_uid, journal_uid, enabled=False)
-            except (KeyError, OSError, TypeError, ValueError, ProvisionError):
-                failures.append("database reads")
         try:
-            self.inventory.compensate()
+            primary, current_secret = self.database()
+            if current_secret != secret_uid:
+                raise ProvisionError("Passive ASN database login incarnation changed")
+            # Even if no response (or no request) was seen, close this exact
+            # UID in SQL so an already-sent grant cannot reopen the reader.
+            self.acl(primary, secret_uid, journal_uid, enabled=False)
+        except (KeyError, OSError, TypeError, ValueError, ProvisionError):
+            failures.append("database reads")
+        try:
+            self.inventory.compensate(journal_uid)
         except (KeyError, OSError, TypeError, ValueError, ProvisionError):
             failures.append("Kubernetes reads")
         if failures:
             raise ProvisionError("Passive ASN trial revocation is unproven for " + " and ".join(failures))
 
-    def recover(self, prove_stopped):
+    def recover(self):
         """Revoke an abandoned attempt before allowing any later attempt."""
         expected = self.journal.current()
         if expected is None:
             return False
-        record, custody = expected
-        if prove_stopped(record["runAttempt"]) is not True:
-            raise ProvisionError("Passive ASN trial executor and outstanding requests are not proven stopped")
-        self.journal.require_current(expected)
-        # Neither absence of a response nor an early crash proves that the
-        # database grant failed. Always compensate it after losing the runner.
-        self.compensate(record["secretUID"], custody["uid"])
-        self.journal.clear(expected)
+        closed = self.journal.close(expected)
+        self.compensate(closed)
+        self.journal.clear(closed)
         return True
 
     def run(self):
@@ -85,24 +85,17 @@ class ComparisonTrial:
 
         expected = self.journal.arm(secret_uid)
         _, custody = expected
-        database_armed = False
-        unacknowledged_grant = None
         try:
             # Install RBAC first. The Worker still cannot retrieve its bounded
             # comparison input until the separately fenced SQL grant executes.
-            self.journal.require_current(expected)
-            unacknowledged_grant = "Kubernetes"
-            self.inventory.grant()
-            unacknowledged_grant = None
+            require_open = lambda: self.journal.require_open(expected)
+            self.inventory.grant(custody["uid"], require_open)
             if self.worker_identity() != expected_worker or self.database() != (primary, secret_uid):
                 raise ProvisionError("Passive ASN trial identity changed before granting database access")
             # A lost SQL response cannot distinguish rollback from commit.
-            self.journal.require_current(expected)
-            database_armed = True
-            unacknowledged_grant = "database"
+            require_open()
             if self.acl(primary, secret_uid, custody["uid"], enabled=True) != "api":
                 raise ProvisionError("Passive ASN trial changed API custody")
-            unacknowledged_grant = None
             # Metrics have Unix-second resolution. Require a start in a
             # strictly later second so a prior trial's still-fresh result
             # cannot satisfy this grant.
@@ -114,18 +107,14 @@ class ComparisonTrial:
                     or not granted_second < result["collectionStartedAt"] <= int(self.clock())
                     or self.worker_identity() != expected_worker or self.database() != (primary, secret_uid)):
                 raise ProvisionError("Passive ASN trial did not prove classification under stable API custody")
-            self.inventory.verify(enabled=True)
+            self.inventory.verify(enabled=True, journal_uid=custody["uid"])
+            require_open()
         finally:
             # Report a successful trial only after compensating both grants.
             # The caller must also arrange separate re-entrant compensation
             # for a lost Actions process; a Python finally is not crash-safe.
-            self.journal.require_current(expected)
-            self.compensate(secret_uid, custody["uid"], database_armed=database_armed)
-            # A successful immediate cleanup cannot rule out a grant that the
-            # server is still processing. Keep the exact run and credential
-            # in custody until recover() can prove those requests stopped.
-            if unacknowledged_grant is not None:
-                raise ProvisionError(f"Passive ASN {unacknowledged_grant} grant is unconfirmed; trial journal retained for recovery") from None
-            self.journal.clear(expected)
+            closed = self.journal.close(expected)
+            self.compensate(closed)
+            self.journal.clear(closed)
 
         return {**result, "comparisonReadAccessRevoked": True, "checkpointWrite": False}

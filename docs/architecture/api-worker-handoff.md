@@ -214,21 +214,22 @@ bindings during rollback rather than relying on account replacement.
 The bounded comparison helpers in `scripts/passive_asn_comparison_trial.py`
 and `scripts/passive_asn_inventory_release.py` stage those grants only after
 verifying the denied Worker, then revoke both grants after a match or a
-failed comparison. Kubernetes compensation removes only the reviewed atom's
-objects using UID and resource-version preconditions, with bindings removed
-first. An immutable, cluster-bound singleton journal records the exact run
-attempt, database credential incarnation and reviewed inventory before either
-grant. The journal is released only after revocation is checked. If a grant's
-outcome is unconfirmed, immediate cleanup still runs, but absence of access at
-that moment does not clear the journal. The database revokes the six entry
-points and closes the exact journal UID under the writer lock in one
-transaction, even if the original grant did not arrive. A late grant cannot
-reopen that UID; a prior cleanup cannot revoke a different active attempt.
+failed comparison. An immutable, cluster-bound singleton journal records the
+exact run attempt, database credential incarnation and reviewed inventory
+before either grant. Recovery closes the journal with a UID/resource-version
+precondition, which prevents the original executor from arming another request.
+RBAC names are scoped to the journal UID. Creates have no subjects; only a
+separate conditional patch can enable a binding. Compensation removes bindings
+first with UID/version preconditions. A late patch cannot change a deleted or
+recreated binding, and an unacknowledged create can leave only inert objects
+under the closed attempt's names. It cannot affect a later attempt. The
+database revokes the six entry points and closes the exact journal UID under
+the writer lock in one transaction, even if the original grant did not arrive.
+The journal is released only after both revocations are checked. The
+production entry point is not enabled and must put comparison and recovery in
+one concurrency domain. The journal has no time-based takeover or expiry.
 Schema installation grants no role access and does not transfer custody.
-The production entry point is not enabled: it must share one concurrency domain for comparison
-and recovery, and prove the original grant process and any in-flight requests
-have stopped before a replacement process compensates. The journal has no
-time-based takeover or expiry. Comparison metrics must come from a collection
+Comparison metrics must come from a collection
 that started after the current database grant was confirmed, not merely from
 a recent result. Give the staged Worker up to 60 seconds to publish that
 first pass; reject an unsuccessful fresh pass rather than waiting for a later

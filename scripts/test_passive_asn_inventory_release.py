@@ -1,5 +1,7 @@
 from copy import deepcopy
 import json
+import os
+import subprocess
 from uuid import UUID
 import unittest
 from unittest.mock import patch
@@ -20,6 +22,7 @@ ENROLLMENT = {
     "rollback": {"revision": "2" * 40, "image": "ghcr.io/yym68686/fugue-observation-worker@sha256:" + "2" * 64},
 }
 NAMESPACE = release.gate.NAMESPACE
+JOURNAL_UID = uid(77)
 
 
 class Cluster:
@@ -32,6 +35,9 @@ class Cluster:
         self.cluster_uid = uid(1)
         self.lose_response = ""
         self.racing_update = ""
+        self.next_version = 0
+        self.delayed_patch = None
+        self.delay_binding = False
 
     def get(self, kind, name, optional=False):
         if kind == "namespace":
@@ -43,12 +49,29 @@ class Cluster:
         assert optional
         return deepcopy(self.objects.get((kind, name)))
 
-    def kube(self, op, *args, body):
+    def kube(self, op, *args, body=None):
+        if op == "patch":
+            kind, name = args[:2]
+            assert args[2:4] == ("--type=json", "-p") and args[5:] == ("-o", "json")
+            body = json.loads(args[4])
+            if kind == "rolebinding" and self.delay_binding:
+                self.delay_binding = False
+                self.delayed_patch = (op, args)
+                raise ProvisionError("lost PATCH reply")
+            obj = self.objects.get((kind, name))
+            if obj is None or any(obj["metadata"][test["path"].rsplit("/", 1)[-1]] != test["value"]
+                                  for test in body[:-1]):
+                raise ProvisionError("binding patch CAS failed")
+            assert body[-1]["op"] == "add" and body[-1]["path"] == "/subjects"
+            self.next_version += 1
+            obj["metadata"]["resourceVersion"] = str(self.next_version)
+            obj["subjects"] = body[-1]["value"]
+            return json.dumps(obj)
         body = json.loads(body)
         kind = body["kind"]
         if kind == "SubjectAccessReview":
             attrs = body["spec"]["resourceAttributes"]
-            types = {key[0] for key in self.objects}
+            types = {key[0] for key, obj in self.objects.items() if obj.get("subjects")}
             listed = ("rolebinding" in types and attrs.get("namespace") == NAMESPACE and attrs["verb"] == "list"
                       and attrs["resource"] in {"services", "pods", "endpointslices"})
             node = ("clusterrolebinding" in types and attrs["verb"] == "get" and attrs["resource"] == "nodes"
@@ -60,9 +83,11 @@ class Cluster:
             meta = body["metadata"]
             key = (kind.lower(), meta["name"])
             assert key not in self.objects
-            meta.update(uid=uid(len(self.operations) + 10), resourceVersion="1")
-            for subject in body.get("subjects", []):
-                subject["apiGroup"] = ""
+            self.next_version += 1
+            meta.update(uid=uid(self.next_version + 10), resourceVersion=str(self.next_version))
+            if "subjects" in body:
+                assert body["subjects"] == [], "RBAC creates must not grant access"
+                body.pop("subjects")
             self.objects[key] = body
             if kind == self.lose_response:
                 raise ProvisionError("lost reply after create")
@@ -77,7 +102,7 @@ class Cluster:
                          else ["", plural, name])
         assert suffix == expected_path
         if old["kind"] == self.racing_update:
-            old["metadata"]["resourceVersion"] = "2"
+            old["metadata"]["resourceVersion"] += "1"
         if body != {"apiVersion": "v1", "kind": "DeleteOptions",
                     "preconditions": {k: old["metadata"][k] for k in ("uid", "resourceVersion")}}:
             raise ProvisionError("conflict")
@@ -91,22 +116,24 @@ class InventoryReleaseTest(unittest.TestCase):
         self.atom = release.InventoryRelease(self.cluster, ENROLLMENT, ["test-east", "test-west"], "3" * 40)
 
     def test_creates_and_rechecks_only_exact_resources_then_revokes_bindings_first(self):
-        self.atom.grant()
-        self.atom.verify(enabled=True)
+        self.atom.grant(JOURNAL_UID, lambda: None)
+        self.atom.verify(enabled=True, journal_uid=JOURNAL_UID)
         self.assertEqual(self.cluster.operations, [("create", k) for k in
                                                    ("Role", "ClusterRole", "RoleBinding", "ClusterRoleBinding")])
         for obj in self.cluster.objects.values():
-            self.assertEqual(obj["metadata"]["annotations"][release.ATOM], "3" * 40 + "/" + uid(3))
-        self.atom.compensate()
+            self.assertEqual(obj["metadata"]["annotations"][release.ATOM], "3" * 40 + "/" + uid(3) + "/" + JOURNAL_UID)
+        self.atom.compensate(JOURNAL_UID)
         self.assertEqual(self.cluster.operations[4:], [("delete", k) for k in
                                                        ("ClusterRoleBinding", "RoleBinding", "ClusterRole", "Role")])
-        self.atom.compensate()
+        self.atom.compensate(JOURNAL_UID)
         self.assertEqual(self.cluster.objects, {})
 
     def test_lost_create_response_is_compensated_without_claiming_another_atom(self):
         self.cluster.lose_response = "RoleBinding"
-        with self.assertRaisesRegex(ProvisionError, "immediate cleanup found no remaining grant"):
-            self.atom.grant()
+        with self.assertRaisesRegex(ProvisionError, "inventory grant failed"):
+            self.atom.grant(JOURNAL_UID, lambda: None)
+        self.atom.effective(False)
+        self.atom.compensate(JOURNAL_UID)
         self.assertEqual(self.cluster.objects, {})
         self.assertEqual(self.cluster.operations[-3:], [("delete", k) for k in ("RoleBinding", "ClusterRole", "Role")])
 
@@ -121,14 +148,14 @@ class InventoryReleaseTest(unittest.TestCase):
                 atom = release.InventoryRelease(cluster, ENROLLMENT, ["test-east"], "3" * 40)
                 change(cluster)
                 with self.assertRaises((ProvisionError, ValueError)):
-                    atom.grant()
+                    atom.grant(JOURNAL_UID, lambda: None)
                 self.assertEqual(cluster.operations, [])
 
     def test_rollback_revokes_own_objects_even_if_account_changes_but_does_not_certify(self):
-        self.atom.grant()
+        self.atom.grant(JOURNAL_UID, lambda: None)
         self.cluster.account_uid = uid(9)
         with self.assertRaisesRegex(ValueError, "dedicated"):
-            self.atom.compensate()
+            self.atom.compensate(JOURNAL_UID)
         self.assertEqual(self.cluster.objects, {})
 
     def test_changed_resource_or_compare_and_swap_race_leaves_unproven_revocation(self):
@@ -136,7 +163,7 @@ class InventoryReleaseTest(unittest.TestCase):
             with self.subTest(change=change):
                 cluster = Cluster()
                 atom = release.InventoryRelease(cluster, ENROLLMENT, ["test-east", "test-west"], "3" * 40)
-                atom.grant()
+                atom.grant(JOURNAL_UID, lambda: None)
                 key = next(key for key in cluster.objects if key[0] == "clusterrolebinding")
                 target = cluster.objects[key]
                 if change == "owner":
@@ -146,7 +173,7 @@ class InventoryReleaseTest(unittest.TestCase):
                 else:
                     cluster.racing_update = "ClusterRoleBinding"
                 with self.assertRaisesRegex(ProvisionError, "unproven for ClusterRoleBinding"):
-                    atom.compensate()
+                    atom.compensate(JOURNAL_UID)
                 self.assertEqual(cluster.objects, {key: target})
 
     def test_failed_effective_postflight_leaves_no_grants(self):
@@ -158,6 +185,97 @@ class InventoryReleaseTest(unittest.TestCase):
             return check(enabled)
 
         with patch.object(self.atom, "effective", side_effect=reject_enabled):
-            with self.assertRaisesRegex(ProvisionError, "immediate cleanup found no remaining grant"):
-                self.atom.grant()
+            with self.assertRaisesRegex(ProvisionError, "inventory grant failed"):
+                self.atom.grant(JOURNAL_UID, lambda: None)
+            self.atom.compensate(JOURNAL_UID)
         self.assertEqual(self.cluster.objects, {})
+
+    def test_delayed_patch_cannot_activate_recreated_binding_or_touch_a_later_attempt(self):
+        self.cluster.delay_binding = True
+        with self.assertRaisesRegex(ProvisionError, "inventory grant failed"):
+            self.atom.grant(JOURNAL_UID, lambda: None)
+        self.atom.effective(False)
+        self.atom.compensate(JOURNAL_UID)
+        inert = next(obj for obj in self.atom.objects_for(JOURNAL_UID) if obj["kind"] == "RoleBinding")
+        self.cluster.kube("create", "-f", "-", "-o", "json", body=json.dumps(self.atom.inert(inert)))
+        self.atom.effective(False)
+        op, args = self.cluster.delayed_patch
+        with self.assertRaisesRegex(ProvisionError, "CAS failed"):
+            self.cluster.kube(op, *args)
+        self.atom.effective(False)
+        later = uid(78)
+        self.atom.grant(later, lambda: None)
+        with self.assertRaisesRegex(ValueError, "effective permissions"):
+            self.atom.compensate(JOURNAL_UID)
+        self.atom.verify(enabled=True, journal_uid=later)
+        self.atom.compensate(later)
+
+
+@unittest.skipUnless(os.environ.get("FUGUE_PASSIVE_ASN_RBAC_REHEARSAL_KUBECONFIG"),
+                     "disposable Passive ASN Kubernetes API not configured")
+class LocalAPITest(unittest.TestCase):
+    def test_grant_and_close_against_actual_rbac_api(self):
+        from scripts.passive_asn_trial_journal import TrialJournal
+
+        class LocalCluster:
+            config = {"namespace": NAMESPACE}
+            binding = "a" * 64
+
+            @staticmethod
+            def kube(*args, body=None):
+                config = os.environ["FUGUE_PASSIVE_ASN_RBAC_REHEARSAL_KUBECONFIG"]
+                if (not os.path.isabs(config) or not config.endswith("/fugue-passive-asn-rbac-rehearsal.kubeconfig")):
+                    raise ProvisionError("expected the dedicated disposable API kubeconfig")
+                command = ["kubectl", "--kubeconfig", config, "--context", "fugue-asn-rbac-rehearsal"]
+                context = subprocess.run([*command, "config", "view", "--minify", "-o", "json"],
+                                         capture_output=True, text=True, check=True, timeout=5)
+                clusters = json.loads(context.stdout)["clusters"]
+                if (len(clusters) != 1 or clusters[0]["name"] != "fugue-asn-rbac-rehearsal"
+                        or not clusters[0]["cluster"]["server"].startswith("https://127.0.0.1:")
+                        or clusters[0]["cluster"].get("proxy-url")):
+                    raise ProvisionError("rehearsal must target a loopback API server")
+                result = subprocess.run([*command, "--request-timeout=5s", "-n", NAMESPACE, *args],
+                                        input=body, capture_output=True, text=True, timeout=10)
+                if result.returncode:
+                    raise ProvisionError(f"local Kubernetes {args[0]} refused")
+                return result.stdout.strip()
+
+            def get(self, kind, name, optional=False):
+                extra = ("--ignore-not-found",) if optional else ()
+                raw = self.kube("get", kind, name, "-o", "json", *extra)
+                return json.loads(raw) if raw else None
+
+        cluster = LocalCluster()
+        cluster.kube("create", "namespace", NAMESPACE)
+        cluster.kube("create", "-f", "-", body=json.dumps({
+            "apiVersion": "v1", "kind": "ServiceAccount", "automountServiceAccountToken": False,
+            "metadata": {"name": release.access.WORKER, "namespace": NAMESPACE},
+        }))
+        enrollment = deepcopy(ENROLLMENT)
+        enrollment["clusterUID"] = cluster.get("namespace", "kube-system")["metadata"]["uid"]
+        enrollment["namespaceUID"] = cluster.get("namespace", NAMESPACE)["metadata"]["uid"]
+        enrollment["worker"]["accountUID"] = cluster.get("serviceaccount", release.access.WORKER)["metadata"]["uid"]
+        atom = release.InventoryRelease(cluster, enrollment, ["test-east"], "3" * 40)
+        journal = TrialJournal(atom, "1234567/1")
+        opened = journal.arm(uid(42))
+        journal_uid = opened[1]["uid"]
+        atom.grant(journal_uid, lambda: journal.require_open(opened))
+        binding = next(obj for obj in atom.objects_for(journal_uid) if obj["kind"] == "RoleBinding")
+        stale = atom.current(binding)
+        stale_cas = [{"op": "test", "path": f"/metadata/{key}", "value": stale["metadata"][key]}
+                     for key in ("uid", "resourceVersion")]
+        stale_cas.append({"op": "add", "path": "/subjects", "value": binding["subjects"]})
+        closed = journal.close(opened)
+        with self.assertRaises(ProvisionError):
+            journal.require_open(opened)
+        atom.compensate(journal_uid)
+        journal.clear(closed)
+        # An already sent create can recreate only an inert binding. Its new
+        # incarnation must reject the previously sent activation patch.
+        cluster.kube("create", "-f", "-", body=json.dumps(atom.inert(binding)))
+        with self.assertRaises(ProvisionError):
+            cluster.kube("patch", "rolebinding", binding["metadata"]["name"], "--type=json",
+                         "-p", json.dumps(stale_cas), "-o", "json")
+        atom.effective(False)
+        atom.compensate(journal_uid)
+        self.assertIsNone(journal.current())
