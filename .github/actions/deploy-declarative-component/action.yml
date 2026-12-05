@@ -172,7 +172,26 @@ runs:
       run: |
         set -euo pipefail
         dir="deploy/releases/$COMPONENT"
+        baseline="$dir/passive-asn-front-account-baseline.json"
         config="$dir/passive-asn-backend-stage.json"
+        if [[ -e "$baseline" || -L "$baseline" ]]; then
+          test -f "$baseline" && test ! -L "$baseline" && test ! -e "$config" && test ! -L "$config"
+          [[ "$COMPONENT" == edge-client-front-* ]]
+          test -f "$dir/unselected-front.json" && test ! -L "$dir/unselected-front.json"
+          previous="$(jq -er --arg id "$COMPONENT" '.releases[]|select(.component==$id)|.expectedPreviousManifestSha|select(test("^[a-f0-9]{40}$"))' "$PLAN")"
+          if git diff --quiet "$previous" HEAD -- "$baseline"; then exit 0; fi
+          git fetch origin main
+          git diff --exit-code HEAD origin/main -- "$dir" .github/actions/deploy-declarative-component/action.yml \
+            scripts/check_passive_asn_backend_stage.py scripts/test_check_passive_asn_backend_stage.py \
+            scripts/prestage_passive_asn_front_accounts.py scripts/test_prestage_passive_asn_front_accounts.py \
+            scripts/check_unselected_dns_roll.py scripts/check_unselected_front_roll.py
+          target="$(jq -er --arg id "$COMPONENT" '.releases[]|select(.component==$id)|.workload.name' "$PLAN")"
+          ns="$(jq -er --arg id "$COMPONENT" '.releases[]|select(.component==$id)|.workload.namespace' "$PLAN")"
+          lkg="$(mktemp "$RUNNER_TEMP/fugue-front-account-baseline-lkg.XXXXXXXX")"
+          git show "$previous:$dir/resources.json" >"$lkg"
+          python3 -B -m unittest scripts.test_check_passive_asn_backend_stage scripts.test_prestage_passive_asn_front_accounts
+          python3 -B -m scripts.check_passive_asn_backend_stage "$lkg" "$dir/resources.json" "$baseline" --account-baseline --workload "$target" --namespace "$ns"
+        fi
         if [[ -e "$config" || -L "$config" ]]; then
           test -f "$config" && test ! -L "$config"
           previous="$(jq -er --arg id "$COMPONENT" '.releases[]|select(.component==$id)|.expectedPreviousManifestSha|select(test("^[a-f0-9]{40}$"))' "$PLAN")"

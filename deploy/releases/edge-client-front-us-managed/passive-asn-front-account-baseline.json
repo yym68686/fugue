@@ -1,0 +1,5 @@
+{
+  "schema": "fugue.passive-asn-front-account-baseline/v1",
+  "workloadUID": "0a05c7b8-3559-4bfe-a1f4-09eaf1cf33ea",
+  "prestageAccountUID": "6dbdf45b-be38-4b9a-89eb-f0eab6b66952"
+}

@@ -23,6 +23,72 @@ CONTAINERS = {"front": "edge-front", "dns": "dns"}
 ISSUER = "fugue-observation-identity"
 TRUST = ISSUER + "-r1"
 SHA256 = re.compile(r"[0-9a-f]{64}")
+ACCOUNT_BASELINE = "fugue.passive-asn-front-account-baseline/v1"
+
+
+def verify_prestaged_account(account, namespace, workload, workload_uid, uid):
+    expected = accounts.resource(namespace, {"workload": workload, "workloadUID": workload_uid})
+    if account is None or account["metadata"].get("finalizers") or accounts.account_uid(account, expected) != uid:
+        raise ValueError("prestaged Front account incarnation changed")
+
+
+def verify_token_free_front(spec, account, *, allow_default=False):
+    # The compatibility floor adds only the explicit account name. Neither
+    # its forward template nor its Git rollback may issue a Kubernetes token.
+    if (spec.get("automountServiceAccountToken") is not False
+            or spec.get("serviceAccountName", "default") not in ({account, "default"} if allow_default else {account})
+            or spec.get("serviceAccount", spec.get("serviceAccountName", "default")) != spec.get("serviceAccountName", "default")
+            or spec.get("imagePullSecrets") or spec.get("initContainers") or spec.get("ephemeralContainers")
+            or len(spec["containers"]) != 1 or spec["containers"][0]["name"] != CONTAINERS["front"]
+            or any(volume.get("name") in wiring.RESERVED_VOLUMES
+                   or any("serviceAccountToken" in source for source in volume.get("projected", {}).get("sources", ()))
+                   for volume in spec.get("volumes", ()))):
+        raise ValueError("Front account baseline is not credential-free")
+
+
+def verify_front_account_baseline(previous, forward, declaration, daemonset, pods, account, default_account):
+    if (not isinstance(declaration, dict) or declaration.keys() != {"schema", "workloadUID", "prestageAccountUID"}
+            or declaration["schema"] != ACCOUNT_BASELINE
+            or not all(matches(declaration[k], UID) for k in ("workloadUID", "prestageAccountUID"))):
+        raise ValueError("invalid Front account baseline declaration")
+    base = deepcopy(previous)
+    [workload] = base["items"]
+    meta, spec = workload["metadata"], workload["spec"]
+    live, status = daemonset["metadata"], daemonset["status"]
+    ns, name = meta["namespace"], meta["name"]
+    if (workload["kind"] != "DaemonSet" or daemonset["kind"] != "DaemonSet"
+            or (live["namespace"], live["name"], live["uid"]) != (ns, name, declaration["workloadUID"])
+            or live.get("deletionTimestamp") or spec["selector"] != daemonset["spec"]["selector"]
+            or status.get("observedGeneration") != live["generation"]
+            or any(status.get(k) != 1 for k in ("desiredNumberScheduled", "numberReady", "updatedNumberScheduled"))):
+        raise ValueError("Front account baseline predecessor changed")
+    rollback_spec = spec["template"]["spec"]
+    verify_token_free_front(rollback_spec, name, allow_default=True)
+    if rollback_spec.get("serviceAccountName", "default") != "default":
+        raise ValueError("Front account baseline requires the default account in Git rollback")
+    rollback_spec["serviceAccountName"] = name
+    if base != forward:
+        raise ValueError("Front account baseline may only pin the existing ServiceAccount")
+    verify_prestaged_account(account, ns, name, live["uid"], declaration["prestageAccountUID"])
+    if (default_account["kind"] != "ServiceAccount"
+            or (default_account["metadata"]["namespace"], default_account["metadata"]["name"]) != (ns, "default")
+            or default_account["metadata"].get("deletionTimestamp") or default_account.get("imagePullSecrets")
+            or default_account.get("secrets")):
+        raise ValueError("Front default rollback account is not credential-free")
+    verify_token_free_front(daemonset["spec"]["template"]["spec"], name)
+    labels = spec["selector"]["matchLabels"]
+    if not labels or spec["selector"].keys() != {"matchLabels"}:
+        raise ValueError("Front account baseline requires a narrow Pod selector")
+    [pod] = [p for p in pods if p["metadata"]["namespace"] == ns
+             and all(p["metadata"].get("labels", {}).get(k) == v for k, v in labels.items())]
+    pod_meta = pod["metadata"]
+    owners = [(x["kind"], x["name"], x["uid"]) for x in pod_meta.get("ownerReferences", ()) if x.get("controller") is True]
+    if (pod_meta.get("deletionTimestamp") or owners != [("DaemonSet", name, live["uid"])]
+            or not any(c["type"] == "Ready" and c["status"] == "True" for c in pod["status"]["conditions"])):
+        raise ValueError("Front account baseline Pod changed")
+    verify_token_free_front(pod["spec"], name)
+    return {"backendUID": live["uid"], "generation": live["generation"], "podUID": pod_meta["uid"],
+            "accountUID": account["metadata"]["uid"], "defaultAccountUID": default_account["metadata"]["uid"]}
 
 
 def load_declaration(declaration):
@@ -116,7 +182,13 @@ def plan(previous, declaration, daemonset, pods, policies, account, issuer, trus
     if live_spec.get("serviceAccountName", "default") != spec.get("serviceAccountName", "default"):
         raise ValueError("backend predecessor account changed")
     prestage_uid = declaration.get("prestageAccountUID")
-    if spec.get("serviceAccountName", "default") == "default":
+    if prestage_uid is not None and spec.get("serviceAccountName") == workload:
+        if any(obj["kind"] == "ServiceAccount" for obj in expected["items"]):
+            raise ValueError("prestaged Front account is already owned by the component")
+        verify_prestaged_account(account, namespace, workload, meta["uid"], prestage_uid)
+        verify_token_free_front(spec, workload)
+        verify_token_free_front(live_spec, workload)
+    elif spec.get("serviceAccountName", "default") == "default":
         if role != "front" or any(obj["kind"] == "ServiceAccount" for obj in expected["items"]):
             raise ValueError("cannot adopt an unexpected diagnostic ServiceAccount")
         spec["serviceAccountName"] = workload
@@ -126,8 +198,7 @@ def plan(previous, declaration, daemonset, pods, policies, account, issuer, trus
         elif prestage_uid is not None and account is not None:
             # A prestaged identity is not part of this component's rollback set.
             # Verify the exact credential-free account without taking ownership.
-            if account["metadata"].get("finalizers") or accounts.account_uid(account, dedicated) != prestage_uid:
-                raise ValueError("prestaged Front account incarnation changed")
+            verify_prestaged_account(account, namespace, workload, meta["uid"], prestage_uid)
         else:
             raise ValueError("cannot adopt an unexpected diagnostic ServiceAccount")
     else:
@@ -215,6 +286,27 @@ def observe(previous, forward, declaration, namespace, workload, *, read=invento
     return first
 
 
+def observe_front_account_baseline(previous, forward, declaration, namespace, workload, *,
+                                   read=inventory.kubectl, access=accounts.kube):
+    def get(resource, name):
+        return read("get", resource, name, "-n", namespace, "-o", "json")
+
+    def snapshot():
+        pods = read("get", "pods", "-n", namespace, "-o", "json")
+        if pods.get("metadata", {}).get("continue"):
+            raise ValueError("Front account baseline Pod inventory is incomplete")
+        return verify_front_account_baseline(previous, forward, declaration, get("daemonset", workload),
+                                             pods["items"], get("serviceaccount", workload),
+                                             get("serviceaccount", "default"))
+
+    for name in (workload, "default"):
+        accounts.no_access(namespace, name, access)
+    first = snapshot()
+    if snapshot() != first:
+        raise ValueError("Front account baseline changed during verification")
+    return first
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("previous", type=Path)
@@ -222,10 +314,12 @@ def main():
     parser.add_argument("declaration", type=Path)
     parser.add_argument("--namespace", required=True)
     parser.add_argument("--workload", required=True)
+    parser.add_argument("--account-baseline", action="store_true")
     args = parser.parse_args()
     try:
-        result = observe(*(json.loads(path.read_text()) for path in (args.previous, args.forward, args.declaration)),
-                         args.namespace, args.workload)
+        observe_state = observe_front_account_baseline if args.account_baseline else observe
+        result = observe_state(*(json.loads(path.read_text()) for path in (args.previous, args.forward, args.declaration)),
+                               args.namespace, args.workload)
         print(json.dumps(result, sort_keys=True))
     except (KeyError, TypeError, OSError, ValueError, AttributeError, subprocess.SubprocessError) as exc:
         parser.exit(1, f"diagnostic backend stage refused: {exc}\n")

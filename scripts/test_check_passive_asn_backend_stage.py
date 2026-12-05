@@ -117,6 +117,60 @@ class BackendStageTest(unittest.TestCase):
             with self.subTest(declaration=declaration["schema"], role=declaration["role"], uid=uid), self.assertRaises(ValueError):
                 stage.load_declaration({**declaration, "prestageAccountUID": uid})
 
+    def test_front_account_baseline_pins_only_the_live_identity(self):
+        previous, _, ds, pods, _, _, _, _ = self.fixture("front")
+        previous["items"] = previous["items"][:1]
+        meta = ds["metadata"]
+        ns, name = meta["namespace"], meta["name"]
+        meta["uid"] = "22222222-2222-2222-2222-222222222222"
+        account = stage.accounts.resource(ns, {"workload": name, "workloadUID": meta["uid"]})
+        account["metadata"]["uid"] = ADMISSION_UID
+        default = {"kind": "ServiceAccount", "metadata": {"namespace": ns, "name": "default", "uid": "default-uid"}}
+        declaration = {"schema": stage.ACCOUNT_BASELINE, "workloadUID": meta["uid"], "prestageAccountUID": ADMISSION_UID}
+        forward = deepcopy(previous)
+        spec = forward["items"][0]["spec"]["template"]["spec"]
+        spec["serviceAccountName"] = name
+        ds["spec"]["template"]["spec"] = deepcopy(spec)
+        pod = pods[0]
+        pod["metadata"]["uid"] = "pod-uid"
+        pod["metadata"]["ownerReferences"][0]["uid"] = meta["uid"]
+        pod["spec"] = deepcopy(spec)
+
+        def verify(**overrides):
+            args = dict(previous=previous, forward=forward, declaration=declaration, daemonset=ds,
+                        pods=pods, account=account, default_account=default)
+            return stage.verify_front_account_baseline(**{**args, **overrides})
+
+        self.assertEqual(verify()["accountUID"], ADMISSION_UID)
+        self.assertEqual(verify()["podUID"], "pod-uid")
+        with self.assertRaisesRegex(ValueError, "only pin"):
+            verify(forward={**forward, "items": [*forward["items"], account]})
+        with self.assertRaisesRegex(ValueError, "incarnation changed"):
+            verify(declaration={**declaration, "prestageAccountUID": "33333333-3333-3333-3333-333333333333"})
+        with self.assertRaisesRegex(ValueError, "default rollback account"):
+            verify(default_account={**default, "imagePullSecrets": [{"name": "test-secret"}]})
+        for overrides in ({"automountServiceAccountToken": True}, {"serviceAccountName": "different"},
+                          {"volumes": [{"name": "token", "projected": {"sources": [{"serviceAccountToken": {}}]}}]}):
+            with self.subTest(overrides=overrides):
+                with self.assertRaisesRegex(ValueError, "not credential-free"):
+                    verify(pods=[{**pod, "spec": {**pod["spec"], **overrides}}])
+
+    def test_backend_staging_retains_the_prestaged_account_outside_rollback_custody(self):
+        previous, declaration, ds, pods, policies, _, issuer, trust, binding = self.admitted_fixture("front")
+        name, ns = ds["metadata"]["name"], ds["metadata"]["namespace"]
+        account = stage.accounts.resource(ns, {"workload": name, "workloadUID": ds["metadata"]["uid"]})
+        account["metadata"]["uid"] = ADMISSION_UID
+        previous["items"][0]["spec"]["template"]["spec"]["serviceAccountName"] = name
+        ds["spec"]["template"]["spec"]["serviceAccountName"] = name
+        declaration["prestageAccountUID"] = ADMISSION_UID
+        args = (declaration, ds, pods, policies, account, issuer, trust, binding)
+        forward, evidence = stage.plan(previous, *args)
+        self.assertEqual(stage.verify(previous, forward, *args), evidence)
+        self.assertNotIn("ServiceAccount", {obj["kind"] for obj in forward["items"]})
+        previous["items"].append(account)
+        with self.assertRaisesRegex(ValueError, "already owned"):
+            stage.plan(previous, *args)
+
     def admitted_fixture(self, role="dns"):
         previous, declaration, daemonset, pods, policies, account, issuer, trust = self.fixture(role)
         name = stage.enrollment.WORKER_V2_BINDINGS + "-standby-1"
