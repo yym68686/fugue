@@ -1693,6 +1693,18 @@ jobs:
         run: |
           set -euo pipefail
           config=deploy/environments/production/passive-asn-front-accounts/targets.json
+          policy=${config%/*}/policy.json
+          if ! git diff --quiet "$BASE_SHA" HEAD -- "$policy"; then
+            test "$(git rev-parse HEAD^)" = "$BASE_SHA"
+            test -f "$policy" && test ! -L "$policy"
+            jq -e '(.releases // []) == []' "$PLAN" >/dev/null
+            git diff --exit-code "$BASE_SHA" HEAD -- . ":(exclude)$policy" ':(exclude).github/workflows/ci.yml' \
+              ':(exclude)scripts/reconcile_passive_asn_front_policy.py' ':(exclude)scripts/test_reconcile_passive_asn_front_policy.py'
+            python3 -B -m unittest scripts.test_reconcile_passive_asn_front_policy
+            python3 -B -m scripts.reconcile_passive_asn_front_policy validate
+            echo 'selected=policy' >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
           if git diff --quiet "$BASE_SHA" HEAD -- "$config"; then exit 0; fi
           test "$(git rev-parse HEAD^)" = "$BASE_SHA"
           test -f "$config" && test ! -L "$config"
@@ -5283,7 +5295,7 @@ jobs:
 
   passive_asn_front_account_prestage:
     needs: prepush
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && needs.prepush.outputs.passive_asn_front_accounts == 'true' }}
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && (needs.prepush.outputs.passive_asn_front_accounts == 'true' || needs.prepush.outputs.passive_asn_front_accounts == 'policy') }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
     concurrency: {group: fugue-production-front-executor-replacement, cancel-in-progress: false, queue: max}
@@ -5295,13 +5307,17 @@ jobs:
         run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
-      - name: Prestage the declared dormant Front accounts
+      - name: Apply the declared Front diagnostics prerequisite
         id: prestage
+        env: {MODE: '${{ needs.prepush.outputs.passive_asn_front_accounts }}'}
         run: |
           set -euo pipefail
-          config=deploy/environments/production/passive-asn-front-accounts/targets.json
-          python3 -B -m scripts.prestage_passive_asn_front_accounts "$config" --apply --revision "$GITHUB_SHA" \
-            >"$RUNNER_TEMP/passive-asn-front-accounts-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
+          evidence="$RUNNER_TEMP/passive-asn-front-accounts-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
+          case "$MODE" in
+            policy) python3 -B -m scripts.reconcile_passive_asn_front_policy apply --revision "$GITHUB_SHA" >"$evidence" ;;
+            true) python3 -B -m scripts.prestage_passive_asn_front_accounts deploy/environments/production/passive-asn-front-accounts/targets.json --apply --revision "$GITHUB_SHA" >"$evidence" ;;
+            *) exit 1 ;;
+          esac
           echo 'applied=true' >>"$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: steps.prestage.outputs.applied == 'true'

@@ -1,0 +1,13 @@
+{
+  "schema": "fugue.passive-asn-front-policy/v1",
+  "clusterUID": "1a08cd00-258e-44e6-a179-5d9d6fa8a1e9",
+  "namespace": "fugue-system",
+  "namespaceUID": "b2336702-5335-4834-9146-05148da5868d",
+  "node": "vps-84c8f0a9",
+  "workload": "fugue-edge-front-public-a-drain",
+  "workloadUID": "fd43f0f0-5a30-4a68-85a1-a09d028ec804",
+  "image": "ghcr.io/yym68686/fugue-edge@sha256:24ceb06d6ea9cb1db74ac2236ab660d6cb1eaeb32d1ddc75defd9c7ef40a419b",
+  "policyUID": "2fc82ee7-6ce6-4a74-8085-7d2c15d19907",
+  "service": "fugue-front-serving-public-a",
+  "serviceUID": "935d3d0b-7a46-434e-9054-185fa8f3a017"
+}
