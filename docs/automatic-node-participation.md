@@ -137,3 +137,20 @@ Front and Worker must still match it at candidate compilation. A reverted
 handoff does not attest its candidate, and a later desired release needs
 new recovery evidence. The pin is a readmission condition; it does not
 stage a Worker's inactive slot or grant an isolated activation.
+
+## Guardian node Worker transaction readback
+
+`node-worker-status <group> <sha256:journal-digest>`, run in the existing
+Guardian container, reads the exact live claim or immutable archive. A claim
+without a cutover result is not evidence that the Front never switched. The
+result, when present, describes this transaction, not the currently selected
+revision after subsequent operations. Retrying the exact sealed claim returns
+the same operation, including after archival; it does not start another switch.
+
+For new retain-old-slot bounded drains, Guardian persists its Front completion
+observation against the journal, Front UID, serving generation and original
+deadline before releasing the claim. This is a count of forced connections and
+proof that this Front drained, not proof about another Front or permission to
+retire the old Worker. Absence on archived older operations is not a failure
+or a fresh receipt. Independent runner connection evidence and separately
+authorized old-slot retirement still use the existing protocol.

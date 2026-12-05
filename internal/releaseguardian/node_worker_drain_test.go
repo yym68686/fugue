@@ -74,4 +74,36 @@ func TestNodeWorkerGrantRequiresVerifiedProbeAndKeepsDeadlineAcrossRestart(t *te
 	if _, err := restarted.ProjectNodeWorkerDrain(ctx, f, start); err == nil {
 		t.Fatal("older health overwrote a fresh witness")
 	}
+	status, err := restarted.ReadNodeWorkerStatus(ctx, j.Recipient.Group, j.Digest)
+	if err != nil || status.Phase != "claimed" || status.Result == nil || status.FrontDrain != nil {
+		t.Fatalf("verified cutover was conflated with completed drain: %+v, %v", status, err)
+	}
+	for _, invalid := range []edgegroupfront.WorkerDrainGrant{
+		{Serving: fresh.Serving, FrontUID: "another-front", Deadline: fresh.Deadline},
+		{Serving: fresh.Serving, FrontUID: fresh.FrontUID, Deadline: fresh.Deadline.Add(time.Second)},
+	} {
+		if err := restarted.RecordNodeWorkerFrontDrain(ctx, f, invalid, 0, now); err == nil {
+			t.Fatal("accepted a drain observation from a different Front or deadline")
+		}
+	}
+	if err := restarted.RecordNodeWorkerFrontDrain(ctx, f, fresh, 2, now); err == nil {
+		t.Fatal("accepted a forced drain before the deadline")
+	}
+	if err := restarted.RecordNodeWorkerFrontDrain(ctx, f, fresh, 2, fresh.Deadline); err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.RecordNodeWorkerFrontDrain(ctx, f, fresh, 2, fresh.Deadline.Add(time.Second)); err != nil {
+		t.Fatalf("the same observation could not resume after a lost reply: %v", err)
+	}
+	if err := restarted.RecordNodeWorkerFrontDrain(ctx, f, fresh, 0, fresh.Deadline.Add(time.Second)); err == nil {
+		t.Fatal("rewrote the verified forced count")
+	}
+	if err := restarted.FinalizeNodeWorker(ctx, f); err != nil {
+		t.Fatal(err)
+	}
+	status, err = restarted.ReadNodeWorkerStatus(ctx, j.Recipient.Group, j.Digest)
+	if err != nil || status.Phase != "archived" || status.FrontDrain == nil ||
+		status.FrontDrain.Forced != 2 || !status.FrontDrain.ObservedAt.Equal(fresh.Deadline) {
+		t.Fatalf("drain evidence was lost or rewritten after archival: %+v, %v", status, err)
+	}
 }

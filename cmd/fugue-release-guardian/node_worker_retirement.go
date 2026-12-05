@@ -251,7 +251,7 @@ func (a *frontAuthorityActivator) reconcileNodeWorkerDrain(ctx context.Context, 
 		return false, err
 	}
 	if p == nil {
-		return a.refreshNodeWorkerDrain(ctx, store, fence, result.Activation)
+		return a.refreshNodeWorkerDrain(ctx, store, fence, result)
 	}
 	ns := a.config.Namespace
 	dsClient := a.client.AppsV1().DaemonSets(ns)
@@ -285,7 +285,7 @@ func (a *frontAuthorityActivator) reconcileNodeWorkerDrain(ctx context.Context, 
 	}
 	count, frontDrained := -1, false
 	if a.now().Before(deadline) {
-		frontDrained, err = nodeWorkerDrainComplete(ctx, repairHealthEndpoint(r.front.Status.PodIP, frontHealthPort, "/metrics"), grant)
+		_, frontDrained, err = observeNodeWorkerDrain(ctx, repairHealthEndpoint(r.front.Status.PodIP, frontHealthPort, "/metrics"), grant)
 		if err == nil && frontDrained && a.now().Before(deadline) {
 			read, cancel := context.WithTimeout(ctx, 4*time.Second)
 			var raw []byte

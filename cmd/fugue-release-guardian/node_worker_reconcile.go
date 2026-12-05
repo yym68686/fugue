@@ -57,17 +57,6 @@ func (a *frontAuthorityActivator) reconcileNodeWorker(ctx context.Context, store
 		return err != nil, "", err
 	}
 	j := fence.Journal
-	_, terminal, err := store.ReadNodeWorkerResult(ctx, j)
-	if err != nil {
-		return true, "", err
-	}
-	if !terminal {
-		_, armed, err := store.ReadNodeWorkerArm(ctx, j, a.now())
-		if err != nil || !armed && a.now().Before(j.CreatedAt.Add(5*time.Minute)) {
-			return true, "", err
-		}
-	}
-
 	lease, err := a.acquireLease(ctx)
 	if err != nil {
 		return true, "", err
@@ -103,6 +92,12 @@ func (a *frontAuthorityActivator) reconcileNodeWorker(ctx context.Context, store
 	arm, armed, err := store.ReadNodeWorkerArm(ctx, j, a.now())
 	if err != nil {
 		return true, "", err
+	}
+	if !armed && a.now().Before(j.CreatedAt.Add(5*time.Minute)) {
+		// The original submitter can lose the reply after the fence was
+		// created, or Guardian can stop before projecting it. Resume the
+		// same immutable projection under the lease; this does not arm it.
+		return true, "", store.EnsureNodeWorkerProjection(ctx, fence)
 	}
 	// To recover a failed cutover, observe the original Worker even when
 	// the candidate failed its readiness or has disappeared.

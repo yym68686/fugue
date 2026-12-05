@@ -18,20 +18,36 @@ import (
 )
 
 func (a *frontAuthorityActivator) refreshNodeWorkerDrain(ctx context.Context, store *releaseguardian.AuthorityStore,
-	fence releaseguardian.NodeWorkerFence, state edgegroupfront.ActivationState) (bool, error) {
+	fence releaseguardian.NodeWorkerFence, result releaseguardian.NodeWorkerResult) (bool, error) {
 	j := fence.Journal
+	if _, found, err := store.ReadNodeWorkerFrontDrain(ctx, j, result); err != nil || found {
+		return found, err
+	}
 	r, err := a.observeNodeWorkerRuntime(ctx, j, true, true)
 	if err != nil {
 		return false, err
 	}
-	if err := a.proveNodeWorkerDrainServing(ctx, j, state, r, false); err != nil {
+	if err := a.proveNodeWorkerDrainServing(ctx, j, result.Activation, r, false); err != nil {
 		return false, err
 	}
 	grant, err := store.ProjectNodeWorkerDrain(ctx, fence, a.now())
 	if err != nil {
 		return false, err
 	}
-	return nodeWorkerDrainComplete(ctx, repairHealthEndpoint(r.front.Status.PodIP, frontHealthPort, "/metrics"), grant)
+	return a.recordCompletedNodeWorkerFrontDrain(ctx, store, fence, r, grant)
+}
+
+func (a *frontAuthorityActivator) recordCompletedNodeWorkerFrontDrain(ctx context.Context, store *releaseguardian.AuthorityStore,
+	fence releaseguardian.NodeWorkerFence, r nodeWorkerRuntime, grant edgegroupfront.WorkerDrainGrant) (bool, error) {
+	forced, done, err := observeNodeWorkerDrain(ctx, repairHealthEndpoint(r.front.Status.PodIP, frontHealthPort, "/metrics"), grant)
+	if err != nil || !done {
+		return false, err
+	}
+	j := fence.Journal
+	if err := a.requireSameNodeWorkerRuntime(ctx, j, grant.Serving, r, true); err != nil {
+		return false, err
+	}
+	return true, store.RecordNodeWorkerFrontDrain(ctx, fence, grant, forced, a.now())
 }
 
 func (a *frontAuthorityActivator) proveNodeWorkerDrainServing(ctx context.Context, j edgegroupfront.NodeWorkerJournal,
@@ -65,28 +81,29 @@ func (a *frontAuthorityActivator) proveNodeWorkerDrainServing(ctx context.Contex
 	return nil
 }
 
-func nodeWorkerDrainComplete(ctx context.Context, addr string, grant edgegroupfront.WorkerDrainGrant) (bool, error) {
+func observeNodeWorkerDrain(ctx context.Context, addr string, grant edgegroupfront.WorkerDrainGrant) (uint64, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, addr, nil)
 	if err != nil {
-		return false, err
+		return 0, false, err
 	}
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	reply, err := client.Do(req)
 	if err != nil {
-		return false, err
+		return 0, false, err
 	}
 	defer reply.Body.Close()
 	const limit = 1 << 20
 	body, err := io.ReadAll(io.LimitReader(reply.Body, limit+1))
 	if err != nil || len(body) > limit || reply.StatusCode != http.StatusOK {
-		return false, errors.Join(errors.New("invalid Front Worker drain metrics response"), err)
+		return 0, false, errors.Join(errors.New("invalid Front Worker drain metrics response"), err)
 	}
-	return nodeWorkerDrainMetricsMatch(body, grant), nil
+	forced, completed := parseNodeWorkerDrainMetrics(body, grant)
+	return forced, completed, nil
 }
 
-func nodeWorkerDrainMetricsMatch(body []byte, grant edgegroupfront.WorkerDrainGrant) bool {
+func parseNodeWorkerDrainMetrics(body []byte, grant edgegroupfront.WorkerDrainGrant) (uint64, bool) {
 	want := map[string]string{
 		"capability":            "1",
 		"last_generation":       strconv.FormatUint(grant.Serving.Generation, 10),
@@ -95,6 +112,7 @@ func nodeWorkerDrainMetricsMatch(body []byte, grant edgegroupfront.WorkerDrainGr
 		"last_completed":        "1",
 	}
 	seen := map[string]bool{}
+	var forced uint64
 	scan := bufio.NewScanner(bytes.NewReader(body))
 	for scan.Scan() {
 		line, ok := strings.CutPrefix(scan.Text(), "fugue_edge_front_worker_drain_")
@@ -102,12 +120,20 @@ func nodeWorkerDrainMetricsMatch(body []byte, grant edgegroupfront.WorkerDrainGr
 			continue
 		}
 		key, value, _ := strings.Cut(line, " ")
+		if key == "last_forced" {
+			var err error
+			forced, err = strconv.ParseUint(value, 10, 64)
+			if seen[key] || err != nil {
+				return 0, false
+			}
+			seen[key] = true
+		}
 		if expected, tracked := want[key]; tracked {
 			if seen[key] || value != expected {
-				return false
+				return 0, false
 			}
 			seen[key] = true
 		}
 	}
-	return scan.Err() == nil && len(seen) == len(want)
+	return forced, scan.Err() == nil && len(seen) == len(want)+1
 }

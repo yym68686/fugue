@@ -18,9 +18,10 @@ func TestNodeWorkerDrainCompletionMustMatchExactGrant(t *testing.T) {
 		"fugue_edge_front_worker_drain_last_generation 913",
 		"fugue_edge_front_worker_drain_last_deadline_seconds 10000",
 		"fugue_edge_front_worker_drain_last_remaining 0",
+		"fugue_edge_front_worker_drain_last_forced 2",
 		"fugue_edge_front_worker_drain_last_completed 1", "",
 	}, "\n")
-	if !nodeWorkerDrainMetricsMatch([]byte(valid), grant) {
+	if forced, ok := parseNodeWorkerDrainMetrics([]byte(valid), grant); !ok || forced != 2 {
 		t.Fatal("exact mounted and completed grant was not recognized")
 	}
 	for _, bad := range []string{
@@ -28,9 +29,12 @@ func TestNodeWorkerDrainCompletionMustMatchExactGrant(t *testing.T) {
 		strings.Replace(valid, "seconds 10000", "seconds 10001", 1),
 		strings.Replace(valid, "remaining 0", "remaining 1", 1),
 		strings.Replace(valid, "completed 1", "completed 0", 1),
+		strings.Replace(valid, "last_forced 2", "last_forced -1", 1),
+		strings.Replace(valid, "last_forced 2", "unrelated 2", 1),
+		valid + "fugue_edge_front_worker_drain_last_forced 3\n",
 		valid + "fugue_edge_front_worker_drain_last_completed 1\n",
 	} {
-		if nodeWorkerDrainMetricsMatch([]byte(bad), grant) {
+		if _, ok := parseNodeWorkerDrainMetrics([]byte(bad), grant); ok {
 			t.Fatalf("accepted incomplete or foreign grant acknowledgement: %s", bad)
 		}
 	}

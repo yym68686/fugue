@@ -1,0 +1,122 @@
+package releaseguardian
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"fugue/internal/edgegroupfront"
+)
+
+// NodeWorkerStatus describes durable checkpoints, not the current traffic
+// selection. In particular, no result yet does not mean no cutover occurred.
+type NodeWorkerStatus struct {
+	JournalDigest string                            `json:"journal_digest"`
+	Phase         string                            `json:"phase"`
+	Journal       *edgegroupfront.NodeWorkerJournal `json:"journal,omitempty"`
+	Result        *NodeWorkerResult                 `json:"result,omitempty"`
+	FrontDrain    *NodeWorkerFrontDrain             `json:"front_drain,omitempty"`
+}
+
+// ReadNodeWorkerStatus uses the exact live fence or immutable archive, not
+// the latest node selection. It performs no reconciles or live probes.
+func (store *AuthorityStore) ReadNodeWorkerStatus(ctx context.Context, group, digest string) (NodeWorkerStatus, error) {
+	status := NodeWorkerStatus{JournalDigest: digest, Phase: "not_found"}
+	if !groupPattern.MatchString(group) || !digestPattern.MatchString(digest) {
+		return status, errors.New("invalid node Worker operation identity")
+	}
+	fence, present, err := store.LoadNodeWorker(ctx, group)
+	if err != nil {
+		return status, err
+	}
+	j := fence.Journal
+	if present && j.Digest == digest {
+		status.Phase = "claimed"
+	} else {
+		found, err := store.readNodeWorkerRecord(ctx, group, NodeWorkerArchiveName(digest),
+			"node-worker-archive", "journal.json", true, &j)
+		if err != nil || !found {
+			return status, err
+		}
+		sealed, err := j.Seal()
+		if err != nil || sealed.Digest != digest || j.Digest != digest || j.Recipient.Group != group {
+			return status, errors.New("node Worker archive binds another transaction")
+		}
+		status.Phase = "archived"
+	}
+	status.Journal = &j
+	result, found, err := store.ReadNodeWorkerResult(ctx, j)
+	if err != nil || !found {
+		if status.Phase == "archived" && err == nil {
+			err = errors.New("archived node Worker has no exact result")
+		}
+		return status, err
+	}
+	status.Result = &result
+	drain, found, err := store.ReadNodeWorkerFrontDrain(ctx, j, result)
+	if err == nil && found {
+		status.FrontDrain = &drain
+	}
+	return status, err
+}
+
+// NodeWorkerFrontDrain records the exact Front metrics, not proof of an
+// individual connection's close or authorization to retire the old Worker.
+type NodeWorkerFrontDrain struct {
+	Schema        string    `json:"schema"`
+	JournalDigest string    `json:"journal_digest"`
+	FrontUID      string    `json:"front_uid"`
+	Generation    uint64    `json:"generation"`
+	Deadline      time.Time `json:"deadline"`
+	ObservedAt    time.Time `json:"observed_at"`
+	Forced        uint64    `json:"forced_connections"`
+}
+
+const nodeWorkerFrontDrainSchema = "edge-node-worker-front-drain/v1"
+
+func (d NodeWorkerFrontDrain) matches(j edgegroupfront.NodeWorkerJournal, r NodeWorkerResult) bool {
+	return r.matches(j) && r.Outcome == "verified" && r.DrainStart != nil &&
+		d.Schema == nodeWorkerFrontDrainSchema && d.JournalDigest == j.Digest && d.FrontUID == j.Recipient.PodUID &&
+		d.Generation == r.Activation.Generation && d.Deadline.Equal(r.DrainStart.Add(edgegroupfront.WorkerDrainLimit)) &&
+		!d.ObservedAt.Before(*r.DrainStart) && (d.Forced == 0 || !d.ObservedAt.Before(d.Deadline))
+}
+
+func (store *AuthorityStore) ReadNodeWorkerFrontDrain(ctx context.Context, j edgegroupfront.NodeWorkerJournal, r NodeWorkerResult) (NodeWorkerFrontDrain, bool, error) {
+	var d NodeWorkerFrontDrain
+	found, err := store.readNodeWorkerRecord(ctx, j.Recipient.Group, nodeWorkerInputName("front-drained", j.Digest),
+		"node-worker-front-drain", "drain.json", true, &d)
+	if err == nil && found && !d.matches(j, r) {
+		return d, false, errors.New("Front drain receipt binds another transaction")
+	}
+	return d, found, err
+}
+
+// RecordNodeWorkerFrontDrain is called under the mutation lease after proving
+// the same live Front and observing zero remaining connections. The first
+// exact receipt survives retries and is never replaced with a newer time.
+func (store *AuthorityStore) RecordNodeWorkerFrontDrain(ctx context.Context, fence NodeWorkerFence, grant edgegroupfront.WorkerDrainGrant, forced uint64, observed time.Time) error {
+	j := fence.Journal
+	if err := store.requireNodeWorkerFence(ctx, fence); err != nil {
+		return err
+	}
+	r, found, err := store.ReadNodeWorkerResult(ctx, j)
+	if err != nil || !found {
+		return errors.Join(errors.New("Front drain lacks its cutover checkpoint"), err)
+	}
+	d := NodeWorkerFrontDrain{
+		Schema: nodeWorkerFrontDrainSchema, JournalDigest: j.Digest, FrontUID: grant.FrontUID,
+		Generation: grant.Serving.Generation, Deadline: grant.Deadline, ObservedAt: observed.UTC(), Forced: forced,
+	}
+	if !d.matches(j, r) || grant.Serving != r.Activation || grant.Previous != j.Expected ||
+		!grant.Start.Equal(*r.DrainStart) || observed.Before(grant.HealthyAt) {
+		return errors.New("Front drain observation does not bind the exact cutover")
+	}
+	if prior, found, err := store.ReadNodeWorkerFrontDrain(ctx, j, r); err != nil || found {
+		if found && prior.Forced != d.Forced {
+			return errors.New("Front drain forced count differs from its durable receipt")
+		}
+		return err
+	}
+	return store.createImmutable(ctx, nodeWorkerInputName("front-drained", j.Digest), j.Recipient.Group,
+		"node-worker-front-drain", "drain.json", d)
+}

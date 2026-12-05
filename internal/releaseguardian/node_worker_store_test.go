@@ -74,6 +74,18 @@ func TestNodeWorkerFenceRetainsItsOnlyOwnerAcrossGuardianRestart(t *testing.T) {
 	if replay, err := restarted.ClaimNodeWorker(ctx, j); err != nil || replay != resumed {
 		t.Fatalf("create replay did not recover the same owner: %+v, %v", replay, err)
 	}
+	status, err := restarted.ReadNodeWorkerStatus(ctx, j.Recipient.Group, j.Digest)
+	if err != nil || status.Phase != "claimed" || status.Journal == nil || *status.Journal != j || status.Result != nil {
+		t.Fatalf("claimed journal did not survive process restart: %+v %v", status, err)
+	}
+	for _, id := range []struct{ group, digest string }{
+		{j.Recipient.Group, "sha256:" + strings.Repeat("9", 64)},
+		{"edge-group-other", "sha256:" + strings.Repeat("9", 64)},
+	} {
+		if status, err := restarted.ReadNodeWorkerStatus(ctx, id.group, id.digest); err != nil || status.Phase != "not_found" || status.Journal != nil {
+			t.Fatalf("unrelated operation was selected: %+v %v", status, err)
+		}
+	}
 	if err := RequireNoFrontRepair(ctx, client, ns, j.Recipient.Group); !errors.Is(err, ErrNodeWorkerInProgress) {
 		t.Fatalf("ordinary mutation was not fenced: %v", err)
 	}

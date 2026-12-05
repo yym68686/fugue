@@ -113,7 +113,11 @@ func (store *AuthorityStore) ReadNodeWorkerWitness(ctx context.Context, j edgegr
 }
 
 func (store *AuthorityStore) readNodeWorkerInput(ctx context.Context, j edgegroupfront.NodeWorkerJournal, name, kind, key string, output any) (bool, error) {
-	if name == "" || !groupPattern.MatchString(j.Recipient.Group) {
+	return store.readNodeWorkerRecord(ctx, j.Recipient.Group, name, kind, key, false, output)
+}
+
+func (store *AuthorityStore) readNodeWorkerRecord(ctx context.Context, group, name, kind, key string, guardianOwned bool, output any) (bool, error) {
+	if name == "" || !groupPattern.MatchString(group) {
 		return false, errors.New("node Worker release input lookup is invalid")
 	}
 	object, err := store.client.CoreV1().ConfigMaps(store.namespace).Get(ctx, name, metav1.GetOptions{})
@@ -124,8 +128,10 @@ func (store *AuthorityStore) readNodeWorkerInput(ctx context.Context, j edgegrou
 		return false, err
 	}
 	if object.UID == "" || object.ResourceVersion == "" || object.DeletionTimestamp != nil || object.Immutable == nil || !*object.Immutable ||
-		len(object.Data) != 1 || len(object.BinaryData) != 0 || object.Labels["fugue.pro/group"] != j.Recipient.Group ||
+		len(object.Data) != 1 || len(object.BinaryData) != 0 || object.Labels["fugue.pro/group"] != group ||
 		object.Labels["fugue.pro/authority-kind"] != kind || len(object.Data[key]) > 16<<10 ||
+		guardianOwned && (object.Labels["fugue.pro/authority-store"] != "true" ||
+			object.Labels["app.kubernetes.io/managed-by"] != "fugue-release-guardian") ||
 		decodeStrict([]byte(object.Data[key]), output) != nil {
 		return false, errors.New("invalid immutable node Worker release input")
 	}
@@ -198,7 +204,7 @@ func (r NodeWorkerResult) MatchesJournal(j edgegroupfront.NodeWorkerJournal) boo
 
 func (store *AuthorityStore) ReadNodeWorkerResult(ctx context.Context, j edgegroupfront.NodeWorkerJournal) (NodeWorkerResult, bool, error) {
 	var r NodeWorkerResult
-	found, err := store.readNodeWorkerInput(ctx, j, NodeWorkerResultName(j.Digest), "node-worker-result", "result.json", &r)
+	found, err := store.readNodeWorkerRecord(ctx, j.Recipient.Group, NodeWorkerResultName(j.Digest), "node-worker-result", "result.json", true, &r)
 	if found && !r.matches(j) {
 		return r, false, errors.New("node Worker result binds another transaction")
 	}

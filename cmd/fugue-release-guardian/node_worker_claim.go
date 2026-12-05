@@ -62,15 +62,33 @@ func runNodeWorkerClaim(args []string, in io.Reader, out io.Writer) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 	defer cancel()
+	// The journal digest is a content-addressed operation ID. A retry may
+	// have missed the claim reply or may arrive after archival. Return what
+	// is already durable; do not verify a new predecessor or reopen it.
+	status, err := store.ReadNodeWorkerStatus(ctx, j.Recipient.Group, j.Digest)
+	if err != nil {
+		return err
+	}
+	if status.Journal != nil {
+		return json.NewEncoder(out).Encode(status)
+	}
 	component, err := store.FindNodeWorkerComponent(ctx, targets, j.Recipient.Group)
 	if err != nil {
 		return err
 	}
 	fence, err := runtime.fronts[j.Recipient.Group].claimNodeWorker(ctx, store, component, os.Getenv("FUGUE_RELEASE_GUARDIAN_POD_UID"), j)
 	if err != nil {
-		return err
+		// Another submitter could have won between the lookup and acquiring
+		// the component and group leases. Recover only this exact journal.
+		status, readErr := store.ReadNodeWorkerStatus(ctx, j.Recipient.Group, j.Digest)
+		if readErr == nil && status.Journal != nil {
+			return json.NewEncoder(out).Encode(status)
+		}
+		return errors.Join(err, readErr)
 	}
-	return json.NewEncoder(out).Encode(fence)
+	return json.NewEncoder(out).Encode(releaseguardian.NodeWorkerStatus{
+		JournalDigest: j.Digest, Journal: &fence.Journal, Phase: "claimed",
+	})
 }
 
 // Seal emits canonical wire data for the release job so it can retain the

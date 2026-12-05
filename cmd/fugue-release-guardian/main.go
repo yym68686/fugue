@@ -56,6 +56,9 @@ func run() error {
 	if len(os.Args) > 1 && os.Args[1] == "node-worker-seal" {
 		return runNodeWorkerSeal(os.Args[2:], os.Stdin, os.Stdout)
 	}
+	if len(os.Args) > 1 && os.Args[1] == "node-worker-status" {
+		return runNodeWorkerStatus(os.Args[2:], os.Stdout)
+	}
 	if len(os.Args) == 2 && os.Args[1] == "node-worker-retirement-version" {
 		_, err := fmt.Fprintln(os.Stdout, workerRetirementSchema)
 		return err
