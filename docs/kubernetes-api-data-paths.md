@@ -77,3 +77,27 @@ from a healthy empty stream.
   unacknowledged copy cannot make a partial seed eligible for use. An API
   interruption must not authorize a writer or cause an automatic rollback
   to an unproven source.
+
+### Direct etcd and control-node pressure metrics
+
+`Dockerfile.etcd-metrics-relay` builds a read-only relay for the existing
+loopback etcd metrics listener. It uses neither kubeconfig nor etcd
+credentials. The relay serves only `GET /metrics` (etcd) and
+`GET /host-metrics` (Linux pressure), on an explicit private address with
+TLS 1.3 and an exact authenticated scraper DNS SAN. Keep the two scrape
+jobs separate: a hung etcd request must not hide host pressure.
+
+`--projected-tls-dir` reads the cert, key, and client CA from a single
+atomic Secret generation. Expired or revoked credentials must not be
+accepted after rotation. Keep the scraper and serving keys separate and
+do not reuse Kubernetes or etcd client CAs. Do not expose a public listener.
+
+`scripts/rehearse_etcd_direct_scrape.sh` accepts only a labelled, isolated,
+port-unpublished K3s Docker fixture. It checks both paths against the real
+embedded etcd and blocks the fixture scraper's API access for 60 seconds.
+Before production selection, provision a management route and dedicated
+credentials, add independent static scrape targets, and compare fresh
+WAL fsync, backend commit, leader, and pressure samples to the existing
+monitoring. Verify each enrolled node and keep existing proxy scrapes
+until comparison succeeds. The relay alone does not migrate kubelet or
+cAdvisor or change production Prometheus configuration.
