@@ -97,6 +97,10 @@ class RolloutImageTest(unittest.TestCase):
             verify.result(stale, *args)
         with self.assertRaisesRegex(ValueError, "different Job"):
             verify.result(candidate, declared, self.config, verify.PREFIX + "test", uid(8), self.pinned)
+        terminating = deepcopy(candidate)
+        terminating["metadata"]["deletionTimestamp"] = "2026-01-01T00:00:00Z"
+        with self.assertRaisesRegex(ValueError, "terminating"):
+            verify.result(terminating, *args)
         candidate["status"]["phase"] = "Pending"
         self.assertIsNone(verify.result(candidate, *args))
 
@@ -125,6 +129,7 @@ class RolloutImageTest(unittest.TestCase):
         options = {"read_live": observe, "start": launch, "clock": lambda: now[0], "sleep": advance}
         self.assertEqual(verify.observe(self.config, self.pinned, self.tolerations, **options)["nodeUID"], uid(1))
         self.assertEqual(len(created), 1)
+        self.assertGreater(created[0]["spec"]["activeDeadlineSeconds"], verify.DEADLINE)
         self.assertEqual(len(polls), 4)
         now[0] = 0
         with self.assertRaisesRegex(ValueError, "before the release deadline: no check Pod observed"):
@@ -136,6 +141,35 @@ class RolloutImageTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not Ready"):
             verify.observe(self.config, self.pinned, self.tolerations, **options)
         self.assertEqual(len(created), 2)
+
+    def test_late_poll_cannot_accept_success_or_erase_the_last_waiting_stage(self):
+        now = 0
+        polls = 0
+        node = {"metadata": {"uid": uid(1), "name": self.config["node"]}, "spec": {},
+                "status": {"nodeInfo": {"operatingSystem": "linux", "architecture": "amd64"},
+                           "conditions": [{"type": "Ready", "status": "True", "lastTransitionTime": "t0"}]}}
+        declared = verify.job(self.config, self.pinned, self.tolerations)
+
+        def read(*args):
+            nonlocal polls, now
+            if args[1] == "node":
+                return node
+            polls += 1
+            pod = self.pod(declared)
+            if polls == 1:
+                pod["status"] = {"phase": "Pending", "containerStatuses": [
+                    {"name": "check-0", "state": {"waiting": {"reason": "ImagePullBackOff"}}},
+                ]}
+            else:
+                now = verify.DEADLINE
+            return {"items": [pod]}
+
+        with self.assertRaisesRegex(ValueError, "before the release deadline: check-0: image pull backoff"):
+            verify.observe(self.config, self.pinned, self.tolerations, read_live=read,
+                           start=lambda body: {**body, "metadata": {**body["metadata"], "uid": uid(2),
+                                                                  "name": verify.PREFIX + "test"}},
+                           clock=lambda: now, sleep=lambda _: None)
+        self.assertEqual(polls, 2)
 
     def test_reports_only_normalized_check_status_without_raw_details(self):
         declared = verify.job(self.config, self.pinned, self.tolerations)

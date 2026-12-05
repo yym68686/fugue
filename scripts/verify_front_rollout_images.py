@@ -15,6 +15,9 @@ from scripts import check_unselected_front_roll as guard
 PREFIX = "fugue-front-image-check-"
 MARKER = "release.fugue.dev/front-image-check"
 DEADLINE = 300
+# Keep the controller's Pod teardown outside the runner's proof window.
+# The client still rejects evidence after DEADLINE and never re-creates the Job.
+JOB_DEADLINE = DEADLINE + 30
 SHA = re.compile(r"[a-f0-9]{40}")
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
 WAIT_REASONS = {
@@ -106,7 +109,7 @@ def job(config, pinned, tolerations):
     ]}}}
     return {"apiVersion": "batch/v1", "kind": "Job",
             "metadata": {"generateName": PREFIX, "namespace": config["namespace"], "labels": {MARKER: "true"}},
-            "spec": {"backoffLimit": 0, "activeDeadlineSeconds": DEADLINE, "ttlSecondsAfterFinished": 120,
+            "spec": {"backoffLimit": 0, "activeDeadlineSeconds": JOB_DEADLINE, "ttlSecondsAfterFinished": 120,
                      "template": {"metadata": {"labels": {MARKER: "true"}},
                                   "spec": {"automountServiceAccountToken": False, "enableServiceLinks": False,
                                            "restartPolicy": "Never", "terminationGracePeriodSeconds": 1,
@@ -131,9 +134,10 @@ def result(pod, declared, config, name, uid, pinned):
     expected = declared["spec"]["template"]["spec"]
     refs = [ref for ref in meta.get("ownerReferences", ()) if ref.get("controller") is True]
     require(meta["namespace"] == config["namespace"] and kube.valid(kube.UID, meta["uid"])
-            and not meta.get("deletionTimestamp") and meta.get("labels", {}).get(MARKER) == "true"
+            and meta.get("labels", {}).get(MARKER) == "true"
             and len(refs) == 1 and (refs[0]["apiVersion"], refs[0]["kind"], refs[0]["name"], refs[0]["uid"]) ==
             ("batch/v1", "Job", name, uid), "Front image check Pod belongs to a different Job")
+    require(not meta.get("deletionTimestamp"), "Front image check Pod is terminating")
     require(all(spec.get(key) == expected[key] for key in (
                 "automountServiceAccountToken", "enableServiceLinks", "restartPolicy", "nodeSelector", "affinity"))
             and spec.get("nodeName") in (None, "", config["node"])
@@ -208,6 +212,8 @@ def observe(config, pinned, tolerations, *, read_live=kube.kubectl, start=create
     stage = "no check Pod observed"
     while clock() < deadline:
         listing = read_live("get", "pods", "-n", ns, "-l", "batch.kubernetes.io/controller-uid=" + uid, "-o", "json")
+        if clock() >= deadline:
+            break
         require(not listing.get("metadata", {}).get("continue") and len(listing["items"]) <= 1,
                 "Front image check Pod listing is ambiguous")
         if listing["items"]:
