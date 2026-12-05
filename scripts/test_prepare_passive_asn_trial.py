@@ -214,6 +214,51 @@ class StandbyProofTest(TestCase):
         with self.assertRaisesRegex(ProvisionError, "inputs changed"):
             self.proof.observe_standby(self.inventory)
 
+    def exercise_comparison(self):
+        journal = Mock()
+        match = {"classification": "matched"}
+
+        def enact(provision, inventory, *, prove_standby, worker_identity, observe_match, journal, clock):
+            self.assertIs(provision, self.provision)
+            self.assertIs(inventory, self.inventory)
+            self.assertEqual(prove_standby(), self.identity)
+            self.assertEqual(worker_identity(), self.identity)
+            return Mock(run=lambda: observe_match(220))
+
+        def metrics(provision, template, worker_release, worker, helper, check_floor, *, backends, approved_dns_nodes,
+                    started_after, observe_serving, clock):
+            self.assertEqual(started_after, 220)
+            self.assertEqual(clock(), 222)
+            # New classifier reference is allowed; a different serving Pod is not.
+            self.assertEqual(observe_serving(provision, "primary", 221, backends, approved_dns_nodes=approved_dns_nodes),
+                             self.fleet)
+            return match
+
+        with patch.object(trial.comparison, "ComparisonTrial", side_effect=enact) as executor, \
+             patch.object(trial.verify, "observe_current", side_effect=metrics):
+            self.assertEqual(self.proof.run_comparison(self.inventory, journal), match)
+            self.assertIs(executor.call_args.kwargs["journal"], journal)
+
+    def test_comparison_requires_the_same_preflight_fleet(self):
+        with patch.object(trial.serving, "discover", return_value=self.fleet):
+            self.exercise_comparison()
+        replacement = {**self.fleet, "front": (("svc1", "replacement-pod"),)}
+        with patch.object(trial.serving, "discover", return_value=replacement):
+            with self.assertRaisesRegex(ProvisionError, "changed since the denied standby check"):
+                self.exercise_comparison()
+
+    def test_comparison_refuses_an_issuer_or_backend_change_after_match(self):
+        issuer = self.proof.issuer_identity.return_value
+        backends = self.observe_backends.return_value
+        with patch.object(trial.serving, "discover", return_value=self.fleet):
+            self.proof.issuer_identity.side_effect = (issuer, issuer, {"issuerGeneration": 10})
+            with self.assertRaisesRegex(ProvisionError, "diagnostic identities changed"):
+                self.exercise_comparison()
+            self.proof.issuer_identity.side_effect = None
+            self.observe_backends.side_effect = (backends, backends, {})
+            with self.assertRaisesRegex(ProvisionError, "diagnostic identities changed"):
+                self.exercise_comparison()
+
     def test_point_credential_proof_must_name_the_verified_worker(self):
         for changes in ({"owner": "worker"}, {"generation": 4}, {"podUID": "new-pod"}, {"revision": "new-image"}):
             with self.subTest(changes=changes), self.assertRaisesRegex(ProvisionError, "verified standby"):

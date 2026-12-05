@@ -8,6 +8,7 @@ import time
 
 from scripts import deploy_passive_asn_enrollment as issuer
 from scripts import observe_passive_asn_enrollment_prerequisites as gate
+from scripts import passive_asn_comparison_trial as comparison
 from scripts import passive_asn_inventory_release as inventory
 from scripts import passive_asn_serving_evidence as serving
 from scripts import prepare_passive_asn_comparison_issuer as server_binding
@@ -88,6 +89,10 @@ class TrialPreflight:
                 "checkpointWrite": False, "continuousRenewalObservation": "skipped"}
 
     def observe_standby(self, grants, *, record_blocked_standby=None):
+        standby, proof, _ = self._standby(grants, record_blocked_standby=record_blocked_standby)
+        return standby, proof
+
+    def _standby(self, grants, *, record_blocked_standby=None):
         live_issuer = self.issuer_identity()
         try:
             _, initial_fleet = self.ready_fleet()
@@ -115,7 +120,38 @@ class TrialPreflight:
                 or server_binding.observe_backends(self.provision, self.original, self.backends, self.backend_helper) != backends):
             raise ProvisionError("Passive ASN trial inputs changed during standby observation")
         proof = self.observe_worker_denied(grants, standby)
-        return standby, {**proof, "referenceAt": reference, "fronts": len(fleet["front"]), "dns": len(fleet["dns"])}
+        return (standby, {**proof, "referenceAt": reference, "fronts": len(fleet["front"]), "dns": len(fleet["dns"])},
+                (live_issuer, backends, fleet))
+
+    def run_comparison(self, grants, journal):
+        """Run one journaled comparison; caller owns serialized crash recovery."""
+        pinned = None
+
+        def prove_standby():
+            nonlocal pinned
+            standby, _, pinned = self._standby(grants)
+            return standby
+
+        def observe_match(started_after):
+            issuer_identity, backends, fleet = pinned
+
+            def pinned_serving(provision, primary, reference_at, admitted, *, approved_dns_nodes):
+                current = serving.discover(provision, primary, reference_at, admitted, approved_dns_nodes=approved_dns_nodes)
+                if current != fleet:
+                    raise ProvisionError("Passive ASN serving fleet changed since the denied standby check")
+                return current
+
+            result = verify.observe_current(self.provision, self.template, self.release, self.worker, self.helper,
+                                            self.worker_rollback, backends=self.backends, approved_dns_nodes=self.dns_nodes,
+                                            started_after=started_after, observe_serving=pinned_serving, clock=self.clock)
+            if (self.issuer_identity() != issuer_identity or
+                    server_binding.observe_backends(self.provision, self.original, self.backends, self.backend_helper) != backends):
+                raise ProvisionError("Passive ASN diagnostic identities changed during comparison")
+            return result
+
+        return comparison.ComparisonTrial(self.provision, grants, prove_standby=prove_standby,
+                                          worker_identity=self.worker_identity, observe_match=observe_match,
+                                          journal=journal, clock=self.clock).run()
 
 
 def prepare(*, issuer_revision, issuer_receipt, worker_receipt, worker_stage,
