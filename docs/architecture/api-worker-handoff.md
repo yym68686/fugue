@@ -236,6 +236,10 @@ staging result. It rejects stale input and publishes evidence only after
 verifying the current serving fleet, usable credential, and denied shadow
 access. This job cannot grant permission or transfer custody and does not
 observe across a certificate lifetime.
+If the serving authorities select a Front or DNS backend without unique
+diagnostic admission, the preflight still fails. A separate blocked-standby
+receipt can verify the unchanged Worker, current usable credential, denied
+comparison reads and API custody. It is not a preflight pass or trial grant.
 
 The worker has a dedicated ServiceAccount so the signer can pin a unique
 account UID before the enrollment release. Standby gives that account no

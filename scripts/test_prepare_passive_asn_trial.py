@@ -159,10 +159,44 @@ class StandbyProofTest(TestCase):
 
     def test_refuses_incomplete_fleet_before_touching_worker(self):
         self.proof.ready_fleet.side_effect = ProvisionError("no uniquely admitted backend")
+        record = Mock()
         with self.assertRaisesRegex(ProvisionError, "no uniquely admitted"):
-            self.proof.observe_standby(self.inventory)
+            self.proof.observe_standby(self.inventory, record_blocked_standby=record)
         self.observe_denied.assert_not_called()
         self.inventory.verify.assert_not_called()
+        record.assert_not_called()
+
+    def test_admission_gap_can_record_current_denied_worker_but_cannot_pass_trial(self):
+        gap = trial.serving.AdmissionGap("missing serving diagnostic admission")
+        self.proof.ready_fleet.side_effect = gap
+        record = Mock()
+        with self.assertRaises(trial.serving.AdmissionGap) as error:
+            self.proof.observe_standby(self.inventory, record_blocked_standby=record)
+        self.assertIs(error.exception, gap)
+        record.assert_called_once_with({
+            "schema": "fugue.passive-asn-blocked-standby/v1", "fleetVerified": False, "trialReady": False,
+            "owner": "api", "credentialUsable": True, "checkedAt": 210, "revision": "worker-sha",
+            "podUID": "pod-uid", "generation": 3, "issuerRevision": "issue-new",
+            "comparisonRead": False, "checkpointWrite": False, "continuousRenewalObservation": "skipped",
+        })
+        self.inventory.verify.assert_called_once_with(enabled=False)
+        self.inventory.grant.assert_not_called()
+        self.observe_backends.assert_not_called()
+        self.provision.sql.assert_not_called()
+
+    def test_admission_gap_emits_no_worker_evidence_if_identity_or_credential_changes(self):
+        self.proof.ready_fleet.side_effect = trial.serving.AdmissionGap("missing serving diagnostic admission")
+        record = Mock()
+        self.proof.issuer_identity.side_effect = ({"generation": 9}, {"generation": 10})
+        with self.assertRaisesRegex(ProvisionError, "admission; independent Worker observation refused.*issuer or Worker changed"):
+            self.proof.observe_standby(self.inventory, record_blocked_standby=record)
+        record.assert_not_called()
+
+        self.proof.issuer_identity.side_effect = None
+        self.observe_denied.side_effect = ProvisionError("point-in-time credential unavailable")
+        with self.assertRaisesRegex(ProvisionError, "admission; independent Worker observation refused.*credential unavailable"):
+            self.proof.observe_standby(self.inventory, record_blocked_standby=record)
+        record.assert_not_called()
 
     def test_equal_counts_do_not_allow_a_different_serving_pod(self):
         replacement = deepcopy(self.fleet)

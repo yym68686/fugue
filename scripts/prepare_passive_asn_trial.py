@@ -73,19 +73,7 @@ class TrialPreflight:
             raise ProvisionError("Passive ASN primary or reference changed during fleet preflight")
         return reference, fleet
 
-    def observe_standby(self, grants):
-        # Checked before any ACL change or metric wait. A dormant backend in
-        # an issuer map must never be counted in place of its serving peer.
-        live_issuer = self.issuer_identity()
-        _, initial_fleet = self.ready_fleet()
-        standby = self.worker_identity()
-        backends = server_binding.observe_backends(self.provision, self.original, self.backends, self.backend_helper)
-        reference, fleet = self.ready_fleet()
-        if fleet != initial_fleet or self.worker_identity() != standby:
-            raise ProvisionError("Passive ASN serving fleet or Worker changed during trial preflight")
-        if (self.issuer_identity() != live_issuer
-                or server_binding.observe_backends(self.provision, self.original, self.backends, self.backend_helper) != backends):
-            raise ProvisionError("Passive ASN trial inputs changed during standby observation")
+    def observe_worker_denied(self, grants, standby):
         # Read a fresh point-in-time credential metric after the fleet checks.
         # Do not wait across a certificate lifetime or assert renewal.
         proof = verify.observe_denied_current(
@@ -96,9 +84,38 @@ class TrialPreflight:
         if (proof["owner"] != "api" or proof["generation"] != deployment[1] or proof["podUID"] != deployment[2][0][1]
                 or proof["revision"] != self.worker["revision"] or self.worker_identity() != standby):
             raise ProvisionError("Passive ASN trial credential evidence does not name the verified standby")
-        return standby, {**proof, "referenceAt": reference, "fronts": len(fleet["front"]), "dns": len(fleet["dns"]),
-                         "issuerRevision": self.issuer_target["revision"],
-                         "comparisonRead": False, "checkpointWrite": False, "continuousRenewalObservation": "skipped"}
+        return {**proof, "issuerRevision": self.issuer_target["revision"], "comparisonRead": False,
+                "checkpointWrite": False, "continuousRenewalObservation": "skipped"}
+
+    def observe_standby(self, grants, *, record_blocked_standby=None):
+        live_issuer = self.issuer_identity()
+        try:
+            _, initial_fleet = self.ready_fleet()
+        except serving.AdmissionGap as gap:
+            # A known serving admission gap must still fail the full preflight.
+            # It need not hide independent Worker evidence or reopen renewal.
+            if record_blocked_standby is not None:
+                try:
+                    standby = self.worker_identity()
+                    proof = self.observe_worker_denied(grants, standby)
+                    if self.issuer_identity() != live_issuer or self.worker_identity() != standby:
+                        raise ProvisionError("Passive ASN issuer or Worker changed during the blocked preflight")
+                except ProvisionError as exc:
+                    raise ProvisionError(f"{gap}; independent Worker observation refused: {exc}") from None
+                record_blocked_standby({"schema": "fugue.passive-asn-blocked-standby/v1",
+                                        "fleetVerified": False, "trialReady": False, **proof})
+            raise
+
+        standby = self.worker_identity()
+        backends = server_binding.observe_backends(self.provision, self.original, self.backends, self.backend_helper)
+        reference, fleet = self.ready_fleet()
+        if fleet != initial_fleet or self.worker_identity() != standby:
+            raise ProvisionError("Passive ASN serving fleet or Worker changed during trial preflight")
+        if (self.issuer_identity() != live_issuer
+                or server_binding.observe_backends(self.provision, self.original, self.backends, self.backend_helper) != backends):
+            raise ProvisionError("Passive ASN trial inputs changed during standby observation")
+        proof = self.observe_worker_denied(grants, standby)
+        return standby, {**proof, "referenceAt": reference, "fronts": len(fleet["front"]), "dns": len(fleet["dns"])}
 
 
 def prepare(*, issuer_revision, issuer_receipt, worker_receipt, worker_stage,
@@ -160,12 +177,20 @@ def main():
     parser.add_argument("--worker-receipt", required=True, type=Path)
     parser.add_argument("--worker-stage", required=True, type=Path)
     parser.add_argument("--trial-revision", required=True)
+    parser.add_argument("--blocked-standby-evidence", type=Path,
+                        help="write separate Worker-only evidence when serving admission blocks the preflight")
     args = parser.parse_args()
     try:
         preflight = prepare(issuer_revision=args.issuer_revision, issuer_receipt=json.loads(args.issuer_receipt.read_text()),
                             worker_receipt=json.loads(args.worker_receipt.read_text()), worker_stage=json.loads(args.worker_stage.read_text()))
         grants = inventory.InventoryRelease(preflight.provision, preflight.release, preflight.dns_nodes, args.trial_revision)
-        _, result = preflight.observe_standby(grants)
+        def record_blocked_standby(proof):
+            with args.blocked_standby_evidence.open("x") as output:
+                json.dump({**proof, "preflightRevision": args.trial_revision}, output, sort_keys=True)
+                output.write("\n")
+
+        _, result = preflight.observe_standby(
+            grants, record_blocked_standby=record_blocked_standby if args.blocked_standby_evidence else None)
         print(json.dumps(result, sort_keys=True))
     except ProvisionError as exc:
         parser.exit(1, f"Passive ASN trial preflight refused: {exc}\n")

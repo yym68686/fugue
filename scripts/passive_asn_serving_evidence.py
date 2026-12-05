@@ -16,6 +16,10 @@ from scripts.verify_observation_writer_handoff import controlled_by, matches
 COMPARISON_REFERENCE_MAX_AGE_SECONDS = 6 * 60 + 24
 
 
+class AdmissionGap(ProvisionError):
+    """The serving authorities resolved, but their diagnostic bindings did not."""
+
+
 @dataclass(frozen=True)
 class Target:
     role: str
@@ -193,7 +197,7 @@ def discover(provision, primary, reference_at, backends, *, approved_dns_nodes):
         select("dns", name, [row["address"] for row in node["status"].get("addresses", [])])
     if admission_gaps:
         gaps = ", ".join(f"{role}/{name} ({reason})" for role, name, reason in sorted(admission_gaps))
-        raise ProvisionError("Passive ASN serving Services do not select a uniquely admitted backend: " + gaps)
+        raise AdmissionGap("Passive ASN serving Services do not select a uniquely admitted backend: " + gaps)
     return observe(provision, targets)
 
 

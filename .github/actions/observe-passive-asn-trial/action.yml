@@ -53,11 +53,19 @@ runs:
         python3 -B -m scripts.prepare_passive_asn_trial --issuer-revision "$ISSUER_REVISION" \
           --issuer-receipt "$work/issuer/fugue-observation-identity-artifact-receipt.json" \
           --worker-receipt "$work/worker/fugue-observation-worker-artifact-receipt.json" \
-          --worker-stage "$work/stage/result.json" --trial-revision "$GITHUB_SHA" >"$work/preflight.json"
+          --worker-stage "$work/stage/result.json" --trial-revision "$GITHUB_SHA" \
+          --blocked-standby-evidence "$work/blocked-standby.json" >"$work/preflight.json"
     - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       if: steps.inspect.outcome == 'success'
       with:
         name: fugue-passive-asn-trial-preflight-${{ github.run_id }}-${{ github.run_attempt }}
         path: ${{ runner.temp }}/passive-asn-trial-${{ github.run_id }}-${{ github.run_attempt }}/preflight.json
         if-no-files-found: error
+        retention-days: 30
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      if: ${{ !cancelled() && steps.inspect.outcome == 'failure' }}
+      with:
+        name: fugue-passive-asn-blocked-standby-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/passive-asn-trial-${{ github.run_id }}-${{ github.run_attempt }}/blocked-standby.json
+        if-no-files-found: ignore
         retention-days: 30
