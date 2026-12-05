@@ -71,7 +71,11 @@ func (cfg Config) readFixedWorkerBindings() ([]NodeWorkerJournal, error) {
 	}
 	for i, j := range bindings.Journals {
 		sealed, err := j.Seal()
-		if err != nil || j.Digest != sealed.Digest || !j.FixedRotation ||
+		stagedOverlap := cfg.stagedOverlapTarget != (SlotTargets{})
+		modeMatches := cfg.fixedWorkerRotation && j.FixedRotation ||
+			stagedOverlap && !j.FixedTransport && j.ProbeServiceUID != "" && len(bindings.Journals) == 1 &&
+				cfg.workerTargets[workerPin(j.Expected)] != (SlotTargets{}) && cfg.validStagedCandidate(j.Candidate.WorkerImageDigest)
+		if err != nil || j.Digest != sealed.Digest || !modeMatches ||
 			j.Recipient.Group != cfg.EdgeGroupID || j.Recipient.Node != cfg.EdgeID {
 			return nil, errors.Join(bad, err)
 		}
@@ -90,6 +94,15 @@ func (cfg Config) readFixedWorkerBindings() ([]NodeWorkerJournal, error) {
 // After that, only a complete activation proven by the durable journal can
 // select a recycled listener. Staging a successor leaves the old match valid.
 func (cfg Config) activationWorkerTargets(a ActivationState) (SlotTargets, NodeWorkerJournal, bool) {
+	if cfg.stagedOverlapTarget != (SlotTargets{}) {
+		journals, err := cfg.readFixedWorkerBindings()
+		if err != nil {
+			return SlotTargets{}, NodeWorkerJournal{}, false
+		}
+		if len(journals) != 0 && journals[0].Progress(a) == NodeWorkerActivated {
+			return cfg.stagedOverlapTarget, journals[0], true
+		}
+	}
 	if cfg.fixedWorkerRotation {
 		journals, err := cfg.readFixedWorkerBindings()
 		if err != nil {
@@ -112,6 +125,15 @@ func (cfg Config) activationWorkerTargets(a ActivationState) (SlotTargets, NodeW
 	}
 	t, ok := cfg.workerTargets[workerPin(a)]
 	return t, NodeWorkerJournal{}, ok
+}
+
+func (cfg Config) validStagedCandidate(image string) bool {
+	for pin := range cfg.workerTargets {
+		if pin.Image == image {
+			return false
+		}
+	}
+	return true
 }
 
 // Publish both the currently active and next binding before the activation

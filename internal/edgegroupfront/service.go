@@ -58,6 +58,7 @@ type Config struct {
 	WorkerDrainFrontUID    string
 	workerTargets          map[workerImagePin]SlotTargets
 	fixedWorkerRotation    bool
+	stagedOverlapTarget    SlotTargets
 	ProcNetSNMPPath        string
 	ProcNetNetstatPath     string
 }

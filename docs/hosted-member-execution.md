@@ -84,6 +84,15 @@ the configured process; all targets stay on the declared node IP. The
 input does not admit a consumer, open a listener, create capacity, or write
 activation. Without this input the existing A/B behavior is unchanged.
 
+The staged form (`fugue.worker-transport/v2`) omits `candidate`. It boots
+with just the retained pins and reserves the same distinct port pair. An
+ordinary Guardian transaction with both public and probe ingress can bind
+one exact independently released candidate. The Front persists that
+binding before changing activation, so a crash before activation leaves the
+predecessor selected; losing the binding after activation does not fall
+back to a reused slot. Rollback keeps the now-used listener reserved until
+a separate reviewed replacement.
+
 Do not enable overlap in a serving Front until the ordinary release owns the
 exact replacement listener and immutable Worker on that node, verifies its
 actual route/TLS readiness, binds the public Front and keeps both original

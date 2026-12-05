@@ -58,6 +58,71 @@ func testNodeWorkerWrite(t *testing.T, cfg Config, j NodeWorkerJournal, op strin
 	return executeNodeWorkerWrite(cfg, j.Recipient, raw, NodeWorkerWrite{NodeWorkerWriteSchema, j.Recipient, j.Digest, op, now.Add(10 * time.Second)}, func() time.Time { return now })
 }
 
+func TestStagedOverlapBindsTheCandidateBeforeSwitchWithoutRestart(t *testing.T) {
+	cfg, j := nodeWorkerFixture(t, "a", 337)
+	var transport workerTransportDeclaration
+	if err := json.Unmarshal([]byte(cfg.WorkerTransport), &transport); err != nil {
+		t.Fatal(err)
+	}
+	transport.Schema, transport.Candidate = stagedWorkerOverlapSchema, workerImagePin{}
+	raw, err := json.Marshal(transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.WorkerTransport = string(raw)
+	if _, err := testNodeWorkerWrite(t, cfg, j, "prepare", j.CreatedAt); err == nil {
+		t.Fatal("staged overlap accepted a journal without an independent probe")
+	}
+	j.ProbeServiceUID = "00000000-0000-4000-8000-000000000006"
+	j, err = j.Seal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.prepareWorkerTransport(); err != nil {
+		t.Fatal(err)
+	}
+	expect := func(progress NodeWorkerProgress, port string) {
+		t.Helper()
+		_, live, targets, ok := (&Service{}).selectedWorker(cfg)
+		if !ok || live == nil || j.Progress(*live) != progress || targets.HTTPSAddress != "127.0.0.1:"+port {
+			t.Fatalf("unexpected selection: %+v, %+v", live, targets)
+		}
+	}
+	expect(NodeWorkerPending, "18443")
+	if _, _, ok := cfg.activationWorkerTargets(j.target()); ok {
+		t.Fatal("unregistered candidate has a route")
+	}
+	if _, err := testNodeWorkerWrite(t, cfg, j, "prepare", j.CreatedAt); err != nil {
+		t.Fatal(err)
+	}
+	now := j.CreatedAt.Add(time.Second)
+	if err := cfg.stageFixedWorkerBinding(NodeWorkerJournal{}, j, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	expect(NodeWorkerPending, "18443") // interrupted before activation CAS
+	if _, err := testNodeWorkerWrite(t, cfg, j, "commit", now); err != nil {
+		t.Fatal(err)
+	}
+	expect(NodeWorkerActivated, "38443")
+	if _, err := testNodeWorkerWrite(t, cfg, j, "rollback", now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	expect(NodeWorkerReverted, "18443")
+	other := j
+	other.Expected, _, err = ReadActivationState(cfg.ActiveSlotFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other.CreatedAt = now.Add(2 * time.Second)
+	other, err = other.Seal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testNodeWorkerWrite(t, cfg, other, "prepare", other.CreatedAt); err == nil {
+		t.Fatal("silently reused an occupied independent listener")
+	}
+}
+
 func TestNodeWorkerAdvancesOnlyObservedMemberAndRecoversLostResponse(t *testing.T) {
 	primary, plan := nodeWorkerFixture(t, "b", 912)
 	secondary, secondaryPlan := nodeWorkerFixture(t, "b", 912)

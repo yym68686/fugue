@@ -201,6 +201,9 @@ func (s *Service) reconcileWorkerDrain(cfg Config, now time.Time) error {
 	}
 	next, binding, nextOK := cfg.activationWorkerTargets(current)
 	prior, priorOK := cfg.workerTargets[workerPin(g.Previous)]
+	if cfg.stagedOverlapTarget != (SlotTargets{}) {
+		priorOK = priorOK && binding.Digest != "" && binding.Expected == g.Previous
+	}
 	if cfg.fixedWorkerRotation {
 		// The two endpoints must come from the same journal as the actual
 		// serving pointer, not from an old pin for a recycled fixed port.

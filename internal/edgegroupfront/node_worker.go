@@ -224,6 +224,13 @@ func executeNodeWorkerWrite(cfg Config, local NativeRecipient, raw []byte, w Nod
 	endpoint, endpointErr := netip.ParseAddrPort(targets.HTTPSAddress)
 	modeMatches := !j.FixedTransport && transport.Schema == "fugue.worker-transport/v1" && transport.Candidate == candidate ||
 		j.FixedTransport && transport.Schema == "fugue.worker-transport-fixed/v1"
+	stagedOverlap := cfg.stagedOverlapTarget != (SlotTargets{})
+	if stagedOverlap {
+		targets = cfg.stagedOverlapTarget
+		endpoint, endpointErr = netip.ParseAddrPort(targets.HTTPSAddress)
+		nextOK = cfg.validStagedCandidate(candidate.Image)
+		modeMatches = !j.FixedTransport && j.ProbeServiceUID != ""
+	}
 	if cfg.fixedWorkerRotation {
 		prior, targets = cfg.Slots[previous.Slot], cfg.Slots[candidate.Slot]
 		endpoint, endpointErr = netip.ParseAddrPort(targets.HTTPSAddress)
@@ -256,6 +263,16 @@ func executeNodeWorkerWrite(cfg Config, local NativeRecipient, raw []byte, w Nod
 	}
 	if err != nil || !found || j.Progress(current) != expected {
 		return nil, errors.Join(ErrActivationCASConflict, err)
+	}
+	if stagedOverlap {
+		journals, err := cfg.readFixedWorkerBindings()
+		if err != nil {
+			return nil, err
+		}
+		if (w.Operation == "rollback" && len(journals) != 1) ||
+			(len(journals) == 1 && journals[0].Digest != j.Digest) {
+			return nil, errors.New("staged Worker listener already has a different durable binding")
+		}
 	}
 	var priorBinding NodeWorkerJournal
 	if cfg.fixedWorkerRotation {
@@ -304,7 +321,7 @@ func executeNodeWorkerWrite(cfg Config, local NativeRecipient, raw []byte, w Nod
 	if p.ExpiresAt.Before(deadline) {
 		deadline = p.ExpiresAt
 	}
-	if cfg.fixedWorkerRotation {
+	if cfg.fixedWorkerRotation || stagedOverlap {
 		if err := cfg.stageFixedWorkerBinding(priorBinding, j, guard); err != nil {
 			return nil, err
 		}
