@@ -57,6 +57,16 @@ sources one cohort at a time. Each cohort must demonstrate a bounded
 local spool, resume from delivered offsets, and distinguish missing logs
 from a healthy empty stream.
 
+An isolated Linux collector can use `FUGUE_TELEMETRY_LOG_NODE_NAME` (from
+its node assignment) and `FUGUE_TELEMETRY_LOG_NODE_ROOT` (the dedicated,
+read-only CRI log mount). It lists metadata only for its own node and
+never falls back to a Pod log stream or node proxy. It checks retained
+rotations when the cursor cannot be proved using the current file.
+Leave this off for the existing cluster collector. Before selection, give
+the node cohort an independently fenced checkpoint seeded at the legacy
+frontier, add durable buffering beyond CRI retention, and verify downstream
+receipts. A separate Lease initialized to an empty frontier is not a handoff.
+
 ## Release boundaries for the remaining paths
 
 - **Metrics:** add a separate private authenticated scrape path for the

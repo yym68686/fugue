@@ -240,11 +240,16 @@ func (c *kubernetesLogCollector) collectReservedCursorTarget(parent context.Cont
 	// A restored or interrupted replay already requires retained CRI files.
 	// Do not gate it on opening an unused pod-log stream: that request would
 	// immediately be closed below and can consume the entire read deadline.
-	if !cur.RecoveringRotation {
-		since := metav1.NewTime(cur.Time)
-		stream, err = observedLogStream(ctx, "pod_log", func(ctx context.Context) (io.ReadCloser, error) {
-			return c.client.CoreV1().Pods(target.pod.Namespace).GetLogs(target.pod.Name, &corev1.PodLogOptions{Container: target.container, Timestamps: true, SinceTime: &since, Previous: target.previous}).Stream(ctx)
-		})
+	local := c.nodeReader != nil
+	if !cur.RecoveringRotation && (!local || len(boundary) > 0) {
+		if local {
+			stream, err = c.nodeReader.openCurrent(ctx, target, c.pipeline.cfg.KubernetesLogMaxLineBytes)
+		} else {
+			since := metav1.NewTime(cur.Time)
+			stream, err = observedLogStream(ctx, "pod_log", func(ctx context.Context) (io.ReadCloser, error) {
+				return c.client.CoreV1().Pods(target.pod.Namespace).GetLogs(target.pod.Name, &corev1.PodLogOptions{Container: target.container, Timestamps: true, SinceTime: &since, Previous: target.previous}).Stream(ctx)
+			})
+		}
 		observation.OpenMillis = c.logNow().Sub(now).Milliseconds()
 		if err != nil {
 			emitWarning := finishNodeRead(err, "open_error")
@@ -311,13 +316,19 @@ func (c *kubernetesLogCollector) collectReservedCursorTarget(parent context.Cont
 			rotationReplay.Close()
 		}
 	}()
-	recoverRotation := func() {
+	readRetained := func() {
 		rotationAttempted = true
 		cur.RecoveringRotation = true
 		if stream != nil {
 			stream.Close()
 		}
-		replay, recoveryErr := c.openRotationLogs(ctx, target)
+		var replay *rotationLogReader
+		var recoveryErr error
+		if local {
+			replay, recoveryErr = c.nodeReader.open(ctx, target, c.pipeline.cfg.KubernetesLogMaxLineBytes)
+		} else {
+			replay, recoveryErr = c.openRotationLogs(ctx, target)
+		}
 		if recoveryErr != nil {
 			observation.Outcome = "rotation_recovery_error"
 			observation.ErrorClass = logReadErrorClass(recoveryErr)
@@ -338,7 +349,9 @@ func (c *kubernetesLogCollector) collectReservedCursorTarget(parent context.Cont
 		}
 		rotationReplay = replay
 		observation.RotationFiles = len(replay.files)
-		c.pipeline.kubernetesLogRotationReplays.Add(1)
+		if !local || stream != nil || cur.RecoveryUnproven || len(cur.RecoveryBoundary) > 0 {
+			c.pipeline.kubernetesLogRotationReplays.Add(1)
+		}
 		original = cur.Time
 		boundary = make(map[[32]byte]int, len(cur.Boundary))
 		for hash, count := range cur.Boundary {
@@ -348,10 +361,19 @@ func (c *kubernetesLogCollector) collectReservedCursorTarget(parent context.Cont
 		scanner = bufio.NewScanner(replay)
 		scanner.Buffer(make([]byte, 0, min(64<<10, c.pipeline.cfg.KubernetesLogMaxLineBytes+64)), c.pipeline.cfg.KubernetesLogMaxLineBytes+64)
 	}
-	if cur.RecoveringRotation {
-		recoverRotation()
+	if scanner == nil {
+		readRetained()
 	}
-	for !invalid && scanner.Scan() {
+	for !invalid {
+		if !scanner.Scan() {
+			// After a rotation the current file may be empty. It still
+			// needs to prove the frontier before we mark the source drained.
+			if local && !rotationAttempted && scanner.Err() == nil && logBoundaryMissing(requiredBoundary, seen) {
+				readRetained()
+				continue
+			}
+			break
+		}
 		observation.MaxLineBytes = max(observation.MaxLineBytes, len(scanner.Bytes()))
 		ts, msg := splitKubernetesLogLine(scanner.Text())
 		if ts.IsZero() {
@@ -381,7 +403,7 @@ func (c *kubernetesLogCollector) collectReservedCursorTarget(parent context.Cont
 		// Recover retained files before admitting any newer record.
 		if ts.After(original) && logBoundaryMissing(requiredBoundary, seen) && !rotationGap {
 			if _, _, eligible := rotationLogDirectory(target); eligible && !rotationAttempted {
-				recoverRotation()
+				readRetained()
 				continue
 			}
 			if rotationAttempted {
@@ -485,7 +507,7 @@ func (c *kubernetesLogCollector) collectReservedCursorTarget(parent context.Cont
 			c.observeRotationGap(&cur, &observation, original, now, key)
 		}
 		cur.RecoveringRotation = false
-		if rotationAttempted && !rotationGap {
+		if rotationAttempted && !rotationGap && (!local || stream != nil || cur.RecoveryUnproven || len(cur.RecoveryBoundary) > 0) {
 			observation.Outcome = "rotation_recovered"
 			if cur.RecoveryUnproven {
 				observation.Outcome = "checkpoint_replayed_unproven"

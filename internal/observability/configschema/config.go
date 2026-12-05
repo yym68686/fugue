@@ -54,6 +54,8 @@ type Config struct {
 	KubernetesLogMaxLineBytes      int
 	KubernetesLogMaxPods           int
 	KubernetesLogMaxLinesPerCycle  int
+	KubernetesLogNodeName          string
+	KubernetesLogNodeRoot          string
 	LogCheckpointNamespace         string
 	LogCheckpointName              string
 	LogCheckpointDirectory         string
@@ -115,6 +117,8 @@ func (c Config) Normalize() Config {
 	c.KubernetesLogNamespaces = normalizeStringList(c.KubernetesLogNamespaces)
 	c.KubernetesLogNamespacePrefixes = normalizeStringList(c.KubernetesLogNamespacePrefixes)
 	c.KubernetesLogLabelSelector = strings.TrimSpace(c.KubernetesLogLabelSelector)
+	c.KubernetesLogNodeName = strings.TrimSpace(c.KubernetesLogNodeName)
+	c.KubernetesLogNodeRoot = strings.TrimSpace(c.KubernetesLogNodeRoot)
 	c.LogCheckpointNamespace = strings.TrimSpace(c.LogCheckpointNamespace)
 	c.LogCheckpointName = strings.TrimSpace(c.LogCheckpointName)
 	c.LogCheckpointDirectory = strings.TrimSpace(c.LogCheckpointDirectory)
@@ -292,6 +296,12 @@ func (c Config) Mode() string {
 
 func (c Config) Validate() error {
 	c = c.Normalize()
+	if (c.KubernetesLogNodeName == "") != (c.KubernetesLogNodeRoot == "") {
+		return fmt.Errorf("node log name and root must be configured together")
+	}
+	if d := c.KubernetesLogNodeRoot; d != "" && (!filepath.IsAbs(d) || filepath.Clean(d) != d || filepath.Dir(d) == d || c.LogCheckpointDirectory == "" || c.LogCheckpointWriteMode != "" || !c.KubernetesLogsEnabled || (c.LokiURL == "" && c.ClickHouseDSN == "" && c.OTLPEndpoint == "")) {
+		return fmt.Errorf("node log collection requires enabled Kubernetes logs, a dedicated absolute root, a disk-backed checkpoint and a log exporter")
+	}
 	if (c.LogCheckpointNamespace == "") != (c.LogCheckpointName == "") {
 		return fmt.Errorf("log checkpoint namespace and name must be configured together")
 	}

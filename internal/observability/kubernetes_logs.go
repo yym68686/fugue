@@ -16,6 +16,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
@@ -39,6 +40,7 @@ const (
 type kubernetesLogCollector struct {
 	pipeline      *Pipeline
 	client        kubernetes.Interface
+	nodeReader    *nodeLogReader
 	deduper       *logLineDeduper
 	cursorsMu     sync.Mutex
 	cursors       map[string]kubernetesLogCursor
@@ -75,6 +77,9 @@ func (p *Pipeline) runKubernetesLogCollection() {
 		p.recordError(fmt.Errorf("initialize Kubernetes log collector: %w", err))
 		return
 	}
+	if collector.nodeReader != nil {
+		defer collector.nodeReader.Close()
+	}
 	collector.run()
 }
 
@@ -103,6 +108,12 @@ func newKubernetesLogCollector(p *Pipeline) (*kubernetesLogCollector, error) {
 		collector.deliveries = &logDeliveryTracker{}
 	} else if p.cfg.LogCheckpointDirectory != "" {
 		return nil, errors.New("log checkpoint directory requires an ownership Lease")
+	}
+	if p.cfg.KubernetesLogNodeRoot != "" {
+		collector.nodeReader, err = newNodeLogReader(p.cfg.KubernetesLogNodeRoot, p.cfg.KubernetesLogNodeName)
+		if err != nil {
+			return nil, fmt.Errorf("open node log root: %w", err)
+		}
 	}
 	return collector, nil
 }
@@ -498,6 +509,9 @@ type kubernetesLogInventory struct {
 func (c *kubernetesLogCollector) kubernetesLogTargets(ctx context.Context, labelSelector string) ([]kubernetesLogTarget, kubernetesLogInventory, bool) {
 	cfg := c.pipeline.cfg
 	listOptions := metav1.ListOptions{Limit: 500}
+	if cfg.KubernetesLogNodeName != "" {
+		listOptions.FieldSelector = fields.OneTermEqualSelector("spec.nodeName", cfg.KubernetesLogNodeName).String()
+	}
 	if labelSelector = strings.TrimSpace(labelSelector); labelSelector != "" {
 		listOptions.LabelSelector = labelSelector
 	}
@@ -515,22 +529,27 @@ func (c *kubernetesLogCollector) kubernetesLogTargets(ctx context.Context, label
 		}
 		for i := range pods.Items {
 			pod := pods.Items[i]
+			if cfg.KubernetesLogNodeName != "" && pod.Spec.NodeName != cfg.KubernetesLogNodeName {
+				continue
+			}
 			if !kubernetesLogNamespaceAllowed(pod.Namespace, cfg.KubernetesLogNamespaces, cfg.KubernetesLogNamespacePrefixes) {
 				continue
 			}
 			inventory.matchedPods++
 			before := len(targets)
+			statuses := logStatusesByName(pod)
 			for _, container := range kubernetesLogContainerNames(pod) {
-				if kubernetesContainerHasLogs(pod, container) {
+				status, ok := statuses[container]
+				if !ok {
+					continue
+				}
+				if status.State.Running != nil || status.State.Terminated != nil {
 					targets = append(targets, kubernetesLogTarget{pod: pod, container: container})
 				}
 				// A replacement waiting to start can still have unread logs from
 				// its previous process, especially during CrashLoopBackOff.
-				for _, status := range kubernetesLogContainerStatuses(pod) {
-					if status.Name == container && status.LastTerminationState.Terminated != nil {
-						targets = append(targets, kubernetesLogTarget{pod: pod, container: container, previous: true})
-						break
-					}
+				if status.LastTerminationState.Terminated != nil {
+					targets = append(targets, kubernetesLogTarget{pod: pod, container: container, previous: true})
 				}
 			}
 			if len(targets) == before {
@@ -544,6 +563,28 @@ func (c *kubernetesLogCollector) kubernetesLogTargets(ctx context.Context, label
 	}
 	sort.Slice(targets, func(i, j int) bool { return logTargetKey(targets[i]) < logTargetKey(targets[j]) })
 	return targets, inventory, true
+}
+
+func logStatusesByName(pod corev1.Pod) map[string]*corev1.ContainerStatus {
+	init, app, ephemeral := pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses, pod.Status.EphemeralContainerStatuses
+	out := make(map[string]*corev1.ContainerStatus, len(init)+len(app)+len(ephemeral))
+	for _, statuses := range [][]corev1.ContainerStatus{init, app, ephemeral} {
+		for i := range statuses {
+			s := &statuses[i]
+			if previous := out[s.Name]; previous == nil || (previous.LastTerminationState.Terminated == nil && s.LastTerminationState.Terminated != nil) {
+				// Current state uses the first status in Kubernetes order.
+				// If API data ever contains a duplicate with a previous
+				// termination, keep that evidence independently.
+				if previous != nil {
+					v := *previous
+					v.LastTerminationState = s.LastTerminationState
+					s = &v
+				}
+				out[s.Name] = s
+			}
+		}
+	}
+	return out
 }
 
 func (c *kubernetesLogCollector) kubernetesLogLinesPerContainer(targetCount int) int {

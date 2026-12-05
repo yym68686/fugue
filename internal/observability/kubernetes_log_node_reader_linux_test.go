@@ -4,11 +4,15 @@ package observability
 
 import (
 	"compress/gzip"
+	"encoding/json"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 	corev1 "k8s.io/api/core/v1"
@@ -34,6 +38,85 @@ func newNodeReaderFixture(t *testing.T) (*nodeLogReader, kubernetesLogTarget, st
 	}
 	t.Cleanup(func() { _ = reader.Close() })
 	return reader, target, dir
+}
+
+func TestNodeCRICollectorKeepsReceiptFrontierAcrossRotationWithoutAPILogRequests(t *testing.T) {
+	reader, target, dir := newNodeReaderFixture(t)
+	currentAt := time.Now().UTC().Add(-time.Second)
+	firstAt, secondAt := currentAt.Add(-time.Second), currentAt
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	line := func(at time.Time, msg string) string {
+		return at.Format(time.RFC3339Nano) + " stdout F " + msg + "\n"
+	}
+	write("1.log", line(firstAt, "already-seen"))
+	target.pod.Spec.Containers = []corev1.Container{{Name: target.container}}
+	target.pod.Status.ContainerStatuses[0].State.Running = &corev1.ContainerStateRunning{}
+	target.pod.Status.ContainerStatuses[0].LastTerminationState = corev1.ContainerState{}
+	foreign := *target.pod.DeepCopy()
+	foreign.Spec.NodeName = "other-node"
+	var discovery, payload atomic.Int32
+	c, pipeline := coverageCollector(t, Config{
+		Enabled: true, KubernetesLogNodeName: target.pod.Spec.NodeName,
+		KubernetesLogNamespaces: []string{target.pod.Namespace}, QueueSize: 32,
+	}, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/pods" {
+			payload.Add(1)
+			http.Error(w, "API log endpoint not allowed", http.StatusForbidden)
+			return
+		}
+		discovery.Add(1)
+		if r.URL.Query().Get("fieldSelector") != "spec.nodeName="+target.pod.Spec.NodeName {
+			t.Error("discovery is not scoped to one node")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(corev1.PodList{Items: []corev1.Pod{target.pod, foreign}})
+	})
+	c.nodeReader, c.deliveries = reader, &logDeliveryTracker{}
+	c.clock = func() time.Time { return currentAt.Add(time.Second) }
+	check := func(expected string, at time.Time) {
+		t.Helper()
+		c.collectOnce(t.Context())
+		if len(pipeline.queue) != 1 || pipeline.kubernetesLogSelectedTargets.Load() != 1 {
+			t.Fatalf("unscoped discovery or unexpected deliveries: %d queued", len(pipeline.queue))
+		}
+		record := <-pipeline.queue
+		var event Event
+		if err := json.Unmarshal(record.payload, &event); err != nil || event.Message != expected {
+			t.Fatalf("unexpected record %q: %v", event.Message, err)
+		}
+		key := logCheckpointKey(logTargetKey(target))
+		before, err := c.checkpointState()
+		if pos := before.Sources[key]; err != nil || pos.Time != at.UnixNano() || pos.Drained != 0 || pos.Complete {
+			t.Fatal("queue admission was used as a backend receipt", err)
+		}
+		// The boundary stored at the inclusive frontier is a witness that
+		// the record existed, not proof of delivery or a replay exclusion.
+		restarted := newKubernetesLogCollectorWithClient(NewPipeline(pipeline.cfg, nil), c.client)
+		restarted.nodeReader, restarted.clock, restarted.restored = reader, c.clock, before.Sources
+		rotationPoll(t, restarted, target)
+		if got := rotationMessages(t, restarted.pipeline); len(got) != 1 || got[0] != expected {
+			t.Fatalf("restart did not replay the unacknowledged record: %q", got)
+		}
+		record.delivery.finish(true)
+		after, err := c.checkpointState()
+		if pos := after.Sources[key]; err != nil || pos.Time != at.UnixNano() || len(pos.Boundary) != 1 || pos.Drained == 0 {
+			t.Fatal("acked occurrence was not captured in the checkpoint", err)
+		}
+	}
+	check("already-seen", firstAt)
+	write("1.log."+firstAt.Format("20060102-150405"), line(firstAt, "already-seen")+line(secondAt, "rotated"))
+	write("1.log", "")
+	check("rotated", secondAt)
+	c.collectOnce(t.Context())
+	if got := rotationMessages(t, pipeline); len(got) != 0 ||
+		discovery.Load() != 3 || payload.Load() != 0 || pipeline.kubernetesLogCursorGaps.Load() != 0 {
+		t.Fatalf("replayed records, lost rotation evidence, or used an API log path: %q; %d discovery, %d payload", got, discovery.Load(), payload.Load())
+	}
 }
 
 func TestNodeLogReadsLocalCurrentPreviousAndGzipOrder(t *testing.T) {

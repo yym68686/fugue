@@ -38,6 +38,8 @@ func main() {
 	observabilityConfig.LogCheckpointName = strings.TrimSpace(os.Getenv("FUGUE_TELEMETRY_LOG_CHECKPOINT_NAME"))
 	observabilityConfig.LogCheckpointDirectory = strings.TrimSpace(os.Getenv("FUGUE_TELEMETRY_LOG_CHECKPOINT_DIRECTORY"))
 	observabilityConfig.LogCheckpointWriteMode = strings.TrimSpace(os.Getenv("FUGUE_TELEMETRY_LOG_CHECKPOINT_WRITE_MODE"))
+	observabilityConfig.KubernetesLogNodeName = strings.TrimSpace(os.Getenv("FUGUE_TELEMETRY_LOG_NODE_NAME"))
+	observabilityConfig.KubernetesLogNodeRoot = strings.TrimSpace(os.Getenv("FUGUE_TELEMETRY_LOG_NODE_ROOT"))
 	if len(os.Args) > 1 {
 		if len(os.Args) != 2 || os.Args[1] != "restore-log-checkpoint-to-lease" {
 			log.Fatal("unsupported telemetry agent argument")
@@ -50,6 +52,11 @@ func main() {
 		}
 		log.Print("verified legacy log checkpoint is present in its ownership Lease")
 		return
+	}
+	if observabilityConfig.KubernetesLogNodeName != "" || observabilityConfig.KubernetesLogNodeRoot != "" {
+		if err := observabilityConfig.Validate(); err != nil {
+			log.Fatalf("node log collector configuration failed: %v", err)
+		}
 	}
 	if dir := observabilityConfig.LogCheckpointDirectory; dir != "" {
 		if err := observability.VerifyLogCheckpointDirectory(dir); err != nil {
