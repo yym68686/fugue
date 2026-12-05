@@ -32,6 +32,10 @@ def load_declaration(declaration):
     schema = declaration.get("schema")
     if schema == "fugue.passive-asn-backend-stage/v2":
         fields.update(("issuerImage", "issuerBinding"))
+        if "prestageAccountUID" in declaration:
+            if declaration.get("role") != "front" or not matches(declaration["prestageAccountUID"], UID):
+                raise ValueError("invalid prestaged Front account UID")
+            fields.add("prestageAccountUID")
     elif schema != "fugue.passive-asn-backend-stage/v1":
         raise ValueError("invalid diagnostic backend stage declaration")
     if (declaration.keys() != fields
@@ -111,12 +115,24 @@ def plan(previous, declaration, daemonset, pods, policies, account, issuer, trus
     live_spec = current["template"]["spec"]
     if live_spec.get("serviceAccountName", "default") != spec.get("serviceAccountName", "default"):
         raise ValueError("backend predecessor account changed")
+    prestage_uid = declaration.get("prestageAccountUID")
     if spec.get("serviceAccountName", "default") == "default":
-        if role != "front" or account is not None or any(obj["kind"] == "ServiceAccount" for obj in expected["items"]):
+        if role != "front" or any(obj["kind"] == "ServiceAccount" for obj in expected["items"]):
             raise ValueError("cannot adopt an unexpected diagnostic ServiceAccount")
         spec["serviceAccountName"] = workload
-        expected["items"].append(accounts.resource(namespace, {"workload": workload, "workloadUID": meta["uid"]}))
+        dedicated = accounts.resource(namespace, {"workload": workload, "workloadUID": meta["uid"]})
+        if prestage_uid is None and account is None:
+            expected["items"].append(dedicated)
+        elif prestage_uid is not None and account is not None:
+            # A prestaged identity is not part of this component's rollback set.
+            # Verify the exact credential-free account without taking ownership.
+            if account["metadata"].get("finalizers") or accounts.account_uid(account, dedicated) != prestage_uid:
+                raise ValueError("prestaged Front account incarnation changed")
+        else:
+            raise ValueError("cannot adopt an unexpected diagnostic ServiceAccount")
     else:
+        if prestage_uid is not None:
+            raise ValueError("prestaged Front account is already in use")
         if (spec["serviceAccountName"] != workload or account is None or account["metadata"]["name"] != workload
                 or account["metadata"]["namespace"] != namespace or account["metadata"].get("deletionTimestamp")
                 or account.get("automountServiceAccountToken") is not False
@@ -182,8 +198,8 @@ def observe(previous, forward, declaration, namespace, workload, *, read=invento
         policy_list = read("get", "networkpolicies", "-n", namespace, "-o", "json")
         if any(obj.get("metadata", {}).get("continue") for obj in (pod_list, policy_list)):
             raise ValueError("diagnostic backend inventory is incomplete")
-        # An absent ServiceAccount is permitted only for an unselected Front
-        # whose reviewed resource set creates it before the DaemonSet rolls.
+        # The plan distinguishes a newly created Front account from an
+        # explicitly pinned prestaged account outside the component's custody.
         service_accounts = read("get", "serviceaccounts", "-n", namespace,
                                 "--field-selector=metadata.name=" + workload, "-o", "json")
         if service_accounts.get("metadata", {}).get("continue") or len(service_accounts["items"]) > 1:

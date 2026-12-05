@@ -78,8 +78,47 @@ class BackendStageTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "additive ingress"):
             stage.plan(previous, declaration, daemonset, pods, [existing], account, issuer, trust)
 
-    def admitted_fixture(self):
-        previous, declaration, daemonset, pods, policies, account, issuer, trust = self.fixture("dns")
+    def test_prestaged_front_identity_stays_outside_the_component_rollback(self):
+        previous, declaration, ds, pods, policies, _, issuer, trust, binding = self.admitted_fixture("front")
+        meta = ds["metadata"]
+        account = stage.accounts.resource(meta["namespace"], {"workload": meta["name"], "workloadUID": meta["uid"]})
+        account["metadata"]["uid"] = ADMISSION_UID
+        with self.assertRaisesRegex(ValueError, "unexpected diagnostic ServiceAccount"):
+            stage.plan(previous, declaration, ds, pods, policies, account, issuer, trust, binding)
+        declaration["prestageAccountUID"] = ADMISSION_UID
+        with self.assertRaisesRegex(ValueError, "unexpected diagnostic ServiceAccount"):
+            stage.plan(previous, declaration, ds, pods, policies, None, issuer, trust, binding)
+        desired, evidence = stage.plan(previous, declaration, ds, pods, policies, account, issuer, trust, binding)
+        self.assertEqual(evidence["accountUID"], ADMISSION_UID)
+        self.assertFalse(any(item["kind"] == "ServiceAccount" for item in desired["items"]))
+        target = next(item for item in desired["items"] if item["kind"] == "DaemonSet")
+        self.assertEqual(target["spec"]["template"]["spec"]["serviceAccountName"], meta["name"])
+        self.assertEqual(stage.verify(previous, desired, declaration, ds, pods, policies, account, issuer, trust, binding), evidence)
+        takeover = {**desired, "items": [*desired["items"], account]}
+        with self.assertRaisesRegex(ValueError, "beyond the reviewed diagnostic wiring"):
+            stage.verify(previous, takeover, declaration, ds, pods, policies, account, issuer, trust, binding)
+        for key, value in (("annotations", {"fugue.pro/front-workload-uid": "foreign"}),
+                           ("labels", {}), ("ownerReferences", [{}]), ("deletionTimestamp", "now")):
+            foreign = deepcopy(account)
+            foreign["metadata"][key] = value
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "existing Front account"):
+                stage.plan(previous, declaration, ds, pods, policies, foreign, issuer, trust, binding)
+        for key, value in (("uid", "22222222-2222-2222-2222-222222222222"), ("finalizers", ["example.test/held"])):
+            foreign = deepcopy(account)
+            foreign["metadata"][key] = value
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "account incarnation changed"):
+                stage.plan(previous, declaration, ds, pods, policies, foreign, issuer, trust, binding)
+
+    def test_prestage_account_pin_requires_v2_front_and_uid(self):
+        _, legacy, *_ = self.fixture("front")
+        _, dns, *_ = self.admitted_fixture()
+        _, front, *_ = self.admitted_fixture("front")
+        for declaration, uid in ((legacy, ADMISSION_UID), (dns, ADMISSION_UID), (front, None), (front, "wrong")):
+            with self.subTest(declaration=declaration["schema"], role=declaration["role"], uid=uid), self.assertRaises(ValueError):
+                stage.load_declaration({**declaration, "prestageAccountUID": uid})
+
+    def admitted_fixture(self, role="dns"):
+        previous, declaration, daemonset, pods, policies, account, issuer, trust = self.fixture(role)
         name = stage.enrollment.WORKER_V2_BINDINGS + "-standby-1"
         issuer_image = declaration["renewerImage"].rsplit(":", 1)[0] + ":" + "c" * 64
         spec = issuer["spec"]["template"]["spec"]
