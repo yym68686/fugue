@@ -56,6 +56,7 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 		want = append(want, group.Client.ID, group.Control.ID, group.Worker.ID)
 	}
 	want = append(want, "edge-image-gc", "hosted-dns-worker", "image-cache", "observation-identity", "observation-worker", "release-guardian", "runtime-agent-canary", "schema", "ssh-control", "storage-audit-worker", "telemetry", "tls-issuer")
+	want = append(want, "direct-observation")
 	sort.Strings(want)
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("runtime lane inventory mismatch: got=%v want=%v", got, want)

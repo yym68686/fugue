@@ -105,6 +105,12 @@ spec:
             - --storage.agent.retention.min-time=5m
             - --storage.agent.retention.max-time=30m
             - --web.listen-address=127.0.0.1:9090
+          readinessProbe:
+            exec:
+              command: ["/bin/busybox", "wget", "-qO", "/dev/null", "-T", "2", "http://127.0.0.1:9090/-/ready"]
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
             {{- end }}
           resources:
             {{- if $isRelay }}

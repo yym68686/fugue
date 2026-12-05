@@ -1,0 +1,18 @@
+{
+  "enabled": true,
+  "relay": {
+    "node": "vps-d6d20fa1",
+    "address": "10.42.0.1",
+    "port": 19443,
+    "image": "ghcr.io/yym68686/fugue-etcd-metrics-relay@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "serverName": "relay.fugue-direct-observation.internal",
+    "secret": "fugue-observe-g1-relay"
+  },
+  "scraper": {
+    "node": "ovhuswestagent",
+    "image": "docker.io/prom/prometheus@sha256:5ce7540c3c00ef4ab0c9d2c995c6a5b9c421f44b4a115d97a2c7af3b1c21cbb0",
+    "clientName": "scraper.fugue-direct-observation.internal",
+    "secret": "fugue-observe-g1-scraper",
+    "receiverAddress": "10.43.193.214"
+  }
+}

@@ -2,9 +2,13 @@ package declarativerelease
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -132,5 +136,68 @@ func TestDirectObservationChart(t *testing.T) {
 			job.TLS["cert_file"] == nil || job.TLS["key_file"] == nil || job.TLS["ca_file"] == nil || job.TLS["insecure_skip_verify"] == true {
 			t.Fatalf("scrape job %s lost its static mTLS and resource bounds: %+v", job.Name, job)
 		}
+	}
+}
+
+func TestProductionDirectObservationManifestMatchesChart(t *testing.T) {
+	helm, err := exec.LookPath("helm")
+	if err != nil {
+		t.Skip("helm is not installed")
+	}
+	const release = "../../deploy/releases/direct-observation/"
+	out, err := exec.CommandContext(t.Context(), helm, "template", "fugue", "../../deploy/helm/fugue-direct-observation",
+		"--namespace", "fugue-system", "-f", release+"values.json").CombinedOutput()
+	if err != nil {
+		t.Fatalf("render: %v: %s", err, out)
+	}
+	var rendered []map[string]any
+	d := yaml.NewDecoder(bytes.NewReader(out))
+	for {
+		var item map[string]any
+		if err := d.Decode(&item); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if item["kind"] == "Deployment" && item["metadata"].(map[string]any)["name"] == "fugue-direct-observation-relay" {
+			container := item["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)["containers"].([]any)[0].(map[string]any)
+			container["image"] = "fugue-artifact://direct-observation"
+		}
+		rendered = append(rendered, item)
+	}
+	sort.Slice(rendered, func(i, j int) bool {
+		a, errA := resourceIdentity(rendered[i])
+		b, errB := resourceIdentity(rendered[j])
+		if errA != nil || errB != nil {
+			t.Fatalf("invalid rendered identities: %v %v", errA, errB)
+		}
+		return a.key() < b.key()
+	})
+	manifest, err := os.Open(release + "resources.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manifest.Close()
+	set, err := DecodeResourceSet(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := json.Marshal(rendered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(set.Items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var a, b []any
+	if err := json.Unmarshal(want, &a); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(got, &b); err != nil {
+		t.Fatal(err)
+	}
+	if len(a) != 3 || !reflect.DeepEqual(a, b) {
+		t.Fatal("the immutable production input no longer matches the chart")
 	}
 }

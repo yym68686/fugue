@@ -326,6 +326,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	expectedJobs = append(expectedJobs, "deploy_automation_shadow_worker", "automation_shadow_analytics_recovery", "automation_shadow_writer_handoff")
 	expectedJobs = append(expectedJobs, "node_worker_handoff", "node_worker_handoff_plan", "front_hostport_retirement", "idle_front_standby_release")
 	expectedJobs = append(expectedJobs, "control_plane_cpu")
+	expectedJobs = append(expectedJobs, "deploy_direct_observation")
 	expectedJobs = append(expectedJobs, "origin_vip_admission_foundation", "origin_vip_authority_trust")
 	sort.Strings(expectedJobs)
 	if !reflect.DeepEqual(jobKeys, expectedJobs) {

@@ -5245,6 +5245,35 @@ jobs:
       - uses: ./.github/actions/deploy-declarative-component
         with: {component: schema, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
 
+  deploy_direct_observation:
+    needs: [prepush, component-build]
+    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && needs.component-build.result == 'success' && contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'direct-observation') }}
+    timeout-minutes: 15
+    runs-on: [self-hosted, linux, x64, fugue, control-plane]
+    environment: production
+    concurrency: {group: fugue-production-direct-observation, cancel-in-progress: false}
+    permissions: {actions: read, contents: read, packages: read}
+    steps:
+      - name: Inspect generated metadata before checkout
+        working-directory: ${{ runner.temp }}
+        run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
+      - name: Bind placement, receiver and dedicated credentials
+        run: |
+          set -euo pipefail
+          dir=deploy/releases/direct-observation
+          git fetch origin main
+          git diff --exit-code HEAD origin/main -- "$dir" deploy/helm/fugue-direct-observation scripts/{provision_direct_observation_tls,verify_direct_observation}.sh
+          bash scripts/verify_direct_observation.sh "$dir/values.json" --preflight
+          stem=$(jq -er '.relay.secret | sub("-relay$"; "")' "$dir/values.json")
+          test "$(jq -er '.scraper.secret' "$dir/values.json")" = "$stem-scraper"
+          bash scripts/provision_direct_observation_tls.sh fugue-system "$stem" "$(jq -er '.relay.serverName' "$dir/values.json")" "$(jq -er '.scraper.clientName' "$dir/values.json")" --apply
+      - uses: ./.github/actions/deploy-declarative-component
+        with: {component: direct-observation, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
+      - name: Verify both new sample streams and the legacy scrape
+        run: bash scripts/verify_direct_observation.sh deploy/releases/direct-observation/values.json --verify
+
   deploy_telemetry:
     needs: [prepush, component-build]
     if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'telemetry') }}
