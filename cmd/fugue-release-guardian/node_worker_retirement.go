@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"reflect"
 	"strconv"
 	"strings"
 	"syscall"
@@ -250,6 +251,13 @@ func (a *frontAuthorityActivator) reconcileNodeWorkerDrain(ctx context.Context, 
 	if err != nil {
 		return false, err
 	}
+	plan, present, err := store.RequireNodeWorkerPlan(ctx, fence)
+	if err != nil {
+		return false, err
+	}
+	if present && !reflect.DeepEqual(plan.Retirement, p.binding()) {
+		return false, errors.New("Worker retirement cannot be added, removed or changed after claim")
+	}
 	if p == nil {
 		return a.refreshNodeWorkerDrain(ctx, store, fence, result)
 	}
@@ -267,6 +275,9 @@ func (a *frontAuthorityActivator) reconcileNodeWorkerDrain(ctx context.Context, 
 	excluded := decision != nil
 	r, err := a.observeNodeWorkerRuntimeWithRetirement(ctx, j, true, true, excluded)
 	if err != nil {
+		return false, err
+	}
+	if err := a.requireNodeWorkerPlan(ctx, store, fence, r); err != nil {
 		return false, err
 	}
 	if err := a.proveNodeWorkerDrainServing(ctx, j, result.Activation, r, excluded); err != nil {

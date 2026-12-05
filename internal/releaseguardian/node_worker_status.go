@@ -14,6 +14,7 @@ type NodeWorkerStatus struct {
 	JournalDigest string                            `json:"journal_digest"`
 	Phase         string                            `json:"phase"`
 	Journal       *edgegroupfront.NodeWorkerJournal `json:"journal,omitempty"`
+	Plan          *NodeWorkerPlan                   `json:"plan,omitempty"`
 	Result        *NodeWorkerResult                 `json:"result,omitempty"`
 	FrontDrain    *NodeWorkerFrontDrain             `json:"front_drain,omitempty"`
 }
@@ -30,21 +31,36 @@ func (store *AuthorityStore) ReadNodeWorkerStatus(ctx context.Context, group, di
 		return status, err
 	}
 	j := fence.Journal
+	planBinding := fence.PlanDigest
 	if present && j.Digest == digest {
 		status.Phase = "claimed"
 	} else {
-		found, err := store.readNodeWorkerRecord(ctx, group, NodeWorkerArchiveName(digest),
+		archive, err := store.readNodeWorkerRecordObject(ctx, group, NodeWorkerArchiveName(digest),
 			"node-worker-archive", "journal.json", true, &j)
-		if err != nil || !found {
+		if err != nil || archive == nil {
 			return status, err
 		}
 		sealed, err := j.Seal()
 		if err != nil || sealed.Digest != digest || j.Digest != digest || j.Recipient.Group != group {
 			return status, errors.New("node Worker archive binds another transaction")
 		}
+		high, low := archive.Labels[nodeWorkerArchivePlanLabelHigh], archive.Labels[nodeWorkerArchivePlanLabelLow]
+		if high != "" || low != "" {
+			planBinding = "sha256:" + high + low
+			if len(high) != 32 || len(low) != 32 || !digestPattern.MatchString(planBinding) {
+				return status, errors.New("archived node Worker has an invalid plan binding")
+			}
+		}
 		status.Phase = "archived"
 	}
 	status.Journal = &j
+	plan, found, err := store.RequireNodeWorkerPlan(ctx, NodeWorkerFence{Journal: j, PlanDigest: planBinding})
+	if err != nil {
+		return status, err
+	}
+	if found {
+		status.Plan = &plan
+	}
 	result, found, err := store.ReadNodeWorkerResult(ctx, j)
 	if err != nil || !found {
 		if status.Phase == "archived" && err == nil {

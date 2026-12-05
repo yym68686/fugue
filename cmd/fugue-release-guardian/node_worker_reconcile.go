@@ -169,6 +169,9 @@ func (a *frontAuthorityActivator) prepareOrActivateNodeWorker(ctx context.Contex
 	if err != nil {
 		return err
 	}
+	if err := a.requireNodeWorkerPlan(ctx, store, fence, runtime); err != nil {
+		return err
+	}
 	if err := a.requireWorkerRetirementPreflight(ctx, j, runtime); err != nil {
 		return err
 	}
@@ -197,6 +200,9 @@ func (a *frontAuthorityActivator) prepareOrActivateNodeWorker(ctx context.Contex
 	}
 	if !a.nodeWorkerConnectionsLive(ctx, runtime, arm.Held) {
 		return errors.New("original TLS connection disappeared before node Worker cutover")
+	}
+	if err := a.requireNodeWorkerPlan(ctx, store, fence, runtime); err != nil {
+		return err
 	}
 	if err := a.requireSameNodeWorkerRuntime(ctx, j, state, runtime, true); err != nil {
 		return err
@@ -351,39 +357,61 @@ func (a *frontAuthorityActivator) nativeNodeWorkerWrite(ctx context.Context, lea
 }
 
 func (a *frontAuthorityActivator) nodeWorkerConnectionsLive(ctx context.Context, runtime nodeWorkerRuntime, refs ...releaseguardian.NodeWorkerConnection) bool {
+	body, err := readNodeWorkerConnectionInventory(ctx, runtime.front.Status.PodIP)
+	return err == nil && nodeWorkerConnectionInventoryMatches(body, string(runtime.front.UID), refs)
+}
+
+func readNodeWorkerConnectionInventory(ctx context.Context, podIP string) ([]byte, error) {
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	path := repairHealthEndpoint(runtime.front.Status.PodIP, frontHealthPort, "/edge/tcp-connections")
+	path := repairHealthEndpoint(podIP, frontHealthPort, "/edge/tcp-connections")
 	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, path, nil)
 	if err != nil {
-		return false
+		return nil, err
 	}
-	reader := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := reader.Do(req)
+	resp, err := nodeWorkerInventoryClient.Do(req)
 	if err != nil {
-		return false
+		return nil, err
 	}
 	defer resp.Body.Close()
 	const limit = 4 << 20
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil || len(body) > limit || resp.StatusCode != http.StatusOK {
-		return false
+		return nil, errors.Join(errors.New("Front connection inventory is unavailable or oversized"), err)
 	}
-	return nodeWorkerConnectionInventoryMatches(body, string(runtime.front.UID), refs)
+	return body, nil
+}
+
+var nodeWorkerInventoryClient = &http.Client{
+	Transport:     &http.Transport{MaxIdleConns: 32, IdleConnTimeout: 30 * time.Second},
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+type nodeWorkerConnectionEntry struct {
+	ID        string    `json:"id"`
+	Protocol  string    `json:"protocol"`
+	StartedAt time.Time `json:"started_at"`
+	Slot      string    `json:"slot"`
+	Target    string    `json:"target"`
+	Source    string    `json:"downstream_remote"`
+}
+
+func (e nodeWorkerConnectionEntry) fact(uid string) releaseguardian.NodeWorkerConnection {
+	return releaseguardian.NodeWorkerConnection{FrontUID: uid, ID: e.ID, StartedAt: e.StartedAt, Slot: e.Slot, Target: e.Target}
+}
+
+func decodeNodeWorkerConnectionInventory(raw []byte) ([]nodeWorkerConnectionEntry, bool) {
+	var view struct {
+		Count  *int                        `json:"count"`
+		Active []nodeWorkerConnectionEntry `json:"active"`
+	}
+	ok := json.Unmarshal(raw, &view) == nil && view.Count != nil && *view.Count == len(view.Active) && len(view.Active) <= 16_384
+	return view.Active, ok
 }
 
 func nodeWorkerConnectionInventoryMatches(raw []byte, uid string, refs []releaseguardian.NodeWorkerConnection) bool {
-	var view struct {
-		Count  int `json:"count"`
-		Active []struct {
-			ID        string    `json:"id"`
-			Protocol  string    `json:"protocol"`
-			StartedAt time.Time `json:"started_at"`
-			Slot      string    `json:"slot"`
-			Target    string    `json:"target"`
-		} `json:"active"`
-	}
-	if len(refs) == 0 || len(refs) > 3 || json.Unmarshal(raw, &view) != nil || view.Count != len(view.Active) || view.Count > 16_384 {
+	active, ok := decodeNodeWorkerConnectionInventory(raw)
+	if len(refs) == 0 || len(refs) > 3 || !ok {
 		return false
 	}
 	seen := make(map[string]bool, len(refs))
@@ -393,9 +421,8 @@ func nodeWorkerConnectionInventoryMatches(raw []byte, uid string, refs []release
 		}
 		seen[ref.ID] = true
 		matches := 0
-		for _, c := range view.Active {
-			fact := releaseguardian.NodeWorkerConnection{FrontUID: uid, ID: c.ID, StartedAt: c.StartedAt, Slot: c.Slot, Target: c.Target}
-			if c.Protocol == "https" && fact.Same(ref) {
+		for _, c := range active {
+			if c.Protocol == "https" && c.fact(uid).Same(ref) {
 				matches++
 			}
 		}

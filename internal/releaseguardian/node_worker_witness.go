@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fugue/internal/edgegroupfront"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -117,15 +118,20 @@ func (store *AuthorityStore) readNodeWorkerInput(ctx context.Context, j edgegrou
 }
 
 func (store *AuthorityStore) readNodeWorkerRecord(ctx context.Context, group, name, kind, key string, guardianOwned bool, output any) (bool, error) {
+	object, err := store.readNodeWorkerRecordObject(ctx, group, name, kind, key, guardianOwned, output)
+	return object != nil, err
+}
+
+func (store *AuthorityStore) readNodeWorkerRecordObject(ctx context.Context, group, name, kind, key string, guardianOwned bool, output any) (*corev1.ConfigMap, error) {
 	if name == "" || !groupPattern.MatchString(group) {
-		return false, errors.New("node Worker release input lookup is invalid")
+		return nil, errors.New("node Worker release input lookup is invalid")
 	}
 	object, err := store.client.CoreV1().ConfigMaps(store.namespace).Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		return false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	if object.UID == "" || object.ResourceVersion == "" || object.DeletionTimestamp != nil || object.Immutable == nil || !*object.Immutable ||
 		len(object.Data) != 1 || len(object.BinaryData) != 0 || object.Labels["fugue.pro/group"] != group ||
@@ -133,9 +139,9 @@ func (store *AuthorityStore) readNodeWorkerRecord(ctx context.Context, group, na
 		guardianOwned && (object.Labels["fugue.pro/authority-store"] != "true" ||
 			object.Labels["app.kubernetes.io/managed-by"] != "fugue-release-guardian") ||
 		decodeStrict([]byte(object.Data[key]), output) != nil {
-		return false, errors.New("invalid immutable node Worker release input")
+		return nil, errors.New("invalid immutable node Worker release input")
 	}
-	return true, nil
+	return object, nil
 }
 
 type NodeWorkerResult struct {

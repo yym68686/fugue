@@ -149,6 +149,13 @@ result, when present, describes this transaction, not the currently selected
 revision after subsequent operations. Retrying the exact sealed claim returns
 the same operation, including after archival; it does not start another switch.
 
+New claims record the mutation scope and exact public/probe Service contract.
+Retirement, if declared before claiming, pins the old slot DaemonSet identity
+and generation. A late or changed retirement declaration cannot authorize old
+Worker removal. A planned claim cannot fall back to a missing or different
+plan. This does not establish any DNS exclusion or permit ignoring the legacy
+peer gate.
+
 For new retain-old-slot bounded drains, Guardian persists its Front completion
 observation against the journal, Front UID, serving generation and original
 deadline before releasing the claim. This is a count of forced connections and
@@ -156,3 +163,9 @@ proof that this Front drained, not proof about another Front or permission to
 retire the old Worker. Absence on archived older operations is not a failure
 or a fresh receipt. Independent runner connection evidence and separately
 authorized old-slot retirement still use the existing protocol.
+
+The canary Pod can run `node-worker-probe-readonly <group> <front-pod> <uid>`
+to verify two distinct pinned ingress sockets, signed route proof and the
+expected response on the same sockets over two rounds. The probe uses the
+installed canary profile and refuses ambiguous or NAT-translated source
+tuples. It does not arm, retain a socket across a cutover, or grant a release.

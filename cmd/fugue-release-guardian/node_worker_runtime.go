@@ -267,7 +267,7 @@ func selectNodeWorkerProbe(services []corev1.Service, public corev1.Service, ip 
 		if string(svc.UID) != uid {
 			for _, p := range svc.Spec.Ports {
 				if claimsIP && (p.Protocol == "" || p.Protocol == corev1.ProtocolTCP) &&
-					(isProbe || p.TargetPort.IntVal == 443 || p.Port == 15443) {
+					(isProbe || p.TargetPort.IntVal == 443 || p.Port == nodeWorkerProbePort) {
 					return probe, errors.New("unbound Service can send new connections to a Front HTTPS listener")
 				}
 			}
@@ -285,7 +285,7 @@ func selectNodeWorkerProbe(services []corev1.Service, public corev1.Service, ip 
 			return probe, errors.New("pinned node Worker probe does not follow the exact serving Front")
 		}
 		p := spec.Ports[0]
-		if p.Name != "https-probe" || p.Port != 15443 || p.Protocol != corev1.ProtocolTCP ||
+		if p.Name != "https-probe" || p.Port != nodeWorkerProbePort || p.Protocol != corev1.ProtocolTCP ||
 			p.NodePort != 0 || p.AppProtocol != nil || p.TargetPort.IntVal != 443 || p.TargetPort.StrVal != "" {
 			return probe, errors.New("node Worker probe listener has unexpected ports")
 		}

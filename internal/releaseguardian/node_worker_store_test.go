@@ -100,6 +100,49 @@ func TestNodeWorkerFenceRetainsItsOnlyOwnerAcrossGuardianRestart(t *testing.T) {
 	}
 }
 
+func TestPlannedNodeWorkerFenceRejectsLostOrReplacedPlan(t *testing.T) {
+	ctx := context.Background()
+	client := fake.NewSimpleClientset()
+	client.PrependReactor("create", "configmaps", func(action ktesting.Action) (bool, runtime.Object, error) {
+		object := action.(ktesting.CreateAction).GetObject().(*corev1.ConfigMap)
+		object.UID, object.ResourceVersion = "api-node-fence", "23"
+		return false, nil, nil
+	})
+	const ns = "fugue-system"
+	store, _ := NewAuthorityStore(client, ns)
+	j := nodeWorkerFenceFixture(t)
+	plan := NodeWorkerPlan{Schema: NodeWorkerPlanSchema, JournalDigest: j.Digest,
+		SourceCommit: strings.Repeat("1", 40), DeclarationDigest: "sha256:" + strings.Repeat("2", 64),
+		TransportDigest: "sha256:" + strings.Repeat("3", 64), Scope: NodeWorkerScopeLocal}
+	fence, err := store.ClaimPlannedNodeWorker(ctx, j, plan)
+	if err != nil || fence.PlanDigest == "" {
+		t.Fatalf("claim lacks plan binding: %+v %v", fence, err)
+	}
+	restart, _ := NewAuthorityStore(client, ns)
+	status, err := restart.ReadNodeWorkerStatus(ctx, j.Recipient.Group, j.Digest)
+	if err != nil || status.Plan == nil || *status.Plan != plan {
+		t.Fatalf("restart lost the plan: %+v %v", status, err)
+	}
+	replaced := plan
+	replaced.DeclarationDigest = "sha256:" + strings.Repeat("4", 64)
+	if _, err := restart.ClaimPlannedNodeWorker(ctx, j, replaced); err == nil {
+		t.Fatal("a different release declaration reused the same journal")
+	}
+	cms := client.CoreV1().ConfigMaps(ns)
+	if err := cms.Delete(ctx, nodeWorkerInputName("plan", j.Digest), metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := restart.ReadNodeWorkerStatus(ctx, j.Recipient.Group, j.Digest); err == nil {
+		t.Fatal("lost plan downgraded to an unplanned live claim")
+	}
+	if err := restart.CreateNodeWorkerPlan(ctx, j, replaced); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := restart.RequireNodeWorkerPlan(ctx, fence); err == nil {
+		t.Fatal("different plan was accepted after replacement of the ConfigMap")
+	}
+}
+
 func TestNodeWorkerFenceRejectsActivatedGroupTransitionAndMalformedProjection(t *testing.T) {
 	ctx := context.Background()
 	j := nodeWorkerFenceFixture(t)

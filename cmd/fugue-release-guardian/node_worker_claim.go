@@ -17,10 +17,17 @@ import (
 // command accepts no kubeconfig, authority endpoint, pod command or alternate
 // state file from the input. Claiming alone cannot arm traffic.
 func runNodeWorkerClaim(args []string, in io.Reader, out io.Writer) error {
-	if len(args) != 0 || os.Getenv("FUGUE_RELEASE_GUARDIAN_ROLE") != "guardian" ||
+	if (len(args) != 0 && len(args) != 2) || os.Getenv("FUGUE_RELEASE_GUARDIAN_ROLE") != "guardian" ||
 		os.Getenv("FUGUE_RELEASE_GUARDIAN_MODE") != string(releaseguardian.ModeWrite) ||
 		os.Getenv("FUGUE_RELEASE_GUARDIAN_POD_UID") == "" || in == nil || out == nil {
 		return errors.New("node Worker claim requires the normal write Guardian and one canonical stdin journal")
+	}
+	var commit, declaration string
+	if len(args) == 2 {
+		commit, declaration = args[0], args[1]
+		if commit == "" || !releaseguardian.ValidNodeWorkerSubmission(commit, declaration) {
+			return errors.New("node Worker claim has an invalid release submission identity")
+		}
 	}
 	raw, err := readClaimStdin(in)
 	if err != nil {
@@ -70,25 +77,30 @@ func runNodeWorkerClaim(args []string, in io.Reader, out io.Writer) error {
 		return err
 	}
 	if status.Journal != nil {
+		if commit != "" && (status.Plan == nil || status.Plan.SourceCommit != commit || status.Plan.DeclarationDigest != declaration) {
+			return errors.New("existing node Worker claim binds another submission")
+		}
 		return json.NewEncoder(out).Encode(status)
 	}
 	component, err := store.FindNodeWorkerComponent(ctx, targets, j.Recipient.Group)
 	if err != nil {
 		return err
 	}
-	fence, err := runtime.fronts[j.Recipient.Group].claimNodeWorker(ctx, store, component, os.Getenv("FUGUE_RELEASE_GUARDIAN_POD_UID"), j)
+	_, err = runtime.fronts[j.Recipient.Group].claimNodeWorker(ctx, store, component, os.Getenv("FUGUE_RELEASE_GUARDIAN_POD_UID"), j, commit, declaration)
 	if err != nil {
 		// Another submitter could have won between the lookup and acquiring
 		// the component and group leases. Recover only this exact journal.
 		status, readErr := store.ReadNodeWorkerStatus(ctx, j.Recipient.Group, j.Digest)
-		if readErr == nil && status.Journal != nil {
+		if readErr == nil && status.Journal != nil && (commit == "" || status.Plan != nil && status.Plan.SourceCommit == commit && status.Plan.DeclarationDigest == declaration) {
 			return json.NewEncoder(out).Encode(status)
 		}
 		return errors.Join(err, readErr)
 	}
-	return json.NewEncoder(out).Encode(releaseguardian.NodeWorkerStatus{
-		JournalDigest: j.Digest, Journal: &fence.Journal, Phase: "claimed",
-	})
+	status, err = store.ReadNodeWorkerStatus(ctx, j.Recipient.Group, j.Digest)
+	if err != nil || status.Journal == nil || status.Plan == nil {
+		return errors.Join(errors.New("node Worker plan and claim readback unavailable"), err)
+	}
+	return json.NewEncoder(out).Encode(status)
 }
 
 // Seal emits canonical wire data for the release job so it can retain the
@@ -157,7 +169,7 @@ func waitNodeWorkerComponent(ctx context.Context, recent func() bool, wait, inte
 }
 
 func (a *frontAuthorityActivator) claimNodeWorker(ctx context.Context, store *releaseguardian.AuthorityStore,
-	component releaseguardian.NodeWorkerComponent, podUID string, j edgegroupfront.NodeWorkerJournal) (fence releaseguardian.NodeWorkerFence, resultErr error) {
+	component releaseguardian.NodeWorkerComponent, podUID string, j edgegroupfront.NodeWorkerJournal, commit, declaration string) (fence releaseguardian.NodeWorkerFence, resultErr error) {
 	// Ordinary slot-template writes hold this component Lease, then take the
 	// group Lease for Front activation. Keep the same order. After the
 	// immutable journal is claimed, ordinary writers see it under their lock.
@@ -209,7 +221,11 @@ func (a *frontAuthorityActivator) claimNodeWorker(ctx context.Context, store *re
 	if err := a.requireSameNodeWorkerRuntime(ctx, j, state, r, true); err != nil {
 		return fence, err
 	}
-	fence, err = store.ClaimNodeWorker(ctx, j)
+	plan, err := a.buildNodeWorkerPlan(ctx, j, r, commit, declaration)
+	if err != nil {
+		return fence, err
+	}
+	fence, err = store.ClaimPlannedNodeWorker(ctx, j, plan)
 	if err != nil {
 		return fence, err
 	}

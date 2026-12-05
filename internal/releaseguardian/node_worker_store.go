@@ -44,14 +44,32 @@ func (store *AuthorityStore) NodeWorkerMode(ctx context.Context, group string) (
 // the same ConfigMap name as ordinary promotion and Front repair, so those
 // paths cannot claim a second mutation even if the Guardian restarts.
 type NodeWorkerFence struct {
-	Journal edgegroupfront.NodeWorkerJournal
-	UID     types.UID
-	RV      string
+	Journal    edgegroupfront.NodeWorkerJournal
+	UID        types.UID
+	RV         string
+	PlanDigest string
 }
+
+const nodeWorkerPlanAnnotation = "fugue.pro/node-worker-plan-digest"
 
 // ClaimNodeWorker must be invoked by the Guardian under the group mutation
 // Lease, after proving the independent release and physical node bindings.
 func (store *AuthorityStore) ClaimNodeWorker(ctx context.Context, j edgegroupfront.NodeWorkerJournal) (NodeWorkerFence, error) {
+	return store.claimNodeWorker(ctx, j, "")
+}
+
+func (store *AuthorityStore) ClaimPlannedNodeWorker(ctx context.Context, j edgegroupfront.NodeWorkerJournal, plan NodeWorkerPlan) (NodeWorkerFence, error) {
+	if err := store.CreateNodeWorkerPlan(ctx, j, plan); err != nil {
+		return NodeWorkerFence{}, err
+	}
+	digest, err := plan.Digest()
+	if err != nil {
+		return NodeWorkerFence{}, err
+	}
+	return store.claimNodeWorker(ctx, j, digest)
+}
+
+func (store *AuthorityStore) claimNodeWorker(ctx context.Context, j edgegroupfront.NodeWorkerJournal, planDigest string) (NodeWorkerFence, error) {
 	group := j.Recipient.Group
 	raw, err := json.Marshal(j)
 	if err != nil || !groupPattern.MatchString(group) {
@@ -72,6 +90,9 @@ func (store *AuthorityStore) ClaimNodeWorker(ctx context.Context, j edgegroupfro
 		Labels: map[string]string{"fugue.pro/group": group, "fugue.pro/authority-kind": nodeWorkerJournalKind,
 			"fugue.pro/authority-store": "true", "app.kubernetes.io/managed-by": "fugue-release-guardian"},
 	}, Immutable: &immutable, Data: map[string]string{"journal.json": string(raw)}}
+	if planDigest != "" {
+		object.Annotations = map[string]string{nodeWorkerPlanAnnotation: planDigest}
+	}
 	configs := store.client.CoreV1().ConfigMaps(store.namespace)
 	out, err := configs.Create(ctx, object, metav1.CreateOptions{})
 	if apierrors.IsAlreadyExists(err) {
@@ -83,7 +104,7 @@ func (store *AuthorityStore) ClaimNodeWorker(ctx context.Context, j edgegroupfro
 		return NodeWorkerFence{}, err
 	}
 	fence, err := decodeNodeWorkerFence(out, group)
-	if err != nil || fence.Journal.Digest != j.Digest {
+	if err != nil || fence.Journal.Digest != j.Digest || fence.PlanDigest != planDigest {
 		return NodeWorkerFence{}, errors.Join(errors.New("node Worker mutation fence already has another owner"), err)
 	}
 	return fence, nil
@@ -118,7 +139,11 @@ func decodeNodeWorkerFence(object *corev1.ConfigMap, group string) (NodeWorkerFe
 	if err != nil || j.Recipient.Group != group {
 		return NodeWorkerFence{}, errors.Join(errors.New("node Worker mutation fence has invalid journal scope"), err)
 	}
-	return NodeWorkerFence{Journal: j, UID: object.UID, RV: object.ResourceVersion}, nil
+	planDigest := object.Annotations[nodeWorkerPlanAnnotation]
+	if planDigest != "" && !digestPattern.MatchString(planDigest) {
+		return NodeWorkerFence{}, errors.New("node Worker mutation fence has invalid plan binding")
+	}
+	return NodeWorkerFence{Journal: j, UID: object.UID, RV: object.ResourceVersion, PlanDigest: planDigest}, nil
 }
 
 // EnsureNodeWorkerProjection publishes the exact immutable claim to the
@@ -206,7 +231,11 @@ func (store *AuthorityStore) FinalizeNodeWorker(ctx context.Context, fence NodeW
 		}
 	}
 	archive := NodeWorkerArchiveName(j.Digest)
-	if err := store.createImmutable(ctx, archive, group, "node-worker-archive", "journal.json", j); err != nil {
+	var labels map[string]string
+	if fence.PlanDigest != "" {
+		labels = map[string]string{nodeWorkerArchivePlanLabelHigh: fence.PlanDigest[7:39], nodeWorkerArchivePlanLabelLow: fence.PlanDigest[39:]}
+	}
+	if err := store.createImmutableWithLabels(ctx, archive, group, "node-worker-archive", "journal.json", j, labels); err != nil {
 		return err
 	}
 	var archived edgegroupfront.NodeWorkerJournal
@@ -245,3 +274,8 @@ func (store *AuthorityStore) FinalizeNodeWorker(ctx context.Context, fence NodeW
 		Preconditions: &metav1.Preconditions{UID: &fence.UID, ResourceVersion: &fence.RV},
 	})
 }
+
+const (
+	nodeWorkerArchivePlanLabelHigh = "fugue.pro/worker-plan-digest-high"
+	nodeWorkerArchivePlanLabelLow  = "fugue.pro/worker-plan-digest-low"
+)
