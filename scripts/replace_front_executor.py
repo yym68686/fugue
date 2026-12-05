@@ -242,6 +242,25 @@ def prepare(config):
     return result
 
 
+def prepare_with_transport_retry(config):
+    """Restart a pinned probe's read-only baseline once after a proxy outage."""
+    try:
+        return prepare(config)
+    except ValueError as exc:
+        # This is the exact exhausted-transport error from front.read, not a
+        # malformed response, mismatched activation, or failed route proof.
+        # Leave the shared API-image observer (and all public replacements)
+        # unchanged. No observation, endpoint, or dry-run witness is reused.
+        if (config.get("schema") != PROBE_FOLLOW
+                or config.get("candidateAuthority") != SERVING_READ_ONLY
+                or type(exc) is not ValueError
+                or str(exc) != "Front observation unavailable after bounded read attempts"):
+            raise
+    print("Front read transport unavailable; retrying the complete read-only probe baseline once", flush=True)
+    time.sleep(20)
+    return prepare(config)
+
+
 def validate_evidence(config, evidence, minutes=5):
     unsigned = dict(evidence)
     digest = unsigned.pop("digest", None)
@@ -440,7 +459,7 @@ def main():
     if args.operation == "validate":
         return
     if args.operation in ["prepare", "external"]:
-        result = prepare(config) if args.operation == "prepare" else external(config)
+        result = prepare_with_transport_retry(config) if args.operation == "prepare" else external(config)
         Path(args.evidence).write_text(front.canonical(result) + "\n")
     else:
         evidence = json.loads(Path(args.evidence).read_text())

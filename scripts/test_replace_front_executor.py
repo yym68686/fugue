@@ -46,6 +46,34 @@ def probe_fixture():
 
 
 class ReplacementTests(unittest.TestCase):
+    def test_only_pinned_probe_restarts_baseline_after_read_transport_outage(self):
+        config, _, _, _ = probe_fixture()
+        config["candidateAuthority"] = replacement.SERVING_READ_ONLY
+        fresh_evidence = {"fresh-baseline": True}
+
+        def unavailable():
+            return ValueError("Front observation unavailable after bounded read attempts")
+
+        for authority, first, second, retries in (
+                (replacement.SERVING_READ_ONLY, unavailable(), fresh_evidence, 1),
+                (replacement.SERVING_READ_ONLY, unavailable(), unavailable(), 1),
+                (replacement.SERVING_READ_ONLY, ValueError("activation changed during observation"), None, 0),
+                (replacement.SERVING_READ_ONLY, ValueError("candidate Front route or publication differs"), None, 0),
+                ("node-worker-v1", unavailable(), None, 0)):
+            with self.subTest(authority=authority, first=first, second=second), ExitStack() as stack:
+                declaration = dict(config, candidateAuthority=authority)
+                prepare = stack.enter_context(patch.object(replacement, "prepare", side_effect=[first, second]))
+                pause = stack.enter_context(patch.object(replacement.time, "sleep"))
+                stack.enter_context(patch("builtins.print"))
+                if second is fresh_evidence:
+                    self.assertIs(replacement.prepare_with_transport_retry(declaration), fresh_evidence)
+                else:
+                    with self.assertRaises(ValueError) as error:
+                        replacement.prepare_with_transport_retry(declaration)
+                    self.assertIs(error.exception, second if retries else first)
+                self.assertEqual([call.args for call in prepare.call_args_list], [(declaration,)] * (1 + retries))
+                self.assertEqual([call.args for call in pause.call_args_list], [(20,)] * retries)
+
     def test_signed_publication_refresh_needs_the_same_endpoint_and_does_not_count(self):
         profile = {"node": "node-a", "group": "group-a"}
         old = {"edge": "node-a", "group": "group-a", "version": "v1", "digest": "old"}

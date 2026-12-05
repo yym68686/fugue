@@ -37,6 +37,6 @@
     "activationPath": "/var/lib/fugue-edge-front/activation.json",
     "probes": [{"host": "api.fugue.pro", "path": "/"}, {"host": "fugue.pro", "path": "/"}],
     "samples": 4,
-    "intervalSeconds": 12
+    "intervalSeconds": 13
   }
 }
