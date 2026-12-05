@@ -509,7 +509,8 @@ type kubernetesLogInventory struct {
 func (c *kubernetesLogCollector) kubernetesLogTargets(ctx context.Context, labelSelector string) ([]kubernetesLogTarget, kubernetesLogInventory, bool) {
 	cfg := c.pipeline.cfg
 	listOptions := metav1.ListOptions{Limit: 500}
-	if cfg.KubernetesLogNodeName != "" {
+	nodeOnly := cfg.KubernetesLogNodeName != "" && !cfg.KubernetesLogOtherNodesViaAPI
+	if nodeOnly {
 		listOptions.FieldSelector = fields.OneTermEqualSelector("spec.nodeName", cfg.KubernetesLogNodeName).String()
 	}
 	if labelSelector = strings.TrimSpace(labelSelector); labelSelector != "" {
@@ -529,7 +530,7 @@ func (c *kubernetesLogCollector) kubernetesLogTargets(ctx context.Context, label
 		}
 		for i := range pods.Items {
 			pod := pods.Items[i]
-			if cfg.KubernetesLogNodeName != "" && pod.Spec.NodeName != cfg.KubernetesLogNodeName {
+			if nodeOnly && pod.Spec.NodeName != cfg.KubernetesLogNodeName {
 				continue
 			}
 			if !kubernetesLogNamespaceAllowed(pod.Namespace, cfg.KubernetesLogNamespaces, cfg.KubernetesLogNamespacePrefixes) {

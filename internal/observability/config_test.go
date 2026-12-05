@@ -55,6 +55,10 @@ func TestNodeLogModeRequiresAnExplicitSourceAndDurableDelivery(t *testing.T) {
 		"no checkpoint": func(c *Config) { c.LogCheckpointDirectory = "" },
 		"lease writes":  func(c *Config) { c.LogCheckpointWriteMode = "lease" },
 		"metrics only":  func(c *Config) { c.LokiURL = ""; c.MetricsRemoteWriteURL = "https://metrics.example.test/api/v1/write" },
+		"hybrid without a local reader": func(c *Config) {
+			c.KubernetesLogNodeName, c.KubernetesLogNodeRoot = "", ""
+			c.KubernetesLogOtherNodesViaAPI = true
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			candidate := cfg

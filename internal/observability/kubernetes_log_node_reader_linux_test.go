@@ -161,6 +161,53 @@ func TestNodeLogReadsLocalCurrentPreviousAndGzipOrder(t *testing.T) {
 	}
 }
 
+func TestHybridNodeCollectorPreservesRemoteSourcesWithoutLocalAPIFallback(t *testing.T) {
+	reader, local, dir := newNodeReaderFixture(t)
+	local.pod.Spec.Containers = []corev1.Container{{Name: local.container}}
+	local.pod.Status.ContainerStatuses[0].State.Running = &corev1.ContainerStateRunning{}
+	local.pod.Status.ContainerStatuses[0].LastTerminationState = corev1.ContainerState{}
+	remote := *local.pod.DeepCopy()
+	remote.Name, remote.UID, remote.Spec.NodeName = "remote-pod", "remote-uid", "remote-node"
+	at := time.Now().UTC().Add(-time.Second)
+	if err := os.WriteFile(filepath.Join(dir, "1.log"), []byte(at.Format(time.RFC3339Nano)+" stdout F local\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var remoteReads, unexpectedReads atomic.Int32
+	c, p := coverageCollector(t, Config{
+		Enabled: true, KubernetesLogNodeName: local.pod.Spec.NodeName, KubernetesLogOtherNodesViaAPI: true,
+		KubernetesLogNamespaces: []string{local.pod.Namespace}, QueueSize: 32,
+	}, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/pods" {
+			if r.URL.Query().Get("fieldSelector") != "" {
+				t.Error("hybrid discovery excluded remote nodes")
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(corev1.PodList{Items: []corev1.Pod{local.pod, remote}})
+			return
+		}
+		if r.URL.Path != "/api/v1/namespaces/"+remote.Namespace+"/pods/"+remote.Name+"/log" {
+			unexpectedReads.Add(1)
+			http.Error(w, "only remote payloads may use the API", http.StatusForbidden)
+			return
+		}
+		remoteReads.Add(1)
+		_, _ = io.WriteString(w, at.Format(time.RFC3339Nano)+" remote\n")
+	})
+	c.nodeReader = reader
+	c.collectOnce(t.Context())
+	got := rotationMessages(t, p)
+	if len(got) != 2 || !strings.Contains(strings.Join(got, "\n"), "local") || !strings.Contains(strings.Join(got, "\n"), "remote") {
+		t.Fatalf("hybrid collection lost a source: %q", got)
+	}
+	if err := os.Remove(filepath.Join(dir, "1.log")); err != nil {
+		t.Fatal(err)
+	}
+	c.collectOnce(t.Context())
+	if unexpectedReads.Load() != 0 || remoteReads.Load() < 1 || p.kubernetesLogSelectedTargets.Load() != 2 {
+		t.Fatalf("local fallback or remote coverage regression: unexpected=%d remote=%d", unexpectedReads.Load(), remoteReads.Load())
+	}
+}
+
 func TestNodeLogDoesNotFollowSymlinksOrOpenNonRegularLogFiles(t *testing.T) {
 	reader, target, dir := newNodeReaderFixture(t)
 	outside := filepath.Join(t.TempDir(), "unrelated.log")

@@ -240,7 +240,13 @@ func (c *kubernetesLogCollector) collectReservedCursorTarget(parent context.Cont
 	// A restored or interrupted replay already requires retained CRI files.
 	// Do not gate it on opening an unused pod-log stream: that request would
 	// immediately be closed below and can consume the entire read deadline.
-	local := c.nodeReader != nil
+	local := c.nodeReader != nil && target.pod.Spec.NodeName == c.pipeline.cfg.KubernetesLogNodeName
+	if c.nodeReader != nil && !local && !c.pipeline.cfg.KubernetesLogOtherNodesViaAPI {
+		// Scoped readers must not turn an unrecognized source into a proxy read.
+		observation.Outcome = "source_unavailable"
+		observation.ErrorClass = "rotation_identity_invalid"
+		return
+	}
 	if !cur.RecoveringRotation && (!local || len(boundary) > 0) {
 		if local {
 			stream, err = c.nodeReader.openCurrent(ctx, target, c.pipeline.cfg.KubernetesLogMaxLineBytes)

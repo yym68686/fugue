@@ -56,6 +56,7 @@ type Config struct {
 	KubernetesLogMaxLinesPerCycle  int
 	KubernetesLogNodeName          string
 	KubernetesLogNodeRoot          string
+	KubernetesLogOtherNodesViaAPI  bool
 	LogCheckpointNamespace         string
 	LogCheckpointName              string
 	LogCheckpointDirectory         string
@@ -298,6 +299,9 @@ func (c Config) Validate() error {
 	c = c.Normalize()
 	if (c.KubernetesLogNodeName == "") != (c.KubernetesLogNodeRoot == "") {
 		return fmt.Errorf("node log name and root must be configured together")
+	}
+	if c.KubernetesLogOtherNodesViaAPI && c.KubernetesLogNodeRoot == "" {
+		return fmt.Errorf("hybrid node log collection requires a dedicated local log root")
 	}
 	if d := c.KubernetesLogNodeRoot; d != "" && (!filepath.IsAbs(d) || filepath.Clean(d) != d || filepath.Dir(d) == d || c.LogCheckpointDirectory == "" || c.LogCheckpointWriteMode != "" || !c.KubernetesLogsEnabled || (c.LokiURL == "" && c.ClickHouseDSN == "" && c.OTLPEndpoint == "")) {
 		return fmt.Errorf("node log collection requires enabled Kubernetes logs, a dedicated absolute root, a disk-backed checkpoint and a log exporter")
