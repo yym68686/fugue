@@ -14,6 +14,8 @@ CONTAINER = "activation-witness"
 LABEL = "fugue.dev/front-activation-witness"
 MAX_BYTES = 2048
 JOB_PREFIX = "fugue-front-activation-"
+JOB_DEADLINE_SECONDS = 65
+OBSERVATION_DEADLINE_SECONDS = 72
 NAME = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 UID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 IMAGE = re.compile(r"[a-z0-9./_-]+@sha256:[a-f0-9]{64}")
@@ -75,7 +77,7 @@ def job(profile, old, candidate):
     return {"apiVersion": "batch/v1", "kind": "Job",
             "metadata": {"generateName": JOB_PREFIX, "namespace": profile["namespace"],
                          "labels": {LABEL: "true"}},
-            "spec": {"backoffLimit": 0, "activeDeadlineSeconds": 20, "ttlSecondsAfterFinished": 120,
+            "spec": {"backoffLimit": 0, "activeDeadlineSeconds": JOB_DEADLINE_SECONDS, "ttlSecondsAfterFinished": 120,
                      "template": {"metadata": {"labels": {LABEL: "true"}}, "spec": pod}}}
 
 
@@ -83,15 +85,18 @@ def evidence(pod, declared, job_name, job_uid):
     spec = declared["spec"]["template"]["spec"]
     meta, actual = pod["metadata"], pod["spec"]
     owners = [o for o in meta.get("ownerReferences", []) if o.get("controller") is True]
-    if (meta.get("namespace") != declared["metadata"]["namespace"] or meta.get("deletionTimestamp")
-            or meta.get("labels", {}).get(LABEL) != "true"
+    if meta.get("deletionTimestamp"):
+        raise ValueError("activation witness Pod was deleted before its result could be verified")
+    if (meta.get("namespace") != declared["metadata"]["namespace"] or meta.get("labels", {}).get(LABEL) != "true"
             or len(owners) != 1 or owners[0].get("kind") != "Job" or owners[0].get("uid") != job_uid
-            or owners[0].get("name") != job_name or owners[0].get("apiVersion") != "batch/v1"
-            or any(actual.get(k) for k in ("hostNetwork", "hostPID", "hostIPC", "initContainers",
-                                           "ephemeralContainers", "shareProcessNamespace"))
-            or any(actual.get(k) != spec[k] for k in ("nodeName", "automountServiceAccountToken",
-                                                     "restartPolicy", "volumes", "enableServiceLinks"))):
-        raise ValueError("activation witness escaped its declared sandbox or Job")
+            or owners[0].get("name") != job_name or owners[0].get("apiVersion") != "batch/v1"):
+        raise ValueError("activation witness Pod does not belong to the exact created Job")
+    for key in ("hostNetwork", "hostPID", "hostIPC", "initContainers", "ephemeralContainers", "shareProcessNamespace"):
+        if actual.get(key):
+            raise ValueError("activation witness Pod has forbidden field: " + key)
+    for key in ("nodeName", "automountServiceAccountToken", "restartPolicy", "volumes", "enableServiceLinks"):
+        if actual.get(key) != spec[key]:
+            raise ValueError("activation witness Pod differs in field: " + key)
     containers = actual["containers"]
     promised = spec["containers"][0]
     if (len(containers) != 1 or any(containers[0].get(k) != v for k, v in promised.items())
@@ -154,7 +159,9 @@ def capture(profile, old, candidate):
             or not NAME.fullmatch(job_name) or not job_name.startswith(JOB_PREFIX) or meta.get("deletionTimestamp")
             or meta.get("labels", {}).get(LABEL) != "true"):
         raise ValueError("could not bind the created activation witness")
-    deadline = time.monotonic() + 25
+    # A remote kubelet can take tens of seconds to start an already cached
+    # image. Give the Job time for both startup and publishing terminal status.
+    deadline = time.monotonic() + OBSERVATION_DEADLINE_SECONDS
     selector = "batch.kubernetes.io/controller-uid=" + job_uid
     while time.monotonic() < deadline:
         response = front.read("get", "pods", "-n", profile["namespace"], "--request-timeout=5s",

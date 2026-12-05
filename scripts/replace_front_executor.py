@@ -19,7 +19,7 @@ from scripts import stage_front_serving_transport as stage
 
 PROBE_FOLLOW = "fugue.front-executor-probe-replacement/v1"
 SERVING_READ_ONLY = "serving-read-only-v1"
-NODE_LOCAL_ACTIVATION = "node-local-witness-v2"
+NODE_LOCAL_ACTIVATION = "node-local-witness-v3"
 projection = transport.service_projection
 
 

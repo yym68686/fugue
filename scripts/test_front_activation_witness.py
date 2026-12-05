@@ -56,7 +56,8 @@ class ActivationWitnessTest(unittest.TestCase):
         job = witness.job(profile, old, candidate)
         self.assertEqual(job["kind"], "Job")
         self.assertEqual(job["spec"]["backoffLimit"], 0)
-        self.assertLessEqual(job["spec"]["activeDeadlineSeconds"], 30)
+        self.assertEqual(job["spec"]["activeDeadlineSeconds"], witness.JOB_DEADLINE_SECONDS)
+        self.assertLess(witness.JOB_DEADLINE_SECONDS, witness.OBSERVATION_DEADLINE_SECONDS)
         self.assertEqual(job["spec"]["ttlSecondsAfterFinished"], 120)
         pod = job["spec"]["template"]["spec"]
         self.assertEqual(pod["nodeName"], profile["node"])
@@ -122,6 +123,15 @@ class ActivationWitnessTest(unittest.TestCase):
                 terminated["message"] = json.dumps(dict(activation, generation=True))
             with self.subTest(fault=fault), self.assertRaises(ValueError):
                 witness.evidence(changed, declared, JOB_NAME, JOB)
+
+    def test_pending_pod_cannot_supply_evidence_and_expired_pod_is_distinguished(self):
+        config, old, candidate, reader, _ = fixtures()
+        declared = witness.job(config["observation"], old, candidate)
+        reader["status"] = {"phase": "Pending"}
+        self.assertIsNone(witness.evidence(reader, declared, JOB_NAME, JOB))
+        reader["metadata"]["deletionTimestamp"] = "2026-11-01T00:00:00Z"
+        with self.assertRaisesRegex(ValueError, "deleted before its result could be verified"):
+            witness.evidence(reader, declared, JOB_NAME, JOB)
 
     def test_capture_uses_job_uid_and_requires_both_processes_to_agree(self):
         config, old, candidate, reader, activation = fixtures()

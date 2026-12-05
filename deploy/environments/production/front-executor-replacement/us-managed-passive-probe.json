@@ -8,7 +8,7 @@
   "rollbackGeneration": 5,
   "verificationSeconds": 60,
   "candidateAuthority": "serving-read-only-v1",
-  "activationEvidence": "node-local-witness-v2",
+  "activationEvidence": "node-local-witness-v3",
   "candidateImageDigest": "sha256:b31ae7b12a6527f6a87afed9a10a16a5adecb87946f5cb11dc0b587c49d24a12",
   "probePort": 15443,
   "servingSource": {
@@ -37,7 +37,7 @@
     "candidateSource": "837d69f27ae9faacf834abc67a1ee6bb5db2bd75",
     "activationPath": "/var/lib/fugue-edge-front/activation.json",
     "probes": [{"host": "api.fugue.pro", "path": "/"}, {"host": "fugue.pro", "path": "/"}],
-    "samples": 4,
+    "samples": 3,
     "intervalSeconds": 13
   }
 }
