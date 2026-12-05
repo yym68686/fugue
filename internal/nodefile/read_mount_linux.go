@@ -4,9 +4,12 @@ package nodefile
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
+	"path"
+	"sort"
 	"strconv"
 	"time"
 
@@ -20,8 +23,8 @@ type ReadMountResolver interface {
 	OpenReadMount(context.Context, Target, string) (*os.File, error)
 }
 
-// ReadMountExecutor is intentionally read-only. It only supports the typed
-// Read operation; it never launches a process or traverses another mount.
+// ReadMountExecutor supports only typed reads and directory listings. It
+// never launches a process or traverses another mount.
 type ReadMountExecutor struct {
 	Resolver        ReadMountResolver
 	ReservedTopDirs []string
@@ -29,7 +32,7 @@ type ReadMountExecutor struct {
 
 func (e ReadMountExecutor) ExecuteFile(ctx context.Context, b Binding, data []byte) ([]byte, error) {
 	req := b.Request
-	if e.Resolver == nil || b.MountID == "" || data != nil || !validTarget(b.Target) || req.Operation != Read ||
+	if e.Resolver == nil || b.MountID == "" || data != nil || !validTarget(b.Target) || (req.Operation != Read && req.Operation != List) ||
 		!validRequest(req, e.ReservedTopDirs) || ctx.Err() != nil || b.ExpiresAt.IsZero() ||
 		!b.ExpiresAt.After(time.Now()) || b.ExpiresAt.Sub(b.IssuedAt) > MaxGrantLifetime {
 		return nil, ErrUnauthorized
@@ -47,6 +50,9 @@ func (e ReadMountExecutor) ExecuteFile(ctx context.Context, b Binding, data []by
 	info, err := root.Stat()
 	if err != nil || !info.IsDir() || ctx.Err() != nil {
 		return nil, ErrUnauthorized
+	}
+	if req.Operation == List {
+		return e.listMount(ctx, root, req.Path)
 	}
 	fd, err := unix.Openat2(int(root.Fd()), req.Path, &unix.OpenHow{
 		Flags:   unix.O_PATH | unix.O_CLOEXEC,
@@ -94,4 +100,90 @@ func (e ReadMountExecutor) ExecuteFile(ctx context.Context, b Binding, data []by
 		return nil, err
 	}
 	return buf[:read], nil
+}
+
+// DirectoryEntry describes one direct child. Paths are relative to the
+// authorized mount; symbolic links are reported but never followed.
+type DirectoryEntry struct {
+	Name       string    `json:"name"`
+	Path       string    `json:"path"`
+	Kind       string    `json:"kind"`
+	Size       int64     `json:"size"`
+	Mode       uint32    `json:"mode"`
+	ModifiedAt time.Time `json:"modified_at"`
+}
+
+const maxDirectoryEntries = 4096
+
+func (e ReadMountExecutor) listMount(ctx context.Context, root *os.File, rel string) ([]byte, error) {
+	fd, err := unix.Openat2(int(root.Fd()), rel, &unix.OpenHow{
+		Flags:   unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC | unix.O_NONBLOCK,
+		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV,
+	})
+	if err != nil {
+		return nil, err
+	}
+	dir := os.NewFile(uintptr(fd), "authorized-node-directory")
+	defer dir.Close()
+	names, err := dir.Readdirnames(maxDirectoryEntries + 1)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	if len(names) > maxDirectoryEntries {
+		return nil, errors.New("node file directory exceeds entry limit")
+	}
+	entries := make([]DirectoryEntry, 0, len(names))
+	for _, name := range names {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		child := Request{Operation: List, Path: path.Join(rel, name)}
+		if !validRequest(child, e.ReservedTopDirs) {
+			continue
+		}
+		childFD, err := unix.Openat2(fd, name, &unix.OpenHow{
+			Flags:   unix.O_PATH | unix.O_NOFOLLOW | unix.O_CLOEXEC,
+			Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV,
+		})
+		if err != nil {
+			return nil, err
+		}
+		var info unix.Stat_t
+		err = unix.Fstat(childFD, &info)
+		_ = unix.Close(childFD)
+		if err != nil {
+			return nil, err
+		}
+		kind := "file"
+		switch info.Mode & unix.S_IFMT {
+		case unix.S_IFDIR:
+			kind = "dir"
+		case unix.S_IFLNK:
+			kind = "symlink"
+		case unix.S_IFREG:
+		default:
+			continue
+		}
+		entries = append(entries, DirectoryEntry{
+			Name: name, Path: child.Path, Kind: kind, Size: info.Size,
+			Mode: info.Mode & 0777, ModifiedAt: time.Unix(info.Mtim.Sec, info.Mtim.Nsec).UTC(),
+		})
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if (entries[i].Kind == "dir") != (entries[j].Kind == "dir") {
+			return entries[i].Kind == "dir"
+		}
+		return entries[i].Name < entries[j].Name
+	})
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	receipt, err := json.Marshal(entries)
+	if err != nil {
+		return nil, err
+	}
+	if len(receipt) > maxReceiptBytes {
+		return nil, errors.New("node file directory exceeds receipt limit")
+	}
+	return receipt, nil
 }
