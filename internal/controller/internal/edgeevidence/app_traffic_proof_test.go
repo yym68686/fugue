@@ -153,6 +153,69 @@ func TestOriginVIPRetirementRequiresCurrentDispatchAcrossAllServingEdges(t *test
 	}
 }
 
+// Invoked by the disposable K3s rehearsal while the same real Worker and
+// Caddy listener remain up across DNS loss and a VIP forwarding failure.
+func TestOriginVIPRetirementThroughLiveCaddy(t *testing.T) {
+	raw := os.Getenv("FUGUE_TEST_VIP_OBSERVER_CASE")
+	if raw == "" {
+		t.Skip("requires the isolated signed VIP stack")
+	}
+	var fixture struct {
+		Route                    model.EdgeRouteBinding
+		Version, EdgeID, GroupID string
+		NotBefore                time.Time
+		Ready                    bool
+	}
+	if err := json.Unmarshal([]byte(raw), &fixture); err != nil {
+		t.Fatal(err)
+	}
+	route := fixture.Route
+	if len(route.Upstreams) != 1 || fixture.NotBefore.IsZero() || route.Hostname != "app.example.test" {
+		t.Fatal("invalid isolated VIP fixture")
+	}
+	upstream := route.Upstreams[0]
+	app := model.App{ID: route.AppID, TenantID: route.TenantID, Route: &model.AppRoute{
+		Hostname: route.Hostname, PathPrefix: route.PathPrefix, ServicePort: upstream.ServicePort,
+	}}
+	release := model.AppRelease{ID: upstream.ReleaseID, AppID: route.AppID, TenantID: route.TenantID,
+		RuntimeID: upstream.RuntimeID, UpstreamURL: upstream.UpstreamURL, ResolvedImageRef: upstream.DeploymentGeneration,
+		Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing, PromotedAt: &fixture.NotBefore,
+	}
+	heartbeat := time.Now().UTC()
+	identity := routeproof.OriginDispatchIdentity(route, upstream)
+	if identity == "" {
+		t.Fatal("verified publication does not include a physical address")
+	}
+	o := Observer{
+		Nodes: staticEdgeNodeLister{nodes: []model.EdgeNode{{
+			ID: fixture.EdgeID, EdgeGroupID: fixture.GroupID, Healthy: true, Status: model.EdgeHealthHealthy,
+			PublicIPv4: "11.0.0.2", CaddyRouteCount: 1, LastHeartbeatAt: &heartbeat,
+			RouteBundleVersion: fixture.Version, CaddyAppliedVersion: fixture.Version,
+		}}},
+		Traffic: safeRolloutTrafficStoreFixture{
+			policy: model.AppTrafficPolicy{Mode: model.AppTrafficModeSingle, AppID: app.ID, TenantID: app.TenantID,
+				StableReleaseID: release.ID, StableWeight: 100, UpdatedAt: fixture.NotBefore},
+			releases: []model.AppRelease{release},
+		},
+		OriginDirectTargets: app.TenantID + "/" + app.ID, OriginDispatchProofKey: "disposable origin proof key for tests",
+		ExpectedOriginDispatch: func(_ context.Context, group string, _ model.App, _ model.AppRelease, _ string, _ time.Time) (string, error) {
+			if group != fixture.GroupID {
+				return "", fmt.Errorf("unexpected fixture Edge group %q", group)
+			}
+			return identity, nil
+		},
+	}
+	// Use Observer's actual TLS probe and nonce/authorization, not an injected
+	// probe response. Claimed health or a matching logical route is insufficient.
+	got, err := o.ObserveOnce(t.Context(), app, release, 0, fixture.NotBefore)
+	if err != nil || got.RequiredNodes != 1 || got.Ready != fixture.Ready {
+		t.Fatalf("Controller did not enforce live dispatch: %+v, %v", got, err)
+	}
+	if !fixture.Ready && (len(got.WaitingNodes) != 1 || got.WaitingNodes[0] != fixture.EdgeID+":origin_vip_dispatch_unconfirmed") {
+		t.Fatalf("retirement blocked for the wrong reason: %+v", got)
+	}
+}
+
 func TestSafeRolloutEdgeObserverDoesNotDropUnhealthyMembers(t *testing.T) {
 	now := time.Now().UTC()
 	for name, mutate := range map[string]func(*model.EdgeNode){

@@ -69,6 +69,8 @@ jobs:
           image=rancher/k3s:v1.35.10-k3s1@sha256:8262ca99a558dca0c0437443421986480b2359f9118f2371359f88a41514522f
           test_binary="$RUNNER_TEMP/origin-vip.test"
           CGO_ENABLED=0 go test -c -o "$test_binary" ./internal/edge
+          export FUGUE_TEST_VIP_OBSERVER_BINARY="$RUNNER_TEMP/origin-vip-observer.test"
+          CGO_ENABLED=0 go test -c -o "$FUGUE_TEST_VIP_OBSERVER_BINARY" ./internal/controller/internal/edgeevidence
           # Use exactly the same Caddy build as the production Worker image.
           caddy_image=$(awk '/^FROM docker.io\/library\/caddy:.* AS caddy$/ {print $2}' Dockerfile.edge)
           [[ "$caddy_image" =~ ^docker\.io/library/caddy:[^@]+@sha256:[0-9a-f]{64}$ ]]
@@ -76,7 +78,7 @@ jobs:
           docker cp "$caddy_container:/usr/bin/caddy" "$RUNNER_TEMP/rehearsal-caddy"
           docker rm "$caddy_container"
           export FUGUE_TEST_CADDY_BINARY="$RUNNER_TEMP/rehearsal-caddy"
-          container=$(docker run -d --name "$node" --privileged --tmpfs /run --tmpfs /var/run "$image" server \
+          container=$(docker run -d --name "$node" --label fugue.test.origin-vip=disposable --privileged --tmpfs /run --tmpfs /var/run "$image" server \
             --disable=traefik,servicelb,metrics-server,local-storage --write-kubeconfig-mode=0600 \
             --kube-apiserver-arg=feature-gates=MutatingAdmissionPolicy=true \
             --kube-apiserver-arg=runtime-config=admissionregistration.k8s.io/v1beta1=true)

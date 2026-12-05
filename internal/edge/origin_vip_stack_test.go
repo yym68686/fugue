@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -26,7 +27,11 @@ import (
 func exerciseSignedVIPThroughCaddy(t *testing.T, binary string, route model.EdgeRouteBinding, wantPod string, block, unblock func()) {
 	t.Helper()
 	var client *http.Client
+	var observerCA string
 	started := time.Now().UTC()
+	if os.Getenv("FUGUE_TEST_VIP_OBSERVER_BINARY") != "" {
+		observerCA = filepath.Join(t.TempDir(), "rehearsal-ca.pem")
+	}
 	s, _, _ := bootstrapSignedGroupRoute(t, model.EdgeRouteIntent{
 		Hostname: route.Hostname, RouteKind: model.EdgeRouteKindPlatformDomain,
 		TenantID: route.TenantID, AppID: route.AppID, RuntimeID: route.RuntimeID,
@@ -41,7 +46,7 @@ func exerciseSignedVIPThroughCaddy(t *testing.T, binary string, route model.Edge
 		s.Config.APIURL = "http://127.0.0.1:1" // unavailable Core, without a DNS lookup
 		s.Config.CachePath = filepath.Join(t.TempDir(), "verified.json")
 		s.originServiceLiteralDial = (&net.Dialer{Timeout: 2 * time.Second}).DialContext
-		client = startSignedVIPCaddy(t, s, binary, route.Hostname)
+		client = startSignedVIPCaddy(t, s, binary, route.Hostname, observerCA)
 	})
 	bundle, ok := s.Bundle()
 	if !ok || len(bundle.Routes) != 1 || len(bundle.Routes[0].Upstreams) != 1 || s.Status().CaddyAppliedVersion != bundle.Version {
@@ -50,6 +55,31 @@ func exerciseSignedVIPThroughCaddy(t *testing.T, binary string, route model.Edge
 	wantIdentity := routeproof.OriginDispatchIdentity(route, route.Upstreams[0])
 	if wantIdentity == "" || routeproof.OriginDispatchIdentity(bundle.Routes[0], bundle.Routes[0].Upstreams[0]) != wantIdentity {
 		t.Fatal("signed publication changed the verified physical binding")
+	}
+	observeRetirement := func(ready bool) {
+		t.Helper()
+		observer := os.Getenv("FUGUE_TEST_VIP_OBSERVER_BINARY")
+		if observer == "" {
+			return
+		}
+		// Inputs come from the signed desired publication, not from the
+		// Worker proof endpoint. The observer obtains its own live proof.
+		fixture, err := json.Marshal(struct {
+			Route                    model.EdgeRouteBinding
+			Version, EdgeID, GroupID string
+			NotBefore                time.Time
+			Ready                    bool
+		}{bundle.Routes[0], bundle.Version, s.Config.EdgeID, s.Config.EdgeGroupID, started, ready})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(t.Context(), observer, "-test.run", "^TestOriginVIPRetirementThroughLiveCaddy$", "-test.v", "-test.timeout=15s")
+		cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+observerCA, "FUGUE_TEST_VIP_OBSERVER_CASE="+string(fixture))
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("live Controller retirement check ready=%t: %v\n%s", ready, err, output)
+		} else {
+			t.Logf("live Controller retirement check ready=%t: %s", ready, output)
+		}
 	}
 	request := func(method string, proof bool) *http.Response {
 		t.Helper()
@@ -92,21 +122,26 @@ func exerciseSignedVIPThroughCaddy(t *testing.T, binary string, route model.Edge
 		}
 	}
 	probe(true, false)
+	observeRetirement(false)
 	business(http.StatusOK)
 	probe(false, false)
 	probe(true, true)
+	observeRetirement(true)
 	block()
 	business(http.StatusGatewayTimeout)
 	probe(true, false)
+	observeRetirement(false)
 	unblock()
 	probe(true, false)
+	observeRetirement(false)
 	started = time.Now().UTC()
 	business(http.StatusOK)
 	probe(true, true)
+	observeRetirement(true)
 	t.Logf("signed authority -> Worker -> Caddy TLS -> revision VIP: real replacement reply verified; fault cleared dispatch evidence and one new successful request restored it (publication=%s)", bundle.Version)
 }
 
-func startSignedVIPCaddy(t *testing.T, s *Service, binary, host string) *http.Client {
+func startSignedVIPCaddy(t *testing.T, s *Service, binary, host, observerCA string) *http.Client {
 	t.Helper()
 	var listeners []net.Listener
 	for range 2 {
@@ -125,6 +160,12 @@ func startSignedVIPCaddy(t *testing.T, s *Service, binary, host string) *http.Cl
 	t.Cleanup(worker.Close)
 	state := t.TempDir()
 	cert, key := testCaddyTLSKeyPairAt(t, host, time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
+	if observerCA != "" {
+		ingress = "11.0.0.2:443" // bound to loopback in the isolated K3s container
+		if err := os.WriteFile(observerCA, []byte(cert+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for name, content := range map[string]string{
 		"tls.crt": cert, "tls.key": key,
 		"admin.json": fmt.Sprintf(`{"admin":{"listen":%q,"config":{"persist":false}},"apps":{}}`, admin),

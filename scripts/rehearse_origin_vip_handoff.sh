@@ -6,6 +6,7 @@ node=${1:?disposable local k3s container name}
 test_binary=${2:?Linux edge test binary}
 [[ "$node" == fugue-vip-admission-rehearsal ]]
 [[ "$(docker inspect --format '{{.Config.Image}}' "$node")" == rancher/k3s:* ]]
+[[ "$(docker inspect --format '{{index .Config.Labels "fugue.test.origin-vip"}}' "$node")" == disposable ]]
 kube() { docker exec -i "$node" kubectl "$@"; }
 namespace="vip-handoff-$(date +%s)"
 kube create namespace "$namespace"
@@ -153,10 +154,21 @@ if [[ -n "$caddy_binary" ]]; then
   docker exec "$node" chmod 0755 /tmp/fugue-rehearsal-caddy
   caddy_binary=/tmp/fugue-rehearsal-caddy
 fi
+observer_binary=${FUGUE_TEST_VIP_OBSERVER_BINARY:-}
+if [[ -n "$observer_binary" ]]; then
+  [[ -n "$caddy_binary" ]]
+  docker cp "$observer_binary" "$node:/tmp/fugue-vip-observer.test"
+  observer_binary=/tmp/fugue-vip-observer.test
+  # The production observer accepts only publicly routable IPv4/IPv6 and
+  # dials port 443. Put a fixture address on loopback inside this disposable
+  # network namespace; no probe to that address leaves the container.
+  docker exec "$node" ip addr add 11.0.0.2/32 dev lo
+fi
 # Keep the same Worker and publication alive across the VIP outage and
 # restoration so the test can confirm the fate of the previous receipt.
 docker exec -e "FUGUE_TEST_ISOLATED_ORIGIN_SERVICE=$ip:8080" -e "FUGUE_TEST_ISOLATED_ORIGIN_POD=$new_pod" \
   -e "FUGUE_TEST_ISOLATED_ORIGIN_FAULT=$namespace" -e "FUGUE_TEST_CADDY_BINARY=$caddy_binary" \
-  "$node" "$test_path" -test.run '^TestOriginVIPIsolatedCluster$' -test.v -test.timeout=60s
+  -e "FUGUE_TEST_VIP_OBSERVER_BINARY=$observer_binary" \
+  "$node" "$test_path" -test.run '^TestOriginVIPIsolatedCluster$' -test.v -test.timeout=90s
 [[ "$(dns_packets)" == "$dns_before" ]]
 echo 'isolated Worker run: no UDP or TCP DNS queries during actual VIP dispatch and fault recovery'
