@@ -174,7 +174,7 @@ func (s *Service) queueManagedPostgresAutoCPURequest(ctx context.Context, client
 	if err != nil || blocked {
 		return false, err
 	}
-	op, result, err := s.Store.CreateOperationWithResult(model.Operation{
+	op, result, err := s.queueAutomaticPostgresResize(ctx, client, snapshot, store.PostgresResizeProbeDirect, model.Operation{
 		TenantID: app.TenantID, AppID: app.ID, ServiceID: service.ID,
 		Type: model.OperationTypeDatabaseResize, RequestedByType: model.ActorTypeSystem,
 		RequestedByID: managedPostgresCPURequestActor(snapshot, current.CPUMilliCores),

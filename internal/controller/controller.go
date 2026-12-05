@@ -82,6 +82,8 @@ type Service struct {
 	appMail                        appmail.Scheduler
 	leadershipStatus               leadership.Status
 	imageTrackingMetrics           imagetracking.Metrics
+
+	managedPostgresResizePreflightProbe managedPostgresResizePreflightProbeFunc
 }
 
 type sourceImporter interface {

@@ -1,11 +1,14 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -165,8 +168,8 @@ func TestHandleGetAppImagesUsesRuntimeImageLocationEvidence(t *testing.T) {
 	if currentVersion.Status != appImageStatusAvailable {
 		t.Fatalf("expected runtime image location evidence to mark current image available, got %#v", currentVersion)
 	}
-	if !currentVersion.RedeploySupported {
-		t.Fatalf("expected current image with location evidence to be redeployable, got %#v", currentVersion)
+	if currentVersion.RedeploySupported || currentVersion.RedeployBlockedReason != "registry_digest_unavailable" {
+		t.Fatalf("location evidence alone must not allow registry redeploy, got %#v", currentVersion)
 	}
 	if currentVersion.DeleteSupported {
 		t.Fatalf("expected image without registry manifest to be non-deletable, got %#v", currentVersion)
@@ -498,6 +501,10 @@ func TestHandleGetAppImagesUsesDistributedCacheInventory(t *testing.T) {
 	}
 	if response.Versions[0].RedeploySupported || response.Versions[0].DeleteSupported {
 		t.Fatalf("expected distributed read inventory to expose no unsupported image actions, got %#v", response.Versions[0])
+	}
+	if version := response.Versions[0]; version.RedeployBlockedReason != "distributed_store_unsupported" ||
+		version.FreshReplicaObserved == nil || *version.FreshReplicaObserved {
+		t.Fatalf("size evidence is not a fresh digest-matched location: got %#v", version)
 	}
 	if response.Summary.TotalSizeBytes != 192 {
 		t.Fatalf("expected app distributed total 192, got %#v", response.Summary)
@@ -1066,6 +1073,57 @@ func TestHandleRedeployAppImageQueuesHistoricalDeploy(t *testing.T) {
 	}
 	if op.DesiredSource == nil || op.DesiredSource.ResolvedImageRef != oldImageRef {
 		t.Fatalf("expected desired source resolved image ref %q, got %#v", oldImageRef, op.DesiredSource)
+	}
+	want := cloneAppSpec(app.Spec)
+	want.Image = oldRuntimeImageRef
+	if !reflect.DeepEqual(*op.DesiredSpec, want) {
+		t.Fatalf("image redeploy must preserve the current app configuration: got %#v want %#v", *op.DesiredSpec, want)
+	}
+}
+
+func TestHandleRedeployAppImageRejectsUnsafePlans(t *testing.T) {
+	s, server, apiKey, _, _, app, registry, oldImageRef, _, _ := setupAppImagesTestServer(t)
+	target := "/v1/apps/" + app.ID + "/images/redeploy"
+	digest := registry.images[oldImageRef].Digest
+	for _, tc := range []struct{ hash, digest string }{
+		{model.AppSpecSHA256(app.Spec), "sha256:" + strings.Repeat("f", 64)},
+		{model.AppSpecSHA256(model.AppSpec{}), digest},
+	} {
+		body, err := json.Marshal(map[string]string{"image_ref": oldImageRef, "expected_digest": tc.digest})
+		if err != nil {
+			t.Fatal(err)
+		}
+		recorder := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, target, bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+apiKey)
+		req.Header.Set("If-Match", `"`+tc.hash+`"`)
+		server.Handler().ServeHTTP(recorder, req)
+		if recorder.Code != http.StatusPreconditionFailed {
+			t.Fatalf("stale plan returned %d: %s", recorder.Code, recorder.Body)
+		}
+	}
+	zero := 0
+	scale, err := s.CreateOperation(model.Operation{AppID: app.ID, TenantID: app.TenantID, Type: model.OperationTypeScale, DesiredReplicas: &zero})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped := cloneAppSpec(app.Spec)
+	stopped.Replicas = 0
+	if _, err := s.CompleteManagedOperationWithResult(scale.ID, "", "stopped", &stopped, nil); err != nil {
+		t.Fatal(err)
+	}
+	recorder := performJSONRequest(t, server, http.MethodPost, target, apiKey, map[string]any{"image_ref": oldImageRef, "expected_digest": digest})
+	if recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "app is stopped") {
+		t.Fatalf("stopped app returned %d: %s", recorder.Code, recorder.Body)
+	}
+	current, err := s.GetApp(app.ID)
+	if err != nil || current.Spec.Replicas != 0 {
+		t.Fatalf("rollback changed replica intent: %+v err=%v", current.Spec, err)
+	}
+	ops, err := s.ListOperationsByApp(app.TenantID, false, app.ID)
+	if err != nil || len(ops) != 3 {
+		t.Fatalf("rejected plans queued operations: %d err=%v", len(ops), err)
 	}
 }
 

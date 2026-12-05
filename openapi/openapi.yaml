@@ -9389,6 +9389,7 @@ paths:
     post:
       operationId: redeployAppImage
       summary: Redeploy App Image
+      description: Redeploys a registry-observed immutable digest while preserving the committed app configuration. Stopped applications and image stores without direct redeploy support are rejected.
       tags: [Apps]
       x-fugue-handler: handleRedeployAppImage
       security:
@@ -9415,6 +9416,8 @@ paths:
             schema:
               $ref: "#/components/schemas/AppImageRedeployRequest"
       responses:
+        '409':
+          $ref: "#/components/responses/ErrorResponse"
         '412':
           $ref: "#/components/responses/ErrorResponse"
         '202':
@@ -25250,6 +25253,15 @@ components:
         last_checked_at:
           type: string
           format: date-time
+        last_checked_commit_sha:
+          type: string
+          description: Repository HEAD observed by the latest source check, when known.
+        last_release_operation_id:
+          type: string
+          description: Exact build or deploy operation accepted by automatic source sync, independent of subsequent source checks.
+        last_release_commit_sha:
+          type: string
+          description: Target commit of last_release_operation_id.
         last_success_at:
           type: string
           format: date-time
@@ -29253,6 +29265,7 @@ components:
           type: string
         status:
           type: string
+          description: Image inventory observation, not proof that a deployment target can run the image.
         current:
           type: boolean
         size_bytes:
@@ -29278,6 +29291,12 @@ components:
           type: boolean
         redeploy_supported:
           type: boolean
+        redeploy_blocked_reason:
+          type: string
+          enum: [distributed_store_unsupported, registry_digest_unavailable, app_stopped]
+        fresh_replica_observed:
+          type: boolean
+          description: Whether distributed inventory has a fresh location matching the digest. Not a placement or readiness guarantee.
         last_deployed_at:
           type: string
           format: date-time
@@ -30092,6 +30111,10 @@ components:
           type: string
         registry_configured:
           type: boolean
+        desired_spec_hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: Committed app configuration observed while planning this inventory; quote this value in the redeploy If-Match header.
         reclaim_requires_gc:
           type: boolean
         reclaim_note:

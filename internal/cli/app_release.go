@@ -1137,17 +1137,31 @@ func (c *CLI) newAppReleaseRollbackCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			imageRef := ""
+			var candidate appImageVersion
 			if len(args) == 2 {
-				imageRef = strings.TrimSpace(args[1])
+				imageRef := strings.TrimSpace(args[1])
+				for _, version := range inventory.Versions {
+					if version.ImageRef == imageRef {
+						candidate = version
+						break
+					}
+				}
+				if candidate.ImageRef == "" {
+					return fmt.Errorf("image version %q is not in this app's inventory", imageRef)
+				}
+				if !candidate.RedeploySupported {
+					return fmt.Errorf("image version %q cannot be redeployed: %s", imageRef, appImageRedeployStatus(candidate))
+				}
 			} else {
-				candidate, err := defaultRollbackImage(inventory.Versions)
+				candidate, err = defaultRollbackImage(inventory.Versions)
 				if err != nil {
 					return err
 				}
-				imageRef = candidate.ImageRef
 			}
-			response, err := client.RedeployAppImage(app.ID, imageRef)
+			if candidate.Digest == "" || inventory.DesiredSpecHash == "" {
+				return fmt.Errorf("rollback requires an immutable image digest and committed configuration hash; refresh the inventory or update the Fugue API")
+			}
+			response, err := client.RedeployAppImageForSpec(app.ID, candidate.ImageRef, inventory.DesiredSpecHash, "", candidate.Digest)
 			if err != nil {
 				return err
 			}
@@ -1344,6 +1358,11 @@ func defaultRollbackImage(versions []appImageVersion) (appImageVersion, error) {
 		return left.After(right)
 	})
 	if len(candidates) == 0 {
+		for _, version := range versions {
+			if !version.Current && version.RedeployBlockedReason != "" {
+				return appImageVersion{}, fmt.Errorf("no previous redeployable release: %s", appImageRedeployStatus(version))
+			}
+		}
 		return appImageVersion{}, fmt.Errorf("no previous redeployable release is available")
 	}
 	return candidates[0], nil

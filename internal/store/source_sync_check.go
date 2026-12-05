@@ -34,7 +34,12 @@ func (s *Store) RecordAppSourceSyncCheck(ctx context.Context, app model.App, obs
 	if err != nil {
 		return false, err
 	}
-	observedJSON, err := json.Marshal(observed)
+	next := model.CloneAppSourceSyncStatus(observed)
+	if previous := app.Status.SourceSync; previous != nil && previous.Provider == next.Provider {
+		next.LastReleaseOperationID = previous.LastReleaseOperationID
+		next.LastReleaseCommitSHA = previous.LastReleaseCommitSHA
+	}
+	observedJSON, err := json.Marshal(next)
 	if err != nil {
 		return false, err
 	}

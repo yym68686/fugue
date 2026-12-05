@@ -245,7 +245,7 @@ func (s *Service) reconcileManagedPostgresAutoMemoryRequest(ctx context.Context,
 		// Queue through the existing store admission and database lifecycle lock.
 		// The executor records capability, init-floor, QoS and SQL failures as
 		// durable evidence; failed attempts back off instead of retry-storming.
-		op, result, err := s.Store.CreateOperationWithResult(model.Operation{
+		op, result, err := s.queueAutomaticPostgresResize(ctx, client, snapshot, store.PostgresResizeProbeDirect, model.Operation{
 			TenantID: app.TenantID, AppID: app.ID, ServiceID: service.ID,
 			Type: model.OperationTypeDatabaseResize, RequestedByType: model.ActorTypeSystem,
 			RequestedByID: managedPostgresMemoryActor(snapshot, current.MemoryMebibytes),

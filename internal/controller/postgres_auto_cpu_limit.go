@@ -286,7 +286,7 @@ func (s *Service) reconcileManagedPostgresAutoCPULimit(ctx context.Context, clie
 			logSkip("container_throttling_not_confirmed")
 			continue
 		}
-		op, result, err := s.Store.CreateOperationWithResult(model.Operation{
+		op, result, err := s.queueAutomaticPostgresResize(ctx, client, snapshot, store.PostgresResizeProbeSocket, model.Operation{
 			TenantID: app.TenantID, AppID: app.ID, ServiceID: service.ID, Type: model.OperationTypeDatabaseResize,
 			RequestedByType: model.ActorTypeSystem, RequestedByID: managedPostgresCPULimitActor(snapshot, current),
 			DesiredSpec: &model.AppSpec{Postgres: &model.AppPostgresSpec{RuntimeResources: target}},
@@ -298,7 +298,7 @@ func (s *Service) reconcileManagedPostgresAutoCPULimit(ctx context.Context, clie
 		if err == nil && result.Created && s.Logger != nil {
 			s.Logger.Printf("automatic PostgreSQL CPU limit upscale queued service=%s operation=%s from=%dm to=%dm", service.ID, op.ID, current, target.CPULimitMilliCores)
 		}
-		return err == nil, err
+		return err == nil && result.Created, err
 	}
 	return false, nil
 }

@@ -41,25 +41,31 @@ func (c *CLI) newAppSyncStatusCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			operations, err := client.ListOperations(app.ID)
-			if err != nil {
-				return err
-			}
-			var latest *model.Operation
-			if len(operations) > 0 {
-				op, err := latestOperation(operations)
+			originSource := model.AppOriginSource(app)
+			release := sourceSyncReleaseOperation(client, app)
+			deploy := sourceSyncDeployOperation(client, app, release)
+			if c.wantsJSON() {
+				var latest *model.Operation
+				operations, err := client.ListOperations(app.ID)
 				if err != nil {
 					return err
 				}
-				latest = &op
-			}
-			originSource := model.AppOriginSource(app)
-			if c.wantsJSON() {
+				if len(operations) > 0 {
+					op, err := latestOperation(operations)
+					if err != nil {
+						return err
+					}
+					latest = &op
+				}
 				payload := map[string]any{
-					"app":            app,
-					"sync_supported": originSource != nil,
-					"origin_source":  originSource,
-					"latest":         latest,
+					"app":                    app,
+					"sync_supported":         originSource != nil,
+					"origin_source":          originSource,
+					"latest":                 latest,
+					"latest_scope":           "application",
+					"source_check":           app.Status.SourceSync,
+					"sync_release_operation": release,
+					"sync_deploy_operation":  deploy,
 				}
 				return c.writeJSON(payload)
 			}
@@ -81,17 +87,65 @@ func (c *CLI) newAppSyncStatusCommand() *cobra.Command {
 			if app.Status.SourceSync != nil {
 				pairs = append(pairs, appSourceSyncStatusPairs(app.Status.SourceSync)...)
 			}
-			if latest != nil {
+			if release != nil {
 				pairs = append(pairs,
-					kvPair{Key: "last_operation_id", Value: latest.ID},
-					kvPair{Key: "last_operation_type", Value: latest.Type},
-					kvPair{Key: "last_operation_status", Value: latest.Status},
-					kvPair{Key: "last_operation_updated_at", Value: formatTime(latest.UpdatedAt)},
+					kvPair{Key: "sync_release_operation_type", Value: release.Type},
+					kvPair{Key: "sync_release_operation_status", Value: release.Status},
+					kvPair{Key: "sync_release_operation_updated_at", Value: formatTime(release.UpdatedAt)},
+				)
+			}
+			if deploy != nil {
+				pairs = append(pairs,
+					kvPair{Key: "sync_deploy_operation_id", Value: deploy.ID},
+					kvPair{Key: "sync_deploy_operation_status", Value: deploy.Status},
 				)
 			}
 			return writeKeyValues(c.stdout, pairs...)
 		},
 	}
+}
+
+func sourceSyncReleaseOperation(client *Client, app model.App) *model.Operation {
+	status := app.Status.SourceSync
+	if status == nil || status.LastReleaseOperationID == "" || status.LastReleaseCommitSHA == "" {
+		return nil
+	}
+	op, err := client.GetOperation(status.LastReleaseOperationID)
+	if err != nil || !matchesSourceSyncRelease(app, op) {
+		return nil
+	}
+	return &op
+}
+
+func matchesSourceSyncRelease(app model.App, op model.Operation) bool {
+	status := app.Status.SourceSync
+	return status != nil && op.ID == status.LastReleaseOperationID && matchesSourceSyncTarget(app, op)
+}
+
+func matchesSourceSyncTarget(app model.App, op model.Operation) bool {
+	status := app.Status.SourceSync
+	return status != nil && op.AppID == app.ID && op.TenantID == app.TenantID &&
+		op.RequestedByType == model.ActorTypeBootstrap && op.RequestedByID == model.OperationRequestedByGitHubSyncController &&
+		(op.Type == model.OperationTypeImport || op.Type == model.OperationTypeDeploy) &&
+		op.DesiredOriginSource != nil && strings.EqualFold(op.DesiredOriginSource.CommitSHA, status.LastReleaseCommitSHA)
+}
+
+func sourceSyncDeployOperation(client *Client, app model.App, release *model.Operation) *model.Operation {
+	if release == nil || release.ID == "" {
+		return nil
+	}
+	if release.Type == model.OperationTypeDeploy {
+		return release
+	}
+	id := release.QueuedDeployOperationID
+	if id == "" {
+		return nil
+	}
+	op, err := client.GetOperation(id)
+	if err != nil || op.ID != id || op.Type != model.OperationTypeDeploy || !matchesSourceSyncTarget(app, op) {
+		return nil
+	}
+	return &op
 }
 
 func (c *CLI) newAppSyncRunCommand() *cobra.Command {
@@ -233,6 +287,9 @@ func appSourceSyncStatusPairs(status *model.AppSourceSyncStatus) []kvPair {
 		{Key: "source_sync_phase", Value: strings.TrimSpace(status.Phase)},
 		{Key: "source_sync_failures", Value: fmt.Sprintf("%d", status.ConsecutiveFailures)},
 		{Key: "source_sync_last_checked_at", Value: formatOptionalTimePtr(status.LastCheckedAt)},
+		{Key: "source_sync_last_checked_commit_sha", Value: status.LastCheckedCommitSHA},
+		{Key: "sync_release_operation_id", Value: status.LastReleaseOperationID},
+		{Key: "sync_release_commit_sha", Value: status.LastReleaseCommitSHA},
 		{Key: "source_sync_last_success_at", Value: formatOptionalTimePtr(status.LastSuccessAt)},
 		{Key: "source_sync_last_error_at", Value: formatOptionalTimePtr(status.LastErrorAt)},
 		{Key: "source_sync_last_error_code", Value: strings.TrimSpace(status.LastErrorCode)},

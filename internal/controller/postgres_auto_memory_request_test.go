@@ -355,6 +355,7 @@ func TestReconcileManagedPostgresAutoMemoryQueuesIndependentlyOfAppMode(t *testi
 	f := newManagedPostgresResizeExecutorFixture(t)
 	namespace := runtime.NamespaceForTenant(tenant.ID)
 	f.snapshot.Cluster.Metadata.Name = service.Spec.Postgres.ServiceName
+	f.snapshot.Cluster.Metadata.Labels = map[string]string{runtime.FugueLabelBackingServiceID: service.ID}
 	f.snapshot.Cluster.Status.SystemID = "system-id"
 	f.snapshot.Observation.Namespace = namespace
 	f.snapshot.Observation.ContainerStartedAt = time.Now().Add(-72 * time.Hour).UTC().Format(time.RFC3339)
@@ -392,6 +393,9 @@ func TestReconcileManagedPostgresAutoMemoryQueuesIndependentlyOfAppMode(t *testi
 	defer server.Close()
 	client := &kubeClient{client: server.Client(), baseURL: server.URL}
 	s := &Service{Store: st, Config: config.ControllerConfig{KubectlApply: true, ManagedPostgresInPlaceResize: config.ManagedPostgresInPlaceResizeConfig{Enabled: true, MemoryRequestDownscaleEnabled: true}}}
+	s.managedPostgresResizePreflightProbe = func(context.Context, *kubeClient, string, model.AppPostgresSpec, managedPostgresResizeSnapshot) error {
+		return nil
+	}
 	if queued, err := s.reconcileManagedPostgresAutoMemoryRequest(context.Background(), client, app); err != nil || queued || reads != 0 {
 		t.Fatalf("disabled policy processed database: queued=%v reads=%d err=%v", queued, reads, err)
 	}
@@ -407,7 +411,7 @@ func TestReconcileManagedPostgresAutoMemoryQueuesIndependentlyOfAppMode(t *testi
 	if op.Type != model.OperationTypeDatabaseResize || op.ServiceID != service.ID || op.DesiredSpec.Postgres.RuntimeResources.MemoryMebibytes != 768 || op.RequestedByID != managedPostgresMemoryActor(f.snapshot, 1024) {
 		t.Fatalf("unexpected operation %+v", op)
 	}
-	if queued, err := s.reconcileManagedPostgresAutoMemoryRequest(context.Background(), client, app); err != nil || queued || reads != 2 {
+	if queued, err := s.reconcileManagedPostgresAutoMemoryRequest(context.Background(), client, app); err != nil || queued || reads != 6 {
 		t.Fatalf("active operation not deduplicated: queued=%v reads=%d err=%v", queued, reads, err)
 	}
 	stored, err := st.GetBackingService(service.ID)

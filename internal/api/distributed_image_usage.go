@@ -252,6 +252,7 @@ func (s *Server) buildDistributedAppImageInventory(
 		Response: appImageInventoryResponse{
 			AppID:              app.ID,
 			RegistryConfigured: false,
+			DesiredSpecHash:    model.AppSpecSHA256(app.Spec),
 			ReclaimNote:        distributedImageReclaimNote,
 			MeasurementStatus:  projectImageUsageMeasurementUnavailable,
 			MeasurementNote:    distributedImageUsageMeasurementNote,
@@ -327,6 +328,8 @@ func (s *Server) buildDistributedAppImageInventory(
 			SizeMeasurementReasons: append([]string(nil), measurement.Reasons...),
 			DeleteSupported:        false,
 			RedeploySupported:      false,
+			RedeployBlockedReason:  "distributed_store_unsupported",
+			FreshReplicaObserved:   &measurement.FreshReplicaObserved,
 			LastDeployedAt:         cloneTimePointer(candidate.LastDeployedAt),
 			Source:                 sanitizeAppSourceForAPI(&candidate.Source),
 		}

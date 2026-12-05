@@ -117,16 +117,16 @@ func (s *Service) recordGitHubSourceSyncFailure(ctx context.Context, app model.A
 	)
 }
 
-func (s *Service) recordGitHubSourceSyncSuccess(ctx context.Context, app model.App, now time.Time) bool {
+func (s *Service) recordGitHubSourceSyncSuccess(ctx context.Context, app model.App, now time.Time, commit string) bool {
 	var preview *model.AppSourceTopologyPreview
 	if app.Status.SourceSync != nil {
 		preview = app.Status.SourceSync.Topology
 	}
-	return s.recordGitHubSourceSyncWithTopology(ctx, app, now, preview)
+	return s.recordGitHubSourceSyncWithTopology(ctx, app, now, commit, preview)
 }
 
-func (s *Service) recordGitHubSourceSyncWithTopology(ctx context.Context, app model.App, now time.Time, preview *model.AppSourceTopologyPreview) bool {
-	status := &model.AppSourceSyncStatus{Provider: model.AppSourceSyncProviderGitHub, Phase: model.AppSourceSyncPhaseOK, LastCheckedAt: &now, LastSuccessAt: &now}
+func (s *Service) recordGitHubSourceSyncWithTopology(ctx context.Context, app model.App, now time.Time, commit string, preview *model.AppSourceTopologyPreview) bool {
+	status := &model.AppSourceSyncStatus{Provider: model.AppSourceSyncProviderGitHub, Phase: model.AppSourceSyncPhaseOK, LastCheckedAt: &now, LastSuccessAt: &now, LastCheckedCommitSHA: commit}
 	status.Topology = preview
 	if preview != nil && (preview.Phase == "needs_confirmation" || preview.Phase == "retrying") {
 		status.Phase = model.AppSourceSyncPhaseDegraded

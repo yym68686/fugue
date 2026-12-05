@@ -99,6 +99,9 @@ func TestReconcileManagedPostgresAutoCPUQueuesGuardedOperation(t *testing.T) {
 	defer server.Close()
 	client := &kubeClient{client: server.Client(), baseURL: server.URL}
 	s := &Service{Store: st, Config: config.ControllerConfig{KubectlApply: true, ManagedPostgresInPlaceResize: config.ManagedPostgresInPlaceResizeConfig{Enabled: true}}}
+	s.managedPostgresResizePreflightProbe = func(context.Context, *kubeClient, string, model.AppPostgresSpec, managedPostgresResizeSnapshot) error {
+		return nil
+	}
 	if queued, err := s.reconcileManagedPostgresAutoCPURequest(context.Background(), client, app); err != nil || queued || reads.Load() != 0 {
 		t.Fatalf("disabled database policy processed: queued=%v reads=%d err=%v", queued, reads.Load(), err)
 	}
@@ -120,8 +123,8 @@ func TestReconcileManagedPostgresAutoCPUQueuesGuardedOperation(t *testing.T) {
 	if err != nil || stored.Spec.Postgres.RuntimeResources != nil {
 		t.Fatalf("unverified runtime target persisted: err=%v", err)
 	}
-	if reads.Load() != 2 {
-		t.Fatalf("expected only Cluster and Pod reads, got %d", reads.Load())
+	if reads.Load() != 6 {
+		t.Fatalf("expected Cluster and Pod reads before, during and after the probe, got %d", reads.Load())
 	}
 }
 

@@ -65,6 +65,8 @@ type appImageVersion struct {
 	ReclaimableSizeBytes   int64            `json:"reclaimable_size_bytes,omitempty"`
 	DeleteSupported        bool             `json:"delete_supported"`
 	RedeploySupported      bool             `json:"redeploy_supported"`
+	RedeployBlockedReason  string           `json:"redeploy_blocked_reason,omitempty"`
+	FreshReplicaObserved   *bool            `json:"fresh_replica_observed,omitempty"`
 	LastDeployedAt         *time.Time       `json:"last_deployed_at,omitempty"`
 	Source                 *model.AppSource `json:"source,omitempty"`
 }
@@ -72,6 +74,7 @@ type appImageVersion struct {
 type appImageInventoryResponse struct {
 	AppID              string            `json:"app_id"`
 	RegistryConfigured bool              `json:"registry_configured"`
+	DesiredSpecHash    string            `json:"desired_spec_hash,omitempty"`
 	ReclaimRequiresGC  bool              `json:"reclaim_requires_gc"`
 	ReclaimNote        string            `json:"reclaim_note,omitempty"`
 	MeasurementStatus  string            `json:"measurement_status,omitempty"`
@@ -990,7 +993,7 @@ func (c *Client) RedeployAppImageForSpec(id, imageRef, specHash string, idempote
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("If-Match", `"`+strings.TrimSpace(specHash)+`"`)
-	if len(idempotencyKey) > 0 {
+	if len(idempotencyKey) > 0 && idempotencyKey[0] != "" {
 		req.Header.Set("Idempotency-Key", idempotencyKey[0])
 		req.GetBody = nil
 	}

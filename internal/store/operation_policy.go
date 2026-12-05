@@ -22,6 +22,7 @@ type operationCreatePolicy struct {
 	AllowOOMRightSizingDeploy                     bool
 	AllowAppMemoryLimitResize                     bool
 	AllowAutomaticResourceSizing                  bool
+	PostgresResizePreflight                       *managedPostgresResizePreflight
 }
 
 type operationCreateOutcome struct {

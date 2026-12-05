@@ -3527,6 +3527,15 @@ WHERE app_id = $1
 	if err := pgValidateOperationRuntimeReservationsTx(ctx, tx, app.ProjectID, op); err != nil {
 		return model.Operation{}, operationCreateOutcome{}, err
 	}
+	if policy.PostgresResizePreflight != nil {
+		blocked, err := s.pgCheckAutomaticPostgresResizePreflight(ctx, tx, app, op, policy.PostgresResizePreflight)
+		if err != nil {
+			return model.Operation{}, operationCreateOutcome{}, err
+		}
+		if blocked {
+			return model.Operation{}, operationCreateOutcome{}, tx.Commit()
+		}
+	}
 
 	now := time.Now().UTC()
 	op.DesiredSpec = cloneAppSpec(op.DesiredSpec)
@@ -3623,6 +3632,15 @@ INSERT INTO fugue_operations (id, tenant_id, type, status, execution_mode, reque
 	}
 	if err := applyInFlightOperationToAppModel(&app, &op); err != nil {
 		return model.Operation{}, operationCreateOutcome{}, err
+	}
+	if status := app.Status.SourceSync; status != nil &&
+		op.RequestedByType == model.ActorTypeBootstrap && op.RequestedByID == model.OperationRequestedByGitHubSyncController &&
+		(op.Type == model.OperationTypeImport || op.Type == model.OperationTypeDeploy) &&
+		op.DesiredOriginSource != nil && status.Provider == model.AppSourceSyncProviderGitHub &&
+		status.LastCheckedCommitSHA != "" && strings.EqualFold(op.DesiredOriginSource.CommitSHA, status.LastCheckedCommitSHA) {
+		// Persist the check's operation in the same transaction as admission.
+		status.LastReleaseOperationID = op.ID
+		status.LastReleaseCommitSHA = op.DesiredOriginSource.CommitSHA
 	}
 	if err := s.pgUpdateAppTx(ctx, tx, app); err != nil {
 		return model.Operation{}, operationCreateOutcome{}, err

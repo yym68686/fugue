@@ -63,6 +63,8 @@ type appImageVersion struct {
 	ReclaimableSizeBytes   int64            `json:"reclaimable_size_bytes,omitempty"`
 	DeleteSupported        bool             `json:"delete_supported"`
 	RedeploySupported      bool             `json:"redeploy_supported"`
+	RedeployBlockedReason  string           `json:"redeploy_blocked_reason,omitempty"`
+	FreshReplicaObserved   *bool            `json:"fresh_replica_observed,omitempty"`
 	LastDeployedAt         *time.Time       `json:"last_deployed_at,omitempty"`
 	Source                 *model.AppSource `json:"source,omitempty"`
 }
@@ -70,6 +72,7 @@ type appImageVersion struct {
 type appImageInventoryResponse struct {
 	AppID              string            `json:"app_id"`
 	RegistryConfigured bool              `json:"registry_configured"`
+	DesiredSpecHash    string            `json:"desired_spec_hash,omitempty"`
 	ReclaimRequiresGC  bool              `json:"reclaim_requires_gc"`
 	ReclaimNote        string            `json:"reclaim_note,omitempty"`
 	MeasurementStatus  string            `json:"measurement_status,omitempty"`
@@ -265,13 +268,29 @@ func (s *Server) handleRedeployAppImage(w http.ResponseWriter, r *http.Request) 
 	if !valid {
 		return
 	}
+	app, allowed := s.loadAuthorizedAppMetadata(w, r, principal)
+	if !allowed {
+		return
+	}
+	if strings.EqualFold(strings.TrimSpace(s.imageStoreMode), projectImageUsageModeDistributed) {
+		httpx.WriteError(w, http.StatusConflict, "direct image redeploy is not supported in distributed image storage")
+		return
+	}
 	if !s.appImageInventoryConfigured() {
 		httpx.WriteError(w, http.StatusBadRequest, "internal registry image inventory is not configured")
 		return
 	}
-
-	app, allowed := s.loadAuthorizedAppMetadata(w, r, principal)
-	if !allowed {
+	if expected == "" && r.Header.Get("Idempotency-Key") == "" {
+		// Preserve legacy requests while still fencing the snapshot from load
+		// through admission; updated clients bind their earlier plan instead.
+		expected = model.AppSpecSHA256(app.Spec)
+	}
+	if expected != "" && expected != model.AppSpecSHA256(app.Spec) && r.Header.Get("Idempotency-Key") == "" {
+		httpx.WriteError(w, http.StatusPreconditionFailed, "app intent changed; refresh the image plan")
+		return
+	}
+	if app.Spec.Replicas <= 0 {
+		httpx.WriteError(w, http.StatusConflict, "cannot redeploy an image while the app is stopped")
 		return
 	}
 	var req struct {
@@ -307,7 +326,7 @@ func (s *Server) handleRedeployAppImage(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if !version.Response.RedeploySupported {
-		httpx.WriteError(w, http.StatusConflict, "image version is not available in the registry")
+		httpx.WriteError(w, http.StatusConflict, "image version has no verified immutable registry digest")
 		return
 	}
 
@@ -315,18 +334,7 @@ func (s *Server) handleRedeployAppImage(w http.ResponseWriter, r *http.Request) 
 	source.ResolvedImageRef = strings.TrimSpace(version.Candidate.ImageRef)
 
 	spec := cloneAppSpec(app.Spec)
-	if runtimeImageRef := s.runtimeImageRefFromManagedRefWithDigest(version.Candidate.ImageRef, version.Response.Digest); runtimeImageRef != "" {
-		spec.Image = runtimeImageRef
-	} else if strings.TrimSpace(version.Candidate.RuntimeImageRef) != "" {
-		spec.Image = strings.TrimSpace(version.Candidate.RuntimeImageRef)
-	} else if runtimeImageRef := s.runtimeImageRefFromManagedRef(version.Candidate.ImageRef); runtimeImageRef != "" {
-		spec.Image = runtimeImageRef
-	} else {
-		spec.Image = strings.TrimSpace(version.Candidate.ImageRef)
-	}
-	if spec.Replicas < 1 {
-		spec.Replicas = 1
-	}
+	spec.Image = s.runtimeImageRefFromManagedRefWithDigest(version.Candidate.ImageRef, version.Response.Digest)
 
 	op, err := s.createAppOperationWithPrecondition(r, model.Operation{
 		TenantID:            app.TenantID,
@@ -512,6 +520,7 @@ func (s *Server) buildAppImageInventory(
 		Response: appImageInventoryResponse{
 			AppID:              app.ID,
 			RegistryConfigured: s.appImageInventoryConfigured(),
+			DesiredSpecHash:    model.AppSpecSHA256(app.Spec),
 			MeasurementStatus:  projectImageUsageMeasurementComplete,
 			Versions:           []appImageVersion{},
 		},
@@ -521,14 +530,14 @@ func (s *Server) buildAppImageInventory(
 		StaleBlobSizes:       make(map[string]int64),
 		ReclaimableBlobSizes: make(map[string]int64),
 	}
-	if !inventory.Response.RegistryConfigured {
-		if strings.EqualFold(strings.TrimSpace(s.imageStoreMode), "distributed") {
-			evidence, err := s.loadDistributedImageUsageEvidence(ctx, []model.App{app})
-			if err != nil {
-				return builtAppImageInventory{}, err
-			}
-			return s.buildDistributedAppImageInventory(app, ops, evidence), nil
+	if strings.EqualFold(strings.TrimSpace(s.imageStoreMode), projectImageUsageModeDistributed) {
+		evidence, err := s.loadDistributedImageUsageEvidence(ctx, []model.App{app})
+		if err != nil {
+			return builtAppImageInventory{}, err
 		}
+		return s.buildDistributedAppImageInventory(app, ops, evidence), nil
+	}
+	if !inventory.Response.RegistryConfigured {
 		inventory.Response.MeasurementStatus = projectImageUsageMeasurementUnavailable
 		inventory.Response.MeasurementNote = "managed image registry inventory is not configured"
 		inventory.Response.MeasurementReasons = []string{projectImageUsageReasonRegistryNotConfigured}
@@ -650,7 +659,6 @@ func (s *Server) buildAppImageInventory(
 			version.SizeMeasurementStatus = projectImageUsageMeasurementComplete
 			version.SizeMeasurementReasons = nil
 			version.DeleteSupported = !candidate.Current
-			version.RedeploySupported = true
 		} else if locationEvidence, ok := locationEvidenceByImageRef[candidate.ImageRef]; ok {
 			version.Status = appImageStatusAvailable
 			version.Digest = strings.TrimSpace(locationEvidence.Digest)
@@ -664,7 +672,13 @@ func (s *Server) buildAppImageInventory(
 					[]string{projectImageUsageReasonMissingSizeEvidence},
 				)
 			}
+		}
+		version.RedeployBlockedReason = "registry_digest_unavailable"
+		if app.Spec.Replicas <= 0 {
+			version.RedeployBlockedReason = "app_stopped"
+		} else if inspectResult.Exists && s.runtimeImageRefFromManagedRefWithDigest(candidate.ImageRef, inspectResult.Digest) != "" {
 			version.RedeploySupported = true
+			version.RedeployBlockedReason = ""
 		}
 		inventory.Response.Versions = append(inventory.Response.Versions, version)
 		inventory.VersionByImageRef[candidate.ImageRef] = builtAppImageVersion{

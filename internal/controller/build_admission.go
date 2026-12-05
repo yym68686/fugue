@@ -54,7 +54,7 @@ func (s *Service) githubBuildOOMAdmission(ctx context.Context, app model.App, so
 		return true, nil
 	}
 	now := s.gitHubSyncNow()
-	_, err = s.Store.RecordAppSourceSyncCheck(ctx, app, &model.AppSourceSyncStatus{Provider: model.AppSourceSyncProviderGitHub, Phase: model.AppSourceSyncPhaseDegraded, LastCheckedAt: &now, LastSuccessAt: &now, LastErrorAt: &now, LastErrorCode: "builder_memory_not_increased", LastErrorMessage: rejection.Error()})
+	_, err = s.Store.RecordAppSourceSyncCheck(ctx, app, &model.AppSourceSyncStatus{Provider: model.AppSourceSyncProviderGitHub, Phase: model.AppSourceSyncPhaseDegraded, LastCheckedAt: &now, LastCheckedCommitSHA: source.CommitSHA, LastSuccessAt: &now, LastErrorAt: &now, LastErrorCode: "builder_memory_not_increased", LastErrorMessage: rejection.Error()})
 	if err != nil {
 		return false, fmt.Errorf("record build admission block: %w", err)
 	}

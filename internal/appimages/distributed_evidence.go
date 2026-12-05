@@ -1,6 +1,7 @@
 package appimages
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -139,13 +140,14 @@ func (e DistributedEvidence) ObservedAtForApp(appID string) time.Time {
 // DistributedMeasurement is the response-facing result. The snapshot's
 // indexes, evidence rows and conflict bookkeeping stay private to this domain.
 type DistributedMeasurement struct {
-	Digest           string
-	SizeBytes        int64
-	HasSize          bool
-	Available        bool
-	HadFreshEvidence bool
-	Status           string
-	Reasons          []string
+	Digest               string
+	SizeBytes            int64
+	HasSize              bool
+	Available            bool
+	HadFreshEvidence     bool
+	FreshReplicaObserved bool
+	Status               string
+	Reasons              []string
 }
 
 func (e DistributedEvidence) Measure(appID string, candidate Candidate) DistributedMeasurement {
@@ -156,8 +158,12 @@ func (e DistributedEvidence) Measure(appID string, candidate Candidate) Distribu
 		HasSize:          result.hasSize,
 		Available:        result.hasEvidence(),
 		HadFreshEvidence: result.hadFreshEvidence,
-		Status:           distributedMeasurementStatus(result),
-		Reasons:          result.reasons,
+		FreshReplicaObserved: result.digest != "" && !result.digestConflict && len(result.locations) > 0 &&
+			slices.ContainsFunc(result.locations, func(location model.ImageLocation) bool {
+				return strings.EqualFold(result.digest, firstNonEmptyDistributedDigest(location.Digest, ManagedImageDigest(location.ImageRef)))
+			}),
+		Status:  distributedMeasurementStatus(result),
+		Reasons: result.reasons,
 	}
 }
 

@@ -316,16 +316,25 @@ func writeAppImageTable(w io.Writer, versions []appImageVersion) error {
 		return strings.Compare(rightTime, leftTime) < 0
 	})
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(tw, "IMAGE\tCURRENT\tSTATUS\tSIZE\tRECLAIMABLE\tLAST_DEPLOYED"); err != nil {
+	if _, err := fmt.Fprintln(tw, "IMAGE\tCURRENT\tINVENTORY\tFRESH_REPLICA\tREDEPLOY\tSIZE\tRECLAIMABLE\tLAST_DEPLOYED"); err != nil {
 		return err
 	}
 	for _, version := range sorted {
+		replica := "-"
+		if version.FreshReplicaObserved != nil {
+			replica = "not observed"
+			if *version.FreshReplicaObserved {
+				replica = "observed"
+			}
+		}
 		if _, err := fmt.Fprintf(
 			tw,
-			"%s\t%t\t%s\t%s\t%s\t%s\n",
+			"%s\t%t\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			version.ImageRef,
 			version.Current,
 			version.Status,
+			replica,
+			appImageRedeployStatus(version),
 			formatBytes(version.SizeBytes),
 			formatBytes(version.ReclaimableSizeBytes),
 			formatOptionalTimePtr(version.LastDeployedAt),
@@ -334,6 +343,22 @@ func writeAppImageTable(w io.Writer, versions []appImageVersion) error {
 		}
 	}
 	return tw.Flush()
+}
+
+func appImageRedeployStatus(version appImageVersion) string {
+	if version.RedeploySupported {
+		return "supported"
+	}
+	switch version.RedeployBlockedReason {
+	case "distributed_store_unsupported":
+		return "unsupported in distributed storage"
+	case "registry_digest_unavailable":
+		return "no verified registry digest"
+	case "app_stopped":
+		return "app stopped"
+	default:
+		return "unsupported"
+	}
 }
 
 func writeAppImageTrackingSummary(w io.Writer, tracking model.AppImageTracking) error {

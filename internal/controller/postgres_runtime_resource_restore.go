@@ -254,7 +254,7 @@ func (s *Service) reconcilePostgresRuntimeResources(ctx context.Context, client 
 		if len(recent) > 0 && recent[0].UpdatedAt.After(time.Now().Add(-6*time.Hour)) {
 			continue
 		}
-		op, result, err := s.Store.CreateOperationWithResult(model.Operation{
+		op, result, err := s.queueAutomaticPostgresResize(ctx, client, snapshot, store.PostgresResizeProbeDirect, model.Operation{
 			TenantID: app.TenantID, AppID: app.ID, ServiceID: service.ID, Type: model.OperationTypeDatabaseResize,
 			RequestedByType: model.ActorTypeSystem, RequestedByID: actor,
 			DesiredSpec: &model.AppSpec{Postgres: &model.AppPostgresSpec{RuntimeResources: pg.RuntimeResources}},

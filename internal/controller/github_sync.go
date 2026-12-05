@@ -78,7 +78,7 @@ func (s *Service) syncGitHubApps(ctx context.Context) error {
 		}
 		latestCommit, resolvedBranch := strings.TrimSpace(head.commit), head.branch
 		if latestCommit == "" {
-			s.recordGitHubSourceSyncSuccess(ctx, app, currentTime)
+			s.recordGitHubSourceSyncSuccess(ctx, app, currentTime, latestCommit)
 			continue
 		}
 		var release gitHubTopologyRelease
@@ -89,7 +89,7 @@ func (s *Service) syncGitHubApps(ctx context.Context) error {
 				release.preview = previous.Topology
 			case latestCommit == originSource.CommitSHA && previous.Topology.Phase == "ready" &&
 				app.Spec.ComposeRuntime != nil && app.Spec.ComposeRuntime.GitHubTopologyManaged:
-				s.recordGitHubSourceSyncSuccess(ctx, app, currentTime)
+				s.recordGitHubSourceSyncSuccess(ctx, app, currentTime, latestCommit)
 				continue
 			}
 		}
@@ -97,7 +97,7 @@ func (s *Service) syncGitHubApps(ctx context.Context) error {
 			release, planned = s.gitHubTopologyReleasePlans(ctx, app, originSource, resolvedBranch, latestCommit, families, topologies)
 			planned = planned && release.preview.Phase != "no_descriptor"
 		}
-		if !s.recordGitHubSourceSyncWithTopology(ctx, app, currentTime, release.preview) {
+		if !s.recordGitHubSourceSyncWithTopology(ctx, app, currentTime, latestCommit, release.preview) {
 			continue
 		}
 		if (planned && release.checks == nil) ||

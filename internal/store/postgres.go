@@ -1342,6 +1342,15 @@ var postgresSchemaStatements = []string{
 		created_at TIMESTAMPTZ NOT NULL,
 		updated_at TIMESTAMPTZ NOT NULL
 	)`,
+	`CREATE TABLE IF NOT EXISTS fugue_postgres_resize_preflight (
+		tenant_id TEXT NOT NULL REFERENCES fugue_tenants(id) ON DELETE CASCADE,
+		service_id TEXT NOT NULL REFERENCES fugue_backing_services(id) ON DELETE CASCADE,
+		probe_path TEXT NOT NULL,
+		primary_identity TEXT NOT NULL,
+		reason TEXT NOT NULL,
+		retry_at TIMESTAMPTZ NOT NULL,
+		PRIMARY KEY (tenant_id, service_id, probe_path)
+	)`,
 	`ALTER TABLE fugue_backing_services ADD COLUMN IF NOT EXISTS current_runtime_started_at TIMESTAMPTZ NULL`,
 	`ALTER TABLE fugue_backing_services ADD COLUMN IF NOT EXISTS current_runtime_ready_at TIMESTAMPTZ NULL`,
 	`CREATE UNIQUE INDEX IF NOT EXISTS idx_fugue_backing_services_tenant_project_name_ci ON fugue_backing_services (tenant_id, project_id, lower(name))`,
