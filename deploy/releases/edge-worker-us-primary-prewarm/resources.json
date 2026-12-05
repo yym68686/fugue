@@ -78,7 +78,7 @@
                   "-ec"
                 ],
                 "args": [
-                  "umask 077\ncd /var/run/fugue/edge-identity\nprintf '%s\\n' \"$POD_NODE\" >edge_id\nprintf '%s\\n' \"$POD_GROUP\" >edge_group_id\nprintf '%s\\n' \"$POD_UID\" >instance_uid\nprintf '%s\\n' \"$POD_SOURCE\" >release_epoch\nprintf '%s\\n' a >slot\nprintf '%s\\n' '{' ' admin 127.0.0.1:2019' ' persist_config off' '}' >/tmp/Caddyfile\ncaddy start --config /tmp/Caddyfile --adapter caddyfile\ntrap 'caddy stop --address 127.0.0.1:2019 >/dev/null 2>&1 || true' EXIT\nfugue-edge check-private-prewarm\n"
+                  "umask 077\ncd /var/run/fugue/edge-identity\nprintf '%s\\n' \"$POD_NODE\" >edge_id\nprintf '%s\\n' \"$POD_GROUP\" >edge_group_id\nprintf '%s\\n' \"$POD_UID\" >instance_uid\nprintf '%s\\n' \"$POD_SOURCE\" >release_epoch\nprintf '%s\\n' b >slot\nprintf '%s\\n' '{' ' admin 127.0.0.1:2019' ' persist_config off' '}' >/tmp/Caddyfile\ncaddy start --config /tmp/Caddyfile --adapter caddyfile\ntrap 'caddy stop --address 127.0.0.1:2019 >/dev/null 2>&1 || true' EXIT\nfugue-edge check-private-prewarm\n"
                 ],
                 "securityContext": {
                   "allowPrivilegeEscalation": false,
@@ -152,7 +152,7 @@
                   },
                   {
                     "name": "FUGUE_EDGE_PREWARM_PREDECESSOR",
-                    "value": "vps-591f4447@sha256:01a95e8859a6d46e6ed869dcf0536104b5d401263590b4fdff430e149631ad19"
+                    "value": "vps-591f4447@sha256:4c3082f0d1fa20cc786f86be4944db4fdb0bfa8c7b9c4192b40e28332613c041"
                   },
                   {
                     "name": "FUGUE_EDGE_ROUTE_BUNDLE_URL",
