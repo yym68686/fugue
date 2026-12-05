@@ -37,12 +37,19 @@ func TestPassiveASNWorkerMigrationPreservesExistingWriterAndCheckpoint(t *testin
 			t.Fatal(err)
 		}
 		if pass == 0 {
+			exec(`INSERT INTO fugue_passive_asn.comparison_trial_acl VALUES
+				('11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222', 'test_reader', true)`)
 			// Model an old active-epoch publisher and a new legacy publisher
 			// independently retaining progress when the schema job is retried.
 			exec(`INSERT INTO fugue_passive_asn.route_inventory VALUES
 				(true, 3, now(), '[{"id":"epoch-fixture"}]'::jsonb)`)
 			exec(`INSERT INTO fugue_passive_asn.legacy_route_inventory VALUES
 				(true, 4, now(), '[{"id":"legacy-fixture"}]'::jsonb)`)
+		}
+		var closed bool
+		if err := db.QueryRowContext(ctx, `SELECT closed FROM fugue_passive_asn.comparison_trial_acl
+			WHERE journal_uid='11111111-1111-4111-8111-111111111111'`).Scan(&closed); err != nil || !closed {
+			t.Fatalf("migration did not preserve the trial closure: %v, %v", closed, err)
 		}
 		var preserved bool
 		if err := db.QueryRowContext(ctx, `SELECT

@@ -9,6 +9,8 @@ from scripts.verify_passive_asn_comparison import observe_access
 
 
 UID = "aa4b1436-f1e6-49e3-9787-2ae344ae659a"
+JOURNAL = "4251b360-f1e6-4abc-9000-4ae344ae6501"
+LATER_JOURNAL = "4251b360-f1e6-4abc-9000-4ae344ae6502"
 ROLE = "fugue_observation_passive_acl_fixture"
 SCHEMA_OWNER = "fugue_passive_acl_schema_fixture"
 CONFIG = {
@@ -26,7 +28,7 @@ CONFIG = {
 class ComparisonAccessTest(unittest.TestCase):
     def test_exact_allowlist_and_compensation(self):
         for enabled, verb, direction in ((True, "GRANT", "TO"), (False, "REVOKE", "FROM")):
-            sql = comparison_access_sql(Provision(CONFIG), UID, enabled=enabled)
+            sql = comparison_access_sql(Provision(CONFIG), UID, JOURNAL, enabled=enabled)
             self.assertEqual([line for line in sql.splitlines() if line.startswith(("GRANT ", "REVOKE "))],
                              ([f"GRANT USAGE ON SCHEMA fugue_passive_asn TO {ROLE};"] if enabled else []) + [
                 f"{verb} EXECUTE ON FUNCTION fugue_passive_asn.owner_v1(), fugue_passive_asn.route_inventory_v1(), "
@@ -34,16 +36,17 @@ class ComparisonAccessTest(unittest.TestCase):
                 "fugue_passive_asn.classification_witness_v1(), "
                 f"fugue_passive_asn.classification_samples_v1(text[],text,timestamptz) {direction} {ROLE};"
             ] + ([] if enabled else [f"REVOKE USAGE ON SCHEMA fugue_passive_asn FROM {ROLE};"]))
-        for uid, enabled in ((UID, "true"), ("invalid", True)):
+        for uid, journal, enabled in ((UID, JOURNAL, "true"), ("invalid", JOURNAL, True), (UID, "invalid", True)):
             with self.assertRaises(ProvisionError):
-                comparison_access_sql(Provision(CONFIG), uid, enabled=enabled)
+                comparison_access_sql(Provision(CONFIG), uid, journal, enabled=enabled)
 
     def test_real_acl_on_disposable_postgres(self):
         dsn = os.environ.get("FUGUE_PASSIVE_ACL_REHEARSAL_DSN", "")
         if not dsn:
             self.skipTest("disposable Passive ASN ACL PostgreSQL DSN not set")
         host = urlsplit(dsn)
-        self.assertEqual((host.hostname, host.path), ("127.0.0.1", "/" + CONFIG["database"]))
+        self.assertIn(host.hostname, ("127.0.0.1", "localhost"))
+        self.assertEqual(host.path, "/" + CONFIG["database"])
         self.assertFalse(host.query and host.query != "sslmode=disable")
 
         def run(sql, *, ok=True):
@@ -65,6 +68,10 @@ CREATE TABLE public.fugue_platform_quality_evidence (id text);
 CREATE TABLE public.fugue_edge_network_samples (id text);
 CREATE SCHEMA fugue_passive_asn;
 CREATE TABLE fugue_passive_asn.inventory (id text);
+CREATE TABLE fugue_passive_asn.comparison_trial_acl (
+    journal_uid uuid PRIMARY KEY, secret_uid uuid NOT NULL, reader_role name NOT NULL, closed boolean NOT NULL
+);
+CREATE UNIQUE INDEX comparison_trial_acl_one_open ON fugue_passive_asn.comparison_trial_acl (reader_role) WHERE NOT closed;
 CREATE FUNCTION fugue_passive_asn.owner_v1() RETURNS text LANGUAGE sql SECURITY DEFINER
   SET search_path = pg_catalog AS $$ SELECT owner FROM public.fugue_meta $$;
 """ + "\n".join(
@@ -82,8 +89,10 @@ CREATE FUNCTION fugue_passive_asn.owner_v1() RETURNS text LANGUAGE sql SECURITY 
 
         provision = LocalProvision(config)
         primary = ("fixture-primary", UID)
-        grant = comparison_access_sql(provision, UID, enabled=True)
-        revoke = comparison_access_sql(provision, UID, enabled=False)
+        grant = comparison_access_sql(provision, UID, JOURNAL, enabled=True)
+        revoke = comparison_access_sql(provision, UID, JOURNAL, enabled=False)
+        grant_later = comparison_access_sql(provision, UID, LATER_JOURNAL, enabled=True)
+        revoke_later = comparison_access_sql(provision, UID, LATER_JOURNAL, enabled=False)
         run(f"GRANT SELECT(id) ON fugue_passive_asn.inventory TO {ROLE};")
         self.assertIn("excess authority", run(grant, ok=False))
         run(f"REVOKE SELECT(id) ON fugue_passive_asn.inventory FROM {ROLE};")
@@ -104,7 +113,7 @@ CREATE FUNCTION fugue_passive_asn.owner_v1() RETURNS text LANGUAGE sql SECURITY 
         self.assertIn("stable API custody", run(grant, ok=False))
         run("UPDATE public.fugue_meta SET owner='api';")
         try:
-            for sql in (grant, grant, revoke, revoke, grant):
+            for sql in (grant, grant, revoke, revoke):
                 run(sql)
                 visible = run(f"SELECT has_schema_privilege('{ROLE}', 'fugue_passive_asn', 'USAGE');")
                 self.assertEqual(visible, "t" if sql == grant else "f")
@@ -116,8 +125,14 @@ CREATE FUNCTION fugue_passive_asn.owner_v1() RETURNS text LANGUAGE sql SECURITY 
                     with self.assertRaises(ProvisionError):
                         observe_access(provision, primary)
                     self.assertEqual(observe_access(provision, primary, enabled=False), "api")
+            self.assertIn("ACL journal is closed", run(grant, ok=False))
+            self.assertEqual(observe_access(provision, primary, enabled=False), "api")
+            run(grant_later)
+            self.assertIn("another Passive ASN comparison owns", run(revoke, ok=False))
+            self.assertEqual(observe_access(provision, primary), "api")
             self.assertEqual(run(f"SET ROLE {ROLE}; SELECT fugue_passive_asn.owner_v1();"), "api")
             for statement in ("SELECT * FROM fugue_passive_asn.inventory",
+                              "SELECT * FROM fugue_passive_asn.comparison_trial_acl",
                               "SELECT * FROM public.fugue_edge_network_samples",
                               "UPDATE public.fugue_meta SET owner='observation-worker'",
                               "SELECT fugue_passive_asn.save_checkpoint_v1('{}')",
@@ -127,9 +142,14 @@ CREATE FUNCTION fugue_passive_asn.owner_v1() RETURNS text LANGUAGE sql SECURITY 
             with self.assertRaisesRegex(ProvisionError, "permissions or API custody"):
                 observe_access(provision, primary)
             run(f"REVOKE UPDATE(id) ON public.fugue_edge_network_samples FROM {ROLE};")
-            run(revoke)
+            run(revoke_later)
             self.assertIn("permission denied", run(f"SET ROLE {ROLE}; SELECT fugue_passive_asn.owner_v1();", ok=False))
             self.assertEqual(run("SELECT fugue_passive_asn.owner_v1();"), "api")
+            # A revocation can commit before the sent grant reaches PostgreSQL.
+            early_close = "4251b360-f1e6-4abc-9000-4ae344ae6503"
+            run(comparison_access_sql(provision, UID, early_close, enabled=False))
+            self.assertIn("ACL journal is closed", run(comparison_access_sql(provision, UID, early_close, enabled=True), ok=False))
+            self.assertEqual(observe_access(provision, primary, enabled=False), "api")
             run(f"GRANT USAGE ON SCHEMA fugue_passive_asn TO {ROLE};")
             with self.assertRaises(ProvisionError):
                 observe_access(provision, primary, enabled=False)

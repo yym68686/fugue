@@ -8,6 +8,19 @@ SET LOCAL lock_timeout = '250ms';
 CREATE SCHEMA IF NOT EXISTS fugue_passive_asn;
 REVOKE ALL ON SCHEMA fugue_passive_asn FROM PUBLIC;
 
+-- The immutable Kubernetes trial journal UID is never reused. Closing an
+-- attempt before its first grant commits leaves a durable rejection marker.
+-- Installing or replaying this schema changes no privileges or writer state.
+CREATE TABLE IF NOT EXISTS fugue_passive_asn.comparison_trial_acl (
+    journal_uid uuid PRIMARY KEY,
+    secret_uid uuid NOT NULL,
+    reader_role name NOT NULL,
+    closed boolean NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS comparison_trial_acl_one_open
+    ON fugue_passive_asn.comparison_trial_acl (reader_role) WHERE NOT closed;
+REVOKE ALL ON TABLE fugue_passive_asn.comparison_trial_acl FROM PUBLIC;
+
 -- Derived from the verified route inventory, never consumed as routing input.
 CREATE TABLE IF NOT EXISTS fugue_passive_asn.route_inventory (
     singleton boolean PRIMARY KEY CHECK (singleton),

@@ -220,8 +220,12 @@ first. An immutable, cluster-bound singleton journal records the exact run
 attempt, database credential incarnation and reviewed inventory before either
 grant. The journal is released only after revocation is checked. If a grant's
 outcome is unconfirmed, immediate cleanup still runs, but absence of access at
-that moment does not clear the journal. The production
-entry point is not enabled: it must share one concurrency domain for comparison
+that moment does not clear the journal. The database revokes the six entry
+points and closes the exact journal UID under the writer lock in one
+transaction, even if the original grant did not arrive. A late grant cannot
+reopen that UID; a prior cleanup cannot revoke a different active attempt.
+Schema installation grants no role access and does not transfer custody.
+The production entry point is not enabled: it must share one concurrency domain for comparison
 and recovery, and prove the original grant process and any in-flight requests
 have stopped before a replacement process compensates. The journal has no
 time-based takeover or expiry. Comparison metrics must come from a collection

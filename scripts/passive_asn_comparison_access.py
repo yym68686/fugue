@@ -4,8 +4,9 @@ No entry point here can grant write authority or activate a comparison.
 The release lane must first verify the running Worker and its rollback floor.
 """
 
-from scripts.provision_observation_worker_database import ProvisionError
+from scripts.provision_observation_worker_database import ProvisionError, UID
 from scripts.provision_quality_evidence_retention import worker_binding_sql
+from scripts.verify_observation_writer_handoff import matches
 
 
 SCHEMA = "fugue_passive_asn"
@@ -32,19 +33,26 @@ def direct_table_privilege_sql(role):
     )"""
 
 
-def comparison_access_sql(provision, secret_uid, *, enabled):
+def comparison_access_sql(provision, secret_uid, journal_uid, *, enabled):
     """Grant or revoke exactly the six read entry points; never change custody."""
-    if type(enabled) is not bool:
-        raise ProvisionError("expected explicit Passive ASN comparison access mode")
+    if type(enabled) is not bool or not matches(journal_uid, UID):
+        raise ProvisionError("expected explicit Passive ASN comparison access mode and journal UID")
     role = provision.config["role"]
     functions = ", ".join(f"{SCHEMA}.{name}" for name in READ_FUNCTIONS)
     admitted = ", ".join(f"to_regprocedure('{SCHEMA}.{name}')" for name in READ_FUNCTIONS)
     if enabled:
         acl = f"GRANT USAGE ON SCHEMA {SCHEMA} TO {role};\nGRANT EXECUTE ON FUNCTION {functions} TO {role};"
+        transition = "DO NOTHING"
+        predicate = "AND NOT closed"
     else:
         acl = f"REVOKE EXECUTE ON FUNCTION {functions} FROM {role};\nREVOKE USAGE ON SCHEMA {SCHEMA} FROM {role};"
+        transition = f"""DO UPDATE SET closed = true
+        WHERE comparison_trial_acl.secret_uid = '{secret_uid}'::uuid
+          AND comparison_trial_acl.reader_role = '{role}'"""
+        predicate = "AND closed"
     expected = "true" if enabled else "false"
     return f"""BEGIN;
+SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
 SET LOCAL search_path = pg_catalog;
 SET LOCAL statement_timeout = '5s';
 SET LOCAL lock_timeout = '250ms';
@@ -78,6 +86,20 @@ BEGIN
         AND p.oid <> ALL(reader_functions) AND has_function_privilege('{role}', p.oid, 'EXECUTE')
     ) OR {direct_table_privilege_sql(role)} THEN
         RAISE EXCEPTION 'Passive ASN observation role already has excess authority';
+    END IF;
+    -- Grant and revoke use the same transaction lock. A winning revoke also
+    -- records closure when the original request has not reached PostgreSQL.
+    IF EXISTS (SELECT FROM {SCHEMA}.comparison_trial_acl
+               WHERE reader_role = '{role}' AND NOT closed AND journal_uid <> '{journal_uid}'::uuid) THEN
+        RAISE EXCEPTION 'another Passive ASN comparison owns the reader ACL';
+    END IF;
+    INSERT INTO {SCHEMA}.comparison_trial_acl (journal_uid,secret_uid,reader_role,closed)
+    VALUES ('{journal_uid}'::uuid,'{secret_uid}'::uuid,'{role}',{'false' if enabled else 'true'})
+    ON CONFLICT (journal_uid) {transition};
+    IF NOT EXISTS (SELECT FROM {SCHEMA}.comparison_trial_acl
+        WHERE journal_uid = '{journal_uid}'::uuid AND secret_uid = '{secret_uid}'::uuid
+        AND reader_role = '{role}' {predicate}) THEN
+        RAISE EXCEPTION 'Passive ASN comparison ACL journal is closed or does not match';
     END IF;
 END
 $preflight$;

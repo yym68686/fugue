@@ -55,6 +55,7 @@ class TrialTest(unittest.TestCase):
 
     def sql(self, primary, body):
         assert primary == self.primary[0]
+        self.assertIn(self.record[1]["uid"], body)
         if "\nGRANT USAGE " in body:
             self.events.append("grant SQL")
             self.assertTrue(self.inventory_granted)
@@ -177,13 +178,13 @@ class TrialTest(unittest.TestCase):
         self.journal.clear.assert_not_called()
         self.primary = ("postgres-2", uid(4))
         self.sql_revocation_fails = False
-        self.trial.compensate(self.secret_uid)
+        self.trial.compensate(self.secret_uid, self.record[1]["uid"])
         self.assertFalse(self.sql_granted)
 
     def test_recovery_does_not_revoke_a_replaced_database_login(self):
         self.inventory_granted = True
         with self.assertRaisesRegex(ProvisionError, "revocation is unproven for database reads"):
-            self.trial.compensate(uid(4))
+            self.trial.compensate(uid(4), self.record[1]["uid"])
         self.assertEqual(self.events, ["revoke RBAC"])
         self.assertFalse(self.inventory_granted)
 

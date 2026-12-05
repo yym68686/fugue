@@ -36,13 +36,13 @@ class ComparisonTrial:
             raise ProvisionError("Passive ASN primary changed before the capability transaction")
         return primary, secret_uid
 
-    def acl(self, primary, secret_uid, *, enabled):
-        self.provision.sql(primary[0], comparison_access_sql(self.provision, secret_uid, enabled=enabled))
+    def acl(self, primary, secret_uid, journal_uid, *, enabled):
+        self.provision.sql(primary[0], comparison_access_sql(self.provision, secret_uid, journal_uid, enabled=enabled))
         if self.provision.find_primary() != primary:
             raise ProvisionError("Passive ASN primary changed after the capability transaction")
         return verify.observe_access(self.provision, primary, enabled=enabled)
 
-    def compensate(self, secret_uid, *, database_armed=True):
+    def compensate(self, secret_uid, journal_uid, *, database_armed=True):
         """Can be retried after failover on the same bound cluster and login."""
         failures = []
         if database_armed:
@@ -50,7 +50,7 @@ class ComparisonTrial:
                 primary, current_secret = self.database()
                 if current_secret != secret_uid:
                     raise ProvisionError("Passive ASN database login incarnation changed")
-                self.acl(primary, secret_uid, enabled=False)
+                self.acl(primary, secret_uid, journal_uid, enabled=False)
             except (KeyError, OSError, TypeError, ValueError, ProvisionError):
                 failures.append("database reads")
         try:
@@ -65,13 +65,13 @@ class ComparisonTrial:
         expected = self.journal.current()
         if expected is None:
             return False
-        record, _ = expected
+        record, custody = expected
         if prove_stopped(record["runAttempt"]) is not True:
             raise ProvisionError("Passive ASN trial executor and outstanding requests are not proven stopped")
         self.journal.require_current(expected)
         # Neither absence of a response nor an early crash proves that the
         # database grant failed. Always compensate it after losing the runner.
-        self.compensate(record["secretUID"])
+        self.compensate(record["secretUID"], custody["uid"])
         self.journal.clear(expected)
         return True
 
@@ -84,6 +84,7 @@ class ComparisonTrial:
             raise ProvisionError("Passive ASN trial standby identity changed before granting access")
 
         expected = self.journal.arm(secret_uid)
+        _, custody = expected
         database_armed = False
         unacknowledged_grant = None
         try:
@@ -99,7 +100,7 @@ class ComparisonTrial:
             self.journal.require_current(expected)
             database_armed = True
             unacknowledged_grant = "database"
-            if self.acl(primary, secret_uid, enabled=True) != "api":
+            if self.acl(primary, secret_uid, custody["uid"], enabled=True) != "api":
                 raise ProvisionError("Passive ASN trial changed API custody")
             unacknowledged_grant = None
             # Metrics have Unix-second resolution. Require a start in a
@@ -119,7 +120,7 @@ class ComparisonTrial:
             # The caller must also arrange separate re-entrant compensation
             # for a lost Actions process; a Python finally is not crash-safe.
             self.journal.require_current(expected)
-            self.compensate(secret_uid, database_armed=database_armed)
+            self.compensate(secret_uid, custody["uid"], database_armed=database_armed)
             # A successful immediate cleanup cannot rule out a grant that the
             # server is still processing. Keep the exact run and credential
             # in custody until recover() can prove those requests stopped.
