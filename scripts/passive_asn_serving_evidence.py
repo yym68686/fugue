@@ -161,18 +161,25 @@ def discover(provision, primary, reference_at, backends, *, approved_dns_nodes):
     if (listing.get("metadata", {}).get("continue") or not isinstance(services, list)
             or not 1 <= len(services) <= 512):
         raise ProvisionError("Passive ASN Service inventory is incomplete or outside its bound")
-    targets = []
+    targets, admission_gaps = [], set()
 
     def select(role, node, addresses, group=""):
         service = select_transport(services, role, addresses)
+        meta = service["metadata"]
+        # Only bounded, canonical object names from this namespace may appear
+        # in release logs. Don't expose selectors, addresses or credentials.
+        if (meta.get("namespace") != provision.config["namespace"]
+                or not matches(meta.get("name"), NAME) or not matches(meta.get("uid"), UID)):
+            raise ProvisionError("Passive ASN serving transport has an invalid identity")
         selector = service["spec"]["selector"]
         admitted = [binding for binding, labels in backends if binding["role"] == role
                     and (not group or selector.get("fugue.io/edge-group-id", group) == group)
                     and all(labels["matchLabels"].get(k, v) == v for k, v in selector.items())
                     and labels["matchLabels"]["app.kubernetes.io/component"] == selector.get("app.kubernetes.io/component")]
         if len(admitted) != 1:
-            raise ProvisionError("Passive ASN serving Service does not select a uniquely admitted backend")
-        meta = service["metadata"]
+            problem = "no admission" if not admitted else "ambiguous admission"
+            admission_gaps.add((role, meta["name"], problem))
+            return
         target = admitted[0]
         targets.append(Target(role, meta["name"], meta["uid"], target["uid"], node, group,
                               target["container"], target["image"], meta["resourceVersion"]))
@@ -184,6 +191,9 @@ def discover(provision, primary, reference_at, backends, *, approved_dns_nodes):
         if node["metadata"]["name"] != name or node["metadata"].get("deletionTimestamp"):
             raise ProvisionError("Passive ASN DNS Node changed")
         select("dns", name, [row["address"] for row in node["status"].get("addresses", [])])
+    if admission_gaps:
+        gaps = ", ".join(f"{role}/{name} ({reason})" for role, name, reason in sorted(admission_gaps))
+        raise ProvisionError("Passive ASN serving Services do not select a uniquely admitted backend: " + gaps)
     return observe(provision, targets)
 
 
