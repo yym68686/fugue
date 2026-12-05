@@ -136,14 +136,19 @@ func (s *logCheckpoint) readDiskCheckpoint(pointer string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if fmt.Sprintf("%x", sha256.Sum256(raw)) != digest {
+	if checkpointPayloadDigest(raw) != digest {
 		return nil, errors.New("committed log checkpoint checksum mismatch")
 	}
 	return raw, nil
 }
 
+func checkpointPayloadDigest(raw []byte) string {
+	digest := sha256.Sum256(raw)
+	return hex.EncodeToString(digest[:])
+}
+
 func (s *logCheckpoint) stageDiskCheckpoint(lease *coordinationv1.Lease, raw []byte) (string, error) {
-	digest := fmt.Sprintf("%x", sha256.Sum256(raw))
+	digest := checkpointPayloadDigest(raw)
 	slot := "a"
 	if current := lease.Annotations[logCheckpointPointerAnnotation]; current != "" {
 		active, checksum, err := logCheckpointSlot(current)

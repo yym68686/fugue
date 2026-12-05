@@ -70,6 +70,15 @@ the node cohort an independently fenced checkpoint seeded at the legacy
 frontier, add durable buffering beyond CRI retention, and verify downstream
 receipts. A separate Lease initialized to an empty frontier is not a handoff.
 
+The seed format preserves the whole bounded predecessor checkpoint, including
+unknown source keys and the compacted replay floor and membership filter. It
+does not filter by a current Pod snapshot. A candidate seed is bound to the
+exact explicitly released Lease UID, resource version and disk digest, and
+to one declared node name and UID. It is only a transfer of cursor evidence:
+the receiver must separately prove the live node incarnation, exclusive
+source ownership, and checkpoint activation. A valid seed alone may not
+start collection or withdraw the incumbent.
+
 For a single-node canary on the incumbent collector's host,
 `FUGUE_TELEMETRY_LOG_OTHER_NODES_VIA_API=true` retains the full inventory,
 ownership Lease and checkpoint volume. Only payloads for the exact mounted
