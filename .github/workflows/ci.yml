@@ -2334,7 +2334,8 @@ jobs:
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
     concurrency: {group: fugue-production-cell-producer-shadow-queued-v2, cancel-in-progress: false, queue: max}
-    timeout-minutes: 15
+    # Same bounded complete-preview client as dynamic quality configuration.
+    timeout-minutes: 20
     permissions: {contents: read}
     steps:
       - name: Inspect generated metadata before checkout

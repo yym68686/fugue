@@ -1,6 +1,6 @@
 {
   "schema": "fugue.edge-offline-reconfiguration/v1",
-  "generation": 6,
+  "generation": 7,
   "origin": "https://api.fugue.pro",
   "producer_generation": "edge-capacity-stability-producer-20261205-v1",
   "baseline_mode": "latest_verified_same_policy",

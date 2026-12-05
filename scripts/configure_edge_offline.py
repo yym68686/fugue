@@ -12,9 +12,9 @@ import time
 import urllib.parse
 
 from scripts.bootstrap_cell_producer import authority_identity, digest, ensure_input, exact, selected
-from scripts.configure_dynamic_quality import wait_verified_baseline
+from scripts.configure_dynamic_quality import ConfigurationAPI, wait_verified_baseline
 from scripts.observe_front_candidate import now
-from scripts.publish_agent_edge_shadow import API, ArtifactHTTPError, canonical
+from scripts.publish_agent_edge_shadow import ArtifactHTTPError, canonical
 from scripts.reconcile_agent_edge_trust import strict_json
 from scripts.reconfigure_cell_producer import DIGEST, IDENTITY, validate_ref
 from scripts.reconfigure_physical_dns import SCOPE, baseline, bounded_json, validate_runtime_summary
@@ -323,11 +323,13 @@ def publish_once(config, api, save):
                 'offline_edges': holds(config['projection_policy']), 'producer_activated': False, 'routing_acceptance_complete': False, 'automatic_readmission': any(hold.get('recovery') for hold in holds(config['projection_policy'])), 'phase': 'reading_previews'}
     save(evidence)
     before = api('GET', '/v1/admin/platform-config/routes/project?producer_policy_artifact_id=' + old['id'] + "&view=runtime_summary")
-    preview = api('GET', '/v1/admin/platform-config/routes/project?producer_policy_artifact_id=' + artifact['id'] + "&view=runtime_summary")
-    evidence.update(phase='validating_previews', preview=preview_evidence(before, preview), runtime_summaries={'before': before.get('runtime_summary'), 'after': preview.get('runtime_summary')})
+    prior_summary = validate_runtime_summary(before)
+    evidence.update(phase='reading_successor_preview', runtime_summaries={'before': prior_summary})
     save(evidence)
-    validate_runtime_summary(before)
-    validate_runtime_summary(preview)
+    preview = api('GET', '/v1/admin/platform-config/routes/project?producer_policy_artifact_id=' + artifact['id'] + "&view=runtime_summary")
+    next_summary = validate_runtime_summary(preview)
+    evidence.update(phase='validating_previews', preview=preview_evidence(before, preview), runtime_summaries={'before': prior_summary, 'after': next_summary})
+    save(evidence)
     candidates = validate_preview(before, preview, config['projection_policy'])
     config = wait_verified_baseline(config, api)
     precondition = config['precondition']
@@ -363,7 +365,7 @@ def main():
         args.evidence.touch(mode=0o600, exist_ok=True)
         args.evidence.chmod(0o600)
         args.evidence.write_text(canonical(value) + '\n')
-    print(canonical(publish(config, API(config['origin'], token, response_limit=128 << 20, timeout=120), save)))
+    print(canonical(publish(config, ConfigurationAPI(config['origin'], token, response_limit=128 << 20, timeout=120), save)))
 
 
 if __name__ == '__main__':

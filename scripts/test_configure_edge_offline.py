@@ -1,11 +1,28 @@
 import copy
 import unittest
+from unittest.mock import patch
 
 from scripts import configure_edge_offline as offline
 from scripts.test_reconfigure_physical_dns import fixture as physical_fixture
 
 
 class OfflineConfigurationTests(unittest.TestCase):
+    def test_publication_uses_bounded_complete_preview_client(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        config, _ = self.fixture()
+        with TemporaryDirectory() as directory:
+            declaration = Path(directory) / "config.json"
+            declaration.write_text(json.dumps(config))
+            evidence = Path(directory) / "evidence.json"
+            with patch("sys.argv", ["configure_edge_offline", str(declaration), "--evidence", str(evidence)]), \
+                 patch.dict("os.environ", {"FUGUE_API_KEY": "synthetic-fixture"}), \
+                 patch.object(offline, "publish", return_value={}) as publish, patch("builtins.print"):
+                offline.main()
+        self.assertIsInstance(publish.call_args.args[1], offline.ConfigurationAPI)
+
     def test_preview_failure_evidence_is_bounded_and_contains_no_values(self):
         before = {'intent': {'routes': [{'credential': 'private-before'} for index in range(300)]}}
         after = {'intent': {'routes': [{'credential': 'private-after'} for index in range(300)]}}
