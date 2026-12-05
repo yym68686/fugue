@@ -1,0 +1,45 @@
+name: Revoke Passive ASN comparison reads
+description: Reconcile only the exact current or declared prior comparison attempt
+inputs:
+  before:
+    description: Previous main revision from the push event
+    required: true
+  token:
+    description: Read-only token for original run provenance
+    required: true
+  mode:
+    description: Current attempt cleanup or declared prior attempt recovery
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        BASE_SHA: ${{ inputs.before }}
+        GH_TOKEN: ${{ inputs.token }}
+        MODE: ${{ inputs.mode }}
+      run: |
+        set -euo pipefail
+        case "$MODE" in
+          current)
+            test "$GITHUB_RUN_ATTEMPT" = 1
+            python3 -B -m scripts.recover_passive_asn_trial "$GITHUB_SHA" "$GITHUB_RUN_ID"
+            ;;
+          declared)
+            selection=$(python3 -B -m scripts.select_passive_asn_trial_preflight "$BASE_SHA" "$GITHUB_SHA" --mode recovery)
+            mapfile -t original <<< "$selection"
+            test "${#original[@]}" -eq 2
+            test "${original[0]%%=*}" = trialRevision
+            test "${original[1]%%=*}" = trialRun
+            python3 -B -m scripts.recover_passive_asn_trial "${original[0]#*=}" "${original[1]#*=}" \
+              > "$RUNNER_TEMP/fugue-passive-asn-recovery-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json"
+            ;;
+          *) exit 1 ;;
+        esac
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      if: inputs.mode == 'declared'
+      with:
+        name: fugue-passive-asn-recovery-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/fugue-passive-asn-recovery-${{ github.run_id }}-${{ github.run_attempt }}.json
+        if-no-files-found: error
+        retention-days: 30

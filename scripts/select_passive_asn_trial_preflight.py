@@ -73,6 +73,7 @@ def select(before, revision, *, latest=None, mode="preflight", read_git=git):
         if (latest != "origin/main" or read_git("merge-base", revision, latest).strip() != revision
                 or read_git("diff", "--name-only", revision, latest, "--",
                             *declarations, ".github/actions/observe-passive-asn-trial", ".github/workflows/ci.yml",
+                            ".github/actions/recover-passive-asn-trial",
                             "deploy/releases/observation-worker", "deploy/releases/observation-identity",
                             "scripts", "internal/schemamigrate/passive_asn_worker.sql")):
             raise ProvisionError("Passive ASN preflight inputs changed on main")
