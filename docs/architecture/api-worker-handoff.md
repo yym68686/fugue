@@ -72,10 +72,13 @@ resolves the active policy and its artifacts without reading the Guardian
 projection. Within 30 seconds, use the baseline's `at` as
 `FUGUE_ROUTE_RECOVERY_COMPARE_AT` for the Guardian command. Compare the entire
 release binding, time, declaration count, input digest, due count and due
-digest. Each process reads its own consistent snapshot; equal input digests
-are required because a checkpoint may change between snapshots. A release or
-input change is not parity evidence. A nonempty due set is required to
-exercise an actual scheduling decision. Neither command changes a checkpoint.
+digest using `python3 -B -m scripts.verify_route_recovery_schedule_comparison
+api.json guardian.json`. Each process reads its own consistent snapshot;
+equal input digests are required because a checkpoint may change between
+snapshots. A release or input change is not parity evidence. The verifier
+emits a receipt only for a nonempty due set with identical ordered decisions.
+Neither command changes a checkpoint; the receipt does not grant write
+authority or establish that a probe ran.
 The trusted input side can use
 `fugue-api sign-route-recovery-projection RELEASE_ID VERSION FENCE` with the
 same artifact verification settings and the projection's dedicated Ed25519
