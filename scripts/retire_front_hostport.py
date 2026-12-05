@@ -56,12 +56,12 @@ def validate(c):
                 and UID.fullmatch(p["uid"]) and type(p["generation"]) is int and p["generation"] > 0, "exact public and probe Services required")
     require(c["serving"]["name"] != c["probe"]["name"] and c["serving"]["uid"] != c["probe"]["uid"], "independent probe required")
     peers, hosts = c["peers"], c["hosts"]
-    require(isinstance(peers, dict) and 1 <= len(peers) <= 16 and c["node"] not in peers
+    require(isinstance(peers, dict) and (0 if excluded else 1) <= len(peers) <= 16 and c["node"] not in peers
             and all(NAME.fullmatch(n) and UID.fullmatch(u) for n, u in peers.items()) and len(set(peers.values())) == len(peers),
             "exact non-target Pod roster required")
     if excluded:
         prior = c["priorExclusions"]
-        require(isinstance(prior, list) and 1 <= len(prior) <= 16
+        require(isinstance(prior, list) and (0 if not peers else 1) <= len(prior) <= 16
                 and all(isinstance(n, str) and NAME.fullmatch(n) and n != c["node"] and n not in peers for n in prior)
                 and prior == sorted(set(prior)), "exact, disjoint prior node exclusions required")
     require(isinstance(hosts, list) and 2 <= len(hosts) <= 8 and len(set(hosts)) == len(hosts)
@@ -97,14 +97,26 @@ def derive_exclusion(c, ds):
     recorded = key in annotations
     prior = c["priorExclusions"]
     final = exclusion_affinity(sorted([*prior, c["node"]]))
+    baseline = exclusion_affinity(prior) if prior else None
+    # Do not turn a partly observed fleet into a singleton retirement.
+    if not prior and not recorded:
+        status = ds.get("status", {})
+        require(status.get("observedGeneration") == meta["generation"]
+                and status.get("desiredNumberScheduled") == status.get("currentNumberScheduled") == 1
+                and status.get("numberReady") == 1 and status.get("numberMisscheduled") == 0,
+                "no exact scheduled singleton legacy Front")
     require(meta["uid"] == c["legacyUID"] and not meta.get("deletionTimestamp")
-            and spec["updateStrategy"] == {"type": "OnDelete"} and annotations.get(GEN)
+            and spec["updateStrategy"] == {"type": "OnDelete"} and bool(annotations.get(GEN)) == bool(prior)
             and meta["generation"] == c["legacyGeneration"] + recorded
-            and pod["affinity"] == (final if recorded else exclusion_affinity(prior))
+            and pod.get("affinity") == (final if recorded else baseline)
+            and (recorded or prior or "affinity" not in pod)
             and not pod.get("hostNetwork") and
             (not recorded or annotations[key] == kube.digest(c)),
             "legacy Front is not the exact OnDelete predecessor and exclusions")
-    pod["affinity"] = exclusion_affinity(prior)
+    if prior:
+        pod["affinity"] = baseline
+    else:
+        pod.pop("affinity", None)
     require(kube.digest(template) == c["legacyTemplateDigest"], "legacy Front template changed")
     containers = pod["containers"]
     require(len(containers) == 1 and containers[0]["name"] == "edge-front" and not pod.get("initContainers")
@@ -116,7 +128,7 @@ def derive_exclusion(c, ds):
         {"op": "test", "path": "/metadata/resourceVersion", "value": meta["resourceVersion"]},
         {"op": "test", "path": "/spec", "value": spec},
         {"op": "replace", "path": "/metadata/annotations", "value": dict(annotations, **{key: kube.digest(c)})},
-        {"op": "replace", "path": "/spec/template/spec/affinity", "value": final},
+        {"op": "replace" if prior else "add", "path": "/spec/template/spec/affinity", "value": final},
     ]), None
 
 

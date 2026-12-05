@@ -1,0 +1,20 @@
+{
+  "schema": "fugue.front-hostport-exclusion/v1",
+  "namespace": "fugue-system",
+  "group": "edge-group-country-de",
+  "node": "vps-84c8f0a9",
+  "nodeUID": "5fc22742-672c-48e3-b847-60726919f16c",
+  "address": "51.38.126.103",
+  "legacy": "fugue-fugue-edge-country-de-front",
+  "legacyUID": "116c7053-a237-47de-b8e7-2d3e1c1f85e6",
+  "legacyGeneration": 334,
+  "legacyTemplateDigest": "sha256:a9203a65b45ccdfd12c547919b5f3044587e73bd8778d71a1020878642c70e09",
+  "oldUID": "8e4bf58a-5095-429b-be08-587bb677bbf6",
+  "frontUID": "e38bb88c-df65-40b1-b598-a0b1d1f14456",
+  "workerComponent": "edge-worker-de",
+  "serving": {"name": "fugue-front-serving-public-a", "uid": "935d3d0b-7a46-434e-9054-185fa8f3a017", "generation": 8},
+  "probe": {"name": "fugue-front-probe-public-a", "uid": "42e6c3fa-7159-4bd6-be9b-15eb8baf4173", "generation": 2},
+  "peers": {},
+  "priorExclusions": [],
+  "hosts": ["api.fugue.pro", "fugue.pro"]
+}

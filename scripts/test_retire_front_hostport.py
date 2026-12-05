@@ -122,6 +122,36 @@ class FrontHostPortRetirementTests(unittest.TestCase):
             with self.subTest(prior=prior), self.assertRaisesRegex(ValueError, "prior node exclusions"):
                 retirement.validate(dict(c, schema=retirement.EXCLUDE, priorExclusions=prior))
 
+    def test_first_singleton_exclusion_releases_only_the_old_hostport_owner(self):
+        c, ds = self.fixture()
+        c.pop("isolated")
+        c.update(schema=retirement.EXCLUDE, peers={}, priorExclusions=[])
+        ds["status"] = {"observedGeneration": 7, "desiredNumberScheduled": 1,
+                        "currentNumberScheduled": 1, "numberReady": 1, "numberMisscheduled": 0}
+        retirement.validate(c)
+        patch, clone = retirement.derive(c, ds)
+        self.assertIsNone(clone)
+        self.assertEqual(patch[-1], {"op": "add", "path": "/spec/template/spec/affinity",
+                                    "value": retirement.node_affinity("edge-primary", "NotIn")})
+        live = copy.deepcopy(ds)
+        live["metadata"]["annotations"] = patch[-2]["value"]
+        live["metadata"]["generation"] += 1
+        live["spec"]["template"]["spec"]["affinity"] = patch[-1]["value"]
+        live["status"]["desiredNumberScheduled"] = 0
+        self.assertEqual(retirement.derive(c, live), ([], None))
+
+    def test_first_singleton_exclusion_refuses_partial_or_stale_inventory(self):
+        c, ds = self.fixture()
+        c.pop("isolated")
+        c.update(schema=retirement.EXCLUDE, peers={}, priorExclusions=[])
+        exact = {"observedGeneration": 7, "desiredNumberScheduled": 1,
+                 "currentNumberScheduled": 1, "numberReady": 1, "numberMisscheduled": 0}
+        for drift in ({"observedGeneration": 6}, {"desiredNumberScheduled": 2},
+                      {"currentNumberScheduled": 0}, {"numberReady": 0}, {"numberMisscheduled": 1}):
+            ds["status"] = dict(exact, **drift)
+            with self.subTest(drift=drift), self.assertRaisesRegex(ValueError, "scheduled singleton"):
+                retirement.derive(c, ds)
+
     def test_rejects_scope_expansion_and_invalid_listener_identity(self):
         c = retirement.validate(declaration())
         for mutate in (
