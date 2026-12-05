@@ -2,6 +2,9 @@
 set -euo pipefail
 
 : "${FUGUE_STORE_TEST_POSTGRES:?set to a disposable, empty, loopback PostgreSQL database}"
+if [[ "${GITHUB_ACTIONS:-}" == true && -n "${BASE_SHA:-}" && -n "${RUNNER_TEMP:-}" ]]; then
+  bash scripts/rehearse_postgres_cold_direct.sh "$BASE_SHA" "$RUNNER_TEMP"
+fi
 # Match the Go fixture's URL restrictions before executing any schema writes.
 python3 - "$FUGUE_STORE_TEST_POSTGRES" <<'PY'
 import sys
