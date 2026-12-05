@@ -136,6 +136,8 @@ type Pipeline struct {
 	kubernetesLogBacklogMillis     atomic.Int64
 	kubernetesLogDeferredTargets   atomic.Int64
 	kubernetesLogCursorGaps        atomic.Uint64
+	kubernetesLogLocalLines        atomic.Uint64
+	kubernetesLogAPILines          atomic.Uint64
 	kubernetesLogRotationReplays   atomic.Uint64
 	kubernetesLogBackoffSkips      atomic.Uint64
 	kubernetesLogBackoffNodes      atomic.Int64
@@ -606,6 +608,10 @@ func (p *Pipeline) PrometheusMetrics() string {
 	writeMetric("fugue_telemetry_pipeline_kubernetes_log_cursor_gaps_total", p.kubernetesLogCursorGaps.Load())
 	writeMetric("fugue_telemetry_pipeline_kubernetes_log_rotation_replays_total", p.kubernetesLogRotationReplays.Load())
 	writeMetric("fugue_telemetry_pipeline_kubernetes_log_lines_total", snap.KubernetesLogLines)
+	_, _ = fmt.Fprintln(&b, "# HELP fugue_telemetry_pipeline_kubernetes_log_transport_lines_total Log records admitted from each payload transport.")
+	_, _ = fmt.Fprintln(&b, "# TYPE fugue_telemetry_pipeline_kubernetes_log_transport_lines_total counter")
+	_, _ = fmt.Fprintf(&b, "fugue_telemetry_pipeline_kubernetes_log_transport_lines_total{transport=\"local_cri\"} %d\n", p.kubernetesLogLocalLines.Load())
+	_, _ = fmt.Fprintf(&b, "fugue_telemetry_pipeline_kubernetes_log_transport_lines_total{transport=\"api_proxy\"} %d\n", p.kubernetesLogAPILines.Load())
 	_, _ = fmt.Fprintln(&b, "# HELP fugue_telemetry_pipeline_kubernetes_log_pods All namespace/label-matched pods in the last complete discovery, including unstarted pods.")
 	_, _ = fmt.Fprintln(&b, "# TYPE fugue_telemetry_pipeline_kubernetes_log_pods gauge")
 	_, _ = fmt.Fprintf(&b, "fugue_telemetry_pipeline_kubernetes_log_pods %d\n", snap.KubernetesLogPods)

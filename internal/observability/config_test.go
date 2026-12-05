@@ -38,6 +38,38 @@ func TestLogLineLimitIsIndependentAndBounded(t *testing.T) {
 	}
 }
 
+func TestNodeLogModeRequiresAnExplicitSourceAndDurableDelivery(t *testing.T) {
+	cfg := Config{
+		Enabled: true, KubernetesLogsEnabled: true,
+		KubernetesLogNodeName: "fixture-node", KubernetesLogNodeRoot: "/fixture/cri",
+		LogCheckpointNamespace: "fixture-system", LogCheckpointName: "node-checkpoint",
+		LogCheckpointDirectory: "/fixture/checkpoints", LokiURL: "https://logs.example.test/loki/api/v1/push",
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(*Config){
+		"no node":       func(c *Config) { c.KubernetesLogNodeName = "" },
+		"no root":       func(c *Config) { c.KubernetesLogNodeRoot = "" },
+		"broad root":    func(c *Config) { c.KubernetesLogNodeRoot = "/" },
+		"no checkpoint": func(c *Config) { c.LogCheckpointDirectory = "" },
+		"lease writes":  func(c *Config) { c.LogCheckpointWriteMode = "lease" },
+		"metrics only":  func(c *Config) { c.LokiURL = ""; c.MetricsRemoteWriteURL = "https://metrics.example.test/api/v1/write" },
+		"hybrid without a local reader": func(c *Config) {
+			c.KubernetesLogNodeName, c.KubernetesLogNodeRoot = "", ""
+			c.KubernetesLogOtherNodesViaAPI = true
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			candidate := cfg
+			change(&candidate)
+			if err := candidate.Validate(); err == nil {
+				t.Fatal("accepted an unsafe node collection configuration")
+			}
+		})
+	}
+}
+
 func TestConfigStatusDoesNotExposeBackendSecrets(t *testing.T) {
 	cfg := Config{
 		Enabled:                        true,
