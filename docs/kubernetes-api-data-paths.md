@@ -126,3 +126,23 @@ WAL fsync, backend commit, leader, and pressure samples to the existing
 monitoring. Verify each enrolled node and keep existing proxy scrapes
 until comparison succeeds. The relay alone does not migrate kubelet or
 cAdvisor or change production Prometheus configuration.
+
+The separate `deploy/helm/fugue-direct-observation` chart is disabled by
+default and does not install or replace the existing Prometheus workload.
+Its relay binds a single private IP on the declared etcd node. A Prometheus
+Agent on a different node uses static targets, two independent scrape jobs,
+and mTLS; it has no API credential or public listener. It forwards only
+the allowlisted etcd/pressure metrics and scrape health to the existing
+private remote-write receiver. Distinct job labels keep legacy targets
+and alerts unchanged while comparing coverage. The Agent's bounded local
+WAL is temporary and is not evidence of durable remote-write delivery.
+
+For rollout, bind the node identities and private route, verified image
+digests, the live receiver ClusterIP, and separately projected leaf keys
+before enabling the chart in the production release path. Verify that the
+receiver is private and that it holds fresh samples from both canary jobs
+while the old targets stay active. The relay and scraper need coordinated
+trust rotation with an overlap window; do not reuse the API's trust roots.
+An API outage is not the same as a failure of the inter-node network or
+the remote-write receiver. The latter remains a separate availability
+dependency even after direct scrape is enabled.

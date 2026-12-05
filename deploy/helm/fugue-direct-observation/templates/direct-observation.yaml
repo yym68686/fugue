@@ -1,0 +1,141 @@
+{{- if .Values.enabled }}
+{{- $relay := .Values.relay }}
+{{- $scraper := .Values.scraper }}
+{{- $name := printf "%s-direct-observation" .Release.Name }}
+{{- $access := "/etc/fugue-direct-observation/tls" }}
+{{- $dns := "^[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)*$" }}
+{{- $image := "^[a-z0-9.-]+(/[a-z0-9._-]+)+@sha256:[a-f0-9]{64}$" }}
+{{- $octet := "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])" }}
+{{- $private := printf "^(10[.]%s[.]%s[.]%s|172[.](1[6-9]|2[0-9]|3[01])[.]%s[.]%s|192[.]168[.]%s[.]%s|100[.](6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])[.]%s[.]%s)$" $octet $octet $octet $octet $octet $octet $octet $octet $octet }}
+{{- range $field, $value := dict "relay node" $relay.node "scraper node" $scraper.node "server TLS identity" $relay.serverName "client TLS identity" $scraper.clientName "relay Secret name" $relay.secret "scraper Secret name" $scraper.secret }}
+{{- if not (regexMatch $dns $value) }}
+{{- fail (printf "direct observation needs an explicit, valid %s" $field) }}
+{{- end }}
+{{- end }}
+{{- if or (eq $relay.node $scraper.node) (eq $relay.secret $scraper.secret) (eq $relay.serverName $scraper.clientName) (gt (len $name) 57) }}
+{{- fail "direct observation requires distinct nodes, Secret names and TLS identities, and a bounded release name" }}
+{{- end }}
+{{- if or (not (regexMatch $private $relay.address)) (not (regexMatch $private $scraper.receiverAddress)) (eq $relay.address $scraper.receiverAddress) }}
+{{- fail "bind the relay and the existing remote-write receiver to distinct explicit private IPv4 addresses" }}
+{{- end }}
+{{- if or (not (regexMatch "^[1-9][0-9]{3,4}$" (toString $relay.port))) (lt (int $relay.port) 1024) (gt (int $relay.port) 65535) }}
+{{- fail "direct observation requires an unprivileged relay port" }}
+{{- end }}
+{{- if or (not (regexMatch $image $relay.image)) (not (regexMatch $image $scraper.image)) }}
+{{- fail "both direct observation images must be pinned by digest" }}
+{{- end }}
+{{- $labels := dict "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/name" "fugue-direct-observation" }}
+{{- $target := printf "%s:%v" $relay.address $relay.port }}
+{{- $receiver := printf "http://%s:9090/api/v1/write" $scraper.receiverAddress }}
+{{- $tls := dict "server_name" $relay.serverName "min_version" "TLS13" "ca_file" (printf "%s/server-ca.crt" $access) "cert_file" (printf "%s/tls.crt" $access) "key_file" (printf "%s/tls.key" $access) }}
+{{- $static := list (dict "targets" (list $target) "labels" (dict "node" $relay.node "instance" $relay.node "transport" "direct_mtls")) }}
+{{- $etcd := "etcd_disk_(wal_fsync|backend_commit)_duration_seconds_(bucket|count|sum)|etcd_server_has_leader|etcd_mvcc_db_total_size_in_bytes" }}
+{{- $pressure := "fugue_host_pressure_.*" }}
+{{- $jobs := list (dict "job_name" "fugue-etcd-direct-canary" "metrics_path" "/metrics" "scheme" "https" "static_configs" $static "tls_config" $tls "follow_redirects" false "enable_http2" false "body_size_limit" "2MB" "sample_limit" 1200 "metric_relabel_configs" (list (dict "action" "keep" "source_labels" (list "__name__") "regex" $etcd))) (dict "job_name" "fugue-control-node-pressure-direct-canary" "metrics_path" "/host-metrics" "scheme" "https" "static_configs" $static "tls_config" $tls "follow_redirects" false "enable_http2" false "body_size_limit" "16KB" "sample_limit" 80 "metric_relabel_configs" (list (dict "action" "keep" "source_labels" (list "__name__") "regex" $pressure))) }}
+{{- $config := dict "global" (dict "scrape_interval" "30s" "scrape_timeout" "5s") "scrape_configs" $jobs "remote_write" (list (dict "name" "fugue_direct_canary" "url" $receiver "remote_timeout" "5s" "follow_redirects" false "queue_config" (dict "capacity" 1000 "min_shards" 1 "max_shards" 1 "max_samples_per_send" 500 "batch_send_deadline" "3s"))) }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-scrape
+  namespace: {{ .Release.Namespace }}
+  labels: {{ toJson $labels }}
+data:
+  prometheus.yml: |
+    {{- toYaml $config | nindent 4 }}
+{{- range $component := list "relay" "scraper" }}
+{{- $isRelay := eq $component "relay" }}
+{{- $settings := ternary $relay $scraper $isRelay }}
+{{- $selector := merge (dict "app.kubernetes.io/component" $component) $labels }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-{{ $component }}
+  namespace: {{ $.Release.Namespace }}
+  labels: {{ toJson $selector }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{ toJson $selector }}
+  template:
+    metadata:
+      labels: {{ toJson $selector }}
+      {{- if not $isRelay }}
+      annotations:
+        fugue.pro/scrape-config-digest: {{ sha256sum (toJson $config) | quote }}
+      {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      nodeSelector:
+        kubernetes.io/hostname: {{ $settings.node | quote }}
+      {{- if $isRelay }}
+        node-role.kubernetes.io/etcd: "true"
+      tolerations:
+        - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
+        - {key: node-role.kubernetes.io/etcd, operator: Exists, effect: NoSchedule}
+      hostNetwork: true
+      {{- end }}
+      containers:
+        - name: {{ $component }}
+          image: {{ $settings.image | quote }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          args:
+            {{- if $isRelay }}
+            - {{ printf "--listen=%s" $target | quote }}
+            - {{ printf "--projected-tls-dir=%s" $access | quote }}
+            - {{ printf "--client-name=%s" $scraper.clientName | quote }}
+            {{- else }}
+            - --agent
+            - --config.file=/etc/fugue-direct-observation/config/prometheus.yml
+            - --storage.agent.path=/prometheus
+            - --storage.agent.retention.min-time=5m
+            - --storage.agent.retention.max-time=30m
+            - --web.listen-address=127.0.0.1:9090
+            {{- end }}
+          resources:
+            {{- if $isRelay }}
+            requests: {cpu: 10m, memory: 24Mi}
+            limits: {cpu: 100m, memory: 64Mi}
+            {{- else }}
+            requests: {cpu: 30m, memory: 64Mi, ephemeral-storage: 64Mi}
+            limits: {cpu: 200m, memory: 192Mi, ephemeral-storage: 256Mi}
+            {{- end }}
+          volumeMounts:
+            - {name: tls, mountPath: {{ $access }}, readOnly: true}
+            {{- if not $isRelay }}
+            - {name: scrape-config, mountPath: /etc/fugue-direct-observation/config, readOnly: true}
+            - {name: wal, mountPath: /prometheus}
+            {{- end }}
+      volumes:
+        - name: tls
+          secret:
+            secretName: {{ $settings.secret | quote }}
+            defaultMode: 288
+            items:
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}
+              {{- if $isRelay }}
+              - {key: client-ca.crt, path: client-ca.crt}
+              {{- else }}
+              - {key: server-ca.crt, path: server-ca.crt}
+              {{- end }}
+        {{- if not $isRelay }}
+        - {name: scrape-config, configMap: {name: {{ $name }}-scrape}}
+        - {name: wal, emptyDir: {sizeLimit: 192Mi}}
+        {{- end }}
+{{- end }}
+{{- end }}

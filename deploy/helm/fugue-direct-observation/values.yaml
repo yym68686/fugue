@@ -1,0 +1,16 @@
+# Disabled unless explicitly bound to two verified nodes, two image digests
+# and dedicated credentials. This chart is not a dependency of Fugue Helm.
+enabled: false
+relay:
+  node: ""
+  address: ""
+  port: 19443
+  image: ""
+  serverName: ""
+  secret: ""
+scraper:
+  node: ""
+  image: ""
+  clientName: ""
+  secret: ""
+  receiverAddress: ""
