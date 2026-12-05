@@ -5,12 +5,6 @@
   "generation": "r3",
   "authorities": [
     {
-      "name": "edge-control-us",
-      "uid": "da174e7b-3773-457d-9d2d-5e5ee5ed9ea7",
-      "clusterIP": "10.43.234.32",
-      "groupID": "edge-group-country-us"
-    },
-    {
       "name": "edge-control-de",
       "uid": "53b13d97-0af8-4cf8-ac80-5bbf6face4ef",
       "clusterIP": "10.43.243.31",
@@ -27,6 +21,12 @@
       "uid": "eb93fecc-a8c3-4aeb-a943-ef0181dc36c3",
       "clusterIP": "10.43.168.20",
       "groupID": "cell-public-b"
+    },
+    {
+      "name": "edge-control-us",
+      "uid": "da174e7b-3773-457d-9d2d-5e5ee5ed9ea7",
+      "clusterIP": "10.43.234.32",
+      "groupID": "edge-group-country-us"
     }
   ]
 }
