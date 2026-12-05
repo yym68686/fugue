@@ -1,4 +1,5 @@
 from copy import deepcopy
+import subprocess
 import unittest
 from unittest.mock import Mock, patch
 
@@ -24,6 +25,51 @@ class RolloutSessionTests(unittest.TestCase):
         for tcp in (f"{HEADER}\n{LISTENERS}", f"{HEADER}\n{HEADER}"):
             with self.assertRaisesRegex(ValueError, "complete TCP inventories"):
                 check_sessions(tcp, 1)
+
+
+class ExecTransportTests(unittest.TestCase):
+    def setUp(self):
+        self.config = {"namespace": "test", "oldUID": "standby", "maxSessions": 0}
+        self.old, self.serving = (self.pod(name) for name in ("standby", "serving"))
+        self.tcp = f"{HEADER}\n{LISTENERS}\n{HEADER}\n"
+        self.timeout = subprocess.TimeoutExpired(["kubectl"], 16)
+
+    def pod(self, name, restart=0):
+        return {"metadata": {"uid": name, "name": name}, "status": {
+            "podIP": "192.0.2.1", "containerStatuses": [{"name": "edge-front", "containerID": name,
+                "imageID": "example/front@sha256:test", "restartCount": restart,
+                "state": {"running": {"startedAt": "2026-01-01T00:00:00Z"}}}]}}
+
+    def test_retries_transport_and_rechecks_snapshot(self):
+        with patch.object(guard, "snapshot", return_value=(self.old, self.serving)) as snapshot, \
+                patch.object(guard.subprocess, "run", side_effect=[self.timeout, Mock(returncode=0, stdout=self.tcp)]) as run:
+            self.assertEqual(guard.observe(self.config, object()), {"oldUID": "standby", "servingUID": "serving", "sessions": 0})
+        self.assertEqual(snapshot.call_count, 3)
+        self.assertEqual(run.call_args_list[0].kwargs["env"]["KUBECTL_REMOTE_COMMAND_WEBSOCKETS"], "false")
+        self.assertNotIn("env", run.call_args_list[1].kwargs)
+
+    def test_rejects_process_changes_before_retry_or_after_success(self):
+        for effect, calls in ((self.timeout, 1), (Mock(returncode=0, stdout=self.tcp), 1)):
+            with self.subTest(result=effect), patch.object(guard, "snapshot", side_effect=[
+                    (self.old, self.serving), (self.pod("standby", 1), self.serving)]), \
+                    patch.object(guard.subprocess, "run", side_effect=[effect]) as run:
+                with self.assertRaisesRegex(ValueError, "Front process"):
+                    guard.observe(self.config, object())
+                self.assertEqual(run.call_count, calls)
+
+    def test_successful_but_incomplete_or_nonzero_inventory_is_never_retried(self):
+        for raw in (self.tcp + SOCKET, HEADER):
+            with self.subTest(raw=raw), patch.object(guard, "snapshot", return_value=(self.old, self.serving)), \
+                    patch.object(guard.subprocess, "run", return_value=Mock(returncode=0, stdout=raw)) as run:
+                with self.assertRaises(ValueError):
+                    guard.observe(self.config, object())
+                run.assert_called_once()
+
+    def test_all_transport_errors_fail_closed(self):
+        with patch.object(guard, "snapshot", return_value=(self.old, self.serving)), \
+                patch.object(guard.subprocess, "run", side_effect=[self.timeout, Mock(returncode=1), self.timeout]):
+            with self.assertRaisesRegex(ValueError, "timeout, exit 1, timeout"):
+                guard.observe(self.config, object())
 
 
 class PinnedTransportTests(unittest.TestCase):

@@ -2,6 +2,7 @@
 import argparse
 import ipaddress
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -121,7 +122,7 @@ def pinned_ingress(cluster, isolated_labels, old):
     return selected
 
 
-def observe(config, cluster):
+def snapshot(config, cluster):
     workload = cluster.get("daemonset", config["daemonSet"])
     labels = workload["spec"]["selector"]["matchLabels"]
     transport.require(labels and not workload["spec"]["selector"].get("matchExpressions"), "ambiguous standby selector")
@@ -133,17 +134,48 @@ def observe(config, cluster):
         current = pinned_ingress(cluster, labels, old)
     else:
         current, _ = cluster.ingress(labels, old)
+    return old, current
+
+
+def identity(pod):
+    return (pod["metadata"]["uid"], pod["status"]["podIP"], transport.front.process_identity(pod))
+
+
+def observe(config, cluster):
     # Verify the old Front after probing the current public and probe inventory,
     # as close to the write as possible. The direct writer also checks the
-    # prepared resource identity and immutable predecessor.
-    raw = subprocess.run(
-        ["kubectl", "-n", config["namespace"], "exec", old["metadata"]["name"], "-c", "edge-front",
-         "--", "cat", "/proc/net/tcp", "/proc/net/tcp6"],
-        check=True, capture_output=True, text=True, timeout=12,
-    ).stdout
-    transport.require(len(raw) < 2 << 20, "old Front kernel TCP inventory is not bounded")
-    result = check_sessions(raw, config["maxSessions"])
-    return {"oldUID": config["oldUID"], "servingUID": current["metadata"]["uid"], "sessions": result}
+    # prepared resource identity and immutable predecessor. Alternate the exec
+    # transport for remote kubelets that upgrade but stall when streaming.
+    initial = None
+    failures = []
+    for websockets in ("false", None, "false"):
+        old, current = snapshot(config, cluster)
+        observed = (identity(old), identity(current))
+        if initial is None:
+            initial = observed
+        transport.require(initial == observed, "Front process changed while reading the old TCP inventory")
+        options = {} if websockets is None else {"env": {**os.environ, "KUBECTL_REMOTE_COMMAND_WEBSOCKETS": websockets}}
+        try:
+            result = subprocess.run(
+                ["kubectl", "-n", config["namespace"], "exec", old["metadata"]["name"], "-c", "edge-front",
+                 "--", "cat", "/proc/net/tcp", "/proc/net/tcp6"],
+                capture_output=True, text=True, timeout=16, **options,
+            )
+        except subprocess.TimeoutExpired:
+            failures.append("timeout")
+            continue
+        if result.returncode:
+            failures.append(f"exit {result.returncode}")
+            continue
+        # A successful read with live sockets or incomplete output is a
+        # rejected release, never an opportunity to look for a better sample.
+        raw = result.stdout
+        transport.require(len(raw) < 2 << 20, "old Front kernel TCP inventory is not bounded")
+        sessions = check_sessions(raw, config["maxSessions"])
+        transport.require(tuple(map(identity, snapshot(config, cluster))) == initial,
+                          "Front process or route changed after reading the old TCP inventory")
+        return {"oldUID": config["oldUID"], "servingUID": current["metadata"]["uid"], "sessions": sessions}
+    raise ValueError("old Front kernel TCP inventory unavailable after bounded exec attempts: " + ", ".join(failures))
 
 
 def main():
@@ -155,7 +187,10 @@ def main():
     config = validate(json.loads(args.declaration.read_text()))
     transport.require((args.target, args.namespace) == (config["daemonSet"], config["namespace"]),
                       "unselected Front declaration differs from the release target")
-    print(json.dumps(observe(config, transport.Cluster(config)), sort_keys=True))
+    try:
+        print(json.dumps(observe(config, transport.Cluster(config)), sort_keys=True))
+    except (KeyError, OSError, ValueError, subprocess.SubprocessError) as exc:
+        parser.exit(1, f"unselected Front rollout refused: {exc}\n")
 
 
 if __name__ == "__main__":
