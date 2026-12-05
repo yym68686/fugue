@@ -325,6 +325,7 @@ func (p *Pipeline) runLogSpoolWriter() {
 				p.recordError(fmt.Errorf("persist node log batch: %w", err))
 			}
 		} else {
+			p.logSpoolPersistedLines.Add(uint64(len(records)))
 			p.observeLogSpool(spool)
 			select {
 			case p.logSpoolWake <- struct{}{}:
@@ -373,14 +374,17 @@ func (p *Pipeline) runLogSpoolDrain() {
 			}
 			continue
 		}
+		var confirmed int
 		sent, err := spool.deliverOne(p.ctx, func(_ context.Context, batch []Event) error {
 			if !p.exportBatchResult(batch) {
 				return errors.New("node log backends did not confirm delivery")
 			}
+			confirmed = len(batch)
 			return nil
 		})
 		if sent {
 			delay = time.Second
+			p.logSpoolConfirmedLines.Add(uint64(confirmed))
 			p.observeLogSpool(spool)
 			continue
 		}

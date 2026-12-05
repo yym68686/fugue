@@ -94,6 +94,11 @@ and oversized records retain the previous end-to-end cursor path. Disable
 writes to drain on rollback; keep the claim mounted and do not return to an
 image without a spool reader until the pending batch count is zero.
 This mode is for the single-node cohort, not a full-cluster handoff.
+`fugue_telemetry_pipeline_node_log_spool_persisted_lines_total` counts
+newly journaled records; `fugue_telemetry_pipeline_node_log_spool_confirmed_lines_total`
+counts backend-confirmed records after durable removal. Confirmed records can
+come from a predecessor's journal; compare counter increases and pending bytes
+rather than equating the two counters after a rollout.
 
 The cursor gap counter counts a continuous retention overrun once per
 source until collection catches up. The source diagnostic keeps the first

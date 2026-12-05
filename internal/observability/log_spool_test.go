@@ -326,7 +326,7 @@ func TestNodeLogSpoolReplaysRedactedBatchAfterRestart(t *testing.T) {
 		events[0].Attributes["tenant_id"] != "fixture-tenant" || events[0].Message != "node log" {
 		t.Fatalf("spool must retain the sanitized event and its tenant (count=%d, error=%v)", len(events), err)
 	}
-	if first.exported.Load() != 0 {
+	if first.exported.Load() != 0 || first.logSpoolPersistedLines.Load() != 1 || first.logSpoolConfirmedLines.Load() != 0 {
 		t.Fatal("journal admission was reported as downstream delivery")
 	}
 	stop(first)
@@ -335,5 +335,10 @@ func TestNodeLogSpoolReplaysRedactedBatchAfterRestart(t *testing.T) {
 	cfg.KubernetesLogSpoolWrite = false // rollback still drains durable records
 	second := start()
 	defer stop(second)
-	await(func() bool { return second.exported.Load() == 1 && second.logSpoolPendingBatches.Load() == 0 })
+	await(func() bool {
+		return second.exported.Load() == 1 && second.logSpoolConfirmedLines.Load() == 1 && second.logSpoolPendingBatches.Load() == 0
+	})
+	if second.logSpoolPersistedLines.Load() != 0 {
+		t.Fatal("replaying a predecessor's batch must not count as a new persist")
+	}
 }

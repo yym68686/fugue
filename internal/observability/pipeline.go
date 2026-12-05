@@ -163,6 +163,8 @@ type Pipeline struct {
 	logSpoolQueue          chan queuedEvent
 	logSpoolPendingBytes   atomic.Int64
 	logSpoolPendingBatches atomic.Int64
+	logSpoolPersistedLines atomic.Uint64
+	logSpoolConfirmedLines atomic.Uint64
 	logSpoolAppendErrors   atomic.Uint64
 	logSpoolDrainErrors    atomic.Uint64
 
@@ -652,6 +654,8 @@ func (p *Pipeline) PrometheusMetrics() string {
 		_, _ = fmt.Fprintf(&b, "fugue_telemetry_pipeline_node_log_spool_acquired %d\n", ready)
 		_, _ = fmt.Fprintf(&b, "fugue_telemetry_pipeline_node_log_spool_pending_bytes %d\n", p.logSpoolPendingBytes.Load())
 		_, _ = fmt.Fprintf(&b, "fugue_telemetry_pipeline_node_log_spool_pending_batches %d\n", p.logSpoolPendingBatches.Load())
+		writeMetric("fugue_telemetry_pipeline_node_log_spool_persisted_lines_total", p.logSpoolPersistedLines.Load())
+		writeMetric("fugue_telemetry_pipeline_node_log_spool_confirmed_lines_total", p.logSpoolConfirmedLines.Load())
 		writeMetric("fugue_telemetry_pipeline_node_log_spool_append_errors_total", p.logSpoolAppendErrors.Load())
 		writeMetric("fugue_telemetry_pipeline_node_log_spool_drain_errors_total", p.logSpoolDrainErrors.Load())
 	}
