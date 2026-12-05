@@ -3367,8 +3367,8 @@ jobs:
         run: |
           set -euo pipefail
           git fetch origin main
-          git diff --exit-code HEAD origin/main -- "$CONFIG" .github/workflows/ci.yml scripts/replace_front_executor.py scripts/observe_front_candidate.py scripts/front_activation_witness.py scripts/front_connection_witness.py scripts/read_front_conntrack.py scripts/observe_front_node_conntrack.py scripts/reconcile_front_probe_transport.py scripts/stage_front_serving_transport.py scripts/handoff_front_serving_transport.py
-          python3 -m unittest scripts.test_replace_front_executor scripts.test_front_activation_witness
+          git diff --exit-code HEAD origin/main -- "$CONFIG" .github/workflows/ci.yml scripts/replace_front_executor.py scripts/observe_front_candidate.py scripts/observe_diagnostic_front.py scripts/front_activation_witness.py scripts/front_connection_witness.py scripts/read_front_conntrack.py scripts/observe_front_node_conntrack.py scripts/reconcile_front_probe_transport.py scripts/stage_front_serving_transport.py scripts/handoff_front_serving_transport.py scripts/prepare_passive_asn_server_diagnostics.py scripts/prepare_observation_worker_diagnostic_wiring.py
+          python3 -m unittest scripts.test_replace_front_executor scripts.test_observe_front_candidate scripts.test_observe_diagnostic_front scripts.test_front_activation_witness scripts.test_prepare_passive_asn_server_diagnostics
       - name: Prepare current executor and serving baseline evidence
         run: python3 -m scripts.replace_front_executor prepare "$CONFIG" --evidence "$RUNNER_TEMP/front-replacement.json"
       - name: Retain compensation witness before public mutation

@@ -365,6 +365,15 @@ independent serving selection and old-connection checks after image preparation.
 A successful image check does not establish Front readiness or diagnostic
 admission; a failed check must leave the original Front intact.
 
+Front selector replacement for a node Worker Front with diagnostics must
+declare its exact Front and renewer images and the trust projection. Validate
+the diagnostic overlay with the same renderer used for dormant staging, then
+apply the existing fixed activation and journal mount checks to the remaining
+Front. This does not authorize extra writable host state or allow the renewer
+to receive the activation mount. Keep the existing live route, connection,
+endpoint and rollback checks; diagnostic admission alone does not select a
+serving Front.
+
 ### Automation Shadow compatibility
 
 The API-owned scheduler saves completed policy windows to PostgreSQL under its

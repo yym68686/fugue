@@ -28,6 +28,16 @@ def validate(config):
     mode = config.get("schema")
     if mode in {"fugue.front-executor-replacement/v2", PROBE_FOLLOW}:
         fields.update({"candidateAuthority", "candidateImageDigest"})
+    if mode == "fugue.front-executor-replacement/v2" and "candidateDiagnostic" in config:
+        diagnostic = config["candidateDiagnostic"]
+        if (config.get("candidateAuthority") != "node-worker-v1" or not isinstance(diagnostic, dict)
+                or set(diagnostic) != {"renewerImage", "trustConfigMap"}
+                or not isinstance(diagnostic["renewerImage"], str)
+                or not re.fullmatch(r"[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}", diagnostic["renewerImage"])
+                or not isinstance(diagnostic["trustConfigMap"], str)
+                or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", diagnostic["trustConfigMap"])):
+            raise ValueError("diagnostic renewal requires an exact node Worker Front declaration")
+        fields.add("candidateDiagnostic")
     if mode == PROBE_FOLLOW:
         fields.update({"probePort", "servingSource"})
         if "activationEvidence" in config:
@@ -155,7 +165,11 @@ def executors(config):
     old = front.pod(profile, profile["legacySelector"], False, singleton_selector=True)
     node_worker = config.get("candidateAuthority") == "node-worker-v1"
     pinned = {"pinned_serving": True} if config.get("candidateAuthority") == SERVING_READ_ONLY else {}
-    candidate = front.pod(profile, profile["candidateSelector"], True, singleton_selector=True, node_worker=node_worker, **pinned)
+    if "candidateDiagnostic" in config:
+        from scripts import observe_diagnostic_front
+        candidate = observe_diagnostic_front.pod(profile, config["candidateDiagnostic"], config["candidateImageDigest"])
+    else:
+        candidate = front.pod(profile, profile["candidateSelector"], True, singleton_selector=True, node_worker=node_worker, **pinned)
     if old["metadata"]["uid"] == candidate["metadata"]["uid"]:
         raise ValueError("replacement must retain two independent executors")
     if any(port.get("hostPort") for container in old["spec"]["containers"] for port in container.get("ports", [])) or old["spec"].get("hostNetwork"):
@@ -176,7 +190,7 @@ def executor_identities(pods):
 
 
 def require_candidate_runtime(config, candidate, evidence):
-    if config.get("candidateAuthority") == SERVING_READ_ONLY:
+    if config.get("candidateAuthority") == SERVING_READ_ONLY or "candidateDiagnostic" in config:
         expected = evidence.get("candidate_runtime")
         if not expected or front.process_identity(candidate) != expected:
             raise ValueError("pinned in-service Front process changed")
@@ -239,8 +253,11 @@ def prepare(config):
     options = {"pinned_serving": True} if pinned else {}
     if config.get("activationEvidence") == NODE_LOCAL_ACTIVATION:
         options["shared_state"] = activation_witness.fixed_activation_capture()
-    observed = front.observe(profile, node_worker=config.get("candidateAuthority") == "node-worker-v1",
-                             **options)
+    if "candidateDiagnostic" in config:
+        from scripts import observe_diagnostic_front
+        observed = observe_diagnostic_front.observe(profile, config["candidateDiagnostic"], config["candidateImageDigest"])
+    else:
+        observed = front.observe(profile, node_worker=config.get("candidateAuthority") == "node-worker-v1", **options)
     require_candidate_runtime(config, candidate, observed)
     for target in profile["probes"]:
         if source is None:

@@ -1,5 +1,5 @@
 {
-  "schema": "fugue.front-executor-replacement/v1",
+  "schema": "fugue.front-executor-replacement/v2",
   "service": "fugue-front-serving-public-b-primary",
   "serviceUID": "50247fef-fbe9-43db-b5c4-5cf6f09e146f",
   "address": "15.204.94.71",
@@ -7,6 +7,12 @@
   "generation": 11,
   "rollbackGeneration": 12,
   "verificationSeconds": 60,
+  "candidateAuthority": "node-worker-v1",
+  "candidateImageDigest": "sha256:20a041ff1c3c1fce939d6cdc58ce3aec83b95a496ed8d36deca25f74490d1a84",
+  "candidateDiagnostic": {
+    "renewerImage": "ghcr.io/yym68686/fugue-observation-identity@sha256:b0ea42ed96f2559d282efebc41c484b954ff2be1f68c32ba67a6f42c7927ea76",
+    "trustConfigMap": "fugue-observation-identity-r1"
+  },
   "observation": {
     "schema": "fugue.front-observation/v1",
     "namespace": "fugue-system",

@@ -310,6 +310,50 @@ class ReplacementTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "read-only"):
                 replacement.front.pod(profile, profile["candidateSelector"], True)
             self.assertIs(replacement.front.pod(profile, profile["candidateSelector"], True, node_worker=True), candidate)
+
+        from scripts import prepare_passive_asn_server_diagnostics as wiring
+        from scripts import observe_diagnostic_front
+        diagnostic = {"renewerImage": "example.test/identity@sha256:" + "c" * 64,
+                      "trustConfigMap": "diagnostic-roots"}
+        config["candidateDiagnostic"] = diagnostic
+        replacement.validate(config)
+        with self.assertRaises(ValueError):
+            replacement.validate({**config, "candidateDiagnostic": {**diagnostic, "renewerImage": "example.test/identity:latest"}})
+        del config["candidateDiagnostic"]
+        candidate["metadata"]["ownerReferences"] = [{"apiVersion": "apps/v1", "kind": "DaemonSet", "name": "front-test", "controller": True}]
+        candidate["spec"]["serviceAccountName"] = "front-test"
+        rendered = wiring.prepare({"kind": "ComponentResourceSet", "items": [{"kind": "DaemonSet",
+            "metadata": {"name": "front-test", "namespace": profile["namespace"]},
+            "spec": {"template": {"spec": candidate["spec"]}}}]}, kind="DaemonSet", workload="front-test",
+            container="edge-front", role="front", account="front-test", renewer_image=diagnostic["renewerImage"],
+            trust=diagnostic["trustConfigMap"], origin=f"https://fugue-observation-identity.{profile['namespace']}.svc:8443")
+        candidate["spec"] = rendered["items"][0]["spec"]["template"]["spec"]
+        helper = candidate["spec"]["containers"][1]
+        # Exercise API defaults and the non-serving container sorting first.
+        helper["terminationMessagePath"] = "/dev/termination-log"
+        helper["terminationMessagePolicy"] = "File"
+        del helper["volumeMounts"][0]["readOnly"]
+        candidate["status"]["containerStatuses"].insert(0, {"name": "diagnostic-renewer", "ready": True,
+            "containerID": "containerd://test", "imageID": diagnostic["renewerImage"], "state": {"running": {}}})
+        with patch.object(replacement.front, "read", return_value={"items": [candidate]}):
+            with self.assertRaises(ValueError):
+                replacement.front.pod(profile, profile["candidateSelector"], True, node_worker=True)
+            self.assertIs(observe_diagnostic_front.pod(profile, diagnostic, config["candidateImageDigest"]), candidate)
+        for fault in ("writable_front_bundle", "helper_activation", "helper_capabilities", "token_audience", "wrong_image"):
+            invalid = copy.deepcopy(candidate)
+            spec = invalid["spec"]
+            if fault == "writable_front_bundle":
+                spec["containers"][0]["volumeMounts"][-2]["readOnly"] = False
+            elif fault == "helper_activation":
+                spec["containers"][1]["volumeMounts"].append(spec["containers"][0]["volumeMounts"][0])
+            elif fault == "helper_capabilities":
+                spec["containers"][1]["securityContext"]["capabilities"]["add"] = ["NET_ADMIN"]
+            elif fault == "token_audience":
+                spec["volumes"][-1]["projected"]["sources"][0]["serviceAccountToken"]["audience"] = "other"
+            else:
+                invalid["status"]["containerStatuses"][0]["imageID"] = "example.test/identity@sha256:" + "d" * 64
+            with self.subTest(diagnostic_fault=fault), patch.object(replacement.front, "read", return_value={"items": [invalid]}), self.assertRaises(ValueError):
+                observe_diagnostic_front.pod(profile, diagnostic, config["candidateImageDigest"])
         for fault in (None, "wrong_map", "wrong_key", "wrong_uid", "writable", "subpath", "wrong_path", "missing_volume"):
             candidate = node_front()
             spec = candidate["spec"]
