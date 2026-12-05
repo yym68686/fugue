@@ -211,6 +211,68 @@ class ComparisonWorkerBindingTest(TestCase):
             git("checkout", "-q", "--detach", fixture_revision)
             self.assertNotEqual(fence().returncode, 0)
 
+    def test_selector_recovers_backend_admission_after_a_preflight_only_failure(self):
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as temporary:
+            checkout = Path(temporary)
+
+            def git(*args):
+                return subprocess.run(["git", *args], cwd=checkout, text=True, capture_output=True,
+                                      check=True, timeout=10).stdout.strip()
+
+            git("init", "-q", "-b", "main")
+            git("remote", "add", "origin", ".")
+            config = checkout / worker_admission.issuer.BASE
+            config.mkdir(parents=True)
+            (config / backend_admission.DECLARATION).write_text("{}\n")
+            (config / "resources.json").write_text("before\n")
+            (config / worker_admission.DECLARATION).write_text(json.dumps(self.declaration) + "\n")
+            (config / "intent.json").write_text("initial\n")
+
+            def commit(message):
+                git("add", ".")
+                git("-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture",
+                    "-c", "commit.gpgsign=false", "commit", "-qm", message)
+                return git("rev-parse", "HEAD")
+
+            previous = commit("admit the exact staged worker")
+            (config / backend_admission.DECLARATION).write_text("extended\n")
+            (config / "resources.json").write_text("extended resources\n")
+            (config / "intent.json").write_text("failed preflight atom\n")
+            failed = commit("preflight failed before issuer rollout")
+
+            intent = {
+                "apiVersion": "release.fugue.dev/v2", "kind": "ProductionComponentIntent",
+                "component": "observation-identity", "generation": 21, "expectedPreviousPresent": True,
+                "expectedPreviousConfigSha": previous, "expectedPreviousManifestSha": previous,
+                "expectedPreviousOCIRevision": previous, "expectedPreviousImageDigest": "sha256:" + "0" * 64,
+                "rollback": "previous-git-lkg", "supersedesFailedConfigSha": failed,
+            }
+            (config / "intent.json").write_text(json.dumps(intent) + "\n")
+            revision = commit("retry only the admitted backend release")
+            output = checkout / "github-output"
+            result = subprocess.run(
+                ["bash", str(root / "scripts/observation_issuer_release.sh"), "select-comparison"],
+                cwd=checkout, env={**os.environ, "PYTHONPATH": str(root), "BASE_SHA": failed,
+                                   "SELECTED": '["observation-identity"]', "GITHUB_OUTPUT": str(output)},
+                text=True, capture_output=True, timeout=15,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("mode=backends\n", output.read_text())
+            self.assertEqual(git("rev-parse", "HEAD"), revision)
+
+            (config / backend_admission.DECLARATION).write_text("mutated\n")
+            git("add", ".")
+            git("-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture",
+                "-c", "commit.gpgsign=false", "commit", "-qm", "stale admission mutation")
+            stale = subprocess.run(
+                ["bash", str(root / "scripts/observation_issuer_release.sh"), "select-comparison"],
+                cwd=checkout, env={**os.environ, "PYTHONPATH": str(root), "BASE_SHA": revision,
+                                   "SELECTED": '["observation-identity"]', "GITHUB_OUTPUT": str(output)},
+                text=True, capture_output=True, timeout=15,
+            )
+            self.assertNotEqual(stale.returncode, 0)
+
     def test_pins_the_stage_evidence_artifact_and_unchanged_api_writer(self):
         setup = stage_fixtures.StagedComparisonTest()
         setup.setUp()

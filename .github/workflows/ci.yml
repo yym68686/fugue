@@ -1606,8 +1606,8 @@ jobs:
             proof_args=()
             if [[ -f "$config/comparison-worker-binding.json" ]]; then
               proof=scripts.prepare_passive_asn_comparison_worker_binding
-              if git diff --quiet "$base" HEAD -- "$config/comparison-worker-binding.json" &&
-                  ! git diff --quiet "$base" HEAD -- "$config/backend-admission.json"; then
+              if git diff --quiet "$previous" HEAD -- "$config/comparison-worker-binding.json" &&
+                  ! git diff --quiet "$previous" HEAD -- "$config/backend-admission.json"; then
                 proof_args+=(--extend-backends)
               fi
             elif [[ -e "$config/backend-admission.json" || -L "$config/backend-admission.json" ]]; then

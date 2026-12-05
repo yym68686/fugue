@@ -49,6 +49,16 @@ case "$phase" in
     elif [[ "$changed" == "$(printf '%s\n' "$backend" "$config/intent.json" "$config/resources.json")" ]]; then
       test -f "$backend" && test ! -L "$backend"
       mode=backends
+    elif [[ "$changed" == "$config/intent.json" ]]; then
+      intent="$config/intent.json"
+      failed=$(jq -er '.supersedesFailedConfigSha | strings | select(test("^[a-f0-9]{40}$"))' "$intent")
+      previous=$(jq -er '.expectedPreviousManifestSha | strings | select(test("^[a-f0-9]{40}$"))' "$intent")
+      git merge-base --is-ancestor "$failed" "$BASE_SHA"
+      test "$(git log -1 --format=%H "$BASE_SHA" -- "$backend")" = "$failed"
+      git diff --quiet "$failed" HEAD -- "$backend" "$config/resources.json" "$declaration"
+      test "$(git diff --name-only "$previous" HEAD -- "$backend" "$config/resources.json" "$declaration")" = "$(printf '%s\n' "$backend" "$config/resources.json")"
+      test -f "$backend" && test ! -L "$backend"
+      mode=backends
     else
       echo 'expected exactly one issuer binding or backend-extension atom' >&2
       exit 1
