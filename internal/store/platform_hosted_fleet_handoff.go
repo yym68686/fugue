@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"strings"
 
 	"fugue/internal/bundleauth"
@@ -37,7 +38,7 @@ func pgLoadHostedFleetHandoff(ctx context.Context, tx *sql.Tx, state *storeProje
 // predecessor policy, exact serving full, and verification evidence hash.
 // Reconstruct it instead of treating any two signed policies as a handoff.
 // Both callers verify the active producer and positive LKG in their own read.
-func validateHostedFleetHandoff(read dnsRouteSourceReader, activeID string, prior model.PlatformArtifact, full model.PlatformArtifactRelease, lkg model.PlatformLKGSnapshot, keys bundleauth.Keyring) error {
+func validateHostedFleetHandoff(read dnsRouteSourceReader, activeID string, prior model.PlatformArtifact, full model.PlatformArtifactRelease, lkg model.PlatformLKGSnapshot, keys bundleauth.Keyring, candidate *model.PlatformArtifact) error {
 	ref, _, err := platformconfig.HostedAddressAuthority(prior)
 	if err != nil || ref == nil || !producerOwnsPublication(full) || prior.ScopeKey != platformconfig.GlobalScopeKey ||
 		full.ArtifactID != prior.ID || lkg.ArtifactID != prior.ID || lkg.ContentHash != prior.ContentHash || lkg.VerifiedByReleaseID != full.ID {
@@ -74,8 +75,9 @@ func validateHostedFleetHandoff(read dnsRouteSourceReader, activeID string, prio
 	pin := func(artifact model.PlatformArtifact, release model.PlatformArtifactRelease) model.PlatformPublicationPrecondition {
 		return model.PlatformPublicationPrecondition{ArtifactID: artifact.ID, ContentHash: artifact.ContentHash, ReleaseID: release.ID, FencingToken: release.FencingToken}
 	}
-	key, err := producerReconfigurationKey(next, model.PlatformProducerReconfiguration{Operation: "dynamic_quality", PreviousPolicy: pin(old, previous), ServingFull: pin(prior, full), VerificationEvidenceHash: lkg.VerificationEvidenceHash})
-	if err != nil || key != active.IdempotencyKey {
+	precondition := model.PlatformProducerReconfiguration{PreviousPolicy: pin(old, previous), ServingFull: pin(prior, full), VerificationEvidenceHash: lkg.VerificationEvidenceHash}
+	operation, err := hostedFleetHandoffOperation(next, precondition, active.IdempotencyKey)
+	if err != nil {
 		return ErrConflict
 	}
 	inputs := &storeProjection{}
@@ -86,7 +88,64 @@ func validateHostedFleetHandoff(read dnsRouteSourceReader, activeID string, prio
 		}
 		inputs.PlatformArtifacts = append(inputs.PlatformArtifacts, input)
 	}
-	return validateProducerDNSInputChange(inputs, b, a, keys, platformproducer.ValidateFleetDefaultOnlyUpdate)
+	if operation == "dynamic_quality" {
+		return validateProducerDNSInputChange(inputs, b, a, keys, platformproducer.ValidateFleetDefaultOnlyUpdate)
+	}
+	return validateProducerDNSInputChange(inputs, b, a, keys, func(previous, next platformproducer.Policy, static, oldDNS, newDNS model.PlatformArtifact) error {
+		held, err := platformproducer.ValidateOfflineCapacityHandoff(previous, next, static, oldDNS, newDNS, prior, candidate)
+		if err != nil {
+			return err
+		}
+		if err = requireHostedHandoffDNSExclusion(read, prior, held, keys); err != nil {
+			return err
+		}
+		if candidate != nil {
+			return requireHostedHandoffDNSExclusion(read, *candidate, held, keys)
+		}
+		return nil
+	})
+}
+
+func requireHostedHandoffDNSExclusion(read dnsRouteSourceReader, parent model.PlatformArtifact, held []platformproducer.OfflineEdge, keys bundleauth.Keyring) error {
+	_, err := platformconfig.ValidateReleaseComposition(parent)
+	if err != nil {
+		return err
+	}
+	ids, idsOK := parent.Content["artifact_ids"].([]any)
+	kinds, kindsOK := parent.Content["artifact_kinds"].([]any)
+	if !idsOK || !kindsOK || len(ids) != len(kinds) {
+		return ErrConflict
+	}
+	for i, id := range ids {
+		if kinds[i] != model.PlatformArtifactKindDNSAnswerBundle {
+			continue
+		}
+		id, ok := id.(string)
+		if !ok {
+			return ErrConflict
+		}
+		a, err := read.artifact(id)
+		if err != nil || a.ID != id || a.ArtifactKind != model.PlatformArtifactKindDNSAnswerBundle || a.ScopeKey != parent.ScopeKey ||
+			a.Status != model.PlatformArtifactStatusValidated || !platformsafety.EvaluateArtifactIntegrity(a, keys).Pass {
+			return ErrConflict
+		}
+		if check := safeRolloutDNSOfflineExclusionCheck(a, held); check != "" {
+			return fmt.Errorf("%w: hosted policy handoff lacks signed DNS exclusion: %s", ErrConflict, check)
+		}
+		return nil
+	}
+	return ErrConflict
+}
+
+func hostedFleetHandoffOperation(next model.PlatformArtifact, precondition model.PlatformProducerReconfiguration, key string) (string, error) {
+	for _, operation := range []string{"dynamic_quality", "edge_offline"} {
+		precondition.Operation = operation
+		expected, err := producerReconfigurationKey(next, precondition)
+		if err == nil && key == expected {
+			return operation, nil
+		}
+	}
+	return "", fmt.Errorf("%w: hosted custody handoff lacks a supported activation bound to this full release and its positive LKG", ErrConflict)
 }
 
 func hostedPolicyBindingsMatch(a model.PlatformArtifact, p platformproducer.Policy, policyRelease string) bool {

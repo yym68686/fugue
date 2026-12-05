@@ -194,7 +194,22 @@ func (s *Server) readHostedAddressSourceFor(ctx context.Context, policy platform
 	if err != nil {
 		return out, err
 	}
-	previous, err := platformproducer.PublicationOfflineHolds(old.parent, projected.OfflineEdges)
+	priorInput, priorPolicy := input, projected
+	if handoff {
+		// Recovery evidence is bound to the hold's declaration digest. Replay
+		// the predecessor against its own signed input, not the successor.
+		priorInput, err = s.store.GetPlatformArtifact(old.parent.Metadata[platformproducer.DNSPolicyIDMetadata])
+		if err != nil || priorInput.ArtifactKind != model.PlatformArtifactKindPolicySnapshot || priorInput.ScopeKey != policy.TargetScope ||
+			priorInput.ContentHash != old.parent.Metadata[platformproducer.DNSPolicyDigestMetadata] || priorInput.Status != model.PlatformArtifactStatusValidated ||
+			s.store.VerifyPlatformArtifactIntegrity(priorInput) != nil {
+			return out, bad
+		}
+		priorPolicy, err = platformproducer.DecodeProjectionPolicy(priorInput, static.Consumers, policy.HostedZoneTemplates)
+		if err != nil {
+			return out, err
+		}
+	}
+	previous, err := platformproducer.PublicationOfflineHolds(old.parent, priorPolicy.OfflineEdges)
 	if err != nil {
 		return out, err
 	}
@@ -247,11 +262,15 @@ func (s *Server) readHostedAddressSourceFor(ctx context.Context, policy platform
 	if pin.Validate() != nil {
 		return out, bad
 	}
-	err = s.store.CheckPlatformInputRead(ctx, []store.PlatformInputReadSelection{
+	selections := []store.PlatformInputReadSelection{
 		{ArtifactID: producer.ID, ContentHash: producer.ContentHash, ReleaseID: active.ID},
 		{ArtifactID: old.parent.ID, ContentHash: old.parent.ContentHash, ReleaseID: old.release.ID, LKGKind: old.lkg.ArtifactKind, LKGScope: old.lkg.ScopeKey, LKG: &old.lkg},
 		{ArtifactID: input.ID, ContentHash: input.ContentHash}, {ArtifactID: dns.ID, ContentHash: dns.ContentHash}, {ArtifactID: tls.ID, ContentHash: tls.ContentHash},
-	})
+	}
+	if priorInput.ID != input.ID {
+		selections = append(selections, store.PlatformInputReadSelection{ArtifactID: priorInput.ID, ContentHash: priorInput.ContentHash})
+	}
+	err = s.store.CheckPlatformInputRead(ctx, selections)
 	if err != nil {
 		return out, err
 	}

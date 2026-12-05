@@ -27,7 +27,7 @@ func validateScopedHostedPublicationTransition(previous, next model.PlatformArti
 	ref, _, err := HostedAddressAuthority(next)
 	if err != nil || ref == nil {
 		if handoff && err == nil {
-			return errors.New("fleet default handoff has no successor reservations")
+			return errors.New("policy handoff has no successor reservations")
 		}
 		return err
 	}
@@ -37,7 +37,7 @@ func validateScopedHostedPublicationTransition(previous, next model.PlatformArti
 	}
 	if old == nil {
 		if handoff {
-			return errors.New("fleet default handoff has no inherited reservations")
+			return errors.New("policy handoff has no inherited reservations")
 		}
 		return ValidateHostedPublicationIsolation(previous, next)
 	}

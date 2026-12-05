@@ -73,7 +73,7 @@ func (s *Store) validateDNSProducerSelection(ctx context.Context, producer, full
 			return ErrConflict
 		}
 		if handoff {
-			return validateHostedFleetHandoff(read, producer.ReleaseID, a, r, *lkg, keys)
+			return validateHostedFleetHandoff(read, producer.ReleaseID, a, r, *lkg, keys, nil)
 		}
 		if a.Metadata[platformproducer.PolicyReleaseMetadata] != producer.ReleaseID {
 			return ErrConflict

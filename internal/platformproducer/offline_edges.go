@@ -153,6 +153,91 @@ func ValidateOfflineEdgeUpdate(previous, next Policy, static, oldDNS, newDNS mod
 	return validatePhysicalDNSUpdate(previous, next, static, oldDNS, newDNS, "edge_offline")
 }
 
+// ValidateOfflineCapacityHandoff is narrower than offline intent admission:
+// custody can cross a capacity-policy change, but the existing exclusions
+// must remain. Without a candidate only the predecessor can be checked.
+func ValidateOfflineCapacityHandoff(previous, next Policy, static, oldDNS, newDNS, prior model.PlatformArtifact, candidate *model.PlatformArtifact) ([]OfflineEdge, error) {
+	if err := ValidateOfflineEdgeUpdate(previous, next, static, oldDNS, newDNS); err != nil {
+		return nil, err
+	}
+	intent, err := DecodeStaticIntent(static)
+	if err != nil {
+		return nil, err
+	}
+	before, err := DecodeProjectionPolicy(oldDNS, intent.Consumers, previous.HostedZoneTemplates)
+	if err != nil {
+		return nil, err
+	}
+	after, err := DecodeProjectionPolicy(newDNS, intent.Consumers, next.HostedZoneTemplates)
+	if err != nil {
+		return nil, err
+	}
+	return validateOfflineCapacityHandoffMembership(prior, candidate, before.OfflineEdges, after.OfflineEdges)
+}
+
+func offlineCapacityOnlyChangedEdge(before, after []OfflineEdge) (string, error) {
+	bad := fmt.Errorf("hosted custody transition must change only one existing quota capacity recovery contract")
+	if len(before) != len(after) {
+		return "", bad
+	}
+	var changed string
+	for i, old := range before {
+		next := after[i]
+		if reflect.DeepEqual(old, next) {
+			continue
+		}
+		if changed != "" || old.EdgeID != next.EdgeID || old.Reason != "quota_exhausted" ||
+			old.Recovery == nil || old.Recovery.Capacity == nil || next.Recovery == nil || next.Recovery.Capacity == nil ||
+			reflect.DeepEqual(old.Recovery.Capacity, next.Recovery.Capacity) {
+			return "", bad
+		}
+		recovery := *next.Recovery
+		recovery.Capacity = old.Recovery.Capacity
+		recovery.SuccessThreshold, recovery.FailureThreshold = old.Recovery.SuccessThreshold, old.Recovery.FailureThreshold
+		next.Recovery = &recovery
+		if !reflect.DeepEqual(old, next) {
+			return "", bad
+		}
+		changed = old.EdgeID
+	}
+	if changed == "" {
+		return "", bad
+	}
+	return changed, nil
+}
+
+// validateOfflineCapacityHandoffMembership compares the actual signed
+// membership, not the intended holds. The changed edge must already be held.
+// No readmission/withdrawal may share this first custody publication.
+func validateOfflineCapacityHandoffMembership(prior model.PlatformArtifact, candidate *model.PlatformArtifact, before, after []OfflineEdge) ([]OfflineEdge, error) {
+	changed, err := offlineCapacityOnlyChangedEdge(before, after)
+	if err != nil {
+		return nil, err
+	}
+	old, err := PublicationOfflineHolds(prior, before)
+	if err != nil {
+		return nil, err
+	}
+	bad := fmt.Errorf("capacity-policy handoff cannot change effective offline membership")
+	if !slices.ContainsFunc(old, func(hold OfflineEdge) bool { return hold.EdgeID == changed }) {
+		return nil, bad
+	}
+	if candidate == nil {
+		return old, nil
+	}
+	effective, err := PublicationOfflineHolds(*candidate, after)
+	if err != nil {
+		return nil, err
+	}
+	match := func(left, right OfflineEdge) bool {
+		return left.EdgeID == right.EdgeID && left.EdgeGroupID == right.EdgeGroupID && left.PublicIPv4 == right.PublicIPv4
+	}
+	if !slices.EqualFunc(old, effective, match) {
+		return nil, bad
+	}
+	return old, nil
+}
+
 func validateOfflinePolicyDelta(previous, next ProjectionPolicyInput) error {
 	if ValidateOfflineEdges(previous.OfflineEdges) != nil || ValidateOfflineEdges(next.OfflineEdges) != nil || reflect.DeepEqual(previous.OfflineEdges, next.OfflineEdges) {
 		return fmt.Errorf("explicit changed offline intent required")

@@ -136,6 +136,14 @@ of a newly degraded member, isolated code catch-up and automatic removal of a co
 release hold require their own authorized recovery workflow; the capacity gate
 alone does not implement those transitions.
 
+When an existing quota hold changes only its authenticated capacity contract,
+the first producer baseline may carry forward existing hosted address custody.
+It must be the exact successor authorized against the current verified full
+release and its positive LKG. The old and new signed DNS plans must preserve
+the same effective exclusions. This baseline cannot add a hosted reservation,
+consume a pending hosted path edit, or readmit the held Edge. A later ordinary
+publication can readmit it only after the new declaration's own evidence passes.
+
 ## Bounded configuration previews
 
 The offline configuration publisher explicitly requests `view=runtime_summary`.

@@ -73,7 +73,7 @@ func validateHostedAddressBaseline(state *storeProjection, parent, dns model.Pla
 		if err != nil || inherited == nil || handoff != sourceDigest || restore != nil || parent.Metadata[HostedSuccessorMetadata] != "" ||
 			parent.CreatedByType != model.ActorTypeBootstrap || parent.CreatedByID != platformproducer.Actor ||
 			dns.CreatedByType != model.ActorTypeBootstrap || dns.CreatedByID != platformproducer.Actor ||
-			validateHostedFleetHandoff(stateDNSRouteSourceReader(state), parent.Metadata[platformproducer.PolicyReleaseMetadata], src, baseline, lkg, keys) != nil {
+			validateHostedFleetHandoff(stateDNSRouteSourceReader(state), parent.Metadata[platformproducer.PolicyReleaseMetadata], src, baseline, lkg, keys, &parent) != nil {
 			return reject
 		}
 	}
@@ -96,7 +96,7 @@ func validateHostedAddressBaseline(state *storeProjection, parent, dns model.Pla
 			if handoff != "" {
 				_, inheritedDigest, err := platformconfig.HostedAddressAuthority(sourceChild)
 				if err != nil || inheritedDigest != handoff || platformconfig.ValidateHostedFleetHandoffTransition(sourceChild, dns) != nil {
-					return fmt.Errorf("%w: fleet default handoff includes a custody or hosted path change", ErrConflict)
+					return fmt.Errorf("%w: policy handoff includes a custody or hosted path change", ErrConflict)
 				}
 			} else if restore != nil {
 				if err := validateHostedDeclarationRestore(state, src, parent, dns, sourceChild, *ref, *restore, keys); err != nil {

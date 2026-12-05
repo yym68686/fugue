@@ -12,11 +12,11 @@ import (
 const HostedFleetHandoffMetadata = "hosted_fleet_handoff_inherited_digest_v1"
 
 // CompileHostedFleetHandoff may only carry existing custody into the first
-// ordinary baseline of a new fleet-default policy. The only reservation
+// ordinary baseline of a supported, fenced policy change. The only reservation
 // field that can change is the source pin. Do not emit offers, scoped
 // successors, or historical declaration restorations from this input.
 func CompileHostedFleetHandoff(req CompileRequest, source HostedAddressSource) (CompileResult, error) {
-	bad := errors.New("fleet default handoff must carry exact existing hosted address reservations")
+	bad := errors.New("policy handoff must carry exact existing hosted address reservations")
 	if len(source.Inherited) == 0 {
 		return CompileResult{}, bad
 	}
