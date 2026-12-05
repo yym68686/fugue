@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -18,9 +19,89 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/originbinding"
 	"fugue/internal/routeprobe"
 	"fugue/internal/routeproof"
 )
+
+// Recover a real signed cache without contacting the authority after its
+// reserved Service IP has been reassigned to a different tenant.
+func TestOriginVIPColdStartRejectsReusedAddress(t *testing.T) {
+	ip := os.Getenv("FUGUE_TEST_REUSED_ORIGIN_VIP")
+	if ip == "" {
+		t.Skip("requires allocator reuse in the disposable K3s fixture")
+	}
+	until, err := time.Parse(time.RFC3339, os.Getenv("FUGUE_TEST_RETIRED_ORIGIN_EXPIRY"))
+	uid, gate := os.Getenv("FUGUE_TEST_RETIRED_ORIGIN_UID"), os.Getenv("FUGUE_TEST_ORIGIN_REUSE_GATE")
+	if _, isolated := os.Stat("/.dockerenv"); isolated != nil || err != nil || net.ParseIP(ip) == nil || uid == "" || !strings.HasPrefix(gate, "/tmp/vip-handoff-") || filepath.Clean(gate) != gate {
+		t.Fatal("invalid isolated origin lease fixture")
+	}
+	cachePath := filepath.Join(t.TempDir(), "signed.json")
+	now := time.Now()
+	route := vipTestRoute(ip, 8080, now)
+	lease := route.Upstreams[0].OriginBinding
+	lease.ServiceUID, lease.ValidUntil = uid, until
+	if _, _, err := originbinding.Target(route, route.Upstreams[0], vipTestConfig().OriginClusterID, now); err != nil {
+		t.Fatalf("old grant must be valid when the Worker caches it: %v", err)
+	}
+	worker, _, _ := bootstrapSignedGroupRoute(t, model.EdgeRouteIntent{
+		Hostname: route.Hostname, RouteKind: model.EdgeRouteKindPlatformDomain,
+		TenantID: route.TenantID, AppID: route.AppID, RuntimeID: route.RuntimeID,
+		UpstreamKind: route.UpstreamKind, UpstreamScope: route.UpstreamScope,
+		UpstreamURL: route.UpstreamURL, Upstreams: route.Upstreams, ServicePort: lease.Port,
+	}, func(s *Service) {
+		direct := vipTestConfig()
+		s.RouteBundleSource.OriginBindingMode = direct.OriginBindingMode
+		s.RouteBundleSource.OriginClusterID = direct.OriginClusterID
+		s.RouteBundleSource.OriginDirectTargets = direct.OriginDirectTargets
+		s.RouteBundleSource.OriginDispatchProofKey = direct.OriginDispatchProofKey
+		s.Config.CaddyEnabled = false
+		s.Config.CachePath = cachePath
+	})
+	before, ok := worker.Bundle()
+	if !ok || len(before.Routes) != 1 || len(before.Routes[0].Upstreams) != 1 || before.Routes[0].Upstreams[0].OriginBinding == nil ||
+		!before.Routes[0].Upstreams[0].OriginBinding.ValidUntil.Equal(until) {
+		t.Fatal("the signed publication omitted the reserved origin lease")
+	}
+	if err := os.WriteFile(gate+".cached", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.NewTimer(95 * time.Second)
+	defer deadline.Stop()
+	poll := time.NewTicker(250 * time.Millisecond)
+	defer poll.Stop()
+	for {
+		if _, err := os.Stat(gate); err == nil {
+			break
+		} else if !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		select {
+		case <-deadline.C:
+			t.Fatal("Kubernetes did not reassign the old VIP")
+		case <-poll.C:
+		}
+	}
+	if time.Now().Before(until.Add(originbinding.ClockMargin)) {
+		t.Fatal("fixture reassigned the address before its lease fence expired")
+	}
+	// New process-local state: no SyncOnce, no in-memory bundle and no
+	// dispatch evidence. Only the original signed cache can supply the route.
+	restarted := NewServiceWithEdgeSources(worker.Config, worker.RouteBundleSource, InventoryProducerConfig{}, log.New(io.Discard, "", 0))
+	if err := restarted.LoadCache(); err != nil {
+		t.Fatal(err)
+	}
+	if loaded, ok := restarted.Bundle(); !ok || loaded.Version != before.Version || !loaded.ValidUntil.Equal(before.ValidUntil) {
+		t.Fatal("cold Worker did not recover the original signed publication")
+	}
+	dials, expired := edgeOriginDirectDials.Load(), edgeOriginDirectExpired.Load()
+	response := httptest.NewRecorder()
+	restarted.ProxyHandler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "http://"+route.Hostname+"/", nil))
+	if response.Code != http.StatusServiceUnavailable || strings.TrimSpace(response.Body.String()) != originbinding.ErrExpired.Error() ||
+		edgeOriginDirectDials.Load() != dials || edgeOriginDirectExpired.Load() != expired+1 {
+		t.Fatalf("stale snapshot did not reject the reused origin before dialing: status=%d body=%q", response.Code, response.Body.String())
+	}
+}
 
 // Exercise the actual signed publication and Caddy apply path before checking
 // the retirement proof through the same TLS listener as application traffic.

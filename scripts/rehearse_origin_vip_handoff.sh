@@ -70,7 +70,8 @@ with patch.object(enrollment, 'run', isolated):
     enrollment.reconcile(declaration)  # exact replay is read-only
 PYTHON
 install_fixture_deployment() {
-  kube -n "$namespace" apply -f - <<'YAML'
+  local fixture_namespace=${1:-$namespace} fixture_tenant=${2:-tenant}
+  sed "s/fugue.pro\/tenant-id: tenant$/fugue.pro\/tenant-id: $fixture_tenant/" <<'YAML' | kube -n "$fixture_namespace" apply -f -
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -287,3 +288,63 @@ if docker exec "$node" wget -T 3 -qO- "http://$ip:8080/"; then
   exit 1
 fi
 echo 'reconstructed origin is Ready on its own Service and unreachable through the old revision VIP'
+
+# Exercise real allocator reuse, not just a different Service object with a
+# synthetic IP. Keep the terminating Service throughout the lease + skew window.
+foreign_namespace="$namespace-foreign"
+kube create namespace "$foreign_namespace"
+install_fixture_deployment "$foreign_namespace" foreign-tenant
+kube -n "$foreign_namespace" rollout status deploy/sample-origin --timeout=60s
+foreign_pod=$(kube -n "$foreign_namespace" get pods -l app=sample-origin -o jsonpath='{.items[0].metadata.name}')
+foreign_service() {
+  kube -n "$foreign_namespace" create "$@" -f - <<YAML
+apiVersion: v1
+kind: Service
+metadata:
+  name: foreign-origin
+spec:
+  clusterIP: "$ip"
+  selector:
+    app: sample-origin
+    fugue.pro/tenant-id: foreign-tenant
+  ports:
+    - port: 8080
+      targetPort: 8080
+YAML
+}
+lease_until=$(python3 -c 'from datetime import datetime, timedelta, timezone; print((datetime.now(timezone.utc) + timedelta(seconds=50)).strftime("%Y-%m-%dT%H:%M:%SZ"))')
+lease_release_at=$(python3 -c 'from datetime import datetime; import sys; print(int(datetime.fromisoformat(sys.argv[1]).timestamp()) + 31)' "$lease_until")
+issuer() { kube --as=system:serviceaccount:fugue-system:fugue-fugue-control-plane-sa --as-group=system:masters "$@"; }
+service_uid=$(kube -n "$namespace" get svc fugue-origin-sample -o jsonpath='{.metadata.uid}')
+issuer -n "$namespace" patch svc fugue-origin-sample --type=merge \
+  -p "{\"metadata\":{\"annotations\":{\"fugue.pro/origin-service-vip-until\":\"$lease_until\"},\"finalizers\":[\"fugue.pro/origin-service-vip\"]}}"
+kube -n "$namespace" delete svc fugue-origin-sample --wait=false
+kube -n "$namespace" get svc fugue-origin-sample -o json | jq -e --arg until "$lease_until" \
+  '.metadata.deletionTimestamp != null and .metadata.annotations["fugue.pro/origin-service-vip-until"] == $until' >/dev/null
+if refused=$(foreign_service 2>&1); then
+  echo 'The allocator reassigned a VIP held by a terminating Service' >&2
+  exit 1
+fi
+[[ "$refused" == *'provided IP is already allocated'* ]]
+reuse_gate="/tmp/$namespace-reuse"
+docker exec -e "FUGUE_TEST_REUSED_ORIGIN_VIP=$ip" -e "FUGUE_TEST_RETIRED_ORIGIN_UID=$service_uid" \
+  -e "FUGUE_TEST_RETIRED_ORIGIN_EXPIRY=$lease_until" -e "FUGUE_TEST_ORIGIN_REUSE_GATE=$reuse_gate" "$node" "$test_path" \
+  -test.run '^TestOriginVIPColdStartRejectsReusedAddress$' -test.v -test.timeout=105s &
+reuse_test=$!
+for ((i=0;i<8;i++)); do
+  docker exec "$node" test -f "$reuse_gate.cached" && break
+  kill -0 "$reuse_test"
+  sleep 1
+done
+docker exec "$node" test -f "$reuse_gate.cached"
+while [[ "$(date +%s)" -lt "$lease_release_at" ]]; do sleep 1; done
+# The collector's lease/clock calculation is covered by TestServiceLeaseSurvivesDeletionAndRejectsReissuance.
+issuer -n "$namespace" patch svc fugue-origin-sample --type=merge \
+  -p '{"metadata":{"annotations":{"fugue.pro/origin-service-vip-until":null},"finalizers":[]}}'
+kube -n "$namespace" wait --for=delete service/fugue-origin-sample --timeout=20s
+foreign_service
+wait_vip "$foreign_pod" "$ip"
+docker exec "$node" touch "$reuse_gate"
+wait "$reuse_test"
+[[ "$(dns_packets)" == "$dns_before" ]]
+echo 'reused VIP reached another tenant; a restarted Worker with an old signed snapshot made zero connections to it'
