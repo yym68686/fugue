@@ -1,8 +1,9 @@
 # Managed-origin VIP rollout gates
 
-Status: not enrolled in production. The Helm reservation policies and lease
-issuance default to off. A ready Pod, a signed bundle, or a passing HTTP
-health check is not evidence that production requests use the VIP.
+Status: one managed origin is admitted for replacement Pod labeling in
+production. Lease issuance and direct dispatch have not been enabled for
+it. A ready Pod, a signed bundle, or a passing HTTP health check is not
+evidence that production requests use the VIP.
 
 ## Isolated evidence
 
@@ -47,6 +48,12 @@ VIP; loss of forwarding cleared the positive receipt, and a fresh real
 response was required to restore it. The Controller retirement gate passed
 in the same CI run, using a separate initialized PostgreSQL fixture. This
 is not yet evidence that a production Worker has dispatched via a VIP.
+
+The hosted K3s fixture also verifies that a terminating Service holds its
+VIP until the lease and clock-skew window expire. The Kubernetes allocator
+then assigns the identical address to an isolated workload in a different
+tenant namespace. A cold Worker loads its original signed route cache and
+rejects the expired grant without a socket dial or a DNS request.
 
 The Controller requires an unexpired receipt for the same VIP identity from
 every serving Edge that is not explicitly excluded. Receipts are local to a
