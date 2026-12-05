@@ -1,6 +1,6 @@
 {
   "schema": "fugue.passive-asn-backend-admission/v1",
-  "bindingName": "fugue-observation-identity-bindings-r1-worker-v2-standby-2",
+  "bindingName": "fugue-observation-identity-bindings-r1-worker-v2-standby-3",
   "renewerImage": "ghcr.io/yym68686/fugue-observation-identity@sha256:b0ea42ed96f2559d282efebc41c484b954ff2be1f68c32ba67a6f42c7927ea76",
   "backends": [
     {
@@ -81,6 +81,27 @@
           "app.kubernetes.io/instance": "fugue",
           "app.kubernetes.io/name": "fugue",
           "fugue.io/edge-node": "vps-591f4447"
+        }
+      }
+    },
+    {
+      "binding": {
+        "namespace": "fugue-system",
+        "serviceAccount": "fugue-edge-front-public-a-drain",
+        "serviceAccountUID": "2af141f6-898d-4c0b-9c2f-1a6a8400bc39",
+        "kind": "DaemonSet",
+        "name": "fugue-edge-front-public-a-drain",
+        "uid": "fd43f0f0-5a30-4a68-85a1-a09d028ec804",
+        "container": "edge-front",
+        "image": "ghcr.io/yym68686/fugue-edge@sha256:24ceb06d6ea9cb1db74ac2236ab660d6cb1eaeb32d1ddc75defd9c7ef40a419b",
+        "role": "front"
+      },
+      "selector": {
+        "matchLabels": {
+          "app.kubernetes.io/component": "edge-client-front-public-a-drain",
+          "app.kubernetes.io/instance": "fugue",
+          "app.kubernetes.io/name": "fugue",
+          "fugue.io/edge-node": "vps-84c8f0a9"
         }
       }
     }
