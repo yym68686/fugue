@@ -105,7 +105,7 @@ class InventoryReleaseTest(unittest.TestCase):
 
     def test_lost_create_response_is_compensated_without_claiming_another_atom(self):
         self.cluster.lose_response = "RoleBinding"
-        with self.assertRaisesRegex(ProvisionError, "failed and was revoked"):
+        with self.assertRaisesRegex(ProvisionError, "immediate cleanup found no remaining grant"):
             self.atom.grant()
         self.assertEqual(self.cluster.objects, {})
         self.assertEqual(self.cluster.operations[-3:], [("delete", k) for k in ("RoleBinding", "ClusterRole", "Role")])
@@ -158,6 +158,6 @@ class InventoryReleaseTest(unittest.TestCase):
             return check(enabled)
 
         with patch.object(self.atom, "effective", side_effect=reject_enabled):
-            with self.assertRaisesRegex(ProvisionError, "failed and was revoked"):
+            with self.assertRaisesRegex(ProvisionError, "immediate cleanup found no remaining grant"):
                 self.atom.grant()
         self.assertEqual(self.cluster.objects, {})

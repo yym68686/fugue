@@ -85,18 +85,23 @@ class ComparisonTrial:
 
         expected = self.journal.arm(secret_uid)
         database_armed = False
+        unacknowledged_grant = None
         try:
             # Install RBAC first. The Worker still cannot retrieve its bounded
             # comparison input until the separately fenced SQL grant executes.
             self.journal.require_current(expected)
+            unacknowledged_grant = "Kubernetes"
             self.inventory.grant()
+            unacknowledged_grant = None
             if self.worker_identity() != expected_worker or self.database() != (primary, secret_uid):
                 raise ProvisionError("Passive ASN trial identity changed before granting database access")
             # A lost SQL response cannot distinguish rollback from commit.
-            database_armed = True
             self.journal.require_current(expected)
+            database_armed = True
+            unacknowledged_grant = "database"
             if self.acl(primary, secret_uid, enabled=True) != "api":
                 raise ProvisionError("Passive ASN trial changed API custody")
+            unacknowledged_grant = None
             # Metrics have Unix-second resolution. Require a start in a
             # strictly later second so a prior trial's still-fresh result
             # cannot satisfy this grant.
@@ -115,6 +120,11 @@ class ComparisonTrial:
             # for a lost Actions process; a Python finally is not crash-safe.
             self.journal.require_current(expected)
             self.compensate(secret_uid, database_armed=database_armed)
+            # A successful immediate cleanup cannot rule out a grant that the
+            # server is still processing. Keep the exact run and credential
+            # in custody until recover() can prove those requests stopped.
+            if unacknowledged_grant is not None:
+                raise ProvisionError(f"Passive ASN {unacknowledged_grant} grant is unconfirmed; trial journal retained for recovery") from None
             self.journal.clear(expected)
 
         return {**result, "comparisonReadAccessRevoked": True, "checkpointWrite": False}

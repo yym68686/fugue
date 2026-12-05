@@ -130,16 +130,35 @@ class TrialTest(unittest.TestCase):
 
     def test_rbac_failure_does_not_touch_database(self):
         self.inventory_grant_fails = True
-        with self.assertRaisesRegex(ProvisionError, "RBAC response lost"):
+        with self.assertRaisesRegex(ProvisionError, "Kubernetes grant is unconfirmed; trial journal retained"):
             self.trial.run()
         self.assertEqual(self.events, ["prove standby", "grant RBAC", "revoke RBAC"])
+        self.journal.clear.assert_not_called()
+        self.journal.current.return_value = self.record
+        self.inventory_granted = True  # A late binding create after cleanup.
+        with self.assertRaisesRegex(ProvisionError, "not proven stopped"):
+            self.trial.recover(lambda _: False)
+        self.assertTrue(self.inventory_granted)
+        self.assertTrue(self.trial.recover(lambda _: True))
+        self.assertFalse(self.inventory_granted)
+        self.journal.clear.assert_called_once_with(self.record)
 
     def test_lost_database_response_assumes_it_may_have_committed(self):
         self.lose_sql_reply = True
-        with self.assertRaisesRegex(ProvisionError, "SQL connection lost"):
+        with self.assertRaisesRegex(ProvisionError, "database grant is unconfirmed; trial journal retained"):
             self.trial.run()
         self.assertEqual(self.events, ["prove standby", "grant RBAC", "grant SQL", "revoke SQL", "revoke RBAC"])
         self.assertFalse(self.sql_granted or self.inventory_granted)
+        self.journal.clear.assert_not_called()
+        self.journal.current.return_value = self.record
+        # Model a delayed completion occurring after the first revocation read.
+        self.sql_granted = True
+        with self.assertRaisesRegex(ProvisionError, "not proven stopped"):
+            self.trial.recover(lambda _: False)
+        self.assertTrue(self.sql_granted)
+        self.assertTrue(self.trial.recover(lambda _: True))
+        self.assertFalse(self.sql_granted)
+        self.journal.clear.assert_called_once_with(self.record)
 
     def test_missing_observation_reverts_both_grants(self):
         self.observation_fails = True
@@ -147,6 +166,7 @@ class TrialTest(unittest.TestCase):
             self.trial.run()
         self.assertEqual(self.events[-2:], ["revoke SQL", "revoke RBAC"])
         self.assertFalse(self.sql_granted or self.inventory_granted)
+        self.journal.clear.assert_called_once_with(self.record)
 
     def test_cleanup_failure_does_not_hide_independent_cleanup_or_certify_success(self):
         self.sql_revocation_fails = True

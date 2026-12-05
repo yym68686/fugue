@@ -107,7 +107,7 @@ class InventoryRelease:
                 self.compensate()
             except (KeyError, OSError, TypeError, ValueError, ProvisionError):
                 raise ProvisionError("Passive ASN inventory grant failed and revocation is unproven") from None
-            raise ProvisionError("Passive ASN inventory grant failed and was revoked") from None
+            raise ProvisionError("Passive ASN inventory grant failed; immediate cleanup found no remaining grant") from None
 
     def compensate(self):
         failures = []
