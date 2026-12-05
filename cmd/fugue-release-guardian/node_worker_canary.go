@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/netip"
 	"reflect"
@@ -128,12 +129,27 @@ func probeNodeWorkerClaim(ctx context.Context, store *releaseguardian.AuthorityS
 	dial := func(address netip.AddrPort) (*routeprobe.HeldTLS, error) {
 		return routeprobe.OpenHeldTLS(observation, address, probe.Host, candidateTLSRootCAs)
 	}
+	return witnessNodeWorkerCutover(observation, store, fence, probe, public, cutoff, observe, facts, dial)
+}
+
+// This session belongs to the independent observer and survives the submitter.
+// Its transport and live Front readers are chosen by probeNodeWorkerClaim.
+func witnessNodeWorkerCutover(observation context.Context, store *releaseguardian.AuthorityStore, fence releaseguardian.NodeWorkerFence,
+	probe candidateCanaryProbe, public netip.AddrPort, cutoff time.Time,
+	observe func() (nodeWorkerFrontHealth, error),
+	facts func(...*routeprobe.HeldTLS) ([]releaseguardian.NodeWorkerConnection, error),
+	dial func(netip.AddrPort) (*routeprobe.HeldTLS, error),
+) error {
+	j, addr := fence.Journal, public.Addr()
 	serve := func(socket *routeprobe.HeldTLS) error {
 		return socket.Serving(observation, probe.Path, probe.ExpectedBodyDigest)
 	}
 	proof := func(socket *routeprobe.HeldTLS) (routeprobe.Proof, error) {
 		r, err := socket.ActiveProof(observation, probe.Path, j.Recipient.Node, j.Recipient.Group)
 		r.CheckedAt, r.ValidUntil = time.Time{}, time.Time{}
+		// Dispatch evidence has its own observation time. It isn't the
+		// identity of the signed publication and can advance per socket.
+		r.OriginDispatch = nil
 		return r, err
 	}
 	_, oldPort := workerSlotPorts(j.Expected.ActiveSlot)
@@ -149,6 +165,10 @@ func probeNodeWorkerClaim(ctx context.Context, store *releaseguardian.AuthorityS
 	}
 	defer retained.Close()
 	reference, err := proof(retained)
+	if err != nil {
+		return err
+	}
+	referenceWire, err := json.Marshal(reference)
 	if err != nil {
 		return err
 	}
@@ -172,6 +192,7 @@ func probeNodeWorkerClaim(ctx context.Context, store *releaseguardian.AuthorityS
 	evidence := releaseguardian.NodeWorkerCanaryEvidence{
 		KeyID: probe.KeyID, Group: j.Recipient.Group, FenceUID: string(fence.UID),
 		PlanDigest: fence.PlanDigest, JournalDigest: j.Digest, RouteDigest: reference.Digest,
+		RoutePublicationProofDigest: shaDigest(referenceWire),
 	}
 	armEvidence := evidence
 	armEvidence.Arm = &releaseguardian.NodeWorkerArm{Schema: releaseguardian.NodeWorkerArmSchema, JournalDigest: j.Digest, Held: held, OpenedAt: opened, Deadline: deadline}
@@ -215,8 +236,19 @@ func probeNodeWorkerClaim(ctx context.Context, store *releaseguardian.AuthorityS
 			first, err1 := proof(fresh)
 			second, err2 := proof(aux)
 			last, err3 := proof(fresh)
-			if err1 != nil || err2 != nil || err3 != nil || first.Digest != reference.Digest ||
-				!reflect.DeepEqual(first, second) || !reflect.DeepEqual(first, last) ||
+			if err1 != nil || err2 != nil || err3 != nil {
+				return false, nil
+			}
+			retainedProof, err := proof(retained)
+			if err != nil {
+				return false, err
+			}
+			// A route digest can stay the same under a different signed
+			// ReleaseSet. That is not the publication we armed against.
+			if !reflect.DeepEqual(retainedProof, reference) {
+				return false, errors.New("independent node Worker retained route publication changed after arm")
+			}
+			if !reflect.DeepEqual(first, reference) || !reflect.DeepEqual(first, second) || !reflect.DeepEqual(first, last) ||
 				serve(fresh) != nil || serve(aux) != nil {
 				return false, nil
 			}

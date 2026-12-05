@@ -187,9 +187,17 @@ plan and Kubernetes fence, and corroborates the references against live Front
 sockets. Unavailable, expired, restarted, or reconnected is not a positive
 witness.
 
+The observer also binds the exact route publication it saw before arming.
+An unchanged route digest under a different signed publication does not
+verify the cutover. A disposable loopback rehearsal exercises the native
+Front CAS, real TLS and durable Guardian readback after the submitter process
+is killed, with negative cases for a lost original socket and a publication
+change. This rehearsal uses simulated Kubernetes and ingress routing; it
+does not qualify the production transport or the publication/commit fence.
+
 This protocol is not enrolled in production. Do not enable it until the
 signed publication and affected-capacity decision is fenced at the action
-boundary, and a disposable runner-disconnect rehearsal preserves the original
-socket and operation. Existing declarations and in-flight operations retain
+boundary, and a disposable end-to-end runner-disconnect rehearsal preserves
+the original socket and operation. Existing declarations and in-flight operations retain
 their original protocol. The current read-only canary does not qualify a
 transactional cutover or replacement of the legacy peer gate.

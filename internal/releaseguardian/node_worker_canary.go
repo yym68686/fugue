@@ -15,15 +15,18 @@ import (
 // promotion. It binds one arm or witness to one immutable live claim.
 // The Guardian must still validate live socket and activation facts.
 type NodeWorkerCanaryEvidence struct {
-	KeyID         string             `json:"key_id"`
-	Group         string             `json:"group"`
-	FenceUID      string             `json:"fence_uid"`
-	PlanDigest    string             `json:"plan_digest"`
-	JournalDigest string             `json:"journal_digest"`
-	RouteDigest   string             `json:"route_digest"`
-	Arm           *NodeWorkerArm     `json:"arm,omitempty"`
-	Witness       *NodeWorkerWitness `json:"witness,omitempty"`
-	Signature     string             `json:"signature,omitempty"`
+	KeyID         string `json:"key_id"`
+	Group         string `json:"group"`
+	FenceUID      string `json:"fence_uid"`
+	PlanDigest    string `json:"plan_digest"`
+	JournalDigest string `json:"journal_digest"`
+	RouteDigest   string `json:"route_digest"`
+	// Normalized, exact route proof including TrafficRelease. Older
+	// operations keep verifying their original signed bytes if this is absent.
+	RoutePublicationProofDigest string             `json:"route_publication_proof_digest,omitempty"`
+	Arm                         *NodeWorkerArm     `json:"arm,omitempty"`
+	Witness                     *NodeWorkerWitness `json:"witness,omitempty"`
+	Signature                   string             `json:"signature,omitempty"`
 }
 
 func (e NodeWorkerCanaryEvidence) signingBytes(fence NodeWorkerFence) ([]byte, error) {
@@ -31,7 +34,9 @@ func (e NodeWorkerCanaryEvidence) signingBytes(fence NodeWorkerFence) ([]byte, e
 		e.FenceUID != string(fence.UID) || e.FenceUID == "" ||
 		e.PlanDigest != fence.PlanDigest || !digestPattern.MatchString(e.PlanDigest) ||
 		e.JournalDigest != fence.Journal.Digest || !digestPattern.MatchString(e.JournalDigest) ||
-		!digestPattern.MatchString(e.RouteDigest) || (Key{Component: e.KeyID}).Validate() != nil ||
+		!digestPattern.MatchString(e.RouteDigest) ||
+		e.RoutePublicationProofDigest != "" && !digestPattern.MatchString(e.RoutePublicationProofDigest) ||
+		(Key{Component: e.KeyID}).Validate() != nil ||
 		(e.Arm == nil) == (e.Witness == nil) {
 		return nil, errors.New("node Worker canary evidence binds another operation")
 	}
@@ -77,6 +82,7 @@ func (e NodeWorkerCanaryEvidence) Verify(fence NodeWorkerFence, verifier Candida
 // activation. This does not substitute for proving the sockets still live.
 func (e NodeWorkerCanaryEvidence) ValidateCutover(fence NodeWorkerFence, arm NodeWorkerCanaryEvidence, state edgegroupfront.ActivationState, now time.Time) error {
 	if e.Witness == nil || arm.Arm == nil || !now.Before(arm.Arm.Deadline) || e.RouteDigest != arm.RouteDigest ||
+		e.RoutePublicationProofDigest != arm.RoutePublicationProofDigest ||
 		e.Group != arm.Group || e.FenceUID != arm.FenceUID || e.PlanDigest != arm.PlanDigest ||
 		e.JournalDigest != arm.JournalDigest || e.KeyID != arm.KeyID {
 		return errors.New("node Worker canary did not preserve the armed operation and route")

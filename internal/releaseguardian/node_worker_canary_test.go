@@ -141,6 +141,7 @@ func TestIndependentNodeWorkerEvidenceCannotBeReplayedOrDowngraded(t *testing.T)
 	}
 	for _, change := range []func(*NodeWorkerCanaryEvidence){
 		func(e *NodeWorkerCanaryEvidence) { e.RouteDigest = d("6") },
+		func(e *NodeWorkerCanaryEvidence) { e.RoutePublicationProofDigest = d("6") },
 		func(e *NodeWorkerCanaryEvidence) { e.Witness.Held.ID = "reconnected" },
 		func(e *NodeWorkerCanaryEvidence) { e.Witness.ProbeFresh = &e.Witness.Fresh },
 		func(e *NodeWorkerCanaryEvidence) { e.Witness.Fresh.StartedAt = j.CreatedAt },
