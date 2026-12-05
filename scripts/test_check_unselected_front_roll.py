@@ -126,6 +126,11 @@ class PinnedTransportTests(unittest.TestCase):
     def test_v2_declaration_requires_digests_and_explicit_coupling(self):
         reviewed = {**self.config, "address": "8.8.8.8"}
         self.assertEqual(guard.validate(reviewed), reviewed)
+        opted_in = {**reviewed, "verifyImagesBeforeRoll": True}
+        self.assertEqual(guard.validate(opted_in), opted_in)
+        for invalid in (False, 1, "true", None):
+            with self.subTest(image_check=invalid), self.assertRaisesRegex(ValueError, "explicitly enabled"):
+                guard.validate({**reviewed, "verifyImagesBeforeRoll": invalid})
         without_digest = deepcopy(reviewed)
         del without_digest["probe"]["digest"]
         with self.assertRaisesRegex(ValueError, "exact ingress"):

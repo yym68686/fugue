@@ -358,6 +358,12 @@ Additional dormant backends can be staged after the first admission without
 changing who the issuer trusts. Pin the running issuer revision and image,
 the active immutable binding contents, and the existing admission's renewer
 image. Refuse to stage a backend already present in the issuer binding.
+An unselected Front rollout can require a target-node image check before
+replacement. A short-lived Job runs only a fixed no-op from the exact candidate,
+helper and rollback images, with no mounts, token or listeners. Keep the
+independent serving selection and old-connection checks after image preparation.
+A successful image check does not establish Front readiness or diagnostic
+admission; a failed check must leave the original Front intact.
 
 ### Automation Shadow compatibility
 

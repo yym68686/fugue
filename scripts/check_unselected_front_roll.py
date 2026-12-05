@@ -18,6 +18,9 @@ def validate(config):
     require(type(config) is dict, "exact unselected Front declaration required")
     fields = set("schema namespace group node address daemonSet daemonSetUID daemonSetGeneration oldUID frontUID maxSessions serving probe".split())
     pinned = config.get("schema") == PINNED_TRANSPORT
+    if pinned and "verifyImagesBeforeRoll" in config:
+        require(config["verifyImagesBeforeRoll"] is True, "Front image verification must be explicitly enabled")
+        fields.add("verifyImagesBeforeRoll")
     require(set(config) == fields | ({"probeFollowsServing"} if pinned else set())
             and (type(config["probeFollowsServing"]) is bool if pinned else config["schema"] == "fugue.unselected-front-roll/v1"),
             "exact unselected Front declaration required")

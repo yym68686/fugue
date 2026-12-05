@@ -108,22 +108,42 @@ runs:
         printf 'writer=%s\n' "${writer}" >>"${GITHUB_OUTPUT}"
     - name: Verify the optional unselected Front rollout boundary
       if: steps.delivery.outputs.writer == 'direct'
+      id: unselected_front
       shell: bash
       env:
         COMPONENT: ${{ inputs.component }}
         PLAN: ${{ runner.temp }}/fugue-release-plan/fugue-production-release-plan.json
+        EXECUTION: ${{ runner.temp }}/fugue-${{ inputs.component }}-execution-${{ github.run_id }}-${{ github.run_attempt }}
       run: |
         set -euo pipefail
         guard="deploy/releases/${COMPONENT}/unselected-front.json"
         if [[ -e "$guard" || -L "$guard" ]]; then
           test -f "$guard" && test ! -L "$guard"
           git fetch origin main
-          git diff --exit-code HEAD origin/main -- "deploy/releases/${COMPONENT}" .github/actions/deploy-declarative-component/action.yml scripts/check_unselected_front_roll.py scripts/test_check_unselected_front_roll.py scripts/retire_front_hostport.py scripts/observe_front_candidate.py scripts/reconcile_front_probe_transport.py scripts/replace_front_executor.py scripts/stage_front_serving_transport.py
+          guard_inputs=("deploy/releases/${COMPONENT}" .github/actions/deploy-declarative-component/action.yml scripts/check_unselected_front_roll.py scripts/test_check_unselected_front_roll.py scripts/retire_front_hostport.py scripts/observe_front_candidate.py scripts/reconcile_front_probe_transport.py scripts/replace_front_executor.py scripts/stage_front_serving_transport.py scripts/verify_front_rollout_images.py scripts/test_verify_front_rollout_images.py scripts/check_unselected_dns_roll.py)
+          git diff --exit-code HEAD origin/main -- "${guard_inputs[@]}"
           python3 -B -m unittest scripts.test_check_unselected_front_roll
           target="$(jq -er --arg component "$COMPONENT" '.releases[] | select(.component == $component) | .workload.name' "$PLAN")"
           ns="$(jq -er --arg component "$COMPONENT" '.releases[] | select(.component == $component) | .workload.namespace' "$PLAN")"
+          if jq -e '.verifyImagesBeforeRoll == true' "$guard" >/dev/null; then
+            python3 -B -m unittest scripts.test_verify_front_rollout_images
+            evidence="$RUNNER_TEMP/fugue-$COMPONENT-front-image-check-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json"
+            checked="$(python3 -B -m scripts.verify_front_rollout_images "$guard" "$EXECUTION" --component "$COMPONENT" --revision "$GITHUB_SHA")"
+            printf '%s\n' "$checked" >"$evidence"
+            echo "image_check=$evidence" >>"$GITHUB_OUTPUT"
+            git fetch origin main
+            git diff --exit-code HEAD origin/main -- "${guard_inputs[@]}"
+          fi
           python3 -B -m scripts.check_unselected_front_roll "$guard" --target "$target" --namespace "$ns"
         fi
+    - name: Retain exact target-node Front image evidence
+      if: ${{ !cancelled() && steps.unselected_front.outputs.image_check != '' }}
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: fugue-${{ inputs.component }}-front-image-check-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ steps.unselected_front.outputs.image_check }}
+        if-no-files-found: error
+        retention-days: 30
     - name: Verify the optional unselected DNS rollout boundary
       if: steps.delivery.outputs.writer == 'direct' && startsWith(inputs.component, 'edge-client-dns-')
       shell: bash
