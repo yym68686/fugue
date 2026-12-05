@@ -194,14 +194,16 @@ func (w *sseWriter) writeEvent(event, id string, payload any) error {
 }
 
 type logStreamSourceSpec struct {
-	Stream    string `json:"stream"`
-	Namespace string `json:"namespace,omitempty"`
-	Component string `json:"component,omitempty"`
-	JobName   string `json:"job_name,omitempty"`
-	Pod       string `json:"pod,omitempty"`
-	Container string `json:"container,omitempty"`
-	Previous  bool   `json:"previous,omitempty"`
-	Phase     string `json:"phase,omitempty"`
+	Stream      string `json:"stream"`
+	Namespace   string `json:"namespace,omitempty"`
+	Component   string `json:"component,omitempty"`
+	JobName     string `json:"job_name,omitempty"`
+	Pod         string `json:"pod,omitempty"`
+	Container   string `json:"container,omitempty"`
+	Previous    bool   `json:"previous,omitempty"`
+	Phase       string `json:"phase,omitempty"`
+	podUID      string
+	containerID string
 }
 
 func (s logStreamSourceSpec) ID() string {
@@ -381,14 +383,23 @@ func runtimeLogSourcesFromPods(pods []kubePodInfo, namespace, component, contain
 	}
 	sources := make([]logStreamSourceSpec, 0, len(pods))
 	for _, pod := range pods {
+		identity := ""
+		for _, status := range pod.Status.ContainerStatuses {
+			if status.Name == containerName {
+				identity = status.ContainerID
+				break
+			}
+		}
 		sources = append(sources, logStreamSourceSpec{
-			Stream:    "runtime",
-			Namespace: namespace,
-			Component: component,
-			Pod:       pod.Metadata.Name,
-			Container: containerName,
-			Previous:  previous,
-			Phase:     pod.Status.Phase,
+			Stream:      "runtime",
+			Namespace:   namespace,
+			Component:   component,
+			Pod:         pod.Metadata.Name,
+			Container:   containerName,
+			Previous:    previous,
+			Phase:       pod.Status.Phase,
+			podUID:      pod.Metadata.UID,
+			containerID: identity,
 		})
 	}
 	return sources, runtimeLogPodNames(pods)
@@ -510,6 +521,21 @@ func buildStreamEndReason(status string) string {
 }
 
 func pumpLogSource(ctx context.Context, client appLogsClient, source logStreamSourceSpec, follow bool, tailLines int, resume logStreamResume, lines chan<- logStreamLine, done chan<- logStreamSourceDone) {
+	err := readLogSource(ctx, client, source, follow, tailLines, resume, func(line logStreamLine) bool {
+		select {
+		case lines <- line:
+			return true
+		case <-ctx.Done():
+			return false
+		}
+	})
+	select {
+	case done <- logStreamSourceDone{Source: source, Err: err}:
+	case <-ctx.Done():
+	}
+}
+
+func readLogSource(ctx context.Context, client appLogsClient, source logStreamSourceSpec, follow bool, tailLines int, resume logStreamResume, yield func(logStreamLine) bool) error {
 	options := kubeLogOptions{
 		Container:  source.Container,
 		TailLines:  tailLines,
@@ -526,11 +552,7 @@ func pumpLogSource(ctx context.Context, client appLogsClient, source logStreamSo
 	}
 	body, err := client.streamPodLogs(ctx, source.Namespace, source.Pod, options)
 	if err != nil {
-		select {
-		case done <- logStreamSourceDone{Source: source, Err: err}:
-		case <-ctx.Done():
-		}
-		return
+		return err
 	}
 	defer body.Close()
 
@@ -544,11 +566,7 @@ func pumpLogSource(ctx context.Context, client appLogsClient, source logStreamSo
 			if ctx.Err() != nil {
 				err = nil
 			}
-			select {
-			case done <- logStreamSourceDone{Source: source, Err: err}:
-			case <-ctx.Done():
-			}
-			return
+			return err
 		}
 		timestamp, line := parseTimedLogLine(raw)
 		if resuming {
@@ -565,10 +583,8 @@ func pumpLogSource(ctx context.Context, client appLogsClient, source logStreamSo
 				continue
 			}
 		}
-		select {
-		case lines <- logStreamLine{Source: source, Timestamp: timestamp, Line: line}:
-		case <-ctx.Done():
-			return
+		if !yield(logStreamLine{Source: source, Timestamp: timestamp, Line: line}) {
+			return ctx.Err()
 		}
 	}
 
@@ -991,24 +1007,62 @@ func (s *Server) handleStreamAppRuntimeLogs(w http.ResponseWriter, r *http.Reque
 	defer ticker.Stop()
 	defer heartbeatTicker.Stop()
 
-	lines := make(chan logStreamLine, 64)
-	done := make(chan logStreamSourceDone, 32)
-	active := map[string]context.CancelFunc{}
-	sealed := map[string]struct{}{}
+	type attachment struct {
+		version uint64
+		source  logStreamSourceSpec
+		cancel  context.CancelFunc
+	}
+	type runtimeLogEvent struct {
+		version uint64
+		source  logStreamSourceSpec
+		line    *logStreamLine
+		err     error
+	}
+	// Lines and terminal events for an attachment share one FIFO. A delayed
+	// completion cannot reopen from a cursor that predates buffered lines.
+	events := make(chan runtimeLogEvent, 64)
+	active := map[string]attachment{}
+	sealed := map[string]logStreamSourceSpec{}
+	var version uint64
 	lastPodsKey := strings.Join(initialPods, "\x00")
 
 	attachSources := func(sources []logStreamSourceSpec) {
 		for _, source := range sources {
 			sourceID := source.ID()
-			if _, ok := active[sourceID]; ok {
-				continue
+			if existing, ok := active[sourceID]; ok {
+				if sameLogIncarnation(existing.source, source) {
+					continue
+				}
+				existing.cancel()
+				delete(active, sourceID)
 			}
-			if _, ok := sealed[sourceID]; ok {
+			if existing, ok := sealed[sourceID]; ok && sameLogIncarnation(existing, source) {
 				continue
 			}
 			sourceCtx, cancel := context.WithCancel(r.Context())
-			active[sourceID] = cancel
-			go pumpLogSource(sourceCtx, client, source, follow, tailLines, cursor.resume(sourceID), lines, done)
+			version++
+			attachVersion := version
+			active[sourceID] = attachment{attachVersion, source, cancel}
+			resume := cursor.resume(sourceID)
+			go func() {
+				send := func(line *logStreamLine, err error) bool {
+					select {
+					case events <- runtimeLogEvent{attachVersion, source, line, err}:
+						return true
+					case <-sourceCtx.Done():
+						return false
+					}
+				}
+				yield := func(line logStreamLine) bool { return send(&line, nil) }
+				var err error
+				if follow && !source.Previous && !isTerminalPodPhase(source.Phase) {
+					key := logFollowKey{discovery: runtimeLogDiscoveryKey{namespace, selector}, appID: app.ID, sourceID: sourceID, podUID: source.podUID, container: source.containerID, tail: tailLines, resume: resume}
+					err = s.runtimeLogFollow.follow(sourceCtx, client, key, source, yield)
+				} else {
+					err = readLogSource(sourceCtx, client, source, follow, tailLines, resume, yield)
+				}
+				send(nil, err)
+			}()
 		}
 	}
 	attachSources(initialSources)
@@ -1023,37 +1077,38 @@ func (s *Server) handleStreamAppRuntimeLogs(w http.ResponseWriter, r *http.Reque
 
 	for {
 		select {
-		case line := <-lines:
-			cursorID = cursor.advance(line.Source.ID(), line.Timestamp)
-			event := logStreamLogEvent{
-				Cursor: cursorID,
-				Source: line.Source,
-				Line:   line.Line,
+		case item := <-events:
+			sourceID := item.source.ID()
+			current, ok := active[sourceID]
+			if !ok || current.version != item.version {
+				continue
 			}
-			if !line.Timestamp.IsZero() {
-				event.Timestamp = line.Timestamp.UTC().Format(time.RFC3339Nano)
+			if line := item.line; line != nil {
+				cursorID = cursor.advance(sourceID, line.Timestamp)
+				event := logStreamLogEvent{Cursor: cursorID, Source: item.source, Line: line.Line}
+				if !line.Timestamp.IsZero() {
+					event.Timestamp = line.Timestamp.UTC().Format(time.RFC3339Nano)
+				}
+				if err := stream.writeEvent("log", cursorID, event); err != nil {
+					return
+				}
+				continue
 			}
-			if err := stream.writeEvent("log", cursorID, event); err != nil {
-				return
+			current.cancel()
+			delete(active, sourceID)
+			if item.source.Previous || isTerminalPodPhase(item.source.Phase) {
+				sealed[sourceID] = item.source
 			}
-		case result := <-done:
-			if cancel, ok := active[result.Source.ID()]; ok {
-				cancel()
-				delete(active, result.Source.ID())
-			}
-			if result.Source.Previous || isTerminalPodPhase(result.Source.Phase) {
-				sealed[result.Source.ID()] = struct{}{}
-			}
-			if result.Err != nil {
+			if item.err != nil {
 				if err := stream.writeEvent("warning", cursorID, logStreamWarningEvent{
 					Cursor:  cursorID,
-					Message: result.Err.Error(),
-					Source:  &result.Source,
+					Message: item.err.Error(),
+					Source:  &item.source,
 				}); err != nil {
 					return
 				}
 			}
-			if !follow && len(active) == 0 && len(lines) == 0 {
+			if !follow && len(active) == 0 {
 				_ = stream.writeEvent("end", cursorID, logStreamEndEvent{
 					Cursor: cursorID,
 					Reason: "snapshot_complete",
@@ -1087,7 +1142,21 @@ func (s *Server) handleStreamAppRuntimeLogs(w http.ResponseWriter, r *http.Reque
 					return
 				}
 			}
-			pruneInactiveLogSources(active, sources)
+			desired := make(map[string]struct{}, len(sources))
+			for _, source := range sources {
+				desired[source.ID()] = struct{}{}
+			}
+			for id, item := range active {
+				if _, ok := desired[id]; !ok {
+					item.cancel()
+					delete(active, id)
+				}
+			}
+			for id := range sealed {
+				if _, ok := desired[id]; !ok {
+					delete(sealed, id)
+				}
+			}
 			attachSources(sources)
 		case <-heartbeatTicker.C:
 			if err := stream.writeEvent("heartbeat", cursorID, logStreamHeartbeatEvent{

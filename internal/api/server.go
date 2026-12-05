@@ -186,6 +186,7 @@ type Server struct {
 	dnsOwnershipTXTLookup                  func(context.Context, string) ([]string, error)
 	logStreamTuning                        logStreamTuning
 	runtimeLogDiscovery                    runtimeLogDiscoveryCache
+	runtimeLogFollow                       runtimeLogFollowHub
 	oomRightSizing                         oomrightsizing.Service
 	passiveASN                             passiveobservation.State
 	dnsObservation                         dnsobservation.Observer
@@ -436,6 +437,7 @@ func (s *Server) collectMetrics(ctx context.Context, w io.Writer) error {
 	writeRetiredEdgeQualityRankingMetrics(w)
 	s.writeDNSObservationMetrics(w)
 	s.writeHostedDNSMetrics(w)
+	s.runtimeLogFollow.writeMetrics(w)
 	s.writeEdgeExclusionMetrics(w)
 	s.routeObservationMetrics.WritePrometheus(w)
 	s.edgeIdentity.WritePrometheus(w)
