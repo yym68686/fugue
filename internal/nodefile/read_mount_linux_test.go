@@ -4,6 +4,7 @@ package nodefile
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -12,6 +13,56 @@ import (
 
 	"golang.org/x/sys/unix"
 )
+
+func TestReadMountExecutorListsPinnedChildren(t *testing.T) {
+	dir, outside := t.TempDir(), t.TempDir()
+	for _, dirName := range []string{"private", "z-folder"} {
+		if err := os.Mkdir(filepath.Join(dir, dirName), 0750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a-file"), []byte("abc"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Mkfifo(filepath.Join(dir, "wait"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	target := Target{TenantID: "tenant", AppID: "app", Node: "node", Namespace: "ns", PodUID: "pod", ContainerID: "instance", ContainerName: "app"}
+	executor := ReadMountExecutor{
+		ReservedTopDirs: []string{"private"},
+		Resolver: readMountFunc(func(_ context.Context, got Target, mount string) (*os.File, error) {
+			if got != target || mount != "data" {
+				return nil, ErrUnauthorized
+			}
+			return os.Open(dir)
+		}),
+	}
+	now := time.Now()
+	bound := Binding{Target: target, MountID: "data", IssuedAt: now, ExpiresAt: now.Add(10 * time.Second), Request: Request{Operation: List, Path: "."}}
+	raw, err := executor.ExecuteFile(t.Context(), bound, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entries []DirectoryEntry
+	if err := json.Unmarshal(raw, &entries); err != nil || len(entries) != 3 {
+		t.Fatalf("expected three visible children, got %q: %v", raw, err)
+	}
+	if entries[0].Name != "z-folder" || entries[0].Kind != "dir" ||
+		entries[1].Path != "a-file" || entries[1].Kind != "file" || entries[1].Size != 3 || entries[1].Mode != 0640 ||
+		entries[2].Name != "link" || entries[2].Kind != "symlink" {
+		t.Fatalf("wrong entries: %+v", entries)
+	}
+	for _, rel := range []string{"link", "private", "a-file", "../outside"} {
+		b := bound
+		b.Request.Path = rel
+		if _, err := executor.ExecuteFile(t.Context(), b, nil); err == nil {
+			t.Fatalf("unexpected listing of %s", rel)
+		}
+	}
+}
 
 type readMountFunc func(context.Context, Target, string) (*os.File, error)
 
