@@ -45,7 +45,7 @@ class PinnedTransportTests(unittest.TestCase):
             spec = {"selector": {"slot": "active"}, "externalIPs": [self.config["address"]],
                     "ports": [{"name": key, "protocol": "TCP", "port": 15443 if probe else 443,
                                "targetPort": 443}], "type": "ClusterIP", "externalTrafficPolicy": "Local"}
-            digest = kube.digest(guard.transport.replacement.projection(spec, probe=probe))
+            digest = kube.digest(kube.service_projection(spec, probe=probe))
             self.config[key] = {"name": key, "uid": uid(i), "generation": 1, "digest": digest}
             self.services[key] = {"metadata": {"namespace": "test", "name": key, "uid": uid(i),
                                                "labels": {"app.kubernetes.io/managed-by": kube.MANAGER if probe else stage.MANAGER},

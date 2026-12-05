@@ -82,7 +82,7 @@ def pinned_ingress(cluster, isolated_labels, old):
     for key, service in (("serving", svc), ("probe", probe)):
         p, meta, spec = c[key], service["metadata"], service["spec"]
         is_probe = key == "probe"
-        projected = transport.replacement.projection(spec, probe=is_probe)
+        projected = kube.service_projection(spec, probe=is_probe)
         annotations = meta["annotations"]
         digest = kube.digest(projected)
         require(meta["uid"] == p["uid"] and not meta.get("deletionTimestamp") and annotations[kube.GENERATION] == str(p["generation"])
