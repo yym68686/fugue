@@ -25,7 +25,6 @@ LOCAL_NODE_RESOURCE_EXECUTOR = (
 )
 DECLARATIONS = {
     'control_plane_cpu': ROOT + '/control-plane-cpu/weight.json',
-    'node_policy': ROOT + '/node-participation/policy.json',
     'expansion': ROOT + '/postgres-volume-expansion/recovery.json',
     'protection': ROOT + '/control-plane-postgres/protection.json',
     'capacity_access': ROOT + '/postgres-capacity-observation/rbac.json',

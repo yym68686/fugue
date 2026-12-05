@@ -68,7 +68,6 @@ jobs:
     permissions: {contents: read}
     outputs:
       control_plane_cpu: ${{ steps.selected.outputs.control_plane_cpu }}
-      node_policy: ${{ steps.selected.outputs.node_policy }}
       expansion: ${{ steps.selected.outputs.expansion }}
       protection: ${{ steps.selected.outputs.protection }}
       capacity_access: ${{ steps.selected.outputs.capacity_access }}
@@ -92,37 +91,6 @@ jobs:
               for key, value in json.load(open(sys.argv[1])).items():
                   output.write(key + '=' + (str(value).lower() if isinstance(value, bool) else value) + '\n')
           PYTHON
-
-  automatic_node_participation:
-    needs: production_maintenance_plan
-    if: ${{ !cancelled() && (github.event_name == 'schedule' || needs.production_maintenance_plan.outputs.node_policy == 'true') }}
-    runs-on: [self-hosted, linux, x64, fugue, control-plane]
-    environment: production
-    concurrency: {group: fugue-production-automatic-node-participation, cancel-in-progress: false, queue: max}
-    timeout-minutes: 8
-    permissions: {contents: read}
-    steps:
-      - name: Inspect generated metadata before checkout
-        working-directory: ${{ runner.temp }}
-        run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
-        with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
-      - name: Verify current policy and reconcile authorized intermittent nodes
-        env:
-          FUGUE_API_KEY: ${{ secrets.FUGUE_API_KEY }}
-        run: |
-          set -euo pipefail
-          git fetch origin main
-          git diff --exit-code HEAD origin/main -- deploy/environments/production/node-participation scripts/edge_node_participation.py scripts/reconcile_node_participation.py scripts/reconcile_edge_member.py scripts/configure_edge_release_hold.py scripts/run_node_worker_handoff.py scripts/replace_front_executor.py scripts/stage_front_serving_transport.py scripts/reconcile_front_probe_transport.py scripts/observe_front_candidate.py .github/workflows/ci.yml
-          python3 -m unittest scripts.test_reconcile_node_participation scripts.test_reconcile_edge_member scripts.test_configure_edge_release_hold
-          python3 -m scripts.reconcile_node_participation deploy/environments/production/node-participation/policy.json --apply --evidence "$RUNNER_TEMP/node-participation.json"
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: always()
-        with:
-          name: fugue-node-participation-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/node-participation.json
-          if-no-files-found: error
-          retention-days: 30
 
   longhorn_cleanup_executor_release:
     # CI publishes a host service. Reclamation and retries happen online.

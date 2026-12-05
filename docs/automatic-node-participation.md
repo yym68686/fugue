@@ -17,9 +17,11 @@ reconnection. A later operation requires recovered nodes to prove current code.
 
 `deploy/environments/production/node-participation/policy.json` independently
 authorizes automatic Edge release participation for exact Node UIDs. The deployed
-API runs the same policy reconciliation independently of GitHub's cadence.
-Main → Actions installs the policy and controller; the scheduled CI entrypoint
-also remains available as a fallback and uses the same leases.
+API is the only automatic coordinator, independently of GitHub's cadence.
+Main → Actions installs the policy and controller; Actions does not apply
+ongoing node participation changes. The API replicas serialize reconciliation
+using the PostgreSQL advisory lock; the Kubernetes mutation leases still fence
+release operations.
 Both compatible code-release readers and complete baseline membership are
 required before changing a release hold. Release and authority leases plus Node
 UID/resourceVersion tests fence writes. Manual maintenance holds are preserved;
