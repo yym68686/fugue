@@ -40,8 +40,14 @@ func validateLeasedTrafficAdmissionWithTrace(state *storeProjection, parent mode
 			return fail("DNS value expiration requires a complete traffic ReleaseSet")
 		}
 		if parent.ArtifactKind == model.PlatformArtifactKindEdgeRouteBundle {
-			shared, err := routeArtifactRequiresSharedHostTLS(parent)
-			if err != nil || shared {
+			required, err := routeArtifactRequirements(parent)
+			if err != nil {
+				return fail("route membership cannot be decoded")
+			}
+			if required.originServiceBinding {
+				return fail("origin service bindings require a complete traffic ReleaseSet")
+			}
+			if required.sharedHostTLS {
 				return fail("shared custom-host TLS requires a complete traffic ReleaseSet")
 			}
 		}
@@ -57,6 +63,7 @@ func validateLeasedTrafficAdmissionWithTrace(state *storeProjection, parent mode
 	cellDNS := role == platformconfig.PublicationRoleCellDNS
 	leased := false
 	sharedHostTLS := false
+	originServiceBinding := false
 	trace.advance(admissionExpiry)
 	for _, id := range ids {
 		value, ok := id.(string)
@@ -80,14 +87,15 @@ func validateLeasedTrafficAdmissionWithTrace(state *storeProjection, parent mode
 		}
 		leased = leased || platformconfig.DNSArtifactRequiresTrafficRelease(member)
 		if member.ArtifactKind == model.PlatformArtifactKindEdgeRouteBundle {
-			required, err := routeArtifactRequiresSharedHostTLS(member)
+			required, err := routeArtifactRequirements(member)
 			if err != nil {
 				return fail("route membership cannot be decoded")
 			}
-			sharedHostTLS = sharedHostTLS || required
+			sharedHostTLS = sharedHostTLS || required.sharedHostTLS
+			originServiceBinding = originServiceBinding || required.originServiceBinding
 		}
 	}
-	if !leased && !cellRoutes && !cellDNS && !sharedHostTLS && version == nil {
+	if !leased && !cellRoutes && !cellDNS && !sharedHostTLS && !originServiceBinding && version == nil {
 		return nil
 	}
 	kinds, _ := parent.Content["artifact_kinds"].([]any)
@@ -130,6 +138,7 @@ func validateLeasedTrafficAdmissionWithTrace(state *storeProjection, parent mode
 			return fail("member integrity or ownership invalid")
 		}
 		seen[child.ArtifactKind] = true
+		vipReader := originServiceBinding && child.ArtifactKind == model.PlatformArtifactKindEdgeRouteBundle
 		authorityTransition := child.ArtifactKind == model.PlatformArtifactKindDNSAnswerBundle && child.Content["previous_traffic_publication"] != nil
 		trace.advance(admissionSourceAuthorization)
 		sources, sourceErr := platformconfig.DNSRouteSourceAuthorizations(child)
@@ -173,7 +182,7 @@ func validateLeasedTrafficAdmissionWithTrace(state *storeProjection, parent mode
 		}
 		count, cohorts := 0, map[string]bool{}
 		for _, expected := range platformcontrol.ProjectExpectedConsumerOwners(*latest).Consumers {
-			if !expected.Required || version == nil && len(groups) > 0 && !platformconfig.TrafficCanaryContains(groups, expected.Cohort) {
+			if !expected.Required || !vipReader && version == nil && len(groups) > 0 && !platformconfig.TrafficCanaryContains(groups, expected.Cohort) {
 				continue
 			}
 			if trace != nil {
@@ -184,7 +193,7 @@ func validateLeasedTrafficAdmissionWithTrace(state *storeProjection, parent mode
 			if err != nil || !platformcontrol.ExpectedConsumerIdentityMatches(expected, claims) || expected.ArtifactKind != child.ArtifactKind || expected.ScopeKey != parent.ScopeKey || expected.ExpectedGeneration != child.Generation || expected.Cohort == "" {
 				return fail("required consumer ownership invalid")
 			}
-			if verifiedRecovery {
+			if verifiedRecovery && !vipReader {
 				count++
 				cohorts[expected.Cohort] = true
 				continue
@@ -209,6 +218,9 @@ func validateLeasedTrafficAdmissionWithTrace(state *storeProjection, parent mode
 				}
 				if version != nil && !slices.Contains(fact.CompatibilityCapabilities, platformcontrol.AppVersionReleaseCapabilityV1) {
 					return platformReleaseRejected(PlatformReleaseStageTrafficCapabilityPending, fail("required consumer lacks signed application version evidence capability"))
+				}
+				if vipReader && !slices.Contains(fact.CompatibilityCapabilities, platformcontrol.OriginServiceBindingCapabilityV1) {
+					return platformReleaseRejected(PlatformReleaseStageTrafficCapabilityPending, fail("required worker lacks signed origin Service binding capability"))
 				}
 				if sharedHostTLS && component == model.PlatformConsumerComponentEdgeWorker && !slices.Contains(fact.CompatibilityCapabilities, platformcontrol.SharedCustomHostTLSCapabilityV1) {
 					return platformReleaseRejected(PlatformReleaseStageTrafficCapabilityPending, fail("required worker lacks shared custom-host TLS capability"))
@@ -286,19 +298,27 @@ func validateLeasedTrafficAdmissionWithTrace(state *storeProjection, parent mode
 	return nil
 }
 
-func routeArtifactRequiresSharedHostTLS(artifact model.PlatformArtifact) (bool, error) {
+type routeReaderRequirements struct {
+	sharedHostTLS, originServiceBinding bool
+}
+
+func routeArtifactRequirements(artifact model.PlatformArtifact) (routeReaderRequirements, error) {
+	var requirements routeReaderRequirements
 	type hostRoute struct {
 		Hostname  string `json:"hostname"`
 		AppID     string `json:"app_id"`
 		TLSPolicy string `json:"tls_policy"`
+		Upstreams []struct {
+			OriginBinding json.RawMessage `json:"origin_binding"`
+		} `json:"upstreams"`
 	}
 	raw, err := json.Marshal(artifact.Content["routes"])
 	if err != nil {
-		return false, err
+		return requirements, err
 	}
 	var routes []json.RawMessage
 	if err = json.Unmarshal(raw, &routes); err != nil {
-		return false, err
+		return requirements, err
 	}
 	type ownership struct {
 		app              string
@@ -313,7 +333,12 @@ func routeArtifactRequiresSharedHostTLS(artifact model.PlatformArtifact) (bool, 
 		}
 		var route hostRoute
 		if err := json.Unmarshal(row, &route); err != nil {
-			return false, err
+			return requirements, err
+		}
+		for _, upstream := range route.Upstreams {
+			if len(upstream.OriginBinding) != 0 && string(upstream.OriginBinding) != "null" {
+				requirements.originServiceBinding = true
+			}
 		}
 		if route.AppID == "" {
 			continue
@@ -323,11 +348,11 @@ func routeArtifactRequiresSharedHostTLS(artifact model.PlatformArtifact) (bool, 
 		seen.custom = seen.custom || route.TLSPolicy == model.EdgeRouteTLSPolicyCustomDomain
 		seen.app = route.AppID
 		if seen.multiple && seen.custom {
-			return true, nil
+			requirements.sharedHostTLS = true
 		}
 		hosts[route.Hostname] = seen
 	}
-	return false, nil
+	return requirements, nil
 }
 
 type physicalCapabilities struct{ network, delivery, failureAware, comparableDelivery, pairedContinuity, lastValid, order, projection, business, businessDNSBaseline, businessUnified, availability, redundantAvailability, retainedRoutes, staticEdge, staticEdgePolicy bool }

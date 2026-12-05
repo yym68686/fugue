@@ -106,6 +106,10 @@ This lane does not issue leases, change application capacity or enable Worker di
    the production GitHub Actions lanes. Verify admission on each API
    server, stable/candidate origin evidence, bundle refresh and expiry,
    signed-cache cold start, and the relay's final data-plane hop.
+   A serving publication containing a VIP lease needs fresh authenticated
+   `origin_service_binding_v1` evidence from every required route Worker,
+   not just Workers in the gray cohort. Older Workers reconstruct the signed
+   payload without the new field and can reject the entire route bundle.
 4. Exercise DNS outage, Pod replacement, release change, address reuse,
    rollback, and request streaming against the complete stack. Check that a
    POST executes exactly once, the wrong release and tenant receive zero

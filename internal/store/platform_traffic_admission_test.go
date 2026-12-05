@@ -39,7 +39,7 @@ func testLeasedTrafficAdmission(t *testing.T, address string) {
 }
 
 func testTrafficExecutionAdmission(t *testing.T, address string, planning bool) {
-	for _, scenario := range append([]string{"shared host supported", "shared host missing route", "shared host missing TLS", "shared host standalone", "last valid supported", "last valid missing DNS", "last valid missing route", "last valid missing TLS", "paired supported", "paired missing DNS", "paired missing route", "paired missing TLS", "static supported", "static missing DNS", "static missing route", "static missing TLS"}, []string{"availability redundant supported", "availability redundant missing DNS", "availability redundant missing route", "availability redundant missing TLS", "availability supported", "availability missing DNS", "availability missing route", "availability missing TLS", "supported", "physical supported", "physical missing DNS", "physical missing route", "physical missing TLS", "failure aware supported", "failure aware missing DNS", "failure aware missing route", "failure aware missing TLS", "comparable supported", "comparable missing DNS", "comparable missing route", "comparable missing TLS", "business supported", "business missing DNS", "business missing route", "business missing TLS", "business unified supported", "business unified missing DNS", "business unified missing route", "business unified missing TLS", "business DNS baseline supported", "business DNS baseline missing DNS", "business DNS baseline missing route", "business DNS baseline missing TLS", "projection supported", "projection missing DNS", "projection missing route", "projection missing TLS", "failed facts still support recovery", "missing route capability", "missing DNS capability", "missing TLS capability", "stale issued", "missing issued", "stale received", "unverified", "new topology", "empty cohort member", "standalone", "soft override", "rollback", "rollback missing capability", "queued revocation"}...) {
+	for _, scenario := range append([]string{"vip supported", "vip missing route", "vip incompatible outside gray", "vip standalone", "shared host supported", "shared host missing route", "shared host missing TLS", "shared host standalone", "last valid supported", "last valid missing DNS", "last valid missing route", "last valid missing TLS", "paired supported", "paired missing DNS", "paired missing route", "paired missing TLS", "static supported", "static missing DNS", "static missing route", "static missing TLS"}, []string{"availability redundant supported", "availability redundant missing DNS", "availability redundant missing route", "availability redundant missing TLS", "availability supported", "availability missing DNS", "availability missing route", "availability missing TLS", "supported", "physical supported", "physical missing DNS", "physical missing route", "physical missing TLS", "failure aware supported", "failure aware missing DNS", "failure aware missing route", "failure aware missing TLS", "comparable supported", "comparable missing DNS", "comparable missing route", "comparable missing TLS", "business supported", "business missing DNS", "business missing route", "business missing TLS", "business unified supported", "business unified missing DNS", "business unified missing route", "business unified missing TLS", "business DNS baseline supported", "business DNS baseline missing DNS", "business DNS baseline missing route", "business DNS baseline missing TLS", "projection supported", "projection missing DNS", "projection missing route", "projection missing TLS", "failed facts still support recovery", "missing route capability", "missing DNS capability", "missing TLS capability", "stale issued", "missing issued", "stale received", "unverified", "new topology", "empty cohort member", "standalone", "soft override", "rollback", "rollback missing capability", "queued revocation"}...) {
 		t.Run(scenario, func(t *testing.T) {
 			if strings.HasPrefix(scenario, "static ") && !planning {
 				t.Skip("independent static endpoints require consumer readiness")
@@ -71,6 +71,18 @@ func testTrafficExecutionAdmission(t *testing.T, address string, planning bool) 
 				api := *root
 				api.AppID, api.PathPrefix, api.UpstreamURL = "api", "/api", "http://api-origin:8080"
 				input.Intent.Routes = append(input.Intent.Routes, api)
+			}
+			if strings.HasPrefix(scenario, "vip ") {
+				const app, tenant, runtime, release = "app-a", "tenant-a", "runtime-a", "release-a"
+				const upstream = "http://revision.team.svc.cluster.local:8080"
+				route := &input.Intent.Routes[0]
+				route.AppID, route.TenantID, route.RuntimeID = app, tenant, runtime
+				route.UpstreamKind, route.UpstreamScope = model.EdgeRouteUpstreamKindKubernetesService, model.EdgeRouteUpstreamScopeLocalService
+				route.UpstreamURL, route.ServicePort = upstream, 8080
+				input.Policy.TrafficConstraints = []platformconfig.TrafficPolicyConstraint{{ID: "traffic-a", AppID: app, TenantID: tenant, Mode: model.AppTrafficModeSingle, StableReleaseID: release, StableWeight: 100}}
+				input.RuntimeSnapshot.Releases = []platformconfig.ReleaseObservation{{ID: release, AppID: app, TenantID: tenant, RuntimeID: runtime, UpstreamURL: upstream, Status: model.EdgeRouteStatusActive, ObservedAt: now,
+					OriginBinding: &model.EdgeOriginServiceBinding{ClusterID: "cluster-a", TenantID: tenant, AppID: app, ReleaseID: release, RuntimeID: runtime, ServiceUID: "service-a", ClusterIP: "10.43.0.10", Port: 8080, IssuedAt: now, ValidUntil: now.Add(15 * time.Minute)},
+				}}
 			}
 			if strings.HasPrefix(scenario, "availability ") {
 				input.Policy.DNSQueryPolicy = &platformconfig.DNSQueryPolicy{RankingMode: "active", PreferenceMode: "runtime_locality", MinimumTTLSeconds: 60, MaximumTTLSeconds: 120,
@@ -132,7 +144,11 @@ func testTrafficExecutionAdmission(t *testing.T, address string, planning bool) 
 				policy.MaximumCandidateBasisPoints = 10000
 				policy.Unified = &model.BusinessUnifiedPolicy{MinimumConnectionsPerCohort: 5, RTTAdvantageMS: 20, PromotionMinimumConnections: 8, PromotionMinimumCoverageBasisPoints: 9000}
 			}
-			f := prepareTrafficLKGFixture(t, s, scope, "shadow", false, input)
+			var additionalEdges []model.EdgeNode
+			if strings.HasPrefix(scenario, "vip ") {
+				additionalEdges = []model.EdgeNode{{ID: "edge-b", EdgeGroupID: "edge-group-b"}}
+			}
+			f := prepareTrafficLKGFixtureWithEdgeNodes(t, s, scope, "shadow", false, additionalEdges, input)
 			for _, old := range f.consumers {
 				claims := platformcontrol.PlatformComponentIdentityClaims{Version: "v1", CredentialID: "credential", TokenID: "token", Component: old.Component, NodeID: old.NodeID, ScopeKey: scope, ArtifactKinds: []string{old.ArtifactKind}}
 				identityKeys := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "key", Keys: map[string]string{"key": "synthetic-admission-identity"}}
@@ -156,6 +172,9 @@ func testTrafficExecutionAdmission(t *testing.T, address string, planning bool) 
 					!(scenario == "shared host missing route" && old.ArtifactKind == model.PlatformArtifactKindEdgeRouteBundle) &&
 					!(scenario == "shared host missing TLS" && old.ArtifactKind == model.PlatformArtifactKindCaddyRouteConfig) {
 					h.CompatibilityCapabilities = append(h.CompatibilityCapabilities, platformcontrol.SharedCustomHostTLSCapabilityV1)
+				}
+				if old.ArtifactKind == model.PlatformArtifactKindEdgeRouteBundle && (scenario == "vip supported" || scenario == "vip incompatible outside gray" && old.NodeID == "edge-a") {
+					h.CompatibilityCapabilities = append(h.CompatibilityCapabilities, platformcontrol.OriginServiceBindingCapabilityV1)
 				}
 				if strings.HasPrefix(scenario, "static ") {
 					h.CompatibilityCapabilities = append(h.CompatibilityCapabilities, platformcontrol.DNSAvailabilityCapabilityV1)
@@ -254,7 +273,7 @@ func testTrafficExecutionAdmission(t *testing.T, address string, planning bool) 
 			if scenario == "standalone" {
 				id = f.parent.Content["artifact_ids"].([]any)[1].(string)
 			}
-			if scenario == "shared host standalone" {
+			if scenario == "shared host standalone" || scenario == "vip standalone" {
 				for i, kind := range f.parent.Content["artifact_kinds"].([]any) {
 					if kind == model.PlatformArtifactKindEdgeRouteBundle {
 						id = f.parent.Content["artifact_ids"].([]any)[i].(string)
@@ -325,7 +344,7 @@ func testTrafficExecutionAdmission(t *testing.T, address string, planning bool) 
 				t.Fatal(e)
 			}
 			valid := scenario == "paired supported" || scenario == "static supported" || scenario == "availability supported" || scenario == "supported" || scenario == "physical supported" || scenario == "failure aware supported" || scenario == "comparable supported" || scenario == "business supported" || scenario == "business unified supported" || scenario == "business DNS baseline supported" || scenario == "projection supported" || scenario == "failed facts still support recovery" || scenario == "rollback"
-			if valid || scenario == "availability redundant supported" || scenario == "last valid supported" || scenario == "shared host supported" {
+			if valid || scenario == "availability redundant supported" || scenario == "last valid supported" || scenario == "shared host supported" || scenario == "vip supported" {
 				if err != nil || len(after) != len(before)+1 {
 					t.Fatal("supported release rejected", err)
 				}
@@ -335,7 +354,7 @@ func testTrafficExecutionAdmission(t *testing.T, address string, planning bool) 
 				}
 			}
 			switch scenario {
-			case "stale issued", "stale received", "missing issued", "shared host missing route", "shared host missing TLS":
+			case "stale issued", "stale received", "missing issued", "shared host missing route", "shared host missing TLS", "vip missing route", "vip incompatible outside gray":
 				if PlatformReleaseFailureStage(err) != PlatformReleaseStageTrafficCapabilityPending {
 					t.Fatal("stale evidence was not classified as awaiting fresh capability", err)
 				}
