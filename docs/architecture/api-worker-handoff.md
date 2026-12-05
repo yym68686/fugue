@@ -76,6 +76,13 @@ digest. Each process reads its own consistent snapshot; equal input digests
 are required because a checkpoint may change between snapshots. A release or
 input change is not parity evidence. A nonempty due set is required to
 exercise an actual scheduling decision. Neither command changes a checkpoint.
+The trusted input side can use
+`fugue-api sign-route-recovery-projection RELEASE_ID VERSION FENCE` with the
+same artifact verification settings and the projection's dedicated Ed25519
+seed on private standard input. It verifies the three signed artifacts
+and returns a signed envelope for the exact active release; it does not
+persist it. A changed release must be reviewed again. Do not give the
+Guardian preview role the seed, artifact verifier, or API database login.
 The binary preview does not install the SQL, grant a login, publish a signed
 projection, run in production by default, or transfer any writer.
 

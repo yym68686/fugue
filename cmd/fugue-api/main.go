@@ -35,6 +35,13 @@ func main() {
 		return
 	}
 	cfg := config.APIFromEnv()
+	if len(os.Args) > 1 && os.Args[1] == "sign-route-recovery-projection" {
+		if err := runRouteRecoveryProjectionSigner(cfg, os.Getenv("FUGUE_EDGE_CAPACITY_OBSERVER"),
+			os.Args[2:], os.Stdin, os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "route-recovery-baseline" {
 		if len(os.Args) != 2 {
 			log.Fatal("route-recovery-baseline does not take arguments")

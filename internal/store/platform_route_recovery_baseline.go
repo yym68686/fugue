@@ -33,11 +33,49 @@ func PreviewAPIRouteRecovery(parent context.Context, db *sql.DB, keys bundleauth
 	}
 	defer tx.Rollback()
 
+	at, release, gate, policy, err := readActiveRouteRecoveryGate(ctx, tx, keys)
+	if err != nil {
+		return RouteRecoveryBaseline{}, err
+	}
+	verify := routeRecoveryArtifactVerifier(keys)
+	reconciler := offlinerecovery.Reconciler{
+		Artifact: func(ctx context.Context, id string) (model.PlatformArtifact, error) {
+			return readExactRouteRecoveryArtifact(ctx, tx, id)
+		},
+		VerifyArtifact: verify, ExternalCapacity: true,
+		StaticIntent: func(ctx context.Context, id, digest string) (platformproducer.StaticIntentInput, error) {
+			a, err := readExactRouteRecoveryArtifact(ctx, tx, id)
+			if err != nil {
+				return platformproducer.StaticIntentInput{}, err
+			}
+			if a.ContentHash != digest || !verify(a) {
+				return platformproducer.StaticIntentInput{}, ErrConflict
+			}
+			return platformproducer.DecodeStaticIntent(a)
+		},
+	}
+	schedule, err := reconciler.PreviewAPIRoutes(ctx, policy, at, func(ctx context.Context, key string) ([]byte, error) {
+		return readObservationCheckpoint(ctx, tx, key, fenced)
+	})
+	if err != nil {
+		return RouteRecoveryBaseline{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return RouteRecoveryBaseline{}, err
+	}
+	return RouteRecoveryBaseline{Binding: routeRecoveryBinding(release, gate, policy), At: at, Schedule: schedule}, nil
+}
+
+func readActiveRouteRecoveryGate(ctx context.Context, tx *sql.Tx, keys bundleauth.Keyring) (time.Time,
+	model.PlatformArtifactRelease, model.PlatformArtifact, platformproducer.Policy, error) {
+	fail := func(err error) (time.Time, model.PlatformArtifactRelease, model.PlatformArtifact, platformproducer.Policy, error) {
+		return time.Time{}, model.PlatformArtifactRelease{}, model.PlatformArtifact{}, platformproducer.Policy{}, err
+	}
 	const lane = "policy_snapshot|platform-config-producer|shadow"
 	var at time.Time
 	var releaseID string
 	var fence int64
-	err = tx.QueryRowContext(ctx, `
+	err := tx.QueryRowContext(ctx, `
 SELECT transaction_timestamp(), l.active_release_id, l.fencing_token
 FROM public.fugue_platform_release_lanes l
 WHERE l.lane_key=$1 AND l.artifact_kind='policy_snapshot' AND l.scope_key='platform-config-producer'
@@ -48,69 +86,55 @@ WHERE l.lane_key=$1 AND l.artifact_kind='policy_snapshot' AND l.scope_key='platf
         AND r.status='active' AND r.id<>l.active_release_id
   )`, lane).Scan(&at, &releaseID, &fence)
 	if err != nil {
-		return RouteRecoveryBaseline{}, mapDBErr(err)
+		return fail(mapDBErr(err))
 	}
 	release, err := pgGetPlatformArtifactRelease(ctx, tx, releaseID, false)
 	if err != nil {
-		return RouteRecoveryBaseline{}, err
+		return fail(err)
 	}
 	if release.LaneKey != lane || fence < 1 || release.FencingToken != fence || release.Version < 1 ||
 		release.Status != model.PlatformArtifactReleaseStatusActive || release.ArtifactKind != model.PlatformArtifactKindPolicySnapshot ||
 		release.ScopeKey != platformproducer.Scope || release.ReleaseChannel != "shadow" {
-		return RouteRecoveryBaseline{}, ErrConflict
+		return fail(ErrConflict)
 	}
-	readArtifact := func(ctx context.Context, id string) (model.PlatformArtifact, error) {
-		a, err := pgGetPlatformArtifactForUpdate(ctx, tx, id, false)
-		if err != nil {
-			return model.PlatformArtifact{}, mapDBErr(err)
-		}
-		if a.ID != id {
-			return model.PlatformArtifact{}, ErrConflict
-		}
-		return a, nil
-	}
-	verify := func(a model.PlatformArtifact) bool {
-		return a.Status == model.PlatformArtifactStatusValidated && platformsafety.EvaluateArtifactIntegrity(a, keys).Pass
-	}
-	gate, err := readArtifact(ctx, release.ArtifactID)
+	gate, err := readExactRouteRecoveryArtifact(ctx, tx, release.ArtifactID)
 	if err != nil {
-		return RouteRecoveryBaseline{}, err
+		return fail(err)
 	}
-	if gate.Generation != release.Generation || !verify(gate) {
-		return RouteRecoveryBaseline{}, ErrConflict
+	if gate.Generation != release.Generation || !routeRecoveryArtifactVerifier(keys)(gate) {
+		return fail(ErrConflict)
 	}
 	policy, err := platformproducer.Decode(gate)
 	if err != nil || policy.TargetScope != "global" || policy.DNSPolicyArtifactID == "" {
-		return RouteRecoveryBaseline{}, ErrConflict
+		return fail(ErrConflict)
 	}
-	reconciler := offlinerecovery.Reconciler{
-		Artifact: readArtifact, VerifyArtifact: verify, ExternalCapacity: true,
-		StaticIntent: func(ctx context.Context, id, digest string) (platformproducer.StaticIntentInput, error) {
-			a, err := readArtifact(ctx, id)
-			if err != nil {
-				return platformproducer.StaticIntentInput{}, err
-			}
-			if a.ContentHash != digest || !verify(a) {
-				return platformproducer.StaticIntentInput{}, ErrConflict
-			}
-			return platformproducer.DecodeStaticIntent(a)
-		},
+	return at.UTC(), release, gate, policy, nil
+}
+
+func readExactRouteRecoveryArtifact(ctx context.Context, tx *sql.Tx, id string) (model.PlatformArtifact, error) {
+	if id == "" {
+		return model.PlatformArtifact{}, ErrInvalidInput
 	}
-	at = at.UTC()
-	schedule, err := reconciler.PreviewAPIRoutes(ctx, policy, at, func(ctx context.Context, key string) ([]byte, error) {
-		return readObservationCheckpoint(ctx, tx, key, fenced)
-	})
+	a, err := scanPlatformArtifact(tx.QueryRowContext(ctx, `
+SELECT id, artifact_kind, scope_key, scope_json, schema_version, generation, generation_sequence, status, content_hash,
+	public.fugue_platform_artifact_body(content_hash, content_json), validation_results_json, compatibility_floor, metadata_json,
+	created_by_type, created_by_id, provenance_json, created_at, updated_at
+FROM public.fugue_platform_artifacts WHERE id=$1`, id))
 	if err != nil {
-		return RouteRecoveryBaseline{}, err
+		return model.PlatformArtifact{}, mapDBErr(err)
 	}
-	if err = tx.Commit(); err != nil {
-		return RouteRecoveryBaseline{}, err
+	return a, nil
+}
+
+func routeRecoveryArtifactVerifier(keys bundleauth.Keyring) func(model.PlatformArtifact) bool {
+	return func(a model.PlatformArtifact) bool {
+		return a.Status == model.PlatformArtifactStatusValidated && platformsafety.EvaluateArtifactIntegrity(a, keys).Pass
 	}
-	return RouteRecoveryBaseline{
-		Binding: offlinerecovery.ReleaseBinding{
-			ReleaseID: release.ID, ReleaseVersion: release.Version, ReleaseFence: fence, PolicyID: gate.ID,
-			PolicyDigest: gate.ContentHash, DNSPolicyDigest: policy.DNSPolicyDigest, StaticIntentDigest: policy.StaticIntentDigest,
-		},
-		At: at, Schedule: schedule,
-	}, nil
+}
+
+func routeRecoveryBinding(release model.PlatformArtifactRelease, gate model.PlatformArtifact, policy platformproducer.Policy) offlinerecovery.ReleaseBinding {
+	return offlinerecovery.ReleaseBinding{
+		ReleaseID: release.ID, ReleaseVersion: release.Version, ReleaseFence: release.FencingToken, PolicyID: gate.ID,
+		PolicyDigest: gate.ContentHash, DNSPolicyDigest: policy.DNSPolicyDigest, StaticIntentDigest: policy.StaticIntentDigest,
+	}
 }

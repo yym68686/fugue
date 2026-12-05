@@ -1,6 +1,7 @@
 package store
 
 import (
+	"crypto/ed25519"
 	"database/sql"
 	"encoding/json"
 	"testing"
@@ -83,10 +84,34 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 		!platformproducer.ValidDigest(got.Schedule.InputDigest) || !platformproducer.ValidDigest(got.Schedule.DueDigest) {
 		t.Fatalf("unexpected baseline: %+v, %v", got, err)
 	}
+	public, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := SignCurrentRouteRecoveryProjection(ctx, db, private, keys, want.ReleaseID, want.ReleaseVersion, want.ReleaseFence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projection, err := offlinerecovery.VerifyRouteProjection(public, time.Now(), want, signed.Body, signed.Signature)
+	if err != nil || projection.Binding != want || len(projection.RouteHolds) != 0 || projection.IssuedAt.Before(got.At) {
+		t.Fatalf("unexpected signed projection: %+v, %v", projection, err)
+	}
+	for _, stale := range []offlinerecovery.ReleaseBinding{
+		{ReleaseID: "wrong-release", ReleaseVersion: 7, ReleaseFence: 9},
+		{ReleaseID: want.ReleaseID, ReleaseVersion: 6, ReleaseFence: 9},
+		{ReleaseID: want.ReleaseID, ReleaseVersion: 7, ReleaseFence: 8},
+	} {
+		if signed, err := SignCurrentRouteRecoveryProjection(ctx, db, private, keys, stale.ReleaseID, stale.ReleaseVersion, stale.ReleaseFence); err == nil || signed.Body != nil || signed.Signature != nil {
+			t.Fatalf("signer accepted a different release: %+v, %v", stale, err)
+		}
+	}
 	refuses := func(reason string, keyring bundleauth.Keyring) {
 		t.Helper()
 		if got, err := PreviewAPIRouteRecovery(ctx, db, keyring, false); err == nil || got != (RouteRecoveryBaseline{}) {
 			t.Fatalf("baseline accepted %s: %+v, %v", reason, got, err)
+		}
+		if signed, err := SignCurrentRouteRecoveryProjection(ctx, db, private, keyring, want.ReleaseID, want.ReleaseVersion, want.ReleaseFence); err == nil || signed.Body != nil || signed.Signature != nil {
+			t.Fatalf("signer accepted %s: %v", reason, err)
 		}
 	}
 	refuses("wrong artifact verifier", bundleauth.Keyring{})

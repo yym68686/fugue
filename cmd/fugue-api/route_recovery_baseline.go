@@ -18,14 +18,9 @@ func runRouteRecoveryBaseline(cfg config.APIConfig, externalCapacity, checkpoint
 	if externalCapacity != "external" || (checkpointMode != "" && checkpointMode != "fenced") {
 		return errors.New("route recovery baseline requires external capacity scheduling and a known checkpoint mode")
 	}
-	dbConfig, err := pgx.ParseConfig(cfg.DatabaseURL)
-	if err != nil || cfg.DatabaseURL == "" || dbConfig.Host == "" || dbConfig.Database == "" || dbConfig.User == "" {
-		return errors.New("route recovery baseline database is not configured")
-	}
-	keys := bundleauth.NewKeyring(cfg.BundleSigningKey, cfg.BundleSigningKeyID, cfg.BundleSigningPreviousKey,
-		cfg.BundleSigningPreviousKeyID, cfg.BundleRevokedKeyIDs)
-	if keys.PrimaryKey == "" {
-		return errors.New("route recovery baseline artifact verification is not configured")
+	dbConfig, keys, err := routeRecoveryInputConfig(cfg)
+	if err != nil {
+		return err
 	}
 	db := stdlib.OpenDB(*dbConfig)
 	defer db.Close()
@@ -34,4 +29,17 @@ func runRouteRecoveryBaseline(cfg config.APIConfig, externalCapacity, checkpoint
 		return errors.New("route recovery baseline could not verify the active release and checkpoints")
 	}
 	return json.NewEncoder(out).Encode(baseline)
+}
+
+func routeRecoveryInputConfig(cfg config.APIConfig) (*pgx.ConnConfig, bundleauth.Keyring, error) {
+	dbConfig, err := pgx.ParseConfig(cfg.DatabaseURL)
+	if err != nil || cfg.DatabaseURL == "" || dbConfig.Host == "" || dbConfig.Database == "" || dbConfig.User == "" {
+		return nil, bundleauth.Keyring{}, errors.New("route recovery database is not configured")
+	}
+	keys := bundleauth.NewKeyring(cfg.BundleSigningKey, cfg.BundleSigningKeyID, cfg.BundleSigningPreviousKey,
+		cfg.BundleSigningPreviousKeyID, cfg.BundleRevokedKeyIDs)
+	if keys.PrimaryKey == "" {
+		return nil, bundleauth.Keyring{}, errors.New("route recovery artifact verification is not configured")
+	}
+	return dbConfig, keys, nil
 }
