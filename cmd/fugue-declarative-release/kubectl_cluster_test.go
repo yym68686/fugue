@@ -2905,3 +2905,30 @@ func TestObservationIssuerBindingReadAndConditionalRollbackAreScoped(t *testing.
 		t.Fatal("rollback accepted a replacement ConfigMap")
 	}
 }
+
+func TestDirectObservationScrapeConfigIsReadThroughExactReleaseAllowlist(t *testing.T) {
+	ctx := t.Context()
+	config := declarativerelease.ResourceIdentity{
+		APIVersion: "v1", Kind: "ConfigMap", Namespace: "fugue-system", Name: "fugue-direct-observation-scrape",
+	}
+	want := schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}
+	for _, route := range []func(declarativerelease.ResourceIdentity) (schema.GroupVersionResource, error){resourceReadGVR, resourceGVR} {
+		if got, err := route(config); err != nil || got != want {
+			t.Fatalf("direct observation ConfigMap lacks exact read/rollback mapping: %+v %v", got, err)
+		}
+		for _, unrelated := range []declarativerelease.ResourceIdentity{
+			{APIVersion: "v1", Kind: "ConfigMap", Namespace: "other", Name: config.Name},
+			{APIVersion: "v1", Kind: "ConfigMap", Namespace: config.Namespace, Name: "unreviewed-config"},
+			{APIVersion: "v1", Kind: "Secret", Namespace: config.Namespace, Name: config.Name},
+		} {
+			if _, err := route(unrelated); err == nil {
+				t.Fatalf("unrelated resource entered the direct observation read/rollback allowlist: %+v", unrelated)
+			}
+		}
+	}
+	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+	cluster := &kubectlCluster{resources: client}
+	if raw, err := cluster.getResource(ctx, config); err != nil || !resourceAbsent(raw) {
+		t.Fatalf("absent scrape config cannot participate in prewrite CAS: %s, %v", raw, err)
+	}
+}

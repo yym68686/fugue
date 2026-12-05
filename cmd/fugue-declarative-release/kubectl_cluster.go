@@ -928,12 +928,13 @@ func createdResourceDeletions(identities []declarativerelease.ResourceIdentity, 
 }
 
 func resourceGVR(identity declarativerelease.ResourceIdentity) (schema.GroupVersionResource, error) {
-	// The issuer's public workload binding belongs to this exact release
-	// atom. Read it for prewrite CAS and permit conditional rollback of an
-	// object the executor created. Other ConfigMaps, including external
-	// trust/material objects, are not part of this release capability.
+	// These public ConfigMaps belong to exact resource sets. Read them for
+	// prewrite CAS and allow conditional rollback only when the executor
+	// created the object. External trust/material stays outside this lane.
 	if identity.APIVersion == "v1" && identity.Kind == "ConfigMap" && identity.Namespace == "fugue-system" {
 		switch identity.Name {
+		case "fugue-direct-observation-scrape":
+			return schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}, nil
 		case "fugue-observation-identity-bindings-r1",
 			"fugue-observation-identity-bindings-r1-worker-v2",
 			"fugue-observation-identity-bindings-r1-worker-v2-standby-1",
