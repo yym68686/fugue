@@ -172,6 +172,8 @@ func startSignedVIPCaddy(t *testing.T, s *Service, binary, host string) *http.Cl
 	s.Config.CaddyAdminURL = "http://" + admin
 	s.Config.CaddyListenAddr, s.Config.CaddyProxyListenAddr = ingress, worker.Listener.Addr().String()
 	s.Config.CaddyTLSMode = caddyTLSModeSharedOnly
+	s.Config.CaddySharedTLSEnabled = true
+	s.Config.CaddyDataDir = filepath.Join(state, "caddy-data")
 	s.Config.CaddyStaticTLSCertFile = filepath.Join(state, "tls.crt")
 	s.Config.CaddyStaticTLSKeyFile = filepath.Join(state, "tls.key")
 	roots := x509.NewCertPool()
