@@ -198,6 +198,16 @@ the database credential incarnation, and arrange independent compensation
 for a lost runner before invoking these helpers in production. A matched
 classification is not DNS decision parity or proof of ownership transfer.
 
+The production workflow can run the no-grant preflight on a declaration-only
+push to `deploy/environments/production/passive-asn-trial/preflight.json`.
+Use schema `fugue.passive-asn-trial-preflight/v1`, the exact `issuerRevision`
+and its `issuerRun`, and an integer `attempt` (1–100). The job fetches the
+original issuer image receipt, Worker image receipt and verified Worker
+staging result. It rejects stale input and publishes evidence only after
+verifying the current serving fleet, usable credential, and denied shadow
+access. This job cannot grant permission or transfer custody and does not
+observe across a certificate lifetime.
+
 The worker has a dedicated ServiceAccount so the signer can pin a unique
 account UID before the enrollment release. Standby gives that account no
 RBAC, no projected token and no diagnostic credential or signing material.
