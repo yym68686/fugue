@@ -32,11 +32,11 @@ def timestamp(value):
     return result
 
 
-def read(*args, activation_exec=False):
+def read(*args, activation_exec=False, attempts=3):
     # Read-only transport failures may be retried; the caller still compares
     # Pod identity and activation before and after the complete observation.
     # Invalid returned data is never replaced with an earlier successful read.
-    for attempt in range(3):
+    for attempt in range(attempts):
         try:
             options = {}
             if activation_exec and attempt < 2:
@@ -52,7 +52,7 @@ def read(*args, activation_exec=False):
             if len(result.stdout) > 4 << 20:
                 raise ValueError("Front observation exceeds size bound")
             return json.loads(result.stdout)
-        if attempt < 2:
+        if attempt + 1 < attempts:
             time.sleep(1)
     raise ValueError("Front observation unavailable after bounded read attempts")
 
@@ -220,11 +220,16 @@ def state(config, p):
     namespace, name = config["namespace"], p["metadata"]["name"]
     activation = read("-n", namespace, "exec", name, "-c", "edge-front", "--", "cat", config["activationPath"],
                       activation_exec=True)
+    require_activation_ready(config, p, activation)
+    return activation
+
+
+def require_activation_ready(config, p, activation):
+    namespace, name = config["namespace"], p["metadata"]["name"]
     health = read("get", "--raw", "/api/v1/namespaces/" + namespace + "/pods/" + name + ":7831/proxy/readyz")
     expected = {"active_slot": activation["active_slot"], "activation_generation": activation["generation"], "bundle_generation": activation["bundle_generation"], "worker_source_commit": activation["worker_source_commit"], "worker_image_digest": activation["worker_image_digest"], "route_authority": "edge-control"}
     if activation.get("edge_group_id") != config["group"] or activation.get("authority") != "edge-control" or health.get("status") != "ok" or any(health.get(k) != v for k, v in expected.items()):
         raise ValueError("Front readiness differs from durable activation")
-    return activation
 
 
 def proof(address, host, path, port=443):
@@ -288,7 +293,7 @@ def stable_proof_pair(address, probe_port, host, path, node, group):
     raise ValueError("public/probe publication did not stabilize within the bounded observation")
 
 
-def observe(config, *, node_worker=False, pinned_serving=False):
+def observe(config, *, node_worker=False, pinned_serving=False, shared_state=None):
     observations = []
     candidate_args = {"node_worker": True} if node_worker else {"pinned_serving": True} if pinned_serving else {}
     incumbent_runtime = None
@@ -302,9 +307,12 @@ def observe(config, *, node_worker=False, pinned_serving=False):
             incumbent_runtime = runtime
         if old["metadata"]["uid"] == candidate["metadata"]["uid"]:
             raise ValueError("candidate reused the public Front")
-        before = state(config, old)
-        if before != state(config, candidate):
-            raise ValueError("Front executors have different activation state")
+        if shared_state is None:
+            before = state(config, old)
+            if before != state(config, candidate):
+                raise ValueError("Front executors have different activation state")
+        else:
+            before = shared_state(config, old, candidate)
         proofs = []
         for target in config["probes"]:
             previous = proof(old["status"]["podIP"], target["host"], target["path"])
@@ -312,7 +320,11 @@ def observe(config, *, node_worker=False, pinned_serving=False):
             if previous != current or current["edge"] != config["node"] or current["group"] != config["group"]:
                 raise ValueError("candidate Front route or publication differs")
             proofs.append({"host": target["host"], "path": target["path"], "proof_digest": "sha256:" + hashlib.sha256(canonical(current).encode()).hexdigest()})
-        if state(config, old) != before or state(config, candidate) != before:
+        if shared_state is None:
+            unchanged = state(config, old) == before and state(config, candidate) == before
+        else:
+            unchanged = shared_state(config, old, candidate) == before
+        if not unchanged:
             raise ValueError("activation changed during observation")
         for observed, selector, is_candidate in [(old, config["legacySelector"], False), (candidate, config["candidateSelector"], True)]:
             latest = pod(config, selector, is_candidate, **(candidate_args if is_candidate else {}))

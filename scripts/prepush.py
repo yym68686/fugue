@@ -709,8 +709,10 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
         non_go_tasks["cell-trust-tests"] = ["python3", "-m", "unittest", "scripts.test_reconcile_cell_trust"]
     if any(name in {"scripts/configure_dynamic_quality.py", "scripts/test_configure_dynamic_quality.py", "scripts/dns_availability_recovery.py", "scripts/test_dns_availability_recovery.py", "scripts/configure_business_exploration.py", "scripts/test_configure_business_exploration.py", ".github/workflows/ci.yml"} or name.startswith("deploy/environments/production/routing-dynamic-quality/") for name in paths):
         non_go_tasks["dynamic-quality-configuration-tests"] = ["python3", "-m", "unittest", "scripts.test_configure_dynamic_quality", "scripts.test_configure_business_exploration", "scripts.test_dns_availability_recovery"]
-    if any(name in {"scripts/replace_front_executor.py", "scripts/test_replace_front_executor.py", ".github/workflows/ci.yml"} or name.startswith("deploy/environments/production/front-executor-replacement/") for name in paths):
-        non_go_tasks["front-executor-replacement-tests"] = ["python3", "-m", "unittest", "scripts.test_replace_front_executor"]
+    if any(name in {"scripts/replace_front_executor.py", "scripts/test_replace_front_executor.py",
+                    "scripts/front_activation_witness.py", "scripts/test_front_activation_witness.py",
+                    ".github/workflows/ci.yml"} or name.startswith("deploy/environments/production/front-executor-replacement/") for name in paths):
+        non_go_tasks["front-executor-replacement-tests"] = ["python3", "-m", "unittest", "scripts.test_replace_front_executor", "scripts.test_front_activation_witness"]
     if any(name in {"scripts/observe_front_candidate.py", "scripts/test_observe_front_candidate.py"} for name in paths):
         non_go_tasks["front-candidate-observation-tests"] = ["python3", "-m", "unittest", "scripts.test_observe_front_candidate"]
     if any(name in {".github/workflows/ci.yml", "scripts/node_worker_handoff.py", "scripts/run_node_worker_handoff.py",

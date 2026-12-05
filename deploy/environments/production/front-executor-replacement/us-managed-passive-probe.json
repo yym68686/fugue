@@ -8,6 +8,7 @@
   "rollbackGeneration": 5,
   "verificationSeconds": 60,
   "candidateAuthority": "serving-read-only-v1",
+  "activationEvidence": "node-local-witness-v1",
   "candidateImageDigest": "sha256:b31ae7b12a6527f6a87afed9a10a16a5adecb87946f5cb11dc0b587c49d24a12",
   "probePort": 15443,
   "servingSource": {

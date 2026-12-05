@@ -10,6 +10,7 @@ import signal
 import time
 
 from scripts import front_connection_witness as connection
+from scripts import front_activation_witness as activation_witness
 from scripts import handoff_front_serving_transport as handoff
 from scripts import observe_front_candidate as front
 from scripts import reconcile_front_probe_transport as transport
@@ -18,6 +19,7 @@ from scripts import stage_front_serving_transport as stage
 
 PROBE_FOLLOW = "fugue.front-executor-probe-replacement/v1"
 SERVING_READ_ONLY = "serving-read-only-v1"
+NODE_LOCAL_ACTIVATION = "node-local-witness-v1"
 projection = transport.service_projection
 
 
@@ -28,6 +30,10 @@ def validate(config):
         fields.update({"candidateAuthority", "candidateImageDigest"})
     if mode == PROBE_FOLLOW:
         fields.update({"probePort", "servingSource"})
+        if "activationEvidence" in config:
+            if config["activationEvidence"] != NODE_LOCAL_ACTIVATION or config.get("candidateAuthority") != SERVING_READ_ONLY:
+                raise ValueError("node-local activation evidence is limited to the pinned non-serving probe")
+            fields.add("activationEvidence")
     if set(config) != fields or mode not in {"fugue.front-executor-replacement/v1", "fugue.front-executor-replacement/v2", PROBE_FOLLOW}:
         raise ValueError("explicit executor replacement declaration required")
     for key in ["service", "serviceUID"]:
@@ -42,6 +48,8 @@ def validate(config):
     if not address.is_global or address.version != 4 or str(address) != config["address"]:
         raise ValueError("explicit public IPv4 required")
     front.validate(config["observation"])
+    if config.get("activationEvidence") == NODE_LOCAL_ACTIVATION and config["observation"]["samples"] > 5:
+        raise ValueError("node-local activation evidence requires at most five samples")
     if mode in {"fugue.front-executor-replacement/v2", PROBE_FOLLOW}:
         profile = config["observation"]
         allowed_authority = {"node-worker-v1", SERVING_READ_ONLY} if mode == PROBE_FOLLOW else {"node-worker-v1"}
@@ -211,6 +219,16 @@ def listener_proof(config, target):
     return front.proof(config["address"], target["host"], target["path"])
 
 
+def compare_activation(config, old, candidate):
+    profile = config["observation"]
+    if config.get("activationEvidence") == NODE_LOCAL_ACTIVATION:
+        return activation_witness.capture(profile, old, candidate)
+    activation = front.state(profile, old)
+    if activation != front.state(profile, candidate):
+        raise ValueError("Front executors have different activation state")
+    return activation
+
+
 def prepare(config):
     profile = config["observation"]
     previous = baseline(config, current(config))
@@ -218,8 +236,11 @@ def prepare(config):
     endpoint(config, old, previous)
     source = serving_source(config, candidate)
     pinned = config.get("candidateAuthority") == SERVING_READ_ONLY
+    options = {"pinned_serving": True} if pinned else {}
+    if config.get("activationEvidence") == NODE_LOCAL_ACTIVATION:
+        options["shared_state"] = activation_witness.capture
     observed = front.observe(profile, node_worker=config.get("candidateAuthority") == "node-worker-v1",
-                             **({"pinned_serving": True} if pinned else {}))
+                             **options)
     require_candidate_runtime(config, candidate, observed)
     for target in profile["probes"]:
         if source is None:
@@ -351,8 +372,8 @@ def apply(config, evidence):
     require_source(config, candidate, source)
     if source is not None:
         endpoint(config, old, previous)
-    activation = front.state(profile, old)
-    if activation != front.state(profile, candidate) or activation != evidence["observations"]["observations"][-1]["activation"]:
+    activation = compare_activation(config, old, candidate)
+    if activation != evidence["observations"]["observations"][-1]["activation"]:
         raise ValueError("activation changed before replacement")
     target = profile["probes"][0]
     held, fresh = None, None
@@ -412,7 +433,7 @@ def apply(config, evidence):
         require_source(config, latest_candidate, source)
         result = {"schema": "fugue.front-executor-replacement-result/v1", "result": "verified", "declaration_digest": transport.digest(config), "generation": config["generation"], "both_executors_retained": True, "observations": observations, "publication_retries": publication_retries}
         if source is not None:
-            if front.state(profile, latest_old) != activation or front.state(profile, latest_candidate) != activation:
+            if compare_activation(config, latest_old, latest_candidate) != activation:
                 raise ValueError("Worker activation changed during probe replacement")
             result.update(listener_port=config["probePort"], serving_source=source, activation=activation)
         return result

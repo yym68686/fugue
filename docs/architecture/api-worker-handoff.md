@@ -324,6 +324,15 @@ authority and the API remains the committed writer.
 A subsequent binary-only issuer release must keep the entire active resource
 set and its rollback binding unchanged. It checks a currently usable Worker
 certificate before and after delivery, not the skipped continuous window.
+When both pinned Front processes already mount the same declared node-local
+activation directory read-only, a separate probe listener may use a bounded
+Job to obtain an independent file snapshot through the terminated Pod status.
+The Job has no credential or listener, mounts only the existing file
+read-only, and uses the already running immutable image on that node. Both
+processes must still agree with the disk evidence; a cached Ready response on
+its own is not evidence of durable activation or permission to change the
+public listener.
+
 The diagnostic helper may share a Front or DNS server bundle (never the
 Worker client key) with a sibling container through a dedicated Pod volume.
 This does not admit a Front or DNS workload; backend identity, network
