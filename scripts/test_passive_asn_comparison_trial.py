@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import UUID
 
 from scripts import passive_asn_comparison_trial as trial
@@ -25,8 +25,11 @@ class TrialTest(unittest.TestCase):
         self.observation_fails = False
         self.observation_result = {"owner": "api", "classification": "matched", "dnsDecisionParity": "not_checked"}
         self.config = {"role": "fugue_observation_test", "secret": "test-login"}
+        self.journal = Mock()
+        self.record = ({"runAttempt": "1234567/1", "secretUID": self.secret_uid}, {"uid": uid(4), "resourceVersion": "9"})
+        self.journal.arm.return_value = self.record
         self.trial = trial.ComparisonTrial(self, self, prove_standby=self.standby,
-                                          worker_identity=lambda: self.worker, observe_match=self.observe)
+                                          worker_identity=lambda: self.worker, observe_match=self.observe, journal=self.journal)
         mock = patch.object(trial.verify, "observe_access", side_effect=self.access)
         mock.start()
         self.addCleanup(mock.stop)
@@ -104,12 +107,21 @@ class TrialTest(unittest.TestCase):
         self.assertFalse(self.inventory_granted)
         self.assertIs(result["comparisonReadAccessRevoked"], True)
         self.assertIs(result["checkpointWrite"], False)
+        self.journal.clear.assert_called_once_with(self.record)
 
     def test_preflight_drift_never_grants_or_revokes(self):
         self.trial.worker_identity = lambda: None
         with self.assertRaisesRegex(ProvisionError, "standby identity changed"):
             self.trial.run()
         self.assertEqual(self.events, ["prove standby"])
+        self.journal.arm.assert_not_called()
+
+    def test_lost_journal_create_reply_never_grants_access(self):
+        self.journal.arm.side_effect = ProvisionError("journal create response lost")
+        with self.assertRaisesRegex(ProvisionError, "journal create response lost"):
+            self.trial.run()
+        self.assertEqual(self.events, ["prove standby"])
+        self.journal.clear.assert_not_called()
 
     def test_rbac_failure_does_not_touch_database(self):
         self.inventory_grant_fails = True
@@ -137,6 +149,7 @@ class TrialTest(unittest.TestCase):
             self.trial.run()
         self.assertEqual(self.events[-2:], ["revoke SQL", "revoke RBAC"])
         self.assertFalse(self.inventory_granted)
+        self.journal.clear.assert_not_called()
         self.primary = ("postgres-2", uid(4))
         self.sql_revocation_fails = False
         self.trial.compensate(self.secret_uid)
@@ -148,6 +161,26 @@ class TrialTest(unittest.TestCase):
             self.trial.compensate(uid(4))
         self.assertEqual(self.events, ["revoke RBAC"])
         self.assertFalse(self.inventory_granted)
+
+    def test_recovery_requires_stopped_executor_and_releases_both_grants_first(self):
+        self.inventory_granted = self.sql_granted = True
+        self.journal.current.return_value = self.record
+        with self.assertRaisesRegex(ProvisionError, "not proven stopped"):
+            self.trial.recover(lambda _: False)
+        self.assertEqual(self.events, [])
+        self.journal.clear.assert_not_called()
+        stopped = Mock(return_value=True)
+        self.journal.clear.side_effect = lambda _: self.assertFalse(self.sql_granted or self.inventory_granted)
+        self.assertTrue(self.trial.recover(stopped))
+        stopped.assert_called_once_with("1234567/1")
+        self.assertEqual(self.events, ["revoke SQL", "revoke RBAC"])
+        self.journal.clear.assert_called_once_with(self.record)
+
+    def test_recovery_without_a_journal_is_a_no_op(self):
+        self.journal.current.return_value = None
+        self.assertFalse(self.trial.recover(lambda _: self.fail("no attempt to confirm")))
+        self.assertEqual(self.events, [])
+        self.journal.clear.assert_not_called()
 
     def test_comparison_receipt_cannot_substitute_dns_or_worker_write_evidence(self):
         self.observation_result["owner"] = "worker"

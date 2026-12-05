@@ -16,12 +16,13 @@ class ComparisonTrial:
     is allowed to publish production state.
     """
 
-    def __init__(self, provision, inventory, *, prove_standby, worker_identity, observe_match):
+    def __init__(self, provision, inventory, *, prove_standby, worker_identity, observe_match, journal):
         self.provision = provision
         self.inventory = inventory
         self.prove_standby = prove_standby
         self.worker_identity = worker_identity
         self.observe_match = observe_match
+        self.journal = journal
 
     def database(self):
         self.inventory.cluster()
@@ -56,6 +57,21 @@ class ComparisonTrial:
         if failures:
             raise ProvisionError("Passive ASN trial revocation is unproven for " + " and ".join(failures))
 
+    def recover(self, prove_stopped):
+        """Revoke an abandoned attempt before allowing any later attempt."""
+        expected = self.journal.current()
+        if expected is None:
+            return False
+        record, _ = expected
+        if prove_stopped(record["runAttempt"]) is not True:
+            raise ProvisionError("Passive ASN trial executor and outstanding requests are not proven stopped")
+        self.journal.require_current(expected)
+        # Neither absence of a response nor an early crash proves that the
+        # database grant failed. Always compensate it after losing the runner.
+        self.compensate(record["secretUID"])
+        self.journal.clear(expected)
+        return True
+
     def run(self):
         primary, secret_uid = self.database()
         self.inventory.verify(enabled=False)
@@ -64,15 +80,18 @@ class ComparisonTrial:
         if expected_worker is None or self.worker_identity() != expected_worker or self.database() != (primary, secret_uid):
             raise ProvisionError("Passive ASN trial standby identity changed before granting access")
 
+        expected = self.journal.arm(secret_uid)
         database_armed = False
         try:
             # Install RBAC first. The Worker still cannot retrieve its bounded
             # comparison input until the separately fenced SQL grant executes.
+            self.journal.require_current(expected)
             self.inventory.grant()
             if self.worker_identity() != expected_worker or self.database() != (primary, secret_uid):
                 raise ProvisionError("Passive ASN trial identity changed before granting database access")
             # A lost SQL response cannot distinguish rollback from commit.
             database_armed = True
+            self.journal.require_current(expected)
             if self.acl(primary, secret_uid, enabled=True) != "api":
                 raise ProvisionError("Passive ASN trial changed API custody")
             result = self.observe_match()
@@ -85,6 +104,8 @@ class ComparisonTrial:
             # Report a successful trial only after compensating both grants.
             # The caller must also arrange separate re-entrant compensation
             # for a lost Actions process; a Python finally is not crash-safe.
+            self.journal.require_current(expected)
             self.compensate(secret_uid, database_armed=database_armed)
+            self.journal.clear(expected)
 
         return {**result, "comparisonReadAccessRevoked": True, "checkpointWrite": False}

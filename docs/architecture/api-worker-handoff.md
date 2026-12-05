@@ -193,9 +193,13 @@ and `scripts/passive_asn_inventory_release.py` stage those grants only after
 verifying the denied Worker, then revoke both grants after a match or a
 failed comparison. Kubernetes compensation removes only the reviewed atom's
 objects using UID and resource-version preconditions, with bindings removed
-first. The release entrypoint must still serialize comparison attempts, pin
-the database credential incarnation, and arrange independent compensation
-for a lost runner before invoking these helpers in production. A matched
+first. An immutable, cluster-bound singleton journal records the exact run
+attempt, database credential incarnation and reviewed inventory before either
+grant. The journal is released only after revocation is checked. The production
+entry point is not enabled: it must share one concurrency domain for comparison
+and recovery, and prove the original grant process and any in-flight requests
+have stopped before a replacement process compensates. The journal has no
+time-based takeover or expiry. A matched
 classification is not DNS decision parity or proof of ownership transfer.
 
 The production workflow can run the no-grant preflight on a declaration-only
