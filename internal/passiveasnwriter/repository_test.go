@@ -67,7 +67,7 @@ func TestPassiveASNWriterPostgresAtomicRestartAndFences(t *testing.T) {
 		}
 	}()
 	exec(`GRANT USAGE ON SCHEMA fugue_passive_asn TO ` + role + `;
-		GRANT EXECUTE ON FUNCTION fugue_passive_asn.claim_checkpoint_v1(),
+		GRANT EXECUTE ON FUNCTION fugue_passive_asn.progress_v1(), fugue_passive_asn.claim_checkpoint_v1(),
 			fugue_passive_asn.record_samples_v1(jsonb), fugue_passive_asn.samples_v1(text[],timestamptz,timestamptz,integer),
 			fugue_passive_asn.save_checkpoint_v1(text) TO ` + role)
 	open := func(process string) Repository {
@@ -99,6 +99,14 @@ func TestPassiveASNWriterPostgresAtomicRestartAndFences(t *testing.T) {
 	next := encode(now)
 	exec(write, ownerKey, apiOwner)
 	exec(`INSERT INTO public.fugue_meta(key,value) VALUES(`+checkpointKey+`,$1) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`, string(previous))
+	progress := func(w Repository, owner string, at time.Time) {
+		t.Helper()
+		got, err := w.ReadProgress(ctx)
+		if got.Owner != owner || !got.ObservedAt.Equal(at) || err != nil {
+			t.Fatalf("read progress = %+v, %v; want %s at %s", got, err, owner, at)
+		}
+	}
+	progress(worker, apiOwner, now.Add(-time.Minute))
 	sample := passiveASNFixtureSample(now.Truncate(edgequality.PassiveASNInterval).Add(-time.Minute))
 	batch := []model.EdgeNetworkSample{sample}
 	edges := []string{sample.EdgeID}
@@ -161,6 +169,7 @@ func TestPassiveASNWriterPostgresAtomicRestartAndFences(t *testing.T) {
 	}
 	restarted := open("passive-replacement")
 	defer restarted.db.Close()
+	progress(restarted, workerOwner, now.Add(-time.Minute))
 	check(restarted, now, func(raw []byte, windows evidence.ClosedWindows) ([]byte, error) {
 		if string(raw) != string(previous) || len(windows.Current) != 1 || windows.Current[0].ID != sample.ID {
 			t.Fatal("replacement worker did not resume from the committed state")
@@ -168,11 +177,13 @@ func TestPassiveASNWriterPostgresAtomicRestartAndFences(t *testing.T) {
 		return next, nil
 	}, true, nil)
 	read(next, 1)
+	progress(restarted, workerOwner, now)
 	check(restarted, now, never, false, nil)
 	check(restarted, now.Add(-time.Second), never, false, nil)
 	exec(write, ownerKey, apiOwner) // Simulate a rollback before the stale execution arrives.
 	check(restarted, now.Add(time.Second), never, false, nil)
 	read(next, 1)
+	progress(restarted, apiOwner, now)
 }
 
 func TestPassiveASNCheckpointTime(t *testing.T) {

@@ -191,8 +191,12 @@ can retry from committed state. An isolated pass now connects the bounded
 inputs and backend readers to this port. It checks ownership before collecting,
 keeps the API's exploration holds when Front feedback is missing, and passes
 only closed Front samples. Its read-side owner is not a write authorization;
-the transaction must still admit the pass. No production scheduler calls the
-pass and no runtime role gets write privileges from this change.
+the transaction must still admit the pass. A separate scheduler can run this
+pass at the incumbent five-minute cadence and report its local outcome
+alongside the durable owner and cursor. A replacement reads the same cursor
+before retrying; a failed pass leaves it unchanged. The scheduler is not
+wired into the production Worker binary. Its exact staged comparison image,
+database grants and writer ownership are unchanged.
 
 Derive that target set independently from the current route and DNS mapping
 authorities. `scripts/passive_asn_serving_evidence.py` checks each selected

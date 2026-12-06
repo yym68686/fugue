@@ -41,8 +41,12 @@ const (
 	PassInactive   PassStatus = "inactive"
 	PassInputStale PassStatus = "input_stale"
 	PassNoMapping  PassStatus = "mapping_unavailable"
+	PassNeedsRIS   PassStatus = "ris_unavailable"
+	PassNoBackend  PassStatus = "transport_unavailable"
 	PassContended  PassStatus = "not_admitted"
 	PassCommitted  PassStatus = "committed"
+	PassFailed     PassStatus = "failed"
+	PassPending    PassStatus = "pending"
 )
 
 // RunPass collects outside PostgreSQL and supplies only closed, Pod-bound
@@ -50,7 +54,16 @@ const (
 // only the transaction can authorize a commit. The caller owns retry cadence
 // and RIS refresh. Neither this function nor the shadow grants permissions.
 func RunPass(ctx context.Context, at time.Time, inputs Inputs, backends Backends, writer Committer, ris *passiveasn.Index) (PassStatus, error) {
-	if at.IsZero() || inputs == nil || backends == nil || writer == nil {
+	if backends == nil {
+		return "", errors.New("Passive ASN writer pass is not configured")
+	}
+	return runPassWithBackends(ctx, at, inputs, func() Backends { return backends }, writer, ris)
+}
+
+// runPassWithBackends does not open backend transport until the durable owner
+// and usable inputs have been checked. The committer still fences the write.
+func runPassWithBackends(ctx context.Context, at time.Time, inputs Inputs, connect func() Backends, writer Committer, ris *passiveasn.Index) (PassStatus, error) {
+	if at.IsZero() || inputs == nil || connect == nil || writer == nil {
 		return "", errors.New("Passive ASN writer pass is not configured")
 	}
 	at = at.UTC()
@@ -78,7 +91,19 @@ func RunPass(ctx context.Context, at time.Time, inputs Inputs, backends Backends
 		return "", err
 	}
 	if attribution.Rules == 0 && attribution.Mapping != evidence.RISMapping {
+		for _, policy := range input.Mappings {
+			if len(policy.Rules) != 0 {
+				return PassNoMapping, nil
+			}
+		}
+		if len(input.Mappings) != 0 {
+			return PassNeedsRIS, nil
+		}
 		return PassNoMapping, nil
+	}
+	backends := connect()
+	if backends == nil {
+		return PassNoBackend, nil
 	}
 
 	var nodes []model.EdgeNode

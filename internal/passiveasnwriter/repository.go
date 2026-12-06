@@ -25,6 +25,26 @@ type Repository struct{ db *sql.DB }
 
 func NewRepository(db *sql.DB) Repository { return Repository{db: db} }
 
+type Progress struct {
+	Owner      string
+	ObservedAt time.Time
+}
+
+// ReadProgress reads the persisted checkpoint cursor, not a local scheduler
+// result. A replacement worker reports the same cursor before its first pass.
+func (s Repository) ReadProgress(ctx context.Context) (Progress, error) {
+	var data Progress
+	var at sql.NullTime
+	if err := s.db.QueryRowContext(ctx, `SELECT owner, observed_at FROM fugue_passive_asn.progress_v1()`).Scan(&data.Owner, &at); err != nil {
+		return Progress{}, err
+	}
+	if data.Owner != "api" && data.Owner != "observation-worker" {
+		return Progress{}, errPassiveASNWrite
+	}
+	data.ObservedAt = at.Time
+	return data, nil
+}
+
 // CommitPassiveASNObservation is the writer's storage port, not the shadow's.
 // Supply already collected samples and a pure checkpoint transition. One
 // read-committed transaction holds the scheduler, writer and checkpoint fences
