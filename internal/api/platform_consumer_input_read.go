@@ -161,7 +161,6 @@ func (s *Server) checkConsumerInputReadsWithResolver(ctx context.Context, claims
 	return nil
 }
 
-
 func equalConsumerArtifactLookup(a, b consumerArtifactLookup) bool {
 	return equalPlatformConsumerAssignment(a.Assignment, b.Assignment) &&
 		equalPlatformArtifactRelease(a.Release, b.Release) &&

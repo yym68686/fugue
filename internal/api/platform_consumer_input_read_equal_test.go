@@ -135,10 +135,14 @@ func TestEqualConsumerArtifactLookupMatchesReflectDeepEqual(t *testing.T) {
 		"artifact-meta":   func(v *consumerArtifactLookup) { v.Artifact.Metadata["m"] = "2" },
 		"artifact-val":    func(v *consumerArtifactLookup) { v.Artifact.ValidationResults[0].Pass = false },
 		"artifact-prov":   func(v *consumerArtifactLookup) { v.Artifact.Provenance.Signature = "bad" },
-		"content-nested":  func(v *consumerArtifactLookup) { v.Artifact.Content["routes"].([]any)[0].(map[string]any)["enabled"] = false },
-		"content-negzero": func(v *consumerArtifactLookup) { v.Artifact.Content["routes"].([]any)[0].(map[string]any)["weight"] = math.Copysign(0, -1) },
-		"content-extra":   func(v *consumerArtifactLookup) { v.Artifact.Content["extra"] = nil },
-		"content-nil":     func(v *consumerArtifactLookup) { v.Artifact.Content = nil },
+		"content-nested": func(v *consumerArtifactLookup) {
+			v.Artifact.Content["routes"].([]any)[0].(map[string]any)["enabled"] = false
+		},
+		"content-negzero": func(v *consumerArtifactLookup) {
+			v.Artifact.Content["routes"].([]any)[0].(map[string]any)["weight"] = math.Copysign(0, -1)
+		},
+		"content-extra": func(v *consumerArtifactLookup) { v.Artifact.Content["extra"] = nil },
+		"content-nil":   func(v *consumerArtifactLookup) { v.Artifact.Content = nil },
 	}
 	for name, mutate := range mutations {
 		t.Run(name, func(t *testing.T) {
