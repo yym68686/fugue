@@ -187,8 +187,12 @@ checkpoint fences in a single read-committed transaction. It inserts only closed
 Front samples, computes the two windows including those inserts, and advances
 the compatible checkpoint atomically. A duplicate, stale or denied pass is a
 no-op; failure rolls back samples with the checkpoint, so the replacement worker
-can retry from committed state. No runtime calls this write port yet. This adds
-neither a role grant nor a release that selects the Worker as writer.
+can retry from committed state. An isolated pass now connects the bounded
+inputs and backend readers to this port. It checks ownership before collecting,
+keeps the API's exploration holds when Front feedback is missing, and passes
+only closed Front samples. Its read-side owner is not a write authorization;
+the transaction must still admit the pass. No production scheduler calls the
+pass and no runtime role gets write privileges from this change.
 
 Derive that target set independently from the current route and DNS mapping
 authorities. `scripts/passive_asn_serving_evidence.py` checks each selected
