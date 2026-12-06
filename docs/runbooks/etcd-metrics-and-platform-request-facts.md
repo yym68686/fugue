@@ -74,3 +74,19 @@ push to main. This restores the old job and verification predicates without
 uninstalling the relay or leaving an observation gap during rollback. Check
 the active target and fresh samples before diagnosing further. Other scrape
 jobs and recorded historical time series should remain intact.
+
+## Correlate a control-plane incident
+
+Use the `control-plane-latency` diagnostic to align read/write pressure,
+per-flow-schema queuing, per-member direct WAL fsync/backend commit and
+direct host CPU/memory/I/O stall data. A flow schema is an API priority and
+fairness classification, not an authenticated caller identity. Use
+`kubernetes-audit-requests` for caller attribution only over the operations
+and time windows shown by its live policy and coverage. In particular, a
+policy that records writes and Leases does not measure non-Lease LIST/WATCH
+or the number of still-open streams by caller. Do not treat zero audited
+events as evidence that those requests never occurred.
+
+These diagnostics query the private Prometheus receiver. A failed incident
+query does not invalidate samples already shipped by the independent
+scrapers; inspect the receiver directly through the private network.

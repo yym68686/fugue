@@ -3,7 +3,7 @@
   "repository": "ghcr.io/yym68686/fugue-api",
   "catalog": {
     "protocol": "fugue.diagnostics/v1",
-    "generation": 49,
+    "generation": 50,
     "runner_image": "$runner",
     "policy": {
       "namespaces": [
@@ -961,8 +961,11 @@
                 "request_p99": "histogram_quantile(0.99,sum by(le,resource,subresource,verb)(rate(apiserver_request_duration_seconds_bucket[5m])))",
                 "long_running": "sum by(resource,subresource,verb)(apiserver_longrunning_requests) > 0",
                 "inflight": "apiserver_current_inflight_requests",
-                "queue_wait": "histogram_quantile(0.99,sum by(le)(rate(apiserver_flowcontrol_request_wait_duration_seconds_bucket[5m])))"
-              }
+                "queue_wait": "histogram_quantile(0.99,sum by(le,flow_schema,priority_level)(rate(apiserver_flowcontrol_request_wait_duration_seconds_bucket[5m])))",
+                "inqueue_by_flow_schema": "sum by(flow_schema,priority_level)(apiserver_flowcontrol_current_inqueue_requests)",
+                "executing_by_flow_schema": "sum by(flow_schema,priority_level)(apiserver_flowcontrol_current_executing_requests)"
+              },
+              "required_queries": ["inflight", "executing_by_flow_schema"]
             },
             {
               "name": "etcd-storage",
@@ -974,10 +977,11 @@
                 "port": "http"
               },
               "queries": {
-                "wal_fsync_p99": "histogram_quantile(0.99,sum by(le)(rate(etcd_disk_wal_fsync_duration_seconds_bucket[5m])))",
-                "commit_p99": "histogram_quantile(0.99,sum by(le)(rate(etcd_disk_backend_commit_duration_seconds_bucket[5m])))",
-                "leader": "etcd_server_has_leader",
-                "pending_proposals": "etcd_server_proposals_pending"
+                "wal_fsync_p99": "histogram_quantile(0.99,sum by(node,le)(rate(etcd_disk_wal_fsync_duration_seconds_bucket{job=\"fugue-etcd-direct-canary\",transport=\"direct_mtls\"}[5m])))",
+                "commit_p99": "histogram_quantile(0.99,sum by(node,le)(rate(etcd_disk_backend_commit_duration_seconds_bucket{job=\"fugue-etcd-direct-canary\",transport=\"direct_mtls\"}[5m])))",
+                "leader": "etcd_server_has_leader{job=\"fugue-etcd-direct-canary\",transport=\"direct_mtls\"}",
+                "pending_proposals": "etcd_server_proposals_pending{job=\"fugue-etcd-direct-canary\",transport=\"direct_mtls\"}",
+                "leader_changes_5m": "increase(etcd_server_leader_changes_seen_total{job=\"fugue-etcd-direct-canary\",transport=\"direct_mtls\"}[5m])"
               },
               "required_queries": [
                 "wal_fsync_p99",
@@ -985,6 +989,21 @@
                 "leader",
                 "pending_proposals"
               ]
+            },
+            {
+              "name": "control-node-pressure",
+              "kind": "prometheus",
+              "interval_seconds": 30,
+              "service": {
+                "namespace": "fugue-system",
+                "name": "fugue-fugue-observability-prometheus",
+                "port": "http"
+              },
+              "queries": {
+                "pressure_stall_ratio_60s": "fugue_host_pressure_stall_ratio{job=\"fugue-control-node-pressure-direct-canary\",transport=\"direct_mtls\",window_seconds=\"60\"}",
+                "pressure_sample_age_seconds": "time()-timestamp(fugue_host_pressure_stall_ratio{job=\"fugue-control-node-pressure-direct-canary\",transport=\"direct_mtls\",resource=\"cpu\",scope=\"some\",window_seconds=\"60\"})"
+              },
+              "required_queries": ["pressure_stall_ratio_60s", "pressure_sample_age_seconds"]
             },
             {
               "name": "node-workload",
