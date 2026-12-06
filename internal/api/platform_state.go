@@ -1377,7 +1377,7 @@ func (s *Server) checkConsumerAssignmentSelection(item consumerArtifactLookup, g
 			}
 			return false, false, errors.New("DNS-only assignment has a non-DNS child")
 		}
-		current, release, found, err := s.selectTrafficRouteReleaseInScopeObserved(context.Background(), group, item.Assignment.ScopeKey, timing)
+		current, release, found, err := s.selectTrafficRouteReleaseInScopeWithReader(context.Background(), group, item.Assignment.ScopeKey, readArtifact, timing)
 		selected := found && current.ID == parent.ID && current.ContentHash == parent.ContentHash && release.ID == item.Release.ID && release.FencingToken == item.Assignment.FencingToken
 		if observe != nil {
 			switch {

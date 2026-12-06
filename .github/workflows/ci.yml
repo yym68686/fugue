@@ -80,6 +80,7 @@ jobs:
       managed_ssh_identity_maintenance: ${{ steps.selected.outputs.managed_ssh_identity_maintenance }}
       managed_ssh_transport: ${{ steps.selected.outputs.managed_ssh_transport }}
       fixed_node_retention: ${{ steps.selected.outputs.fixed_node_retention }}
+      jobs: ${{ steps.selected.outputs.runner_jobs }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with: {ref: '${{ github.sha }}', fetch-depth: 0}
@@ -804,7 +805,8 @@ jobs:
           retention-days: 90
 
   managed_ssh_front_stage:
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: production_maintenance_plan
+    if: ${{ contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'managed_ssh_front_stage') }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
     concurrency: {group: fugue-production-managed-ssh-front-stage, cancel-in-progress: false}
@@ -1046,7 +1048,8 @@ jobs:
           retention-days: 90
 
   managed_ssh_keyrings:
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: production_maintenance_plan
+    if: ${{ contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'managed_ssh_keyrings') }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
     concurrency: {group: fugue-production-managed-ssh-keyrings, cancel-in-progress: false}
@@ -1773,7 +1776,8 @@ jobs:
           retention-days: 7
 
   agent_edge_activation:
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: production_maintenance_plan
+    if: ${{ contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'agent_edge_activation') }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
     concurrency: {group: fugue-production-agent-edge-policy, cancel-in-progress: false}
@@ -1887,7 +1891,8 @@ jobs:
         run: python3 scripts/provision_runtime_agent_identity.py deploy/environments/production/runtime-agent-canary/identity.json
 
   agent_edge_shadow_policy:
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: production_maintenance_plan
+    if: ${{ contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'agent_edge_shadow_policy') }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
     concurrency: {group: fugue-production-agent-edge-policy, cancel-in-progress: false}
@@ -2286,7 +2291,8 @@ jobs:
           retention-days: 30
 
   edge_offline_configuration:
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: production_maintenance_plan
+    if: ${{ contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'edge_offline_configuration') }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
     concurrency: {group: fugue-production-cell-producer-shadow-queued-v2, cancel-in-progress: false, queue: max}
@@ -2710,7 +2716,8 @@ jobs:
           retention-days: 30
 
   cell_member_enrollment:
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: production_maintenance_plan
+    if: ${{ contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'cell_member_enrollment') }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
     concurrency: {group: fugue-production-cell-member-enrollment, cancel-in-progress: false}
@@ -2921,7 +2928,8 @@ jobs:
           retention-days: 30
 
   agent_edge_trust:
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: production_maintenance_plan
+    if: ${{ contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'agent_edge_trust') }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
     concurrency: {group: fugue-production-agent-edge-trust, cancel-in-progress: false}
@@ -3068,7 +3076,8 @@ jobs:
           retention-days: 30
 
   worker_standby_observation:
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: production_maintenance_plan
+    if: ${{ contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'worker_standby_observation') }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
     concurrency: {group: fugue-production-worker-standby-observation, cancel-in-progress: false}
@@ -3393,7 +3402,8 @@ jobs:
         run: python3 -m scripts.replace_front_executor recover "$CONFIG" --evidence "$RUNNER_TEMP/front-replacement-recovery/front-replacement.json"
 
   front_observation:
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: production_maintenance_plan
+    if: ${{ contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'front_observation') }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
     concurrency: {group: fugue-production-front-observation, cancel-in-progress: false}
@@ -4243,7 +4253,8 @@ jobs:
 
   drain_observation_access:
     # Observation access can be repaired without rebuilding or restarting code.
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: production_maintenance_plan
+    if: ${{ contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'drain_observation_access') }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
     concurrency: {group: fugue-drain-observation-access, cancel-in-progress: false}
@@ -5020,7 +5031,8 @@ jobs:
   diagnostics_configuration:
     # Configuration recovery can reuse the last verified runner even when a
     # component or probe code build fails. No API/controller rollout is needed.
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: production_maintenance_plan
+    if: ${{ contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'diagnostics_configuration') }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
     # An unrelated later push must not cancel an unprocessed catalog diff.

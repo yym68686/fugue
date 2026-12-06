@@ -790,11 +790,6 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	}
 	source := string(raw)
 	offlineConfiguration := yamlMappingValue(t, jobs, "edge_offline_configuration")
-	for _, key := range yamlMappingKeys(t, offlineConfiguration) {
-		if key == "needs" {
-			t.Fatal("offline intent must remain independently recoverable from executable release")
-		}
-	}
 	if yamlMappingValue(t, offlineConfiguration, "environment").Value != "production" {
 		t.Fatal("offline intent bypasses production environment")
 	}
@@ -819,11 +814,6 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		}
 	}
 	sshFrontStage := yamlMappingValue(t, jobs, "managed_ssh_front_stage")
-	for _, key := range yamlMappingKeys(t, sshFrontStage) {
-		if key == "needs" {
-			t.Fatal("SSH front staging must not depend on executable rollout")
-		}
-	}
 	if yamlMappingValue(t, sshFrontStage, "environment").Value != "production" {
 		t.Fatal("SSH front staging bypasses production environment")
 	}
@@ -844,6 +834,14 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	for _, name := range []string{"managed_ssh_identity_maintenance", "managed_ssh_transport", "fixed_node_retention"} {
 		job := yamlMappingValue(t, jobs, name)
 		want := "${{ needs.production_maintenance_plan.outputs." + name + " == 'true' }}"
+		if yamlMappingValue(t, job, "needs").Value != "production_maintenance_plan" ||
+			yamlMappingValue(t, job, "if").Value != want {
+			t.Fatalf("%s must be selected before entering production, independently of builds and releases", name)
+		}
+	}
+	for _, name := range []string{"managed_ssh_front_stage", "managed_ssh_keyrings", "agent_edge_activation", "agent_edge_shadow_policy", "edge_offline_configuration", "cell_member_enrollment", "agent_edge_trust", "worker_standby_observation", "front_observation", "drain_observation_access", "diagnostics_configuration"} {
+		job := yamlMappingValue(t, jobs, name)
+		want := "${{ contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), '" + name + "') }}"
 		if yamlMappingValue(t, job, "needs").Value != "production_maintenance_plan" ||
 			yamlMappingValue(t, job, "if").Value != want {
 			t.Fatalf("%s must be selected before entering production, independently of builds and releases", name)
@@ -934,11 +932,6 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		}
 	}
 	sshKeys := yamlMappingValue(t, jobs, "managed_ssh_keyrings")
-	for _, key := range yamlMappingKeys(t, sshKeys) {
-		if key == "needs" {
-			t.Fatal("SSH keyring recovery must not depend on code releases")
-		}
-	}
 	if yamlMappingValue(t, sshKeys, "environment").Value != "production" {
 		t.Fatal("SSH keyring publication requires the production environment")
 	}
@@ -1036,11 +1029,6 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		}
 	}
 	memberEnrollment := yamlMappingValue(t, jobs, "cell_member_enrollment")
-	for _, key := range yamlMappingKeys(t, memberEnrollment) {
-		if key == "needs" {
-			t.Fatal("member inventory configuration must remain independent of code builds")
-		}
-	}
 	memberRaw, err := yaml.Marshal(memberEnrollment)
 	if err != nil {
 		t.Fatal(err)
@@ -1144,11 +1132,6 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		t.Fatal("independent static edge artifacts require isolated verification and the normal prepush gate")
 	}
 	agentActivation := yamlMappingValue(t, jobs, "agent_edge_activation")
-	for _, key := range yamlMappingKeys(t, agentActivation) {
-		if key == "needs" {
-			t.Fatal("Agent policy activation and recovery cannot depend on code-release jobs")
-		}
-	}
 	if yamlMappingValue(t, agentActivation, "environment").Value != "production" || !strings.Contains(source, "Retain activation evidence before publication") || !strings.Contains(source, "Retain selected-traffic verification witness") {
 		t.Fatal("Agent activation requires retained evidence before publication and LKG verification")
 	}
@@ -1156,20 +1139,10 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		t.Fatal("unrelated workflow jobs must not republish or re-attest an unchanged Agent policy")
 	}
 	agentPolicy := yamlMappingValue(t, jobs, "agent_edge_shadow_policy")
-	for _, key := range yamlMappingKeys(t, agentPolicy) {
-		if key == "needs" {
-			t.Fatal("Agent policy recovery must remain independent from serving code releases")
-		}
-	}
 	if yamlMappingValue(t, agentPolicy, "environment").Value != "production" || !strings.Contains(source, "scripts/publish_agent_edge_shadow.py deploy/environments/production/agent-edge-policy/shadow.json") {
 		t.Fatal("Agent observation policy must use its independent declarative publisher")
 	}
 	agentTrust := yamlMappingValue(t, jobs, "agent_edge_trust")
-	for _, key := range yamlMappingKeys(t, agentTrust) {
-		if key == "needs" {
-			t.Fatal("Agent trust recovery must not depend on a serving component build")
-		}
-	}
 	trustSource, err := yaml.Marshal(agentTrust)
 	if err != nil {
 		t.Fatal(err)
@@ -1217,11 +1190,6 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		t.Fatal("CNPG candidate must verify retained manager binaries by immutable image identity")
 	}
 	drainAccess := yamlMappingValue(t, jobs, "drain_observation_access")
-	for _, key := range yamlMappingKeys(t, drainAccess) {
-		if key == "needs" {
-			t.Fatal("drain observation access recovery must not wait for code builds")
-		}
-	}
 	if yamlMappingValue(t, drainAccess, "environment").Value != "production" || !strings.Contains(source, "get pods --subresource=proxy") {
 		t.Fatal("drain access requires the production environment and exact subresource validation")
 	}
@@ -1269,11 +1237,6 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	}
 	if yamlMappingValue(t, diagnosticConfig, "environment").Value != "production" {
 		t.Fatal("diagnostic configuration requires the production environment")
-	}
-	for _, key := range yamlMappingKeys(t, diagnosticConfig) {
-		if key == "needs" {
-			t.Fatal("diagnostic configuration recovery must not depend on any code build")
-		}
 	}
 	activation := yamlMappingValue(t, jobs, "diagnostics_package_activation")
 	if yamlMappingValue(t, activation, "needs").Value != "diagnostic_packages" || !strings.Contains(yamlMappingValue(t, activation, "if").Value, "runner_image != ''") {

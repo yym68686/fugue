@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	defaultManagedAppStatusCacheTTL       = 15 * time.Second
+	defaultManagedAppStatusCacheTTL       = 45 * time.Second
 	defaultManagedAppStatusRefreshTimeout = 5 * time.Second
 	defaultManagedAppStatusRefreshBackoff = 15 * time.Second
 	listRefreshKey                        = "list"

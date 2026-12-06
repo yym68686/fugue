@@ -26,7 +26,8 @@ var errTrafficSourceChanged = errors.New("traffic release changed during route o
 // an unrelated cold candidate is not authority to reject a serving request.
 func (s *Server) edgeRouteIntentSnapshotForRead(ctx context.Context, group, scope string) (model.EdgeRouteIntentSnapshot, bool, error) {
 	var reads []store.PlatformInputReadSelection
-	before, found, err := s.trafficRouteSourceWithInputCapture(context.Background(), group, scope, newConsumerArtifactReader(s.store.GetPlatformArtifact), nil, func(r []store.PlatformInputReadSelection) { reads = r })
+	beforeSession := s.store.NewPlatformArtifactReadSessionContext(ctx)
+	before, found, err := s.trafficRouteSourceWithInputCapture(ctx, group, scope, newConsumerArtifactReader(beforeSession), nil, func(r []store.PlatformInputReadSelection) { reads = r })
 	if err != nil || !found {
 		return before, found, err
 	}
@@ -34,7 +35,8 @@ func (s *Server) edgeRouteIntentSnapshotForRead(ctx context.Context, group, scop
 		return model.EdgeRouteIntentSnapshot{}, true, err
 	}
 	var freshReads []store.PlatformInputReadSelection
-	after, found, err := s.trafficRouteSourceWithInputCapture(context.Background(), group, scope, newConsumerArtifactReader(s.store.GetPlatformArtifact), nil, func(r []store.PlatformInputReadSelection) { freshReads = r })
+	afterSession := s.store.NewPlatformArtifactReadSessionContext(ctx)
+	after, found, err := s.trafficRouteSourceWithInputCapture(ctx, group, scope, newConsumerArtifactReader(afterSession), nil, func(r []store.PlatformInputReadSelection) { freshReads = r })
 	if err != nil || !found || !reflect.DeepEqual(before, after) || !reflect.DeepEqual(reads, freshReads) {
 		return model.EdgeRouteIntentSnapshot{}, true, errTrafficSourceChanged
 	}
@@ -82,7 +84,7 @@ func (s *Server) trafficRouteSourceWithInputCapture(ctx context.Context, group, 
 
 func (s *Server) observeTrafficRouteSourceWithInputCapture(ctx context.Context, group, scope string, readArtifact func(string) (model.PlatformArtifact, error), readBinding routeartifact.BindingReader, capture func([]store.PlatformInputReadSelection)) (model.EdgeRouteIntentSnapshot, bool, error) {
 	defer s.observeOperation("traffic-source")()
-	parent, release, found, err := s.selectTrafficRouteReleaseInScopeContext(ctx, group, scope)
+	parent, release, found, err := s.selectTrafficRouteReleaseInScopeWithReader(ctx, group, scope, readArtifact, nil)
 	if err != nil || !found {
 		return model.EdgeRouteIntentSnapshot{}, found, err
 	}
@@ -192,6 +194,10 @@ func (s *Server) selectTrafficRouteReleaseInScopeContext(ctx context.Context, gr
 }
 
 func (s *Server) selectTrafficRouteReleaseInScopeObserved(ctx context.Context, group, scope string, timing *consumerSelectionRead) (model.PlatformArtifact, model.PlatformArtifactRelease, bool, error) {
+	return s.selectTrafficRouteReleaseInScopeWithReader(ctx, group, scope, nil, timing)
+}
+
+func (s *Server) selectTrafficRouteReleaseInScopeWithReader(ctx context.Context, group, scope string, readArtifact func(string) (model.PlatformArtifact, error), timing *consumerSelectionRead) (model.PlatformArtifact, model.PlatformArtifactRelease, bool, error) {
 	type candidate struct {
 		parent  model.PlatformArtifact
 		release model.PlatformArtifactRelease
@@ -212,7 +218,7 @@ func (s *Server) selectTrafficRouteReleaseInScopeObserved(ctx context.Context, g
 			}
 			lane.Started = time.Now().UTC()
 		}
-		parent, release, found, err := s.store.GetActivePlatformArtifactWithReaderContext(ctx, model.PlatformArtifactKindReleaseSet, scope, channel, nil)
+		parent, release, found, err := s.store.GetActivePlatformArtifactWithReaderContext(ctx, model.PlatformArtifactKindReleaseSet, scope, channel, readArtifact)
 		if lane != nil {
 			lane.Returned = time.Now().UTC()
 			if err == nil && found {

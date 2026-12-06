@@ -22,20 +22,22 @@ var platformRouteArtifactGroupID = regexp.MustCompile(edgetopology.AuthorityIDPa
 // ProjectRouteArtifact preserves the established RouteIntent wire semantics for a verified
 // artifact. It never reads business state or grants serving authorization.
 func ProjectRouteArtifact(artifact model.PlatformArtifact) (model.EdgeRouteIntentSnapshot, error) {
-	readPolicy := func() (routeProjectionPolicy, error) {
-		// Preserve the ordinary entry point's lookup order even when a custom
-		// route encoder changes the input map while encoding routes.
-		value, exists := artifact.Content["policy"]
-		if !exists {
-			return routeProjectionPolicy{minimumHealthy: 1}, nil
+	return routeProjectionCache.load(artifact, func() (model.EdgeRouteIntentSnapshot, error) {
+		readPolicy := func() (routeProjectionPolicy, error) {
+			// Preserve the ordinary entry point's lookup order even when a custom
+			// route encoder changes the input map while encoding routes.
+			value, exists := artifact.Content["policy"]
+			if !exists {
+				return routeProjectionPolicy{minimumHealthy: 1}, nil
+			}
+			raw, err := json.Marshal(value)
+			if err != nil {
+				return routeProjectionPolicy{}, err
+			}
+			return decodeRouteProjectionPolicy(raw)
 		}
-		raw, err := json.Marshal(value)
-		if err != nil {
-			return routeProjectionPolicy{}, err
-		}
-		return decodeRouteProjectionPolicy(raw)
-	}
-	return projectRouteArtifact(artifact, readPolicy)
+		return projectRouteArtifact(artifact, readPolicy)
+	})
 }
 
 func projectRouteArtifact(artifact model.PlatformArtifact, readPolicy func() (routeProjectionPolicy, error)) (model.EdgeRouteIntentSnapshot, error) {
@@ -158,7 +160,7 @@ func projectRouteArtifact(artifact model.PlatformArtifact, readPolicy func() (ro
 				return model.EdgeRouteIntentSnapshot{}, fmt.Errorf("enabled route artifact has invalid HTTP upstream")
 			}
 		}
-		intent := IntentFromPlatformRoute(legacy, minimumHealthy)
+		intent := intentFromPlatformRouteWithoutGeneration(legacy, minimumHealthy)
 		intent.AppID, intent.TenantID, intent.RuntimeID = route.AppID, route.TenantID, route.RuntimeID
 		intent.RuntimeType, intent.RuntimeEdgeGroupID, intent.RuntimeClusterNode = route.RuntimeType, route.RuntimeEdgeGroupID, route.RuntimeClusterNode
 		if intent.OriginStatus == model.EdgeRouteStatusActive && model.EdgeRoutePolicyAllowsTraffic(intent.RoutePolicy) {
@@ -278,6 +280,12 @@ func NormalizePlatformRoute(route model.PlatformRoute) (model.PlatformRoute, boo
 // IntentFromPlatformRoute converts an already normalized route. Callers supply
 // the health threshold from their explicit policy source.
 func IntentFromPlatformRoute(route model.PlatformRoute, minimumHealthy int) model.EdgeRouteIntent {
+	intent := intentFromPlatformRouteWithoutGeneration(route, minimumHealthy)
+	intent.Generation = IntentGeneration(intent)
+	return intent
+}
+
+func intentFromPlatformRouteWithoutGeneration(route model.PlatformRoute, minimumHealthy int) model.EdgeRouteIntent {
 	routePolicy := model.NormalizeEdgeRoutePolicy(route.RoutePolicy)
 	if routePolicy == "" {
 		routePolicy = model.EdgeRoutePolicyRouteAOnly
@@ -296,14 +304,12 @@ func IntentFromPlatformRoute(route model.PlatformRoute, minimumHealthy int) mode
 	if status != model.EdgeRouteStatusActive || !model.EdgeRoutePolicyAllowsTraffic(routePolicy) {
 		upstream = ""
 	}
-	intent := model.EdgeRouteIntent{
+	return model.EdgeRouteIntent{
 		Hostname: normalizeHostname(route.Hostname), PathPrefix: "/", RouteKind: route.Kind,
 		TargetGroupMode: mode, PinnedEdgeGroupID: pinned, MinHealthyEdgeNodes: minimumHealthy,
 		RoutePolicy: routePolicy, UpstreamKind: route.UpstreamKind, UpstreamScope: route.UpstreamScope, UpstreamURL: upstream,
 		TLSPolicy: route.TLSPolicy, Streaming: true, OriginStatus: status, OriginStatusReason: route.StatusReason,
 	}
-	intent.Generation = IntentGeneration(intent)
-	return intent
 }
 
 func IntentGeneration(intent model.EdgeRouteIntent) string {

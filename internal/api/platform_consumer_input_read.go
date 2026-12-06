@@ -3,10 +3,15 @@ package api
 import (
 	"context"
 	"errors"
+	"maps"
+	"math"
 	"reflect"
+	"slices"
+	"time"
 
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/routeartifact"
 	"fugue/internal/store"
 )
 
@@ -73,6 +78,7 @@ func (s *Server) checkConsumerInputReadsWithResolver(ctx context.Context, claims
 		return err
 	}
 	freshRead := newConsumerArtifactReader(load)
+	freshBindings := routeartifact.NewRequestBindingReader()
 	current, err := resolve(freshRead)
 	if err != nil {
 		observeConsumerInputReadFailure(ctx, "fresh_authority_resolve", store.PlatformInputReadFailure{}, nil, nil)
@@ -82,11 +88,12 @@ func (s *Server) checkConsumerInputReadsWithResolver(ctx context.Context, claims
 		found := false
 		for _, after := range current {
 			// Request-scoped immutable bodies share map identity only after a
-			// fresh database digest and mutation check. DeepEqual still checks
-			// every fresh envelope, assignment and release field.
-			if reflect.DeepEqual(before, after) {
+			// fresh database digest and mutation check. Compare every fresh
+			// envelope, assignment, release and content field without reflect
+			// map-iterator allocations.
+			if equalConsumerArtifactLookup(before, after) {
 				parent, err := freshRead(after.Assignment.ReleaseSetID)
-				if err != nil || !reflect.DeepEqual(parent, parents[i]) {
+				if err != nil || !equalPlatformArtifact(parent, parents[i]) {
 					stage := "parent_changed"
 					if err != nil {
 						stage = "fresh_parent_read"
@@ -116,7 +123,7 @@ func (s *Server) checkConsumerInputReadsWithResolver(ctx context.Context, claims
 							observeConsumerInputSelectionFailure(ctx, comparison, fields...)
 						}
 					}
-					ok, dnsPublicationChanged, err := s.checkConsumerAssignmentSelection(after, group, freshRead, nil, observe, timing)
+					ok, dnsPublicationChanged, err := s.checkConsumerAssignmentSelection(after, group, freshRead, freshBindings, observe, timing)
 					if err != nil || !ok {
 						stage := "serving_not_selected"
 						if err != nil {
@@ -152,4 +159,179 @@ func (s *Server) checkConsumerInputReadsWithResolver(ctx context.Context, claims
 		}
 	}
 	return nil
+}
+
+
+func equalConsumerArtifactLookup(a, b consumerArtifactLookup) bool {
+	return equalPlatformConsumerAssignment(a.Assignment, b.Assignment) &&
+		equalPlatformArtifactRelease(a.Release, b.Release) &&
+		equalPlatformArtifact(a.Artifact, b.Artifact)
+}
+
+func equalPlatformConsumerAssignment(a, b model.PlatformConsumerAssignment) bool {
+	return a.ExpectedConsumerSetID == b.ExpectedConsumerSetID &&
+		a.ReleaseSetID == b.ReleaseSetID &&
+		a.ArtifactReleaseID == b.ArtifactReleaseID &&
+		a.ArtifactKind == b.ArtifactKind &&
+		a.ScopeKey == b.ScopeKey &&
+		a.ExpectedGeneration == b.ExpectedGeneration &&
+		a.Revision == b.Revision &&
+		a.ArtifactID == b.ArtifactID &&
+		a.ContentHash == b.ContentHash &&
+		a.GenerationSequence == b.GenerationSequence &&
+		a.ReleaseChannel == b.ReleaseChannel &&
+		a.FencingToken == b.FencingToken &&
+		a.ExpectedProtocolVersion == b.ExpectedProtocolVersion &&
+		a.ExpectedSchemaVersion == b.ExpectedSchemaVersion &&
+		equalStringSliceExact(a.CompatibilityCapabilities, b.CompatibilityCapabilities) &&
+		equalTimeExact(a.HeartbeatDeadline, b.HeartbeatDeadline) &&
+		equalTimeExact(a.ConvergenceDeadline, b.ConvergenceDeadline)
+}
+
+func equalPlatformArtifactRelease(a, b model.PlatformArtifactRelease) bool {
+	return a.ID == b.ID &&
+		a.ArtifactID == b.ArtifactID &&
+		a.ArtifactKind == b.ArtifactKind &&
+		a.Scope == b.Scope &&
+		a.ScopeKey == b.ScopeKey &&
+		a.Generation == b.Generation &&
+		a.ReleaseChannel == b.ReleaseChannel &&
+		a.Status == b.Status &&
+		a.LaneKey == b.LaneKey &&
+		a.FencingToken == b.FencingToken &&
+		a.Version == b.Version &&
+		a.IdempotencyKey == b.IdempotencyKey &&
+		a.CandidateGeneration == b.CandidateGeneration &&
+		a.ServingUnverifiedGeneration == b.ServingUnverifiedGeneration &&
+		a.VerifiedLKGGeneration == b.VerifiedLKGGeneration &&
+		a.PinnedRollbackGeneration == b.PinnedRollbackGeneration &&
+		a.VerificationState == b.VerificationState &&
+		equalStringMapExact(a.VerificationEvidence, b.VerificationEvidence) &&
+		equalTimePtrExact(a.VerifiedAt, b.VerifiedAt) &&
+		a.RollbackTargetGeneration == b.RollbackTargetGeneration &&
+		a.CanaryRuleRef == b.CanaryRuleRef &&
+		a.OverrideMode == b.OverrideMode &&
+		equalTimePtrExact(a.OverrideExpiresAt, b.OverrideExpiresAt) &&
+		equalStringSliceExact(a.BypassedInvariants, b.BypassedInvariants) &&
+		a.Reason == b.Reason &&
+		a.ReleasedByType == b.ReleasedByType &&
+		a.ReleasedByID == b.ReleasedByID &&
+		equalTimeExact(a.ReleasedAt, b.ReleasedAt) &&
+		equalTimeExact(a.CreatedAt, b.CreatedAt) &&
+		equalTimeExact(a.UpdatedAt, b.UpdatedAt)
+}
+
+func equalPlatformArtifact(a, b model.PlatformArtifact) bool {
+	return a.ID == b.ID &&
+		a.ArtifactKind == b.ArtifactKind &&
+		a.Scope == b.Scope &&
+		a.ScopeKey == b.ScopeKey &&
+		a.SchemaVersion == b.SchemaVersion &&
+		a.Generation == b.Generation &&
+		a.GenerationSequence == b.GenerationSequence &&
+		a.Status == b.Status &&
+		a.ContentHash == b.ContentHash &&
+		a.CompatibilityFloor == b.CompatibilityFloor &&
+		a.CreatedByType == b.CreatedByType &&
+		a.CreatedByID == b.CreatedByID &&
+		equalPlatformArtifactProvenance(a.Provenance, b.Provenance) &&
+		equalTimeExact(a.CreatedAt, b.CreatedAt) &&
+		equalTimeExact(a.UpdatedAt, b.UpdatedAt) &&
+		equalStringMapExact(a.Metadata, b.Metadata) &&
+		equalValidationResultsExact(a.ValidationResults, b.ValidationResults) &&
+		equalPlatformContentMap(a.Content, b.Content)
+}
+
+func equalPlatformArtifactProvenance(a, b model.PlatformArtifactProvenance) bool {
+	return a.Issuer == b.Issuer &&
+		a.KeyID == b.KeyID &&
+		a.Algorithm == b.Algorithm &&
+		a.Signature == b.Signature &&
+		equalTimeExact(a.SignedAt, b.SignedAt)
+}
+
+func equalValidationResultsExact(a, b []model.PlatformArtifactValidationResult) bool {
+	if (a == nil) != (b == nil) || len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Name != b[i].Name ||
+			a[i].Pass != b[i].Pass ||
+			a[i].Severity != b[i].Severity ||
+			a[i].Message != b[i].Message ||
+			!equalStringMapExact(a[i].Evidence, b[i].Evidence) {
+			return false
+		}
+	}
+	return true
+}
+
+func equalStringSliceExact(a, b []string) bool {
+	return (a == nil) == (b == nil) && slices.Equal(a, b)
+}
+
+func equalStringMapExact(a, b map[string]string) bool {
+	return (a == nil) == (b == nil) && maps.Equal(a, b)
+}
+
+func equalTimeExact(a, b time.Time) bool {
+	return a == b
+}
+
+func equalTimePtrExact(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func equalPlatformContentMap(a, b map[string]any) bool {
+	if (a == nil) != (b == nil) || len(a) != len(b) {
+		return false
+	}
+	if a == nil {
+		return true
+	}
+	if reflect.ValueOf(a).Pointer() == reflect.ValueOf(b).Pointer() {
+		return true
+	}
+	for k, va := range a {
+		vb, ok := b[k]
+		if !ok || !equalPlatformJSONValue(va, vb) {
+			return false
+		}
+	}
+	return true
+}
+
+func equalPlatformJSONValue(a, b any) bool {
+	switch x := a.(type) {
+	case map[string]any:
+		y, ok := b.(map[string]any)
+		return ok && equalPlatformContentMap(x, y)
+	case []any:
+		y, ok := b.([]any)
+		if !ok || (x == nil) != (y == nil) || len(x) != len(y) {
+			return false
+		}
+		for i := range x {
+			if !equalPlatformJSONValue(x[i], y[i]) {
+				return false
+			}
+		}
+		return true
+	case string:
+		y, ok := b.(string)
+		return ok && x == y
+	case float64:
+		y, ok := b.(float64)
+		return ok && math.Float64bits(x) == math.Float64bits(y)
+	case bool:
+		y, ok := b.(bool)
+		return ok && x == y
+	case nil:
+		return b == nil
+	default:
+		return reflect.DeepEqual(a, b)
+	}
 }

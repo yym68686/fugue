@@ -140,12 +140,19 @@ class SelectionTests(unittest.TestCase):
         self.write(plan.SSH_TRANSPORT_OPERATION, {'generation': 1})
         self.write(plan.FIXED_NODE_RETENTION + 'test.json', {'generation': 1})
         before = self.commit()
+        seq = 1
         for name, inputs in plan.RUNNER_JOB_INPUTS.items():
             for path in inputs:
+                seq += 1
                 with self.subTest(name=name, path=path):
-                    self.write(path + ('fixture.json' if path.endswith('/') else ''), {'generation': 2})
+                    target = path + ('fixture.json' if path.endswith('/') else '')
+                    self.write(target, {'generation': seq})
                     after = self.commit()
-                    self.assertEqual(plan.select(before, after), {key: key == name for key in self.outputs})
+                    expected = {
+                        key: (key in plan.RUNNER_JOB_INPUTS and plan.touches({target: 'M'}, plan.RUNNER_JOB_INPUTS[key]))
+                        for key in self.outputs
+                    }
+                    self.assertEqual(plan.select(before, after), expected)
                     before = after
 
     def test_no_runner_for_absent_ssh_intent_or_an_unrelated_prefix(self):

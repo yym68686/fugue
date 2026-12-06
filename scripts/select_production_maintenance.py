@@ -58,6 +58,52 @@ RUNNER_JOB_INPUTS = {
         FIXED_NODE_RETENTION, 'scripts/reconcile_fixed_node_retention.py',
         'scripts/test_reconcile_fixed_node_retention.py',
     ),
+    'managed_ssh_front_stage': (
+        SSH + 'front-stage.json',
+    ),
+    'managed_ssh_keyrings': (
+        SSH + 'keys.json',
+        'scripts/reconcile_managed_ssh_keys.py',
+        'scripts/test_reconcile_managed_ssh_keys.py',
+    ),
+    'agent_edge_activation': (
+        ROOT + '/agent-edge-policy/active.json',
+        'scripts/activate_agent_edge_policy.py',
+        'scripts/test_activate_agent_edge_policy.py',
+        'cmd/fugue-agent-edge-keyring/',
+    ),
+    'agent_edge_shadow_policy': (
+        ROOT + '/agent-edge-policy/shadow.json',
+    ),
+    'edge_offline_configuration': (
+        ROOT + '/edge-offline/',
+    ),
+    'cell_member_enrollment': (
+        ROOT + '/cell-member-enrollment/',
+    ),
+    'agent_edge_trust': (
+        ROOT + '/agent-edge-trust/package.json',
+        'scripts/reconcile_agent_edge_trust.py',
+        'scripts/test_reconcile_agent_edge_trust.py',
+        'cmd/fugue-agent-edge-keyring/',
+        'internal/agentedge/keyring.go',
+    ),
+    'worker_standby_observation': (
+        ROOT + '/worker-standby-observation/',
+    ),
+    'front_observation': (
+        ROOT + '/front-observation/',
+        'scripts/observe_front_candidate.py',
+        'scripts/test_observe_front_candidate.py',
+    ),
+    'drain_observation_access': (
+        ROOT + '/drain-observation/rbac.json',
+    ),
+    'diagnostics_configuration': (
+        ROOT + '/diagnostics/catalog.json',
+        'scripts/publish_diagnostic_catalog.py',
+        'scripts/test_publish_diagnostic_catalog.py',
+    ),
 }
 
 
@@ -138,6 +184,8 @@ if __name__ == '__main__':
         with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
             for key, value in selected.items():
                 output.write(key + '=' + (str(value).lower() if isinstance(value, bool) else value) + '\n')
+            runner_jobs = [name for name in RUNNER_JOB_INPUTS if selected.get(name)]
+            output.write('runner_jobs=' + json.dumps(runner_jobs, separators=(',', ':')) + '\n')
     elif not sys.argv[3:]:
         print(json.dumps(selected))
     else:

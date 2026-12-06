@@ -66,7 +66,10 @@ func ProjectRelease(parent, child model.PlatformArtifact, a model.PlatformConsum
 		Policy  platformconfig.PolicySnapshot `json:"policy"`
 		Lineage platformconfig.Lineage        `json:"lineage"`
 	}
-	raw, err = json.Marshal(child.Content)
+	raw, err = json.Marshal(struct {
+		Policy  any `json:"policy,omitempty"`
+		Lineage any `json:"lineage,omitempty"`
+	}{Policy: child.Content["policy"], Lineage: child.Content["lineage"]})
 	if err != nil || json.Unmarshal(raw, &payload) != nil || !reflect.DeepEqual(payload.Lineage, lineage) || platformconfig.ValidatePolicySnapshot(payload.Policy) != nil {
 		return fail()
 	}
@@ -91,8 +94,8 @@ func ProjectRelease(parent, child model.PlatformArtifact, a model.PlatformConsum
 		binding.CanaryRuleRef = r.CanaryRuleRef
 	}
 	snapshot.TrafficRelease = binding
-	if err := trafficbinding.ValidateProjection(snapshot); err != nil {
-		return model.EdgeRouteIntentSnapshot{}, err
+	if err := trafficbinding.Validate(binding); err != nil || binding.RouteArtifactGeneration != snapshot.Generation {
+		return model.EdgeRouteIntentSnapshot{}, errors.New("traffic binding does not match route projection")
 	}
 	return snapshot, nil
 }
