@@ -2,6 +2,8 @@ package declarativerelease
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -87,12 +89,19 @@ func TestProductionDNSCandidateHasIsolatedExecutionAndRelease(t *testing.T) {
 					if stringField(get, "path") != "/readyz" {
 						t.Fatal("one record failure can remove the whole DNS transport backend", component.ID)
 					}
-					completeHealth := false
+					completeHealth, listenerHealth := false, false
 					for _, health := range component.Health {
 						completeHealth = completeHealth || health.Type == "pod-http" && health.Path == "/healthz" && health.Expected == `"healthy":true`
+						listenerHealth = listenerHealth || health.Type == "pod-http" && health.Path == "/readyz" && health.Expected == `"ready":true`
 					}
 					if !completeHealth {
-						t.Fatal("listener readiness replaced complete release health", component.ID)
+						// ACME staging only ensures a checkpoint plus two bound listeners.
+						// It remains valid only while the direct job's explicit standby
+						// guard verifies that this Pod receives no traffic.
+						if !listenerHealth {
+							t.Fatal("DNS candidate has no installation health check", component.ID)
+						}
+						verifyUnselectedDNSACMEStage(t, component, read(filepath.Join(filepath.Dir(component.IntentPath), "unselected-dns.json")), podSpec, container)
 					}
 					ports, _ := container["ports"].([]any)
 					for _, raw := range ports {
@@ -159,6 +168,48 @@ func TestProductionDNSCandidateHasIsolatedExecutionAndRelease(t *testing.T) {
 	}
 	if found == 0 {
 		t.Fatal("no independently releasable DNS candidate")
+	}
+}
+
+func verifyUnselectedDNSACMEStage(t *testing.T, component Component, rawGuard []byte, podSpec, container map[string]any) {
+	t.Helper()
+	var guard struct {
+		Schema     string `json:"schema"`
+		Namespace  string `json:"namespace"`
+		Workload   string `json:"workload"`
+		PodUID     string `json:"podUID"`
+		Generation int    `json:"generation"`
+	}
+	if component.Delivery != nil && component.Delivery.Writer != "direct" {
+		t.Fatal("ACME standby staging requires the guarded direct job", component.ID)
+	}
+	if json.Unmarshal(rawGuard, &guard) != nil || guard.Schema != "fugue.unselected-dns-roll/v1" ||
+		guard.Namespace != component.Workload.Namespace || guard.Workload != component.Workload.Name || guard.PodUID == "" || guard.Generation < 1 {
+		t.Fatal("ACME standby does not have an exact unselected rollout guard", component.ID)
+	}
+	const path = "/var/run/fugue/platform-acme"
+	const key = "lease.json"
+	env := map[string]string{}
+	for _, raw := range apiTLSArray(t, container, "env") {
+		item, _ := raw.(map[string]any)
+		name := stringField(item, "name")
+		if _, exists := env[name]; exists {
+			t.Fatal("ambiguous DNS staging configuration", component.ID, name)
+		}
+		env[name] = stringField(item, "value")
+	}
+	public, err := base64.StdEncoding.Strict().DecodeString(env["FUGUE_DNS_PLATFORM_ACME_PUBLIC_KEY"])
+	if err != nil || len(public) != 32 || env["FUGUE_DNS_PLATFORM_ACME_LEASE_FILE"] != path+"/"+key {
+		t.Fatal("standby has no pinned restricted signer", component.ID)
+	}
+	mount := apiTLSNamedObject(t, apiTLSArray(t, container, "volumeMounts"), "mountPath", path)
+	volume := apiTLSNamedObject(t, apiTLSArray(t, podSpec, "volumes"), "name", stringField(mount, "name"))
+	projection, _ := objectField(volume, "configMap")
+	items := apiTLSArray(t, projection, "items")
+	if mount["readOnly"] != true || mount["subPath"] != nil || mount["subPathExpr"] != nil || len(volume) != 2 ||
+		projection["optional"] != true || stringField(projection, "name") == "" || len(items) != 1 ||
+		stringField(apiTLSNamedObject(t, items, "key", key), "path") != key {
+		t.Fatal("ACME standby must use exactly one read-only projected file", component.ID)
 	}
 }
 
