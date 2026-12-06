@@ -1,0 +1,28 @@
+{
+  "schema": "fugue-worker-observation/v1",
+  "state": "compare",
+  "release": "fugue-worker-metrics-01",
+  "relayRevision": "ee450c82a0468f45af008a9a008b7a580007f578",
+  "values": {
+    "enabled": true,
+    "relay": {
+      "node": "ovhuswestagent",
+      "kubeletNodeUID": "cdf445bc-f2e2-4332-a846-c0c3d7340f10",
+      "address": "10.42.7.1",
+      "port": 19443,
+      "image": "ghcr.io/yym68686/fugue-etcd-metrics-relay@sha256:ac2fa9287785f84f9ec51e0cc6c0ce62d876a3cd9464d7d0f5147c04b6051e83",
+      "serverName": "relay.fugue-worker-metrics-01.internal",
+      "secret": "fugue-worker-metrics-01-relay",
+      "kubeletMetrics": true,
+      "kubeletOnly": true
+    },
+    "scraper": {
+      "node": "ns101351",
+      "nodeUID": "f2c29b3a-155c-4a9b-a8de-16d167056075",
+      "image": "docker.io/prom/prometheus@sha256:5ce7540c3c00ef4ab0c9d2c995c6a5b9c421f44b4a115d97a2c7af3b1c21cbb0",
+      "clientName": "scraper.fugue-worker-metrics-01.internal",
+      "secret": "fugue-worker-metrics-01-scraper",
+      "receiverAddress": "10.43.193.214"
+    }
+  }
+}
