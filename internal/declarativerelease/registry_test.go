@@ -65,6 +65,35 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 	for _, component := range registry.Components {
 		byID[component.ID] = component
 	}
+	// This release only stages a parked listener. The kubelet already
+	// verifies /livez without requiring a cross-node HTTP exception.
+	// Serving readiness is verified separately by the exact Front handoff.
+	parked := byID["edge-worker-de-independent"]
+	if parked.Workload.Kind != "Deployment" || parked.Transition != nil ||
+		len(parked.Health) != 1 || parked.Health[0].Type != "deployment" || parked.Health[0].Name != parked.Workload.Name {
+		t.Fatalf("parked Worker release must only verify its Deployment: %+v", parked)
+	}
+	probeExists := false
+	for _, item := range materializedResourceSetItems(t, parked.ManifestPath, parked.ManifestVariables) {
+		if item["kind"] != parked.Workload.Kind {
+			continue
+		}
+		spec, _ := objectField(item, "spec")
+		template, _ := objectField(spec, "template")
+		podSpec, _ := objectField(template, "spec")
+		containers, _ := podSpec["containers"].([]any)
+		for _, raw := range containers {
+			container, _ := raw.(map[string]any)
+			if stringField(container, "name") == parked.Workload.Container {
+				readiness, _ := objectField(container, "readinessProbe")
+				httpGet, _ := objectField(readiness, "httpGet")
+				probeExists = stringField(httpGet, "path") == "/livez" && stringField(httpGet, "port") == "health"
+			}
+		}
+	}
+	if !probeExists {
+		t.Fatal("parked Worker requires a kubelet readiness probe on the liveness endpoint")
+	}
 	schema := byID["schema"]
 	if schema.ManifestPath != "deploy/releases/schema/deployment.json" || schema.Workload.Kind != "Deployment" ||
 		schema.Workload.Name != "fugue-schema-migrator" || schema.Workload.Replicas != 1 || schema.Workload.RolloutMode != "rolling" {
