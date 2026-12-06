@@ -71,7 +71,9 @@ func (s Repository) CommitPassiveASNObservation(ctx context.Context, at time.Tim
 	}
 	if previous != nil {
 		priorAt, err := passiveASNCheckpointTime(previous)
-		if err != nil || !priorAt.Before(at) {
+		// Two replicas may collect at different times in the same period.
+		// The later caller must not commit a second pass for that bucket.
+		if err != nil || !priorAt.Truncate(edgequality.PassiveASNInterval).Before(at.Truncate(edgequality.PassiveASNInterval)) {
 			return false, err
 		}
 	}

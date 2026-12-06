@@ -94,8 +94,9 @@ func TestPassiveASNWriterPostgresAtomicRestartAndFences(t *testing.T) {
 	encode := func(at time.Time) []byte {
 		return []byte(`{"observed_at":"` + at.Format(time.RFC3339Nano) + `","mapping":"fixture"}`)
 	}
-	now := time.Now().UTC().Truncate(time.Second)
-	previous := encode(now.Add(-time.Minute))
+	bucket := time.Now().UTC().Truncate(edgequality.PassiveASNInterval)
+	now, before := bucket.Add(time.Second), bucket.Add(-time.Minute)
+	previous := encode(before)
 	next := encode(now)
 	exec(write, ownerKey, apiOwner)
 	exec(`INSERT INTO public.fugue_meta(key,value) VALUES(`+checkpointKey+`,$1) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`, string(previous))
@@ -106,7 +107,7 @@ func TestPassiveASNWriterPostgresAtomicRestartAndFences(t *testing.T) {
 			t.Fatalf("read progress = %+v, %v; want %s at %s", got, err, owner, at)
 		}
 	}
-	progress(worker, apiOwner, now.Add(-time.Minute))
+	progress(worker, apiOwner, before)
 	sample := passiveASNFixtureSample(now.Truncate(edgequality.PassiveASNInterval).Add(-time.Minute))
 	batch := []model.EdgeNetworkSample{sample}
 	edges := []string{sample.EdgeID}
@@ -169,7 +170,7 @@ func TestPassiveASNWriterPostgresAtomicRestartAndFences(t *testing.T) {
 	}
 	restarted := open("passive-replacement")
 	defer restarted.db.Close()
-	progress(restarted, workerOwner, now.Add(-time.Minute))
+	progress(restarted, workerOwner, before)
 	check(restarted, now, func(raw []byte, windows evidence.ClosedWindows) ([]byte, error) {
 		if string(raw) != string(previous) || len(windows.Current) != 1 || windows.Current[0].ID != sample.ID {
 			t.Fatal("replacement worker did not resume from the committed state")
@@ -179,9 +180,13 @@ func TestPassiveASNWriterPostgresAtomicRestartAndFences(t *testing.T) {
 	read(next, 1)
 	progress(restarted, workerOwner, now)
 	check(restarted, now, never, false, nil)
-	check(restarted, now.Add(-time.Second), never, false, nil)
-	exec(write, ownerKey, apiOwner) // Simulate a rollback before the stale execution arrives.
-	check(restarted, now.Add(time.Second), never, false, nil)
+	check(restarted, bucket, never, false, nil)
+	check(restarted, now.Add(time.Second), never, false, nil) // another process started in the same bucket
+	exec(write, ownerKey, apiOwner)                           // Simulate a rollback before the stale execution arrives.
+	rolledBack, err := restarted.CommitPassiveASNObservation(ctx, now.Add(edgequality.PassiveASNInterval), edges, nil, never)
+	if rolledBack || err != nil {
+		t.Fatalf("rolled-back writer admitted a new bucket: %t, %v", rolledBack, err)
+	}
 	read(next, 1)
 	progress(restarted, apiOwner, now)
 }

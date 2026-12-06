@@ -194,7 +194,8 @@ only closed Front samples. Its read-side owner is not a write authorization;
 the transaction must still admit the pass. A separate scheduler can run this
 pass at the incumbent five-minute cadence and report its local outcome
 alongside the durable owner and cursor. A replacement reads the same cursor
-before retrying; a failed pass leaves it unchanged. The scheduler is not
+before retrying; a failed pass leaves it unchanged and a second process cannot
+commit again in the same five-minute bucket. The scheduler is not
 wired into the production Worker binary. Its exact staged comparison image,
 database grants and writer ownership are unchanged.
 
