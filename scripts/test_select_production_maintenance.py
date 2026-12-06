@@ -12,7 +12,8 @@ from scripts.test_recover_longhorn_snapshot import approval, config
 
 
 class SelectionTests(unittest.TestCase):
-    outputs = [*plan.DECLARATIONS, 'cleanup_observer', 'cleanup_executor', 'cnpg_retention', 'local_node_resources', 'platform_wildcard']
+    outputs = [*plan.DECLARATIONS, *plan.RUNNER_JOB_INPUTS, 'cleanup_observer', 'cleanup_executor',
+               'cnpg_retention', 'local_node_resources', 'platform_wildcard']
 
     def setUp(self):
         self.repo = tempfile.TemporaryDirectory()
@@ -133,6 +134,30 @@ class SelectionTests(unittest.TestCase):
         (self.root / path).unlink()
         with self.assertRaisesRegex(ValueError, 'explicit declaration'):
             plan.select(before, self.commit())
+
+    def test_runner_jobs_select_the_same_inputs_without_a_build_or_waiting_for_the_runner(self):
+        self.write(plan.SSH_IDENTITY_MAINTENANCE, {'generation': 1})
+        self.write(plan.SSH_TRANSPORT_OPERATION, {'generation': 1})
+        self.write(plan.FIXED_NODE_RETENTION + 'test.json', {'generation': 1})
+        before = self.commit()
+        for name, inputs in plan.RUNNER_JOB_INPUTS.items():
+            for path in inputs:
+                with self.subTest(name=name, path=path):
+                    self.write(path + ('fixture.json' if path.endswith('/') else ''), {'generation': 2})
+                    after = self.commit()
+                    self.assertEqual(plan.select(before, after), {key: key == name for key in self.outputs})
+                    before = after
+
+    def test_no_runner_for_absent_ssh_intent_or_an_unrelated_prefix(self):
+        for path in ('cmd/fugue-ssh-probe-other/example.go', 'internal/sshmaintenance-extra/test.go',
+                     plan.SSH + 'transport-lookalike/test.json', 'scripts/run_managed_ssh_transport.py'):
+            self.write(path, {'fixture': True})
+        after = self.commit()
+        self.assertEqual(plan.select(self.base, after), dict.fromkeys(self.outputs, False))
+        self.write(plan.SSH_TRANSPORT_OPERATION, {'generation': 1})
+        before = self.commit()
+        (self.root / plan.SSH_TRANSPORT_OPERATION).unlink()
+        self.assertFalse(plan.select(before, self.commit())['managed_ssh_transport'])
 
     def test_new_approval_targets_exact_declaration_and_cannot_be_modified(self):
         c = {**config(), 'snapshotUID': 'new-snapshot-uid'}

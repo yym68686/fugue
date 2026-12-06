@@ -77,6 +77,9 @@ jobs:
       cnpg_retention: ${{ steps.selected.outputs.cnpg_retention }}
       local_node_resources: ${{ steps.selected.outputs.local_node_resources }}
       platform_wildcard: ${{ steps.selected.outputs.platform_wildcard }}
+      managed_ssh_identity_maintenance: ${{ steps.selected.outputs.managed_ssh_identity_maintenance }}
+      managed_ssh_transport: ${{ steps.selected.outputs.managed_ssh_transport }}
+      fixed_node_retention: ${{ steps.selected.outputs.fixed_node_retention }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with: {ref: '${{ github.sha }}', fetch-depth: 0}
@@ -630,7 +633,8 @@ jobs:
           retention-days: 30
 
   managed_ssh_identity_maintenance:
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: production_maintenance_plan
+    if: ${{ needs.production_maintenance_plan.outputs.managed_ssh_identity_maintenance == 'true' }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
     concurrency: {group: fugue-production-managed-ssh-identity-maintenance, cancel-in-progress: false}
@@ -683,7 +687,8 @@ jobs:
           retention-days: 90
 
   managed_ssh_transport:
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: production_maintenance_plan
+    if: ${{ needs.production_maintenance_plan.outputs.managed_ssh_transport == 'true' }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
     concurrency: {group: fugue-production-managed-ssh-transport, cancel-in-progress: false}
@@ -739,7 +744,8 @@ jobs:
           retention-days: 90
 
   fixed_node_retention:
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: production_maintenance_plan
+    if: ${{ needs.production_maintenance_plan.outputs.fixed_node_retention == 'true' }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
     concurrency: {group: fugue-production-fixed-node-retention, cancel-in-progress: false}

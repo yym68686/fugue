@@ -766,20 +766,10 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		t.Fatal("offline intent bypasses production environment")
 	}
 	sshMaintenance := yamlMappingValue(t, jobs, "managed_ssh_identity_maintenance")
-	for _, key := range yamlMappingKeys(t, sshMaintenance) {
-		if key == "needs" {
-			t.Fatal("SSH identity maintenance must remain independent of executable deployment")
-		}
-	}
 	if yamlMappingValue(t, sshMaintenance, "environment").Value != "production" {
 		t.Fatal("SSH identity maintenance bypasses production environment")
 	}
 	sshTransport := yamlMappingValue(t, jobs, "managed_ssh_transport")
-	for _, key := range yamlMappingKeys(t, sshTransport) {
-		if key == "needs" {
-			t.Fatal("SSH transport recovery must be independent of executable rollout")
-		}
-	}
 	if yamlMappingValue(t, sshTransport, "environment").Value != "production" {
 		t.Fatal("SSH transport bypasses production environment")
 	}
@@ -814,6 +804,18 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		}
 	}
 	fixedNodeRetention := yamlMappingValue(t, jobs, "fixed_node_retention")
+	maintenancePlan := yamlMappingValue(t, jobs, "production_maintenance_plan")
+	if yamlMappingValue(t, maintenancePlan, "runs-on").Value != "ubuntu-latest" {
+		t.Fatal("maintenance selection must not occupy the production runner")
+	}
+	for _, name := range []string{"managed_ssh_identity_maintenance", "managed_ssh_transport", "fixed_node_retention"} {
+		job := yamlMappingValue(t, jobs, name)
+		want := "${{ needs.production_maintenance_plan.outputs." + name + " == 'true' }}"
+		if yamlMappingValue(t, job, "needs").Value != "production_maintenance_plan" ||
+			yamlMappingValue(t, job, "if").Value != want {
+			t.Fatalf("%s must be selected before entering production, independently of builds and releases", name)
+		}
+	}
 	fixedNodeRetentionRaw, err := yaml.Marshal(fixedNodeRetention)
 	if err != nil {
 		t.Fatal(err)

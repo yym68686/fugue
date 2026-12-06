@@ -39,6 +39,31 @@ DECLARATIONS = {
     'protection': ROOT + '/control-plane-postgres/protection.json',
     'capacity_access': ROOT + '/postgres-capacity-observation/rbac.json',
 }
+SSH = ROOT + '/managed-ssh/'
+FIXED_NODE_RETENTION = ROOT + '/fixed-node-retention/'
+SSH_IDENTITY_MAINTENANCE = SSH + 'identity-maintenance.json'
+SSH_TRANSPORT_OPERATION = SSH + 'transport-operation.json'
+RUNNER_JOB_INPUTS = {
+    'managed_ssh_identity_maintenance': (
+        SSH_IDENTITY_MAINTENANCE, 'scripts/run_ssh_identity_maintenance.py',
+        'scripts/test_run_ssh_identity_maintenance.py', 'cmd/fugue-ssh-identity-maintenance/',
+        'internal/sshmaintenance/',
+    ),
+    'managed_ssh_transport': (
+        SSH_TRANSPORT_OPERATION, SSH + 'transport/', 'scripts/run_managed_ssh_transport.py',
+        'scripts/select_managed_ssh_transport.py', 'scripts/observe_managed_ssh_front.py',
+        'cmd/fugue-ssh-probe/',
+    ),
+    'fixed_node_retention': (
+        FIXED_NODE_RETENTION, 'scripts/reconcile_fixed_node_retention.py',
+        'scripts/test_reconcile_fixed_node_retention.py',
+    ),
+}
+
+
+def touches(changes, inputs):
+    return any(path in changes if not path.endswith('/') else any(
+        changed.startswith(path) for changed in changes) for path in inputs)
 
 
 def git(*args):
@@ -61,6 +86,12 @@ def select(before, after):
     selected = {name: changes.get(path) == 'A' or
                 (changes.get(path) == 'M' and read(before, path) != read(after, path))
                 for name, path in DECLARATIONS.items()}
+    for name, inputs in RUNNER_JOB_INPUTS.items():
+        selected[name] = touches(changes, inputs)
+    # The existing SSH jobs no-op when an operation is not present.
+    for name in ('managed_ssh_identity_maintenance', 'managed_ssh_transport'):
+        if selected[name]:
+            selected[name] = bool(git('ls-tree', after, '--', RUNNER_JOB_INPUTS[name][0]).strip())
     selected['cleanup_observer'] = any(changes.get(OBSERVER + path) in {'A', 'M'}
                                       for path in ('kustomization.yaml', 'observe.py', 'observer.yaml', 'policy.json'))
     if changes.get(CLEANUP_EXECUTOR) == 'D':
