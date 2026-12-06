@@ -126,7 +126,7 @@ func startCandidateImporters(ctx context.Context, store *releaseguardian.Authori
 	for _, config := range configs {
 		config := config
 		go func() {
-			ticker := time.NewTicker(10 * time.Second)
+			ticker := time.NewTicker(30 * time.Second)
 			defer ticker.Stop()
 			for {
 				if _, err := importCandidateOnce(ctx, store, client, config, time.Now().UTC()); err != nil {

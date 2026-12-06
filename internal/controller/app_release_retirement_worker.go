@@ -34,7 +34,7 @@ func (s *Service) startAppReleaseRetirementWorker(ctx context.Context) func() {
 		},
 	}
 	return s.retirementWorker.Start(func(sweep func(context.Context) error) func() {
-		return s.startPeriodicReconcile(ctx, 5*time.Second, "app release retirement", func(ctx context.Context) error {
+		return s.startPeriodicReconcile(ctx, 20*time.Second, "app release retirement", func(ctx context.Context) error {
 			return sweep(releaseinventory.WithSweep(ctx))
 		})
 	}, inputs)

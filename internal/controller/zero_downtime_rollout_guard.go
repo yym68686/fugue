@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/store"
 )
 
 type zeroDowntimeRolloutGuardDecision struct {
@@ -932,9 +933,20 @@ func (s *Service) recoverManagedAppPendingDeploySnapshot(
 		}
 	}
 
-	operations, err := s.Store.ListOperationsByApp(current.TenantID, true, current.ID)
+	filterTypes := []string{model.OperationTypeDeploy}
+	if active != nil {
+		filterTypes = []string{model.OperationTypeDeploy, model.OperationTypeMigrate}
+	}
+	operations, err := s.Store.ListOperationsFiltered(current.TenantID, true, store.OperationListFilter{
+		AppID:    current.ID,
+		Types:    filterTypes,
+		Statuses: []string{model.OperationStatusFailed},
+	})
 	if err != nil {
 		return managedAppRecoveredDeploySnapshot{}, false, fmt.Errorf("list deploy history while recovering pending live release: %w", err)
+	}
+	if active != nil {
+		operations = append(operations, *active)
 	}
 
 	var recovered managedAppRecoveredDeploySnapshot

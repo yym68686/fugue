@@ -604,7 +604,7 @@ func ControllerFromEnv() ControllerConfig {
 		ImageStoreMode:                             getenv("FUGUE_IMAGE_STORE_MODE", "bundled-registry"),
 		ImageStoreMinReplicas:                      getenvInt("FUGUE_IMAGE_STORE_MIN_REPLICAS", 1),
 		ImageStoreTargetReplicas:                   getenvInt("FUGUE_IMAGE_STORE_TARGET_REPLICAS", 1),
-		ImageStoreSchedulerInterval:                getenvDuration("FUGUE_IMAGE_STORE_SCHEDULER_INTERVAL", 30*time.Second),
+		ImageStoreSchedulerInterval:                getenvDuration("FUGUE_IMAGE_STORE_SCHEDULER_INTERVAL", 2*time.Minute),
 		ImageStoreReplicaLeaseTTL:                  getenvDuration("FUGUE_IMAGE_STORE_REPLICA_LEASE_TTL", 30*time.Minute),
 		ImageStoreVerifyInterval:                   getenvDuration("FUGUE_IMAGE_STORE_VERIFY_INTERVAL", 10*time.Minute),
 		ImageStorePruneEnabled:                     getenvBool("FUGUE_IMAGE_STORE_PRUNE_ENABLED", true),

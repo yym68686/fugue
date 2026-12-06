@@ -185,7 +185,7 @@ func (s *Service) Run(ctx context.Context) error {
 		s.Config.ImageRetentionSweepTimeout = 5 * time.Minute
 	}
 	if s.Config.ImageStoreSchedulerInterval <= 0 {
-		s.Config.ImageStoreSchedulerInterval = 30 * time.Second
+		s.Config.ImageStoreSchedulerInterval = 2 * time.Minute
 	}
 	if s.Config.ImageStoreVerifyInterval <= 0 {
 		s.Config.ImageStoreVerifyInterval = 10 * time.Minute

@@ -20,6 +20,8 @@ import (
 
 	"fugue/internal/declarativerelease"
 	"fugue/internal/releaseguardian"
+	coordinationv1 "k8s.io/api/coordination/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
@@ -218,7 +220,7 @@ func runGuardian(ctx context.Context, kubeConfig *rest.Config, client kubernetes
 		}
 	}
 	go runArtifactPruner(ctx, artifactPruner, retention.Interval)
-	go enqueueFreshness(ctx, controller, store.Keys(), 20*time.Second)
+	go enqueueFreshness(ctx, controller, store.Keys(), 60*time.Second)
 	return controller.Run(ctx, len(store.Keys()))
 }
 
@@ -303,6 +305,50 @@ func runArtifactPruner(ctx context.Context, pruner *releaseguardian.ArtifactPrun
 }
 
 func enqueueEvent(controller *releaseguardian.Controller, authority *authorityRuntime, keys []releaseguardian.Key, value any) {
+	if lease, ok := value.(*coordinationv1.Lease); ok {
+		name := lease.GetName()
+		if !strings.HasPrefix(name, "fugue-release-guardian-") &&
+			!strings.HasPrefix(name, "fugue-authority-") &&
+			!strings.HasPrefix(name, "fugue-front-") &&
+			!strings.HasPrefix(name, "fugue-edge-") {
+			return
+		}
+	}
+	if cm, ok := value.(*corev1.ConfigMap); ok {
+		name := cm.GetName()
+		if strings.HasPrefix(name, "fugue-release-status-") || isHistoricalArtifactEvent(cm) {
+			return
+		}
+		if strings.HasPrefix(name, "fugue-desired-release-") || strings.HasPrefix(name, "fugue-canary-result-") {
+			matched := false
+			for _, key := range keys {
+				suffix := key.Component + "-" + key.Group
+				if strings.HasSuffix(name, suffix) {
+					_ = controller.Enqueue(key)
+					matched = true
+				}
+			}
+			if matched {
+				return
+			}
+		}
+		if strings.HasPrefix(name, "fugue-candidate-authority-") ||
+			strings.HasPrefix(name, "fugue-current-authority-") ||
+			strings.HasPrefix(name, "fugue-authority-") ||
+			strings.HasPrefix(name, "fugue-node-worker-") ||
+			strings.HasPrefix(name, "fugue-candidate-canary-") {
+			authority.EnqueueAll()
+			return
+		}
+		if !strings.HasPrefix(name, "fugue-desired-release-") && !strings.HasPrefix(name, "fugue-canary-result-") {
+			return
+		}
+	}
+	if ev, ok := value.(*corev1.Event); ok {
+		if ev.Type == corev1.EventTypeNormal {
+			return
+		}
+	}
 	if metadata, ok := value.(metav1.Object); ok {
 		if strings.HasPrefix(metadata.GetName(), "fugue-release-status-") || isHistoricalArtifactEvent(metadata) {
 			return

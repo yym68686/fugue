@@ -64,7 +64,7 @@ func (s *Service) handleMetrics(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) StartBackgroundMetrics(ctx context.Context) {
-	s.metricsSnapshot.Run(ctx, 15*time.Second, s.collectMetrics)
+	s.metricsSnapshot.Run(ctx, 60*time.Second, s.collectMetrics)
 }
 func (s *Service) refreshMetrics(ctx context.Context) error {
 	return s.metricsSnapshot.Refresh(ctx, s.collectMetrics)

@@ -125,7 +125,7 @@ func (runtime *authorityRuntime) Start(ctx context.Context) {
 		for _, group := range runtime.groups {
 			group := group
 			go func() {
-				ticker := time.NewTicker(10 * time.Second)
+				ticker := time.NewTicker(30 * time.Second)
 				defer ticker.Stop()
 				for {
 					select {

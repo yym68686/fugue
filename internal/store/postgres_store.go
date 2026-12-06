@@ -3919,6 +3919,7 @@ SELECT id, tenant_id, type, status, execution_mode, requested_by_type, requested
 FROM fugue_operations
 WHERE app_id = $1
   AND desired_source_json IS NOT NULL
+  AND (desired_source_json ? 'desired_source' OR desired_source_json ? 'desired_origin_source' OR NOT (desired_source_json ? 'config_base_spec' OR desired_source_json ? 'storage_unmount'))
 `
 	args := []any{appID}
 	if !platformAdmin {
@@ -3966,6 +3967,7 @@ SELECT id, tenant_id, type, status, execution_mode, requested_by_type, requested
 FROM fugue_operations
 WHERE app_id IN (%s)
   AND desired_source_json IS NOT NULL
+  AND (desired_source_json ? 'desired_source' OR desired_source_json ? 'desired_origin_source' OR NOT (desired_source_json ? 'config_base_spec' OR desired_source_json ? 'storage_unmount'))
 `, sqlPlaceholderList(1, len(appIDs)))
 	args := make([]any, 0, len(appIDs)+1)
 	for _, appID := range appIDs {

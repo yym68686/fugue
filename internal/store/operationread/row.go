@@ -31,21 +31,15 @@ func Scan(scanner rowScanner) (model.Operation, error) {
 		return model.Operation{}, err
 	}
 	model.ApplyAppSpecDefaults(desiredSpec)
-	desiredSource, desiredOriginSource, err := DecodeOperationSource(desiredSourceRaw)
+	desiredSource, desiredOriginSource, configBaseSpec, storageUnmount, err := decodeOperationSourceFields(desiredSourceRaw)
 	if err != nil {
 		return model.Operation{}, err
 	}
 	op.DesiredSpec = desiredSpec
 	op.DesiredSource = desiredSource
 	op.DesiredOriginSource = desiredOriginSource
-	op.ConfigBaseSpec, err = DecodeConfigBase(desiredSourceRaw)
-	if err != nil {
-		return op, err
-	}
-	op.StorageUnmount, err = decodeStorageUnmount(desiredSourceRaw)
-	if err != nil {
-		return model.Operation{}, err
-	}
+	op.ConfigBaseSpec = configBaseSpec
+	op.StorageUnmount = storageUnmount
 	if startedAt.Valid {
 		op.StartedAt = &startedAt.Time
 	}

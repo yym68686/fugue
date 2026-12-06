@@ -69,6 +69,10 @@ func (s *Service) reconcileImageReplication(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	sweep, err := s.newImageReplicationSweep(images, now)
+	if err != nil {
+		return err
+	}
 	for _, image := range images {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -78,11 +82,158 @@ func (s *Service) reconcileImageReplication(ctx context.Context) error {
 		default:
 			continue
 		}
-		if err := s.ensureImageReplicaPolicyWithEligibility(ctx, image, eligibility); err != nil {
+		if err := s.ensureImageReplicaPolicyWithSweep(ctx, image, eligibility, sweep); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+type imageReplicationSweep struct {
+	now               time.Time
+	imagesByID        map[string]model.Image
+	imagesByTenantRef map[string][]model.Image
+	imagesByTenantDig map[string][]model.Image
+	replicasByImageID map[string][]model.ImageReplica
+	locationsLoaded   bool
+	locationsByRef    map[string][]model.ImageLocation
+	aliasesLoaded     bool
+	aliasesByRef      map[string][]model.ImageAlias
+	aliasesByDigest   map[string][]model.ImageAlias
+	updatersLoaded    bool
+	updaters          []model.NodeUpdater
+}
+
+func (s *Service) newImageReplicationSweep(images []model.Image, now time.Time) (*imageReplicationSweep, error) {
+	sweep := &imageReplicationSweep{
+		now:               now,
+		imagesByID:        make(map[string]model.Image, len(images)),
+		imagesByTenantRef: make(map[string][]model.Image, len(images)),
+		imagesByTenantDig: make(map[string][]model.Image, len(images)),
+	}
+	imageIDs := make([]string, 0, len(images))
+	for _, image := range images {
+		if id := strings.TrimSpace(image.ID); id != "" {
+			sweep.imagesByID[id] = image
+			imageIDs = append(imageIDs, id)
+		}
+		tenantID := strings.TrimSpace(image.TenantID)
+		if ref := strings.TrimSpace(image.ImageRef); ref != "" {
+			key := tenantID + "\x00" + ref
+			sweep.imagesByTenantRef[key] = append(sweep.imagesByTenantRef[key], image)
+		}
+		if digest := strings.TrimSpace(image.CanonicalDigest); digest != "" {
+			key := tenantID + "\x00" + digest
+			sweep.imagesByTenantDig[key] = append(sweep.imagesByTenantDig[key], image)
+		}
+	}
+	if len(imageIDs) > 0 {
+		replicas, err := s.Store.ListImageReplicasByImageIDs(model.ImageReplicaFilter{
+			Status:        model.ImageReplicaStatusPresent,
+			PlatformAdmin: true,
+		}, imageIDs)
+		if err != nil {
+			return nil, err
+		}
+		sweep.replicasByImageID = replicas
+	}
+	return sweep, nil
+}
+
+func (s *Service) sweepPresentImageLocations(sweep *imageReplicationSweep, image model.Image) ([]model.ImageLocation, error) {
+	if !sweep.locationsLoaded {
+		locations, err := s.Store.ListImageLocations(model.ImageLocationFilter{
+			Status:        model.ImageLocationStatusPresent,
+			PlatformAdmin: true,
+		})
+		if err != nil {
+			return nil, err
+		}
+		sweep.locationsByRef = make(map[string][]model.ImageLocation, len(locations))
+		for _, loc := range locations {
+			key := strings.TrimSpace(loc.TenantID) + "\x00" + strings.TrimSpace(loc.ImageRef)
+			sweep.locationsByRef[key] = append(sweep.locationsByRef[key], loc)
+		}
+		sweep.locationsLoaded = true
+	}
+	if !sweep.aliasesLoaded {
+		aliases, err := s.Store.ListImageAliases(model.ImageAliasFilter{PlatformAdmin: true})
+		if err != nil {
+			return nil, err
+		}
+		sweep.aliasesByRef = make(map[string][]model.ImageAlias, len(aliases))
+		sweep.aliasesByDigest = make(map[string][]model.ImageAlias, len(aliases))
+		for _, alias := range aliases {
+			tenantID := strings.TrimSpace(alias.TenantID)
+			if ref := strings.TrimSpace(alias.AliasRef); ref != "" {
+				key := tenantID + "\x00" + ref
+				sweep.aliasesByRef[key] = append(sweep.aliasesByRef[key], alias)
+			}
+			if dig := strings.TrimSpace(alias.Digest); dig != "" {
+				key := tenantID + "\x00" + dig
+				sweep.aliasesByDigest[key] = append(sweep.aliasesByDigest[key], alias)
+			}
+		}
+		sweep.aliasesLoaded = true
+	}
+	seenLoc := map[string]struct{}{}
+	out := []model.ImageLocation{}
+	appendLocation := func(location model.ImageLocation) {
+		if !s.imageLocationEvidenceFresh(location) {
+			return
+		}
+		key := strings.TrimSpace(location.ID)
+		if key == "" {
+			key = strings.Join([]string{location.ImageRef, location.Digest, location.NodeID, location.RuntimeID, location.ClusterNodeName}, "\x00")
+		}
+		if _, ok := seenLoc[key]; ok {
+			return
+		}
+		seenLoc[key] = struct{}{}
+		out = append(out, location)
+	}
+	tenantID := strings.TrimSpace(image.TenantID)
+	for _, ref := range compactImageRefs([]string{image.ImageRef, image.CanonicalDigest}) {
+		seenImg := map[string]struct{}{}
+		collectImage := func(candidate model.Image) {
+			id := strings.TrimSpace(candidate.ID)
+			if id == "" {
+				return
+			}
+			if _, ok := seenImg[id]; ok {
+				return
+			}
+			seenImg[id] = struct{}{}
+			for _, replica := range healthyImageReplicas(sweep.replicasByImageID[id], sweep.now) {
+				if strings.TrimSpace(replica.TenantID) != tenantID {
+					continue
+				}
+				appendLocation(imageLocationFromDistributedReplica(candidate, replica))
+			}
+		}
+		for _, candidate := range sweep.imagesByTenantRef[tenantID+"\x00"+ref] {
+			collectImage(candidate)
+		}
+		if digest := imageDigest(ref); digest != "" {
+			for _, candidate := range sweep.imagesByTenantDig[tenantID+"\x00"+digest] {
+				collectImage(candidate)
+			}
+			for _, alias := range sweep.aliasesByDigest[tenantID+"\x00"+digest] {
+				if candidate, ok := sweep.imagesByID[strings.TrimSpace(alias.ImageID)]; ok && strings.TrimSpace(candidate.TenantID) == tenantID {
+					collectImage(candidate)
+				}
+			}
+		}
+		for _, alias := range sweep.aliasesByRef[tenantID+"\x00"+ref] {
+			if candidate, ok := sweep.imagesByID[strings.TrimSpace(alias.ImageID)]; ok && strings.TrimSpace(candidate.TenantID) == tenantID {
+				collectImage(candidate)
+			}
+		}
+		for _, loc := range sweep.locationsByRef[tenantID+"\x00"+ref] {
+			appendLocation(loc)
+		}
+	}
+	return out, nil
 }
 
 func (s *Service) ensureImageReplicaPolicy(ctx context.Context, image model.Image) error {
@@ -94,20 +245,33 @@ func (s *Service) ensureImageReplicaPolicy(ctx context.Context, image model.Imag
 }
 
 func (s *Service) ensureImageReplicaPolicyWithEligibility(ctx context.Context, image model.Image, eligibility imageReplicationEligibility) error {
+	return s.ensureImageReplicaPolicyWithSweep(ctx, image, eligibility, nil)
+}
+
+func (s *Service) ensureImageReplicaPolicyWithSweep(ctx context.Context, image model.Image, eligibility imageReplicationEligibility, sweep *imageReplicationSweep) error {
 	target := s.imageTargetReplicaCount(image)
 	if target <= 0 {
 		return nil
 	}
-	replicas, err := s.Store.ListImageReplicas(model.ImageReplicaFilter{
-		ImageID:       image.ID,
-		TenantID:      image.TenantID,
-		Status:        model.ImageReplicaStatusPresent,
-		PlatformAdmin: true,
-	})
-	if err != nil {
-		return err
+	var replicas []model.ImageReplica
+	var now time.Time
+	if sweep != nil {
+		replicas = sweep.replicasByImageID[strings.TrimSpace(image.ID)]
+		now = sweep.now
+	} else {
+		var err error
+		replicas, err = s.Store.ListImageReplicas(model.ImageReplicaFilter{
+			ImageID:       image.ID,
+			TenantID:      image.TenantID,
+			Status:        model.ImageReplicaStatusPresent,
+			PlatformAdmin: true,
+		})
+		if err != nil {
+			return err
+		}
+		now = time.Now().UTC()
 	}
-	healthy := healthyImageReplicas(replicas, time.Now().UTC())
+	healthy := healthyImageReplicas(replicas, now)
 	if len(healthy) > 0 {
 		// Verification can renew replicas after their leases expired. Recover
 		// the image before the satisfied replica-count fast path returns.
@@ -117,7 +281,13 @@ func (s *Service) ensureImageReplicaPolicyWithEligibility(ctx context.Context, i
 		return nil
 	}
 	if len(healthy) == 0 {
-		locations, err := s.presentImageLocations(model.App{ID: image.AppID, TenantID: image.TenantID}, image.ImageRef, image.CanonicalDigest)
+		var locations []model.ImageLocation
+		var err error
+		if sweep != nil {
+			locations, err = s.sweepPresentImageLocations(sweep, image)
+		} else {
+			locations, err = s.presentImageLocations(model.App{ID: image.AppID, TenantID: image.TenantID}, image.ImageRef, image.CanonicalDigest)
+		}
 		if err != nil {
 			return err
 		}
@@ -139,9 +309,23 @@ func (s *Service) ensureImageReplicaPolicyWithEligibility(ctx context.Context, i
 			return nil
 		}
 	}
-	updaters, err := s.Store.ListNodeUpdaters("", true)
-	if err != nil {
-		return err
+	var updaters []model.NodeUpdater
+	if sweep != nil {
+		if !sweep.updatersLoaded {
+			loaded, err := s.Store.ListNodeUpdaters("", true)
+			if err != nil {
+				return err
+			}
+			sweep.updaters = loaded
+			sweep.updatersLoaded = true
+		}
+		updaters = sweep.updaters
+	} else {
+		var err error
+		updaters, err = s.Store.ListNodeUpdaters("", true)
+		if err != nil {
+			return err
+		}
 	}
 	source := model.ImageReplica{}
 	if len(healthy) > 0 {

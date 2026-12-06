@@ -90,17 +90,6 @@ func MarshalOperationSource(op model.Operation) ([]byte, error) {
 	})
 }
 
-func decodeStorageUnmount(raw []byte) (*model.AppStorageUnmountRequest, error) {
-	if len(bytes.TrimSpace(raw)) == 0 {
-		return nil, nil
-	}
-	var envelope persistedOperationSourceState
-	if err := json.Unmarshal(raw, &envelope); err != nil {
-		return nil, err
-	}
-	return envelope.StorageUnmount, nil
-}
-
 func DecodeConfigBase(raw []byte) (*model.AppSpec, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil, nil
@@ -112,38 +101,41 @@ func DecodeConfigBase(raw []byte) (*model.AppSpec, error) {
 	return SnapshotSpec(envelope.ConfigBaseSpec), nil
 }
 
-func DecodeOperationSource(raw []byte) (*model.AppSource, *model.AppSource, error) {
+func decodeOperationSourceFields(raw []byte) (*model.AppSource, *model.AppSource, *model.AppSpec, *model.AppStorageUnmountRequest, error) {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
-		return nil, nil, nil
+		return nil, nil, nil, nil, nil
 	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return nil, nil, err
-	}
-	if len(fields) == 0 {
-		return nil, nil, nil
-	}
-	if _, ok := fields["desired_source"]; ok {
-		return decodeOperationSourceStateEnvelope(raw)
-	}
-	if _, ok := fields["desired_origin_source"]; ok {
-		return decodeOperationSourceStateEnvelope(raw)
-	}
-	return decodeLegacyAppSourceState(raw)
-}
-
-func decodeOperationSourceStateEnvelope(raw []byte) (*model.AppSource, *model.AppSource, error) {
 	var envelope persistedOperationSourceState
 	if err := json.Unmarshal(raw, &envelope); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, nil, err
 	}
-	op := model.Operation{
-		DesiredSource:       model.CloneAppSource(envelope.DesiredSource),
-		DesiredOriginSource: model.CloneAppSource(envelope.DesiredOriginSource),
+	configBase := SnapshotSpec(envelope.ConfigBaseSpec)
+	if envelope.DesiredSource != nil || envelope.DesiredOriginSource != nil {
+		op := model.Operation{
+			DesiredSource:       envelope.DesiredSource,
+			DesiredOriginSource: envelope.DesiredOriginSource,
+		}
+		model.NormalizeOperationSourceState(&op)
+		return op.DesiredSource, op.DesiredOriginSource, configBase, envelope.StorageUnmount, nil
 	}
-	model.NormalizeOperationSourceState(&op)
-	return model.CloneAppSource(op.DesiredSource), model.CloneAppSource(op.DesiredOriginSource), nil
+	if configBase != nil || envelope.StorageUnmount != nil {
+		return nil, nil, configBase, envelope.StorageUnmount, nil
+	}
+	var legacy model.AppSource
+	if err := json.Unmarshal(raw, &legacy); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if appSourceEmpty(legacy) {
+		return nil, nil, nil, nil, nil
+	}
+	source := model.CloneAppSource(&legacy)
+	return model.CloneAppSource(source), source, nil, nil, nil
+}
+
+func DecodeOperationSource(raw []byte) (*model.AppSource, *model.AppSource, error) {
+	desiredSource, desiredOriginSource, _, _, err := decodeOperationSourceFields(raw)
+	return desiredSource, desiredOriginSource, err
 }
 
 func appSourceEmpty(source model.AppSource) bool {

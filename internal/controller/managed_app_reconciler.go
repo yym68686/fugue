@@ -555,6 +555,9 @@ func (s *Service) scanDrainingAppReleaseRetirements(ctx context.Context, app mod
 	if err != nil {
 		return fmt.Errorf("list draining releases: %w", err)
 	}
+	if len(releases) == 0 {
+		return nil
+	}
 	policy, err := s.Store.GetAppTrafficPolicy(app.TenantID, true, app.ID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
