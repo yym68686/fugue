@@ -596,7 +596,7 @@ func (s *Server) handlePlanDataUpload(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreError(w, err)
 		return
 	}
-	blobs, err := s.dataPlanBlobs(r.Context(), r, workspace, transfer, manifest, true, true)
+	blobs, origins, err := s.dataPlanBlobs(r.Context(), r, workspace, transfer, manifest, true, true)
 	if err != nil {
 		if errors.Is(err, errDataBackendConfiguration) {
 			httpx.WriteError(w, http.StatusConflict, err.Error())
@@ -606,7 +606,7 @@ func (s *Server) handlePlanDataUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	transfer.PlanBlobs = s.storedDataTransferPlanBlobs(workspace, transfer.Direction, blobs)
-	if transfer, err = s.store.UpdateDataTransfer(transfer); err != nil {
+	if transfer, err = s.store.UpdateDataTransferUploadOrigins(transfer, origins); err != nil {
 		s.writeStoreError(w, err)
 		return
 	}
@@ -615,7 +615,7 @@ func (s *Server) handlePlanDataUpload(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	blobs, responseBlobs, err := s.refreshDataPlanBlobs(r.Context(), r, workspace, transfer, true, page)
+	blobs, responseBlobs, origins, err := s.refreshDataPlanBlobs(r.Context(), r, workspace, transfer, true, page)
 	if err != nil {
 		if errors.Is(err, errDataBackendConfiguration) {
 			httpx.WriteError(w, http.StatusConflict, err.Error())
@@ -627,7 +627,7 @@ func (s *Server) handlePlanDataUpload(w http.ResponseWriter, r *http.Request) {
 	expiresAt = time.Now().UTC().Add(objectstorage.PresignTTL())
 	transfer.PlanBlobs = s.storedDataTransferPlanBlobs(workspace, transfer.Direction, blobs)
 	transfer.ExpiresAt = &expiresAt
-	if transfer, err = s.store.UpdateDataTransfer(transfer); err != nil {
+	if transfer, err = s.store.UpdateDataTransferUploadOrigins(transfer, origins); err != nil {
 		s.writeStoreError(w, err)
 		return
 	}
@@ -688,7 +688,7 @@ func (s *Server) handlePlanDataDownload(w http.ResponseWriter, r *http.Request) 
 		s.writeStoreError(w, err)
 		return
 	}
-	blobs, err := s.dataPlanBlobs(r.Context(), r, workspace, transfer, manifest, false, false)
+	blobs, _, err := s.dataPlanBlobs(r.Context(), r, workspace, transfer, manifest, false, false)
 	if err != nil {
 		if errors.Is(err, errDataBackendConfiguration) {
 			httpx.WriteError(w, http.StatusConflict, err.Error())
@@ -707,7 +707,7 @@ func (s *Server) handlePlanDataDownload(w http.ResponseWriter, r *http.Request) 
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	blobs, responseBlobs, err := s.refreshDataPlanBlobs(r.Context(), r, workspace, transfer, false, page)
+	blobs, responseBlobs, _, err := s.refreshDataPlanBlobs(r.Context(), r, workspace, transfer, false, page)
 	if err != nil {
 		if errors.Is(err, errDataBackendConfiguration) {
 			httpx.WriteError(w, http.StatusConflict, err.Error())
@@ -1085,7 +1085,7 @@ func (s *Server) handleRefreshDataTransferAuthorization(w http.ResponseWriter, r
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	blobs, responseBlobs, err := s.refreshDataPlanBlobs(r.Context(), r, workspace, transfer, upload, page)
+	blobs, responseBlobs, origins, err := s.refreshDataPlanBlobs(r.Context(), r, workspace, transfer, upload, page)
 	if err != nil {
 		if errors.Is(err, errDataBackendConfiguration) {
 			httpx.WriteError(w, http.StatusConflict, err.Error())
@@ -1098,7 +1098,7 @@ func (s *Server) handleRefreshDataTransferAuthorization(w http.ResponseWriter, r
 	transfer.PlanBlobs = s.storedDataTransferPlanBlobs(workspace, transfer.Direction, blobs)
 	transfer.ExpiresAt = &expiresAt
 	transfer.Status = model.DataTransferStatusRunning
-	transfer, err = s.store.UpdateDataTransfer(transfer)
+	transfer, err = s.store.UpdateDataTransferUploadOrigins(transfer, origins)
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
@@ -1714,7 +1714,19 @@ func writeDataBlobDownload(w http.ResponseWriter, r *http.Request, file io.ReadS
 	_, _ = io.CopyN(w, file, size)
 }
 
-func (s *Server) dataPlanBlobs(ctx context.Context, r *http.Request, workspace model.DataWorkspace, transfer model.DataTransfer, manifest model.DataManifest, upload bool, authorizeDirect bool) ([]dataTransferPlanBlob, error) {
+func (s *Server) dataPlanBlobs(ctx context.Context, r *http.Request, workspace model.DataWorkspace, transfer model.DataTransfer, manifest model.DataManifest, upload, authorizeDirect bool) ([]dataTransferPlanBlob, []store.DataMultipartUploadOrigin, error) {
+	backend, err := s.store.GetDataBackendForUse(workspace.StorageBackendID, workspace.TenantID, true)
+	if err != nil {
+		return nil, nil, err
+	}
+	objectBackend, err := dataObjectBackendForTransfer(backend)
+	if err != nil {
+		return nil, nil, err
+	}
+	return s.planDataBlobsWithBackend(ctx, r, workspace, transfer, manifest, objectBackend, upload, authorizeDirect)
+}
+
+func (s *Server) planDataBlobsWithBackend(ctx context.Context, r *http.Request, workspace model.DataWorkspace, transfer model.DataTransfer, manifest model.DataManifest, objectBackend *dataObjectBackend, upload, authorizeDirect bool) ([]dataTransferPlanBlob, []store.DataMultipartUploadOrigin, error) {
 	seen := map[string]struct{}{}
 	blobs := []dataTransferPlanBlob{}
 	entries := []model.DataManifestEntry{}
@@ -1726,20 +1738,12 @@ func (s *Server) dataPlanBlobs(ctx context.Context, r *http.Request, workspace m
 		}
 		storedByDigest[digest] = sanitizeDataTransferPlanBlob(stored)
 	}
-	var objectBackend *dataObjectBackend
-	backend, err := s.store.GetDataBackendForUse(workspace.StorageBackendID, workspace.TenantID, true)
-	if err != nil {
-		return nil, err
-	}
-	objectBackend, err = dataObjectBackendForTransfer(backend)
-	if err != nil {
-		return nil, err
-	}
 	knownObjectDigests := map[string]struct{}{}
 	if upload && objectBackend != nil {
+		var err error
 		knownObjectDigests, err = s.dataWorkspaceSnapshotBlobDigests(workspace.ID)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	for _, entry := range manifest.Entries {
@@ -1771,16 +1775,18 @@ func (s *Server) dataPlanBlobs(ctx context.Context, r *http.Request, workspace m
 		entries = append(entries, entry)
 	}
 	if objectBackend != nil && authorizeDirect {
-		if err := s.enrichDirectDataPlanBlobs(ctx, objectBackend, blobs, entries, knownObjectDigests, upload); err != nil {
-			return nil, err
+		origins, err := s.enrichDirectDataPlanBlobs(ctx, objectBackend, blobs, entries, knownObjectDigests, upload)
+		if err != nil {
+			return nil, nil, err
 		}
+		return blobs, origins, nil
 	}
-	return blobs, nil
+	return blobs, nil, nil
 }
 
-func (s *Server) enrichDirectDataPlanBlobs(ctx context.Context, objectBackend *dataObjectBackend, blobs []dataTransferPlanBlob, entries []model.DataManifestEntry, knownObjectDigests map[string]struct{}, upload bool) error {
+func (s *Server) enrichDirectDataPlanBlobs(ctx context.Context, objectBackend *dataObjectBackend, blobs []dataTransferPlanBlob, entries []model.DataManifestEntry, knownObjectDigests map[string]struct{}, upload bool) ([]store.DataMultipartUploadOrigin, error) {
 	if len(blobs) == 0 {
-		return nil
+		return nil, nil
 	}
 	planCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -1788,6 +1794,9 @@ func (s *Server) enrichDirectDataPlanBlobs(ctx context.Context, objectBackend *d
 	jobs := make(chan int)
 	errCh := make(chan error, 1)
 	var wg sync.WaitGroup
+	var origins []store.DataMultipartUploadOrigin
+	var originsMu sync.Mutex
+	configuration := objectBackend.Configuration()
 	worker := func() {
 		defer wg.Done()
 		for idx := range jobs {
@@ -1818,6 +1827,11 @@ func (s *Server) enrichDirectDataPlanBlobs(ctx context.Context, objectBackend *d
 						blob.UploadID = uploadID
 						blob.PartSize = objectstorage.MultipartPartSize
 						blob.Parts = planDataUploadParts(entry.Size, objectstorage.MultipartPartSize)
+						if origin, ok := dataMultipartUploadOrigin(configuration, entry.ObjectKey, uploadID); ok {
+							originsMu.Lock()
+							origins = append(origins, origin)
+							originsMu.Unlock()
+						}
 					} else {
 						blob.UploadMode = model.DataBlobUploadModeSingle
 					}
@@ -1866,7 +1880,7 @@ func (s *Server) enrichDirectDataPlanBlobs(ctx context.Context, objectBackend *d
 		case err := <-errCh:
 			close(jobs)
 			wg.Wait()
-			return err
+			return nil, err
 		case jobs <- idx:
 		}
 	}
@@ -1874,9 +1888,9 @@ func (s *Server) enrichDirectDataPlanBlobs(ctx context.Context, objectBackend *d
 	wg.Wait()
 	select {
 	case err := <-errCh:
-		return err
+		return nil, err
 	default:
-		return nil
+		return origins, nil
 	}
 }
 
@@ -2060,25 +2074,22 @@ func planDataUploadParts(size, partSize int64) []model.DataTransferPart {
 	return parts
 }
 
-func (s *Server) refreshDataPlanBlobs(ctx context.Context, r *http.Request, workspace model.DataWorkspace, transfer model.DataTransfer, upload bool, page dataTransferBlobPage) ([]dataTransferPlanBlob, []dataTransferPlanBlob, error) {
+func (s *Server) refreshDataPlanBlobs(ctx context.Context, r *http.Request, workspace model.DataWorkspace, transfer model.DataTransfer, upload bool, page dataTransferBlobPage) ([]dataTransferPlanBlob, []dataTransferPlanBlob, []store.DataMultipartUploadOrigin, error) {
 	backend, err := s.store.GetDataBackendForUse(workspace.StorageBackendID, workspace.TenantID, true)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	objectBackend, err := dataObjectBackendForTransfer(backend)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
+	}
+	// Use one backend snapshot for both opening and authorizing uploads.
+	blobs, origins, err := s.planDataBlobsWithBackend(ctx, r, workspace, transfer, transfer.Manifest, objectBackend, upload, upload)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	if objectBackend == nil {
-		blobs, err := s.dataPlanBlobs(ctx, r, workspace, transfer, transfer.Manifest, upload, true)
-		if err != nil {
-			return nil, nil, err
-		}
-		return blobs, sliceDataTransferBlobs(blobs, page), nil
-	}
-	blobs, err := s.dataPlanBlobs(ctx, r, workspace, transfer, transfer.Manifest, upload, upload)
-	if err != nil {
-		return nil, nil, err
+		return blobs, sliceDataTransferBlobs(blobs, page), nil, nil
 	}
 	start := page.Offset
 	if start > len(blobs) {
@@ -2089,9 +2100,9 @@ func (s *Server) refreshDataPlanBlobs(ctx context.Context, r *http.Request, work
 		end = len(blobs)
 	}
 	if err := s.refreshDirectDataPlanBlobPage(ctx, objectBackend, blobs, upload, start, end); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return blobs, append([]dataTransferPlanBlob(nil), blobs[start:end]...), nil
+	return blobs, append([]dataTransferPlanBlob(nil), blobs[start:end]...), origins, nil
 }
 
 func (s *Server) refreshDirectDataPlanBlobPage(ctx context.Context, objectBackend *dataObjectBackend, blobs []dataTransferPlanBlob, upload bool, start, end int) error {

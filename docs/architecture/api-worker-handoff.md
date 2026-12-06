@@ -666,8 +666,15 @@ The schema also reserves an ungranted upload-origin ledger. Its exact plan
 version and multipart handle identify one immutable, non-secret commitment
 to the physical location. Only a claimed execution session can resolve that
 commitment for a still-pending cancellation. It does not backfill legacy
-uploads or prove that a newly configured location matches them. Installing
-the ledger does not enable foreground recording or worker provider access.
+uploads or prove that a newly configured location matches them. The API
+records newly opened multipart handles from the actual S3 client's routing
+configuration in the same transaction as the plan. This includes handles
+opened by an authorization refresh, but never merely resumed or supplied by
+a client. Neither credentials nor the commitment enter the HTTP response.
+An unrepresentable placement remains unproven without changing the foreground
+upload contract. An upload created at the provider before an interrupted
+database commit can still require provider lifecycle cleanup; never abort a
+handle on the assumption that an ambiguous database commit failed.
 No worker login, resolver or production entrypoint is installed. The queue
 cannot claim retirement, GC or backup jobs. Only the schema initializer
 commands link the installer; schema installation grants no access and changes

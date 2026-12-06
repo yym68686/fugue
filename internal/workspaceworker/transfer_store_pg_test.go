@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/objectstorage"
 	"fugue/internal/store/contract"
 	"fugue/internal/testpostgres"
 	"fugue/internal/workspacetransferschema"
@@ -79,7 +80,7 @@ func TestTransferExpiryPostgreSQLAdapterFencesAndRetries(t *testing.T) {
 		Bucket: "fixture-bucket", Endpoint: provider.URL, Prefix: "original",
 		Capabilities: model.DataBackendCapabilities{S3Compatible: true},
 		Credentials:  model.DataBackendCredentials{AccessKeyID: "fixture-key", SecretAccessKey: "fixture-secret"}}
-	placement, err := multipartPlacementCommitment(originalBackend, "blob")
+	placement, err := objectstorage.MultipartPlacementCommitment(originalBackend, "blob")
 	if err != nil {
 		t.Fatal(err)
 	}

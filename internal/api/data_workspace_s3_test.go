@@ -41,7 +41,9 @@ func TestDataWorkspaceS3MultipartPlanRefreshAndComplete(t *testing.T) {
 	}))
 	defer s3Server.Close()
 
-	stateStore := newStoreTestDatabase(t, "")
+	const fixture = "workspace-s3-multipart-origin"
+	stateStore := newStoreTestDatabase(t, fixture)
+	db := openStoreTestSQL(t, fixture)
 	if err := stateStore.Init(); err != nil {
 		t.Fatalf("init store: %v", err)
 	}
@@ -60,6 +62,7 @@ func TestDataWorkspaceS3MultipartPlanRefreshAndComplete(t *testing.T) {
 		Bucket:   "bucket",
 		Endpoint: s3Server.URL,
 		Region:   "us-east-1",
+		Prefix:   "uploads",
 		Credentials: model.DataBackendCredentials{
 			AccessKeyID:     "access",
 			SecretAccessKey: "secret",
@@ -104,7 +107,8 @@ func TestDataWorkspaceS3MultipartPlanRefreshAndComplete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read plan: %v", err)
 	}
-	if bytes.Contains(planRaw, []byte(`"manifest"`)) || bytes.Contains(planRaw, []byte(`"plan_blobs"`)) {
+	if bytes.Contains(planRaw, []byte(`"manifest"`)) || bytes.Contains(planRaw, []byte(`"plan_blobs"`)) ||
+		bytes.Contains(planRaw, []byte("placement_sha256")) {
 		t.Fatalf("upload plan response should not echo manifest or plan blobs, got %s", string(planRaw))
 	}
 	var plan dataUploadPlanResponse
@@ -124,6 +128,24 @@ func TestDataWorkspaceS3MultipartPlanRefreshAndComplete(t *testing.T) {
 	if len(storedTransfer.PlanBlobs) != 1 || storedTransfer.PlanBlobs[0].UploadID != "upload-1" || storedTransfer.PlanBlobs[0].Parts[0].UploadURL != "" {
 		t.Fatalf("expected stored transfer to keep only sanitized multipart state, got %+v", storedTransfer.PlanBlobs)
 	}
+	expected, err := objectstorage.MultipartPlacementCommitment(backend, manifest.Entries[0].ObjectKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readOrigin := func() (string, string) {
+		t.Helper()
+		var placement, version string
+		if err := db.QueryRowContext(t.Context(), `
+SELECT placement_sha256,xmin::text FROM fugue_workspace_upload_origin.uploads
+WHERE transfer_id=$1 AND object_key=$2 AND upload_id=$3`, storedTransfer.ID, manifest.Entries[0].ObjectKey, "upload-1").Scan(&placement, &version); err != nil {
+			t.Fatal(err)
+		}
+		return placement, version
+	}
+	firstPlacement, firstOriginVersion := readOrigin()
+	if firstPlacement != expected {
+		t.Fatal("the origin must describe the backend that created the upload")
+	}
 	if listPartsCalls != 1 || !plan.Blobs[0].Parts[0].Completed || plan.Blobs[0].Parts[0].ETag != "etag-1" {
 		t.Fatalf("unexpected initial refreshed parts calls=%d blobs=%+v", listPartsCalls, plan.Blobs)
 	}
@@ -142,7 +164,8 @@ func TestDataWorkspaceS3MultipartPlanRefreshAndComplete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read refresh: %v", err)
 	}
-	if bytes.Contains(refreshRaw, []byte(`"manifest"`)) || bytes.Contains(refreshRaw, []byte(`"plan_blobs"`)) {
+	if bytes.Contains(refreshRaw, []byte(`"manifest"`)) || bytes.Contains(refreshRaw, []byte(`"plan_blobs"`)) ||
+		bytes.Contains(refreshRaw, []byte("placement_sha256")) {
 		t.Fatalf("upload refresh response should not echo manifest or plan blobs, got %s", string(refreshRaw))
 	}
 	var refresh struct {
@@ -155,6 +178,9 @@ func TestDataWorkspaceS3MultipartPlanRefreshAndComplete(t *testing.T) {
 	}
 	if listPartsCalls != 2 || !refresh.Blobs[0].Parts[0].Completed || refresh.Blobs[0].Parts[0].ETag != "etag-1" {
 		t.Fatalf("unexpected refreshed parts calls=%d blobs=%+v", listPartsCalls, refresh.Blobs)
+	}
+	if placement, version := readOrigin(); placement != expected || version != firstOriginVersion || createMultipartCalls != 1 {
+		t.Fatal("refresh must not recreate or rewrite the origin of an existing upload")
 	}
 
 	completeBody, _ := json.Marshal(map[string]any{"sha256": manifest.Entries[0].SHA256, "upload_id": "upload-1", "parts": refresh.Blobs[0].Parts[:1]})
@@ -171,6 +197,42 @@ func TestDataWorkspaceS3MultipartPlanRefreshAndComplete(t *testing.T) {
 	}
 	if completeCalls != 1 {
 		t.Fatalf("expected complete multipart call, got %d", completeCalls)
+	}
+
+	// A previous plan request can stop after saving the intent but before
+	// persisting its handles. A later refresh creates, and must record, a new
+	// upload rather than treating it as an existing checkpoint.
+	recoverManifest := model.NormalizeDataManifest(model.DataManifest{Entries: []model.DataManifestEntry{{
+		AssetName: "data", RelativePath: "interrupted.bin", Kind: model.DataManifestEntryKindFile,
+		Size: objectstorage.MultipartPartSize + 1, SHA256: strings.Repeat("b", 64),
+	}}})
+	recoverTransfer, err := stateStore.CreateDataTransfer(model.DataTransfer{
+		WorkspaceID: workspace.ID, Direction: model.DataTransferDirectionUpload,
+		Status: model.DataTransferStatusPlanned, Source: "cli", Target: backend.ID, Manifest: recoverManifest,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recoverReq, _ := http.NewRequest(http.MethodPost, httpServer.URL+"/v1/data/transfers/"+recoverTransfer.ID+"/refresh", nil)
+	recoverReq.Header.Set("Authorization", "Bearer "+secret)
+	recoverResp, err := http.DefaultClient.Do(recoverReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer recoverResp.Body.Close()
+	if recoverResp.StatusCode != http.StatusOK || createMultipartCalls != 2 {
+		t.Fatalf("refresh did not resume the interrupted plan: status=%d, creates=%d", recoverResp.StatusCode, createMultipartCalls)
+	}
+	var recovered string
+	recoverKey := recoverManifest.Entries[0].ObjectKey
+	expectRecovered, err := objectstorage.MultipartPlacementCommitment(backend, recoverKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRowContext(t.Context(), `
+SELECT placement_sha256 FROM fugue_workspace_upload_origin.uploads
+WHERE transfer_id=$1 AND object_key=$2 AND upload_id='upload-1'`, recoverTransfer.ID, recoverKey).Scan(&recovered); err != nil || recovered != expectRecovered {
+		t.Fatalf("refresh did not commit the new upload origin: %v", err)
 	}
 }
 

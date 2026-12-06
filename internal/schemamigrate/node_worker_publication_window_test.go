@@ -3,6 +3,7 @@ package schemamigrate
 import (
 	"context"
 	"database/sql"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -49,14 +50,27 @@ func TestNodeWorkerPublicationWindowMigration(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer db.Close()
-		if _, err := db.ExecContext(ctx, `CREATE TABLE fugue_node_worker_publication_windows (unexpected text)`); err != nil {
+		// The CI template is already initialized by MigrateAll. Isolate the
+		// cold/partial schema cases from its correctly installed public tables.
+		const schema = "node_worker_publication_partial"
+		if _, err := db.ExecContext(ctx, `CREATE SCHEMA node_worker_publication_partial`); err != nil {
 			t.Fatal(err)
 		}
-		if err := MigrateNodeWorkerPublicationWindow(ctx, dsn); err == nil || !strings.Contains(err.Error(), "incomplete") {
+		if _, err := db.ExecContext(ctx, `CREATE TABLE node_worker_publication_partial.fugue_node_worker_publication_windows (unexpected text)`); err != nil {
+			t.Fatal(err)
+		}
+		scoped, err := url.Parse(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		params := scoped.Query()
+		params.Set("search_path", schema)
+		scoped.RawQuery = params.Encode()
+		if err := MigrateNodeWorkerPublicationWindow(ctx, scoped.String()); err == nil || !strings.Contains(err.Error(), "incomplete") {
 			t.Fatalf("partial schema was adopted: %v", err)
 		}
 		var absent bool
-		if err := db.QueryRowContext(ctx, `SELECT to_regclass('fugue_node_worker_publication_settlements') IS NULL`).Scan(&absent); err != nil || !absent {
+		if err := db.QueryRowContext(ctx, `SELECT to_regclass('node_worker_publication_partial.fugue_node_worker_publication_settlements') IS NULL`).Scan(&absent); err != nil || !absent {
 			t.Fatalf("migration should leave partial schema untouched: absent=%v, err=%v", absent, err)
 		}
 	})

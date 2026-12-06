@@ -23,17 +23,24 @@ func OpenS3(backend model.DataBackend) (model.DataBackend, *s3.Client, error) {
 	if strings.TrimSpace(backend.Credentials.AccessKeyID) == "" || strings.TrimSpace(backend.Credentials.SecretAccessKey) == "" {
 		return backend, nil, fmt.Errorf("data backend %s has no access key credentials configured", backend.Name)
 	}
-	region := strings.TrimSpace(backend.Region)
-	if region == "" {
-		region = "auto"
-	}
 	opts := s3.Options{
-		Region:       region,
+		Region:       s3Region(backend.Region),
 		Credentials:  credentials.NewStaticCredentialsProvider(backend.Credentials.AccessKeyID, backend.Credentials.SecretAccessKey, backend.Credentials.Token),
 		UsePathStyle: strings.TrimSpace(backend.Endpoint) != "",
 	}
-	if endpoint := strings.TrimRight(strings.TrimSpace(backend.Endpoint), "/"); endpoint != "" {
+	if endpoint := s3Endpoint(backend.Endpoint); endpoint != "" {
 		opts.BaseEndpoint = aws.String(endpoint)
 	}
 	return backend, s3.New(opts), nil
+}
+
+func s3Region(region string) string {
+	if region = strings.TrimSpace(region); region != "" {
+		return region
+	}
+	return "auto"
+}
+
+func s3Endpoint(endpoint string) string {
+	return strings.TrimRight(strings.TrimSpace(endpoint), "/")
 }

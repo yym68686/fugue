@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/objectstorage"
 	"fugue/internal/store/contract"
 )
 
@@ -131,7 +132,7 @@ func (s PostgreSQLTransferExpiry) PrepareIdleTransfer(ctx context.Context, claim
 			return TransferCleanup{}, ErrIncomplete
 		}
 		for i, handle := range cleanup.Multipart {
-			got, err := multipartPlacementCommitment(backend, handle.ObjectKey)
+			got, err := objectstorage.MultipartPlacementCommitment(backend, handle.ObjectKey)
 			if err != nil || got != placements[i] {
 				return TransferCleanup{}, ErrIncomplete
 			}

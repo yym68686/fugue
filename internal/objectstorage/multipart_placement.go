@@ -1,4 +1,4 @@
-package workspaceworker
+package objectstorage
 
 import (
 	"crypto/sha256"
@@ -11,22 +11,21 @@ import (
 	"unicode/utf8"
 
 	"fugue/internal/model"
-	"fugue/internal/objectstorage"
 )
 
-// multipartPlacementCommitment binds a logical multipart handle to the
-// non-secret routing inputs used by objectstorage.OpenS3. The cleanup credential may be
+// MultipartPlacementCommitment binds a logical multipart handle to the
+// non-secret routing inputs used by OpenS3. The cleanup credential may be
 // rotated or narrower than the upload credential; routing inputs may not.
 // This is a location comparison, not a proof of the credential's scope.
-func multipartPlacementCommitment(backend model.DataBackend, objectKey string) (string, error) {
+func MultipartPlacementCommitment(backend model.DataBackend, objectKey string) (string, error) {
 	invalid := errors.New("multipart upload placement is not canonical")
-	if backend.ID == "" || !objectstorage.SupportsDirectStorage(backend) ||
+	if backend.ID == "" || !SupportsDirectStorage(backend) ||
 		backend.Bucket != strings.TrimSpace(backend.Bucket) || backend.Bucket == "" {
 		return "", invalid
 	}
 	prefix := strings.Trim(strings.TrimSpace(backend.Prefix), "/")
-	physical := objectstorage.PhysicalKey(prefix, objectKey)
-	logical, ok := objectstorage.LogicalKey(prefix, physical)
+	physical := PhysicalKey(prefix, objectKey)
+	logical, ok := LogicalKey(prefix, physical)
 	if !ok || (prefix != "" && path.Clean(prefix) != prefix) || prefix == "." || prefix == ".." || strings.HasPrefix(prefix, "../") ||
 		logical != objectKey || objectKey == "." || objectKey == ".." ||
 		strings.HasPrefix(objectKey, "../") || len(objectKey) > 1024 || len(physical) > 1024 || !utf8.ValidString(physical) {
@@ -34,11 +33,7 @@ func multipartPlacementCommitment(backend model.DataBackend, objectKey string) (
 	}
 	// Use the exact OpenS3 normalization. A future routing change needs a
 	// versioned commitment, not reinterpretation of existing records.
-	endpoint := strings.TrimRight(strings.TrimSpace(backend.Endpoint), "/")
-	region := strings.TrimSpace(backend.Region)
-	if region == "" {
-		region = "auto"
-	}
+	endpoint, region := s3Endpoint(backend.Endpoint), s3Region(backend.Region)
 	if endpoint == "" && strings.TrimSpace(backend.Endpoint) != "" {
 		return "", invalid
 	}
