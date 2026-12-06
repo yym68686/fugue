@@ -372,9 +372,11 @@ label, and neither uses `nodes/proxy` or falls back to it. The existing
 kubelet and cAdvisor jobs remain in use until coverage is verified.
 
 For managed Edge nodes, a worker comparison must explicitly declare the Edge
-group and workload class as well as the node identity. The verifier requires
-an owned, ready Edge in that declared group without an internal placement
-label, and rechecks both node identities after receiving fresh samples.
+group, workload class, and owning tenant as well as the node identity. The
+verifier requires an owned, ready Edge in that declared group without an
+internal placement label and with exactly the matching blocking tenant taint.
+Only the relay tolerates that exact taint and selects the same tenant label;
+the verifier rechecks both node identities after receiving fresh samples.
 The relay still binds only the node's private CNI bridge, and the scraper
 remains on the internal pool. No Edge placement or public listener changes
 are part of the comparison.

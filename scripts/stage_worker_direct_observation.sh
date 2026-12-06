@@ -10,8 +10,9 @@ state=$(jq -er '.state | strings | select(.=="compare" or .=="paused")' "$config
 jq -e '.schema == "fugue-worker-observation/v1" and
   ((del(.comparisonAttempt, .edge) | keys) == ["relayRevision", "release", "schema", "state", "values"]) and
   (if has("edge") then
-    (.edge | type=="object" and keys==["group", "workload"] and
+    (.edge | type=="object" and keys==["group", "tenant", "workload"] and
       (.group | type=="string" and length<=63 and test("^edge-group-[a-z0-9]+(-[a-z0-9]+)*$")) and
+      (.tenant | type=="string" and test("^tenant_[a-zA-Z0-9_-]{1,56}$")) and
       (.workload=="static" or .workload=="dynamic"))
    else true end) and
   (if has("comparisonAttempt") then .state == "compare" and
@@ -115,8 +116,11 @@ kube -n "$ns" get deploy fugue-direct-observation-relay -o json | jq -e --arg im
   .status.observedGeneration==.metadata.generation and .spec.template.metadata.annotations["fugue.pro/oci-revision"]==$rev and
   any(.spec.template.spec.containers[]; .name=="relay" and .image==$image)' >/dev/null
 bash scripts/verify_worker_direct_observation.sh "$config" --preflight
+edge_tenant=$(jq -r '.edge.tenant // ""' "$config")
 helm template "$stem" deploy/helm/fugue-direct-observation --namespace "$ns" -f "$values" |
-  kube annotate --local -f - "fugue.pro/worker-observation-release=$stem" -o yaml >"$tmp/candidate.yaml"
+  kube annotate --local -f - "fugue.pro/worker-observation-release=$stem" -o json |
+  jq -se --arg tenant "$edge_tenant" --arg relay "$stem-direct-observation-relay" \
+    -f scripts/worker_direct_observation_placement.jq >"$tmp/candidate.yaml"
 
 resources="$tmp/candidate.yaml"
 for obj in "configmap/$stem-direct-observation-scrape" "serviceaccount/$stem-direct-observation-kubelet" \

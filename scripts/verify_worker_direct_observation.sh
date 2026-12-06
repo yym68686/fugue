@@ -11,6 +11,7 @@ release=$(jq -er .release "$config")
      ( $# == 3 && "$mode" == --verify && "$not_before" =~ ^[0-9]{10}$ ) ) ]]
 values=$(jq -ce .values "$config")
 edge=$(jq -c 'if has("edge") then .edge else {} end' "$config")
+edge_tenant=$(jq -r '.tenant // ""' <<<"$edge")
 if [[ "$mode" == --verify ]]; then
   # Allow small clock differences, but never accept an older run's samples.
   now=$(date +%s)
@@ -82,9 +83,12 @@ fi
 for role in relay scraper; do
   case "$role" in relay) host=$node; pinned=$image ;; scraper) host=$scraper; pinned=$scraper_image ;; esac
   kubectl --request-timeout=65s -n "$system" rollout status "deployment/$deployment-$role" --timeout=60s
-  kube -n "$system" get deployment "$deployment-$role" -o json | jq -e --arg host "$host" --arg image "$pinned" --arg role "$role" '
+  kube -n "$system" get deployment "$deployment-$role" -o json | jq -e --arg host "$host" --arg image "$pinned" --arg role "$role" --arg tenant "$edge_tenant" '
     .metadata.generation==.status.observedGeneration and .status.readyReplicas==1 and .status.updatedReplicas==1 and
-    .spec.template.spec.nodeSelector["kubernetes.io/hostname"]==$host and
+    (.spec.template.spec | if $role=="relay" and $tenant!="" then
+      .nodeSelector=={"kubernetes.io/hostname":$host,"fugue.io/tenant-id":$tenant} and
+      .tolerations==[{key:"fugue.io/tenant",operator:"Equal",value:$tenant,effect:"NoSchedule"}]
+     else .nodeSelector=={"kubernetes.io/hostname":$host} and (.tolerations//[])==[] end) and
     .spec.template.spec.automountServiceAccountToken==false and
     any(.spec.template.spec.containers[]; .name==$role and .image==$image and
       ($role=="scraper" or (.args|index("--kubelet-only")!=null)))' >/dev/null

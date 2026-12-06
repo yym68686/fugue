@@ -1,9 +1,9 @@
 {
   "schema": "fugue-worker-observation/v1",
-  "state": "compare",
+  "state": "paused",
   "release": "fugue-worker-metrics-07",
   "relayRevision": "645258c2439bb71455aee5a430505b2039e1c601",
-  "edge": {"group": "edge-group-country-us", "workload": "static"},
+  "edge": {"group": "edge-group-country-us", "tenant": "tenant_1774393589_e35b60a6fc11", "workload": "static"},
   "values": {
     "enabled": true,
     "relay": {

@@ -186,25 +186,27 @@ class WorkerObservationTest(unittest.TestCase):
 
     def test_edge_declaration_is_exact_even_on_the_pause_path(self):
         self.state.write_text("{}")
-        for edge in (None, {}, {"group": "any", "workload": "static"},
-                     {"group": "edge-group-fixture", "workload": "*"},
-                     {"group": "edge-group-fixture", "workload": "dynamic", "allow": True}):
+        declared = {"group": "edge-group-fixture", "tenant": "tenant_fixture", "workload": "static"}
+        for edge in (None, {}, {"group": "edge-group-fixture", "workload": "static"},
+                     declared | {"group": "any"}, declared | {"tenant": "*"},
+                     declared | {"workload": "*"}, declared | {"allow": True}):
             with self.subTest(edge=edge):
                 result = self.run_stage(FIXTURE | {"edge": edge})
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(result.stdout + result.stderr, "")
-        result = self.run_stage(FIXTURE | {"edge": {"group": "edge-group-fixture", "workload": "static"}})
+        result = self.run_stage(FIXTURE | {"edge": declared})
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_node_binding_keeps_edge_and_internal_admission_distinct(self):
         fixture = FIXTURE["values"]
         relay, scraper = fixture["relay"], fixture["scraper"]
         internal = {"fugue.io/shared-pool": "internal"}
-        declared = {"group": "edge-group-fixture", "workload": "static"}
+        declared = {"group": "edge-group-fixture", "tenant": "tenant_fixture", "workload": "static"}
+        taint = {"key": "fugue.io/tenant", "value": declared["tenant"], "effect": "NoSchedule"}
         edge_labels = {
             "fugue.io/role.edge": "true", "fugue.io/node-health": "ready",
             "fugue.io/edge-location-status": "ready", "fugue.io/edge-group-id": declared["group"],
-            "fugue.io/edge-workload": declared["workload"],
+            "fugue.io/edge-workload": declared["workload"], "fugue.io/tenant-id": declared["tenant"],
         }
 
         def node(name, uid, labels):
@@ -218,24 +220,30 @@ class WorkerObservationTest(unittest.TestCase):
             }
 
         uid = relay["kubeletNodeUID"]
-        for labels, edge, expected, changes in (
-            (internal, {}, True, {}),
-            (edge_labels, declared, True, {}),
-            (edge_labels, {}, False, {}),
-            (edge_labels, None, False, {}),
-            (internal, declared, False, {}),
-            (edge_labels | internal, declared, False, {}),
-            (edge_labels | {"fugue.io/edge-workload": "dynamic"}, declared, False, {}),
-            (edge_labels | {"fugue.io/edge-group-id": "edge-group-other"}, declared, False, {}),
-            (edge_labels | {"fugue.io/edge-location-status": "pending"}, declared, False, {}),
-            (edge_labels | {"fugue.io/node-mode": "byo"}, declared, False, {}),
-            (edge_labels | {"node-role.kubernetes.io/etcd": "true"}, declared, False, {}),
-            (edge_labels | {"node-role.kubernetes.io/control-plane": "true"}, declared, False, {}),
-            (edge_labels, declared, False, {"uid": "replaced"}),
+        for labels, edge, expected, changes, taints in (
+            (internal, {}, True, {}, []),
+            (internal, {}, False, {}, [taint]),
+            (edge_labels, declared, True, {}, [taint]),
+            (edge_labels, declared, False, {}, []),
+            (edge_labels, declared, False, {}, [taint | {"value": "tenant_other"}]),
+            (edge_labels, declared, False, {}, [taint, {"key": "unrelated", "effect": "NoExecute"}]),
+            (edge_labels | {"fugue.io/tenant-id": "tenant_other"}, declared, False, {}, [taint]),
+            (edge_labels, {}, False, {}, [taint]),
+            (edge_labels, None, False, {}, [taint]),
+            (internal, declared, False, {}, [taint]),
+            (edge_labels | internal, declared, False, {}, [taint]),
+            (edge_labels | {"fugue.io/edge-workload": "dynamic"}, declared, False, {}, [taint]),
+            (edge_labels | {"fugue.io/edge-group-id": "edge-group-other"}, declared, False, {}, [taint]),
+            (edge_labels | {"fugue.io/edge-location-status": "pending"}, declared, False, {}, [taint]),
+            (edge_labels | {"fugue.io/node-mode": "byo"}, declared, False, {}, [taint]),
+            (edge_labels | {"node-role.kubernetes.io/etcd": "true"}, declared, False, {}, [taint]),
+            (edge_labels | {"node-role.kubernetes.io/control-plane": "true"}, declared, False, {}, [taint]),
+            (edge_labels, declared, False, {"uid": "replaced"}, [taint]),
         ):
-            with self.subTest(labels=labels, edge=edge, changes=changes):
+            with self.subTest(labels=labels, edge=edge, changes=changes, taints=taints):
                 selected = node(relay["node"], uid, labels)
                 selected["metadata"].update(changes)
+                selected["spec"] = {"taints": taints}
                 collector = node(scraper["node"], scraper["nodeUID"], internal)
                 cmd = ["jq", "-e", "--arg", "n", relay["node"], "--arg", "a", uid,
                        "--arg", "s", scraper["node"], "--arg", "b", scraper["nodeUID"],
@@ -243,6 +251,35 @@ class WorkerObservationTest(unittest.TestCase):
                 result = subprocess.run(cmd, cwd=ROOT, input=json.dumps({"items": [collector, selected]}),
                                         text=True, capture_output=True, timeout=5)
                 self.assertEqual(result.returncode, 0 if expected else 1, result.stderr)
+
+    def test_render_changes_only_one_exact_relay_placement(self):
+        def deployment(name):
+            return {"kind": "Deployment", "metadata": {"name": name},
+                    "spec": {"template": {"spec": {"nodeSelector": {"kubernetes.io/hostname": name}}}}}
+
+        relay, scraper = deployment(RELAY), deployment(SCRAPER)
+        resources = [relay, scraper, *({"kind": kind} for kind in (
+            "ConfigMap", "ServiceAccount", "ClusterRole", "ClusterRoleBinding",
+        ))]
+        cmd = ["jq", "-se", "--arg", "tenant", "tenant_fixture", "--arg", "relay", RELAY,
+               "-f", "scripts/worker_direct_observation_placement.jq"]
+
+        def render(items):
+            return subprocess.run(cmd, cwd=ROOT, input="\n".join(map(json.dumps, items)),
+                                  text=True, capture_output=True, timeout=5)
+
+        output = render(resources)
+        self.assertEqual(output.returncode, 0, output.stderr)
+        live = json.loads(output.stdout)["items"]
+        self.assertEqual(live[1:], resources[1:])
+        pod = live[0]["spec"]["template"]["spec"]
+        self.assertEqual(pod["nodeSelector"], {"kubernetes.io/hostname": RELAY, "fugue.io/tenant-id": "tenant_fixture"})
+        self.assertEqual(pod["tolerations"], [
+            {"key": "fugue.io/tenant", "operator": "Equal", "value": "tenant_fixture", "effect": "NoSchedule"},
+        ])
+        self.assertNotEqual(render([relay, relay, *resources[2:]]).returncode, 0)
+        relay["spec"]["template"]["spec"]["tolerations"] = [{"operator": "Exists"}]
+        self.assertNotEqual(render(resources).returncode, 0)
 
     def test_failure_snapshot_keeps_only_bounded_diagnostic_fields(self):
         prefix = "fugue-kubernetes-"

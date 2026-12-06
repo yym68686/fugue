@@ -21,7 +21,8 @@ stage_worker=scripts/stage_worker_direct_observation.sh
 verify_worker=scripts/verify_worker_direct_observation.sh
 worker_support=( "$stage_worker" "$verify_worker" deploy/helm/fugue-direct-observation
                  scripts/provision_direct_observation_tls.sh scripts/test_worker_direct_observation.py
-                 scripts/worker_direct_observation_targets.jq scripts/worker_direct_observation_nodes.jq )
+                 scripts/worker_direct_observation_targets.jq scripts/worker_direct_observation_nodes.jq
+                 scripts/worker_direct_observation_placement.jq )
 scrape=( "$dir" deploy/helm/fugue/files/fugue-traffic-publication-rules.yml
          scripts/reconcile_prometheus_scrape_policy.py ":(exclude)$storage" ":(exclude)$authority" ":(exclude)$canary" ":(exclude)$baseline" ":(exclude)$standby"
          ":(exclude,glob)$dir/worker-direct-observation-*.json" )
@@ -81,10 +82,23 @@ if "$run_workers"; then
     [[ -f "$config" ]] || continue
     if ! git diff --quiet "$base" HEAD -- "$config"; then candidates+=("$config"); fi
   done
-  # Independent changes preserve the single runner's bounded release budget.
-  [[ ${#candidates[@]} == 1 ]]
-  config=${candidates[0]}
-  git diff --exit-code HEAD origin/main -- "$workflow" "$driver" "$config" "${worker_support[@]}"
+  # At most one new comparison; an already-paused predecessor can be
+  # reconciled first in the same push without reopening its credential grant.
+  [[ ${#candidates[@]} == 1 || ${#candidates[@]} == 2 ]]
+  paused=() compare=()
+  for config in "${candidates[@]}"; do
+    case "$(jq -er .state "$config")" in
+      paused) paused+=("$config") ;;
+      compare) compare+=("$config") ;;
+      *) exit 1 ;;
+    esac
+  done
+  [[ ${#paused[@]} -le 1 && ${#compare[@]} -le 1 ]]
+  git diff --exit-code HEAD origin/main -- "$workflow" "$driver" "${candidates[@]}" "${worker_support[@]}"
   python3 -B -m unittest scripts.test_worker_direct_observation
-  bash "$stage_worker" "$config"
+  for config in ${paused[@]+"${paused[@]}"} ${compare[@]+"${compare[@]}"}; do
+    git fetch origin main
+    git diff --exit-code HEAD origin/main -- "$workflow" "$driver" "${candidates[@]}" "${worker_support[@]}"
+    bash "$stage_worker" "$config"
+  done
 fi
