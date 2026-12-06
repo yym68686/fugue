@@ -385,6 +385,18 @@ def serving(declared, fingerprint, *, observed=None):
     return True
 
 
+def verify_active_readers(active, declared, verifier):
+    """Check the real listener identity and authenticated checkpoint without a write."""
+    from scripts import publish_platform_acme_lease as publisher
+
+    build_acme_verifier(verifier)
+    selected = publisher.validate_config(json.loads(active.read_text()), declared, active=True)
+    with ThreadPoolExecutor(max_workers=len(selected["readers"])) as pool:
+        list(pool.map(lambda item: publisher.reader(selected, item, verifier, require_selected=True),
+                      selected["readers"]))
+    print("Verified selected platform ACME readers and signed checkpoints (read-only)", flush=True)
+
+
 def renew(declaration, revision, home):
     declared = config(declaration)
     cluster = Cluster(declared)
@@ -395,21 +407,17 @@ def renew(declaration, revision, home):
         old = cluster.secret()
         current = certificate_info(base64.b64decode(old["data"]["tls.crt"]),
                                    base64.b64decode(old["data"]["tls.key"]), declared, work)
+        active = declaration.with_name("readers-active.json")
+        signed = active.is_file()
+        if signed:
+            # Run even when there is nothing to issue, so listener or checkpoint
+            # drift can be caught before entering the renewal horizon.
+            verify_active_readers(active, declared, work / "verify-acme")
         if current and current["fresh"]:
             fingerprint = current["fingerprint"]
             print("Existing TLS Secret meets the renewal horizon; no issuance requested", flush=True)
         else:
-            active = declaration.with_name("readers-active.json")
-            if active.is_file():
-                # Fail before spending an ACME order if the defended public
-                # selection does not match the deployed reader declaration.
-                build_acme_verifier(work / "verify-acme")
-                from scripts import publish_platform_acme_lease as publisher
-                selected = publisher.validate_config(json.loads(active.read_text()), declared, active=True)
-                with ThreadPoolExecutor(max_workers=len(selected["readers"])) as pool:
-                    list(pool.map(lambda item: publisher.reader(selected, item, work / "verify-acme",
-                                                               require_selected=True), selected["readers"]))
-            with (nullcontext(None) if active.is_file() else cluster.tunnel()) as port:
+            with (nullcontext(None) if signed else cluster.tunnel()) as port:
                 if port is not None:
                     request(port, "GET", CHALLENGES + "?zone=" + declared["domain"])
                 certificate, key = issue(declared, home, work, port, declaration)

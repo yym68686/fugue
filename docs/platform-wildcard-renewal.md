@@ -6,12 +6,13 @@ developer workstation's ACME cron job or the tenant TLS issuance policy.
 
 The `platform_wildcard_renewal` job in `ci.yml` runs when its declared inputs
 change on main and on the daily scheduled workflow. It checks the exact live
-namespace, API Service and TLS Secret identities. A certificate with at least
+namespace and TLS Secret identities. A certificate with at least
 30 days remaining, the expected names, matching key and valid chain is not
-reissued. When renewed, the job uses the authenticated Kubernetes API tunnel
-to reach the existing ACME challenge API even if public HTTPS is unavailable.
+reissued. Production uses the independent signed TXT path declared by
+`readers-active.json`. Without that opt-in, the legacy path pins the API
+Service and uses an authenticated Kubernetes tunnel to reach the challenge API.
 Only the declared certificate's DNS-01 leases are submitted; both transports
-on all declared authorities must serve the exact token. The CA client is
+on all declared authorities must serve the exact current tokens. The CA client is
 pinned by revision and content digest, and its private account state persists
 on the production runner.
 
@@ -25,20 +26,17 @@ issuance, predecessor, or serving check fails, use its specific failure to
 diagnose the next transition; never disable hostname or trust validation.
 The ACME account files and key are not workflow artifacts or log output.
 
-An HTTP 201 from the challenge API only means that a lease was stored. The
-current publication path compiles it into the signed DNS release; it is not
-an independent recovery transport. If the producers cannot advance a
-verified baseline or the authorities do not publish the new value, the job
-fails without replacing the Secret, even if the Secret is expired. Diagnose
-the first missing DNS publication before retrying issuance.
+In the legacy path, an HTTP 201 from the challenge API only means that a lease
+was stored. It must still be compiled into the signed business DNS release.
+Neither path replaces the Secret unless the CA issues a verified pair. Diagnose
+the first missing DNS publication or serving transition before retrying.
 
 ### Independent TXT reader capability
 
 An artifact-backed DNS reader can opt into a separate recovery lease with
 `FUGUE_DNS_PLATFORM_ACME_LEASE_FILE` (an absolute path to the projected
 document) and `FUGUE_DNS_PLATFORM_ACME_PUBLIC_KEY` (standard Base64 Ed25519 public
-key). With neither setting the capability is disabled. No production
-declaration currently turns it on.
+key). With neither setting the capability is disabled.
 
 The outer JSON contains Base64 `payload` and `signature`. The dedicated key
 signs the literal bytes `fugue/platform-acme-txt/v1` followed by one NUL byte
@@ -51,7 +49,7 @@ checkpoint. An explicit non-ACME record, conflicting CNAME or more specific
 zone prevents the overlay. Other queries and the normal release and readiness
 paths do not consult the lease.
 
-This is a reader capability, not a renewal publisher or transport handoff.
+Installing the reader alone neither publishes leases nor hands off transport.
 An explicit initial `signer.json` declaration selects provisioning alone in
 the wildcard lane. It does not order a certificate or write cluster state.
 It generates a dedicated Ed25519 key in the runner's private state directory,
@@ -59,7 +57,7 @@ or reads the already provisioned generation. Only the public key and workflow
 revision are reported, after successful sign/verify on an expired synthetic
 lease for a reserved name. Scheduled renewal does not provision or rotate keys.
 Before activation, pin that public key in the reader and writer declarations.
-Activation still needs a namespace-scoped data projection and a verified
+Activation uses a namespace-scoped data projection and a verified
 rollout that preserves existing authority and connections. Do not pass a
 platform artifact signing key as the lease signer,
 rewrite the serving checkpoint, or use the lease as a health check for
@@ -99,6 +97,16 @@ public UDP/TCP authority for all live values in the current ACME order before
 returning. The existing trust-chain, certificate names, matching private key,
 Secret compare-and-swap and normal public HTTPS checks still apply.
 
+Do not retire or replace a selected authority without accounting for the exact
+image and Service identities pinned by `readers-active.json`. A changed
+selection must have its own verified handoff evidence and a matching active
+declaration. Daily runs check the selected reader and signed checkpoint even
+when no new certificate is needed. That check is read-only: it does not
+publish a TXT or contact the CA.
+An expired DNS checkpoint still cannot authorize a lease. This mechanism
+isolates renewal from business readiness, not from authoritative DNS liveness
+or signed checkpoint custody.
+
 ## Shared public ingress reliability contract
 
 Certificate rotation is scheduled maintenance, not disaster recovery. Start
@@ -128,3 +136,30 @@ Track recursive DNS failure caching separately. Exercise a missing release
 runner, broken public DNS and failed business HTTPS in isolated rehearsals;
 never use certificate trust bypass or an unverified route as an acceptance
 signal. These are design requirements, not yet a measured production SLO.
+
+### Read-only rehearsal observer
+
+Run the same reviewed checkout and probe declaration on independent external
+stations in the two required regions, outside the production runner and the
+ingress nodes. Start them before the trial and keep their full JSONL output.
+For example, first validate a steady-state baseline using the current leaf:
+
+```sh
+python3 -B -m scripts.measure_public_ingress_recovery \
+  deploy/environments/production/platform-wildcard/renewal.json \
+  --trial example-baseline --site external-us --mode baseline \
+  --fingerprint "$CURRENT_LEAF_SHA256"
+```
+
+Use `--mode rotation --fingerprint "$OLD" --fingerprint "$NEXT" --successor
+"$NEXT"` for an authorized rotation. Use `--mode recovery` with the permitted
+current and standby leaf pins for an isolated failure rehearsal. The observer
+opens a fresh hostname-verified TLS connection at each declared address for
+each original business hostname. It neither switches traffic nor injects a
+fault. Compare matching trial IDs, declaration digests, and approved pins,
+and retain separate evidence that the runner and business DNS dependency
+really were unavailable. A successful baseline is not a rotation or failover
+result; an unobserved fault, absent recovery, or missing station is not a pass.
+For an observed recovery trial use the larger of the two station bounds and
+report the sample count and P99 over repeated trials. Measure recursive DNS
+separately without pinning the ingress address.

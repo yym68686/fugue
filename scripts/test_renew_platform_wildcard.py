@@ -119,16 +119,26 @@ class RenewalTests(unittest.TestCase):
     def test_fresh_live_certificate_never_requests_ca(self):
         current = {"fingerprint": "existing", "fresh": True}
         old = {"data": {"tls.crt": "Y2VydA==", "tls.key": "a2V5"}}
-        with patch.object(renewal, "config", return_value=declared()), \
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(renewal, "config", return_value=declared()), \
                 patch.object(renewal, "Cluster") as cluster, \
                 patch.object(renewal, "fence"), \
                 patch.object(renewal, "certificate_info", return_value=current), \
                 patch.object(renewal, "observe_https", return_value=[]), \
                 patch.object(renewal, "serving", return_value=True), \
+                patch.object(renewal, "verify_active_readers") as verify, \
                 patch.object(renewal, "issue") as issue, \
                 redirect_stdout(StringIO()):
             cluster.return_value.secret.return_value = old
-            renewal.renew(Path("declaration.json"), "1" * 40, Path("/not-used"))
+            declaration = Path(tmp) / "renewal.json"
+            active = declaration.with_name("readers-active.json")
+            active.touch()
+            renewal.renew(declaration, "1" * 40, Path(tmp))
+            verify.assert_called_once()
+            self.assertEqual(verify.call_args.args[:2], (active, declared()))
+            verify.side_effect = renewal.RenewalError("selected reader drift")
+            with self.assertRaisesRegex(renewal.RenewalError, "selected reader drift"):
+                renewal.renew(declaration, "1" * 40, Path(tmp))
             issue.assert_not_called()
             cluster.return_value.publish.assert_not_called()
 

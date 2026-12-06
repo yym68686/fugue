@@ -34,6 +34,7 @@ test:
 	python3 -m unittest scripts.test_front_activation_witness
 	python3 -m unittest scripts.test_check_unselected_front_roll
 	python3 -m unittest scripts.test_observe_dns_failure_timeline
+	python3 -m unittest scripts.test_measure_public_ingress_recovery
 	python3 -m unittest scripts.test_observe_managed_ssh_front
 	python3 -m unittest scripts.test_select_managed_ssh_transport
 	python3 -m unittest scripts.test_publish_storage_policy
