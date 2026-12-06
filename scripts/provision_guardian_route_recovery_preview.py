@@ -1,4 +1,4 @@
-"""Provision only the read capability for Guardian's route schedule comparison."""
+"""Provision an isolated database login for Guardian route schedule comparison."""
 
 import argparse
 import json
@@ -13,13 +13,26 @@ ROLE = "fugue_guardian_route_preview"
 SECRET = "fugue-guardian-route-preview-database"
 SQL_SCHEMA = "fugue_platform_ownership"
 SIGNATURES = ("read_route_projection_v1()", "preview_route_last_attempt_v1(text)")
+INSTALLER_SCHEMA = "fugue.guardian-route-projection-installer-database/v1"
+INSTALLER_ROLE = "fugue_guardian_route_projection_installer"
+INSTALLER_SECRET = "fugue-guardian-route-projection-installer-database"
+INSTALLER_SIGNATURES = ("install_route_projection_v1(bytea,bytea)",)
 ZERO_TEMP_SQL = Path(__file__).resolve().parents[1] / "internal/schemamigrate/compiler_input_zero_temp.sql"
+INSTALLER_SQL = ZERO_TEMP_SQL.with_name("platform_route_projection_install.sql")
 
 
 def parse_preview_config(raw):
-    if (not isinstance(raw, dict) or raw.get("schema") != SCHEMA
-            or raw.get("role") != ROLE or raw.get("secret") != SECRET):
-        raise ProvisionError("invalid Guardian route preview database declaration")
+    return parse_guardian_config(raw, SCHEMA, ROLE, SECRET)
+
+
+def parse_installer_config(raw):
+    return parse_guardian_config(raw, INSTALLER_SCHEMA, INSTALLER_ROLE, INSTALLER_SECRET)
+
+
+def parse_guardian_config(raw, schema, role, secret):
+    if (not isinstance(raw, dict) or raw.get("schema") != schema
+            or raw.get("role") != role or raw.get("secret") != secret):
+        raise ProvisionError("invalid Guardian route comparison database declaration")
     parse_config({**raw, "schema": BASE_SCHEMA, "role": "fugue_observation_validation"})
     return raw
 
@@ -28,14 +41,22 @@ class PreviewProvision(Provision):
     validate_config = staticmethod(parse_preview_config)
     binding_annotation = "fugue.pro/guardian-route-preview-database-binding"
     success_message = "Guardian route recovery preview reader provisioned; writer ownership unchanged"
+    role = ROLE
+    declaration_schema = SCHEMA
+    signatures = SIGNATURES
+    volatility = "s"
+
+    def require_function_sql(self):
+        return ""
 
     def role_sql(self, uid, verifier):
         if (not re.fullmatch(UID, uid) or not re.fullmatch(
                 r"SCRAM-SHA-256\$4096:[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+", verifier)):
             raise ProvisionError("invalid Guardian route preview credential binding")
-        marker = f"{SCHEMA}:{uid}"
-        capabilities = ", ".join(f"'{SQL_SCHEMA}.{name}'" for name in SIGNATURES)
-        grants = ", ".join(f"{SQL_SCHEMA}.{name}" for name in SIGNATURES)
+        role = self.role
+        marker = f"{self.declaration_schema}:{uid}"
+        capabilities = ", ".join(f"'{SQL_SCHEMA}.{name}'" for name in self.signatures)
+        grants = ", ".join(f"{SQL_SCHEMA}.{name}" for name in self.signatures)
         # The cluster-wide no-argument compiler guard can only set the
         # caller's transaction-local temp_file_limit to zero. Reject other
         # PUBLIC definer functions, including replacements of that guard.
@@ -66,20 +87,20 @@ BEGIN
            CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) a
            WHERE p.oid=ANY(allowed) AND a.grantee=0 AND a.privilege_type='EXECUTE')
        OR (SELECT count(*) FROM pg_proc p WHERE p.oid=ANY(allowed) AND p.pronamespace=home.oid
-           AND p.proowner=home.nspowner AND p.prosecdef AND p.provolatile='s'
-           AND p.proconfig=ARRAY['search_path=pg_catalog']) <> cardinality(allowed) THEN
+           AND p.proowner=home.nspowner AND p.prosecdef AND p.provolatile='{self.volatility}'
+           AND p.proconfig=ARRAY['search_path=pg_catalog']{self.require_function_sql()}) <> cardinality(allowed) THEN
         RAISE EXCEPTION 'Guardian route preview requires the database standby';
     END IF;
 
-    SELECT * INTO saved FROM pg_roles WHERE rolname='{ROLE}';
+    SELECT * INTO saved FROM pg_roles WHERE rolname='{role}';
     IF NOT FOUND THEN
-        CREATE ROLE {ROLE} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS
+        CREATE ROLE {role} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS
             CONNECTION LIMIT 2 PASSWORD '{verifier}';
-        ALTER ROLE {ROLE} SET default_transaction_read_only TO on;
-        COMMENT ON ROLE {ROLE} IS '{marker}';
-        GRANT USAGE ON SCHEMA {SQL_SCHEMA} TO {ROLE};
-        GRANT EXECUTE ON FUNCTION {grants} TO {ROLE};
-        SELECT * INTO STRICT saved FROM pg_roles WHERE rolname='{ROLE}';
+        ALTER ROLE {role} SET default_transaction_read_only TO on;
+        COMMENT ON ROLE {role} IS '{marker}';
+        GRANT USAGE ON SCHEMA {SQL_SCHEMA} TO {role};
+        GRANT EXECUTE ON FUNCTION {grants} TO {role};
+        SELECT * INTO STRICT saved FROM pg_roles WHERE rolname='{role}';
     END IF;
 
     IF shobj_description(saved.oid,'pg_authid') IS DISTINCT FROM '{marker}'
@@ -129,15 +150,42 @@ COMMIT;
 """
 
 
+class InstallerProvision(PreviewProvision):
+    """Grant only execution of the database's exact-envelope installation CAS."""
+
+    validate_config = staticmethod(parse_installer_config)
+    binding_annotation = "fugue.pro/guardian-route-projection-installer-binding"
+    success_message = "Guardian route projection installer provisioned; writer ownership unchanged"
+    role = INSTALLER_ROLE
+    declaration_schema = INSTALLER_SCHEMA
+    signatures = INSTALLER_SIGNATURES
+    volatility = "v"
+
+    def require_function_sql(self):
+        raw = INSTALLER_SQL.read_text()
+        if raw.count("$install$") != 2:
+            raise ProvisionError("invalid Guardian route installer function definition")
+        body = raw.split("$install$")[1]
+        if "$pinned_installer_body$" in body:
+            raise ProvisionError("invalid Guardian route installer function body")
+        return (
+            " AND p.prokind='f' AND p.prorettype='boolean'::regtype"
+            " AND p.prolang=(SELECT oid FROM pg_language WHERE lanname='plpgsql')"
+            f" AND p.prosrc=$pinned_installer_body${body}$pinned_installer_body$"
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("declaration", type=Path)
+    parser.add_argument("--installer", action="store_true", help="select the installation-only login instead of the preview reader")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--validate", action="store_true")
     mode.add_argument("--apply", action="store_true")
     args = parser.parse_args()
     try:
-        provision = PreviewProvision(json.loads(args.declaration.read_text()))
+        provision_type = InstallerProvision if args.installer else PreviewProvision
+        provision = provision_type(json.loads(args.declaration.read_text()))
         if args.apply:
             provision.run()
     except ProvisionError as err:

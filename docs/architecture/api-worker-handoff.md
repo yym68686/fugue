@@ -70,12 +70,19 @@ independent API-side baseline bound to the same release, time and inputs.
 The binary preview does not install the SQL, grant a login, publish a signed
 projection, run in production by default, or transfer any writer.
 
-The database login is a separate declaration-only release. The installer
+The database preview login is a separate declaration-only release. Provisioning
 requires the empty writer standby, binds the login to an immutable Secret on
 the declared CNPG cluster, and verifies access to only the two schedule
 functions within the recovery schema. It does not install a projection,
 expose the node function, or grant a checkpoint or writer capability. A
 projection and an isolated comparison runner are separate prerequisites.
+
+The projection installer uses a different declaration-only release and login.
+That login has only execution of the projection compare-and-set function, not
+the preview, node, authorization or checkpoint functions, or any table grants.
+The database refuses installation without a matching, unexpired authorization
+for the exact envelope and its still-active source. Provisioning the login does
+not authorize or install a projection or change writer ownership.
 
 The schema migrator installs the supporting objects as an empty standby in
 one transaction. It never creates a runtime login, grants a privilege,

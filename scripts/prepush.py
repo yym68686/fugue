@@ -717,7 +717,8 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
         non_go_tasks["front-candidate-observation-tests"] = ["python3", "-m", "unittest", "scripts.test_observe_front_candidate"]
     if any(name in {".github/workflows/ci.yml", "scripts/provision_guardian_route_recovery_preview.py",
                     "scripts/test_provision_guardian_route_recovery_preview.py",
-                    "deploy/releases/guardian/route-preview-database.json"} for name in paths):
+                    "scripts/guardian_route_preview_database_release.sh", "deploy/releases/guardian/route-preview-database.json",
+                    "deploy/releases/guardian/route-projection-installer-database.json"} for name in paths):
         non_go_tasks["guardian-route-preview-database-tests"] = [
             "python3", "-B", "-m", "unittest", "scripts.test_provision_guardian_route_recovery_preview",
         ]
