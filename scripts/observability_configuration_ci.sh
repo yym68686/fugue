@@ -8,12 +8,18 @@ storage="$dir/log-receiver-storage.json"
 authority="$dir/log-receiver-authority.json"
 canary="$dir/log-receiver-canary.json"
 baseline="$dir/log-receiver-baseline.json"
+worker_metrics=( "$dir"/worker-direct-observation-*.json )
 provision=scripts/stage_log_receiver_storage.sh
 reserve=scripts/stage_log_receiver_authority.sh
 scope=scripts/stage_log_receiver_canary.sh
 markers=scripts/verify_log_receiver_baseline.sh
+stage_worker=scripts/stage_worker_direct_observation.sh
+verify_worker=scripts/verify_worker_direct_observation.sh
+worker_support=( "$stage_worker" "$verify_worker" deploy/helm/fugue-direct-observation
+                 scripts/provision_direct_observation_tls.sh scripts/test_worker_direct_observation.py )
 scrape=( "$dir" deploy/helm/fugue/files/fugue-traffic-publication-rules.yml
-         scripts/reconcile_prometheus_scrape_policy.py ":(exclude)$storage" ":(exclude)$authority" ":(exclude)$canary" ":(exclude)$baseline" )
+         scripts/reconcile_prometheus_scrape_policy.py ":(exclude)$storage" ":(exclude)$authority" ":(exclude)$canary" ":(exclude)$baseline"
+         ":(exclude,glob)$dir/worker-direct-observation-*.json" )
 workflow=.github/workflows/ci.yml
 driver=scripts/observability_configuration_ci.sh
 
@@ -22,12 +28,14 @@ run_storage=false
 run_authority=false
 run_scope=false
 run_baseline=false
+run_workers=false
 if ! git diff --quiet "$base" HEAD -- "${scrape[@]}"; then run_scrape=true; fi
 if ! git diff --quiet "$base" HEAD -- "$storage" "$provision"; then run_storage=true; fi
 if ! git diff --quiet "$base" HEAD -- "$authority" "$reserve"; then run_authority=true; fi
 if ! git diff --quiet "$base" HEAD -- "$canary" "$scope"; then run_scope=true; fi
 if ! git diff --quiet "$base" HEAD -- "$baseline" "$markers"; then run_baseline=true; fi
-if [ "$run_scrape$run_storage$run_authority$run_scope$run_baseline" = falsefalsefalsefalsefalse ]; then exit 0; fi
+if ! git diff --quiet "$base" HEAD -- ":(glob)$dir/worker-direct-observation-*.json"; then run_workers=true; fi
+if [ "$run_scrape$run_storage$run_authority$run_scope$run_baseline$run_workers" = falsefalsefalsefalsefalsefalse ]; then exit 0; fi
 
 git fetch origin main
 if "$run_scrape"; then
@@ -53,4 +61,18 @@ fi
 if "$run_baseline"; then
   git diff --exit-code HEAD origin/main -- "$workflow" "$driver" "$storage" "$authority" "$canary" "$baseline" "$markers"
   bash "$markers" "$baseline" "$canary" "$storage"
+fi
+if "$run_workers"; then
+  [[ $(git diff --name-only --diff-filter=D "$base" HEAD -- ":(glob)$dir/worker-direct-observation-*.json" | wc -l) == 0 ]]
+  candidates=()
+  for config in "${worker_metrics[@]}"; do
+    [[ -f "$config" ]] || continue
+    if ! git diff --quiet "$base" HEAD -- "$config"; then candidates+=("$config"); fi
+  done
+  # Independent changes preserve the single runner's bounded release budget.
+  [[ ${#candidates[@]} == 1 ]]
+  config=${candidates[0]}
+  git diff --exit-code HEAD origin/main -- "$workflow" "$driver" "$config" "${worker_support[@]}"
+  python3 -B -m unittest scripts.test_worker_direct_observation
+  bash "$stage_worker" "$config"
 fi

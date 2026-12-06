@@ -1,0 +1,157 @@
+"""Exercise declaration gates and fenced pause without using a real kubeconfig."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parent.parent
+RELEASE = "fugue-worker-metrics-fixture"
+MANAGER = f"{RELEASE}-enrollment"
+PREFIX = f"{RELEASE}-direct-observation"
+ROLE = f"clusterrole/{PREFIX}-kubelet"
+RELAY = f"deployment/{PREFIX}-relay"
+SCRAPER = f"deployment/{PREFIX}-scraper"
+FIXTURE = {
+    "schema": "fugue-worker-observation/v1",
+    "state": "paused",
+    "release": RELEASE,
+    "relayRevision": "f" * 40,
+    "values": {
+        "enabled": True,
+        "relay": {
+            "node": "fixture-worker", "kubeletNodeUID": "12345678-0000-0000-0000-0123456789ab",
+            "address": "10.42.9.1", "port": 19443, "image": "fixture/relay@sha256:" + "a" * 64,
+            "secret": f"{RELEASE}-relay", "serverName": f"relay.{RELEASE}.internal",
+            "kubeletOnly": True, "kubeletMetrics": True,
+        },
+        "scraper": {
+            "node": "fixture-scraper", "nodeUID": "12345678-0000-0000-0000-0123456789ac",
+            "image": "fixture/prometheus@sha256:" + "b" * 64, "receiverAddress": "10.43.0.3",
+            "secret": f"{RELEASE}-scraper", "clientName": f"scraper.{RELEASE}.internal",
+        },
+    },
+}
+
+KUBECTL = r'''#!/usr/bin/env python3
+import json
+import os
+import sys
+from pathlib import Path
+
+state = Path(os.environ["WORKER_OBSERVATION_FIXTURE"])
+current = json.loads(state.read_text())
+args = sys.argv[1:]
+def after(key):
+    return args[args.index(key) + 1]
+if "can-i" in args:
+    assert after("can-i") == "get" and args[-1] == "--subresource=metrics", args
+    role = current.get("clusterrole/" + os.environ["WORKER_TEST_PREFIX"] + "-kubelet", {})
+    print("yes" if role.get("rules") else "no")
+    sys.exit(0 if role.get("rules") else 1)
+if "get" in args:
+    obj = current.get(after("get"))
+    if obj is not None:
+        print(json.dumps(obj))
+    sys.exit(0)
+if "patch" in args:
+    obj = current[after("patch")]
+    expected = obj["metadata"]
+    ops = json.loads(after("-p"))
+    assert ops[:2] == [
+        {"op": "test", "path": "/metadata/uid", "value": expected["uid"]},
+        {"op": "test", "path": "/metadata/resourceVersion", "value": expected["resourceVersion"]},
+    ], ops
+    assert len(ops) == 3 and ops[2]["op"] == "replace", ops
+    if ops[2]["path"] == "/rules":
+        assert ops[2]["value"] == []
+        obj["rules"] = []
+    else:
+        assert ops[2] == {"op": "replace", "path": "/spec/replicas", "value": 0}
+        obj["spec"]["replicas"] = 0
+        obj["metadata"]["generation"] += 1
+    expected["resourceVersion"] = str(int(expected["resourceVersion"]) + 1)
+    state.write_text(json.dumps(current))
+    sys.exit(0)
+if "rollout" in args:
+    obj = current[after("status")]
+    assert obj["spec"]["replicas"] == 0, args
+    obj["status"] = {"observedGeneration": obj["metadata"]["generation"], "replicas": 0}
+    state.write_text(json.dumps(current))
+    sys.exit(0)
+raise AssertionError(args)
+'''
+
+
+def resource(kind, owned=True):
+    obj = {"metadata": {
+        "annotations": {"fugue.pro/worker-observation-release": RELEASE if owned else "unrelated"},
+        "generation": 1, "uid": f"{kind}-uid", "resourceVersion": "812",
+        "managedFields": [{"manager": MANAGER, "operation": "Apply"}],
+    }}
+    if kind == "role":
+        obj["rules"] = [{"resources": ["nodes/metrics"], "verbs": ["get"]}]
+    else:
+        obj.update(spec={"replicas": 1}, status={"observedGeneration": 1, "replicas": 1})
+    return obj
+
+
+class WorkerObservationTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        folder = Path(tmp.name)
+        kubectl = folder / "kubectl"
+        kubectl.write_text(KUBECTL)
+        kubectl.chmod(0o700)
+        self.config = folder / "worker-direct-observation-fixture.json"
+        self.state = folder / "state.json"
+        self.env = os.environ | {
+            "PATH": str(folder) + os.pathsep + os.environ["PATH"],
+            "WORKER_OBSERVATION_FIXTURE": str(self.state),
+            "WORKER_TEST_PREFIX": PREFIX,
+        }
+
+    def run_stage(self, config):
+        self.config.write_text(json.dumps(config))
+        return subprocess.run(
+            ["bash", "scripts/stage_worker_direct_observation.sh", str(self.config)],
+            cwd=ROOT, env=self.env, capture_output=True, text=True, timeout=25,
+        )
+
+    def test_pause_is_fenced_and_idempotent(self):
+        self.state.write_text(json.dumps({ROLE: resource("role"), RELAY: resource("relay"), SCRAPER: resource("scraper")}))
+        result = self.run_stage(FIXTURE)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        after = json.loads(self.state.read_text())
+        self.assertEqual(after[ROLE]["rules"], [])
+        self.assertEqual(after[RELAY]["spec"]["replicas"], 0)
+        self.assertEqual(after[SCRAPER]["spec"]["replicas"], 0)
+        result = self.run_stage(FIXTURE)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(self.state.read_text()), after)
+
+    def test_foreign_resource_is_never_patched(self):
+        foreign = resource("relay", owned=False)
+        self.state.write_text(json.dumps({ROLE: resource("role"), RELAY: foreign, SCRAPER: resource("scraper")}))
+        result = self.run_stage(FIXTURE)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not managed by this enrollment", result.stderr)
+        after = json.loads(self.state.read_text())
+        self.assertEqual(after[RELAY], foreign)
+        self.assertEqual(after[ROLE]["rules"], [])
+        self.assertEqual(after[SCRAPER]["spec"]["replicas"], 0)
+
+    def test_unknown_declaration_field_and_wrong_name_are_rejected_before_access(self):
+        for config in (FIXTURE | {"allowEviction": True}, FIXTURE | {"release": "fugue-worker-metrics-other"}):
+            result = self.run_stage(config)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, "")
+            self.assertEqual(result.stderr, "")
+
+
+if __name__ == "__main__":
+    unittest.main()
