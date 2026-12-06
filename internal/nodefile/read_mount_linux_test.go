@@ -106,8 +106,18 @@ func TestReadMountExecutorConfinesFilesAndIdentity(t *testing.T) {
 	now := time.Now()
 	bound := Binding{Target: target, MountID: "data", IssuedAt: now, ExpiresAt: now.Add(10 * time.Second), Request: Request{Operation: Read, Path: "regular", Options: Options{ReadMaxBytes: 3}}}
 	got, err := e.ExecuteFile(t.Context(), bound, nil)
-	if err != nil || string(got) != "abc" {
+	if err != nil {
 		t.Fatalf("expected bounded read, got %q: %v", got, err)
+	}
+	receipt, err := DecodeReadReceipt(got, 3)
+	if err != nil || string(receipt.Content) != "abc" || receipt.Size != 6 ||
+		receipt.Mode != 0600 || !receipt.Truncated || receipt.ModifiedAt.IsZero() {
+		t.Fatalf("expected metadata from the same file, got %+v: %v", receipt, err)
+	}
+	for _, limit := range []int{0, 2, 4, MaxWriteBytes + 1} {
+		if _, err := DecodeReadReceipt(got, limit); !errors.Is(err, ErrNodeFileUnavailable) {
+			t.Fatalf("accepted the receipt as a different read limit %d: %v", limit, err)
+		}
 	}
 	for _, path := range []string{"link/outside", "fifo", "internal/file", "../outside", "."} {
 		b := bound

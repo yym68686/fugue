@@ -87,7 +87,7 @@ func (e ReadMountExecutor) ExecuteFile(ctx context.Context, b Binding, data []by
 		before.Dev != opened.Dev || before.Ino != opened.Ino {
 		return nil, ErrUnauthorized
 	}
-	buf := make([]byte, req.Options.ReadMaxBytes)
+	buf := make([]byte, min(int64(req.Options.ReadMaxBytes), opened.Size))
 	read := 0
 	for read < len(buf) {
 		if err := ctx.Err(); err != nil {
@@ -108,7 +108,21 @@ func (e ReadMountExecutor) ExecuteFile(ctx context.Context, b Binding, data []by
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return buf[:read], nil
+	var final unix.Stat_t
+	if err := unix.Fstat(int(f.Fd()), &final); err != nil {
+		return nil, err
+	}
+	if !unaliasedRegularFile(final) || opened.Size != final.Size || opened.Mtim != final.Mtim ||
+		opened.Ctim != final.Ctim || opened.Mode != final.Mode || read != len(buf) {
+		// Contents or metadata changed while reading. Do not return bytes
+		// and size from different versions of the inode.
+		return nil, ErrNodeFileUnavailable
+	}
+	return json.Marshal(ReadReceipt{
+		Content: buf, Size: opened.Size, Mode: opened.Mode & 0777,
+		ModifiedAt: time.Unix(opened.Mtim.Sec, opened.Mtim.Nsec).UTC(),
+		Truncated:  opened.Size > int64(req.Options.ReadMaxBytes),
+	})
 }
 
 func unaliasedRegularFile(info unix.Stat_t) bool {
