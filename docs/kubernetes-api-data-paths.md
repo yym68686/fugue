@@ -117,8 +117,16 @@ even if the receiver has since advanced its checkpoint. If the receiver
 was never granted authority, `cancel-withdrawn-log-checkpoint-source`
 takes the same arguments as withdrawal and needs only the predecessor
 volume. It cancels the receiver reservation before restoring old selection.
-This does not deploy the courier or release jobs; do not select this route
-until both directions have been rehearsed on separate nodes.
+The maintenance binary can transfer an exact staged capsule with
+`serve-log-checkpoint-capsule DIRECTORY PRIVATE_ADDRESS TLS_DIRECTORY
+LOCAL_DNS_SAN PEER_DNS_SAN LEASE_UID RESOURCE_VERSION POINTER NODE_NAME
+NODE_UID` and the matching `fetch-log-checkpoint-capsule` command. Use
+dedicated short-lived credentials, separate leaf keys, TLS 1.3, an explicit
+private address and a private receiver directory. The courier has no Lease
+permissions; the importer still proves the exact live state. Its server
+is bounded to one capsule and a two-minute lifetime. Do not enable the new
+reader until the release jobs and both directions have been rehearsed on
+separate nodes.
 
 `activate-log-checkpoint-receiver` takes the same arguments as preparation.
 It requires the stopped, explicitly released predecessor at the exact

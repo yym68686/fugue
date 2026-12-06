@@ -71,7 +71,13 @@ func main() {
 		observabilityConfig.KubernetesLogOtherNodesViaAPI = hybrid
 	}
 	if len(os.Args) > 1 {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		budget := 15 * time.Second
+		if os.Args[1] == "serve-log-checkpoint-capsule" {
+			budget = 2 * time.Minute
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		ctx, cancel := context.WithTimeout(ctx, budget)
 		err := runCheckpointMaintenance(ctx, observabilityConfig, os.Args[1:])
 		cancel()
 		if err != nil {
@@ -180,6 +186,12 @@ func runCheckpointMaintenance(ctx context.Context, cfg observability.Config, arg
 		return observability.RetireKubernetesLogCheckpointReceiver(ctx, cfg, args[1], args[2], args[3], args[4], args[5], args[6])
 	case len(args) == 8 && args[0] == "restore-log-checkpoint-cohort":
 		return observability.RestoreKubernetesLogCheckpointCohort(ctx, cfg, args[1], args[2], args[3], args[4], args[5], args[6], args[7])
+	case len(args) == 11 && args[0] == "serve-log-checkpoint-capsule":
+		credentials := observability.LogCheckpointCourierTLS{Directory: args[3], LocalName: args[4], PeerName: args[5]}
+		return observability.ServeKubernetesLogCheckpointCapsule(ctx, args[1], args[2], credentials, args[6], args[7], args[8], args[9], args[10])
+	case len(args) == 11 && args[0] == "fetch-log-checkpoint-capsule":
+		credentials := observability.LogCheckpointCourierTLS{Directory: args[3], LocalName: args[4], PeerName: args[5]}
+		return observability.FetchKubernetesLogCheckpointCapsule(ctx, args[1], args[2], credentials, args[6], args[7], args[8], args[9], args[10])
 	default:
 		return errors.New("unsupported telemetry agent arguments")
 	}
