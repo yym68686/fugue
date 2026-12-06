@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/log-cohort-rehearsal.yml'
+      - 'scripts/rehearse_log_checkpoint_courier.sh'
       - 'scripts/rehearse_log_checkpoint_retained_storage.sh'
       - 'scripts/stage_log_receiver_*.sh'
       - 'scripts/verify_log_receiver_baseline.sh'
@@ -13,6 +14,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/log-cohort-rehearsal.yml'
+      - 'scripts/rehearse_log_checkpoint_courier.sh'
       - 'scripts/rehearse_log_checkpoint_retained_storage.sh'
       - 'scripts/stage_log_receiver_*.sh'
       - 'scripts/verify_log_receiver_baseline.sh'
@@ -39,5 +41,7 @@ jobs:
           CGO_ENABLED=0 go test -count=1 -v ./internal/observability \
             -run '^Test(ScopedLogCohort|RemoteCohort(Requires|Cancellation)|Cohort|LogHandback|CheckpointCourier|NodeCRICollector)'
           CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/log-cohort.test" ./internal/observability
+      - name: Verify the real maintenance binary copies the exact cursor over private mTLS
+        run: bash scripts/rehearse_log_checkpoint_courier.sh
       - name: Verify real Lease fencing and retained storage in disposable K3s
         run: bash scripts/rehearse_log_checkpoint_retained_storage.sh "$RUNNER_TEMP/log-cohort.test"
