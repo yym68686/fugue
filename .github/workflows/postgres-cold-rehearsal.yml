@@ -3,9 +3,9 @@ name: postgres-cold-rehearsal
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/postgres-cold-rehearsal.yml', 'scripts/rehearse_postgres_cold_k3s.sh', 'scripts/tests/cold_postgres_rehearsal.py', 'internal/controller/postgres_cold*', 'internal/controller/postgres_movable_rwo*', 'deploy/environments/production/cnpg-controller/release.json', 'deploy/releases/controller/**']
+    paths: ['.github/workflows/postgres-cold-rehearsal.yml', 'scripts/rehearse_postgres_cold_k3s.sh', 'scripts/postgres_cold_synthetic_source.sh', 'scripts/tests/cold_postgres_rehearsal.py', 'internal/controller/postgres_cold*', 'internal/controller/postgres_movable_rwo*', 'deploy/environments/production/cnpg-controller/release.json', 'deploy/releases/controller/**']
   pull_request:
-    paths: ['.github/workflows/postgres-cold-rehearsal.yml', 'scripts/rehearse_postgres_cold_k3s.sh', 'scripts/tests/cold_postgres_rehearsal.py', 'internal/controller/postgres_cold*', 'internal/controller/postgres_movable_rwo*', 'deploy/environments/production/cnpg-controller/release.json', 'deploy/releases/controller/**']
+    paths: ['.github/workflows/postgres-cold-rehearsal.yml', 'scripts/rehearse_postgres_cold_k3s.sh', 'scripts/postgres_cold_synthetic_source.sh', 'scripts/tests/cold_postgres_rehearsal.py', 'internal/controller/postgres_cold*', 'internal/controller/postgres_movable_rwo*', 'deploy/environments/production/cnpg-controller/release.json', 'deploy/releases/controller/**']
   workflow_dispatch:
 
 permissions:

@@ -1,0 +1,6 @@
+{
+  "schema": "fugue-cold-synthetic/v1",
+  "run": 1,
+  "source": {"name": "ovhuswestagent", "uid": "cdf445bc-f2e2-4332-a846-c0c3d7340f10"},
+  "target": {"name": "ns101351", "uid": "f2c29b3a-155c-4a9b-a8de-16d167056075"}
+}

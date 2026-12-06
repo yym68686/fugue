@@ -12,7 +12,6 @@ permissions:
 
 env:
   PYTHONDONTWRITEBYTECODE: "1"
-  # Checkout recovers independently of builds and other configuration jobs.
   FUGUE_RUNNER_WORKSPACE_REPAIR: |
     import os, pathlib, stat, sys, uuid
     workspace, temporary = map(pathlib.Path, sys.argv[1:3])
@@ -1182,15 +1181,15 @@ jobs:
           version: v4.2.0
       - name: Validate the inactive origin VIP admission foundation
         run: bash scripts/reconcile_origin_vip_admission_foundation.sh --check
-      - name: Download Go modules before the bounded test budget
-        run: go mod download
-      - name: Compile test binaries before the bounded test budget
+      - name: Compile tests and declared fixtures
+        id: fixture_build
         timeout-minutes: 10
-        # Cold compilation is separately bounded. The prepush step below still
-        # runs every selected test; an empty run here never substitutes for it.
-        run: go test ./... -run '^$'
-      - name: Validate origin VIP trust generation handling
-        run: go test ./cmd/fugue-origin-vip-trust
+        env: {BASE_SHA: '${{ github.event.before }}'}
+        run: bash scripts/production_synthetic_ci_build.sh
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: steps.fixture_build.outputs.cold == 'true'
+        with: {name: cold-fixture, path: '${{ runner.temp }}/cold.test', if-no-files-found: error}
+      - run: go test ./cmd/fugue-origin-vip-trust
       - name: Run the repository prepush contract
         env:
           PREPUSH_BASE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.sha }}
@@ -4293,8 +4292,6 @@ jobs:
     if: ${{ contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'observability_configuration') }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
-    # Each declaration is selected by this push's diff. A later push with
-    # no observability changes must not evict a queued configuration change.
     concurrency: {group: fugue-observability-configuration, cancel-in-progress: false, queue: max}
     timeout-minutes: 10
     permissions: {contents: read}
@@ -4451,11 +4448,11 @@ jobs:
 
   node_file_volume_fixture:
     needs: [prepush, production_maintenance_plan]
-    if: ${{ needs.prepush.result == 'success' && contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'node_file_volume_fixture') }}
+    if: ${{ needs.prepush.result == 'success' && (contains(needs.production_maintenance_plan.outputs.jobs, '"node_file_volume_fixture"') || contains(needs.production_maintenance_plan.outputs.jobs, '"postgres_cold_synthetic"')) }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
     concurrency: {group: fugue-node-file-volume-fixture, cancel-in-progress: false}
-    timeout-minutes: 7
+    timeout-minutes: 10
     permissions: {contents: read}
     steps:
       - name: Inspect generated metadata before checkout
@@ -4463,8 +4460,11 @@ jobs:
         run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
-      - name: Verify storage exclusivity without access to tenant files
-        run: bash scripts/node_file_volume_fixture_ci.sh
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: contains(needs.production_maintenance_plan.outputs.jobs, '"postgres_cold_synthetic"')
+        with: {name: cold-fixture, path: '${{ runner.temp }}/cold-fixture'}
+      - run: bash scripts/production_synthetic_ci.sh
+        env: {BASE_SHA: '${{ github.event.before }}'}
 
   storage_policy:
     needs: production_maintenance_plan

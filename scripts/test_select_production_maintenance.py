@@ -79,6 +79,14 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(plan.select(self.base, self.commit()),
                          {**dict.fromkeys(self.outputs, False), 'cleanup_observer': True})
 
+    def test_postgres_cold_requires_an_explicit_synthetic_declaration(self):
+        self.write("scripts/verify_postgres_cold_synthetic.sh", {"changed": True})
+        code = self.commit()
+        self.assertEqual(plan.select(self.base, code), dict.fromkeys(self.outputs, False))
+        self.write(plan.ROOT + "/postgres-cold/synthetic.json", {"run": 1})
+        self.assertEqual(plan.select(code, self.commit()),
+                         {key: key == "postgres_cold_synthetic" for key in self.outputs})
+
     def test_cleanup_executor_publishes_pinned_runtime_but_not_observer(self):
         self.write(plan.CLEANUP_EXECUTOR, {'mode': 'observe'})
         first = self.commit()

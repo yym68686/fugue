@@ -107,6 +107,7 @@ RUNNER_JOB_INPUTS = {
         'scripts/verify_log_receiver_baseline.sh',
     ),
     'node_file_volume_fixture': (ROOT + '/node-file/volume-fixture.json',),
+    'postgres_cold_synthetic': (ROOT + '/postgres-cold/synthetic.json',),
     'storage_policy': (
         STORAGE_POLICY, 'scripts/publish_storage_policy.py', 'scripts/test_publish_storage_policy.py',
         'scripts/artifact_content_storage.py', 'scripts/test_artifact_content_storage.py',

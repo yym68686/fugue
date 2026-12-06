@@ -316,6 +316,16 @@ format. A restarted collector can report an unresolved interval again.
   interruption must not authorize a writer or cause an automatic rollback
   to an unproven source.
 
+The declarative PostgreSQL synthetic check uses an explicit run and two
+internal Node UIDs. It runs the identical direct sender and receiver used
+by the Controller against a stopped, synthetic PostgreSQL directory. It
+creates no CNPG cluster or Service, and shares no tenant volumes, runtime or
+credentials. It checks the stream receipt, persisted files, database system
+identity and 1,000 committed rows reopened from a new 512 MiB local CSI
+claim, then verifies cleanup of the exact test namespace and provisioned
+volume. This tests the live inter-node and storage data path, not the
+application cutover or fencing of an existing tenant cluster.
+
 ### Direct etcd and control-node pressure metrics
 
 `Dockerfile.etcd-metrics-relay` builds a read-only relay for the existing
