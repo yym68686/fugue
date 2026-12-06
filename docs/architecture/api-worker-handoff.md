@@ -24,7 +24,7 @@ connection preparation are not durable background operations.
 | App mail and other application-resource reconciliation | Controller | Advance the existing app desired state and report status on persistent app resources. |
 | Platform compile/publish and offline Edge recovery | Guardian | Preserve per-authority publication fences, signed inputs, consumer selection, verified LKG, and the explicit offline recovery policy. Move read-only capture separately where needed. |
 | Automation shadow | Observation/automation worker | Reports are evidence only; do not inherit actuator credentials. |
-| Node participation | Dedicated executor after read-only comparison | Preserve target identity, lease fencing and actual consumer evidence. Both the API and scheduled Actions currently invoke the legacy apply path; migrate their authority together. |
+| Node participation | Dedicated executor after read-only comparison | Preserve target identity, lease fencing and actual consumer evidence. The API is the periodic writer. The explicit one-shot Actions lane submits a separately declared handoff and must retain the same lease and evidence boundaries. The existing handoff shadow observes facts; it does not compare new and old scheduling decisions. |
 
 Record production ownership against an exact release receipt for each transfer.
 
@@ -633,10 +633,12 @@ is not eligible. Existing queue leases, retirement cursors, and retry state
 remain the recovery source.
 
 The workspace-maintenance standby schema installs only the transfer-expiry
-queue capability. A future, separately provisioned worker will claim and
-complete that job on the same session that holds the legacy maintenance
-lock, with an exact job version, a session-bound completion token, and a
-persisted retry deadline. The capability
+queue capability. The worker-side queue runner claims and completes a job
+on the same session that holds the legacy maintenance lock, with an exact job
+version, a session-bound completion token, and a persisted retry deadline. A
+lost session cancels the executor's context and prevents completion; the
+replacement still waits for the persisted lease. This runner is not an
+installed worker and does not implement physical transfer cleanup. The queue
 cannot claim retirement, GC or backup jobs, or see transfer plans and storage
 credentials. Schema installation grants no access and changes no ownership.
 Do not set the workspace owner to `worker` until the independent executor can

@@ -36,8 +36,8 @@ PY
 )
 export FUGUE_DATA_CREDENTIAL_ENCRYPTION_KEY=local-disposable-postgres-fixture-key
 FUGUE_TEST_DATABASE_URL="$FUGUE_STORE_TEST_POSTGRES" \
-  go test -count=1 -timeout 1m ./internal/{schemamigrate,store} \
-    -run '^Test(AppTrafficShadow(MigrationPostgres|PostgresFencesStaleResults)|PassiveASNWorkerMigrationPreservesExistingWriterAndCheckpoint|WorkspaceMaintenanceQueueStandbyFencesClaimsAndRetries)$'
+  go test -count=1 -timeout 1m ./internal/{schemamigrate,store,workspaceworker} \
+    -run '^Test(AppTrafficShadow(MigrationPostgres|PostgresFencesStaleResults)|PassiveASNWorkerMigrationPreservesExistingWriterAndCheckpoint|WorkspaceMaintenanceQueueStandbyFencesClaimsAndRetries|TransferExpiryPassRecoversAfterPostgreSQLSessionLoss)$'
 # Scope the ACL integration test to a separate blank database. CREATE is not
 # idempotent: refuse a pre-existing fixture rather than test against its data.
 (
