@@ -592,7 +592,7 @@
                       "path": "token"
                     }
                   ],
-                  "secretName": "fugue-edge-worker-reader-de"
+                  "secretName": "fugue-edge-worker-reader-us"
                 }
               },
               {
@@ -605,7 +605,7 @@
                       "path": "keyring.json"
                     }
                   ],
-                  "secretName": "fugue-edge-control-signing-de"
+                  "secretName": "fugue-edge-control-signing-us"
                 }
               },
               {
@@ -618,7 +618,7 @@
                       "path": "keyring.json"
                     }
                   ],
-                  "secretName": "fugue-edge-control-inventory-writer-de"
+                  "secretName": "fugue-edge-control-inventory-writer-us"
                 }
               },
               {

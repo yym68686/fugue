@@ -68,8 +68,11 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 	// This release only stages a parked listener. The kubelet already
 	// verifies /livez without requiring a cross-node HTTP exception.
 	// Serving readiness is verified separately by the exact Front handoff.
-	for _, id := range []string{"edge-worker-de-independent", "edge-worker-us-primary-independent"} {
-		t.Run(id, func(t *testing.T) { assertParkedWorker(t, byID[id]) })
+	for _, entry := range []struct{ id, authority string }{
+		{"edge-worker-de-independent", "de"},
+		{"edge-worker-us-primary-independent", "us"},
+	} {
+		t.Run(entry.id, func(t *testing.T) { assertParkedWorker(t, byID[entry.id], entry.authority) })
 	}
 	schema := byID["schema"]
 	if schema.ManifestPath != "deploy/releases/schema/deployment.json" || schema.Workload.Kind != "Deployment" ||
@@ -259,7 +262,7 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 	}
 }
 
-func assertParkedWorker(t *testing.T, parked Component) {
+func assertParkedWorker(t *testing.T, parked Component, authority string) {
 	t.Helper()
 	if parked.Workload.Kind != "Deployment" || parked.Transition != nil ||
 		len(parked.Health) != 1 || parked.Health[0].Type != "deployment" || parked.Health[0].Name != parked.Workload.Name {
@@ -276,6 +279,31 @@ func assertParkedWorker(t *testing.T, parked Component) {
 		spec, _ := objectField(item, "spec")
 		template, _ := objectField(spec, "template")
 		podSpec, _ := objectField(template, "spec")
+		wantSecrets := map[string]string{
+			"route-reader":       "fugue-edge-worker-reader-" + authority,
+			"bundle-verifier":    "fugue-edge-control-signing-" + authority,
+			"inventory-identity": "fugue-edge-control-inventory-writer-" + authority,
+		}
+		volumes, _ := podSpec["volumes"].([]any)
+		for _, raw := range volumes {
+			volume, _ := raw.(map[string]any)
+			name := stringField(volume, "name")
+			if want, ok := wantSecrets[name]; ok {
+				secret, _ := objectField(volume, "secret")
+				if got := stringField(secret, "secretName"); got != want {
+					t.Errorf("%s credential is for a different route authority: got %q, want %q", name, got, want)
+				}
+				delete(wantSecrets, name)
+			}
+		}
+		if len(wantSecrets) != 0 {
+			t.Errorf("missing parked Worker authority credentials: %v", wantSecrets)
+		}
+		authorityURL := "https://edge-control-" + authority + ".fugue-system.svc:8443/v1/edge/"
+		wantSources := map[string]string{
+			"FUGUE_EDGE_ROUTE_BUNDLE_URL":           authorityURL + "routes",
+			"FUGUE_EDGE_CANDIDATE_ROUTE_BUNDLE_URL": authorityURL + "candidate-routes",
+		}
 		containers, _ := podSpec["containers"].([]any)
 		for _, raw := range containers {
 			container, _ := raw.(map[string]any)
@@ -288,7 +316,14 @@ func assertParkedWorker(t *testing.T, parked Component) {
 			env, _ := container["env"].([]any)
 			for _, rawEnv := range env {
 				entry, _ := rawEnv.(map[string]any)
-				switch stringField(entry, "name") {
+				name := stringField(entry, "name")
+				if want, ok := wantSources[name]; ok {
+					if got := stringField(entry, "value"); got != want {
+						t.Errorf("%s does not point to the credential's route authority: got %q, want %q", name, got, want)
+					}
+					delete(wantSources, name)
+				}
+				switch name {
 				case "FUGUE_EDGE_REQUIRE_LISTENER_PREPARATION":
 					preparationRequired = stringField(entry, "value") == "true"
 				case "FUGUE_EDGE_ORIGIN_BINDING_MODE":
@@ -297,6 +332,9 @@ func assertParkedWorker(t *testing.T, parked Component) {
 					}
 				}
 			}
+		}
+		if len(wantSources) != 0 {
+			t.Errorf("missing parked Worker route authority sources: %v", wantSources)
 		}
 	}
 	if !probeExists {
