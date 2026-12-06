@@ -1,0 +1,59 @@
+{
+  "schema": "fugue.node-worker-handoff/v1",
+  "namespace": "fugue-system",
+  "group": "edge-group-country-us",
+  "node": "vps-591f4447",
+  "nodeUID": "ecc25989-8514-4e16-9a76-ae74608b1c0e",
+  "front": {
+    "service": "fugue-front-serving-public-b-primary",
+    "uid": "50247fef-fbe9-43db-b5c4-5cf6f09e146f",
+    "generation": 12,
+    "address": "15.204.94.71",
+    "source": "56f10bed4aea32fa2d1dec721900f72429e2af60",
+    "imageDigest": "sha256:b601d4f458c58511dcd4ae563235ac715a41d21fdf4fc7fbbe6fc2c5293143b7"
+  },
+  "probeIngress": {
+    "service": "fugue-front-probe-public-b-primary",
+    "uid": "ed787ee0-e869-4adb-8c11-b7be1cabbabb",
+    "generation": 8,
+    "port": 15443
+  },
+  "frontDiagnostic": {
+    "renewerImage": "ghcr.io/yym68686/fugue-observation-identity@sha256:b0ea42ed96f2559d282efebc41c484b954ff2be1f68c32ba67a6f42c7927ea76",
+    "trustConfigMap": "fugue-observation-identity-r1"
+  },
+  "guardian": {
+    "deployment": "fugue-release-guardian",
+    "source": "e69b219df33428ed537875ccfd8081b34de90044",
+    "imageDigest": "sha256:d30f4f1b281d9972a3ffdcce2bf6357102152946dd06ee659416892284d57669"
+  },
+  "candidate": {
+    "deployment": "fugue-edge-worker-us-primary-independent",
+    "component": "edge-worker-us-primary-independent",
+    "source": "e6a11540acaefac5bbd5fbcae9228f07c22c5dcf",
+    "imageDigest": "sha256:8daac27ec21833de1914b539b3209c6bc07d713ad4e58ce76d3f6dc72a8700fe",
+    "slot": "b",
+    "bundleGeneration": "edgegroupbundle_a10496d5775b7712a29256bdc7a0267c9b17069f5dd253f2b1cb58fe202e5a0c.p69867.r185",
+    "releaseDigest": "sha256:57ab743fcb63177882226d07d8c78fe388d7f610da9a2ce6c502e856150cf118"
+  },
+  "expected": {
+    "schema": "edge-front-group-activation/v1",
+    "edge_group_id": "edge-group-country-us",
+    "generation": 923,
+    "active_slot": "a",
+    "previous_slot": "b",
+    "bundle_generation": "edgegroupbundle_a68cc14bd29c384294283de744fb2cf477d64254b8ef39b3e79dd5938c1bfb55.p69261.r185",
+    "worker_source_commit": "dc016cf401195b75c04530edaaf9c0e15c958722",
+    "worker_image_digest": "sha256:72bc6a91f710155cdc82e3af6e67012d33b06d194cf152f724da685030a8e533",
+    "authority": "edge-control",
+    "operation": "promote",
+    "reason": "advance fixed Worker using journal sha256:54be0561278e5894fcc900485bad7537d39af8faa562f5444e61ccb5d4560aac",
+    "updated_at": "2026-12-05T06:52:26.574787675Z"
+  },
+  "probe": {
+    "host": "edge-observe-canary-0731-1333.fugue.pro",
+    "path": "/",
+    "bodyDigest": "sha256:fb47468a2cd3953c7131431991afcc6a2703f14640520102eea0a685a7e8d6de"
+  },
+  "verifyDrain": true
+}
