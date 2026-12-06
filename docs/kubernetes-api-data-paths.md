@@ -102,7 +102,12 @@ seeded revision and an explicitly unowned prepared receiver. It first CAS
 commits a v2 predecessor checkpoint excluding the node name, then CAS
 commits a v2 receiver checkpoint scoped to the same node UID and Lease
 incarnations. A failed second CAS leaves the cohort withdrawn, not dual
-owned; the exact same operation can resume it. The receiver checks both
+owned; the exact same operation can resume it. If the receiver never
+gained ownership, `cancel-prepared-log-checkpoint-receiver` with the same
+arguments first permanently retires the reservation, then restores the
+predecessor's selection without rewinding unrelated sources. Both
+collectors must be stopped for cancellation, and a retry must use the same
+identities. The receiver checks both
 the current node UID and the exclusion again before opening log files.
 Requires a node-only collector with durable spool writes enabled, separate
 retained volumes, and narrow read access to the node and predecessor Lease.

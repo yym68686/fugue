@@ -146,7 +146,8 @@ func (s *logCheckpoint) acquire(ctx context.Context, now time.Time) (logCheckpoi
 	if err != nil {
 		return state, false, err
 	}
-	if current.Annotations[logCheckpointSeedOriginAnnotation] != "" || current.Annotations[logCheckpointSeedPointerAnnotation] != "" {
+	if current.Annotations[logCheckpointSeedOriginAnnotation] != "" || current.Annotations[logCheckpointSeedPointerAnnotation] != "" ||
+		current.Annotations[logCheckpointCohortCancelled] != "" {
 		// The receiver's seed is progress, not source ownership. Until a
 		// separate activation consumes that reservation, no reads may start.
 		if s.acquired {

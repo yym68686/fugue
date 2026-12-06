@@ -116,9 +116,81 @@ func TestCohortActivationFencesBeforeGrantAndResumesPartialCommit(t *testing.T) 
 		received.ReplayFloor != oldState.ReplayFloor || !reflect.DeepEqual(received.ReplayFilter, oldState.ReplayFilter) {
 		t.Fatalf("activated receiver changed its exact or compacted progress: allowed=%t err=%v", allowed, err)
 	}
+	if err := p.save(ctx, got, now, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := receiver.save(ctx, received, now, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := receiver.cancelPreparedCohort(ctx, predecessor, uid, binding); err == nil || parent.lease.Annotations[cohortLeaseKey(binding.NodeName)] == "" {
+		t.Fatal("ungranted cancellation reinstated a node after active collection")
+	}
 	delete(parent.lease.Annotations, cohortLeaseKey(binding.NodeName))
 	if err := receiver.save(ctx, received, now, false); !errors.Is(err, errLogCheckpointOwnership) {
 		t.Fatalf("would start a read after losing predecessor authority: %v", err)
+	}
+}
+
+func TestCohortCancelFencesAnUngrantedReceiverBeforeReinstatingParent(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	ctx := t.Context()
+	parent, predecessor, original, binding := cohortSeedFixture(t, now)
+	const uid types.UID = "reserved-receiver-uid"
+	empty := ""
+	receiverAPI := &checkpointLeaseAPI{revision: 1, lease: &coordinationv1.Lease{
+		ObjectMeta: metav1.ObjectMeta{Name: "cohort-receiver", UID: uid, ResourceVersion: "1"},
+		Spec:       coordinationv1.LeaseSpec{HolderIdentity: &empty},
+	}}
+	receiver, err := newLogCheckpoint(receiverAPI, "system", receiverAPI.lease.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiver.directory = t.TempDir()
+	nodes := seedNodeLookup(func() *corev1.Node {
+		return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: binding.NodeName, UID: binding.NodeUID}}
+	})
+	if err := predecessor.stageCohortSeed(ctx, binding); err != nil {
+		t.Fatal(err)
+	}
+	if err := receiver.prepareCohortReceiver(ctx, predecessor, nodes, uid, binding); err != nil {
+		t.Fatal(err)
+	}
+	activate := func() error { return receiver.activateCohort(ctx, predecessor, nodes, uid, binding) }
+	cancel := func() error { return receiver.cancelPreparedCohort(ctx, predecessor, uid, binding) }
+	receiverAPI.updateErr = errors.New("receiver initially unavailable")
+	if err := activate(); !errors.Is(err, receiverAPI.updateErr) {
+		t.Fatalf("failed to exercise partial activation: %v", err)
+	}
+	receiverAPI.updateErr = nil
+	parent.updateErr = errors.New("parent initially unavailable")
+	if err := cancel(); !errors.Is(err, parent.updateErr) {
+		t.Fatalf("failed to exercise partial cancellation: %v", err)
+	}
+	if receiverAPI.lease.Annotations[logCheckpointCohortCancelled] == "" || parent.lease.Annotations[cohortLeaseKey(binding.NodeName)] == "" {
+		t.Fatal("failed cancellation did not persist its fail-closed boundary")
+	}
+	if _, err := receiver.readDiskCheckpoint(receiverAPI.lease.Annotations[logCheckpointSeedPointerAnnotation]); err == nil ||
+		receiverAPI.lease.Annotations[logCheckpointSeedOriginAnnotation] != "" {
+		t.Fatal("a release without knowledge of the cancellation marker can still consume the seed")
+	}
+	if err := activate(); err == nil {
+		t.Fatal("exact activation can re-enable a cancelled receiver")
+	}
+	parent.updateErr = nil
+	if err := cancel(); err != nil {
+		t.Fatalf("cannot resume cancellation: %v", err)
+	}
+	after := parent.lease.ResourceVersion
+	if err := cancel(); err != nil || after != parent.lease.ResourceVersion {
+		t.Fatalf("already cancelled is not a stable outcome: %v", err)
+	}
+	p := checkpointStore(t, parent)
+	p.directory = predecessor.directory
+	state, allowed, err := p.acquire(ctx, now)
+	if err != nil || !allowed || len(state.Cohorts) != 0 || state.Version != 2 ||
+		!reflect.DeepEqual(state.Sources, original.Sources) || state.ReplayFloor != original.ReplayFloor ||
+		!reflect.DeepEqual(state.ReplayFilter, original.ReplayFilter) {
+		t.Fatalf("predecessor did not recover its durable progress: allowed=%t err=%v", allowed, err)
 	}
 }
 

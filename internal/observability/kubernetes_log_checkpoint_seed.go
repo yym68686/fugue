@@ -140,6 +140,7 @@ func (s *logCheckpoint) prepareCohortReceiver(ctx context.Context, predecessor *
 	}
 	if receiver == nil || receiver.UID != receiverUID || receiver.ResourceVersion == "" ||
 		receiver.Spec.HolderIdentity == nil || *receiver.Spec.HolderIdentity != "" ||
+		receiver.Annotations[logCheckpointCohortCancelled] != "" ||
 		receiver.Annotations[logCheckpointAnnotation] != "" || receiver.Annotations[logCheckpointPointerAnnotation] != "" {
 		return errors.New("log cohort receiver is not the declared unowned Lease")
 	}

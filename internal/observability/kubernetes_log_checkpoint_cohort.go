@@ -19,6 +19,7 @@ import (
 
 const (
 	logCheckpointCohortAnnotation = "fugue.pro/log-cohort-format"
+	logCheckpointCohortCancelled  = "fugue.pro/log-cohort-cancelled"
 	logCheckpointCohortFormat     = "v2-exclusive"
 )
 
@@ -119,35 +120,54 @@ func (c logCheckpointCohort) authorityDigest() string {
 // ActivateKubernetesLogCheckpointReceiver is a maintenance operation. Both
 // collectors must be stopped before invocation. It first withdraws source
 // ownership in the predecessor, then activates the exact reserved receiver.
-// If the second CAS fails, only that step can be resumed; never restore v1.
+// If the second CAS fails, resume or cancel the exact ungranted reservation.
 func ActivateKubernetesLogCheckpointReceiver(ctx context.Context, namespace, predecessorName, sourceDirectory, receiverName, receiverDirectory, receiverUID, leaseUID, revision, pointer, nodeName, nodeUID string) error {
+	predecessor, receiver, core, err := openKubernetesLogCohort(namespace, predecessorName, sourceDirectory, receiverName, receiverDirectory)
+	if err != nil {
+		return err
+	}
+	binding := logCheckpointSeedBinding{LeaseUID: types.UID(leaseUID), ResourceVersion: revision, Pointer: pointer, NodeName: nodeName, NodeUID: types.UID(nodeUID)}
+	return receiver.activateCohort(ctx, predecessor, core.Nodes(), types.UID(receiverUID), binding)
+}
+
+// CancelKubernetesLogCheckpointReceiver can unwind a released predecessor's
+// exclusion only if the receiver never obtained collection authority.
+func CancelKubernetesLogCheckpointReceiver(ctx context.Context, namespace, predecessorName, sourceDirectory, receiverName, receiverDirectory, receiverUID, leaseUID, revision, pointer, nodeName, nodeUID string) error {
+	predecessor, receiver, _, err := openKubernetesLogCohort(namespace, predecessorName, sourceDirectory, receiverName, receiverDirectory)
+	if err != nil {
+		return err
+	}
+	binding := logCheckpointSeedBinding{LeaseUID: types.UID(leaseUID), ResourceVersion: revision, Pointer: pointer, NodeName: nodeName, NodeUID: types.UID(nodeUID)}
+	return receiver.cancelPreparedCohort(ctx, predecessor, types.UID(receiverUID), binding)
+}
+
+func openKubernetesLogCohort(namespace, predecessorName, sourceDirectory, receiverName, receiverDirectory string) (*logCheckpoint, *logCheckpoint, coreclient.CoreV1Interface, error) {
 	if predecessorName == receiverName || sourceDirectory == "" || receiverDirectory == "" || sourceDirectory == receiverDirectory {
-		return errors.New("cohort activation needs separate predecessor and receiver custody")
+		return nil, nil, nil, errors.New("log cohort needs separate predecessor and receiver custody")
 	}
 	cfg, err := rest.InClusterConfig()
 	if err != nil {
-		return err
+		return nil, nil, nil, err
 	}
 	coordination, err := coordinationclient.NewForConfig(cfg)
 	if err != nil {
-		return err
+		return nil, nil, nil, err
 	}
 	core, err := coreclient.NewForConfig(cfg)
 	if err != nil {
-		return err
+		return nil, nil, nil, err
 	}
 	leases := coordination.Leases(namespace)
 	predecessor, err := newLogCheckpoint(leases, namespace, predecessorName)
 	if err != nil {
-		return err
+		return nil, nil, nil, err
 	}
 	receiver, err := newLogCheckpoint(leases, namespace, receiverName)
 	if err != nil {
-		return err
+		return nil, nil, nil, err
 	}
 	predecessor.directory, receiver.directory = sourceDirectory, receiverDirectory
-	binding := logCheckpointSeedBinding{LeaseUID: types.UID(leaseUID), ResourceVersion: revision, Pointer: pointer, NodeName: nodeName, NodeUID: types.UID(nodeUID)}
-	return receiver.activateCohort(ctx, predecessor, core.Nodes(), types.UID(receiverUID), binding)
+	return predecessor, receiver, core, nil
 }
 
 func (s *logCheckpoint) activateCohort(ctx context.Context, predecessor *logCheckpoint, nodes checkpointSeedNodeReader, receiverUID types.UID, binding logCheckpointSeedBinding) error {
@@ -218,7 +238,7 @@ func (s *logCheckpoint) activateCohort(ctx context.Context, predecessor *logChec
 	if receiver.Spec.HolderIdentity == nil || *receiver.Spec.HolderIdentity != "" ||
 		receiver.Annotations[logCheckpointAnnotation] != "" || receiver.Annotations[logCheckpointPointerAnnotation] != "" ||
 		receiver.Annotations[logCheckpointCohortAnnotation] != "" || receiver.Annotations[logCheckpointSeedOriginAnnotation] != c.Seed ||
-		staged == "" {
+		receiver.Annotations[logCheckpointCohortCancelled] != "" || staged == "" {
 		return errors.New("log cohort receiver is not the exact prepared, unowned reservation")
 	}
 	var envelope logCheckpointSeed
