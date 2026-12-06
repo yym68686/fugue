@@ -60,7 +60,7 @@ func TestTransferExpiryPostgreSQLAdapterFencesAndRetries(t *testing.T) {
 		  VALUES($1,'fixture','upload','running',$2,
 			'[{"object_key":"blob","upload_id":"old-upload","upload_mode":"multipart","upload_url":"unused"}]',
 			now()-interval '40 days',now()-interval '32 days',now()-interval '32 days'),
-			($3,'fixture','download','running','cli','[]',now()-interval '40 days',now()-interval '31 days',NULL)`, item, original, other)
+			($3,'fixture','download','running','cli','null',now()-interval '40 days',now()-interval '31 days',NULL)`, item, original, other)
 	seed := func(id string, write bool) {
 		exec(`INSERT INTO public.fugue_storage_maintenance_jobs(id,kind,scope_id,status,updated_at,body)
 			VALUES($1,'transfer-expiry','','queued',now(),jsonb_build_object('id',$1::text,
@@ -189,6 +189,10 @@ func TestTransferExpiryPostgreSQLAdapterFencesAndRetries(t *testing.T) {
 	}
 	// An unresolved transfer cannot prevent other eligible work in this pass.
 	assertResult("retrying", "1")
+	var otherStatus string
+	if err := admin.QueryRowContext(ctx, "SELECT status FROM public.fugue_data_transfers WHERE id=$1", other).Scan(&otherStatus); err != nil || otherStatus != "canceled" {
+		t.Fatalf("transfer with a nil plan was not canceled: %s, %v", otherStatus, err)
+	}
 	var calls atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodDelete || r.URL.Path != "/fixture-bucket/original/blob" ||

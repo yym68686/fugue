@@ -34,7 +34,7 @@ BEGIN
             WHERE direction IN ('upload','download') AND (
                 (status IN ('planned','running') AND updated_at<moment-interval '720 hours'
                   AND (expires_at IS NULL OR expires_at<moment))
-                OR (status='canceled' AND error_code='idle_retired' AND plan_blobs_json<>'[]'::jsonb)
+                OR (status='canceled' AND error_code='idle_retired' AND plan_blobs_json NOT IN ('[]'::jsonb,'null'::jsonb))
             )
             ORDER BY updated_at,id LIMIT 20
         ) t
@@ -62,10 +62,15 @@ BEGIN
     WHERE d.id=p_id AND d.updated_at=p_observed AND d.direction IN ('upload','download')
       AND ((d.status IN ('planned','running') AND d.updated_at<moment-interval '720 hours'
              AND (d.expires_at IS NULL OR d.expires_at<moment))
-           OR (d.status='canceled' AND d.error_code='idle_retired' AND d.plan_blobs_json<>'[]'::jsonb))
+           OR (d.status='canceled' AND d.error_code='idle_retired' AND d.plan_blobs_json NOT IN ('[]'::jsonb,'null'::jsonb)))
     FOR UPDATE NOWAIT;
     IF NOT FOUND THEN
         RETURN '{"state":"stale"}'::jsonb;
+    END IF;
+    -- The foreground transfer store marshals a nil Go slice as JSON null.
+    -- It never contained provider handles, just like an empty plan array.
+    IF t.plan_blobs_json='null'::jsonb THEN
+        t.plan_blobs_json := '[]'::jsonb;
     END IF;
     IF jsonb_typeof(t.plan_blobs_json)<>'array' THEN
         RETURN '{"state":"invalid"}'::jsonb;
