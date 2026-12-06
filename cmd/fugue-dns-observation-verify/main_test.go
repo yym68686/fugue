@@ -36,3 +36,18 @@ func TestPairRequiresTwoBoundServingObservationsAndCannotAcceptAClockOrNegativeM
 		}
 	}
 }
+
+func TestPlatformACMEPredecessorCannotUseUnverifiedOrTrafficInputs(t *testing.T) {
+	for _, tc := range []struct{ input, reason string }{
+		{`{"handoff_previous":{}}`, "cannot authorize a handoff"},
+		{`{"availability_route":{"hostname":"example.test","policy":{"version":"dns-availability-v1","ordered_edge_ids":["edge-a"],"recovery_successes":2,"recovery_min_seconds":10}}}`, "cannot authorize a handoff"},
+		{`{"observation_queries":[{"hostname":"example.test","type":"A"}]}`, "queries require explicit policy export"},
+		{`{"checkpoint":{},"snapshot":{"ready":true}}`, "checkpoint authentication failed"},
+		{`{"checkpoint":{},"snapshot":{"ready":false}}`, "checkpoint authentication failed"},
+	} {
+		var out bytes.Buffer
+		if err := verify(strings.NewReader(tc.input), &out, acmePredecessorMode); err == nil || !strings.Contains(err.Error(), tc.reason) || out.Len() != 0 {
+			t.Fatalf("ACME verifier produced a receipt or incorrect rejection for %s: %v %q", tc.input, err, out.String())
+		}
+	}
+}

@@ -18,10 +18,11 @@ import (
 )
 
 const (
-	exportPolicyMode   = "--export-policy"
-	unreadyBackendMode = "--verify-unready-predecessor"
-	expiredBackendMode = "--verify-expired-predecessor"
-	servingPairMode    = "--verify-serving-pair"
+	exportPolicyMode    = "--export-policy"
+	unreadyBackendMode  = "--verify-unready-predecessor"
+	expiredBackendMode  = "--verify-expired-predecessor"
+	servingPairMode     = "--verify-serving-pair"
+	acmePredecessorMode = "--verify-platform-acme-predecessor"
 )
 
 type verificationInput struct {
@@ -98,6 +99,9 @@ func verifyRequest(request verificationInput, output io.Writer, mode string, now
 	if len(request.ObservationQueries) != 0 {
 		return errors.New("observation queries require explicit policy export")
 	}
+	if mode == acmePredecessorMode {
+		return verifyACMEPredecessor(configuration, request, output, now)
+	}
 	if mode == unreadyBackendMode || mode == expiredBackendMode {
 		if request.HandoffPrevious != nil || request.AvailabilityRoute != nil {
 			return errors.New("unready predecessor verification cannot authorize a handoff")
@@ -130,9 +134,43 @@ func verifyRequest(request verificationInput, output io.Writer, mode string, now
 	return err
 }
 
+// A publisher needs a fresh, authenticated DNS checkpoint identity, not a
+// claim that the business is reachable. This receipt signs no content and
+// cannot be consumed as a transport handoff or a positive serving ACK.
+func verifyACMEPredecessor(configuration config.DNSConfig, request verificationInput, output io.Writer, now time.Time) error {
+	if request.HandoffPrevious != nil || request.AvailabilityRoute != nil {
+		return errors.New("platform ACME predecessor verification cannot authorize a handoff")
+	}
+	snapshot := request.Snapshot
+	verifyObservation := dnsserver.VerifyUnreadyPredecessorObservation
+	if snapshot.Ready {
+		verifyObservation = dnsserver.VerifyServingObservation
+	}
+	if err := verifyObservation(configuration, request.Checkpoint, snapshot, now); err != nil {
+		return err
+	}
+	if !snapshot.CheckpointValidUntil.After(now.Add(30 * time.Second)) {
+		return errors.New("platform ACME predecessor lacks a usable lease window")
+	}
+	return json.NewEncoder(output).Encode(struct {
+		Schema            string    `json:"schema"`
+		AuthorizesTraffic bool      `json:"authorizes_traffic"`
+		Zone              string    `json:"zone"`
+		NodeID            string    `json:"node_id"`
+		ReleaseID         string    `json:"release_id"`
+		ParentHash        string    `json:"parent_hash"`
+		Fence             int64     `json:"fence"`
+		ValidUntil        time.Time `json:"valid_until"`
+	}{
+		"fugue.platform-acme-predecessor/v1", false, configuration.Zone,
+		snapshot.NodeID, snapshot.Assignment.ArtifactReleaseID, snapshot.ParentDigest,
+		snapshot.Assignment.FencingToken, snapshot.CheckpointValidUntil,
+	})
+}
+
 func main() {
 	var mode string
-	if len(os.Args) == 2 && (os.Args[1] == exportPolicyMode || os.Args[1] == unreadyBackendMode || os.Args[1] == expiredBackendMode || os.Args[1] == servingPairMode) {
+	if len(os.Args) == 2 && (os.Args[1] == exportPolicyMode || os.Args[1] == unreadyBackendMode || os.Args[1] == expiredBackendMode || os.Args[1] == servingPairMode || os.Args[1] == acmePredecessorMode) {
 		mode = os.Args[1]
 	} else if len(os.Args) != 1 {
 		fmt.Fprintln(os.Stderr, "unsupported DNS verification mode")

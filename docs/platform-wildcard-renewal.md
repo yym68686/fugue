@@ -64,3 +64,11 @@ rollout that preserves existing authority and connections. Do not pass a
 platform artifact signing key as the lease signer,
 rewrite the serving checkpoint, or use the lease as a health check for
 selecting a DNS backend.
+
+An unselected reader can be installed in an existing DNS slot during an
+incident. For such an installation, kubelet readiness and the slot's
+component receipt prove that both listeners and an authenticated, unexpired
+checkpoint are present. The live public-Service guard still prohibits
+rolling a selected reader. An optional ConfigMap projection admits no lease
+until it contains an envelope signed by the pinned key. The slot installation
+does not select the Pod, publish a TXT response, or claim business readiness.
