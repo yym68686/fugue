@@ -1,0 +1,172 @@
+package passiveasnwriter
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"fugue/internal/edgequality"
+	"fugue/internal/model"
+	"fugue/internal/passiveasn/evidence"
+	"fugue/internal/testpostgres"
+)
+
+func passiveASNFixtureSample(at time.Time) model.EdgeNetworkSample {
+	return model.EdgeNetworkSample{
+		ID: "front_passive_" + strings.Repeat("a", 64), EdgeID: "edge-a", EdgeGroupID: "group-a",
+		ObservedAt: at, Source: model.EdgeNetworkPassiveFrontSource,
+		ClientNetwork: &model.EdgeClientNetworkSample{
+			ConnectionID: "connection-a", Slot: "a", Scope: "tcp_peer:198.51.100.0/24", StartedAt: at, ObservedAt: at,
+			Backend: &model.EdgeClientNetworkBackend{Namespace: "front", PodName: "pod-a", PodUID: "pod-uid", PodVersion: "1",
+				ServiceName: "service-a", ServiceUID: "service-uid", ServiceVersion: "1", EndpointsDigest: "sha256:" + strings.Repeat("a", 64)},
+		},
+	}
+}
+
+func TestPassiveASNWriterValidatesClosedSamples(t *testing.T) {
+	passAt := time.Date(2026, 1, 1, 0, 15, 0, 0, time.UTC)
+	check := func(at time.Time, edges []string, sample model.EdgeNetworkSample, want bool) {
+		t.Helper()
+		if got := validPassiveASNObservation(at, edges, []model.EdgeNetworkSample{sample}); got != want {
+			t.Fatalf("valid sample = %t, want %t", got, want)
+		}
+	}
+	closed := passiveASNFixtureSample(passAt.Add(-time.Minute))
+	check(passAt, []string{"edge-a"}, closed, true)
+	check(passAt, []string{"edge-b"}, closed, false)
+	check(passAt, []string{"edge-a", "edge-a"}, closed, false)
+	check(passAt, []string{"edge-a"}, passiveASNFixtureSample(passAt), false)
+	check(passAt, []string{"edge-a"}, passiveASNFixtureSample(passAt.Add(-16*time.Minute)), false)
+	closed.Hostname = "tenant.example.test"
+	check(passAt, []string{"edge-a"}, closed, false)
+}
+
+func TestPassiveASNWriterPostgresAtomicRestartAndFences(t *testing.T) {
+	ctx := t.Context()
+	dsn := testpostgres.Database(t, "")
+	admin, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := admin.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	role := fmt.Sprintf("fugue_passive_write_fixture_%d", os.Getpid())
+	exec("CREATE ROLE " + role + " NOLOGIN")
+	defer func() {
+		if _, err := admin.ExecContext(ctx, "DROP OWNED BY "+role+"; DROP ROLE "+role); err != nil {
+			t.Error(err)
+		}
+	}()
+	exec(`GRANT USAGE ON SCHEMA fugue_passive_asn TO ` + role + `;
+		GRANT EXECUTE ON FUNCTION fugue_passive_asn.claim_checkpoint_v1(),
+			fugue_passive_asn.record_samples_v1(jsonb), fugue_passive_asn.samples_v1(text[],timestamptz,timestamptz,integer),
+			fugue_passive_asn.save_checkpoint_v1(text) TO ` + role)
+	open := func() Repository {
+		t.Helper()
+		db, err := sql.Open("pgx", dsn+"&role="+role)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return NewRepository(db)
+	}
+	worker := open()
+	defer worker.db.Close()
+	contender := open()
+	defer contender.db.Close()
+	if _, err := worker.db.ExecContext(ctx, `SELECT * FROM public.fugue_meta`); err == nil {
+		t.Fatal("worker bypassed its function-only role")
+	}
+	const ownerKey = "edge-passive-asn-writer/v1"
+	const apiOwner, workerOwner = "api", "observation-worker"
+	const schedulerKey = "edge-passive-asn-comparison/v1"
+	const write = `INSERT INTO public.fugue_meta(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`
+	const tryExclusive = `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`
+	const checkpointKey = `fugue_passive_asn.checkpoint_key_v1()`
+	encode := func(at time.Time) []byte {
+		return []byte(`{"observed_at":"` + at.Format(time.RFC3339Nano) + `","mapping":"fixture"}`)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	previous := encode(now.Add(-time.Minute))
+	next := encode(now)
+	exec(write, ownerKey, apiOwner)
+	exec(`INSERT INTO public.fugue_meta(key,value) VALUES(`+checkpointKey+`,$1) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`, string(previous))
+	sample := passiveASNFixtureSample(now.Truncate(edgequality.PassiveASNInterval).Add(-time.Minute))
+	batch := []model.EdgeNetworkSample{sample}
+	edges := []string{sample.EdgeID}
+	never := func([]byte, evidence.ClosedWindows) ([]byte, error) {
+		t.Fatal("inactive, duplicate or stale writer entered the transition")
+		return nil, nil
+	}
+	check := func(w Repository, at time.Time, fn func([]byte, evidence.ClosedWindows) ([]byte, error), want bool, wantErr error) {
+		t.Helper()
+		ok, err := w.CommitPassiveASNObservation(ctx, at, edges, batch, fn)
+		if ok != want || !errors.Is(err, wantErr) {
+			t.Fatalf("checkpoint committed=%t err=%v; want %t err=%v", ok, err, want, wantErr)
+		}
+	}
+	read := func(want []byte, count int) {
+		t.Helper()
+		var raw string
+		var got int
+		if err := admin.QueryRowContext(ctx, `SELECT value,(SELECT count(*) FROM public.fugue_edge_network_samples WHERE edge_id=$1 AND id=$2)
+			FROM public.fugue_meta WHERE key=`+checkpointKey, sample.EdgeID, sample.ID).Scan(&raw, &got); err != nil || raw != string(want) || got != count {
+			t.Fatalf("stored checkpoint=%q samples=%d err=%v; want %q and %d", raw, got, err, want, count)
+		}
+	}
+	check(worker, now, never, false, nil)
+	exec(write, ownerKey, workerOwner) // Disconnected test fixture only.
+	failure := errors.New("simulated interrupted pass")
+	check(worker, now, func(raw []byte, windows evidence.ClosedWindows) ([]byte, error) {
+		if string(raw) != string(previous) || len(windows.Current) != 1 || windows.Current[0].ID != sample.ID {
+			t.Fatalf("worker did not read its own sample and the previous checkpoint: %v", windows)
+		}
+		for _, lock := range []string{ownerKey, schedulerKey} {
+			var acquired bool
+			if err := admin.QueryRowContext(ctx, tryExclusive, lock).Scan(&acquired); err != nil || acquired {
+				t.Fatalf("second session bypassed %s: acquired=%t err=%v", lock, acquired, err)
+			}
+		}
+		check(contender, now, never, false, nil)
+		return nil, failure
+	}, false, failure)
+	read(previous, 0)
+	if err := worker.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restarted := open()
+	defer restarted.db.Close()
+	check(restarted, now, func(raw []byte, windows evidence.ClosedWindows) ([]byte, error) {
+		if string(raw) != string(previous) || len(windows.Current) != 1 || windows.Current[0].ID != sample.ID {
+			t.Fatal("replacement worker did not resume from the committed state")
+		}
+		return next, nil
+	}, true, nil)
+	read(next, 1)
+	check(restarted, now, never, false, nil)
+	check(restarted, now.Add(-time.Second), never, false, nil)
+	exec(write, ownerKey, apiOwner) // Simulate a rollback before the stale execution arrives.
+	check(restarted, now.Add(time.Second), never, false, nil)
+	read(next, 1)
+}
+
+func TestPassiveASNCheckpointTime(t *testing.T) {
+	at := time.Now().UTC()
+	raw := []byte(`{"observed_at":"` + at.Format(time.RFC3339Nano) + `","future_field":"ignored by time check"}`)
+	if got, err := passiveASNCheckpointTime(raw); err != nil || !got.Equal(at) {
+		t.Fatalf("could not read checkpoint time: %v %v", got, err)
+	}
+	for _, raw := range [][]byte{nil, []byte(`{}`), []byte(`{"observed_at":false}`), make([]byte, passiveASNCheckpointByteLimit+1)} {
+		if _, err := passiveASNCheckpointTime(raw); err == nil {
+			t.Fatal("invalid checkpoint accepted")
+		}
+	}
+}

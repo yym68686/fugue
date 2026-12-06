@@ -182,6 +182,14 @@ can now replay the same transition independently of the API, but the package
 has no storage authority and this step neither starts a production comparison
 nor enables a new writer.
 
+The dormant Observation Worker storage port acquires the scheduler, writer and
+checkpoint fences in a single read-committed transaction. It inserts only closed
+Front samples, computes the two windows including those inserts, and advances
+the compatible checkpoint atomically. A duplicate, stale or denied pass is a
+no-op; failure rolls back samples with the checkpoint, so the replacement worker
+can retry from committed state. No runtime calls this write port yet. This adds
+neither a role grant nor a release that selects the Worker as writer.
+
 Derive that target set independently from the current route and DNS mapping
 authorities. `scripts/passive_asn_serving_evidence.py` checks each selected
 Service, its local ready EndpointSlice and the owning workload. Before granting
