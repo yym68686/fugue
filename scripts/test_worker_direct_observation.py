@@ -152,6 +152,23 @@ class WorkerObservationTest(unittest.TestCase):
             self.assertEqual(result.stdout, "")
             self.assertEqual(result.stderr, "")
 
+    def test_comparison_attempt_does_not_authorize_a_pause_or_invalid_attempt(self):
+        for config in (FIXTURE | {"comparisonAttempt": 1},
+                       FIXTURE | {"state": "compare", "comparisonAttempt": 0},
+                       FIXTURE | {"state": "compare", "comparisonAttempt": "1"},
+                       FIXTURE | {"state": "compare", "comparisonAttempt": 1.5}):
+            with self.subTest(config=config):
+                result = self.run_stage(config)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(result.stderr, "")
+
+    def test_valid_comparison_attempt_still_checks_existing_privilege(self):
+        self.state.write_text(json.dumps({ROLE: resource("role")}))
+        result = self.run_stage(FIXTURE | {"state": "compare", "comparisonAttempt": 2})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("A broader grant already applies", result.stderr)
+
     def test_failure_snapshot_keeps_only_bounded_diagnostic_fields(self):
         prefix = "fugue-kubernetes-"
         raw = {"status": "success", "data": {"activeTargets": [

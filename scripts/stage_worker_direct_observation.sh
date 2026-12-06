@@ -8,7 +8,10 @@ stem=$(jq -er '.release | strings | select(test("^fugue-worker-metrics-[a-z0-9]{
 revision=$(jq -er '.relayRevision | strings | select(test("^[a-f0-9]{40}$"))' "$config")
 state=$(jq -er '.state | strings | select(.=="compare" or .=="paused")' "$config")
 jq -e '.schema == "fugue-worker-observation/v1" and
-  (keys == ["relayRevision", "release", "schema", "state", "values"]) and
+  ((del(.comparisonAttempt) | keys) == ["relayRevision", "release", "schema", "state", "values"]) and
+  (if has("comparisonAttempt") then .state == "compare" and
+    (.comparisonAttempt | type == "number" and . == floor and . >= 1 and . <= 999)
+   else true end) and
   (.values | keys == ["enabled", "relay", "scraper"]) and
   (.values.relay | keys == ["address", "image", "kubeletMetrics", "kubeletNodeUID", "kubeletOnly", "node", "port", "secret", "serverName"]) and
   (.values.scraper | keys == ["clientName", "image", "node", "nodeUID", "receiverAddress", "secret"])' "$config" >/dev/null

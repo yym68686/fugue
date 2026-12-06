@@ -1,6 +1,7 @@
 {
   "schema": "fugue-worker-observation/v1",
   "state": "compare",
+  "comparisonAttempt": 1,
   "release": "fugue-worker-metrics-03",
   "relayRevision": "645258c2439bb71455aee5a430505b2039e1c601",
   "values": {
