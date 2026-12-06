@@ -30,7 +30,7 @@ func (s *logCheckpoint) cancelPreparedCohort(ctx context.Context, predecessor *l
 		return err
 	}
 	defer unlockReceiver()
-	seed, err := predecessor.readStagedCohortSeed()
+	seed, err := predecessor.readStagedCohortSeed(binding)
 	if err != nil {
 		return err
 	}

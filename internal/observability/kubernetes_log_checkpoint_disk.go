@@ -129,14 +129,14 @@ func (s *logCheckpoint) readDiskCheckpoint(pointer string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > logCheckpointLimit {
+	if !info.Mode().IsRegular() || info.Size() > logCheckpointMaximumDiskBytes {
 		return nil, errors.New("invalid committed log checkpoint file")
 	}
-	raw, err := io.ReadAll(io.LimitReader(f, logCheckpointLimit+1))
+	raw, err := io.ReadAll(io.LimitReader(f, logCheckpointMaximumDiskBytes+1))
 	if err != nil {
 		return nil, err
 	}
-	if checkpointPayloadDigest(raw) != digest {
+	if len(raw) > logCheckpointMaximumDiskBytes || checkpointPayloadDigest(raw) != digest {
 		return nil, errors.New("committed log checkpoint checksum mismatch")
 	}
 	return raw, nil

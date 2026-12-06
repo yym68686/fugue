@@ -194,6 +194,83 @@ func TestCohortCancelFencesAnUngrantedReceiverBeforeReinstatingParent(t *testing
 	}
 }
 
+func TestRemoteCohortRequiresPreparedReceiptAndExclusiveWithdrawal(t *testing.T) {
+	ctx, now := t.Context(), time.Now().UTC()
+	parentAPI, predecessor, original, b := cohortSeedFixture(t, now)
+	seed, err := predecessor.makeCohortSeed(ctx, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := predecessor.stageCohortSeed(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	empty := ""
+	const uid types.UID = "remote-cohort-receiver-uid"
+	receiverAPI := &checkpointLeaseAPI{revision: 1, lease: &coordinationv1.Lease{
+		ObjectMeta: metav1.ObjectMeta{Name: "remote-receiver", UID: uid, ResourceVersion: "1"},
+		Spec:       coordinationv1.LeaseSpec{HolderIdentity: &empty},
+	}}
+	api := multiCohortLease{checkpointLeaseAPI: receiverAPI, parent: parentAPI, parentName: predecessor.name}
+	receiver, err := newLogCheckpoint(api, "system", receiverAPI.lease.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiver.directory, receiver.nodeName = t.TempDir(), b.NodeName
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: b.NodeName, UID: b.NodeUID}}
+	nodes := seedNodeLookup(func() *corev1.Node { return node.DeepCopy() })
+	receiver.nodes = nodes
+	sourceView, receiverView := *predecessor, *receiver
+	sourceView.directory, receiverView.directory = "", ""
+	withdraw := func() error { return predecessor.withdrawRemoteCohort(ctx, &receiverView, nodes, uid, b) }
+	grant := func() error { return receiver.grantRemoteCohort(ctx, &sourceView, nodes, uid, b) }
+	if err := withdraw(); err == nil || !b.matchesReleasedLease(parentAPI.lease) {
+		t.Fatal("withdrew without a durable receiver reservation")
+	}
+	if err := receiver.prepareImportedCohort(ctx, &sourceView, nodes, uid, b, seed); err != nil {
+		t.Fatal(err)
+	}
+	if err := grant(); err == nil || receiverAPI.lease.Annotations[logCheckpointPointerAnnotation] != "" {
+		t.Fatal("granted before withdrawal")
+	}
+	prepared := receiverAPI.lease.Annotations[logCheckpointSeedPointerAnnotation]
+	receiverAPI.lease.Annotations[logCheckpointSeedPointerAnnotation] = "b:" + prepared[2:]
+	if err := withdraw(); err == nil || !b.matchesReleasedLease(parentAPI.lease) {
+		t.Fatal("withdrew on a mismatched receipt")
+	}
+	receiverAPI.lease.Annotations[logCheckpointSeedPointerAnnotation] = prepared
+	if err := withdraw(); err != nil {
+		t.Fatal(err)
+	}
+	if _, acquired, err := receiver.acquire(ctx, now); err != nil || acquired {
+		t.Fatal("withdrawal independently enabled receiver")
+	}
+	node.UID = "replacement"
+	if err := grant(); err == nil || receiverAPI.lease.Annotations[logCheckpointPointerAnnotation] != "" {
+		t.Fatal("granted to a replaced node")
+	}
+	node.UID = b.NodeUID
+	receiverAPI.updateErr = errors.New("receiver CAS interrupted")
+	if err := grant(); !errors.Is(err, receiverAPI.updateErr) {
+		t.Fatalf("did not report the interrupted grant: %v", err)
+	}
+	receiverAPI.updateErr = nil
+	if err := grant(); err != nil {
+		t.Fatal(err)
+	}
+	sourceRev, receiverRev := parentAPI.revision, receiverAPI.revision
+	if err := withdraw(); err != nil || parentAPI.revision != sourceRev {
+		t.Fatalf("withdraw retry was not an exact readback: %v", err)
+	}
+	if err := grant(); err != nil || receiverAPI.revision != receiverRev {
+		t.Fatalf("grant retry was not an exact readback: %v", err)
+	}
+	got, allowed, err := receiver.acquire(ctx, now)
+	if err != nil || !allowed || !reflect.DeepEqual(got.Sources, original.Sources) || got.ReplayFloor != original.ReplayFloor ||
+		!reflect.DeepEqual(got.ReplayFilter, original.ReplayFilter) {
+		t.Fatalf("remote grant changed or failed to authorize the saved progress: %t, %v", allowed, err)
+	}
+}
+
 func TestCohortCheckpointCannotHideAuthorityInLegacyFormat(t *testing.T) {
 	c := logCheckpointCohort{
 		NodeName: "node", NodeUID: "node-uid", PredecessorName: "parent", PredecessorUID: "parent-uid",

@@ -21,6 +21,7 @@ const (
 	logCheckpointCohortAnnotation = "fugue.pro/log-cohort-format"
 	logCheckpointCohortCancelled  = "fugue.pro/log-cohort-cancelled"
 	logCheckpointCohortFormat     = "v2-exclusive"
+	logCheckpointMaxCohorts       = 32
 )
 
 type logCheckpointCohort struct {
@@ -49,7 +50,7 @@ func (s logCheckpointState) validCohortFormat() bool {
 	if s.Version == 1 {
 		return len(s.Cohorts) == 0 && s.Receiver == nil
 	}
-	if s.Version != 2 || len(s.Cohorts) > 32 {
+	if s.Version != 2 || len(s.Cohorts) > logCheckpointMaxCohorts {
 		return false
 	}
 	if s.Receiver != nil {
@@ -122,6 +123,9 @@ func (c logCheckpointCohort) authorityDigest() string {
 // ownership in the predecessor, then activates the exact reserved receiver.
 // If the second CAS fails, resume or cancel the exact ungranted reservation.
 func ActivateKubernetesLogCheckpointReceiver(ctx context.Context, namespace, predecessorName, sourceDirectory, receiverName, receiverDirectory, receiverUID, leaseUID, revision, pointer, nodeName, nodeUID string) error {
+	if sourceDirectory == "" || sourceDirectory == receiverDirectory {
+		return errors.New("cohort activation requires distinct retained directories")
+	}
 	predecessor, receiver, core, err := openKubernetesLogCohort(namespace, predecessorName, sourceDirectory, receiverName, receiverDirectory)
 	if err != nil {
 		return err
@@ -133,6 +137,9 @@ func ActivateKubernetesLogCheckpointReceiver(ctx context.Context, namespace, pre
 // CancelKubernetesLogCheckpointReceiver can unwind a released predecessor's
 // exclusion only if the receiver never obtained collection authority.
 func CancelKubernetesLogCheckpointReceiver(ctx context.Context, namespace, predecessorName, sourceDirectory, receiverName, receiverDirectory, receiverUID, leaseUID, revision, pointer, nodeName, nodeUID string) error {
+	if sourceDirectory == "" || sourceDirectory == receiverDirectory {
+		return errors.New("cohort cancellation requires distinct retained directories")
+	}
 	predecessor, receiver, _, err := openKubernetesLogCohort(namespace, predecessorName, sourceDirectory, receiverName, receiverDirectory)
 	if err != nil {
 		return err
@@ -142,7 +149,8 @@ func CancelKubernetesLogCheckpointReceiver(ctx context.Context, namespace, prede
 }
 
 func openKubernetesLogCohort(namespace, predecessorName, sourceDirectory, receiverName, receiverDirectory string) (*logCheckpoint, *logCheckpoint, coreclient.CoreV1Interface, error) {
-	if predecessorName == receiverName || sourceDirectory == "" || receiverDirectory == "" || sourceDirectory == receiverDirectory {
+	if namespace == "" || predecessorName == receiverName || receiverDirectory == "" && sourceDirectory == "" ||
+		sourceDirectory != "" && sourceDirectory == receiverDirectory {
 		return nil, nil, nil, errors.New("log cohort needs separate predecessor and receiver custody")
 	}
 	cfg, err := rest.InClusterConfig()
@@ -187,7 +195,7 @@ func (s *logCheckpoint) activateCohort(ctx context.Context, predecessor *logChec
 		return err
 	}
 	defer unlockReceiver()
-	seed, err := predecessor.readStagedCohortSeed()
+	seed, err := predecessor.readStagedCohortSeed(binding)
 	if err != nil {
 		return err
 	}

@@ -157,6 +157,12 @@ func runCheckpointMaintenance(ctx context.Context, cfg observability.Config, arg
 		return observability.StageKubernetesLogCheckpointCohortSeed(ctx, ns, name, dir, args[1], args[2], args[3], args[4], args[5])
 	case len(args) == 9 && args[0] == "prepare-log-checkpoint-receiver":
 		return observability.PrepareKubernetesLogCheckpointReceiver(ctx, ns, name, dir, args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8])
+	case len(args) == 10 && args[0] == "import-log-checkpoint-receiver":
+		return observability.ImportKubernetesLogCheckpointReceiver(ctx, ns, name, args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], args[9])
+	case len(args) == 8 && args[0] == "withdraw-log-checkpoint-source":
+		return observability.WithdrawKubernetesLogCheckpointSource(ctx, ns, name, dir, args[1], args[2], args[3], args[4], args[5], args[6], args[7])
+	case len(args) == 9 && args[0] == "grant-log-checkpoint-receiver":
+		return observability.GrantKubernetesLogCheckpointReceiver(ctx, ns, name, args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8])
 	case len(args) == 9 && args[0] == "activate-log-checkpoint-receiver":
 		return observability.ActivateKubernetesLogCheckpointReceiver(ctx, ns, name, dir, args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8])
 	case len(args) == 9 && args[0] == "cancel-prepared-log-checkpoint-receiver":

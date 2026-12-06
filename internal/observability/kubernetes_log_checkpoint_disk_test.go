@@ -4,16 +4,65 @@ package observability
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	coordinationv1 "k8s.io/api/coordination/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 )
+
+func TestLogCheckpointV2RetainsFullLegacyProgressWithCohortMetadata(t *testing.T) {
+	now := time.Now().UTC()
+	api, owner, state, binding := cohortSeedFixture(t, now)
+	key := logCheckpointKey("full-source")
+	position := logCheckpointPosition{Time: now.UnixNano(), Visited: now.Unix(), Boundary: map[string]int{}}
+	state.Sources[key] = position
+	position.Boundary[logCheckpointKey("first")] = 1
+	base, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const encodedEntryBytes = 48 // comma, quoted 43-byte hash, colon and single digit.
+	for i := 0; i < (logCheckpointLimit-len(base))/encodedEntryBytes; i++ {
+		position.Boundary[logCheckpointKey(strconv.Itoa(i))] = 1
+	}
+	v1, err := json.Marshal(state)
+	if err != nil || len(v1) < logCheckpointLimit-100 || len(v1) > logCheckpointLimit {
+		t.Fatalf("invalid legacy-bound fixture: bytes=%d err=%v", len(v1), err)
+	}
+	c := logCheckpointCohort{
+		NodeName: binding.NodeName, NodeUID: binding.NodeUID,
+		PredecessorName: owner.name, PredecessorUID: binding.LeaseUID, ReceiverName: "node-receiver",
+		ReceiverUID: types.UID("receiver-uid"), Seed: strings.Repeat("a", 64),
+	}
+	state.Version, state.Cohorts = 2, map[string]logCheckpointCohort{c.NodeName: c}
+	proposed, err := owner.stageCheckpointState(api.lease, binding.Pointer, state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v2, err := owner.readDiskCheckpoint(proposed.Annotations[logCheckpointPointerAnnotation])
+	if err != nil || len(v2) <= logCheckpointLimit {
+		t.Fatalf("fixture did not exceed the legacy limit: bytes=%d err=%v", len(v2), err)
+	}
+	reloaded, err := decodeLogCheckpoint(string(v2))
+	if err != nil || !reflect.DeepEqual(state, reloaded) {
+		t.Fatalf("metadata cut into the exact progress: %v", err)
+	}
+	if _, err := decodeLogCheckpoint(string(v1) + strings.Repeat(" ", 100)); err == nil {
+		t.Fatal("legacy annotation limit was widened")
+	}
+	if _, err := decodeLogCheckpoint(string(v2) + strings.Repeat(" ", 100)); err == nil {
+		t.Fatal("v2 progress could grow into the next cohort's metadata budget")
+	}
+}
 
 func TestLogCheckpointVolumeProbePreservesLiveFiles(t *testing.T) {
 	dir := t.TempDir()

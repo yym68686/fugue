@@ -81,7 +81,9 @@ start collection or withdraw the incumbent.
 
 The maintenance command `stage-log-checkpoint-cohort-seed LEASE_UID
 RESOURCE_VERSION POINTER NODE_NAME NODE_UID` writes one private seed slot
-without overwriting an existing seed on the retained checkpoint volume. It must use the
+per exact handoff identity without overwriting an existing seed on the retained
+checkpoint volume. The predecessor retains at most 32 slots, and an existing
+slot can only be reused for an exact readback. It must use the
 incumbent's checkpoint directory and Lease identity. It rejects an active,
 merely expired, or changed predecessor and never claims the Lease. Do not
 stop production collection to stage seeds until a fenced receiver and
@@ -95,6 +97,23 @@ Lease must be explicitly unowned and contain no other progress. The
 staged pointer is not the normal checkpoint pointer, so collection stays
 disabled even if a collector is started before activation.
 This alone does not authorize activation.
+
+If the two claims cannot mount on the same node, the inert preparation can
+instead use `import-log-checkpoint-receiver RECEIVER_LEASE RECEIVER_DIRECTORY
+SEED_DIRECTORY RECEIVER_LEASE_UID LEASE_UID RESOURCE_VERSION POINTER NODE_NAME
+NODE_UID`. Transfer only the exact named seed into a private directory using
+the approved release job. Do not print it, store it in a Lease, or publish it
+as an artifact. The importer checks the canonical bytes against the released
+predecessor Lease's digest and the live node UID. It grants no read authority.
+With the predecessor explicitly released, `withdraw-log-checkpoint-source
+RECEIVER_LEASE RECEIVER_LEASE_UID LEASE_UID RESOURCE_VERSION POINTER NODE_NAME
+NODE_UID` uses only the predecessor volume. It requires the exact durable
+receiver receipt before fencing the old selection. Then
+`grant-log-checkpoint-receiver RECEIVER_LEASE RECEIVER_DIRECTORY
+RECEIVER_LEASE_UID LEASE_UID RESOURCE_VERSION POINTER NODE_NAME NODE_UID`
+uses only the receiver volume and requires the live predecessor exclusion.
+This does not deploy the courier, release jobs, or rollback path; do not
+select this route until those have been rehearsed on separate nodes.
 
 `activate-log-checkpoint-receiver` takes the same arguments as preparation.
 It requires the stopped, explicitly released predecessor at the exact
@@ -111,6 +130,8 @@ identities. The receiver checks both
 the current node UID and the exclusion again before opening log files.
 Requires a node-only collector with durable spool writes enabled, separate
 retained volumes, and narrow read access to the node and predecessor Lease.
+The legacy payload limit is unchanged; the disk-only v2 format leaves
+additional bounded room for ownership metadata.
 
 Do not invoke activation until the declarative rollout can preserve the
 retained buffers, recover a failed second CAS and verify delivered coverage

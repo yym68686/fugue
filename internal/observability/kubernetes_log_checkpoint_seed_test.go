@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -96,7 +97,7 @@ func TestLogCheckpointCohortSeedRejectsLiveExpiredAndRacingPredecessor(t *testin
 
 func TestLogCheckpointCohortSeedPublishesOnePrivateSlot(t *testing.T) {
 	lease, owner, state, binding := cohortSeedFixture(t, time.Now().UTC())
-	path := filepath.Join(owner.directory, logCheckpointSeedFile)
+	path := filepath.Join(owner.directory, cohortSeedFilename(binding))
 	owner.client = advancingSeedLease{checkpointLeaseAPI: lease, gets: new(int), after: 2}
 	if err := owner.stageCohortSeed(t.Context(), binding); err == nil {
 		t.Fatal("published after the release changed during disk staging")
@@ -123,12 +124,46 @@ func TestLogCheckpointCohortSeedPublishesOnePrivateSlot(t *testing.T) {
 	}
 	other := binding
 	other.NodeUID = "different-node-uid"
-	if err := owner.stageCohortSeed(t.Context(), other); err == nil {
-		t.Fatal("overwrote the available seed slot with another cohort")
+	if err := owner.stageCohortSeed(t.Context(), other); err != nil {
+		t.Fatalf("could not stage another exact binding: %v", err)
 	}
 	existing, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(raw, existing) {
 		t.Fatalf("previously staged seed was changed: %v", err)
+	}
+	newRaw, err := owner.readStagedCohortSeed(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decodeCohortSeed(newRaw, binding); err == nil {
+		t.Fatal("read another node incarnation's progress as the original binding")
+	}
+}
+
+func TestLogCheckpointStagesOtherNodesWithAnExplicitStorageBound(t *testing.T) {
+	_, owner, _, binding := cohortSeedFixture(t, time.Now().UTC())
+	ctx := t.Context()
+	first := binding
+	if err := owner.stageCohortSeed(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i < logCheckpointMaxCohorts; i++ {
+		binding.NodeName = fmt.Sprintf("cohort-%d", i)
+		binding.NodeUID = types.UID(fmt.Sprintf("node-uid-%d", i))
+		if err := owner.stageCohortSeed(ctx, binding); err != nil {
+			t.Fatalf("node %d could not stage independently: %v", i, err)
+		}
+		raw, err := owner.readStagedCohortSeed(binding)
+		if _, decodeErr := decodeCohortSeed(raw, binding); err != nil || decodeErr != nil {
+			t.Fatalf("independent slot was not bound to node %d: read=%v decode=%v", i, err, decodeErr)
+		}
+	}
+	binding.NodeName = "over-capacity"
+	if err := owner.stageCohortSeed(ctx, binding); err == nil {
+		t.Fatal("unbounded seed storage")
+	}
+	if err := owner.stageCohortSeed(ctx, first); err != nil {
+		t.Fatalf("full storage stopped readback of an exact committed seed: %v", err)
 	}
 }
 
@@ -226,6 +261,62 @@ func TestLogCheckpointCohortPreparationIsInertAndCASFenced(t *testing.T) {
 				t.Fatal("preparation modified the predecessor")
 			}
 		})
+	}
+}
+
+func TestLogCheckpointReceiverImportsExactBytesWithoutPredecessorVolume(t *testing.T) {
+	now := time.Now().UTC()
+	parentAPI, owner, original, binding := cohortSeedFixture(t, now)
+	seed, err := owner.makeCohortSeed(t.Context(), binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Model a receiver on another node: only the live predecessor Lease
+	// and the transferred bytes are available here, not its volume.
+	owner.directory = ""
+	empty := ""
+	const uid types.UID = "other-node-receiver"
+	reservation := &coordinationv1.Lease{
+		ObjectMeta: metav1.ObjectMeta{Name: "receiver", UID: uid, ResourceVersion: "1"},
+		Spec:       coordinationv1.LeaseSpec{HolderIdentity: &empty},
+	}
+	api := &checkpointLeaseAPI{lease: reservation, revision: 1}
+	receiver, err := newLogCheckpoint(api, "system", reservation.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiver.directory = t.TempDir()
+	nodes := seedNodeLookup(func() *corev1.Node {
+		return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: binding.NodeName, UID: binding.NodeUID}}
+	})
+	importSeed := func(raw []byte) error {
+		return receiver.prepareImportedCohort(t.Context(), owner, nodes, uid, binding, raw)
+	}
+	if err := importSeed(append(bytes.Clone(seed), ' ')); err == nil || api.revision != 1 {
+		t.Fatal("altered import became part of the receiver reservation")
+	}
+	owner.client = advancingSeedLease{checkpointLeaseAPI: parentAPI, gets: new(int)}
+	if err := importSeed(seed); err == nil || api.revision != 1 {
+		t.Fatal("racing predecessor authorized an import")
+	}
+	owner.client = parentAPI
+	if err := importSeed(seed); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := receiver.readDiskCheckpoint(api.lease.Annotations[logCheckpointSeedPointerAnnotation])
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := decodeLogCheckpoint(string(raw))
+	if err != nil || !reflect.DeepEqual(original, got) {
+		t.Fatalf("cross-volume prepare did not preserve the checkpoint: %v", err)
+	}
+	if _, allowed, err := receiver.acquire(t.Context(), now); err != nil || allowed {
+		t.Fatalf("import authorized collection: allowed=%t err=%v", allowed, err)
+	}
+	rv := api.revision
+	if err := importSeed(seed); err != nil || api.revision != rv || parentAPI.lease.ResourceVersion != binding.ResourceVersion {
+		t.Fatalf("repeat import was not an exact readback: %v", err)
 	}
 }
 

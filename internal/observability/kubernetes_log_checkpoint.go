@@ -26,6 +26,7 @@ const (
 	logCheckpointAnnotation              = "fugue.pro/log-checkpoint"
 	logCheckpointPointerAnnotation       = "fugue.pro/log-checkpoint-pointer"
 	logCheckpointLimit                   = 240 << 10 // Below the Kubernetes annotation total limit.
+	logCheckpointMaximumDiskBytes        = logCheckpointLimit + (64 << 10)
 	logCheckpointSources                 = 2048
 	logCheckpointFilterBytes             = 8192
 	logCheckpointLeaseSeconds      int32 = 60
@@ -93,7 +94,8 @@ func logCheckpointKey(identity string) string {
 
 func decodeLogCheckpoint(raw string) (logCheckpointState, error) {
 	var state logCheckpointState
-	if len(raw) > logCheckpointLimit || json.Unmarshal([]byte(raw), &state) != nil || !state.validCohortFormat() || state.Sources == nil || len(state.Sources) > logCheckpointSources || state.ReplayFloor < 0 || state.ReplayFloor > 0 && len(state.ReplayFilter) != logCheckpointFilterBytes || state.ReplayFloor == 0 && len(state.ReplayFilter) != 0 {
+	if len(raw) > logCheckpointMaximumDiskBytes || json.Unmarshal([]byte(raw), &state) != nil ||
+		len(raw) > state.byteLimit() || !state.validCohortFormat() || state.Sources == nil || len(state.Sources) > logCheckpointSources || state.ReplayFloor < 0 || state.ReplayFloor > 0 && len(state.ReplayFilter) != logCheckpointFilterBytes || state.ReplayFloor == 0 && len(state.ReplayFilter) != 0 {
 		return state, errors.New("log checkpoint schema or bound is invalid")
 	}
 	for key, value := range state.Sources {
@@ -109,6 +111,20 @@ func decodeLogCheckpoint(raw string) (logCheckpointState, error) {
 		}
 	}
 	return state, nil
+}
+
+func (s logCheckpointState) byteLimit() int {
+	if s.Version != 2 {
+		return logCheckpointLimit
+	}
+	// Budget the cursor independently of authority. If each new cohort
+	// spent a shared spare byte budget, an earlier collector could grow
+	// its progress into that budget and block the next exact handoff.
+	baseline := logCheckpointState{Version: 1, Sources: map[string]logCheckpointPosition{}}
+	base, _ := json.Marshal(baseline)
+	baseline.Version, baseline.Cohorts, baseline.Receiver = 2, s.Cohorts, s.Receiver
+	metadata, _ := json.Marshal(baseline)
+	return min(logCheckpointLimit+len(metadata)-len(base), logCheckpointMaximumDiskBytes)
 }
 
 // A contender waits without reading logs. Invalid or missing state on an
@@ -350,7 +366,8 @@ func compactLogCheckpoint(state logCheckpointState) (logCheckpointState, error) 
 		return state, err
 	}
 	size := len(raw)
-	if len(state.Sources) <= logCheckpointSources && size <= logCheckpointLimit {
+	limit := state.byteLimit()
+	if len(state.Sources) <= logCheckpointSources && size <= limit {
 		return state, nil
 	}
 	for key, position := range state.Sources {
@@ -377,7 +394,7 @@ func compactLogCheckpoint(state logCheckpointState) (logCheckpointState, error) 
 		reserve += base64.StdEncoding.EncodedLen(logCheckpointFilterBytes) + 8
 	}
 	for _, entry := range entries {
-		if len(state.Sources) <= logCheckpointSources && size <= logCheckpointLimit-reserve {
+		if len(state.Sources) <= logCheckpointSources && size <= limit-reserve {
 			break
 		}
 		if !entry.position.Complete {

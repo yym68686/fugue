@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -15,7 +16,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
 	coordinationclient "k8s.io/client-go/kubernetes/typed/coordination/v1"
-	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/rest"
 )
 
@@ -37,7 +37,7 @@ type logCheckpointSeed struct {
 }
 
 const (
-	logCheckpointSeedLimit             = logCheckpointLimit + 2048
+	logCheckpointSeedLimit             = logCheckpointMaximumDiskBytes + 4096
 	logCheckpointSeedFile              = "cohort-seed.json"
 	logCheckpointSeedOriginAnnotation  = "fugue.pro/log-seed-identity"
 	logCheckpointSeedPointerAnnotation = "fugue.pro/log-seed-pointer"
@@ -52,29 +52,39 @@ func PrepareKubernetesLogCheckpointReceiver(ctx context.Context, namespace, pred
 		return errors.New("cohort preparation needs separate predecessor and receiver custody")
 	}
 	binding := logCheckpointSeedBinding{LeaseUID: types.UID(leaseUID), ResourceVersion: revision, Pointer: pointer, NodeName: nodeName, NodeUID: types.UID(nodeUID)}
-	cfg, err := rest.InClusterConfig()
+	predecessor, receiver, core, err := openKubernetesLogCohort(namespace, predecessorName, sourceDirectory, receiverName, receiverDirectory)
 	if err != nil {
 		return err
 	}
-	coordination, err := coordinationclient.NewForConfig(cfg)
-	if err != nil {
-		return err
-	}
-	core, err := coreclient.NewForConfig(cfg)
-	if err != nil {
-		return err
-	}
-	leases := coordination.Leases(namespace)
-	predecessor, err := newLogCheckpoint(leases, namespace, predecessorName)
-	if err != nil {
-		return err
-	}
-	receiver, err := newLogCheckpoint(leases, namespace, receiverName)
-	if err != nil {
-		return err
-	}
-	predecessor.directory, receiver.directory = sourceDirectory, receiverDirectory
 	return receiver.prepareCohortReceiver(ctx, predecessor, core.Nodes(), types.UID(receiverUID), binding)
+}
+
+// ImportKubernetesLogCheckpointReceiver prepares a local receiver from a
+// privately transferred seed. Its provenance is the live released Lease and
+// its committed progress digest, not the transport or the supplied filename.
+// The importer never mounts the predecessor volume or modifies its Lease.
+func ImportKubernetesLogCheckpointReceiver(ctx context.Context, namespace, predecessorName, receiverName, receiverDirectory, seedDirectory, receiverUID, leaseUID, revision, pointer, nodeName, nodeUID string) error {
+	binding := logCheckpointSeedBinding{LeaseUID: types.UID(leaseUID), ResourceVersion: revision, Pointer: pointer, NodeName: nodeName, NodeUID: types.UID(nodeUID)}
+	if err := binding.validate(); err != nil {
+		return err
+	}
+	if err := validateLogCheckpointDirectory(seedDirectory); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(seedDirectory)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	raw, err := readPrivateCohortSeed(root, cohortSeedFilename(binding))
+	if err != nil {
+		return err
+	}
+	predecessor, receiver, core, err := openKubernetesLogCohort(namespace, predecessorName, "", receiverName, receiverDirectory)
+	if err != nil {
+		return err
+	}
+	return receiver.prepareImportedCohort(ctx, predecessor, core.Nodes(), types.UID(receiverUID), binding, raw)
 }
 
 type checkpointSeedNodeReader interface {
@@ -85,9 +95,8 @@ func (s *logCheckpoint) prepareCohortReceiver(ctx context.Context, predecessor *
 	if err := binding.validate(); err != nil {
 		return err
 	}
-	if s.name == predecessor.name || s.directory == "" || predecessor.directory == "" || s.directory == predecessor.directory ||
-		len(receiverUID) == 0 || len(receiverUID) > 128 || receiverUID == binding.LeaseUID {
-		return errors.New("cohort receiver Lease or volume is not distinct and reserved")
+	if predecessor.directory == "" || s.directory == predecessor.directory {
+		return errors.New("cohort preparation needs separate predecessor and receiver custody")
 	}
 	// Pin both directory locks while verifying and committing. A mount alias
 	// also fails closed: the second lock cannot succeed on the same file.
@@ -96,23 +105,26 @@ func (s *logCheckpoint) prepareCohortReceiver(ctx context.Context, predecessor *
 		return err
 	}
 	defer unlockSource()
+	seed, err := predecessor.readStagedCohortSeed(binding)
+	if err != nil {
+		return err
+	}
+	return s.prepareImportedCohort(ctx, predecessor, nodes, receiverUID, binding, seed)
+}
+
+func (s *logCheckpoint) prepareImportedCohort(ctx context.Context, predecessor *logCheckpoint, nodes checkpointSeedNodeReader, receiverUID types.UID, binding logCheckpointSeedBinding, seed []byte) error {
+	if s.name == predecessor.name || s.directory == "" || s.directory == predecessor.directory ||
+		len(receiverUID) == 0 || len(receiverUID) > 128 || receiverUID == binding.LeaseUID {
+		return errors.New("cohort receiver Lease or volume is not distinct and reserved")
+	}
+	if _, err := decodeCohortSeed(seed, binding); err != nil {
+		return err
+	}
 	unlock, err := s.lockCheckpointDirectory()
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	root, err := os.OpenRoot(predecessor.directory)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	seed, err := readPrivateCohortSeed(root)
-	if err != nil {
-		return err
-	}
-	if _, err := decodeCohortSeed(seed, binding); err != nil {
-		return err
-	}
 	var payload logCheckpointSeed
 	if err := json.Unmarshal(seed, &payload); err != nil {
 		return err
@@ -122,7 +134,7 @@ func (s *logCheckpoint) prepareCohortReceiver(ctx context.Context, predecessor *
 			return err
 		}
 		node, err := nodes.Get(ctx, binding.NodeName, metav1.GetOptions{})
-		if err != nil || node == nil || node.Name != binding.NodeName || node.UID != binding.NodeUID || node.DeletionTimestamp != nil {
+		if !logCohortNodeMatches(node, binding) || err != nil {
 			return errors.New("log cohort node no longer matches the declared incarnation")
 		}
 		lease, err := predecessor.client.Get(ctx, predecessor.name, metav1.GetOptions{})
@@ -196,12 +208,19 @@ func (s *logCheckpoint) prepareCohortReceiver(ctx context.Context, predecessor *
 	return nil
 }
 
-func readPrivateCohortSeed(root *os.Root) ([]byte, error) {
-	info, err := root.Lstat(logCheckpointSeedFile)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() <= 0 || info.Size() > logCheckpointSeedLimit {
+func logCohortNodeMatches(node *corev1.Node, binding logCheckpointSeedBinding) bool {
+	return node != nil && node.Name == binding.NodeName && node.UID == binding.NodeUID && node.DeletionTimestamp == nil
+}
+
+func readPrivateCohortSeed(root *os.Root, name string) ([]byte, error) {
+	info, err := root.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() <= 0 || info.Size() > logCheckpointSeedLimit {
 		return nil, errors.New("staged cohort seed has unexpected file metadata")
 	}
-	f, err := root.Open(logCheckpointSeedFile)
+	f, err := root.Open(name)
 	if err != nil {
 		return nil, err
 	}
@@ -217,13 +236,23 @@ func readPrivateCohortSeed(root *os.Root) ([]byte, error) {
 	return raw, nil
 }
 
-func (s *logCheckpoint) readStagedCohortSeed() ([]byte, error) {
+func cohortSeedFilename(binding logCheckpointSeedBinding) string {
+	raw, _ := json.Marshal(binding) // All fields are strings.
+	return "cohort-seed-" + checkpointPayloadDigest(raw) + ".json"
+}
+
+func (s *logCheckpoint) readStagedCohortSeed(binding logCheckpointSeedBinding) ([]byte, error) {
 	root, err := os.OpenRoot(s.directory)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
-	return readPrivateCohortSeed(root)
+	raw, err := readPrivateCohortSeed(root, cohortSeedFilename(binding))
+	if errors.Is(err, os.ErrNotExist) {
+		// Support an exact seed created before per-cohort slots existed.
+		return readPrivateCohortSeed(root, logCheckpointSeedFile)
+	}
+	return raw, err
 }
 
 // StageKubernetesLogCheckpointCohortSeed is a maintenance operation. It
@@ -274,8 +303,14 @@ func (s *logCheckpoint) stageCohortSeed(ctx context.Context, binding logCheckpoi
 		return err
 	}
 	defer root.Close()
-	// One slot per incumbent volume bounds storage. A stale scratch file was
-	// never published; only the lock owner may discard it and try again.
+	name := cohortSeedFilename(binding)
+	// Bound retained manifests even when a node is gone. A staged slot is
+	// immutable; only an exact binding can consume or read back its progress.
+	if err := checkCohortSeedSlots(root, name); err != nil {
+		return err
+	}
+	// A stale scratch file was never published; only the lock owner may
+	// discard it and try again.
 	const scratchName = ".cohort-seed.next"
 	if err := root.Remove(scratchName); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -297,9 +332,9 @@ func (s *logCheckpoint) stageCohortSeed(ctx context.Context, binding logCheckpoi
 		return errors.New("log checkpoint predecessor changed before seed publication")
 	}
 	// Do not replace a published seed that a receiver might be verifying.
-	if err := root.Link(scratchName, logCheckpointSeedFile); errors.Is(err, os.ErrExist) {
+	if err := root.Link(scratchName, name); errors.Is(err, os.ErrExist) {
 		// An earlier invocation may have committed before its reply was lost.
-		existing, err := readPrivateCohortSeed(root)
+		existing, err := readPrivateCohortSeed(root, name)
 		if err != nil {
 			return err
 		}
@@ -317,6 +352,38 @@ func (s *logCheckpoint) stageCohortSeed(ctx context.Context, binding logCheckpoi
 		return err
 	}
 	return errors.Join(dir.Sync(), dir.Close())
+}
+
+func checkCohortSeedSlots(root *os.Root, name string) error {
+	if _, err := root.Lstat(name); err == nil {
+		return nil // Existing slot still has to pass exact content verification.
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	dir, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	// The private checkpoint directory contains a constant number of non-seed
+	// slots and one spool directory. An unexpected volume fails closed.
+	entries, err := dir.Readdirnames(logCheckpointMaxCohorts + 17)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	if len(entries) > logCheckpointMaxCohorts+16 {
+		return errors.New("log checkpoint directory contains too many entries")
+	}
+	count := 0
+	for _, item := range entries {
+		if item == logCheckpointSeedFile || len(item) == len(name) && strings.HasPrefix(item, "cohort-seed-") && strings.HasSuffix(item, ".json") {
+			count++
+		}
+	}
+	if count >= logCheckpointMaxCohorts {
+		return errors.New("log checkpoint predecessor reached its staged cohort limit")
+	}
+	return nil
 }
 
 func (b logCheckpointSeedBinding) validate() error {
@@ -380,7 +447,7 @@ func (s *logCheckpoint) makeCohortSeedLocked(ctx context.Context, binding logChe
 	if ctx.Err() != nil || !binding.matchesReleasedLease(lease) {
 		return nil, errors.New("log checkpoint predecessor changed while staging the cohort seed")
 	}
-	seed, err := json.Marshal(logCheckpointSeed{Version: 1, Binding: binding, Progress: raw})
+	seed, err := encodeCohortSeed(binding, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -388,6 +455,10 @@ func (s *logCheckpoint) makeCohortSeedLocked(ctx context.Context, binding logChe
 		return nil, err
 	}
 	return seed, nil
+}
+
+func encodeCohortSeed(binding logCheckpointSeedBinding, progress []byte) ([]byte, error) {
+	return json.Marshal(logCheckpointSeed{Version: 1, Binding: binding, Progress: progress})
 }
 
 func decodeCohortSeed(raw []byte, binding logCheckpointSeedBinding) (logCheckpointState, error) {
