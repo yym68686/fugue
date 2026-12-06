@@ -2852,6 +2852,7 @@ func TestObservationIssuerBindingReadAndConditionalRollbackAreScoped(t *testing.
 	for _, name := range []string{
 		"fugue-observation-identity-bindings-r1-worker-v2-standby-2",
 		"fugue-observation-identity-bindings-r1-worker-v2-standby-3",
+		"fugue-observation-identity-bindings-r1-worker-v2-standby-4",
 		"fugue-observation-identity-bindings-r1-worker-v2-compare-4",
 	} {
 		nextBinding := binding
@@ -2869,7 +2870,7 @@ func TestObservationIssuerBindingReadAndConditionalRollbackAreScoped(t *testing.
 		for _, other := range []declarativerelease.ResourceIdentity{
 			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-r1"},
 			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-bindings-r1-worker-v3"},
-			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-bindings-r1-worker-v2-standby-4"},
+			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-bindings-r1-worker-v2-standby-5"},
 			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-bindings-r1-worker-v2-compare-3"},
 			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-bindings-r1-worker-v2-compare-5"},
 			{APIVersion: "v1", Kind: "ConfigMap", Namespace: "other", Name: binding.Name},
