@@ -44,6 +44,10 @@ func (s *Server) handleImportImageApp(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if principal.ActorType == model.ActorTypeWorkload && !model.AppPersistentStorageIsolatedForChildCreation(req.PersistentStorage) {
+		httpx.WriteError(w, http.StatusForbidden, "workload child storage must use a new app-owned claim")
+		return
+	}
 	if !allowPostgresResourceOverrides(w, principal, req.Postgres) {
 		return
 	}

@@ -57,11 +57,32 @@ func TestWorkloadTokenImportsIntoOwnProjectAndFiltersAppList(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A child grant is not a storage grant. Reject non-isolated storage at
+	// admission, without provisioning or dispatching a child.
+	for label, fields := range map[string]map[string]any{
+		"explicit claim":   {"claim_name": "reserved-fixture-claim"},
+		"project storage":  {"mode": model.AppPersistentStorageModeSharedProjectRWX},
+		"shared subpath":   {"shared_sub_path": "reserved-fixture-directory"},
+		"explicit locator": {"storage_path": "/fixture-location"},
+	} {
+		t.Run(label, func(t *testing.T) {
+			fields["mounts"] = []map[string]any{{"kind": "directory", "path": "/data"}}
+			response := performJSONRequest(t, server, http.MethodPost, "/v1/apps/import-image", token, map[string]any{
+				"name": "rejected-child", "image_ref": "ghcr.io/example/runtime:1.2.3", "persistent_storage": fields,
+			})
+			if response.Code != http.StatusForbidden {
+				t.Fatalf("expected storage admission denial, got %d", response.Code)
+			}
+		})
+	}
+
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/import-image", token, map[string]any{
 		"image_ref":    "ghcr.io/example/runtime:1.2.3",
 		"name":         "session-runtime",
 		"service_port": 7777,
 		"network_mode": model.AppNetworkModeInternal,
+		"persistent_storage": map[string]any{"mode": model.AppPersistentStorageModeDedicatedPVC,
+			"mounts": []map[string]any{{"kind": "directory", "path": "/data"}}},
 	})
 	if recorder.Code != http.StatusAccepted {
 		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())

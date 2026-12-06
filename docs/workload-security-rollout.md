@@ -4,7 +4,7 @@ This document describes the containment release and its remaining acceptance gat
 
 ## Identity transition
 
-The app identity record is control-plane state, not editable deployment configuration. `self` is metadata-only. `child_manager` grants lifecycle operations only to directly created children. The child association and app row are committed together. Every identity policy update changes the generation; previously issued tokens fail the next authentication after the update commits. Requests already authenticated or operations already accepted are not retroactively cancelled. Credentials have no newly introduced expiry or renewal requirement.
+The app identity record is control-plane state, not editable deployment configuration. `self` is metadata-only. `child_manager` grants lifecycle operations only to directly created children. The child association and app row are committed together. Child creation can request new app-owned storage but does not confer any grant to attach existing or project-shared storage. Every identity policy update changes the generation; previously issued tokens fail the next authentication after the update commits. Requests already authenticated or operations already accepted are not retroactively cancelled. Credentials have no newly introduced expiry or renewal requirement.
 
 The containment release deliberately rejects all legacy workload tokens. Existing workloads that relied on those tokens will lose control-plane access. Before re-enabling a consumer:
 

@@ -683,6 +683,9 @@ func (s *Store) PurgeApp(id string) (model.App, error) {
 }
 
 func (s *Store) CreateImportedWorkloadChild(principal model.Principal, tenantID, projectID, name, description string, spec model.AppSpec, source model.AppSource, route model.AppRoute) (model.App, error) {
+	if spec.Workspace != nil || !model.AppPersistentStorageIsolatedForChildCreation(spec.PersistentStorage) {
+		return model.App{}, ErrInvalidInput
+	}
 	return s.createApp(tenantID, projectID, name, description, spec, &source, &route, &principal)
 }
 

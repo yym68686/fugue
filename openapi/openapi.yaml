@@ -8422,7 +8422,12 @@ paths:
     post:
       operationId: importImageApp
       summary: Import Image App
-      description: Explicit PostgreSQL resources or runtime_resources require a platform administrator credential. A child-manager workload credential may import only into its assigned project. The created app belongs to that manager for application-level authorization and does not inherit an identity grant.
+      description: >-
+        Explicit PostgreSQL resources or runtime_resources require a platform administrator credential.
+        A child-manager workload credential may import only into its assigned project.
+        It may provision new app-owned storage, but may not select an existing claim or
+        shared project storage. The created app belongs to that manager for application-level
+        authorization and does not inherit an identity grant.
       tags: [Apps]
       x-fugue-handler: handleImportImageApp
       security:
@@ -8440,6 +8445,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ImportImageResponse"
+        '403':
+          $ref: "#/components/responses/ErrorResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
   /v1/apps/import-upload:
@@ -11841,8 +11848,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AppFilesystemTreeResponse"
+          headers:
+            X-Request-ID: {$ref: "#/components/headers/FilesystemRequestID"}
+        '503':
+          $ref: "#/components/responses/FilesystemUnavailable"
         default:
-          $ref: "#/components/responses/ErrorResponse"
+          $ref: "#/components/responses/FilesystemError"
   /v1/apps/{id}/filesystem/file:
     get:
       operationId: getAppFilesystemFile
@@ -11868,8 +11879,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AppFilesystemFileResponse"
+          headers:
+            X-Request-ID: {$ref: "#/components/headers/FilesystemRequestID"}
+        '503':
+          $ref: "#/components/responses/FilesystemUnavailable"
         default:
-          $ref: "#/components/responses/ErrorResponse"
+          $ref: "#/components/responses/FilesystemError"
     put:
       operationId: putAppFilesystemFile
       summary: Put App Filesystem File
@@ -11895,12 +11910,18 @@ paths:
       responses:
         '200':
           description: Successful response
+          headers:
+            X-Request-ID: {$ref: "#/components/headers/FilesystemRequestID"}
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/AppFilesystemMutationResponse"
+        '409':
+          $ref: "#/components/responses/FilesystemConflict"
+        '503':
+          $ref: "#/components/responses/FilesystemUnavailable"
         default:
-          $ref: "#/components/responses/ErrorResponse"
+          $ref: "#/components/responses/FilesystemError"
   /v1/apps/{id}/filesystem/directory:
     post:
       operationId: createAppFilesystemDirectory
@@ -11927,12 +11948,18 @@ paths:
       responses:
         '201':
           description: Successful response
+          headers:
+            X-Request-ID: {$ref: "#/components/headers/FilesystemRequestID"}
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/AppFilesystemMutationResponse"
+        '409':
+          $ref: "#/components/responses/FilesystemConflict"
+        '503':
+          $ref: "#/components/responses/FilesystemUnavailable"
         default:
-          $ref: "#/components/responses/ErrorResponse"
+          $ref: "#/components/responses/FilesystemError"
   /v1/apps/{id}/filesystem:
     delete:
       operationId: deleteAppFilesystemPath
@@ -11955,12 +11982,18 @@ paths:
       responses:
         '200':
           description: Successful response
+          headers:
+            X-Request-ID: {$ref: "#/components/headers/FilesystemRequestID"}
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/AppFilesystemMutationResponse"
+        '409':
+          $ref: "#/components/responses/FilesystemConflict"
+        '503':
+          $ref: "#/components/responses/FilesystemUnavailable"
         default:
-          $ref: "#/components/responses/ErrorResponse"
+          $ref: "#/components/responses/FilesystemError"
   /v1/apps/{id}/rebuild:
     post:
       operationId: rebuildApp
@@ -42443,7 +42476,34 @@ components:
       properties:
         preflight:
           $ref: "#/components/schemas/DNSFullZonePreflight"
+  headers:
+    FilesystemRequestID:
+      description: Server-generated audit correlation. Present for file requests that reached authenticated authorization, never a credential or idempotency key.
+      schema:
+        type: string
+        pattern: '^fsreq_[0-9a-f]{8}_[0-9a-f]{32}$'
   responses:
+    FilesystemUnavailable:
+      description: The isolated filesystem capability or required audit persistence is unavailable. This response does not report a dispatched mutation.
+      headers:
+        X-Request-ID: {$ref: "#/components/headers/FilesystemRequestID"}
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
+    FilesystemConflict:
+      description: File request conflicts with current state. Code filesystem_outcome_unknown means a dispatched mutation may already have happened. Do not replay; inspect the audit and target.
+      headers:
+        X-Request-ID: {$ref: "#/components/headers/FilesystemRequestID"}
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
+    FilesystemError:
+      description: File request rejected. Authorized and policy-denied requests include a request ID; authentication failures may not.
+      headers:
+        X-Request-ID: {$ref: "#/components/headers/FilesystemRequestID"}
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ErrorResponse"}
     ObjectStorageBusy:
       description: Another object storage management operation holds the lock. No mutation was performed by this request; retry after the indicated delay. Other state conflicts may also return 409 with retryable false.
       headers:

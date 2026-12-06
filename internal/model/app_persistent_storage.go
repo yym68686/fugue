@@ -34,6 +34,18 @@ func AppPersistentStorageSpecUsesSharedProjectRWX(spec *AppPersistentStorageSpec
 	return strings.TrimSpace(strings.ToLower(spec.Mode)) == AppPersistentStorageModeSharedProjectRWX
 }
 
+// A workload's delegated app creation does not grant access to an existing
+// storage object. Without a separate storage grant, only the new app's own
+// platform-named claim is permitted.
+func AppPersistentStorageIsolatedForChildCreation(spec *AppPersistentStorageSpec) bool {
+	if spec == nil {
+		return true
+	}
+	_, err := NormalizeAppPersistentStorageMode(spec.Mode)
+	return err == nil && strings.TrimSpace(spec.ClaimName) == "" &&
+		strings.TrimSpace(spec.SharedSubPath) == "" && strings.TrimSpace(spec.StoragePath) == ""
+}
+
 func AppPersistentStorageSpecUsesMovableRWO(spec *AppPersistentStorageSpec) bool {
 	if spec == nil {
 		return false
