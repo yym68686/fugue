@@ -31,6 +31,8 @@ PLATFORM_WILDCARD_EXECUTOR = (
     'scripts/verify_dns_configuration_revision.py',
 )
 PLATFORM_WILDCARD_SIGNER = ROOT + '/platform-wildcard/signer.json'
+PLATFORM_WILDCARD_PREVIEW = ROOT + '/platform-wildcard/readers-preview.json'
+PLATFORM_WILDCARD_ACTIVE = ROOT + '/platform-wildcard/readers-active.json'
 DECLARATIONS = {
     'control_plane_cpu': ROOT + '/control-plane-cpu/weight.json',
     'expansion': ROOT + '/postgres-volume-expansion/recovery.json',
@@ -69,9 +71,11 @@ def select(before, after):
     )
     selected['cnpg_retention'] = any(changes.get(path) in {'A', 'M'} for path in CNPG_RETENTION_EXECUTOR)
     selected['local_node_resources'] = any(changes.get(path) in {'A', 'M'} for path in LOCAL_NODE_RESOURCE_EXECUTOR)
+    if changes.get(PLATFORM_WILDCARD_ACTIVE) == 'D':
+        raise ValueError('do not remove the independent ACME readers without an explicit successor')
     selected['platform_wildcard'] = (
         (any(changes.get(path) in {'A', 'M'} for path in PLATFORM_WILDCARD_EXECUTOR)
-         or PLATFORM_WILDCARD_SIGNER in changes)
+         or any(path in changes for path in (PLATFORM_WILDCARD_SIGNER, PLATFORM_WILDCARD_PREVIEW, PLATFORM_WILDCARD_ACTIVE)))
         and bool(git('ls-tree', after, '--', PLATFORM_WILDCARD_EXECUTOR[0]).strip())
     )
     requests = {path: status for path, status in changes.items() if path.startswith(REQUESTS)}

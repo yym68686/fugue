@@ -129,6 +129,24 @@ class RenewalTests(unittest.TestCase):
                 renewal.renew(Path("declaration.json"), "1" * 40, Path("/not-used"))
             cluster.return_value.publish.assert_not_called()
 
+    def test_signed_hook_keeps_other_values_and_observes_both_transports(self):
+        name, first, second = "_acme-challenge.example.org", "A" * 43, "B" * 43
+        with tempfile.TemporaryDirectory() as tmp, patch.object(renewal, "project_active") as publish, \
+                patch.object(renewal, "query", return_value=[f'"{first}"', f'"{second}"']) as query, \
+                redirect_stdout(StringIO()):
+            state = Path(tmp)
+            (state / first).touch()
+            args = (state / "renewal.json", declared(), state, state / "signer", "verifier", "a" * 40)
+            renewal.signed_challenge(*args, "add", name, second)
+            self.assertEqual(publish.call_args.args[-1], [first, second])
+            self.assertEqual(query.call_count, 4)
+            self.assertEqual({call.args[3] for call in query.call_args_list}, {"udp", "tcp"})
+            renewal.signed_challenge(*args, "remove", name, first)
+            self.assertEqual(publish.call_args.args[-1], [second])
+            self.assertEqual([p.name for p in state.iterdir()], [second])
+            with self.assertRaises(renewal.RenewalError):
+                renewal.signed_challenge(*args, "add", "_acme-challenge.other.org", second)
+
 
 if __name__ == "__main__":
     unittest.main()

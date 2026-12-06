@@ -72,3 +72,19 @@ checkpoint are present. The live public-Service guard still prohibits
 rolling a selected reader. An optional ConfigMap projection admits no lease
 until it contains an envelope signed by the pinned key. The slot installation
 does not select the Pod, publish a TXT response, or claim business readiness.
+
+A separate first-add `readers-preview.json` can pin the resulting image,
+workload, node and projection for each authority. The production runner
+authenticates the exact checkpoint and verifies it has no existing Service or
+EndpointSlice selection. A single random, non-CA, short-lived TXT lease per
+reader is projected and observed directly over UDP and TCP, then removed.
+The preview does not change public traffic or start a certificate order. Its
+positive receipt is evidence for the TXT mechanism, not a serving receipt.
+
+After a separately verified public handoff, `readers-active.json` may declare
+all authorities and the exact live listener Service UIDs and reader images.
+The wildcard lane then checks the actual EndpointSlices and authenticated
+runtime checkpoints before publishing per-reader leases. The hook checks every
+public UDP/TCP authority for all live values in the current ACME order before
+returning. The existing trust-chain, certificate names, matching private key,
+Secret compare-and-swap and normal public HTTPS checks still apply.

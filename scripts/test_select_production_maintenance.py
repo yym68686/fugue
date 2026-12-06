@@ -114,6 +114,10 @@ class SelectionTests(unittest.TestCase):
         after = self.commit()
         self.assertEqual(plan.select(before, after), {key: key == 'platform_wildcard' for key in self.outputs})
         before = after
+        self.write(plan.PLATFORM_WILDCARD_PREVIEW, {'version': 1})
+        after = self.commit()
+        self.assertEqual(plan.select(before, after), {key: key == 'platform_wildcard' for key in self.outputs})
+        before = after
         for path in plan.PLATFORM_WILDCARD_EXECUTOR:
             self.write(path, {'version': 1})
             if path == plan.PLATFORM_WILDCARD_EXECUTOR[0]:

@@ -2,7 +2,8 @@
 
 import argparse
 import base64
-from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext
 import fcntl
 import hashlib
 import http.client
@@ -11,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import selectors
 import ssl
 import subprocess
@@ -254,9 +256,12 @@ def fence(declaration, revision):
     if not re.fullmatch(r"[a-f0-9]{40}", revision) or capture(["git", "rev-parse", "HEAD"]).stdout.decode().strip() != revision:
         raise RenewalError("renewal checkout does not match the requested release")
     result = capture(["git", "fetch", "--no-tags", "origin", "main"], timeout=45)
-    inputs = [str(relative), str(relative.with_name("renewal.json")), str(relative.with_name("signer.json")),
-              "scripts/renew_platform_wildcard.py", "scripts/dns_platform_wildcard.sh",
-              "scripts/verify_dns_configuration_revision.py", "scripts/platform_acme_signer.py"]
+    inputs = [str(relative), "deploy/environments/production/platform-wildcard", "scripts/renew_platform_wildcard.py",
+              "scripts/dns_platform_wildcard.sh", "scripts/renew_platform_wildcard_ci.sh",
+              "scripts/verify_dns_configuration_revision.py", "scripts/platform_acme_signer.py",
+              "scripts/publish_platform_acme_lease.py", "scripts/reconcile_dns_transport.py",
+              "scripts/recover_dns_transport.py", "scripts/check_unselected_dns_roll.py",
+              "cmd/fugue-dns-observation-verify", "internal/dnsserver", "internal/platformconfig", "go.mod", "go.sum"]
     if result.returncode or capture(["git", "diff", "--quiet", revision, "FETCH_HEAD", "--", *inputs]).returncode:
         raise RenewalError("current main no longer proves this exact renewal declaration")
     from scripts.verify_dns_configuration_revision import workflow_projection
@@ -286,9 +291,16 @@ def issue(declared, home, work, port, declaration):
     hooks.mkdir()
     (hooks / "dns_platform_wildcard.sh").write_bytes(Path("scripts/dns_platform_wildcard.sh").read_bytes())
     args = ["sh", str(program), "--home", str(home), "--server", CA]
-    env = {**os.environ, "FUGUE_WILDCARD_PORT": str(port), "FUGUE_WILDCARD_STATE": str(state),
+    active = declaration.with_name("readers-active.json")
+    signed = port is None
+    if signed:
+        build_acme_verifier(work / "verify-acme")
+    env = {**os.environ, "FUGUE_WILDCARD_PORT": "" if signed else str(port), "FUGUE_WILDCARD_STATE": str(state),
            "FUGUE_WILDCARD_CONFIG": str(declaration), "FUGUE_WILDCARD_PYTHON": sys.executable,
            "FUGUE_WILDCARD_PROGRAM": str(Path(__file__).resolve())}
+    if signed:
+        env.update(FUGUE_WILDCARD_ACTIVE=str(active), FUGUE_WILDCARD_SIGNER=str(home / "signer"),
+                   FUGUE_WILDCARD_VERIFIER=str(work / "verify-acme"))
     domain = declared["domain"]
     try:
         result = subprocess.run([*args, "--issue", "--dns", "dns_platform_wildcard", "-d", "*." + domain,
@@ -297,11 +309,18 @@ def issue(declared, home, work, port, declaration):
         if result.returncode not in (0, 2):
             raise RenewalError("ACME issuance did not complete; see the challenge or CA stage above")
     finally:
-        for entry in state.iterdir():
+        if signed:
             try:
-                stage_challenge(declared, port, state, "remove", "_acme-challenge." + domain, entry.name)
-            except (RenewalError, OSError, http.client.HTTPException):
-                print("ACME TXT cleanup unavailable; the original lease still expires", flush=True)
+                project_active(declaration, declared, home / "signer", work / "verify-acme",
+                               os.environ.get("GITHUB_SHA", ""), [])
+            except (RenewalError, ValueError, OSError, RuntimeError, subprocess.SubprocessError):
+                print("Signed ACME TXT cleanup unavailable; the original lease still expires", flush=True)
+        else:
+            for entry in state.iterdir():
+                try:
+                    stage_challenge(declared, port, state, "remove", "_acme-challenge." + domain, entry.name)
+                except (RenewalError, OSError, http.client.HTTPException):
+                    print("ACME TXT cleanup unavailable; the original lease still expires", flush=True)
     # acme.sh remembers install paths for future renewals. Keep them in the
     # private account directory, not a temporary directory that disappears.
     export = home / "export"
@@ -354,8 +373,10 @@ def renew(declaration, revision, home):
             fingerprint = current["fingerprint"]
             print("Existing TLS Secret meets the renewal horizon; no issuance requested", flush=True)
         else:
-            with cluster.tunnel() as port:
-                request(port, "GET", CHALLENGES + "?zone=" + declared["domain"])
+            active = declaration.with_name("readers-active.json")
+            with (nullcontext(None) if active.is_file() else cluster.tunnel()) as port:
+                if port is not None:
+                    request(port, "GET", CHALLENGES + "?zone=" + declared["domain"])
                 certificate, key = issue(declared, home, work, port, declaration)
             issued = certificate_info(certificate, key, declared, work)
             if not issued or not issued["fresh"] or current and issued["fingerprint"] == current["fingerprint"]:
@@ -398,6 +419,101 @@ def bootstrap_signer(declaration, revision, base, home):
     return True
 
 
+def readers_preview(declaration, revision, base, home):
+    """Check the exact inactive readers without placing an order or selecting them."""
+    if not base:
+        return False
+    preview = declaration.with_name("readers-preview.json")
+    paths = [str(x.relative_to(Path.cwd())) for x in (preview, declaration, declaration.with_name("signer.json"))]
+    result = capture(["git", "diff", "--name-status", "--no-renames", base, revision, "--", *paths])
+    if result.returncode:
+        raise RenewalError("unable to select exact ACME readers preview")
+    changes = result.stdout.decode().splitlines()
+    if not any(line.endswith("\t" + paths[0]) for line in changes):
+        return False
+    if changes != ["A\t" + paths[0]]:
+        raise RenewalError("ACME readers preview must be isolated and initially declared")
+    from scripts import publish_platform_acme_lease as publisher
+
+    declared = config(declaration)
+    Cluster(declared).get("namespace", declared["namespace"], declared["namespace_uid"])
+    reader_config = publisher.validate_config(json.loads(preview.read_text()), declared)
+    ensure_current = lambda: fence(preview, revision)
+    ensure_current()
+    token = secrets.token_urlsafe(32)
+    name = "_acme-challenge." + declared["domain"]
+    with tempfile.TemporaryDirectory(prefix="fugue-platform-acme-verify-") as directory:
+        verifier = str(Path(directory) / "verify")
+        build_acme_verifier(verifier)
+        try:
+            try:
+                receipts = publisher.project_all(reader_config, home / "signer", [token], verifier, fence_release=ensure_current,
+                                                 require_unselected=True)
+            except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as error:
+                raise RenewalError("ACME reader preview could not verify identity, signed checkpoint, or projection") from error
+            probes = [(row["pod_ip"], kind) for row in receipts for kind in ("udp", "tcp")]
+            deadline = time.monotonic() + 180
+            with ThreadPoolExecutor(max_workers=len(probes)) as pool:
+                while time.monotonic() < deadline:
+                    samples = list(pool.map(lambda item: query(item[0], name, "TXT", item[1]), probes))
+                    if all(f'"{token}"' in sample for sample in samples):
+                        break
+                    time.sleep(5)
+                else:
+                    raise RenewalError("preview TXT did not reach every unselected reader over UDP and TCP")
+        finally:
+            try:
+                publisher.project_all(reader_config, home / "signer", [], verifier, fence_release=ensure_current,
+                                      require_unselected=True)
+            except (ValueError, OSError, RuntimeError, subprocess.SubprocessError):
+                print("ACME reader preview cleanup not confirmed; the preview lease expires within five minutes", flush=True)
+        print(json.dumps({"schema": "fugue.platform-acme-preview/v1", "revision": revision,
+              "public_traffic_selected": False, "readers": receipts, "transports": ["udp", "tcp"]}), flush=True)
+    return True
+
+
+def build_acme_verifier(path):
+    compiled = capture(["go", "build", "-trimpath", "-o", str(path), "./cmd/fugue-dns-observation-verify"], timeout=480)
+    if compiled.returncode:
+        raise RenewalError("unable to build the pinned ACME DNS checkpoint verifier")
+
+
+def project_active(declaration, declared, signer, verifier, revision, values):
+    from scripts import publish_platform_acme_lease as publisher
+
+    active = declaration.with_name("readers-active.json")
+    reader_config = publisher.validate_config(json.loads(active.read_text()), declared, active=True)
+    return publisher.project_all(reader_config, signer, values, verifier, require_selected=True,
+                                 fence_release=lambda: fence(active, revision))
+
+
+def signed_challenge(declaration, declared, state, signer, verifier, revision, action, name, value):
+    expected = "_acme-challenge." + declared["domain"]
+    if name.rstrip(".").lower() != expected or not re.fullmatch(r"[A-Za-z0-9_-]{43}", value):
+        raise RenewalError("ACME hook requested an undeclared signed challenge")
+    current = {entry.name for entry in state.iterdir()}
+    if len(current) > 4 or any(not re.fullmatch(r"[A-Za-z0-9_-]{43}", token) for token in current):
+        raise RenewalError("ACME signed challenge scratch state differs")
+    values = sorted(current | {value} if action == "add" else current - {value})
+    project_active(declaration, declared, signer, verifier, revision, values)
+    entry = state / value
+    if action == "remove":
+        if value in current:
+            entry.unlink()
+        return
+    entry.touch(mode=0o600, exist_ok=True)
+    probes = [(address, kind) for address in declared["authorities"] for kind in ("udp", "tcp")]
+    deadline = time.monotonic() + 180
+    with ThreadPoolExecutor(max_workers=len(probes)) as pool:
+        while time.monotonic() < deadline:
+            samples = list(pool.map(lambda item: query(item[0], expected, "TXT", item[1]), probes))
+            if all(all(f'"{token}"' in sample for token in values) for sample in samples):
+                print("Observed complete exact signed ACME TXT on every declared authority over UDP and TCP", flush=True)
+                return
+            time.sleep(5)
+    raise RenewalError("signed ACME TXT did not reach every declared public authority over UDP and TCP")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("declaration", nargs="?", type=Path)
@@ -412,8 +528,15 @@ def main():
             action, name, value = args.hook
             if action not in ("add", "remove"):
                 raise RenewalError("invalid ACME hook action")
-            stage_challenge(config(os.environ["FUGUE_WILDCARD_CONFIG"]), int(os.environ["FUGUE_WILDCARD_PORT"]),
-                            Path(os.environ["FUGUE_WILDCARD_STATE"]), action, name, value)
+            declaration = Path(os.environ["FUGUE_WILDCARD_CONFIG"])
+            declared = config(declaration)
+            state = Path(os.environ["FUGUE_WILDCARD_STATE"])
+            if os.environ.get("FUGUE_WILDCARD_PORT"):
+                stage_challenge(declared, int(os.environ["FUGUE_WILDCARD_PORT"]), state, action, name, value)
+            else:
+                signed_challenge(declaration, declared, state, Path(os.environ["FUGUE_WILDCARD_SIGNER"]),
+                                 Path(os.environ["FUGUE_WILDCARD_VERIFIER"]), os.environ.get("GITHUB_SHA", ""),
+                                 action, name, value)
         else:
             if not args.declaration or not args.revision or not args.home:
                 parser.error("declaration, revision and private ACME home are required")
@@ -423,11 +546,12 @@ def main():
             with (args.home / ".renewal.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 declaration, home = args.declaration.resolve(), args.home.resolve()
-                if not bootstrap_signer(declaration, args.revision, args.base, home):
+                if not bootstrap_signer(declaration, args.revision, args.base, home) and not readers_preview(
+                        declaration, args.revision, args.base, home):
                     renew(declaration, args.revision, home)
     except RenewalError as error:
         parser.exit(1, f"Platform wildcard renewal: {error}\n")
-    except (ValueError, TypeError, AttributeError, KeyError, OSError, subprocess.SubprocessError, http.client.HTTPException):
+    except (ValueError, TypeError, AttributeError, KeyError, OSError, RuntimeError, subprocess.SubprocessError, http.client.HTTPException):
         parser.exit(1, "Platform wildcard renewal failed on malformed or unavailable input\n")
 
 
