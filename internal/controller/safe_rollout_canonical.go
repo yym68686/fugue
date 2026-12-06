@@ -94,7 +94,7 @@ func (s *Service) canonicalHandoffSourceReleaseID(app model.App, handoff safeCan
 // Older handoffs recorded a promoted revision while those Pods still ran an
 // earlier snapshot. Recovery requires its exact runtime key and image, alongside
 // the caller's UID, ownership and lineage checks.
-func (s *Service) canonicalHandoffSourceSnapshot(app model.App, sourceID string, handoff safeCanonicalHandoff, scheduling runtime.SchedulingConstraints) (model.App, string, error) {
+func (s *Service) canonicalHandoffSourceSnapshot(app model.App, sourceID string, handoff safeCanonicalHandoff, deployment kubeDeployment, managedUID string, scheduling runtime.SchedulingConstraints) (model.App, string, error) {
 	matches := func(release model.AppRelease) (model.App, bool) {
 		source := app
 		if release.SpecSnapshot == nil || release.AppID != app.ID || release.TenantID != app.TenantID || !recordedCanonicalHistoryEligible(release) {
@@ -104,7 +104,9 @@ func (s *Service) canonicalHandoffSourceSnapshot(app model.App, sourceID string,
 		if normalized, changed := s.normalizeManagedAppRuntimeImageRefs(source); changed {
 			source = normalized
 		}
-		return source, source.Spec.RuntimeID == app.Spec.RuntimeID && strings.TrimSpace(s.Renderer.ManagedAppReleaseKey(s.Renderer.PrepareApp(source), scheduling)) == handoff.ReleaseKey &&
+		return source, source.Spec.RuntimeID == app.Spec.RuntimeID &&
+			(strings.TrimSpace(s.Renderer.ManagedAppReleaseKey(s.Renderer.PrepareApp(source), scheduling)) == handoff.ReleaseKey ||
+				(handoff.DeploymentUID == deployment.Metadata.UID && s.matchesLegacyCanonicalRelease(source, deployment, managedUID, handoff.ReleaseKey, scheduling))) &&
 			s.migrationImageRefsEquivalent(source, source.Spec.Image, handoff.Image)
 	}
 	declared, err := s.Store.GetAppRelease(app.TenantID, true, sourceID)
@@ -144,7 +146,7 @@ func (s *Service) canonicalHandoffSourceSnapshot(app model.App, sourceID string,
 	return app, "", fmt.Errorf("canonical handoff has no verified source snapshot")
 }
 
-func (s *Service) verifiedCanonicalHandoffSource(app model.App, handoff safeCanonicalHandoff, deployment kubeDeployment) (safeCanonicalHandoff, error) {
+func (s *Service) verifiedCanonicalHandoffSource(app model.App, handoff safeCanonicalHandoff, deployment kubeDeployment, managedUID string) (safeCanonicalHandoff, error) {
 	liveKey := deployment.Metadata.Annotations[runtime.FugueAnnotationReleaseKey]
 	image := deploymentPrimaryContainerImage(deployment)
 	if handoff.DeploymentUID != deployment.Metadata.UID || liveKey == "" ||
@@ -170,7 +172,8 @@ func (s *Service) verifiedCanonicalHandoffSource(app model.App, handoff safeCano
 		source = normalized
 	}
 	scheduling := runtime.SchedulingConstraints{NodeSelector: deployment.Spec.Template.Spec.NodeSelector, Tolerations: deployment.Spec.Template.Spec.Tolerations}
-	if s.Renderer.ManagedAppReleaseKey(s.Renderer.PrepareApp(source), scheduling) != liveKey || !s.migrationImageRefsEquivalent(source, source.Spec.Image, image) {
+	if (s.Renderer.ManagedAppReleaseKey(s.Renderer.PrepareApp(source), scheduling) != liveKey &&
+		!s.matchesLegacyCanonicalRelease(source, deployment, managedUID, liveKey, scheduling)) || !s.migrationImageRefsEquivalent(source, source.Spec.Image, image) {
 		return handoff, fmt.Errorf("canonical handoff replacement is not the prior promoted executable")
 	}
 	// A different live executable is a new canonical Pod cohort. Otherwise,
@@ -183,7 +186,7 @@ func (s *Service) verifiedCanonicalHandoffSource(app model.App, handoff safeCano
 // Promotion commits the desired snapshot before the old canonical workload is
 // drained. Recover its exact source snapshot without treating the marker itself
 // as permission to replace Pods; the ordinary rollout and drain guards still run.
-func (s *Service) recoverSafeCanonicalHandoffSource(deployment kubeDeployment, current, desired model.App) (model.App, runtime.SchedulingConstraints, bool, error) {
+func (s *Service) recoverSafeCanonicalHandoffSource(deployment kubeDeployment, managedUID string, current, desired model.App) (model.App, runtime.SchedulingConstraints, bool, error) {
 	var scheduling runtime.SchedulingConstraints
 	marker := deployment.Metadata.Annotations[safeCanonicalHandoffAnnotation]
 	if marker == "" || s.Store == nil || !model.AppSafeZeroDowntimeRolloutEnabled(desired.Spec) {
@@ -193,7 +196,7 @@ func (s *Service) recoverSafeCanonicalHandoffSource(deployment kubeDeployment, c
 	if json.Unmarshal([]byte(marker), &handoff) != nil || handoff.ReleaseKey == "" {
 		return current, scheduling, false, fmt.Errorf("canonical handoff source identity differs")
 	}
-	handoff, err := s.verifiedCanonicalHandoffSource(current, handoff, deployment)
+	handoff, err := s.verifiedCanonicalHandoffSource(current, handoff, deployment, managedUID)
 	if err != nil {
 		return current, scheduling, false, err
 	}
@@ -223,7 +226,7 @@ func (s *Service) recoverSafeCanonicalHandoffSource(deployment kubeDeployment, c
 	if err != nil {
 		return current, scheduling, false, err
 	}
-	source, _, err := s.canonicalHandoffSourceSnapshot(current, sourceID, handoff, scheduling)
+	source, _, err := s.canonicalHandoffSourceSnapshot(current, sourceID, handoff, deployment, managedUID, scheduling)
 	if err != nil {
 		return current, scheduling, false, err
 	}
@@ -322,13 +325,13 @@ func (s *Service) canonicalServicesReferenceRelease(ctx context.Context, client 
 // origins). Withdraw new connections from the canonical workload while it is
 // still running, then let Kubernetes drain those Pods within one durable
 // budget before changing the canonical template.
-func (s *Service) prepareSafeCanonicalHandoff(ctx context.Context, client *kubeClient, app model.App, objects []map[string]any) (result []map[string]any, resultErr error) {
-	return s.prepareSafeCanonicalHandoffMode(ctx, client, app, objects, false)
+func (s *Service) prepareSafeCanonicalHandoff(ctx context.Context, client *kubeClient, app model.App, objects []map[string]any, managedUID string) (result []map[string]any, resultErr error) {
+	return s.prepareSafeCanonicalHandoffMode(ctx, client, app, objects, managedUID, false)
 }
 
 // The deadline worker may stop the checkpointed source, but cannot establish
 // a new checkpoint, change Service selectors or apply the replacement.
-func (s *Service) prepareSafeCanonicalHandoffMode(ctx context.Context, client *kubeClient, app model.App, objects []map[string]any, stopOnly bool) (result []map[string]any, resultErr error) {
+func (s *Service) prepareSafeCanonicalHandoffMode(ctx context.Context, client *kubeClient, app model.App, objects []map[string]any, managedUID string, stopOnly bool) (result []map[string]any, resultErr error) {
 	if client == nil || s.Store == nil || !s.Config.KubectlApply || !model.AppSafeZeroDowntimeRolloutEnabled(app.Spec) {
 		return objects, nil
 	}
@@ -457,7 +460,7 @@ func (s *Service) prepareSafeCanonicalHandoffMode(ctx context.Context, client *k
 		if err := json.Unmarshal(raw, &observed); err != nil {
 			return nil, err
 		}
-		handoff, err = s.verifiedCanonicalHandoffSource(app, handoff, observed)
+		handoff, err = s.verifiedCanonicalHandoffSource(app, handoff, observed, managedUID)
 		if err != nil {
 			return nil, err
 		}
@@ -511,7 +514,7 @@ func (s *Service) prepareSafeCanonicalHandoffMode(ctx context.Context, client *k
 		}
 		return objects, nil
 	}
-	verified, err := s.verifiedCanonicalHandoffSource(app, handoff, deployment)
+	verified, err := s.verifiedCanonicalHandoffSource(app, handoff, deployment, managedUID)
 	if err != nil {
 		return nil, err
 	}
@@ -520,7 +523,7 @@ func (s *Service) prepareSafeCanonicalHandoffMode(ctx context.Context, client *k
 		return nil, err
 	}
 	sourceScheduling := runtime.SchedulingConstraints{NodeSelector: deployment.Spec.Template.Spec.NodeSelector, Tolerations: deployment.Spec.Template.Spec.Tolerations}
-	source, verifiedSourceID, err := s.canonicalHandoffSourceSnapshot(app, sourceID, verified, sourceScheduling)
+	source, verifiedSourceID, err := s.canonicalHandoffSourceSnapshot(app, sourceID, verified, deployment, managedUID, sourceScheduling)
 	if err != nil {
 		return nil, err
 	}

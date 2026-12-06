@@ -325,6 +325,13 @@ type kubeContainerSpec struct {
 	Resources     kubeResourceRequirements `json:"resources,omitempty"`
 	Lifecycle     map[string]any           `json:"lifecycle,omitempty"`
 	RestartPolicy *string                  `json:"restartPolicy,omitempty"`
+	Env           []kubeContainerEnvVar    `json:"env,omitempty"`
+}
+
+type kubeContainerEnvVar struct {
+	Name      string         `json:"name"`
+	Value     string         `json:"value,omitempty"`
+	ValueFrom map[string]any `json:"valueFrom,omitempty"`
 }
 
 type kubeResourceRequirements struct {

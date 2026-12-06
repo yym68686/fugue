@@ -45,6 +45,7 @@ func (s *Service) refuseNonZeroDowntimeRolloutWithScheduling(
 		desiredScheduling,
 		observedReleaseKey,
 		false,
+		"",
 	)
 }
 
@@ -55,6 +56,7 @@ func (s *Service) refuseNonZeroDowntimeRolloutWithSchedulingAndTemplateEvidence(
 	currentScheduling, desiredScheduling runtime.SchedulingConstraints,
 	observedReleaseKey string,
 	auxiliaryTemplateChanged bool,
+	verifiedLegacyKey string,
 ) error {
 	decision := s.zeroDowntimeRolloutGuardDecisionWithSchedulingAndTemplateEvidence(
 		op,
@@ -64,6 +66,7 @@ func (s *Service) refuseNonZeroDowntimeRolloutWithSchedulingAndTemplateEvidence(
 		desiredScheduling,
 		observedReleaseKey,
 		auxiliaryTemplateChanged,
+		verifiedLegacyKey,
 	)
 	if !decision.Refused {
 		return nil
@@ -468,7 +471,7 @@ func (s *Service) prepareManagedAppRolloutFromLiveState(
 		var handoff safeCanonicalHandoff
 		if json.Unmarshal([]byte(deployment.Metadata.Annotations[safeCanonicalHandoffAnnotation]), &handoff) == nil &&
 			handoff.Stopping && handoff.DrainDeadline != nil && handoff.ReleaseKey == deployment.Metadata.Annotations[runtime.FugueAnnotationReleaseKey] {
-			if source, scheduling, recovered, err := s.recoverSafeCanonicalHandoffSource(deployment, current, desired); err != nil {
+			if source, scheduling, recovered, err := s.recoverSafeCanonicalHandoffSource(deployment, managed.Metadata.UID, current, desired); err != nil {
 				return model.App{}, err
 			} else if recovered {
 				desired.Spec.RolloutIntent = s.managedRolloutIntentForDesiredState(source, desired, scheduling, desiredScheduling)
@@ -510,15 +513,19 @@ func (s *Service) prepareManagedAppRolloutFromLiveState(
 	currentKey := strings.TrimSpace(s.Renderer.ManagedAppReleaseKey(s.Renderer.PrepareApp(current), currentScheduling))
 	desiredKey := strings.TrimSpace(s.Renderer.ManagedAppReleaseKey(s.Renderer.PrepareApp(desired), desiredScheduling))
 	servingLKGKey := strings.TrimSpace(managed.Status.CurrentReleaseKey)
+	verifiedLegacyKey := ""
 	var recoveredOperation *model.Operation
 	if liveKey != currentKey && liveKey != desiredKey {
-		source, scheduling, recovered, err := s.recoverSafeCanonicalHandoffSource(deployment, current, desired)
+		source, scheduling, recovered, err := s.recoverSafeCanonicalHandoffSource(deployment, managed.Metadata.UID, current, desired)
 		if err != nil {
 			return model.App{}, err
 		}
 		if recovered {
 			current, currentScheduling = source, scheduling
 			currentKey = liveKey
+			if s.matchesLegacyCanonicalRelease(current, deployment, managed.Metadata.UID, liveKey, currentScheduling) {
+				verifiedLegacyKey = liveKey
+			}
 		}
 	}
 	// The ManagedApp scheduling projection can advance before its Deployment
@@ -556,12 +563,24 @@ func (s *Service) prepareManagedAppRolloutFromLiveState(
 			}
 		}
 		if observedKey != liveKey {
+			if managed.Metadata.UID != "" && managed.Status.ObservedGeneration >= managed.Metadata.Generation &&
+				parseManagedAppStatusTimestamp(managed.Status.CurrentReleaseStartedAt) != nil &&
+				parseManagedAppStatusTimestamp(managed.Status.CurrentReleaseReadyAt) != nil &&
+				managedDeploymentStatusReady(deployment, liveReplicas) &&
+				s.matchesLegacyCanonicalRelease(current, deployment, managed.Metadata.UID, liveKey, observedScheduling) {
+				observedKey, verifiedLegacyKey = liveKey, liveKey
+			}
+		}
+		if observedKey != liveKey {
 			historical, recovered, err := s.recoverRecordedCanonicalSnapshot(ctx, managed, deployment, current, observedScheduling)
 			if err != nil {
 				return model.App{}, err
 			}
 			if recovered {
 				current, observedKey = historical, liveKey
+				if s.matchesLegacyCanonicalRelease(current, deployment, managed.Metadata.UID, liveKey, observedScheduling) {
+					verifiedLegacyKey = liveKey
+				}
 			}
 		}
 		if observedKey == liveKey {
@@ -622,8 +641,20 @@ func (s *Service) prepareManagedAppRolloutFromLiveState(
 
 	currentKey = strings.TrimSpace(s.Renderer.ManagedAppReleaseKey(s.Renderer.PrepareApp(current), currentScheduling))
 	desiredKey = strings.TrimSpace(s.Renderer.ManagedAppReleaseKey(s.Renderer.PrepareApp(desired), desiredScheduling))
-	if liveKey != currentKey && liveKey != desiredKey {
+	if verifiedLegacyKey != "" && !s.matchesLegacyCanonicalRelease(current, deployment, managed.Metadata.UID, verifiedLegacyKey, currentScheduling) {
+		verifiedLegacyKey = ""
+	}
+	if liveKey != currentKey && liveKey != desiredKey && liveKey != verifiedLegacyKey {
 		return model.App{}, fmt.Errorf("live deployment release key %q matches neither current snapshot %q nor desired snapshot %q", liveKey, currentKey, desiredKey)
+	}
+	if verifiedLegacyKey != "" {
+		promoted, err := s.legacyCanonicalReplacementPromoted(desired)
+		if err != nil {
+			return model.App{}, fmt.Errorf("verify independent replacement for legacy workload identity baseline: %w", err)
+		}
+		if !promoted {
+			return model.App{}, fmt.Errorf("verified legacy workload identity baseline awaits a promoted independent release")
+		}
 	}
 	if recovered, err := s.unstartedStoragePlacementRecovery(ctx, client, namespace, managed, deployment, current, desired, currentScheduling, desiredScheduling); err != nil {
 		return model.App{}, err
@@ -739,6 +770,7 @@ func (s *Service) prepareManagedAppRolloutFromLiveState(
 			desiredScheduling,
 			liveKey,
 			guardAuxiliaryTemplateChanged,
+			verifiedLegacyKey,
 		); err != nil {
 			return model.App{}, err
 		}
@@ -751,6 +783,7 @@ func (s *Service) prepareManagedAppRolloutFromLiveState(
 		desiredScheduling,
 		liveKey,
 		guardAuxiliaryTemplateChanged,
+		verifiedLegacyKey,
 	)
 	if decision.PodTemplateChanged && zeroDowntimeRequiresSameNodePin(desired.Spec) {
 		nodeName, ok := s.currentReadyAppNodeForOnlineRolloutWithClient(ctx, client, current)
@@ -1209,6 +1242,7 @@ func (s *Service) zeroDowntimeRolloutGuardDecisionWithScheduling(
 		desiredScheduling,
 		observedReleaseKey,
 		false,
+		"",
 	)
 }
 
@@ -1218,6 +1252,7 @@ func (s *Service) zeroDowntimeRolloutGuardDecisionWithSchedulingAndTemplateEvide
 	currentScheduling, desiredScheduling runtime.SchedulingConstraints,
 	observedReleaseKey string,
 	auxiliaryTemplateChanged bool,
+	verifiedLegacyKey string,
 ) zeroDowntimeRolloutGuardDecision {
 	decision := zeroDowntimeRolloutGuardDecision{
 		PolicyMode:               zeroDowntimePolicyMode(currentApp.Spec, desiredApp.Spec),
@@ -1271,7 +1306,7 @@ func (s *Service) zeroDowntimeRolloutGuardDecisionWithSchedulingAndTemplateEvide
 	decision.PreviousReleaseKey = strings.TrimSpace(s.Renderer.ManagedAppReleaseKey(s.Renderer.PrepareApp(currentApp), currentScheduling))
 	decision.DesiredReleaseKey = strings.TrimSpace(s.Renderer.ManagedAppReleaseKey(s.Renderer.PrepareApp(desiredApp), desiredScheduling))
 	if observed := strings.TrimSpace(observedReleaseKey); observed != "" {
-		if observed != decision.PreviousReleaseKey && observed != decision.DesiredReleaseKey {
+		if observed != decision.PreviousReleaseKey && observed != decision.DesiredReleaseKey && observed != verifiedLegacyKey {
 			decision.Refused = true
 			decision.PreviousReleaseKey = observed
 			decision.Reason = "the live deployment release identity does not match either the current or desired snapshot"

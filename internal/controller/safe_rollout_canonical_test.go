@@ -112,7 +112,7 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 		"deadline", "deadline_terminating", "deadline_stale_endpoints", "deadline_unhealthy", "deadline_wrong_pod", "advance_deadline", "deadline_source_rerouted", "missing_hook",
 		"deadline_worker_pending", "deadline_worker_slow_traffic", "deadline_worker_failed_probe", "deadline_worker_unconfirmed_edge", "deadline_worker_stale_endpoints",
 		"deadline_worker_other_operation", "deadline_worker_source_rerouted", "deadline_slow_observer", "deadline_regular_slow_traffic",
-		"vip_dispatch_absent", "vip_dispatch_lost", "vip_dispatch_current"} {
+		"vip_dispatch_absent", "vip_dispatch_lost", "vip_dispatch_current", "vip_dispatch_wrong_legacy_owner"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			s, app, candidate, f := newDrainWorkloadFixtureWithSnapshot(t, false, true)
@@ -124,7 +124,8 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 				s.Config.OriginDirectTargets = app.TenantID + "/" + app.ID
 				s.safeRolloutEdgeBundleObserver = canonicalHandoffTestEdgeObserver(func(time.Time) safeRolloutEdgeBundleObservation {
 					vipChecks++
-					ready := scenario == "vip_dispatch_current" || (scenario == "vip_dispatch_lost" && vipChecks == 1)
+					ready := scenario == "vip_dispatch_current" || scenario == "vip_dispatch_wrong_legacy_owner" ||
+						(scenario == "vip_dispatch_lost" && vipChecks == 1)
 					return safeRolloutEdgeBundleObservation{Ready: ready}
 				})
 			}
@@ -177,6 +178,13 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 			sourceApp.Spec = *cloneControllerAppSpec(&app.Spec)
 			sourceApp.Spec.Image = oldImage
 			oldKey := s.Renderer.ManagedAppReleaseKey(s.Renderer.PrepareApp(sourceApp), runtime.SchedulingConstraints{})
+			const managedUID = "canonical-managed-app-uid"
+			const legacyToken = "test-only-retired-platform-field"
+			if strings.HasPrefix(scenario, "vip_dispatch_") {
+				legacy := s.Renderer.PrepareApp(sourceApp)
+				legacy.Spec.Env["FUGUE_TOKEN"] = legacyToken
+				oldKey = s.Renderer.ManagedAppReleaseKey(legacy, runtime.SchedulingConstraints{})
+			}
 			desiredKey := "release-key"
 			if _, err := s.Store.CreateAppRelease(model.AppRelease{ID: "original-source", AppID: app.ID, TenantID: app.TenantID, RuntimeID: app.Spec.RuntimeID, Role: model.AppReleaseRolePrevious, Status: model.AppReleaseStatusDraining, ResolvedImageRef: oldImage, SpecSnapshot: cloneControllerAppSpec(&sourceApp.Spec)}); err != nil {
 				t.Fatal(err)
@@ -216,6 +224,16 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 			objectMapField(tm, "annotations")[runtime.FugueAnnotationReleaseKey] = oldKey
 			mapSlice(nestedObjectValue(canonical, "spec", "template", "spec", "containers"))[0]["image"] = oldImage
 			desired := cloneKubeMap(canonical)
+			if strings.HasPrefix(scenario, "vip_dispatch_") {
+				ownerUID := managedUID
+				if scenario == "vip_dispatch_wrong_legacy_owner" {
+					ownerUID = "recreated-managed-app-uid"
+				}
+				cm["ownerReferences"] = []any{map[string]any{
+					"apiVersion": runtime.ManagedAppAPIVersion, "kind": runtime.ManagedAppKind, "name": name, "uid": ownerUID,
+				}}
+				mapSlice(nestedObjectValue(canonical, "spec", "template", "spec", "containers"))[0]["env"] = []any{map[string]any{"name": "FUGUE_TOKEN", "value": legacyToken}}
+			}
 			objectMapField(objectMapField(desired, "metadata"), "annotations")[runtime.FugueAnnotationReleaseKey] = desiredKey
 			objectMapField(objectMapValue(nestedObjectValue(desired, "spec", "template", "metadata")), "annotations")[runtime.FugueAnnotationReleaseKey] = desiredKey
 			mapSlice(nestedObjectValue(desired, "spec", "template", "spec", "containers"))[0]["image"] = app.Spec.Image
@@ -580,7 +598,7 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 				defer cancel()
 			}
 			call := func(ctx context.Context) ([]map[string]any, error) {
-				return s.prepareSafeCanonicalHandoff(ctx, client, app, []map[string]any{cloneKubeMap(desired), cloneKubeMap(desiredService)})
+				return s.prepareSafeCanonicalHandoff(ctx, client, app, []map[string]any{cloneKubeMap(desired), cloneKubeMap(desiredService)}, managedUID)
 			}
 			if deadlineWorker {
 				if err := s.reconcileCanonicalDrainDeadlines(ctx); err != nil {
@@ -607,6 +625,9 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 			}
 			if scenario == "vip_dispatch_current" && vipChecks != 2 {
 				t.Fatalf("old Pods stopped without a final check of the current dispatch proof: checks=%d", vipChecks)
+			}
+			if scenario == "vip_dispatch_wrong_legacy_owner" && (err == nil || !strings.Contains(err.Error(), "no verified source snapshot") || servicePatches != 0 || scales != 0 || podStops != 0) {
+				t.Fatalf("wrong legacy owner gained authority over handoff: %v", err)
 			}
 			if normalStop || expiredStop {
 				if !errors.Is(err, errSafeCanonicalHandoffPending) || !strings.Contains(err.Error(), "canonical_drain_terminating") || scales != 1 || podStops != len(sourcePods) {
@@ -839,7 +860,7 @@ func TestCanonicalSourceSurvivesSuccessivePromotions(t *testing.T) {
 			}
 			b, _ := json.Marshal(handoff)
 			live.Metadata.Annotations[safeCanonicalHandoffAnnotation] = string(b)
-			got, _, recovered, err := s.recoverSafeCanonicalHandoffSource(live, desired, desired)
+			got, _, recovered, err := s.recoverSafeCanonicalHandoffSource(live, "", desired, desired)
 			want := scenario == "legacy_successor" || scenario == "retained_source" || scenario == "completed_replacement" || scenario == "multiple_successors" || scenario == "logical_source_differs" || scenario == "retired_executable" || scenario == "retired_logical_source"
 			if (err == nil && recovered) != want || (want && got.Spec.Image != expectedImage) {
 				t.Fatal("lost immutable original source across promotion", scenario, got.Spec.Image, recovered, err)

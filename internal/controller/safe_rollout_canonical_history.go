@@ -53,7 +53,8 @@ func (s *Service) recoverRecordedCanonicalSnapshot(ctx context.Context, managed 
 		}
 		source = s.appWithResolvedLaunchOverride(ctx, source)
 		if source.Spec.RuntimeID != app.Spec.RuntimeID || !s.migrationImageRefsEquivalent(source, source.Spec.Image, deploymentPrimaryContainerImage(live)) ||
-			s.Renderer.ManagedAppReleaseKey(s.Renderer.PrepareApp(source), scheduling) != key {
+			(s.Renderer.ManagedAppReleaseKey(s.Renderer.PrepareApp(source), scheduling) != key &&
+				(managed.Metadata.UID == "" || !s.matchesLegacyCanonicalRelease(source, live, managed.Metadata.UID, key, scheduling))) {
 			continue
 		}
 		return source, true, nil

@@ -97,7 +97,7 @@ func (s *Service) reconcileCanonicalDrainDeadlines(ctx context.Context) error {
 				stopCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 				identity, _ = s.normalizeManagedAppRuntimeImageRefs(identity)
 				objects := s.Renderer.BuildManagedAppChildObjects(identity, managed.Spec.Scheduling, runtime.ManagedAppOwnerReference(managed))
-				_, err = s.prepareSafeCanonicalHandoffMode(stopCtx, client, identity, objects, true)
+				_, err = s.prepareSafeCanonicalHandoffMode(stopCtx, client, identity, objects, managed.Metadata.UID, true)
 				cancel()
 				// Only the ordinary reconciler may apply/restore the replacement;
 				// it still defers to an active operation when one owns the app.

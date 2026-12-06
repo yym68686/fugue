@@ -1152,6 +1152,19 @@ func ManagedAppReleaseKeyWithOptions(app model.App, scheduling SchedulingConstra
 	return managedDeploymentRuntimeKey(object)
 }
 
+// MatchesLegacyWorkloadIdentityReleaseKey verifies an already-recorded release
+// from before the platform stopped injecting FUGUE_TOKEN. The observed token
+// is used only in a transient hash calculation; no App or manifest leaves
+// this function. New releases continue to use the token-free renderer.
+func (r Renderer) MatchesLegacyWorkloadIdentityReleaseKey(app model.App, scheduling SchedulingConstraints, observedToken, recordedKey string) bool {
+	if strings.TrimSpace(observedToken) == "" || recordedKey == "" {
+		return false
+	}
+	app = r.PrepareApp(app)
+	app.Spec.Env["FUGUE_TOKEN"] = observedToken
+	return r.ManagedAppReleaseKey(app, scheduling) == recordedKey
+}
+
 func ManagedBackingServiceDeployments(app model.App, scheduling SchedulingConstraints) []ManagedBackingServiceDeployment {
 	return ManagedBackingServiceDeploymentsWithPlacements(app, scheduling, nil)
 }

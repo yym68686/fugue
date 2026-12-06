@@ -445,7 +445,7 @@ func (s *Service) reconcileManagedAppResolvedObject(ctx context.Context, client 
 		return patchManagedAppPreApplyErrorStatus(ctx, client, namespace, managed, app, err)
 	}
 	childObjects = s.preserveManagedAppServingDeploymentTemplate(ctx, client, namespace, app, childObjects)
-	childObjects, err = s.prepareSafeCanonicalHandoff(ctx, client, app, childObjects)
+	childObjects, err = s.prepareSafeCanonicalHandoff(ctx, client, app, childObjects, managed.Metadata.UID)
 	if err != nil {
 		// A long original connection must not retain unrelated withdrawn
 		// revisions indefinitely. Retirement still verifies traffic withdrawal,
