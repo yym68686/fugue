@@ -5017,7 +5017,8 @@ jobs:
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
-    concurrency: {group: fugue-diagnostics-configuration, cancel-in-progress: false}
+    # An unrelated later push must not cancel an unprocessed catalog diff.
+    concurrency: {group: fugue-diagnostics-configuration, cancel-in-progress: false, queue: max}
     timeout-minutes: 5
     permissions: {contents: read}
     steps:
@@ -5045,6 +5046,9 @@ jobs:
         env:
           RUNNER_IMAGE: ""
         run: |
+          set -euo pipefail
+          git fetch origin main
+          git diff --exit-code HEAD origin/main -- deploy/environments/production/diagnostics/catalog.json scripts/publish_diagnostic_catalog.py scripts/test_publish_diagnostic_catalog.py
           python3 -m unittest scripts.test_publish_diagnostic_catalog
           python3 scripts/publish_diagnostic_catalog.py deploy/environments/production/diagnostics/catalog.json --runner-image "$RUNNER_IMAGE"
           python3 scripts/publish_diagnostic_catalog.py deploy/environments/production/diagnostics/catalog.json --runner-image "$RUNNER_IMAGE" --apply
@@ -5054,7 +5058,7 @@ jobs:
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.diagnostic_packages.outputs.runner_image != '' }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
-    concurrency: {group: fugue-diagnostics-configuration, cancel-in-progress: false}
+    concurrency: {group: fugue-diagnostics-configuration, cancel-in-progress: false, queue: max}
     timeout-minutes: 5
     permissions: {contents: read}
     steps:

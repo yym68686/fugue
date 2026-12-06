@@ -1228,6 +1228,10 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		t.Fatal("push-scoped observability declarations must not be evicted by later pushes")
 	}
 	diagnosticConfig := yamlMappingValue(t, jobs, "diagnostics_configuration")
+	diagnosticQueue := yamlMappingValue(t, diagnosticConfig, "concurrency")
+	if yamlMappingValue(t, diagnosticQueue, "queue").Value != "max" || yamlMappingValue(t, diagnosticQueue, "cancel-in-progress").Value != "false" {
+		t.Fatal("push-scoped diagnostic catalogs must not be evicted by later pushes")
+	}
 	if yamlMappingValue(t, diagnosticConfig, "environment").Value != "production" {
 		t.Fatal("diagnostic configuration requires the production environment")
 	}
@@ -1239,6 +1243,11 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	activation := yamlMappingValue(t, jobs, "diagnostics_package_activation")
 	if yamlMappingValue(t, activation, "needs").Value != "diagnostic_packages" || !strings.Contains(yamlMappingValue(t, activation, "if").Value, "runner_image != ''") {
 		t.Fatal("diagnostic package activation requires a verified immutable package output")
+	}
+	activationQueue := yamlMappingValue(t, activation, "concurrency")
+	if yamlMappingValue(t, activationQueue, "group").Value != yamlMappingValue(t, diagnosticQueue, "group").Value ||
+		yamlMappingValue(t, activationQueue, "queue").Value != "max" || yamlMappingValue(t, activationQueue, "cancel-in-progress").Value != "false" {
+		t.Fatal("diagnostic package activation must preserve queued catalog publications")
 	}
 	if !strings.Contains(source, "scripts/publish_diagnostic_catalog.py deploy/environments/production/diagnostics/catalog.json --runner-image") || !strings.Contains(source, "--tag \"$repository:diagnostic-git-$SOURCE_SHA\"") {
 		t.Fatal("diagnostic package publication must use an independent tag and configuration path")
