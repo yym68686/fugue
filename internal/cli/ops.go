@@ -497,7 +497,8 @@ func operationMonitorDone(op model.Operation) bool {
 }
 
 func (c *CLI) newOpsAuditCommand() *cobra.Command {
-	return &cobra.Command{
+	var requestID string
+	cmd := &cobra.Command{
 		Use:     "audit",
 		Aliases: []string{"events"},
 		Short:   "List audit events",
@@ -506,7 +507,7 @@ func (c *CLI) newOpsAuditCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			events, err := client.ListAuditEvents()
+			events, err := client.ListAuditEventsByRequestID(requestID)
 			if err != nil {
 				return err
 			}
@@ -516,6 +517,8 @@ func (c *CLI) newOpsAuditCommand() *cobra.Command {
 			return writeAuditEventTable(c.stdout, events)
 		},
 	}
+	cmd.Flags().StringVar(&requestID, "request-id", "", "Filter by the exact server-issued request ID")
+	return cmd
 }
 
 func (c *CLI) resolveOpsAppID(client *Client, appRef string) (string, error) {

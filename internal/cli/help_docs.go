@@ -443,15 +443,14 @@ fugue app config delete my-app /app/config.yaml
 	},
 	"fugue app fs": {
 		Long: strings.TrimSpace(`
-Browse either persisted storage mounts or the live runtime filesystem.
+Browse application business files when the server supplies an isolated filesystem executor.
 
-Use --source persistent to stay inside the app workspace or persistent storage roots, and use --source live when you want the current container filesystem such as /, /tmp, /etc, or /app.
+An unavailable isolation executor disables file access. The file API does not fall back to a workload shell or expose platform credentials or process environments.
 
-When filesystem access itself fails, switch to "fugue diagnose fs" so the CLI can classify pod selection, container readiness, exec-path, permission, and missing-path failures for you.
+If a mutation outcome is unknown, inspect the target and look up the receipt with "fugue operation audit --request-id ID --json" before retrying.
 `),
 		Example: strings.TrimSpace(`
 fugue app fs ls my-app
-fugue app fs ls my-app / --source live
 fugue app fs put my-app notes/hello.txt --from-file hello.txt
 fugue app fs get my-app notes/hello.txt
 `),

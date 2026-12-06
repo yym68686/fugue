@@ -48,7 +48,7 @@ func (c *CLI) newFilesystemCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "fs",
 		Aliases: []string{"filesystem"},
-		Short:   "Browse persisted storage or the live runtime filesystem",
+		Short:   "Browse application business files",
 	}
 	cmd.AddCommand(
 		c.newWorkspaceListCommand(),
@@ -65,7 +65,7 @@ func (c *CLI) newWorkspaceListCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "ls <app> [path]",
 		Aliases: []string{"list", "tree"},
-		Short:   "List files in persisted storage or the live runtime filesystem",
+		Short:   "List application business files",
 		Args:    cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := c.newClient()
@@ -103,7 +103,7 @@ func (c *CLI) newWorkspaceReadCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "get <app> <path>",
 		Aliases: []string{"read", "cat"},
-		Short:   "Read a file from persisted storage or the live runtime filesystem",
+		Short:   "Read an application business file",
 		Args:    cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := c.newClient()
@@ -149,7 +149,7 @@ func (c *CLI) newWorkspaceWriteCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "put <app> <path>",
 		Aliases: []string{"write"},
-		Short:   "Write a file into persisted storage or the live runtime filesystem",
+		Short:   "Write an application business file",
 		Long: strings.TrimSpace(`
 Provide file content with --content or --from-file.
 
@@ -216,7 +216,7 @@ func (c *CLI) newWorkspaceMkdirCommand() *cobra.Command {
 	opts := workspaceMkdirOptions{Parents: true}
 	cmd := &cobra.Command{
 		Use:   "mkdir <app> <path>",
-		Short: "Create a directory in persisted storage or the live runtime filesystem",
+		Short: "Create a business directory",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := c.newClient()
@@ -271,7 +271,7 @@ func (c *CLI) newWorkspaceRemoveCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "delete <app> <path>",
 		Aliases: []string{"rm", "remove"},
-		Short:   "Delete a file or directory from persisted storage or the live runtime filesystem",
+		Short:   "Delete a business file or directory",
 		Args:    cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := c.newClient()

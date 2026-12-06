@@ -1232,7 +1232,7 @@ func (c *Client) GetAppFilesystemTree(id, component, requestPath, pod string) (a
 		relative += "?" + encoded
 	}
 	var response appFilesystemTreeResponse
-	if err := c.doJSON(http.MethodGet, relative, nil, &response); err != nil {
+	if err := c.doFilesystemJSON(http.MethodGet, relative, nil, &response); err != nil {
 		return appFilesystemTreeResponse{}, err
 	}
 	return response, nil
@@ -1257,7 +1257,7 @@ func (c *Client) GetAppFilesystemFile(id, component, requestPath, pod string, ma
 		relative += "?" + encoded
 	}
 	var response appFilesystemFileResponse
-	if err := c.doJSON(http.MethodGet, relative, nil, &response); err != nil {
+	if err := c.doFilesystemJSON(http.MethodGet, relative, nil, &response); err != nil {
 		return appFilesystemFileResponse{}, err
 	}
 	return response, nil
@@ -1287,7 +1287,7 @@ func (c *Client) PutAppFilesystemFile(id, component, requestPath, content, encod
 		relative += "?" + encoded
 	}
 	var response appFilesystemMutationResponse
-	if err := c.doJSON(http.MethodPut, relative, req, &response); err != nil {
+	if err := c.doFilesystemJSON(http.MethodPut, relative, req, &response); err != nil {
 		return appFilesystemMutationResponse{}, err
 	}
 	return response, nil
@@ -1313,7 +1313,7 @@ func (c *Client) CreateAppFilesystemDirectory(id, component, requestPath, pod st
 		relative += "?" + encoded
 	}
 	var response appFilesystemMutationResponse
-	if err := c.doJSON(http.MethodPost, relative, req, &response); err != nil {
+	if err := c.doFilesystemJSON(http.MethodPost, relative, req, &response); err != nil {
 		return appFilesystemMutationResponse{}, err
 	}
 	return response, nil
@@ -1338,7 +1338,7 @@ func (c *Client) DeleteAppFilesystemPath(id, component, requestPath, pod string,
 		relative += "?" + encoded
 	}
 	var response appFilesystemMutationResponse
-	if err := c.doJSON(http.MethodDelete, relative, nil, &response); err != nil {
+	if err := c.doFilesystemJSON(http.MethodDelete, relative, nil, &response); err != nil {
 		return appFilesystemMutationResponse{}, err
 	}
 	return response, nil
@@ -1419,6 +1419,14 @@ func (c *Client) doJSONWithTimeout(method, relativePath string, requestBody any,
 }
 
 func (c *Client) doJSONRaw(method, relativePath string, requestBody any) ([]byte, error) {
+	httpReq, err := c.newJSONRequest(method, relativePath, requestBody)
+	if err != nil {
+		return nil, err
+	}
+	return c.do(httpReq)
+}
+
+func (c *Client) newJSONRequest(method, relativePath string, requestBody any) (*http.Request, error) {
 	var body io.Reader
 	if requestBody != nil {
 		raw, err := json.Marshal(requestBody)
@@ -1435,7 +1443,7 @@ func (c *Client) doJSONRaw(method, relativePath string, requestBody any) ([]byte
 	if requestBody != nil {
 		httpReq.Header.Set("Content-Type", "application/json")
 	}
-	return c.do(httpReq)
+	return httpReq, nil
 }
 
 func (c *Client) do(httpReq *http.Request) ([]byte, error) {

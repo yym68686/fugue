@@ -39,6 +39,14 @@ func describeCommandError(err error) commandErrorDescription {
 		result.Retryable = api.Response.Retryable || api.StatusCode == http.StatusTooManyRequests || api.StatusCode >= 500
 		result.RequestID = api.Headers.Get("X-Request-ID")
 	}
+	var filesystem *filesystemClientError
+	if errors.As(err, &filesystem) {
+		result.RequestID = filesystem.requestID
+		result.Retryable = false
+		if filesystem.unknown {
+			result.Code = filesystemOutcomeUnknownCode
+		}
+	}
 	return result
 }
 func (c *CLI) renderCommandError(err error) error {

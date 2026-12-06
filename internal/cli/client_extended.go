@@ -1478,10 +1478,18 @@ func (c *Client) ListOperationsFiltered(opts listOperationsOptions) ([]model.Ope
 }
 
 func (c *Client) ListAuditEvents() ([]model.AuditEvent, error) {
+	return c.ListAuditEventsByRequestID("")
+}
+
+func (c *Client) ListAuditEventsByRequestID(requestID string) ([]model.AuditEvent, error) {
+	relativePath := "/v1/audit-events"
+	if requestID != "" {
+		relativePath += "?" + url.Values{"request_id": {requestID}}.Encode()
+	}
 	var response struct {
 		AuditEvents []model.AuditEvent `json:"audit_events"`
 	}
-	if err := c.doJSON(http.MethodGet, "/v1/audit-events", nil, &response); err != nil {
+	if err := c.doJSON(http.MethodGet, relativePath, nil, &response); err != nil {
 		return nil, err
 	}
 	return response.AuditEvents, nil
