@@ -78,8 +78,8 @@ direct_kubelet_healthy() {
   for path in nodes cadvisor; do
     job="fugue-kubernetes-$path"
     query "count((up{job=\"$job-direct-canary\",node=\"$node\",transport=\"direct_mtls\"}==1) and ((time()-timestamp(up{job=\"$job-direct-canary\",node=\"$node\",transport=\"direct_mtls\"}))<135))==1" || return 1
-    # cAdvisor's legacy target may already have been retired for this node
-    # by the separate, exact-series-verified observability policy.
+    # A cAdvisor proxy is not a readiness dependency after its independent
+    # exact-series cutover. Keep the still-required legacy kubelet comparator.
     if [[ "$path" == nodes ]]; then
       query "count(up{job=\"$job\",node=\"$node\"}==1)==1" || return 1
     fi
