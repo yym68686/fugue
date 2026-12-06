@@ -36,6 +36,8 @@ type AppListPageOptions struct {
 	Phase              string
 	PlatformAdmin      bool
 	PrincipalProjectID string
+	WorkloadAppID      string
+	WorkloadChildren   bool
 	ProjectID          string
 	Query              string
 	Sort               AppListSort

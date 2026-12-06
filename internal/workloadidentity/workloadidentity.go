@@ -10,8 +10,11 @@ import (
 )
 
 const (
-	tokenPrefix = "fugue_wk_"
-	tokenV1     = "v1"
+	tokenPrefix      = "fugue_wk_"
+	tokenV2          = "v2"
+	ModeDisabled     = "disabled"
+	ModeSelf         = "self"
+	ModeChildManager = "child_manager"
 )
 
 var (
@@ -19,22 +22,22 @@ var (
 )
 
 type Claims struct {
-	Version   string   `json:"v"`
-	TenantID  string   `json:"t"`
-	ProjectID string   `json:"p"`
-	AppID     string   `json:"a,omitempty"`
-	Scopes    []string `json:"s,omitempty"`
-	IssuedAt  int64    `json:"iat,omitempty"`
+	Version    string `json:"v"`
+	TenantID   string `json:"t"`
+	ProjectID  string `json:"p"`
+	AppID      string `json:"a,omitempty"`
+	Generation string `json:"g"`
+	Mode       string `json:"m"`
 }
 
 func Issue(signingKey string, claims Claims) (string, error) {
 	signingKey = strings.TrimSpace(signingKey)
 	claims.TenantID = strings.TrimSpace(claims.TenantID)
 	claims.ProjectID = strings.TrimSpace(claims.ProjectID)
-	if signingKey == "" || claims.TenantID == "" || claims.ProjectID == "" {
+	claims.Version = tokenV2
+	if signingKey == "" || !valid(claims) {
 		return "", ErrInvalidToken
 	}
-	claims.Version = tokenV1
 	payload, err := json.Marshal(claims)
 	if err != nil {
 		return "", err
@@ -47,7 +50,7 @@ func Issue(signingKey string, claims Claims) (string, error) {
 func Parse(signingKey, token string) (Claims, error) {
 	signingKey = strings.TrimSpace(signingKey)
 	token = strings.TrimSpace(token)
-	if signingKey == "" || token == "" || !strings.HasPrefix(token, tokenPrefix) {
+	if signingKey == "" || len(token) > 8192 || !IsToken(token) {
 		return Claims{}, ErrInvalidToken
 	}
 	raw := strings.TrimPrefix(token, tokenPrefix)
@@ -68,10 +71,19 @@ func Parse(signingKey, token string) (Claims, error) {
 	if err := json.Unmarshal(payload, &claims); err != nil {
 		return Claims{}, ErrInvalidToken
 	}
-	if claims.Version != tokenV1 || strings.TrimSpace(claims.TenantID) == "" || strings.TrimSpace(claims.ProjectID) == "" {
+	if !valid(claims) {
 		return Claims{}, ErrInvalidToken
 	}
 	return claims, nil
+}
+
+func IsToken(token string) bool {
+	return strings.HasPrefix(token, tokenPrefix)
+}
+
+func valid(claims Claims) bool {
+	return claims.Version == tokenV2 && claims.TenantID != "" && claims.ProjectID != "" && claims.AppID != "" &&
+		claims.Generation != "" && (claims.Mode == ModeSelf || claims.Mode == ModeChildManager)
 }
 
 func sign(signingKey, payloadEncoded string) string {

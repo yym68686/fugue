@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"path"
@@ -38,6 +37,7 @@ const (
 	filesystemMarkerNotDirectory  = "__FUGUE_NOT_DIRECTORY__"
 	filesystemMarkerIsDirectory   = "__FUGUE_IS_DIRECTORY__"
 	filesystemMarkerParentMissing = "__FUGUE_PARENT_MISSING__"
+	filesystemMarkerProtected     = "__FUGUE_PATH_PROTECTED__"
 )
 
 type filesystemPodLister interface {
@@ -46,6 +46,14 @@ type filesystemPodLister interface {
 
 type filesystemPodExecRunner interface {
 	Run(ctx context.Context, namespace, podName, containerName string, stdin []byte, command ...string) ([]byte, error)
+}
+
+// isolatedFilesystemPodExecRunner is an explicit capability required by the
+// app filesystem API. The generic Kubernetes exec runner is intentionally not
+// considered safe because it runs commands in a workload container.
+type isolatedFilesystemPodExecRunner interface {
+	filesystemPodExecRunner
+	IsolatedFilesystemAccessAvailable() bool
 }
 
 type kubeFilesystemExecRunner struct{}
@@ -82,6 +90,17 @@ type appFilesystemEntry struct {
 }
 
 var errKubeFilesystemExecUnavailable = errors.New("kubernetes filesystem exec is unavailable")
+
+const filesystemIsolationUnavailableMessage = "app filesystem access is disabled until an isolated, link-safe executor is available"
+
+func (s *Server) rejectUnisolatedFilesystemAccess(w http.ResponseWriter) bool {
+	runner, ok := s.filesystemExecRunner.(isolatedFilesystemPodExecRunner)
+	if ok && runner.IsolatedFilesystemAccessAvailable() {
+		return false
+	}
+	httpx.WriteError(w, http.StatusServiceUnavailable, filesystemIsolationUnavailableMessage)
+	return true
+}
 
 func (e *filesystemAPIError) Error() string {
 	if e == nil {
@@ -201,9 +220,15 @@ func newKubeFilesystemExecRESTClient() (*rest.Config, rest.Interface, error) {
 }
 
 func (s *Server) handleGetAppFilesystemTree(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
+	audit := s.newFilesystemAudit(w, r, "app.filesystem.tree.read")
+	w = audit
+	principal := audit.principal
 	app, allowed := s.loadAuthorizedAppMetadata(w, r, principal)
 	if !allowed {
+		return
+	}
+	audit.authorized(app)
+	if s.rejectUnisolatedFilesystemAccess(w) {
 		return
 	}
 
@@ -231,6 +256,7 @@ func (s *Server) handleGetAppFilesystemTree(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	audit.setTarget(requestPath)
 	out, err := s.runAppFilesystemCommand(r.Context(), target, nil, filesystemTreeCommand(requestPath)...)
 	if err != nil {
 		writeFilesystemError(w, err)
@@ -242,25 +268,33 @@ func (s *Server) handleGetAppFilesystemTree(w http.ResponseWriter, r *http.Reque
 		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	visible := entries[:0]
+	for _, entry := range entries {
+		if !filesystemProtectedPath(app, entry.Path, true) && entry.Kind != "symlink" {
+			visible = append(visible, entry)
+		}
+	}
 
-	s.appendAudit(principal, "app.filesystem.tree.read", "app", app.ID, app.TenantID, map[string]string{
-		"component": component,
-		"path":      requestPath,
-	})
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"component":      component,
 		"pod":            target.podName,
 		"path":           requestPath,
 		"depth":          depth,
 		"workspace_root": target.rootPath,
-		"entries":        entries,
+		"entries":        visible,
 	})
 }
 
 func (s *Server) handleGetAppFilesystemFile(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
+	audit := s.newFilesystemAudit(w, r, "app.filesystem.file.read")
+	w = audit
+	principal := audit.principal
 	app, allowed := s.loadAuthorizedAppMetadata(w, r, principal)
 	if !allowed {
+		return
+	}
+	audit.authorized(app)
+	if s.rejectUnisolatedFilesystemAccess(w) {
 		return
 	}
 
@@ -288,6 +322,7 @@ func (s *Server) handleGetAppFilesystemFile(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	audit.setTarget(requestPath)
 	out, err := s.runAppFilesystemCommand(r.Context(), target, nil, filesystemReadFileCommand(requestPath, maxBytes)...)
 	if err != nil {
 		writeFilesystemError(w, err)
@@ -301,10 +336,6 @@ func (s *Server) handleGetAppFilesystemFile(w http.ResponseWriter, r *http.Reque
 	}
 	encoding, content := encodeFilesystemContent(contentBytes)
 
-	s.appendAudit(principal, "app.filesystem.file.read", "app", app.ID, app.TenantID, map[string]string{
-		"component": component,
-		"path":      requestPath,
-	})
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"component":      component,
 		"pod":            target.podName,
@@ -320,13 +351,19 @@ func (s *Server) handleGetAppFilesystemFile(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handlePutAppFilesystemFile(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
+	audit := s.newFilesystemAudit(w, r, "app.filesystem.file.write")
+	w = audit
+	principal := audit.principal
 	if !principal.IsPlatformAdmin() && !principal.HasScope("app.write") && !principal.HasScope("app.deploy") {
 		httpx.WriteError(w, http.StatusForbidden, "missing app.write or app.deploy scope")
 		return
 	}
 	app, allowed := s.loadAuthorizedAppMetadata(w, r, principal)
 	if !allowed {
+		return
+	}
+	audit.authorized(app)
+	if s.rejectUnisolatedFilesystemAccess(w) {
 		return
 	}
 
@@ -366,6 +403,11 @@ func (s *Server) handlePutAppFilesystemFile(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	audit.setTarget(requestPath)
+	if !audit.beginMutation() {
+		return
+	}
+
 	out, err := s.runAppFilesystemMutation(r.Context(), target, contentBytes, filesystemWriteFileCommand(requestPath, req.MkdirParents, req.Mode)...)
 	if err != nil {
 		writeFilesystemError(w, err)
@@ -373,14 +415,11 @@ func (s *Server) handlePutAppFilesystemFile(w http.ResponseWriter, r *http.Reque
 	}
 	size, mode, modifiedAt, err := parseFilesystemMetadataLine(out)
 	if err != nil {
-		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
+		writeFilesystemError(w, &filesystemAPIError{StatusCode: http.StatusConflict, Message: "filesystem mutation could not be confirmed; inspect before retrying", Err: filesystemOutcomeUnknown{cause: err}})
 		return
 	}
 
-	s.appendAudit(principal, "app.filesystem.file.write", "app", app.ID, app.TenantID, map[string]string{
-		"component": component,
-		"path":      requestPath,
-	})
+	audit.outcomeKnown = true
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"component":      component,
 		"pod":            target.podName,
@@ -393,13 +432,19 @@ func (s *Server) handlePutAppFilesystemFile(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleCreateAppFilesystemDirectory(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
+	audit := s.newFilesystemAudit(w, r, "app.filesystem.directory.create")
+	w = audit
+	principal := audit.principal
 	if !principal.IsPlatformAdmin() && !principal.HasScope("app.write") && !principal.HasScope("app.deploy") {
 		httpx.WriteError(w, http.StatusForbidden, "missing app.write or app.deploy scope")
 		return
 	}
 	app, allowed := s.loadAuthorizedAppMetadata(w, r, principal)
 	if !allowed {
+		return
+	}
+	audit.authorized(app)
+	if s.rejectUnisolatedFilesystemAccess(w) {
 		return
 	}
 
@@ -432,6 +477,11 @@ func (s *Server) handleCreateAppFilesystemDirectory(w http.ResponseWriter, r *ht
 		return
 	}
 
+	audit.setTarget(requestPath)
+	if !audit.beginMutation() {
+		return
+	}
+
 	out, err := s.runAppFilesystemMutation(r.Context(), target, nil, filesystemCreateDirectoryCommand(requestPath, req.Parents, req.Mode)...)
 	if err != nil {
 		writeFilesystemError(w, err)
@@ -439,14 +489,11 @@ func (s *Server) handleCreateAppFilesystemDirectory(w http.ResponseWriter, r *ht
 	}
 	size, mode, modifiedAt, err := parseFilesystemMetadataLine(out)
 	if err != nil {
-		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
+		writeFilesystemError(w, &filesystemAPIError{StatusCode: http.StatusConflict, Message: "filesystem mutation could not be confirmed; inspect before retrying", Err: filesystemOutcomeUnknown{cause: err}})
 		return
 	}
 
-	s.appendAudit(principal, "app.filesystem.directory.create", "app", app.ID, app.TenantID, map[string]string{
-		"component": component,
-		"path":      requestPath,
-	})
+	audit.outcomeKnown = true
 	httpx.WriteJSON(w, http.StatusCreated, map[string]any{
 		"component":      component,
 		"pod":            target.podName,
@@ -460,13 +507,19 @@ func (s *Server) handleCreateAppFilesystemDirectory(w http.ResponseWriter, r *ht
 }
 
 func (s *Server) handleDeleteAppFilesystemPath(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
+	audit := s.newFilesystemAudit(w, r, "app.filesystem.path.delete")
+	w = audit
+	principal := audit.principal
 	if !principal.IsPlatformAdmin() && !principal.HasScope("app.write") && !principal.HasScope("app.deploy") {
 		httpx.WriteError(w, http.StatusForbidden, "missing app.write or app.deploy scope")
 		return
 	}
 	app, allowed := s.loadAuthorizedAppMetadata(w, r, principal)
 	if !allowed {
+		return
+	}
+	audit.authorized(app)
+	if s.rejectUnisolatedFilesystemAccess(w) {
 		return
 	}
 
@@ -494,15 +547,17 @@ func (s *Server) handleDeleteAppFilesystemPath(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	audit.setTarget(requestPath)
+	if !audit.beginMutation() {
+		return
+	}
+
 	if _, err := s.runAppFilesystemMutation(r.Context(), target, nil, filesystemDeletePathCommand(requestPath, recursive)...); err != nil {
 		writeFilesystemError(w, err)
 		return
 	}
 
-	s.appendAudit(principal, "app.filesystem.path.delete", "app", app.ID, app.TenantID, map[string]string{
-		"component": component,
-		"path":      requestPath,
-	})
+	audit.outcomeKnown = true
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"component":      component,
 		"pod":            target.podName,
@@ -550,6 +605,9 @@ func (s *Server) resolveAppFilesystemTarget(
 	}
 	if err != nil {
 		return appFilesystemTarget{}, "", &filesystemAPIError{StatusCode: http.StatusBadRequest, Message: err.Error()}
+	}
+	if filesystemProtectedPath(app, requestPath, true) {
+		return appFilesystemTarget{}, "", &filesystemAPIError{StatusCode: http.StatusForbidden, Message: "protected filesystem path"}
 	}
 	if usePersistentStorage {
 		runtimeObj, err := s.store.GetRuntime(app.Spec.RuntimeID)
@@ -727,18 +785,20 @@ func (s *Server) runAppFilesystemMutation(ctx context.Context, target appFilesys
 		runner = kubeFilesystemExecRunner{}
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, filesystemUnknownMutationError(err)
 	}
 	out, err := runner.Run(context.WithValue(ctx, filesystemMutationContextKey{}, true), target.namespace, target.podName, target.containerName, stdin, command...)
 	if err == nil {
 		return out, nil
 	}
-	var unknown filesystemOutcomeUnknown
-	status, ambiguous := transientFilesystemExecStatus(err.Error())
-	if errors.As(err, &unknown) || (ambiguous && status == http.StatusServiceUnavailable) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || errors.Is(err, io.EOF) {
-		return nil, &filesystemAPIError{StatusCode: http.StatusConflict, Message: "filesystem mutation outcome is unknown; inspect the target before retrying", Err: filesystemOutcomeUnknown{cause: err}}
-	}
-	return out, mapFilesystemExecError(err)
+	// An unsuccessful command might have changed a file or made some
+	// parent directories before it failed. Only successful completion (or
+	// a structured, independently proven pre-dispatch failure) can resolve it.
+	return nil, filesystemUnknownMutationError(err)
+}
+
+func filesystemUnknownMutationError(err error) error {
+	return &filesystemAPIError{StatusCode: http.StatusConflict, Message: "filesystem mutation outcome is unknown; inspect the target before retrying", Err: filesystemOutcomeUnknown{cause: err}}
 }
 
 func (s *Server) runAppFilesystemCommand(ctx context.Context, target appFilesystemTarget, stdin []byte, command ...string) ([]byte, error) {
@@ -787,7 +847,7 @@ func writeFilesystemError(w http.ResponseWriter, err error) {
 	case errors.Is(err, store.ErrNotFound):
 		httpx.WriteError(w, http.StatusNotFound, "resource not found")
 	default:
-		httpx.WriteError(w, http.StatusInternalServerError, err.Error())
+		httpx.WriteError(w, http.StatusInternalServerError, "filesystem operation failed")
 	}
 }
 
@@ -797,6 +857,8 @@ func mapFilesystemExecError(err error) error {
 	}
 	message := err.Error()
 	switch {
+	case strings.Contains(message, filesystemMarkerProtected):
+		return &filesystemAPIError{StatusCode: http.StatusForbidden, Message: "protected filesystem path", Err: err}
 	case strings.Contains(message, filesystemMarkerNotFound):
 		return &filesystemAPIError{StatusCode: http.StatusNotFound, Message: "path not found", Err: err}
 	case strings.Contains(message, filesystemMarkerNotDirectory):
@@ -1178,8 +1240,8 @@ func parseFilesystemTimestamp(raw string) (time.Time, error) {
 func filesystemTreeCommand(targetPath string) []string {
 	return []string{
 		"sh",
-		"-lc",
-		filesystemTreeScript(),
+		"-c",
+		"set -eu\n" + filesystemNoLinksGuard() + filesystemTreeScript(),
 		"sh",
 		targetPath,
 	}
@@ -1188,8 +1250,8 @@ func filesystemTreeCommand(targetPath string) []string {
 func filesystemReadFileCommand(targetPath string, maxBytes int) []string {
 	return []string{
 		"sh",
-		"-lc",
-		filesystemReadFileScript(),
+		"-c",
+		"set -eu\n" + filesystemNoLinksGuard() + filesystemReadFileScript(),
 		"sh",
 		targetPath,
 		strconv.Itoa(maxBytes),
@@ -1203,8 +1265,8 @@ func filesystemWriteFileCommand(targetPath string, mkdirParents bool, mode int32
 	}
 	return []string{
 		"sh",
-		"-lc",
-		filesystemWriteFileScript(),
+		"-c",
+		"set -eu\n" + filesystemNoLinksGuard() + filesystemWriteFileScript(),
 		"sh",
 		targetPath,
 		strconv.FormatBool(mkdirParents),
@@ -1219,8 +1281,8 @@ func filesystemCreateDirectoryCommand(targetPath string, parents bool, mode int3
 	}
 	return []string{
 		"sh",
-		"-lc",
-		filesystemCreateDirectoryScript(),
+		"-c",
+		"set -eu\n" + filesystemNoLinksGuard() + filesystemCreateDirectoryScript(),
 		"sh",
 		targetPath,
 		strconv.FormatBool(parents),
@@ -1231,8 +1293,8 @@ func filesystemCreateDirectoryCommand(targetPath string, parents bool, mode int3
 func filesystemDeletePathCommand(targetPath string, recursive bool) []string {
 	return []string{
 		"sh",
-		"-lc",
-		filesystemDeletePathScript(),
+		"-c",
+		"set -eu\n" + filesystemNoLinksGuard() + filesystemDeletePathScript(),
 		"sh",
 		targetPath,
 		strconv.FormatBool(recursive),
@@ -1284,7 +1346,7 @@ if [ ! -e "$target" ]; then
   printf '` + filesystemMarkerNotFound + `'
   exit 44
 fi
-if [ -d "$target" ]; then
+if [ ! -f "$target" ]; then
   printf '` + filesystemMarkerIsDirectory + `'
   exit 46
 fi

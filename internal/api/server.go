@@ -168,6 +168,7 @@ type Server struct {
 	newLogsClient                          func(namespace string) (appLogsClient, error)
 	newFilesystemPodLister                 func(namespace string) (filesystemPodLister, error)
 	filesystemExecRunner                   filesystemPodExecRunner
+	filesystemAuditAppend                  func(model.AuditEvent) error
 	diagnosticSessionBackend               diagnosticSessionBackend
 	diagnosticCatalogCache                 livediagnostics.CatalogCache
 	edgeDNSAuthorityHTTPClient             *http.Client
@@ -987,6 +988,14 @@ func (s *Server) handleListApps(w http.ResponseWriter, r *http.Request) {
 	timings := serverTimingFromContext(r.Context())
 
 	query := r.URL.Query()
+	if principal.ActorType == model.ActorTypeWorkload {
+		for _, key := range []string{"q", "domain", "source_ref"} {
+			if query.Has(key) {
+				httpx.WriteError(w, http.StatusForbidden, "workload credentials cannot search private app fields")
+				return
+			}
+		}
+	}
 	view := strings.TrimSpace(query.Get("view"))
 	if view != "" && view != "full" && view != "summary" {
 		httpx.WriteError(w, http.StatusBadRequest, "view must be full or summary")
@@ -1003,6 +1012,10 @@ func (s *Server) handleListApps(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if principal.ActorType == model.ActorTypeWorkload {
+		includeResourceUsage = false
+		includeLiveStatus = false
 	}
 
 	tenantID := principal.TenantID
@@ -1058,7 +1071,7 @@ func (s *Server) handleListApps(w http.ResponseWriter, r *http.Request) {
 			timings.Add("resource_usage", time.Since(resourceUsageStartedAt))
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{
-			"apps":      sanitizeAppsForAPI(page.Apps),
+			"apps":      appListViewForPrincipal(principal, page.Apps),
 			"page_info": buildAppListPageInfo(page, pagination),
 		})
 		return
@@ -1066,7 +1079,13 @@ func (s *Server) handleListApps(w http.ResponseWriter, r *http.Request) {
 
 	storeStartedAt := time.Now()
 	var apps []model.App
-	if summaryView {
+	if principal.ActorType == model.ActorTypeWorkload {
+		var ids []string
+		ids, err = s.store.WorkloadChildIDs(r.Context(), principal)
+		if err == nil {
+			apps, err = s.store.ListAppsMetadataByIDs(append(ids, principal.AppID))
+		}
+	} else if summaryView {
 		apps, err = s.listAppSummariesWithTiming(r.Context(), tenantID, principal.IsPlatformAdmin(), true)
 	} else {
 		apps, err = s.store.ListApps(tenantID, principal.IsPlatformAdmin())
@@ -1113,7 +1132,7 @@ func (s *Server) handleListApps(w http.ResponseWriter, r *http.Request) {
 		visibleApps = s.overlayCurrentResourceUsageOnApps(r.Context(), visibleApps)
 		timings.Add("resource_usage", time.Since(resourceUsageStartedAt))
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"apps": sanitizeAppsForAPI(visibleApps)})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"apps": appListViewForPrincipal(principal, visibleApps)})
 }
 
 func (s *Server) handleGetApp(w http.ResponseWriter, r *http.Request) {
@@ -1127,9 +1146,11 @@ func (s *Server) handleGetApp(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusForbidden, "app is not visible to this tenant")
 		return
 	}
-	app = s.overlayManagedAppStatus(r.Context(), app)
-	app = s.overlayCurrentResourceUsageOnApp(r.Context(), app)
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"app": sanitizeAppForAPI(app)})
+	if principal.ActorType != model.ActorTypeWorkload {
+		app = s.overlayManagedAppStatus(r.Context(), app)
+		app = s.overlayCurrentResourceUsageOnApp(r.Context(), app)
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"app": appViewForPrincipal(principal, app)})
 }
 
 func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
@@ -1588,6 +1609,10 @@ func (s *Server) handleDeleteApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if force {
+		if principal.ActorType == model.ActorTypeWorkload {
+			httpx.WriteError(w, http.StatusForbidden, "workload credentials cannot force-delete apps")
+			return
+		}
 		s.handleForceDeleteApp(w, r, principal, app)
 		return
 	}
@@ -1598,7 +1623,7 @@ func (s *Server) handleDeleteApp(w http.ResponseWriter, r *http.Request) {
 		if operationID := strings.TrimSpace(app.Status.LastOperationID); operationID != "" {
 			op, err := s.store.GetOperation(operationID)
 			if err == nil && op.Type == model.OperationTypeDelete {
-				response["operation"] = sanitizeOperationForAPI(op)
+				response["operation"] = operationViewForPrincipal(principal, op)
 				httpx.WriteJSON(w, http.StatusAccepted, response)
 				return
 			}
@@ -1622,7 +1647,7 @@ func (s *Server) handleDeleteApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.appendAudit(principal, "app.delete", "operation", op.ID, app.TenantID, map[string]string{"app_id": app.ID})
-	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"operation": sanitizeOperationForAPI(op)})
+	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"operation": operationViewForPrincipal(principal, op)})
 }
 
 func (s *Server) handleListOperations(w http.ResponseWriter, r *http.Request) {
@@ -1755,7 +1780,16 @@ func (s *Server) handleListAuditEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	events, err := s.store.ListAuditEvents(principal.TenantID, principal.IsPlatformAdmin(), limit)
+	var events []model.AuditEvent
+	if ids, present := r.URL.Query()["request_id"]; present {
+		if len(ids) != 1 || !validAuditRequestID(ids[0]) {
+			httpx.WriteError(w, http.StatusBadRequest, "request_id must be one nonempty identifier of at most 128 characters")
+			return
+		}
+		events, err = s.store.ListAuditEventsByRequest(principal.TenantID, principal.IsPlatformAdmin(), limit, principal.ProjectID, ids[0])
+	} else {
+		events, err = s.store.ListAuditEvents(principal.TenantID, principal.IsPlatformAdmin(), limit)
+	}
 	if err != nil {
 		s.writeStoreError(w, err)
 		return

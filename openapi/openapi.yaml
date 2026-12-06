@@ -8177,6 +8177,7 @@ paths:
     get:
       operationId: listApps
       summary: List Apps
+      description: A workload credential lists its own safe app metadata and, if explicitly delegated as a child manager, its own child apps. It does not grant access to sibling apps, or allow searching hidden fields such as source or domain configuration.
       tags: [Apps]
       x-fugue-handler: handleListApps
       security:
@@ -8421,7 +8422,7 @@ paths:
     post:
       operationId: importImageApp
       summary: Import Image App
-      description: Explicit PostgreSQL resources or runtime_resources require a platform administrator credential.
+      description: Explicit PostgreSQL resources or runtime_resources require a platform administrator credential. A child-manager workload credential may import only into its assigned project. The created app belongs to that manager for application-level authorization and does not inherit an identity grant.
       tags: [Apps]
       x-fugue-handler: handleImportImageApp
       security:
@@ -8514,6 +8515,7 @@ paths:
     get:
       operationId: getApp
       summary: Get App
+      description: Workload credentials are restricted to their own app or explicitly owned child apps and receive metadata without credentials, environment, files, startup commands, or backing service configurations.
       tags: [Apps]
       x-fugue-handler: handleGetApp
       security:
@@ -8563,6 +8565,7 @@ paths:
     delete:
       operationId: deleteApp
       summary: Delete App
+      description: An explicitly delegated workload manager can delete a child it created, but cannot force-delete it. Its operation response does not include private execution configuration.
       tags: [Apps]
       x-fugue-handler: handleDeleteApp
       security:
@@ -11752,10 +11755,75 @@ paths:
                 $ref: "#/components/schemas/AppFilesResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
+  /v1/apps/{id}/workload-identity:
+    put:
+      operationId: setAppWorkloadIdentity
+      summary: Configure or revoke an application workload identity
+      description: Requires a tenant credential with apikey.write or platform administration. Every successful update invalidates the previous credentials for this application. Applications have no workload identity by default.
+      tags: [Apps]
+      x-fugue-handler: handleSetAppWorkloadIdentity
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdPathParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode]
+              properties:
+                mode:
+                  type: string
+                  enum: [disabled, self, child_manager]
+      responses:
+        '200':
+          description: Identity policy saved; former credentials no longer authenticate.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [mode]
+                properties:
+                  mode:
+                    type: string
+                    enum: [disabled, self, child_manager]
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+  /v1/apps/{id}/workload-identity/token:
+    post:
+      operationId: issueAppWorkloadIdentity
+      summary: Issue a revocable application workload credential
+      description: Requires a tenant credential with apikey.write or platform administration. A credential is valid for the current application identity generation only. Self mode exposes only own safe status metadata. Child managers may additionally import and manage applications they created through image import; they do not inherit access to existing siblings or grant identity to children. No workload credential authorizes filesystem or environment access.
+      tags: [Apps]
+      x-fugue-handler: handleIssueAppWorkloadIdentity
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdPathParam"
+      responses:
+        '201':
+          description: Application token issued. Returned only in this response.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token]
+                properties:
+                  token:
+                    type: string
+        default:
+          $ref: "#/components/responses/ErrorResponse"
   /v1/apps/{id}/filesystem/tree:
     get:
       operationId: getAppFilesystemTree
       summary: Get App Filesystem Tree
+      description: >-
+        An authenticated request receives a server-generated X-Request-ID for audit lookup.
+        Browsing requires an isolated business-volume executor. Without one the API returns 503
+        without executing a command in the application or its legacy workspace container.
+        Runtime, credential and platform paths and symbolic links are not accessible.
       tags: [Apps]
       x-fugue-handler: handleGetAppFilesystemTree
       security:
@@ -11779,6 +11847,10 @@ paths:
     get:
       operationId: getAppFilesystemFile
       summary: Get App Filesystem File
+      description: >-
+        An authenticated request receives a server-generated X-Request-ID for audit lookup.
+        Reads require an isolated business-volume executor; otherwise the API returns 503.
+        Runtime, credential and platform paths and symbolic links are not accessible.
       tags: [Apps]
       x-fugue-handler: handleGetAppFilesystemFile
       security:
@@ -11801,7 +11873,11 @@ paths:
     put:
       operationId: putAppFilesystemFile
       summary: Put App Filesystem File
-      description: Fugue does not replay a mutation whose execution outcome is unknown. A 409 with code filesystem_outcome_unknown means the change may already have happened; inspect the target before retrying.
+      description: >-
+        An authenticated request receives a server-generated X-Request-ID. No mutation is dispatched
+        without an isolated business-volume executor or if audit start cannot be persisted (503).
+        A 409 with code filesystem_outcome_unknown means the change may already have happened;
+        inspect the target and audit records before retrying.
       tags: [Apps]
       x-fugue-handler: handlePutAppFilesystemFile
       security:
@@ -11829,7 +11905,11 @@ paths:
     post:
       operationId: createAppFilesystemDirectory
       summary: Create App Filesystem Directory
-      description: Fugue does not replay a mutation whose execution outcome is unknown. A 409 with code filesystem_outcome_unknown means the change may already have happened; inspect the target before retrying.
+      description: >-
+        An authenticated request receives a server-generated X-Request-ID. No mutation is dispatched
+        without an isolated business-volume executor or if audit start cannot be persisted (503).
+        A 409 with code filesystem_outcome_unknown means the change may already have happened;
+        inspect the target and audit records before retrying.
       tags: [Apps]
       x-fugue-handler: handleCreateAppFilesystemDirectory
       security:
@@ -11857,7 +11937,11 @@ paths:
     delete:
       operationId: deleteAppFilesystemPath
       summary: Delete App Filesystem Path
-      description: Fugue does not replay a mutation whose execution outcome is unknown. A 409 with code filesystem_outcome_unknown means the change may already have happened; inspect the target before retrying.
+      description: >-
+        An authenticated request receives a server-generated X-Request-ID. No mutation is dispatched
+        without an isolated business-volume executor or if audit start cannot be persisted (503).
+        A 409 with code filesystem_outcome_unknown means the change may already have happened;
+        inspect the target and audit records before retrying.
       tags: [Apps]
       x-fugue-handler: handleDeleteAppFilesystemPath
       security:
@@ -11994,6 +12078,7 @@ paths:
     post:
       operationId: restartApp
       summary: Restart App
+      description: An explicitly delegated workload manager can restart a child it created. Its response contains only the operation metadata, not the spec fingerprint, restart token, or private execution configuration.
       tags: [Apps]
       x-fugue-handler: handleRestartApp
       security:
@@ -13011,6 +13096,14 @@ paths:
       security:
         - BearerAuth: []
       parameters:
+        - in: query
+          name: request_id
+          required: false
+          description: Exact server-issued request ID from the X-Request-ID response header. Matching events remain subject to tenant visibility. A filesystem started record without a terminal event has an unresolved outcome.
+          schema:
+            type: string
+            maxLength: 128
+            pattern: '^[A-Za-z0-9_.-]+$'
         - in: query
           name: limit
           required: false

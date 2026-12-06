@@ -6,10 +6,11 @@ func TestIssueAndParseRoundTrip(t *testing.T) {
 	t.Parallel()
 
 	token, err := Issue("signing-secret", Claims{
-		TenantID:  "tenant_demo",
-		ProjectID: "project_demo",
-		AppID:     "app_demo",
-		Scopes:    []string{"app.write", "app.deploy", "app.delete"},
+		TenantID:   "tenant_demo",
+		ProjectID:  "project_demo",
+		AppID:      "app_demo",
+		Mode:       ModeChildManager,
+		Generation: "generation_demo",
 	})
 	if err != nil {
 		t.Fatalf("issue token: %v", err)
@@ -27,8 +28,8 @@ func TestIssueAndParseRoundTrip(t *testing.T) {
 	if claims.AppID != "app_demo" {
 		t.Fatalf("expected app id app_demo, got %q", claims.AppID)
 	}
-	if len(claims.Scopes) != 3 {
-		t.Fatalf("expected 3 scopes, got %d", len(claims.Scopes))
+	if claims.Mode != ModeChildManager || claims.Generation != "generation_demo" {
+		t.Fatal("workload policy binding did not survive the round trip")
 	}
 }
 
@@ -38,6 +39,7 @@ func TestParseRejectsWrongSigningKey(t *testing.T) {
 	token, err := Issue("signing-secret", Claims{
 		TenantID:  "tenant_demo",
 		ProjectID: "project_demo",
+		AppID:     "app_demo", Mode: ModeSelf, Generation: "generation_demo",
 	})
 	if err != nil {
 		t.Fatalf("issue token: %v", err)
@@ -47,14 +49,14 @@ func TestParseRejectsWrongSigningKey(t *testing.T) {
 	}
 }
 
-func TestIssueWithoutIssuedAtIsDeterministic(t *testing.T) {
+func TestIssueForSameGenerationIsDeterministic(t *testing.T) {
 	t.Parallel()
 
 	claims := Claims{
 		TenantID:  "tenant_demo",
 		ProjectID: "project_demo",
 		AppID:     "app_demo",
-		Scopes:    []string{"app.write", "app.deploy", "app.delete"},
+		Mode:      ModeSelf, Generation: "generation_demo",
 	}
 	first, err := Issue("signing-secret", claims)
 	if err != nil {
@@ -65,14 +67,30 @@ func TestIssueWithoutIssuedAtIsDeterministic(t *testing.T) {
 		t.Fatalf("issue second token: %v", err)
 	}
 	if first != second {
-		t.Fatalf("expected deterministic token without explicit issued_at, got %q != %q", first, second)
+		t.Fatal("expected stable token for the same generation")
 	}
 
 	parsed, err := Parse("signing-secret", first)
 	if err != nil {
 		t.Fatalf("parse deterministic token: %v", err)
 	}
-	if parsed.IssuedAt != 0 {
-		t.Fatalf("expected issued_at to remain unset by default, got %d", parsed.IssuedAt)
+	if parsed.Generation != claims.Generation {
+		t.Fatal("unexpected credential generation")
+	}
+}
+
+func TestIssueRequiresActiveAppPolicy(t *testing.T) {
+	t.Parallel()
+	active := Claims{TenantID: "tenant_demo", ProjectID: "project_demo", AppID: "app_demo", Mode: ModeSelf, Generation: "generation_demo"}
+	for _, change := range []func(*Claims){
+		func(c *Claims) { c.AppID = "" },
+		func(c *Claims) { c.Mode = ModeDisabled },
+		func(c *Claims) { c.Generation = "" },
+	} {
+		claims := active
+		change(&claims)
+		if _, err := Issue("signing-secret", claims); err == nil {
+			t.Fatal("invalid policy issued an identity")
+		}
 	}
 }

@@ -4,10 +4,9 @@ import (
 	"testing"
 
 	"fugue/internal/model"
-	"fugue/internal/workloadidentity"
 )
 
-func TestRendererInjectsWorkloadIdentityEnv(t *testing.T) {
+func TestRendererInjectsMetadataWithoutDefaultToken(t *testing.T) {
 	t.Parallel()
 
 	renderer := Renderer{
@@ -82,20 +81,12 @@ func TestRendererInjectsWorkloadIdentityEnv(t *testing.T) {
 	if got := rendered.Spec.Env["FUGUE_OBSERVABILITY_SERVICE_NAME"]; got != "demo" {
 		t.Fatalf("expected FUGUE_OBSERVABILITY_SERVICE_NAME, got %q", got)
 	}
-	token := rendered.Spec.Env["FUGUE_TOKEN"]
-	if token == "" {
-		t.Fatal("expected FUGUE_TOKEN to be injected")
-	}
-	claims, err := workloadidentity.Parse("signing-secret", token)
-	if err != nil {
-		t.Fatalf("parse injected workload token: %v", err)
-	}
-	if claims.ProjectID != "project_demo" {
-		t.Fatalf("expected project scope project_demo, got %q", claims.ProjectID)
+	if _, exists := rendered.Spec.Env["FUGUE_TOKEN"]; exists {
+		t.Fatal("renderer must not issue a default workload token")
 	}
 }
 
-func TestRendererPrepareAppKeepsWorkloadTokenStableAcrossReconciles(t *testing.T) {
+func TestRendererDoesNotCarryForwardReservedToken(t *testing.T) {
 	t.Parallel()
 
 	renderer := Renderer{
@@ -111,15 +102,11 @@ func TestRendererPrepareAppKeepsWorkloadTokenStableAcrossReconciles(t *testing.T
 		Name:      "demo",
 		Spec: model.AppSpec{
 			RuntimeID: "runtime_hk",
+			Env:       map[string]string{"FUGUE_TOKEN": "stale-token"},
 		},
 	}
 
-	first := renderer.PrepareApp(app)
-	second := renderer.PrepareApp(app)
-	if first.Spec.Env["FUGUE_TOKEN"] == "" {
-		t.Fatal("expected FUGUE_TOKEN to be injected")
-	}
-	if first.Spec.Env["FUGUE_TOKEN"] != second.Spec.Env["FUGUE_TOKEN"] {
-		t.Fatalf("expected stable FUGUE_TOKEN across repeated PrepareApp calls")
+	if _, exists := renderer.PrepareApp(app).Spec.Env["FUGUE_TOKEN"]; exists {
+		t.Fatal("renderer must not carry forward an old token")
 	}
 }

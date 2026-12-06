@@ -309,6 +309,17 @@ var postgresSchemaStatements = []string{
 		updated_at TIMESTAMPTZ NOT NULL
 	)`,
 	appmailpg.PlatformConfigTableSQL,
+	`CREATE TABLE IF NOT EXISTS fugue_app_identity_policies (
+		app_id TEXT PRIMARY KEY REFERENCES fugue_apps (id) ON DELETE CASCADE,
+		mode TEXT NOT NULL CHECK (mode IN ('disabled', 'self', 'child_manager')),
+		generation TEXT NOT NULL
+	)`,
+	`CREATE TABLE IF NOT EXISTS fugue_workload_children (
+		child_app_id TEXT PRIMARY KEY REFERENCES fugue_apps (id) ON DELETE CASCADE,
+		parent_app_id TEXT NOT NULL REFERENCES fugue_apps (id) ON DELETE CASCADE,
+		CHECK (child_app_id <> parent_app_id)
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_fugue_workload_children_parent ON fugue_workload_children (parent_app_id, child_app_id)`,
 	appmailpg.BindingsTableSQL,
 	appmailpg.ReconcileTableSQL,
 	appmailpg.ReconcileIndexSQL,
@@ -2089,6 +2100,7 @@ $$`,
 	`ALTER TABLE fugue_audit_events ADD COLUMN IF NOT EXISTS provenance_json JSONB NOT NULL DEFAULT '{}'::jsonb`,
 	`CREATE INDEX IF NOT EXISTS idx_fugue_audit_events_created_at ON fugue_audit_events (created_at DESC)`,
 	`CREATE INDEX IF NOT EXISTS idx_fugue_audit_events_tenant_created_at ON fugue_audit_events (tenant_id, created_at DESC)`,
+	`CREATE INDEX IF NOT EXISTS idx_fugue_audit_events_request ON fugue_audit_events ((metadata_json->>'request_id'), created_at DESC) WHERE metadata_json ? 'request_id'`,
 	`CREATE UNIQUE INDEX IF NOT EXISTS idx_fugue_audit_events_chain_sequence ON fugue_audit_events (chain_id, chain_sequence) WHERE chain_id <> '' AND chain_sequence > 0`,
 	`CREATE TABLE IF NOT EXISTS fugue_security_audit_chain_state (
 			chain_id TEXT PRIMARY KEY,

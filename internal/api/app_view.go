@@ -10,6 +10,43 @@ import (
 
 const apiRedactedSecretValue = operationview.RedactedSecretValue
 
+func appViewForPrincipal(principal model.Principal, app model.App) model.App {
+	if principal.ActorType != model.ActorTypeWorkload {
+		return sanitizeAppForAPI(app)
+	}
+	// Project only fields needed for lifecycle coordination. Do not use the
+	// normal console projection, which includes operator configuration.
+	return model.App{
+		ID: app.ID, TenantID: app.TenantID, ProjectID: app.ProjectID,
+		Name: app.Name, CreatedAt: app.CreatedAt, UpdatedAt: app.UpdatedAt,
+		InternalService: buildAppInternalService(app),
+		Spec:            model.AppSpec{Replicas: app.Spec.Replicas, RuntimeID: app.Spec.RuntimeID},
+		Status: model.AppStatus{
+			Phase: app.Status.Phase, CurrentRuntimeID: app.Status.CurrentRuntimeID,
+			CurrentReplicas: app.Status.CurrentReplicas, LastOperationID: app.Status.LastOperationID,
+		},
+	}
+}
+
+func appListViewForPrincipal(principal model.Principal, apps []model.App) []model.App {
+	out := make([]model.App, len(apps))
+	for i, app := range apps {
+		out[i] = appViewForPrincipal(principal, app)
+	}
+	return out
+}
+
+func operationViewForPrincipal(principal model.Principal, op model.Operation) model.Operation {
+	if principal.ActorType != model.ActorTypeWorkload {
+		return sanitizeOperationForAPI(op)
+	}
+	return model.Operation{
+		ID: op.ID, TenantID: op.TenantID, AppID: op.AppID, Type: op.Type, Status: op.Status,
+		ExecutionMode: op.ExecutionMode, RequestedByID: op.RequestedByID, RequestedByType: op.RequestedByType,
+		CreatedAt: op.CreatedAt, UpdatedAt: op.UpdatedAt, StartedAt: op.StartedAt, CompletedAt: op.CompletedAt,
+	}
+}
+
 func sanitizeAppForAPI(app model.App) model.App {
 	out := cloneApp(app)
 	if out.StoredStatus == nil {

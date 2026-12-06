@@ -13,6 +13,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/workloadidentity"
 )
 
 const (
@@ -84,6 +85,10 @@ func readAppListPagination(r *http.Request, principal model.Principal, filter ap
 		SourceRef:          filter.SourceRef,
 		TenantID:           filter.TenantID,
 	}
+	if principal.ActorType == model.ActorTypeWorkload {
+		options.WorkloadAppID = principal.AppID
+		options.WorkloadChildren = principal.WorkloadMode == workloadidentity.ModeChildManager
+	}
 
 	rawCursor := strings.TrimSpace(query.Get("cursor"))
 	if rawCursor != "" {
@@ -137,6 +142,8 @@ func appListCursorScope(principal model.Principal, filter appListFilter, sortOrd
 		fmt.Sprintf("admin=%t", principal.IsPlatformAdmin()),
 		"principal_tenant=" + strings.TrimSpace(principal.TenantID),
 		"principal_project=" + strings.TrimSpace(principal.ProjectID),
+		"workload_app=" + principal.AppID,
+		"workload_generation=" + principal.WorkloadGeneration,
 		"tenant=" + strings.TrimSpace(filter.TenantID),
 		"project=" + strings.TrimSpace(filter.ProjectID),
 		"q=" + strings.ToLower(strings.TrimSpace(filter.Query)),

@@ -76,6 +76,61 @@ func (f *fakeFilesystemExecRunner) Run(ctx context.Context, namespace, podName, 
 	return append([]byte(nil), out...), nil
 }
 
+func (f *fakeFilesystemExecRunner) IsolatedFilesystemAccessAvailable() bool { return true }
+
+func TestAppFilesystemFailsClosedWithoutIsolationCapability(t *testing.T) {
+	t.Parallel()
+
+	_, server, apiKey, app := setupAppFilesystemTestServer(t, true)
+	server.filesystemExecRunner = kubeFilesystemExecRunner{}
+	server.newFilesystemPodLister = func(string) (filesystemPodLister, error) {
+		t.Fatal("filesystem access reached pod discovery without an isolated executor")
+		return nil, errors.New("unexpected pod discovery")
+	}
+	tests := []struct {
+		method, suffix string
+		body           any
+	}{
+		{http.MethodGet, "/filesystem/tree?path=/workspace", nil},
+		{http.MethodGet, "/filesystem/file?path=/workspace/secret.txt", nil},
+		{http.MethodPut, "/filesystem/file", map[string]string{"path": "/workspace/secret.txt", "content": "private-request-content"}},
+		{http.MethodPost, "/filesystem/directory", map[string]string{"path": "/workspace/new"}},
+		{http.MethodDelete, "/filesystem?path=/workspace/old", nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.method+tc.suffix, func(t *testing.T) {
+			response := performJSONRequest(t, server, tc.method, "/v1/apps/"+app.ID+tc.suffix, apiKey, tc.body)
+			if response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), filesystemIsolationUnavailableMessage) {
+				t.Fatalf("unsafe filesystem request was not rejected: %d %s", response.Code, response.Body.String())
+			}
+			requestID := response.Header().Get("X-Request-ID")
+			if !validAuditRequestID(requestID) {
+				t.Fatal("rejected request did not include a valid audit request ID")
+			}
+			if strings.Contains(response.Body.String(), "private-request-content") {
+				t.Fatal("filesystem response disclosed request file content")
+			}
+			lookup := performJSONRequest(t, server, http.MethodGet, "/v1/audit-events?request_id="+url.QueryEscape(requestID), apiKey, nil)
+			if lookup.Code != http.StatusOK {
+				t.Fatalf("audit lookup failed: %d %s", lookup.Code, lookup.Body.String())
+			}
+			var result struct {
+				Events []model.AuditEvent `json:"audit_events"`
+			}
+			mustDecodeJSON(t, lookup, &result)
+			if len(result.Events) != 1 || result.Events[0].TargetID != app.ID ||
+				result.Events[0].Metadata["request_id"] != requestID ||
+				result.Events[0].Metadata["outcome"] != "failed" ||
+				result.Events[0].Metadata["http_status"] != strconv.Itoa(http.StatusServiceUnavailable) {
+				t.Fatalf("rejected request was not completely audited: %+v", result.Events)
+			}
+			if strings.Contains(lookup.Body.String(), "private-request-content") {
+				t.Fatal("filesystem request content was written to audit")
+			}
+		})
+	}
+}
+
 func TestAppFilesystemTreeAndReadUseWorkspaceSidecar(t *testing.T) {
 	t.Parallel()
 
@@ -270,6 +325,83 @@ func TestAppFilesystemWriteDirectoryAndDelete(t *testing.T) {
 	}
 	if got := runner.calls[2].command[len(runner.calls[2].command)-2:]; strings.Join(got, ",") != "/workspace/assets,true" {
 		t.Fatalf("unexpected delete command args: %v", got)
+	}
+}
+
+func TestAppFilesystemMutationAuditLookupAndFailure(t *testing.T) {
+	t.Parallel()
+	st, server, apiKey, app := setupAppFilesystemTestServer(t, true)
+	pod := kubePodInfo{}
+	pod.Metadata.Name = "storage-pod"
+	pod.Status.Phase = "Running"
+	server.newFilesystemPodLister = func(string) (filesystemPodLister, error) {
+		return fakeFilesystemPodLister{pods: []kubePodInfo{pod}}, nil
+	}
+	endpoint := "/v1/apps/" + app.ID + "/filesystem/file"
+	body := map[string]string{"path": "/workspace/example.txt", "content": "fixture-content-not-for-audit"}
+	lookup := func(response *httptest.ResponseRecorder) []model.AuditEvent {
+		t.Helper()
+		id := response.Header().Get("X-Request-ID")
+		if !validAuditRequestID(id) {
+			t.Fatal("response did not include a valid audit request ID")
+		}
+		result := performJSONRequest(t, server, http.MethodGet, "/v1/audit-events?request_id="+url.QueryEscape(id), apiKey, nil)
+		if result.Code != http.StatusOK {
+			t.Fatalf("audit lookup failed: %d %s", result.Code, result.Body.String())
+		}
+		if strings.Contains(result.Body.String(), body["content"]) || strings.Contains(result.Body.String(), apiKey) {
+			t.Fatal("sensitive content written to audit")
+		}
+		var found struct {
+			Events []model.AuditEvent `json:"audit_events"`
+		}
+		mustDecodeJSON(t, result, &found)
+		for _, event := range found.Events {
+			if event.TargetID != app.ID || event.ActorID == "" || event.Metadata["authorization"] != "tenant_scope:app.write" || event.Metadata["request_id"] != id {
+				t.Fatalf("incorrect audit context: %+v", event)
+			}
+		}
+		return found.Events
+	}
+	storeDown := errors.New("test audit storage unavailable")
+	runner := &fakeFilesystemExecRunner{outputs: [][]byte{[]byte("1\t644\t1700000000")}}
+	server.filesystemExecRunner = runner
+	server.filesystemAuditAppend = func(event model.AuditEvent) error {
+		if len(runner.calls) != 0 {
+			t.Fatal("dispatch began before audit start was persisted")
+		}
+		return storeDown
+	}
+	response := performJSONRequest(t, server, http.MethodPut, endpoint, apiKey, body)
+	if response.Code != http.StatusServiceUnavailable || len(runner.calls) != 0 {
+		t.Fatalf("mutation was not blocked on failed audit start: %d %+v", response.Code, runner.calls)
+	}
+	server.filesystemAuditAppend = func(event model.AuditEvent) error {
+		if strings.HasSuffix(event.Action, ".started") {
+			if len(runner.calls) != 0 {
+				t.Fatal("dispatch began before audit start was persisted")
+			}
+			return st.AppendAuditEvent(event)
+		}
+		return storeDown
+	}
+	response = performJSONRequest(t, server, http.MethodPut, endpoint, apiKey, body)
+	var unknown httpx.ErrorResponse
+	mustDecodeJSON(t, response, &unknown)
+	if response.Code != http.StatusConflict || unknown.Code != "filesystem_outcome_unknown" || unknown.Retryable || len(runner.calls) != 1 {
+		t.Fatalf("unexpected result when terminal audit failed: %d %+v", response.Code, unknown)
+	}
+	if events := lookup(response); len(events) != 1 || events[0].Metadata["outcome"] != "pending" {
+		t.Fatalf("missing unresolved start event: %+v", events)
+	}
+	server.filesystemAuditAppend = nil
+	runner.outputs = [][]byte{[]byte("1\t644\t1700000000")}
+	response = performJSONRequest(t, server, http.MethodPut, endpoint, apiKey, body)
+	if response.Code != http.StatusOK {
+		t.Fatalf("write response: %d %s", response.Code, response.Body.String())
+	}
+	if events := lookup(response); len(events) != 2 || events[0].Metadata["outcome"] != "succeeded" || events[1].Metadata["outcome"] != "pending" {
+		t.Fatalf("missing correlated audit events: %+v", events)
 	}
 }
 

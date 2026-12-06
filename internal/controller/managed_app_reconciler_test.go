@@ -17,7 +17,6 @@ import (
 	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
-	"fugue/internal/workloadidentity"
 )
 
 func TestManagedAppExpectedObjectNamesOmitsVolSyncByDefault(t *testing.T) {
@@ -3515,12 +3514,8 @@ func TestApplyManagedAppDesiredStateInjectsWorkloadIdentityOnlyIntoRuntimeObject
 	if got := deploymentEnv["FUGUE_OBSERVABILITY_SERVICE_NAME"]; got != app.Name {
 		t.Fatalf("expected deployment FUGUE_OBSERVABILITY_SERVICE_NAME %q, got %q", app.Name, got)
 	}
-	deploymentClaims, err := workloadidentity.Parse("signing-secret", deploymentEnv["FUGUE_TOKEN"])
-	if err != nil {
-		t.Fatalf("parse deployment workload token: %v", err)
-	}
-	if deploymentClaims.ProjectID != project.ID {
-		t.Fatalf("expected deployment token project scope %q, got %q", project.ID, deploymentClaims.ProjectID)
+	if _, exists := deploymentEnv["FUGUE_TOKEN"]; exists {
+		t.Fatal("default deployment must not receive control-plane credentials")
 	}
 }
 

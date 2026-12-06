@@ -2,6 +2,8 @@ package api
 
 import (
 	"net/http"
+
+	"fugue/internal/auth"
 )
 
 func (s *Server) Handler() http.Handler {
@@ -20,6 +22,7 @@ func (s *Server) Handler() http.Handler {
 
 		timedRequest, recorder := withServerTiming(r)
 		timedWriter := newServerTimingResponseWriter(w, recorder)
-		mux.ServeHTTP(timedWriter, timedRequest)
+		ctx := auth.WithAPIRejectionObserver(timedRequest.Context(), s.auditFilesystemAuthorizationDenial)
+		mux.ServeHTTP(timedWriter, timedRequest.WithContext(ctx))
 	}))
 }

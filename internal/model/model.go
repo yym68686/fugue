@@ -3391,12 +3391,14 @@ type DNSFullZonePreflightResponse struct {
 }
 
 type Principal struct {
-	ActorType string
-	ActorID   string
-	TenantID  string
-	ProjectID string
-	AppID     string
-	Scopes    map[string]struct{}
+	ActorType          string
+	ActorID            string
+	TenantID           string
+	ProjectID          string
+	AppID              string
+	Scopes             map[string]struct{}
+	WorkloadMode       string
+	WorkloadGeneration string
 }
 
 func (p Principal) HasScope(scope string) bool {

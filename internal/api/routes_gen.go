@@ -276,6 +276,8 @@ func (s *Server) registerGeneratedRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /v1/apps/{id}/storage/unmount", s.auth.RequireAPI(http.HandlerFunc(s.handleExecuteAppStorageUnmount)))
 	mux.Handle("GET /v1/apps/{id}/traffic", s.auth.RequireAPI(http.HandlerFunc(s.handleGetAppTrafficPolicy)))
 	mux.Handle("PATCH /v1/apps/{id}/traffic", s.auth.RequireAPI(http.HandlerFunc(s.handlePatchAppTrafficPolicy)))
+	mux.Handle("PUT /v1/apps/{id}/workload-identity", s.auth.RequireAPI(http.HandlerFunc(s.handleSetAppWorkloadIdentity)))
+	mux.Handle("POST /v1/apps/{id}/workload-identity/token", s.auth.RequireAPI(http.HandlerFunc(s.handleIssueAppWorkloadIdentity)))
 	mux.Handle("GET /v1/audit-events", s.auth.RequireAPI(http.HandlerFunc(s.handleListAuditEvents)))
 	mux.Handle("GET /v1/auth/context", s.auth.RequireAPI(http.HandlerFunc(s.handleGetAuthContext)))
 	mux.Handle("GET /v1/automation-dispatches", s.auth.RequireAPI(http.HandlerFunc(s.handleListAutomationActionDispatches)))

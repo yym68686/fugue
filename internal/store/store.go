@@ -682,7 +682,11 @@ func (s *Store) PurgeApp(id string) (model.App, error) {
 	return s.pgPurgeApp(id)
 }
 
-func (s *Store) createApp(tenantID, projectID, name, description string, spec model.AppSpec, source *model.AppSource, route *model.AppRoute) (model.App, error) {
+func (s *Store) CreateImportedWorkloadChild(principal model.Principal, tenantID, projectID, name, description string, spec model.AppSpec, source model.AppSource, route model.AppRoute) (model.App, error) {
+	return s.createApp(tenantID, projectID, name, description, spec, &source, &route, &principal)
+}
+
+func (s *Store) createApp(tenantID, projectID, name, description string, spec model.AppSpec, source *model.AppSource, route *model.AppRoute, parent ...*model.Principal) (model.App, error) {
 	if spec.WorkloadGeneration != "" {
 		return model.App{}, ErrInvalidInput
 	}
@@ -726,7 +730,7 @@ func (s *Store) createApp(tenantID, projectID, name, description string, spec mo
 	if err := validateManagedPostgresSpecForAppName(name, spec.Postgres); err != nil {
 		return model.App{}, err
 	}
-	return s.pgCreateApp(tenantID, projectID, name, description, spec, source, route)
+	return s.pgCreateApp(tenantID, projectID, name, description, spec, source, route, parent...)
 }
 
 func (s *Store) CreateOperation(op model.Operation) (model.Operation, error) {
@@ -1065,7 +1069,14 @@ func (s *Store) AppendAuditEvent(event model.AuditEvent) error {
 }
 
 func (s *Store) ListAuditEvents(tenantID string, platformAdmin bool, limit int) ([]model.AuditEvent, error) {
-	return s.pgListAuditEvents(tenantID, platformAdmin, limit)
+	return s.pgListAuditEvents(tenantID, platformAdmin, limit, "", "")
+}
+
+func (s *Store) ListAuditEventsByRequest(tenantID string, platformAdmin bool, limit int, projectID, requestID string) ([]model.AuditEvent, error) {
+	if requestID == "" {
+		return nil, ErrInvalidInput
+	}
+	return s.pgListAuditEvents(tenantID, platformAdmin, limit, projectID, requestID)
 }
 
 func redactEnrollmentToken(token model.EnrollmentToken) model.EnrollmentToken {

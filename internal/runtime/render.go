@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"fugue/internal/model"
-	"fugue/internal/workloadidentity"
 
 	"gopkg.in/yaml.v3"
 )
@@ -129,9 +128,9 @@ func (r Renderer) BuildManagedAppChildObjectsWithPlacements(app model.App, sched
 }
 
 func (r Renderer) withPlatformEnv(app model.App) model.App {
-	env := make(map[string]string)
-	for key, value := range app.Spec.Env {
-		env[key] = value
+	env, _ := model.StripFugueInjectedAppEnv(app.Spec.Env)
+	if env == nil {
+		env = make(map[string]string)
 	}
 	injected := map[string]string{
 		"FUGUE_TENANT_ID":  strings.TrimSpace(app.TenantID),
@@ -162,19 +161,6 @@ func (r Renderer) withPlatformEnv(app model.App) model.App {
 	if apiBaseURL := NormalizeWorkloadIdentityAPIBaseURL(r.WorkloadIdentity.APIBaseURL); apiBaseURL != "" {
 		injected["FUGUE_API_URL"] = apiBaseURL
 		injected["FUGUE_BASE_URL"] = apiBaseURL
-	}
-	if signingKey := strings.TrimSpace(r.WorkloadIdentity.SigningKey); signingKey != "" &&
-		strings.TrimSpace(app.TenantID) != "" &&
-		strings.TrimSpace(app.ProjectID) != "" {
-		token, err := workloadidentity.Issue(signingKey, workloadidentity.Claims{
-			TenantID:  app.TenantID,
-			ProjectID: app.ProjectID,
-			AppID:     app.ID,
-			Scopes:    []string{"app.write", "app.deploy", "app.delete"},
-		})
-		if err == nil {
-			injected["FUGUE_TOKEN"] = token
-		}
 	}
 	for key, value := range injected {
 		value = strings.TrimSpace(value)

@@ -1981,7 +1981,7 @@ LIMIT 1
 	return app, nil
 }
 
-func (s *Store) pgCreateApp(tenantID, projectID, name, description string, spec model.AppSpec, source *model.AppSource, route *model.AppRoute) (model.App, error) {
+func (s *Store) pgCreateApp(tenantID, projectID, name, description string, spec model.AppSpec, source *model.AppSource, route *model.AppRoute, parent ...*model.Principal) (model.App, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
@@ -2162,6 +2162,11 @@ INSERT INTO fugue_apps (id, tenant_id, project_id, name, description, source_jso
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 `, app.ID, app.TenantID, app.ProjectID, app.Name, app.Description, sourceJSON, routeJSON, specJSON, statusJSON, app.CreatedAt, app.UpdatedAt); err != nil {
 		return model.App{}, mapDBErr(err)
+	}
+	if len(parent) > 0 && parent[0] != nil {
+		if err := insertWorkloadChild(ctx, tx, *parent[0], app); err != nil {
+			return model.App{}, err
+		}
 	}
 	if ownedService != nil {
 		if err := s.pgInsertBackingServiceTx(ctx, tx, *ownedService); err != nil {
@@ -5016,7 +5021,7 @@ func (s *Store) pgAppendAuditEventTx(ctx context.Context, exec sqlExecContexter,
 	return nil
 }
 
-func (s *Store) pgListAuditEvents(tenantID string, platformAdmin bool, limit int) ([]model.AuditEvent, error) {
+func (s *Store) pgListAuditEvents(tenantID string, platformAdmin bool, limit int, projectID, requestID string) ([]model.AuditEvent, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -5025,12 +5030,28 @@ SELECT id, tenant_id, actor_type, actor_id, action, target_type, target_id,
 	metadata_json, chain_id, chain_sequence, previous_hash, event_hash, provenance_json, created_at
 FROM fugue_audit_events
 `
-	args := make([]any, 0, 1)
+	args := make([]any, 0, 4)
+	var clauses []string
 	if !platformAdmin {
-		query += ` WHERE tenant_id = $1 OR tenant_id IS NULL`
 		args = append(args, tenantID)
+		if requestID == "" {
+			clauses = append(clauses, `(tenant_id = $1 OR tenant_id IS NULL)`)
+		} else {
+			clauses = append(clauses, `tenant_id = $1`)
+		}
 	}
-	query += ` ORDER BY created_at DESC`
+	if requestID != "" {
+		args = append(args, requestID)
+		clauses = append(clauses, fmt.Sprintf(`metadata_json ? 'request_id' AND metadata_json->>'request_id' = $%d`, len(args)))
+		if !platformAdmin && projectID != "" {
+			args = append(args, projectID)
+			clauses = append(clauses, fmt.Sprintf(`metadata_json->>'project_id' = $%d`, len(args)))
+		}
+	}
+	if len(clauses) != 0 {
+		query += ` WHERE ` + strings.Join(clauses, ` AND `)
+	}
+	query += ` ORDER BY created_at DESC, id DESC`
 	if limit > 0 {
 		args = append(args, limit)
 		query += fmt.Sprintf(` LIMIT $%d`, len(args))

@@ -38,6 +38,26 @@ type CredentialStore interface {
 	AuthenticateNodeUpdater(string) (model.NodeUpdater, model.Principal, error)
 }
 
+type workloadAuthorizationStore interface {
+	ReadWorkloadIdentity(context.Context, string) (workloadidentity.Claims, error)
+	WorkloadControlsChild(context.Context, model.Principal, string) (bool, error)
+}
+
+type apiRejectionObserverKey struct{}
+
+// WithAPIRejectionObserver allows the request owner to record a denied
+// authenticated request without delegating the authorization decision.
+func WithAPIRejectionObserver(ctx context.Context, observe func(http.ResponseWriter, *http.Request, model.Principal)) context.Context {
+	return context.WithValue(ctx, apiRejectionObserverKey{}, observe)
+}
+
+func rejectAuthenticatedAPIRequest(w http.ResponseWriter, r *http.Request, p model.Principal, message string) {
+	if observe, ok := r.Context().Value(apiRejectionObserverKey{}).(func(http.ResponseWriter, *http.Request, model.Principal)); ok {
+		observe(w, r, p)
+	}
+	http.Error(w, message, http.StatusForbidden)
+}
+
 type Authenticator struct {
 	store                            CredentialStore
 	BootstrapAdminKey                string
@@ -71,15 +91,15 @@ func (a *Authenticator) RequireAPI(next http.Handler) http.Handler {
 			return
 		}
 		if principal.ActorType == model.ActorTypeRuntime {
-			http.Error(w, "runtime credentials cannot access this endpoint", http.StatusForbidden)
+			rejectAuthenticatedAPIRequest(w, r, principal, "runtime credentials cannot access this endpoint")
 			return
 		}
 		if principal.ActorType == model.ActorTypeNodeUpdater {
-			http.Error(w, "node updater credentials cannot access this endpoint", http.StatusForbidden)
+			rejectAuthenticatedAPIRequest(w, r, principal, "node updater credentials cannot access this endpoint")
 			return
 		}
-		if principal.ActorType == model.ActorTypeWorkload && !allowWorkloadAPIRequest(r) {
-			http.Error(w, "workload credentials cannot access this endpoint", http.StatusForbidden)
+		if principal.ActorType == model.ActorTypeWorkload && !a.allowWorkloadAPIRequest(r, principal) {
+			rejectAuthenticatedAPIRequest(w, r, principal, "workload credentials cannot access this endpoint")
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalContextKey, principal)))
@@ -196,22 +216,33 @@ func (a *Authenticator) authenticateCredential(r *http.Request) (model.Principal
 		}, nil
 	}
 
-	if claims, err := workloadidentity.Parse(a.WorkloadIdentitySigningKey, secret); err == nil {
-		scopes := make(map[string]struct{}, len(claims.Scopes))
-		for _, scope := range claims.Scopes {
-			scope = strings.TrimSpace(scope)
-			if scope == "" {
-				continue
-			}
-			scopes[scope] = struct{}{}
+	if workloadidentity.IsToken(secret) {
+		claims, err := workloadidentity.Parse(a.WorkloadIdentitySigningKey, secret)
+		if err != nil {
+			return model.Principal{}, err
+		}
+		st, ok := a.store.(workloadAuthorizationStore)
+		if !ok {
+			return model.Principal{}, workloadidentity.ErrInvalidToken
+		}
+		current, err := st.ReadWorkloadIdentity(r.Context(), claims.AppID)
+		if err != nil || current.Mode != claims.Mode || current.Generation != claims.Generation ||
+			current.TenantID != claims.TenantID || current.ProjectID != claims.ProjectID || current.AppID != claims.AppID {
+			return model.Principal{}, workloadidentity.ErrInvalidToken
+		}
+		scopes := map[string]struct{}{"app.read": {}}
+		if claims.Mode == workloadidentity.ModeChildManager {
+			scopes["app.write"], scopes["app.deploy"], scopes["app.delete"] = struct{}{}, struct{}{}, struct{}{}
 		}
 		return model.Principal{
-			ActorType: model.ActorTypeWorkload,
-			ActorID:   strings.TrimSpace(claims.AppID),
-			TenantID:  strings.TrimSpace(claims.TenantID),
-			ProjectID: strings.TrimSpace(claims.ProjectID),
-			AppID:     strings.TrimSpace(claims.AppID),
-			Scopes:    scopes,
+			ActorType:          model.ActorTypeWorkload,
+			ActorID:            claims.AppID,
+			TenantID:           claims.TenantID,
+			ProjectID:          claims.ProjectID,
+			AppID:              claims.AppID,
+			WorkloadMode:       claims.Mode,
+			WorkloadGeneration: claims.Generation,
+			Scopes:             scopes,
 		}, nil
 	}
 
@@ -258,32 +289,30 @@ func bearerTokenFromRequest(r *http.Request) (string, error) {
 	return secret, nil
 }
 
-func allowWorkloadAPIRequest(r *http.Request) bool {
-	path := strings.TrimSpace(r.URL.Path)
-	switch {
-	case path == "/v1/apps":
-		return r.Method == http.MethodGet || r.Method == http.MethodPost
-	case path == "/v1/apps/import-image":
-		return r.Method == http.MethodPost
-	}
-
-	segments := strings.Split(strings.Trim(path, "/"), "/")
-	if len(segments) < 3 || segments[0] != "v1" || segments[1] != "apps" || strings.TrimSpace(segments[2]) == "" {
-		return false
-	}
-	if len(segments) == 3 {
-		return r.Method == http.MethodGet || r.Method == http.MethodDelete
-	}
-	if len(segments) == 4 && segments[3] == "restart" {
-		return r.Method == http.MethodPost
-	}
-	if len(segments) == 5 && segments[3] == "filesystem" {
-		switch segments[4] {
-		case "file":
-			return r.Method == http.MethodGet || r.Method == http.MethodPut
-		case "tree":
+// Check only registered exact route patterns; a project match is not a
+// resource grant and a new app endpoint is denied unless explicitly added.
+func (a *Authenticator) allowWorkloadAPIRequest(r *http.Request, p model.Principal) bool {
+	manager := p.WorkloadMode == workloadidentity.ModeChildManager
+	switch r.Pattern {
+	case "GET /v1/apps":
+		return r.Method == http.MethodGet
+	case "POST /v1/apps/import-image":
+		return manager
+	case "GET /v1/apps/{id}":
+		if r.PathValue("id") == p.AppID {
 			return r.Method == http.MethodGet
 		}
+		if r.Method != http.MethodGet {
+			return false
+		}
+	case "DELETE /v1/apps/{id}", "POST /v1/apps/{id}/restart":
+	default:
+		return false
 	}
-	return false
+	st, ok := a.store.(workloadAuthorizationStore)
+	if !ok || !manager {
+		return false
+	}
+	allowed, err := st.WorkloadControlsChild(r.Context(), p, r.PathValue("id"))
+	return err == nil && allowed
 }

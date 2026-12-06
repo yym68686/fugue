@@ -315,6 +315,10 @@ func (s *Server) handleRestartApp(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.appendAudit(principal, "app.restart", "operation", op.ID, app.TenantID, map[string]string{"app_id": app.ID})
+	if principal.ActorType == model.ActorTypeWorkload {
+		httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"operation": operationViewForPrincipal(principal, op)})
+		return
+	}
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{
 		"operation":         sanitizeOperationForAPI(op),
 		"restart_token":     op.DesiredSpec.RestartToken,

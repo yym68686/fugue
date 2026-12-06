@@ -171,7 +171,11 @@ func (s *Server) handleImportImageApp(w http.ResponseWriter, r *http.Request) {
 				ServicePort: firstServicePort(spec),
 			}
 		}
-		app, err = s.store.CreateImportedApp(tenantID, project.ID, candidateName, description, spec, source, route)
+		if principal.ActorType == model.ActorTypeWorkload {
+			app, err = s.store.CreateImportedWorkloadChild(principal, tenantID, project.ID, candidateName, description, spec, source, route)
+		} else {
+			app, err = s.store.CreateImportedApp(tenantID, project.ID, candidateName, description, spec, source, route)
+		}
 		if err == nil {
 			cleanupApps = append(cleanupApps, app)
 			break
@@ -208,8 +212,8 @@ func (s *Server) handleImportImageApp(w http.ResponseWriter, r *http.Request) {
 	})
 	cleanupEnabled = false
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{
-		"app":       sanitizeAppForAPI(app),
-		"operation": sanitizeOperationForAPI(op),
+		"app":       appViewForPrincipal(principal, app),
+		"operation": operationViewForPrincipal(principal, op),
 	})
 }
 

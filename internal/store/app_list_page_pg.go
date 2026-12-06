@@ -112,6 +112,14 @@ func buildAppListPageWhere(options AppListPageOptions) (string, []any) {
 	if principalProjectID := strings.TrimSpace(options.PrincipalProjectID); principalProjectID != "" && !options.PlatformAdmin {
 		clauses = append(clauses, "a.project_id = "+addArg(principalProjectID))
 	}
+	if id := strings.TrimSpace(options.WorkloadAppID); id != "" {
+		bound := addArg(id)
+		predicate := "a.id = " + bound
+		if options.WorkloadChildren {
+			predicate += " OR EXISTS (SELECT 1 FROM fugue_workload_children c WHERE c.child_app_id=a.id AND c.parent_app_id=" + bound + ")"
+		}
+		clauses = append(clauses, "("+predicate+")")
+	}
 	if projectID := strings.TrimSpace(options.ProjectID); projectID != "" {
 		clauses = append(clauses, "a.project_id = "+addArg(projectID))
 	}
