@@ -1,0 +1,43 @@
+name: log-cohort-rehearsal
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/log-cohort-rehearsal.yml'
+      - 'scripts/rehearse_log_checkpoint_retained_storage.sh'
+      - 'scripts/stage_log_receiver_*.sh'
+      - 'scripts/verify_log_receiver_baseline.sh'
+      - 'internal/observability/kubernetes_log*.go'
+      - 'cmd/fugue-telemetry-agent/**'
+  pull_request:
+    paths:
+      - '.github/workflows/log-cohort-rehearsal.yml'
+      - 'scripts/rehearse_log_checkpoint_retained_storage.sh'
+      - 'scripts/stage_log_receiver_*.sh'
+      - 'scripts/verify_log_receiver_baseline.sh'
+      - 'internal/observability/kubernetes_log*.go'
+      - 'cmd/fugue-telemetry-agent/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  retained_log_handoff:
+    # Only disposable clusters; never use a production runner or kubeconfig.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with: {go-version-file: go.mod}
+      - name: Exercise ownership, delivery receipts and the bounded CRI reader
+        run: |
+          set -euo pipefail
+          CGO_ENABLED=0 go test -count=1 -v ./internal/observability \
+            -run '^Test(ScopedLogCohort|RemoteCohort(Requires|Cancellation)|Cohort|LogHandback|CheckpointCourier|NodeCRICollector)'
+          CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/log-cohort.test" ./internal/observability
+      - name: Verify real Lease fencing and retained storage in disposable K3s
+        run: bash scripts/rehearse_log_checkpoint_retained_storage.sh "$RUNNER_TEMP/log-cohort.test"

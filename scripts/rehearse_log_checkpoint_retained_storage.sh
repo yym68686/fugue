@@ -3,8 +3,13 @@
 # from the caller. It does not mount production CRI logs or run a collector.
 set -euo pipefail
 
+[[ "$#" -le 1 ]]
+cohort_binary=${1:-}
+if [[ -n "$cohort_binary" ]]; then
+  [[ -f "$cohort_binary" && -x "$cohort_binary" && ! -L "$cohort_binary" ]]
+fi
 k3s=rancher/k3s:v1.35.10-k3s1@sha256:8262ca99a558dca0c0437443421986480b2359f9118f2371359f88a41514522f
-base="fugue-retained-log-$(openssl rand -hex 5)"
+base="fugue-log-cursor-$(openssl rand -hex 5)"
 server="$base-server"
 receiver="$base-receiver"
 namespace=fugue-retained-log-fixture
@@ -33,6 +38,25 @@ if [[ "${GITHUB_ACTIONS:-}" == true ]]; then echo "::add-mask::$K3S_TOKEN"; fi
 server_id=$(docker run -d --privileged --network "$network" --name "$server" --hostname "$server" \
   --label fugue.test.log-retain=disposable --tmpfs /run --tmpfs /var/run -e K3S_TOKEN "$k3s" server \
   --disable=traefik,servicelb,metrics-server --write-kubeconfig-mode=0600)
+[[ "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$server_id")" == 0 ]]
+kube() { docker exec "$server_id" kubectl --kubeconfig=/etc/rancher/k3s/k3s.yaml --request-timeout=180s "$@"; }
+kube_stdin() { docker exec -i "$server_id" kubectl --kubeconfig=/etc/rancher/k3s/k3s.yaml --request-timeout=180s "$@"; }
+if [[ -n "$cohort_binary" ]]; then
+  # Exercise the real Lease API before joining the worker. The test also
+  # verifies the single-node fixture inventory and namespace identity.
+  for ((i=0; i<45; i++)); do
+    if kube --request-timeout=3s get "node/$server" -o name >/dev/null 2>&1; then
+      break
+    fi
+    sleep 2
+  done
+  kube --request-timeout=95s wait "node/$server" --for=condition=Ready --timeout=90s
+  kube create namespace fugue-log-cursor-fixture
+  kube label namespace fugue-log-cursor-fixture fugue.test/log-cursor=disposable
+  docker cp "$cohort_binary" "$server_id:/tmp/log-cohort.test"
+  docker exec -e FUGUE_LOG_DISPOSABLE_K3S=1 "$server_id" /tmp/log-cohort.test \
+    -test.run '^TestRemoteCohortOnDisposableK3s$' -test.v -test.timeout 90s
+fi
 receiver_id=$(docker run -d --privileged --network "$network" --name "$receiver" --hostname "$receiver" \
   --label fugue.test.log-retain=disposable --tmpfs /run --tmpfs /var/run -e K3S_TOKEN \
   -e "K3S_URL=https://$server:6443" "$k3s" agent)
@@ -41,8 +65,6 @@ for id in "$server_id" "$receiver_id"; do
   [[ "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$id")" == 0 ]]
 done
 
-kube() { docker exec "$server_id" kubectl --kubeconfig=/etc/rancher/k3s/k3s.yaml --request-timeout=180s "$@"; }
-kube_stdin() { docker exec -i "$server_id" kubectl --kubeconfig=/etc/rancher/k3s/k3s.yaml --request-timeout=180s "$@"; }
 for ((i=0; i<60; i++)); do
   if kube --request-timeout=3s get nodes -o json 2>/dev/null |
     jq -e --arg s "$server" --arg r "$receiver" '([.items[].metadata.name]|sort) == ([$s,$r]|sort)' >/dev/null; then
