@@ -19,6 +19,9 @@ func TestReceiverDoesNotDiscoverPodsUntilAuthorized(t *testing.T) {
 	var requests atomic.Int32
 	cfg := Config{KubernetesLogNodeName: "node", KubernetesLogNamespaces: []string{"ns"}}
 	c, p := coverageCollector(t, cfg, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/namespaces/ns/pods" {
+			t.Errorf("receiver attempted discovery outside its authorized namespace: %s", r.URL.Path)
+		}
 		requests.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Query().Get("watch") == "true" {
@@ -121,12 +124,13 @@ func TestNodeLogInventoryUsesOneListForMultipleCycles(t *testing.T) {
 		case <-r.Context().Done():
 		}
 	})
-	c.podInventory = &logPodInventory{}
+	localInventory := &logPodInventory{}
+	c.podInventory = []*logPodInventory{localInventory}
 	ctx, stop := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		c.podInventory.run(ctx, c.client.CoreV1().Pods(""), c.logPodListOptions("fixture=managed"),
+		localInventory.run(ctx, c.client.CoreV1().Pods("ns"), c.logPodListOptions("fixture=managed"),
 			func(p *corev1.Pod) bool { return p.Namespace == "ns" && p.Spec.NodeName == "node" },
 			func(err error) { t.Errorf("inventory watch: %v", err) })
 	}()
@@ -142,7 +146,7 @@ func TestNodeLogInventoryUsesOneListForMultipleCycles(t *testing.T) {
 		t.Fatal("inventory state did not converge")
 	}
 	eventually(func() bool {
-		pods, err := c.podInventory.snapshot()
+		pods, err := localInventory.snapshot()
 		return err == nil && len(pods) == 1
 	})
 	for range 20 {
@@ -174,6 +178,30 @@ func TestNodeLogInventoryUsesOneListForMultipleCycles(t *testing.T) {
 		_, _, ok := c.kubernetesLogTargets(ctx, "fixture=managed")
 		return !ok
 	})
+}
+
+func TestNodeLogInventoryDoesNotAdvanceOnPartialScope(t *testing.T) {
+	first, second := &logPodInventory{}, &logPodInventory{}
+	first.pods = make(map[string]*corev1.Pod)
+	first.setAvailable(true)
+	cfg := Config{KubernetesLogNodeName: "node", KubernetesLogNamespaces: []string{"ns", "other"}}
+	c, _ := coverageCollector(t, cfg, func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("partial inventory triggered a fallback API list: %s", r.URL)
+		http.Error(w, "forbidden", http.StatusForbidden)
+	})
+	pod := runningLogPod("only-in-first-scope")
+	pod.Spec.NodeName = "node"
+	if err := first.apply(watch.Added, &pod, true); err != nil {
+		t.Fatal(err)
+	}
+	c.podInventory = []*logPodInventory{first, second}
+	if targets, coverage, ok := c.kubernetesLogTargets(t.Context(), ""); ok || len(targets) != 0 || coverage.matchedPods != 0 {
+		t.Fatalf("used partially synchronized scope: targets=%v coverage=%+v", targets, coverage)
+	}
+	second.setAvailable(true)
+	if targets, coverage, ok := c.kubernetesLogTargets(t.Context(), ""); !ok || len(targets) != 1 || coverage.matchedPods != 1 {
+		t.Fatalf("complete scopes did not converge: targets=%v coverage=%+v", targets, coverage)
+	}
 }
 
 func TestNodeLogInventoryRejectsReplacementTombstoneAndCapacityOverflow(t *testing.T) {

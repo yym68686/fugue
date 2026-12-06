@@ -64,7 +64,7 @@ func TestNodeCRICollectorKeepsReceiptFrontierAcrossRotationWithoutAPILogRequests
 		Enabled: true, KubernetesLogNodeName: target.pod.Spec.NodeName,
 		KubernetesLogNamespaces: []string{target.pod.Namespace}, QueueSize: 32,
 	}, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/pods" {
+		if r.URL.Path != "/api/v1/namespaces/"+target.pod.Namespace+"/pods" {
 			payload.Add(1)
 			http.Error(w, "API log endpoint not allowed", http.StatusForbidden)
 			return
@@ -74,9 +74,35 @@ func TestNodeCRICollectorKeepsReceiptFrontierAcrossRotationWithoutAPILogRequests
 			t.Error("discovery is not scoped to one node")
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(corev1.PodList{Items: []corev1.Pod{target.pod, foreign}})
+		if r.URL.Query().Get("watch") == "true" {
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+			return
+		}
+		_ = json.NewEncoder(w).Encode(corev1.PodList{
+			ListMeta: metav1.ListMeta{ResourceVersion: "101"},
+			Items:    []corev1.Pod{target.pod, foreign},
+		})
 	})
 	c.nodeReader, c.deliveries = reader, &logDeliveryTracker{}
+	c.checkpoint = &logCheckpoint{requireReceiver: true}
+	pipeline.ctx = t.Context()
+	c.startPodInventory()
+	t.Cleanup(c.stopPodInventory)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if _, err := c.podInventory[0].snapshot(); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("node-scoped LIST/WATCH did not synchronize")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	// This fixture tests rotation and receipts, not the Lease write. The
+	// inventory above runs in a separate goroutine without using the Lease.
+	c.checkpoint = nil
 	c.clock = func() time.Time { return currentAt.Add(time.Second) }
 	check := func(expected string, at time.Time) {
 		t.Helper()
@@ -114,7 +140,7 @@ func TestNodeCRICollectorKeepsReceiptFrontierAcrossRotationWithoutAPILogRequests
 	check("rotated", secondAt)
 	c.collectOnce(t.Context())
 	if got := rotationMessages(t, pipeline); len(got) != 0 ||
-		discovery.Load() != 3 || payload.Load() != 0 || pipeline.kubernetesLogCursorGaps.Load() != 0 {
+		discovery.Load() != 2 || payload.Load() != 0 || pipeline.kubernetesLogCursorGaps.Load() != 0 {
 		t.Fatalf("replayed records, lost rotation evidence, or used an API log path: %q; %d discovery, %d payload", got, discovery.Load(), payload.Load())
 	}
 }

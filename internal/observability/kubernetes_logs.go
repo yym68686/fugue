@@ -41,7 +41,7 @@ type kubernetesLogCollector struct {
 	pipeline       *Pipeline
 	client         kubernetes.Interface
 	nodeReader     *nodeLogReader
-	podInventory   *logPodInventory
+	podInventory   []*logPodInventory
 	stopInventory  func()
 	deduper        *logLineDeduper
 	cursorsMu      sync.Mutex
@@ -190,21 +190,26 @@ func (c *kubernetesLogCollector) startPodInventory() {
 	// Only a verified receiver may discover Pod identities. The incumbent
 	// still discovers synchronously because its API streams are named, not UID-bound.
 	opts := c.logPodListOptions(cfg.KubernetesLogLabelSelector)
-	inventory := &logPodInventory{}
+	// RoleBindings can scope Pod LIST/WATCH to an exact namespace, but a
+	// node field selector does not scope an RBAC grant. Never discover via
+	// the cross-namespace endpoint with a receiver identity.
+	inventories := make([]*logPodInventory, len(cfg.KubernetesLogNamespaces))
 	ctx, stop := context.WithCancel(c.pipeline.ctx)
-	done := make(chan struct{})
-	c.podInventory = inventory
-	c.stopInventory = func() { stop(); <-done }
-	go func() {
-		defer close(done)
-		inventory.run(ctx, c.client.CoreV1().Pods(""), opts, func(pod *corev1.Pod) bool {
-			return pod.Spec.NodeName == cfg.KubernetesLogNodeName &&
-				kubernetesLogNamespaceAllowed(pod.Namespace, cfg.KubernetesLogNamespaces, cfg.KubernetesLogNamespacePrefixes)
-		}, func(err error) {
-			c.pipeline.kubernetesLogErrors.Add(1)
-			c.pipeline.recordError(err)
+	var active sync.WaitGroup
+	c.podInventory = inventories
+	c.stopInventory = func() { stop(); active.Wait() }
+	for index, namespace := range cfg.KubernetesLogNamespaces {
+		inventory := &logPodInventory{maxPods: logInventoryMaxPods / len(inventories)}
+		inventories[index] = inventory
+		active.Go(func() {
+			inventory.run(ctx, c.client.CoreV1().Pods(namespace), opts, func(pod *corev1.Pod) bool {
+				return pod.Spec.NodeName == cfg.KubernetesLogNodeName && pod.Namespace == namespace
+			}, func(err error) {
+				c.pipeline.kubernetesLogErrors.Add(1)
+				c.pipeline.recordError(err)
+			})
 		})
-	}()
+	}
 }
 
 func (c *kubernetesLogCollector) stopPodInventory() {
@@ -666,11 +671,22 @@ func (c *kubernetesLogCollector) kubernetesLogTargets(ctx context.Context, label
 		}
 	}
 	if c.podInventory != nil {
-		pods, err := c.podInventory.snapshot()
-		if err != nil {
+		if len(c.podInventory) == 0 {
 			return nil, inventory, false
 		}
-		addPods(pods)
+		for _, scope := range c.podInventory {
+			pods, err := scope.snapshot()
+			if err != nil {
+				// Incomplete discovery must not produce a partially advanced
+				// checkpoint or a false healthy-empty cycle.
+				return nil, kubernetesLogInventory{}, false
+			}
+			addPods(pods)
+		}
+	} else if nodeOnly {
+		// A dedicated receiver may not use another source of Pod identities,
+		// including a synchronous list while its authorized watches are down.
+		return nil, kubernetesLogInventory{}, false
 	} else {
 		for {
 			pods, err := c.client.CoreV1().Pods("").List(ctx, listOptions)

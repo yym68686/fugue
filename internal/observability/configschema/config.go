@@ -308,6 +308,16 @@ func (c Config) Validate() error {
 	if c.KubernetesLogOtherNodesViaAPI && c.KubernetesLogNodeRoot == "" {
 		return fmt.Errorf("hybrid node log collection requires a dedicated local log root")
 	}
+	if c.KubernetesLogNodeRoot != "" && !c.KubernetesLogOtherNodesViaAPI && !c.KubernetesLogSpoolDrainOnly {
+		if len(c.KubernetesLogNamespaces) == 0 || len(c.KubernetesLogNamespaces) > 32 || len(c.KubernetesLogNamespacePrefixes) != 0 {
+			return fmt.Errorf("dedicated node log discovery requires 1 to 32 exact namespaces and no namespace prefixes")
+		}
+		for _, name := range c.KubernetesLogNamespaces {
+			if !validLogNamespace(name) {
+				return fmt.Errorf("dedicated node log discovery has an invalid namespace")
+			}
+		}
+	}
 	if d := c.KubernetesLogNodeRoot; d != "" && (!filepath.IsAbs(d) || filepath.Clean(d) != d || filepath.Dir(d) == d || c.LogCheckpointDirectory == "" || c.LogCheckpointWriteMode != "" || !c.KubernetesLogsEnabled || (c.LokiURL == "" && c.ClickHouseDSN == "" && c.OTLPEndpoint == "")) {
 		return fmt.Errorf("node log collection requires enabled Kubernetes logs, a dedicated absolute root, a disk-backed checkpoint and a log exporter")
 	}
@@ -458,6 +468,18 @@ func normalizeStringList(values []string) []string {
 		out = append(out, value)
 	}
 	return out
+}
+
+func validLogNamespace(name string) bool {
+	if len(name) == 0 || len(name) > 63 || name[0] == '-' || name[len(name)-1] == '-' {
+		return false
+	}
+	for _, ch := range name {
+		if ch != '-' && !(ch >= 'a' && ch <= 'z') && !(ch >= '0' && ch <= '9') {
+			return false
+		}
+	}
+	return true
 }
 
 func normalizePositiveIntMap(values map[string]int) map[string]int {

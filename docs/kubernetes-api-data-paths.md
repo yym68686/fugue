@@ -68,12 +68,16 @@ from a healthy empty stream.
 An isolated Linux collector can use `FUGUE_TELEMETRY_LOG_NODE_NAME` (from
 its node assignment) and `FUGUE_TELEMETRY_LOG_NODE_ROOT` (the dedicated,
 read-only CRI log mount). After the receiver acquires its checkpoint Lease
-and verifies its exact cohort and predecessor, one node-scoped Pod
-list/watch supplies multiple cycles. Standby and fenced receivers do not
-keep the watch open. A broken watch invalidates the inventory; the collector
-waits for a complete paginated list and a new watch before advancing cursors. This
-requires Pod `list` and `watch` and does not remove Kubernetes as the
-identity authority. It never falls back to a Pod log stream or node proxy.
+and verifies its exact cohort and predecessor, one node-filtered Pod
+list/watch per explicitly authorized namespace supplies multiple cycles.
+Use exact namespace names with namespaced RoleBindings; the receiver
+rejects prefixes or a cluster-wide Pod watch. Standby and fenced receivers
+do not keep watches open. A broken watch invalidates the combined inventory;
+the collector waits for complete paginated lists and active watches in
+every scope before advancing cursors. This still requires namespaced Pod
+`list` and `watch` and keeps Kubernetes as the identity authority. It never
+falls back to a Pod log stream or node proxy. Do not delegate an entire node
+if its old collection scope contains namespaces outside the receiver's list.
 The hybrid collector still lists synchronously: the legacy Pod log API is
 addressed by name, not UID. The local reader checks retained
 rotations when the cursor cannot be proved using the current file.

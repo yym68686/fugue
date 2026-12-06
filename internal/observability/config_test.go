@@ -41,7 +41,8 @@ func TestLogLineLimitIsIndependentAndBounded(t *testing.T) {
 func TestNodeLogModeRequiresAnExplicitSourceAndDurableDelivery(t *testing.T) {
 	cfg := Config{
 		Enabled: true, KubernetesLogsEnabled: true,
-		KubernetesLogNodeName: "fixture-node", KubernetesLogNodeRoot: "/fixture/cri",
+		KubernetesLogNamespaces: []string{"fixture-system", "fixture-apps"},
+		KubernetesLogNodeName:   "fixture-node", KubernetesLogNodeRoot: "/fixture/cri",
 		LogCheckpointNamespace: "fixture-system", LogCheckpointName: "node-checkpoint",
 		LogCheckpointDirectory: "/fixture/checkpoints", LokiURL: "https://logs.example.test/loki/api/v1/push",
 	}
@@ -55,6 +56,9 @@ func TestNodeLogModeRequiresAnExplicitSourceAndDurableDelivery(t *testing.T) {
 		"no checkpoint": func(c *Config) { c.LogCheckpointDirectory = "" },
 		"lease writes":  func(c *Config) { c.LogCheckpointWriteMode = "lease" },
 		"metrics only":  func(c *Config) { c.LokiURL = ""; c.MetricsRemoteWriteURL = "https://metrics.example.test/api/v1/write" },
+		"no scope":      func(c *Config) { c.KubernetesLogNamespaces = nil },
+		"prefix scope":  func(c *Config) { c.KubernetesLogNamespacePrefixes = []string{"fixture-"} },
+		"invalid scope": func(c *Config) { c.KubernetesLogNamespaces = []string{"../fixture"} },
 		"hybrid without a local reader": func(c *Config) {
 			c.KubernetesLogNodeName, c.KubernetesLogNodeRoot = "", ""
 			c.KubernetesLogOtherNodesViaAPI = true
@@ -73,7 +77,8 @@ func TestNodeLogModeRequiresAnExplicitSourceAndDurableDelivery(t *testing.T) {
 func TestNodeLogSpoolConfigurationRequiresLogBackendAndSeparateStorage(t *testing.T) {
 	cfg := Config{
 		Enabled: true, KubernetesLogsEnabled: true,
-		KubernetesLogNodeName: "fixture-node", KubernetesLogNodeRoot: "/fixture/cri",
+		KubernetesLogNamespaces: []string{"fixture-system"},
+		KubernetesLogNodeName:   "fixture-node", KubernetesLogNodeRoot: "/fixture/cri",
 		LogCheckpointNamespace: "fixture-system", LogCheckpointName: "node-checkpoint",
 		LogCheckpointDirectory: "/fixture/checkpoints", LokiURL: "https://logs.example.test",
 		KubernetesLogSpoolDirectory: "/fixture/checkpoints/spool", KubernetesLogSpoolMaxBytes: 16 << 20,

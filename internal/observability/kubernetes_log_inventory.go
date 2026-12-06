@@ -26,6 +26,16 @@ type logPodInventory struct {
 	mu        sync.RWMutex
 	pods      map[string]*corev1.Pod
 	available bool
+	// Limit the complete receiver across all explicit namespaces without
+	// letting each one allocate the old full-cluster cache budget.
+	maxPods int
+}
+
+func (i *logPodInventory) capacity() int {
+	if i.maxPods > 0 {
+		return i.maxPods
+	}
+	return logInventoryMaxPods
 }
 
 func (i *logPodInventory) snapshot() ([]corev1.Pod, error) {
@@ -66,7 +76,7 @@ func (i *logPodInventory) list(ctx context.Context, client coreclient.PodInterfa
 		for j := range page.Items {
 			pod := &page.Items[j]
 			if allowed(pod) {
-				if len(pods) >= logInventoryMaxPods {
+				if len(pods) >= i.capacity() {
 					return "", errors.New("Pod watch inventory exceeds its capacity")
 				}
 				pods[logInventoryKey(pod)] = compactLogInventoryPod(pod)
@@ -182,7 +192,7 @@ func (i *logPodInventory) apply(event watch.EventType, pod *corev1.Pod, allowed 
 			delete(i.pods, key)
 			return nil
 		}
-		if _, found := i.pods[key]; !found && len(i.pods) >= logInventoryMaxPods {
+		if _, found := i.pods[key]; !found && len(i.pods) >= i.capacity() {
 			return errors.New("Pod watch inventory exceeds its capacity")
 		}
 		i.pods[key] = compactLogInventoryPod(pod)
