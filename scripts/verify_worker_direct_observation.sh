@@ -2,13 +2,15 @@
 # Read-only check for one separately named kubelet-only release. Promotion
 # of the legacy proxy targets is deliberately outside this operation.
 set -euo pipefail
-values=${1:?worker direct observation values required}
-release=${2:?worker release identity required}
-mode=${3:?--preflight or --verify}
-not_before=${4:-}
+config=${1:?worker direct observation declaration required}
+mode=${2:?--preflight or --verify}
+not_before=${3:-}
+release=$(jq -er .release "$config")
 [[ "$release" =~ ^fugue-worker-metrics-[a-z0-9]{1,10}$ &&
-   ( ( $# == 3 && "$mode" == --preflight ) ||
-     ( $# == 4 && "$mode" == --verify && "$not_before" =~ ^[0-9]{10}$ ) ) ]]
+   ( ( $# == 2 && "$mode" == --preflight ) ||
+     ( $# == 3 && "$mode" == --verify && "$not_before" =~ ^[0-9]{10}$ ) ) ]]
+values=$(jq -ce .values "$config")
+edge=$(jq -c 'if has("edge") then .edge else {} end' "$config")
 if [[ "$mode" == --verify ]]; then
   # Allow small clock differences, but never accept an older run's samples.
   now=$(date +%s)
@@ -18,27 +20,25 @@ system=fugue-system
 receiver=fugue-fugue-observability-prometheus
 deployment="$release-direct-observation"
 kube() { kubectl --request-timeout=8s "$@"; }
-node=$(jq -er '.relay.node | strings | select(length <= 63 and test("^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"))' "$values")
-scraper=$(jq -er '.scraper.node | strings | select(length <= 63 and test("^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"))' "$values")
-node_uid=$(jq -er '.relay.kubeletNodeUID | strings | select(test("^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"))' "$values")
-scraper_uid=$(jq -er '.scraper.nodeUID | strings | select(test("^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"))' "$values")
-image=$(jq -er '.relay.image | strings | select(test("^ghcr\\.io/yym68686/fugue-etcd-metrics-relay@sha256:[a-f0-9]{64}$"))' "$values")
-scraper_image=$(jq -er '.scraper.image | strings | select(test("^docker\\.io/prom/prometheus@sha256:[a-f0-9]{64}$"))' "$values")
-addr=$(jq -er '.relay.address' "$values")
-dest=$(jq -er '.scraper.receiverAddress' "$values")
+node=$(jq -er '.relay.node | strings | select(length <= 63 and test("^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"))' <<<"$values")
+scraper=$(jq -er '.scraper.node | strings | select(length <= 63 and test("^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"))' <<<"$values")
+node_uid=$(jq -er '.relay.kubeletNodeUID | strings | select(test("^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"))' <<<"$values")
+scraper_uid=$(jq -er '.scraper.nodeUID | strings | select(test("^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"))' <<<"$values")
+image=$(jq -er '.relay.image | strings | select(test("^ghcr\\.io/yym68686/fugue-etcd-metrics-relay@sha256:[a-f0-9]{64}$"))' <<<"$values")
+scraper_image=$(jq -er '.scraper.image | strings | select(test("^docker\\.io/prom/prometheus@sha256:[a-f0-9]{64}$"))' <<<"$values")
+addr=$(jq -er '.relay.address' <<<"$values")
+dest=$(jq -er '.scraper.receiverAddress' <<<"$values")
 [[ "$node" != "$scraper" && "$node_uid" != "$scraper_uid" ]]
-jq -e '.enabled == true and .relay.kubeletOnly == true and .relay.kubeletMetrics == true' "$values" >/dev/null
+jq -e '.enabled == true and .relay.kubeletOnly == true and .relay.kubeletMetrics == true' <<<"$values" >/dev/null
+verify_nodes() {
+  jq -e --arg n "$node" --arg a "$node_uid" --arg s "$scraper" --arg b "$scraper_uid" --argjson edge "$edge" \
+    -f scripts/worker_direct_observation_nodes.jq >/dev/null
+}
 nodes=$(kube get node "$node" "$scraper" -o json)
-jq -e --arg n "$node" --arg a "$node_uid" --arg s "$scraper" --arg b "$scraper_uid" '
-  (.items | length)==2 and all(.items[]; .metadata.deletionTimestamp==null and .spec.unschedulable!=true and
-   .metadata.name==.metadata.labels["kubernetes.io/hostname"] and
-   any(.status.conditions[]; .type=="Ready" and .status=="True") and
-   any(.status.conditions[]; .type=="DiskPressure" and .status=="False")) and
-  any(.items[]; .metadata.name==$n and .metadata.uid==$a and
-    (.metadata.labels|has("node-role.kubernetes.io/control-plane") or has("node-role.kubernetes.io/etcd")|not) and
-    .metadata.labels["fugue.io/shared-pool"]=="internal" and .metadata.labels["fugue.io/node-mode"]=="managed-owned") and
-  any(.items[]; .metadata.name==$s and .metadata.uid==$b and
-    .metadata.labels["fugue.io/shared-pool"]=="internal" and .metadata.labels["fugue.io/node-mode"]=="managed-owned")' <<<"$nodes" >/dev/null
+if ! verify_nodes <<<"$nodes"; then
+  echo "The declared worker/scraper incarnations, placement or health did not match." >&2
+  exit 1
+fi
 # Candidate labels in the remote-write receiver are stable per node, so two
 # independent relays must not publish the same series for a single node.
 kube -n "$system" get deployments -l 'app.kubernetes.io/name=fugue-direct-observation,app.kubernetes.io/component=relay' -o json |
@@ -95,6 +95,7 @@ while (( SECONDS < deadline )); do
     (timestamp(up{job=~\"fugue-kubernetes-(nodes|cadvisor)-direct-canary\",node=\"$node\",transport=\"direct_mtls\"})>=$not_before))==2" &&
      query_true "count(timestamp(kubelet_running_pods{job=\"fugue-kubernetes-nodes-direct-canary\",node=\"$node\",transport=\"direct_mtls\"})>=$not_before)==1" &&
      query_true "count(timestamp(container_memory_working_set_bytes{job=\"fugue-kubernetes-cadvisor-direct-canary\",node=\"$node\",transport=\"direct_mtls\"})>=$not_before)>0"; then
+    kube get node "$node" "$scraper" -o json | verify_nodes
     echo "Worker $node has fresh kubelet and cAdvisor samples from private mTLS; legacy targets remain configured."
     exit 0
   fi

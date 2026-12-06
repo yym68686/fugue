@@ -371,6 +371,14 @@ the existing private mTLS route; each new scrape has its own bound and job
 label, and neither uses `nodes/proxy` or falls back to it. The existing
 kubelet and cAdvisor jobs remain in use until coverage is verified.
 
+For managed Edge nodes, a worker comparison must explicitly declare the Edge
+group and workload class as well as the node identity. The verifier requires
+an owned, ready Edge in that declared group without an internal placement
+label, and rechecks both node identities after receiving fresh samples.
+The relay still binds only the node's private CNI bridge, and the scraper
+remains on the internal pool. No Edge placement or public listener changes
+are part of the comparison.
+
 Kubelet authentication and authorization are still Kubernetes webhooks,
 with bounded local positive caches. The disposable
 `scripts/rehearse_kubelet_direct_metrics.sh token` fixture distinguishes warm

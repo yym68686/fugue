@@ -184,6 +184,66 @@ class WorkerObservationTest(unittest.TestCase):
                 else:
                     self.assertEqual(result.stdout + result.stderr, "")
 
+    def test_edge_declaration_is_exact_even_on_the_pause_path(self):
+        self.state.write_text("{}")
+        for edge in (None, {}, {"group": "any", "workload": "static"},
+                     {"group": "edge-group-fixture", "workload": "*"},
+                     {"group": "edge-group-fixture", "workload": "dynamic", "allow": True}):
+            with self.subTest(edge=edge):
+                result = self.run_stage(FIXTURE | {"edge": edge})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout + result.stderr, "")
+        result = self.run_stage(FIXTURE | {"edge": {"group": "edge-group-fixture", "workload": "static"}})
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_node_binding_keeps_edge_and_internal_admission_distinct(self):
+        fixture = FIXTURE["values"]
+        relay, scraper = fixture["relay"], fixture["scraper"]
+        internal = {"fugue.io/shared-pool": "internal"}
+        declared = {"group": "edge-group-fixture", "workload": "static"}
+        edge_labels = {
+            "fugue.io/role.edge": "true", "fugue.io/node-health": "ready",
+            "fugue.io/edge-location-status": "ready", "fugue.io/edge-group-id": declared["group"],
+            "fugue.io/edge-workload": declared["workload"],
+        }
+
+        def node(name, uid, labels):
+            return {
+                "metadata": {"name": name, "uid": uid, "labels": {
+                    "kubernetes.io/hostname": name, "fugue.io/node-mode": "managed-owned",
+                } | labels},
+                "status": {"conditions": [
+                    {"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "False"},
+                ]},
+            }
+
+        uid = relay["kubeletNodeUID"]
+        for labels, edge, expected, changes in (
+            (internal, {}, True, {}),
+            (edge_labels, declared, True, {}),
+            (edge_labels, {}, False, {}),
+            (edge_labels, None, False, {}),
+            (internal, declared, False, {}),
+            (edge_labels | internal, declared, False, {}),
+            (edge_labels | {"fugue.io/edge-workload": "dynamic"}, declared, False, {}),
+            (edge_labels | {"fugue.io/edge-group-id": "edge-group-other"}, declared, False, {}),
+            (edge_labels | {"fugue.io/edge-location-status": "pending"}, declared, False, {}),
+            (edge_labels | {"fugue.io/node-mode": "byo"}, declared, False, {}),
+            (edge_labels | {"node-role.kubernetes.io/etcd": "true"}, declared, False, {}),
+            (edge_labels | {"node-role.kubernetes.io/control-plane": "true"}, declared, False, {}),
+            (edge_labels, declared, False, {"uid": "replaced"}),
+        ):
+            with self.subTest(labels=labels, edge=edge, changes=changes):
+                selected = node(relay["node"], uid, labels)
+                selected["metadata"].update(changes)
+                collector = node(scraper["node"], scraper["nodeUID"], internal)
+                cmd = ["jq", "-e", "--arg", "n", relay["node"], "--arg", "a", uid,
+                       "--arg", "s", scraper["node"], "--arg", "b", scraper["nodeUID"],
+                       "--argjson", "edge", json.dumps(edge), "-f", "scripts/worker_direct_observation_nodes.jq"]
+                result = subprocess.run(cmd, cwd=ROOT, input=json.dumps({"items": [collector, selected]}),
+                                        text=True, capture_output=True, timeout=5)
+                self.assertEqual(result.returncode, 0 if expected else 1, result.stderr)
+
     def test_failure_snapshot_keeps_only_bounded_diagnostic_fields(self):
         prefix = "fugue-kubernetes-"
         raw = {"status": "success", "data": {"activeTargets": [

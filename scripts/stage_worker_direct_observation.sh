@@ -8,7 +8,12 @@ stem=$(jq -er '.release | strings | select(test("^fugue-worker-metrics-[a-z0-9]{
 revision=$(jq -er '.relayRevision | strings | select(test("^[a-f0-9]{40}$"))' "$config")
 state=$(jq -er '.state | strings | select(.=="compare" or .=="paused")' "$config")
 jq -e '.schema == "fugue-worker-observation/v1" and
-  ((del(.comparisonAttempt) | keys) == ["relayRevision", "release", "schema", "state", "values"]) and
+  ((del(.comparisonAttempt, .edge) | keys) == ["relayRevision", "release", "schema", "state", "values"]) and
+  (if has("edge") then
+    (.edge | type=="object" and keys==["group", "workload"] and
+      (.group | type=="string" and length<=63 and test("^edge-group-[a-z0-9]+(-[a-z0-9]+)*$")) and
+      (.workload=="static" or .workload=="dynamic"))
+   else true end) and
   (if has("comparisonAttempt") then .state == "compare" and
     (.comparisonAttempt | type == "number" and . == floor and . >= 1 and . <= 999)
    else true end) and
@@ -109,7 +114,7 @@ kube -n "$ns" get deploy fugue-direct-observation-relay -o json | jq -e --arg im
   .metadata.deletionTimestamp==null and .status.readyReplicas==1 and .status.updatedReplicas==1 and
   .status.observedGeneration==.metadata.generation and .spec.template.metadata.annotations["fugue.pro/oci-revision"]==$rev and
   any(.spec.template.spec.containers[]; .name=="relay" and .image==$image)' >/dev/null
-bash scripts/verify_worker_direct_observation.sh "$values" "$stem" --preflight
+bash scripts/verify_worker_direct_observation.sh "$config" --preflight
 helm template "$stem" deploy/helm/fugue-direct-observation --namespace "$ns" -f "$values" |
   kube annotate --local -f - "fugue.pro/worker-observation-release=$stem" -o yaml >"$tmp/candidate.yaml"
 
@@ -140,7 +145,7 @@ enroll() {
   deny get "nodes/$node" --subresource=proxy || return 1
   deny list nodes || return 1
   deny -n "$ns" get secrets || return 1
-  bash scripts/verify_worker_direct_observation.sh "$values" "$stem" --verify "$not_before"
+  bash scripts/verify_worker_direct_observation.sh "$config" --verify "$not_before"
 }
 if ! enroll; then
   echo "Worker comparison verification failed; pausing only the candidate." >&2
