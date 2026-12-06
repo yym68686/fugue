@@ -64,15 +64,19 @@ jq -ncj --argjson binding "$binding" --argjson progress "$progress" \
 common=(fixture-lease-uid 1 "$pointer" fixture-node fixture-node-uid)
 
 network=$(docker network create "$name")
+# Hosted runners build and own the private (0700/0600) fixtures as an
+# unprivileged UID. Match that owner in both containers rather than granting
+# root DAC override or widening access to the leaf keys and checkpoint.
+owner="$(id -u):$(id -g)"
 sender=$(docker run -d --network "$network" --name "$name-sender" --label fugue.test.log-courier=disposable \
-  --cap-drop ALL --security-opt no-new-privileges --read-only \
+  --user "$owner" --cap-drop ALL --security-opt no-new-privileges --read-only \
   --mount "type=bind,src=$tmp/telemetry,dst=/telemetry,readonly" \
   --mount "type=bind,src=$tmp/source,dst=/checkpoint,readonly" \
   --mount "type=bind,src=$tmp/send,dst=/tls,readonly" \
   --entrypoint /bin/sh "$image" -ec 'exec /telemetry serve-log-checkpoint-capsule /checkpoint "$(hostname -i | awk '\''{print $1}'\''):19443" /tls send.fixture.invalid receive.fixture.invalid "$@"' fixture "${common[@]}")
 address="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$sender"):19443"
 receiver=$(docker create --network "$network" --name "$name-receiver" --label fugue.test.log-courier=disposable \
-  --cap-drop ALL --security-opt no-new-privileges --read-only \
+  --user "$owner" --cap-drop ALL --security-opt no-new-privileges --read-only \
   --mount "type=bind,src=$tmp/telemetry,dst=/telemetry,readonly" \
   --mount "type=bind,src=$tmp/target,dst=/checkpoint" \
   --mount "type=bind,src=$tmp/receive,dst=/tls,readonly" \
