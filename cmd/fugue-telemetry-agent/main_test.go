@@ -7,6 +7,20 @@ import (
 	"fugue/internal/observability"
 )
 
+func TestCheckpointMaintenanceRejectsMalformedCommand(t *testing.T) {
+	for _, args := range [][]string{
+		nil,
+		{"restore-log-checkpoint-to-lease", "extra"},
+		{"stage-log-checkpoint-cohort-seed"},
+		{"unknown", "a", "b", "c", "d", "e"},
+	} {
+		err := runCheckpointMaintenance(t.Context(), observability.Config{}, args)
+		if err == nil || !strings.Contains(err.Error(), "unsupported") {
+			t.Fatalf("invalid args %v did not fail at parsing: %v", args, err)
+		}
+	}
+}
+
 func TestBoundTelemetryAgentMemoryCapsRetainedQueueAndBatchRisk(t *testing.T) {
 	cfg := boundTelemetryAgentMemory(observability.Config{
 		QueueSize:                     32768,

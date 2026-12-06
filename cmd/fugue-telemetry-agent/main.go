@@ -64,16 +64,13 @@ func main() {
 		observabilityConfig.KubernetesLogOtherNodesViaAPI = hybrid
 	}
 	if len(os.Args) > 1 {
-		if len(os.Args) != 2 || os.Args[1] != "restore-log-checkpoint-to-lease" {
-			log.Fatal("unsupported telemetry agent argument")
-		}
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		err := observability.RestoreKubernetesLogCheckpointToLease(ctx, observabilityConfig.LogCheckpointNamespace, observabilityConfig.LogCheckpointName, observabilityConfig.LogCheckpointDirectory)
+		err := runCheckpointMaintenance(ctx, observabilityConfig, os.Args[1:])
 		cancel()
 		if err != nil {
-			log.Fatalf("could not restore log checkpoint: %v", err)
+			log.Fatalf("checkpoint maintenance did not complete: %v", err)
 		}
-		log.Print("verified legacy log checkpoint is present in its ownership Lease")
+		log.Print("checkpoint maintenance completed")
 		return
 	}
 	if observabilityConfig.KubernetesLogNodeName != "" || observabilityConfig.KubernetesLogNodeRoot != "" || observabilityConfig.KubernetesLogOtherNodesViaAPI {
@@ -149,6 +146,18 @@ func main() {
 		logger.Fatalf("listen and serve: %v", err)
 	}
 	<-shutdownDone
+}
+
+func runCheckpointMaintenance(ctx context.Context, cfg observability.Config, args []string) error {
+	ns, name, dir := cfg.LogCheckpointNamespace, cfg.LogCheckpointName, cfg.LogCheckpointDirectory
+	switch {
+	case len(args) == 1 && args[0] == "restore-log-checkpoint-to-lease":
+		return observability.RestoreKubernetesLogCheckpointToLease(ctx, ns, name, dir)
+	case len(args) == 6 && args[0] == "stage-log-checkpoint-cohort-seed":
+		return observability.StageKubernetesLogCheckpointCohortSeed(ctx, ns, name, dir, args[1], args[2], args[3], args[4], args[5])
+	default:
+		return errors.New("unsupported telemetry agent arguments")
+	}
 }
 
 func boundTelemetryAgentMemory(cfg observability.Config) observability.Config {
