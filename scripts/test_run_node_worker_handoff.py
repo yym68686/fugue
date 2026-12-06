@@ -46,6 +46,18 @@ class PeerServingIdentityTest(unittest.TestCase):
                     driver.peer_serving_identity("fugue-system", pod)
 
 
+def independent_declaration():
+    config = pinned()
+    config.pop("peers")
+    config["evidenceProtocol"] = "independent_canary_v1"
+    config["candidate"]["daemonSet"] = config["candidate"].pop("deployment")
+    config["verifyDrain"] = True
+    config["probe"]["bodyDigest"] = "sha256:" + "a" * 64
+    config["probeIngress"] = {"service": "front-probe", "uid": "00000000-0000-4000-8000-000000000010",
+                              "port": 15443, "generation": 1}
+    return config
+
+
 def pinned():
     f = Fixture()
     f.before["schema"] = "edge-front-group-activation/v1"
@@ -84,14 +96,7 @@ class NodeWorkerDriverTests(unittest.TestCase):
             driver.validate(dict(config, rearm={"journalDigest": "sha256:" + "b" * 64}))
 
     def test_independent_resume_consumes_only_guardian_outcome(self):
-        config = pinned()
-        config.pop("peers")
-        config["evidenceProtocol"] = "independent_canary_v1"
-        config["candidate"]["daemonSet"] = config["candidate"].pop("deployment")
-        config["verifyDrain"] = True
-        config["probe"]["bodyDigest"] = "sha256:" + "a" * 64
-        config["probeIngress"] = {"service": "front-probe", "uid": "00000000-0000-4000-8000-000000000010",
-                                  "port": 15443, "generation": 1}
+        config = independent_declaration()
         driver.validate(config)
         with self.assertRaisesRegex(ValueError, "no peer overrides"):
             driver.validate(dict(config, peers=[]))
@@ -121,6 +126,35 @@ class NodeWorkerDriverTests(unittest.TestCase):
             c.exec_guardian.return_value = json.dumps(terminal).encode()
             with self.assertRaisesRegex(ValueError, "no Front drain receipt"):
                 driver.run(config, path)
+
+    def test_independent_lost_claim_reply_only_recovers_the_submitted_journal(self):
+        config = independent_declaration()
+        commit, declaration = "b" * 40, driver.kube.digest(config)
+        operation = "sha256:" + "c" * 64
+        recipient = {"group": config["group"], "node": config["node"]}
+        journal = {"digest": operation, "recipient": recipient, "created_at": "2026-12-01T00:00:00Z"}
+        for same_journal in [True, False]:
+            with self.subTest(same_journal=same_journal), TemporaryDirectory() as td, \
+                    patch.dict(driver.os.environ, {"GITHUB_SHA": commit}), patch.object(driver, "ActiveCluster") as cluster:
+                path = Path(td) / "receipt.json"
+                found = operation if same_journal else "sha256:" + "d" * 64
+                terminal = {"phase": "archived", "journal_digest": found, "journal": dict(journal, digest=found),
+                            "plan": {"source_commit": commit, "declaration_digest": declaration, "journal_digest": found,
+                                     "probe_protocol": config["evidenceProtocol"], "scope": "node_local_keep_predecessor"},
+                            "result": {"outcome": "verified"}, "front_drain": {"forced_connections": 0}}
+                encode = lambda value: json.dumps(value).encode()
+                c = cluster.return_value
+                c.exec_guardian.side_effect = [encode({"phase": "reserved", "journal_digest": operation, "journal": journal}),
+                                               encode(journal), TimeoutExpired("claim", 1), encode(terminal)]
+                if same_journal:
+                    driver.run(config, path)
+                    self.assertEqual(json.loads(path.read_text())["submission_reply"], "recovered_from_durable_claim")
+                else:
+                    with self.assertRaisesRegex(ValueError, "another journal owns"):
+                        driver.run(config, path)
+                    self.assertNotIn("submission_reply", json.loads(path.read_text()))
+                c.exact_actors.assert_not_called()
+                c.peer_snapshot.assert_not_called()
 
     def test_rearm_write_accepts_only_exact_kubernetes_generation_annotation(self):
         generation = "deprecated.daemonset.template.generation"

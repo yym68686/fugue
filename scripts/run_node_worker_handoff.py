@@ -846,16 +846,20 @@ def run_independent(config, evidence_path):
                 echoed["created_at"] = unsigned["created_at"]
             require(matches(DIGEST, journal.get("digest")) and echoed == unsigned, "Guardian sealed another operation")
             record(submitted_journal_digest=journal["digest"])
+            reply_lost = False
             try:
                 cluster.exec_guardian(guardian, "node-worker-claim", sealed, commit, declaration, protocol)
             except (ValueError, OSError, subprocess.TimeoutExpired) as err:
                 status = readback()
                 if status["phase"] not in ("claimed", "archived"):
                     raise err
-                record(submission_reply="recovered_from_durable_claim")
+                reply_lost = True
             else:
                 status = readback()
             require(status["phase"] in ("claimed", "archived"), "Guardian claim has not been observed")
+            require(status["journal_digest"] == journal["digest"], "another journal owns the release submission")
+            if reply_lost:
+                record(submission_reply="recovered_from_durable_claim")
         operation = status["journal_digest"]
         end = time.monotonic() + 17 * 60
         while True:

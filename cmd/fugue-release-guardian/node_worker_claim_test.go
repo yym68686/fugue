@@ -11,6 +11,10 @@ import (
 
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/releaseguardian"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	ktesting "k8s.io/client-go/testing"
 )
 
 func TestNodeWorkerClaimWaitsOnlyForProvenPrewriteContention(t *testing.T) {
@@ -46,6 +50,59 @@ func TestNodeWorkerClaimWaitsOnlyForProvenPrewriteContention(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestIndependentNodeWorkerClaimOnlyResumesExactJournal(t *testing.T) {
+	ctx := context.Background()
+	activator, client, journal := nodeWorkerRuntimeFixture(t)
+	client.PrependReactor("create", "configmaps", func(action ktesting.Action) (bool, runtime.Object, error) {
+		object := action.(ktesting.CreateAction).GetObject().(*corev1.ConfigMap)
+		object.UID, object.ResourceVersion = "test-"+types.UID(object.Name), "1"
+		return false, nil, nil
+	})
+	store, err := releaseguardian.NewAuthorityStore(client, activator.config.Namespace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := func(char string) string { return "sha256:" + strings.Repeat(char, 64) }
+	journal.FixedTransport, journal.ProbeServiceUID = true, "00000000-0000-4000-8000-000000000008"
+	journal, err = journal.Seal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := journal
+	changed.CreatedAt = journal.CreatedAt.Add(time.Second)
+	changed, err = changed.Seal()
+	if err != nil || changed.Digest == journal.Digest {
+		t.Fatalf("expected distinct sealed journals: %v", err)
+	}
+	commit, declaration := strings.Repeat("1", 40), digest("2")
+	if err := store.ReserveNodeWorkerSubmission(ctx, journal, commit, declaration); err != nil {
+		t.Fatal(err)
+	}
+	check := func(phase string) {
+		t.Helper()
+		status, err := readIndependentNodeWorkerClaim(ctx, store, journal, commit, declaration)
+		if err != nil || status.Phase != phase || status.JournalDigest != journal.Digest {
+			t.Fatalf("exact retry lost the %s journal: %+v, %v", phase, status, err)
+		}
+		if _, err := readIndependentNodeWorkerClaim(ctx, store, changed, commit, declaration); err == nil || !strings.Contains(err.Error(), "conflicts with the journal") {
+			t.Fatalf("changed claim did not conflict with the %s journal: %v", phase, err)
+		}
+		if _, err := readIndependentNodeWorkerClaim(ctx, store, journal, commit, digest("3")); err == nil {
+			t.Fatalf("changed declaration reused the %s journal", phase)
+		}
+	}
+	check("reserved")
+	_, err = store.ClaimPlannedNodeWorker(ctx, journal, releaseguardian.NodeWorkerPlan{
+		Schema: releaseguardian.NodeWorkerPlanSchema, JournalDigest: journal.Digest, SourceCommit: commit,
+		DeclarationDigest: declaration, Scope: releaseguardian.NodeWorkerScopeLocal, TransportDigest: digest("4"),
+		ProbeProtocol: releaseguardian.NodeWorkerProbeIndependent,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("claimed")
 }
 
 func TestNodeWorkerSealOutputsExactlyTheClaimWireFormat(t *testing.T) {

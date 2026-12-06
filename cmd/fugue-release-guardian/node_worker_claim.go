@@ -74,15 +74,12 @@ func runNodeWorkerClaim(args []string, in io.Reader, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 	defer cancel()
 	if independent {
-		status, err := store.ReadNodeWorkerSubmissionStatus(ctx, j.Recipient.Group, commit, declaration)
+		status, err := readIndependentNodeWorkerClaim(ctx, store, j, commit, declaration)
 		if err != nil {
 			return err
 		}
-		if status.Journal != nil {
-			if status.Phase != "reserved" {
-				return json.NewEncoder(out).Encode(status)
-			}
-			j = *status.Journal
+		if status.Journal != nil && status.Phase != "reserved" {
+			return json.NewEncoder(out).Encode(status)
 		}
 	}
 	// The journal digest is a content-addressed operation ID. A retry may
@@ -118,7 +115,7 @@ func runNodeWorkerClaim(args []string, in io.Reader, out io.Writer) error {
 		// the component and group leases. Recover only this exact journal.
 		status, readErr := store.ReadNodeWorkerStatus(ctx, j.Recipient.Group, j.Digest)
 		if independent {
-			status, readErr = store.ReadNodeWorkerSubmissionStatus(ctx, j.Recipient.Group, commit, declaration)
+			status, readErr = readIndependentNodeWorkerClaim(ctx, store, j, commit, declaration)
 		}
 		if readErr == nil && status.Journal != nil && (commit == "" || submissionMatches(status)) {
 			return json.NewEncoder(out).Encode(status)
@@ -130,6 +127,14 @@ func runNodeWorkerClaim(args []string, in io.Reader, out io.Writer) error {
 		return errors.Join(errors.New("node Worker plan and claim readback unavailable"), err)
 	}
 	return json.NewEncoder(out).Encode(status)
+}
+
+func readIndependentNodeWorkerClaim(ctx context.Context, store *releaseguardian.AuthorityStore, j edgegroupfront.NodeWorkerJournal, commit, declaration string) (releaseguardian.NodeWorkerStatus, error) {
+	status, err := store.ReadNodeWorkerSubmissionStatus(ctx, j.Recipient.Group, commit, declaration)
+	if err == nil && status.Journal != nil && status.Journal.Digest != j.Digest {
+		return status, errors.New("node Worker claim conflicts with the journal already bound to this release submission")
+	}
+	return status, err
 }
 
 // Seal emits canonical wire data for the release job so it can retain the
