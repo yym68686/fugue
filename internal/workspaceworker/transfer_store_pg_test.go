@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"fugue/internal/model"
-	"fugue/internal/schemamigrate"
 	"fugue/internal/store/contract"
 	"fugue/internal/testpostgres"
+	"fugue/internal/workspacetransferschema"
 )
 
 func TestTransferExpiryPostgreSQLAdapterFencesAndRetries(t *testing.T) {
@@ -42,7 +42,7 @@ func TestTransferExpiryPostgreSQLAdapterFencesAndRetries(t *testing.T) {
 	// the old queue installation as well as reapplying the additive migration.
 	exec("DROP SCHEMA fugue_workspace_transfer_expiry CASCADE")
 	for range 2 {
-		if err := schemamigrate.MigrateWorkspaceTransferExpiry(ctx, dsn); err != nil {
+		if err := workspacetransferschema.Install(ctx, dsn); err != nil {
 			t.Fatal(err)
 		}
 	}

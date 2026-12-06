@@ -18,6 +18,7 @@ import (
 
 	"fugue/internal/inputhistory"
 	"fugue/internal/schemamigrate"
+	"fugue/internal/workspacetransferschema"
 )
 
 const (
@@ -144,5 +145,11 @@ func serveHealthOnListener(ctx context.Context, listener net.Listener, address s
 }
 
 func migrateSchema(ctx context.Context, databaseURL string) error {
-	return schemamigrate.MigrateAll(ctx, databaseURL)
+	if err := schemamigrate.MigrateAll(ctx, databaseURL); err != nil {
+		return err
+	}
+	if err := workspacetransferschema.Install(ctx, databaseURL); err != nil {
+		return fmt.Errorf("migrate workspace transfer-expiry standby: %w", err)
+	}
+	return nil
 }

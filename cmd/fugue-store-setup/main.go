@@ -9,6 +9,7 @@ import (
 
 	"fugue/internal/schemamigrate"
 	"fugue/internal/store"
+	"fugue/internal/workspacetransferschema"
 )
 
 func main() {
@@ -23,6 +24,9 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	if err := schemamigrate.MigrateAll(ctx, dsn); err != nil {
+		log.Fatal(err)
+	}
+	if err := workspacetransferschema.Install(ctx, dsn); err != nil {
 		log.Fatal(err)
 	}
 }

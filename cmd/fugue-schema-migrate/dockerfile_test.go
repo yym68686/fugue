@@ -17,6 +17,7 @@ func TestSchemaMigratorHasIndependentMinimalImage(t *testing.T) {
 	for _, want := range []string{
 		"CGO_ENABLED=0",
 		"COPY internal/schemamigrate ./internal/schemamigrate",
+		"COPY internal/workspacetransferschema ./internal/workspacetransferschema",
 		"go build -trimpath -ldflags='-s -w' -o /out/fugue-schema-migrate ./cmd/fugue-schema-migrate",
 		"FROM scratch",
 		"COPY --from=build /out/fugue-schema-migrate /fugue-schema-migrate",

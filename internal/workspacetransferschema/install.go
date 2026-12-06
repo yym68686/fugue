@@ -1,27 +1,35 @@
-package schemamigrate
+// Package workspacetransferschema installs the workspace transfer capability.
+// It is linked only by schema initialization commands, never by the API.
+package workspacetransferschema
 
 import (
 	"context"
 	_ "embed"
 	"errors"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 )
 
 //go:embed workspace_transfer_expiry.sql
 var workspaceTransferExpirySQL string
 
-// MigrateWorkspaceTransferExpiry installs a separate inert capability without
+// Install installs a separate inert capability without
 // changing the queue schema already deployed or granting any new privileges.
-func MigrateWorkspaceTransferExpiry(ctx context.Context, databaseURL string) error {
-	dsn, err := normalizeDatabaseURL(databaseURL)
-	if err != nil {
-		return err
+func Install(ctx context.Context, databaseURL string) error {
+	dsn := strings.TrimSpace(databaseURL)
+	if dsn == "" || ctx == nil {
+		return errors.New("workspace transfer schema requires a database URL and context")
 	}
-	db, err := openDatabase(dsn)
+	config, err := pgx.ParseConfig(dsn)
 	if err != nil {
-		return err
+		return errors.New("workspace transfer schema requires a valid PostgreSQL database URL")
 	}
+	db := stdlib.OpenDB(*config)
 	defer db.Close()
-	ctx, cancel := boundedContext(ctx)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {

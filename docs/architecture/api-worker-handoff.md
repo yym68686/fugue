@@ -663,8 +663,9 @@ The worker still needs an independent resolver with credentials scoped to
 the original physical location: a historical backend ID alone does not prove
 the bucket, endpoint or prefix. Unresolved uploads retain their handles.
 No worker login, resolver or production entrypoint is installed. The queue
-cannot claim retirement, GC or backup jobs. Schema installation grants no
-access and changes no ownership.
+cannot claim retirement, GC or backup jobs. Only the schema initializer
+commands link the installer; schema installation grants no access and changes
+no ownership.
 Do not set the workspace owner to `worker` until the independent executor can
 resume all three workspace job types and physical storage access is verified.
 

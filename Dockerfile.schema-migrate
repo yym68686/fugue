@@ -11,6 +11,7 @@ COPY internal/inputhistory ./internal/inputhistory
 COPY internal/model ./internal/model
 COPY internal/qualityrollup/contract ./internal/qualityrollup/contract
 COPY internal/schemamigrate ./internal/schemamigrate
+COPY internal/workspacetransferschema ./internal/workspacetransferschema
 RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
     go build -trimpath -ldflags='-s -w' -o /out/fugue-schema-migrate ./cmd/fugue-schema-migrate

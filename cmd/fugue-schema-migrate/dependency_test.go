@@ -33,4 +33,19 @@ func TestSchemaMigratorDoesNotLinkSharedProductPackages(t *testing.T) {
 	if _, exists := dependencies["fugue/internal/schemamigrate"]; !exists {
 		t.Fatal("schema migrator does not link its schema-owned migration package")
 	}
+	const workspaceSchema = "fugue/internal/workspacetransferschema"
+	if _, exists := dependencies[workspaceSchema]; !exists {
+		t.Fatal("schema migrator does not link the workspace transfer installer")
+	}
+	command = exec.Command("go", "list", "-deps", "./cmd/fugue-api", "./cmd/fugue-controller")
+	command.Dir = repositoryRoot
+	raw, err = command.Output()
+	if err != nil {
+		t.Fatalf("list API and Controller dependencies: %v", err)
+	}
+	for _, dependency := range strings.Fields(string(raw)) {
+		if dependency == workspaceSchema {
+			t.Fatal("an API or Controller binary links the workspace transfer installer")
+		}
+	}
 }
