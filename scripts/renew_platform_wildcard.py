@@ -1,0 +1,406 @@
+"""Renew the reviewed platform certificate without depending on public HTTPS."""
+
+import argparse
+import base64
+from contextlib import contextmanager
+import fcntl
+import hashlib
+import http.client
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import selectors
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+ACME_REVISION = "40290ad42a37aba57eb246e507c11944a52c0f68"
+ACME_SHA256 = "c46b41a61c96f67d424e4b4e476907c964b81d53cf94358a9c1d363a4f99c3a4"
+CA = "https://acme-v02.api.letsencrypt.org/directory"
+CHALLENGES = "/v1/dns/acme-challenges"
+REVISION = "fugue.pro/platform-wildcard-source"
+NAME = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+UID = r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"
+
+
+class RenewalError(Exception):
+    pass
+
+
+def capture(command, *, data=None, timeout=20):
+    return subprocess.run(command, input=data, capture_output=True, timeout=timeout)
+
+
+def hostname(value):
+    return 0 < len(value) <= 253 and "." in value and all(
+        re.fullmatch(NAME, label) for label in value.split(".")
+    )
+
+
+def config(path):
+    value = json.loads(Path(path).read_text())
+    fields = {"schema", "domain", "namespace", "namespace_uid", "api_service", "api_service_uid",
+              "tls_secret", "tls_secret_uid", "authorities", "edge_addresses", "probe_host",
+              "probe_path", "renew_before_days"}
+    if set(value) != fields or value["schema"] != "fugue.platform-wildcard-renewal/v1":
+        raise RenewalError("invalid renewal declaration")
+    for field in ("namespace", "api_service", "tls_secret"):
+        if not re.fullmatch(NAME, value[field]):
+            raise RenewalError("invalid Kubernetes target name")
+        if not re.fullmatch(UID, value[field + "_uid"]):
+            raise RenewalError("invalid Kubernetes target UID")
+    if (not hostname(value["domain"]) or not hostname(value["probe_host"]) or
+            value["probe_host"].split(".", 1)[1] != value["domain"] or
+            not re.fullmatch(r"/[a-zA-Z0-9/_-]{1,100}", value["probe_path"]) or
+            type(value["renew_before_days"]) is not int or not 14 <= value["renew_before_days"] <= 45):
+        raise RenewalError("invalid certificate identity or renewal window")
+    for field in ("authorities", "edge_addresses"):
+        entries = value[field]
+        if (not isinstance(entries, list) or not 1 <= len(entries) <= 16 or
+                len(set(entries)) != len(entries) or any(
+                    not ipaddress.ip_address(address).is_global or str(ipaddress.ip_address(address)) != address
+                    for address in entries)):
+            raise RenewalError("invalid declared public addresses")
+    return value
+
+
+class Cluster:
+    def __init__(self, declared):
+        self.declared = declared
+
+    def get(self, kind, name, uid):
+        result = capture(["kubectl", "--request-timeout=10s", "-n", self.declared["namespace"],
+                          "get", kind, name, "-o", "json"])
+        if result.returncode:
+            raise RenewalError("cannot read declared Kubernetes " + kind)
+        value = json.loads(result.stdout)
+        if value["metadata"]["uid"] != uid or value["metadata"]["name"] != name:
+            raise RenewalError("live Kubernetes " + kind + " identity differs")
+        return value
+
+    def secret(self):
+        value = self.get("secret", self.declared["tls_secret"], self.declared["tls_secret_uid"])
+        if value.get("type") != "kubernetes.io/tls" or value.get("immutable") is True:
+            raise RenewalError("declared TLS Secret is not a mutable TLS pair")
+        return value
+
+    def publish(self, old, certificate, key, revision):
+        metadata = old["metadata"]
+        annotations = dict(metadata.get("annotations", {}))
+        annotations.pop("kubectl.kubernetes.io/last-applied-configuration", None)
+        annotations[REVISION] = revision
+        patch = [
+            {"op": "test", "path": "/metadata/uid", "value": metadata["uid"]},
+            {"op": "test", "path": "/metadata/resourceVersion", "value": metadata["resourceVersion"]},
+            {"op": "add", "path": "/data/tls.crt", "value": base64.b64encode(certificate).decode()},
+            {"op": "add", "path": "/data/tls.key", "value": base64.b64encode(key).decode()},
+            {"op": "add", "path": "/metadata/annotations", "value": annotations},
+        ]
+        result = capture(["kubectl", "--request-timeout=10s", "-n", self.declared["namespace"],
+                          "patch", "secret", self.declared["tls_secret"], "--type=json",
+                          "--patch-file=/dev/stdin", "-o", "name"], data=json.dumps(patch).encode())
+        actual = self.secret()
+        if (actual["data"].get("tls.crt") != patch[2]["value"] or
+                actual["data"].get("tls.key") != patch[3]["value"] or
+                actual["metadata"].get("annotations", {}).get(REVISION) != revision):
+            if result.returncode:
+                raise RenewalError("TLS Secret compare-and-swap failed or its outcome is unknown")
+            raise RenewalError("TLS Secret readback differs from the submitted release")
+
+    @contextmanager
+    def tunnel(self):
+        service = self.declared["api_service"]
+        value = self.get("service", service, self.declared["api_service_uid"])
+        if value["spec"].get("type") not in ("ClusterIP", "NodePort") or not any(
+                port["port"] == 80 and port.get("protocol") == "TCP" and port.get("targetPort") == 8080
+                for port in value["spec"]["ports"]):
+            raise RenewalError("private certificate challenge API Service differs")
+        with subprocess.Popen(["kubectl", "-n", self.declared["namespace"], "port-forward",
+                               "--address", "127.0.0.1", "service/" + service, ":80"],
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as tunnel:
+            try:
+                with selectors.DefaultSelector() as selector:
+                    selector.register(tunnel.stdout, selectors.EVENT_READ)
+                    deadline = time.monotonic() + 15
+                    pending = b""
+                    match = None
+                    while time.monotonic() < deadline:
+                        if not selector.select(timeout=max(0, deadline - time.monotonic())):
+                            break
+                        chunk = os.read(tunnel.stdout.fileno(), 4096)
+                        if not chunk:
+                            break
+                        pending += chunk
+                        lines = pending.split(b"\n")
+                        pending = lines.pop()
+                        for line in lines:
+                            match = re.fullmatch(rb"Forwarding from 127\.0\.0\.1:([0-9]{1,5}) -> [0-9]+\r?", line)
+                            if match:
+                                break
+                        if match:
+                            break
+                        if len(pending) > 4096:
+                            raise RenewalError("private certificate challenge API tunnel output malformed")
+                if not match:
+                    raise RenewalError("private certificate challenge API tunnel did not bind before timeout")
+                yield int(match[1])
+            finally:
+                if tunnel.poll() is None:
+                    tunnel.terminate()
+                try:
+                    tunnel.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    tunnel.kill()
+                    tunnel.wait()
+
+
+def request(port, method, path, body=None):
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=12)
+    token = os.environ.get("FUGUE_WILDCARD_DNS_KEY") or os.environ.get("FUGUE_API_KEY")
+    if not token:
+        raise RenewalError("certificate challenge credential is unavailable")
+    try:
+        connection.request(method, path, body=json.dumps(body) if body else None,
+                           headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+        response = connection.getresponse()
+        if method == "DELETE" and response.status in (200, 404):
+            return None
+        if response.status != (201 if method == "POST" else 200):
+            raise RenewalError(f"private certificate challenge API {method} returned HTTP {response.status}")
+        return json.loads(response.read(1 << 20))
+    finally:
+        connection.close()
+
+
+def query(address, name, kind, transport):
+    command = ["host", "-v", "-r", "-R", "1", "-W", "2", "-t", kind]
+    if transport == "tcp":
+        command.append("-T")
+    result = capture([*command, name, address], timeout=5)
+    output = result.stdout.decode(errors="replace")
+    if (result.returncode or "status: NOERROR," not in output or
+            not re.search(r"^;; flags: (?=[^;]*\baa\b)(?![^;]*\btc\b)[^;]+;", output, re.MULTILINE)):
+        return []
+    answers = output.partition(";; ANSWER SECTION:\n")[2].split("\n\n", 1)[0]
+    return [row[4] for line in answers.splitlines() if len(row := line.split(None, 4)) == 5
+            and row[0].lower() == name.lower().rstrip(".") + "." and row[2:4] == ["IN", kind]]
+
+
+def stage_challenge(declared, port, work, action, name, value):
+    expected = "_acme-challenge." + declared["domain"]
+    if name.rstrip(".").lower() != expected or not re.fullmatch(r"[A-Za-z0-9_-]{43}", value):
+        raise RenewalError("ACME hook requested an undeclared challenge")
+    state = work / value
+    if action == "remove":
+        if state.exists():
+            challenge_id = state.read_text()
+            if not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", challenge_id):
+                raise RenewalError("challenge cleanup identity differs")
+            request(port, "DELETE", CHALLENGES + "/" + challenge_id)
+            state.unlink()
+        return
+    challenge = request(port, "POST", CHALLENGES, {
+        "zone": declared["domain"], "name": expected, "value": value, "ttl": 60,
+        "owner": "platform-wildcard:" + declared["domain"], "expires_in_seconds": 1800,
+    })["challenge"]
+    if (challenge["zone"] != declared["domain"] or challenge["name"] != expected or
+            challenge["value"] != value or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", challenge["id"])):
+        raise RenewalError("certificate challenge write readback differs")
+    state.write_text(challenge["id"])
+    deadline = time.monotonic() + 12 * 60
+    while time.monotonic() < deadline:
+        if all(f'"{value}"' in query(address, expected, "TXT", transport)
+               for address in declared["authorities"] for transport in ("udp", "tcp")):
+            print("Observed exact ACME TXT on every declared authority over UDP and TCP", flush=True)
+            return
+        time.sleep(8)
+    raise RenewalError("ACME TXT not published by all declared authoritative DNS servers")
+
+
+def certificate_info(certificate, key, declared, work):
+    cert_file, key_file, chain_file = [work / name for name in ("leaf.pem", "key.pem", "chain.pem")]
+    leaves = re.findall(rb"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", certificate, re.S)
+    if len(leaves) < 2:
+        return None
+    cert_file.write_bytes(leaves[0] + b"\n")
+    chain_file.write_bytes(b"\n".join(leaves[1:]) + b"\n")
+    key_file.write_bytes(key)
+    leaf = capture(["openssl", "x509", "-in", str(cert_file), "-noout", "-ext", "subjectAltName"])
+    names = re.findall(rb"DNS:([^,\s]+)", leaf.stdout)
+    if leaf.returncode or sorted(names) != sorted(name.encode() for name in
+                                                    (declared["domain"], "*." + declared["domain"])):
+        return None
+    verify = capture(["openssl", "verify", "-purpose", "sslserver", "-verify_hostname",
+                      declared["probe_host"], "-untrusted", str(chain_file), str(cert_file)])
+    public = capture(["openssl", "x509", "-in", str(cert_file), "-noout", "-pubkey"])
+    derived = capture(["openssl", "pkey", "-in", str(key_file), "-pubout", "-passin", "pass:"])
+    if verify.returncode or public.returncode or derived.returncode or public.stdout != derived.stdout:
+        return None
+    der = capture(["openssl", "x509", "-in", str(cert_file), "-outform", "DER"])
+    if der.returncode:
+        return None
+    fresh = capture(["openssl", "x509", "-in", str(cert_file), "-noout", "-checkend",
+                     str(declared["renew_before_days"] * 86400)])
+    return {"fingerprint": hashlib.sha256(der.stdout).hexdigest(), "fresh": fresh.returncode == 0}
+
+
+def fence(declaration, revision):
+    relative = declaration.relative_to(Path.cwd())
+    if not re.fullmatch(r"[a-f0-9]{40}", revision) or capture(["git", "rev-parse", "HEAD"]).stdout.decode().strip() != revision:
+        raise RenewalError("renewal checkout does not match the requested release")
+    result = capture(["git", "fetch", "--no-tags", "origin", "main"], timeout=45)
+    inputs = [str(relative), "scripts/renew_platform_wildcard.py", "scripts/dns_platform_wildcard.sh",
+              "scripts/verify_dns_configuration_revision.py"]
+    if result.returncode or capture(["git", "diff", "--quiet", revision, "FETCH_HEAD", "--", *inputs]).returncode:
+        raise RenewalError("current main no longer proves this exact renewal declaration")
+    from scripts.verify_dns_configuration_revision import workflow_projection
+    jobs = ["platform_wildcard_renewal"]
+    sources = [capture(["git", "show", ref + ":.github/workflows/ci.yml"]).stdout.decode()
+               for ref in (revision, "FETCH_HEAD")]
+    if workflow_projection(sources[0], jobs) != workflow_projection(sources[1], jobs):
+        raise RenewalError("current main changed the renewal workflow")
+
+
+def install_acme(work):
+    source = f"https://raw.githubusercontent.com/acmesh-official/acme.sh/{ACME_REVISION}/acme.sh"
+    with urllib.request.urlopen(source, timeout=15) as response:
+        raw = response.read(512_000)
+    if hashlib.sha256(raw).hexdigest() != ACME_SHA256:
+        raise RenewalError("ACME client digest differs")
+    program = work / "acme.sh"
+    program.write_bytes(raw)
+    return program
+
+
+def issue(declared, home, work, port, declaration):
+    program = install_acme(work)
+    state = work / "challenges"
+    state.mkdir()
+    hooks = work / "dnsapi"
+    hooks.mkdir()
+    (hooks / "dns_platform_wildcard.sh").write_bytes(Path("scripts/dns_platform_wildcard.sh").read_bytes())
+    args = ["sh", str(program), "--home", str(home), "--server", CA]
+    env = {**os.environ, "FUGUE_WILDCARD_PORT": str(port), "FUGUE_WILDCARD_STATE": str(state),
+           "FUGUE_WILDCARD_CONFIG": str(declaration), "FUGUE_WILDCARD_PYTHON": sys.executable,
+           "FUGUE_WILDCARD_PROGRAM": str(Path(__file__).resolve())}
+    domain = declared["domain"]
+    try:
+        result = subprocess.run([*args, "--issue", "--dns", "dns_platform_wildcard", "-d", "*." + domain,
+                                 "-d", domain, "--dnssleep", "5", "--keylength", "ec-256"],
+                                env=env, timeout=26 * 60)
+        if result.returncode not in (0, 2):
+            raise RenewalError("ACME issuance did not complete; see the challenge or CA stage above")
+    finally:
+        for entry in state.iterdir():
+            try:
+                stage_challenge(declared, port, state, "remove", "_acme-challenge." + domain, entry.name)
+            except (RenewalError, OSError, http.client.HTTPException):
+                print("ACME TXT cleanup unavailable; the original lease still expires", flush=True)
+    # acme.sh remembers install paths for future renewals. Keep them in the
+    # private account directory, not a temporary directory that disappears.
+    export = home / "export"
+    export.mkdir(mode=0o700, exist_ok=True)
+    cert_file, key_file = export / "issued.pem", export / "issued.key"
+    result = capture([*args, "--install-cert", "-d", "*." + domain, "--ecc",
+                      "--fullchain-file", str(cert_file), "--key-file", str(key_file)])
+    if result.returncode:
+        raise RenewalError("ACME did not provide the issued certificate files")
+    return cert_file.read_bytes(), key_file.read_bytes()
+
+
+def serving(declared, fingerprint):
+    context = ssl.create_default_context()
+    name, path = declared["probe_host"], declared["probe_path"]
+    for address in declared["edge_addresses"]:
+        conn = http.client.HTTPSConnection(name, timeout=5, context=context)
+        connect = conn._create_connection
+        conn._create_connection = lambda endpoint, *args, **kwargs: connect((address, endpoint[1]), *args, **kwargs)
+        try:
+            conn.connect()
+            if hashlib.sha256(conn.sock.getpeercert(binary_form=True)).hexdigest() != fingerprint:
+                return False
+            conn.request("GET", path)
+            if conn.getresponse().status != 200:
+                return False
+        except (OSError, http.client.HTTPException):
+            return False
+        finally:
+            conn.close()
+    for address in declared["authorities"]:
+        for transport in ("udp", "tcp"):
+            answers = query(address, name, "A", transport)
+            if not answers or not set(answers).issubset(declared["edge_addresses"]):
+                return False
+    return True
+
+
+def renew(declaration, revision, home):
+    declared = config(declaration)
+    cluster = Cluster(declared)
+    cluster.get("namespace", declared["namespace"], declared["namespace_uid"])
+    fence(declaration, revision)
+    with tempfile.TemporaryDirectory(prefix="fugue-wildcard-") as location:
+        work = Path(location)
+        old = cluster.secret()
+        current = certificate_info(base64.b64decode(old["data"]["tls.crt"]),
+                                   base64.b64decode(old["data"]["tls.key"]), declared, work)
+        if current and current["fresh"]:
+            fingerprint = current["fingerprint"]
+            print("Existing TLS Secret meets the renewal horizon; no issuance requested", flush=True)
+        else:
+            with cluster.tunnel() as port:
+                request(port, "GET", CHALLENGES + "?zone=" + declared["domain"])
+                certificate, key = issue(declared, home, work, port, declaration)
+            issued = certificate_info(certificate, key, declared, work)
+            if not issued or not issued["fresh"] or current and issued["fingerprint"] == current["fingerprint"]:
+                raise RenewalError("issued key pair, DNS names, trust chain or renewal horizon is invalid")
+            fence(declaration, revision)
+            cluster.publish(old, certificate, key, revision)
+            fingerprint = issued["fingerprint"]
+            print(f"TLS Secret rotated and read back: revision={revision} sha256={fingerprint}", flush=True)
+        deadline = time.monotonic() + 6 * 60
+        while time.monotonic() < deadline:
+            if serving(declared, fingerprint):
+                print(f"Verified live TLS on the declared edges and authoritative API DNS: sha256={fingerprint}")
+                return
+            time.sleep(10)
+    raise RenewalError("published certificate has not converged to serving HTTPS and authoritative DNS")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("declaration", nargs="?", type=Path)
+    parser.add_argument("--revision")
+    parser.add_argument("--home", type=Path)
+    parser.add_argument("--hook", nargs=3, metavar=("ACTION", "NAME", "VALUE"))
+    args = parser.parse_args()
+    os.umask(0o077)
+    try:
+        if args.hook:
+            action, name, value = args.hook
+            if action not in ("add", "remove"):
+                raise RenewalError("invalid ACME hook action")
+            stage_challenge(config(os.environ["FUGUE_WILDCARD_CONFIG"]), int(os.environ["FUGUE_WILDCARD_PORT"]),
+                            Path(os.environ["FUGUE_WILDCARD_STATE"]), action, name, value)
+        else:
+            if not args.declaration or not args.revision or not args.home:
+                parser.error("declaration, revision and private ACME home are required")
+            args.home.mkdir(mode=0o700, exist_ok=True)
+            if args.home.is_symlink() or args.home.stat().st_uid != os.getuid() or args.home.stat().st_mode & 0o077:
+                raise RenewalError("the ACME home is not private to the release runner")
+            with (args.home / ".renewal.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                renew(args.declaration.resolve(), args.revision, args.home.resolve())
+    except RenewalError as error:
+        parser.exit(1, f"Platform wildcard renewal: {error}\n")
+    except (ValueError, TypeError, AttributeError, KeyError, OSError, subprocess.SubprocessError, http.client.HTTPException):
+        parser.exit(1, "Platform wildcard renewal failed on malformed or unavailable input\n")
+
+
+if __name__ == "__main__":
+    main()

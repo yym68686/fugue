@@ -76,6 +76,7 @@ jobs:
       cleanup_executor: ${{ steps.selected.outputs.cleanup_executor }}
       cnpg_retention: ${{ steps.selected.outputs.cnpg_retention }}
       local_node_resources: ${{ steps.selected.outputs.local_node_resources }}
+      platform_wildcard: ${{ steps.selected.outputs.platform_wildcard }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with: {ref: '${{ github.sha }}', fetch-depth: 0}
@@ -4456,6 +4457,32 @@ jobs:
           if ! git diff --quiet HEAD origin/main -- "${paths[@]}"; then exit 0; fi
           python3 -m unittest scripts.test_publish_tls_issuance_policy
           python3 scripts/publish_tls_issuance_policy.py deploy/environments/production/tls-issuance/config.json
+
+  platform_wildcard_renewal:
+    # Platform HTTPS must be renewable even when public HTTPS is unavailable.
+    needs: production_maintenance_plan
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' && needs.production_maintenance_plan.result == 'success' && needs.production_maintenance_plan.outputs.platform_wildcard == 'true' || github.event_name == 'schedule' && github.event.schedule == '23 18 * * *') }}
+    runs-on: [self-hosted, linux, x64, fugue, control-plane]
+    environment: production
+    concurrency: {group: fugue-platform-wildcard, cancel-in-progress: false}
+    timeout-minutes: 40
+    permissions: {contents: read}
+    steps:
+      - name: Inspect generated metadata before checkout
+        working-directory: ${{ runner.temp }}
+        run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
+      - name: Verify and renew platform wildcard; observe actual serving endpoints
+        env:
+          FUGUE_WILDCARD_DNS_KEY: ${{ secrets.FUGUE_WILDCARD_DNS_KEY }}
+          FUGUE_API_KEY: ${{ secrets.FUGUE_API_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -B -m unittest scripts.test_renew_platform_wildcard
+          mkdir -p "$HOME/.local/state"
+          python3 -B -m scripts.renew_platform_wildcard deploy/environments/production/platform-wildcard/renewal.json --revision "$GITHUB_SHA" --home "$HOME/.local/state/fugue-platform-wildcard"
 
   storage_policy:
     # Writer activation and budget recovery are independent of code builds.

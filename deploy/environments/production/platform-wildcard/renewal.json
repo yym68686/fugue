@@ -1,0 +1,15 @@
+{
+  "schema": "fugue.platform-wildcard-renewal/v1",
+  "domain": "fugue.pro",
+  "namespace": "fugue-system",
+  "namespace_uid": "b2336702-5335-4834-9146-05148da5868d",
+  "api_service": "fugue-fugue",
+  "api_service_uid": "3a952d4a-7c67-4ee4-9187-59ba0c5cdacf",
+  "tls_secret": "fugue-app-wildcard-tls",
+  "tls_secret_uid": "5be110a9-3cad-49c0-a217-65c00073326c",
+  "authorities": ["15.204.94.71", "51.38.126.103"],
+  "edge_addresses": ["15.204.94.71", "51.38.126.103"],
+  "probe_host": "api.fugue.pro",
+  "probe_path": "/healthz",
+  "renew_before_days": 30
+}

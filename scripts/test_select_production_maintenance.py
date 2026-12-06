@@ -12,7 +12,7 @@ from scripts.test_recover_longhorn_snapshot import approval, config
 
 
 class SelectionTests(unittest.TestCase):
-    outputs = [*plan.DECLARATIONS, 'cleanup_observer', 'cleanup_executor', 'cnpg_retention', 'local_node_resources']
+    outputs = [*plan.DECLARATIONS, 'cleanup_observer', 'cleanup_executor', 'cnpg_retention', 'local_node_resources', 'platform_wildcard']
 
     def setUp(self):
         self.repo = tempfile.TemporaryDirectory()
@@ -105,6 +105,14 @@ class SelectionTests(unittest.TestCase):
         before = self.commit()
         (self.root / path).write_text(' { "size" : "10Gi" }\n')
         self.assertFalse(plan.select(before, self.commit())['expansion'])
+
+    def test_platform_wildcard_selects_only_its_declared_renewal(self):
+        before = self.base
+        for path in plan.PLATFORM_WILDCARD_EXECUTOR:
+            self.write(path, {'version': 1})
+            after = self.commit()
+            self.assertEqual(plan.select(before, after), {key: key == 'platform_wildcard' for key in self.outputs})
+            before = after
 
     def test_cpu_weight_rollback_must_be_explicit(self):
         path = plan.DECLARATIONS['control_plane_cpu']
