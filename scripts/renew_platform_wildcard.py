@@ -49,6 +49,8 @@ def config(path):
     fields = {"schema", "domain", "namespace", "namespace_uid", "api_service", "api_service_uid",
               "tls_secret", "tls_secret_uid", "authorities", "edge_addresses", "probe_host",
               "probe_path", "renew_before_days"}
+    if "additional_probes" in value:
+        fields.add("additional_probes")
     if set(value) != fields or value["schema"] != "fugue.platform-wildcard-renewal/v1":
         raise RenewalError("invalid renewal declaration")
     for field in ("namespace", "api_service", "tls_secret"):
@@ -61,6 +63,14 @@ def config(path):
             not re.fullmatch(r"/[a-zA-Z0-9/_-]{1,100}", value["probe_path"]) or
             type(value["renew_before_days"]) is not int or not 14 <= value["renew_before_days"] <= 45):
         raise RenewalError("invalid certificate identity or renewal window")
+    additional = value.get("additional_probes", [])
+    if (not isinstance(additional, list) or len(additional) > 8 or any(
+            not isinstance(probe, dict) or set(probe) != {"host", "path"} or
+            not isinstance(probe["host"], str) or not hostname(probe["host"]) or
+            probe["host"].split(".", 1)[1] != value["domain"] or
+            not isinstance(probe["path"], str) or not re.fullmatch(r"/[a-zA-Z0-9/_-]{0,100}", probe["path"])
+            for probe in additional) or len({value["probe_host"], *(probe["host"] for probe in additional)}) != len(additional) + 1):
+        raise RenewalError("invalid additional public ingress probes")
     for field in ("authorities", "edge_addresses"):
         entries = value[field]
         if (not isinstance(entries, list) or not 1 <= len(entries) <= 16 or
@@ -293,11 +303,11 @@ def issue(declared, home, work, port, declaration):
     args = ["sh", str(program), "--home", str(home), "--server", CA]
     active = declaration.with_name("readers-active.json")
     signed = port is None
-    if signed:
+    if signed and not (work / "verify-acme").is_file():
         build_acme_verifier(work / "verify-acme")
     env = {**os.environ, "FUGUE_WILDCARD_PORT": "" if signed else str(port), "FUGUE_WILDCARD_STATE": str(state),
            "FUGUE_WILDCARD_CONFIG": str(declaration), "FUGUE_WILDCARD_PYTHON": sys.executable,
-           "FUGUE_WILDCARD_PROGRAM": str(Path(__file__).resolve())}
+           "FUGUE_WILDCARD_CHECKOUT": str(Path.cwd())}
     if signed:
         env.update(FUGUE_WILDCARD_ACTIVE=str(active), FUGUE_WILDCARD_SIGNER=str(home / "signer"),
                    FUGUE_WILDCARD_VERIFIER=str(work / "verify-acme"))
@@ -333,29 +343,45 @@ def issue(declared, home, work, port, declaration):
     return cert_file.read_bytes(), key_file.read_bytes()
 
 
-def serving(declared, fingerprint):
+def observe_https(declared, fingerprint):
     context = ssl.create_default_context()
-    name, path = declared["probe_host"], declared["probe_path"]
-    for address in declared["edge_addresses"]:
+    def observe(target):
+        address, name, path = target
         conn = http.client.HTTPSConnection(name, timeout=5, context=context)
         connect = conn._create_connection
         conn._create_connection = lambda endpoint, *args, **kwargs: connect((address, endpoint[1]), *args, **kwargs)
+        result = {"address": address, "hostname": name, "tls_matches": False, "http_status": None}
         try:
             conn.connect()
-            if hashlib.sha256(conn.sock.getpeercert(binary_form=True)).hexdigest() != fingerprint:
-                return False
+            result["tls_matches"] = hashlib.sha256(conn.sock.getpeercert(binary_form=True)).hexdigest() == fingerprint
+            if not result["tls_matches"]:
+                return result
             conn.request("GET", path)
-            if conn.getresponse().status != 200:
-                return False
+            result["http_status"] = conn.getresponse().status
         except (OSError, http.client.HTTPException):
-            return False
+            pass
         finally:
             conn.close()
+        return result
+    probes = [(declared["probe_host"], declared["probe_path"])]
+    probes.extend((p["host"], p["path"]) for p in declared.get("additional_probes", ()))
+    targets = [(address, *probe) for address in declared["edge_addresses"] for probe in probes]
+    with ThreadPoolExecutor(max_workers=min(16, len(targets))) as pool:
+        return list(pool.map(observe, targets))
+
+
+def serving(declared, fingerprint, *, observed=None):
+    if observed is None:
+        observed = observe_https(declared, fingerprint)
+    if not all(row["tls_matches"] and row["http_status"] == 200 for row in observed):
+        return False
+    names = [declared["probe_host"], *(probe["host"] for probe in declared.get("additional_probes", ()))]
     for address in declared["authorities"]:
-        for transport in ("udp", "tcp"):
-            answers = query(address, name, "A", transport)
-            if not answers or not set(answers).issubset(declared["edge_addresses"]):
-                return False
+        for name in names:
+            for transport in ("udp", "tcp"):
+                answers = query(address, name, "A", transport)
+                if not answers or not set(answers).issubset(declared["edge_addresses"]):
+                    return False
     return True
 
 
@@ -374,6 +400,15 @@ def renew(declaration, revision, home):
             print("Existing TLS Secret meets the renewal horizon; no issuance requested", flush=True)
         else:
             active = declaration.with_name("readers-active.json")
+            if active.is_file():
+                # Fail before spending an ACME order if the defended public
+                # selection does not match the deployed reader declaration.
+                build_acme_verifier(work / "verify-acme")
+                from scripts import publish_platform_acme_lease as publisher
+                selected = publisher.validate_config(json.loads(active.read_text()), declared, active=True)
+                with ThreadPoolExecutor(max_workers=len(selected["readers"])) as pool:
+                    list(pool.map(lambda item: publisher.reader(selected, item, work / "verify-acme",
+                                                               require_selected=True), selected["readers"]))
             with (nullcontext(None) if active.is_file() else cluster.tunnel()) as port:
                 if port is not None:
                     request(port, "GET", CHALLENGES + "?zone=" + declared["domain"])
@@ -386,10 +421,16 @@ def renew(declaration, revision, home):
             fingerprint = issued["fingerprint"]
             print(f"TLS Secret rotated and read back: revision={revision} sha256={fingerprint}", flush=True)
         deadline = time.monotonic() + 6 * 60
+        last_observation = None
         while time.monotonic() < deadline:
-            if serving(declared, fingerprint):
-                print(f"Verified live TLS on the declared edges and authoritative API DNS: sha256={fingerprint}")
+            observation = observe_https(declared, fingerprint)
+            if serving(declared, fingerprint, observed=observation):
+                print(f"Verified live TLS and HTTPS on the declared edges and authoritative DNS: sha256={fingerprint}")
                 return
+            if observation != last_observation:
+                print(json.dumps({"schema": "fugue.platform-wildcard-serving-progress/v1",
+                                  "fingerprint": fingerprint, "https": observation}), flush=True)
+                last_observation = observation
             time.sleep(10)
     raise RenewalError("published certificate has not converged to serving HTTPS and authoritative DNS")
 

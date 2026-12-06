@@ -11,5 +11,6 @@
   "edge_addresses": ["15.204.94.71", "51.38.126.103"],
   "probe_host": "api.fugue.pro",
   "probe_path": "/healthz",
+  "additional_probes": [{"host": "uni-api-console.fugue.pro", "path": "/"}],
   "renew_before_days": 30
 }

@@ -2,6 +2,7 @@ import base64
 from contextlib import redirect_stdout
 from io import StringIO
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -34,6 +35,20 @@ def declared():
 
 
 class RenewalTests(unittest.TestCase):
+    def test_acme_shell_hook_runs_module_from_reviewed_checkout(self):
+        checkout = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as work:
+            hook = checkout / "scripts/dns_platform_wildcard.sh"
+            result = subprocess.run(["bash", "-c", '. "$1"; dns_platform_wildcard_add fixture.test token',
+                                     "test-hook", str(hook)], cwd=work,
+                                    env={**os.environ, "FUGUE_WILDCARD_CHECKOUT": str(checkout),
+                                         "FUGUE_WILDCARD_PYTHON": "python3",
+                                         "FUGUE_WILDCARD_CONFIG": str(Path(work) / "does-not-exist.json")},
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("Platform wildcard renewal failed on malformed or unavailable input", result.stderr)
+            self.assertNotIn("No module named", result.stderr)
+
     def test_config_rejects_unbound_certificate_probe(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "renewal.json"
@@ -108,6 +123,7 @@ class RenewalTests(unittest.TestCase):
                 patch.object(renewal, "Cluster") as cluster, \
                 patch.object(renewal, "fence"), \
                 patch.object(renewal, "certificate_info", return_value=current), \
+                patch.object(renewal, "observe_https", return_value=[]), \
                 patch.object(renewal, "serving", return_value=True), \
                 patch.object(renewal, "issue") as issue, \
                 redirect_stdout(StringIO()):
@@ -115,6 +131,17 @@ class RenewalTests(unittest.TestCase):
             renewal.renew(Path("declaration.json"), "1" * 40, Path("/not-used"))
             issue.assert_not_called()
             cluster.return_value.publish.assert_not_called()
+
+    def test_both_public_hosts_and_authorities_must_converge(self):
+        detail = {**declared(), "additional_probes": [{"host": "console.example.org", "path": "/"}]}
+        sample = [{"tls_matches": True, "http_status": 200}]
+        with patch.object(renewal, "query", return_value=[detail["edge_addresses"][0]]) as query:
+            self.assertTrue(renewal.serving(detail, "digest", observed=sample))
+            self.assertEqual(query.call_count, 8)
+            self.assertEqual({c.args[1] for c in query.call_args_list}, {"api.example.org", "console.example.org"})
+        with patch.object(renewal, "query") as query:
+            self.assertFalse(renewal.serving(detail, "digest", observed=[*sample, {"tls_matches": True, "http_status": 503}]))
+            query.assert_not_called()
 
     def test_failed_authoritative_proof_cannot_update_certificate(self):
         old = {"data": {"tls.crt": "Y2VydA==", "tls.key": "a2V5"}}

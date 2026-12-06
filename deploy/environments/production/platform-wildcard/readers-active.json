@@ -1,0 +1,34 @@
+{
+  "schema": "fugue.platform-acme-readers/v1",
+  "namespace": "fugue-system",
+  "namespace_uid": "b2336702-5335-4834-9146-05148da5868d",
+  "zone": "fugue.pro",
+  "signer_generation": 1,
+  "public_key": "1pArt7xUpUFAWXcnTZIyhMCntAeYPUmz8UADnQLpt3M=",
+  "readers": [
+    {
+      "workload": "fugue-dns-de-h",
+      "workload_uid": "c72e85e6-8bdd-4dd3-bf16-b8923bc10c47",
+      "node_uid": "5fc22742-672c-48e3-b847-60726919f16c",
+      "address": "51.38.126.103",
+      "port": 53,
+      "revision": "2750b3b21f8f5dcd2f13035c477bf6866158005b",
+      "image": "ghcr.io/yym68686/fugue-edge@sha256:98e08e267470472dd55c0135bf3f94066d3257aad301aa09275b24f90f3a2b0d",
+      "config_map": "fugue-platform-acme-de-h",
+      "public_service": "fugue-dns-public-de",
+      "public_service_uid": "be149bb0-24a0-4835-9f82-40aae5645323"
+    },
+    {
+      "workload": "fugue-dns-us-f",
+      "workload_uid": "d6e48760-8346-4ed2-ab61-45e4720a497b",
+      "node_uid": "ecc25989-8514-4e16-9a76-ae74608b1c0e",
+      "address": "15.204.94.71",
+      "port": 53,
+      "revision": "2750b3b21f8f5dcd2f13035c477bf6866158005b",
+      "image": "ghcr.io/yym68686/fugue-edge@sha256:1a23ea9c7ca603422dd108f9660ed85de6edf2a8b869695fe6c981689ce6cff7",
+      "config_map": "fugue-platform-acme-us-f",
+      "public_service": "fugue-dns-public-us",
+      "public_service_uid": "182da187-4dbc-4a7b-a42b-5725d72e0ca1"
+    }
+  ]
+}
