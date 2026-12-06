@@ -18,6 +18,10 @@
     "generation": 2,
     "port": 15443
   },
+  "frontDiagnostic": {
+    "renewerImage": "ghcr.io/yym68686/fugue-observation-identity@sha256:b0ea42ed96f2559d282efebc41c484b954ff2be1f68c32ba67a6f42c7927ea76",
+    "trustConfigMap": "fugue-observation-identity-r1"
+  },
   "guardian": {
     "deployment": "fugue-release-guardian",
     "source": "cba986b9aad2107b0b55d9c51c8e1c17e02f36f1",
@@ -29,7 +33,7 @@
     "source": "c72defef73d92f9b16c8bfbe39d5a7ceb8ca043c",
     "imageDigest": "sha256:fe76c058fcec336a60e64cc7ef8a9ea46bde1bc033b4e1e3e973a972d2cd8303",
     "slot": "b",
-    "bundleGeneration": "edgegroupbundle_4c3e4c40306c2db11c1912fca31b192bd34a1596018fd3fd0c5e95776c51a1a3.p55829.r524",
+    "bundleGeneration": "edgegroupbundle_abbca6347dd6c3c21082c0566ab0c5b41a31dc2bb422df022b2e21a687de411c.p55832.r524",
     "releaseDigest": "sha256:4a8301d3b4801429ac8286bced9f28e715cec8250600f3530a2be8d7273da5e9"
   },
   "expected": {
