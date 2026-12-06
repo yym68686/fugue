@@ -10,6 +10,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
+const logCheckpointRemoteGrantBinding = "fugue.pro/log-remote-grant-binding"
+
 // WithdrawKubernetesLogCheckpointSource commits the source half of a
 // handoff when the two retained volumes cannot be mounted together.
 func WithdrawKubernetesLogCheckpointSource(ctx context.Context, namespace, predecessorName, sourceDirectory, receiverName, receiverUID, leaseUID, revision, pointer, nodeName, nodeUID string) error {
@@ -156,6 +158,28 @@ func (r *logCheckpoint) grantRemoteCohort(ctx context.Context, s *logCheckpoint,
 	if err != nil || current == nil || current.UID != uid {
 		return errors.New("cannot verify the remote log receiver Lease")
 	}
+	// The binding is recorded atomically with the grant. A restarted or
+	// running collector may already have overwritten the original seed slot.
+	bindingID := cohortSeedFilename(b)
+	if current.Annotations[logCheckpointCohortAnnotation] == logCheckpointCohortFormat {
+		active, err := r.readCommittedCheckpoint(current)
+		if err != nil || active.Receiver == nil || current.Annotations[logCheckpointRemoteGrantBinding] != bindingID {
+			return errors.New("remote log receiver already has different authority")
+		}
+		c := *active.Receiver
+		if c.NodeName != b.NodeName || c.NodeUID != b.NodeUID || c.PredecessorName != s.name ||
+			c.PredecessorUID != b.LeaseUID || c.ReceiverName != r.name || c.ReceiverUID != uid {
+			return errors.New("committed remote log grant is bound to another target")
+		}
+		if err := remoteCohortNode(ctx, nodes, b); err != nil {
+			return err
+		}
+		parent, err := s.client.Get(ctx, s.name, metav1.GetOptions{})
+		if err != nil || !remoteCohortParentExcludes(parent, c) {
+			return errors.New("committed grant no longer has its predecessor exclusion")
+		}
+		return nil
+	}
 	// The prepared slot is not reused while this reservation is unowned.
 	// Reconstruct the canonical envelope from the pinned cursor, without
 	// trusting an identity from the transfer service or a release log.
@@ -176,21 +200,7 @@ func (r *logCheckpoint) grantRemoteCohort(ctx context.Context, s *logCheckpoint,
 	if err != nil {
 		return err
 	}
-	if current.Annotations[logCheckpointCohortAnnotation] == logCheckpointCohortFormat {
-		active, err := r.readCommittedCheckpoint(current)
-		if err != nil || active.Receiver == nil || *active.Receiver != c {
-			return errors.New("remote log receiver already has different authority")
-		}
-		if err := remoteCohortNode(ctx, nodes, b); err != nil {
-			return err
-		}
-		parent, err := s.client.Get(ctx, s.name, metav1.GetOptions{})
-		if err != nil || !remoteCohortParentExcludes(parent, c) {
-			return errors.New("committed grant no longer has its predecessor exclusion")
-		}
-		return nil
-	}
-	if !remoteCohortReservation(current, c, b) {
+	if !remoteCohortReservation(current, c, b) || current.Annotations[logCheckpointRemoteGrantBinding] != "" {
 		return errors.New("remote log receiver is not the exact prepared, unowned reservation")
 	}
 	state.Version, state.Cohorts, state.Receiver = 2, nil, &c
@@ -207,13 +217,15 @@ func (r *logCheckpoint) grantRemoteCohort(ctx context.Context, s *logCheckpoint,
 	}
 	delete(next.Annotations, logCheckpointSeedOriginAnnotation)
 	delete(next.Annotations, logCheckpointSeedPointerAnnotation)
+	next.Annotations[logCheckpointRemoteGrantBinding] = bindingID
 	updated, err := r.client.Update(ctx, next, metav1.UpdateOptions{})
 	if err != nil {
 		return err
 	}
 	if updated == nil || updated.UID != uid || updated.Spec.HolderIdentity == nil || *updated.Spec.HolderIdentity != "" ||
 		updated.Annotations[logCheckpointPointerAnnotation] != next.Annotations[logCheckpointPointerAnnotation] ||
-		updated.Annotations[logCheckpointCohortAnnotation] != logCheckpointCohortFormat {
+		updated.Annotations[logCheckpointCohortAnnotation] != logCheckpointCohortFormat ||
+		updated.Annotations[logCheckpointRemoteGrantBinding] != bindingID {
 		return errors.New("remote log grant has no matching readback")
 	}
 	return nil

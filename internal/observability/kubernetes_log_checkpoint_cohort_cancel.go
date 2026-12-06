@@ -7,29 +7,51 @@ import (
 	"errors"
 	"maps"
 
+	coordinationv1 "k8s.io/api/coordination/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 )
 
 const cancelledLogCheckpointSeed = "cancelled"
 
-func (s *logCheckpoint) cancelPreparedCohort(ctx context.Context, predecessor *logCheckpoint, receiverUID types.UID, binding logCheckpointSeedBinding) error {
-	if err := binding.validate(); err != nil {
+// CancelWithdrawnKubernetesLogCheckpointSource uses only the predecessor's
+// retained volume. The receiver Lease CAS authoritatively fences a racing
+// grant; restoring selection never relies on receiver disk availability.
+func CancelWithdrawnKubernetesLogCheckpointSource(ctx context.Context, namespace, predecessorName, sourceDirectory, receiverName, receiverUID, leaseUID, revision, pointer, nodeName, nodeUID string) error {
+	if sourceDirectory == "" {
+		return errors.New("cohort cancellation requires the predecessor volume")
+	}
+	predecessor, receiver, _, err := openKubernetesLogCohort(namespace, predecessorName, sourceDirectory, receiverName, "")
+	if err != nil {
 		return err
 	}
+	binding := logCheckpointSeedBinding{LeaseUID: types.UID(leaseUID), ResourceVersion: revision, Pointer: pointer, NodeName: nodeName, NodeUID: types.UID(nodeUID)}
+	return receiver.cancelCohort(ctx, predecessor, types.UID(receiverUID), binding, true)
+}
+
+func (s *logCheckpoint) cancelPreparedCohort(ctx context.Context, predecessor *logCheckpoint, receiverUID types.UID, binding logCheckpointSeedBinding) error {
 	if s.directory == "" || predecessor.directory == "" || s.directory == predecessor.directory {
 		return errors.New("log cohort cancellation requires distinct retained directories")
+	}
+	return s.cancelCohort(ctx, predecessor, receiverUID, binding, false)
+}
+
+func (s *logCheckpoint) cancelCohort(ctx context.Context, predecessor *logCheckpoint, receiverUID types.UID, binding logCheckpointSeedBinding, split bool) error {
+	if err := binding.validate(); err != nil {
+		return err
 	}
 	unlock, err := predecessor.lockCheckpointDirectory()
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	unlockReceiver, err := s.lockCheckpointDirectory()
-	if err != nil {
-		return err
+	if !split {
+		unlockReceiver, err := s.lockCheckpointDirectory()
+		if err != nil {
+			return err
+		}
+		defer unlockReceiver()
 	}
-	defer unlockReceiver()
 	seed, err := predecessor.readStagedCohortSeed(binding)
 	if err != nil {
 		return err
@@ -79,13 +101,7 @@ func (s *logCheckpoint) cancelPreparedCohort(ctx context.Context, predecessor *l
 		if tag == "" && !binding.matchesReleasedLease(parent) {
 			return errors.New("cohort cancellation does not match the released predecessor")
 		}
-		var prepared logCheckpointSeed
-		if err := json.Unmarshal(seed, &prepared); err != nil {
-			return err
-		}
-		staged := receiver.Annotations[logCheckpointSeedPointerAnnotation]
-		raw, err := s.readDiskCheckpoint(staged)
-		if err != nil || receiver.Annotations[logCheckpointSeedOriginAnnotation] != c.Seed || !bytes.Equal(raw, prepared.Progress) {
+		if !s.cancellableReservation(receiver, c, binding, seed, split) {
 			return errors.New("cannot cancel a different receiver reservation")
 		}
 		receiver.Annotations[logCheckpointCohortCancelled] = c.authorityDigest()
@@ -104,6 +120,7 @@ func (s *logCheckpoint) cancelPreparedCohort(ctx context.Context, predecessor *l
 	}
 	if receiver == nil || receiver.UID != c.ReceiverUID || receiver.Annotations[logCheckpointCohortCancelled] != c.authorityDigest() ||
 		receiver.Spec.HolderIdentity == nil || *receiver.Spec.HolderIdentity != "" || receiver.Annotations[logCheckpointPointerAnnotation] != "" ||
+		receiver.Annotations[logCheckpointAnnotation] != "" || receiver.Annotations[logCheckpointCohortAnnotation] != "" ||
 		receiver.Annotations[logCheckpointSeedOriginAnnotation] != "" ||
 		receiver.Annotations[logCheckpointSeedPointerAnnotation] != cancelledLogCheckpointSeed {
 		return errors.New("receiver cancellation has no matching readback")
@@ -130,4 +147,16 @@ func (s *logCheckpoint) cancelPreparedCohort(ctx context.Context, predecessor *l
 		return errors.New("predecessor cancellation has no matching readback")
 	}
 	return nil
+}
+
+func (s *logCheckpoint) cancellableReservation(receiver *coordinationv1.Lease, c logCheckpointCohort, binding logCheckpointSeedBinding, seed []byte, split bool) bool {
+	if split {
+		return remoteCohortReservation(receiver, c, binding)
+	}
+	var prepared logCheckpointSeed
+	if err := json.Unmarshal(seed, &prepared); err != nil {
+		return false
+	}
+	raw, err := s.readDiskCheckpoint(receiver.Annotations[logCheckpointSeedPointerAnnotation])
+	return err == nil && receiver.Annotations[logCheckpointSeedOriginAnnotation] == c.Seed && bytes.Equal(raw, prepared.Progress)
 }

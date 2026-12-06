@@ -112,8 +112,13 @@ receiver receipt before fencing the old selection. Then
 `grant-log-checkpoint-receiver RECEIVER_LEASE RECEIVER_DIRECTORY
 RECEIVER_LEASE_UID LEASE_UID RESOURCE_VERSION POINTER NODE_NAME NODE_UID`
 uses only the receiver volume and requires the live predecessor exclusion.
-This does not deploy the courier, release jobs, or rollback path; do not
-select this route until those have been rehearsed on separate nodes.
+If the outcome is unknown, an exact retry verifies the committed grant
+even if the receiver has since advanced its checkpoint. If the receiver
+was never granted authority, `cancel-withdrawn-log-checkpoint-source`
+takes the same arguments as withdrawal and needs only the predecessor
+volume. It cancels the receiver reservation before restoring old selection.
+This does not deploy the courier, release jobs, or post-grant handback;
+do not select this route until those have been rehearsed on separate nodes.
 
 `activate-log-checkpoint-receiver` takes the same arguments as preparation.
 It requires the stopped, explicitly released predecessor at the exact

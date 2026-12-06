@@ -269,6 +269,80 @@ func TestRemoteCohortRequiresPreparedReceiptAndExclusiveWithdrawal(t *testing.T)
 		!reflect.DeepEqual(got.ReplayFilter, original.ReplayFilter) {
 		t.Fatalf("remote grant changed or failed to authorize the saved progress: %t, %v", allowed, err)
 	}
+	got.Sources[logCheckpointKey("new-source")] = logCheckpointPosition{Time: now.UnixNano(), Visited: now.Unix()}
+	if err := receiver.save(ctx, got, now, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := grant(); err != nil {
+		t.Fatalf("grant readback failed after receiver replaced the seed slot: %v", err)
+	}
+	other := b
+	other.ResourceVersion += "-stale"
+	if err := receiver.grantRemoteCohort(ctx, &sourceView, nodes, uid, other); err == nil {
+		t.Fatal("accepted a different binding as a readback of the active grant")
+	}
+	if err := receiverView.cancelCohort(ctx, predecessor, uid, b, true); err == nil {
+		t.Fatal("cancel accepted after a receiver acquired and advanced its cursor")
+	}
+}
+
+func TestRemoteCohortCancellationRecoversAfterSourceCASWithoutReceiverDisk(t *testing.T) {
+	ctx, now := t.Context(), time.Now().UTC()
+	parentAPI, source, original, b := cohortSeedFixture(t, now)
+	seed, err := source.makeCohortSeed(ctx, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := source.stageCohortSeed(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	empty := ""
+	const uid types.UID = "remote-cancellation-uid"
+	receiverAPI := &checkpointLeaseAPI{revision: 1, lease: &coordinationv1.Lease{
+		ObjectMeta: metav1.ObjectMeta{Name: "remote-cancel", UID: uid, ResourceVersion: "1"},
+		Spec:       coordinationv1.LeaseSpec{HolderIdentity: &empty},
+	}}
+	receiver, err := newLogCheckpoint(receiverAPI, "system", receiverAPI.lease.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiver.directory = t.TempDir()
+	nodes := seedNodeLookup(func() *corev1.Node {
+		return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: b.NodeName, UID: b.NodeUID}}
+	})
+	sourceView, receiverView := *source, *receiver
+	sourceView.directory, receiverView.directory = "", ""
+	if err := receiver.prepareImportedCohort(ctx, &sourceView, nodes, uid, b, seed); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.withdrawRemoteCohort(ctx, &receiverView, nodes, uid, b); err != nil {
+		t.Fatal(err)
+	}
+	cancel := func() error { return receiverView.cancelCohort(ctx, source, uid, b, true) }
+	parentAPI.updateErr = errors.New("source CAS interrupted")
+	if err := cancel(); !errors.Is(err, parentAPI.updateErr) {
+		t.Fatalf("did not report partial cancellation: %v", err)
+	}
+	if receiverAPI.lease.Annotations[logCheckpointCohortCancelled] == "" ||
+		parentAPI.lease.Annotations[cohortLeaseKey(b.NodeName)] == "" {
+		t.Fatal("partial cancellation did not fence receiver before restoring source")
+	}
+	if err := receiver.grantRemoteCohort(ctx, &sourceView, nodes, uid, b); err == nil {
+		t.Fatal("cancelled receiver could still race a grant")
+	}
+	parentAPI.updateErr = nil
+	if err := cancel(); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := source.readCommittedCheckpoint(parentAPI.lease)
+	if err != nil || len(restored.Cohorts) != 0 || !reflect.DeepEqual(restored.Sources, original.Sources) ||
+		restored.ReplayFloor != original.ReplayFloor || !reflect.DeepEqual(restored.ReplayFilter, original.ReplayFilter) {
+		t.Fatalf("cancellation did not restore exact incumbent progress: %v", err)
+	}
+	parentRev, receiverRev := parentAPI.revision, receiverAPI.revision
+	if err := cancel(); err != nil || parentAPI.revision != parentRev || receiverAPI.revision != receiverRev {
+		t.Fatalf("cancel retry was not a readback: %v", err)
+	}
 }
 
 func TestCohortCheckpointCannotHideAuthorityInLegacyFormat(t *testing.T) {
