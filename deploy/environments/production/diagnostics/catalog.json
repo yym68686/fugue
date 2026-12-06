@@ -3,7 +3,7 @@
   "repository": "ghcr.io/yym68686/fugue-api",
   "catalog": {
     "protocol": "fugue.diagnostics/v1",
-    "generation": 47,
+    "generation": 48,
     "runner_image": "$runner",
     "policy": {
       "namespaces": [
@@ -957,8 +957,9 @@
                 "port": "http"
               },
               "queries": {
-                "request_rate": "sum by (resource,verb,code) (rate(apiserver_request_total[5m]))",
-                "request_p99": "histogram_quantile(0.99,sum by(le,resource,verb)(rate(apiserver_request_duration_seconds_bucket[5m])))",
+                "request_rate": "sum by (resource,subresource,verb,code) (rate(apiserver_request_total[5m]))",
+                "request_p99": "histogram_quantile(0.99,sum by(le,resource,subresource,verb)(rate(apiserver_request_duration_seconds_bucket[5m])))",
+                "long_running": "sum by(resource,subresource,verb)(apiserver_longrunning_requests) > 0",
                 "inflight": "apiserver_current_inflight_requests",
                 "queue_wait": "histogram_quantile(0.99,sum by(le)(rate(apiserver_flowcontrol_request_wait_duration_seconds_bucket[5m])))"
               }
@@ -995,9 +996,9 @@
                 "port": "http"
               },
               "queries": {
-                "system_cpu": "rate(process_cpu_seconds_total{job=\"fugue-kubernetes-nodes\",node={{node}}}[3m])",
-                "container_cpu": "topk(20,sum by(pod,container)(rate(container_cpu_usage_seconds_total{node={{node}},container!=\"\",container!=\"POD\"}[3m])))",
-                "throttled_time": "sum by(pod,container)(rate(container_cpu_cfs_throttled_seconds_total{node={{node}},container!=\"\"}[3m]))"
+                "system_cpu": "max by(node)(rate(process_cpu_seconds_total{job=~\"fugue-kubernetes-nodes(-direct-canary)?\",node={{node}}}[3m]))",
+                "container_cpu": "topk(20,sum by(pod,container)(max without(job,instance,transport)(rate(container_cpu_usage_seconds_total{job=~\"fugue-kubernetes-cadvisor(-direct-canary)?\",node={{node}},container!=\"\",container!=\"POD\"}[3m]))))",
+                "throttled_time": "sum by(pod,container)(max without(job,instance,transport)(rate(container_cpu_cfs_throttled_seconds_total{job=~\"fugue-kubernetes-cadvisor(-direct-canary)?\",node={{node}},container!=\"\"}[3m])))"
               }
             },
             {
