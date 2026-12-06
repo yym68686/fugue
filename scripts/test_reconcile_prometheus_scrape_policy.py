@@ -6,6 +6,7 @@ from unittest.mock import patch
 from scripts.reconcile_prometheus_scrape_policy import additional_scrapes, project, verify_queries, public_dns_targets_match, lifecycle_rules, lifecycle_rule_path, LIFECYCLE_RULE_PATH
 from scripts.reconcile_prometheus_scrape_policy import managed_rule_path, traffic_rules, TRAFFIC_RULE_PATH, verify_etcd_direct_cutover
 from scripts.reconcile_prometheus_scrape_policy import CADVISOR_DROP_BEGIN, CADVISOR_PROXY_JOB, cadvisor_direct_nodes, cadvisor_proxy_selection, restore_failed_cadvisor_cutover, verify_cadvisor_direct_cutover
+from scripts.reconcile_prometheus_scrape_policy import previous_cadvisor_selection
 
 
 class ScrapePolicyTest(unittest.TestCase):
@@ -23,6 +24,13 @@ class ScrapePolicyTest(unittest.TestCase):
         self.assertEqual(selected.count(CADVISOR_DROP_BEGIN), 1)
         self.assertIn('regex: "node[.]one"\n        action: drop\n', selected)
         self.assertEqual(cadvisor_proxy_selection(selected, nodes), selected)
+        self.assertEqual(previous_cadvisor_selection(selected), {"node.one"})
+        expanded = cadvisor_proxy_selection(selected, {"node.one": uid, "node.two": uid})
+        self.assertEqual(previous_cadvisor_selection(expanded) - previous_cadvisor_selection(selected),
+                         {"node.two"})
+        self.assertEqual(previous_cadvisor_selection(original), set())
+        with self.assertRaises(ValueError):
+            previous_cadvisor_selection(selected.replace("node[.]one", "node.one"))
         self.assertEqual(cadvisor_proxy_selection(selected, {}), original)
         with self.assertRaisesRegex(ValueError, "predecessor"):
             cadvisor_proxy_selection(original.replace("proxy/metrics/cadvisor", "proxy/metrics"), nodes)
@@ -37,7 +45,7 @@ class ScrapePolicyTest(unittest.TestCase):
         scope = "scripts.reconcile_prometheus_scrape_policy."
         uid = "11111111-1111-1111-1111-111111111111"
 
-        def check(*, actual_uid=uid, freshness=True, full_series=True, loaded=False, old_proxy=True):
+        def check(*, actual_uid=uid, freshness=True, full_series=True, loaded=False, old_proxy=True, required=()):
             def sample(expr):
                 if "label_replace" not in expr:
                     return [{}] if freshness else []
@@ -51,7 +59,8 @@ class ScrapePolicyTest(unittest.TestCase):
             with patch(scope + "run", side_effect=[json.dumps(node), json.dumps(
                     {"status": "success", "data": {"activeTargets": targets}})]), \
                  patch(scope + "query_prometheus", side_effect=lambda _, expr: sample(expr)) as query:
-                verify_cadvisor_direct_cutover("/proxy", ["kubectl"], {"node": uid}, loaded=loaded)
+                verify_cadvisor_direct_cutover("/proxy", ["kubectl"], {"node": uid},
+                                               loaded=loaded, require_comparator=required)
             return [call.args[1] for call in query.call_args_list]
 
         self.assertTrue(any("label_replace" in expr for expr in check()))
@@ -61,6 +70,7 @@ class ScrapePolicyTest(unittest.TestCase):
             ({"freshness": False}, "fresh direct"),
             ({"full_series": False}, "does not cover"),
             ({"loaded": True}, "active proxy target"),
+            ({"required": {"node"}, "old_proxy": False}, "proxy comparator"),
         ]:
             with self.assertRaisesRegex(RuntimeError, reason):
                 check(**options)

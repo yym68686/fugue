@@ -45,6 +45,27 @@ def cadvisor_direct_nodes(policy):
     return nodes
 
 
+def previous_cadvisor_selection(config):
+    """Decode only the canonical block emitted by this publisher."""
+    starts, ends = config.count(CADVISOR_DROP_BEGIN), config.count(CADVISOR_DROP_END)
+    if not starts and not ends:
+        return set()
+    if starts != 1 or ends != 1 or config.index(CADVISOR_DROP_BEGIN) >= config.index(CADVISOR_DROP_END):
+        raise ValueError("ambiguous managed cAdvisor cutover block")
+    block = config.split(CADVISOR_DROP_BEGIN, 1)[1].split(CADVISOR_DROP_END, 1)[0]
+    match = re.fullmatch(
+        r"      - source_labels: \[__meta_kubernetes_node_name\]\n"
+        r"        regex: (\"[^\n]+\")\n        action: drop\n", block)
+    if not match:
+        raise ValueError("existing cAdvisor cutover is not canonical")
+    names = [name.replace("[.]", ".") for name in json.loads(match[1]).split("|")]
+    if (names != sorted(set(names)) or any(
+            not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?", name) for name in names)
+            or json.loads(match[1]) != "|".join(name.replace(".", "[.]") for name in names)):
+        raise ValueError("existing cAdvisor selection cannot be verified")
+    return set(names)
+
+
 def cadvisor_proxy_selection(config, nodes):
     starts = config.count(CADVISOR_DROP_BEGIN)
     ends = config.count(CADVISOR_DROP_END)
@@ -321,7 +342,7 @@ def cadvisor_active_proxy_nodes(proxy):
     return {target.get("labels", {}).get("node") for target in entries if target.get("scrapePool") == CADVISOR_PROXY_JOB}
 
 
-def verify_cadvisor_direct_cutover(proxy, base, nodes, *, loaded=False, require_comparator=False):
+def verify_cadvisor_direct_cutover(proxy, base, nodes, *, loaded=False, require_comparator=()):
     if not nodes:
         return set()
     inventory = json.loads(run(base + ["get", "node", *sorted(nodes), "-o", "json"]))
@@ -336,8 +357,9 @@ def verify_cadvisor_direct_cutover(proxy, base, nodes, *, loaded=False, require_
     proxy_targets = cadvisor_active_proxy_nodes(proxy)
     if loaded and proxy_targets & nodes.keys():
         raise RuntimeError("a selected cAdvisor node still has an active proxy target")
-    if require_comparator and not nodes.keys() <= proxy_targets:
-        raise RuntimeError("cAdvisor proxy comparator is missing before the first cutover")
+    required = set(require_comparator)
+    if not required <= nodes.keys() or not required <= proxy_targets:
+        raise RuntimeError("cAdvisor proxy comparator is missing before a new node cutover")
     for node in sorted(nodes):
         direct = f'job="{CADVISOR_DIRECT_JOB}",node="{node}",transport="direct_mtls"'
         legacy = f'job="{CADVISOR_PROXY_JOB}",node="{node}"'
@@ -499,7 +521,8 @@ def main():
     pods = [p for p in pods if any(c.get("type") == "Ready" and c.get("status") == "True" for c in p["status"].get("conditions", []))]
     if not pods:
         raise RuntimeError("no Ready Prometheus process to validate and reload")
-    rollback_needed = CADVISOR_DROP_BEGIN in new and cadvisor_proxy_selection(old, cadvisor_nodes) != old
+    newly_selected = cadvisor_nodes.keys() - previous_cadvisor_selection(old)
+    rollback_needed = bool(newly_selected)
     previous_targets = {}
     for pod in pods:
         name = pod["metadata"]["name"]
@@ -507,7 +530,7 @@ def main():
         check_config = read_loaded_config(proxy) if policy.get("etcdDirectCutover") is True else old
         verify_etcd_direct_cutover(proxy, base, policy, check_config)
         previous_targets[name] = verify_cadvisor_direct_cutover(
-            proxy, base, cadvisor_nodes, require_comparator=rollback_needed and CADVISOR_DROP_BEGIN not in old)
+            proxy, base, cadvisor_nodes, require_comparator=newly_selected)
         for body, _ in files.values():
             if body is not None:
                 run(base + ["exec", "-i", pod["metadata"]["name"], "-c", policy["container"], "--", "/bin/promtool", "check", "rules", "/dev/stdin"], body)
