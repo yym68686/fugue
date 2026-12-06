@@ -3,15 +3,67 @@ package observability
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/watch"
 )
+
+func TestReceiverDoesNotDiscoverPodsUntilAuthorized(t *testing.T) {
+	var requests atomic.Int32
+	cfg := Config{KubernetesLogNodeName: "node", KubernetesLogNamespaces: []string{"ns"}}
+	c, p := coverageCollector(t, cfg, func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("watch") == "true" {
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+			return
+		}
+		_ = json.NewEncoder(w).Encode(corev1.PodList{ListMeta: metav1.ListMeta{ResourceVersion: "101"}})
+	})
+	p.ctx = t.Context()
+	c.nodeReader = &nodeLogReader{}
+	holder := ""
+	api := &checkpointLeaseAPI{lease: &coordinationv1.Lease{
+		ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{logCheckpointSeedOriginAnnotation: "reserved"}},
+		Spec:       coordinationv1.LeaseSpec{HolderIdentity: &holder},
+	}}
+	c.checkpoint = checkpointStore(t, api)
+	c.checkpoint.requireReceiver = true
+	loaded := false
+	outcome, err := c.collectCheckpointedCycle(t.Context(), &loaded)
+	if err != nil || outcome != "standby" || c.podInventory != nil || requests.Load() != 0 || loaded {
+		t.Fatalf("unselected receiver became active: outcome=%s err=%v", outcome, err)
+	}
+	// Exercise the running watch's teardown separately from the simulated
+	// authorization failure; no next discovery is allowed on that worker.
+	c.startPodInventory()
+	t.Cleanup(c.stopPodInventory)
+	deadline := time.NewTimer(time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	for requests.Load() < 2 {
+		select {
+		case <-deadline.C:
+			t.Fatal("authorized discovery did not start")
+		case <-tick.C:
+		}
+	}
+	api.err = errors.New("receiver authority unavailable")
+	if outcome, err := c.collectCheckpointedCycle(t.Context(), &loaded); err == nil || outcome != "unavailable" ||
+		c.podInventory != nil || c.stopInventory != nil {
+		t.Fatalf("could not fence receiver discovery: outcome=%s err=%v", outcome, err)
+	}
+}
 
 func TestNodeLogInventoryUsesOneListForMultipleCycles(t *testing.T) {
 	pod := runningLogPod("app")

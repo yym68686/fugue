@@ -42,6 +42,7 @@ type kubernetesLogCollector struct {
 	client         kubernetes.Interface
 	nodeReader     *nodeLogReader
 	podInventory   *logPodInventory
+	stopInventory  func()
 	deduper        *logLineDeduper
 	cursorsMu      sync.Mutex
 	cursors        map[string]kubernetesLogCursor
@@ -155,27 +156,7 @@ func newKubernetesLogCollectorWithClient(p *Pipeline, client kubernetes.Interfac
 }
 
 func (c *kubernetesLogCollector) run() {
-	if c.nodeReader != nil && !c.pipeline.cfg.KubernetesLogOtherNodesViaAPI && !c.pipeline.cfg.KubernetesLogSpoolDrainOnly {
-		// A node-local reader pins payloads to the observed Pod UID. Keep
-		// synchronous discovery for the legacy API log endpoint, which is
-		// addressed only by Pod name.
-		cfg := c.pipeline.cfg
-		opts := c.logPodListOptions(cfg.KubernetesLogLabelSelector)
-		c.podInventory = &logPodInventory{}
-		ctx, stop := context.WithCancel(c.pipeline.ctx)
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			c.podInventory.run(ctx, c.client.CoreV1().Pods(""), opts, func(pod *corev1.Pod) bool {
-				return pod.Spec.NodeName == cfg.KubernetesLogNodeName &&
-					kubernetesLogNamespaceAllowed(pod.Namespace, cfg.KubernetesLogNamespaces, cfg.KubernetesLogNamespacePrefixes)
-			}, func(err error) {
-				c.pipeline.kubernetesLogErrors.Add(1)
-				c.pipeline.recordError(err)
-			})
-		}()
-		defer func() { stop(); <-done }()
-	}
+	defer c.stopPodInventory()
 	if c.checkpoint == nil {
 		c.runCollectionLoop(func(ctx context.Context) { c.collectOnce(ctx) })
 		return
@@ -200,6 +181,39 @@ func (c *kubernetesLogCollector) run() {
 	}
 }
 
+func (c *kubernetesLogCollector) startPodInventory() {
+	cfg := c.pipeline.cfg
+	if c.podInventory != nil || c.nodeReader == nil || c.checkpoint == nil || !c.checkpoint.requireReceiver ||
+		cfg.KubernetesLogOtherNodesViaAPI || cfg.KubernetesLogSpoolDrainOnly {
+		return
+	}
+	// Only a verified receiver may discover Pod identities. The incumbent
+	// still discovers synchronously because its API streams are named, not UID-bound.
+	opts := c.logPodListOptions(cfg.KubernetesLogLabelSelector)
+	inventory := &logPodInventory{}
+	ctx, stop := context.WithCancel(c.pipeline.ctx)
+	done := make(chan struct{})
+	c.podInventory = inventory
+	c.stopInventory = func() { stop(); <-done }
+	go func() {
+		defer close(done)
+		inventory.run(ctx, c.client.CoreV1().Pods(""), opts, func(pod *corev1.Pod) bool {
+			return pod.Spec.NodeName == cfg.KubernetesLogNodeName &&
+				kubernetesLogNamespaceAllowed(pod.Namespace, cfg.KubernetesLogNamespaces, cfg.KubernetesLogNamespacePrefixes)
+		}, func(err error) {
+			c.pipeline.kubernetesLogErrors.Add(1)
+			c.pipeline.recordError(err)
+		})
+	}()
+}
+
+func (c *kubernetesLogCollector) stopPodInventory() {
+	if c.stopInventory != nil {
+		c.stopInventory()
+		c.stopInventory, c.podInventory = nil, nil
+	}
+}
+
 func (c *kubernetesLogCollector) collectCheckpointedCycle(ctx context.Context, loaded *bool) (outcome string, err error) {
 	defer func() {
 		at := c.logNow()
@@ -213,9 +227,11 @@ func (c *kubernetesLogCollector) collectCheckpointedCycle(ctx context.Context, l
 	}()
 	state, acquired, err := c.acquireLogCollection(ctx)
 	if err != nil {
+		c.stopPodInventory()
 		return "unavailable", err
 	}
 	if !acquired {
+		c.stopPodInventory()
 		return "standby", nil
 	}
 	if !*loaded {
@@ -229,11 +245,13 @@ func (c *kubernetesLogCollector) collectCheckpointedCycle(ctx context.Context, l
 		// Pod inventory or CRI payload read may add work or advance a cursor.
 		return "draining", nil
 	}
+	c.startPodInventory()
 	if !c.collectOnce(ctx) {
 		// No positions changed. Reporting or writing a checkpoint here hid
 		// discovery outages behind a fresh success timestamp and spent a CAS
 		// on the same API during its outage. Acquisition still renews when due.
 		if c.checkpoint.lastRenewalExpired(c.logNow()) {
+			c.stopPodInventory()
 			return "unavailable", c.releaseFencedLogSpool(errLogCheckpointOwnership)
 		}
 		return "discovery_unavailable", nil
@@ -243,6 +261,9 @@ func (c *kubernetesLogCollector) collectCheckpointedCycle(ctx context.Context, l
 		err = c.saveCheckpoint(ctx, false)
 	}
 	if err = c.releaseFencedLogSpool(err); err != nil {
+		if errors.Is(err, errLogCheckpointOwnership) || c.checkpoint.lastRenewalExpired(c.logNow()) {
+			c.stopPodInventory()
+		}
 		return "unavailable", err
 	}
 	return "saved", nil
