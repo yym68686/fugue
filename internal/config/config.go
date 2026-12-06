@@ -353,6 +353,8 @@ type EdgeConfig struct {
 
 type DNSConfig struct {
 	HostedExecutorAdmission    bool
+	PlatformACMELeaseFile      string
+	PlatformACMEPublicKey      string
 	PlatformScopeKey           string
 	APIURL                     string
 	EdgeToken                  string
@@ -799,6 +801,8 @@ func DNSFromEnv() DNSConfig {
 	return DNSConfig{
 		PlatformScopeKey:           strings.TrimSpace(os.Getenv("FUGUE_PLATFORM_ARTIFACT_SCOPE")),
 		HostedExecutorAdmission:    getenvBool("FUGUE_HOSTED_EXECUTOR_ADMISSION", false),
+		PlatformACMELeaseFile:      strings.TrimSpace(os.Getenv("FUGUE_DNS_PLATFORM_ACME_LEASE_FILE")),
+		PlatformACMEPublicKey:      strings.TrimSpace(os.Getenv("FUGUE_DNS_PLATFORM_ACME_PUBLIC_KEY")),
 		APIURL:                     getenv("FUGUE_API_URL", ""),
 		EdgeToken:                  strings.TrimSpace(os.Getenv("FUGUE_DNS_TOKEN")),
 		DNSNodeID:                  strings.TrimSpace(os.Getenv("FUGUE_DNS_NODE_ID")),

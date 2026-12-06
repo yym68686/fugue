@@ -78,6 +78,7 @@ type Service struct {
 	hostedDNSWitnesses            sync.Map // locally issued, short-lived UDP/TCP challenge only
 	passiveASNView                atomic.Pointer[passiveasn.View]
 	platformCheckpoint            atomic.Pointer[dnsPersistedCheckpoint]
+	platformACMELease             atomic.Pointer[platformACMELease]
 	platformRenewal               atomic.Pointer[dnsServingRenewal]
 	platformServingBound          atomic.Bool
 	platformServingReported       time.Time
@@ -659,6 +660,9 @@ func (s *Service) Run(ctx context.Context) error {
 	if s.platformServingRequired() {
 		s.Logger.Printf("fugue-dns artifact consumer started; dns_node_id=%s edge_group_id=%s", s.Config.DNSNodeID, s.Config.EdgeGroupID)
 		s.startHeartbeatLoop(ctx)
+		if s.Config.PlatformACMELeaseFile != "" {
+			go s.runPlatformACMELease(ctx)
+		}
 		go s.runPlatformShadowConsumer(ctx)
 		go s.runHostedDNS(ctx)
 		go s.runPassiveASNDNS(ctx)
@@ -929,6 +933,7 @@ func (s *Service) ServeDNS(w miekgdns.ResponseWriter, r *miekgdns.Msg) {
 		observed := s.decisionPublication.Load()
 		queryAt := time.Now().UTC()
 		st = s.hostedDNS.Load().forQuery(st, r, queryAt)
+		st = s.withPlatformACMELease(st, r, queryAt)
 		reply := st.answerObserved(r, remote, queryAt, capture, &dnsPassiveRuntime{view: s.passiveASNView.Load(), node: s.Config.DNSNodeID})
 		qtype := "unknown"
 		if len(r.Question) > 0 {
@@ -1845,6 +1850,9 @@ func firstNonEmpty(values ...string) string {
 }
 
 func (s *Service) validateConfig() error {
+	if !s.platformACMEConfigValid() {
+		return errors.New("DNS platform ACME lease requires an enrolled authority, absolute file path, canonical zone and dedicated public key")
+	}
 	if err := platformcontrol.ValidateConsumerScope(s.Config.PlatformScopeKey, s.Config.EdgeGroupID); err != nil {
 		return err
 	}

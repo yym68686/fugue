@@ -26,6 +26,7 @@ type dnsServingState struct {
 	hostedWire           *hostedDNSWire
 	hostedRows           []dnsServingRecord
 	hostedBlocked        bool
+	platformACMERow      *dnsServingRecord
 	record               dnsServingCheckpoint
 	payload              dnsServingPayload
 	routeID              string
@@ -38,6 +39,22 @@ type dnsServingState struct {
 	passiveFixed         map[string]bool
 	passiveServicePolicy map[string]bool
 	transition           *dnsRecordTransition
+}
+
+func (st *dnsServingState) rowsForQuery(zone, name string, kind uint16) (string, []dnsServingRecord, bool) {
+	if st.hostedWire != nil {
+		return name, st.hostedRows, true
+	}
+	if r := st.platformACMERow; r != nil && kind == dns.TypeTXT && r.record.Name == name {
+		return name, []dnsServingRecord{*r}, true
+	}
+	records := st.zones[zone].records
+	if rows, ok := records[name]; ok {
+		return name, rows, true
+	}
+	wildcard := edgeDNSWildcardName(name)
+	rows, ok := records[wildcard]
+	return wildcard, rows, ok
 }
 
 func buildDNSServingState(record dnsServingCheckpoint, p dnsServingPayload, routeID, node, group string, facts []dnsReadinessFact, now time.Time) (*dnsServingState, error) {
@@ -194,15 +211,7 @@ func (st *dnsServingState) answerObserved(req *dns.Msg, remote string, now time.
 		}
 		return resp
 	}
-	recordName := name
-	rows, exists := z.records[recordName]
-	if !exists {
-		recordName = edgeDNSWildcardName(name)
-		rows, exists = z.records[recordName]
-	}
-	if st.hostedWire != nil {
-		recordName, rows, exists = name, st.hostedRows, true
-	}
+	recordName, rows, exists := st.rowsForQuery(zone, name, q.Qtype)
 	answer := func(kind string) {
 		for _, entry := range rows {
 			if entry.record.Type != kind {

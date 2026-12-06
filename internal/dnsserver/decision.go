@@ -256,18 +256,13 @@ func (capture *dnsDecisionCapture) begin(state *dnsServingState, request *dns.Ms
 			continue
 		}
 		stage.Zone = zone
-		stage.RecordName = name
-		entries, exists := value.records[name]
-		if !exists {
-			stage.RecordName = edgeDNSWildcardName(name)
-			entries, exists = value.records[stage.RecordName]
+		var kind uint16
+		if len(request.Question) == 1 {
+			kind = request.Question[0].Qtype
 		}
+		recordName, entries, exists := state.rowsForQuery(zone, name, kind)
+		stage.RecordName = recordName
 		stage.Exists = exists
-		if w := state.hostedWire; w != nil {
-			stage.RecordName = name
-			entries = state.hostedRows
-			stage.Exists = true
-		}
 		if len(entries) > 16 {
 			capture.err = errors.New("decision entry bound exceeded")
 			continue

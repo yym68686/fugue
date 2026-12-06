@@ -31,3 +31,29 @@ an independent recovery transport. If the producers cannot advance a
 verified baseline or the authorities do not publish the new value, the job
 fails without replacing the Secret, even if the Secret is expired. Diagnose
 the first missing DNS publication before retrying issuance.
+
+### Independent TXT reader capability
+
+An artifact-backed DNS reader can opt into a separate recovery lease with
+`FUGUE_DNS_PLATFORM_ACME_LEASE_FILE` (an absolute path to the projected
+document) and `FUGUE_DNS_PLATFORM_ACME_PUBLIC_KEY` (standard Base64 Ed25519 public
+key). With neither setting the capability is disabled. No production
+declaration currently turns it on.
+
+The outer JSON contains Base64 `payload` and `signature`. The dedicated key
+signs the literal bytes `fugue/platform-acme-txt/v1` followed by one NUL byte
+and the decoded payload. The payload has `zone`, `release_id`, `parent_hash`,
+`fence`, `issued_unix`, `expires_unix`, and `values`. Values are exact
+DNS-01 digests. The lease is accepted only for the configured platform zone,
+the exact previously verified local serving checkpoint, and the exact apex
+challenge TXT question. It expires within 30 minutes and never outlives that
+checkpoint. An explicit non-ACME record, conflicting CNAME or more specific
+zone prevents the overlay. Other queries and the normal release and readiness
+paths do not consult the lease.
+
+This is a reader capability, not a renewal publisher or transport handoff.
+Activation separately needs a protected signer, a namespace-scoped data
+projection, and a verified rollout that preserves existing authority and
+connections. Do not pass a platform artifact signing key as the lease signer,
+rewrite the serving checkpoint, or use the lease as a health check for
+selecting a DNS backend.
