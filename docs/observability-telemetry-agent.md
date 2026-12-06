@@ -137,6 +137,15 @@ it returns an explicit unavailable diagnosis instead of inventing a bottleneck.
 
 The first pipeline implementation is a guarded local pipeline:
 
+The production log-receiver standby check is deliberately not a handoff.
+It runs the exact incumbent image on the declared receiver node, using the
+reserved identity and a dedicated subdirectory of the retained volume. It
+mounts an empty CRI root, has no Service or reachable Loki endpoint, and exits
+after the check. CI verifies the receiver Lease's UID and resource version
+remain unchanged, the incumbent keeps its Lease, and the standby does not
+discover Pods, read logs, acquire its spool or commit a checkpoint. A pass
+does not prove that the receiver can deliver logs after authorization.
+
 - Runtime log input tails configured file paths only. It starts at end of file
   so enabling it does not ingest old logs by surprise.
 - Prometheus input scrapes configured HTTP(S) URLs and records sample counts.
