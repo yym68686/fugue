@@ -4275,7 +4275,9 @@ jobs:
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
-    concurrency: {group: fugue-observability-configuration, cancel-in-progress: false}
+    # Each declaration is selected by this push's diff. A later push with
+    # no observability changes must not evict a queued configuration change.
+    concurrency: {group: fugue-observability-configuration, cancel-in-progress: false, queue: max}
     timeout-minutes: 10
     permissions: {contents: read}
     steps:

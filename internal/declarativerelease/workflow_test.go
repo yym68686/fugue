@@ -1223,6 +1223,10 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	if yamlMappingValue(t, observabilityConfig, "environment").Value != "production" {
 		t.Fatal("configuration lane requires production environment")
 	}
+	observabilityQueue := yamlMappingValue(t, observabilityConfig, "concurrency")
+	if yamlMappingValue(t, observabilityQueue, "queue").Value != "max" || yamlMappingValue(t, observabilityQueue, "cancel-in-progress").Value != "false" {
+		t.Fatal("push-scoped observability declarations must not be evicted by later pushes")
+	}
 	diagnosticConfig := yamlMappingValue(t, jobs, "diagnostics_configuration")
 	if yamlMappingValue(t, diagnosticConfig, "environment").Value != "production" {
 		t.Fatal("diagnostic configuration requires the production environment")

@@ -69,6 +69,7 @@ for verb in list watch; do
   deny -n "$system" "$verb" pods
   deny "$verb" pods --all-namespaces
 done
+deny -n "$ns" get pods
 deny -n "$ns" get pods --subresource=log
 deny -n "$ns" create pods --subresource=exec
 deny -n "$ns" list secrets
