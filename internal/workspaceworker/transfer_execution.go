@@ -13,8 +13,8 @@ import (
 
 // IdleTransfer identifies the exact transfer version seen by the scheduler.
 type IdleTransfer struct {
-	ID        string
-	UpdatedAt time.Time
+	ID        string    `json:"id"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 type MultipartHandle struct {
@@ -71,36 +71,53 @@ func ExecuteTransferExpiry(store TransferExpiryStore) RunTransferExpiry {
 		if evidence.Preview {
 			return evidence, nil
 		}
-		retired := 0
+		incomplete := false
 		for _, candidate := range idle {
 			if err := ctx.Err(); err != nil {
 				return evidence, err
 			}
 			cleanup, err := store.PrepareIdleTransfer(ctx, claim, candidate)
-			if errors.Is(err, contract.ErrConflict) && !errors.Is(err, ErrClaimLost) {
+			if ctx.Err() != nil {
+				return evidence, ctx.Err()
+			}
+			if errors.Is(err, ErrClaimLost) {
+				return evidence, err
+			}
+			if errors.Is(err, contract.ErrConflict) {
 				continue
 			}
-			if err != nil {
-				return evidence, err
-			}
-			if cleanup.Transfer.ID != candidate.ID || cleanup.Transfer.UpdatedAt.Before(candidate.UpdatedAt) ||
+			if err != nil || cleanup.Transfer.ID != candidate.ID || cleanup.Transfer.UpdatedAt.Before(candidate.UpdatedAt) ||
 				(!cleanup.ClearPlan && len(cleanup.Multipart) != 0) {
-				return evidence, ErrIncomplete
+				incomplete = true
+				continue
 			}
 			if err := abortTransferUploads(ctx, cleanup); err != nil {
-				return evidence, err
+				if ctx.Err() != nil {
+					return evidence, ctx.Err()
+				}
+				incomplete = true
+				continue
 			}
 			if err := ctx.Err(); err != nil {
 				return evidence, err
 			}
 			if cleanup.ClearPlan {
 				if err := store.ClearIdleTransferPlan(ctx, claim, cleanup.Transfer); err != nil {
-					return evidence, err
+					if ctx.Err() != nil {
+						return evidence, ctx.Err()
+					}
+					if errors.Is(err, ErrClaimLost) {
+						return evidence, err
+					}
+					incomplete = true
+					continue
 				}
 			}
-			retired++
+			evidence.Retired++
 		}
-		evidence.Retired = retired
+		if incomplete {
+			return evidence, ErrIncomplete
+		}
 		return evidence, nil
 	}
 }

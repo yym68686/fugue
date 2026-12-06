@@ -13,6 +13,9 @@ func MigrateAll(ctx context.Context, databaseURL string) error {
 	if err := MigrateWorkspaceMaintenanceQueue(ctx, databaseURL); err != nil {
 		return fmt.Errorf("migrate workspace maintenance standby: %w", err)
 	}
+	if err := MigrateWorkspaceTransferExpiry(ctx, databaseURL); err != nil {
+		return fmt.Errorf("migrate workspace transfer-expiry standby: %w", err)
+	}
 	if err := MigrateBoundedContent(ctx, databaseURL); err != nil {
 		return fmt.Errorf("migrate bounded content stores: %w", err)
 	}

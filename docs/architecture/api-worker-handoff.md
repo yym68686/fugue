@@ -654,10 +654,17 @@ lost session cancels the executor's context and prevents completion; the
 replacement still waits for the persisted lease. The physical executor is
 separate from the queue: preview lists metadata only, while execution can
 retry an abort against the original provider target and clear only the exact
-persisted cancellation after cleanup. Its scoped database adapter and
-production entrypoint are not installed. The existing queue cannot claim
-retirement, GC or backup jobs, or see transfer plans and storage credentials.
-Schema installation grants no access and changes no ownership.
+persisted cancellation after cleanup. The transfer-expiry adapter uses
+separate, ungranted schema routines on that same claimed session. They
+expose only candidate versions in preview, and in execute mode serialize
+cancellation and plan clearance with foreground reference changes. They
+return only the handle data needed for an abort, never backend credentials.
+The worker still needs an independent resolver with credentials scoped to
+the original physical location: a historical backend ID alone does not prove
+the bucket, endpoint or prefix. Unresolved uploads retain their handles.
+No worker login, resolver or production entrypoint is installed. The queue
+cannot claim retirement, GC or backup jobs. Schema installation grants no
+access and changes no ownership.
 Do not set the workspace owner to `worker` until the independent executor can
 resume all three workspace job types and physical storage access is verified.
 
