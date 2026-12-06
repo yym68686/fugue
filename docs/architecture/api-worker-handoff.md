@@ -632,6 +632,16 @@ releases and allowed rollback images enforce this record; a pre-fence rollback
 is not eligible. Existing queue leases, retirement cursors, and retry state
 remain the recovery source.
 
+The workspace-maintenance standby schema installs only the transfer-expiry
+queue capability. A future, separately provisioned worker will claim and
+complete that job on the same session that holds the legacy maintenance
+lock, with an exact job version, a session-bound completion token, and a
+persisted retry deadline. The capability
+cannot claim retirement, GC or backup jobs, or see transfer plans and storage
+credentials. Schema installation grants no access and changes no ownership.
+Do not set the workspace owner to `worker` until the independent executor can
+resume all three workspace job types and physical storage access is verified.
+
 The queue dispatch and Longhorn recovery checks can run outside the API
 package. Until ownership is transferred, the compatible API invokes them
 through the same queue runner. A separate executor must also distinguish S3
