@@ -40,6 +40,10 @@ var errLogCheckpointOwnership = errors.New("log checkpoint ownership lost")
 type logCheckpointState struct {
 	Version int                              `json:"v"`
 	Sources map[string]logCheckpointPosition `json:"s"`
+	// The v2 boundary makes a checkpoint with delegated ownership unreadable
+	// to older binaries that would otherwise resume cluster-wide collection.
+	Cohorts  map[string]logCheckpointCohort `json:"cohorts,omitempty"`
+	Receiver *logCheckpointCohort           `json:"receiver,omitempty"`
 	// Compacted sources share an inclusive lower bound, never a newer lookback.
 	// This trades duplicate replay and boundary proof for bounded storage, not
 	// unread coverage. Missing witnesses are reported as unproven on recovery.
@@ -63,6 +67,8 @@ type logCheckpoint struct {
 	lease        *coordinationv1.Lease
 	acquired     bool
 	writeLease   bool // Volume-backed rollback floor: reads both formats, writes legacy.
+	nodeName     string
+	nodes        checkpointSeedNodeReader
 	// Maximum interval until the pre-read checkpoint CAS, including its
 	// API request budget. Zero retains the unconditional acquire renewal.
 	preReadBudget time.Duration
@@ -87,7 +93,7 @@ func logCheckpointKey(identity string) string {
 
 func decodeLogCheckpoint(raw string) (logCheckpointState, error) {
 	var state logCheckpointState
-	if len(raw) > logCheckpointLimit || json.Unmarshal([]byte(raw), &state) != nil || state.Version != 1 || state.Sources == nil || len(state.Sources) > logCheckpointSources || state.ReplayFloor < 0 || state.ReplayFloor > 0 && len(state.ReplayFilter) != logCheckpointFilterBytes || state.ReplayFloor == 0 && len(state.ReplayFilter) != 0 {
+	if len(raw) > logCheckpointLimit || json.Unmarshal([]byte(raw), &state) != nil || !state.validCohortFormat() || state.Sources == nil || len(state.Sources) > logCheckpointSources || state.ReplayFloor < 0 || state.ReplayFloor > 0 && len(state.ReplayFilter) != logCheckpointFilterBytes || state.ReplayFloor == 0 && len(state.ReplayFilter) != 0 {
 		return state, errors.New("log checkpoint schema or bound is invalid")
 	}
 	for key, value := range state.Sources {
@@ -159,6 +165,9 @@ func (s *logCheckpoint) acquire(ctx context.Context, now time.Time) (logCheckpoi
 	if err != nil {
 		return state, false, err
 	}
+	if err := s.verifyCohortCheckpoint(ctx, current, state); err != nil {
+		return state, false, errors.Join(errLogCheckpointOwnership, err)
+	}
 	if holder != s.holder {
 		if holder != "" && !kubelease.Expired(*current, now) {
 			return state, false, nil
@@ -205,6 +214,9 @@ func (s *logCheckpoint) save(ctx context.Context, state logCheckpointState, now 
 	if s.lease == nil {
 		return errLogCheckpointOwnership
 	}
+	if state.Version == 2 && (s.directory == "" || s.writeLease) {
+		return errors.New("cannot save log cohort authority outside the v2 disk checkpoint")
+	}
 	raw, err := json.Marshal(state)
 	if err != nil {
 		return err
@@ -228,6 +240,18 @@ func (s *logCheckpoint) save(ctx context.Context, state logCheckpointState, now 
 		}
 		if live.UID != current.UID || live.ResourceVersion != current.ResourceVersion {
 			return errLogCheckpointOwnership
+		}
+		if state.Version == 2 || live.Annotations[logCheckpointCohortAnnotation] != "" {
+			committed, err := s.readCommittedCheckpoint(live)
+			if err != nil {
+				return err
+			}
+			if !state.sameCohortAuthority(committed) {
+				return errLogCheckpointOwnership
+			}
+			if err := s.verifyCohortCheckpoint(ctx, live, committed); err != nil {
+				return errors.Join(errLogCheckpointOwnership, err)
+			}
 		}
 		if s.writeLease {
 			// Use the same lock and resourceVersion fence to hand off from
@@ -270,6 +294,9 @@ func (s *logCheckpoint) save(ctx context.Context, state logCheckpointState, now 
 func (c *kubernetesLogCollector) checkpointState() (logCheckpointState, error) {
 	floors := c.deliveries.floors()
 	state := logCheckpointState{Version: 1, Sources: map[string]logCheckpointPosition{}, ReplayFloor: c.replayFloor, ReplayFilter: append([]byte(nil), c.replayFilter...)}
+	if c.cohortVersion == 2 {
+		state.Version, state.Cohorts, state.Receiver = 2, c.cohorts, c.cohortReceiver
+	}
 	c.cursorsMu.Lock()
 	defer c.cursorsMu.Unlock()
 	for identity, cur := range c.cursors {

@@ -1,0 +1,166 @@
+//go:build linux || darwin
+
+package observability
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	coordinationv1 "k8s.io/api/coordination/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+)
+
+type multiCohortLease struct {
+	*checkpointLeaseAPI
+	parent     *checkpointLeaseAPI
+	parentName string
+}
+
+func (m multiCohortLease) Get(ctx context.Context, name string, opts metav1.GetOptions) (*coordinationv1.Lease, error) {
+	if name == m.parentName {
+		return m.parent.Get(ctx, name, opts)
+	}
+	return m.checkpointLeaseAPI.Get(ctx, name, opts)
+}
+
+func TestCohortActivationFencesBeforeGrantAndResumesPartialCommit(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	ctx := t.Context()
+	parent, predecessor, oldState, binding := cohortSeedFixture(t, now)
+	const uid types.UID = "cohort-receiver-uid"
+	empty := ""
+	receiverAPI := &checkpointLeaseAPI{revision: 1, lease: &coordinationv1.Lease{
+		ObjectMeta: metav1.ObjectMeta{Name: "cohort-receiver", UID: uid, ResourceVersion: "1"},
+		Spec:       coordinationv1.LeaseSpec{HolderIdentity: &empty},
+	}}
+	api := multiCohortLease{checkpointLeaseAPI: receiverAPI, parent: parent, parentName: predecessor.name}
+	receiver, err := newLogCheckpoint(api, "system", receiverAPI.lease.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiver.directory, receiver.nodeName = t.TempDir(), binding.NodeName
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: binding.NodeName, UID: binding.NodeUID}}
+	nodes := seedNodeLookup(func() *corev1.Node { return node.DeepCopy() })
+	receiver.nodes = nodes
+	if err := predecessor.stageCohortSeed(ctx, binding); err != nil {
+		t.Fatal(err)
+	}
+	if err := receiver.prepareCohortReceiver(ctx, predecessor, nodes, uid, binding); err != nil {
+		t.Fatal(err)
+	}
+	activate := func() error { return receiver.activateCohort(ctx, predecessor, nodes, uid, binding) }
+	parent.updateErr = errors.New("predecessor CAS unavailable")
+	if err := activate(); !errors.Is(err, parent.updateErr) {
+		t.Fatalf("unexpected predecessor CAS result: %v", err)
+	}
+	if !binding.matchesReleasedLease(parent.lease) || receiverAPI.lease.Annotations[logCheckpointPointerAnnotation] != "" {
+		t.Fatal("failed predecessor CAS changed ownership")
+	}
+	parent.updateErr = nil
+	receiverAPI.updateErr = errors.New("receiver CAS unavailable")
+	if err := activate(); !errors.Is(err, receiverAPI.updateErr) {
+		t.Fatalf("unexpected receiver CAS result: %v", err)
+	}
+	if parent.lease.Annotations[cohortLeaseKey(binding.NodeName)] == "" ||
+		receiverAPI.lease.Annotations[logCheckpointPointerAnnotation] != "" {
+		t.Fatal("partial commit did not fence predecessor while keeping receiver inactive")
+	}
+	if _, allowed, err := receiver.acquire(ctx, now); err != nil || allowed {
+		t.Fatalf("only prepared receiver may not collect: allowed=%t err=%v", allowed, err)
+	}
+	if err := predecessor.restoreToLease(ctx, now); err == nil {
+		t.Fatal("legacy restoration bypassed the cohort fence")
+	}
+	parentRaw, err := predecessor.readDiskCheckpoint(parent.lease.Annotations[logCheckpointPointerAnnotation])
+	if err != nil || !strings.HasPrefix(string(parentRaw), `{"v":2,`) {
+		t.Fatalf("predecessor can be read by a version-1 collector: %v", err)
+	}
+	// A newly started predecessor can already resume unrelated cohorts.
+	p := checkpointStore(t, parent)
+	p.directory = predecessor.directory
+	got, allowed, err := p.acquire(ctx, now)
+	if err != nil || !allowed || got.Cohorts[binding.NodeName].ReceiverUID != uid {
+		t.Fatalf("predecessor cannot resume its remaining selection: %+v allowed=%t err=%v", got.Cohorts, allowed, err)
+	}
+	if err := p.save(ctx, oldState, now, false); !errors.Is(err, errLogCheckpointOwnership) {
+		t.Fatalf("a regular save can remove the exclusion: %v", err)
+	}
+	receiverAPI.updateErr = nil
+	if err := activate(); err != nil {
+		t.Fatalf("activation cannot resume while unrelated collection is healthy: %v", err)
+	}
+	rv := receiverAPI.lease.ResourceVersion
+	if err := activate(); err != nil || rv != receiverAPI.lease.ResourceVersion {
+		t.Fatalf("activation cannot read back a committed result: %v", err)
+	}
+	receiver.nodeName = "different-node"
+	if _, allowed, err := receiver.acquire(ctx, now); err == nil || allowed {
+		t.Fatal("receiver acquired with a broad or wrong node selection")
+	}
+	receiver.nodeName = binding.NodeName
+	node.UID = "replacement-node"
+	if _, allowed, err := receiver.acquire(ctx, now); err == nil || allowed {
+		t.Fatal("receiver acquired with a replacement node")
+	}
+	node.UID = binding.NodeUID
+	received, allowed, err := receiver.acquire(ctx, now)
+	if err != nil || !allowed || !reflect.DeepEqual(received.Sources, oldState.Sources) ||
+		received.ReplayFloor != oldState.ReplayFloor || !reflect.DeepEqual(received.ReplayFilter, oldState.ReplayFilter) {
+		t.Fatalf("activated receiver changed its exact or compacted progress: allowed=%t err=%v", allowed, err)
+	}
+	delete(parent.lease.Annotations, cohortLeaseKey(binding.NodeName))
+	if err := receiver.save(ctx, received, now, false); !errors.Is(err, errLogCheckpointOwnership) {
+		t.Fatalf("would start a read after losing predecessor authority: %v", err)
+	}
+}
+
+func TestCohortCheckpointCannotHideAuthorityInLegacyFormat(t *testing.T) {
+	c := logCheckpointCohort{
+		NodeName: "node", NodeUID: "node-uid", PredecessorName: "parent", PredecessorUID: "parent-uid",
+		ReceiverName: "receiver", ReceiverUID: "receiver-uid", Seed: checkpointPayloadDigest([]byte("seed")),
+	}
+	state := logCheckpointState{Version: 1, Sources: map[string]logCheckpointPosition{}, Cohorts: map[string]logCheckpointCohort{"node": c}}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decodeLogCheckpoint(string(raw)); err == nil {
+		t.Fatal("accepted a legacy checkpoint with a cohort authority")
+	}
+	state.Version = 2
+	state.Receiver = &c
+	raw, err = json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decodeLogCheckpoint(string(raw)); err == nil {
+		t.Fatal("accepted a receiver that could also act as an incumbent")
+	}
+}
+
+func TestDelegatedNodeDoesNotEnterPredecessorLogInventory(t *testing.T) {
+	delegated := runningLogPod("delegated")
+	delegated.Spec.NodeName = "delegated-node"
+	delegated.Status.ContainerStatuses[0].LastTerminationState.Terminated = &corev1.ContainerStateTerminated{}
+	remaining := runningLogPod("remaining")
+	c, _ := coverageCollector(t, Config{Enabled: true}, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/pods" {
+			t.Errorf("inventory unexpectedly read log data: %s", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(corev1.PodList{Items: []corev1.Pod{delegated, remaining}})
+	})
+	c.cohorts = map[string]logCheckpointCohort{delegated.Spec.NodeName: {NodeName: delegated.Spec.NodeName}}
+	targets, inventory, complete := c.kubernetesLogTargets(t.Context(), "")
+	if !complete || inventory.matchedPods != 1 || len(targets) != 1 || targets[0].pod.Name != remaining.Name {
+		t.Fatalf("predecessor selected a delegated current or previous stream: count=%d complete=%t", len(targets), complete)
+	}
+}

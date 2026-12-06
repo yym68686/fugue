@@ -38,24 +38,27 @@ const (
 )
 
 type kubernetesLogCollector struct {
-	pipeline      *Pipeline
-	client        kubernetes.Interface
-	nodeReader    *nodeLogReader
-	deduper       *logLineDeduper
-	cursorsMu     sync.Mutex
-	cursors       map[string]kubernetesLogCursor
-	nodeRetries   map[string]kubernetesLogNodeRetry
-	clock         func() time.Time
-	targetOffset  int
-	nextTargetKey string
-	cycleVisited  atomic.Int64
-	cycleReads    atomic.Int64
-	checkpoint    *logCheckpoint
-	deliveries    *logDeliveryTracker
-	restored      map[string]logCheckpointPosition
-	replayFloor   int64
-	replayFilter  []byte
-	checkpointErr error
+	pipeline       *Pipeline
+	client         kubernetes.Interface
+	nodeReader     *nodeLogReader
+	deduper        *logLineDeduper
+	cursorsMu      sync.Mutex
+	cursors        map[string]kubernetesLogCursor
+	nodeRetries    map[string]kubernetesLogNodeRetry
+	clock          func() time.Time
+	targetOffset   int
+	nextTargetKey  string
+	cycleVisited   atomic.Int64
+	cycleReads     atomic.Int64
+	checkpoint     *logCheckpoint
+	deliveries     *logDeliveryTracker
+	restored       map[string]logCheckpointPosition
+	replayFloor    int64
+	replayFilter   []byte
+	cohortVersion  int
+	cohorts        map[string]logCheckpointCohort
+	cohortReceiver *logCheckpointCohort
+	checkpointErr  error
 }
 
 type kubernetesLogTarget struct {
@@ -124,6 +127,10 @@ func newKubernetesLogCollector(p *Pipeline) (*kubernetesLogCollector, error) {
 		if err != nil {
 			return nil, fmt.Errorf("open node log root: %w", err)
 		}
+		if collector.checkpoint != nil && !p.cfg.KubernetesLogOtherNodesViaAPI && p.cfg.KubernetesLogSpoolWrite {
+			collector.checkpoint.nodeName = p.cfg.KubernetesLogNodeName
+			collector.checkpoint.nodes = client.CoreV1().Nodes()
+		}
 	}
 	return collector, nil
 }
@@ -188,6 +195,7 @@ func (c *kubernetesLogCollector) collectCheckpointedCycle(ctx context.Context, l
 	}
 	if !*loaded {
 		c.restored, c.replayFloor, c.replayFilter = state.Sources, state.ReplayFloor, state.ReplayFilter
+		c.cohortVersion, c.cohorts, c.cohortReceiver = state.Version, state.Cohorts, state.Receiver
 		*loaded = true
 	}
 	if !c.collectOnce(ctx) {
@@ -580,6 +588,9 @@ func (c *kubernetesLogCollector) kubernetesLogTargets(ctx context.Context, label
 		for i := range pods.Items {
 			pod := pods.Items[i]
 			if nodeOnly && pod.Spec.NodeName != cfg.KubernetesLogNodeName {
+				continue
+			}
+			if _, delegated := c.cohorts[pod.Spec.NodeName]; delegated {
 				continue
 			}
 			if !kubernetesLogNamespaceAllowed(pod.Namespace, cfg.KubernetesLogNamespaces, cfg.KubernetesLogNamespacePrefixes) {

@@ -94,7 +94,25 @@ exact cursor bytes to the separately mounted receiver volume. The reserved
 Lease must be explicitly unowned and contain no other progress. The
 staged pointer is not the normal checkpoint pointer, so collection stays
 disabled even if a collector is started before activation.
-This is intentionally not the activation or rollback procedure.
+This alone does not authorize activation.
+
+`activate-log-checkpoint-receiver` takes the same arguments as preparation.
+It requires the stopped, explicitly released predecessor at the exact
+seeded revision and an explicitly unowned prepared receiver. It first CAS
+commits a v2 predecessor checkpoint excluding the node name, then CAS
+commits a v2 receiver checkpoint scoped to the same node UID and Lease
+incarnations. A failed second CAS leaves the cohort withdrawn, not dual
+owned; the exact same operation can resume it. The receiver checks both
+the current node UID and the exclusion again before opening log files.
+Requires a node-only collector with durable spool writes enabled, separate
+retained volumes, and narrow read access to the node and predecessor Lease.
+
+Do not invoke activation until the declarative rollout can preserve the
+retained buffers, recover a failed second CAS and verify delivered coverage
+on the selected node. A v1 telemetry image cannot read v2 and must not be
+used as a rollback after activation. Do not clear the exclusion to roll
+back: the receiver may already have advanced the cursor. Any return of the
+cohort to the predecessor needs a fenced transfer of that latest progress.
 
 For a single-node canary on the incumbent collector's host,
 `FUGUE_TELEMETRY_LOG_OTHER_NODES_VIA_API=true` retains the full inventory,

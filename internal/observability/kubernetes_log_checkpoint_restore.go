@@ -47,11 +47,20 @@ func (s *logCheckpoint) restoreToLease(ctx context.Context, now time.Time) error
 	if live.Spec.HolderIdentity != nil && *live.Spec.HolderIdentity != "" && !kubelease.Expired(*live, now) {
 		return errors.New("cannot restore log positions while a collector owns the Lease")
 	}
+	if live.Annotations[logCheckpointCohortAnnotation] != "" {
+		return errors.New("cannot restore legacy positions across an active cohort boundary")
+	}
 	pointer := live.Annotations[logCheckpointPointerAnnotation]
 	if pointer == "" {
 		// An earlier command may have committed even if its response was lost.
-		_, err := decodeLogCheckpoint(live.Annotations[logCheckpointAnnotation])
-		return err
+		state, err := decodeLogCheckpoint(live.Annotations[logCheckpointAnnotation])
+		if err != nil {
+			return err
+		}
+		if state.Version != 1 {
+			return errors.New("cannot restore a non-legacy log checkpoint")
+		}
+		return nil
 	}
 	if live.Annotations[logCheckpointAnnotation] != "" {
 		return errors.New("log checkpoint Lease contains both external and legacy positions")
@@ -60,8 +69,12 @@ func (s *logCheckpoint) restoreToLease(ctx context.Context, now time.Time) error
 	if err != nil {
 		return err
 	}
-	if _, err := decodeLogCheckpoint(string(raw)); err != nil {
+	state, err := decodeLogCheckpoint(string(raw))
+	if err != nil {
 		return err
+	}
+	if state.Version != 1 {
+		return errors.New("cannot restore legacy positions across an active cohort boundary")
 	}
 	live.Annotations[logCheckpointAnnotation] = string(raw)
 	delete(live.Annotations, logCheckpointPointerAnnotation)

@@ -1,0 +1,307 @@
+package observability
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"maps"
+
+	coordinationv1 "k8s.io/api/coordination/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
+	coordinationclient "k8s.io/client-go/kubernetes/typed/coordination/v1"
+	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
+	"k8s.io/client-go/rest"
+)
+
+const (
+	logCheckpointCohortAnnotation = "fugue.pro/log-cohort-format"
+	logCheckpointCohortFormat     = "v2-exclusive"
+)
+
+type logCheckpointCohort struct {
+	NodeName        string    `json:"node_name"`
+	NodeUID         types.UID `json:"node_uid"`
+	PredecessorName string    `json:"predecessor_name"`
+	PredecessorUID  types.UID `json:"predecessor_uid"`
+	ReceiverName    string    `json:"receiver_name"`
+	ReceiverUID     types.UID `json:"receiver_uid"`
+	Seed            string    `json:"seed"`
+}
+
+func (c logCheckpointCohort) valid() bool {
+	seed, err := hex.DecodeString(c.Seed)
+	return err == nil && len(seed) == 32 &&
+		len(validation.IsDNS1123Subdomain(c.NodeName)) == 0 &&
+		len(validation.IsDNS1123Subdomain(c.PredecessorName)) == 0 &&
+		len(validation.IsDNS1123Subdomain(c.ReceiverName)) == 0 &&
+		c.PredecessorName != c.ReceiverName &&
+		len(c.NodeUID) > 0 && len(c.NodeUID) <= 128 &&
+		len(c.PredecessorUID) > 0 && len(c.PredecessorUID) <= 128 &&
+		len(c.ReceiverUID) > 0 && len(c.ReceiverUID) <= 128 && c.PredecessorUID != c.ReceiverUID
+}
+
+func (s logCheckpointState) validCohortFormat() bool {
+	if s.Version == 1 {
+		return len(s.Cohorts) == 0 && s.Receiver == nil
+	}
+	if s.Version != 2 || len(s.Cohorts) > 32 {
+		return false
+	}
+	if s.Receiver != nil {
+		return len(s.Cohorts) == 0 && s.Receiver.valid()
+	}
+	for name, c := range s.Cohorts {
+		if name != c.NodeName || !c.valid() {
+			return false
+		}
+	}
+	return true
+}
+
+func (s logCheckpointState) sameCohortAuthority(other logCheckpointState) bool {
+	if s.Version != other.Version || !maps.Equal(s.Cohorts, other.Cohorts) {
+		return false
+	}
+	if s.Receiver == nil || other.Receiver == nil {
+		return s.Receiver == other.Receiver
+	}
+	return *s.Receiver == *other.Receiver
+}
+
+func (s *logCheckpoint) verifyCohortCheckpoint(ctx context.Context, lease *coordinationv1.Lease, state logCheckpointState) error {
+	if state.Version == 1 && lease.Annotations[logCheckpointCohortAnnotation] == "" {
+		return nil
+	}
+	if state.Version != 2 || lease.Annotations[logCheckpointCohortAnnotation] != logCheckpointCohortFormat ||
+		lease.Annotations[logCheckpointPointerAnnotation] == "" || s.directory == "" || s.writeLease {
+		return errors.New("log cohort requires the committed v2 disk checkpoint")
+	}
+	if state.Receiver == nil {
+		for _, cohort := range state.Cohorts {
+			if cohort.PredecessorName != s.name || cohort.PredecessorUID != lease.UID ||
+				lease.Annotations[cohortLeaseKey(cohort.NodeName)] != cohort.authorityDigest() {
+				return errors.New("log cohort names a different predecessor")
+			}
+		}
+		return nil
+	}
+	c := *state.Receiver
+	if c.ReceiverName != s.name || c.ReceiverUID != lease.UID || c.NodeName != s.nodeName || s.nodes == nil {
+		return errors.New("log cohort receiver is not restricted to its assigned node and Lease")
+	}
+	node, err := s.nodes.Get(ctx, c.NodeName, metav1.GetOptions{})
+	if err != nil || node == nil || node.Name != c.NodeName || node.UID != c.NodeUID || node.DeletionTimestamp != nil {
+		return errors.New("log cohort receiver cannot prove the assigned node incarnation")
+	}
+	parent, err := s.client.Get(ctx, c.PredecessorName, metav1.GetOptions{})
+	if err != nil || parent == nil || parent.UID != c.PredecessorUID ||
+		parent.Annotations[logCheckpointCohortAnnotation] != logCheckpointCohortFormat ||
+		parent.Annotations[cohortLeaseKey(c.NodeName)] != c.authorityDigest() {
+		return errors.New("log cohort receiver cannot prove the predecessor exclusion")
+	}
+	return ctx.Err()
+}
+
+// A bounded key avoids Kubernetes' length limit for unusually long node names.
+func cohortLeaseKey(node string) string {
+	return "fugue.pro/log-cohort-" + checkpointPayloadDigest([]byte(node))[:48]
+}
+
+func (c logCheckpointCohort) authorityDigest() string {
+	raw, _ := json.Marshal(c) // All fields are strings.
+	return checkpointPayloadDigest(raw)
+}
+
+// ActivateKubernetesLogCheckpointReceiver is a maintenance operation. Both
+// collectors must be stopped before invocation. It first withdraws source
+// ownership in the predecessor, then activates the exact reserved receiver.
+// If the second CAS fails, only that step can be resumed; never restore v1.
+func ActivateKubernetesLogCheckpointReceiver(ctx context.Context, namespace, predecessorName, sourceDirectory, receiverName, receiverDirectory, receiverUID, leaseUID, revision, pointer, nodeName, nodeUID string) error {
+	if predecessorName == receiverName || sourceDirectory == "" || receiverDirectory == "" || sourceDirectory == receiverDirectory {
+		return errors.New("cohort activation needs separate predecessor and receiver custody")
+	}
+	cfg, err := rest.InClusterConfig()
+	if err != nil {
+		return err
+	}
+	coordination, err := coordinationclient.NewForConfig(cfg)
+	if err != nil {
+		return err
+	}
+	core, err := coreclient.NewForConfig(cfg)
+	if err != nil {
+		return err
+	}
+	leases := coordination.Leases(namespace)
+	predecessor, err := newLogCheckpoint(leases, namespace, predecessorName)
+	if err != nil {
+		return err
+	}
+	receiver, err := newLogCheckpoint(leases, namespace, receiverName)
+	if err != nil {
+		return err
+	}
+	predecessor.directory, receiver.directory = sourceDirectory, receiverDirectory
+	binding := logCheckpointSeedBinding{LeaseUID: types.UID(leaseUID), ResourceVersion: revision, Pointer: pointer, NodeName: nodeName, NodeUID: types.UID(nodeUID)}
+	return receiver.activateCohort(ctx, predecessor, core.Nodes(), types.UID(receiverUID), binding)
+}
+
+func (s *logCheckpoint) activateCohort(ctx context.Context, predecessor *logCheckpoint, nodes checkpointSeedNodeReader, receiverUID types.UID, binding logCheckpointSeedBinding) error {
+	if err := binding.validate(); err != nil {
+		return err
+	}
+	if s.directory == "" || predecessor.directory == "" || s.directory == predecessor.directory {
+		return errors.New("cohort activation requires distinct retained directories")
+	}
+	unlockSource, err := predecessor.lockCheckpointDirectory()
+	if err != nil {
+		return err
+	}
+	defer unlockSource()
+	unlockReceiver, err := s.lockCheckpointDirectory()
+	if err != nil {
+		return err
+	}
+	defer unlockReceiver()
+	seed, err := predecessor.readStagedCohortSeed()
+	if err != nil {
+		return err
+	}
+	state, err := decodeCohortSeed(seed, binding)
+	if err != nil {
+		return err
+	}
+	c := logCheckpointCohort{
+		NodeName: binding.NodeName, NodeUID: binding.NodeUID,
+		PredecessorName: predecessor.name, PredecessorUID: binding.LeaseUID,
+		ReceiverName: s.name, ReceiverUID: receiverUID, Seed: checkpointPayloadDigest(seed),
+	}
+	if !c.valid() || state.Receiver != nil {
+		return errors.New("invalid log cohort activation identities")
+	}
+	nodeMatches := func() bool {
+		node, err := nodes.Get(ctx, c.NodeName, metav1.GetOptions{})
+		return err == nil && node != nil && node.Name == c.NodeName && node.UID == c.NodeUID && node.DeletionTimestamp == nil && ctx.Err() == nil
+	}
+	if !nodeMatches() {
+		return errors.New("log cohort node no longer matches its declared incarnation")
+	}
+	source, err := predecessor.client.Get(ctx, predecessor.name, metav1.GetOptions{})
+	if err != nil || source == nil || source.UID != c.PredecessorUID {
+		return errors.New("could not verify the predecessor Lease")
+	}
+	receiver, err := s.client.Get(ctx, s.name, metav1.GetOptions{})
+	if err != nil || receiver == nil || receiver.UID != receiverUID || receiver.ResourceVersion == "" {
+		return errors.New("could not verify the receiver Lease")
+	}
+	checkSource := func(l *coordinationv1.Lease) bool {
+		if l == nil || l.UID != c.PredecessorUID ||
+			l.Annotations[logCheckpointCohortAnnotation] != logCheckpointCohortFormat || l.Annotations[cohortLeaseKey(c.NodeName)] != c.authorityDigest() {
+			return false
+		}
+		committed, err := predecessor.readCommittedCheckpoint(l)
+		return err == nil && committed.Version == 2 && committed.Receiver == nil && committed.Cohorts[c.NodeName] == c
+	}
+	sourceWithdrawn := checkSource(source)
+	if receiver.Annotations[logCheckpointCohortAnnotation] == logCheckpointCohortFormat {
+		committed, err := s.readCommittedCheckpoint(receiver)
+		if sourceWithdrawn && err == nil && committed.Receiver != nil && *committed.Receiver == c {
+			return nil
+		}
+		return errors.New("log cohort receiver already contains different activation state")
+	}
+	staged := receiver.Annotations[logCheckpointSeedPointerAnnotation]
+	if receiver.Spec.HolderIdentity == nil || *receiver.Spec.HolderIdentity != "" ||
+		receiver.Annotations[logCheckpointAnnotation] != "" || receiver.Annotations[logCheckpointPointerAnnotation] != "" ||
+		receiver.Annotations[logCheckpointCohortAnnotation] != "" || receiver.Annotations[logCheckpointSeedOriginAnnotation] != c.Seed ||
+		staged == "" {
+		return errors.New("log cohort receiver is not the exact prepared, unowned reservation")
+	}
+	var envelope logCheckpointSeed
+	if err := json.Unmarshal(seed, &envelope); err != nil {
+		return err
+	}
+	raw, err := s.readDiskCheckpoint(staged)
+	if err != nil || !bytes.Equal(raw, envelope.Progress) {
+		return errors.New("log cohort receiver's prepared bytes changed")
+	}
+	// Validate and durably stage the inactive receiver slot first. A failed
+	// predecessor CAS leaves both committed frontiers and selections intact.
+	receiverState := state
+	receiverState.Version, receiverState.Cohorts, receiverState.Receiver = 2, nil, &c
+	nextReceiver, err := s.stageCheckpointState(receiver, staged, receiverState)
+	if err != nil {
+		return err
+	}
+	if !sourceWithdrawn {
+		if !binding.matchesReleasedLease(source) || state.Cohorts[c.NodeName] != (logCheckpointCohort{}) ||
+			source.Annotations[cohortLeaseKey(c.NodeName)] != "" {
+			return errors.New("predecessor must be unchanged and explicitly released")
+		}
+		sourceState := state
+		sourceState.Version, sourceState.Cohorts = 2, maps.Clone(state.Cohorts)
+		if sourceState.Cohorts == nil {
+			sourceState.Cohorts = make(map[string]logCheckpointCohort)
+		}
+		sourceState.Cohorts[c.NodeName] = c
+		// Compaction is not needed here: if the authority cannot fit without
+		// modifying the exact progress, continue running the predecessor.
+		nextSource, err := predecessor.stageCheckpointState(source, binding.Pointer, sourceState)
+		if err != nil {
+			return err
+		}
+		nextSource.Annotations[cohortLeaseKey(c.NodeName)] = c.authorityDigest()
+		if !nodeMatches() {
+			return errors.New("node incarnation changed before source withdrawal")
+		}
+		updated, err := predecessor.client.Update(ctx, nextSource, metav1.UpdateOptions{})
+		if err != nil {
+			return err
+		}
+		if !checkSource(updated) {
+			return errors.New("predecessor withdrawal has no matching readback")
+		}
+	}
+	if !nodeMatches() {
+		return errors.New("node incarnation changed before receiver activation")
+	}
+	current, err := predecessor.client.Get(ctx, predecessor.name, metav1.GetOptions{})
+	if err != nil || !checkSource(current) {
+		return errors.New("predecessor no longer proves the receiver exclusion")
+	}
+	delete(nextReceiver.Annotations, logCheckpointSeedOriginAnnotation)
+	delete(nextReceiver.Annotations, logCheckpointSeedPointerAnnotation)
+	updated, err := s.client.Update(ctx, nextReceiver, metav1.UpdateOptions{})
+	if err != nil {
+		return err
+	}
+	if updated == nil || updated.UID != c.ReceiverUID || updated.Spec.HolderIdentity == nil || *updated.Spec.HolderIdentity != "" ||
+		updated.Annotations[logCheckpointPointerAnnotation] != nextReceiver.Annotations[logCheckpointPointerAnnotation] ||
+		updated.Annotations[logCheckpointCohortAnnotation] != logCheckpointCohortFormat {
+		return errors.New("receiver activation has no matching readback")
+	}
+	return nil
+}
+
+func (s *logCheckpoint) stageCheckpointState(lease *coordinationv1.Lease, previous string, state logCheckpointState) (*coordinationv1.Lease, error) {
+	raw, err := json.Marshal(state)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := decodeLogCheckpoint(string(raw)); err != nil {
+		return nil, err
+	}
+	next := lease.DeepCopy()
+	next.Annotations[logCheckpointPointerAnnotation] = previous
+	pointer, err := s.stageDiskCheckpoint(next, raw)
+	if err != nil {
+		return nil, err
+	}
+	next.Annotations[logCheckpointPointerAnnotation] = pointer
+	next.Annotations[logCheckpointCohortAnnotation] = logCheckpointCohortFormat
+	return next, nil
+}

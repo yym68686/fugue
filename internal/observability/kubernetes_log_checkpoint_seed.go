@@ -216,6 +216,15 @@ func readPrivateCohortSeed(root *os.Root) ([]byte, error) {
 	return raw, nil
 }
 
+func (s *logCheckpoint) readStagedCohortSeed() ([]byte, error) {
+	root, err := os.OpenRoot(s.directory)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return readPrivateCohortSeed(root)
+}
+
 // StageKubernetesLogCheckpointCohortSeed is a maintenance operation. It
 // neither changes ownership nor starts a collector. Store the result on the
 // retained volume, not stdout or a shared artifact store.
