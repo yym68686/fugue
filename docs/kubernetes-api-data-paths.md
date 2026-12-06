@@ -117,8 +117,8 @@ even if the receiver has since advanced its checkpoint. If the receiver
 was never granted authority, `cancel-withdrawn-log-checkpoint-source`
 takes the same arguments as withdrawal and needs only the predecessor
 volume. It cancels the receiver reservation before restoring old selection.
-This does not deploy the courier, release jobs, or post-grant handback;
-do not select this route until those have been rehearsed on separate nodes.
+This does not deploy the courier or release jobs; do not select this route
+until both directions have been rehearsed on separate nodes.
 
 `activate-log-checkpoint-receiver` takes the same arguments as preparation.
 It requires the stopped, explicitly released predecessor at the exact
@@ -146,6 +146,25 @@ on the selected node. A v1 telemetry image cannot read v2 and must not be
 used as a rollback after activation. Do not clear the exclusion to roll
 back: the receiver may already have advanced the cursor. Any return of the
 cohort to the predecessor needs a fenced transfer of that latest progress.
+
+After a grant, the rollback path is
+`retire-log-checkpoint-receiver PREDECESSOR_LEASE RECEIVER_LEASE_UID
+RECEIVER_RELEASED_RESOURCE_VERSION RECEIVER_POINTER NODE_NAME NODE_UID`
+on the receiver's original volume, then
+`restore-log-checkpoint-cohort RECEIVER_LEASE SEED_DIRECTORY
+RECEIVER_LEASE_UID RECEIVER_RELEASED_RESOURCE_VERSION RECEIVER_POINTER
+NODE_NAME NODE_UID` on the predecessor volume. The first job must use the
+same journal mount and bound as the receiver. It takes the journal lock,
+rejects a missing or nonempty journal, saves the final capsule privately
+and retires the exact receiver Lease before the predecessor can resume.
+Keep the receiver and predecessor stopped at their respective CAS stages.
+An interrupted predecessor CAS leaves the cohort excluded until the same
+retirement capsule is imported. Neither command authorizes a different
+node incarnation or Lease. The restore preserves the other cohorts and
+merges cursor state conservatively: where the source identity cannot be
+attributed and the frontiers disagree, it replays from the earlier
+inclusive position and exposes any unproved retention interval. It is not
+an exactly-once transfer. Do not switch to an image unable to read v2.
 
 For a single-node canary on the incumbent collector's host,
 `FUGUE_TELEMETRY_LOG_OTHER_NODES_VIA_API=true` retains the full inventory,

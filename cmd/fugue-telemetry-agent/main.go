@@ -169,6 +169,10 @@ func runCheckpointMaintenance(ctx context.Context, cfg observability.Config, arg
 		return observability.CancelKubernetesLogCheckpointReceiver(ctx, ns, name, dir, args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8])
 	case len(args) == 8 && args[0] == "cancel-withdrawn-log-checkpoint-source":
 		return observability.CancelWithdrawnKubernetesLogCheckpointSource(ctx, ns, name, dir, args[1], args[2], args[3], args[4], args[5], args[6], args[7])
+	case len(args) == 7 && args[0] == "retire-log-checkpoint-receiver":
+		return observability.RetireKubernetesLogCheckpointReceiver(ctx, cfg, args[1], args[2], args[3], args[4], args[5], args[6])
+	case len(args) == 8 && args[0] == "restore-log-checkpoint-cohort":
+		return observability.RestoreKubernetesLogCheckpointCohort(ctx, cfg, args[1], args[2], args[3], args[4], args[5], args[6], args[7])
 	default:
 		return errors.New("unsupported telemetry agent arguments")
 	}

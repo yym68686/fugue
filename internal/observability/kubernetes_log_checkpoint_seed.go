@@ -295,6 +295,10 @@ func (s *logCheckpoint) stageCohortSeed(ctx context.Context, binding logCheckpoi
 	if err != nil {
 		return err
 	}
+	return s.persistCohortSeedLocked(ctx, binding, seed, binding.matchesReleasedLease)
+}
+
+func (s *logCheckpoint) persistCohortSeedLocked(ctx context.Context, binding logCheckpointSeedBinding, seed []byte, matches func(*coordinationv1.Lease) bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -328,8 +332,8 @@ func (s *logCheckpoint) stageCohortSeed(ctx context.Context, binding logCheckpoi
 		return err
 	}
 	lease, err := s.client.Get(ctx, s.name, metav1.GetOptions{})
-	if err != nil || ctx.Err() != nil || !binding.matchesReleasedLease(lease) {
-		return errors.New("log checkpoint predecessor changed before seed publication")
+	if err != nil || ctx.Err() != nil || !matches(lease) {
+		return errors.New("log checkpoint Lease changed before seed publication")
 	}
 	// Do not replace a published seed that a receiver might be verifying.
 	if err := root.Link(scratchName, name); errors.Is(err, os.ErrExist) {

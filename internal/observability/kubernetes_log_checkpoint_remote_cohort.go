@@ -158,6 +158,9 @@ func (r *logCheckpoint) grantRemoteCohort(ctx context.Context, s *logCheckpoint,
 	if err != nil || current == nil || current.UID != uid {
 		return errors.New("cannot verify the remote log receiver Lease")
 	}
+	if current.Annotations[logCheckpointCohortCancelled] != "" {
+		return errors.New("remote log receiver has been retired or cancelled")
+	}
 	// The binding is recorded atomically with the grant. A restarted or
 	// running collector may already have overwritten the original seed slot.
 	bindingID := cohortSeedFilename(b)

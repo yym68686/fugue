@@ -19,6 +19,8 @@ func TestCheckpointMaintenanceRejectsMalformedCommand(t *testing.T) {
 		{"activate-log-checkpoint-receiver"},
 		{"cancel-prepared-log-checkpoint-receiver"},
 		{"cancel-withdrawn-log-checkpoint-source"},
+		{"retire-log-checkpoint-receiver"},
+		{"restore-log-checkpoint-cohort"},
 		{"unknown", "a", "b", "c", "d", "e"},
 	} {
 		err := runCheckpointMaintenance(t.Context(), observability.Config{}, args)

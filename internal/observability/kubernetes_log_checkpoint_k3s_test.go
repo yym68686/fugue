@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -47,7 +48,7 @@ func TestRemoteCohortOnDisposableK3s(t *testing.T) {
 		t.Fatalf("missing disposable namespace label: %v", err)
 	}
 	api := client.CoordinationV1().Leases(namespace)
-	for _, scenario := range []string{"grant", "cancel"} {
+	for _, scenario := range []string{"grant", "cancel", "handback"} {
 		t.Run(scenario, func(t *testing.T) {
 			privateDir := func() string {
 				t.Helper()
@@ -134,10 +135,13 @@ func TestRemoteCohortOnDisposableK3s(t *testing.T) {
 			if err := grant(); err != nil {
 				t.Fatal(err)
 			}
+			receiver.requireReceiver = true
 			state, acquired, err := receiver.acquire(ctx, now)
 			if err != nil || !acquired || !reflect.DeepEqual(seedState.Sources, state.Sources) {
 				t.Fatalf("could not reacquire exact receiver progress: %v", err)
 			}
+			newKey := logCheckpointKey("new-incarnation-on-receiver")
+			state.Sources[newKey] = logCheckpointPosition{Time: now.UnixNano(), Visited: now.Unix()}
 			if err := receiver.save(ctx, state, now, true); err != nil {
 				t.Fatal(err)
 			}
@@ -148,6 +152,35 @@ func TestRemoteCohortOnDisposableK3s(t *testing.T) {
 			// old process cannot renew its unscoped ownership.
 			if err := source.save(ctx, seedState, now, false); !errors.Is(err, errLogCheckpointOwnership) {
 				t.Fatalf("stale predecessor could revise the checkpoint: %v", err)
+			}
+			if scenario != "handback" {
+				return
+			}
+			final := handbackBinding(string(lease.UID), receiver.lease.ResourceVersion, receiver.lease.Annotations[logCheckpointPointerAnnotation], b.NodeName, string(b.NodeUID))
+			journal := filepath.Join(receiver.directory, "journal")
+			if err := os.Mkdir(journal, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := receiver.retireForHandback(ctx, &sourceView, receiver.nodes, final, journal, 8<<20); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := api.Update(ctx, receiver.lease, metav1.UpdateOptions{}); !apierrors.IsConflict(err) {
+				t.Fatalf("real Kubernetes accepted a stale receiver after retirement: %v", err)
+			}
+			capsule, err := receiver.readStagedCohortSeed(final)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := source.restoreHandback(ctx, &receiverView, receiver.nodes, final, capsule); err != nil {
+				t.Fatal(err)
+			}
+			live, err := api.Get(ctx, source.name, metav1.GetOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := source.readCommittedCheckpoint(live)
+			if err != nil || len(got.Cohorts) != 0 || got.Sources[newKey].Time != state.Sources[newKey].Time {
+				t.Fatalf("handback did not restore the receiver's final progress: %v", err)
 			}
 		})
 	}
