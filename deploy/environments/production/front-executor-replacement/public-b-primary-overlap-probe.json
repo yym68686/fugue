@@ -1,0 +1,49 @@
+{
+  "schema": "fugue.front-executor-probe-replacement/v1",
+  "service": "fugue-front-probe-public-b-primary",
+  "serviceUID": "ed787ee0-e869-4adb-8c11-b7be1cabbabb",
+  "address": "15.204.94.71",
+  "expectedGeneration": 7,
+  "generation": 8,
+  "rollbackGeneration": 9,
+  "verificationSeconds": 60,
+  "candidateAuthority": "node-worker-v1",
+  "candidateImageDigest": "sha256:b601d4f458c58511dcd4ae563235ac715a41d21fdf4fc7fbbe6fc2c5293143b7",
+  "candidateDiagnostic": {
+    "renewerImage": "ghcr.io/yym68686/fugue-observation-identity@sha256:b0ea42ed96f2559d282efebc41c484b954ff2be1f68c32ba67a6f42c7927ea76",
+    "trustConfigMap": "fugue-observation-identity-r1"
+  },
+  "probePort": 15443,
+  "servingSource": {
+    "service": "fugue-front-serving-public-b-primary",
+    "serviceUID": "50247fef-fbe9-43db-b5c4-5cf6f09e146f",
+    "generation": 12,
+    "podUID": "88445ca7-7576-4bdf-9aab-7e47f5307300"
+  },
+  "observation": {
+    "schema": "fugue.front-observation/v1",
+    "namespace": "fugue-system",
+    "node": "vps-591f4447",
+    "group": "edge-group-country-us",
+    "legacySelector": {
+      "app.kubernetes.io/component": "edge-client-front-public-b-primary-quality",
+      "app.kubernetes.io/instance": "fugue",
+      "app.kubernetes.io/name": "fugue",
+      "fugue.io/edge-node": "vps-591f4447"
+    },
+    "candidateSelector": {
+      "app.kubernetes.io/component": "edge-client-front-public-b-primary-drain",
+      "app.kubernetes.io/instance": "fugue",
+      "app.kubernetes.io/name": "fugue",
+      "fugue.io/edge-node": "vps-591f4447"
+    },
+    "candidateSource": "56f10bed4aea32fa2d1dec721900f72429e2af60",
+    "activationPath": "/var/lib/fugue-edge-front/activation.json",
+    "probes": [
+      {"host": "api.fugue.pro", "path": "/"},
+      {"host": "fugue.pro", "path": "/"}
+    ],
+    "samples": 3,
+    "intervalSeconds": 10
+  }
+}
