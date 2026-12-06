@@ -110,11 +110,13 @@ func (s *Server) sweepStorageMaintenance(ctx context.Context) {
 			runJob = s.storageMaintenanceExecutor(queue).Run
 		}
 		runner := storagemaintenance.Runner{
-			Store:                  queue,
-			Workspaces:             s.store,
-			WithExecution:          func(_ context.Context, run func(bool) error) error { return run(includeBackup) },
-			RunJob:                 runJob,
-			RunWorkspaceRetirement: s.runWorkspaceRetirement,
+			Store:         queue,
+			Workspaces:    s.store,
+			WithExecution: func(_ context.Context, run func(bool) error) error { return run(includeBackup) },
+			RunJob:        runJob,
+			RunWorkspaceRetirement: func(ctx context.Context, job *model.StorageMaintenanceJob) (map[string]any, error) {
+				return storagemaintenance.RunWorkspaceRetirement(ctx, queue, job)
+			},
 		}
 		return runner.Sweep(pass)
 	})

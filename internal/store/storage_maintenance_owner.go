@@ -92,6 +92,42 @@ func (q APIStorageMaintenanceQueue) SaveStorageMaintenanceJob(job model.StorageM
 	return saveStorageMaintenanceJob(q.ctx, q.conn, job, observed)
 }
 
+// The reference lock has its own connection so that losing the election does
+// not immediately release it around an in-flight object-store request. Check
+// the election before entering; this cannot cancel a request already sent.
+func (q APIStorageMaintenanceQueue) WithDataReferenceLock(ctx context.Context, run func() error) (bool, error) {
+	if run == nil {
+		return false, ErrInvalidInput
+	}
+	return q.Store.WithDataReferenceLock(ctx, func() error {
+		if err := q.conn.PingContext(ctx); err != nil {
+			return err
+		}
+		return run()
+	})
+}
+
+func (q APIStorageMaintenanceQueue) ReleaseDataWorkspaceRetirement(job model.StorageMaintenanceJob) (model.StorageMaintenanceJob, error) {
+	ctx, cancel := context.WithTimeout(q.ctx, 30*time.Second)
+	defer cancel()
+	locked, err := q.WithDataReferenceLock(ctx, func() error {
+		var err error
+		job, err = releaseDataWorkspaceRetirement(ctx, q.conn, job)
+		return err
+	})
+	if err == nil && !locked {
+		err = ErrConflict
+	}
+	return job, err
+}
+
+// The caller holds the reference lock through the final reference check.
+func (q APIStorageMaintenanceQueue) FinalizeDataWorkspaceRetirementLocked(job model.StorageMaintenanceJob) error {
+	ctx, cancel := context.WithTimeout(q.ctx, 30*time.Second)
+	defer cancel()
+	return finalizeDataWorkspaceRetirement(ctx, q.conn, job)
+}
+
 func (q APIStorageMaintenanceQueue) ReconcileBackupRetention(policyID string) error {
 	if !q.includeBackup {
 		return ErrConflict

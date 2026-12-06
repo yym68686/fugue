@@ -67,9 +67,14 @@ func (f *idleTransferFixture) GetDataTransfer(string) (model.DataTransfer, error
 	return f.transfer, nil
 }
 
-func (f *idleTransferFixture) UpdateDataTransfer(v model.DataTransfer) (model.DataTransfer, error) {
+func (f *idleTransferFixture) CancelIdleDataTransfer(id string, observed, _, now time.Time) (model.DataTransfer, error) {
+	v := f.transfer
+	if id != v.ID || !observed.Equal(v.UpdatedAt) {
+		return model.DataTransfer{}, fmt.Errorf("stale transfer observation")
+	}
 	f.updates++
-	v.UpdatedAt = v.UpdatedAt.Add(time.Second)
+	v.Status, v.ErrorCode = model.DataTransferStatusCanceled, "idle_retired"
+	v.UpdatedAt = now
 	f.transfer = v
 	return v, nil
 }

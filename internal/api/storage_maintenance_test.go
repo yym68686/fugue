@@ -3,6 +3,7 @@ package api
 import (
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/store"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -38,8 +39,13 @@ func TestStorageMaintenanceRequiresAdminAndPersistsPreview(t *testing.T) {
 	if err != nil || len(jobs) != 1 || jobs[0].Execute || jobs[0].Status != "queued" {
 		t.Fatalf("jobs %+v %v", jobs, err)
 	}
-	result, err := s.storageMaintenanceExecutor(db).Run(t.Context(), model.StorageMaintenanceJob{Kind: "retention"})
-	if err != nil || result["preview"] != true {
-		t.Fatalf("preview %+v %v", result, err)
+	if err := db.WithAPIStorageMaintenance(t.Context(), func(queue store.APIStorageMaintenanceQueue, _ bool) error {
+		result, err := s.storageMaintenanceExecutor(queue).Run(t.Context(), model.StorageMaintenanceJob{Kind: "retention"})
+		if err != nil || result["preview"] != true {
+			t.Fatalf("preview %+v %v", result, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

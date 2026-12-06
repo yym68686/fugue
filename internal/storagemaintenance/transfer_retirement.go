@@ -13,7 +13,7 @@ import (
 type IdleTransferStore interface {
 	ListIdleDataTransferIDs(context.Context, time.Time, time.Time) ([]string, error)
 	GetDataTransfer(string) (model.DataTransfer, error)
-	UpdateDataTransfer(model.DataTransfer) (model.DataTransfer, error)
+	CancelIdleDataTransfer(id string, observed, idleBefore, now time.Time) (model.DataTransfer, error)
 	GetDataWorkspace(string, string, bool) (model.DataWorkspace, error)
 	GetDataBackendForUse(string, string, bool) (model.DataBackend, error)
 	ClearIdleDataTransferPlan(string, time.Time) error
@@ -21,7 +21,8 @@ type IdleTransferStore interface {
 
 func RetireIdleDataTransfers(ctx context.Context, db IdleTransferStore, execute bool) (map[string]any, error) {
 	now := time.Now().UTC()
-	ids, err := db.ListIdleDataTransferIDs(ctx, now.Add(-30*24*time.Hour), now)
+	idleBefore := now.Add(-30 * 24 * time.Hour)
+	ids, err := db.ListIdleDataTransferIDs(ctx, idleBefore, now)
 	result := map[string]any{"transfer_ids": ids, "idle_days": 30, "preview": !execute, "retired": 0}
 	if err != nil || !execute {
 		return result, err
@@ -33,20 +34,19 @@ func RetireIdleDataTransfers(ctx context.Context, db IdleTransferStore, execute 
 			return result, err
 		}
 		if t.Status != model.DataTransferStatusCanceled {
-			if !t.UpdatedAt.Before(now.Add(-30*24*time.Hour)) || (t.ExpiresAt != nil && !t.ExpiresAt.Before(now)) {
+			if !t.UpdatedAt.Before(idleBefore) || (t.ExpiresAt != nil && !t.ExpiresAt.Before(now)) {
 				continue
 			}
-			t.Status = model.DataTransferStatusCanceled
-			t.ErrorCode = "idle_retired"
-			t.ErrorMessage = "retired after 30 days without activity; authorization expiry alone does not expire a task"
-			t.FinishedAt = &now
-			t, err = db.UpdateDataTransfer(t)
+			t, err = db.CancelIdleDataTransfer(t.ID, t.UpdatedAt, idleBefore, now)
 			if errors.Is(err, contract.ErrConflict) {
 				continue
 			}
 			if err != nil {
 				return result, err
 			}
+		}
+		if t.ErrorCode != "idle_retired" {
+			continue
 		}
 		if len(t.PlanBlobs) > 0 {
 			w, err := db.GetDataWorkspace(t.WorkspaceID, "", true)

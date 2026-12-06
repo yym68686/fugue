@@ -126,7 +126,7 @@ func TestWorkspaceRetirementPostgresIntegration(t *testing.T) {
 	if !errors.Is(err, ErrDataWorkspaceRetiring) {
 		t.Fatal("app freeze missing", err)
 	}
-	if _, err = s.ReleaseDataWorkspaceRetirement(j); !errors.Is(err, ErrConflict) {
+	if _, err = releaseWorkspaceRetirementForTest(t, s, j); !errors.Is(err, ErrConflict) {
 		t.Fatal("unobserved cache cleanup accepted", err)
 	}
 	tr, err = s.GetDataTransfer(tr.ID)
@@ -137,7 +137,7 @@ func TestWorkspaceRetirementPostgresIntegration(t *testing.T) {
 	if _, err = s.UpdateDataTransfer(tr); err != nil {
 		t.Fatal(err)
 	}
-	j, err = s.ReleaseDataWorkspaceRetirement(j)
+	j, err = releaseWorkspaceRetirementForTest(t, s, j)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestWorkspaceRetirementPostgresIntegration(t *testing.T) {
 	}
 	past := time.Now().Add(-time.Hour)
 	j.WorkspaceRetirement.ReclaimAfter = &past
-	if err = s.FinalizeDataWorkspaceRetirement(j); err != nil {
+	if err = finalizeWorkspaceRetirementForTest(t, s, j); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = s.GetDataWorkspace(w.ID, "", true); !errors.Is(err, ErrNotFound) {

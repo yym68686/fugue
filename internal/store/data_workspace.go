@@ -1094,6 +1094,10 @@ func (s *Store) pgListDataWorkspaces(tenantID, projectID string, platformAdmin b
 func (s *Store) pgGetDataWorkspace(idOrName, tenantID string, platformAdmin bool) (model.DataWorkspace, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	return getDataWorkspace(ctx, s.db, idOrName, tenantID, platformAdmin)
+}
+
+func getDataWorkspace(ctx context.Context, db sqlQueryer, idOrName, tenantID string, platformAdmin bool) (model.DataWorkspace, error) {
 	slug := model.Slugify(idOrName)
 	query := `SELECT id, COALESCE(tenant_id, ''), project_id, name, slug, default_region, storage_backend_id, quota_bytes, used_bytes, assets_json, created_at, updated_at FROM fugue_data_workspaces WHERE (id = $1 OR name = $1 OR slug = $2)`
 	args := []any{idOrName, slug}
@@ -1101,7 +1105,7 @@ func (s *Store) pgGetDataWorkspace(idOrName, tenantID string, platformAdmin bool
 		args = append(args, tenantID)
 		query += ` AND tenant_id = $3`
 	}
-	return workspacetransfer.ScanWorkspace(s.db.QueryRowContext(ctx, query, args...))
+	return workspacetransfer.ScanWorkspace(db.QueryRowContext(ctx, query, args...))
 }
 
 func (s *Store) pgListDataWorkspacesForPrincipal(tenantID, projectID, actorType, actorID string, platformAdmin bool) ([]model.DataWorkspace, error) {
@@ -1461,6 +1465,10 @@ func (s *Store) ListDataTransferSummaries(tenantID, workspaceID string, platform
 func (s *Store) pgListDataTransferRows(tenantID, workspaceID string, platformAdmin, includePlan bool) ([]model.DataTransfer, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	return listDataTransferRows(ctx, s.db, tenantID, workspaceID, platformAdmin, includePlan)
+}
+
+func listDataTransferRows(ctx context.Context, db sqlQueryer, tenantID, workspaceID string, platformAdmin, includePlan bool) ([]model.DataTransfer, error) {
 	query := `SELECT id, COALESCE(tenant_id, ''), workspace_id, snapshot_id, version, message, direction, status, source, target, manifest_json, plan_blobs_json, part_size, expires_at, bytes_total, bytes_done, files_total, files_done, error_code, error_message, created_at, updated_at, started_at, finished_at, prewarm_cache_json FROM fugue_data_transfers`
 	if !includePlan {
 		query = strings.Replace(query, "manifest_json, plan_blobs_json", "'{}'::jsonb, '[]'::jsonb", 1)
@@ -1479,7 +1487,7 @@ func (s *Store) pgListDataTransferRows(tenantID, workspaceID string, platformAdm
 		query += ` WHERE ` + strings.Join(conds, " AND ")
 	}
 	query += ` ORDER BY updated_at DESC`
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, mapDBErr(err)
 	}

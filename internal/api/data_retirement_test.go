@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fugue/internal/auth"
 	"fugue/internal/model"
+	"fugue/internal/storagemaintenance"
 	"fugue/internal/store"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,18 @@ import (
 	"testing"
 	"time"
 )
+
+var errWorkspaceRetirementPending = storagemaintenance.ErrWorkspaceRetirementPending
+
+func (s *Server) runWorkspaceRetirement(ctx context.Context, j *model.StorageMaintenanceJob) (map[string]any, error) {
+	var result map[string]any
+	err := s.store.WithAPIWorkspaceMaintenance(ctx, func(queue store.APIStorageMaintenanceQueue, _ bool) error {
+		var err error
+		result, err = storagemaintenance.RunWorkspaceRetirement(ctx, queue, j)
+		return err
+	})
+	return result, err
+}
 
 func retirementAPIFixture(t *testing.T) (*Server, *store.Store, model.DataWorkspace, string) {
 	t.Helper()

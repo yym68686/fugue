@@ -39,7 +39,7 @@ func TestWorkspaceRetirementWaitsForObservedCacheCleanupAndReleaseClock(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.ReleaseDataWorkspaceRetirement(j); !errors.Is(err, ErrConflict) {
+	if _, err = releaseWorkspaceRetirementForTest(t, s, j); !errors.Is(err, ErrConflict) {
 		t.Fatalf("cache cleanup not awaited: %v", err)
 	}
 	if j.WorkspaceRetirement.Phase != "evicting" || j.WorkspaceRetirement.ReclaimAfter != nil {
@@ -54,14 +54,14 @@ func TestWorkspaceRetirementWaitsForObservedCacheCleanupAndReleaseClock(t *testi
 		t.Fatalf("cleanup completion blocked by freeze: %v", err)
 	}
 	start := time.Now()
-	j, err = s.ReleaseDataWorkspaceRetirement(j)
+	j, err = releaseWorkspaceRetirementForTest(t, s, j)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if j.WorkspaceRetirement.ReclaimAfter == nil || j.WorkspaceRetirement.ReclaimAfter.Before(start.Add(DataRetirementGrace)) {
 		t.Fatal("grace did not start at reference release")
 	}
-	if err = s.FinalizeDataWorkspaceRetirement(j); !errors.Is(err, ErrConflict) {
+	if err = finalizeWorkspaceRetirementForTest(t, s, j); !errors.Is(err, ErrConflict) {
 		t.Fatalf("early finalization: %v", err)
 	}
 	snaps, err := s.ListDataSnapshots(w.ID, false)
@@ -97,7 +97,7 @@ func TestWorkspaceRetirementPreservesReferencesDuringGrace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	j, err = s.ReleaseDataWorkspaceRetirement(j)
+	j, err = releaseWorkspaceRetirementForTest(t, s, j)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -632,6 +632,20 @@ releases and allowed rollback images enforce this record; a pre-fence rollback
 is not eligible. Existing queue leases, retirement cursors, and retry state
 remain the recovery source.
 
+The scheduler advances workspace retirement through its locked queue. The
+snapshot release and grace checkpoint commit together on the elected
+PostgreSQL session, as does the final workspace metadata deletion. Losing
+that session prevents the old pass from committing either transition through
+the connection pool. A separate reference lock still protects the
+shared-reference checks around object deletion. This does not fence a
+provider request already in flight, and does not transfer ownership or make
+an old API lacking these changes safe to roll back to after a future transfer.
+
+Idle transfer cancellation and plan cleanup also write through that session.
+Cancellation only changes an observed, still-idle upload or download; it
+leaves the multipart handles in place until provider cleanup succeeds. A
+replacement can retry the original abort without issuing a new transfer.
+
 The workspace-maintenance standby schema installs only the transfer-expiry
 queue capability. The worker-side queue runner claims and completes a job
 on the same session that holds the legacy maintenance lock, with an exact job

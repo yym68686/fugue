@@ -12,6 +12,174 @@ import (
 
 const testBackupMaintenanceOwnerKey = "backup-maintenance-writer/v1"
 
+func releaseWorkspaceRetirementForTest(t *testing.T, db *Store, job model.StorageMaintenanceJob) (model.StorageMaintenanceJob, error) {
+	t.Helper()
+	err := db.WithAPIWorkspaceMaintenance(t.Context(), func(q APIStorageMaintenanceQueue, _ bool) error {
+		var err error
+		job, err = q.ReleaseDataWorkspaceRetirement(job)
+		return err
+	})
+	return job, err
+}
+
+func finalizeWorkspaceRetirementForTest(t *testing.T, db *Store, job model.StorageMaintenanceJob) error {
+	t.Helper()
+	return db.WithAPIWorkspaceMaintenance(t.Context(), func(q APIStorageMaintenanceQueue, _ bool) error {
+		locked, err := q.WithDataReferenceLock(t.Context(), func() error {
+			return q.FinalizeDataWorkspaceRetirementLocked(job)
+		})
+		if err == nil && !locked {
+			return ErrConflict
+		}
+		return err
+	})
+}
+
+func TestPostgresWorkspaceRetirementCannotCommitAfterMaintenanceSessionDies(t *testing.T) {
+	const fixture = "workspace-retirement-session-loss"
+	api := newStoreTestDatabase(t, fixture)
+	peer := newStoreTestDatabase(t, fixture)
+	tenant, err := api.CreateTenant("retirement-fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace, err := api.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "dataset"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := api.BeginDataWorkspaceRetirement(workspace, model.DataWorkspaceRetirementOptions{}, "api-key", "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	err = api.WithAPIWorkspaceMaintenance(ctx, func(q APIStorageMaintenanceQueue, _ bool) error {
+		var pid int
+		if err := q.conn.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+			return err
+		}
+		var ended bool
+		if err := peer.db.QueryRowContext(ctx, "SELECT pg_terminate_backend($1,5000)", pid).Scan(&ended); err != nil {
+			return err
+		}
+		if !ended {
+			t.Fatal("the fixture did not terminate the election session")
+		}
+		if locked, err := peer.WithAdvisoryLock(ctx, storageMaintenanceLock, func() error {
+			if _, err := q.ReleaseDataWorkspaceRetirement(job); err == nil {
+				t.Fatal("stale API released the workspace on another session")
+			}
+			if locked, err := q.WithDataReferenceLock(ctx, func() error {
+				t.Fatal("stale API entered another reference critical section")
+				return nil
+			}); err == nil {
+				t.Fatalf("stale API did not report loss of its election: refLockAcquired=%v", locked)
+			}
+			past := time.Now().Add(-time.Hour)
+			final := job
+			retirement := *job.WorkspaceRetirement
+			retirement.ReclaimAfter = &past
+			final.WorkspaceRetirement = &retirement
+			// Simulate a finalizer already inside the callback when the
+			// PostgreSQL session vanished.
+			if err := q.FinalizeDataWorkspaceRetirementLocked(final); !errors.Is(err, sql.ErrConnDone) {
+				t.Fatalf("stale API attempted finalization on another session: %v", err)
+			}
+			return nil
+		}); err != nil || !locked {
+			t.Fatalf("replacement cannot acquire the election: held=%v err=%v", locked, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peer.GetDataWorkspace(workspace.ID, "", true); err != nil {
+		t.Fatal("stale API removed workspace metadata:", err)
+	}
+	if observed, err := peer.GetStorageMaintenanceJob(job.ID); err != nil || observed.WorkspaceRetirement.Phase != "evicting" {
+		t.Fatalf("stale API changed retirement intent: %+v, %v", observed, err)
+	}
+	if resumed, err := releaseWorkspaceRetirementForTest(t, peer, job); err != nil || resumed.WorkspaceRetirement.Phase != "grace" {
+		t.Fatalf("replacement could not resume the persisted intent: %+v, %v", resumed, err)
+	}
+}
+
+func TestPostgresWorkspaceIdleCleanupOnlyAdvancesTheObservedTransfer(t *testing.T) {
+	api := newStoreTestDatabase(t, "")
+	ctx := t.Context()
+	tenant, err := api.CreateTenant("idle-transfer-fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := api.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "dataset"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	before := now.Add(-30 * 24 * time.Hour)
+	old := before.Add(-time.Hour)
+	plan := []model.DataTransferPlanBlob{{ObjectKey: "fixture", UploadID: "fixture-upload"}}
+	create := func(direction, status string, expires *time.Time) model.DataTransfer {
+		t.Helper()
+		transfer, err := api.CreateDataTransfer(model.DataTransfer{WorkspaceID: ws.ID, Direction: direction, Status: status, ExpiresAt: expires, PlanBlobs: plan})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := api.db.ExecContext(ctx, "UPDATE fugue_data_transfers SET updated_at=$2 WHERE id=$1", transfer.ID, old); err != nil {
+			t.Fatal(err)
+		}
+		return transfer
+	}
+	eligible := create("upload", "planned", nil)
+	notUpload := create("prewarm", "planned", nil)
+	terminal := create("download", "canceled", nil)
+	activeAuthorization := now.Add(time.Hour)
+	stillAuthorized := create("upload", "planned", &activeAuthorization)
+	if err := api.WithAPIWorkspaceMaintenance(ctx, func(q APIStorageMaintenanceQueue, _ bool) error {
+		for _, id := range []string{notUpload.ID, terminal.ID, stillAuthorized.ID} {
+			if _, err := q.CancelIdleDataTransfer(id, old, before, now); !errors.Is(err, ErrConflict) {
+				t.Fatalf("ineligible transfer was accepted: %v", err)
+			}
+		}
+		if _, err := q.CancelIdleDataTransfer(eligible.ID, old.Add(-time.Second), before, now); !errors.Is(err, ErrConflict) {
+			t.Fatalf("stale observation was accepted: %v", err)
+		}
+		if err := q.ClearIdleDataTransferPlan(terminal.ID, old); !errors.Is(err, ErrConflict) {
+			t.Fatalf("plan from a different cancellation was cleared: %v", err)
+		}
+		retired, err := q.CancelIdleDataTransfer(eligible.ID, old, before, now)
+		if err != nil || retired.Status != "canceled" || retired.ErrorCode != "idle_retired" || len(retired.PlanBlobs) != 1 {
+			t.Fatalf("cancellation lost the cleanup handle: %+v, %v", retired, err)
+		}
+		var pid int
+		if err := q.conn.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+			return err
+		}
+		var ended bool
+		if err := api.db.QueryRowContext(ctx, "SELECT pg_terminate_backend($1,5000)", pid).Scan(&ended); err != nil {
+			return err
+		}
+		if !ended {
+			t.Fatal("the fixture did not terminate the election session")
+		}
+		if err := q.ClearIdleDataTransferPlan(retired.ID, retired.UpdatedAt); err == nil {
+			t.Fatalf("stale executor could clear a plan: %v", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := api.WithAPIWorkspaceMaintenance(ctx, func(q APIStorageMaintenanceQueue, _ bool) error {
+		return q.ClearIdleDataTransferPlan(eligible.ID, now)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if transfer, err := api.GetDataTransfer(eligible.ID); err != nil || len(transfer.PlanBlobs) != 0 || transfer.ErrorCode != "idle_retired" {
+		t.Fatalf("replacement did not finish the original cancellation: %+v, %v", transfer, err)
+	}
+}
+
 func TestPostgresStorageMaintenanceOwnerPreservesIntents(t *testing.T) {
 	const fixture = "storage-maintenance-owner"
 	api := newStoreTestDatabase(t, fixture)

@@ -2,11 +2,13 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"time"
+
 	"fugue/internal/model"
 	"fugue/internal/store/contract"
-	"time"
 )
 
 const DataRetirementGrace = contract.DataRetirementGrace
@@ -182,16 +184,16 @@ func (s *Store) BeginDataWorkspaceRetirement(ws model.DataWorkspace, opt model.D
 	})
 }
 
-// All snapshots are soft-deleted together, only after runtime cleanup has been
-// observed. The task's grace clock is saved in the SAME transaction as release.
-func (s *Store) ReleaseDataWorkspaceRetirement(j model.StorageMaintenanceJob) (model.StorageMaintenanceJob, error) {
+// The retirement writer must hold both the maintenance and reference locks.
+// Snapshot release and the grace clock are committed in the same transaction.
+func releaseDataWorkspaceRetirement(ctx context.Context, db *sql.Conn, j model.StorageMaintenanceJob) (model.StorageMaintenanceJob, error) {
 	if j.WorkspaceRetirement == nil {
 		return j, ErrInvalidInput
 	}
 	retCopy := *j.WorkspaceRetirement
 	j.WorkspaceRetirement = &retCopy
-	return dataReferenceMutation(s, func() (model.StorageMaintenanceJob, error) {
-		current, err := s.GetStorageMaintenanceJob(j.ID)
+	return func() (model.StorageMaintenanceJob, error) {
+		current, err := getStorageMaintenanceJob(ctx, db, j.ID)
 		if err != nil {
 			return j, err
 		}
@@ -202,7 +204,7 @@ func (s *Store) ReleaseDataWorkspaceRetirement(j model.StorageMaintenanceJob) (m
 			return current, nil
 		}
 		now := time.Now().UTC()
-		transfers, err := s.ListDataTransferSummaries("", j.ScopeID, true)
+		transfers, err := listDataTransferRows(ctx, db, "", j.ScopeID, true, false)
 		if err != nil {
 			return j, err
 		}
@@ -216,9 +218,7 @@ func (s *Store) ReleaseDataWorkspaceRetirement(j model.StorageMaintenanceJob) (m
 		j.WorkspaceRetirement.ReleasedAt = &now
 		j.WorkspaceRetirement.ReclaimAfter = &after
 		j.UpdatedAt = now
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		tx, err := s.db.BeginTx(ctx, nil)
+		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
 			return j, err
 		}
@@ -227,7 +227,7 @@ func (s *Store) ReleaseDataWorkspaceRetirement(j model.StorageMaintenanceJob) (m
 		if err = tx.QueryRowContext(ctx, `SELECT id FROM fugue_data_workspaces WHERE id=$1 FOR UPDATE`, j.ScopeID).Scan(&id); err != nil {
 			return j, mapDBErr(err)
 		}
-		ws, err := s.GetDataWorkspace(j.ScopeID, "", true)
+		ws, err := getDataWorkspace(ctx, tx, j.ScopeID, "", true)
 		if err != nil {
 			return j, err
 		}
@@ -252,57 +252,47 @@ func (s *Store) ReleaseDataWorkspaceRetirement(j model.StorageMaintenanceJob) (m
 			return j, err
 		}
 		return j, tx.Commit()
-	})
+	}()
 }
 
-func (s *Store) FinalizeDataWorkspaceRetirement(j model.StorageMaintenanceJob) error {
-	_, err := dataReferenceMutation(s, func() (bool, error) { err := s.FinalizeDataWorkspaceRetirementLocked(j); return err == nil, err })
-	return err
-}
-
-// FinalizeDataWorkspaceRetirementLocked must be called while holding
-// DataReferenceLock through the final shared-reference check AND this deletion.
-func (s *Store) FinalizeDataWorkspaceRetirementLocked(j model.StorageMaintenanceJob) error {
+// Hold the reference lock through the shared-reference check and this deletion.
+func finalizeDataWorkspaceRetirement(ctx context.Context, db *sql.Conn, j model.StorageMaintenanceJob) error {
 	if j.WorkspaceRetirement == nil || j.WorkspaceRetirement.ReclaimAfter == nil || time.Now().Before(*j.WorkspaceRetirement.ReclaimAfter) {
 		return ErrConflict
 	}
-	finalize := func() (bool, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		tx, err := s.db.BeginTx(ctx, nil)
+	return func() error {
+		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
-			return false, err
+			return err
 		}
 		defer tx.Rollback()
 		var id string
 		err = tx.QueryRowContext(ctx, `SELECT id FROM fugue_data_workspaces WHERE id=$1 FOR UPDATE`, j.ScopeID).Scan(&id)
 		if errors.Is(mapDBErr(err), ErrNotFound) {
-			return true, nil
+			return nil
 		}
 		if err != nil {
-			return false, err
+			return err
 		}
-		ws, err := s.GetDataWorkspace(j.ScopeID, "", true)
+		ws, err := getDataWorkspace(ctx, tx, j.ScopeID, "", true)
 		if err != nil {
-			return false, err
+			return err
 		}
 		b, err := queryDataDeletionBlockers(ctx, tx, ws, nil)
 		if err != nil {
-			return false, err
+			return err
 		}
 		for _, v := range b {
 			if v.Kind != "retirement" {
-				return false, ErrConflict
+				return ErrConflict
 			}
 		}
 		_, err = tx.ExecContext(ctx, `DELETE FROM fugue_data_workspaces WHERE id=$1`, j.ScopeID)
 		if err != nil {
-			return false, err
+			return err
 		}
-		return true, tx.Commit()
-	}
-	_, err := finalize()
-	return err
+		return tx.Commit()
+	}()
 }
 
 // Project only content identities. Never load signed transfer plans into a

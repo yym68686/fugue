@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -11,8 +10,6 @@ import (
 	"fugue/internal/storagemaintenance"
 	"fugue/internal/store"
 )
-
-var errWorkspaceRetirementPending = storagemaintenance.ErrWorkspaceRetirementPending
 
 func (s *Server) handleRetireDataWorkspace(w http.ResponseWriter, r *http.Request) {
 	p := mustPrincipal(r)
@@ -111,8 +108,4 @@ func canInspectRetiredDataWorkspace(p model.Principal, ret *model.DataWorkspaceR
 		return p.AllowsProject(ret.ProjectID)
 	}
 	return p.ActorID != "" && p.ActorID == ret.ActorID && p.ActorType == ret.ActorType
-}
-
-func (s *Server) runWorkspaceRetirement(ctx context.Context, j *model.StorageMaintenanceJob) (map[string]any, error) {
-	return storagemaintenance.RunWorkspaceRetirement(ctx, s.store, j)
 }
