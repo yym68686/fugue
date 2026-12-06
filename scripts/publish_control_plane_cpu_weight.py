@@ -5,6 +5,7 @@ import inspect
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 import sys
@@ -12,7 +13,18 @@ import sys
 from scripts.install_local_node_resource_policy import verified_executor
 
 
+RUNNER_SCHEMA = "fugue.control-plane-runner-cpu-weight/v1"
+RUNNER_UNIT = r"actions\.runner\.[A-Za-z0-9_.-]{1,160}\.service"
+
+
 def validate(policy):
+    if isinstance(policy, dict) and policy.get("schema") == RUNNER_SCHEMA:
+        if set(policy) != {"schema", "unit", "previousWeight", "weight"} or not isinstance(policy["unit"], str) or not re.fullmatch(RUNNER_UNIT, policy["unit"]):
+            raise ValueError("an exact GitHub Actions runner unit is required")
+        previous, desired = policy["previousWeight"], policy["weight"]
+        if any(type(weight) is not int for weight in (previous, desired)) or {previous, desired} != {50, 100}:
+            raise ValueError("only a runner weight transition between 100 and 50 is permitted")
+        return previous, desired
     if not isinstance(policy, dict) or set(policy) != {"schema", "previousWeight", "weight"} or policy["schema"] != "fugue.control-plane-cpu-weight/v1":
         raise ValueError("invalid control-plane CPU weight declaration")
     previous, desired = policy["previousWeight"], policy["weight"]
@@ -46,32 +58,51 @@ def check_ready():
         raise RuntimeError("k3s /readyz is not ok")
 
 
+def observe_runner(unit):
+    control_group = "/system.slice/" + unit
+    if run("systemctl", "show", unit, "-p", "ControlGroup", "--value") != control_group:
+        raise RuntimeError("runner is outside its expected scheduling boundary")
+    pid = int(run("systemctl", "show", unit, "-p", "MainPID", "--value"))
+    if pid <= 1 or "0::" + control_group not in Path(f"/proc/{pid}/cgroup").read_text().splitlines():
+        raise RuntimeError("runner MainPID is not live inside its expected cgroup")
+    return {**observe(), "runnerPID": pid,
+            "runnerWeight": int((Path("/sys/fs/cgroup") / control_group.lstrip("/") / "cpu.weight").read_text())}
+
+
 def reconcile(policy, apply):
     previous, desired = validate(policy)
-    before = observe()
+    runner = policy.get("unit")
+    unit, field = (runner, "runnerWeight") if runner else ("system.slice", "systemWeight")
+    def observe_target():
+        return observe_runner(runner) if runner else observe()
+    before = observe_target()
     check_ready()
-    live = before["systemWeight"]
-    setting = run("systemctl", "show", "system.slice", "-p", "CPUWeight", "--value")
+    live = before[field]
+    setting = run("systemctl", "show", unit, "-p", "CPUWeight", "--value")
     if live == desired and setting == str(desired):
         return {"status": "already_applied", "observed": before}
     if live != previous or setting not in ({str(previous), "[not set]", ""} if previous == 100 else {str(previous)}):
-        raise RuntimeError(f"system.slice CPU weight changed: expected {previous}, observed {live}")
+        raise RuntimeError(f"{unit} CPU weight changed: expected {previous}, observed {live}")
     if not apply:
         return {"status": "ready", "observed": before, "desiredWeight": desired}
-    if observe() != before:
-        raise RuntimeError("host scheduling or k3s process changed during preflight")
+    if observe_target() != before:
+        raise RuntimeError("host scheduling or a monitored process changed during preflight")
     try:
-        run("systemctl", "set-property", "system.slice", f"CPUWeight={desired}")
-        after = observe()
-        if after != {**before, "systemWeight": desired}:
+        run("systemctl", "set-property", unit, f"CPUWeight={desired}")
+        after = observe_target()
+        if after != {**before, field: desired}:
             raise RuntimeError(f"CPU weight or k3s process verification failed: {after}")
         check_ready()
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
-        live = int(Path("/sys/fs/cgroup/system.slice/cpu.weight").read_text())
+        directory = Path("/sys/fs/cgroup/system.slice")
+        if runner:
+            directory /= runner
+        weight_path = directory / "cpu.weight"
+        live = int(weight_path.read_text())
         if live == desired:
-            run("systemctl", "set-property", "system.slice", f"CPUWeight={previous}")
-            if int(Path("/sys/fs/cgroup/system.slice/cpu.weight").read_text()) != previous:
-                raise RuntimeError("failed to restore the previous system.slice CPU weight")
+            run("systemctl", "set-property", unit, f"CPUWeight={previous}")
+            if int(weight_path.read_text()) != previous:
+                raise RuntimeError(f"failed to restore the previous {unit} CPU weight")
         raise
     return {"status": "applied", "before": before, "observed": after}
 
@@ -85,9 +116,10 @@ def host_main():
 
 
 def host_program():
-    imports = "import json, os, socket, subprocess, sys\nfrom pathlib import Path\n"
-    functions = (validate, run, observe, check_ready, reconcile, host_main)
-    return imports + "\n".join(inspect.getsource(func) for func in functions) + "\nhost_main()\n"
+    imports = "import json, os, re, socket, subprocess, sys\nfrom pathlib import Path\n"
+    constants = f"RUNNER_SCHEMA = {RUNNER_SCHEMA!r}\nRUNNER_UNIT = {RUNNER_UNIT!r}\n"
+    functions = (validate, run, observe, check_ready, observe_runner, reconcile, host_main)
+    return imports + constants + "\n".join(inspect.getsource(func) for func in functions) + "\nhost_main()\n"
 
 
 def main():
