@@ -29,6 +29,9 @@
 {{- if and $relay.kubeletMetrics (not (regexMatch "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$" $relay.kubeletNodeUID)) }}
 {{- fail "direct observation kubelet metrics requires the exact relay node UID" }}
 {{- end }}
+{{- if or (not (kindIs "bool" $relay.kubeletOnly)) (and $relay.kubeletOnly (not $relay.kubeletMetrics)) }}
+{{- fail "direct observation kubelet-only mode requires enabled kubelet metrics" }}
+{{- end }}
 {{- $labels := dict "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/name" "fugue-direct-observation" }}
 {{- $target := printf "%s:%v" $relay.address $relay.port }}
 {{- $receiver := printf "http://%s:9090/api/v1/write" $scraper.receiverAddress }}
@@ -36,7 +39,10 @@
 {{- $static := list (dict "targets" (list $target) "labels" (dict "node" $relay.node "instance" $relay.node "transport" "direct_mtls")) }}
 {{- $etcd := "etcd_.*" }}
 {{- $pressure := "fugue_host_pressure_.*" }}
-{{- $jobs := list (dict "job_name" "fugue-etcd-direct-canary" "metrics_path" "/metrics" "scheme" "https" "static_configs" $static "tls_config" $tls "follow_redirects" false "enable_http2" false "body_size_limit" "2MB" "sample_limit" 1200 "metric_relabel_configs" (list (dict "action" "keep" "source_labels" (list "__name__") "regex" $etcd))) (dict "job_name" "fugue-control-node-pressure-direct-canary" "metrics_path" "/host-metrics" "scheme" "https" "static_configs" $static "tls_config" $tls "follow_redirects" false "enable_http2" false "body_size_limit" "16KB" "sample_limit" 80 "metric_relabel_configs" (list (dict "action" "keep" "source_labels" (list "__name__") "regex" $pressure))) }}
+{{- $jobs := list }}
+{{- if not $relay.kubeletOnly }}
+{{- $jobs = list (dict "job_name" "fugue-etcd-direct-canary" "metrics_path" "/metrics" "scheme" "https" "static_configs" $static "tls_config" $tls "follow_redirects" false "enable_http2" false "body_size_limit" "2MB" "sample_limit" 1200 "metric_relabel_configs" (list (dict "action" "keep" "source_labels" (list "__name__") "regex" $etcd))) (dict "job_name" "fugue-control-node-pressure-direct-canary" "metrics_path" "/host-metrics" "scheme" "https" "static_configs" $static "tls_config" $tls "follow_redirects" false "enable_http2" false "body_size_limit" "16KB" "sample_limit" 80 "metric_relabel_configs" (list (dict "action" "keep" "source_labels" (list "__name__") "regex" $pressure))) }}
+{{- end }}
 {{- if $relay.kubeletMetrics }}
 {{- $kubelet := dict "name" "nodes" "path" "/kubelet-metrics" "limit" "12MB" "samples" 20000 "metrics" "kubelet_.*|process_cpu_seconds_total|process_resident_memory_bytes|go_goroutines" }}
 {{- $cadvisor := dict "name" "cadvisor" "path" "/kubelet-cadvisor" "limit" "6MB" "samples" 15000 "metrics" "container_.*|machine_.*|cadvisor_version_info" }}
@@ -122,10 +128,12 @@ spec:
       nodeSelector:
         kubernetes.io/hostname: {{ $settings.node | quote }}
       {{- if $isRelay }}
+      {{- if not $relay.kubeletOnly }}
         node-role.kubernetes.io/etcd: "true"
       tolerations:
         - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
         - {key: node-role.kubernetes.io/etcd, operator: Exists, effect: NoSchedule}
+      {{- end }}
       hostNetwork: true
       {{- end }}
       containers:
@@ -143,6 +151,9 @@ spec:
             - {{ printf "--client-name=%s" $scraper.clientName | quote }}
             {{- if $relay.kubeletMetrics }}
             - {{ printf "--kubelet-credentials-dir=%s" $kubeletCredentials | quote }}
+            {{- if $relay.kubeletOnly }}
+            - --kubelet-only
+            {{- end }}
           env:
             - {name: GOMEMLIMIT, value: 72MiB}
             {{- end }}

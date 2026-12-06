@@ -139,7 +139,32 @@ func writeMetrics(w http.ResponseWriter, resp *http.Response, limit int64) {
 	_, _ = w.Write(body)
 }
 
-func run(listen, certFile, keyFile, caFile, projectedDir, clientName, kubeletDir string) error {
+func metricsEndpointHandler(kubeletDir string, kubeletOnly bool) (http.Handler, error) {
+	if kubeletOnly && kubeletDir == "" {
+		return nil, errors.New("kubelet-only mode requires named-node credentials")
+	}
+	if kubeletDir == "" {
+		return relayHandler(metricsURL), nil
+	}
+	kubelet, err := localKubeletMetrics(kubeletDir)
+	if err != nil {
+		return nil, err
+	}
+	if kubeletOnly {
+		return kubelet, nil
+	}
+	base := relayHandler(metricsURL)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.RequestURI {
+		case "/kubelet-metrics", "/kubelet-cadvisor":
+			kubelet.ServeHTTP(w, r)
+		default:
+			base.ServeHTTP(w, r)
+		}
+	}), nil
+}
+
+func run(listen, certFile, keyFile, caFile, projectedDir, clientName, kubeletDir string, kubeletOnly bool) error {
 	if err := privateListenerAddress(listen); err != nil {
 		return err
 	}
@@ -160,21 +185,9 @@ func run(listen, certFile, keyFile, caFile, projectedDir, clientName, kubeletDir
 	if err != nil {
 		return err
 	}
-	var handler http.Handler = relayHandler(metricsURL)
-	if kubeletDir != "" {
-		kubelet, err := localKubeletMetrics(kubeletDir)
-		if err != nil {
-			return err
-		}
-		base := handler
-		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.RequestURI {
-			case "/kubelet-metrics", "/kubelet-cadvisor":
-				kubelet.ServeHTTP(w, r)
-			default:
-				base.ServeHTTP(w, r)
-			}
-		})
+	handler, err := metricsEndpointHandler(kubeletDir, kubeletOnly)
+	if err != nil {
+		return err
 	}
 	ln, err := net.Listen("tcp", listen)
 	if err != nil {
@@ -246,11 +259,12 @@ func main() {
 	projection := flag.String("projected-tls-dir", "", "dedicated atomic Secret projection, with tls.crt, tls.key, client-ca.crt")
 	name := flag.String("client-name", "", "authorized scraper's exact DNS SAN")
 	kubelet := flag.String("kubelet-credentials-dir", "", "enable fixed loopback kubelet scrapes with a named-node metrics-only token projection")
+	kubeletOnly := flag.Bool("kubelet-only", false, "serve only kubelet metrics and cAdvisor, not etcd or host pressure")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		log.Fatal("unexpected relay arguments")
 	}
-	if err := run(*listen, *cert, *key, *ca, *projection, *name, *kubelet); err != nil {
+	if err := run(*listen, *cert, *key, *ca, *projection, *name, *kubelet, *kubeletOnly); err != nil {
 		log.Fatal(err)
 	}
 }

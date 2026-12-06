@@ -145,6 +145,25 @@ func TestDirectObservationChart(t *testing.T) {
 	if err == nil || !bytes.Contains(withoutUID, []byte("exact relay node UID")) {
 		t.Fatal("a kubelet canary can be enabled without a node incarnation")
 	}
+	withoutCredentials, err := render(append(append([]string(nil), fixture...), "--set", "relay.kubeletOnly=true")...)
+	if err == nil || !bytes.Contains(withoutCredentials, []byte("requires enabled kubelet metrics")) {
+		t.Fatal("a kubelet-only relay can be enabled without its scoped credential")
+	}
+	worker, err := render(append(append([]string(nil), fixture...), "--set", "relay.kubeletOnly=true,relay.kubeletMetrics=true",
+		"--set-string", "relay.node=test-worker,relay.kubeletNodeUID=00000000-0000-0000-0000-000000000002")...)
+	if err != nil {
+		t.Fatalf("render kubelet-only release: %v: %s", err, worker)
+	}
+	for _, want := range []string{"--kubelet-only", "fugue-kubernetes-nodes-direct-canary", "fugue-kubernetes-cadvisor-direct-canary", `kubernetes.io/hostname: "test-worker"`} {
+		if !bytes.Contains(worker, []byte(want)) {
+			t.Errorf("kubelet-only release not restricted to the worker: missing %s", want)
+		}
+	}
+	for _, forbidden := range []string{"node-role.kubernetes.io/etcd", "fugue-etcd-direct-canary", "fugue-control-node-pressure-direct-canary"} {
+		if bytes.Contains(worker, []byte(forbidden)) {
+			t.Errorf("kubelet-only release rendered %s", forbidden)
+		}
+	}
 	out, err = render(append(append([]string(nil), fixture...), "--set", "relay.kubeletMetrics=true",
 		"--set-string", "relay.kubeletNodeUID=00000000-0000-0000-0000-000000000001")...)
 	if err != nil {

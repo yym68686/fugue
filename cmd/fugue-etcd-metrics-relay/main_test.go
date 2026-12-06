@@ -33,6 +33,44 @@ func TestPrivateListenerAddress(t *testing.T) {
 	}
 }
 
+func TestKubeletOnlyDoesNotServeEtcdOrHostMetrics(t *testing.T) {
+	if _, err := metricsEndpointHandler("", true); err == nil {
+		t.Fatal("kubelet-only mode accepted missing credentials")
+	}
+	dir := t.TempDir()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true,
+		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	der, err := x509.CreateCertificate(rand.Reader, root, root, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ca.crt"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := metricsEndpointHandler(dir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"/metrics", "/host-metrics", "/pods", "/kubelet-cadvisor?extra=1"} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest("GET", target, nil))
+		if w.Code != http.StatusNotFound {
+			t.Errorf("%s returned %d", target, w.Code)
+		}
+	}
+	for _, target := range []string{"/kubelet-metrics", "/kubelet-cadvisor"} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest("GET", target, nil))
+		if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "credentials unavailable") {
+			t.Errorf("%s did not require its projected credential: %d", target, w.Code)
+		}
+	}
+}
+
 func TestRelayUsesOneFixedReadOnlyRequest(t *testing.T) {
 	var calls atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

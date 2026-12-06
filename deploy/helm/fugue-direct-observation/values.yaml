@@ -10,6 +10,7 @@ relay:
   secret: ""
   kubeletMetrics: false
   kubeletNodeUID: ""
+  kubeletOnly: false
 scraper:
   node: ""
   image: ""
