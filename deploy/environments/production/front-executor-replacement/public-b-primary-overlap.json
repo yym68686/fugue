@@ -6,7 +6,7 @@
   "expectedGeneration": 11,
   "generation": 12,
   "rollbackGeneration": 13,
-  "verificationSeconds": 75,
+  "verificationSeconds": 90,
   "candidateAuthority": "node-worker-v1",
   "candidateImageDigest": "sha256:b601d4f458c58511dcd4ae563235ac715a41d21fdf4fc7fbbe6fc2c5293143b7",
   "candidateDiagnostic": {
