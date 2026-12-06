@@ -22,7 +22,7 @@ verify_worker=scripts/verify_worker_direct_observation.sh
 worker_support=( "$stage_worker" "$verify_worker" deploy/helm/fugue-direct-observation
                  scripts/provision_direct_observation_tls.sh scripts/test_worker_direct_observation.py
                  scripts/worker_direct_observation_targets.jq scripts/worker_direct_observation_nodes.jq
-                 scripts/worker_direct_observation_placement.jq )
+                 scripts/worker_direct_observation_placement.jq scripts/worker_direct_observation_stopped.jq )
 scrape=( "$dir" deploy/helm/fugue/files/fugue-traffic-publication-rules.yml
          scripts/reconcile_prometheus_scrape_policy.py ":(exclude)$storage" ":(exclude)$authority" ":(exclude)$canary" ":(exclude)$baseline" ":(exclude)$standby"
          ":(exclude,glob)$dir/worker-direct-observation-*.json" )

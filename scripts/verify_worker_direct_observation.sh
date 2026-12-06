@@ -82,7 +82,14 @@ if [[ "$mode" == --preflight ]]; then
 fi
 for role in relay scraper; do
   case "$role" in relay) host=$node; pinned=$image ;; scraper) host=$scraper; pinned=$scraper_image ;; esac
-  kubectl --request-timeout=65s -n "$system" rollout status "deployment/$deployment-$role" --timeout=60s
+  # A cold Edge needs time for both the TLS projection and the image pull.
+  # Do not retry a failed rollout on a new Pod or remove the old comparator.
+  if ! kubectl --request-timeout=155s -n "$system" rollout status "deployment/$deployment-$role" --timeout=145s; then
+    kube -n "$system" get pods -l "app.kubernetes.io/instance=$release,app.kubernetes.io/component=$role" -o json |
+      jq -c '[.items[]|{phase:.status.phase, waiting:[.status.containerStatuses[]?|.state.waiting.reason//empty],
+        ready:([.status.conditions[]?|select(.type=="Ready")|.status]|first)}]' >&2 || true
+    exit 1
+  fi
   kube -n "$system" get deployment "$deployment-$role" -o json | jq -e --arg host "$host" --arg image "$pinned" --arg role "$role" --arg tenant "$edge_tenant" '
     .metadata.generation==.status.observedGeneration and .status.readyReplicas==1 and .status.updatedReplicas==1 and
     (.spec.template.spec | if $role=="relay" and $tenant!="" then
@@ -93,6 +100,7 @@ for role in relay scraper; do
     any(.spec.template.spec.containers[]; .name==$role and .image==$image and
       ($role=="scraper" or (.args|index("--kubelet-only")!=null)))' >/dev/null
 done
+not_before=$(date +%s)
 deadline=$((SECONDS+130))
 while (( SECONDS < deadline )); do
   if query_true "count((up{job=~\"fugue-kubernetes-(nodes|cadvisor)-direct-canary\",node=\"$node\",transport=\"direct_mtls\"}==1) and

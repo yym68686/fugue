@@ -54,6 +54,14 @@ if "can-i" in args:
     sys.exit(0 if role.get("rules") else 1)
 if "get" in args:
     obj = current.get(after("get"))
+    if obj is not None and obj.get("spec", {}).get("replicas") == 0:
+        status = obj["status"]
+        if status.get("terminatingReplicas") == 1:
+            result = json.dumps(obj)
+            status.update(replicas=0, terminatingReplicas=0)
+            state.write_text(json.dumps(current))
+            print(result)
+            sys.exit(0)
     if obj is not None:
         print(json.dumps(obj))
     sys.exit(0)
@@ -73,13 +81,8 @@ if "patch" in args:
         assert ops[2] == {"op": "replace", "path": "/spec/replicas", "value": 0}
         obj["spec"]["replicas"] = 0
         obj["metadata"]["generation"] += 1
+        obj["status"] = {"observedGeneration": obj["metadata"]["generation"], "terminatingReplicas": 1}
     expected["resourceVersion"] = str(int(expected["resourceVersion"]) + 1)
-    state.write_text(json.dumps(current))
-    sys.exit(0)
-if "rollout" in args:
-    obj = current[after("status")]
-    assert obj["spec"]["replicas"] == 0, args
-    obj["status"] = {"observedGeneration": obj["metadata"]["generation"], "replicas": 0}
     state.write_text(json.dumps(current))
     sys.exit(0)
 raise AssertionError(args)
@@ -130,6 +133,8 @@ class WorkerObservationTest(unittest.TestCase):
         self.assertEqual(after[ROLE]["rules"], [])
         self.assertEqual(after[RELAY]["spec"]["replicas"], 0)
         self.assertEqual(after[SCRAPER]["spec"]["replicas"], 0)
+        self.assertEqual(after[RELAY]["status"]["terminatingReplicas"], 0)
+        self.assertEqual(after[SCRAPER]["status"]["terminatingReplicas"], 0)
         result = self.run_stage(FIXTURE)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(self.state.read_text()), after)

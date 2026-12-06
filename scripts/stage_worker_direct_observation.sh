@@ -67,7 +67,7 @@ deny() {
 pause() {
   # Withdrawal must work even while the nominated node, comparators or
   # predecessor are unhealthy. Never take over a same-named foreign object.
-  local obj object field patch bad=0
+  local obj object field patch attempt stopped bad=0
   for obj in "clusterrole/$identity" "deployment/$stem-direct-observation-relay" "deployment/$stem-direct-observation-scraper"; do
     if ! object=$(owned "$obj"); then bad=1; continue; fi
     [[ -n "$object" ]] || continue
@@ -91,10 +91,18 @@ pause() {
     obj="deployment/$stem-direct-observation-$role"
     if ! object=$(owned "$obj"); then bad=1; continue; fi
     if [[ -n "$object" ]]; then
-      kubectl --request-timeout=75s -n "$ns" rollout status "$obj" --timeout=65s || bad=1
-      kube -n "$ns" get "$obj" -o json | jq -e '
-        .spec.replicas==0 and .metadata.generation==.status.observedGeneration and
-        (.status.replicas//0)==0 and (.status.terminatingReplicas//0)==0' >/dev/null || bad=1
+      stopped=false
+      for ((attempt=0; attempt<15; attempt++)); do
+        if owned "$obj" | jq -e -f scripts/worker_direct_observation_stopped.jq >/dev/null; then
+          stopped=true
+          break
+        fi
+        sleep 2
+      done
+      if ! "$stopped"; then
+        printf 'Could not verify that %s drained its last replica.\n' "$obj" >&2
+        bad=1
+      fi
     fi
   done
   [[ "$bad" == 0 ]]

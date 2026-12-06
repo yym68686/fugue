@@ -1,0 +1,29 @@
+{
+  "schema": "fugue-worker-observation/v1",
+  "state": "compare",
+  "release": "fugue-worker-metrics-11",
+  "relayRevision": "645258c2439bb71455aee5a430505b2039e1c601",
+  "edge": {"group": "edge-group-country-us", "tenant": "tenant_1774393589_e35b60a6fc11", "workload": "dynamic"},
+  "values": {
+    "enabled": true,
+    "relay": {
+      "node": "86eabf26-42a9-4f9d-998a-754115f8b829",
+      "kubeletNodeUID": "71021b79-e4a8-4f59-8003-e1fe21f336df",
+      "address": "10.42.8.1",
+      "port": 19443,
+      "image": "ghcr.io/yym68686/fugue-etcd-metrics-relay@sha256:c97e7b8e182c4140aed14b896a8f22d03d71050d979587818c455320c55dcebf",
+      "serverName": "relay.fugue-worker-metrics-11.internal",
+      "secret": "fugue-worker-metrics-11-relay",
+      "kubeletMetrics": true,
+      "kubeletOnly": true
+    },
+    "scraper": {
+      "node": "ovhuswestagent",
+      "nodeUID": "cdf445bc-f2e2-4332-a846-c0c3d7340f10",
+      "image": "docker.io/prom/prometheus@sha256:5ce7540c3c00ef4ab0c9d2c995c6a5b9c421f44b4a115d97a2c7af3b1c21cbb0",
+      "clientName": "scraper.fugue-worker-metrics-11.internal",
+      "secret": "fugue-worker-metrics-11-scraper",
+      "receiverAddress": "10.43.193.214"
+    }
+  }
+}
