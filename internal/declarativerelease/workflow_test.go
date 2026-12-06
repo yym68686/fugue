@@ -405,10 +405,53 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		yamlMappingValue(t, nodeFileFixture, "environment").Value != "production" {
 		t.Fatal("node file volume fixture must wait for prepush and production declaration selection")
 	}
-	nodeFileGuard := yamlMappingValue(t, nodeFileFixture, "if").Value
-	if !strings.Contains(nodeFileGuard, "needs.prepush.result == 'success'") ||
-		!strings.Contains(nodeFileGuard, "needs.production_maintenance_plan.outputs.jobs || '[]'), 'node_file_volume_fixture'") {
-		t.Fatal("node file volume fixture must not run without a passing prepush and explicit selection")
+	const syntheticJobs = "fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]')"
+	const coldSyntheticSelection = "contains(" + syntheticJobs + ", 'postgres_cold_synthetic')"
+	const syntheticGuard = "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && " +
+		"(contains(" + syntheticJobs + ", 'node_file_volume_fixture') || " + coldSyntheticSelection + ") }}"
+	if got := yamlMappingValue(t, nodeFileFixture, "if").Value; got != syntheticGuard {
+		t.Fatalf("production synthetic fixtures must require a main push, passing prepush, and either exact declaration: %s", got)
+	}
+	var fixtureDownloads int
+	for _, step := range yamlMappingValue(t, nodeFileFixture, "steps").Content {
+		for i := 0; i+1 < len(step.Content); i += 2 {
+			if step.Content[i].Value != "uses" || !strings.HasPrefix(step.Content[i+1].Value, "actions/download-artifact@") {
+				continue
+			}
+			fixtureDownloads++
+			if yamlMappingValue(t, step, "if").Value != coldSyntheticSelection ||
+				yamlMappingValue(t, yamlMappingValue(t, step, "with"), "name").Value != "cold-fixture" {
+				t.Fatal("only the explicitly selected PostgreSQL fixture may download its same-run test binary")
+			}
+		}
+	}
+	if fixtureDownloads != 1 {
+		t.Fatalf("expected one conditional same-run download, got %d", fixtureDownloads)
+	}
+	prepush := yamlMappingValue(t, jobs, "prepush")
+	var compileIndex, gateIndex = -1, -1
+	for i, step := range yamlMappingValue(t, prepush, "steps").Content {
+		for k := 0; k+1 < len(step.Content); k += 2 {
+			if step.Content[k].Value != "run" {
+				continue
+			}
+			switch step.Content[k+1].Value {
+			case "bash scripts/production_synthetic_ci_build.sh":
+				compileIndex = i
+			case "make prepush":
+				gateIndex = i
+			}
+		}
+	}
+	if compileIndex < 0 || gateIndex <= compileIndex {
+		t.Fatal("Go dependency download and fixture compilation must stay outside the bounded prepush check")
+	}
+	fixtureBuild, err := os.ReadFile("../../scripts/production_synthetic_ci_build.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(fixtureBuild), "\ngo mod download\ngo test ./... -run '^$'\n") {
+		t.Fatal("the hosted preparation must warm Go dependencies and compile all tests")
 	}
 	previewDB := yamlMappingValue(t, jobs, "guardian_route_preview_database")
 	previewGuard := yamlMappingValue(t, previewDB, "if").Value
@@ -1288,7 +1331,6 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		"edge_client_matrix",
 		"edge_worker_matrix",
 		"needs: [prepush, component-build, deploy_controller]",
-		"Download Go modules before the bounded test budget",
 		"'23 18 * * *'",
 		"Run the full asynchronous audit",
 		"needs.prepush.outputs.traffic_safety_changed == 'true'",

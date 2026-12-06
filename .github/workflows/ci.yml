@@ -4448,7 +4448,7 @@ jobs:
 
   node_file_volume_fixture:
     needs: [prepush, production_maintenance_plan]
-    if: ${{ needs.prepush.result == 'success' && (contains(needs.production_maintenance_plan.outputs.jobs, '"node_file_volume_fixture"') || contains(needs.production_maintenance_plan.outputs.jobs, '"postgres_cold_synthetic"')) }}
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && (contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'node_file_volume_fixture') || contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'postgres_cold_synthetic')) }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
     concurrency: {group: fugue-node-file-volume-fixture, cancel-in-progress: false}
@@ -4461,7 +4461,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        if: contains(needs.production_maintenance_plan.outputs.jobs, '"postgres_cold_synthetic"')
+        if: contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'postgres_cold_synthetic')
         with: {name: cold-fixture, path: '${{ runner.temp }}/cold-fixture'}
       - run: bash scripts/production_synthetic_ci.sh
         env: {BASE_SHA: '${{ github.event.before }}'}

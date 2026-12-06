@@ -70,6 +70,9 @@ cleanup() {
     echo "The synthetic volume reclaim did not converge." >&2
     exit 1
   fi
+  if (( rc == 0 )); then
+    echo "Synthetic namespace and provisioned volume cleanup verified."
+  fi
   exit "$rc"
 }
 trap cleanup EXIT
