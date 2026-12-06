@@ -12,6 +12,7 @@ relay:
   kubeletNodeUID: ""
   kubeletOnly: false
 scraper:
+  cadvisorSampleLimit: null
   node: ""
   image: ""
   clientName: ""

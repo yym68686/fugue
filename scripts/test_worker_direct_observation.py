@@ -169,6 +169,21 @@ class WorkerObservationTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("A broader grant already applies", result.stderr)
 
+    def test_cadvisor_sample_limit_is_scoped_and_bounded(self):
+        self.state.write_text(json.dumps({ROLE: resource("role")}))
+        for limit in (0, 35999, 48001, 40000.5, "42000", None, 42000):
+            with self.subTest(limit=limit):
+                values = FIXTURE["values"]
+                config = FIXTURE | {"state": "compare", "values": values | {
+                    "scraper": values["scraper"] | {"cadvisorSampleLimit": limit},
+                }}
+                result = self.run_stage(config)
+                self.assertNotEqual(result.returncode, 0)
+                if limit == 42000:
+                    self.assertIn("A broader grant already applies", result.stderr)
+                else:
+                    self.assertEqual(result.stdout + result.stderr, "")
+
     def test_failure_snapshot_keeps_only_bounded_diagnostic_fields(self):
         prefix = "fugue-kubernetes-"
         raw = {"status": "success", "data": {"activeTargets": [

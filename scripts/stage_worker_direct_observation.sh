@@ -14,7 +14,11 @@ jq -e '.schema == "fugue-worker-observation/v1" and
    else true end) and
   (.values | keys == ["enabled", "relay", "scraper"]) and
   (.values.relay | keys == ["address", "image", "kubeletMetrics", "kubeletNodeUID", "kubeletOnly", "node", "port", "secret", "serverName"]) and
-  (.values.scraper | keys == ["clientName", "image", "node", "nodeUID", "receiverAddress", "secret"])' "$config" >/dev/null
+  (.values.scraper |
+    (del(.cadvisorSampleLimit) | keys == ["clientName", "image", "node", "nodeUID", "receiverAddress", "secret"]) and
+    (if has("cadvisorSampleLimit") then
+      (.cadvisorSampleLimit | type == "number" and . == floor and . >= 36000 and . <= 48000)
+     else true end))' "$config" >/dev/null
 tmp=$(mktemp -d)
 ns=fugue-system
 cleanup() { unlink "$tmp/values.json" 2>/dev/null || true; unlink "$tmp/candidate.yaml" 2>/dev/null || true; rmdir "$tmp"; }
