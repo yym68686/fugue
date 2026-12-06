@@ -46,6 +46,9 @@ class StandbyObjectsTest(unittest.TestCase):
         self.assertTrue(mounts["empty-cri"]["readOnly"])
         env = {item["name"]: item.get("value") for item in container["env"]}
         self.assertEqual(env["FUGUE_TELEMETRY_LOG_CHECKPOINT_NAME"], values["receiver"])
+        self.assertIn("mkdir -m 0700 /checkpoint/cursor", container["command"][2])
+        self.assertEqual(env["FUGUE_TELEMETRY_LOG_CHECKPOINT_DIRECTORY"], "/checkpoint/cursor")
+        self.assertEqual(env["FUGUE_TELEMETRY_LOG_SPOOL_DIRECTORY"], "/checkpoint/cursor/spool")
         self.assertEqual(env["FUGUE_TELEMETRY_LOG_NODE_ROOT"], "/empty-cri")
         self.assertNotIn("FUGUE_TELEMETRY_LOG_OTHER_NODES_VIA_API", env)
         self.assertEqual(env["FUGUE_OBSERVABILITY_KUBERNETES_LOG_NAMESPACES"], values["scope"])

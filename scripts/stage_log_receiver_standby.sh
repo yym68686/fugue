@@ -125,12 +125,19 @@ done <<<"$objects"
 job_uid=$(jq -er '.metadata.uid as $uid | select(.spec.selector=={matchLabels:{"batch.kubernetes.io/controller-uid":$uid}}) | $uid' <<<"$current")
 pod=
 for ((attempt=0; attempt<36; attempt++)); do
-  pod=$(kube -n "$system" get pods -l "$label=$job" -o json | jq -cr --arg uid "$job_uid" --arg node "$node" --arg image "$image" '
+  observed=$(kube -n "$system" get pods -l "$label=$job" -o json | jq -c --arg uid "$job_uid" --arg node "$node" '
     .items | select(length==1) | .[0] |
     select(.metadata.deletionTimestamp==null and .spec.nodeName==$node and .status.phase=="Running" and
-      any(.metadata.ownerReferences[]; .kind=="Job" and .controller==true and .uid==$uid) and
-      any(.status.containerStatuses[]; .name=="standby" and .ready==true and .restartCount==0 and .imageID==$image)) |
-    .metadata.name')
+      any(.metadata.ownerReferences[]; .kind=="Job" and .controller==true and .uid==$uid))')
+  if [[ -z "$observed" ]]; then
+    if kube -n "$system" get "job/$job" -o json | jq -e 'any(.status.conditions[]?; .type=="Failed" and .status=="True")' >/dev/null; then
+      echo "Standby Job exited before the idle check; the receiver remains unauthorized." >&2
+      exit 1
+    fi
+  fi
+  pod=$(jq -r --arg image "$image" '
+    select(any(.status.containerStatuses[]?; .name=="standby" and .ready==true and .restartCount==0 and .imageID==$image)) |
+    .metadata.name' <<<"$observed")
   [[ -z "$pod" ]] || break
   sleep 3
 done
