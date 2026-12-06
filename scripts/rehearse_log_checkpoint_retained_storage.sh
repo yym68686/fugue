@@ -9,7 +9,7 @@ server="$base-server"
 receiver="$base-receiver"
 namespace=fugue-retained-log-fixture
 class=fugue-fixture-logs-retain
-network= server_id= receiver_id= declaration= authority= canary=
+network= server_id= receiver_id= declaration= authority= canary= baseline=
 
 cleanup() {
   local rc=$?
@@ -22,6 +22,7 @@ cleanup() {
   if [[ -n "$declaration" ]]; then rm -- "$declaration"; fi
   if [[ -n "$authority" ]]; then rm -- "$authority"; fi
   if [[ -n "$canary" ]]; then rm -- "$canary"; fi
+  if [[ -n "$baseline" ]]; then rm -- "$baseline"; fi
   exit "$rc"
 }
 trap cleanup EXIT
@@ -145,7 +146,17 @@ jq -n --arg node "$receiver" --arg uid "$node_uid" '
    node:$node,nodeUID:$uid,storageClass:"fugue-log-checkpoints-fixture-retain",
    probeImage:"docker.io/rancher/mirrored-library-busybox@sha256:101b4afd76732482eff9b95cae5f94bcf295e521fbec4e01b69c5421f3f3f3e5"}' > "$declaration"
 kubectl() {
-  if [[ " $* " == *" -f - "* ]]; then
+  if [[ "${FUGUE_FIXTURE_LOKI:-}" == yes && "$#" == 4 && "$2" == get && "$3" == --raw &&
+        "$4" == '/api/v1/namespaces/fugue-system/services/http:fugue-fugue-observability-loki:http/proxy/loki/api/v1/query_range?'* ]]; then
+    # The real fixture Job emits these bytes. Only replace the Loki endpoint;
+    # production observes the real exporter and Loki, never kubectl logs.
+    local pod
+    pod=$(docker exec "$server_id" kubectl -n fg-fugue-log-receiver-canary-99 get pods \
+      -l fugue.pro/log-baseline=log-baseline-1 -o jsonpath='{.items[0].metadata.name}')
+    docker exec "$server_id" kubectl -n fg-fugue-log-receiver-canary-99 logs "$pod" -c marker |
+      jq -Rn --arg source "kubernetes://fg-fugue-log-receiver-canary-99/$pod/marker" '
+        {status:"success", data:{result:[{values:[inputs | ["0", ({source:$source,message:.}|tojson)]]}]}}'
+  elif [[ " $* " == *" -f - "* ]]; then
     docker exec -i "$server_id" kubectl --kubeconfig=/etc/rancher/k3s/k3s.yaml "$@"
   else
     docker exec "$server_id" kubectl --kubeconfig=/etc/rancher/k3s/k3s.yaml "$@"
@@ -177,6 +188,28 @@ jq '.receiver = "fugue-telemetry-log-receiver-test" | .namespace = "fg-fugue-log
   deploy/environments/production/observability/log-receiver-canary.json > "$canary"
 bash scripts/stage_log_receiver_canary.sh "$canary" "$declaration"
 bash scripts/stage_log_receiver_canary.sh "$canary" "$declaration"
+kube_stdin create -f - <<'EOF'
+apiVersion: coordination.k8s.io/v1
+kind: Lease
+metadata:
+  name: fugue-fugue-telemetry-agent-log-cursors
+  namespace: fugue-system
+  annotations: {fugue.pro/log-checkpoint-pointer: fixture}
+spec: {holderIdentity: fixture-incumbent}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fugue-fugue-observability-loki
+  namespace: fugue-system
+spec:
+  ports: [{name: http, port: 3100}]
+EOF
+baseline=$(mktemp "${TMPDIR:-/tmp}/fugue-log-receiver-baseline.XXXXXXXX")
+jq '.receiver = "fugue-telemetry-log-receiver-test" | .namespace = "fg-fugue-log-receiver-canary-99"' \
+  deploy/environments/production/observability/log-receiver-baseline.json > "$baseline"
+FUGUE_FIXTURE_LOKI=yes bash scripts/verify_log_receiver_baseline.sh "$baseline" "$canary" "$declaration"
+FUGUE_FIXTURE_LOKI=yes bash scripts/verify_log_receiver_baseline.sh "$baseline" "$canary" "$declaration"
 kube -n fugue-system patch lease fugue-telemetry-log-receiver-test --type=merge -p '{"spec":{"holderIdentity":"test-owner"}}'
 if bash scripts/stage_log_receiver_authority.sh "$declaration" "$authority"; then
   echo "The staging script accepted a live receiver Lease." >&2
@@ -184,6 +217,10 @@ if bash scripts/stage_log_receiver_authority.sh "$declaration" "$authority"; the
 fi
 if bash scripts/stage_log_receiver_canary.sh "$canary" "$declaration"; then
   echo "The canary scope script accepted a live receiver Lease." >&2
+  exit 1
+fi
+if FUGUE_FIXTURE_LOKI=yes bash scripts/verify_log_receiver_baseline.sh "$baseline" "$canary" "$declaration"; then
+  echo "The baseline script accepted a live receiver Lease." >&2
   exit 1
 fi
 kube -n fugue-system get lease fugue-telemetry-log-receiver-test -o json |

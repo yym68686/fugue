@@ -196,6 +196,14 @@ recovered by substituting an empty claim. The isolated
 placement, readback after Pod replacement, and volume retention after
 test claim deletion without using production credentials.
 
+Run a declared `log-receiver-baseline.json` before any grant for the
+isolated canary namespace. It emits 16 synthetic Pod-UID-bound records
+on the declared node and verifies delivery from the current collector
+through Loki. It does not start a receiver or alter either Lease. Use
+a fresh declared run number for a new cohort of markers. A passed
+baseline proves delivery on the incumbent path only; the post-grant
+check must separately verify receiver journal and backend receipts.
+
 Before withdrawing a cohort, the hybrid incumbent can also be rolled to
 drain-only with its original claim, directory and log scope. This stops new
 Kubernetes and CRI reads while the retained journal empties. Confirm acquired
