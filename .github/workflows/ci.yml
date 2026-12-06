@@ -4348,18 +4348,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
       - name: Verify and publish bounded control-plane CPU weight
-        run: |
-          set -euo pipefail
-          targets=deploy/environments/production/node-resource-policy/targets.json
-          weight=deploy/environments/production/control-plane-cpu/weight.json
-          paths=("$targets" "$weight" scripts/publish_control_plane_cpu_weight.py scripts/install_local_node_resource_policy.py scripts/test_publish_control_plane_cpu_weight.py .github/workflows/ci.yml)
-          git fetch origin main
-          git diff --exit-code HEAD origin/main -- "${paths[@]}"
-          python3 -m unittest scripts.test_publish_control_plane_cpu_weight scripts.test_install_local_node_resource_policy
-          python3 -m scripts.publish_control_plane_cpu_weight "$targets" "$weight"
-          git fetch origin main
-          git diff --exit-code HEAD origin/main -- "${paths[@]}"
-          python3 -m scripts.publish_control_plane_cpu_weight "$targets" "$weight" --apply
+        run: bash scripts/control_plane_cpu_ci.sh
 
   node_resource_policy:
     # The host's enabled systemd timer owns recurring reconciliation.
@@ -4461,8 +4450,8 @@ jobs:
         run: bash scripts/renew_platform_wildcard_ci.sh
 
   node_file_volume_fixture:
-    needs: production_maintenance_plan
-    if: ${{ contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'node_file_volume_fixture') }}
+    needs: [prepush, production_maintenance_plan]
+    if: ${{ needs.prepush.result == 'success' && contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'node_file_volume_fixture') }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
     concurrency: {group: fugue-node-file-volume-fixture, cancel-in-progress: false}
@@ -4475,12 +4464,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
       - name: Verify storage exclusivity without access to tenant files
-        run: |
-          set -euo pipefail
-          declaration=deploy/environments/production/node-file/volume-fixture.json
-          git fetch origin main
-          git diff --exit-code HEAD origin/main -- "$declaration" scripts/verify_node_file_volume_fixture.sh scripts/node_file_volume_fixture.jq .github/workflows/ci.yml
-          bash scripts/verify_node_file_volume_fixture.sh "$declaration"
+        run: bash scripts/node_file_volume_fixture_ci.sh
 
   storage_policy:
     needs: production_maintenance_plan

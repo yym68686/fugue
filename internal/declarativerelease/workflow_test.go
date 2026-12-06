@@ -389,7 +389,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	expectedJobs = append(expectedJobs, "deploy_tls_issuer", "tls_issuer_writer_handoff")
 	expectedJobs = append(expectedJobs, "deploy_automation_shadow_worker", "automation_shadow_analytics_recovery", "automation_shadow_writer_handoff")
 	expectedJobs = append(expectedJobs, "node_worker_handoff", "node_worker_handoff_plan", "front_hostport_retirement", "idle_front_standby_release")
-	expectedJobs = append(expectedJobs, "control_plane_cpu")
+	expectedJobs = append(expectedJobs, "control_plane_cpu", "node_file_volume_fixture")
 	expectedJobs = append(expectedJobs, "deploy_direct_observation")
 	expectedJobs = append(expectedJobs, "origin_vip_admission_foundation", "origin_vip_authority_trust")
 	expectedJobs = append(expectedJobs, "guardian_route_preview_database")
@@ -397,6 +397,18 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	sort.Strings(expectedJobs)
 	if !reflect.DeepEqual(jobKeys, expectedJobs) {
 		t.Fatalf("CI job inventory is not the single component pipeline: %v", jobKeys)
+	}
+	nodeFileFixture := yamlMappingValue(t, jobs, "node_file_volume_fixture")
+	nodeFileNeeds := yamlMappingValue(t, nodeFileFixture, "needs")
+	if nodeFileNeeds.Kind != yaml.SequenceNode || len(nodeFileNeeds.Content) != 2 ||
+		nodeFileNeeds.Content[0].Value != "prepush" || nodeFileNeeds.Content[1].Value != "production_maintenance_plan" ||
+		yamlMappingValue(t, nodeFileFixture, "environment").Value != "production" {
+		t.Fatal("node file volume fixture must wait for prepush and production declaration selection")
+	}
+	nodeFileGuard := yamlMappingValue(t, nodeFileFixture, "if").Value
+	if !strings.Contains(nodeFileGuard, "needs.prepush.result == 'success'") ||
+		!strings.Contains(nodeFileGuard, "needs.production_maintenance_plan.outputs.jobs || '[]'), 'node_file_volume_fixture'") {
+		t.Fatal("node file volume fixture must not run without a passing prepush and explicit selection")
 	}
 	previewDB := yamlMappingValue(t, jobs, "guardian_route_preview_database")
 	previewGuard := yamlMappingValue(t, previewDB, "if").Value
