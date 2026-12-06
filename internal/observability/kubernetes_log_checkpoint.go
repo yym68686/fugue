@@ -23,13 +23,14 @@ import (
 )
 
 const (
-	logCheckpointAnnotation              = "fugue.pro/log-checkpoint"
-	logCheckpointPointerAnnotation       = "fugue.pro/log-checkpoint-pointer"
-	logCheckpointLimit                   = 240 << 10 // Below the Kubernetes annotation total limit.
-	logCheckpointMaximumDiskBytes        = logCheckpointLimit + (64 << 10)
-	logCheckpointSources                 = 2048
-	logCheckpointFilterBytes             = 8192
-	logCheckpointLeaseSeconds      int32 = 60
+	logCheckpointAnnotation                   = "fugue.pro/log-checkpoint"
+	logCheckpointPointerAnnotation            = "fugue.pro/log-checkpoint-pointer"
+	logCheckpointReceiverNodeAnnotation       = "fugue.pro/log-receiver-node-uid"
+	logCheckpointLimit                        = 240 << 10 // Below the Kubernetes annotation total limit.
+	logCheckpointMaximumDiskBytes             = logCheckpointLimit + (64 << 10)
+	logCheckpointSources                      = 2048
+	logCheckpointFilterBytes                  = 8192
+	logCheckpointLeaseSeconds           int32 = 60
 )
 
 var errLogCheckpointOwnership = errors.New("log checkpoint ownership lost")
@@ -183,6 +184,14 @@ func (s *logCheckpoint) acquire(ctx context.Context, now time.Time) (logCheckpoi
 	}
 	if s.acquired && (s.lease == nil || current.UID != s.lease.UID || holder != s.holder) {
 		return state, false, errLogCheckpointOwnership
+	}
+	if s.requireReceiver && !s.acquired && current.DeletionTimestamp == nil &&
+		current.Spec.HolderIdentity != nil && holder == "" &&
+		current.Spec == (coordinationv1.LeaseSpec{HolderIdentity: current.Spec.HolderIdentity}) &&
+		len(current.Annotations) == 1 && current.Annotations[logCheckpointReceiverNodeAnnotation] != "" {
+		// The release lane prestages a dedicated Lease before handing over
+		// any progress. This is standby, not an empty cursor to initialize.
+		return state, false, nil
 	}
 	state, err = s.readCommittedCheckpoint(current)
 	if err != nil {

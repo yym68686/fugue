@@ -196,6 +196,11 @@ recovered by substituting an empty claim. The isolated
 placement, readback after Pod replacement, and volume retention after
 test claim deletion without using production credentials.
 
+A dedicated collector reports standby for the exact empty, explicitly
+unowned receiver Lease reserved by the release lane. It does not renew
+that Lease, open the log journal, list Pods, or read logs. An unmarked
+or malformed Lease still reports an error rather than looking healthy.
+
 Run a declared `log-receiver-baseline.json` before any grant for the
 isolated canary namespace. It emits 16 synthetic Pod-UID-bound records
 on the declared node and verifies delivery from the current collector

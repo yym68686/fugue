@@ -36,15 +36,28 @@ func TestReceiverDoesNotDiscoverPodsUntilAuthorized(t *testing.T) {
 	c.nodeReader = &nodeLogReader{}
 	holder := ""
 	api := &checkpointLeaseAPI{lease: &coordinationv1.Lease{
-		ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{logCheckpointSeedOriginAnnotation: "reserved"}},
+		ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{logCheckpointReceiverNodeAnnotation: "node-uid"}},
 		Spec:       coordinationv1.LeaseSpec{HolderIdentity: &holder},
-	}}
+	}, updateErr: errors.New("an unselected receiver cannot update its lease")}
 	c.checkpoint = checkpointStore(t, api)
 	c.checkpoint.requireReceiver = true
 	loaded := false
-	outcome, err := c.collectCheckpointedCycle(t.Context(), &loaded)
-	if err != nil || outcome != "standby" || c.podInventory != nil || requests.Load() != 0 || loaded {
-		t.Fatalf("unselected receiver became active: outcome=%s err=%v", outcome, err)
+	assertStandby := func() {
+		t.Helper()
+		outcome, err := c.collectCheckpointedCycle(t.Context(), &loaded)
+		if err != nil || outcome != "standby" || c.podInventory != nil || requests.Load() != 0 || loaded || c.checkpoint.acquired {
+			t.Fatalf("unselected receiver did not stay idle: outcome=%s err=%v", outcome, err)
+		}
+	}
+	assertStandby()
+	api.lease.Annotations[logCheckpointSeedOriginAnnotation] = "reserved"
+	assertStandby()
+	// A malformed or unknown empty Lease must not look like a valid
+	// reservation; keep surfacing missing or corrupt checkpoint state.
+	api.lease.Annotations = map[string]string{logCheckpointReceiverNodeAnnotation: "node-uid", logCheckpointPointerAnnotation: "invalid"}
+	if outcome, err := c.collectCheckpointedCycle(t.Context(), &loaded); err == nil || outcome != "unavailable" ||
+		requests.Load() != 0 || loaded || c.checkpoint.acquired {
+		t.Fatalf("invalid checkpoint did not fail closed: outcome=%s err=%v", outcome, err)
 	}
 	// Exercise the running watch's teardown separately from the simulated
 	// authorization failure; no next discovery is allowed on that worker.
