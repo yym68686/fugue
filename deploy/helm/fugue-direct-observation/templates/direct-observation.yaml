@@ -3,6 +3,8 @@
 {{- $scraper := .Values.scraper }}
 {{- $name := printf "%s-direct-observation" .Release.Name }}
 {{- $access := "/etc/fugue-direct-observation/tls" }}
+{{- $kubeletCredentials := "/etc/fugue-direct-observation/kubelet" }}
+{{- $kubeletIdentity := printf "%s-kubelet" $name }}
 {{- $dns := "^[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)*$" }}
 {{- $image := "^[a-z0-9.-]+(/[a-z0-9._-]+)+@sha256:[a-f0-9]{64}$" }}
 {{- $octet := "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])" }}
@@ -24,6 +26,9 @@
 {{- if or (not (regexMatch $image $relay.image)) (not (regexMatch $image $scraper.image)) }}
 {{- fail "both direct observation images must be pinned by digest" }}
 {{- end }}
+{{- if and $relay.kubeletMetrics (not (regexMatch "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$" $relay.kubeletNodeUID)) }}
+{{- fail "direct observation kubelet metrics requires the exact relay node UID" }}
+{{- end }}
 {{- $labels := dict "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/name" "fugue-direct-observation" }}
 {{- $target := printf "%s:%v" $relay.address $relay.port }}
 {{- $receiver := printf "http://%s:9090/api/v1/write" $scraper.receiverAddress }}
@@ -32,6 +37,41 @@
 {{- $etcd := "etcd_.*" }}
 {{- $pressure := "fugue_host_pressure_.*" }}
 {{- $jobs := list (dict "job_name" "fugue-etcd-direct-canary" "metrics_path" "/metrics" "scheme" "https" "static_configs" $static "tls_config" $tls "follow_redirects" false "enable_http2" false "body_size_limit" "2MB" "sample_limit" 1200 "metric_relabel_configs" (list (dict "action" "keep" "source_labels" (list "__name__") "regex" $etcd))) (dict "job_name" "fugue-control-node-pressure-direct-canary" "metrics_path" "/host-metrics" "scheme" "https" "static_configs" $static "tls_config" $tls "follow_redirects" false "enable_http2" false "body_size_limit" "16KB" "sample_limit" 80 "metric_relabel_configs" (list (dict "action" "keep" "source_labels" (list "__name__") "regex" $pressure))) }}
+{{- if $relay.kubeletMetrics }}
+{{- $kubelet := dict "name" "nodes" "path" "/kubelet-metrics" "limit" "12MB" "samples" 20000 "metrics" "kubelet_.*|process_cpu_seconds_total|process_resident_memory_bytes|go_goroutines" }}
+{{- $cadvisor := dict "name" "cadvisor" "path" "/kubelet-cadvisor" "limit" "6MB" "samples" 15000 "metrics" "container_.*|machine_.*|cadvisor_version_info" }}
+{{- range $job := list $kubelet $cadvisor }}
+{{- $jobs = append $jobs (dict "job_name" (printf "fugue-kubernetes-%s-direct-canary" $job.name) "metrics_path" $job.path
+    "scheme" "https" "static_configs" $static "tls_config" $tls "follow_redirects" false "enable_http2" false
+    "scrape_interval" "60s" "scrape_timeout" "9s" "body_size_limit" $job.limit "sample_limit" $job.samples
+    "metric_relabel_configs" (list (dict "action" "keep" "source_labels" (list "__name__") "regex" $job.metrics))) }}
+{{- end }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $kubeletIdentity }}
+  namespace: {{ .Release.Namespace }}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $kubeletIdentity }}
+rules:
+  - apiGroups: [""]
+    resources: ["nodes/metrics"]
+    resourceNames: [{{ $relay.node | quote }}]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $kubeletIdentity }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $kubeletIdentity }}}
+subjects:
+  - {kind: ServiceAccount, name: {{ $kubeletIdentity }}, namespace: {{ .Release.Namespace }}}
+{{- end }}
 {{- $config := dict "global" (dict "scrape_interval" "30s" "scrape_timeout" "5s") "scrape_configs" $jobs "remote_write" (list (dict "name" "fugue_direct_canary" "url" $receiver "remote_timeout" "5s" "follow_redirects" false "queue_config" (dict "capacity" 1000 "min_shards" 1 "max_shards" 1 "max_samples_per_send" 500 "batch_send_deadline" "3s"))) }}
 ---
 apiVersion: v1
@@ -70,6 +110,9 @@ spec:
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
+      {{- if and $isRelay $relay.kubeletMetrics }}
+      serviceAccountName: {{ $kubeletIdentity }}
+      {{- end }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -98,6 +141,11 @@ spec:
             - {{ printf "--listen=%s" $target | quote }}
             - {{ printf "--projected-tls-dir=%s" $access | quote }}
             - {{ printf "--client-name=%s" $scraper.clientName | quote }}
+            {{- if $relay.kubeletMetrics }}
+            - {{ printf "--kubelet-credentials-dir=%s" $kubeletCredentials | quote }}
+          env:
+            - {name: GOMEMLIMIT, value: 72MiB}
+            {{- end }}
             {{- else }}
             - --agent
             - --config.file=/etc/fugue-direct-observation/config/prometheus.yml
@@ -115,13 +163,20 @@ spec:
           resources:
             {{- if $isRelay }}
             requests: {cpu: 10m, memory: 24Mi}
+            {{- if $relay.kubeletMetrics }}
+            limits: {cpu: 150m, memory: 96Mi}
+            {{- else }}
             limits: {cpu: 100m, memory: 64Mi}
+            {{- end }}
             {{- else }}
             requests: {cpu: 30m, memory: 64Mi, ephemeral-storage: 64Mi}
             limits: {cpu: 200m, memory: 192Mi, ephemeral-storage: 256Mi}
             {{- end }}
           volumeMounts:
             - {name: tls, mountPath: {{ $access }}, readOnly: true}
+            {{- if and $isRelay $relay.kubeletMetrics }}
+            - {name: kubelet-credentials, mountPath: {{ $kubeletCredentials }}, readOnly: true}
+            {{- end }}
             {{- if not $isRelay }}
             - {name: scrape-config, mountPath: /etc/fugue-direct-observation/config, readOnly: true}
             - {name: wal, mountPath: /prometheus}
@@ -142,6 +197,14 @@ spec:
         {{- if not $isRelay }}
         - {name: scrape-config, configMap: {name: {{ $name }}-scrape}}
         - {name: wal, emptyDir: {sizeLimit: 192Mi}}
+        {{- end }}
+        {{- if and $isRelay $relay.kubeletMetrics }}
+        - name: kubelet-credentials
+          projected:
+            defaultMode: 288
+            sources:
+              - serviceAccountToken: {path: token, expirationSeconds: 900}
+              - configMap: {name: kube-root-ca.crt, items: [{key: ca.crt, path: ca.crt}]}
         {{- end }}
 {{- end }}
 {{- end }}

@@ -6,7 +6,9 @@
     "port": 19443,
     "image": "ghcr.io/yym68686/fugue-etcd-metrics-relay@sha256:1111111111111111111111111111111111111111111111111111111111111111",
     "serverName": "relay.fugue-direct-observation.internal",
-    "secret": "fugue-observe-g1-relay"
+    "secret": "fugue-observe-g1-relay",
+    "kubeletMetrics": true,
+    "kubeletNodeUID": "b81b413e-0671-4746-b1af-433585f878cb"
   },
   "scraper": {
     "node": "ovhuswestagent",

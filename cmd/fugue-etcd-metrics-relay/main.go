@@ -1,4 +1,4 @@
-// fugue-etcd-metrics-relay exposes only the local etcd metrics endpoint.
+// fugue-etcd-metrics-relay exposes allowlisted local metrics.
 package main
 
 import (
@@ -119,23 +119,27 @@ func relayHandlerWithHostMetrics(localURL string, hostMetrics func() ([]byte, er
 			return
 		}
 		defer resp.Body.Close()
-		contentType, params, typeErr := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-		if resp.StatusCode != http.StatusOK || typeErr != nil || contentType != "text/plain" || params["version"] != "0.0.4" || resp.ContentLength > maxBody || resp.Header.Get("Content-Encoding") != "" {
-			http.Error(w, "invalid local etcd metrics response", http.StatusBadGateway)
-			return
-		}
-		body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
-		if err != nil || len(body) == 0 || len(body) > maxBody {
-			http.Error(w, "invalid local etcd metrics body", http.StatusBadGateway)
-			return
-		}
-		w.Header().Set("Content-Type", mime.FormatMediaType(contentType, params))
-		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write(body)
+		writeMetrics(w, resp, maxBody)
 	})
 }
 
-func run(listen, certFile, keyFile, caFile, projectedDir, clientName string) error {
+func writeMetrics(w http.ResponseWriter, resp *http.Response, limit int64) {
+	contentType, params, typeErr := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if resp.StatusCode != http.StatusOK || typeErr != nil || contentType != "text/plain" || params["version"] != "0.0.4" || resp.ContentLength > limit || resp.Header.Get("Content-Encoding") != "" {
+		http.Error(w, "invalid local metrics response", http.StatusBadGateway)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil || len(body) == 0 || int64(len(body)) > limit {
+		http.Error(w, "invalid local metrics body", http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", mime.FormatMediaType(contentType, params))
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(body)
+}
+
+func run(listen, certFile, keyFile, caFile, projectedDir, clientName, kubeletDir string) error {
 	if err := privateListenerAddress(listen); err != nil {
 		return err
 	}
@@ -156,12 +160,28 @@ func run(listen, certFile, keyFile, caFile, projectedDir, clientName string) err
 	if err != nil {
 		return err
 	}
+	var handler http.Handler = relayHandler(metricsURL)
+	if kubeletDir != "" {
+		kubelet, err := localKubeletMetrics(kubeletDir)
+		if err != nil {
+			return err
+		}
+		base := handler
+		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.RequestURI {
+			case "/kubelet-metrics", "/kubelet-cadvisor":
+				kubelet.ServeHTTP(w, r)
+			default:
+				base.ServeHTTP(w, r)
+			}
+		})
+	}
 	ln, err := net.Listen("tcp", listen)
 	if err != nil {
 		return err
 	}
 	defer ln.Close()
-	return relayServer(tlsConfig, relayHandler(metricsURL)).ServeTLS(netutil.LimitListener(ln, 16), "", "")
+	return relayServer(tlsConfig, handler).ServeTLS(netutil.LimitListener(ln, 16), "", "")
 }
 
 func loadRelayTLS(certFile, keyFile, caFile, clientName string) (*tls.Config, error) {
@@ -225,11 +245,12 @@ func main() {
 	ca := flag.String("client-ca", "", "dedicated scraper CA file")
 	projection := flag.String("projected-tls-dir", "", "dedicated atomic Secret projection, with tls.crt, tls.key, client-ca.crt")
 	name := flag.String("client-name", "", "authorized scraper's exact DNS SAN")
+	kubelet := flag.String("kubelet-credentials-dir", "", "enable fixed loopback kubelet scrapes with a named-node metrics-only token projection")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		log.Fatal("unexpected relay arguments")
 	}
-	if err := run(*listen, *cert, *key, *ca, *projection, *name); err != nil {
+	if err := run(*listen, *cert, *key, *ca, *projection, *name, *kubelet); err != nil {
 		log.Fatal(err)
 	}
 }

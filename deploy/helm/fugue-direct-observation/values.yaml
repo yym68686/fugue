@@ -8,6 +8,8 @@ relay:
   image: ""
   serverName: ""
   secret: ""
+  kubeletMetrics: false
+  kubeletNodeUID: ""
 scraper:
   node: ""
   image: ""

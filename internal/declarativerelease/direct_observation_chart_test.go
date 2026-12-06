@@ -141,6 +141,50 @@ func TestDirectObservationChart(t *testing.T) {
 	if rules := config.Jobs[0].Relabel; len(rules) != 1 || rules[0]["regex"] != "etcd_.*" || rules[0]["action"] != "keep" {
 		t.Fatal("direct etcd must preserve the legacy etcd metric scope")
 	}
+	withoutUID, err := render(append(append([]string(nil), fixture...), "--set", "relay.kubeletMetrics=true")...)
+	if err == nil || !bytes.Contains(withoutUID, []byte("exact relay node UID")) {
+		t.Fatal("a kubelet canary can be enabled without a node incarnation")
+	}
+	out, err = render(append(append([]string(nil), fixture...), "--set", "relay.kubeletMetrics=true",
+		"--set-string", "relay.kubeletNodeUID=00000000-0000-0000-0000-000000000001")...)
+	if err != nil {
+		t.Fatalf("%s: %v", out, err)
+	}
+	docs := yaml.NewDecoder(bytes.NewReader(out))
+	seen := make(map[string]int)
+	for {
+		var item map[string]any
+		if err := docs.Decode(&item); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		kind := item["kind"].(string)
+		seen[kind]++
+		switch kind {
+		case "ClusterRole":
+			expected := []any{map[string]any{"apiGroups": []any{""}, "resources": []any{"nodes/metrics"},
+				"resourceNames": []any{"test-etcd"}, "verbs": []any{"get"}}}
+			if !reflect.DeepEqual(expected, item["rules"]) {
+				t.Fatal("kubelet relay gets more than its own node's read-only metrics permission")
+			}
+		case "ClusterRoleBinding":
+			expected := []any{map[string]any{"kind": "ServiceAccount", "name": "metrics-test-direct-observation-kubelet", "namespace": "test-observability"}}
+			if !reflect.DeepEqual(expected, item["subjects"]) {
+				t.Fatal("unexpected identity gets read access to kubelet metrics")
+			}
+		case "Deployment":
+			pod := item["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
+			name := item["metadata"].(map[string]any)["name"].(string)
+			if pod["automountServiceAccountToken"] != false ||
+				(strings.HasSuffix(name, "-relay") != (pod["serviceAccountName"] == "metrics-test-direct-observation-kubelet")) {
+				t.Fatal("only the relay may receive the explicit scoped credential")
+			}
+		}
+	}
+	if !reflect.DeepEqual(seen, map[string]int{"Deployment": 2, "ConfigMap": 1, "ServiceAccount": 1, "ClusterRole": 1, "ClusterRoleBinding": 1}) {
+		t.Fatalf("unexpected canary resources: %v", seen)
+	}
 }
 
 func TestProductionDirectObservationManifestMatchesChart(t *testing.T) {
@@ -201,7 +245,7 @@ func TestProductionDirectObservationManifestMatchesChart(t *testing.T) {
 	if err := json.Unmarshal(got, &b); err != nil {
 		t.Fatal(err)
 	}
-	if len(a) != 3 || !reflect.DeepEqual(a, b) {
+	if !reflect.DeepEqual(a, b) {
 		t.Fatal("the immutable production input no longer matches the chart")
 	}
 }

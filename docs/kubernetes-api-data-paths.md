@@ -315,3 +315,22 @@ trust rotation with an overlap window; do not reuse the API's trust roots.
 An API outage is not the same as a failure of the inter-node network or
 the remote-write receiver. The latter remains a separate availability
 dependency even after direct scrape is enabled.
+
+### Control-node kubelet and cAdvisor comparison
+
+An opt-in relay can also read the local kubelet's two fixed metrics endpoints
+over loopback HTTPS, verifying the serving CA and loopback IP SAN. It projects
+a dedicated short-lived ServiceAccount credential whose only grant is
+`get` on the declared node's `nodes/metrics` subresource. The scraper
+receives neither the credential nor a kubelet endpoint. Payloads travel over
+the existing private mTLS route; each new scrape has its own bound and job
+label, and neither uses `nodes/proxy` or falls back to it. The existing
+kubelet and cAdvisor jobs remain in use until coverage is verified.
+
+Kubelet authentication and authorization are still Kubernetes webhooks,
+with bounded local positive caches. The disposable
+`scripts/rehearse_kubelet_direct_metrics.sh token` fixture distinguishes warm
+scrapes from cold and expired authorization under an API partition. This is
+not an offline guarantee across arbitrary partition timing, token rotations,
+or kubelet restarts. The independent etcd and host-pressure jobs do not
+require those authorization webhooks.

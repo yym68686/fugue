@@ -14,12 +14,15 @@ scraper_node="$(jq -er '.scraper.node' "$values")"
 relay_ip="$(jq -er '.relay.address' "$values")"
 receiver_ip="$(jq -er '.scraper.receiverAddress' "$values")"
 port="$(jq -er '.relay.port' "$values")"
+node_uid="$(jq -r '.relay.kubeletNodeUID // ""' "$values")"
+kubelet="$(jq -r '.relay.kubeletMetrics // false' "$values")"
 [[ "$port" =~ ^[0-9]{4,5}$ && "$relay_ip" =~ ^[0-9.]+$ && "$receiver_ip" =~ ^[0-9.]+$ &&
    "$node" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ && "$scraper_node" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]]
 "${kube[@]}" get node "$node" "$scraper_node" -o json |
-  jq -e --arg relayNode "$node" --arg scraperNode "$scraper_node" '
+  jq -e --arg relayNode "$node" --arg scraperNode "$scraper_node" --arg uid "$node_uid" '
     (.items|length) == 2 and all(.items[]; any(.status.conditions[]; .type == "Ready" and .status == "True")) and
-    any(.items[]; .metadata.name == $relayNode and .metadata.labels["node-role.kubernetes.io/etcd"] == "true") and
+    any(.items[]; .metadata.name == $relayNode and .metadata.labels["node-role.kubernetes.io/etcd"] == "true" and
+      ($uid=="" or .metadata.uid==$uid)) and
     any(.items[]; .metadata.name == $scraperNode)' >/dev/null
 "${kube[@]}" -n "$ns" get service "$receiver" -o json |
   jq -e --arg addr "$receiver_ip" '.spec.type=="ClusterIP" and .spec.clusterIP==$addr and any(.spec.ports[]; .port==9090) and
@@ -69,6 +72,17 @@ fi
 direct_etcd_healthy() {
   query "count((up{job=\"fugue-etcd-direct-canary\",node=\"$node\",transport=\"direct_mtls\"}==1) and ((time()-timestamp(up{job=\"fugue-etcd-direct-canary\",node=\"$node\",transport=\"direct_mtls\"}))<90))==1"
 }
+direct_kubelet_healthy() {
+  if [[ "$kubelet" == false ]]; then return 0; fi
+  local path job signal
+  for path in nodes cadvisor; do
+    job="fugue-kubernetes-$path"
+    query "count((up{job=\"$job-direct-canary\",node=\"$node\",transport=\"direct_mtls\"}==1) and ((time()-timestamp(up{job=\"$job-direct-canary\",node=\"$node\",transport=\"direct_mtls\"}))<135))==1" || return 1
+    query "count(up{job=\"$job\",node=\"$node\"}==1)==1" || return 1
+    case "$path" in nodes) signal=kubelet_running_pods ;; cadvisor) signal=container_memory_working_set_bytes ;; esac
+    query "count((time()-timestamp($signal{job=\"$job-direct-canary\",node=\"$node\"}))<135)>0" || return 1
+  done
+}
 if [[ "$mode" == --preflight ]]; then
   if [[ "$legacy_active" == true ]]; then
     query "count(up{job=\"fugue-etcd\",node=\"$node\"}==1)==1"
@@ -81,17 +95,18 @@ fi
 
 kubectl --request-timeout=150s -n "$ns" rollout status deployment/fugue-direct-observation-scraper --timeout=140s
 both_jobs='fugue-etcd-direct-canary|fugue-control-node-pressure-direct-canary'
-for attempt in {1..12}; do
+for attempt in {1..24}; do
   if query "count(up{job=~\"$both_jobs\",node=\"$node\",transport=\"direct_mtls\"}==1)==2" && direct_etcd_healthy &&
      query "count((time()-timestamp(etcd_disk_wal_fsync_duration_seconds_count{job=\"fugue-etcd-direct-canary\",node=\"$node\"}))<90)==1" &&
      query "count((time()-timestamp(etcd_disk_backend_commit_duration_seconds_count{job=\"fugue-etcd-direct-canary\",node=\"$node\"}))<90)==1" &&
      query "count(etcd_server_has_leader{job=\"fugue-etcd-direct-canary\",node=\"$node\"}==1)==1" &&
      query "count((time()-timestamp(fugue_host_pressure_stall_seconds_total{job=\"fugue-control-node-pressure-direct-canary\",node=\"$node\",scope=\"some\"}))<90)==3" &&
-     { [[ "$legacy_active" == false ]] || { query "count(up{job=\"fugue-etcd\",node=\"$node\"}==1)==1" && etcd_coverage; }; }; then
+     { [[ "$legacy_active" == false ]] || { query "count(up{job=\"fugue-etcd\",node=\"$node\"}==1)==1" && etcd_coverage; }; } &&
+     direct_kubelet_healthy; then
     echo "Both direct jobs deliver fresh mTLS samples; coverage verified against the legacy comparator when active."
     exit 0
   fi
-  if [[ "$attempt" != 12 ]]; then sleep 5; fi
+  if [[ "$attempt" != 24 ]]; then sleep 5; fi
 done
 echo "Direct observation has not proved fresh delivery." >&2
 exit 1
