@@ -4284,38 +4284,9 @@ jobs:
         run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
-      - name: Detect observability configuration change
-        id: changed
-        env:
-          BASE_SHA: ${{ github.event.before }}
-        run: |
-          changed=false
-          if ! git diff --quiet "$BASE_SHA" HEAD -- deploy/environments/production/observability deploy/helm/fugue/files/fugue-traffic-publication-rules.yml scripts/reconcile_prometheus_scrape_policy.py ':(exclude)deploy/environments/production/observability/log-receiver-storage.json'; then
-            changed=true
-          fi
-          echo "changed=$changed" >> "$GITHUB_OUTPUT"
-          declaration=deploy/environments/production/observability/log-receiver-storage.json
-          if ! git diff --quiet "$BASE_SHA" HEAD -- "$declaration" scripts/stage_log_receiver_storage.sh; then
-            echo "log_storage=true" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Validate and reload the explicit scrape policy
-        if: steps.changed.outputs.changed == 'true'
-        run: |
-          git fetch origin main
-          if ! git diff --quiet HEAD origin/main -- deploy/environments/production/observability deploy/helm/fugue/files/fugue-traffic-publication-rules.yml scripts/reconcile_prometheus_scrape_policy.py; then
-            echo "A newer observability configuration supersedes this run."
-            exit 0
-          fi
-          python3 -m unittest scripts.test_reconcile_prometheus_scrape_policy
-          python3 scripts/reconcile_prometheus_scrape_policy.py deploy/environments/production/observability/scrape-policy.json --apply
-      - name: Stage and verify the unselected log receiver volume
-        if: steps.changed.outputs.log_storage == 'true'
-        run: |
-          set -euo pipefail
-          declaration=deploy/environments/production/observability/log-receiver-storage.json
-          git fetch origin main
-          git diff --exit-code HEAD origin/main -- "$declaration" scripts/stage_log_receiver_storage.sh .github/workflows/ci.yml
-          bash scripts/stage_log_receiver_storage.sh "$declaration"
+      - name: Reconcile declared observability changes
+        env: {BASE_SHA: '${{ github.event.before }}'}
+        run: bash scripts/observability_configuration_ci.sh
 
   automation_shadow_analytics_recovery:
     # The observability database's emptyDir loses SQL users on replacement.

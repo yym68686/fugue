@@ -9,7 +9,7 @@ server="$base-server"
 receiver="$base-receiver"
 namespace=fugue-retained-log-fixture
 class=fugue-fixture-logs-retain
-network= server_id= receiver_id= declaration=
+network= server_id= receiver_id= declaration= authority=
 
 cleanup() {
   local rc=$?
@@ -20,6 +20,7 @@ cleanup() {
   done
   if [[ -n "$network" ]]; then docker network rm "$network" >/dev/null || true; fi
   if [[ -n "$declaration" ]]; then rm -- "$declaration"; fi
+  if [[ -n "$authority" ]]; then rm -- "$authority"; fi
   exit "$rc"
 }
 trap cleanup EXIT
@@ -155,3 +156,26 @@ bash scripts/stage_log_receiver_storage.sh "$declaration"
 bash scripts/stage_log_receiver_storage.sh "$declaration"
 kube -n fugue-system get deployment,lease -o json | jq -e '.items == []' >/dev/null
 echo "The production staging script is idempotent and does not acquire log ownership."
+
+authority=$(mktemp "${TMPDIR:-/tmp}/fugue-log-receiver-authority.XXXXXXXX")
+jq --arg node "$receiver" '.name = "fugue-telemetry-log-receiver-test" | .node = $node' \
+  deploy/environments/production/observability/log-receiver-authority.json > "$authority"
+# An unexpectedly broad pre-existing role must never be bound.
+kube -n fugue-system create role fugue-telemetry-log-receiver-test --verb=get --resource=secrets
+if bash scripts/stage_log_receiver_authority.sh "$declaration" "$authority"; then
+  echo "The staging script accepted a broader existing Role." >&2
+  exit 1
+fi
+kube -n fugue-system get serviceaccount,rolebinding,lease -o json |
+  jq -e 'all(.items[]; .metadata.name != "fugue-telemetry-log-receiver-test")' >/dev/null
+kube -n fugue-system delete role fugue-telemetry-log-receiver-test
+bash scripts/stage_log_receiver_authority.sh "$declaration" "$authority"
+bash scripts/stage_log_receiver_authority.sh "$declaration" "$authority"
+kube -n fugue-system patch lease fugue-telemetry-log-receiver-test --type=merge -p '{"spec":{"holderIdentity":"test-owner"}}'
+if bash scripts/stage_log_receiver_authority.sh "$declaration" "$authority"; then
+  echo "The staging script accepted a live receiver Lease." >&2
+  exit 1
+fi
+kube -n fugue-system get lease fugue-telemetry-log-receiver-test -o json |
+  jq -e '.spec.holderIdentity == "test-owner"' >/dev/null
+echo "The production authority lane is idempotent while empty and does not overwrite a live Lease."

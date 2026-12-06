@@ -1,0 +1,5 @@
+{
+  "schema": "fugue-log-receiver-authority/v1",
+  "name": "fugue-telemetry-log-receiver-01",
+  "node": "ns101351"
+}
