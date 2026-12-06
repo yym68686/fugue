@@ -92,4 +92,43 @@ func TestColdDirectAcrossFixtureNodes(t *testing.T) {
 	if err != nil || after.FileDigest != original.FileDigest || seed.FileDigest != original.FileDigest || seed.ControlDigest != original.ControlDigest || seed.SystemID != original.SystemID {
 		t.Fatalf("source or seed diverged: %v", err)
 	}
+	// Only the disposable seed is made writable for crash recovery, after the
+	// receiver is stopped and the read-only verifier proved its exact contents.
+	// PostgreSQL listens on a private Unix socket, never a cluster endpoint.
+	const boot = "cold-copy-replay"
+	const replay = `set -eu
+pg_ctl -D /seed/pgdata -l /tmp/postgres.log -o "-c listen_addresses='' -k /tmp" -w start
+trap 'pg_ctl -D /seed/pgdata -m fast -w stop >/dev/null' EXIT
+rows=$(psql -X -h /tmp -d postgres -v ON_ERROR_STOP=1 -Atc 'SELECT count(*), sum(id), bool_and(payload = md5(id::text)) FROM fixture_rows')
+system=$(psql -X -h /tmp -d postgres -v ON_ERROR_STOP=1 -Atc 'SELECT system_identifier FROM pg_control_system()')
+[ "$rows" = '1000|500500|t' ]
+[ "$system" = "$EXPECTED_SYSTEM_ID" ]
+printf '%s\n' 'committed rows, payload and system identity verified'
+`
+	bootSpec := map[string]any{
+		"restartPolicy": "Never", "activeDeadlineSeconds": 100, "automountServiceAccountToken": false,
+		"containers": []map[string]any{{
+			"name": "postgres", "image": wanted.Image, "command": []string{"sh", "-ec", replay},
+			"env":             []map[string]string{{"name": "EXPECTED_SYSTEM_ID", "value": original.SystemID}},
+			"securityContext": map[string]any{"runAsUser": original.UID, "runAsGroup": original.GID, "allowPrivilegeEscalation": false},
+			"volumeMounts":    []map[string]string{{"name": "seed", "mountPath": "/seed"}},
+		}},
+		"volumes": []map[string]any{{"name": "seed", "persistentVolumeClaim": map[string]string{"claimName": claim}}},
+	}
+	applyMovableRWOScheduling(bootSpec, scheduling)
+	var replayPod kubePod
+	if _, err := c.doRequest(ctx, http.MethodPost, "/api/v1/namespaces/"+ns+"/pods", "application/json", movableRWOPodObject(ns, boot, nil, bootSpec), &replayPod); err != nil || replayPod.ObservedUID == "" {
+		t.Fatalf("failed to start the disposable seed replay: %v", err)
+	}
+	if err := waitForMovableRWOPodSucceeded(ctx, c, ns, boot, 90*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	finalPod, found, err := c.getPod(ctx, ns, boot)
+	if err != nil || !found || finalPod.ObservedUID != replayPod.ObservedUID || finalPod.Spec.NodeName != worker {
+		t.Fatalf("seed replay identity or placement changed: %v", err)
+	}
+	if out, found, err := c.getPodLogs(ctx, ns, boot, "postgres", false, 0); err != nil || !found ||
+		!strings.Contains(out, "committed rows, payload and system identity verified") {
+		t.Fatalf("seed replay did not verify committed rows and identity: %v", err)
+	}
 }
