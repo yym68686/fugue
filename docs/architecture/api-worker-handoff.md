@@ -651,10 +651,13 @@ queue capability. The worker-side queue runner claims and completes a job
 on the same session that holds the legacy maintenance lock, with an exact job
 version, a session-bound completion token, and a persisted retry deadline. A
 lost session cancels the executor's context and prevents completion; the
-replacement still waits for the persisted lease. This runner is not an
-installed worker and does not implement physical transfer cleanup. The queue
-cannot claim retirement, GC or backup jobs, or see transfer plans and storage
-credentials. Schema installation grants no access and changes no ownership.
+replacement still waits for the persisted lease. The physical executor is
+separate from the queue: preview lists metadata only, while execution can
+retry an abort against the original provider target and clear only the exact
+persisted cancellation after cleanup. Its scoped database adapter and
+production entrypoint are not installed. The existing queue cannot claim
+retirement, GC or backup jobs, or see transfer plans and storage credentials.
+Schema installation grants no access and changes no ownership.
 Do not set the workspace owner to `worker` until the independent executor can
 resume all three workspace job types and physical storage access is verified.
 

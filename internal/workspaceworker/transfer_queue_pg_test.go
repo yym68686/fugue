@@ -84,19 +84,21 @@ func TestTransferExpiryPassRecoversAfterPostgreSQLSessionLoss(t *testing.T) {
 	}
 	expectNoClaim(replacement)
 	exec(`UPDATE public.fugue_storage_maintenance_jobs SET body=jsonb_set(body,'{retry_at}',to_jsonb(now()-interval '1 second')) WHERE id=$1`, jobID)
-	ran, err = RunTransferExpiryPass(ctx, replacement, func(_ context.Context, claim TransferClaim) (TransferExpiryEvidence, error) {
+	observed := IdleTransfer{ID: "data_transfer_1_aaaaaaaaaaaa", UpdatedAt: time.Now()}
+	preview := ExecuteTransferExpiry(transferExpiryFixture{idle: []IdleTransfer{observed}})
+	ran, err = RunTransferExpiryPass(ctx, replacement, func(ctx context.Context, claim TransferClaim) (TransferExpiryEvidence, error) {
 		if claim.Job.ID != jobID || claim.Job.Execute || claim.Job.Attempts != 2 {
 			t.Fatal("replacement did not resume the same job after its lease")
 		}
-		return ev, nil
+		return preview(ctx, claim)
 	})
 	if !ran || err != nil {
 		t.Fatalf("replacement failed: ran=%v err=%v", ran, err)
 	}
-	var status, preview string
-	if err := admin.QueryRowContext(ctx, `SELECT status,body#>>'{result,preview}'
-		FROM public.fugue_storage_maintenance_jobs WHERE id=$1`, jobID).Scan(&status, &preview); err != nil ||
-		status != "succeeded" || preview != "true" {
-		t.Fatalf("replacement result missing: status=%q preview=%q err=%v", status, preview, err)
+	var status, previewFlag, candidate string
+	if err := admin.QueryRowContext(ctx, `SELECT status,body#>>'{result,preview}',body#>>'{result,transfer_ids,0}'
+		FROM public.fugue_storage_maintenance_jobs WHERE id=$1`, jobID).Scan(&status, &previewFlag, &candidate); err != nil ||
+		status != "succeeded" || previewFlag != "true" || candidate != observed.ID {
+		t.Fatalf("replacement result missing: status=%q preview=%q candidate=%q err=%v", status, previewFlag, candidate, err)
 	}
 }
