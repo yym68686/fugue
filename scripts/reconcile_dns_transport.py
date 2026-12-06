@@ -69,6 +69,8 @@ def load_config(path, *, preview=False):
         fields.add("handoffs")
         if "rollback_generation" in config:
             fields.add("rollback_generation")
+        if "acme_handoff" in config:
+            fields.add("acme_handoff")
     if set(config) != fields:
         raise ValueError("unknown or missing transport configuration fields")
     if version not in {f"transport.fugue.dev/v{n}" for n in (1, 2, 3, 4)} or config["kind"] != "DNSLocalTransport":
@@ -124,7 +126,7 @@ def load_config(path, *, preview=False):
         stages = config["handoffs"]
         if not isinstance(stages, list) or len(stages) > 8:
             raise ValueError("bounded DNS handoff sequence required")
-        if not stages and "rollback_generation" in config:
+        if not stages and "rollback_generation" in config and "acme_handoff" not in config:
             raise ValueError("DNS transport hold cannot reserve a compensation generation")
         seen = set()
         for stage in stages:
@@ -820,7 +822,7 @@ def read_observation_declaration(policy_path):
 
 
 def restore_staged_listener(config, operation, witness, write_acknowledged, *, raced_forward=False,
-                            verify_fallback=None):
+                            verify_fallback=None, verify_predecessor=None):
     _, _, listener, previous, _ = operation
     namespace = config["namespace"]
     args = ("get", "service", listener["name"], "-n", namespace, "-o", "json")
@@ -861,12 +863,16 @@ def restore_staged_listener(config, operation, witness, write_acknowledged, *, r
     else:
         owner = listener_node(listener)["metadata"]
         port = current_target_port(previous)
-        old = handoff_backend(namespace, previous["spec"]["selector"], owner["name"], port)
+        old = handoff_backend(namespace, previous["spec"]["selector"], owner["name"], port,
+                              **({"read_runtime": False} if verify_predecessor is not None else {}))
         identity = old["pod"]["metadata"]
         if (owner["uid"] != witness["node_uid"] or identity["uid"] != witness["old_uid"] or
                 identity.get("annotations", {}).get("fugue.pro/oci-revision") != witness["previous_revision"]):
             raise ValueError("DNS compensation predecessor identity changed")
-        verify_staged_backend(old, namespace, port)
+        if verify_predecessor is None:
+            verify_staged_backend(old, namespace, port)
+        else:
+            verify_predecessor(old, owner["name"])
         rollback_config, restore_listener = predecessor_listener_config(config, listener, previous, config["rollback_generation"])
     restore = service(rollback_config, restore_listener)
     if not use_recovery and restore["metadata"]["annotations"][DIGEST] != before_meta["annotations"][DIGEST]:
@@ -884,7 +890,7 @@ def restore_staged_listener(config, operation, witness, write_acknowledged, *, r
         # The outstanding forward CAS won before we could fence it. Verify its
         # exact write and the predecessor again before one compensating CAS.
         return restore_staged_listener(config, operation, witness, False, raced_forward=True,
-                                       verify_fallback=verify_fallback)
+                                       verify_fallback=verify_fallback, verify_predecessor=verify_predecessor)
     validate_existing(restored, restore)
     if (restored["metadata"].get("uid") != before_meta["uid"] or
             restored["metadata"].get("labels") != before_meta["labels"] or
@@ -1141,6 +1147,8 @@ def prepare_transport_steps(config, preflight, operations):
 def reconcile(config, apply=False, evidence_path=None, verify_stage=None, verify_fallback=None, verify_failure=None):
     from scripts.recover_dns_transport import DNSObservationRejected
 
+    if "acme_handoff" in config:
+        raise ValueError("ACME DNS handoff must use its dedicated signed-wire verifier")
     if apply and (config.get('recovery') or config.get('recoveries') or config.get('handoffs')) and not evidence_path:
         raise ValueError('DNS handoff or recovery requires durable prewrite evidence')
     if apply and config.get('handoffs') and not verify_stage:

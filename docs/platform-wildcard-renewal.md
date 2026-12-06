@@ -81,6 +81,16 @@ reader is projected and observed directly over UDP and TCP, then removed.
 The preview does not change public traffic or start a certificate order. Its
 positive receipt is evidence for the TXT mechanism, not a serving receipt.
 
+During an existing authoritative outage, a declared `acme_handoff` uses the
+ordinary DNS transport release lane. It does not accept a timeout or a
+non-authoritative response as proof of the declared failure. It authenticates
+both checkpoints, requires identical signed DNS content, compares protected
+wire responses over both protocols, and switches each public Service using its
+original UID and a resource-version check. Diagnostic sockets are unchanged.
+The job verifies a short signed TXT on the candidate and the public socket,
+and reuses an established TCP connection during the change. A failed public
+check restores the exact predecessor if it can still be verified.
+
 After a separately verified public handoff, `readers-active.json` may declare
 all authorities and the exact live listener Service UIDs and reader images.
 The wildcard lane then checks the actual EndpointSlices and authenticated
@@ -88,3 +98,33 @@ runtime checkpoints before publishing per-reader leases. The hook checks every
 public UDP/TCP authority for all live values in the current ACME order before
 returning. The existing trust-chain, certificate names, matching private key,
 Secret compare-and-swap and normal public HTTPS checks still apply.
+
+## Shared public ingress reliability contract
+
+Certificate rotation is scheduled maintenance, not disaster recovery. Start
+renewal while the current certificate is still valid; verify the next
+certificate and key against the platform names and a normal trust chain, stage
+it without removing the old valid certificate, and verify the wire identity
+from both public ingress sites. Rotation must not interrupt existing traffic.
+An expiring or expired shared credential is a shared dependency failure, not
+evidence that geographically separate servers provide independent recovery.
+
+The long-term fast path must be preinstalled by the normal release workflow.
+A runtime owner-authorized policy may select only already prepared candidates
+with a current authenticated predecessor, permitted certificate fingerprints,
+unchanged route/tenant authorization, and recent externally observed TLS,
+SNI, Host and HTTP success. Selection must retain the existing public address
+and existing connections, compare-and-swap the observed active identity,
+verify actual dispatch, and otherwise leave the previous selection intact.
+Runtime execution must not depend on GitHub, public business DNS, public
+business HTTPS, or a new certificate issuance. A missing or unhealthy
+candidate is an explicit unavailable state.
+
+Acceptance targets are zero user-visible interruption for healthy certificate
+rotation and P99 <= 10 s for new connections when an authorized healthy
+alternative has already been staged. Measure from first observed ingress
+failure to normal hostname-valid TLS and successful HTTPS on both sites.
+Track recursive DNS failure caching separately. Exercise a missing release
+runner, broken public DNS and failed business HTTPS in isolated rehearsals;
+never use certificate trust bypass or an unverified route as an acceptance
+signal. These are design requirements, not yet a measured production SLO.

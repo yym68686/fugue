@@ -18,6 +18,9 @@ TRANSPORT_EXECUTORS = {
     'scripts/dns_transport_failed_predecessor.py',
     'scripts/dns_transport_rollback_authority.py',
     'scripts/capture_dns_observation_policy.py',
+    'scripts/platform_acme_dns_handoff.py',
+    'scripts/platform_acme_dns_wire.py',
+    'scripts/dns_transport_ci.sh',
 }
 
 

@@ -1151,7 +1151,16 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 			t.Fatal("DNS transport recovery must not depend on rebuilding consumer code")
 		}
 	}
-	if yamlMappingValue(t, dnsTransport, "environment").Value != "production" || !strings.Contains(source, `scripts.reconcile_dns_transport "$config" --apply`) {
+	dnsTransportSource, err := os.ReadFile("../../scripts/dns_transport_ci.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dnsTransportScript := string(dnsTransportSource)
+	if yamlMappingValue(t, dnsTransport, "environment").Value != "production" ||
+		!strings.Contains(source, "scripts/dns_transport_ci.sh prewrite") ||
+		!strings.Contains(source, "scripts/dns_transport_ci.sh apply") ||
+		!strings.Contains(dnsTransportScript, `scripts.reconcile_dns_transport "$config" --apply`) ||
+		!strings.Contains(dnsTransportScript, "scripts.platform_acme_dns_handoff") {
 		t.Fatal("DNS transport must use the production declarative reconciler")
 	}
 	frontObservation := yamlMappingValue(t, jobs, "front_external_observation")

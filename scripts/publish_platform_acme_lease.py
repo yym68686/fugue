@@ -63,6 +63,26 @@ def validate_config(config, renewal, *, active=False):
     return config
 
 
+def authenticated_checkpoint(backend, ns, image, verifier, zone, node_name):
+    pod = backend["pod"]
+    meta = pod["metadata"]
+    request = recover_dns_transport.candidate_request(backend, {"namespace": ns, "recovery": {
+        "candidate_image": image, "candidate_pod_uid": meta["uid"]}})
+    result = subprocess.run([verifier, MODE], input=json.dumps(request), text=True, capture_output=True, timeout=30)
+    if result.returncode:
+        raise ValueError("ACME reader checkpoint authentication or signed runtime binding failed")
+    witness = json.loads(result.stdout)
+    if (witness.get("schema") != "fugue.platform-acme-predecessor/v1" or
+            witness.get("authorizes_traffic") is not False or witness.get("zone") != zone or
+            witness.get("node_id") != node_name):
+        raise ValueError("ACME verifier did not confirm the declared zone and node")
+    fresh = transport.read_json("get", "pod", meta["name"], "-n", ns, "-o", "json")
+    if fresh["metadata"]["uid"] != meta["uid"] or fresh["metadata"]["resourceVersion"] != meta["resourceVersion"]:
+        raise ValueError("ACME reader changed during checkpoint verification")
+    return {**{k: witness[k] for k in ("release_id", "parent_hash", "fence", "valid_until")},
+            "assignment": request["snapshot"]["assignment"], "plan_digest": request["snapshot"]["plan_digest"]}
+
+
 def reader(config, item, verifier, *, require_unselected=False, require_selected=False):
     ns = config["namespace"]
     workload = transport.read_json("get", "daemonset", item["workload"], "-n", ns, "-o", "json")
@@ -113,23 +133,10 @@ def reader(config, item, verifier, *, require_unselected=False, require_selected
             source.get("items") != [{"key": KEY, "path": KEY}] or not mounts[0].get("readOnly") or
             "subPath" in mounts[0] or "subPathExpr" in mounts[0]):
         raise ValueError("ACME reader ConfigMap projection differs")
-    request = recover_dns_transport.candidate_request(current, {"namespace": ns, "recovery": {
-        "candidate_image": item["image"], "candidate_pod_uid": pmeta["uid"]}})
-    result = subprocess.run([verifier, MODE], input=json.dumps(request), text=True, capture_output=True, timeout=30)
-    if result.returncode:
-        raise ValueError("ACME reader checkpoint authentication or signed runtime binding failed")
-    witness = json.loads(result.stdout)
-    if (witness.get("schema") != "fugue.platform-acme-predecessor/v1" or
-            witness.get("authorizes_traffic") is not False or witness.get("zone") != config["zone"] or
-            witness.get("node_id") != node["name"]):
-        raise ValueError("ACME verifier did not confirm the declared zone and node")
-    fresh = transport.read_json("get", "pod", pmeta["name"], "-n", ns, "-o", "json")
-    if fresh["metadata"].get("uid") != pmeta["uid"] or fresh["metadata"].get("resourceVersion") != pmeta["resourceVersion"]:
-        raise ValueError("ACME reader changed during checkpoint verification")
+    witness = authenticated_checkpoint(current, ns, item["image"], verifier, config["zone"], node["name"])
     if require_selected:
         verify_public_selection(config, item, selector["matchLabels"], pod)
-    return {"pod_uid": pmeta["uid"], "pod_ip": pod["status"]["podIP"], "release_id": witness["release_id"],
-            "parent_hash": witness["parent_hash"], "fence": witness["fence"], "valid_until": witness["valid_until"]}
+    return {"pod_uid": pmeta["uid"], "pod_ip": pod["status"]["podIP"], "selector": selector["matchLabels"], **witness}
 
 
 def verify_public_selection(config, item, selector, pod):
@@ -170,8 +177,10 @@ def config_map(declared, item, ownership):
     return value
 
 
-def project(config, item, ownership, envelope):
+def project(config, item, ownership, envelope, *, expected=None):
     prior = config_map(config, item, ownership)
+    if expected is not None and prior != expected:
+        raise ValueError("ACME projection changed before compare-and-swap")
     data = {KEY: envelope} if envelope else {}
     if prior is None:
         if not data:
@@ -216,7 +225,10 @@ def project_all(config, home, values, process_verifier, *, fence_release, requir
         pending.append((item, envelope))
     fence_release()
     for item, envelope in pending:
-        identity = [config["namespace_uid"], config["zone"], config["public_key"], item["workload_uid"], item["config_map"]]
-        ownership = "sha256:" + hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
-        project(config, item, ownership, envelope)
+        project(config, item, ownership(config, item), envelope)
     return observed
+
+
+def ownership(config, item):
+    identity = [config["namespace_uid"], config["zone"], config["public_key"], item["workload_uid"], item["config_map"]]
+    return "sha256:" + hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
