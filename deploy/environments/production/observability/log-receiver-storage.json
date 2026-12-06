@@ -1,0 +1,8 @@
+{
+  "schema": "fugue-log-receiver-storage/v1",
+  "name": "fugue-telemetry-log-receiver-01",
+  "node": "ns101351",
+  "nodeUID": "f2c29b3a-155c-4a9b-a8de-16d167056075",
+  "storageClass": "fugue-log-checkpoints-local-retain",
+  "probeImage": "docker.io/rancher/mirrored-library-busybox@sha256:101b4afd76732482eff9b95cae5f94bcf295e521fbec4e01b69c5421f3f3f3e5"
+}

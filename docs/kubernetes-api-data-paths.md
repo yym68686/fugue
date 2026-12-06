@@ -165,6 +165,19 @@ used as a rollback after activation. Do not clear the exclusion to roll
 back: the receiver may already have advanced the cursor. Any return of the
 cohort to the predecessor needs a fenced transfer of that latest progress.
 
+The production `observability_configuration` lane can stage an unselected
+receiver volume from `log-receiver-storage.json`. The lane verifies the exact
+node UID, a non-default local StorageClass with the `Retain` policy, a
+token-free mount probe, and the resulting volume's claim UID and node
+affinity. It does not create a receiver Lease, a collector, or read logs.
+The volume is not replicated across nodes and the local-path provisioner
+does not enforce the declared PVC capacity as a filesystem quota. Leave
+the journal's own byte cap enforced. A node outage therefore cannot be
+recovered by substituting an empty claim. The isolated
+`scripts/rehearse_log_checkpoint_retained_storage.sh` exercises node
+placement, readback after Pod replacement, and volume retention after
+test claim deletion without using production credentials.
+
 After a grant, first roll the receiver to
 `FUGUE_TELEMETRY_LOG_SPOOL_DRAIN_ONLY=true` with
 `FUGUE_TELEMETRY_LOG_SPOOL_WRITE=false`. Its Lease remains renewed and the

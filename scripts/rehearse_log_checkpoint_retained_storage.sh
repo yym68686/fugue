@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# Starts its own unpublished two-node K3s fixture; never uses a kubeconfig
+# from the caller. It does not mount production CRI logs or run a collector.
+set -euo pipefail
+
+k3s=rancher/k3s:v1.35.10-k3s1@sha256:8262ca99a558dca0c0437443421986480b2359f9118f2371359f88a41514522f
+base="fugue-retained-log-$(openssl rand -hex 5)"
+server="$base-server"
+receiver="$base-receiver"
+namespace=fugue-retained-log-fixture
+class=fugue-fixture-logs-retain
+network= server_id= receiver_id= declaration=
+
+cleanup() {
+  local rc=$?
+  for id in "$receiver_id" "$server_id"; do
+    [[ -n "$id" ]] || continue
+    if (( rc != 0 )); then docker logs --tail 12 "$id" >&2 || true; fi
+    docker rm -fv "$id" >/dev/null || true
+  done
+  if [[ -n "$network" ]]; then docker network rm "$network" >/dev/null || true; fi
+  if [[ -n "$declaration" ]]; then rm -- "$declaration"; fi
+  exit "$rc"
+}
+trap cleanup EXIT
+network=$(docker network create "$base")
+export K3S_TOKEN
+K3S_TOKEN=$(openssl rand -hex 32)
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then echo "::add-mask::$K3S_TOKEN"; fi
+server_id=$(docker run -d --privileged --network "$network" --name "$server" --hostname "$server" \
+  --label fugue.test.log-retain=disposable --tmpfs /run --tmpfs /var/run -e K3S_TOKEN "$k3s" server \
+  --disable=traefik,servicelb,metrics-server --write-kubeconfig-mode=0600)
+receiver_id=$(docker run -d --privileged --network "$network" --name "$receiver" --hostname "$receiver" \
+  --label fugue.test.log-retain=disposable --tmpfs /run --tmpfs /var/run -e K3S_TOKEN \
+  -e "K3S_URL=https://$server:6443" "$k3s" agent)
+unset K3S_TOKEN
+for id in "$server_id" "$receiver_id"; do
+  [[ "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$id")" == 0 ]]
+done
+
+kube() { docker exec "$server_id" kubectl --kubeconfig=/etc/rancher/k3s/k3s.yaml --request-timeout=180s "$@"; }
+kube_stdin() { docker exec -i "$server_id" kubectl --kubeconfig=/etc/rancher/k3s/k3s.yaml --request-timeout=180s "$@"; }
+for ((i=0; i<60; i++)); do
+  if kube --request-timeout=3s get nodes -o json 2>/dev/null |
+    jq -e --arg s "$server" --arg r "$receiver" '([.items[].metadata.name]|sort) == ([$s,$r]|sort)' >/dev/null; then
+    break
+  fi
+  sleep 2
+done
+kube wait "node/$server" "node/$receiver" --for=condition=Ready --timeout=90s
+kube -n kube-system rollout status deployment/local-path-provisioner --timeout=120s
+# Reuse the image that the provisioner itself pulls on the receiver, so
+# the probe does not depend on pulling another K3s node image inside K3s.
+helper_image=$(kube -n kube-system get configmap local-path-config -o json |
+  jq -er '.data["helperPod.yaml"]|split("\n")[]|capture("^\\s*image:\\s*\"?(?<image>[^\\s\"]+)\"?\\s*$").image')
+[[ "$helper_image" == *busybox* && "$helper_image" =~ ^[a-zA-Z0-9._/:@-]+$ ]]
+kube create namespace "$namespace"
+kube_stdin apply -f - <<EOF
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: $class
+  annotations: {defaultVolumeType: local}
+provisioner: rancher.io/local-path
+reclaimPolicy: Retain
+volumeBindingMode: WaitForFirstConsumer
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  namespace: $namespace
+  name: receiver
+spec:
+  storageClassName: $class
+  accessModes: [ReadWriteOnce]
+  volumeMode: Filesystem
+  resources:
+    requests: {storage: 1Gi}
+EOF
+kube -n "$namespace" get pvc receiver -o json |
+  jq -e '.status.phase == "Pending" and (.spec.volumeName // "") == ""' >/dev/null
+
+probe() {
+  local name=$1 mode=$2 command=$3
+  kube_stdin -n "$namespace" apply -f - <<EOF
+apiVersion: v1
+kind: Pod
+metadata:
+  name: $name
+spec:
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  nodeSelector:
+    kubernetes.io/hostname: $receiver
+  containers:
+  - name: probe
+    image: $helper_image
+    command: ["/bin/sh", "-ec", $(jq -n --arg command "$command" '$command')]
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities: {drop: ["ALL"]}
+    volumeMounts:
+    - {name: checkpoint, mountPath: /checkpoint, readOnly: $mode}
+  volumes:
+  - name: checkpoint
+    persistentVolumeClaim: {claimName: receiver, readOnly: $mode}
+EOF
+  kube -n "$namespace" wait "pod/$name" --for=jsonpath='{.status.phase}'=Succeeded --timeout=160s
+  kube -n "$namespace" get "pod/$name" -o json |
+    jq -e --arg node "$receiver" '.spec.nodeName == $node' >/dev/null
+}
+
+probe first false 'umask 077; mkdir /checkpoint/journal; printf retained-test-record > /checkpoint/journal/staging; sync; mv /checkpoint/journal/staging /checkpoint/journal/committed; sync'
+pv=$(kube -n "$namespace" get pvc receiver -o json |
+  jq -er 'select(.status.phase == "Bound") | .spec.volumeName | select(test("^pvc-[0-9a-f-]+$"))')
+uid=$(kube -n "$namespace" get pvc receiver -o jsonpath='{.metadata.uid}')
+kube get pv "$pv" -o json |
+  jq -e --arg node "$receiver" --arg class "$class" --arg uid "$uid" '
+    .status.phase == "Bound" and .spec.claimRef.uid == $uid and
+    .spec.storageClassName == $class and .spec.persistentVolumeReclaimPolicy == "Retain" and
+    (.spec.local.path | type == "string") and (.spec.hostPath == null) and
+    (.spec.nodeAffinity.required.nodeSelectorTerms | length) == 1 and
+    any(.spec.nodeAffinity.required.nodeSelectorTerms[0].matchExpressions[];
+      .key == "kubernetes.io/hostname" and .operator == "In" and .values == [$node])' >/dev/null
+kube -n "$namespace" delete pod first --wait=true --timeout=60s
+probe replacement true 'test -d /checkpoint/journal; test "$(stat -c %a /checkpoint/journal)" = 700; test "$(head -n 1 /checkpoint/journal/committed)" = retained-test-record'
+kube -n "$namespace" delete pod replacement --wait=true --timeout=60s
+kube -n "$namespace" delete pvc receiver --wait=true --timeout=60s
+kube wait "pv/$pv" --for=jsonpath='{.status.phase}'=Released --timeout=60s
+kube get pv "$pv" -o json |
+  jq -e --arg uid "$uid" '.spec.persistentVolumeReclaimPolicy == "Retain" and .spec.claimRef.uid == $uid' >/dev/null
+
+echo "Retained log volume bound only to the second node, survived Pod replacement, and was retained after claim deletion."
+
+# Rehearse the actual declarative lane against this cluster twice. The
+# child command cannot reach an ambient kubectl context.
+kube create namespace fugue-system
+declaration=$(mktemp "${TMPDIR:-/tmp}/fugue-log-receiver-declaration.XXXXXXXX")
+node_uid=$(kube get node "$receiver" -o jsonpath='{.metadata.uid}')
+jq -n --arg node "$receiver" --arg uid "$node_uid" '
+  {schema:"fugue-log-receiver-storage/v1",name:"fugue-telemetry-log-receiver-test",
+   node:$node,nodeUID:$uid,storageClass:"fugue-log-checkpoints-fixture-retain",
+   probeImage:"docker.io/rancher/mirrored-library-busybox@sha256:101b4afd76732482eff9b95cae5f94bcf295e521fbec4e01b69c5421f3f3f3e5"}' > "$declaration"
+kubectl() {
+  if [[ " $* " == *" -f - "* ]]; then
+    docker exec -i "$server_id" kubectl --kubeconfig=/etc/rancher/k3s/k3s.yaml "$@"
+  else
+    docker exec "$server_id" kubectl --kubeconfig=/etc/rancher/k3s/k3s.yaml "$@"
+  fi
+}
+export server_id
+export -f kubectl
+bash scripts/stage_log_receiver_storage.sh "$declaration"
+bash scripts/stage_log_receiver_storage.sh "$declaration"
+kube -n fugue-system get deployment,lease -o json | jq -e '.items == []' >/dev/null
+echo "The production staging script is idempotent and does not acquire log ownership."
