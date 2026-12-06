@@ -263,7 +263,8 @@
   "etcdDirectCutover": true,
   "cadvisorDirectNodes": [
     {"name": "vps-d6d20fa1", "uid": "b81b413e-0671-4746-b1af-433585f878cb"},
-    {"name": "ovhuswestagent", "uid": "cdf445bc-f2e2-4332-a846-c0c3d7340f10"}
+    {"name": "ovhuswestagent", "uid": "cdf445bc-f2e2-4332-a846-c0c3d7340f10"},
+    {"name": "fortedrape8", "uid": "deece842-e5d7-4e66-887c-9544d792e058"}
   ],
   "verificationQueries": [
     "count(up{job=\"fugue-observation-worker\"} == 1) >= 1",
