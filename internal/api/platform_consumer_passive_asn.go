@@ -15,6 +15,7 @@ import (
 	"fugue/internal/httpx"
 	"fugue/internal/model"
 	"fugue/internal/passiveasn"
+	"fugue/internal/passiveasn/checkpoint"
 	"fugue/internal/platformconfig"
 	"fugue/internal/platformcontrol"
 	"fugue/internal/platformsafety"
@@ -197,7 +198,7 @@ func (s *Server) makePassiveASNPublication(ctx context.Context, a model.Platform
 	}
 	slices.SortFunc(pairs, func(a, b edgequality.PassiveASNComparison) int { return strings.Compare(a.Key(), b.Key()) })
 	for _, pair := range pairs {
-		if !passiveobservation.MatchesMapping(pair, lookup) {
+		if !checkpoint.MatchesMapping(pair, lookup) {
 			continue
 		}
 		valid := true

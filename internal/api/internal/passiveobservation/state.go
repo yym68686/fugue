@@ -14,6 +14,7 @@ import (
 	"fugue/internal/edgequality"
 	"fugue/internal/frontnetwork"
 	"fugue/internal/passiveasn"
+	"fugue/internal/passiveasn/checkpoint"
 )
 
 // State is a zero-ready observation owner; it must not be copied after use.
@@ -42,10 +43,7 @@ type FleetEdge struct {
 	Ranks      []FleetStatus
 }
 
-type FleetStatus struct {
-	Rank, Live passiveasn.FleetRank
-	Historical time.Time
-}
+type FleetStatus = checkpoint.FleetStatus
 
 // Mapping returns a lookup tied to an immutable snapshot, not its mutable holder.
 func (s *State) Mapping() (func(netip.Prefix) uint32, time.Time) {

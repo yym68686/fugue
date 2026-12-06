@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -11,7 +10,6 @@ import (
 	"fugue/internal/api/internal/passiveobservation"
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
-	"fugue/internal/passiveasn"
 	"fugue/internal/passiveasn/backendproof"
 	"fugue/internal/passiveasn/checkpoint"
 	"fugue/internal/passiveasn/evidence"
@@ -53,7 +51,7 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 	if err != nil {
 		return passiveobservation.Window{}, err
 	}
-	resolver, rules, mapping := attribution.Lookup, attribution.Rules, attribution.Mapping
+	rules, mapping := attribution.Rules, attribution.Mapping
 	window.Rules, window.DNSNodes, window.BGPSourceAt = rules, len(policies), attribution.BGPSourceAt
 	nodes, _, err := s.store.ListActiveEdgeNodes("")
 	if err != nil {
@@ -142,124 +140,27 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 	if err != nil {
 		return passiveobservation.Window{}, err
 	}
-	complete, previousWindowEnd := windows.CurrentEnd, windows.PriorEnd
-	samples, prior := windows.Current, windows.Prior
 	window.CappedEdges = windows.CappedEdges
 	window.Edges = len(identities)
 	// Replay the preceding real window before raw storage prunes it. Never
 	// mix widely separated windows or promote its original timestamps.
 	classification := evidence.ClassifyClosedWindows(windows, identities, attribution, risDigest, now)
-	currentComparisons, coverage := classification.Current, classification.CurrentCoverage
-	historical, priorCoverage := classification.Prior, classification.PriorCoverage
-	comparisons := append(slices.Clone(historical), currentComparisons...)
-	currentEstimates := coverage.FleetEstimates
-	estimates := append(slices.Clone(priorCoverage.FleetEstimates), currentEstimates...)
+	coverage := classification.CurrentCoverage
 	coverage.FleetEstimates = nil
 	window.Coverage = coverage
-	var ranks []passiveobservation.FleetStatus
+	var result checkpoint.TransitionResult
 	// Observe each selected authority even when it received no new sample.
 	// Read failure never fails or renews the measurement history.
 	s.observePassiveASNDNS(ctx, policies, &window)
 	if rules > 0 || mapping == evidence.RISMapping {
-		const maxCheckpointBytes = 4 << 20
+		observation := checkpoint.Observation{
+			At: now, Windows: windows, Classification: classification, Identities: identities,
+			Attribution: attribution, Holds: holds, DNSProofs: window.dnsProofs,
+		}
 		updated, err := s.store.UpdateAPIPassiveASNCheckpoint(ctx, func(raw []byte) ([]byte, error) {
-			if len(raw) > maxCheckpointBytes {
-				return nil, errors.New("passive ASN checkpoint exceeds bound")
-			}
-			last := passiveASNCheckpoint{}
-			if len(raw) > 0 && json.Unmarshal(raw, &last) != nil {
-				return nil, errors.New("passive ASN checkpoint is invalid")
-			}
-			if mapping == evidence.RISMapping {
-				comparisons = passiveobservation.RevalidateComparisons(comparisons, resolver)
-			}
-			next, changed, saturated := checkpoint.RetainComparisons(last, mapping, comparisons)
-			provisional, _, _ := checkpoint.RetainComparisons(passiveASNCheckpoint{Mapping: last.Mapping, Comparisons: last.Estimates}, mapping, estimates)
-			next.Estimates = provisional.Comparisons
-			var admittedEstimates []edgequality.PassiveASNComparison
-			for _, estimate := range next.Estimates {
-				if passiveobservation.MatchesMapping(estimate, resolver) {
-					admittedEstimates = append(admittedEstimates, estimate)
-				}
-			}
-			window.Saturated = saturated
-			admitted := make([]edgequality.PassiveASNComparison, 0, len(next.Comparisons))
-			for _, comparison := range next.Comparisons {
-				if mapping == evidence.RISMapping && !passiveobservation.MatchesMapping(comparison, resolver) {
-					continue
-				}
-				window.Retained++
-				admitted = append(admitted, comparison)
-				if comparison.Preferred != "" {
-					window.Preferring++
-				}
-			}
-			next.FleetSnapshots = make(map[int]passiveFleetSnapshot, 2)
-			next.FleetLive = make(map[int][2]passiveFleetSnapshot, 2)
-			next.FleetBootstrap = make(map[int]passiveFleetSnapshot, 2)
-			for _, family := range []int{4, 6} {
-				var endpoints []edgequality.PassiveEndpoint
-				for edge, id := range identities {
-					address := id.IPv4
-					if family == 6 {
-						address = id.IPv6
-					}
-					if address != "" {
-						endpoints = append(endpoints, edgequality.PassiveEndpoint{EdgeID: edge, GroupID: id.GroupID, Address: address})
-					}
-				}
-				live, effective, snapshot, fallbackAt := checkpoint.SelectFleet(now, family, endpoints, admitted, admittedEstimates,
-					previousWindowEnd, historical, priorCoverage.FleetEstimates, last.FleetSnapshots[family], resolver)
-				if !snapshot.At.IsZero() {
-					next.FleetSnapshots[family] = snapshot
-				}
-				current := checkpoint.CaptureFleet(complete, passiveasn.RankFleet(family, endpoints, currentComparisons), currentComparisons)
-				previous := checkpoint.CaptureFleet(previousWindowEnd, passiveasn.RankFleet(family, endpoints, historical), historical)
-				next.FleetLive[family] = [2]passiveFleetSnapshot{current, previous}
-				// A single new live window must not bypass the two-window gate
-				// by becoming the observer's diagnostic historical fallback.
-				bootstrap := last.FleetBootstrap[family]
-				if last.FleetLive == nil {
-					bootstrap = last.FleetSnapshots[family]
-				}
-				if !fleetDefaultUsableSnapshot(bootstrap, family, now, fleetDefaultMaxHistory, resolver).At.IsZero() {
-					next.FleetBootstrap[family] = bootstrap
-				}
-				for i, rank := range effective {
-					ranks = append(ranks, passiveobservation.FleetStatus{Rank: rank, Live: live[i], Historical: fallbackAt})
-				}
-			}
-			next.ObservedAt = now
-			next.Classification = classification.Witness
-			next.CohortExploration = true
-			next.ExplorationHolds = holds
-			next.Cohorts = passiveobservation.RetainCohorts(passiveobservation.CollectCohorts(append(samples, prior...), identities, resolver), next.Cohorts, resolver)
-			next.DNSProofs = window.dnsProofs
-			for node, proof := range next.DNSProofs {
-				proof = proof.Inherit(last.DNSProofs[node])
-				next.DNSProofs[node] = proof
-				if proof.WireVerified {
-					window.DNSWireVerified++
-				}
-				if proof.Verified {
-					window.DNSVerified++
-				}
-			}
-			changed = changed || !last.ObservedAt.Equal(now)
-			if !changed {
-				return nil, nil
-			}
-			encoded, err := json.Marshal(next)
-			if err == nil && len(encoded) > maxCheckpointBytes && next.Classification != nil {
-				// Optional parity evidence must not prevent an existing
-				// checkpoint from committing at its historical size cap.
-				next.Classification = nil
-				encoded, err = json.Marshal(next)
-			}
-			if len(encoded) > maxCheckpointBytes {
-				return nil, errors.New("new passive ASN checkpoint exceeds bound")
-			}
-			return encoded, err
+			next, details, err := observation.Apply(raw)
+			result = details
+			return next, err
 		})
 		if err != nil {
 			return passiveobservation.Window{}, err
@@ -268,7 +169,9 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 			return passiveobservation.Window{}, errors.New("passive ASN observation checkpoint busy")
 		}
 	}
-	for _, rank := range ranks {
+	window.Retained, window.Preferring, window.Saturated = result.Retained, result.Preferring, result.Saturated
+	window.DNSWireVerified, window.DNSVerified = result.DNSWireVerified, result.DNSVerified
+	for _, rank := range result.Ranks {
 		row := fleet[rank.Rank.Edge.EdgeID]
 		row.Ranks = append(row.Ranks, rank)
 		fleet[row.ID] = row

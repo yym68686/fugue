@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -14,10 +13,11 @@ import (
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/passiveasn"
+	"fugue/internal/passiveasn/checkpoint"
 	"fugue/internal/platformconfig"
 )
 
-const fleetDefaultMaxHistory = 24 * time.Hour
+const fleetDefaultMaxHistory = checkpoint.FleetHistoryMaxAge
 const fleetDefaultEvidencePrefix = "fleet_evidence_at="
 
 type fleetDefaultQuery struct {
@@ -56,9 +56,9 @@ func fleetDefaultHostEnabled(dynamic *platformconfig.DynamicQualityPolicy, host 
 func (s *Server) loadFleetDefaultRanks(ctx context.Context, now time.Time) fleetDefaultInput {
 	var input fleetDefaultInput
 	raw, err := s.store.ReadPassiveASNCheckpoint(ctx)
-	var checkpoint passiveASNCheckpoint
-	if err != nil || len(raw) > 4<<20 || json.Unmarshal(raw, &checkpoint) != nil ||
-		checkpoint.ObservedAt.After(now) || !now.Before(checkpoint.ObservedAt.Add(passiveasn.PublicationTTL)) {
+	var state passiveASNCheckpoint
+	if err != nil || len(raw) > 4<<20 || json.Unmarshal(raw, &state) != nil ||
+		state.ObservedAt.After(now) || !now.Before(state.ObservedAt.Add(passiveasn.PublicationTTL)) {
 		return input
 	}
 	policies, err := s.passiveASNSignedMappings(ctx)
@@ -69,47 +69,33 @@ func (s *Server) loadFleetDefaultRanks(ctx context.Context, now time.Time) fleet
 	if err != nil {
 		return input
 	}
-	if checkpoint.Mapping == "ripe-ris-v1" {
+	if state.Mapping == "ripe-ris-v1" {
 		mapping, sourceAt := s.passiveASN.Mapping()
 		if ruleCount != 0 || mapping == nil || sourceAt.After(now) || now.Sub(sourceAt) > passiveasn.MaxSourceAge {
 			return input
 		}
 		resolve = mapping
-	} else if mapping, err := platformconfig.Digest(policies); err != nil || checkpoint.Mapping != mapping {
+	} else if mapping, err := platformconfig.Digest(policies); err != nil || state.Mapping != mapping {
 		return input
 	}
 	input.ranks = map[string]fleetDefaultRankInput{}
 	input.holds = map[edgequality.PassiveEndpoint]bool{}
-	for _, edge := range checkpoint.ExplorationHolds {
+	for _, edge := range state.ExplorationHolds {
 		input.holds[edge] = true
 	}
 	for kind, family := range map[string]int{"A": 4, "AAAA": 6} {
-		windows := checkpoint.FleetLive[family]
-		history := checkpoint.FleetBootstrap[family]
-		if checkpoint.FleetLive == nil {
-			history = checkpoint.FleetSnapshots[family]
+		windows := state.FleetLive[family]
+		history := state.FleetBootstrap[family]
+		if state.FleetLive == nil {
+			history = state.FleetSnapshots[family]
 		}
 		input.ranks[kind] = fleetDefaultRankInput{
-			recent:     fleetDefaultUsableSnapshot(windows[0], family, now, edgequality.PassiveASNWindow, resolve),
-			previous:   fleetDefaultUsableSnapshot(windows[1], family, now, 2*edgequality.PassiveASNWindow, resolve),
-			historical: fleetDefaultUsableSnapshot(history, family, now, fleetDefaultMaxHistory, resolve),
+			recent:     checkpoint.UsableFleetSnapshot(windows[0], family, now, edgequality.PassiveASNWindow, resolve),
+			previous:   checkpoint.UsableFleetSnapshot(windows[1], family, now, 2*edgequality.PassiveASNWindow, resolve),
+			historical: checkpoint.UsableFleetSnapshot(history, family, now, fleetDefaultMaxHistory, resolve),
 		}
 	}
 	return input
-}
-
-func fleetDefaultUsableSnapshot(snapshot passiveFleetSnapshot, family int, now time.Time, maxAge time.Duration, resolve func(netip.Prefix) uint32) passiveFleetSnapshot {
-	if now.Sub(snapshot.At) > maxAge || !snapshot.Matches(now, snapshot.Ranks, resolve) {
-		return passiveFleetSnapshot{}
-	}
-	seen := map[string]bool{}
-	for _, rank := range snapshot.Ranks {
-		if rank.Family != family || now.Sub(rank.EvidenceAt) > maxAge || seen[rank.Edge.EdgeID] {
-			return passiveFleetSnapshot{}
-		}
-		seen[rank.Edge.EdgeID] = true
-	}
-	return snapshot
 }
 
 func (s *Server) loadFleetDefaultInput(parent context.Context, policy platformconfig.DNSQueryPolicy, nodes []platformconfig.DNSConsumerObservation, now time.Time) fleetDefaultInput {

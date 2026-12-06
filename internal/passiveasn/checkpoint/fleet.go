@@ -73,6 +73,21 @@ func (p FleetSnapshot) Matches(now time.Time, live []passiveasn.FleetRank, resol
 	return true
 }
 
+// UsableFleetSnapshot also enforces the consumer's freshness and uniqueness bounds.
+func UsableFleetSnapshot(snapshot FleetSnapshot, family int, now time.Time, maxAge time.Duration, resolve func(netip.Prefix) uint32) FleetSnapshot {
+	if now.Sub(snapshot.At) > maxAge || !snapshot.Matches(now, snapshot.Ranks, resolve) {
+		return FleetSnapshot{}
+	}
+	seen := map[string]bool{}
+	for _, rank := range snapshot.Ranks {
+		if rank.Family != family || now.Sub(rank.EvidenceAt) > maxAge || seen[rank.Edge.EdgeID] {
+			return FleetSnapshot{}
+		}
+		seen[rank.Edge.EdgeID] = true
+	}
+	return snapshot
+}
+
 // SelectFleet ranks current evidence and retains an intact historical fallback.
 func SelectFleet(now time.Time, family int, endpoints []edgequality.PassiveEndpoint, comparisons, estimates []edgequality.PassiveASNComparison,
 	replayAt time.Time, replayComparisons, replayEstimates []edgequality.PassiveASNComparison, previous FleetSnapshot, resolve func(netip.Prefix) uint32,

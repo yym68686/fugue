@@ -2,78 +2,11 @@ package passiveobservation
 
 import (
 	"net/netip"
-	"slices"
 
-	"fugue/internal/edgequality"
 	"fugue/internal/frontnetwork"
-	"fugue/internal/model"
-	"fugue/internal/passiveasn"
 	"fugue/internal/passiveasn/evidence"
 	"fugue/internal/platformconfig"
 )
-
-func RetainCohorts(current, history []passiveasn.Binding, lookup func(netip.Prefix) uint32) []passiveasn.Binding {
-	seen := make(map[netip.Prefix]bool, len(current))
-	for _, cohort := range current {
-		seen[cohort.Prefix] = true
-	}
-	for _, cohort := range history {
-		if len(current) >= passiveasn.MaxBindings {
-			break
-		}
-		if !seen[cohort.Prefix] && cohort.ASN != 0 && lookup(cohort.Prefix) == cohort.ASN {
-			current = append(current, cohort)
-			seen[cohort.Prefix] = true
-		}
-	}
-	return current
-}
-
-func CollectCohorts(samples []model.EdgeNetworkSample, identities map[string]edgequality.PassiveEdgeIdentity, lookup func(netip.Prefix) uint32) []passiveasn.Binding {
-	results := make([]passiveasn.Binding, 0)
-	seen := map[netip.Prefix]bool{}
-	for _, sample := range samples {
-		id, ok := identities[sample.EdgeID]
-		if !ok {
-			continue
-		}
-		p, admitted := edgequality.PassiveSamplePrefix(sample, id)
-		if !admitted || seen[p] {
-			continue
-		}
-		seen[p] = true
-		if asn := lookup(p); asn != 0 {
-			results = append(results, passiveasn.Binding{Prefix: p, ASN: asn})
-		}
-		if len(results) >= passiveasn.MaxBindings {
-			break
-		}
-	}
-	slices.SortFunc(results, func(a, b passiveasn.Binding) int { return a.Prefix.Addr().Compare(b.Prefix.Addr()) })
-	return results
-}
-
-func MatchesMapping(comparison edgequality.PassiveASNComparison, resolve func(netip.Prefix) uint32) bool {
-	if len(comparison.Prefixes) == 0 || len(comparison.Prefixes) > 32 || comparison.ASN == 0 {
-		return false
-	}
-	for _, prefix := range comparison.Prefixes {
-		if resolve(prefix) != comparison.ASN {
-			return false
-		}
-	}
-	return true
-}
-
-func RevalidateComparisons(comparisons []edgequality.PassiveASNComparison, resolve func(netip.Prefix) uint32) []edgequality.PassiveASNComparison {
-	valid := comparisons[:0]
-	for _, comparison := range comparisons {
-		if MatchesMapping(comparison, resolve) {
-			valid = append(valid, comparison)
-		}
-	}
-	return valid
-}
 
 func BuildResolver(policies []platformconfig.DNSClientPolicy) (func(netip.Prefix) uint32, int, error) {
 	return evidence.BuildResolver(policies)

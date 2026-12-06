@@ -175,6 +175,13 @@ still requires a usable credential on the exact live Worker. Record the
 observation as skipped, not as successful renewal or permission to transfer
 checkpoint ownership.
 
+The checkpoint package owns the persisted-state transition, including retained
+comparisons and cohorts, fleet windows and bootstrap history, and DNS proof
+inheritance. The API calls it under its existing fenced update. An observation
+can now replay the same transition independently of the API, but the package
+has no storage authority and this step neither starts a production comparison
+nor enables a new writer.
+
 Derive that target set independently from the current route and DNS mapping
 authorities. `scripts/passive_asn_serving_evidence.py` checks each selected
 Service, its local ready EndpointSlice and the owning workload. Before granting
