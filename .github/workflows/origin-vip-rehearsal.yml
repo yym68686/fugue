@@ -40,6 +40,7 @@ jobs:
                 deploy/helm/fugue/templates/origin-service-admission.yaml deploy/environments/production/origin-vip \
                 'internal/api/*origin*' 'internal/controller/safe_rollout*' internal/controller/internal/edgeevidence \
                 'internal/edge/*origin*' internal/edge/platform_consumer.go internal/edge/platform_serving.go internal/platformcontrol/traffic_capability.go \
+                internal/edgegroupfront/worker_transport{,_test}.go internal/edgegroupfront/worker_fixed_rotation{,_test}.go \
                 internal/originbinding internal/routeprobe internal/routeproof 'internal/store/*origin*' internal/store/platform_traffic_admission{,_test}.go; then
             exit 0
           fi
@@ -53,6 +54,9 @@ jobs:
       - name: Verify enrollment transition guards
         if: steps.selected.outputs.run == 'true'
         run: python3 -B -m unittest scripts.test_reconcile_origin_vip_enrollment
+      - name: Verify listener overlap and TLS continuity before VIP cutover
+        if: steps.selected.outputs.run == 'true'
+        run: go test ./internal/edgegroupfront -count=1 -v -run '^Test(IsolatedOverlapSharesActivationWithoutOwningFixedHistory|NodeOverlapReusesLogicalSlotWithoutDroppingEitherRetainedTLSStream|FrontActivationPreservesEstablishedWorkerStreams)$'
       - name: Exercise the exact retirement gate
         if: steps.selected.outputs.run == 'true'
         env:
