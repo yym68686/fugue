@@ -16,7 +16,10 @@ import (
 //go:embed workspace_transfer_expiry.sql
 var workspaceTransferExpirySQL string
 
-// Install installs a separate inert capability without
+//go:embed workspace_upload_origin.sql
+var workspaceUploadOriginSQL string
+
+// Install installs separate inert capabilities without
 // changing the queue schema already deployed or granting any new privileges.
 func Install(ctx context.Context, databaseURL string) error {
 	dsn := strings.TrimSpace(databaseURL)
@@ -85,6 +88,9 @@ SELECT EXISTS(SELECT FROM scope)
 	}
 	if !confined {
 		return errors.New("unexpected workspace transfer-expiry objects or privileges")
+	}
+	if err := installUploadOrigin(ctx, tx); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

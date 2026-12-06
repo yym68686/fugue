@@ -662,6 +662,12 @@ return only the handle data needed for an abort, never backend credentials.
 The worker still needs an independent resolver with credentials scoped to
 the original physical location: a historical backend ID alone does not prove
 the bucket, endpoint or prefix. Unresolved uploads retain their handles.
+The schema also reserves an ungranted upload-origin ledger. Its exact plan
+version and multipart handle identify one immutable, non-secret commitment
+to the physical location. Only a claimed execution session can resolve that
+commitment for a still-pending cancellation. It does not backfill legacy
+uploads or prove that a newly configured location matches them. Installing
+the ledger does not enable foreground recording or worker provider access.
 No worker login, resolver or production entrypoint is installed. The queue
 cannot claim retirement, GC or backup jobs. Only the schema initializer
 commands link the installer; schema installation grants no access and changes
