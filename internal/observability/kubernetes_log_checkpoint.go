@@ -41,7 +41,7 @@ var errLogCheckpointOwnership = errors.New("log checkpoint ownership lost")
 type logCheckpointState struct {
 	Version int                              `json:"v"`
 	Sources map[string]logCheckpointPosition `json:"s"`
-	// The v2 boundary makes a checkpoint with delegated ownership unreadable
+	// The version boundary makes new delegated ownership unreadable
 	// to older binaries that would otherwise resume cluster-wide collection.
 	Cohorts  map[string]logCheckpointCohort `json:"cohorts,omitempty"`
 	Receiver *logCheckpointCohort           `json:"receiver,omitempty"`
@@ -67,9 +67,11 @@ type logCheckpoint struct {
 	directory       string
 	lease           *coordinationv1.Lease
 	acquired        bool
-	writeLease      bool // Volume-backed rollback floor: reads both formats, writes legacy.
+	writeLease      bool // Volume-backed rollback floor: reads versioned disk state, writes legacy only when safe.
 	requireReceiver bool // Dedicated node collector may never assume incumbent authority.
 	nodeName        string
+	namespaceScope  string
+	labelSelector   string
 	nodes           checkpointSeedNodeReader
 	// Maximum interval until the pre-read checkpoint CAS, including its
 	// API request budget. Zero retains the unconditional acquire renewal.
@@ -118,7 +120,7 @@ func decodeLogCheckpoint(raw string) (logCheckpointState, error) {
 }
 
 func (s logCheckpointState) byteLimit() int {
-	if s.Version != 2 {
+	if logCohortFormat(s.Version) == "" {
 		return logCheckpointLimit
 	}
 	// Budget the cursor independently of authority. If each new cohort
@@ -126,7 +128,7 @@ func (s logCheckpointState) byteLimit() int {
 	// its progress into that budget and block the next exact handoff.
 	baseline := logCheckpointState{Version: 1, Sources: map[string]logCheckpointPosition{}}
 	base, _ := json.Marshal(baseline)
-	baseline.Version, baseline.Cohorts, baseline.Receiver = 2, s.Cohorts, s.Receiver
+	baseline.Version, baseline.Cohorts, baseline.Receiver = s.Version, s.Cohorts, s.Receiver
 	metadata, _ := json.Marshal(baseline)
 	return min(logCheckpointLimit+len(metadata)-len(base), logCheckpointMaximumDiskBytes)
 }
@@ -235,8 +237,8 @@ func (s *logCheckpoint) save(ctx context.Context, state logCheckpointState, now 
 	if s.lease == nil {
 		return errLogCheckpointOwnership
 	}
-	if state.Version == 2 && (s.directory == "" || s.writeLease) {
-		return errors.New("cannot save log cohort authority outside the v2 disk checkpoint")
+	if logCohortFormat(state.Version) != "" && (s.directory == "" || s.writeLease) {
+		return errors.New("cannot save log cohort authority outside the versioned disk checkpoint")
 	}
 	raw, err := json.Marshal(state)
 	if err != nil {
@@ -262,7 +264,7 @@ func (s *logCheckpoint) save(ctx context.Context, state logCheckpointState, now 
 		if live.UID != current.UID || live.ResourceVersion != current.ResourceVersion {
 			return errLogCheckpointOwnership
 		}
-		if state.Version == 2 || live.Annotations[logCheckpointCohortAnnotation] != "" {
+		if logCohortFormat(state.Version) != "" || live.Annotations[logCheckpointCohortAnnotation] != "" {
 			committed, err := s.readCommittedCheckpoint(live)
 			if err != nil {
 				return err
@@ -325,8 +327,8 @@ func (s *logCheckpoint) save(ctx context.Context, state logCheckpointState, now 
 func (c *kubernetesLogCollector) checkpointState() (logCheckpointState, error) {
 	floors := c.deliveries.floors()
 	state := logCheckpointState{Version: 1, Sources: map[string]logCheckpointPosition{}, ReplayFloor: c.replayFloor, ReplayFilter: append([]byte(nil), c.replayFilter...)}
-	if c.cohortVersion == 2 {
-		state.Version, state.Cohorts, state.Receiver = 2, c.cohorts, c.cohortReceiver
+	if logCohortFormat(c.cohortVersion) != "" {
+		state.Version, state.Cohorts, state.Receiver = c.cohortVersion, c.cohorts, c.cohortReceiver
 	}
 	c.cursorsMu.Lock()
 	defer c.cursorsMu.Unlock()

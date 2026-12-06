@@ -133,6 +133,8 @@ func newKubernetesLogCollector(p *Pipeline) (*kubernetesLogCollector, error) {
 			collector.checkpoint.requireReceiver = true
 			if p.cfg.KubernetesLogSpoolWrite || p.cfg.KubernetesLogSpoolDrainOnly {
 				collector.checkpoint.nodeName = p.cfg.KubernetesLogNodeName
+				collector.checkpoint.namespaceScope = logReceiverScope(p.cfg.KubernetesLogNamespaces)
+				collector.checkpoint.labelSelector = strings.TrimSpace(p.cfg.KubernetesLogLabelSelector)
 				collector.checkpoint.nodes = client.CoreV1().Nodes()
 			}
 		}
@@ -642,7 +644,7 @@ func (c *kubernetesLogCollector) kubernetesLogTargets(ctx context.Context, label
 			if nodeOnly && pod.Spec.NodeName != cfg.KubernetesLogNodeName {
 				continue
 			}
-			if _, delegated := c.cohorts[pod.Spec.NodeName]; delegated {
+			if cohort, delegated := c.cohorts[pod.Spec.NodeName]; delegated && cohort.includesNamespace(pod.Namespace) {
 				continue
 			}
 			if !kubernetesLogNamespaceAllowed(pod.Namespace, cfg.KubernetesLogNamespaces, cfg.KubernetesLogNamespacePrefixes) {

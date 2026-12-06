@@ -115,11 +115,14 @@ func courierServer(conf *tls.Config, binding logCheckpointSeedBinding, raw []byt
 
 // ServeKubernetesLogCheckpointCapsule serves one immutable, pre-staged seed.
 // It has no Kubernetes authority and cannot grant or restore ownership.
-func ServeKubernetesLogCheckpointCapsule(ctx context.Context, directory, address string, credentials LogCheckpointCourierTLS, leaseUID, revision, pointer, nodeName, nodeUID string) error {
+func ServeKubernetesLogCheckpointCapsule(ctx context.Context, directory, address string, credentials LogCheckpointCourierTLS, leaseUID, revision, pointer, nodeName, nodeUID string, scope ...string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	b := handbackBinding(leaseUID, revision, pointer, nodeName, nodeUID)
+	if err := b.setScope(scope); err != nil {
+		return err
+	}
 	if err := b.validate(); err != nil {
 		return err
 	}
@@ -163,8 +166,11 @@ func ServeKubernetesLogCheckpointCapsule(ctx context.Context, directory, address
 
 // FetchKubernetesLogCheckpointCapsule copies one exact capsule to a private
 // import directory. The separate importer must still prove the live Lease.
-func FetchKubernetesLogCheckpointCapsule(ctx context.Context, directory, address string, credentials LogCheckpointCourierTLS, leaseUID, revision, pointer, nodeName, nodeUID string) error {
+func FetchKubernetesLogCheckpointCapsule(ctx context.Context, directory, address string, credentials LogCheckpointCourierTLS, leaseUID, revision, pointer, nodeName, nodeUID string, scope ...string) error {
 	b := handbackBinding(leaseUID, revision, pointer, nodeName, nodeUID)
+	if err := b.setScope(scope); err != nil {
+		return err
+	}
 	if err := b.validate(); err != nil {
 		return err
 	}
