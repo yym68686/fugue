@@ -147,7 +147,15 @@ used as a rollback after activation. Do not clear the exclusion to roll
 back: the receiver may already have advanced the cursor. Any return of the
 cohort to the predecessor needs a fenced transfer of that latest progress.
 
-After a grant, the rollback path is
+After a grant, first roll the receiver to
+`FUGUE_TELEMETRY_LOG_SPOOL_DRAIN_ONLY=true` with
+`FUGUE_TELEMETRY_LOG_SPOOL_WRITE=false`. Its Lease remains renewed and the
+original journal drains, but discovery and new payload reads stop. Do not
+infer delivery until its acquired-spool gauge is one, pending batches are
+zero and exporter receipt counters confirm the drain. An absent journal
+is an error, never an empty replacement. Shut the collector down and
+confirm an explicitly released Lease before the maintenance handback.
+The rollback path is
 `retire-log-checkpoint-receiver PREDECESSOR_LEASE RECEIVER_LEASE_UID
 RECEIVER_RELEASED_RESOURCE_VERSION RECEIVER_POINTER NODE_NAME NODE_UID`
 on the receiver's original volume, then

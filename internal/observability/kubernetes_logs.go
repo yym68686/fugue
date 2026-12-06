@@ -129,7 +129,7 @@ func newKubernetesLogCollector(p *Pipeline) (*kubernetesLogCollector, error) {
 		}
 		if collector.checkpoint != nil && !p.cfg.KubernetesLogOtherNodesViaAPI {
 			collector.checkpoint.requireReceiver = true
-			if p.cfg.KubernetesLogSpoolWrite {
+			if p.cfg.KubernetesLogSpoolWrite || p.cfg.KubernetesLogSpoolDrainOnly {
 				collector.checkpoint.nodeName = p.cfg.KubernetesLogNodeName
 				collector.checkpoint.nodes = client.CoreV1().Nodes()
 			}
@@ -200,6 +200,12 @@ func (c *kubernetesLogCollector) collectCheckpointedCycle(ctx context.Context, l
 		c.restored, c.replayFloor, c.replayFilter = state.Sources, state.ReplayFloor, state.ReplayFilter
 		c.cohortVersion, c.cohorts, c.cohortReceiver = state.Version, state.Cohorts, state.Receiver
 		*loaded = true
+	}
+	if c.pipeline.cfg.KubernetesLogSpoolDrainOnly {
+		// Acquisition still checks both Leases and renews on schedule.
+		// The spool drainer can export already journaled records, but no
+		// Pod inventory or CRI payload read may add work or advance a cursor.
+		return "draining", nil
 	}
 	if !c.collectOnce(ctx) {
 		// No positions changed. Reporting or writing a checkpoint here hid

@@ -284,8 +284,16 @@ func (p *Pipeline) acquireLogSpool() error {
 	if err := validateLogCheckpointDirectory(filepath.Dir(directory)); err != nil {
 		return err
 	}
-	if err := os.Mkdir(directory, 0700); err != nil && !errors.Is(err, os.ErrExist) {
-		return err
+	if p.cfg.KubernetesLogSpoolDrainOnly {
+		// A drain-only receiver must re-open its original journal. Never
+		// fabricate an empty journal when its retained storage is missing.
+		if err := validateLogCheckpointDirectory(directory); err != nil {
+			return err
+		}
+	} else {
+		if err := os.Mkdir(directory, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
 	}
 	spool, err := openLogSpool(directory, p.cfg.KubernetesLogSpoolMaxBytes)
 	if err != nil {

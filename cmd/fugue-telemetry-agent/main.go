@@ -56,6 +56,13 @@ func main() {
 			log.Fatal("invalid FUGUE_TELEMETRY_LOG_SPOOL_WRITE")
 		}
 	}
+	if raw := strings.TrimSpace(os.Getenv("FUGUE_TELEMETRY_LOG_SPOOL_DRAIN_ONLY")); raw != "" {
+		var err error
+		observabilityConfig.KubernetesLogSpoolDrainOnly, err = strconv.ParseBool(raw)
+		if err != nil {
+			log.Fatal("invalid FUGUE_TELEMETRY_LOG_SPOOL_DRAIN_ONLY")
+		}
+	}
 	if raw := strings.TrimSpace(os.Getenv("FUGUE_TELEMETRY_LOG_OTHER_NODES_VIA_API")); raw != "" {
 		hybrid, err := strconv.ParseBool(raw)
 		if err != nil {
@@ -116,7 +123,7 @@ func main() {
 		logger.Printf("runtime observations unavailable: %v", err)
 	}
 	if err := agent.pipeline.Start(ctx); err != nil {
-		if observabilityConfig.KubernetesLogSpoolDirectory != "" || observabilityConfig.KubernetesLogSpoolMaxBytes != 0 || observabilityConfig.KubernetesLogSpoolWrite {
+		if observabilityConfig.KubernetesLogSpoolDirectory != "" || observabilityConfig.KubernetesLogSpoolMaxBytes != 0 || observabilityConfig.KubernetesLogSpoolWrite || observabilityConfig.KubernetesLogSpoolDrainOnly {
 			log.Fatalf("could not start explicitly configured node log spool: %v", err)
 		}
 		logger.Printf("telemetry pipeline degraded: %v", err)

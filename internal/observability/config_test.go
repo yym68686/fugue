@@ -81,6 +81,22 @@ func TestNodeLogSpoolConfigurationRequiresLogBackendAndSeparateStorage(t *testin
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
+	draining := cfg
+	draining.KubernetesLogSpoolDrainOnly = true
+	if err := draining.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, mutate := range []func(*Config){
+		func(c *Config) { c.KubernetesLogSpoolWrite = true },
+		func(c *Config) { c.KubernetesLogOtherNodesViaAPI = true },
+		func(c *Config) { c.KubernetesLogSpoolDirectory, c.KubernetesLogSpoolMaxBytes = "", 0 },
+	} {
+		invalid := draining
+		mutate(&invalid)
+		if err := invalid.Validate(); err == nil {
+			t.Fatal("accepted drain-only mode without exclusive receiver journal")
+		}
+	}
 	for _, mutate := range []func(*Config){
 		func(c *Config) { c.KubernetesLogSpoolDirectory = c.LogCheckpointDirectory },
 		func(c *Config) { c.KubernetesLogSpoolDirectory = c.KubernetesLogNodeRoot },

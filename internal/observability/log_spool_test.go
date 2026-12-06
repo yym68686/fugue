@@ -249,6 +249,19 @@ func TestLogSpoolWaitsForAllBackendReceiptsBeforeReleasingBatch(t *testing.T) {
 	}
 }
 
+func TestDrainOnlyDoesNotCreateMissingJournal(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing")
+	p := NewPipeline(Config{
+		KubernetesLogSpoolDrainOnly: true, KubernetesLogSpoolDirectory: path, KubernetesLogSpoolMaxBytes: 8 << 20,
+	}, nil)
+	if err := p.acquireLogSpool(); err == nil || p.logSpool.Load() != nil {
+		t.Fatal("drain-only mode acquired a missing journal")
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("drain-only mode created a missing journal: %v", err)
+	}
+}
+
 func TestLogSpoolFencedCollectorReleasesJournalToSuccessor(t *testing.T) {
 	for _, failure := range []string{"successor acquired Lease", "API partition", "renewal conflict", "Lease deleted during renewal"} {
 		t.Run(failure, func(t *testing.T) {

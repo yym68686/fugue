@@ -71,7 +71,6 @@ func TestLogHandbackFencesReceiverBeforeRestoringSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	lastReceiver := receiverAPI.lease
-	returning := handbackBinding(string(uid), lastReceiver.ResourceVersion, lastReceiver.Annotations[logCheckpointPointerAnnotation], b.NodeName, string(b.NodeUID))
 	journal := privateLogSpoolDir(t)
 	const budget = 1 << 20
 	store, err := openLogSpool(journal, budget)
@@ -84,6 +83,34 @@ func TestLogHandbackFencesReceiverBeforeRestoringSelection(t *testing.T) {
 	if err := store.close(); err != nil {
 		t.Fatal(err)
 	}
+	drainer, err := newLogCheckpoint(api, "system", receiver.name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drainer.directory, drainer.nodeName, drainer.nodes, drainer.requireReceiver = receiver.directory, b.NodeName, nodes, true
+	p := NewPipeline(Config{
+		KubernetesLogSpoolDrainOnly: true, KubernetesLogSpoolDirectory: journal, KubernetesLogSpoolMaxBytes: budget,
+	}, nil)
+	t.Cleanup(func() { _ = p.releaseLogSpool() })
+	// No Pod client or filesystem reader is configured on this collector.
+	// Any discovery/read instead of drain-only would fail this test.
+	draining := &kubernetesLogCollector{pipeline: p, checkpoint: drainer, deliveries: &logDeliveryTracker{}}
+	loaded := false
+	if outcome, err := draining.collectCheckpointedCycle(ctx, &loaded); err != nil || outcome != "draining" || !loaded ||
+		p.logSpoolPendingBatches.Load() != 1 || p.logSpool.Load() == nil {
+		t.Fatalf("did not open only the authorized journal: %q, %v", outcome, err)
+	}
+	if err := draining.saveCheckpoint(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if receiverAPI.lease.Annotations[logCheckpointPointerAnnotation] != lastReceiver.Annotations[logCheckpointPointerAnnotation] {
+		t.Fatal("journal-only shutdown changed the data frontier")
+	}
+	if err := p.releaseLogSpool(); err != nil {
+		t.Fatal(err)
+	}
+	lastReceiver = receiverAPI.lease
+	returning := handbackBinding(string(uid), lastReceiver.ResourceVersion, lastReceiver.Annotations[logCheckpointPointerAnnotation], b.NodeName, string(b.NodeUID))
 	retire := func() error { return receiver.retireForHandback(ctx, &sourceView, nodes, returning, journal, budget) }
 	rev := receiverAPI.revision
 	if err := retire(); err == nil || receiverAPI.revision != rev {
