@@ -133,6 +133,8 @@ predecessor's selection without rewinding unrelated sources. Both
 collectors must be stopped for cancellation, and a retry must use the same
 identities. The receiver checks both
 the current node UID and the exclusion again before opening log files.
+The dedicated node-only collector also refuses legacy or incumbent
+checkpoints, even if it has been configured to mount one by mistake.
 Requires a node-only collector with durable spool writes enabled, separate
 retained volumes, and narrow read access to the node and predecessor Lease.
 The legacy payload limit is unchanged; the disk-only v2 format leaves

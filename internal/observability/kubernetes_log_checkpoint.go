@@ -62,14 +62,15 @@ type logCheckpointPosition struct {
 }
 
 type logCheckpoint struct {
-	client       coordinationclient.LeaseInterface
-	name, holder string
-	directory    string
-	lease        *coordinationv1.Lease
-	acquired     bool
-	writeLease   bool // Volume-backed rollback floor: reads both formats, writes legacy.
-	nodeName     string
-	nodes        checkpointSeedNodeReader
+	client          coordinationclient.LeaseInterface
+	name, holder    string
+	directory       string
+	lease           *coordinationv1.Lease
+	acquired        bool
+	writeLease      bool // Volume-backed rollback floor: reads both formats, writes legacy.
+	requireReceiver bool // Dedicated node collector may never assume incumbent authority.
+	nodeName        string
+	nodes           checkpointSeedNodeReader
 	// Maximum interval until the pre-read checkpoint CAS, including its
 	// API request budget. Zero retains the unconditional acquire renewal.
 	preReadBudget time.Duration

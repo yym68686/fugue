@@ -127,9 +127,12 @@ func newKubernetesLogCollector(p *Pipeline) (*kubernetesLogCollector, error) {
 		if err != nil {
 			return nil, fmt.Errorf("open node log root: %w", err)
 		}
-		if collector.checkpoint != nil && !p.cfg.KubernetesLogOtherNodesViaAPI && p.cfg.KubernetesLogSpoolWrite {
-			collector.checkpoint.nodeName = p.cfg.KubernetesLogNodeName
-			collector.checkpoint.nodes = client.CoreV1().Nodes()
+		if collector.checkpoint != nil && !p.cfg.KubernetesLogOtherNodesViaAPI {
+			collector.checkpoint.requireReceiver = true
+			if p.cfg.KubernetesLogSpoolWrite {
+				collector.checkpoint.nodeName = p.cfg.KubernetesLogNodeName
+				collector.checkpoint.nodes = client.CoreV1().Nodes()
+			}
 		}
 	}
 	return collector, nil

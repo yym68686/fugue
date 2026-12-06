@@ -47,6 +47,7 @@ func TestCohortActivationFencesBeforeGrantAndResumesPartialCommit(t *testing.T) 
 		t.Fatal(err)
 	}
 	receiver.directory, receiver.nodeName = t.TempDir(), binding.NodeName
+	receiver.requireReceiver = true
 	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: binding.NodeName, UID: binding.NodeUID}}
 	nodes := seedNodeLookup(func() *corev1.Node { return node.DeepCopy() })
 	receiver.nodes = nodes
@@ -128,6 +129,29 @@ func TestCohortActivationFencesBeforeGrantAndResumesPartialCommit(t *testing.T) 
 	delete(parent.lease.Annotations, cohortLeaseKey(binding.NodeName))
 	if err := receiver.save(ctx, received, now, false); !errors.Is(err, errLogCheckpointOwnership) {
 		t.Fatalf("would start a read after losing predecessor authority: %v", err)
+	}
+}
+
+func TestDedicatedLogCollectorCannotAcquireIncumbentCheckpoint(t *testing.T) {
+	ctx, now := t.Context(), time.Now().UTC()
+	parent, predecessor, state, _ := cohortSeedFixture(t, now)
+	candidate := checkpointStore(t, parent)
+	candidate.directory, candidate.requireReceiver = predecessor.directory, true
+	rev := parent.revision
+	if _, allowed, err := candidate.acquire(ctx, now); allowed || !errors.Is(err, errLogCheckpointOwnership) || parent.revision != rev {
+		t.Fatalf("node collector took over legacy incumbent checkpoint: %v", err)
+	}
+	state.Version = 2
+	next, err := predecessor.stageCheckpointState(parent.lease, predecessor.lease.Annotations[logCheckpointPointerAnnotation], state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parent.Update(ctx, next, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	rev = parent.revision
+	if _, allowed, err := candidate.acquire(ctx, now); allowed || !errors.Is(err, errLogCheckpointOwnership) || parent.revision != rev {
+		t.Fatalf("node collector took over v2 predecessor checkpoint: %v", err)
 	}
 }
 

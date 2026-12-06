@@ -75,6 +75,9 @@ func (s logCheckpointState) sameCohortAuthority(other logCheckpointState) bool {
 }
 
 func (s *logCheckpoint) verifyCohortCheckpoint(ctx context.Context, lease *coordinationv1.Lease, state logCheckpointState) error {
+	if s.requireReceiver && (state.Version != 2 || state.Receiver == nil) {
+		return errors.New("dedicated node collector requires an activated receiver checkpoint")
+	}
 	if state.Version == 1 && lease.Annotations[logCheckpointCohortAnnotation] == "" {
 		return nil
 	}
