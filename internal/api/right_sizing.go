@@ -458,7 +458,15 @@ func rightSizingCapacitySnapshotMatchesRuntime(snapshot clusterNodeSnapshot, tar
 }
 
 func (s *Server) appHasRecentAutoRightSizingFailure(app model.App, desired model.AppSpec, since time.Time) (bool, error) {
-	ops, err := s.store.ListOperationsByApp(app.TenantID, false, app.ID)
+	ops, err := s.store.ListOperationsFiltered(app.TenantID, false, store.OperationListFilter{
+		AppID: app.ID,
+		Types: []string{
+			model.OperationTypeDeploy,
+			model.OperationTypeAppCPUResize,
+			model.OperationTypeAppMemoryResize,
+		},
+		Statuses: []string{model.OperationStatusFailed},
+	})
 	if err != nil {
 		return false, err
 	}
@@ -523,24 +531,32 @@ func findBackingServiceByID(services []model.BackingService, id string) *model.B
 }
 
 func (s *Server) appHasActiveDeployOperation(app model.App) (bool, error) {
-	ops, err := s.store.ListOperationsByApp(app.TenantID, false, app.ID)
+	ops, err := s.store.ListOperationsFiltered(app.TenantID, false, store.OperationListFilter{
+		AppID: app.ID,
+		Types: []string{model.OperationTypeDeploy},
+		Statuses: []string{
+			model.OperationStatusPending,
+			model.OperationStatusRunning,
+			model.OperationStatusWaitingAgent,
+		},
+		Limit: 1,
+	})
 	if err != nil {
 		return false, err
 	}
-	for _, op := range ops {
-		if op.Type != model.OperationTypeDeploy {
-			continue
-		}
-		switch op.Status {
-		case model.OperationStatusPending, model.OperationStatusRunning, model.OperationStatusWaitingAgent:
-			return true, nil
-		}
-	}
-	return false, nil
+	return len(ops) > 0, nil
 }
 
 func (s *Server) appHasRecentOOMRightSizingOperation(app model.App, since time.Time) (bool, error) {
-	ops, err := s.store.ListOperationsByApp(app.TenantID, false, app.ID)
+	ops, err := s.store.ListOperationSummariesFiltered(app.TenantID, false, store.OperationListFilter{
+		AppID: app.ID,
+		Types: []string{
+			model.OperationTypeDeploy,
+			model.OperationTypeAppCPUResize,
+			model.OperationTypeAppMemoryResize,
+			model.OperationTypeAppMemoryLimitResize,
+		},
+	})
 	if err != nil {
 		return false, err
 	}

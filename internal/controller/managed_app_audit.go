@@ -16,7 +16,7 @@ import (
 
 const (
 	managedAppAuditPageSize = 64
-	managedAppAuditSpacing  = 250 * time.Millisecond
+	managedAppAuditSpacing  = 500 * time.Millisecond
 	managedAppTaskTimeout   = time.Minute
 	managedAppEventBurst    = 8
 	managedAppQueueLimit    = 1024

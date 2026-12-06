@@ -26,13 +26,19 @@ var artifactContentHashes = newContentHashCache(256)
 // and claimed ContentHash equality are still verified on every call.
 var immutableContentHashes = newImmutableHashRegistry()
 
+type immutableContentEntry struct {
+	canonicalHash string
+	fingerprint   [32]byte
+	fingerprintOK bool
+}
+
 type immutableHashRegistry struct {
 	mu    sync.RWMutex
-	byPtr map[uintptr]string
+	byPtr map[uintptr]immutableContentEntry
 }
 
 func newImmutableHashRegistry() *immutableHashRegistry {
-	return &immutableHashRegistry{byPtr: make(map[uintptr]string)}
+	return &immutableHashRegistry{byPtr: make(map[uintptr]immutableContentEntry)}
 }
 
 // CanonicalContentHash computes the canonical JSON content hash without touching
@@ -46,12 +52,23 @@ func CanonicalContentHash(content map[string]any) string {
 // UnregisterImmutableContentHash when evicting that map from the cache, and
 // must never mutate the registered map.
 func RegisterImmutableContentHash(content map[string]any, digest string) {
-	if content == nil || digest == "" {
+	RegisterImmutableContentMetadata(content, digest, [32]byte{}, false)
+}
+
+// RegisterImmutableContentMetadata binds precomputed canonical JSON hash and
+// typed-tree fingerprint metadata to a private immutable map owned by the
+// content cache. Callers must unregister on eviction and never mutate the map.
+func RegisterImmutableContentMetadata(content map[string]any, digest string, fingerprint [32]byte, fingerprintOK bool) {
+	if content == nil || (digest == "" && !fingerprintOK) {
 		return
 	}
 	ptr := reflect.ValueOf(content).Pointer()
 	immutableContentHashes.mu.Lock()
-	immutableContentHashes.byPtr[ptr] = digest
+	immutableContentHashes.byPtr[ptr] = immutableContentEntry{
+		canonicalHash: digest,
+		fingerprint:   fingerprint,
+		fingerprintOK: fingerprintOK,
+	}
 	immutableContentHashes.mu.Unlock()
 }
 
@@ -73,9 +90,23 @@ func lookupImmutableContentHash(content map[string]any) (string, bool) {
 	}
 	ptr := reflect.ValueOf(content).Pointer()
 	immutableContentHashes.mu.RLock()
-	digest, ok := immutableContentHashes.byPtr[ptr]
+	entry, ok := immutableContentHashes.byPtr[ptr]
 	immutableContentHashes.mu.RUnlock()
-	return digest, ok
+	return entry.canonicalHash, ok && entry.canonicalHash != ""
+}
+
+func lookupImmutableContentFingerprint(content map[string]any) ([32]byte, bool) {
+	if content == nil {
+		return [32]byte{}, false
+	}
+	ptr := reflect.ValueOf(content).Pointer()
+	immutableContentHashes.mu.RLock()
+	entry, ok := immutableContentHashes.byPtr[ptr]
+	immutableContentHashes.mu.RUnlock()
+	if !ok || !entry.fingerprintOK {
+		return [32]byte{}, false
+	}
+	return entry.fingerprint, true
 }
 
 type contentHashCache struct {
@@ -164,6 +195,9 @@ var contentFingerprinters = sync.Pool{New: func() any {
 // verdict. Unsupported values must bypass reuse; callers must still check
 // current signatures, trust, release selection and expected membership.
 func FingerprintArtifactContent(content map[string]any) ([32]byte, bool) {
+	if key, ok := lookupImmutableContentFingerprint(content); ok {
+		return key, true
+	}
 	key, _, supported := fingerprintContent(content)
 	return key, supported
 }

@@ -172,6 +172,10 @@ func (s *Store) pgListImageLocations(filter model.ImageLocationFilter) ([]model.
 	return s.pgListImageLocationsContext(context.Background(), filter)
 }
 func (s *Store) pgListImageLocationsContext(ctx context.Context, filter model.ImageLocationFilter) ([]model.ImageLocation, error) {
+	return s.pgListImageLocationsObservedSince(ctx, filter, time.Time{})
+}
+
+func (s *Store) pgListImageLocationsObservedSince(ctx context.Context, filter model.ImageLocationFilter, minObservedAt time.Time) ([]model.ImageLocation, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
@@ -215,6 +219,10 @@ func (s *Store) pgListImageLocationsContext(ctx context.Context, filter model.Im
 	if filter.ClusterNodeName != "" {
 		args = append(args, filter.ClusterNodeName)
 		clauses = append(clauses, fmt.Sprintf("cluster_node_name = $%d", len(args)))
+	}
+	if !minObservedAt.IsZero() {
+		args = append(args, minObservedAt.UTC())
+		clauses = append(clauses, fmt.Sprintf("COALESCE(last_seen_at, updated_at) >= $%d", len(args)))
 	}
 
 	query := `

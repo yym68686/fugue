@@ -50,6 +50,7 @@ type Body struct {
 	key           [32]byte
 	content       map[string]any
 	canonicalHash string
+	fingerprint   [32]byte
 	bytes         int
 	fingerprintOK bool
 }
@@ -128,8 +129,8 @@ func (c *platformContentCache) decodeImmutable(raw []byte, key [32]byte) (Body, 
 }
 
 func newPlatformContentEntry(key [32]byte, content map[string]any) Body {
-	_, ok := platformsafety.FingerprintArtifactContent(content)
-	return Body{key: key, content: content, bytes: 256 + platformContentSize(content), fingerprintOK: ok}
+	fp, ok := platformsafety.FingerprintArtifactContent(content)
+	return Body{key: key, content: content, fingerprint: fp, bytes: 256 + platformContentSize(content), fingerprintOK: ok}
 }
 
 func (c *platformContentCache) getEntry(key [32]byte) (Body, bool) {
@@ -166,8 +167,8 @@ func (c *platformContentCache) putEntry(candidate Body) {
 	}
 	c.entries[key] = c.lru.PushFront(candidate)
 	c.bytes += size
-	if c == platformContentDecodings && candidate.content != nil && candidate.canonicalHash != "" {
-		platformsafety.RegisterImmutableContentHash(candidate.content, candidate.canonicalHash)
+	if c == platformContentDecodings && candidate.content != nil && (candidate.canonicalHash != "" || candidate.fingerprintOK) {
+		platformsafety.RegisterImmutableContentMetadata(candidate.content, candidate.canonicalHash, candidate.fingerprint, candidate.fingerprintOK)
 	}
 	for _, old := range evicted {
 		platformsafety.UnregisterImmutableContentHash(old)

@@ -94,9 +94,10 @@ func (s *Store) ListNodeUpdateTasks(tenantID string, platformAdmin bool, updater
 }
 
 type NodeUpdateTaskListOptions struct {
-	TaskID  string
-	Limit   int
-	Summary bool
+	TaskID    string
+	TaskTypes []string
+	Limit     int
+	Summary   bool
 }
 
 func (s *Store) ListNodeUpdateTasksWithOptions(tenantID string, platformAdmin bool, updaterID, status string, options NodeUpdateTaskListOptions) ([]model.NodeUpdateTask, error) {

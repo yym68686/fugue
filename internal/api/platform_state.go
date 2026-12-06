@@ -229,7 +229,7 @@ func (s *Server) validateReleaseSetReferences(artifact model.PlatformArtifact) m
 }
 
 func validateReleaseSetReferences(artifact model.PlatformArtifact, readArtifact func(string) (model.PlatformArtifact, error)) model.PlatformArtifactValidationResult {
-	return platformconfig.ValidateReleaseSetReferences(artifact, readArtifact)
+	return validateReleaseSetReferencesCached(artifact, readArtifact)
 }
 
 func (s *Server) handleReleasePlatformArtifact(w http.ResponseWriter, r *http.Request) {

@@ -185,7 +185,7 @@ func (s *Server) agentTopology(p agentedge.AuthorityPolicy) (edgetopology.Intent
 }
 
 func (s *Server) agentCellAuthorization(p agentedge.AuthorityPolicy, topology edgetopology.Intent, cell edgetopology.AuthorityCell) (agentCellSource, error) {
-	return s.agentCellAuthorizationWithReader(p, topology, cell, newConsumerArtifactReader(s.store.GetPlatformArtifact))
+	return s.agentCellAuthorizationWithReader(p, topology, cell, newConsumerArtifactReader(s.store.NewPlatformArtifactReadOnlySession()))
 }
 
 func (s *Server) agentCellAuthorizationWithReader(p agentedge.AuthorityPolicy, topology edgetopology.Intent, cell edgetopology.AuthorityCell, readArtifact func(string) (model.PlatformArtifact, error)) (agentCellSource, error) {

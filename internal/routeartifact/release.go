@@ -33,55 +33,65 @@ func ProjectRelease(parent, child model.PlatformArtifact, a model.PlatformConsum
 	if r.ReleaseChannel != model.PlatformArtifactReleaseChannelGray && r.CanaryRuleRef != "" {
 		return fail()
 	}
-	var set platformconfig.ReleaseSet
-	raw, err := json.Marshal(parent.Content)
-	if err != nil {
-		return fail()
-	}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	_, compositionErr := platformconfig.ValidateReleaseComposition(parent)
-	if decoder.Decode(&set) != nil || decoder.Decode(&struct{}{}) != io.EOF || set.SchemaVersion != platformconfig.SchemaVersion || set.Generation != parent.Generation || set.Scope != parent.ScopeKey || compositionErr != nil {
-		return fail()
-	}
-	seenID, seenKind := map[string]bool{}, map[string]bool{}
-	for i, id := range set.ArtifactIDs {
-		kind := set.ArtifactKinds[i]
-		if id == "" || id == parent.ID || seenID[id] || seenKind[kind] {
-			return fail()
-		}
-		seenID[id], seenKind[kind] = true, true
-		if kind == child.ArtifactKind && id != child.ID {
-			return fail()
-		}
-	}
-	if !seenID[child.ID] || !seenKind[model.PlatformArtifactKindEdgeRouteBundle] || !seenKind[model.PlatformArtifactKindCaddyRouteConfig] {
-		return fail()
-	}
 	lineage := platformconfig.LineageFromArtifact(child)
-	if !reflect.DeepEqual(set.Lineage, lineage) || !reflect.DeepEqual(platformconfig.LineageFromArtifact(parent), lineage) || child.Metadata["release_set_generation"] != parent.Generation {
-		return fail()
-	}
-	var payload struct {
-		Policy  platformconfig.PolicySnapshot `json:"policy"`
-		Lineage platformconfig.Lineage        `json:"lineage"`
-	}
-	raw, err = json.Marshal(struct {
-		Policy  any `json:"policy,omitempty"`
-		Lineage any `json:"lineage,omitempty"`
-	}{Policy: child.Content["policy"], Lineage: child.Content["lineage"]})
-	if err != nil || json.Unmarshal(raw, &payload) != nil || !reflect.DeepEqual(payload.Lineage, lineage) || platformconfig.ValidatePolicySnapshot(payload.Policy) != nil {
-		return fail()
-	}
-	policyDigest, err := platformconfig.Digest(payload.Policy)
-	if err != nil || policyDigest != lineage.PolicyDigest || payload.Policy.Generation != lineage.PolicyGeneration || payload.Policy.Scope != a.ScopeKey || platformconfig.ValidateTrafficCohortProjection(parent, child) != nil {
-		return fail()
-	}
-	snapshot, err := Project(child)
+	projected, err := releaseProjectionCache.load(parent, child, a.ScopeKey, func() (cachedReleaseProjection, error) {
+		var set platformconfig.ReleaseSet
+		raw, err := json.Marshal(parent.Content)
+		if err != nil {
+			return cachedReleaseProjection{}, errors.New("traffic ReleaseSet or route binding invalid")
+		}
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.DisallowUnknownFields()
+		_, compositionErr := platformconfig.ValidateReleaseComposition(parent)
+		if decoder.Decode(&set) != nil || decoder.Decode(&struct{}{}) != io.EOF || set.SchemaVersion != platformconfig.SchemaVersion || set.Generation != parent.Generation || set.Scope != parent.ScopeKey || compositionErr != nil {
+			return cachedReleaseProjection{}, errors.New("traffic ReleaseSet or route binding invalid")
+		}
+		seenID, seenKind := map[string]bool{}, map[string]bool{}
+		for i, id := range set.ArtifactIDs {
+			kind := set.ArtifactKinds[i]
+			if id == "" || id == parent.ID || seenID[id] || seenKind[kind] {
+				return cachedReleaseProjection{}, errors.New("traffic ReleaseSet or route binding invalid")
+			}
+			seenID[id], seenKind[kind] = true, true
+			if kind == child.ArtifactKind && id != child.ID {
+				return cachedReleaseProjection{}, errors.New("traffic ReleaseSet or route binding invalid")
+			}
+		}
+		if !seenID[child.ID] || !seenKind[model.PlatformArtifactKindEdgeRouteBundle] || !seenKind[model.PlatformArtifactKindCaddyRouteConfig] {
+			return cachedReleaseProjection{}, errors.New("traffic ReleaseSet or route binding invalid")
+		}
+		if !reflect.DeepEqual(set.Lineage, lineage) || !reflect.DeepEqual(platformconfig.LineageFromArtifact(parent), lineage) || child.Metadata["release_set_generation"] != parent.Generation {
+			return cachedReleaseProjection{}, errors.New("traffic ReleaseSet or route binding invalid")
+		}
+		var payload struct {
+			Policy  platformconfig.PolicySnapshot `json:"policy"`
+			Lineage platformconfig.Lineage        `json:"lineage"`
+		}
+		raw, err = json.Marshal(struct {
+			Policy  any `json:"policy,omitempty"`
+			Lineage any `json:"lineage,omitempty"`
+		}{Policy: child.Content["policy"], Lineage: child.Content["lineage"]})
+		if err != nil || json.Unmarshal(raw, &payload) != nil || !reflect.DeepEqual(payload.Lineage, lineage) || platformconfig.ValidatePolicySnapshot(payload.Policy) != nil {
+			return cachedReleaseProjection{}, errors.New("traffic ReleaseSet or route binding invalid")
+		}
+		policyDigest, err := platformconfig.Digest(payload.Policy)
+		if err != nil || policyDigest != lineage.PolicyDigest || payload.Policy.Generation != lineage.PolicyGeneration || payload.Policy.Scope != a.ScopeKey || platformconfig.ValidateTrafficCohortProjection(parent, child) != nil {
+			return cachedReleaseProjection{}, errors.New("traffic ReleaseSet or route binding invalid")
+		}
+		snapshot, err := Project(child)
+		if err != nil {
+			return cachedReleaseProjection{}, err
+		}
+		return cachedReleaseProjection{
+			snapshot:         snapshot,
+			projectionDigest: trafficbinding.ProjectionDigest(snapshot),
+		}, nil
+	})
 	if err != nil {
 		return model.EdgeRouteIntentSnapshot{}, err
 	}
-	binding := &model.TrafficReleaseBinding{Schema: trafficbinding.Schema, ReleaseSetID: parent.ID, ReleaseSetDigest: parent.ContentHash, ReleaseSetGeneration: parent.Generation, RouteArtifactID: child.ID, RouteArtifactDigest: child.ContentHash, RouteArtifactGeneration: child.Generation, RouteArtifactSequence: child.GenerationSequence, ReleaseID: r.ID, ReleaseChannel: r.ReleaseChannel, FencingToken: r.FencingToken, ScopeKey: a.ScopeKey, IntentDigest: lineage.IntentDigest, PolicyDigest: lineage.PolicyDigest, InputSnapshotDigest: lineage.InputSnapshotDigest, CompilerVersion: lineage.CompilerVersion, ProjectionDigest: trafficbinding.ProjectionDigest(snapshot)}
+	snapshot := projected.snapshot
+	binding := &model.TrafficReleaseBinding{Schema: trafficbinding.Schema, ReleaseSetID: parent.ID, ReleaseSetDigest: parent.ContentHash, ReleaseSetGeneration: parent.Generation, RouteArtifactID: child.ID, RouteArtifactDigest: child.ContentHash, RouteArtifactGeneration: child.Generation, RouteArtifactSequence: child.GenerationSequence, ReleaseID: r.ID, ReleaseChannel: r.ReleaseChannel, FencingToken: r.FencingToken, ScopeKey: a.ScopeKey, IntentDigest: lineage.IntentDigest, PolicyDigest: lineage.PolicyDigest, InputSnapshotDigest: lineage.InputSnapshotDigest, CompilerVersion: lineage.CompilerVersion, ProjectionDigest: projected.projectionDigest}
 	if err := platformconfig.BindAppVersionEvidenceDeadline(parent, binding); err != nil {
 		return fail()
 	}

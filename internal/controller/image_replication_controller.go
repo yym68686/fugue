@@ -142,10 +142,21 @@ func (s *Service) newImageReplicationSweep(images []model.Image, now time.Time) 
 
 func (s *Service) sweepPresentImageLocations(sweep *imageReplicationSweep, image model.Image) ([]model.ImageLocation, error) {
 	if !sweep.locationsLoaded {
-		locations, err := s.Store.ListImageLocations(model.ImageLocationFilter{
+		ttl := 2 * time.Hour
+		if s != nil && s.Config.ImageCacheInventoryTTL > 0 {
+			ttl = s.Config.ImageCacheInventoryTTL
+		}
+		now := time.Now().UTC()
+		if s != nil && s.now != nil {
+			now = s.now().UTC()
+		}
+		// Apply a 1m safety margin before the exact freshness boundary; per-row
+		// imageLocationEvidenceFresh still enforces the exact TTL.
+		minObservedAt := now.Add(-ttl - time.Minute)
+		locations, err := s.Store.ListFreshImageLocations(model.ImageLocationFilter{
 			Status:        model.ImageLocationStatusPresent,
 			PlatformAdmin: true,
-		})
+		}, minObservedAt)
 		if err != nil {
 			return nil, err
 		}

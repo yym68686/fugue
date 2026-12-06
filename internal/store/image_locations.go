@@ -115,6 +115,14 @@ func (s *Store) ListImageLocations(filter model.ImageLocationFilter) ([]model.Im
 	return s.pgListImageLocations(filter)
 }
 
+// ListFreshImageLocations returns image locations matching filter whose
+// observed timestamp (COALESCE(last_seen_at, updated_at)) is not before
+// minObservedAt. When minObservedAt is zero, it behaves like ListImageLocations.
+func (s *Store) ListFreshImageLocations(filter model.ImageLocationFilter, minObservedAt time.Time) ([]model.ImageLocation, error) {
+	filter = normalizeImageLocationFilter(filter)
+	return s.pgListImageLocationsObservedSince(context.Background(), filter, minObservedAt)
+}
+
 func normalizeImageLocation(location model.ImageLocation) model.ImageLocation {
 	location.ID = stripImageNUL(location.ID)
 	location.TenantID = stripImageNUL(location.TenantID)

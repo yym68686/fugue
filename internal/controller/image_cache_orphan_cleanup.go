@@ -287,7 +287,10 @@ func (s *Service) controllerImageCacheAutomaticPruneFailedTasks() ([]model.NodeU
 	if s == nil || s.Store == nil {
 		return nil, nil
 	}
-	tasks, err := s.Store.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusFailed)
+	tasks, err := s.Store.ListNodeUpdateTasksWithOptions("", true, "", model.NodeUpdateTaskStatusFailed, store.NodeUpdateTaskListOptions{
+		TaskTypes: []string{model.NodeUpdateTaskTypePruneImageCache},
+		Limit:     1000,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -305,7 +308,13 @@ func (s *Service) controllerImageCacheAutomaticPruneFailedTasks() ([]model.NodeU
 }
 
 func (s *Service) controllerImageCacheHasCompletedInventory(node model.ImageCacheNodeInventory, updaterID string) (bool, error) {
-	tasks, err := s.Store.ListNodeUpdateTasks("", true, updaterID, model.NodeUpdateTaskStatusCompleted)
+	tasks, err := s.Store.ListNodeUpdateTasksWithOptions("", true, updaterID, model.NodeUpdateTaskStatusCompleted, store.NodeUpdateTaskListOptions{
+		TaskTypes: []string{
+			model.NodeUpdateTaskTypeReportImageCache,
+			model.NodeUpdateTaskTypePruneImageCache,
+		},
+		Limit: 64,
+	})
 	if err != nil {
 		return false, err
 	}
@@ -321,7 +330,10 @@ func (s *Service) controllerImageCacheHasActivePruneTask(updaterID string) (bool
 		return false, nil
 	}
 	for _, status := range []string{model.NodeUpdateTaskStatusPending, model.NodeUpdateTaskStatusRunning} {
-		tasks, err := s.Store.ListNodeUpdateTasks("", true, updaterID, status)
+		tasks, err := s.Store.ListNodeUpdateTasksWithOptions("", true, updaterID, status, store.NodeUpdateTaskListOptions{
+			TaskTypes: []string{model.NodeUpdateTaskTypePruneImageCache},
+			Limit:     16,
+		})
 		if err != nil {
 			return false, err
 		}
@@ -339,7 +351,10 @@ func (s *Service) controllerImageCacheRunningPruneTaskCount() (int, error) {
 		return 0, nil
 	}
 	count := 0
-	tasks, err := s.Store.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusRunning)
+	tasks, err := s.Store.ListNodeUpdateTasksWithOptions("", true, "", model.NodeUpdateTaskStatusRunning, store.NodeUpdateTaskListOptions{
+		TaskTypes: []string{model.NodeUpdateTaskTypePruneImageCache},
+		Limit:     100,
+	})
 	if err != nil {
 		return 0, err
 	}
@@ -361,7 +376,10 @@ func (s *Service) controllerImageCacheNodePruneCoolingDown(updaterID string) (bo
 	}
 	now := time.Now().UTC()
 	for _, status := range []string{model.NodeUpdateTaskStatusCompleted, model.NodeUpdateTaskStatusFailed} {
-		tasks, err := s.Store.ListNodeUpdateTasks("", true, updaterID, status)
+		tasks, err := s.Store.ListNodeUpdateTasksWithOptions("", true, updaterID, status, store.NodeUpdateTaskListOptions{
+			TaskTypes: []string{model.NodeUpdateTaskTypePruneImageCache},
+			Limit:     32,
+		})
 		if err != nil {
 			return false, time.Time{}, err
 		}

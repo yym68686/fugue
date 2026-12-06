@@ -433,6 +433,21 @@ func (s *Store) pgListNodeUpdateTasks(tenantID string, platformAdmin bool, updat
 		args = append(args, normalized)
 		clauses = append(clauses, fmt.Sprintf("status = $%d", len(args)))
 	}
+	if len(options.TaskTypes) > 0 {
+		types := make([]string, 0, len(options.TaskTypes))
+		for _, taskType := range options.TaskTypes {
+			if trimmed := strings.TrimSpace(taskType); trimmed != "" {
+				types = append(types, trimmed)
+			}
+		}
+		if len(types) > 0 {
+			placeholders := sqlPlaceholderList(len(args)+1, len(types))
+			for _, taskType := range types {
+				args = append(args, taskType)
+			}
+			clauses = append(clauses, "task_type IN ("+placeholders+")")
+		}
+	}
 	query := `
 SELECT id, tenant_id, node_updater_id, machine_id, runtime_id, node_key_id, cluster_node_name, task_type, status, payload_json, result_message, error_message, logs_json, requested_by_type, requested_by_id, created_at, updated_at, claimed_at, completed_at
 FROM fugue_node_update_tasks`
