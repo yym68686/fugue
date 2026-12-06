@@ -1,0 +1,61 @@
+{
+  "schema": "fugue.node-worker-handoff/v1",
+  "namespace": "fugue-system",
+  "group": "edge-group-country-de",
+  "node": "vps-84c8f0a9",
+  "nodeUID": "5fc22742-672c-48e3-b847-60726919f16c",
+  "front": {
+    "service": "fugue-front-serving-public-a",
+    "uid": "935d3d0b-7a46-434e-9054-185fa8f3a017",
+    "generation": 8,
+    "address": "51.38.126.103",
+    "source": "76cdae0ad7bd611ce33f210b87faaf6c0040329d",
+    "imageDigest": "sha256:24ceb06d6ea9cb1db74ac2236ab660d6cb1eaeb32d1ddc75defd9c7ef40a419b"
+  },
+  "probeIngress": {
+    "service": "fugue-front-probe-public-a",
+    "uid": "42e6c3fa-7159-4bd6-be9b-15eb8baf4173",
+    "generation": 2,
+    "port": 15443
+  },
+  "guardian": {
+    "deployment": "fugue-release-guardian",
+    "source": "cba986b9aad2107b0b55d9c51c8e1c17e02f36f1",
+    "imageDigest": "sha256:64537de41d98d983cee25035c01a8a0baebaa68a7168d73150b9ff275b93ab84"
+  },
+  "candidate": {
+    "deployment": "fugue-edge-worker-de-independent",
+    "component": "edge-worker-de-independent",
+    "source": "c72defef73d92f9b16c8bfbe39d5a7ceb8ca043c",
+    "imageDigest": "sha256:fe76c058fcec336a60e64cc7ef8a9ea46bde1bc033b4e1e3e973a972d2cd8303",
+    "slot": "b",
+    "bundleGeneration": "edgegroupbundle_4c3e4c40306c2db11c1912fca31b192bd34a1596018fd3fd0c5e95776c51a1a3.p55829.r524",
+    "releaseDigest": "sha256:4a8301d3b4801429ac8286bced9f28e715cec8250600f3530a2be8d7273da5e9"
+  },
+  "expected": {
+    "schema": "edge-front-group-activation/v1",
+    "edge_group_id": "edge-group-country-de",
+    "generation": 337,
+    "active_slot": "a",
+    "previous_slot": "b",
+    "bundle_generation": "edgegroupbundle_2736723a8ab7272677ec3961c1a107306acb0a437a9ee4b03ef5ce4220eebc3d.p52650.r524",
+    "worker_source_commit": "ff1e4bc068edf888ce46dec10c8ba8dbf42c2b0d",
+    "worker_image_digest": "sha256:6627031093274f0ec805f0931dbca4ec7e12ea398fa2a867d1d4741e518fb071",
+    "authority": "edge-control",
+    "operation": "promote",
+    "updated_at": "2026-11-20T11:14:34.941477554Z",
+    "reason": "promote Guardian verified candidate authority"
+  },
+  "probe": {
+    "host": "edge-observe-canary-0731-1333.fugue.pro",
+    "path": "/",
+    "bodyDigest": "sha256:fb47468a2cd3953c7131431991afcc6a2703f14640520102eea0a685a7e8d6de"
+  },
+  "verifyDrain": true,
+  "retirement": {
+    "daemonSet": "fugue-fugue-edge-country-de-worker-a",
+    "uid": "e36bce6c-b6b7-4061-bb50-0d6999829e03",
+    "generation": 764,
+    "witness": "deadline"
+  }
+}
