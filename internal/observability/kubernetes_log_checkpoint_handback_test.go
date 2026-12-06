@@ -4,6 +4,8 @@ package observability
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -11,6 +13,42 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
+
+func TestHybridIncumbentDrainsWithoutReadingOrAdvancingItsCheckpoint(t *testing.T) {
+	ctx, now := t.Context(), time.Now().UTC()
+	api, predecessor, _, binding := cohortSeedFixture(t, now)
+	journal := filepath.Join(predecessor.directory, "journal")
+	const maxBytes = 8 << 20
+	// Drain mode must reopen the existing journal; it cannot invent a replacement.
+	if err := os.Mkdir(journal, 0700); err != nil {
+		t.Fatal(err)
+	}
+	prior, err := openLogSpool(journal, maxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(prior.append([]byte("[]")), prior.close()); err != nil {
+		t.Fatal(err)
+	}
+	store, err := newLogCheckpoint(api, "system", predecessor.name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.directory = predecessor.directory
+	p := NewPipeline(Config{
+		KubernetesLogOtherNodesViaAPI: true, KubernetesLogSpoolDrainOnly: true,
+		KubernetesLogSpoolDirectory: journal, KubernetesLogSpoolMaxBytes: maxBytes,
+	}, nil)
+	p.kubernetesLogDiscoveryComplete.Store(1)
+	t.Cleanup(func() { _ = p.releaseLogSpool() })
+	c := &kubernetesLogCollector{pipeline: p, checkpoint: store, deliveries: &logDeliveryTracker{}}
+	var loaded bool
+	if outcome, err := c.collectCheckpointedCycle(ctx, &loaded); err != nil || outcome != "draining" ||
+		!loaded || c.podInventory != nil || p.kubernetesLogDiscoveryComplete.Load() != 0 ||
+		p.logSpoolPendingBatches.Load() != 1 || api.lease.Annotations[logCheckpointPointerAnnotation] != binding.Pointer {
+		t.Fatalf("hybrid drain must preserve committed progress and existing journal: outcome=%s error=%v", outcome, err)
+	}
+}
 
 func TestLogHandbackFencesReceiverBeforeRestoringSelection(t *testing.T) {
 	ctx, now := t.Context(), time.Now().UTC()

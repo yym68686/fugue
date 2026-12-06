@@ -86,9 +86,13 @@ func TestNodeLogSpoolConfigurationRequiresLogBackendAndSeparateStorage(t *testin
 	if err := draining.Validate(); err != nil {
 		t.Fatal(err)
 	}
+	incumbent := draining
+	incumbent.KubernetesLogOtherNodesViaAPI = true
+	if err := incumbent.Validate(); err != nil {
+		t.Fatalf("hybrid incumbent must be able to drain before a checkpoint handoff: %v", err)
+	}
 	for _, mutate := range []func(*Config){
 		func(c *Config) { c.KubernetesLogSpoolWrite = true },
-		func(c *Config) { c.KubernetesLogOtherNodesViaAPI = true },
 		func(c *Config) { c.KubernetesLogSpoolDirectory, c.KubernetesLogSpoolMaxBytes = "", 0 },
 	} {
 		invalid := draining

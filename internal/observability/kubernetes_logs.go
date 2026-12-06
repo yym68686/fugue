@@ -240,9 +240,10 @@ func (c *kubernetesLogCollector) collectCheckpointedCycle(ctx context.Context, l
 		*loaded = true
 	}
 	if c.pipeline.cfg.KubernetesLogSpoolDrainOnly {
-		// Acquisition still checks both Leases and renews on schedule.
+		// Acquisition still checks the applicable Leases and renews on schedule.
 		// The spool drainer can export already journaled records, but no
 		// Pod inventory or CRI payload read may add work or advance a cursor.
+		c.pipeline.kubernetesLogDiscoveryComplete.Store(0)
 		return "draining", nil
 	}
 	c.startPodInventory()

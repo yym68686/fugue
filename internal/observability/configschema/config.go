@@ -320,8 +320,8 @@ func (c Config) Validate() error {
 	} else if c.KubernetesLogSpoolMaxBytes != 0 || c.KubernetesLogSpoolWrite {
 		return fmt.Errorf("node log spool settings require a directory")
 	}
-	if c.KubernetesLogSpoolDrainOnly && (c.KubernetesLogSpoolDirectory == "" || c.KubernetesLogSpoolWrite || c.KubernetesLogOtherNodesViaAPI) {
-		return fmt.Errorf("drain-only mode requires a dedicated node receiver and retained spool, with new spool writes disabled")
+	if c.KubernetesLogSpoolDrainOnly && (c.KubernetesLogSpoolDirectory == "" || c.KubernetesLogSpoolWrite) {
+		return fmt.Errorf("drain-only mode requires a retained spool with new spool writes disabled")
 	}
 	if (c.LogCheckpointNamespace == "") != (c.LogCheckpointName == "") {
 		return fmt.Errorf("log checkpoint namespace and name must be configured together")

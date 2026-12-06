@@ -180,7 +180,15 @@ recovered by substituting an empty claim. The isolated
 placement, readback after Pod replacement, and volume retention after
 test claim deletion without using production credentials.
 
-After a grant, first roll the receiver to
+Before withdrawing a cohort, the hybrid incumbent can also be rolled to
+drain-only with its original claim, directory and log scope. This stops new
+Kubernetes and CRI reads while the retained journal empties. Confirm acquired
+ownership and zero pending batches before taking the explicit release and
+staging a seed. Do not leave the incumbent in drain-only to claim availability
+of its other cohorts; restart normal collection after the withdrawal or
+resume it on a verified pre-grant cancellation.
+
+For a handback after a grant, first roll the receiver to
 `FUGUE_TELEMETRY_LOG_SPOOL_DRAIN_ONLY=true` with
 `FUGUE_TELEMETRY_LOG_SPOOL_WRITE=false`. Its Lease remains renewed and the
 original journal drains, but discovery and new payload reads stop. Do not
