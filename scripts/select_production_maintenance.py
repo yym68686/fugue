@@ -1,5 +1,6 @@
 """Select configuration-driven production writers before entering their queues."""
 import json
+import os
 from pathlib import PurePosixPath
 import re
 import subprocess
@@ -95,4 +96,12 @@ def select(before, after):
 
 
 if __name__ == '__main__':
-    print(json.dumps(select(*sys.argv[1:])))
+    selected = select(*sys.argv[1:3])
+    if sys.argv[3:] == ['--github-output']:
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+            for key, value in selected.items():
+                output.write(key + '=' + (str(value).lower() if isinstance(value, bool) else value) + '\n')
+    elif not sys.argv[3:]:
+        print(json.dumps(selected))
+    else:
+        raise SystemExit('expected BEFORE AFTER [--github-output]')

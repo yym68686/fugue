@@ -1,4 +1,6 @@
 import base64
+from contextlib import redirect_stdout
+from io import StringIO
 import json
 from pathlib import Path
 import subprocess
@@ -63,7 +65,8 @@ class RenewalTests(unittest.TestCase):
                                "name": name, "value": token}}
         with tempfile.TemporaryDirectory() as tmp, \
                 patch.object(renewal, "request", return_value=reply) as request, \
-                patch.object(renewal, "query", return_value=[f'"{token}"']) as query:
+                patch.object(renewal, "query", return_value=[f'"{token}"']) as query, \
+                redirect_stdout(StringIO()):
             work = Path(tmp)
             with self.assertRaises(renewal.RenewalError):
                 renewal.stage_challenge(declared(), 1234, work, "add", "_acme-challenge.other.org", token)
@@ -106,10 +109,24 @@ class RenewalTests(unittest.TestCase):
                 patch.object(renewal, "fence"), \
                 patch.object(renewal, "certificate_info", return_value=current), \
                 patch.object(renewal, "serving", return_value=True), \
-                patch.object(renewal, "issue") as issue:
+                patch.object(renewal, "issue") as issue, \
+                redirect_stdout(StringIO()):
             cluster.return_value.secret.return_value = old
             renewal.renew(Path("declaration.json"), "1" * 40, Path("/not-used"))
             issue.assert_not_called()
+            cluster.return_value.publish.assert_not_called()
+
+    def test_failed_authoritative_proof_cannot_update_certificate(self):
+        old = {"data": {"tls.crt": "Y2VydA==", "tls.key": "a2V5"}}
+        with patch.object(renewal, "config", return_value=declared()), \
+                patch.object(renewal, "Cluster") as cluster, \
+                patch.object(renewal, "fence"), \
+                patch.object(renewal, "certificate_info", return_value=None), \
+                patch.object(renewal, "request"), \
+                patch.object(renewal, "issue", side_effect=renewal.RenewalError("missing authoritative TXT")):
+            cluster.return_value.secret.return_value = old
+            with self.assertRaisesRegex(renewal.RenewalError, "missing authoritative TXT"):
+                renewal.renew(Path("declaration.json"), "1" * 40, Path("/not-used"))
             cluster.return_value.publish.assert_not_called()
 
 

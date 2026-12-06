@@ -24,3 +24,10 @@ probe, and the authorities report a declared serving address. If a challenge,
 issuance, predecessor, or serving check fails, use its specific failure to
 diagnose the next transition; never disable hostname or trust validation.
 The ACME account files and key are not workflow artifacts or log output.
+
+An HTTP 201 from the challenge API only means that a lease was stored. The
+current publication path compiles it into the signed DNS release; it is not
+an independent recovery transport. If the producers cannot advance a
+verified baseline or the authorities do not publish the new value, the job
+fails without replacing the Secret, even if the Secret is expired. Diagnose
+the first missing DNS publication before retrying issuance.
