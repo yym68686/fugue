@@ -9,7 +9,7 @@ server="$base-server"
 receiver="$base-receiver"
 namespace=fugue-retained-log-fixture
 class=fugue-fixture-logs-retain
-network= server_id= receiver_id= declaration= authority=
+network= server_id= receiver_id= declaration= authority= canary=
 
 cleanup() {
   local rc=$?
@@ -21,6 +21,7 @@ cleanup() {
   if [[ -n "$network" ]]; then docker network rm "$network" >/dev/null || true; fi
   if [[ -n "$declaration" ]]; then rm -- "$declaration"; fi
   if [[ -n "$authority" ]]; then rm -- "$authority"; fi
+  if [[ -n "$canary" ]]; then rm -- "$canary"; fi
   exit "$rc"
 }
 trap cleanup EXIT
@@ -171,9 +172,18 @@ kube -n fugue-system get serviceaccount,rolebinding,lease -o json |
 kube -n fugue-system delete role fugue-telemetry-log-receiver-test
 bash scripts/stage_log_receiver_authority.sh "$declaration" "$authority"
 bash scripts/stage_log_receiver_authority.sh "$declaration" "$authority"
+canary=$(mktemp "${TMPDIR:-/tmp}/fugue-log-receiver-canary.XXXXXXXX")
+jq '.receiver = "fugue-telemetry-log-receiver-test" | .namespace = "fg-fugue-log-receiver-canary-99"' \
+  deploy/environments/production/observability/log-receiver-canary.json > "$canary"
+bash scripts/stage_log_receiver_canary.sh "$canary" "$declaration"
+bash scripts/stage_log_receiver_canary.sh "$canary" "$declaration"
 kube -n fugue-system patch lease fugue-telemetry-log-receiver-test --type=merge -p '{"spec":{"holderIdentity":"test-owner"}}'
 if bash scripts/stage_log_receiver_authority.sh "$declaration" "$authority"; then
   echo "The staging script accepted a live receiver Lease." >&2
+  exit 1
+fi
+if bash scripts/stage_log_receiver_canary.sh "$canary" "$declaration"; then
+  echo "The canary scope script accepted a live receiver Lease." >&2
   exit 1
 fi
 kube -n fugue-system get lease fugue-telemetry-log-receiver-test -o json |

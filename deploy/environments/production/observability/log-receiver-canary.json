@@ -1,0 +1,5 @@
+{
+  "schema": "fugue-log-receiver-canary/v1",
+  "namespace": "fg-fugue-log-receiver-canary-01",
+  "receiver": "fugue-telemetry-log-receiver-01"
+}
