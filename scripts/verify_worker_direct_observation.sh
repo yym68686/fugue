@@ -101,4 +101,24 @@ while (( SECONDS < deadline )); do
   if (( SECONDS < deadline )); then sleep 5; fi
 done
 echo "The isolated worker release did not prove fresh samples." >&2
+
+# One bounded failure snapshot, before stage_worker pauses the candidate.
+# The scraper's Targets API is loopback-only. Expose only classified
+# errors and timings, never raw scrape URLs, labels, or lastError text.
+if ! kube -n "$system" exec "deployment/$deployment-scraper" -c scraper -- \
+    /bin/busybox wget -qO - -T 3 'http://127.0.0.1:9090/api/v1/targets?state=active' |
+  jq -ce -f scripts/worker_direct_observation_targets.jq; then
+  echo "Worker scraper target snapshot unavailable." >&2
+fi
+# Use sample timestamps, not the instant query's evaluation timestamp, to
+# tell a new remote-write delivery from a retained sample of a previous run.
+if ! encoded=$(jq -nr --arg node "$node" '
+    "timestamp({__name__=\"up\",job=~\"fugue-kubernetes-(nodes|cadvisor)-direct-canary\",transport=\"direct_mtls\",node="+($node|@json)+"})" | @uri'); then
+  echo "Worker receiver snapshot query unavailable." >&2
+elif ! kube get --raw "$proxy?query=$encoded" | jq -ce --argjson since "$not_before" '
+  select(.status=="success") |
+  [.data.result[] | {job:.metric.job, sampledAt:(.value[1]|tonumber)}] |
+  {notBefore:$since, receiverSamples:.}'; then
+  echo "Worker receiver snapshot unavailable." >&2
+fi
 exit 1

@@ -152,6 +152,22 @@ class WorkerObservationTest(unittest.TestCase):
             self.assertEqual(result.stdout, "")
             self.assertEqual(result.stderr, "")
 
+    def test_failure_snapshot_keeps_only_bounded_diagnostic_fields(self):
+        prefix = "fugue-kubernetes-"
+        raw = {"status": "success", "data": {"activeTargets": [
+            {"scrapePool": prefix + "nodes-direct-canary", "health": "up", "lastError": "", "lastScrapeDuration": 0.12},
+            {"scrapePool": prefix + "cadvisor-direct-canary", "health": "down", "lastError": "sample limit exceeded: sensitive-detail", "lastScrapeDuration": 0.42, "scrapeUrl": "https://private-address/", "labels": {"secret": "sensitive-label"}},
+            {"scrapePool": "unrelated", "health": "up", "lastError": "sensitive-other"},
+        ]}}
+        result = subprocess.run(
+            ["jq", "-ce", "-f", "scripts/worker_direct_observation_targets.jq"], cwd=ROOT,
+            input=json.dumps(raw), capture_output=True, text=True, check=True, timeout=5,
+        )
+        self.assertEqual(json.loads(result.stdout), [
+            {"job": prefix + "nodes-direct-canary", "health": "up", "durationSeconds": 0.12, "error": "none"},
+            {"job": prefix + "cadvisor-direct-canary", "health": "down", "durationSeconds": 0.42, "error": "sample_limit"},
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()

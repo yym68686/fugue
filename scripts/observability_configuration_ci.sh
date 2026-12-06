@@ -16,7 +16,8 @@ markers=scripts/verify_log_receiver_baseline.sh
 stage_worker=scripts/stage_worker_direct_observation.sh
 verify_worker=scripts/verify_worker_direct_observation.sh
 worker_support=( "$stage_worker" "$verify_worker" deploy/helm/fugue-direct-observation
-                 scripts/provision_direct_observation_tls.sh scripts/test_worker_direct_observation.py )
+                 scripts/provision_direct_observation_tls.sh scripts/test_worker_direct_observation.py
+                 scripts/worker_direct_observation_targets.jq )
 scrape=( "$dir" deploy/helm/fugue/files/fugue-traffic-publication-rules.yml
          scripts/reconcile_prometheus_scrape_policy.py ":(exclude)$storage" ":(exclude)$authority" ":(exclude)$canary" ":(exclude)$baseline"
          ":(exclude,glob)$dir/worker-direct-observation-*.json" )
