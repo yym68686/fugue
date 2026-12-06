@@ -24,6 +24,12 @@ func TestReadMountExecutorListsPinnedChildren(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "a-file"), []byte("abc"), 0640); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(outside, "not-for-export"), []byte("not for export"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(outside, "not-for-export"), filepath.Join(dir, "hardlink")); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Symlink(outside, filepath.Join(dir, "link")); err != nil {
 		t.Fatal(err)
 	}
@@ -61,6 +67,10 @@ func TestReadMountExecutorListsPinnedChildren(t *testing.T) {
 		if _, err := executor.ExecuteFile(t.Context(), b, nil); err == nil {
 			t.Fatalf("unexpected listing of %s", rel)
 		}
+	}
+	bound.Request.Options.Depth = 2
+	if raw, err := executor.ExecuteFile(t.Context(), bound, nil); len(raw) != 0 || !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("unsupported depth returned a successful partial listing: %q %v", raw, err)
 	}
 }
 
@@ -108,6 +118,15 @@ func TestReadMountExecutorConfinesFilesAndIdentity(t *testing.T) {
 	}
 	if opened != 3 {
 		t.Fatal("syntactically denied paths must not reach the runtime resolver")
+	}
+	if err := os.Link(filepath.Join(dir, "regular"), filepath.Join(outside, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := e.ExecuteFile(t.Context(), bound, nil); len(got) != 0 || !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("hard-linked inode was not rejected: %q %v", got, err)
+	}
+	if err := os.Remove(filepath.Join(outside, "alias")); err != nil {
+		t.Fatal(err)
 	}
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()

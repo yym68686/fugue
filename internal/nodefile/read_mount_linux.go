@@ -37,6 +37,11 @@ func (e ReadMountExecutor) ExecuteFile(ctx context.Context, b Binding, data []by
 		!b.ExpiresAt.After(time.Now()) || b.ExpiresAt.Sub(b.IssuedAt) > MaxGrantLifetime {
 		return nil, ErrUnauthorized
 	}
+	// The directory receipt currently describes direct children only. Do
+	// not acknowledge a signed depth we cannot honor.
+	if req.Operation == List && req.Options.Depth > 1 {
+		return nil, ErrUnauthorized
+	}
 	ctx, cancel := context.WithDeadline(ctx, b.ExpiresAt)
 	defer cancel()
 	root, err := e.Resolver.OpenReadMount(ctx, b.Target, b.MountID)
@@ -63,9 +68,12 @@ func (e ReadMountExecutor) ExecuteFile(ctx context.Context, b Binding, data []by
 	}
 	pinned := os.NewFile(uintptr(fd), "authorized-node-file")
 	defer pinned.Close()
-	info, err = pinned.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return nil, errors.New("node file read requires a regular file")
+	var before unix.Stat_t
+	if err := unix.Fstat(fd, &before); err != nil {
+		return nil, err
+	}
+	if !unaliasedRegularFile(before) {
+		return nil, ErrUnauthorized
 	}
 	// Open the pinned regular inode, not the mutable pathname. O_PATH did
 	// not read from a device or wait for a peer on a FIFO.
@@ -74,8 +82,9 @@ func (e ReadMountExecutor) ExecuteFile(ctx context.Context, b Binding, data []by
 		return nil, err
 	}
 	defer f.Close()
-	opened, err := f.Stat()
-	if err != nil || !os.SameFile(info, opened) {
+	var opened unix.Stat_t
+	if err := unix.Fstat(int(f.Fd()), &opened); err != nil || !unaliasedRegularFile(opened) ||
+		before.Dev != opened.Dev || before.Ino != opened.Ino {
 		return nil, ErrUnauthorized
 	}
 	buf := make([]byte, req.Options.ReadMaxBytes)
@@ -100,6 +109,10 @@ func (e ReadMountExecutor) ExecuteFile(ctx context.Context, b Binding, data []by
 		return nil, err
 	}
 	return buf[:read], nil
+}
+
+func unaliasedRegularFile(info unix.Stat_t) bool {
+	return info.Mode&unix.S_IFMT == unix.S_IFREG && info.Nlink == 1
 }
 
 // DirectoryEntry describes one direct child. Paths are relative to the
@@ -161,6 +174,9 @@ func (e ReadMountExecutor) listMount(ctx context.Context, root *os.File, rel str
 		case unix.S_IFLNK:
 			kind = "symlink"
 		case unix.S_IFREG:
+			if !unaliasedRegularFile(info) {
+				continue
+			}
 		default:
 			continue
 		}

@@ -18,11 +18,19 @@ For a disk-full, stopped source the controller does not expand source storage:
    terminate the exact source instances and verify their continued absence.
    A nonroot read-only reader then mounts the original primary volume; it does
    not start PostgreSQL or require the source primary's CPU request.
-3. Stream PGDATA read-only through authenticated Kubernetes exec, using the
-   Kubernetes CA, into an isolated destination seed PVC. The existing source Pod
-   is used when fenced in place because some RWO drivers cannot mount the same
-   PVC in another Pod; an unstarted source uses its verified read-only reader.
-   Allocate destination recovery headroom only. Source capacity is unchanged.
+3. Stream PGDATA read-only from the verified source Pod to a dedicated
+   receiver on the isolated destination seed PVC. With
+   `FUGUE_CONTROLLER_POSTGRES_COLD_DIRECT=true`, the controller launches the
+   sender through authenticated Kubernetes exec but passes only the start
+   inputs and small verification results through the API. The archive bytes
+   travel directly to the seed receiver with pinned TLS and a short-lived,
+   single-use transfer grant. An unstarted source uses its verified read-only
+   reader; a fenced-in-place source uses the existing Pod, since some RWO
+   drivers cannot mount that PVC in a second Pod. Allocate destination
+   recovery headroom only. Source capacity is unchanged. A failed direct
+   copy does not fall back to streaming the archive through the API. The
+   legacy transfer is selectable only by configuring the controller without
+   direct transport.
 4. Compare stream SHA-256 and a per-file manifest of data, WAL, modes, ownership,
    and checksums. Recheck the source after copying. Only continuously maintained
    instance configuration and process markers are excluded from the manifest.
