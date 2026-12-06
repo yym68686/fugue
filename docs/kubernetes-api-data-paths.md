@@ -87,6 +87,15 @@ merely expired, or changed predecessor and never claims the Lease. Do not
 stop production collection to stage seeds until a fenced receiver and
 rollback are ready.
 
+`prepare-log-checkpoint-receiver RECEIVER_LEASE RECEIVER_DIRECTORY
+RECEIVER_LEASE_UID LEASE_UID RESOURCE_VERSION POINTER NODE_NAME NODE_UID`
+rechecks the released predecessor and the live Node UID, then commits the
+exact cursor bytes to the separately mounted receiver volume. The reserved
+Lease must be explicitly unowned and contain no other progress. The
+staged pointer is not the normal checkpoint pointer, so collection stays
+disabled even if a collector is started before activation.
+This is intentionally not the activation or rollback procedure.
+
 For a single-node canary on the incumbent collector's host,
 `FUGUE_TELEMETRY_LOG_OTHER_NODES_VIA_API=true` retains the full inventory,
 ownership Lease and checkpoint volume. Only payloads for the exact mounted

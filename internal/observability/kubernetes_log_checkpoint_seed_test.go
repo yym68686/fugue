@@ -13,7 +13,9 @@ import (
 	"time"
 
 	coordinationv1 "k8s.io/api/coordination/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 func TestLogCheckpointCohortSeedPreservesUndiscoveredAndCompactedPositions(t *testing.T) {
@@ -127,6 +129,103 @@ func TestLogCheckpointCohortSeedPublishesOnePrivateSlot(t *testing.T) {
 	existing, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(raw, existing) {
 		t.Fatalf("previously staged seed was changed: %v", err)
+	}
+}
+
+type seedNodeLookup func() *corev1.Node
+
+func (get seedNodeLookup) Get(context.Context, string, metav1.GetOptions) (*corev1.Node, error) {
+	return get(), nil
+}
+
+func TestLogCheckpointCohortPreparationIsInertAndCASFenced(t *testing.T) {
+	now := time.Now().UTC()
+	lease, owner, state, binding := cohortSeedFixture(t, now)
+	if err := owner.stageCohortSeed(t.Context(), binding); err != nil {
+		t.Fatal(err)
+	}
+	empty := ""
+	const receiverUID types.UID = "reserved-receiver"
+	reservation := &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{
+		Name: "cohort-cursor", UID: receiverUID, ResourceVersion: "1",
+	}, Spec: coordinationv1.LeaseSpec{HolderIdentity: &empty}}
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: binding.NodeName, UID: binding.NodeUID}}
+	for _, test := range []string{"valid", "wrong reservation", "node replaced", "predecessor changed", "CAS failure", "aliased volume", "already owned", "occupied disk"} {
+		t.Run(test, func(t *testing.T) {
+			api := &checkpointLeaseAPI{lease: reservation.DeepCopy(), revision: 1}
+			receiver, err := newLogCheckpoint(api, "system", reservation.Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			receiver.directory = t.TempDir()
+			ownerBackup := *owner
+			uid, calls := receiverUID, 0
+			switch test {
+			case "wrong reservation":
+				uid = "replacement"
+			case "predecessor changed":
+				ownerBackup.client = advancingSeedLease{checkpointLeaseAPI: lease, gets: new(int)}
+			case "CAS failure":
+				api.updateErr = errors.New("disconnected before commit")
+			case "aliased volume":
+				receiver.directory = filepath.Join(owner.directory, "alias")
+				if err := os.Symlink(owner.directory, receiver.directory); err != nil {
+					t.Fatal(err)
+				}
+			case "already owned":
+				holder := "different-collector"
+				api.lease.Spec.HolderIdentity = &holder
+			case "occupied disk":
+				if err := os.WriteFile(filepath.Join(receiver.directory, "positions-a.json"), []byte("different existing progress"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			nodes := seedNodeLookup(func() *corev1.Node {
+				calls++
+				got := node.DeepCopy()
+				if test == "node replaced" && calls > 1 {
+					got.UID = "replacement"
+				}
+				return got
+			})
+			err = receiver.prepareCohortReceiver(t.Context(), &ownerBackup, nodes, uid, binding)
+			if test != "valid" {
+				if err == nil || api.lease.ResourceVersion != "1" || api.lease.Annotations[logCheckpointSeedPointerAnnotation] != "" {
+					t.Fatalf("failed condition committed receiver state: %v", err)
+				}
+				if test == "CAS failure" {
+					api.updateErr = nil
+					if err := receiver.prepareCohortReceiver(t.Context(), &ownerBackup, nodes, uid, binding); err != nil {
+						t.Fatalf("same seed cannot resume after failed CAS: %v", err)
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			rv := api.lease.ResourceVersion
+			if err := receiver.prepareCohortReceiver(t.Context(), &ownerBackup, nodes, uid, binding); err != nil || api.lease.ResourceVersion != rv {
+				t.Fatalf("idempotent preparation changed the reservation: %v", err)
+			}
+			if _, err := receiver.readCommittedCheckpoint(api.lease); err == nil {
+				t.Fatal("old binary's normal checkpoint decoder authorized the prepared pointer")
+			}
+			raw, err := receiver.readDiskCheckpoint(api.lease.Annotations[logCheckpointSeedPointerAnnotation])
+			if err != nil {
+				t.Fatal(err)
+			}
+			decoded, err := decodeLogCheckpoint(string(raw))
+			if err != nil || !reflect.DeepEqual(decoded, state) {
+				t.Fatalf("wrong receiver positions: %v", err)
+			}
+			if _, acquired, err := receiver.acquire(t.Context(), now); err != nil || acquired || api.lease.ResourceVersion != rv {
+				t.Fatalf("staged progress authorized collection: acquired=%t err=%v", acquired, err)
+			}
+			if lease.lease.ResourceVersion != binding.ResourceVersion {
+				t.Fatal("preparation modified the predecessor")
+			}
+		})
 	}
 }
 

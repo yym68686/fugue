@@ -155,6 +155,8 @@ func runCheckpointMaintenance(ctx context.Context, cfg observability.Config, arg
 		return observability.RestoreKubernetesLogCheckpointToLease(ctx, ns, name, dir)
 	case len(args) == 6 && args[0] == "stage-log-checkpoint-cohort-seed":
 		return observability.StageKubernetesLogCheckpointCohortSeed(ctx, ns, name, dir, args[1], args[2], args[3], args[4], args[5])
+	case len(args) == 9 && args[0] == "prepare-log-checkpoint-receiver":
+		return observability.PrepareKubernetesLogCheckpointReceiver(ctx, ns, name, dir, args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8])
 	default:
 		return errors.New("unsupported telemetry agent arguments")
 	}
