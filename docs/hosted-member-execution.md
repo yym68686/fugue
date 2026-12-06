@@ -93,6 +93,14 @@ predecessor selected; losing the binding after activation does not fall
 back to a reused slot. Rollback keeps the now-used listener reserved until
 a separate reviewed replacement.
 
+The staged form `fugue.worker-transport/v3` uses the same pins and ports
+but keeps its binding in `<activation>.worker-overlap-bindings` instead of
+the fixed Front's `<activation>.worker-bindings`. Use it when staging a
+Front beside an existing fixed-rotation Front. Both continue to use the
+same locked activation; neither rewrites the other protocol's binding.
+Stage it while an exact retained Worker is selected. Do not change a
+serving v2 overlap Front to v3 with an active overlap binding.
+
 Do not enable overlap in a serving Front until the ordinary release owns the
 exact replacement listener and immutable Worker on that node, verifies its
 actual route/TLS readiness, binds the public Front and keeps both original

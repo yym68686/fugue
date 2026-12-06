@@ -1,6 +1,7 @@
 package edgegroupfront
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -8,6 +9,80 @@ import (
 	"testing"
 	"time"
 )
+
+func TestIsolatedOverlapSharesActivationWithoutOwningFixedHistory(t *testing.T) {
+	fixed, first := fixedRotationFixture(t)
+	for i, op := range []string{"prepare", "commit"} {
+		if _, err := testNodeWorkerWrite(t, fixed, first, op, first.CreatedAt.Add(time.Duration(i)*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	active := selectedRotation(t, fixed, "a")
+	original, err := os.ReadFile(fixed.fixedWorkerBindingsPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	overlap := fixed
+	var d workerTransportDeclaration
+	if err := json.Unmarshal([]byte(fixed.WorkerTransport), &d); err != nil {
+		t.Fatal(err)
+	}
+	d.Schema, d.HTTP, d.HTTPS = isolatedWorkerOverlapSchema, 38080, 38443
+	d.Retained[0] = workerPin(active)
+	raw, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	overlap.WorkerTransport = string(raw)
+	selectedRotation(t, overlap, "a")
+
+	next := first
+	next.Recipient.PodUID = "00000000-0000-4000-8000-000000000009"
+	next.Expected, next.CreatedAt = active, active.UpdatedAt.Add(time.Second)
+	next.PredecessorProcess, next.PredecessorWorkerUID = first.CandidateProcess, first.CandidateWorkerUID
+	next.CandidateProcess, next.CandidateWorkerUID = NodeWorkerProcessDigest("overlap-edge", "overlap-caddy"), "00000000-0000-4000-8000-000000000010"
+	next.Candidate = ActivationRepairRelease{"b", "overlap.p2", strings.Repeat("e", 40), "sha256:" + strings.Repeat("e", 64)}
+	next.FixedRotation, next.FixedTransport = false, false
+	next, err = next.Seal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, op := range []string{"prepare", "commit"} {
+		if _, err := testNodeWorkerWrite(t, overlap, next, op, next.CreatedAt.Add(time.Duration(i)*time.Second)); err != nil {
+			t.Fatalf("%s: %v", op, err)
+		}
+	}
+	if err := overlap.prepareWorkerTransport(); err != nil {
+		t.Fatal(err)
+	}
+	// Recreate the service to model a cold process reading the committed binding.
+	_, got, targets, ok := NewService(overlap, nil).selectedWorker(overlap)
+	if !ok || got == nil || next.Progress(*got) != NodeWorkerActivated || targets.HTTPSAddress != "127.0.0.1:38443" {
+		t.Fatalf("cold Front did not select the committed overlap listener: %+v, %+v", got, targets)
+	}
+	overlapPath := overlap.workerBindingsPath()
+	if overlapPath == fixed.fixedWorkerBindingsPath() {
+		t.Fatal("fixed and overlap protocols share a binding path")
+	}
+	if err := os.Rename(overlapPath, overlapPath+".unavailable"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, ok := NewService(overlap, nil).selectedWorker(overlap); ok {
+		t.Fatal("lost overlap binding fell back to a retained slot")
+	}
+	if err := os.Rename(overlapPath+".unavailable", overlapPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testNodeWorkerWrite(t, overlap, next, "rollback", next.CreatedAt.Add(2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if got := selectedRotation(t, overlap, "a"); next.Progress(got) != NodeWorkerReverted {
+		t.Fatalf("rollback lost the pinned predecessor: %+v", got)
+	}
+	if after, err := os.ReadFile(fixed.fixedWorkerBindingsPath()); err != nil || !bytes.Equal(after, original) {
+		t.Fatalf("overlap mutated fixed history: %v", err)
+	}
+}
 
 func fixedRotationFixture(t *testing.T) (Config, NodeWorkerJournal) {
 	t.Helper()

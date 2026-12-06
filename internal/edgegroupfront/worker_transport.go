@@ -21,6 +21,7 @@ type workerImagePin struct {
 }
 
 const stagedWorkerOverlapSchema = "fugue.worker-transport/v2"
+const isolatedWorkerOverlapSchema = "fugue.worker-transport/v3"
 
 type workerTransportDeclaration struct {
 	Schema    string           `json:"schema"`
@@ -46,6 +47,7 @@ func (cfg *Config) bindWorkerTransport(httpPort, httpsPort uint16) error {
 	cfg.workerTargets = nil
 	cfg.fixedWorkerRotation = false
 	cfg.stagedOverlapTarget = SlotTargets{}
+	cfg.isolatedOverlapBinding = false
 	if cfg.WorkerTransport == "" {
 		return nil
 	}
@@ -58,7 +60,8 @@ func (cfg *Config) bindWorkerTransport(httpPort, httpsPort uint16) error {
 	if json.Unmarshal(b, &v) != nil {
 		return fail
 	}
-	staged := v.Schema == stagedWorkerOverlapSchema
+	isolated := v.Schema == isolatedWorkerOverlapSchema
+	staged := v.Schema == stagedWorkerOverlapSchema || isolated
 	overlap := v.Schema == "fugue.worker-transport/v1" || staged
 	switch v.Schema {
 	case "fugue.worker-transport/v1":
@@ -66,7 +69,7 @@ func (cfg *Config) bindWorkerTransport(httpPort, httpsPort uint16) error {
 			v.HTTP == v.HTTPS || !v.Candidate.valid() {
 			return fail
 		}
-	case stagedWorkerOverlapSchema:
+	case stagedWorkerOverlapSchema, isolatedWorkerOverlapSchema:
 		if v.HTTP != httpPort || v.HTTPS != httpsPort || v.HTTP < 1024 || v.HTTPS < 1024 ||
 			v.HTTP == v.HTTPS || v.Candidate != (workerImagePin{}) {
 			return fail
@@ -129,6 +132,7 @@ func (cfg *Config) bindWorkerTransport(httpPort, httpsPort uint16) error {
 	}
 	cfg.workerTargets = lookup
 	cfg.fixedWorkerRotation = v.Schema == fixedWorkerRotationSchema
+	cfg.isolatedOverlapBinding = isolated
 	return nil
 }
 

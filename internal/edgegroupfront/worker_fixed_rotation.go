@@ -42,17 +42,26 @@ func ObserveFixedWorkerRotation(cfg Config, id NativeRecipient) (ActivationState
 	return state, nil
 }
 
+func (cfg Config) workerBindingsPath() string {
+	// An overlap Front can share activation with an installed fixed Front
+	// without interpreting or overwriting the fixed Front's rotation history.
+	if cfg.isolatedOverlapBinding {
+		return cfg.ActiveSlotFile + ".worker-overlap-bindings"
+	}
+	return cfg.fixedWorkerBindingsPath()
+}
+
 func (cfg Config) fixedWorkerBindingsPath() string { return cfg.ActiveSlotFile + ".worker-bindings" }
 
 func (cfg Config) readFixedWorkerBindings() ([]NodeWorkerJournal, error) {
-	fd, err := unix.Open(cfg.fixedWorkerBindingsPath(), unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	fd, err := unix.Open(cfg.workerBindingsPath(), unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	f := os.NewFile(uintptr(fd), cfg.fixedWorkerBindingsPath())
+	f := os.NewFile(uintptr(fd), cfg.workerBindingsPath())
 	defer f.Close()
 	bad := errors.New("invalid durable fixed Worker bindings")
 	st, err := f.Stat()
@@ -149,5 +158,5 @@ func (cfg Config) stageFixedWorkerBinding(active, next NodeWorkerJournal, guard 
 	if err != nil {
 		return err
 	}
-	return replaceActivationStateGuarded(cfg.fixedWorkerBindingsPath(), raw, guard)
+	return replaceActivationStateGuarded(cfg.workerBindingsPath(), raw, guard)
 }

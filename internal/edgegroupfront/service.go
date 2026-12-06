@@ -59,6 +59,7 @@ type Config struct {
 	workerTargets          map[workerImagePin]SlotTargets
 	fixedWorkerRotation    bool
 	stagedOverlapTarget    SlotTargets
+	isolatedOverlapBinding bool
 	ProcNetSNMPPath        string
 	ProcNetNetstatPath     string
 }
