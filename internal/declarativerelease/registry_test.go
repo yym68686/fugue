@@ -51,7 +51,7 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 	want = append(want, "edge-client-dns-de-g", "edge-client-dns-de-h")
 	want = append(want, "edge-client-dns-independent-a", "edge-client-dns-independent-b")
 	want = append(want, "edge-worker-us-bwg-b-hosted", "edge-worker-us-primary-a", "edge-worker-us-primary-a-hosted", "edge-worker-us-primary-a-vip", "edge-worker-us-primary-b-hosted", "edge-worker-us-primary-prewarm")
-	want = append(want, "edge-worker-de-independent", "edge-worker-de-overlap-prewarm")
+	want = append(want, "edge-worker-de-independent", "edge-worker-de-overlap-prewarm", "edge-worker-us-primary-independent")
 	for _, group := range edgeRegistry.Groups {
 		want = append(want, group.Client.ID, group.Control.ID, group.Worker.ID)
 	}
@@ -68,31 +68,8 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 	// This release only stages a parked listener. The kubelet already
 	// verifies /livez without requiring a cross-node HTTP exception.
 	// Serving readiness is verified separately by the exact Front handoff.
-	parked := byID["edge-worker-de-independent"]
-	if parked.Workload.Kind != "Deployment" || parked.Transition != nil ||
-		len(parked.Health) != 1 || parked.Health[0].Type != "deployment" || parked.Health[0].Name != parked.Workload.Name {
-		t.Fatalf("parked Worker release must only verify its Deployment: %+v", parked)
-	}
-	probeExists := false
-	for _, item := range materializedResourceSetItems(t, parked.ManifestPath, parked.ManifestVariables) {
-		if item["kind"] != parked.Workload.Kind {
-			continue
-		}
-		spec, _ := objectField(item, "spec")
-		template, _ := objectField(spec, "template")
-		podSpec, _ := objectField(template, "spec")
-		containers, _ := podSpec["containers"].([]any)
-		for _, raw := range containers {
-			container, _ := raw.(map[string]any)
-			if stringField(container, "name") == parked.Workload.Container {
-				readiness, _ := objectField(container, "readinessProbe")
-				httpGet, _ := objectField(readiness, "httpGet")
-				probeExists = stringField(httpGet, "path") == "/livez" && stringField(httpGet, "port") == "health"
-			}
-		}
-	}
-	if !probeExists {
-		t.Fatal("parked Worker requires a kubelet readiness probe on the liveness endpoint")
+	for _, id := range []string{"edge-worker-de-independent", "edge-worker-us-primary-independent"} {
+		t.Run(id, func(t *testing.T) { assertParkedWorker(t, byID[id]) })
 	}
 	schema := byID["schema"]
 	if schema.ManifestPath != "deploy/releases/schema/deployment.json" || schema.Workload.Kind != "Deployment" ||
@@ -279,6 +256,54 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 		if err != nil || !bytes.Equal(intentRaw, append(canonicalIntent, '\n')) {
 			t.Fatalf("%s intent is not canonical JSON", component.ID)
 		}
+	}
+}
+
+func assertParkedWorker(t *testing.T, parked Component) {
+	t.Helper()
+	if parked.Workload.Kind != "Deployment" || parked.Transition != nil ||
+		len(parked.Health) != 1 || parked.Health[0].Type != "deployment" || parked.Health[0].Name != parked.Workload.Name {
+		t.Fatalf("parked Worker release must only verify its Deployment: %+v", parked)
+	}
+	probeExists, preparationRequired := false, false
+	for _, item := range materializedResourceSetItems(t, parked.ManifestPath, parked.ManifestVariables) {
+		if item["kind"] == "Service" {
+			t.Fatal("parked Worker must not create a serving Service")
+		}
+		if item["kind"] != parked.Workload.Kind {
+			continue
+		}
+		spec, _ := objectField(item, "spec")
+		template, _ := objectField(spec, "template")
+		podSpec, _ := objectField(template, "spec")
+		containers, _ := podSpec["containers"].([]any)
+		for _, raw := range containers {
+			container, _ := raw.(map[string]any)
+			if stringField(container, "name") != parked.Workload.Container {
+				continue
+			}
+			readiness, _ := objectField(container, "readinessProbe")
+			httpGet, _ := objectField(readiness, "httpGet")
+			probeExists = stringField(httpGet, "path") == "/livez" && stringField(httpGet, "port") == "health"
+			env, _ := container["env"].([]any)
+			for _, rawEnv := range env {
+				entry, _ := rawEnv.(map[string]any)
+				switch stringField(entry, "name") {
+				case "FUGUE_EDGE_REQUIRE_LISTENER_PREPARATION":
+					preparationRequired = stringField(entry, "value") == "true"
+				case "FUGUE_EDGE_ORIGIN_BINDING_MODE":
+					if stringField(entry, "value") == "direct" {
+						t.Fatal("reader preparation must not activate direct dispatch")
+					}
+				}
+			}
+		}
+	}
+	if !probeExists {
+		t.Fatal("parked Worker requires a kubelet readiness probe on the liveness endpoint")
+	}
+	if !preparationRequired {
+		t.Fatal("parked Worker must require activation-bound listener preparation")
 	}
 }
 
