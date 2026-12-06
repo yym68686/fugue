@@ -17,7 +17,7 @@ import (
 // hashes the bytes just read from the database, not its claimed ContentHash.
 // Status, signatures, trust, releases and expected membership are still read
 // and checked by their existing paths on every request.
-var platformContentDecodings = newPlatformContentCache(64<<20, 64)
+var platformContentDecodings = newPlatformContentCache(256<<20, 64)
 
 func Decode(raw []byte) (map[string]any, error) {
 	return platformContentDecodings.decode(raw)
@@ -49,6 +49,7 @@ type platformContentCache struct {
 type Body struct {
 	key           [32]byte
 	content       map[string]any
+	canonicalHash string
 	bytes         int
 	fingerprintOK bool
 }
@@ -58,6 +59,10 @@ func (b Body) Present() bool { return b.content != nil }
 func (b Body) Digest() [32]byte { return b.key }
 
 func (b Body) Clone() map[string]any { return clonePlatformContent(b.content) }
+
+// ReadOnlyView returns the cached immutable content map without deep cloning.
+// Callers MUST treat the returned map and every nested container as strictly read-only.
+func (b Body) ReadOnlyView() map[string]any { return b.content }
 
 func decodeJSON(raw []byte) (map[string]any, error) {
 	var content map[string]any
@@ -109,6 +114,9 @@ func (c *platformContentCache) decodeImmutable(raw []byte, key [32]byte) (Body, 
 		}
 		entry := newPlatformContentEntry(key, content)
 		if content != nil {
+			if c == platformContentDecodings {
+				entry.canonicalHash = platformsafety.CanonicalContentHash(content)
+			}
 			c.putEntry(entry)
 		}
 		return entry, nil
@@ -145,15 +153,25 @@ func (c *platformContentCache) putEntry(candidate Body) {
 	if _, ok := c.entries[key]; ok {
 		return
 	}
+	var evicted []map[string]any
 	for c.bytes+size > c.maxBytes || len(c.entries) >= c.maxEntries {
 		last := c.lru.Back()
 		entry := last.Value.(Body)
 		delete(c.entries, entry.key)
 		c.bytes -= entry.bytes
 		c.lru.Remove(last)
+		if c == platformContentDecodings && entry.content != nil {
+			evicted = append(evicted, entry.content)
+		}
 	}
 	c.entries[key] = c.lru.PushFront(candidate)
 	c.bytes += size
+	if c == platformContentDecodings && candidate.content != nil && candidate.canonicalHash != "" {
+		platformsafety.RegisterImmutableContentHash(candidate.content, candidate.canonicalHash)
+	}
+	for _, old := range evicted {
+		platformsafety.UnregisterImmutableContentHash(old)
+	}
 }
 
 func clonePlatformContent(content map[string]any) map[string]any {

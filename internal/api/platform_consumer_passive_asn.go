@@ -35,7 +35,7 @@ func (s *Server) handleGetPlatformConsumerPassiveASN(w http.ResponseWriter, r *h
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	loadArtifact := s.store.NewPlatformArtifactReadSession()
+	loadArtifact := s.store.NewPlatformArtifactReadOnlySession()
 	read := newConsumerArtifactReader(loadArtifact)
 	items, err := s.resolvePlatformConsumerAssignmentsWithReaderContext(ctx, claims, read)
 	if err != nil {

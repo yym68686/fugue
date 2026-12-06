@@ -1297,7 +1297,7 @@ func (s *Server) handleGetPlatformConsumerAssignment(w http.ResponseWriter, r *h
 		}
 	}
 	ctx := withConsumerFailureCorrelation(r.Context(), claims.Component)
-	resolved, stage, err := s.readCheckedConsumerAssignments(ctx, claims, servingOnly, started, s.store.NewPlatformArtifactReadSession)
+	resolved, stage, err := s.readCheckedConsumerAssignments(ctx, claims, servingOnly, started, s.store.NewPlatformArtifactReadOnlySession)
 	if err != nil {
 		message := err.Error()
 		if stage == "input_recheck" {
@@ -1451,7 +1451,7 @@ func (s *Server) handleGetPlatformConsumerArtifact(w http.ResponseWriter, r *htt
 		return
 	}
 	result, status, message := s.readCheckedConsumerArtifact(r.Context(), claims, r.PathValue("artifact_id"), setIDs[0], func() func(string) (model.PlatformArtifact, error) {
-		return s.store.NewPlatformArtifactReadSessionContext(r.Context())
+		return s.store.NewPlatformArtifactReadOnlySessionContext(r.Context())
 	})
 	if status != http.StatusOK {
 		httpx.WriteError(w, status, message)

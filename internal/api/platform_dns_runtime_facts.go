@@ -85,7 +85,7 @@ func (s *Server) handleGetPlatformDNSRuntimeFacts(w http.ResponseWriter, r *http
 }
 
 func (s *Server) currentDNSFactSource(ctx context.Context, node string) (dnsFactSource, error) {
-	return s.currentDNSFactSourceWithReaders(ctx, node, s.store.NewPlatformArtifactReadSessionContext(ctx), nil)
+	return s.currentDNSFactSourceWithReaders(ctx, node, s.store.NewPlatformArtifactReadOnlySessionContext(ctx), nil)
 }
 
 func (s *Server) currentDNSFactSourceWithReaders(ctx context.Context, node string, loadArtifact func(string) (model.PlatformArtifact, error), readBinding routeartifact.BindingReader) (dnsFactSource, error) {
@@ -198,7 +198,7 @@ func (s *Server) currentDNSFactSourceWithReaders(ctx context.Context, node strin
 }
 
 func (s *Server) dnsFactSourceForConsumer(ctx context.Context, node string, fact model.PlatformConsumerInstance, claims platformcontrol.PlatformComponentIdentityClaims) (dnsFactSource, error) {
-	return s.dnsFactSourceForConsumerWithReaders(ctx, node, fact, claims, s.store.NewPlatformArtifactReadSessionContext(ctx), nil)
+	return s.dnsFactSourceForConsumerWithReaders(ctx, node, fact, claims, s.store.NewPlatformArtifactReadOnlySessionContext(ctx), nil)
 }
 
 func (s *Server) dnsFactSourceForConsumerWithReaders(ctx context.Context, node string, fact model.PlatformConsumerInstance, claims platformcontrol.PlatformComponentIdentityClaims, loadArtifact func(string) (model.PlatformArtifact, error), readBinding routeartifact.BindingReader) (dnsFactSource, error) {
@@ -375,7 +375,7 @@ func (s *Server) readPlatformDNSRuntimeFacts(ctx context.Context, node string) (
 	}()
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	loadArtifact := s.store.NewPlatformArtifactReadSessionContext(ctx)
+	loadArtifact := s.store.NewPlatformArtifactReadOnlySessionContext(ctx)
 	readBinding := routeartifact.NewRequestBindingReader()
 	phaseCtx, finishPhase := startDNSReadPhase(ctx, dnsReadInitialSource)
 	source, err := s.currentDNSFactSourceWithReaders(phaseCtx, node, loadArtifact, readBinding)

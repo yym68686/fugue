@@ -28,3 +28,20 @@ func (s *Store) pgReadPlatformArtifactSession(ctx context.Context, idOrGeneratio
 	s.recordRead(artifactReadMetric, started, rows, err)
 	return artifact, err
 }
+
+func (s *Store) pgReadPlatformArtifactReadOnly(ctx context.Context, idOrGeneration string) (model.PlatformArtifact, error) {
+	started := time.Now()
+	artifact, transfer, err := platformArtifactBodies.ReadArtifactReadOnly(ctx, s.db, &s.platformArtifactReader, idOrGeneration)
+	if transfer.BodyBytes != 0 {
+		s.readMetrics[artifactReadMetric].bodyBytes.Add(transfer.BodyBytes)
+	}
+	if transfer.BodyElided {
+		s.readMetrics[artifactReadMetric].bodyElisions.Add(1)
+	}
+	rows := 0
+	if err == nil {
+		rows = 1
+	}
+	s.recordRead(artifactReadMetric, started, rows, err)
+	return artifact, err
+}

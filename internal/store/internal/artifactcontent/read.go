@@ -51,6 +51,17 @@ type Transfer struct {
 }
 
 func (r Repository) ReadArtifact(ctx context.Context, db *sql.DB, reader *Reader, idOrGeneration string, session *Session) (model.PlatformArtifact, Transfer, error) {
+	return r.readArtifact(ctx, db, reader, idOrGeneration, session, false)
+}
+
+// ReadArtifactReadOnly reads fresh database authority and verifies the actual
+// current body digest, returning a read-only view of the immutable cached decode
+// without per-request deep cloning. Callers must not mutate artifact.Content.
+func (r Repository) ReadArtifactReadOnly(ctx context.Context, db *sql.DB, reader *Reader, idOrGeneration string) (model.PlatformArtifact, Transfer, error) {
+	return r.readArtifact(ctx, db, reader, idOrGeneration, nil, true)
+}
+
+func (r Repository) readArtifact(ctx context.Context, db *sql.DB, reader *Reader, idOrGeneration string, session *Session, readOnly bool) (model.PlatformArtifact, Transfer, error) {
 	var validator []byte
 	var pinned Body
 	if key, hinted := reader.hints.lookup(idOrGeneration); hinted {
@@ -68,6 +79,9 @@ func (r Repository) ReadArtifact(ctx context.Context, db *sql.DB, reader *Reader
 				return nil, fmt.Errorf("platform artifact conditional read omitted uncached content")
 			}
 			transfer.BodyElided = true
+			if readOnly {
+				return pinned.ReadOnlyView(), nil
+			}
 			if session != nil {
 				return session.Owned(pinned), nil
 			}
@@ -80,6 +94,9 @@ func (r Repository) ReadArtifact(ctx context.Context, db *sql.DB, reader *Reader
 		content, err := DecodeBody(raw, row.digest)
 		if err == nil {
 			reader.hints.remember(idOrGeneration, content)
+			if readOnly {
+				return content.ReadOnlyView(), nil
+			}
 			if session != nil {
 				return session.Owned(content), nil
 			}

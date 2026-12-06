@@ -26,7 +26,7 @@ var errTrafficSourceChanged = errors.New("traffic release changed during route o
 // an unrelated cold candidate is not authority to reject a serving request.
 func (s *Server) edgeRouteIntentSnapshotForRead(ctx context.Context, group, scope string) (model.EdgeRouteIntentSnapshot, bool, error) {
 	var reads []store.PlatformInputReadSelection
-	beforeSession := s.store.NewPlatformArtifactReadSessionContext(ctx)
+	beforeSession := s.store.NewPlatformArtifactReadOnlySessionContext(ctx)
 	before, found, err := s.trafficRouteSourceWithInputCapture(ctx, group, scope, newConsumerArtifactReader(beforeSession), nil, func(r []store.PlatformInputReadSelection) { reads = r })
 	if err != nil || !found {
 		return before, found, err
@@ -35,7 +35,7 @@ func (s *Server) edgeRouteIntentSnapshotForRead(ctx context.Context, group, scop
 		return model.EdgeRouteIntentSnapshot{}, true, err
 	}
 	var freshReads []store.PlatformInputReadSelection
-	afterSession := s.store.NewPlatformArtifactReadSessionContext(ctx)
+	afterSession := s.store.NewPlatformArtifactReadOnlySessionContext(ctx)
 	after, found, err := s.trafficRouteSourceWithInputCapture(ctx, group, scope, newConsumerArtifactReader(afterSession), nil, func(r []store.PlatformInputReadSelection) { freshReads = r })
 	if err != nil || !found || !reflect.DeepEqual(before, after) || !reflect.DeepEqual(reads, freshReads) {
 		return model.EdgeRouteIntentSnapshot{}, true, errTrafficSourceChanged

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"hash"
 	"math"
+	"reflect"
 	"sort"
 	"sync"
 
@@ -18,6 +19,64 @@ import (
 // pointer identity and mutable authority are not cache keys. Signatures and
 // current trust are checked separately on every EvaluateArtifactIntegrity call.
 var artifactContentHashes = newContentHashCache(256)
+
+// immutableContentHashes stores precomputed canonical content hashes for
+// private immutable maps owned by the artifact content cache that are only
+// ever vended through strictly read-only views. Signatures, trust, schema,
+// and claimed ContentHash equality are still verified on every call.
+var immutableContentHashes = newImmutableHashRegistry()
+
+type immutableHashRegistry struct {
+	mu    sync.RWMutex
+	byPtr map[uintptr]string
+}
+
+func newImmutableHashRegistry() *immutableHashRegistry {
+	return &immutableHashRegistry{byPtr: make(map[uintptr]string)}
+}
+
+// CanonicalContentHash computes the canonical JSON content hash without touching
+// the mutable fingerprint cache.
+func CanonicalContentHash(content map[string]any) string {
+	return canonicalArtifactContentHash(content)
+}
+
+// RegisterImmutableContentHash binds a precomputed canonical JSON hash to a
+// private immutable map owned by the content cache. Callers must call
+// UnregisterImmutableContentHash when evicting that map from the cache, and
+// must never mutate the registered map.
+func RegisterImmutableContentHash(content map[string]any, digest string) {
+	if content == nil || digest == "" {
+		return
+	}
+	ptr := reflect.ValueOf(content).Pointer()
+	immutableContentHashes.mu.Lock()
+	immutableContentHashes.byPtr[ptr] = digest
+	immutableContentHashes.mu.Unlock()
+}
+
+// UnregisterImmutableContentHash removes a previously registered immutable map
+// pointer when it is evicted from the content cache.
+func UnregisterImmutableContentHash(content map[string]any) {
+	if content == nil {
+		return
+	}
+	ptr := reflect.ValueOf(content).Pointer()
+	immutableContentHashes.mu.Lock()
+	delete(immutableContentHashes.byPtr, ptr)
+	immutableContentHashes.mu.Unlock()
+}
+
+func lookupImmutableContentHash(content map[string]any) (string, bool) {
+	if content == nil {
+		return "", false
+	}
+	ptr := reflect.ValueOf(content).Pointer()
+	immutableContentHashes.mu.RLock()
+	digest, ok := immutableContentHashes.byPtr[ptr]
+	immutableContentHashes.mu.RUnlock()
+	return digest, ok
+}
 
 type contentHashCache struct {
 	mu      sync.RWMutex
@@ -33,7 +92,15 @@ func newContentHashCache(limit int) *contentHashCache {
 }
 
 func (c *contentHashCache) digest(content map[string]any) string {
-	if content == nil || c.limit <= 0 {
+	if content == nil {
+		return canonicalArtifactContentHash(content)
+	}
+	if c == artifactContentHashes {
+		if digest, ok := lookupImmutableContentHash(content); ok {
+			return digest
+		}
+	}
+	if c.limit <= 0 {
 		return canonicalArtifactContentHash(content)
 	}
 	key, size, supported := fingerprintContent(content)

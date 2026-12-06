@@ -28,7 +28,7 @@ func (s *Server) handleGetPlatformConsumerDNSRouteSources(w http.ResponseWriter,
 		httpx.WriteError(w, http.StatusBadRequest, "exact DNS artifact and expected set required")
 		return
 	}
-	loadArtifact := s.store.NewPlatformArtifactReadSessionContext(r.Context())
+	loadArtifact := s.store.NewPlatformArtifactReadOnlySessionContext(r.Context())
 	observeSources := s.store.NewDNSRouteSourceObserver()
 	response, err := observeAssignedDNSRouteSources(r.Context(), func() (consumerArtifactLookup, error) {
 		return s.assignedDNSRouteSourceOwnerContext(r.Context(), claims, r.PathValue("artifact_id"), ids[0], loadArtifact)

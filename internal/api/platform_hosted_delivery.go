@@ -59,7 +59,7 @@ func (s *Server) readPlatformConsumerHosted(w http.ResponseWriter, r *http.Reque
 			return
 		}
 	}
-	items, _, err := s.readCheckedConsumerAssignments(ctx, who, true, time.Now().UTC(), s.store.NewPlatformArtifactReadSession)
+	items, _, err := s.readCheckedConsumerAssignments(ctx, who, true, time.Now().UTC(), s.store.NewPlatformArtifactReadOnlySession)
 	if err != nil {
 		httpx.WriteError(w, 503, "serving assignment unavailable")
 		return
@@ -85,7 +85,7 @@ func (s *Server) readPlatformConsumerHosted(w http.ResponseWriter, r *http.Reque
 			httpx.WriteError(w, 503, "host selections unavailable")
 			return
 		}
-		load := s.store.NewPlatformArtifactReadSessionContext(ctx)
+		load := s.store.NewPlatformArtifactReadOnlySessionContext(ctx)
 		if e = s.checkConsumerInputReadsWithLoader(ctx, who, []consumerArtifactLookup{*selected}, newConsumerArtifactReader(load), true, load); e != nil || who.ExpiresAtUnix <= time.Now().Unix() {
 			httpx.WriteError(w, 503, "serving membership changed")
 			return
@@ -98,7 +98,7 @@ func (s *Server) readPlatformConsumerHosted(w http.ResponseWriter, r *http.Reque
 		return b.Direction, e
 	}
 	if post {
-		load := s.store.NewPlatformArtifactReadSessionContext(ctx)
+		load := s.store.NewPlatformArtifactReadOnlySessionContext(ctx)
 		if err = s.checkConsumerInputReadsWithLoader(ctx, who, []consumerArtifactLookup{*selected}, newConsumerArtifactReader(load), true, load); err != nil {
 			httpx.WriteError(w, 409, "serving input dependencies changed")
 			return
@@ -135,7 +135,7 @@ func (s *Server) readPlatformConsumerHosted(w http.ResponseWriter, r *http.Reque
 		httpx.WriteError(w, 503, "host selection dependencies changed")
 		return
 	}
-	load := s.store.NewPlatformArtifactReadSessionContext(ctx)
+	load := s.store.NewPlatformArtifactReadOnlySessionContext(ctx)
 	if err = s.checkConsumerInputReadsWithLoader(ctx, who, []consumerArtifactLookup{*selected}, newConsumerArtifactReader(load), true, load); err != nil {
 		httpx.WriteError(w, 503, "serving input dependencies changed")
 		return
