@@ -1,0 +1,49 @@
+name: node-file-rehearsal
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/node-file-rehearsal.yml', 'internal/nodefile/**', 'go.mod', 'go.sum']
+  pull_request:
+    paths: ['.github/workflows/node-file-rehearsal.yml', 'internal/nodefile/**', 'go.mod', 'go.sum']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  isolated_file_operations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with: {go-version-file: go.mod}
+      - name: Verify typed Linux operations and mutual TLS
+        run: go test -count=1 -race ./internal/nodefile
+      - name: Verify one durable mutation claim across independent database clients
+        run: |
+          set -euo pipefail
+          CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/nodefile.test" ./internal/nodefile
+          image=postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+          fixture=$(docker run --detach --network none \
+            -v "$RUNNER_TEMP/nodefile.test:/nodefile.test:ro" \
+            -e POSTGRES_USER=fixture -e POSTGRES_DB=fugue_node_file_fixture \
+            -e POSTGRES_HOST_AUTH_METHOD=trust --entrypoint /bin/sh "$image" \
+            -ec 'ln -s /run/postgresql /fixture-pg; exec docker-entrypoint.sh postgres -c listen_addresses=')
+          cleanup() {
+            local rc=$?
+            if ((rc)); then docker logs --tail 25 "$fixture" >&2 || true; fi
+            docker rm -fv "$fixture" >/dev/null || true
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          for ((i=0; i<30; i++)); do
+            if docker exec "$fixture" pg_isready -h /fixture-pg -U fixture -d fugue_node_file_fixture >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          docker exec -e FUGUE_NODE_FILE_DISPOSABLE_PG=1 "$fixture" /nodefile.test \
+            -test.run '^TestPostgresMutationClaimAcrossIndependentExecutors$' -test.v -test.timeout 40s
