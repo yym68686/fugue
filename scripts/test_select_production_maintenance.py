@@ -66,6 +66,14 @@ class SelectionTests(unittest.TestCase):
                 self.write(path, {'changed': True})
                 self.assertEqual(plan.select(before, self.commit()), {key: key == name for key in self.outputs})
 
+    def test_node_file_volume_probe_requires_an_explicit_fixture_declaration(self):
+        self.write("scripts/verify_node_file_volume_fixture.sh", {"changed": True})
+        code = self.commit()
+        self.assertEqual(plan.select(self.base, code), dict.fromkeys(self.outputs, False))
+        self.write(plan.ROOT + "/node-file/volume-fixture.json", {"run": 1})
+        self.assertEqual(plan.select(code, self.commit()),
+                         {key: key == "node_file_volume_fixture" for key in self.outputs})
+
     def test_observer_changes_never_select_snapshot_recovery(self):
         self.write(plan.OBSERVER + 'observe.py', {'updated': True})
         self.assertEqual(plan.select(self.base, self.commit()),

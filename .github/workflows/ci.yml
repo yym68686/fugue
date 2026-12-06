@@ -4460,6 +4460,28 @@ jobs:
           FUGUE_API_KEY: ${{ secrets.FUGUE_API_KEY }}
         run: bash scripts/renew_platform_wildcard_ci.sh
 
+  node_file_volume_fixture:
+    needs: production_maintenance_plan
+    if: ${{ contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'node_file_volume_fixture') }}
+    runs-on: [self-hosted, linux, x64, fugue, control-plane]
+    environment: production
+    concurrency: {group: fugue-node-file-volume-fixture, cancel-in-progress: false}
+    timeout-minutes: 7
+    permissions: {contents: read}
+    steps:
+      - name: Inspect generated metadata before checkout
+        working-directory: ${{ runner.temp }}
+        run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
+      - name: Verify storage exclusivity without access to tenant files
+        run: |
+          set -euo pipefail
+          declaration=deploy/environments/production/node-file/volume-fixture.json
+          git fetch origin main
+          git diff --exit-code HEAD origin/main -- "$declaration" scripts/verify_node_file_volume_fixture.sh scripts/node_file_volume_fixture.jq .github/workflows/ci.yml
+          bash scripts/verify_node_file_volume_fixture.sh "$declaration"
+
   storage_policy:
     needs: production_maintenance_plan
     if: ${{ contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'storage_policy') }}

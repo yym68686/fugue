@@ -106,6 +106,7 @@ RUNNER_JOB_INPUTS = {
         'scripts/stage_log_receiver_authority.sh', 'scripts/stage_log_receiver_canary.sh',
         'scripts/verify_log_receiver_baseline.sh',
     ),
+    'node_file_volume_fixture': (ROOT + '/node-file/volume-fixture.json',),
     'storage_policy': (
         STORAGE_POLICY, 'scripts/publish_storage_policy.py', 'scripts/test_publish_storage_policy.py',
         'scripts/artifact_content_storage.py', 'scripts/test_artifact_content_storage.py',

@@ -1,0 +1,8 @@
+{
+  "schema": "fugue-node-file-volume-fixture/v1",
+  "run": 1,
+  "node": "ovhuswestagent",
+  "nodeUID": "cdf445bc-f2e2-4332-a846-c0c3d7340f10",
+  "storageClass": "fugue-longhorn-rwo",
+  "image": "docker.io/rancher/mirrored-library-busybox@sha256:101b4afd76732482eff9b95cae5f94bcf295e521fbec4e01b69c5421f3f3f3e5"
+}
