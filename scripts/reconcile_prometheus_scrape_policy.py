@@ -21,6 +21,57 @@ TRAFFIC_RULE_PATH = '  - /etc/prometheus/fugue-traffic-publication-*.yml\n'
 TRAFFIC_RULE_OWNER = '# Managed Fugue traffic publication alerts v1\n'
 ETCD_LEGACY_JOB = "fugue-etcd"
 ETCD_DIRECT_JOB = "fugue-etcd-direct-canary"
+CADVISOR_PROXY_JOB = "fugue-kubernetes-cadvisor"
+CADVISOR_DIRECT_JOB = CADVISOR_PROXY_JOB + "-direct-canary"
+CADVISOR_DROP_BEGIN = "      # BEGIN Fugue cAdvisor direct cutover\n"
+CADVISOR_DROP_END = "      # END Fugue cAdvisor direct cutover\n"
+CADVISOR_DROP_LABEL = "__meta_kubernetes_node_name"
+
+
+def cadvisor_direct_nodes(policy):
+    entries = policy.get("cadvisorDirectNodes", [])
+    if not isinstance(entries, list) or len(entries) > 32:
+        raise ValueError("invalid cAdvisor direct node list")
+    nodes = {}
+    for entry in entries:
+        if not isinstance(entry, dict) or set(entry) != {"name", "uid"}:
+            raise ValueError("cAdvisor cutover requires a node name and UID")
+        name, uid = entry["name"], entry["uid"]
+        if (not isinstance(name, str) or len(name) > 253 or
+                not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?", name) or name in nodes or
+                not isinstance(uid, str) or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", uid)):
+            raise ValueError("invalid or duplicate cAdvisor node identity")
+        nodes[name] = uid
+    return nodes
+
+
+def cadvisor_proxy_selection(config, nodes):
+    starts = config.count(CADVISOR_DROP_BEGIN)
+    ends = config.count(CADVISOR_DROP_END)
+    if starts != ends or starts > 1 or (starts and config.index(CADVISOR_DROP_BEGIN) > config.index(CADVISOR_DROP_END)):
+        raise ValueError("ambiguous managed cAdvisor cutover block")
+    if not nodes and not starts:
+        return config
+    matches = list(re.finditer(r"(?m)^  - job_name: fugue-kubernetes-cadvisor[ \t]*$", config))
+    if len(matches) != 1:
+        raise ValueError("expected exactly one chart-owned cAdvisor proxy job")
+    match = matches[0]
+    following = re.search(r"(?m)^(?:  - job_name:|[a-z_]+:)", config[match.end():])
+    end = match.end() + following.start() if following else len(config)
+    job = config[match.start():end]
+    if starts:
+        if CADVISOR_DROP_BEGIN not in job or CADVISOR_DROP_END not in job:
+            raise ValueError("managed cAdvisor cutover block is outside its job")
+        job = job[:job.index(CADVISOR_DROP_BEGIN)] + job[job.index(CADVISOR_DROP_END) + len(CADVISOR_DROP_END):]
+    if nodes:
+        header = "    relabel_configs:\n"
+        if job.count(header) != 1 or not re.search(r"(?m)^        replacement: /api/v1/nodes/\$1/proxy/metrics/cadvisor$", job):
+            raise ValueError("cAdvisor predecessor is not the expected node proxy")
+        regex = "|".join(name.replace(".", "[.]") for name in sorted(nodes))
+        gate = (CADVISOR_DROP_BEGIN + f"      - source_labels: [{CADVISOR_DROP_LABEL}]\n"
+                f"        regex: {json.dumps(regex)}\n        action: drop\n" + CADVISOR_DROP_END)
+        job = job.replace(header, header + gate, 1)
+    return config[:match.start()] + job + config[end:]
 
 
 def traffic_rules(policy):
@@ -185,7 +236,8 @@ def project(config, policy):
         return ""
     block = rule.sub(replace, block)
     new = lifecycle_rule_path(additional_scrapes(config[:start] + block + config[end:], policy), policy)
-    return managed_rule_path(new, TRAFFIC_RULE_PATH, traffic_rules(policy))
+    new = managed_rule_path(new, TRAFFIC_RULE_PATH, traffic_rules(policy))
+    return cadvisor_proxy_selection(new, cadvisor_direct_nodes(policy))
 
 
 def query_prometheus(proxy, expression):
@@ -201,6 +253,10 @@ def read_loaded_config(proxy):
     if response.get("status") != "success" or not isinstance(yaml, str) or not yaml:
         raise RuntimeError("Prometheus loaded configuration is unavailable")
     return yaml
+
+
+def prometheus_pod_proxy(namespace, name):
+    return f"/api/v1/namespaces/{namespace}/pods/{name}:9090/proxy"
 
 
 def verify_etcd_direct_cutover(proxy, base, policy, old_config):
@@ -257,6 +313,65 @@ def verify_etcd_direct_cutover(proxy, base, policy, old_config):
         raise RuntimeError("etcd direct scrape does not cover every fresh legacy series; keep the proxy")
 
 
+def cadvisor_active_proxy_nodes(proxy):
+    targets = json.loads(run(["kubectl", "get", "--raw", proxy + "/api/v1/targets?state=active"]))
+    entries = targets.get("data", {}).get("activeTargets")
+    if targets.get("status") != "success" or not isinstance(entries, list) or not entries:
+        raise RuntimeError("cAdvisor active proxy targets are unavailable")
+    return {target.get("labels", {}).get("node") for target in entries if target.get("scrapePool") == CADVISOR_PROXY_JOB}
+
+
+def verify_cadvisor_direct_cutover(proxy, base, nodes, *, loaded=False, require_comparator=False):
+    if not nodes:
+        return set()
+    inventory = json.loads(run(base + ["get", "node", *sorted(nodes), "-o", "json"]))
+    items = inventory["items"] if inventory.get("kind") == "List" else [inventory]
+    found = {item["metadata"]["name"]: item["metadata"]["uid"] for item in items
+             if any(condition.get("type") == "Ready" and condition.get("status") == "True"
+                    for condition in item.get("status", {}).get("conditions", []))}
+    if found != nodes:
+        raise RuntimeError("cAdvisor direct node incarnation is absent or not Ready")
+    # Only count actual scrape targets. Historical remote-write series do not
+    # prove that the old proxy has been removed, or restored after a rollback.
+    proxy_targets = cadvisor_active_proxy_nodes(proxy)
+    if loaded and proxy_targets & nodes.keys():
+        raise RuntimeError("a selected cAdvisor node still has an active proxy target")
+    if require_comparator and not nodes.keys() <= proxy_targets:
+        raise RuntimeError("cAdvisor proxy comparator is missing before the first cutover")
+    for node in sorted(nodes):
+        direct = f'job="{CADVISOR_DIRECT_JOB}",node="{node}",transport="direct_mtls"'
+        legacy = f'job="{CADVISOR_PROXY_JOB}",node="{node}"'
+        for metric in ("up", "container_memory_working_set_bytes"):
+            series = f"{metric}{{{direct}}}"
+            expr = f"(time()-timestamp({series}))<135"
+            if metric == "up":
+                expr = f"({series}==1) and ({expr})"
+            evidence = query_prometheus(proxy, expr)
+            if not evidence or (metric == "up" and len(evidence) != 1):
+                raise RuntimeError(f"fresh direct cAdvisor {metric} missing for {node}")
+        if loaded or node not in proxy_targets:
+            continue
+        baseline = f"up{{{legacy}}}"
+        if len(query_prometheus(proxy, f"({baseline}==1) and ((time()-timestamp({baseline}))<135)")) != 1:
+            raise RuntimeError(f"healthy cAdvisor proxy baseline missing for {node}")
+
+        def series_keys(selector):
+            expr = ('(time()-timestamp(label_replace({__name__=~".+",' + selector +
+                    '}, "fugue_verify_metric", "$1", "__name__", "(.+)")))<135')
+            keys = set()
+            for record in query_prometheus(proxy, expr):
+                labels = record["metric"]
+                if labels.get("node") != node or not labels.get("fugue_verify_metric"):
+                    raise RuntimeError("cAdvisor sample is missing its series or node identity")
+                keys.add(tuple(sorted((key, value) for key, value in labels.items() if key not in {"job", "transport"})))
+            return keys
+
+        old, new = series_keys(legacy), series_keys(direct)
+        if not old or not old <= new:
+            raise RuntimeError(f"cAdvisor direct scrape does not cover every fresh proxy series for {node}")
+    return proxy_targets & nodes.keys()
+
+
 def verify_queries(proxy, queries):
     # Each configured predicate returns a nonempty vector on success. A stale
     # metric or an absent target must not be accepted as a successful rollout.
@@ -269,6 +384,48 @@ def verify_queries(proxy, queries):
         if time.monotonic() >= deadline:
             raise RuntimeError("Prometheus metric verification failed: " + "; ".join(pending))
         time.sleep(5)
+
+
+def restore_failed_cadvisor_cutover(base, policy, predecessor, applied_data, pods, previous_targets):
+    """Restore only our own write, not another publisher's configuration."""
+    cm = json.loads(run(base + ["get", "configmap", policy["configMap"], "-o", "json"]))
+    if cm["metadata"]["uid"] != predecessor["metadata"]["uid"] or cm["data"] != applied_data:
+        raise RuntimeError("cAdvisor cutover rollback refused: live ConfigMap no longer matches this write")
+    patch = [
+        {"op": "test", "path": "/metadata/resourceVersion", "value": cm["metadata"]["resourceVersion"]},
+        {"op": "replace", "path": "/data", "value": predecessor["data"]},
+    ]
+    run(base + ["patch", "configmap", policy["configMap"], "--type=json", "--patch-file=/dev/stdin"], json.dumps(patch))
+    for pod in pods:
+        name = pod["metadata"]["name"]
+        wait_for_prometheus_projection(base, policy, name, predecessor["data"]["prometheus.yml"])
+        reload_prometheus(base, policy, name)
+        deadline = time.monotonic() + 20
+        while not previous_targets.get(name, set()) <= cadvisor_active_proxy_nodes(prometheus_pod_proxy(policy["namespace"], name)):
+            if time.monotonic() >= deadline:
+                raise RuntimeError("rollback config was reloaded but the previous cAdvisor proxy targets are absent")
+            time.sleep(2)
+    print("Restored the exact previous Prometheus ConfigMap and reloaded the affected Prometheus processes")
+
+
+def wait_for_prometheus_projection(base, policy, name, expected, *, deadline=None):
+    if deadline is None:
+        deadline = time.monotonic() + 180
+    while run(base + ["exec", name, "-c", policy["container"], "--", "cat", policy["configPath"]]) != expected:
+        if time.monotonic() >= deadline:
+            raise RuntimeError("projected Prometheus config has not converged")
+        time.sleep(5)
+
+
+def reload_prometheus(base, policy, name):
+    proxy = prometheus_pod_proxy(policy["namespace"], name)
+    before = query_prometheus(proxy, "prometheus_config_last_reload_success_timestamp_seconds")
+    if not before:
+        raise RuntimeError("Prometheus config reload timestamp is unavailable")
+    previous_reload = max(float(sample["value"][1]) for sample in before)
+    run(base + ["exec", name, "-c", policy["container"], "--", "/bin/sh", "-c", "kill -HUP 1"])
+    verify_queries(proxy, ["prometheus_config_last_reload_successful == 1",
+                           "prometheus_config_last_reload_success_timestamp_seconds > " + str(previous_reload)])
 
 
 def public_dns_targets_match(services, endpoints, targets, check):
@@ -311,9 +468,19 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("policy")
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--check-cadvisor", action="store_true", help="Only inspect the live cAdvisor comparison")
     args = parser.parse_args()
     policy = json.loads(Path(args.policy).read_text())
     base = ["kubectl", "-n", policy["namespace"]]
+    cadvisor_nodes = cadvisor_direct_nodes(policy)
+    if args.check_cadvisor:
+        if args.apply or not cadvisor_nodes:
+            raise ValueError("--check-cadvisor needs a nonempty cohort and cannot be applied")
+        proxy = (f"/api/v1/namespaces/{policy['namespace']}/services/http:"
+                 f"{policy['deployment']}:http/proxy")
+        verify_cadvisor_direct_cutover(proxy, base, cadvisor_nodes)
+        print("The declared cAdvisor nodes have fresh direct samples and match the active proxy comparator")
+        return
     cm = json.loads(run(base + ["get", "configmap", policy["configMap"], "-o", "json"]))
     old = cm["data"]["prometheus.yml"]
     new = project(old, policy)
@@ -332,10 +499,15 @@ def main():
     pods = [p for p in pods if any(c.get("type") == "Ready" and c.get("status") == "True" for c in p["status"].get("conditions", []))]
     if not pods:
         raise RuntimeError("no Ready Prometheus process to validate and reload")
+    rollback_needed = CADVISOR_DROP_BEGIN in new and cadvisor_proxy_selection(old, cadvisor_nodes) != old
+    previous_targets = {}
     for pod in pods:
-        proxy = "/api/v1/namespaces/" + policy["namespace"] + "/pods/" + pod["metadata"]["name"] + ":9090/proxy"
+        name = pod["metadata"]["name"]
+        proxy = prometheus_pod_proxy(policy["namespace"], name)
         check_config = read_loaded_config(proxy) if policy.get("etcdDirectCutover") is True else old
         verify_etcd_direct_cutover(proxy, base, policy, check_config)
+        previous_targets[name] = verify_cadvisor_direct_cutover(
+            proxy, base, cadvisor_nodes, require_comparator=rollback_needed and CADVISOR_DROP_BEGIN not in old)
         for body, _ in files.values():
             if body is not None:
                 run(base + ["exec", "-i", pod["metadata"]["name"], "-c", policy["container"], "--", "/bin/promtool", "check", "rules", "/dev/stdin"], body)
@@ -343,21 +515,31 @@ def main():
     print(json.dumps({"changed": changed, "validatedPods": len(pods), "apply": args.apply}))
     if not args.apply:
         return
+    applied_data = dict(cm["data"], **{"prometheus.yml": new})
     if changed:
         patch = [{"op": "test", "path": "/metadata/resourceVersion", "value": cm["metadata"]["resourceVersion"]}, {"op": "replace", "path": "/data/prometheus.yml", "value": new}]
         for filename, (body, _) in files.items():
             if body is not None:
                 patch.append({'op': 'add', 'path': '/data/' + filename, 'value': body})
+                applied_data[filename] = body
             elif filename in cm['data']:
                 patch.append({'op': 'remove', 'path': '/data/' + filename})
+                del applied_data[filename]
         run(base + ["patch", "configmap", policy["configMap"], "--type=json", "--patch-file=/dev/stdin"], json.dumps(patch))
+    try:
+        verify_applied_policy(base, policy, pods, new, files, rules, cadvisor_nodes)
+    except Exception:
+        if changed and rollback_needed:
+            restore_failed_cadvisor_cutover(base, policy, cm, applied_data, pods, previous_targets)
+        raise
+    print("Prometheus scrape policy loaded without replacing Pods or TSDB")
+
+
+def verify_applied_policy(base, policy, pods, new, files, rules, cadvisor_nodes):
     for pod in pods:
         name = pod["metadata"]["name"]
         deadline = time.monotonic() + 180
-        while run(base + ["exec", name, "-c", policy["container"], "--", "cat", policy["configPath"]]) != new:
-            if time.monotonic() >= deadline:
-                raise RuntimeError("projected Prometheus config has not converged")
-            time.sleep(5)
+        wait_for_prometheus_projection(base, policy, name, new, deadline=deadline)
         for filename, (body, _) in files.items():
             if body is None:
                 continue
@@ -368,17 +550,10 @@ def main():
                 time.sleep(5)
             run(base + ['exec', name, '-c', policy['container'], '--', '/bin/promtool', 'check', 'rules', rule_path])
         run(base + ["exec", name, "-c", policy["container"], "--", "/bin/promtool", "check", "config", policy["configPath"]])
-        proxy = "/api/v1/namespaces/" + policy["namespace"] + "/pods/" + name + ":9090/proxy"
-        before = query_prometheus(proxy, "prometheus_config_last_reload_success_timestamp_seconds")
-        if not before:
-            raise RuntimeError("Prometheus config reload timestamp is unavailable")
-        previous_reload = max(float(sample["value"][1]) for sample in before)
-        run(base + ["exec", name, "-c", policy["container"], "--", "/bin/sh", "-c", "kill -HUP 1"])
-        verify_queries(proxy, ["prometheus_config_last_reload_successful == 1",
-                               "prometheus_config_last_reload_success_timestamp_seconds > " + str(previous_reload)])
+        reload_prometheus(base, policy, name)
     # Inspect the live loaded configuration, not just the mounted file.
     for pod in pods:
-        proxy = "/api/v1/namespaces/" + policy["namespace"] + "/pods/" + pod["metadata"]["name"] + ":9090/proxy"
+        proxy = prometheus_pod_proxy(policy["namespace"], pod["metadata"]["name"])
         deadline = time.monotonic() + 30
         while True:
             yaml = read_loaded_config(proxy)
@@ -393,6 +568,13 @@ def main():
             # Check member identity again after loading. Count-only PromQL
             # predicates cannot detect an inventory change during projection.
             verify_etcd_direct_cutover(proxy, base, policy, yaml)
+        if cadvisor_nodes:
+            deadline = time.monotonic() + 20
+            while cadvisor_active_proxy_nodes(proxy) & cadvisor_nodes.keys():
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("selected cAdvisor proxy targets have not converged")
+                time.sleep(2)
+        verify_cadvisor_direct_cutover(proxy, base, cadvisor_nodes, loaded=True)
         verify_queries(proxy, policy.get("verificationQueries", []))
         if rules is not None or files[TRAFFIC_RULE_FILE][0] is not None:
             loaded_rules = json.loads(run(['kubectl', 'get', '--raw', proxy + '/api/v1/rules']))
@@ -407,7 +589,6 @@ def main():
                 raise RuntimeError('Prometheus did not load traffic publication alert')
         if policy.get("publicDNSTargets"):
             verify_public_dns_targets(base, proxy, policy["publicDNSTargets"])
-    print("Prometheus scrape policy loaded without replacing Pods or TSDB")
 
 
 if __name__ == "__main__":

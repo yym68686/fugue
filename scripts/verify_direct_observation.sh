@@ -78,7 +78,11 @@ direct_kubelet_healthy() {
   for path in nodes cadvisor; do
     job="fugue-kubernetes-$path"
     query "count((up{job=\"$job-direct-canary\",node=\"$node\",transport=\"direct_mtls\"}==1) and ((time()-timestamp(up{job=\"$job-direct-canary\",node=\"$node\",transport=\"direct_mtls\"}))<135))==1" || return 1
-    query "count(up{job=\"$job\",node=\"$node\"}==1)==1" || return 1
+    # cAdvisor's legacy target may already have been retired for this node
+    # by the separate, exact-series-verified observability policy.
+    if [[ "$path" == nodes ]]; then
+      query "count(up{job=\"$job\",node=\"$node\"}==1)==1" || return 1
+    fi
     case "$path" in nodes) signal=kubelet_running_pods ;; cadvisor) signal=container_memory_working_set_bytes ;; esac
     query "count((time()-timestamp($signal{job=\"$job-direct-canary\",node=\"$node\"}))<135)>0" || return 1
   done

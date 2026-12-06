@@ -5,9 +5,84 @@ import unittest
 from unittest.mock import patch
 from scripts.reconcile_prometheus_scrape_policy import additional_scrapes, project, verify_queries, public_dns_targets_match, lifecycle_rules, lifecycle_rule_path, LIFECYCLE_RULE_PATH
 from scripts.reconcile_prometheus_scrape_policy import managed_rule_path, traffic_rules, TRAFFIC_RULE_PATH, verify_etcd_direct_cutover
+from scripts.reconcile_prometheus_scrape_policy import CADVISOR_DROP_BEGIN, CADVISOR_PROXY_JOB, cadvisor_direct_nodes, cadvisor_proxy_selection, restore_failed_cadvisor_cutover, verify_cadvisor_direct_cutover
 
 
 class ScrapePolicyTest(unittest.TestCase):
+    def test_cadvisor_gate_is_exact_idempotent_and_reversible(self):
+        original = (
+            "scrape_configs:\n  - job_name: fugue-kubernetes-nodes\n    other: true\n"
+            "  - job_name: fugue-kubernetes-cadvisor\n    relabel_configs:\n"
+            "      - target_label: __metrics_path__\n"
+            "        replacement: /api/v1/nodes/$1/proxy/metrics/cadvisor\n"
+            "  - job_name: unrelated\n"
+        )
+        uid = "11111111-1111-1111-1111-111111111111"
+        nodes = cadvisor_direct_nodes({"cadvisorDirectNodes": [{"name": "node.one", "uid": uid}]})
+        selected = cadvisor_proxy_selection(original, nodes)
+        self.assertEqual(selected.count(CADVISOR_DROP_BEGIN), 1)
+        self.assertIn('regex: "node[.]one"\n        action: drop\n', selected)
+        self.assertEqual(cadvisor_proxy_selection(selected, nodes), selected)
+        self.assertEqual(cadvisor_proxy_selection(selected, {}), original)
+        with self.assertRaisesRegex(ValueError, "predecessor"):
+            cadvisor_proxy_selection(original.replace("proxy/metrics/cadvisor", "proxy/metrics"), nodes)
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            cadvisor_proxy_selection(original + CADVISOR_DROP_BEGIN, nodes)
+        for entries in [[{"name": "node.(a|b)", "uid": uid}], [{"name": "node", "uid": ""}],
+                        [{"name": "node", "uid": uid}] * 2]:
+            with self.assertRaises(ValueError):
+                cadvisor_direct_nodes({"cadvisorDirectNodes": entries})
+
+    def test_cadvisor_checks_exact_incarnation_and_series_then_actual_withdrawal(self):
+        scope = "scripts.reconcile_prometheus_scrape_policy."
+        uid = "11111111-1111-1111-1111-111111111111"
+
+        def check(*, actual_uid=uid, freshness=True, full_series=True, loaded=False, old_proxy=True):
+            def sample(expr):
+                if "label_replace" not in expr:
+                    return [{}] if freshness else []
+                label = "fixture" if full_series or "direct_mtls" not in expr else "different-container"
+                return [{"metric": {"fugue_verify_metric": "container_metric", "node": "node", "container": label}}]
+            node = {"kind": "Node", "metadata": {"name": "node", "uid": actual_uid},
+                    "status": {"conditions": [{"type": "Ready", "status": "True"}]}}
+            targets = [{"scrapePool": CADVISOR_PROXY_JOB, "labels": {"node": "another-node"}}]
+            if old_proxy:
+                targets.append({"scrapePool": CADVISOR_PROXY_JOB, "labels": {"node": "node"}})
+            with patch(scope + "run", side_effect=[json.dumps(node), json.dumps(
+                    {"status": "success", "data": {"activeTargets": targets}})]), \
+                 patch(scope + "query_prometheus", side_effect=lambda _, expr: sample(expr)) as query:
+                verify_cadvisor_direct_cutover("/proxy", ["kubectl"], {"node": uid}, loaded=loaded)
+            return [call.args[1] for call in query.call_args_list]
+
+        self.assertTrue(any("label_replace" in expr for expr in check()))
+        self.assertTrue(all("label_replace" not in expr for expr in check(loaded=True, old_proxy=False)))
+        for options, reason in [
+            ({"actual_uid": "replacement"}, "node incarnation"),
+            ({"freshness": False}, "fresh direct"),
+            ({"full_series": False}, "does not cover"),
+            ({"loaded": True}, "active proxy target"),
+        ]:
+            with self.assertRaisesRegex(RuntimeError, reason):
+                check(**options)
+
+    def test_cadvisor_rollback_does_not_overwrite_a_concurrent_publication(self):
+        scope = "scripts.reconcile_prometheus_scrape_policy."
+        predecessor = {"metadata": {"uid": "x", "resourceVersion": "4"}, "data": {"prometheus.yml": "old"}}
+        candidate = {"prometheus.yml": "candidate"}
+        policy = {"configMap": "fixture"}
+        live = {"metadata": {"uid": "x", "resourceVersion": "5"}, "data": candidate}
+        with patch(scope + "run", side_effect=[json.dumps(live), ""]) as run:
+            restore_failed_cadvisor_cutover(["kubectl"], policy, predecessor, candidate, [], {})
+            patch_body = json.loads(run.call_args.args[1])
+            self.assertEqual(patch_body[0], {"op": "test", "path": "/metadata/resourceVersion", "value": "5"})
+            self.assertEqual(patch_body[1]["value"], predecessor["data"])
+        for conflict in [dict(live, data={"prometheus.yml": "another publication"}),
+                         dict(live, metadata={"uid": "replacement", "resourceVersion": "5"})]:
+            with patch(scope + "run", return_value=json.dumps(conflict)) as run:
+                with self.assertRaisesRegex(RuntimeError, "rollback refused"):
+                    restore_failed_cadvisor_cutover(["kubectl"], policy, predecessor, candidate, [], {})
+                run.assert_called_once()
+
     def test_etcd_retirement_checks_member_and_series_identity_not_counts(self):
         scope = "scripts.reconcile_prometheus_scrape_policy."
         old = "scrape_configs:\n  - job_name: fugue-etcd\n"
@@ -200,6 +275,10 @@ scrape_configs:
         action: keep
       - target_label: namespace
         replacement: fugue-system
+  - job_name: fugue-kubernetes-cadvisor
+    relabel_configs:
+      - target_label: __metrics_path__
+        replacement: /api/v1/nodes/$1/proxy/metrics/cadvisor
   - job_name: unrelated
     metrics_path: /custom
 '''

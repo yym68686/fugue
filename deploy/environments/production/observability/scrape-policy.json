@@ -261,6 +261,9 @@
   "storageLifecycleAlerts": {"version": 1, "enabled": true},
   "trafficPublicationAlerts": true,
   "etcdDirectCutover": true,
+  "cadvisorDirectNodes": [
+    {"name": "vps-d6d20fa1", "uid": "b81b413e-0671-4746-b1af-433585f878cb"}
+  ],
   "verificationQueries": [
     "count(up{job=\"fugue-observation-worker\"} == 1) >= 1",
     "count((time() - timestamp(fugue_edge_quality_rollup_errors_total{job=\"fugue-observation-worker\"})) < 90) >= 1",

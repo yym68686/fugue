@@ -342,3 +342,17 @@ scrapes from cold and expired authorization under an API partition. This is
 not an offline guarantee across arbitrary partition timing, token rotations,
 or kubelet restarts. The independent etcd and host-pressure jobs do not
 require those authorization webhooks.
+
+The declarative Prometheus policy can retire cAdvisor proxy scrapes for an
+explicit node-name/UID cohort without touching the kubelet job or other
+nodes. The preflight requires a fresh authenticated direct scrape and compares
+the full recent series label sets, ignoring only job and transport labels.
+The postcheck inspects actual active proxy targets and direct samples, not Pod
+readiness or cached time series alone. A failed verification restores the
+previous ConfigMap only if its UID, contents and resource version allow an
+exact rollback. To reverse an accepted cutover, remove the node from
+`cadvisorDirectNodes` and push the policy to `main`; verify the proxy target
+reappears. Consumers filtering the old cAdvisor job must include the direct
+job as well. Do not use this policy to retire the kubelet proxy: K3s can
+expose API Server, scheduler and controller metrics on that legacy endpoint
+which are outside the direct kubelet allowlist.
