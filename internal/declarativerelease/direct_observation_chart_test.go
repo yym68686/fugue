@@ -154,7 +154,7 @@ func TestDirectObservationChart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("render kubelet-only release: %v: %s", err, worker)
 	}
-	for _, want := range []string{"--kubelet-only", "fugue-kubernetes-nodes-direct-canary", "fugue-kubernetes-cadvisor-direct-canary", `kubernetes.io/hostname: "test-worker"`} {
+	for _, want := range []string{"--kubelet-only", "fugue-kubernetes-nodes-direct-canary", "fugue-kubernetes-cadvisor-direct-canary", "body_size_limit: 16MB", "sample_limit: 36000", `kubernetes.io/hostname: "test-worker"`} {
 		if !bytes.Contains(worker, []byte(want)) {
 			t.Errorf("kubelet-only release not restricted to the worker: missing %s", want)
 		}

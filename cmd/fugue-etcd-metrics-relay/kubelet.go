@@ -13,7 +13,12 @@ import (
 	"time"
 )
 
-func localKubeletMetrics(dir string) (http.Handler, error) {
+const (
+	controlCADvisorLimit = 6 << 20
+	workerCADvisorLimit  = 16 << 20
+)
+
+func localKubeletMetrics(dir string, workerOnly bool) (http.Handler, error) {
 	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || filepath.Dir(dir) == dir {
 		return nil, errors.New("require a dedicated absolute kubelet credential directory")
 	}
@@ -30,10 +35,14 @@ func localKubeletMetrics(dir string) (http.Handler, error) {
 	}
 	client := &http.Client{Transport: transport, Timeout: 5 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return kubeletMetricsHandler(client, "https://127.0.0.1:10250", filepath.Join(dir, "token")), nil
+	limit := int64(controlCADvisorLimit)
+	if workerOnly {
+		limit = workerCADvisorLimit
+	}
+	return kubeletMetricsHandler(client, "https://127.0.0.1:10250", filepath.Join(dir, "token"), limit), nil
 }
 
-func kubeletMetricsHandler(client *http.Client, base, tokenFile string) http.Handler {
+func kubeletMetricsHandler(client *http.Client, base, tokenFile string, cadvisorLimit int64) http.Handler {
 	type scrape struct {
 		path  string
 		limit int64
@@ -41,7 +50,7 @@ func kubeletMetricsHandler(client *http.Client, base, tokenFile string) http.Han
 	}
 	scrapes := map[string]scrape{
 		"/kubelet-metrics":  {"/metrics", 12 << 20, make(chan struct{}, 1)},
-		"/kubelet-cadvisor": {"/metrics/cadvisor", 6 << 20, make(chan struct{}, 1)},
+		"/kubelet-cadvisor": {"/metrics/cadvisor", cadvisorLimit, make(chan struct{}, 1)},
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		target, allowed := scrapes[r.RequestURI]

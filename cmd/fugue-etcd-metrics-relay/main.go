@@ -146,7 +146,7 @@ func metricsEndpointHandler(kubeletDir string, kubeletOnly bool) (http.Handler, 
 	if kubeletDir == "" {
 		return relayHandler(metricsURL), nil
 	}
-	kubelet, err := localKubeletMetrics(kubeletDir)
+	kubelet, err := localKubeletMetrics(kubeletDir, kubeletOnly)
 	if err != nil {
 		return nil, err
 	}
