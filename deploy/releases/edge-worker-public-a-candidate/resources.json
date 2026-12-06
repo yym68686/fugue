@@ -66,7 +66,15 @@
                   },
                   {
                     "name": "FUGUE_EDGE_ROUTE_BUNDLE_URL",
-                    "value": "http://edge-control-public-a.fugue-system.svc:8092/v1/edge/routes"
+                    "value": "https://edge-control-public-a.fugue-system.svc:8443/v1/edge/routes"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_ROUTE_BUNDLE_BOOTSTRAP_IP",
+                    "value": "10.43.204.212"
+                  },
+                  {
+                    "name": "FUGUE_EDGE_ROUTE_BUNDLE_BOOTSTRAP_CA_FILE",
+                    "value": "/var/run/secrets/fugue-edge/authority-ca/ca.crt"
                   },
                   {
                     "name": "FUGUE_EDGE_ROUTE_BUNDLE_TOKEN_FILE",
@@ -265,6 +273,11 @@
                   {
                     "mountPath": "/var/run/secrets/fugue-edge/route-reader",
                     "name": "route-reader",
+                    "readOnly": true
+                  },
+                  {
+                    "mountPath": "/var/run/secrets/fugue-edge/authority-ca",
+                    "name": "authority-ca",
                     "readOnly": true
                   },
                   {
@@ -517,6 +530,18 @@
                 "name": "identity"
               },
               {
+                "configMap": {
+                  "items": [
+                    {
+                      "key": "ca.crt",
+                      "path": "ca.crt"
+                    }
+                  ],
+                  "name": "edge-control-public-a-worker-tls-r3"
+                },
+                "name": "authority-ca"
+              },
+              {
                 "name": "route-reader",
                 "secret": {
                   "defaultMode": 384,
@@ -645,6 +670,10 @@
             "ports": [
               {
                 "port": 8092,
+                "protocol": "TCP"
+              },
+              {
+                "port": 8443,
                 "protocol": "TCP"
               }
             ],
