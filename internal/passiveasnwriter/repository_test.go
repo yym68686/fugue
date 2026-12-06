@@ -70,17 +70,17 @@ func TestPassiveASNWriterPostgresAtomicRestartAndFences(t *testing.T) {
 		GRANT EXECUTE ON FUNCTION fugue_passive_asn.claim_checkpoint_v1(),
 			fugue_passive_asn.record_samples_v1(jsonb), fugue_passive_asn.samples_v1(text[],timestamptz,timestamptz,integer),
 			fugue_passive_asn.save_checkpoint_v1(text) TO ` + role)
-	open := func() Repository {
+	open := func(process string) Repository {
 		t.Helper()
-		db, err := sql.Open("pgx", dsn+"&role="+role)
+		db, err := sql.Open("pgx", dsn+"&role="+role+"&application_name="+process)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return NewRepository(db)
 	}
-	worker := open()
+	worker := open("passive-writer")
 	defer worker.db.Close()
-	contender := open()
+	contender := open("passive-contender")
 	defer contender.db.Close()
 	if _, err := worker.db.ExecContext(ctx, `SELECT * FROM public.fugue_meta`); err == nil {
 		t.Fatal("worker bypassed its function-only role")
@@ -139,10 +139,27 @@ func TestPassiveASNWriterPostgresAtomicRestartAndFences(t *testing.T) {
 		return nil, failure
 	}, false, failure)
 	read(previous, 0)
+	// Lose the actual PostgreSQL session after INSERT but before the checkpoint
+	// update. A Go error alone would only exercise an orderly client rollback.
+	committed, err := worker.CommitPassiveASNObservation(ctx, now, edges, batch, func(_ []byte, windows evidence.ClosedWindows) ([]byte, error) {
+		if len(windows.Current) != 1 || windows.Current[0].ID != sample.ID {
+			t.Fatal("session-loss fixture did not reach the sample write")
+		}
+		var killed bool
+		if err := admin.QueryRowContext(ctx, `SELECT pg_terminate_backend(pid,5000) FROM pg_stat_activity
+			WHERE datname=current_database() AND application_name='passive-writer'`).Scan(&killed); err != nil || !killed {
+			t.Fatalf("did not terminate the held fixture session: %t %v", killed, err)
+		}
+		return next, nil
+	})
+	if committed || err == nil {
+		t.Fatalf("a lost session reported a commit: %t %v", committed, err)
+	}
+	read(previous, 0)
 	if err := worker.db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	restarted := open()
+	restarted := open("passive-replacement")
 	defer restarted.db.Close()
 	check(restarted, now, func(raw []byte, windows evidence.ClosedWindows) ([]byte, error) {
 		if string(raw) != string(previous) || len(windows.Current) != 1 || windows.Current[0].ID != sample.ID {
