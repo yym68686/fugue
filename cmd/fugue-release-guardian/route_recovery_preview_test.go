@@ -4,7 +4,30 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestRouteRecoveryEvaluationTime(t *testing.T) {
+	now := time.Date(2030, 1, 2, 3, 4, 5, 123, time.UTC)
+	for _, tc := range []struct {
+		name                  string
+		issued, compare, want time.Time
+	}{
+		{"default", now, time.Time{}, now},
+		{"same instant", now, now, now},
+		{"bound inclusive", now.Add(-time.Minute), now.Add(-30 * time.Second), now.Add(-30 * time.Second)},
+		{"stale reference", now.Add(-time.Minute), now.Add(-30*time.Second - 1), time.Time{}},
+		{"before projection", now, now.Add(-1), time.Time{}},
+		{"future reference", now, now.Add(1), time.Time{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := routeRecoveryEvaluationTime(now, tc.issued, tc.compare)
+			if !got.Equal(tc.want) || (err != nil) != tc.want.IsZero() {
+				t.Fatalf("time=%v, err=%v; want %v", got, err, tc.want)
+			}
+		})
+	}
+}
 
 func TestRecoveryPreviewRequiresDedicatedInputs(t *testing.T) {
 	for _, tc := range []struct {
