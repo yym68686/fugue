@@ -114,6 +114,12 @@ gate. Pending plans are bound to the observer identity and declaration digest.
 Report retries complete the same persisted result without adding successes;
 changed reports, superseded claims and removed declarations cannot grant admission.
 The runner receives permits and API authorization, never a measurement signing key.
+The external job retains a diagnostic receipt even when it cannot contact the API.
+`observation_failed` identifies the claim, measurement, or report submission stage;
+in particular, a claim-stage DNS or TLS failure is not a measurement of either
+Edge. `report_accepted` means the API recorded the report; its recovery result
+can still be negative. The receipt excludes permits, attestations and credentials,
+and cannot prove serving admission.
 
 Each declaration retains its latest eight full rounds separately from the compact
 recovery checkpoint, bounded to 1 MiB. Full reports are not copied into DNS bundles.

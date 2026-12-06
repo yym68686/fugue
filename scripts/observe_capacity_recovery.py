@@ -133,28 +133,80 @@ def api_post(base, key, path, payload=None):
         return json.loads(raw), None
 
 
+def failure_reason(error):
+    if isinstance(error, urllib.error.HTTPError):
+        return 'api_rejected'
+    if isinstance(error, urllib.error.URLError):
+        error = error.reason
+    if isinstance(error, socket.gaierror):
+        return 'dns_resolution_failed'
+    if isinstance(error, ssl.SSLCertVerificationError):
+        return 'tls_certificate_verification_failed'
+    if isinstance(error, ssl.SSLError):
+        return 'tls_handshake_failed'
+    if isinstance(error, TimeoutError):
+        return 'transport_timeout'
+    if isinstance(error, (OSError, http.client.HTTPException)):
+        return 'transport_unavailable'
+    return 'invalid_protocol_data'
+
+
+def run(base, key):
+    evidence = {'schema': 'fugue.external-capacity-observation/v1', 'status': 'observation_failed',
+                'stage': 'claim', 'started_at': stamp(), 'submitted': False}
+
+    def finish(code):
+        evidence['completed_at'] = stamp()
+        return evidence, code
+
+    try:
+        plan, disposition = api_post(base, key, '/v1/admin/edge-recovery/client-probes')
+        if plan is None:
+            evidence.update(disposition)
+            return finish(0)
+        evidence['stage'] = 'measure'
+        report = measure_plan(plan)
+        # Signed permits and attestations are sent only to Fugue. The Actions
+        # receipt is diagnostic, not a substitute for API admission evidence.
+        evidence['round_id'] = plan['round_id']
+        evidence['outcomes'] = [{k: outcome[k] for k in
+                                 ('attempt_id', 'http_status', 'failure', 'bytes_received', 'started_at', 'completed_at')}
+                                for outcome in report['outcomes']]
+        evidence['stage'] = 'submit'
+        result, disposition = api_post(base, key, '/v1/admin/edge-recovery/client-probes/report', report)
+        if (disposition is not None or not isinstance(result, dict) or result.get('accepted') is not True or
+                not isinstance(result.get('recovery_result'), str) or
+                not re.fullmatch(r'[a-z_]{1,64}', result['recovery_result'])):
+            raise ValueError('Capacity report returned no verification result')
+    except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException) as error:
+        evidence['reason'] = failure_reason(error)
+        if isinstance(error, urllib.error.HTTPError):
+            evidence['http_status'] = error.code
+            error.close()
+        return finish(1)
+
+    # An accepted report can still be a negative/unknown capacity result.
+    evidence.update(status='report_accepted', submitted=True, result=result['recovery_result'])
+    return finish(0)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--report', type=Path)
     args = parser.parse_args()
-    base, key = os.environ['FUGUE_API_URL'], os.environ['FUGUE_API_KEY']
-    plan, disposition = api_post(base, key, '/v1/admin/edge-recovery/client-probes')
-    if plan is None:
-        print(json.dumps(disposition))
-        return
-    report = measure_plan(plan)
+    base, key = os.environ.get('FUGUE_API_URL'), os.environ.get('FUGUE_API_KEY')
+    if not base or not key:
+        evidence, code = ({'schema': 'fugue.external-capacity-observation/v1', 'status': 'observation_failed',
+                           'stage': 'configuration', 'reason': 'observer_not_configured', 'submitted': False,
+                           'completed_at': stamp()}, 1)
+    else:
+        evidence, code = run(base, key)
+    encoded = json.dumps(evidence, separators=(',', ':'))
     if args.report:
-        args.report.write_text(json.dumps(report, separators=(',', ':')) + '\n')
-    result, disposition = api_post(base, key, '/v1/admin/edge-recovery/client-probes/report', report)
-    if disposition is not None:
-        raise ValueError('Capacity report returned no verification result')
-    print(json.dumps({'round_id': plan['round_id'], 'result': result,
-                      'outcomes': [{k: outcome[k] for k in ('attempt_id', 'http_status', 'failure', 'bytes_received', 'started_at', 'completed_at')} for outcome in report['outcomes']]}))
+        args.report.write_text(encoded + '\n')
+    print(encoded)
+    return code
 
 
 if __name__ == '__main__':
-    try:
-        main()
-    except urllib.error.HTTPError as error:
-        print('Recovery API rejected request: HTTP ' + str(error.code), file=sys.stderr)
-        raise SystemExit(1)
+    raise SystemExit(main())

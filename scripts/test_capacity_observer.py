@@ -4,8 +4,12 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import socket
+import ssl
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
+import urllib.error
 
 spec = importlib.util.spec_from_file_location('capacity_observer', Path(__file__).with_name('observe_capacity_recovery.py'))
 observer = importlib.util.module_from_spec(spec)
@@ -24,6 +28,53 @@ class Response(io.BytesIO):
 
 
 class CapacityObserverTest(unittest.TestCase):
+    def test_transport_failure_retains_safe_claim_stage_receipt(self):
+        for error, reason in [
+            (socket.gaierror(-5, 'private resolver detail'), 'dns_resolution_failed'),
+            (ssl.SSLCertVerificationError(1, 'private certificate detail'), 'tls_certificate_verification_failed'),
+            (TimeoutError('private network detail'), 'transport_timeout'),
+        ]:
+            with self.subTest(reason=reason), TemporaryDirectory() as directory:
+                receipt = Path(directory) / 'observer.json'
+                with patch.object(observer.urllib.request, 'build_opener') as opener, \
+                        patch.object(observer.sys, 'argv', ['observer', '--report', str(receipt)]), \
+                        patch.dict(observer.os.environ, {'FUGUE_API_URL': 'https://example.test', 'FUGUE_API_KEY': 'private-key'}), \
+                        patch('builtins.print') as output:
+                    opener.return_value.open.side_effect = urllib.error.URLError(error)
+                    self.assertEqual(observer.main(), 1)
+                    self.assertEqual(opener.return_value.open.call_count, 1)
+                raw = receipt.read_text()
+                self.assertNotIn('private', raw)
+                evidence = json.loads(raw)
+                self.assertEqual(evidence, json.loads(output.call_args.args[0]))
+                self.assertEqual((evidence['status'], evidence['stage'], evidence['reason']),
+                                 ('observation_failed', 'claim', reason))
+                self.assertIs(evidence['submitted'], False)
+                self.assertNotIn('outcomes', evidence)
+
+    def test_submit_retains_only_measurement_summary_and_api_disposition(self):
+        plan = {'round_id': 'round-1', 'permits': ['private-permit']}
+        outcome = dict(attempt_id='attempt-1', http_status=200, failure='', bytes_received=1048576,
+                       started_at='start', completed_at='end', attestation='private-attestation')
+        full_report = {'plan': plan, 'outcomes': [outcome]}
+        for result, want_code, want_status in [
+            ({'accepted': True, 'recovery_result': 'capacity_below_policy', 'extra': 'private-extra'}, 0, 'report_accepted'),
+            ({'accepted': False}, 1, 'observation_failed'),
+            (urllib.error.HTTPError('https://example.test', 409, 'private-response', {}, io.BytesIO()), 1, 'observation_failed'),
+        ]:
+            with self.subTest(status=want_status), patch.object(observer, 'api_post') as post, \
+                    patch.object(observer, 'measure_plan', return_value=full_report):
+                post.side_effect = [(plan, None), result if isinstance(result, Exception) else (result, None)]
+                evidence, code = observer.run('https://example.test', 'key')
+                self.assertEqual(post.call_args.args[3], full_report)
+                self.assertEqual((code, evidence['status'], evidence['stage']), (want_code, want_status, 'submit'))
+                self.assertIs(evidence['submitted'], want_code == 0)
+                self.assertNotIn('private', json.dumps(evidence))
+                if want_code == 0:
+                    self.assertEqual(evidence['result'], 'capacity_below_policy')
+                elif isinstance(result, urllib.error.HTTPError):
+                    self.assertEqual((evidence['reason'], evidence['http_status']), ('api_rejected', 409))
+
     def test_empty_response_distinguishes_blocked_and_not_due(self):
         for headers, want in [
             ({}, {'status': 'no_due_capacity_round'}),
