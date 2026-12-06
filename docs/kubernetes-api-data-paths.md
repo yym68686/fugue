@@ -204,6 +204,13 @@ a fresh declared run number for a new cohort of markers. A passed
 baseline proves delivery on the incumbent path only; the post-grant
 check must separately verify receiver journal and backend receipts.
 
+If `probeCRI: true` is declared, the lane then runs a tokenless, read-only
+probe of the synthetic container's exact CRI directory, derived from its
+Pod UID after the Job has stopped. The probe has no network access and
+cannot see the node's other log directories. This independently checks that
+the scoped host mount can read the same 16 records; it does not activate
+the dedicated receiver or establish delivery coverage after a handoff.
+
 Before withdrawing a cohort, the hybrid incumbent can also be rolled to
 drain-only with its original claim, directory and log scope. This stops new
 Kubernetes and CRI reads while the retained journal empties. Confirm acquired

@@ -206,7 +206,8 @@ spec:
   ports: [{name: http, port: 3100}]
 EOF
 baseline=$(mktemp "${TMPDIR:-/tmp}/fugue-log-receiver-baseline.XXXXXXXX")
-jq '.receiver = "fugue-telemetry-log-receiver-test" | .namespace = "fg-fugue-log-receiver-canary-99"' \
+jq '.receiver = "fugue-telemetry-log-receiver-test" | .namespace = "fg-fugue-log-receiver-canary-99" |
+    .run = 1 | .probeCRI = true' \
   deploy/environments/production/observability/log-receiver-baseline.json > "$baseline"
 FUGUE_FIXTURE_LOKI=yes bash scripts/verify_log_receiver_baseline.sh "$baseline" "$canary" "$declaration"
 FUGUE_FIXTURE_LOKI=yes bash scripts/verify_log_receiver_baseline.sh "$baseline" "$canary" "$declaration"
