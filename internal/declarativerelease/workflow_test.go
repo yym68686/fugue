@@ -839,7 +839,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 			t.Fatalf("%s must be selected before entering production, independently of builds and releases", name)
 		}
 	}
-	for _, name := range []string{"managed_ssh_front_stage", "managed_ssh_keyrings", "agent_edge_activation", "agent_edge_shadow_policy", "edge_offline_configuration", "cell_member_enrollment", "agent_edge_trust", "worker_standby_observation", "front_observation", "drain_observation_access", "diagnostics_configuration"} {
+	for _, name := range []string{"managed_ssh_front_stage", "managed_ssh_keyrings", "agent_edge_activation", "agent_edge_shadow_policy", "edge_offline_configuration", "cell_member_enrollment", "agent_edge_trust", "worker_standby_observation", "front_observation", "front_probe_transport", "observability_configuration", "storage_policy", "drain_observation_access", "diagnostics_configuration"} {
 		job := yamlMappingValue(t, jobs, name)
 		want := "${{ contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), '" + name + "') }}"
 		if yamlMappingValue(t, job, "needs").Value != "production_maintenance_plan" ||
@@ -900,10 +900,8 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		}
 	}
 	storagePolicy := yamlMappingValue(t, jobs, "storage_policy")
-	for _, key := range yamlMappingKeys(t, storagePolicy) {
-		if key == "needs" {
-			t.Fatal("storage format/budget recovery must not depend on code release")
-		}
+	if yamlMappingValue(t, storagePolicy, "needs").Value != "production_maintenance_plan" {
+		t.Fatal("storage format/budget recovery may depend only on hosted intent selection")
 	}
 	if yamlMappingValue(t, storagePolicy, "environment").Value != "production" {
 		t.Fatal("storage policy bypasses production environment")
@@ -1218,9 +1216,17 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		t.Fatal("database protection must use the protected production environment")
 	}
 	observabilityConfig := yamlMappingValue(t, jobs, "observability_configuration")
-	for _, key := range yamlMappingKeys(t, observabilityConfig) {
-		if key == "needs" {
-			t.Fatal("observability configuration must remain recoverable independently of code builds")
+	for _, name := range []string{"deploy_observation_worker", "deploy_storage_audit_worker"} {
+		job := yamlMappingValue(t, jobs, name)
+		if !strings.Contains(yamlMappingValue(t, job, "if").Value, "needs.production_maintenance_plan.result == 'success'") {
+			t.Fatalf("%s must fail closed when the hosted maintenance selector fails", name)
+		}
+		for _, prerequisite := range []string{"observability_configuration", "storage_policy"} {
+			predicate := "contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), '" + prerequisite + "')"
+			want := "(" + predicate + " && needs." + prerequisite + ".result == 'success' || !" + predicate + " && needs." + prerequisite + ".result == 'skipped')"
+			if !strings.Contains(yamlMappingValue(t, job, "if").Value, want) {
+				t.Fatalf("%s must only accept a skipped %s when the exact push had no corresponding changes", name, prerequisite)
+			}
 		}
 	}
 	if yamlMappingValue(t, observabilityConfig, "environment").Value != "production" {

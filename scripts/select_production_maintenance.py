@@ -43,6 +43,9 @@ SSH = ROOT + '/managed-ssh/'
 FIXED_NODE_RETENTION = ROOT + '/fixed-node-retention/'
 SSH_IDENTITY_MAINTENANCE = SSH + 'identity-maintenance.json'
 SSH_TRANSPORT_OPERATION = SSH + 'transport-operation.json'
+FRONT_TRANSPORT_INTENT = ROOT + '/front-transport-transition/intent.json'
+OBSERVABILITY = ROOT + '/observability/'
+STORAGE_POLICY = ROOT + '/storage-policy/'
 RUNNER_JOB_INPUTS = {
     'managed_ssh_identity_maintenance': (
         SSH_IDENTITY_MAINTENANCE, 'scripts/run_ssh_identity_maintenance.py',
@@ -95,6 +98,17 @@ RUNNER_JOB_INPUTS = {
         ROOT + '/front-observation/',
         'scripts/observe_front_candidate.py',
         'scripts/test_observe_front_candidate.py',
+    ),
+    'front_probe_transport': (FRONT_TRANSPORT_INTENT,),
+    'observability_configuration': (
+        OBSERVABILITY, 'deploy/helm/fugue/files/fugue-traffic-publication-rules.yml',
+        'scripts/reconcile_prometheus_scrape_policy.py', 'scripts/stage_log_receiver_storage.sh',
+        'scripts/stage_log_receiver_authority.sh', 'scripts/stage_log_receiver_canary.sh',
+        'scripts/verify_log_receiver_baseline.sh',
+    ),
+    'storage_policy': (
+        STORAGE_POLICY, 'scripts/publish_storage_policy.py', 'scripts/test_publish_storage_policy.py',
+        'scripts/artifact_content_storage.py', 'scripts/test_artifact_content_storage.py',
     ),
     'drain_observation_access': (
         ROOT + '/drain-observation/rbac.json',

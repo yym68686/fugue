@@ -39,11 +39,22 @@ jobs:
             exit "$rc"
           }
           trap cleanup EXIT
+          ready=false
           for ((i=0; i<30; i++)); do
-            if docker exec "$fixture" pg_isready -h /fixture-pg -U fixture -d fugue_node_file_fixture >/dev/null 2>&1; then
+            # The entrypoint starts a temporary PostgreSQL during initdb. It
+            # serves this socket too, but shuts down before exec'ing PID 1.
+            if docker exec "$fixture" /bin/sh -ec '
+              [ "$(cat /proc/1/comm)" = postgres ] &&
+              [ "$(psql -XAtq -v ON_ERROR_STOP=1 -h /fixture-pg -U fixture -d fugue_node_file_fixture -c "SELECT 1")" = 1 ]
+            ' >/dev/null 2>&1; then
+              ready=true
               break
             fi
             sleep 1
           done
+          if [ "$ready" != true ]; then
+            echo 'Persistent PostgreSQL fixture never became ready' >&2
+            exit 1
+          fi
           docker exec -e FUGUE_NODE_FILE_DISPOSABLE_PG=1 "$fixture" /nodefile.test \
             -test.run '^TestPostgresMutationClaimAcrossIndependentExecutors$' -test.v -test.timeout 40s

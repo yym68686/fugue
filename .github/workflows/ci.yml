@@ -3458,7 +3458,8 @@ jobs:
           retention-days: 30
 
   front_probe_transport:
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: production_maintenance_plan
+    if: ${{ contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'front_probe_transport') }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
     concurrency: {group: fugue-production-front-executor-replacement, cancel-in-progress: false, queue: max}
@@ -4288,8 +4289,8 @@ jobs:
           fi
 
   observability_configuration:
-    # Configuration recovery is independent of component builds and releases.
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: production_maintenance_plan
+    if: ${{ contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'observability_configuration') }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
     # Each declaration is selected by this push's diff. A later push with
@@ -4460,8 +4461,8 @@ jobs:
         run: bash scripts/renew_platform_wildcard_ci.sh
 
   storage_policy:
-    # Writer activation and budget recovery are independent of code builds.
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: production_maintenance_plan
+    if: ${{ contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'storage_policy') }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
     concurrency: {group: fugue-storage-policy, cancel-in-progress: false, queue: max}
@@ -4476,27 +4477,7 @@ jobs:
       - name: Publish independent storage policy when changed
         env:
           BASE_SHA: ${{ github.event.before }}
-        run: |
-          set -euo pipefail
-          policy=deploy/environments/production/storage-policy/policy.json
-          database=deploy/releases/storage-audit-worker/database.json
-          if git diff --quiet "$BASE_SHA" HEAD -- deploy/environments/production/storage-policy scripts/publish_storage_policy.py scripts/test_publish_storage_policy.py scripts/artifact_content_storage.py scripts/test_artifact_content_storage.py; then
-            exit 0
-          fi
-          git fetch origin main
-          if ! git diff --quiet HEAD origin/main -- deploy/environments/production/storage-policy scripts/publish_storage_policy.py scripts/artifact_content_storage.py "$database" scripts/publish_storage_audit_policy.py scripts/provision_storage_lifecycle_audit.py scripts/provision_observation_worker_database.py .github/workflows/ci.yml; then
-            echo "A newer storage policy supersedes this run."
-            exit 0
-          fi
-          python3 -m unittest scripts.test_publish_storage_policy scripts.test_artifact_content_storage scripts.test_compiler_input_storage scripts.test_compiler_input_history_compatibility
-          python3 scripts/publish_storage_policy.py "$policy"
-          prior_audit=$(git show "$BASE_SHA:$policy" | jq -cS '.storageLifecycle')
-          target_audit=$(jq -cS '.storageLifecycle' "$policy")
-          if [[ "$prior_audit" != "$target_audit" && -f "$database" ]]; then
-            python3 -m scripts.publish_storage_audit_policy "$database" "$policy"
-            python3 -m scripts.publish_storage_audit_policy "$database" "$policy" --apply
-          fi
-          python3 scripts/publish_storage_policy.py "$policy" --apply
+        run: bash scripts/storage_policy_ci.sh
 
   compiler_input_storage:
     needs: prepush
@@ -5451,8 +5432,15 @@ jobs:
           retention-days: 30
 
   deploy_observation_worker:
-    needs: [prepush, component-build, deploy_schema, observability_configuration, storage_policy]
-    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && needs.component-build.result == 'success' && (needs.deploy_schema.result == 'success' || needs.deploy_schema.result == 'skipped') && needs.observability_configuration.result == 'success' && needs.storage_policy.result == 'success' && contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'observation-worker') }}
+    needs: [prepush, component-build, deploy_schema, production_maintenance_plan, observability_configuration, storage_policy]
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      && needs.prepush.result == 'success' && needs.component-build.result == 'success'
+      && (needs.deploy_schema.result == 'success' || needs.deploy_schema.result == 'skipped')
+      && needs.production_maintenance_plan.result == 'success'
+      && (contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'observability_configuration') && needs.observability_configuration.result == 'success' || !contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'observability_configuration') && needs.observability_configuration.result == 'skipped')
+      && (contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'storage_policy') && needs.storage_policy.result == 'success' || !contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'storage_policy') && needs.storage_policy.result == 'skipped')
+      && contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'observation-worker') }}
     timeout-minutes: 15
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
@@ -6540,8 +6528,15 @@ jobs:
           retention-days: 30
 
   deploy_storage_audit_worker:
-    needs: [prepush, component-build, deploy_schema, observability_configuration, storage_policy]
-    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && needs.prepush.outputs.storage_audit_worker_rehearsed == 'true' && needs.component-build.result == 'success' && (needs.deploy_schema.result == 'success' || needs.deploy_schema.result == 'skipped') && needs.observability_configuration.result == 'success' && needs.storage_policy.result == 'success' && contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'storage-audit-worker') }}
+    needs: [prepush, component-build, deploy_schema, production_maintenance_plan, observability_configuration, storage_policy]
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      && needs.prepush.result == 'success' && needs.prepush.outputs.storage_audit_worker_rehearsed == 'true' && needs.component-build.result == 'success'
+      && (needs.deploy_schema.result == 'success' || needs.deploy_schema.result == 'skipped')
+      && needs.production_maintenance_plan.result == 'success'
+      && (contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'observability_configuration') && needs.observability_configuration.result == 'success' || !contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'observability_configuration') && needs.observability_configuration.result == 'skipped')
+      && (contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'storage_policy') && needs.storage_policy.result == 'success' || !contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'storage_policy') && needs.storage_policy.result == 'skipped')
+      && contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'storage-audit-worker') }}
     timeout-minutes: 18
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
