@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -119,6 +120,9 @@ func businessCouplingSource(path string, body []byte) []byte {
 		}
 		return out
 	}
+	if path == "deploy/environments/production/platform-wildcard/renewal.json" {
+		return wildcardProbeHostnameSource(body)
+	}
 	const offlineDirectory = "deploy/environments/production/edge-offline/"
 	if strings.HasPrefix(path, offlineDirectory) && !strings.Contains(strings.TrimPrefix(path, offlineDirectory), "/") && strings.HasSuffix(path, ".json") {
 		return orderedProjectionHostnameSource(body, "fugue.edge-offline-reconfiguration/v1")
@@ -169,6 +173,81 @@ func businessCouplingSource(path string, body []byte) []byte {
 		return body
 	}
 	return out
+}
+
+var (
+	wildcardProbeLabel = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+	wildcardProbePath  = regexp.MustCompile(`^/[a-zA-Z0-9/_-]{0,100}$`)
+)
+
+// The wildcard workflow accepts explicit probe destinations, not host-specific
+// branches. Keep paths and every other field in the scan. Match the runtime's
+// bounded, direct-child hostname rules before exempting only the host values.
+func wildcardProbeHostnameSource(body []byte) []byte {
+	var declaration map[string]json.RawMessage
+	var schema, domain, primary string
+	var probes []map[string]json.RawMessage
+	if json.Unmarshal(body, &declaration) != nil || json.Unmarshal(declaration["schema"], &schema) != nil ||
+		schema != "fugue.platform-wildcard-renewal/v1" || json.Unmarshal(declaration["domain"], &domain) != nil ||
+		json.Unmarshal(declaration["probe_host"], &primary) != nil ||
+		json.Unmarshal(declaration["additional_probes"], &probes) != nil || len(probes) == 0 || len(probes) > 8 ||
+		!strings.Contains(domain, ".") {
+		return body
+	}
+	for _, label := range strings.Split(domain, ".") {
+		if !wildcardProbeLabel.MatchString(label) {
+			return body
+		}
+	}
+	validProbeHost := func(host string) bool {
+		label, suffix, ok := strings.Cut(host, ".")
+		return ok && len(host) <= 253 && suffix == domain && wildcardProbeLabel.MatchString(label)
+	}
+	if !validProbeHost(primary) {
+		return body
+	}
+	seen := map[string]bool{primary: true}
+	for _, probe := range probes {
+		var host, path string
+		if len(probe) != 2 || json.Unmarshal(probe["host"], &host) != nil ||
+			json.Unmarshal(probe["path"], &path) != nil || !wildcardProbePath.MatchString(path) ||
+			!validProbeHost(host) || seen[host] {
+			return body
+		}
+		seen[host] = true
+		probe["host"] = json.RawMessage(`"configuration-hostname"`)
+	}
+	declaration["additional_probes"], _ = json.Marshal(probes)
+	encoded, err := json.Marshal(declaration)
+	if err != nil {
+		return body
+	}
+	return encoded
+}
+
+func TestWildcardRenewalExceptionOnlyCoversValidatedProbeHosts(t *testing.T) {
+	const path = "deploy/environments/production/platform-wildcard/renewal.json"
+	const valid = `{"schema":"fugue.platform-wildcard-renewal/v1","domain":"example.test","probe_host":"api.example.test","additional_probes":[{"host":"console.example.test","path":"/console"}],"other":"console.example.test"}`
+	masked := string(businessCouplingSource(path, []byte(valid)))
+	if !strings.Contains(masked, `"host":"configuration-hostname","path":"/console"`) ||
+		!strings.Contains(masked, `"other":"console.example.test"`) {
+		t.Fatal("wildcard renewal exception must preserve paths and surrounding values")
+	}
+	for _, invalid := range []string{
+		strings.Replace(valid, "fugue.platform-wildcard-renewal/v1", "unknown/v1", 1),
+		strings.Replace(valid, `"host":"console.example.test"`, `"host":"console.other.test"`, 1),
+		strings.Replace(valid, `"host":"console.example.test"`, `"host":"console.deep.example.test"`, 1),
+		strings.Replace(valid, `"host":"console.example.test"`, `"host":"api.example.test"`, 1),
+		strings.Replace(valid, `"path":"/console"`, `"path":"/with?query=value"`, 1),
+		strings.Replace(valid, `"path":"/console"`, `"path":"/console","command":"console.example.test"`, 1),
+	} {
+		if string(businessCouplingSource(path, []byte(invalid))) != invalid {
+			t.Fatal("invalid wildcard probe declaration escaped the scan")
+		}
+	}
+	if string(businessCouplingSource(path+".bak", []byte(valid))) != valid {
+		t.Fatal("wildcard probe exception escaped its declaration")
+	}
 }
 
 func TestTLSIssuanceExceptionOnlyCoversTypedDomainNames(t *testing.T) {
