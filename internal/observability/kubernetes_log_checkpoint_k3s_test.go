@@ -48,7 +48,7 @@ func TestRemoteCohortOnDisposableK3s(t *testing.T) {
 		t.Fatalf("missing disposable namespace label: %v", err)
 	}
 	api := client.CoordinationV1().Leases(namespace)
-	for _, scenario := range []string{"grant", "cancel", "handback"} {
+	for _, scenario := range []string{"grant", "cancel", "handback", "scoped-grant", "scoped-cancel", "scoped-handback"} {
 		t.Run(scenario, func(t *testing.T) {
 			privateDir := func() string {
 				t.Helper()
@@ -76,6 +76,9 @@ func TestRemoteCohortOnDisposableK3s(t *testing.T) {
 			}
 			b := logCheckpointSeedBinding{LeaseUID: source.lease.UID, ResourceVersion: source.lease.ResourceVersion,
 				Pointer: source.lease.Annotations[logCheckpointPointerAnnotation], NodeName: node.Name, NodeUID: node.UID}
+			if strings.HasPrefix(scenario, "scoped-") {
+				b.Scope = "fg-synthetic,fugue-log-cursor-fixture"
+			}
 			if err := source.stageCohortSeed(ctx, b); err != nil {
 				t.Fatal(err)
 			}
@@ -115,7 +118,7 @@ func TestRemoteCohortOnDisposableK3s(t *testing.T) {
 			if _, acquired, err := receiver.acquire(ctx, now); err != nil || acquired {
 				t.Fatalf("receiver acquired before grant: %v", err)
 			}
-			if scenario == "cancel" {
+			if strings.HasSuffix(scenario, "cancel") {
 				if err := cancel(); err != nil {
 					t.Fatal(err)
 				}
@@ -136,6 +139,17 @@ func TestRemoteCohortOnDisposableK3s(t *testing.T) {
 				t.Fatal(err)
 			}
 			receiver.requireReceiver = true
+			if b.Scope != "" {
+				receiver.namespaceScope = "fg-synthetic"
+				if _, acquired, err := receiver.acquire(ctx, now); acquired || !errors.Is(err, errLogCheckpointOwnership) {
+					t.Fatalf("receiver accepted narrower scope: %v", err)
+				}
+				receiver.namespaceScope, receiver.labelSelector = b.Scope, "unapproved=true"
+				if _, acquired, err := receiver.acquire(ctx, now); acquired || !errors.Is(err, errLogCheckpointOwnership) {
+					t.Fatalf("receiver accepted narrower label selection: %v", err)
+				}
+				receiver.labelSelector = ""
+			}
 			state, acquired, err := receiver.acquire(ctx, now)
 			if err != nil || !acquired || !reflect.DeepEqual(seedState.Sources, state.Sources) {
 				t.Fatalf("could not reacquire exact receiver progress: %v", err)
@@ -153,10 +167,11 @@ func TestRemoteCohortOnDisposableK3s(t *testing.T) {
 			if err := source.save(ctx, seedState, now, false); !errors.Is(err, errLogCheckpointOwnership) {
 				t.Fatalf("stale predecessor could revise the checkpoint: %v", err)
 			}
-			if scenario != "handback" {
+			if !strings.HasSuffix(scenario, "handback") {
 				return
 			}
 			final := handbackBinding(string(lease.UID), receiver.lease.ResourceVersion, receiver.lease.Annotations[logCheckpointPointerAnnotation], b.NodeName, string(b.NodeUID))
+			final.Scope = b.Scope
 			journal := filepath.Join(receiver.directory, "journal")
 			if err := os.Mkdir(journal, 0700); err != nil {
 				t.Fatal(err)

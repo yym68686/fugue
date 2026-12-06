@@ -31,6 +31,41 @@ func (m multiCohortLease) Get(ctx context.Context, name string, opts metav1.GetO
 	return m.checkpointLeaseAPI.Get(ctx, name, opts)
 }
 
+func TestScopedLogCohortOnlyWithdrawsNamedNamespacesOnItsNode(t *testing.T) {
+	for _, invalid := range []string{",fg-a", "fg-a,", "fg-b,fg-a", "fg-a,fg-a", "fg-", "fg-a,*", "fg-a, FG-b"} {
+		if validLogCohortScope(invalid) {
+			t.Fatalf("accepted invalid scope %q", invalid)
+		}
+	}
+	local, newNamespace, remote := runningLogPod("local"), runningLogPod("newns"), runningLogPod("remote")
+	local.Namespace, local.Spec.NodeName = "fg-a", "node"
+	newNamespace.Namespace, newNamespace.Spec.NodeName = "fg-a-new", "node"
+	remote.Namespace, remote.Spec.NodeName = "fg-a", "another-node"
+	c, _ := coverageCollector(t, Config{KubernetesLogOtherNodesViaAPI: true, KubernetesLogNamespacePrefixes: []string{"fg-"}},
+		func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/api/v1/pods" {
+				t.Errorf("unexpected discovery path: %s", r.URL.Path)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(corev1.PodList{Items: []corev1.Pod{local, newNamespace, remote}})
+		})
+	cohort := logCheckpointCohort{NodeName: "node", NodeUID: "node-uid", PredecessorName: "before", PredecessorUID: "pre-uid",
+		ReceiverName: "receiver", ReceiverUID: "receiver-uid", Seed: strings.Repeat("a", 64), Scope: "fg-a,fg-b"}
+	c.cohorts = map[string]logCheckpointCohort{"node": cohort}
+	targets, inv, ok := c.kubernetesLogTargets(t.Context(), "")
+	if !ok || inv.matchedPods != 2 || len(targets) != 2 || targets[0].pod.Name != "newns" || targets[1].pod.Name != "remote" {
+		t.Fatalf("scoped delegation lost unrelated coverage or selected both sides: targets=%d inventory=%+v complete=%t", len(targets), inv, ok)
+	}
+	checkpoint := logCheckpointState{Version: 2, Sources: map[string]logCheckpointPosition{}, Cohorts: c.cohorts}
+	if checkpoint.validCohortFormat() {
+		t.Fatal("scoped ownership was hidden in a v2 checkpoint")
+	}
+	checkpoint.Version = 3
+	if !checkpoint.validCohortFormat() || checkpoint.canAddCohort(logCheckpointCohort{}) {
+		t.Fatal("scoped ownership allowed a downgrade to whole-node exclusions")
+	}
+}
+
 func TestCohortActivationFencesBeforeGrantAndResumesPartialCommit(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	ctx := t.Context()

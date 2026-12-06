@@ -28,6 +28,7 @@ type logCheckpointSeedBinding struct {
 	Pointer         string    `json:"pointer"`
 	NodeName        string    `json:"node_name"`
 	NodeUID         types.UID `json:"node_uid"`
+	Scope           string    `json:"namespace_scope,omitempty"`
 }
 
 type logCheckpointSeed struct {
@@ -47,11 +48,14 @@ const (
 // empty, explicitly reserved receiver Lease. It does not authorize or start
 // collection. The orchestration must keep both collectors from starting
 // until it commits the exclusive source selection.
-func PrepareKubernetesLogCheckpointReceiver(ctx context.Context, namespace, predecessorName, sourceDirectory, receiverName, receiverDirectory, receiverUID, leaseUID, revision, pointer, nodeName, nodeUID string) error {
+func PrepareKubernetesLogCheckpointReceiver(ctx context.Context, namespace, predecessorName, sourceDirectory, receiverName, receiverDirectory, receiverUID, leaseUID, revision, pointer, nodeName, nodeUID string, scope ...string) error {
 	if namespace == "" || predecessorName == receiverName || sourceDirectory == "" || receiverDirectory == "" || sourceDirectory == receiverDirectory {
 		return errors.New("cohort preparation needs separate predecessor and receiver custody")
 	}
 	binding := logCheckpointSeedBinding{LeaseUID: types.UID(leaseUID), ResourceVersion: revision, Pointer: pointer, NodeName: nodeName, NodeUID: types.UID(nodeUID)}
+	if err := binding.setScope(scope); err != nil {
+		return err
+	}
 	predecessor, receiver, core, err := openKubernetesLogCohort(namespace, predecessorName, sourceDirectory, receiverName, receiverDirectory)
 	if err != nil {
 		return err
@@ -63,8 +67,11 @@ func PrepareKubernetesLogCheckpointReceiver(ctx context.Context, namespace, pred
 // privately transferred seed. Its provenance is the live released Lease and
 // its committed progress digest, not the transport or the supplied filename.
 // The importer never mounts the predecessor volume or modifies its Lease.
-func ImportKubernetesLogCheckpointReceiver(ctx context.Context, namespace, predecessorName, receiverName, receiverDirectory, seedDirectory, receiverUID, leaseUID, revision, pointer, nodeName, nodeUID string) error {
+func ImportKubernetesLogCheckpointReceiver(ctx context.Context, namespace, predecessorName, receiverName, receiverDirectory, seedDirectory, receiverUID, leaseUID, revision, pointer, nodeName, nodeUID string, scope ...string) error {
 	binding := logCheckpointSeedBinding{LeaseUID: types.UID(leaseUID), ResourceVersion: revision, Pointer: pointer, NodeName: nodeName, NodeUID: types.UID(nodeUID)}
+	if err := binding.setScope(scope); err != nil {
+		return err
+	}
 	if err := binding.validate(); err != nil {
 		return err
 	}
@@ -258,13 +265,16 @@ func (s *logCheckpoint) readStagedCohortSeed(binding logCheckpointSeedBinding) (
 // StageKubernetesLogCheckpointCohortSeed is a maintenance operation. It
 // neither changes ownership nor starts a collector. Store the result on the
 // retained volume, not stdout or a shared artifact store.
-func StageKubernetesLogCheckpointCohortSeed(ctx context.Context, namespace, name, directory, leaseUID, revision, pointer, nodeName, nodeUID string) error {
+func StageKubernetesLogCheckpointCohortSeed(ctx context.Context, namespace, name, directory, leaseUID, revision, pointer, nodeName, nodeUID string, scope ...string) error {
 	if directory == "" {
 		return errors.New("staging a cohort seed requires the retained checkpoint directory")
 	}
 	binding := logCheckpointSeedBinding{
 		LeaseUID: types.UID(leaseUID), ResourceVersion: revision, Pointer: pointer,
 		NodeName: nodeName, NodeUID: types.UID(nodeUID),
+	}
+	if err := binding.setScope(scope); err != nil {
+		return err
 	}
 	if err := binding.validate(); err != nil {
 		return err
@@ -391,13 +401,24 @@ func checkCohortSeedSlots(root *os.Root, name string) error {
 }
 
 func (b logCheckpointSeedBinding) validate() error {
-	if len(b.LeaseUID) == 0 || len(b.LeaseUID) > 128 || len(b.ResourceVersion) == 0 || len(b.ResourceVersion) > 128 ||
+	if !validLogCohortScope(b.Scope) || len(b.LeaseUID) == 0 || len(b.LeaseUID) > 128 || len(b.ResourceVersion) == 0 || len(b.ResourceVersion) > 128 ||
 		len(b.NodeUID) == 0 || len(b.NodeUID) > 128 || len(validation.IsDNS1123Subdomain(b.NodeName)) != 0 {
 		return errors.New("log checkpoint seed identity is invalid")
 	}
 	if _, _, err := logCheckpointSlot(b.Pointer); err != nil {
 		return err
 	}
+	return nil
+}
+
+func (b *logCheckpointSeedBinding) setScope(args []string) error {
+	if len(args) == 0 {
+		return nil
+	}
+	if len(args) != 1 || args[0] == "" || !validLogCohortScope(args[0]) {
+		return errors.New("invalid exact log checkpoint namespace scope")
+	}
+	b.Scope = args[0]
 	return nil
 }
 

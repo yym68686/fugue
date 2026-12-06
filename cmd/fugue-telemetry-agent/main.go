@@ -163,35 +163,42 @@ func main() {
 
 func runCheckpointMaintenance(ctx context.Context, cfg observability.Config, args []string) error {
 	ns, name, dir := cfg.LogCheckpointNamespace, cfg.LogCheckpointName, cfg.LogCheckpointDirectory
+	// The exact scope, when present, is the last argument of a cohort
+	// maintenance operation. Every stage and retry uses the same scope.
+	var scope []string
+	if len(args) > 1 && strings.HasPrefix(args[len(args)-1], "--namespaces=") {
+		scope = []string{strings.TrimPrefix(args[len(args)-1], "--namespaces=")}
+		args = args[:len(args)-1]
+	}
 	switch {
-	case len(args) == 1 && args[0] == "restore-log-checkpoint-to-lease":
+	case len(args) == 1 && args[0] == "restore-log-checkpoint-to-lease" && len(scope) == 0:
 		return observability.RestoreKubernetesLogCheckpointToLease(ctx, ns, name, dir)
 	case len(args) == 6 && args[0] == "stage-log-checkpoint-cohort-seed":
-		return observability.StageKubernetesLogCheckpointCohortSeed(ctx, ns, name, dir, args[1], args[2], args[3], args[4], args[5])
+		return observability.StageKubernetesLogCheckpointCohortSeed(ctx, ns, name, dir, args[1], args[2], args[3], args[4], args[5], scope...)
 	case len(args) == 9 && args[0] == "prepare-log-checkpoint-receiver":
-		return observability.PrepareKubernetesLogCheckpointReceiver(ctx, ns, name, dir, args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8])
+		return observability.PrepareKubernetesLogCheckpointReceiver(ctx, ns, name, dir, args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], scope...)
 	case len(args) == 10 && args[0] == "import-log-checkpoint-receiver":
-		return observability.ImportKubernetesLogCheckpointReceiver(ctx, ns, name, args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], args[9])
+		return observability.ImportKubernetesLogCheckpointReceiver(ctx, ns, name, args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], args[9], scope...)
 	case len(args) == 8 && args[0] == "withdraw-log-checkpoint-source":
-		return observability.WithdrawKubernetesLogCheckpointSource(ctx, ns, name, dir, args[1], args[2], args[3], args[4], args[5], args[6], args[7])
+		return observability.WithdrawKubernetesLogCheckpointSource(ctx, ns, name, dir, args[1], args[2], args[3], args[4], args[5], args[6], args[7], scope...)
 	case len(args) == 9 && args[0] == "grant-log-checkpoint-receiver":
-		return observability.GrantKubernetesLogCheckpointReceiver(ctx, ns, name, args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8])
+		return observability.GrantKubernetesLogCheckpointReceiver(ctx, ns, name, args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], scope...)
 	case len(args) == 9 && args[0] == "activate-log-checkpoint-receiver":
-		return observability.ActivateKubernetesLogCheckpointReceiver(ctx, ns, name, dir, args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8])
+		return observability.ActivateKubernetesLogCheckpointReceiver(ctx, ns, name, dir, args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], scope...)
 	case len(args) == 9 && args[0] == "cancel-prepared-log-checkpoint-receiver":
-		return observability.CancelKubernetesLogCheckpointReceiver(ctx, ns, name, dir, args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8])
+		return observability.CancelKubernetesLogCheckpointReceiver(ctx, ns, name, dir, args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], scope...)
 	case len(args) == 8 && args[0] == "cancel-withdrawn-log-checkpoint-source":
-		return observability.CancelWithdrawnKubernetesLogCheckpointSource(ctx, ns, name, dir, args[1], args[2], args[3], args[4], args[5], args[6], args[7])
+		return observability.CancelWithdrawnKubernetesLogCheckpointSource(ctx, ns, name, dir, args[1], args[2], args[3], args[4], args[5], args[6], args[7], scope...)
 	case len(args) == 7 && args[0] == "retire-log-checkpoint-receiver":
-		return observability.RetireKubernetesLogCheckpointReceiver(ctx, cfg, args[1], args[2], args[3], args[4], args[5], args[6])
+		return observability.RetireKubernetesLogCheckpointReceiver(ctx, cfg, args[1], args[2], args[3], args[4], args[5], args[6], scope...)
 	case len(args) == 8 && args[0] == "restore-log-checkpoint-cohort":
-		return observability.RestoreKubernetesLogCheckpointCohort(ctx, cfg, args[1], args[2], args[3], args[4], args[5], args[6], args[7])
+		return observability.RestoreKubernetesLogCheckpointCohort(ctx, cfg, args[1], args[2], args[3], args[4], args[5], args[6], args[7], scope...)
 	case len(args) == 11 && args[0] == "serve-log-checkpoint-capsule":
 		credentials := observability.LogCheckpointCourierTLS{Directory: args[3], LocalName: args[4], PeerName: args[5]}
-		return observability.ServeKubernetesLogCheckpointCapsule(ctx, args[1], args[2], credentials, args[6], args[7], args[8], args[9], args[10])
+		return observability.ServeKubernetesLogCheckpointCapsule(ctx, args[1], args[2], credentials, args[6], args[7], args[8], args[9], args[10], scope...)
 	case len(args) == 11 && args[0] == "fetch-log-checkpoint-capsule":
 		credentials := observability.LogCheckpointCourierTLS{Directory: args[3], LocalName: args[4], PeerName: args[5]}
-		return observability.FetchKubernetesLogCheckpointCapsule(ctx, args[1], args[2], credentials, args[6], args[7], args[8], args[9], args[10])
+		return observability.FetchKubernetesLogCheckpointCapsule(ctx, args[1], args[2], credentials, args[6], args[7], args[8], args[9], args[10], scope...)
 	default:
 		return errors.New("unsupported telemetry agent arguments")
 	}

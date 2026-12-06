@@ -19,7 +19,7 @@ const logCheckpointHandbackBinding = "fugue.pro/log-handback-binding"
 // on its private volume and irrevocably closes its Lease. This command does
 // not re-enable the predecessor. Run it on the receiver's original volume
 // and with its original spool configuration, after orderly shutdown.
-func RetireKubernetesLogCheckpointReceiver(ctx context.Context, cfg Config, predecessorName, receiverUID, revision, pointer, nodeName, nodeUID string) error {
+func RetireKubernetesLogCheckpointReceiver(ctx context.Context, cfg Config, predecessorName, receiverUID, revision, pointer, nodeName, nodeUID string, scope ...string) error {
 	r := cfg.LogCheckpointDirectory
 	if r == "" || cfg.KubernetesLogSpoolDirectory == "" ||
 		filepath.Dir(cfg.KubernetesLogSpoolDirectory) != r {
@@ -30,14 +30,20 @@ func RetireKubernetesLogCheckpointReceiver(ctx context.Context, cfg Config, pred
 		return err
 	}
 	b := handbackBinding(receiverUID, revision, pointer, nodeName, nodeUID)
+	if err := b.setScope(scope); err != nil {
+		return err
+	}
 	return receiver.retireForHandback(ctx, parent, core.Nodes(), b, cfg.KubernetesLogSpoolDirectory, cfg.KubernetesLogSpoolMaxBytes)
 }
 
 // RestoreKubernetesLogCheckpointCohort imports the exact privately transferred
 // final frontier. A failure after receiver retirement stays unselected until
 // the same handback can be resumed. The input directory is not a volume alias.
-func RestoreKubernetesLogCheckpointCohort(ctx context.Context, cfg Config, receiverName, seedDirectory, receiverUID, revision, pointer, nodeName, nodeUID string) error {
+func RestoreKubernetesLogCheckpointCohort(ctx context.Context, cfg Config, receiverName, seedDirectory, receiverUID, revision, pointer, nodeName, nodeUID string, scope ...string) error {
 	b := handbackBinding(receiverUID, revision, pointer, nodeName, nodeUID)
+	if err := b.setScope(scope); err != nil {
+		return err
+	}
 	if err := b.validate(); err != nil {
 		return err
 	}
@@ -69,14 +75,14 @@ func handbackBinding(receiverUID, revision, pointer, nodeName, nodeUID string) l
 
 func handbackBindingMatches(c logCheckpointCohort, parent, receiver string, b logCheckpointSeedBinding) bool {
 	return c.valid() && c.PredecessorName == parent && c.ReceiverName == receiver &&
-		c.ReceiverUID == b.LeaseUID && c.NodeName == b.NodeName && c.NodeUID == b.NodeUID
+		c.ReceiverUID == b.LeaseUID && c.NodeName == b.NodeName && c.NodeUID == b.NodeUID && c.Scope == b.Scope
 }
 
 func retiredForHandback(l *coordinationv1.Lease, c logCheckpointCohort, b logCheckpointSeedBinding) bool {
 	return l != nil && l.UID == b.LeaseUID && l.Spec.HolderIdentity != nil && *l.Spec.HolderIdentity == "" &&
 		l.Annotations[logCheckpointPointerAnnotation] == b.Pointer &&
 		l.Annotations[logCheckpointAnnotation] == "" &&
-		l.Annotations[logCheckpointCohortAnnotation] == logCheckpointCohortFormat &&
+		l.Annotations[logCheckpointCohortAnnotation] == logCohortFormat(c.version()) &&
 		l.Annotations[logCheckpointCohortCancelled] == c.authorityDigest() &&
 		l.Annotations[logCheckpointHandbackBinding] == cohortSeedFilename(b)
 }
@@ -118,7 +124,7 @@ func (r *logCheckpoint) retireForHandback(ctx context.Context, parent *logCheckp
 		return nil
 	}
 	matches := func(l *coordinationv1.Lease) bool {
-		return b.matchesReleasedLease(l) && l.Annotations[logCheckpointCohortAnnotation] == logCheckpointCohortFormat &&
+		return b.matchesReleasedLease(l) && l.Annotations[logCheckpointCohortAnnotation] == logCohortFormat(c.version()) &&
 			l.Annotations[logCheckpointHandbackBinding] == "" && l.Annotations[logCheckpointCohortCancelled] == ""
 	}
 	if !matches(live) {

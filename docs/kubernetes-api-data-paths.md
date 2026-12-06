@@ -164,6 +164,18 @@ retained volumes, and narrow read access to the node and predecessor Lease.
 The legacy payload limit is unchanged; the disk-only v2 format leaves
 additional bounded room for ownership metadata.
 
+For an explicit namespace receiver, pass the same final argument
+`--namespaces=fg-example,fugue-system` to every applicable stage, courier,
+import, withdrawal, grant, cancellation and handback command. The list must
+be exact, sorted, distinct and bounded to 32 namespaces. This selects the
+disk-only v3 authority format. The predecessor excludes only the exact
+namespace names on the bound node; new and unrelated namespaces remain on
+the incumbent. The receiver rejects both narrower and broader configuration
+and any additional label selector. A v2 whole-node grant is not valid for an
+explicit receiver. Have the v3 reader enabled on both sides and retain a
+v3-capable recovery image before allowing a v3 handoff. Check namespace-local
+LIST/WATCH grants, delivery receipts and fallback coverage before granting.
+
 Do not invoke activation until the declarative rollout can preserve the
 retained buffers, recover a failed second CAS and verify delivered coverage
 on the selected node. A v1 telemetry image cannot read v2 and must not be

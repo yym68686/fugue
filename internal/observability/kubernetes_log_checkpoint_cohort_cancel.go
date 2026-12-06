@@ -17,7 +17,7 @@ const cancelledLogCheckpointSeed = "cancelled"
 // CancelWithdrawnKubernetesLogCheckpointSource uses only the predecessor's
 // retained volume. The receiver Lease CAS authoritatively fences a racing
 // grant; restoring selection never relies on receiver disk availability.
-func CancelWithdrawnKubernetesLogCheckpointSource(ctx context.Context, namespace, predecessorName, sourceDirectory, receiverName, receiverUID, leaseUID, revision, pointer, nodeName, nodeUID string) error {
+func CancelWithdrawnKubernetesLogCheckpointSource(ctx context.Context, namespace, predecessorName, sourceDirectory, receiverName, receiverUID, leaseUID, revision, pointer, nodeName, nodeUID string, scope ...string) error {
 	if sourceDirectory == "" {
 		return errors.New("cohort cancellation requires the predecessor volume")
 	}
@@ -26,6 +26,9 @@ func CancelWithdrawnKubernetesLogCheckpointSource(ctx context.Context, namespace
 		return err
 	}
 	binding := logCheckpointSeedBinding{LeaseUID: types.UID(leaseUID), ResourceVersion: revision, Pointer: pointer, NodeName: nodeName, NodeUID: types.UID(nodeUID)}
+	if err := binding.setScope(scope); err != nil {
+		return err
+	}
 	return receiver.cancelCohort(ctx, predecessor, types.UID(receiverUID), binding, true)
 }
 
@@ -62,7 +65,7 @@ func (s *logCheckpoint) cancelCohort(ctx context.Context, predecessor *logCheckp
 	c := logCheckpointCohort{
 		NodeName: binding.NodeName, NodeUID: binding.NodeUID,
 		PredecessorName: predecessor.name, PredecessorUID: binding.LeaseUID,
-		ReceiverName: s.name, ReceiverUID: receiverUID, Seed: checkpointPayloadDigest(seed),
+		ReceiverName: s.name, ReceiverUID: receiverUID, Seed: checkpointPayloadDigest(seed), Scope: binding.Scope,
 	}
 	if !c.valid() {
 		return errors.New("log cohort cancellation identity is invalid")
