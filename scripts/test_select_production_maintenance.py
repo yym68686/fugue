@@ -108,8 +108,16 @@ class SelectionTests(unittest.TestCase):
 
     def test_platform_wildcard_selects_only_its_declared_renewal(self):
         before = self.base
+        self.write(plan.PLATFORM_WILDCARD_EXECUTOR[0], {'version': 1})
+        before = self.commit()
+        self.write(plan.PLATFORM_WILDCARD_SIGNER, {'generation': 1})
+        after = self.commit()
+        self.assertEqual(plan.select(before, after), {key: key == 'platform_wildcard' for key in self.outputs})
+        before = after
         for path in plan.PLATFORM_WILDCARD_EXECUTOR:
             self.write(path, {'version': 1})
+            if path == plan.PLATFORM_WILDCARD_EXECUTOR[0]:
+                self.write(path, {'version': 2})
             after = self.commit()
             self.assertEqual(plan.select(before, after), {key: key == 'platform_wildcard' for key in self.outputs})
             before = after

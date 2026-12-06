@@ -30,6 +30,7 @@ PLATFORM_WILDCARD_EXECUTOR = (
     'scripts/dns_platform_wildcard.sh',
     'scripts/verify_dns_configuration_revision.py',
 )
+PLATFORM_WILDCARD_SIGNER = ROOT + '/platform-wildcard/signer.json'
 DECLARATIONS = {
     'control_plane_cpu': ROOT + '/control-plane-cpu/weight.json',
     'expansion': ROOT + '/postgres-volume-expansion/recovery.json',
@@ -69,7 +70,8 @@ def select(before, after):
     selected['cnpg_retention'] = any(changes.get(path) in {'A', 'M'} for path in CNPG_RETENTION_EXECUTOR)
     selected['local_node_resources'] = any(changes.get(path) in {'A', 'M'} for path in LOCAL_NODE_RESOURCE_EXECUTOR)
     selected['platform_wildcard'] = (
-        any(changes.get(path) in {'A', 'M'} for path in PLATFORM_WILDCARD_EXECUTOR)
+        (any(changes.get(path) in {'A', 'M'} for path in PLATFORM_WILDCARD_EXECUTOR)
+         or PLATFORM_WILDCARD_SIGNER in changes)
         and bool(git('ls-tree', after, '--', PLATFORM_WILDCARD_EXECUTOR[0]).strip())
     )
     requests = {path: status for path, status in changes.items() if path.startswith(REQUESTS)}

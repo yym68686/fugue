@@ -52,8 +52,15 @@ zone prevents the overlay. Other queries and the normal release and readiness
 paths do not consult the lease.
 
 This is a reader capability, not a renewal publisher or transport handoff.
-Activation separately needs a protected signer, a namespace-scoped data
-projection, and a verified rollout that preserves existing authority and
-connections. Do not pass a platform artifact signing key as the lease signer,
+An explicit initial `signer.json` declaration selects provisioning alone in
+the wildcard lane. It does not order a certificate or write cluster state.
+It generates a dedicated Ed25519 key in the runner's private state directory,
+or reads the already provisioned generation. Only the public key and workflow
+revision are reported, after successful sign/verify on an expired synthetic
+lease for a reserved name. Scheduled renewal does not provision or rotate keys.
+Before activation, pin that public key in the reader and writer declarations.
+Activation still needs a namespace-scoped data projection and a verified
+rollout that preserves existing authority and connections. Do not pass a
+platform artifact signing key as the lease signer,
 rewrite the serving checkpoint, or use the lease as a health check for
 selecting a DNS backend.

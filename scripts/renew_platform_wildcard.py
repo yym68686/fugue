@@ -254,8 +254,9 @@ def fence(declaration, revision):
     if not re.fullmatch(r"[a-f0-9]{40}", revision) or capture(["git", "rev-parse", "HEAD"]).stdout.decode().strip() != revision:
         raise RenewalError("renewal checkout does not match the requested release")
     result = capture(["git", "fetch", "--no-tags", "origin", "main"], timeout=45)
-    inputs = [str(relative), "scripts/renew_platform_wildcard.py", "scripts/dns_platform_wildcard.sh",
-              "scripts/verify_dns_configuration_revision.py"]
+    inputs = [str(relative), str(relative.with_name("renewal.json")), str(relative.with_name("signer.json")),
+              "scripts/renew_platform_wildcard.py", "scripts/dns_platform_wildcard.sh",
+              "scripts/verify_dns_configuration_revision.py", "scripts/platform_acme_signer.py"]
     if result.returncode or capture(["git", "diff", "--quiet", revision, "FETCH_HEAD", "--", *inputs]).returncode:
         raise RenewalError("current main no longer proves this exact renewal declaration")
     from scripts.verify_dns_configuration_revision import workflow_projection
@@ -372,10 +373,36 @@ def renew(declaration, revision, home):
     raise RenewalError("published certificate has not converged to serving HTTPS and authoritative DNS")
 
 
+def bootstrap_signer(declaration, revision, base, home):
+    """Initial explicit signer declaration; never issue a certificate on this path."""
+    if not base:
+        return False
+    if (not re.fullmatch(r"[a-f0-9]{40}", base) or
+            capture(["git", "merge-base", "--is-ancestor", base, revision]).returncode):
+        raise RenewalError("signer operation requires the exact push predecessor")
+    signer = declaration.with_name("signer.json")
+    paths = [str(x.relative_to(Path.cwd())) for x in (signer, declaration)]
+    diff = capture(["git", "diff", "--name-status", "--no-renames", base, revision, "--", *paths])
+    if diff.returncode:
+        raise RenewalError("unable to select exact signer declaration")
+    changes = diff.stdout.decode().splitlines()
+    if not any(line.endswith("\t" + paths[0]) for line in changes):
+        return False
+    if changes != ["A\t" + paths[0]]:
+        raise RenewalError("initial signer provisioning must be isolated from renewal and cannot rotate or delete a key")
+    config(declaration)
+    fence(signer, revision)
+    from scripts.platform_acme_signer import provision_and_attest
+    receipt = provision_and_attest(home / "signer", json.loads(signer.read_text()))
+    print(json.dumps({**receipt, "revision": revision}), flush=True)
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("declaration", nargs="?", type=Path)
     parser.add_argument("--revision")
+    parser.add_argument("--base")
     parser.add_argument("--home", type=Path)
     parser.add_argument("--hook", nargs=3, metavar=("ACTION", "NAME", "VALUE"))
     args = parser.parse_args()
@@ -395,7 +422,9 @@ def main():
                 raise RenewalError("the ACME home is not private to the release runner")
             with (args.home / ".renewal.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                renew(args.declaration.resolve(), args.revision, args.home.resolve())
+                declaration, home = args.declaration.resolve(), args.home.resolve()
+                if not bootstrap_signer(declaration, args.revision, args.base, home):
+                    renew(declaration, args.revision, home)
     except RenewalError as error:
         parser.exit(1, f"Platform wildcard renewal: {error}\n")
     except (ValueError, TypeError, AttributeError, KeyError, OSError, subprocess.SubprocessError, http.client.HTTPException):
