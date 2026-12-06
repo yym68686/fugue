@@ -74,6 +74,9 @@ type logCheckpoint struct {
 	// Maximum interval until the pre-read checkpoint CAS, including its
 	// API request budget. Zero retains the unconditional acquire renewal.
 	preReadBudget time.Duration
+	// Successful same-pointer saves that needed neither a pointer CAS nor
+	// renewal. Only the collector goroutine reads or changes this value.
+	unchangedDiskSaves uint64
 }
 
 func newLogCheckpoint(client coordinationclient.LeaseInterface, namespace, name string) (*logCheckpoint, error) {
@@ -281,6 +284,16 @@ func (s *logCheckpoint) save(ctx context.Context, state logCheckpointState, now 
 			pointer, writeErr := s.stageDiskCheckpoint(current, raw)
 			if writeErr != nil {
 				return writeErr
+			}
+			if !release && pointer == live.Annotations[logCheckpointPointerAnnotation] &&
+				live.Spec.HolderIdentity != nil && *live.Spec.HolderIdentity == s.holder &&
+				s.preReadBudget > 0 && !kubelease.Expired(*live, now.Add(s.preReadBudget)) {
+				// The locked read already verified the latest revision,
+				// ownership, and the bytes at the committed pointer. Do not
+				// rewrite an identical Lease while its authority covers the
+				// next bounded cycle. A due renewal or release still uses CAS.
+				s.unchangedDiskSaves++
+				return nil
 			}
 			current.Annotations[logCheckpointPointerAnnotation] = pointer
 			delete(current.Annotations, logCheckpointAnnotation)
@@ -490,6 +503,7 @@ func (c *kubernetesLogCollector) saveCheckpoint(ctx context.Context, release boo
 	if err := c.checkpoint.save(ctx, state, c.logNow(), release); err != nil {
 		return fmt.Errorf("save Kubernetes log checkpoint: %w", err)
 	}
+	c.pipeline.kubernetesLogUnchangedDiskSaves.Store(c.checkpoint.unchangedDiskSaves)
 	// Adopt the bounded durable representation only after the CAS succeeds.
 	// Inactive sources with no pending/failed export may leave the identity
 	// cache: their exact hashed position or the conservative floor survives.

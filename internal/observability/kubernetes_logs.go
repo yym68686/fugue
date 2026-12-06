@@ -41,6 +41,7 @@ type kubernetesLogCollector struct {
 	pipeline       *Pipeline
 	client         kubernetes.Interface
 	nodeReader     *nodeLogReader
+	podInventory   *logPodInventory
 	deduper        *logLineDeduper
 	cursorsMu      sync.Mutex
 	cursors        map[string]kubernetesLogCursor
@@ -154,6 +155,27 @@ func newKubernetesLogCollectorWithClient(p *Pipeline, client kubernetes.Interfac
 }
 
 func (c *kubernetesLogCollector) run() {
+	if c.nodeReader != nil && !c.pipeline.cfg.KubernetesLogOtherNodesViaAPI && !c.pipeline.cfg.KubernetesLogSpoolDrainOnly {
+		// A node-local reader pins payloads to the observed Pod UID. Keep
+		// synchronous discovery for the legacy API log endpoint, which is
+		// addressed only by Pod name.
+		cfg := c.pipeline.cfg
+		opts := c.logPodListOptions(cfg.KubernetesLogLabelSelector)
+		c.podInventory = &logPodInventory{}
+		ctx, stop := context.WithCancel(c.pipeline.ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			c.podInventory.run(ctx, c.client.CoreV1().Pods(""), opts, func(pod *corev1.Pod) bool {
+				return pod.Spec.NodeName == cfg.KubernetesLogNodeName &&
+					kubernetesLogNamespaceAllowed(pod.Namespace, cfg.KubernetesLogNamespaces, cfg.KubernetesLogNamespacePrefixes)
+			}, func(err error) {
+				c.pipeline.kubernetesLogErrors.Add(1)
+				c.pipeline.recordError(err)
+			})
+		}()
+		defer func() { stop(); <-done }()
+	}
 	if c.checkpoint == nil {
 		c.runCollectionLoop(func(ctx context.Context) { c.collectOnce(ctx) })
 		return
@@ -572,30 +594,24 @@ type kubernetesLogInventory struct {
 	unstartedPods int
 }
 
+func (c *kubernetesLogCollector) logPodListOptions(labelSelector string) metav1.ListOptions {
+	cfg := c.pipeline.cfg
+	opts := metav1.ListOptions{Limit: 500, LabelSelector: strings.TrimSpace(labelSelector)}
+	if cfg.KubernetesLogNodeName != "" && !cfg.KubernetesLogOtherNodesViaAPI {
+		opts.FieldSelector = fields.OneTermEqualSelector("spec.nodeName", cfg.KubernetesLogNodeName).String()
+	}
+	return opts
+}
+
 func (c *kubernetesLogCollector) kubernetesLogTargets(ctx context.Context, labelSelector string) ([]kubernetesLogTarget, kubernetesLogInventory, bool) {
 	cfg := c.pipeline.cfg
-	listOptions := metav1.ListOptions{Limit: 500}
-	nodeOnly := cfg.KubernetesLogNodeName != "" && !cfg.KubernetesLogOtherNodesViaAPI
-	if nodeOnly {
-		listOptions.FieldSelector = fields.OneTermEqualSelector("spec.nodeName", cfg.KubernetesLogNodeName).String()
-	}
-	if labelSelector = strings.TrimSpace(labelSelector); labelSelector != "" {
-		listOptions.LabelSelector = labelSelector
-	}
+	listOptions := c.logPodListOptions(labelSelector)
+	nodeOnly := listOptions.FieldSelector != ""
 	c.deduper.Prune(time.Now().UTC().Add(-kubernetesLogDedupWindow))
 	inventory := kubernetesLogInventory{}
 	targets := []kubernetesLogTarget{}
-	for {
-		pods, err := c.client.CoreV1().Pods("").List(ctx, listOptions)
-		if err != nil {
-			if ctx.Err() == nil {
-				c.pipeline.kubernetesLogErrors.Add(1)
-				c.pipeline.recordError(fmt.Errorf("list Kubernetes pods for log collection: %w", err))
-			}
-			return nil, inventory, false
-		}
-		for i := range pods.Items {
-			pod := pods.Items[i]
+	addPods := func(pods []corev1.Pod) {
+		for _, pod := range pods {
 			if nodeOnly && pod.Spec.NodeName != cfg.KubernetesLogNodeName {
 				continue
 			}
@@ -626,10 +642,29 @@ func (c *kubernetesLogCollector) kubernetesLogTargets(ctx context.Context, label
 				inventory.unstartedPods++
 			}
 		}
-		if pods.Continue == "" {
-			break
+	}
+	if c.podInventory != nil {
+		pods, err := c.podInventory.snapshot()
+		if err != nil {
+			return nil, inventory, false
 		}
-		listOptions.Continue = pods.Continue
+		addPods(pods)
+	} else {
+		for {
+			pods, err := c.client.CoreV1().Pods("").List(ctx, listOptions)
+			if err != nil {
+				if ctx.Err() == nil {
+					c.pipeline.kubernetesLogErrors.Add(1)
+					c.pipeline.recordError(fmt.Errorf("list Kubernetes pods for log collection: %w", err))
+				}
+				return nil, inventory, false
+			}
+			addPods(pods.Items)
+			if pods.Continue == "" {
+				break
+			}
+			listOptions.Continue = pods.Continue
+		}
 	}
 	sort.Slice(targets, func(i, j int) bool { return logTargetKey(targets[i]) < logTargetKey(targets[j]) })
 	return targets, inventory, true

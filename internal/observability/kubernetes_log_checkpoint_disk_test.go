@@ -19,6 +19,53 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
+func TestLogCheckpointSkipsOnlyVerifiedUnchangedDiskUpdates(t *testing.T) {
+	now := time.Now().UTC()
+	ctx := t.Context()
+	api := &checkpointLeaseAPI{}
+	owner := checkpointStore(t, api)
+	state, acquired, err := owner.acquire(ctx, now)
+	if err != nil || !acquired {
+		t.Fatal(acquired, err)
+	}
+	owner.directory = t.TempDir()
+	owner.preReadBudget = 20 * time.Second
+	if err := owner.save(ctx, state, now, false); err != nil {
+		t.Fatal(err)
+	}
+	first := api.revision
+	if err := owner.save(ctx, state, now.Add(5*time.Second), false); err != nil ||
+		api.revision != first || owner.unchangedDiskSaves != 1 {
+		t.Fatalf("identical bytes rewrote a valid Lease: revision=%d err=%v", api.revision, err)
+	}
+	slot, _, err := logCheckpointSlot(api.lease.Annotations[logCheckpointPointerAnnotation])
+	if err != nil {
+		t.Fatal(err)
+	}
+	filename := filepath.Join(owner.directory, "positions-"+slot+".json")
+	if err := os.WriteFile(filename, []byte("broken"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.save(ctx, state, now.Add(7*time.Second), false); err == nil ||
+		api.revision != first || owner.unchangedDiskSaves != 1 {
+		t.Fatal("a missing or corrupt committed file must not be hidden by skip")
+	}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filename, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.save(ctx, state, now.Add(41*time.Second), false); err != nil || api.revision != first+1 {
+		t.Fatalf("due renewal did not perform CAS: revision=%d err=%v", api.revision, err)
+	}
+	if err := owner.save(ctx, state, now.Add(42*time.Second), true); err != nil || api.revision != first+2 ||
+		api.lease.Spec.HolderIdentity == nil || *api.lease.Spec.HolderIdentity != "" {
+		t.Fatalf("release did not perform CAS: revision=%d err=%v", api.revision, err)
+	}
+}
+
 func TestLogCheckpointV2RetainsFullLegacyProgressWithCohortMetadata(t *testing.T) {
 	now := time.Now().UTC()
 	api, owner, state, binding := cohortSeedFixture(t, now)

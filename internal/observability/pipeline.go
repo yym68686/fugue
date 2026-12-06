@@ -122,36 +122,37 @@ type telemetryTenantMeterSnapshot struct {
 }
 
 type Pipeline struct {
-	exportObservations             exportObservations
-	sourceObservationMu            sync.Mutex
-	sourceObservations             map[string]logSourceObservation
-	sourceObservationEvicted       uint64
-	sourceObservationCycle         logCycleObservation
-	sourceInventoryObservedAt      time.Time
-	sourceInventoryTargetCount     int
-	sourceGapReceipts              []logGapObservation
-	sourceGapReceiptTotal          uint64
-	sourceGapReceiptEvicted        uint64
-	sourceCheckpoint               logCheckpointObservation
-	kubernetesLogCycleMillis       atomic.Int64
-	kubernetesLogBacklogMillis     atomic.Int64
-	kubernetesLogDeferredTargets   atomic.Int64
-	kubernetesLogCursorGaps        atomic.Uint64
-	kubernetesLogLocalLines        atomic.Uint64
-	kubernetesLogAPILines          atomic.Uint64
-	kubernetesLogRotationReplays   atomic.Uint64
-	kubernetesLogBackoffSkips      atomic.Uint64
-	kubernetesLogBackoffNodes      atomic.Int64
-	kubernetesLogAdmissionDeferred atomic.Uint64
-	kubernetesLogDiscoveryComplete atomic.Int64
-	kubernetesLogEligiblePods      atomic.Int64
-	kubernetesLogEligibleTargets   atomic.Int64
-	kubernetesLogUnstartedPods     atomic.Int64
-	kubernetesLogSelectedPods      atomic.Int64
-	kubernetesLogSelectedTargets   atomic.Int64
-	kubernetesLogReads             atomic.Int64
-	kubernetesLogBackoffTargets    atomic.Int64
-	kubernetesLogMaxWaitMillis     atomic.Int64
+	exportObservations              exportObservations
+	sourceObservationMu             sync.Mutex
+	sourceObservations              map[string]logSourceObservation
+	sourceObservationEvicted        uint64
+	sourceObservationCycle          logCycleObservation
+	sourceInventoryObservedAt       time.Time
+	sourceInventoryTargetCount      int
+	sourceGapReceipts               []logGapObservation
+	sourceGapReceiptTotal           uint64
+	sourceGapReceiptEvicted         uint64
+	sourceCheckpoint                logCheckpointObservation
+	kubernetesLogCycleMillis        atomic.Int64
+	kubernetesLogBacklogMillis      atomic.Int64
+	kubernetesLogDeferredTargets    atomic.Int64
+	kubernetesLogCursorGaps         atomic.Uint64
+	kubernetesLogLocalLines         atomic.Uint64
+	kubernetesLogAPILines           atomic.Uint64
+	kubernetesLogRotationReplays    atomic.Uint64
+	kubernetesLogBackoffSkips       atomic.Uint64
+	kubernetesLogBackoffNodes       atomic.Int64
+	kubernetesLogAdmissionDeferred  atomic.Uint64
+	kubernetesLogDiscoveryComplete  atomic.Int64
+	kubernetesLogUnchangedDiskSaves atomic.Uint64
+	kubernetesLogEligiblePods       atomic.Int64
+	kubernetesLogEligibleTargets    atomic.Int64
+	kubernetesLogUnstartedPods      atomic.Int64
+	kubernetesLogSelectedPods       atomic.Int64
+	kubernetesLogSelectedTargets    atomic.Int64
+	kubernetesLogReads              atomic.Int64
+	kubernetesLogBackoffTargets     atomic.Int64
+	kubernetesLogMaxWaitMillis      atomic.Int64
 
 	cfg                    Config
 	logger                 *log.Logger
@@ -671,6 +672,7 @@ func (p *Pipeline) PrometheusMetrics() string {
 	checkpoint := p.sourceCheckpoint
 	p.sourceObservationMu.Unlock()
 	if p.cfg.LogCheckpointName != "" && p.cfg.KubernetesLogsEnabled {
+		writeMetric("fugue_telemetry_pipeline_kubernetes_log_checkpoint_unchanged_disk_saves_total", p.kubernetesLogUnchangedDiskSaves.Load())
 		lastSaved := int64(0)
 		if !checkpoint.LastSavedAt.IsZero() {
 			lastSaved = checkpoint.LastSavedAt.Unix()
