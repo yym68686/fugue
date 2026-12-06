@@ -61,6 +61,34 @@ func TestTransferExpiryPostgreSQLAdapterFencesAndRetries(t *testing.T) {
 			'[{"object_key":"blob","upload_id":"old-upload","upload_mode":"multipart","upload_url":"unused"}]',
 			now()-interval '40 days',now()-interval '32 days',now()-interval '32 days'),
 			($3,'fixture','download','running','cli','null',now()-interval '40 days',now()-interval '31 days',NULL)`, item, original, other)
+	var calls atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodDelete || r.URL.Path != "/fixture-bucket/original/blob" ||
+			r.URL.Query().Get("uploadId") != "old-upload" {
+			t.Errorf("unexpected cleanup request: %s %s", r.Method, r.URL)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/xml")
+		w.WriteHeader(http.StatusNotFound)
+		fmt.Fprint(w, "<Error><Code>NoSuchUpload</Code></Error>")
+	}))
+	defer provider.Close()
+	originalBackend := model.DataBackend{ID: original, Provider: model.DataBackendProviderS3, Region: "us-east-1",
+		Bucket: "fixture-bucket", Endpoint: provider.URL, Prefix: "original",
+		Capabilities: model.DataBackendCapabilities{S3Compatible: true},
+		Credentials:  model.DataBackendCredentials{AccessKeyID: "fixture-key", SecretAccessKey: "fixture-secret"}}
+	placement, err := multipartPlacementCommitment(originalBackend, "blob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recorded bool
+	if err := admin.QueryRowContext(ctx, `SELECT fugue_workspace_upload_origin.record_v1(id,updated_at,jsonb_build_array(
+		jsonb_build_object('object_key','blob','upload_id','old-upload','placement_sha256',$2::text)))
+		FROM public.fugue_data_transfers WHERE id=$1`, item, placement).Scan(&recorded); err != nil || !recorded {
+		t.Fatalf("recorded original upload=%v: %v", recorded, err)
+	}
 	seed := func(id string, write bool) {
 		exec(`INSERT INTO public.fugue_storage_maintenance_jobs(id,kind,scope_id,status,updated_at,body)
 			VALUES($1,'transfer-expiry','','queued',now(),jsonb_build_object('id',$1::text,
@@ -93,16 +121,19 @@ func TestTransferExpiryPostgreSQLAdapterFencesAndRetries(t *testing.T) {
 		}
 	}
 	denied("SELECT fugue_workspace_transfer_expiry.list_v1(NULL,NULL,NULL)")
-	exec("GRANT USAGE ON SCHEMA fugue_workspace_maintenance,fugue_workspace_transfer_expiry TO " + role)
+	exec("GRANT USAGE ON SCHEMA fugue_workspace_maintenance,fugue_workspace_transfer_expiry,fugue_workspace_upload_origin TO " + role)
 	exec(`GRANT EXECUTE ON FUNCTION fugue_workspace_maintenance.owner_v1(),
 		fugue_workspace_maintenance.next_transfer_expiry_v1(text),
 		fugue_workspace_maintenance.finish_transfer_expiry_v1(text,timestamptz,uuid,text,text,jsonb),
 		fugue_workspace_transfer_expiry.list_v1(text,timestamptz,uuid),
 		fugue_workspace_transfer_expiry.prepare_v1(text,timestamptz,uuid,text,timestamptz),
-		fugue_workspace_transfer_expiry.clear_v1(text,timestamptz,uuid,text,timestamptz) TO ` + role)
+		fugue_workspace_transfer_expiry.clear_v1(text,timestamptz,uuid,text,timestamptz),
+		fugue_workspace_upload_origin.resolve_v1(text,timestamptz,uuid,text,timestamptz,text,text) TO ` + role)
 	denied("SELECT plan_blobs_json FROM public.fugue_data_transfers")
 	denied("SELECT ciphertext FROM public.fugue_data_backend_secrets")
 	denied("SELECT fugue_workspace_transfer_expiry.claim_v1(NULL,NULL,NULL,true)")
+	denied("SELECT placement_sha256 FROM fugue_workspace_upload_origin.uploads")
+	denied("SELECT fugue_workspace_upload_origin.record_v1(NULL,NULL,'[]')")
 
 	readTransfer := func() (state, code string, handles int) {
 		t.Helper()
@@ -193,30 +224,27 @@ func TestTransferExpiryPostgreSQLAdapterFencesAndRetries(t *testing.T) {
 	if err := admin.QueryRowContext(ctx, "SELECT status FROM public.fugue_data_transfers WHERE id=$1", other).Scan(&otherStatus); err != nil || otherStatus != "canceled" {
 		t.Fatalf("transfer with a nil plan was not canceled: %s, %v", otherStatus, err)
 	}
-	var calls atomic.Int32
-	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodDelete || r.URL.Path != "/fixture-bucket/original/blob" ||
-			r.URL.Query().Get("uploadId") != "old-upload" {
-			t.Errorf("unexpected cleanup request: %s %s", r.Method, r.URL)
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		calls.Add(1)
-		w.Header().Set("Content-Type", "application/xml")
-		w.WriteHeader(http.StatusNotFound)
-		fmt.Fprint(w, "<Error><Code>NoSuchUpload</Code></Error>")
-	}))
-	defer provider.Close()
+	reconfigured := true
 	store.Resolve = func(_ context.Context, upload OriginalUpload) (model.DataBackend, error) {
 		if upload.TransferID != item || upload.BackendID != original || upload.TenantID != "" || upload.CreatedAt.IsZero() {
 			t.Fatalf("unexpected original upload identity: %+v", upload)
 		}
-		return model.DataBackend{ID: original, Provider: model.DataBackendProviderS3, Region: "us-east-1",
-			Bucket: "fixture-bucket", Endpoint: provider.URL, Prefix: "original",
-			Capabilities: model.DataBackendCapabilities{S3Compatible: true},
-			Credentials:  model.DataBackendCredentials{AccessKeyID: "fixture-key", SecretAccessKey: "fixture-secret"}}, nil
+		backend := originalBackend
+		if reconfigured {
+			backend.Prefix = "different-prefix"
+		}
+		return backend, nil
 	}
-	exec(`UPDATE public.fugue_storage_maintenance_jobs SET body=jsonb_set(body,'{retry_at}',to_jsonb(now()-interval '1 second')) WHERE id=$1`, execute)
+	makeRetryDue := func() {
+		exec(`UPDATE public.fugue_storage_maintenance_jobs SET body=jsonb_set(body,'{retry_at}',to_jsonb(now()-interval '1 second')) WHERE id=$1`, execute)
+	}
+	makeRetryDue()
+	run(ErrIncomplete, ExecuteTransferExpiry(store))
+	if state, code, handles := readTransfer(); state != "canceled" || code != "idle_retired" || handles != 1 || calls.Load() != 0 {
+		t.Fatalf("same backend ID with a different location reached the provider: %s, %s, %d, calls=%d", state, code, handles, calls.Load())
+	}
+	reconfigured = false
+	makeRetryDue()
 	run(nil, ExecuteTransferExpiry(store))
 	if state, code, handles := readTransfer(); state != "canceled" || code != "idle_retired" || handles != 0 || calls.Load() != 1 {
 		t.Fatalf("retry did not clear exactly the original handle: %s, %s, %d, calls=%d", state, code, handles, calls.Load())

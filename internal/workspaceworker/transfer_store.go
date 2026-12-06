@@ -2,6 +2,7 @@ package workspaceworker
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"strings"
 	"time"
@@ -14,11 +15,12 @@ const (
 	listIdleTransfersQuery = "SELECT fugue_workspace_transfer_expiry.list_v1($1,$2,$3)"
 	prepareIdleQuery       = "SELECT fugue_workspace_transfer_expiry.prepare_v1($1,$2,$3,$4,$5)"
 	clearIdleQuery         = "SELECT fugue_workspace_transfer_expiry.clear_v1($1,$2,$3,$4,$5)"
+	resolveUploadQuery     = "SELECT fugue_workspace_upload_origin.resolve_v1($1,$2,$3,$4,$5,$6,$7)"
 )
 
-// OriginalUpload identifies what must be proven about a transfer before
-// touching its provider. BackendID is the historic transfer target, not proof
-// of a physical address: a backend ID can outlive its bucket or prefix.
+// OriginalUpload identifies the historic transfer for a separate credential
+// source. BackendID is not proof of a physical address; the claimed SQL
+// session must also prove an exact multipart handle's placement.
 type OriginalUpload struct {
 	TransferID string
 	TenantID   string
@@ -26,14 +28,13 @@ type OriginalUpload struct {
 	CreatedAt  time.Time
 }
 
-// ResolveOriginalUpload must prove the original endpoint, bucket and prefix
-// and obtain separate cleanup credentials scoped to them. It must reject
-// unknown historical records, and must not use the API's key or current
-// workspace/backend as evidence. No production resolver is configured yet.
+// ResolveOriginalUpload obtains independent cleanup credentials. It must not
+// use the API's key or grant broader permissions. The adapter checks the
+// returned backend against every durable placement before using it.
 type ResolveOriginalUpload func(context.Context, OriginalUpload) (model.DataBackend, error)
 
 // PostgreSQLTransferExpiry uses only the claimed worker connection. The
-// worker role requires execution of three specific routines, not table access.
+// worker role requires execution of specific routines, not table access.
 type PostgreSQLTransferExpiry struct {
 	Resolve ResolveOriginalUpload
 }
@@ -113,11 +114,27 @@ func (s PostgreSQLTransferExpiry) PrepareIdleTransfer(ctx context.Context, claim
 			record.BackendID == "" || record.CreatedAt.IsZero() {
 			return TransferCleanup{}, ErrIncomplete
 		}
+		placements := make([]string, len(cleanup.Multipart))
+		for i, handle := range cleanup.Multipart {
+			var placement sql.NullString
+			err := query(ctx, claim.conn, resolveUploadQuery, claim.Job.ID, claim.Job.UpdatedAt, claim.token,
+				candidate.ID, record.UpdatedAt, handle.ObjectKey, handle.UploadID).Scan(&placement)
+			if err != nil || !placement.Valid || len(placement.String) != 64 {
+				return TransferCleanup{}, ErrIncomplete
+			}
+			placements[i] = placement.String
+		}
 		backend, err := s.Resolve(ctx, OriginalUpload{
 			TransferID: candidate.ID, TenantID: record.TenantID, BackendID: record.BackendID, CreatedAt: record.CreatedAt,
 		})
 		if err != nil || backend.ID != record.BackendID || (backend.TenantID != "" && backend.TenantID != record.TenantID) {
 			return TransferCleanup{}, ErrIncomplete
+		}
+		for i, handle := range cleanup.Multipart {
+			got, err := multipartPlacementCommitment(backend, handle.ObjectKey)
+			if err != nil || got != placements[i] {
+				return TransferCleanup{}, ErrIncomplete
+			}
 		}
 		cleanup.Backend = backend
 	}
