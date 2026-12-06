@@ -248,7 +248,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		workflowFiles = append(workflowFiles, entry.Name())
 	}
 	sort.Strings(workflowFiles)
-	if !reflect.DeepEqual(workflowFiles, []string{"build-cli.yml", "ci.yml", "daily-audit.yml", "origin-vip-rehearsal.yml", "postgres-cold-rehearsal.yml", "release-cli.yml"}) {
+	if !reflect.DeepEqual(workflowFiles, []string{"build-cli.yml", "ci.yml", "daily-audit.yml", "log-cohort-rehearsal.yml", "node-file-rehearsal.yml", "origin-vip-rehearsal.yml", "postgres-cold-rehearsal.yml", "release-cli.yml"}) {
 		t.Fatalf("legacy or parallel production workflow remains reachable: %v", workflowFiles)
 	}
 
@@ -294,33 +294,66 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		t.Fatalf("invalid VIP rehearsal workflow: %v", err)
 	}
 	checkActionPins(rehearsal.Content[0])
-	coldRaw, err := os.ReadFile("../../.github/workflows/postgres-cold-rehearsal.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var coldDoc yaml.Node
-	if err := yaml.Unmarshal(coldRaw, &coldDoc); err != nil || len(coldDoc.Content) != 1 {
-		t.Fatalf("invalid PostgreSQL cold-copy rehearsal: %v", err)
-	}
-	coldRoot := coldDoc.Content[0]
-	checkActionPins(coldRoot)
-	if keys := yamlMappingKeys(t, coldRoot); !reflect.DeepEqual(keys, []string{"jobs", "name", "on", "permissions"}) {
-		t.Fatalf("cold-copy rehearsal must use only its isolated workflow scope: %v", keys)
-	}
-	coldPermissions := yamlMappingValue(t, coldRoot, "permissions")
-	if keys := yamlMappingKeys(t, coldPermissions); !reflect.DeepEqual(keys, []string{"contents"}) ||
-		yamlMappingValue(t, coldPermissions, "contents").Value != "read" {
-		t.Fatal("cold-copy rehearsal requires only read access to the repository")
-	}
-	coldJobs := yamlMappingValue(t, coldRoot, "jobs")
-	if keys := yamlMappingKeys(t, coldJobs); !reflect.DeepEqual(keys, []string{"cold_copy_across_nodes"}) {
-		t.Fatalf("unexpected cold-copy rehearsal jobs: %v", keys)
-	}
-	coldJob := yamlMappingValue(t, coldJobs, "cold_copy_across_nodes")
-	if keys := yamlMappingKeys(t, coldJob); !reflect.DeepEqual(keys, []string{"runs-on", "steps", "timeout-minutes"}) ||
-		yamlMappingValue(t, coldJob, "runs-on").Value != "ubuntu-latest" ||
-		strings.Contains(string(coldRaw), "secrets.") || strings.Contains(string(coldRaw), "deploy-declarative-component") {
-		t.Fatal("cold-copy rehearsal may not receive production credentials, runners, or deploy actions")
+	for _, rehearsal := range []struct{ file, job string }{
+		{"log-cohort-rehearsal.yml", "retained_log_handoff"},
+		{"node-file-rehearsal.yml", "isolated_file_operations"},
+		{"postgres-cold-rehearsal.yml", "cold_copy_across_nodes"},
+	} {
+		t.Run(rehearsal.file, func(t *testing.T) {
+			raw, err := os.ReadFile("../../.github/workflows/" + rehearsal.file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var doc yaml.Node
+			if err := yaml.Unmarshal(raw, &doc); err != nil || len(doc.Content) != 1 {
+				t.Fatalf("invalid rehearsal: %v", err)
+			}
+			root := doc.Content[0]
+			checkActionPins(root)
+			if keys := yamlMappingKeys(t, root); !reflect.DeepEqual(keys, []string{"jobs", "name", "on", "permissions"}) {
+				t.Fatalf("rehearsal must use only its isolated workflow scope: %v", keys)
+			}
+			permissions := yamlMappingValue(t, root, "permissions")
+			if keys := yamlMappingKeys(t, permissions); !reflect.DeepEqual(keys, []string{"contents"}) ||
+				yamlMappingValue(t, permissions, "contents").Value != "read" {
+				t.Fatal("rehearsal requires only read access to the repository")
+			}
+			triggers := yamlMappingValue(t, root, "on")
+			for _, event := range yamlMappingKeys(t, triggers) {
+				switch event {
+				case "push", "pull_request", "workflow_dispatch":
+				default:
+					t.Fatalf("unexpected rehearsal trigger: %s", event)
+				}
+			}
+			jobs := yamlMappingValue(t, root, "jobs")
+			if keys := yamlMappingKeys(t, jobs); !reflect.DeepEqual(keys, []string{rehearsal.job}) {
+				t.Fatalf("unexpected rehearsal jobs: %v", keys)
+			}
+			job := yamlMappingValue(t, jobs, rehearsal.job)
+			if keys := yamlMappingKeys(t, job); !reflect.DeepEqual(keys, []string{"runs-on", "steps", "timeout-minutes"}) ||
+				yamlMappingValue(t, job, "runs-on").Value != "ubuntu-latest" ||
+				strings.Contains(string(raw), "secrets.") || strings.Contains(string(raw), "secrets[") {
+				t.Fatal("rehearsal may not receive production credentials, environments, or runners")
+			}
+			for _, step := range yamlMappingValue(t, job, "steps").Content {
+				for i := 0; i+1 < len(step.Content); i += 2 {
+					if step.Content[i].Value != "uses" {
+						continue
+					}
+					action, _, _ := strings.Cut(step.Content[i+1].Value, "@")
+					switch action {
+					case "actions/checkout":
+						if yamlMappingValue(t, yamlMappingValue(t, step, "with"), "persist-credentials").Value != "false" {
+							t.Fatal("rehearsal checkout must not persist repository credentials")
+						}
+					case "actions/setup-go":
+					default:
+						t.Fatalf("unapproved action in isolated rehearsal: %s", action)
+					}
+				}
+			}
+		})
 	}
 	on := yamlMappingValue(t, root, "on")
 	triggerKeys := yamlMappingKeys(t, on)
