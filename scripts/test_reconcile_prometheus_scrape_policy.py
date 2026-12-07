@@ -55,8 +55,12 @@ class ScrapePolicyTest(unittest.TestCase):
                     return [{}] if stable else []
                 if "label_replace" not in expr:
                     return [{}] if freshness else []
-                label = "fixture" if full_series or "direct_mtls" not in expr else "different-container"
-                return [{"metric": {"fugue_verify_metric": "container_metric", "node": "node", "container": label}}]
+                self.assertIn('and ignoring(job,transport)', expr)
+                self.assertIn('fugue_verify_metric", "$1", "__name__"', expr)
+                self.assertIn('count(label_replace(last_over_time', expr)
+                self.assertIn('transport="direct_mtls"}[135s]', expr)
+                self.assertTrue(expr.endswith(" > 0"))
+                return [{"metric": {}, "value": [0, "12"]}] if full_series else []
             node = {"kind": "Node", "metadata": {"name": "node", "uid": actual_uid},
                     "status": {"conditions": [{"type": "Ready", "status": "True"}]}}
             targets = [{"scrapePool": CADVISOR_PROXY_JOB, "labels": {"node": "another-node"}}]

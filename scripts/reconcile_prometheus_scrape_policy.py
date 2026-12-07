@@ -28,6 +28,23 @@ CADVISOR_DROP_END = "      # END Fugue cAdvisor direct cutover\n"
 CADVISOR_DROP_LABEL = "__meta_kubernetes_node_name"
 
 
+def compare_recent_proxy_series(proxy, legacy, direct):
+    # PromQL matching does not include __name__ by default. Copy the
+    # metric name to an ordinary label before ignoring only transport labels.
+    # last_over_time bounds evidence to real samples in the comparison window;
+    # a stale instant series or the evaluation timestamp cannot pass it.
+    def recent(selector):
+        return ('label_replace(last_over_time({__name__=~".+",' + selector + '}[135s]), '
+                '"fugue_verify_metric", "$1", "__name__", "(.+)")')
+
+    old, new = recent(legacy), recent(direct)
+    expression = f"(count({old} and ignoring(job,transport) {new}) == count({old})) > 0"
+    evidence = query_prometheus(proxy, expression)
+    # A successful check returns the number of matched series (never their
+    # labels), and an empty legacy set must not count as equivalent coverage.
+    return len(evidence) == 1
+
+
 def cadvisor_direct_nodes(policy):
     entries = policy.get("cadvisorDirectNodes", [])
     if not isinstance(entries, list) or len(entries) > 32:
@@ -385,19 +402,7 @@ def verify_cadvisor_direct_cutover(proxy, base, nodes, *, loaded=False, require_
             if len(query_prometheus(proxy, steady)) != 1:
                 raise RuntimeError(f"cAdvisor direct scrape has not passed a 10-minute health window for {node}")
 
-        def series_keys(selector):
-            expr = ('(time()-timestamp(label_replace({__name__=~".+",' + selector +
-                    '}, "fugue_verify_metric", "$1", "__name__", "(.+)")))<135')
-            keys = set()
-            for record in query_prometheus(proxy, expr):
-                labels = record["metric"]
-                if labels.get("node") != node or not labels.get("fugue_verify_metric"):
-                    raise RuntimeError("cAdvisor sample is missing its series or node identity")
-                keys.add(tuple(sorted((key, value) for key, value in labels.items() if key not in {"job", "transport"})))
-            return keys
-
-        old, new = series_keys(legacy), series_keys(direct)
-        if not old or not old <= new:
+        if not compare_recent_proxy_series(proxy, legacy, direct):
             raise RuntimeError(f"cAdvisor direct scrape does not cover every fresh proxy series for {node}")
     return proxy_targets & nodes.keys()
 
