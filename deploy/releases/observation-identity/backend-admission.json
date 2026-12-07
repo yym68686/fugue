@@ -1,6 +1,6 @@
 {
   "schema": "fugue.passive-asn-backend-admission/v1",
-  "bindingName": "fugue-observation-identity-bindings-r1-worker-v2-standby-4",
+  "bindingName": "fugue-observation-identity-bindings-r1-worker-v2-standby-5",
   "renewerImage": "ghcr.io/yym68686/fugue-observation-identity@sha256:b0ea42ed96f2559d282efebc41c484b954ff2be1f68c32ba67a6f42c7927ea76",
   "backends": [
     {
@@ -123,6 +123,26 @@
           "app.kubernetes.io/instance": "fugue",
           "app.kubernetes.io/name": "fugue",
           "fugue.io/edge-node": "vps-591f4447"
+        }
+      }
+    },
+    {
+      "binding": {
+        "namespace": "fugue-system",
+        "serviceAccount": "fugue-dns-de-f",
+        "serviceAccountUID": "c1d833ae-d797-4e3d-87c7-0f80df85e2b8",
+        "kind": "DaemonSet",
+        "name": "fugue-dns-de-f",
+        "uid": "0a45e57d-878a-433f-af54-c706271abb4f",
+        "container": "dns",
+        "image": "ghcr.io/yym68686/fugue-edge@sha256:5d4f91f457b566daeab8edb535fe42f6d0d10c92aad2560e38f62712cd2688f8",
+        "role": "dns"
+      },
+      "selector": {
+        "matchLabels": {
+          "app.kubernetes.io/component": "dns-de-f",
+          "app.kubernetes.io/instance": "fugue",
+          "app.kubernetes.io/name": "fugue"
         }
       }
     }
