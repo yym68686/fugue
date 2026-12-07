@@ -26,6 +26,22 @@ type csiReadEvidence struct {
 	driverUID  types.UID
 }
 
+// VerifyTarget validates the exact current container and attachment, without
+// opening a host path. OpenReadMount independently rechecks this evidence
+// around pinning; a successful admission never grants access to an old mount.
+func (r CSIReadMountResolver) VerifyTarget(ctx context.Context, target Target, mountID string) (Target, error) {
+	if ctx.Err() != nil || !validTarget(target) || r.Node != target.Node ||
+		!validGrantIdentifier(mountID) || r.Source == nil || r.Runtime == nil {
+		return Target{}, ErrUnauthorized
+	}
+	ctx, cancel := context.WithTimeout(ctx, csiVolumeObservationBudget)
+	defer cancel()
+	if _, err := r.observe(ctx, target, mountID); err != nil {
+		return Target{}, err
+	}
+	return target, nil
+}
+
 func (r CSIReadMountResolver) observe(ctx context.Context, target Target, mountID string) (csiReadEvidence, error) {
 	deny := func() (csiReadEvidence, error) { return csiReadEvidence{}, ErrUnauthorized }
 	live, err := r.Source.ObserveNodeFileVolume(ctx, target, mountID)

@@ -3,9 +3,9 @@ name: node-file-rehearsal
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/node-file-rehearsal.yml', 'internal/nodefile/**', 'go.mod', 'go.sum']
+    paths: ['.github/workflows/node-file-rehearsal.yml', 'cmd/fugue-node-file/**', 'internal/nodefile/**', 'go.mod', 'go.sum']
   pull_request:
-    paths: ['.github/workflows/node-file-rehearsal.yml', 'internal/nodefile/**', 'go.mod', 'go.sum']
+    paths: ['.github/workflows/node-file-rehearsal.yml', 'cmd/fugue-node-file/**', 'internal/nodefile/**', 'go.mod', 'go.sum']
   workflow_dispatch:
 
 permissions:
@@ -21,7 +21,7 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with: {go-version-file: go.mod}
       - name: Verify typed Linux operations and mutual TLS
-        run: go test -count=1 -race ./internal/nodefile
+        run: go test -count=1 -race ./internal/nodefile ./cmd/fugue-node-file
       - name: Verify exact root of a disposable CSI filesystem
         run: |
           set -euo pipefail

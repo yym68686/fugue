@@ -329,6 +329,18 @@ format. A restarted collector can report an unresolved interval again.
   interruption must not authorize a writer or cause an automatic rollback
   to an unproven source.
 
+The Linux `fugue-node-file` entrypoint is a read-only release prerequisite.
+It binds to a private address and verifies the API peer's exact mTLS SAN,
+an expiring operation-specific grant, and an exact live enrollment ConfigMap
+UID. It checks the current CSI attachment and container before pinning a
+mount and rechecks them around the pin. The endpoint supports single-level
+listing and bounded reads only. Grant issuance and API routing are not
+enabled by building this binary. Do not select it until a synthetic
+ReadWriteOncePod volume proves the actual data path, policy withdrawal and
+container replacement with only exact-name Kubernetes GET authorization.
+Mutations additionally require a staging directory inaccessible to the
+workload on the same filesystem; the read resolver grants no such capability.
+
 The declarative PostgreSQL synthetic check uses an explicit run and two
 internal Node UIDs. It runs the identical direct sender and receiver used
 by the Controller against a stopped, synthetic PostgreSQL directory. It
