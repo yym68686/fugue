@@ -300,6 +300,16 @@ diagnostic admission, the preflight still fails. A separate blocked-standby
 receipt can verify the unchanged Worker, current usable credential, denied
 comparison reads and API custody. It is not a preflight pass or trial grant.
 
+When a selected DNS backend lacks admission, a declaration in
+`deploy/environments/production/dns-transport/standby-observation.json`
+can collect exact predecessor evidence without changing DNS or granting any
+trial access. The DNS transport lane reads the named DaemonSets, their Pods,
+Services and EndpointSlices twice. It emits a predecessor only for a stable
+unselected workload with pinned process images and matching release metadata.
+A Service selection, including a diagnostic-only listener, is not an idle
+slot. The receipt does not authorize rollout, publish an ACME challenge or
+replace the subsequent exact predecessor and wire checks.
+
 After serving fleet admission is proven, request a single comparison with a
 separate declaration-only push to `deploy/environments/production/passive-asn-trial/comparison.json`.
 Use the same fields as the preflight with schema `fugue.passive-asn-production-comparison/v1`.

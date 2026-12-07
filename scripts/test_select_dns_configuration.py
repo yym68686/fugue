@@ -29,3 +29,12 @@ class SelectionTests(unittest.TestCase):
     def test_public_expectation_changes_have_their_own_read_only_verification(self):
         self.assertEqual(select(['deploy/environments/production/dns-observation/public.json']),
                          {'transport': False, 'ports': False, 'slots': False, 'public_observation': True})
+
+    def test_standby_observation_does_not_select_retirement_or_public_observation(self):
+        standby = 'deploy/environments/production/dns-transport/standby-observation.json'
+        self.assertEqual(select([standby]),
+                         {'transport': True, 'ports': False, 'slots': False, 'public_observation': False})
+        for scope in ('dns-port-retirement/region.json', 'dns-slot-retirement/intent.json',
+                      'dns-observation/public.json', 'dns-transport/transport.json'):
+            with self.subTest(scope=scope), self.assertRaisesRegex(ValueError, 'isolated'):
+                select([standby, 'deploy/environments/production/' + scope])

@@ -37,7 +37,8 @@ git() {
   [[ "$1 $2" == 'diff --name-only' && "$#" == 6 &&
      ( "$6" == 'deploy/environments/production/dns-transport/transport.json' ||
        "$6" == 'deploy/environments/production/dns-transport/ledger-inspection.json' ||
-       "$6" == 'deploy/environments/production/dns-transport/refusal-preview.json' ) ]] || return 71
+       "$6" == 'deploy/environments/production/dns-transport/refusal-preview.json' ||
+       "$6" == 'deploy/environments/production/dns-transport/standby-observation.json' ) ]] || return 71
 }
 python3() {
   [[ "$1 $2 $3" == '-m unittest scripts.test_reconcile_dns_transport' ]] || return 72
@@ -95,7 +96,7 @@ python3() {
                 setup=f'export BASE_SHA={"1"*40} GITHUB_OUTPUT="{output}" RUNNER_TEMP="{root}" DUAL={int(dual)}\n'+"""
 git() {
   if [[ "$1 $2" == "diff --name-only" ]]; then
-    if [[ "$6" == */ledger-inspection.json || "$DUAL" == 1 ]]; then echo "$6"; fi
+    if [[ "$6" == */ledger-inspection.json || ( "$6" == */transport.json && "$DUAL" == 1 ) ]]; then echo "$6"; fi
   elif [[ "$*" != "fetch origin main" && "$1 $2" != "diff --quiet" ]]; then return 78; fi
 }
 python3() {
@@ -115,3 +116,34 @@ python3() {
                     self.assertEqual(result.returncode,0,result.stderr)
                     self.assertEqual(output.read_text(),'inspected=true\n')
                     self.assertIn('authorizes_traffic',result.stdout)
+
+    def test_standby_observation_never_emits_the_writer_flag(self):
+        workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/ci.yml').read_text()
+        job = workflow_projection(workflow, ['dns_transport'])[1]
+        step = job.split('id: dns_transport\n', 1)[1].split('      - name:', 1)[0]
+        bash = '\n'.join(line[10:] for line in step.split('        run: |\n', 1)[1].splitlines())
+        for mixed in ('none', 'transport.json', 'ledger-inspection.json', 'refusal-preview.json'):
+            with self.subTest(mixed=mixed), tempfile.TemporaryDirectory() as root:
+                output = Path(root) / 'outputs'
+                setup = f'export BASE_SHA={"1"*40} GITHUB_OUTPUT="{output}" RUNNER_TEMP="{root}" MIXED={mixed}\n' + """
+git() {
+  if [[ "$1 $2" == 'diff --name-only' ]]; then
+    if [[ "$6" == */standby-observation.json || "$6" == */"$MIXED" ]]; then echo "$6"; fi
+  elif [[ "$*" != 'fetch origin main' && "$1 $2" != 'diff --exit-code' ]]; then return 80; fi
+}
+python3() {
+  case "$1 $2" in
+    '-m unittest'|'-m scripts.verify_dns_configuration_revision') return 0 ;;
+    '-m scripts.observe_unselected_dns') echo '{"authorizesRollout":false}' ;;
+    *) echo unexpected_writer >&2; return 81 ;;
+  esac
+}
+"""
+                run = subprocess.run(['bash', '-c', setup + bash], cwd=root, text=True, capture_output=True)
+                self.assertEqual(run.returncode == 0, mixed == 'none', run.stderr)
+                if mixed == 'none':
+                    self.assertEqual(output.read_text(), 'standby_observed=true\n')
+                    self.assertIn('authorizesRollout', run.stdout)
+                else:
+                    self.assertFalse(output.exists())
+                self.assertNotIn('unexpected_writer', run.stderr)

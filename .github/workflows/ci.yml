@@ -3900,6 +3900,21 @@ jobs:
           inspection_delta="$(git diff --name-only "$base" HEAD -- "$inspection")"
           preview=deploy/environments/production/dns-transport/refusal-preview.json
           preview_delta="$(git diff --name-only "$base" HEAD -- "$preview")"
+          standby=deploy/environments/production/dns-transport/standby-observation.json
+          standby_delta="$(git diff --name-only "$base" HEAD -- "$standby")"
+          if [[ -n "$standby_delta" ]]; then
+            if [[ -n "$declaration_delta" || -n "$inspection_delta" || -n "$preview_delta" ]]; then
+              echo 'DNS standby observation must be isolated from other transport declarations.' >&2
+              exit 1
+            fi
+            git fetch origin main
+            python3 -m scripts.verify_dns_configuration_revision HEAD origin/main transport
+            git diff --exit-code HEAD origin/main -- "$standby" scripts/{observe_unselected_dns,test_observe_unselected_dns,check_unselected_dns_roll,test_check_unselected_dns_roll}.py
+            python3 -m unittest scripts.test_observe_unselected_dns scripts.test_check_unselected_dns_roll
+            python3 -m scripts.observe_unselected_dns "$standby" | tee "$RUNNER_TEMP/dns-standby-observation.json"
+            echo 'standby_observed=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [[ -f "$preview" && -n "$preview_delta" ]]; then
             if [[ -n "$declaration_delta" || -n "$inspection_delta" ]]; then echo "Refusal preview must be isolated from other declarations." >&2; exit 1; fi
             git fetch origin main
@@ -3941,6 +3956,14 @@ jobs:
           fi
           echo 'selected=true' >> "$GITHUB_OUTPUT"
           bash scripts/dns_transport_ci.sh prewrite
+      - name: Retain read-only DNS standby observation
+        if: steps.dns_transport.outputs.standby_observed == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: fugue-dns-standby-observation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dns-standby-observation.json
+          if-no-files-found: error
+          retention-days: 30
       - name: Retain read-only DNS rollback ledger inspection
         if: always() && steps.dns_transport.outputs.inspected == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
