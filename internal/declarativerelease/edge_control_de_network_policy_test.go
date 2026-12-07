@@ -90,6 +90,20 @@ func TestEdgeControlDEStagesDNSIndependentWorkerTLS(t *testing.T) {
 			}) {
 				t.Fatal("DE must use the verified API TLS ClusterIP without changing its server name")
 			}
+			compressionEntries := 0
+			for _, raw := range env {
+				entry := raw.(map[string]any)
+				if entry["name"] != "FUGUE_EDGE_CONTROL_COMPRESS_STATE_WRITES" {
+					continue
+				}
+				if !reflect.DeepEqual(entry, map[string]any{"name": "FUGUE_EDGE_CONTROL_COMPRESS_STATE_WRITES", "value": "true"}) {
+					t.Fatal("DE must preserve the authority ledger using the bounded compressed format")
+				}
+				compressionEntries++
+			}
+			if compressionEntries != 1 {
+				t.Fatalf("DE compressed state writes declarations=%d, want 1", compressionEntries)
+			}
 		case "Service":
 			spec := item["spec"].(map[string]any)
 			ports := spec["ports"].([]any)
