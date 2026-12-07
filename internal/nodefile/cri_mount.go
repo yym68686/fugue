@@ -28,6 +28,9 @@ type VolumeAdmission struct {
 	ContainerPath string
 	PodName       string
 	VolumeID      string
+	VolumeName    string
+	CSIDriver     string
+	VolumeHandle  string
 	ReadOnly      bool
 }
 
@@ -45,7 +48,8 @@ func ObserveCRIMount(ctx context.Context, runtime CRIContainerStatus, admission 
 	reject := func() (CRIMountWitness, error) { return CRIMountWitness{}, ErrUnauthorized }
 	if runtime == nil || ctx.Err() != nil || !validTarget(admission.Target) ||
 		!validGrantIdentifier(admission.MountID) || !validGrantIdentifier(admission.PodName) ||
-		!validGrantIdentifier(admission.VolumeID) || !cleanVolumePath(admission.ContainerPath) {
+		!validGrantIdentifier(admission.VolumeID) || !validGrantIdentifier(admission.VolumeName) ||
+		!validGrantIdentifier(admission.CSIDriver) || !validCSIVolumeHandle(admission.VolumeHandle) || !cleanVolumePath(admission.ContainerPath) {
 		return reject()
 	}
 	id, ok := strings.CutPrefix(admission.Target.ContainerID, "containerd://")

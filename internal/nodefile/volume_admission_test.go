@@ -33,6 +33,12 @@ func TestAdmitDedicatedVolume(t *testing.T) {
 			v.Spec.ClaimRef.UID = "replaced"
 		}},
 		{name: "volume replaced", change: func(_ *corev1.Pod, _ *corev1.PersistentVolumeClaim, v *corev1.PersistentVolume) { v.UID = "replaced" }},
+		{name: "different CSI handle", change: func(_ *corev1.Pod, _ *corev1.PersistentVolumeClaim, v *corev1.PersistentVolume) {
+			v.Spec.CSI.VolumeHandle = "different/handle"
+		}},
+		{name: "different bound name", change: func(_ *corev1.Pod, c *corev1.PersistentVolumeClaim, v *corev1.PersistentVolume) {
+			c.Spec.VolumeName, v.Name = "other-volume", "other-volume"
+		}},
 		{name: "driver changed", change: func(_ *corev1.Pod, _ *corev1.PersistentVolumeClaim, v *corev1.PersistentVolume) {
 			v.Spec.CSI.Driver = "other.example"
 		}},
@@ -63,7 +69,8 @@ func TestAdmitDedicatedVolume(t *testing.T) {
 			admission, err := AdmitDedicatedVolume(e, p, c, v)
 			if tc.change == nil {
 				if err != nil || admission != (VolumeAdmission{Target: e.Target, PodName: e.PodName,
-					MountID: e.MountID, ContainerPath: e.ContainerPath, VolumeID: string(e.VolumeUID)}) {
+					MountID: e.MountID, ContainerPath: e.ContainerPath, VolumeID: string(e.VolumeUID),
+					VolumeName: e.VolumeName, CSIDriver: e.CSIDriver, VolumeHandle: e.VolumeHandle}) {
 					t.Fatalf("wrong admission: %+v, %v", admission, err)
 				}
 			} else if !errors.Is(err, ErrUnauthorized) || admission != (VolumeAdmission{}) {
@@ -77,7 +84,7 @@ func nodeFileVolumeFixture() (VolumeEnrollment, *corev1.Pod, *corev1.PersistentV
 	target := Target{TenantID: "tenant", AppID: "app", Node: "node", Namespace: "ns",
 		PodUID: "pod-uid", ContainerID: "containerd://" + strings.Repeat("a", 64), ContainerName: "workload"}
 	e := VolumeEnrollment{Target: target, PodName: "pod", MountID: "data", ContainerPath: "/data",
-		ClaimUID: "claim-uid", VolumeUID: "volume-uid", CSIDriver: "volume.example"}
+		ClaimUID: "claim-uid", VolumeUID: "volume-uid", VolumeName: "volume", CSIDriver: "volume.example", VolumeHandle: "fixture/handle"}
 	labels := func() map[string]string {
 		return map[string]string{"app.kubernetes.io/managed-by": "fugue", "fugue.pro/tenant-id": target.TenantID,
 			"fugue.pro/app-id": target.AppID, "fugue.pro/owner-app-id": target.AppID}
@@ -97,7 +104,7 @@ func nodeFileVolumeFixture() (VolumeEnrollment, *corev1.Pod, *corev1.PersistentV
 	}
 	volume := &corev1.PersistentVolume{ObjectMeta: metav1.ObjectMeta{Name: "volume", UID: e.VolumeUID},
 		Spec: corev1.PersistentVolumeSpec{
-			PersistentVolumeSource: corev1.PersistentVolumeSource{CSI: &corev1.CSIPersistentVolumeSource{Driver: e.CSIDriver, VolumeHandle: "handle"}},
+			PersistentVolumeSource: corev1.PersistentVolumeSource{CSI: &corev1.CSIPersistentVolumeSource{Driver: e.CSIDriver, VolumeHandle: e.VolumeHandle}},
 			ClaimRef:               &corev1.ObjectReference{Name: claim.Name, Namespace: claim.Namespace, UID: claim.UID},
 			AccessModes:            []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOncePod},
 		},

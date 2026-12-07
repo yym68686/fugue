@@ -17,7 +17,9 @@ type VolumeEnrollment struct {
 	ContainerPath string
 	ClaimUID      types.UID
 	VolumeUID     types.UID
+	VolumeName    string
 	CSIDriver     string
+	VolumeHandle  string
 }
 
 // AdmitDedicatedVolume checks the caller's fresh Kubernetes observations.
@@ -28,7 +30,8 @@ func AdmitDedicatedVolume(e VolumeEnrollment, pod *corev1.Pod, claim *corev1.Per
 	deny := func() (VolumeAdmission, error) { return VolumeAdmission{}, ErrUnauthorized }
 	t := e.Target
 	if !validTarget(t) || !validGrantIdentifier(e.MountID) || !cleanVolumePath(e.ContainerPath) ||
-		e.ClaimUID == "" || e.VolumeUID == "" || e.CSIDriver == "" || pod == nil || claim == nil || pv == nil {
+		e.ClaimUID == "" || e.VolumeUID == "" || !validGrantIdentifier(e.VolumeName) ||
+		!validGrantIdentifier(e.CSIDriver) || !validCSIVolumeHandle(e.VolumeHandle) || pod == nil || claim == nil || pv == nil {
 		return deny()
 	}
 	if pod.Namespace != t.Namespace || pod.Name == "" || pod.Name != e.PodName || string(pod.UID) != t.PodUID ||
@@ -39,10 +42,10 @@ func AdmitDedicatedVolume(e VolumeEnrollment, pod *corev1.Pod, claim *corev1.Per
 	}
 	if claim.Namespace != t.Namespace || claim.Name == "" || claim.UID != e.ClaimUID || !nodeFileAppLabels(claim.Labels, t) ||
 		claim.Labels["fugue.pro/owner-app-id"] != t.AppID || claim.DeletionTimestamp != nil || claim.Status.Phase != corev1.ClaimBound ||
-		pv.Name == "" || claim.Spec.VolumeName != pv.Name || pv.UID != e.VolumeUID || pv.Status.Phase != corev1.VolumeBound ||
+		pv.Name != e.VolumeName || claim.Spec.VolumeName != pv.Name || pv.UID != e.VolumeUID || pv.Status.Phase != corev1.VolumeBound ||
 		pv.DeletionTimestamp != nil || pv.Spec.ClaimRef == nil || pv.Spec.ClaimRef.Namespace != claim.Namespace ||
 		pv.Spec.ClaimRef.Name != claim.Name || pv.Spec.ClaimRef.UID != claim.UID ||
-		pv.Spec.CSI == nil || pv.Spec.CSI.Driver != e.CSIDriver || pv.Spec.CSI.VolumeHandle == "" ||
+		pv.Spec.CSI == nil || pv.Spec.CSI.Driver != e.CSIDriver || pv.Spec.CSI.VolumeHandle != e.VolumeHandle ||
 		!wholeFilesystemClaim(claim.Spec.AccessModes, claim.Spec.VolumeMode) || !wholeFilesystemClaim(pv.Spec.AccessModes, pv.Spec.VolumeMode) {
 		return deny()
 	}
@@ -114,7 +117,13 @@ func AdmitDedicatedVolume(e VolumeEnrollment, pod *corev1.Pod, claim *corev1.Per
 		return deny()
 	}
 	return VolumeAdmission{Target: t, PodName: pod.Name, MountID: e.MountID, ContainerPath: e.ContainerPath,
-		VolumeID: string(pv.UID), ReadOnly: mount.ReadOnly}, nil
+		VolumeID: string(pv.UID), VolumeName: e.VolumeName, CSIDriver: e.CSIDriver, VolumeHandle: e.VolumeHandle, ReadOnly: mount.ReadOnly}, nil
+}
+
+// Handles are opaque driver identities, not path components. They can
+// contain slashes and must never be interpolated into a filesystem path.
+func validCSIVolumeHandle(handle string) bool {
+	return handle != "" && len(handle) <= 128 && !strings.ContainsRune(handle, '\x00')
 }
 
 func nodeFileAppLabels(labels map[string]string, t Target) bool {

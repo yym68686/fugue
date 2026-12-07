@@ -23,6 +23,7 @@ func TestObserveCRIMountRejectsUnprovenRuntimeMount(t *testing.T) {
 		Target: Target{TenantID: "tenant", AppID: "app", Node: "node", Namespace: "ns",
 			PodUID: "pod-uid", ContainerID: "containerd://" + id, ContainerName: "app"},
 		MountID: "business-data", PodName: "pod", VolumeID: "bound-pv-uid", ContainerPath: "/data",
+		VolumeName: "bound-pv", CSIDriver: "volume.example", VolumeHandle: "fixture/handle",
 	}
 	for _, tc := range []struct {
 		name   string
