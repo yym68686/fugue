@@ -280,3 +280,47 @@ func TestConvertCorePodAndReplicaSetToReleaseEvidence(t *testing.T) {
 		t.Fatalf("unexpected release replicaset conversion: %+v", evRS)
 	}
 }
+
+func TestConvertCorePodToKubePodInfoPreservesOOMTermination(t *testing.T) {
+	finishedAt := metav1.NewTime(time.Date(2026, 12, 7, 19, 0, 0, 0, time.UTC))
+	startedAt := metav1.NewTime(time.Date(2026, 12, 7, 18, 55, 0, 0, time.UTC))
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "app-oom-1",
+			Namespace:         "fg-tenant-a",
+			UID:               types.UID("pod-oom-uid"),
+			CreationTimestamp: startedAt,
+			Labels:            map[string]string{"app.kubernetes.io/name": "app-oom"},
+		},
+		Spec: corev1.PodSpec{
+			NodeName:   "node-a",
+			Containers: []corev1.Container{{Name: "app", Image: "registry.invalid/app:v1"}},
+		},
+		Status: corev1.PodStatus{
+			Phase: corev1.PodRunning,
+			PodIP: "10.42.0.55",
+			ContainerStatuses: []corev1.ContainerStatus{{
+				Name:         "app",
+				Ready:        true,
+				RestartCount: 2,
+				State:        corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
+				LastTerminationState: corev1.ContainerState{
+					Terminated: &corev1.ContainerStateTerminated{
+						Reason:     "OOMKilled",
+						ExitCode:   137,
+						StartedAt:  startedAt,
+						FinishedAt: finishedAt,
+					},
+				},
+			}},
+		},
+	}
+	info := convertCorePodToKubePodInfo(pod)
+	if info.Metadata.UID != "pod-oom-uid" || info.Spec.NodeName != "node-a" || len(info.Status.ContainerStatuses) != 1 {
+		t.Fatalf("unexpected kubePodInfo conversion: %+v", info)
+	}
+	cs := info.Status.ContainerStatuses[0]
+	if !cs.Ready || cs.RestartCount != 2 || cs.State.Running == nil || cs.LastState.Terminated == nil || cs.LastState.Terminated.Reason != "OOMKilled" || cs.LastState.Terminated.ExitCode != 137 || cs.LastState.Terminated.FinishedAt == nil || !cs.LastState.Terminated.FinishedAt.Equal(finishedAt.Time) {
+		t.Fatalf("unexpected container status conversion: %+v", cs)
+	}
+}

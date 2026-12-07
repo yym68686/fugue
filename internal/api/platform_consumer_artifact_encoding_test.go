@@ -138,3 +138,32 @@ func TestConsumerArtifactResponsePayloadMatchesModelByteForByte(t *testing.T) {
 		t.Fatalf("byte mismatch:\nwant=%s\ngot=%s", string(want), string(got))
 	}
 }
+
+func TestVerifiedArtifactContentJSONCachesByVerifiedSHA256AndSkipsMismatchedDigest(t *testing.T) {
+	content := map[string]any{"rows": strings.Repeat("verified-dns-entry;", 200)}
+	wantRaw, wantHash := platformsafety.CanonicalContentJSONAndHash(content)
+	a := model.PlatformArtifact{
+		ID:          "art_verified",
+		ContentHash: wantHash,
+		Content:     content,
+	}
+	got, ok := verifiedArtifactContentJSON(a, true)
+	if !ok || !bytes.Equal(got, wantRaw) {
+		t.Fatalf("expected verified content JSON cache hit/populate, ok=%t len=%d want=%d", ok, len(got), len(wantRaw))
+	}
+	got2, ok2 := verifiedArtifactContentJSON(a, true)
+	if !ok2 || !bytes.Equal(got2, wantRaw) {
+		t.Fatalf("expected second verified content JSON cache hit, ok=%t", ok2)
+	}
+	mismatched := model.PlatformArtifact{
+		ID:          "art_mismatched",
+		ContentHash: "sha256:" + strings.Repeat("0", 64),
+		Content:     content,
+	}
+	if _, ok := verifiedArtifactContentJSON(mismatched, true); ok {
+		t.Fatal("expected mismatched sha256 digest not to populate or match cache")
+	}
+	if _, ok := verifiedArtifactContentJSON(a, false); ok {
+		t.Fatal("expected unverified caller not to use sha256 cache")
+	}
+}

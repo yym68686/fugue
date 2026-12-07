@@ -34,7 +34,10 @@ func dynamicQualityRoutes(projection platformIntentProjectionResponse, policy pl
 // is shared between DNS consumers; candidate topology and quality policy still
 // participate in each digest. Never retain it across captures or policy changes.
 func newDynamicQualityContextReader(projection platformIntentProjectionResponse, jobs []dynamicQualityJob) func(dynamicQualityJob) (string, error) {
-	readRoutes := newPlacementRecordRouteReader(projection)
+	return newDynamicQualityContextReaderWithRouteReader(projection, jobs, newPlacementRecordRouteReader(projection))
+}
+
+func newDynamicQualityContextReaderWithRouteReader(projection platformIntentProjectionResponse, jobs []dynamicQualityJob, readRoutes func(platformconfig.DNSIntent) ([]platformconfig.CompiledRoute, []model.EdgeRouteIntent, error)) func(dynamicQualityJob) (string, error) {
 	type routeContext struct {
 		record platformconfig.DNSIntent
 		once   sync.Once
@@ -150,13 +153,18 @@ func (s *Server) captureDynamicQuality(ctx context.Context, projection *platform
 	for _, job := range jobs {
 		byHost[job.Route.Hostname] = append(byHost[job.Route.Hostname], job)
 	}
+	// Reuse one route/policy reader across hosts in this cycle: applying a
+	// host's DNS answer rules only updates Policy.DNSAnswerRules (not route
+	// constraints, traffic constraints, origins, releases, or Intent.Routes).
+	// Rebuilding only when Policy.DNSAnswerRules validation needs a fresh
+	// snapshot avoids O(H^2) policy normalization and route projector JSON
+	// round-trips while still running fresh validation per host.
+	readRoutes := newPlacementRecordRouteReader(*projection)
+	allContextFor := newDynamicQualityContextReaderWithRouteReader(*projection, jobs, readRoutes)
 	for hostname, hostJobs := range byHost {
-		// The preceding hostname may have published new DNS policy. Rebuild
-		// the reader at that boundary, then share only within this host.
-		contextFor := newDynamicQualityContextReader(*projection, hostJobs)
 		selections := map[string]compiledPhysicalDNSSelection{}
 		for _, job := range hostJobs {
-			digest, digestErr := contextFor(job)
+			digest, digestErr := allContextFor(job)
 			selection, attempted, reason := s.dynamicQuality.UsableSelection(job.Key, digest, digestErr, job.Route.Policy, time.Now().UTC())
 			if reason != "" {
 				states[hostname] = "learning_evidence_unavailable"
@@ -167,7 +175,7 @@ func (s *Server) captureDynamicQuality(ctx context.Context, projection *platform
 			}
 			selections[job.Key] = selection
 		}
-		state, err := applyDynamicQualityHost(projection, policy, hostJobs, selections, time.Now().UTC())
+		state, err := applyDynamicQualityHostWithRouteReader(projection, policy, hostJobs, selections, time.Now().UTC(), readRoutes)
 		states[hostname] = state
 		if err != nil {
 			if s.log != nil {
@@ -194,6 +202,10 @@ func (s *Server) captureDynamicQuality(ctx context.Context, projection *platform
 // A hostname is published as one unit across its DNS nodes. A cached selection
 // is still untrusted until applyPhysicalDNSSelections revalidates its receipt.
 func applyDynamicQualityHost(projection *platformIntentProjectionResponse, policy platformconfig.DNSQueryPolicy, jobs []dynamicQualityJob, selections map[string]compiledPhysicalDNSSelection, now time.Time) (string, error) {
+	return applyDynamicQualityHostWithRouteReader(projection, policy, jobs, selections, now, nil)
+}
+
+func applyDynamicQualityHostWithRouteReader(projection *platformIntentProjectionResponse, policy platformconfig.DNSQueryPolicy, jobs []dynamicQualityJob, selections map[string]compiledPhysicalDNSSelection, now time.Time, readRoutes func(platformconfig.DNSIntent) ([]platformconfig.CompiledRoute, []model.EdgeRouteIntent, error)) (string, error) {
 	state := "learning_evidence_unavailable"
 	if len(jobs) == 0 {
 		return state, fmt.Errorf("dynamic quality hostname has no DNS jobs")
@@ -202,7 +214,7 @@ func applyDynamicQualityHost(projection *platformIntentProjectionResponse, polic
 	if len(selections) == len(jobs) {
 		individual := policy
 		individual.PhysicalRoutes = []platformconfig.PhysicalQualityRoute{jobs[0].Route}
-		qualityErr = applyPhysicalDNSSelections(projection, individual, selections, now)
+		qualityErr = applyPhysicalDNSSelectionsWithRouteReader(projection, individual, selections, now, readRoutes)
 		if qualityErr == nil {
 			state = "measured"
 			for _, compiled := range selections {
@@ -316,7 +328,7 @@ func (s *Server) preservePublishedDynamicOrderWithFleet(parentCtx context.Contex
 	if _, err := platformconfig.ValidateReleaseComposition(baseline); err != nil {
 		return err
 	}
-	raw, _ := immutableOrMarshalContentJSON(baseline.Content)
+	raw, _ := verifiedOrMarshalContentJSON(baseline)
 	if json.Unmarshal(raw, &set) != nil {
 		return fmt.Errorf("invalid dynamic quality baseline")
 	}
@@ -340,7 +352,7 @@ func (s *Server) preservePublishedDynamicOrderWithFleet(parentCtx context.Contex
 	var payload struct {
 		Views []platformconfig.DNSQueryView `json:"query_views"`
 	}
-	raw, _ = immutableOrMarshalContentJSON(member.Content)
+	raw, _ = verifiedOrMarshalContentJSON(member)
 	if json.Unmarshal(raw, &payload) != nil {
 		return fmt.Errorf("dynamic quality baseline query views invalid")
 	}

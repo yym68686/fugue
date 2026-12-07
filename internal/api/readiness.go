@@ -121,7 +121,7 @@ func (s *Server) fetchReadinessKubernetesAPIResult(ctx context.Context, namespac
 
 	kubeCtx, cancelKube := context.WithTimeout(ctx, readinessKubernetesAPITimeout)
 	defer cancelKube()
-	if _, err := client.listDeployments(kubeCtx, namespace); err != nil {
+	if err := client.probeDeploymentsAccess(kubeCtx, namespace); err != nil {
 		return readinessCheckResult{
 			Status:  "degraded",
 			Message: err.Error(),

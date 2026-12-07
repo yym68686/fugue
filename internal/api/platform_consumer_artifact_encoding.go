@@ -2,11 +2,13 @@ package api
 
 import (
 	"compress/gzip"
+	"container/list"
 	"encoding/json"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"fugue/internal/httpx"
@@ -86,8 +88,85 @@ func platformArtifactResponsePayload(a model.PlatformArtifact) any {
 	return rawPlatformArtifactResponse{Artifact: toRawContentPlatformArtifact(a, raw)}
 }
 
+type verifiedContentJSONEntry struct {
+	hash string
+	raw  []byte
+}
+
+type verifiedContentJSONCache struct {
+	mu         sync.Mutex
+	entries    map[string]*list.Element
+	lru        *list.List
+	bytes      int
+	maxBytes   int
+	maxEntries int
+}
+
+var verifiedConsumerContentJSON = &verifiedContentJSONCache{
+	entries:    make(map[string]*list.Element),
+	lru:        list.New(),
+	maxBytes:   64 << 20,
+	maxEntries: 32,
+}
+
+func (c *verifiedContentJSONCache) get(hash string) ([]byte, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if elem, ok := c.entries[hash]; ok {
+		c.lru.MoveToFront(elem)
+		return elem.Value.(verifiedContentJSONEntry).raw, true
+	}
+	return nil, false
+}
+
+func (c *verifiedContentJSONCache) put(hash string, raw []byte) {
+	size := len(raw)
+	if size < 1024 || size > 8<<20 || size > c.maxBytes {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, exists := c.entries[hash]; exists {
+		return
+	}
+	for c.bytes+size > c.maxBytes || len(c.entries) >= c.maxEntries {
+		back := c.lru.Back()
+		if back == nil {
+			break
+		}
+		old := back.Value.(verifiedContentJSONEntry)
+		delete(c.entries, old.hash)
+		c.bytes -= len(old.raw)
+		c.lru.Remove(back)
+	}
+	c.entries[hash] = c.lru.PushFront(verifiedContentJSONEntry{hash: hash, raw: raw})
+	c.bytes += size
+}
+
+func verifiedArtifactContentJSON(a model.PlatformArtifact, verifiedDigest bool) ([]byte, bool) {
+	if raw, ok := platformsafety.LookupImmutableContentJSON(a.Content); ok {
+		return raw, true
+	}
+	if !verifiedDigest || !strings.HasPrefix(a.ContentHash, "sha256:") || len(a.ContentHash) != 71 || a.Content == nil {
+		return nil, false
+	}
+	if raw, ok := verifiedConsumerContentJSON.get(a.ContentHash); ok {
+		return raw, true
+	}
+	raw, actual := platformsafety.CanonicalContentJSONAndHash(a.Content)
+	if actual != a.ContentHash || len(raw) == 0 {
+		return nil, false
+	}
+	verifiedConsumerContentJSON.put(a.ContentHash, raw)
+	return raw, true
+}
+
 func consumerArtifactResponsePayload(result consumerArtifactLookup) any {
-	raw, ok := platformsafety.LookupImmutableContentJSON(result.Artifact.Content)
+	return consumerArtifactResponsePayloadWithVerifiedDigest(result, false)
+}
+
+func consumerArtifactResponsePayloadWithVerifiedDigest(result consumerArtifactLookup, verifiedDigest bool) any {
+	raw, ok := verifiedArtifactContentJSON(result.Artifact, verifiedDigest)
 	if !ok {
 		return result
 	}
@@ -121,7 +200,15 @@ func consumerArtifactResponsePayload(result consumerArtifactLookup) any {
 // Called only after the complete per-request authorization, artifact/input
 // checks and final owner recheck. No cache hits, partial disclosure or 304s.
 func writeAssignedConsumerArtifact(w http.ResponseWriter, r *http.Request, result consumerArtifactLookup) {
-	payload := consumerArtifactResponsePayload(result)
+	writeAssignedConsumerArtifactWithVerifiedDigest(w, r, result, false)
+}
+
+func writeVerifiedAssignedConsumerArtifact(w http.ResponseWriter, r *http.Request, result consumerArtifactLookup) {
+	writeAssignedConsumerArtifactWithVerifiedDigest(w, r, result, true)
+}
+
+func writeAssignedConsumerArtifactWithVerifiedDigest(w http.ResponseWriter, r *http.Request, result consumerArtifactLookup, verifiedDigest bool) {
+	payload := consumerArtifactResponsePayloadWithVerifiedDigest(result, verifiedDigest)
 	tag := strconv.Quote(result.Artifact.ContentHash)
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("ETag", tag)

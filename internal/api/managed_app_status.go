@@ -195,10 +195,20 @@ func (c *managedAppStatusClient) confirmManagedAppLookupAfterNotFound(ctx contex
 }
 
 func (c *managedAppStatusClient) listManagedAppsByAppID(ctx context.Context) (map[string]runtime.ManagedAppObject, error) {
+	if c != nil && c.shared {
+		if cached, ok, err := sharedAPIKubeReadInformer.readManagedAppsByAppID(false); err == nil && ok {
+			return cached, nil
+		}
+	}
 	return appobservation.ReadLegacyManagedApps(ctx, c.doJSON)
 }
 
 func (c *managedAppStatusClient) listObservedManagedAppsByAppID(ctx context.Context) (map[string]runtime.ManagedAppObject, error) {
+	if c != nil && c.shared {
+		if cached, ok, err := sharedAPIKubeReadInformer.readManagedAppsByAppID(true); err == nil && ok {
+			return cached, nil
+		}
+	}
 	return appobservation.ReadManagedApps(ctx, c.doJSON)
 }
 

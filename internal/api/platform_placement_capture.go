@@ -375,6 +375,10 @@ func placementHostnameRoutesFromSnapshot(result platformIntentProjectionResponse
 			snapshot.Releases = append(snapshot.Releases, r)
 		}
 	}
+	return compilePlacementHostnameRoutes(routes, snapshot, filteredPolicy, host, project)
+}
+
+func compilePlacementHostnameRoutes(routes []platformconfig.RouteIntent, snapshot platformconfig.RuntimeSnapshot, filteredPolicy platformconfig.PolicySnapshot, host string, project func([]platformconfig.CompiledRoute) (model.EdgeRouteIntentSnapshot, error)) ([]platformconfig.CompiledRoute, []model.EdgeRouteIntent, error) {
 	compiled, err := platformconfig.ResolveRouteOrigins(routes, snapshot, filteredPolicy)
 	if err != nil {
 		return nil, nil, err
@@ -412,6 +416,12 @@ func newPlacementRecordRouteReader(result platformIntentProjectionResponse) func
 	var intent platformconfig.PlatformIntent
 	var policy platformconfig.PolicySnapshot
 	var projectRoutes func([]platformconfig.CompiledRoute) (model.EdgeRouteIntentSnapshot, error)
+	var routesByHost map[string][]platformconfig.RouteIntent
+	var routeConstraintsByHost map[string][]platformconfig.RoutePolicyConstraint
+	var trafficConstraintsByApp map[string][]platformconfig.TrafficPolicyConstraint
+	var originsByRef map[string][]platformconfig.OriginObservation
+	var releasesByID map[string][]platformconfig.ReleaseObservation
+	var retainedByHost map[string][]platformconfig.RetainedTrafficPartition
 	readHostname := func(host string) ([]platformconfig.CompiledRoute, []model.EdgeRouteIntent, error) {
 		once.Do(func() {
 			// Empty/static inventories need no route-policy work. Initialize only
@@ -422,8 +432,74 @@ func newPlacementRecordRouteReader(result platformIntentProjectionResponse) func
 			projectRoutes = func(compiled []platformconfig.CompiledRoute) (model.EdgeRouteIntentSnapshot, error) {
 				return project(model.PlatformArtifact{Generation: result.SourceGeneration, Content: map[string]any{"routes": compiled, "cache_policies": intent.CachePolicies}})
 			}
+			routesByHost = make(map[string][]platformconfig.RouteIntent, len(intent.Routes))
+			for _, r := range intent.Routes {
+				routesByHost[r.Hostname] = append(routesByHost[r.Hostname], r)
+			}
+			routeConstraintsByHost = make(map[string][]platformconfig.RoutePolicyConstraint, len(policy.RouteConstraints))
+			for _, rc := range policy.RouteConstraints {
+				routeConstraintsByHost[rc.Hostname] = append(routeConstraintsByHost[rc.Hostname], rc)
+			}
+			trafficConstraintsByApp = make(map[string][]platformconfig.TrafficPolicyConstraint, len(policy.TrafficConstraints))
+			for _, tc := range policy.TrafficConstraints {
+				trafficConstraintsByApp[tc.AppID] = append(trafficConstraintsByApp[tc.AppID], tc)
+			}
+			originsByRef = make(map[string][]platformconfig.OriginObservation, len(result.RuntimeSnapshot.Origins))
+			for _, o := range result.RuntimeSnapshot.Origins {
+				originsByRef[o.Ref] = append(originsByRef[o.Ref], o)
+			}
+			releasesByID = make(map[string][]platformconfig.ReleaseObservation, len(result.RuntimeSnapshot.Releases))
+			for _, rel := range result.RuntimeSnapshot.Releases {
+				releasesByID[rel.ID] = append(releasesByID[rel.ID], rel)
+			}
+			retainedByHost = make(map[string][]platformconfig.RetainedTrafficPartition)
+			for _, part := range result.RuntimeSnapshot.RetainedTrafficPartitions {
+				byHost := map[string][]platformconfig.CompiledRoute{}
+				for _, route := range part.Routes {
+					byHost[route.Hostname] = append(byHost[route.Hostname], route)
+				}
+				for h, hostRoutes := range byHost {
+					copied := part
+					copied.Routes = hostRoutes
+					retainedByHost[h] = append(retainedByHost[h], copied)
+				}
+			}
 		})
-		return placementHostnameRoutesFromSnapshot(result, intent, policy, host, projectRoutes)
+		routes := routesByHost[host]
+		if len(routes) == 0 {
+			return nil, nil, fmt.Errorf("hostname has no routes")
+		}
+		filteredPolicy := policy
+		filteredPolicy.RouteConstraints = routeConstraintsByHost[host]
+		filteredPolicy.TrafficConstraints = nil
+		originSeen := make(map[string]bool, len(routes))
+		appSeen := make(map[string]bool, len(routes))
+		releaseSeen := map[string]bool{}
+		snapshot := result.RuntimeSnapshot
+		snapshot.RetainedTrafficPartitions = retainedByHost[host]
+		snapshot.Origins = nil
+		snapshot.Releases = nil
+		for _, r := range routes {
+			if !originSeen[r.OriginRef] {
+				originSeen[r.OriginRef] = true
+				snapshot.Origins = append(snapshot.Origins, originsByRef[r.OriginRef]...)
+			}
+			if !appSeen[r.AppID] {
+				appSeen[r.AppID] = true
+				for _, tc := range trafficConstraintsByApp[r.AppID] {
+					filteredPolicy.TrafficConstraints = append(filteredPolicy.TrafficConstraints, tc)
+					if !releaseSeen[tc.StableReleaseID] {
+						releaseSeen[tc.StableReleaseID] = true
+						snapshot.Releases = append(snapshot.Releases, releasesByID[tc.StableReleaseID]...)
+					}
+					if !releaseSeen[tc.CandidateReleaseID] {
+						releaseSeen[tc.CandidateReleaseID] = true
+						snapshot.Releases = append(snapshot.Releases, releasesByID[tc.CandidateReleaseID]...)
+					}
+				}
+			}
+		}
+		return compilePlacementHostnameRoutes(routes, snapshot, filteredPolicy, host, projectRoutes)
 	}
 	return func(record platformconfig.DNSIntent) ([]platformconfig.CompiledRoute, []model.EdgeRouteIntent, error) {
 		return placementRecordRoutesWithReader(record, readHostname)

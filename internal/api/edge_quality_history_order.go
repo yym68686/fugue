@@ -9,7 +9,6 @@ import (
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/platformconfig"
-	"fugue/internal/platformsafety"
 )
 
 func publishedQualityOrderMatches(previous *model.DNSPhysicalSelection, record model.EdgeDNSRecord) bool {
@@ -50,7 +49,7 @@ func (s *Server) buildPublishedOrderIndex(ctx context.Context, parent model.Plat
 		return nil, false
 	}
 	var set platformconfig.ReleaseSet
-	raw, err := immutableOrMarshalContentJSON(parent.Content)
+	raw, err := verifiedOrMarshalContentJSON(parent)
 	if err != nil || json.Unmarshal(raw, &set) != nil {
 		return nil, false
 	}
@@ -70,7 +69,7 @@ func (s *Server) buildPublishedOrderIndex(ctx context.Context, parent model.Plat
 		var payload struct {
 			Views []platformconfig.DNSQueryView `json:"query_views"`
 		}
-		raw, err = immutableOrMarshalContentJSON(member.Content)
+		raw, err = verifiedOrMarshalContentJSON(member)
 		if err != nil || json.Unmarshal(raw, &payload) != nil {
 			return nil, false
 		}
@@ -92,11 +91,11 @@ func (s *Server) buildPublishedOrderIndex(ctx context.Context, parent model.Plat
 	return nil, false
 }
 
-func immutableOrMarshalContentJSON(content map[string]any) ([]byte, error) {
-	if raw, ok := platformsafety.LookupImmutableContentJSON(content); ok {
+func verifiedOrMarshalContentJSON(a model.PlatformArtifact) ([]byte, error) {
+	if raw, ok := verifiedArtifactContentJSON(a, true); ok {
 		return raw, nil
 	}
-	return json.Marshal(content)
+	return json.Marshal(a.Content)
 }
 
 func (s *Server) bindPublishedQualityOrder(ctx context.Context, snapshot *edgequality.Snapshot, nodeID string, source qualityInputSource) {

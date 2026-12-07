@@ -3,8 +3,6 @@ package api
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -128,6 +126,7 @@ type kubeLogsClient struct {
 	baseURL      string
 	bearerToken  string
 	namespace    string
+	shared       bool
 }
 
 type appLogsClient interface {
@@ -160,39 +159,20 @@ func (e *kubeStatusError) Error() string {
 }
 
 func newKubeLogsClient(namespace string) (*kubeLogsClient, error) {
-	host := strings.TrimSpace(os.Getenv("KUBERNETES_SERVICE_HOST"))
-	port := strings.TrimSpace(os.Getenv("KUBERNETES_SERVICE_PORT"))
-	if host == "" || port == "" {
-		return nil, fmt.Errorf("kubernetes service host/port is not available in the environment")
-	}
-
-	token, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/token")
+	shared, err := newClusterNodeClient()
 	if err != nil {
-		return nil, fmt.Errorf("read service account token: %w", err)
+		return nil, err
 	}
-	caData, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/ca.crt")
-	if err != nil {
-		return nil, fmt.Errorf("read service account CA: %w", err)
-	}
-	rootCAs := x509.NewCertPool()
-	if !rootCAs.AppendCertsFromPEM(caData) {
-		return nil, fmt.Errorf("load service account CA")
-	}
-
 	if strings.TrimSpace(namespace) == "" {
 		namespace, err = kubeNamespace()
 		if err != nil {
 			return nil, err
 		}
 	}
-	transport := &http.Transport{
-		TLSClientConfig:     &tls.Config{RootCAs: rootCAs},
-		MaxIdleConns:        clusterNodeHTTPMaxIdleConns,
-		MaxIdleConnsPerHost: clusterNodeHTTPMaxIdleConnsPerHost,
-		IdleConnTimeout:     clusterNodeHTTPIdleConnTimeout,
-		TLSHandshakeTimeout: clusterNodeHTTPTLSHandshakeTimeout,
+	var transport http.RoundTripper
+	if shared.client != nil {
+		transport = shared.client.Transport
 	}
-
 	return &kubeLogsClient{
 		client: &http.Client{
 			Transport: transport,
@@ -201,14 +181,15 @@ func newKubeLogsClient(namespace string) (*kubeLogsClient, error) {
 		streamClient: &http.Client{
 			Transport: transport,
 		},
-		baseURL:     "https://" + host + ":" + port,
-		bearerToken: strings.TrimSpace(string(token)),
+		baseURL:     shared.baseURL,
+		bearerToken: shared.bearerToken,
 		namespace:   strings.TrimSpace(namespace),
+		shared:      shared.shared,
 	}, nil
 }
 
 func (c *kubeLogsClient) closeIdleConnections() {
-	if c == nil {
+	if c == nil || c.shared {
 		return
 	}
 	if c.client != nil {
@@ -254,6 +235,11 @@ func (c *kubeLogsClient) getJob(ctx context.Context, namespace, jobName string) 
 }
 
 func (c *kubeLogsClient) listPodsBySelector(ctx context.Context, namespace, selector string) ([]kubePodInfo, error) {
+	if c != nil && c.shared {
+		if cached, ok, err := sharedAPIKubeReadInformer.listNamespacePodsBySelector(c.effectiveNamespace(namespace), selector); err == nil && ok {
+			return cached, nil
+		}
+	}
 	query := url.Values{}
 	if strings.TrimSpace(selector) != "" {
 		query.Set("labelSelector", selector)

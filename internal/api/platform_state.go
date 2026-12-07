@@ -1457,7 +1457,7 @@ func (s *Server) handleGetPlatformConsumerArtifact(w http.ResponseWriter, r *htt
 		httpx.WriteError(w, status, message)
 		return
 	}
-	writeAssignedConsumerArtifact(w, r, result)
+	writeVerifiedAssignedConsumerArtifact(w, r, result)
 }
 
 func (s *Server) consumerAssignmentChild(releaseSet model.PlatformArtifact, kind string) (model.PlatformArtifact, error) {

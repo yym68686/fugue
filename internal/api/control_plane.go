@@ -224,6 +224,17 @@ func (c *clusterNodeClient) readControlPlaneStatus(
 	}, nil
 }
 
+func (c *clusterNodeClient) probeDeploymentsAccess(ctx context.Context, namespace string) error {
+	namespace = strings.TrimSpace(namespace)
+	if namespace == "" {
+		return fmt.Errorf("namespace is required")
+	}
+
+	var deploymentList kubeDeploymentList
+	apiPath := "/apis/apps/v1/namespaces/" + url.PathEscape(namespace) + "/deployments?limit=1"
+	return c.doJSON(ctx, http.MethodGet, apiPath, &deploymentList)
+}
+
 func (c *clusterNodeClient) listDeployments(ctx context.Context, namespace string) ([]kubeDeployment, error) {
 	namespace = strings.TrimSpace(namespace)
 	if namespace == "" {

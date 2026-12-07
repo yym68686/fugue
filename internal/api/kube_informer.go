@@ -2,15 +2,22 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
 
+	"fugue/internal/api/internal/appobservation"
 	"fugue/internal/releaseproof"
+	"fugue/internal/runtime"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
 	appsv1listers "k8s.io/client-go/listers/apps/v1"
@@ -19,6 +26,12 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 )
+
+var managedAppGVR = schema.GroupVersionResource{
+	Group:    runtime.ManagedAppAPIGroup,
+	Version:  "v1alpha1",
+	Resource: runtime.ManagedAppPlural,
+}
 
 // apiKubeReadInformer maintains a read-only List-Watch cache for core
 // Kubernetes resources so periodic inventory and status warmers read from
@@ -31,22 +44,24 @@ type apiKubeReadInformer struct {
 	stopCh  chan struct{}
 	cancel  context.CancelFunc
 
-	nsSynced      cache.InformerSynced
-	deploySynced  cache.InformerSynced
-	rsSynced      cache.InformerSynced
-	svcSynced     cache.InformerSynced
-	epSynced      cache.InformerSynced
-	epSliceSynced cache.InformerSynced
-	nodeSynced    cache.InformerSynced
-	podSynced     cache.InformerSynced
-	nsLister      corev1listers.NamespaceLister
-	deployLister  appsv1listers.DeploymentLister
-	rsLister      appsv1listers.ReplicaSetLister
-	svcLister     corev1listers.ServiceLister
-	epLister      corev1listers.EndpointsLister
-	epSliceLister discoveryv1listers.EndpointSliceLister
-	nodeLister    corev1listers.NodeLister
-	podLister     corev1listers.PodLister
+	nsSynced         cache.InformerSynced
+	deploySynced     cache.InformerSynced
+	rsSynced         cache.InformerSynced
+	svcSynced        cache.InformerSynced
+	epSynced         cache.InformerSynced
+	epSliceSynced    cache.InformerSynced
+	nodeSynced       cache.InformerSynced
+	podSynced        cache.InformerSynced
+	managedAppSynced cache.InformerSynced
+	nsLister         corev1listers.NamespaceLister
+	deployLister     appsv1listers.DeploymentLister
+	rsLister         appsv1listers.ReplicaSetLister
+	svcLister        corev1listers.ServiceLister
+	epLister         corev1listers.EndpointsLister
+	epSliceLister    discoveryv1listers.EndpointSliceLister
+	nodeLister       corev1listers.NodeLister
+	podLister        corev1listers.PodLister
+	managedAppLister cache.GenericLister
 }
 
 var sharedAPIKubeReadInformer apiKubeReadInformer
@@ -101,6 +116,14 @@ func (k *apiKubeReadInformer) start(ctx context.Context) {
 	k.nodeSynced = nodeInf.Informer().HasSynced
 	k.podSynced = podInf.Informer().HasSynced
 
+	var dynFactory dynamicinformer.DynamicSharedInformerFactory
+	if dynClient, dynErr := dynamic.NewForConfig(cfg); dynErr == nil {
+		dynFactory = dynamicinformer.NewDynamicSharedInformerFactory(dynClient, 10*time.Minute)
+		maInf := dynFactory.ForResource(managedAppGVR)
+		k.managedAppLister = maInf.Lister()
+		k.managedAppSynced = maInf.Informer().HasSynced
+	}
+
 	runCtx, cancel := context.WithCancel(ctx)
 	stopCh := make(chan struct{})
 	k.stopCh = stopCh
@@ -109,6 +132,9 @@ func (k *apiKubeReadInformer) start(ctx context.Context) {
 	k.mu.Unlock()
 
 	factory.Start(stopCh)
+	if dynFactory != nil {
+		dynFactory.Start(stopCh)
+	}
 	go func() {
 		<-runCtx.Done()
 		k.mu.Lock()
@@ -759,4 +785,216 @@ func convertCoreReplicaSetToReleaseEvidence(rs *appsv1.ReplicaSet) kubeReleaseRe
 		out.Spec.Template.Metadata.Annotations.ReleaseKey = rs.Spec.Template.Annotations["fugue.pro/release-key"]
 	}
 	return out
+}
+
+func (k *apiKubeReadInformer) podsReady() bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.started && k.podSynced != nil && k.podSynced()
+}
+
+func (k *apiKubeReadInformer) getNamespaceUID(name string) (string, bool) {
+	k.mu.Lock()
+	ready := k.started && k.nsSynced != nil && k.nsSynced()
+	nsLister := k.nsLister
+	k.mu.Unlock()
+	if !ready {
+		return "", false
+	}
+	ns, err := nsLister.Get(name)
+	if err != nil || ns == nil {
+		return "", false
+	}
+	uid := strings.TrimSpace(string(ns.UID))
+	if uid == "" {
+		return "", false
+	}
+	return uid, true
+}
+
+func (k *apiKubeReadInformer) listNamespacePodsBySelector(namespace, selector string) ([]kubePodInfo, bool, error) {
+	if !k.podsReady() {
+		return nil, false, nil
+	}
+	sel := labels.Everything()
+	if trimmed := strings.TrimSpace(selector); trimmed != "" {
+		parsed, err := labels.Parse(trimmed)
+		if err != nil {
+			return nil, false, nil
+		}
+		sel = parsed
+	}
+	k.mu.Lock()
+	podLister := k.podLister
+	k.mu.Unlock()
+	pods, err := podLister.Pods(namespace).List(sel)
+	if err != nil {
+		return nil, false, err
+	}
+	out := make([]kubePodInfo, 0, len(pods))
+	for _, p := range pods {
+		if p == nil {
+			continue
+		}
+		out = append(out, convertCorePodToKubePodInfo(p))
+	}
+	return out, true, nil
+}
+
+func convertCorePodToKubePodInfo(p *corev1.Pod) kubePodInfo {
+	var out kubePodInfo
+	out.Metadata.Namespace = p.Namespace
+	out.Metadata.Name = p.Name
+	out.Metadata.UID = string(p.UID)
+	out.Metadata.CreationTimestamp = p.CreationTimestamp.Time
+	if p.DeletionTimestamp != nil && !p.DeletionTimestamp.IsZero() {
+		out.Metadata.DeletionTimestamp = p.DeletionTimestamp.UTC().Format(time.RFC3339)
+	}
+	if len(p.Labels) > 0 {
+		out.Metadata.Labels = cloneStringMap(p.Labels)
+	}
+	if len(p.Annotations) > 0 {
+		out.Metadata.Annotations = cloneStringMap(p.Annotations)
+	}
+	if len(p.OwnerReferences) > 0 {
+		out.Metadata.OwnerReferences = make([]struct {
+			Kind string `json:"kind,omitempty"`
+			Name string `json:"name,omitempty"`
+		}, len(p.OwnerReferences))
+		for i, ref := range p.OwnerReferences {
+			out.Metadata.OwnerReferences[i].Kind = ref.Kind
+			out.Metadata.OwnerReferences[i].Name = ref.Name
+		}
+	}
+	out.Spec.NodeName = p.Spec.NodeName
+	if len(p.Spec.InitContainers) > 0 {
+		out.Spec.InitContainers = make([]struct {
+			Name  string `json:"name"`
+			Image string `json:"image,omitempty"`
+		}, len(p.Spec.InitContainers))
+		for i, c := range p.Spec.InitContainers {
+			out.Spec.InitContainers[i].Name = c.Name
+			out.Spec.InitContainers[i].Image = c.Image
+		}
+	}
+	if len(p.Spec.Containers) > 0 {
+		out.Spec.Containers = make([]struct {
+			Name  string `json:"name"`
+			Image string `json:"image,omitempty"`
+		}, len(p.Spec.Containers))
+		for i, c := range p.Spec.Containers {
+			out.Spec.Containers[i].Name = c.Name
+			out.Spec.Containers[i].Image = c.Image
+		}
+	}
+	out.Status.Phase = string(p.Status.Phase)
+	out.Status.Reason = p.Status.Reason
+	out.Status.Message = p.Status.Message
+	out.Status.PodIP = p.Status.PodIP
+	out.Status.HostIP = p.Status.HostIP
+	out.Status.QOSClass = string(p.Status.QOSClass)
+	if p.Status.StartTime != nil && !p.Status.StartTime.IsZero() {
+		t := p.Status.StartTime.Time
+		out.Status.StartTime = &t
+	}
+	if len(p.Status.InitContainerStatuses) > 0 {
+		out.Status.InitContainerStatuses = make([]kubeContainerStatus, len(p.Status.InitContainerStatuses))
+		for i, cs := range p.Status.InitContainerStatuses {
+			out.Status.InitContainerStatuses[i] = convertCoreContainerStatus(cs)
+		}
+	}
+	if len(p.Status.ContainerStatuses) > 0 {
+		out.Status.ContainerStatuses = make([]kubeContainerStatus, len(p.Status.ContainerStatuses))
+		for i, cs := range p.Status.ContainerStatuses {
+			out.Status.ContainerStatuses[i] = convertCoreContainerStatus(cs)
+		}
+	}
+	return out
+}
+
+func convertCoreContainerStatus(cs corev1.ContainerStatus) kubeContainerStatus {
+	return kubeContainerStatus{
+		Name:         cs.Name,
+		Image:        cs.Image,
+		ImageID:      cs.ImageID,
+		ContainerID:  cs.ContainerID,
+		Ready:        cs.Ready,
+		RestartCount: cs.RestartCount,
+		State:        convertCoreContainerState(cs.State),
+		LastState:    convertCoreContainerState(cs.LastTerminationState),
+	}
+}
+
+func convertCoreContainerState(s corev1.ContainerState) kubeRuntimeState {
+	var out kubeRuntimeState
+	if s.Running != nil {
+		out.Running = &struct{}{}
+	}
+	if s.Waiting != nil {
+		out.Waiting = &kubeStateDetail{
+			Reason:  s.Waiting.Reason,
+			Message: s.Waiting.Message,
+		}
+	}
+	if s.Terminated != nil {
+		detail := &kubeStateDetail{
+			Reason:   s.Terminated.Reason,
+			Message:  s.Terminated.Message,
+			ExitCode: int(s.Terminated.ExitCode),
+		}
+		if !s.Terminated.StartedAt.IsZero() {
+			t := s.Terminated.StartedAt.Time
+			detail.StartedAt = &t
+		}
+		if !s.Terminated.FinishedAt.IsZero() {
+			t := s.Terminated.FinishedAt.Time
+			detail.FinishedAt = &t
+		}
+		out.Terminated = detail
+	}
+	return out
+}
+
+func (k *apiKubeReadInformer) managedAppsReady() bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.started && k.managedAppSynced != nil && k.managedAppSynced()
+}
+
+func (k *apiKubeReadInformer) readManagedAppsByAppID(requireIdentity bool) (map[string]runtime.ManagedAppObject, bool, error) {
+	if !k.managedAppsReady() {
+		return nil, false, nil
+	}
+	k.mu.Lock()
+	lister := k.managedAppLister
+	k.mu.Unlock()
+	rawList, err := lister.List(labels.Everything())
+	if err != nil {
+		return nil, false, err
+	}
+	items := make(map[string]runtime.ManagedAppObject, len(rawList))
+	for _, obj := range rawList {
+		u, ok := obj.(*unstructured.Unstructured)
+		if !ok || u == nil {
+			continue
+		}
+		managed, convErr := runtime.ManagedAppObjectFromMap(u.Object)
+		if convErr != nil {
+			return nil, false, convErr
+		}
+		if requireIdentity {
+			if err := appobservation.ValidateManagedApp(managed); err != nil {
+				return nil, false, err
+			}
+		}
+		appID := strings.TrimSpace(managed.Spec.AppID)
+		if appID == "" {
+			continue
+		}
+		if _, exists := items[appID]; exists {
+			return nil, false, fmt.Errorf("managed app inventory contains duplicate appID %q", appID)
+		}
+		items[appID] = managed
+	}
+	return items, true, nil
 }

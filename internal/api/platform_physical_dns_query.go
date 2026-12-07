@@ -165,6 +165,10 @@ func businessExplorationCoverageFact(route platformconfig.PhysicalQualityRoute, 
 }
 
 func applyPhysicalDNSSelections(projection *platformIntentProjectionResponse, policy platformconfig.DNSQueryPolicy, selections map[string]compiledPhysicalDNSSelection, now time.Time) error {
+	return applyPhysicalDNSSelectionsWithRouteReader(projection, policy, selections, now, nil)
+}
+
+func applyPhysicalDNSSelectionsWithRouteReader(projection *platformIntentProjectionResponse, policy platformconfig.DNSQueryPolicy, selections map[string]compiledPhysicalDNSSelection, now time.Time, readRoutes func(platformconfig.DNSIntent) ([]platformconfig.CompiledRoute, []model.EdgeRouteIntent, error)) error {
 	if err := platformconfig.ValidateDNSQueryPolicy(&policy); err != nil {
 		return err
 	}
@@ -172,7 +176,9 @@ func applyPhysicalDNSSelections(projection *platformIntentProjectionResponse, po
 	evidenceHosts := map[string]string{}
 	ownerSets := map[string]map[string]bool{}
 	serviceSets := map[string]map[string]bool{}
-	readRoutes := newPlacementRecordRouteReader(*projection)
+	if readRoutes == nil {
+		readRoutes = newPlacementRecordRouteReader(*projection)
+	}
 	for _, route := range policy.PhysicalRoutes {
 		requested[route.Hostname] = route
 		ownerSets[route.Hostname] = map[string]bool{}
