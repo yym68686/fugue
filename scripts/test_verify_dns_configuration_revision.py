@@ -5,6 +5,8 @@ import tempfile
 
 from scripts.verify_dns_configuration_revision import workflow_projection
 
+ROOT = Path(__file__).resolve().parents[1]
+
 
 class RevisionTests(unittest.TestCase):
     source = "name: ci\non: push\npermissions: {contents: read}\njobs:\n  unrelated:\n    run: old\n  dns_configuration_plan:\n    run: select\n  dns_transport:\n    run: verify\n  dns_slot_retirement:\n    run: retire\n"
@@ -24,10 +26,12 @@ class RevisionTests(unittest.TestCase):
                 workflow_projection(source, ['dns_transport'])
 
     def test_dns_transport_tool_change_tests_but_does_not_replay_live_declaration(self):
-        source = (Path(__file__).resolve().parents[1] / '.github/workflows/ci.yml').read_text()
+        source = (ROOT / '.github/workflows/ci.yml').read_text()
         job = workflow_projection(source, ['dns_transport'])[1]
         step = job.split('id: dns_transport\n', 1)[1].split('      - name:', 1)[0]
-        bash = '\n'.join(line[10:] for line in step.split('        run: |\n', 1)[1].splitlines())
+        self.assertIn('source scripts/select_dns_transport_ci.sh', step)
+        self.assertIn('bash scripts/dns_transport_ci.sh prewrite', step)
+        bash = (ROOT / 'scripts/select_dns_transport_ci.sh').read_text()
         with tempfile.TemporaryDirectory() as root:
             output = Path(root) / 'github-output'
             # Run the actual code-only branch. Any prewrite, verifier build or
@@ -53,9 +57,7 @@ go() { return 74; }
             self.assertFalse(output.exists())
 
     def test_refusal_preview_never_sets_writer_output_and_rejects_combined_intent(self):
-        workflow=(Path(__file__).resolve().parents[1]/'.github/workflows/ci.yml').read_text()
-        step=workflow_projection(workflow,['dns_transport'])[1].split('id: dns_transport\n',1)[1].split('      - name:',1)[0]
-        bash='\n'.join(line[10:] for line in step.split('        run: |\n',1)[1].splitlines())
+        bash = (ROOT / 'scripts/select_dns_transport_ci.sh').read_text()
         for mixed in ('none','transport.json','ledger-inspection.json'):
             with tempfile.TemporaryDirectory() as root:
                 folder=Path(root)/'deploy/environments/production/dns-transport'
@@ -83,10 +85,7 @@ python3() {
                 self.assertFalse((Path(root)/'outputs').exists())
 
     def test_ledger_inspection_never_sets_writer_output_or_runs_reconciler(self):
-        workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/ci.yml').read_text()
-        job = workflow_projection(workflow, ['dns_transport'])[1]
-        step = job.split('id: dns_transport\n', 1)[1].split('      - name:', 1)[0]
-        bash = '\n'.join(line[10:] for line in step.split('        run: |\n', 1)[1].splitlines())
+        bash = (ROOT / 'scripts/select_dns_transport_ci.sh').read_text()
         for dual in (False,True):
             with self.subTest(dual=dual),tempfile.TemporaryDirectory() as root:
                 output=Path(root)/'outputs'
@@ -118,10 +117,7 @@ python3() {
                     self.assertIn('authorizes_traffic',result.stdout)
 
     def test_standby_observation_never_emits_the_writer_flag(self):
-        workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/ci.yml').read_text()
-        job = workflow_projection(workflow, ['dns_transport'])[1]
-        step = job.split('id: dns_transport\n', 1)[1].split('      - name:', 1)[0]
-        bash = '\n'.join(line[10:] for line in step.split('        run: |\n', 1)[1].splitlines())
+        bash = (ROOT / 'scripts/select_dns_transport_ci.sh').read_text()
         for mixed in ('none', 'transport.json', 'ledger-inspection.json', 'refusal-preview.json'):
             with self.subTest(mixed=mixed), tempfile.TemporaryDirectory() as root:
                 output = Path(root) / 'outputs'

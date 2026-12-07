@@ -10,6 +10,7 @@ STANDBY_OBSERVATION = 'deploy/environments/production/dns-transport/standby-obse
 PUBLIC_OBSERVATION = 'deploy/environments/production/dns-observation/public.json'
 SLOT_RETIREMENT = 'deploy/environments/production/dns-slot-retirement/intent.json'
 TRANSPORT_EXECUTORS = {
+    'scripts/select_dns_transport_ci.sh',
     'scripts/dns_refused_listener.py',
     'scripts/dns_refused_wire.py',
     'scripts/dns_no_endpoint_observation.py',
