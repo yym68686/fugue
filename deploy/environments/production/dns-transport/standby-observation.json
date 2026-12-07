@@ -3,5 +3,5 @@
   "namespace": "fugue-system",
   "namespaceUID": "b2336702-5335-4834-9146-05148da5868d",
   "clusterUID": "1a08cd00-258e-44e6-a179-5d9d6fa8a1e9",
-  "workloads": ["fugue-dns-de-f", "fugue-dns-de-g", "fugue-dns-us-e"]
+  "workloads": ["fugue-dns-us-c", "fugue-dns-us-d", "fugue-dns-us-e", "fugue-dns-us-f"]
 }
