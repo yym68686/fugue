@@ -1,8 +1,8 @@
 {
   "schema": "fugue-log-courier-probe/v1",
-  "run": 1,
+  "run": 2,
   "source": {"name": "ovhuswestagent", "uid": "cdf445bc-f2e2-4332-a846-c0c3d7340f10"},
   "receiver": {"name": "ns101351", "uid": "f2c29b3a-155c-4a9b-a8de-16d167056075"},
-  "sourceCommit": "b18ba183b0f65a04abb2444b569e37f6c807bbb0",
-  "image": "ghcr.io/yym68686/fugue-telemetry-agent@sha256:c43b64bf39de73e32ba236a8c404401e03c9836f8d54633985b035d64b9c013a"
+  "sourceCommit": "dd9b9b8a2ad315aaace59e3abefbe51aebfd753f",
+  "image": "ghcr.io/yym68686/fugue-telemetry-agent@sha256:d7d45a9b391679dd15455bd9a8b1b2134035f6323cb787b3dcefe5929dbab92c"
 }
