@@ -268,7 +268,8 @@
     {"name": "v2202605354515455529", "uid": "8ccede20-1d93-4672-8025-7fbed684529f"},
     {"name": "ns101351", "uid": "f2c29b3a-155c-4a9b-a8de-16d167056075"},
     {"name": "vps-591f4447", "uid": "ecc25989-8514-4e16-9a76-ae74608b1c0e"},
-    {"name": "vps-84c8f0a9", "uid": "5fc22742-672c-48e3-b847-60726919f16c"}
+    {"name": "vps-84c8f0a9", "uid": "5fc22742-672c-48e3-b847-60726919f16c"},
+    {"name": "86eabf26-42a9-4f9d-998a-754115f8b829", "uid": "71021b79-e4a8-4f59-8003-e1fe21f336df"}
   ],
   "verificationQueries": [
     "count(up{job=\"fugue-observation-worker\"} == 1) >= 1",

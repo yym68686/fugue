@@ -51,10 +51,16 @@ func TestBashSessionPreservesAccountEnvironmentAndLanguage(test *testing.T) {
 	if err != nil || exit.Code != 0 || output.String() != "/bin/bash\n"+process.home+"\n"+process.user+"\n"+process.user+"\n" {
 		test.Fatal("Bash command or authoritative account environment was lost", output.String(), exit, err)
 	}
+	cancel()
 	request.Kind, request.Command = "shell", ""
 	process.shell = "/bin/sh"
+	// Do not let the test runner's personal login scripts change the
+	// result of the argv[0] check.
+	process.home = test.TempDir()
 	output.Reset()
-	exit, err = process.Run(ctx, target, request, managedssh.SessionIO{Stdin: strings.NewReader("printf 'LOGIN_NAME=%s\\n' \"$0\"\nexit\n"), Stdout: &output, Stderr: io.Discard})
+	shellCtx, cancelShell := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancelShell()
+	exit, err = process.Run(shellCtx, target, request, managedssh.SessionIO{Stdin: strings.NewReader("printf 'LOGIN_NAME=%s\\n' \"$0\"\nexit\n"), Stdout: &output, Stderr: io.Discard})
 	if err != nil || exit.Code != 0 || !strings.Contains(output.String(), "LOGIN_NAME=-sh") {
 		test.Fatal("shell request was not started as a login shell", output.String(), exit, err)
 	}
