@@ -15,18 +15,19 @@ BINDING = {"release_id", "release_version", "release_fence", "policy_id",
 SCHEDULE = {"declarations", "due", "input_digest", "due_digest"}
 
 
-def read_result(path):
-    def unique(pairs):
-        obj = dict(pairs)
-        if len(obj) != len(pairs):
-            raise ValueError("duplicate key in schedule result")
-        return obj
+def unique_keys(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate key in schedule result")
+    return obj
 
+
+def read_result(path):
     with path.open("rb") as handle:
         raw = handle.read(8193)
     if len(raw) > 8192:
         raise ValueError("schedule result exceeds its bound")
-    return json.loads(raw, object_pairs_hook=unique)
+    return json.loads(raw, object_pairs_hook=unique_keys)
 
 
 def matches(pattern, value):

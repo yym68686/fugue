@@ -71,7 +71,11 @@ not prove parity for an actual task.
 The independent baseline is `fugue-api route-recovery-baseline`, using the
 installed API's database, artifact verification and checkpoint settings. It
 starts no server and resolves the active policy and artifacts without reading
-the Guardian projection. Within 30 seconds, use the baseline's `at` as
+the Guardian projection. A declaration-only change to
+`deploy/releases/guardian/api-route-recovery-baseline.json` can run this command
+against the exact settled API image and publish the active binding and due-work
+count. A discovery result does not bridge the comparison time window.
+Within 30 seconds, use the baseline's `at` as
 `FUGUE_ROUTE_RECOVERY_COMPARE_AT` in the Guardian command. Compare the results
 with `python3 -B -m scripts.verify_route_recovery_schedule_comparison api.json guardian.json`.
 The snapshots are separate: a changed release, time or checkpoint digest is

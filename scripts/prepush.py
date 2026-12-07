@@ -719,9 +719,13 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
                     "scripts/test_provision_guardian_route_recovery_preview.py",
                     "scripts/guardian_route_preview_database_release.sh", "deploy/releases/guardian/route-preview-database.json",
                     "deploy/releases/guardian/route-projection-installer-database.json",
-                    "deploy/releases/guardian/route-projection-authorizer-database.json"} for name in paths):
+                    "deploy/releases/guardian/route-projection-authorizer-database.json",
+                    "deploy/releases/guardian/api-route-recovery-baseline.json",
+                    "scripts/observe_api_route_recovery_baseline.py",
+                    "scripts/test_observe_api_route_recovery_baseline.py"} for name in paths):
         non_go_tasks["guardian-route-preview-database-tests"] = [
             "python3", "-B", "-m", "unittest", "scripts.test_provision_guardian_route_recovery_preview",
+            "scripts.test_observe_api_route_recovery_baseline",
         ]
     if any(name in {"scripts/verify_route_recovery_schedule_comparison.py",
                     "scripts/test_verify_route_recovery_schedule_comparison.py"} for name in paths):

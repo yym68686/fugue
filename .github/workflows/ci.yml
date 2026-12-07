@@ -5146,8 +5146,16 @@ jobs:
         run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
-      - name: Provision the preview login without changing the committed writer
+      - name: Run the declared Guardian route preview prerequisite
+        id: route_preview
         run: bash scripts/guardian_route_preview_database_release.sh apply
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: steps.route_preview.outputs.observed == 'true'
+        with:
+          name: fugue-api-route-recovery-baseline-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fugue-api-route-recovery-baseline.json
+          if-no-files-found: error
+          retention-days: 30
 
   deploy_release_guardian:
     needs: [prepush, component-build]

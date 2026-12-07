@@ -14,6 +14,7 @@ from scripts.provision_guardian_route_recovery_preview import (
     InstallerProvision, INSTALLER_ROLE, INSTALLER_SCHEMA, INSTALLER_SECRET, INSTALLER_SIGNATURES, INSTALLER_SQL,
     PreviewProvision, ROLE, SCHEMA, SECRET, SIGNATURES, ZERO_TEMP_SQL,
 )
+from scripts.observe_api_route_recovery_baseline import SCHEMA as BASELINE_SCHEMA
 from scripts.provision_observation_worker_database import ProvisionError, scram_verifier
 from scripts.test_provision_observation_worker_database import CONFIG, SECRET_UID
 
@@ -281,6 +282,16 @@ class ReleaseSelectionTests(unittest.TestCase):
             declarations.mkdir(parents=True, exist_ok=True)
             (declarations / "route-projection-authorizer-database.json").write_text(json.dumps(authorizer_config()))
             git("add", "deploy")
+            git("commit", "--amend", "--no-edit")
+            self.assertEqual(select(), (0, "selected=true"))
+            baseline = declarations / "api-route-recovery-baseline.json"
+            baseline.write_text(json.dumps({"schema": BASELINE_SCHEMA, "revision": "a" * 40,
+                                            "image": "ghcr.io/yym68686/fugue-api@sha256:" + "b" * 64,
+                                            "request": 1}))
+            git("add", "deploy")
+            git("commit", "--amend", "--no-edit")
+            self.assertNotEqual(select(accepted=False)[0], 0)
+            git("rm", "deploy/releases/guardian/route-projection-authorizer-database.json")
             git("commit", "--amend", "--no-edit")
             self.assertEqual(select(), (0, "selected=true"))
 
