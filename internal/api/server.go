@@ -166,6 +166,7 @@ type Server struct {
 	sourceUploadSlots                      chan struct{}
 	newLogsClient                          func(namespace string) (appLogsClient, error)
 	newFilesystemPodLister                 func(namespace string) (filesystemPodLister, error)
+	appFilesystemReader                    *appFilesystemReader
 	filesystemExecRunner                   filesystemPodExecRunner
 	filesystemAuditAppend                  func(model.AuditEvent) error
 	diagnosticSessionBackend               diagnosticSessionBackend
@@ -221,6 +222,11 @@ func NewServer(store *store.Store, authn *auth.Authenticator, logger *log.Logger
 	imageStoreMinReplicas := cfg.ImageStoreMinReplicas
 	if imageStoreMinReplicas <= 0 {
 		imageStoreMinReplicas = imageStoreMinimumReplicasFromEnv()
+	}
+	if authn != nil {
+		serverAuthenticator := *authn
+		serverAuthenticator.WorkloadFilesystemReadsEnabled = cfg.AppFilesystemReader != nil
+		authn = &serverAuthenticator
 	}
 	backupInventory := newBackupInventoryReader(store, cfg.BackupInventory)
 	server := &Server{
@@ -318,6 +324,7 @@ func NewServer(store *store.Store, authn *auth.Authenticator, logger *log.Logger
 		newFilesystemPodLister: func(namespace string) (filesystemPodLister, error) {
 			return newKubeLogsClient(namespace)
 		},
+		appFilesystemReader:     cfg.AppFilesystemReader,
 		filesystemExecRunner:    kubeFilesystemExecRunner{},
 		appRequestHTTPClient:    newAppDiagnosticHTTPClient(),
 		openAppDatabase:         openAppDiagnosticDatabase,

@@ -69,9 +69,9 @@ func TestReadServiceChecksCurrentEnrollmentAndOnlyAdmitsReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	peer := &x509.Certificate{DNSNames: []string{s.ClientIdentity}}
-	do := func(req Request, wantPolicyReads, wantSourceReads int) {
+	do := func(req Request, mountPath string, wantPolicyReads, wantSourceReads int) {
 		t.Helper()
-		b := Binding{Target: e.Target, MountID: e.MountID, Request: req}
+		b := Binding{Target: e.Target, MountID: e.MountID, MountPath: mountPath, PodName: e.PodName, Request: req}
 		grant, err := SignGrant(private, s.SigningKeyID, s.Identity, b, time.Now().Add(-time.Second), 10*time.Second)
 		if err != nil {
 			t.Fatal(err)
@@ -90,13 +90,14 @@ func TestReadServiceChecksCurrentEnrollmentAndOnlyAdmitsReads(t *testing.T) {
 			t.Fatalf("%s: status=%d policy=%d mount=%d", req.Operation, w.Code, policyReads, sourceReads)
 		}
 	}
-	do(Request{Operation: Remove, Path: "file"}, 0, 0)
-	do(Request{Operation: List, Path: ".", Options: Options{Depth: 2}}, 0, 0)
+	do(Request{Operation: Remove, Path: "file"}, e.ContainerPath, 0, 0)
+	do(Request{Operation: List, Path: ".", Options: Options{Depth: 2}}, e.ContainerPath, 0, 0)
 	read := Request{Operation: Read, Path: "file", Options: Options{ReadMaxBytes: 32}}
-	do(read, 1, 1)
+	do(read, e.ContainerPath, 1, 1)
+	do(read, "/other", 1, 0)
 	current = nil
-	do(read, 1, 0)
+	do(read, e.ContainerPath, 1, 0)
 	current = policy.DeepCopy()
 	current.UID = "replacement"
-	do(read, 1, 0)
+	do(read, e.ContainerPath, 1, 0)
 }

@@ -62,6 +62,7 @@ type Authenticator struct {
 	store                            CredentialStore
 	BootstrapAdminKey                string
 	WorkloadIdentitySigningKey       string
+	WorkloadFilesystemReadsEnabled   bool
 	PlatformComponentIdentityKeyring platformcontrol.PlatformComponentIdentityKeyring
 	EdgeRouteIntentIdentityKeyring   platformcontrol.PlatformComponentIdentityKeyring
 }
@@ -298,6 +299,8 @@ func (a *Authenticator) allowWorkloadAPIRequest(r *http.Request, p model.Princip
 		return r.Method == http.MethodGet
 	case "POST /v1/apps/import-image":
 		return manager
+	case "GET /v1/apps/{id}/filesystem/tree", "GET /v1/apps/{id}/filesystem/file":
+		return a.WorkloadFilesystemReadsEnabled && r.Method == http.MethodGet && p.AppID != "" && r.PathValue("id") == p.AppID
 	case "GET /v1/apps/{id}":
 		if r.PathValue("id") == p.AppID {
 			return r.Method == http.MethodGet

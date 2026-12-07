@@ -134,7 +134,12 @@ func main() {
 	authenticator.PlatformComponentIdentityKeyring = platformComponentIdentityKeyringFromEnv()
 	authenticator.EdgeRouteIntentIdentityKeyring = edgeRouteIntentIdentityKeyringFromEnv()
 
+	fileReader, err := api.LoadAppFilesystemReader(os.Getenv("FUGUE_APP_FILESYSTEM_READ_PROJECTION"))
+	if err != nil {
+		logger.Printf("app filesystem reads unavailable: %v", err)
+	}
 	server := api.NewServer(store, authenticator, logger, api.ServerConfig{
+		AppFilesystemReader:             fileReader,
 		WorkerFrontBindings:             workers,
 		HostedDeclarationRestore:        restore,
 		BackupInventory:                 api.BackupInventoryConfigFromEnv(),

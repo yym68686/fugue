@@ -20,7 +20,7 @@ import (
 // Target and MountID in the binding. The resolver must obtain it from trusted
 // runtime metadata, never from a client-supplied host path.
 type ReadMountResolver interface {
-	OpenReadMount(context.Context, Target, string) (*os.File, error)
+	OpenReadMount(context.Context, Binding) (*os.File, error)
 }
 
 // ReadMountExecutor supports only typed reads and directory listings. It
@@ -44,7 +44,7 @@ func (e ReadMountExecutor) ExecuteFile(ctx context.Context, b Binding, data []by
 	}
 	ctx, cancel := context.WithDeadline(ctx, b.ExpiresAt)
 	defer cancel()
-	root, err := e.Resolver.OpenReadMount(ctx, b.Target, b.MountID)
+	root, err := e.Resolver.OpenReadMount(ctx, b)
 	if err != nil || root == nil {
 		if root != nil {
 			_ = root.Close()
@@ -64,13 +64,16 @@ func (e ReadMountExecutor) ExecuteFile(ctx context.Context, b Binding, data []by
 		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV,
 	})
 	if err != nil {
-		return nil, err
+		return nil, readPathError(err)
 	}
 	pinned := os.NewFile(uintptr(fd), "authorized-node-file")
 	defer pinned.Close()
 	var before unix.Stat_t
 	if err := unix.Fstat(fd, &before); err != nil {
 		return nil, err
+	}
+	if before.Mode&unix.S_IFMT == unix.S_IFDIR {
+		return nil, ErrReadPathWrongKind
 	}
 	if !unaliasedRegularFile(before) {
 		return nil, ErrUnauthorized
@@ -129,15 +132,17 @@ func unaliasedRegularFile(info unix.Stat_t) bool {
 	return info.Mode&unix.S_IFMT == unix.S_IFREG && info.Nlink == 1
 }
 
-// DirectoryEntry describes one direct child. Paths are relative to the
-// authorized mount; symbolic links are reported but never followed.
-type DirectoryEntry struct {
-	Name       string    `json:"name"`
-	Path       string    `json:"path"`
-	Kind       string    `json:"kind"`
-	Size       int64     `json:"size"`
-	Mode       uint32    `json:"mode"`
-	ModifiedAt time.Time `json:"modified_at"`
+func readPathError(err error) error {
+	switch {
+	case errors.Is(err, unix.ENOENT):
+		return ErrReadPathNotFound
+	case errors.Is(err, unix.ENOTDIR):
+		return ErrReadPathWrongKind
+	case errors.Is(err, unix.ELOOP), errors.Is(err, unix.EXDEV):
+		return ErrUnauthorized
+	default:
+		return err
+	}
 }
 
 const maxDirectoryEntries = 4096
@@ -148,7 +153,7 @@ func (e ReadMountExecutor) listMount(ctx context.Context, root *os.File, rel str
 		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV,
 	})
 	if err != nil {
-		return nil, err
+		return nil, readPathError(err)
 	}
 	dir := os.NewFile(uintptr(fd), "authorized-node-directory")
 	defer dir.Close()
@@ -172,6 +177,9 @@ func (e ReadMountExecutor) listMount(ctx context.Context, root *os.File, rel str
 			Flags:   unix.O_PATH | unix.O_NOFOLLOW | unix.O_CLOEXEC,
 			Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV,
 		})
+		if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ELOOP) || errors.Is(err, unix.EXDEV) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}

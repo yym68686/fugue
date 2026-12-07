@@ -338,8 +338,10 @@ It binds to a private address and verifies the API peer's exact mTLS SAN,
 an expiring operation-specific grant, and an exact live enrollment ConfigMap
 UID. It checks the current CSI attachment and container before pinning a
 mount and rechecks them around the pin. The endpoint supports single-level
-listing and bounded reads only. Grant issuance and API routing are not
-enabled by building this binary. Do not select it until a synthetic
+listing and bounded reads only. The API issues grants only when the
+platform supplies an explicit read projection. Building either artifact
+does not configure the projection or deploy the node service. Do not select
+the data path for production applications until a synthetic
 ReadWriteOncePod volume proves the actual data path, policy withdrawal and
 container replacement with only exact-name Kubernetes GET authorization.
 Mutations additionally require a staging directory inaccessible to the

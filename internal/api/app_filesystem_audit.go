@@ -70,6 +70,8 @@ func (s *Server) newFilesystemAuditFor(w http.ResponseWriter, r *http.Request, a
 func (a *filesystemAudit) authorized(app model.App) {
 	a.targetID, a.tenantID, a.projectID = app.ID, app.TenantID, app.ProjectID
 	switch {
+	case a.principal.ActorType == model.ActorTypeWorkload:
+		a.authorization = "workload_self"
 	case a.principal.IsPlatformAdmin():
 		a.authorization = "platform_admin"
 	case a.principal.ProjectID != "":

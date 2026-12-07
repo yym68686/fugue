@@ -21,6 +21,7 @@ func imageStoreMinimumReplicasFromEnv() int {
 }
 
 type ServerConfig struct {
+	AppFilesystemReader                    *appFilesystemReader
 	WorkerFrontBindings                    WorkerFrontBindings
 	HostedDeclarationRestore               *platformconfig.HostedDeclarationRestorePlan
 	CompilerInputOmitOriginal              bool

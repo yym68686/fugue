@@ -17,6 +17,7 @@ import (
 
 	"fugue/internal/httpx"
 	"fugue/internal/model"
+	"fugue/internal/nodefile"
 	"fugue/internal/runtime"
 	"fugue/internal/store"
 
@@ -228,6 +229,10 @@ func (s *Server) handleGetAppFilesystemTree(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	audit.authorized(app)
+	if s.appFilesystemReader != nil || principal.ActorType == model.ActorTypeWorkload {
+		s.serveAppFilesystemRead(w, r, audit, app, nodefile.List)
+		return
+	}
 	if s.rejectUnisolatedFilesystemAccess(w) {
 		return
 	}
@@ -294,6 +299,10 @@ func (s *Server) handleGetAppFilesystemFile(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	audit.authorized(app)
+	if s.appFilesystemReader != nil || principal.ActorType == model.ActorTypeWorkload {
+		s.serveAppFilesystemRead(w, r, audit, app, nodefile.Read)
+		return
+	}
 	if s.rejectUnisolatedFilesystemAccess(w) {
 		return
 	}

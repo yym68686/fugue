@@ -59,8 +59,8 @@ func (s CSIReadService) HTTPServer(tlsConfig *tls.Config) (*http.Server, error) 
 			if binding.Target.Node != s.Node || !validRequest(binding.Request, reserved) {
 				return false, ErrUnauthorized
 			}
-			_, _, err := s.Enrollment.CurrentNodeFileVolume(ctx, binding.Target, binding.MountID)
-			return err == nil, err
+			volume, _, err := s.Enrollment.CurrentNodeFileVolume(ctx, binding.Target, binding.MountID)
+			return err == nil && volume.ContainerPath == binding.MountPath && volume.PodName == binding.PodName, err
 		},
 		Live: s.Resolver.VerifyTarget,
 	}

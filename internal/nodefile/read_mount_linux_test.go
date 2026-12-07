@@ -76,8 +76,8 @@ func TestReadMountExecutorListsPinnedChildren(t *testing.T) {
 
 type readMountFunc func(context.Context, Target, string) (*os.File, error)
 
-func (f readMountFunc) OpenReadMount(ctx context.Context, t Target, mount string) (*os.File, error) {
-	return f(ctx, t, mount)
+func (f readMountFunc) OpenReadMount(ctx context.Context, binding Binding) (*os.File, error) {
+	return f(ctx, binding.Target, binding.MountID)
 }
 
 func TestReadMountExecutorConfinesFilesAndIdentity(t *testing.T) {

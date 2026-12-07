@@ -97,6 +97,16 @@ func (c *FileClient) Execute(ctx context.Context, envelope FileEnvelope) ([]byte
 	switch resp.StatusCode {
 	case http.StatusBadRequest, http.StatusForbidden:
 		return nil, ErrUnauthorized
+	case http.StatusNotFound:
+		if !mutation {
+			return nil, ErrReadPathNotFound
+		}
+		return nil, unconfirmed()
+	case http.StatusUnprocessableEntity:
+		if !mutation {
+			return nil, ErrReadPathWrongKind
+		}
+		return nil, unconfirmed()
 	case http.StatusConflict:
 		return nil, ErrOutcomeUnknown
 	case http.StatusOK:

@@ -159,7 +159,7 @@ func testCSIResolverOnMountedFixture(t *testing.T, root, published string) {
 				return fresh, nil
 			})
 			resolver := CSIReadMountResolver{Node: e.Target.Node, KubeletRoot: root, Runtime: runtime, Source: source}
-			fd, err := resolver.OpenReadMount(t.Context(), e.Target, e.MountID)
+			fd, err := resolver.OpenReadMount(t.Context(), Binding{Target: e.Target, MountID: e.MountID, MountPath: e.ContainerPath, PodName: e.PodName})
 			if fd != nil {
 				defer fd.Close()
 			}
@@ -242,7 +242,7 @@ func testMountedReadService(t *testing.T, resolver CSIReadMountResolver, live CS
 		t.Fatal(err)
 	}
 	request := Request{Operation: Read, Path: "receipt", Options: Options{ReadMaxBytes: 9}}
-	grant, err := SignGrant(private, keyID, node, Binding{Target: enrollment.Target, MountID: enrollment.MountID, Request: request}, time.Now(), MaxGrantLifetime)
+	grant, err := SignGrant(private, keyID, node, Binding{Target: enrollment.Target, MountID: enrollment.MountID, MountPath: enrollment.ContainerPath, PodName: enrollment.PodName, Request: request}, time.Now(), MaxGrantLifetime)
 	if err != nil {
 		t.Fatal(err)
 	}

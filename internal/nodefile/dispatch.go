@@ -97,6 +97,6 @@ func (d Dispatcher) ExecutePayload(ctx context.Context, credential []byte, reque
 }
 
 func sameBinding(a, b Binding) bool {
-	return a.Target == b.Target && a.MountID == b.MountID && a.Request == b.Request &&
+	return a.Target == b.Target && a.MountID == b.MountID && a.MountPath == b.MountPath && a.PodName == b.PodName && a.Request == b.Request &&
 		a.GrantID == b.GrantID && a.IssuedAt.Equal(b.IssuedAt) && a.ExpiresAt.Equal(b.ExpiresAt)
 }

@@ -94,6 +94,10 @@ func fileHandler(peerName string, dispatcher Dispatcher, slots chan struct{}) ht
 		switch {
 		case errors.Is(err, ErrUnauthorized):
 			http.Error(w, "file operation not authorized", http.StatusForbidden)
+		case errors.Is(err, ErrReadPathNotFound):
+			http.Error(w, "file path not found", http.StatusNotFound)
+		case errors.Is(err, ErrReadPathWrongKind):
+			http.Error(w, "file path has the wrong kind", http.StatusUnprocessableEntity)
 		case errors.Is(err, ErrGrantAlreadyClaimed), errors.Is(err, ErrOutcomeUnknown):
 			http.Error(w, "file mutation outcome unknown; inspect the target", http.StatusConflict)
 		case err != nil || len(receipt) > maxReceiptBytes:

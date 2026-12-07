@@ -63,6 +63,8 @@ type Options struct {
 type Binding struct {
 	Target    Target
 	MountID   string
+	MountPath string `json:"MountPath,omitempty"`
+	PodName   string `json:"PodName,omitempty"`
 	Request   Request
 	GrantID   string
 	IssuedAt  time.Time

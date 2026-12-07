@@ -36,17 +36,19 @@ func (r CSIReadMountResolver) VerifyTarget(ctx context.Context, target Target, m
 	}
 	ctx, cancel := context.WithTimeout(ctx, csiVolumeObservationBudget)
 	defer cancel()
-	if _, err := r.observe(ctx, target, mountID); err != nil {
+	if _, err := r.observe(ctx, Binding{Target: target, MountID: mountID}); err != nil {
 		return Target{}, err
 	}
 	return target, nil
 }
 
-func (r CSIReadMountResolver) observe(ctx context.Context, target Target, mountID string) (csiReadEvidence, error) {
+func (r CSIReadMountResolver) observe(ctx context.Context, binding Binding) (csiReadEvidence, error) {
+	target, mountID := binding.Target, binding.MountID
 	deny := func() (csiReadEvidence, error) { return csiReadEvidence{}, ErrUnauthorized }
 	live, err := r.Source.ObserveNodeFileVolume(ctx, target, mountID)
 	if err != nil || ctx.Err() != nil || live.Enrollment.Target != target || live.Enrollment.MountID != mountID ||
-		live.Driver == nil || live.Driver.UID == "" {
+		live.Driver == nil || live.Driver.UID == "" ||
+		binding.MountPath != "" && (live.Enrollment.ContainerPath != binding.MountPath || live.Enrollment.PodName != binding.PodName) {
 		return deny()
 	}
 	admission, err := AdmitDedicatedVolume(live.Enrollment, live.Pod, live.Claim, live.Volume)
@@ -64,14 +66,15 @@ func (r CSIReadMountResolver) observe(ctx context.Context, target Target, mountI
 	return csiReadEvidence{mount: witness, attachment: attachment, claimUID: live.Claim.UID, driverUID: live.Driver.UID}, nil
 }
 
-func (r CSIReadMountResolver) OpenReadMount(ctx context.Context, target Target, mountID string) (*os.File, error) {
+func (r CSIReadMountResolver) OpenReadMount(ctx context.Context, binding Binding) (*os.File, error) {
+	target, mountID := binding.Target, binding.MountID
 	if ctx.Err() != nil || !validTarget(target) || r.Node != target.Node || !validGrantIdentifier(mountID) ||
-		!cleanVolumePath(r.KubeletRoot) || r.Source == nil || r.Runtime == nil {
+		binding.PodName == "" || !cleanVolumePath(binding.MountPath) || !cleanVolumePath(r.KubeletRoot) || r.Source == nil || r.Runtime == nil {
 		return nil, ErrUnauthorized
 	}
 	ctx, cancel := context.WithTimeout(ctx, csiVolumeObservationBudget)
 	defer cancel()
-	first, err := r.observe(ctx, target, mountID)
+	first, err := r.observe(ctx, binding)
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +82,7 @@ func (r CSIReadMountResolver) OpenReadMount(ctx context.Context, target Target, 
 	if err != nil {
 		return nil, err
 	}
-	final, err := r.observe(ctx, target, mountID)
+	final, err := r.observe(ctx, binding)
 	if err != nil || final != first {
 		root.Close()
 		return nil, ErrUnauthorized
