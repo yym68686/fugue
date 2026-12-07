@@ -29,6 +29,9 @@ kube get "storageclass/$class" -o json | jq -e '
   .reclaimPolicy=="Delete" and .volumeBindingMode=="WaitForFirstConsumer" and
   .parameters.numberOfReplicas=="1" and .parameters.fsType=="ext4"' >/dev/null
 kube get "csinode/$node" -o json | jq -e 'any(.spec.drivers[]; .name=="driver.longhorn.io")' >/dev/null
+kube get csidriver/driver.longhorn.io -o json | jq -e '
+  .metadata.deletionTimestamp==null and .spec.attachRequired==true and
+  .spec.volumeLifecycleModes==["Persistent"]' >/dev/null
 kube -n longhorn-system get "nodes.longhorn.io/$node" -o json | jq -e '
   .metadata.deletionTimestamp==null and .spec.allowScheduling==true and
   any(.status.conditions[]; .type=="Ready" and .status=="True") and
@@ -80,11 +83,32 @@ kubectl --request-timeout=150s -n "$ns" wait "pvc/$owner" --for=jsonpath='{.stat
 pv=$(kube -n "$ns" get "pvc/$owner" -o json | jq -er --arg uid "$pvc_uid" '
   select(.metadata.uid==$uid and .status.phase=="Bound" and .status.accessModes==["ReadWriteOncePod"]) |
   .spec.volumeName | select(test("^pvc-[a-f0-9-]+$"))')
-kube get "pv/$pv" -o json | jq -e --arg ns "$ns" --arg name "$owner" --arg uid "$pvc_uid" --arg class "$class" '
-  .status.phase=="Bound" and .metadata.deletionTimestamp==null and .spec.storageClassName==$class and
+volume=$(kube get "pv/$pv" -o json | jq -ce --arg ns "$ns" --arg name "$owner" --arg uid "$pvc_uid" --arg class "$class" '
+  select(.status.phase=="Bound" and .metadata.deletionTimestamp==null and .spec.storageClassName==$class and
   .spec.persistentVolumeReclaimPolicy=="Delete" and .spec.volumeMode=="Filesystem" and
   .spec.accessModes==["ReadWriteOncePod"] and .spec.csi.driver=="driver.longhorn.io" and
-  .spec.claimRef.namespace==$ns and .spec.claimRef.name==$name and .spec.claimRef.uid==$uid' >/dev/null
+  .spec.claimRef.namespace==$ns and .spec.claimRef.name==$name and .spec.claimRef.uid==$uid) |
+  {uid:(.metadata.uid | strings | select(length>0)), handle:(.spec.csi.volumeHandle | strings | select(test("^pvc-[a-f0-9-]+$")))}')
+handle=$(jq -er .handle <<<"$volume")
+[[ "$handle" == "$pv" ]]
+attachment_hash=$(printf '%s' "${handle}driver.longhorn.io${node}" | sha256sum)
+attachment="csi-${attachment_hash%% *}"
+
+attached_volume() {
+  local longhorn
+  longhorn=$(kube -n longhorn-system get "volumes.longhorn.io/$handle" -o json |
+    jq -er --arg node "$node" '
+      select(.metadata.deletionTimestamp==null and .spec.nodeID==$node and
+        .status.currentNodeID==$node and .status.state=="attached" and .status.robustness=="healthy") |
+      .metadata.uid | strings | select(length>0)') || return 1
+  kube get "volumeattachment/$attachment" -o json |
+    jq -ce --arg name "$attachment" --arg node "$node" --arg volume "$pv" --arg longhorn "$longhorn" '
+      select(.metadata.name==$name and .metadata.deletionTimestamp==null and
+        .spec.attacher=="driver.longhorn.io" and .spec.nodeName==$node and
+        .spec.source=={persistentVolumeName:$volume} and .status.attached==true and
+        .status.attachError==null and .status.detachError==null) |
+      {uid:(.metadata.uid | strings | select(length>0)), longhornUID:$longhorn}'
+}
 
 kubectl --request-timeout=95s -n "$ns" wait pod -l "batch.kubernetes.io/controller-uid=$job_uid" --for=condition=Ready --timeout=85s
 ready_owner() {
@@ -98,6 +122,7 @@ ready_owner() {
     .metadata.uid'
 }
 pod_uid=$(ready_owner)
+initial_attachment=$(attached_volume)
 contender_uid=$(create_exact contender | jq -er '.metadata.uid')
 for ((attempt=0; attempt<20; attempt++)); do
   status=$(kube -n "$ns" get pods -l "batch.kubernetes.io/controller-uid=$contender_uid" -o json |
@@ -115,9 +140,13 @@ for ((attempt=0; attempt<20; attempt++)); do
       end')
   if [[ "$status" == exclusive ]]; then
     [[ $(ready_owner) == "$pod_uid" ]]
+    [[ $(attached_volume) == "$initial_attachment" ]]
+    kube get "pv/$pv" -o json | jq -e --argjson volume "$volume" --arg claim "$pvc_uid" '
+      .metadata.uid==$volume.uid and .metadata.deletionTimestamp==null and .status.phase=="Bound" and
+      .spec.csi.volumeHandle==$volume.handle and .spec.claimRef.uid==$claim' >/dev/null
     check_node
     kube get "namespace/$ns" -o json | jq -e --arg uid "$ns_uid" '.metadata.uid==$uid and .metadata.deletionTimestamp==null' >/dev/null
-    echo "ReadWriteOncePod verified: real synthetic writer was ready; same-node contender was refused while the exact writer remained ready."
+    echo "ReadWriteOncePod and CSI attachment verified: the exact synthetic writer, VolumeAttachment and Longhorn volume stayed bound to the declared node while the same-node contender was refused."
     exit 0
   fi
   if [[ "$status" == unexpected ]]; then
