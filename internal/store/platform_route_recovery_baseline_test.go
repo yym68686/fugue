@@ -59,15 +59,38 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 		t.Fatal(err)
 	}
 	defer installer.Close()
+	authorizerName := model.NewID("projection_authorizer")
+	authorizerRole := pgx.Identifier{authorizerName}.Sanitize()
+	defer func() {
+		if _, err := db.ExecContext(context.Background(), "DROP OWNED BY "+authorizerRole+"; DROP ROLE "+authorizerRole); err != nil {
+			t.Error(err)
+		}
+	}()
+	exec("CREATE ROLE " + authorizerRole + " LOGIN NOINHERIT PASSWORD 'projection-authorization-fixture'")
+	exec("ALTER ROLE " + authorizerRole + " SET default_transaction_read_only TO on")
+	authorizerDSN := *installDSN
+	authorizerDSN.User = url.UserPassword(authorizerName, "projection-authorization-fixture")
+	authorizer, err := sql.Open("pgx", authorizerDSN.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer authorizer.Close()
+	exec("GRANT USAGE ON SCHEMA fugue_platform_ownership TO " + authorizerRole)
+	const authorizationRead = "fugue_platform_ownership.read_route_projection_authorization_v1(text,bigint,bigint)"
+	const authorizationWrite = "fugue_platform_ownership.authorize_route_projection_v1(text,bigint,bigint,bytea,bytea,bytea)"
+	exec("GRANT EXECUTE ON FUNCTION " + authorizationRead + ", " + authorizationWrite + " TO " + authorizerRole)
 	for range 2 {
 		if err := schemamigrate.MigrateRouteProjectionInstaller(ctx, dsn); err != nil {
 			t.Fatal(err)
 		}
+		if err := schemamigrate.MigrateRouteProjectionAuthorization(ctx, dsn); err != nil {
+			t.Fatal(err)
+		}
 	}
 	exec("GRANT USAGE ON SCHEMA fugue_platform_ownership TO " + role)
-	mustDeny := func(q string) {
+	mustDeny := func(login *sql.DB, q string) {
 		t.Helper()
-		tx, err := installer.BeginTx(ctx, nil)
+		tx, err := login.BeginTx(ctx, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -82,7 +105,7 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 		}
 	}
 	call := `SELECT fugue_platform_ownership.install_route_projection_v1(NULL,NULL)`
-	mustDeny(call)
+	mustDeny(installer, call)
 	const function = "FUNCTION fugue_platform_ownership.install_route_projection_v1(bytea,bytea)"
 	exec("GRANT EXECUTE ON " + function + " TO PUBLIC")
 	if err := schemamigrate.MigrateRouteProjectionInstaller(ctx, dsn); err == nil {
@@ -102,8 +125,20 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 		`DELETE FROM fugue_platform_ownership.route_projection`,
 		`SELECT fugue_platform_ownership.arm_route_checkpoints_v1(ARRAY['fixture'])`,
 	} {
-		mustDeny(forbidden)
+		mustDeny(installer, forbidden)
 	}
+	for _, forbidden := range []string{
+		call,
+		`SELECT * FROM public.fugue_platform_artifacts`,
+		`SELECT * FROM public.fugue_meta`,
+		`SELECT * FROM fugue_platform_ownership.route_projection_install_source_v1('fixture',1,1)`,
+		`SELECT * FROM fugue_platform_ownership.route_projection_install_intent`,
+		`DELETE FROM fugue_platform_ownership.route_projection`,
+	} {
+		mustDeny(authorizer, forbidden)
+	}
+	mustDeny(installer, `SELECT * FROM fugue_platform_ownership.read_route_projection_authorization_v1('fixture',1,1)`)
+	mustDeny(installer, `SELECT fugue_platform_ownership.authorize_route_projection_v1('fixture',1,1,NULL,NULL,NULL)`)
 	create := func(id, kind, scope, generation string, content any) model.PlatformArtifact {
 		t.Helper()
 		raw, err := json.Marshal(content)
@@ -203,7 +238,7 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 		t.Fatalf("unexpected signed projection: %+v, %v", projection, err)
 	}
 	authorize := func(envelope SignedRouteRecoveryProjection) error {
-		_, err := AuthorizeRouteRecoveryProjection(ctx, db, public, keys, want.ReleaseID, want.ReleaseVersion, want.ReleaseFence, envelope)
+		_, err := AuthorizeRouteRecoveryProjection(ctx, authorizer, public, keys, want.ReleaseID, want.ReleaseVersion, want.ReleaseFence, envelope)
 		return err
 	}
 	install := func(envelope SignedRouteRecoveryProjection) error {
@@ -376,7 +411,7 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 		t.Fatal(err)
 	}
 	exec(`UPDATE fugue_platform_ownership.route_projection_install_intent SET expires_at=clock_timestamp()-interval '1s'`)
-	if installed, err := AuthorizeRouteRecoveryProjection(ctx, db, public, keys, want.ReleaseID, 8, 10, next); err != nil || installed.ReleaseFence != 10 {
+	if installed, err := AuthorizeRouteRecoveryProjection(ctx, authorizer, public, keys, want.ReleaseID, 8, 10, next); err != nil || installed.ReleaseFence != 10 {
 		t.Fatalf("could not authorize the exact new fence: %+v, %v", installed, err)
 	}
 	if err := install(next); err != nil {

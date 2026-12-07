@@ -3,10 +3,11 @@ set -euo pipefail
 
 preview=deploy/releases/guardian/route-preview-database.json
 installer=deploy/releases/guardian/route-projection-installer-database.json
+authorizer=deploy/releases/guardian/route-projection-authorizer-database.json
 pick_declaration() {
   local path
   declaration=
-  for path in "$preview" "$installer"; do
+  for path in "$preview" "$installer" "$authorizer"; do
     if git diff --quiet "$BASE_SHA" HEAD -- "$path"; then continue; fi
     test -z "$declaration"
     declaration="$path"
@@ -14,11 +15,12 @@ pick_declaration() {
 }
 
 provision() {
-  if [[ "$declaration" == "$installer" ]]; then
-    python3 -B -m scripts.provision_guardian_route_recovery_preview "$declaration" --installer "$@"
-  else
-    python3 -B -m scripts.provision_guardian_route_recovery_preview "$declaration" "$@"
-  fi
+  local path="$declaration"
+  case "$path" in
+    "$installer") set -- --installer "$@" ;;
+    "$authorizer") set -- --authorizer "$@" ;;
+  esac
+  python3 -B -m scripts.provision_guardian_route_recovery_preview "$path" "$@"
 }
 
 require_declaration_only() {
@@ -42,11 +44,12 @@ case "${1:?expected select or apply}" in
     pick_declaration
     require_declaration_only
     git fetch origin main
-    git diff --exit-code HEAD FETCH_HEAD -- "$preview" "$installer" deploy/environments/production/cnpg-controller/release.json \
+    git diff --exit-code HEAD FETCH_HEAD -- "$preview" "$installer" "$authorizer" deploy/environments/production/cnpg-controller/release.json \
       scripts/provision_guardian_route_recovery_preview.py scripts/test_provision_guardian_route_recovery_preview.py \
       scripts/provision_observation_worker_database.py 'internal/schemamigrate/platform_recovery_*' \
-      'internal/schemamigrate/platform_route_projection_install.*' \
-      internal/schemamigrate/platform_producer_writer.sql internal/schemamigrate/compiler_input_zero_temp.sql \
+      'internal/schemamigrate/platform_route_projection_install.*' 'internal/schemamigrate/platform_route_projection_authorization.*' \
+      internal/schemamigrate/platform_producer_writer.sql internal/schemamigrate/platform_recovery_checkpoint.sql \
+      internal/schemamigrate/platform_recovery_projection.sql internal/schemamigrate/compiler_input_zero_temp.sql \
       scripts/guardian_route_preview_database_release.sh .github/workflows/ci.yml
     python3 -B -m unittest scripts.test_provision_guardian_route_recovery_preview
     provision --apply

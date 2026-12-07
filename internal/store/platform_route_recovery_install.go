@@ -6,9 +6,12 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"time"
 
 	"fugue/internal/bundleauth"
+	"fugue/internal/model"
+	"fugue/internal/platformproducer"
 	"fugue/internal/platformproducer/offlinerecovery"
 )
 
@@ -28,30 +31,35 @@ func AuthorizeRouteRecoveryProjection(parent context.Context, db *sql.DB, public
 		return empty, err
 	}
 	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `SET TRANSACTION READ WRITE`); err != nil {
+		return empty, mapDBErr(err)
+	}
 	if _, err := tx.ExecContext(ctx, `SET LOCAL lock_timeout='250ms'`); err != nil {
-		return empty, err
+		return empty, mapDBErr(err)
 	}
-	var acquired bool
-	if err := tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(
-		hashtextextended('fugue/platform-route-projection-authorization/v1',0))`).Scan(&acquired); err != nil {
-		return empty, err
+	var at time.Time
+	var source, raw []byte
+	if err := tx.QueryRowContext(ctx, `SELECT observed_at, source_sha, artifacts
+		FROM fugue_platform_ownership.read_route_projection_authorization_v1($1,$2,$3)`,
+		releaseID, version, fence).Scan(&at, &source, &raw); err != nil {
+		return empty, mapDBErr(err)
 	}
-	if !acquired {
+	var artifacts []model.PlatformArtifact
+	if err := json.Unmarshal(raw, &artifacts); err != nil || len(artifacts) != 3 || len(source) != sha256.Size {
 		return empty, ErrConflict
 	}
-	at, release, gate, policy, err := readActiveRouteRecoveryGate(ctx, tx, keys)
+	gate, dns, static := artifacts[0], artifacts[1], artifacts[2]
+	policy, err := platformproducer.Decode(gate)
 	if err != nil {
 		return empty, err
 	}
-	if release.ID != releaseID || release.Version != version || release.FencingToken != fence {
-		return empty, ErrConflict
+	release := model.PlatformArtifactRelease{
+		ID: releaseID, Version: version, FencingToken: fence, ArtifactID: gate.ID,
+		ArtifactKind: gate.ArtifactKind, ScopeKey: gate.ScopeKey, Generation: gate.Generation,
+		ReleaseChannel: "shadow", Status: model.PlatformArtifactReleaseStatusActive,
 	}
 	binding := routeRecoveryBinding(release, gate, policy)
 	projection, err := offlinerecovery.VerifyRouteProjection(public, at, binding, signed.Body, signed.Signature)
-	if err != nil {
-		return empty, err
-	}
-	dns, static, err := readRouteRecoveryInputs(ctx, tx, policy)
 	if err != nil {
 		return empty, err
 	}
@@ -59,24 +67,14 @@ func AuthorizeRouteRecoveryProjection(parent context.Context, db *sql.DB, public
 	if err != nil || !bytes.Equal(signed.Body, derived) {
 		return empty, ErrConflict
 	}
-	var source []byte
-	if err := tx.QueryRowContext(ctx, `SELECT source_sha FROM fugue_platform_ownership.route_projection_install_source_v1($1,$2,$3)`,
-		release.ID, release.Version, release.FencingToken).Scan(&source); err != nil {
-		return empty, mapDBErr(err)
-	}
 	bodyHash, sigHash := sha256.Sum256(signed.Body), sha256.Sum256(signed.Signature)
 	var authorized bool
-	err = tx.QueryRowContext(ctx, `
-INSERT INTO fugue_platform_ownership.route_projection_install_intent AS old
-    (singleton,body_sha,signature_sha,source_sha,expires_at)
-VALUES (true,$1,$2,$3,clock_timestamp()+interval '90 seconds')
-ON CONFLICT (singleton) DO UPDATE SET
-    body_sha=excluded.body_sha, signature_sha=excluded.signature_sha, source_sha=excluded.source_sha, expires_at=excluded.expires_at
-WHERE old.expires_at <= clock_timestamp() OR
-    (old.body_sha=excluded.body_sha AND old.signature_sha=excluded.signature_sha AND old.source_sha=excluded.source_sha)
-RETURNING singleton`, bodyHash[:], sigHash[:], source).Scan(&authorized)
-	if err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT fugue_platform_ownership.authorize_route_projection_v1($1,$2,$3,$4,$5,$6)`,
+		releaseID, version, fence, source, bodyHash[:], sigHash[:]).Scan(&authorized); err != nil {
 		return empty, mapDBErr(err)
+	}
+	if !authorized {
+		return empty, ErrConflict
 	}
 	if err := tx.Commit(); err != nil {
 		return empty, mapDBErr(err)

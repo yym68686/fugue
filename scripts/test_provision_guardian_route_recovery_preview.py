@@ -10,6 +10,7 @@ import unittest
 from urllib.parse import urlsplit, urlunsplit
 
 from scripts.provision_guardian_route_recovery_preview import (
+    AuthorizerProvision, AUTHORIZER_ROLE, AUTHORIZER_SCHEMA, AUTHORIZER_SECRET, AUTHORIZER_SIGNATURES, AUTHORIZER_SQL,
     InstallerProvision, INSTALLER_ROLE, INSTALLER_SCHEMA, INSTALLER_SECRET, INSTALLER_SIGNATURES, INSTALLER_SQL,
     PreviewProvision, ROLE, SCHEMA, SECRET, SIGNATURES, ZERO_TEMP_SQL,
 )
@@ -25,6 +26,10 @@ def installer_config(**values):
     return {**CONFIG, "schema": INSTALLER_SCHEMA, "role": INSTALLER_ROLE, "secret": INSTALLER_SECRET, **values}
 
 
+def authorizer_config(**values):
+    return {**CONFIG, "schema": AUTHORIZER_SCHEMA, "role": AUTHORIZER_ROLE, "secret": AUTHORIZER_SECRET, **values}
+
+
 class PreviewProvisionTests(unittest.TestCase):
     def test_declaration_cannot_select_another_role_or_secret(self):
         for key in ("role", "secret", "schema"):
@@ -38,6 +43,10 @@ class PreviewProvisionTests(unittest.TestCase):
             InstallerProvision(config())
         with self.assertRaises(ProvisionError):
             InstallerProvision(installer_config(role=ROLE))
+        with self.assertRaises(ProvisionError):
+            AuthorizerProvision(installer_config())
+        with self.assertRaises(ProvisionError):
+            AuthorizerProvision(authorizer_config(role=INSTALLER_ROLE))
 
     def test_invalid_credential_values_cannot_reach_sql(self):
         run = PreviewProvision(config())
@@ -71,9 +80,8 @@ class PreviewProvisionTests(unittest.TestCase):
         install = run.role_sql(SECRET_UID, verifier)
         self.assertNotEqual(sql(install).returncode, 0)
         ok(ZERO_TEMP_SQL.read_text())
-        # Only the owner/marker, callable interface and safe function metadata
-        # are required here. The real projection and checkpoint SQL are
-        # exercised separately by the Go PostgreSQL schedule comparison.
+        # The real projection and checkpoint SQL are exercised by the Go
+        # PostgreSQL schedule comparison. This fixture tests database ACLs.
         ok("""
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 CREATE TABLE public.fugue_meta (key text, value text);
@@ -108,6 +116,43 @@ CREATE FUNCTION fugue_platform_ownership.put_route_checkpoint_v1() RETURNS void
         self.assertEqual(ok(install_only), "1\n1")
         self.assertEqual(ok(install_only), "1\n1")
         self.assertEqual(ok(install), "1\n1")
+        ok("""
+CREATE TABLE public.fugue_platform_artifact_contents (content_hash text, content_kind text, content_json jsonb);
+CREATE TABLE public.fugue_platform_artifacts (
+    id text, artifact_kind text, scope_json jsonb, scope_key text, schema_version text, generation text,
+    generation_sequence bigint, status text, content_hash text, content_json jsonb, content_ref_hash text,
+    compatibility_floor text, metadata_json jsonb, created_by_type text, created_by_id text, provenance_json jsonb
+);
+CREATE FUNCTION fugue_platform_ownership.route_projection_install_source_v1(
+    wanted_release text,wanted_version bigint,wanted_fence bigint)
+    RETURNS TABLE(policy_id text,dns_id text,static_id text,source_sha bytea)
+    LANGUAGE sql VOLATILE SET search_path=pg_catalog AS
+    $$SELECT NULL::text,NULL::text,NULL::text,NULL::bytea WHERE false$$;
+REVOKE ALL ON FUNCTION fugue_platform_ownership.route_projection_install_source_v1(text,bigint,bigint) FROM PUBLIC;
+""")
+        ok(AUTHORIZER_SQL.read_text())
+        authorizer = AuthorizerProvision(authorizer_config(database="fugue_guardian_preview_test", systemID=identity))
+        authorization_only = authorizer.role_sql(SECRET_UID, verifier)
+        self.assertEqual(ok(authorization_only), "1\n1")
+        self.assertEqual(ok(authorization_only), "1\n1")
+        authorizer_dsn = urlunsplit(original._replace(netloc=f"{AUTHORIZER_ROLE}:{'a' * 64}@127.0.0.1:{original.port}"))
+        self.assertEqual(ok("SHOW default_transaction_read_only;", authorizer_dsn), "on")
+        self.assertEqual(ok(
+            "BEGIN ISOLATION LEVEL REPEATABLE READ READ WRITE;"
+            "SELECT fugue_platform_ownership.authorize_route_projection_v1('absent',1,1,"
+            "decode(repeat('aa',32),'hex'),decode(repeat('bb',32),'hex'),decode(repeat('cc',32),'hex')); COMMIT;",
+            authorizer_dsn,
+        ), "f")
+        for query in ("SELECT * FROM public.fugue_platform_artifacts",
+                      "SELECT * FROM fugue_platform_ownership.route_projection_install_intent",
+                      "SELECT * FROM fugue_platform_ownership.route_projection_install_source_v1('absent',1,1)",
+                      "SELECT fugue_platform_ownership.install_route_projection_v1(NULL,NULL)",
+                      "SELECT fugue_platform_ownership.preview_route_last_attempt_v1('test')",
+                      "SELECT fugue_platform_ownership.put_route_checkpoint_v1()"):
+            with self.subTest(authorizer_query=query):
+                refusal = sql("SET default_transaction_read_only=off; " + query + ";", authorizer_dsn)
+                self.assertNotEqual(refusal.returncode, 0)
+                self.assertIn("permission denied", refusal.stderr)
         installer_dsn = urlunsplit(original._replace(netloc=f"{INSTALLER_ROLE}:{'a' * 64}@127.0.0.1:{original.port}"))
         self.assertEqual(ok("SHOW default_transaction_read_only;", installer_dsn), "on")
         self.assertEqual(ok(
@@ -163,6 +208,7 @@ CREATE FUNCTION fugue_platform_ownership.put_route_checkpoint_v1() RETURNS void
             ok(extra)
             self.assertNotEqual(sql(install).returncode, 0)
             self.assertNotEqual(sql(install_only).returncode, 0)
+            self.assertNotEqual(sql(authorization_only).returncode, 0)
             ok(restore)
         self.assertEqual(ok("SELECT count(*) FROM fugue_platform_ownership.writer;"), "0")
         self.assertEqual(ok("SELECT count(*) FROM fugue_platform_ownership.route_projection;"), "0")
@@ -171,6 +217,10 @@ CREATE FUNCTION fugue_platform_ownership.put_route_checkpoint_v1() RETURNS void
     def test_capability_list_does_not_include_node_or_writer(self):
         self.assertEqual(SIGNATURES, ("read_route_projection_v1()", "preview_route_last_attempt_v1(text)"))
         self.assertEqual(INSTALLER_SIGNATURES, ("install_route_projection_v1(bytea,bytea)",))
+        self.assertEqual(AUTHORIZER_SIGNATURES, (
+            "read_route_projection_authorization_v1(text,bigint,bigint)",
+            "authorize_route_projection_v1(text,bigint,bigint,bytea,bytea,bytea)",
+        ))
 
 
 @unittest.skipUnless(shutil.which("git") and shutil.which("jq"), "Git and jq required for release selection")
@@ -225,6 +275,12 @@ class ReleaseSelectionTests(unittest.TestCase):
             git("commit", "--amend", "--no-edit")
             self.assertNotEqual(select(accepted=False)[0], 0)
             git("rm", "deploy/releases/guardian/route-projection-installer-database.json")
+            git("commit", "--amend", "--no-edit")
+            self.assertEqual(select(), (0, "selected=true"))
+            git("rm", "deploy/releases/guardian/route-preview-database.json")
+            declarations.mkdir(parents=True, exist_ok=True)
+            (declarations / "route-projection-authorizer-database.json").write_text(json.dumps(authorizer_config()))
+            git("add", "deploy")
             git("commit", "--amend", "--no-edit")
             self.assertEqual(select(), (0, "selected=true"))
 

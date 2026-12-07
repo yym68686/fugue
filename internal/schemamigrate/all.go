@@ -100,6 +100,9 @@ func MigrateAll(ctx context.Context, databaseURL string) error {
 	if err := MigrateRouteProjectionInstaller(ctx, databaseURL); err != nil {
 		return fmt.Errorf("migrate route projection installer: %w", err)
 	}
+	if err := MigrateRouteProjectionAuthorization(ctx, databaseURL); err != nil {
+		return fmt.Errorf("migrate route projection authorization: %w", err)
+	}
 	if err := MigrateNodeWorkerPublicationWindow(ctx, databaseURL); err != nil {
 		return fmt.Errorf("migrate node Worker publication interlock: %w", err)
 	}

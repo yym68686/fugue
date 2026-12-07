@@ -96,9 +96,12 @@ verifies the pinned artifacts and accepts a dedicated Ed25519 seed on private
 standard input. The release authority uses
 `fugue-api authorize-route-recovery-projection RELEASE_ID VERSION FENCE` with
 the envelope on stdin, the verifier public key and a separately configured
-`FUGUE_ROUTE_RECOVERY_AUTHORIZATION_DATABASE_URL`. It independently derives
-the canonical envelope and authorizes only the exact bytes and current source
-for 90 seconds. The installation-only login uses the same envelope with
+`FUGUE_ROUTE_RECOVERY_AUTHORIZATION_DATABASE_URL`. Its declaration-only
+database login can read the three pinned signed artifacts via a scoped
+function and record the expiring allowance via a second function. It has no
+direct table grants, projection installation, or checkpoint functions.
+The command independently derives the canonical envelope and authorizes only
+the exact bytes and current source for 90 seconds. The installation-only login uses the same envelope with
 `fugue-api install-route-recovery-projection` and
 `FUGUE_ROUTE_RECOVERY_INSTALL_DATABASE_URL`. An exact retry within the window
 is harmless; replacement requires a newer active fence. Do not give the

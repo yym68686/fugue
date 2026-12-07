@@ -17,8 +17,16 @@ INSTALLER_SCHEMA = "fugue.guardian-route-projection-installer-database/v1"
 INSTALLER_ROLE = "fugue_guardian_route_projection_installer"
 INSTALLER_SECRET = "fugue-guardian-route-projection-installer-database"
 INSTALLER_SIGNATURES = ("install_route_projection_v1(bytea,bytea)",)
+AUTHORIZER_SCHEMA = "fugue.guardian-route-projection-authorizer-database/v1"
+AUTHORIZER_ROLE = "fugue_guardian_route_projection_authorizer"
+AUTHORIZER_SECRET = "fugue-guardian-route-projection-authorizer-database"
+AUTHORIZER_SIGNATURES = (
+    "read_route_projection_authorization_v1(text,bigint,bigint)",
+    "authorize_route_projection_v1(text,bigint,bigint,bytea,bytea,bytea)",
+)
 ZERO_TEMP_SQL = Path(__file__).resolve().parents[1] / "internal/schemamigrate/compiler_input_zero_temp.sql"
 INSTALLER_SQL = ZERO_TEMP_SQL.with_name("platform_route_projection_install.sql")
+AUTHORIZER_SQL = ZERO_TEMP_SQL.with_name("platform_route_projection_authorization.sql")
 
 
 def parse_preview_config(raw):
@@ -27,6 +35,10 @@ def parse_preview_config(raw):
 
 def parse_installer_config(raw):
     return parse_guardian_config(raw, INSTALLER_SCHEMA, INSTALLER_ROLE, INSTALLER_SECRET)
+
+
+def parse_authorizer_config(raw):
+    return parse_guardian_config(raw, AUTHORIZER_SCHEMA, AUTHORIZER_ROLE, AUTHORIZER_SECRET)
 
 
 def parse_guardian_config(raw, schema, role, secret):
@@ -162,29 +174,64 @@ class InstallerProvision(PreviewProvision):
     volatility = "v"
 
     def require_function_sql(self):
-        raw = INSTALLER_SQL.read_text()
-        if raw.count("$install$") != 2:
-            raise ProvisionError("invalid Guardian route installer function definition")
-        body = raw.split("$install$")[1]
-        if "$pinned_installer_body$" in body:
-            raise ProvisionError("invalid Guardian route installer function body")
-        return (
-            " AND p.prokind='f' AND p.prorettype='boolean'::regtype"
-            " AND p.prolang=(SELECT oid FROM pg_language WHERE lanname='plpgsql')"
-            f" AND p.prosrc=$pinned_installer_body${body}$pinned_installer_body$"
+        return require_function_bodies(INSTALLER_SQL, (
+            (INSTALLER_SIGNATURES[0], "install", "plpgsql", "p.prorettype='boolean'::regtype"),
+        ))
+
+
+class AuthorizerProvision(PreviewProvision):
+    """Grant the exact active-source read and expiring authorization functions."""
+
+    validate_config = staticmethod(parse_authorizer_config)
+    binding_annotation = "fugue.pro/guardian-route-projection-authorizer-binding"
+    success_message = "Guardian route projection authorizer provisioned; writer ownership unchanged"
+    role = AUTHORIZER_ROLE
+    declaration_schema = AUTHORIZER_SCHEMA
+    signatures = AUTHORIZER_SIGNATURES
+    volatility = "v"
+
+    def require_function_sql(self):
+        return require_function_bodies(AUTHORIZER_SQL, (
+            (AUTHORIZER_SIGNATURES[0], "authorization_source", "sql",
+             "p.proretset AND p.prorettype='record'::regtype"),
+            (AUTHORIZER_SIGNATURES[1], "authorize", "plpgsql", "p.prorettype='boolean'::regtype"),
+        ))
+
+
+def require_function_bodies(path, functions):
+    raw = path.read_text()
+    predicates = []
+    for signature, tag, language, returns in functions:
+        delimiter = f"${tag}$"
+        if raw.count(delimiter) != 2:
+            raise ProvisionError("invalid Guardian projection function definition")
+        body = raw.split(delimiter)[1]
+        if "$pinned_route_body$" in body:
+            raise ProvisionError("invalid Guardian projection function body")
+        predicates.append(
+            f"(p.oid='{SQL_SCHEMA}.{signature}'::regprocedure AND ({returns})"
+            f" AND p.prolang=(SELECT oid FROM pg_language WHERE lanname='{language}')"
+            f" AND p.prosrc=$pinned_route_body${body}$pinned_route_body$)"
         )
+    return " AND p.prokind='f' AND (" + " OR ".join(predicates) + ")"
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("declaration", type=Path)
-    parser.add_argument("--installer", action="store_true", help="select the installation-only login instead of the preview reader")
+    roles = parser.add_mutually_exclusive_group()
+    roles.add_argument("--installer", action="store_true", help="select the installation-only login instead of the preview reader")
+    roles.add_argument("--authorizer", action="store_true", help="select the isolated release authority login")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--validate", action="store_true")
     mode.add_argument("--apply", action="store_true")
     args = parser.parse_args()
     try:
-        provision_type = InstallerProvision if args.installer else PreviewProvision
+        provision_type = PreviewProvision
+        if args.installer:
+            provision_type = InstallerProvision
+        elif args.authorizer:
+            provision_type = AuthorizerProvision
         provision = provision_type(json.loads(args.declaration.read_text()))
         if args.apply:
             provision.run()
