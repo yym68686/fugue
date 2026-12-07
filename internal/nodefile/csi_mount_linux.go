@@ -31,9 +31,7 @@ func pinCSIPublishedMount(ctx context.Context, kubeletRoot string, witness CRIMo
 	if err != nil || ctx.Err() != nil || expected.device.major == 0 || expected.inode == 0 {
 		return nil, ErrUnauthorized
 	}
-	root, err := unix.Openat2(unix.AT_FDCWD, kubeletRoot, &unix.OpenHow{
-		Flags: unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS,
-	})
+	root, err := openKubeletRoot(kubeletRoot)
 	if err != nil {
 		return nil, ErrUnauthorized
 	}
@@ -53,15 +51,7 @@ func pinPublishedDirectory(ctx context.Context, parent int, name string, expecte
 	if err != nil || ctx.Err() != nil || expected.device == parentIdentity.root.device {
 		return nil, ErrUnauthorized
 	}
-	open := func() (int, error) {
-		// This final component must cross a mount boundary. No ancestor,
-		// symlink, or client-supplied path is resolved here.
-		return unix.Openat2(parent, name, &unix.OpenHow{
-			Flags:   unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC,
-			Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS,
-		})
-	}
-	fd, err := open()
+	fd, err := openCSIMountChild(parent, name)
 	if err != nil {
 		return nil, ErrUnauthorized
 	}
@@ -73,7 +63,7 @@ func pinPublishedDirectory(ctx context.Context, parent int, name string, expecte
 	}
 	// Reobserve the current name without letting a different mount replace
 	// the descriptor we will return. A pinned FD alone can survive unmount.
-	current, err := open()
+	current, err := openCSIMountChild(parent, name)
 	if err != nil {
 		pinned.Close()
 		return nil, ErrUnauthorized
@@ -85,6 +75,14 @@ func pinPublishedDirectory(ctx context.Context, parent int, name string, expecte
 		return nil, ErrUnauthorized
 	}
 	return pinned, nil
+}
+
+func openCSIMountChild(parent int, name string) (int, error) {
+	// This single fixed component may cross a mount boundary; its caller
+	// compares the mount identity with independently verified evidence.
+	return unix.Openat2(parent, name, &unix.OpenHow{
+		Flags: unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS,
+	})
 }
 
 func observeMountedDirectory(fd int) (mountedDirectory, error) {

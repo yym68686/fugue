@@ -22,10 +22,25 @@ jobs:
         with: {go-version-file: go.mod}
       - name: Verify typed Linux operations and mutual TLS
         run: go test -count=1 -race ./internal/nodefile
-      - name: Verify one durable mutation claim across independent database clients
+      - name: Verify exact root of a disposable CSI filesystem
         run: |
           set -euo pipefail
           CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/nodefile.test" ./internal/nodefile
+          image=$(mktemp "$RUNNER_TEMP/node-file-ext4.XXXXXX")
+          loop=
+          cleanup() {
+            if [[ -n "$loop" ]]; then sudo losetup -d "$loop"; fi
+            unlink "$image"
+          }
+          trap cleanup EXIT
+          truncate -s 32M "$image"
+          mkfs.ext4 -q -F "$image"
+          loop=$(sudo losetup --find --show "$image")
+          sudo unshare --mount --propagation private /usr/bin/env FUGUE_NODE_FILE_EXT4_DEVICE="$loop" \
+            "$RUNNER_TEMP/nodefile.test" -test.run '^TestStagedAndPublishedCSIRoot$' -test.v -test.timeout 30s
+      - name: Verify one durable mutation claim across independent database clients
+        run: |
+          set -euo pipefail
           image=postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
           fixture=$(docker run --detach --network none \
             -v "$RUNNER_TEMP/nodefile.test:/nodefile.test:ro" \
