@@ -1,0 +1,14 @@
+FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS build
+ARG TARGETARCH
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd/fugue-node-file ./cmd/fugue-node-file
+COPY internal ./internal
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -trimpath -buildvcs=false -o /out/fugue-node-file ./cmd/fugue-node-file
+
+FROM scratch
+USER 65532:65532
+COPY --from=build /out/fugue-node-file /fugue-node-file
+ENTRYPOINT ["/fugue-node-file"]
