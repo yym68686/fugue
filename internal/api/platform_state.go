@@ -96,12 +96,12 @@ func (s *Server) handleGetPlatformArtifact(w http.ResponseWriter, r *http.Reques
 		httpx.WriteError(w, http.StatusForbidden, "artifact.read scope required")
 		return
 	}
-	artifact, err := s.store.GetPlatformArtifact(r.PathValue("artifact_id"))
+	artifact, err := s.store.GetPlatformArtifactReadOnlyContext(r.Context(), r.PathValue("artifact_id"))
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, model.PlatformArtifactResponse{Artifact: artifact})
+	httpx.WriteJSON(w, http.StatusOK, platformArtifactResponsePayload(artifact))
 }
 
 func (s *Server) handleValidatePlatformArtifact(w http.ResponseWriter, r *http.Request) {

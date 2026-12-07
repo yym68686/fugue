@@ -60,7 +60,7 @@ func (s *Server) refreshPendingProducerQuality(ctx context.Context, policy platf
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	a, err := s.store.GetPlatformArtifact(policy.DNSPolicyArtifactID)
+	a, err := s.store.GetPlatformArtifactReadOnlyContext(ctx, policy.DNSPolicyArtifactID)
 	if err != nil {
 		return err
 	}

@@ -69,3 +69,37 @@ func TestQualityEvidenceCacheEvictionAndLRU(t *testing.T) {
 		t.Fatal("expected evicted entry d1 to be absent")
 	}
 }
+
+func TestVerifyQualityEvidenceDigestFastAndFallbackPaths(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	snapshot := platformconfig.RuntimeSnapshot{
+		IntentGeneration: "intent-1",
+		PolicyGeneration: "policy-1",
+		CapturedAt:       &now,
+		DNSSelections: []platformconfig.DNSSelectionObservation{
+			{NodeID: "dns-a", Hostname: "app.example.test", Type: "A"},
+		},
+	}
+	digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonicalRaw, err := platformconfig.EncodeRuntimeSnapshot(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !verifyQualityEvidenceDigest(canonicalRaw, snapshot, digest) {
+		t.Fatal("expected canonical raw bytes to pass digest verification")
+	}
+	// Non-canonical whitespace formatting should fall back to RuntimeSnapshotDigest and still pass.
+	paddedRaw := append([]byte("  "), canonicalRaw...)
+	if !verifyQualityEvidenceDigest(paddedRaw, snapshot, digest) {
+		t.Fatal("expected non-canonical raw bytes with matching snapshot to pass fallback verification")
+	}
+	// Tampered snapshot must fail even if digest does not match.
+	tampered := snapshot
+	tampered.IntentGeneration = "intent-tampered"
+	if verifyQualityEvidenceDigest(paddedRaw, tampered, digest) {
+		t.Fatal("expected tampered snapshot to fail verification")
+	}
+}

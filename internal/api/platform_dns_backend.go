@@ -15,6 +15,7 @@ import (
 	"fugue/internal/servingidentity"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
+	"k8s.io/apimachinery/pkg/labels"
 )
 
 const dnsTransportManager = servingidentity.DNSTransportManager
@@ -76,23 +77,48 @@ func (s *Server) inspectDNSBackendTransport(ctx context.Context, claims platform
 	defer client.closeIdleConnections()
 	base := "/api/v1/namespaces/" + url.PathEscape(identity[1])
 	var pods corev1.PodList
-	query := url.Values{"fieldSelector": {"spec.nodeName=" + claims.NodeID}, "limit": {"256"}}
-	if !allowPrivate {
-		// A public observation can only authorize the claimed service account.
-		// Private candidate validation also inspects the public backend, which
-		// may use another account, so that path retains the full node inventory.
-		query.Set("fieldSelector", query.Get("fieldSelector")+",spec.serviceAccountName="+identity[2])
-	}
-	if readDNSBackendMetadata(ctx, client, claims.NodeID, "pod_list", base+"/pods?"+query.Encode(), &pods) != nil || pods.Continue != "" {
-		return http.StatusServiceUnavailable
-	}
 	var pod *corev1.Pod
-	for i := range pods.Items {
-		if string(pods.Items[i].UID) == identity[3] {
-			if pod != nil {
-				return reject(http.StatusForbidden, "duplicate_pod_identity")
+	informerPodsUsed := false
+	if client.shared {
+		saFilter := identity[2]
+		if allowPrivate {
+			saFilter = ""
+		}
+		if cachedPods, ok := sharedAPIKubeReadInformer.listNamespacePodsOnNode(identity[1], claims.NodeID, saFilter); ok {
+			for i := range cachedPods {
+				if string(cachedPods[i].UID) == identity[3] {
+					if pod != nil {
+						pod = nil
+						break
+					}
+					pod = &cachedPods[i]
+				}
 			}
-			pod = &pods.Items[i]
+			if pod != nil {
+				pods.Items = cachedPods
+				informerPodsUsed = true
+			}
+		}
+	}
+	if !informerPodsUsed {
+		query := url.Values{"fieldSelector": {"spec.nodeName=" + claims.NodeID}, "limit": {"256"}}
+		if !allowPrivate {
+			// A public observation can only authorize the claimed service account.
+			// Private candidate validation also inspects the public backend, which
+			// may use another account, so that path retains the full node inventory.
+			query.Set("fieldSelector", query.Get("fieldSelector")+",spec.serviceAccountName="+identity[2])
+		}
+		if readDNSBackendMetadata(ctx, client, claims.NodeID, "pod_list", base+"/pods?"+query.Encode(), &pods) != nil || pods.Continue != "" {
+			return http.StatusServiceUnavailable
+		}
+		pod = nil
+		for i := range pods.Items {
+			if string(pods.Items[i].UID) == identity[3] {
+				if pod != nil {
+					return reject(http.StatusForbidden, "duplicate_pod_identity")
+				}
+				pod = &pods.Items[i]
+			}
 		}
 	}
 	if pod == nil || pod.Name == "" || pod.ResourceVersion == "" || pod.Namespace != identity[1] || pod.Spec.NodeName != claims.NodeID || pod.Spec.ServiceAccountName != identity[2] || pod.DeletionTimestamp != nil || pod.Status.Phase != corev1.PodRunning {
@@ -113,16 +139,35 @@ func (s *Server) inspectDNSBackendTransport(ctx context.Context, claims platform
 		return reject(http.StatusConflict, "pod_not_ready")
 	}
 	var node corev1.Node
-	if readDNSBackendNode(ctx, client, claims.NodeID, "node", &node) != nil {
-		return http.StatusServiceUnavailable
+	nodeFromInformer := false
+	if client.shared {
+		if cachedNode, ok := sharedAPIKubeReadInformer.getNode(claims.NodeID); ok && cachedNode.Name == claims.NodeID && cachedNode.UID != "" && cachedNode.DeletionTimestamp == nil {
+			node = cachedNode
+			nodeFromInformer = true
+		}
+	}
+	if !nodeFromInformer {
+		if readDNSBackendNode(ctx, client, claims.NodeID, "node", &node) != nil {
+			return http.StatusServiceUnavailable
+		}
 	}
 	if node.Name != claims.NodeID || node.UID == "" || node.DeletionTimestamp != nil {
 		return reject(http.StatusConflict, "node_identity_mismatch")
 	}
 	var services corev1.ServiceList
-	query = url.Values{"labelSelector": {"app.kubernetes.io/managed-by=" + dnsTransportManager}, "limit": {"256"}}
-	if readDNSBackendMetadata(ctx, client, claims.NodeID, "service_list", base+"/services?"+query.Encode(), &services) != nil || services.Continue != "" {
-		return http.StatusServiceUnavailable
+	svcFromInformer := false
+	if client.shared {
+		svcSel := labels.SelectorFromSet(labels.Set{"app.kubernetes.io/managed-by": dnsTransportManager})
+		if cachedSvcs, ok := sharedAPIKubeReadInformer.listNamespaceServices(identity[1], svcSel); ok && len(cachedSvcs) > 0 {
+			services.Items = cachedSvcs
+			svcFromInformer = true
+		}
+	}
+	if !svcFromInformer {
+		query := url.Values{"labelSelector": {"app.kubernetes.io/managed-by=" + dnsTransportManager}, "limit": {"256"}}
+		if readDNSBackendMetadata(ctx, client, claims.NodeID, "service_list", base+"/services?"+query.Encode(), &services) != nil || services.Continue != "" {
+			return http.StatusServiceUnavailable
+		}
 	}
 	selected, transportStatus := publicDNSTransportForNode(services.Items, node, identity[1])
 	if transportStatus != http.StatusOK {
@@ -155,8 +200,17 @@ func (s *Server) inspectDNSBackendTransport(ctx context.Context, claims platform
 	}
 	slicePath := "/apis/discovery.k8s.io/v1/namespaces/" + url.PathEscape(identity[1]) + "/endpointslices?" + url.Values{"labelSelector": {discoveryv1.LabelServiceName + "=" + selected.Name}, "limit": {"256"}}.Encode()
 	var endpoints discoveryv1.EndpointSliceList
-	if readDNSBackendMetadata(ctx, client, claims.NodeID, "endpoints", slicePath, &endpoints) != nil || endpoints.Continue != "" {
-		return http.StatusServiceUnavailable
+	epFromInformer := false
+	if client.shared {
+		if cachedSlices, ok := sharedAPIKubeReadInformer.listServiceEndpointSlices(identity[1], selected.Name); ok && dnsBackendEndpointsMatch(*selected, *pod, cachedSlices, positive) {
+			endpoints.Items = cachedSlices
+			epFromInformer = true
+		}
+	}
+	if !epFromInformer {
+		if readDNSBackendMetadata(ctx, client, claims.NodeID, "endpoints", slicePath, &endpoints) != nil || endpoints.Continue != "" {
+			return http.StatusServiceUnavailable
+		}
 	}
 	if !dnsBackendEndpointsMatch(*selected, *pod, endpoints.Items, positive) {
 		return reject(http.StatusConflict, "endpointslice_mismatch")

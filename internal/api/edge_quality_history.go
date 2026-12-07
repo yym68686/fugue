@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"reflect"
+	"sync"
 	"time"
 
 	"fugue/internal/edgequality"
@@ -24,6 +25,17 @@ type historicalQualityPreparation struct {
 	inputErr   error
 	runtimeErr error
 	facts      map[string][]historicalQualityFact
+
+	orderOnce sync.Once
+	orderIdx  *preparedPublishedOrderIndex
+	orderOK   bool
+}
+
+func (p *historicalQualityPreparation) publishedOrderIndex(ctx context.Context, s *Server) (*preparedPublishedOrderIndex, bool) {
+	p.orderOnce.Do(func() {
+		p.orderIdx, p.orderOK = s.buildPublishedOrderIndex(ctx, p.source.parent)
+	})
+	return p.orderIdx, p.orderOK
 }
 
 type historicalQualityFact struct {
@@ -61,7 +73,7 @@ func (s *Server) prepareHistoricalQualityContext(parentCtx context.Context, scop
 	if err != nil || lkg == nil {
 		return parentCtx, parentCtx.Err()
 	}
-	parent, err := s.store.GetPlatformArtifact(lkg.ArtifactID)
+	parent, err := s.store.GetPlatformArtifactReadOnlyContext(ctx, lkg.ArtifactID)
 	if err != nil {
 		return parentCtx, parentCtx.Err()
 	}
@@ -157,7 +169,7 @@ func (s *Server) bindHistoricalQualityEvidence(ctx context.Context, snapshot *ed
 	if err != nil || lkg == nil {
 		return
 	}
-	parent, err := s.store.GetPlatformArtifact(lkg.ArtifactID)
+	parent, err := s.store.GetPlatformArtifactReadOnlyContext(ctx, lkg.ArtifactID)
 	if err != nil {
 		return
 	}

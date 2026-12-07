@@ -51,6 +51,41 @@ type rawConsumerArtifactLookup struct {
 	Release    model.PlatformArtifactRelease    `json:"release"`
 }
 
+type rawPlatformArtifactResponse struct {
+	Artifact rawContentPlatformArtifact `json:"artifact"`
+}
+
+func toRawContentPlatformArtifact(a model.PlatformArtifact, raw []byte) rawContentPlatformArtifact {
+	return rawContentPlatformArtifact{
+		ID:                 a.ID,
+		ArtifactKind:       a.ArtifactKind,
+		Scope:              a.Scope,
+		ScopeKey:           a.ScopeKey,
+		SchemaVersion:      a.SchemaVersion,
+		Generation:         a.Generation,
+		GenerationSequence: a.GenerationSequence,
+		Status:             a.Status,
+		ContentHash:        a.ContentHash,
+		Content:            json.RawMessage(raw),
+		ValidationResults:  a.ValidationResults,
+		CompatibilityFloor: a.CompatibilityFloor,
+		Metadata:           a.Metadata,
+		CreatedByType:      a.CreatedByType,
+		CreatedByID:        a.CreatedByID,
+		Provenance:         a.Provenance,
+		CreatedAt:          a.CreatedAt,
+		UpdatedAt:          a.UpdatedAt,
+	}
+}
+
+func platformArtifactResponsePayload(a model.PlatformArtifact) any {
+	raw, ok := platformsafety.LookupImmutableContentJSON(a.Content)
+	if !ok {
+		return model.PlatformArtifactResponse{Artifact: a}
+	}
+	return rawPlatformArtifactResponse{Artifact: toRawContentPlatformArtifact(a, raw)}
+}
+
 func consumerArtifactResponsePayload(result consumerArtifactLookup) any {
 	raw, ok := platformsafety.LookupImmutableContentJSON(result.Artifact.Content)
 	if !ok {

@@ -303,7 +303,7 @@ func (s *Server) preservePublishedDynamicOrderWithFleet(parentCtx context.Contex
 	if state.lkg == nil || !state.hasFull || !state.lkg.ExpiresAt.After(time.Now()) {
 		return fmt.Errorf("dynamic quality requires verified full serving baseline")
 	}
-	baseline, err := s.store.GetPlatformArtifact(state.lkg.ArtifactID)
+	baseline, err := s.store.GetPlatformArtifactReadOnlyContext(ctx, state.lkg.ArtifactID)
 	if err != nil || baseline.ContentHash != state.lkg.ContentHash || baseline.Generation != state.lkg.Generation || baseline.ScopeKey != projection.Intent.Scope || s.store.VerifyPlatformArtifactIntegrity(baseline) != nil {
 		return fmt.Errorf("dynamic quality positive LKG integrity is unproven")
 	}
@@ -315,14 +315,14 @@ func (s *Server) preservePublishedDynamicOrderWithFleet(parentCtx context.Contex
 	if _, err := platformconfig.ValidateReleaseComposition(baseline); err != nil {
 		return err
 	}
-	raw, _ := json.Marshal(baseline.Content)
+	raw, _ := immutableOrMarshalContentJSON(baseline.Content)
 	if json.Unmarshal(raw, &set) != nil {
 		return fmt.Errorf("invalid dynamic quality baseline")
 	}
 	var member model.PlatformArtifact
 	for index, kind := range set.ArtifactKinds {
 		if kind == model.PlatformArtifactKindDNSAnswerBundle {
-			member, err = s.store.GetPlatformArtifact(set.ArtifactIDs[index])
+			member, err = s.store.GetPlatformArtifactReadOnlyContext(ctx, set.ArtifactIDs[index])
 			if err != nil {
 				return err
 			}
@@ -339,7 +339,7 @@ func (s *Server) preservePublishedDynamicOrderWithFleet(parentCtx context.Contex
 	var payload struct {
 		Views []platformconfig.DNSQueryView `json:"query_views"`
 	}
-	raw, _ = json.Marshal(member.Content)
+	raw, _ = immutableOrMarshalContentJSON(member.Content)
 	if json.Unmarshal(raw, &payload) != nil {
 		return fmt.Errorf("dynamic quality baseline query views invalid")
 	}

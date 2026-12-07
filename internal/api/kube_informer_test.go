@@ -1,0 +1,191 @@
+package api
+
+import (
+	"testing"
+	"time"
+
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+)
+
+func TestBuildManagedAppKubeSnapshotFromCore(t *testing.T) {
+	replicas := int32(2)
+	readyTrue := true
+	readyFalse := false
+	internalLocal := corev1.ServiceInternalTrafficPolicyLocal
+	controllerTrue := true
+
+	namespaces := []*corev1.Namespace{
+		{ObjectMeta: metav1.ObjectMeta{Name: "fg-tenant-a"}},
+	}
+	deployments := []*appsv1.Deployment{
+		{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:            "app-a",
+				Namespace:       "fg-tenant-a",
+				UID:             types.UID("dep-uid-1"),
+				ResourceVersion: "11",
+				Generation:      3,
+				Labels:          map[string]string{"app.kubernetes.io/name": "app-a"},
+			},
+			Spec: appsv1.DeploymentSpec{
+				Replicas: &replicas,
+				Template: corev1.PodTemplateSpec{
+					ObjectMeta: metav1.ObjectMeta{
+						Labels:      map[string]string{"app": "a"},
+						Annotations: map[string]string{"fugue.pro/release-key": "rel-1"},
+					},
+					Spec: corev1.PodSpec{
+						Containers: []corev1.Container{{Name: "app", Image: "registry.invalid/app:v1"}},
+					},
+				},
+			},
+			Status: appsv1.DeploymentStatus{
+				Replicas:           2,
+				UpdatedReplicas:    2,
+				ReadyReplicas:      2,
+				AvailableReplicas:  2,
+				ObservedGeneration: 3,
+			},
+		},
+	}
+	services := []*corev1.Service{
+		{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:            "app-a",
+				Namespace:       "fg-tenant-a",
+				UID:             types.UID("svc-uid-1"),
+				ResourceVersion: "12",
+				OwnerReferences: []metav1.OwnerReference{{
+					APIVersion: "fugue.pro/v1",
+					Kind:       "ManagedApp",
+					Name:       "app-a",
+					UID:        types.UID("ma-uid-1"),
+					Controller: &controllerTrue,
+				}},
+			},
+			Spec: corev1.ServiceSpec{
+				Selector:              map[string]string{"app": "a"},
+				ClusterIP:             "10.43.0.10",
+				InternalTrafficPolicy: &internalLocal,
+				Ports:                 []corev1.ServicePort{{Port: 8080}},
+			},
+		},
+	}
+	endpoints := []*corev1.Endpoints{
+		{
+			ObjectMeta: metav1.ObjectMeta{Name: "app-a", Namespace: "fg-tenant-a"},
+			Subsets: []corev1.EndpointSubset{{
+				Addresses:         []corev1.EndpointAddress{{IP: "10.42.0.10"}, {IP: "10.42.0.11"}},
+				NotReadyAddresses: []corev1.EndpointAddress{{IP: "10.42.0.12"}},
+			}},
+		},
+	}
+	slices := []*discoveryv1.EndpointSlice{
+		{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "app-a-abcde",
+				Namespace: "fg-tenant-a",
+				Labels:    map[string]string{"kubernetes.io/service-name": "app-a"},
+			},
+			Endpoints: []discoveryv1.Endpoint{
+				{
+					Addresses:  []string{"10.42.0.10"},
+					Conditions: discoveryv1.EndpointConditions{Ready: &readyTrue},
+					TargetRef:  &corev1.ObjectReference{Kind: "Pod", Namespace: "fg-tenant-a", Name: "app-a-1", UID: types.UID("pod-1")},
+				},
+				{
+					Addresses:  []string{"10.42.0.12"},
+					Conditions: discoveryv1.EndpointConditions{Ready: &readyFalse},
+				},
+			},
+		},
+	}
+
+	snap := buildManagedAppKubeSnapshotFromCore(namespaces, deployments, services, endpoints, slices)
+	if _, ok := snap.namespaces["fg-tenant-a"]; !ok {
+		t.Fatal("expected namespace fg-tenant-a in snapshot")
+	}
+	key := kubeNamespacedKey("fg-tenant-a", "app-a")
+	dep, ok := snap.deployments[key]
+	if !ok || dep.Metadata.Generation != 3 || dep.Status.ReadyReplicas != 2 || dep.Spec.Template.Metadata.Annotations.ReleaseKey != "rel-1" {
+		t.Fatalf("unexpected deployment conversion: ok=%t dep=%+v", ok, dep)
+	}
+	svc, ok := snap.serviceDetails[key]
+	if !ok || svc.Spec.ClusterIP != "10.43.0.10" || svc.Spec.InternalTrafficPolicy != "Local" || len(svc.Spec.Ports) != 1 || svc.Spec.Ports[0].Port != 8080 {
+		t.Fatalf("unexpected service conversion: ok=%t svc=%+v", ok, svc)
+	}
+	ep := snap.endpoints[key]
+	if !ep.Present || ep.ReadyAddresses != 2 || ep.NotReadyAddresses != 1 {
+		t.Fatalf("unexpected endpoints conversion: %+v", ep)
+	}
+	es := snap.endpointSlices[key]
+	if !es.Present || es.ReadyAddresses != 1 || es.NotReadyAddresses != 1 || len(snap.releaseEndpointSlices[key]) != 1 {
+		t.Fatalf("unexpected endpointSlices conversion: %+v", es)
+	}
+}
+
+func TestBuildClusterInventoryFromCore(t *testing.T) {
+	created := metav1.NewTime(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
+	nodes := []*corev1.Node{
+		{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:              "worker-1",
+				CreationTimestamp: created,
+				Labels:            map[string]string{"fugue.io/location-country-code": "US"},
+			},
+			Spec: corev1.NodeSpec{
+				Taints: []corev1.Taint{{Key: "fugue.io/tenant", Value: "true", Effect: corev1.TaintEffectNoSchedule}},
+			},
+			Status: corev1.NodeStatus{
+				Addresses:  []corev1.NodeAddress{{Type: corev1.NodeInternalIP, Address: "10.0.0.2"}},
+				Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}},
+				Capacity: corev1.ResourceList{
+					corev1.ResourceCPU:    resource.MustParse("4"),
+					corev1.ResourceMemory: resource.MustParse("8Gi"),
+				},
+				Allocatable: corev1.ResourceList{
+					corev1.ResourceCPU:    resource.MustParse("3800m"),
+					corev1.ResourceMemory: resource.MustParse("7Gi"),
+				},
+			},
+		},
+	}
+	pods := []*corev1.Pod{
+		{
+			ObjectMeta: metav1.ObjectMeta{Name: "running-1", Namespace: "fg-a", UID: types.UID("p1"), Labels: map[string]string{"app.kubernetes.io/managed-by": "fugue", "app.kubernetes.io/name": "web"}},
+			Spec: corev1.PodSpec{
+				NodeName: "worker-1",
+				Containers: []corev1.Container{{
+					Name: "web",
+					Resources: corev1.ResourceRequirements{
+						Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("250m")},
+					},
+				}},
+			},
+			Status: corev1.PodStatus{Phase: corev1.PodRunning},
+		},
+		{
+			ObjectMeta: metav1.ObjectMeta{Name: "done-1", Namespace: "fg-a", UID: types.UID("p2")},
+			Spec:       corev1.PodSpec{NodeName: "worker-1"},
+			Status:     corev1.PodStatus{Phase: corev1.PodSucceeded},
+		},
+		{
+			ObjectMeta: metav1.ObjectMeta{Name: "unscheduled-1", Namespace: "fg-a", UID: types.UID("p3")},
+			Status:     corev1.PodStatus{Phase: corev1.PodPending},
+		},
+	}
+
+	nodeList, activePods := buildClusterInventoryFromCore(nodes, pods)
+	if len(nodeList.Items) != 1 || nodeList.Items[0].Metadata.Name != "worker-1" || nodeList.Items[0].Status.Allocatable["cpu"] != "3800m" {
+		t.Fatalf("unexpected nodeList: %+v", nodeList)
+	}
+	workerPods := activePods["worker-1"]
+	if len(workerPods) != 1 || workerPods[0].Metadata.Name != "running-1" || workerPods[0].Spec.Containers[0].Resources.Requests["cpu"] != "250m" {
+		t.Fatalf("unexpected activePods: %+v", activePods)
+	}
+}

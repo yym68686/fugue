@@ -51,7 +51,7 @@ func (s *Server) preparePriorQualityHistory(ctx context.Context, p *historicalQu
 		if lkg.ArtifactID == p.source.parent.ID || lkg.UpdatedAt.After(p.source.lkg.UpdatedAt) {
 			continue
 		}
-		parent, err := s.store.GetPlatformArtifact(lkg.ArtifactID)
+		parent, err := s.store.GetPlatformArtifactReadOnlyContext(ctx, lkg.ArtifactID)
 		if err != nil || parent.ScopeKey != p.source.parent.ScopeKey || parent.ArtifactKind != model.PlatformArtifactKindReleaseSet ||
 			s.store.VerifyPlatformArtifactIntegrity(parent) != nil || lkg.SnapshotProvenance.SignedAt.IsZero() ||
 			lkg.SnapshotProvenance.SignedAt.After(time.Now()) ||
@@ -108,7 +108,7 @@ func (s *Server) historicalQualityFactUnchanged(ctx context.Context, fact histor
 		return true // Current source is independently rechecked by the caller.
 	}
 	source := fact.priorSource
-	parent, err := s.store.GetPlatformArtifact(source.parent.ID)
+	parent, err := s.store.GetPlatformArtifactReadOnlyContext(ctx, source.parent.ID)
 	if err != nil || !reflect.DeepEqual(parent, source.parent) {
 		return false
 	}

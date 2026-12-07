@@ -291,6 +291,9 @@ func (s *Server) StartBackgroundWarmers(ctx context.Context) <-chan struct{} {
 		close(done)
 		return done
 	}
+	if s.newClusterNodeClient == nil && s.newManagedAppStatusClient == nil {
+		startSharedAPIKubeReadInformer(ctx)
+	}
 	return joinWarmerTasks(
 		s.clusterNodeInventoryCache.Start(ctx, s.clusterInventorySource()),
 		s.startConsoleObservationWarmLoop(ctx),
@@ -734,13 +737,26 @@ func (c *clusterNodeClient) closeIdleConnections() {
 
 func (c *clusterNodeClient) listClusterNodeInventory(ctx context.Context) ([]clusterNodeSnapshot, error) {
 	var nodeList kubeNodeList
-	if err := c.doJSON(ctx, http.MethodGet, "/api/v1/nodes", &nodeList); err != nil {
-		return nil, err
-	}
+	var requestPodsByNode map[string][]clusterNodePod
+	var hasRequestPods bool
+	var err error
 
-	requestPodsByNode, hasRequestPods, err := c.listActivePodsByNode(ctx)
-	if err != nil {
-		return nil, err
+	if c != nil && c.shared {
+		if cachedNodes, cachedPods, ok, cacheErr := sharedAPIKubeReadInformer.readNodesAndActivePods(); cacheErr == nil && ok {
+			nodeList = cachedNodes
+			requestPodsByNode = cachedPods
+			hasRequestPods = true
+		}
+	}
+	if !hasRequestPods {
+		if err := c.doJSON(ctx, http.MethodGet, "/api/v1/nodes", &nodeList); err != nil {
+			return nil, err
+		}
+
+		requestPodsByNode, hasRequestPods, err = c.listActivePodsByNode(ctx)
+		if err != nil {
+			return nil, err
+		}
 	}
 	podsByNode := managedPodsFromActiveSnapshot(requestPodsByNode)
 	if !hasRequestPods {

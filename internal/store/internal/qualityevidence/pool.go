@@ -3,7 +3,9 @@ package qualityevidence
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -332,15 +334,27 @@ func (p *Pool) CheckAvailable(ctx context.Context, db *sql.DB, digest string) er
 	return err
 }
 
+func verifyQualityEvidenceDigest(raw []byte, snapshot platformconfig.RuntimeSnapshot, digest string) bool {
+	// Fast path: qualityEvidenceObject stores canonical RuntimeSnapshot bytes,
+	// so hashing raw bytes directly avoids a full 40-60 MiB re-serialization.
+	// Fall back to canonical RuntimeSnapshotDigest if raw formatting differs.
+	sum := sha256.Sum256(raw)
+	if "sha256:"+hex.EncodeToString(sum[:]) == digest {
+		return true
+	}
+	actual, err := platformconfig.RuntimeSnapshotDigest(snapshot)
+	return err == nil && actual == digest
+}
+
 func (p *Pool) Read(ctx context.Context, db *sql.DB, digest, intent, policy string) (platformconfig.RuntimeSnapshot, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
 	// Always verify row presence, expiry, and size limit against PostgreSQL.
 	// Content is addressed by its verified SHA-256 digest, so a cached decoded
 	// snapshot can be reused while the row stays live and unexpired.
 	if cached, ok := p.lookupCached(digest); ok {
+		checkCtx, checkCancel := context.WithTimeout(ctx, 5*time.Second)
+		defer checkCancel()
 		var present int
-		err := db.QueryRowContext(ctx, `SELECT 1 FROM fugue_platform_quality_evidence WHERE content_hash=$1 AND expires_at>now() AND size_bytes<=$2`, digest, QualityEvidenceMaxObjectBytes).Scan(&present)
+		err := db.QueryRowContext(checkCtx, `SELECT 1 FROM fugue_platform_quality_evidence WHERE content_hash=$1 AND expires_at>now() AND size_bytes<=$2`, digest, QualityEvidenceMaxObjectBytes).Scan(&present)
 		if errors.Is(err, sql.ErrNoRows) {
 			p.evictCached(digest)
 			return platformconfig.RuntimeSnapshot{}, storecontract.ErrNotFound
@@ -353,12 +367,16 @@ func (p *Pool) Read(ctx context.Context, db *sql.DB, digest, intent, policy stri
 		}
 		return cached, nil
 	}
+	// Cold reads transfer and decode up to 64 MiB; allow enough time to finish
+	// and populate the cache instead of timing out and retrying every cycle.
+	readCtx, readCancel := context.WithTimeout(ctx, 15*time.Second)
+	defer readCancel()
 	value, err, _ := p.readFlight.Do(digest, func() (any, error) {
 		if cached, ok := p.lookupCached(digest); ok {
 			return cached, nil
 		}
 		var raw []byte
-		err := db.QueryRowContext(ctx, `SELECT evidence FROM fugue_platform_quality_evidence WHERE content_hash=$1 AND expires_at>now() AND size_bytes<=$2`, digest, QualityEvidenceMaxObjectBytes).Scan(&raw)
+		err := db.QueryRowContext(readCtx, `SELECT evidence FROM fugue_platform_quality_evidence WHERE content_hash=$1 AND expires_at>now() AND size_bytes<=$2`, digest, QualityEvidenceMaxObjectBytes).Scan(&raw)
 		if errors.Is(err, sql.ErrNoRows) {
 			err = storecontract.ErrNotFound
 		}
@@ -369,8 +387,7 @@ func (p *Pool) Read(ctx context.Context, db *sql.DB, digest, intent, policy stri
 		if len(raw) > QualityEvidenceMaxObjectBytes || json.Unmarshal(raw, &snapshot) != nil {
 			return platformconfig.RuntimeSnapshot{}, storecontract.ErrConflict
 		}
-		actual, err := platformconfig.RuntimeSnapshotDigest(snapshot)
-		if err != nil || actual != digest {
+		if !verifyQualityEvidenceDigest(raw, snapshot, digest) {
 			return platformconfig.RuntimeSnapshot{}, storecontract.ErrConflict
 		}
 		p.storeCached(digest, snapshot, int64(len(raw)))

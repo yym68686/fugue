@@ -62,6 +62,10 @@ func (s *Server) handleEdgeRouteIntents(w http.ResponseWriter, r *http.Request) 
 		w.Header().Set("Cache-Control", "private, no-store")
 		w.Header().Set("X-Fugue-Route-Intent-Source", "traffic-release")
 		w.Header().Set("X-Fugue-Route-Intent-Generation", snapshot.Generation)
+		if edgeRouteBundleETagMatches(r.Header.Get("If-None-Match"), snapshot.Generation) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
 		httpx.WriteJSON(w, http.StatusOK, snapshot)
 		return
 	}

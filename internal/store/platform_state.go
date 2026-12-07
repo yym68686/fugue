@@ -217,6 +217,30 @@ func (s *Store) GetPlatformArtifactContext(ctx context.Context, idOrGeneration s
 	return s.pgGetPlatformArtifact(ctx, idOrGeneration)
 }
 
+// GetPlatformArtifactReadOnly reads fresh database authority and wire body
+// digest, returning a shared read-only view of immutable cached Content without
+// per-call deep cloning. Callers must not mutate artifact.Content.
+func (s *Store) GetPlatformArtifactReadOnly(idOrGeneration string) (model.PlatformArtifact, error) {
+	return s.GetPlatformArtifactReadOnlyContext(context.Background(), idOrGeneration)
+}
+
+func (s *Store) GetPlatformArtifactReadOnlyContext(ctx context.Context, idOrGeneration string) (model.PlatformArtifact, error) {
+	idOrGeneration = strings.TrimSpace(idOrGeneration)
+	if idOrGeneration == "" {
+		return model.PlatformArtifact{}, ErrInvalidInput
+	}
+	if err := ctx.Err(); err != nil {
+		return model.PlatformArtifact{}, err
+	}
+	readCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	artifact, err := s.pgReadPlatformArtifactReadOnly(readCtx, idOrGeneration)
+	if err != nil {
+		return model.PlatformArtifact{}, mapDBErr(err)
+	}
+	return artifact, nil
+}
+
 func (s *Store) GetPlatformArtifactContent(contentHash string) (model.PlatformArtifactContent, error) {
 	contentHash = strings.TrimSpace(contentHash)
 	if contentHash == "" {

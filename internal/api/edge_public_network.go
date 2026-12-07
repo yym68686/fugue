@@ -107,39 +107,70 @@ func publicFrontBindingError(reason string) error {
 
 func (s *Server) resolvePublicFrontBinding(ctx context.Context, client *clusterNodeClient, node model.EdgeNode) (publicFrontBinding, error) {
 	base := "/api/v1/namespaces/" + url.PathEscape(s.controlPlaneNamespace)
-	var services corev1.ServiceList
-	if client.doJSON(ctx, http.MethodGet, base+"/services?limit=256", &services) != nil || services.Continue != "" {
-		return publicFrontBinding{}, publicFrontBindingError("runtime_inventory_unavailable")
-	}
-	service, err := publicFrontService(services.Items, node, s.controlPlaneNamespace)
-	if err != nil {
-		return publicFrontBinding{}, publicFrontBindingError("serving_service_identity")
-	}
-	// Only narrow discovery to possible matches; keep the complete Service
-	// inventory above to detect conflicting owners of an external IP/port.
-	// Preserve the local matcher's treatment of absent, empty-valued labels.
-	nonempty := make(labels.Set, len(service.Spec.Selector))
-	for key, value := range service.Spec.Selector {
-		if value != "" {
-			nonempty[key] = value
+	var service *corev1.Service
+	var err error
+	if client.shared {
+		if cachedSvcs, ok := sharedAPIKubeReadInformer.listNamespaceServices(s.controlPlaneNamespace, labels.Everything()); ok {
+			if svc, svcErr := publicFrontService(cachedSvcs, node, s.controlPlaneNamespace); svcErr == nil {
+				service = svc
+			}
 		}
 	}
-	podQuery := url.Values{"fieldSelector": {"spec.nodeName=" + node.ID}, "limit": {"256"}}
-	if len(nonempty) != 0 {
-		podQuery.Set("labelSelector", labels.SelectorFromSet(nonempty).String())
+	if service == nil {
+		var services corev1.ServiceList
+		if client.doJSON(ctx, http.MethodGet, base+"/services?limit=256", &services) != nil || services.Continue != "" {
+			return publicFrontBinding{}, publicFrontBindingError("runtime_inventory_unavailable")
+		}
+		service, err = publicFrontService(services.Items, node, s.controlPlaneNamespace)
+		if err != nil {
+			return publicFrontBinding{}, publicFrontBindingError("serving_service_identity")
+		}
 	}
-	var pods corev1.PodList
-	if client.doJSON(ctx, http.MethodGet, base+"/pods?"+podQuery.Encode(), &pods) != nil || pods.Continue != "" {
-		return publicFrontBinding{}, publicFrontBindingError("runtime_inventory_unavailable")
+	var pod *corev1.Pod
+	var port int
+	if client.shared {
+		if cachedPods, ok := sharedAPIKubeReadInformer.listNamespacePodsOnNode(s.controlPlaneNamespace, node.ID, ""); ok {
+			if p, pPort, pErr := publicFrontPod(*service, cachedPods, node); pErr == nil {
+				pod, port = p, pPort
+			}
+		}
 	}
-	pod, port, err := publicFrontPod(*service, pods.Items, node)
-	if err != nil {
-		return publicFrontBinding{}, publicFrontBindingError("serving_pod_identity")
+	if pod == nil {
+		// Only narrow discovery to possible matches; keep the complete Service
+		// inventory above to detect conflicting owners of an external IP/port.
+		// Preserve the local matcher's treatment of absent, empty-valued labels.
+		nonempty := make(labels.Set, len(service.Spec.Selector))
+		for key, value := range service.Spec.Selector {
+			if value != "" {
+				nonempty[key] = value
+			}
+		}
+		podQuery := url.Values{"fieldSelector": {"spec.nodeName=" + node.ID}, "limit": {"256"}}
+		if len(nonempty) != 0 {
+			podQuery.Set("labelSelector", labels.SelectorFromSet(nonempty).String())
+		}
+		var pods corev1.PodList
+		if client.doJSON(ctx, http.MethodGet, base+"/pods?"+podQuery.Encode(), &pods) != nil || pods.Continue != "" {
+			return publicFrontBinding{}, publicFrontBindingError("runtime_inventory_unavailable")
+		}
+		pod, port, err = publicFrontPod(*service, pods.Items, node)
+		if err != nil {
+			return publicFrontBinding{}, publicFrontBindingError("serving_pod_identity")
+		}
 	}
 	slicePath := "/apis/discovery.k8s.io/v1/namespaces/" + url.PathEscape(s.controlPlaneNamespace) + "/endpointslices?" + url.Values{"labelSelector": {discoveryv1.LabelServiceName + "=" + service.Name}, "limit": {"256"}}.Encode()
 	var endpoints discoveryv1.EndpointSliceList
-	if client.doJSON(ctx, http.MethodGet, slicePath, &endpoints) != nil || endpoints.Continue != "" || !dnsBackendEndpointsMatch(*service, *pod, endpoints.Items, true) {
-		return publicFrontBinding{}, publicFrontBindingError("serving_endpoints_identity")
+	epFromInformer := false
+	if client.shared {
+		if cachedSlices, ok := sharedAPIKubeReadInformer.listServiceEndpointSlices(s.controlPlaneNamespace, service.Name); ok && dnsBackendEndpointsMatch(*service, *pod, cachedSlices, true) {
+			endpoints.Items = cachedSlices
+			epFromInformer = true
+		}
+	}
+	if !epFromInformer {
+		if client.doJSON(ctx, http.MethodGet, slicePath, &endpoints) != nil || endpoints.Continue != "" || !dnsBackendEndpointsMatch(*service, *pod, endpoints.Items, true) {
+			return publicFrontBinding{}, publicFrontBindingError("serving_endpoints_identity")
+		}
 	}
 	path := base + "/pods/" + url.PathEscape(pod.Name+":"+strconv.Itoa(port)) + "/proxy"
 	return publicFrontBinding{service, pod, endpoints.Items, base, slicePath, path}, nil

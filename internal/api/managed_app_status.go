@@ -223,6 +223,11 @@ func listTypedKubeResourcesOptional[T any](ctx context.Context, c *managedAppSta
 }
 
 func (c *managedAppStatusClient) readRuntimeSnapshot(ctx context.Context) (managedAppKubeSnapshot, error) {
+	if c != nil && c.shared {
+		if snapshot, ok, err := sharedAPIKubeReadInformer.readManagedAppRuntimeSnapshot(); err == nil && ok {
+			return snapshot, nil
+		}
+	}
 	var namespaceItems []kubeMetadataEvidence
 	var serviceItems []kubeServiceRuntimeEvidence
 	var deploymentItems []kubeDeploymentRuntimeEvidence

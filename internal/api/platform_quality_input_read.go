@@ -26,7 +26,7 @@ func (s *Server) observeQualityInputSource(parent model.PlatformArtifact) (quali
 		!platformsafety.EvaluatePlatformLKGSnapshot(*state.lkg, parent, s.bundleKeyring(), time.Now().UTC()).Pass {
 		return source, store.ErrConflict
 	}
-	current, err := s.store.GetPlatformArtifact(parent.ID)
+	current, err := s.store.GetPlatformArtifactReadOnly(parent.ID)
 	if err != nil || !reflect.DeepEqual(parent, current) || s.store.VerifyPlatformArtifactIntegrity(current) != nil {
 		return source, store.ErrConflict
 	}
