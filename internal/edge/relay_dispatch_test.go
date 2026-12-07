@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -190,7 +191,15 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 		}
 	}
 	defer b.s.closeEdgeProxyTransports()
-	peer := httptest.NewUnstartedServer(b)
+	receiptDispatch := relayRandomID()
+	receiptHandlerDone := make(chan struct{})
+	markReceiptHandlerDone := sync.OnceFunc(func() { close(receiptHandlerDone) })
+	peer := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == relayPrefix+"forward" && r.Header.Get(relayDispatchHeader) == receiptDispatch {
+			defer markReceiptHandlerDone()
+		}
+		b.ServeHTTP(w, r)
+	}))
 	peer.TLS = &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{b.certificate}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots}
 	peer.StartTLS()
 	defer peer.Close()
@@ -275,7 +284,7 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 		t.Fatalf("unknown result fell through: chose=%v status=%d origin calls=%d reason=%s", chose, w.Code, count.Load(), o.RelayReason)
 	}
 	drop.Store(false)
-	cmd := relayRequest{Binding: binding.ID, PolicyHash: hex.EncodeToString(p.Hash[:]), Dispatch: relayRandomID(),
+	cmd := relayRequest{Binding: binding.ID, PolicyHash: hex.EncodeToString(p.Hash[:]), Dispatch: receiptDispatch,
 		QueryHash: relayQueryHash("z=1&a=x%20y"), Bytes: 7}
 	bound, ok := a.bound(a.s.currentRouteIndex(), binding, true, now)
 	if !ok {
@@ -310,6 +319,13 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 		t.Fatalf("valid permit: %d, count %d", code, count.Load())
 	}
 	if direct {
+		// The client can finish reading the flushed response before the
+		// relay handler records its attestation in deferred cleanup.
+		select {
+		case <-receiptHandlerDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("relay handler did not finish recording the dispatch")
+		}
 		key := originDispatchCacheKey("live", routeproof.OriginDispatchIdentity(route, route.Upstreams[0]))
 		b.s.originDispatchMu.Lock()
 		got := b.s.originDispatches[key]
