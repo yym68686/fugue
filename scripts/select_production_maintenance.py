@@ -100,6 +100,16 @@ RUNNER_JOB_INPUTS = {
         'scripts/test_observe_front_candidate.py',
     ),
     'front_probe_transport': (FRONT_TRANSPORT_INTENT,),
+    'app_tcp_transport': (
+        ROOT + '/app-tcp-transport/listeners.json',
+        'scripts/reconcile_app_tcp_transport.py',
+    ),
+    'compiler_input_storage': (STORAGE_POLICY + 'operation.json',),
+    'external_controller_release': (
+        ROOT + '/cnpg-controller/release.json', 'scripts/release_external_controller.py',
+        'scripts/test_release_external_controller.py', 'scripts/baked_postgres_contract.py',
+    ),
+    'automation_shadow_writer_handoff': ('deploy/releases/automation-shadow-worker/writer-handoff.json',),
     'observability_configuration': (
         OBSERVABILITY, 'deploy/helm/fugue/files/fugue-traffic-publication-rules.yml',
         'scripts/reconcile_prometheus_scrape_policy.py', 'scripts/stage_log_receiver_storage.sh',

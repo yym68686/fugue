@@ -1228,9 +1228,20 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	if !strings.Contains(yamlMappingValue(t, frontObservation, "if").Value, "needs.front_probe_transport.outputs.observation_target != ''") {
 		t.Fatal("external probe verification must bind to the exact declared transition witness")
 	}
-	externalController := yamlMappingValue(t, jobs, "external_controller_release")
-	if yamlMappingValue(t, externalController, "environment").Value != "production" || yamlMappingValue(t, externalController, "needs").Value != "prepush" {
-		t.Fatal("external controller release must use the production CI gate")
+	maintenance := yamlMappingValue(t, jobs, "production_maintenance_plan")
+	if yamlMappingValue(t, maintenance, "runs-on").Value != "ubuntu-latest" ||
+		yamlMappingValue(t, maintenance, "if").Value != "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}" {
+		t.Fatal("production maintenance selection must run outside production and only on main pushes")
+	}
+	for _, name := range []string{"app_tcp_transport", "compiler_input_storage", "external_controller_release", "automation_shadow_writer_handoff"} {
+		job := yamlMappingValue(t, jobs, name)
+		needs := yamlMappingValue(t, job, "needs")
+		guard := "${{ needs.prepush.result == 'success' && contains(fromJSON(needs.production_maintenance_plan.outputs.jobs), '" + name + "') }}"
+		if needs.Kind != yaml.SequenceNode || len(needs.Content) != 2 || needs.Content[0].Value != "prepush" ||
+			needs.Content[1].Value != "production_maintenance_plan" || yamlMappingValue(t, job, "if").Value != guard ||
+			yamlMappingValue(t, job, "environment").Value != "production" {
+			t.Fatalf("%s must require exact hosted selection and the existing production CI gate", name)
+		}
 	}
 	if !strings.Contains(source, "steps.selected.outputs.apply == 'true'") || !strings.Contains(source, "Persist the controller recovery witness before mutation") {
 		t.Fatal("external controller release needs an explicit intent and durable prewrite witness")

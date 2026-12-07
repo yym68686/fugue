@@ -3589,8 +3589,8 @@ jobs:
           retention-days: 30
 
   app_tcp_transport:
-    needs: prepush
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' }}
+    needs: [prepush, production_maintenance_plan]
+    if: ${{ needs.prepush.result == 'success' && contains(fromJSON(needs.production_maintenance_plan.outputs.jobs), 'app_tcp_transport') }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
     concurrency: {group: fugue-production-app-tcp-transport, cancel-in-progress: false}
@@ -3605,20 +3605,7 @@ jobs:
       - name: Test and reconcile current declared application TCP transport
         env:
           BASE_SHA: ${{ github.event.before }}
-        run: |
-          set -euo pipefail
-          config=deploy/environments/production/app-tcp-transport/listeners.json
-          python3 -m unittest scripts.test_reconcile_app_tcp_transport
-          base="$BASE_SHA"
-          if ! [[ "$base" =~ ^[0-9a-f]{40}$ ]] || [[ "$base" == 0000000000000000000000000000000000000000 ]]; then
-            base="$(git rev-parse HEAD^)"
-          fi
-          if ! git diff --quiet "$base" HEAD -- "$config" scripts/reconcile_app_tcp_transport.py; then
-            git fetch origin main
-            if git diff --quiet HEAD origin/main -- "$config" scripts/reconcile_app_tcp_transport.py scripts/reconcile_front_probe_transport.py scripts/observe_front_candidate.py; then
-              python3 scripts/reconcile_app_tcp_transport.py "$config" --apply --evidence "$RUNNER_TEMP/app-tcp-transport.json"
-            fi
-          fi
+        run: bash scripts/app_tcp_transport_ci.sh
       - name: Retain application TCP transport receipt
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -4486,8 +4473,8 @@ jobs:
         run: bash scripts/storage_policy_ci.sh
 
   compiler_input_storage:
-    needs: prepush
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' }}
+    needs: [prepush, production_maintenance_plan]
+    if: ${{ needs.prepush.result == 'success' && contains(fromJSON(needs.production_maintenance_plan.outputs.jobs), 'compiler_input_storage') }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
     concurrency: {group: fugue-compiler-input-storage, cancel-in-progress: false, queue: max}
@@ -4710,8 +4697,8 @@ jobs:
           retention-days: 7
 
   external_controller_release:
-    needs: prepush
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' }}
+    needs: [prepush, production_maintenance_plan]
+    if: ${{ needs.prepush.result == 'success' && contains(fromJSON(needs.production_maintenance_plan.outputs.jobs), 'external_controller_release') }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
     concurrency: {group: fugue-production-external-controller, cancel-in-progress: false}
@@ -7532,8 +7519,8 @@ jobs:
           retention-days: 14
 
   automation_shadow_writer_handoff:
-    needs: prepush
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' }}
+    needs: [prepush, production_maintenance_plan]
+    if: ${{ needs.prepush.result == 'success' && contains(fromJSON(needs.production_maintenance_plan.outputs.jobs), 'automation_shadow_writer_handoff') }}
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     timeout-minutes: 8
     environment: production

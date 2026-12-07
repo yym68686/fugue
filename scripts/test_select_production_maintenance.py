@@ -87,6 +87,14 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(plan.select(code, self.commit()),
                          {key: key == "postgres_cold_synthetic" for key in self.outputs})
 
+    def test_runner_only_tests_or_reader_barriers_do_not_select_production_mutations(self):
+        for path in ('scripts/test_reconcile_app_tcp_transport.py',
+                     'scripts/app_tcp_transport_ci.sh',
+                     'scripts/compiler_input_storage.py',
+                     'deploy/releases/automation-shadow-worker/database.json'):
+            self.write(path, {'changed': True})
+        self.assertEqual(plan.select(self.base, self.commit()), dict.fromkeys(self.outputs, False))
+
     def test_cleanup_executor_publishes_pinned_runtime_but_not_observer(self):
         self.write(plan.CLEANUP_EXECUTOR, {'mode': 'observe'})
         first = self.commit()

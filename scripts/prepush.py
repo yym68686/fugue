@@ -798,6 +798,13 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
            or name.startswith("deploy/environments/production/storage-policy/") for name in paths):
         non_go_tasks["storage-policy-tests"] = ["python3", "-m", "unittest", "scripts.test_publish_storage_policy"]
 
+    if set(paths) & {
+        "deploy/environments/production/app-tcp-transport/listeners.json",
+        "scripts/app_tcp_transport_ci.sh", "scripts/reconcile_app_tcp_transport.py",
+        "scripts/test_reconcile_app_tcp_transport.py",
+    }:
+        non_go_tasks["app-tcp-transport-tests"] = [sys.executable, "-m", "unittest", "scripts.test_reconcile_app_tcp_transport"]
+
     if any(name in {"scripts/apply_automation_shadow_handoff.py", "scripts/test_apply_automation_shadow_handoff.py",
                     "scripts/verify_automation_shadow_continuity.py", "scripts/test_verify_automation_shadow_continuity.py",
                     "deploy/releases/automation-shadow-worker/continuity-observation.json",
