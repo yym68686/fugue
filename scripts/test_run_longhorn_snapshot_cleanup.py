@@ -125,5 +125,21 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(kube.call_count, 2)
 
 
+    def test_database_filesystem_block_defers_sibling_snapshots_on_same_volume_only(self):
+        sibling = (KEY[0], 'snap-sibling', 'run-sibling')
+        self.queue.refill([KEY, sibling, SECOND], 100)
+        worker.reconcile_job(self.queue, self.queue.due(100), dict(
+            phase='blocked', observed_targets=[KEY],
+            blocked=[dict(kind='target_blocked_pre_delete', capacity_scope='database-filesystem',
+                          snapshot=KEY[1], reason='target database space is below the hard stop')]), 100, True)
+        # Other volume remains immediately due while sibling on blocked volume is deferred.
+        self.assertEqual(self.queue.due(100), (*SECOND, 0))
+        with self.queue.transaction() as db:
+            rows = dict((snap, (state, due)) for snap, state, due in
+                        db.execute('SELECT snapshot,state,due FROM jobs WHERE volume=?', (KEY[0],)).fetchall())
+        self.assertEqual(rows[KEY[1]], ('retry', 130))
+        self.assertEqual(rows[sibling[1]], ('retry', 130))
+
+
 if __name__ == '__main__':
     unittest.main()

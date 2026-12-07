@@ -29,7 +29,18 @@ func (s *Server) applyOOMRightSizingOnce(ctx context.Context) {
 
 func (s *Server) oomRightSizingPorts() oomrightsizing.SweepPorts {
 	ports := oomrightsizing.SweepPorts{
-		Apps: func() ([]model.App, error) { return s.store.ListApps("", true) },
+		Apps: func() ([]model.App, error) {
+			if s.newLogsClient != nil {
+				if client, err := s.newLogsClient(""); err == nil {
+					if kube, ok := client.(*kubeLogsClient); ok && kube != nil && kube.shared {
+						if hasOOM, ready := sharedAPIKubeReadInformer.hasAnyOOMKilledPod(); ready && !hasOOM {
+							return nil, nil
+						}
+					}
+				}
+			}
+			return s.store.ListApps("", true)
+		},
 		Managed: func(app model.App) bool {
 			runtimeObj, err := s.store.GetRuntime(app.Spec.RuntimeID)
 			return err == nil && runtimeObj.Type != model.RuntimeTypeExternalOwned

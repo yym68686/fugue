@@ -95,6 +95,12 @@ class Queue:
             db.execute('UPDATE jobs SET state=?,reason=?,due=?,attempts=attempts+? WHERE volume=? AND snapshot=? AND run=?',
                        (state, str(reason)[:512], due, increment, *key))
 
+    def defer_volume(self, volume, reason, due):
+        with self.transaction() as db:
+            db.execute("""UPDATE jobs SET state='retry',reason=?,due=?
+                WHERE volume=? AND state IN ('pending','retry') AND due<?""",
+                       (str(reason)[:512], due, volume, due))
+
     def recheck_gone(self, keys, now):
         # If a previously absent identity returns it still needs complete live admission.
         with self.transaction() as db:
@@ -232,10 +238,16 @@ def reconcile_job(queue, row, result, now, active):
     if phase == 'ready' and not active:
         queue.record(key, 'retry', PREVIEW_READY, now + 600, 0)
         return
-    reason = next((b['reason'] for b in result.get('blocked', []) if b.get('snapshot', key[1]) == key[1]),
-                  next((b['reason'] for b in result.get('retained', []) if b.get('snapshot') == key[1]), phase))
+    matched_block = next((b for b in result.get('blocked', []) if b.get('snapshot', key[1]) == key[1]), None)
+    reason = (matched_block['reason'] if matched_block is not None else
+              next((b['reason'] for b in result.get('retained', []) if b.get('snapshot') == key[1]), phase))
     in_progress = phase in ('pending-native-operation', 'native-running')
-    queue.record(key, 'retry', reason, now + (15 if in_progress else min(1800, 30 * 2**min(attempts, 6))), int(not in_progress))
+    next_due = now + (15 if in_progress else min(1800, 30 * 2**min(attempts, 6)))
+    queue.record(key, 'retry', reason, next_due, int(not in_progress))
+    if (not in_progress and matched_block is not None and
+            matched_block.get('kind') == 'target_blocked_pre_delete' and
+            matched_block.get('capacity_scope') == 'database-filesystem'):
+        queue.defer_volume(key[0], reason, next_due)
 
 
 def save_atomic(path, value):

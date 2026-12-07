@@ -389,6 +389,18 @@ func convertEndpointSliceToRuntimeEvidence(slice *discoveryv1.EndpointSlice) kub
 	if slice.Annotations != nil {
 		out.Metadata.Annotations.ReleaseKey = slice.Annotations["fugue.pro/release-key"]
 	}
+	if len(slice.OwnerReferences) > 0 {
+		out.Metadata.OwnerReferences = make([]releaseproof.OwnerReference, len(slice.OwnerReferences))
+		for i, ref := range slice.OwnerReferences {
+			out.Metadata.OwnerReferences[i] = releaseproof.OwnerReference{
+				APIVersion: ref.APIVersion,
+				Kind:       ref.Kind,
+				Name:       ref.Name,
+				UID:        string(ref.UID),
+				Controller: ref.Controller,
+			}
+		}
+	}
 	if len(slice.Endpoints) > 0 {
 		out.Endpoints = make([]releaseproof.Endpoint, len(slice.Endpoints))
 		for i, ep := range slice.Endpoints {
@@ -799,6 +811,35 @@ func (k *apiKubeReadInformer) podsReady() bool {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	return k.started && k.podSynced != nil && k.podSynced()
+}
+
+func (k *apiKubeReadInformer) hasAnyOOMKilledPod() (bool, bool) {
+	if !k.podsReady() {
+		return false, false
+	}
+	k.mu.Lock()
+	podLister := k.podLister
+	k.mu.Unlock()
+	pods, err := podLister.List(labels.Everything())
+	if err != nil {
+		return false, false
+	}
+	for _, p := range pods {
+		if p == nil {
+			continue
+		}
+		for _, statuses := range [][]corev1.ContainerStatus{p.Status.InitContainerStatuses, p.Status.ContainerStatuses} {
+			for _, cs := range statuses {
+				if cs.State.Terminated != nil && strings.EqualFold(strings.TrimSpace(cs.State.Terminated.Reason), "OOMKilled") {
+					return true, true
+				}
+				if cs.LastTerminationState.Terminated != nil && strings.EqualFold(strings.TrimSpace(cs.LastTerminationState.Terminated.Reason), "OOMKilled") {
+					return true, true
+				}
+			}
+		}
+	}
+	return false, true
 }
 
 func (k *apiKubeReadInformer) getNamespaceUID(name string) (string, bool) {

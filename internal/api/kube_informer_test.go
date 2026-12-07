@@ -324,3 +324,43 @@ func TestConvertCorePodToKubePodInfoPreservesOOMTermination(t *testing.T) {
 		t.Fatalf("unexpected container status conversion: %+v", cs)
 	}
 }
+
+func TestConvertEndpointSliceToRuntimeEvidencePreservesServiceControllerOwner(t *testing.T) {
+	ctrl := true
+	ready := true
+	slice := &discoveryv1.EndpointSlice{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            "web-svc-abcde",
+			Namespace:       "fg-tenant-demo",
+			UID:             types.UID("slice-uid-1"),
+			ResourceVersion: "42",
+			Labels:          map[string]string{"kubernetes.io/service-name": "web-svc"},
+			OwnerReferences: []metav1.OwnerReference{{
+				APIVersion: "v1",
+				Kind:       "Service",
+				Name:       "web-svc",
+				UID:        types.UID("svc-uid-1"),
+				Controller: &ctrl,
+			}},
+		},
+		Endpoints: []discoveryv1.Endpoint{{
+			Addresses:  []string{"10.42.0.10"},
+			Conditions: discoveryv1.EndpointConditions{Ready: &ready},
+			TargetRef: &corev1.ObjectReference{
+				APIVersion: "v1",
+				Kind:       "Pod",
+				Name:       "web-0",
+				Namespace:  "fg-tenant-demo",
+				UID:        types.UID("pod-uid-1"),
+			},
+		}},
+	}
+	got := convertEndpointSliceToRuntimeEvidence(slice)
+	if len(got.Metadata.OwnerReferences) != 1 {
+		t.Fatalf("expected 1 owner reference on converted EndpointSlice, got %+v", got.Metadata.OwnerReferences)
+	}
+	ref := got.Metadata.OwnerReferences[0]
+	if ref.APIVersion != "v1" || ref.Kind != "Service" || ref.Name != "web-svc" || ref.UID != "svc-uid-1" || ref.Controller == nil || !*ref.Controller {
+		t.Fatalf("unexpected converted EndpointSlice owner reference: %+v", ref)
+	}
+}
