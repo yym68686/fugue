@@ -49,11 +49,14 @@ const localNodeRenewalHeadroom = managedssh.ApplyTimeout + time.Minute
 
 func authorizationNeedsRenewal(slot managedssh.ServingSlot, now time.Time) bool {
 	remaining := slot.Artifact.Configuration.ValidUntil.Sub(now)
-	if slot.Release.NodeAddress == managedssh.LocalNodeAddress && remaining <= localNodeRenewalHeadroom {
+	if slot.Release.NodeAddress == managedssh.LocalNodeAddress {
 		// A staged slot intentionally cannot acknowledge its applied generation
 		// before activation. A pending observation must not keep its node binding
-		// unchanged until the old grant has already expired.
-		return true
+		// unchanged until the old grant has already expired. Use the same
+		// threshold for both pending and applied local slots: falling through
+		// to the legacy four-minute threshold after acknowledgement starts
+		// another projection a full minute before the local deadline.
+		return remaining <= localNodeRenewalHeadroom
 	}
 	if slot.PendingApply != nil && remaining > 0 {
 		return false

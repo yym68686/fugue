@@ -402,3 +402,36 @@ func TestLocalNodeActivationRequiresAuthorizationHeadroom(test *testing.T) {
 		test.Fatal("changed legacy activation policy")
 	}
 }
+
+func TestLocalNodeRenewalDoesNotUseLegacyThreshold(test *testing.T) {
+	now := time.Now().UTC()
+	slot := managedssh.ServingSlot{Release: managedssh.RuntimeRelease{NodeAddress: managedssh.LocalNodeAddress}}
+	for _, pending := range []bool{false, true} {
+		if pending {
+			slot.PendingApply = &managedssh.ApplyProgress{StartedAt: now, Deadline: now.Add(managedssh.ApplyTimeout)}
+		}
+		for _, c := range []struct {
+			remaining time.Duration
+			want      bool
+		}{
+			{managedssh.GrantLifetime - time.Minute, false},
+			{localNodeRenewalHeadroom + time.Second, false},
+			{localNodeRenewalHeadroom, true},
+			{0, true},
+		} {
+			slot.Artifact.Configuration.ValidUntil = now.Add(c.remaining)
+			if got := authorizationNeedsRenewal(slot, now); got != c.want {
+				test.Errorf("pending=%v remaining=%v: renew=%v, want %v", pending, c.remaining, got, c.want)
+			}
+		}
+	}
+	slot.Release.NodeAddress = ""
+	slot.Artifact.Configuration.ValidUntil = now.Add(managedssh.GrantLifetime - time.Minute)
+	if authorizationNeedsRenewal(slot, now) {
+		test.Fatal("legacy pending projection was superseded")
+	}
+	slot.PendingApply = nil
+	if !authorizationNeedsRenewal(slot, now) {
+		test.Fatal("legacy renewal threshold changed")
+	}
+}
