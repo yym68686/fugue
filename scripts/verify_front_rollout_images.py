@@ -31,6 +31,19 @@ WAIT_REASONS = {
     "ContainerCreating": "container creation pending",
     "PodInitializing": "Pod initialization pending",
 }
+PULL_REASONS = {"ErrImagePull", "ImagePullBackOff"}
+PULL_CAUSES = {
+    "node storage": ("no space left on device", "disk quota exceeded"),
+    "registry DNS": ("no such host", "temporary failure in name resolution", "server misbehaving"),
+    "registry TLS": ("x509:", "tls handshake failure", "certificate signed by unknown authority"),
+    "registry authorization": ("unauthorized", "authentication required", "pull access denied", "insufficient_scope",
+                               "403 forbidden"),
+    "missing image content": ("manifest unknown", "blob unknown", "no match for platform", "not found: not found"),
+    "registry throttling": ("toomanyrequests", "429 too many requests"),
+    "registry timeout": ("i/o timeout", "context deadline exceeded", "client.timeout", "tls handshake timeout"),
+    "registry connection": ("connection refused", "network is unreachable", "connection reset by peer"),
+    "image unpack": ("failed to extract layer", "failed to unpack image"),
+}
 
 
 def require(condition, message):
@@ -173,27 +186,80 @@ def create(declared):
     return json.loads(response.stdout)
 
 
-def pending_stage(pod, declared):
+def pull_cause(message):
+    if isinstance(message, str):
+        message = message[:8192].lower()
+        for cause, markers in PULL_CAUSES.items():
+            if any(marker in message for marker in markers):
+                return cause
+    return None
+
+
+def waiting_containers(pod, declared):
+    expected = {container["name"] for container in declared["spec"]["template"]["spec"]["containers"]}
+    waits = {}
+    for container in pod["status"].get("containerStatuses", []):
+        name = container.get("name")
+        waiting = container.get("state", {}).get("waiting", {})
+        if name in expected and name not in waits and waiting.get("reason") is not None:
+            waits[name] = waiting
+    return waits
+
+
+def pull_event_causes(pod, containers, read_live):
+    """Read failure events scoped to the verified Pod and its pull containers."""
+    meta = pod["metadata"]
+    if not kube.valid(kube.NAME, meta.get("name")):
+        return {}
+    try:
+        listing = read_live("get", "events", "-n", meta["namespace"],
+                            "--field-selector", "involvedObject.uid=" + meta["uid"] + ",reason=Failed", "-o", "json")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {}
+    if listing.get("metadata", {}).get("continue"):
+        return {}
+
+    expected_paths = {f"spec.containers{{{name}}}": name for name in containers}
+    causes = {}
+    for event in listing.get("items", []):
+        target, source = event.get("involvedObject", {}), event.get("source", {})
+        name = expected_paths.get(target.get("fieldPath"))
+        if (name is None or event.get("type") != "Warning" or event.get("reason") != "Failed"
+                or source.get("component") != "kubelet" or source.get("host") != pod["spec"]["nodeName"]
+                or (target.get("kind"), target.get("uid"), target.get("namespace"), target.get("name"))
+                != ("Pod", meta["uid"], meta["namespace"], meta["name"])):
+            continue
+        message = event.get("message")
+        if not isinstance(message, str) or not message.startswith("Failed to pull image "):
+            continue
+        cause = pull_cause(message)
+        if cause is not None:
+            causes.setdefault(name, set()).add(cause)
+    return causes
+
+
+def pending_stage(pod, declared, causes=None):
     """Describe only allowlisted status for a verified check Pod."""
-    status = pod["status"]
     if not pod["spec"].get("nodeName"):
-        for condition in status.get("conditions", []):
+        for condition in pod["status"].get("conditions", []):
             if (condition.get("type"), condition.get("status"), condition.get("reason")) == (
                     "PodScheduled", "False", "Unschedulable"):
                 return "Pod unschedulable"
         return "Pod not yet scheduled"
-    expected = {container["name"] for container in declared["spec"]["template"]["spec"]["containers"]}
-    waits = {}
-    for container in status.get("containerStatuses", []):
-        name = container.get("name")
-        if name not in expected or name in waits:
-            continue
-        reason = container.get("state", {}).get("waiting", {}).get("reason")
-        if reason is not None:
-            waits[name] = WAIT_REASONS.get(reason, "unclassified wait") if isinstance(reason, str) else "unclassified wait"
-    if waits:
-        return ", ".join(f"{name}: {waits[name]}" for name in sorted(waits))
-    return "scheduled Pod has not completed its image checks"
+    waits = []
+    for name, waiting in sorted(waiting_containers(pod, declared).items()):
+        reason = waiting["reason"]
+        status = WAIT_REASONS.get(reason, "unclassified wait") if isinstance(reason, str) else "unclassified wait"
+        if isinstance(reason, str) and reason in PULL_REASONS and (causes or {}).get(name):
+            status += " (" + ", ".join(sorted(causes[name])) + ")"
+        waits.append(f"{name}: {status}")
+    return ", ".join(waits) or "scheduled Pod has not completed its image checks"
+
+
+class ImageCheckTimeout(ValueError):
+    def __init__(self, stage, evidence):
+        super().__init__("Front images were not verified on the target node before the release deadline: " + stage)
+        self.evidence = evidence
 
 
 def observe(config, pinned, tolerations, *, read_live=kube.kubectl, start=create, clock=time.monotonic, sleep=time.sleep):
@@ -210,6 +276,10 @@ def observe(config, pinned, tolerations, *, read_live=kube.kubectl, start=create
             "cannot bind the created Front image check")
     deadline = clock() + DEADLINE
     stage = "no check Pod observed"
+    evidence = {"nodeUID": before[0], "jobUID": uid, "images": sorted(pinned)}
+    observed_uid = None
+    event_checks = set()
+    causes = {}
     while clock() < deadline:
         listing = read_live("get", "pods", "-n", ns, "-l", "batch.kubernetes.io/controller-uid=" + uid, "-o", "json")
         if clock() >= deadline:
@@ -222,12 +292,36 @@ def observe(config, pinned, tolerations, *, read_live=kube.kubectl, start=create
             if pod:
                 require(node_identity(config, read_live) == before and clock() < deadline,
                         "Front target node or image check window changed")
-                return {"nodeUID": before[0], "jobUID": uid, "podUID": pod, "images": sorted(pinned)}
-            stage = pending_stage(observed, declared)
-        else:
+                return {**evidence, "podUID": pod}
+            if observed["metadata"]["uid"] != observed_uid:
+                observed_uid = observed["metadata"]["uid"]
+                event_checks, causes = set(), {}
+            if observed["spec"].get("nodeName"):
+                backoff = set()
+                for container, waiting in waiting_containers(observed, declared).items():
+                    reason = waiting["reason"]
+                    if not isinstance(reason, str) or reason not in PULL_REASONS:
+                        continue
+                    cause = pull_cause(waiting.get("message"))
+                    if cause is not None:
+                        causes.setdefault(container, set()).add(cause)
+                    elif reason == "ImagePullBackOff" and container not in causes:
+                        backoff.add(container)
+                unchecked = backoff - event_checks
+                if unchecked:
+                    event_checks.update(unchecked)
+                    for container, found in pull_event_causes(observed, unchecked, read_live).items():
+                        causes.setdefault(container, set()).update(found)
+            stage = pending_stage(observed, declared, causes)
+        elif observed_uid is None:
             stage = "no check Pod observed"
         sleep(2)
-    raise ValueError("Front images were not verified on the target node before the release deadline: " + stage)
+    raise ImageCheckTimeout(stage, {
+        **evidence, "podUID": observed_uid, "result": "unverified", "stage": stage,
+        "checks": [{"name": container["name"], "image": container["image"],
+                    "pullCauses": sorted(causes.get(container["name"], ()))}
+                   for container in declared["spec"]["template"]["spec"]["containers"]],
+    })
 
 
 def main():
@@ -236,12 +330,20 @@ def main():
     parser.add_argument("execution", type=Path)
     parser.add_argument("--component", required=True)
     parser.add_argument("--revision", required=True)
+    parser.add_argument("--evidence", type=Path)
     args = parser.parse_args()
     try:
         config = guard.validate(json.loads(args.guard.read_text()))
         pinned, tolerations = images(config, args.execution, component=args.component, revision=args.revision)
         guard.snapshot(config, guard.transport.Cluster(config))
-        print(json.dumps(observe(config, pinned, tolerations), sort_keys=True))
+        report = json.dumps(observe(config, pinned, tolerations), sort_keys=True) + "\n"
+        if args.evidence is not None:
+            args.evidence.write_text(report)
+        print(report, end="")
+    except ImageCheckTimeout as exc:
+        if args.evidence is not None:
+            args.evidence.write_text(json.dumps(exc.evidence, sort_keys=True) + "\n")
+        parser.exit(1, f"Front image preflight refused: {exc}\n")
     except (KeyError, OSError, ValueError, TypeError, subprocess.SubprocessError) as exc:
         detail = str(exc) if isinstance(exc, ValueError) and not isinstance(exc, json.JSONDecodeError) else "unavailable or malformed check evidence"
         parser.exit(1, f"Front image preflight refused: {detail}\n")

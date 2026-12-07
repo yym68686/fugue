@@ -2,6 +2,7 @@ from copy import deepcopy
 from hashlib import sha256
 import json
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -76,7 +77,8 @@ class RolloutImageTest(unittest.TestCase):
         spec["nodeName"] = self.config["node"]
         states = [{"name": c["name"], "imageID": self.platform if c["image"] == self.candidate else c["image"],
                    "restartCount": 0, "state": {"terminated": {"exitCode": 0}}} for c in spec["containers"]]
-        return {"metadata": {"uid": uid(3), "namespace": self.config["namespace"], "labels": {verify.MARKER: "true"},
+        return {"metadata": {"uid": uid(3), "name": "test-pod", "namespace": self.config["namespace"],
+                             "labels": {verify.MARKER: "true"},
                              "ownerReferences": [{"apiVersion": "batch/v1", "kind": "Job", "name": verify.PREFIX + "test",
                                                   "uid": uid(2), "controller": True}]},
                 "spec": spec, "status": {"phase": "Succeeded", "containerStatuses": states}}
@@ -154,6 +156,8 @@ class RolloutImageTest(unittest.TestCase):
             nonlocal polls, now
             if args[1] == "node":
                 return node
+            if args[1] == "events":
+                raise subprocess.TimeoutExpired("kubectl", 12)
             polls += 1
             pod = self.pod(declared)
             if polls == 1:
@@ -184,3 +188,64 @@ class RolloutImageTest(unittest.TestCase):
         pod["status"]["conditions"] = [{"type": "PodScheduled", "status": "False", "reason": "Unschedulable",
                                          "message": "private placement details"}]
         self.assertEqual(verify.pending_stage(pod, declared), "Pod unschedulable")
+
+    def test_pull_diagnosis_records_only_categories_from_the_exact_pod_and_container(self):
+        declared = verify.job(self.config, self.pinned, self.tolerations)
+        pod = self.pod(declared)
+        event = {
+            "type": "Warning", "reason": "Failed",
+            "source": {"component": "kubelet", "host": self.config["node"]},
+            "involvedObject": {"kind": "Pod", "name": "test-pod", "namespace": self.config["namespace"],
+                               "uid": uid(3), "fieldPath": "spec.containers{check-1}"},
+            "message": 'Failed to pull image "registry.example/image": lookup private.example: no such host',
+        }
+        other_uid = deepcopy(event)
+        other_uid["involvedObject"]["uid"] = uid(4)
+        other_uid["message"] = 'Failed to pull image "registry.example/image": no space left on device'
+        other_node = {**event, "source": {**event["source"], "host": "other"}}
+        other_container = deepcopy(event)
+        other_container["involvedObject"]["fieldPath"] = "spec.containers{check-0}"
+        unrelated = {**event, "message": "Failed to start container: no space left on device"}
+
+        def read(*args):
+            self.assertEqual(args, ("get", "events", "-n", self.config["namespace"], "--field-selector",
+                                    "involvedObject.uid=" + uid(3) + ",reason=Failed", "-o", "json"))
+            return {"items": [other_uid, other_node, other_container, unrelated, event]}
+
+        self.assertEqual(verify.pull_event_causes(pod, {"check-1"}, read), {"check-1": {"registry DNS"}})
+
+    def test_timeout_retains_first_pull_error_after_backoff_and_pod_disappearance(self):
+        now = 0
+        node = {"metadata": {"uid": uid(1), "name": self.config["node"]}, "spec": {},
+                "status": {"nodeInfo": {"operatingSystem": "linux", "architecture": "amd64"},
+                           "conditions": [{"type": "Ready", "status": "True", "lastTransitionTime": "t0"}]}}
+        declared = verify.job(self.config, self.pinned, self.tolerations)
+
+        def read(*args):
+            if args[1] == "node":
+                return node
+            self.assertEqual(args[1], "pods")
+            if now > 2:
+                return {"items": []}
+            pod = self.pod(declared)
+            waiting = ({"reason": "ErrImagePull", "message": "failed to extract layer: no space left on device; private"}
+                       if now == 0 else {"reason": "ImagePullBackOff", "message": "retrying"})
+            pod["status"] = {"phase": "Pending", "containerStatuses": [
+                {"name": "check-1", "state": {"waiting": waiting}},
+            ]}
+            return {"items": [pod]}
+
+        def sleep(seconds):
+            nonlocal now
+            now += verify.DEADLINE if now > 2 else seconds
+
+        with self.assertRaisesRegex(verify.ImageCheckTimeout, r"check-1: image pull backoff \(node storage\)") as error:
+            verify.observe(self.config, self.pinned, self.tolerations, read_live=read,
+                           start=lambda body: {**body, "metadata": {**body["metadata"], "uid": uid(2),
+                                                                  "name": verify.PREFIX + "test"}},
+                           clock=lambda: now, sleep=sleep)
+        self.assertEqual(error.exception.evidence["result"], "unverified")
+        self.assertEqual(error.exception.evidence["podUID"], uid(3))
+        self.assertEqual(error.exception.evidence["checks"][1], {"name": "check-1", "image": self.candidate,
+                                                                 "pullCauses": ["node storage"]})
+        self.assertNotIn("private", json.dumps(error.exception.evidence))

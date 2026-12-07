@@ -128,9 +128,13 @@ runs:
           if jq -e '.verifyImagesBeforeRoll == true' "$guard" >/dev/null; then
             python3 -B -m unittest scripts.test_verify_front_rollout_images
             evidence="$RUNNER_TEMP/fugue-$COMPONENT-front-image-check-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json"
-            checked="$(python3 -B -m scripts.verify_front_rollout_images "$guard" "$EXECUTION" --component "$COMPONENT" --revision "$GITHUB_SHA")"
-            printf '%s\n' "$checked" >"$evidence"
-            echo "image_check=$evidence" >>"$GITHUB_OUTPUT"
+            status=0
+            python3 -B -m scripts.verify_front_rollout_images "$guard" "$EXECUTION" \
+              --component "$COMPONENT" --revision "$GITHUB_SHA" --evidence "$evidence" || status=$?
+            if [[ -f "$evidence" ]]; then
+              echo "image_check=$evidence" >>"$GITHUB_OUTPUT"
+            fi
+            test "$status" -eq 0
             git fetch origin main
             git diff --exit-code HEAD origin/main -- "${guard_inputs[@]}"
           fi
