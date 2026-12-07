@@ -3,6 +3,7 @@
 package nodefile
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -10,7 +11,16 @@ import (
 	"testing"
 
 	"golang.org/x/sys/unix"
+	storagev1 "k8s.io/api/storage/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	cri "k8s.io/cri-api/pkg/apis/runtime/v1"
 )
+
+type csiVolumeSourceFunc func(context.Context, Target, string) (CSILiveVolume, error)
+
+func (f csiVolumeSourceFunc) ObserveNodeFileVolume(ctx context.Context, target Target, mount string) (CSILiveVolume, error) {
+	return f(ctx, target, mount)
+}
 
 func TestStagedAndPublishedCSIRoot(t *testing.T) {
 	root, w, podParent := csiMetadataFixture(t)
@@ -86,8 +96,72 @@ func TestStagedAndPublishedCSIRoot(t *testing.T) {
 		t.Fatalf("exact staged filesystem not pinned: %v", err)
 	}
 	f.Close()
+	testCSIResolverOnMountedFixture(t, root, published)
 	if err := os.WriteFile(meta, []byte(strings.Replace(stagedMetadata, "fixture/handle", "another", 1)), 0600); err != nil {
 		t.Fatal(err)
 	}
 	denied()
+}
+
+func testCSIResolverOnMountedFixture(t *testing.T, root, published string) {
+	t.Helper()
+	e, pod, claim, pv := nodeFileVolumeFixture()
+	runtime := containerStatusFunc(func(_ context.Context, req *cri.ContainerStatusRequest) (*cri.ContainerStatusResponse, error) {
+		return &cri.ContainerStatusResponse{Status: &cri.ContainerStatus{
+			Id: req.ContainerId, State: cri.ContainerState_CONTAINER_RUNNING,
+			Metadata: &cri.ContainerMetadata{Name: e.Target.ContainerName},
+			Labels: map[string]string{"io.kubernetes.pod.uid": e.Target.PodUID,
+				"io.kubernetes.pod.namespace": e.Target.Namespace, "io.kubernetes.pod.name": e.PodName},
+			Mounts: []*cri.Mount{{ContainerPath: e.ContainerPath, HostPath: published}},
+		}}, nil
+	})
+	for _, tc := range []struct {
+		name   string
+		change func(*CSILiveVolume) error
+	}{
+		{name: "same evidence"},
+		{name: "lookup failed", change: func(*CSILiveVolume) error { return errors.New("lookup unavailable") }},
+		{name: "attachment replaced", change: func(v *CSILiveVolume) error { v.Attachment.UID = "replacement"; return nil }},
+		{name: "attachment detached", change: func(v *CSILiveVolume) error { v.Attachment.Status.Attached = false; return nil }},
+		{name: "driver replaced", change: func(v *CSILiveVolume) error { v.Driver.UID = "replacement"; return nil }},
+		{name: "container replaced", change: func(v *CSILiveVolume) error {
+			v.Pod.Status.ContainerStatuses[0].ContainerID = "containerd://" + strings.Repeat("b", 64)
+			return nil
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fresh := CSILiveVolume{Enrollment: e, Pod: pod.DeepCopy(), Claim: claim, Volume: pv,
+				Driver: &storagev1.CSIDriver{ObjectMeta: metav1.ObjectMeta{UID: "driver-uid", Name: e.CSIDriver}},
+				Attachment: &storagev1.VolumeAttachment{
+					ObjectMeta: metav1.ObjectMeta{UID: "attached-uid", Name: csiAttachmentName(VolumeAdmission{Target: e.Target, CSIDriver: e.CSIDriver, VolumeHandle: e.VolumeHandle})},
+					Spec: storagev1.VolumeAttachmentSpec{Attacher: e.CSIDriver, NodeName: e.Target.Node,
+						Source: storagev1.VolumeAttachmentSource{PersistentVolumeName: &e.VolumeName}},
+					Status: storagev1.VolumeAttachmentStatus{Attached: true},
+				}}
+			calls := 0
+			source := csiVolumeSourceFunc(func(ctx context.Context, target Target, mount string) (CSILiveVolume, error) {
+				calls++
+				if _, ok := ctx.Deadline(); !ok || target != e.Target || mount != e.MountID {
+					t.Fatal("expected a bounded, exact observation")
+				}
+				if calls == 2 && tc.change != nil {
+					err := tc.change(&fresh)
+					return fresh, err
+				}
+				return fresh, nil
+			})
+			resolver := CSIReadMountResolver{Node: e.Target.Node, KubeletRoot: root, Runtime: runtime, Source: source}
+			fd, err := resolver.OpenReadMount(t.Context(), e.Target, e.MountID)
+			if fd != nil {
+				defer fd.Close()
+			}
+			if calls != 2 {
+				t.Fatalf("expected proof before and after pinning, got %d observations: %v", calls, err)
+			}
+			if tc.change == nil && (fd == nil || err != nil) ||
+				tc.change != nil && (fd != nil || !errors.Is(err, ErrUnauthorized)) {
+				t.Fatalf("unexpected mount result: %v, %v", fd, err)
+			}
+		})
+	}
 }
