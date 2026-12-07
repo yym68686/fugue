@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -39,10 +40,10 @@ func localKubeletMetrics(dir string, workerOnly bool) (http.Handler, error) {
 	if workerOnly {
 		limit = workerCADvisorLimit
 	}
-	return kubeletMetricsHandler(client, "https://127.0.0.1:10250", filepath.Join(dir, "token"), limit), nil
+	return kubeletMetricsHandler(client, "https://127.0.0.1:10250", filepath.Join(dir, "token"), limit, workerOnly), nil
 }
 
-func kubeletMetricsHandler(client *http.Client, base, tokenFile string, cadvisorLimit int64) http.Handler {
+func kubeletMetricsHandler(client *http.Client, base, tokenFile string, cadvisorLimit int64, workerOnly bool) http.Handler {
 	type scrape struct {
 		path  string
 		limit int64
@@ -88,8 +89,26 @@ func kubeletMetricsHandler(client *http.Client, base, tokenFile string, cadvisor
 			return
 		}
 		defer resp.Body.Close()
-		writeMetrics(w, resp, target.limit)
+		writeNegotiatedMetrics(w, resp, target.limit, workerOnly, workerOnly && acceptsMetricsGzip(r.Header.Values("Accept-Encoding")))
 	})
+}
+
+func acceptsMetricsGzip(values []string) bool {
+	for _, value := range values {
+		for encoding := range strings.SplitSeq(value, ",") {
+			coding, parameters, hasParams := strings.Cut(encoding, ";")
+			if !strings.EqualFold(strings.TrimSpace(coding), "gzip") {
+				continue
+			}
+			if !hasParams {
+				return true
+			}
+			key, quality, ok := strings.Cut(strings.TrimSpace(parameters), "=")
+			q, err := strconv.ParseFloat(strings.TrimSpace(quality), 64)
+			return ok && strings.EqualFold(strings.TrimSpace(key), "q") && err == nil && q > 0 && q <= 1
+		}
+	}
+	return false
 }
 
 func readProjectedToken(path string) (string, error) {

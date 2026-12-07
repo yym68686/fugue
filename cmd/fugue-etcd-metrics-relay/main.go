@@ -2,6 +2,7 @@
 package main
 
 import (
+	"compress/gzip"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -124,6 +125,10 @@ func relayHandlerWithHostMetrics(localURL string, hostMetrics func() ([]byte, er
 }
 
 func writeMetrics(w http.ResponseWriter, resp *http.Response, limit int64) {
+	writeNegotiatedMetrics(w, resp, limit, false, false)
+}
+
+func writeNegotiatedMetrics(w http.ResponseWriter, resp *http.Response, limit int64, negotiate, compress bool) {
 	contentType, params, typeErr := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if resp.StatusCode != http.StatusOK || typeErr != nil || contentType != "text/plain" || params["version"] != "0.0.4" || resp.ContentLength > limit || resp.Header.Get("Content-Encoding") != "" {
 		http.Error(w, "invalid local metrics response", http.StatusBadGateway)
@@ -136,6 +141,23 @@ func writeMetrics(w http.ResponseWriter, resp *http.Response, limit int64) {
 	}
 	w.Header().Set("Content-Type", mime.FormatMediaType(contentType, params))
 	w.Header().Set("Cache-Control", "no-store")
+	if negotiate {
+		w.Header().Add("Vary", "Accept-Encoding")
+	}
+	if compress {
+		// The uncompressed upstream response was validated first: compression
+		// must not hide oversized, truncated, or encoded upstream responses.
+		zip, err := gzip.NewWriterLevel(w, gzip.BestSpeed)
+		if err != nil {
+			http.Error(w, "metrics compression unavailable", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Encoding", "gzip")
+		if _, err := zip.Write(body); err == nil {
+			_ = zip.Close()
+		}
+		return
+	}
 	_, _ = w.Write(body)
 }
 

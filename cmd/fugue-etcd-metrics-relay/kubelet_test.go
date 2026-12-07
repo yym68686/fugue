@@ -1,6 +1,7 @@
 package main
 
 import (
+	"compress/gzip"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -20,7 +21,7 @@ func TestKubeletMetricsRelayFixedRoutesAndTokenRotation(t *testing.T) {
 	}))
 	defer up.Close()
 	token := filepath.Join(t.TempDir(), "token")
-	handler := kubeletMetricsHandler(up.Client(), up.URL, token, controlCADvisorLimit)
+	handler := kubeletMetricsHandler(up.Client(), up.URL, token, controlCADvisorLimit, false)
 	writeToken := func(value string) {
 		t.Helper()
 		if err := os.WriteFile(token, []byte(value), 0600); err != nil {
@@ -81,10 +82,57 @@ func TestWorkerCADvisorPreservesLargeScrapeWithoutRemovingBounds(t *testing.T) {
 			}))
 			defer up.Close()
 			w := httptest.NewRecorder()
-			kubeletMetricsHandler(up.Client(), up.URL, token, test.limit).ServeHTTP(w, httptest.NewRequest("GET", "/kubelet-cadvisor", nil))
+			kubeletMetricsHandler(up.Client(), up.URL, token, test.limit, true).ServeHTTP(w, httptest.NewRequest("GET", "/kubelet-cadvisor", nil))
 			if w.Code != test.status || (w.Code == http.StatusOK && w.Body.Len() != test.size) {
 				t.Fatalf("response code=%d size=%d; want code=%d for input size=%d", w.Code, w.Body.Len(), test.status, test.size)
 			}
 		})
+	}
+}
+
+func TestWorkerMetricsCompressionIsNegotiatedWithoutChangingSamples(t *testing.T) {
+	token := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(token, []byte("fixture-token"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	body := strings.Repeat("container_cpu_usage_seconds_total{container=\"fixture\"} 1\n", 12000)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain;version=0.0.4")
+		_, _ = io.WriteString(w, body)
+	}))
+	defer up.Close()
+	for _, c := range []struct {
+		worker bool
+		accept string
+		want   bool
+	}{
+		{true, "gzip", true}, {true, "zstd, gzip; q=0.9", true},
+		{true, "gzip;q=0, identity", false}, {true, "gzip;q=not-a-number", false},
+		{true, "identity", false}, {false, "gzip", false},
+	} {
+		r := httptest.NewRequest("GET", "/kubelet-cadvisor", nil)
+		r.Header.Set("Accept-Encoding", c.accept)
+		w := httptest.NewRecorder()
+		kubeletMetricsHandler(up.Client(), up.URL, token, workerCADvisorLimit, c.worker).ServeHTTP(w, r)
+		if w.Code != http.StatusOK || (w.Header().Get("Content-Encoding") == "gzip") != c.want ||
+			(w.Header().Get("Vary") == "Accept-Encoding") != c.worker {
+			t.Fatalf("worker=%v accept=%q code=%d headers=%v", c.worker, c.accept, w.Code, w.Header())
+		}
+		if c.want {
+			if w.Body.Len() >= len(body)/10 {
+				t.Fatal("fixture did not materially reduce wire bytes")
+			}
+			z, err := gzip.NewReader(w.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			decoded, err := io.ReadAll(z)
+			_ = z.Close()
+			if err != nil || string(decoded) != body {
+				t.Fatalf("decoded response changed: %v", err)
+			}
+		} else if w.Body.String() != body {
+			t.Fatal("identity response changed")
+		}
 	}
 }

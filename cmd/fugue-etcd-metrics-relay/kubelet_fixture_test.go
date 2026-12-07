@@ -99,7 +99,7 @@ func TestDisposableK3sKubeletMetricsAuthorization(t *testing.T) {
 	}
 	checkRelay := func() {
 		t.Helper()
-		handler := kubeletMetricsHandler(warm.client, base, "/fixture/warm.token", controlCADvisorLimit)
+		handler := kubeletMetricsHandler(warm.client, base, "/fixture/warm.token", controlCADvisorLimit, false)
 		for path, family := range map[string]string{
 			"/kubelet-metrics": "kubelet_", "/kubelet-cadvisor": "container_",
 		} {
