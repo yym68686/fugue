@@ -45,6 +45,8 @@ func objectLabels(obj map[string]any) map[string]string {
 	return out
 }
 
+// Project membership is mutable via move-project; backing service ownership is
+// anchored to immutable tenant, backing-service, and owner-app identities.
 func postgresCredentialOwnerMatches(current, desired map[string]any) bool {
 	a, b := objectLabels(current), objectLabels(desired)
 	identity := runtime.FugueLabelBackingServiceID
@@ -54,7 +56,7 @@ func postgresCredentialOwnerMatches(current, desired map[string]any) bool {
 	if b[identity] == "" || a[identity] != b[identity] {
 		return false
 	}
-	for _, key := range []string{runtime.FugueLabelTenantID, runtime.FugueLabelProjectID, runtime.FugueLabelOwnerAppID} {
+	for _, key := range []string{runtime.FugueLabelTenantID, runtime.FugueLabelOwnerAppID} {
 		if a[key] != b[key] {
 			return false
 		}

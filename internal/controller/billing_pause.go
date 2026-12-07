@@ -102,7 +102,6 @@ func observeBillingPausePostgres(ctx context.Context, client *kubeClient, namesp
 		}
 		labels := cluster.Metadata.Labels
 		if labels[runtime.FugueLabelTenantID] != target.TenantID ||
-			labels[runtime.FugueLabelProjectID] != target.ProjectID ||
 			labels[runtime.FugueLabelBackingServiceID] != target.ID {
 			observation.Ambiguous = true
 			continue
@@ -123,8 +122,7 @@ func observeBillingPausePostgres(ctx context.Context, client *kubeClient, namesp
 
 func billingPauseAppSelector(target store.BillingPauseTarget) string {
 	return runtime.FugueLabelAppID + "=" + target.ID + "," +
-		runtime.FugueLabelTenantID + "=" + target.TenantID + "," +
-		runtime.FugueLabelProjectID + "=" + target.ProjectID + ",!" + runtime.FugueLabelBackingServiceID
+		runtime.FugueLabelTenantID + "=" + target.TenantID + ",!" + runtime.FugueLabelBackingServiceID
 }
 
 func billingPauseAppDeploymentsStopped(ctx context.Context, client *kubeClient, namespace string, target store.BillingPauseTarget) (bool, error) {
@@ -220,7 +218,6 @@ func (s *Service) reconcileBillingPostgresPause(ctx context.Context, client *kub
 				return false, err
 			}
 			if !found || cluster.Metadata.Labels[runtime.FugueLabelTenantID] != db.TenantID ||
-				cluster.Metadata.Labels[runtime.FugueLabelProjectID] != db.ProjectID ||
 				cluster.Metadata.Labels[runtime.FugueLabelBackingServiceID] != db.ID ||
 				cluster.Metadata.Labels[runtime.FugueLabelOwnerAppID] != db.OwnerAppID {
 				return false, errors.New("live PostgreSQL identity differs from billing pause target")

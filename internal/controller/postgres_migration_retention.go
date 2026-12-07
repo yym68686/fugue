@@ -171,7 +171,7 @@ func migrationReplicaRetentionAllowed(app model.App, deployment runtime.ManagedB
 	if deployment.Suspended || deployment.DesiredInstances != 1 || cluster.Spec.Instances != 1 || cluster.Metadata.UID == "" || cluster.Metadata.DeletionTimestamp != "" || cluster.Spec.Storage.StorageClass != deployment.StorageClassName || cluster.Status.ReadyInstances < 1 || cluster.Status.Instances <= cluster.Spec.Instances || cluster.Status.CurrentPrimary == "" || cluster.Status.CurrentPrimary != cluster.Status.TargetPrimary || cluster.Metadata.Name != deployment.ResourceName {
 		return false
 	}
-	if cluster.Metadata.Labels["app.kubernetes.io/managed-by"] != "fugue" || cluster.Metadata.Labels[runtime.FugueLabelTenantID] != app.TenantID || cluster.Metadata.Labels[runtime.FugueLabelProjectID] != app.ProjectID {
+	if cluster.Metadata.Labels["app.kubernetes.io/managed-by"] != "fugue" || cluster.Metadata.Labels[runtime.FugueLabelTenantID] != app.TenantID {
 		return false
 	}
 	if deployment.ServiceID != "" {

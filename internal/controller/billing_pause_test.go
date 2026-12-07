@@ -94,3 +94,27 @@ func TestBillingPauseRequiresObservedDeploymentGeneration(t *testing.T) {
 		})
 	}
 }
+
+func TestBillingPausePostgresAllowsStaleProjectLabelAfterProjectMove(t *testing.T) {
+	target := store.BillingPauseTarget{TenantID: "tenant", ProjectID: "project-moved"}
+	target.ID = "service"
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/apis/postgresql.cnpg.io/v1/namespaces/ns/clusters":
+			_, _ = io.WriteString(w, `{"items":[{"metadata":{"name":"demo"}}]}`)
+		case "/apis/postgresql.cnpg.io/v1/namespaces/ns/clusters/demo":
+			_, _ = io.WriteString(w, `{"metadata":{"name":"demo","labels":{"fugue.pro/tenant-id":"tenant","fugue.pro/project-id":"project-old","fugue.pro/backing-service-id":"service"}}}`)
+		case "/api/v1/namespaces/ns/pods":
+			_, _ = io.WriteString(w, `{"items":[{"metadata":{"labels":{"cnpg.io/cluster":"demo"}},"spec":{"nodeName":"node"},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}]}}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer fake.Close()
+	client := &kubeClient{baseURL: fake.URL, client: fake.Client()}
+	got, err := observeBillingPausePostgres(context.Background(), client, "ns", target)
+	if err != nil || !got.Running || !got.Ready || got.Ambiguous || !slices.Equal(got.Nodes, []string{"node"}) {
+		t.Fatalf("expected moved CNPG workload to stay matched without ambiguity, got %+v, %v", got, err)
+	}
+}

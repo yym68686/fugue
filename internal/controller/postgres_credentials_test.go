@@ -314,3 +314,44 @@ func TestCredentialReadinessRequiresExactRoleReferenceAndAcknowledgement(t *test
 		t.Fatal("matching ACK rejected")
 	}
 }
+
+func TestCredentialOwnershipAllowsProjectMoveWithinSameTenantAndService(t *testing.T) {
+	f, c := newCredentialKube(t)
+	ctx := context.Background()
+	secret, cluster := credentialTestObjects("one", "credential", "first")
+	if err := c.applyObject(ctx, secret, nil); err != nil {
+		t.Fatal(err)
+	}
+	clusterName, _ := objectNameAndNamespace(c.namespace, cluster)
+	f.objects[cloudNativePGClusterAPIPath(c.namespace, clusterName)] = cluster
+
+	movedSecret, movedCluster := credentialTestObjects("one", "credential", "first")
+	movedSecret["metadata"].(map[string]any)["labels"].(map[string]any)[runtime.FugueLabelProjectID] = "project-moved"
+	movedCluster["metadata"].(map[string]any)["labels"].(map[string]any)[runtime.FugueLabelProjectID] = "project-moved"
+
+	if !postgresCredentialOwnerMatches(cluster, movedCluster) {
+		t.Fatal("expected project move within same tenant/service/owner-app to preserve Cluster ownership")
+	}
+	if err := c.preflightPostgresCredentialSecrets(ctx, []map[string]any{movedSecret}); err != nil {
+		t.Fatalf("expected credential secret preflight to allow project move: %v", err)
+	}
+	if err := c.applyObject(ctx, movedSecret, nil); err != nil {
+		t.Fatalf("expected credential secret apply to update project label after project move: %v", err)
+	}
+	updated := f.objects["/api/v1/namespaces/fg-tenant-demo/secrets/credential"]
+	if got := objectLabels(updated)[runtime.FugueLabelProjectID]; got != "project-moved" {
+		t.Fatalf("expected updated project label %q, got %q", "project-moved", got)
+	}
+
+	foreignTenant, _ := credentialTestObjects("one", "credential", "second")
+	foreignTenant["metadata"].(map[string]any)["labels"].(map[string]any)[runtime.FugueLabelTenantID] = "tenant-other"
+	if postgresCredentialOwnerMatches(cluster, foreignTenant) {
+		t.Fatal("different tenant must still be rejected")
+	}
+
+	foreignOwnerApp, _ := credentialTestObjects("one", "credential", "second")
+	foreignOwnerApp["metadata"].(map[string]any)["labels"].(map[string]any)[runtime.FugueLabelOwnerAppID] = "app-other"
+	if postgresCredentialOwnerMatches(cluster, foreignOwnerApp) {
+		t.Fatal("different owner app must still be rejected")
+	}
+}

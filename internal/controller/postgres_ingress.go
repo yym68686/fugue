@@ -79,7 +79,7 @@ func (s *Service) reconcileLivePostgresAuditItem(ctx context.Context, client *ku
 	}
 	if db.Type != model.BackingServiceTypePostgres || db.Provisioner != model.BackingServiceProvisionerManaged || db.Spec.Postgres == nil ||
 		meta.Namespace != runtime.NamespaceForTenant(db.TenantID) || db.TenantID != meta.Labels[runtime.FugueLabelTenantID] ||
-		db.ProjectID != meta.Labels[runtime.FugueLabelProjectID] || db.OwnerAppID != meta.Labels[runtime.FugueLabelOwnerAppID] {
+		db.OwnerAppID != meta.Labels[runtime.FugueLabelOwnerAppID] {
 		return nil
 	}
 	// A tenant might be held or released while this cluster waits behind

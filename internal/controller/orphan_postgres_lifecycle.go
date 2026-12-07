@@ -162,7 +162,7 @@ func resolveOrphanPostgresCluster(ctx context.Context, client *kubeClient, names
 
 func managedPostgresClusterLabelsMatch(cluster kubeCloudNativePGCluster, managed runtime.ManagedAppObject, serviceID string) bool {
 	labels := cluster.Metadata.Labels
-	return labels[runtime.FugueLabelTenantID] == managed.Spec.TenantID && labels[runtime.FugueLabelProjectID] == managed.Spec.ProjectID &&
+	return labels[runtime.FugueLabelTenantID] == managed.Spec.TenantID &&
 		labels[runtime.FugueLabelOwnerAppID] == managed.Spec.AppID && labels[runtime.FugueLabelBackingServiceID] == serviceID &&
 		labels[runtime.FugueLabelManagedBy] == runtime.FugueLabelManagedByValue && labels[runtime.FugueLabelBackingServiceType] == model.BackingServiceTypePostgres
 }

@@ -57,7 +57,6 @@ func replicaRetirementCluster(cluster map[string]any, app model.App, service mod
 	labels := objectLabels(cluster)
 	if labels[runtime.FugueLabelBackingServiceID] != service.ID ||
 		labels[runtime.FugueLabelTenantID] != app.TenantID ||
-		labels[runtime.FugueLabelProjectID] != app.ProjectID ||
 		labels[runtime.FugueLabelOwnerAppID] != service.OwnerAppID ||
 		pgretire.String(meta, "uid") == "" {
 		return fmt.Errorf("replica retirement requires the existing service-owned Cluster")
