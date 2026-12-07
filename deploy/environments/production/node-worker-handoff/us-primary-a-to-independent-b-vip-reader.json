@@ -30,11 +30,11 @@
   "candidate": {
     "deployment": "fugue-edge-worker-us-primary-independent",
     "component": "edge-worker-us-primary-independent",
-    "source": "e6a11540acaefac5bbd5fbcae9228f07c22c5dcf",
-    "imageDigest": "sha256:8daac27ec21833de1914b539b3209c6bc07d713ad4e58ce76d3f6dc72a8700fe",
+    "source": "46c265262b8a37d3c3ac28092255269d33494c35",
+    "imageDigest": "sha256:23e80b97a20a73617b605a465a35789f9e2f398560f301dc25ef43200d55d2e1",
     "slot": "b",
-    "bundleGeneration": "edgegroupbundle_a10496d5775b7712a29256bdc7a0267c9b17069f5dd253f2b1cb58fe202e5a0c.p69867.r185",
-    "releaseDigest": "sha256:57ab743fcb63177882226d07d8c78fe388d7f610da9a2ce6c502e856150cf118"
+    "bundleGeneration": "edgegroupbundle_b74e7d904634bb65cda9bb4b9e6d6d992421fef0317ddc3a6a80d08af14c4b07.p69885.r185",
+    "releaseDigest": "sha256:fd973aa30ea0e1d943fa6f95cf7835c74a693ff68ab8c93368c5c1985c8f512f"
   },
   "expected": {
     "schema": "edge-front-group-activation/v1",
