@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"fugue/internal/kubelease"
+
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
@@ -24,6 +26,8 @@ import (
 const (
 	kubernetesLogDedupWindow = 5 * time.Minute
 	logCheckpointAPIBudget   = 3 * time.Second
+	logLeaseHeartbeatTick    = 5 * time.Second
+	logLeaseRenewAhead       = 30 * time.Second
 
 	kubernetesLabelName               = "app.kubernetes.io/name"
 	kubernetesLabelComponent          = "app.kubernetes.io/component"
@@ -53,6 +57,10 @@ type kubernetesLogCollector struct {
 	cycleVisited   atomic.Int64
 	cycleReads     atomic.Int64
 	checkpoint     *logCheckpoint
+	checkpointMu   sync.Mutex // serializes renewal, cursor CAS and journal ownership
+	cancelLogCycle context.CancelFunc
+	cancelLogWatch context.CancelFunc
+	leaseSuspended bool
 	deliveries     *logDeliveryTracker
 	restored       map[string]logCheckpointPosition
 	replayFloor    int64
@@ -119,7 +127,7 @@ func newKubernetesLogCollector(p *Pipeline) (*kubernetesLogCollector, error) {
 		}
 		collector.checkpoint.directory = p.cfg.LogCheckpointDirectory
 		collector.checkpoint.writeLease = p.cfg.LogCheckpointWriteMode == "lease"
-		collector.checkpoint.preReadBudget = min(p.cfg.KubernetesLogPollInterval, time.Minute) + 2*logCheckpointAPIBudget
+		collector.checkpoint.preReadBudget = logLeaseHeartbeatTick + 2*logCheckpointAPIBudget
 		collector.deliveries = &logDeliveryTracker{}
 	} else if p.cfg.LogCheckpointDirectory != "" {
 		return nil, errors.New("log checkpoint directory requires an ownership Lease")
@@ -163,6 +171,21 @@ func (c *kubernetesLogCollector) run() {
 		c.runCollectionLoop(func(ctx context.Context) { c.collectOnce(ctx) })
 		return
 	}
+	renewCtx, stopRenewal := context.WithCancel(c.pipeline.ctx)
+	renewerDone := make(chan struct{})
+	go func() {
+		defer close(renewerDone)
+		tick := time.NewTicker(logLeaseHeartbeatTick)
+		defer tick.Stop()
+		for {
+			select {
+			case <-renewCtx.Done():
+				return
+			case <-tick.C:
+				c.maintainLogLease(renewCtx)
+			}
+		}
+	}()
 	loaded, failed := false, false
 	c.runCollectionLoop(func(ctx context.Context) {
 		_, err := c.collectCheckpointedCycle(ctx, &loaded)
@@ -174,6 +197,8 @@ func (c *kubernetesLogCollector) run() {
 		}
 		failed = err != nil
 	})
+	stopRenewal()
+	<-renewerDone
 	if loaded {
 		// Exporter cancellation can leave queued records; their receipts still
 		// pin the replay frontier. Do not wait for or discard those payloads here.
@@ -183,7 +208,7 @@ func (c *kubernetesLogCollector) run() {
 	}
 }
 
-func (c *kubernetesLogCollector) startPodInventory() {
+func (c *kubernetesLogCollector) startPodInventory(cycle context.Context) {
 	cfg := c.pipeline.cfg
 	if c.podInventory != nil || c.nodeReader == nil || c.checkpoint == nil || !c.checkpoint.requireReceiver ||
 		cfg.KubernetesLogOtherNodesViaAPI || cfg.KubernetesLogSpoolDrainOnly {
@@ -196,7 +221,14 @@ func (c *kubernetesLogCollector) startPodInventory() {
 	// node field selector does not scope an RBAC grant. Never discover via
 	// the cross-namespace endpoint with a receiver identity.
 	inventories := make([]*logPodInventory, len(cfg.KubernetesLogNamespaces))
+	c.checkpointMu.Lock()
+	if cycle.Err() != nil {
+		c.checkpointMu.Unlock()
+		return
+	}
 	ctx, stop := context.WithCancel(c.pipeline.ctx)
+	c.cancelLogWatch = stop
+	c.checkpointMu.Unlock()
 	var active sync.WaitGroup
 	c.podInventory = inventories
 	c.stopInventory = func() { stop(); active.Wait() }
@@ -217,11 +249,24 @@ func (c *kubernetesLogCollector) startPodInventory() {
 func (c *kubernetesLogCollector) stopPodInventory() {
 	if c.stopInventory != nil {
 		c.stopInventory()
+		c.checkpointMu.Lock()
+		c.cancelLogWatch = nil
+		c.checkpointMu.Unlock()
 		c.stopInventory, c.podInventory = nil, nil
 	}
 }
 
 func (c *kubernetesLogCollector) collectCheckpointedCycle(ctx context.Context, loaded *bool) (outcome string, err error) {
+	ctx, cancel := context.WithCancel(ctx)
+	c.checkpointMu.Lock()
+	c.cancelLogCycle = cancel
+	c.checkpointMu.Unlock()
+	defer func() {
+		cancel()
+		c.checkpointMu.Lock()
+		c.cancelLogCycle = nil
+		c.checkpointMu.Unlock()
+	}()
 	defer func() {
 		at := c.logNow()
 		c.pipeline.sourceObservationMu.Lock()
@@ -253,23 +298,26 @@ func (c *kubernetesLogCollector) collectCheckpointedCycle(ctx context.Context, l
 		c.pipeline.kubernetesLogDiscoveryComplete.Store(0)
 		return "draining", nil
 	}
-	c.startPodInventory()
+	c.startPodInventory(ctx)
 	if !c.collectOnce(ctx) {
 		// No positions changed. Reporting or writing a checkpoint here hid
 		// discovery outages behind a fresh success timestamp and spent a CAS
 		// on the same API during its outage. Acquisition still renews when due.
-		if c.checkpoint.lastRenewalExpired(c.logNow()) {
+		if err := c.releaseFencedLogSpool(ctx.Err()); err != nil {
 			c.stopPodInventory()
-			return "unavailable", c.releaseFencedLogSpool(errLogCheckpointOwnership)
+			return "unavailable", err
 		}
 		return "discovery_unavailable", nil
 	}
 	err = c.checkpointErr
 	if err == nil {
+		err = ctx.Err()
+	}
+	if err == nil {
 		err = c.saveCheckpoint(ctx, false)
 	}
 	if err = c.releaseFencedLogSpool(err); err != nil {
-		if errors.Is(err, errLogCheckpointOwnership) || c.checkpoint.lastRenewalExpired(c.logNow()) {
+		if errors.Is(err, errLogCheckpointOwnership) {
 			c.stopPodInventory()
 		}
 		return "unavailable", err
@@ -278,6 +326,8 @@ func (c *kubernetesLogCollector) collectCheckpointedCycle(ctx context.Context, l
 }
 
 func (c *kubernetesLogCollector) acquireLogCollection(ctx context.Context) (logCheckpointState, bool, error) {
+	c.checkpointMu.Lock()
+	defer c.checkpointMu.Unlock()
 	checkCtx, cancel := context.WithTimeout(ctx, logCheckpointAPIBudget)
 	defer cancel()
 	state, acquired, err := c.checkpoint.acquire(checkCtx, c.logNow())
@@ -285,18 +335,64 @@ func (c *kubernetesLogCollector) acquireLogCollection(ctx context.Context) (logC
 		if err = c.pipeline.acquireLogSpool(); err != nil {
 			err = fmt.Errorf("open retained node log spool: %w", err)
 		}
+		c.leaseSuspended = false // authority was restored even if journal I/O failed
 	}
-	return state, acquired, c.releaseFencedLogSpool(err)
+	return state, acquired, c.releaseFencedLogSpoolLocked(err)
 }
 
 func (c *kubernetesLogCollector) releaseFencedLogSpool(err error) error {
-	if err == nil || (!errors.Is(err, errLogCheckpointOwnership) && !c.checkpoint.lastRenewalExpired(c.logNow())) {
+	c.checkpointMu.Lock()
+	defer c.checkpointMu.Unlock()
+	return c.releaseFencedLogSpoolLocked(err)
+}
+
+func (c *kubernetesLogCollector) releaseFencedLogSpoolLocked(err error) error {
+	if !c.leaseSuspended && !errors.Is(err, errLogCheckpointOwnership) && !c.checkpoint.lastRenewalExpired(c.logNow()) {
 		return err
 	}
+	if c.cancelLogCycle != nil {
+		c.cancelLogCycle()
+	}
+	if c.cancelLogWatch != nil {
+		c.cancelLogWatch()
+	}
+	c.leaseSuspended = true
 	// A running predecessor must not keep the file lock once a successor can
 	// own the Lease. Closing leaves pending frames for the successor, and a
 	// late acknowledgement on the closed journal cannot remove anything.
-	return errors.Join(err, c.pipeline.releaseLogSpool())
+	return errors.Join(errLogCheckpointOwnership, err, c.pipeline.releaseLogSpool())
+}
+
+// Renew ownership even during a slow discovery/read cycle or a drain-only
+// deployment. A heartbeat never changes the cursor, starts discovery or opens
+// a standby spool. Keep the individual requests bounded on API failure.
+func (c *kubernetesLogCollector) maintainLogLease(ctx context.Context) {
+	c.checkpointMu.Lock()
+	defer c.checkpointMu.Unlock()
+	s := c.checkpoint
+	if ctx.Err() != nil || c.leaseSuspended || !s.acquired || s.lease == nil {
+		return
+	}
+	now := c.logNow()
+	if !kubelease.Expired(*s.lease, now.Add(logLeaseRenewAhead)) {
+		return
+	}
+	var err error
+	if s.lastRenewalExpired(now) {
+		err = errLogCheckpointOwnership
+	} else {
+		attempt, cancel := context.WithTimeout(ctx, logCheckpointAPIBudget)
+		_, _, err = s.acquireWithRenewal(attempt, now, true)
+		cancel()
+	}
+	// If the next bounded attempt could finish after expiry, stop source I/O
+	// and close the journal now instead of racing a healthy successor.
+	if ctx.Err() == nil && (errors.Is(err, errLogCheckpointOwnership) ||
+		kubelease.Expired(*s.lease, c.logNow().Add(logLeaseHeartbeatTick+2*logCheckpointAPIBudget))) {
+		err = c.releaseFencedLogSpoolLocked(errors.Join(errLogCheckpointOwnership, err))
+		c.pipeline.kubernetesLogErrors.Add(1)
+		c.pipeline.recordError(fmt.Errorf("renew Kubernetes log ownership: %w", err))
+	}
 }
 
 func (c *kubernetesLogCollector) runCollectionLoop(collect func(context.Context)) {

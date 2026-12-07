@@ -44,10 +44,14 @@ and that `fugue_telemetry_pipeline_kubernetes_log_checkpoint_last_saved_timestam
 advances on the selected Pod together with complete discovery. Incomplete
 inventory leaves the last successful timestamp intact, reports
 `discovery_unavailable` in the source diagnostic, and does not write cursor
-progress. Time-due ownership renewal still runs independently. An unchanged
-disk pointer skips an otherwise redundant Lease update only after verifying
+progress. The 60-second ownership Lease is renewed with bounded requests
+when it has at most 30 seconds remaining, independently of discovery,
+source reads and the poll interval. Renewal alone does not write progress.
+When renewal can no longer be proved before expiry, the collector cancels
+source work and closes the journal before the next collection attempt.
+An unchanged disk pointer skips an otherwise redundant Lease update only after verifying
 the committed bytes, the live revision and ownership, and enough remaining
-Lease lifetime for the next cycle. Watch
+Lease lifetime for the next heartbeat and its request budget. Watch
 `fugue_telemetry_pipeline_kubernetes_log_checkpoint_unchanged_disk_saves_total`
 and the last successful save together. HTTP readiness only proves it can receive
 telemetry, not that it has acquired the collector Lease. An image without the mount cannot read an external

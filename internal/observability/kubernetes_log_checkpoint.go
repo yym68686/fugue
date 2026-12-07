@@ -137,6 +137,10 @@ func (s logCheckpointState) byteLimit() int {
 // A contender waits without reading logs. Invalid or missing state on an
 // existing Lease fails closed; a storage failure must never reset to five minutes.
 func (s *logCheckpoint) acquire(ctx context.Context, now time.Time) (logCheckpointState, bool, error) {
+	return s.acquireWithRenewal(ctx, now, false)
+}
+
+func (s *logCheckpoint) acquireWithRenewal(ctx context.Context, now time.Time, renewNow bool) (logCheckpointState, bool, error) {
 	unlock, err := s.lockCheckpointDirectory()
 	if err != nil {
 		return logCheckpointState{}, false, err
@@ -205,7 +209,7 @@ func (s *logCheckpoint) acquire(ctx context.Context, now time.Time) (logCheckpoi
 			return state, false, nil
 		}
 	}
-	if s.acquired && s.lease != nil && s.lease.UID == current.UID && holder == s.holder &&
+	if !renewNow && s.acquired && s.lease != nil && s.lease.UID == current.UID && holder == s.holder &&
 		s.preReadBudget > 0 && !kubelease.Expired(*current, now.Add(s.preReadBudget)) {
 		// Discovery does not open log streams. Its pre-read checkpoint save
 		// renews with a resourceVersion CAS before any read. Renew here only
@@ -243,7 +247,7 @@ func (s *logCheckpoint) lastRenewalExpired(now time.Time) bool {
 }
 
 func (s *logCheckpoint) save(ctx context.Context, state logCheckpointState, now time.Time, release bool) error {
-	if s.lease == nil {
+	if s.lease == nil || s.lastRenewalExpired(now) {
 		return errLogCheckpointOwnership
 	}
 	if logCohortFormat(state.Version) != "" && (s.directory == "" || s.writeLease) {
@@ -507,6 +511,14 @@ func (c *kubernetesLogCollector) retryFailedDelivery(identity string, cur *kuber
 func (c *kubernetesLogCollector) saveCheckpoint(ctx context.Context, release bool) error {
 	state, err := c.checkpointState()
 	if err != nil {
+		return err
+	}
+	c.checkpointMu.Lock()
+	defer c.checkpointMu.Unlock()
+	if c.leaseSuspended {
+		return errLogCheckpointOwnership
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, logCheckpointAPIBudget)

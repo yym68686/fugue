@@ -380,6 +380,9 @@ func (c *kubernetesLogCollector) collectReservedCursorTarget(parent context.Cont
 		readRetained()
 	}
 	for !invalid {
+		if ctx.Err() != nil {
+			break
+		}
 		if !scanner.Scan() {
 			// After a rotation the current file may be empty. It still
 			// needs to prove the frontier before we mark the source drained.
@@ -387,6 +390,9 @@ func (c *kubernetesLogCollector) collectReservedCursorTarget(parent context.Cont
 				readRetained()
 				continue
 			}
+			break
+		}
+		if ctx.Err() != nil {
 			break
 		}
 		observation.MaxLineBytes = max(observation.MaxLineBytes, len(scanner.Bytes()))
@@ -491,6 +497,9 @@ func (c *kubernetesLogCollector) collectReservedCursorTarget(parent context.Cont
 	}
 	if scanner != nil {
 		err = scanner.Err()
+	}
+	if err == nil {
+		err = ctx.Err() // a canceled scan is not an observed EOF
 	}
 	if err != nil && parent.Err() == nil {
 		observation.Outcome = "scan_error"

@@ -61,7 +61,7 @@ func TestReceiverDoesNotDiscoverPodsUntilAuthorized(t *testing.T) {
 	}
 	// Exercise the running watch's teardown separately from the simulated
 	// authorization failure; no next discovery is allowed on that worker.
-	c.startPodInventory()
+	c.startPodInventory(t.Context())
 	t.Cleanup(c.stopPodInventory)
 	deadline := time.NewTimer(time.Second)
 	defer deadline.Stop()

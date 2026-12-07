@@ -88,7 +88,7 @@ func TestNodeCRICollectorKeepsReceiptFrontierAcrossRotationWithoutAPILogRequests
 	c.nodeReader, c.deliveries = reader, &logDeliveryTracker{}
 	c.checkpoint = &logCheckpoint{requireReceiver: true}
 	pipeline.ctx = t.Context()
-	c.startPodInventory()
+	c.startPodInventory(t.Context())
 	t.Cleanup(c.stopPodInventory)
 	deadline := time.Now().Add(3 * time.Second)
 	for {
