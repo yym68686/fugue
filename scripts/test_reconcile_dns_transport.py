@@ -69,14 +69,14 @@ class TransportTests(unittest.TestCase):
         def placement(slot):
             manifest = json.loads((resources / ('edge-client-dns-de-' + slot) / 'resources.json').read_text())
             expected = {'DaemonSet', 'ServiceAccount'}
-            if slot == 'g':
-                # This slot also has scoped ASN observation ingress. It is not
-                # a listener or a rollback target and must select this Pod only.
+            if slot in ('f', 'g'):
+                # Diagnostic ingress must select this Pod only and must not
+                # introduce a listener or a rollback target.
                 expected.add('NetworkPolicy')
             self.assertEqual({item['kind'] for item in manifest['items']}, expected)
             self.assertEqual(len(manifest['items']), len(expected))
             ds = next(item for item in manifest['items'] if item['kind'] == 'DaemonSet')
-            if slot == 'g':
+            if slot in ('f', 'g'):
                 policy = next(item for item in manifest['items'] if item['kind'] == 'NetworkPolicy')
                 self.assertEqual(policy['metadata']['name'], ds['metadata']['name'] + '-asn-observation')
                 self.assertEqual(policy['spec']['podSelector'], ds['spec']['selector'])
