@@ -74,6 +74,14 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(plan.select(code, self.commit()),
                          {key: key == "node_file_volume_fixture" for key in self.outputs})
 
+    def test_ssh_handoff_observation_does_not_select_the_traffic_writer(self):
+        self.write('scripts/observe_managed_ssh_serving_handoff.py', {'changed': True})
+        code = self.commit()
+        self.assertEqual(plan.select(self.base, code), dict.fromkeys(self.outputs, False))
+        self.write(plan.SSH + 'handoff-observation.json', {'changed': True})
+        self.assertEqual(plan.select(code, self.commit()),
+                         {key: key == 'managed_ssh_handoff_observation' for key in self.outputs})
+
     def test_observer_changes_never_select_snapshot_recovery(self):
         self.write(plan.OBSERVER + 'observe.py', {'updated': True})
         self.assertEqual(plan.select(self.base, self.commit()),

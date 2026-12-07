@@ -64,6 +64,7 @@ RUNNER_JOB_INPUTS = {
     'managed_ssh_front_stage': (
         SSH + 'front-stage.json',
     ),
+    'managed_ssh_handoff_observation': (SSH + 'handoff-observation.json',),
     'managed_ssh_keyrings': (
         SSH + 'keys.json',
         'scripts/reconcile_managed_ssh_keys.py',
