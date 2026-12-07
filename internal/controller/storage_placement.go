@@ -493,7 +493,7 @@ func (s *Service) validateAppStoragePlacement(ctx context.Context, client *kubeC
 			err = schedulingObservationError{cause: err}
 		}
 	}()
-	live, found, err := client.getDeployment(ctx, runtime.NamespaceForTenant(app.TenantID), runtime.RuntimeAppResourceName(app))
+	live, found, err := client.getDeploymentObserved(ctx, runtime.NamespaceForTenant(app.TenantID), runtime.RuntimeAppResourceName(app))
 	if err != nil {
 		return fmt.Errorf("observe serving workload before storage preflight: %w", err)
 	}

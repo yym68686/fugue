@@ -675,6 +675,11 @@ func (c *kubeClient) listNodeNames(ctx context.Context) ([]string, error) {
 }
 
 func (c *kubeClient) listNodeReadyStates(ctx context.Context) (map[string]bool, error) {
+	if c != nil && c.shared {
+		if ready, ok, err := sharedControllerKubeReadInformer.listNodeReadyStates(); err == nil && ok {
+			return ready, nil
+		}
+	}
 	var nodeList kubeNodeList
 	if _, err := c.doJSON(ctx, http.MethodGet, "/api/v1/nodes", nil, &nodeList); err != nil {
 		return nil, err
@@ -719,6 +724,11 @@ func kubeNodeReady(node kubeNode) bool {
 }
 
 func (c *kubeClient) listNodeRuntimeIDs(ctx context.Context) (map[string]string, error) {
+	if c != nil && c.shared {
+		if ids, ok, err := sharedControllerKubeReadInformer.listNodeRuntimeIDs(); err == nil && ok {
+			return ids, nil
+		}
+	}
 	var nodeList kubeNodeList
 	if _, err := c.doJSON(ctx, http.MethodGet, "/api/v1/nodes", nil, &nodeList); err != nil {
 		return nil, err
@@ -787,6 +797,11 @@ func (c *kubeClient) getPodIP(ctx context.Context, namespace, name string) (stri
 }
 
 func (c *kubeClient) listPodsBySelector(ctx context.Context, namespace, labelSelector string) ([]kubePod, error) {
+	if c != nil && c.shared {
+		if pods, ok, err := sharedControllerKubeReadInformer.listPodsBySelector(c.effectiveNamespace(namespace), labelSelector); err == nil && ok {
+			return pods, nil
+		}
+	}
 	list, err := c.listPodSnapshotBySelector(ctx, namespace, labelSelector)
 	return list.Items, err
 }

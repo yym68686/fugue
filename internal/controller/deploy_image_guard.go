@@ -126,7 +126,7 @@ func (s *Service) ensureManagedReconcileDeployImageReady(
 	scheduling runtimepkg.SchedulingConstraints,
 ) error {
 	if client != nil {
-		deployment, found, err := client.getDeployment(ctx, namespace, runtimepkg.RuntimeAppResourceName(app))
+		deployment, found, err := client.getDeploymentObserved(ctx, namespace, runtimepkg.RuntimeAppResourceName(app))
 		if err != nil {
 			return fmt.Errorf("read current deployment before managed image check: %w", err)
 		}

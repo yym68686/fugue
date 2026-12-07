@@ -30,7 +30,7 @@ func (s *Service) planAppRequestResize(ctx context.Context, c *kubeClient, app m
 	if err != nil {
 		return plan, "", false, err
 	}
-	deployment, found, err := c.getDeployment(ctx, runtime.NamespaceForTenant(app.TenantID), workload)
+	deployment, found, err := c.getDeploymentObserved(ctx, runtime.NamespaceForTenant(app.TenantID), workload)
 	if err != nil {
 		return plan, "", false, err
 	}

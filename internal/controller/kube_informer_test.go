@@ -4,10 +4,12 @@ import (
 	"testing"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
 func TestControllerUsesDefaultInClusterKubeClient(t *testing.T) {
@@ -122,5 +124,145 @@ func TestConvertCorePodAndNodeToControllerTypes(t *testing.T) {
 	gotNode := convertCoreNodeToControllerNode(node)
 	if gotNode.Metadata.Name != "worker-1" || gotNode.Spec.PodCIDR != "10.42.1.0/24" || gotNode.Status.Allocatable["memory"] != "8Gi" || !kubeNodeReady(gotNode) {
 		t.Fatalf("unexpected controller node conversion: %+v", gotNode)
+	}
+}
+
+func TestConvertAppsDeploymentAndReplicaSetToControllerTypes(t *testing.T) {
+	replicas := int32(2)
+	shareProc := true
+	ctrlTrue := true
+	maxUnavail := intstr.FromInt32(0)
+	maxSurge := intstr.FromString("25%")
+	created := metav1.NewTime(time.Date(2026, 12, 2, 3, 4, 5, 0, time.UTC))
+
+	dep := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            "sample-app",
+			Namespace:       "fg-tenant-sample",
+			UID:             types.UID("dep-uid-1"),
+			ResourceVersion: "55",
+			Generation:      4,
+			Annotations:     map[string]string{"fugue.pro/release-key": "rel-1"},
+			OwnerReferences: []metav1.OwnerReference{{
+				APIVersion: "fugue.pro/v1alpha1",
+				Kind:       "ManagedApp",
+				Name:       "sample-app",
+				UID:        types.UID("ma-uid-1"),
+				Controller: &ctrlTrue,
+			}},
+		},
+		Spec: appsv1.DeploymentSpec{
+			Replicas: &replicas,
+			Strategy: appsv1.DeploymentStrategy{
+				Type: appsv1.RollingUpdateDeploymentStrategyType,
+				RollingUpdate: &appsv1.RollingUpdateDeployment{
+					MaxUnavailable: &maxUnavail,
+					MaxSurge:       &maxSurge,
+				},
+			},
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{
+					Labels:      map[string]string{"app": "sample"},
+					Annotations: map[string]string{"checksum": "abc"},
+				},
+				Spec: corev1.PodSpec{
+					NodeSelector:          map[string]string{"kubernetes.io/hostname": "worker-1"},
+					ShareProcessNamespace: &shareProc,
+					Containers: []corev1.Container{{
+						Name:  "app",
+						Image: "registry.invalid/app:v2",
+						Lifecycle: &corev1.Lifecycle{
+							PreStop: &corev1.LifecycleHandler{
+								Exec: &corev1.ExecAction{Command: []string{"/bin/sleep", "5"}},
+							},
+						},
+						Env: []corev1.EnvVar{{
+							Name: "SECRET_TOKEN",
+							ValueFrom: &corev1.EnvVarSource{
+								SecretKeyRef: &corev1.SecretKeySelector{
+									LocalObjectReference: corev1.LocalObjectReference{Name: "app-secret"},
+									Key:                  "token",
+								},
+							},
+						}},
+					}},
+				},
+			},
+		},
+		Status: appsv1.DeploymentStatus{
+			ObservedGeneration: 4,
+			Replicas:           2,
+			UpdatedReplicas:    2,
+			ReadyReplicas:      2,
+			AvailableReplicas:  2,
+			Conditions: []appsv1.DeploymentCondition{{
+				Type:               appsv1.DeploymentAvailable,
+				Status:             corev1.ConditionTrue,
+				Reason:             "MinimumReplicasAvailable",
+				LastTransitionTime: created,
+			}},
+		},
+	}
+
+	gotDep := convertAppsDeploymentToControllerDeployment(dep)
+	if gotDep.Metadata.Name != "sample-app" || gotDep.Metadata.UID != "dep-uid-1" || gotDep.Metadata.Generation != 4 {
+		t.Fatalf("unexpected deployment metadata: %+v", gotDep.Metadata)
+	}
+	if gotDep.Spec.Replicas == nil || *gotDep.Spec.Replicas != 2 || gotDep.Spec.Strategy.Type != "RollingUpdate" {
+		t.Fatalf("unexpected deployment spec: %+v", gotDep.Spec)
+	}
+	if gotDep.Spec.Strategy.RollingUpdate.MaxUnavailable != float64(0) || gotDep.Spec.Strategy.RollingUpdate.MaxSurge != "25%" {
+		t.Fatalf("unexpected rolling update bounds: %+v", gotDep.Spec.Strategy.RollingUpdate)
+	}
+	if gotDep.Spec.Template.Spec.ShareProcessNamespace == nil || !*gotDep.Spec.Template.Spec.ShareProcessNamespace {
+		t.Fatalf("expected shareProcessNamespace=true")
+	}
+	if len(gotDep.Spec.Template.Spec.Containers) != 1 || len(gotDep.Spec.Template.Spec.Containers[0].Lifecycle) == 0 {
+		t.Fatalf("expected lifecycle preserved: %+v", gotDep.Spec.Template.Spec.Containers)
+	}
+	if len(gotDep.Spec.Template.Spec.Containers[0].Env) != 1 || len(gotDep.Spec.Template.Spec.Containers[0].Env[0].ValueFrom) == 0 {
+		t.Fatalf("expected env valueFrom preserved: %+v", gotDep.Spec.Template.Spec.Containers[0].Env)
+	}
+	if gotDep.Status.ReadyReplicas != 2 || len(gotDep.Status.Conditions) != 1 || gotDep.Status.Conditions[0].Type != "Available" {
+		t.Fatalf("unexpected deployment status: %+v", gotDep.Status)
+	}
+
+	rs := &appsv1.ReplicaSet{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "sample-app-7c6d",
+			Namespace:         "fg-tenant-sample",
+			CreationTimestamp: created,
+			Annotations:       map[string]string{"deployment.kubernetes.io/revision": "7"},
+			Labels:            map[string]string{"app": "sample"},
+		},
+		Status: appsv1.ReplicaSetStatus{
+			Replicas:          2,
+			ReadyReplicas:     2,
+			AvailableReplicas: 2,
+		},
+	}
+	gotRS := convertAppsReplicaSetToControllerReplicaSet(rs)
+	if gotRS.Metadata.Name != "sample-app-7c6d" || kubeReplicaSetRevision(gotRS) != 7 || gotRS.Status.ReadyReplicas != 2 {
+		t.Fatalf("unexpected replicaset conversion: %+v", gotRS)
+	}
+}
+
+func TestCRDNotFoundCacheRespectsTTL(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	cache := &crdNotFoundCache{
+		ttl: 5 * time.Minute,
+		now: func() time.Time { return now },
+	}
+	key := "volsync.backube/v1alpha1/replicationsources"
+	if cache.isAbsent(key) {
+		t.Fatal("expected unpopulated cache entry to return false")
+	}
+	cache.markAbsent(key)
+	if !cache.isAbsent(key) {
+		t.Fatal("expected marked entry to be absent within TTL")
+	}
+	now = now.Add(6 * time.Minute)
+	if cache.isAbsent(key) {
+		t.Fatal("expected expired entry to return false")
 	}
 }

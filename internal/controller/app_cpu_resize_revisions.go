@@ -142,7 +142,7 @@ func appRequestResizeBaselinePod(ctx context.Context, c *kubeClient, app model.A
 	if !found || pod.Metadata.UID != baseline.UID || pod.Metadata.DeletionTimestamp != "" {
 		return pod, false, nil
 	}
-	deployment, found, err := c.getDeployment(ctx, ns, baseline.Workload)
+	deployment, found, err := c.getDeploymentObserved(ctx, ns, baseline.Workload)
 	if err != nil {
 		return pod, false, err
 	}

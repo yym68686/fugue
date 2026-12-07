@@ -46,7 +46,7 @@ func (s *Service) managedSchedulingConstraintsForApp(ctx context.Context, app mo
 		if err != nil {
 			return runtimepkg.SchedulingConstraints{}, fmt.Errorf("observe app storage placement: %w", err)
 		}
-		if live, found, err := client.getDeployment(ctx, runtimepkg.NamespaceForTenant(app.TenantID), runtimepkg.RuntimeAppResourceName(app)); err != nil {
+		if live, found, err := client.getDeploymentObserved(ctx, runtimepkg.NamespaceForTenant(app.TenantID), runtimepkg.RuntimeAppResourceName(app)); err != nil {
 			return runtimepkg.SchedulingConstraints{}, fmt.Errorf("observe serving storage placement: %w", err)
 		} else if found && managedDeploymentStatusReady(live, app.Spec.Replicas) {
 			observed := runtimepkg.SchedulingConstraints{NodeSelector: live.Spec.Template.Spec.NodeSelector, Tolerations: live.Spec.Template.Spec.Tolerations}
@@ -109,7 +109,7 @@ func (s *Service) preserveStatelessManagedSharedPlacementForAudit(ctx context.Co
 	if err != nil {
 		return runtimepkg.SchedulingConstraints{}, false
 	}
-	live, found, err := client.getDeployment(ctx, runtimepkg.NamespaceForTenant(app.TenantID), runtimepkg.RuntimeAppResourceName(app))
+	live, found, err := client.getDeploymentObserved(ctx, runtimepkg.NamespaceForTenant(app.TenantID), runtimepkg.RuntimeAppResourceName(app))
 	if err != nil || !found || !managedDeploymentStatusReady(live, app.Spec.Replicas) {
 		return runtimepkg.SchedulingConstraints{}, false
 	}

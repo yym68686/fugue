@@ -1169,6 +1169,19 @@ func (c *kubeClient) getDeployment(ctx context.Context, namespace, name string) 
 	return deployment, true, nil
 }
 
+// getDeploymentObserved serves steady-state observation and preflight reads
+// from the in-cluster Deployment informer cache when synced, avoiding repeated
+// per-app GET /deployments calls on every audit pass while keeping rollout and
+// write-then-read guards on direct getDeployment.
+func (c *kubeClient) getDeploymentObserved(ctx context.Context, namespace, name string) (kubeDeployment, bool, error) {
+	if c != nil && c.shared {
+		if cached, found, ready := sharedControllerKubeReadInformer.getDeployment(c.effectiveNamespace(namespace), name); ready {
+			return cached, found, nil
+		}
+	}
+	return c.getDeployment(ctx, namespace, name)
+}
+
 func (c *kubeClient) listReplicaSetsBySelector(ctx context.Context, namespace, labelSelector string) ([]kubeReplicaSet, error) {
 	return c.listReplicaSets(ctx, namespace, labelSelector, false)
 }
@@ -1180,6 +1193,11 @@ func (c *kubeClient) listReplicaSetMetadataBySelector(ctx context.Context, names
 }
 
 func (c *kubeClient) listReplicaSets(ctx context.Context, namespace, labelSelector string, metadataOnly bool) ([]kubeReplicaSet, error) {
+	if c != nil && c.shared {
+		if items, ok, err := sharedControllerKubeReadInformer.listReplicaSetsBySelector(c.effectiveNamespace(namespace), labelSelector); err == nil && ok {
+			return items, nil
+		}
+	}
 	query := url.Values{}
 	if strings.TrimSpace(labelSelector) != "" {
 		query.Set("labelSelector", labelSelector)
@@ -1449,6 +1467,11 @@ func (c *kubeClient) getVolSyncReplicationSource(ctx context.Context, namespace,
 }
 
 func (c *kubeClient) listDeploymentNamesByLabel(ctx context.Context, namespace, labelSelector string) ([]string, error) {
+	if c != nil && c.shared {
+		if names, ok, err := sharedControllerKubeReadInformer.listDeploymentNamesByLabel(c.effectiveNamespace(namespace), labelSelector); err == nil && ok {
+			return names, nil
+		}
+	}
 	return c.listNamespacedResourceNames(ctx, "/apis/apps/v1/namespaces/"+c.effectiveNamespace(namespace)+"/deployments", labelSelector)
 }
 
@@ -1461,10 +1484,20 @@ func (c *kubeClient) listCloudNativePGClusterNamesByLabel(ctx context.Context, n
 }
 
 func (c *kubeClient) listServiceNamesByLabel(ctx context.Context, namespace, labelSelector string) ([]string, error) {
+	if c != nil && c.shared {
+		if names, ok, err := sharedControllerKubeReadInformer.listServiceNamesByLabel(c.effectiveNamespace(namespace), labelSelector); err == nil && ok {
+			return names, nil
+		}
+	}
 	return c.listNamespacedResourceNames(ctx, "/api/v1/namespaces/"+c.effectiveNamespace(namespace)+"/services", labelSelector)
 }
 
 func (c *kubeClient) listNetworkPolicyNamesByLabel(ctx context.Context, namespace, labelSelector string) ([]string, error) {
+	if c != nil && c.shared {
+		if names, ok, err := sharedControllerKubeReadInformer.listNetworkPolicyNamesByLabel(c.effectiveNamespace(namespace), labelSelector); err == nil && ok {
+			return names, nil
+		}
+	}
 	return c.listNamespacedResourceNames(ctx, "/apis/networking.k8s.io/v1/namespaces/"+c.effectiveNamespace(namespace)+"/networkpolicies", labelSelector)
 }
 
@@ -1473,16 +1506,28 @@ func (c *kubeClient) listPersistentVolumeClaimNamesByLabel(ctx context.Context, 
 }
 
 func (c *kubeClient) listVolSyncReplicationDestinationNamesByLabel(ctx context.Context, namespace, labelSelector string) ([]string, error) {
+	if c != nil && c.shared && sharedVolSyncCRDNotFoundCache.isAbsent("volsync.backube/v1alpha1/replicationdestinations") {
+		return nil, nil
+	}
 	names, err := c.listNamespacedResourceNames(ctx, "/apis/volsync.backube/v1alpha1/namespaces/"+c.effectiveNamespace(namespace)+"/replicationdestinations", labelSelector)
 	if isKubernetesResourceNotFound(err) {
+		if c != nil && c.shared {
+			sharedVolSyncCRDNotFoundCache.markAbsent("volsync.backube/v1alpha1/replicationdestinations")
+		}
 		return nil, nil
 	}
 	return names, err
 }
 
 func (c *kubeClient) listVolSyncReplicationSourceNamesByLabel(ctx context.Context, namespace, labelSelector string) ([]string, error) {
+	if c != nil && c.shared && sharedVolSyncCRDNotFoundCache.isAbsent("volsync.backube/v1alpha1/replicationsources") {
+		return nil, nil
+	}
 	names, err := c.listNamespacedResourceNames(ctx, "/apis/volsync.backube/v1alpha1/namespaces/"+c.effectiveNamespace(namespace)+"/replicationsources", labelSelector)
 	if isKubernetesResourceNotFound(err) {
+		if c != nil && c.shared {
+			sharedVolSyncCRDNotFoundCache.markAbsent("volsync.backube/v1alpha1/replicationsources")
+		}
 		return nil, nil
 	}
 	return names, err

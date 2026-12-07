@@ -2,40 +2,115 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	runtimepkg "fugue/internal/runtime"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
+	appsv1listers "k8s.io/client-go/listers/apps/v1"
 	corev1listers "k8s.io/client-go/listers/core/v1"
+	networkingv1listers "k8s.io/client-go/listers/networking/v1"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 )
 
 // controllerKubeReadInformer maintains an in-cluster read-only List-Watch
-// cache for Pods and Nodes so high-frequency placement and capacity checks
-// (listAllPods, listNodeNames, getNode) read from memory instead of issuing
-// full cluster-wide LIST /api/v1/pods calls on every managed app audit pass.
-// Only clients constructed via the default in-cluster newKubeClient set
-// c.shared=true; test-injected clients bypass it completely.
+// cache for Nodes, Pods, Deployments, Services, NetworkPolicies, and
+// ReplicaSets so high-frequency placement, status observation, and stale-object
+// pruning reads are served from memory instead of repeatedly polling the
+// Kubernetes API server. Only clients constructed via the default in-cluster
+// newKubeClient set c.shared=true; test-injected clients bypass it completely.
 type controllerKubeReadInformer struct {
 	mu      sync.Mutex
 	started bool
 	stopCh  chan struct{}
 	cancel  context.CancelFunc
 
-	nodeSynced cache.InformerSynced
-	podSynced  cache.InformerSynced
-	nodeLister corev1listers.NodeLister
-	podLister  corev1listers.PodLister
+	nodeSynced          cache.InformerSynced
+	podSynced           cache.InformerSynced
+	deploymentSynced    cache.InformerSynced
+	serviceSynced       cache.InformerSynced
+	networkPolicySynced cache.InformerSynced
+	replicaSetSynced    cache.InformerSynced
+
+	nodeLister          corev1listers.NodeLister
+	podLister           corev1listers.PodLister
+	deploymentLister    appsv1listers.DeploymentLister
+	serviceLister       corev1listers.ServiceLister
+	networkPolicyLister networkingv1listers.NetworkPolicyLister
+	replicaSetLister    appsv1listers.ReplicaSetLister
 }
 
 var sharedControllerKubeReadInformer controllerKubeReadInformer
+
+type crdNotFoundCache struct {
+	mu        sync.Mutex
+	ttl       time.Duration
+	now       func() time.Time
+	notFound  map[string]time.Time
+}
+
+var sharedVolSyncCRDNotFoundCache = crdNotFoundCache{
+	ttl:      5 * time.Minute,
+	now:      time.Now,
+	notFound: make(map[string]time.Time),
+}
+
+func (c *crdNotFoundCache) isAbsent(key string) bool {
+	if c == nil || strings.TrimSpace(key) == "" {
+		return false
+	}
+	nowFn := c.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	ttl := c.ttl
+	if ttl <= 0 {
+		ttl = 5 * time.Minute
+	}
+	now := nowFn()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	exp, ok := c.notFound[key]
+	if !ok {
+		return false
+	}
+	if now.After(exp) {
+		delete(c.notFound, key)
+		return false
+	}
+	return true
+}
+
+func (c *crdNotFoundCache) markAbsent(key string) {
+	if c == nil || strings.TrimSpace(key) == "" {
+		return
+	}
+	nowFn := c.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	ttl := c.ttl
+	if ttl <= 0 {
+		ttl = 5 * time.Minute
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.notFound == nil {
+		c.notFound = make(map[string]time.Time)
+	}
+	c.notFound[key] = nowFn().Add(ttl)
+}
 
 func startSharedControllerKubeReadInformer(ctx context.Context) {
 	sharedControllerKubeReadInformer.start(ctx)
@@ -62,11 +137,24 @@ func (k *controllerKubeReadInformer) start(ctx context.Context) {
 	factory := informers.NewSharedInformerFactory(clientset, 10*time.Minute)
 	nodeInf := factory.Core().V1().Nodes()
 	podInf := factory.Core().V1().Pods()
+	deploymentInf := factory.Apps().V1().Deployments()
+	serviceInf := factory.Core().V1().Services()
+	networkPolicyInf := factory.Networking().V1().NetworkPolicies()
+	replicaSetInf := factory.Apps().V1().ReplicaSets()
 
 	k.nodeLister = nodeInf.Lister()
 	k.podLister = podInf.Lister()
+	k.deploymentLister = deploymentInf.Lister()
+	k.serviceLister = serviceInf.Lister()
+	k.networkPolicyLister = networkPolicyInf.Lister()
+	k.replicaSetLister = replicaSetInf.Lister()
+
 	k.nodeSynced = nodeInf.Informer().HasSynced
 	k.podSynced = podInf.Informer().HasSynced
+	k.deploymentSynced = deploymentInf.Informer().HasSynced
+	k.serviceSynced = serviceInf.Informer().HasSynced
+	k.networkPolicySynced = networkPolicyInf.Informer().HasSynced
+	k.replicaSetSynced = replicaSetInf.Informer().HasSynced
 
 	runCtx, cancel := context.WithCancel(ctx)
 	stopCh := make(chan struct{})
@@ -101,6 +189,42 @@ func (k *controllerKubeReadInformer) nodesReady() bool {
 	return k.started && k.nodeSynced != nil && k.nodeSynced()
 }
 
+func (k *controllerKubeReadInformer) deploymentsReady() bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.started && k.deploymentSynced != nil && k.deploymentSynced()
+}
+
+func (k *controllerKubeReadInformer) servicesReady() bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.started && k.serviceSynced != nil && k.serviceSynced()
+}
+
+func (k *controllerKubeReadInformer) networkPoliciesReady() bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.started && k.networkPolicySynced != nil && k.networkPolicySynced()
+}
+
+func (k *controllerKubeReadInformer) replicaSetsReady() bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.started && k.replicaSetSynced != nil && k.replicaSetSynced()
+}
+
+func parseInformerSelector(raw string) (labels.Selector, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return labels.Everything(), true
+	}
+	sel, err := labels.Parse(trimmed)
+	if err != nil {
+		return nil, false
+	}
+	return sel, true
+}
+
 func (k *controllerKubeReadInformer) listAllPods() ([]kubePod, bool, error) {
 	if !k.podsReady() {
 		return nil, false, nil
@@ -119,6 +243,48 @@ func (k *controllerKubeReadInformer) listAllPods() ([]kubePod, bool, error) {
 		}
 		out = append(out, convertCorePodToControllerPod(p))
 	}
+	return out, true, nil
+}
+
+func (k *controllerKubeReadInformer) listPodsBySelector(namespace, labelSelector string) ([]kubePod, bool, error) {
+	if !k.podsReady() {
+		return nil, false, nil
+	}
+	sel, ok := parseInformerSelector(labelSelector)
+	if !ok {
+		return nil, false, nil
+	}
+	k.mu.Lock()
+	podLister := k.podLister
+	k.mu.Unlock()
+	var (
+		pods []*corev1.Pod
+		err  error
+	)
+	ns := strings.TrimSpace(namespace)
+	if ns == "" {
+		pods, err = podLister.List(sel)
+	} else {
+		pods, err = podLister.Pods(ns).List(sel)
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	out := make([]kubePod, 0, len(pods))
+	for _, p := range pods {
+		if p == nil {
+			continue
+		}
+		out = append(out, convertCorePodToControllerPod(p))
+	}
+	sort.Slice(out, func(i, j int) bool {
+		left := out[i]
+		right := out[j]
+		if !left.Metadata.CreationTimestamp.Equal(right.Metadata.CreationTimestamp) {
+			return left.Metadata.CreationTimestamp.After(right.Metadata.CreationTimestamp)
+		}
+		return left.Metadata.Name < right.Metadata.Name
+	})
 	return out, true, nil
 }
 
@@ -145,6 +311,60 @@ func (k *controllerKubeReadInformer) listNodeNames() ([]string, bool, error) {
 	return names, true, nil
 }
 
+func (k *controllerKubeReadInformer) listNodeReadyStates() (map[string]bool, bool, error) {
+	if !k.nodesReady() {
+		return nil, false, nil
+	}
+	k.mu.Lock()
+	nodeLister := k.nodeLister
+	k.mu.Unlock()
+	nodes, err := nodeLister.List(labels.Everything())
+	if err != nil {
+		return nil, false, err
+	}
+	readyByName := make(map[string]bool, len(nodes))
+	for _, n := range nodes {
+		if n == nil {
+			continue
+		}
+		name := strings.TrimSpace(n.Name)
+		if name == "" {
+			continue
+		}
+		readyByName[name] = kubeNodeReady(convertCoreNodeToControllerNode(n))
+	}
+	return readyByName, true, nil
+}
+
+func (k *controllerKubeReadInformer) listNodeRuntimeIDs() (map[string]string, bool, error) {
+	if !k.nodesReady() {
+		return nil, false, nil
+	}
+	k.mu.Lock()
+	nodeLister := k.nodeLister
+	k.mu.Unlock()
+	nodes, err := nodeLister.List(labels.Everything())
+	if err != nil {
+		return nil, false, err
+	}
+	runtimeIDs := make(map[string]string, len(nodes))
+	for _, n := range nodes {
+		if n == nil {
+			continue
+		}
+		name := strings.TrimSpace(n.Name)
+		if name == "" {
+			continue
+		}
+		runtimeID := strings.TrimSpace(n.Labels[runtimepkg.RuntimeIDLabelKey])
+		if runtimeID == "" {
+			continue
+		}
+		runtimeIDs[name] = runtimeID
+	}
+	return runtimeIDs, true, nil
+}
+
 func (k *controllerKubeReadInformer) getNode(name string) (kubeNode, bool, bool) {
 	if !k.nodesReady() {
 		return kubeNode{}, false, false
@@ -157,6 +377,283 @@ func (k *controllerKubeReadInformer) getNode(name string) (kubeNode, bool, bool)
 		return kubeNode{}, false, true
 	}
 	return convertCoreNodeToControllerNode(n), true, true
+}
+
+func (k *controllerKubeReadInformer) getDeployment(namespace, name string) (kubeDeployment, bool, bool) {
+	if !k.deploymentsReady() {
+		return kubeDeployment{}, false, false
+	}
+	ns := strings.TrimSpace(namespace)
+	target := strings.TrimSpace(name)
+	if ns == "" || target == "" {
+		return kubeDeployment{}, false, false
+	}
+	k.mu.Lock()
+	deploymentLister := k.deploymentLister
+	k.mu.Unlock()
+	d, err := deploymentLister.Deployments(ns).Get(target)
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			return kubeDeployment{}, false, true
+		}
+		return kubeDeployment{}, false, false
+	}
+	if d == nil {
+		return kubeDeployment{}, false, true
+	}
+	return convertAppsDeploymentToControllerDeployment(d), true, true
+}
+
+func (k *controllerKubeReadInformer) listDeploymentNamesByLabel(namespace, labelSelector string) ([]string, bool, error) {
+	if !k.deploymentsReady() {
+		return nil, false, nil
+	}
+	sel, ok := parseInformerSelector(labelSelector)
+	if !ok {
+		return nil, false, nil
+	}
+	k.mu.Lock()
+	deploymentLister := k.deploymentLister
+	k.mu.Unlock()
+	items, err := deploymentLister.Deployments(strings.TrimSpace(namespace)).List(sel)
+	if err != nil {
+		return nil, false, err
+	}
+	names := make([]string, 0, len(items))
+	for _, item := range items {
+		if item == nil {
+			continue
+		}
+		if name := strings.TrimSpace(item.Name); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names, true, nil
+}
+
+func (k *controllerKubeReadInformer) listServiceNamesByLabel(namespace, labelSelector string) ([]string, bool, error) {
+	if !k.servicesReady() {
+		return nil, false, nil
+	}
+	sel, ok := parseInformerSelector(labelSelector)
+	if !ok {
+		return nil, false, nil
+	}
+	k.mu.Lock()
+	serviceLister := k.serviceLister
+	k.mu.Unlock()
+	items, err := serviceLister.Services(strings.TrimSpace(namespace)).List(sel)
+	if err != nil {
+		return nil, false, err
+	}
+	names := make([]string, 0, len(items))
+	for _, item := range items {
+		if item == nil {
+			continue
+		}
+		if name := strings.TrimSpace(item.Name); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names, true, nil
+}
+
+func (k *controllerKubeReadInformer) listNetworkPolicyNamesByLabel(namespace, labelSelector string) ([]string, bool, error) {
+	if !k.networkPoliciesReady() {
+		return nil, false, nil
+	}
+	sel, ok := parseInformerSelector(labelSelector)
+	if !ok {
+		return nil, false, nil
+	}
+	k.mu.Lock()
+	networkPolicyLister := k.networkPolicyLister
+	k.mu.Unlock()
+	items, err := networkPolicyLister.NetworkPolicies(strings.TrimSpace(namespace)).List(sel)
+	if err != nil {
+		return nil, false, err
+	}
+	names := make([]string, 0, len(items))
+	for _, item := range items {
+		if item == nil {
+			continue
+		}
+		if name := strings.TrimSpace(item.Name); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names, true, nil
+}
+
+func (k *controllerKubeReadInformer) listReplicaSetsBySelector(namespace, labelSelector string) ([]kubeReplicaSet, bool, error) {
+	if !k.replicaSetsReady() {
+		return nil, false, nil
+	}
+	sel, ok := parseInformerSelector(labelSelector)
+	if !ok {
+		return nil, false, nil
+	}
+	k.mu.Lock()
+	replicaSetLister := k.replicaSetLister
+	k.mu.Unlock()
+	items, err := replicaSetLister.ReplicaSets(strings.TrimSpace(namespace)).List(sel)
+	if err != nil {
+		return nil, false, err
+	}
+	out := make([]kubeReplicaSet, 0, len(items))
+	for _, item := range items {
+		if item == nil {
+			continue
+		}
+		out = append(out, convertAppsReplicaSetToControllerReplicaSet(item))
+	}
+	sort.Slice(out, func(i, j int) bool {
+		left := out[i]
+		right := out[j]
+		leftRevision := kubeReplicaSetRevision(left)
+		rightRevision := kubeReplicaSetRevision(right)
+		if leftRevision != rightRevision {
+			return leftRevision > rightRevision
+		}
+		if !left.Metadata.CreationTimestamp.Equal(right.Metadata.CreationTimestamp) {
+			return left.Metadata.CreationTimestamp.After(right.Metadata.CreationTimestamp)
+		}
+		return left.Metadata.Name < right.Metadata.Name
+	})
+	return out, true, nil
+}
+
+func convertAppsReplicaSetToControllerReplicaSet(rs *appsv1.ReplicaSet) kubeReplicaSet {
+	var out kubeReplicaSet
+	out.Metadata.Name = rs.Name
+	out.Metadata.Namespace = rs.Namespace
+	out.Metadata.CreationTimestamp = rs.CreationTimestamp.Time
+	if len(rs.Annotations) > 0 {
+		out.Metadata.Annotations = cloneControllerStringMap(rs.Annotations)
+	}
+	if len(rs.Labels) > 0 {
+		out.Metadata.Labels = cloneControllerStringMap(rs.Labels)
+	}
+	out.Status.Replicas = int(rs.Status.Replicas)
+	out.Status.ReadyReplicas = int(rs.Status.ReadyReplicas)
+	out.Status.AvailableReplicas = int(rs.Status.AvailableReplicas)
+	return out
+}
+
+func convertIntOrStringToAny(val *intstr.IntOrString) any {
+	if val == nil {
+		return nil
+	}
+	if val.Type == intstr.String {
+		return val.StrVal
+	}
+	return float64(val.IntVal)
+}
+
+func convertAppsDeploymentToControllerDeployment(d *appsv1.Deployment) kubeDeployment {
+	var out kubeDeployment
+	out.Metadata.UID = string(d.UID)
+	out.Metadata.Name = d.Name
+	out.Metadata.Namespace = d.Namespace
+	out.Metadata.ResourceVersion = d.ResourceVersion
+	out.Metadata.Generation = d.Generation
+	if d.DeletionTimestamp != nil && !d.DeletionTimestamp.IsZero() {
+		out.Metadata.DeletionTimestamp = d.DeletionTimestamp.UTC().Format(time.RFC3339)
+	}
+	if len(d.Annotations) > 0 {
+		out.Metadata.Annotations = cloneControllerStringMap(d.Annotations)
+	}
+	if len(d.OwnerReferences) > 0 {
+		out.Metadata.OwnerReferences = make([]runtimepkg.OwnerReference, len(d.OwnerReferences))
+		for i, ref := range d.OwnerReferences {
+			out.Metadata.OwnerReferences[i] = runtimepkg.OwnerReference{
+				APIVersion:         ref.APIVersion,
+				Kind:               ref.Kind,
+				Name:               ref.Name,
+				UID:                string(ref.UID),
+				Controller:         ref.Controller != nil && *ref.Controller,
+				BlockOwnerDeletion: ref.BlockOwnerDeletion != nil && *ref.BlockOwnerDeletion,
+			}
+		}
+	}
+	if d.Spec.Replicas != nil {
+		r := int(*d.Spec.Replicas)
+		out.Spec.Replicas = &r
+	}
+	out.Spec.Strategy.Type = string(d.Spec.Strategy.Type)
+	if d.Spec.Strategy.RollingUpdate != nil {
+		out.Spec.Strategy.RollingUpdate.MaxUnavailable = convertIntOrStringToAny(d.Spec.Strategy.RollingUpdate.MaxUnavailable)
+		out.Spec.Strategy.RollingUpdate.MaxSurge = convertIntOrStringToAny(d.Spec.Strategy.RollingUpdate.MaxSurge)
+	}
+	if len(d.Spec.Template.Labels) > 0 {
+		out.Spec.Template.Metadata.Labels = cloneControllerStringMap(d.Spec.Template.Labels)
+	}
+	if len(d.Spec.Template.Annotations) > 0 {
+		out.Spec.Template.Metadata.Annotations = cloneControllerStringMap(d.Spec.Template.Annotations)
+	}
+	if len(d.Spec.Template.Spec.Containers) > 0 {
+		out.Spec.Template.Spec.Containers = make([]kubeContainerSpec, len(d.Spec.Template.Spec.Containers))
+		for i, c := range d.Spec.Template.Spec.Containers {
+			out.Spec.Template.Spec.Containers[i] = convertCoreContainerToControllerContainer(c)
+		}
+	}
+	if len(d.Spec.Template.Spec.InitContainers) > 0 {
+		out.Spec.Template.Spec.InitContainers = make([]kubeContainerSpec, len(d.Spec.Template.Spec.InitContainers))
+		for i, c := range d.Spec.Template.Spec.InitContainers {
+			out.Spec.Template.Spec.InitContainers[i] = convertCoreContainerToControllerContainer(c)
+		}
+	}
+	if len(d.Spec.Template.Spec.NodeSelector) > 0 {
+		out.Spec.Template.Spec.NodeSelector = cloneControllerStringMap(d.Spec.Template.Spec.NodeSelector)
+	}
+	if d.Spec.Template.Spec.TerminationGracePeriodSeconds != nil {
+		v := *d.Spec.Template.Spec.TerminationGracePeriodSeconds
+		out.Spec.Template.Spec.TerminationGracePeriodSeconds = &v
+	}
+	if d.Spec.Template.Spec.ShareProcessNamespace != nil {
+		v := *d.Spec.Template.Spec.ShareProcessNamespace
+		out.Spec.Template.Spec.ShareProcessNamespace = &v
+	}
+	if len(d.Spec.Template.Spec.Tolerations) > 0 {
+		out.Spec.Template.Spec.Tolerations = make([]runtimepkg.Toleration, len(d.Spec.Template.Spec.Tolerations))
+		for i, t := range d.Spec.Template.Spec.Tolerations {
+			var ts *int64
+			if t.TolerationSeconds != nil {
+				v := *t.TolerationSeconds
+				ts = &v
+			}
+			out.Spec.Template.Spec.Tolerations[i] = runtimepkg.Toleration{
+				Key:               t.Key,
+				Operator:          string(t.Operator),
+				Value:             t.Value,
+				Effect:            string(t.Effect),
+				TolerationSeconds: ts,
+			}
+		}
+	}
+	out.Status.ObservedGeneration = d.Status.ObservedGeneration
+	out.Status.Replicas = int(d.Status.Replicas)
+	out.Status.UpdatedReplicas = int(d.Status.UpdatedReplicas)
+	out.Status.ReadyReplicas = int(d.Status.ReadyReplicas)
+	out.Status.AvailableReplicas = int(d.Status.AvailableReplicas)
+	out.Status.UnavailableReplicas = int(d.Status.UnavailableReplicas)
+	if len(d.Status.Conditions) > 0 {
+		out.Status.Conditions = make([]runtimepkg.ManagedAppCondition, len(d.Status.Conditions))
+		for i, c := range d.Status.Conditions {
+			ts := ""
+			if !c.LastTransitionTime.IsZero() {
+				ts = c.LastTransitionTime.UTC().Format(time.RFC3339)
+			}
+			out.Status.Conditions[i] = runtimepkg.ManagedAppCondition{
+				Type:               string(c.Type),
+				Status:             string(c.Status),
+				Reason:             c.Reason,
+				Message:            c.Message,
+				LastTransitionTime: ts,
+			}
+		}
+	}
+	return out
 }
 
 func convertCoreNodeToControllerNode(n *corev1.Node) kubeNode {
@@ -403,11 +900,26 @@ func convertCoreResources(r corev1.ResourceRequirements) kubeResourceRequirement
 	return out
 }
 
+func convertToGenericMap(v any) map[string]any {
+	raw, err := json.Marshal(v)
+	if err != nil || len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil || len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 func convertCoreContainerToControllerContainer(c corev1.Container) kubeContainerSpec {
 	out := kubeContainerSpec{
 		Name:      c.Name,
 		Image:     c.Image,
 		Resources: convertCoreResources(c.Resources),
+	}
+	if c.Lifecycle != nil {
+		out.Lifecycle = convertToGenericMap(c.Lifecycle)
 	}
 	if c.RestartPolicy != nil {
 		rp := string(*c.RestartPolicy)
@@ -416,7 +928,11 @@ func convertCoreContainerToControllerContainer(c corev1.Container) kubeContainer
 	if len(c.Env) > 0 {
 		out.Env = make([]kubeContainerEnvVar, len(c.Env))
 		for i, e := range c.Env {
-			out.Env[i] = kubeContainerEnvVar{Name: e.Name, Value: e.Value}
+			env := kubeContainerEnvVar{Name: e.Name, Value: e.Value}
+			if e.ValueFrom != nil {
+				env.ValueFrom = convertToGenericMap(e.ValueFrom)
+			}
+			out.Env[i] = env
 		}
 	}
 	return out

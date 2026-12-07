@@ -871,7 +871,7 @@ func (s *Service) syncManagedAppObservedStatus(
 	recoverStoredBaseline bool,
 	additionalConditions ...runtime.ManagedAppCondition,
 ) error {
-	deployment, found, err := client.getDeployment(ctx, namespace, runtime.RuntimeAppResourceName(app))
+	deployment, found, err := client.getDeploymentObserved(ctx, namespace, runtime.RuntimeAppResourceName(app))
 	if err != nil {
 		return patchManagedAppErrorStatus(ctx, client, namespace, managed, app, fmt.Errorf("read deployment status: %w", err))
 	}
@@ -935,7 +935,7 @@ func (s *Service) syncManagedAppObservedStatus(
 			}
 			backingServiceStatuses = append(backingServiceStatuses, backingStatus)
 		default:
-			serviceDeploymentStatus, deploymentFound, err := client.getDeployment(ctx, namespace, serviceDeployment.ResourceName)
+			serviceDeploymentStatus, deploymentFound, err := client.getDeploymentObserved(ctx, namespace, serviceDeployment.ResourceName)
 			if err != nil {
 				return patchManagedAppErrorStatus(ctx, client, namespace, managed, app, fmt.Errorf("read backing service deployment %s status: %w", serviceDeployment.ResourceName, err))
 			}
