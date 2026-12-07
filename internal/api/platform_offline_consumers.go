@@ -22,7 +22,7 @@ func (s *Server) applyGlobalOfflineConsumerIntent(parent model.PlatformArtifact,
 	if parent.ScopeKey != "global" || parent.Metadata[platformproducer.DNSPolicyIDMetadata] == "" {
 		return topology, nil
 	}
-	source, err := s.store.GetPlatformArtifact(parent.Metadata[platformproducer.DNSPolicyIDMetadata])
+	source, err := s.store.GetPlatformArtifactReadOnly(parent.Metadata[platformproducer.DNSPolicyIDMetadata])
 	if err != nil || !trusted(source) || source.ContentHash != parent.Metadata[platformproducer.DNSPolicyDigestMetadata] {
 		return fail()
 	}
@@ -36,7 +36,7 @@ func (s *Server) applyGlobalOfflineConsumerIntent(parent model.PlatformArtifact,
 	if err != nil || release.ArtifactKind != model.PlatformArtifactKindPolicySnapshot || release.ScopeKey != platformproducer.Scope || release.ReleaseChannel != model.PlatformArtifactReleaseChannelShadow || release.FencingToken <= 0 {
 		return fail()
 	}
-	authority, err := s.store.GetPlatformArtifact(release.ArtifactID)
+	authority, err := s.store.GetPlatformArtifactReadOnly(release.ArtifactID)
 	if err != nil || !trusted(authority) || authority.Generation != release.Generation {
 		return fail()
 	}

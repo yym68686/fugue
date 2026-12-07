@@ -199,7 +199,7 @@ func (s *Server) observePassiveASN(ctx context.Context, now time.Time) (passiveo
 }
 
 func (s *Server) passiveASNSignedMappings(ctx context.Context) ([]platformconfig.DNSClientPolicy, error) {
-	gate, _, found, err := s.store.GetActivePlatformArtifactWithReaderContext(ctx, model.PlatformArtifactKindPolicySnapshot, platformproducer.Scope, "shadow", nil)
+	gate, _, found, err := s.store.GetActivePlatformArtifactWithReaderContext(ctx, model.PlatformArtifactKindPolicySnapshot, platformproducer.Scope, "shadow", s.store.NewPlatformArtifactReadOnlySessionContext(ctx))
 	if err != nil || !found {
 		return nil, err
 	}
@@ -214,7 +214,7 @@ func (s *Server) passiveASNSignedMappings(ctx context.Context) ([]platformconfig
 	if policy.DNSPolicyArtifactID == "" || policy.Mode == "paused" {
 		return nil, nil
 	}
-	source, err := s.store.GetPlatformArtifactContext(ctx, policy.DNSPolicyArtifactID)
+	source, err := s.store.GetPlatformArtifactReadOnlyContext(ctx, policy.DNSPolicyArtifactID)
 	if err != nil {
 		return nil, err
 	}

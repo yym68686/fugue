@@ -30,7 +30,7 @@ type workerEnrollmentBinding struct {
 // can authorize a replacement registration.
 func (s *Server) bindGlobalWorkerEnrollment(ctx context.Context, client *clusterNodeClient, pod corev1.Pod) (workerEnrollmentBinding, error) {
 	var empty workerEnrollmentBinding
-	authority, release, found, err := s.store.GetActivePlatformArtifact(model.PlatformArtifactKindPolicySnapshot, platformproducer.Scope, "shadow")
+	authority, release, found, err := s.store.GetActivePlatformArtifactWithReaderContext(ctx, model.PlatformArtifactKindPolicySnapshot, platformproducer.Scope, "shadow", s.store.NewPlatformArtifactReadOnlySessionContext(ctx))
 	if err != nil || !found {
 		return empty, err
 	}
@@ -41,7 +41,7 @@ func (s *Server) bindGlobalWorkerEnrollment(ctx context.Context, client *cluster
 	if policy.TargetScope != "global" || policy.Mode != "serving" || policy.PublicationRole != "" || policy.DNSPolicyArtifactID == "" {
 		return empty, nil
 	}
-	source, err := s.store.GetPlatformArtifact(policy.DNSPolicyArtifactID)
+	source, err := s.store.GetPlatformArtifactReadOnlyContext(ctx, policy.DNSPolicyArtifactID)
 	if err != nil {
 		return empty, err
 	}

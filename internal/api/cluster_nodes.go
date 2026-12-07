@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
@@ -291,7 +292,7 @@ func (s *Server) StartBackgroundWarmers(ctx context.Context) <-chan struct{} {
 		close(done)
 		return done
 	}
-	if s.newClusterNodeClient == nil && s.newManagedAppStatusClient == nil {
+	if s.usesDefaultInClusterKubeClients() {
 		startSharedAPIKubeReadInformer(ctx)
 	}
 	return joinWarmerTasks(
@@ -301,6 +302,19 @@ func (s *Server) StartBackgroundWarmers(ctx context.Context) <-chan struct{} {
 		s.startRightSizingAutoApplyLoop(ctx),
 		s.startOOMRightSizingLoop(ctx),
 	)
+}
+
+func (s *Server) usesDefaultInClusterKubeClients() bool {
+	if s == nil {
+		return false
+	}
+	if strings.TrimSpace(os.Getenv("KUBERNETES_SERVICE_HOST")) == "" ||
+		strings.TrimSpace(os.Getenv("KUBERNETES_SERVICE_PORT")) == "" {
+		return false
+	}
+	defaultCluster := s.newClusterNodeClient == nil || reflect.ValueOf(s.newClusterNodeClient).Pointer() == reflect.ValueOf(newClusterNodeClient).Pointer()
+	defaultStatus := s.newManagedAppStatusClient == nil || reflect.ValueOf(s.newManagedAppStatusClient).Pointer() == reflect.ValueOf(newManagedAppStatusClient).Pointer()
+	return defaultCluster && defaultStatus
 }
 
 func (s *Server) shouldWarmClusterNodeInventory() bool {

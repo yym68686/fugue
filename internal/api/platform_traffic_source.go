@@ -51,7 +51,7 @@ func (s *Server) edgeRouteIntentSnapshotForRead(ctx context.Context, group, scop
 // reinterpreting a broken or unprepared release as permission to read business
 // tables. The bootstrap fallback is consulted only when no release selects us.
 func (s *Server) edgeRouteIntentSnapshotFromTrafficRelease(group string) (model.EdgeRouteIntentSnapshot, bool, error) {
-	return s.edgeRouteIntentSnapshotFromTrafficReleaseWithReader(group, newConsumerArtifactReader(s.store.GetPlatformArtifact))
+	return s.edgeRouteIntentSnapshotFromTrafficReleaseWithReader(group, newConsumerArtifactReader(s.store.GetPlatformArtifactReadOnly))
 }
 
 func (s *Server) edgeRouteIntentSnapshotFromTrafficReleaseWithReader(group string, readArtifact func(string) (model.PlatformArtifact, error)) (model.EdgeRouteIntentSnapshot, bool, error) {
@@ -158,7 +158,7 @@ func (s *Server) observeTrafficRouteSourceWithInputCapture(ctx context.Context, 
 	}
 	// Publication/rollback can supersede an assignment while its artifacts
 	// are read. Never return a mixed release snapshot to the executor.
-	current, active, found, err := s.selectTrafficRouteReleaseInScopeContext(ctx, group, scope)
+	current, active, found, err := s.selectTrafficRouteReleaseInScopeWithReader(ctx, group, scope, s.store.NewPlatformArtifactReadOnlySessionContext(ctx), nil)
 	if err != nil || !found || active.Status != model.PlatformArtifactReleaseStatusActive {
 		return fail()
 	}

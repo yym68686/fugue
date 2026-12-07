@@ -429,3 +429,30 @@ func edgeRouteIntentActiveInstance(edgeID, edgeGroupID, publicIPv4 string) model
 		InstanceUID: "test-" + edgeID, ReleaseEpoch: "test-" + edgeGroupID, Node: node,
 	}
 }
+
+func TestEdgeRouteBundleETagMatchesAndFormat(t *testing.T) {
+	t.Parallel()
+	gen := "route-intents-gen-42"
+	etag := edgeRouteBundleETag(gen)
+	if !strings.HasPrefix(etag, "\"") || !strings.HasSuffix(etag, "\"") {
+		t.Fatalf("expected quoted ETag, got %q", etag)
+	}
+	if !edgeRouteBundleETagMatches(etag, gen) {
+		t.Fatalf("expected exact ETag %q to match generation %q", etag, gen)
+	}
+	if !edgeRouteBundleETagMatches("W/"+etag, gen) {
+		t.Fatalf("expected weak ETag to match generation %q", gen)
+	}
+	if !edgeRouteBundleETagMatches("\"other\", "+etag, gen) {
+		t.Fatalf("expected comma-separated ETag list to match generation %q", gen)
+	}
+	if edgeRouteBundleETagMatches("*", gen) {
+		t.Fatal("expected wildcard ETag not to match exact generation")
+	}
+	if edgeRouteBundleETagMatches("\"different\"", gen) {
+		t.Fatal("expected mismatched ETag not to match")
+	}
+	if edgeRouteBundleETagMatches("", gen) {
+		t.Fatal("expected empty If-None-Match not to match")
+	}
+}

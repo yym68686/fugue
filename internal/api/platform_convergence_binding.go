@@ -9,7 +9,7 @@ import (
 )
 
 func (s *Server) platformConvergenceBinding(set model.PlatformExpectedConsumerSet) *platformcontrol.ConsumerReleaseBinding {
-	return s.platformConvergenceBindingWithReader(set, newConsumerArtifactReader(s.store.GetPlatformArtifact))
+	return s.platformConvergenceBindingWithReader(set, newConsumerArtifactReader(s.store.GetPlatformArtifactReadOnly))
 }
 
 func (s *Server) platformConvergenceBindingWithReader(set model.PlatformExpectedConsumerSet, readArtifact func(string) (model.PlatformArtifact, error)) *platformcontrol.ConsumerReleaseBinding {
@@ -27,7 +27,7 @@ func (s *Server) platformConvergenceBindingWithReader(set model.PlatformExpected
 	if err != nil || release.ArtifactID != parent.ID || release.ArtifactKind != parent.ArtifactKind || release.Generation != parent.Generation || release.ScopeKey != parent.ScopeKey || release.ScopeKey != set.ScopeKey || release.Status != model.PlatformArtifactReleaseStatusActive || release.FencingToken <= 0 {
 		return nil
 	}
-	current, active, found, err := s.store.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, release.ScopeKey, release.ReleaseChannel)
+	current, active, found, err := s.store.GetActivePlatformArtifactWithReader(model.PlatformArtifactKindReleaseSet, release.ScopeKey, release.ReleaseChannel, readArtifact)
 	if err != nil || !found || current.ID != parent.ID || active.ID != release.ID || active.FencingToken != release.FencingToken {
 		return nil
 	}
@@ -94,7 +94,7 @@ func (s *Server) currentReleaseSetExpectations(parent model.PlatformArtifact) ([
 func (s *Server) latestActiveReleaseSetPublication(parent model.PlatformArtifact) (*model.PlatformArtifactRelease, error) {
 	var chosen *model.PlatformArtifactRelease
 	for _, channel := range []string{model.PlatformArtifactReleaseChannelShadow, model.PlatformArtifactReleaseChannelGray, model.PlatformArtifactReleaseChannelFull} {
-		current, release, found, err := s.store.GetActivePlatformArtifact(parent.ArtifactKind, parent.ScopeKey, channel)
+		current, release, found, err := s.store.GetActivePlatformArtifactWithReader(parent.ArtifactKind, parent.ScopeKey, channel, s.store.GetPlatformArtifactReadOnly)
 		if err != nil {
 			return nil, err
 		}

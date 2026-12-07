@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -269,7 +270,7 @@ func (s *Server) refreshDynamicQualityBatch(ctx context.Context, work []dynamicQ
 			if captureErr == nil {
 				entry.Compiled.Selection, entry.Compiled.ProofFreshUntil, captureErr = compileBoundPhysicalQualitySelectionWithDeadline(receipt, time.Now().UTC())
 				if captureErr == nil {
-					entry.Compiled.Evidence, captureErr = json.Marshal(receipt)
+					entry.Compiled.Evidence, captureErr = marshalCanonicalPhysicalEvidence(receipt)
 				}
 			}
 		}
@@ -609,4 +610,21 @@ func dynamicQualityRestoreNeeded(summary store.CompilerDNSSelectionSummary, job 
 		return false
 	}
 	return !hasCachedCapture || cachedCapture.Before(summary.CapturedAt)
+}
+
+// marshalCanonicalPhysicalEvidence emits canonical key-sorted JSON so
+// downstream RuntimeSnapshotDigest/canonicalPhysicalEvidence hits its
+// canonical-hash cache even when a receipt exceeds the rewritten-byte cap.
+func marshalCanonicalPhysicalEvidence(v any) ([]byte, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var generic any
+	if err := dec.Decode(&generic); err != nil {
+		return nil, err
+	}
+	return json.Marshal(generic)
 }

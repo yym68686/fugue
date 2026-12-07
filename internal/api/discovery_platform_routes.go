@@ -35,7 +35,7 @@ func (s *Server) publishedDiscoveryPlatformRoutes(ctx context.Context) ([]model.
 		}
 		return []model.PlatformRoute{}, nil
 	}
-	read := newConsumerArtifactReader(s.store.GetPlatformArtifact)
+	read := newConsumerArtifactReader(s.store.GetPlatformArtifactReadOnly)
 	parent, err := read(lkg.ArtifactID)
 	if err != nil || parent.ArtifactKind != model.PlatformArtifactKindReleaseSet || parent.ScopeKey != "global" || parent.Status != model.PlatformArtifactStatusValidated || !platformsafety.EvaluatePlatformLKGSnapshot(*lkg, parent, s.bundleKeyring(), time.Now().UTC()).Pass || !validateReleaseSetReferences(parent, read).Pass {
 		return nil, errDiscoveryRoutesUnavailable

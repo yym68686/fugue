@@ -189,3 +189,94 @@ func TestBuildClusterInventoryFromCore(t *testing.T) {
 		t.Fatalf("unexpected activePods: %+v", activePods)
 	}
 }
+
+func TestUsesDefaultInClusterKubeClients(t *testing.T) {
+	t.Setenv("KUBERNETES_SERVICE_HOST", "10.43.0.1")
+	t.Setenv("KUBERNETES_SERVICE_PORT", "443")
+
+	defaultSrv := &Server{
+		newClusterNodeClient:      newClusterNodeClient,
+		newManagedAppStatusClient: newManagedAppStatusClient,
+	}
+	if !defaultSrv.usesDefaultInClusterKubeClients() {
+		t.Fatal("expected default NewServer factories to qualify for shared kube informer")
+	}
+
+	nilSrv := &Server{}
+	if !nilSrv.usesDefaultInClusterKubeClients() {
+		t.Fatal("expected nil factories to qualify for shared kube informer")
+	}
+
+	customCluster := &Server{
+		newClusterNodeClient:      func() (*clusterNodeClient, error) { return nil, nil },
+		newManagedAppStatusClient: newManagedAppStatusClient,
+	}
+	if customCluster.usesDefaultInClusterKubeClients() {
+		t.Fatal("expected test-injected clusterNodeClient factory to bypass shared kube informer")
+	}
+
+	customStatus := &Server{
+		newClusterNodeClient:      newClusterNodeClient,
+		newManagedAppStatusClient: func() (*managedAppStatusClient, error) { return nil, nil },
+	}
+	if customStatus.usesDefaultInClusterKubeClients() {
+		t.Fatal("expected test-injected managedAppStatusClient factory to bypass shared kube informer")
+	}
+}
+
+func TestConvertCorePodAndReplicaSetToReleaseEvidence(t *testing.T) {
+	controllerTrue := true
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            "web-abc-123",
+			Namespace:       "fg-tenant-a",
+			UID:             types.UID("pod-uid-1"),
+			ResourceVersion: "42",
+			Labels:          map[string]string{"app": "web"},
+			Annotations:     map[string]string{"fugue.pro/release-key": "rk-1"},
+			OwnerReferences: []metav1.OwnerReference{{
+				APIVersion: "apps/v1",
+				Kind:       "ReplicaSet",
+				Name:       "web-abc",
+				UID:        types.UID("rs-uid-1"),
+				Controller: &controllerTrue,
+			}},
+		},
+		Spec: corev1.PodSpec{
+			Containers: []corev1.Container{{Name: "web", Image: "registry.invalid/web:v1"}},
+		},
+		Status: corev1.PodStatus{
+			Phase:      corev1.PodRunning,
+			PodIP:      "10.42.0.9",
+			PodIPs:     []corev1.PodIP{{IP: "10.42.0.9"}},
+			Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
+		},
+	}
+	evPod := convertCorePodToReleaseEvidence(pod)
+	if evPod.Metadata.UID != "pod-uid-1" || evPod.Metadata.Annotations.ReleaseKey != "rk-1" || evPod.Status.PodIP != "10.42.0.9" || len(evPod.Metadata.OwnerReferences) != 1 || evPod.Metadata.OwnerReferences[0].Name != "web-abc" {
+		t.Fatalf("unexpected release pod conversion: %+v", evPod)
+	}
+
+	rs := &appsv1.ReplicaSet{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            "web-abc",
+			Namespace:       "fg-tenant-a",
+			UID:             types.UID("rs-uid-1"),
+			ResourceVersion: "43",
+			Labels:          map[string]string{"app": "web"},
+			Annotations:     map[string]string{"fugue.pro/release-key": "rk-1"},
+		},
+		Spec: appsv1.ReplicaSetSpec{
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{
+					Labels:      map[string]string{"app": "web"},
+					Annotations: map[string]string{"fugue.pro/release-key": "rk-1"},
+				},
+			},
+		},
+	}
+	evRS := convertCoreReplicaSetToReleaseEvidence(rs)
+	if evRS.Metadata.UID != "rs-uid-1" || evRS.Spec.Template.Metadata.Annotations.ReleaseKey != "rk-1" {
+		t.Fatalf("unexpected release replicaset conversion: %+v", evRS)
+	}
+}

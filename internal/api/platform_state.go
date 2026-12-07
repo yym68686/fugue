@@ -225,7 +225,7 @@ func validatePlatformIntentArtifact(artifact model.PlatformArtifact) error {
 }
 
 func (s *Server) validateReleaseSetReferences(artifact model.PlatformArtifact) model.PlatformArtifactValidationResult {
-	return validateReleaseSetReferences(artifact, s.store.GetPlatformArtifact)
+	return validateReleaseSetReferences(artifact, s.store.GetPlatformArtifactReadOnly)
 }
 
 func validateReleaseSetReferences(artifact model.PlatformArtifact, readArtifact func(string) (model.PlatformArtifact, error)) model.PlatformArtifactValidationResult {
@@ -1176,7 +1176,7 @@ func newConsumerArtifactReader(load func(string) (model.PlatformArtifact, error)
 // Both discovery and download enforce the same active release and topology
 // binding. Desired assignments never count as observed apply/probe results.
 func (s *Server) resolvePlatformConsumerAssignments(claims platformcontrol.PlatformComponentIdentityClaims) ([]consumerArtifactLookup, error) {
-	return s.resolvePlatformConsumerAssignmentsWithReader(claims, newConsumerArtifactReader(s.store.GetPlatformArtifact))
+	return s.resolvePlatformConsumerAssignmentsWithReader(claims, newConsumerArtifactReader(s.store.GetPlatformArtifactReadOnly))
 }
 
 func (s *Server) resolvePlatformConsumerAssignmentsWithReader(claims platformcontrol.PlatformComponentIdentityClaims, readArtifact func(string) (model.PlatformArtifact, error)) ([]consumerArtifactLookup, error) {

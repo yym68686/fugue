@@ -33,6 +33,7 @@ type apiKubeReadInformer struct {
 
 	nsSynced      cache.InformerSynced
 	deploySynced  cache.InformerSynced
+	rsSynced      cache.InformerSynced
 	svcSynced     cache.InformerSynced
 	epSynced      cache.InformerSynced
 	epSliceSynced cache.InformerSynced
@@ -40,6 +41,7 @@ type apiKubeReadInformer struct {
 	podSynced     cache.InformerSynced
 	nsLister      corev1listers.NamespaceLister
 	deployLister  appsv1listers.DeploymentLister
+	rsLister      appsv1listers.ReplicaSetLister
 	svcLister     corev1listers.ServiceLister
 	epLister      corev1listers.EndpointsLister
 	epSliceLister discoveryv1listers.EndpointSliceLister
@@ -74,6 +76,7 @@ func (k *apiKubeReadInformer) start(ctx context.Context) {
 	factory := informers.NewSharedInformerFactory(clientset, 10*time.Minute)
 	nsInf := factory.Core().V1().Namespaces()
 	deployInf := factory.Apps().V1().Deployments()
+	rsInf := factory.Apps().V1().ReplicaSets()
 	svcInf := factory.Core().V1().Services()
 	epInf := factory.Core().V1().Endpoints()
 	epSliceInf := factory.Discovery().V1().EndpointSlices()
@@ -82,6 +85,7 @@ func (k *apiKubeReadInformer) start(ctx context.Context) {
 
 	k.nsLister = nsInf.Lister()
 	k.deployLister = deployInf.Lister()
+	k.rsLister = rsInf.Lister()
 	k.svcLister = svcInf.Lister()
 	k.epLister = epInf.Lister()
 	k.epSliceLister = epSliceInf.Lister()
@@ -90,6 +94,7 @@ func (k *apiKubeReadInformer) start(ctx context.Context) {
 
 	k.nsSynced = nsInf.Informer().HasSynced
 	k.deploySynced = deployInf.Informer().HasSynced
+	k.rsSynced = rsInf.Informer().HasSynced
 	k.svcSynced = svcInf.Informer().HasSynced
 	k.epSynced = epInf.Informer().HasSynced
 	k.epSliceSynced = epSliceInf.Informer().HasSynced
@@ -614,4 +619,144 @@ func (k *apiKubeReadInformer) listServiceEndpointSlices(namespace, serviceName s
 		}
 	}
 	return out, true
+}
+
+func (k *apiKubeReadInformer) releaseOwnerReady() bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if !k.started || k.podSynced == nil || k.rsSynced == nil {
+		return false
+	}
+	return k.podSynced() && k.rsSynced()
+}
+
+func (k *apiKubeReadInformer) readReleasePods() ([]kubeReleasePodEvidence, bool, error) {
+	if !k.releaseOwnerReady() {
+		return nil, false, nil
+	}
+	k.mu.Lock()
+	podLister := k.podLister
+	k.mu.Unlock()
+	pods, err := podLister.List(labels.Everything())
+	if err != nil {
+		return nil, false, err
+	}
+	out := make([]kubeReleasePodEvidence, 0, len(pods))
+	for _, p := range pods {
+		if p == nil {
+			continue
+		}
+		out = append(out, convertCorePodToReleaseEvidence(p))
+	}
+	return out, true, nil
+}
+
+func (k *apiKubeReadInformer) getReleaseReplicaSet(namespace, name string) (kubeReleaseReplicaSetEvidence, bool, bool) {
+	if !k.releaseOwnerReady() {
+		return kubeReleaseReplicaSetEvidence{}, false, false
+	}
+	k.mu.Lock()
+	rsLister := k.rsLister
+	k.mu.Unlock()
+	rs, err := rsLister.ReplicaSets(namespace).Get(name)
+	if err != nil || rs == nil {
+		return kubeReleaseReplicaSetEvidence{}, false, true
+	}
+	return convertCoreReplicaSetToReleaseEvidence(rs), true, true
+}
+
+func convertCorePodToReleaseEvidence(p *corev1.Pod) kubeReleasePodEvidence {
+	var out kubeReleasePodEvidence
+	out.Metadata.UID = string(p.UID)
+	out.Metadata.ResourceVersion = p.ResourceVersion
+	out.Metadata.Name = p.Name
+	out.Metadata.Namespace = p.Namespace
+	if p.DeletionTimestamp != nil && !p.DeletionTimestamp.IsZero() {
+		out.Metadata.DeletionTimestamp = p.DeletionTimestamp.UTC().Format(time.RFC3339)
+	}
+	if len(p.Labels) > 0 {
+		out.Metadata.Labels = cloneStringMap(p.Labels)
+	}
+	if p.Annotations != nil {
+		out.Metadata.Annotations.ReleaseKey = p.Annotations["fugue.pro/release-key"]
+	}
+	if len(p.OwnerReferences) > 0 {
+		out.Metadata.OwnerReferences = make([]releaseproof.OwnerReference, len(p.OwnerReferences))
+		for i, ref := range p.OwnerReferences {
+			out.Metadata.OwnerReferences[i] = releaseproof.OwnerReference{
+				APIVersion: ref.APIVersion,
+				Kind:       ref.Kind,
+				Name:       ref.Name,
+				UID:        string(ref.UID),
+				Controller: ref.Controller,
+			}
+		}
+	}
+	if len(p.Spec.Containers) > 0 {
+		out.Spec.Containers = make([]struct {
+			Name  string `json:"name"`
+			Image string `json:"image"`
+		}, len(p.Spec.Containers))
+		for i, c := range p.Spec.Containers {
+			out.Spec.Containers[i].Name = c.Name
+			out.Spec.Containers[i].Image = c.Image
+		}
+	}
+	out.Status.Phase = string(p.Status.Phase)
+	out.Status.PodIP = p.Status.PodIP
+	if len(p.Status.PodIPs) > 0 {
+		out.Status.PodIPs = make([]struct {
+			IP string `json:"ip"`
+		}, len(p.Status.PodIPs))
+		for i, ip := range p.Status.PodIPs {
+			out.Status.PodIPs[i].IP = ip.IP
+		}
+	}
+	if len(p.Status.Conditions) > 0 {
+		out.Status.Conditions = make([]struct {
+			Type   string `json:"type"`
+			Status string `json:"status"`
+		}, len(p.Status.Conditions))
+		for i, cond := range p.Status.Conditions {
+			out.Status.Conditions[i].Type = string(cond.Type)
+			out.Status.Conditions[i].Status = string(cond.Status)
+		}
+	}
+	return out
+}
+
+func convertCoreReplicaSetToReleaseEvidence(rs *appsv1.ReplicaSet) kubeReleaseReplicaSetEvidence {
+	var out kubeReleaseReplicaSetEvidence
+	out.Metadata.UID = string(rs.UID)
+	out.Metadata.ResourceVersion = rs.ResourceVersion
+	out.Metadata.Name = rs.Name
+	out.Metadata.Namespace = rs.Namespace
+	if rs.DeletionTimestamp != nil && !rs.DeletionTimestamp.IsZero() {
+		out.Metadata.DeletionTimestamp = rs.DeletionTimestamp.UTC().Format(time.RFC3339)
+	}
+	if len(rs.Labels) > 0 {
+		out.Metadata.Labels = cloneStringMap(rs.Labels)
+	}
+	if rs.Annotations != nil {
+		out.Metadata.Annotations.ReleaseKey = rs.Annotations["fugue.pro/release-key"]
+	}
+	if len(rs.OwnerReferences) > 0 {
+		out.Metadata.OwnerReferences = make([]releaseproof.OwnerReference, len(rs.OwnerReferences))
+		for i, ref := range rs.OwnerReferences {
+			out.Metadata.OwnerReferences[i] = releaseproof.OwnerReference{
+				APIVersion: ref.APIVersion,
+				Kind:       ref.Kind,
+				Name:       ref.Name,
+				UID:        string(ref.UID),
+				Controller: ref.Controller,
+			}
+		}
+	}
+	if len(rs.Spec.Template.Labels) > 0 {
+		out.Spec.Template.Metadata.Labels = cloneStringMap(rs.Spec.Template.Labels)
+	}
+	if rs.Spec.Template.Annotations != nil {
+		out.Spec.Template.Metadata.Annotations.ReleaseKey = rs.Spec.Template.Annotations["fugue.pro/release-key"]
+	}
+	return out
 }

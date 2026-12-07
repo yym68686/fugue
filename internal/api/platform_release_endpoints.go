@@ -20,6 +20,11 @@ type kubeReleaseReplicaSetEvidence = releaseproof.ReplicaSet
 type kubeReleasePodEvidence = releaseproof.Pod
 
 func (c *managedAppStatusClient) captureReleaseEndpointOwners(ctx context.Context, snapshot *managedAppKubeSnapshot) error {
+	if c != nil && c.shared {
+		if cachedPods, ok, err := sharedAPIKubeReadInformer.readReleasePods(); err == nil && ok {
+			return c.indexReleaseEndpointOwners(ctx, snapshot, cachedPods)
+		}
+	}
 	pods, err := listTypedKubeResources[kubeReleasePodEvidence](ctx, c, "/api/v1/pods")
 	if err != nil {
 		return err
@@ -74,6 +79,12 @@ func (c *managedAppStatusClient) indexReleaseEndpointOwners(ctx context.Context,
 		group.Go(func() error {
 			if err := readCtx.Err(); err != nil {
 				return err
+			}
+			if c != nil && c.shared {
+				if cachedRS, found, ready := sharedAPIKubeReadInformer.getReleaseReplicaSet(ref.namespace, ref.name); ready && found {
+					replicas[index] = cachedRS
+					return nil
+				}
 			}
 			path := "/apis/apps/v1/namespaces/" + url.PathEscape(ref.namespace) + "/replicasets/" + url.PathEscape(ref.name)
 			var rs kubeReleaseReplicaSetEvidence

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"net/http"
 	"net/netip"
@@ -82,14 +83,9 @@ func (s *Server) handleGetPlatformConsumerPassiveASN(w http.ResponseWriter, r *h
 		httpx.WriteError(w, http.StatusServiceUnavailable, "DNS observation assignment changed")
 		return
 	}
-	signed, err := passiveasn.Sign(publication, s.bundleKeyring())
-	if err != nil {
-		httpx.WriteError(w, http.StatusServiceUnavailable, "passive ASN signature unavailable")
-		return
-	}
-	raw, err := json.Marshal(signed)
+	raw, err := s.marshalSignedPassiveASNPublication(publication)
 	if err != nil || len(raw) > 4<<20 {
-		httpx.WriteError(w, http.StatusServiceUnavailable, "passive ASN publication exceeds bound")
+		httpx.WriteError(w, http.StatusServiceUnavailable, "passive ASN signature unavailable")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -283,4 +279,65 @@ func passiveASNServingReady(proofs map[string]passiveASNDNSProof, policies []pla
 	return seen[claims.NodeID] && proof.ScopeKey == claims.ScopeKey && proof.PodUID == passiveASNDNSPodUID(claims) &&
 		current.ArtifactID == a.ArtifactID && current.Digest == a.ContentHash &&
 		current.ReleaseSetID == a.ReleaseSetID && current.FencingToken == a.FencingToken
+}
+
+const passiveASNSignedCacheLimit = 32
+
+var passiveASNSignedCache struct {
+	mu      sync.RWMutex
+	entries map[[32]byte][]byte
+	order   [][32]byte
+}
+
+func (s *Server) marshalSignedPassiveASNPublication(publication passiveasn.Publication) ([]byte, error) {
+	keyring := s.bundleKeyring()
+	pubRaw, err := json.Marshal(publication)
+	if err != nil {
+		return nil, err
+	}
+	h := sha256.New()
+	_, _ = h.Write([]byte("passive-asn-signed/v1\x00"))
+	_, _ = h.Write([]byte(keyring.PrimaryKeyID))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(keyring.PrimaryKey))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(keyring.PreviousKeyID))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(keyring.PreviousKey))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write(pubRaw)
+	var key [32]byte
+	h.Sum(key[:0])
+
+	passiveASNSignedCache.mu.RLock()
+	cached, ok := passiveASNSignedCache.entries[key]
+	passiveASNSignedCache.mu.RUnlock()
+	if ok {
+		return cached, nil
+	}
+
+	signed, err := passiveasn.Sign(publication, keyring)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(signed)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) <= 4<<20 {
+		passiveASNSignedCache.mu.Lock()
+		if passiveASNSignedCache.entries == nil {
+			passiveASNSignedCache.entries = make(map[[32]byte][]byte, passiveASNSignedCacheLimit)
+		}
+		if _, exists := passiveASNSignedCache.entries[key]; !exists {
+			if len(passiveASNSignedCache.order) >= passiveASNSignedCacheLimit {
+				delete(passiveASNSignedCache.entries, passiveASNSignedCache.order[0])
+				passiveASNSignedCache.order = passiveASNSignedCache.order[1:]
+			}
+			passiveASNSignedCache.entries[key] = raw
+			passiveASNSignedCache.order = append(passiveASNSignedCache.order, key)
+		}
+		passiveASNSignedCache.mu.Unlock()
+	}
+	return raw, nil
 }

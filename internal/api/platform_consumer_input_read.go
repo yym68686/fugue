@@ -52,7 +52,7 @@ func dnsSourceInputReadSelections(snapshot model.PlatformDNSRouteSourceSnapshot)
 // turn a valid serving-only request into a blanket outage. A fresh resolver,
 // including a fresh immutable-body cache, then rechecks ordinary authority.
 func (s *Server) checkConsumerInputReads(ctx context.Context, claims platformcontrol.PlatformComponentIdentityClaims, selected []consumerArtifactLookup, read func(string) (model.PlatformArtifact, error), servingOnly bool) error {
-	return s.checkConsumerInputReadsWithLoader(ctx, claims, selected, read, servingOnly, s.store.GetPlatformArtifact)
+	return s.checkConsumerInputReadsWithLoader(ctx, claims, selected, read, servingOnly, s.store.NewPlatformArtifactReadOnlySessionContext(ctx))
 }
 
 func (s *Server) checkConsumerInputReadsWithLoader(ctx context.Context, claims platformcontrol.PlatformComponentIdentityClaims, selected []consumerArtifactLookup, read func(string) (model.PlatformArtifact, error), servingOnly bool, load func(string) (model.PlatformArtifact, error)) error {
