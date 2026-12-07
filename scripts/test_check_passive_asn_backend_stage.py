@@ -11,6 +11,48 @@ ADMISSION_UID = "11111111-1111-1111-1111-111111111111"
 
 
 class BackendStageTest(unittest.TestCase):
+    def test_optional_signed_acme_projection_is_dns_only_and_does_not_change_the_network(self):
+        previous, declaration, ds, pods, policies, account, issuer, trust, binding = self.admitted_fixture()
+        args = (ds, pods, policies, account, issuer, trust, binding)
+        baseline, _ = stage.plan(previous, declaration, *args)
+        reader = {"configMap": "isolated-acme", "publicKey": "YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE="}
+        with_reader = {**declaration, "platformACMEReader": reader}
+        proposed, _ = stage.plan(previous, with_reader, *args)
+        spec = next(obj for obj in proposed["items"] if obj["kind"] == "DaemonSet")["spec"]["template"]["spec"]
+        dns, renewer = spec["containers"]
+        self.assertIn({"name": "FUGUE_DNS_PLATFORM_ACME_PUBLIC_KEY", "value": reader["publicKey"]}, dns["env"])
+        self.assertEqual([v["configMap"] for v in spec["volumes"] if v["name"] == stage.ACME_VOLUME], [{
+            "name": reader["configMap"], "optional": True, "items": [{"key": stage.ACME_KEY, "path": stage.ACME_KEY}]}])
+        self.assertNotIn(stage.ACME_VOLUME, {m["name"] for m in renewer["volumeMounts"]})
+        self.assertEqual([o for o in baseline["items"] if o["kind"] != "DaemonSet"],
+                         [o for o in proposed["items"] if o["kind"] != "DaemonSet"])
+        for invalid in ({**with_reader, "role": "front"}, {**with_reader, "platformACMEReader": {**reader, "publicKey": "not-a-key"}}):
+            with self.assertRaisesRegex(ValueError, "isolated platform ACME"):
+                stage.load_declaration(invalid)
+        dns["env"].append({"name": "FUGUE_DNS_UNREVIEWED", "value": "true"})
+        with self.assertRaisesRegex(ValueError, "beyond the reviewed diagnostic wiring"):
+            stage.verify(previous, proposed, with_reader, *args)
+        prior = previous["items"][0]["spec"]["template"]["spec"]
+        prior["volumes"] = [{"name": "aliased", "projected": {"sources": [{"configMap": {"name": reader["configMap"]}}]}}]
+        with self.assertRaisesRegex(ValueError, "conflicts"):
+            stage.plan(previous, with_reader, *args)
+
+    def test_acme_projection_must_not_share_active_objects_or_signer(self):
+        reader = {"configMap": "standby-map", "publicKey": "public-key"}
+        incumbent = {"workload": "current", "workload_uid": "current-uid", "config_map": "current-map"}
+        config = {"schema": "fugue.platform-acme-readers/v1", "namespace": "system",
+                  "public_key": "public-key", "readers": [incumbent]}
+        stage.verify_acme_standby(reader, config, "system", "standby", "other-uid", {"items": []})
+        for row, active, existing in [
+            ({**reader, "publicKey": "other-key"}, config, {"items": []}),
+            ({**reader, "configMap": incumbent["config_map"]}, config, {"items": []}),
+            (reader, {**config, "readers": [{**incumbent, "workload_uid": "other-uid"}]}, {"items": []}),
+            (reader, config, {"items": [{}]}),
+            (reader, config, {"items": [], "metadata": {"continue": "token"}}),
+        ]:
+            with self.assertRaisesRegex(ValueError, "unused private projection"):
+                stage.verify_acme_standby(row, active, "system", "standby", "other-uid", existing)
+
     def fixture(self, role):
         previous = fixture.fixture()
         base, account, _ = previous["items"]

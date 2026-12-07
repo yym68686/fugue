@@ -1,6 +1,7 @@
 """Verify the proposed dormant backend wiring against its live predecessor."""
 
 import argparse
+import base64
 from copy import deepcopy
 import hashlib
 import json
@@ -13,6 +14,7 @@ from scripts import deploy_passive_asn_enrollment as enrollment
 from scripts import passive_asn_backend_policy as network
 from scripts import prepare_passive_asn_server_diagnostics as wiring
 from scripts import prestage_passive_asn_front_accounts as accounts
+from scripts.publish_platform_acme_lease import FILE as ACME_FILE, KEY as ACME_KEY
 from scripts.prepare_observation_worker_diagnostic_wiring import DNS_NAME
 from scripts.provision_observation_worker_database import UID
 from scripts.verify_observation_writer_handoff import COMMIT, matches
@@ -24,6 +26,8 @@ ISSUER = "fugue-observation-identity"
 TRUST = ISSUER + "-r1"
 SHA256 = re.compile(r"[0-9a-f]{64}")
 ACCOUNT_BASELINE = "fugue.passive-asn-front-account-baseline/v1"
+ACTIVE_ACME_READERS = Path("deploy/environments/production/platform-wildcard/readers-active.json")
+ACME_VOLUME = "platform-acme-txt"
 
 
 def verify_prestaged_account(account, namespace, workload, workload_uid, uid):
@@ -98,6 +102,15 @@ def load_declaration(declaration):
     schema = declaration.get("schema")
     if schema == "fugue.passive-asn-backend-stage/v2":
         fields.update(("issuerImage", "issuerBinding"))
+        if "platformACMEReader" in declaration:
+            reader = declaration["platformACMEReader"]
+            if (declaration.get("role") != "dns" or not isinstance(reader, dict)
+                    or reader.keys() != {"configMap", "publicKey"} or not matches(reader["configMap"], DNS_NAME)
+                    or not isinstance(reader["publicKey"], str)
+                    or not re.fullmatch(r"[A-Za-z0-9+/]{43}=", reader["publicKey"])
+                    or len(base64.b64decode(reader["publicKey"], validate=True)) != 32):
+                raise ValueError("invalid isolated platform ACME DNS reader")
+            fields.add("platformACMEReader")
         if "prestageAccountUID" in declaration:
             if declaration.get("role") != "front" or not matches(declaration["prestageAccountUID"], UID):
                 raise ValueError("invalid prestaged Front account UID")
@@ -138,6 +151,36 @@ def verify_issuer_binding(binding, name, digest, namespace, workload, workload_u
                 for row in entries)):
         raise ValueError("diagnostic backend is already admitted or the issuer binding is invalid")
     return metadata["uid"]
+
+
+def add_acme_reader(spec, reader):
+    """Project signed TXT into DNS only; provisioning is a separate lane."""
+    server = spec["containers"][0]
+    mount_path = ACME_FILE.rsplit("/", 1)[0]
+    env_names = ("FUGUE_DNS_PLATFORM_ACME_LEASE_FILE", "FUGUE_DNS_PLATFORM_ACME_PUBLIC_KEY")
+    if (any(e["name"] in env_names for e in server.get("env", ()))
+            or any(m["name"] == ACME_VOLUME or m["mountPath"].rstrip("/") == mount_path
+                   or m["mountPath"].startswith(mount_path + "/")
+                   or mount_path.startswith(m["mountPath"].rstrip("/") + "/")
+                   for m in server.get("volumeMounts", ()))
+            or any(v["name"] == ACME_VOLUME or v.get("configMap", {}).get("name") == reader["configMap"]
+                   or any(row.get("configMap", {}).get("name") == reader["configMap"]
+                          for row in v.get("projected", {}).get("sources", ())) for v in spec.get("volumes", ()))):
+        raise ValueError("platform ACME projection conflicts with existing DNS mounts or environment")
+    server.setdefault("env", []).extend([{"name": env_names[0], "value": ACME_FILE},
+                                         {"name": env_names[1], "value": reader["publicKey"]}])
+    server.setdefault("volumeMounts", []).append({"name": ACME_VOLUME, "mountPath": mount_path, "readOnly": True})
+    spec.setdefault("volumes", []).append({"name": ACME_VOLUME, "configMap": {
+        "name": reader["configMap"], "optional": True, "items": [{"key": ACME_KEY, "path": ACME_KEY}]}})
+
+
+def verify_acme_standby(reader, active, namespace, workload, workload_uid, existing):
+    if (active.get("schema") != "fugue.platform-acme-readers/v1" or active.get("namespace") != namespace
+            or active.get("public_key") != reader["publicKey"] or not active.get("readers")
+            or existing["items"] or existing.get("metadata", {}).get("continue")
+            or any(row["workload"] == workload or row["workload_uid"] == workload_uid
+                   or row["config_map"] == reader["configMap"] for row in active["readers"])):
+        raise ValueError("platform ACME standby requires the current signer and an unused private projection")
 
 
 def plan(previous, declaration, daemonset, pods, policies, account, issuer, trust, binding=None):
@@ -213,6 +256,9 @@ def plan(previous, declaration, daemonset, pods, policies, account, issuer, trus
     expected = wiring.prepare(expected, kind="DaemonSet", workload=workload, container=CONTAINERS[role],
                               role=role, account=workload, renewer_image=declaration["renewerImage"],
                               trust=TRUST, origin=f"https://{ISSUER}.{namespace}.svc:8443")
+    if (reader := declaration.get("platformACMEReader")) is not None:
+        target_spec = next(obj for obj in expected["items"] if obj["kind"] == "DaemonSet")
+        add_acme_reader(target_spec["spec"]["template"]["spec"], reader)
     target = deepcopy(next(obj for obj in expected["items"] if obj["kind"] == "DaemonSet"))
     target["metadata"]["uid"] = meta["uid"]
     policy = network.plan(target, policies, pods, role=role)
@@ -265,6 +311,7 @@ def observe(previous, forward, declaration, namespace, workload, *, read=invento
         return read("get", resource, name, "-n", namespace, "-o", "json")
 
     def snapshot():
+        daemonset = get("daemonset", workload)
         pod_list = read("get", "pods", "-n", namespace, "-o", "json")
         policy_list = read("get", "networkpolicies", "-n", namespace, "-o", "json")
         if any(obj.get("metadata", {}).get("continue") for obj in (pod_list, policy_list)):
@@ -275,7 +322,12 @@ def observe(previous, forward, declaration, namespace, workload, *, read=invento
                                 "--field-selector=metadata.name=" + workload, "-o", "json")
         if service_accounts.get("metadata", {}).get("continue") or len(service_accounts["items"]) > 1:
             raise ValueError("diagnostic ServiceAccount inventory is ambiguous")
-        return verify(previous, forward, declaration, get("daemonset", workload), pod_list["items"], policy_list["items"],
+        if (reader := declaration.get("platformACMEReader")) is not None:
+            existing = read("get", "configmaps", "-n", namespace,
+                            "--field-selector=metadata.name=" + reader["configMap"], "-o", "json")
+            verify_acme_standby(reader, json.loads(ACTIVE_ACME_READERS.read_text()), namespace,
+                                workload, daemonset["metadata"]["uid"], existing)
+        return verify(previous, forward, declaration, daemonset, pod_list["items"], policy_list["items"],
                       next(iter(service_accounts["items"]), None), get("deployment", ISSUER), get("configmap", TRUST),
                       get("configmap", binding_name) if binding_digest is not None else None)
 

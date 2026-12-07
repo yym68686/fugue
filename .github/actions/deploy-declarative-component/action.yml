@@ -206,6 +206,7 @@ runs:
           test -f "$transport_guard" && test ! -L "$transport_guard"
           git fetch origin main
           git diff --exit-code HEAD origin/main -- "$dir" deploy/releases/observation-identity \
+            deploy/environments/production/platform-wildcard/readers-active.json \
             .github/actions/deploy-declarative-component/action.yml scripts/check_passive_asn_backend_stage.py \
             scripts/test_check_passive_asn_backend_stage.py scripts/test_passive_asn_backend_policy.py \
             scripts/test_prestage_passive_asn_front_accounts.py \
@@ -213,7 +214,7 @@ runs:
             scripts/passive_asn_backend_policy.py scripts/prepare_passive_asn_server_diagnostics.py \
             scripts/prepare_observation_worker_diagnostic_wiring.py scripts/prestage_passive_asn_front_accounts.py \
             scripts/check_unselected_dns_roll.py scripts/check_unselected_front_roll.py \
-            scripts/deploy_passive_asn_enrollment.py scripts/verify_observation_worker_enrollment.py
+            scripts/deploy_passive_asn_enrollment.py scripts/verify_observation_worker_enrollment.py scripts/publish_platform_acme_lease.py
           target="$(jq -er --arg id "$COMPONENT" '.releases[]|select(.component==$id)|.workload.name' "$PLAN")"
           ns="$(jq -er --arg id "$COMPONENT" '.releases[]|select(.component==$id)|.workload.namespace' "$PLAN")"
           lkg="$(mktemp "$RUNNER_TEMP/fugue-diagnostic-backend-lkg.XXXXXXXX")"

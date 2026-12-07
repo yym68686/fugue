@@ -309,6 +309,11 @@ unselected workload with pinned process images and matching release metadata.
 A Service selection, including a diagnostic-only listener, is not an idle
 slot. The receipt does not authorize rollout, publish an ACME challenge or
 replace the subsequent exact predecessor and wire checks.
+An isolated DNS stage can add the diagnostic sidecar and a distinct optional
+signed ACME projection in the same standby rollout. The staging verifier
+requires the current public signer and an unused ConfigMap name. Only the DNS
+container mounts it; staging does not create the ConfigMap, issue a challenge,
+admit the diagnostic identity or change either public Service.
 
 After serving fleet admission is proven, request a single comparison with a
 separate declaration-only push to `deploy/environments/production/passive-asn-trial/comparison.json`.
