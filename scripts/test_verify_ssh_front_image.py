@@ -25,7 +25,11 @@ class SSHFrontArtifactTest(unittest.TestCase):
                 identity = (resource['metadata']['namespace'], resource['spec']['serviceAccountName'])
                 self.assertIn(identity, available)
                 self.assertIs(resource['spec']['automountServiceAccountToken'], False)
-        self.assertEqual(len([item for item in resources if item['kind'] == 'Pod']), 2)
+        pods = {item['metadata']['name']: item for item in resources if item['kind'] == 'Pod'}
+        self.assertEqual(set(pods), {'previous', 'candidate', 'successor'})
+        self.assertIs(pods['previous']['spec']['hostNetwork'], True)
+        self.assertIs(pods['candidate']['spec']['hostNetwork'], False)
+        self.assertIs(pods['successor']['spec']['hostNetwork'], False)
 
     def test_requires_exact_front_entrypoint_source_and_platform(self):
         source='a'*40

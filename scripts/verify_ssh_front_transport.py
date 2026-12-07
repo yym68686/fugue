@@ -53,7 +53,7 @@ def echo_pod(name, namespace, node, host_network, port):
 
 def fixture_resources(namespace, node, port):
     account = 'transport-witness'
-    pods = [echo_pod('previous', namespace, node, True, port), echo_pod('candidate', namespace, node, False, port)]
+    pods = [echo_pod('previous', namespace, node, True, port), echo_pod('candidate', namespace, node, False, port), echo_pod('successor', namespace, node, False, port)]
     for pod in pods:
         pod['spec']['serviceAccountName'] = account
     return [
@@ -129,15 +129,34 @@ def verify():
             candidate = select_path('candidate')
             previous.exchange('after-selection','previous')
             candidate.exchange('after-selection','candidate')
+
+            # Production upgrades replace a selected Pod-network frontend,
+            # not just a legacy host listener. Keep the public Service and its
+            # ports in place and prove that only new streams change executor.
+            successor_spec = dict(selected,selector={'fixture':'successor'})
+            replace(successor_spec)
+            successor = select_path('successor')
+            previous.exchange('after-handoff','previous')
+            candidate.exchange('after-handoff','candidate')
+            successor.exchange('after-handoff','successor')
+            replace(selected)
+            rollback = select_path('candidate')
+            previous.exchange('after-selector-rollback','previous')
+            candidate.exchange('after-selector-rollback','candidate')
+            successor.exchange('after-selector-rollback','successor')
+            rollback.exchange('after-selector-rollback','candidate')
+
             replace(baseline['spec'])
             restored = select_path('previous')
             previous.exchange('after-compensation','previous')
             candidate.exchange('after-compensation','candidate')
+            successor.exchange('after-compensation','successor')
+            rollback.exchange('after-compensation','candidate')
             restored.exchange('after-compensation','previous')
             pods = json.loads(run(kube+['get','pods','-n',namespace,'-o','json']))['items']
             if any(status.get('restartCount')!=0 for pod in pods for status in pod['status']['containerStatuses']):
                 raise ValueError('transport test restarted an executor')
-            return {'schema':'fugue.ssh-front-transport-receipt/v1','verified':True,'checks':['host-network-predecessor','pod-network-candidate','external-address-local-endpoint','new-connection-selection','established-connection-preservation','compensation-preserves-both-streams','zero-executor-restarts'],'elapsed_seconds':round(time.monotonic()-started,2)}
+            return {'schema':'fugue.ssh-front-transport-receipt/v1','verified':True,'checks':['host-network-predecessor','pod-network-candidate','external-address-local-endpoint','new-connection-selection','established-connection-preservation','compensation-preserves-both-streams','serving-selector-handoff','serving-selector-rollback','zero-executor-restarts'],'elapsed_seconds':round(time.monotonic()-started,2)}
         finally:
             for connection in connections:
                 connection.close()
