@@ -1254,6 +1254,15 @@ func (c *kubeClient) listEndpointSlicesForService(ctx context.Context, namespace
 	return items, err
 }
 
+func (c *kubeClient) listEndpointSlicesForServiceObserved(ctx context.Context, namespace, serviceName string) ([]kubeEndpointSlice, error) {
+	if c.shared {
+		if items, ok, err := sharedControllerKubeReadInformer.listEndpointSlicesForService(c.effectiveNamespace(namespace), serviceName); ok && err == nil {
+			return items, nil
+		}
+	}
+	return c.listEndpointSlicesForService(ctx, namespace, serviceName)
+}
+
 // listEndpointSlicesForServiceWithAvailability distinguishes an unavailable
 // API group (404) from a failed/forbidden query. Callers that make a safety
 // decision must not treat RBAC, transport, or decode failures as an empty

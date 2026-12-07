@@ -99,6 +99,43 @@ func storeReplayablePhysicalHistoryCache(key replayablePhysicalHistoryCacheKey, 
 	replayablePhysicalHistoryCache.order = append(replayablePhysicalHistoryCache.order, key)
 }
 
+func prewarmReplayablePhysicalHistoryMeta(raw json.RawMessage, hostname string, receipt edgequality.Receipt, selection *model.DNSPhysicalSelection) {
+	if len(raw) == 0 || len(raw) > 8<<20 || selection == nil || hostname == "" {
+		return
+	}
+	if edgequality.DNSHostname(receipt.Snapshot) != hostname ||
+		receipt.Snapshot.Policy.Version == "network-only-experiment-v1" {
+		return
+	}
+	key := replayablePhysicalHistoryCacheKey{digest: sha256.Sum256(raw), hostname: hostname}
+	if selection.BusinessAllocation != nil {
+		storeReplayablePhysicalHistoryCache(key, replayablePhysicalHistoryCacheValue{})
+		return
+	}
+	var at time.Time
+	var ok bool
+	if selection.QualityState == "measured" {
+		at = selection.CapturedAt
+		if selection.QualityObservedAt != nil {
+			at = *selection.QualityObservedAt
+		}
+		ok = true
+	} else if h := receipt.Snapshot.HistoricalEvidence; h != nil && receipt.Result.History != nil && edgequality.ValidateHistoricalEvidence(receipt.Snapshot) == nil {
+		at = receipt.Result.History.ObservedAt
+		ok = true
+	} else if len(receipt.Snapshot.ServiceReceipts) == 0 {
+		storeReplayablePhysicalHistoryCache(key, replayablePhysicalHistoryCacheValue{})
+		return
+	} else {
+		return
+	}
+	val := replayablePhysicalHistoryCacheValue{ok: ok, at: at}
+	if ok {
+		val.selectionDigest, _ = platformconfig.Digest(selection)
+	}
+	storeReplayablePhysicalHistoryCache(key, val)
+}
+
 func replayablePhysicalHistoryMeta(raw json.RawMessage, hostname string) (time.Time, string, bool) {
 	if len(raw) == 0 || len(raw) > 8<<20 {
 		return time.Time{}, "", false

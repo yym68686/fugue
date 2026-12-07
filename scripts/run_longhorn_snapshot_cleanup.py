@@ -96,6 +96,7 @@ class Queue:
                        (state, str(reason)[:512], due, increment, *key))
 
     def defer_volume(self, volume, reason, due):
+        """Defer queued sibling snapshots on the same blocked volume until due."""
         with self.transaction() as db:
             db.execute("""UPDATE jobs SET state='retry',reason=?,due=?
                 WHERE volume=? AND state IN ('pending','retry') AND due<?""",

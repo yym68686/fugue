@@ -347,7 +347,7 @@ func (s *Service) sampleManagedAppReadyEndpoints(ctx context.Context, client *ku
 		return
 	}
 	serviceName := runtime.RuntimeAppServiceName(app)
-	slices, err := client.listEndpointSlicesForService(ctx, namespace, serviceName)
+	slices, err := client.listEndpointSlicesForServiceObserved(ctx, namespace, serviceName)
 	if err != nil {
 		if s.Logger != nil {
 			s.Logger.Printf("list endpoint slices app=%s service=%s failed: %v", app.ID, serviceName, err)

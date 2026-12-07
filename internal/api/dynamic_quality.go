@@ -273,6 +273,7 @@ func (s *Server) refreshDynamicQualityBatch(ctx context.Context, work []dynamicQ
 		}
 		captureBudget = s.withPhysicalQualityBatchSnapshot(captureBudget, needContinuity)
 	}
+	prefetchedAnswers := s.prefetchPhysicalDNSAnswersByNode(captureBudget, work, consumers, policy.RefreshConcurrency)
 	completed := dynamicquality.CaptureJobs(captureBudget, work, policy.RefreshConcurrency, func(captureContext context.Context, job dynamicQualityJob) {
 		entry := dynamicQualityEntry{Attempted: time.Now().UTC()}
 		s.dynamicQuality.Started(job.Key, entry.Attempted)
@@ -284,14 +285,22 @@ func (s *Server) refreshDynamicQualityBatch(ctx context.Context, work []dynamicQ
 			return
 		}
 		entry.ContextDigest = contextDigest
-		answer, captureErr := s.observePhysicalDNSAnswer(captureContext, consumers, job.NodeID, job.Route.Hostname)
+		answer, captureErr, prefetched := prefetchedAnswers.lookup(job.Key)
+		if !prefetched {
+			answer, captureErr = s.observePhysicalDNSAnswer(captureContext, consumers, job.NodeID, job.Route.Hostname)
+		}
 		if captureErr == nil {
 			receipt, readErr := s.captureDynamicQualityEvidence(captureContext, job, answer)
 			captureErr = readErr
 			if captureErr == nil {
-				entry.Compiled.Selection, entry.Compiled.ProofFreshUntil, captureErr = compileBoundPhysicalQualitySelectionWithDeadline(receipt, time.Now().UTC())
+				compiledAt := time.Now().UTC()
+				entry.Compiled.Selection, entry.Compiled.ProofFreshUntil, captureErr = compileBoundPhysicalQualitySelectionWithDeadline(receipt, compiledAt)
 				if captureErr == nil {
 					entry.Compiled.Evidence, captureErr = marshalCanonicalPhysicalEvidence(receipt)
+					if captureErr == nil {
+						prewarmVerifiedPhysicalSelection(entry.Compiled.Evidence, receipt, entry.Compiled.Selection, entry.Compiled.ProofFreshUntil, compiledAt)
+						prewarmReplayablePhysicalHistoryMeta(entry.Compiled.Evidence, job.Route.Hostname, receipt, entry.Compiled.Selection)
+					}
 				}
 			}
 		}

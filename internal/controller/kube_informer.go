@@ -12,6 +12,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -19,6 +20,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	appsv1listers "k8s.io/client-go/listers/apps/v1"
 	corev1listers "k8s.io/client-go/listers/core/v1"
+	discoveryv1listers "k8s.io/client-go/listers/discovery/v1"
 	networkingv1listers "k8s.io/client-go/listers/networking/v1"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
@@ -42,6 +44,7 @@ type controllerKubeReadInformer struct {
 	serviceSynced       cache.InformerSynced
 	networkPolicySynced cache.InformerSynced
 	replicaSetSynced    cache.InformerSynced
+	endpointSliceSynced cache.InformerSynced
 
 	nodeLister          corev1listers.NodeLister
 	podLister           corev1listers.PodLister
@@ -49,6 +52,7 @@ type controllerKubeReadInformer struct {
 	serviceLister       corev1listers.ServiceLister
 	networkPolicyLister networkingv1listers.NetworkPolicyLister
 	replicaSetLister    appsv1listers.ReplicaSetLister
+	endpointSliceLister discoveryv1listers.EndpointSliceLister
 }
 
 var sharedControllerKubeReadInformer controllerKubeReadInformer
@@ -141,6 +145,7 @@ func (k *controllerKubeReadInformer) start(ctx context.Context) {
 	serviceInf := factory.Core().V1().Services()
 	networkPolicyInf := factory.Networking().V1().NetworkPolicies()
 	replicaSetInf := factory.Apps().V1().ReplicaSets()
+	endpointSliceInf := factory.Discovery().V1().EndpointSlices()
 
 	k.nodeLister = nodeInf.Lister()
 	k.podLister = podInf.Lister()
@@ -148,6 +153,7 @@ func (k *controllerKubeReadInformer) start(ctx context.Context) {
 	k.serviceLister = serviceInf.Lister()
 	k.networkPolicyLister = networkPolicyInf.Lister()
 	k.replicaSetLister = replicaSetInf.Lister()
+	k.endpointSliceLister = endpointSliceInf.Lister()
 
 	k.nodeSynced = nodeInf.Informer().HasSynced
 	k.podSynced = podInf.Informer().HasSynced
@@ -155,6 +161,7 @@ func (k *controllerKubeReadInformer) start(ctx context.Context) {
 	k.serviceSynced = serviceInf.Informer().HasSynced
 	k.networkPolicySynced = networkPolicyInf.Informer().HasSynced
 	k.replicaSetSynced = replicaSetInf.Informer().HasSynced
+	k.endpointSliceSynced = endpointSliceInf.Informer().HasSynced
 
 	runCtx, cancel := context.WithCancel(ctx)
 	stopCh := make(chan struct{})
@@ -211,6 +218,12 @@ func (k *controllerKubeReadInformer) replicaSetsReady() bool {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	return k.started && k.replicaSetSynced != nil && k.replicaSetSynced()
+}
+
+func (k *controllerKubeReadInformer) endpointSlicesReady() bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.started && k.endpointSliceSynced != nil && k.endpointSliceSynced()
 }
 
 func parseInformerSelector(raw string) (labels.Selector, bool) {
@@ -998,6 +1011,63 @@ func convertCoreContainerState(st corev1.ContainerState) kubeRuntimeState {
 			ExitCode:   int(st.Terminated.ExitCode),
 			StartedAt:  started,
 			FinishedAt: finished,
+		}
+	}
+	return out
+}
+
+func (k *controllerKubeReadInformer) listEndpointSlicesForService(namespace, serviceName string) ([]kubeEndpointSlice, bool, error) {
+	if !k.endpointSlicesReady() {
+		return nil, false, nil
+	}
+	serviceName = strings.TrimSpace(serviceName)
+	if serviceName == "" {
+		return nil, false, nil
+	}
+	sel := labels.SelectorFromSet(labels.Set{discoveryv1.LabelServiceName: serviceName})
+	k.mu.Lock()
+	lister := k.endpointSliceLister
+	k.mu.Unlock()
+	items, err := lister.EndpointSlices(strings.TrimSpace(namespace)).List(sel)
+	if err != nil {
+		return nil, false, err
+	}
+	out := make([]kubeEndpointSlice, 0, len(items))
+	for _, item := range items {
+		if item == nil {
+			continue
+		}
+		out = append(out, convertDiscoveryEndpointSliceToControllerEndpointSlice(item))
+	}
+	return out, true, nil
+}
+
+func convertDiscoveryEndpointSliceToControllerEndpointSlice(slice *discoveryv1.EndpointSlice) kubeEndpointSlice {
+	var out kubeEndpointSlice
+	out.Metadata.Name = slice.Name
+	if len(slice.Labels) > 0 {
+		out.Metadata.Labels = cloneControllerStringMap(slice.Labels)
+	}
+	if len(slice.Endpoints) > 0 {
+		out.Endpoints = make([]kubeEndpoint, len(slice.Endpoints))
+		for i, ep := range slice.Endpoints {
+			var dst kubeEndpoint
+			if len(ep.Addresses) > 0 {
+				dst.Addresses = append([]string(nil), ep.Addresses...)
+			}
+			if ep.Conditions.Ready != nil {
+				v := *ep.Conditions.Ready
+				dst.Conditions.Ready = &v
+			}
+			if ep.Conditions.Serving != nil {
+				v := *ep.Conditions.Serving
+				dst.Conditions.Serving = &v
+			}
+			if ep.Conditions.Terminating != nil {
+				v := *ep.Conditions.Terminating
+				dst.Conditions.Terminating = &v
+			}
+			out.Endpoints[i] = dst
 		}
 	}
 	return out

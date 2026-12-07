@@ -6,6 +6,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -264,5 +265,39 @@ func TestCRDNotFoundCacheRespectsTTL(t *testing.T) {
 	now = now.Add(6 * time.Minute)
 	if cache.isAbsent(key) {
 		t.Fatal("expected expired entry to return false")
+	}
+}
+
+func TestConvertDiscoveryEndpointSliceToControllerEndpointSlice(t *testing.T) {
+	ready := true
+	serving := true
+	terminating := false
+	in := &discoveryv1.EndpointSlice{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:   "svc-demo-abcde",
+			Labels: map[string]string{discoveryv1.LabelServiceName: "svc-demo"},
+		},
+		Endpoints: []discoveryv1.Endpoint{
+			{
+				Addresses: []string{"10.0.0.12"},
+				Conditions: discoveryv1.EndpointConditions{
+					Ready:       &ready,
+					Serving:     &serving,
+					Terminating: &terminating,
+				},
+			},
+		},
+	}
+	out := convertDiscoveryEndpointSliceToControllerEndpointSlice(in)
+	if out.Metadata.Name != "svc-demo-abcde" || out.Metadata.Labels[discoveryv1.LabelServiceName] != "svc-demo" {
+		t.Fatalf("unexpected metadata: %+v", out.Metadata)
+	}
+	if len(out.Endpoints) != 1 || len(out.Endpoints[0].Addresses) != 1 || out.Endpoints[0].Addresses[0] != "10.0.0.12" {
+		t.Fatalf("unexpected endpoints: %+v", out.Endpoints)
+	}
+	if out.Endpoints[0].Conditions.Ready == nil || !*out.Endpoints[0].Conditions.Ready ||
+		out.Endpoints[0].Conditions.Serving == nil || !*out.Endpoints[0].Conditions.Serving ||
+		out.Endpoints[0].Conditions.Terminating == nil || *out.Endpoints[0].Conditions.Terminating {
+		t.Fatalf("unexpected endpoint conditions: %+v", out.Endpoints[0].Conditions)
 	}
 }

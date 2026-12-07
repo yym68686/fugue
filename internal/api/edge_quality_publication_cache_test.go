@@ -78,3 +78,30 @@ func TestDecodeManagedAppCachedRefreshesOnResourceVersionChange(t *testing.T) {
 		t.Fatalf("expected refreshed decode, got %+v", third)
 	}
 }
+
+func TestPrewarmVerifiedPhysicalSelectionAndHistoryMeta(t *testing.T) {
+	receipt := historicalBoundReceiptFixture(t)
+	now := receipt.Snapshot.CapturedAt
+	selection, deadline, err := compileBoundPhysicalQualitySelectionWithDeadline(receipt, now)
+	if err != nil {
+		t.Fatalf("compileBoundPhysicalQualitySelectionWithDeadline: %v", err)
+	}
+	raw, err := marshalCanonicalPhysicalEvidence(receipt)
+	if err != nil {
+		t.Fatalf("marshalCanonicalPhysicalEvidence: %v", err)
+	}
+	prewarmVerifiedPhysicalSelection(raw, receipt, selection, deadline, now)
+	entry, hit := lookupVerifiedPhysicalSelection(raw, now)
+	if !hit {
+		t.Fatal("expected prewarmed verified physical selection cache hit")
+	}
+	if entry.dnsHostname != receipt.Snapshot.Hostname || entry.selection == nil || entry.selection.PrimaryEdgeID != selection.PrimaryEdgeID {
+		t.Fatalf("unexpected prewarmed selection entry: %+v", entry)
+	}
+
+	prewarmReplayablePhysicalHistoryMeta(raw, receipt.Snapshot.Hostname, receipt, selection)
+	_, histVal, histHit := lookupReplayablePhysicalHistoryCache(raw, receipt.Snapshot.Hostname)
+	if !histHit || !histVal.ok || histVal.selectionDigest == "" {
+		t.Fatalf("expected prewarmed replayable history cache hit, got hit=%v val=%+v", histHit, histVal)
+	}
+}

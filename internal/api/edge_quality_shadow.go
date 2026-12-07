@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -101,6 +102,94 @@ type physicalQualityBatchSnapshot struct {
 	dnsClaimsMu     sync.RWMutex
 	dnsClaims       map[string]platformcontrol.PlatformComponentIdentityClaims
 	dnsClaimsFlight singleflight.Group
+
+	routePolicyMu     sync.RWMutex
+	routePolicies     map[string]model.EdgeRoutePolicy
+	routePolicyFlight singleflight.Group
+
+	hostSamplesMu     sync.RWMutex
+	hostSamples       map[batchHostSamplesKey]batchHostSamplesEntry
+	hostSamplesFlight singleflight.Group
+}
+
+type batchHostSamplesKey struct {
+	hostname      string
+	windowSeconds int
+	delivery      bool
+}
+
+type batchHostSamplesEntry struct {
+	networkSamples []model.EdgeNetworkSample
+	clientReports  []model.EdgeClientProbeReport
+	witnesses      []model.EdgeNetworkSample
+}
+
+func (snap *physicalQualityBatchSnapshot) readRoutePolicy(hostname string, fetch func(string) (model.EdgeRoutePolicy, error)) (model.EdgeRoutePolicy, error) {
+	snap.routePolicyMu.RLock()
+	policy, ok := snap.routePolicies[hostname]
+	snap.routePolicyMu.RUnlock()
+	if ok {
+		return policy, nil
+	}
+	val, err, _ := snap.routePolicyFlight.Do(hostname, func() (any, error) {
+		snap.routePolicyMu.RLock()
+		policy, ok := snap.routePolicies[hostname]
+		snap.routePolicyMu.RUnlock()
+		if ok {
+			return policy, nil
+		}
+		loaded, err := fetch(hostname)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				snap.routePolicyMu.Lock()
+				snap.routePolicies[hostname] = model.EdgeRoutePolicy{}
+				snap.routePolicyMu.Unlock()
+				return model.EdgeRoutePolicy{}, nil
+			}
+			return nil, err
+		}
+		snap.routePolicyMu.Lock()
+		snap.routePolicies[hostname] = loaded
+		snap.routePolicyMu.Unlock()
+		return loaded, nil
+	})
+	if err != nil {
+		return model.EdgeRoutePolicy{}, err
+	}
+	return val.(model.EdgeRoutePolicy), nil
+}
+
+func (snap *physicalQualityBatchSnapshot) readHostSamples(ctx context.Context, key batchHostSamplesKey, fetch func(context.Context) (batchHostSamplesEntry, error)) (batchHostSamplesEntry, error) {
+	snap.hostSamplesMu.RLock()
+	entry, ok := snap.hostSamples[key]
+	snap.hostSamplesMu.RUnlock()
+	if ok {
+		return entry, nil
+	}
+	flightKey := key.hostname + "\x00" + strconv.Itoa(key.windowSeconds)
+	if key.delivery {
+		flightKey += "\x00d"
+	}
+	val, err, _ := snap.hostSamplesFlight.Do(flightKey, func() (any, error) {
+		snap.hostSamplesMu.RLock()
+		entry, ok := snap.hostSamples[key]
+		snap.hostSamplesMu.RUnlock()
+		if ok {
+			return entry, nil
+		}
+		loaded, err := fetch(ctx)
+		if err != nil {
+			return nil, err
+		}
+		snap.hostSamplesMu.Lock()
+		snap.hostSamples[key] = loaded
+		snap.hostSamplesMu.Unlock()
+		return loaded, nil
+	})
+	if err != nil {
+		return batchHostSamplesEntry{}, err
+	}
+	return val.(batchHostSamplesEntry), nil
 }
 
 func (snap *physicalQualityBatchSnapshot) readCapacity(ctx context.Context, edgeID, address string, fetch func(context.Context, string, string) (*model.EdgeNetworkNodeCapacity, error)) (*model.EdgeNetworkNodeCapacity, error) {
@@ -193,10 +282,12 @@ func (s *Server) withPhysicalQualityBatchSnapshot(ctx context.Context, needConti
 		return ctx
 	}
 	snap := &physicalQualityBatchSnapshot{
-		nodes:      nodes,
-		quarantine: s.activeNodeQuarantineByName(),
-		capacities: make(map[batchNodeCapacityKey]batchNodeCapacityEntry, len(nodes)),
-		dnsClaims:  make(map[string]platformcontrol.PlatformComponentIdentityClaims, 4),
+		nodes:         nodes,
+		quarantine:    s.activeNodeQuarantineByName(),
+		capacities:    make(map[batchNodeCapacityKey]batchNodeCapacityEntry, len(nodes)),
+		dnsClaims:     make(map[string]platformcontrol.PlatformComponentIdentityClaims, 4),
+		routePolicies: make(map[string]model.EdgeRoutePolicy, 64),
+		hostSamples:   make(map[batchHostSamplesKey]batchHostSamplesEntry, 64),
 	}
 	if needContinuityAdmission {
 		snap.admission, snap.holds = s.observeGlobalDNSAdmission(time.Now().UTC())
@@ -225,7 +316,13 @@ func (s *Server) capturePhysicalQualityPathForDNS(ctx context.Context, hostname,
 		}
 	}
 	var policy model.EdgeRoutePolicy
-	if loaded, loadErr := s.store.GetEdgeRoutePolicy(hostname); loadErr == nil {
+	if batchSnap != nil && batchSnap.routePolicies != nil {
+		loaded, loadErr := batchSnap.readRoutePolicy(hostname, s.store.GetEdgeRoutePolicy)
+		if loadErr != nil {
+			return edgequality.Receipt{}, loadErr
+		}
+		policy = loaded
+	} else if loaded, loadErr := s.store.GetEdgeRoutePolicy(hostname); loadErr == nil {
 		policy = loaded
 	} else if !errors.Is(loadErr, store.ErrNotFound) {
 		return edgequality.Receipt{}, loadErr
@@ -260,9 +357,58 @@ func (s *Server) capturePhysicalQualityPathForDNS(ctx context.Context, hostname,
 		}
 		snapshot.Candidates = append(snapshot.Candidates, candidate)
 	}
-	networkSamples, err := s.store.ListEdgeNetworkSamples(ctx, hostname, now.Add(-time.Duration(snapshot.Policy.WindowSeconds)*time.Second), edgequality.MaxObservations)
-	if err != nil {
-		return edgequality.Receipt{}, err
+	isDelivery := edgequality.IsDeliveryNetworkPolicy(networkPolicy.Version)
+	var networkSamples []model.EdgeNetworkSample
+	var reports []model.EdgeClientProbeReport
+	var witnesses []model.EdgeNetworkSample
+	var err error
+	if batchSnap != nil && batchSnap.hostSamples != nil {
+		key := batchHostSamplesKey{hostname: hostname, windowSeconds: snapshot.Policy.WindowSeconds, delivery: isDelivery}
+		loaded, loadErr := batchSnap.readHostSamples(ctx, key, func(ctx context.Context) (batchHostSamplesEntry, error) {
+			since := now.Add(-time.Duration(snapshot.Policy.WindowSeconds) * time.Second)
+			netSamples, err := s.store.ListEdgeNetworkSamples(ctx, hostname, since, edgequality.MaxObservations)
+			if err != nil {
+				return batchHostSamplesEntry{}, err
+			}
+			var probeReports []model.EdgeClientProbeReport
+			if isDelivery {
+				probeReports, err = s.store.ListEdgeClientProbeReports(ctx, hostname, since, 256)
+				if err != nil {
+					return batchHostSamplesEntry{}, err
+				}
+			}
+			routeWitnesses, err := s.store.ListEdgeNetworkRouteWitnesses(ctx, hostname, since, 256)
+			if err != nil {
+				return batchHostSamplesEntry{}, err
+			}
+			return batchHostSamplesEntry{
+				networkSamples: netSamples,
+				clientReports:  probeReports,
+				witnesses:      routeWitnesses,
+			}, nil
+		})
+		if loadErr != nil {
+			return edgequality.Receipt{}, loadErr
+		}
+		networkSamples = loaded.networkSamples
+		reports = loaded.clientReports
+		witnesses = loaded.witnesses
+	} else {
+		since := now.Add(-time.Duration(snapshot.Policy.WindowSeconds) * time.Second)
+		networkSamples, err = s.store.ListEdgeNetworkSamples(ctx, hostname, since, edgequality.MaxObservations)
+		if err != nil {
+			return edgequality.Receipt{}, err
+		}
+		if isDelivery {
+			reports, err = s.store.ListEdgeClientProbeReports(ctx, hostname, since, 256)
+			if err != nil {
+				return edgequality.Receipt{}, err
+			}
+		}
+		witnesses, err = s.store.ListEdgeNetworkRouteWitnesses(ctx, hostname, since, 256)
+		if err != nil {
+			return edgequality.Receipt{}, err
+		}
 	}
 	for _, sample := range networkSamples {
 		if sample.TrafficClass == trafficClass {
@@ -272,11 +418,7 @@ func (s *Server) capturePhysicalQualityPathForDNS(ctx context.Context, hostname,
 	if len(networkSamples) == edgequality.MaxObservations {
 		snapshot.Blockers = append(snapshot.Blockers, "network_observation_limit_reached")
 	}
-	if edgequality.IsDeliveryNetworkPolicy(networkPolicy.Version) {
-		reports, err := s.store.ListEdgeClientProbeReports(ctx, hostname, now.Add(-time.Duration(snapshot.Policy.WindowSeconds)*time.Second), 256)
-		if err != nil {
-			return edgequality.Receipt{}, err
-		}
+	if isDelivery {
 		for _, report := range reports {
 			if len(report.Plan.Permits) > 0 && report.Plan.Permits[0].TrafficClass == trafficClass {
 				snapshot.ClientProbeReports = append(snapshot.ClientProbeReports, report)
@@ -285,10 +427,6 @@ func (s *Server) capturePhysicalQualityPathForDNS(ctx context.Context, hostname,
 		if len(reports) == 256 {
 			snapshot.Blockers = append(snapshot.Blockers, "client_probe_report_limit_reached")
 		}
-	}
-	witnesses, err := s.store.ListEdgeNetworkRouteWitnesses(ctx, hostname, now.Add(-time.Duration(snapshot.Policy.WindowSeconds)*time.Second), 256)
-	if err != nil {
-		return edgequality.Receipt{}, err
 	}
 	if len(witnesses) == 256 {
 		snapshot.Blockers = append(snapshot.Blockers, "route_witness_limit_reached")

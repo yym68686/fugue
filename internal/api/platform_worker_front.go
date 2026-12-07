@@ -255,9 +255,20 @@ func (s *Server) inspectPhysicalWorker(ctx context.Context, node model.EdgeNode,
 		return nil, empty, http.StatusServiceUnavailable
 	}
 	var pods corev1.PodList
-	q := url.Values{"fieldSelector": {"spec.nodeName=" + node.ID}, "limit": {"256"}}
-	if client.doJSON(ctx, http.MethodGet, b.base+"/pods?"+q.Encode(), &pods) != nil || pods.Continue != "" {
-		return nil, empty, http.StatusServiceUnavailable
+	podsFromInformer := false
+	if client.shared {
+		if cachedPods, ok := sharedAPIKubeReadInformer.listNamespacePodsOnNode(s.controlPlaneNamespace, node.ID, ""); ok {
+			if _, status := physicalWorkerOwner(*b.pod, first, cachedPods, who, positive); status == http.StatusOK {
+				pods.Items = cachedPods
+				podsFromInformer = true
+			}
+		}
+	}
+	if !podsFromInformer {
+		q := url.Values{"fieldSelector": {"spec.nodeName=" + node.ID}, "limit": {"256"}}
+		if client.doJSON(ctx, http.MethodGet, b.base+"/pods?"+q.Encode(), &pods) != nil || pods.Continue != "" {
+			return nil, empty, http.StatusServiceUnavailable
+		}
 	}
 	worker, status := physicalWorkerOwner(*b.pod, first, pods.Items, who, positive)
 	if status != http.StatusOK {

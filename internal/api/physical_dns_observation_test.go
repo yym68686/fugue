@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -183,5 +185,89 @@ func TestPhysicalDNSProbeRejectsUnreplayableAndUnavailableAnswers(t *testing.T) 
 				t.Fatal("unsafe answer accepted or unbounded probing", err, calls, reads)
 			}
 		})
+	}
+}
+
+func TestPrefetchPhysicalDNSAnswersBatchesMultipleHostnamesIntoSingleRead(t *testing.T) {
+	now := time.Now().UTC()
+	consumers := []platformconfig.DNSConsumerObservation{
+		{NodeID: "dns-a", ObservedAt: now, A: []string{"8.8.4.4"}},
+	}
+	jobs := []dynamicQualityJob{
+		{NodeID: "dns-a", Key: "dns-a\x00one.example.test", Route: platformconfig.PhysicalQualityRoute{Hostname: "one.example.test"}},
+		{NodeID: "dns-a", Key: "dns-a\x00two.example.test", Route: platformconfig.PhysicalQualityRoute{Hostname: "two.example.test"}},
+		{NodeID: "dns-a", Key: "dns-a\x00three.example.test", Route: platformconfig.PhysicalQualityRoute{Hostname: "three.example.test"}},
+	}
+	var mu sync.Mutex
+	var recorded []dnsserver.DNSDecisionReceipt
+	exchange := func(ctx context.Context, query *dns.Msg, address string) (*dns.Msg, time.Duration, error) {
+		ts := time.Now().UTC()
+		hostname := query.Question[0].Name
+		if len(hostname) > 0 && hostname[len(hostname)-1] == '.' {
+			hostname = hostname[:len(hostname)-1]
+		}
+		wire, err := query.Pack()
+		if err != nil {
+			t.Fatal(err)
+		}
+		stage := map[string]any{"publication": dnsserver.DNSDecisionPublication{}, "applied_at": ts, "max_stale_seconds": 3600,
+			"authorities": []platformconfig.DNSAuthorityPolicy{{NodeID: "dns-a", Zone: "example.test", Nameservers: []string{"ns.example.test"}, TTLSeconds: 60}},
+			"zone":        "example.test", "record_name": hostname, "exists": true, "query_at": ts,
+			"entries":    []map[string]any{{"record": model.EdgeDNSRecord{Name: hostname, Type: "A", Values: []string{"192.0.2.1"}, TTL: 60}}},
+			"selections": []map[string]any{{"at": ts, "entropy": map[string]any{"buckets": []any{}}}}}
+		replay, _ := json.Marshal(map[string]any{"version": dnsserver.DNSDecisionSchema, "query": wire, "stages": []any{stage}})
+		receipt := dnsserver.DNSDecisionReceipt{Schema: dnsserver.DNSDecisionSchema, NodeID: "dns-a", Hostname: hostname, QueryID: query.Id, QType: dns.TypeA, Transport: "tcp", ObservedAt: ts, WriteSucceeded: true,
+			DecisionID: "batch-" + hostname, ProcessID: "batch-proc", ReplayInput: replay, Authority: []string{}, Additional: []string{}, AnswerPublication: &dnsserver.DNSDecisionPublication{}}
+		sign := func() {
+			receipt.EvidenceDigest = ""
+			raw, _ := json.Marshal(receipt)
+			digest := sha256.Sum256(raw)
+			receipt.EvidenceDigest = "sha256:" + hex.EncodeToString(digest[:])
+		}
+		sign()
+		result, _ := dnsserver.ReplayDNSDecision(receipt)
+		receipt.RRSet, receipt.Records = result.RRSet, result.Records
+		sign()
+		mu.Lock()
+		recorded = append(recorded, receipt)
+		mu.Unlock()
+		response := new(dns.Msg)
+		response.SetReply(query)
+		response.Authoritative = true
+		for _, raw := range receipt.RRSet {
+			record, err := dns.NewRR(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			response.Answer = append(response.Answer, record)
+		}
+		return response, 0, nil
+	}
+	var reads atomic.Int32
+	readNode := func(ctx context.Context, nodeID string) (platformDNSDecisionResponse, error) {
+		reads.Add(1)
+		mu.Lock()
+		defer mu.Unlock()
+		var resp platformDNSDecisionResponse
+		resp.Snapshot.Receipts = append([]dnsserver.DNSDecisionReceipt(nil), recorded...)
+		return resp, nil
+	}
+	prefetch := prefetchPhysicalDNSAnswersWithIO(
+		context.Background(),
+		[]string{"dns-a"},
+		map[string][]dynamicQualityJob{"dns-a": jobs},
+		consumers,
+		2,
+		exchange,
+		readNode,
+	)
+	if reads.Load() != 1 {
+		t.Fatalf("expected 1 batched decision journal read for 3 queries, got %d", reads.Load())
+	}
+	for _, job := range jobs {
+		receipt, err, ok := prefetch.lookup(job.Key)
+		if !ok || err != nil || receipt.Hostname != job.Route.Hostname {
+			t.Fatalf("expected prefetched receipt for %s, got ok=%v err=%v receipt=%+v", job.Key, ok, err, receipt)
+		}
 	}
 }

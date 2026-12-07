@@ -11,7 +11,7 @@ import (
 	"fugue/internal/model"
 )
 
-const verifiedPhysicalSelectionCacheLimit = 512
+const verifiedPhysicalSelectionCacheLimit = 2048
 
 type verifiedPhysicalSelectionEntry struct {
 	dnsHostname string
@@ -26,6 +26,57 @@ var verifiedPhysicalSelectionCache struct {
 	mu      sync.RWMutex
 	entries map[[32]byte]verifiedPhysicalSelectionEntry
 	order   [][32]byte
+}
+
+func buildVerifiedPhysicalSelectionEntry(receipt edgequality.Receipt, selection *model.DNSPhysicalSelection, validUntil time.Time) verifiedPhysicalSelectionEntry {
+	captured := []string{edgequality.ServiceEvidenceKey(receipt.Snapshot)}
+	pathBound := receipt.Snapshot.PathPrefix != ""
+	if len(receipt.Snapshot.ServiceReceipts) > 0 {
+		captured = make([]string, 0, len(receipt.Snapshot.ServiceReceipts))
+		for _, service := range receipt.Snapshot.ServiceReceipts {
+			captured = append(captured, edgequality.ServiceEvidenceKey(service.Snapshot))
+			pathBound = pathBound || service.Snapshot.PathPrefix != ""
+		}
+	}
+	// Derive the earliest valid `now` (notBefore) so cached entries never accept
+	// a clock earlier than any timestamp checked against `now`.
+	notBefore := receipt.Snapshot.CapturedAt
+	if selection.CapturedAt.After(notBefore) {
+		notBefore = selection.CapturedAt
+	}
+	for _, c := range receipt.Snapshot.Candidates {
+		if c.ProofObservedAt != nil && c.ProofObservedAt.After(notBefore) {
+			notBefore = *c.ProofObservedAt
+		}
+	}
+	for _, svc := range receipt.Snapshot.ServiceReceipts {
+		if svc.Snapshot.CapturedAt.After(notBefore) {
+			notBefore = svc.Snapshot.CapturedAt
+		}
+		for _, c := range svc.Snapshot.Candidates {
+			if c.ProofObservedAt != nil && c.ProofObservedAt.After(notBefore) {
+				notBefore = *c.ProofObservedAt
+			}
+		}
+	}
+	return verifiedPhysicalSelectionEntry{
+		dnsHostname: edgequality.DNSHostname(receipt.Snapshot),
+		captured:    captured,
+		pathBound:   pathBound,
+		selection:   model.CloneDNSPhysicalSelection(selection),
+		notBefore:   notBefore,
+		validUntil:  validUntil,
+	}
+}
+
+func prewarmVerifiedPhysicalSelection(raw json.RawMessage, receipt edgequality.Receipt, selection *model.DNSPhysicalSelection, validUntil, now time.Time) {
+	if len(raw) == 0 || len(raw) > 8<<20 || selection == nil {
+		return
+	}
+	entry := buildVerifiedPhysicalSelectionEntry(receipt, selection, validUntil)
+	if !now.Before(entry.notBefore) && !now.After(entry.validUntil) {
+		storeVerifiedPhysicalSelection(raw, entry)
+	}
 }
 
 func lookupVerifiedPhysicalSelection(raw json.RawMessage, now time.Time) (verifiedPhysicalSelectionEntry, bool) {
@@ -81,44 +132,7 @@ func verifiedPhysicalSelectionFromEvidence(raw json.RawMessage, now time.Time) (
 	if err != nil {
 		return verifiedPhysicalSelectionEntry{}, err
 	}
-	captured := []string{edgequality.ServiceEvidenceKey(receipt.Snapshot)}
-	pathBound := receipt.Snapshot.PathPrefix != ""
-	if len(receipt.Snapshot.ServiceReceipts) > 0 {
-		captured = make([]string, 0, len(receipt.Snapshot.ServiceReceipts))
-		for _, service := range receipt.Snapshot.ServiceReceipts {
-			captured = append(captured, edgequality.ServiceEvidenceKey(service.Snapshot))
-			pathBound = pathBound || service.Snapshot.PathPrefix != ""
-		}
-	}
-	// Derive the earliest valid `now` (notBefore) so cached entries never accept
-	// a clock earlier than any timestamp checked against `now`.
-	notBefore := receipt.Snapshot.CapturedAt
-	if selection.CapturedAt.After(notBefore) {
-		notBefore = selection.CapturedAt
-	}
-	for _, c := range receipt.Snapshot.Candidates {
-		if c.ProofObservedAt != nil && c.ProofObservedAt.After(notBefore) {
-			notBefore = *c.ProofObservedAt
-		}
-	}
-	for _, svc := range receipt.Snapshot.ServiceReceipts {
-		if svc.Snapshot.CapturedAt.After(notBefore) {
-			notBefore = svc.Snapshot.CapturedAt
-		}
-		for _, c := range svc.Snapshot.Candidates {
-			if c.ProofObservedAt != nil && c.ProofObservedAt.After(notBefore) {
-				notBefore = *c.ProofObservedAt
-			}
-		}
-	}
-	entry := verifiedPhysicalSelectionEntry{
-		dnsHostname: edgequality.DNSHostname(receipt.Snapshot),
-		captured:    captured,
-		pathBound:   pathBound,
-		selection:   model.CloneDNSPhysicalSelection(selection),
-		notBefore:   notBefore,
-		validUntil:  validUntil,
-	}
+	entry := buildVerifiedPhysicalSelectionEntry(receipt, selection, validUntil)
 	if !now.Before(entry.notBefore) && !now.After(entry.validUntil) {
 		storeVerifiedPhysicalSelection(raw, entry)
 	}

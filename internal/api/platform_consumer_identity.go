@@ -63,9 +63,21 @@ func (s *Server) handleExchangePlatformConsumerIdentity(w http.ResponseWriter, r
 	}
 	base := "/api/v1/namespaces/" + url.PathEscape(identity[2])
 	var pod corev1.Pod
-	if err = client.doJSON(ctx, http.MethodGet, base+"/pods/"+url.PathEscape(names[0]), &pod); err != nil {
-		httpx.WriteError(w, http.StatusServiceUnavailable, "bound Pod identity unavailable")
-		return
+	podFromInformer := false
+	if client.shared {
+		if cachedPod, ok := sharedAPIKubeReadInformer.getPod(identity[2], names[0]); ok &&
+			string(cachedPod.UID) == uids[0] && cachedPod.Namespace == identity[2] && cachedPod.Name == names[0] &&
+			cachedPod.Spec.ServiceAccountName == identity[3] && cachedPod.Spec.NodeName != "" &&
+			cachedPod.DeletionTimestamp == nil && (cachedPod.Status.Phase == corev1.PodRunning || cachedPod.Status.Phase == corev1.PodPending) {
+			pod = cachedPod
+			podFromInformer = true
+		}
+	}
+	if !podFromInformer {
+		if err = client.doJSON(ctx, http.MethodGet, base+"/pods/"+url.PathEscape(names[0]), &pod); err != nil {
+			httpx.WriteError(w, http.StatusServiceUnavailable, "bound Pod identity unavailable")
+			return
+		}
 	}
 	if string(pod.UID) != uids[0] || pod.Namespace != identity[2] || pod.Name != names[0] || pod.Spec.ServiceAccountName != identity[3] || pod.Spec.NodeName == "" || pod.DeletionTimestamp != nil || (pod.Status.Phase != corev1.PodRunning && pod.Status.Phase != corev1.PodPending) {
 		httpx.WriteError(w, http.StatusForbidden, "live Pod identity does not match the credential")

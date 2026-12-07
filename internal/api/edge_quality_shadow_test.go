@@ -14,6 +14,7 @@ import (
 	"fugue/internal/edgequality"
 	"fugue/internal/model"
 	"fugue/internal/routeprobe"
+	"fugue/internal/store"
 )
 
 func TestPhysicalQualityShadowReadOnlyAndLegacyUnknown(t *testing.T) {
@@ -326,5 +327,55 @@ func TestPhysicalQualityBatchSnapshotReusesBatchStateAndFallsBackLive(t *testing
 	}
 	if len(liveReceipt.Snapshot.Candidates) != 2 {
 		t.Fatalf("expected 2 live candidates outside batch, got %+v", liveReceipt.Snapshot.Candidates)
+	}
+}
+
+func TestPhysicalQualityBatchSnapshotReusesRoutePolicyAndHostSamples(t *testing.T) {
+	snap := &physicalQualityBatchSnapshot{
+		routePolicies: make(map[string]model.EdgeRoutePolicy),
+		hostSamples:   make(map[batchHostSamplesKey]batchHostSamplesEntry),
+	}
+	policyCalls := 0
+	for i := 0; i < 3; i++ {
+		got, err := snap.readRoutePolicy("demo.example.invalid", func(host string) (model.EdgeRoutePolicy, error) {
+			policyCalls++
+			return model.EdgeRoutePolicy{Hostname: host}, nil
+		})
+		if err != nil || got.Hostname != "demo.example.invalid" {
+			t.Fatalf("readRoutePolicy iter %d: got=%+v err=%v", i, got, err)
+		}
+	}
+	if policyCalls != 1 {
+		t.Fatalf("expected 1 route policy fetch, got %d", policyCalls)
+	}
+	notFoundCalls := 0
+	for i := 0; i < 2; i++ {
+		got, err := snap.readRoutePolicy("missing.example.invalid", func(string) (model.EdgeRoutePolicy, error) {
+			notFoundCalls++
+			return model.EdgeRoutePolicy{}, store.ErrNotFound
+		})
+		if err != nil || got.Hostname != "" {
+			t.Fatalf("readRoutePolicy not-found iter %d: got=%+v err=%v", i, got, err)
+		}
+	}
+	if notFoundCalls != 1 {
+		t.Fatalf("expected 1 not-found route policy fetch, got %d", notFoundCalls)
+	}
+
+	sampleCalls := 0
+	key := batchHostSamplesKey{hostname: "demo.example.invalid", windowSeconds: 300, delivery: true}
+	for i := 0; i < 3; i++ {
+		got, err := snap.readHostSamples(context.Background(), key, func(context.Context) (batchHostSamplesEntry, error) {
+			sampleCalls++
+			return batchHostSamplesEntry{
+				networkSamples: []model.EdgeNetworkSample{{ID: "sample-1"}},
+			}, nil
+		})
+		if err != nil || len(got.networkSamples) != 1 || got.networkSamples[0].ID != "sample-1" {
+			t.Fatalf("readHostSamples iter %d: got=%+v err=%v", i, got, err)
+		}
+	}
+	if sampleCalls != 1 {
+		t.Fatalf("expected 1 host samples fetch, got %d", sampleCalls)
 	}
 }

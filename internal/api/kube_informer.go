@@ -609,6 +609,20 @@ func (k *apiKubeReadInformer) listNamespacePodsOnNode(namespace, nodeName, servi
 	return out, true
 }
 
+func (k *apiKubeReadInformer) getPod(namespace, podName string) (corev1.Pod, bool) {
+	if !k.podsReady() {
+		return corev1.Pod{}, false
+	}
+	k.mu.Lock()
+	podLister := k.podLister
+	k.mu.Unlock()
+	pod, err := podLister.Pods(namespace).Get(podName)
+	if err != nil || pod == nil {
+		return corev1.Pod{}, false
+	}
+	return *pod, true
+}
+
 func (k *apiKubeReadInformer) getNode(nodeName string) (corev1.Node, bool) {
 	if !k.discoveryReady() {
 		return corev1.Node{}, false
