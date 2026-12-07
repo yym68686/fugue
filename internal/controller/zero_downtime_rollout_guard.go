@@ -545,6 +545,12 @@ func (s *Service) prepareManagedAppRolloutFromLiveState(
 			Tolerations:  append([]runtime.Toleration(nil), deployment.Spec.Template.Spec.Tolerations...),
 		}
 		observedKey := strings.TrimSpace(s.Renderer.ManagedAppReleaseKey(s.Renderer.PrepareApp(current), observedScheduling))
+		if observedKey != liveKey {
+			if movedCurrent, ok := s.recoverMovedProjectServingBaseline(current, deployment, observedScheduling, liveKey); ok {
+				current = movedCurrent
+				observedKey = liveKey
+			}
+		}
 		// A later pre-apply failure can advance the whole ManagedApp spec
 		// before any Deployment write. The committed app remains a candidate
 		// serving snapshot, but only its exact rendered release key is proof.
@@ -563,6 +569,9 @@ func (s *Service) prepareManagedAppRolloutFromLiveState(
 				if committedKey == liveKey {
 					current = committed
 					observedKey = committedKey
+				} else if movedBaseline, ok := s.recoverMovedProjectServingBaseline(committed, deployment, observedScheduling, liveKey); ok {
+					current = movedBaseline
+					observedKey = liveKey
 				}
 			}
 		}
@@ -1491,4 +1500,48 @@ func zeroDowntimeAppStorageMode(spec model.AppSpec) string {
 		return strings.TrimSpace(spec.PersistentStorage.Mode)
 	}
 	return "stateless"
+}
+
+// recoverMovedProjectServingBaseline checks whether a candidate snapshot
+// reproduces liveKey under the project ID observed on the live Deployment
+// (from FUGUE_PROJECT_ID env or pod template label). A project move updates
+// store project_id before the live Deployment is updated, and a subsequent
+// failed deploy can advance ManagedApp.spec before any Deployment write. Only
+// an exact rendered release-key match recovers the baseline.
+func (s *Service) recoverMovedProjectServingBaseline(
+	candidate model.App,
+	deployment kubeDeployment,
+	observedScheduling runtime.SchedulingConstraints,
+	liveKey string,
+) (model.App, bool) {
+	currentProjectID := strings.TrimSpace(candidate.ProjectID)
+	seen := map[string]struct{}{}
+	var projectIDs []string
+	addProjectID := func(projectID string) {
+		projectID = strings.TrimSpace(projectID)
+		if projectID == "" || projectID == currentProjectID {
+			return
+		}
+		if _, dup := seen[projectID]; dup {
+			return
+		}
+		seen[projectID] = struct{}{}
+		projectIDs = append(projectIDs, projectID)
+	}
+	for _, container := range deployment.Spec.Template.Spec.Containers {
+		for _, envVar := range container.Env {
+			if envVar.Name == "FUGUE_PROJECT_ID" && envVar.ValueFrom == nil {
+				addProjectID(envVar.Value)
+			}
+		}
+	}
+	addProjectID(deployment.Spec.Template.Metadata.Labels[runtime.FugueLabelProjectID])
+	for _, projectID := range projectIDs {
+		moved := candidate
+		moved.ProjectID = projectID
+		if strings.TrimSpace(s.Renderer.ManagedAppReleaseKey(s.Renderer.PrepareApp(moved), observedScheduling)) == liveKey {
+			return moved, true
+		}
+	}
+	return model.App{}, false
 }

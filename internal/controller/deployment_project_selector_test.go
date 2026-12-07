@@ -10,6 +10,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/runtime"
+	"fugue/internal/store"
 )
 
 func TestApplyObjectPreservesMovedProjectDeploymentSelectorUnderZeroDowntime(t *testing.T) {
@@ -205,5 +206,167 @@ func TestRolloutIntentClassifiesProjectMoveOnlyAsOnlineEnvironmentUpdate(t *test
 	}
 	if got := rolloutIntentForManagedOperation(op, current, desired); got != model.AppRolloutIntentOnlineEnvironmentUpdate {
 		t.Fatalf("expected project-move-only rollout intent %q, got %q", model.AppRolloutIntentOnlineEnvironmentUpdate, got)
+	}
+}
+
+func TestManagedAppLiveGuardRecoversMovedProjectServingBaselineAfterFailedDeploy(t *testing.T) {
+	state := newStoreTestDatabase(t, "")
+	if err := state.Init(); err != nil {
+		t.Fatal(err)
+	}
+	tenant, err := state.CreateTenant("Moved project recovery tenant")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourceProject, err := state.CreateProject(tenant.ID, "source-proj", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetProject, err := state.CreateProject(tenant.ID, "target-proj", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := state.CreateImportedAppWithoutRoute(
+		tenant.ID,
+		sourceProject.ID,
+		"moved-recovery",
+		"",
+		managedAppLiveGuardTestApp(nil).Spec,
+		model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/live-guard:v1"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{Store: state, Renderer: runtime.Renderer{}}
+	// Live Deployment was deployed under sourceProject before move-project.
+	live, found := svc.expectedManagedAppDeployment(svc.Renderer.PrepareApp(app), runtime.SchedulingConstraints{})
+	if !found {
+		t.Fatal("expected live deployment")
+	}
+	managedAppLiveGuardMarkReady(&live, 1)
+
+	// Move the app in store to targetProject.
+	if _, err := state.MoveAppProject(app.ID, store.AppProjectMoveOptions{TargetProjectID: targetProject.ID}); err != nil {
+		t.Fatal(err)
+	}
+	movedApp, err := state.GetApp(app.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate ManagedApp.spec having advanced during a failed deploy attempt
+	// before Deployment apply succeeded.
+	failed := movedApp
+	failed.Spec.Image = "registry.example/live-guard:failed-attempt"
+	managed := managedAppLiveGuardObject(t, failed, runtime.SchedulingConstraints{})
+	managed.Status = runtime.ManagedAppStatus{
+		Phase:             runtime.ManagedAppPhaseError,
+		ReadyReplicas:     1,
+		CurrentReleaseKey: live.Metadata.Annotations[runtime.FugueAnnotationReleaseKey],
+	}
+
+	desired := movedApp
+	desired.Spec.Image = "registry.example/live-guard:v2"
+	client := managedAppLiveGuardClient(t, managed, live, true, true, nil)
+	prepared, err := svc.prepareManagedAppReconcileRolloutWithEvidence(
+		context.Background(),
+		client,
+		managed.Metadata.Namespace,
+		managed,
+		desired,
+		model.OperationTypeDeploy,
+		managed.Spec.Scheduling,
+	)
+	if err != nil {
+		t.Fatalf("expected moved-project serving baseline to recover from live project label: %v", err)
+	}
+	if prepared.Spec.Image != desired.Spec.Image {
+		t.Fatalf("expected desired image %q, got %q", desired.Spec.Image, prepared.Spec.Image)
+	}
+	if prepared.Spec.RolloutIntent != model.AppRolloutIntentOnlineImageUpdate {
+		t.Fatalf("expected online image update rollout intent, got %q", prepared.Spec.RolloutIntent)
+	}
+}
+
+func TestManagedAppLiveGuardRecoversMovedProjectServingBaselineFromEnvAfterSecondMove(t *testing.T) {
+	state := newStoreTestDatabase(t, "")
+	if err := state.Init(); err != nil {
+		t.Fatal(err)
+	}
+	tenant, err := state.CreateTenant("Multi-move recovery tenant")
+	if err != nil {
+		t.Fatal(err)
+	}
+	projectA, err := state.CreateProject(tenant.ID, "proj-a", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	projectB, err := state.CreateProject(tenant.ID, "proj-b", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	projectC, err := state.CreateProject(tenant.ID, "proj-c", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := state.CreateImportedAppWithoutRoute(
+		tenant.ID,
+		projectB.ID,
+		"multi-move-recovery",
+		"",
+		managedAppLiveGuardTestApp(nil).Spec,
+		model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/live-guard:v1"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{Store: state, Renderer: runtime.Renderer{}}
+	// Simulate an app originally created in projectA, moved and deployed in projectB
+	// (so Deployment preserves projectA selector/template label while running projectB release),
+	// then moved again to projectC before Deployment updates.
+	live, found := svc.expectedManagedAppDeployment(svc.Renderer.PrepareApp(app), runtime.SchedulingConstraints{})
+	if !found {
+		t.Fatal("expected live deployment")
+	}
+	live.Spec.Template.Metadata.Labels[runtime.FugueLabelProjectID] = projectA.ID
+	managedAppLiveGuardMarkReady(&live, 1)
+
+	if _, err := state.MoveAppProject(app.ID, store.AppProjectMoveOptions{TargetProjectID: projectC.ID}); err != nil {
+		t.Fatal(err)
+	}
+	movedApp, err := state.GetApp(app.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	failed := movedApp
+	failed.Spec.Image = "registry.example/live-guard:failed-attempt"
+	managed := managedAppLiveGuardObject(t, failed, runtime.SchedulingConstraints{})
+	managed.Status = runtime.ManagedAppStatus{
+		Phase:             runtime.ManagedAppPhaseError,
+		ReadyReplicas:     1,
+		CurrentReleaseKey: live.Metadata.Annotations[runtime.FugueAnnotationReleaseKey],
+	}
+
+	desired := movedApp
+	desired.Spec.Image = "registry.example/live-guard:v2"
+	client := managedAppLiveGuardClient(t, managed, live, true, true, nil)
+	prepared, err := svc.prepareManagedAppReconcileRolloutWithEvidence(
+		context.Background(),
+		client,
+		managed.Metadata.Namespace,
+		managed,
+		desired,
+		model.OperationTypeDeploy,
+		managed.Spec.Scheduling,
+	)
+	if err != nil {
+		t.Fatalf("expected second-move serving baseline to recover from live FUGUE_PROJECT_ID env: %v", err)
+	}
+	if prepared.Spec.Image != desired.Spec.Image {
+		t.Fatalf("expected desired image %q, got %q", desired.Spec.Image, prepared.Spec.Image)
+	}
+	if prepared.Spec.RolloutIntent != model.AppRolloutIntentOnlineImageUpdate {
+		t.Fatalf("expected online image update rollout intent, got %q", prepared.Spec.RolloutIntent)
 	}
 }
