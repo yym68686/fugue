@@ -7619,8 +7619,8 @@ jobs:
           retention-days: 30
 
   deploy_controller:
-    needs: [prepush, component-build, deploy_schema]
-    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && (needs.deploy_schema.result == 'success' || needs.deploy_schema.result == 'skipped') && contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'controller') }}
+    needs: [prepush, component-build, deploy_schema, production_maintenance_plan, node_file_volume_fixture]
+    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && (needs.deploy_schema.result == 'success' || needs.deploy_schema.result == 'skipped') && needs.production_maintenance_plan.result == 'success' && (!contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'postgres_cold_synthetic') || needs.node_file_volume_fixture.result == 'success') && contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'controller') }}
     timeout-minutes: 15
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production

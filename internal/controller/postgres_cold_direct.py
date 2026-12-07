@@ -1,5 +1,6 @@
 """Cold PGDATA transport. Invoked only by the controller with an exact grant."""
 
+import errno
 import hashlib
 import hmac
 import io
@@ -58,6 +59,27 @@ def receive(conn, grant, size):
             raise EOFError("cold copy stream closed before acknowledgement")
         result.extend(chunk)
     return bytes(result)
+
+
+def connect_before_transfer(grant, address, port):
+    # A kubelet TCP probe only exercises the local node's path. The source
+    # Pod's CNI allow rules may still be converging. Retry only connect(2),
+    # before even the TLS handshake, never after sending the one-use token.
+    deadline = time.monotonic() + remaining(grant, 24)
+    delays = (0.5, 1, 2, 4, 4)
+    transient = {errno.ECONNREFUSED, errno.ETIMEDOUT, errno.EHOSTUNREACH, errno.ENETUNREACH}
+    for attempt in range(len(delays) + 1):
+        budget = deadline - time.monotonic()
+        if budget <= 0:
+            raise TimeoutError("cold receiver TCP connect deadline exceeded before transfer")
+        try:
+            return socket.create_connection((address, port), timeout=min(budget, 2))
+        except OSError as exc:
+            if not isinstance(exc, TimeoutError) and exc.errno not in transient:
+                raise
+            if attempt == len(delays) or time.monotonic() + delays[attempt] >= deadline:
+                raise ConnectionError("cold receiver TCP connect failed before transfer") from exc
+            time.sleep(delays[attempt])
 
 
 class ArchiveReader(io.RawIOBase):
@@ -218,7 +240,8 @@ def copy(grant, data, address, mode, port=PORT):
     # disclosing the grant, PGDATA, or any identifying metadata.
     tls.check_hostname = False
     tls.verify_mode = ssl.CERT_NONE
-    with socket.create_connection((address, port), timeout=remaining(grant, 10)) as tcp:
+    with connect_before_transfer(grant, address, port) as tcp:
+        tcp.settimeout(remaining(grant, 3))
         with tls.wrap_socket(tcp) as conn:
             if not hmac.compare_digest(hashlib.sha256(conn.getpeercert(True)).hexdigest(), grant["certificate"]):
                 raise ValueError("cold receiver certificate does not match the grant")

@@ -53,10 +53,22 @@ ns_uid=$(jq -er --arg ns "$ns" --arg run "$run" '
     .metadata.labels["pod-security.kubernetes.io/enforce"]=="baseline") |
   .metadata.uid | select(test("^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"))' <<<"$created")
 pv=
+bound_pv() {
+  kube -n "$ns" get pvc/cold-copy-seed --ignore-not-found -o json | jq -r --arg class "$class" '
+    select(.spec.storageClassName==$class and .status.phase=="Bound") | .spec.volumeName | select(test("^pvc-[a-f0-9-]{36}$"))'
+}
 cleanup() {
-  local rc=$? body
+  local rc=$? body cleanup_pv
   trap - EXIT
   if (( rc != 0 )); then kube -n "$ns" get pod,pvc -o wide >&2 || true; fi
+  if [[ -z "$pv" ]]; then
+    if cleanup_pv=$(bound_pv); then
+      pv=$cleanup_pv
+    else
+      echo "Could not establish the synthetic claim's volume identity before cleanup." >&2
+      rc=1
+    fi
+  fi
   body=$(jq -nc --arg uid "$ns_uid" '{apiVersion:"v1",kind:"DeleteOptions",preconditions:{uid:$uid}}')
   if ! kube delete --raw "/api/v1/namespaces/$ns" -f - <<<"$body" >/dev/null; then
     echo "Could not submit UID-bound cleanup for the synthetic namespace." >&2
@@ -70,8 +82,8 @@ cleanup() {
     echo "The synthetic volume reclaim did not converge." >&2
     exit 1
   fi
-  if (( rc == 0 )); then
-    echo "Synthetic namespace and provisioned volume cleanup verified."
+  if [[ -n "$pv" ]]; then
+    echo "Synthetic namespace and bound volume cleanup verified."
   fi
   exit "$rc"
 }
@@ -116,8 +128,8 @@ kubectl --request-timeout=305s -n "$ns" exec -i cold-copy-runner -c runner -- sh
 ' fixture "$ns" "$source" "$target" "$src_uid" "$image" <"$binary"
 [[ $(pod_uid source) == "$src_uid" && $(pod_uid runner) == "$runner_uid" ]]
 check_nodes
-pv=$(kube -n "$ns" get pvc/cold-copy-seed -o json | jq -er --arg class "$class" '
-  select(.spec.storageClassName==$class and .status.phase=="Bound") | .spec.volumeName | select(test("^pvc-[a-f0-9-]{36}$"))')
+pv=$(bound_pv)
+[[ -n "$pv" ]]
 kube get "pv/$pv" -o json | jq -e --arg ns "$ns" --arg class "$class" --arg node "$target" '
   .spec.claimRef.namespace==$ns and .spec.claimRef.name=="cold-copy-seed" and
   .spec.storageClassName==$class and .spec.csi.driver=="local.csi.openebs.io" and

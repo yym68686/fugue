@@ -147,7 +147,7 @@ func TestColdDirectCopiesStoppedPostgresWithActualSender(t *testing.T) {
 }
 
 const coldRealPostgresTest = `
-import importlib.util, json, os, socket, sys, threading
+import errno, importlib.util, json, os, socket, sys, threading
 root, osname = sys.argv[1:]
 spec = importlib.util.spec_from_file_location("cold", root + "/transport.py")
 cold = importlib.util.module_from_spec(spec)
@@ -168,19 +168,59 @@ def serve():
         errors.append(err)
 worker = threading.Thread(target=serve, daemon=True)
 worker.start()
-cold.copy(grant, root + "/pgdata", "127.0.0.1", "offline", port)
+connect = socket.create_connection
+attempts = 0
+def delayed_policy(addr, timeout):
+    global attempts
+    attempts += 1
+    if attempts <= 2:
+        raise ConnectionRefusedError(errno.ECONNREFUSED, "fixture CNI not yet ready")
+    return connect(addr, timeout)
+socket.create_connection = delayed_policy
+try:
+    cold.copy(grant, root + "/pgdata", "127.0.0.1", "offline", port)
+finally:
+    socket.create_connection = connect
 worker.join(8)
-assert not worker.is_alive() and not errors, errors
+assert attempts == 3 and not worker.is_alive() and not errors, (attempts, errors)
 `
 
 const coldDirectTestProgram = `
-import hashlib, importlib.util, io, json, os, socket, ssl, struct, sys, tarfile, threading, time
+import errno, hashlib, importlib.util, io, json, os, socket, ssl, struct, sys, tarfile, threading, time
 root = os.path.realpath(sys.argv[1])
 spec = importlib.util.spec_from_file_location("cold", root + "/transport.py")
 cold = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cold)
 with open(root + "/grant.json", "rb") as f:
     grant = cold.checked_grant(json.load(f))
+
+def check_connect(error, expected, count, deadline):
+    original = (socket.create_connection, time.monotonic, time.sleep)
+    attempts, clock = [], [0]
+    def connect(addr, timeout):
+        attempts.append((addr, timeout))
+        raise error
+    socket.create_connection = connect
+    time.monotonic = lambda: clock[0]
+    time.sleep = lambda delay: clock.__setitem__(0, clock[0] + delay)
+    try:
+        cold.connect_before_transfer(grant if deadline is None else
+                                     {**grant, "expires_at": time.time() + deadline}, "127.0.0.1", 12345)
+    except OSError as exc:
+        assert type(exc) == expected, exc
+        assert len(attempts) == count, attempts
+        assert all(addr == ("127.0.0.1", 12345) and 0 < timeout <= 2 for addr, timeout in attempts)
+    else:
+        raise AssertionError("unexpected connection")
+    finally:
+        socket.create_connection, time.monotonic, time.sleep = original
+
+for error, expected, count, deadline in (
+    (ConnectionRefusedError(errno.ECONNREFUSED, "refused"), ConnectionError, 6, None),
+    (TimeoutError("timed out"), ConnectionError, 1, 0.25),
+    (PermissionError(errno.EACCES, "denied"), PermissionError, 1, None),
+):
+    check_connect(error, expected, count, deadline)
 
 def archive(name):
     out = io.BytesIO()

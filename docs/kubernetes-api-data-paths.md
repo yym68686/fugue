@@ -326,6 +326,14 @@ claim, then verifies cleanup of the exact test namespace and provisioned
 volume. This tests the live inter-node and storage data path, not the
 application cutover or fencing of an existing tenant cluster.
 
+When a push declares both a cold-copy check and a Controller release, the
+Controller waits for that production synthetic check to pass before rollout.
+The sender can wait briefly for the source-to-receiver TCP path to converge
+after the local readiness probe succeeds. It retries only socket connection
+failures, before TLS, the one-time credential, or archive bytes; a failed or
+ambiguous transfer itself is never replayed by the sender. Cleanup also checks
+reclamation of the bound test volume when the transfer fails.
+
 ### Direct etcd and control-node pressure metrics
 
 `Dockerfile.etcd-metrics-relay` builds a read-only relay for the existing
