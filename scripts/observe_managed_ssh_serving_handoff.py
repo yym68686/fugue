@@ -114,7 +114,9 @@ def observe(stage, edge, api, probe, kube=kubectl, observe_candidate=observation
 
 
 def run(config, probe_binary):
-    if set(config) != {'schema', 'stageDigest', 'runtimeDigest', 'nodes'} or config['schema'] != 'fugue.ssh-serving-handoff-observation/v1':
+    if (set(config) != {'schema', 'stageDigest', 'runtimeDigest', 'nodes', 'observationAttempt'}
+            or config['schema'] != 'fugue.ssh-serving-handoff-observation/v1'
+            or type(config['observationAttempt']) is not int or not 1 <= config['observationAttempt'] <= 999):
         raise ValueError('explicit read-only SSH handoff observation required')
     stage = strict_json((ROOT/'front-stage.json').read_bytes())
     runtime = strict_json((ROOT/'runtime.json').read_bytes())
@@ -155,6 +157,7 @@ def run(config, probe_binary):
         except (ValueError, KeyError) as failure:
             results.append({'node': edge['edge_id'], 'verified': False, 'first_unmet': str(failure)})
     return {'schema': config['schema'], 'verified': all(result['verified'] for result in results),
+            'observation_attempt': config['observationAttempt'],
             'authorizes_traffic': False, 'stage_digest': config['stageDigest'],
             'runtime_digest': config['runtimeDigest'], 'observations': results}
 
