@@ -668,6 +668,21 @@ func (runtime *KubernetesRuntime) Observe(ctx context.Context, slot managedssh.S
 }
 
 func (runtime *KubernetesRuntime) runtimeEvidence(ctx context.Context, address string) (managedssh.CandidateEvidence, error) {
+	return runtime.runtimeEvidenceWithBackoff(ctx, address, waitForEvidenceRecapture)
+}
+
+func waitForEvidenceRecapture(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return ctx.Err()
+	}
+}
+
+func (runtime *KubernetesRuntime) runtimeEvidenceWithBackoff(ctx context.Context, address string, wait func(context.Context, time.Duration) error) (managedssh.CandidateEvidence, error) {
 	for attempt := 0; attempt < 2; attempt++ {
 		request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 		if err != nil {
@@ -690,15 +705,17 @@ func (runtime *KubernetesRuntime) runtimeEvidence(ctx context.Context, address s
 		if attempt != 0 || (response.StatusCode != http.StatusServiceUnavailable && response.StatusCode != http.StatusTooManyRequests) {
 			return managedssh.CandidateEvidence{}, fmt.Errorf("runtime readiness HTTP %d: %w", response.StatusCode, managedssh.ErrUnavailable)
 		}
-		// Runtime validation rejects a snapshot changed by concurrent projection.
-		// Recapture once within the original observation deadline; every subsequent
-		// Pod, host-key, target and digest check still applies to the new receipt.
-		timer := time.NewTimer(100 * time.Millisecond)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return managedssh.CandidateEvidence{}, ctx.Err()
-		case <-timer.C:
+		// GET /readyz is a bounded observation, not a user command. A 503
+		// from a failed runtime verification starts a two-second cooldown.
+		// Recapturing inside that window only repeats the failure. A 429
+		// denotes a concurrent verifier and can be revisited sooner.
+		// All binding checks still apply to the recaptured receipt.
+		delay := 250 * time.Millisecond
+		if response.StatusCode == http.StatusServiceUnavailable {
+			delay = 2100 * time.Millisecond
+		}
+		if err := wait(ctx, delay); err != nil {
+			return managedssh.CandidateEvidence{}, err
 		}
 	}
 	return managedssh.CandidateEvidence{}, managedssh.ErrUnavailable

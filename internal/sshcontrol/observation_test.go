@@ -80,19 +80,30 @@ func TestKubernetesObserveBindsKnownPreviousArtifactBeforePendingAcceptance(test
 func TestReadinessRecaptureRemainsBoundedAndCancellationAware(test *testing.T) {
 	for _, status := range []int{http.StatusServiceUnavailable, http.StatusTooManyRequests, http.StatusForbidden} {
 		requests := 0
+		var waits []time.Duration
 		runtime := &KubernetesRuntime{httpClient: &http.Client{Transport: observationTransport(func(*http.Request) (*http.Response, error) {
 			requests++
 			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader("unavailable"))}, nil
 		})}}
-		if _, err := runtime.runtimeEvidence(context.Background(), "http://runtime/readyz"); !errors.Is(err, managedssh.ErrUnavailable) {
+		captureDelay := func(_ context.Context, delay time.Duration) error {
+			waits = append(waits, delay)
+			return nil
+		}
+		if _, err := runtime.runtimeEvidenceWithBackoff(context.Background(), "http://runtime/readyz", captureDelay); !errors.Is(err, managedssh.ErrUnavailable) {
 			test.Fatal("persistent failure admitted", status, err)
 		}
 		wanted := 2
 		if status == http.StatusForbidden {
 			wanted = 1
 		}
-		if requests != wanted {
-			test.Fatal("retry was not bounded", status, requests)
+		if requests != wanted || len(waits) != wanted-1 {
+			test.Fatal("retry was not bounded", status, requests, waits)
+		}
+		if status == http.StatusServiceUnavailable && (waits[0] <= 2*time.Second || waits[0] > 3*time.Second) {
+			test.Fatal("recapture did not wait past the runtime cooldown", waits)
+		}
+		if status == http.StatusTooManyRequests && (waits[0] <= 0 || waits[0] >= time.Second) {
+			test.Fatal("contention recapture should use a shorter bounded delay", waits)
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -105,5 +116,24 @@ func TestReadinessRecaptureRemainsBoundedAndCancellationAware(test *testing.T) {
 	})}}
 	if _, err := runtime.runtimeEvidence(ctx, "http://runtime/readyz"); !errors.Is(err, context.Canceled) || requests != 1 {
 		test.Fatal("cancelled observation retried", err, requests)
+	}
+}
+
+func TestReadinessRecaptureCanObserveRecoveryAfterRuntimeCooldown(t *testing.T) {
+	var elapsed time.Duration
+	calls := 0
+	runtime := &KubernetesRuntime{httpClient: &http.Client{Transport: observationTransport(func(*http.Request) (*http.Response, error) {
+		calls++
+		if elapsed <= 2*time.Second {
+			return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader("cooldown"))}, nil
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"server_pod_uid":"ready-fixture"}`))}, nil
+	})}}
+	evidence, err := runtime.runtimeEvidenceWithBackoff(context.Background(), "http://runtime/readyz", func(_ context.Context, delay time.Duration) error {
+		elapsed += delay
+		return nil
+	})
+	if err != nil || evidence.ServerPodUID != "ready-fixture" || calls != 2 {
+		t.Fatalf("failed to recapture after runtime cooldown: evidence=%+v calls=%d err=%v", evidence, calls, err)
 	}
 }
