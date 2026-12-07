@@ -5,9 +5,7 @@ package nodefile
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
-	"fmt"
 	"io"
 	"os"
 	"path"
@@ -110,13 +108,8 @@ func matchKubeletCSIMetadata(raw []byte, witness CRIMountWitness) error {
 	if _, err := dec.Token(); err != io.EOF ||
 		data["specVolID"] != witness.VolumeName || data["volumeHandle"] != witness.VolumeHandle ||
 		data["driverName"] != witness.CSIDriver || data["nodeName"] != witness.Target.Node ||
-		data["volumeLifecycleMode"] != "Persistent" || data["attachmentID"] != csiAttachmentName(witness) {
+		data["volumeLifecycleMode"] != "Persistent" || data["attachmentID"] != csiAttachmentName(witness.VolumeAdmission) {
 		return ErrUnauthorized
 	}
 	return nil
-}
-
-func csiAttachmentName(witness CRIMountWitness) string {
-	// Match kubelet's CSI attachment identity for these exact fields.
-	return fmt.Sprintf("csi-%x", sha256.Sum256([]byte(witness.VolumeHandle+witness.CSIDriver+witness.Target.Node)))
 }
