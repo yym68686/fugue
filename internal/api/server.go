@@ -23,7 +23,6 @@ import (
 	"fugue/internal/api/internal/appobservation"
 	"fugue/internal/api/internal/appproxy"
 	"fugue/internal/api/internal/clusterinventory"
-	"fugue/internal/api/internal/dnsobservation"
 	"fugue/internal/api/internal/dynamicquality"
 	"fugue/internal/api/internal/edgeidentity"
 	"fugue/internal/api/internal/networkwitness"
@@ -190,7 +189,6 @@ type Server struct {
 	runtimeLogFollow                       runtimeLogFollowHub
 	oomRightSizing                         oomrightsizing.Service
 	passiveASN                             passiveobservation.State
-	dnsObservation                         dnsobservation.Observer
 	ready                                  atomic.Bool
 	trafficOverrideRouteProbe              trafficOverrideRouteProbeFunc
 	agentEdgeSigningKeyFile                string
@@ -436,7 +434,7 @@ func (s *Server) collectMetrics(ctx context.Context, w io.Writer) error {
 	s.writeRobustnessMetrics(ctx, w)
 	s.writeAutomationShadowLoopMetrics(w)
 	writeRetiredEdgeQualityRankingMetrics(w)
-	s.writeDNSObservationMetrics(w)
+	writeDNSRouteSourceVerificationMetrics(w)
 	s.writeHostedDNSMetrics(w)
 	s.runtimeLogFollow.writeMetrics(w)
 	s.writeEdgeExclusionMetrics(w)

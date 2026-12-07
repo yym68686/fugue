@@ -214,6 +214,9 @@ func TestMetricsHandlerReportsAPIReadiness(t *testing.T) {
 		`fugue_hosted_dns_zones{status="active"} 0.000000`,
 		`fugue_hosted_dns_record_publish_lag_seconds 0.000000`,
 		`fugue_app_domain_managed_dns_pending 0.000000`,
+		`fugue_dns_route_source_verification_cache_total{result="hit"}`,
+		`fugue_dns_route_source_verification_cache_total{result="miss"}`,
+		`fugue_dns_route_source_verification_cache_total{result="bypass"}`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("metrics output missing %q:\n%s", want, body)
@@ -221,6 +224,9 @@ func TestMetricsHandlerReportsAPIReadiness(t *testing.T) {
 	}
 	if strings.Contains(body, "fugue_storage_lifecycle_") || strings.Contains(body, "fugue_observation_retention_") {
 		t.Fatal("API still exports storage or retention metrics owned by dedicated workers")
+	}
+	if strings.Contains(body, "fugue_dns_observation_") {
+		t.Fatal("API still exports retired DNS ranking poll metrics")
 	}
 
 	server.SetReady(false)

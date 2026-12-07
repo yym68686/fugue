@@ -122,19 +122,18 @@ fugue_hosted_dns_record_publish_lag_seconds
 fugue_app_domain_managed_dns_pending
 ```
 
-Use these with the DNS observation metrics:
+Use the DNS servers' `fugue_dns_bundle_sync_total`,
+`fugue_dns_last_success_timestamp_seconds`, and `fugue_dns_stale_cache` for
+consumer freshness, and the CI public DNS observation receipts for
+authenticated membership and external answers. The `fugue_dns_observation_*`
+API series belonged to a retired compatibility poll: it only checked a
+stored PolicySnapshot and was not evidence of what any DNS server was
+actually serving. The API retains the independent
+`fugue_dns_route_source_verification_cache_total` counter for local source
+verification reuse.
 
-```text
-fugue_dns_observation_runs_total
-fugue_dns_observation_errors_total
-fugue_dns_observation_skipped_total
-fugue_dns_observation_policy_mode
-fugue_dns_observation_last_success_timestamp_seconds
-```
-
-The API observation loop checks the verified PolicySnapshot without writing
-ranking facts or publishing DNS artifacts. The dedicated Hosted DNS worker
-refreshes derived answers independently. Its health and persisted progress
+The dedicated Hosted DNS worker refreshes derived answers independently.
+Its health and persisted progress
 are exposed as `fugue_hosted_dns_worker_storage_available`,
 `fugue_hosted_dns_owner`, `fugue_hosted_dns_last_completed_at_seconds` and
 `fugue_hosted_dns_last_updated_records`.

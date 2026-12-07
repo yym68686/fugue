@@ -16,7 +16,7 @@ import (
 )
 
 // Historical standalone publication is retained solely for migration fixtures.
-// Production starts the observation loop and the unified traffic producer.
+// Production publishes through the unified traffic producer.
 type legacyDNSPublisherFixture struct {
 	*Server
 	edgeDNSArtifactMu                      sync.Mutex
