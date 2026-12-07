@@ -81,6 +81,7 @@ def verify_drain(adapter, journal, result, state, old, check_old, check_new, now
     started = front.timestamp(result["drain_start"])
     deadline = started + datetime.timedelta(seconds=600)
     seen = None
+    observed_grant = None
     last_alive = None
     detached = None
     while now() < deadline + datetime.timedelta(seconds=90):
@@ -97,6 +98,17 @@ def verify_drain(adapter, journal, result, state, old, check_old, check_new, now
                     raise ValueError("the witnessed old connection was lost without a verified near-deadline drain")
         check_new()
         grant = adapter.drain_grant()
+        # The per-node ConfigMap retains the preceding cutover's grant until
+        # Guardian projects the new witness. It proves nothing about this
+        # cutover. Once this generation is observed, any regression is an
+        # error, as is a mismatched grant at the same or a newer generation.
+        if grant is not None and observed_grant is None:
+            serving = grant.get("serving")
+            if (grant.get("schema") == "edge-worker-bounded-drain/v1"
+                    and grant.get("node") == journal["recipient"]["node"]
+                    and isinstance(serving, dict) and type(serving.get("generation")) is int
+                    and 0 < serving["generation"] < state["generation"]):
+                grant = None
         if grant is not None:
             healthy = front.timestamp(grant["healthy_at"])
             if (set(grant) != {"schema", "front_uid", "node", "previous", "serving", "start", "deadline", "healthy_at"}
@@ -104,8 +116,9 @@ def verify_drain(adapter, journal, result, state, old, check_old, check_new, now
                     or grant["node"] != journal["recipient"]["node"] or grant["previous"] != journal["expected"]
                     or grant["serving"] != state or front.timestamp(grant["start"]) != started
                     or front.timestamp(grant["deadline"]) != deadline or healthy < started
-                    or seen is not None and healthy < front.timestamp(seen["healthy_at"])):
+                    or observed_grant is not None and healthy < front.timestamp(observed_grant["healthy_at"])):
                 raise ValueError("Guardian drain grant did not bind the immutable cutover and both Worker releases")
+            observed_grant = grant
             metrics = adapter.drain_metrics()
             if metrics.get("capability") != 1:
                 raise ValueError("selected Front did not advertise bounded Worker drain capability")
@@ -117,8 +130,6 @@ def verify_drain(adapter, journal, result, state, old, check_old, check_new, now
                 if seen is None and detached is None and metrics.get("last_remaining", 0) > 0 and now() < deadline:
                     record(drain_started={"grant": grant, "metrics": metrics, "held": old,
                                           "remaining_seconds": int((deadline - now()).total_seconds())})
-                    seen = grant
-                elif seen is not None:
                     seen = grant
                 if detached and metrics.get("last_forced", 0) > 0 and metrics.get("last_remaining") == 0 and metrics.get("last_completed") == 1:
                     event = adapter.forced_connection(old["id"], state["generation"], deadline)

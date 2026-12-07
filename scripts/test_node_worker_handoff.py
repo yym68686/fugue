@@ -145,9 +145,18 @@ class DrainFixture(Fixture):
         self.evidence.update(data)
 
     def drain_grant(self):
-        return {"schema": "edge-worker-bounded-drain/v1", "front_uid": "front-uid", "node": PROFILE["node"],
-                "previous": self.before, "serving": self.activation, "start": worker.wire_time(self.start),
-                "deadline": worker.wire_time(self.deadline), "healthy_at": worker.wire_time(self.now())}
+        grant = {"schema": "edge-worker-bounded-drain/v1", "front_uid": "front-uid", "node": PROFILE["node"],
+                 "previous": self.before, "serving": self.activation, "start": worker.wire_time(self.start),
+                 "deadline": worker.wire_time(self.deadline), "healthy_at": worker.wire_time(self.now())}
+        elapsed = (self.now() - self.start).total_seconds()
+        if self.failure == "previous_grant" and elapsed < 30 or self.failure == "previous_grant_only" or (
+                self.failure == "regressed_grant" and elapsed >= 5):
+            grant["serving"] = self.before
+        if self.failure == "wrong_current_grant":
+            grant["serving"] = dict(self.activation, worker_source_commit="b" * 40)
+        if self.failure == "future_grant":
+            grant["serving"] = dict(self.activation, generation=914)
+        return grant
 
     def drain_metrics(self):
         expired = self.now() >= self.deadline
@@ -188,6 +197,22 @@ class NodeWorkerHandoffTests(unittest.TestCase):
         self.assertGreaterEqual(worker.front.timestamp(complete["peer_closed_at"]), f.deadline)
         self.assertEqual(worker.front.timestamp(complete["front_forced_at"]), f.deadline)
         self.assertEqual(complete["metrics"]["last_forced"], 1)
+
+    def test_previous_grant_is_pending_only_until_the_exact_current_grant(self):
+        f = DrainFixture("previous_grant")
+        self.assertEqual(f.verify()["outcome"], "verified")
+        self.assertLessEqual(f.evidence["drain_started"]["remaining_seconds"], 570)
+        self.assertEqual(f.evidence["drain_completed"]["grant"]["serving"], f.activation)
+
+        for case, error in (
+                ("previous_grant_only", "without a verified"),
+                ("regressed_grant", "did not bind"),
+                ("wrong_current_grant", "did not bind"),
+                ("future_grant", "did not bind")):
+            fixture = DrainFixture(case)
+            with self.subTest(case=case), self.assertRaisesRegex(ValueError, error):
+                fixture.verify()
+            self.assertNotIn("drain_completed", fixture.evidence)
 
     def test_drain_continuity_uses_real_canary_when_old_worker_no_longer_signs(self):
         f = DrainFixture("inactive_probe_denied")
