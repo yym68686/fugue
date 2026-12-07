@@ -1,6 +1,6 @@
 {
   "schema": "fugue.ssh-serving-handoff-observation/v1",
-  "observationAttempt": 3,
+  "observationAttempt": 4,
   "stageDigest": "sha256:832e269b51c59e8062c8f0c41db344dc99b00d1dd2c40858c71bfa4e95bf0369",
   "runtimeDigest": "sha256:497536b1730904a73ee4b153ab47a90face91c86cc5b918b96413eb20baa89f0",
   "nodes": ["vps-591f4447", "vps-84c8f0a9", "86eabf26-42a9-4f9d-998a-754115f8b829"]
