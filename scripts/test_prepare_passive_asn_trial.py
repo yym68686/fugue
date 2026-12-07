@@ -1,7 +1,7 @@
 from copy import deepcopy
 import json
 from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from scripts import prepare_passive_asn_trial as trial
 from scripts import test_prepare_passive_asn_comparison_issuer as issuer_fixtures
@@ -133,6 +133,14 @@ class StandbyProofTest(TestCase):
         self.proof.ready_fleet = Mock(return_value=(201, self.fleet))
         self.proof.worker_identity = Mock(return_value=self.identity)
         self.inventory = Mock()
+        self.admission_observation = patch.object(
+            trial.serving, "observe_admission_gap",
+            return_value={"daemonSet": "edge-daemon", "daemonSetUID": "deployment-uid",
+                          "pod": "edge-pod", "podUID": "serving-pod-uid",
+                          "image": "registry.example/edge@sha256:" + "a" * 64},
+        )
+        self.observe_admission_gap = self.admission_observation.start()
+        self.addCleanup(self.admission_observation.stop)
         patches = (
             patch.object(trial.server_binding, "observe_backends", return_value={"item": {"uid": "workload"}}),
             patch.object(trial.verify, "observe_denied_current", side_effect=self.denied),
@@ -185,7 +193,8 @@ class StandbyProofTest(TestCase):
         record.assert_not_called()
 
     def test_admission_gap_can_record_current_denied_worker_but_cannot_pass_trial(self):
-        gap = trial.serving.AdmissionGap("missing serving diagnostic admission")
+        target = trial.serving.Target("front", "front-transport", "svc-uid", "", "edge-node")
+        gap = trial.serving.AdmissionGap("missing serving diagnostic admission", [(target, "no admission")])
         self.proof.ready_fleet.side_effect = gap
         record = Mock()
         with self.assertRaises(trial.serving.AdmissionGap) as error:
@@ -196,11 +205,30 @@ class StandbyProofTest(TestCase):
             "owner": "api", "credentialUsable": True, "checkedAt": 210, "revision": "worker-sha",
             "podUID": "pod-uid", "generation": 3, "issuerRevision": "issue-new",
             "comparisonRead": False, "checkpointWrite": False, "continuousRenewalObservation": "skipped",
+            "servingAdmissionGaps": [{
+                "role": "front", "service": "front-transport", "reason": "no admission",
+                "daemonSet": "edge-daemon", "daemonSetUID": "deployment-uid",
+                "pod": "edge-pod", "podUID": "serving-pod-uid",
+                "image": "registry.example/edge@sha256:" + "a" * 64,
+            }],
         })
+        self.assertEqual(self.observe_admission_gap.call_args_list, [call(self.provision, target)] * 2)
         self.inventory.verify.assert_called_once_with(enabled=False)
         self.inventory.grant.assert_not_called()
         self.observe_backends.assert_not_called()
         self.provision.sql.assert_not_called()
+
+    def test_changing_backends_do_not_hide_other_admission_gaps(self):
+        front = trial.serving.Target("front", "front-transport", "front-svc", "", "edge-node")
+        dns = trial.serving.Target("dns", "dns-transport", "dns-svc", "", "dns-node")
+        self.observe_admission_gap.side_effect = (
+            {"podUID": "before"}, {"podUID": "after"}, {"podUID": "unchanged"}, {"podUID": "unchanged"},
+        )
+        self.assertEqual(self.proof.observe_admission_gaps([(front, "no admission"), (dns, "no admission")]), [
+            {"role": "front", "service": "front-transport", "reason": "no admission",
+             "observationError": "selected backend changed during observation"},
+            {"role": "dns", "service": "dns-transport", "reason": "no admission", "podUID": "unchanged"},
+        ])
 
     def test_admission_gap_emits_no_worker_evidence_if_identity_or_credential_changes(self):
         self.proof.ready_fleet.side_effect = trial.serving.AdmissionGap("missing serving diagnostic admission")

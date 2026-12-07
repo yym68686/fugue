@@ -202,7 +202,11 @@ The production Passive ASN handoff skips the separate full-lifetime
 certificate renewal observation. The renewer stays enabled, and the trial
 still requires a usable credential on the exact live Worker. Record the
 observation as skipped, not as successful renewal or permission to transfer
-checkpoint ownership.
+checkpoint ownership. If the preflight is blocked on serving admission, its
+standby receipt records the selected Service, EndpointSlice, Pod, DaemonSet,
+and running image when two Kubernetes reads agree. Those identities are
+diagnostic inputs for a separate backend release. The blocked preflight still
+grants no comparison access.
 
 The checkpoint package owns the persisted-state transition, including retained
 comparisons and cohorts, fleet windows and bootstrap history, and DNS proof

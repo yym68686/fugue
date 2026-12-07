@@ -757,6 +757,7 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
             "scripts.test_passive_asn_comparison_trial", "scripts.test_passive_asn_trial_journal",
             "scripts.test_prepare_passive_asn_trial", "scripts.test_verify_passive_asn_comparison",
             "scripts.test_select_passive_asn_trial_preflight", "scripts.test_recover_passive_asn_trial",
+            "scripts.test_passive_asn_serving_evidence",
         ]
     if any(name in {".github/workflows/ci.yml", "scripts/release_idle_front_standby.py", "scripts/test_release_idle_front_standby.py"}
            or name.startswith("deploy/environments/production/idle-front-standby-release/") for name in paths):

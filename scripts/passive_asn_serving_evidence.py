@@ -10,14 +10,19 @@ from scripts import reconcile_front_probe_transport as transport
 from scripts import stage_front_serving_transport as front_stage
 from scripts.passive_asn_inventory_access import valid_node
 from scripts.provision_observation_worker_database import NAME, UID, ProvisionError
-from scripts.verify_observation_writer_handoff import controlled_by, matches
+from scripts.verify_observation_writer_handoff import COMMIT, IMAGE, controlled_by, matches
 
 
 COMPARISON_REFERENCE_MAX_AGE_SECONDS = 6 * 60 + 24
+BACKEND_CONTAINERS = {"front": "edge-front", "dns": "dns"}
 
 
 class AdmissionGap(ProvisionError):
     """The serving authorities resolved, but their diagnostic bindings did not."""
+
+    def __init__(self, message, targets=()):
+        super().__init__(message)
+        self.targets = tuple(targets)
 
 
 @dataclass(frozen=True)
@@ -165,7 +170,7 @@ def discover(provision, primary, reference_at, backends, *, approved_dns_nodes):
     if (listing.get("metadata", {}).get("continue") or not isinstance(services, list)
             or not 1 <= len(services) <= 512):
         raise ProvisionError("Passive ASN Service inventory is incomplete or outside its bound")
-    targets, admission_gaps = [], set()
+    targets, admission_gaps = [], []
 
     def select(role, node, addresses, group=""):
         service = select_transport(services, role, addresses)
@@ -182,7 +187,8 @@ def discover(provision, primary, reference_at, backends, *, approved_dns_nodes):
                     and labels["matchLabels"]["app.kubernetes.io/component"] == selector.get("app.kubernetes.io/component")]
         if len(admitted) != 1:
             problem = "no admission" if not admitted else "ambiguous admission"
-            admission_gaps.add((role, meta["name"], problem))
+            admission_gaps.append((Target(role, meta["name"], meta["uid"], "", node, group,
+                                          service_version=meta["resourceVersion"]), problem))
             return
         target = admitted[0]
         targets.append(Target(role, meta["name"], meta["uid"], target["uid"], node, group,
@@ -196,9 +202,131 @@ def discover(provision, primary, reference_at, backends, *, approved_dns_nodes):
             raise ProvisionError("Passive ASN DNS Node changed")
         select("dns", name, [row["address"] for row in node["status"].get("addresses", [])])
     if admission_gaps:
-        gaps = ", ".join(f"{role}/{name} ({reason})" for role, name, reason in sorted(admission_gaps))
-        raise AdmissionGap("Passive ASN serving Services do not select a uniquely admitted backend: " + gaps)
+        missing = sorted(admission_gaps, key=lambda row: (row[0].role, row[0].service))
+        gaps = ", ".join(f"{target.role}/{target.service} ({reason})" for target, reason in missing)
+        raise AdmissionGap("Passive ASN serving Services do not select a uniquely admitted backend: " + gaps, missing)
     return observe(provision, targets)
+
+
+def selected_pod(provision, target):
+    namespace = provision.config["namespace"]
+
+    def metadata(obj, expected_name=None, expected_uid=None):
+        meta = obj["metadata"]
+        if (meta.get("namespace") != namespace or meta.get("deletionTimestamp")
+                or not matches(meta.get("name"), NAME) or not matches(meta.get("uid"), UID)
+                or not meta.get("resourceVersion") or (expected_name is not None and meta["name"] != expected_name)
+                or (expected_uid is not None and meta["uid"] != expected_uid)):
+            raise ProvisionError("Passive ASN serving identity changed")
+        return meta
+
+    svc = provision.get("service", target.service)
+    svc_meta = metadata(svc, target.service, target.service_uid)
+    selector = svc["spec"].get("selector")
+    if not selector or target.service_version and svc_meta["resourceVersion"] != target.service_version:
+        raise ProvisionError("Passive ASN serving Service selection changed")
+    listing = json.loads(provision.kube("get", "endpointslices", "-l", "kubernetes.io/service-name=" + target.service,
+                                      "-o", "json"))
+    slices = listing.get("items")
+    if listing.get("metadata", {}).get("continue") or not isinstance(slices, list) or not 1 <= len(slices) <= 2:
+        raise ProvisionError("Passive ASN serving EndpointSlice inventory is ambiguous")
+    pod_reference = None
+    slice_ids = []
+    addresses = set()
+    families = set()
+    for slice_ in slices:
+        meta = metadata(slice_)
+        endpoints = slice_.get("endpoints")
+        family = slice_.get("addressType")
+        if (meta.get("labels", {}).get("kubernetes.io/service-name") != target.service
+                or not controlled_by(slice_, "Service", target.service_uid)
+                or family not in {"IPv4", "IPv6"} or family in families
+                or not isinstance(endpoints, list) or len(endpoints) != 1):
+            raise ProvisionError("Passive ASN serving EndpointSlice is not uniquely selected")
+        families.add(family)
+        ep = endpoints[0]
+        ref = ep["targetRef"]
+        if (ref.get("kind") != "Pod" or ref.get("namespace") != namespace or ep.get("nodeName") != target.node
+                or ep.get("conditions") != {"ready": True, "serving": True, "terminating": False}
+                or not matches(ref.get("name"), NAME) or not matches(ref.get("uid"), UID)
+                or not isinstance(ep.get("addresses"), list) or len(ep["addresses"]) != 1):
+            raise ProvisionError("Passive ASN Service does not point to a ready local serving Pod")
+        address = ip_address(ep["addresses"][0])
+        if family != f"IPv{address.version}" or pod_reference not in (None, (ref["name"], ref["uid"])):
+            raise ProvisionError("Passive ASN Service selects different Pods across address families")
+        addresses.add(address)
+        pod_reference = (ref["name"], ref["uid"])
+        slice_ids.append((meta["uid"], meta["resourceVersion"]))
+
+    pod = provision.get("pod", pod_reference[0])
+    meta = metadata(pod, *pod_reference)
+    state, spec = pod["status"], pod["spec"]
+    pod_addresses = {ip_address(addr["ip"]) for addr in state.get("podIPs", [])}
+    pod_addresses.add(ip_address(state["podIP"]))
+    ready = any(condition.get("type") == "Ready" and condition.get("status") == "True"
+                for condition in state.get("conditions", []))
+    if (spec.get("nodeName") != target.node or spec.get("hostNetwork") or not ready
+            or (target.group and meta.get("labels", {}).get("fugue.io/edge-group-id") != target.group)
+            or state.get("phase") != "Running" or not addresses <= pod_addresses
+            or any(meta.get("labels", {}).get(key) != value for key, value in selector.items())):
+        raise ProvisionError("Passive ASN serving Pod does not match the reviewed workload")
+    return svc_meta, pod, tuple(sorted(slice_ids))
+
+
+def active_image(pod, name):
+    images = [c.get("image") for c in pod["spec"].get("containers", []) if c["name"] == name]
+    processes = [c for c in pod["status"].get("containerStatuses", []) if c["name"] == name]
+    if (len(images) != 1 or not matches(images[0], IMAGE) or len(processes) != 1
+            or processes[0].get("ready") is not True or not processes[0].get("containerID")
+            or processes[0].get("state", {}).get("running") is None
+            or processes[0].get("imageID", "").removeprefix("docker-pullable://") != images[0]):
+        return None
+    return images[0]
+
+
+def observe_admission_gap(provision, target):
+    """Identify the selected process without treating it as admitted."""
+    service, pod, slices = selected_pod(provision, target)
+    pod_meta = pod["metadata"]
+    owners = [ref for ref in pod_meta.get("ownerReferences", []) if ref.get("controller") is True]
+    if (len(owners) != 1 or owners[0].get("kind") != "DaemonSet" or owners[0].get("apiVersion") != "apps/v1"
+            or not matches(owners[0].get("uid"), UID) or not matches(owners[0].get("name"), NAME)):
+        raise ProvisionError("Passive ASN serving Pod has no exact DaemonSet owner")
+    owner = owners[0]
+    workload = provision.get("daemonset", owner["name"])
+    meta = workload["metadata"]
+    generation = meta.get("generation")
+    if (meta.get("namespace") != provision.config["namespace"] or meta.get("name") != owner["name"]
+            or meta.get("uid") != owner["uid"] or meta.get("deletionTimestamp")
+            or type(generation) is not int or generation < 1
+            or workload["status"].get("observedGeneration") != generation):
+        raise ProvisionError("Passive ASN serving DaemonSet identity changed")
+    container = BACKEND_CONTAINERS[target.role]
+    image = active_image(pod, container)
+    if image is None:
+        raise ProvisionError("Passive ASN serving container is not running the pinned image")
+    template = workload["spec"]["template"]
+    if [c.get("image") for c in template["spec"]["containers"] if c["name"] == container] != [image]:
+        raise ProvisionError("Passive ASN serving DaemonSet image differs from the selected Pod")
+    annotations = pod_meta.get("annotations", {})
+    template_annotations = template["metadata"].get("annotations", {})
+    revisions = {}
+    for key, annotation in (("ociRevision", "fugue.pro/oci-revision"),
+                            ("configRevision", "fugue.pro/production-config-sha")):
+        if annotations.get(annotation) != template_annotations.get(annotation):
+            raise ProvisionError("Passive ASN serving DaemonSet revision differs from the selected Pod")
+        if matches(annotations.get(annotation), COMMIT):
+            revisions[key] = annotations[annotation]
+    return {
+        "role": target.role, "service": target.service, "serviceUID": service["uid"],
+        "serviceResourceVersion": service["resourceVersion"],
+        "transportGeneration": int(service["annotations"]["transport.fugue.dev/generation"]),
+        "daemonSet": meta["name"], "daemonSetUID": meta["uid"],
+        "daemonSetGeneration": generation, "pod": pod_meta["name"], "podUID": pod_meta["uid"],
+        "image": image, "diagnosticRenewerPresent": any(
+            c["name"] == "diagnostic-renewer" for c in pod["spec"]["containers"]),
+        "podResourceVersion": pod_meta["resourceVersion"], "endpointSliceVersions": slices, **revisions,
+    }
 
 
 def observe(provision, targets):
@@ -215,81 +343,18 @@ def observe(provision, targets):
             or len({row.service for row in targets}) != len(targets)
             or len({row.service_uid for row in targets}) != len(targets)):
         raise ProvisionError("invalid Passive ASN serving Service set")
-    namespace = provision.config["namespace"]
     snapshots = {"front": [], "dns": []}
     pods = set()
-
-    def metadata(obj, expected_name=None, expected_uid=None):
-        meta = obj["metadata"]
-        if (meta.get("namespace") != namespace or meta.get("deletionTimestamp")
-                or not matches(meta.get("name"), NAME) or not matches(meta.get("uid"), UID)
-                or not meta.get("resourceVersion") or (expected_name is not None and meta["name"] != expected_name)
-                or (expected_uid is not None and meta["uid"] != expected_uid)):
-            raise ProvisionError("Passive ASN serving identity changed")
-        return meta
-
     for target in targets:
-        svc = provision.get("service", target.service)
-        svc_meta = metadata(svc, target.service, target.service_uid)
-        selector = svc["spec"].get("selector")
-        if not selector or target.service_version and svc_meta["resourceVersion"] != target.service_version:
-            raise ProvisionError("Passive ASN serving Service selection changed")
-        listing = json.loads(provision.kube("get", "endpointslices", "-l", "kubernetes.io/service-name=" + target.service,
-                                          "-o", "json"))
-        slices = listing.get("items")
-        if listing.get("metadata", {}).get("continue") or not isinstance(slices, list) or not 1 <= len(slices) <= 2:
-            raise ProvisionError("Passive ASN serving EndpointSlice inventory is ambiguous")
-        pod_reference = None
-        slice_ids = []
-        addresses = set()
-        families = set()
-        for slice_ in slices:
-            meta = metadata(slice_)
-            endpoints = slice_.get("endpoints")
-            family = slice_.get("addressType")
-            if (meta.get("labels", {}).get("kubernetes.io/service-name") != target.service
-                    or not controlled_by(slice_, "Service", target.service_uid)
-                    or family not in {"IPv4", "IPv6"} or family in families
-                    or not isinstance(endpoints, list) or len(endpoints) != 1):
-                raise ProvisionError("Passive ASN serving EndpointSlice is not uniquely selected")
-            families.add(family)
-            ep = endpoints[0]
-            ref = ep["targetRef"]
-            if (ref.get("kind") != "Pod" or ref.get("namespace") != namespace or ep.get("nodeName") != target.node
-                    or ep.get("conditions") != {"ready": True, "serving": True, "terminating": False}
-                    or not matches(ref.get("name"), NAME) or not matches(ref.get("uid"), UID)
-                    or not isinstance(ep.get("addresses"), list) or len(ep["addresses"]) != 1):
-                raise ProvisionError("Passive ASN Service does not point to a ready local serving Pod")
-            address = ip_address(ep["addresses"][0])
-            if family != f"IPv{address.version}" or pod_reference not in (None, (ref["name"], ref["uid"])):
-                raise ProvisionError("Passive ASN Service selects different Pods across address families")
-            addresses.add(address)
-            pod_reference = (ref["name"], ref["uid"])
-            slice_ids.append((meta["uid"], meta["resourceVersion"]))
-
-        pod = provision.get("pod", pod_reference[0])
-        meta = metadata(pod, *pod_reference)
-        state, spec = pod["status"], pod["spec"]
-        pod_addresses = {ip_address(addr["ip"]) for addr in state.get("podIPs", [])}
-        pod_addresses.add(ip_address(state["podIP"]))
-        ready = any(condition.get("type") == "Ready" and condition.get("status") == "True"
-                    for condition in state.get("conditions", []))
-        if (meta["uid"] in pods or not controlled_by(pod, "DaemonSet", target.workload_uid)
-                or spec.get("nodeName") != target.node or spec.get("hostNetwork") or not ready
-                or (target.group and meta.get("labels", {}).get("fugue.io/edge-group-id") != target.group)
-                or state.get("phase") != "Running" or not addresses <= pod_addresses
-                or any(meta.get("labels", {}).get(key) != value for key, value in selector.items())):
+        svc_meta, pod, slice_ids = selected_pod(provision, target)
+        meta = pod["metadata"]
+        if meta["uid"] in pods or not controlled_by(pod, "DaemonSet", target.workload_uid):
             raise ProvisionError("Passive ASN serving Pod does not match the reviewed workload")
-        if target.container:
-            spec_images = [c.get("image") for c in spec.get("containers", []) if c["name"] == target.container]
-            processes = [c for c in state.get("containerStatuses", []) if c["name"] == target.container]
-            if (spec_images != [target.image] or len(processes) != 1 or not processes[0].get("ready")
-                    or not processes[0].get("containerID") or processes[0].get("state", {}).get("running") is None
-                    or processes[0].get("imageID", "").removeprefix("docker-pullable://") != target.image):
-                raise ProvisionError("Passive ASN serving container is not running the admitted image")
+        if target.container and active_image(pod, target.container) != target.image:
+            raise ProvisionError("Passive ASN serving container is not running the admitted image")
         pods.add(meta["uid"])
         snapshots[target.role].append((svc_meta["uid"], svc_meta["resourceVersion"], meta["uid"],
-                                       meta["resourceVersion"], tuple(sorted(slice_ids))))
+                                       meta["resourceVersion"], slice_ids))
     if not 1 <= len(snapshots["front"]) <= 32 or not 1 <= len(snapshots["dns"]) <= 8:
         raise ProvisionError("Passive ASN serving fleet is incomplete or outside bounds")
     return {role: tuple(sorted(rows)) for role, rows in snapshots.items()}

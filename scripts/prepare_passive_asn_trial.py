@@ -119,8 +119,11 @@ class TrialPreflight:
                         raise ProvisionError("Passive ASN issuer or Worker changed during the blocked preflight")
                 except ProvisionError as exc:
                     raise ProvisionError(f"{gap}; independent Worker observation refused: {exc}") from None
-                record_blocked_standby({"schema": "fugue.passive-asn-blocked-standby/v1",
-                                        "fleetVerified": False, "trialReady": False, **proof})
+                report = {"schema": "fugue.passive-asn-blocked-standby/v1",
+                          "fleetVerified": False, "trialReady": False, **proof}
+                if gap.targets:
+                    report["servingAdmissionGaps"] = self.observe_admission_gaps(gap.targets)
+                record_blocked_standby(report)
             raise
 
         standby = self.worker_identity()
@@ -137,6 +140,22 @@ class TrialPreflight:
         return (standby, {**proof, "referenceAt": reference, "fronts": len(fleet["front"]), "dns": len(fleet["dns"]),
                           "trialCustody": "idle"},
                 (live_issuer, backends, fleet))
+
+    def observe_admission_gaps(self, gaps):
+        reports = []
+        for target, reason in gaps:
+            row = {"role": target.role, "service": target.service, "reason": reason}
+            try:
+                selected = serving.observe_admission_gap(self.provision, target)
+                if serving.observe_admission_gap(self.provision, target) != selected:
+                    raise ProvisionError("selected backend changed during observation")
+                row.update(selected)
+            except (AttributeError, KeyError, TypeError, ValueError):
+                row["observationError"] = "serving backend evidence is missing or malformed"
+            except ProvisionError as exc:
+                row["observationError"] = str(exc)
+            reports.append(row)
+        return reports
 
     def run_comparison(self, grants, journal):
         """Run one journaled comparison; caller owns serialized crash recovery."""

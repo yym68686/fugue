@@ -146,6 +146,42 @@ class ServingEvidenceTest(TestCase):
             with self.assertRaisesRegex(ProvisionError, "published declaration"):
                 evidence.discover(self.provision, "primary", 914, backends, **opts)
 
+    def test_reports_only_running_selected_backend_for_admission_gap(self):
+        front = self.targets[0]
+        image = "registry.example/backend@sha256:" + "a" * 64
+        revision = "b" * 40
+        pod = self.objects["pod", "front-pod"]
+        service = self.objects["service", front.service]
+        service["metadata"]["annotations"] = {"transport.fugue.dev/generation": "7"}
+        pod["metadata"]["annotations"] = {"fugue.pro/oci-revision": revision}
+        pod["metadata"]["ownerReferences"][0].update(apiVersion="apps/v1", name="front-daemon")
+        container = {"name": "edge-front", "image": image}
+        pod["spec"]["containers"] = [container]
+        pod["status"]["containerStatuses"] = [{"name": "edge-front", "imageID": image, "ready": True,
+                                               "containerID": "fixture-runtime", "state": {"running": {}}}]
+        self.objects["daemonset", "front-daemon"] = {
+            "metadata": {"name": "front-daemon", "namespace": "fixture-zone", "uid": front.workload_uid, "generation": 3},
+            "spec": {"template": {"metadata": {"annotations": pod["metadata"]["annotations"]},
+                                  "spec": {"containers": [container]}}},
+            "status": {"observedGeneration": 3},
+        }
+        target = evidence.Target(front.role, front.service, front.service_uid, "", front.node, service_version="4")
+        result = evidence.observe_admission_gap(self.provision, target)
+        self.assertEqual(result, {
+            "role": "front", "service": front.service, "serviceUID": front.service_uid,
+            "serviceResourceVersion": "4", "transportGeneration": 7, "daemonSet": "front-daemon",
+            "daemonSetUID": front.workload_uid, "daemonSetGeneration": 3, "pod": "front-pod", "podUID": uid(5),
+            "image": image, "diagnosticRenewerPresent": False, "podResourceVersion": "4",
+            "endpointSliceVersions": ((uid(6), "4"),), "ociRevision": revision,
+        })
+        service["metadata"]["resourceVersion"] = "5"
+        with self.assertRaisesRegex(ProvisionError, "Service selection changed"):
+            evidence.observe_admission_gap(self.provision, target)
+        service["metadata"]["resourceVersion"] = "4"
+        pod["status"]["containerStatuses"][0]["imageID"] = "registry.example/backend@sha256:" + "c" * 64
+        with self.assertRaisesRegex(ProvisionError, "not running the pinned image"):
+            evidence.observe_admission_gap(self.provision, target)
+
     def test_authority_requires_current_owner_and_comparison_reference(self):
         self.provision.identity_sql.return_value = "SELECT 1;"
         present = {"front": [{"id": "front-node", "edge_group_id": "group"}],
