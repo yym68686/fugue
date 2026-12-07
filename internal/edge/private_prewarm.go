@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/routeproof"
 )
 
 func (s *Service) readVerifiedPublication(resp *http.Response, sel routeSourceSelection, now time.Time) (b model.EdgeRouteBundle, p routePublicationMetadata, err error) {
@@ -44,6 +45,93 @@ type PrivatePrewarmResult struct {
 	Predecessor string            `json:"predecessor"`
 	Bundle      string            `json:"signed_publication"`
 	TLS         map[string]string `json:"verified_loopback_tls_leaf_sha256"`
+	OriginTCP   []string          `json:"verified_origin_tcp_identities,omitempty"`
+}
+
+// prewarmOriginTCP uses exactly the future Worker's direct dial policy on
+// signed routes. It opens and closes a socket without sending application
+// bytes; it must not record business dispatch, even after a successful dial.
+func (s *Service) prewarmOriginTCP(ctx context.Context, b model.EdgeRouteBundle, dial edgeOriginDialFunc) ([]string, error) {
+	mode, targets := s.RouteBundleSource.OriginBindingMode, s.RouteBundleSource.OriginDirectTargets
+	if err := validateOriginDirectTargets(mode, targets); err != nil {
+		return nil, err
+	}
+	if mode != edgeOriginBindingDirect {
+		return nil, nil
+	}
+	pending := make(map[string]bool)
+	for pair := range strings.SplitSeq(targets, ",") {
+		pending[pair] = true
+	}
+	checked := make(map[string]time.Time)
+	var identities []string
+	now := time.Now().UTC()
+	index := buildEdgeRouteIndex(b, s.Config.EdgeGroupID, routePublicationMetadata{})
+	for _, route := range b.Routes {
+		if !s.originDirectApplication(route) || !routeMatchesCurrentEdgeGroup(route, s.Config.EdgeGroupID) ||
+			route.Status != model.EdgeRouteStatusActive || !model.EdgeRoutePolicyAllowsTraffic(route.RoutePolicy) {
+			continue
+		}
+		host, path := normalizeRouteHost(route.Hostname), model.NormalizeAppRoutePathPrefix(route.PathPrefix)
+		selectedRoute, ok, fallback, _, _ := index.routeForRequest(host, path)
+		if !ok || fallback || selectedRoute.AppID != route.AppID || selectedRoute.TenantID != route.TenantID ||
+			model.NormalizeAppRoutePathPrefix(selectedRoute.PathPrefix) != path {
+			return nil, errors.New("private origin check does not select the enrolled route")
+		}
+		hasUpstream := false
+		for _, upstream := range selectedRoute.Upstreams {
+			if upstream.Weight <= 0 || (upstream.Status != "" && upstream.Status != model.EdgeRouteStatusActive) {
+				continue
+			}
+			hasUpstream = true
+			selected := edgeRouteWithUpstream(selectedRoute, upstream)
+			binding, direct, err := s.originServiceDial(selected, upstream.ReleaseID, now)
+			if err != nil {
+				return nil, fmt.Errorf("private origin lease check: %w", err)
+			}
+			if !direct {
+				continue
+			}
+			identity := routeproof.OriginDispatchIdentity(selected, upstream)
+			if identity == "" {
+				return nil, errors.New("private origin check has no bound dispatch identity")
+			}
+			delete(pending, selected.TenantID+"/"+selected.AppID)
+			if until, ok := checked[identity]; ok {
+				if binding.until.Before(until) {
+					checked[identity] = binding.until
+				}
+				continue
+			}
+			if len(identities) == 16 {
+				return nil, errors.New("private origin check exceeds the socket budget")
+			}
+			probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			binding.probe = true
+			conn, err := dialEdgeOriginService(probeCtx, dial, "tcp", binding.logical, binding)
+			cancel()
+			if conn != nil {
+				_ = conn.Close()
+			}
+			if err != nil || conn == nil {
+				return nil, errors.New("private origin TCP connection failed")
+			}
+			checked[identity] = binding.until
+			identities = append(identities, identity)
+		}
+		if !hasUpstream && originDirectLocalService(selectedRoute) {
+			return nil, errors.New("private origin check found an enrolled route without selectable upstreams")
+		}
+	}
+	if len(pending) != 0 {
+		return nil, errors.New("private origin check has no local signed VIP for an enrolled application")
+	}
+	for _, until := range checked {
+		if !time.Now().Before(until) {
+			return nil, errors.New("private origin grant expired during TCP checks")
+		}
+	}
+	return identities, nil
 }
 
 // CheckPrivatePrewarm intentionally does not call Run, LoadCache, apply any
@@ -110,6 +198,10 @@ func (s *Service) CheckPrivatePrewarm(ctx context.Context, hosts []string) (*Pri
 		state := conn.(*tls.Conn).ConnectionState()
 		_ = conn.Close()
 		out.TLS[h] = fmt.Sprintf("%x", sha256.Sum256(state.PeerCertificates[0].Raw))
+	}
+	dialer := &net.Dialer{}
+	if out.OriginTCP, err = s.prewarmOriginTCP(ctx, b, dialer.DialContext); err != nil {
+		return nil, err
 	}
 	// Verify the group did not replace this publication during local apply
 	// and handshakes. A 304 is usable only with the original signed facts.

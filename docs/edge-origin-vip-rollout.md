@@ -1,9 +1,10 @@
 # Managed-origin VIP rollout gates
 
-Status: one managed origin is admitted for replacement Pod labeling in
-production. Lease issuance and direct dispatch have not been enabled for
-it. A ready Pod, a signed bundle, or a passing HTTP health check is not
-evidence that production requests use the VIP.
+Status: one managed application has an admitted Service VIP lease and the
+serving overlap Worker receives the signed binding. Dispatch remains in
+shadow mode: live metrics show zero direct business dials, so the VIP is not
+yet a production transport. An enrolled bundle, a shadow TCP sample, or a
+passing HTTP health check is not evidence that production requests use it.
 
 ## Isolated evidence
 
@@ -118,4 +119,7 @@ This lane does not issue leases, change application capacity or enable Worker di
    observed traffic on the intended slot and exact revision, zero
    synchronous origin DNS for enrolled dispatch, and no degradation in
    end-to-end success. Shadow mode uses bounded TCP connects without
-   duplicating application traffic and is not production activation.
+   duplicating application traffic and is not production activation. The
+   isolated prewarm Job can check enrolled signed VIPs with the same dial
+   policy and close the sockets without sending HTTP bytes. Its evidence
+   is readiness only, never a business dispatch receipt.

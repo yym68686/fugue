@@ -1,13 +1,12 @@
 package edge
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"fugue/internal/bundleauth"
-	"fugue/internal/config"
-	"fugue/internal/edgegroupfront"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -18,7 +17,89 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"fugue/internal/bundleauth"
+	"fugue/internal/config"
+	"fugue/internal/edgegroupfront"
+	"fugue/internal/model"
 )
+
+func TestPrivatePrewarmChecksExactOriginWithoutBusinessDispatch(t *testing.T) {
+	for _, mode := range []string{"good", "expired", "missing", "foreign", "wrong release", "unreachable", "foreign group", "zero weight", "shadow"} {
+		t.Run(mode, func(t *testing.T) {
+			now := time.Now().UTC()
+			route := vipTestRoute("192.0.2.21", 8080, now)
+			route.EdgeGroupID = "edge-group-fixture"
+			route.PathPrefix = "/v1"
+			route.RoutePolicy = model.EdgeRoutePolicyEnabled
+			cfg := vipTestConfig()
+			switch mode {
+			case "expired":
+				route.Upstreams[0].OriginBinding.IssuedAt = now.Add(-5 * time.Minute)
+				route.Upstreams[0].OriginBinding.ValidUntil = now.Add(-time.Minute)
+			case "missing":
+				route.Upstreams[0].OriginBinding = nil
+			case "foreign":
+				route.Upstreams[0].OriginBinding.ClusterID = "another-cluster"
+			case "wrong release":
+				route.Upstreams[0].OriginBinding.ReleaseID = "another-release"
+			case "foreign group":
+				route.EdgeGroupID = "another-group"
+			case "zero weight":
+				route.Upstreams[0].Weight = 0
+			case "shadow":
+				cfg.OriginBindingMode, cfg.OriginDirectTargets = edgeOriginBindingShadow, ""
+			}
+			s := NewServiceWithRouteBundleSource(config.EdgeConfig{EdgeGroupID: "edge-group-fixture"}, cfg, nil)
+			before := edgeOriginDirectDials.Load()
+			dials := 0
+			dial := func(ctx context.Context, network, target string) (net.Conn, error) {
+				dials++
+				if network != "tcp" || target != "192.0.2.21:8080" {
+					t.Fatalf("unexpected origin dial: %s %s", network, target)
+				}
+				if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 2*time.Second {
+					t.Fatal("unbounded origin dial")
+				}
+				if mode == "unreachable" {
+					return nil, errors.New("unreachable")
+				}
+				conn, peer := net.Pipe()
+				t.Cleanup(func() {
+					_ = peer.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+					var b [1]byte
+					if n, err := peer.Read(b[:]); n != 0 || err == nil {
+						t.Fatal("private prewarm socket wrote application bytes")
+					}
+					_ = peer.Close()
+				})
+				return conn, nil
+			}
+			result, err := s.prewarmOriginTCP(t.Context(), model.EdgeRouteBundle{Routes: []model.EdgeRouteBinding{route, route}}, dial)
+			switch mode {
+			case "good":
+				if len(result) != 1 || dials != 1 || err != nil {
+					t.Fatal(result, dials, err)
+				}
+			case "shadow":
+				if len(result) != 0 || dials != 0 || err != nil {
+					t.Fatal(result, dials, err)
+				}
+			default:
+				want := 0
+				if mode == "unreachable" {
+					want = 1
+				}
+				if len(result) != 0 || dials != want || err == nil {
+					t.Fatal(result, dials, err)
+				}
+			}
+			if len(s.originDispatches) != 0 || edgeOriginDirectDials.Load() != before {
+				t.Fatal("a TCP prewarm was recorded as business traffic")
+			}
+		})
+	}
+}
 
 func TestPrivatePrewarmTLSAndEndFences(t *testing.T) {
 	for _, mode := range []string{"good", "startup refused", "identity denied", "untrusted TLS", "publication changed", "activation changed"} {

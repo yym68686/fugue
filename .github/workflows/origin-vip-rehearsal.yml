@@ -40,7 +40,7 @@ jobs:
                 scripts/node_worker_handoff.py scripts/run_node_worker_handoff.py scripts/test_node_worker_handoff.py scripts/test_run_node_worker_handoff.py \
                 deploy/helm/fugue/templates/origin-service-admission.yaml deploy/environments/production/origin-vip \
                 'internal/api/*origin*' 'internal/controller/safe_rollout*' internal/controller/internal/edgeevidence \
-                'internal/edge/*origin*' internal/edge/platform_consumer.go internal/edge/platform_serving.go internal/platformcontrol/traffic_capability.go \
+                'internal/edge/*origin*' internal/edge/private_prewarm{,_test}.go internal/edge/platform_consumer.go internal/edge/platform_serving.go internal/platformcontrol/traffic_capability.go \
                 internal/edgegroupfront/worker_transport{,_test}.go internal/edgegroupfront/worker_fixed_rotation{,_test}.go \
                 internal/edgegroupfront/node_worker{,_test}.go 'cmd/fugue-release-guardian/node_worker*.go' internal/releaseguardian/node_worker_plan.go internal/releaseguardian/node_worker_release{,_test}.go \
                 internal/originbinding internal/routeprobe internal/routeproof 'internal/store/*origin*' internal/store/platform_traffic_admission{,_test}.go; then
@@ -125,5 +125,5 @@ jobs:
             exit 1
           fi
           docker exec "$node" kubectl wait "$registered_node" --for=condition=Ready --timeout=90s
-          "$test_binary" -test.v -test.run '^TestOriginVIP(ProxyKeepsHostAndDoesNotReplayPOST|BadOrOldBindingNeverDials|HonorsSelectedReleaseAndDoesNotReactivateDNS)$' -test.timeout=30s
+          "$test_binary" -test.v -test.run '^(TestOriginVIP(ProxyKeepsHostAndDoesNotReplayPOST|BadOrOldBindingNeverDials|HonorsSelectedReleaseAndDoesNotReactivateDNS)|TestPrivatePrewarmChecksExactOriginWithoutBusinessDispatch)$' -test.timeout=30s
           bash scripts/rehearse_origin_vip_handoff.sh "$node" "$test_binary"
