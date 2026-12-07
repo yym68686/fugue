@@ -66,10 +66,17 @@ Its output identifies that release, snapshot time, checkpoint input digest
 and the order of due declarations before the pass budget. It starts no
 reconciler, sends no probes and needs no scheduler election, checkpoint
 mutation or shared-table privileges. A result with no due declarations does
-not prove parity for an actual task. Compare a nonempty result with an
-independent API-side baseline bound to the same release, time and inputs.
-The binary preview does not install the SQL, grant a login, publish a signed
-projection, run in production by default, or transfer any writer.
+not prove parity for an actual task.
+
+The independent baseline is `fugue-api route-recovery-baseline`, using the
+installed API's database, artifact verification and checkpoint settings. It
+starts no server and resolves the active policy and artifacts without reading
+the Guardian projection. Within 30 seconds, use the baseline's `at` as
+`FUGUE_ROUTE_RECOVERY_COMPARE_AT` in the Guardian command. Compare the results
+with `python3 -B -m scripts.verify_route_recovery_schedule_comparison api.json guardian.json`.
+The snapshots are separate: a changed release, time or checkpoint digest is
+not parity evidence. The verifier requires a nonempty due set with identical
+ordered decisions. Neither command sends probes or writes checkpoints.
 
 The database preview login is a separate declaration-only release. Provisioning
 requires the empty writer standby, binds the login to an immutable Secret on
@@ -84,6 +91,20 @@ the preview, node, authorization or checkpoint functions, or any table grants.
 The database refuses installation without a matching, unexpired authorization
 for the exact envelope and its still-active source. Provisioning the login does
 not authorize or install a projection or change writer ownership.
+The one-shot signer (`fugue-api sign-route-recovery-projection RELEASE_ID VERSION FENCE`)
+verifies the pinned artifacts and accepts a dedicated Ed25519 seed on private
+standard input. The release authority uses
+`fugue-api authorize-route-recovery-projection RELEASE_ID VERSION FENCE` with
+the envelope on stdin, the verifier public key and a separately configured
+`FUGUE_ROUTE_RECOVERY_AUTHORIZATION_DATABASE_URL`. It independently derives
+the canonical envelope and authorizes only the exact bytes and current source
+for 90 seconds. The installation-only login uses the same envelope with
+`fugue-api install-route-recovery-projection` and
+`FUGUE_ROUTE_RECOVERY_INSTALL_DATABASE_URL`. An exact retry within the window
+is harmless; replacement requires a newer active fence. Do not give the
+preview role any signing seed, authorizer or API database credentials.
+None of these commands run by default; production invocation needs its own
+declarative orchestration and credential bindings.
 
 The schema migrator installs the supporting objects as an empty standby in
 one transaction. It never creates a runtime login, grants a privilege,

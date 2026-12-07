@@ -43,26 +43,40 @@ var errProjection = errors.New("invalid verified route recovery projection")
 // HMAC key, route origins, capacity authorization, or compiled configuration.
 func SignRouteProjection(private ed25519.PrivateKey, now time.Time, release model.PlatformArtifactRelease,
 	gate, dns, static model.PlatformArtifact, verify func(model.PlatformArtifact) bool) ([]byte, []byte, error) {
-	if len(private) != ed25519.PrivateKeySize || verify == nil || release.ID == "" ||
+	if len(private) != ed25519.PrivateKeySize {
+		return nil, nil, errProjection
+	}
+	body, err := RouteProjectionBody(now, release, gate, dns, static, verify)
+	if err != nil {
+		return nil, nil, err
+	}
+	return body, ed25519.Sign(private, projectionMessage(body)), nil
+}
+
+// RouteProjectionBody derives the canonical route-only input. The installer
+// uses it to verify what was signed without having access to the signing key.
+func RouteProjectionBody(now time.Time, release model.PlatformArtifactRelease,
+	gate, dns, static model.PlatformArtifact, verify func(model.PlatformArtifact) bool) ([]byte, error) {
+	if verify == nil || release.ID == "" ||
 		release.ArtifactID != gate.ID || release.ArtifactKind != model.PlatformArtifactKindPolicySnapshot ||
 		release.ScopeKey != platformproducer.Scope || release.ReleaseChannel != "shadow" ||
 		release.Status != model.PlatformArtifactReleaseStatusActive || release.Generation != gate.Generation {
-		return nil, nil, errProjection
+		return nil, errProjection
 	}
 	for _, artifact := range []model.PlatformArtifact{gate, dns, static} {
 		if artifact.Status != model.PlatformArtifactStatusValidated || !verify(artifact) {
-			return nil, nil, errProjection
+			return nil, errProjection
 		}
 	}
 	policy, err := platformproducer.Decode(gate)
 	if err != nil || policy.TargetScope != "global" || policy.DNSPolicyArtifactID == "" ||
 		dns.ID != policy.DNSPolicyArtifactID || dns.ContentHash != policy.DNSPolicyDigest ||
 		static.ID != policy.StaticIntentArtifactID || static.ContentHash != policy.StaticIntentDigest {
-		return nil, nil, errProjection
+		return nil, errProjection
 	}
 	input, err := platformproducer.DecodeStaticIntent(static)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	projection := RouteProjection{Schema: routeProjectionSchema, Binding: ReleaseBinding{
 		ReleaseID: release.ID, ReleaseVersion: release.Version, ReleaseFence: release.FencingToken,
@@ -71,24 +85,24 @@ func SignRouteProjection(private ed25519.PrivateKey, now time.Time, release mode
 	if policy.Mode != "paused" && dns.Content["offline_edges"] != nil {
 		pinned, err := platformproducer.DecodeProjectionPolicy(dns, input.Consumers, policy.HostedZoneTemplates)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		projection.RouteHolds, err = authorizedHolds(pinned.OfflineEdges, input.Routes, true)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		for _, hold := range projection.RouteHolds {
 			projection.RouteKeys = append(projection.RouteKeys, platformproducer.OfflineRecoveryDigest(hold))
 		}
 	}
 	if err := projection.validate(now, projection.Binding); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	body, err := json.Marshal(projection)
 	if err != nil || len(body) > maxRouteProjectionBytes {
-		return nil, nil, errProjection
+		return nil, errProjection
 	}
-	return body, ed25519.Sign(private, projectionMessage(body)), nil
+	return body, nil
 }
 
 func VerifyRouteProjection(public ed25519.PublicKey, now time.Time, current ReleaseBinding, body, signature []byte) (RouteProjection, error) {

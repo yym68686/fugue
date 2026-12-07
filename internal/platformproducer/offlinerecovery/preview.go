@@ -19,6 +19,33 @@ type SchedulePreview struct {
 	DueDigest    string `json:"due_digest"`
 }
 
+// PreviewAPIRoutes derives authorized declarations from the API scheduler's
+// pinned artifacts, independently of the Guardian's signed projection.
+// Require independent capacity scheduling: otherwise route decisions share
+// the same pass and attempt budget with capacity tasks.
+func (r Reconciler) PreviewAPIRoutes(ctx context.Context, gate platformproducer.Policy, at time.Time,
+	read func(context.Context, string) ([]byte, error)) (SchedulePreview, error) {
+	if !r.ExternalCapacity || read == nil {
+		return SchedulePreview{}, errUnconfigured
+	}
+	var holds []platformproducer.OfflineEdge
+	if gate.Mode != "paused" {
+		_, selected, err := r.loadRecoveryInputs(ctx, gate)
+		if err != nil {
+			return SchedulePreview{}, err
+		}
+		holds = selected
+	}
+	return PreviewVerifiedRoutes(ctx, at, holds, func(ctx context.Context, key string) (time.Time, error) {
+		raw, err := read(ctx, key)
+		if err != nil {
+			return time.Time{}, err
+		}
+		observation, err := decodeObservation(raw)
+		return observation.LastAttempt, err
+	})
+}
+
 // PreviewVerifiedRoutes uses the scheduler's ordering and retry predicate.
 // Only the last-attempt field is needed. A missing or unreadable observation
 // must not be silently dropped from the evidence; a legitimate empty

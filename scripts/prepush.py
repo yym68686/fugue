@@ -722,6 +722,11 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
         non_go_tasks["guardian-route-preview-database-tests"] = [
             "python3", "-B", "-m", "unittest", "scripts.test_provision_guardian_route_recovery_preview",
         ]
+    if any(name in {"scripts/verify_route_recovery_schedule_comparison.py",
+                    "scripts/test_verify_route_recovery_schedule_comparison.py"} for name in paths):
+        non_go_tasks["route-recovery-schedule-comparison-tests"] = [
+            "python3", "-B", "-m", "unittest", "scripts.test_verify_route_recovery_schedule_comparison",
+        ]
     if any(name in {".github/workflows/ci.yml", "scripts/node_worker_handoff.py", "scripts/run_node_worker_handoff.py",
                     "scripts/test_node_worker_handoff.py", "scripts/test_run_node_worker_handoff.py"}
            or name.startswith("deploy/environments/production/node-worker-handoff/") for name in paths):
