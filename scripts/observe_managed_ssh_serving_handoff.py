@@ -7,6 +7,7 @@ checks that the staged front serves every currently published binding.
 import argparse
 import os
 from pathlib import Path
+import time
 
 from scripts import observe_managed_ssh_front as observation
 from scripts import reconcile_managed_ssh_runtime as ssh_runtime
@@ -14,6 +15,7 @@ from scripts import select_managed_ssh_transport as transport
 from scripts import stage_managed_ssh_fronts as front_stage
 from scripts.reconcile_agent_edge_trust import canonical, kubectl, strict_json
 from scripts.run_managed_ssh_transport import api_origin
+from scripts.run_managed_ssh_transport import await_evidence
 
 
 ROOT = Path('deploy/environments/production/managed-ssh')
@@ -145,9 +147,11 @@ def run(config, probe_binary):
     api = lambda path: observation.read_json(origin+path, token)
     probe = lambda target, identity: observation.probe_identity(probe_binary, target, identity)
     results = []
+    deadline = time.monotonic() + 180
     for edge in selected:
         try:
-            results.append(dict(observe(stage, edge, api, probe), node=edge['edge_id']))
+            result = await_evidence(lambda: observe(stage, edge, api, probe), deadline)
+            results.append(dict(result, node=edge['edge_id']))
         except (ValueError, KeyError) as failure:
             results.append({'node': edge['edge_id'], 'verified': False, 'first_unmet': str(failure)})
     return {'schema': config['schema'], 'verified': all(result['verified'] for result in results),
