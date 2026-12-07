@@ -1,0 +1,53 @@
+name: Build the confined node file reader
+description: Verify an immutable image without deploying a service or mounting workload storage.
+inputs:
+  base:
+    description: Previous main revision
+    required: true
+  registry-token:
+    description: Write credential for the repository image package
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Select changed artifact inputs
+      id: selected
+      shell: bash
+      env:
+        BASE_SHA: ${{ inputs.base }}
+      run: |
+        set -euo pipefail
+        base="$BASE_SHA"
+        if [[ ! "$base" =~ ^[0-9a-f]{40}$ || "$base" == 0000000000000000000000000000000000000000 ]]; then base="$(git rev-parse HEAD^)"; fi
+        if ! git diff --quiet "$base" HEAD -- .github/actions/build-node-file-artifact Dockerfile.node-file cmd/fugue-node-file internal/nodefile scripts/verify_node_file_image.sh go.mod go.sum; then
+          echo 'changed=true' >> "$GITHUB_OUTPUT"
+        fi
+    - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+      if: steps.selected.outputs.changed == 'true'
+      with: {go-version-file: go.mod}
+    - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c
+      if: steps.selected.outputs.changed == 'true'
+    - uses: docker/login-action@af1e73f918a031802d376d3c8bbc3fe56130a9b0
+      if: steps.selected.outputs.changed == 'true'
+      with: {registry: ghcr.io, username: '${{ github.actor }}', password: '${{ inputs.registry-token }}'}
+    - name: Run Linux tests and verify the published image
+      if: steps.selected.outputs.changed == 'true'
+      shell: bash
+      env:
+        SOURCE_SHA: ${{ github.sha }}
+        IMAGE_REPOSITORY: ghcr.io/${{ github.repository_owner }}/fugue-node-file
+      run: |
+        set -euo pipefail
+        go test -count=1 -race ./internal/nodefile ./cmd/fugue-node-file
+        docker buildx build --platform linux/amd64 --file Dockerfile.node-file \
+          --label "org.opencontainers.image.revision=$SOURCE_SHA" \
+          --tag "$IMAGE_REPOSITORY:$SOURCE_SHA" --metadata-file "$RUNNER_TEMP/node-file-build.json" --push .
+        digest="$(jq -er '.["containerimage.digest"] | select(test("^sha256:[a-f0-9]{64}$"))' "$RUNNER_TEMP/node-file-build.json")"
+        bash scripts/verify_node_file_image.sh "$IMAGE_REPOSITORY@$digest" "$SOURCE_SHA" > "$RUNNER_TEMP/node-file-image-receipt.json"
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      if: steps.selected.outputs.changed == 'true'
+      with:
+        name: fugue-node-file-artifact-${{ github.sha }}
+        path: ${{ runner.temp }}/node-file-image-receipt.json
+        if-no-files-found: error
+        retention-days: 90
