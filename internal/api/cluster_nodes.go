@@ -669,10 +669,10 @@ func sharedLocationNodes(snapshots []clusterNodeSnapshot) []sharedlocation.Node 
 const sharedClusterNodeClientRefreshTTL = 30 * time.Second
 
 var sharedClusterNodeClientState struct {
-	mu        sync.Mutex
-	client    *clusterNodeClient
-	loadedAt  time.Time
-	hostPort  string
+	mu       sync.Mutex
+	client   *clusterNodeClient
+	loadedAt time.Time
+	hostPort string
 }
 
 func newClusterNodeClient() (*clusterNodeClient, error) {
