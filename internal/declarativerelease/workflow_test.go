@@ -389,7 +389,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	expectedJobs = append(expectedJobs, "deploy_tls_issuer", "tls_issuer_writer_handoff")
 	expectedJobs = append(expectedJobs, "deploy_automation_shadow_worker", "automation_shadow_analytics_recovery", "automation_shadow_writer_handoff")
 	expectedJobs = append(expectedJobs, "node_worker_handoff", "node_worker_handoff_plan", "front_hostport_retirement", "idle_front_standby_release")
-	expectedJobs = append(expectedJobs, "control_plane_cpu", "node_file_volume_fixture")
+	expectedJobs = append(expectedJobs, "control_plane_cpu", "node_file_artifact", "node_file_volume_fixture")
 	expectedJobs = append(expectedJobs, "deploy_direct_observation")
 	expectedJobs = append(expectedJobs, "origin_vip_admission_foundation", "origin_vip_authority_trust")
 	expectedJobs = append(expectedJobs, "guardian_route_preview_database")
@@ -398,6 +398,38 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	if !reflect.DeepEqual(jobKeys, expectedJobs) {
 		t.Fatalf("CI job inventory is not the single component pipeline: %v", jobKeys)
 	}
+	nodeFileArtifact := yamlMappingValue(t, jobs, "node_file_artifact")
+	if keys := yamlMappingKeys(t, nodeFileArtifact); !reflect.DeepEqual(keys, []string{"if", "needs", "permissions", "runs-on", "steps", "timeout-minutes"}) ||
+		yamlMappingValue(t, nodeFileArtifact, "runs-on").Value != "ubuntu-latest" ||
+		yamlMappingValue(t, nodeFileArtifact, "needs").Value != "prepush" ||
+		yamlMappingValue(t, nodeFileArtifact, "if").Value != "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' }}" {
+		t.Fatal("the node file artifact must use a hosted runner and passing prepush on main, without a production environment")
+	}
+	artifactPermissions := yamlMappingValue(t, nodeFileArtifact, "permissions")
+	if keys := yamlMappingKeys(t, artifactPermissions); !reflect.DeepEqual(keys, []string{"contents", "packages"}) ||
+		yamlMappingValue(t, artifactPermissions, "contents").Value != "read" || yamlMappingValue(t, artifactPermissions, "packages").Value != "write" {
+		t.Fatal("node file artifact requires only repository read and package publication permissions")
+	}
+	artifactSteps := yamlMappingValue(t, nodeFileArtifact, "steps")
+	if artifactSteps.Kind != yaml.SequenceNode || len(artifactSteps.Content) != 2 ||
+		!strings.HasPrefix(yamlMappingValue(t, artifactSteps.Content[0], "uses").Value, "actions/checkout@") ||
+		yamlMappingValue(t, yamlMappingValue(t, artifactSteps.Content[0], "with"), "persist-credentials").Value != "false" ||
+		yamlMappingValue(t, artifactSteps.Content[1], "uses").Value != "./.github/actions/build-node-file-artifact" ||
+		yamlMappingValue(t, yamlMappingValue(t, artifactSteps.Content[1], "with"), "registry-token").Value != "${{ secrets.GITHUB_TOKEN }}" {
+		t.Fatal("node file artifact must use credential-free checkout and the package-only build action")
+	}
+	artifactRaw, err := os.ReadFile("../../.github/actions/build-node-file-artifact/action.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var artifactDoc yaml.Node
+	if err := yaml.Unmarshal(artifactRaw, &artifactDoc); err != nil || len(artifactDoc.Content) != 1 {
+		t.Fatalf("invalid node file artifact action: %v", err)
+	}
+	if strings.Contains(string(artifactRaw), "secrets.") || strings.Contains(string(artifactRaw), "secrets[") {
+		t.Fatal("node file artifact build action must not reference production credentials")
+	}
+	checkActionPins(artifactDoc.Content[0])
 	nodeFileFixture := yamlMappingValue(t, jobs, "node_file_volume_fixture")
 	nodeFileNeeds := yamlMappingValue(t, nodeFileFixture, "needs")
 	if nodeFileNeeds.Kind != yaml.SequenceNode || len(nodeFileNeeds.Content) != 2 ||
