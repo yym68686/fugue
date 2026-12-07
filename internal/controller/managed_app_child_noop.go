@@ -38,13 +38,47 @@ func (c *kubeClient) recordWrite(ctx context.Context, action string, object map[
 	c.writeStats.record(action, object)
 }
 
+func isManagedAppNoopNamespace(object map[string]any) bool {
+	return object["apiVersion"] == "v1" && object["kind"] == "Namespace"
+}
+
+func isManagedAppNoopRole(object map[string]any) bool {
+	return object["apiVersion"] == runtime.KubernetesRBACAPIVersion && object["kind"] == "Role"
+}
+
+func isManagedAppNoopRoleBinding(object map[string]any) bool {
+	return object["apiVersion"] == runtime.KubernetesRBACAPIVersion && object["kind"] == "RoleBinding"
+}
+
+func isManagedAppNoopNetworkPolicy(object map[string]any) bool {
+	return object["apiVersion"] == runtime.KubernetesNetworkPolicyAPIVersion && object["kind"] == "NetworkPolicy"
+}
+
+func isManagedAppNoopPVC(object map[string]any) bool {
+	return object["apiVersion"] == "v1" && object["kind"] == "PersistentVolumeClaim"
+}
+
 func canObserveManagedAppChild(ctx context.Context, object map[string]any) bool {
-	if managedAppWriteObservation(ctx) == nil || object["spec"] == nil {
+	if managedAppWriteObservation(ctx) == nil {
 		return false
 	}
+	if isManagedAppNoopNamespace(object) {
+		return object["spec"] == nil
+	}
 	labels := objectLabels(object)
-	return labels[runtime.FugueLabelManagedBy] == runtime.FugueLabelManagedByValue &&
-		(isDeploymentObject(object) || object["apiVersion"] == "v1" && object["kind"] == "Service")
+	if labels[runtime.FugueLabelManagedBy] != runtime.FugueLabelManagedByValue {
+		return false
+	}
+	if isManagedAppNoopRole(object) || isManagedAppNoopRoleBinding(object) {
+		return true
+	}
+	if object["spec"] == nil {
+		return false
+	}
+	return isDeploymentObject(object) ||
+		(object["apiVersion"] == "v1" && object["kind"] == "Service") ||
+		isManagedAppNoopNetworkPolicy(object) ||
+		isManagedAppNoopPVC(object)
 }
 
 // SSA also removes omitted fields it owns. A simple "desired is a subset"
@@ -52,6 +86,19 @@ func canObserveManagedAppChild(ctx context.Context, object map[string]any) bool 
 // full normalized spec, require Fugue's apply ownership, and check its old
 // top-level label/annotation keys for omissions. Unrelated metadata is left
 // alone. Unknown admission defaults are deliberately not ignored.
+func managedAppChildOwnedByFugueApply(desired, fields map[string]any) bool {
+	switch {
+	case isManagedAppNoopNamespace(desired):
+		return true
+	case isManagedAppNoopRole(desired):
+		return fields["f:rules"] != nil
+	case isManagedAppNoopRoleBinding(desired):
+		return fields["f:roleRef"] != nil && fields["f:subjects"] != nil
+	default:
+		return fields["f:spec"] != nil
+	}
+}
+
 func managedAppChildApplyAlreadyDone(live, desired map[string]any) bool {
 	meta := objectMapField(live, "metadata")
 	if meta == nil || meta["deletionTimestamp"] != nil || objectStringField(meta, "uid") == "" ||
@@ -60,14 +107,20 @@ func managedAppChildApplyAlreadyDone(live, desired map[string]any) bool {
 		return false
 	}
 	wantedMeta := objectMapField(desired, "metadata")
-	ownsSpec := false
+	if isManagedAppNoopNamespace(desired) &&
+		len(normalizeKubeStringMap(wantedMeta["labels"])) == 0 &&
+		len(normalizeKubeStringMap(wantedMeta["annotations"])) == 0 &&
+		wantedMeta["ownerReferences"] == nil {
+		return true
+	}
+	ownsBody := false
 	for _, field := range mapSlice(meta["managedFields"]) {
 		if field["manager"] != runtime.FugueLabelManagedByValue || field["operation"] != "Apply" ||
 			objectStringField(field, "subresource") != "" {
 			continue
 		}
 		fields := objectMapField(field, "fieldsV1")
-		ownsSpec = ownsSpec || fields["f:spec"] != nil
+		ownsBody = ownsBody || managedAppChildOwnedByFugueApply(desired, fields)
 		ownedMeta := objectMapField(fields, "f:metadata")
 		if ownedMeta["f:ownerReferences"] != nil && !normalizedKubeValueEqual(meta["ownerReferences"], wantedMeta["ownerReferences"]) {
 			return false
@@ -86,10 +139,20 @@ func managedAppChildApplyAlreadyDone(live, desired map[string]any) bool {
 			}
 		}
 	}
-	return ownsSpec
+	return ownsBody
 }
 
 func managedAppChildSpecEqual(live, desired map[string]any) bool {
+	switch {
+	case isManagedAppNoopNamespace(desired):
+		// Namespace objects built by the renderer declare only metadata.name.
+		return desired["spec"] == nil
+	case isManagedAppNoopRole(desired):
+		return normalizedKubeValueEqual(live["rules"], desired["rules"])
+	case isManagedAppNoopRoleBinding(desired):
+		return normalizedKubeValueEqual(live["roleRef"], desired["roleRef"]) &&
+			normalizedKubeValueEqual(live["subjects"], desired["subjects"])
+	}
 	// The live value is fresh JSON, but clone it: callers may use it for
 	// ownership checks, and desired will still be needed if a write is required.
 	current, wanted := normalizeKubeMap(live["spec"]), normalizeKubeMap(desired["spec"])
@@ -115,10 +178,47 @@ func managedAppChildSpecEqual(live, desired map[string]any) bool {
 			delete(current, "clusterIPs")
 			delete(current, "ipFamilies")
 		}
+	case isManagedAppNoopNetworkPolicy(desired):
+		normalizeManagedNetworkPolicySpec(current)
+		normalizeManagedNetworkPolicySpec(wanted)
+	case isManagedAppNoopPVC(desired):
+		normalizeManagedPVCSpec(current, wanted)
 	default:
 		return false
 	}
 	return reflect.DeepEqual(current, wanted)
+}
+
+func normalizeManagedNetworkPolicySpec(spec map[string]any) {
+	for _, dir := range []string{"ingress", "egress"} {
+		for _, rule := range mapSlice(spec[dir]) {
+			for _, port := range mapSlice(rule["ports"]) {
+				dropKubeDefault(port, "protocol", "TCP")
+			}
+		}
+	}
+}
+
+func normalizeManagedPVCSpec(current, wanted map[string]any) {
+	// Drop server-populated binding/default fields when not specified in desired.
+	if wanted["volumeName"] == nil {
+		delete(current, "volumeName")
+	}
+	if wanted["volumeMode"] == nil {
+		dropKubeDefault(current, "volumeMode", "Filesystem")
+	}
+	dropKubeDefault(wanted, "volumeMode", "Filesystem")
+	for _, s := range []map[string]any{current, wanted} {
+		resources := objectMapField(s, "resources")
+		requests := objectMapField(resources, "requests")
+		for k, v := range requests {
+			if q, ok := v.(string); ok {
+				if canonical, ok := canonicalKubeQuantity(q); ok {
+					requests[k] = canonical
+				}
+			}
+		}
+	}
 }
 
 func normalizeManagedServiceSpec(spec map[string]any) {
@@ -209,11 +309,19 @@ func normalizeManagedContainer(container map[string]any) {
 	}
 	for _, name := range []string{"readinessProbe", "livenessProbe", "startupProbe"} {
 		probe := objectMapField(container, name)
+		dropKubeDefault(probe, "initialDelaySeconds", float64(0))
 		dropKubeDefault(probe, "timeoutSeconds", float64(1))
 		dropKubeDefault(probe, "periodSeconds", float64(10))
 		dropKubeDefault(probe, "successThreshold", float64(1))
 		dropKubeDefault(probe, "failureThreshold", float64(3))
 		dropKubeDefault(objectMapField(probe, "httpGet"), "scheme", "HTTP")
+	}
+	if lifecycle := objectMapField(container, "lifecycle"); lifecycle != nil {
+		for _, hookName := range []string{"preStop", "postStart"} {
+			if hook := objectMapField(lifecycle, hookName); hook != nil {
+				dropKubeDefault(objectMapField(hook, "httpGet"), "scheme", "HTTP")
+			}
+		}
 	}
 }
 

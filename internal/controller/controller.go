@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"fugue/internal/storagerecovery"
 	"log"
+	"os"
+	"reflect"
 	"strings"
 	"time"
 
@@ -248,6 +250,9 @@ func (s *Service) Run(ctx context.Context) error {
 		s.resolveRemoteImageDigest = sourceimport.ResolveRemoteImageDigest
 	}
 	s.syncBillingImageStorage = true
+	if s.usesDefaultInClusterKubeClient() {
+		startSharedControllerKubeReadInformer(ctx)
+	}
 	if s.Config.LeaderElectionEnabled {
 		return s.runWithLeaderElection(ctx)
 	}
@@ -1390,4 +1395,15 @@ func githubTickerChan(ticker *time.Ticker) <-chan time.Time {
 		return nil
 	}
 	return ticker.C
+}
+
+func (s *Service) usesDefaultInClusterKubeClient() bool {
+	if s == nil {
+		return false
+	}
+	if strings.TrimSpace(os.Getenv("KUBERNETES_SERVICE_HOST")) == "" ||
+		strings.TrimSpace(os.Getenv("KUBERNETES_SERVICE_PORT")) == "" {
+		return false
+	}
+	return s.newKubeClient == nil || reflect.ValueOf(s.newKubeClient).Pointer() == reflect.ValueOf(newKubeClient).Pointer()
 }

@@ -39,6 +39,7 @@ func (s *Service) liveManagedImageRefScanWithLookup(ctx context.Context, desired
 		return out
 	}
 
+	deploymentsListed := false
 	for _, resource := range []string{"deployments", "statefulsets", "daemonsets"} {
 		workloads, listErr := client.listWorkloads(ctx, resource)
 		if listErr != nil {
@@ -48,11 +49,18 @@ func (s *Service) liveManagedImageRefScanWithLookup(ctx context.Context, desired
 			}
 			continue
 		}
+		if resource == "deployments" {
+			deploymentsListed = true
+		}
 		for _, workload := range workloads {
 			for imageRef := range s.liveManagedImageRefsFromWorkload(workload) {
 				out.Refs[imageRef] = struct{}{}
 			}
 		}
+	}
+
+	if deploymentsListed {
+		return out
 	}
 
 	for _, app := range lookupApps {

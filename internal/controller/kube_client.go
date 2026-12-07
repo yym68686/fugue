@@ -27,6 +27,7 @@ var (
 type kubeClient struct {
 	client                      *http.Client
 	allowDirectDrainObservation bool
+	shared                      bool
 	baseURL                     string
 	bearerToken                 string
 	namespace                   string
@@ -565,7 +566,7 @@ func newKubeClient(namespace string) (*kubeClient, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &kubeClient{client: client, allowDirectDrainObservation: true, baseURL: cfg.BaseURL, bearerToken: cfg.Token, namespace: cfg.Namespace, applyConcurrency: 4}, nil
+	return &kubeClient{client: client, allowDirectDrainObservation: true, shared: true, baseURL: cfg.BaseURL, bearerToken: cfg.Token, namespace: cfg.Namespace, applyConcurrency: 4}, nil
 }
 
 func (c *kubeClient) effectiveNamespace(namespace string) string {
@@ -650,6 +651,11 @@ func (c *kubeClient) deleteJob(ctx context.Context, namespace, name string) erro
 }
 
 func (c *kubeClient) listNodeNames(ctx context.Context) ([]string, error) {
+	if c != nil && c.shared {
+		if names, ok, err := sharedControllerKubeReadInformer.listNodeNames(); err == nil && ok {
+			return names, nil
+		}
+	}
 	var nodeList kubeNodeList
 	// Callers re-read each selected Node before evaluating capacity/readiness.
 	// Enumeration consumes only names; avoid transferring spec/status twice.
@@ -686,6 +692,11 @@ func (c *kubeClient) listNodeReadyStates(ctx context.Context) (map[string]bool, 
 }
 
 func (c *kubeClient) getNode(ctx context.Context, name string) (kubeNode, bool, error) {
+	if c != nil && c.shared {
+		if cached, found, ready := sharedControllerKubeReadInformer.getNode(name); ready && found {
+			return cached, true, nil
+		}
+	}
 	var node kubeNode
 	status, err := c.doJSON(ctx, http.MethodGet, "/api/v1/nodes/"+url.PathEscape(strings.TrimSpace(name)), nil, &node)
 	if err != nil {
@@ -870,6 +881,11 @@ func (c *kubeClient) listEventsForObject(ctx context.Context, namespace, kind, n
 }
 
 func (c *kubeClient) listAllPods(ctx context.Context) ([]kubePod, bool, error) {
+	if c != nil && c.shared {
+		if pods, ok, err := sharedControllerKubeReadInformer.listAllPods(); err == nil && ok {
+			return pods, true, nil
+		}
+	}
 	var podList kubePodList
 	status, err := c.doJSON(ctx, http.MethodGet, "/api/v1/pods", nil, &podList)
 	if err != nil {
