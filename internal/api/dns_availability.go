@@ -50,6 +50,10 @@ func (s *Server) capturePhysicalDNSQueries(ctx context.Context, projection *plat
 }
 
 func applyDNSAvailabilityBaseline(projection *platformIntentProjectionResponse, hostname string, policy *model.DNSAvailabilityPolicy) error {
+	return applyDNSAvailabilityBaselineWithOptions(projection, hostname, policy, false)
+}
+
+func applyDNSAvailabilityBaselineWithOptions(projection *platformIntentProjectionResponse, hostname string, policy *model.DNSAvailabilityPolicy, deferFinalize bool) error {
 	if model.ValidateDNSAvailabilityPolicy(policy) != nil || !reflect.DeepEqual(policy, platformconfig.DNSAvailabilityForHost(projection.Policy.DNSQueryPolicy, hostname)) {
 		return fmt.Errorf("invalid independent availability authority")
 	}
@@ -164,6 +168,11 @@ func applyDNSAvailabilityBaseline(projection *platformIntentProjectionResponse, 
 	}
 	if matched == 0 {
 		return fmt.Errorf("availability hostname has no owned dynamic query")
+	}
+	if deferFinalize {
+		projection.Policy.DNSAnswerRules = rules
+		projection.RuntimeSnapshot.DNSSelections = facts
+		return nil
 	}
 	next := platformconfig.NormalizePolicySnapshot(projection.Policy)
 	next.DNSAnswerRules = rules

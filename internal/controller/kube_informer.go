@@ -54,10 +54,10 @@ type controllerKubeReadInformer struct {
 var sharedControllerKubeReadInformer controllerKubeReadInformer
 
 type crdNotFoundCache struct {
-	mu        sync.Mutex
-	ttl       time.Duration
-	now       func() time.Time
-	notFound  map[string]time.Time
+	mu       sync.Mutex
+	ttl      time.Duration
+	now      func() time.Time
+	notFound map[string]time.Time
 }
 
 var sharedVolSyncCRDNotFoundCache = crdNotFoundCache{

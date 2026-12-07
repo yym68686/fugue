@@ -104,6 +104,11 @@ func (c *managedAppStatusClient) closeIdleConnections() {
 }
 
 func (c *managedAppStatusClient) getClusterID(ctx context.Context) (string, error) {
+	if c != nil && c.shared {
+		if uid, ok := sharedAPIKubeReadInformer.getNamespaceUID("kube-system"); ok {
+			return uid, nil
+		}
+	}
 	var namespace kubeNamespaceIdentity
 	if err := c.doJSON(ctx, "/api/v1/namespaces/kube-system", &namespace); err != nil {
 		return "", err

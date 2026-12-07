@@ -175,12 +175,17 @@ func (s *Server) captureDynamicQuality(ctx context.Context, projection *platform
 			}
 			selections[job.Key] = selection
 		}
-		state, err := applyDynamicQualityHostWithRouteReader(projection, policy, hostJobs, selections, time.Now().UTC(), readRoutes)
+		state, err := applyDynamicQualityHostWithOptions(projection, policy, hostJobs, selections, time.Now().UTC(), readRoutes, true)
 		states[hostname] = state
 		if err != nil {
 			if s.log != nil {
 				s.log.Printf("dynamic quality publication validation failed; hostname=%s error=%v", hostname, err)
 			}
+		}
+	}
+	if len(byHost) > 0 {
+		if err := finalizeProjectionPolicySnapshot(projection); err != nil {
+			return err
 		}
 	}
 	if fleetDefaultHasTargets(policy.DynamicQuality, states) {
@@ -206,6 +211,10 @@ func applyDynamicQualityHost(projection *platformIntentProjectionResponse, polic
 }
 
 func applyDynamicQualityHostWithRouteReader(projection *platformIntentProjectionResponse, policy platformconfig.DNSQueryPolicy, jobs []dynamicQualityJob, selections map[string]compiledPhysicalDNSSelection, now time.Time, readRoutes func(platformconfig.DNSIntent) ([]platformconfig.CompiledRoute, []model.EdgeRouteIntent, error)) (string, error) {
+	return applyDynamicQualityHostWithOptions(projection, policy, jobs, selections, now, readRoutes, false)
+}
+
+func applyDynamicQualityHostWithOptions(projection *platformIntentProjectionResponse, policy platformconfig.DNSQueryPolicy, jobs []dynamicQualityJob, selections map[string]compiledPhysicalDNSSelection, now time.Time, readRoutes func(platformconfig.DNSIntent) ([]platformconfig.CompiledRoute, []model.EdgeRouteIntent, error), deferFinalize bool) (string, error) {
 	state := "learning_evidence_unavailable"
 	if len(jobs) == 0 {
 		return state, fmt.Errorf("dynamic quality hostname has no DNS jobs")
@@ -214,7 +223,7 @@ func applyDynamicQualityHostWithRouteReader(projection *platformIntentProjection
 	if len(selections) == len(jobs) {
 		individual := policy
 		individual.PhysicalRoutes = []platformconfig.PhysicalQualityRoute{jobs[0].Route}
-		qualityErr = applyPhysicalDNSSelectionsWithRouteReader(projection, individual, selections, now, readRoutes)
+		qualityErr = applyPhysicalDNSSelectionsWithOptions(projection, individual, selections, now, readRoutes, deferFinalize)
 		if qualityErr == nil {
 			state = "measured"
 			for _, compiled := range selections {
@@ -236,7 +245,7 @@ func applyDynamicQualityHostWithRouteReader(projection *platformIntentProjection
 	// V7 may retain the last verified order under its explicit bound. This is
 	// availability routing with its original quality time, never fresh scoring.
 	// The compiler and DNS executor still enforce topology and recovery.
-	if err := applyDNSAvailabilityBaseline(projection, jobs[0].Route.Hostname, availability); err != nil {
+	if err := applyDNSAvailabilityBaselineWithOptions(projection, jobs[0].Route.Hostname, availability, deferFinalize); err != nil {
 		return state, err
 	}
 	for _, fact := range projection.RuntimeSnapshot.DNSSelections {

@@ -169,6 +169,25 @@ func applyPhysicalDNSSelections(projection *platformIntentProjectionResponse, po
 }
 
 func applyPhysicalDNSSelectionsWithRouteReader(projection *platformIntentProjectionResponse, policy platformconfig.DNSQueryPolicy, selections map[string]compiledPhysicalDNSSelection, now time.Time, readRoutes func(platformconfig.DNSIntent) ([]platformconfig.CompiledRoute, []model.EdgeRouteIntent, error)) error {
+	return applyPhysicalDNSSelectionsWithOptions(projection, policy, selections, now, readRoutes, false)
+}
+
+func finalizeProjectionPolicySnapshot(projection *platformIntentProjectionResponse) error {
+	updatedPolicy := platformconfig.NormalizePolicySnapshot(projection.Policy)
+	if err := platformconfig.ValidateDNSAnswerRules(updatedPolicy.DNSAnswerRules); err != nil {
+		return err
+	}
+	generation, err := platformconfig.PolicySnapshotGeneration(updatedPolicy)
+	if err != nil {
+		return err
+	}
+	updatedPolicy.Generation = generation
+	projection.Policy = updatedPolicy
+	projection.RuntimeSnapshot.PolicyGeneration = generation
+	return nil
+}
+
+func applyPhysicalDNSSelectionsWithOptions(projection *platformIntentProjectionResponse, policy platformconfig.DNSQueryPolicy, selections map[string]compiledPhysicalDNSSelection, now time.Time, readRoutes func(platformconfig.DNSIntent) ([]platformconfig.CompiledRoute, []model.EdgeRouteIntent, error), deferFinalize bool) error {
 	if err := platformconfig.ValidateDNSQueryPolicy(&policy); err != nil {
 		return err
 	}
@@ -271,20 +290,16 @@ func applyPhysicalDNSSelectionsWithRouteReader(projection *platformIntentProject
 		} else if selection.BusinessAllocation != nil {
 			return fmt.Errorf("business DNS allocation lacks explicit producer intent")
 		} else if evidenceHosts[fact.Hostname] != fact.Hostname || len(ownerSets[fact.Hostname]) > 1 || policy.DynamicQuality != nil {
-			var receipt edgequality.Receipt
-			if json.Unmarshal(compiled.Evidence, &receipt) != nil || edgequality.DNSHostname(receipt.Snapshot) != fact.Hostname {
+			verifiedEntry, err := verifiedPhysicalSelectionFromEvidence(compiled.Evidence, now)
+			if err != nil {
+				return fmt.Errorf("physical alias evidence revalidation failed: %w", err)
+			}
+			if verifiedEntry.dnsHostname != fact.Hostname {
 				return fmt.Errorf("physical alias evidence differs from frozen service ownership")
 			}
-			captured := []string{edgequality.ServiceEvidenceKey(receipt.Snapshot)}
-			pathBound := receipt.Snapshot.PathPrefix != ""
-			if len(receipt.Snapshot.ServiceReceipts) > 0 {
-				captured = nil
-				for _, service := range receipt.Snapshot.ServiceReceipts {
-					captured = append(captured, edgequality.ServiceEvidenceKey(service.Snapshot))
-					pathBound = pathBound || service.Snapshot.PathPrefix != ""
-				}
-			}
-			declared := []string{}
+			captured := append([]string(nil), verifiedEntry.captured...)
+			pathBound := verifiedEntry.pathBound
+			declared := make([]string, 0, len(ownerSets[fact.Hostname]))
 			owners := ownerSets[fact.Hostname]
 			if pathBound {
 				owners = serviceSets[fact.Hostname]
@@ -299,12 +314,8 @@ func applyPhysicalDNSSelectionsWithRouteReader(projection *platformIntentProject
 			if !slices.Equal(captured, declared) {
 				return fmt.Errorf("physical alias omits or adds a declared service owner")
 			}
-			verified, err := compileBoundPhysicalQualitySelection(receipt, now)
-			if err != nil {
-				return fmt.Errorf("physical alias evidence revalidation failed: %w", err)
-			}
-			if !reflect.DeepEqual(verified, selection) {
-				return fmt.Errorf("physical alias selection differs from exact captured answer and service evidence: fields=%s", physicalSelectionDifferenceFields(verified, selection))
+			if !reflect.DeepEqual(verifiedEntry.selection, selection) {
+				return fmt.Errorf("physical alias selection differs from exact captured answer and service evidence: fields=%s", physicalSelectionDifferenceFields(verifiedEntry.selection, selection))
 			}
 		}
 		if selection.CapturedAt.After(now) || now.Sub(selection.CapturedAt) > time.Duration(route.Policy.EvidenceMaxAgeSeconds)*time.Second || selection.Scope != "global" {
@@ -364,6 +375,16 @@ func applyPhysicalDNSSelectionsWithRouteReader(projection *platformIntentProject
 				return fmt.Errorf("unified business publication substitutes a DNS executor")
 			}
 		}
+	}
+	if deferFinalize {
+		if err := platformconfig.ValidateDNSAnswerRules(rules); err != nil {
+			return err
+		}
+		projection.Policy.DNSAnswerRules = rules
+		projection.RuntimeSnapshot.DNSSelections = facts
+		projection.CapturedAt = now
+		projection.RuntimeSnapshot.CapturedAt = &projection.CapturedAt
+		return nil
 	}
 	updatedPolicy := platformconfig.NormalizePolicySnapshot(projection.Policy)
 	updatedPolicy.DNSAnswerRules = rules

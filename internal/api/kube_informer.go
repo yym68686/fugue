@@ -62,6 +62,14 @@ type apiKubeReadInformer struct {
 	nodeLister       corev1listers.NodeLister
 	podLister        corev1listers.PodLister
 	managedAppLister cache.GenericLister
+
+	managedAppCacheMu sync.RWMutex
+	managedAppCache   map[string]cachedManagedAppEntry
+}
+
+type cachedManagedAppEntry struct {
+	resourceVersion string
+	object          runtime.ManagedAppObject
 }
 
 var sharedAPIKubeReadInformer apiKubeReadInformer
@@ -961,6 +969,32 @@ func (k *apiKubeReadInformer) managedAppsReady() bool {
 	return k.started && k.managedAppSynced != nil && k.managedAppSynced()
 }
 
+func (k *apiKubeReadInformer) decodeManagedAppCached(u *unstructured.Unstructured) (runtime.ManagedAppObject, error) {
+	uid := strings.TrimSpace(string(u.GetUID()))
+	rv := strings.TrimSpace(u.GetResourceVersion())
+	if uid != "" && rv != "" {
+		k.managedAppCacheMu.RLock()
+		entry, hit := k.managedAppCache[uid]
+		k.managedAppCacheMu.RUnlock()
+		if hit && entry.resourceVersion == rv {
+			return entry.object, nil
+		}
+	}
+	managed, err := runtime.ManagedAppObjectFromMap(u.Object)
+	if err != nil {
+		return runtime.ManagedAppObject{}, err
+	}
+	if uid != "" && rv != "" {
+		k.managedAppCacheMu.Lock()
+		if k.managedAppCache == nil {
+			k.managedAppCache = make(map[string]cachedManagedAppEntry, 384)
+		}
+		k.managedAppCache[uid] = cachedManagedAppEntry{resourceVersion: rv, object: managed}
+		k.managedAppCacheMu.Unlock()
+	}
+	return managed, nil
+}
+
 func (k *apiKubeReadInformer) readManagedAppsByAppID(requireIdentity bool) (map[string]runtime.ManagedAppObject, bool, error) {
 	if !k.managedAppsReady() {
 		return nil, false, nil
@@ -973,12 +1007,16 @@ func (k *apiKubeReadInformer) readManagedAppsByAppID(requireIdentity bool) (map[
 		return nil, false, err
 	}
 	items := make(map[string]runtime.ManagedAppObject, len(rawList))
+	liveUIDs := make(map[string]struct{}, len(rawList))
 	for _, obj := range rawList {
 		u, ok := obj.(*unstructured.Unstructured)
 		if !ok || u == nil {
 			continue
 		}
-		managed, convErr := runtime.ManagedAppObjectFromMap(u.Object)
+		if uid := strings.TrimSpace(string(u.GetUID())); uid != "" {
+			liveUIDs[uid] = struct{}{}
+		}
+		managed, convErr := k.decodeManagedAppCached(u)
 		if convErr != nil {
 			return nil, false, convErr
 		}
@@ -996,5 +1034,15 @@ func (k *apiKubeReadInformer) readManagedAppsByAppID(requireIdentity bool) (map[
 		}
 		items[appID] = managed
 	}
+	// Prune deleted ManagedApp UIDs so the decode cache stays bounded by live objects.
+	k.managedAppCacheMu.Lock()
+	if len(k.managedAppCache) > len(liveUIDs) {
+		for uid := range k.managedAppCache {
+			if _, alive := liveUIDs[uid]; !alive {
+				delete(k.managedAppCache, uid)
+			}
+		}
+	}
+	k.managedAppCacheMu.Unlock()
 	return items, true, nil
 }
