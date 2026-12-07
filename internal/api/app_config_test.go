@@ -1839,3 +1839,43 @@ func completeNextManagedOperation(t *testing.T, s *store.Store) {
 		t.Fatalf("complete managed operation: %v", err)
 	}
 }
+
+func TestPatchAppPersistentStorageWriterPolicyPreservesExistingClaim(t *testing.T) {
+	t.Parallel()
+	storage := &model.AppPersistentStorageSpec{
+		Mode:             model.AppPersistentStorageModeMovableRWO,
+		StorageClassName: model.AppStorageClassFugueLonghornRWO,
+		StorageSize:      "5Gi",
+		ClaimName:        "existing-queue",
+		Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/work", Mode: 0o755}},
+	}
+	for _, tc := range []struct {
+		name       string
+		replicas   int
+		wantStatus int
+	}{
+		{name: "serving", replicas: 1, wantStatus: http.StatusConflict},
+		{name: "stopped", replicas: 0, wantStatus: http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st, server, key, app := setupAppConfigTestServer(t, model.AppSpec{
+				Image: "registry.example/app:stable", Ports: []int{8080},
+				Replicas: tc.replicas, RuntimeID: "runtime_managed_shared", PersistentStorage: storage,
+			})
+			response := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, key,
+				map[string]any{"persistent_storage": map[string]string{"writer_policy": model.AppStorageWriterPolicyExclusive}})
+			if response.Code != tc.wantStatus {
+				t.Fatalf("status=%d want=%d body=%s", response.Code, tc.wantStatus, response.Body)
+			}
+			if tc.replicas == 0 {
+				completeNextManagedOperation(t, st)
+				updated, err := st.GetApp(app.ID)
+				want := *storage
+				want.WriterPolicy = model.AppStorageWriterPolicyExclusive
+				if err != nil || !appPersistentStorageEqual(updated.Spec.PersistentStorage, &want) {
+					t.Fatalf("expected existing storage with exclusive policy: got=%+v err=%v", updated.Spec.PersistentStorage, err)
+				}
+			}
+		})
+	}
+}

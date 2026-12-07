@@ -544,8 +544,30 @@ func TestAutoRightSizingAdmissionBlocksUnsupportedRWO(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RWO admission: %v", err)
 	}
-	if !strings.Contains(reason, "does not support same-node online dual mount") {
-		t.Fatalf("expected unsupported RWO reason, got %q", reason)
+	if !strings.Contains(reason, "requires in-place resource changes") {
+		t.Fatalf("expected in-place resource change requirement, got %q", reason)
+	}
+}
+
+func TestAutoRightSizingAdmissionRequiresInPlaceForMountableRWO(t *testing.T) {
+	desired := model.AppSpec{
+		Ports: []int{8080}, Replicas: 1,
+		PersistentStorage: &model.AppPersistentStorageSpec{
+			Mode:             model.AppPersistentStorageModeMovableRWO,
+			StorageClassName: model.AppStorageClassFugueLonghornRWO,
+			Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/work"}},
+		},
+	}
+	for _, policy := range []string{"", model.AppStorageWriterPolicyExclusive} {
+		desired.PersistentStorage.WriterPolicy = policy
+		reason, err := (&Server{}).autoRightSizingAdmission(model.App{}, desired, nil)
+		if err != nil || reason != "persistent single-writer storage requires in-place resource changes" {
+			t.Fatalf("policy %q allowed a replacement resize: reason=%q err=%v", policy, reason, err)
+		}
+	}
+	desired.PersistentStorage.WriterPolicy = model.AppStorageWriterPolicyAllowOverlap
+	if reason, err := (&Server{}).autoRightSizingAdmission(model.App{}, desired, nil); err != nil || reason != "" {
+		t.Fatalf("explicit supported overlap should reach normal surge admission: reason=%q err=%v", reason, err)
 	}
 }
 

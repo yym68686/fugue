@@ -290,8 +290,9 @@ func TestRightSizingDowntimeFailSafeRefusesOnlySystemRightSizing(t *testing.T) {
 		AppID:           app.ID,
 		DesiredSpec:     &app.Spec,
 	}
-	if err := svc.refuseRightSizingDowntimeIfNeeded(context.Background(), rightSizingOp, app, runtime.SchedulingConstraints{}, nil); err != nil {
-		t.Fatalf("service-default rollout should no longer be classified as downtime-required: %v", err)
+	app.Spec.PersistentStorage.StorageClassName = model.AppStorageClassFugueLonghornRWO
+	if err := svc.refuseRightSizingDowntimeIfNeeded(context.Background(), rightSizingOp, app, runtime.SchedulingConstraints{}, nil); err == nil || !strings.Contains(err.Error(), "requires in-place resource changes") {
+		t.Fatalf("automatic right-sizing must not use a rolling deploy on a same-node RWO claim: %v", err)
 	}
 	regressedDeployment := map[string]any{
 		"metadata": map[string]any{"annotations": map[string]string{

@@ -127,6 +127,9 @@ func ValidateRecoveryPaths(paths []string, spec AppSpec) error {
 }
 
 func (r *AppRecoveryStartRequest) Validate(spec AppSpec) error {
+	if AppUsesExclusiveStorageWriter(spec) {
+		return fmt.Errorf("isolated replacement cannot overlap an exclusive persistent storage workload")
+	}
 	if spec.Replicas != 1 || AppSpecVolumeReplicationEnabled(spec) || AppPersistentStorageSpecUsesSharedProjectRWX(spec.PersistentStorage) {
 		return fmt.Errorf("recovery requires one replica and independent storage; shared project or replicated volumes require an explicit storage migration")
 	}

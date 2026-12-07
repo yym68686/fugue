@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"fugue/internal/config"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
 )
@@ -28,6 +29,9 @@ func isRightSizingDeployOperation(op model.Operation) bool {
 func (s *Service) refuseRightSizingDowntimeIfNeeded(ctx context.Context, op model.Operation, app model.App, scheduling runtime.SchedulingConstraints, postgresPlacements map[string][]runtime.SchedulingConstraints) error {
 	if !isRightSizingDeployOperation(op) {
 		return nil
+	}
+	if model.AppAutomaticResizeRequiresInPlace(app.Spec) {
+		return fmt.Errorf("right-sizing deploy refused: persistent single-writer storage requires in-place resource changes")
 	}
 	prepared := s.Renderer.PrepareApp(app)
 	childObjects := s.Renderer.BuildManagedAppChildObjectsWithPlacements(prepared, scheduling, postgresPlacements, nil)
@@ -56,7 +60,7 @@ func (s *Service) refuseRightSizingDowntimeIfNeeded(ctx context.Context, op mode
 }
 
 func failedManagedAppRolloutNeedsRestore(op model.Operation, previous model.App) bool {
-	if previous.Spec.Replicas <= 0 || !model.AppHasClusterService(previous.Spec) {
+	if previous.Spec.Replicas <= 0 || !(model.AppHasClusterService(previous.Spec) || model.AppUsesExclusiveStorageWriter(previous.Spec)) {
 		return false
 	}
 	return op.Type == model.OperationTypeDeploy || op.Type == model.OperationTypeMigrate
@@ -79,7 +83,14 @@ func (s *Service) restoreFailedManagedAppRollout(
 	if !s.Config.KubectlApply || !failedManagedAppRolloutNeedsRestore(op, previous) {
 		return nil
 	}
-	restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), failedManagedAppRestoreTimeout)
+	timeout := failedManagedAppRestoreTimeout
+	if model.AppUsesExclusiveStorageWriter(previous.Spec) {
+		timeout = s.Config.ManagedAppRolloutTimeout
+		if timeout <= 0 {
+			timeout = config.DefaultManagedAppRolloutTimeout
+		}
+	}
+	restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	restoreCtx = withManagedAppApplySource(restoreCtx, managedAppApplySourceOperation, op.ID)
 	appliedPrevious, err := s.applyManagedAppDesiredStateResult(restoreCtx, previous, scheduling)

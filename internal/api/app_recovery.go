@@ -51,6 +51,7 @@ func (s *Server) recoverAppDeployBaseline(app model.App) (model.AppSpec, *model.
 
 	recoveredSpec.Replicas = app.Spec.Replicas
 	recoveredSpec.ImageMirrorLimit = app.Spec.ImageMirrorLimit
+	model.PreserveAppStorageWriterPolicy(&recoveredSpec, app.Spec)
 	preservePlatformResourceSpec(&recoveredSpec, appResourceBaseline(app))
 	model.ApplyAppSpecDefaults(&recoveredSpec)
 	return recoveredSpec, recoveredSource, nil

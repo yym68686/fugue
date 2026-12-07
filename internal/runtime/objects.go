@@ -550,7 +550,11 @@ func buildAppDeploymentObject(namespace string, app model.App, labels map[string
 }
 
 func buildAppDeploymentObjectWithOptions(namespace string, app model.App, labels map[string]string, scheduling SchedulingConstraints, postgresResources []postgresRuntimeResource, options RenderOptions) map[string]any {
-	scheduling = AppNodeLossScheduling(app.Spec.NodeLoss, scheduling)
+	nodeLoss := app.Spec.NodeLoss
+	if model.AppUsesExclusiveStorageWriter(app.Spec) {
+		nodeLoss = &model.AppNodeLossPolicy{Mode: model.AppNodeLossWait}
+	}
+	scheduling = AppNodeLossScheduling(nodeLoss, scheduling)
 	options = normalizeRenderOptions(options)
 	resourceName := RuntimeAppResourceNameWithOptions(app, options)
 	container := map[string]any{
@@ -2221,6 +2225,9 @@ func legacyComposeAppNameAliasLabels(app model.App) map[string]string {
 }
 
 func deploymentStrategy(app model.App) map[string]any {
+	if model.AppUsesExclusiveStorageWriter(app.Spec) {
+		return map[string]any{"type": "Recreate"}
+	}
 	if appRequiresZeroDowntimeRollout(app) {
 		return rollingUpdateDeploymentStrategy()
 	}
@@ -2244,6 +2251,9 @@ func rollingUpdateDeploymentStrategy() map[string]any {
 }
 
 func appUsesOnlineDurableRolloutStrategy(app model.App) bool {
+	if model.AppUsesExclusiveStorageWriter(app.Spec) {
+		return false
+	}
 	if (!appRolloutIntentIsOnlineDurable(app.Spec.RolloutIntent) && !model.AppZeroDowntimeEnabled(app.Spec) && app.Spec.StorageUnmountOperationID == "") ||
 		!model.AppHasClusterService(app.Spec) ||
 		app.Spec.Replicas <= 0 {
@@ -2277,6 +2287,9 @@ func appRolloutIntentIsOnlineDurable(intent string) bool {
 }
 
 func appUsesStrictZeroDowntimeDrain(app model.App) bool {
+	if model.AppUsesExclusiveStorageWriter(app.Spec) {
+		return false
+	}
 	if !model.AppHasClusterService(app.Spec) || app.Spec.Replicas <= 0 {
 		return false
 	}

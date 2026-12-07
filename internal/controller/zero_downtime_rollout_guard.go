@@ -485,7 +485,8 @@ func (s *Service) prepareManagedAppRolloutFromLiveState(
 	// A fully observed stop can retain historical serving timestamps. Only
 	// live proof of no remaining Pods or endpoints makes a subsequent start
 	// independent of the online replacement guard.
-	if liveReplicas == 0 && desired.Spec.Replicas > 0 &&
+	writerPolicyChanged := model.AppUsesExclusiveStorageWriter(current.Spec) != model.AppUsesExclusiveStorageWriter(desired.Spec)
+	if liveReplicas == 0 && (desired.Spec.Replicas > 0 || writerPolicyChanged) &&
 		deployment.Metadata.Generation > 0 && deployment.Status.ObservedGeneration >= deployment.Metadata.Generation &&
 		deployment.Status.Replicas == 0 && deployment.Status.ReadyReplicas == 0 && deployment.Status.AvailableReplicas == 0 {
 		pods, err := client.listPodsBySelector(ctx, namespace, managedAppPodLabelSelector(current))
@@ -499,6 +500,9 @@ func (s *Service) prepareManagedAppRolloutFromLiveState(
 		if len(pods) == 0 && !readyEndpoint {
 			return desired, nil
 		}
+	}
+	if writerPolicyChanged {
+		return model.App{}, fmt.Errorf("stop the app before changing its persistent storage writer policy")
 	}
 	liveWorkload := liveReplicas > 0 || deployment.Status.Replicas > 0 || deployment.Status.ReadyReplicas > 0 || statusServing
 	if !liveWorkload {
@@ -700,7 +704,8 @@ func (s *Service) prepareManagedAppRolloutFromLiveState(
 		desiredReplicas != liveReplicas
 	unavailableRecovery := false
 	readyDesiredCohortRecovery := false
-	if desiredReplicas > 0 && workloadChange && !administratorMigration {
+	exclusiveWriter := model.AppUsesExclusiveStorageWriter(desired.Spec)
+	if desiredReplicas > 0 && workloadChange && !administratorMigration && !exclusiveWriter {
 		readyEndpoint, err := liveManagedAppHasReadyEndpoint(ctx, client, namespace, current)
 		if err != nil {
 			return model.App{}, err
@@ -1270,6 +1275,16 @@ func (s *Service) zeroDowntimeRolloutGuardDecisionWithSchedulingAndTemplateEvide
 	if !administratorMigration && op.Type != model.OperationTypeDeploy && op.Type != model.OperationTypeMigrate && op.Type != model.OperationTypeScale {
 		return decision
 	}
+	if err := model.ValidateAppStorageWriterPolicy(desiredApp.Spec); err != nil {
+		decision.Refused = true
+		decision.Reason = err.Error()
+		return decision
+	}
+	if currentApp.Spec.Replicas > 0 && model.AppUsesExclusiveStorageWriter(currentApp.Spec) != model.AppUsesExclusiveStorageWriter(desiredApp.Spec) {
+		decision.Refused = true
+		decision.Reason = "stop the app before changing its persistent storage writer policy"
+		return decision
+	}
 	if desiredApp.Spec.Replicas > 1 && model.AppHasClusterService(desiredApp.Spec) && !controllerAppSupportsConcurrentStorage(desiredApp.Spec) {
 		decision.Refused = true
 		decision.RequirementSource = model.AppZeroDowntimeRequirementSourceServiceDefault
@@ -1404,7 +1419,8 @@ func zeroDowntimeRequirementSourceForOperation(currentApp, desiredApp model.App)
 	if zeroDowntimePolicyMode(currentApp.Spec, desiredApp.Spec) != "" {
 		return model.AppZeroDowntimeRequirementSourceServicePolicy
 	}
-	if managedAppHasLiveServiceToProtect(currentApp) || managedAppHasLiveServiceToProtect(desiredApp) {
+	if (model.AppZeroDowntimeRequired(currentApp.Spec) && managedAppHasLiveServiceToProtect(currentApp)) ||
+		(model.AppZeroDowntimeRequired(desiredApp.Spec) && managedAppHasLiveServiceToProtect(desiredApp)) {
 		return model.AppZeroDowntimeRequirementSourceServiceDefault
 	}
 	return ""

@@ -8567,6 +8567,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+        '409':
+          description: The app must be stopped before changing its persistent storage writer policy.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
     delete:
@@ -25076,6 +25082,20 @@ components:
       type: object
       additionalProperties: false
       properties:
+        writer_policy:
+          type: string
+          enum: [exclusive, allow_overlap]
+          description: >-
+            Exclusive is for a managed workload with a dedicated volume whose Pods
+            must never write concurrently during deployment. It allows at most one
+            replica, uses stop-before-start deployment and rollback, and requires
+            node-loss wait behavior and no explicit zero-downtime policy.
+            Stop an existing app before changing this setting.
+            Omission during a storage update preserves the current policy. A PATCH
+            containing only writer_policy inside persistent_storage preserves the
+            existing claim and mounts.
+            Allow_overlap permits overlap where the storage class supports it,
+            including for automatic right-sizing that needs a replacement Pod.
         mode:
           type: string
           enum: [dedicated_pvc, movable_rwo]

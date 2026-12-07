@@ -3553,3 +3553,38 @@ func TestAppFileSecretChunksPreservePayloadAndLegacyBoundary(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildAppObjectsExclusiveWriterUsesRecreateEvenWithOnlineIntent(t *testing.T) {
+	app := model.App{
+		ID: "app_demo", TenantID: "tenant_demo", Name: "demo",
+		Spec: model.AppSpec{
+			Image: "registry.example/app:stable", Replicas: 1, Ports: []int{8080},
+			RolloutIntent: model.AppRolloutIntentOnlineResourceUpdate,
+			PersistentStorage: &model.AppPersistentStorageSpec{
+				Mode:             model.AppPersistentStorageModeMovableRWO,
+				WriterPolicy:     model.AppStorageWriterPolicyExclusive,
+				StorageClassName: model.AppStorageClassFugueLonghornRWO,
+				Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/work"}},
+			},
+		},
+	}
+
+	deployment := firstObjectByKind(t, buildAppObjects(app, SchedulingConstraints{}), "Deployment")
+	spec := deployment["spec"].(map[string]any)
+	strategy := spec["strategy"].(map[string]any)
+	if strategy["type"] != "Recreate" || strategy["rollingUpdate"] != nil {
+		t.Fatalf("exclusive writer requires Recreate without surge: %#v", strategy)
+	}
+	annotations := deployment["metadata"].(map[string]any)["annotations"].(map[string]string)
+	if annotations["fugue.io/rollout-mode"] != "isolated-singleton" || annotations[FugueAnnotationZeroDowntimeRequired] != "" {
+		t.Fatalf("contradictory exclusive writer annotations: %#v", annotations)
+	}
+
+	template := spec["template"].(map[string]any)["spec"].(map[string]any)
+	tolerations := template["tolerations"].([]map[string]any)
+	for _, toleration := range tolerations {
+		if toleration["effect"] == "NoExecute" && toleration["tolerationSeconds"] != nil {
+			t.Fatalf("exclusive writer must wait for an unreachable node: %#v", tolerations)
+		}
+	}
+}

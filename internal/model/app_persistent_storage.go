@@ -14,6 +14,9 @@ const (
 	AppStorageClassFugueLocalRWO     = "fugue-local-rwo"
 	AppStorageClassFugueWorkspaceRWO = "fugue-workspace-rwo"
 	AppStorageClassFugueLonghornRWO  = "fugue-longhorn-rwo"
+
+	AppStorageWriterPolicyExclusive    = "exclusive"
+	AppStorageWriterPolicyAllowOverlap = "allow_overlap"
 )
 
 func NormalizeAppPersistentStorageMode(raw string) (string, error) {
@@ -77,8 +80,59 @@ func AppWorkspaceSpecSupportsSameNodeOnlineRollout(spec *AppWorkspaceSpec) bool 
 	return AppRWOStorageClassSupportsSameNodeOnlineMount(spec.StorageClassName)
 }
 
+func AppUsesExclusiveStorageWriter(spec AppSpec) bool {
+	return spec.PersistentStorage != nil && spec.PersistentStorage.WriterPolicy == AppStorageWriterPolicyExclusive
+}
+
+// AppAutomaticResizeRequiresInPlace prevents unscheduled Pod replacement when
+// the mounted storage has no explicit, supported overlap policy.
+func AppAutomaticResizeRequiresInPlace(spec AppSpec) bool {
+	if spec.Replicas <= 0 {
+		return false
+	}
+	if spec.Workspace != nil {
+		return true
+	}
+	storage := spec.PersistentStorage
+	if storage == nil || AppPersistentStorageSpecUsesSharedProjectRWX(storage) {
+		return false
+	}
+	return storage.WriterPolicy != AppStorageWriterPolicyAllowOverlap || !AppPersistentStorageSpecSupportsSameNodeOnlineRollout(storage)
+}
+
+// PreserveAppStorageWriterPolicy keeps committed intent when reconstructing
+// an application spec from a historical or observed snapshot.
+func PreserveAppStorageWriterPolicy(snapshot *AppSpec, stored AppSpec) {
+	if snapshot.PersistentStorage != nil && stored.PersistentStorage != nil {
+		snapshot.PersistentStorage.WriterPolicy = stored.PersistentStorage.WriterPolicy
+	}
+}
+
+func ValidateAppStorageWriterPolicy(spec AppSpec) error {
+	storage := spec.PersistentStorage
+	if storage == nil || storage.WriterPolicy == "" || storage.WriterPolicy == AppStorageWriterPolicyAllowOverlap {
+		return nil
+	}
+	if !AppUsesExclusiveStorageWriter(spec) {
+		return fmt.Errorf("persistent_storage.writer_policy must be exclusive or allow_overlap")
+	}
+	if _, err := NormalizeAppPersistentStorageMode(storage.Mode); err != nil || len(storage.Mounts) == 0 || spec.Workspace != nil {
+		return fmt.Errorf("exclusive persistent storage requires a dedicated PVC with at least one mount")
+	}
+	if spec.Replicas > 1 {
+		return fmt.Errorf("exclusive persistent storage supports at most one replica")
+	}
+	if AppZeroDowntimeEnabled(spec) {
+		return fmt.Errorf("exclusive persistent storage cannot use a zero-downtime rollout policy")
+	}
+	if spec.NodeLoss != nil && spec.NodeLoss.Mode != AppNodeLossWait {
+		return fmt.Errorf("exclusive persistent storage requires node_loss.mode=wait")
+	}
+	return nil
+}
+
 func AppPersistentStorageSpecSupportsSameNodeOnlineRollout(spec *AppPersistentStorageSpec) bool {
-	if spec == nil || len(spec.Mounts) == 0 {
+	if spec == nil || len(spec.Mounts) == 0 || spec.WriterPolicy == AppStorageWriterPolicyExclusive {
 		return false
 	}
 	if AppPersistentStorageSpecUsesSharedProjectRWX(spec) {

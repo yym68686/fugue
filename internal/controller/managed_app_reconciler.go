@@ -416,6 +416,9 @@ func (s *Service) reconcileManagedAppResolvedObject(ctx context.Context, client 
 		}
 		app = preparedApp
 	}
+	if err := model.ValidateAppStorageWriterPolicy(app.Spec); err != nil {
+		return patchManagedAppPreApplyErrorStatus(ctx, client, namespace, managed, app, err)
+	}
 	if err := validateManagedAppDeployableImage(app); err != nil {
 		return patchManagedAppPreApplyErrorStatus(ctx, client, namespace, managed, app, err)
 	}
@@ -488,6 +491,9 @@ func (s *Service) reconcileManagedAppResolvedObject(ctx context.Context, client 
 	applyCtx := managedAppCloudNativePGApplyContext(ctx, app, stabilizedPostgresStorage)
 	if err := s.ensureNamespaceMemoryPolicy(applyCtx, client, namespace); err != nil {
 		return patchManagedAppPreApplyErrorStatus(ctx, client, namespace, managed, app, fmt.Errorf("apply namespace memory admission policy: %w", err))
+	}
+	if err := s.prepareExclusiveWriterDeployment(applyCtx, client, namespace, app, childObjects); err != nil {
+		return patchManagedAppPreApplyErrorStatus(ctx, client, namespace, managed, app, err)
 	}
 	if err := client.applyObjects(applyCtx, childObjects); err != nil {
 		if errors.Is(err, errAppServiceWorkloadPreflight) {
@@ -1915,7 +1921,7 @@ func managedAppPreApplyErrorStatus(
 ) runtime.ManagedAppStatus {
 	status := managedAppBaseStatus(managed, app)
 	status.Phase = runtime.ManagedAppPhaseError
-	if canonicalDrainStillInProgress(cause, time.Now()) {
+	if canonicalDrainStillInProgress(cause, time.Now()) || errors.Is(cause, errExclusiveWriterStopping) {
 		status.Phase = runtime.ManagedAppPhaseProgressing
 	}
 	status.Message = strings.TrimSpace(cause.Error())

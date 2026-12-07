@@ -219,6 +219,7 @@ type fugueManifestEntrypointRoute struct {
 }
 
 type fugueManifestPersistentStorage struct {
+	WriterPolicy     string                                `yaml:"writer_policy"`
 	Mode             string                                `yaml:"mode"`
 	StoragePath      string                                `yaml:"storage_path"`
 	StorageSize      string                                `yaml:"storage_size"`
@@ -771,6 +772,7 @@ func resolveFugueManifestPersistentStorage(raw *fugueManifestPersistentStorage) 
 	}
 
 	spec := &model.AppPersistentStorageSpec{
+		WriterPolicy:     strings.TrimSpace(raw.WriterPolicy),
 		Mode:             mode,
 		StoragePath:      storagePath,
 		StorageSize:      strings.TrimSpace(raw.StorageSize),

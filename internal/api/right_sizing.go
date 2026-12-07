@@ -362,16 +362,11 @@ func (s *Server) applyAutoAppRightSizingRecommendation(
 // capacity forecast, so scheduler-request totals are deliberately not used as
 // the CPU admission signal here.
 func (s *Server) autoRightSizingAdmission(app model.App, desired model.AppSpec, capacity *model.ResourceSpec) (string, error) {
+	if model.AppAutomaticResizeRequiresInPlace(desired) {
+		return "persistent single-writer storage requires in-place resource changes", nil
+	}
 	if !model.AppZeroDowntimeRequired(desired) {
 		return "", nil
-	}
-	if desired.Workspace != nil && !model.AppWorkspaceSpecSupportsSameNodeOnlineRollout(desired.Workspace) {
-		return model.AppStorageClassSameNodeOnlineMountUnsupportedSummary(desired.Workspace.StorageClassName), nil
-	}
-	if desired.PersistentStorage != nil && len(desired.PersistentStorage.Mounts) > 0 &&
-		!model.AppPersistentStorageSpecUsesSharedProjectRWX(desired.PersistentStorage) &&
-		!model.AppPersistentStorageSpecSupportsSameNodeOnlineRollout(desired.PersistentStorage) {
-		return model.AppStorageClassSameNodeOnlineMountUnsupportedSummary(desired.PersistentStorage.StorageClassName), nil
 	}
 	if s == nil || !s.shouldWarmClusterNodeInventory() {
 		return "", nil

@@ -384,3 +384,29 @@ func zeroDowntimeGuardTestApp(storageClass string) model.App {
 		},
 	}
 }
+
+func TestExclusiveWriterRolloutGuard(t *testing.T) {
+	current := zeroDowntimeGuardTestApp(model.AppStorageClassFugueLonghornRWO)
+	current.Spec.Continuity = nil
+	current.Status.CurrentReplicas = 1
+	desired := current
+	desired.Spec = current.Spec.DeepCopy()
+	desired.Spec.PersistentStorage.WriterPolicy = model.AppStorageWriterPolicyExclusive
+	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired.Spec}
+	svc := &Service{}
+	decide := func() zeroDowntimeRolloutGuardDecision {
+		return svc.zeroDowntimeRolloutGuardDecision(op, current, desired, runtime.SchedulingConstraints{})
+	}
+	if got := decide(); !got.Refused || got.Reason != "stop the app before changing its persistent storage writer policy" {
+		t.Fatalf("expected a live writer-policy change to be refused: %+v", got)
+	}
+	current.Spec.PersistentStorage.WriterPolicy = model.AppStorageWriterPolicyExclusive
+	desired.Spec.Image = "registry.example/app:next"
+	if got := decide(); got.Refused || got.RequirementSource != "" {
+		t.Fatalf("exclusive writer deploy and rollback must be allowed through Recreate: %+v", got)
+	}
+	desired.Spec.Replicas = 2
+	if got := decide(); !got.Refused || got.Reason != "exclusive persistent storage supports at most one replica" {
+		t.Fatalf("exclusive writer must not be scaled out: %+v", got)
+	}
+}

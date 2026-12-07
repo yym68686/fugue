@@ -668,6 +668,8 @@ func appPersistentStorageEqual(left, right *model.AppPersistentStorageSpec) bool
 		return left == nil && right == nil
 	case left.Mode != right.Mode:
 		return false
+	case left.WriterPolicy != right.WriterPolicy:
+		return false
 	case left.StoragePath != right.StoragePath:
 		return false
 	case left.StorageSize != right.StorageSize:

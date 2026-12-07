@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 
@@ -16,6 +17,10 @@ func validateWorkspaceSpecForRuntime(spec model.AppSpec, runtimeType string) err
 	}
 	if !model.RuntimeSupportsPersistentWorkspace(runtimeType) {
 		return ErrInvalidInput
+	}
+	if model.AppUsesExclusiveStorageWriter(spec) &&
+		runtimeType != model.RuntimeTypeManagedShared && runtimeType != model.RuntimeTypeManagedOwned {
+		return fmt.Errorf("%w: exclusive persistent storage requires a managed runtime", ErrInvalidInput)
 	}
 	return nil
 }

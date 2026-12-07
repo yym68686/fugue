@@ -307,6 +307,7 @@ func normalizeImportedPersistentStorage(storage *model.AppPersistentStorageSpec,
 	}
 
 	normalized := *storage
+	normalized.WriterPolicy = strings.TrimSpace(storage.WriterPolicy)
 	mode, err := model.NormalizeAppPersistentStorageMode(storage.Mode)
 	if err != nil {
 		return nil, err
@@ -367,6 +368,9 @@ func normalizeImportedPersistentStorage(storage *model.AppPersistentStorageSpec,
 		normalized.Mounts = append(normalized.Mounts, normalizedMount)
 	}
 
+	if err := model.ValidateAppStorageWriterPolicy(model.AppSpec{PersistentStorage: &normalized}); err != nil {
+		return nil, err
+	}
 	if len(normalized.Mounts) == 0 {
 		return nil, nil
 	}

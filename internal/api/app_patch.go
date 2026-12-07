@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 
 	"fugue/internal/httpx"
@@ -70,13 +71,32 @@ func (s *Server) handlePatchApp(w http.ResponseWriter, r *http.Request) {
 			s.writeStoreError(w, err)
 			return
 		}
-		normalizedPersistentStorage, err = s.normalizeImportedPersistentStorage(req.PersistentStorage, baseline.Files)
+		requestedStorage := req.PersistentStorage
+		if requestedStorage.WriterPolicy != "" && reflect.DeepEqual(*requestedStorage, model.AppPersistentStorageSpec{WriterPolicy: requestedStorage.WriterPolicy}) && baseline.PersistentStorage != nil {
+			merged := *baseline.PersistentStorage
+			merged.WriterPolicy = requestedStorage.WriterPolicy
+			requestedStorage = &merged
+		}
+		normalizedPersistentStorage, err = s.normalizeImportedPersistentStorage(requestedStorage, baseline.Files)
 		if err != nil {
 			httpx.WriteError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		if err := validatePersistentStorageUpdate(baseline.PersistentStorage, normalizedPersistentStorage); err != nil {
 			httpx.WriteError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		next := baseline
+		next.PersistentStorage = normalizedPersistentStorage
+		if req.NodeLoss != nil {
+			next.NodeLoss = req.NodeLoss
+		}
+		if err := model.ValidateAppStorageWriterPolicy(next); err != nil {
+			httpx.WriteError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if baseline.Replicas > 0 && model.AppUsesExclusiveStorageWriter(baseline) != model.AppUsesExclusiveStorageWriter(next) {
+			httpx.WriteError(w, http.StatusConflict, "stop the app before changing its persistent storage writer policy")
 			return
 		}
 	}
@@ -247,8 +267,13 @@ func validatePersistentStorageUpdate(current, desired *model.AppPersistentStorag
 	if desired == nil {
 		return nil
 	}
-	if current != nil && strings.TrimSpace(desired.StorageSize) == "" {
-		desired.StorageSize = current.StorageSize
+	if current != nil {
+		if strings.TrimSpace(desired.StorageSize) == "" {
+			desired.StorageSize = current.StorageSize
+		}
+		if desired.WriterPolicy == "" {
+			desired.WriterPolicy = current.WriterPolicy
+		}
 	}
 	if strings.TrimSpace(desired.StorageSize) == "" {
 		return nil

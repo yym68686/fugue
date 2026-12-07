@@ -1945,6 +1945,7 @@ type AppWorkspaceSpec struct {
 }
 
 type AppPersistentStorageSpec struct {
+	WriterPolicy     string                      `json:"writer_policy,omitempty" yaml:"writer_policy,omitempty"`
 	Mode             string                      `json:"mode,omitempty"`
 	StoragePath      string                      `json:"storage_path,omitempty"`
 	StorageSize      string                      `json:"storage_size,omitempty"`
@@ -2173,12 +2174,10 @@ const (
 )
 
 // AppZeroDowntimeRequired reports the effective serving-workload contract.
-// Every app with a cluster Service and positive desired replicas is protected
-// by default. An explicit continuity policy can add canary, release-gate, and
-// rollback behavior, but it is not required for the baseline no-downtime
-// contract.
+// Serving apps default to online rollouts. An explicitly exclusive writer
+// instead requires a stop-before-start replacement.
 func AppZeroDowntimeRequired(spec AppSpec) bool {
-	return spec.Replicas > 0 && AppHasClusterService(spec)
+	return spec.Replicas > 0 && AppHasClusterService(spec) && !AppUsesExclusiveStorageWriter(spec)
 }
 
 func AppZeroDowntimeRequirementSource(spec AppSpec) string {

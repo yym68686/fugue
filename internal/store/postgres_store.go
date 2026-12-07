@@ -2446,6 +2446,7 @@ func (s *Store) pgSyncObservedManagedPostgresSpec(id string, desiredSpec model.A
 	model.PreserveVerifiedAppMemoryRequest(spec, app.Spec)
 	model.PreserveVerifiedAppMemoryLimit(spec, app.Spec)
 	model.PreserveAppNodeLossPolicy(spec, app.Spec)
+	model.PreserveAppStorageWriterPolicy(spec, app.Spec)
 	if err := applyGeneratedEnvSpec(spec, &app.Spec); err != nil {
 		return model.App{}, err
 	}
@@ -2513,6 +2514,7 @@ func (s *Store) pgSyncObservedManagedAppBaseline(id string, desiredSpec model.Ap
 	model.PreserveVerifiedAppMemoryRequest(spec, app.Spec)
 	model.PreserveVerifiedAppMemoryLimit(spec, app.Spec)
 	model.PreserveAppNodeLossPolicy(spec, app.Spec)
+	model.PreserveAppStorageWriterPolicy(spec, app.Spec)
 	if err := applyGeneratedEnvSpec(spec, &app.Spec); err != nil {
 		return model.App{}, err
 	}
@@ -3140,6 +3142,9 @@ LIMIT 1
 	case model.OperationTypeScale:
 		if op.DesiredReplicas == nil || *op.DesiredReplicas < 0 {
 			return model.Operation{}, operationCreateOutcome{}, ErrInvalidInput
+		}
+		if model.AppUsesExclusiveStorageWriter(app.Spec) && *op.DesiredReplicas > 1 {
+			return model.Operation{}, operationCreateOutcome{}, fmt.Errorf("%w: exclusive persistent storage supports at most one replica", ErrInvalidInput)
 		}
 		op.TargetRuntimeID = app.Spec.RuntimeID
 	case model.OperationTypeDelete:
