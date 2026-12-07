@@ -152,8 +152,7 @@ func witnessNodeWorkerCutover(observation context.Context, store *releaseguardia
 		r.OriginDispatch = nil
 		return r, err
 	}
-	_, oldPort := workerSlotPorts(j.Expected.ActiveSlot)
-	oldAddr := netip.AddrPortFrom(addr, oldPort).String()
+	oldAddr := netip.AddrPortFrom(addr, j.PredecessorHTTPSPort()).String()
 	newAddr := netip.AddrPortFrom(addr, j.CandidateHTTPSPort()).String()
 	state, err := observe()
 	if err != nil || !frontRepairLiveMatches(state.observedFront, j.Expected) || state.Target != oldAddr {

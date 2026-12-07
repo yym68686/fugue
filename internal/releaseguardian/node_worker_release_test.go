@@ -30,6 +30,15 @@ func TestFixedNodeWorkerIsolatedDaemonSetScope(t *testing.T) {
 	if fixedWorkerReleaseScope(r, legacy, "worker-a", "test", true) {
 		t.Fatal("legacy fixed Front accepted an independently rotated release")
 	}
+	overlap := legacy
+	overlap.OverlapPredecessor = true
+	if !fixedWorkerReleaseScope(r, overlap, "worker-a", "test", true) || fixedWorkerReleaseScope(r, overlap, "different-worker", "test", true) {
+		t.Fatal("overlap predecessor must bind the exact independently released fixed controller")
+	}
+	overlap.FixedTransport = false
+	if fixedWorkerReleaseScope(r, overlap, "worker-a", "test", true) {
+		t.Fatal("nonfixed candidate accepted a fixed workload receipt")
+	}
 	group := r
 	group.Transition = &declarativerelease.Transition{Type: "edge-group-ab",
 		EdgeGroupAB: &declarativerelease.EdgeGroupABTransition{GroupID: j.Recipient.Group}}

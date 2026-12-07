@@ -21,7 +21,7 @@ import (
 // must prove a single-node release, whose writer uses those same leases.
 func (store *AuthorityStore) VerifyNodeWorkerClaimArtifact(ctx context.Context, j edgegroupfront.NodeWorkerJournal, pod corev1.Pod, group NodeWorkerComponent) error {
 	nodeOnly := j.FixedTransport && j.CandidateComponent != group.Component
-	if nodeOnly && !j.FixedRotation {
+	if nodeOnly && !j.FixedRotation && !j.OverlapPredecessor {
 		return errors.New("legacy fixed Worker must belong to the fenced release component")
 	}
 	return store.verifyNodeWorkerArtifact(ctx, j, pod, nodeOnly)
@@ -208,7 +208,7 @@ func fixedWorkerReleaseScope(r declarativerelease.PlanRelease, j edgegroupfront.
 		return !requireNodeOnly && t.Type == "edge-group-ab" && t.EdgeGroupAB != nil && t.EdgeGroupAB.GroupID == j.Recipient.Group
 	}
 	w := r.Workload
-	return j.FixedRotation && strings.HasPrefix(r.ComponentID, "edge-worker-") &&
+	return j.FixedTransport && (j.FixedRotation || j.OverlapPredecessor) && strings.HasPrefix(r.ComponentID, "edge-worker-") &&
 		w.APIVersion == "apps/v1" && w.Kind == "DaemonSet" && w.Name == owner && w.Namespace == namespace &&
 		w.Container == "edge" && w.RolloutMode == "on-delete"
 }

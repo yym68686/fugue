@@ -203,6 +203,9 @@ func (a *frontAuthorityActivator) requireWorkerRetirementPreflight(ctx context.C
 	if err != nil || p == nil {
 		return err
 	}
+	if j.OverlapPredecessor {
+		return errors.New("overlap predecessor must be retained by this handoff")
+	}
 	ds, err := a.client.AppsV1().DaemonSets(a.config.Namespace).Get(ctx, p.DaemonSet, metav1.GetOptions{})
 	if err != nil {
 		return err

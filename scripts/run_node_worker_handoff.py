@@ -77,6 +77,7 @@ def validate(config):
            + (" verifyDrain" if isinstance(config, dict) and "verifyDrain" in config else "")
            + (" frontDiagnostic" if isinstance(config, dict) and "frontDiagnostic" in config else "")
            + (" fixedRotation" if isinstance(config, dict) and "fixedRotation" in config else "")
+           + (" overlapPredecessor" if isinstance(config, dict) and "overlapPredecessor" in config else "")
            + (" retirement" if isinstance(config, dict) and "retirement" in config else "")
            + (" rearm" if isinstance(config, dict) and "rearm" in config else "")
            + (" evidenceProtocol" if isinstance(config, dict) and "evidenceProtocol" in config else ""))
@@ -104,6 +105,9 @@ def validate(config):
                 "independent canary handoff requires fixed local transport, drain and retained predecessor; no peer overrides")
     require("fixedRotation" not in config or (config["fixedRotation"] is True and fixed and config.get("verifyDrain") is True),
             "fixed rotation requires a fixed Worker and retained-connection drain evidence")
+    require("overlapPredecessor" not in config or (config["overlapPredecessor"] is True
+            and config.get("evidenceProtocol") == "independent_canary_v1" and not config.get("fixedRotation")),
+            "an overlap predecessor requires an independent handoff to a fixed listener with retention")
     if "retirement" in config:
         retirement = config["retirement"]
         fields(retirement, "daemonSet uid generation witness")
@@ -176,11 +180,12 @@ def list_items(response):
     return response["items"]
 
 
-def peer_serving_identity(namespace, pod):
+def peer_serving_identity(namespace, pod, *, physical=False):
     # The peer is not a CAS participant. Read the live serving identity
     # without a kubelet exec (which uses a distinct streaming transport).
     name = pod["metadata"]["name"]
-    health = front.read("get", "--raw", f"/api/v1/namespaces/{namespace}/pods/{name}:7831/proxy/readyz")
+    endpoint = "healthz" if physical else "readyz"
+    health = front.read("get", "--raw", f"/api/v1/namespaces/{namespace}/pods/{name}:7831/proxy/{endpoint}")
     require(health.get("status") == "ok" and health.get("route_authority") == "edge-control"
             and health.get("active_slot") in ("a", "b")
             and type(health.get("activation_generation")) is int and health["activation_generation"] > 0
@@ -558,7 +563,15 @@ class ActiveCluster:
         if "rearm" in cfg:
             self.rearm_candidate(selected, guardian, expected)
         local = self.pods(node=cfg["node"])
-        prior = self.worker_at(local, 18443 if expected["active_slot"] == "a" else 28443)
+        if cfg.get("overlapPredecessor"):
+            live = peer_serving_identity(self.ns, selected, physical=True)
+            require(live == {"active_slot": expected["active_slot"], "activation_generation": expected["generation"],
+                             "bundle_generation": expected["bundle_generation"], "worker_source_commit": expected["worker_source_commit"],
+                             "worker_image_digest": expected["worker_image_digest"], "route_authority": expected["authority"],
+                             "https_target": handoff.socket_target(public["address"], 38443)},
+                    "selected Front does not serve the declared overlap predecessor")
+        prior_port = 38443 if cfg.get("overlapPredecessor") else (18443 if expected["active_slot"] == "a" else 28443)
+        prior = self.worker_at(local, prior_port)
         pin_image(prior, "edge", expected["worker_source_commit"], expected["worker_image_digest"])
         if "retirement" in cfg:
             retire = cfg["retirement"]
@@ -592,6 +605,8 @@ class ActiveCluster:
             journal["fixed_transport"] = True
         if cfg.get("fixedRotation"):
             journal["fixed_rotation"] = True
+        if cfg.get("overlapPredecessor"):
+            journal["overlap_predecessor"] = True
         return selected, guardian, journal
 
     def peer_snapshot(self):

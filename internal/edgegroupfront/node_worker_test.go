@@ -231,6 +231,74 @@ func TestNodeWorkerFixedTransportPromotesAndRevertsExactRetainedWorker(t *testin
 	}
 }
 
+func TestNodeWorkerKeepsOverlapPredecessorDuringFixedCutoverAndRollback(t *testing.T) {
+	cfg, previous := nodeWorkerFixture(t, "a", 42)
+	for i, op := range []string{"prepare", "commit"} {
+		if _, err := testNodeWorkerWrite(t, cfg, previous, op, previous.CreatedAt.Add(time.Duration(i)*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state, found, err := ReadActivationState(cfg.ActiveSlotFile)
+	if err != nil || !found || previous.Progress(state) != NodeWorkerActivated {
+		t.Fatalf("overlap listener was not activated: %v", err)
+	}
+	// A replacement Front pins the incumbent overlap listener before serving.
+	var transport workerTransportDeclaration
+	if err := json.Unmarshal([]byte(cfg.WorkerTransport), &transport); err != nil {
+		t.Fatal(err)
+	}
+	decl := transport.Retained[0]
+	transport.Schema, transport.Candidate, transport.HTTP, transport.HTTPS = "fugue.worker-transport-fixed/v1", workerImagePin{}, 0, 0
+	transport.Retained[1] = workerPin(state)
+	cfg.Slots["b"] = SlotTargets{"127.0.0.1:38080", "127.0.0.1:38443"}
+	raw, err := json.Marshal(transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.WorkerTransport = string(raw)
+
+	next := previous
+	next.Expected, next.CreatedAt = state, state.UpdatedAt.Add(time.Second)
+	next.Candidate = ActivationRepairRelease{"a", "next.p1", decl.Source, decl.Image}
+	next.PredecessorProcess, next.PredecessorWorkerUID = previous.CandidateProcess, previous.CandidateWorkerUID
+	next.CandidateProcess = NodeWorkerProcessDigest("fixed-edge", "fixed-caddy")
+	next.CandidateWorkerUID = "00000000-0000-4000-8000-000000000010"
+	next.FixedTransport = true
+	next.ProbeServiceUID = "00000000-0000-4000-8000-000000000006"
+	unbound, err := next.Seal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testNodeWorkerWrite(t, cfg, unbound, "prepare", next.CreatedAt); err == nil {
+		t.Fatal("accepted an overlap predecessor as a legacy fixed listener")
+	}
+	next.OverlapPredecessor = true
+	next, err = next.Seal()
+	if err != nil || next.PredecessorHTTPSPort() != 38443 || next.Digest == unbound.Digest {
+		t.Fatalf("overlap listener was not sealed: %v", err)
+	}
+
+	wrongListener := cfg
+	wrongListener.Slots = map[string]SlotTargets{"a": cfg.Slots["a"], "b": {"127.0.0.1:28080", "127.0.0.1:28443"}}
+	if _, err := testNodeWorkerWrite(t, wrongListener, next, "prepare", next.CreatedAt); err == nil {
+		t.Fatal("accepted a fixed predecessor port for the overlap Worker")
+	}
+	if got := selectedRotation(t, cfg, "b"); got != state {
+		t.Fatal("staging shifted traffic")
+	}
+	for i, op := range []string{"prepare", "commit", "rollback"} {
+		if _, err := testNodeWorkerWrite(t, cfg, next, op, next.CreatedAt.Add(time.Duration(i)*time.Second)); err != nil {
+			t.Fatalf("%s: %v", op, err)
+		}
+		want := []string{"b", "a", "b"}[i]
+		got := selectedRotation(t, cfg, want)
+		wantProgress := []NodeWorkerProgress{NodeWorkerPending, NodeWorkerActivated, NodeWorkerReverted}[i]
+		if next.Progress(got) != wantProgress {
+			t.Fatalf("%s: activation did not bind the expected listener: %+v", op, got)
+		}
+	}
+}
+
 func TestNodeWorkerRejectsWrongJournalRecipientDeadlineOrPin(t *testing.T) {
 	cfg, plan := nodeWorkerFixture(t, "b", 912)
 	now := plan.CreatedAt

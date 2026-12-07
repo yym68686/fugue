@@ -40,6 +40,10 @@ class PeerServingIdentityTest(unittest.TestCase):
             self.assertEqual(driver.peer_serving_identity("fugue-system", pod),
                              {k: v for k, v in health.items() if k != "status"})
             read.assert_called_once_with("get", "--raw", "/api/v1/namespaces/fugue-system/pods/peer-front:7831/proxy/readyz")
+        physical = dict(health, https_target="192.0.2.7:38443")
+        with patch.object(driver.front, "read", return_value=physical) as read:
+            self.assertEqual(driver.peer_serving_identity("fugue-system", pod, physical=True)["https_target"], physical["https_target"])
+            read.assert_called_once_with("get", "--raw", "/api/v1/namespaces/fugue-system/pods/peer-front:7831/proxy/healthz")
         for key, invalid in [("status", "degraded"), ("activation_generation", True), ("worker_image_digest", "unknown")]:
             with self.subTest(key=key), patch.object(driver.front, "read", return_value=dict(health, **{key: invalid})):
                 with self.assertRaisesRegex(ValueError, "peer-front"):
@@ -76,6 +80,13 @@ def pinned():
 
 
 class NodeWorkerDriverTests(unittest.TestCase):
+    def test_overlap_predecessor_requires_independent_fixed_handoff(self):
+        config = dict(independent_declaration(), overlapPredecessor=True)
+        self.assertEqual(driver.validate(config), config)
+        for overrides in ({"overlapPredecessor": False}, {"fixedRotation": True}, {"evidenceProtocol": None}):
+            with self.subTest(overrides=overrides), self.assertRaises(ValueError):
+                driver.validate(dict(config, **overrides))
+
     def test_overlap_retirement_requires_bound_probe_and_explicit_drain(self):
         config = pinned()
         config["retirement"] = {"daemonSet": "worker-predecessor",
