@@ -3,7 +3,9 @@ package sshcontrol
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
+	"time"
 
 	"fugue/internal/managedssh"
 	"fugue/internal/model"
@@ -83,5 +85,48 @@ func TestAuthorizationPublicationNeverCreatesMissingRuntimeResources(test *testi
 		if action.GetVerb() != "get" {
 			test.Fatal("authorization renewal created or changed an unprepared resource", action)
 		}
+	}
+}
+
+func TestRetiringDeploymentPublicationNeverPatchesStoppedOrRecreatesMissing(test *testing.T) {
+	retirement := time.Now()
+	slot := managedssh.ServingSlot{ID: "ssh-slot", Namespace: "platform", RetiringAt: &retirement, Artifact: managedssh.Artifact{Configuration: managedssh.Configuration{Identity: model.AppSSHIdentity{ID: "identity", TenantID: "tenant", AppID: "workspace"}}}}
+	desired := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "apps/v1", "kind": "Deployment",
+		"metadata": map[string]any{"name": slot.ID, "namespace": slot.Namespace},
+		"spec":     map[string]any{"replicas": int64(1)},
+	}}
+	stopped := desired.DeepCopy()
+	stopped.SetLabels(slotLabels(slot))
+	stopped.SetUID("deployment-identity")
+	stopped.SetResourceVersion("123")
+	if err := unstructured.SetNestedField(stopped.Object, int64(0), "spec", "replicas"); err != nil {
+		test.Fatal(err)
+	}
+	foreign := stopped.DeepCopy()
+	labels := foreign.GetLabels()
+	labels["fugue.pro/ssh-tenant-id"] = "foreign"
+	foreign.SetLabels(labels)
+	for _, tc := range []struct {
+		name    string
+		objects []kuberuntime.Object
+		want    error
+	}{
+		{name: "stopped", objects: []kuberuntime.Object{stopped}},
+		{name: "missing", want: managedssh.ErrUnavailable},
+		{name: "foreign", objects: []kuberuntime.Object{foreign}, want: managedssh.ErrUnauthorized},
+	} {
+		test.Run(tc.name, func(test *testing.T) {
+			client := dynamicfake.NewSimpleDynamicClient(kuberuntime.NewScheme(), tc.objects...)
+			runtime := &KubernetesRuntime{dynamic: client}
+			if err := runtime.applyObject(test.Context(), slot, desired); !errors.Is(err, tc.want) {
+				test.Fatalf("got %v, want %v", err, tc.want)
+			}
+			for _, action := range client.Actions() {
+				if action.GetVerb() != "get" {
+					test.Fatalf("retired workload mutation: %s", action.GetVerb())
+				}
+			}
+		})
 	}
 }

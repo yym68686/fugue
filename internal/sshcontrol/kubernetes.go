@@ -490,20 +490,30 @@ func (runtime *KubernetesRuntime) applyObject(ctx context.Context, slot manageds
 	object.SetLabels(slotLabels(slot))
 	client := runtime.dynamic.Resource(resource).Namespace(object.GetNamespace())
 	current, err := client.Get(ctx, object.GetName(), metav1.GetOptions{})
-	if err != nil && !apierrors.IsNotFound(err) {
+	missing := apierrors.IsNotFound(err)
+	if err != nil && !missing {
 		return safeResourceError(object.GetKind(), object.GetName(), err)
+	}
+	retiringDeployment := slot.RetiringAt != nil && object.GetKind() == "Deployment"
+	if missing && retiringDeployment {
+		// A quiescing slot may be observed after withdrawal. Publishing it
+		// again would start processes from a superseded serving artifact.
+		return managedssh.ErrUnavailable
 	}
 	if err == nil {
 		if !ownedSlotLabels(current.GetLabels(), slot) || current.GetDeletionTimestamp() != nil {
 			return managedssh.ErrUnauthorized
 		}
-		if slot.RetiringAt != nil && object.GetKind() == "Deployment" {
+		if retiringDeployment {
 			if replicas, found, err := unstructured.NestedInt64(current.Object, "spec", "replicas"); err != nil {
 				return err
-			} else if found && replicas == 0 {
-				if err := unstructured.SetNestedField(object.Object, int64(0), "spec", "replicas"); err != nil {
-					return err
-				}
+			} else if !found || replicas < 0 || replicas > 1 {
+				return managedssh.ErrUnavailable
+			} else if replicas == 0 {
+				// StopDrainedSlot owns the final zero. Do not write a template
+				// or intent annotation to the already-stopped workload while
+				// the Deployment controller is still converging its status.
+				return nil
 			}
 		}
 		desired, err := object.MarshalJSON()

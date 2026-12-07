@@ -6786,8 +6786,8 @@ jobs:
         with: {component: runtime-agent-canary, registry-token: '${{ secrets.GITHUB_TOKEN }}'}
 
   deploy_ssh_control:
-    needs: [prepush, component-build, deploy_schema]
-    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && (needs.deploy_schema.result == 'success' || needs.deploy_schema.result == 'skipped') && contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'ssh-control') }}
+    needs: [prepush, component-build, deploy_schema, managed_ssh_artifact]
+    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success' && needs.managed_ssh_artifact.result == 'success' && (needs.deploy_schema.result == 'success' || needs.deploy_schema.result == 'skipped') && contains(fromJSON(needs.prepush.outputs.release_components || '[]'), 'ssh-control') }}
     timeout-minutes: 15
     runs-on: [self-hosted, linux, x64, fugue, control-plane]
     environment: production
