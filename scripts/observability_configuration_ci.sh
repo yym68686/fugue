@@ -11,6 +11,8 @@ baseline="$dir/log-receiver-baseline.json"
 standby="$dir/log-receiver-standby.json"
 courier="$dir/log-courier-probe.json"
 courier_support=(scripts/verify_log_courier_route.sh scripts/log_courier_probe_objects.jq scripts/test_log_courier_probe.py)
+handoff="$dir/log-handoff-preflight.json"
+handoff_support=(scripts/verify_log_handoff_preflight.py scripts/test_verify_log_handoff_preflight.py)
 worker_metrics=( "$dir"/worker-direct-observation-*.json )
 provision=scripts/stage_log_receiver_storage.sh
 reserve=scripts/stage_log_receiver_authority.sh
@@ -27,7 +29,7 @@ worker_support=( "$stage_worker" "$verify_worker" deploy/helm/fugue-direct-obser
                  scripts/worker_direct_observation_placement.jq scripts/worker_direct_observation_stopped.jq )
 scrape=( "$dir" deploy/helm/fugue/files/fugue-traffic-publication-rules.yml
          scripts/reconcile_prometheus_scrape_policy.py ":(exclude)$storage" ":(exclude)$authority" ":(exclude)$canary" ":(exclude)$baseline" ":(exclude)$standby"
-         ":(exclude)$courier" ":(exclude,glob)$dir/worker-direct-observation-*.json" )
+         ":(exclude)$courier" ":(exclude)$handoff" ":(exclude,glob)$dir/worker-direct-observation-*.json" )
 workflow=.github/workflows/ci.yml
 driver=scripts/observability_configuration_ci.sh
 
@@ -38,6 +40,7 @@ run_scope=false
 run_baseline=false
 run_standby=false
 run_courier=false
+run_handoff=false
 run_workers=false
 if ! git diff --quiet "$base" HEAD -- "${scrape[@]}"; then run_scrape=true; fi
 if ! git diff --quiet "$base" HEAD -- "$storage" "$provision"; then run_storage=true; fi
@@ -46,8 +49,9 @@ if ! git diff --quiet "$base" HEAD -- "$canary" "$scope"; then run_scope=true; f
 if ! git diff --quiet "$base" HEAD -- "$baseline" "$markers"; then run_baseline=true; fi
 if ! git diff --quiet "$base" HEAD -- "$standby"; then run_standby=true; fi
 if ! git diff --quiet "$base" HEAD -- "$courier"; then run_courier=true; fi
+if ! git diff --quiet "$base" HEAD -- "$handoff" "${handoff_support[@]}"; then run_handoff=true; fi
 if ! git diff --quiet "$base" HEAD -- ":(glob)$dir/worker-direct-observation-*.json"; then run_workers=true; fi
-if [ "$run_scrape$run_storage$run_authority$run_scope$run_baseline$run_standby$run_courier$run_workers" = falsefalsefalsefalsefalsefalsefalsefalse ]; then exit 0; fi
+if [ "$run_scrape$run_storage$run_authority$run_scope$run_baseline$run_standby$run_courier$run_handoff$run_workers" = falsefalsefalsefalsefalsefalsefalsefalsefalse ]; then exit 0; fi
 
 git fetch origin main
 if "$run_scrape"; then
@@ -83,6 +87,11 @@ if "$run_courier" && [[ -f "$courier" ]]; then
   git diff --exit-code HEAD origin/main -- "$workflow" "$driver" "$courier" "${courier_support[@]}"
   python3 -B -m unittest scripts.test_log_courier_probe
   bash "${courier_support[0]}" "$courier"
+fi
+if "$run_handoff"; then
+  git diff --exit-code HEAD origin/main -- "$workflow" "$driver" "$handoff" "$storage" "$canary" "$courier" "$standby" "${handoff_support[@]}"
+  python3 -B -m unittest scripts.test_verify_log_handoff_preflight
+  python3 -B -m scripts.verify_log_handoff_preflight
 fi
 if "$run_workers"; then
   [[ $(git diff --name-only --diff-filter=D "$base" HEAD -- ":(glob)$dir/worker-direct-observation-*.json" | wc -l) == 0 ]]

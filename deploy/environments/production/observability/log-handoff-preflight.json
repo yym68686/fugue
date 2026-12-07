@@ -1,0 +1,11 @@
+{
+  "schema": "fugue-log-handoff-preflight/v1",
+  "namespace": "fg-fugue-log-receiver-canary-01",
+  "deploymentUID": "c456dfa2-f54a-4053-b832-4b205d1dcfcd",
+  "sourceLeaseUID": "f51755fe-4ac6-4f6e-b4ab-d5656b3583b5",
+  "receiverLeaseUID": "86018b44-c5ce-4c49-bf43-bd3e437269f8",
+  "sourceClaimUID": "69fd3d6f-828c-4e6d-a6a8-385adb365685",
+  "receiverClaimUID": "7f6c4052-61d0-4e71-a83c-a36fbb2de9fe",
+  "sourceVolumeUID": "1ed3f196-9cda-4ddc-8128-cc05e39f6b53",
+  "receiverVolumeUID": "755363ab-b191-4c1b-8dce-77bb48c12a52"
+}
