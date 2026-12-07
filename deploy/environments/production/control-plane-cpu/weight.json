@@ -1,6 +1,5 @@
 {
-  "schema": "fugue.control-plane-runner-cpu-weight/v1",
-  "unit": "actions.runner.yym68686-fugue.ovhvpsuswest-fugue.service",
+  "schema": "fugue.control-plane-cpu-weight/v1",
   "previousWeight": 100,
-  "weight": 50
+  "weight": 125
 }
