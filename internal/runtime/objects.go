@@ -2225,6 +2225,9 @@ func legacyComposeAppNameAliasLabels(app model.App) map[string]string {
 }
 
 func deploymentStrategy(app model.App) map[string]any {
+	if app.Spec.Replicas == 0 {
+		return StoppedDeploymentStrategy()
+	}
 	if model.AppUsesExclusiveStorageWriter(app.Spec) {
 		return map[string]any{"type": "Recreate"}
 	}
@@ -2238,6 +2241,18 @@ func deploymentStrategy(app model.App) map[string]any {
 		return map[string]any{"type": "Recreate"}
 	}
 	return rollingUpdateDeploymentStrategy()
+}
+
+// StoppedDeploymentStrategy lets Kubernetes scale all active ReplicaSets to
+// zero. The Recreate scale path can leave multiple active ReplicaSets running.
+func StoppedDeploymentStrategy() map[string]any {
+	return map[string]any{
+		"type": "RollingUpdate",
+		"rollingUpdate": map[string]any{
+			"maxUnavailable": 1,
+			"maxSurge":       0,
+		},
+	}
 }
 
 func rollingUpdateDeploymentStrategy() map[string]any {

@@ -3588,3 +3588,27 @@ func TestBuildAppObjectsExclusiveWriterUsesRecreateEvenWithOnlineIntent(t *testi
 		}
 	}
 }
+
+func TestStoppedDurableWorkloadScalesAllReplicaSetsWithoutSurge(t *testing.T) {
+	app := model.App{
+		ID: "app_demo", TenantID: "tenant_demo", Name: "demo",
+		Spec: model.AppSpec{
+			Image: "registry.example/app:stable", Replicas: 0, Ports: []int{8080},
+			PersistentStorage: &model.AppPersistentStorageSpec{
+				Mode:   model.AppPersistentStorageModeMovableRWO,
+				Mounts: []model.AppPersistentStorageMount{{Path: "/state"}},
+			},
+		},
+	}
+	for _, policy := range []string{"", model.AppStorageWriterPolicyExclusive} {
+		app.Spec.PersistentStorage.WriterPolicy = policy
+		deployment := firstObjectByKind(t, buildAppObjects(app, SchedulingConstraints{}), "Deployment")
+		spec := deployment["spec"].(map[string]any)
+		strategy := spec["strategy"].(map[string]any)
+		rolling, _ := strategy["rollingUpdate"].(map[string]any)
+		if spec["replicas"] != 0 || strategy["type"] != "RollingUpdate" ||
+			rolling["maxSurge"] != 0 || rolling["maxUnavailable"] != 1 {
+			t.Fatalf("writer policy %q must drain all ReplicaSets without a surge: %#v", policy, strategy)
+		}
+	}
+}

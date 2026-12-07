@@ -42,12 +42,17 @@ func (s *Service) prepareExclusiveWriterDeployment(ctx context.Context, client *
 		if err != nil {
 			return false, err
 		}
-		if found && (live.Spec.Replicas == nil || *live.Spec.Replicas > 0) {
+		scaledToZero := found && live.Spec.Replicas != nil && *live.Spec.Replicas == 0
+		waitingForZero := found && (live.Metadata.Generation == 0 || live.Status.ObservedGeneration < live.Metadata.Generation ||
+			live.Status.Replicas != 0 || live.Status.ReadyReplicas != 0 || live.Status.AvailableReplicas != 0)
+		if found && !scaledToZero {
 			key := runtime.FugueAnnotationReleaseKey
 			if live.Spec.Strategy.Type == "Recreate" && live.Spec.Template.Metadata.Annotations[key] == desired.Spec.Template.Metadata.Annotations[key] &&
 				!managedDeploymentAuxiliaryTemplateChanged(live, desired) {
 				return true, nil
 			}
+		}
+		if found && (!scaledToZero || waitingForZero && live.Spec.Strategy.Type == "Recreate") {
 			// Use the observed version so a concurrent Deployment change cannot
 			// silently turn this into a stop of a different serving revision.
 			if live.Metadata.ResourceVersion == "" {
@@ -55,13 +60,15 @@ func (s *Service) prepareExclusiveWriterDeployment(ctx context.Context, client *
 			}
 			patch := map[string]any{
 				"metadata": map[string]any{"resourceVersion": live.Metadata.ResourceVersion},
-				"spec":     map[string]any{"replicas": 0},
+				"spec": map[string]any{
+					"replicas": 0,
+					"strategy": runtime.StoppedDeploymentStrategy(),
+				},
 			}
 			_, err := client.doRequest(ctx, http.MethodPatch, deploymentAPIPath(namespace, name), "application/merge-patch+json", patch, nil)
 			return false, err
 		}
-		if found && (live.Metadata.Generation == 0 || live.Status.ObservedGeneration < live.Metadata.Generation ||
-			live.Status.Replicas != 0 || live.Status.ReadyReplicas != 0 || live.Status.AvailableReplicas != 0) {
+		if waitingForZero {
 			return false, nil
 		}
 		pods, err := client.listPodsBySelector(ctx, namespace, managedAppPodLabelSelector(app))

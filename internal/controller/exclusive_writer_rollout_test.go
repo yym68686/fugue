@@ -41,7 +41,16 @@ func TestExclusiveWriterDeploymentWaitsForPreviousWriter(t *testing.T) {
 			case req.Method == http.MethodPatch && req.URL.Path == deploymentPath:
 				var patch struct {
 					Metadata struct{ ResourceVersion string }
-					Spec     struct{ Replicas *int }
+					Spec     struct {
+						Replicas *int
+						Strategy struct {
+							Type          string
+							RollingUpdate struct {
+								MaxSurge       int
+								MaxUnavailable int
+							}
+						}
+					}
 				}
 				if err := json.NewDecoder(req.Body).Decode(&patch); err != nil {
 					t.Fatal(err)
@@ -49,7 +58,12 @@ func TestExclusiveWriterDeploymentWaitsForPreviousWriter(t *testing.T) {
 				if patch.Metadata.ResourceVersion != "17" || patch.Spec.Replicas == nil || *patch.Spec.Replicas != 0 {
 					t.Fatalf("expected a conditional scale-to-zero patch: %+v", patch)
 				}
+				if strategy := patch.Spec.Strategy; strategy.Type != "RollingUpdate" ||
+					strategy.RollingUpdate.MaxSurge != 0 || strategy.RollingUpdate.MaxUnavailable != 1 {
+					t.Fatalf("expected a scale strategy that drains all ReplicaSets: %+v", strategy)
+				}
 				live.Spec.Replicas = patch.Spec.Replicas
+				live.Spec.Strategy.Type = patch.Spec.Strategy.Type
 				live.Metadata.Generation++
 				patches++
 				return okJSONResponse("{}"), nil
@@ -82,13 +96,25 @@ func TestExclusiveWriterDeploymentWaitsForPreviousWriter(t *testing.T) {
 	live.Spec.Template.Metadata.Annotations[runtime.FugueAnnotationReleaseKey] = "failed-revision"
 	check(true) // A rollback scales its predecessor down.
 	check(true) // The controller has yet to observe zero.
+	if patches != 1 {
+		t.Fatalf("conditionally stopped Deployment %d times, want 1", patches)
+	}
+
+	// Recover a previous attempt that already requested zero using Recreate.
+	live.Spec.Strategy.Type = "Recreate"
+	live.Status.Replicas = 2
+	live.Status.ObservedGeneration = live.Metadata.Generation
+	check(true)
+	if patches != 2 {
+		t.Fatalf("expected one repair of the stuck scale-to-zero, got %d total patches", patches)
+	}
 	live.Status.ObservedGeneration = live.Metadata.Generation
 	live.Status.Replicas, live.Status.ReadyReplicas, live.Status.AvailableReplicas = 0, 0, 0
 	pods[0].Metadata.DeletionTimestamp = "2026-01-01T00:00:00Z"
 	check(true) // Zero reported replicas can still have a terminating writer.
 	pods = nil
 	check(false)
-	if patches != 1 {
-		t.Fatalf("conditionally stopped Deployment %d times, want 1", patches)
+	if patches != 2 {
+		t.Fatalf("scaled down or repaired Deployment %d times, want 2", patches)
 	}
 }
