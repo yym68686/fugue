@@ -5,29 +5,9 @@ package nodefile
 import (
 	"context"
 	"os"
-	"time"
 
-	corev1 "k8s.io/api/core/v1"
-	storagev1 "k8s.io/api/storage/v1"
 	"k8s.io/apimachinery/pkg/types"
 )
-
-// CSILiveVolume is an operation-scoped observation. The source must take
-// enrollment from the control-owned registry and the remaining objects from
-// fresh, consistent API reads. Stale or unavailable authorization and volume
-// evidence are not a valid observation.
-type CSILiveVolume struct {
-	Enrollment VolumeEnrollment
-	Pod        *corev1.Pod
-	Claim      *corev1.PersistentVolumeClaim
-	Volume     *corev1.PersistentVolume
-	Driver     *storagev1.CSIDriver
-	Attachment *storagev1.VolumeAttachment
-}
-
-type CSILiveVolumeSource interface {
-	ObserveNodeFileVolume(context.Context, Target, string) (CSILiveVolume, error)
-}
 
 // CSIReadMountResolver only opens read roots. The CSI published filesystem
 // does not establish where mutations can stage files outside workload reach.
@@ -38,8 +18,6 @@ type CSIReadMountResolver struct {
 	Source      CSILiveVolumeSource
 	Runtime     CRIContainerStatus
 }
-
-const csiVolumeObservationBudget = 5 * time.Second
 
 type csiReadEvidence struct {
 	mount      CRIMountWitness
