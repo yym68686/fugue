@@ -3,6 +3,7 @@ package sshfront
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"log"
 	"net"
@@ -10,11 +11,30 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"fugue/internal/model"
 )
+
+func TestStreamEndClassOmitsRawTransportErrors(t *testing.T) {
+	for _, tt := range []struct {
+		err error
+		want string
+	}{
+		{nil, "eof"},
+		{net.ErrClosed, "closed"},
+		{&net.OpError{Op: "read", Err: os.ErrDeadlineExceeded}, "read_timeout"},
+		{&net.OpError{Op: "write", Err: syscall.EPIPE}, "write_broken_pipe"},
+		{&net.OpError{Op: "read", Err: syscall.ECONNRESET}, "read_reset"},
+		{&net.OpError{Op: "write", Err: errors.New("private connection detail")}, "write_error"},
+	} {
+		if got := streamEndClass(tt.err); got != tt.want {
+			t.Errorf("got %q, want %q", got, tt.want)
+		}
+	}
+}
 
 func TestReconcileAddsProxiesAndRemovesListeners(t *testing.T) {
 	t.Parallel()

@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"fugue/internal/bundleauth"
@@ -556,12 +557,35 @@ func (s *Service) handleConnection(cfg Config, route model.EdgeSSHRoute, downstr
 		deadline := time.Now().Add(cfg.IdleTimeout)
 		_ = upstream.SetDeadline(deadline)
 	}
-	clientToTarget, targetToClient, _ := tcpproxy.CopyBidirectional(downstream, upstream, "client_to_target", "target_to_client")
+	clientToTarget, targetToClient, first := tcpproxy.CopyBidirectionalAbortOnError(downstream, upstream, "client_to_target", "target_to_client")
 	s.mu.Lock()
 	s.bytesIn += uint64(clientToTarget.Bytes)
 	s.bytesOut += uint64(targetToClient.Bytes)
 	s.mu.Unlock()
-	s.Logger.Printf("ssh-front connection closed; app_id=%s public_port=%d target=%s duration_ms=%d client_to_target_bytes=%d target_to_client_bytes=%d", route.AppID, route.PublicPort, target, time.Since(started).Milliseconds(), clientToTarget.Bytes, targetToClient.Bytes)
+	s.Logger.Printf("ssh-front connection closed; app_id=%s public_port=%d target=%s duration_ms=%d client_to_target_bytes=%d target_to_client_bytes=%d first_direction=%s client_to_target_end=%s target_to_client_end=%s", route.AppID, route.PublicPort, target, time.Since(started).Milliseconds(), clientToTarget.Bytes, targetToClient.Bytes, first, streamEndClass(clientToTarget.Err), streamEndClass(targetToClient.Err))
+}
+
+// Record a bounded transport class, not an error string, SSH payload or key.
+func streamEndClass(err error) string {
+	var networkErr net.Error
+	class := "error"
+	switch {
+	case err == nil:
+		return "eof"
+	case errors.Is(err, net.ErrClosed):
+		return "closed"
+	case errors.Is(err, syscall.ECONNRESET):
+		class = "reset"
+	case errors.Is(err, syscall.EPIPE):
+		class = "broken_pipe"
+	case errors.As(err, &networkErr) && networkErr.Timeout():
+		class = "timeout"
+	}
+	var op *net.OpError
+	if errors.As(err, &op) && (op.Op == "read" || op.Op == "write") {
+		return op.Op + "_" + class
+	}
+	return class
 }
 
 func (s *Service) acquireConnection(cfg Config, route model.EdgeSSHRoute, remote net.Addr) (func(), bool) {
