@@ -69,10 +69,26 @@ query_true() {
   kube get --raw "$proxy?query=$expr" | jq -e '.status=="success" and (.data.result|length)==1 and (.data.result[0].value[1]|tonumber)>0' >/dev/null
 }
 config_and_targets="${proxy%/query}/targets"
-if ! kube get --raw "$config_and_targets" | jq -e --arg node "$node" '
-  .status=="success" and ([.data.activeTargets[] | select(.labels.node==$node and .health=="up" and
-    (.labels.job=="fugue-kubernetes-nodes" or .labels.job=="fugue-kubernetes-cadvisor")) | .labels.job] | sort) ==
-    ["fugue-kubernetes-cadvisor","fugue-kubernetes-nodes"]' >/dev/null; then
+legacy_attempts=1
+# The preflight is read-only: allow a brief upstream outage to clear before
+# touching the candidate. Keep final verification single-shot to leave enough
+# time for fenced withdrawal inside the production job budget.
+if [[ "$mode" == --preflight ]]; then legacy_attempts=5; fi
+legacy_healthy=false
+for ((attempt=1; attempt<=legacy_attempts; attempt++)); do
+  if legacy=$(kube get --raw "$config_and_targets?state=active" |
+      jq -ce --arg node "$node" -f scripts/worker_direct_observation_legacy.jq); then
+    if jq -e 'length==2 and all(.[]; .outcome=="ok")' <<<"$legacy" >/dev/null; then
+      legacy_healthy=true
+      break
+    fi
+  else
+    legacy='{"outcome":"targets_unavailable"}'
+  fi
+  if (( attempt < legacy_attempts )); then sleep 12; fi
+done
+if ! "$legacy_healthy"; then
+  printf 'Legacy worker comparator status: %s\n' "$legacy" >&2
   echo "Both healthy legacy comparators are required for the selected worker." >&2
   exit 1
 fi

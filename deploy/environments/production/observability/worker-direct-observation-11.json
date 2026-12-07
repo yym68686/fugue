@@ -1,7 +1,7 @@
 {
   "schema": "fugue-worker-observation/v1",
   "state": "compare",
-  "comparisonAttempt": 3,
+  "comparisonAttempt": 4,
   "release": "fugue-worker-metrics-11",
   "relayRevision": "645258c2439bb71455aee5a430505b2039e1c601",
   "edge": {"group": "edge-group-country-us", "tenant": "tenant_1774393589_e35b60a6fc11", "workload": "dynamic"},

@@ -302,6 +302,31 @@ class WorkerObservationTest(unittest.TestCase):
             {"job": prefix + "cadvisor-direct-canary", "health": "down", "durationSeconds": 0.42, "error": "sample_limit"},
         ])
 
+    def test_legacy_comparators_distinguish_health_missing_and_duplicate(self):
+        nodes, cadvisor = "fugue-kubernetes-nodes", "fugue-kubernetes-cadvisor"
+
+        def target(job, node="selected", health="up", error=""):
+            return {"labels": {"job": job, "node": node}, "health": health,
+                    "lastError": error, "scrapeUrl": "https://private-address/"}
+
+        cases = [
+            ([target(nodes), target(cadvisor), target(cadvisor, "other")], ["ok", "ok"]),
+            ([target(nodes), target(cadvisor, "other")], ["ok", "missing"]),
+            ([target(nodes), target(nodes, health="down"), target(cadvisor)], ["duplicate", "ok"]),
+            ([target(nodes, health="down", error="deadline exceeded private-address"),
+              target(cadvisor, health="down", error="server returned HTTP status 503")], ["timeout", "http_status"]),
+        ]
+        for targets, expected in cases:
+            with self.subTest(expected=expected):
+                result = subprocess.run(
+                    ["jq", "-ce", "--arg", "node", "selected", "-f", "scripts/worker_direct_observation_legacy.jq"],
+                    cwd=ROOT, input=json.dumps({"status": "success", "data": {"activeTargets": targets}}),
+                    capture_output=True, text=True, check=True, timeout=5,
+                )
+                self.assertEqual(json.loads(result.stdout), [
+                    {"job": job, "outcome": outcome} for job, outcome in zip((nodes, cadvisor), expected)
+                ])
+
 
 if __name__ == "__main__":
     unittest.main()
