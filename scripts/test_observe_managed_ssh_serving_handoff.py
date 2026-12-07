@@ -1,6 +1,10 @@
 import copy
+import datetime
+import subprocess
 import unittest
+from unittest.mock import patch
 
+from scripts import observe_managed_ssh_front as front
 from scripts import observe_managed_ssh_serving_handoff as handoff
 from scripts import select_managed_ssh_transport as transport
 from scripts.reconcile_agent_edge_trust import canonical
@@ -93,6 +97,48 @@ class HandoffObservationTest(unittest.TestCase):
                 service['metadata']['annotations'][transport.SELECTION] = transport.digest(transport.projection(service['spec']))
                 with self.assertRaises(ValueError):
                     handoff.inventory(service, self.edge)
+
+    def test_separates_public_and_candidate_probe_without_report_of_raw_output(self):
+        target = '192.0.2.1:22001'
+        binding = {'public_key': 'key', 'fingerprint': 'fingerprint'}
+        with patch.object(front.subprocess, 'run') as run:
+            for path, reported, expected in (
+                ('candidate', 'target_unreachable', 'target_unreachable'),
+                ('serving public', 'handshake_failed', 'handshake_failed'),
+                ('serving public', 'identity_mismatch', 'identity_mismatch'),
+                ('candidate', 'private diagnostic contents', 'probe_failed'),
+            ):
+                with self.subTest(path=path, reported=reported):
+                    run.return_value = subprocess.CompletedProcess([], 1, canonical({'reason': reported}), 'private stderr')
+                    probe = lambda address, identity: front.probe_identity('probe', address, identity)
+                    with self.assertRaisesRegex(ValueError, f'^{path} port 22001: .*: {expected}$'):
+                        front.probe_path(probe, target, binding, path, 22001)
+            run.side_effect = subprocess.TimeoutExpired('probe', 8)
+            with self.assertRaisesRegex(front.ProbeFailure, 'probe_timeout'):
+                front.probe_identity('probe', target, binding)
+
+    def test_fresh_but_pending_identity_is_diagnostic_not_traffic_authority(self):
+        issued = front.now()
+        until = (issued + datetime.timedelta(minutes=2)).isoformat()
+        active = {'id': 'slot', 'namespace': 'fixture', 'valid_until': until,
+                  'serving': True, 'verified': False, 'convergence_state': 'pending_apply',
+                  'loaded_artifact_digest': 'digest', 'pending_apply': {'deadline': until},
+                  'evidence': {'fingerprint': 'fingerprint', 'identity_id': 'key', 'artifact_digest': 'digest',
+                               'expires_at': until, 'runtime_verified': True, 'key_exchange_verified': True}}
+        status = {'intent': {'app_id': 'app_fixture', 'tenant_id': 'tenant',
+                             'spec': {'enabled': True, 'identity_id': 'key'}},
+                  'binding': {'app_id': 'app_fixture', 'tenant_id': 'tenant', 'identity_id': 'key',
+                              'public_port': 22001, 'id': 'binding'},
+                  'control': {'identity_id': 'key', 'route_generation': 1, 'active': active}}
+        identity = {'app_id': 'app_fixture', 'tenant_id': 'tenant', 'id': 'key',
+                    'fingerprint': 'fingerprint', 'public_key': 'key text'}
+        ack = {'routes': [{'public_port': 22001, 'app_id': 'app_fixture', 'tenant_id': 'tenant',
+                           'target_host': 'slot.fixture.svc.cluster.local', 'target_port': 2222, 'status': 'ready'}]}
+        with self.assertRaisesRegex(front.EvidencePending, r'state=pending_apply, serving=true, evidence=fresh_unverified'):
+            front.selected_binding('app_fixture', status, identity, ack, {'group': 'group'})
+        active['evidence']['expires_at'] = issued.isoformat()
+        with self.assertRaisesRegex(front.EvidencePending, r'evidence=stale'):
+            front.selected_binding('app_fixture', status, identity, ack, {'group': 'group'}, allow_serving=True)
 
 
 if __name__ == '__main__':

@@ -19,6 +19,12 @@ class EvidencePending(ValueError):
     pass
 
 
+class ProbeFailure(ValueError):
+    def __init__(self, reason):
+        self.reason = reason
+        super().__init__('SSH key-exchange verification failed: '+reason)
+
+
 def now():
     return datetime.datetime.now(datetime.timezone.utc)
 
@@ -110,20 +116,48 @@ def selected_binding(app_id, status, identity, ack, node, allow_serving=False):
         and active.get('valid_until') and timestamp(active['valid_until']) > horizon
     )
     if not (active.get('verified') is True or serving_projection) or not evidence or timestamp(evidence['expires_at']) <= horizon:
-        raise EvidencePending('active managed target is awaiting fresh identity evidence: '+app_id)
+        raw_state = active.get('convergence_state')
+        state = raw_state if raw_state in ('applied', 'pending_apply', 'rejected') else 'unknown'
+        if not evidence:
+            freshness = 'missing'
+        elif timestamp(evidence['expires_at']) <= horizon:
+            freshness = 'stale'
+        else:
+            freshness = 'fresh_unverified'
+        mode = 'true' if active.get('serving') is True else 'false'
+        raise EvidencePending(f'active managed target is awaiting fresh identity evidence: {app_id}'
+                              f' (state={state}, serving={mode}, evidence={freshness})')
     return {'app_id': app_id, 'tenant_id': identity['tenant_id'], 'identity_id': identity['id'], 'binding_id': binding['id'], 'public_port': binding['public_port'], 'public_key': identity['public_key'], 'fingerprint': identity['fingerprint'], 'route': route, 'slot_id': active['id'], 'route_generation': control['route_generation']}
 
 
 def probe_identity(binary, target, identity):
     request = {key: identity[key] for key in ('public_key', 'fingerprint')}
     request['target'] = target
-    result = subprocess.run([binary], input=canonical(request), capture_output=True, text=True, timeout=8)
+    try:
+        result = subprocess.run([binary], input=canonical(request), capture_output=True, text=True, timeout=8)
+    except subprocess.TimeoutExpired as error:
+        raise ProbeFailure('probe_timeout') from error
     if result.returncode:
-        raise ValueError('SSH key-exchange verification failed for '+target)
+        reason = 'probe_failed'
+        try:
+            if len(result.stdout) <= 4096:
+                output = strict_json(result.stdout)
+                if isinstance(output, dict) and output.get('reason') in ('target_unreachable', 'handshake_failed', 'identity_mismatch'):
+                    reason = output['reason']
+        except ValueError:
+            pass
+        raise ProbeFailure(reason)
     observed = strict_json(result.stdout)
-    if observed.get('key_exchange_verified') is not True or observed.get('identity_matched') is not True or observed.get('fingerprint') != identity['fingerprint']:
-        raise ValueError('SSH probe did not verify the declared identity')
+    if not isinstance(observed, dict) or observed.get('key_exchange_verified') is not True or observed.get('identity_matched') is not True or observed.get('fingerprint') != identity['fingerprint']:
+        raise ProbeFailure('unverified_receipt')
     return observed
+
+
+def probe_path(probe, target, identity, path, port):
+    try:
+        return probe(target, identity)
+    except ProbeFailure as failure:
+        raise ValueError(f'{path} port {port}: {failure}') from failure
 
 
 def endpoint_witness(service, pod, slices, ports):
@@ -197,10 +231,11 @@ def observe(stage, node_id, app_ids, api, probe, kube=kubectl, health_read=read_
         status = api('/v1/apps/'+app_id+'/ssh/managed/status')
         identity = api('/v1/apps/'+app_id+'/ssh/identity')['identity']
         binding = selected_binding(app_id, status, identity, ack, node, allow_serving)
-        binding['candidate_probe'] = probe(host+':'+str(binding['public_port']), identity)
+        port = binding['public_port']
+        binding['candidate_probe'] = probe_path(probe, host+':'+str(port), identity, 'candidate', port)
         if public:
             public_host = '['+node['publicAddress']+']' if ':' in node['publicAddress'] else node['publicAddress']
-            binding['public_probe'] = probe(public_host+':'+str(binding['public_port']), identity)
+            binding['public_probe'] = probe_path(probe, public_host+':'+str(port), identity, 'serving public', port)
         bindings.append(binding)
     latest = api(ack_path)
     if latest['acknowledgement']['route_digest'] != ack['route_digest']:
