@@ -203,7 +203,7 @@ def handoff(adapter, profile, selected_front, address, probe, journal, *, probe_
     if slot_phase(journal, adapter.selected_activation()) != "pending":
         raise ValueError("handoff must begin on the exact retained Worker")
     before, target = journal["expected"]["active_slot"], journal["candidate"]["Slot"]
-    retained_port = 18443 if before == "a" else 28443
+    retained_port = 38443 if journal.get("overlap_predecessor") else (18443 if before == "a" else 28443)
     candidate_port = (18443 if target == "a" else 28443) if journal.get("fixed_transport") else 38443
     retained_addr, candidate_addr = socket_target(address, retained_port), socket_target(address, candidate_port)
     if bool(journal.get("probe_service_uid")) != (probe_port is not None):

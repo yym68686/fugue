@@ -76,6 +76,13 @@ def pinned():
 
 
 class NodeWorkerDriverTests(unittest.TestCase):
+    def test_overlap_predecessor_requires_independent_fixed_handoff(self):
+        config = dict(independent_declaration(), overlapPredecessor=True)
+        self.assertEqual(driver.validate(config), config)
+        for overrides in ({"overlapPredecessor": False}, {"fixedRotation": True}, {"evidenceProtocol": None}):
+            with self.subTest(overrides=overrides), self.assertRaises(ValueError):
+                driver.validate(dict(config, **overrides))
+
     def test_overlap_retirement_requires_bound_probe_and_explicit_drain(self):
         config = pinned()
         config["retirement"] = {"daemonSet": "worker-predecessor",

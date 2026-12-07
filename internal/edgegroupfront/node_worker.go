@@ -32,6 +32,7 @@ type NodeWorkerJournal struct {
 	ProbeServiceUID      string                  `json:"probe_service_uid,omitempty"`
 	FixedTransport       bool                    `json:"fixed_transport,omitempty"`
 	FixedRotation        bool                    `json:"fixed_rotation,omitempty"`
+	OverlapPredecessor   bool                    `json:"overlap_predecessor,omitempty"`
 	PredecessorWorkerUID string                  `json:"predecessor_worker_uid"`
 	CandidateWorkerUID   string                  `json:"candidate_worker_uid"`
 	PredecessorProcess   string                  `json:"predecessor_process"`
@@ -54,6 +55,7 @@ type NodeWorkerWrite struct {
 
 func (j NodeWorkerJournal) sealedDigest() (string, error) {
 	if j.Schema != NodeWorkerJournalSchema || validateActivationState(j.Expected) != nil || j.FixedRotation && !j.FixedTransport ||
+		j.OverlapPredecessor && (!j.FixedTransport || j.FixedRotation) ||
 		j.Recipient.Group != j.Expected.GroupID || j.Recipient.Node == "" ||
 		!activationDigestPattern.MatchString(j.Recipient.Incarnation) || !activationDigestPattern.MatchString(j.ReleaseDigest) ||
 		!activationDigestPattern.MatchString(j.PredecessorProcess) || !activationDigestPattern.MatchString(j.CandidateProcess) ||
@@ -94,6 +96,18 @@ func (j NodeWorkerJournal) CandidateHTTPSPort() uint16 {
 		return 38443
 	}
 	if j.Candidate.Slot == "a" {
+		return 18443
+	}
+	return 28443
+}
+
+// PredecessorHTTPSPort is a closed transport choice sealed into the journal.
+// A reused logical slot does not prove ownership of its original host port.
+func (j NodeWorkerJournal) PredecessorHTTPSPort() uint16 {
+	if j.OverlapPredecessor {
+		return 38443
+	}
+	if j.Expected.ActiveSlot == "a" {
 		return 18443
 	}
 	return 28443
@@ -235,6 +249,14 @@ func executeNodeWorkerWrite(cfg Config, local NativeRecipient, raw []byte, w Nod
 		prior, targets = cfg.Slots[previous.Slot], cfg.Slots[candidate.Slot]
 		endpoint, endpointErr = netip.ParseAddrPort(targets.HTTPSAddress)
 		priorOK, nextOK, modeMatches = true, true, j.FixedTransport
+	}
+	if j.FixedTransport {
+		priorEndpoint, err := netip.ParseAddrPort(prior.HTTPSAddress)
+		priorOK = priorOK && err == nil && priorEndpoint.Port() == j.PredecessorHTTPSPort()
+	}
+	if j.OverlapPredecessor {
+		priorHTTP, httpErr := netip.ParseAddrPort(prior.HTTPAddress)
+		priorOK = priorOK && httpErr == nil && priorHTTP.Port() == 38080
 	}
 	if j.FixedRotation != cfg.fixedWorkerRotation || !priorOK || !nextOK || prior == targets || !modeMatches ||
 		endpointErr != nil || endpoint.Port() != j.CandidateHTTPSPort() {

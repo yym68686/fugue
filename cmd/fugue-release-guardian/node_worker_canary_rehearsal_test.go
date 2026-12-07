@@ -75,9 +75,13 @@ type rehearsalIngressKey struct{}
 // sockets. Kubernetes, the ingress listeners and the route metadata are
 // disposable fixtures; no production receipt or deployment is created.
 func TestIndependentNodeWorkerWitnessSurvivesRunnerTermination(t *testing.T) {
-	for _, outcome := range []string{"verified", "lost_socket", "replaced_publication"} {
-		t.Run(outcome, func(t *testing.T) {
-			rehearseNodeWorkerRunnerTermination(t, outcome)
+	for _, physical := range []string{"fixed", "overlap"} {
+		t.Run(physical, func(t *testing.T) {
+			for _, outcome := range []string{"verified", "lost_socket", "replaced_publication"} {
+				t.Run(outcome, func(t *testing.T) {
+					rehearseNodeWorkerRunnerTermination(t, outcome, physical == "overlap")
+				})
+			}
 		})
 	}
 }
@@ -173,10 +177,10 @@ func nodeWorkerRehearsalStore(t *testing.T, ctx context.Context, fallbackNamespa
 	return open(), open
 }
 
-func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string) {
+func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
 	defer cancel()
-	realFront := os.Getenv("FUGUE_TEST_NODE_WORKER_K3S") == "1"
+	realFront := os.Getenv("FUGUE_TEST_NODE_WORKER_K3S") == "1" || os.Getenv("FUGUE_TEST_NODE_WORKER_REAL_FRONT") == "1"
 	const ns, group, node = "test-system", "edge-group-test", "test-edge"
 	const body = "same canary response on both Workers"
 	const host = "127.0.0.1"
@@ -196,7 +200,7 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string) {
 			PodUID: uid(1), Group: group, Node: node, Incarnation: digest("1"),
 		},
 		NodeUID: uid(2), ServiceUID: uid(3), PredecessorWorkerUID: uid(4), CandidateWorkerUID: uid(5), ProbeServiceUID: uid(6),
-		FixedTransport: true, PredecessorProcess: digest("2"), CandidateProcess: digest("3"),
+		FixedTransport: true, OverlapPredecessor: overlap, PredecessorProcess: digest("2"), CandidateProcess: digest("3"),
 		CandidateComponent: "test-worker", Expected: prior.Current,
 		Candidate: edgegroupfront.ActivationRepairRelease{
 			Slot: "a", BundleGeneration: "next", WorkerSourceCommit: strings.Repeat("a", 40), WorkerImageDigest: digest("a"),
@@ -209,6 +213,9 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string) {
 	slot := func(s string) edgegroupfront.SlotTargets {
 		if s == "a" {
 			return edgegroupfront.SlotTargets{HTTPAddress: host + ":18080", HTTPSAddress: host + ":18443"}
+		}
+		if overlap {
+			return edgegroupfront.SlotTargets{HTTPAddress: host + ":38080", HTTPSAddress: host + ":38443"}
 		}
 		return edgegroupfront.SlotTargets{HTTPAddress: host + ":28080", HTTPSAddress: host + ":28443"}
 	}

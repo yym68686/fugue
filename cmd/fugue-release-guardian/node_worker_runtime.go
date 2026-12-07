@@ -144,12 +144,8 @@ func (a *frontAuthorityActivator) observeNodeWorkerRuntimeWithRetirement(ctx con
 		Slot: j.Expected.ActiveSlot, BundleGeneration: j.Expected.BundleGeneration,
 		WorkerSourceCommit: j.Expected.WorkerSourceCommit, WorkerImageDigest: j.Expected.WorkerImageDigest,
 	}
-	port := uint16(18443)
-	if prior.Slot == "b" {
-		port = 28443
-	}
 	if !excluded {
-		if found.prior, err = observeNodeWorkerProcess(local.Items, front, j.PredecessorWorkerUID, prior, hostIP, port); err != nil {
+		if found.prior, err = observeNodeWorkerProcess(local.Items, front, j.PredecessorWorkerUID, prior, hostIP, j.PredecessorHTTPSPort()); err != nil {
 			return found, fmt.Errorf("retained Worker: %w", err)
 		}
 		if edgegroupfront.NodeWorkerProcessDigest(found.prior.edgeID, found.prior.caddyID) != j.PredecessorProcess {

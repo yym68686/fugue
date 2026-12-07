@@ -315,13 +315,19 @@ func (a *frontAuthorityActivator) verifyLocalWorkerServing(ctx context.Context, 
 	return nil
 }
 
-// Verify the isolated candidate from the cluster network. Dialing the node's
+// Verify an overlap Worker from the cluster network. Dialing the node's
 // public hostPort from another node can SNAT the Guardian, bypassing Pod
 // identity at the candidate's ingress policy. Keep hostPort verification in
 // the runtime ownership check and the independent ingress connection proofs.
 func nodeWorkerLocalCanaryListener(j edgegroupfront.NodeWorkerJournal, worker nodeWorkerProcess) (string, error) {
-	if j.FixedTransport || string(worker.pod.UID) != j.CandidateWorkerUID {
+	uid := string(worker.pod.UID)
+	overlap := (j.OverlapPredecessor && uid == j.PredecessorWorkerUID) || (!j.FixedTransport && uid == j.CandidateWorkerUID)
+	if !overlap {
 		return worker.target, nil
+	}
+	listener, err := netip.ParseAddrPort(worker.target)
+	if err != nil || listener.Port() != 38443 {
+		return "", errors.New("independent Worker does not own the registered overlap listener")
 	}
 	ip, err := netip.ParseAddr(worker.pod.Status.PodIP)
 	hostIP, hostErr := netip.ParseAddr(worker.pod.Status.HostIP)
@@ -329,7 +335,7 @@ func nodeWorkerLocalCanaryListener(j edgegroupfront.NodeWorkerJournal, worker no
 		hostErr != nil || ip == hostIP.Unmap() || worker.pod.Spec.HostNetwork {
 		return "", errors.New("independent Worker has no isolated Pod listener")
 	}
-	return netip.AddrPortFrom(ip, j.CandidateHTTPSPort()).String(), nil
+	return netip.AddrPortFrom(ip, listener.Port()).String(), nil
 }
 
 func (a *frontAuthorityActivator) verifyNodeWorkerWitness(ctx context.Context, store *releaseguardian.AuthorityStore, j edgegroupfront.NodeWorkerJournal,

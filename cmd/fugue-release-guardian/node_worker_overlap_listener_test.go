@@ -27,6 +27,15 @@ func TestNodeWorkerLocalCanaryUsesOnlyIsolatedOverlapCandidate(t *testing.T) {
 	if got, err := nodeWorkerLocalCanaryListener(j, worker); err != nil || got != worker.target {
 		t.Fatalf("retained worker listener = %q, %v", got, err)
 	}
+	j.FixedTransport, j.OverlapPredecessor = true, true
+	if _, err := nodeWorkerLocalCanaryListener(j, worker); err == nil {
+		t.Fatal("accepted a fixed listener as the retained overlap worker")
+	}
+	worker.target = "192.0.2.7:38443"
+	if got, err := nodeWorkerLocalCanaryListener(j, worker); err != nil || got != "10.0.0.5:38443" {
+		t.Fatalf("isolated retained listener = %q, %v", got, err)
+	}
+	j.FixedTransport, j.OverlapPredecessor = false, false
 	worker.pod.UID = types.UID(j.CandidateWorkerUID)
 	for _, ip := range []string{"", "192.0.2.7", "127.0.0.1", "::ffff:10.0.0.5"} {
 		worker.pod.Status.PodIP = ip
