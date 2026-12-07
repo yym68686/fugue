@@ -538,6 +538,20 @@ func (s *Server) restorePublishedQualityEvidenceContext(parentCtx context.Contex
 		if !found || fact.PhysicalSelection == nil || len(fact.PhysicalEvidence) == 0 {
 			continue
 		}
+		if shared {
+			captured, hasCachedCapture := s.dynamicQuality.CachedCapture(job.Key)
+			summary := store.CompilerDNSSelectionSummary{
+				NodeID:       fact.NodeID,
+				Hostname:     fact.Hostname,
+				Type:         fact.Type,
+				HasSelection: true,
+				HasEvidence:  true,
+				CapturedAt:   fact.PhysicalSelection.CapturedAt,
+			}
+			if !dynamicQualityRestoreNeeded(summary, job, captured, hasCachedCapture, now()) {
+				continue
+			}
+		}
 		matchingCandidates := false
 		for _, current := range projection.RuntimeSnapshot.DNSSelections {
 			if current.NodeID == fact.NodeID && current.Hostname == fact.Hostname && current.Type == fact.Type {

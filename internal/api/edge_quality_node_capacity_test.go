@@ -157,3 +157,42 @@ func TestQualityCapacityPublicationReconstructsExactFacts(t *testing.T) {
 		t.Fatal("compiler allowed discarding captured capacity facts")
 	}
 }
+
+func TestPhysicalQualityBatchSnapshotReusesFreshNodeCapacity(t *testing.T) {
+	snap := &physicalQualityBatchSnapshot{
+		capacities: make(map[batchNodeCapacityKey]batchNodeCapacityEntry),
+	}
+	var calls atomic.Int32
+	fetch := func(_ context.Context, edgeID, address string) (*model.EdgeNetworkNodeCapacity, error) {
+		calls.Add(1)
+		cap := qualityCapacityFixture(time.Now().UTC())
+		cap.NodeUID = "node-" + edgeID + "-" + address
+		return &cap, nil
+	}
+
+	first, err := snap.readCapacity(context.Background(), "edge-a", "203.0.113.5", fetch)
+	if err != nil || first == nil || calls.Load() != 1 {
+		t.Fatalf("first read failed: cap=%v err=%v calls=%d", first, err, calls.Load())
+	}
+	second, err := snap.readCapacity(context.Background(), "edge-a", "203.0.113.5", fetch)
+	if err != nil || second == nil || calls.Load() != 1 {
+		t.Fatalf("expected cached batch hit without extra fetch: cap=%v err=%v calls=%d", second, err, calls.Load())
+	}
+	if !reflect.DeepEqual(*first, *second) {
+		t.Fatalf("cached capacity mismatch: %+v vs %+v", *first, *second)
+	}
+	// Different address must not reuse another address's capacity entry.
+	third, err := snap.readCapacity(context.Background(), "edge-a", "203.0.113.6", fetch)
+	if err != nil || third == nil || calls.Load() != 2 {
+		t.Fatalf("expected distinct address to trigger separate fetch: cap=%v err=%v calls=%d", third, err, calls.Load())
+	}
+	// Expired entry must trigger a fresh read.
+	snap.capacityMu.Lock()
+	entry := snap.capacities[batchNodeCapacityKey{edgeID: "edge-a", address: "203.0.113.5"}]
+	entry.capacity.ValidUntil = time.Now().UTC().Add(-time.Second)
+	snap.capacities[batchNodeCapacityKey{edgeID: "edge-a", address: "203.0.113.5"}] = entry
+	snap.capacityMu.Unlock()
+	if _, err := snap.readCapacity(context.Background(), "edge-a", "203.0.113.5", fetch); err != nil || calls.Load() != 3 {
+		t.Fatalf("expired batch capacity did not refresh: err=%v calls=%d", err, calls.Load())
+	}
+}

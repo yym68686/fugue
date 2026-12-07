@@ -32,6 +32,10 @@ func CompileSelection(receipt Receipt, binding DNSBinding, now time.Time) (*mode
 	if err != nil {
 		return nil, err
 	}
+	return compileReplayedSelection(receipt, result, binding, now)
+}
+
+func compileReplayedSelection(receipt Receipt, result Result, binding DNSBinding, now time.Time) (*model.DNSPhysicalSelection, error) {
 	snapshot := receipt.Snapshot
 	maximumAge := time.Duration(snapshot.Policy.EvidenceMaxAgeSeconds) * time.Second
 	if maximumAge <= 0 || maximumAge > time.Duration(snapshot.Policy.WindowSeconds)*time.Second ||

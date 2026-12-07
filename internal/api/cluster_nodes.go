@@ -79,6 +79,7 @@ type clusterNodeClient struct {
 	client      *http.Client
 	baseURL     string
 	bearerToken string
+	shared      bool
 }
 
 type clusterNodeSnapshot struct {
@@ -665,16 +666,67 @@ func sharedLocationNodes(snapshots []clusterNodeSnapshot) []sharedlocation.Node 
 	return nodes
 }
 
+const sharedClusterNodeClientRefreshTTL = 30 * time.Second
+
+var sharedClusterNodeClientState struct {
+	mu        sync.Mutex
+	client    *clusterNodeClient
+	loadedAt  time.Time
+	hostPort  string
+}
+
 func newClusterNodeClient() (*clusterNodeClient, error) {
-	cfg, client, err := kubeauth.Load("", 10*time.Second, clusterNodeHTTPMaxIdleConns, clusterNodeHTTPMaxIdleConnsPerHost, false)
+	hostPort := strings.TrimSpace(os.Getenv("KUBERNETES_SERVICE_HOST")) + ":" + strings.TrimSpace(os.Getenv("KUBERNETES_SERVICE_PORT"))
+	now := time.Now()
+	sharedClusterNodeClientState.mu.Lock()
+	if sharedClusterNodeClientState.client != nil &&
+		sharedClusterNodeClientState.hostPort == hostPort &&
+		now.Sub(sharedClusterNodeClientState.loadedAt) < sharedClusterNodeClientRefreshTTL {
+		client := sharedClusterNodeClientState.client
+		sharedClusterNodeClientState.mu.Unlock()
+		return client, nil
+	}
+	prev := sharedClusterNodeClientState.client
+	prevHostPort := sharedClusterNodeClientState.hostPort
+	sharedClusterNodeClientState.mu.Unlock()
+
+	// Reuse the existing HTTP/2 transport across periodic token reloads so
+	// keep-alive connections to k3s-server stay warm instead of re-handshaking TLS.
+	if prev != nil && prevHostPort == hostPort {
+		if rawToken, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/token"); err == nil {
+			token := strings.TrimSpace(string(rawToken))
+			if token != "" {
+				refreshed := &clusterNodeClient{
+					client:      prev.client,
+					baseURL:     prev.baseURL,
+					bearerToken: token,
+					shared:      true,
+				}
+				sharedClusterNodeClientState.mu.Lock()
+				sharedClusterNodeClientState.client = refreshed
+				sharedClusterNodeClientState.loadedAt = now
+				sharedClusterNodeClientState.hostPort = hostPort
+				sharedClusterNodeClientState.mu.Unlock()
+				return refreshed, nil
+			}
+		}
+	}
+
+	cfg, client, err := kubeauth.Load("", 10*time.Second, clusterNodeHTTPMaxIdleConns, clusterNodeHTTPMaxIdleConnsPerHost, true)
 	if err != nil {
 		return nil, err
 	}
-	return &clusterNodeClient{client: client, baseURL: cfg.BaseURL, bearerToken: cfg.Token}, nil
+	shared := &clusterNodeClient{client: client, baseURL: cfg.BaseURL, bearerToken: cfg.Token, shared: true}
+	sharedClusterNodeClientState.mu.Lock()
+	sharedClusterNodeClientState.client = shared
+	sharedClusterNodeClientState.loadedAt = now
+	sharedClusterNodeClientState.hostPort = hostPort
+	sharedClusterNodeClientState.mu.Unlock()
+	return shared, nil
 }
 
 func (c *clusterNodeClient) closeIdleConnections() {
-	if c == nil || c.client == nil {
+	if c == nil || c.client == nil || c.shared {
 		return
 	}
 	c.client.CloseIdleConnections()

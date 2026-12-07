@@ -3,9 +3,11 @@ package api
 import (
 	"context"
 	"reflect"
+	"sync"
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/platformconfig"
 	"fugue/internal/platformsafety"
 	"fugue/internal/store"
 )
@@ -77,18 +79,23 @@ func (s *Server) preparePriorQualityHistory(ctx context.Context, p *historicalQu
 		if err != nil {
 			continue
 		}
-		input, err := s.store.GetPlatformArtifactQualityInputContext(ctx, parent, boundedHistoricalQualitySelector(missing, remaining))
-		if err != nil || input.IntentGeneration != parent.Metadata["intent_generation"] || input.PolicyGeneration != parent.Metadata["policy_generation"] ||
-			!s.qualityInputSourceUnchanged(ctx, p.source) {
+		indexed, ok := s.loadPriorQualityHistoryIndex(ctx, parent, digest, missing, remaining)
+		if !ok || !s.qualityInputSourceUnchanged(ctx, p.source) {
 			continue
 		}
-		for _, fact := range input.DNSSelections {
-			if len(retainedPhysicalHistory(fact, nil)) == 0 {
-				continue
+		for key := range missing {
+			for _, fact := range indexed.replayable[key] {
+				if *remaining <= 0 {
+					break
+				}
+				size := len(fact.PhysicalEvidence) + len(fact.RetainedPhysicalEvidence)
+				if size > *remaining {
+					continue
+				}
+				*remaining -= size
+				p.facts[key] = append(p.facts[key], historicalQualityFact{fact: fact, artifactID: parent.ID, inputDigest: digest,
+					priorSource: &qualityInputSource{parent: parent, lkg: lkg, release: release}})
 			}
-			key := fact.NodeID + "\x00" + fact.Hostname
-			p.facts[key] = append(p.facts[key], historicalQualityFact{fact: fact, artifactID: parent.ID, inputDigest: digest,
-				priorSource: &qualityInputSource{parent: parent, lkg: lkg, release: release}})
 		}
 	}
 }
@@ -107,4 +114,113 @@ func (s *Server) historicalQualityFactUnchanged(ctx context.Context, fact histor
 	}
 	release, err := s.store.GetPlatformArtifactRelease(source.release.ID)
 	return err == nil && reflect.DeepEqual(release, source.release) && ctx.Err() == nil
+}
+
+const priorQualityHistoryIndexCacheLimit = 32
+
+type priorQualityHistoryIndexKey struct {
+	digest           string
+	intentGeneration string
+	policyGeneration string
+}
+
+type priorQualityHistoryIndex struct {
+	replayable map[string][]platformconfig.DNSSelectionObservation
+}
+
+var priorQualityHistoryIndexCache struct {
+	mu      sync.RWMutex
+	entries map[priorQualityHistoryIndexKey]*priorQualityHistoryIndex
+	order   []priorQualityHistoryIndexKey
+}
+
+func lookupPriorQualityHistoryIndex(key priorQualityHistoryIndexKey) (*priorQualityHistoryIndex, bool) {
+	priorQualityHistoryIndexCache.mu.RLock()
+	entry, ok := priorQualityHistoryIndexCache.entries[key]
+	priorQualityHistoryIndexCache.mu.RUnlock()
+	return entry, ok
+}
+
+func storePriorQualityHistoryIndex(key priorQualityHistoryIndexKey, entry *priorQualityHistoryIndex) {
+	priorQualityHistoryIndexCache.mu.Lock()
+	defer priorQualityHistoryIndexCache.mu.Unlock()
+	if priorQualityHistoryIndexCache.entries == nil {
+		priorQualityHistoryIndexCache.entries = make(map[priorQualityHistoryIndexKey]*priorQualityHistoryIndex, priorQualityHistoryIndexCacheLimit)
+	}
+	if _, exists := priorQualityHistoryIndexCache.entries[key]; exists {
+		return
+	}
+	if len(priorQualityHistoryIndexCache.order) >= priorQualityHistoryIndexCacheLimit {
+		delete(priorQualityHistoryIndexCache.entries, priorQualityHistoryIndexCache.order[0])
+		priorQualityHistoryIndexCache.order = priorQualityHistoryIndexCache.order[1:]
+	}
+	priorQualityHistoryIndexCache.entries[key] = entry
+	priorQualityHistoryIndexCache.order = append(priorQualityHistoryIndexCache.order, key)
+}
+
+func evictPriorQualityHistoryIndex(key priorQualityHistoryIndexKey) {
+	priorQualityHistoryIndexCache.mu.Lock()
+	defer priorQualityHistoryIndexCache.mu.Unlock()
+	if _, exists := priorQualityHistoryIndexCache.entries[key]; !exists {
+		return
+	}
+	delete(priorQualityHistoryIndexCache.entries, key)
+	for i, k := range priorQualityHistoryIndexCache.order {
+		if k == key {
+			priorQualityHistoryIndexCache.order = append(priorQualityHistoryIndexCache.order[:i], priorQualityHistoryIndexCache.order[i+1:]...)
+			break
+		}
+	}
+}
+
+func (s *Server) loadPriorQualityHistoryIndex(ctx context.Context, parent model.PlatformArtifact, digest string, missing map[string]bool, remaining *int) (*priorQualityHistoryIndex, bool) {
+	if digest == "" {
+		return nil, false
+	}
+	key := priorQualityHistoryIndexKey{
+		digest:           digest,
+		intentGeneration: parent.Metadata["intent_generation"],
+		policyGeneration: parent.Metadata["policy_generation"],
+	}
+	if cached, ok := lookupPriorQualityHistoryIndex(key); ok {
+		if err := s.store.CheckPlatformQualityEvidenceAvailable(ctx, parent); err != nil {
+			evictPriorQualityHistoryIndex(key)
+			return nil, false
+		}
+		return cached, true
+	}
+	// Build a complete, compact replayable-only index for this immutable digest.
+	// Non-replayable (e.g. learning-only) entries are discarded so the cache holds
+	// only verified historical comparisons or an empty negative marker.
+	scanBudget := historicalQualityBatchEvidenceBytes
+	input, err := s.store.GetPlatformArtifactQualityInputContext(ctx, parent, boundedHistoricalQualitySelector(nil, &scanBudget))
+	if err != nil || input.IntentGeneration != key.intentGeneration || input.PolicyGeneration != key.policyGeneration {
+		return nil, false
+	}
+	index := &priorQualityHistoryIndex{}
+	for _, fact := range input.DNSSelections {
+		if len(retainedPhysicalHistory(fact, nil)) == 0 {
+			continue
+		}
+		if index.replayable == nil {
+			index.replayable = map[string][]platformconfig.DNSSelectionObservation{}
+		}
+		factKey := fact.NodeID + "\x00" + fact.Hostname
+		index.replayable[factKey] = append(index.replayable[factKey], fact)
+	}
+	// Only memoize complete scans; if any Type=="A" evidence was omitted due to
+	// budget, keep the result request-local instead of caching a partial index.
+	complete := true
+	for _, omitted := range input.Omitted {
+		if omitted.Type == "A" && (omitted.HasEvidence && omitted.HasSelection || omitted.HasRetainedEvidence) {
+			complete = false
+			break
+		}
+	}
+	if complete {
+		storePriorQualityHistoryIndex(key, index)
+	}
+	_ = missing
+	_ = remaining
+	return index, true
 }

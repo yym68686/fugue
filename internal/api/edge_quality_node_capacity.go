@@ -113,7 +113,13 @@ func (s *Server) captureQualityCapacity(ctx context.Context, snapshot *edgequali
 		return
 	}
 	defer client.closeIdleConnections()
+	batchSnap, _ := ctx.Value(physicalQualityBatchSnapshotKey{}).(*physicalQualityBatchSnapshot)
 	snapshot.NodeCapacitySamples = captureQualityNodeCapacity(ctx, targets, func(ctx context.Context, edgeID, address string) (*model.EdgeNetworkNodeCapacity, error) {
+		if batchSnap != nil {
+			return batchSnap.readCapacity(ctx, edgeID, address, func(ctx context.Context, edgeID, address string) (*model.EdgeNetworkNodeCapacity, error) {
+				return readNetworkNodeCapacity(ctx, client, edgeID, address, time.Now)
+			})
+		}
 		return readNetworkNodeCapacity(ctx, client, edgeID, address, time.Now)
 	})
 }

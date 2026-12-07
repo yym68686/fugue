@@ -133,3 +133,31 @@ func TestDNSDecisionsBackendBindingAndNoPublicationSubstitution(t *testing.T) {
 		t.Fatal("changed backend accepted", response.Code)
 	}
 }
+
+func TestPhysicalQualityBatchSnapshotReusesDNSBackendIdentityAndEvictsOnChange(t *testing.T) {
+	snap := &physicalQualityBatchSnapshot{
+		dnsClaims: make(map[string]platformcontrol.PlatformComponentIdentityClaims),
+	}
+	resolves := 0
+	resolve := func(_ context.Context, node string) (platformcontrol.PlatformComponentIdentityClaims, error) {
+		resolves++
+		return platformcontrol.PlatformComponentIdentityClaims{
+			CredentialID: "kubernetes:ns:sa:uid",
+			Component:    model.PlatformConsumerComponentDNSServer,
+			NodeID:       node,
+			ScopeKey:     "global",
+		}, nil
+	}
+	first, err := snap.readDNSBackendIdentity(context.Background(), "dns-a", resolve)
+	if err != nil || first.NodeID != "dns-a" || resolves != 1 {
+		t.Fatalf("first resolve failed: claims=%+v err=%v resolves=%d", first, err, resolves)
+	}
+	second, err := snap.readDNSBackendIdentity(context.Background(), "dns-a", resolve)
+	if err != nil || second.CredentialID != first.CredentialID || resolves != 1 {
+		t.Fatalf("expected cached identity hit: claims=%+v err=%v resolves=%d", second, err, resolves)
+	}
+	snap.evictDNSBackendIdentity("dns-a")
+	if _, err := snap.readDNSBackendIdentity(context.Background(), "dns-a", resolve); err != nil || resolves != 2 {
+		t.Fatalf("expected evicted identity to re-resolve: err=%v resolves=%d", err, resolves)
+	}
+}

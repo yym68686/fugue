@@ -75,3 +75,24 @@ func (s *Store) GetPlatformArtifactQualityInputContext(ctx context.Context, a mo
 	}
 	return selectCompilerDNSObservations(snapshot, needed), nil
 }
+
+// CheckPlatformQualityEvidenceAvailable verifies that an already-verified
+// non-retained quality evidence object still exists and is unexpired.
+func (s *Store) CheckPlatformQualityEvidenceAvailable(ctx context.Context, a model.PlatformArtifact) error {
+	retained, err := platformconfig.ArtifactRetainsOriginalInput(a)
+	if err != nil || s.VerifyPlatformArtifactIntegrity(a) != nil {
+		return ErrConflict
+	}
+	if retained {
+		return nil
+	}
+	digest := a.Metadata[platformconfig.QualityEvidenceDigestMetadata]
+	if digest == "" {
+		return ErrNotFound
+	}
+	if err := s.qualityEvidence.CheckAvailable(ctx, s.db, digest); err != nil {
+		s.qualityEvidence.RecordReadFailure()
+		return err
+	}
+	return nil
+}

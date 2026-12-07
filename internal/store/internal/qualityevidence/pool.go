@@ -29,8 +29,8 @@ const QualityEvidenceRetention = 14 * 24 * time.Hour
 const qualityEvidenceLockID int64 = 315609238744329
 
 const (
-	qualityEvidenceCacheMaxEntries = 4
-	qualityEvidenceCacheMaxBytes   = 192 << 20
+	qualityEvidenceCacheMaxEntries = 2
+	qualityEvidenceCacheMaxBytes   = 128 << 20
 )
 
 type cachedQualityEvidence struct {
@@ -318,6 +318,18 @@ func (p *Pool) storeCached(digest string, snapshot platformconfig.RuntimeSnapsho
 		lastUsed: p.cacheSeq,
 	}
 	p.cacheBytes += size
+}
+
+func (p *Pool) CheckAvailable(ctx context.Context, db *sql.DB, digest string) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var present int
+	err := db.QueryRowContext(ctx, `SELECT 1 FROM fugue_platform_quality_evidence WHERE content_hash=$1 AND expires_at>now() AND size_bytes<=$2`, digest, QualityEvidenceMaxObjectBytes).Scan(&present)
+	if errors.Is(err, sql.ErrNoRows) {
+		p.evictCached(digest)
+		return storecontract.ErrNotFound
+	}
+	return err
 }
 
 func (p *Pool) Read(ctx context.Context, db *sql.DB, digest, intent, policy string) (platformconfig.RuntimeSnapshot, error) {

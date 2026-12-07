@@ -3,8 +3,10 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"strings"
+	"sync"
 	"time"
 
 	"fugue/internal/edgequality"
@@ -53,12 +55,93 @@ func replayablePhysicalHistory(raw json.RawMessage, hostname string) (edgequalit
 	return receipt, at, ok
 }
 
+const replayablePhysicalHistoryCacheLimit = 2048
+
+type replayablePhysicalHistoryCacheKey struct {
+	digest   [32]byte
+	hostname string
+}
+
+type replayablePhysicalHistoryCacheValue struct {
+	ok              bool
+	at              time.Time
+	selectionDigest string
+}
+
+var replayablePhysicalHistoryCache struct {
+	mu      sync.RWMutex
+	entries map[replayablePhysicalHistoryCacheKey]replayablePhysicalHistoryCacheValue
+	order   []replayablePhysicalHistoryCacheKey
+}
+
+func lookupReplayablePhysicalHistoryCache(raw json.RawMessage, hostname string) (replayablePhysicalHistoryCacheKey, replayablePhysicalHistoryCacheValue, bool) {
+	key := replayablePhysicalHistoryCacheKey{digest: sha256.Sum256(raw), hostname: hostname}
+	replayablePhysicalHistoryCache.mu.RLock()
+	val, hit := replayablePhysicalHistoryCache.entries[key]
+	replayablePhysicalHistoryCache.mu.RUnlock()
+	return key, val, hit
+}
+
+func storeReplayablePhysicalHistoryCache(key replayablePhysicalHistoryCacheKey, val replayablePhysicalHistoryCacheValue) {
+	replayablePhysicalHistoryCache.mu.Lock()
+	defer replayablePhysicalHistoryCache.mu.Unlock()
+	if replayablePhysicalHistoryCache.entries == nil {
+		replayablePhysicalHistoryCache.entries = make(map[replayablePhysicalHistoryCacheKey]replayablePhysicalHistoryCacheValue, replayablePhysicalHistoryCacheLimit)
+	}
+	if _, exists := replayablePhysicalHistoryCache.entries[key]; exists {
+		return
+	}
+	if len(replayablePhysicalHistoryCache.order) >= replayablePhysicalHistoryCacheLimit {
+		delete(replayablePhysicalHistoryCache.entries, replayablePhysicalHistoryCache.order[0])
+		replayablePhysicalHistoryCache.order = replayablePhysicalHistoryCache.order[1:]
+	}
+	replayablePhysicalHistoryCache.entries[key] = val
+	replayablePhysicalHistoryCache.order = append(replayablePhysicalHistoryCache.order, key)
+}
+
+func replayablePhysicalHistoryMeta(raw json.RawMessage, hostname string) (time.Time, string, bool) {
+	if len(raw) == 0 || len(raw) > 8<<20 {
+		return time.Time{}, "", false
+	}
+	key, cached, hit := lookupReplayablePhysicalHistoryCache(raw, hostname)
+	if hit {
+		return cached.at, cached.selectionDigest, cached.ok
+	}
+	var receipt edgequality.Receipt
+	if json.Unmarshal(raw, &receipt) != nil {
+		storeReplayablePhysicalHistoryCache(key, replayablePhysicalHistoryCacheValue{})
+		return time.Time{}, "", false
+	}
+	selection, at, ok := replayablePhysicalHistoryReceipt(receipt, hostname)
+	val := replayablePhysicalHistoryCacheValue{ok: ok, at: at}
+	if ok && selection != nil {
+		val.selectionDigest, _ = platformconfig.Digest(selection)
+	}
+	storeReplayablePhysicalHistoryCache(key, val)
+	return val.at, val.selectionDigest, val.ok
+}
+
 func replayablePhysicalHistorySelection(raw json.RawMessage, hostname string) (edgequality.Receipt, *model.DNSPhysicalSelection, time.Time, bool) {
 	var receipt edgequality.Receipt
-	if len(raw) == 0 || len(raw) > 8<<20 || json.Unmarshal(raw, &receipt) != nil {
+	if len(raw) == 0 || len(raw) > 8<<20 {
+		return receipt, nil, time.Time{}, false
+	}
+	key, cached, hit := lookupReplayablePhysicalHistoryCache(raw, hostname)
+	if hit && !cached.ok {
+		return receipt, nil, time.Time{}, false
+	}
+	if json.Unmarshal(raw, &receipt) != nil {
+		storeReplayablePhysicalHistoryCache(key, replayablePhysicalHistoryCacheValue{})
 		return receipt, nil, time.Time{}, false
 	}
 	selection, at, ok := replayablePhysicalHistoryReceipt(receipt, hostname)
+	if !hit {
+		val := replayablePhysicalHistoryCacheValue{ok: ok, at: at}
+		if ok && selection != nil {
+			val.selectionDigest, _ = platformconfig.Digest(selection)
+		}
+		storeReplayablePhysicalHistoryCache(key, val)
+	}
 	return receipt, selection, at, ok
 }
 
@@ -113,10 +196,9 @@ func retainedPhysicalHistory(fact platformconfig.DNSSelectionObservation, next j
 		if index == 2 && retained != nil && bytes.Equal(raw, retained) {
 			continue
 		}
-		_, compiled, at, ok := replayablePhysicalHistorySelection(raw, fact.Hostname)
+		at, derived, ok := replayablePhysicalHistoryMeta(raw, fact.Hostname)
 		if ok && index == 1 {
 			declared, _ := platformconfig.Digest(fact.PhysicalSelection)
-			derived, _ := platformconfig.Digest(compiled)
 			ok = fact.PhysicalSelection != nil && declared == derived
 		}
 		if ok && (retained == nil || at.After(newest)) {

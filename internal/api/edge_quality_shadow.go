@@ -7,14 +7,17 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"fugue/internal/dnsserver"
 	"fugue/internal/edgequality"
 	"fugue/internal/httpx"
 	"fugue/internal/model"
+	"fugue/internal/platformcontrol"
 	"fugue/internal/platformproducer"
 	"fugue/internal/store"
+	"golang.org/x/sync/singleflight"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
@@ -74,12 +77,114 @@ func (s *Server) capturePhysicalQualityForDNS(ctx context.Context, hostname, dns
 
 type physicalQualityBatchSnapshotKey struct{}
 
+type batchNodeCapacityKey struct {
+	edgeID  string
+	address string
+}
+
+type batchNodeCapacityEntry struct {
+	capacity model.EdgeNetworkNodeCapacity
+	valid    bool
+}
+
 type physicalQualityBatchSnapshot struct {
 	nodes        []model.EdgeNode
 	quarantine   map[string]model.NodeDeepHealthResult
 	hasAdmission bool
 	admission    model.EdgeDNSAdmissionIntent
 	holds        []platformproducer.OfflineEdge
+
+	capacityMu     sync.RWMutex
+	capacities     map[batchNodeCapacityKey]batchNodeCapacityEntry
+	capacityFlight singleflight.Group
+
+	dnsClaimsMu     sync.RWMutex
+	dnsClaims       map[string]platformcontrol.PlatformComponentIdentityClaims
+	dnsClaimsFlight singleflight.Group
+}
+
+func (snap *physicalQualityBatchSnapshot) readCapacity(ctx context.Context, edgeID, address string, fetch func(context.Context, string, string) (*model.EdgeNetworkNodeCapacity, error)) (*model.EdgeNetworkNodeCapacity, error) {
+	key := batchNodeCapacityKey{edgeID: edgeID, address: address}
+	now := time.Now().UTC()
+	snap.capacityMu.RLock()
+	entry, found := snap.capacities[key]
+	snap.capacityMu.RUnlock()
+	if found {
+		if !entry.valid {
+			return nil, errors.New("node capacity unavailable in current batch")
+		}
+		if entry.capacity.ValidUntil.After(now) {
+			copied := entry.capacity
+			copied.Pressure = append([]string(nil), entry.capacity.Pressure...)
+			return &copied, nil
+		}
+	}
+	flightKey := edgeID + "\x00" + address
+	val, err, _ := snap.capacityFlight.Do(flightKey, func() (any, error) {
+		now := time.Now().UTC()
+		snap.capacityMu.RLock()
+		entry, found := snap.capacities[key]
+		snap.capacityMu.RUnlock()
+		if found && entry.valid && entry.capacity.ValidUntil.After(now) {
+			return entry.capacity, nil
+		}
+		capacity, err := fetch(ctx, edgeID, address)
+		if err != nil || capacity == nil {
+			if ctx.Err() == nil {
+				snap.capacityMu.Lock()
+				snap.capacities[key] = batchNodeCapacityEntry{valid: false}
+				snap.capacityMu.Unlock()
+			}
+			return nil, err
+		}
+		stored := *capacity
+		stored.Pressure = append([]string(nil), capacity.Pressure...)
+		snap.capacityMu.Lock()
+		snap.capacities[key] = batchNodeCapacityEntry{capacity: stored, valid: true}
+		snap.capacityMu.Unlock()
+		return stored, nil
+	})
+	if err != nil || val == nil {
+		return nil, err
+	}
+	copied := val.(model.EdgeNetworkNodeCapacity)
+	copied.Pressure = append([]string(nil), copied.Pressure...)
+	return &copied, nil
+}
+
+func (snap *physicalQualityBatchSnapshot) readDNSBackendIdentity(ctx context.Context, node string, resolve func(context.Context, string) (platformcontrol.PlatformComponentIdentityClaims, error)) (platformcontrol.PlatformComponentIdentityClaims, error) {
+	snap.dnsClaimsMu.RLock()
+	claims, ok := snap.dnsClaims[node]
+	snap.dnsClaimsMu.RUnlock()
+	if ok {
+		return claims, nil
+	}
+	val, err, _ := snap.dnsClaimsFlight.Do(node, func() (any, error) {
+		snap.dnsClaimsMu.RLock()
+		claims, ok := snap.dnsClaims[node]
+		snap.dnsClaimsMu.RUnlock()
+		if ok {
+			return claims, nil
+		}
+		resolved, err := resolve(ctx, node)
+		if err != nil {
+			return nil, err
+		}
+		snap.dnsClaimsMu.Lock()
+		snap.dnsClaims[node] = resolved
+		snap.dnsClaimsMu.Unlock()
+		return resolved, nil
+	})
+	if err != nil {
+		return platformcontrol.PlatformComponentIdentityClaims{}, err
+	}
+	return val.(platformcontrol.PlatformComponentIdentityClaims), nil
+}
+
+func (snap *physicalQualityBatchSnapshot) evictDNSBackendIdentity(node string) {
+	snap.dnsClaimsMu.Lock()
+	delete(snap.dnsClaims, node)
+	snap.dnsClaimsMu.Unlock()
 }
 
 func (s *Server) withPhysicalQualityBatchSnapshot(ctx context.Context, needContinuityAdmission bool) context.Context {
@@ -90,6 +195,8 @@ func (s *Server) withPhysicalQualityBatchSnapshot(ctx context.Context, needConti
 	snap := &physicalQualityBatchSnapshot{
 		nodes:      nodes,
 		quarantine: s.activeNodeQuarantineByName(),
+		capacities: make(map[batchNodeCapacityKey]batchNodeCapacityEntry, len(nodes)),
+		dnsClaims:  make(map[string]platformcontrol.PlatformComponentIdentityClaims, 4),
 	}
 	if needContinuityAdmission {
 		snap.admission, snap.holds = s.observeGlobalDNSAdmission(time.Now().UTC())

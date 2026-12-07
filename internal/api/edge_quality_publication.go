@@ -22,9 +22,6 @@ func compileBoundPhysicalQualitySelectionWithDeadline(receipt edgequality.Receip
 	if !edgequality.IsNetworkPolicy(receipt.Snapshot.Policy.Version) {
 		return nil, time.Time{}, errors.New("physical publication requires the supported network policy")
 	}
-	if _, err := edgequality.Replay(receipt); err != nil {
-		return nil, time.Time{}, err
-	}
 	var answer dnsserver.DNSDecisionReceipt
 	if len(receipt.Snapshot.ActualDNSReceipt) == 0 || json.Unmarshal(receipt.Snapshot.ActualDNSReceipt, &answer) != nil {
 		return nil, time.Time{}, errors.New("physical publication lacks a captured actual DNS answer")

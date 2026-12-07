@@ -189,3 +189,53 @@ func TestHistoricalSelectionBudgetIsBoundedAndIdempotent(t *testing.T) {
 		t.Fatal("oversized optional history consumed live capture budget")
 	}
 }
+
+func TestReplayablePhysicalHistoryMetaCachesPositiveAndNegativeResults(t *testing.T) {
+	measured := historicalBoundReceiptFixture(t)
+	good, _ := json.Marshal(measured)
+	learning, _ := businessPublicationFixture(t)
+	bad, _ := json.Marshal(learning)
+
+	at1, digest1, ok1 := replayablePhysicalHistoryMeta(good, measured.Snapshot.Hostname)
+	if !ok1 || at1.IsZero() || digest1 == "" {
+		t.Fatalf("expected positive replayable meta, got ok=%t at=%v digest=%q", ok1, at1, digest1)
+	}
+	at2, digest2, ok2 := replayablePhysicalHistoryMeta(good, measured.Snapshot.Hostname)
+	if !ok2 || !at2.Equal(at1) || digest2 != digest1 {
+		t.Fatalf("cached positive meta drifted: (%v,%q,%t) vs (%v,%q,%t)", at2, digest2, ok2, at1, digest1, ok1)
+	}
+
+	if _, _, ok := replayablePhysicalHistoryMeta(bad, measured.Snapshot.Hostname); ok {
+		t.Fatal("learning receipt must not be replayable")
+	}
+	// Second call hits negative cache and remains non-replayable.
+	if _, _, ok := replayablePhysicalHistoryMeta(bad, measured.Snapshot.Hostname); ok {
+		t.Fatal("cached learning receipt must remain non-replayable")
+	}
+	if _, _, _, ok := replayablePhysicalHistorySelection(bad, measured.Snapshot.Hostname); ok {
+		t.Fatal("selection lookup must reject cached non-replayable receipt")
+	}
+	if _, _, ok := replayablePhysicalHistoryMeta(good, "other.example.test"); ok {
+		t.Fatal("cache must key on hostname boundary")
+	}
+}
+
+func TestPriorQualityHistoryIndexCacheStoreLookupEvict(t *testing.T) {
+	key := priorQualityHistoryIndexKey{digest: "sha256:test-prior-index", intentGeneration: "i1", policyGeneration: "p1"}
+	evictPriorQualityHistoryIndex(key)
+	t.Cleanup(func() { evictPriorQualityHistoryIndex(key) })
+
+	if _, ok := lookupPriorQualityHistoryIndex(key); ok {
+		t.Fatal("unexpected cache hit before store")
+	}
+	emptyIndex := &priorQualityHistoryIndex{}
+	storePriorQualityHistoryIndex(key, emptyIndex)
+	got, ok := lookupPriorQualityHistoryIndex(key)
+	if !ok || got != emptyIndex {
+		t.Fatalf("expected stored index, got ok=%t ptr=%v", ok, got)
+	}
+	evictPriorQualityHistoryIndex(key)
+	if _, ok := lookupPriorQualityHistoryIndex(key); ok {
+		t.Fatal("expected cache miss after evict")
+	}
+}

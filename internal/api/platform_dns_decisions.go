@@ -60,68 +60,123 @@ func (s *Server) readPlatformDNSDecisions(ctx context.Context, node, hostname, d
 	if len(validation.IsDNS1123Subdomain(node)) != 0 || dnsserver.ValidateDNSDecisionFilter(hostname, decisionID, limit) != nil {
 		return platformDNSDecisionResponse{}, errors.New("invalid DNS decision query")
 	}
-	claims, err := s.dnsDecisionBackendIdentity(ctx, node)
+	query := url.Values{"limit": {strconv.Itoa(limit)}, "hostname": {hostname}, "decision_id": {decisionID}}
+	readFromBackend := func(claims platformcontrol.PlatformComponentIdentityClaims) (platformDNSDecisionResponse, int) {
+		var response platformDNSDecisionResponse
+		status := s.inspectDNSBackend(ctx, claims, platformcontrol.PlatformConsumerHeartbeatEnvelope{}, func(ctx context.Context, client *clusterNodeClient, pod corev1.Pod, service corev1.Service, ready bool) int {
+			port, ok := dnsBackendObservationPort(pod, service)
+			if !ok {
+				return http.StatusServiceUnavailable
+			}
+			path := "/api/v1/namespaces/" + url.PathEscape(pod.Namespace) + "/pods/" + url.PathEscape(pod.Name+":"+strconv.Itoa(int(port))) + "/proxy/decisions?" + query.Encode()
+			if readDNSPodObservation(ctx, client, path, &response.Snapshot, 8<<20) != nil || response.Snapshot.NodeID != node || response.Snapshot.ProcessID == "" || len(response.Snapshot.Receipts) > limit {
+				return http.StatusServiceUnavailable
+			}
+			for _, receipt := range response.Snapshot.Receipts {
+				if receipt.NodeID != node || receipt.Schema != dnsserver.DNSDecisionSchema || len(receipt.ReplayInput) > dnsserver.DNSDecisionMaxBytes {
+					return http.StatusServiceUnavailable
+				}
+			}
+			response.Backend = dnsRuntimeBackend{Namespace: pod.Namespace, PodName: pod.Name, PodUID: string(pod.UID), ServiceName: service.Name, ServiceUID: string(service.UID)}
+			return http.StatusOK
+		})
+		if status == http.StatusOK {
+			response.EvaluatedAt = time.Now().UTC()
+			response.scopeKey = claims.ScopeKey
+		}
+		return response, status
+	}
+
+	if batchSnap, _ := ctx.Value(physicalQualityBatchSnapshotKey{}).(*physicalQualityBatchSnapshot); batchSnap != nil {
+		claims, err := batchSnap.readDNSBackendIdentity(ctx, node, s.dnsDecisionBackendIdentity)
+		if err != nil {
+			return platformDNSDecisionResponse{}, err
+		}
+		response, status := readFromBackend(claims)
+		if status == http.StatusOK {
+			return response, nil
+		}
+		// If the cached identity was replaced mid-batch, evict so the next
+		// attempt re-discovers the active consumer identity.
+		if status == http.StatusForbidden || status == http.StatusConflict {
+			batchSnap.evictDNSBackendIdentity(node)
+		}
+		return platformDNSDecisionResponse{}, errors.New("selected DNS decision backend changed or unavailable")
+	}
+
+	candidates, err := s.dnsDecisionBackendCandidates(node)
 	if err != nil {
 		return platformDNSDecisionResponse{}, err
 	}
-	query := url.Values{"limit": {strconv.Itoa(limit)}, "hostname": {hostname}, "decision_id": {decisionID}}
-	var response platformDNSDecisionResponse
-	status := s.inspectDNSBackend(ctx, claims, platformcontrol.PlatformConsumerHeartbeatEnvelope{}, func(ctx context.Context, client *clusterNodeClient, pod corev1.Pod, service corev1.Service, ready bool) int {
-		port, ok := dnsBackendObservationPort(pod, service)
-		if !ok {
-			return http.StatusServiceUnavailable
+	// When there is a single eligible consumer, read directly inside one
+	// inspectDNSBackend transaction instead of validating twice.
+	if len(candidates) == 1 {
+		response, status := readFromBackend(candidates[0])
+		if status != http.StatusOK {
+			return platformDNSDecisionResponse{}, errors.New("selected DNS decision backend changed or unavailable")
 		}
-		path := "/api/v1/namespaces/" + url.PathEscape(pod.Namespace) + "/pods/" + url.PathEscape(pod.Name+":"+strconv.Itoa(int(port))) + "/proxy/decisions?" + query.Encode()
-		if readDNSPodObservation(ctx, client, path, &response.Snapshot, 8<<20) != nil || response.Snapshot.NodeID != node || response.Snapshot.ProcessID == "" || len(response.Snapshot.Receipts) > limit {
-			return http.StatusServiceUnavailable
-		}
-		for _, receipt := range response.Snapshot.Receipts {
-			if receipt.NodeID != node || receipt.Schema != dnsserver.DNSDecisionSchema || len(receipt.ReplayInput) > dnsserver.DNSDecisionMaxBytes {
-				return http.StatusServiceUnavailable
-			}
-		}
-		response.Backend = dnsRuntimeBackend{Namespace: pod.Namespace, PodName: pod.Name, PodUID: string(pod.UID), ServiceName: service.Name, ServiceUID: string(service.UID)}
-		return http.StatusOK
-	})
+		return response, nil
+	}
+	claims, err := s.dnsDecisionBackendIdentityFromCandidates(ctx, candidates)
+	if err != nil {
+		return platformDNSDecisionResponse{}, err
+	}
+	response, status := readFromBackend(claims)
 	if status != http.StatusOK {
 		return platformDNSDecisionResponse{}, errors.New("selected DNS decision backend changed or unavailable")
 	}
-	response.EvaluatedAt = time.Now().UTC()
-	response.scopeKey = claims.ScopeKey
 	return response, nil
 }
 
-func (s *Server) dnsDecisionBackendIdentity(ctx context.Context, node string) (platformcontrol.PlatformComponentIdentityClaims, error) {
+func (s *Server) dnsDecisionBackendCandidates(node string) ([]platformcontrol.PlatformComponentIdentityClaims, error) {
 	consumers, err := s.store.ListPlatformAuthorityConsumers(model.PlatformArtifactKindDNSAnswerBundle, node)
 	if err != nil {
-		return platformcontrol.PlatformComponentIdentityClaims{}, err
+		return nil, err
 	}
-	var selected *platformcontrol.PlatformComponentIdentityClaims
+	var candidates []platformcontrol.PlatformComponentIdentityClaims
+	now := time.Now().UTC()
 	for _, consumer := range consumers {
 		if !consumer.IdentityVerified || consumer.NodeID != node || consumer.Component != model.PlatformConsumerComponentDNSServer || !strings.HasPrefix(consumer.CredentialID, "kubernetes:") {
 			continue
 		}
 		set, err := s.store.GetPlatformExpectedConsumerSet(consumer.ExpectedConsumerSetID)
 		if err != nil {
-			return platformcontrol.PlatformComponentIdentityClaims{}, err
+			return nil, err
 		}
 		for _, member := range platformcontrol.ProjectExpectedConsumerOwners(set).Consumers {
 			if member.ConsumerID != consumer.ConsumerID {
 				continue
 			}
 			claims := platformcontrol.PlatformComponentIdentityClaims{CredentialID: consumer.CredentialID, Component: consumer.Component, NodeID: node, ScopeKey: consumer.ScopeKey, ArtifactKinds: consumer.SupportedKinds, AuthorityID: member.AuthorityID}
-			if !platformcontrol.ExpectedConsumerIdentityMatches(member, claims) || member.HeartbeatFreshnessSeconds <= 0 || !consumer.LastHeartbeatAt.Add(time.Duration(member.HeartbeatFreshnessSeconds)*time.Second).After(time.Now().UTC()) {
+			if !platformcontrol.ExpectedConsumerIdentityMatches(member, claims) || member.HeartbeatFreshnessSeconds <= 0 || !consumer.LastHeartbeatAt.Add(time.Duration(member.HeartbeatFreshnessSeconds)*time.Second).After(now) {
 				continue
 			}
-			status := s.inspectDNSBackend(ctx, claims, platformcontrol.PlatformConsumerHeartbeatEnvelope{}, nil)
-			if status == http.StatusForbidden || status == http.StatusConflict {
-				continue
-			}
-			if status != http.StatusOK || selected != nil {
-				return platformcontrol.PlatformComponentIdentityClaims{}, errors.New("DNS backend unavailable or ambiguous")
-			}
-			selected = &claims
+			candidates = append(candidates, claims)
 		}
+	}
+	return candidates, nil
+}
+
+func (s *Server) dnsDecisionBackendIdentity(ctx context.Context, node string) (platformcontrol.PlatformComponentIdentityClaims, error) {
+	candidates, err := s.dnsDecisionBackendCandidates(node)
+	if err != nil {
+		return platformcontrol.PlatformComponentIdentityClaims{}, err
+	}
+	return s.dnsDecisionBackendIdentityFromCandidates(ctx, candidates)
+}
+
+func (s *Server) dnsDecisionBackendIdentityFromCandidates(ctx context.Context, candidates []platformcontrol.PlatformComponentIdentityClaims) (platformcontrol.PlatformComponentIdentityClaims, error) {
+	var selected *platformcontrol.PlatformComponentIdentityClaims
+	for _, claims := range candidates {
+		status := s.inspectDNSBackend(ctx, claims, platformcontrol.PlatformConsumerHeartbeatEnvelope{}, nil)
+		if status == http.StatusForbidden || status == http.StatusConflict {
+			continue
+		}
+		if status != http.StatusOK || selected != nil {
+			return platformcontrol.PlatformComponentIdentityClaims{}, errors.New("DNS backend unavailable or ambiguous")
+		}
+		copyClaims := claims
+		selected = &copyClaims
 	}
 	if selected == nil {
 		return platformcontrol.PlatformComponentIdentityClaims{}, errors.New("DNS backend identity unavailable")
