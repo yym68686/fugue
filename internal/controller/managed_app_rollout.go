@@ -314,7 +314,7 @@ func (s *Service) waitForManagedAppRolloutErrorWithScheduling(
 			return err
 		}
 		if ready {
-			if schedulingReady, schedulingMessage := deploymentSchedulingReadyForRollout(deployment, app.Spec.Replicas, runtime.AppNodeLossScheduling(app.Spec.NodeLoss, scheduling)); !schedulingReady {
+			if schedulingReady, schedulingMessage := deploymentSchedulingReadyForRollout(deployment, app.Spec, scheduling); !schedulingReady {
 				ready = false
 				message = schedulingMessage
 			}
@@ -1389,11 +1389,11 @@ func deploymentSchedulingReady(deployment kubeDeployment, expected runtime.Sched
 	return true, ""
 }
 
-func deploymentSchedulingReadyForRollout(deployment kubeDeployment, desiredReplicas int, expected runtime.SchedulingConstraints) (bool, string) {
-	if desiredReplicas <= 0 {
+func deploymentSchedulingReadyForRollout(deployment kubeDeployment, spec model.AppSpec, scheduling runtime.SchedulingConstraints) (bool, string) {
+	if spec.Replicas <= 0 {
 		return true, ""
 	}
-	return deploymentSchedulingReady(deployment, expected)
+	return deploymentSchedulingReady(deployment, runtime.AppDeploymentScheduling(spec, scheduling))
 }
 
 func deploymentReadyPodsMatchTemplate(ctx context.Context, client *kubeClient, namespace string, app model.App, deployment kubeDeployment, desiredReplicas int) (bool, string, error) {

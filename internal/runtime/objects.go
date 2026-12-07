@@ -550,11 +550,7 @@ func buildAppDeploymentObject(namespace string, app model.App, labels map[string
 }
 
 func buildAppDeploymentObjectWithOptions(namespace string, app model.App, labels map[string]string, scheduling SchedulingConstraints, postgresResources []postgresRuntimeResource, options RenderOptions) map[string]any {
-	nodeLoss := app.Spec.NodeLoss
-	if model.AppUsesExclusiveStorageWriter(app.Spec) {
-		nodeLoss = &model.AppNodeLossPolicy{Mode: model.AppNodeLossWait}
-	}
-	scheduling = AppNodeLossScheduling(nodeLoss, scheduling)
+	scheduling = AppDeploymentScheduling(app.Spec, scheduling)
 	options = normalizeRenderOptions(options)
 	resourceName := RuntimeAppResourceNameWithOptions(app, options)
 	container := map[string]any{

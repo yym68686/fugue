@@ -2,6 +2,16 @@ package runtime
 
 import "fugue/internal/model"
 
+// AppDeploymentScheduling applies the node loss policy for application
+// Deployment Pods. Exclusive writers always wait for unreachable nodes.
+func AppDeploymentScheduling(spec model.AppSpec, in SchedulingConstraints) SchedulingConstraints {
+	policy := spec.NodeLoss
+	if model.AppUsesExclusiveStorageWriter(spec) {
+		policy = &model.AppNodeLossPolicy{Mode: model.AppNodeLossWait}
+	}
+	return AppNodeLossScheduling(policy, in)
+}
+
 // Only application Deployment Pods receive this policy, never independent
 // database instances or node-wide/system workloads. NoSchedule is untouched.
 func AppNodeLossScheduling(policy *model.AppNodeLossPolicy, in SchedulingConstraints) SchedulingConstraints {

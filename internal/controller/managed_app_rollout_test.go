@@ -1432,9 +1432,33 @@ func TestDeploymentSchedulingReadyForRolloutSkipsDisabledApp(t *testing.T) {
 		},
 	}
 
-	ready, message := deploymentSchedulingReadyForRollout(deployment, 0, expected)
+	ready, message := deploymentSchedulingReadyForRollout(deployment, model.AppSpec{Replicas: 0}, expected)
 	if !ready {
 		t.Fatalf("expected disabled app rollout to skip deployment scheduling checks, got %q", message)
+	}
+}
+
+func TestDeploymentSchedulingReadyForRolloutRequiresExclusiveWriterTolerations(t *testing.T) {
+	t.Parallel()
+
+	app := managedAppLiveGuardTestApp(&model.AppPersistentStorageSpec{
+		Mode:         model.AppPersistentStorageModeDedicatedPVC,
+		WriterPolicy: model.AppStorageWriterPolicyExclusive,
+	})
+	scheduling := runtime.SchedulingConstraints{
+		NodeSelector: map[string]string{runtime.RuntimeIDLabelKey: "runtime_agent"},
+	}
+	deployment, found := expectedManagedAppDeployment(app, scheduling)
+	if !found {
+		t.Fatal("expected an application Deployment")
+	}
+	if ready, message := deploymentSchedulingReadyForRollout(deployment, app.Spec, scheduling); !ready {
+		t.Fatalf("expected the rendered single-writer Deployment to pass readiness, got %q", message)
+	}
+
+	deployment.Spec.Template.Spec.Tolerations = nil
+	if ready, message := deploymentSchedulingReadyForRollout(deployment, app.Spec, scheduling); ready || !strings.Contains(message, "tolerations") {
+		t.Fatalf("expected missing single-writer tolerations to block readiness, ready=%v message=%q", ready, message)
 	}
 }
 
