@@ -9,9 +9,6 @@ if ! git diff --quiet "$base" HEAD -- "$volume"; then
 fi
 if ! git diff --quiet "$base" HEAD -- "$cold"; then
   git fetch origin main
-  git diff --exit-code HEAD origin/main -- "$cold" .github/workflows/ci.yml \
-    scripts/{production_synthetic_ci,production_synthetic_ci_build,verify_postgres_cold_synthetic}.sh \
-    scripts/postgres_cold_synthetic_objects.jq scripts/postgres_cold_synthetic_source.sh scripts/test_postgres_cold_synthetic.py \
-    deploy/environments/production/cnpg-controller/release.json internal/controller/postgres_cold*
+  python3 -B -m scripts.verify_production_synthetic_revision HEAD origin/main postgres-cold
   bash scripts/verify_postgres_cold_synthetic.sh "$cold" "${RUNNER_TEMP:?}/cold-fixture/cold.test"
 fi

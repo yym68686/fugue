@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+python3 -B -m unittest scripts.test_verify_production_synthetic_revision
 go mod download
 go test ./... -run '^$'
 declaration=deploy/environments/production/postgres-cold/synthetic.json
