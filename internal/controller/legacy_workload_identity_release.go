@@ -41,10 +41,9 @@ func (s *Service) matchesLegacyCanonicalRelease(app model.App, live kubeDeployme
 	return seen && s.Renderer.MatchesLegacyWorkloadIdentityReleaseKey(app, scheduling, token, key)
 }
 
-// Matching a historical source is not permission to roll it. Until an
-// independent replacement is promoted, the old canonical workload remains
-// untouched. The regular canonical handoff then rechecks the actual target,
-// Edge dispatch, storage and drain evidence before replacing it.
+// For a safe canonical handoff, matching a historical source is not permission
+// to roll it. This verifies an independent promotion; the handoff still checks
+// the actual target, Edge dispatch, storage and drain evidence.
 func (s *Service) legacyCanonicalReplacementPromoted(app model.App) (bool, error) {
 	if s.Store == nil || !model.AppSafeZeroDowntimeRolloutEnabled(app.Spec) {
 		return false, nil

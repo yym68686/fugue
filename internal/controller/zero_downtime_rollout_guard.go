@@ -647,7 +647,13 @@ func (s *Service) prepareManagedAppRolloutFromLiveState(
 	if liveKey != currentKey && liveKey != desiredKey && liveKey != verifiedLegacyKey {
 		return model.App{}, fmt.Errorf("live deployment release key %q matches neither current snapshot %q nor desired snapshot %q", liveKey, currentKey, desiredKey)
 	}
-	if verifiedLegacyKey != "" {
+	// Legacy identity proves the predecessor, not a rollout plan. Only the
+	// independent-release flow requires promotion before canonical replacement.
+	// Protect a safe handoff even when an operation tries to change its policy.
+	requiresIndependentPromotion := model.AppSafeZeroDowntimeRolloutEnabled(current.Spec) ||
+		model.AppSafeZeroDowntimeRolloutEnabled(desired.Spec) ||
+		strings.TrimSpace(deployment.Metadata.Annotations[safeCanonicalHandoffAnnotation]) != ""
+	if verifiedLegacyKey != "" && requiresIndependentPromotion {
 		promoted, err := s.legacyCanonicalReplacementPromoted(desired)
 		if err != nil {
 			return model.App{}, fmt.Errorf("verify independent replacement for legacy workload identity baseline: %w", err)

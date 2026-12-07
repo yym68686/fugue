@@ -47,16 +47,104 @@ func TestLegacyCanonicalIdentityRequiresExactOwnedRelease(t *testing.T) {
 	}
 }
 
-func TestManagedAppLiveGuardLegacyIdentityDoesNotAllowDirectReplacement(t *testing.T) {
-	svc := &Service{}
-	app := managedAppLiveGuardTestApp(nil)
-	managed, live, _ := legacyIdentityFixture(t, svc, app)
-	client := managedAppLiveGuardClient(t, managed, live, true, true, nil)
-	for _, operation := range []string{"", model.OperationTypeDeploy} {
-		_, err := svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, app, operation, managed.Spec.Scheduling)
-		if err == nil || !strings.Contains(err.Error(), "awaits a promoted independent release") {
-			t.Fatalf("direct canonical replacement must stay blocked, got %v", err)
-		}
+func TestManagedAppLiveGuardLegacyIdentityDefaultRollout(t *testing.T) {
+	const node = "ready-node"
+	for _, tc := range []struct {
+		name, nodeSelector, wantError         string
+		noImageChange, noEndpoint, wrongOwner bool
+	}{
+		{name: "same node image update", nodeSelector: node},
+		{name: "no node pin", wantError: "no validated current-node placement"},
+		{name: "wrong node pin", nodeSelector: "other-node", wantError: "not pinned to the single current ready node"},
+		{name: "no ready endpoint", nodeSelector: node, noEndpoint: true, wantError: "no ready endpoint"},
+		{name: "wrong owner", nodeSelector: node, wrongOwner: true, wantError: "matches neither current snapshot"},
+		{name: "no rollout intent", noImageChange: true, wantError: "no validated online rollout plan"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &Service{}
+			current := managedAppLiveGuardTestApp(&model.AppPersistentStorageSpec{
+				Mode:             model.AppPersistentStorageModeMovableRWO,
+				StorageClassName: model.AppStorageClassFugueLocalRWO,
+				Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}},
+			})
+			desired := current
+			opType := model.OperationTypeDeploy
+			if tc.noImageChange {
+				opType = "" // background reconciliation is not permission to restart
+			} else {
+				desired.Spec.Image = "registry.example/live-guard:v2"
+			}
+			managed, live, _ := legacyIdentityFixture(t, svc, current)
+			if tc.wrongOwner {
+				live.Metadata.OwnerReferences[0].UID = "different-owner"
+			}
+			var scheduling runtime.SchedulingConstraints
+			if tc.nodeSelector != "" {
+				scheduling.NodeSelector = map[string]string{kubeHostnameLabelKey: tc.nodeSelector}
+			}
+			pod := kubePod{Spec: kubePodSpec{NodeName: node}}
+			pod.Status.Phase = "Running"
+			pod.Status.Conditions = []kubePodCondition{{Type: "Ready", Status: "True"}}
+			writes := 0
+			client := managedAppLiveGuardClientWithPods(t, managed, live, true, !tc.noEndpoint, []kubePod{pod}, &writes)
+			prepared, err := svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, desired, opType, scheduling)
+			if writes != 0 {
+				t.Fatalf("rollout preflight wrote %d Kubernetes objects", writes)
+			}
+			if tc.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+					t.Fatalf("want %q, got %v", tc.wantError, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if prepared.Spec.RolloutIntent != model.AppRolloutIntentOnlineImageUpdate || prepared.Spec.Image != desired.Spec.Image ||
+				!zeroDowntimeDeploymentStrategyIsSafe(svc.zeroDowntimeManagedAppDeployment(prepared, scheduling)) {
+				t.Fatal("legacy predecessor was not prepared for a safe online image update")
+			}
+			if _, exists := svc.Renderer.PrepareApp(prepared).Spec.Env["FUGUE_TOKEN"]; exists {
+				t.Fatal("legacy token escaped into the replacement")
+			}
+		})
+	}
+}
+
+func TestManagedAppLiveGuardLegacyIdentitySafeHandoffRequiresPromotion(t *testing.T) {
+	for _, tc := range []struct {
+		name                              string
+		currentSafe, desiredSafe, handoff bool
+	}{
+		{name: "safe", currentSafe: true, desiredSafe: true},
+		{name: "enabling safe", desiredSafe: true},
+		{name: "disabling safe", currentSafe: true},
+		{name: "handoff marker", handoff: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &Service{}
+			safe := &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{
+				Enabled: true, Mode: model.AppZeroDowntimeModeSafe, Strategy: model.AppZeroDowntimeStrategyStableCandidate,
+			}}
+			current := managedAppLiveGuardTestApp(nil)
+			desired := current
+			desired.Spec.Image = "registry.example/live-guard:v2"
+			if tc.currentSafe {
+				current.Spec.Continuity = safe
+			}
+			if tc.desiredSafe {
+				desired.Spec.Continuity = safe
+			}
+			managed, live, _ := legacyIdentityFixture(t, svc, current)
+			if tc.handoff {
+				live.Metadata.Annotations[safeCanonicalHandoffAnnotation] = "{}"
+			}
+			client := managedAppLiveGuardClient(t, managed, live, true, true, nil)
+			_, err := svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, desired, model.OperationTypeDeploy, managed.Spec.Scheduling)
+			if err == nil || !strings.Contains(err.Error(), "awaits a promoted independent release") {
+				t.Fatalf("direct canonical replacement must stay blocked, got %v", err)
+			}
+		})
 	}
 }
 
