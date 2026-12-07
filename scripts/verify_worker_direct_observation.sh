@@ -22,6 +22,7 @@ receiver=fugue-fugue-observability-prometheus
 deployment="$release-direct-observation"
 kube() { kubectl --request-timeout=8s "$@"; }
 node=$(jq -er '.relay.node | strings | select(length <= 63 and test("^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"))' <<<"$values")
+full_worker=$(jq -r '.scraper.fullWorkerKubeletMetrics // false' <<<"$values")
 scraper=$(jq -er '.scraper.node | strings | select(length <= 63 and test("^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"))' <<<"$values")
 node_uid=$(jq -er '.relay.kubeletNodeUID | strings | select(test("^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"))' <<<"$values")
 scraper_uid=$(jq -er '.scraper.nodeUID | strings | select(test("^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"))' <<<"$values")
@@ -118,11 +119,19 @@ for role in relay scraper; do
 done
 not_before=$(date +%s)
 deadline=$((SECONDS+130))
+full_worker_received() {
+  [[ "$full_worker" == true ]] || return 0
+  # This Go runtime family was filtered out by the default kubelet job.
+  # Require a fresh sample after the new scrape config started, not a
+  # retained sample or an otherwise healthy cAdvisor scrape.
+  query_true "count(timestamp(go_memstats_alloc_bytes{job=\"fugue-kubernetes-nodes-direct-canary\",node=\"$node\",transport=\"direct_mtls\"})>=$not_before)>0"
+}
 while (( SECONDS < deadline )); do
   if query_true "count((up{job=~\"fugue-kubernetes-(nodes|cadvisor)-direct-canary\",node=\"$node\",transport=\"direct_mtls\"}==1) and
     (timestamp(up{job=~\"fugue-kubernetes-(nodes|cadvisor)-direct-canary\",node=\"$node\",transport=\"direct_mtls\"})>=$not_before))==2" &&
      query_true "count(timestamp(kubelet_running_pods{job=\"fugue-kubernetes-nodes-direct-canary\",node=\"$node\",transport=\"direct_mtls\"})>=$not_before)==1" &&
-     query_true "count(timestamp(container_memory_working_set_bytes{job=\"fugue-kubernetes-cadvisor-direct-canary\",node=\"$node\",transport=\"direct_mtls\"})>=$not_before)>0"; then
+     query_true "count(timestamp(container_memory_working_set_bytes{job=\"fugue-kubernetes-cadvisor-direct-canary\",node=\"$node\",transport=\"direct_mtls\"})>=$not_before)>0" &&
+     full_worker_received; then
     kube get node "$node" "$scraper" -o json | verify_nodes
     echo "Worker $node has fresh kubelet and cAdvisor samples from private mTLS; legacy targets remain configured."
     exit 0

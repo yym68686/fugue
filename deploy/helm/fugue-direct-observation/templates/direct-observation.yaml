@@ -32,6 +32,9 @@
 {{- if or (not (kindIs "bool" $relay.kubeletOnly)) (and $relay.kubeletOnly (not $relay.kubeletMetrics)) }}
 {{- fail "direct observation kubelet-only mode requires enabled kubelet metrics" }}
 {{- end }}
+{{- if or (not (kindIs "bool" $scraper.fullWorkerKubeletMetrics)) (and $scraper.fullWorkerKubeletMetrics (not $relay.kubeletOnly)) }}
+{{- fail "full kubelet metrics are limited to an explicit worker comparison" }}
+{{- end }}
 {{- $workerCadvisorSamples := 36000 }}
 {{- if ne $scraper.cadvisorSampleLimit nil }}
 {{- if or (not $relay.kubeletOnly) (not (regexMatch "^[1-9][0-9]{4}$" (toString $scraper.cadvisorSampleLimit))) (lt (int $scraper.cadvisorSampleLimit) 36000) (gt (int $scraper.cadvisorSampleLimit) 48000) }}
@@ -54,10 +57,14 @@
 {{- $kubelet := dict "name" "nodes" "path" "/kubelet-metrics" "limit" "12MB" "samples" 20000 "metrics" "kubelet_.*|process_cpu_seconds_total|process_resident_memory_bytes|go_goroutines" }}
 {{- $cadvisor := dict "name" "cadvisor" "path" "/kubelet-cadvisor" "limit" (ternary "16MB" "6MB" $relay.kubeletOnly) "samples" (ternary $workerCadvisorSamples 15000 $relay.kubeletOnly) "metrics" "container_.*|machine_.*|cadvisor_version_info" }}
 {{- range $job := list $kubelet $cadvisor }}
-{{- $jobs = append $jobs (dict "job_name" (printf "fugue-kubernetes-%s-direct-canary" $job.name) "metrics_path" $job.path
+{{- $spec := dict "job_name" (printf "fugue-kubernetes-%s-direct-canary" $job.name) "metrics_path" $job.path
     "scheme" "https" "static_configs" $static "tls_config" $tls "follow_redirects" false "enable_http2" false
     "scrape_interval" "60s" "scrape_timeout" "9s" "body_size_limit" $job.limit "sample_limit" $job.samples
-    "metric_relabel_configs" (list (dict "action" "keep" "source_labels" (list "__name__") "regex" $job.metrics))) }}
+}}
+{{- if not (and $scraper.fullWorkerKubeletMetrics (eq $job.name "nodes")) }}
+{{- $_ := set $spec "metric_relabel_configs" (list (dict "action" "keep" "source_labels" (list "__name__") "regex" $job.metrics)) }}
+{{- end }}
+{{- $jobs = append $jobs $spec }}
 {{- end }}
 ---
 apiVersion: v1

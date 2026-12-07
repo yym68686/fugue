@@ -22,6 +22,7 @@
       "kubeletOnly": true
     },
     "scraper": {
+      "fullWorkerKubeletMetrics": true,
       "node": "ovhuswestagent",
       "nodeUID": "cdf445bc-f2e2-4332-a846-c0c3d7340f10",
       "image": "docker.io/prom/prometheus@sha256:5ce7540c3c00ef4ab0c9d2c995c6a5b9c421f44b4a115d97a2c7af3b1c21cbb0",

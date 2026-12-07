@@ -3,6 +3,8 @@
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -188,6 +190,39 @@ class WorkerObservationTest(unittest.TestCase):
                     self.assertIn("A broader grant already applies", result.stderr)
                 else:
                     self.assertEqual(result.stdout + result.stderr, "")
+
+    def test_full_worker_kubelet_comparison_does_not_remove_cadvisor_limits(self):
+        if not shutil.which("helm"):
+            self.skipTest("Helm is required for chart rendering")
+        values = FIXTURE["values"]
+
+        def render(worker_only, full):
+            self.config.write_text(json.dumps(values | {
+                "relay": values["relay"] | {"kubeletOnly": worker_only},
+                "scraper": values["scraper"] | {"fullWorkerKubeletMetrics": full},
+            }))
+            return subprocess.run(
+                ["helm", "template", RELEASE, "deploy/helm/fugue-direct-observation", "-f", str(self.config)],
+                cwd=ROOT, capture_output=True, text=True, timeout=20,
+            )
+
+        def job(output, name):
+            # The embedded Prometheus YAML orders these job keys
+            # alphabetically. Ignore the YAML document around it.
+            match = re.search(rf"(?m)^( +)job_name: fugue-kubernetes-{name}-direct-canary\n", output)
+            self.assertIsNotNone(match)
+            indent = len(match[1])
+            return re.split(rf"(?m)^ {{0,{indent - 1}}}[^ \n]", output[match.end():], maxsplit=1)[0]
+
+        default, full = render(True, False), render(True, True)
+        self.assertEqual(default.returncode, 0, default.stderr)
+        self.assertEqual(full.returncode, 0, full.stderr)
+        self.assertIn("metric_relabel_configs:", job(default.stdout, "nodes"))
+        self.assertNotIn("metric_relabel_configs:", job(full.stdout, "nodes"))
+        self.assertIn("sample_limit: 20000", job(full.stdout, "nodes"))
+        self.assertEqual(job(full.stdout, "cadvisor"), job(default.stdout, "cadvisor"))
+        self.assertNotEqual(render(False, True).returncode, 0)
+        self.assertNotEqual(render(True, "true").returncode, 0)
 
     def test_edge_declaration_is_exact_even_on_the_pause_path(self):
         self.state.write_text("{}")

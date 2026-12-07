@@ -21,7 +21,8 @@ jq -e '.schema == "fugue-worker-observation/v1" and
   (.values | keys == ["enabled", "relay", "scraper"]) and
   (.values.relay | keys == ["address", "image", "kubeletMetrics", "kubeletNodeUID", "kubeletOnly", "node", "port", "secret", "serverName"]) and
   (.values.scraper |
-    (del(.cadvisorSampleLimit) | keys == ["clientName", "image", "node", "nodeUID", "receiverAddress", "secret"]) and
+    (del(.cadvisorSampleLimit, .fullWorkerKubeletMetrics) | keys == ["clientName", "image", "node", "nodeUID", "receiverAddress", "secret"]) and
+    (if has("fullWorkerKubeletMetrics") then (.fullWorkerKubeletMetrics | type=="boolean") else true end) and
     (if has("cadvisorSampleLimit") then
       (.cadvisorSampleLimit | type == "number" and . == floor and . >= 36000 and . <= 48000)
      else true end))' "$config" >/dev/null

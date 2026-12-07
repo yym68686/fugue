@@ -13,6 +13,9 @@ relay:
   kubeletOnly: false
 scraper:
   cadvisorSampleLimit: null
+  # Compare the complete kubelet endpoint only on a declared worker.
+  # The K3s server exposes substantially more aggregated metric families.
+  fullWorkerKubeletMetrics: false
   node: ""
   image: ""
   clientName: ""

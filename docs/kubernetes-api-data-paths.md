@@ -407,6 +407,14 @@ not an offline guarantee across arbitrary partition timing, token rotations,
 or kubelet restarts. The independent etcd and host-pressure jobs do not
 require those authorization webhooks.
 
+A worker-only comparison can set `fullWorkerKubeletMetrics` on its scraper
+to remove the kubelet metric-name filter, leaving cAdvisor filtering,
+network confinement, and scrape limits intact. It must deliver a fresh
+previously filtered metric before the comparison is accepted. That receipt
+does not establish full label-set parity, authorize retiring any proxy
+target, or apply to K3s server nodes, where the default sample budget is
+insufficient for the aggregated control-plane families.
+
 The declarative Prometheus policy can retire cAdvisor proxy scrapes for an
 explicit node-name/UID cohort without touching the kubelet job or other
 nodes. The preflight requires a fresh authenticated direct scrape and compares
