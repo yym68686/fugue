@@ -3,6 +3,7 @@
 package observability
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -170,13 +171,59 @@ func TestRemoteCohortOnDisposableK3s(t *testing.T) {
 			if !strings.HasSuffix(scenario, "handback") {
 				return
 			}
+			// The predecessor serves the other cohorts while the receiver is
+			// active. Its latest frontier must survive the handback as well.
+			incumbent, err := newLogCheckpoint(api, namespace, source.name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			incumbent.directory = source.directory
+			parentState, acquired, err := incumbent.acquire(ctx, now)
+			if err != nil || !acquired || len(parentState.Cohorts) != 1 {
+				t.Fatalf("predecessor did not resume with its cohort fenced: %v", err)
+			}
+			otherKey := logCheckpointKey("incumbent-only-incarnation")
+			parentState.Sources[otherKey] = logCheckpointPosition{Time: now.Add(time.Second).UnixNano(), Visited: now.Unix()}
+			if err := incumbent.save(ctx, parentState, now, true); err != nil {
+				t.Fatal(err)
+			}
 			final := handbackBinding(string(lease.UID), receiver.lease.ResourceVersion, receiver.lease.Annotations[logCheckpointPointerAnnotation], b.NodeName, string(b.NodeUID))
 			final.Scope = b.Scope
 			journal := filepath.Join(receiver.directory, "journal")
 			if err := os.Mkdir(journal, 0700); err != nil {
 				t.Fatal(err)
 			}
-			if err := receiver.retireForHandback(ctx, &sourceView, receiver.nodes, final, journal, 8<<20); err != nil {
+			const maxJournalBytes = 8 << 20
+			retire := func() error {
+				return receiver.retireForHandback(ctx, &sourceView, receiver.nodes, final, journal, maxJournalBytes)
+			}
+			spool, err := openLogSpool(journal, maxJournalBytes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			payload := []byte(`[{"message":"fixture-receiver-record"}]`)
+			if err := errors.Join(spool.append(payload), spool.close()); err != nil {
+				t.Fatal(err)
+			}
+			if err := retire(); err == nil {
+				t.Fatal("receiver retired with an unconfirmed durable batch")
+			}
+			if beforeAck, err := api.Get(ctx, receiver.name, metav1.GetOptions{}); err != nil || beforeAck.ResourceVersion != final.ResourceVersion {
+				t.Fatalf("rejected retirement changed the real receiver Lease: %v", err)
+			}
+			spool, err = openLogSpool(journal, maxJournalBytes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			receipt, replay, err := spool.head()
+			if err != nil || receipt == "" || !bytes.Equal(replay, payload) {
+				_ = spool.close()
+				t.Fatalf("journal failed to replay the pending synthetic record: %v", err)
+			}
+			if err := errors.Join(spool.ack(receipt), spool.close()); err != nil {
+				t.Fatal(err)
+			}
+			if err := retire(); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := api.Update(ctx, receiver.lease, metav1.UpdateOptions{}); !apierrors.IsConflict(err) {
@@ -194,8 +241,12 @@ func TestRemoteCohortOnDisposableK3s(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, err := source.readCommittedCheckpoint(live)
-			if err != nil || len(got.Cohorts) != 0 || got.Sources[newKey].Time != state.Sources[newKey].Time {
-				t.Fatalf("handback did not restore the receiver's final progress: %v", err)
+			if err != nil || len(got.Cohorts) != 0 || got.Sources[newKey].Time != state.Sources[newKey].Time ||
+				got.Sources[otherKey].Time != parentState.Sources[otherKey].Time {
+				t.Fatalf("handback did not preserve both collectors' final progress: %v", err)
+			}
+			if _, acquired, err := receiver.acquire(ctx, now); acquired || !errors.Is(err, errLogCheckpointOwnership) {
+				t.Fatalf("the retired receiver could reacquire after handback: %v", err)
 			}
 		})
 	}
