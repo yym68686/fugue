@@ -20,7 +20,7 @@ import (
 
 func TestStreamEndClassOmitsRawTransportErrors(t *testing.T) {
 	for _, tt := range []struct {
-		err error
+		err  error
 		want string
 	}{
 		{nil, "eof"},

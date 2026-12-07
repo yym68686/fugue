@@ -1,9 +1,9 @@
 {
   "apiVersion": "ssh.fugue.dev/v1",
   "kind": "ManagedSSHRuntimeIntent",
-  "generation": 19,
-  "expectedPreviousGeneration": 18,
-  "expectedPreviousDigest": "sha256:a45721df695c947b4bb89235a4bd91f29a2457606de25a5b14f422724e6c2d77",
+  "generation": 20,
+  "expectedPreviousGeneration": 19,
+  "expectedPreviousDigest": "sha256:4084672e9d62944ccf34c71de3578b50dbd5b91099d70375737e7224ec2e9a28",
   "controllerNamespace": "fugue-system",
   "controllerAccount": "fugue-ssh-control",
   "runtimeConfigMap": "fugue-ssh-runtime",
@@ -42,7 +42,8 @@
         },
         "node": "v2202605354515455529",
         "address": "unix:/run/fugue/node-transport/exec.sock",
-        "tls_identity": "exec-app-1781315778-aa8c2716804e.managed-ssh.fugue.internal"
+        "tls_identity": "exec-app-1781315778-aa8c2716804e.managed-ssh.fugue.internal",
+        "activate_slot": "ssh-e34a39f544c24fe1ba95edb13f5132d2"
       },
       {
         "target": {

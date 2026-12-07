@@ -67,7 +67,10 @@ func TestAbortOnErrorRetainsCleanHalfClose(t *testing.T) {
 	}
 	client, a := pair()
 	server, b := pair()
-	type completion struct{ ab, ba CopyResult; first string }
+	type completion struct {
+		ab, ba CopyResult
+		first  string
+	}
 	done := make(chan completion, 1)
 	go func() {
 		ab, ba, first := CopyBidirectionalAbortOnError(a, b, "ab", "ba")
