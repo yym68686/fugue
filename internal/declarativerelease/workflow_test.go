@@ -393,7 +393,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	expectedJobs = append(expectedJobs, "deploy_direct_observation")
 	expectedJobs = append(expectedJobs, "origin_vip_admission_foundation", "origin_vip_authority_trust")
 	expectedJobs = append(expectedJobs, "guardian_route_preview_database")
-	expectedJobs = append(expectedJobs, "platform_wildcard_renewal")
+	expectedJobs = append(expectedJobs, "platform_wildcard_renewal", "managed_ssh_handoff_observation")
 	sort.Strings(expectedJobs)
 	if !reflect.DeepEqual(jobKeys, expectedJobs) {
 		t.Fatalf("CI job inventory is not the single component pipeline: %v", jobKeys)
@@ -894,7 +894,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 			t.Fatalf("%s must be selected before entering production, independently of builds and releases", name)
 		}
 	}
-	for _, name := range []string{"managed_ssh_front_stage", "managed_ssh_keyrings", "agent_edge_activation", "agent_edge_shadow_policy", "edge_offline_configuration", "cell_member_enrollment", "agent_edge_trust", "worker_standby_observation", "front_observation", "front_probe_transport", "observability_configuration", "storage_policy", "drain_observation_access", "diagnostics_configuration"} {
+	for _, name := range []string{"managed_ssh_front_stage", "managed_ssh_handoff_observation", "managed_ssh_keyrings", "agent_edge_activation", "agent_edge_shadow_policy", "edge_offline_configuration", "cell_member_enrollment", "agent_edge_trust", "worker_standby_observation", "front_observation", "front_probe_transport", "observability_configuration", "storage_policy", "drain_observation_access", "diagnostics_configuration"} {
 		job := yamlMappingValue(t, jobs, name)
 		want := "${{ contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), '" + name + "') }}"
 		if yamlMappingValue(t, job, "needs").Value != "production_maintenance_plan" ||
