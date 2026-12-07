@@ -1,14 +1,14 @@
 {
   "schema": "fugue.ssh-front-stage/v1",
-  "generation": 2,
-  "expectedPreviousGeneration": 1,
-  "expectedPreviousDigest": "sha256:5291201994bf774901afc42ec1ab734e505b5fc05858734e29a5a41504b8dc98",
+  "generation": 3,
+  "expectedPreviousGeneration": 2,
+  "expectedPreviousDigest": "sha256:30a858fc590b5d57375c2ec49cfcdc1ffab2cfecdcd8b271522ba8a21f2636d5",
   "namespace": "fugue-system",
   "stateConfigMap": "fugue-ssh-front-stage",
-  "image": "ghcr.io/yym68686/fugue-ssh-front@sha256:3e9908984365189c0c7157fa4418f9ef2318f6aa01f7bf113ad0bfd04726649b",
-  "artifactReceiptDigest": "sha256:1f77461f005998562b880cba350ee66e210b25c65a4a392b305bfb60fe59df2d",
-  "artifactSourceCommit": "0fefb7aa1e562a4a9021d42c949d4ed5b20531ff",
-  "artifactRunID": 38141570188,
+  "image": "ghcr.io/yym68686/fugue-ssh-front@sha256:450dc95654924f790dec0fe2911a59ae44f5ab4a67a156002a095a7853f8827b",
+  "artifactReceiptDigest": "sha256:ce6c5439ba1e7fa4f5f87afbe06f9b46b243d9043f00cdd2cf04014e4ad2e001",
+  "artifactSourceCommit": "f7dad32321868ddf8fdac1b2cdefa08c754ad105",
+  "artifactRunID": 47779483752,
   "apiURL": "http://fugue-fugue.fugue-system.svc.cluster.local:80",
   "signingSecret": "fugue-fugue-config",
   "signingKeyID": "control-plane",
@@ -22,7 +22,6 @@
   "nodes": [
     {"id":"vps-591f4447","group":"edge-group-country-us","publicAddress":"15.204.94.71","credential":{"kind":"secret","name":"fugue-edge-token-vps-591f4447"}},
     {"id":"vps-84c8f0a9","group":"edge-group-country-de","publicAddress":"51.38.126.103","credential":{"kind":"secret","name":"fugue-edge-token-vps-84c8f0a9"}},
-    {"id":"bwg","group":"edge-group-country-us","publicAddress":"95.169.10.156","credential":{"kind":"node-file","path":"/etc/fugue/edge-node.env"}},
     {"id":"86eabf26-42a9-4f9d-998a-754115f8b829","group":"edge-group-country-us","publicAddress":"154.51.41.196","credential":{"kind":"node-file","path":"/etc/fugue/edge-node.env"}}
   ]
 }
