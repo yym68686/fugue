@@ -32,7 +32,9 @@ def owned(pod, config):
 def load(raw):
     keys = {"schema", "namespace", "namespaceUID", "clusterUID", "workload", "workloadUID",
             "generation", "image", "podUID"}
-    if (not isinstance(raw, dict) or raw.keys() != keys or raw["schema"] != "fugue.unselected-dns-roll/v1"
+    if (not isinstance(raw, dict) or raw.keys() not in (keys, keys | {"diagnosticRenewerImage"})
+            or ("diagnosticRenewerImage" in raw and not valid(IMAGE, raw["diagnosticRenewerImage"]))
+            or raw["schema"] != "fugue.unselected-dns-roll/v1"
             or not all(valid(NAME, raw[key]) for key in ("namespace", "workload"))
             or not all(valid(UID, raw[key]) for key in ("namespaceUID", "clusterUID", "workloadUID", "podUID"))
             or not valid(IMAGE, raw["image"]) or type(raw["generation"]) is not int or raw["generation"] < 1):
@@ -40,7 +42,7 @@ def load(raw):
     return raw
 
 
-def verify(config, workload, pods, services, slices):
+def verify(config, workload, pods, services, slices, *, diagnostic_renewer_image=None):
     md = meta(workload, config["workloadUID"])
     ns = config["namespace"]
     status = workload["status"]
@@ -59,17 +61,26 @@ def verify(config, workload, pods, services, slices):
         raise ValueError("DNS standby lacks its one exact Pod")
     pod = actual[0]
     pm = meta(pod, config["podUID"])
-    runtime = pod["status"]["containerStatuses"]
+    images = {"dns": config["image"]}
+    if diagnostic_renewer_image is not None:
+        if not valid(IMAGE, diagnostic_renewer_image):
+            raise ValueError("invalid pinned DNS diagnostic renewer image")
+        images["diagnostic-renewer"] = diagnostic_renewer_image
+    statuses = pod["status"]["containerStatuses"]
+    runtime = {entry["name"]: entry for entry in statuses}
     if (pm["namespace"] != ns or not owned(pod, config)
-            or pod["status"]["phase"] != "Running" or len(runtime) != 1 or runtime[0]["name"] != "dns"
-            or not runtime[0]["ready"] or not runtime[0]["containerID"]
-            or runtime[0]["imageID"].removeprefix("docker-pullable://") != config["image"]):
+            or pod["status"]["phase"] != "Running" or len(statuses) != len(images) or runtime.keys() != images.keys()
+            or any(not s.get("ready") or not s.get("containerID")
+                   or s.get("imageID", "").removeprefix("docker-pullable://") != images[name]
+                   for name, s in runtime.items())):
         raise ValueError("DNS standby Pod is not the exact running predecessor")
     for spec in (template["spec"], pod["spec"]):
         containers = spec["containers"]
-        if (spec.get("hostNetwork") or spec.get("initContainers") or len(containers) != 1
-                or (containers[0]["name"], containers[0]["image"]) != ("dns", config["image"])
-                or any(p.get("hostPort") for p in containers[0].get("ports", []))):
+        if (spec.get("hostNetwork") or spec.get("initContainers") or spec.get("ephemeralContainers")
+                or len(containers) != len(images)
+                or {c["name"]: c["image"] for c in containers} != images
+                or any(p.get("hostPort") for c in containers for p in c.get("ports", []))
+                or any(c.get("ports") for c in containers if c["name"] != "dns")):
             raise ValueError("DNS standby may have an independent public listener or its image drifted")
     pod_ips = {ipaddress.ip_address(pod["status"]["podIP"])}
     pod_ips.update(ipaddress.ip_address(row["ip"]) for row in pod["status"].get("podIPs", []))
@@ -86,8 +97,12 @@ def verify(config, workload, pods, services, slices):
                     (ref.get("namespace"), ref.get("kind"), ref.get("name")) == (ns, "Pod", pm["name"])
                     or not pod_ips.isdisjoint(endpoint_ips)):
                 raise ValueError("DNS standby receives traffic through an EndpointSlice")
-    return {"workloadUID": md["uid"], "generation": md["generation"], "podUID": pm["uid"],
-            "containerID": runtime[0]["containerID"], "restarts": runtime[0]["restartCount"]}
+    proof = {"workloadUID": md["uid"], "generation": md["generation"], "podUID": pm["uid"],
+             "containerID": runtime["dns"]["containerID"], "restarts": runtime["dns"]["restartCount"]}
+    if diagnostic_renewer_image is not None:
+        renewer = runtime["diagnostic-renewer"]
+        proof.update(renewerContainerID=renewer["containerID"], renewerRestarts=renewer["restartCount"])
+    return proof
 
 
 def kubectl(*args):
@@ -108,7 +123,8 @@ def observe(config, *, read=kubectl):
                       read("get", "daemonset", config["workload"], "-n", ns, "-o", "json"),
                       read("get", "pods", "-n", ns, "-o", "json")["items"],
                       read("get", "services", "-n", ns, "-o", "json")["items"],
-                      read("get", "endpointslices", "-A", "-o", "json")["items"])
+                      read("get", "endpointslices", "-A", "-o", "json")["items"],
+                      diagnostic_renewer_image=config.get("diagnosticRenewerImage"))
 
     before = snapshot()
     if snapshot() != before:

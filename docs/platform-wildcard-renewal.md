@@ -79,6 +79,12 @@ reader is projected and observed directly over UDP and TCP, then removed.
 The preview does not change public traffic or start a certificate order. Its
 positive receipt is evidence for the TXT mechanism, not a serving receipt.
 
+A candidate that also serves Passive ASN diagnostics declares the immutable
+`diagnostic_renewer_image` alongside its DNS image. The ACME verifier checks
+both running images, refuses additional listeners, and keeps the read-only
+TXT projection out of the renewer. It does not verify diagnostic enrollment
+or let the candidate take over public DNS.
+
 During an existing authoritative outage, a declared `acme_handoff` uses the
 ordinary DNS transport release lane. It does not accept a timeout or a
 non-authoritative response as proof of the declared failure. It authenticates

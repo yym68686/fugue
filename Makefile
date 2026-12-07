@@ -33,6 +33,7 @@ test:
 	python3 -m unittest scripts.test_run_node_worker_handoff scripts.test_node_worker_handoff scripts.test_front_connection_witness
 	python3 -m unittest scripts.test_front_activation_witness
 	python3 -m unittest scripts.test_check_unselected_front_roll
+	python3 -m unittest scripts.test_check_unselected_dns_roll scripts.test_publish_platform_acme_lease
 	python3 -m unittest scripts.test_observe_dns_failure_timeline
 	python3 -m unittest scripts.test_measure_public_ingress_recovery
 	python3 -m unittest scripts.test_observe_managed_ssh_front
@@ -92,6 +93,7 @@ test-scripts:
 	python3 -m unittest discover -s scripts -p test_reconcile_postgres_protection.py
 	python3 -m unittest scripts.test_reconcile_app_tcp_transport
 	python3 -m unittest scripts.test_check_unselected_front_roll
+	python3 -m unittest scripts.test_check_unselected_dns_roll scripts.test_publish_platform_acme_lease
 	python3 -m unittest scripts.test_stage_dns_authority_transition scripts.test_promote_dns_authority
 	python3 -m unittest scripts.test_configure_edge_offline scripts.test_configure_edge_offline_recovery
 	python3 -m unittest scripts.test_run_ssh_identity_maintenance

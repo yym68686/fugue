@@ -39,7 +39,10 @@ def validate_config(config, renewal, *, active=False):
     if not isinstance(readers, list) or not 1 <= len(readers) <= 8:
         raise ValueError("invalid number of declared ACME readers")
     for reader_config in readers:
-        if (not isinstance(reader_config, dict) or set(reader_config) != fields or
+        if (not isinstance(reader_config, dict) or set(reader_config) not in (fields, fields | {"diagnostic_renewer_image"}) or
+                ("diagnostic_renewer_image" in reader_config and (
+                    not isinstance(reader_config["diagnostic_renewer_image"], str) or
+                    not re.fullmatch(IMAGE, reader_config["diagnostic_renewer_image"]))) or
                 any(not isinstance(reader_config[k], str) or not re.fullmatch(p, reader_config[k])
                     for k, p in (("workload", NAME), ("config_map", NAME), ("workload_uid", UID),
                                  ("node_uid", UID), ("revision", r"[a-f0-9]{40}"), ("image", IMAGE))) or
@@ -113,7 +116,10 @@ def reader(config, item, verifier, *, require_unselected=False, require_selected
             {"namespace": ns, "workload": item["workload"], "workloadUID": meta["uid"], "podUID": pmeta["uid"],
              "generation": meta["generation"], "image": item["image"]}, workload, [pod],
             transport.read_json("get", "services", "-n", ns, "-o", "json")["items"],
-            transport.read_json("get", "endpointslices", "-A", "-o", "json")["items"])
+            transport.read_json("get", "endpointslices", "-A", "-o", "json")["items"],
+            diagnostic_renewer_image=item.get("diagnostic_renewer_image"))
+    if "diagnostic_renewer_image" in item:
+        verify_diagnostic_renewer(workload, pod, item)
     if require_selected:
         verify_public_selection(config, item, selector["matchLabels"], pod)
     containers = [c for c in pod["spec"]["containers"] if c["name"] == "dns"]
@@ -137,6 +143,40 @@ def reader(config, item, verifier, *, require_unselected=False, require_selected
     if require_selected:
         verify_public_selection(config, item, selector["matchLabels"], pod)
     return {"pod_uid": pmeta["uid"], "pod_ip": pod["status"]["podIP"], "selector": selector["matchLabels"], **witness}
+
+
+def verify_diagnostic_renewer(workload, pod, item):
+    """Do not admit a different sidecar or share the ACME volume with it."""
+    images = {"dns": item["image"], "diagnostic-renewer": item["diagnostic_renewer_image"]}
+    for spec in (workload["spec"]["template"]["spec"], pod["spec"]):
+        containers = spec["containers"]
+        if (len(containers) != len(images) or {c["name"]: c["image"] for c in containers} != images
+                or spec.get("hostNetwork") or spec.get("initContainers") or spec.get("ephemeralContainers")):
+            raise ValueError("ACME diagnostics require the exact two-container template")
+        by_name = {c["name"]: c for c in containers}
+        renewer = by_name["diagnostic-renewer"]
+        mounts = by_name["dns"].get("volumeMounts", [])
+        acme = [m["name"] for m in mounts if m.get("mountPath") == FILE.rsplit("/", 1)[0]]
+        acme_names = {v["name"] for v in spec.get("volumes", [])
+                      if v.get("configMap", {}).get("name") == item["config_map"]}
+        via_projected = any(
+            source.get("configMap", {}).get("name") == item["config_map"]
+            for volume in spec.get("volumes", [])
+            for source in volume.get("projected", {}).get("sources", [])
+        )
+        if (not acme_names or set(acme) != acme_names or len(acme) != 1 or renewer.get("ports")
+                or via_projected or renewer.get("volumeDevices")
+                or any(m.get("name") in acme_names for m in renewer.get("volumeMounts", []))
+                or any(p.get("hostPort") for container in containers for p in container.get("ports", []))
+                or renewer.get("securityContext", {}).get("privileged")
+                or renewer.get("securityContext", {}).get("allowPrivilegeEscalation") is not False):
+            raise ValueError("ACME diagnostic renewer has unexpected listener or projection access")
+    statuses = pod["status"].get("containerStatuses", [])
+    renewers = [s for s in statuses if s["name"] == "diagnostic-renewer"]
+    if (len(statuses) != len(images) or len(renewers) != 1 or not renewers[0].get("ready")
+            or not renewers[0].get("containerID")
+            or renewers[0].get("imageID", "").removeprefix("docker-pullable://") != images["diagnostic-renewer"]):
+        raise ValueError("ACME diagnostic renewer is not the exact running image")
 
 
 def verify_public_selection(config, item, selector, pod):

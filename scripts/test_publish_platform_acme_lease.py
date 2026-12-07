@@ -1,4 +1,5 @@
 import base64
+from copy import deepcopy
 import datetime
 import json
 from pathlib import Path
@@ -62,6 +63,39 @@ class PublisherTests(unittest.TestCase):
                                                     fence_release=lambda: timeline.append("fence"),
                                                     require_unselected=True), [receipt])
         self.assertEqual(timeline, ["fence", "fence", "project"])
+
+    def test_diagnostic_reader_pin_and_projection_are_exact(self):
+        helper = "example.test/helper@sha256:" + "c" * 64
+        item = {**self.item, "diagnostic_renewer_image": helper}
+        config = {**self.config, "readers": [item]}
+        self.assertEqual(publisher.validate_config(config, self.renewal), config)
+        for bad in (None, 4, "example.test/helper:latest"):
+            with self.assertRaisesRegex(ValueError, "exact ACME reader identity"):
+                publisher.validate_config({**config, "readers": [{**item, "diagnostic_renewer_image": bad}]}, self.renewal)
+        spec = {"containers": [
+            {"name": "dns", "image": item["image"], "volumeMounts": [
+                {"name": "lease", "mountPath": publisher.FILE.rsplit("/", 1)[0], "readOnly": True}]},
+            {"name": "diagnostic-renewer", "image": helper, "securityContext": {"allowPrivilegeEscalation": False}},
+        ], "volumes": [{"name": "lease", "configMap": {"name": item["config_map"]}}]}
+        workload = {"spec": {"template": {"spec": spec}}}
+        pod = {"spec": deepcopy(spec), "status": {"containerStatuses": [
+            {"name": "dns", "imageID": item["image"], "ready": True, "containerID": "fixture-dns"},
+            {"name": "diagnostic-renewer", "imageID": "docker-pullable://" + helper,
+             "ready": True, "containerID": "fixture-helper"}]}}
+        publisher.verify_diagnostic_renewer(workload, pod, item)
+        for mutate in (
+            lambda obj: obj["spec"]["containers"][1].update(volumeMounts=[{"name": "lease", "mountPath": "/lease"}]),
+            lambda obj: obj["spec"]["volumes"].append(
+                {"name": "alias", "projected": {"sources": [{"configMap": {"name": item["config_map"]}}]}}),
+            lambda obj: obj["spec"]["containers"][1].update(ports=[{"containerPort": 9443}]),
+            lambda obj: obj["spec"]["containers"][1].update(image=item["image"]),
+            lambda obj: obj["status"]["containerStatuses"][1].update(ready=False),
+            lambda obj: obj["status"]["containerStatuses"][1].update(imageID=item["image"]),
+        ):
+            invalid = deepcopy(pod)
+            mutate(invalid)
+            with self.assertRaises(ValueError):
+                publisher.verify_diagnostic_renewer(workload, invalid, item)
 
     def test_failed_window_or_current_release_never_writes(self):
         for receipt, fence in ((self.receipt(30), lambda: None), (self.receipt(150), self.reject)):

@@ -34,6 +34,29 @@ def inventory():
 
 
 class UnselectedDNSRollTest(unittest.TestCase):
+    def test_diagnostic_sidecar_requires_an_explicit_pin_without_listener(self):
+        helper = "registry.example/renewer@sha256:" + "e" * 64
+        ds, pods, services, slices = inventory()
+        for spec in (ds["spec"]["template"]["spec"], pods[0]["spec"]):
+            spec["containers"].append({"name": "diagnostic-renewer", "image": helper})
+        pods[0]["status"]["containerStatuses"].append(
+            {"name": "diagnostic-renewer", "imageID": helper, "ready": True, "containerID": "runtime://renewer",
+             "restartCount": 0})
+        with self.assertRaisesRegex(ValueError, "exact running predecessor"):
+            guard.verify(CONFIG, ds, pods, services, slices)
+        configured = guard.load({**CONFIG, "diagnosticRenewerImage": helper})
+        proof = guard.verify(configured, ds, pods, services, slices, diagnostic_renewer_image=configured["diagnosticRenewerImage"])
+        self.assertEqual(proof["renewerContainerID"], "runtime://renewer")
+        with self.assertRaises(ValueError):
+            guard.load({**CONFIG, "diagnosticRenewerImage": "registry.example/renewer:latest"})
+        pods[0]["spec"]["containers"][1]["ports"] = [{"containerPort": 1234}]
+        with self.assertRaisesRegex(ValueError, "independent public listener"):
+            guard.verify(CONFIG, ds, pods, services, slices, diagnostic_renewer_image=helper)
+        pods[0]["spec"]["containers"][1].pop("ports")
+        pods[0]["status"]["containerStatuses"][1]["imageID"] = IMAGE
+        with self.assertRaisesRegex(ValueError, "exact running predecessor"):
+            guard.verify(CONFIG, ds, pods, services, slices, diagnostic_renewer_image=helper)
+
     def test_only_a_settled_unselected_workload_is_admitted(self):
         result = guard.verify(guard.load(CONFIG), *inventory())
         self.assertEqual(result["podUID"], POD_UID)
