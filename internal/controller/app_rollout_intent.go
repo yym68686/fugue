@@ -41,6 +41,9 @@ func rolloutIntentForManagedOperation(op model.Operation, currentApp, desiredApp
 	if managedDeployOperationIsEnvironmentOnly(op, currentApp, desiredApp) {
 		return model.AppRolloutIntentOnlineEnvironmentUpdate
 	}
+	if managedDeployOperationIsProjectMoveOnly(op, currentApp, desiredApp) {
+		return model.AppRolloutIntentOnlineEnvironmentUpdate
+	}
 	if managedDeployOperationIsResourceOnly(op, currentApp, desiredApp) {
 		return model.AppRolloutIntentOnlineResourceUpdate
 	}
@@ -287,6 +290,32 @@ func managedDeployOperationIsEnvironmentOnly(op model.Operation, currentApp, des
 		return false
 	}
 	if !reflect.DeepEqual(comparableEnvironmentOnlySpec(currentApp.Spec), comparableEnvironmentOnlySpec(desiredApp.Spec)) {
+		return false
+	}
+	if !reflect.DeepEqual(model.AppOriginSource(currentApp), model.AppOriginSource(desiredApp)) {
+		return false
+	}
+	return reflect.DeepEqual(model.AppBuildSource(currentApp), model.AppBuildSource(desiredApp))
+}
+
+func managedDeployOperationIsProjectMoveOnly(op model.Operation, currentApp, desiredApp model.App) bool {
+	if op.Type != model.OperationTypeDeploy || op.DesiredSpec == nil {
+		return false
+	}
+	if strings.TrimSpace(currentApp.TenantID) == "" ||
+		strings.TrimSpace(currentApp.TenantID) != strings.TrimSpace(desiredApp.TenantID) ||
+		strings.TrimSpace(currentApp.ProjectID) == "" ||
+		strings.TrimSpace(desiredApp.ProjectID) == "" ||
+		strings.TrimSpace(currentApp.ProjectID) == strings.TrimSpace(desiredApp.ProjectID) {
+		return false
+	}
+	currentSpec, _ := model.StripFugueInjectedAppEnvFromSpec(currentApp.Spec)
+	desiredSpec, _ := model.StripFugueInjectedAppEnvFromSpec(desiredApp.Spec)
+	currentSpec.RolloutIntent = ""
+	desiredSpec.RolloutIntent = ""
+	model.ApplyAppSpecDefaults(&currentSpec)
+	model.ApplyAppSpecDefaults(&desiredSpec)
+	if !reflect.DeepEqual(currentSpec, desiredSpec) {
 		return false
 	}
 	if !reflect.DeepEqual(model.AppOriginSource(currentApp), model.AppOriginSource(desiredApp)) {

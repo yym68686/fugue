@@ -344,6 +344,11 @@ func (c *kubeClient) applyObject(ctx context.Context, obj map[string]any, out an
 	} else if !shouldRecreateDeploymentAfterImmutableSelector(obj, err) {
 		return err
 	} else {
+		if preserved, preserveErr := c.preserveMovedProjectDeploymentSelector(ctx, apiPath, obj); preserveErr != nil {
+			return fmt.Errorf("read live deployment after immutable selector apply failure: %w (original apply error: %v)", preserveErr, err)
+		} else if preserved {
+			return c.applyObjectAtPathWithRetry(ctx, apiPath, obj, out)
+		}
 		if deploymentRequiresZeroDowntimeForApply(ctx, obj) {
 			return fmt.Errorf("refusing deployment delete/recreate after immutable selector failure because zero downtime is required: %w", err)
 		}
@@ -372,6 +377,7 @@ func (c *kubeClient) shouldSkipApply(ctx context.Context, apiPath string, obj ma
 		if err != nil || !found {
 			return "", false, err
 		}
+		preserveMovedProjectDeploymentSelectorFromLive(current, obj)
 		if managedAppChildApplyAlreadyDone(current, obj) {
 			scope.unchanged.Store(apiPath, current)
 			return "apply_skipped_noop", true, nil
@@ -962,9 +968,12 @@ func (c *kubeClient) replaceObjectSpec(ctx context.Context, obj map[string]any) 
 		if err != nil {
 			return err
 		}
-		if found && managedAppChildSpecEqual(current, obj) {
-			c.recordWrite(ctx, "replace_spec_skipped_noop", obj)
-			return nil
+		if found {
+			preserveMovedProjectDeploymentSelectorFromLive(current, obj)
+			if managedAppChildSpecEqual(current, obj) {
+				c.recordWrite(ctx, "replace_spec_skipped_noop", obj)
+				return nil
+			}
 		}
 	} else if guardKubernetesNoopObject(obj) {
 		current, found, err := c.getRawObject(ctx, apiPath)
@@ -997,6 +1006,14 @@ func (c *kubeClient) replaceObjectSpec(ctx context.Context, obj map[string]any) 
 	}}
 	c.recordWrite(ctx, "replace_spec_attempted", obj)
 	_, err = c.doRequest(ctx, http.MethodPatch, apiPath, "application/json-patch+json", ops, nil)
+	if err != nil && shouldRecreateDeploymentAfterImmutableSelector(obj, err) {
+		if preserved, preserveErr := c.preserveMovedProjectDeploymentSelector(ctx, apiPath, obj); preserveErr != nil {
+			return fmt.Errorf("read live deployment after immutable selector replace failure: %w (original replace error: %v)", preserveErr, err)
+		} else if preserved {
+			ops[0]["value"] = obj["spec"]
+			_, err = c.doRequest(ctx, http.MethodPatch, apiPath, "application/json-patch+json", ops, nil)
+		}
+	}
 	return err
 }
 
