@@ -15,9 +15,8 @@ import (
 	"time"
 )
 
-func TestNodeFileTransportVerifiesBothPeerIdentities(t *testing.T) {
-	const api = "files-api.fixture.invalid"
-	const node = "files-node.fixture.invalid"
+func fileTLSFixture(t *testing.T) (*x509.CertPool, func(int64, string, x509.ExtKeyUsage) tls.Certificate) {
+	t.Helper()
 	caPublic, caKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -55,6 +54,13 @@ func TestNodeFileTransportVerifiesBothPeerIdentities(t *testing.T) {
 		}
 		return tls.Certificate{Certificate: [][]byte{raw}, PrivateKey: key}
 	}
+	return roots, issue
+}
+
+func TestNodeFileTransportVerifiesBothPeerIdentities(t *testing.T) {
+	const api = "files-api.fixture.invalid"
+	const node = "files-node.fixture.invalid"
+	roots, issue := fileTLSFixture(t)
 	_, request, dispatcher := dispatchFixture(Read)
 	var calls atomic.Int32
 	dispatcher.Executor = executeFunc(func(context.Context, Binding) ([]byte, error) {
