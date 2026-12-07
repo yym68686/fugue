@@ -47,9 +47,53 @@ kube create --dry-run=server -f - -o name <<<"$namespace" >/dev/null
 created=$(kube create -f - -o json <<<"$namespace")
 ns_uid=$(jq -er --arg ns "$ns" --arg run "$run" '
   select(.metadata.name==$ns and .metadata.labels["fugue.pro/node-file-volume-fixture"]==$run and
-    .metadata.labels["pod-security.kubernetes.io/enforce"]=="restricted") | .metadata.uid' <<<"$created")
+    .metadata.labels["pod-security.kubernetes.io/enforce"]=="restricted") |
+  .metadata.uid | select(test("^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"))' <<<"$created")
 
-job_uid=
+job_uid= pvc_uid= pv=
+fixture_pv() {
+  kube -n "$ns" get "pvc/$owner" --ignore-not-found -o json |
+    jq -r --arg job "$job_uid" --arg claim "$pvc_uid" --arg class "$class" '
+      if .spec.storageClassName==$class and .spec.accessModes==["ReadWriteOncePod"] and
+         any(.metadata.ownerReferences[]?; .kind=="Job" and .uid==$job) and
+         ($claim=="" or .metadata.uid==$claim) then
+        if (.spec.volumeName//"")=="" then empty
+        else .spec.volumeName | if test("^pvc-[a-f0-9-]{36}$") then . else error("unexpected volume name") end
+        end
+      else error("could not verify synthetic claim identity") end'
+}
+cleanup() {
+  local rc=$? body volume observed
+  trap - EXIT
+  if (( rc != 0 )); then kube -n "$ns" get pod,pvc -o wide >&2 || true; fi
+  if observed=$(fixture_pv); then
+    if [[ -z "$pv" ]]; then pv=$observed; fi
+    if [[ -n "$observed" && "$pv" != "$observed" ]]; then
+      echo 'Synthetic claim changed its bound volume during verification.' >&2
+      rc=1
+    fi
+  else
+    echo 'Could not verify the synthetic claim before cleanup.' >&2
+    rc=1
+  fi
+  body=$(jq -nc --arg uid "$ns_uid" '{apiVersion:"v1",kind:"DeleteOptions",preconditions:{uid:$uid}}')
+  if ! kube delete --raw "/api/v1/namespaces/$ns" -f - <<<"$body" >/dev/null ||
+    ! kubectl --request-timeout=80s wait --for=delete "namespace/$ns" --timeout=70s; then
+    echo 'UID-bound synthetic file fixture namespace cleanup did not converge.' >&2
+    exit 1
+  fi
+  for volume in "$pv" "$observed"; do
+    [[ -n "$volume" ]] || continue
+    if ! kubectl --request-timeout=75s wait --for=delete "pv/$volume" --timeout=65s; then
+      echo 'Synthetic Longhorn volume did not reclaim after namespace removal.' >&2
+      exit 1
+    fi
+    [[ "$pv" != "$observed" ]] || break
+  done
+  echo 'Synthetic file fixture namespace cleanup verified; any identified PVs have reclaimed.'
+  exit "$rc"
+}
+trap cleanup EXIT
 render() {
   jq -nc --arg kind "$1" --arg ns "$ns" --arg owner "$owner" --arg run "$run" \
     --arg node "$node" --arg nodeUID "$node_uid" --arg jobUID "$job_uid" \
