@@ -380,7 +380,7 @@ func (s *Server) captureAgentEdgeGrant(ctx context.Context, audience, preferred 
 	}
 	defer client.closeIdleConnections()
 	sources := map[string]agentCellSource{}
-	readArtifact := newConsumerArtifactReader(s.store.GetPlatformArtifact)
+	readArtifact := newConsumerArtifactReader(s.store.NewPlatformArtifactReadOnlySession())
 	stage = "cell_authorization"
 	for _, cell := range topology.Cells {
 		if ctx.Err() != nil {

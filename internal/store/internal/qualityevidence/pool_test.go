@@ -46,3 +46,30 @@ func TestForegroundPoolRequiresAnIncomingObject(t *testing.T) {
 		t.Fatalf("admission without an object must stop before opening a transaction: %v", err)
 	}
 }
+
+func TestQualityEvidenceCacheEvictionAndLRU(t *testing.T) {
+	var p Pool
+	snap1 := platformconfig.RuntimeSnapshot{IntentGeneration: "i1", PolicyGeneration: "p1"}
+	snap2 := platformconfig.RuntimeSnapshot{IntentGeneration: "i2", PolicyGeneration: "p2"}
+	snap3 := platformconfig.RuntimeSnapshot{IntentGeneration: "i3", PolicyGeneration: "p3"}
+	snap4 := platformconfig.RuntimeSnapshot{IntentGeneration: "i4", PolicyGeneration: "p4"}
+	snap5 := platformconfig.RuntimeSnapshot{IntentGeneration: "i5", PolicyGeneration: "p5"}
+	p.storeCached("d1", snap1, 1024)
+	p.storeCached("d2", snap2, 1024)
+	p.storeCached("d3", snap3, 1024)
+	p.storeCached("d4", snap4, 1024)
+	if got, ok := p.lookupCached("d1"); !ok || got.IntentGeneration != "i1" {
+		t.Fatalf("expected d1 cache hit, got ok=%t snap=%+v", ok, got)
+	}
+	p.storeCached("d5", snap5, 1024)
+	if _, ok := p.lookupCached("d2"); ok {
+		t.Fatal("expected least-recently-used entry d2 to be evicted")
+	}
+	if _, ok := p.lookupCached("d1"); !ok {
+		t.Fatal("expected recently touched d1 to remain cached")
+	}
+	p.evictCached("d1")
+	if _, ok := p.lookupCached("d1"); ok {
+		t.Fatal("expected evicted entry d1 to be absent")
+	}
+}

@@ -1,12 +1,14 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"strings"
 	"time"
 
 	"fugue/internal/edgequality"
+	"fugue/internal/model"
 	"fugue/internal/platformconfig"
 )
 
@@ -47,42 +49,51 @@ func (s *Server) carryPreparedHistoricalQuality(ctx context.Context, projection 
 // replace it with a learning receipt or a receipt that only remembers an order.
 // Replaying at the original clock preserves the original evaluator semantics.
 func replayablePhysicalHistory(raw json.RawMessage, hostname string) (edgequality.Receipt, time.Time, bool) {
+	receipt, _, at, ok := replayablePhysicalHistorySelection(raw, hostname)
+	return receipt, at, ok
+}
+
+func replayablePhysicalHistorySelection(raw json.RawMessage, hostname string) (edgequality.Receipt, *model.DNSPhysicalSelection, time.Time, bool) {
 	var receipt edgequality.Receipt
-	if len(raw) == 0 || len(raw) > 8<<20 || json.Unmarshal(raw, &receipt) != nil || edgequality.DNSHostname(receipt.Snapshot) != hostname ||
+	if len(raw) == 0 || len(raw) > 8<<20 || json.Unmarshal(raw, &receipt) != nil {
+		return receipt, nil, time.Time{}, false
+	}
+	selection, at, ok := replayablePhysicalHistoryReceipt(receipt, hostname)
+	return receipt, selection, at, ok
+}
+
+func replayablePhysicalHistoryReceipt(receipt edgequality.Receipt, hostname string) (*model.DNSPhysicalSelection, time.Time, bool) {
+	if edgequality.DNSHostname(receipt.Snapshot) != hostname ||
 		receipt.Snapshot.Policy.Version == "network-only-experiment-v1" {
-		return receipt, time.Time{}, false
+		return nil, time.Time{}, false
 	}
 	selection, err := compileBoundPhysicalQualitySelection(receipt, receipt.Snapshot.CapturedAt)
 	if err != nil || selection.BusinessAllocation != nil {
-		return receipt, time.Time{}, false
+		return nil, time.Time{}, false
 	}
 	if selection.QualityState == "measured" {
 		at := selection.CapturedAt
 		if selection.QualityObservedAt != nil {
 			at = *selection.QualityObservedAt
 		}
-		return receipt, at, true
+		return selection, at, true
 	}
 	if h := receipt.Snapshot.HistoricalEvidence; h != nil && receipt.Result.History != nil && edgequality.ValidateHistoricalEvidence(receipt.Snapshot) == nil {
-		return receipt, receipt.Result.History.ObservedAt, true
+		return selection, receipt.Result.History.ObservedAt, true
 	}
 	// Consensus roots carry independent, exact service/path histories. Keep the
 	// complete root so a later binding cannot silently omit another owner.
 	var oldest time.Time
 	for _, child := range receipt.Snapshot.ServiceReceipts {
-		raw, err := json.Marshal(child)
-		if err != nil {
-			return receipt, time.Time{}, false
-		}
-		_, at, ok := replayablePhysicalHistory(raw, hostname)
+		_, at, ok := replayablePhysicalHistoryReceipt(child, hostname)
 		if !ok {
-			return receipt, time.Time{}, false
+			return nil, time.Time{}, false
 		}
 		if oldest.IsZero() || at.Before(oldest) {
 			oldest = at
 		}
 	}
-	return receipt, oldest, !oldest.IsZero()
+	return selection, oldest, !oldest.IsZero()
 }
 
 func retainedPhysicalHistory(fact platformconfig.DNSSelectionObservation, next json.RawMessage) json.RawMessage {
@@ -91,13 +102,22 @@ func retainedPhysicalHistory(fact platformconfig.DNSSelectionObservation, next j
 	}
 	var retained json.RawMessage
 	var newest time.Time
-	for index, raw := range []json.RawMessage{fact.RetainedPhysicalEvidence, fact.PhysicalEvidence, next} {
-		receipt, at, ok := replayablePhysicalHistory(raw, fact.Hostname)
+	candidates := [3]json.RawMessage{fact.RetainedPhysicalEvidence, fact.PhysicalEvidence, next}
+	for index, raw := range candidates {
+		if len(raw) == 0 {
+			continue
+		}
+		if index == 1 && retained != nil && bytes.Equal(raw, fact.RetainedPhysicalEvidence) {
+			continue
+		}
+		if index == 2 && retained != nil && bytes.Equal(raw, retained) {
+			continue
+		}
+		_, compiled, at, ok := replayablePhysicalHistorySelection(raw, fact.Hostname)
 		if ok && index == 1 {
-			compiled, err := compileBoundPhysicalQualitySelection(receipt, receipt.Snapshot.CapturedAt)
 			declared, _ := platformconfig.Digest(fact.PhysicalSelection)
 			derived, _ := platformconfig.Digest(compiled)
-			ok = err == nil && fact.PhysicalSelection != nil && declared == derived
+			ok = fact.PhysicalSelection != nil && declared == derived
 		}
 		if ok && (retained == nil || at.After(newest)) {
 			retained, newest = raw, at

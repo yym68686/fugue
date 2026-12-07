@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"sort"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"fugue/internal/platformconfig"
 	"fugue/internal/schemamigrate"
 	storecontract "fugue/internal/store/contract"
+	"golang.org/x/sync/singleflight"
 )
 
 // Optional quality comparison history has no serving/rollback retention roots.
@@ -26,9 +28,27 @@ const QualityEvidenceMaxObjects = 4096
 const QualityEvidenceRetention = 14 * 24 * time.Hour
 const qualityEvidenceLockID int64 = 315609238744329
 
+const (
+	qualityEvidenceCacheMaxEntries = 4
+	qualityEvidenceCacheMaxBytes   = 192 << 20
+)
+
+type cachedQualityEvidence struct {
+	digest   string
+	snapshot platformconfig.RuntimeSnapshot
+	size     int64
+	lastUsed uint64
+}
+
 type Pool struct {
 	bytes, rows, attemptedAt, failed atomic.Int64
 	deleted, skipped, misses         atomic.Uint64
+
+	cacheMu    sync.Mutex
+	cache      map[string]*cachedQualityEvidence
+	cacheBytes int64
+	cacheSeq   uint64
+	readFlight singleflight.Group
 }
 
 func (p *Pool) WriteMetrics(w io.Writer) {
@@ -242,23 +262,113 @@ func (p *Pool) RecordReadFailure() {
 	p.misses.Add(1)
 }
 
+func (p *Pool) lookupCached(digest string) (platformconfig.RuntimeSnapshot, bool) {
+	p.cacheMu.Lock()
+	defer p.cacheMu.Unlock()
+	entry, ok := p.cache[digest]
+	if !ok {
+		return platformconfig.RuntimeSnapshot{}, false
+	}
+	p.cacheSeq++
+	entry.lastUsed = p.cacheSeq
+	return entry.snapshot, true
+}
+
+func (p *Pool) evictCached(digest string) {
+	p.cacheMu.Lock()
+	defer p.cacheMu.Unlock()
+	if entry, ok := p.cache[digest]; ok {
+		p.cacheBytes -= entry.size
+		delete(p.cache, digest)
+	}
+}
+
+func (p *Pool) storeCached(digest string, snapshot platformconfig.RuntimeSnapshot, size int64) {
+	if digest == "" || size <= 0 || size > qualityEvidenceCacheMaxBytes {
+		return
+	}
+	p.cacheMu.Lock()
+	defer p.cacheMu.Unlock()
+	if p.cache == nil {
+		p.cache = make(map[string]*cachedQualityEvidence, qualityEvidenceCacheMaxEntries)
+	}
+	if prev, ok := p.cache[digest]; ok {
+		p.cacheBytes -= prev.size
+		delete(p.cache, digest)
+	}
+	for len(p.cache) >= qualityEvidenceCacheMaxEntries || (len(p.cache) > 0 && p.cacheBytes+size > qualityEvidenceCacheMaxBytes) {
+		var oldestKey string
+		var oldestSeq uint64
+		for k, v := range p.cache {
+			if oldestKey == "" || v.lastUsed < oldestSeq {
+				oldestKey, oldestSeq = k, v.lastUsed
+			}
+		}
+		if oldestKey == "" {
+			break
+		}
+		p.cacheBytes -= p.cache[oldestKey].size
+		delete(p.cache, oldestKey)
+	}
+	p.cacheSeq++
+	p.cache[digest] = &cachedQualityEvidence{
+		digest:   digest,
+		snapshot: snapshot,
+		size:     size,
+		lastUsed: p.cacheSeq,
+	}
+	p.cacheBytes += size
+}
+
 func (p *Pool) Read(ctx context.Context, db *sql.DB, digest, intent, policy string) (platformconfig.RuntimeSnapshot, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	var raw []byte
-	err := db.QueryRowContext(ctx, `SELECT evidence FROM fugue_platform_quality_evidence WHERE content_hash=$1 AND expires_at>now() AND size_bytes<=$2`, digest, QualityEvidenceMaxObjectBytes).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = storecontract.ErrNotFound
+	// Always verify row presence, expiry, and size limit against PostgreSQL.
+	// Content is addressed by its verified SHA-256 digest, so a cached decoded
+	// snapshot can be reused while the row stays live and unexpired.
+	if cached, ok := p.lookupCached(digest); ok {
+		var present int
+		err := db.QueryRowContext(ctx, `SELECT 1 FROM fugue_platform_quality_evidence WHERE content_hash=$1 AND expires_at>now() AND size_bytes<=$2`, digest, QualityEvidenceMaxObjectBytes).Scan(&present)
+		if errors.Is(err, sql.ErrNoRows) {
+			p.evictCached(digest)
+			return platformconfig.RuntimeSnapshot{}, storecontract.ErrNotFound
+		}
+		if err != nil {
+			return platformconfig.RuntimeSnapshot{}, err
+		}
+		if cached.IntentGeneration != intent || cached.PolicyGeneration != policy {
+			return platformconfig.RuntimeSnapshot{}, storecontract.ErrConflict
+		}
+		return cached, nil
 	}
+	value, err, _ := p.readFlight.Do(digest, func() (any, error) {
+		if cached, ok := p.lookupCached(digest); ok {
+			return cached, nil
+		}
+		var raw []byte
+		err := db.QueryRowContext(ctx, `SELECT evidence FROM fugue_platform_quality_evidence WHERE content_hash=$1 AND expires_at>now() AND size_bytes<=$2`, digest, QualityEvidenceMaxObjectBytes).Scan(&raw)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = storecontract.ErrNotFound
+		}
+		if err != nil {
+			return platformconfig.RuntimeSnapshot{}, err
+		}
+		var snapshot platformconfig.RuntimeSnapshot
+		if len(raw) > QualityEvidenceMaxObjectBytes || json.Unmarshal(raw, &snapshot) != nil {
+			return platformconfig.RuntimeSnapshot{}, storecontract.ErrConflict
+		}
+		actual, err := platformconfig.RuntimeSnapshotDigest(snapshot)
+		if err != nil || actual != digest {
+			return platformconfig.RuntimeSnapshot{}, storecontract.ErrConflict
+		}
+		p.storeCached(digest, snapshot, int64(len(raw)))
+		return snapshot, nil
+	})
 	if err != nil {
 		return platformconfig.RuntimeSnapshot{}, err
 	}
-	var snapshot platformconfig.RuntimeSnapshot
-	if len(raw) > QualityEvidenceMaxObjectBytes || json.Unmarshal(raw, &snapshot) != nil {
-		return platformconfig.RuntimeSnapshot{}, storecontract.ErrConflict
-	}
-	actual, err := platformconfig.RuntimeSnapshotDigest(snapshot)
-	if err != nil || actual != digest || snapshot.IntentGeneration != intent || snapshot.PolicyGeneration != policy {
+	snapshot := value.(platformconfig.RuntimeSnapshot)
+	if snapshot.IntentGeneration != intent || snapshot.PolicyGeneration != policy {
 		return platformconfig.RuntimeSnapshot{}, storecontract.ErrConflict
 	}
 	return snapshot, nil

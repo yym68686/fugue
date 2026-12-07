@@ -106,8 +106,10 @@ func appendExactManifestKeys(keys []string, repo, target, digest string) []strin
 	return keys
 }
 
+var referenceListReplacer = strings.NewReplacer(",", " ")
+
 func splitReferenceList(ref string) []string {
-	ref = strings.NewReplacer(",", " ").Replace(strings.TrimSpace(ref))
+	ref = referenceListReplacer.Replace(strings.TrimSpace(ref))
 	if ref == "" {
 		return nil
 	}

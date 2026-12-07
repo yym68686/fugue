@@ -192,12 +192,8 @@ func (s *Server) bindHistoricalQualityEvidence(ctx context.Context, snapshot *ed
 			continue
 		}
 		raw := retainedPhysicalHistory(fact, nil)
-		receipt, _, ok := replayablePhysicalHistory(raw, fact.Hostname)
-		if !ok {
-			continue
-		}
-		compiled, err := compileBoundPhysicalQualitySelection(receipt, receipt.Snapshot.CapturedAt)
-		if err != nil {
+		receipt, compiled, _, ok := replayablePhysicalHistorySelection(raw, fact.Hostname)
+		if !ok || compiled == nil {
 			continue
 		}
 		if reflect.DeepEqual(raw, fact.PhysicalEvidence) {

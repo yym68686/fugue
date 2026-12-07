@@ -302,7 +302,7 @@ func NewServer(store *store.Store, authn *auth.Authenticator, logger *log.Logger
 		resolveRemoteImageDigest:               sourceimport.ResolveRemoteImageDigest,
 		appImageRegistry:                       newRemoteAppImageRegistry(),
 		projectImageUsageCache:                 appimages.NewUsageSnapshots(appimages.UsageSnapshotTTL, nil),
-		backupUsage:                            newBackupUsageService(store, backupInventory, backupusage.DefaultCacheTTL),
+		backupUsage:                            newBackupUsageService(store, backupInventory, 2*time.Minute),
 		readinessKubernetesAPICache:            newExpiringResponseCache[readinessCheckResult](readinessKubernetesAPICacheTTL),
 		clusterNodeInventoryCache:              newClusterInventory(clusterinventory.FreshFor, nil),
 		persistentVolumeUsage:                  volumeusage.NewLoader(),
