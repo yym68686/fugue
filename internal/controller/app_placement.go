@@ -79,6 +79,13 @@ func (s *Service) managedSchedulingConstraintsForApp(ctx context.Context, app mo
 	if !shouldPinManagedSharedApp(app) {
 		return base, nil
 	}
+	if !schedulingOperationContextActive(ctx) {
+		if preserved, ok := s.preserveStatelessManagedSharedPlacementForAudit(ctx, app, base); ok {
+			observation.decision.Outcome = "preserved"
+			observation.diagnostics["serving_selector"] = preserved.NodeSelector
+			return preserved, nil
+		}
+	}
 	nodeName, found, err := s.selectManagedSharedAppNode(ctx, app, base.NodeSelector)
 	if err != nil {
 		return runtimepkg.SchedulingConstraints{}, err
@@ -87,6 +94,44 @@ func (s *Service) managedSchedulingConstraintsForApp(ctx context.Context, app mo
 		return base, nil
 	}
 	return schedulingPinnedToNode(base, nodeName), nil
+}
+
+func schedulingOperationContextActive(ctx context.Context) bool {
+	if operationID, _ := ctx.Value(schedulingOperationKey{}).(string); operationID != "" {
+		return true
+	}
+	apply := managedAppApplySourceFromContext(ctx)
+	return apply.Source == managedAppApplySourceOperation && apply.OperationID != ""
+}
+
+func (s *Service) preserveStatelessManagedSharedPlacementForAudit(ctx context.Context, app model.App, base runtimepkg.SchedulingConstraints) (runtimepkg.SchedulingConstraints, bool) {
+	client, err := s.kubeClient()
+	if err != nil {
+		return runtimepkg.SchedulingConstraints{}, false
+	}
+	live, found, err := client.getDeployment(ctx, runtimepkg.NamespaceForTenant(app.TenantID), runtimepkg.RuntimeAppResourceName(app))
+	if err != nil || !found || !managedDeploymentStatusReady(live, app.Spec.Replicas) {
+		return runtimepkg.SchedulingConstraints{}, false
+	}
+	observed := runtimepkg.SchedulingConstraints{
+		NodeSelector: live.Spec.Template.Spec.NodeSelector,
+		Tolerations:  live.Spec.Template.Spec.Tolerations,
+	}
+	pinnedNode := strings.TrimSpace(observed.NodeSelector[kubeHostnameLabelKey])
+	if pinnedNode == "" || !desiredStringMapSubset(observed.NodeSelector, base.NodeSelector) {
+		return runtimepkg.SchedulingConstraints{}, false
+	}
+	if !deploymentTargetsExpectedRollout(live, s.expectedManagedAppReleaseKey(s.Renderer.PrepareApp(app), observed), strings.TrimSpace(app.Spec.Image)) {
+		return runtimepkg.SchedulingConstraints{}, false
+	}
+	node, nodeFound, err := client.getNode(ctx, pinnedNode)
+	if err != nil || !nodeFound || !nodeLabelsMatchSelector(node.Metadata.Labels, observed.NodeSelector) {
+		return runtimepkg.SchedulingConstraints{}, false
+	}
+	if !kubeNodeReady(node) || node.Spec.Unschedulable || kubeNodeConditionTrue(node.Status.Conditions, "DiskPressure") || !kubeTaintsTolerated(node.Spec.Taints, observed.Tolerations) {
+		return runtimepkg.SchedulingConstraints{}, false
+	}
+	return observed, true
 }
 
 func shouldPinManagedSharedApp(app model.App) bool {

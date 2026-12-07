@@ -94,9 +94,9 @@ func (r *retirementRetries) attempted(key retirementRetryKey, version Version, n
 	if entry.version == version {
 		delay = entry.delay * 2
 	}
-	limit := 2 * time.Minute
+	limit := 15 * time.Minute
 	if bound {
-		limit = 30 * time.Second
+		limit = 5 * time.Minute
 	}
 	if delay < 10*time.Second {
 		delay = 10 * time.Second

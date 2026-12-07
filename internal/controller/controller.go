@@ -341,7 +341,7 @@ func (s *Service) runActiveLoop(ctx context.Context) error {
 	stopRetirement := s.startAppReleaseRetirementWorker(ctx)
 	defer stopRetirement()
 	if s.Config.KubectlApply {
-		stopBilling := s.startPeriodicReconcile(ctx, time.Minute, "billing pause", s.reconcileBillingPausePolicy)
+		stopBilling := s.startPeriodicReconcile(ctx, 3*time.Minute, "billing pause", s.reconcileBillingPausePolicy)
 		defer stopBilling()
 		stopCanonicalDrain := s.startPeriodicReconcile(ctx, 10*time.Second, "canonical drain deadline", s.reconcileCanonicalDrainDeadlines)
 		defer stopCanonicalDrain()

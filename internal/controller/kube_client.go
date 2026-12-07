@@ -270,32 +270,219 @@ type kubePodOwnerReference struct {
 }
 
 func (p *kubePod) UnmarshalJSON(data []byte) error {
-	type podAlias kubePod
-	var decoded podAlias
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return err
-	}
-	var observed struct {
+	var wire struct {
 		Metadata struct {
-			UID             string                  `json:"uid,omitempty"`
-			OwnerReferences []kubePodOwnerReference `json:"ownerReferences,omitempty"`
+			Namespace         string                     `json:"namespace,omitempty"`
+			Name              string                     `json:"name"`
+			UID               string                     `json:"uid,omitempty"`
+			ResourceVersion   string                     `json:"resourceVersion,omitempty"`
+			Generation        int64                      `json:"generation,omitempty"`
+			CreationTimestamp time.Time                  `json:"creationTimestamp"`
+			DeletionTimestamp string                     `json:"deletionTimestamp,omitempty"`
+			Labels            map[string]string          `json:"labels,omitempty"`
+			Annotations       map[string]string          `json:"annotations,omitempty"`
+			OwnerReferences   []kubeResizeOwnerReference `json:"ownerReferences,omitempty"`
 		} `json:"metadata"`
+		Spec struct {
+			NodeName                      string                    `json:"nodeName,omitempty"`
+			HostNetwork                   bool                      `json:"hostNetwork,omitempty"`
+			TerminationGracePeriodSeconds *int64                    `json:"terminationGracePeriodSeconds,omitempty"`
+			Tolerations                   []runtimepkg.Toleration   `json:"tolerations,omitempty"`
+			Volumes                       []kubePodVolume           `json:"volumes,omitempty"`
+			Resources                     *kubeResourceRequirements `json:"resources,omitempty"`
+			InitContainers                []struct {
+				Name          string                   `json:"name"`
+				Image         string                   `json:"image,omitempty"`
+				Resources     kubeResourceRequirements `json:"resources,omitempty"`
+				Lifecycle     map[string]any           `json:"lifecycle,omitempty"`
+				RestartPolicy *string                  `json:"restartPolicy,omitempty"`
+				Env           []kubeContainerEnvVar    `json:"env,omitempty"`
+				ResizePolicy  []kubeResizePolicy       `json:"resizePolicy,omitempty"`
+			} `json:"initContainers"`
+			Containers []struct {
+				Name          string                   `json:"name"`
+				Image         string                   `json:"image,omitempty"`
+				Resources     kubeResourceRequirements `json:"resources,omitempty"`
+				Lifecycle     map[string]any           `json:"lifecycle,omitempty"`
+				RestartPolicy *string                  `json:"restartPolicy,omitempty"`
+				Env           []kubeContainerEnvVar    `json:"env,omitempty"`
+				ResizePolicy  []kubeResizePolicy       `json:"resizePolicy,omitempty"`
+			} `json:"containers"`
+		} `json:"spec"`
 		Status struct {
-			StartTime time.Time `json:"startTime,omitempty"`
+			ObservedGeneration    int64                 `json:"observedGeneration,omitempty"`
+			Phase                 string                `json:"phase"`
+			Reason                string                `json:"reason,omitempty"`
+			Message               string                `json:"message,omitempty"`
+			StartTime             time.Time             `json:"startTime,omitempty"`
+			Conditions            []kubePodCondition    `json:"conditions,omitempty"`
+			InitContainerStatuses []kubeContainerStatus `json:"initContainerStatuses,omitempty"`
+			ContainerStatuses     []struct {
+				ContainerID        string                    `json:"containerID,omitempty"`
+				ImageID            string                    `json:"imageID,omitempty"`
+				Name               string                    `json:"name"`
+				Ready              bool                      `json:"ready,omitempty"`
+				RestartCount       int                       `json:"restartCount,omitempty"`
+				Resources          *kubeResourceRequirements `json:"resources,omitempty"`
+				AllocatedResources map[string]string         `json:"allocatedResources,omitempty"`
+				State              kubeRuntimeState          `json:"state,omitempty"`
+				LastState          kubeRuntimeState          `json:"lastState,omitempty"`
+			} `json:"containerStatuses,omitempty"`
 		} `json:"status"`
 	}
-	if err := json.Unmarshal(data, &observed); err != nil {
+	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
 	}
-	var resizeState kubeResizePod
-	if err := json.Unmarshal(data, &resizeState); err != nil {
-		return err
+
+	var decoded kubePod
+	decoded.Metadata.Name = wire.Metadata.Name
+	decoded.Metadata.CreationTimestamp = wire.Metadata.CreationTimestamp
+	decoded.Metadata.DeletionTimestamp = wire.Metadata.DeletionTimestamp
+	decoded.Metadata.Labels = wire.Metadata.Labels
+	decoded.Metadata.Annotations = wire.Metadata.Annotations
+
+	decoded.Spec.NodeName = wire.Spec.NodeName
+	decoded.Spec.HostNetwork = wire.Spec.HostNetwork
+	decoded.Spec.TerminationGracePeriodSeconds = wire.Spec.TerminationGracePeriodSeconds
+	decoded.Spec.Tolerations = wire.Spec.Tolerations
+	decoded.Spec.Volumes = wire.Spec.Volumes
+
+	if wire.Spec.InitContainers != nil {
+		decoded.Spec.InitContainers = make([]kubeContainerSpec, len(wire.Spec.InitContainers))
+		for i, c := range wire.Spec.InitContainers {
+			decoded.Spec.InitContainers[i] = kubeContainerSpec{
+				Name:          c.Name,
+				Image:         c.Image,
+				Resources:     c.Resources,
+				Lifecycle:     c.Lifecycle,
+				RestartPolicy: c.RestartPolicy,
+				Env:           c.Env,
+			}
+		}
 	}
-	*p = kubePod(decoded)
-	p.ObservedUID = strings.TrimSpace(observed.Metadata.UID)
-	p.ObservedOwnerReferences = observed.Metadata.OwnerReferences
-	p.ObservedStartTime = observed.Status.StartTime
-	p.ObservedResizeState = &resizeState
+	if wire.Spec.Containers != nil {
+		decoded.Spec.Containers = make([]kubeContainerSpec, len(wire.Spec.Containers))
+		for i, c := range wire.Spec.Containers {
+			decoded.Spec.Containers[i] = kubeContainerSpec{
+				Name:          c.Name,
+				Image:         c.Image,
+				Resources:     c.Resources,
+				Lifecycle:     c.Lifecycle,
+				RestartPolicy: c.RestartPolicy,
+				Env:           c.Env,
+			}
+		}
+	}
+
+	decoded.Status.Phase = wire.Status.Phase
+	decoded.Status.Reason = wire.Status.Reason
+	decoded.Status.Message = wire.Status.Message
+	decoded.Status.Conditions = wire.Status.Conditions
+	decoded.Status.InitContainerStatuses = wire.Status.InitContainerStatuses
+	if wire.Status.ContainerStatuses != nil {
+		decoded.Status.ContainerStatuses = make([]kubeContainerStatus, len(wire.Status.ContainerStatuses))
+		for i, cs := range wire.Status.ContainerStatuses {
+			decoded.Status.ContainerStatuses[i] = kubeContainerStatus{
+				ContainerID:  cs.ContainerID,
+				ImageID:      cs.ImageID,
+				Name:         cs.Name,
+				Ready:        cs.Ready,
+				RestartCount: cs.RestartCount,
+				State:        cs.State,
+				LastState:    cs.LastState,
+			}
+		}
+	}
+
+	decoded.ObservedUID = strings.TrimSpace(wire.Metadata.UID)
+	if wire.Metadata.OwnerReferences != nil {
+		decoded.ObservedOwnerReferences = make([]kubePodOwnerReference, len(wire.Metadata.OwnerReferences))
+		for i, ref := range wire.Metadata.OwnerReferences {
+			decoded.ObservedOwnerReferences[i] = kubePodOwnerReference{
+				APIVersion: ref.APIVersion,
+				Kind:       ref.Kind,
+				Name:       ref.Name,
+				UID:        ref.UID,
+				Controller: ref.Controller != nil && *ref.Controller,
+			}
+		}
+	}
+	decoded.ObservedStartTime = wire.Status.StartTime
+
+	resizeState := &kubeResizePod{}
+	resizeState.Metadata.Namespace = wire.Metadata.Namespace
+	resizeState.Metadata.Name = wire.Metadata.Name
+	resizeState.Metadata.UID = wire.Metadata.UID
+	resizeState.Metadata.ResourceVersion = wire.Metadata.ResourceVersion
+	resizeState.Metadata.Generation = wire.Metadata.Generation
+	resizeState.Metadata.DeletionTimestamp = wire.Metadata.DeletionTimestamp
+	resizeState.Metadata.Labels = wire.Metadata.Labels
+	resizeState.Metadata.OwnerReferences = wire.Metadata.OwnerReferences
+	resizeState.Spec.NodeName = wire.Spec.NodeName
+	resizeState.Spec.Resources = wire.Spec.Resources
+	if wire.Spec.Containers != nil {
+		resizeState.Spec.Containers = make([]kubeResizeContainerSpec, len(wire.Spec.Containers))
+		for i, c := range wire.Spec.Containers {
+			resizeState.Spec.Containers[i] = kubeResizeContainerSpec{
+				Name:          c.Name,
+				RestartPolicy: c.RestartPolicy,
+				Resources:     c.Resources,
+				ResizePolicy:  c.ResizePolicy,
+			}
+		}
+	}
+	if wire.Spec.InitContainers != nil {
+		resizeState.Spec.InitContainers = make([]kubeResizeContainerSpec, len(wire.Spec.InitContainers))
+		for i, c := range wire.Spec.InitContainers {
+			resizeState.Spec.InitContainers[i] = kubeResizeContainerSpec{
+				Name:          c.Name,
+				RestartPolicy: c.RestartPolicy,
+				Resources:     c.Resources,
+				ResizePolicy:  c.ResizePolicy,
+			}
+		}
+	}
+	resizeState.Status.ObservedGeneration = wire.Status.ObservedGeneration
+	resizeState.Status.Phase = wire.Status.Phase
+	resizeState.Status.Conditions = wire.Status.Conditions
+	if wire.Status.ContainerStatuses != nil {
+		resizeState.Status.ContainerStatuses = make([]kubeResizeContainerStatus, len(wire.Status.ContainerStatuses))
+		for i, cs := range wire.Status.ContainerStatuses {
+			rcs := kubeResizeContainerStatus{
+				Name:               cs.Name,
+				Ready:              cs.Ready,
+				RestartCount:       cs.RestartCount,
+				ContainerID:        cs.ContainerID,
+				Resources:          cs.Resources,
+				AllocatedResources: cs.AllocatedResources,
+			}
+			if cs.State.Running != nil {
+				rcs.State.Running = &struct {
+					StartedAt string `json:"startedAt,omitempty"`
+				}{StartedAt: cs.State.Running.StartedAt}
+			}
+			if cs.LastState.Terminated != nil {
+				var finishedAt time.Time
+				if rawFinished := strings.TrimSpace(cs.LastState.Terminated.FinishedAt); rawFinished != "" {
+					parsed, err := time.Parse(time.RFC3339Nano, rawFinished)
+					if err != nil {
+						return err
+					}
+					finishedAt = parsed
+				}
+				rcs.LastState.Terminated = &struct {
+					Reason     string    `json:"reason,omitempty"`
+					FinishedAt time.Time `json:"finishedAt,omitempty"`
+				}{
+					Reason:     cs.LastState.Terminated.Reason,
+					FinishedAt: finishedAt,
+				}
+			}
+			resizeState.Status.ContainerStatuses[i] = rcs
+		}
+	}
+	decoded.ObservedResizeState = resizeState
+	*p = decoded
 	return nil
 }
 

@@ -2,19 +2,97 @@ package platformconfig
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
+	"sync"
 )
 
+const (
+	canonicalEvidenceHashRingSize = 4096
+	canonicalEvidenceMapMaxItems  = 256
+	canonicalEvidenceMapMaxBytes  = 256 << 10
+)
+
+type canonicalEvidenceCache struct {
+	mu        sync.RWMutex
+	canonical map[[32]byte]struct{}
+	ring      [][32]byte
+	ringPos   int
+	rewritten map[[32]byte][]byte
+	rewOrder  [][32]byte
+}
+
+var physicalEvidenceCanonicalCache canonicalEvidenceCache
+
+func (c *canonicalEvidenceCache) lookup(sum [32]byte, raw json.RawMessage) (json.RawMessage, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if _, ok := c.canonical[sum]; ok {
+		return raw, true
+	}
+	if cached, ok := c.rewritten[sum]; ok {
+		return bytes.Clone(cached), true
+	}
+	return nil, false
+}
+
+func (c *canonicalEvidenceCache) store(sum [32]byte, raw, canonical []byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if bytes.Equal(raw, canonical) {
+		if c.canonical == nil {
+			c.canonical = make(map[[32]byte]struct{}, canonicalEvidenceHashRingSize)
+			c.ring = make([][32]byte, 0, canonicalEvidenceHashRingSize)
+		}
+		if _, exists := c.canonical[sum]; exists {
+			return
+		}
+		if len(c.ring) < canonicalEvidenceHashRingSize {
+			c.ring = append(c.ring, sum)
+		} else {
+			delete(c.canonical, c.ring[c.ringPos])
+			c.ring[c.ringPos] = sum
+			c.ringPos = (c.ringPos + 1) % canonicalEvidenceHashRingSize
+		}
+		c.canonical[sum] = struct{}{}
+		return
+	}
+	if len(canonical) > canonicalEvidenceMapMaxBytes {
+		return
+	}
+	if c.rewritten == nil {
+		c.rewritten = make(map[[32]byte][]byte, canonicalEvidenceMapMaxItems)
+	}
+	if _, exists := c.rewritten[sum]; exists {
+		return
+	}
+	if len(c.rewOrder) >= canonicalEvidenceMapMaxItems {
+		delete(c.rewritten, c.rewOrder[0])
+		c.rewOrder = c.rewOrder[1:]
+	}
+	c.rewritten[sum] = bytes.Clone(canonical)
+	c.rewOrder = append(c.rewOrder, sum)
+}
+
 func canonicalPhysicalEvidence(raw json.RawMessage) (json.RawMessage, error) {
+	sum := sha256.Sum256(raw)
+	if cached, ok := physicalEvidenceCanonicalCache.lookup(sum, raw); ok {
+		return cached, nil
+	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	var value any
 	if err := decoder.Decode(&value); err != nil || len(bytes.Trim(raw[decoder.InputOffset():], " \t\r\n")) != 0 {
 		return nil, fmt.Errorf("invalid physical evidence JSON")
 	}
-	return json.Marshal(value)
+	canonical, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	physicalEvidenceCanonicalCache.store(sum, raw, canonical)
+	return canonical, nil
 }
 
 func canonicalizeDNSSelectionEvidence(fact *DNSSelectionObservation) error {

@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"fugue/internal/api/internal/passiveobservation"
@@ -125,13 +126,46 @@ func passiveASNExpectedCohort(set model.PlatformExpectedConsumerSet, claims plat
 	return "", false
 }
 
+const passiveASNAuthorizedCacheLimit = 128
+
+var passiveASNAuthorizedCache struct {
+	mu      sync.RWMutex
+	entries map[string]bool
+	order   []string
+}
+
 func passiveASNAuthorized(artifact model.PlatformArtifact) bool {
+	cacheKey := strings.TrimSpace(artifact.ContentHash)
+	if cacheKey != "" {
+		passiveASNAuthorizedCache.mu.RLock()
+		ok, found := passiveASNAuthorizedCache.entries[cacheKey]
+		passiveASNAuthorizedCache.mu.RUnlock()
+		if found {
+			return ok
+		}
+	}
 	raw, err := json.Marshal(artifact.Content["policy"])
 	var p platformconfig.PolicySnapshot
-	if err != nil || json.Unmarshal(raw, &p) != nil || p.DNSQueryPolicy == nil || p.DNSQueryPolicy.DynamicQuality == nil {
-		return false
+	authorized := err == nil && json.Unmarshal(raw, &p) == nil &&
+		p.DNSQueryPolicy != nil && p.DNSQueryPolicy.DynamicQuality != nil &&
+		platformconfig.ValidateDNSQueryPolicy(p.DNSQueryPolicy) == nil &&
+		p.DNSQueryPolicy.DynamicQuality.Mode == "all_dynamic"
+	if cacheKey != "" {
+		passiveASNAuthorizedCache.mu.Lock()
+		if passiveASNAuthorizedCache.entries == nil {
+			passiveASNAuthorizedCache.entries = make(map[string]bool, passiveASNAuthorizedCacheLimit)
+		}
+		if _, exists := passiveASNAuthorizedCache.entries[cacheKey]; !exists {
+			if len(passiveASNAuthorizedCache.order) >= passiveASNAuthorizedCacheLimit {
+				delete(passiveASNAuthorizedCache.entries, passiveASNAuthorizedCache.order[0])
+				passiveASNAuthorizedCache.order = passiveASNAuthorizedCache.order[1:]
+			}
+			passiveASNAuthorizedCache.entries[cacheKey] = authorized
+			passiveASNAuthorizedCache.order = append(passiveASNAuthorizedCache.order, cacheKey)
+		}
+		passiveASNAuthorizedCache.mu.Unlock()
 	}
-	return platformconfig.ValidateDNSQueryPolicy(p.DNSQueryPolicy) == nil && p.DNSQueryPolicy.DynamicQuality.Mode == "all_dynamic"
+	return authorized
 }
 
 func (s *Server) makePassiveASNPublication(ctx context.Context, a model.PlatformConsumerAssignment, claims platformcontrol.PlatformComponentIdentityClaims, now time.Time) (passiveasn.Publication, bool) {

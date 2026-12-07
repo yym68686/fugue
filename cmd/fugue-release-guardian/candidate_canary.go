@@ -110,23 +110,44 @@ func exactSHA256Digest(value string) bool {
 	return err == nil && value == strings.ToLower(value)
 }
 
+const candidateCanaryWorkerGroupBackoff = 5 * time.Minute
+
+var runCandidateCanaryOnce = candidateCanaryOnce
+
 func startCandidateCanaryProbers(ctx context.Context, store *releaseguardian.AuthorityStore, client kubernetes.Interface, namespace string, probes []candidateCanaryProbe) {
 	for _, probe := range probes {
 		probe := probe
-		go func() {
-			ticker := time.NewTicker(probe.Interval)
-			defer ticker.Stop()
-			for {
-				if err := candidateCanaryOnce(ctx, store, client, namespace, probe); err != nil {
+		go runCandidateCanaryLoop(ctx, store, client, namespace, probe, candidateCanaryWorkerGroupBackoff)
+	}
+}
+
+func runCandidateCanaryLoop(ctx context.Context, store *releaseguardian.AuthorityStore, client kubernetes.Interface, namespace string, probe candidateCanaryProbe, workerGroupBackoff time.Duration) {
+	lastWorkerGroupErr := ""
+	for {
+		wait := probe.Interval
+		if err := runCandidateCanaryOnce(ctx, store, client, namespace, probe); err != nil {
+			if errors.Is(err, releaseguardian.ErrNodeWorkerGroupMode) {
+				if errText := err.Error(); errText != lastWorkerGroupErr {
 					logCandidateCanaryError(probe.GroupID, err)
+					lastWorkerGroupErr = errText
 				}
-				select {
-				case <-ctx.Done():
-					return
-				case <-ticker.C:
+				if workerGroupBackoff > wait {
+					wait = workerGroupBackoff
 				}
+			} else {
+				lastWorkerGroupErr = ""
+				logCandidateCanaryError(probe.GroupID, err)
 			}
-		}()
+		} else {
+			lastWorkerGroupErr = ""
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
 	}
 }
 

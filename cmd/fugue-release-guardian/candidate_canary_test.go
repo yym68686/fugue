@@ -18,6 +18,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 )
 
@@ -265,4 +266,55 @@ type bufferedConn struct {
 
 func (connection *bufferedConn) Read(value []byte) (int, error) {
 	return connection.reader.Read(value)
+}
+
+func TestCandidateCanaryLoopBacksOffAndDeduplicatesWorkerGroupModeErrors(t *testing.T) {
+	origRun := runCandidateCanaryOnce
+	origLog := logCandidateCanaryError
+	t.Cleanup(func() {
+		runCandidateCanaryOnce = origRun
+		logCandidateCanaryError = origLog
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var logged []string
+	logCandidateCanaryError = func(group string, err error) {
+		logged = append(logged, group+": "+err.Error())
+	}
+
+	step := 0
+	runCandidateCanaryOnce = func(context.Context, *releaseguardian.AuthorityStore, kubernetes.Interface, string, candidateCanaryProbe) error {
+		step++
+		switch step {
+		case 1, 2:
+			return fmt.Errorf("group de: %w", releaseguardian.ErrNodeWorkerGroupMode)
+		case 3:
+			return nil
+		case 4:
+			return fmt.Errorf("group de: %w", releaseguardian.ErrNodeWorkerGroupMode)
+		default:
+			cancel()
+			return nil
+		}
+	}
+
+	start := time.Now()
+	runCandidateCanaryLoop(ctx, nil, nil, "fugue-system", candidateCanaryProbe{
+		GroupID:  "edge-group-country-de",
+		Interval: 5 * time.Millisecond,
+	}, 40*time.Millisecond)
+	elapsed := time.Since(start)
+
+	if step != 5 {
+		t.Fatalf("expected 5 loop iterations before cancel, got %d", step)
+	}
+	// Steps 1, 2, and 4 each wait 40ms backoff (~120ms total).
+	if elapsed < 100*time.Millisecond {
+		t.Fatalf("expected worker group backoff to delay retries, elapsed=%v", elapsed)
+	}
+	if len(logged) != 2 {
+		t.Fatalf("expected identical ErrNodeWorkerGroupMode to be logged once per streak (2 total after reset), got %v", logged)
+	}
 }

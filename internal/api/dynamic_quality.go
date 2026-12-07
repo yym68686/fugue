@@ -239,6 +239,18 @@ func applyDynamicQualityHost(projection *platformIntentProjectionResponse, polic
 func (s *Server) refreshDynamicQualityBatch(ctx context.Context, work []dynamicQualityJob, policy platformconfig.DynamicQualityPolicy, consumers []platformconfig.DNSConsumerObservation, contextFor func(dynamicQualityJob) (string, error)) (int, bool) {
 	captureBudget, cancelBudget := context.WithTimeout(ctx, 30*time.Second)
 	defer cancelBudget()
+	if len(work) > 0 {
+		needContinuity := model.IsContinuityPhysicalNetworkPolicy(policy.Policy.Version)
+		if !needContinuity {
+			for _, job := range work {
+				if model.IsContinuityPhysicalNetworkPolicy(job.Route.Policy.Version) {
+					needContinuity = true
+					break
+				}
+			}
+		}
+		captureBudget = s.withPhysicalQualityBatchSnapshot(captureBudget, needContinuity)
+	}
 	completed := dynamicquality.CaptureJobs(captureBudget, work, policy.RefreshConcurrency, func(captureContext context.Context, job dynamicQualityJob) {
 		entry := dynamicQualityEntry{Attempted: time.Now().UTC()}
 		s.dynamicQuality.Started(job.Key, entry.Attempted)

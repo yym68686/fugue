@@ -257,3 +257,74 @@ func TestQualityCapacityUsesWitnessDenominatorsAndOfflineBinding(t *testing.T) {
 		}
 	}
 }
+
+func TestPhysicalQualityBatchSnapshotContextAttachment(t *testing.T) {
+	base := context.Background()
+	if snap, _ := base.Value(physicalQualityBatchSnapshotKey{}).(*physicalQualityBatchSnapshot); snap != nil {
+		t.Fatalf("expected nil snapshot on plain context, got %+v", snap)
+	}
+	want := &physicalQualityBatchSnapshot{
+		nodes:        []model.EdgeNode{{ID: "edge-a", EdgeGroupID: "shared", Healthy: true}},
+		quarantine:   map[string]model.NodeDeepHealthResult{},
+		hasAdmission: true,
+		admission:    model.EdgeDNSAdmissionIntent{State: "allowed"},
+	}
+	withSnap := context.WithValue(base, physicalQualityBatchSnapshotKey{}, want)
+	got, _ := withSnap.Value(physicalQualityBatchSnapshotKey{}).(*physicalQualityBatchSnapshot)
+	if got != want || len(got.nodes) != 1 || got.nodes[0].ID != "edge-a" || !got.hasAdmission {
+		t.Fatalf("expected attached batch snapshot, got %+v", got)
+	}
+}
+
+func TestPhysicalQualityBatchSnapshotReusesBatchStateAndFallsBackLive(t *testing.T) {
+	const fixture = "quality-batch-snapshot"
+	state := newStoreTestDatabase(t, fixture)
+	if err := state.Init(); err != nil {
+		t.Fatal(err)
+	}
+	server := NewServer(state, auth.New(state, "shadow-admin"), nil, ServerConfig{})
+	if _, _, err := state.UpdateEdgeHeartbeat(model.EdgeNode{
+		ID: "edge-a", EdgeGroupID: "shared", Healthy: true,
+		CaddyRouteCount: 5, RouteBundleVersion: "bundle-1", TLSStatus: model.EdgeTLSStatusReady,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	batchNoAdm := server.withPhysicalQualityBatchSnapshot(context.Background(), false)
+	snapNoAdm, _ := batchNoAdm.Value(physicalQualityBatchSnapshotKey{}).(*physicalQualityBatchSnapshot)
+	if snapNoAdm == nil || len(snapNoAdm.nodes) != 1 || snapNoAdm.hasAdmission {
+		t.Fatalf("unexpected non-continuity batch snapshot: %+v", snapNoAdm)
+	}
+
+	batchWithAdm := server.withPhysicalQualityBatchSnapshot(context.Background(), true)
+	snapWithAdm, _ := batchWithAdm.Value(physicalQualityBatchSnapshotKey{}).(*physicalQualityBatchSnapshot)
+	if snapWithAdm == nil || len(snapWithAdm.nodes) != 1 || !snapWithAdm.hasAdmission {
+		t.Fatalf("unexpected continuity batch snapshot: %+v", snapWithAdm)
+	}
+
+	// Add a second active edge AFTER capturing the batch snapshots.
+	if _, _, err := state.UpdateEdgeHeartbeat(model.EdgeNode{
+		ID: "edge-b", EdgeGroupID: "shared", Healthy: true,
+		CaddyRouteCount: 5, RouteBundleVersion: "bundle-1", TLSStatus: model.EdgeTLSStatusReady,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Capture using batch context reuses the captured snapshot (only edge-a).
+	batchReceipt, err := server.capturePhysicalQualityPathForDNS(batchWithAdm, "app.example.test", "", "app.example.test", "streaming", edgeQualityRankScope{}, "", edgequality.DefaultNetworkPolicy(), nil)
+	if err != nil {
+		t.Fatalf("batch capture failed: %v", err)
+	}
+	if len(batchReceipt.Snapshot.Candidates) != 1 || batchReceipt.Snapshot.Candidates[0].EdgeID != "edge-a" {
+		t.Fatalf("expected batch snapshot candidates [edge-a], got %+v", batchReceipt.Snapshot.Candidates)
+	}
+
+	// Capture outside a batch falls back to live store queries (edge-a and edge-b).
+	liveReceipt, err := server.capturePhysicalQualityPathForDNS(context.Background(), "app.example.test", "", "app.example.test", "streaming", edgeQualityRankScope{}, "", edgequality.DefaultNetworkPolicy(), nil)
+	if err != nil {
+		t.Fatalf("live capture failed: %v", err)
+	}
+	if len(liveReceipt.Snapshot.Candidates) != 2 {
+		t.Fatalf("expected 2 live candidates outside batch, got %+v", liveReceipt.Snapshot.Candidates)
+	}
+}

@@ -1583,3 +1583,118 @@ func TestKubeClientGetsPodLogsAndSortedObjectEvents(t *testing.T) {
 		t.Fatalf("expected events sorted oldest first, got %+v", events)
 	}
 }
+
+func TestKubePodUnmarshalSinglePassPopulatesObservedAndResizeState(t *testing.T) {
+	t.Parallel()
+
+	raw := `{
+		"metadata": {
+			"namespace": "tenant-a",
+			"name": "app-db-0",
+			"uid": " pod-uid-123 ",
+			"resourceVersion": "456",
+			"generation": 7,
+			"creationTimestamp": "2026-07-23T09:40:57Z",
+			"deletionTimestamp": "2026-07-23T10:00:00Z",
+			"labels": {"app": "db"},
+			"annotations": {"note": "test"},
+			"ownerReferences": [
+				{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "rs-1", "uid": "rs-uid", "controller": true},
+				{"apiVersion": "v1", "kind": "ConfigMap", "name": "cfg-1", "uid": "cfg-uid"}
+			]
+		},
+		"spec": {
+			"nodeName": "node-1",
+			"hostNetwork": true,
+			"terminationGracePeriodSeconds": 30,
+			"resources": {"requests": {"cpu": "250m"}, "limits": {"memory": "512Mi"}},
+			"initContainers": [{
+				"name": "init-db",
+				"image": "busybox:1.36",
+				"restartPolicy": "Always",
+				"resources": {"requests": {"cpu": "50m"}},
+				"resizePolicy": [{"resourceName": "cpu", "restartPolicy": "NotRequired"}]
+			}],
+			"containers": [{
+				"name": "postgres",
+				"image": "postgres:16",
+				"resources": {"requests": {"cpu": "500m", "memory": "1Gi"}, "limits": {"cpu": "1", "memory": "2Gi"}},
+				"resizePolicy": [{"resourceName": "memory", "restartPolicy": "RestartContainer"}]
+			}]
+		},
+		"status": {
+			"observedGeneration": 7,
+			"phase": "Running",
+			"reason": "Started",
+			"message": "ok",
+			"startTime": "2026-07-23T09:41:00Z",
+			"conditions": [{"type": "Ready", "status": "True", "lastTransitionTime": "2026-07-23T09:41:10Z"}],
+			"containerStatuses": [{
+				"containerID": "containerd://abc",
+				"imageID": "sha256:def",
+				"name": "postgres",
+				"ready": true,
+				"restartCount": 2,
+				"resources": {"requests": {"cpu": "500m"}, "limits": {"memory": "2Gi"}},
+				"allocatedResources": {"cpu": "500m", "memory": "1Gi"},
+				"state": {"running": {"startedAt": "2026-07-23T09:41:05Z"}},
+				"lastState": {"terminated": {"reason": "OOMKilled", "finishedAt": "2026-07-23T09:40:00.123456Z"}}
+			}]
+		}
+	}`
+
+	var pod kubePod
+	if err := json.Unmarshal([]byte(raw), &pod); err != nil {
+		t.Fatalf("unmarshal pod: %v", err)
+	}
+
+	if pod.ObservedUID != "pod-uid-123" {
+		t.Fatalf("expected trimmed ObservedUID, got %q", pod.ObservedUID)
+	}
+	if pod.ObservedStartTime.IsZero() || !pod.ObservedStartTime.Equal(time.Date(2026, time.July, 23, 9, 41, 0, 0, time.UTC)) {
+		t.Fatalf("unexpected ObservedStartTime: %v", pod.ObservedStartTime)
+	}
+	if len(pod.ObservedOwnerReferences) != 2 || !pod.ObservedOwnerReferences[0].Controller || pod.ObservedOwnerReferences[1].Controller {
+		t.Fatalf("unexpected ObservedOwnerReferences: %+v", pod.ObservedOwnerReferences)
+	}
+
+	rs := pod.ObservedResizeState
+	if rs == nil {
+		t.Fatal("expected ObservedResizeState to be populated")
+	}
+	if rs.Metadata.Namespace != "tenant-a" || rs.Metadata.ResourceVersion != "456" || rs.Metadata.Generation != 7 {
+		t.Fatalf("unexpected resize metadata: %+v", rs.Metadata)
+	}
+	if len(rs.Metadata.OwnerReferences) != 2 {
+		t.Fatalf("expected 2 resize owner references, got %+v", rs.Metadata.OwnerReferences)
+	}
+	if rs.Metadata.OwnerReferences[0].Controller == nil || !*rs.Metadata.OwnerReferences[0].Controller {
+		t.Fatalf("expected first ownerRef controller=true, got %+v", rs.Metadata.OwnerReferences[0].Controller)
+	}
+	if rs.Metadata.OwnerReferences[1].Controller != nil {
+		t.Fatalf("expected omitted ownerRef controller to stay nil, got %+v", rs.Metadata.OwnerReferences[1].Controller)
+	}
+	if rs.Spec.Resources == nil || rs.Spec.Resources.Requests["cpu"] != "250m" {
+		t.Fatalf("expected pod-level resources in resizeState, got %+v", rs.Spec.Resources)
+	}
+	if len(rs.Spec.InitContainers) != 1 || len(rs.Spec.InitContainers[0].ResizePolicy) != 1 || rs.Spec.InitContainers[0].ResizePolicy[0].ResourceName != "cpu" {
+		t.Fatalf("unexpected resize initContainers: %+v", rs.Spec.InitContainers)
+	}
+	if len(rs.Spec.Containers) != 1 || len(rs.Spec.Containers[0].ResizePolicy) != 1 || rs.Spec.Containers[0].ResizePolicy[0].RestartPolicy != "RestartContainer" {
+		t.Fatalf("unexpected resize containers: %+v", rs.Spec.Containers)
+	}
+	if rs.Status.ObservedGeneration != 7 || len(rs.Status.ContainerStatuses) != 1 {
+		t.Fatalf("unexpected resize status: %+v", rs.Status)
+	}
+	cs := rs.Status.ContainerStatuses[0]
+	if cs.Resources == nil || cs.Resources.Requests["cpu"] != "500m" || cs.AllocatedResources["memory"] != "1Gi" {
+		t.Fatalf("unexpected resize container status resources: %+v", cs)
+	}
+	if cs.State.Running == nil || cs.State.Running.StartedAt != "2026-07-23T09:41:05Z" {
+		t.Fatalf("unexpected resize running state: %+v", cs.State)
+	}
+	wantFinished := time.Date(2026, time.July, 23, 9, 40, 0, 123456000, time.UTC)
+	if cs.LastState.Terminated == nil || cs.LastState.Terminated.Reason != "OOMKilled" || !cs.LastState.Terminated.FinishedAt.Equal(wantFinished) {
+		t.Fatalf("unexpected resize terminated lastState: %+v", cs.LastState)
+	}
+}

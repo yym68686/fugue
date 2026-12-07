@@ -159,3 +159,106 @@ func TestPassiveASNRetainsLatestOriginalComparisonThroughRestart(t *testing.T) {
 		t.Fatal("reused history with incompatible mapping", got)
 	}
 }
+
+func TestPassiveASNAuthorizedCacheBehavior(t *testing.T) {
+	validPolicy := platformconfig.PolicySnapshot{
+		DNSQueryPolicy: &platformconfig.DNSQueryPolicy{
+			RankingMode:       "active",
+			PreferenceMode:    "runtime_locality",
+			MinimumTTLSeconds: 5,
+			MaximumTTLSeconds: 60,
+			OrderedProjection: &platformconfig.DNSOrderedProjection{
+				DefaultOrder: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a", "edge-b"}},
+				Overrides:    []platformconfig.DNSOrderOverride{},
+			},
+			DynamicQuality: &platformconfig.DynamicQualityPolicy{
+				Mode:                   "all_dynamic",
+				Policy:                 edgequality.DefaultDeliveryNetworkPolicy(),
+				RefreshQueriesPerCycle: 8,
+				RefreshConcurrency:     2,
+			},
+		},
+	}
+	validRaw, err := json.Marshal(validPolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var validPolicyMap any
+	if err := json.Unmarshal(validRaw, &validPolicyMap); err != nil {
+		t.Fatal(err)
+	}
+
+	validHash := "sha256:test-passive-asn-auth-valid-0001"
+	validArtifact := model.PlatformArtifact{
+		ContentHash: validHash,
+		Content:     map[string]any{"policy": validPolicyMap},
+	}
+	if !passiveASNAuthorized(validArtifact) {
+		t.Fatal("expected valid all_dynamic artifact to be authorized")
+	}
+	// Repeat call with same ContentHash hits cache without re-decoding content.
+	if !passiveASNAuthorized(model.PlatformArtifact{ContentHash: validHash}) {
+		t.Fatal("expected cached positive authorization hit for matching ContentHash")
+	}
+
+	invalidHash := "sha256:test-passive-asn-auth-invalid-0001"
+	invalidArtifact := model.PlatformArtifact{
+		ContentHash: invalidHash,
+		Content:     map[string]any{"policy": map[string]any{"dns_query_policy": map[string]any{"dynamic_quality": map[string]any{"mode": "shadow"}}}},
+	}
+	if passiveASNAuthorized(invalidArtifact) {
+		t.Fatal("expected non-all_dynamic artifact to be rejected")
+	}
+	if passiveASNAuthorized(model.PlatformArtifact{ContentHash: invalidHash, Content: map[string]any{"policy": validPolicyMap}}) {
+		t.Fatal("expected cached negative authorization hit for matching ContentHash")
+	}
+
+	// Empty / whitespace ContentHash must never be cached.
+	for _, emptyHash := range []string{"", "   "} {
+		if !passiveASNAuthorized(model.PlatformArtifact{ContentHash: emptyHash, Content: map[string]any{"policy": validPolicyMap}}) {
+			t.Fatalf("expected uncached valid artifact with hash %q to be authorized", emptyHash)
+		}
+		if passiveASNAuthorized(model.PlatformArtifact{ContentHash: emptyHash, Content: map[string]any{}}) {
+			t.Fatalf("expected uncached invalid artifact with hash %q to be rejected", emptyHash)
+		}
+	}
+}
+
+func TestPassiveASNClientsCacheDeepCloneIsolation(t *testing.T) {
+	for _, emptyHash := range []string{"", "   "} {
+		storeCachedPassiveASNClients(emptyHash, []platformconfig.DNSClientPolicy{{NodeID: "dns-empty"}})
+		if _, ok := lookupCachedPassiveASNClients(emptyHash); ok {
+			t.Fatalf("expected empty hash %q not to be cached", emptyHash)
+		}
+	}
+
+	hash := "sha256:test-passive-asn-clients-clone-0001"
+	input := []platformconfig.DNSClientPolicy{
+		{
+			NodeID: "dns-a",
+			Rules: []platformconfig.DNSClientRule{
+				{CIDR: "203.0.113.0/24", Country: "us", ASN: "64496", EdgeGroupID: "shared"},
+			},
+		},
+	}
+	storeCachedPassiveASNClients(hash, input)
+
+	// Mutating the caller's input after storing must not affect cached value.
+	input[0].NodeID = "mutated-input"
+	input[0].Rules[0].ASN = "99999"
+
+	got1, ok := lookupCachedPassiveASNClients(hash)
+	if !ok || len(got1) != 1 || got1[0].NodeID != "dns-a" || len(got1[0].Rules) != 1 || got1[0].Rules[0].ASN != "64496" {
+		t.Fatalf("unexpected first lookup after input mutation: ok=%v got=%+v", ok, got1)
+	}
+
+	// Mutating the returned slice and nested Rules must not affect subsequent lookups.
+	got1[0].NodeID = "mutated-out"
+	got1[0].Rules[0].ASN = "88888"
+	got1[0].Rules = append(got1[0].Rules, platformconfig.DNSClientRule{CIDR: "198.51.100.0/24"})
+
+	got2, ok := lookupCachedPassiveASNClients(hash)
+	if !ok || len(got2) != 1 || got2[0].NodeID != "dns-a" || len(got2[0].Rules) != 1 || got2[0].Rules[0].ASN != "64496" {
+		t.Fatalf("cache leaked caller mutation across lookups: ok=%v got=%+v", ok, got2)
+	}
+}

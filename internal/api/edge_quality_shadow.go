@@ -72,6 +72,32 @@ func (s *Server) capturePhysicalQualityForDNS(ctx context.Context, hostname, dns
 	return s.capturePhysicalQualityPathForDNS(ctx, hostname, "", dnsHostname, trafficClass, scope, dnsNodeID, networkPolicy, answer)
 }
 
+type physicalQualityBatchSnapshotKey struct{}
+
+type physicalQualityBatchSnapshot struct {
+	nodes        []model.EdgeNode
+	quarantine   map[string]model.NodeDeepHealthResult
+	hasAdmission bool
+	admission    model.EdgeDNSAdmissionIntent
+	holds        []platformproducer.OfflineEdge
+}
+
+func (s *Server) withPhysicalQualityBatchSnapshot(ctx context.Context, needContinuityAdmission bool) context.Context {
+	nodes, _, err := s.store.ListActiveEdgeNodes("")
+	if err != nil {
+		return ctx
+	}
+	snap := &physicalQualityBatchSnapshot{
+		nodes:      nodes,
+		quarantine: s.activeNodeQuarantineByName(),
+	}
+	if needContinuityAdmission {
+		snap.admission, snap.holds = s.observeGlobalDNSAdmission(time.Now().UTC())
+		snap.hasAdmission = true
+	}
+	return context.WithValue(ctx, physicalQualityBatchSnapshotKey{}, snap)
+}
+
 func (s *Server) capturePhysicalQualityPathForDNS(ctx context.Context, hostname, pathPrefix, dnsHostname, trafficClass string, scope edgeQualityRankScope, dnsNodeID string, networkPolicy edgequality.Policy, answer *dnsserver.DNSDecisionReceipt) (edgequality.Receipt, error) {
 	now := time.Now().UTC()
 	snapshot := edgequality.Snapshot{Schema: edgequality.Schema, CapturedAt: now, Hostname: hostname, PathPrefix: pathPrefix, TrafficClass: trafficClass,
@@ -80,9 +106,16 @@ func (s *Server) capturePhysicalQualityPathForDNS(ctx context.Context, hostname,
 	if dnsHostname != hostname {
 		snapshot.DNSHostname = dnsHostname
 	}
-	nodes, _, err := s.store.ListActiveEdgeNodes("")
-	if err != nil {
-		return edgequality.Receipt{}, err
+	batchSnap, _ := ctx.Value(physicalQualityBatchSnapshotKey{}).(*physicalQualityBatchSnapshot)
+	var nodes []model.EdgeNode
+	if batchSnap != nil {
+		nodes = batchSnap.nodes
+	} else {
+		var err error
+		nodes, _, err = s.store.ListActiveEdgeNodes("")
+		if err != nil {
+			return edgequality.Receipt{}, err
+		}
 	}
 	var policy model.EdgeRoutePolicy
 	if loaded, loadErr := s.store.GetEdgeRoutePolicy(hostname); loadErr == nil {
@@ -90,11 +123,20 @@ func (s *Server) capturePhysicalQualityPathForDNS(ctx context.Context, hostname,
 	} else if !errors.Is(loadErr, store.ErrNotFound) {
 		return edgequality.Receipt{}, loadErr
 	}
-	quarantine := s.activeNodeQuarantineByName()
+	var quarantine map[string]model.NodeDeepHealthResult
+	if batchSnap != nil {
+		quarantine = batchSnap.quarantine
+	} else {
+		quarantine = s.activeNodeQuarantineByName()
+	}
 	var admission model.EdgeDNSAdmissionIntent
 	var holds []platformproducer.OfflineEdge
 	if model.IsContinuityPhysicalNetworkPolicy(networkPolicy.Version) {
-		admission, holds = s.observeGlobalDNSAdmission(now)
+		if batchSnap != nil && batchSnap.hasAdmission {
+			admission, holds = batchSnap.admission, batchSnap.holds
+		} else {
+			admission, holds = s.observeGlobalDNSAdmission(now)
+		}
 	}
 	for _, node := range nodes {
 		legacy := edgeQualityRankCandidateForNode(node, policy, now, quarantine)

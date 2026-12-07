@@ -252,9 +252,9 @@ func TestRetirementBackoffBoundsAndStateChange(t *testing.T) {
 			}
 			now = next
 		}
-		want := 2 * time.Minute
+		want := 15 * time.Minute
 		if bound {
-			want = 30 * time.Second
+			want = 5 * time.Minute
 		}
 		if retries.entries[key].delay != want {
 			t.Fatal("unbounded or incorrect retry interval")

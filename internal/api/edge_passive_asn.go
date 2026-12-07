@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"fugue/internal/api/internal/passiveobservation"
@@ -221,12 +222,70 @@ func (s *Server) passiveASNSignedMappings(ctx context.Context) ([]platformconfig
 		source.ContentHash != policy.DNSPolicyDigest || !signed(source) {
 		return nil, errors.New("passive ASN mapping source not trusted")
 	}
+	if clients, ok := lookupCachedPassiveASNClients(source.ContentHash); ok {
+		return clients, nil
+	}
 	var input platformproducer.ProjectionPolicyInput
 	if decodeCompilerArtifactContent(source, &input) != nil || len(input.Clients) > 8 ||
 		platformconfig.ValidateDNSClientPolicies(input.Clients) != nil {
 		return nil, errors.New("passive ASN DNS client mappings invalid or out of bounds")
 	}
-	return input.Clients, nil
+	storeCachedPassiveASNClients(source.ContentHash, input.Clients)
+	return cloneDNSClientPolicies(input.Clients), nil
+}
+
+const passiveASNClientsCacheLimit = 64
+
+var passiveASNClientsCache struct {
+	mu      sync.RWMutex
+	entries map[string][]platformconfig.DNSClientPolicy
+	order   []string
+}
+
+func cloneDNSClientPolicies(in []platformconfig.DNSClientPolicy) []platformconfig.DNSClientPolicy {
+	if in == nil {
+		return nil
+	}
+	out := slices.Clone(in)
+	for i := range out {
+		out[i].Rules = slices.Clone(out[i].Rules)
+	}
+	return out
+}
+
+func lookupCachedPassiveASNClients(contentHash string) ([]platformconfig.DNSClientPolicy, bool) {
+	key := strings.TrimSpace(contentHash)
+	if key == "" {
+		return nil, false
+	}
+	passiveASNClientsCache.mu.RLock()
+	cached, ok := passiveASNClientsCache.entries[key]
+	passiveASNClientsCache.mu.RUnlock()
+	if !ok {
+		return nil, false
+	}
+	return cloneDNSClientPolicies(cached), true
+}
+
+func storeCachedPassiveASNClients(contentHash string, clients []platformconfig.DNSClientPolicy) {
+	key := strings.TrimSpace(contentHash)
+	if key == "" {
+		return
+	}
+	passiveASNClientsCache.mu.Lock()
+	defer passiveASNClientsCache.mu.Unlock()
+	if passiveASNClientsCache.entries == nil {
+		passiveASNClientsCache.entries = make(map[string][]platformconfig.DNSClientPolicy, passiveASNClientsCacheLimit)
+	}
+	if _, exists := passiveASNClientsCache.entries[key]; exists {
+		return
+	}
+	if len(passiveASNClientsCache.order) >= passiveASNClientsCacheLimit {
+		delete(passiveASNClientsCache.entries, passiveASNClientsCache.order[0])
+		passiveASNClientsCache.order = passiveASNClientsCache.order[1:]
+	}
+	passiveASNClientsCache.entries[key] = cloneDNSClientPolicies(clients)
+	passiveASNClientsCache.order = append(passiveASNClientsCache.order, key)
 }
 
 func (s *Server) observePassiveASNDNS(ctx context.Context, policies []platformconfig.DNSClientPolicy, window *passiveASNWindow) {
