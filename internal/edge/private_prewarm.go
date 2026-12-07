@@ -161,26 +161,75 @@ func (s *Service) CheckPrivatePrewarm(ctx context.Context, hosts []string) (*Pri
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("private current read: HTTP %d", resp.StatusCode)
-	}
-	etag := resp.Header.Get("ETag")
-	if digest, err := strconv.Unquote(etag); err != nil || !edgeRouteDigestPattern.MatchString(digest) || strconv.Quote(digest) != etag {
-		return nil, errors.New("private current read lacks a strong publication digest")
-	}
-	b, p, err := s.readVerifiedPublication(resp, sel, time.Now().UTC())
+	b, publication, etag, err := s.readPrivateCurrentPublication(resp, sel)
 	if err != nil {
 		return nil, err
 	}
+	// Recheck local TLS and VIP reachability on each authenticated successor;
+	// never carry forward evidence from the superseded publication. Continuous
+	// churn still fails closed, as does a change of recovery epoch or predecessor.
+	for attempt := 0; attempt < 4; attempt++ {
+		if err := s.validateRouteBundleSourceSelection(sel); err != nil {
+			return nil, err
+		}
+		out, err := s.checkPrivatePrewarmPublication(ctx, hosts, b, publication)
+		if err != nil {
+			return nil, err
+		}
+		check := req.Clone(ctx)
+		check.Header.Set("If-None-Match", etag)
+		last, err := s.RouteBundleHTTPClient.Do(check)
+		if err != nil {
+			return nil, err
+		}
+		if last.StatusCode == http.StatusNotModified {
+			last.Body.Close()
+			current, err := routePublicationFromResponse(last.Header, b, s.Config.EdgeGroupID)
+			if last.Header.Get("ETag") != etag || err != nil || current != publication {
+				return nil, errors.New("private group publication confirmation does not match the validated bytes")
+			}
+			if err := s.verifyBundle(b, time.Now().UTC()); err != nil {
+				return nil, err
+			}
+			if err := s.validateRouteBundleSourceSelection(sel); err != nil {
+				return nil, err
+			}
+			return out, nil
+		}
+		next, metadata, digest, err := s.readPrivateCurrentPublication(last, sel)
+		if err != nil {
+			return nil, err
+		}
+		if digest == etag || metadata.RecoveryEpoch != publication.RecoveryEpoch || validateRoutePublicationAdvance(publication, metadata) != nil {
+			return nil, errors.New("private group publication did not advance within the same recovery epoch")
+		}
+		b, publication, etag = next, metadata, digest
+	}
+	return nil, errors.New("private group publication changed repeatedly during bounded validation")
+}
+
+func (s *Service) readPrivateCurrentPublication(resp *http.Response, sel routeSourceSelection) (b model.EdgeRouteBundle, p routePublicationMetadata, etag string, err error) {
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return b, p, "", fmt.Errorf("private current read: HTTP %d", resp.StatusCode)
+	}
+	etag = resp.Header.Get("ETag")
+	if digest, err := strconv.Unquote(etag); err != nil || !edgeRouteDigestPattern.MatchString(digest) || strconv.Quote(digest) != etag {
+		return b, p, "", errors.New("private current read lacks a strong publication digest")
+	}
+	b, p, err = s.readVerifiedPublication(resp, sel, time.Now().UTC())
+	if err != nil {
+		return b, p, "", err
+	}
 	wire, err := json.Marshal(b)
 	if err != nil || etag != strconv.Quote(fmt.Sprintf("sha256:%x", sha256.Sum256(wire))) {
-		return nil, errors.New("private publication digest does not match the signed bytes")
+		return b, p, "", errors.New("private publication digest does not match the signed bytes")
 	}
-	if err = s.validateRouteBundleSourceSelection(sel); err != nil {
-		return nil, err
-	}
-	if _, err = s.applyCaddyConfigOnly(ctx, b); err != nil {
+	return b, p, etag, nil
+}
+
+func (s *Service) checkPrivatePrewarmPublication(ctx context.Context, hosts []string, b model.EdgeRouteBundle, p routePublicationMetadata) (*PrivatePrewarmResult, error) {
+	if _, err := s.applyCaddyConfigOnly(ctx, b); err != nil {
 		return nil, err
 	}
 	out := &PrivatePrewarmResult{Node: s.Config.EdgeID, Source: s.Config.EdgeReleaseEpoch, Image: s.physicalImageDigest(), Predecessor: *s.RouteBundleSource.PrewarmPredecessor, Bundle: b.Version, TLS: map[string]string{}}
@@ -200,28 +249,11 @@ func (s *Service) CheckPrivatePrewarm(ctx context.Context, hosts []string) (*Pri
 		out.TLS[h] = fmt.Sprintf("%x", sha256.Sum256(state.PeerCertificates[0].Raw))
 	}
 	dialer := &net.Dialer{}
-	if out.OriginTCP, err = s.prewarmOriginTCP(ctx, b, dialer.DialContext); err != nil {
-		return nil, err
-	}
-	// Verify the group did not replace this publication during local apply
-	// and handshakes. A 304 is usable only with the original signed facts.
-	check := req.Clone(ctx)
-	check.Header.Set("If-None-Match", etag)
-	last, err := s.RouteBundleHTTPClient.Do(check)
+	origin, err := s.prewarmOriginTCP(ctx, b, dialer.DialContext)
 	if err != nil {
 		return nil, err
 	}
-	defer last.Body.Close()
-	current, err := routePublicationFromResponse(last.Header, b, s.Config.EdgeGroupID)
-	if last.StatusCode != http.StatusNotModified || last.Header.Get("ETag") != etag || err != nil || current != p {
-		return nil, errors.New("private group publication changed during validation")
-	}
-	if err = s.verifyBundle(b, time.Now().UTC()); err != nil {
-		return nil, err
-	}
-	if err = s.validateRouteBundleSourceSelection(sel); err != nil {
-		return nil, err
-	}
+	out.OriginTCP = origin
 	return out, nil
 }
 

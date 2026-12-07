@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -102,7 +103,7 @@ func TestPrivatePrewarmChecksExactOriginWithoutBusinessDispatch(t *testing.T) {
 }
 
 func TestPrivatePrewarmTLSAndEndFences(t *testing.T) {
-	for _, mode := range []string{"good", "startup refused", "identity denied", "untrusted TLS", "publication changed", "activation changed"} {
+	for _, mode := range []string{"good", "startup refused", "identity denied", "untrusted TLS", "publication changed", "activation changed", "authenticated advance", "continuing advances", "replayed publication", "different recovery epoch", "wrong digest"} {
 		t.Run(mode, func(t *testing.T) {
 			group, node, source := "edge-group-fixture", "node-test", strings.Repeat("d", 40)
 			image := "registry.example.test/worker@sha256:" + strings.Repeat("e", 64)
@@ -122,29 +123,61 @@ func TestPrivatePrewarmTLSAndEndFences(t *testing.T) {
 			tlsServer := httptest.NewTLSServer(http.NotFoundHandler())
 			defer tlsServer.Close()
 			host := tlsServer.Certificate().DNSNames[0]
-			b := signedEdgeControlTestBundle(group, "current", 5, 2, keyID, key)
-			b.Routes[0].Hostname = host
-			b = bundleauth.SignEdgeRouteBundleWithKeyring(b, bundleauth.NewKeyring(string(key), keyID, "", "", nil), 30*time.Minute)
-			wire, err := json.Marshal(b)
-			if err != nil {
-				t.Fatal(err)
+			var bundles [5]model.EdgeRouteBundle
+			var wires [5][]byte
+			var etags [5]string
+			for i := range bundles {
+				seq, epoch := uint64(5+i), uint64(2)
+				if i > 0 && mode == "different recovery epoch" {
+					epoch = 3
+				}
+				if i > 0 && mode == "replayed publication" {
+					seq = 4
+				}
+				b := signedEdgeControlTestBundle(group, "current", seq, epoch, keyID, key)
+				b.Routes[0].Hostname = host
+				if i > 0 {
+					// A changed Caddy projection must also be reapplied; merely
+					// changing the signed sequence leaves the Caddy config intact.
+					other := b.Routes[0]
+					other.Hostname = fmt.Sprintf("successor-%d.example.test", i)
+					b.Routes = append(b.Routes, other)
+				}
+				b = bundleauth.SignEdgeRouteBundleWithKeyring(b, bundleauth.NewKeyring(string(key), keyID, "", "", nil), 30*time.Minute)
+				wire, err := json.Marshal(b)
+				if err != nil {
+					t.Fatal(err)
+				}
+				bundles[i], wires[i], etags[i] = b, wire, strconv.Quote(fmt.Sprintf("sha256:%x", sha256.Sum256(wire)))
 			}
-			etag := strconv.Quote(fmt.Sprintf("sha256:%x", sha256.Sum256(wire)))
+			sequence := 0
 			authority := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != "GET" || r.URL.Path != edgeControlBundlePath {
 					t.Error("not a read of current")
 				}
-				w.Header().Set("ETag", etag)
+				if (mode == "continuing advances" || sequence == 0 && (mode == "authenticated advance" || mode == "replayed publication" || mode == "different recovery epoch" || mode == "wrong digest")) && r.Header.Get("If-None-Match") == etags[sequence] {
+					sequence++
+				}
+				w.Header().Set("ETag", etags[sequence])
 				w.Header().Set(edgeControlGroupHeader, group)
 				w.Header().Set(edgeControlGenerationHeader, "current")
-				w.Header().Set(edgeControlPublicationHeader, "5")
+				w.Header().Set(edgeControlPublicationHeader, strconv.Itoa(5+sequence))
 				w.Header().Set(edgeControlRecoveryEpochHeader, "2")
-				if r.Header.Get("If-None-Match") == etag {
+				if sequence > 0 && mode == "replayed publication" {
+					w.Header().Set(edgeControlPublicationHeader, "4")
+				}
+				if sequence > 0 && mode == "different recovery epoch" {
+					w.Header().Set(edgeControlRecoveryEpochHeader, "3")
+				}
+				if sequence > 0 && mode == "wrong digest" {
+					w.Header().Set("ETag", etags[0])
+				}
+				if r.Header.Get("If-None-Match") == etags[sequence] {
 					if mode == "publication changed" {
 						w.Header().Set(edgeControlPublicationHeader, "6")
 					}
 					if mode == "activation changed" {
-						_, err := edgegroupfront.ApplyActivationCAS(path, edgegroupfront.ActivationCASRequest{GroupID: group, ExpectedGeneration: 1, ExpectedSlot: "b", TargetSlot: "a", BundleGeneration: b.Version, WorkerSourceCommit: source, WorkerImageDigest: strings.Split(image, "@")[1], Operation: edgegroupfront.ActivationOperationPromote, Reason: "local fixture activation"}, time.Now().UTC())
+						_, err := edgegroupfront.ApplyActivationCAS(path, edgegroupfront.ActivationCASRequest{GroupID: group, ExpectedGeneration: 1, ExpectedSlot: "b", TargetSlot: "a", BundleGeneration: bundles[0].Version, WorkerSourceCommit: source, WorkerImageDigest: strings.Split(image, "@")[1], Operation: edgegroupfront.ActivationOperationPromote, Reason: "local fixture activation"}, time.Now().UTC())
 						if err != nil {
 							t.Error(err)
 						}
@@ -152,13 +185,15 @@ func TestPrivatePrewarmTLSAndEndFences(t *testing.T) {
 					w.WriteHeader(304)
 					return
 				}
-				_, _ = w.Write(wire)
+				_, _ = w.Write(wires[sequence])
 			}))
 			defer authority.Close()
+			var localApplies atomic.Int32
 			admin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != "POST" || r.URL.Path != "/load" {
 					t.Error("unexpected local Caddy request")
 				}
+				localApplies.Add(1)
 			}))
 			defer admin.Close()
 			s := NewServiceWithRouteBundleSource(config.EdgeConfig{EdgeID: node, EdgeGroupID: group, EdgeInstanceUID: "pod-test", EdgeSlot: "a", EdgeReleaseEpoch: source, CaddyEnabled: true, CaddyAdminURL: admin.URL, CaddyListenAddr: tlsServer.Listener.Addr().String(), CaddyProxyListenAddr: "127.0.0.1:38081", CaddyTLSMode: caddyTLSModeSharedOnly, CaddyDataDir: dir, CaddySharedTLSEnabled: true}, RouteBundleSourceConfig{URL: authority.URL + edgeControlBundlePath, CandidateURL: authority.URL + edgeControlCandidateBundlePath, TokenFile: token, VerifierKeyringFile: keyfile, ReporterImageRef: &image, ActivationStateFile: path, PrewarmPredecessor: &pin}, nil)
@@ -179,8 +214,12 @@ func TestPrivatePrewarmTLSAndEndFences(t *testing.T) {
 				s.caddyImportedTLSRoots.AddCert(tlsServer.Certificate())
 			}
 			out, err := s.CheckPrivatePrewarm(t.Context(), []string{host})
-			if mode == "good" || mode == "startup refused" {
-				if err != nil || out == nil || out.TLS[host] != fmt.Sprintf("%x", sha256.Sum256(tlsServer.Certificate().Raw)) {
+			if mode == "good" || mode == "startup refused" || mode == "authenticated advance" {
+				want := 0
+				if mode == "authenticated advance" {
+					want = 1
+				}
+				if err != nil || out == nil || out.Bundle != bundles[want].Version || localApplies.Load() != int32(want+1) || out.TLS[host] != fmt.Sprintf("%x", sha256.Sum256(tlsServer.Certificate().Raw)) {
 					t.Fatal(out, err)
 				}
 				return
@@ -190,6 +229,12 @@ func TestPrivatePrewarmTLSAndEndFences(t *testing.T) {
 			}
 			if err == nil || out != nil {
 				t.Fatal("unsafe private result", out, err)
+			}
+			if mode == "continuing advances" && (calls != 5 || localApplies.Load() != 4) {
+				t.Fatal("continuous advances did not stop at the bounded budget", calls, localApplies.Load())
+			}
+			if (mode == "replayed publication" || mode == "publication changed" || mode == "different recovery epoch" || mode == "wrong digest") && (calls != 2 || localApplies.Load() != 1) {
+				t.Fatal("invalid successor was retried or applied", calls, localApplies.Load())
 			}
 		})
 	}
