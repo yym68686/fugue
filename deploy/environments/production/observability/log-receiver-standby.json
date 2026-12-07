@@ -2,7 +2,7 @@
   "schema": "fugue-log-receiver-standby/v1",
   "receiver": "fugue-telemetry-log-receiver-01",
   "namespace": "fg-fugue-log-receiver-canary-01",
-  "run": 2,
+  "run": 3,
   "sourceCommit": "cf4db285cd41a9b95eedf8696a197afb1cf44482",
   "image": "ghcr.io/yym68686/fugue-telemetry-agent@sha256:0ee99241184b0a2113207512c1e70b5759876a7b8a2dd007db0d6ad5e6ff0102"
 }
