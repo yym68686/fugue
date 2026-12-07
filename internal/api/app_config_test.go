@@ -1860,8 +1860,18 @@ func TestPatchAppPersistentStorageWriterPolicyPreservesExistingClaim(t *testing.
 		t.Run(tc.name, func(t *testing.T) {
 			st, server, key, app := setupAppConfigTestServer(t, model.AppSpec{
 				Image: "registry.example/app:stable", Ports: []int{8080},
-				Replicas: tc.replicas, RuntimeID: "runtime_managed_shared", PersistentStorage: storage,
+				Replicas: 1, RuntimeID: "runtime_managed_shared", PersistentStorage: storage,
 			})
+			if tc.replicas == 0 {
+				replicas := 0
+				if _, err := st.CreateOperation(model.Operation{
+					Type: model.OperationTypeScale, TenantID: app.TenantID, AppID: app.ID,
+					DesiredReplicas: &replicas,
+				}); err != nil {
+					t.Fatalf("request stop: %v", err)
+				}
+				completeNextManagedOperation(t, st)
+			}
 			response := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, key,
 				map[string]any{"persistent_storage": map[string]string{"writer_policy": model.AppStorageWriterPolicyExclusive}})
 			if response.Code != tc.wantStatus {
