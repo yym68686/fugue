@@ -175,6 +175,8 @@ func runCheckpointMaintenance(ctx context.Context, cfg observability.Config, arg
 		return observability.RestoreKubernetesLogCheckpointToLease(ctx, ns, name, dir)
 	case len(args) == 6 && args[0] == "stage-log-checkpoint-cohort-seed":
 		return observability.StageKubernetesLogCheckpointCohortSeed(ctx, ns, name, dir, args[1], args[2], args[3], args[4], args[5], scope...)
+	case len(args) == 6 && args[0] == "stage-drained-log-checkpoint-cohort-seed":
+		return observability.StageDrainedKubernetesLogCheckpointCohortSeed(ctx, cfg, args[1], args[2], args[3], args[4], args[5], scope...)
 	case len(args) == 9 && args[0] == "prepare-log-checkpoint-receiver":
 		return observability.PrepareKubernetesLogCheckpointReceiver(ctx, ns, name, dir, args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], scope...)
 	case len(args) == 10 && args[0] == "import-log-checkpoint-receiver":

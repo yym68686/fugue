@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -137,6 +138,65 @@ func TestLogCheckpointCohortSeedPublishesOnePrivateSlot(t *testing.T) {
 	}
 	if _, err := decodeCohortSeed(newRaw, binding); err == nil {
 		t.Fatal("read another node incarnation's progress as the original binding")
+	}
+}
+
+func TestLogCheckpointSeedRequiresDrainedRetainedJournal(t *testing.T) {
+	ctx := t.Context()
+	lease, owner, _, binding := cohortSeedFixture(t, time.Now().UTC())
+	journal := filepath.Join(owner.directory, "journal")
+	const budget = 8 << 20
+	seed := filepath.Join(owner.directory, cohortSeedFilename(binding))
+	assertNoSeed := func(dir string, want string) {
+		t.Helper()
+		err := owner.stageDrainedCohortSeed(ctx, binding, dir, budget)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("staging should fail with %q: %v", want, err)
+		}
+		if _, err := os.Stat(seed); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("rejected staging left a visible seed: %v", err)
+		}
+	}
+	assertNoSeed(owner.directory, "original retained journal")
+	assertNoSeed(journal, "verify predecessor journal drain")
+	if _, err := os.Stat(journal); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("staging fabricated an empty journal: %v", err)
+	}
+	if err := os.Mkdir(journal, 0700); err != nil {
+		t.Fatal(err)
+	}
+	spool, err := openLogSpool(journal, budget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNoSeed(journal, "verify predecessor journal drain")
+	if err := errors.Join(spool.append([]byte("[]")), spool.close()); err != nil {
+		t.Fatal(err)
+	}
+	assertNoSeed(journal, "unconfirmed predecessor journal batches")
+	spool, err = openLogSpool(journal, budget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, _, err := spool.head()
+	if err != nil || receipt == "" {
+		_ = spool.close()
+		t.Fatalf("missing pending batch: %v", err)
+	}
+	if err := errors.Join(spool.ack(receipt), spool.close()); err != nil {
+		t.Fatal(err)
+	}
+	holder := "replacement"
+	lease.lease.Spec.HolderIdentity = &holder
+	assertNoSeed(journal, "released")
+	holder = ""
+	for range 2 {
+		if err := owner.stageDrainedCohortSeed(ctx, binding, journal, budget); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if lease.lease.ResourceVersion != binding.ResourceVersion {
+		t.Fatal("staging rewrote the predecessor Lease")
 	}
 }
 

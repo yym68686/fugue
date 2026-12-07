@@ -80,7 +80,37 @@ func TestRemoteCohortOnDisposableK3s(t *testing.T) {
 			if strings.HasPrefix(scenario, "scoped-") {
 				b.Scope = "fg-synthetic,fugue-log-cursor-fixture"
 			}
-			if err := source.stageCohortSeed(ctx, b); err != nil {
+			stage := func() error { return source.stageCohortSeed(ctx, b) }
+			if scenario == "scoped-handback" {
+				journal := filepath.Join(source.directory, "journal")
+				if err := os.Mkdir(journal, 0700); err != nil {
+					t.Fatal(err)
+				}
+				const budget = 8 << 20
+				spool, err := openLogSpool(journal, budget)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := errors.Join(spool.append([]byte("[]")), spool.close()); err != nil {
+					t.Fatal(err)
+				}
+				stage = func() error { return source.stageDrainedCohortSeed(ctx, b, journal, budget) }
+				if err := stage(); err == nil {
+					t.Fatal("staged a cohort with an undelivered predecessor batch")
+				}
+				spool, err = openLogSpool(journal, budget)
+				if err != nil {
+					t.Fatal(err)
+				}
+				receipt, _, err := spool.head()
+				if err != nil || receipt == "" {
+					t.Fatalf("missing pending source receipt: %v", err)
+				}
+				if err := errors.Join(spool.ack(receipt), spool.close()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := stage(); err != nil {
 				t.Fatal(err)
 			}
 			seed, err := source.readStagedCohortSeed(b)

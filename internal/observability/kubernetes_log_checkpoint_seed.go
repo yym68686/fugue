@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -266,8 +267,26 @@ func (s *logCheckpoint) readStagedCohortSeed(binding logCheckpointSeedBinding) (
 // neither changes ownership nor starts a collector. Store the result on the
 // retained volume, not stdout or a shared artifact store.
 func StageKubernetesLogCheckpointCohortSeed(ctx context.Context, namespace, name, directory, leaseUID, revision, pointer, nodeName, nodeUID string, scope ...string) error {
+	return stageKubernetesLogCheckpointCohortSeed(ctx, Config{
+		LogCheckpointNamespace: namespace, LogCheckpointName: name, LogCheckpointDirectory: directory,
+	}, false, leaseUID, revision, pointer, nodeName, nodeUID, scope...)
+}
+
+// StageDrainedKubernetesLogCheckpointCohortSeed also requires an exclusive
+// readback of the original retained journal. The running collector's gauges
+// are useful diagnostics but cannot prove that this released frontier has no
+// unconfirmed durable batches.
+func StageDrainedKubernetesLogCheckpointCohortSeed(ctx context.Context, cfg Config, leaseUID, revision, pointer, nodeName, nodeUID string, scope ...string) error {
+	return stageKubernetesLogCheckpointCohortSeed(ctx, cfg, true, leaseUID, revision, pointer, nodeName, nodeUID, scope...)
+}
+
+func stageKubernetesLogCheckpointCohortSeed(ctx context.Context, cfg Config, requireDrained bool, leaseUID, revision, pointer, nodeName, nodeUID string, scope ...string) error {
+	namespace, name, directory := cfg.LogCheckpointNamespace, cfg.LogCheckpointName, cfg.LogCheckpointDirectory
 	if directory == "" {
 		return errors.New("staging a cohort seed requires the retained checkpoint directory")
+	}
+	if requireDrained && !validLogHandoffSpool(directory, cfg.KubernetesLogSpoolDirectory, cfg.KubernetesLogSpoolMaxBytes) {
+		return errors.New("staging a drained cohort seed requires the original retained journal")
 	}
 	binding := logCheckpointSeedBinding{
 		LeaseUID: types.UID(leaseUID), ResourceVersion: revision, Pointer: pointer,
@@ -279,11 +298,11 @@ func StageKubernetesLogCheckpointCohortSeed(ctx context.Context, namespace, name
 	if err := binding.validate(); err != nil {
 		return err
 	}
-	cfg, err := rest.InClusterConfig()
+	restConfig, err := rest.InClusterConfig()
 	if err != nil {
 		return err
 	}
-	client, err := coordinationclient.NewForConfig(cfg)
+	client, err := coordinationclient.NewForConfig(restConfig)
 	if err != nil {
 		return err
 	}
@@ -292,6 +311,9 @@ func StageKubernetesLogCheckpointCohortSeed(ctx context.Context, namespace, name
 		return err
 	}
 	store.directory = directory
+	if requireDrained {
+		return store.stageDrainedCohortSeed(ctx, binding, cfg.KubernetesLogSpoolDirectory, cfg.KubernetesLogSpoolMaxBytes)
+	}
 	return store.stageCohortSeed(ctx, binding)
 }
 
@@ -301,6 +323,38 @@ func (s *logCheckpoint) stageCohortSeed(ctx context.Context, binding logCheckpoi
 		return err
 	}
 	defer unlock()
+	return s.stageCohortSeedLocked(ctx, binding)
+}
+
+func (s *logCheckpoint) stageDrainedCohortSeed(ctx context.Context, binding logCheckpointSeedBinding, journal string, budget int64) error {
+	if !validLogHandoffSpool(s.directory, journal, budget) {
+		return errors.New("staging a drained cohort seed requires the original retained journal")
+	}
+	unlock, err := s.lockCheckpointDirectory()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	spool, err := openLogSpool(journal, budget)
+	if err != nil {
+		return fmt.Errorf("verify predecessor journal drain: %w", err)
+	}
+	defer spool.close()
+	// Keep both locks until publication. A restart also needs to renew the
+	// released Lease before opening the journal, invalidating this binding.
+	if len(spool.batch) != 0 {
+		return errors.New("cannot stage a log cohort with unconfirmed predecessor journal batches")
+	}
+	return s.stageCohortSeedLocked(ctx, binding)
+}
+
+func validLogHandoffSpool(directory, journal string, budget int64) bool {
+	return directory != "" && journal != "" && filepath.IsAbs(journal) &&
+		filepath.Clean(journal) == journal && filepath.Dir(journal) == directory &&
+		budget >= 8<<20 && budget <= 8<<30
+}
+
+func (s *logCheckpoint) stageCohortSeedLocked(ctx context.Context, binding logCheckpointSeedBinding) error {
 	seed, err := s.makeCohortSeedLocked(ctx, binding)
 	if err != nil {
 		return err

@@ -12,6 +12,7 @@ func TestCheckpointMaintenanceRejectsMalformedCommand(t *testing.T) {
 		nil,
 		{"restore-log-checkpoint-to-lease", "extra"},
 		{"stage-log-checkpoint-cohort-seed"},
+		{"stage-drained-log-checkpoint-cohort-seed"},
 		{"prepare-log-checkpoint-receiver"},
 		{"import-log-checkpoint-receiver"},
 		{"withdraw-log-checkpoint-source"},
