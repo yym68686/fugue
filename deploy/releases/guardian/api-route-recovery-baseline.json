@@ -1,0 +1,6 @@
+{
+  "schema": "fugue.api-route-recovery-baseline-request/v1",
+  "revision": "f3432b103505a3bca335c61c1a459fd6001e2854",
+  "image": "ghcr.io/yym68686/fugue-api@sha256:273c508e364e274cbf656ca519843482b85da4ee0693f0ce17821863bef61d6c",
+  "request": 1
+}
