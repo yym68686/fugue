@@ -2844,12 +2844,13 @@ func TestObservationIssuerBindingReadAndConditionalRollbackAreScoped(t *testing.
 		}
 	}
 	binding := declarativerelease.ResourceIdentity{
-		APIVersion: "v1", Kind: "ConfigMap", Namespace: "fugue-system", Name: "fugue-observation-identity-bindings-r1-worker-v2-standby-1",
+		APIVersion: "v1", Kind: "ConfigMap", Namespace: "fugue-system", Name: "fugue-observation-identity-bindings-r1-worker-v2-standby-5",
 	}
 	if !slices.Contains(bindings, binding) {
 		t.Fatal("production backend admission no longer exercises the new immutable binding")
 	}
 	for _, name := range []string{
+		"fugue-observation-identity-bindings-r1-worker-v2-standby-1",
 		"fugue-observation-identity-bindings-r1-worker-v2-standby-2",
 		"fugue-observation-identity-bindings-r1-worker-v2-standby-3",
 		"fugue-observation-identity-bindings-r1-worker-v2-standby-4",
@@ -2870,7 +2871,7 @@ func TestObservationIssuerBindingReadAndConditionalRollbackAreScoped(t *testing.
 		for _, other := range []declarativerelease.ResourceIdentity{
 			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-r1"},
 			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-bindings-r1-worker-v3"},
-			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-bindings-r1-worker-v2-standby-5"},
+			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-bindings-r1-worker-v2-standby-6"},
 			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-bindings-r1-worker-v2-compare-3"},
 			{APIVersion: "v1", Kind: "ConfigMap", Namespace: binding.Namespace, Name: "fugue-observation-identity-bindings-r1-worker-v2-compare-5"},
 			{APIVersion: "v1", Kind: "ConfigMap", Namespace: "other", Name: binding.Name},
