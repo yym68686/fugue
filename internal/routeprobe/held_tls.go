@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"fugue/internal/proxyproto"
 	"fugue/internal/routeproof"
 )
 
@@ -34,6 +35,16 @@ type HeldTLS struct {
 const heldTLSTimeout = 5 * time.Second
 
 func OpenHeldTLS(ctx context.Context, address netip.AddrPort, host string, roots *x509.CertPool) (*HeldTLS, error) {
+	return openHeldTLS(ctx, address, host, roots, false)
+}
+
+// OpenWorkerTLS connects to the node-local Worker listener that expects the
+// Front's PROXY header. Public ingress probes must use OpenHeldTLS instead.
+func OpenWorkerTLS(ctx context.Context, address netip.AddrPort, host string, roots *x509.CertPool) (*HeldTLS, error) {
+	return openHeldTLS(ctx, address, host, roots, true)
+}
+
+func openHeldTLS(ctx context.Context, address netip.AddrPort, host string, roots *x509.CertPool, worker bool) (*HeldTLS, error) {
 	if !address.IsValid() || address.Port() == 0 || address.Addr().Zone() != "" || address.Addr().IsUnspecified() ||
 		address.Addr().IsMulticast() || host == "" || strings.ContainsAny(host, " /:@?#\\%\r\n\t") {
 		return nil, errors.New("invalid held TLS endpoint")
@@ -43,6 +54,21 @@ func OpenHeldTLS(ctx context.Context, address netip.AddrPort, host string, roots
 	raw, err := (&net.Dialer{}).DialContext(ctx, "tcp", address.String())
 	if err != nil {
 		return nil, err
+	}
+	if worker {
+		deadline, _ := ctx.Deadline()
+		if err := raw.SetWriteDeadline(deadline); err != nil {
+			raw.Close()
+			return nil, err
+		}
+		if _, err := io.WriteString(raw, proxyproto.HeaderV1(raw.LocalAddr(), raw.RemoteAddr())); err != nil {
+			raw.Close()
+			return nil, err
+		}
+		if err := raw.SetWriteDeadline(time.Time{}); err != nil {
+			raw.Close()
+			return nil, err
+		}
 	}
 	conn := tls.Client(raw, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, RootCAs: roots, NextProtos: []string{"http/1.1"}})
 	if err := conn.HandshakeContext(ctx); err != nil {

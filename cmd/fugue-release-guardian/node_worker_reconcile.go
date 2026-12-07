@@ -15,6 +15,7 @@ import (
 
 	"fugue/internal/edgegroupfront"
 	"fugue/internal/releaseguardian"
+	"fugue/internal/routeprobe"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -135,7 +136,7 @@ func (a *frontAuthorityActivator) reconcileNodeWorker(ctx context.Context, store
 		if err := store.EnsureNodeWorkerProjection(ctx, fence); err != nil {
 			return true, "", err
 		}
-		return true, "", a.prepareOrActivateNodeWorker(ctx, store, lease, fence, arm, state)
+		return true, "", a.prepareOrActivateNodeWorker(ctx, store, lease, fence, arm, state, independent, signedArm.RoutePublicationProofDigest)
 	case edgegroupfront.NodeWorkerActivated:
 		if !armed {
 			return true, "", errors.New("node Worker activation has no surviving authorization; preserve the mutation fence")
@@ -195,8 +196,11 @@ func (a *frontAuthorityActivator) reconcileNodeWorker(ctx context.Context, store
 }
 
 func (a *frontAuthorityActivator) prepareOrActivateNodeWorker(ctx context.Context, store *releaseguardian.AuthorityStore, lease *heldAuthorityLease,
-	fence releaseguardian.NodeWorkerFence, arm releaseguardian.NodeWorkerArm, state edgegroupfront.ActivationState) error {
+	fence releaseguardian.NodeWorkerFence, arm releaseguardian.NodeWorkerArm, state edgegroupfront.ActivationState, independent bool, publicationDigest string) error {
 	j := fence.Journal
+	if independent && !exactSHA256Digest(publicationDigest) {
+		return errors.New("independent node Worker arm lacks its exact route publication")
+	}
 	runtime, err := a.observeNodeWorkerRuntime(ctx, j, true, true)
 	if err != nil {
 		return err
@@ -239,7 +243,60 @@ func (a *frontAuthorityActivator) prepareOrActivateNodeWorker(ctx context.Contex
 	if err := a.requireSameNodeWorkerRuntime(ctx, j, state, runtime, true); err != nil {
 		return err
 	}
+	if independent {
+		if err := requireArmedNodeWorkerPublication(ctx, publicationDigest, func(ctx context.Context, candidate bool) (routeprobe.Proof, error) {
+			worker := runtime.prior
+			if candidate {
+				worker = runtime.next
+			}
+			return a.readLocalWorkerActiveProof(ctx, j, worker)
+		}); err != nil {
+			return err
+		}
+		if !a.nodeWorkerConnectionsLive(ctx, runtime, arm.Held) {
+			return errors.New("original TLS connection disappeared while verifying the armed publication")
+		}
+	}
 	return a.nativeNodeWorkerWrite(ctx, lease, fence, runtime, "commit", arm.Deadline, nil)
+}
+
+// A matching response body and a newer valid bundle are not sufficient for
+// commit. The old and new Workers must still serve the exact signed route
+// publication on which the independent observer armed its retained socket.
+func requireArmedNodeWorkerPublication(ctx context.Context, want string, read func(context.Context, bool) (routeprobe.Proof, error)) error {
+	if !exactSHA256Digest(want) {
+		return errors.New("independent node Worker arm lacks its exact route publication")
+	}
+	for _, candidate := range []bool{false, true} {
+		proof, err := read(ctx, candidate)
+		if err != nil {
+			return errors.Join(errors.New("node Worker publication could not be verified before commit"), err)
+		}
+		got, err := nodeWorkerPublicationDigest(proof)
+		if err != nil || got != want {
+			return errors.Join(errors.New("node Worker publication changed after the independent arm; serving selection preserved"), err)
+		}
+	}
+	return nil
+}
+
+func (a *frontAuthorityActivator) readLocalWorkerActiveProof(ctx context.Context, j edgegroupfront.NodeWorkerJournal, worker nodeWorkerProcess) (routeprobe.Proof, error) {
+	listener, err := nodeWorkerLocalCanaryListener(j, worker)
+	if err != nil {
+		return routeprobe.Proof{}, err
+	}
+	address, err := netip.ParseAddrPort(listener)
+	if err != nil {
+		return routeprobe.Proof{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	socket, err := routeprobe.OpenWorkerTLS(ctx, address, a.config.RouteHost, candidateTLSRootCAs)
+	if err != nil {
+		return routeprobe.Proof{}, err
+	}
+	defer socket.Close()
+	return socket.ActiveProof(ctx, a.config.RoutePath, j.Recipient.Node, j.Recipient.Group)
 }
 
 func (a *frontAuthorityActivator) checkNodeWorkerProjection(ctx context.Context, j edgegroupfront.NodeWorkerJournal, runtime nodeWorkerRuntime) error {

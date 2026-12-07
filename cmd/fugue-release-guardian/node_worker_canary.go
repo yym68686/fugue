@@ -146,11 +146,7 @@ func witnessNodeWorkerCutover(observation context.Context, store *releaseguardia
 	}
 	proof := func(socket *routeprobe.HeldTLS) (routeprobe.Proof, error) {
 		r, err := socket.ActiveProof(observation, probe.Path, j.Recipient.Node, j.Recipient.Group)
-		r.CheckedAt, r.ValidUntil = time.Time{}, time.Time{}
-		// Dispatch evidence has its own observation time. It isn't the
-		// identity of the signed publication and can advance per socket.
-		r.OriginDispatch = nil
-		return r, err
+		return nodeWorkerPublicationIdentity(r), err
 	}
 	oldAddr := netip.AddrPortFrom(addr, j.PredecessorHTTPSPort()).String()
 	newAddr := netip.AddrPortFrom(addr, j.CandidateHTTPSPort()).String()
@@ -167,7 +163,7 @@ func witnessNodeWorkerCutover(observation context.Context, store *releaseguardia
 	if err != nil {
 		return err
 	}
-	referenceWire, err := json.Marshal(reference)
+	publicationDigest, err := nodeWorkerPublicationDigest(reference)
 	if err != nil {
 		return err
 	}
@@ -191,7 +187,7 @@ func witnessNodeWorkerCutover(observation context.Context, store *releaseguardia
 	evidence := releaseguardian.NodeWorkerCanaryEvidence{
 		KeyID: probe.KeyID, Group: j.Recipient.Group, FenceUID: string(fence.UID),
 		PlanDigest: fence.PlanDigest, JournalDigest: j.Digest, RouteDigest: reference.Digest,
-		RoutePublicationProofDigest: shaDigest(referenceWire),
+		RoutePublicationProofDigest: publicationDigest,
 	}
 	armEvidence := evidence
 	armEvidence.Arm = &releaseguardian.NodeWorkerArm{Schema: releaseguardian.NodeWorkerArmSchema, JournalDigest: j.Digest, Held: held, OpenedAt: opened, Deadline: deadline}
@@ -301,6 +297,24 @@ func witnessNodeWorkerCutover(observation context.Context, store *releaseguardia
 		}
 	}
 	return errors.New("independent node Worker probe did not witness cutover before the arm expired")
+}
+
+func nodeWorkerPublicationIdentity(p routeprobe.Proof) routeprobe.Proof {
+	p.CheckedAt, p.ValidUntil = time.Time{}, time.Time{}
+	// Dispatch evidence changes per request, not per publication.
+	p.OriginDispatch = nil
+	return p
+}
+
+func nodeWorkerPublicationDigest(p routeprobe.Proof) (string, error) {
+	if p.Digest == "" || p.Version == "" || p.TrafficRelease == nil {
+		return "", errors.New("node Worker did not prove an active route publication")
+	}
+	wire, err := json.Marshal(nodeWorkerPublicationIdentity(p))
+	if err != nil {
+		return "", err
+	}
+	return shaDigest(wire), nil
 }
 
 func nodeWorkerCanaryOnCandidate(state nodeWorkerFrontHealth, j edgegroupfront.NodeWorkerJournal, target string) bool {

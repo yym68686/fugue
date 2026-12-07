@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -71,13 +72,42 @@ func TestNodeWorkerRehearsalSubmitter(t *testing.T) {
 
 type rehearsalIngressKey struct{}
 
+type rehearsalWorkerListener struct {
+	net.Listener
+}
+
+type rehearsalWorkerConn struct {
+	net.Conn
+	reader *bufio.Reader
+}
+
+func (c rehearsalWorkerConn) Read(p []byte) (int, error) { return c.reader.Read(p) }
+
+func (l rehearsalWorkerListener) Accept() (net.Conn, error) {
+	for {
+		conn, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		reader := bufio.NewReaderSize(conn, 128)
+		_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+		line, err := reader.ReadSlice('\n')
+		if err != nil || !strings.HasPrefix(string(line), "PROXY TCP4 ") {
+			_ = conn.Close()
+			continue
+		}
+		_ = conn.SetReadDeadline(time.Time{})
+		return rehearsalWorkerConn{Conn: conn, reader: reader}, nil
+	}
+}
+
 // Run the production observer and native Front CAS against real, local TLS
 // sockets. Kubernetes, the ingress listeners and the route metadata are
 // disposable fixtures; no production receipt or deployment is created.
 func TestIndependentNodeWorkerWitnessSurvivesRunnerTermination(t *testing.T) {
 	for _, physical := range []string{"fixed", "overlap"} {
 		t.Run(physical, func(t *testing.T) {
-			for _, outcome := range []string{"verified", "lost_socket", "replaced_publication"} {
+			for _, outcome := range []string{"verified", "lost_socket", "replaced_publication", "publication_changed_before_commit"} {
 				t.Run(outcome, func(t *testing.T) {
 					rehearseNodeWorkerRunnerTermination(t, outcome, physical == "overlap")
 				})
@@ -226,6 +256,7 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 	}
 	if realFront {
 		cfg.HTTPMode = edgegroupfront.HTTPModeDisabled
+		cfg.ProxyProtocol = true
 		cfg.HTTPSListenAddr = freeRehearsalAddress(t)
 		for cfg.HealthAddr == "" || cfg.HealthAddr == cfg.HTTPSListenAddr {
 			cfg.HealthAddr = freeRehearsalAddress(t)
@@ -353,7 +384,7 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 			if err != nil {
 				t.Fatal(err)
 			}
-			s.Listener = l
+			s.Listener = rehearsalWorkerListener{l}
 		}
 		s.Config.ConnContext = func(c context.Context, socket net.Conn) context.Context {
 			if realFront {
@@ -527,6 +558,39 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 	}
 	if outcome == "replaced_publication" {
 		replaced.Store(true)
+	}
+	if outcome != "lost_socket" && outcome != "replaced_publication" {
+		if outcome == "publication_changed_before_commit" {
+			replaced.Store(true)
+		}
+		err := requireArmedNodeWorkerPublication(ctx, arm.RoutePublicationProofDigest, func(ctx context.Context, candidate bool) (routeprobe.Proof, error) {
+			address := pub.Listener.Addr().String()
+			if candidate {
+				address = aux.Listener.Addr().String()
+			}
+			open := routeprobe.OpenHeldTLS
+			if realFront {
+				open = routeprobe.OpenWorkerTLS
+			}
+			socket, err := open(ctx, netip.MustParseAddrPort(address), host, roots)
+			if err != nil {
+				return routeprobe.Proof{}, err
+			}
+			defer socket.Close()
+			return socket.ActiveProof(ctx, probe.Path, node, group)
+		})
+		if outcome == "publication_changed_before_commit" {
+			state, readErr := current()
+			if err == nil || readErr != nil || j.Progress(state) != edgegroupfront.NodeWorkerPending {
+				t.Fatalf("changed publication did not preserve serving selection: gate=%v state=%+v read=%v", err, state, readErr)
+			}
+			cancel()
+			<-finished
+			return
+		}
+		if err != nil {
+			t.Fatalf("matching publication was rejected: %v", err)
+		}
 	}
 	write("commit")
 	if outcome != "verified" {
