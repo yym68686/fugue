@@ -87,6 +87,15 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(plan.select(code, self.commit()),
                          {key: key == "postgres_cold_synthetic" for key in self.outputs})
 
+    def test_log_courier_probe_requires_an_explicit_production_declaration(self):
+        self.write("scripts/verify_log_courier_route.sh", {"changed": True})
+        self.write("scripts/log_courier_probe_objects.jq", {"changed": True})
+        code = self.commit()
+        self.assertEqual(plan.select(self.base, code), dict.fromkeys(self.outputs, False))
+        self.write(plan.OBSERVABILITY + "log-courier-probe.json", {"run": 1})
+        self.assertEqual(plan.select(code, self.commit()),
+                         {key: key == "observability_configuration" for key in self.outputs})
+
     def test_runner_only_tests_or_reader_barriers_do_not_select_production_mutations(self):
         for path in ('scripts/test_reconcile_app_tcp_transport.py',
                      'scripts/app_tcp_transport_ci.sh',

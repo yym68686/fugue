@@ -1,0 +1,8 @@
+{
+  "schema": "fugue-log-courier-probe/v1",
+  "run": 1,
+  "source": {"name": "ovhuswestagent", "uid": "cdf445bc-f2e2-4332-a846-c0c3d7340f10"},
+  "receiver": {"name": "ns101351", "uid": "f2c29b3a-155c-4a9b-a8de-16d167056075"},
+  "sourceCommit": "b18ba183b0f65a04abb2444b569e37f6c807bbb0",
+  "image": "ghcr.io/yym68686/fugue-telemetry-agent@sha256:c43b64bf39de73e32ba236a8c404401e03c9836f8d54633985b035d64b9c013a"
+}

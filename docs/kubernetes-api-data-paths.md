@@ -144,6 +144,14 @@ is bounded to one capsule and a two-minute lifetime. Do not enable the new
 reader until the release jobs and both directions have been rehearsed on
 separate nodes.
 
+`log-courier-probe.json` verifies the two declared production nodes and the
+incumbent image digest, runs both directions with distinct per-direction
+mTLS identities, and compares exact synthetic capsule bytes on the receiving
+Pod. It uses a temporary namespace with four tokenless, bounded Pods, no
+Service, and no host or persistent volume. Its receipt proves only that the
+private data path works in both directions. It does not read a live cursor,
+check an ownership transition, or select a receiver.
+
 `activate-log-checkpoint-receiver` takes the same arguments as preparation.
 It requires the stopped, explicitly released predecessor at the exact
 seeded revision and an explicitly unowned prepared receiver. It first CAS
