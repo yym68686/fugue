@@ -50,6 +50,7 @@ type Body struct {
 	key           [32]byte
 	content       map[string]any
 	canonicalHash string
+	canonicalJSON []byte
 	fingerprint   [32]byte
 	bytes         int
 	fingerprintOK bool
@@ -167,8 +168,8 @@ func (c *platformContentCache) putEntry(candidate Body) {
 	}
 	c.entries[key] = c.lru.PushFront(candidate)
 	c.bytes += size
-	if c == platformContentDecodings && candidate.content != nil && (candidate.canonicalHash != "" || candidate.fingerprintOK) {
-		platformsafety.RegisterImmutableContentMetadata(candidate.content, candidate.canonicalHash, candidate.fingerprint, candidate.fingerprintOK)
+	if c == platformContentDecodings && candidate.content != nil && (candidate.canonicalHash != "" || candidate.fingerprintOK || len(candidate.canonicalJSON) > 0) {
+		platformsafety.RegisterImmutableContentMetadata(candidate.content, candidate.canonicalHash, candidate.canonicalJSON, candidate.fingerprint, candidate.fingerprintOK)
 	}
 	for _, old := range evicted {
 		platformsafety.UnregisterImmutableContentHash(old)

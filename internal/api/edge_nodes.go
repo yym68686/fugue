@@ -1081,6 +1081,13 @@ func edgeNodeQualityRouteKey(sample model.EdgePerformanceSample) string {
 }
 
 func (s *Server) enrichEdgeHeartbeatFromClusterNode(ctx context.Context, req edgeHeartbeatRequest) edgeHeartbeatRequest {
+	if strings.TrimSpace(req.Region) != "" &&
+		strings.TrimSpace(req.Country) != "" &&
+		strings.TrimSpace(req.PublicIPv4) != "" &&
+		strings.TrimSpace(req.PublicIPv6) != "" &&
+		strings.TrimSpace(req.MeshIP) != "" {
+		return req
+	}
 	endpoint := s.discoverClusterNodeEndpoint(ctx, req.EdgeID)
 	if strings.TrimSpace(req.Region) == "" {
 		req.Region = endpoint.Region

@@ -547,6 +547,9 @@ func containsDesiredObject(current, desired any) bool {
 		}
 		return true
 	case []any:
+		if len(expected) == 0 && current == nil {
+			return true
+		}
 		actual, ok := current.([]any)
 		if !ok || len(actual) != len(expected) {
 			return false

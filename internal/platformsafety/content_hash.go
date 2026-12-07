@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"hash"
 	"math"
@@ -28,6 +29,7 @@ var immutableContentHashes = newImmutableHashRegistry()
 
 type immutableContentEntry struct {
 	canonicalHash string
+	canonicalJSON []byte
 	fingerprint   [32]byte
 	fingerprintOK bool
 }
@@ -47,29 +49,62 @@ func CanonicalContentHash(content map[string]any) string {
 	return canonicalArtifactContentHash(content)
 }
 
+// CanonicalContentJSONAndHash computes the deterministic encoding/json bytes and
+// corresponding sha256 content hash in a single pass.
+func CanonicalContentJSONAndHash(content map[string]any) ([]byte, string) {
+	if content == nil {
+		return nil, ""
+	}
+	payload, err := json.Marshal(content)
+	if err != nil {
+		return nil, ""
+	}
+	sum := sha256.Sum256(payload)
+	return payload, "sha256:" + hex.EncodeToString(sum[:])
+}
+
 // RegisterImmutableContentHash binds a precomputed canonical JSON hash to a
 // private immutable map owned by the content cache. Callers must call
 // UnregisterImmutableContentHash when evicting that map from the cache, and
 // must never mutate the registered map.
 func RegisterImmutableContentHash(content map[string]any, digest string) {
-	RegisterImmutableContentMetadata(content, digest, [32]byte{}, false)
+	RegisterImmutableContentMetadata(content, digest, nil, [32]byte{}, false)
 }
 
-// RegisterImmutableContentMetadata binds precomputed canonical JSON hash and
-// typed-tree fingerprint metadata to a private immutable map owned by the
-// content cache. Callers must unregister on eviction and never mutate the map.
-func RegisterImmutableContentMetadata(content map[string]any, digest string, fingerprint [32]byte, fingerprintOK bool) {
-	if content == nil || (digest == "" && !fingerprintOK) {
+// RegisterImmutableContentMetadata binds precomputed canonical JSON hash,
+// optional canonical JSON bytes, and typed-tree fingerprint metadata to a
+// private immutable map owned by the content cache. Callers must unregister on
+// eviction and never mutate the map.
+func RegisterImmutableContentMetadata(content map[string]any, digest string, canonicalJSON []byte, fingerprint [32]byte, fingerprintOK bool) {
+	if content == nil || (digest == "" && !fingerprintOK && len(canonicalJSON) == 0) {
 		return
 	}
 	ptr := reflect.ValueOf(content).Pointer()
 	immutableContentHashes.mu.Lock()
 	immutableContentHashes.byPtr[ptr] = immutableContentEntry{
 		canonicalHash: digest,
+		canonicalJSON: canonicalJSON,
 		fingerprint:   fingerprint,
 		fingerprintOK: fingerprintOK,
 	}
 	immutableContentHashes.mu.Unlock()
+}
+
+// LookupImmutableContentJSON returns the precomputed deterministic encoding/json
+// bytes for a private immutable map owned by the artifact content cache.
+// Callers MUST treat the returned slice as strictly read-only.
+func LookupImmutableContentJSON(content map[string]any) ([]byte, bool) {
+	if content == nil {
+		return nil, false
+	}
+	ptr := reflect.ValueOf(content).Pointer()
+	immutableContentHashes.mu.RLock()
+	entry, ok := immutableContentHashes.byPtr[ptr]
+	immutableContentHashes.mu.RUnlock()
+	if !ok || len(entry.canonicalJSON) == 0 {
+		return nil, false
+	}
+	return entry.canonicalJSON, true
 }
 
 // UnregisterImmutableContentHash removes a previously registered immutable map

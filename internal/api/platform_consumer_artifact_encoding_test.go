@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"fugue/internal/model"
+	"fugue/internal/platformsafety"
 )
 
 func TestAssignedArtifactContentCodingPreservesEntireEnvelope(t *testing.T) {
@@ -102,5 +103,38 @@ func TestAssignedDNSArtifactGoTransportAndContention(t *testing.T) {
 				t.Fatal("transport hid or changed an assigned representation", err, resp.Uncompressed, busy)
 			}
 		}()
+	}
+}
+
+func TestConsumerArtifactResponsePayloadMatchesModelByteForByte(t *testing.T) {
+	content := map[string]any{"rows": []any{"a", "b"}, "nested": map[string]any{"k": float64(42)}}
+	rawJSON, hash := platformsafety.CanonicalContentJSONAndHash(content)
+	platformsafety.RegisterImmutableContentMetadata(content, hash, rawJSON, [32]byte{1}, true)
+	defer platformsafety.UnregisterImmutableContentHash(content)
+
+	value := consumerArtifactLookup{
+		Artifact: model.PlatformArtifact{
+			ID:           "art_1",
+			ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle,
+			ScopeKey:     "global",
+			Generation:   "gen_1",
+			Status:       model.PlatformArtifactStatusValidated,
+			ContentHash:  hash,
+			Content:      content,
+			Metadata:     map[string]string{"k": "v"},
+		},
+		Assignment: model.PlatformConsumerAssignment{ExpectedConsumerSetID: "set_1", Revision: 2},
+		Release:    model.PlatformArtifactRelease{ID: "rel_1", FencingToken: 7},
+	}
+	want, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(consumerArtifactResponsePayload(value))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(want, got) {
+		t.Fatalf("byte mismatch:\nwant=%s\ngot=%s", string(want), string(got))
 	}
 }

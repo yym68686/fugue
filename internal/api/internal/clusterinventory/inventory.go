@@ -8,9 +8,9 @@ import (
 )
 
 const (
-	FreshFor     = 30 * time.Second
+	FreshFor     = 90 * time.Second
 	maxStaleness = 5 * time.Minute
-	warmInterval = 25 * time.Second
+	warmInterval = 75 * time.Second
 	snapshotKey  = "inventory"
 )
 

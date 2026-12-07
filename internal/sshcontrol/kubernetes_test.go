@@ -109,3 +109,31 @@ func TestKubernetesSecretPublicationFencesIdentityAndGeneration(test *testing.T)
 		test.Fatal("controller adopted another tenant's resource", err)
 	}
 }
+
+func TestContainsDesiredObjectTreatsOmittedEmptySliceAsEqual(test *testing.T) {
+	desired := map[string]any{
+		"spec": map[string]any{
+			"policyTypes": []any{"Ingress", "Egress"},
+			"egress":      []any{},
+		},
+	}
+	// Kubernetes API server omits empty slices such as spec.egress: [] on readback.
+	current := map[string]any{
+		"spec": map[string]any{
+			"policyTypes": []any{"Ingress", "Egress"},
+		},
+	}
+	if !containsDesiredObject(current, desired) {
+		test.Fatal("expected omitted empty slice to match desired empty slice")
+	}
+	// Non-empty current slice must still fail when desired is empty.
+	currentNonEmpty := map[string]any{
+		"spec": map[string]any{
+			"policyTypes": []any{"Ingress", "Egress"},
+			"egress":      []any{map[string]any{"to": []any{}}},
+		},
+	}
+	if containsDesiredObject(currentNonEmpty, desired) {
+		test.Fatal("expected non-empty current slice to differ from desired empty slice")
+	}
+}
