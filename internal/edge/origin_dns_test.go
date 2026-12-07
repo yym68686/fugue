@@ -88,12 +88,9 @@ func newOriginDNSTestResolver(t *testing.T, udp, tcp dns.HandlerFunc, delay time
 	if tcp != nil {
 		tcpAddress = startOriginDNSTestServer(t, "tcp", tcp)
 	}
-	var resolverAddress atomic.Pointer[string]
-	return newEdgeOriginServiceResolver(func(ctx context.Context, network, address string) (net.Conn, error) {
-		resolverAddress.CompareAndSwap(nil, &address)
-		if first := *resolverAddress.Load(); address != first {
-			t.Errorf("DNS query escaped the configured resolver: %q vs %q", address, first)
-		}
+	// net.Resolver may try another nameserver from the host's configuration.
+	// Keep all fixture traffic on loopback regardless of that order.
+	return newEdgeOriginServiceResolver(func(ctx context.Context, network, _ string) (net.Conn, error) {
 		if network == "tcp" {
 			if tcpAddress == "" {
 				return nil, errors.New("DNS TCP blocked")
@@ -102,6 +99,48 @@ func newOriginDNSTestResolver(t *testing.T, udp, tcp dns.HandlerFunc, delay time
 		}
 		return (&net.Dialer{}).DialContext(ctx, network, udpAddress)
 	}, delay)
+}
+
+func TestEdgeOriginDNSFallbackUsesSameNameserverAsUDP(t *testing.T) {
+	udp := startOriginDNSTestServer(t, "udp", func(dns.ResponseWriter, *dns.Msg) {})
+	tcp := startOriginDNSTestServer(t, "tcp", func(w dns.ResponseWriter, q *dns.Msg) {
+		answerOriginDNSTestQuery(t, w, q)
+	})
+	for _, server := range []string{"192.0.2.1:53", "192.0.2.2:53"} {
+		t.Run(server, func(t *testing.T) {
+			var calls []string
+			resolver := newEdgeOriginServiceResolver(func(ctx context.Context, network, address string) (net.Conn, error) {
+				calls = append(calls, network+" "+address)
+				target := udp
+				if network == "tcp" {
+					target = tcp
+				}
+				return (&net.Dialer{}).DialContext(ctx, network, target)
+			}, 10*time.Millisecond)
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			conn, err := resolver.Dial(ctx, "udp", server)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			deadline, _ := ctx.Deadline()
+			if err := conn.SetDeadline(deadline); err != nil {
+				t.Fatal(err)
+			}
+			stream := dns.Conn{Conn: conn}
+			q := new(dns.Msg).SetQuestion(edgeTestServiceHost+".", dns.TypeA)
+			if err := stream.WriteMsg(q); err != nil {
+				t.Fatal(err)
+			}
+			if answer, err := stream.ReadMsg(); err != nil || answer.Id != q.Id || len(answer.Answer) != 1 {
+				t.Fatalf("expected matching TCP answer: %v, %v", answer, err)
+			}
+			if len(calls) != 2 || calls[0] != "udp "+server || calls[1] != "tcp "+server {
+				t.Fatalf("expected UDP and TCP to address %s: %v", server, calls)
+			}
+		})
+	}
 }
 
 func TestEdgeOriginDNSFallbackDeliversPostOnceWithOriginalHost(t *testing.T) {
