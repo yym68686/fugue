@@ -411,6 +411,9 @@ The declarative Prometheus policy can retire cAdvisor proxy scrapes for an
 explicit node-name/UID cohort without touching the kubelet job or other
 nodes. The preflight requires a fresh authenticated direct scrape and compares
 the full recent series label sets, ignoring only job and transport labels.
+For a newly selected node it also requires at least nine direct observations
+in the last ten minutes, with no recorded failures. A single successful
+scrape is not evidence of a stable replacement.
 The postcheck inspects actual active proxy targets and direct samples, not Pod
 readiness or cached time series alone. A failed verification restores the
 previous ConfigMap only if its UID, contents and resource version allow an

@@ -45,8 +45,14 @@ class ScrapePolicyTest(unittest.TestCase):
         scope = "scripts.reconcile_prometheus_scrape_policy."
         uid = "11111111-1111-1111-1111-111111111111"
 
-        def check(*, actual_uid=uid, freshness=True, full_series=True, loaded=False, old_proxy=True, required=()):
+        def check(*, actual_uid=uid, freshness=True, full_series=True, stable=True, loaded=False, old_proxy=True, required=()):
             def sample(expr):
+                if "min_over_time" in expr:
+                    self.assertIn('[10m])==1', expr)
+                    self.assertIn('count_over_time(', expr)
+                    self.assertIn('[10m])>=9', expr)
+                    self.assertIn('transport="direct_mtls"', expr)
+                    return [{}] if stable else []
                 if "label_replace" not in expr:
                     return [{}] if freshness else []
                 label = "fixture" if full_series or "direct_mtls" not in expr else "different-container"
@@ -64,11 +70,14 @@ class ScrapePolicyTest(unittest.TestCase):
             return [call.args[1] for call in query.call_args_list]
 
         self.assertTrue(any("label_replace" in expr for expr in check()))
+        self.assertTrue(any("min_over_time" in expr for expr in check(required={"node"})))
+        self.assertTrue(all("min_over_time" not in expr for expr in check(stable=False)))
         self.assertTrue(all("label_replace" not in expr for expr in check(loaded=True, old_proxy=False)))
         for options, reason in [
             ({"actual_uid": "replacement"}, "node incarnation"),
             ({"freshness": False}, "fresh direct"),
             ({"full_series": False}, "does not cover"),
+            ({"required": {"node"}, "stable": False}, "10-minute health window"),
             ({"loaded": True}, "active proxy target"),
             ({"required": {"node"}, "old_proxy": False}, "proxy comparator"),
         ]:

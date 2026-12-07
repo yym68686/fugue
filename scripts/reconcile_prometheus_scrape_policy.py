@@ -376,6 +376,14 @@ def verify_cadvisor_direct_cutover(proxy, base, nodes, *, loaded=False, require_
         baseline = f"up{{{legacy}}}"
         if len(query_prometheus(proxy, f"({baseline}==1) and ((time()-timestamp({baseline}))<135)")) != 1:
             raise RuntimeError(f"healthy cAdvisor proxy baseline missing for {node}")
+        if node in required:
+            # The direct interval is 60s. A last successful scrape must not
+            # hide intermittent errors or a just-started receiver.
+            direct_window = f"up{{{direct}}}[10m]"
+            steady = (f"(min_over_time({direct_window})==1) and "
+                      f"(count_over_time({direct_window})>=9)")
+            if len(query_prometheus(proxy, steady)) != 1:
+                raise RuntimeError(f"cAdvisor direct scrape has not passed a 10-minute health window for {node}")
 
         def series_keys(selector):
             expr = ('(time()-timestamp(label_replace({__name__=~".+",' + selector +
