@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"fugue/internal/edgegroupfront"
@@ -105,30 +106,43 @@ func (r Reader) Observe(parent context.Context, edge model.EdgeNode, requireRele
 	var services corev1.ServiceList
 	var pods corev1.PodList
 	read := func(path string, out any) bool { return r.readMetadata(ctx, path, out) == nil }
-	if !read("/api/v1/nodes/"+url.PathEscape(edge.ID), &node) {
+	authorityPath := base + "/configmaps/" + url.PathEscape("fugue-current-authority-"+edge.EdgeGroupID)
+	var nodeRead, authorityRead bool
+	var reads sync.WaitGroup
+	reads.Go(func() { nodeRead = read("/api/v1/nodes/"+url.PathEscape(edge.ID), &node) })
+	reads.Go(func() { authorityRead = read(authorityPath, &authority) })
+	reads.Wait()
+	if !nodeRead {
 		return fail("code_observation_unavailable", "node_metadata")
 	}
 	if node.Name != edge.ID || node.UID == "" || node.DeletionTimestamp != nil {
 		return fail("code_identity_conflict", "node_metadata")
 	}
-	authorityPath := base + "/configmaps/" + url.PathEscape("fugue-current-authority-"+edge.EdgeGroupID)
-	if !read(authorityPath, &authority) {
+	if !authorityRead {
 		return fail("code_observation_unavailable", "authority_metadata")
 	}
 	if authority.UID == "" || authority.DeletionTimestamp != nil || authority.Labels["fugue.pro/authority-store"] != "true" {
 		return fail("code_identity_conflict", "authority_metadata")
 	}
-	pending, err := r.TransitionPending(ctx, edge.EdgeGroupID, &node)
-	if err != nil {
+	// Inventory requests cannot select an endpoint until the journal check
+	// succeeds. The two journal reads themselves stay ordered.
+	var pending, servicesRead, podsRead bool
+	var transitionErr error
+	reads.Go(func() { pending, transitionErr = r.TransitionPending(ctx, edge.EdgeGroupID, &node) })
+	reads.Go(func() { servicesRead = read(base+"/services?limit=256", &services) })
+	podQuery := url.Values{"fieldSelector": {"spec.nodeName=" + edge.ID}, "limit": {"256"}}
+	reads.Go(func() { podsRead = read(base+"/pods?"+podQuery.Encode(), &pods) })
+	reads.Wait()
+	if transitionErr != nil {
 		return fail("code_observation_unavailable", "transition_journal")
 	}
 	if pending {
 		return fail("code_transition_in_progress", "transition_journal")
 	}
-	if !read(base+"/services?limit=256", &services) || services.Continue != "" {
+	if !servicesRead || services.Continue != "" {
 		return fail("code_observation_unavailable", "service_inventory")
 	}
-	if !read(base+"/pods?"+url.Values{"fieldSelector": {"spec.nodeName=" + edge.ID}, "limit": {"256"}}.Encode(), &pods) || pods.Continue != "" {
+	if !podsRead || pods.Continue != "" {
 		return fail("code_observation_unavailable", "pod_inventory")
 	}
 	var current Authority

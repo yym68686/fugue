@@ -22,7 +22,7 @@ func testCapacityCode() platformproducer.CapacityCodeIdentity {
 }
 
 func TestCapacityCodeUsesSelectedPublicFrontAndItsExactCurrentWorker(t *testing.T) {
-	for _, scenario := range []string{"valid", "old_worker_image", "wrong_source", "wrong_group", "foreign_target", "duplicate_target", "wrong_slot", "false_runtime_image", "unready_worker", "unready_front", "deleting_node", "no_authority_owner", "bad_authority_digest", "transition_in_progress", "front_old_authority", "front_target_loopback", "missing_endpoints", "truncated_inventory", "false_caddy_image", "wrong_caddy_port", "node_hostport", "foreign_node_hostport", "wrong_hostport", "bound_other_host", "node_unavailable", "front_unavailable", "authority_changed", "older_same_slot", "older_other_slot", "activated_transition", "journal_forbidden"} {
+	for _, scenario := range []string{"valid", "concurrent_inventory", "old_worker_image", "wrong_source", "wrong_group", "foreign_target", "duplicate_target", "wrong_slot", "false_runtime_image", "unready_worker", "unready_front", "deleting_node", "no_authority_owner", "bad_authority_digest", "transition_in_progress", "front_old_authority", "front_target_loopback", "missing_endpoints", "truncated_inventory", "false_caddy_image", "wrong_caddy_port", "node_hostport", "foreign_node_hostport", "wrong_hostport", "bound_other_host", "node_unavailable", "front_unavailable", "authority_changed", "older_same_slot", "older_other_slot", "activated_transition", "journal_forbidden"} {
 		t.Run(scenario, func(t *testing.T) {
 			node, service, front, endpoints := publicNetworkFixture()
 			code := testCapacityCode()
@@ -100,6 +100,7 @@ func TestCapacityCodeUsesSelectedPublicFrontAndItsExactCurrentWorker(t *testing.
 				current.PreviousRecord = "sha256:" + strings.Repeat("f", 64)
 			}
 			authorityReads := 0
+			podInventoryStarted := make(chan struct{})
 			kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodGet {
 					t.Error("recovery code read mutated cluster", r.Method)
@@ -138,8 +139,18 @@ func TestCapacityCodeUsesSelectedPublicFrontAndItsExactCurrentWorker(t *testing.
 						return
 					}
 				case "/api/v1/namespaces/system/services":
+					if scenario == "concurrent_inventory" {
+						select {
+						case <-podInventoryStarted:
+						case <-r.Context().Done():
+							return
+						}
+					}
 					response = corev1.ServiceList{Items: []corev1.Service{service}}
 				case "/api/v1/namespaces/system/pods":
+					if scenario == "concurrent_inventory" {
+						close(podInventoryStarted)
+					}
 					// A same-node legacy Front/Worker pair is not public-serving authority.
 					legacy := *front.DeepCopy()
 					legacy.Name = "legacy-front"
@@ -174,7 +185,7 @@ func TestCapacityCodeUsesSelectedPublicFrontAndItsExactCurrentWorker(t *testing.
 				return &clusterNodeClient{client: kube.Client(), baseURL: kube.URL, bearerToken: "metadata-reader"}, nil
 			}}
 			got, err := s.readCapacityCode(context.Background(), node)
-			if (err == nil) != (scenario == "valid" || scenario == "node_hostport") {
+			if (err == nil) != (scenario == "valid" || scenario == "node_hostport" || scenario == "concurrent_inventory") {
 				t.Fatal(scenario, got, err)
 			}
 			if scenario == "node_unavailable" || scenario == "front_unavailable" || scenario == "transition_in_progress" || scenario == "authority_changed" || scenario == "activated_transition" || scenario == "journal_forbidden" || scenario == "older_same_slot" || scenario == "older_other_slot" {
