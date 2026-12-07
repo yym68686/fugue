@@ -2431,6 +2431,82 @@ func TestFreshDeletionPreconditionsRefreshStatusOnlyResourceVersion(t *testing.T
 	}
 }
 
+func TestTerminalJobFailureIsScopedToTheExactImmutableTarget(t *testing.T) {
+	revision := strings.Repeat("a", 40)
+	digest := "sha256:" + strings.Repeat("b", 64)
+	release := declarativerelease.PlanRelease{
+		Workload:                declarativerelease.Workload{APIVersion: "batch/v1", Kind: "Job", Namespace: "fugue-system", Name: "prewarm", Container: "edge", FieldManager: "prewarm-release"},
+		Artifact:                declarativerelease.Artifact{Repository: "ghcr.io/example/edge"},
+		ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: revision, ExpectedPreviousManifestSHA: revision,
+		ExpectedPreviousOCIRevision: revision, ExpectedPreviousImageDigest: digest,
+	}
+	target := declarativerelease.TargetIdentity{Present: true, ConfigSHA: revision, ManifestSHA: revision, OCIRevision: revision,
+		ImageRef: release.Artifact.Repository + "@" + digest}
+	prewrite := declarativerelease.WithPrewritePredecessorHealthWait(context.Background())
+	for _, tc := range []struct {
+		name               string
+		mutate             func(map[string]any)
+		terminal, degraded bool
+	}{
+		{name: "terminal", terminal: true, degraded: true},
+		{name: "active", mutate: func(j map[string]any) { mapField(j, "status")["active"] = 1 }},
+		{name: "terminating", mutate: func(j map[string]any) { mapField(j, "status")["terminating"] = 1 }},
+		{name: "succeeded", mutate: func(j map[string]any) { mapField(j, "status")["succeeded"] = 1 }},
+		{name: "failure target only", mutate: func(j map[string]any) {
+			mapField(j, "status")["conditions"] = []any{map[string]any{"type": "FailureTarget", "status": "True"}}
+		}},
+		{name: "deleted", mutate: func(j map[string]any) { mapField(j, "metadata")["deletionTimestamp"] = "2026-01-01T00:00:00Z" }},
+		{name: "different job", mutate: func(j map[string]any) { mapField(j, "metadata")["name"] = "other" }},
+		{name: "mismatched config", terminal: true, mutate: func(j map[string]any) {
+			mapField(mapField(j, "metadata"), "annotations")["fugue.pro/production-config-sha"] = strings.Repeat("c", 40)
+		}},
+		{name: "wrong artifact", terminal: true, mutate: func(j map[string]any) {
+			template := mapField(mapField(j, "spec"), "template")
+			mapField(template, "spec")["containers"].([]any)[0].(map[string]any)["image"] = release.Artifact.Repository + "@sha256:" + strings.Repeat("c", 64)
+		}},
+		{name: "unowned", terminal: true, mutate: func(j map[string]any) { delete(mapField(j, "metadata"), "managedFields") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			job := map[string]any{
+				"apiVersion": "batch/v1", "kind": "Job",
+				"metadata": map[string]any{"namespace": release.Workload.Namespace, "name": release.Workload.Name, "uid": "uid", "resourceVersion": "1", "generation": int64(1),
+					"annotations":   map[string]any{"fugue.pro/production-config-sha": revision},
+					"managedFields": []any{map[string]any{"manager": release.Workload.FieldManager}}},
+				"spec": map[string]any{"template": map[string]any{
+					"metadata": map[string]any{"annotations": map[string]any{"fugue.pro/source-commit": revision, "fugue.pro/oci-revision": revision}},
+					"spec":     map[string]any{"containers": []any{map[string]any{"name": "edge", "image": target.ImageRef}}},
+				}},
+				"status": map[string]any{"failed": int64(1), "conditions": []any{map[string]any{"type": "Failed", "status": "True"}}},
+			}
+			if tc.mutate != nil {
+				tc.mutate(job)
+			}
+			var failure *terminalJobFailure
+			err := observeTerminalJobFailure(mustJSON(t, job), release)
+			if errors.As(err, &failure) != tc.terminal {
+				t.Fatalf("terminal Job error = %v, want terminal=%v", err, tc.terminal)
+			}
+			typed := typedPrewritePredecessorHealth(prewrite, release, target, err)
+			if errors.Is(typed, declarativerelease.ErrDegradedPredecessorHealth) != tc.degraded {
+				t.Fatalf("prewrite Job error = %v, want degraded=%v", typed, tc.degraded)
+			}
+			if typed := typedPrewritePredecessorHealth(context.Background(), release, target, err); typed != nil {
+				t.Fatalf("ordinary health check gained degraded recovery: %v", typed)
+			}
+			if tc.degraded {
+				// No selector or Pod listing: a genuinely terminal Job must not enter the polling loop.
+				client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), &unstructured.Unstructured{Object: job})
+				cluster := &kubectlCluster{resources: client, timeout: 30 * time.Second}
+				ctx, cancel := context.WithTimeout(prewrite, time.Second)
+				defer cancel()
+				if _, err := cluster.WaitHealthy(ctx, release, target, nil); !errors.Is(err, declarativerelease.ErrDegradedPredecessorHealth) || ctx.Err() != nil || len(client.Actions()) != 1 {
+					t.Fatalf("terminal predecessor waited or performed further reads: err=%v ctx=%v actions=%v", err, ctx.Err(), client.Actions())
+				}
+			}
+		})
+	}
+}
+
 func TestParseSucceededJobPodRequiresOneZeroExitImmutableExecution(t *testing.T) {
 	release := declarativerelease.PlanRelease{Workload: declarativerelease.Workload{Container: "schema-migrate"}}
 	source := strings.Repeat("a", 40)

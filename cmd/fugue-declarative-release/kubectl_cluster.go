@@ -2243,6 +2243,10 @@ func (cluster *kubectlCluster) WaitHealthy(ctx context.Context, release declarat
 		if typed := typedPrewritePredecessorHealth(ctx, release, target, err); typed != nil {
 			return observation, typed
 		}
+		var jobFailure *terminalJobFailure
+		if errors.As(err, &jobFailure) && jobFailure.matches(target, release) {
+			return observation, err
+		}
 		if time.Now().After(deadline) {
 			if lastErr == nil {
 				if lastFailure != nil {
@@ -2351,6 +2355,10 @@ func typedPrewritePredecessorHealth(ctx context.Context, release declarativerele
 	}
 	if errors.Is(err, declarativerelease.ErrDegradedPredecessorHealth) {
 		return err
+	}
+	var jobFailure *terminalJobFailure
+	if errors.As(err, &jobFailure) && jobFailure.matches(target, release) {
+		return fmt.Errorf("%w: %w", declarativerelease.ErrDegradedPredecessorHealth, err)
 	}
 	if errors.Is(err, errWorkloadOriginatedServiceHealth) {
 		return fmt.Errorf("%w: %v", declarativerelease.ErrDegradedPredecessorHealth, err)
@@ -2492,6 +2500,9 @@ func (cluster *kubectlCluster) observeExpected(ctx context.Context, release decl
 			return declarativerelease.Observation{}, err
 		}
 		return declarativerelease.Observation{Present: false, Primary: primary, Resources: resources}, nil
+	}
+	if err := observeTerminalJobFailure(workloadRaw, release); err != nil {
+		return declarativerelease.Observation{}, err
 	}
 	selector, err := selectorFromWorkload(workloadRaw)
 	if err != nil {
@@ -3743,6 +3754,71 @@ func parseDegradedObservation(workloadRaw []byte, release declarativerelease.Pla
 		OCIRevision:    templateAnnotations["fugue.pro/oci-revision"],
 		TemplateDigest: digestJSON(template), FieldManagers: managedFieldManagers(metadata),
 	}, nil
+}
+
+type terminalJobFailure struct {
+	identity declarativerelease.Observation
+}
+
+func (*terminalJobFailure) Error() string { return "release Job reached terminal Failed=True" }
+
+func (failure *terminalJobFailure) matches(target declarativerelease.TargetIdentity, release declarativerelease.PlanRelease) bool {
+	observed := failure.identity
+	if !target.Present || release.Workload.Kind != "Job" || observed.ImageRef != target.ImageRef ||
+		observed.ConfigSHA != target.ConfigSHA || observed.ManifestSHA != target.ManifestSHA || observed.OCIRevision != target.OCIRevision ||
+		observed.UID == "" || observed.ResourceVersion == "" || observed.Generation < 1 {
+		return false
+	}
+	for _, manager := range observed.FieldManagers {
+		if manager == release.Workload.FieldManager {
+			return true
+		}
+	}
+	return false
+}
+
+func observeTerminalJobFailure(raw []byte, release declarativerelease.PlanRelease) error {
+	if release.Workload.Kind != "Job" {
+		return nil
+	}
+	job, err := decodeJSONObject(raw)
+	if err != nil {
+		return err
+	}
+	metadata := mapField(job, "metadata")
+	if stringValue(job["apiVersion"]) != release.Workload.APIVersion || stringValue(job["kind"]) != "Job" ||
+		stringValue(metadata["name"]) != release.Workload.Name || stringValue(metadata["namespace"]) != release.Workload.Namespace ||
+		metadata["deletionTimestamp"] != nil {
+		return nil
+	}
+	status := mapField(job, "status")
+	if int64Value(status["active"]) != 0 || int64Value(status["terminating"]) != 0 || int64Value(status["succeeded"]) != 0 {
+		return nil
+	}
+	failed := false
+	for _, entry := range anySlice(status["conditions"]) {
+		condition, _ := entry.(map[string]any)
+		if stringValue(condition["status"]) != "True" {
+			continue
+		}
+		switch stringValue(condition["type"]) {
+		case "Complete":
+			return nil
+		case "Failed":
+			failed = true
+		}
+	}
+	if !failed {
+		return nil
+	}
+	// Terminal failure is not success or provenance evidence. Release execution
+	// still verifies the registry artifact, LKG manifest and current UID/RV CAS
+	// through its authorized degraded-predecessor path before any mutation.
+	identity, err := parseDegradedObservation(raw, release)
+	if err != nil {
+		return err
+	}
+	return &terminalJobFailure{identity: identity}
 }
 
 func parseSucceededJobPod(raw []byte, release declarativerelease.PlanRelease, manifestSHA string) (string, string, error) {
