@@ -312,9 +312,7 @@ func NewServer(store *store.Store, authn *auth.Authenticator, logger *log.Logger
 		consoleProjectsSnapshotCache:           newExpiringResponseCache[consoleProjectsSnapshotResponse](defaultConsoleProjectsSnapshotCacheTTL),
 		sourceUploadSlots:                      make(chan struct{}, maxConcurrentSourceUploadRequests),
 		billingImageStorageRefresh:             imagebilling.NewScheduler(0, 0),
-		newLogsClient: func(namespace string) (appLogsClient, error) {
-			return newKubeLogsClient(namespace)
-		},
+		newLogsClient:                          defaultNewAppLogsClient,
 		newFilesystemPodLister: func(namespace string) (filesystemPodLister, error) {
 			return newKubeLogsClient(namespace)
 		},

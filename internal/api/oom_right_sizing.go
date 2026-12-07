@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strings"
 	"time"
 
@@ -27,16 +28,23 @@ func (s *Server) applyOOMRightSizingOnce(ctx context.Context) {
 	s.oomRightSizing.Sweep(ctx, s.oomRightSizingPorts())
 }
 
+func defaultNewAppLogsClient(namespace string) (appLogsClient, error) {
+	return newKubeLogsClient(namespace)
+}
+
+func (s *Server) usesDefaultAppLogsClient() bool {
+	if s == nil || s.newLogsClient == nil {
+		return false
+	}
+	return reflect.ValueOf(s.newLogsClient).Pointer() == reflect.ValueOf(defaultNewAppLogsClient).Pointer()
+}
+
 func (s *Server) oomRightSizingPorts() oomrightsizing.SweepPorts {
 	ports := oomrightsizing.SweepPorts{
 		Apps: func() ([]model.App, error) {
-			if s.newLogsClient != nil {
-				if client, err := s.newLogsClient(""); err == nil {
-					if kube, ok := client.(*kubeLogsClient); ok && kube != nil && kube.shared {
-						if hasOOM, ready := sharedAPIKubeReadInformer.hasAnyOOMKilledPod(); ready && !hasOOM {
-							return nil, nil
-						}
-					}
+			if s.usesDefaultAppLogsClient() {
+				if hasOOM, ready := sharedAPIKubeReadInformer.hasAnyOOMKilledPod(); ready && !hasOOM {
+					return nil, nil
 				}
 			}
 			return s.store.ListApps("", true)
