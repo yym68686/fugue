@@ -129,6 +129,14 @@ func main() {
 	store.ConfigureDatabasePool(cfg.DatabaseMaxIdleConnections, cfg.DatabaseConnectionMaxIdleTime)
 	store.ConfigureSSHIdentityKeyFile(cfg.SSHIdentityKeyringFile)
 
+	isolatedFilesystem, err := api.LoadIsolatedFilesystemExecutor(os.Getenv("FUGUE_FILESYSTEM_HELPER_PATH"))
+	if err != nil {
+		logger.Fatalf("load isolated filesystem helper: %v", err)
+	}
+	if isolatedFilesystem != nil {
+		logger.Printf("isolated app filesystem executor enabled")
+	}
+
 	authenticator := auth.New(store, cfg.BootstrapAdminKey)
 	authenticator.WorkloadIdentitySigningKey = cfg.WorkloadIdentitySigningKey
 	authenticator.PlatformComponentIdentityKeyring = platformComponentIdentityKeyringFromEnv()
@@ -203,7 +211,8 @@ func main() {
 			Enabled:  cfg.AutomationShadowLoopEnabled,
 			Interval: cfg.AutomationShadowLoopInterval,
 		},
-		Observability: cfg.Observability,
+		Observability:              cfg.Observability,
+		IsolatedFilesystemExecutor: isolatedFilesystem,
 	})
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	storagePolicyPath := os.Getenv("FUGUE_STORAGE_POLICY_FILE")

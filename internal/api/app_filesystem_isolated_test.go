@@ -1,0 +1,379 @@
+package api
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"fugue/internal/auth"
+	"fugue/internal/httpx"
+	"fugue/internal/model"
+	"fugue/internal/runtime"
+	"fugue/internal/workspacefs"
+	"fugue/internal/workloadidentity"
+)
+
+type fakeIsolatedFilesystemExecutor struct {
+	calls []isolatedFilesystemOperation
+	fn    func(context.Context, isolatedFilesystemOperation) (workspacefs.HelperResponse, []byte, error)
+}
+
+func (f *fakeIsolatedFilesystemExecutor) ExecuteIsolatedFilesystem(ctx context.Context, op isolatedFilesystemOperation) (workspacefs.HelperResponse, []byte, error) {
+	f.calls = append(f.calls, op)
+	if f.fn == nil {
+		return workspacefs.HelperResponse{}, nil, errors.New("unexpected isolated filesystem call")
+	}
+	return f.fn(ctx, op)
+}
+
+func TestIsolatedFilesystemCRUDAndBoundaryChecks(t *testing.T) {
+	t.Parallel()
+
+	st, server, apiKey, app := setupAppFilesystemTestServer(t, true)
+	pod := kubePodInfo{}
+	pod.Metadata.Name = "demo-pod"
+	pod.Metadata.UID = "pod-uid-1"
+	pod.Metadata.CreationTimestamp = time.Now().UTC()
+	pod.Status.Phase = "Running"
+	pod.Status.ContainerStatuses = []kubeContainerStatus{{
+		Name:  runtime.AppWorkspaceContainerName,
+		Ready: true,
+		State: kubeRuntimeState{Running: &struct{}{}},
+	}}
+
+	server.newFilesystemPodLister = func(string) (filesystemPodLister, error) {
+		return fakeFilesystemPodLister{pods: []kubePodInfo{pod}}, nil
+	}
+
+	execFake := &fakeIsolatedFilesystemExecutor{
+		fn: func(_ context.Context, op isolatedFilesystemOperation) (workspacefs.HelperResponse, []byte, error) {
+			if op.ContainerName != runtime.AppWorkspaceContainerName {
+				t.Fatalf("expected sidecar %q, got %q", runtime.AppWorkspaceContainerName, op.ContainerName)
+			}
+			switch op.Request.Operation {
+			case workspacefs.OpTree:
+				return workspacefs.HelperResponse{
+					OK: true,
+					Entries: []workspacefs.TreeEntry{
+						{Name: "notes", Relative: "notes", Kind: "dir", Mode: 0o755, ModifiedAt: time.Unix(1700000000, 0).UTC(), HasChildren: true},
+						{Name: "hello.txt", Relative: "hello.txt", Kind: "file", Size: 5, Mode: 0o644, ModifiedAt: time.Unix(1700000001, 0).UTC()},
+						{Name: "link", Relative: "link", Kind: "symlink", Mode: 0o777, ModifiedAt: time.Unix(1700000002, 0).UTC()},
+					},
+				}, nil, nil
+			case workspacefs.OpRead:
+				if op.Request.RelativePath == "missing.txt" {
+					return workspacefs.HelperResponse{OK: false, ErrorCode: workspacefs.ErrorCodeNotFound, Error: "path not found"}, nil, nil
+				}
+				if op.Request.RelativePath == "escape" {
+					return workspacefs.HelperResponse{OK: false, ErrorCode: workspacefs.ErrorCodeProtected, Error: "protected filesystem path"}, nil, nil
+				}
+				return workspacefs.HelperResponse{
+					OK: true, Size: 5, Mode: 0o644, ModifiedAt: time.Unix(1700000001, 0).UTC(), ContentLen: 5,
+				}, []byte("hello"), nil
+			case workspacefs.OpWrite:
+				return workspacefs.HelperResponse{
+					OK: true, Size: int64(len(op.Data)), Mode: 0o640, ModifiedAt: time.Unix(1700000003, 0).UTC(),
+				}, nil, nil
+			case workspacefs.OpMkdir:
+				return workspacefs.HelperResponse{
+					OK: true, Size: 0, Mode: 0o755, ModifiedAt: time.Unix(1700000004, 0).UTC(),
+				}, nil, nil
+			case workspacefs.OpDelete:
+				return workspacefs.HelperResponse{OK: true, Deleted: true}, nil, nil
+			default:
+				return workspacefs.HelperResponse{}, nil, errors.New("unexpected op")
+			}
+		},
+	}
+	server.isolatedFilesystem = execFake
+
+	// 1. Tree omits symlinks and returns business root.
+	res := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/tree", apiKey, nil)
+	if res.Code != http.StatusOK {
+		t.Fatalf("tree status=%d body=%s", res.Code, res.Body.String())
+	}
+	var treeBody struct {
+		Pod           string               `json:"pod"`
+		Path          string               `json:"path"`
+		WorkspaceRoot string               `json:"workspace_root"`
+		Entries       []appFilesystemEntry `json:"entries"`
+	}
+	mustDecodeJSON(t, res, &treeBody)
+	if treeBody.Pod != "demo-pod" || treeBody.Path != "/workspace" || treeBody.WorkspaceRoot != "/workspace" || len(treeBody.Entries) != 2 {
+		t.Fatalf("unexpected tree response: %+v", treeBody)
+	}
+
+	// 2. Read regular file succeeds.
+	res = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/file?path=/workspace/hello.txt", apiKey, nil)
+	if res.Code != http.StatusOK {
+		t.Fatalf("read status=%d body=%s", res.Code, res.Body.String())
+	}
+
+	// 3. Rejects container rootfs /proc /etc /run/secrets and reserved dirs before calling helper.
+	callsBefore := len(execFake.calls)
+	for _, blocked := range []string{"/etc/passwd", "/proc/1/environ", "/run/secrets/token", "/workspace/.fugue-workspace-state/meta"} {
+		res = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/file?path="+url.QueryEscape(blocked), apiKey, nil)
+		if res.Code != http.StatusForbidden && res.Code != http.StatusBadRequest {
+			t.Fatalf("expected 403/400 for blocked path %q, got %d body=%s", blocked, res.Code, res.Body.String())
+		}
+	}
+	if len(execFake.calls) != callsBefore {
+		t.Fatalf("blocked paths should not invoke helper; got %d extra calls", len(execFake.calls)-callsBefore)
+	}
+
+	// 4. Helper-detected symlink/protected path maps to 403.
+	res = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/file?path=/workspace/escape", apiKey, nil)
+	if res.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for symlink escape, got %d body=%s", res.Code, res.Body.String())
+	}
+
+	// 5. Write, mkdir, delete succeed and emit correlated audit records.
+	res = performJSONRequest(t, server, http.MethodPut, "/v1/apps/"+app.ID+"/filesystem/file", apiKey, map[string]any{
+		"path":          "/workspace/notes/new.txt",
+		"content":       base64.StdEncoding.EncodeToString([]byte("hi")),
+		"encoding":      "base64",
+		"mode":          0o640,
+		"mkdir_parents": true,
+	})
+	if res.Code != http.StatusOK {
+		t.Fatalf("write status=%d body=%s", res.Code, res.Body.String())
+	}
+	reqID := res.Header().Get("X-Request-ID")
+	events, err := st.ListAuditEventsByRequest(app.TenantID, false, 10, app.ProjectID, reqID)
+	if err != nil || len(events) != 2 {
+		t.Fatalf("expected 2 audit events (started+succeeded), got %+v err=%v", events, err)
+	}
+
+	res = performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/filesystem/directory", apiKey, map[string]any{
+		"path": "/workspace/sub", "parents": true, "mode": 0o755,
+	})
+	if res.Code != http.StatusCreated {
+		t.Fatalf("mkdir status=%d body=%s", res.Code, res.Body.String())
+	}
+
+	res = performJSONRequest(t, server, http.MethodDelete, "/v1/apps/"+app.ID+"/filesystem?path=/workspace/sub&recursive=true", apiKey, nil)
+	if res.Code != http.StatusOK {
+		t.Fatalf("delete status=%d body=%s", res.Code, res.Body.String())
+	}
+
+	// 6. Lost mutation acknowledgement returns non-retryable 409 filesystem_outcome_unknown.
+	execFake.fn = func(_ context.Context, _ isolatedFilesystemOperation) (workspacefs.HelperResponse, []byte, error) {
+		return workspacefs.HelperResponse{}, nil, filesystemOutcomeUnknown{cause: errors.New("stream reset")}
+	}
+	res = performJSONRequest(t, server, http.MethodPut, "/v1/apps/"+app.ID+"/filesystem/file", apiKey, map[string]any{
+		"path": "/workspace/notes/new.txt", "content": "x",
+	})
+	var unknown httpx.ErrorResponse
+	mustDecodeJSON(t, res, &unknown)
+	if res.Code != http.StatusConflict || unknown.Code != "filesystem_outcome_unknown" || unknown.Retryable {
+		t.Fatalf("expected non-retryable 409 filesystem_outcome_unknown, got %d %+v", res.Code, unknown)
+	}
+}
+
+func TestIsolatedFilesystemWorkloadIdentityAuthorization(t *testing.T) {
+	t.Parallel()
+
+	s := newStoreTestDatabase(t, "isolated-fs-workload")
+	if err := s.Init(); err != nil {
+		t.Fatalf("init store: %v", err)
+	}
+	tenant, err := s.CreateTenant("Workload FS Tenant")
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := s.CreateProject(tenant.ID, "Project A", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gateway, err := s.CreateApp(tenant.ID, project.ID, "gateway", "", model.AppSpec{
+		Image:     "ghcr.io/example/gateway:latest",
+		Replicas:  1,
+		RuntimeID: "runtime_managed_shared",
+		PersistentStorage: &model.AppPersistentStorageSpec{
+			Mode: model.AppPersistentStorageModeDedicatedPVC,
+			Mounts: []model.AppPersistentStorageMount{
+				{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sibling, err := s.CreateApp(tenant.ID, project.ID, "sibling", "", model.AppSpec{
+		Image:     "ghcr.io/example/sibling:latest",
+		Replicas:  1,
+		RuntimeID: "runtime_managed_shared",
+		PersistentStorage: &model.AppPersistentStorageSpec{
+			Mode: model.AppPersistentStorageModeDedicatedPVC,
+			Mounts: []model.AppPersistentStorageMount{
+				{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	authenticator := auth.New(s, "signing-secret")
+	authenticator.WorkloadIdentitySigningKey = "signing-secret"
+	server := NewServer(s, authenticator, nil, ServerConfig{
+		AppBaseDomain:    "apps.example.com",
+		RegistryPushBase: "registry.internal.example",
+	})
+	pod := kubePodInfo{}
+	pod.Metadata.Name = "work-pod"
+	pod.Status.Phase = "Running"
+	pod.Status.ContainerStatuses = []kubeContainerStatus{{
+		Name:  runtime.AppWorkspaceContainerName,
+		Ready: true,
+		State: kubeRuntimeState{Running: &struct{}{}},
+	}}
+	server.newFilesystemPodLister = func(string) (filesystemPodLister, error) {
+		return fakeFilesystemPodLister{pods: []kubePodInfo{pod}}, nil
+	}
+	server.isolatedFilesystem = &fakeIsolatedFilesystemExecutor{
+		fn: func(_ context.Context, op isolatedFilesystemOperation) (workspacefs.HelperResponse, []byte, error) {
+			switch op.Request.Operation {
+			case workspacefs.OpTree:
+				return workspacefs.HelperResponse{OK: true, Entries: []workspacefs.TreeEntry{}}, nil, nil
+			case workspacefs.OpWrite:
+				return workspacefs.HelperResponse{OK: true, Size: int64(len(op.Data)), Mode: 0o644, ModifiedAt: time.Now().UTC()}, nil, nil
+			default:
+				return workspacefs.HelperResponse{OK: true, Size: 2, Mode: 0o644, ModifiedAt: time.Now().UTC(), ContentLen: 2}, []byte("ok"), nil
+			}
+		},
+	}
+
+	managerToken := setAndIssueWorkloadToken(t, server, gateway, workloadidentity.ModeChildManager)
+
+	// Create a directly managed child app.
+	importRes := performJSONRequest(t, server, http.MethodPost, "/v1/apps/import-image", managerToken, map[string]any{
+		"image_ref":    "ghcr.io/example/session:1.0",
+		"name":         "child-session",
+		"service_port": 8080,
+		"network_mode": model.AppNetworkModeInternal,
+		"persistent_storage": map[string]any{
+			"mode":   model.AppPersistentStorageModeDedicatedPVC,
+			"mounts": []map[string]any{{"kind": "directory", "path": "/workspace"}},
+		},
+	})
+	if importRes.Code != http.StatusAccepted {
+		t.Fatalf("import child failed: %d %s", importRes.Code, importRes.Body.String())
+	}
+	var imported struct {
+		App model.App `json:"app"`
+	}
+	mustDecodeJSON(t, importRes, &imported)
+	child := imported.App
+	childToken := setAndIssueWorkloadToken(t, server, child, workloadidentity.ModeSelf)
+
+	// Child manager can read & write its directly created child's business storage.
+	if res := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+child.ID+"/filesystem/tree?path=/workspace", managerToken, nil); res.Code != http.StatusOK {
+		t.Fatalf("child manager tree on child failed: %d %s", res.Code, res.Body.String())
+	}
+	if res := performJSONRequest(t, server, http.MethodPut, "/v1/apps/"+child.ID+"/filesystem/file", managerToken, map[string]any{"path": "/workspace/a.txt", "content": "hi"}); res.Code != http.StatusOK {
+		t.Fatalf("child manager write on child failed: %d %s", res.Code, res.Body.String())
+	}
+
+	// Child manager MUST be denied on same-project sibling (403 + audit).
+	sibRes := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+sibling.ID+"/filesystem/tree?path=/data", managerToken, nil)
+	if sibRes.Code != http.StatusForbidden {
+		t.Fatalf("child manager must be denied on sibling, got %d %s", sibRes.Code, sibRes.Body.String())
+	}
+	sibReqID := sibRes.Header().Get("X-Request-ID")
+	if !validAuditRequestID(sibReqID) {
+		t.Fatal("sibling denial missing X-Request-ID")
+	}
+	sibEvents, err := s.ListAuditEventsByRequest(tenant.ID, false, 10, project.ID, sibReqID)
+	if err != nil || len(sibEvents) != 1 || sibEvents[0].Metadata["outcome"] != "denied" || sibEvents[0].TargetID != sibling.ID {
+		t.Fatalf("sibling denial not audited: %+v err=%v", sibEvents, err)
+	}
+
+	// Self workload can read own business storage, cannot mutate, and cannot access gateway or sibling.
+	if res := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+child.ID+"/filesystem/file?path=/workspace/a.txt", childToken, nil); res.Code != http.StatusOK {
+		t.Fatalf("self read on own storage failed: %d %s", res.Code, res.Body.String())
+	}
+	if res := performJSONRequest(t, server, http.MethodPut, "/v1/apps/"+child.ID+"/filesystem/file", childToken, map[string]any{"path": "/workspace/a.txt", "content": "nope"}); res.Code != http.StatusForbidden {
+		t.Fatalf("self workload must not mutate files, got %d %s", res.Code, res.Body.String())
+	}
+	if res := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+gateway.ID+"/filesystem/tree?path=/data", childToken, nil); res.Code != http.StatusForbidden {
+		t.Fatalf("child must not read gateway files, got %d", res.Code)
+	}
+	if res := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+sibling.ID+"/filesystem/tree?path=/data", childToken, nil); res.Code != http.StatusForbidden {
+		t.Fatalf("child must not read sibling files, got %d", res.Code)
+	}
+
+	// App without persistent storage fails closed with 503.
+	stateless, err := s.CreateApp(tenant.ID, project.ID, "stateless", "", model.AppSpec{
+		Image: "ghcr.io/example/stateless:latest", Replicas: 1, RuntimeID: "runtime_managed_shared",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+stateless.ID+"/filesystem/tree", "signing-secret", nil); res.Code != http.StatusServiceUnavailable || !strings.Contains(res.Body.String(), "container rootfs access is disabled") {
+		t.Fatalf("expected 503 for stateless app rootfs access, got %d %s", res.Code, res.Body.String())
+	}
+}
+
+func TestParseIsolatedFilesystemOutput(t *testing.T) {
+	t.Parallel()
+	raw := []byte(filesystemHelperReadyMarker + `{"ok":true,"size":5,"mode":420,"content_len":5}` + "\nhello")
+	resp, body, err := parseIsolatedFilesystemOutput(raw)
+	if err != nil || !resp.OK || resp.Size != 5 || string(body) != "hello" {
+		t.Fatalf("unexpected parse result: resp=%+v body=%q err=%v", resp, body, err)
+	}
+	if _, _, err := parseIsolatedFilesystemOutput([]byte("missing marker\n")); err == nil {
+		t.Fatal("expected error for missing ready marker")
+	}
+}
+
+func TestRunIsolatedFilesystemHelperStreamTwoPhaseHandshake(t *testing.T) {
+	t.Parallel()
+
+	helperBytes := []byte("ELF-STATIC-HELPER-BYTES")
+	reqHeader := []byte(`{"operation":"read","root_path":"/workspace","relative_path":"a.txt","max_bytes":10}` + "\n")
+
+	resp, body, err := runIsolatedFilesystemHelperStream(
+		context.Background(),
+		"demo-pod",
+		false,
+		helperBytes,
+		reqHeader,
+		nil,
+		func(_ context.Context, stdin io.Reader, stdout, _ io.Writer) error {
+			// Phase 1: must receive exact helper bytes before emitting ready marker.
+			gotHelper := make([]byte, len(helperBytes))
+			if _, err := io.ReadFull(stdin, gotHelper); err != nil {
+				return err
+			}
+			if string(gotHelper) != string(helperBytes) {
+				return errors.New("helper mismatch")
+			}
+			if _, err := stdout.Write([]byte(filesystemHelperReadyMarker)); err != nil {
+				return err
+			}
+			// Phase 2: receive request header after ready marker.
+			gotReq, err := io.ReadAll(stdin)
+			if err != nil {
+				return err
+			}
+			if string(gotReq) != string(reqHeader) {
+				return errors.New("request header mismatch: " + string(gotReq))
+			}
+			_, err = stdout.Write([]byte(`{"ok":true,"size":5,"mode":420,"content_len":5}` + "\nhello"))
+			return err
+		},
+	)
+	if err != nil {
+		t.Fatalf("two-phase stream failed: %v", err)
+	}
+	if !resp.OK || resp.Size != 5 || string(body) != "hello" {
+		t.Fatalf("unexpected response: resp=%+v body=%q", resp, body)
+	}
+}

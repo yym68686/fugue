@@ -172,6 +172,7 @@ type Server struct {
 	newLogsClient                          func(namespace string) (appLogsClient, error)
 	newFilesystemPodLister                 func(namespace string) (filesystemPodLister, error)
 	filesystemExecRunner                   filesystemPodExecRunner
+	isolatedFilesystem                     isolatedFilesystemExecutor
 	filesystemAuditAppend                  func(model.AuditEvent) error
 	diagnosticSessionBackend               diagnosticSessionBackend
 	diagnosticCatalogCache                 livediagnostics.CatalogCache
@@ -322,6 +323,7 @@ func NewServer(store *store.Store, authn *auth.Authenticator, logger *log.Logger
 			return newKubeLogsClient(namespace)
 		},
 		filesystemExecRunner:    kubeFilesystemExecRunner{},
+		isolatedFilesystem:      cfg.IsolatedFilesystemExecutor,
 		appRequestHTTPClient:    newAppDiagnosticHTTPClient(),
 		openAppDatabase:         openAppDiagnosticDatabase,
 		backupRunner:            nil,

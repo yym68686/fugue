@@ -72,6 +72,10 @@ func (a *filesystemAudit) authorized(app model.App) {
 	switch {
 	case a.principal.IsPlatformAdmin():
 		a.authorization = "platform_admin"
+	case a.principal.ActorType == model.ActorTypeWorkload && a.principal.AppID == app.ID:
+		a.authorization = "workload_self"
+	case a.principal.ActorType == model.ActorTypeWorkload:
+		a.authorization = "workload_child_manager"
 	case a.principal.ProjectID != "":
 		a.authorization = "tenant_project_scope"
 	default:

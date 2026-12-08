@@ -306,6 +306,14 @@ func (a *Authenticator) allowWorkloadAPIRequest(r *http.Request, p model.Princip
 			return false
 		}
 	case "DELETE /v1/apps/{id}", "POST /v1/apps/{id}/restart":
+	case "GET /v1/apps/{id}/filesystem/tree", "GET /v1/apps/{id}/filesystem/file":
+		if r.PathValue("id") == p.AppID {
+			return r.Method == http.MethodGet
+		}
+		if r.Method != http.MethodGet {
+			return false
+		}
+	case "PUT /v1/apps/{id}/filesystem/file", "POST /v1/apps/{id}/filesystem/directory", "DELETE /v1/apps/{id}/filesystem":
 	default:
 		return false
 	}

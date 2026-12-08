@@ -228,6 +228,10 @@ func (s *Server) handleGetAppFilesystemTree(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	audit.authorized(app)
+	if s.isolatedFilesystem != nil {
+		s.serveIsolatedFilesystemTree(w, r, audit, app)
+		return
+	}
 	if s.rejectUnisolatedFilesystemAccess(w) {
 		return
 	}
@@ -294,6 +298,10 @@ func (s *Server) handleGetAppFilesystemFile(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	audit.authorized(app)
+	if s.isolatedFilesystem != nil {
+		s.serveIsolatedFilesystemFileRead(w, r, audit, app)
+		return
+	}
 	if s.rejectUnisolatedFilesystemAccess(w) {
 		return
 	}
@@ -363,6 +371,10 @@ func (s *Server) handlePutAppFilesystemFile(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	audit.authorized(app)
+	if s.isolatedFilesystem != nil {
+		s.serveIsolatedFilesystemFileWrite(w, r, audit, app)
+		return
+	}
 	if s.rejectUnisolatedFilesystemAccess(w) {
 		return
 	}
@@ -444,6 +456,10 @@ func (s *Server) handleCreateAppFilesystemDirectory(w http.ResponseWriter, r *ht
 		return
 	}
 	audit.authorized(app)
+	if s.isolatedFilesystem != nil {
+		s.serveIsolatedFilesystemMkdir(w, r, audit, app)
+		return
+	}
 	if s.rejectUnisolatedFilesystemAccess(w) {
 		return
 	}
@@ -519,6 +535,10 @@ func (s *Server) handleDeleteAppFilesystemPath(w http.ResponseWriter, r *http.Re
 		return
 	}
 	audit.authorized(app)
+	if s.isolatedFilesystem != nil {
+		s.serveIsolatedFilesystemDelete(w, r, audit, app)
+		return
+	}
 	if s.rejectUnisolatedFilesystemAccess(w) {
 		return
 	}

@@ -83,6 +83,11 @@ type ServerConfig struct {
 	ImportWorkDir                          string
 	AutomationShadowLoop                   AutomationShadowLoopConfig
 	Observability                          observability.Config
+	IsolatedFilesystemExecutor             isolatedFilesystemExecutor
+}
+
+func LoadIsolatedFilesystemExecutor(binaryPath string) (isolatedFilesystemExecutor, error) {
+	return loadIsolatedFilesystemExecutor(binaryPath)
 }
 
 type BackupCoordinationConfig = backupworker.CoordinationConfig
