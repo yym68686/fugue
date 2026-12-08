@@ -71,20 +71,28 @@ class HeldSSH:
 
 def validate(config, stage):
     fields = {'schema', 'namespace', 'service', 'node', 'stageDigest', 'applications', 'stagedGeneration', 'servingGeneration', 'compensationGeneration'}
-    restored = config.get('schema') == 'fugue.ssh-transport-selection/v2'
+    schema = config.get('schema')
+    restored = schema == 'fugue.ssh-transport-selection/v2'
+    handoff = schema == 'fugue.ssh-transport-selection/v3'
     if restored:
         fields |= {'previousServiceUID', 'previousIntentDigest'}
-    if set(config) != fields or config['schema'] not in ('fugue.ssh-transport-selection/v1', 'fugue.ssh-transport-selection/v2'):
+    elif handoff:
+        fields |= {'previousServiceUID', 'previousIntentDigest', 'previousSlot'}
+    if set(config) != fields or schema not in ('fugue.ssh-transport-selection/v1', 'fugue.ssh-transport-selection/v2', 'fugue.ssh-transport-selection/v3'):
         raise ValueError('complete independent SSH transport intent required')
     for field in ('namespace', 'service', 'node'):
         name(config[field])
     if config['namespace'] != stage['namespace'] or config['stageDigest'] != digest(stage):
         raise ValueError('transport differs from the exact front stage')
     generations = [config[field] for field in ('stagedGeneration', 'servingGeneration', 'compensationGeneration')]
-    if any(type(value) is not int for value in generations) or not 1 <= generations[0] < generations[2] <= 2**53-1 or generations != [generations[0], generations[0]+1, generations[0]+2] or not restored and generations != [1, 2, 3]:
+    if any(type(value) is not int for value in generations) or not 1 <= generations[0] < generations[2] <= 2**53-1 or generations != [generations[0], generations[0]+1, generations[0]+2] or (not restored and not handoff and generations != [1, 2, 3]):
         raise ValueError('explicit consecutive transport generations required')
     if restored and (generations[0]<3 or not re.fullmatch(r'[A-Za-z0-9-]{1,128}',config['previousServiceUID']) or not re.fullmatch(r'sha256:[a-f0-9]{64}',config['previousIntentDigest'])):
         raise ValueError('reactivation requires the exact compensated Service and previous intent')
+    if handoff:
+        if generations[0] < 2 or not re.fullmatch(r'[A-Za-z0-9-]{1,128}', config['previousServiceUID']) or not re.fullmatch(r'sha256:[a-f0-9]{64}', config['previousIntentDigest']):
+            raise ValueError('serving handoff requires the exact serving Service and previous intent')
+        name(config['previousSlot'])
     if not isinstance(config['applications'], list) or not 1 <= len(config['applications']) <= 100 or len(set(config['applications'])) != len(config['applications']):
         raise ValueError('explicit bounded unique application scope required')
     nodes = [node for node in stage['nodes'] if node['id'] == config['node']]
@@ -163,6 +171,8 @@ def validate_service(current, config, expected_spec, generation, phase, intent_d
 def patch_selection(current, specification, annotations):
     metadata = current['metadata']
     patch = [{'op': 'test', 'path': '/metadata/uid', 'value': metadata['uid']}, {'op': 'test', 'path': '/metadata/resourceVersion', 'value': metadata['resourceVersion']}, {'op': 'test', 'path': '/metadata/annotations', 'value': metadata['annotations']}, {'op': 'test', 'path': '/metadata/labels', 'value': metadata['labels']}, {'op': 'test', 'path': '/spec', 'value': current['spec']}]
+    if specification.get('selector') != current['spec'].get('selector'):
+        patch.append({'op': 'replace', 'path': '/spec/selector', 'value': specification['selector']})
     for field in ('externalIPs', 'externalTrafficPolicy'):
         if field in specification:
             patch.append({'op': 'add', 'path': '/spec/'+field, 'value': specification[field]})
@@ -177,23 +187,40 @@ def select(config, stage, action, observe, witness=None, kube=kubectl, sleep=tim
         raise ValueError('explicit transport operation required')
     node = validate(config, stage)
     namespace = config['namespace']
+    handoff = config.get('schema') == 'fugue.ssh-transport-selection/v3'
     staged_generation, serving_generation, compensation_generation = (config[field] for field in ('stagedGeneration','servingGeneration','compensationGeneration'))
-    baseline_phase = 'compensated' if config.get('previousServiceUID') else 'staged'
+    baseline_phase = 'serving' if handoff else ('compensated' if config.get('previousServiceUID') else 'staged')
     baseline_intent = config.get('previousIntentDigest')
     def read():
         raw = kube(['get', 'service', config['service'], '-n', namespace, '--ignore-not-found', '-o', 'json'])
         return strict_json(raw) if raw.strip() else None
-    def annotations(generation, phase, spec):
-        return {GENERATION: str(generation), INTENT: digest(config), PHASE: phase, SELECTION: digest(projection(spec))}
+    def annotations(generation, phase, spec, current_service=None):
+        result = {GENERATION: str(generation), INTENT: digest(config), PHASE: phase, SELECTION: digest(projection(spec))}
+        if handoff and current_service is not None:
+            raw_bindings = current_service.get('metadata', {}).get('annotations', {}).get(BINDINGS)
+            if raw_bindings:
+                result[BINDINGS] = raw_bindings
+        return result
     current = read()
-    # This alternate observer can only reach the validated, no-write branch.
-    # A staged/new selection and compensation always require desired evidence.
-    if action == 'activate' and current is not None and current['metadata'].get('annotations', {}).get(GENERATION) == str(serving_generation) and observe_serving is not None:
+    # This alternate observer can only reach the validated, no-write branch or
+    # an explicit serving-to-serving front replacement where backend targets
+    # already have authorization-covered live serving evidence.
+    if action == 'activate' and current is not None and observe_serving is not None and (
+        current['metadata'].get('annotations', {}).get(GENERATION) == str(serving_generation)
+        or handoff
+    ):
         observe = observe_serving
     evidence = observe(False)
     private_spec = spec_for(config, evidence, node['publicAddress'], False)
     public_spec = spec_for(config, evidence, node['publicAddress'], True)
+    if handoff:
+        slot_label = 'fugue.pro/ssh-front-slot'
+        if evidence['selector'] == {slot_label: config['previousSlot']}:
+            raise ValueError('serving handoff candidate must differ from previous slot')
+        previous_spec = dict(public_spec, selector={slot_label: config['previousSlot']})
     if action == 'stage':
+        if handoff:
+            raise ValueError('serving handoff requires an already serving Service')
         if current is not None:
             validate_service(current, config, private_spec, staged_generation, baseline_phase, baseline_intent)
         else:
@@ -207,14 +234,23 @@ def select(config, stage, action, observe, witness=None, kube=kubectl, sleep=tim
         raise ValueError('missing internal transport stage')
     if witness is None:
         raise ValueError('public selection requires an authenticated held-session witness')
-    desired_spec, desired_generation, desired_phase = (public_spec, serving_generation, 'serving') if action == 'activate' else (private_spec, compensation_generation, 'compensated')
+    if handoff:
+        rollback_spec = previous_spec
+        desired_spec, desired_generation, desired_phase = (public_spec, serving_generation, 'serving') if action == 'activate' else (previous_spec, compensation_generation, 'serving')
+    else:
+        rollback_spec = private_spec
+        desired_spec, desired_generation, desired_phase = (public_spec, serving_generation, 'serving') if action == 'activate' else (private_spec, compensation_generation, 'compensated')
     already_selected = current['metadata'].get('annotations',{}).get(GENERATION) == str(desired_generation)
     if already_selected:
         if desired_phase == 'serving':
             desired_spec = published_selection_spec(current, desired_spec)
         validate_service(current, config, desired_spec, desired_generation, desired_phase)
     else:
-        before_spec, before_generation, before_phase = (private_spec, staged_generation, baseline_phase) if action == 'activate' else (public_spec, serving_generation, 'serving')
+        before_spec, before_generation, before_phase = (rollback_spec, staged_generation, baseline_phase) if action == 'activate' else (public_spec, serving_generation, 'serving')
+        if handoff:
+            before_spec = published_selection_spec(current, before_spec)
+            if action == 'activate' and projection(before_spec)['ports'] != projection(public_spec)['ports']:
+                raise ValueError('serving handoff candidate does not cover all published ports')
         validate_service(current, config, before_spec, before_generation, before_phase, baseline_intent if action == 'activate' else None)
     services = strict_json(kube(['get', 'services', '-A', '-o', 'json']))
     if services.get('metadata', {}).get('continue'):
@@ -227,7 +263,14 @@ def select(config, stage, action, observe, witness=None, kube=kubectl, sleep=tim
         if node['publicAddress'] in addresses and any(port.get('protocol', 'TCP') == 'TCP' and port['port'] in ports for port in service['spec'].get('ports', [])):
             raise ValueError('another Service already owns this public SSH port')
     slices = strict_json(kube(['get', 'endpointslices', '-n', namespace, '-l', 'kubernetes.io/service-name='+config['service'], '-o', 'json']))
-    observation.endpoint_witness(current, evidence['pod'], slices, ports)
+    if handoff and ((not already_selected and action == 'activate') or (already_selected and action == 'compensate')):
+        old_pods = strict_json(kube(['get', 'pods', '-n', namespace, '-l', 'fugue.pro/ssh-front-slot='+config['previousSlot'], '--field-selector', 'status.phase!=Failed,status.phase!=Succeeded', '--chunk-size=3', '-o', 'json']))
+        old_candidates = [item for item in old_pods['items'] if item.get('status', {}).get('phase') not in ('Failed', 'Succeeded')]
+        if old_pods.get('metadata', {}).get('continue') or len(old_candidates) != 1:
+            raise ValueError('serving predecessor Pod selection is missing or ambiguous')
+        observation.endpoint_witness(current, old_candidates[0], slices, ports)
+    else:
+        observation.endpoint_witness(current, evidence['pod'], slices, ports)
     latest = observe(True)
     if latest['pod']['metadata']['uid'] != evidence['pod']['metadata']['uid'] or latest['route_digest'] != evidence['route_digest'] or [binding['route'] for binding in latest['bindings']] != [binding['route'] for binding in evidence['bindings']]:
         raise ValueError('front or route ownership changed before selection')
@@ -239,7 +282,7 @@ def select(config, stage, action, observe, witness=None, kube=kubectl, sleep=tim
             return {'verified': True, 'phase': desired_phase, 'public_changed': False, 'service_uid': current['metadata']['uid'], 'already_selected': True}
         finally:
             connection.close()
-    patch = patch_selection(current, desired_spec, annotations(desired_generation, desired_phase, desired_spec))
+    patch = patch_selection(current, desired_spec, annotations(desired_generation, desired_phase, desired_spec, current))
     held = [witness(node['publicAddress'], evidence['bindings'][0])]
     try:
         held[0].exchange()
@@ -249,6 +292,16 @@ def select(config, stage, action, observe, witness=None, kube=kubectl, sleep=tim
             validate_service(selected, config, desired_spec, desired_generation, desired_phase)
             if selected['metadata']['uid'] != current['metadata']['uid']:
                 raise ValueError('transport identity changed during selection')
+            if handoff and action == 'activate':
+                for attempt in range(12):
+                    after_slices = strict_json(kube(['get', 'endpointslices', '-n', namespace, '-l', 'kubernetes.io/service-name='+config['service'], '-o', 'json']))
+                    try:
+                        observation.endpoint_witness(selected, evidence['pod'], after_slices, ports)
+                        break
+                    except ValueError:
+                        if attempt == 11:
+                            raise
+                        sleep(2)
             held.append(witness(node['publicAddress'], evidence['bindings'][0]))
             checks = []
             for index in range(3):
@@ -268,12 +321,13 @@ def select(config, stage, action, observe, witness=None, kube=kubectl, sleep=tim
             latest = read()
             if latest is not None and latest['metadata'].get('uid') == current['metadata']['uid']:
                 try:
-                    validate_service(latest, config, private_spec, staged_generation, baseline_phase, baseline_intent)
+                    validate_service(latest, config, rollback_spec, staged_generation, baseline_phase, baseline_intent)
                 except ValueError:
                     validate_service(latest, config, public_spec, serving_generation, 'serving')
-                    rollback = patch_selection(latest, private_spec, annotations(compensation_generation, 'compensated', private_spec))
+                    rollback_phase = 'serving' if handoff else 'compensated'
+                    rollback = patch_selection(latest, rollback_spec, annotations(compensation_generation, rollback_phase, rollback_spec, latest))
                     kube(['patch', 'service', config['service'], '-n', namespace, '--type=json', '-p', canonical(rollback)])
-                    validate_service(read(), config, private_spec, compensation_generation, 'compensated')
+                    validate_service(read(), config, rollback_spec, compensation_generation, rollback_phase)
                     for connection in held:
                         connection.exchange()
                     raise ValueError('SSH public verification failed; exact selection compensated and held sessions preserved') from failure

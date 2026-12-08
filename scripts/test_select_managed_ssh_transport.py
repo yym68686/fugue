@@ -265,5 +265,84 @@ class SSHTransportSelectionTest(unittest.TestCase):
                 self.assertEqual(len(writes), 1)
 
 
+    def test_serving_handoff_replaces_selector_preserves_bindings_and_rolls_back_on_failure(self):
+        stage = {'namespace': 'test-system', 'nodes': [{'id': 'worker-a', 'publicAddress': '8.8.8.8'}]}
+        old_slot = 'ssh-front-old000000000000000000000'
+        new_slot = 'ssh-front-new000000000000000000000'
+        old_pod = {'metadata': {'uid': 'pod-old', 'namespace': 'test-system', 'name': 'front-old'}, 'spec': {'nodeName': 'worker-a'}, 'status': {'podIP': '10.1.1.1'}}
+        new_pod = {'metadata': {'uid': 'pod-new', 'namespace': 'test-system', 'name': 'front-new'}, 'spec': {'nodeName': 'worker-a'}, 'status': {'podIP': '10.1.1.2'}}
+        evidence = {'observed_at': 'fixture-time', 'selector': {'fugue.pro/ssh-front-slot': new_slot}, 'pod': new_pod, 'route_digest': 'routes-new', 'bindings': [{'public_port': 24000, 'route': {'app_id': 'app_fixture', 'target_host': 'backend'}}]}
+        previous_intent = 'sha256:' + '1' * 64
+        bindings_json = json.dumps({'24000': {'id': 'b1', 'tenant_id': 't1', 'app_id': 'app_fixture', 'identity_id': 'id1', 'public_port': 24000}})
+        initial_spec = {'type': 'ClusterIP', 'clusterIP': '10.2.2.2', 'selector': {'fugue.pro/ssh-front-slot': old_slot}, 'ports': [{'name': 'ssh-24000', 'protocol': 'TCP', 'port': 24000, 'targetPort': 24000}], 'publishNotReadyAddresses': False, 'internalTrafficPolicy': 'Local', 'externalIPs': ['8.8.8.8'], 'externalTrafficPolicy': 'Local'}
+        config = {'schema': 'fugue.ssh-transport-selection/v3', 'namespace': 'test-system', 'node': 'worker-a', 'service': 'ssh-public', 'stageDigest': transport.digest(stage), 'applications': ['app_fixture'], 'previousServiceUID': 'service-a', 'previousIntentDigest': previous_intent, 'previousSlot': old_slot, 'stagedGeneration': 4, 'servingGeneration': 5, 'compensationGeneration': 6}
+        def make_state():
+            return {'service': {'metadata': {'name': 'ssh-public', 'namespace': 'test-system', 'uid': 'service-a', 'resourceVersion': '10', 'labels': {'app.kubernetes.io/managed-by': transport.MANAGER}, 'annotations': {transport.GENERATION: '4', transport.INTENT: previous_intent, transport.PHASE: 'serving', transport.SELECTION: transport.digest(transport.projection(initial_spec)), transport.BINDINGS: bindings_json}}, 'spec': copy.deepcopy(initial_spec)}}
+
+        state = make_state()
+        writes = []
+        def kube(args, value=None):
+            if args[0] == 'get':
+                if args[1] == 'service': return json.dumps(state['service'])
+                if args[1] == 'services': return json.dumps({'items': [state['service']]})
+                if args[1] == 'pods': return json.dumps({'items': [old_pod]})
+                if args[1] == 'endpointslices':
+                    active_pod = new_pod if state['service']['spec']['selector']['fugue.pro/ssh-front-slot'] == new_slot else old_pod
+                    return json.dumps({'items': [{'metadata': {'ownerReferences': [{'kind': 'Service', 'uid': 'service-a', 'controller': True}]}, 'ports': [{'name': 'ssh-24000', 'protocol': 'TCP', 'port': 24000}], 'endpoints': [{'nodeName': 'worker-a', 'addresses': [active_pod['status']['podIP']], 'targetRef': {'kind': 'Pod', **active_pod['metadata']}, 'conditions': {'ready': True}}]}]})
+                self.fail(args)
+            if args[0] == 'patch':
+                patch = json.loads(args[args.index('-p')+1])
+                candidate = copy.deepcopy(state['service'])
+                for op in patch:
+                    keys = op['path'].strip('/').split('/')
+                    parent = candidate
+                    for key in keys[:-1]: parent = parent[key]
+                    key = keys[-1]
+                    if op['op'] == 'test':
+                        if parent[key] != op['value']: raise ValueError('CAS conflict')
+                    elif op['op'] == 'remove': del parent[key]
+                    else: parent[key] = op['value']
+                candidate['metadata']['resourceVersion'] = str(int(candidate['metadata']['resourceVersion'])+1)
+                state['service'] = candidate
+                writes.append(copy.deepcopy(candidate))
+                return ''
+            self.fail(args)
+
+        witnesses = []
+        class Witness:
+            def __init__(self): self.exchanges = 0; self.closed = False
+            def exchange(self): self.exchanges += 1
+            def close(self): self.closed = True
+        def witness(address, binding):
+            w = Witness(); witnesses.append(w); return w
+
+        result = transport.select(config, stage, 'activate', lambda public: copy.deepcopy(evidence), witness, kube, lambda _: None)
+        self.assertTrue(result['verified'])
+        self.assertTrue(result['public_changed'])
+        self.assertEqual(state['service']['spec']['selector'], {'fugue.pro/ssh-front-slot': new_slot})
+        self.assertEqual(state['service']['spec']['externalIPs'], ['8.8.8.8'])
+        self.assertEqual(state['service']['metadata']['annotations'][transport.GENERATION], '5')
+        self.assertEqual(state['service']['metadata']['annotations'][transport.BINDINGS], bindings_json)
+        # Re-run is idempotent.
+        again = transport.select(config, stage, 'activate', lambda public: copy.deepcopy(evidence), witness, kube, lambda _: None)
+        self.assertTrue(again['already_selected'])
+        self.assertFalse(again['public_changed'])
+        self.assertEqual(len(writes), 1)
+
+        # Rollback on post-patch observation failure restores previous selector with serving phase.
+        state = make_state()
+        writes.clear()
+        def fail_after_patch(public):
+            if state['service']['spec']['selector']['fugue.pro/ssh-front-slot'] == new_slot:
+                raise ValueError('post-handoff probe failed')
+            return copy.deepcopy(evidence)
+        with self.assertRaisesRegex(ValueError, 'exact selection compensated'):
+            transport.select(config, stage, 'activate', fail_after_patch, witness, kube, lambda _: None)
+        self.assertEqual(state['service']['spec']['selector'], {'fugue.pro/ssh-front-slot': old_slot})
+        self.assertEqual(state['service']['spec']['externalIPs'], ['8.8.8.8'])
+        self.assertEqual(state['service']['metadata']['annotations'][transport.PHASE], 'serving')
+        self.assertEqual(state['service']['metadata']['annotations'][transport.GENERATION], '6')
+        self.assertEqual(state['service']['metadata']['annotations'][transport.BINDINGS], bindings_json)
+
 if __name__ == '__main__':
     unittest.main()

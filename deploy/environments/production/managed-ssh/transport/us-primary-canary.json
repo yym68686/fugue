@@ -1,13 +1,20 @@
 {
-  "schema": "fugue.ssh-transport-selection/v2",
+  "schema": "fugue.ssh-transport-selection/v3",
   "namespace": "fugue-system",
   "service": "fugue-managed-ssh-us-primary-canary",
   "node": "vps-591f4447",
-  "stageDigest": "sha256:30a858fc590b5d57375c2ec49cfcdc1ffab2cfecdcd8b271522ba8a21f2636d5",
-  "applications": ["app_1791712211_50da9cd89e0a", "app_1791716954_7ef0ec5ed606"],
-  "stagedGeneration": 3,
-  "servingGeneration": 4,
-  "compensationGeneration": 5,
+  "stageDigest": "sha256:832e269b51c59e8062c8f0c41db344dc99b00d1dd2c40858c71bfa4e95bf0369",
+  "applications": [
+    "app_1791712211_50da9cd89e0a",
+    "app_1791716954_7ef0ec5ed606",
+    "app_1781315778_aa8c2716804e",
+    "app_1782466554_f459616ec861",
+    "app_1791731173_3c446201c5fc"
+  ],
+  "stagedGeneration": 4,
+  "servingGeneration": 5,
+  "compensationGeneration": 6,
   "previousServiceUID": "2017d294-cfcf-468b-b646-79b90ef9f31d",
-  "previousIntentDigest": "sha256:0c3bda7dbf538b43aadefead36d34ce44cf3128a873ec13ac99420285e66c0f2"
+  "previousIntentDigest": "sha256:4ab305bd6d73e41d8638041c152ab0650bf8cde6ec8b02b5f3f7e6d77eda1edd",
+  "previousSlot": "ssh-front-26eec3d67e501e4197cd87fd"
 }
