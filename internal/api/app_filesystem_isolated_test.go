@@ -7,6 +7,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -528,5 +531,62 @@ func TestFilesystemDualPolicyRoutingAndProtections(t *testing.T) {
 	res = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+statelessApp.ID+"/filesystem/tree?depth=1", apiKey, nil)
 	if res.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("expected 422 for missing shell, got %d body=%s", res.Code, res.Body.String())
+	}
+}
+
+func TestFilesystemNoLinksGuardBusyBoxCompatibility(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatalf("eval symlinks: %v", err)
+	}
+	filePath := filepath.Join(realDir, "hello.txt")
+	if err := os.WriteFile(filePath, []byte("hi"), 0o644); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+	linkPath := filepath.Join(realDir, "link.txt")
+	if err := os.Symlink(filePath, linkPath); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+
+	// Simulate BusyBox where `realpath -e -- /path` fails with unrecognized option `-e`
+	// and `realpath -- /path` also fails, while `readlink -f /path` succeeds.
+	binDir := filepath.Join(realDir, "bin")
+	if err := os.Mkdir(binDir, 0o755); err != nil {
+		t.Fatalf("mkdir bin: %v", err)
+	}
+	realRealpath, err := exec.LookPath("realpath")
+	if err != nil {
+		t.Fatalf("lookpath realpath: %v", err)
+	}
+	busyboxRealpath := "#!/bin/sh\nfor arg do\n  case \"$arg\" in -*) exit 1 ;; esac\ndone\nexec " + realRealpath + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(binDir, "realpath"), []byte(busyboxRealpath), 0o755); err != nil {
+		t.Fatalf("write fake realpath: %v", err)
+	}
+
+	runGuard := func(target string) (int, string) {
+		cmd := exec.Command("sh", "-c", "set -eu\n"+filesystemNoLinksGuard()+"printf OK", "sh", target)
+		cmd.Env = []string{"PATH=" + binDir + ":/usr/bin:/bin"}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) {
+				return exitErr.ExitCode(), string(out)
+			}
+			t.Fatalf("exec guard failed: %v", err)
+		}
+		return 0, string(out)
+	}
+
+	if code, out := runGuard(filePath); code != 0 || out != "OK" {
+		t.Fatalf("expected regular file to pass BusyBox guard, got code=%d out=%q", code, out)
+	}
+	if code, out := runGuard(linkPath); code != 49 || !strings.Contains(out, filesystemMarkerProtected) {
+		t.Fatalf("expected symlink to be blocked by guard, got code=%d out=%q", code, out)
+	}
+	if code, out := runGuard(filepath.Join(realDir, "missing.txt")); code != 0 || out != "OK" {
+		t.Fatalf("expected nonexistent path to pass guard, got code=%d out=%q", code, out)
 	}
 }

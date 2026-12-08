@@ -52,6 +52,7 @@ func filesystemNoLinksGuard() string {
   printf '` + filesystemMarkerProtected + `'
   exit 49
 }
+case "$1" in /*) ;; *) fugue_block ;; esac
 fugue_rest="${1#/}"
 fugue_prefix=""
 while [ -n "$fugue_rest" ]; do
@@ -62,7 +63,11 @@ while [ -n "$fugue_rest" ]; do
   case "$fugue_rest" in */*) fugue_rest="${fugue_rest#*/}" ;; *) fugue_rest="" ;; esac
 done
 if [ -e "$1" ]; then
-  fugue_canonical="$(realpath -e -- "$1" 2>/dev/null || realpath -- "$1" 2>/dev/null)" || fugue_block
+  if ! fugue_canonical="$(realpath -e -- "$1" 2>/dev/null)"; then
+    if ! fugue_canonical="$(readlink -f "$1" 2>/dev/null)"; then
+      fugue_canonical="$(realpath "$1" 2>/dev/null)" || fugue_block
+    fi
+  fi
   [ "$fugue_canonical" = "$1" ] || fugue_block
 fi
 `
