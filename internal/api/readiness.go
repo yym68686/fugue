@@ -10,6 +10,7 @@ import (
 const (
 	readinessKubernetesAPICacheTTL = 30 * time.Second
 	readinessKubernetesAPITimeout  = time.Second
+	readinessStoreOKCacheTTL       = 10 * time.Second
 )
 
 type readinessCheckResult struct {
@@ -22,11 +23,7 @@ type readinessCheckResult struct {
 func (s *Server) readinessCheckResults(ctx context.Context) map[string]readinessCheckResult {
 	results := map[string]readinessCheckResult{}
 
-	_, storeErr, _ := s.readinessStoreFlight.Do("store", func() (any, error) {
-		storeCtx, cancelStore := context.WithTimeout(ctx, 3*time.Second)
-		defer cancelStore()
-		return nil, s.store.CheckReadiness(storeCtx)
-	})
+	storeErr := s.checkStoreReadiness(ctx)
 	if err := storeErr; err != nil {
 		results["store"] = readinessCheckResult{
 			Status:   "error",
@@ -152,4 +149,37 @@ func readinessHasDegradation(results map[string]readinessCheckResult) bool {
 		}
 	}
 	return false
+}
+
+func (s *Server) checkStoreReadiness(ctx context.Context) error {
+	now := time.Now()
+	s.readinessStoreMu.Lock()
+	if now.Before(s.readinessStoreOKUntil) {
+		s.readinessStoreMu.Unlock()
+		return nil
+	}
+	s.readinessStoreMu.Unlock()
+
+	_, err, _ := s.readinessStoreFlight.Do("store", func() (any, error) {
+		s.readinessStoreMu.Lock()
+		if time.Now().Before(s.readinessStoreOKUntil) {
+			s.readinessStoreMu.Unlock()
+			return nil, nil
+		}
+		s.readinessStoreMu.Unlock()
+
+		storeCtx, cancelStore := context.WithTimeout(ctx, 3*time.Second)
+		defer cancelStore()
+		if err := s.store.CheckReadiness(storeCtx); err != nil {
+			s.readinessStoreMu.Lock()
+			s.readinessStoreOKUntil = time.Time{}
+			s.readinessStoreMu.Unlock()
+			return nil, err
+		}
+		s.readinessStoreMu.Lock()
+		s.readinessStoreOKUntil = time.Now().Add(readinessStoreOKCacheTTL)
+		s.readinessStoreMu.Unlock()
+		return nil, nil
+	})
+	return err
 }

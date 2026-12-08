@@ -148,6 +148,8 @@ type Server struct {
 	backupUsage                            *backupusage.Service
 	readinessKubernetesAPICache            expiringResponseCache[readinessCheckResult]
 	readinessStoreFlight                   singleflight.Group
+	readinessStoreMu                       sync.Mutex
+	readinessStoreOKUntil                  time.Time
 	clusterNodeInventoryCache              clusterinventory.Inventory[[]clusterNodeSnapshot]
 	persistentVolumeUsage                  volumeusage.Loader
 	edgeLiveServingCache                   expiringResponseCache[map[string]edgeLiveServingState]
