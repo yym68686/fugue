@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/netip"
@@ -176,7 +175,7 @@ func (s *Server) agentTopology(p agentedge.AuthorityPolicy) (edgetopology.Intent
 	if err != nil || a.ArtifactKind != model.PlatformArtifactKindPlatformIntent || a.ScopeKey != "global" || a.Status != model.PlatformArtifactStatusValidated || a.ContentHash != p.TopologyIntentDigest || s.store.VerifyPlatformArtifactIntegrity(a) != nil {
 		return edgetopology.Intent{}, errAgentEdgeUnavailable
 	}
-	raw, _ := json.Marshal(a.Content)
+	raw, _ := verifiedOrMarshalContentJSON(a)
 	var intent platformconfig.PlatformIntent
 	if staticedgecontract.StrictJSON(raw, &intent) != nil || platformconfig.ValidatePlatformIntent(intent) != nil || intent.EdgeTopology == nil || intent.EdgeTopology.Validate() != nil {
 		return edgetopology.Intent{}, errAgentEdgeUnavailable
@@ -195,7 +194,7 @@ func (s *Server) agentCellAuthorizationWithReader(p agentedge.AuthorityPolicy, t
 		return agentCellSource{}, errAgentEdgeUnavailable
 	}
 	b := snapshot.TrafficRelease
-	parent, release, found, err := s.selectTrafficRouteRelease(group)
+	parent, release, found, err := s.selectTrafficRouteReleaseInScopeWithReader(context.Background(), group, trafficRouteScope(group), readArtifact, nil)
 	if err != nil || !found || parent.ID != b.ReleaseSetID || parent.ContentHash != b.ReleaseSetDigest || release.ID != b.ReleaseID || release.FencingToken != b.FencingToken {
 		return agentCellSource{}, errAgentEdgeUnavailable
 	}
@@ -208,21 +207,12 @@ func (s *Server) agentCellAuthorizationWithReader(p agentedge.AuthorityPolicy, t
 	if err != nil || input.Status != model.PlatformArtifactStatusValidated || s.store.VerifyPlatformArtifactIntegrity(input) != nil {
 		return agentCellSource{}, errAgentEdgeUnavailable
 	}
-	var intent platformconfig.PlatformIntent
-	raw, _ := json.Marshal(input.Content)
-	if json.Unmarshal(raw, &intent) != nil || platformconfig.ValidatePlatformIntent(intent) != nil {
+	intent, intentDigest, ok := decodeValidatedPlatformIntentCached(input)
+	if !ok || intentDigest != lineage.IntentDigest {
 		return agentCellSource{}, errAgentEdgeUnavailable
 	}
-	digest, err := platformconfig.Digest(intent)
-	if err != nil || digest != lineage.IntentDigest {
-		return agentCellSource{}, errAgentEdgeUnavailable
-	}
-	var payload struct {
-		Routes []platformconfig.CompiledRoute `json:"routes"`
-		Policy platformconfig.PolicySnapshot  `json:"policy"`
-	}
-	raw, _ = json.Marshal(route.Content)
-	if json.Unmarshal(raw, &payload) != nil {
+	payload, ok := decodeAgentRoutePayloadCached(route)
+	if !ok {
 		return agentCellSource{}, errAgentEdgeUnavailable
 	}
 	constraint, err := combineAgentConstraints(p.Constraint, payload.Policy.EdgeSelectionConstraints)

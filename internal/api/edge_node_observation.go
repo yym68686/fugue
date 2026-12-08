@@ -64,9 +64,23 @@ func (s *Server) observeGlobalDNSAdmission(now time.Time) (model.EdgeDNSAdmissio
 		return result, nil
 	}
 	result.ProducerPolicyID, result.ProducerReleaseID, result.ProducerFencingToken = policy.ID, release.ID, release.FencingToken
-	input, err := s.store.GetPlatformArtifact(producer.DNSPolicyArtifactID)
+	input, err := s.store.GetPlatformArtifactReadOnly(producer.DNSPolicyArtifactID)
 	if err != nil || !trusted(input) || input.ContentHash != producer.DNSPolicyDigest {
 		return result, nil
+	}
+	cacheKey, canCache := globalDNSAdmissionOfflineKey(policy, input, producer.StaticIntentArtifactID, producer.StaticIntentDigest)
+	if canCache {
+		if staticArt, statErr := s.store.GetPlatformArtifactReadOnly(producer.StaticIntentArtifactID); statErr == nil &&
+			staticArt.ID == producer.StaticIntentArtifactID &&
+			staticArt.Status == model.PlatformArtifactStatusValidated &&
+			(producer.StaticIntentDigest == "" || staticArt.ContentHash == producer.StaticIntentDigest) &&
+			s.store.VerifyPlatformArtifactIntegrity(staticArt) == nil &&
+			platformsafety.EvaluateArtifactIntegrity(staticArt, s.bundleKeyring()).Pass {
+			if cachedEdges, hit := lookupGlobalDNSAdmissionOfflineEdges(cacheKey); hit {
+				result.InputArtifactID, result.InputDigest, result.State = input.ID, input.ContentHash, "allowed"
+				return result, cachedEdges
+			}
+		}
 	}
 	static, err := s.loadStaticPlatformIntent(producer.StaticIntentArtifactID, producer.StaticIntentDigest)
 	if err != nil {
@@ -75,6 +89,9 @@ func (s *Server) observeGlobalDNSAdmission(now time.Time) (model.EdgeDNSAdmissio
 	declaration, err := platformproducer.DecodeProjectionPolicy(input, static.Consumers, producer.HostedZoneTemplates)
 	if err != nil {
 		return result, nil
+	}
+	if canCache {
+		storeGlobalDNSAdmissionOfflineEdges(cacheKey, declaration.OfflineEdges)
 	}
 	result.InputArtifactID, result.InputDigest, result.State = input.ID, input.ContentHash, "allowed"
 	return result, declaration.OfflineEdges

@@ -50,6 +50,8 @@ type controllerKubeReadInformer struct {
 	replicaSetSynced    cache.InformerSynced
 	endpointSliceSynced cache.InformerSynced
 	secretSynced        cache.InformerSynced
+	statefulSetSynced   cache.InformerSynced
+	daemonSetSynced     cache.InformerSynced
 	cnpgClusterSynced   cache.InformerSynced
 
 	nodeLister          corev1listers.NodeLister
@@ -60,6 +62,8 @@ type controllerKubeReadInformer struct {
 	replicaSetLister    appsv1listers.ReplicaSetLister
 	endpointSliceLister discoveryv1listers.EndpointSliceLister
 	secretLister        corev1listers.SecretLister
+	statefulSetLister   appsv1listers.StatefulSetLister
+	daemonSetLister     appsv1listers.DaemonSetLister
 	cnpgClusterLister   cache.GenericLister
 }
 
@@ -155,6 +159,8 @@ func (k *controllerKubeReadInformer) start(ctx context.Context) {
 	replicaSetInf := factory.Apps().V1().ReplicaSets()
 	endpointSliceInf := factory.Discovery().V1().EndpointSlices()
 	secretInf := factory.Core().V1().Secrets()
+	statefulSetInf := factory.Apps().V1().StatefulSets()
+	daemonSetInf := factory.Apps().V1().DaemonSets()
 
 	var dynFactory dynamicinformer.DynamicSharedInformerFactory
 	if dynClient, dynErr := dynamic.NewForConfig(cfg); dynErr == nil {
@@ -173,6 +179,8 @@ func (k *controllerKubeReadInformer) start(ctx context.Context) {
 	k.replicaSetLister = replicaSetInf.Lister()
 	k.endpointSliceLister = endpointSliceInf.Lister()
 	k.secretLister = secretInf.Lister()
+	k.statefulSetLister = statefulSetInf.Lister()
+	k.daemonSetLister = daemonSetInf.Lister()
 
 	k.nodeSynced = nodeInf.Informer().HasSynced
 	k.podSynced = podInf.Informer().HasSynced
@@ -182,6 +190,8 @@ func (k *controllerKubeReadInformer) start(ctx context.Context) {
 	k.replicaSetSynced = replicaSetInf.Informer().HasSynced
 	k.endpointSliceSynced = endpointSliceInf.Informer().HasSynced
 	k.secretSynced = secretInf.Informer().HasSynced
+	k.statefulSetSynced = statefulSetInf.Informer().HasSynced
+	k.daemonSetSynced = daemonSetInf.Informer().HasSynced
 
 	runCtx, cancel := context.WithCancel(ctx)
 	stopCh := make(chan struct{})
@@ -1202,4 +1212,104 @@ func (k *controllerKubeReadInformer) listCloudNativePGClusterNamesByLabel(namesp
 		}
 	}
 	return names, true, nil
+}
+
+func (k *controllerKubeReadInformer) statefulSetsReady() bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.started && k.statefulSetSynced != nil && k.statefulSetSynced()
+}
+
+func (k *controllerKubeReadInformer) daemonSetsReady() bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.started && k.daemonSetSynced != nil && k.daemonSetSynced()
+}
+
+func appendPodSpecImageValues(dst []string, spec corev1.PodSpec) []string {
+	for _, c := range spec.InitContainers {
+		if c.Image != "" {
+			dst = append(dst, c.Image)
+		}
+		for _, env := range c.Env {
+			if env.Value != "" {
+				dst = append(dst, env.Value)
+			}
+		}
+	}
+	for _, c := range spec.Containers {
+		if c.Image != "" {
+			dst = append(dst, c.Image)
+		}
+		for _, env := range c.Env {
+			if env.Value != "" {
+				dst = append(dst, env.Value)
+			}
+		}
+	}
+	return dst
+}
+
+// listWorkloadImageValues returns raw image and env values from all live
+// workloads of the requested kind via the shared informer cache without
+// converting every Kubernetes object into untyped map[string]any trees.
+func (k *controllerKubeReadInformer) listWorkloadImageValues(resource string) ([]string, bool, error) {
+	switch strings.TrimSpace(resource) {
+	case "deployments":
+		if !k.deploymentsReady() {
+			return nil, false, nil
+		}
+		k.mu.Lock()
+		lister := k.deploymentLister
+		k.mu.Unlock()
+		items, err := lister.List(labels.Everything())
+		if err != nil {
+			return nil, false, err
+		}
+		values := make([]string, 0, len(items)*4)
+		for _, item := range items {
+			if item != nil {
+				values = appendPodSpecImageValues(values, item.Spec.Template.Spec)
+			}
+		}
+		return values, true, nil
+	case "statefulsets":
+		if !k.statefulSetsReady() {
+			return nil, false, nil
+		}
+		k.mu.Lock()
+		lister := k.statefulSetLister
+		k.mu.Unlock()
+		items, err := lister.List(labels.Everything())
+		if err != nil {
+			return nil, false, err
+		}
+		values := make([]string, 0, len(items)*4)
+		for _, item := range items {
+			if item != nil {
+				values = appendPodSpecImageValues(values, item.Spec.Template.Spec)
+			}
+		}
+		return values, true, nil
+	case "daemonsets":
+		if !k.daemonSetsReady() {
+			return nil, false, nil
+		}
+		k.mu.Lock()
+		lister := k.daemonSetLister
+		k.mu.Unlock()
+		items, err := lister.List(labels.Everything())
+		if err != nil {
+			return nil, false, err
+		}
+		values := make([]string, 0, len(items)*4)
+		for _, item := range items {
+			if item != nil {
+				values = appendPodSpecImageValues(values, item.Spec.Template.Spec)
+			}
+		}
+		return values, true, nil
+	default:
+		return nil, false, nil
+	}
 }

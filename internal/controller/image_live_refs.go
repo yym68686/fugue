@@ -41,6 +41,19 @@ func (s *Service) liveManagedImageRefScanWithLookup(ctx context.Context, desired
 
 	deploymentsListed := false
 	for _, resource := range []string{"deployments", "statefulsets", "daemonsets"} {
+		if client.shared {
+			if values, ok, infErr := sharedControllerKubeReadInformer.listWorkloadImageValues(resource); infErr == nil && ok {
+				if resource == "deployments" {
+					deploymentsListed = true
+				}
+				for _, val := range values {
+					if ref := s.managedImageRefFromRuntimeValue(val); ref != "" {
+						out.Refs[ref] = struct{}{}
+					}
+				}
+				continue
+			}
+		}
 		workloads, listErr := client.listWorkloads(ctx, resource)
 		if listErr != nil {
 			out.Complete = false
