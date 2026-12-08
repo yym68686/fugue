@@ -132,6 +132,11 @@ RUNNER_JOB_INPUTS = {
         'scripts/publish_diagnostic_catalog.py',
         'scripts/test_publish_diagnostic_catalog.py',
     ),
+    'cluster_dns_reconcile': (
+        ROOT + '/cluster-dns/config.json',
+        'scripts/reconcile_cluster_dns.py',
+        'scripts/test_reconcile_cluster_dns.py',
+    ),
 }
 
 

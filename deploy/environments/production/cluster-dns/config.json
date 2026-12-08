@@ -1,0 +1,37 @@
+{
+  "schema": "fugue.cluster-dns-reconcile/v1",
+  "generation": 1,
+  "coredns": {
+    "namespace": "kube-system",
+    "deployment": "coredns",
+    "replicas": 2,
+    "removeNodeSelectorKeys": [
+      "node-role.kubernetes.io/control-plane"
+    ],
+    "preferredNodes": [
+      "vps-d6d20fa1",
+      "ns101351",
+      "ovhuswestagent"
+    ],
+    "upstreamService": "fugue-fugue-dns-upstream",
+    "kubeDNSService": "kube-dns"
+  },
+  "nodeLocalDNS": {
+    "namespace": "kube-system",
+    "daemonSet": "fugue-fugue-node-local-dns-active",
+    "configMap": "fugue-fugue-node-local-dns",
+    "mode": "iptables",
+    "localIP": "169.254.20.10",
+    "kubeDNSServiceIP": "10.43.0.10",
+    "upstreamService": "fugue-fugue-dns-upstream",
+    "targetNodes": [
+      "v2202605354515455529",
+      "ns101351",
+      "ovhuswestagent",
+      "fortedrape8",
+      "vps-d6d20fa1",
+      "vps-591f4447",
+      "vps-84c8f0a9"
+    ]
+  }
+}

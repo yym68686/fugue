@@ -743,6 +743,52 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  cluster_dns_reconcile:
+    needs: production_maintenance_plan
+    if: ${{ contains(fromJSON(needs.production_maintenance_plan.outputs.jobs || '[]'), 'cluster_dns_reconcile') }}
+    runs-on: [self-hosted, linux, x64, fugue, control-plane]
+    environment: production
+    concurrency: {group: fugue-production-cluster-dns-reconcile, cancel-in-progress: false}
+    timeout-minutes: 15
+    permissions: {contents: read}
+    steps:
+      - name: Inspect generated metadata before checkout
+        working-directory: ${{ runner.temp }}
+        run: python3 -B -c "$FUGUE_RUNNER_WORKSPACE_REPAIR" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$(id -u)" "$(id -g)"
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with: {ref: '${{ github.sha }}', fetch-depth: 0, clean: false}
+      - name: Validate and preview cluster DNS reconciliation
+        id: plan
+        run: |
+          set -euo pipefail
+          config="deploy/environments/production/cluster-dns/config.json"
+          git fetch origin main
+          if git diff --quiet HEAD origin/main -- "$config" scripts/reconcile_cluster_dns.py scripts/test_reconcile_cluster_dns.py .github/workflows/ci.yml; then
+            python3 -m unittest scripts.test_reconcile_cluster_dns scripts.test_select_production_maintenance
+            python3 -m scripts.reconcile_cluster_dns "$config" --evidence "$RUNNER_TEMP/cluster-dns-plan.json"
+            echo "config=$config" >> "$GITHUB_OUTPUT"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: steps.plan.outputs.changed == 'true'
+        with:
+          name: fugue-cluster-dns-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cluster-dns-plan.json
+          if-no-files-found: error
+          retention-days: 90
+      - name: Reconcile CoreDNS HA and NodeLocal DNSCache iptables rollout
+        if: steps.plan.outputs.changed == 'true'
+        env:
+          CONFIG: ${{ steps.plan.outputs.config }}
+        run: python3 -m scripts.reconcile_cluster_dns "$CONFIG" --apply --evidence "$RUNNER_TEMP/cluster-dns-result.json"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always() && steps.plan.outputs.changed == 'true'
+        with:
+          name: fugue-cluster-dns-result-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cluster-dns-result.json
+          if-no-files-found: warn
+          retention-days: 90
+
   fixed_node_retention:
     needs: production_maintenance_plan
     if: ${{ needs.production_maintenance_plan.outputs.fixed_node_retention == 'true' }}
